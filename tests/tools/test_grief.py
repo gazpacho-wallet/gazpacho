@@ -63,7 +63,7 @@ def doc_rows(heading):
 
 
 SECTIONS = {"A": "### 4.1 ", "B": "### 4.2 ", "C": "### 4.3 ", "D": "### 4.4 ", "E": "### 4.5 ",
-            "F": "### 4.6 ", "G": "### 4.7 ", "H": "### 4.8 "}
+            "F": "### 4.6 ", "G": "### 4.7 ", "H": "### 4.8 ", "I": "### 4.9 "}
 tabs = model_tables(r.stdout)
 check(sorted(tabs) == sorted(SECTIONS), f"the model prints tables {''.join(sorted(tabs))}")
 for letter, heading in SECTIONS.items():
@@ -79,7 +79,8 @@ for fig in ("3,123 / 7,640 / 38,960 / 194,800", "4,497 / 13,865 / 63,860 / 319,3
             "2,665 / 5,565 / 30,660 / 153,300", "1,248 / 2,810 / 15,048 / 75,238",
             "4,884 / 7,784 / 30,660 / 153,300", "2,755 / 5,655 / 7,710 / 18,670",
             "24,455 / 32,335 / 76,750 / 302,430", "98,685", "417,985", "99,670", "85,210",
-            "11,541", "517,360", "9,876", "08e3a6b4", "acb03efc"):
+            "11,541", "517,360", "9,876", "08e3a6b4", "5953a9fa", "13,893", "7,236",
+            "5,342 / 9,859 / 38,960 / 194,800", "4,868"):
     check(fig in text, f"the document quotes {fig}")
 for stale in ("194,470", "317,980", "416,665", "199,670", "2,793 / 7,310", "42 / 2,078",
               "e1f2a68f"):
@@ -87,8 +88,13 @@ for stale in ("194,470", "317,980", "416,665", "199,670", "2,793 / 7,310", "42 /
 out = r.stdout
 for fig in ("3,123", "7,640", "38,960", "194,800", "319,300", "2,408", "33,728", "189,568",
             "1,248", "2,810", "15,048", "75,238", "4,884", "7,784", "208", "417,985", "99,670",
-            "85,210", "11,541", "302,430", "32,335", "517,360", "4,867,601"):
+            "85,210", "11,541", "302,430", "32,335", "517,360", "4,867,601", "13,893", "7,236",
+            "5,342", "9,859", "4,868"):
     check(fig in out, f"the model prints {fig}")
+# Round 4: the withdrawn forms are not recommended again (rev370a RM1 to RM3)
+for gone in ("signs no further update for that channel", "N_s = 1 for public lobbies",
+             "further incoming payments to that seat **wait**"):
+    check(gone not in text, f"the document no longer proposes: {gone}")
 for word in ("trust", "staking"):
     check(word not in text.lower(), f"the document does not use the word {word}")
 

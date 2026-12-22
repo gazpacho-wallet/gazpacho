@@ -77,7 +77,7 @@ RELEASE_DEADLINE = 46      # [C] NO-REFUSALS 2.3 / CLAIM-SAFETY 9.6: h - A about
 N_CAP = (50_000, 67_000)   # [PR 369] proposal N's cap lines (49,999 / 66,999 destroyed at most)
 T2_BASE_MSAT = 1_000       # [C] terms.md T2: fee base 1,000 msat
 T2_PPM = 1_000             # [C] terms.md T2: fee proportional 1,000 millionths
-COVER_F = 20_000           # [PR 369] COVER-1.0 0W.7 (acb03efc): capped cover F per covered payment,
+COVER_F = 20_000           # [PR 369] COVER-1.0 0W.7 (5953a9fa): capped cover F per covered payment,
                            # S = 1 covered payment with signed rungs per seat; the drain is F + 330
 
 # ---------------------------------------------------------------- assumptions, named
@@ -92,6 +92,10 @@ TOWER_USD_GB_MONTH = 0.02  # [A] storage price for a tower operator, dollars per
 TOWER_BUDGETS_GB = (100, 1_000)  # [A] the free public tower's total storage budget (watchtower.md
                            # 11 names a budget, not its size)
 SPAM_RATE = 1.0            # [A] committed-then-failed payments a second one channel carries
+FAIL_BUDGET_DAY = 1_000    # [A] M10 as narrowed in round 4: failed payments a seat itself causes
+                           # (its own sends that fail, its fail-backs of its own invoices, its
+                           # withheld fulfils) per day before its own new sends and invoice
+                           # requests wait; never counted against the payee of a payer's failure
 F_CALM = 1                 # [A] the rate of a calm night, for a close scheduled with slack (#368
                            # D-feetime-3)
 
@@ -243,6 +247,19 @@ class Factory:
         commit = prepaid + ANCHOR_HOST_CM + self.bump(f, COMMIT_VB, prepaid)
         return self.path_cost(f) + commit + fee(max(f, 1), SWEEP_VB)
 
+    def stall_mixed(self, f, htlcs, p_trim):
+        """A forced close at f whose commitment carries `htlcs` payment outputs (each resolved on
+        chain by the host's second-stage transaction) and trimmed payments together p_trim as fee
+        (they lower the commitment's child bump; nothing recovers them). stall_mixed(f, j, 0) is
+        stall(f, j) and stall_mixed(f, 0, p) is stall_trimmed(f, p). The host's claim of a payment
+        the member offered (an outgoing payment, with the preimage) is priced as its HTLC-timeout:
+        the same second-stage template with its 330-sat anchor [A]."""
+        R, cvb = self.R, COMMIT_VB + HTLC_OUT_VB * htlcs
+        prepaid = fee(R, cvb) + p_trim
+        commit = prepaid + ANCHOR_HOST_CM + self.bump(f, cvb, prepaid)
+        return (self.path_cost(f) + commit + fee(max(f, 1), SWEEP_VB)
+                + htlcs * self.htlc_timeout(f))
+
     def late_close_with_output(self, f):
         """A later forced close that still carries a written-off payment's output: the member
         claims it with the secret, so the host builds no HTLC-timeout (path, commitment + 43 vB,
@@ -324,11 +341,30 @@ def m12_loop_per_day(k=MAX_ACCEPTED_HTLCS, p=HTLC_MIN - 1, round_blocks=I2_PATIE
     return 144 / round_blocks * k * p
 
 
-def m12_frozen(n, f_calm=F_CALM, k=MAX_ACCEPTED_HTLCS, p=HTLC_MIN - 1):
-    """M12 as redesigned: the write-off ends the seat. The host fails upstream at the date, credits
-    no late fulfil, offers the seat nothing more and forces it with slack on a calm night: a close
-    at f_calm whose commitment carries the k trimmed payments as fee (p lost once per seat)."""
-    return fx(n, f_calm).stall_trimmed(f_calm, k * p)
+def m12_frozen(n, f_create, f_calm=F_CALM, k=MAX_ACCEPTED_HTLCS, p=HTLC_MIN - 1):
+    """M12 (round 4): the write-off ends the seat. The host fails upstream at the date, credits no
+    late fulfil, offers the seat no new payment, keeps settling or failing its other pending
+    payments off chain, and forces it with slack on a calm night: a close at f_calm whose commitment
+    carries the k trimmed payments as fee (p lost once per seat). The factory keeps the R frozen at
+    its creation (terms.md term 32), so a factory created at f_create uses R_rule(f_create)."""
+    return Factory(n, R_rule(f_create)).stall_trimmed(f_calm, k * p)
+
+
+def m12_orderings(n, f, p=HTLC_MIN - 1, others=1):
+    """M12 when the frozen seat has `others` other pending (untrimmed) payments, factory created
+    and stall at f. Returns (calm, forced, round3, today):
+      calm    the other payments settle or fail off chain (the host keeps signing for them), then
+              the scheduled calm close carries only the written-off p;
+      forced  the seat withholds one of them (an incoming fulfil past its date, or its signature
+              after the host's fulfil of an outgoing one): the host is forced at that payment's own
+              deadline, at f, with the written-off p in the commitment's fee;
+      round3  round 3's freeze (no update signed): an honest member's other payments are stranded,
+              so the host is forced at their deadline, at f;
+      today   no M12 (PM-13): the trimmed stall forces at once, the other payments in that close."""
+    F = Factory(n, R_rule(f))
+    calm = F.stall_trimmed(F_CALM, p)
+    forced = F.stall_mixed(f, others, p)
+    return calm, forced, forced, forced
 
 
 def tower_budget_fill(budget_gb, channels, rate=SPAM_RATE):
@@ -443,13 +479,15 @@ def table_D(price):
                "Write-off cheaper below p, member stays hostile (forced later at f = 1)",
                f"Trimmed p (below {HTLC_MIN:,}): forcing now costs, p included",
                f"Four trimmed: forcing now (4 x {HTLC_MIN - 1:,})",
-               f"Four trimmed under M12 as redesigned: seat frozen, forced at f = {F_CALM} with slack"]))
-    print(row(["---"] * 7))
+               f"Four trimmed under M12 (a seasoned seat): forced at f = {F_CALM} with slack, the factory's R",
+               f"One trimmed under M12 (M3's one pending payment): forced at f = {F_CALM} with slack, the factory's R"]))
+    print(row(["---"] * 8))
     for f in FEES:
         F = fx(16, f)
         print(row([f, n0(F.stall(f)), n0(write_off_threshold(16, f, hostile_after=False)),
                    n0(write_off_threshold(16, f)), f"{n0(F.stall_trimmed(f, HTLC_MIN - 1))} at p = {HTLC_MIN - 1:,}",
-                   n0(F.stall_trimmed(f, 4 * (HTLC_MIN - 1))), n0(m12_frozen(16))]))
+                   n0(F.stall_trimmed(f, 4 * (HTLC_MIN - 1))), n0(m12_frozen(16, f)),
+                   n0(m12_frozen(16, f, k=1))]))
     print()
     print(row(["M12's first form (keep the channel, credit a late fulfil): the loop", "Value"]))
     print(row(["---"] * 2))
@@ -488,23 +526,25 @@ def table_F(price):
     print()
     print(row(["Payments pushed into one channel", "State blobs per tower (MB)",
                "Tower sessions filled (20,000 blobs each; 4 blobs a payment, backups included)",
-               "Attacker's cost, unknown hash (committed, then failed)",
+               "Attacker's cost, unknown hash sent from a member's channel (committed, then failed)",
                "Attacker's cost, settled at 1 sat each", "Tower storage a month"]))
     print(row(["---"] * 6))
     for k in (1_000, 10_000, 100_000):
         mb = tower_fill(k)
         print(row([n0(k), f"{mb:,.1f}", f"{k * BLOBS_PER_PAYMENT / MAX_BLOBS_SESSION:,.1f}",
-                   "0 (no fee on failure)",
+                   "0 (no fee on failure; the payer seat's balance as capital)",
                    money(tower_spam_cost(k), price), f"${mb / 1000 * TOWER_USD_GB_MONTH:,.4f}"]))
     print()
     print(row(["The free public tower's whole budget (V8b)", "Failed payments to fill it",
-               "Hours, 100 channels", "Hours, 1,000 channels", "Attacker's cost"]))
-    print(row(["---"] * 5))
+               "Hours, 100 channels", "Hours, 1,000 channels", "Attacker's cost",
+               f"Under M10 (round 4, {FAIL_BUDGET_DAY:,} failed sends per payer seat a day): payer seats to fill it in a day"]))
+    print(row(["---"] * 6))
     for gb in TOWER_BUDGETS_GB:
         pays, h100 = tower_budget_fill(gb, 100)
         _, h1000 = tower_budget_fill(gb, 1_000)
         print(row([f"{gb:,} GB ({TOWER_BYTES_PER_PAYMENT:,} bytes a payment, {SPAM_RATE:g} a second a channel)",
-                   n0(pays), f"{h100:,.1f}", f"{h1000:,.1f}", "0 (no fee on failure)"]))
+                   n0(pays), f"{h100:,.1f}", f"{h1000:,.1f}",
+                   "0 (no fee on failure; payer seats with a balance)", n0(ceil_div(math.ceil(pays), FAIL_BUDGET_DAY))]))
     print()
 
 
@@ -559,7 +599,22 @@ def table_H(price):
     print()
 
 
-TABLES = (table_A, table_B, table_C, table_D, table_E, table_F, table_G, table_H)
+def table_I(price):
+    print("## I. M12 with the seat's other pending payments: the orderings (16 members, one trimmed "
+          "payment written off, one other payment pending)")
+    print()
+    print(row(["f (stall and factory)", "R", f"Others settle or fail off chain, then the close at f = {F_CALM} (round 4)",
+               "The seat withholds the other payment too: forced at its deadline, at f (round 4)",
+               "Round 3's freeze, an honest member: the other payment stranded, forced at f",
+               "Today, no M12: forced at once, at f"]))
+    print(row(["---"] * 6))
+    for f in FEES:
+        calm, forced, r3, today = m12_orderings(16, f)
+        print(row([f, R_rule(f), n0(calm), n0(forced), n0(r3), n0(today)]))
+    print()
+
+
+TABLES = (table_A, table_B, table_C, table_D, table_E, table_F, table_G, table_H, table_I)
 
 
 # ---------------------------------------------------------------- self-checks
@@ -646,11 +701,22 @@ def self_check():
         # M12 as redesigned never costs more than forcing four trimmed payments now, and equals it
         # when the stall itself falls on a calm night
         now4 = F.stall_trimmed(f, 4 * (HTLC_MIN - 1))
-        if m12_frozen(16) > now4 or (f == F_CALM and m12_frozen(16) != now4):
+        if m12_frozen(16, f) > now4 or (f == F_CALM and m12_frozen(16, f) != now4):
             errs.append(f"the frozen write-off is at most forcing now f={f}")
+        # stall_mixed generalises stall and stall_trimmed
+        if F.stall_mixed(f, 2, 0) != F.stall(f, 2) or F.stall_mixed(f, 0, 999) != F.stall_trimmed(f, 999):
+            errs.append(f"stall_mixed f={f}")
+        # M12 with other pending payments: an honest member's case is the calm close, never above
+        # today's; a seat that withholds another payment costs the host no more than today
+        calm, forced, r3, today = m12_orderings(16, f)
+        if not (calm <= today and forced <= today and r3 == today):
+            errs.append(f"M12 orderings f={f}")
         # the cover drain adds F + 330 to the close it rides on
         if F.cover_drain(f, 0) != F.late_close_with_output(f) + COVER_F + ANCHOR_MEMBER_CM:
             errs.append(f"cover drain f={f}")
+    # rev370a RL1: the calm close keeps the factory's R (13,893 for four, 7,236 for one at R = 5)
+    if (m12_frozen(16, 1), m12_frozen(16, 5), m12_frozen(16, 5, k=1)) != (11_541, 13_893, 7_236):
+        errs.append("M12's calm close at the factory's R")
     if round(m12_loop_per_day()) != 85_210:
         errs.append("M12's first-form loop: 9.6 rounds a day of 4 x 2,219")
     if round(tower_budget_fill(100, 1)[0]) != 4_867_601:
