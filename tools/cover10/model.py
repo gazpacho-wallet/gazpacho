@@ -1351,6 +1351,129 @@ def section_wayout_data(v_all, y_all, v_3y, y_3y):
     print()
 
 
+# ---------------------------------------------------------------- the delay's host-side rule (fix round 5)
+# rev369a RC4-M1, rev369b R4-M1: with D CSV on the host's timeout on the member's copy, a copy that
+# confirms at t gives the host its timeout at max(h, t + D), and a self-paying member decides when its
+# copy is broadcast. The host needs SOME commitment confirmed by T_conf = h + fwd_delta - D - U, where U is
+# its time to claim upstream once it learns the secret [C: CLAIM-SAFETY.md 9.6; payment.md PM-10, PM-13].
+W_TREE = 46            # (n + 1) A + (B - 1) at the 9.6 constants: the tree path's nSequence total
+W_MHOST = 8            # M_host = M_safe + M_lag (exit.md 4.3 on main)
+W_U = W_TREE + W_MHOST  # the host's time to claim upstream after it learns the secret (PM-12's reasoning)
+W_HINTS = (("(b')", 342, 144), ("(c')", 198, 144), ("(d')", 126, 72), ("(b') + D, option (iii)", 486, 144))
+V_TRUC_CHILD = 1_000   # the largest child a TRUC parent may have (BIP 431): the member's anchor child
+V_HOST_CHILD = 150     # the host's P2A child with one wallet input and change [E]
+W_REL_H = 53           # h - release under (b'): about 52 to 55 blocks (CLAIM-SAFETY.md 9.6)
+W_DROP = 5             # the drop's grace: about 5 blocks after the release
+W_PATH = 5             # the path, d + 3 levels at nSequence 1 (exit.md 3.1): about 4 to 6 blocks in calm
+W_LIFE = 30 * DAY      # the 30-day term: a first calm block further away than this is past E
+
+
+def conf_deadline(fwd, d):
+    """Blocks after h by which a commitment carrying the payment must confirm, so that the host's timeout
+    (valid at conf + d) and, if the member claims with the secret just before it, the host's upstream claim
+    (U blocks) both fit before h_in = h + fwd. Also the slack after the host's own go-on-chain schedule:
+    it starts at go_on_chain_by(h) = h - U and its path takes up to W_TREE blocks."""
+    t = fwd - d - W_U
+    return t, t - (-W_U + W_TREE)
+
+
+def replace_cost(r, a, v_copy=V_CM1):
+    """The host's fee to replace, by a 1-parent-1-child package (package RBF), a member copy held in
+    mempools at package rate a with the largest TRUC child, when the market for confirmation by the
+    deadline is r: its own package at r, or the member package's absolute fee plus the incremental relay
+    fee over its own size if higher (BIP 125 rules 3 and 4, as package RBF applies them)."""
+    own = v_copy + V_HOST_CHILD
+    pin = math.ceil(a * (v_copy + V_TRUC_CHILD))
+    return max(math.ceil(r * own), pin + INCR * own), pin
+
+
+def no_delay_outcomes(v, yrs, years, c, s):
+    """Option (iv), no delay: of the release blocks t of `years`, the share with no calm block (level at
+    or below c) in the leave window [t + W_DROP + W_PATH, h - M_W - 1] (h = t + W_REL_H), so that keeping p
+    means waiting for the host or E; and the share where the first calm block j in it is followed by M_W
+    blocks all above s (the success misses h). With the delay: the share whose first calm block j at any
+    time after t + W_DROP + W_PATH is followed by D blocks all above s; and the share whose first calm
+    block is more than W_LIFE blocks away (with the delay the wait then reaches E: the member is paid by
+    the host's commitment or at E instead, not by its own copy)."""
+    n = len(v)
+    nxt = [n] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        nxt[i] = i if v[i] <= c else nxt[i + 1]
+    m24, m144 = slide(v, M_W, 'min'), slide(v, D, 'min')
+    tot = nowin = lost = lost_d = far = 0
+    lo, hi = W_DROP + W_PATH, W_REL_H - M_W - 1
+    for t in range(n - W_REL_H - D - 2):
+        if yrs[t] not in years:
+            continue
+        j = nxt[t + lo]
+        if j - t > W_LIFE:
+            far += 1
+        elif j >= len(m144) - 1:
+            continue
+        else:
+            lost_d += m144[j + 1] > s
+        tot += 1
+        if j > t + hi:
+            nowin += 1
+        elif m24[j + 1] > s:
+            lost += 1
+    return tot, nowin / tot, lost / tot, lost_d / tot, far / tot
+
+
+def section_delay_rule():
+    print('### W5. The delay\'s host-side rule: the confirmation deadline, and replacing a member copy\n')
+    print(f'The host needs a commitment carrying the payment confirmed by T_conf = h + fwd_delta - D - U, '
+          f'U = {W_U} (the tree path {W_TREE} + M_host {W_MHOST}: its upstream claim once it learns the '
+          f'secret). It starts at go_on_chain_by(h) = h - {W_U}; its path takes up to {W_TREE} blocks. The '
+          'member copy and the host\'s commitment spend the same channel output, so exactly one confirms.\n')
+    print('| Hint (CLAIM-SAFETY.md 9.6) | fwd_delta | D | T_conf (blocks after h) | Slack after the host\'s path |')
+    print('|---|---|---|---|---|')
+    for name, fwd, d in W_HINTS:
+        t, sl = conf_deadline(fwd, d)
+        print(f'| {name} | {fwd} | {d} | h + {t} | {sl} |')
+    print()
+    print(f'The host\'s fee to replace a member copy pinned with the largest TRUC child ({fmt(V_TRUC_CHILD)} vB) '
+          f'at a package rate a just below the market r (copy {V_CM1} vB, host child {V_HOST_CHILD} vB [E]); '
+          'the attacker pays its pin in full if it confirms, and the attack pays it only if p exceeds that:\n')
+    print('| Market r (sat/vB) | Member package at a = r - 1: its fee | The host\'s replacement fee | Its own fee without the pin |')
+    print('|---|---|---|---|')
+    for r in (2, 5, 20, 100, PEAK_24):
+        cost, pin = replace_cost(r, r - 1)
+        print(f'| {r} | {fmt(pin)} | {fmt(cost)} | {fmt(math.ceil(r * (V_CM1 + V_HOST_CHILD)))} |')
+    print()
+
+
+def section_delay_years(v_all, y_all, v_3y, y_3y):
+    print('### W4. By year: what option (iv) (no delay) costs, and the longest coinless wait (crude)\n')
+    print(f'Per release block t, R = 5, fee inside (below p_min): "no window" = no calm block (level at or '
+          f'below the copy\'s rate) between the drop and h - {M_W} (blocks t + {W_DROP + W_PATH} to t + '
+          f'{W_REL_H - M_W - 1}), so keeping p means waiting for the host or E, or giving p up; "lost after a '
+          f'calm leave" = the success then misses h ({M_W} blocks above its rate). "With the delay" = lost '
+          f'after the first calm block at any time ({D} blocks above). "Longest wait" = the longest run '
+          'above the copy\'s rate (R = 5 and 20), and the share of calm blocks at R = 0.1 (a median of 1): '
+          'the coinless exit\'s own wait, capped by the host\'s commitment or E.\n')
+    print('| Year | No window (iv) | Lost after a calm leave (iv) | (iv) total | Lost with the delay | '
+          f'With the delay, first calm block past {fmt(W_LIFE)} | '
+          'Longest wait at R = 5 (blocks; days) | at R = 20 | Calm at R = 0.1 |')
+    print('|---|---|---|---|---|---|---|---|---|')
+    c5, s5 = coinless_rates(5)
+    c20, _ = coinless_rates(20)
+    c01, _ = coinless_rates(0.1)
+    rows = [(str(y), v_all, y_all, {y}) for y in range(2017, 2024)] + \
+           [(str(y), v_3y, y_3y, {y}) for y in (2024, 2025, 2026)]
+    for name, v, yrs, years in rows:
+        _, nw, lo, ld, far = no_delay_outcomes(v, yrs, years, c5, s5)
+        w5, w20 = longest_above(v, yrs, years, c5), longest_above(v, yrs, years, c20)
+        n = sum(1 for y in yrs if y in years)
+        calm01 = sum(1 for x, y in zip(v, yrs) if y in years and x <= c01) / n
+        print(f'| {name} | {100 * nw:.2f}% | {100 * lo:.2f}% | {100 * (nw + lo):.2f}% | {100 * ld:.2f}% | '
+              f'{100 * far:.2f}% | {fmt(w5)}; {w5 / DAY:.1f} | {fmt(w20)}; {w20 / DAY:.1f} | {100 * calm01:.1f}% |')
+    print()
+    print('A year whose longest wait exceeds the factory\'s remaining life is one where the wait is capped by '
+          'the host\'s commitment or E plus the end-date hold (about 4,750 to 4,950 blocks at the 30-day term), '
+          'not by the fee market. At R = 0.1 a year with no calm block never confirms a coinless copy: E caps it.\n')
+
+
 def fingerprint(path):
     return hashlib.sha256(open(path, 'rb').read()).hexdigest()[:16]
 
@@ -1428,6 +1551,7 @@ def data_sections(series, label):
     hold_table(v_3y, '72-block series, 2024-2026')
     combo_tables(series)
     section_wayout_data(v_all, y_all, v_3y, y_3y)
+    section_delay_years(v_all, y_all, v_3y, y_3y)
 
 
 # ---------------------------------------------------------------- self-checks
@@ -1547,6 +1671,24 @@ def check():
     assert n == sum(1 for i in range(len(toy) - 25) if toy[i] <= 4)
     assert share == sum(1 for i in range(len(toy) - 25) if toy[i] <= 4 and min(toy[i + 1:i + 25]) > 4) / n
     assert longest_above(toy, yrs, {2025}, 4) == 30
+    # fix round 5: the delay's host-side deadline (CLAIM-SAFETY.md 9.6) and the replacement cost
+    assert conf_deadline(342, 144) == (144, 152) and conf_deadline(198, 144) == (0, 8)
+    assert conf_deadline(126, 72) == (0, 8) and conf_deadline(486, 144) == (288, 296)
+    assert replace_cost(5, 4) == (4_960 + 390, 4_960)
+    assert replace_cost(504, 1)[0] == 504 * 390        # a cheap pin costs the host nothing extra
+    # option (iv) on a toy series: calm, then a 300-block rise, then calm
+    toy = [1] * 400 + [9] * 300 + [1] * 600
+    yrs = [2025] * len(toy)
+    tot, nw, lo, ld, far = no_delay_outcomes(toy, yrs, {2025}, 4, 4)
+    lo_, hi_ = W_DROP + W_PATH, W_REL_H - M_W - 1
+    ts = [t for t in range(len(toy) - W_REL_H - D - 2)]
+    exp_nw = sum(1 for t in ts if min(toy[t + lo_:t + hi_ + 1]) > 4)
+    assert tot == len(ts) and abs(nw - exp_nw / tot) < 1e-12 and exp_nw > 0
+    def first_calm(i):
+        return next(j for j in range(i, len(toy)) if toy[j] <= 4)
+    exp_ld = sum(1 for t in ts if min(toy[first_calm(t + lo_) + 1:first_calm(t + lo_) + 1 + D]) > 4)
+    assert abs(ld - exp_ld / tot) < 1e-12 and 0 < exp_ld < exp_nw   # only a leave just before the rise
+    assert far == 0.0
     print('model.py --check: all checks passed')
 
 
@@ -1566,6 +1708,7 @@ def main(argv):
     section_build()
     section_capped()
     section_wayout()
+    section_delay_rule()
     if len(argv) > 2:
         series = (load_json(argv[1], 1483228800), load_json(argv[2], 1704067200))
         label = f'all-time {fingerprint(argv[1])}..., 3y {fingerprint(argv[2])}... (sha256 prefixes)'
