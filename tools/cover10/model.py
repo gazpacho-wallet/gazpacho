@@ -1359,9 +1359,27 @@ def section_wayout_data(v_all, y_all, v_3y, y_3y):
 W_TREE = 46            # (n + 1) A + (B - 1) at the 9.6 constants: the tree path's nSequence total
 W_MHOST = 8            # M_host = M_safe + M_lag (exit.md 4.3 on main)
 W_U = W_TREE + W_MHOST  # the host's time to claim upstream after it learns the secret (PM-12's reasoning)
+W_A = 6                # A = FINAL_SLACK (payment.md PM-2)
+W_B = 3                # B: the reorg allowance; rule (i) needs its commitment B deep by T_conf (fix round 6)
+W_PAY_PAD = 3          # an honest payer's PAY_PAD (payment.md, I-2's table, #361)
 W_HINTS = (("(b')", 342, 144), ("(c')", 198, 144), ("(d')", 126, 72), ("(b') + D, option (iii)", 486, 144))
-V_TRUC_CHILD = 1_000   # the largest child a TRUC parent may have (BIP 431): the member's anchor child
-V_HOST_CHILD = 150     # the host's P2A child with one wallet input and change [E]
+# fix round 6 (rev369b R5-M2): the host cannot start its path before the payment is offered, nor before
+# its own patience after the offer has run. Each row: (name, offer, patience), the offer in blocks
+# relative to h (negative: before h). The host starts at max(go_on_chain_by(h), offer + patience).
+W_SHAPES = (
+    ("I-2 as built (#361 round 1): c = L8a + A = 66, honest offer h - 69, the host's date h - 54 (15 after)",
+     -(W_TREE + W_MHOST + W_A + W_A + W_PAY_PAD), 0),
+    ("I-2 as built, the least expiry the host forwards (h = offer + L8a = offer + 60; its date 6 after)",
+     -(W_TREE + W_MHOST + W_A), 0),
+    ("9.6 (b') as merged: c = 52, offer at the least expiry h - 52, the host waits A = 6 (D-claim2-7)",
+     -(W_TREE + W_A), W_A),
+    ("9.6 (b') as merged, the host waits 15 (D-claim2-7's honest-offer patience): the binding row",
+     -(W_TREE + W_A), 15),
+    ("9.6 (b') as merged, the host waits 30 (D-claim2-7's largest option)",
+     -(W_TREE + W_A), 30),
+)
+V_TRUC_CHILD = 1_000   # TRUC_CHILD_MAX_VSIZE (Bitcoin Core policy/truc_policy.h): the member's anchor child
+V_HOST_CHILD = 150     # the host's P2A child with one wallet input and change [E] (V_COMMIT includes it)
 W_REL_H = 53           # h - release under (b'): about 52 to 55 blocks (CLAIM-SAFETY.md 9.6)
 W_DROP = 5             # the drop's grace: about 5 blocks after the release
 W_PATH = 5             # the path, d + 3 levels at nSequence 1 (exit.md 3.1): about 4 to 6 blocks in calm
@@ -1371,18 +1389,30 @@ W_LIFE = 30 * DAY      # the 30-day term: a first calm block further away than t
 def conf_deadline(fwd, d):
     """Blocks after h by which a commitment carrying the payment must confirm, so that the host's timeout
     (valid at conf + d) and, if the member claims with the secret just before it, the host's upstream claim
-    (U blocks) both fit before h_in = h + fwd. Also the slack after the host's own go-on-chain schedule:
-    it starts at go_on_chain_by(h) = h - U and its path takes up to W_TREE blocks."""
+    (U blocks) both fit before h_in = h + fwd. Also the slack after the host's own go-on-chain schedule
+    if it could start at go_on_chain_by(h) = h - U (its path takes up to W_TREE blocks): the figure of fix
+    round 5, which holds only where the payment is offered at least the patience before that date."""
     t = fwd - d - W_U
     return t, t - (-W_U + W_TREE)
+
+
+def host_slack(fwd, d, offer, patience, depth=1):
+    """Fix round 6 (rev369b R5-M2): the slack when the host starts at max(go_on_chain_by(h), offer +
+    patience), its path takes W_TREE blocks, and its commitment must be `depth` deep by T_conf (that is,
+    first confirmed by T_conf - (depth - 1)). Negative: even a perfect engine in calm confirms late."""
+    t, _ = conf_deadline(fwd, d)
+    start = max(-W_U, offer + patience)
+    return t - (depth - 1) - (start + W_TREE)
 
 
 def replace_cost(r, a, v_copy=V_CM1):
     """The host's fee to replace, by a 1-parent-1-child package (package RBF), a member copy held in
     mempools at package rate a with the largest TRUC child, when the market for confirmation by the
-    deadline is r: its own package at r, or the member package's absolute fee plus the incremental relay
-    fee over its own size if higher (BIP 125 rules 3 and 4, as package RBF applies them)."""
-    own = v_copy + V_HOST_CHILD
+    deadline is r: its own package (its commitment and P2A child, V_COMMIT) at r, or the member package's
+    absolute fee plus the incremental relay fee over its own size if higher (BIP 125 rules 3 and 4, as
+    package RBF applies them). The pin is never mined once replaced: the attacker pays nothing, the host
+    pays this (fix round 6, rev369a RC5-L1)."""
+    own = V_COMMIT
     pin = math.ceil(a * (v_copy + V_TRUC_CHILD))
     return max(math.ceil(r * own), pin + INCR * own), pin
 
@@ -1424,22 +1454,37 @@ def section_delay_rule():
     print('### W5. The delay\'s host-side rule: the confirmation deadline, and replacing a member copy\n')
     print(f'The host needs a commitment carrying the payment confirmed by T_conf = h + fwd_delta - D - U, '
           f'U = {W_U} (the tree path {W_TREE} + M_host {W_MHOST}: its upstream claim once it learns the '
-          f'secret). It starts at go_on_chain_by(h) = h - {W_U}; its path takes up to {W_TREE} blocks. The '
-          'member copy and the host\'s commitment spend the same channel output, so exactly one confirms.\n')
-    print('| Hint (CLAIM-SAFETY.md 9.6) | fwd_delta | D | T_conf (blocks after h) | Slack after the host\'s path |')
+          f'secret). Its path takes up to {W_TREE} blocks. The member copy and the host\'s commitment spend '
+          'the same channel output, so exactly one confirms.\n')
+    print('| Hint (CLAIM-SAFETY.md 9.6) | fwd_delta | D | T_conf (blocks after h) | Slack if the host could start at go_on_chain_by(h) (fix round 5) |')
     print('|---|---|---|---|---|')
     for name, fwd, d in W_HINTS:
         t, sl = conf_deadline(fwd, d)
         print(f'| {name} | {fwd} | {d} | h + {t} | {sl} |')
     print()
+    print(f'Fix round 6 (rev369b R5-M2): the host starts at max(go_on_chain_by(h) = h - {W_U}, offer + its '
+          f'patience); the slack is T_conf less the end of its path. "B deep" asks the commitment to be '
+          f'{W_B} deep by T_conf (first confirmed by T_conf - {W_B - 1}). Negative: the deadline is missed '
+          'even by a perfect engine in calm.\n')
+    print("| Shape (offer relative to h; the host's start) | Start | (b') | (b') B deep | (c'), (d') | (c'), (d') B deep |")
+    print('|---|---|---|---|---|---|')
+    for name, offer, pat in W_SHAPES:
+        start = max(-W_U, offer + pat)
+        cells = [host_slack(fwd, d, offer, pat, dep) for fwd, d in ((342, 144), (198, 144)) for dep in (1, W_B)]
+        print(f'| {name} | h - {-start} | ' + ' | '.join(str(c) for c in cells) + ' |')
+    worst_b = min(host_slack(342, 144, o, q, W_B) for _, o, q in W_SHAPES)
+    worst_c = min(host_slack(198, 144, o, q, W_B) for _, o, q in W_SHAPES)
+    print(f'\nWorst, B deep: (b\') {worst_b}, (c\')/(d\') {worst_c}. The delay is allowed only with a hint whose '
+          'slack is positive in every shape: (b\') (D-cover10-49).\n')
     print(f'The host\'s fee to replace a member copy pinned with the largest TRUC child ({fmt(V_TRUC_CHILD)} vB) '
-          f'at a package rate a just below the market r (copy {V_CM1} vB, host child {V_HOST_CHILD} vB [E]); '
-          'the attacker pays its pin in full if it confirms, and the attack pays it only if p exceeds that:\n')
-    print('| Market r (sat/vB) | Member package at a = r - 1: its fee | The host\'s replacement fee | Its own fee without the pin |')
+          f'at a package rate a just below the market r (copy {V_CM1} vB; the host\'s commitment and its P2A '
+          f'child {V_COMMIT} vB). A replaced pin is never mined: the attacker pays nothing, and the host pays '
+          'the replacement (its grief bound, D-cover10-48):\n')
+    print('| Market r (sat/vB) | The pin\'s fee at a = r - 1 (never paid if replaced) | The host\'s replacement fee | Its own fee without the pin |')
     print('|---|---|---|---|')
     for r in (2, 5, 20, 100, PEAK_24):
         cost, pin = replace_cost(r, r - 1)
-        print(f'| {r} | {fmt(pin)} | {fmt(cost)} | {fmt(math.ceil(r * (V_CM1 + V_HOST_CHILD)))} |')
+        print(f'| {r} | {fmt(pin)} | {fmt(cost)} | {fmt(math.ceil(r * V_COMMIT))} |')
     print()
 
 
@@ -1674,8 +1719,18 @@ def check():
     # fix round 5: the delay's host-side deadline (CLAIM-SAFETY.md 9.6) and the replacement cost
     assert conf_deadline(342, 144) == (144, 152) and conf_deadline(198, 144) == (0, 8)
     assert conf_deadline(126, 72) == (0, 8) and conf_deadline(486, 144) == (288, 296)
-    assert replace_cost(5, 4) == (4_960 + 390, 4_960)
-    assert replace_cost(504, 1)[0] == 504 * 390        # a cheap pin costs the host nothing extra
+    assert replace_cost(5, 4) == (4_960 + 380, 4_960)
+    assert replace_cost(504, 1)[0] == 504 * 380        # a cheap pin costs the host nothing extra
+    # fix round 6 (rev369b R5-M2): the start is max(go_on_chain_by(h), offer + patience)
+    sh = {name.split(':')[0][:12]: (o, q) for name, o, q in W_SHAPES}
+    assert [host_slack(342, 144, o, q) for _, o, q in W_SHAPES] == [152, 152, 144, 135, 120]
+    assert [host_slack(198, 144, o, q) for _, o, q in W_SHAPES] == [8, 8, 0, -9, -24]
+    assert host_slack(126, 72, -52, 15) == -9                  # (d') as (c')
+    assert host_slack(342, 144, -52, 15, W_B) == 133 and host_slack(198, 144, -52, 15, W_B) == -11
+    assert host_slack(342, 144, -69, 0, W_B) == 150 and host_slack(198, 144, -69, 0, W_B) == 6
+    # the delay is allowed only where every shape keeps positive slack at depth B: (b') yes, (c') no
+    assert min(host_slack(342, 144, o, q, W_B) for _, o, q in W_SHAPES) > 0
+    assert min(host_slack(198, 144, o, q, W_B) for _, o, q in W_SHAPES) < 0
     # option (iv) on a toy series: calm, then a 300-block rise, then calm
     toy = [1] * 400 + [9] * 300 + [1] * 600
     yrs = [2025] * len(toy)
