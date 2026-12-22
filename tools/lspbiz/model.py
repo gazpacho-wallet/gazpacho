@@ -10,7 +10,11 @@ checked in checks(). What this model adds is marked where it is defined:
   - stragglers who share a path (several stragglers in one renewal publish shared tree
     transactions once), and the extra inputs a cut adds to the next renewal (#367 8 item 10);
   - cheap-hour scheduling of the renewal and the forced exits (#368 D-feetime-3);
-  - a plain Lightning channel per user, with the same user behaviour, for comparison;
+  - a plain Lightning channel per user, with the same user behaviour, for comparison, with the
+    factory's stragglers split into the vanished (forced by both) and the late who return (forced
+    by the factory only);
+  - what an up-front seat price must cover by factory size, and the owner's Q4 alone (a joining
+    fee and per-payment fees) against each tier's break-even;
   - published prices of today's LSPs, liquidity markets and Ark, per user per year;
   - revenue sources, fixed operating costs per host tier, and the charges that break even.
 
@@ -19,7 +23,7 @@ Read only: no network, no data files, no product code. Every amount is a formula
 command line can change.
 
 usage:
-  python3 -I tools/lspbiz/model.py           every table of the document (headings A to N)
+  python3 -I tools/lspbiz/model.py           every table of the document (headings A to Q)
   python3 -I tools/lspbiz/model.py --check   self-checks only
   options: --channel SAT  --straggle P  --ownexit P  (monthly rates, 0..1)
 
@@ -69,9 +73,23 @@ LN_ANCHOR = 330          # [C] BOLT 3: each anchor output is 330 sat, funded by 
 SPLICE_VB = 139          # [E, U] a splice with no added input (Delving Bitcoin, not checked first-hand)
 
 # ---- user behaviour (the same for both, so the comparison is fair) -------------------------
-# #367's [A] rates, a month: cooperative departures 5%, stragglers (vanish; the host must force
-# them) 2% per renewal (one a month), I-2 stalls 0.5%, own unilateral exits 1%. Together 8.5% of
-# users leave a month, a tenure of about a year, and every leaver is replaced by a new user.
+# #367's [A] rates, a month: cooperative departures 5%, stragglers 2% per renewal (one a month),
+# I-2 stalls 0.5%, own unilateral exits 1%. Every leaver is replaced by a new user.
+# A straggler is one of two kinds, and only one of them costs a plain channel anything [A]:
+#   - VANISHED: gone for good. The factory forces it; a plain-channel LSP force-closes it too.
+#     A monthly rate, so a renewal every L days carries VANISH x L / 30 of them.
+#   - LATE: misses the renewal and its grace windows but comes back. The factory must still force
+#     it (1242/2: "If you miss all the above payment windows, your account will be closed and funds
+#     will be moved onchain"); a plain channel's user who is offline for a while costs nothing.
+#     A rate per renewal. The member rejoins a later factory, which costs no transaction of its own.
+# #367's 2% a renewal at 30 days is split evenly [A]: 1% vanished a month and 1% late a renewal.
+VANISH = 0.01
+LATE = 0.01
+
+
+def straggle_rate(active_days=MONTH, vanish=VANISH, late=LATE):
+    """Stragglers per renewal: the vanished of the factory's life plus the late of one renewal."""
+    return vanish * active_days / MONTH + late
 
 # ---- published prices (per user, for inbound liquidity of c sat) ---------------------------
 PHOENIX_PCT = 0.01        # [P] phoenix.acinq.co/content/faq.md: liquidity "1% + mining fees"
@@ -113,7 +131,14 @@ RETURNS = (0.0, 0.10, 0.20)
 # branch griefing-audit): at least one calm-market forced exit (a straggler at 1 sat/vB, checked), so
 # a seat that is abandoned on purpose has paid for its own exit. A refundable deposit would not do
 # this: it goes back to the member, the griefer included, and prices nothing.
-DEFAULTS = {"small": (3_500, 1_000), "mid": (3_500, 350), "large": (3_500, 350)}
+# The joining fee is taken from the member's first settled payment (term 64 as today, within owner
+# decision 7 and Q4), at the Everyday preset's ceiling (Q3, 2,000). A seat that never settles a
+# payment pays nothing (D-lspbiz-17). The monthly fee is a proposed term (D-lspbiz-7), set so that
+# each tier breaks even with no routing income and no yield.
+Q3_JOIN_MAX = 2_000
+DEFAULTS = {"small": (Q3_JOIN_MAX, 1_100), "mid": (Q3_JOIN_MAX, 500), "large": (Q3_JOIN_MAX, 500)}
+ROUTING_PPM, ROUTING_BASE = 2_500, 1   # the Everyday preset's ceiling, 1 sat + 2,500 ppm (Q3)
+
 FLOAT_MONTHS = 1          # [A] the on-chain fee float held outside the channels: a month's spend
 
 
@@ -284,10 +309,25 @@ def prices_year(f, price, c=H.CHANNEL_SAT):
 
 
 # ---------------------------------------------------------------- revenue
+def routing_month():
+    """[A] the member's sends at the Everyday preset's ceiling, sat a month."""
+    return PAYMENTS_OUT * (ROUTING_BASE + PAYMENT_AVG * ROUTING_PPM / 1e6)
+
+
+def seat_cover(n, f=1):
+    """The smallest up-front seat price (to 100 sat) that pays the costliest thing one seat can make
+    the host do in a market at f, in a factory of n members: a straggler forced out, an I-2 stall
+    (one payment) forced out, or the host's share of the seat's own exit. At f = 1 this is the
+    calm-market cover D-grief-1 asks for."""
+    fx = make(n, f)
+    worst = max(fx.straggler(f), fx.stall(f), fx.own_exit(f))
+    return -(-int(round(worst)) // 100) * 100
+
+
 def revenue_examples(price):
     """Each revenue source with a plain example, per member per month (sat), and who pays."""
     out_vol = PAYMENTS_OUT * PAYMENT_AVG
-    routing = PAYMENTS_OUT * (1 + PAYMENT_AVG * 2_500 / 1e6)
+    routing = routing_month()
     return [
         ("Routing fee on sends, a signed quote within terms 66/68 (OD-15)",
          f"{PAYMENTS_OUT} payments of {PAYMENT_AVG:,} sat at 1 sat + 2,500 ppm (the Everyday "
@@ -296,13 +336,22 @@ def revenue_examples(price):
          f"{RECEIVED:,} sat received at 0.25%", "the member, from what it receives",
          RECEIVED * 0.0025),
         ("Joining fee (term 64), spread over a stay",
-         f"3,500 sat, paid up front by Lightning before signing (D-grief-1), over {TENURE_MONTHS} "
-         "months", "the member, once, before it holds a seat", 3_500 / TENURE_MONTHS),
-        ("Refundable minimum deposit (the designer's 1242/2)",
+         f"{Q3_JOIN_MAX:,} sat (the Everyday ceiling), taken from the first settled payment, over "
+         f"{TENURE_MONTHS} months", "a new member, once, from what it first receives; a seat that "
+         "never settles a payment pays nothing", Q3_JOIN_MAX / TENURE_MONTHS),
+        ("Joining fee paid up front, before signing (would end free seats: owner decision 7)",
+         f"{seat_cover(32):,} sat (32 members) or {seat_cover(64):,} (64), one calm-market forced "
+         f"exit, over {TENURE_MONTHS} months", "every new member, griefer included, before it holds "
+         "a seat", seat_cover(32) / TENURE_MONTHS),
+        ("Initial fee deducted from a required minimum deposit (the designer's 1242/2)",
+         f"{Q3_JOIN_MAX:,} sat deducted as the deposit arrives; sending disabled until it is reached",
+         "a new member, from what it first receives; a seat that never deposits pays nothing",
+         Q3_JOIN_MAX / TENURE_MONTHS),
+        ("Refundable minimum deposit, nothing deducted (the designer's 1242/2)",
          "any amount the seat must hold before it counts, returned in full", "nobody: it goes back "
          "to the member, a griefer included, so it prices nothing (GRIEFING-AUDIT M2)", 0.0),
         ("Monthly maintenance fee at each renewal (the move fee; not a term yet)",
-         "300 sat at each move", "the member, from its balance, at each renewal", 300.0),
+         "500 sat at each move", "the member, from its balance, at each renewal", 500.0),
         ("Inbound liquidity sale (real 1.0's sales)",
          "100,000 sat of extra room at 1% once a year", "the member who buys", 1_000 / YEAR),
         ("The host's own public-channel fees on payments into the factory",
@@ -337,16 +386,46 @@ def tier_charge(tier, f, price, ret, channel=H.CHANNEL_SAT, yield_=0.0):
             - H.working_capital(fx) * yield_ * MONTH / 365)
 
 
-def plain_charge(tier, f, price, ret, channel=H.CHANNEL_SAT, yield_=0.0):
+def plain_charge(tier, f, price, ret, channel=H.CHANNEL_SAT, yield_=0.0, straggle=VANISH):
     """The same charge for an LSP with the same users and fixed costs but one plain channel per
     user (plain_year): its spend, its watcher and fixed costs, and the return on the channel's
-    capital plus a month's spend as float."""
+    capital plus a month's spend as float. It schedules in the tier's cheap hours, as the factory
+    host does, and force-closes only the vanished (a late user costs it nothing)."""
     t = TIERS[tier]
-    spend = plain_year(f, price, channel)["total"] / YEAR
+    spend = plain_year(f, price, channel, straggle=straggle, cheap=t["cheap"])["total"] / YEAR
     members = t["factories"] * t["members"]
     fixed = H.sat(t["fixed_usd"], price) / members + H.sat(H.HOST_WATCH_USD, price)
     capital = channel + FLOAT_MONTHS * spend
     return spend + fixed + capital * ret * MONTH / 365 - channel * yield_ * MONTH / 365
+
+
+def charged(tier, join=None, monthly=None, routing=False, tenure=TENURE_MONTHS):
+    """What a configuration collects per member a month (sat): the joining fee over the stay, the
+    monthly fee and, if asked, the member's sends at the Everyday ceiling."""
+    j, m = DEFAULTS[tier]
+    j = j if join is None else join
+    m = m if monthly is None else monthly
+    return j / tenure + m + (routing_month() if routing else 0.0)
+
+
+def max_fee_level(tier, income, price=1e5, channel=H.CHANNEL_SAT, yield_=0.0):
+    """The highest market fee (to 0.5 sat/vB, up to 50) at which `income` a month still breaks
+    even for the tier; 0 if it never does."""
+    best = 0.0
+    f = 1.0
+    while f <= 50:
+        if income >= tier_charge(tier, f, price, 0, channel, yield_):
+            best = f
+        f += 0.5
+    return best
+
+
+def yield_needed(tier, income, f=5, price=1e5, channel=H.CHANNEL_SAT):
+    """The yearly yield on the room (routing, sales; other than the members' own send fees) at
+    which `income` a month breaks even for the tier. tier_charge is linear in the yield."""
+    b0 = tier_charge(tier, f, price, 0, channel)
+    per = b0 - tier_charge(tier, f, price, 0, channel, yield_=0.01)
+    return max(0.0, (b0 - income) / per / 100)
 
 
 def tier_min_channel(tier, f, price, share, ret=0.0):
@@ -395,11 +474,26 @@ def checks():
                 c = [tier_charge(tier, f, price, r) for r in RETURNS]
                 assert c == sorted(c)
             assert tier_charge("small", f, price, 0) >= tier_charge("mid", f, price, 0), (f, price)
-    # the proposed defaults break even at 5 sat/vB and $100k with no routing, and the joining fee
-    # pays at least one calm-market forced exit (a straggler at 1 sat/vB, the tier's factory)
-    for tier, (join, monthly) in DEFAULTS.items():
-        assert join / TENURE_MONTHS + monthly >= tier_charge(tier, 5, 1e5, 0), tier
-        assert join >= make(TIERS[tier]["members"], 1).straggler(1), tier
+    # the proposed defaults break even at 5 sat/vB and $100k with no routing and no yield
+    for tier in DEFAULTS:
+        assert charged(tier) >= tier_charge(tier, 5, 1e5, 0), tier
+    # an up-front seat price sized by seat_cover pays every calm-market forced exit one seat can
+    # cause in a factory of that size: a straggler, a stall (the costliest) and an own exit
+    for n in (16, 32, 64, 256):
+        fx = make(n, 1)
+        c = seat_cover(n)
+        assert c >= fx.straggler(1) and c >= fx.stall(1) and c >= fx.own_exit(1), n
+    assert seat_cover(64) >= 3_869  # the stall at 64 members, rev372 M1
+    # stragglers split: at 30 days the factory's straggler rate is #367's 2%
+    assert abs(straggle_rate() - H.STRAGGLE) < 1e-12
+    # a plain channel with only the vanished forced costs less than with every straggler forced
+    for f in FEES:
+        assert plain_year(f, 1e5, straggle=VANISH)["total"] < plain_year(f, 1e5)["total"]
+    # the owner's Q4 alone: yield_needed is where it breaks even
+    for tier in TIERS:
+        q4 = charged(tier, monthly=0, routing=True)
+        y = yield_needed(tier, q4)
+        assert abs(tier_charge(tier, 5, 1e5, 0, yield_=y) - q4) < 1e-6 or y == 0, tier
     return True
 
 
@@ -495,6 +589,8 @@ SENS = [
     ("life 90 + 3 days, stragglers per renewal as #367 (2%)", {}, {"active_days": 90}),
     ("life 90 + 3 days, stragglers 6% a renewal (2% a month)", {},
      {"active_days": 90, "straggle": 0.06}),
+    ("life 90 + 3 days, stragglers 2%, own exits 2% a month (leavers between renewals go alone)",
+     {}, {"active_days": 90, "ownexit": 0.02}),
     ("cheap hours, nightly (16%)", {}, {"cheap": CHEAP_NIGHTLY}),
     ("cheap hours, weekly slot (26%)", {}, {"cheap": CHEAP_WEEKLY}),
     ("256 members, 90 + 3 days, nightly, stragglers 1.5% a renewal (0.5% a month)", {"n": 256},
@@ -537,14 +633,16 @@ def table_yield():
 
 def table_plain():
     print("\n## E. One plain channel per user: what the LSP spends on chain a year per seat (sat)")
-    print("Same users as the factory: 8.5% leave a month and are replaced. The LSP opens and funds "
-          "each channel. Capital and the watcher are the same as the factory's and left out.\n")
+    print("Same users as the factory: 7.5% leave a month and are replaced (1% of them vanish and are "
+          "force-closed); the factory's 1% late a renewal costs a plain channel nothing. The LSP "
+          "opens and funds each channel. Capital and the watcher are the same as the factory's and "
+          "left out.\n")
     head("f", "Opens", "Cooperative closes", "Forced closes", "Stalls", "Own closes", "Total",
          "Total, batched opens", "with one splice a year")
     for f in FEES:
-        p = plain_year(f, 1e5)
-        b = plain_year(f, 1e5, batched=True)
-        s = plain_year(f, 1e5, splices=1)
+        p = plain_year(f, 1e5, straggle=VANISH)
+        b = plain_year(f, 1e5, straggle=VANISH, batched=True)
+        s = plain_year(f, 1e5, straggle=VANISH, splices=1)
         row(f, fmt(p["opens"]), fmt(p["coop"]), fmt(p["forced"]), fmt(p["stall"]), fmt(p["own"]),
             fmt(p["total"]), fmt(b["total"]), fmt(s["total"]))
 
@@ -552,33 +650,40 @@ def table_plain():
 def table_compare():
     print("\n## F. The factory against a plain channel, per user per year (sat; $100k)")
     print("On-chain and security spend only: the capital on the receiving room is the same in both "
-          "(the factory's extra locked overhead is in its column), and so is the watcher.\n")
+          "(the factory's extra locked overhead is in its column), and so is the watcher. The "
+          "factory forces every straggler, 2% a renewal; the plain channel force-closes only the "
+          "vanished, 1% a month. A late member who returns costs the plain channel nothing.\n")
     head("Members", "f", "Factory, #367's count", "Factory, shared paths",
          "Factory, shared + nightly", "Plain channel", "Plain, batched opens", "Plain, nightly",
-         "Factory / plain", "Factory / plain, both nightly")
+         "Factory / plain", "Factory / plain, both nightly", "If every straggler vanished")
+    w = H.sat(H.HOST_WATCH_USD, 1e5)
     for n in (16, 64, 256):
         for f in FEES:
             fx = make(n, f)
-            w = H.sat(H.HOST_WATCH_USD, 1e5)
             a = YEAR * (host_month(fx, f, 1e5, shared=False)["total"] - w)
             b = YEAR * (host_month(fx, f, 1e5)["total"] - w)
             c = YEAR * (host_month(fx, f, 1e5, cheap=CHEAP_NIGHTLY)["total"] - w)
-            p = plain_year(f, 1e5)["total"]
-            pb = plain_year(f, 1e5, batched=True)["total"]
-            pc = plain_year(f, 1e5, cheap=CHEAP_NIGHTLY)["total"]
-            row(n, f, fmt(a), fmt(b), fmt(c), fmt(p), fmt(pb), fmt(pc), f"{b / p:.1f}x",
-                f"{c / pc:.1f}x")
+            p = plain_year(f, 1e5, straggle=VANISH)["total"]
+            pb = plain_year(f, 1e5, straggle=VANISH, batched=True)["total"]
+            pc = plain_year(f, 1e5, straggle=VANISH, cheap=CHEAP_NIGHTLY)["total"]
+            pv = plain_year(f, 1e5)["total"]
+            row(n, f, fmt(a), fmt(b), fmt(c), fmt(p), fmt(pb), fmt(pc), f"{b / p:.2f}x",
+                f"{c / pc:.2f}x", f"{b / pv:.2f}x")
     print()
-    head("Members", "f", "Factory: 90 + 3 days, vanishing 0.5% a month (1.5% a renewal), nightly",
-         "Plain channel, vanishing 0.5% a month, nightly", "Factory / plain")
-    for n in (16, 64, 256):
-        for f in FEES:
-            fx = make(n, f)
-            w = H.sat(H.HOST_WATCH_USD, 1e5)
-            b = YEAR * (host_month(fx, f, 1e5, straggle=0.015, active_days=90,
-                                 cheap=CHEAP_NIGHTLY)["total"] - w)
-            p = plain_year(f, 1e5, straggle=0.005, cheap=CHEAP_NIGHTLY)["total"]
-            row(n, f, fmt(b), fmt(p), f"{b / p:.2f}x")
+    head("Life", "Vanished a month", "Late a renewal", "Members", "Factory at f = 5",
+         "Plain at f = 5", "Factory / plain, f = 1", "f = 5", "f = 20")
+    for life, v, late in ((30, 0.01, 0.01), (30, 0.02, 0.01), (30, 0.02, 0.0), (90, 0.005, 0.01),
+                          (90, 0.005, 0.0)):
+        for n in (16, 64, 256):
+            vals = {}
+            for f in FEES:
+                fx = make(n, f)
+                b = YEAR * (host_month(fx, f, 1e5, straggle=straggle_rate(life, v, late),
+                                     active_days=life, cheap=CHEAP_NIGHTLY)["total"] - w)
+                p = plain_year(f, 1e5, straggle=v, cheap=CHEAP_NIGHTLY)["total"]
+                vals[f] = (b, p)
+            row(f"{life} + 3 days", f"{v:.1%}", f"{late:.0%}", n, fmt(vals[5][0]), fmt(vals[5][1]),
+                *(f"{vals[f][0] / vals[f][1]:.2f}x" for f in FEES))
 
 
 def table_prices():
@@ -620,13 +725,15 @@ def table_charges():
 
 def table_charges_yield():
     print("\n## K. The same, less routing and sale income on the working capital, and against a "
-          "plain-channel LSP (sat a month; $100k; f = 5)\n")
+          "plain-channel LSP (sat a month; $100k; f = 5; the plain LSP in the tier's cheap hours)\n")
     head("Tier", "Yield 0%: break even", "10%", "20%", "Yield 4%: break even", "10%", "20%",
-         "Plain-channel LSP, same users: break even", "10%, 4% yield")
+         "Plain-channel LSP, same users: break even", "10%, 4% yield",
+         "Plain, if every straggler vanished: break even")
     for tier in TIERS:
         a = [tier_charge(tier, 5, 1e5, r) for r in RETURNS]
         b = [tier_charge(tier, 5, 1e5, r, yield_=0.04) for r in RETURNS]
-        p = [plain_charge(tier, 5, 1e5, 0), plain_charge(tier, 5, 1e5, 0.10, yield_=0.04)]
+        p = [plain_charge(tier, 5, 1e5, 0), plain_charge(tier, 5, 1e5, 0.10, yield_=0.04),
+             plain_charge(tier, 5, 1e5, 0, straggle=H.STRAGGLE)]
         row(tier, *(fmt(x) for x in a), *(fmt(x) for x in b), *(fmt(x) for x in p))
 
 
@@ -643,17 +750,46 @@ def table_minchan():
         row(tier, *cells)
 
 
+def table_q4():
+    print("\n## Q. The owner's Q4 alone: a joining fee and per-payment fees, no monthly fee "
+          "(f = 5, $100k)")
+    print(f"Joining fee {Q3_JOIN_MAX:,} (the Everyday ceiling) over {TENURE_MONTHS} months, plus "
+          "the member's sends at the ceiling. The yield is on the room, from routing and sales "
+          "other than the members' own send fees (D-lspbiz-16).\n")
+    head("Tier", "channel_sat", "Q4 collects a month", "Break even, no yield", "2% yield",
+         "4% yield", "Q4 breaks even from a yield of", "Up to f, at 4% yield")
+    for tier in TIERS:
+        q4 = charged(tier, monthly=0, routing=True)
+        for c in (100_000, 250_000):
+            b = [tier_charge(tier, 5, 1e5, 0, c, yield_=y) for y in (0.0, 0.02, 0.04)]
+            row(tier, fmt(c), fmt(q4), *(fmt(x) for x in b), f"{yield_needed(tier, q4, channel=c):.1%}",
+                f"{max_fee_level(tier, q4, channel=c, yield_=0.04):g}")
+
+
+def table_seat():
+    print("\n## P. What an up-front seat price must cover: the costliest thing one seat can make the "
+          "host pay, by factory size (sat)\n")
+    head("Members", "f", "Straggler forced", "I-2 stall forced (one payment)",
+         "Own exit (host's share)", "Seat cover (to 100)")
+    for n in (16, 32, 64, 256):
+        for f in (1, 5):
+            fx = make(n, f)
+            row(n, f, fmt(fx.straggler(f)), fmt(fx.stall(f)), fmt(fx.own_exit(f)),
+                fmt(seat_cover(n, f)))
+
+
 def table_defaults():
     print("\n## M. Proposed default charges, per member, against each tier's break even "
           "(f = 5, $100k, channel_sat 100,000)\n")
     head("Tier", "Joining fee (term 64)", "Monthly fee at renewal", "Charged a month, no routing",
-         "with routing at 1 sat + 2,500 ppm", "Break even", "10% on capital", "20% on capital")
-    plan = DEFAULTS
-    routing = revenue_examples(1e5)[0][3]
-    for tier, (join, monthly) in plan.items():
-        got = join / TENURE_MONTHS + monthly
+         "with routing at 1 sat + 2,500 ppm", "Break even", "10% on capital", "20% on capital",
+         "Breaks even up to f, no routing", "with routing", "No routing, 24-month stay")
+    for tier, (join, monthly) in DEFAULTS.items():
+        got, gotr = charged(tier), charged(tier, routing=True)
         c = [tier_charge(tier, 5, 1e5, r) for r in RETURNS]
-        row(tier, fmt(join), fmt(monthly), fmt(got), fmt(got + routing), *(fmt(x) for x in c))
+        row(tier, fmt(join), fmt(monthly), fmt(got), fmt(gotr), *(fmt(x) for x in c),
+            f"{max_fee_level(tier, got):g}", f"{max_fee_level(tier, gotr):g}",
+            fmt(charged(tier, tenure=24)))
 
 
 def table_channel_tier():
@@ -702,8 +838,8 @@ def main(argv):
     checks()
     for t in (table_decompose, table_event_parts, table_sensitivity, table_yield, table_plain,
               table_compare, table_prices, table_revenue, table_tiers, table_charges,
-              table_charges_yield, table_minchan, table_defaults, table_ark_note,
-              table_channel_tier):
+              table_charges_yield, table_minchan, table_seat, table_q4, table_defaults,
+              table_ark_note, table_channel_tier):
         t()
     return 0
 
