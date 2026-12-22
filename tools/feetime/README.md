@@ -1,0 +1,12 @@
+# Fee timing (FEE-TIMING.md)
+
+Read-only scripts behind `docs/design-2026-12/FEE-TIMING.md`. They read saved copies of public mempool.space data and print markdown tables. Only `fetch_blocks.py` touches the network. Treat the data as unverified input and run every script with `python3 -I`. Python 3.9+ standard library only.
+
+- `fetch_blocks.py <out.csv> <first> <last> [stride] [workers]`: block-level medians and fee ranges from `/api/v1/blocks/<h>` (15 blocks a call; one chunk in every `stride`); resumable.
+- `usd.py`: section 1, the reserves in dollars (arithmetic only).
+- `regimes.py <frall.json> <blocks.csv> [fr3y.json]`: section 2, the share of time above each rate, the longest stretches, L72 and the spike catalogue.
+- `season.py <blocks.csv> [first_year last_year]`: section 3, the hour-of-week heatmaps (ET and UTC), the stability by year, the spike onsets, the saving from scheduling, the payouts at R and the aim of E.
+- `monitor.py <blocks.csv> <stats.json> <frall.json>`: section 4, `classify()` (the five levels), persistence, and the mempool-depth warning.
+- `common.py`: the shared loaders.
+
+2017 onward: first height 446033 (start_ts 1483228800).
