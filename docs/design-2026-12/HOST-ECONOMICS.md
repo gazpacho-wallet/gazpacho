@@ -15,17 +15,17 @@ For the standard factory (the solo tree, `channel_sat` 100,000, T1's shapes), at
 | Working capital: the member's usable receiving room | 98,685 | $98.69 | locked, returned; it earns |
 | Overhead locked: P(R) 865, tree fees and anchors 900, the channel's fee and anchors to R 1,315 | 3,080 | $3.08 | locked, returned; security |
 | **Locked in all** | **101,765** | **$101.77** | |
-| Host overhead a month: capital on the locked overhead, LH-1, the renewal share, forced exits (I-2 included), own exits, the watcher | 312 | $0.31 | 3.75% of the channel a year |
+| Host overhead a month: capital on the locked overhead, LH-1, the renewal share, forced exits (I-2 included), own exits, the watcher | 311 | $0.31 | 3.73% of the channel a year |
 | Member overhead a month: its tower and its own exit's fees | 107 | $0.11 | 2.56% of its balance a year |
 | Working capital's own cost a month at 5% (priced into earnings, not overhead) | 406 | $0.41 | |
 
-- **Overhead is small in stock, not in flow.** What the host locks above the working capital is 3,080 sat (3.08% of the channel), all returned. What it spends is the issue: 312 sat a month, of which forced exits are 150 and the renewal share 77. Against plausible earnings of 1% / 4% / 10% a year on the working capital [A], that is **385% / 96% / 39% of earnings**: at T1's 100,000-sat channel and 5 sat/vB, a host earning 4% spends nearly all of it on security.
-- **The smallest sensible starter channel** at $100k and 5 sat/vB, 16 members (section 4): overhead under **5% a year from about 75,000 sat (host) and 52,000 (member); under 2% from 195,000 and 129,000; under 1% from 426,000 and 257,000.** A host earning 4% covers its overhead from about 95,000 sat. **So about 195,000 sat is the smallest channel that keeps both sides under 2%; below about 75,000 small channels stop being viable** (D-hostecon-11).
+- **Overhead is small in stock, not in flow.** What the host locks above the working capital is 3,080 sat (3.08% of the channel), all returned. What it spends is the issue: 311 sat a month, of which forced exits are 148 and the renewal share 77. Against plausible earnings of 1% / 4% / 10% a year on the working capital [A], that is **383% / 96% / 38% of earnings**: at T1's 100,000-sat channel and 5 sat/vB, a host earning 4% spends nearly all of it on security.
+- **The smallest sensible starter channel** at $100k and 5 sat/vB, 16 members (section 4): overhead under **5% a year from about 74,000 sat (host) and 52,000 (member); under 2% from 194,000 and 129,000; under 1% from 424,000 and 257,000.** A host earning 4% covers its overhead from about 95,000 sat. **So about 195,000 sat is the smallest channel that keeps both sides under 2%; below about 75,000 small channels stop being viable** (D-hostecon-11).
 - **Why small channels stop:** nearly every overhead item is a fixed number of sats per member, whatever the channel: a forced exit publishes the same 587-vB path for a 20,000-sat channel as for a 1,000,000-sat one, the renewal share and the tower are the same, and only the capital terms scale. So overhead as a share falls as 1 / channel.
-- **Fees move it most:** at 20 sat/vB, a year of that market needs 284,000 (host, 5%) and 745,000 (2%); at 100 sat/vB more than 1,330,000. A spike month is not a year, but **in a sustained high-fee market small channels are not viable** unless members renew rather than straggle.
-- **The levers, by how far they move the host's 2% channel at 5 sat/vB** (section 4.2): the straggler rate (0% instead of 2% per renewal: 195,000 to 123,000; 5%: 304,000), the factory's life (60 + 3 days, one renewal every two months: 129,000), own exits (0%: 163,000), I-2's stall rate (0%: 170,000; 2%: 270,000), the tree's shape (16 members as [4, 4, 3]: 179,000); for the member, its tower (its own tower: 9,000). Within the owner's R of 2 to 5, R barely helps (R = 2: 210,000); outside it, R = 10 hurts (332,000).
+- **Fees move it most:** at 20 sat/vB, a year of that market needs 284,000 (host, 5%) and 744,000 (2%); at 100 sat/vB more than 1,330,000. A spike month is not a year, but **in a sustained high-fee market small channels are not viable** unless members renew rather than straggle.
+- **The levers, by how far they move the host's 2% channel at 5 sat/vB** (section 4.2): the straggler rate (0% instead of 2% per renewal: 194,000 to 122,000; 5%: 303,000), the factory's life (60 + 3 days, one renewal every two months: 128,000), own exits (0%: 162,000), I-2's stall rate (0%: 170,000; 2%: 266,000), the tree's shape (16 members as [4, 4, 3]: 178,000); for the member, its tower (its own tower: 9,000). Within the owner's R of 2 to 5, R barely helps (R = 2: 209,000); outside it, R = 10 hurts (331,000).
 - **The bitcoin price** matters only for dollar-priced costs (the member's tower, the host's watcher): every sat figure is the same at $50k, $100k and $200k, so the host's smallest channel moves by at most 11% between $50k and $200k; in calm markets the member's halves each time the price doubles (its tower, priced in dollars, is most of its overhead), and at 20 and 100 sat/vB it moves far less.
-- **The reserves do not fix it; pricing and renewal attendance do** (section 5). The locked reserves cost about 13 sat a month (26 with LH-1's longer life); the rest is spent on chain. A charge at each renewal (the proposed move fee, `LADDERING-DESIGN.md` 9) of 2,000 sat [A] would cover 312 sat a month 6.4 times at 5 sat/vB, but a member whose balance is at most the move fee does not renew, so a move fee also makes stragglers: it must stay small against balances, or the overhead goes into per-payment fees (D-hostecon-13).
+- **The reserves do not fix it; pricing and renewal attendance do** (section 5). The locked reserves cost about 13 sat a month (26 with LH-1's longer life); the rest is spent on chain. A charge at each renewal (the proposed move fee, `LADDERING-DESIGN.md` 9) of 2,000 sat [A] would cover 311 sat a month 6.4 times at 5 sat/vB, but a member whose balance is at most the move fee does not renew, so a move fee also makes stragglers: it must stay small against balances, or the overhead goes into per-payment fees (D-hostecon-13).
 - **Do we track it? No** (section 8): nothing reports host capital, overhead spent, or exit and stall rates.
 
 Tags as in this folder's README: [C] code or spec, [S] the designer, [R] our arithmetic, [A] an assumption, [E] an estimate, [M] measured.
@@ -84,7 +84,7 @@ Tags as in this folder's README: [C] code or spec, [S] the designer, [R] our ari
   - above R: a 153-vB P2A child per transaction at the market, less the 240-sat anchor it spends [C: `TOWER-FEE.md` 1, branch `tower-fee`];
   - the sweep, about 137 vB at the market [E, from `channel.md` 6.3's C_sweep].
 - **The path is not optional.** In the solo tree a straggler's channel is an output of a last tree transaction it shares with a sibling, and every output above it needs the straggler's signature. The host MUST cut deep enough to carry every member who came (`LADDERING-DESIGN.md` 7.2 item 3), so carrying the siblings publishes the straggler's whole path anyway (7.3: "the kickoffs that isolate it plus its push-out"). What the host still chooses is the last step: its commitment and sweep (48,700 sat at 100 sat/vB), or leaving the channel output to pay out at E, which loses its side of the channel and P(R) (about 100,900 at b = 0). Forcing is the cheaper below about 200 sat/vB. `model.py`'s "straggler" is the path plus the cheaper of the two. Only a whole factory left to E, with no member carried, avoids the path; that is the failure path, about 101,800 per member.
-- **I-2's patience** (round 2) [C: `spec/payment.md` D-claim2-7, #361, branch `claim-build-2`]: after I-2 the member's window and the host's date are ordered with a margin, and **an honest host force-exits a member that stalls between commit and release for more than 9 blocks (15 blocks from an honest offer, 6 at the least expiry)**, where before I-2 it waited about a day (153 and 144 blocks). A stall is costed apart from a straggler: the payment's expiry is coming, so leaving the channel to E is no choice, and the host's commitment carries the payment output (+43 vB) and needs its HTLC-timeout (about 219 vB, fee 0, `CLAIM-SAFETY.md` 9) with a child at the market: 7,640 sat at 5 sat/vB and 194,800 at 100 (16 members), against a straggler's 5,565 and 153,300. How often it happens is unmeasured; the model adds **0.5% of members a month** to the 2% stragglers [A, D-hostecon-6], and section 4.2 shows 0% and 2%.
+- **I-2's patience** (round 2) [C: `spec/payment.md` D-claim2-7, #361, branch `claim-build-2`]: after I-2 the member's window and the host's date are ordered with a margin, and **an honest host force-exits a member that stalls between commit and release for more than 9 blocks (15 blocks from an honest offer, 6 at the least expiry)**, where before I-2 it waited about a day (153 and 144 blocks). A stall is costed apart from a straggler: the payment's expiry is coming, so leaving the channel to E is no choice, and the host's commitment carries the payment output (+43 vB) and needs its HTLC-timeout (about 219 vB, fee 0, `CLAIM-SAFETY.md` 9) with a child at the market: 7,310 sat at 5 sat/vB and 194,470 at 100 (16 members), against a straggler's 5,565 and 153,300. How often it happens is unmeasured; the model adds **0.5% of members a month** to the 2% stragglers [A, D-hostecon-6], and section 4.2 shows 0% and 2%.
 
 ### 2.6 Towers and watchers
 
@@ -103,7 +103,7 @@ Tags as in this folder's README: [C] code or spec, [S] the designer, [R] our ari
 - **Spare in the factory: none.** The solo tree has no spare (`terms.md` 4.2b). Spare rule 1's S_min(R) = P(R) + 546 (799 sat at 0.1 sat/vB) applies only to saved leaf-pair trees (MT-78) [C].
 - **The member's opt-in host reserve** (`require_host_reserve`, OD-16 (b)): C_leaf at the member's planning rate, 2,337 sat at 10 sat/vB, off by default. It is held on the host's side of the channel: **no extra capital, but that much less receiving room** for that member [C: `channel.md` 7.2; `terms.md` 4.2a].
 - **Outside the channels, the host keeps** [R, E; not tracked anywhere]:
-  - an **on-chain fee float** for the day's renewal transaction and for children on forced exits above R. Its expected draw at 2% stragglers per renewal plus 0.5% I-2 stalls a month is 69 / 150 / 808 / 4,040 sat per member a month at 1 / 5 / 20 / 100 sat/vB (16 members); a float sized for a spike month is several times that;
+  - an **on-chain fee float** for the day's renewal transaction and for children on forced exits above R. Its expected draw at 2% stragglers per renewal plus 0.5% I-2 stalls a month is 67 / 148 / 806 / 4,038 sat per member a month at 1 / 5 / 20 / 100 sat/vB (16 members); a float sized for a spike month is several times that;
   - nothing extra for the **next rung's funding**: the combined transaction funds it from the dying rung's output, and a partial cut from the closable outputs (`LADDERING-DESIGN.md` 5.3, 7.2); but the absent members' uncut outputs stay locked until they are forced out or paid at E;
   - **public-network channels** to route members' payments in and out. A member receiving 50,000 sat inside the factory needs 50,000 of the host's inbound room on its public channels. This is ordinary LSP liquidity, not modelled here.
 
@@ -142,18 +142,18 @@ R = #363's rule at that market unless fixed. Forced exit: the member's whole pat
 
 | Members | f | R | Rotation share (per life) | Own exit (host's prepaid) | Forced exit | Straggler (path + the cheaper of force and E) | I-2 stall forced out (with its payment output) | Whole factory left to E: working capital lost | and overhead lost |
 |---|---|---|---|---|---|---|---|---|---|
-| 4 | 1 | 2 | 147 | 1,872 | 1,919 | 1,919 | 2,377 | 99,276 | 1,644 |
-| 4 | 5 | 5 | 278 | 3,465 | 4,060 | 4,060 | 6,135 | 98,685 | 2,986 |
-| 4 | 20 | 5 | 930 | 3,465 | 22,540 | 22,540 | 30,840 | 98,685 | 2,986 |
-| 4 | 100 | 5 | 4,410 | 3,465 | 112,700 | 112,700 | 154,200 | 98,685 | 2,986 |
-| 16 | 1 | 2 | 40 | 2,618 | 2,665 | 2,665 | 3,123 | 99,276 | 1,691 |
-| 16 | 5 | 5 | 77 | 4,970 | 5,565 | 5,565 | 7,640 | 98,685 | 3,080 |
-| 16 | 20 | 5 | 264 | 4,970 | 30,660 | 30,660 | 38,960 | 98,685 | 3,080 |
-| 16 | 100 | 5 | 1,259 | 4,970 | 153,300 | 153,300 | 194,800 | 98,685 | 3,080 |
-| 64 | 1 | 2 | 13 | 3,364 | 3,411 | 3,411 | 3,869 | 99,276 | 1,703 |
-| 64 | 5 | 5 | 27 | 6,475 | 7,070 | 7,070 | 9,145 | 98,685 | 3,104 |
-| 64 | 20 | 5 | 98 | 6,475 | 38,780 | 38,780 | 47,080 | 98,685 | 3,104 |
-| 64 | 100 | 5 | 477 | 6,475 | 193,900 | 193,900 | 235,400 | 98,685 | 3,104 |
+| 4 | 1 | 2 | 147 | 1,872 | 1,919 | 1,919 | 2,047 | 99,276 | 1,644 |
+| 4 | 5 | 5 | 278 | 3,465 | 4,060 | 4,060 | 5,805 | 98,685 | 2,986 |
+| 4 | 20 | 5 | 930 | 3,465 | 22,540 | 22,540 | 30,510 | 98,685 | 2,986 |
+| 4 | 100 | 5 | 4,410 | 3,465 | 112,700 | 112,700 | 153,870 | 98,685 | 2,986 |
+| 16 | 1 | 2 | 40 | 2,618 | 2,665 | 2,665 | 2,793 | 99,276 | 1,691 |
+| 16 | 5 | 5 | 77 | 4,970 | 5,565 | 5,565 | 7,310 | 98,685 | 3,080 |
+| 16 | 20 | 5 | 264 | 4,970 | 30,660 | 30,660 | 38,630 | 98,685 | 3,080 |
+| 16 | 100 | 5 | 1,259 | 4,970 | 153,300 | 153,300 | 194,470 | 98,685 | 3,080 |
+| 64 | 1 | 2 | 13 | 3,364 | 3,411 | 3,411 | 3,539 | 99,276 | 1,703 |
+| 64 | 5 | 5 | 27 | 6,475 | 7,070 | 7,070 | 8,815 | 98,685 | 3,104 |
+| 64 | 20 | 5 | 98 | 6,475 | 38,780 | 38,780 | 46,750 | 98,685 | 3,104 |
+| 64 | 100 | 5 | 477 | 6,475 | 193,900 | 193,900 | 235,070 | 98,685 | 3,104 |
 
 - **Rotation:** the day's combined transaction (about 165 vB plus 43 vB per departing member, 5% departing [A]) and its anchor, shared by the factory's members [C: `LADDERING-DESIGN.md` 5.3].
 - **Own exit:** what the host's prepaid fees and anchors lose when a member leaves alone; above R the member pays its own bumps (`exit.md` 5.10a; 2.9).
@@ -176,18 +176,18 @@ R = #363's rule at that market unless fixed. Forced exit: the member's whole pat
 
 | Members | f | R | Locked overhead's capital | LH-1's longer life | Rotation | Forced exits (incl. I-2) | Own exits | Watcher | Host overhead |
 |---|---|---|---|---|---|---|---|---|---|
-| 4 | 1 | 2 | 6.8 | 13.2 | 147 | 50 | 19 | 10 | 246 |
-| 4 | 5 | 5 | 12.3 | 13.3 | 278 | 112 | 35 | 10 | 460 |
-| 4 | 20 | 5 | 12.3 | 13.3 | 930 | 605 | 35 | 10 | 1,605 |
-| 4 | 100 | 5 | 12.3 | 13.3 | 4,410 | 3,025 | 35 | 10 | 7,505 |
-| 16 | 1 | 2 | 6.9 | 13.2 | 40 | 69 | 26 | 10 | 165 |
-| 16 | 5 | 5 | 12.7 | 13.3 | 77 | 150 | 50 | 10 | 312 |
-| 16 | 20 | 5 | 12.7 | 13.3 | 264 | 808 | 50 | 10 | 1,157 |
-| 16 | 100 | 5 | 12.7 | 13.3 | 1,259 | 4,040 | 50 | 10 | 5,384 |
-| 64 | 1 | 2 | 7.0 | 13.2 | 13 | 88 | 34 | 10 | 165 |
-| 64 | 5 | 5 | 12.8 | 13.3 | 27 | 187 | 65 | 10 | 315 |
-| 64 | 20 | 5 | 12.8 | 13.3 | 98 | 1,011 | 65 | 10 | 1,210 |
-| 64 | 100 | 5 | 12.8 | 13.3 | 477 | 5,055 | 65 | 10 | 5,633 |
+| 4 | 1 | 2 | 6.8 | 13.2 | 147 | 49 | 19 | 10 | 244 |
+| 4 | 5 | 5 | 12.3 | 13.3 | 278 | 110 | 35 | 10 | 458 |
+| 4 | 20 | 5 | 12.3 | 13.3 | 930 | 603 | 35 | 10 | 1,604 |
+| 4 | 100 | 5 | 12.3 | 13.3 | 4,410 | 3,023 | 35 | 10 | 7,504 |
+| 16 | 1 | 2 | 6.9 | 13.2 | 40 | 67 | 26 | 10 | 163 |
+| 16 | 5 | 5 | 12.7 | 13.3 | 77 | 148 | 50 | 10 | 311 |
+| 16 | 20 | 5 | 12.7 | 13.3 | 264 | 806 | 50 | 10 | 1,156 |
+| 16 | 100 | 5 | 12.7 | 13.3 | 1,259 | 4,038 | 50 | 10 | 5,383 |
+| 64 | 1 | 2 | 7.0 | 13.2 | 13 | 86 | 34 | 10 | 163 |
+| 64 | 5 | 5 | 12.8 | 13.3 | 27 | 185 | 65 | 10 | 314 |
+| 64 | 20 | 5 | 12.8 | 13.3 | 98 | 1,009 | 65 | 10 | 1,209 |
+| 64 | 100 | 5 | 12.8 | 13.3 | 477 | 5,053 | 65 | 10 | 5,631 |
 
 Forced exits and the renewal share are most of it at every fee level; the capital on the locked overhead and LH-1's longer life together are about 26 sat a month.
 
@@ -197,46 +197,46 @@ Earnings [A]: 1% / 4% / 10% a year on the working capital. The working capital's
 
 | Members | f | BTC | Overhead / month (sat) | USD | % of channel a year | % of earnings at 1% / 4% / 10% | Working capital's cost / month at 5% (sat) | Both / month, USD |
 |---|---|---|---|---|---|---|---|---|
-| 4 | 1 | $50k | 256 | $0.13 | 3.07% | 314% / 78% / 31% | 408 | $0.33 |
-| 4 | 1 | $100k | 246 | $0.25 | 2.95% | 301% / 75% / 30% | 408 | $0.65 |
-| 4 | 1 | $200k | 241 | $0.48 | 2.89% | 295% / 74% / 30% | 408 | $1.30 |
-| 4 | 5 | $50k | 470 | $0.23 | 5.63% | 579% / 145% / 58% | 406 | $0.44 |
-| 4 | 5 | $100k | 460 | $0.46 | 5.51% | 567% / 142% / 57% | 406 | $0.87 |
-| 4 | 5 | $200k | 455 | $0.91 | 5.45% | 560% / 140% / 56% | 406 | $1.72 |
-| 4 | 20 | $50k | 1,615 | $0.81 | 19.38% | 1991% / 498% / 199% | 406 | $1.01 |
-| 4 | 20 | $100k | 1,605 | $1.61 | 19.26% | 1979% / 495% / 198% | 406 | $2.01 |
-| 4 | 20 | $200k | 1,600 | $3.20 | 19.20% | 1973% / 493% / 197% | 406 | $4.01 |
-| 4 | 100 | $50k | 7,515 | $3.76 | 90.18% | 9265% / 2316% / 927% | 406 | $3.96 |
-| 4 | 100 | $100k | 7,505 | $7.51 | 90.06% | 9253% / 2313% / 925% | 406 | $7.91 |
-| 4 | 100 | $200k | 7,500 | $15.00 | 90.00% | 9247% / 2312% / 925% | 406 | $15.81 |
-| 16 | 1 | $50k | 175 | $0.09 | 2.10% | 215% / 54% / 21% | 408 | $0.29 |
-| 16 | 1 | $100k | 165 | $0.17 | 1.98% | 202% / 51% / 20% | 408 | $0.57 |
-| 16 | 1 | $200k | 160 | $0.32 | 1.92% | 196% / 49% / 20% | 408 | $1.14 |
-| 16 | 5 | $50k | 322 | $0.16 | 3.87% | 397% / 99% / 40% | 406 | $0.36 |
-| 16 | 5 | $100k | 312 | $0.31 | 3.75% | 385% / 96% / 39% | 406 | $0.72 |
-| 16 | 5 | $200k | 307 | $0.61 | 3.69% | 379% / 95% / 38% | 406 | $1.43 |
-| 16 | 20 | $50k | 1,167 | $0.58 | 14.01% | 1439% / 360% / 144% | 406 | $0.79 |
-| 16 | 20 | $100k | 1,157 | $1.16 | 13.89% | 1427% / 357% / 143% | 406 | $1.56 |
-| 16 | 20 | $200k | 1,152 | $2.30 | 13.83% | 1421% / 355% / 142% | 406 | $3.12 |
-| 16 | 100 | $50k | 5,394 | $2.70 | 64.73% | 6651% / 1663% / 665% | 406 | $2.90 |
-| 16 | 100 | $100k | 5,384 | $5.38 | 64.61% | 6638% / 1660% / 664% | 406 | $5.79 |
-| 16 | 100 | $200k | 5,379 | $10.76 | 64.55% | 6632% / 1658% / 663% | 406 | $11.57 |
-| 64 | 1 | $50k | 175 | $0.09 | 2.10% | 214% / 53% / 21% | 408 | $0.29 |
-| 64 | 1 | $100k | 165 | $0.16 | 1.98% | 202% / 50% / 20% | 408 | $0.57 |
-| 64 | 1 | $200k | 160 | $0.32 | 1.92% | 196% / 49% / 20% | 408 | $1.14 |
-| 64 | 5 | $50k | 325 | $0.16 | 3.90% | 401% / 100% / 40% | 406 | $0.37 |
-| 64 | 5 | $100k | 315 | $0.32 | 3.78% | 389% / 97% / 39% | 406 | $0.72 |
-| 64 | 5 | $200k | 310 | $0.62 | 3.72% | 383% / 96% / 38% | 406 | $1.43 |
-| 64 | 20 | $50k | 1,220 | $0.61 | 14.64% | 1504% / 376% / 150% | 406 | $0.81 |
-| 64 | 20 | $100k | 1,210 | $1.21 | 14.52% | 1492% / 373% / 149% | 406 | $1.62 |
-| 64 | 20 | $200k | 1,205 | $2.41 | 14.46% | 1486% / 371% / 149% | 406 | $3.22 |
-| 64 | 100 | $50k | 5,643 | $2.82 | 67.72% | 6957% / 1739% / 696% | 406 | $3.02 |
-| 64 | 100 | $100k | 5,633 | $5.63 | 67.60% | 6945% / 1736% / 694% | 406 | $6.04 |
-| 64 | 100 | $200k | 5,628 | $11.26 | 67.54% | 6939% / 1735% / 694% | 406 | $12.07 |
+| 4 | 1 | $50k | 254 | $0.13 | 3.05% | 312% / 78% / 31% | 408 | $0.33 |
+| 4 | 1 | $100k | 244 | $0.24 | 2.93% | 299% / 75% / 30% | 408 | $0.65 |
+| 4 | 1 | $200k | 239 | $0.48 | 2.87% | 293% / 73% / 29% | 408 | $1.29 |
+| 4 | 5 | $50k | 468 | $0.23 | 5.62% | 577% / 144% / 58% | 406 | $0.44 |
+| 4 | 5 | $100k | 458 | $0.46 | 5.50% | 565% / 141% / 56% | 406 | $0.86 |
+| 4 | 5 | $200k | 453 | $0.91 | 5.44% | 558% / 140% / 56% | 406 | $1.72 |
+| 4 | 20 | $50k | 1,614 | $0.81 | 19.36% | 1989% / 497% / 199% | 406 | $1.01 |
+| 4 | 20 | $100k | 1,604 | $1.60 | 19.24% | 1977% / 494% / 198% | 406 | $2.01 |
+| 4 | 20 | $200k | 1,599 | $3.20 | 19.18% | 1971% / 493% / 197% | 406 | $4.01 |
+| 4 | 100 | $50k | 7,514 | $3.76 | 90.16% | 9263% / 2316% / 926% | 406 | $3.96 |
+| 4 | 100 | $100k | 7,504 | $7.50 | 90.04% | 9251% / 2313% / 925% | 406 | $7.91 |
+| 4 | 100 | $200k | 7,499 | $15.00 | 89.98% | 9245% / 2311% / 924% | 406 | $15.81 |
+| 16 | 1 | $50k | 173 | $0.09 | 2.08% | 213% / 53% / 21% | 408 | $0.29 |
+| 16 | 1 | $100k | 163 | $0.16 | 1.96% | 200% / 50% / 20% | 408 | $0.57 |
+| 16 | 1 | $200k | 158 | $0.32 | 1.90% | 194% / 49% / 19% | 408 | $1.13 |
+| 16 | 5 | $50k | 321 | $0.16 | 3.85% | 395% / 99% / 40% | 406 | $0.36 |
+| 16 | 5 | $100k | 311 | $0.31 | 3.73% | 383% / 96% / 38% | 406 | $0.72 |
+| 16 | 5 | $200k | 306 | $0.61 | 3.67% | 377% / 94% / 38% | 406 | $1.42 |
+| 16 | 20 | $50k | 1,166 | $0.58 | 13.99% | 1437% / 359% / 144% | 406 | $0.79 |
+| 16 | 20 | $100k | 1,156 | $1.16 | 13.87% | 1425% / 356% / 142% | 406 | $1.56 |
+| 16 | 20 | $200k | 1,151 | $2.30 | 13.81% | 1419% / 355% / 142% | 406 | $3.11 |
+| 16 | 100 | $50k | 5,393 | $2.70 | 64.71% | 6649% / 1662% / 665% | 406 | $2.90 |
+| 16 | 100 | $100k | 5,383 | $5.38 | 64.59% | 6636% / 1659% / 664% | 406 | $5.79 |
+| 16 | 100 | $200k | 5,378 | $10.76 | 64.53% | 6630% / 1658% / 663% | 406 | $11.57 |
+| 64 | 1 | $50k | 173 | $0.09 | 2.08% | 212% / 53% / 21% | 408 | $0.29 |
+| 64 | 1 | $100k | 163 | $0.16 | 1.96% | 200% / 50% / 20% | 408 | $0.57 |
+| 64 | 1 | $200k | 158 | $0.32 | 1.90% | 194% / 48% / 19% | 408 | $1.13 |
+| 64 | 5 | $50k | 324 | $0.16 | 3.88% | 399% / 100% / 40% | 406 | $0.36 |
+| 64 | 5 | $100k | 314 | $0.31 | 3.76% | 387% / 97% / 39% | 406 | $0.72 |
+| 64 | 5 | $200k | 309 | $0.62 | 3.70% | 381% / 95% / 38% | 406 | $1.43 |
+| 64 | 20 | $50k | 1,219 | $0.61 | 14.62% | 1502% / 376% / 150% | 406 | $0.81 |
+| 64 | 20 | $100k | 1,209 | $1.21 | 14.50% | 1490% / 373% / 149% | 406 | $1.61 |
+| 64 | 20 | $200k | 1,204 | $2.41 | 14.44% | 1484% / 371% / 148% | 406 | $3.22 |
+| 64 | 100 | $50k | 5,641 | $2.82 | 67.70% | 6955% / 1739% / 696% | 406 | $3.02 |
+| 64 | 100 | $100k | 5,631 | $5.63 | 67.58% | 6943% / 1736% / 694% | 406 | $6.04 |
+| 64 | 100 | $200k | 5,626 | $11.25 | 67.52% | 6937% / 1734% / 694% | 406 | $12.06 |
 
 - **Earnings** [A, D-hostecon-8]: a yearly yield on the working capital of **1% (a quiet node), 4% (a busy one) or 10% (strong liquidity sales)**: routing and receiving fees and inbound liquidity sales together. No Gazpacho host has earned anything yet. The joining fee (term 64) is not counted as earnings: it is the members paying for overhead (section 5).
-- **Reading the table:** above 100% the overhead is more than the earnings. At 5 sat/vB a host earning 4% spends about 96% of it on overhead; at 20 sat/vB, 357%.
-- **The yearly share assumes a whole year at that market.** A spike month at 100 sat/vB costs that month's overhead (5,384 sat at 16 members), not twelve.
+- **Reading the table:** above 100% the overhead is more than the earnings. At 5 sat/vB a host earning 4% spends about 96% of it on overhead; at 20 sat/vB, 356%.
+- **The yearly share assumes a whole year at that market.** A spike month at 100 sat/vB costs that month's overhead (5,383 sat at 16 members), not twelve.
 
 ### 3.6 Member overhead per month
 
@@ -293,30 +293,30 @@ The member's overhead is almost all its tower at 1 and 5 sat/vB, and almost all 
 | Capital on those, a month at 5% | 12.7 | Own exit fees above R and its sweep, when it leaves alone | 685 |
 | LH-1's earlier exit (longer life), a month | 13.3 | the same, expected a month | 6.9 |
 | Rotation share, a month | 77 | LH-1 backup storage a month (bytes) | 9,900 |
-| Forced exits (stragglers, I-2 stalls), a month | 150 | Waits: one pending payment at a time; tower ack | time, no sats |
+| Forced exits (stragglers, I-2 stalls), a month | 148 | Waits: one pending payment at a time; tower ack | time, no sats |
 | Own exits (the host's prepaid share), a month | 50 |  |  |
 | Watcher, a month | 10 |  |  |
 | B2 allowance (if adopted), per pending payment | 55,950 for seconds |  |  |
-| **Host overhead, a month** | **312** | **Member overhead, a month** | **107** |
-| **as % of channel a year** | **3.75%** | **as % of balance a year** | **2.56%** |
+| **Host overhead, a month** | **311** | **Member overhead, a month** | **107** |
+| **as % of channel a year** | **3.73%** | **as % of balance a year** | **2.56%** |
 
 ### 3.8 Sensitivity
 
 | Stragglers per renewal (plus 0.5% I-2 stalls a month): host overhead / month (sat) | f = 1 | f = 5 | f = 20 | f = 100 |
 |---|---|---|---|---|
-| 0% | 112 | 201 | 544 | 2,318 |
-| 2% | 165 | 312 | 1,157 | 5,384 |
-| 5% | 245 | 479 | 2,077 | 9,983 |
-| 10% | 378 | 758 | 3,610 | 17,648 |
-| 25% | 778 | 1,592 | 8,209 | 40,643 |
+| 0% | 110 | 199 | 543 | 2,317 |
+| 2% | 163 | 311 | 1,156 | 5,383 |
+| 5% | 243 | 478 | 2,076 | 9,982 |
+| 10% | 377 | 756 | 3,609 | 17,647 |
+| 25% | 776 | 1,591 | 8,208 | 40,642 |
 
 | channel_sat | Host overhead, % of channel a year, f = 5 | f = 100 | Member overhead, % of balance a year, f = 5 | f = 100 |
 |---|---|---|---|---|
-| 20,000 | 18.11% | 289.04% | 12.82% | 190.00% |
-| 50,000 | 7.34% | 129.07% | 5.13% | 76.00% |
-| 100,000 | 3.75% | 64.61% | 2.56% | 38.00% |
-| 500,000 | 0.87% | 13.05% | 0.51% | 7.60% |
-| 1,000,000 | 0.52% | 6.60% | 0.26% | 3.80% |
+| 20,000 | 18.01% | 288.94% | 12.82% | 190.00% |
+| 50,000 | 7.30% | 129.03% | 5.13% | 76.00% |
+| 100,000 | 3.73% | 64.59% | 2.56% | 38.00% |
+| 500,000 | 0.87% | 13.04% | 0.51% | 7.60% |
+| 1,000,000 | 0.51% | 6.60% | 0.26% | 3.80% |
 
 ### 3.9 Optional and outside terms
 
@@ -326,10 +326,10 @@ The member's overhead is almost all its tower at 1 and 5 sat/vB, and almost all 
 | B2 allowance (#356, not adopted) | 55,950 per covered pending payment, seconds, from the host's side | up to F + 330 = 56,280 per seat and factory to a member that mines | the host |
 | Coin reserve (#359 5.3, opt-in) | 66,734 in the member's wallet, unspent | only by a coin rung in an attack, at most min(coin, k_c x payment) | the member |
 | Backing (#359 3, on by default) | none extra: part of the balance | only in an attack, up to min(payment, 50,000, half the balance) | the member |
-| On-chain fee float for 2% stragglers and 0.5% stalls at f = 1 (16 members) | 69 per member a month, outside channels | as forced exits | the host |
-| On-chain fee float for 2% stragglers and 0.5% stalls at f = 5 (16 members) | 150 per member a month, outside channels | as forced exits | the host |
-| On-chain fee float for 2% stragglers and 0.5% stalls at f = 20 (16 members) | 808 per member a month, outside channels | as forced exits | the host |
-| On-chain fee float for 2% stragglers and 0.5% stalls at f = 100 (16 members) | 4,040 per member a month, outside channels | as forced exits | the host |
+| On-chain fee float for 2% stragglers and 0.5% stalls at f = 1 (16 members) | 67 per member a month, outside channels | as forced exits | the host |
+| On-chain fee float for 2% stragglers and 0.5% stalls at f = 5 (16 members) | 148 per member a month, outside channels | as forced exits | the host |
+| On-chain fee float for 2% stragglers and 0.5% stalls at f = 20 (16 members) | 806 per member a month, outside channels | as forced exits | the host |
+| On-chain fee float for 2% stragglers and 0.5% stalls at f = 100 (16 members) | 4,038 per member a month, outside channels | as forced exits | the host |
 
 ## 4. The smallest starter channel
 
@@ -341,77 +341,77 @@ Host: overhead a year as a share of channel_sat. Member: overhead a year as a sh
 
 | Members | f | BTC | Host ≤ 1% | Host ≤ 2% | Host ≤ 5% | Member ≤ 1% | Member ≤ 2% | Member ≤ 5% |
 |---|---|---|---|---|---|---|---|---|
-| 4 | 1 | $50k | 346,000 | 159,000 | 61,000 | 484,000 | 242,000 | 97,000 |
-| 4 | 1 | $100k | 332,000 | 152,000 | 58,000 | 244,000 | 122,000 | 49,000 |
-| 4 | 1 | $200k | 325,000 | 149,000 | 57,000 | 124,000 | 62,000 | 25,000 |
-| 4 | 5 | $50k | 650,000 | 298,000 | 114,000 | 497,000 | 249,000 | 100,000 |
-| 4 | 5 | $100k | 636,000 | 291,000 | 111,000 | 257,000 | 129,000 | 52,000 |
-| 4 | 5 | $200k | 629,000 | 288,000 | 110,000 | 137,000 | 69,000 | 28,000 |
-| 4 | 20 | $50k | 2,280,000 | 1,044,000 | 397,000 | 938,000 | 469,000 | 188,000 |
-| 4 | 20 | $100k | 2,266,000 | 1,037,000 | 395,000 | 698,000 | 349,000 | 140,000 |
-| 4 | 20 | $200k | 2,259,000 | 1,034,000 | 394,000 | 578,000 | 289,000 | 116,000 |
-| 4 | 100 | $50k | 10,676,000 | 4,884,000 | 1,859,000 | 3,102,000 | 1,551,000 | 621,000 |
-| 4 | 100 | $100k | 10,662,000 | 4,878,000 | 1,857,000 | 2,862,000 | 1,431,000 | 573,000 |
-| 4 | 100 | $200k | 10,655,000 | 4,875,000 | 1,856,000 | 2,742,000 | 1,371,000 | 549,000 |
-| 16 | 1 | $50k | 231,000 | 106,000 | 41,000 | 484,000 | 242,000 | 97,000 |
-| 16 | 1 | $100k | 217,000 | 99,000 | 38,000 | 244,000 | 122,000 | 49,000 |
-| 16 | 1 | $200k | 210,000 | 96,000 | 37,000 | 124,000 | 62,000 | 25,000 |
-| 16 | 5 | $50k | 441,000 | 202,000 | 77,000 | 497,000 | 249,000 | 100,000 |
-| 16 | 5 | $100k | 426,000 | 195,000 | 75,000 | 257,000 | 129,000 | 52,000 |
-| 16 | 5 | $200k | 419,000 | 192,000 | 73,000 | 137,000 | 69,000 | 28,000 |
-| 16 | 20 | $50k | 1,643,000 | 752,000 | 287,000 | 1,097,000 | 549,000 | 220,000 |
-| 16 | 20 | $100k | 1,629,000 | 745,000 | 284,000 | 857,000 | 429,000 | 172,000 |
-| 16 | 20 | $200k | 1,622,000 | 742,000 | 283,000 | 737,000 | 369,000 | 148,000 |
-| 16 | 100 | $50k | 7,658,000 | 3,504,000 | 1,334,000 | 4,040,000 | 2,020,000 | 808,000 |
-| 16 | 100 | $100k | 7,644,000 | 3,497,000 | 1,331,000 | 3,800,000 | 1,900,000 | 760,000 |
-| 16 | 100 | $200k | 7,637,000 | 3,494,000 | 1,330,000 | 3,680,000 | 1,840,000 | 736,000 |
-| 64 | 1 | $50k | 230,000 | 106,000 | 41,000 | 484,000 | 242,000 | 97,000 |
-| 64 | 1 | $100k | 216,000 | 99,000 | 38,000 | 244,000 | 122,000 | 49,000 |
-| 64 | 1 | $200k | 209,000 | 96,000 | 37,000 | 124,000 | 62,000 | 25,000 |
-| 64 | 5 | $50k | 445,000 | 204,000 | 78,000 | 497,000 | 249,000 | 100,000 |
-| 64 | 5 | $100k | 431,000 | 197,000 | 75,000 | 257,000 | 129,000 | 52,000 |
-| 64 | 5 | $200k | 424,000 | 194,000 | 74,000 | 137,000 | 69,000 | 28,000 |
-| 64 | 20 | $50k | 1,718,000 | 786,000 | 300,000 | 1,256,000 | 628,000 | 252,000 |
-| 64 | 20 | $100k | 1,704,000 | 780,000 | 297,000 | 1,016,000 | 508,000 | 204,000 |
-| 64 | 20 | $200k | 1,697,000 | 777,000 | 296,000 | 896,000 | 448,000 | 180,000 |
-| 64 | 100 | $50k | 8,012,000 | 3,666,000 | 1,395,000 | 4,979,000 | 2,490,000 | 996,000 |
-| 64 | 100 | $100k | 7,998,000 | 3,659,000 | 1,393,000 | 4,739,000 | 2,370,000 | 948,000 |
-| 64 | 100 | $200k | 7,990,000 | 3,656,000 | 1,392,000 | 4,619,000 | 2,310,000 | 924,000 |
+| 4 | 1 | $50k | 344,000 | 158,000 | 60,000 | 484,000 | 242,000 | 97,000 |
+| 4 | 1 | $100k | 330,000 | 151,000 | 58,000 | 244,000 | 122,000 | 49,000 |
+| 4 | 1 | $200k | 322,000 | 148,000 | 57,000 | 124,000 | 62,000 | 25,000 |
+| 4 | 5 | $50k | 648,000 | 297,000 | 113,000 | 497,000 | 249,000 | 100,000 |
+| 4 | 5 | $100k | 634,000 | 290,000 | 111,000 | 257,000 | 129,000 | 52,000 |
+| 4 | 5 | $200k | 626,000 | 287,000 | 109,000 | 137,000 | 69,000 | 28,000 |
+| 4 | 20 | $50k | 2,278,000 | 1,042,000 | 397,000 | 938,000 | 469,000 | 188,000 |
+| 4 | 20 | $100k | 2,264,000 | 1,036,000 | 395,000 | 698,000 | 349,000 | 140,000 |
+| 4 | 20 | $200k | 2,257,000 | 1,033,000 | 393,000 | 578,000 | 289,000 | 116,000 |
+| 4 | 100 | $50k | 10,674,000 | 4,883,000 | 1,859,000 | 3,102,000 | 1,551,000 | 621,000 |
+| 4 | 100 | $100k | 10,659,000 | 4,877,000 | 1,856,000 | 2,862,000 | 1,431,000 | 573,000 |
+| 4 | 100 | $200k | 10,652,000 | 4,874,000 | 1,855,000 | 2,742,000 | 1,371,000 | 549,000 |
+| 16 | 1 | $50k | 229,000 | 105,000 | 40,000 | 484,000 | 242,000 | 97,000 |
+| 16 | 1 | $100k | 215,000 | 98,000 | 38,000 | 244,000 | 122,000 | 49,000 |
+| 16 | 1 | $200k | 207,000 | 95,000 | 37,000 | 124,000 | 62,000 | 25,000 |
+| 16 | 5 | $50k | 438,000 | 201,000 | 77,000 | 497,000 | 249,000 | 100,000 |
+| 16 | 5 | $100k | 424,000 | 194,000 | 74,000 | 257,000 | 129,000 | 52,000 |
+| 16 | 5 | $200k | 417,000 | 191,000 | 73,000 | 137,000 | 69,000 | 28,000 |
+| 16 | 20 | $50k | 1,641,000 | 751,000 | 286,000 | 1,097,000 | 549,000 | 220,000 |
+| 16 | 20 | $100k | 1,627,000 | 744,000 | 284,000 | 857,000 | 429,000 | 172,000 |
+| 16 | 20 | $200k | 1,619,000 | 741,000 | 282,000 | 737,000 | 369,000 | 148,000 |
+| 16 | 100 | $50k | 7,656,000 | 3,503,000 | 1,333,000 | 4,040,000 | 2,020,000 | 808,000 |
+| 16 | 100 | $100k | 7,642,000 | 3,496,000 | 1,331,000 | 3,800,000 | 1,900,000 | 760,000 |
+| 16 | 100 | $200k | 7,634,000 | 3,493,000 | 1,330,000 | 3,680,000 | 1,840,000 | 736,000 |
+| 64 | 1 | $50k | 228,000 | 105,000 | 40,000 | 484,000 | 242,000 | 97,000 |
+| 64 | 1 | $100k | 214,000 | 98,000 | 38,000 | 244,000 | 122,000 | 49,000 |
+| 64 | 1 | $200k | 207,000 | 95,000 | 36,000 | 124,000 | 62,000 | 25,000 |
+| 64 | 5 | $50k | 443,000 | 203,000 | 77,000 | 497,000 | 249,000 | 100,000 |
+| 64 | 5 | $100k | 428,000 | 196,000 | 75,000 | 257,000 | 129,000 | 52,000 |
+| 64 | 5 | $200k | 421,000 | 193,000 | 74,000 | 137,000 | 69,000 | 28,000 |
+| 64 | 20 | $50k | 1,716,000 | 785,000 | 299,000 | 1,256,000 | 628,000 | 252,000 |
+| 64 | 20 | $100k | 1,702,000 | 779,000 | 297,000 | 1,016,000 | 508,000 | 204,000 |
+| 64 | 20 | $200k | 1,695,000 | 776,000 | 295,000 | 896,000 | 448,000 | 180,000 |
+| 64 | 100 | $50k | 8,009,000 | 3,665,000 | 1,395,000 | 4,979,000 | 2,490,000 | 996,000 |
+| 64 | 100 | $100k | 7,995,000 | 3,658,000 | 1,393,000 | 4,739,000 | 2,370,000 | 948,000 |
+| 64 | 100 | $200k | 7,988,000 | 3,655,000 | 1,391,000 | 4,619,000 | 2,310,000 | 924,000 |
 
-- **At $100k and 5 sat/vB, 16 members:** the host's overhead is under 5% / 2% / 1% a year from **75,000 / 195,000 / 426,000 sat**; the member's from **52,000 / 129,000 / 257,000**. Read as locked overhead against the channel instead (a stock, not a flow), 2% needs 155,000.
-- **Where small channels stop being viable, and why.** Nearly every overhead item is a fixed number of sats per member: a forced exit's 587-vB path, the renewal share, P(R), the channel's fee and anchors, the tower. Only the capital terms scale with the channel. So the share falls as 1 / channel, and below a point no plausible earnings cover it: **at 5 sat/vB a host earning 4% a year covers its overhead only from about 95,000 sat** (10%: 38,000; 1%: 428,000). **For the host of a 16- or 64-member factory in calm markets (1 to 5 sat/vB) the floor is about 37,000 to 78,000 sat at 5%, and about 96,000 to 204,000 at 2%. At 20 sat/vB it is 283,000 to 300,000 at 5% (about 395,000 at 4 members); at a sustained 100 sat/vB, about 1.33 million or more**: there a forced exit (153,300 sat) costs more than a small channel, and small channels are not viable at any plausible earnings.
-- **4 members cost more per member** than 16 or 64 (the renewal transaction is shared by fewer): 291,000 against 195,000 at 2%. 64 members cost about the same as 16 (longer paths, smaller renewal share).
-- **Price.** The host's smallest channel barely moves with the price (at most 11% between $50k and $200k, from its watcher); the member's halves as the price doubles, because its tower is priced in dollars.
-- **T1's 100,000 sits between**: 3.75% (host) and 2.56% (member) a year at 5 sat/vB; 1.98% and 2.43% at 1 sat/vB.
+- **At $100k and 5 sat/vB, 16 members:** the host's overhead is under 5% / 2% / 1% a year from **74,000 / 194,000 / 424,000 sat**; the member's from **52,000 / 129,000 / 257,000**. Read as locked overhead against the channel instead (a stock, not a flow), 2% needs 155,000.
+- **Where small channels stop being viable, and why.** Nearly every overhead item is a fixed number of sats per member: a forced exit's 587-vB path, the renewal share, P(R), the channel's fee and anchors, the tower. Only the capital terms scale with the channel. So the share falls as 1 / channel, and below a point no plausible earnings cover it: **at 5 sat/vB a host earning 4% a year covers its overhead only from about 95,000 sat** (10%: 38,000; 1%: 426,000). **For the host of a 16- or 64-member factory in calm markets (1 to 5 sat/vB) the floor is about 36,000 to 77,000 sat at 5%, and about 95,000 to 203,000 at 2%. At 20 sat/vB it is 282,000 to 299,000 at 5% (about 395,000 at 4 members); at a sustained 100 sat/vB, about 1.33 million or more**: there a forced exit (153,300 sat) costs more than a small channel, and small channels are not viable at any plausible earnings.
+- **4 members cost more per member** than 16 or 64 (the renewal transaction is shared by fewer): 290,000 against 194,000 at 2%. 64 members cost about the same as 16 (longer paths, smaller renewal share).
+- **Price.** The host's smallest channel barely moves with the price (at most 11% between $50k and $200k, from its watcher); at 1 to 5 sat/vB the member's halves as the price doubles, because its tower is priced in dollars; at 20 and 100 sat/vB its own exit's fees dominate and it moves far less.
+- **T1's 100,000 sits between**: 3.73% (host) and 2.56% (member) a year at 5 sat/vB; 1.96% and 2.43% at 1 sat/vB.
 
 ### 4.2 What moves it
 
 | Lever | Host, f = 5 | Host, f = 20 | Host, f = 100 | Member, f = 5 | Member, f = 20 | Member, f = 100 |
 |---|---|---|---|---|---|---|
-| base: T1's shape, R by the rule | 195,000 | 745,000 | 3,497,000 | 129,000 | 429,000 | 1,900,000 |
-| R fixed at 2 | 210,000 | 726,000 | 3,478,000 | 181,000 | 457,000 | 1,929,000 |
-| R fixed at 10 | 332,000 | 777,000 | 3,529,000 | 129,000 | 382,000 | 1,853,000 |
-| 4 members (one level) | 291,000 | 1,037,000 | 4,878,000 | 129,000 | 349,000 | 1,431,000 |
-| 64 members | 197,000 | 780,000 | 3,659,000 | 129,000 | 508,000 | 2,370,000 |
-| 16 members, arity 2 ([2, 2, 2, 3]) | 210,000 | 826,000 | 3,883,000 | 129,000 | 477,000 | 2,174,000 |
-| 16 members, arity 4, three levels ([4, 4, 3]) | 179,000 | 664,000 | 3,111,000 | 129,000 | 380,000 | 1,627,000 |
-| 16 members, one node ([16, 3]) | 203,000 | 706,000 | 3,296,000 | 129,000 | 394,000 | 1,746,000 |
-| stragglers 0% | 123,000 | 346,000 | 1,501,000 | 129,000 | 429,000 | 1,900,000 |
-| stragglers 5% | 304,000 | 1,344,000 | 6,491,000 | 129,000 | 429,000 | 1,900,000 |
+| base: T1's shape, R by the rule | 194,000 | 744,000 | 3,496,000 | 129,000 | 429,000 | 1,900,000 |
+| R fixed at 2 | 209,000 | 725,000 | 3,477,000 | 181,000 | 457,000 | 1,929,000 |
+| R fixed at 10 | 331,000 | 776,000 | 3,528,000 | 129,000 | 382,000 | 1,853,000 |
+| 4 members (one level) | 290,000 | 1,036,000 | 4,877,000 | 129,000 | 349,000 | 1,431,000 |
+| 64 members | 196,000 | 779,000 | 3,658,000 | 129,000 | 508,000 | 2,370,000 |
+| 16 members, arity 2 ([2, 2, 2, 3]) | 209,000 | 825,000 | 3,882,000 | 129,000 | 477,000 | 2,174,000 |
+| 16 members, arity 4, three levels ([4, 4, 3]) | 178,000 | 663,000 | 3,110,000 | 129,000 | 380,000 | 1,627,000 |
+| 16 members, one node ([16, 3]) | 202,000 | 705,000 | 3,295,000 | 129,000 | 394,000 | 1,746,000 |
+| stragglers 0% | 122,000 | 345,000 | 1,500,000 | 129,000 | 429,000 | 1,900,000 |
+| stragglers 5% | 303,000 | 1,343,000 | 6,490,000 | 129,000 | 429,000 | 1,900,000 |
 | I-2 stalls 0% | 170,000 | 619,000 | 2,863,000 | 129,000 | 429,000 | 1,900,000 |
-| I-2 stalls 2% | 270,000 | 1,126,000 | 5,400,000 | 129,000 | 429,000 | 1,900,000 |
-| own exits 0% | 163,000 | 713,000 | 3,465,000 | 120,000 | 120,000 | 120,000 |
-| own exits 3% | 260,000 | 810,000 | 3,562,000 | 145,000 | 1,045,000 | 5,460,000 |
-| factory life 60 + 3 days (one renewal every two months) | 129,000 | 442,000 | 2,008,000 | 129,000 | 429,000 | 1,900,000 |
-| the member's own tower ($0) | 195,000 | 745,000 | 3,497,000 | 9,000 | 309,000 | 1,780,000 |
-| tower $0.50 a month | 195,000 | 745,000 | 3,497,000 | 609,000 | 909,000 | 2,380,000 |
+| I-2 stalls 2% | 266,000 | 1,122,000 | 5,395,000 | 129,000 | 429,000 | 1,900,000 |
+| own exits 0% | 162,000 | 712,000 | 3,464,000 | 120,000 | 120,000 | 120,000 |
+| own exits 3% | 259,000 | 809,000 | 3,561,000 | 145,000 | 1,045,000 | 5,460,000 |
+| factory life 60 + 3 days (one renewal every two months) | 128,000 | 441,000 | 2,007,000 | 129,000 | 429,000 | 1,900,000 |
+| the member's own tower ($0) | 194,000 | 744,000 | 3,496,000 | 9,000 | 309,000 | 1,780,000 |
+| tower $0.50 a month | 194,000 | 744,000 | 3,496,000 | 609,000 | 909,000 | 2,380,000 |
 
-- **Renewal attendance is the biggest lever.** With no stragglers the host's 2% channel falls from 195,000 to 123,000; at 5% stragglers per renewal it rises to 304,000. At 100 sat/vB stragglers decide everything (1.50 million with none, 6.49 million at 5%).
-- **I-2's patience** (D-claim2-7) costs the host about two fifths more at 2% stalls a month (270,000) than at the assumed 0.5% (195,000). A longer grace (#361's options: up to 30 blocks, or a drop-style grace) lowers the stall rate; it is the owner's choice there.
-- **The factory's life:** 60 + 3 days, one renewal every two months, halves the renewal share, the stragglers a month and LH-1's share (129,000). Longer lives raise the fee risk inside the factory (R, P(R)); not modelled here.
-- **The tree's shape:** for 16 members, [4, 4, 3] (5 transactions, a 506-vB path) beats T1's [4, 3] (13 transactions, 587 vB): 179,000 against 195,000; a single 16-output node is worse at 5 sat/vB (769-vB path) but better at 20 and 100; binary trees are worse throughout. T1's shape table is a spec choice (D-hostecon-12).
-- **R** barely helps and can hurt: R = 2 saves locked overhead but makes the host pay above R on every forced exit (210,000); R = 10, outside the owner's 2 to 5, locks more (332,000). Above R the host pays the market whatever R is (#363 2).
-- **Exit rates:** own exits move the host a little (163,000 at 0%, 260,000 at 3%) and the member a lot at high fees.
+- **Renewal attendance is the biggest lever.** With no stragglers the host's 2% channel falls from 194,000 to 122,000; at 5% stragglers per renewal it rises to 303,000. At 100 sat/vB stragglers decide everything (1.50 million with none, 6.49 million at 5%).
+- **I-2's patience** (D-claim2-7) costs the host about a third more at 2% stalls a month (266,000) than at the assumed 0.5% (194,000). A longer grace (#361's options: up to 30 blocks, or a drop-style grace) lowers the stall rate; it is the owner's choice there.
+- **The factory's life:** 60 + 3 days, one renewal every two months, halves the renewal share, the stragglers a month and LH-1's share (128,000). Longer lives raise the fee risk inside the factory (R, P(R)); not modelled here.
+- **The tree's shape:** for 16 members, [4, 4, 3] (5 transactions, a 506-vB path) beats T1's [4, 3] (13 transactions, 587 vB): 178,000 against 194,000; a single 16-output node is worse at 5 sat/vB (769-vB path) but better at 20 and 100; binary trees are worse throughout. T1's shape table is a spec choice (D-hostecon-12).
+- **R** barely helps and can hurt: R = 2 saves locked overhead but makes the host pay above R on every forced exit (209,000); R = 10, outside the owner's 2 to 5, locks more (331,000). Above R the host pays the market whatever R is (#363 2).
+- **Exit rates:** own exits move the host a little (162,000 at 0%, 259,000 at 3%) and the member a lot at high fees.
 - **The member's tower:** with its own tower the member's 2% channel falls from 129,000 to 9,000 at 5 sat/vB; a $0.50 tower raises it to 609,000. The member's overhead is a pricing question for towers more than a design question.
 
 ## 5. Do the reserves make it easy to fix? Who funds what, and what shrinks overhead
@@ -425,7 +425,7 @@ Host: overhead a year as a share of channel_sat. Member: overhead a year as a sh
 | Capital on those | host | spent | 12.7 a month |
 | LH-1's longer life (on the whole lock) | host | spent | 13.3 a month |
 | The renewal transaction's share | host | spent | 77 a month |
-| Forced exits (stragglers, I-2 stalls) | host | spent | 150 a month |
+| Forced exits (stragglers, I-2 stalls) | host | spent | 148 a month |
 | The prepaid share of own exits | host | spent | 50 a month |
 | The watcher | host | spent | 10 a month |
 | B2 allowance (if adopted) | host | locked for seconds | 55,950 per pending payment |
@@ -436,7 +436,7 @@ Host: overhead a year as a share of channel_sat. Member: overhead a year as a sh
 
 - **The reserves are not the problem.** What the host locks for security (3,080 sat) costs about 13 sat a month (26 with LH-1's longer life on the whole lock), under a tenth of its overhead. Making the reserves smaller (a lower R) saves a few sats of capital and costs more above R on every forced exit (4.2). **Close to nine tenths of the host's overhead is spent on chain**, mostly on members who did not renew.
 - **The member's reserves cost nothing in honest operation.** Backing and the coin reserve are spent only in an attack; the coin reserve's cost is the member's own capital, and it is opt-in.
-- **What fixes it is pricing and attendance.** (1) A charge the members pay. The joining fee (term 64) is taken once, from the first payment a member receives (`terms.md` 3); the repeating charge is the proposed **move fee**, taken at each renewal from the carried balance (`LADDERING-DESIGN.md` 9, `move_fee_sat`, not yet a term), and term 70 (a chain-cost joining fee) is reserved. A move fee of 2,000 sat [A] would cover 312 sat a month 6.4 times at 5 sat/vB, 1.7 times at 20, and not at 100. **But a member whose balance is at most the move fee does not renew** (`LADDERING-DESIGN.md` 9), so a large move fee makes stragglers, the biggest lever above; the overhead can also go into the per-payment fees (terms 66, 68), which no one avoids by not renewing (D-hostecon-13). (2) Renewal attendance: every straggler avoided saves its whole path; renewal reminders, an automatic renewal consent and a price that rewards renewing do more than any reserve. (3) A longer grace for I-2 stalls (#361). (4) Larger channels, or more of the channel used (sales, shared slots later in 1.0). (5) A wider tree for mid-size factories (D-hostecon-12). (6) For members, a cheap or own tower.
+- **What fixes it is pricing and attendance.** (1) A charge the members pay. The joining fee (term 64) is taken once, from the first payment a member receives (`terms.md` 3); the repeating charge is the proposed **move fee**, taken at each renewal from the carried balance (`LADDERING-DESIGN.md` 9, `move_fee_sat`, not yet a term), and term 70 (a chain-cost joining fee) is reserved. A move fee of 2,000 sat [A] would cover 311 sat a month 6.4 times at 5 sat/vB, 1.7 times at 20, and not at 100. **But a member whose balance is at most the move fee does not renew** (`LADDERING-DESIGN.md` 9), so a large move fee makes stragglers, the biggest lever above; the overhead can also go into the per-payment fees (terms 66, 68), which no one avoids by not renewing (D-hostecon-13). (2) Renewal attendance: every straggler avoided saves its whole path; renewal reminders, an automatic renewal consent and a price that rewards renewing do more than any reserve. (3) A longer grace for I-2 stalls (#361). (4) Larger channels, or more of the channel used (sales, shared slots later in 1.0). (5) A wider tree for mid-size factories (D-hostecon-12). (6) For members, a cheap or own tower.
 
 ## 6. Is anything a roadblock?
 
@@ -489,8 +489,8 @@ On bitcoin today, a plain Lightning channel per user needs its own on-chain fund
 - `D-hostecon-8 [OPTIONS] The host's earnings — no Gazpacho host has earned anything; routing and liquidity-sale yields vary widely — options: a single yield; a range — choice: 1% / 4% / 10% a year on the working capital, the joining fee left out of earnings (it is the members paying for overhead) — revisit with signet and the first real hosts.`
 - `D-hostecon-9 [OPTIONS] Dollar-priced and member assumptions — no tower price and no host server cost is set anywhere — options: price them in sat; price them in dollars; leave them out — choice: in dollars, since servers are bought in dollars: the host's watcher $0.01 a member-month, the member's tower $0.10 a month ($0 and $0.50 in 4.2), the member's average balance half of channel_sat, 300 updates a month for LH-1's bytes — revisit when towers are priced (#348 D-towerfee-18).`
 - `D-hostecon-10 [UNCLEAR] Timeout trees and soft forks in the landscape — the brief says timeout trees need a soft fork; the sources say John Law first proposed them with a covenant (OP_CHECKTEMPLATEVERIFY), and that forms without consensus changes need every participant's signature, which is what SuperScalar uses (Optech's timeout-trees topic; the designer's 1143) — options: write "need a soft fork"; write "as first proposed, need a covenant soft fork; the signed form does not" — choice: the second, which the sources support — revisit if the owner meant CTV-based trees only.`
-- `D-hostecon-11 [OPTIONS] The smallest sensible starter channel — at $100k, 5 sat/vB, 16 members: both sides under 2% a year from about 195,000 sat (host 195,000, member 129,000), under 5% from about 75,000; T1's channel_sat is 100,000 (3.75% host, 2.56% member) — options: (a) keep 100,000 and price the overhead (a small move fee or per-payment fees, D-hostecon-13); (b) raise the default toward 190,000 to 200,000; (c) a fee-adaptive default (larger in high-fee markets) — choice: none changed here; recommendation (a) for the first milestone, since the fee terms already exist and the working capital per member is the host's main cost, with (c) studied for 1.0 — revisit with measured exit rates and the owner.`
-- `D-hostecon-12 [OPTIONS] T1's shape for mid-size factories — for 16 members [4, 3] gives 13 transactions and a 587-vB path; [4, 4, 3] gives 5 and 506 vB, and lowers the host's 2% channel from 195,000 to 179,000 at 5 sat/vB — options: keep T1's table; review it in a SAFE terms.md pass (signing rounds, nonce messages and the cut also change) — choice: keep; named for a SAFE pass — revisit with big-factory work.`
+- `D-hostecon-11 [OPTIONS] The smallest sensible starter channel — at $100k, 5 sat/vB, 16 members: both sides under 2% a year from about 195,000 sat (host 194,000, member 129,000), under 5% from about 74,000; T1's channel_sat is 100,000 (3.73% host, 2.56% member) — options: (a) keep 100,000 and price the overhead (a small move fee or per-payment fees, D-hostecon-13); (b) raise the default toward 190,000 to 200,000; (c) a fee-adaptive default (larger in high-fee markets) — choice: none changed here; recommendation (a) for the first milestone, since the fee terms already exist and the working capital per member is the host's main cost, with (c) studied for 1.0 — revisit with measured exit rates and the owner.`
+- `D-hostecon-12 [OPTIONS] T1's shape for mid-size factories — for 16 members [4, 3] gives 13 transactions and a 587-vB path; [4, 4, 3] gives 5 and 506 vB, and lowers the host's 2% channel from 194,000 to 178,000 at 5 sat/vB — options: keep T1's table; review it in a SAFE terms.md pass (signing rounds, nonce messages and the cut also change) — choice: keep; named for a SAFE pass — revisit with big-factory work.`
 - `D-hostecon-13 [OPTIONS] How the members pay for overhead — the joining fee (term 64) is taken once, from the first payment received; the repeating charge is the proposed move fee (LADDERING-DESIGN 9, not yet a term), and a member whose balance is at most the move fee does not renew, so a large move fee makes stragglers, the biggest overhead lever; term 70 is reserved — options: (a) a move fee sized to the overhead (about 300 sat a month at 5 sat/vB, 16 members); (b) the per-payment fees (terms 66, 68), which renewing does not change; (c) a joining fee only; (d) a mix — choice: none set here; the tables use no fee at all, and section 5 illustrates a 2,000-sat move fee [A] — revisit when the move fee becomes a term.`
 
 ## 11. Reproducing
