@@ -4694,7 +4694,8 @@ print("== SOLO done")
 # ASSUMPTION 5): the late-host rule of spec/exit.md 4.4b and spec/channel.md 4.7.
 # LH-1 dates, LH-2 heights, LH-3 the three script trees (test keys), LH-4 record
 # 24's bound, LH-5 storage per update, LH-6 the late sweep's size, LH-7 a late
-# ladder and one signed rung. The scripts reuse tools/channel_ref.py's builders,
+# ladder and one signed rung, LH-8 the penalty at 153 vB, LH-9 the late blob's
+# keys, LH-10 the late blob's drop rule. The scripts reuse tools/channel_ref.py's builders,
 # so the unchanged leaves are byte for byte the channel's.
 import os as _lh_os
 import sys as _lh_sys
@@ -4999,4 +5000,62 @@ print(f"    a 21-byte kind-0 record under the late key, zero nonce: {sample_ct.h
 print(f"    backup_root sha256('lh1 test backup_root'); point key TH('gazpacho/late-point', backup_root || T) ="
       f" {pt_key.hex()}")
 print(f"    the test point {LH_POINT_TEST.hex()} encrypted (49 bytes): {pt_ct.hex()}")
+# --- LH-10: when a late blob may be dropped (watchtower.md 2.7's drop rule; fix round 2, R1-H1) ---
+# A spend at height h is buried at tip t when it has B confirmations: t - h + 1 >= B.
+def lh_buried(h, tip, B=LH_B):
+    return h is not None and tip - h + 1 >= B
+
+
+def lh_late_blob_done(tip, revoked=False, x_spend=None, t_conf=None, claims=()):
+    """True when a late blob of host commitment T may be deleted, left to expire or
+    left unextended. x_spend: (height, is_T) of the channel output's spend, or None.
+    t_conf: T's confirmation height, or None. claims: the spend height (or None) of
+    every output of T the blob claims (to_local and each untrimmed offered payment)."""
+    if revoked:                                                     # (r)
+        return True
+    if x_spend is not None and not x_spend[1] and lh_buried(x_spend[0], tip):
+        return True                                                 # (i): not T, buried
+    if t_conf is not None and lh_buried(t_conf, tip) and claims \
+            and all(lh_buried(h, tip) for h in claims):
+        return True                                                 # (ii)
+    return False                                                    # T's own burial: never
+
+
+def lh_tower_keeps(tip, retain_until, t_conf, claims):
+    """A tower keeps a late blob until retain_until, and past it once T confirmed until (ii)."""
+    if tip <= retain_until:
+        return True
+    return t_conf is not None and not all(lh_buried(h, tip) for h in claims)
+
+
+E10 = 300_000
+c10 = E10 - 100                                     # a late commitment in the band (after E - 145)
+hh10 = lh_heights(E10)
+assert c10 > E10 - LH_DLATE - 1 and hh10["L"] + 1 == E10   # the rungs open only at E
+# R1-H1: T is the channel output's spend, buried at c + B; the blob is NOT done
+assert not lh_late_blob_done(c10 + LH_B, x_spend=(c10, True), t_conf=c10, claims=(None, None))
+assert not lh_late_blob_done(E10 - 60, x_spend=(c10, True), t_conf=c10, claims=(None, None))
+# to_local taken by a rung at E, a payment output still unspent: not done
+assert not lh_late_blob_done(E10 + 10, x_spend=(c10, True), t_conf=c10, claims=(E10, None))
+# both claimed outputs spent by rungs at E and E + 1: done at B confirmations of the later, not at B - 1
+assert not lh_late_blob_done(E10 + 1 + LH_B - 2, x_spend=(c10, True), t_conf=c10, claims=(E10, E10 + 1))
+assert lh_late_blob_done(E10 + 1 + LH_B - 1, x_spend=(c10, True), t_conf=c10, claims=(E10, E10 + 1))
+# a payout (or a cooperative close, or another host commitment T') buried B deep: done (i)
+assert not lh_late_blob_done(E10 + 1 + LH_B - 2, x_spend=(E10 + 1, False))
+assert lh_late_blob_done(E10 + 1 + LH_B - 1, x_spend=(E10 + 1, False))
+# a punctual T (c = E - 300): its burial alone is not enough; its normal resolution buried is
+cp = E10 - 300
+assert not lh_late_blob_done(cp + 50, x_spend=(cp, True), t_conf=cp, claims=(None,))
+assert lh_late_blob_done(cp + LH_W + LH_B, x_spend=(cp, True), t_conf=cp, claims=(cp + LH_W + 1,))
+# revoked: done (the state blob answers T)
+assert lh_late_blob_done(c10 - 500, revoked=True)
+# the tower: retain_until at E + 10 falls before the rungs are buried; a confirmed T's blob is kept
+assert lh_tower_keeps(E10 + 11, E10 + 10, c10, (None, None))
+assert lh_tower_keeps(E10 + 11, E10 + 10, c10, (E10, None))
+assert not lh_tower_keeps(E10 + 11, E10 + 10, None, ())             # T unconfirmed: retain_until rules
+assert not lh_tower_keeps(E10 + 20, E10 + 10, c10, (E10, E10 + 1))
+print(f"  LH-10 drop rule, B = {LH_B}: a band T confirmed at E - 100 = {c10}, buried at {c10 + LH_B}: not done"
+      f" (rungs open at E = {E10}); the rungs at E and E + 1: done at {E10 + LH_B}, not at {E10 + LH_B - 1};"
+      f" a payout at E + 1: done at {E10 + LH_B}; a punctual T at E - 300: done only once its sweep is buried;"
+      f" a tower keeps a confirmed T's blob past retain_until E + 10 until both claims are buried")
 print("== LH done")
