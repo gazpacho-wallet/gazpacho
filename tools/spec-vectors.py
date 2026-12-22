@@ -4724,6 +4724,25 @@ show("RG-V1 claim_rung_sigs (1062), 3 rung signatures by the host test key", m10
 bad_dg = hashlib.sha256(b"gazpacho test rung sighash" + u32(9)).digest()
 assert not schnorr_verify(bad_dg, xonly(host_sk), rg_sigs[1])
 print("RG-V1r (refuse): signature 1 checked against another rung's digest: signature fails")
+# RG-V1w: the payment waited its turn under G1 while an earlier release settled; the host
+# commitments moved from n = 7 to n = 9, and the host sends a fresh 1062 for n = 9 when the
+# payment's release step comes (channel.md RG-11 step 2). The n = 7 copy is stale: ignored,
+# never "cover denied". Stand-in digests for the rungs on n = 9.
+RG_N_TURN = 9
+RG_TXID_TURN = hashlib.sha256(b"gazpacho test host commitment RG n9").digest()
+rg_digests_w = [hashlib.sha256(b"gazpacho test rung sighash n9" + u32(j)).digest() for j in range(3)]
+rg_sigs_w = []
+for dg in rg_digests_w:
+    sg = schnorr_sign(dg, host_sk, AUX)
+    assert schnorr_verify(dg, xonly(host_sk), sg)
+    rg_sigs_w.append(sg)
+m1062w = rg_msg(1062, tlv([(2, RG_CHAN), (4, u64(RG_HTLC_ID)), (6, u64(RG_N_TURN)), (8, RG_TXID_TURN),
+                           (10, b"".join(rg_sigs_w))]))
+assert m1062w != m1062
+for j, sg in enumerate(rg_sigs):          # the n = 7 signatures do not cover the n = 9 rungs
+    assert not schnorr_verify(rg_digests_w[j], xonly(host_sk), sg)
+show("RG-V1w claim_rung_sigs (1062), the same payment's turn on n = 9 (fresh; the n = 7 copy is stale)", m1062w)
+print("RG-V1w (ignore): the n = 7 copy received when the current host commitment is 9: ignored, no state change, T_cov not ended")
 
 # RG-V2: the seal, the claim locator and key, and a claim blob
 RG_KSEAL = hashlib.sha256(b"gazpacho test k_seal RG").digest()
