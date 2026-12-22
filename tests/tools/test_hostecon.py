@@ -8,7 +8,9 @@ SOLO-RT, P(R), the path sizes), then checks that every table row the model
 prints appears verbatim in docs/design-2026-12/HOST-ECONOMICS.md, so the
 document cannot drift from its model. Also checks a few properties a change
 to the model must keep: the lock grows with R, forcing never costs less than
-the prepaid path, and a straggler never costs more than the failure at E.
+the prepaid path, a straggler never costs more than forcing it, working
+capital and overhead make up the lock, more stragglers mean more overhead,
+and the smallest starter channel is the smallest to 1,000 sat.
 Standard library only; no network.
 """
 import os
@@ -44,8 +46,46 @@ check(len(rows) > 50, f"the model printed {len(rows)} table rows")
 check(not missing, "every model row is in HOST-ECONOMICS.md"
       + ("" if not missing else ": first missing " + missing[0]))
 
+
+def model_tables(out):
+    """The model's table rows by heading letter (## A. ... ## L.)."""
+    tabs, cur = {}, None
+    for ln in out.splitlines():
+        if ln.startswith("## ") and ln[4:5] == ".":
+            cur = ln[3]
+            tabs[cur] = []
+        elif cur and ln.startswith("|") and not ln.startswith("|---"):
+            tabs[cur].append(ln)
+    return tabs
+
+
+def doc_tables(heading):
+    """The table rows under one heading of the document, up to the next heading."""
+    at = next(i for i, ln in enumerate(doc) if ln.startswith(heading))
+    out = []
+    for ln in doc[at + 1:]:
+        if ln.startswith("#"):
+            break
+        if ln.startswith("|") and not ln.startswith("|---"):
+            out.append(ln)
+    return out
+
+
+# Each section's tables are exactly the model's, in order, with no stale or extra row.
+SECTIONS = {"A": "### 3.1 ", "B": "### 3.2 ", "C": "### 3.3 ", "D": "### 3.4 ", "E": "### 3.5 ",
+            "F": "### 3.6 ", "G": "### 3.7 ", "J": "### 3.8 ", "K": "### 3.9 ", "H": "### 4.1 ",
+            "I": "### 4.2 ", "L": "## 5. "}
+tabs = model_tables(r.stdout)
+check(sorted(tabs) == sorted(SECTIONS), f"the model prints tables {''.join(sorted(tabs))}")
+for letter, heading in SECTIONS.items():
+    got = doc_tables(heading)
+    want = tabs.get(letter, [])
+    check(got == want and want, f"section '{heading.strip()}' holds exactly the model's table {letter} "
+          f"({len(want)} rows)" + ("" if got == want else f"; first difference at row "
+          f"{next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))}"))
+
 r = run("--one", "16", "5", "100000")
-check(r.returncode == 0 and "LOCKED per member                     101,765 sat  $101.77" in r.stdout,
+check(r.returncode == 0 and "LOCKED per member                        101,765 sat  $101.77" in r.stdout,
       "section 0's headline (16 members, 5 sat/vB, $100k) is 101,765 sat locked")
 # Section 0's table: each row's sat and USD figures are the model's --one 16 5 100000 output.
 one = {}
@@ -54,17 +94,31 @@ for ln in r.stdout.splitlines()[2:]:
     if len(parts) >= 3 and parts[-2] == "sat":
         one[" ".join(parts[:-3])] = (parts[-3], parts[-1])
 sec0 = "\n".join(doc[doc.index("## 0. The answer in brief"):doc.index("## 1. The factory being costed")])
-for label, row in (("receiving room (locked)", "| Receiving room"), ("P(R) (locked)", "| Payout reserve P(R)"),
-                   ("tree fees + anchors (locked)", "| Prepaid tree fees"), ("LOCKED per member", "| **Locked in all**"),
-                   ("rotation share per life (spent)", "| The day's renewal"),
-                   ("forced exit (spent, per event)", "| One straggler forced out"),
-                   ("own exit (spent, per event)", "| One member leaving alone")):
+for label, row in (("WORKING CAPITAL (usable room)", "| Working capital"),
+                   ("OVERHEAD LOCKED", "| Overhead locked"),
+                   ("LOCKED per member", "| **Locked in all**"),
+                   ("HOST OVERHEAD / month", "| Host overhead a month"),
+                   ("MEMBER OVERHEAD / month", "| Member overhead a month"),
+                   ("working capital cost / month at 5%", "| Working capital's own cost")):
     sat, dollars = one.get(label, ("?", "?"))
     line = next((x for x in sec0.splitlines() if x.startswith(row)), "")
     check(sat in line and dollars in line, f"section 0 row '{row[2:]}' shows {sat} sat and {dollars}")
-b5, b10 = one["break-even / month at 5%"], one["break-even / month at 10%"]
-line = next((x for x in sec0.splitlines() if x.startswith("| **Break-even")), "")
-check(all(v in line for v in (b5[0], b10[0], b5[1], b10[1])), f"section 0's break-even shows {b5[0]} and {b10[0]} sat")
+# Section 0's shares and smallest channels are the model's.
+for ln in r.stdout.splitlines():
+    ln = ln.strip()
+    if ln.startswith("host overhead, % of channel a year") or ln.startswith("member overhead, % of balance"):
+        v = ln.split()[-1]
+        check(v in sec0, f"section 0 shows the model's share {v}")
+    if ln.startswith("host overhead, % of earnings"):
+        v = ln.split("  ")[-1].strip()
+        check(v in sec0, f"section 0 shows the model's earnings shares {v}")
+    if ln.startswith("smallest channel, overhead"):
+        host = ln.split("host ")[1].split(",")[0] + "," + ln.split("host ")[1].split(",")[1]
+        member = ln.split("member ")[1].split(";")[0]
+        check(host in sec0 and member in sec0, f"section 0 shows the smallest channels {host} and {member}")
+    if ln.startswith("smallest channel whose earnings"):
+        v = ln.split(": ")[1].split(" / ")[1]
+        check(v in sec0, f"section 0 shows the 4% earnings line {v}")
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(TOOL))
@@ -75,10 +129,30 @@ for n in (3, 4, 5, 8, 16, 23, 64):
     check(hi.lock_total() > lo.lock_total(), f"{n} members: the lock grows with R")
     for f in (1, 5, 20, 100, 500):
         fx = model.Factory(n, model.R_rule(f))
-        check(fx.forced_exit(f) >= fx.own_exit() - model.ANCHOR_MEMBER_CM,
-              f"{n} members at {f}: forcing costs at least the prepaid path")
+        prepaid_path = sum(model.fee(fx.R, model.node_vb(k)) + model.ANCHOR_TREE for k in fx.path_ks)
+        check(fx.forced_exit(f) >= prepaid_path, f"{n} members at {f}: forcing costs at least the prepaid path")
+        check(fx.stall(f) > fx.forced_exit(f), f"{n} members at {f}: a stall costs more than a plain forced exit")
         check(fx.straggler(f) <= fx.forced_exit(f), f"{n} members at {f}: a straggler costs at most forcing it")
         check(fx.straggler(f) >= fx.path_cost(f), f"{n} members at {f}: a straggler always costs its path")
+
+for n in (4, 16, 64):
+    for f in (1, 5, 20, 100):
+        fx = model.Factory(n, model.R_rule(f))
+        check(model.working_capital(fx) + model.overhead_locked(fx) == fx.lock_total(),
+              f"{n} members at {f}: working capital and overhead make up the lock")
+        lo = model.host_overhead(fx, f, 100_000, straggle=0.0)["total"]
+        hi = model.host_overhead(fx, f, 100_000, straggle=0.05)["total"]
+        check(hi > lo, f"{n} members at {f}: more stragglers, more host overhead")
+        mins = [model.starter(n, f, 100_000, t) for t in model.THRESHOLDS]
+        hs = [h or 10**9 for h, _ in mins]
+        ms = [m or 10**9 for _, m in mins]
+        check(hs == sorted(hs, reverse=True) and ms == sorted(ms, reverse=True),
+              f"{n} members at {f}: a looser threshold never needs a larger channel")
+        for t, (h, m) in zip(model.THRESHOLDS, mins):
+            for who, c, share in (("host", h, model.host_pct), ("member", m, model.member_pct)):
+                if c is not None and c > model.CHANNEL_MIN:
+                    check(share(n, f, 100_000, c) <= t < share(n, f, 100_000, c - 1000),
+                          f"{n} members at {f}: the {who}'s {t:.0%} channel is the smallest to 1,000 sat")
 
 r = run("--bogus")
 check(r.returncode == 2, "an unknown option is refused")
