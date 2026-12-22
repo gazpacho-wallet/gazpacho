@@ -74,6 +74,22 @@ code, out = run("# R\n\nno table here\n")
 check(code == 1 and "no AF rows" in out, "an empty register is a finding")
 code, out = run("# R\n\n" + HEAD + row(1, status="Designed (spec merged)"))
 check(code == 0, "a status may carry a note after its word")
+code, out = run("# R\n\n" + HEAD + row(1, status="retired (built in #400)"))
+check(code == 0, "a retired row passes (the doc's rule keeps retired rows)")
+code, out = run("# R\n\n" + HEAD + row(1, status="idealistic"))
+check(code == 1 and "status is not one of" in out, "a status must be a whole word, not a prefix")
+code, out = run("# R\n\n" + HEAD + row(1, source="\u2014"))
+check(code == 1 and "names no source" in out, "a source of a dash only is no source")
+code, out = run("# R\n\n| ID | What | Status |\n|---|---|---|\n| **AF-1** | a thing | idea |\n")
+check(code == 1 and "no Source column" in out, "a table with no Source column is a finding")
+code, out = run("# R\n\n" + HEAD + row(1) + "\n| ID | What |\n|---|---|\n| **AF-2** | b |\n")
+check(code == 1 and "AF-2 has no status column" in out, "a later table without a Status column does not borrow the earlier one's")
+code, out = run("# R\n\n" + HEAD + "| **AF-1** | a \\| b | r | t | none | D-x-1 | #9 | studied |\n")
+check(code == 0, f"an escaped pipe stays inside its cell ({out.strip()})")
+code, out = run("# R\n\n" + HEAD + row(1) + "| **AF-02** | a | r | t | none | D | #9 | idea |\n")
+check(code == 1 and "AF-02" in out and "not canonical" in out, "a zero-padded AF ID in the register is a finding")
+code, out = run("# R\n\n" + HEAD + row(1) + "| AF-0 | a | r | t | none | D | #9 | idea |\n")
+check(code == 1 and "AF-0" in out and "not canonical" in out, "AF-0 in the register is a finding")
 
 # 2. Deferring decision lines in a body.
 cases = [
@@ -86,7 +102,17 @@ cases = [
     (f"- D-77-4 {O} Thing — choice: post-1.0\n", 1, "D-77-4", "post-1.0 without an AF is a finding"),
     (f"- D-77-5 {O} Thing — choice: after the first milestone\n", 1, "D-77-5",
      "after the first milestone without an AF is a finding"),
-    (f"- D-77-6 {O} Thing {MO} — choice: x\n", 1, "D-77-6", "a milestone-only marker without an AF is a finding"),
+    (f"- D-77-6 {O} Thing {MO} — choice: x\n", 0, "0 deferring",
+     "a milestone-only marker is 1.0 work (MILESTONE-TEMPORARY), not a deferral"),
+    (f"- D-77-22 {O} Thing — choice: after 1.0.0\n", 1, "D-77-22", "after 1.0.0 is a deferring phrase"),
+    (f"- D-77-23 {O} Thing — choice: past the first milestone\n", 1, "D-77-23",
+     "past the first milestone is a deferring phrase"),
+    (f"- D-77-24 {O} Thing — choice: beyond the first milestone\n", 1, "D-77-24",
+     "beyond the first milestone is a deferring phrase"),
+    (f"- D-77-25 {O} Thing — choice: a deferral to signet\n", 1, "D-77-25", "deferral is a deferring word"),
+    (f"- D-77-26 {O} Thing — choice: postponed\n", 1, "D-77-26", "postponed is a deferring word"),
+    (f"- D-77-27 {O} Thing — choice: later (AF-01)\n", 1, "AF-01",
+     "a zero-padded AF reference is named, not read as missing"),
     (f"- D-77-7 {O} Thing — choice: Not in 1.0\n", 1, "D-77-7", "not in 1.0 (any case) without an AF is a finding"),
     (f"- D-77-8 {O} Thing — choice: after 1.0 (AF-9)\n", 1, "AF-9, which the register does not hold",
      "an AF the register does not hold is a finding"),

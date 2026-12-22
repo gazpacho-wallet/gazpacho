@@ -13,15 +13,22 @@ This check reads a pull request body (with `gh pr view N --repo
 gazpacho-wallet/gazpacho --json body`, or from FILE) and lists every decision
 line (a line that opens with a D-<source>-<n> ID and carries [DEVIATION],
 [UNCLEAR], [OPTIONS] or [CRITICAL], as tools/decisions reads them) whose text
-defers: "deferred", "defer", "later", "after 1.0", "post-1.0", "past 1.0",
-"beyond 1.0", "not in 1.0", "out of 1.0", "after the first milestone" or
-"[MILESTONE-ONLY]". Each such line must name an AF-<n> that the register
-holds. A line whose deferring word defers nothing may say `no-AF:` followed
-by the reason; such lines are listed as notes, never silently passed.
+defers: "defer", "deferred", "deferring", "deferral", "postponed", "later",
+"after 1.0" (or 1.0.0), "post-1.0", "past 1.0", "beyond 1.0", "not in 1.0",
+"out of 1.0", and "after", "past" or "beyond the first milestone". Each such
+line must name an AF-<n> that the register holds. A line whose deferring
+word defers nothing may say `no-AF:` followed by the reason; such lines are
+listed as notes, never silently passed. A [MILESTONE-ONLY] measure is 1.0
+work registered in docs/MILESTONE-TEMPORARY.md, not a deferral, so the
+marker alone does not count. Each line is read on its own, as
+tools/decisions reads them: a decision wrapped over several lines is checked
+on its first line only, so keep the AF reference on that line.
 
-It also checks the register itself: AF IDs unique and numbered from AF-1
-without gaps, and every row carrying a status (designed, studied or idea)
-and at least one source.
+It also checks the register itself: AF IDs canonical (AF-1, not AF-01 or
+AF-0), unique and numbered from AF-1 without gaps; every table holding AF
+rows has ID, Status and Source columns; every row carries a status (designed,
+studied, idea, or retired for a row kept after it was built or withdrawn)
+and a source.
 
 Prints IDs, line numbers and findings only, never the body's text. Never
 writes to GitHub.
@@ -41,16 +48,23 @@ import declib  # noqa: E402
 REGISTER = os.path.join(ROOT, "docs", "AFTER-1.0.md")
 
 DEFERS = re.compile(
-    r"(?<![A-Za-z0-9-])(?:deferred|defers?|deferring|later"
-    r"|(?:after|post|past|beyond|not in|out of)[ -]1\.0(?![0-9.]*[0-9])"
-    r"|after the first milestone)(?![A-Za-z0-9])"
-    r"|\[MILESTONE-ONLY\]",
+    r"(?<![A-Za-z0-9-])(?:deferred|defers?|deferring|deferrals?|postpone[ds]?|later"
+    r"|(?:after|post|past|beyond|not in|out of)[ -]1\.0(?:\.0)?(?![0-9.]*[0-9])"
+    r"|(?:after|past|beyond) the first milestone)(?![A-Za-z0-9])",
     re.IGNORECASE)
-AF_REF = re.compile(r"(?<![A-Za-z0-9-])AF-([1-9][0-9]*)(?![A-Za-z0-9])")
+# Any AF-<digits>; one that is not canonical (AF-0, AF-07) is a finding.
+AF_REF = re.compile(r"(?<![A-Za-z0-9-])AF-([0-9]+)(?![A-Za-z0-9])")
 OPT_OUT = re.compile(r"(?<![A-Za-z0-9-])no-AF:\s*\S", re.IGNORECASE)
-STATUSES = ("designed", "studied", "idea")
+STATUSES = ("designed", "studied", "idea", "retired")
+STATUS = re.compile(r"^(?:" + "|".join(STATUSES) + r")(?![A-Za-z0-9])", re.IGNORECASE)
+EMPTY = " -\u2013\u2014*_`"
 # A register row: a table line whose first cell is an AF ID, in bold or not.
-ROW = re.compile(r"^\|\s*\**(AF-[1-9][0-9]*)\**\s*\|")
+ROW = re.compile(r"^\|\s*\**(AF-[0-9]+)\**\s*\|")
+
+
+def canonical(af):
+    """True for AF-<n> with n >= 1 and no leading zero."""
+    return re.fullmatch(r"AF-[1-9][0-9]*", af) is not None
 
 
 def read_register(path):
@@ -61,19 +75,27 @@ def read_register(path):
     order = []
     findings = []
     status_col = source_col = None
+    header_line = None
     for no, line in enumerate(text.splitlines(), 1):
-        if line.startswith("|"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            low = [c.lower().strip("* ") for c in cells]
-            if "status" in low and "id" in low:
-                status_col = low.index("status")
-                source_col = low.index("source") if "source" in low else None
-                continue
+        if not line.startswith("|"):
+            # A table ends at its first non-table line; the next needs its own header.
+            status_col = source_col = None
+            header_line = None
+            continue
+        cells = declib.split_row(line)
+        low = [c.lower().strip("* ") for c in cells]
+        if low and low[0] == "id":
+            header_line = no
+            status_col = low.index("status") if "status" in low else None
+            source_col = low.index("source") if "source" in low else None
+            continue
         m = ROW.match(line)
         if not m:
             continue
         af = m.group(1)
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not canonical(af):
+            findings.append(f"register line {no}: {af} is not canonical (AF-1, AF-2, ...)")
+            continue
         if af in rows:
             findings.append(f"register line {no}: {af} used twice (first at line {rows[af][0]})")
             continue
@@ -81,11 +103,11 @@ def read_register(path):
         order.append(int(af[3:]))
         if status_col is None or status_col >= len(cells):
             findings.append(f"register line {no}: {af} has no status column")
-        else:
-            st = cells[status_col].lower().strip("* ")
-            if not any(st.startswith(s) for s in STATUSES):
-                findings.append(f"register line {no}: {af} status is not one of {', '.join(STATUSES)}")
-        if source_col is not None and (source_col >= len(cells) or not cells[source_col].strip("- ")):
+        elif not STATUS.match(cells[status_col].strip("* ")):
+            findings.append(f"register line {no}: {af} status is not one of {', '.join(STATUSES)}")
+        if header_line is not None and source_col is None:
+            findings.append(f"register line {no}: {af} is in a table with no Source column (header line {header_line})")
+        elif source_col is None or source_col >= len(cells) or not cells[source_col].strip(EMPTY):
             findings.append(f"register line {no}: {af} names no source")
     if not rows:
         findings.append("register: no AF rows found")
@@ -122,10 +144,15 @@ def check_body(body, rows):
     findings = []
     notes = []
     for no, label, refs, opted in deferring_decisions(body):
-        unknown = [r for r in refs if r not in rows]
+        odd = [r for r in refs if not canonical(r)]
+        unknown = [r for r in refs if canonical(r) and r not in rows]
+        if odd:
+            findings.append(f"line {no}: {label} names {', '.join(odd)}, which is not canonical (AF-1, AF-2, ...)")
         if unknown:
             findings.append(f"line {no}: {label} names {', '.join(unknown)}, which the register does not hold")
-        elif refs:
+        elif refs and not odd:
+            continue
+        elif odd:
             continue
         elif opted:
             notes.append(f"line {no}: {label} defers by its words but says no-AF (check its reason)")
