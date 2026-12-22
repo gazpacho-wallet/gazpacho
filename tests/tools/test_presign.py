@@ -6,7 +6,7 @@
 Runs the model's self-checks (channel.md 11.2's state_blob_size and per-1,000-payment totals,
 CLAIM-SAFETY 5.1's rung counts and low fees, the LH-1 spec's per-update figures and ladders, COVER-1.0's rung
 bytes, reproduced exactly), then checks that each table of docs/design-2026-12/PRESIGN-MAP.md
-section 3 holds exactly the model's rows, in order, and that the figures section 0 quotes are the
+sections 3 and 4.3a holds exactly the model's rows, in order, and that the figures section 0 quotes are the
 model's. Standard library only; no network.
 """
 import os
@@ -63,7 +63,8 @@ def doc_rows(heading):
     return out
 
 
-SECTIONS = {"A": "### 3.1 ", "B": "### 3.2 ", "C": "### 3.3 ", "D": "### 3.4 ", "E": "### 3.7 "}
+SECTIONS = {"A": "### 3.1 ", "B": "### 3.2 ", "C": "### 3.3 ", "D": "### 3.4 ", "E": "### 3.7 ",
+            "F": "### 4.3a "}
 tabs = model_tables(r.stdout)
 check(sorted(tabs) == sorted(SECTIONS), f"the model prints tables {''.join(sorted(tabs))}")
 for letter, heading in SECTIONS.items():
@@ -74,13 +75,14 @@ for letter, heading in SECTIONS.items():
 # The headline figures of section 0 come from the model's tables.
 text = "\n".join(doc)
 out = r.stdout
-for fig in ("10,272", "2,038", "7,708", "16,348", "28,288", "308,160", "3,081,600", "30,816,000",
-            "374,928,000", "848,640", "8,486,400", "84,864,000", "1,032,512,000", "4,225", "11,050",
-            "13,328", "1,216", "28.5 ms", "0 to 5, 7"):
+for fig in ("10,272", "2,038", "7,708", "16,348", "28,720", "308,160", "3,081,600", "30,816,000",
+            "374,928,000", "861,600", "8,616,000", "86,160,000", "1,048,280,000", "4,225", "11,050",
+            "13,328", "1,216", "28.5 ms", "0 to 5, 7", "| 132 | 11, 1,890 | 11, 14,670 | 11, 99,670 |",
+            "| 131 | 0, 1,110 | 3, 7,500 | 6, 50,000 |"):
     check(fig in out, f"the model prints {fig}")
 for fig in ("10,272 bytes per channel update", "20,544 bytes", "0.31, 3.1 and 30.8 MB",
-            "0.85, 8.5 and 84.9 MB", "375 MB", "1.03 GB", "about 18 kB received", "28,288 bytes received",
-            "36,032 bytes", "4.2 to 11 kB", "13 to 34 rungs", "13,312 bytes", "28.5 ms", "33 bytes",
+            "0.86, 8.6 and 86.2 MB", "375 MB", "1.05 GB", "about 18 kB received", "28,720 bytes received",
+            "36,896 bytes", "18,432", "final 12 blocks", "does nothing", "4.2 to 11 kB", "13 to 34 rungs", "13,312 bytes", "28.5 ms", "33 bytes",
             "rungs **0 to 5 and 7**", "0.69 sat/vB"):
     check(fig in text, f"the document quotes {fig}")
 
@@ -95,6 +97,13 @@ built = [n for n, ln in zip(nums_inv, [ln for ln in inv if re.match(r"\| \d+ \|"
          if n not in NOT_PRESIGNED and re.search(r"\| built", ln)]
 check(built == [1, 3, 5, 6, 7, 8, 9, 12], f"8 built pre-signed classes (got {built})")
 check("8 are built on main" in text, "section 0 states 8 built")
+
+# The tower rule (fix round 2): TR-1 to TR-6 each defined once in 4.6, and no fee reading moves a rung.
+for tr in range(1, 7):
+    check(len(re.findall(rf"^- \*\*TR-{tr}, ", text, re.M)) == 1, f"TR-{tr} is defined once")
+check("no pre-signed rung is chosen by a fee reading" in text, "4.1 says no fee reading chooses a pre-signed rung")
+check("or earlier only if every lower valid rung" not in text, "round 1's escape clause is gone (rev373a M-8)")
+check("a rung in the mempool, unmined, is a block left out" not in text, "round 1's mempool ratchet is gone (R1-M2)")
 
 # Decision labels: numbered from D-presign-11 (D-presign-1 to -10 are docs/notes/presigned-safety.md's),
 # each defined once in section 7.

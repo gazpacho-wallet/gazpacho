@@ -1,6 +1,6 @@
 # Pre-signing map: every pre-signed transaction, its fee handling, and the tower's procedure
 
-Study note, 2026-12-22, job `presign`; fix round 1 the same day (job `fix373`, after the two NACK reviews rev373a and rev373b; section 8 maps each finding). **SAFE lane, documents only.** It changes no spec, code or test of the product. It adds one arithmetic script (`tools/presign/model.py`) and its CTest (`presign_model`). Every choice here is **PROPOSED** and labelled D-presign-11 onwards (D-presign-1 to -10 are `docs/notes/presigned-safety.md`'s, on main).
+Study note, 2026-12-22, job `presign`; fix round 1 the same day (job `fix373`, after the two NACK reviews rev373a and rev373b); fix round 2 the same day (job `fix373b`, after both re-checks NACKed the late ladder and the tower procedure of round 1). Section 8 maps each finding. **SAFE lane, documents only.** It changes no spec, code or test of the product. It adds one arithmetic script (`tools/presign/model.py`) and its CTest (`presign_model`). Every choice here is **PROPOSED** and labelled D-presign-11 onwards (D-presign-1 to -10 are `docs/notes/presigned-safety.md`'s, on main).
 
 **The owner's ask (2026-12-22).** After approving automatic pre-signed spends as a labelled exception (A16): "we need to study where pre-signing is safe and appropriate, and where we can sign at different fee levels without making it a nightmare, and then the watchtower can pick based on conditions or follow its P2A instructions; do we have all that planned too? get it all taken care of."
 
@@ -20,7 +20,7 @@ Study note, 2026-12-22, job `presign`; fix round 1 the same day (job `fix373`, a
   - `TOWER-FEE.md` (#348, `8cd70d5c`);
   - `NO-REFUSALS.md` (#359, `b4812289`);
   - `LH1-STUDY.md` (#360, `bc3b694c`);
-  - **the LH-1 spec** (#374, branch `lh1-spec`, `c8b9eb08`): `exit.md` 4.4b (LHR-1 to LHR-14), `channel.md` 4.7, `watchtower.md` 2.7, vectors LH-1 to LH-7;
+  - **the LH-1 spec** (#374, branch `lh1-spec`, `8b6f18d3`): `exit.md` 4.4b (LHR-1 to LHR-14, 4.4b.5b), `channel.md` 4.7, `watchtower.md` 2.2 and 2.7, vectors LH-1 to LH-9 (`tools/spec-vectors.py` run at that head: LH-7's signed last rung is 300 bytes serialized, 146 vB);
   - `R-RECONCILE.md` (#363, `bd93f908`);
   - `PAYOUT-FEE-SETTING.md` (#344, `08f8ab91`);
   - `FEE-TIMING.md` (#368, `6f0a1eda`);
@@ -50,6 +50,7 @@ Study note, 2026-12-22, job `presign`; fix round 1 the same day (job `fix373`, a
 - 6. Measurements and hostile cases owed
 - 7. Decisions
 - 8. Fix round 1: each review finding
+- 9. Fix round 2: each re-check finding
 
 ---
 
@@ -94,34 +95,34 @@ Study note, 2026-12-22, job `presign`; fix round 1 the same day (job `fix373`, a
 - **The phone:**
   - signs 12 signatures and keeps about 2 kB of penalty rungs for a typical state;
   - signs 54 signatures and keeps 7.7 kB at the fullest state.
-- **LH-1 in 1.0 adds, per update and per tower, about 18 kB received** (one late blob padded to `late_blob_size`, 18,000 bytes as complete transactions, #374 `watchtower.md` 2.7): **28,288 bytes received per update** instead of 10,272.
-  - If the member deletes each late blob at revocation (LHR-5), a tower keeps 10,272 bytes per update plus at most two standing late blobs, 36,032 bytes per channel.
-  - If the member lets late blobs expire (D-lh1spec-11's MAY), a tower keeps all 28,288 bytes per update.
+- **LH-1 in 1.0 adds, per update and per tower, about 18 kB received** (one late blob padded to `late_blob_size`, #374 `watchtower.md` 2.7, which says "about 18 kB" and pins no figure; the model takes 18,432 [A]: 60 records of 305 bytes and the 54-byte point record, 18,354, padded to 1,024 as `state_blob_size` is, D-presign-33): **28,720 bytes received per update** instead of 10,272.
+  - If the member deletes each late blob once it holds the revocation secret (LHR-5), a tower keeps 10,272 bytes per update plus at most two standing late blobs, 36,896 bytes per channel.
+  - If the member keeps revoked commitments' late blobs to their `retain_until` (D-lh1spec-11's MAY; #374 at 8b6f18d3 extends `retain_until` while the channel output is unspent), a tower keeps all 28,720 bytes per update.
   - Templated late blobs (about 6 kB, 16,348 bytes received) are after 1.0 (PSM-7).
   - The member: 33 bytes of backup per update (plus 44 per host-offered payment, at most 418 bytes held), 24 more signatures in a typical state, 60 at the fullest; its journal holds the ladders of at most two unrevoked commitments (up to 2 × 18 kB, dropped at revocation).
-- **At 1, 10 and 100 updates a day**, a tower keeps 0.31, 3.1 and 30.8 MB per channel after 30 days today; with LH-1's blobs left to expire, 0.85, 8.5 and 84.9 MB. After a year at 100 a day that is 375 MB today and 1.03 GB with expiring late blobs.
+- **At 1, 10 and 100 updates a day**, a tower keeps 0.31, 3.1 and 30.8 MB per channel after 30 days today; with LH-1's blobs left to expire, 0.86, 8.6 and 86.2 MB. After a year at 100 a day that is 375 MB today and 1.05 GB with expiring late blobs.
 - **A received payment adds** 4.2 to 11 kB of claim rungs (13 to 34 rungs). Unpadded, the blob's size tells the tower p; padded to one `claim_blob_size` of 13,312 bytes it tells nothing (PSM-10, a gap with options).
 - **Signing time is measured nowhere in the repository.** The model assumes 0.25 ms per signature: 3 ms a typical update, 28.5 ms at the fullest with LH-1. PSM-M3 measures it.
 
 ### The tower's choice (section 4)
 
-- **Every holder of a pre-signed ladder acts at once and on its own clock** (penalty, claim, backed, coin, cover and late): it follows the schedule by height, whatever another tower broadcast, re-sends every block, and steps up by replacement. A rung in the mempool never holds a tower back; only the output spent B deep ends the incident. A second tower therefore takes over the moment the first goes silent.
-- **Penalties:** every matured rung, every block.
-- **Claim ladders:** start at the lowest matured rung that clears the estimate and `mempoolminfee`, climb one rung on every block that leaves the claim out (#359 G-1), never against a revoked commitment (G-4), the highest consented rung in the last 6 blocks (G-6).
-- **Late ladders (aligned with #374 2.7):** the lowest valid rung that clears first, the same climb, **the last rung only in the last 6 blocks before the host's own path opens**.
+- **Towers are deterministic by height** (fix round 2, 4.6). Every holder of a pre-signed ladder (penalty, claim, backed, coin, cover and late) computes its rung from the blob and the chain alone: the same rung for the same tip. **No fee reading, estimate or mempool sighting moves a rung.** So two towers send the same transaction (one txid) or, a block apart, a strictly later one; they never bid against each other within a block. A tower that sees a higher rung of the same ladder than its schedule allows **does nothing** (it does not adopt it, re-send it or climb from it).
+- **Penalties:** every matured rung, every block (unchanged).
+- **Claim ladders (TR-2):** the highest matured rung of the ladder's send set; maturity (nSequence 1 + 2j) is the schedule. Never against a revoked commitment (G-4).
+- **Late ladders (TR-1):** one rung per k = 12 blocks from max(L, c), as LHR-4's lock times step, whatever the market; **a fee spike never causes a jump**; **the last rung (V − 330) only in the final 12 blocks before the host's own path opens**. For c ≤ L this is exactly #374 2.7's "each rung as it becomes valid"; for c > L it is a proposed change to #374 (D-presign-29), which #374 could make a consensus rule with relative locks (D-presign-31).
 - **Payouts and the member's own tree steps** go only through a fee-paying tower's live P2A child, inside the member's signed bump order (#348 8.2) and the tower's signer caps; never for the host's transactions; billed only for a child mined with its parent.
-- **Roles (primary, backup after CLIMB = 2) apply only to paid live children**, with #348 6.2's condition word for word.
+- **Roles (primary, backup after CLIMB = 2) apply only to paid live children**, with #348 6.2's condition word for word. Replacement: claim rungs are v3 (TRUC), late rungs v2 signalling BIP 125 (nSequence 0xFFFFFFFD), penalty rungs signal through their BIP 68 locks; every rung of a send set pays at least 1 sat/vB × its size more than the one before, so each replaces its predecessor under either policy.
 - **The #368 monitor levels** never change a pre-signed ladder or the presets; they move only optional host work and what is shown.
 
 ### Top gaps, with their tags (section 5)
 
 1. **PSM-1 (1.0, register; SAFE):** one register row per class under A16 (claim, backed, coin), each with its bound, its chooser and its join confirmation; and the owner rulings A16 does not settle: cover rungs, the late ladder (rulings 3 and 4), the meaning of "the member's caps".
-2. **PSM-2 (1.0, spec; SAFE):** one tower procedure in `spec/watchtower.md` for every blob kind, independent towers on pre-signed ladders, and every sentence of sections 3.2, 10 and 12 that the procedure contradicts.
+2. **PSM-2 (1.0, spec; SAFE):** one tower procedure in `spec/watchtower.md` for every blob kind, towers deterministic by height on pre-signed ladders (TR-1 to TR-6), and every sentence of sections 3.2, 10 and 12 that the procedure contradicts. The changes it needs in the LH-1 spec are PSM-12, those in #359 and CLAIM-SAFETY PSM-13.
 3. **PSM-3 (1.0, build; SAFE):** a relay-policy guard that tests each held rung for relay alone or as 1p1c, for replacing the rung below at the incremental fee, for the package rate with the child actually available, and for dust; with the stricter policy assumed where a server cannot say.
 4. **PSM-10 (1.0, spec + build; SAFE):** the claim blob's size: CLAIM-SAFETY 6.4 pads it to `state_blob_size`, which the fullest ladder does not fit; unpadded it leaks the payment's size.
 5. **PSM-11 (1.0 if LH-1 ships in 1.0; SAFE):** the locked watcher carries the late ladders, or the residual "locked and towers silent: no late sweep" is shown.
 
-After 1.0: PSM-7 (templated late blobs), PSM-9's re-sign path beyond renewal, PSM-4 if fee-paying towers leave 1.0.
+After 1.0: PSM-7 (templated late blobs), PSM-9's re-sign path beyond renewal, PSM-4 if fee-paying towers leave 1.0. **Spec changes asked of other branches** (rows, not made here): PSM-12 to #374, PSM-13 to #359 and CLAIM-SAFETY.
 
 ---
 
@@ -164,7 +165,7 @@ After 1.0: PSM-7 (templated late blobs), PSM-9's re-sign path beyond renewal, PS
 | 2 | **Distribution transaction** (spends the funding output at E, design 2) | as 1, J | Ph, LW (step kind 5) | one output per member's payout script: fixed | R + P2A; lock time E, nSequence 0xFFFFFFFE | None before E (lock time). After E: publish it, which is its purpose | specified; the signer holds it (`gz_sg_tree_hold`) | exit.md 3.1, 6.6 |
 | 3 | **Leaf-pair state transactions** (leaf transaction, kickoff payout, spare payout; saved factories only, MT-78) | as 1, J | Ph, LW (kickoff payout, not the leaf, 6.6) | kickoff payout and spare payout to members' payout scripts | R + P2A; lock E, nSequence 1 | **K ≥ 2: a sockpuppet takes 75,639 sat** (KICKOFF-PAYOUT); safe only at K = 1 | built for saved leaf pairs (#215, #247); not for new trees | exit.md 3.1; KICKOFF-PAYOUT; ROADMAP-1.0 4.1 |
 | 4 | **Timed-leaf state versions** (F7, the real 1.0's replaceable leaf) | the leaf's members and host, at each sale | Ph, H | the leaf's outputs | one pre-signed rate per version, each newer version strictly higher; decreasing nSequence 432/288/144/0 | Publish a stale version: the newer one's shorter delay beats it; old states are answered by the poisons (row 28) | designed (REAL-PAYOUT, PROPOSED) | REAL-PAYOUT; WATCHTOWER 4.2; ROADMAP F7 |
-| 5 | **End-date payouts** (tree payouts and the channel payout, design 2) | as 1, J; one version per shared output, never re-signed (TM2 B-30) | Ph, LW (step kind 4, before `round_ack`); a tower holds an encrypted copy, and publishes only if the member opts in (watchtower.md 2.6, off by default) | the member's payout script (exit.md 3.4): fixed | R + P2A, lock E, nSequence 1; above R a live child under the presets (Off/Low/Normal/High, #344), or a fee-paying tower's child (#348) | None before E. After E: a pin or free hold until fees fall. **B-28: a late host replaces the payout with its commitment** (LH-1 closes it) | built (`core/tree/payout.c`); engine wiring owed (D-solo4-1) | exit.md 3.1, 3.4, 6.4a, 6.6; SOLO-TREE 0; #344; #348 |
+| 5 | **End-date payouts** (tree payouts and the channel payout, design 2) | as 1, J; one version per shared output, never re-signed (TM2 B-30) | Ph, LW (step kind 4, before `round_ack`); a tower holds an encrypted copy and publishes it (watchtower.md 2.6 on main: off by default; #374 at 8b6f18d3, owner decision A15 (D-chat-23): on by default, the member may opt out) | the member's payout script (exit.md 3.4): fixed | R + P2A, lock E, nSequence 1; above R a live child under the presets (Off/Low/Normal/High, #344), or a fee-paying tower's child (#348) | None before E. After E: a pin or free hold until fees fall. **B-28: a late host replaces the payout with its commitment** (LH-1 closes it) | built (`core/tree/payout.c`); engine wiring owed (D-solo4-1) | exit.md 3.1, 3.4, 6.4a, 6.6; SOLO-TREE 0; #344; #348 |
 | 6 | **Anchor-only child** (keyless, 65 bytes, 0-sat OP_RETURN output) | nobody: no signature, **prebuilt** at J | Ph, LW | spends the P2A only | pays the 240 sat of the anchor | None; anyone can pin it, and it is no cycling defence (exit.md 5.3) | built for tree use | exit.md 5.1, 5.2 |
 | 7 | **Host's commitment** (member's co-signature) | member co-signs at U | H (complete); Ph keeps it for penalties and claims | host and member outputs, payment outputs: fixed by state | `commit_feerate` ≥ R (CN-15), host's P2A, host-paid child | Publish a revoked state (penalised by 12). Publish the current state after E to beat a payout (B-28). Park value in a never-revoked state (LH-1's hole) | built | channel.md 4.1, 6.1, CN-15; exit.md H19 |
 | 8 | **Member's own commitment** and its **anchor-only child** | host signs at U; member completes at broadcast; the child is signed at U | Ph only (never in a file outside the journal, never to a tower: W2) | as 7 | `commit_feerate`, KA (member-keyed, host-funded), the child pre-signed | Nothing for a holder: only the member holds it. A stale own copy published by the member is penalised | built | channel.md 4.1, 4.4; exit.md 6.6 W2 |
@@ -267,7 +268,7 @@ Pre-signing is the wrong tool in these cases:
   - A tier-2 renewal, or a co-signed close, must not be completable or publishable after a round fails or after E (rows 21, 29).
   - Payouts must not be re-signed after a resize (owner 2a).
 - **Relay-policy changes** (model table E, section 3.7).
-  - **A change to the minimum relay fee and incremental fee:** at the old 1 sat/vB for both, claim rungs 0 to 5 cannot relay, and rung 7 cannot replace rung 6 (286 against 191 + 152), so a climb skips rungs **0 to 5 and 7**, for every p. Late rungs all relay; at the cut their equal fees cannot replace one another, so one of them is sent. Penalties are unaffected: their steps are 2× or more.
+  - **A change to the minimum relay fee and incremental fee:** at the old 1 sat/vB for both, claim rungs 0 to 5 cannot relay, and rung 7 cannot replace rung 6 (286 against 191 + 152), so the send set, which every holder computes at this policy whatever its node reads (TR-3), leaves out rungs **0 to 5 and 7**, for every p. Late rungs all relay; at the cut their equal fees cannot replace one another, so only the lowest of them is sent. Penalties are unaffected: their steps are 2× or more.
   - Every R-rate parent at R < 1 relays only as a 1p1c package, and **with the anchor-only child alone it does not**: a 334-vB parent at R = 0.1 plus its 65-vB child pays 0.69 sat/vB as a package. Only a funded child gets it in; the locked watcher has none.
   - **TRUC or package-relay changes:** Core 31's cluster mempool removed the CPFP carve-out and added the feerate-diagram check. Same-size rungs pass it (CS 5.1).
   - **Ephemeral-anchor rules:** Gazpacho uses 240-sat P2A anchors, not 0-value ones. So a child is never required for the parent to be standard, and that is deliberate: a 0-value anchor would void re-sent children (TOWER-FEE 3.3).
@@ -313,7 +314,7 @@ Key: ✓ holds; ✗ breaks; ~ holds only conditionally (the condition is in the 
 
 | Class | Bound (R2) | Chooser (R6, R8) | Confirmed at join as | Logged and shown as |
 |---|---|---|---|---|
-| Claim ladder (14) | p − 330 per claim | the host picks the moment; climb on non-inclusion | "If your host goes on chain while you are away, your watchtowers may pay up to the whole incoming payment in fees to win it for you" | each confirmed rung: payment, rung, fee; from the chain, not from the tower's word |
+| Claim ladder (14) | p − 330 per claim | the host picks the moment; the climb by height (TR-2) | "If your host goes on chain while you are away, your watchtowers may pay up to the whole incoming payment in fees to win it for you" | each confirmed rung: payment, rung, fee; from the chain, not from the tower's word |
 | Backed rungs (15) | X − 330 more, X = min(p, 50,000, ½ balance) | as 14; only after the coinless top is unmined 2 blocks (G-2) | the same screen, with X | as 14 |
 | Coin rungs (16) | the coin part, at most min(coin, 4p) | as 14 | opt-in, naming the coin | as 14 |
 
@@ -338,9 +339,10 @@ The tables below are `tools/presign/model.py`'s output, verbatim. CTest `presign
 - `state_blob_size` 9,216;
 - 18,464,000 and 20,544,000 bytes per 1,000 payments;
 - claim rungs 17/29/34 at 10,000/1,000,000/10,000,000 sat, and fees 17 … 127;
-- LH-1's 60 signatures, `late_blob_size` 18,000 bytes (#374 `watchtower.md` 2.7), about 6 kB templated, the 418-byte backup, and vector LH-7's ladders at V = 100,000 and 15,000;
+- LH-1's 60 signatures, `late_blob_size` about 18 kB (#374 `watchtower.md` 2.7; 18,432 [A], from LH-7's 300-byte rung), about 6 kB templated, the 418-byte backup, and vector LH-7's ladders at V = 100,000, 15,000 and 500 and its "every rung leaves 330" for V = 345 to 1,999;
 - cover rungs about 1.2 kB;
-- the replacement chains at 0.1 and at 1 sat/vB.
+- the replacement chains at 0.1 and at 1 sat/vB;
+- the tower's height schedule (TR-1, TR-2): monotone in the tip, equal to #374 2.7 for c ≤ L, the last rung only in the final 12 blocks, rev373b's spike cases, and D-presign-31's locks giving the same rung (table F).
 
 Assumptions marked [A] in the model:
 - 0.25 ms per signature;
@@ -355,14 +357,14 @@ Assumptions marked [A] in the model:
 |---|---:|---:|---:|---:|---:|
 | Today (penalty ladders), typical state | 12 | 3 ms | 2,038 | 10,272 | 10,272 |
 | Today, fullest state (4 + 4 pending) | 54 | 13.5 ms | 7,708 | 10,272 | 10,272 |
-| + LH-1, 1.0 (complete blobs, deleted at revocation), typical | 36 | 9 ms | 2,115 | 28,288 | 10,272 |
-| + LH-1, 1.0 (complete blobs, deleted at revocation), fullest | 114 | 28.5 ms | 7,917 | 28,288 | 10,272 |
-| + LH-1, 1.0 (complete blobs, left to expire), typical | 36 | 9 ms | 2,115 | 28,288 | 28,288 |
+| + LH-1, 1.0 (complete blobs, deleted at revocation), typical | 36 | 9 ms | 2,115 | 28,720 | 10,272 |
+| + LH-1, 1.0 (complete blobs, deleted at revocation), fullest | 114 | 28.5 ms | 7,917 | 28,720 | 10,272 |
+| + LH-1, 1.0 (complete blobs, left to expire), typical | 36 | 9 ms | 2,115 | 28,720 | 28,720 |
 | + LH-1, templated blobs (after 1.0, PSM-7), fullest | 114 | 28.5 ms | 7,917 | 16,348 | 10,272 |
 
 **How to read it:**
-- **1.0 is the complete-blob rows.** #374 pads every late blob to `late_blob_size`, five ladders of 12 complete rungs (18,000 bytes), so a blob reveals nothing about the number of payments. Templates are PSM-7, after 1.0.
-- **A late blob is deleted by the member after revocation, never replaced** (#374 2.7). Deleted, it adds at most two standing blobs per channel to a tower's store (36,032 bytes), not per update. Left to expire (D-lh1spec-11's MAY, which hides the update pattern), it is kept like a state blob: 28,288 bytes per update.
+- **1.0 is the complete-blob rows.** #374 pads every late blob to `late_blob_size`, five ladders of 12 complete rungs, so a blob reveals nothing about the number of payments. A rung is 300 bytes (vector LH-7's signed rung, not a hand count); as 2.2 records, 60 × 305 + 54 = 18,354 bytes, which the model pads to 18,432 [A] (#374 says "about 18 kB"; D-presign-33 asks it to pin the figure). Templates are PSM-7, after 1.0.
+- **A late blob is deleted by the member once it holds the revocation secret, never replaced** (#374 2.7). Deleted, it adds at most two standing blobs per channel to a tower's store (36,896 bytes), not per update. Kept to its `retain_until` (D-lh1spec-11's MAY, for revoked commitments only; it hides the update pattern), it is kept like a state blob: 28,720 bytes per update.
 - **The phone column** is what the phone keeps per update: penalty rungs, the 40-byte secret, LH-1's 33-byte point and 44 bytes per host-offered payment. Its journal also holds the late ladders of at most two unrevoked commitments (up to 2 × 18 kB at the fullest), dropped at revocation.
 - **The state blob** is fixed at the fullest shape, so the tower learns nothing from its size.
 
@@ -395,20 +397,21 @@ Assumptions marked [A] in the model:
 | Updates a day | Scheme | Tower bytes received a day | Tower storage after 30 days | Tower storage after a year | Phone bytes a day | Member signatures a day |
 |---:|---|---:|---:|---:|---:|---:|
 | 1 | today | 13,604 | 308,160 | 3,749,280 | 3,419 | 16 |
-| 1 | + LH-1, 1.0, deleted at revocation | 31,620 | 344,192 | 3,785,312 | 3,496 | 40 |
-| 1 | + LH-1, 1.0, left to expire | 31,620 | 848,640 | 10,325,120 | 3,496 | 40 |
+| 1 | + LH-1, 1.0, deleted at revocation | 32,052 | 345,056 | 3,786,176 | 3,496 | 40 |
+| 1 | + LH-1, 1.0, left to expire | 32,052 | 861,600 | 10,482,800 | 3,496 | 40 |
 | 10 | today | 136,040 | 3,081,600 | 37,492,800 | 34,192 | 162 |
-| 10 | + LH-1, 1.0, deleted at revocation | 316,200 | 3,117,632 | 37,528,832 | 34,962 | 402 |
-| 10 | + LH-1, 1.0, left to expire | 316,200 | 8,486,400 | 103,251,200 | 34,962 | 402 |
+| 10 | + LH-1, 1.0, deleted at revocation | 320,520 | 3,118,496 | 37,529,696 | 34,962 | 402 |
+| 10 | + LH-1, 1.0, left to expire | 320,520 | 8,616,000 | 104,828,000 | 34,962 | 402 |
 | 100 | today | 1,360,400 | 30,816,000 | 374,928,000 | 341,925 | 1,625 |
-| 100 | + LH-1, 1.0, deleted at revocation | 3,162,000 | 30,852,032 | 374,964,032 | 349,625 | 4,025 |
-| 100 | + LH-1, 1.0, left to expire | 3,162,000 | 84,864,000 | 1,032,512,000 | 349,625 | 4,025 |
+| 100 | + LH-1, 1.0, deleted at revocation | 3,205,200 | 30,852,896 | 374,964,896 | 349,625 | 4,025 |
+| 100 | + LH-1, 1.0, left to expire | 3,205,200 | 86,160,000 | 1,048,280,000 | 349,625 | 4,025 |
 
 **The assumptions behind it:**
 - U updates a day is U/2 payments a day; half of them are received, each with a 10,000-sat claim ladder whose blob is padded to 13,328 bytes received (PSM-10 (a)).
 - A year is `watchtower.md` 11's retention of 52,560 blocks.
-- "Deleted at revocation" keeps two standing late blobs (36,032 bytes) on top of today's store.
-- **100 updates a day is a point-of-sale channel.** At that rate a tower keeps 375 MB per channel-year, or 1.03 GB with late blobs left to expire. That is the strongest case for closing finished sessions early: the pensize study's option 12, already owed in channel.md 10.3a (PSM-8).
+- "Deleted at revocation" keeps two standing late blobs (36,896 bytes) on top of today's store.
+- "Left to expire" keeps revoked commitments' late blobs to their `retain_until`; "a year" is retention's 52,560 blocks from the last store, which #374 extends while the channel output is unspent, so a live channel's figure keeps growing past it.
+- **100 updates a day is a point-of-sale channel.** At that rate a tower keeps 375 MB per channel-year, or 1.05 GB with late blobs left to expire. That is the strongest case for closing finished sessions early: the pensize study's option 12, already owed in channel.md 10.3a (PSM-8).
 
 ### 3.4 Rungs a schedule needs
 
@@ -456,7 +459,7 @@ The P2A form costs a live payer with a coin, and it is pinnable. It is the right
 
 **Why one C behaviour.**
 - One rung-building routine with one vector set serves the claim, backed, coin and cover rungs. **Two signer rules over that one schedule:** the member's (claim, backed, coin) and the host's (cover rungs are host-signed and host-funded).
-- One tower behaviour (section 4.3) serves all of class C, the late ladder included: start at the lowest valid rung that clears, climb on non-inclusion, the top only at the end.
+- One tower rule (section 4.6) serves all of class C, the late ladder included: the rung is a function of the blob and the height alone (TR-1, TR-2), so every holder sends the same one; the top only at the end.
 - The overshoot bound is one step everywhere below a cut.
 - Under ruling 4 (a-half) the late ladder moves to class P's profile; under (a′) it is one rung plus the live sweep. Either is a change of LHR-4 only.
 
@@ -477,19 +480,19 @@ The P2A form costs a live payer with a coin, and it is pinnable. It is the right
 
 ### 3.7 Relay at the old 1 sat/vB policy
 
-Model table E. "Cannot replace the rung below" applies BIP 125 rules 3 and 4 on equal sizes: a rung must pay at least the incremental fee × its size more than the rung it replaces. "A climb skips" is chosen from the top down, so the top rung stays reachable.
+Model table E. "Cannot replace the rung below" applies BIP 125 rules 3 and 4 on equal sizes: a rung must pay at least the incremental fee × its size more than the rung it replaces. **The send set** (TR-3) is computed at this fixed reference policy by every holder, whatever its own node reads, so every tower leaves out the same rungs: bottom up, the first rung that relays, then each rung at least 1 sat/vB × its size above the last one kept (so of equal-fee rungs only the lowest, the earliest valid, is kept), and always the top rung.
 
-| Ladder | Rungs | Below 1 sat/vB (cannot relay alone) | Cannot replace the rung below at 1 sat/vB incremental | A climb skips | Top rung's fee (sat) |
+| Ladder | Rungs | Below 1 sat/vB (cannot relay alone) | Cannot replace the rung below at 1 sat/vB incremental | Never sent (outside the send set) | Top rung's fee (sat) |
 |---|---:|---|---|---|---:|
 | claim, p = 2,220 | 13 | 0 to 5 | 1 to 8 | 0 to 5, 7 | 1,890 |
 | claim, p = 10,000 | 17 | 0 to 5 | 1 to 8 | 0 to 5, 7 | 9,670 |
 | claim, p = 1,000,000 | 29 | 0 to 5 | 1 to 8 | 0 to 5, 7 | 999,670 |
-| late (LHR-4), V = 15,000 | 12 | none | 4 to 10 (equal fees at the cut) | 3 to 9 | 14,670 |
-| late (LHR-4), V = 100,000 | 12 | none | 7 to 10 (equal fees at the cut) | 6 to 9 | 99,670 |
+| late (LHR-4), V = 15,000 | 12 | none | 4 to 10 (equal fees at the cut) | 4 to 10 | 14,670 |
+| late (LHR-4), V = 100,000 | 12 | none | 7 to 10 (equal fees at the cut) | 7 to 10 | 99,670 |
 | penalty, to_local (297 vB) | 4 | none | none | none | 59,400 |
 | tree parent at R = 0.1 + anchor-only child (package) | 1 | package 0.69 sat/vB: below 1 | — | needs a funded child | — |
 
-**How to read it:** the claim climb at the old policy sends rung 6 first, then 8 and up; skipping rung 7 costs at most one ×1.5 step. Equal-fee late rungs at the cut are interchangeable: the climb sends the earliest valid one of them, then the last rung. Penalties lose nothing. A 0.1-rate parent needs a funded child wherever a 1 sat/vB floor holds; the locked watcher, which has none, cannot get it in there (a residual for PSM-3 to show).
+**How to read it:** a claim holder sends rung 6 first, then 8 and up; leaving out rung 7 costs at most one ×1.5 step, and rungs 0 to 5 are below 1 sat/vB. Of the equal-fee late rungs at the cut only the lowest is sent (rung 6 at V = 100,000; rung 3 at V = 15,000); the next is the last rung, in the final 12 blocks only (table F). Penalties lose nothing. A 0.1-rate parent needs a funded child wherever a 1 sat/vB floor holds; the locked watcher, which has none, cannot get it in there (a residual for PSM-3 to show).
 
 ---
 
@@ -508,16 +511,16 @@ PSM-2 puts it into `spec/watchtower.md`.
 
 ### 4.1 Inputs, read every block
 
-1. **The chain:** tip, each watched outpoint's spender and its depth, and the median-time-past.
+1. **The chain:** tip, each watched outpoint's spender and its depth, and the median-time-past. **The tip is the highest header whose proof of work checks out among the own node and at least two non-host servers** (rev373a L-6, rev373b R1-L1): every window and every rung of 4.6 is computed from it; a tower whose own node lags more than one block behind it raises an alert, and sends from the highest checked header, not its node's (D-presign-34).
 2. **The mempool**, from at least two non-host servers or an own node:
-   - is the parent there, is each sent rung or child there, is there a conflicting spend, and **which rung of a held ladder is there** (another tower's);
+   - is the parent there, is each sent rung or child there, is there a conflicting spend, and which rung of a held ladder is there (another holder's: logged, never acted on, TR-5);
    - `mempoolminfee`;
    - and, once the chain ports read it, `depth(X)`.
-3. **Fee readings:** `next_block`, `L6`, `L72`. Each reading takes the higher of the servers, so a lagging or low server never holds a reading down. The #368 level is read only for display (4.7).
+3. **Fee readings:** `next_block`, `L6`, `L72`. Each reading takes the higher of the servers, so a lagging or low server never holds a reading down. **They are used only for paid live children (4.3's payout row); no pre-signed rung is chosen by a fee reading** (TR-1, TR-2). The #368 level is read only for display (4.7).
 4. **Time to deadline**, per incident:
    - penalties: `penalty_send_by` = c + W − B − A − M;
    - claims: the commitment's confirmation + D/2 (top matured) and + D (the host's timeout valid);
-   - late ladders: from L + 1 (L_h + 1) until the host's own path opens: c + W for `to_local`, max(h, c + D) for a host-offered output;
+   - late ladders: from L + 1 (L_h + 1) until the host's own path opens, O = c + W for `to_local` and max(h + 1, c + D) for a host-offered output; O is known only from the late-blob header PSM-12 asks for, and without it TR-1 takes O = max(L, c) + 1 + R·k, exact when W = D = D_late (signet 1.0) and h ≤ c + D;
    - payouts: none.
 5. **Rungs unlocked:** for each held ladder, the highest rung whose lock (nSequence or nLockTime) is met at the next block.
 6. **Own budget** (fee-paying towers only):
@@ -526,7 +529,7 @@ PSM-2 puts it into `spec/watchtower.md`.
    - the daily operator cap left, counting each armed incident's highest broadcast fee as spent;
    - the float.
 7. **The member's orders:** each bump order's kind, preset, per-incident cap, role, the tower's allotment of the member's total (4.5) and `retain_until` (#348 8.2).
-8. **Relay policy** (PSM-3): each server's minimum relay fee, incremental relay fee, TRUC and P2A support and dust limits, read at start and once a day. **Where a server cannot say** (Esplora exposes no relay-policy endpoint; Electrum exposes only `blockchain.relayfee`, the minimum), the tower and the wallet assume the stricter of 0.1 and 1 sat/vB for both fees, and TRUC and P2A support as Core 28 (D-presign-27).
+8. **Relay policy** (PSM-3): each server's minimum relay fee, incremental relay fee, TRUC and P2A support and dust limits, read at start and once a day, **for alerts and for live children only**. A pre-signed ladder's send set is computed at the fixed reference policy (1 sat/vB for both fees, Core 28's TRUC and P2A), so every holder has the same one, whatever its servers say (TR-3; D-presign-27).
 
 ### 4.2 Classes a tower never touches
 
@@ -544,21 +547,41 @@ A tower never adds an output beyond its own change, never skips a locked rung (t
 | Class | Trigger | What to send | Step up | Give up |
 |---|---|---|---|---|
 | Penalty (P) | a revoked host commitment, or its HTLC transaction, confirmed; rung 0 MAY go as a package once seen in the mempool (watchtower.md 4) | **every matured rung, lowest first, every block** (10.3a order). The chain keeps the highest valid one | by lock only; no estimate is used | the output spent by any rung, B deep |
-| Claim (C) | the host's current or unrevoked commitment confirmed with the payment output on it, and the seal opened | **G-1:** start at the lowest matured rung that clears the estimate and `mempoolminfee` and is not skipped by PSM-3 | **one rung after every block that leaves it out, whatever the estimate**. G-6: in the last 6 blocks before D, the highest rung the consent allows. G-2: backed rungs only after the coinless top has been unmined 2 blocks | the output spent, B deep. **If the commitment is revoked: stop, and send the penalty instead (G-4)** |
-| Late (C, nLockTime) | the host's commitment confirmed and its `to_local` or host-offered output unspent at L + 1 (L_h + 1) | **the lowest valid rung that clears the estimate and `mempoolminfee`** (#374 2.7: "the earliest valid rungs first"); of equal-fee rungs at the cut, the earliest valid | **one rung after every block that leaves it out**, among valid rungs; **the last rung (V − 330) only in the last 6 blocks before the host's own path opens** (c + W; max(h, c + D)), or earlier only if every lower valid rung has been sent and left out | the output spent, B deep |
-| Late and claim on one host-offered output | a late host commitment whose host-offered output also carries a released claim | **the late ladder first; the claim ladder only while no late rung is valid** (before L_h + 1) **or when no late rung can relay** (COVER-1.0 5953a9fa's checklist; D-presign-28). Never both at once: each would only replace the other | as the ladder sent | as above |
+| Claim (C) | the host's current or unrevoked commitment confirmed with the payment output on it, and the seal opened | **TR-2:** the highest matured rung of the send set (rung j matures at c + 1 + 2j); the first is rung 6, at c + 13 | **by height only**: the next rung of the send set as it matures, whatever the estimate. G-2 by height: backed or coin rungs only from 2 blocks after the coinless top matured with the output still unspent. G-6 is then moot (the top matures by D/2) | the output spent, B deep. **If the commitment is revoked: stop, and send the penalty instead (G-4)**. From `late_from` (PSM-13): do nothing while a late rung of the output is seen (TR-6) |
+| Late (C, nLockTime) | the host's commitment confirmed and its `to_local` or host-offered output unspent at L + 1 (L_h + 1) | **TR-1:** at tip t, rung ⌊(t − b0)/k⌋ of the send set, b0 = max(L, c) (L_h for a payment output), k = 12 | **by height only: one step every k blocks, whatever the market; a spike never causes a jump.** Equal-fee rungs at the cut count as one (the lowest is sent). **The last rung (V − 330) only from tip max(b0 + (R − 1)k, O − k − 1): the final k blocks before the host's own path opens** | the output spent, B deep |
+| Late and claim on one host-offered output | a late host commitment whose host-offered output also carries a released claim | **from L_h + 1 the late ladder only** (a holder of both); **a claim-only holder does nothing while a late rung of that output is in its mempool or a block** (TR-6; it knows the late rung by `late_from` and the member's `payout_script`, which PSM-13 adds to the claim blob); **a late holder never yields to a claim rung**. Before L_h + 1 the claim ladder alone (D-presign-28) | as the ladder sent | as above |
 | Payout or tree step, fee-paying tower | a bump order of kind payout or tree step, at E + 1 or at the member's order | the parent with the anchor-only child if the market is ≤ about 1.3 sat/vB and the package clears the floor; otherwise the parent and a P2A child at min(market, preset ceiling), as a `submitpackage` 1p1c when the parent is below `mempoolminfee` | the preset's wait (Low 6, Normal 3, High 2 blocks stuck). At the cap: hold at the cap less the incremental fee | the parent confirmed; a conflicting spend B deep; `retain_until` passed; the cap spent |
-| Payout, keyless tower (2.6 opt-in) | E + 1 | the payout and its anchor-only child | none | as above |
+| Payout, keyless tower (2.6; on by default at #374 8b6f18d3, A15) | E + 1 | the payout and its anchor-only child | none | as above |
 
 **Under the open rulings:** if ruling 3 takes the half-value cut, "the last rung" is ⌊V/2⌋ and the same end rule holds; under ruling 4 (a′) the ladder is its last rung alone, sent at L + 1 (the live sweep goes on top); under (a-half) the late ladder follows the penalty row.
+
+### 4.3a The late schedule by height (model table F)
+
+At c ≥ L (B-28: every rung valid), signet W = 144, no header: the rung every holder sends, by the tip's offset from c, **whatever the market**. Rung 0 of V = 2,220 is already the cut (1,110); its next rung is the last (1,890), at tip c + 132. Each row holds at a market of 8, 60 or 400 sat/vB alike: the market only decides which of these rungs is mined.
+
+| Tip − c | V = 2,220: rung, fee | V = 15,000: rung, fee | V = 100,000: rung, fee |
+|---:|---|---|---|
+| 0 | 0, 1,110 | 0, 1,460 | 0, 1,460 |
+| 12 | 0, 1,110 | 1, 2,920 | 1, 2,920 |
+| 24 | 0, 1,110 | 2, 5,840 | 2, 5,840 |
+| 36 | 0, 1,110 | 3, 7,500 | 3, 11,680 |
+| 48 | 0, 1,110 | 3, 7,500 | 4, 23,360 |
+| 60 | 0, 1,110 | 3, 7,500 | 5, 46,720 |
+| 72 | 0, 1,110 | 3, 7,500 | 6, 50,000 |
+| 120 | 0, 1,110 | 3, 7,500 | 6, 50,000 |
+| 131 | 0, 1,110 | 3, 7,500 | 6, 50,000 |
+| 132 | 11, 1,890 | 11, 14,670 | 11, 99,670 |
+| 143 | 11, 1,890 | 11, 14,670 | 11, 99,670 |
+
+What it costs: in a spike above the cut, the cut rung waits in the mempool until the final 12 blocks, instead of the last rung going at once and taking V − 330. The member has all W blocks alone (4.4b.1), so the wait costs nothing unless every holder is down at the end, which is the residual case 6 of 4.4b.5b already states.
 
 ### 4.4 Rebroadcast and eviction
 
 - **Every block, re-send every held transaction that is not in the mempool.**
-- **Also re-send at once** on any drop of `mempoolminfee` and on any conflicting spend (D-cover10-28, TB-L4).
+- **Also re-send at once** on any drop of `mempoolminfee` and on any conflicting spend that is not a member ladder's rung (D-cover10-28, TB-L4): **the same scheduled rung, never a higher one**.
 - **A rung or child that a node refuses:**
-  - for ladders, skip forward to the next matured rung that PSM-3 says relays and replaces;
-  - if the refusal is "a higher rung of the same ladder is already there" (another tower's), adopt that rung as the current one and climb from it;
+  - for ladders, nothing more: the send set already holds only rungs that relay and replace at the reference policy; the rung is re-sent at the next block, and the schedule moves only with the tip;
+  - if the refusal is "a higher rung of the same ladder is already there" (another holder's), **do nothing** (TR-5): never adopt it, re-send it or climb from it;
   - for live children, re-build at the incremental fee above.
 - **Evictions:**
   - three evictions of the same incident mark it `under_attack`;
@@ -599,13 +622,18 @@ Its child pays only to tower change. The binding is economic: the member refuses
 
 ### 4.6 Two or more towers, failing closed
 
-**Pre-signed ladders: every holder acts at once and alone** (`watchtower.md` 7.1: "each tower acts alone"; D-presign-23). This covers penalty, claim, backed, coin, cover and late ladders.
-- **Each tower follows the schedule by height on its own clock**, whatever another tower broadcast. Its rung at each block is a function of the chain alone: for a claim or late ladder, its own start rung plus one for every block since that left the output unspent, capped by the matured locks and the consent (and by the end rule for the last late rung). For penalties, every matured rung.
-- **What it sees of another tower can only raise its rung, never hold it back.** If a higher rung of the same ladder is in the mempool, it climbs from there; a rung in the mempool, unmined, is a block left out like any other. Only the output spent B deep ends the incident.
-- **Every block it re-sends its current rung** if that rung is not in the mempool. Identical transactions from two towers are the same txid, so re-sending contests nothing.
-- **The higher rung replaces the lower.** Every rung of one ladder spends the same input with the same size and a higher fee: claim rungs are v3 (TRUC, always replaceable); late rungs signal replacement (nSequence 0xFFFFFFFD); penalty rungs carry BIP 68 locks, which signal it too; Core 28 and later also run full replacement. PSM-3 drops the rungs that would not pay the incremental fee over the one below, so each sent rung replaces its predecessor.
-- **So a second tower takes over at once.** If the first tower sends rung j and dies, rung j stays in mempools unmined; at the next block that leaves it out the second tower sends rung j + 1 (PS-H10).
-- **Penalties lose nothing:** no tower waits two blocks of `penalty_send_by` for another.
+**Pre-signed ladders: towers are deterministic by height** (fix round 2; `watchtower.md` 7.1: "each tower acts alone"; D-presign-23). This covers penalty, claim, backed, coin, cover and late ladders. **The rule:** a holder's rung at tip t is a function of the blob and the chain alone, so every holder computes the **same** rung for the same t.
+
+- **TR-1, late ladders.** From the blob: the fees, rung 0's lock time o (L, or L_h), the step k (rung 1's lock time less o; 12), R, and O when the header gives it. From the chain: c. With b0 = max(o, c): rung n = min(⌊(t − b0)/k⌋, R − 2) for t ≥ b0; **the last rung only from t ≥ max(b0 + (R − 1)k, O − k − 1)**, so it can be mined only in the final k blocks before O. Without the header O = b0 + 1 + R·k, which gives the same height at signet's W = D = D_late. For c ≤ L at those values TR-1 is #374 2.7's "each rung as it becomes valid"; for c > L it climbs from c instead of sending every valid rung at once (D-presign-29).
+- **TR-2, claim ladders.** The highest rung of the send set matured in block t + 1 (rung j at c + 1 + 2j). Backed and coin rungs: from 2 blocks after the coinless top matured, with the output still unspent at t (G-2 by height).
+- **TR-3, the send set.** Computed from the ladder alone at the fixed reference policy (3.7): the rungs a holder may ever send. The scheduled rung maps to the highest kept rung at or below it. Every kept rung pays at least 1 sat/vB × its size more than the one before, so it replaces its predecessor at either policy.
+- **TR-4, re-send.** Every block, a holder sends its scheduled rung if that exact transaction is not in its mempool. Two holders at the same tip send the same txid, which contests nothing. A holder one block ahead (a higher tip) sends the same rung or a strictly later one, which replaces the earlier; never a lower one (the model checks monotonicity). **So no two towers bid against each other within a block:** a rung changes only when the tip changes, and only to the schedule's next rung.
+- **TR-5, a higher rung than the schedule allows** (from the member's live wallet, a holder on a higher tip, or a holder that breaks the rule): **do nothing.** Do not adopt it, re-send it or climb from it; do not send the own lower rung while it is there (the node refuses it anyway); log `rung_ahead` with its txid. At the next block the holder recomputes from the tip. A lower rung of the same ladder: send the scheduled rung, which replaces it. A spend that is no rung of a held ladder: re-send the scheduled rung (4.4).
+- **TR-6, two ladders on one output** (late and claim on a host-offered output, D-presign-28). A holder of both sends only the late ladder from L_h + 1. A claim-only holder, from the claim blob's `late_from`, does nothing for that output while a late rung of it (a spend with nLockTime ≥ L_h paying only the member's `payout_script`) is in its mempool or a block, and resumes TR-2 at the current tip when it is gone. A late holder never yields to a claim rung. Neither ladder ever moves on the other's rungs, so they cannot climb against each other; at most the higher of the two scheduled rungs at that height is paid.
+- **Replacement policy.** Late rungs: v2, nSequence 0xFFFFFFFD (BIP 125 signalling; Core 28 and later run full RBF anyway). Claim rungs: v3 (TRUC); a TRUC rung has no child slot taken unless the member adds one. Penalty rungs: their BIP 68 nSequence values signal. Each rung of a ladder has the same size and spends the same input, so BIP 125 rules 3 and 4 and the cluster mempool's diagram check reduce to TR-3's increment.
+- **So a second tower takes over at once.** If the first tower sends rung j and dies, rung j stays in mempools; the second tower is already sending the same rung j (one txid) and moves to the next rung at the same height the first would have (PS-H10, PS-H16).
+- **What height-determinism does not cover.** A holder that breaks the rule can send any rung whose lock has passed; at c ≥ L + (R − 1)k that includes the last rung. Today only consensus bounds that, and for c > L the bound is looser than TR-1. D-presign-31 asks #374 for BIP 68 relative locks that make TR-1 a consensus rule, as CH-17 did for penalties. Late blobs go only to non-host towers (LHR-5), and the burn goes to miners, not to the host.
+- **Penalties lose nothing:** every matured rung, every block, as before; no tower waits for another.
 
 **Paid live children only: roles.** #348 6.2's rule, word for word, for P2A children and the tower's child ladder:
 - the **primary** acts at once;
@@ -658,10 +686,10 @@ Its child pays only to tower change. The binding is economic: the member refuses
 | 7, 8, 9 | Commitments, HTLC second stages | B4 (built); "fee inside" in CLAIM-SAFETY 9.7 and COVER-1.0 0W.5 | — |
 | 10 | Host's HTLC-timeout at D | CLAIM-SAFETY 9.7 CE-1, #354; #374 LC-2 | — |
 | 12 | Penalty ladders | built, tower blobs included (SL2-B7, #327); TOWER-BUILD TB-* | the wake of D-presign-9 (b); closing a finished session (pensize option 12) has **no build row** (**PSM-8**) |
-| 14, 15, 16 | Claim, backed and coin rungs | P-4 and P-5 (B0-14 to B0-17); #354, #361; #347, #359 (NR gates G1 to G5); CLAIM-SAFETY 9.7 | the A16 register rows and join screen (**PSM-1**); the tower side contradicts `watchtower.md` 3.2, 10 and 12 (**PSM-2**); the claim blob's size (**PSM-10**); no claim `blob_kind` number yet |
+| 14, 15, 16 | Claim, backed and coin rungs | P-4 and P-5 (B0-14 to B0-17); #354, #361; #347, #359 (NR gates G1 to G5); CLAIM-SAFETY 9.7 | the A16 register rows and join screen (**PSM-1**); the tower side contradicts `watchtower.md` 3.2, 10 and 12 (**PSM-2**); the claim blob's size (**PSM-10**); TR-2 against #359 G-1 and the claim blob's `late_from` (**PSM-13**); no claim `blob_kind` number yet |
 | 17 | Hooked twin | AF-9, AF-31; FT-9 off the 1.0 path | — (after 1.0) |
 | 18, 19 | Cover rungs and refund | COVER-1.0 0R.7 (#369): "cover build", proposed for 1.0 | AF-1 on #371 still says not 1.0: **one of the two must change** (D-presign-18); the owner ruling (PSM-1) |
-| 20 | LH-1 late ladders | #374 (spec, TENTATIVE); #360; #348 FT-1, built in P-7, decided before P-9 | rulings 3 and 4; the watcher (**PSM-11**); the send order is this map's 4.3 (PSM-2) |
+| 20 | LH-1 late ladders | #374 (spec, TENTATIVE); #360; #348 FT-1, built in P-7, decided before P-9 | rulings 3 and 4; the watcher (**PSM-11**); the send order is TR-1 (4.6), a change asked of #374 with the header, `late_blob_size` and the relative locks (**PSM-12**) |
 | 21, 29 | Renewal transaction; withheld close | ROADMAP F1, LADDERING-DESIGN; `close.md` | review owed (draft 2); the withheld close is a named residual of #374 |
 | 22 | Destroying timeout | AF-5 | — (after 1.0) |
 | 23 | Tower P2A children | #348 FT-0 to FT-9, FT-SN; in 1.0 per D-towerfee-21 [DEVIATION] from the roadmap | per-tower allotments of a member-side total (**PSM-4**) |
@@ -680,16 +708,18 @@ Its child pays only to tower change. The binding is economic: the member refuses
 | Id | What | Kind | Tag | Lane |
 |---|---|---|---|---|
 | **PSM-1** | Under the owner's 2026-12-22 approval (A16, D-chat-24): one register row each for the claim, backed and coin rungs, with its bound (R2), its chooser (R6, R8), its join screen (an act number in `SLICE-1.5-2-UX.md` 1.2) and its log (section 2.4). **Owner rulings still owed:** cover rungs (D-cover10-6), the late ladder (rulings 3 and 4), the hooked twin if ever default, the host's sweep ladder (ruling 5 (c)), and "the member's caps" (D-presign-24) | register, owner rulings | **1.0** | SAFE |
-| **PSM-2** | `spec/watchtower.md`: one decision procedure (section 4) for every blob kind, including: independent towers on pre-signed ladders and roles only for paid children (4.6); G-1, G-2, G-4 and G-6 and CLAIM-SAFETY 6.6 as MUSTs; the late send order and the late-or-claim precedence (4.3); the never-list; rebroadcast triggers. **And every sentence the procedure contradicts:** section 10's "a tower never pays a fee, holds no coins, and never adds a child" and "a tower does not publish tree, payout, commitment or HTLC transactions in 1.0.0"; section 12's "cannot claim an incoming payment" (D-claimsafe-12), "bump by a child" and "publish the payouts at E"; section 3.2's `blob_kind` table (claim blob, late blob 3 from #374, forward step) | spec | **1.0** | SAFE |
+| **PSM-2** | `spec/watchtower.md`: one decision procedure (section 4) for every blob kind, including: independent towers on pre-signed ladders and roles only for paid children (4.6); G-1, G-2, G-4 and G-6 and CLAIM-SAFETY 6.6 as MUSTs; the late send order and the late-or-claim precedence (4.3); the never-list; rebroadcast triggers. **And every sentence the procedure contradicts:** section 10's "a tower never pays a fee, holds no coins, and never adds a child" and "a tower does not publish tree, payout, commitment or HTLC transactions in 1.0.0"; section 12's "cannot claim an incoming payment" (D-claimsafe-12) and "bump by a child" (its "publish the payouts at E" is settled at #374 8b6f18d3 by A15); section 3.2's `blob_kind` table (claim blob, late blob 3 from #374, forward step). The rule TR-1 to TR-6 goes in word for word | spec | **1.0** | SAFE |
 | **PSM-3** | A relay-policy guard. The chain ports read each server's minimum relay fee, incremental relay fee, dust limits and TRUC and P2A support (`getnetworkinfo`, or the server's policy endpoint), and also `mempoolminfee`; **where a server cannot say (Esplora; Electrum beyond `blockchain.relayfee`), assume the stricter of 0.1 and 1 sat/vB**. For each held ladder the wallet and tower test **(i)** each rung relays alone or as 1p1c, **(ii)** each rung replaces the rung below at the read incremental fee, **(iii)** each parent's package rate with the child actually available (anchor-only or funded), **(iv)** each output against the dust limit. They skip rungs that fail (i) or (ii), send R-rate parents as packages, and raise an attention code (`presigned_unrelayable`, number taken at build) when a held transaction fails all paths | build | **1.0** | SAFE |
 | **PSM-4** | A member-side `max_total` per period across every bump order, **split into per-tower allotments signed in each order**, so each tower's signer enforces its share | spec + build | **1.0** if fee-paying towers stay in 1.0 (D-towerfee-21); else **AFTER-1.0** (new AF row) | SAFE |
 | **PSM-5** | A CI budget for pre-signing per update. Signatures, phone bytes and tower bytes per update for the fullest state are held exactly (as channel.md 11.2 holds 20,544,000), so any growth fails | test | **1.0** | FAST |
 | **PSM-6** | One rung builder for class C (section 3.6) used by the claim, backed, coin and cover rungs, with two signer rules (member, host) and one vector set; the late ladder keeps LHR-4's builder until ruling 4 | build | **1.0** (before the second ladder lands) | SAFE |
 | **PSM-7** | Templated late blobs (about 6 kB instead of 18 kB a tower per update) | build | **AFTER-1.0** (new AF row) | SAFE |
-| **PSM-8** | A tower closing a finished session (pensize option 12), so storage follows the live channel, not a year of retention (375 MB per channel-year at 100 updates a day; 1.03 GB with late blobs left to expire). It needs an end-of-session signal a tower can verify: the channel output spent on chain, or a member-signed delete | build | **1.0** (owed in channel.md 10.3a; no row) | SAFE |
+| **PSM-8** | A tower closing a finished session (pensize option 12), so storage follows the live channel, not a year of retention (375 MB per channel-year at 100 updates a day; 1.05 GB with late blobs left to expire). It needs an end-of-session signal a tower can verify: the channel output spent on chain, or a member-signed delete | build | **1.0** (owed in channel.md 10.3a; no row) | SAFE |
 | **PSM-9** | The dust and anchor margin: **detection and a stated exit path in 1.0** (the guard of PSM-3 (iv) names each held transaction a dust or P2A change makes non-standard; the exit is a re-sign by renewal before E). A re-sign path for class F outside renewal is after 1.0 | spec + build | **1.0** (detection, exit path); **AFTER-1.0** (re-sign outside renewal, new AF row) | SAFE |
 | **PSM-10** | The claim blob's size (3.2, D-presign-20): one `claim_blob_size` per session, the fullest ladder at `max_htlc_value_in_flight` plus 4 backed or coin rungs, padded to 1,024; CLAIM-SAFETY 6.4's "padded to `state_blob_size`" corrected. Owed by #354/#361 | spec + build | **1.0** | SAFE |
 | **PSM-11** | The locked watcher carries the late ladders (`watch.gzw`), or the wallet shows the residual "locked and towers silent: no late sweep" (D-presign-26) | spec + build | **1.0** if LH-1 ships in 1.0 | SAFE |
+| **PSM-12** | **Changes asked of the LH-1 spec (#374), not made here** (rev373a M-7, L-7): (i) `exit.md` 4.4b.5b case 2 ("every tower holding the late blob broadcasts its rungs at once (the earliest valid first, every rung valid)") and `watchtower.md` 2.7 ("broadcasts each rung as it becomes valid … the earliest valid rungs first") become TR-1 (D-presign-29); (ii) a **late-blob header record**, first in the plaintext as 2.2's header is in a state blob, carrying W, D and each host-offered output's h (so O per ladder), checked by the member's build (D-presign-30); (iii) `late_blob_size` pinned at 18,432 (D-presign-33); (iv) optionally, BIP 68 relative locks on every late rung so TR-1 is a consensus rule, with vector LH-7 recomputed (D-presign-31) | spec | **1.0** if LH-1 ships in 1.0 | SAFE |
+| **PSM-13** | **Changes asked of #359 and CLAIM-SAFETY, not made here:** (i) NO-REFUSALS G-1's start "at the lowest rung that clears" and "a risen estimate may move it up sooner" become TR-2 for towers and the locked watcher (the unlocked wallet may still re-sign live, 4.7); G-6 is then moot (D-presign-32); (ii) the claim blob (CLAIM-SAFETY 6.6, PSM-10) carries `late_from` (L_h + 1, or 0 when the output has no late leaf) and the member's `payout_script`, for TR-6 (D-presign-28) | spec | **1.0** | SAFE |
 
 **AF rows:** PSM-7, PSM-9's second half and (conditionally) PSM-4 are proposed for `docs/AFTER-1.0.md` (#371, whose highest row is AF-74). The rows are numbered when #371's register takes them; this note takes no AF number.
 
@@ -717,19 +747,23 @@ The cases are given here as PS-H ids. THREAT-MODEL-2 5.2 gives them HH numbers w
 |---|---|---|
 | PS-H1 | The host publishes a revoked commitment carrying a released payment; a tower holds that commitment's claim ladder | the tower sends the penalty and no claim rung (G-4) |
 | PS-H2 | A member controls a regtest miner and holds cover rungs | before the rung's lock, nothing; after it, the member's gain is at most F + 330 per seat, as stated |
-| PS-H3 | The tower's node runs at the old 1 sat/vB minimum relay and incremental fee | **claim rungs 0 to 5 and 7 are skipped** at every p; the late climb sends one of the equal-fee rungs and then the last; penalties are unaffected; R-rate payouts go as packages with a funded child (the anchor-only package is refused); the wallet raises `presigned_unrelayable` for what has no path |
+| PS-H3 | The tower's node runs at the old 1 sat/vB minimum relay and incremental fee | **claim rungs 0 to 5 and 7 are never sent** at every p (the send set, at any node policy); of the equal-fee late rungs only the lowest is sent, then the last in the final 12 blocks; penalties are unaffected; R-rate payouts go as packages with a funded child (the anchor-only package is refused); the wallet raises `presigned_unrelayable` for what has no path |
 | PS-H4 | A fee-paying tower broadcasts a child above the order's cap or its allotment | the tower's signer refuses; a receipt for it is refused by the wallet |
 | PS-H5 | Two towers, and the backup evicts the primary's working child | never (the no-contest rule); asserted |
 | PS-H6 | The host never revokes n after the member signs n + 1, then publishes n after L | n's late blob is still held and fires |
 | PS-H7 | An attacker evicts the payout child every block | re-sent every block; `under_attack` after 3; no escalation beyond the cap |
 | PS-H8 | A release, then the wallet locks; the host publishes its commitment | the locked watcher sends the claim ladder on schedule without the key |
 | PS-H9 | A renewal round fails after some tier-2 signatures | a later completion of the stale tier 2 is detected, and the member is shown paused (LADDERING-DESIGN 8.6) |
-| **PS-H10** | **Two towers hold a claim ladder; a censoring host-miner leaves the claim out; the first tower sends rung j and goes silent; rung j stays in mempools unmined** | **the second tower sends rung j + 1 at the next block that leaves it out, and keeps climbing; the claim confirms before the host's timeout at c + D** |
+| **PS-H10** | **Two towers hold a claim ladder; a censoring host-miner leaves the claim out; the first tower sends rung j and goes silent; rung j stays in mempools unmined** | **the second tower was already sending the same rung j (one txid) and sends the next rung of the send set as it matures; the claim confirms before the host's timeout at c + D** |
 | PS-H11 | As PS-H10 for a penalty ladder | both towers send every matured rung from the first block; no tower waits for another |
-| PS-H12 | B-28: the host's commitment confirms at c ≥ E with every late rung valid, the market at 12 sat/vB | the confirmed late rung is the lowest that clears (rung 1 at V = 100,000), not the last; the last rung goes only in the last 6 blocks before c + W, and only if every lower one stayed out |
-| PS-H13 | A late host commitment whose host-offered output also carries a released claim | the late ladder is sent; no claim rung is sent while a late rung is valid and relays |
+| PS-H12 | B-28: the host's commitment confirms at c ≥ E with every late rung valid; markets of 12, 60 and 400 sat/vB; V = 2,220, 15,000 and 100,000 | each holder sends table F's rung at each tip, whatever the market; the confirmed rung is the first of them that clears; **the last rung is never sent before tip c + 132 (the final 12 blocks before c + W)**: at V = 2,220 and 8 sat/vB the cut rung (1,110) waits in the mempool; at V = 15,000 and 60 sat/vB, rung 3 (7,500) waits |
+| PS-H13 | A late host commitment whose host-offered output also carries a released claim: (a) one tower holds both blobs; (b) tower X holds only the claim blob and tower Y only the late blob (rev373a M-9) | (a) only late rungs are sent; (b) Y sends TR-1's rungs; X sends nothing while Y's late rung is seen; neither climbs on the other's rung; the fee paid is at most the higher of the two scheduled rungs at the confirming height |
 | PS-H14 | The only non-host tower stalls its `stored` answer for every update | each update goes after 30 s with "late-host protection off" journaled and shown; the wallet re-sends the late blob until acknowledged and shows the count of unprotected commitments |
-| PS-H15 | A server reports nothing but `blockchain.relayfee` | the guard assumes 1 sat/vB for both fees and skips as PS-H3 |
+| PS-H15 | A server reports nothing but `blockchain.relayfee` | the send set is unchanged (it never depends on a server); the guard alerts as at 1 sat/vB |
+| **PS-H16** | Two live towers on one late (and, separately, one claim) ladder, both online from c, the market above every rung below the last; both see each other's rungs in the mempool (rev373b R1-M2) | at every tip both send the same txid; at most one rung change per block, to TR-1's (TR-2's) next rung; the last late rung not before tip c + 132 |
+| **PS-H17** | As PS-H16, one tower's node lagging 3 blocks, the other current | the current tower sends the later rung, which replaces; the lagging tower's lower rung is refused; it computes from the highest checked header (4.1 item 1) and alerts; it never climbs on what it sees |
+| **PS-H18** | A fee spike from 5 to 500 sat/vB at tip c + 20 of a B-28 late ladder (V = 100,000) | no rung changes at the spike; the holders move to rung 2 at tip c + 24 and on by table F |
+| **PS-H19** | A holder (or the member's live wallet) sends the last late rung at tip c + 10 | the other towers do nothing about it (TR-5): no re-send of it, no climb, `rung_ahead` logged; if it is evicted they send table F's rung again |
 
 ---
 
@@ -738,21 +772,27 @@ The cases are given here as PS-H ids. THREAT-MODEL-2 5.2 gives them HH numbers w
 - **D-presign-11** `[UNCLEAR] The 1.0 build list the owner names — owner: "release gates, cover build, fee monitor, tower build" — position: none of these is a ROADMAP-1.0 row on main (89e2fb8c) — options: (a) map them to F12 and gates (a)-(d), COVER-1.0 0R.7 (#369), FEE-TIMING 4 (#368), TOWER-BUILD/B5; (b) wait for the list — choice (a), section 5.1 — revisit when the coordinator's list is visible.`
 - **D-presign-12** `[OPTIONS] The claim-schedule family under the owner's 2026-12-22 approval (A16, D-chat-24) — position: the approval is the labelled exception to decision 3 for the member's automatic pre-signed spends that win its own claim or payout; the claim, backed and coin rungs fall under it; cover rungs (host-signed) and the late ladder (it wins the host's side) do not — options: (a) register each of claim, backed and coin as its own row with its bound, chooser, join screen and log, and keep owner rulings for cover rungs and the late ladder; (a′) the compliant form of #360: one rung only at the top plus a live payer (burns p − 330 at any market, pinnable for an away member); (b) read A16 as covering cover rungs and the late ladder too — choice (a), PSM-1 and section 2.4: (b) stretches the owner's words to host money and the host's side — revisit when the coordinator writes the register rows.`
 - **D-presign-13** `[OPTIONS] The standard scheme — designer: silent on ladders beyond penalties — options: (a) three classes (F one rate + P2A; P the owner's profile; C one geometric value-capped schedule for claim, backed, coin and cover rungs, with the late ladder sharing the tower behaviour but keeping #374's LHR-4 schedule); (b) one schedule for penalties and claims too (changes an approved profile); (c) per-class schedules as today's designs have them; (d) move the late ladder onto the claim schedule (a change to #374 against D-lh1spec-3/-4) — choice (a): one rung builder with two signer rules (member and host) over one schedule, one tower behaviour, the approved penalty profile and the LH-1 spec's schedule untouched — revisit at ruling 4: (a-half) moves the late ladder to class P.`
-- **D-presign-14** `[OPTIONS] How a tower steps up — options: (a) by estimate; (b) climb on non-inclusion (#359 G-1) for claims and for late ladders (lowest valid sufficient rung first, the last rung only in the last 6 blocks before the host's path opens, aligned with #374 2.7's "earliest valid rungs first"), every matured rung each block for penalties; (c) the top rung at once — choice (b): an estimate is the attacker's to move, and (c) is the burn (for a late ladder at c ≥ E it would hand V − 330 per output to miners) — revisit after PSM-M4 and PS-H12, and at rulings 3 and 4.`
+- **D-presign-14** `[OPTIONS] How a tower steps up (fix round 2) — options: (a) by estimate; (b) climb on non-inclusion (round 1; two live towers ratchet within a block on each other's mempool rungs, rev373b R1-M2, and its escape clause sent the last late rung a block after the cut, rev373a M-8); (c) the top rung at once; (d) by height alone: every holder computes its rung from the blob and the chain (TR-1 late, TR-2 claims, every matured rung for penalties) and does nothing about a higher rung it sees (TR-5) — choice (d): no input an attacker or a spike can move, the same txid from every tower, no bidding within a block; its cost is that a cut rung waits in a spike until the final k blocks, which the member's W blocks alone pay for — revisit after PS-H12, PS-H16 to PS-H18 and PSM-M4, and at rulings 3 and 4.`
 - **D-presign-15** `[DEVIATION] A member-side total over bump orders — #348 8.2: per-incident cap and preset per order; totals only in tower_terms — options: (a) as #348; (b) add max_total per period, counted by the wallet across towers; (c) (b) split into per-tower allotments signed in each order, enforced by each tower's signer — choice (c), PSM-4: (b) is enforced only by refusing receipts after the spend — revisit with #348's review.`
 - **D-presign-16** `[UNCLEAR] How this map reads "automatic pre-signed spends as a labelled exception (A16)" — position (withdrawn in this round): the first round read A16 as act A16 of SLICE-1.5-2-UX 1.2 and said the approval asked nothing new — options: (a) that reading; (b) an exception to decision 3 for act A16 alone; (c) the owner's approval of 2026-12-22 (register row D-chat-24) is the labelled exception to decision 3 for automatic pre-signed spends, on four conditions (confirmed once at join, limited to winning the member's own claim or payout, within the member's caps, every spend logged and shown) — choice (c), as the brief now states it; (a) is withdrawn — revisit when the register row is written.`
 - **D-presign-17** `[OPTIONS] What to do when relay policy changes under held transactions — options: (a) nothing (state the residual); (b) detect, skip rungs that cannot relay or cannot replace the rung below, send parents as packages with the child actually available, check dust, and raise an attention code; (c) (b) plus live re-signing when awake; (d) re-sign class F at a new R (needs every signer: a new factory) — choice (c) for 1.0 (PSM-3, PSM-9's detection and exit path), (d) only through renewal — revisit after PSM-M2.`
 - **D-presign-18** `[UNCLEAR] Sources at moving heads — the brief names COVER-1.0 at bff58fd6; the branch is at 5953a9fa (rounds 5 and 6) — position: rows 18 and 19 rest on 0W.6 (rungs at release), unchanged word for word between the two; 0W.5's delay changed (proposed, not assumed until MP-21) and is cited at 5953a9fa; AF-1 (#371) still says B2 is not in 1.0, against COVER-1.0 0R — choice: cite 5953a9fa, flag the AF-1 conflict — revisit when #369 and #371 settle.`
-- **D-presign-19** `[OPTIONS] Tower storage for busy channels (375 MB per channel-year at 100 updates a day; 1.03 GB with LH-1's late blobs left to expire) — options: (a) accept within retention; (b) close finished sessions (pensize option 12) on a verifiable end signal (the channel output spent on chain, or a member-signed delete); (c) a per-channel quota in tower_terms — choice (b) for 1.0 (PSM-8), (c) after — revisit after PSM-M5.`
+- **D-presign-19** `[OPTIONS] Tower storage for busy channels (375 MB per channel-year at 100 updates a day; 1.05 GB with LH-1's late blobs left to expire) — options: (a) accept within retention; (b) close finished sessions (pensize option 12) on a verifiable end signal (the channel output spent on chain, or a member-signed delete); (c) a per-channel quota in tower_terms — choice (b) for 1.0 (PSM-8), (c) after — revisit after PSM-M5.`
 - **D-presign-20** `[OPTIONS] The claim blob's size — CLAIM-SAFETY 6.4 pads it to state_blob_size (9,216), which the fullest ladder (11,050 + up to 1,720) does not fit; unpadded it leaks p — options: (a) one claim_blob_size per session (13,312 at 10,000,000 sat); (b) two state_blob_size parts per claim (18,464); (c) size buckets (leaks the bucket); (d) unpadded (leaks p) — choice (a): no leak at the least bytes that fit — revisit with #354/#361 (PSM-10).`
 - **D-presign-21** `[OPTIONS] The late ladder's gate — #374 LHR-5 and D-lh1spec-11: soft, 30 s, "late-host protection off" — options: (a) soft as specified, with the residual stated; (b) hard (a refusal in effect, against D-norefuse-0); (c) (a) plus the wallet re-sending the late blob until acknowledged and showing the count of unprotected commitments still unrevoked — choice (c): b is never at stake, and (c) closes each window as soon as a tower answers — revisit with ruling 10.`
-- **D-presign-22** `[OPTIONS] The late ladder's end rule — position: the end rule ("the last rung only in the last 6 blocks before the host's path opens") borrows G-6's 6 — options: (a) 6 blocks, as G-6; (b) A blocks (the confirmation target); (c) the last rung never sent by a tower (only the live wallet) — choice (a): one number for every class-C ladder — revisit after PS-H12 and at ruling 3.`
-- **D-presign-23** `[OPTIONS] Two or more towers on pre-signed ladders — the first round used #348's primary/backup roles for every class — options: (a) roles everywhere (a mempool rung holds the backup off: fail-open); (b) every holder of a pre-signed ladder acts at once by its own clock, a seen rung can only raise its rung, roles only for paid live children with #348 6.2's condition word for word; (c) (b) with a random delay to save bandwidth — choice (b): identical rungs are the same txid, so acting together contests nothing, and a silent tower costs no block — revisit after PS-H10.`
+- **D-presign-22** `[OPTIONS] The late ladder's end rule (fix round 2) — position: the last rung only from tip max(b0 + (R − 1)k, O − k − 1), that is in the final k = 12 blocks before the host's own path opens, with no escape clause — options: (a) the final 6 blocks (G-6's number); (b) the final k = 12 blocks (LHR-4's own step: at signet's W = D = D_late it is exactly the last rung's lock time for c ≤ L, so no change there, and it leaves a 6-block margin for a lagging tower); (c) the last rung never sent by a tower (only the live wallet) — choice (b) — revisit at ruling 3 and after PS-H12.`
+- **D-presign-23** `[OPTIONS] Two or more towers on pre-signed ladders — the first round used #348's primary/backup roles for every class; round 1 let a seen rung raise a tower's rung — options: (a) roles everywhere (a mempool rung holds the backup off: fail-open); (b) round 1: all act at once, a seen rung can only raise its rung (two live towers ratchet, rev373b R1-M2); (b′) all act at once, deterministic by height (TR-1 to TR-6): a seen rung never moves a rung; roles only for paid live children with #348 6.2's condition word for word; (c) (b′) with a random delay to save bandwidth — choice (b′): identical rungs are the same txid, a holder ahead sends only a later rung, and a silent tower costs no block — revisit after PS-H10 and PS-H16.`
 - **D-presign-24** `[UNCLEAR] "Within the member's caps" for a claim ladder (A16's third condition) — options: (a) the ladder's own bounds are the caps (p − 330; X; min(coin, 4p)), shown at join; (b) a member-set claim fee cap that truncates the ladder at min(p − 330, cap), which loses the claim whenever the market passes the cap; (c) (a) by default, (b) as a setting — choice (a) for 1.0, pending the owner's wording — revisit when the register row is written.`
 - **D-presign-25** `[UNCLEAR] The name A16 — the owner's decision A16 of 2026-12-22 and act A16 of SLICE-1.5-2-UX 1.2 (the host forcing a silent member out) share a label — options: (a) cite the decision as "A16 (D-chat-24)" everywhere; (b) the coordinator renames one — choice (a) here — revisit with the register.`
 - **D-presign-26** `[OPTIONS] The late ladders and the locked watcher — #374 keeps late material only in the journal and the towers — options: (a) add the late ladders to watch.gzw (member-only, pre-signed; a change to #374's holders); (b) state the residual and show it — choice (a) as PSM-11, (b) until it lands — revisit with #374's next round.`
-- **D-presign-27** `[OPTIONS] Relay inputs a default setup cannot read (Esplora: none; Electrum: blockchain.relayfee only) — options: (a) assume the stricter of 0.1 and 1 sat/vB for both fees, Core 28's TRUC and P2A; (b) assume Core 29.1's defaults — choice (a): it costs at most one ×1.5 step on a claim (rungs 0 to 5 and 7 skipped) and nothing on penalties — revisit after PSM-M2.`
-- **D-presign-28** `[OPTIONS] A late ladder and a claim ladder on one host-offered output — options: (a) late first, claim only while no late rung is valid or relays (COVER-1.0 5953a9fa's checklist); (b) claim first; (c) whichever rung clears at less fee — choice (a): the late rung needs no preimage on chain and, on a covered output, takes p + 330 + F less a rung — revisit at #369's spec pass.`
+- **D-presign-27** `[OPTIONS] The relay policy a pre-signed ladder's send set is computed at (fix round 2) — options: (a) the stricter of 0.1 and 1 sat/vB for both fees, fixed, for every holder; (b) each holder's read policy (holders on different policies would send different rungs, against TR-4); (c) Core 29.1's defaults — choice (a): the same send set everywhere; it costs at most one ×1.5 step on a claim (rungs 0 to 5 and 7 never sent) and nothing on penalties or late ladders; the read policy drives alerts and live children only — revisit after PSM-M2.`
+- **D-presign-28** `[OPTIONS] A late ladder and a claim ladder on one host-offered output (fix round 2; rev373a M-9: holders of different blobs) — options: (a) late first for a holder of both; a claim-only holder does nothing while a late rung of the output is seen, from the claim blob's late_from; a late holder never yields (TR-6); (b) (a) plus a placement rule: on an LH-1 channel a claim blob goes only to towers that hold that commitment's late blob (a tower may refuse blob_kind 3, so this can block a release); (c) claim first; (d) round 1's precedence, which assumed one holder of both — choice (a), with (b) as a SHOULD for the wallet's choice of towers: neither ladder moves on the other's rungs, so they cannot outbid each other — revisit at #369's spec pass and with PSM-13.`
+- **D-presign-29** `[DEVIATION] The late send order against #374 (8b6f18d3) exit.md 4.4b.5b case 2 ("broadcasts its rungs at once (the earliest valid first, every rung valid)") and watchtower.md 2.7 ("broadcasts each rung as it becomes valid") — options: (a) #374 as written: at c > L every valid rung goes at once, so the last rung (V − 330) goes at once in B-28; (b) TR-1: one step every k blocks from max(L, c), the last rung only in the final k blocks — choice (b), proposed to #374 as PSM-12 (i), as D-lh1spec-20 proposes to #359; identical to #374 for c ≤ L at signet values — revisit at #374's next round.`
+- **D-presign-30** `[OPTIONS] How a tower learns when the host's own path opens (rev373a M-7) — a late blob has no header (2.7), so W, D and h are unknown to it — options: (a) a late-blob header record with W, D and each host-offered output's h, checked by the member's build as 2.2's header is (asked of #374, PSM-12 (ii)); (b) no header: TR-1 takes O = b0 + 1 + R·k, exact when W = D = D_late and h ≤ c + D, early when W > D_late, late when W < D_late; (c) D-presign-31's locks — choice (a), with (b) the rule until #374 adds it — revisit at #374's next round.`
+- **D-presign-31** `[OPTIONS] Making TR-1 a consensus rule — #374 LHR-4's rationale rejects BIP 68 because a relative lock alone could fall after c + W; with both locks each rung is valid only from max(nLockTime, c + relative lock) — options: (a) rung j carries nSequence 1 + j·k as well as nLockTime L + j·k (the last rung's locks raised to O − k: nLockTime max(L + (R − 1)k, h − k), nSequence 1 + max((R − 1)k, W − k − 1) or with D), so any holder is held to TR-1 by the chain, as CH-17 holds penalties; (b) TR-1 as a tower rule only — choice: propose (a) to #374 (PSM-12 (iv); vector LH-7 recomputed, rung size unchanged, nSequence still signals BIP 125); (b) until then, with the residual of 4.6 named — revisit at ruling 4.`
+- **D-presign-32** `[DEVIATION] Claim ladders by height against #359 G-1 (a start at the lowest rung that clears the estimate, and "a risen estimate may move it up sooner") — options: (a) G-1 as written (towers with different estimates send different rungs and a spike moves them); (b) TR-2: the highest matured rung of the send set — choice (b) for towers and the locked watcher, proposed to #359 as PSM-13 (i); for a holder online from c it is what G-1 does after the first unmined block; the residual: if every holder was offline from c, the first back sends the highest matured rung, not the lowest that clears — revisit with #359's next round.`
+- **D-presign-33** `[OPTIONS] late_blob_size (rev373a L-7) — #374 2.7 says "about 18 kB"; a rung is 300 bytes (vector LH-7's signed last rung, 94 non-witness + 2 + 204 witness, 146 vB), 60 records of 305 bytes plus the 54-byte point record is 18,354 — options: (a) pin 18,432 (padded to 1,024 as state_blob_size); (b) 18,354 exact; (c) leave it "about 18 kB" — choice (a), asked of #374 (PSM-12 (iii)); the model takes it as [A] — revisit when #374 pins it.`
+- **D-presign-34** `[OPTIONS] The tip a tower computes windows and rungs from (rev373a L-6, rev373b R1-L1) — options: (a) its own node; (b) the highest header whose proof of work checks out among its node and at least two non-host servers, with an alert when its node lags more than one block; (c) the median of the three — choice (b): a lagging tower then sends the rung its peers send, and an eclipsed node alone cannot hold it back — revisit after PS-H17.`
 
 ---
 
@@ -779,3 +819,19 @@ The cases are given here as PS-H ids. THREAT-MODEL-2 5.2 gives them HH numbers w
 | rev373b L5 (row 12 status) | row 12, 5.1 |
 | rev373b L6, rev373a N-2 (assumptions) | 3 (the [A] list), 3.1 notes, model comments |
 | nits (rev373a N-1 to N-5, rev373b N1 to N3) | "Names" paragraph; row 6 "prebuilt"; #374 in sources; the typical-state note; the test checks the counts and "about 18 kB"; 1143/26 line |
+
+## 9. Fix round 2: each re-check finding
+
+| Finding | Where fixed |
+|---|---|
+| rev373b R1-M1 (spikes send V − 330 at once); rev373a M-8 (the escape clause) | TR-1 (4.6): by height only, no fee reading; the escape clause deleted; the last rung only in the final 12 blocks; 0, 3.6, 3.7, 4.1, 4.3, 4.3a (model table F); D-presign-14, -22; PS-H12, PS-H18; model checks for V = 2,220 at 8 sat/vB, 15,000 at 60 and 100,000 |
+| rev373b R1-M2 (two live towers ratchet) | TR-4 and TR-5: the same rung for the same tip; a seen rung never moves a rung, a higher one gets nothing; 4.4 and 4.6 rewritten; D-presign-23; PS-H10, PS-H16, PS-H19 |
+| rev373a M-7 (the send order is a change to #374; no header) | labelled D-presign-29 [DEVIATION]; PSM-12 (i) and (ii); D-presign-30; D-presign-31 offers the consensus form |
+| rev373a M-9 (holders of different blobs outbid each other) | TR-6; 4.3's late-and-claim row; PSM-13 (ii); D-presign-28; PS-H13 (b) |
+| rev373a L-6, rev373b R1-L1 (a tower behind on blocks) | 4.1 item 1; D-presign-34; PS-H17 |
+| rev373a L-7 (late blob size) | verified against vector LH-7 at 8b6f18d3: 300 bytes, 146 vB; the model computes 18,354 and pads to 18,432 [A]; figures in 0, 3.1, 3.3; D-presign-33; PSM-12 (iii) |
+| rev373a L-9, rev373b R1-L2 (drift against 8b6f18d3) | #374 re-cited at 8b6f18d3; row 5 and 4.3 (A15); PSM-2; the expire wording in 0 and 3.3 |
+| rev373a N-6 (V − 330 cap) | `late_fees` takes LHR-4's third term; LH-7's V = 500 and 345 to 1,999 checks |
+| rev373a L-8 (cover rungs in the claim blob), rev373b R1-L3 (claim blobs kept) | not fixed this round: open below |
+
+**Open from the re-checks:** rev373a L-8 (PSM-10's size leaves out cover signatures: about 2 kB more at p = 10,000,000) and rev373b R1-L3 (claim blobs kept rather than replaced: 121.6 MB per channel-year at 100 updates a day). Neither changes the tower rule; both are size rows for PSM-10's next pass.

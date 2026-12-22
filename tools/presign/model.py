@@ -8,7 +8,9 @@ classes that grow with use: the penalty ladders (built), the LH-1 late ladders (
 spec, proposed), the claim ladder (#310 spec, #354 code), the cover rungs (#369, proposed). It also
 counts the rungs a fee schedule needs to cover a range, which is the cost side of "a ladder or one
 transaction with a P2A anchor", and which rungs of each ladder a climb must skip under the old
-1 sat/vB relay policy (minimum relay fee and incremental relay fee both 1 sat/vB).
+1 sat/vB relay policy (minimum relay fee and incremental relay fee both 1 sat/vB). Fix round 2: the
+tower's height schedule for late and claim ladders (PRESIGN-MAP.md 4.3a and 4.6): the rung every
+holder sends at a given tip, from the blob and the chain alone, never from a fee reading.
 
 usage:
   python3 -I tools/presign/model.py            all tables (the document's)
@@ -45,15 +47,24 @@ SECRET_BYTES = 40           # [C] exit.md CH-19: 40 bytes per update in the pena
 # ---------------------------------------------------------------- LH-1 late ladders [PR 374]
 LATE_RUNGS = 12             # [PR 374] exit.md LHR-4: R = D_late / k = 144 / 12
 LATE_VB = 146               # [PR 374] LHR-4, vector LH-6: the late sweep's virtual size
-LATE_RUNG_BYTES = 300       # [PR 374] LHR-5: about 300 bytes a complete rung
+LATE_RUNG_BYTES = 300       # [PR 374] a complete rung: 94 non-witness + 2 + 204 witness bytes, 146 vB;
+#                             checked against vector LH-7's signed last rung at lh1-spec 8b6f18d3
+#                             (300 bytes serialized), not a hand count
 LATE_TPL_RUNG = 76          # [PR 374] LHR-5: a templated rung, 76 bytes (after 1.0, PSM-7)
 LATE_TPL_BASE = 300         # [A] one template transaction per ladder, as a complete rung
 LATE_MAX_LADDERS = 5        # [PR 374] to_local and up to 4 host-offered outputs
-LATE_BLOB = LATE_MAX_LADDERS * LATE_RUNGS * LATE_RUNG_BYTES  # [PR 374] watchtower.md 2.7 late_blob_size
+REC_HDR = 5                 # [C] watchtower.md 2.2: a record's kind (1) and length (4)
+LATE_POINT_REC = REC_HDR + 33 + 16   # [PR 374] 2.7: kind 2, the encrypted per-commitment point
+LATE_BLOB_RAW = LATE_MAX_LADDERS * LATE_RUNGS * (REC_HDR + LATE_RUNG_BYTES) + LATE_POINT_REC
+LATE_BLOB = 1024 * math.ceil(LATE_BLOB_RAW / 1024)  # [A] late_blob_size: #374 says "about 18 kB"
+#                             and pins no figure; the fullest blob as 2.2 records (18,354) padded to
+#                             1,024 as state_blob_size is (rev373a L-7; asked of #374, D-presign-33)
 LATE_UNREVOKED = 2          # [PR 374] LHR-3: at most two unrevoked host commitments per channel
 POINT_BYTES = 33            # [PR 374] the host's per_commitment_point, per update
 HTLC_ENTRY = 44             # [PR 374] hash, amount and expiry of a host-offered payment
-LATE_FIRST_RATE = 10        # [PR 374] LHR-4: rung j < R - 1 pays min(10 * 2^j sat/vB * v, V/2)
+LATE_FIRST_RATE = 10        # [PR 374] LHR-4: rung j < R - 1 pays min(10 * 2^j sat/vB * v, V/2, V - 330)
+LATE_K = 12                 # [PR 374] LHR-4: rung j has nLockTime L + j * k
+LATE_W = 144                # [PR 374] 4.4b.1 on signet: W = D = D_late = 144
 
 # ---------------------------------------------------------------- claim ladder [C] CLAIM-SAFETY 5.1
 CLAIM_VB = 152
@@ -62,6 +73,8 @@ CLAIM_START = 0.11          # sat/vB, owner decision C542
 CLAIM_STEP = 1.5
 INCR_RELAY = 0.1            # sat/vB, Bitcoin Core 29.1 default incremental relay fee
 OLD_POLICY = 1.0            # sat/vB, minimum relay and incremental relay fee before Core 29.1
+REF_POLICY = OLD_POLICY     # the fixed reference policy every holder's send set is computed at
+#                             (D-presign-27): the same rungs for every tower, whatever its node reads
 KEEP = 330                  # the top rung leaves the member a 330-sat output
 BACKED_BYTES = 430          # [PR 359] a backed or coin rung, 210 vB, about 430 bytes
 BACKED_MAX = 4              # [PR 359] at most 4 backed (or coin) rungs above the coinless top
@@ -111,9 +124,10 @@ def claim_fees(p, step=CLAIM_STEP, start=CLAIM_START, vb=CLAIM_VB):
 
 
 def late_fees(v):
-    """exit.md LHR-4 (#374): rung j < R - 1 pays min(ceil(10 * 2^j * v_late), floor(V/2)); the
-    last rung pays V - 330."""
-    return [min(LATE_FIRST_RATE * 2 ** j * LATE_VB, v // 2) for j in range(LATE_RUNGS - 1)] + [v - KEEP]
+    """exit.md LHR-4 (#374 at 8b6f18d3): rung j < R - 1 pays min(ceil(10 * 2^j * v_late), floor(V/2),
+    V - 330); the last rung pays V - 330."""
+    return ([min(LATE_FIRST_RATE * 2 ** j * LATE_VB, v // 2, v - KEEP) for j in range(LATE_RUNGS - 1)]
+            + [v - KEEP])
 
 
 def claim_blob_size():
@@ -132,6 +146,64 @@ def climb_skips(fees, vb, minrelay=OLD_POLICY, incr=OLD_POLICY):
         if fees[j] >= minrelay * vb and fees[keep[-1]] - fees[j] >= incr * vb:
             keep.append(j)
     return [j for j in range(len(fees)) if j not in keep]
+
+
+def send_set(fees, vb, minrelay=REF_POLICY, incr=REF_POLICY):
+    """The rungs a holder ever sends (PRESIGN-MAP.md 4.6, TR-3), from the ladder alone at the fixed
+    reference policy, so every holder has the same set. Bottom up: the first rung that relays, then
+    each rung that pays at least incr * vb more than the last kept one, so of equal-fee rungs only
+    the lowest (the earliest valid) is kept. The top rung is always kept: if it would not replace the
+    last kept rung, that rung gives way to it. Rung 0 is kept if no rung relays at the reference."""
+    keep = []
+    for j, f in enumerate(fees):
+        if not keep:
+            if f >= minrelay * vb:
+                keep.append(j)
+        elif f - fees[keep[-1]] >= incr * vb:
+            keep.append(j)
+    top = len(fees) - 1
+    while keep and keep[-1] != top and fees[top] - fees[keep[-1]] < incr * vb:
+        keep.pop()
+    if not keep or keep[-1] != top:
+        keep.append(top)
+    return keep if keep else [0]
+
+
+def late_rung(fees, o, c, t, k=LATE_K, opens=None):
+    """TR-1 (PRESIGN-MAP.md 4.6): the late rung every holder sends at tip t (for block t + 1), from
+    the blob (fees, rung 0's lock time o = L or L_h, step k) and the chain (c, T's confirmation
+    height) alone. b0 = max(o, c); rung n = floor((t - b0) / k) up to R - 2; the last rung only from
+    tip max(b0 + (R - 1)k, opens - k - 1), opens being the first block of the host's own path
+    (c + W; max(h + 1, c + D)) when the blob says it, else b0 + 1 + R * k. Mapped onto the send set:
+    the highest kept rung at or below n. None before b0 (no rung is valid). No fee reading enters."""
+    if t < b0(o, c):
+        return None
+    base, top = b0(o, c), len(fees) - 1
+    if opens is None:
+        opens = base + 1 + len(fees) * k
+    n = min((t - base) // k, top - 1)
+    if t >= max(base + top * k, opens - k - 1):
+        n = top
+    kept = send_set(fees, LATE_VB)
+    return max(j for j in kept if j <= n) if any(j <= n for j in kept) else None
+
+
+def b0(o, c):
+    return max(o, c)
+
+
+def late_valid_proposed(j, o, c, t, k=LATE_K):
+    """D-presign-31 (a change asked of #374): rung j also carries nSequence 1 + j * k (BIP 68, in
+    blocks; rung 0 the design-2 nSequence 1), so it is valid in block t + 1 only when t >= o + j * k
+    (its nLockTime) and t + 1 >= c + 1 + j * k (its relative lock): that is t >= max(o, c) + j * k."""
+    return t >= o + j * k and t + 1 >= c + 1 + j * k
+
+
+def claim_rung(fees, c, t):
+    """TR-2: the claim rung every holder sends at tip t: the highest rung of the send set that is
+    matured in block t + 1 (rung j matures at c + 1 + 2j, CLAIM-SAFETY 5.1). Height alone."""
+    kept = [j for j in send_set(fees, CLAIM_VB) if c + 1 + 2 * j <= t + 1]
+    return max(kept) if kept else None
 
 
 def ranges(js):
@@ -287,26 +359,46 @@ def table_d():
     return rows
 
 
+def skipped(fees, vb):
+    kept = send_set(fees, vb)
+    return [j for j in range(len(fees)) if j not in kept]
+
+
+def table_f():
+    """The late schedule by height (TR-1) at c >= L (B-28, every rung valid), signet W = 144: the
+    rung every holder sends, by tip offset from c, whatever the market."""
+    rows = ["| Tip − c | V = 2,220: rung, fee | V = 15,000: rung, fee | V = 100,000: rung, fee |",
+            "|---:|---|---|---|"]
+    lads = [late_fees(v) for v in (2_220, 15_000, 100_000)]
+    for d in (0, 12, 24, 36, 48, 60, 72, 120, 131, 132, 143):
+        cells = []
+        for f in lads:
+            j = late_rung(f, 0, 0, d, opens=LATE_W)
+            cells.append(f"{j}, {fmt(f[j])}")
+        rows.append(f"| {d} | " + " | ".join(cells) + " |")
+    return rows
+
+
 def table_e():
     rows = ["| Ladder | Rungs | Below 1 sat/vB (cannot relay alone) | Cannot replace the rung below "
-            "at 1 sat/vB incremental | A climb skips | Top rung's fee (sat) |",
+            "at 1 sat/vB incremental | Never sent (outside the send set) | Top rung's fee (sat) |",
             "|---|---:|---|---|---|---:|"]
     for p in (2_220, 10_000, 1_000_000):
         f = claim_fees(p)
         low = [j for j, x in enumerate(f) if x < OLD_POLICY * CLAIM_VB]
         norep = [j for j in range(1, len(f)) if f[j] - f[j - 1] < OLD_POLICY * CLAIM_VB]
         rows.append(f"| claim, p = {fmt(p)} | {len(f)} | {ranges(low)} | {ranges(norep)} | "
-                    f"{ranges(climb_skips(f, CLAIM_VB))} | {fmt(f[-1])} |")
+                    f"{ranges(skipped(f, CLAIM_VB))} | {fmt(f[-1])} |")
     for v in (15_000, 100_000):
         f = late_fees(v)
         low = [j for j, x in enumerate(f) if x < OLD_POLICY * LATE_VB]
         norep = [j for j in range(1, len(f)) if f[j] - f[j - 1] < OLD_POLICY * LATE_VB]
         rows.append(f"| late (LHR-4), V = {fmt(v)} | {len(f)} | {ranges(low)} | {ranges(norep)} "
-                    f"(equal fees at the cut) | {ranges(climb_skips(f, LATE_VB))} | {fmt(f[-1])} |")
+                    f"(equal fees at the cut) | {ranges(skipped(f, LATE_VB))} | {fmt(f[-1])} |")
     pen = [r * V0_BYTES for r in PEN_RATES]
     rows.append(f"| penalty, to_local (297 vB) | 4 | none | "
                 f"{ranges([j for j in range(1, 4) if pen[j] - pen[j - 1] < V0_BYTES])} | "
-                f"{ranges(climb_skips(pen, V0_BYTES))} | {fmt(pen[-1])} |")
+                f"{ranges(skipped(pen, V0_BYTES))} | {fmt(pen[-1])} |")
     pkg = (math.ceil(0.1 * TREE_PARENT_VB) + P2A_VALUE) / (TREE_PARENT_VB + ANCHOR_CHILD_VB)
     rows.append(f"| tree parent at R = 0.1 + anchor-only child (package) | 1 | "
                 f"package {pkg:.2f} sat/vB: below 1 | — | needs a funded child | — |")
@@ -330,13 +422,20 @@ def checks():
     c(claim_fees(10_000)[:6] == [17, 33, 49, 65, 85, 127], "CLAIM-SAFETY 5.1: low fees 17 ... 127")
     c(len(claim_fees(150_000)) == 24, "CLAIM-WAYOUT: at most 24 rungs below 150,000 sat")
     c(late_update(4, False)[0] == 60, "#374 LH-5: 60 late signatures at R = 12, fullest")
-    c(LATE_BLOB == 18_000 and late_update(1, False)[1] == LATE_BLOB,
-      "#374 watchtower.md 2.7: every late blob padded to late_blob_size, 5 x 12 x 300 = 18,000")
+    c(LATE_BLOB_RAW == 18_354 and LATE_BLOB == 18_432 and late_update(1, False)[1] == LATE_BLOB,
+      "#374 watchtower.md 2.7: every late blob padded to late_blob_size; 60 x 305 + 54 = 18,354 -> 18,432 [A]")
+    c(abs(LATE_BLOB - 18_000) < 500, "#374 2.7: late_blob_size 'about 18 kB'")
+    nonwit = 94                    # version 4, one input 41, one P2TR output 43, the count bytes 2, lock time 4
+    c(4 + 1 + 41 + 1 + 43 + 4 == nonwit and math.ceil((4 * nonwit + LATE_RUNG_BYTES - nonwit) / 4) == LATE_VB,
+      "a 300-byte late rung (94 non-witness bytes, 206 with marker, flag and witness) is 146 vB (LH-6, LH-7)")
     c(abs(late_update(4, True)[1] - 6_000) < 200, "#374 LHR-5: about 6 kB as templates (after 1.0)")
     c(late_fees(100_000) == [1_460, 2_920, 5_840, 11_680, 23_360, 46_720] + [50_000] * 5 + [99_670],
       "#374 vector LH-7: the late ladder on V = 100,000")
     c(late_fees(15_000) == [1_460, 2_920, 5_840] + [7_500] * 8 + [14_670],
       "#374 vector LH-7: the late ladder on V = 15,000")
+    c(late_fees(500) == [170] * 12, "#374 vector LH-7 (8b6f18d3): on V = 500 every rung pays V - 330")
+    c(all(v - f >= KEEP and late_fees(v) == sorted(late_fees(v)) for v in range(345, 2_000)
+          for f in late_fees(v)), "#374 LH-7: from V = 345 to 1,999 every rung leaves 330 and no fee falls")
     c(LATE_UNREVOKED * (POINT_BYTES + 4 * HTLC_ENTRY) == 418, "#374 LH-5: the backup holds at most 418 bytes")
     c(abs(COVER_RUNGS_F20K * SIG_BYTES - 1_200) < 50, "COVER-1.0 0W.6: about 1.2 kB of rungs a release")
     c(CLAIM_VB + P2A_OUT_BYTES == 165, "CLAIM-WAYOUT: the hooked twin is 165 vB")
@@ -351,8 +450,67 @@ def checks():
           f"at 1 sat/vB relay and incremental fee a claim climb skips rungs 0 to 5 and 7, p = {p:,}")
     c(climb_skips([r * V0_BYTES for r in PEN_RATES], V0_BYTES) == [],
       "at 1 sat/vB every penalty rung relays and replaces the one below (2x steps or more)")
-    c(climb_skips(late_fees(100_000), LATE_VB) == [6, 7, 8, 9],
-      "a late climb at V = 100,000 sends one of the equal-fee rungs 6 to 10, then 11")
+    for p in (2_220, 10_000, 1_000_000):
+        c(skipped(claim_fees(p), CLAIM_VB) == [0, 1, 2, 3, 4, 5, 7],
+          f"the claim send set at the reference policy leaves out rungs 0 to 5 and 7, p = {p:,}")
+    c(send_set(late_fees(100_000), LATE_VB) == [0, 1, 2, 3, 4, 5, 6, 11],
+      "the late send set at V = 100,000: rungs 0 to 6 (rung 6 the cut, the lowest of its equal fees), then 11")
+    c(send_set(late_fees(15_000), LATE_VB) == [0, 1, 2, 3, 11], "the late send set at V = 15,000: 0 to 3, then 11")
+    c(send_set(late_fees(2_220), LATE_VB) == [0, 11], "the late send set at V = 2,220: rung 0 (the cut), then 11")
+    c(send_set(late_fees(500), LATE_VB) == [11], "V = 500: every rung pays 170; one rung is sent")
+    # TR-1, the late schedule by height (rev373a M-7, M-8; rev373b R1-M1, R1-M2)
+    L_, W_ = 300_000 - 1, LATE_W
+    ok_spec = ok_mono = ok_last = ok_prop = True
+    for v in (2_220, 15_000, 100_000):
+        f = late_fees(v)
+        kept = send_set(f, LATE_VB)
+        for c_ in list(range(L_ - 150, L_ + 200, 7)) + [L_ + 10_000]:
+            opens = c_ + W_
+            prev = None
+            for t in range(max(c_, L_ - 5), c_ + W_ + 20):
+                j = late_rung(f, L_, c_, t, opens=opens)
+                if j is None:
+                    continue
+                # for c <= L every rung is sent as it becomes valid (#374 2.7), the send set applied
+                if c_ <= L_ and t < opens - 1:
+                    valid = [x for x in kept if t >= L_ + x * LATE_K]
+                    ok_spec &= j == max(valid)
+                # the same or a strictly later rung as the tip rises: never a lower one
+                ok_mono &= prev is None or (j >= prev and f[j] >= f[prev])
+                prev = j
+                # the last rung never before the final k blocks before the host's own path opens
+                if j == len(f) - 1:
+                    ok_last &= t + 1 >= opens - LATE_K and t >= L_ + (len(f) - 1) * LATE_K
+                # D-presign-31: the proposed relative locks make the same rung the highest valid one
+                pv = [x for x in kept if late_valid_proposed(x, L_, c_, t)]
+                ok_prop &= bool(pv) and max(pv) == j or (c_ <= L_ and t >= opens - 1)
+    c(ok_spec, "TR-1 for c <= L at W = D_late: each rung as it becomes valid, as #374 2.7 says")
+    c(ok_mono, "TR-1: a higher tip gives the same rung or a strictly later one, never a lower one")
+    c(ok_last, "TR-1: the last rung only in the final 12 blocks before the host's path opens, and after its lock")
+    c(ok_prop, "D-presign-31: nSequence 1 + j * k on rung j makes TR-1's rung the highest valid one (c > L)")
+    # spikes: the rung is a function of height only, so a spike moves nothing (rev373b R1-M1's cases)
+    f = late_fees(2_220)
+    c(late_rung(f, L_, L_ + 5, L_ + 5, opens=L_ + 5 + W_) == 0 and f[0] == 1_110,
+      "V = 2,220, B-28, market 8 sat/vB: the cut rung (1,110) is sent at c, not the last (1,890)")
+    f = late_fees(15_000)
+    c(all(late_rung(f, L_, L_ + 5, t, opens=L_ + 5 + W_) != 11 for t in range(L_ + 5, L_ + 5 + W_ - 12)),
+      "V = 15,000, B-28, market 60 sat/vB: the last rung is not sent before c + W - 12")
+    f = late_fees(100_000)
+    c(late_rung(f, L_, L_ + 5, L_ + 5 + 72, opens=L_ + 5 + W_) == 6,
+      "V = 100,000, B-28: the cut (50,000) is reached at c + 72, the last rung at c + 132")
+    # header: W > D_late moves the last rung later, never earlier
+    c(late_rung(f, L_, L_ + 5, L_ + 5 + 140, opens=L_ + 5 + 288) == 6,
+      "with the late-blob header (W = 288) the last rung waits for the final 12 blocks before c + 288")
+    # two towers: same tip, same rung (one txid); one block apart, the later or the same
+    c(all(late_rung(f, L_, L_ + 5, t) <= late_rung(f, L_, L_ + 5, t + 1) for t in range(L_ + 5, L_ + 200)),
+      "two towers one block apart: the one ahead sends the same rung or a strictly later one")
+    # TR-2, claims by height
+    for p in (10_000, 1_000_000):
+        f = claim_fees(p)
+        js = [claim_rung(f, 0, t) for t in range(0, 2 * len(f) + 4)]
+        mono = all(a is None or (b is not None and b >= a) for a, b in zip(js, js[1:]))
+        c(mono and js[-1] == len(f) - 1 and claim_rung(f, 0, 12) == 6 and claim_rung(f, 0, 11) is None,
+          f"TR-2: the claim rung by height, first rung 6 at c + 12, the top by c + {2 * (len(f) - 1)}, p = {p:,}")
     c(claim_blob_size() >= len(claim_fees(CLAIM_P_MAX)) * CLAIM_BYTES + BACKED_MAX * BACKED_BYTES
       and claim_blob_size() > STATE_BLOB,
       "PSM-10: the fullest claim blob does not fit CLAIM-SAFETY 6.4's state_blob_size; (a) pads to 13,312")
@@ -373,7 +531,8 @@ def main(argv):
                                 ("B", "Per received payment (released once)", table_b()),
                                 ("C", "Per day, one channel, one tower", table_c()),
                                 ("D", "Rungs a schedule needs", table_d()),
-                                ("E", "Relay at the old 1 sat/vB policy", table_e())):
+                                ("E", "Relay at the old 1 sat/vB policy", table_e()),
+                                ("F", "The late schedule by height", table_f())):
         print(f"## {letter}. {title}")
         print("\n".join(rows))
         print()
