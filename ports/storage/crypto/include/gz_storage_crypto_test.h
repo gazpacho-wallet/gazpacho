@@ -25,6 +25,11 @@ void gz_sc_test_set_phys(uint64_t bytes);
 /* The KDF helper's deadline in milliseconds instead of the one computed from
  * the parameters (0: that one again). */
 void gz_sc_test_set_helper_timeout(int64_t ms);
+/* Hold the passphrase back until the KDF helper has closed its end (or the
+ * deadline): a helper that answers after the request's head alone is then
+ * certain to exit before the passphrase is sent (0: send it at once).
+ * Returns how many holds since the last call ended at the helper's close. */
+int gz_sc_test_set_helper_hold_passphrase(int on);
 /* Argon2id in this process: tests only (8.3 forbids it in the program). */
 gz_sc_err_t gz_sc_test_kdf_inprocess(void *ctx, const uint8_t *pw, size_t pw_len, const uint8_t salt[16],
                                      const gz_sc_kdf_params_t *params, uint8_t pk[32], int *mem_locked);

@@ -644,21 +644,103 @@ def rand_tlv(rng):
     return out
 
 
+def read_alike(tool, p, tag):
+    """Our reader and Electrum's plus BOLT 4's hop rules decide P alike, as
+    final and as forward, with the same values; (accepted, refused)."""
+    accepted = refused = 0
+    d = ref_tlv(p)
+    for final in (False, True):
+        want = not isinstance(d, Exception) and hop_rules(d, final)
+        o = tool.read(final, p)
+        need((o[0] == "OK") == want, "payload %s (final=%d): we %s, Electrum and BOLT 4 %s" %
+             (tag, final, "accept" if o[0] == "OK" else "refuse", "accept" if want else "refuse"),
+             payload=p, electrum=(type(d).__name__ if isinstance(d, Exception) else sorted(d)))
+        refused += not want
+        if want:
+            accepted += 1
+            need(o[1] == ref_values(d), "payload %s: values differ" % tag, payload=p)
+    return accepted, refused
+
+
+def padded(head, total):
+    """HEAD and one odd record (type 9 or past HEAD's last type) making
+    TOTAL bytes in all."""
+    for n in range(total, -1, -1):
+        p = head + rec(1001, bytes(range(256)) * (n // 256) + bytes(range(n % 256)))
+        if len(p) == total:
+            return p
+    raise AssertionError("no padding makes %d bytes" % total)
+
+
+# Streams the generator drew that once ended the run, read alike every run
+# with no draw from the generator (so every seed replays as before).
+#   7565116139036892643: the deep checks of 2026-12-20 (--cases 3000 --tlv
+#   100000) drew a stream past the 1,300 bytes of a hop's room, and the tool
+#   died ("bad hex length") before the reader saw it: the tool's buffer was
+#   a hop's, not a request line's.
+REGRESSION_STREAMS = {
+    7565116139036892643: bytes.fromhex(
+        "01fe000000fd000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000007f22bed035e7fbb690bbf979ca865a993af5971c76f45f0e36b56f224"
+        "8c734be81de310645c115d348d645c90f0ad6bd9df66ff99ac703d5a063edd811daca6809f122bcc627ce6ca96bf8e4f"
+        "534238e34afc6c395e76969487f714643bf1c9f550353462e95088937877c333f92ef0785161402043d6afd3604d190b"
+        "f9f9c1d1e59f2528b6ece8a798f326d646756e5fcbf70ad1292b370944bd8501411f83c3f9173c67bf43d2abe7d3ff63"
+        "2fc7959812ee7bee8c43a2cf144a882db157100b7359613d8d6e0cc5bd20892dea8f4d46b7a361164dba8fc0cada5515"
+        "c8cb8df0afd838e2aecd826e384ef4042b9ce3ba0bc0de0efd0116a03922ad44703b880339303efcd59aac6028f93dd2"
+        "45116a63e4293e9ddfc17185a2dc78286b3ee1825dfde206b7453ead38be1533117e2253e46d050b0c74ba076e4dada0"
+        "a42605382dd1d0de0a605d80e65fe7bba66e562311df84ec0f085b378c9d75efac80f7733e8955972a19a4983969738e"
+        "133c01a38503c26735e4578d607b46c3131433c1582efc93d10ced30c022db8f31a8a6a7eaeec2e93f4ae75b63de3a35"
+        "4590487e9c9516c4e1294990eb75b58a8a1bd9de7b6c443300c1861d992bd47b4f616ccc1a3982ea702421581fdd1560"
+        "70f708ff5d883d264add8c9966a08fb6219b26752258b91fcd3e1081e2a0f9f938ec137bfb185516969a716fa784d433"
+        "122be53bcda04af58f2f8ad20bc0f6b118fdb90d00fe00010001e4582546e697e29f567f428c40d4e0db3258f500eb2f"
+        "371a45d71645700dde1eef3587199c33503e069e1ab9e864efcaef50171cbbe700c7ee90d96087357a2c22bed170ff45"
+        "ec695e366b92812a985181386b7cd0c4de2b8a6a3bf957ce3c1de05004759e9205325e77899ced560004dbc502c3f7fd"
+        "4a21f8944c6877e89c1a71c599b54a574f5cb07019c33c5972574d1e6320932fe09b8cf815005fdab2944cdb199ed068"
+        "ef2026036de7c5f9af19baeca5e5d20af9f173cf2733fe3d52ab53370de49bdfb1c603b81b7254bf13709d87b6a08b70"
+        "245bcfd6a9f6d858217919f82a33c903d89e262387eb96142caa58a8bce6753e8c076b56c7556c703eea99416ba63980"
+        "6a16ded4f41941e1c66d015370a21436e3d1c84119c887d98c8bf3b00daee61a2c44111c8f9f3fcf2f2b1c0a240c73ee"
+        "a6a0ed0fd909598ca1963c6c0a1c0fbb70ede15a56ee46e10ada8ab936f87db812592492b94dab02d8df36281c85ee9e"
+        "394763c511fbdcd8abb2fe0cf4dac1c17d80a209d6fa9714b90082d81eaefa8bb8be8110556bd7c363ab05fbf7f44aca"
+        "f4df75f3d0813949448355b6686eeabddc15603c4584a04f558170a56651242651d9a10c3b89b094480cde1670e3096d"
+        "14d5d7e84d357e32226feea7a66030171b9d7e16dfb5a32bbbe6f7bbbbbf0873f772c5dbf0e1809273b32d10fc09e9a8"
+        "2d5afa8746dc68d0cf2f3c291e578da978b85eed6655093c830eb06aadfe9d65aa69f745705f14acc8142f610f3516a2"
+        "9d4c939fd115907b00ea5f08e570e5e8b1694e7a17fb1334598de457ba377ee8fc5ad64d1231e09a0c66f131138fb7ed"
+        "f7fc8476ff582519a8bd145ecf6b09f1a94f17fdf5757d450f2003a40c408dd171220c6b9bab17d36f3c18411ce36eda"
+        "41648626abba8b9499d512a0db220209d9a480c932a9a57de2"
+    ),   # 1,465 bytes: a non-minimal length (len-nonmin) before the records
+}
+
+
+def check_long_streams(tool):
+    """TLV streams around and past the 1,300 bytes of a hop's room (a peel
+    never hands the reader more, but the reader takes any length): valid
+    forward and final ones, one cut a byte short, and the regression streams."""
+    fwd = rec(2, tu(1000)) + rec(4, tu(500000)) + rec(6, bytes(range(8)))
+    fin = rec(2, tu(1000)) + rec(4, tu(500000)) + rec(8, bytes(32) + tu(1000))
+    n = 0
+    for total in (HOPS_LEN - 1, HOPS_LEN, HOPS_LEN + 1, 1370, 4096, 20000):
+        for head in (fwd, fin):
+            p = padded(head, total)
+            need(len(p) == total, "long streams: %d bytes made, %d wanted" % (len(p), total))
+            read_alike(tool, p, "long %d" % total)
+            read_alike(tool, p[:-1], "long %d cut short" % total)
+            n += 2
+    for seed, p in sorted(REGRESSION_STREAMS.items()):
+        read_alike(tool, p, "of seed %d" % seed)
+        n += 1
+    return n
+
+
 def check_payload(tool, rng, n):
     accepted = refused = 0
     for i in range(n):
-        p = rand_tlv(rng)
-        d = ref_tlv(p)
-        for final in (False, True):
-            want = not isinstance(d, Exception) and hop_rules(d, final)
-            o = tool.read(final, p)
-            need((o[0] == "OK") == want, "payload %d (final=%d): we %s, Electrum and BOLT 4 %s" %
-                 (i, final, "accept" if o[0] == "OK" else "refuse", "accept" if want else "refuse"),
-                 payload=p, electrum=(type(d).__name__ if isinstance(d, Exception) else sorted(d)))
-            refused += not want
-            if want:
-                accepted += 1
-                need(o[1] == ref_values(d), "payload %d: values differ" % i, payload=p)
+        a, r = read_alike(tool, rand_tlv(rng), str(i))
+        accepted += a
+        refused += r
     for i in range(n):
         final = rng.random() < 0.5
         v = dict(amt=edge_int(rng, 64), cltv=edge_int(rng, 32), has_scid=not final, scid=edge_int(rng, 64),
@@ -701,6 +783,9 @@ def main():
         check_limits(tool, rng)
         print("limits: 0- and 1-byte payloads refused; 21 hops refused (Electrum builds them); the exact 1,300 bytes built alike; 1 byte over refused "
               "(Electrum builds a broken packet)")
+        n_long = check_long_streams(tool)
+        print("long streams: %d TLV streams of 1,299 to 20,000 bytes (and the regression streams) read alike"
+              % n_long)
         acc, ref = check_payload(tool, rng, a.tlv)
         print("payload: %d TLV streams read alike as final and as forward (%d accepted, %d refused), %d writes "
               "byte-equal" % (a.tlv, acc, ref, a.tlv))

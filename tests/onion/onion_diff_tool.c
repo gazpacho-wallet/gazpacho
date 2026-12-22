@@ -89,6 +89,11 @@ static int port_ecdh(void *c, uint32_t ch, const uint8_t point[33], uint8_t ss[3
 
 static uint8_t g_pay[GZ_ONION_MAX_HOPS + 1][GZ_ONION_HOPS_LEN];
 static uint8_t g_ad[4096];
+/* A TLV stream to read: as long as a request line can carry. The reader takes
+ * any length; the differential's generator makes streams past the 1,300
+ * bytes of a hop's room, and a cap here ended the run on them ("bad hex
+ * length", deep checks 2026-12-20, seed 7565116139036892643). */
+static uint8_t g_stream[LINE_MAX_LEN / 2];
 
 static void do_build(char **save)
 {
@@ -143,8 +148,8 @@ static void do_read(char **save)
 {
     gz_onion_payload_t p;
     int final = (int)num(strtok_r(NULL, " ", save));
-    size_t len = unhex(strtok_r(NULL, " ", save), g_pay[0], GZ_ONION_HOPS_LEN);
-    gz_onion_err_t r = gz_onion_payload_read(len ? g_pay[0] : (const uint8_t *)"", len, final, &p);
+    size_t len = unhex(strtok_r(NULL, " ", save), g_stream, sizeof g_stream);
+    gz_onion_err_t r = gz_onion_payload_read(len ? g_stream : (const uint8_t *)"", len, final, &p);
     if (r != GZ_ONION_OK) {
         printf("ERR %d\n", (int)r);
         return;
