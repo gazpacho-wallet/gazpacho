@@ -655,6 +655,10 @@ if(Python3_FOUND)
   # The decision tools (tools/decisions/: decgate, regdoc, dectrack) on made-up fixtures: labels found, the register's
   # gaps named, rows built in its format and appended only on request, never inside a git tree; a stand-in gh
   add_test(NAME decision_tools COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_decisions.py)
+  # The after-1.0 register (docs/AFTER-1.0.md): a pull request's decision lines that defer something name an AF
+  # row the register holds, and the register's own rows are numbered, sourced and given a status (tools/afterlist);
+  # throwaway registers and bodies, then this tree's register; nothing built, no network
+  add_test(NAME afterlist_check COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_afterlist.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.
