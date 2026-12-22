@@ -39,6 +39,10 @@ CHILD_VB = 153             # [PR 348] TOWER-FEE.md 1: a P2A child, one coin in, 
 HTLC_VB = 219              # [C] CLAIM-SAFETY.md 1.3 item 2: V_htlc, fee 0, 330-sat keyed anchor
 HTLC_OUT_VB = 43           # [C] a payment output adds 43 vB to a commitment
 CHANNEL_SAT = 100_000      # [C] terms.md T1 `channel_sat`
+HTLC_MIN = 2_220           # [C] channel.md 1.2 `htlc_min`: below it a payment has no output (trimmed)
+PAY_MAX = 200_000          # [C] payment_max_sat in production builds (NO-REFUSALS 2.4, R48)
+BURN_SINCE_2017 = 212_000  # [C] CLAIM-SAFETY 0 item 5: the worst claim burn since 2017
+DELTA_EXT_SIGNET = 170     # [PR 361] payment.md: Delta_ext = 26 + D (D = 144), signet constants
 
 MEMBERS = (4, 16, 64)
 FEES = (1, 5, 20, 100)
@@ -51,6 +55,7 @@ JOIN_FEE_T1_MAX = 2_000    # [C] terms.md T1: joining fee 0 to 2,000 sat, taken 
                            # payment the member receives (term 64), so a seat that never settles
                            # an incoming payment pays none of it
 STATE_BLOB = 9_216         # [C] watchtower.md WT-3: state_blob_size under the ladder profile
+SEALED_BLOB = 9_232        # [C] watchtower.md WT-3: a counting tower's max_blob must be at least this
 BLOB_MB_PER_1000 = 18.46   # [C] watchtower.md WT-3: 18.46 MB of state blobs per 1,000 payments
 MAX_BLOBS_SESSION = 20_000  # [C] watchtower.md 11: the public tower's max_blobs_per_session
 I2_PATIENCE = 15           # [PR 361] D-claim2-7: the host forces after 15 blocks from an honest
@@ -147,6 +152,7 @@ class Factory:
     """One solo-tree factory of n members at prepaid rate R (as #367's Factory)."""
 
     def __init__(self, n, R, channel=CHANNEL_SAT):
+        # R is a term frozen at creation (terms.md term 32): every later cost uses this R
         self.n, self.R, self.channel = n, R, channel
         self.tree = shape(t1_shape(n), list(range(n)))
         self.c = channel + P(R)
@@ -204,6 +210,23 @@ class Factory:
             out += max(0, fee(f, COMMIT_VB + CHILD_VB) - fee(R, COMMIT_VB) - ANCHOR_MEMBER_CM)
         return out + fee(max(f, 1), SWEEP_VB)
 
+    def stall_trimmed(self, f, p):
+        """I-2's forced exit for a withheld payment below htlc_min: no payment output, so nothing
+        to time out or claim; the close recovers nothing and p goes to fees."""
+        return self.forced_exit(f) + p
+
+    def late_close_with_output(self, f):
+        """A later forced close that still carries a written-off payment's output: the member
+        claims it with the secret, so the host builds no HTLC-timeout (path, commitment + 43 vB,
+        sweep)."""
+        return self.path_cost(f) + self.commit_and_sweep(f, 1)
+
+    def all_stalled(self, f):
+        """Every member of the factory stalls one payment at once: every tree transaction once,
+        and per member its commitment with the payment output, its sweep and its HTLC-timeout."""
+        tree = sum(self.tx_cost(f, len(x[2])) for x in self.all_nodes)
+        return tree + self.n * (self.commit_and_sweep(f, 1) + self.htlc_timeout(f))
+
     def failure_at_E(self, b=0):
         return (self.channel - b) + self.lock_overhead
 
@@ -235,12 +258,21 @@ def host_fee_msat(amount_sat):
 
 # ---------------------------------------------------------------- vectors, priced
 def write_off_threshold(n, f, f_later=1, hostile_after=True):
-    """The largest p for which the host's write-off (fail upstream, stay off chain, let the member
-    claim p later) costs it less than forcing now. A member that stays hostile must still be forced
-    at renewal (at f_later); one that cooperates afterwards costs nothing more."""
-    now = fx(n, f).stall(f)
-    later = fx(n, f_later).straggler(f_later) if hostile_after else 0
+    """The largest untrimmed p for which the host's write-off (fail upstream, stay off chain, let
+    the member claim p later) costs it less than forcing now. A member that stays hostile must
+    still be forced later (at f_later, in the same factory, so at the same R), and that close
+    still carries the payment's output; one that cooperates afterwards costs nothing more."""
+    F = fx(n, f)
+    now = F.stall(f)
+    later = F.late_close_with_output(f_later) if hostile_after else 0
     return max(0, now - later)
+
+
+def n_destroyed_per_seat(cap, room):
+    """Under N: what one seat's withheld sub-cap payments let it destroy in one close: up to
+    L3's four slots, each below the cap, and together at most the room (L2: balance + pending
+    incoming <= channel_sat)."""
+    return min(MAX_ACCEPTED_HTLCS * (cap - 1), room)
 
 
 def seats_to_jam(slots):
@@ -273,7 +305,7 @@ def money(x, price):
 
 
 def table_A(price):
-    print("## A. What one incident costs the host, per seat, 16 members")
+    print("## A. What one incident costs, per seat, 16 members")
     print()
     print(row(["Incident", "Who pays", "f = 1", "f = 5", "f = 20", "f = 100"]))
     print(row(["---"] * 6))
@@ -281,6 +313,8 @@ def table_A(price):
         ("Straggler (silent, no renewal): path + cheaper of force or E", "host",
          lambda F, f: F.straggler(f)),
         ("I-2 stall, one withheld incoming payment", "host", lambda F, f: F.stall(f, 1)),
+        (f"I-2 stall, one trimmed payment (below {HTLC_MIN:,}): close + p lost, at p = {HTLC_MIN - 1:,}",
+         "host", lambda F, f: F.stall_trimmed(f, HTLC_MIN - 1)),
         ("I-2 stall, four withheld (L3's maximum)", "host", lambda F, f: F.stall(f, 4)),
         ("Each further withheld payment in the same close", "host",
          lambda F, f: F.stall(f, 2) - F.stall(f, 1)),
@@ -313,14 +347,20 @@ def table_C(price):
     print()
     print(row(["Seats", "Attacker's cost (seats are free; join fee unpaid)",
                "Host, straggling, f = 5", "Host, stalls, f = 5", "Host, stalls, f = 20",
-               "Host, stalls, f = 100", "Extra under N at the 50,000 line"]))
+               "Host, stalls, f = 100", "Extra under N (four slots, at most the room)"]))
     print(row(["---"] * 7))
+    F5, F20, F100 = fx(16, 5), fx(16, 20), fx(16, 100)
+    room = F5.channel - fee(F5.R, COMMIT_VB) - ANCHOR_MEMBER_CM
+    nd = n_destroyed_per_seat(N_CAP[0], room)
     for s in (1, 16, 64, 256):
-        F5, F20, F100 = fx(16, 5), fx(16, 20), fx(16, 100)
-        print(row([s, "0 sat + capital time",
+        print(row([f"{s}, one per factory (upper bound)", "0 sat + capital time",
                    money(s * F5.straggler(5), price), money(s * F5.stall(5), price),
                    money(s * F20.stall(20), price), money(s * F100.stall(100), price),
-                   money(s * (N_CAP[0] - 1), price)]))
+                   money(s * nd, price)]))
+    print(row(["16, one whole factory (shared nodes)", "0 sat + capital time",
+               money(F5.all_silent(5), price), money(F5.all_stalled(5), price),
+               money(F20.all_stalled(20), price), money(F100.all_stalled(100), price),
+               money(16 * nd, price)]))
     print()
 
 
@@ -328,11 +368,12 @@ def table_D(price):
     print("## D. The host's write-off: fail upstream, stay off chain (16 members)")
     print()
     print(row(["f now", "Force now (I-2 stall)", "Write-off cheaper below p, member cooperates after",
-               "Write-off cheaper below p, member stays hostile (forced later at f = 1)"]))
-    print(row(["---"] * 4))
+               "Write-off cheaper below p, member stays hostile (forced later at f = 1)",
+               f"Trimmed p (below {HTLC_MIN:,}): forcing now costs"]))
+    print(row(["---"] * 5))
     for f in FEES:
         print(row([f, n0(fx(16, f).stall(f)), n0(write_off_threshold(16, f, hostile_after=False)),
-                   n0(write_off_threshold(16, f))]))
+                   n0(write_off_threshold(16, f)), f"{n0(fx(16, f).forced_exit(f))} + p"]))
     print()
 
 
@@ -346,11 +387,14 @@ def table_E(price):
         print(row([f"Seats to fill one public channel of {s} slots with outgoing holds",
                    seats_to_jam(s)]))
     for bal in (10_000, 100_000):
-        print(row([f"Capital cost to the host of {n0(bal)} sat held {CLTV_HOLD} blocks (5% a year)",
+        print(row([f"Capital cost of {n0(bal)} sat held {CLTV_HOLD} blocks, to each side (5% a year)",
                    money(capital_cost(bal, CLTV_HOLD), price)]))
     print(row([f"Capital cost of 100,000 sat held for I-2's patience ({I2_PATIENCE} blocks)",
                money(capital_cost(100_000, I2_PATIENCE), price)]))
-    print(row(["Longest an incoming slot stays taken before I-2 forces (blocks)", I2_PATIENCE]))
+    print(row(["The member's stall before the host must force (blocks, I-2)", I2_PATIENCE]))
+    print(row(["The host's upstream slot and p stay locked after a stall, up to (blocks, Delta_ext)",
+               DELTA_EXT_SIGNET]))
+    print(row(["Upstream slots one stalling seat holds on the host's public channels", MAX_ACCEPTED_HTLCS]))
     print(row(["Longest the host holds a public payment before the member commits (s)", HOLD_MAX_S]))
     print()
 
@@ -359,12 +403,13 @@ def table_F(price):
     print("## F. Update spam against a member's towers")
     print()
     print(row(["Payments pushed into one channel", "State blobs per tower (MB)",
-               "Tower sessions filled (20,000 blobs each)", "Attacker's cost at 1 sat each",
-               "Tower storage a month"]))
-    print(row(["---"] * 5))
+               "Tower sessions filled (20,000 blobs each)",
+               "Attacker's cost, unknown hash (committed, then failed)",
+               "Attacker's cost, settled at 1 sat each", "Tower storage a month"]))
+    print(row(["---"] * 6))
     for k in (1_000, 10_000, 100_000):
         mb = tower_fill(k)
-        print(row([n0(k), f"{mb:,.1f}", f"{k * 2 / MAX_BLOBS_SESSION:,.1f}",
+        print(row([n0(k), f"{mb:,.1f}", f"{k * 2 / MAX_BLOBS_SESSION:,.1f}", "0 (no fee on failure)",
                    money(tower_spam_cost(k), price), f"${mb / 1000 * TOWER_USD_GB_MONTH:,.4f}"]))
     print()
 
@@ -375,16 +420,19 @@ def table_G(price):
     print(row(["Rank", "Vector", "Victim", "Victim's cost", "Attacker's cost", "Exists today"]))
     print(row(["---"] * 6))
     F = fx(16, 100)
+    room = F.channel - fee(F.R, COMMIT_VB) - ANCHOR_MEMBER_CM
     items = [
         ("V9+V1: stall timed into a spike, four payments", "host", F.stall(100, 4),
          "0 sat (free seat)", "yes"),
-        ("V7: host chooses the moment; a released payment burns up to p - 330", "member",
-         212_000, "its close (straggler cost)", "yes (CLAIM-SAFETY 0 item 5, since 2017)"),
+        ("V7: host chooses the moment; a released payment's claim burns up to p - 330", "member",
+         min(BURN_SINCE_2017, PAY_MAX - 330),
+         "its own close at that stretch (more than 153,300)", "yes (CLAIM-SAFETY 0 item 5)"),
         ("V1: stall, one withheld payment", "host", F.stall(100, 1), "0 sat (free seat)", "yes"),
         ("V2: silent seat, no renewal", "host", F.straggler(100), "0 sat (free seat)", "yes"),
         ("V7: host censors; the member must leave alone", "member", F.member_exit_fees(100),
          "the member's custom", "yes"),
-        ("V1 under N: withheld payment destroyed", "host", N_CAP[1] - 1, "0 sat", "only under N"),
+        ("V1 under N: four withheld sub-cap payments destroyed, plus the close", "host",
+         F.stall(100, 4) + n_destroyed_per_seat(N_CAP[0], room), "0 sat", "only under N"),
     ]
     items.sort(key=lambda t: -t[2])
     for i, (v, who, cost, att, today) in enumerate(items, 1):
@@ -453,8 +501,17 @@ def self_check():
         errs.append("seats to jam")
     if abs(tower_fill(1000) - 18.46) > 1e-9:
         errs.append("tower fill")
-    if round(2 * STATE_BLOB * 1000 / 1e6, 2) != 18.43:
-        errs.append("WT-3's 18.46 MB is about two 9,216-byte blobs per payment")
+    if round(2 * SEALED_BLOB * 1000 / 1e6, 2) != BLOB_MB_PER_1000:
+        errs.append("WT-3's 18.46 MB per 1,000 payments is two 9,232-byte sealed blobs per payment")
+    for n in MEMBERS:
+        for f in FEES:
+            F = fx(n, f)
+            if not F.all_stalled(f) <= n * F.stall(f):
+                errs.append(f"a whole factory of stalls must not exceed n stalls n={n} f={f}")
+            if not F.stall_trimmed(f, HTLC_MIN - 1) < F.stall(f) + HTLC_MIN:
+                errs.append(f"a trimmed stall builds no HTLC-timeout n={n} f={f}")
+    if n_destroyed_per_seat(50_000, 98_685) != 98_685 or n_destroyed_per_seat(10_000, 98_685) != 39_996:
+        errs.append("N per seat")
     return errs
 
 
