@@ -32,6 +32,7 @@ Terms:
              watchtower.md 2.7); templated late blobs are after 1.0 (PSM-7)
 Marks: [C] spec or merged design on main; [PR n] an open pull request; [A] an assumption.
 """
+import functools
 import math
 import sys
 
@@ -156,6 +157,11 @@ def climb_skips(fees, vb, minrelay=OLD_POLICY, incr=OLD_POLICY):
 
 
 def send_set(fees, vb, minrelay=REF_POLICY, incr=REF_POLICY):
+    return list(_send_set(tuple(fees), vb, minrelay, incr))
+
+
+@functools.lru_cache(maxsize=None)
+def _send_set(fees, vb, minrelay, incr):
     """The rungs a holder ever sends (PRESIGN-MAP.md 4.6, TR-3), from the ladder alone at the fixed
     reference policy, so every holder has the same set. Bottom up: the first rung that relays, then
     each rung that pays at least incr * vb more than the last kept one, so of equal-fee rungs only
@@ -229,27 +235,75 @@ def claim_start(fees, c, t, rate):
     return min(ok) if ok else cap
 
 
-def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None):
+class Path:
+    """A submit path (fix round 5, TR-4, rev373a M-15, rev373b R4-M2): the tower's own node ("own") or
+    one counted server ("server"). answer(t, j) says whether it reports rung j accepted when the real tip
+    is t; up(t) whether it answers at all; honest whether what it accepts reaches real mempools (a
+    lying server can report "accepted" or "in the mempool" for anything and relay nothing, or refuse
+    everything as non-final). A tower never reads presence from a path: it sends to every path."""
+    def __init__(self, kind, honest, answer, up=None):
+        self.kind, self.honest, self.answer = kind, honest, answer
+        self.up = up or (lambda t: True)
+
+
+def send_to_paths(sched, lower, floor, paths, t):
+    """TR-4 (fix round 5): the scheduled rung goes to EVERY path every block, whatever any path says is
+    already there. A non-final refusal steps down only on the path that gave it (lower(j) is the next
+    lower rung of the send set), and never below `floor`, the rung matured at the confirmed tip. Returns
+    (the highest rung an honest path accepted, which is what real mempools hold; [(kind, rung)] each
+    path reported accepted)."""
+    reached, acc = None, []
+    for p in paths:
+        if not p.up(t):
+            continue
+        j = sched
+        while j is not None and not p.answer(t, j):
+            j = lower(j)
+            if j is not None and floor is not None and j < floor:
+                j = None
+        if j is None:
+            continue
+        acc.append((p.kind, j))
+        if p.honest:
+            reached = j if reached is None else max(reached, j)
+    return reached, acc
+
+
+def placed(acc, rung):
+    """TR-4 (fix round 5): a rung counts as placed only when the own node accepted it (or a higher rung of
+    the ladder), or at least two counted servers did. One server's "accepted" or "in the mempool" places
+    nothing."""
+    own = any(k == "own" and j >= rung for k, j in acc)
+    return own or sum(1 for k, j in acc if k == "server" and j >= rung) >= 2
+
+
+def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None, paths=None, obs=None):
     """One holder of a claim ladder (towers and the locked watcher alike, TR-2): from tip `wake` it
     sends G-1's start; for every block the high tip advances with the output unspent it moves one
     rung of the send set up, and a risen reading may move it up sooner (to the lowest matured rung
     at or above it); never above the cap at the high tip; it never reads another holder's rung
     (TR-5). Backed or coin rungs (indices len(fees) .. len(fees) + backed - 1) only under G-2 as
-    written, counted on the CONFIRMED tip: after THIS holder sent the coinless top and the confirmed
-    tip passed the tip it was sent at by 2 blocks unmined, then one per unmined confirmed block.
-    Fix round 4 (TR-7): view(t) gives the holder's (high tip, confirmed tip) when the real tip is t
-    (default (t, t)). A rung the chain has not matured at the real tip is refused as non-final by
-    every node, and the holder steps down to the highest matured rung of the send set (so the sent
-    rung never passes the real cap, whatever the high tip says). rates[t] is its reading at tip t;
-    mined(t, rung) says whether block t + 1 mines its rung. Returns [(t, rung sent)] for each tip
-    until the rung is mined (or `end`)."""
+    written, on the CONFIRMED tip alone (fix round 5, rev373a M-14): once THIS holder's coinless top is
+    placed (own node or two counted servers, placed()), G-2 counts from the anchor max(confirmed tip
+    then, c + 2 * top), facts no single server can move; the first backed rung at confirmed tip
+    anchor + 2 with the output unspent, then one per confirmed block, never above the highest backed
+    rung matured at the confirmed tip. view(t) gives the holder's (high tip, confirmed tip) when the
+    real tip is t (default (t, t)); obs, if given, replaces range(wake, end) by (real tip, high tip,
+    confirmed tip) observations (several may share one real tip: minutes inside a block gap). The
+    scheduled rung goes to every path (send_to_paths); default one honest own node. rates[t] is its
+    reading; mined(t, rung) says whether block t + 1 mines the rung real mempools hold. Returns
+    [(t, rung in real mempools)] for each observation until it is mined."""
     view = view or (lambda t: (t, t))
     kept = send_set(fees, CLAIM_VB)
     top = len(fees) - 1
-    out, cur, top_at, last_hi = [], None, None, None
+    matured = lambda t, j: c + 1 + 2 * j <= t + 1
+    paths = paths or [Path("own", True, matured)]
+    order = kept + list(range(top + 1, top + 1 + backed))
+    lower = lambda j: max([x for x in order if x < j], default=None)
     end = end if end is not None else c + 200
-    for t in range(wake, end):
-        hi, conf = view(t)
+    obs = obs if obs is not None else [(t,) + tuple(view(t)) for t in range(wake, end)]
+    out, cur, anchor, last_hi = [], None, None, None
+    for t, hi, conf in obs:
         cap = claim_cap(fees, c, hi)
         if cap is None:
             continue
@@ -262,21 +316,20 @@ def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None):
                 nxt = min(j for j in kept if j > cur)      # the top is always kept
                 cur = max(cur, min(max(nxt, claim_start(fees, c, hi, rates(t))), cap))
             cur = max(cur, min(claim_start(fees, c, hi, rates(t)), cap))   # a risen reading
-        elif backed and top_at is not None and conf >= top_at + 2:
-            cur = top + 1 if cur == top else min(cur + 1, top + backed)
         last_hi = hi
-        sent = cur
-        real = claim_cap(fees, c, t)                       # a non-final rung is refused: step down
-        if sent <= top:
-            sent = min(sent, real) if real is not None else None
-        elif c + 1 + 2 * sent > t + 1:
-            sent = max([j for j in range(top + 1, sent) if c + 1 + 2 * j <= t + 1] or [top])
-        if sent is None:
+        sched = cur
+        if cur == top and backed and anchor is not None and conf >= anchor + 2:
+            ripe = [j for j in range(top + 1, top + 1 + backed) if matured(conf, j)]
+            if ripe:
+                sched = min(top + 1 + conf - anchor - 2, max(ripe))
+        floor = claim_cap(fees, c, conf)
+        reached, acc = send_to_paths(sched, lower, floor if floor is not None else kept[0], paths, t)
+        if anchor is None and placed(acc, top):
+            anchor = max(conf, c + 2 * top)
+        if reached is None:
             continue
-        if sent == top and top_at is None:                 # the top accepted (not refused non-final)
-            top_at = max(hi, conf)
-        out.append((t, sent))
-        if mined(t, sent):
+        out.append((t, reached))
+        if mined(t, reached):
             break
     return out
 
@@ -292,24 +345,41 @@ def confirmed_tip(own, servers, held=-1):
     agreed = -1
     for i, a in enumerate(servers):
         for b in servers[i + 1:]:
-            h = -1
-            while h + 1 < min(len(a), len(b)) and a[h + 1] == b[h + 1]:
-                h += 1
+            m = min(len(a), len(b))
+            h = m - 1
+            if a[:m] != b[:m]:
+                h = -1
+                while h + 1 < m and a[h + 1] == b[h + 1]:
+                    h += 1
             agreed = max(agreed, h)
     tc = max(len(own) - 1 if own else -1, agreed, held)
     ts = max([len(x) - 1 for x in servers if x] + ([len(own) - 1] if own else []) + [held])
     return tc, ts
 
 
-CLOCK_AFTER_MIN = 30        # TR-7's clock fallback: minutes with no new header before it starts
-CLOCK_BLOCK_MIN = 5         # one block per 5 minutes: twice the 10-minute target, so it runs ahead
+BLOCK_MIN = 10              # the 10-minute target; block intervals taken as exponential [A]
+CLOCK_TAIL = 1e-4           # fix round 5 (rev373b R4-M1): the clock starts only on a gap that ordinary
+#                             block-interval variance explains less often than once in 10,000 intervals
+CLOCK_AFTER_MIN = 100       # TR-7's clock fallback: minutes with no new header from ANY counted source;
+#                             P(gap >= 100 min) = e^-10, about 1 in 22,000 intervals (about once in 150
+#                             days at 144 blocks a day); 10 * ln(10,000) = 92.1 rounded up to 100
+CLOCK_BLOCK_MIN = 20        # then one block per 20 minutes: deliberately SLOW, half the target rate
 
 
 def clock_tip(h_last, minutes):
-    """TR-7's clock fallback: the last header height seen (h_last), `minutes` after it arrived. After
-    CLOCK_AFTER_MIN minutes with no new header from any source the tip advances one block per
-    CLOCK_BLOCK_MIN minutes of elapsed time. It feeds the high tip only (ordinary rungs)."""
-    return h_last + (minutes // CLOCK_BLOCK_MIN if minutes >= CLOCK_AFTER_MIN else 0)
+    """TR-7's clock fallback (fix round 5): h_last is the highest header height any counted source has
+    shown, `minutes` since a header last RAISED it (a lower or equal header resets nothing, rev373a
+    L-13). Before CLOCK_AFTER_MIN minutes it adds nothing; from then one block at CLOCK_AFTER_MIN and
+    one more per CLOCK_BLOCK_MIN minutes. It feeds the high tip only (ordinary rungs)."""
+    if minutes < CLOCK_AFTER_MIN:
+        return h_last
+    return h_last + 1 + (minutes - CLOCK_AFTER_MIN) // CLOCK_BLOCK_MIN
+
+
+def gap_rungs(minutes):
+    """Clock blocks a block gap of `minutes` adds (every source live, no block found): the most extra
+    climb steps a natural gap can cause (R4-M1's bound)."""
+    return clock_tip(0, minutes)
 
 
 def high_tip(own, servers, clock=-1):
@@ -326,6 +396,52 @@ def replaces(new, old, incr=INCR_RELAY):
     output differ in size (152 and 146 vB), so the fee alone is not enough. The node decides."""
     return old is None or (new[0] >= old[0] + math.ceil(incr * new[1])
                            and new[0] * old[1] > old[0] * new[1])
+
+
+def late_sent(fees, o, c, t, hi, tc, paths, opens):
+    """TR-1 through TR-4's paths (fix round 5): the late rung real mempools hold at real tip t when the
+    holder's tips are (hi, tc): the scheduled rung goes to every path, a non-final refusal steps down
+    only on its path, never below the rung due at the confirmed tip."""
+    kept = send_set(fees, LATE_VB)
+    sched = late_rung(fees, o, c, hi, opens=opens, tc=tc)
+    if sched is None:
+        return None
+    floor = late_rung(fees, o, c, tc, opens=opens, tc=tc)
+    lower = lambda j: max([x for x in kept if x < j], default=None)
+    return send_to_paths(sched, lower, floor, paths, t)[0]
+
+
+def world(ok, kinds, own=False, lie=0, stale_at=None, down=None, lie_from=None):
+    """One holder's sources (fix round 5): its own node (honest) if `own`, and one counted server per
+    entry of `kinds`: "honest"; "high" (shows `lie` forged headers above the real tip and answers
+    "accepted" or "in the mempool" for every rung, relaying nothing); "stale" (stopped at stale_at:
+    its headers and its answers are that height's); "refuse" (honest headers, refuses every rung as
+    non-final); "accept" (honest headers, answers "accepted" or "in the mempool" for every rung,
+    relays nothing; its headers lie only from real tip lie_from on, if given). ok(t, j) is the honest node's answer for rung j at real tip t (maturity). With
+    down = (a, b) every source is silent for a < t < b, blocks come every 10 minutes and the clock runs.
+    Returns (view(t) -> (high tip, confirmed tip), paths)."""
+    real = lambda t: [f"r{h}" for h in range(t + 1)]
+    def chain(kind, t):
+        if kind == "stale":
+            return real(min(t, stale_at))
+        forged = kind == "high" and (lie_from is None or t >= lie_from)
+        return real(t) + ([f"x{h}" for h in range(t + 1, t + 1 + lie)] if forged else [])
+    def sources(t):
+        o = real(t) if own else None
+        srv = [chain(k, t) for k in kinds]
+        return high_tip(o, srv), confirmed_tip(o, srv)[0]
+    def view(t):
+        if down and down[0] < t < down[1]:
+            h0, c0 = sources(down[0])
+            return max(h0, clock_tip(h0, (t - down[0]) * BLOCK_MIN)), c0
+        return sources(t)
+    up = lambda t: not (down and down[0] < t < down[1])
+    answer = {"honest": (True, ok), "high": (False, lambda t, j: True),
+              "stale": (True, lambda t, j: ok(min(t, stale_at), j)),
+              "refuse": (False, lambda t, j: False), "accept": (False, lambda t, j: True)}
+    paths = ([Path("own", True, ok, up)] if own else []) + [
+        Path("server", answer[k][0], answer[k][1], up) for k in kinds]
+    return view, paths
 
 
 def one_output(p, c, lh, market, x=None, y=None, y_dies=None, end=None):
@@ -555,6 +671,119 @@ def table_e():
     return rows
 
 
+C_REF = 1_000               # the commitment's confirmation height c in the round-5 scenarios
+LIARS = ("none", "high6", "high132", "stale", "refuse", "accept")
+CONFIGS = {"own": (True, 2), "three": (False, 3), "two": (False, 2)}
+CONFIG_NAMES = {"own": "own node + 2 servers", "three": "3 servers", "two": "2 servers, no own node"}
+LIAR_NAMES = {"none": "none (all honest)", "high6": "headers 6 high, 'accepted' to all",
+              "high132": "headers 132 high, 'accepted' to all", "stale": "stale from c + 2",
+              "refuse": "refuses every rung as non-final", "accept": "'accepted' / 'in the mempool' to all"}
+
+
+@functools.lru_cache(maxsize=None)
+def liar_cells(c=C_REF):
+    """Fix round 5's one table, from the model: for each source set (CONFIGS) and each kind of one
+    dishonest server (LIARS), what reaches real mempools. claim: p = 15,000 at a 20 sat/vB market and
+    reading, (block it confirms in, fee). backed: p = 2,220 at 20 sat/vB (above its coinless top), the
+    real tip at which the first backed rung reaches a mempool (None: never, the stall). cut / cut_le:
+    V = 15,000's late ladder, the tip at which the cut rung (7,500) first reaches a mempool, at c > L
+    (every nLockTime passed) and at c = L. last: the tip at which the last late rung (V - 330) first
+    reaches a mempool (None: never before O = c + 144)."""
+    f15, f22, fl = claim_fees(15_000), claim_fees(2_220), late_fees(15_000)
+    top22, cutj = len(f22) - 1, max(send_set(fl, LATE_VB)[:-1])
+    okc = lambda t, j: c + 1 + 2 * j <= t + 1
+    at20 = lambda t, j: j < len(f15) and f15[j] >= 20 * CLAIM_VB
+    cells = {}
+    for cfg, (own, n) in CONFIGS.items():
+        for liar in LIARS:
+            kinds = ["honest"] * n
+            lie = int(liar[4:]) if liar.startswith("high") else 0
+            if liar != "none":                           # the liar is asked first, so a refusal
+                kinds[0] = "high" if lie else liar        # that leaked to other paths would show
+            v, ps = world(okc, kinds, own, lie, c + 2)
+            seq = claim_holder(f15, c, c, lambda t: 20, at20, end=c + LATE_W, view=v, paths=ps)
+            claim = (seq[-1][0] + 1, f15[seq[-1][1]]) if seq and at20(*seq[-1]) else None
+            seqb = claim_holder(f22, c, c, lambda t: 20, lambda t, j: False, backed=BACKED_MAX,
+                                end=c + LATE_W, view=v, paths=ps)
+            m30 = lambda t, j: j < len(f15) and f15[j] >= 30 * CLAIM_VB
+            vj, pj = world(okc, kinds, own, lie, c + 2, lie_from=c + 41)    # the lie starts mid-climb
+            seql = claim_holder(f15, c, c + 40, lambda t: 2, m30, end=c + LATE_W, view=vj, paths=pj)
+            low = (seql[-1][0] + 1, f15[seql[-1][1]]) if seql and m30(*seql[-1]) else None
+            r = {"claim": claim, "low": low, "backed": next((t for t, j in seqb if j > top22), None), "last": None}
+            for o, key in ((c - 200, "cut"), (c, "cut_le")):
+                vl, pl = world(lambda t, j, o=o: t >= o + j * LATE_K, kinds, own, lie, c + 2)
+                r[key] = None
+                for t in range(c, c + LATE_W):
+                    hi, tc = vl(t)
+                    j = late_sent(fl, o, c, t, hi, tc, pl, opens=c + LATE_W)
+                    if j is not None and j >= cutj and r[key] is None:
+                        r[key] = t
+                    if key == "cut" and j == len(fl) - 1 and r["last"] is None:
+                        r["last"] = t
+            cells[(cfg, liar)] = r
+    return cells
+
+
+GAP_CASES = ((1_000_000, 2, 59), (15_000, 1, 37))    # R4-M1's two late wakers: p, reading, wake - c
+GAP_MIN = (30, 45, 60, 99, 100, 120, 140, 180, 240)
+
+
+def gap_table(c=C_REF, clock=None):
+    """R4-M1: a holder that wakes at c + d in a calm market sends G-1's start; then no block is found for
+    `g` minutes while every source stays live (real tip and confirmed tip unchanged). The clock (default
+    clock_tip) moves the high tip; the honest node refuses anything not matured. Returns {(p, reading,
+    wake, start rung): [(g, rung in mempools when the next block comes)]}."""
+    clock = clock or clock_tip
+    out = {}
+    for p, rate, d in GAP_CASES:
+        f, w = claim_fees(p), c + d
+        start = claim_start(f, c, w, rate)
+        row = []
+        for g in GAP_MIN:
+            obs = [(w, w, w)] + [(w, clock(w, m), w) for m in range(5, g + 1, 5)]
+            seq = claim_holder(f, c, w, lambda t: rate, lambda t, j: False, obs=obs)
+            row.append((g, seq[-1][1]))
+        out[(p, rate, w, start)] = row
+    return out
+
+
+def table_g():
+    """R4-M1: a natural block gap, every source live; the rung a late waker holds when the block comes."""
+    old = lambda h, m: h + (m // 5 if m >= 30 else 0)           # round 4's clock: 30 minutes, 5 per block
+    new, was = gap_table(), gap_table(clock=old)
+    rows = ["| Gap with no block (minutes) | Share of 10-minute intervals that long | Clock blocks added | "
+            "p = 1,000,000 at 2 sat/vB, wake c + 59: round 4 | fix round 5 | "
+            "p = 15,000 at 1 sat/vB, wake c + 37: round 4 | fix round 5 |", "|---:|---:|---:|---|---|---|---|"]
+    keys = list(new)
+    for i, g in enumerate(GAP_MIN):
+        cells = []
+        for k in keys:
+            f = claim_fees(k[0])
+            jo, jn = was[k][i][1], new[k][i][1]
+            cells += [f"rung {jo}, {fmt(f[jo])} sat", f"rung {jn}, {fmt(f[jn])} sat"]
+        share = math.exp(-g / BLOCK_MIN)
+        rows.append(f"| {g} | 1 in {fmt(round(1 / share))} | {gap_rungs(g)} | " + " | ".join(cells) + " |")
+    return rows
+
+
+def table_h():
+    """Fix round 5's one table, from the model (liar_cells)."""
+    cells = liar_cells()
+    c = C_REF
+    at = lambda t: "never (stalls, tip_stalled)" if t is None else f"c + {t - c}"
+    rows = ["| Sources | The one dishonest server | Claim p = 15,000 at 20 sat/vB: confirmed, fee | "
+            "Same, a 2 sat/vB reading in a 30 sat/vB market, wake c + 40, the lie from c + 41 | "
+            "First backed rung, p = 2,220 at 20 sat/vB | Late cut rung first sent, c > L | same, c = L | "
+            "Last late rung first sent |", "|---|---|---|---|---|---|---|---|"]
+    for cfg in CONFIGS:
+        for liar in LIARS:
+            r = cells[(cfg, liar)]
+            cl, lo = (("never" if x is None else f"c + {x[0] - c}, {fmt(x[1])} sat") for x in (r["claim"], r["low"]))
+            rows.append(f"| {CONFIG_NAMES[cfg]} | {LIAR_NAMES[liar]} | {cl} | {lo} | {at(r['backed'])} | "
+                        f"{at(r['cut'])} | {at(r['cut_le'])} | {at(r['last'])} |")
+    return rows
+
+
 def checks():
     ok = True
 
@@ -781,19 +1010,15 @@ def checks():
       "every backed rung sent is matured on the real chain (an immature one is refused and the holder steps down)")
     # PS-H26: one of two servers lies high (132 headers ahead of the real tip)
     lie = views(forged_ahead=132)
-    ok_cap = ok_nobacked = True
+    ok_cap = True
     for p in (2_220, 15_000, 1_000_000):
         f = claim_fees(p)
         for rate in (0.5, 2, 60):
             seq = claim_holder(f, C0, C0, lambda t: rate, lambda t, j: False, backed=BACKED_MAX,
                                end=C0 + LATE_W, view=lie)
-            ok_cap &= all(j <= len(f) - 1 and j <= claim_cap(f, C0, t) for t, j in seq)
-            first_top = next((t for t, j in seq if j == len(f) - 1), None)
-            first_bk = next((t for t, j in seq if j > len(f) - 1), None)
-            ok_nobacked &= first_bk is None or first_bk >= first_top + 2 + 132
-    c(ok_cap and ok_nobacked,
-      "PS-H26: a server lying 132 blocks high never gets a claim rung above the real matured rung; a backed rung "
-      "only 2 confirmed blocks after the top was sent at the liar's height (later than with honest servers)")
+            ok_cap &= all(j <= len(f) - 1 and j <= claim_cap(f, C0, t) or j > len(f) - 1 for t, j in seq)
+            ok_cap &= all(C0 + 1 + 2 * j <= t + 1 for t, j in seq)
+    c(ok_cap, "PS-H26: a server lying 132 blocks high never gets a rung above the real matured rung into a mempool")
     m30 = lambda t, j: j < len(f15) and f15[j] >= 30 * CLAIM_VB
     hon = claim_holder(f15, C0, C0 + 40, lambda t: 2, m30, end=C0 + LATE_W)
     jump = claim_holder(f15, C0, C0 + 40, lambda t: 2, m30, end=C0 + LATE_W,
@@ -809,28 +1034,136 @@ def checks():
       "confirmed tip reaches c + 132")
     c(late_rung(fl15, C0, C0, C0 + 140, opens=C0 + LATE_W, tc=C0 + 50) == max(send_set(fl15, LATE_VB)[:-1]),
       "the last late rung unconfirmed (one server stale): the holder sends the highest ordinary rung")
-    # PS-H27: both servers down from c + 5, the phone asleep; blocks every 10 minutes; a broadcast-only
-    # path (a further server's or the network's) returns at c + 40
-    dn = C0 + 5
-    clk = lambda t: (clock_tip(dn, (t - dn) * 10), dn) if t > dn else (t, t)
-    c(all(clock_tip(dn, (t - dn) * 10) >= t for t in range(dn + 3, dn + 200)),
-      "PS-H27: at 10-minute blocks the clock fallback (one block per 5 minutes after 30 minutes) is never "
-      "behind the real tip once it starts")
-    back = lambda t, j: t >= C0 + 40 and at20(t, j)
-    with_clock = claim_holder(f15, C0, C0, lambda t: 20, back, end=C0 + LATE_W, view=clk)
-    frozen = claim_holder(f15, C0, C0, lambda t: 20, back, end=C0 + LATE_W,
-                          view=lambda t: (min(t, dn), min(t, dn)))
-    c(with_clock[-1][0] == C0 + 40 and back(*with_clock[-1]) and not back(*frozen[-1]),
-      "PS-H27: with the clock the first send on the returned path is the real matured rung and confirms at "
-      "c + 41; frozen at the last header (c + 5) it would never clear 20 sat/vB")
-    c(all(j <= len(f15) - 1 for _, j in claim_holder(f15, C0, C0, lambda t: 500, lambda t, j: False,
-                                                     backed=BACKED_MAX, end=C0 + LATE_W, view=clk)),
-      "PS-H27: the clock never sends a backed rung (they need the confirmed tip)")
-    c(all(late_rung(fl15, C0, C0, clk(t)[0], opens=C0 + LATE_W, tc=clk(t)[1]) != len(fl15) - 1
-          for t in range(C0, C0 + LATE_W)),
+
+    # Fix round 5 (rev373a M-14, M-15, L-13, L-14; rev373b R4-M1, R4-M2): backed rungs on the confirmed
+    # tip alone; every rung to every path; "placed" only by the own node or two servers; the clock only
+    # after a gap block variance does not explain, and slow. One table of every cell (table H).
+    cells = liar_cells()
+    base = cells[("own", "none")]
+    for cfg in ("own", "three", "two"):
+        for liar in LIARS:
+            r = cells[(cfg, liar)]
+            if liar.startswith("high"):          # hasten direction: never later, never above the caps
+                c(r["claim"][0] <= base["claim"][0] and r["claim"][1] <= 15_000 - KEEP
+                  and r["low"][0] <= base["low"][0] and base["low"][1] <= r["low"][1] <= 15_000 - KEEP
+                  and r["backed"] == base["backed"] and r["last"] == base["last"]
+                  and r["cut"] >= base["cut"] - int(liar[4:]) and r["cut_le"] == base["cut_le"],
+                  f"{cfg}, one server lying {liar[4:]} blocks high: claim no later and at most p - 330; the "
+                  "first backed rung and the last late rung exactly as with honest servers (neither triggered "
+                  "nor postponed, M-14); the cut at most that many blocks early, and only where nLockTime has passed")
+            elif cfg == "two" and liar in ("stale", "refuse"):
+                c(r["claim"] == base["claim"] and r["low"] == base["low"] and r["cut"] == base["cut"]
+                  and r["cut_le"] == base["cut_le"] and r["backed"] is None
+                  and (r["last"] is None) == (liar == "stale"),
+                  f"two servers, no own node, one {liar}: ordinary steps as with honest servers; backed rungs "
+                  f"stall on the coinless top{' and the last late rung on the cut' if liar == 'stale' else ''} "
+                  "(the named residual, tip_stalled), never early")
+            else:
+                c(r["claim"] == base["claim"] and r["low"] == base["low"] and r["backed"] == base["backed"]
+                  and r["cut"] == base["cut"] and r["cut_le"] == base["cut_le"] and r["last"] == base["last"],
+                  f"{cfg}, one server {liar}: every step exactly as with honest servers")
+    c(base["claim"][0] == C0 + 27 and base["backed"] == C0 + 26
+      and base["last"] == C0 + 132,
+      "the honest baselines: claim at c + 27, first backed rung (p = 2,220) at c + 26, last late rung at c + 132")
+    # M-15 (b) / R4-M2: a calm market (8 sat/vB, below p = 2,220's coinless top of 12.4) with a liar that
+    # shows high headers and answers "accepted" for every rung: no backed rung ever reaches a mempool
+    f22b = claim_fees(2_220)
+    calm = lambda t, j: j <= len(f22b) - 1 and f22b[j] >= 8 * CLAIM_VB
+    okb = True
+    for kinds, own in ((["honest", "high"], False), (["honest", "accept"], False), (["honest", "high"], True)):
+        v, ps = world(lambda t, j: C0 + 1 + 2 * j <= t + 1, kinds, own=own, lie=6)
+        seq = claim_holder(f22b, C0, C0, lambda t: 2, calm, backed=BACKED_MAX, end=C0 + LATE_W, view=v, paths=ps)
+        okb &= all(j <= len(f22b) - 1 for _, j in seq) and calm(*seq[-1])
+    c(okb, "M-15 (b) / R4-M2 / PS-H29: a liar answering 'accepted' for every rung (with or without high headers) "
+      "burns no backing in a calm market: the coinless claim confirms and no backed rung is sent")
+    # G-2's pace (fix round 5): a late waker in a spike sends the coinless top first; the first backed rung
+    # exactly 2 confirmed blocks after the top is placed, then one rung per confirmed block, even when
+    # every backed rung has matured
+    late = claim_holder(f22b, C0, C0 + 60, lambda t: 500, lambda t, j: False, backed=BACKED_MAX, end=C0 + 70)
+    top22b = len(f22b) - 1
+    c(late[0] == (C0 + 60, top22b) and [j for _, j in late[:6]] == [top22b] * 2 + [top22b + 1 + i for i in range(4)],
+      "G-2: a late waker sends the coinless top at c + 60, the first backed rung at c + 62 (2 confirmed blocks), "
+      "then one per confirmed block")
+    # M-14 / PS-H26 with a liar high next to the own node: G-2's trigger and its cap read the confirmed tip
+    # only. Every rung asked of any path is recorded: no backed rung above the highest one matured at the
+    # confirmed tip is ever sent, and a late waker's first backed rung still waits 2 confirmed blocks
+    def spied(paths, rec):
+        return [Path(p.kind, p.honest, lambda t, j, a=p.answer: (rec.append((t, j)), a(t, j))[1], p.up)
+                for p in paths]
+    mat22b = lambda t: max(j for j in range(top22b + 1 + BACKED_MAX) if C0 + 1 + 2 * j <= t + 1)
+    ok_m14 = True
+    for wake in (C0, C0 + 60):
+        v, ps = world(lambda t, j: C0 + 1 + 2 * j <= t + 1, ["honest", "high"], own=True, lie=6)
+        rec = []
+        seq = claim_holder(f22b, C0, wake, lambda t: 500, lambda t, j: False, backed=BACKED_MAX,
+                           end=wake + 40, view=v, paths=spied(ps, rec))
+        ref = claim_holder(f22b, C0, wake, lambda t: 500, lambda t, j: False, backed=BACKED_MAX, end=wake + 40)
+        ok_m14 &= all(j <= max(mat22b(t), top22b) for t, j in rec) and seq == ref
+    c(ok_m14, "M-14 / PS-H26: with the own node and a server 6 blocks high, no backed rung above the one matured "
+      "at the confirmed tip is ever sent, and every backed rung goes out exactly as with honest sources "
+      "(early holder; late waker at c + 60: first backed rung at c + 62)")
+    # the same late waker seen twice inside block c + 60 (minutes apart) with a server 6 high: G-2's trigger
+    # reads the confirmed tip, so the placed top stays scheduled; no rung below it, no backed rung
+    obs = [(C0 + 60, C0 + 66, C0 + 60)] * 2 + [(C0 + 61, C0 + 67, C0 + 61), (C0 + 62, C0 + 68, C0 + 62)]
+    seqo = claim_holder(f22b, C0, C0 + 60, lambda t: 500, lambda t, j: False, backed=BACKED_MAX, obs=obs)
+    c([j for _, j in seqo] == [top22b] * 3 + [top22b + 1],
+      "M-14: a late waker seen twice in one block with a server 6 high keeps the placed top, and its first "
+      "backed rung waits 2 confirmed blocks (c + 62)")
+    # PS-H28: a non-final refusal steps down only to the rung matured at the confirmed tip, never below
+    shy = Path("server", False, lambda t, j: j == 0)
+    reached, acc = send_to_paths(5, lambda j: j - 1 if j > 0 else None, 3, [shy], 0)
+    reached2, acc2 = send_to_paths(5, lambda j: j - 1 if j > 0 else None, 3,
+                                   [shy, Path("own", True, lambda t, j: j <= 4)], 0)
+    c(reached is None and acc == [] and reached2 == 4 and acc2 == [("own", 4)],
+      "PS-H28: a server refusing every rung above the lowest gets nothing below the rung matured at the "
+      "confirmed tip; the other paths get theirs")
+    # the anchor's c + 2 * top term: two servers that disagree from c + 3 hold the confirmed tip at c + 2
+    # while both accept the matured top; when the own node arrives a block later the confirmed tip jumps, and the first
+    # backed rung still waits 2 blocks after the top's maturity
+    held = lambda t: (t, C0 + 2 if t <= C0 + 2 * top22b else t)
+    two = [Path("server", True, lambda t, j: C0 + 1 + 2 * j <= t + 1)] * 2
+    seqh = claim_holder(f22b, C0, C0, lambda t: 500, lambda t, j: False, backed=BACKED_MAX, end=C0 + 60,
+                        view=held, paths=two)
+    first_top = next(t for t, j in seqh if j == top22b)
+    first_bk = next(t for t, j in seqh if j > top22b)
+    c(first_top == C0 + 2 * top22b and first_bk == first_top + 2,
+      "G-2's anchor: a confirmed tip held at c + 2 when the top is placed never lets a backed rung out sooner than "
+      "2 blocks after the top matured")
+    # R4-M1 / PS-H30: a natural gap with every source live; the clock only after 100 minutes, then slow
+    c(math.exp(-CLOCK_AFTER_MIN / BLOCK_MIN) <= CLOCK_TAIL and math.exp(-(CLOCK_AFTER_MIN - 10) / BLOCK_MIN) > CLOCK_TAIL,
+      "the clock's start (100 minutes) is past the 1-in-10,000 tail of 10-minute block intervals, 90 is not")
+    c(clock_tip(500, 99) == 500 and clock_tip(500, 100) == 501 and clock_tip(500, 139) == 502
+      and clock_tip(500, 140) == 503, "the clock: nothing before 100 minutes, then one block per 20 minutes")
+    c(all(clock_tip(0, 10 * k) <= k for k in range(0, 2000)),
+      "the clock is slow: at 10-minute blocks it never runs ahead of the real chain")
+    gaps = gap_table()
+    for (p, rate, wake, start), row in gaps.items():
+        f = claim_fees(p)
+        kept = send_set(f, CLAIM_VB)
+        okg = all(j == start for g, j in row if g < CLOCK_AFTER_MIN)
+        okg &= all(j <= kept[min(kept.index(start) + gap_rungs(g), len(kept) - 1)] for g, j in row)
+        c(okg, f"R4-M1 / PS-H30: p = {p:,} at {rate} sat/vB, a holder waking at c + {wake - C0} on rung {start}: "
+          "a block gap under 100 minutes moves nothing; a longer one at most one rung per clock block")
+    c(gaps[(1_000_000, 2, C0 + 59, 8)][-1][1] < len(claim_fees(1_000_000)) - 1,
+      "R4-M1's 2-hour gap no longer takes p = 1,000,000 to its top (999,670 sat)")
+    # PS-H27: both servers down from c + 5 to c + 40 (blocks every 10 minutes); back with headers at c + 40
+    dn, back_at = C0 + 5, C0 + 40
+    ok_ = lambda t, j: C0 + 1 + 2 * j <= t + 1
+    v, ps = world(ok_, ["honest", "honest"], down=(dn, back_at))
+    out27 = claim_holder(f15, C0, C0, lambda t: 20, lambda t, j: t >= back_at and at20(t, j),
+                         end=C0 + LATE_W, view=v, paths=ps)
+    c(out27[-1][0] == back_at and at20(*out27[-1]),
+      "PS-H27: every source down c + 5 to c + 40: the first header back lifts the high tip, and the claim "
+      "(p = 15,000 at 20 sat/vB) confirms at c + 41")
+    c(all(v(t)[0] <= t for t in range(C0, C0 + LATE_W)),
+      "PS-H27: during the outage the slow clock never runs ahead of 10-minute blocks")
+    v5, ps5 = world(ok_, ["honest", "honest"], down=(dn, back_at))
+    c(all(j <= len(f22) - 1 or t >= back_at for t, j in claim_holder(
+        f22, C0, C0, lambda t: 500, lambda t, j: False, backed=BACKED_MAX, end=C0 + LATE_W, view=v5, paths=ps5)),
+      "PS-H27: the clock never sends a backed rung (they need the confirmed tip and a placed top)")
+    c(all(late_rung(fl15, C0, C0, v(t)[0], opens=C0 + LATE_W, tc=v(t)[1]) != len(fl15) - 1
+          for t in range(C0, back_at)),
       "PS-H27: the clock never sends the last late rung")
-    c(clock_tip(dn, 29) == dn and clock_tip(dn, 30) == dn + 6,
-      "the clock fallback starts after 30 minutes with no new header")
     tcs, _ = confirmed_tip(None, [realc[:C0 + 10]], held=C0 + 4)
     c(tcs == C0 + 4, "one source answering: the confirmed tip holds at the last confirmed height (rev373b R3-M1)")
     # rev373a L-12: "pays more" across the two ladders is fee AND feerate
@@ -873,7 +1206,9 @@ def main(argv):
                                 ("C", "Per day, one channel, one tower", table_c()),
                                 ("D", "Rungs a schedule needs", table_d()),
                                 ("E", "Relay at the old 1 sat/vB policy", table_e()),
-                                ("F", "The late schedule by height", table_f())):
+                                ("F", "The late schedule by height", table_f()),
+                                ("G", "A natural block gap and the clock (R4-M1)", table_g()),
+                                ("H", "One dishonest server, every step class (fix round 5)", table_h())):
         print(f"## {letter}. {title}")
         print("\n".join(rows))
         print()

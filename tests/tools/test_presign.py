@@ -6,7 +6,7 @@
 Runs the model's self-checks (channel.md 11.2's state_blob_size and per-1,000-payment totals,
 CLAIM-SAFETY 5.1's rung counts and low fees, the LH-1 spec's per-update figures and ladders, COVER-1.0's rung
 bytes, reproduced exactly), then checks that each table of docs/design-2026-12/PRESIGN-MAP.md
-sections 3 and 4.3a holds exactly the model's rows, in order, and that the figures section 0 quotes are the
+sections 3, 4.3a, 4.6a and 4.6b holds exactly the model's rows, in order, and that the figures section 0 quotes are the
 model's. Standard library only; no network.
 """
 import os
@@ -64,7 +64,7 @@ def doc_rows(heading):
 
 
 SECTIONS = {"A": "### 3.1 ", "B": "### 3.2 ", "C": "### 3.3 ", "D": "### 3.4 ", "E": "### 3.7 ",
-            "F": "### 4.3a "}
+            "F": "### 4.3a ", "G": "### 4.6a ", "H": "### 4.6b "}
 tabs = model_tables(r.stdout)
 check(sorted(tabs) == sorted(SECTIONS), f"the model prints tables {''.join(sorted(tabs))}")
 for letter, heading in SECTIONS.items():
@@ -115,14 +115,40 @@ check("never yields to, or waits on, a rung it does not hold" in text, "no holde
 check("One server's headers can never trigger them" in text, "the expensive direction needs a confirmed height")
 # Fix round 4 (rev373a M-13, rev373b R3-M1, R3-M2): the height rule is asymmetric, and PSM-3 is no floor.
 check("**TR-7, the height: two tips, one per direction**" in text
-      and "Ordinary steps follow the high tip" in text and "Expensive, irreversible steps need the confirmed tip" in text,
+      and "Ordinary steps follow the high tip" in text and "Expensive, irreversible steps run on the confirmed tip alone" in text,
       "TR-7: ordinary steps on the high tip, expensive steps on the confirmed tip")
 check("Every rung of every ladder, every climb step and every" not in text, "round 3's single tip for every step is gone")
 check("clock tip" in text and "non-final" in text and "`tip_stalled`" in text,
       "TR-7 states the clock fallback, the step-down on a non-final refusal and the tip_stalled alert")
-check("What an attacker gains" in text, "TR-7 bounds what feeding high or low heights gains")
+check("The whole rule, and what one dishonest server can cause" in text,
+      "TR-7 bounds what one dishonest server gains, in both directions")
 for h in (25, 26, 27):
     check(len(re.findall(rf"^\| \*\*PS-H{h}\*\* \|", text, re.M)) == 1, f"hostile case PS-H{h} is listed once")
+# Fix round 5 (rev373a M-14, M-15, L-13, L-14; rev373b R4-M1, R4-M2, R4-L1): the clock starts only on a gap
+# block variance does not explain and runs slow; backed rungs on the confirmed tip alone; no decision on one
+# server's mempool answer; the whole rule in one table with a hostile case per cell.
+rule = text[:text.index("## 5. Planned or not")]
+check("one block per 5 minutes" not in rule and "after 30 minutes with no new header" not in rule
+      and "for 30 minutes" not in rule, "round 4's 30-minute, 5-minute clock is gone from sections 0 to 4")
+check("h + 1 + ⌊(m − 100)/20⌋" in text and "1 in 22,000" in text, "TR-7 states the 100-minute start and the slow rate")
+check("(the higher of the two tips then)" not in text and "anchor" in text,
+      "G-2 no longer counts from the higher tip; it counts from the anchor")
+check("if that exact transaction is not in its mempool" not in text
+      and "re-send every held transaction that is not in the mempool" not in text
+      and "down to the first one accepted (TR-7)" not in text,
+      "no send is skipped on a mempool answer, and no refusal steps down every path")
+check("**placed**" in text and "places nothing" in text, "a rung is placed only by the own node or two servers")
+tbl = text[text.index("  - **(c) The whole rule"):text.index("  - **(d) A reorg**")]
+rows = [ln for ln in tbl.splitlines() if ln.strip().startswith("| **")]
+check([r.split("|")[1].strip().split(":")[0].split(" (")[0] for r in rows]
+      == ["**Ordinary claim rung**", "**Late rung below the last**", "**Last late rung**", "**Backed or coin rung**"],
+      "TR-7 (c): one table, the four step classes")
+check(all(len(r.split("|")) == 7 and all(re.search(r"PS-H\d+", cell) for cell in r.split("|")[2:6]) for r in rows),
+      "TR-7 (c): every cell of the four inputs names its hostile case")
+for h in (28, 29, 30):
+    check(len(re.findall(rf"^\| \*\*PS-H{h}\*\* \|", text, re.M)) == 1, f"hostile case PS-H{h} is listed once")
+check("only when an expensive step is **due**" in text, "tip_stalled only when an expensive step is due (R4-L1)")
+check("## 12. Fix round 5: each fourth re-check finding" in text, "section 12 maps round 5's findings")
 psm3 = [ln for ln in doc if ln.startswith("| **PSM-3** |")]
 check(len(psm3) == 1 and "assume the stricter" not in psm3[0] and "skip rungs" not in psm3[0]
       and "never removes a rung from the send set" in psm3[0], "PSM-3 only alerts for ladders; no assumed 1 sat/vB floor")
