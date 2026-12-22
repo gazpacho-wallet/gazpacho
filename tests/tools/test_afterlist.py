@@ -4,8 +4,9 @@
     python3 -I tests/tools/test_afterlist.py
 
 On small throwaway registers and pull request bodies (no network: bodies
-come from --body-file), then the repository's own docs/AFTER-1.0.md with
---register-only. Standard library only.
+come from --body-file, or a stand-in gh), throwaway trees for --docs, then
+the repository's own docs/AFTER-1.0.md with --register-only. Standard
+library only.
 """
 import os
 import subprocess
@@ -35,7 +36,7 @@ def check(cond, msg):
         print("FAIL: " + msg)
 
 
-def run(register_text, body=None, extra=()):
+def run(register_text, body=None, extra=(), changed=None):
     d = tempfile.mkdtemp()
     reg = os.path.join(d, "AFTER.md")
     with open(reg, "w", encoding="utf-8") as f:
@@ -48,6 +49,11 @@ def run(register_text, body=None, extra=()):
         with open(bf, "w", encoding="utf-8") as f:
             f.write(body)
         args += ["--body-file", bf]
+        if changed is not None:
+            cf = os.path.join(d, "changed.txt")
+            with open(cf, "w", encoding="utf-8") as f:
+                f.write("\n".join(changed) + "\n")
+            args += ["--changed", cf]
     args += list(extra)
     r = subprocess.run(args, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
@@ -135,6 +141,30 @@ cases = [
     (f"- D-77-18 {O} a — choice: later (AF-1, AF-7)\n", 1, "AF-7", "one unknown AF among several is a finding"),
     (f"- D-77-19 {O} the collateral rule\n", 0, "0 deferring", "'collateral' is not 'later'"),
     (f"- D-77-20 {O} it defers to the owner (XAF-1)\n", 1, "D-77-20", "XAF-1 is not an AF reference"),
+    # Wording the first version missed (review of #371, M2).
+    (f"- D-77-30 {O} The delay — choice: not assumed until MP-21 passes\n", 1, "D-77-30",
+     "'not assumed until' defers"),
+    (f"- D-77-31 {O} Thing — choice: not in the first milestone\n", 1, "D-77-31",
+     "'not in the first milestone' defers"),
+    (f"- D-77-32 {O} Thing — choice: after 1.2.0\n", 1, "D-77-32", "a later minor version defers"),
+    (f"- D-77-33 {O} Thing — choice: in the next version\n", 1, "D-77-33", "'next version' defers"),
+    (f"- D-77-34 {O} Thing — choice: post-signet\n", 1, "D-77-34", "'post-signet' defers"),
+    (f"- D-77-35 {O} Thing — choice: the first update after the release\n", 1, "D-77-35",
+     "'the first update after' defers"),
+    (f"- D-77-36 {O} Thing — choice: built only once the regtest passes; waits until the CI suite passes\n", 1,
+     "D-77-36", "'until ... passes' defers"),
+    (f"- D-77-37 {O} Thing — choice: not assumed until MP-21 passes (AF-2)\n", 0, "1 deferring",
+     "the new wording passes with a held AF"),
+    # "later" that defers nothing (review of #371, L1).
+    (f"- D-77-40 {O} Thing — choice: later in 1.0, by the build order\n", 0, "0 deferring",
+     "'later in 1.0' is not a deferral (D-after10-9)"),
+    (f"- D-77-41 {O} Thing — choice: the later of the two dates\n", 0, "0 deferring", "'the later of' is not a deferral"),
+    (f"- D-77-42 {O} Thing — choice: a later source; a later L\n", 0, "0 deferring",
+     "'a later <thing>' is not a deferral"),
+    (f"- D-77-43 {O} Thing — choice: every later share; no later block\n", 0, "0 deferring",
+     "'every later' and 'no later' are not deferrals"),
+    (f"- D-77-44 {O} Thing — choice: the 1.0.0 date is later\n", 1, "D-77-44",
+     "a bare 'later' still defers"),
 ]
 for body, want, sub, msg in cases:
     code, out = run(GOOD, body)
@@ -143,6 +173,104 @@ for body, want, sub, msg in cases:
 # The body's text is never echoed.
 code, out = run(GOOD, f"- D-77-21 {O} SECRETWORD — later\n")
 check("SECRETWORD" not in out, "the body's text is never printed")
+
+# The same pull request changes the register (review of #371, M2).
+DEF = f"- D-77-50 {O} Thing — choice: after 1.0 (AF-1)\n"
+code, out = run(GOOD, DEF, changed=["docs/x.md"])
+check(code == 1 and "does not change docs/AFTER-1.0.md" in out,
+      f"a deferring body whose pull request leaves the register alone is a finding ({out.strip()})")
+code, out = run(GOOD, DEF, changed=["docs/x.md", "docs/AFTER-1.0.md"])
+check(code == 0, f"a deferring body whose pull request changes the register passes ({out.strip()})")
+code, out = run(GOOD, DEF)
+check(code == 0 and "not checked" in out, "without changed files the rule is a note, not a pass in silence")
+code, out = run(GOOD, f"- D-77-51 {O} Thing — choice: now\n", changed=["docs/x.md"])
+check(code == 0, "a body that defers nothing need not change the register")
+code, out = run(GOOD, f"- D-77-52 {O} build it later; no-AF: the next block\n", changed=["docs/x.md"])
+check(code == 0, "an opted-out line alone need not change the register")
+
+# A pull request number: body and files from a stand-in gh.
+sd = tempfile.mkdtemp()
+stub = os.path.join(sd, "gh")
+with open(stub, "w", encoding="utf-8") as f:
+    f.write("#!" + sys.executable + " -I\n"
+            "import json, sys\n"
+            "a = sys.argv[1:]\n"
+            "assert a[:2] == ['pr', 'view'] and '--repo' in a, a\n"
+            "want = a[a.index('--json') + 1]\n"
+            "body = '- D-77-60 [' + 'OPTIONS] x after 1.0 (AF-1)'\n"
+            "files = [{'path': 'spec/x.md'}] if a[2] == '5' else [{'path': 'docs/AFTER-1.0.md'}]\n"
+            "print(json.dumps({'body': body} if want == 'body' else {'files': files}))\n")
+os.chmod(stub, 0o755)
+d = tempfile.mkdtemp()
+reg = os.path.join(d, "AFTER.md")
+with open(reg, "w", encoding="utf-8") as f:
+    f.write(GOOD)
+env = dict(os.environ, GZ_GH=stub)
+r = subprocess.run([sys.executable, "-I", CHECK, "5", "--register", reg], capture_output=True, text=True,
+                   timeout=60, env=env)
+check(r.returncode == 1 and "does not change docs/AFTER-1.0.md" in r.stdout,
+      f"a pull request's files are read from gh ({r.stdout.strip()} {r.stderr.strip()})")
+r = subprocess.run([sys.executable, "-I", CHECK, "6", "--register", reg], capture_output=True, text=True,
+                   timeout=60, env=env)
+check(r.returncode == 0, f"a pull request that changes the register passes ({r.stdout.strip()} {r.stderr.strip()})")
+r = subprocess.run([sys.executable, "-I", CHECK, "6", "--register", reg, "--changed", reg],
+                   capture_output=True, text=True, timeout=60, env=env)
+check(r.returncode == 2, "--changed with a pull request number exits 2")
+
+# --docs: the design notes and specs (review of #371, M2).
+def docs_tree(files, baseline=None):
+    root = tempfile.mkdtemp()
+    for rel, text in files.items():
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+    bl = os.path.join(root, "baseline.txt")
+    with open(bl, "w", encoding="utf-8") as f:
+        f.write("# comment\n" + "".join(f"{a}\t{b}\n" for a, b in (baseline or [])))
+    return root, bl
+
+
+def run_docs(files, baseline=None, extra=()):
+    root, bl = docs_tree(files, baseline)
+    reg = os.path.join(root, "AFTER.md")
+    with open(reg, "w", encoding="utf-8") as f:
+        f.write(GOOD)
+    r = subprocess.run([sys.executable, "-I", CHECK, "--docs", "--root", root, "--baseline", bl,
+                        "--register", reg] + list(extra), capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout + r.stderr
+
+
+NOTE = "docs/design-2026-12/NOTE.md"
+code, out = run_docs({NOTE: f"- `D-note-1 {O} x — choice: after 1.0`\n"})
+check(code == 1 and NOTE + ":1: D-note-1 defers something but names no AF row" in out,
+      f"--docs finds a deferring row in a design note ({out.strip()})")
+code, out = run_docs({"spec/sub/s.md": f"- **D-spec-2** `{U} x — not assumed until MP-21 passes`\n"})
+check(code == 1 and "spec/sub/s.md:1: D-spec-2" in out, "--docs reads spec/ and its folders")
+code, out = run_docs({NOTE: f"- `D-note-1 {O} x — choice: after 1.0 (AF-3)`\n"})
+check(code == 0, "--docs passes a row naming a held AF")
+code, out = run_docs({NOTE: f"- `D-note-1 {O} x — choice: after 1.0 (AF-9)`\n"})
+check(code == 1 and "AF-9" in out, "--docs names an AF the register does not hold")
+code, out = run_docs({NOTE: f"- `D-note-1 {O} x — choice: after 1.0`\n"}, [(NOTE, "D-note-1")])
+check(code == 0, f"--docs passes a baselined row ({out.strip()})")
+code, out = run_docs({NOTE: f"- `D-note-1 {O} x — choice: after 1.0`\n- `D-note-2 {O} later`\n"},
+                     [(NOTE, "D-note-1")])
+check(code == 1 and "D-note-2" in out and "D-note-1 defers" not in out, "the baseline covers only its own rows")
+code, out = run_docs({NOTE: f"- `D-note-1 {O} x — choice: after 1.0 (AF-1)`\n"}, [(NOTE, "D-note-1")])
+check(code == 0 and "no longer needed" in out, "a baseline entry no longer needed is a note")
+code, out = run_docs({"docs/other/x.md": f"- `D-note-1 {O} after 1.0`\n"})
+check(code == 0 and "0 deferring" in out, "--docs reads only docs/design-2026-12/ and spec/")
+code, out = run_docs({NOTE: f"- `D-note-1 {O} after 1.0`\n- `D-note-3 {O} now`\n"}, extra=["--print-baseline"])
+check(code == 0 and out.strip().splitlines()[0] == NOTE + "\tD-note-1" and "D-note-3" not in out,
+      f"--print-baseline lists the rows that need an entry ({out.strip()})")
+root, bl = docs_tree({NOTE: "x\n"})
+with open(bl, "w", encoding="utf-8") as f:
+    f.write("no tab here\n")
+r = subprocess.run([sys.executable, "-I", CHECK, "--docs", "--root", root, "--baseline", bl],
+                   capture_output=True, text=True, timeout=60)
+check(r.returncode == 2, "a malformed baseline exits 2")
+r = subprocess.run([sys.executable, "-I", CHECK, "--docs", "--register-only"], capture_output=True, text=True, timeout=60)
+check(r.returncode == 2, "--docs with --register-only exits 2")
 
 # Bad input.
 r = subprocess.run([sys.executable, "-I", CHECK, "--register", "/nonexistent/x.md", "--register-only"],
