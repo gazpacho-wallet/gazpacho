@@ -20,7 +20,9 @@ Sizes and rules carried from the notes the document cites:
   the burn zones of a payment p: L = (p - 330)/304, 4L/3, 2L = its own top rate (#368 2.3a);
   the host's commitment with its anchor child about 380 vB (CLAIM-SAFETY.md 4.3 item 1);
   the host's HTLC-timeout 196 vB today, 163 vB with N's OP_RETURN, and its CPFP child 169 vB
-  (byte counts in section J's notes) [E];
+  (136 vB with an OP_RETURN output and no change: the lower bound) (byte counts in section J's notes) [E];
+  on the member's own commitment: the host's direct timeout 139 vB, the member's HTLC-success 219 vB
+  with its fee inside at R, 8 blocks of margin once P-1 publishes (CLAIM-SAFETY.md 1.5, 5.3) [E];
   max_accepted_htlcs 4 each way (channel.md 7.5); the destroy's window before the host's
   upstream expiry about 152 blocks under (b') (route-hint delta 342 = 46 + 152 + 144).
 Host figures from HOST-ECONOMICS.md (#367): the 16-member factory at 5 sat/vB, 5% a year:
@@ -55,10 +57,17 @@ V_COMMIT = 380         # the host's commitment with its anchor child
 V_TO = 196             # today's HTLC-timeout (version 3, zero fee, 2-of-2 leaf, keyed anchor)
 V_TO_N = 163           # the same with output 0 an OP_RETURN (script 6a): 104 non-witness bytes
 V_CHILD = 169          # its CPFP child: the 330 anchor + one host coin, one change output
-V_PKG = V_TO + V_CHILD          # 365: today's timeout package
+V_CHILD_MIN = 136      # the smallest child: the same two inputs, one OP_RETURN output, no change (rev369a RC1-L2)
+V_PKG = V_TO + V_CHILD          # 365: today's timeout package with a change output
+V_PKG_MIN = V_TO + V_CHILD_MIN  # 332: the smallest timeout package (the lower bound in section J)
 V_PKG_N = V_TO_N + V_CHILD      # 332: N's destroy package
 PATH_LOST = (1_670, 5_420)      # prepaid path fees lost at R = 5: solo tree, 4-member tree (#310 1.5, 4.3)
 CALM = 5               # sat/vB
+INCR = 1               # Bitcoin Core's incremental relay fee, sat/vB (BIP 125 rule 4)
+# the member's own commitment (section L) [C: channel.md 4.3 "Received payment"; CLAIM-SAFETY.md 5.3; E]
+V_TO_DIRECT = 139      # the host's direct timeout on it: script path, one signature, one P2TR output
+V_SUCC = 219           # the member's HTLC-success with its fee inside at R, host-funded (CLAIM-SAFETY.md 5.3)
+M_OWN = 8              # M_safe + M_lag: the own route's margin once taken (CLAIM-SAFETY.md 1.5, 9.1 item 10)
 
 # #367 HOST-ECONOMICS.md, 16 members, 5 sat/vB, R = 5, 5% a year [C, #367 3.4, 3.2]
 H_BREAKEVEN = 670
@@ -131,10 +140,11 @@ def b2_split(p, F, r):
     return fee, m, a, refund, p + HTLC_ANCHOR - m
 
 
-def keep_cost(p, commit_rate=None, path=PATH_LOST[0], pkg=V_PKG):
+def keep_cost(p, commit_rate=None, path=PATH_LOST[0], pkg=V_PKG_MIN):
     """Lower bound on what a host pays to keep a withheld payment p today (section J).
     Its timeout package must confirm while the market is above p's top rate, or replace the
     member's live top rung (feerate above it, absolute fee above p - 330): at least pkg x r_top.
+    pkg is the smallest package (332 vB: an OP_RETURN child, no change; rev369a RC1-L2).
     Its commitment (380 vB) confirms at commit_rate (None: already on chain, sunk) and it loses
     the prepaid path it publishes (path; 0 if already on chain)."""
     r = top_rate(p)
@@ -142,6 +152,37 @@ def keep_cost(p, commit_rate=None, path=PATH_LOST[0], pkg=V_PKG):
     if commit_rate is not None:
         c += V_COMMIT * commit_rate + path
     return c
+
+
+def miner_gain(p, r_m):
+    """A host that mines, or pays a pool out of band, to include its zero-fee 196-vB timeout and leave
+    out the member's live top rung (152 vB, fee p - 330), its commitment already on chain (sunk).
+    r_m is the lowest rate that block would otherwise include (rev369a RC1-M1, rev369b R1-Nit).
+    If r_m <= r_top the rung would be in that block, so leaving it out forfeits p - 330 and the extra
+    44 vB costs 44 r_m: gain 330 - 44 r_m. If r_m > r_top the rung is not in the block anyway and
+    the timeout's space costs 196 r_m > p."""
+    r_top = top_rate(p)
+    if r_m <= r_top:
+        return KEEP - (V_TO - V_PLAIN) * r_m
+    return p - V_TO * r_m
+
+
+def first_seen_gain(p):
+    """The rung absent from mempools (evicted in a spike), the host's package enters first. To stop
+    the rung replacing it later (BIP 125 rules 3 and 4: the rung must pay the package's absolute fee
+    plus INCR x 152), the package must pay more than p - 330 - 152 x INCR: the host keeps at most
+    330 + 152 x INCR (rev369a RC1-M2, rev369b R1-L1). Commitment sunk."""
+    return KEEP + V_PLAIN * INCR
+
+
+def own_commit_keep(p, R, r):
+    """The member's own commitment on chain (P-1, the explicit confirm, or a payer's extra blocks) and
+    its HTLC-success (fee V_SUCC x R inside, nothing else to bump with) still unconfirmed at h. The
+    host's direct timeout (single key, 1 CSV, lock time h) must replace the success in mempools
+    (absolute fee at least V_SUCC x R + INCR x its size, rate above R) and confirm at the market r.
+    Returns (cost, the host's net)."""
+    cost = max(V_TO_DIRECT * r, V_SUCC * R + INCR * V_TO_DIRECT)
+    return cost, p - cost
 
 
 def destroyed(cap, k):
@@ -273,42 +314,85 @@ def section_attacks():
 
 
 def section_keep():
-    print('## J. What keeping a withheld payment costs a host today (rev369a M1)\n')
+    print('## J. What keeping a withheld payment costs a host today, on the host\'s commitment '
+          '(rev369a M1, RC1-M1, RC1-L2)\n')
     print('To keep p, the host must (1) confirm its commitment (380 vB with its anchor child) so that '
-          'the stretch covers the ladder\'s top half, and (2) confirm its HTLC-timeout package '
-          f'({V_PKG} vB: the {V_TO}-vB zero-fee timeout and a {V_CHILD}-vB child) after conf + D, before '
-          'the member\'s top rung. While the market is above p\'s top rate r_top the package pays at '
+          'the stretch covers the ladder\'s top half, and (2) confirm its HTLC-timeout package after '
+          'conf + D, before the member\'s top rung. The smallest package is ' + f'{V_PKG_MIN} vB (the '
+          f'{V_TO}-vB zero-fee timeout and a {V_CHILD_MIN}-vB child with an OP_RETURN output and no change; '
+          f'{V_PKG} vB with change). While the market is above p\'s top rate r_top the package pays at '
           'least the market; once the market falls below r_top it must replace the member\'s live top '
           'rung (a higher feerate, and more than its p - 330 absolute fee). Either way at least '
-          f'{V_PKG} x r_top = {V_PKG / V_PLAIN:.2f} (p - 330). Lower bounds, at the 5-sat/vB path cost '
+          f'{V_PKG_MIN} x r_top = {V_PKG_MIN / V_PLAIN:.2f} (p - 330), more than p for every p above 611. '
+          'Even the timeout alone at r_top, 196 x r_top = 1.29 (p - 330), is more than p for every p of '
+          '1,478 and up, whatever the child. Lower bounds, at the 5-sat/vB path cost '
           f'of the solo tree ({fmt(PATH_LOST[0])}; {fmt(PATH_LOST[1])} for the 4-member tree):\n')
     print('| Payment | r_top | Commitment in the stretch: cost / net | Commitment already on chain '
-          '(sunk): cost / net | Predictable spike, commitment in calm at 5 / 20 sat/vB: net | Mining host, '
-          'own block, no child: break-even marginal rate p/196 (as a share of r_top) | Towers down and '
-          'member asleep (no live rung; calm 5 sat/vB): net, solo / 4-member path |')
-    print('|---|---|---|---|---|---|---|')
+          '(sunk): cost / net | Predictable spike, commitment in calm at 5 / 20 sat/vB: net | Towers down or '
+          'host-run and member asleep (no live rung; calm 5 sat/vB): net, solo / 4-member path |')
+    print('|---|---|---|---|---|---|')
     for p in (HTLC_MIN, 5_000, 10_000, 20_000, 49_999, 67_000):
         r = top_rate(p)
         c1 = keep_cost(p, commit_rate=r)
         c0 = keep_cost(p)
         n5 = p - keep_cost(p, commit_rate=5)
         n20 = p - keep_cost(p, commit_rate=20)
-        be = p / V_TO
-        tw = [p - ((V_COMMIT + V_PKG) * CALM + path) for path in PATH_LOST]
+        tw = [p - ((V_COMMIT + V_PKG_MIN) * CALM + path) for path in PATH_LOST]
         print(f'| {fmt(p)} | {r:.1f} | {fmt(c1)} / {fmt(p - c1)} | {fmt(c0)} / {fmt(p - c0)} | '
-              f'{fmt(n5)} / {fmt(n20)} | {be:.1f} ({100 * be / r:.0f}%) | {fmt(tw[0])} / {fmt(tw[1])} |')
+              f'{fmt(n5)} / {fmt(n20)} | {fmt(tw[0])} / {fmt(tw[1])} |')
     print()
     print('Byte counts [E]. Today\'s HTLC-timeout: 137 non-witness bytes (version, 1 input, output 0 '
           'P2TR 43, keyed anchor P2TR 43, lock time) and 236 witness units (two signatures, the 68-byte '
           '2-of-2 leaf, a 33-byte control block, counts and marker): 784 WU = 196 vB. N\'s: output 0 '
           'an OP_RETURN of script 6a (10 bytes): 104 non-witness bytes, 652 WU = 163 vB. The child: '
-          'two key-path inputs, one P2TR output: 135 non-witness bytes and 134 witness units, 169 vB. '
+          'two key-path inputs (the 330 anchor and one host coin) and one P2TR output: 135 non-witness '
+          'bytes and 134 witness units, 169 vB; with an OP_RETURN output instead, 102 bytes, 136 vB. '
           'A regtest measures them (COVER-1.0.md 6.4, HH-N14).\n')
-    print('A mining host gains p - 196 x r_m - its commitment\'s cost, where r_m is the lowest rate it '
-          'would otherwise have included in its own block; positive only if its block has room below '
-          'p/196 while the market median stays above r_top for the whole window. Its share of the fees '
-          'it pays publicly (alpha) comes back to it; the table ignores that, which matters only at a '
-          'large alpha.\n')
+    print('### J2. A host that mines, or pays a pool out of band; a host first in the mempool '
+          '(commitment sunk)\n')
+    print('A mining host (or one paying a pool to include its timeout and leave out the rung) gives up '
+          'the rung\'s p - 330 whenever the rung would have been in that block (r_m <= r_top), so it gains '
+          f'330 - 44 r_m, positive only below {KEEP / (V_TO - V_PLAIN):.1f} sat/vB. If r_m > r_top the '
+          'rung is not in the block anyway, and the timeout\'s 196 vB cost more than p. A host whose package '
+          'enters first while the rung is out of mempools must pay more than p - 330 - 152 x 1 so that the '
+          f'rung cannot replace it: it keeps at most {first_seen_gain(0)} sat. Without a sunk commitment '
+          'each is a loss (380 vB at 1 sat/vB alone is 380).\n')
+    print('| Payment | r_top | Mining or pool, r_m = 1 / 2 / 5 / 7 / r_top / 2 r_top: host\'s net | First seen: at most |')
+    print('|---|---|---|---|')
+    for p in (HTLC_MIN, 5_000, 10_000, 49_999):
+        r = top_rate(p)
+        g = [miner_gain(p, x) for x in (1, 2, 5, 7, r, 2 * r)]
+        print(f'| {fmt(p)} | {r:.1f} | ' + ' / '.join(fmt(x) for x in g) + f' | {first_seen_gain(p)} |')
+    print()
+
+
+def section_own():
+    print('## L. The member\'s own commitment on chain (rev369a RC1-H1, rev369b R1-H1)\n')
+    print('On the member\'s commitment the host\'s timeout for a payment the host offered is the direct '
+          'single-key leaf `<host_htlcpubkey> CHECKSIGVERIFY 1 CSV VERIFY <h> CLTV` (channel.md 4.3, '
+          '"Received payment"): nothing pre-signed, no D, no ladder. The member\'s HTLC-success carries a '
+          f'fixed fee at R inside ({V_SUCC} vB x R, CLAIM-SAFETY.md 5.3). Once P-1 publishes, the success '
+          f'has {M_OWN} blocks of margin before h (CLAIM-SAFETY.md 1.5). If it is still unconfirmed at h '
+          '(fees above R for about 9 blocks during the path), the host\'s direct timeout replaces it: '
+          f'absolute fee at least {V_SUCC} R + {V_TO_DIRECT} (BIP 125 rules 3 and 4), at the market rate r. '
+          'The host has the preimage from the fulfil and has already been paid upstream, so it keeps p '
+          'less that fee. The prepaid path and the member commitment\'s fee at R are the host\'s, lost '
+          'whether or not it keeps p.\n')
+    print('| Payment | R = 5: market r = 6 / 10 / 20 / 50 / 100 | R = 20: r = 21 / 50 / 100 / 200 |')
+    print('|---|---|---|')
+    for p in (HTLC_MIN, 5_000, 10_000, 20_000, 49_999):
+        a = [own_commit_keep(p, 5, r) for r in (6, 10, 20, 50, 100)]
+        b = [own_commit_keep(p, 20, r) for r in (21, 50, 100, 200)]
+        print(f'| {fmt(p)} | ' + ' / '.join(f'{fmt(n)}' for c, n in a) + ' | ' +
+              ' / '.join(f'{fmt(n)}' for c, n in b) + ' |')
+    print()
+    print('Host\'s net = p - max(139 r, 219 R + 139) [R; sizes E]. The host\'s fee: ' +
+          ', '.join(f'{fmt(own_commit_keep(0, 5, r)[0])} at r = {r}' for r in (6, 10, 20, 50, 100)) +
+          ' (R = 5). Against the host\'s commitment (section J) there is no outbid: the success\'s fee '
+          'is fixed, and a coinless member has nothing to raise it with. Profitable for every p above '
+          f'{fmt(own_commit_keep(0, 5, 6)[0])} at R = 5 ({fmt(own_commit_keep(0, 20, 21)[0])} at R = 20). The direct spend: 94 non-witness bytes '
+          '(1 input, 1 P2TR output) and 177 witness units (one signature, a 42-byte leaf, a 65-byte '
+          'control block, counts and marker): 553 WU = 139 vB [E].\n')
 
 
 def section_noretain():
@@ -370,11 +454,15 @@ def section_compare():
     print('|---|---|---|---|---|---|---|')
     s23 = allowance(HTLC_MIN, OPTIONS[1][2])
     rows = []
-    rows.append(('Today (gates G1-G5, floor, LH-1)', 'Only in the exceptions (section J): every tower down and the '
-                 'phone off for about a day (p above about 5,400 to 9,100 at 5 sat/vB), or a mining host with '
-                 'room in its own block', 'Keeping costs '
-                 'the host more than the payment, except as disclosed', '0', 'close + timeout fee (p recovered)',
-                 '0', 'the gates'))
+    rows.append(('Today (gates G1-G5, floor, LH-1), without the 1.0 hold', 'Yes on the member\'s own commitment '
+                 '(section L: p - max(139 r, 219 R + 139)); otherwise only with no live rung (every tower down or '
+                 'host-run and the phone off for about a day: p above about 5,200 to 9,000 at 5 sat/vB), or a few '
+                 'hundred sat with a sunk commitment (J2)', 'Not true as worded (section L)', '0',
+                 'close + timeout fee (p recovered)', '0', 'the gates'))
+    rows.append(('Today + the 1.0 hold (D-cover10-26) + the rung resend (D-cover10-28)', 'Only with no live rung '
+                 '(p above about 5,200 to 9,000), or at most about 480 sat with a sunk commitment (J2)',
+                 'COVER-1.0.md 6.2, exceptions named', '0', 'close + timeout fee (p recovered)', '0',
+                 'the gates, + about 300-700 lines inside CE-3'))
     for cap, k, label in ((10_000, MAX_HTLC, 'N fixed, cap 10,000, no concurrency limit'),
                           (10_000, 1, 'N fixed, cap 10,000, host limit k = 1'),
                           (49_999, 1, 'N fixed, cap 49,999, host limit k = 1'),
@@ -407,6 +495,14 @@ def section_build():
         ('B2 (CLAIM-FUTURE.md 3.2a, 5)', 'spec pass; 2-of-2 leaf; host rung signatures in every update; '
          'member checks (about 21 signatures an update); signer rules on both sides; journal record; '
          'claim blob about 2.3x; towers; restore; terms; vectors; regtest; HH cases; signet', '6,000-9,000', 3),
+        ('The 1.0 hold on the member\'s own commitment (D-cover10-26), inside CE-3', 'CLAIM-SAFETY.md 1.5, 5.3, '
+         'CS-23c, D-claimsafe-17 and -24; exit.md 6.1 (user, payment_on_chain); local-api.md 16.3; chan_claim.c '
+         '(gz_chcl_released never due for a released, unsettled payment; gz_chcl_package refuses an HTLC-success '
+         'from the own commitment for any payment the host has not settled); exitslot.c (user leave held); '
+         'tests CS-23c rewritten, HH-O1 to HH-O4', '300-700', '0 (inside CE-3)'),
+        ('The rung resend (D-cover10-28), inside TB-L4', 'resend the highest matured rung every block and on '
+         'every drop of the node\'s minimum mempool fee and on seeing a conflicting spend; TWR test', '100-300',
+         '0 (inside TB-L4)'),
         ('N fixed (section E)', 'spec pass (channel.md 4.6 term, 5.1, 7.3, 7.4, 10.3, 11.2; CLAIM-SAFETY.md 1.5 and '
          'P-1; payment.md PM-15); chan_tx.c / chan_htlc.c (the timeout shape), chan_penalty.c (no target 2 for a '
          'destroyed output), signer/chan_sign.c and policy.c (one rule at every commitment number), the tower '
@@ -574,6 +670,28 @@ def hold_table(v, label, holds=(144, 432)):
     print()
 
 
+def p1_rise(v, R, k):
+    """Section L2, crude: among blocks whose level is at most R/2 (when an open own route fires P-1),
+    the share after which more than M_OWN of the next k + M_OWN blocks are above R, so that a path of
+    k steps at R cannot finish before h. The series are averages of 72- or 147-block groups, so swings
+    shorter than a group are invisible: a lower bound, not a measurement."""
+    n = len(v) - (k + M_OWN)
+    trig = [i for i in range(n) if v[i] <= R / 2]
+    if not trig:
+        return 0, 0.0
+    w = k + M_OWN
+    above = [1 if x > R else 0 for x in v]
+    run = sum(above[:w])
+    hits = 0
+    pref = [0]
+    for x in above:
+        pref.append(pref[-1] + x)
+    for i in trig:
+        if pref[i + w] - pref[i] > M_OWN:
+            hits += 1
+    return len(trig), hits / len(trig)
+
+
 def fingerprint(path):
     return hashlib.sha256(open(path, 'rb').read()).hexdigest()[:16]
 
@@ -611,10 +729,37 @@ def data_sections(series, label):
     srs = [('all-time', by_a, allt), ('72-block', by_3, recent)]
     for p in PAYS:
         zone_table(srs, p)
+    print('### G3. How often fees take most of a small payment (rev369a RC1-M3, rev369b R1-M1)\n')
+    print('Shares of 72-block windows with the level between L and 2L (the member keeps from about '
+          '(p + 330)/2 down to 660) and above 2L (it keeps 660, or nothing if the host times out at a '
+          'loss to itself), by the payment\'s L = (p - 330)/304.\n')
+    print('| Payment | L (sat/vB) | 2024: L to 2L / above 2L | 2017-2026: L to 2L / above 2L |')
+    print('|---|---|---|---|')
+    for p in (HTLC_MIN, 5_000, 10_000, 20_000):
+        L, _, L2 = zones_of(p)
+        out = []
+        for by, ys in ((by_3, [2024]), (by_a, list(range(2017, 2027)))):
+            v = [x for y in ys for x in by.get(y, [])]
+            out.append(f'{100 * sum(L < x <= L2 for x in v) / len(v):.1f}% / {100 * sum(x > L2 for x in v) / len(v):.1f}%')
+        print(f'| {fmt(p)} | {L:.1f} | {out[0]} | {out[1]} |')
+    print()
     print('1,000 sat is trimmed today: on a confirmed host commitment its amount is fee in every '
           'market (channel.md 4.5), so the host never keeps it; the zones above are those it would '
           'have if it were untrimmed (D-claimfuture-9).\n')
     life_table(v_all, v_3y)
+    print('## L2. P-1 then fees above R: a crude lower bound from the group averages\n')
+    print('Of the blocks whose level is at most R/2 (when an open own route fires), the share after which more '
+          f'than {M_OWN} of the next k + {M_OWN} blocks are above R (k = 4, solo tree path; k = 6, 4-member '
+          'tree). Group averages hide swings shorter than 72 to 147 blocks, and fee rates swing within a day, '
+          'so the true share is higher [U]: per-block data is needed (COVER-1.0.md 8).\n')
+    print('| R | Series | Blocks at or below R/2 | k = 4 | k = 6 |')
+    print('|---|---|---|---|---|')
+    for R in (2, 5, 10, 20):
+        for name, v in (('all-time 2017-2026', v_all), ('72-block 2024-2026', v_3y)):
+            n4, s4 = p1_rise(v, R, 4)
+            n6, s6 = p1_rise(v, R, 6)
+            print(f'| {R} | {name} | {fmt(n4)} | {100 * s4:.3f}% | {100 * s6:.3f}% |')
+    print()
     print('## I. Settle later in a spike\n')
     print('An arriving payment waits unreleased while the 72-block level just observed is above its '
           'own top rate; it fails back if that lasts beyond the hold. "Lives exposed" is per 33-day '
@@ -651,10 +796,30 @@ def check():
         assert keep_cost(p, commit_rate=top_rate(p)) > 2 * p, p
         # even a mining host without a child loses if its block's marginal rate is r_top
         assert V_TO * top_rate(p) > p, p
+    # the smallest package still costs more than p at r_top (rev369a RC1-L2)
+    for p in range(HTLC_MIN, 1_000_001, 1_000):
+        assert V_PKG_MIN * top_rate(p) > p, p
+    assert abs(V_PKG_MIN / V_PLAIN - 2.18) < 0.01
+    # J2: a mining or pool-paying host gains at most 330 - 44 r_m, and nothing at r_m >= 7.5 (RC1-M1)
+    for p in (HTLC_MIN, 5_000, 10_000, 49_999, 200_000):
+        for r_m in (0.5, 1, 2, 5, 7, 7.5, 8, 20, 100, 500):
+            g = miner_gain(p, r_m)
+            assert g <= KEEP - 44 * min(r_m, top_rate(p)) + 1e-9, (p, r_m)
+            if r_m >= KEEP / (V_TO - V_PLAIN):
+                assert g <= 0, (p, r_m)
+    assert first_seen_gain(10_000) == 482
+    # L: the member's own commitment: the host's direct timeout profits for every p above 219 R + 139
+    assert own_commit_keep(10_000, 5, 6) == (1_234, 8_766)
+    assert own_commit_keep(2_220, 5, 6)[1] > 0 and own_commit_keep(1_234, 5, 6)[1] == 0
+    assert own_commit_keep(49_999, 20, 100)[1] > 0
+    # L2 helper
+    assert p1_rise([1] * 5 + [9] * 20, 4, 4) == (5, 0.6)
     # transaction sizes [E]: weight units / 4, rounded up
     assert math.ceil((137 * 4 + 236) / 4) == V_TO
     assert math.ceil((104 * 4 + 236) / 4) == V_TO_N
     assert math.ceil((135 * 4 + 134) / 4) == V_CHILD
+    assert math.ceil((102 * 4 + 134) / 4) == V_CHILD_MIN
+    assert math.ceil((94 * 4 + 177) / 4) == V_TO_DIRECT
     # N: per-seat bound is min(k x cap, room)
     assert destroyed(10_000, 1) == 10_000 and destroyed(10_000, 4) == 40_000
     assert destroyed(49_999, 4) == ROOM == 98_685 and destroyed(None, 4) == ROOM
@@ -673,6 +838,7 @@ def main(argv):
         return
     print('# tools/cover10/model.py output\n')
     section_keep()
+    section_own()
     section_sizing()
     section_split()
     section_host_cost()

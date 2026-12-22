@@ -1,6 +1,6 @@
 # Host cover for 1.0: sizing, theft by members, the designer, build cost
 
-Study, 2026-12-22, job `cover10`; draft 2 (fix round 1 on reviews rev369a and rev369b; section 10 lists every finding and its fix). **SAFE lane, documents only.** It changes no spec, code or test. It adds one read-only model, `tools/cover10/model.py`, and the fee series it reads. Its subject is a rule-changing proposal on claims, signing and transaction building, so it is for review and the owner. **Nothing here is adopted.** Every choice is a D-cover10 row (section 7).
+Study, 2026-12-22, job `cover10`; draft 3 (fix round 2 on the re-checks of rev369a and rev369b, section 11; fix round 1, section 10). **Draft 3's main change:** the member's own commitment is a hole in today's design (0.1a), and this note asks 1.0 to close it with the absolute hold (D-cover10-26). **SAFE lane, documents only.** It changes no spec, code or test. It adds one read-only model, `tools/cover10/model.py`, and the fee series it reads. Its subject is a rule-changing proposal on claims, signing and transaction building, and it proposes a change to merged CLAIM-SAFETY rules (D-cover10-26), so it is for review and the owner. **Nothing here is adopted.** Every choice is a D-cover10 row (section 7).
 
 Built on tentative owner decisions (2026-12-07) and the owner's framing of 2026-12-21; to be compared with the owner's final answers.
 
@@ -23,50 +23,109 @@ Built on tentative owner decisions (2026-12-07) and the owner's framing of 2026-
 
 ## 0. The answer
 
-### 0.1 First: keeping a withheld payment already costs a host more than the payment
+### 0.1 First: on the host's commitment, keeping a withheld payment already costs a host more than the payment
 
-**Today a host that keeps a released, withheld payment pays more in fees than the payment, in every fee market** [R, `model.py` J; sizes E]. Two transactions must confirm:
+**Today a host that keeps a released, withheld payment through its own commitment pays more in fees than the payment, in every fee market, except in the cases listed below** [R, `model.py` J; sizes E]. Two transactions must confirm:
 - **Its commitment** (about 380 vB with its anchor child, `CLAIM-SAFETY.md` 4.3 item 1), timed so that the stretch covers the ladder's top half. Confirmed inside the stretch, that alone costs at least 2.5 × (p − 330), which is more than p for every untrimmed payment.
-- **Its HTLC-timeout package** (about 365 vB [E]: the 196-vB zero-fee timeout and a 169-vB child), after the commitment + D and before the member's top rung confirms.
+- **Its HTLC-timeout package**, after the commitment + D and before the member's top rung confirms. The smallest package is about **332 vB** [E]: the 196-vB zero-fee timeout and a 136-vB child with an `OP_RETURN` output and no change (365 vB with change; rev369a RC1-L2).
   - While the market is above p's top rate r_top = (p − 330)/152, the package pays at least the market.
   - Once the market falls below r_top, the package must replace the member's live top rung: a higher feerate, and more than that rung's p − 330 absolute fee.
-  - Either way it pays at least 365 × r_top = **2.4 × (p − 330)**. That is more than p for every untrimmed payment, even if the commitment's cost is sunk.
+  - Either way it pays at least 332 × r_top = **2.18 × (p − 330)**. That is more than p for every p above 611, so for every untrimmed payment, even if the commitment's cost is sunk. The timeout alone at r_top, 196 × r_top = 1.29 × (p − 330), is already more than p from 1,478 up, whatever the child.
 
 | Payment | Commitment in the stretch: host's net | Commitment already on chain: net | Halving-type spike, commitment in calm at 5 sat/vB just before: net |
 |---|---|---|---|
-| 2,220 | −8,713 | −2,318 | −5,888 |
-| 5,000 | −19,559 | −6,214 | −9,784 |
-| 20,000 | −78,079 | −27,234 | −30,804 |
-| 49,999 | −195,114 | −69,272 | −72,842 |
+| 2,220 | −8,303 | −1,908 | −5,478 |
+| 5,000 | −18,545 | −5,200 | −8,770 |
+| 20,000 | −73,808 | −22,963 | −26,533 |
+| 49,999 | −184,331 | −58,489 | −62,059 |
 
-So **today's "theft" of a small payment is spite at a loss**: the host can make it burn or disappear, but pays more than it takes. The shares in 2.3 (72% / 29% of 33-day lives for 2,220 sat) are how often a host *could* keep one. They are not how often keeping one pays.
+So **on the host's commitment, today's "theft" of a small payment is spite at a loss**: the host can make it burn, or time it out at a loss to itself, but pays more than it takes. The shares in 2.3 (72% / 29% of 33-day lives for 2,220 sat) are how often a host *could* keep one. They are not how often keeping one pays.
 
-**The exceptions, with numbers** (section J of the model):
-- **The commitment is going on chain anyway** (another dispute, a forced close). The 380 vB is sunk, but the timeout package still costs at least 2.4 × (p − 330). **Still a loss:** −2,318 at 2,220 and −69,272 at 49,999.
-- **A predictable spike, such as a halving, with the member asleep.** The host confirms its commitment in calm just before the spike (1,900 at 5 sat/vB, 7,600 at 20) and only the tower's fixed rungs are live. The timeout still has to beat the top rung. **Still a loss** (−5,888 at 2,220 and −72,842 at 49,999 with the commitment at 5 sat/vB). An awake member also re-signs at market.
-- **A mining host.** It can include its own zero-fee timeout (196 vB, no child) in its own block and leave out the member's rung. It gains p − 196 × r_m − its commitment's cost, where r_m is the lowest rate it would otherwise have put in that block. **That is positive only if its block has room below p/196** (91% of r_top at 2,220; 78% at 49,999) while the market median stays above r_top for the whole window, and its commitment is sunk or was confirmed cheaply. This is a narrow case, but a real one.
-- **No live rung: every tower down, or host-run, and the phone off for about a day (D).** Then the host needs no stretch at all. It pays its commitment and a calm timeout (745 vB × 5 sat/vB) plus the prepaid path it publishes (1,670 for the solo tree, 5,420 for the 4-member tree). **That profits above about 5,400 to 9,100 sat**, for payments of any size: +4,605 / +855 at 10,000, +44,604 / +40,854 at 49,999. A 2,220-sat payment loses even here (−3,175). This is tower risk, not fee risk (`CLAIM-SAFETY.md` 6.3). G3's tower acknowledgement narrows it but cannot remove a host-run tower.
+**Precondition: the member's top rung is in miners' mempools.** In a long spike a rung below the minimum mempool fee (r_top is 12.4 sat/vB at 2,220 and 63.6 at 10,000) is refused or evicted. The towers resend every rung every block (`TOWER-BUILD.md` TB-L4), so it re-enters as soon as the minimum fee falls below r_top. This note asks 1.0 to also resend at once on every drop of the node's minimum fee and on seeing a conflicting spend (rev369a RC1-M2, rev369b R1-L1). [OPTIONS] D-cover10-28.
+
+**The exceptions, with numbers** (`model.py` J, J2):
+- **The commitment is going on chain anyway** (another dispute, a forced close). The 380 vB is sunk, but the timeout package still costs at least 2.18 × (p − 330). **Still a loss:** −1,908 at 2,220 and −58,489 at 49,999.
+- **A predictable spike, such as a halving, with the member asleep.** The host confirms its commitment in calm just before the spike, and only the tower's fixed rungs are live. The timeout still has to beat the top rung. **Still a loss:** −5,478 at 2,220 and −62,059 at 49,999, with the commitment at 5 sat/vB. An awake member also re-signs at market.
+- **A host that mines, or pays a pool out of band** (corrected; rev369a RC1-M1, rev369b R1-M2 and R1-Nit). It includes its own zero-fee timeout and leaves out the member's rung. If the rung would have been in that block (the block's lowest rate r_m at or below r_top), leaving it out gives up the rung's p − 330. The gain is then **330 − 44 × r_m** [R]: 286 sat at 1 sat/vB, 110 at 5, nothing from 7.5 up. If r_m is above r_top, the rung is not in the block anyway, and the timeout's 196 vB cost more than p. **At most about 290 sat, and only with the commitment already on chain**: otherwise the commitment alone (380 vB, 380 sat even at 1 sat/vB) makes it a loss. The draft-2 formula p − 196 × r_m left out the rung the miner gives up.
+- **The host first in the mempool** (rev369a RC1-M2). If the rung is out of mempools (evicted) and the host's package enters first, the rung can replace it only by paying the package's absolute fee plus 152 sat (BIP 125 rules 3 and 4). To block it, the host must pay more than p − 482. **It keeps at most about 480 sat**, again only with a sunk commitment. The resend of D-cover10-28 narrows the window to the moment the minimum fee drops.
+- **No live rung: every tower down or run by the host, and the phone off for about a day (D).** Then the host needs no stretch at all. It pays its commitment and a calm timeout ((380 + 332) vB × 5 sat/vB) plus the prepaid path it publishes (1,670 for the solo tree, 5,420 for the 4-member tree). **That profits above about 5,200 to 9,000 sat**, for payments of any size: +4,770 / +1,020 at 10,000, +44,769 / +41,019 at 49,999. A 2,220-sat payment loses even here (−3,010). This is tower risk, not fee risk (`CLAIM-SAFETY.md` 6.3). G3's tower acknowledgement narrows it, but cannot remove a host-run tower, and under #359 4.3a one counting tower is enough to release.
+- **Buying every block** (rev369a RC1-L3). Holding blocks above the top rung for D/2 = 72 blocks costs more than the payments of about 237,000 to 473,700 members robbed at once (`CLAIM-SAFETY.md` 1.4). Theoretical, but listed.
+- **The member's own commitment.** It is a real hole in today's design, and the main finding of the re-checks: see 0.1a.
 
 [CRITICAL] D-cover10-17. The sizes are byte counts, not measurements. HH-N14 and HH-N15 measure them on regtest (in CI).
 
+### 0.1a The member's own commitment: the hole, measured, and the fix for 1.0
+
+**The hole** (rev369a RC1-H1, rev369b R1-H1) [C, R; `model.py` L]:
+- On the **member's** commitment, the host's timeout for a payment it offered is the direct single-key leaf `<host_htlcpubkey> OP_CHECKSIGVERIFY 1 OP_CHECKSEQUENCEVERIFY OP_VERIFY <h> OP_CHECKLOCKTIMEVERIFY` (`channel.md` 4.3, "Received payment"). Nothing is pre-signed, there is no D and no ladder.
+- The member's HTLC-success carries a fixed fee at R inside, 219 vB × R (`CLAIM-SAFETY.md` 5.3). A coinless member has nothing to raise it with.
+- Once P-1 publishes, the success has M_safe + M_lag = 8 blocks of margin before h (`CLAIM-SAFETY.md` 1.5). Fees above R for about 9 blocks during the path, natural or bought, leave it unconfirmed at h.
+- The host then spends its direct timeout (about 139 vB [E]). To replace the success in mempools, it pays at least 219 × R + 139 (BIP 125 rules 3 and 4), or the market rate if that is higher. It already has the preimage from the fulfil and has been paid upstream. So it **keeps p less one small fee, with no outbid of any ladder**.
+
+**What the host pays and keeps** (host's net = p − max(139 × r, 219 × R + 139); r is the market rate at h, just above R at the least):
+
+| Payment | R = 5: r = 6 / 10 / 20 / 50 / 100 sat/vB | R = 20: r = 21 / 50 / 100 / 200 |
+|---|---|---|
+| 2,220 | +986 / +830 / −560 / −4,730 / −11,680 | −2,299 / −4,730 / −11,680 / −25,580 |
+| 5,000 | +3,766 / +3,610 / +2,220 / −1,950 / −8,900 | +481 / −1,950 / −8,900 / −22,800 |
+| 10,000 | +8,766 / +8,610 / +7,220 / +3,050 / −3,900 | +5,481 / +3,050 / −3,900 / −17,800 |
+| 20,000 | +18,766 / +18,610 / +17,220 / +13,050 / +6,100 | +15,481 / +13,050 / +6,100 / −7,800 |
+| 49,999 | +48,765 / +48,609 / +47,219 / +43,049 / +36,099 | +45,480 / +43,049 / +36,099 / +22,199 |
+
+- The host's fee is 1,234 at R = 5 when the market is just above R, and 4,519 at R = 20. **Every payment above that is profit** while the market stays below p / 139.
+- The prepaid tree path and the member commitment's fee at R are the host's money, lost whether or not it keeps p.
+- So 0.1's "costs more than the payment" is false here, and so is "they go to miners, not to your host".
+
+**How the member's commitment gets on chain for a released, unsettled payment** [C: `CLAIM-SAFETY.md` 1.5, 5.3, CS-23c, D-claimsafe-17, -24; R]:
+
+| Path | When | How often |
+|---|---|---|
+| P-1 under (b′), h as the route hint gives it | Never for a withheld payment: the route closes about one block after release, before the 3-block grace ends | 0 |
+| P-1 under (b′), **h padded**: a wider-network payer's extra blocks, **or the host's own** | The route stays open after the grace. P-1 fires at the first block with the estimate at or below R/2, before `go_on_chain_by(h)` | An honest host withholds about 1 payment in 60,000 to 1,300,000 (`CLAIM-SAFETY.md` 1.5), times the padded share (unmeasured [U]). **A dishonest host chooses it:** as the last hop it sets h, and once it has the preimage it settles upstream at once, so it needs no margin of its own. It pads h and withholds [R] |
+| P-1 under (b) | About 4 blocks of route are left after the grace | Every withheld small payment that sees the estimate at or below R/2 in those blocks |
+| The explicit confirm (D-claimsafe-17) | The person chooses to publish while a payment is held | Default off; unmeasured |
+| An HTLC-success from the member's commitment published for another reason, for a payment not yet released | The preimage appears on chain; the host fulfils upstream and races the success the same way | Whenever the wallet claims on chain from its own commitment (`gz_chcl_package`, built, not yet wired) |
+
+- **P-1 needs R of at least about 2 sat/vB.** The estimate never falls below 1 sat/vB, so at the lobby default R = 0.1 (`channel.md` 6.2) the own route never opens.
+- **How often fees then rise far enough** [M, crude; `model.py` L2]: of the blocks at or below R/2, the share followed by more than 8 blocks above R within the next 12 to 14 is 0.004% to 0.37%, depending on R and the series. The series are 72- and 147-block averages, which hide swings within a day, so the true share is higher. Per-block data is needed. [UNCLEAR] D-cover10-29.
+- **So per incident the hole is rare, but a dishonest host can set it up on every small payment** (pad and withhold), and it pays whenever a natural rise catches one. Each attempt also costs the host the prepaid path the drop publishes (1,670 to 5,420 at R = 5), so by these crude shares it loses on average. The claim must still be true in every case, and here it is not.
+
+**Plain Lightning has the same exposure** [S: BOLT 3 and BOLT 5, `lightning/bolts` master, read 2026-12-22].
+- In BOLT 3's "Received HTLC Outputs" script, the branch commented "# To remote node after timeout." is `OP_DROP <cltv_expiry> OP_CHECKLOCKTIMEVERIFY OP_DROP OP_CHECKSIG`. It is a direct single-signature spend by the offerer, with `1 OP_CHECKSEQUENCEVERIFY OP_DROP` under `option_anchors`.
+- BOLT 5, "HTLC Output Handling: Remote Commitment, Local Offers": once the output "has *timed out*", the offerer "MUST *resolve* the output, by spending it to a convenient address". This is a direct spend with no second stage.
+- BOLT 3's second-stage HTLC-timeout exists only on the offerer's **own** commitment. Its locktime is `cltv_expiry` and its input nSequence is 1 under `option_anchors`. Its `to_self_delay` is on its **output**, for the revocation, so it gives the payee no extra time.
+- Plain Lightning's answer is that the payee goes on chain early (its fulfilment deadline) and bumps its HTLC-success from its own on-chain wallet (anchors). **A payee with no coin has the same hole in plain Lightning**, and the BOLTs do not close it.
+
+**The fix options** [R; sizes E]:
+
+| Option | What it is | Closes the hole? | Cost |
+|---|---|---|---|
+| **(A) The hold, made absolute in 1.0 (recommended)** | While the member's latest commitment carries a released, unsettled payment, the wallet never publishes that commitment: no P-1, no explicit confirm, no leave-alone, none of `CLAIM-SAFETY.md` 1.5's table. It also never publishes an HTLC-success from its own commitment for any payment the host has not settled; on that commitment such a payment times out and the payer is refunded. Leaving runs to the channel output and waits (the drop) | **Yes.** The only commitment that can carry the payment is then the host's (the ladder, 0.1), or none (the payouts at E pay it) | **About 300–700 lines inside the gates' CE-3 piece**, which already touches these paths: `CLAIM-SAFETY.md` 1.5, 5.3, CS-23c, D-claimsafe-17 and -24; `exit.md` 6.1; `local-api.md` 16.3; `chan_claim.c`; `exitslot.c`. **The member loses** P-1, which takes away the host's choice of moment below p_min. 0.1 shows that moment gives no profit on the host's commitment, only spite at a loss, and under (b′) P-1 practically never fires anyway (D-claimsafe-24). It also loses the explicit confirm while a payment is unsettled, so the balance waits for the host's commitment or E (15 days on average, at most 33 plus the end-date hold; `CLAIM-SAFETY.md` 1.6). That is already the case for every payment of p_min and up, and for most small ones under (b′). No new refusal (#359) |
+| (B) A second-stage host timeout with nSequence D on the member's commitment | The received-payment timeout leaf becomes 2-of-2. The member pre-signs the host's HTLC-timeout (version 3, zero fee, anchor, lock time h, input nSequence D), as CE-1 does on the host's commitment. A `channel.md` 4.3, 5.1 and CN-12/13 change, and a new signature from the member in every update | **No, it narrows it.** The host's timeout is valid at max(h, conf + D), so it needs fees above R for D = 144 blocks instead of about 9. There is no ladder on the member's commitment (`CLAIM-SAFETY.md` 5.2, not adopted), so after that it keeps p for about 332 × r | 2,000–3,500 lines, 1 to 3 weeks on 1.0's path. A departure from simple taproot channels' scripts, and a larger blob. **Not "like BOLT 3":** BOLT 3's delay is on the HTLC-timeout's output, for the revocation, not on its input |
+| (C) Limit the payer's extra blocks (final-hop CLTV) | The member fails back a payment whose h is beyond tip + its final delta + a small tolerance, so the own route always closes before the grace | Only for the padded P-1 path. Not under (b), and not the explicit confirm | 100–300 lines. **A new refusal** (against #359): it refuses wider-network payers that add random extra blocks for privacy [U on how many do]. A "clamp" variant (the route treated as closed after the grace whatever h is) is (A) for P-1 alone |
+| (D) Fold it into the release gates | A gate that refuses to release a payment below p_min whose own route would still be open after the grace | As (C) | As (C), and a refusal at release. **Delivering (A) inside the gates' CE-3 piece is how (A) ships**, so (D) is a delivery choice rather than a separate rule |
+
+**Recommendation: (A), shipped inside the gates' CE-3 piece, with tests HH-O1 to HH-O4 (6.4) failing first.** It is the only option that closes the hole. It is small, it costs the member nothing the host can gain, and it removes rules that under (b′) almost never act. It changes merged CLAIM-SAFETY decisions (D-claimsafe-17's explicit confirm, D-claimsafe-24's P-1), so it is the owner's to approve. **[CRITICAL] D-cover10-26.** Under N (5.6), "the absolute hold" is then already in place.
+
 ### 0.2 Recommendation for 1.0
 
-1. **Do not ship B2 ("full cover").** Covering the 2019–2023 peak with a 5% margin (458 sat/vB) needs **F = 79,176 sat per channel**, 79% of `channel_sat`. It turns every seat into a 79,506-sat prize for a member colluding with a pool. It does not make small payers whole either: in a stretch above the payment's own claim rate the member still receives 660 sat (sections 2 and 3).
-2. **Do not put N on 1.0's path. Build it, fixed, right after 1.0** (section 5.6). N is the no-retain timeout: below a fixed cap, the host's timeout destroys the payment instead of returning it.
-   - What N buys is narrow. It removes the two profitable exceptions above (a mining host's slack block, a dead tower) below its cap, and it allows a cleaner claim.
+1. **Close the member's-own-commitment hole in 1.0: (A), the absolute hold, inside CE-3** (0.1a; D-cover10-26). **Make the towers resend the top rung at once when the minimum fee drops or a conflicting spend appears**, inside TB-L4 (D-cover10-28).
+2. **Do not ship B2 ("full cover").** Covering the 2019–2023 peak with a 5% margin (458 sat/vB) needs **F = 79,176 sat per channel**, 79% of `channel_sat`. It turns every seat into a 79,506-sat prize for a member colluding with a pool. It does not make small payers whole either: in a stretch above the payment's own claim rate the member still receives 660 sat (sections 2 and 3).
+3. **Do not put N on 1.0's path. Build it, fixed, right after 1.0** (section 5.6). N is the no-retain timeout: below a fixed cap, the host's timeout destroys the payment instead of returning it.
+   - What N buys is narrow. Below its cap, it removes the profitable exceptions left after (A): a dead or host-run tower, and the few hundred sats of a mining or first-seen host. It also allows a cleaner claim.
    - What it costs is certain and not yet measured. An honest host loses p on every honest on-chain timeout (25 to 250 sat per member a month at a silent rate of 1e-4 to 1e-3, unmeasured). A griefer with one seat can make the host destroy up to its cap per factory. It is 2,000 to 4,000 lines over 2 PRs, partly behind #354.
-3. **When N is built,** it is "N fixed":
+4. **When N is built,** it is "N fixed":
    - a fixed, co-signed cap of 10,000 sat;
    - a host-side limit of one pending covered payment per seat;
-   - an absolute hold on the member's own commitment;
+   - the absolute hold, already shipped by (A);
    - an overpay fail-back;
    - the host's destroy-and-CPFP policy.
    With all five it survives both reviews' holes, and griefing is at most 10,000 sat new per seat per factory (17,225 absolute at 5 sat/vB).
-4. **Settle-later is a person's setting at most. Backing and the reserve opt-in ship as planned.**
+5. **Settle-later is a person's setting at most. Backing and the reserve opt-in ship as planned.**
 
-**The public claim for 1.0 (section 6.2):**
+**The public claim for 1.0, valid only with (A) and the resend shipped (section 6.2):**
 
-> **Your host can't make money by keeping a payment you received.** To keep one it would have to outbid your own claim on the network, which costs more than the payment is worth. The exceptions are shown in the app: all of your watchtowers and your phone offline for about a day, or a host that mines blocks itself. In a long fee spike, network fees can take most of a small payment, as they would on chain. They go to miners, not to your host. That remaining risk is our **economic floor**: at most one payment per channel at a time, shown before you receive.
+> **Keeping a payment you received can't earn your host more than a few hundred sats, by our estimates.** In nearly every case it costs your host more than the payment: to keep one, it would have to outbid the claim that your watchtowers and your phone keep on the network. The exceptions, shown in the app: all of your watchtowers offline or run by your host, together with your phone offline for about a day; or someone buying every block for half a day, which costs more than robbing hundreds of thousands of people at once. If your host forces a small payment on chain while fees are high (for a 2,220-sat payment, above about 6 sat/vB for half a day, as on most days of 2024), network fees can take all but a few hundred sats of it, as they would on chain. Your host can't gain from that: to stop your claim, it must pay more than the payment. That remaining risk is our **economic floor**: at most one payment per channel at a time, shown before you receive.
 
 ### 0.3 The other answers
 
@@ -76,7 +135,7 @@ So **today's "theft" of a small payment is spite at a loss**: the host can make 
 - **His nearest principle for small amounts:** "If your account balance is below the minimum amount after fees, force closure will not recover any of your funds, but neither will the LSP be able to retain your funds" [S 1242/2:673-676].
   - It is a line in his draft account terms, about the **account balance** in a forced closure.
   - The mechanism he names is that the balance "will instead go to miners" [S 1242/2:1102-1105].
-  - Section 0.1 shows that today's design already makes keeping a payment a loss. N would extend his principle to in-flight payments by a different mechanism: the value is destroyed rather than paid to miners, so no miner has a bounty to collect. [DEVIATION] D-cover10-9 and D-cover10-23.
+  - Section 0.1 shows that today's design already makes keeping a payment through the host's commitment a loss, and 0.1a's hold (A) keeps the member's own commitment off chain while it matters. N would extend his principle to in-flight payments by a different mechanism: the value is destroyed rather than paid to miners, so no miner has a bounty to collect. [DEVIATION] D-cover10-9 and D-cover10-23.
 - B2 **extends** him: host money funding the member's claim fee is nowhere in his posts. [DEVIATION] D-cover10-2.
 
 **Can a member with 0 sat steal?**
@@ -217,11 +276,11 @@ A host that withholds one released payment can wait for a stretch until E (`CLAI
 
 | Payment | Today, 2017–2026 / 2024–2026 | Today at D = 288 | B2 S50 | **B2 S23** | B2 S24 | B2 SALL | **N, cap 10,000** | **The host's cost to keep it, at least: commitment in the stretch / sunk** |
 |---|---|---|---|---|---|---|---|---|
-| 2,220 | **72.32% / 29.21%** | 69.95% / 25.99% | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | **0 / 0** (by construction, with the hold) | **10,933 / 4,538** |
-| 5,000 | **47.68% / 25.24%** | 46.54% / 17.96% | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | **0 / 0** | **24,559 / 11,214** |
-| 20,000 | **22.00% / 10.30%** | 20.54% / 3.40% | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | 22.00% / 10.30% (above the cap) | 98,079 / 47,234 |
-| 49,999 | **7.53% / 6.14%** | 6.49% / 0 | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | 7.53% / 6.14% (above) | 245,113 / 119,271 |
-| 67,000 | 3.23% / 3.02% | 2.23% / 0 | 3.23% / 3.02% | 3.04% / 3.02% | 2.77% / 0 | 0 / 0 | 3.23% / 3.02% (above) | 328,441 / 160,096 |
+| 2,220 | **72.32% / 29.21%** | 69.95% / 25.99% | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | **0 / 0** (by construction, with the hold) | **10,523 / 4,128** |
+| 5,000 | **47.68% / 25.24%** | 46.54% / 17.96% | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | **0 / 0** | **23,545 / 10,200** |
+| 20,000 | **22.00% / 10.30%** | 20.54% / 3.40% | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | 22.00% / 10.30% (above the cap) | 93,808 / 42,963 |
+| 49,999 | **7.53% / 6.14%** | 6.49% / 0 | 7.53% / 6.14% | **3.04% / 3.02%** | 2.77% / 0 | 0 / 0 | 7.53% / 6.14% (above) | 234,330 / 108,488 |
+| 67,000 | 3.23% / 3.02% | 2.23% / 0 | 3.23% / 3.02% | 3.04% / 3.02% | 2.77% / 0 | 0 / 0 | 3.23% / 3.02% (above) | 313,966 / 145,621 |
 
 - 3,681 lives from 2017 on the whole series, and 1,058 from 2024 on the 72-block series.
 - **Check:** a 50,000-sat payment gives 7.53% / 6.14% here, against 7.55% / 6.23% in `NO-REFUSALS.md` 2.5 (a different loader).
@@ -229,7 +288,7 @@ A host that withholds one released payment can wait for a stretch until E (`CLAI
   - The first draft's copies gave S23 (at 435) 3.37% / 3.02%, and 2,220 today 72.28% / 29.15%.
   - The 2026-12-20 copies give S23 at 436 (strict, no margin) 4.27% / 3.02%. S23 at 458 gives 3.04% / 3.02%.
   - So the strict size sits on a knife-edge, and a margin is needed.
-- **Read the shares with the last column.** Every cell of "today" is a stretch in which keeping the payment costs the host at least 2.4 × (p − 330), more than p (0.1).
+- **Read the shares with the last column.** Every cell of "today" is a stretch in which keeping the payment through the host's commitment costs the host at least 2.18 × (p − 330), more than p (0.1). The member's own commitment is not in these shares: 0.1a, closed in 1.0 by (A).
 
 ### 2.4 Host liquidity per member (B2)
 
@@ -357,7 +416,7 @@ The member holds an arriving payment unreleased while the 72-block level is abov
 | 20,000 | 7.3% / 0.3% | 6.2% / 0.1% | 4.9% / 0 | 22.0% → 15.8% | 10.3% → 10.0% |
 | 49,999 | 1.0% / 0.04% | 0.8% / 0 | 0.5% / 0 | 7.5% → 6.5% | 6.1% → 6.1% |
 
-**Weak.** The host can wait until E. In 2017–2023-type markets it would fail back a quarter to two-fifths of coffee payments. And since keeping a payment is already a loss to the host (0.1), it guards mostly against spite. A person's setting at most (D-cover10-12).
+**Weak.** The host can wait until E. In 2017–2023-type markets it would fail back a quarter to two-fifths of coffee payments. And since keeping a payment is already a loss to the host on its commitment (0.1, with (A) in 1.0), it guards mostly against spite. A person's setting at most (D-cover10-12).
 
 ### 5.2 Backing, 5.3 the coin reserve, 5.4 D = 288, 5.5 Fund A
 - **Backing** (#347 4.3, #359 3) protects only with a balance; a 0-sat member has none.
@@ -378,11 +437,10 @@ The member holds an arriving payment unreleased while the 72-block level is abov
   - A floating "p_min − 1" cannot work. The two sides could compute different shapes, and a member could raise its announced floor to widen its griefing reach.
   - Payments between the cap and p_min are protected by neither N nor the ladder's top rung on a high day. They keep 0.1's economics: keeping one costs the host more than the payment.
 - **The signer rule:** every HTLC-timeout of a covered payment, at **every** commitment number, has the destroying shape. A later update cannot turn a payment back to the returning shape.
-- **The absolute hold** (rev369a M2, rev369b H1). On the **member's** commitment the host's timeout for a received payment is a single-key leaf with no pre-signed transaction (`channel.md` 4.3), which N cannot reach.
-  - So while the member's latest commitment carries a released, unsettled covered payment, the member never publishes that commitment by any path: no P-1, no user override (D-claimsafe-17), no leave-alone, and none of `CLAIM-SAFETY.md` 1.5's table.
-  - The leave-alone exit goes to the channel output and waits (the drop).
-  - This costs the member nothing the host can gain. Under (b′) P-1 practically never fires anyway (`CLAIM-SAFETY.md` 1.5).
-  - The alternative, a 2-of-2 received-payment timeout leaf with a member-signed destroying HTLC-timeout, departs from simple taproot channels' scripts and grows the blob. [OPTIONS] D-cover10-18.
+- **The absolute hold** (rev369a M2, rev369b H1). On the **member's** commitment, the host's timeout for a received payment is a single-key leaf with no pre-signed transaction (`channel.md` 4.3), which N cannot reach.
+  - **This note now asks for the hold in 1.0, for every released, unsettled payment, whatever N does** (0.1a (A), D-cover10-26). The hole exists today without N (rev369a RC1-H1, rev369b R1-H1).
+  - N inherits it unchanged: the member never publishes that commitment by any path while a released payment is unsettled, and it never publishes an HTLC-success from it for a payment the host has not settled.
+  - The alternative, a 2-of-2 received-payment timeout leaf with a member-signed destroying HTLC-timeout, departs from simple taproot channels' scripts and grows the blob. [OPTIONS] D-cover10-18, superseded by D-cover10-26.
   - **With the hold, N survives.** The host's commitment is covered by the signed shape, and the member's commitment never goes on chain while it matters.
 - **The overpay fail-back** (rev369b M1). PM-15 accepts an HTLC `amount_msat` above `amt_to_forward`, so a host could offer a 9,000-sat invoice as a 10,001-sat HTLC to escape the cap.
   - The member fails back (does not release) any payment whose invoice amount is at most the cap but whose HTLC amount is above it.
@@ -398,7 +456,7 @@ The member holds an arriving payment unreleased while the 72-block level is abov
 
 **What it does.**
 - **On the host's commitment, no host can keep a payment below the cap, whatever the fees, and no miner can collect it.** The host can still let the member's claim confirm when fees fall, or destroy the payment at D. Neither gains it anything.
-- **It removes 0.1's profitable exceptions below the cap.** A mining host's slack block, or a dead or host-run tower, now leads to destruction, not to profit.
+- **It removes 0.1's profitable exceptions below the cap.** A dead or host-run tower, or a mining or first-seen host's few hundred sats, now leads to destruction, not to profit.
 - **No capital, no host-presigned rungs, no claim-blob change.** A small restore change: the shape is rebuilt from the term.
 
 **What it costs: N's griefing, priced per seat** (rev369a H1, rev369b H2) [R, `model.py` E].
@@ -438,7 +496,7 @@ The member holds an arriving payment unreleased while the 72-block level is abov
 | Path | Result |
 |---|---|
 | Success leaf (host's commitment) | Member key + preimage: blocked |
-| Member's commitment | **Closed by the absolute hold** (or the script change) |
+| Member's commitment | **Closed in 1.0 by the absolute hold** (0.1a (A), D-cover10-26) |
 | Overpaying past the cap | **Closed by the fail-back** |
 | An older state | A revoked state without the payment brings the `to_local` penalty. With it, see revoked states above |
 | Cooperative close | Needs no pending payments: blocked |
@@ -456,7 +514,8 @@ Per seat, 5 sat/vB unless stated [R, `model.py` K, E, J]:
 
 | Option | Can a host profit from keeping a small payment? | Member-facing claim | Host capital | Griefing per seat and factory: absolute; new | Honest cost, member-month (silent 1e-4) | Build on 1.0's path [E] |
 |---|---|---|---|---|---|---|
-| **Today + the exceptions** (gates, floor, LH-1) | Only with every tower down and the phone off for a day (p above about 5,400–9,100), or a mining host with room in its own block | "Keeping costs your host more than the payment", with the exceptions disclosed | 0 | close + timeout fee; p recovered | 0 | the gates |
+| Today's design (gates, floor, LH-1), without (A) | **Yes, on the member's own commitment** (0.1a: p − max(139 r, 219 R + 139)); otherwise with no live rung (p above about 5,200–9,000), or a few hundred sat with a sunk commitment | Not true as worded | 0 | close + timeout fee; p recovered | 0 | the gates |
+| **Today + (A) + the resend** (gates, floor, LH-1) | Only with no live rung (every tower down or host-run and the phone off for a day: p above about 5,200–9,000), or at most about 480 sat with a sunk commitment | 6.2's 1.0 claim, exceptions named | 0 | close + timeout fee; p recovered | 0 | the gates, + 300–700 lines inside CE-3 and 100–300 inside TB-L4 |
 | **N fixed, cap 10,000, k = 1** | No, below the cap | "Can't keep any payment below 10,000, whatever the fees" | 0 | **17,225; 10,000** | 25 (250 at 1e-3) | +2,000–4,000, 2 PRs, partly after #354 |
 | N fixed, cap 10,000, no limit | No, below the cap | As above | 0 | 52,205; 40,000 | 25 | as above |
 | N fixed, cap 49,999, k = 1 | No, below the cap | Below 49,999 | 0 | 57,224; 49,999 | 25 | as above |
@@ -465,7 +524,7 @@ Per seat, 5 sat/vB unless stated [R, `model.py` K, E, J]:
 | B2 at S23 (F = 79,176) | Above r_c only; a member with a pool profits | "Covered while F fits" | +79,176 a channel | 79,506 to a pool | capital 330 | +6,000–9,000, 3 PRs |
 | Settle later in a spike | As today | As today; fails back a quarter to two-fifths of small payments in 2017–2023 markets | 0 | as today | 0 | small |
 | A host-side limit k = 1 alone (no N) | As today (G1 already allows one release at a time) | As today | 0 | as today | 0 | small |
-| **Today + backing + reserve opt-in; N fixed after 1.0** (recommended) | As today in 1.0; no below the cap once N lands | 6.2's 1.0 claim, then the N claim | 0 | as today, then 17,225; 10,000 | 0, then 25 | the gates |
+| **Today + (A) + the resend + backing + reserve opt-in; N fixed after 1.0** (recommended) | As "Today + (A)" in 1.0; no below the cap once N lands | 6.2's 1.0 claim, then the N claim | 0 | as today, then 17,225; 10,000 | 0, then 25 | the gates |
 | B2 + N | No below N's cap; B2 adds 660 against spite | Covered | +F | pool take + N's | 25 + capital | both |
 
 **Reading it.**
@@ -480,12 +539,13 @@ Per seat, 5 sat/vB unless stated [R, `model.py` K, E, J]:
 
 ### 6.1 Recommendation
 
-1. **1.0 ships the gates G1–G5, LH-1, backing and the reserve opt-in. No B2 and no N on 1.0's path.**
-   - Keeping a withheld payment already costs a host more than the payment, in every market (0.1).
-   - The exceptions are narrow and disclosed: every tower down with the phone off for a day, and a mining host with room in its own block.
-2. **N fixed is the first SAFE item after 1.0.** It is a fixed, co-signed `noretain_cap` of 10,000; k = 1 host-side; the absolute hold; the overpay fail-back; the destroy policy. Its preconditions:
+1. **1.0 ships the gates G1–G5, LH-1, backing and the reserve opt-in, plus (A) and the resend. No B2 and no N on 1.0's path.**
+   - **(A), the absolute hold, inside CE-3** (0.1a, D-cover10-26). While a released payment is unsettled, the member's own commitment is never published and no HTLC-success is ever published from it. This closes the one case in which a host keeps a payment for a small fee.
+   - **The resend, inside TB-L4** (D-cover10-28). The towers resend the highest matured rung every block, at once on every drop of their node's minimum mempool fee, and on seeing a conflicting spend.
+   - With both, keeping a withheld payment costs a host more than the payment in every market, except as listed: no live rung (towers down or host-run with the phone off for about a day), a few hundred sats for a mining or first-seen host whose commitment is on chain anyway, and buying every block (0.1).
+2. **N fixed is the first SAFE item after 1.0.** It is a fixed, co-signed `noretain_cap` of 10,000; k = 1 host-side; the absolute hold (already in 1.0); the overpay fail-back; the destroy policy. Its preconditions:
    - signet counters for the silent-phone rate (5.6);
-   - a SAFE spec pass on `channel.md` 4.3 (the hold's note), 4.6, 5.1, 7.3, 7.4, 10.3 and 11.2, `CLAIM-SAFETY.md` 1.5 and P-1, and `payment.md` PM-15;
+   - a SAFE spec pass on `channel.md` 4.6, 5.1, 7.3, 7.4, 10.3 and 11.2, and `payment.md` PM-15;
    - the CI regtest and the HH cases of 6.4;
    - two reviews.
    If the owner prefers, it can be built beside the gates and enter 1.0 only if it clears every gate before they do. It must never delay 1.0 (Q1 (b)).
@@ -496,55 +556,82 @@ Per seat, 5 sat/vB unless stated [R, `model.py` K, E, J]:
 
 No "trust" and no "staking"; residuals are an "economic floor".
 
-**For 1.0 (today's design plus the gates):**
+**For 1.0, only with (A) and the resend shipped** (D-cover10-14, -27). Not for publication before HH-O1 to HH-O4, HH-N15 and HH-R1 pass in CI:
 
-> **Your host can't make money by keeping a payment you received.** To keep one it would have to outbid your own claim on the network, which costs more than the payment is worth. The exceptions are shown in the app: all of your watchtowers and your phone offline for about a day, or a host that mines blocks itself. In a long fee spike, network fees can take most of a small payment, as they would on chain. They go to miners, not to your host. That remaining risk is our **economic floor**: at most one payment per channel at a time, shown before you receive.
+> **Keeping a payment you received can't earn your host more than a few hundred sats, by our estimates.** In nearly every case it costs your host more than the payment: to keep one, it would have to outbid the claim that your watchtowers and your phone keep on the network. The exceptions, shown in the app: all of your watchtowers offline or run by your host, together with your phone offline for about a day; or someone buying every block for half a day, which costs more than robbing hundreds of thousands of people at once. If your host forces a small payment on chain while fees are high (for a 2,220-sat payment, above about 6 sat/vB for half a day, as on most days of 2024), network fees can take all but a few hundred sats of it, as they would on chain. Your host can't gain from that: to stop your claim, it must pay more than the payment. That remaining risk is our **economic floor**: at most one payment per channel at a time, shown before you receive.
+
+**The claim, case by case** (every case either review listed):
+
+| Case | True? | Why |
+|---|---|---|
+| The host's commitment in a stretch | Yes | At least 2.18 × (p − 330) > p (0.1) |
+| The host's commitment already on chain (sunk) | Yes | The timeout package must still beat the top rung (−1,908 at 2,220) |
+| A predictable spike (halving), commitment in calm | Yes | The rungs reach the top by conf + 67 < D; the timeout must still beat the top rung |
+| **The member's own commitment** (P-1 under (b), a padded h from a payer or the host, the explicit confirm, an on-chain HTLC-success from it) | **Yes only with (A)** | (A) keeps it off chain while a payment is unsettled, and never puts a preimage on chain from it (0.1a). Without (A), false: the host keeps p − max(139 r, 219 R + 139) |
+| Several pending payments | Yes | G1 allows one released payment per channel. An unreleased payment cannot be kept: the host has no preimage and the sender is refunded |
+| Zero balance, no reserve | Yes | The ladder pays from p itself. P-1's host-funded path is gone with (A) |
+| Towers with fixed rungs, phone asleep | Yes, **with the resend** | The top rung must be in miners' mempools. TB-L4 resends every block; D-cover10-28 adds a resend at every drop of the minimum fee and on a conflicting spend. A host first in the mempool keeps at most about 480 sat, only with a sunk commitment ("a few hundred sats") |
+| Towers offline **or run by the host**, phone off for about a day | **Exception, shown** | No live rung: profit above about 5,200 to 9,000 sat (0.1) |
+| A host that mines, or pays a pool out of band | Yes, within "a few hundred sats" | 330 − 44 r_m, at most about 290, only with a sunk commitment (0.1, `model.py` J2) |
+| Buying every block | **Exception, shown** | Pays only above about 237,000 simultaneous victims (`CLAIM-SAFETY.md` 1.4) |
+| Revoked states | Yes | The penalty takes everything. The target-2 backstop exists in 1.0 |
+| I-2: a payment admitted without its window | Yes | No own route, so it is held and carried by the host's commitment |
+| Fees between L and 2L, or above 2L | Yes, as worded | Fees take from about half to all but 660 sat. In the spite branch above 2L, the value goes back to the host's output **at a loss to the host**, so "can't gain" holds while "goes to miners" would not: the claim no longer says it (rev369b R1-M1) |
+| How often fees are that high | Yes, as worded | For 2,220 sat, L = 6.2 sat/vB. 2024: 20.1% of 72-block windows in L to 2L and 42.8% above 2L, so 63% (`model.py` G3; rev369a RC1-M3) |
+| Byte counts | Labelled | "by our estimates" is in the quoted text (rev369a RC1-L1, rev369b R1-L2) |
+
+**Without (A)**, the 1.0 claim must instead name the exception: "…or a payment your wallet claims from its own copy of the channel, which your host can keep for a fee of about 1,200 sats". This note does not recommend shipping that.
 
 **Once N fixed is merged and tested** (bracketed figure = the cap):
 
-> **Your host can never keep a payment below [10,000] sats that you received, whatever the network fees.** If it stops cooperating, such a payment can only be claimed by you or destroyed. For larger payments, keeping one costs your host more than the payment is worth (exceptions shown in the app). In a long fee spike, network fees can take most of a small payment, as they would on chain. That is our **economic floor**, shown before you receive.
-
-The first claim relies on 0.1. Its sizes are estimates until HH-N14 and HH-N15 measure them in CI. Until then it is safe to say "keeping a payment costs your host more than the payment, by our estimates".
+> **Your host can never keep a payment below [10,000] sats that you received, whatever the network fees.** If it stops cooperating, such a payment can only be claimed by you or destroyed. For larger payments, keeping one can't earn your host more than a few hundred sats, by our estimates (exceptions shown in the app). If your host forces a small payment on chain while fees are high, network fees can take all but a few hundred sats of it, as they would on chain. That is our **economic floor**, shown before you receive.
 
 ### 6.3 Questions for the owner
 
 1. **What ships in 1.0 against host theft of small payments?**
-   - (a) Today's package with 6.2's 1.0 claim; N fixed after 1.0. (**Recommended:** keeping already costs the host more than the payment; N's honest loss is unmeasured; 1.0 is not delayed.)
-   - (b) N fixed built beside the gates, in 1.0 only if it clears every gate first.
+   - (a) Today's package, plus (A) inside CE-3 and the resend inside TB-L4, with 6.2's 1.0 claim; N fixed after 1.0. (**Recommended:** with (A), keeping costs the host more than the payment except as disclosed; N's honest loss is unmeasured; 1.0 is not delayed.)
+   - (b) As (a), with N fixed built beside the gates, in 1.0 only if it clears every gate first.
    - (c) B2 at S23, F = 79,176, as a host term.
    - (d) B2 at S50, F = 55,950.
-2. **N's cap, when built.**
+2. **The member's own commitment in 1.0** (0.1a; D-cover10-26). **[CRITICAL]**
+   - (a) (A), the absolute hold: no P-1, no explicit confirm and no leave-alone publication while a released payment is unsettled, and no HTLC-success from the own commitment for an unsettled payment. Inside CE-3, 300–700 lines. (**Recommended:** the only option that closes the hole. It costs the member nothing the host can gain, and under (b′) P-1 practically never fires.)
+   - (b) A 2-of-2 received-payment timeout with nSequence D on the member's commitment (2,000–3,500 lines on 1.0's path). It narrows the hole to fees above R for 144 blocks; it does not close it.
+   - (c) Fail back payments with a padded h (a new refusal; leaves (b) and the explicit confirm open).
+   - (d) A release gate refusing such payments (as (c), refused at release).
+   - (e) Nothing, and name the exception in the claim (6.2, "Without (A)").
+3. **The rung resend in 1.0** (D-cover10-28).
+   - (a) In TB-L4: every block, at once on every drop of the node's minimum mempool fee, and on a conflicting spend, until the rung confirms or the output is spent. (**Recommended:** 100–300 lines; it bounds the first-seen host to a few hundred sats.)
+   - (b) Every block only, as TB-L4 says today.
+4. **N's cap, when built.**
    - (a) 10,000, a fixed co-signed term. (**Recommended:** coffee-size; griefing 10,000 new per seat.)
    - (b) 49,999, fixed.
    - (c) Every untrimmed payment, up to the room (98,685 per seat).
    - (d) A per-host term between 10,000 and 49,999, co-signed and shown on the join screen.
-3. **N's griefing bound.**
+5. **N's griefing bound.**
    - (a) A host-side limit of k = 1 pending covered payment per seat, a disclosed host term. (**Recommended:** cheap, and needs no member check.)
    - (b) The one-slot protocol flag (one cap per seat, and a shorter honest window, at 3,000–5,000 lines).
    - (c) None: up to 4 × cap per seat.
-4. **The member's own commitment under N.**
-   - (a) The absolute hold for released covered payments: no P-1, no override. (**Recommended:** it costs the member nothing the host can gain, and P-1 rarely fires under (b′).)
-   - (b) A 2-of-2 received-payment timeout leaf with a pre-signed destroying timeout (a script departure and a larger blob).
-5. **A payment overpaid past the cap.**
+6. **A payment overpaid past N's cap.**
    - (a) The member fails it back when the invoice amount is at or below the cap. (**Recommended:** closes the host's escape; rare for honest senders.)
    - (b) Accept it as uncovered and show it.
    - (c) Decide by the invoice amount through the one-slot flag.
-6. **Who carries N's costs** (honest 2.5 to 250 sat per member a month; griefing 17 to 172 at k = 1)?
+7. **Who carries N's costs** (honest 2.5 to 250 sat per member a month; griefing 17 to 172 at k = 1)?
    - (a) The host, priced in the joining fee. (**Recommended:** fits T1's 1,330 room up to g ≈ 7.7%.)
    - (b) Members, through a seat deposit (excludes the newcomer).
-7. **Towers under N.**
+8. **Towers under N.**
    - (a) Keep the climb (G-1, G-5). (**Recommended:** the member keeps at least 660 against spite, and destroys will happen.)
    - (b) A patient mode, which risks a spiteful destroy at D.
-8. **The 1.0 public claim.**
-   - (a) 6.2's 1.0 text. (**Recommended:** true by 0.1, with the exceptions named.)
-   - (b) A shorter form linking to the in-app disclosure.
-   - (c) Only #359's economic-floor text, with no cost statement.
-9. **B2, if it is ever offered.**
-   - (a) Never as a default; an optional host term at S23 = 458 (F = 79,176). (**Recommended.**)
-   - (b) S50 (55,950), smaller and cheaper, but it does not cover 2023.
-   - (c) Not at all.
+9. **The 1.0 public claim** (D-cover10-14, -27).
+   - (a) 6.2's 1.0 text, bound-based ("can't earn your host more than a few hundred sats"), with (A) and the resend, published only after HH-O1 to HH-O4, HH-N15 and HH-R1 pass. (**Recommended:** true in every case both reviews listed, with the exceptions named.)
+   - (b) "Your host can't make money by keeping a payment" with the mining and first-seen few hundred sats as named exceptions.
+   - (c) A shorter form linking to the in-app disclosure.
+   - (d) Only #359's economic-floor text, with no cost statement.
+10. **B2, if it is ever offered.**
+    - (a) Never as a default; an optional host term at S23 = 458 (F = 79,176). (**Recommended.**)
+    - (b) S50 (55,950), smaller and cheaper, but it does not cover 2023.
+    - (c) Not at all.
 
-### 6.4 Tests N needs, failing first (for the N PRs; none is run by this note)
+### 6.4 Tests, failing first (HH-O and HH-R for 1.0's CE-3 and TB-L4; HH-N for the N PRs; none is run by this note)
 
 | ID | Case | Expected |
 |---|---|---|
@@ -562,8 +649,13 @@ The first claim relies on 0.1. Its sizes are estimates until HH-N14 and HH-N15 m
 | HH-N12 | Restore from seed and journal with a covered payment pending | The destroying shape is rebuilt from the term; txids match |
 | HH-N13 | A phone silent past the deadline (honest) | The host destroys. Signet counters record the event by cause (the silent rate, 5.6) |
 | HH-N14 | **Regtest, in CI** (no bitcoind on this server) | The builder's real bytes, on Core 28.0 and the current release, with `-acceptnonstdtxn=0`. `testmempoolaccept` of the N-timeout alone is rejected (zero fee). `submitpackage` with its anchor child is accepted and reaches a second node over p2p (1p1c). The conflict with the member's success rung follows TRUC replacement. The package is mined. Negative case: without the anchor (61 bytes), `tx-size-small`. A `-datacarrier=0` node rejects it (documented). The measured vsizes of the timeout, N's timeout and the child are checked against 196 / 163 / 169 |
-| HH-N15 | **Regtest, in CI: today's outbid** (backs 0.1) | With the member's top rung in the mempool, the host's timeout package is rejected below the rung's feerate or below p − 330 + the incremental fee, and accepted above both |
+| HH-N15 | **Regtest, in CI: today's outbid** (backs 0.1) | With the member's top rung in the mempool, the host's timeout package (with the smallest, 136-vB child) is rejected below the rung's feerate or below p − 330 + the incremental fee, and accepted above both. The measured vsizes of the smallest child and of the host's direct timeout on the member's commitment are checked against 136 and 139 |
 | HH-N16 | The host-side limit k = 1 | The term is disclosed. The second sub-cap payment waits and settles after the first, and is never refused by the member |
+| **HH-O1** | **1.0 (A).** A payment below p_min, h padded so that the own route is still open after the grace (once by a payer's extra blocks, once by the host offering h above the onion's value), released, host withholding; the estimate falls to R/2 after the grace; then fees above R for 9 blocks | The member's commitment is never published; the drop publishes the tree path only; nothing is lost in the fee rise; the payment is later paid by the host's commitment (the ladder) or at E. Fails today: P-1 publishes, and the host's direct timeout takes p for 219 R + 139 |
+| **HH-O2** | **1.0 (A).** The explicit confirm, `user` leave, `host_silent`, `close_unanswered` and `gate_failed`, each with a released, unsettled payment | Each runs to the channel output and waits; the response names the hold; `gz_chcl_package` returns `GZ_CHCL_E_HELD`; the own commitment never appears |
+| **HH-O3** | **1.0 (A).** The member's commitment published for another reason (leave with no released payment) while an incoming payment is pending and unreleased | No HTLC-success is broadcast and the preimage never appears on chain; the payment times out to the host, which fails it upstream; the payer is refunded |
+| **HH-O4** | **1.0 (A), the documented residual.** A tampered wallet that publishes its own commitment for a released payment, with fees above R for 9 blocks | The host's direct timeout confirms at h with a fee of at least 219 R + 139 and keeps p: logged as the residual (0.1a) |
+| **HH-R1** | **1.0, the resend (D-cover10-28), regtest in CI.** A full mempool evicts the member's top rung; the host's commitment is on chain; the minimum fee then drops; the host broadcasts its timeout package first, once at a low fee and once paying p − 400 | The tower resends the rung within the same block as the drop and on seeing the conflicting spend. The rung replaces the low-fee package; it cannot replace the p − 400 package, so the host keeps at most about 480 sat less its commitment: as `model.py` J2 |
 
 Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the member withholding its fulfil (HH-N4), and a host destroying after it learned the preimage (HH-N8). B2's tests are in 4.1.
 
@@ -571,31 +663,35 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 
 ## 7. Decisions (none adopted)
 
-- `D-cover10-1 [UNCLEAR] What "2023-level spikes" means — position: read literally "through 2023" includes 2017's 932 — options: the 2019–2023 peak (436 on the committed series; 435 on the first draft's copies); 2018–2023, 458; through 2023 including 2017, 932 — choice: the 2019–2023 peak + 5% = 458, which equals 2018's peak, so both readings meet; 932 shown — revisit with the owner (Q9).`
+- `D-cover10-1 [UNCLEAR] What "2023-level spikes" means — position: read literally "through 2023" includes 2017's 932 — options: the 2019–2023 peak (436 on the committed series; 435 on the first draft's copies); 2018–2023, 458; through 2023 including 2017, 932 — choice: the 2019–2023 peak + 5% = 458, which equals 2018's peak, so both readings meet; 932 shown — revisit with the owner (Q10).`
 - `D-cover10-2 [DEVIATION] B2 against the designer — position: he places close costs on the LSP and host money at stake as a client-imposed reserve and the inversion's coverage, but never has the LSP fund a client's claim fee — options: within his design; an extension — choice: an extension, labelled so — revisit if B2 is ever adopted.`
 - `D-cover10-3 [UNCLEAR] The designer on a zero-balance client's incoming payment — position: his only words on LSP-offered HTLCs are the LSP enforcing its timeout (1143/27:9); 1143/21:21's "garnished" is about HTLCs the client offered — options: he accepts the loss; he is silent — choice: silent; 1242/2:673-676 (account balance, to miners) is the nearest principle — revisit if a later source of his speaks to it.`
 - `D-cover10-4 [OPTIONS] B2's size, if ever built — options: S50 55,950; S23 (458) 79,176; S24 (530) 91,920; SALL (979) 171,393 — choice: S23; SALL exceeds the channel, and S24 buys 2024's halving week (3.0% → 0 of 2024–2026 lives) for 12,744 more a channel — revisit after 1.0, with signet data.`
 - `D-cover10-5 [OPTIONS] F dedicated or competing with the receiving room — options: dedicated (+78% capital at S23); competing (lapses after about 19,500 received at S23) — choice: dedicated if B2 is offered — revisit with the host's capital data (#367 6).`
 - `D-cover10-6 [CRITICAL] B2's miner bounty — position: a member that mines or colludes with a pool takes F + 330 per seat and factory (79,506 at S23); public broadcast pays from a 1.9% hash share; a 2% pool succeeds 77% of the time; Sybils multiply it — options: offer with A_max disclosed and priced; a smaller A_max; seasoning; not in 1.0 — choice: not in 1.0, and never as a default — revisit with a covenant soft fork or data on pool rebates.`
 - `D-cover10-7 [OPTIONS] Host-side caps on B2 — options: S = 1 and A_max; per-factory concurrency; seasoning; a budget; lapse after j commitments; only while calm; pricing — choice: S = 1, A_max and pricing; B2's caps must be member-verifiable, unlike N's host-protective limit (D-cover10-19) — revisit at a B2 spec pass.`
-- `D-cover10-8 [OPTIONS] [CRITICAL] N in 1.0 — position: N fixed removes a host's ability to keep a payment below the cap, which today is already a loss except in two narrow cases (D-cover10-17), at a certain honest loss (p per honest timeout, rate unmeasured) and a priced griefing (10,000 new per seat at k = 1) — options: in 1.0 on the path; beside the gates, in 1.0 only if ready first; first SAFE item after 1.0; never — choice: first SAFE item after 1.0, after signet measures the silent rate, a spec pass, the CI regtest, the HH cases and two reviews (Q1) — revisit when signet counters exist.`
+- `D-cover10-8 [OPTIONS] [CRITICAL] N in 1.0 — position: N fixed removes a host's ability to keep a payment below the cap, which on the host's commitment is already a loss except in the cases of D-cover10-17 (the member's own commitment is closed in 1.0 by D-cover10-26), at a certain honest loss (p per honest timeout, rate unmeasured) and a priced griefing (10,000 new per seat at k = 1) — options: in 1.0 on the path; beside the gates, in 1.0 only if ready first; first SAFE item after 1.0; never — choice: first SAFE item after 1.0, after signet measures the silent rate, a spec pass, the CI regtest, the HH cases and two reviews (Q1) — revisit when signet counters exist.`
 - `D-cover10-9 [DEVIATION] N against the designer's LSP-offered HTLCs — position: "it can enforce the timeout on HTLCs it offered to the client" (1143/27:9) assumes the timeout restores the LSP's funds; under N it still enforces the timeout but destroys the value below the cap — options: keep his assumption; N — choice: N when built; it serves 1143/1:12 and extends 1242/2:673-676 — revisit with measured silent rates.`
-- `D-cover10-10 [OPTIONS] N's cap — position: both sides build identical bytes, so the cap must be a fixed co-signed term, never p_min − 1 (rev369a M3, rev369b M2) — options: 10,000 fixed; 49,999 fixed; every untrimmed (up to the room); a per-host term in [10,000, 49,999] — choice: 10,000 fixed, tested on amount_msat / 1000 rounded down, with vectors at cap − 1, cap and cap + 1 — revisit with signet data (Q2).`
+- `D-cover10-10 [OPTIONS] N's cap — position: both sides build identical bytes, so the cap must be a fixed co-signed term, never p_min − 1 (rev369a M3, rev369b M2) — options: 10,000 fixed; 49,999 fixed; every untrimmed (up to the room); a per-host term in [10,000, 49,999] — choice: 10,000 fixed, tested on amount_msat / 1000 rounded down, with vectors at cap − 1, cap and cap + 1 — revisit with signet data (Q4).`
 - `D-cover10-11 [UNCLEAR] Relay of a value-carrying OP_RETURN — position: by both reviews' reading of Bitcoin Core's source, an unspendable output has dust threshold 0 and NULL_DATA has no value rule; the transaction keeps its 330 anchor for the 65-byte minimum (104 bytes; 61 without); a "fee-only" form still needs a 0-value OP_RETURN output and is then a miner bounty — options: OP_RETURN with the value; a 0-value OP_RETURN with the value as fee — choice: with the value, script 6a; HH-N14 runs in CI on Core 28.0 and the current release — revisit if policy changes, or for -datacarrier=0 and other implementations [U].`
 - `D-cover10-12 [OPTIONS] Settle later in a spike — options: a protection rule; a person's setting; not at all — choice: a person's setting at most; it fails back 24% to 44% of 2,220-sat payments in 2017–2026 markets and guards only against spite, since keeping is already a loss — revisit if the host's moment is ever taken away.`
 - `D-cover10-13 [OPTIONS] The 1.0 combination — options: today's package; + N; + B2; + N + backing + reserve opt-in — choice: the gates, LH-1, backing and the reserve opt-in in 1.0; N fixed after 1.0; B2 never by default — revisit when the owner answers 6.3.`
-- `D-cover10-14 [OPTIONS] The public claim — options: 6.2's 1.0 claim (cost-based, exceptions named); a shorter form; #359's floor text only; the N claim (only once N is merged) — choice: 6.2's 1.0 claim, then the N claim — revisit when HH-N14/N15 measure the sizes (Q8).`
+- `D-cover10-14 [OPTIONS] The public claim (revised, fix round 2) — position: draft 2's "can't make money" claim was false on the member's own commitment (rev369a RC1-H1, rev369b R1-H1) and for a mining or pool-paying host by a few hundred sats (RC1-M1, R1-M2), and its fee sentence understated the loss and named miners wrongly in the spite branch (RC1-M3, R1-M1) — options: 6.2's bound-based 1.0 claim with (A) and the resend; draft 2's wording with every exception named; a shorter form; #359's floor text only; the N claim (only once N is merged) — choice: 6.2's bound-based claim, only with (A) and the resend shipped, and not published before HH-O1 to HH-O4, HH-N15 and HH-R1 pass; then the N claim — revisit at that regtest (Q9).`
 - `D-cover10-15 [UNCLEAR] Rates assumed — position: 25 small payments a member a month; crashes 1/1.3M to 1/60k a payment; silent phones 1e-5 to 1e-3 a payment (widened, rev369b M4); griefing g 0.1% to 1% and miner-colluding q 0.1% to 5% a seat-month — options: these; measured — choice: these, as ranges; N waits for the signet silent rate — revisit with signet counters (#367 7, #310 1.5).`
 - `D-cover10-16 [OPTIONS] Towers under N — options: keep the climb; a patient mode — choice: keep the climb (destroys will happen under the deterrence policy) — revisit with signet data.`
-- `D-cover10-17 [CRITICAL] Today's theft is spite at a loss (new, rev369a M1 extended) — position: to keep p the host's timeout package (about 365 vB [E]) must confirm while the market is above p's top rate or replace the member's live top rung, so it pays at least 2.4 × (p − 330), more than p for every untrimmed payment even with its commitment sunk; profitable only with every tower down and the phone off for about D (p above about 5,400–9,100 at 5 sat/vB), or for a mining host with room below p/196 in its own block — options: rely on it for the 1.0 claim; do not rely on it until measured — choice: rely on it, worded "by our estimates" until HH-N14/N15 measure the sizes in CI — revisit at that regtest.`
-- `D-cover10-18 [OPTIONS] N and the member's own commitment (rev369a M2, rev369b H1) — position: on the member's commitment the host's timeout is a single-key leaf N cannot reach — options: the absolute hold (no P-1, no override, no path) for released covered payments; a 2-of-2 received-payment timeout leaf with a pre-signed destroying timeout — choice: the absolute hold; it costs the member nothing the host can gain, and P-1 rarely fires under (b′) — revisit at N's spec pass (Q4).`
-- `D-cover10-19 [OPTIONS] N's griefing bound (rev369a H1, rev369b H2) — position: up to 4 sub-cap payments pending per seat (L3), so min(4 × cap, room) per seat — options: a host-side limit k = 1 (a disclosed host term, class F); the one-slot flag (rev369b 2); none — choice: k = 1; one-slot kept for later if the honest window matters — revisit with signet data (Q3).`
-- `D-cover10-20 [DEVIATION] N's overpay fail-back against PM-15 (rev369b M1) — position: PM-15 (BOLT 4) accepts an HTLC above amt_to_forward, which would let a host lift a payment past the cap — options: fail back a payment whose invoice is at or below the cap and whose HTLC is above it; accept it uncovered; the one-slot flag by invoice amount — choice: fail back; rare for honest senders — revisit with signet data (Q5).`
+- `D-cover10-17 [CRITICAL] On the host's commitment, today's theft is spite at a loss (revised, fix round 2) — position: to keep p the host's timeout package (at least 332 vB [E] with the smallest child) must confirm while the market is above p's top rate or replace the member's live top rung, so it pays at least 2.18 × (p − 330), more than p for every p above 611, even with its commitment sunk; this needs the rung live in miners' mempools (TB-L4's resend, D-cover10-28); the profitable exceptions are no live rung (every tower down or host-run and the phone off for about D: p above about 5,200–9,000 at 5 sat/vB), a mining or pool-paying host (330 − 44 r_m, at most about 290) or a host first in the mempool (at most about 480), the last two only with a sunk commitment, and buying every block (above about 237,000 victims); the member's own commitment is outside this row (D-cover10-26) — options: rely on it for the 1.0 claim; do not rely on it until measured — choice: rely on it, with "by our estimates" in the quoted claim, until HH-N14/N15 and HH-R1 measure the sizes in CI — revisit at that regtest.`
+- `D-cover10-18 [OPTIONS] N and the member's own commitment (rev369a M2, rev369b H1) — superseded by D-cover10-26: the hole exists without N, so the absolute hold moves into 1.0 and N inherits it — revisit only if the owner rejects D-cover10-26 (a), in which case N needs the hold or the 2-of-2 leaf itself.`
+- `D-cover10-19 [OPTIONS] N's griefing bound (rev369a H1, rev369b H2) — position: up to 4 sub-cap payments pending per seat (L3), so min(4 × cap, room) per seat — options: a host-side limit k = 1 (a disclosed host term, class F); the one-slot flag (rev369b 2); none — choice: k = 1; one-slot kept for later if the honest window matters — revisit with signet data (Q5).`
+- `D-cover10-20 [DEVIATION] N's overpay fail-back against PM-15 (rev369b M1) — position: PM-15 (BOLT 4) accepts an HTLC above amt_to_forward, which would let a host lift a payment past the cap — options: fail back a payment whose invoice is at or below the cap and whose HTLC is above it; accept it uncovered; the one-slot flag by invoice amount — choice: fail back; rare for honest senders — revisit with signet data (Q6).`
 - `D-cover10-21 [OPTIONS] The host's destroy policy (rev369a H1 (b)) — position: under N the host loses p either way; the destroy only denies a sender-member pair the payment — options: always destroy, confirmed before upstream expiry less a margin; destroy only when cheap — choice: always, broadcast at validity and CPFP to confirm within about 152 blocks; priced with the stretch cases (78,352 per destroy at 2024–2026's worst life) — revisit at N's spec pass.`
 - `D-cover10-22 [DEVIATION] Units and capital against CLAIM-FUTURE.md (#356) (rev369b L4) — position: #356 counts griefing per year and F only while pending; this note counts per seat-month and dedicated F for the whole life — options: align with #356; keep, labelled — choice: keep, labelled; the competing form lapses after about 19,500 received at S23 — revisit if B2 is ever specified.`
 - `D-cover10-23 [DEVIATION] N's mechanism against the designer's small-balance promise (rev369a L2, rev369b L1) — position: his promise is about the account balance and its mechanism is "go to miners" (1242/2:1102-1105); his burns are fee burns (1143/13:38, 1143/16:263-264) — options: pay the value as fee; destroy it — choice: destroy, so no miner collects it (removing B2's bounty) — revisit with a covenant soft fork.`
 - `D-cover10-24 [DEVIATION] Sizes with a 5% margin and a committed series (rev369a L1, rev369b L2) — position: the first draft's copies are lost; the 2026-12-20 copies read 436 and 504, and the strict S23 sits on a knife-edge (4.27% against 3.37%) — options: strict peaks; peak + 5% — choice: peak + 5% (458 / 530 / 979), from tools/cover10/feeseries.csv with its source hashes; both fetches quoted — revisit as the series grows.`
 - `D-cover10-25 [OPTIONS] Revoked host states under N (rev369a L3) — position: a destroyed output has no target-2 backstop — options: require target 1 to confirm within D in the profile's design market; keep target 2 by a different shape — choice: state the target-1 requirement in the spec pass and test it (HH-N11) — revisit at N's spec pass.`
+- `D-cover10-26 [CRITICAL] The member's own commitment in 1.0 (rev369a RC1-H1, rev369b R1-H1) — position: on the member's commitment the host's timeout is the direct single-key leaf (channel.md 4.3) and the member's HTLC-success has a fixed fee at R; P-1 (under (b), or under (b′) with h padded by a payer or by the host itself), the explicit confirm (D-claimsafe-17) or an on-chain HTLC-success from it let the host keep p for max(139 r, 219 R + 139) [E] once fees above R for about 9 blocks delay the success past h: +8,766 at 10,000 and R = 5; plain Lightning has the same exposure (BOLT 3 received-HTLC timeout branch, BOLT 5 direct resolve) and answers it with the payee's own coins — options: (A) the absolute hold in 1.0: no publication of the own commitment while a released payment is unsettled, and no HTLC-success from it for an unsettled payment (300–700 lines inside CE-3; changes D-claimsafe-17 and -24); (B) a 2-of-2 timeout with nSequence D on the member's commitment (2,000–3,500 lines; narrows to 144 blocks above R, does not close); (C) fail back padded payments (a refusal; partial); (D) a release-gate refusal (as C); (E) nothing, exception named in the claim — choice: (A), inside the gates' CE-3 piece, tests HH-O1 to HH-O4 failing first; it alone closes the hole, and it costs the member only P-1 (which under (b′) practically never fires, and whose taking of the host's moment buys no profit protection on the host's commitment) and the explicit confirm while a payment is unsettled — revisit if the owner keeps (b) or wants the explicit confirm back, or when per-block data measures the fee-rise share (Q2).`
+- `D-cover10-27 [OPTIONS] The 1.0 claim's headline (rev369a RC1-M1, rev369b R1-M2) — position: a mining or pool-paying host gains 330 − 44 r_m (at most about 290) and a host first in the mempool at most about 480, both only with a sunk commitment, so "can't make money" is false by a few hundred sats — options: "can't earn your host more than a few hundred sats" (a bound); "can't make money" with these as named exceptions; drop the cost statement — choice: the bound, which needs no exception for these cases and holds in every case both reviews list — revisit if HH-R1 or HH-N15 measures a larger bound.`
+- `D-cover10-28 [OPTIONS] The top rung must stay in miners' mempools (rev369a RC1-M2, rev369b R1-L1) — position: in a long spike a rung below the minimum mempool fee is refused or evicted; TB-L4 resends every block, but a host package that enters first and pays more than p − 482 can no longer be replaced (BIP 125 rules 3 and 4) — options: TB-L4 as is; also resend at once on every drop of the tower node's minimum mempool fee and on seeing a conflicting spend, until the rung confirms or the output is spent — choice: the stronger resend, inside TB-L4 (100–300 lines), test HH-R1; the first-seen host then keeps at most about 480 sat, only with a sunk commitment — revisit at TB-L4's review (Q3).`
+- `D-cover10-29 [UNCLEAR] How often the hole of D-cover10-26 would bite, and who can open it — position: P-1 needs R of at least about 2 sat/vB (the estimate never falls below 1), the route open after the grace (under (b), or h padded), and then fees above R for more than 8 of the next 12 to 14 blocks; the saved series give 0.004% to 0.37% of trigger moments, a lower bound because 72- and 147-block averages hide swings within a day; a host as the last hop can pad h itself, since after the fulfil it settles upstream at once and needs no margin [R] — options: rely on the rarity; fix regardless — choice: fix regardless (D-cover10-26), since a dishonest host can set the case up on every small payment at will — revisit with per-block fee data.`
 
 ---
 
@@ -603,7 +699,9 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 
 - **The fee history is two saved series** (section 9): group averages, not block minima (#368 5). 2024 uses the 72-block series.
 - **The life model assumes a payment released at a life's start** (the worst case).
-- **0.1's sizes are byte counts**, not measurements (HH-N14, HH-N15). Its argument assumes a live top rung in miners' mempools, which is why the dead-tower case is an exception.
+- **0.1's sizes are byte counts**, not measurements (HH-N14, HH-N15, HH-R1). That includes the 136-vB child, and the 139-vB direct timeout and 219-vB success of 0.1a. Its argument assumes a live top rung in miners' mempools: the dead-tower case is an exception, and the rung's resend is D-cover10-28.
+- **The member's-own-commitment frequency (0.1a) is a crude lower bound.** Group averages cannot resolve a 9-block rise. Per-block fee data is needed (D-cover10-29).
+- **The claim holds only with (A) and the resend.** Without them, 6.2 gives the wording the app must show instead.
 - **Every rate in 2.5 and 5.6 is assumed** (D-cover10-15). No member has yet withheld a fulfil and no host has been griefed; the silent-phone rate is unmeasured.
 - **B2's and N's build sizes are estimates.**
 - **N is reviewed once and amended here.** A second round may find more.
@@ -613,14 +711,16 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 
 ## 9. Reproducing
 
-- `python3 -I tools/cover10/model.py` prints every table: J (keeping costs), A to F (sizing, rung split, B2's host cost, attack payoffs, N's griefing, build sizes), K (the options compared), and G to I (levels, zones, lives and the host's cost, the destroy's stretch, settle-later). It reads `tools/cover10/feeseries.csv` and takes about 7 seconds.
+- `python3 -I tools/cover10/model.py` prints every table: J (keeping costs on the host's commitment), J2 (a mining or pool-paying host; a host first in the mempool), L (the member's own commitment), A to F (sizing, rung split, B2's host cost, attack payoffs, N's griefing, build sizes), K (the options compared), and G to I (levels, zones, lives and the host's cost, the destroy's stretch, settle-later), G3 (how often fees take most of a small payment) and L2 (P-1 followed by a fee rise, crude). It reads `tools/cover10/feeseries.csv` and takes about 7 seconds.
 - `tools/cover10/feeseries.csv` keeps only `avgHeight`, `timestamp` and `avgFee_50` of mempool.space's `/api/v1/mining/blocks/fee-rates/all` (from 2017) and `/3y` (from 2024), fetched 2026-12-20, the copies #368 reads. Its header carries the source files' sha256 (`ace25d4c…`, `7716ac63…`).
 - `python3 -I tools/cover10/model.py <all.json> <3y.json>` runs on other saved copies. It flags peaks that differ from the committed ones.
 - `python3 -I tools/cover10/model.py --check` asserts:
   - F = 55,950 / 53,170 / 48,170 at the 50,000 floor, and 75,105 at 435;
   - the options' margins;
   - the member's take equals today's plain rung;
-  - that keeping costs more than p for every untrimmed payment up to 1,000,000;
+  - that keeping costs more than p for every untrimmed payment up to 1,000,000, with the smallest 332-vB package;
+  - J2's bound for a mining or pool-paying host (at most 330 − 44 r_m, nothing from 7.5 sat/vB) and the first-seen 482;
+  - section L's host net (p − max(139 r, 219 R + 139)) and the L2 helper;
   - the byte arithmetic;
   - N's per-seat bound;
   - #368's zone bounds;
@@ -650,3 +750,21 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 | a-N2 | "up to the receiving room" (98,685), not 200,000 |
 | a-N3 | Output 0's script is `6a` |
 | b nits | The N column is computed against the cap; #354's count cited as GitHub's +3,489 / −175 |
+
+---
+
+## 11. Changes, fix round 2 (re-checks of rev369a and rev369b)
+
+| Finding | Fix |
+|---|---|
+| a RC1-H1, b R1-H1: the claim is false on the member's own commitment | 0.1a: the hole, the host's net by payment and fee level (`model.py` L), every path that publishes the member's commitment and how often (L2, crude), plain Lightning's same exposure (BOLT 3, BOLT 5), options (A) to (D) with costs. Recommended: (A), the absolute hold, in 1.0 inside CE-3; 5.6's hold now points to it. Tests HH-O1 to HH-O4. [CRITICAL] D-cover10-26; D-cover10-18 superseded; [UNCLEAR] D-cover10-29 |
+| a RC1-M1, b R1-Nit: the mining host mis-computed | 0.1 and `model.py` J2: 330 − 44 r_m (at most about 290, nothing from 7.5 sat/vB), only with a sunk commitment; `--check` asserts it. Pools paid out of band are included. D-cover10-17, -27 |
+| a RC1-M2, b R1-L1: an evicted rung is not rebroadcast | 0.1's precondition; the first-seen bound (at most about 480, J2); the resend in TB-L4 on every minimum-fee drop and conflicting spend; HH-R1; section 8. D-cover10-28 |
+| a RC1-M3, b R1-M1: "long fee spike" understates; "go to miners" false in the spite branch | The claim now says "while fees are high (for 2,220 sat, above about 6 sat/vB for half a day, as on most days of 2024) … all but a few hundred sats", and "your host can't gain from that". `model.py` G3 gives the shares (2024: 20.1% and 42.8%). The miners sentence is gone |
+| b R1-M2: host-run towers and paid miners missing from the exceptions | "all of your watchtowers offline or run by your host"; a miner or pool is inside the few-hundred-sats bound |
+| a RC1-L1, b R1-L2: "by our estimates" missing | In the quoted claim; not for publication before HH-O1 to HH-O4, HH-N15 and HH-R1 |
+| a RC1-L2: 2.4 × is not a lower bound | The smallest child (136 vB), so 332 vB and 2.18 ×; 0.1, 2.3, `model.py` J and `--check` |
+| a RC1-L3: block buying | Listed in 0.1 and in the claim's exceptions |
+| Both: the claim case by case | 6.2's table covers every case either review listed |
+| Owner questions | 6.3: new Q2 (the member's own commitment, [CRITICAL]) and Q3 (the resend); Q1 and Q9 revised; old Q4 folded into Q2 |
+
