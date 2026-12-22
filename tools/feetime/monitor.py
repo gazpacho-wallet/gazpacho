@@ -5,8 +5,9 @@ usage: python3 -I monitor.py <blocks.csv> <stats.json> <fr_groups.json> [start_t
   stats.json:     /api/v1/statistics/all (mempool vsize per fee band, about 12-hourly)
   fr_groups.json: /api/v1/mining/blocks/fee-rates/all (the 72-block sustained level L72)
 
-classify() is the reference rule of section 4.2 (levels 0-4); payment_exposure() the
-member alert of 4.3. The backtests:
+classify() and classify_servers() are the reference rule of section 4.2 (levels 0-4, on the
+higher reading of the counted servers); Monitor its hysteresis; payment_exposure() the
+per-payment alert of 4.2. The backtests:
   4a persistence: a 6-block median above X; is the median still above X about 10 h later?
      Both for every such chunk (a state) and for fresh crossings (the previous chunk at or
      below X).
@@ -23,31 +24,78 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import BANDS, chunks, load_blocks, load_groups, median, wilson
 from regimes import runs, sliding_min
 
-# Section 4.2: (level, name, next-block rate at or above, sustained 72-block level at or above)
-LEVELS = ((4, 'extreme', 300, 163), (3, 'spike', 100, 50), (2, 'high', 20, 20),
+# Section 4.2: (level, name, next-block rate at or above, sustained 72-block level above).
+# Level 4's L72 bound is the L of the lowest shown floor, 50,000 sat, unrounded:
+# (50,000 - 330)/304 = 163.4 (review rev368b L2: the cautious choice; a factory with a higher
+# shown floor reaches its own L later, and the per-payment alerts cover that). It is compared
+# as payment_exposure() compares, strictly above and unrounded.
+FLOOR_MIN = 50_000
+L_FLOOR_MIN = (FLOOR_MIN - 330) / 304
+LEVELS = ((4, 'extreme', 300, L_FLOOR_MIN), (3, 'spike', 100, 50), (2, 'high', 20, 20),
           (1, 'raised', 0, 0), (0, 'calm', 0, 0))
+DROP_BLOCKS = 144  # the floor's recompute cadence (#355 D-claimfloor-5)
 
 
 def classify(next_block, l72, depth_mvb_above_r, r):
-    """Reference level rule. next_block: the projected next block's median (sat/vB);
-    l72: the lowest block median over the last 72 blocks; depth_mvb_above_r: mempool vsize
-    paying at least R, in MvB; r: the factory's prepaid rate R. Returns (level, name)."""
+    """Reference level rule for one set of readings. next_block: the projected next block's
+    median (sat/vB); l72: the lowest block median over the last 72 blocks; depth_mvb_above_r:
+    mempool vsize paying at least R, in MvB; r: the factory's prepaid rate R. Returns
+    (level, name). Fed with classify_servers()'s maxima, never with one server's view."""
     for lvl, name, nb, sus in LEVELS[:3]:
-        if next_block >= nb and l72 >= sus:
+        if next_block >= nb and (l72 > sus if lvl == 4 else l72 >= sus):
             return lvl, name
     if next_block > r or depth_mvb_above_r >= 3:
         return 1, 'raised'
     return 0, 'calm'
 
 
-def payment_exposure(p, l72):
-    """The member alert of section 4.3 for one pending payment of p sat (review rev368a M3),
-    on CLAIM-SAFETY.md's ladder (D = 144): with the market held above the top rung,
-    (p - 330)/152 = 2L, for D/2 = 72 blocks the payment can be lost whole; above L,
-    (p - 330)/304, the claim still confirms but may burn up to about 75% of p - 330.
-    Returns 'can be lost', 'claim burns most of it', or None."""
+def classify_servers(readings, r):
+    """Fail closed (review rev368b M3): each input is the higher reading of the counted
+    servers (or the own node), as the floor takes its history (#355 D-claimfloor-6), so one
+    lagging or misreporting server can never hold the level down. readings: one
+    (next_block, l72, depth_mvb_above_r) per counted server, at least one."""
+    nb = max(x[0] for x in readings)
+    l72 = max(x[1] for x in readings)
+    dep = max(x[2] for x in readings)
+    return classify(nb, l72, dep, r)
+
+
+class Monitor:
+    """The hysteresis of 4.2: climb at the first tip where the maximum over the counted
+    servers meets a higher level's entry conditions; drop one level only after DROP_BLOCKS
+    consecutive blocks in which that maximum, so every server, stayed below the current
+    level's entry conditions."""
+
+    def __init__(self):
+        self.level = 0
+        self.below_since = None
+
+    def update(self, height, readings, r):
+        now = classify_servers(readings, r)[0]
+        if now >= self.level:
+            self.level, self.below_since = now, None
+        elif self.below_since is None:
+            self.below_since = height
+        elif height - self.below_since >= DROP_BLOCKS:
+            self.level -= 1
+            self.below_since = height if now < self.level else None
+        return self.level
+
+
+def payment_exposure(p, l72, l6=None):
+    """The member alert of section 4.2 for one pending payment of p sat, on CLAIM-SAFETY.md's
+    ladder (D = 144). With the market held above the top rung, (p - 330)/152 = 2L, for
+    D/2 = 72 blocks the payment can be lost whole. Below that the claim confirms, and pays
+    at most 1.5 x the level x 152 vB, capped at p - 330 (CLAIM-SAFETY.md 4.3): about 75% of
+    p - 330 at L = (p - 330)/304, and all of it from 4L/3 on (review rev368b M1). l6, if
+    given, is the last 6 blocks' median: above 2L with L72 not yet there, it gives the early
+    stage, before the 72 blocks complete (review rev368b L3). All levels are the maximum
+    over the counted servers. Returns 'can be lost', 'may be lost if this lasts 12 hours',
+    'claim burns most of it', or None."""
     if l72 > (p - 330) / 152:
         return 'can be lost'
+    if l6 is not None and l6 > (p - 330) / 152:
+        return 'may be lost if this lasts 12 hours'
     if l72 > (p - 330) / 304:
         return 'claim burns most of it'
     return None
@@ -176,11 +224,19 @@ def main():
     print('### 4b. Does mempool depth warn of a sustained stretch?\n')
     depth_warning(stats, blocks, g)
     print('### classify() spot checks\n')
-    for args in ((1, 1, 0.2, 2), (4, 3, 4, 2), (25, 21, 30, 5), (150, 60, 80, 5), (400, 170, 200, 5)):
+    for args in ((1, 1, 0.2, 2), (4, 3, 4, 2), (25, 21, 30, 5), (150, 60, 80, 5), (400, 163, 200, 5),
+                 (400, 164, 200, 5), (400, 170, 200, 5)):
         print(f'- next block {args[0]}, L72 {args[1]}, depth above R {args[2]} MvB, R {args[3]}: level {classify(*args)}')
-    for p, l72 in ((50_000, 150), (50_000, 170), (50_000, 330), (78_000, 330), (78_000, 520)):
-        print(f'- payment {p:,} sat, L72 {l72}: {payment_exposure(p, l72)}')
-
+    print(f'- two servers, one lagging: (400, 170, 200) and (30, 25, 5), R 5: level {classify_servers(((400, 170, 200), (30, 25, 5)), 5)}')
+    m = Monitor()
+    hi, lo = ((400, 170, 200), (30, 25, 5)), ((30, 25, 5), (30, 25, 5))
+    trace = [(h, m.update(h, hi if h < 10 else (hi[1:] + hi[:1] if h < 20 else lo), 5)) for h in range(0, 600)]
+    seen = [trace[0]] + [trace[i] for i in range(1, len(trace)) if trace[i][1] != trace[i - 1][1]]
+    print('- Monitor, one server at level 4 until height 19 (the two swap at height 10), then both at level 2: '
+          + ', '.join(f'level {lv} from height {h}' for h, lv in seen))
+    for p, l72, l6 in ((50_000, 150, None), (50_000, 170, None), (50_000, 200, 330), (50_000, 330, None),
+                       (78_000, 330, None), (78_000, 520, None)):
+        print(f'- payment {p:,} sat, L72 {l72}' + (f', L6 {l6}' if l6 else '') + f': {payment_exposure(p, l72, l6)}')
 
 if __name__ == '__main__':
     main()

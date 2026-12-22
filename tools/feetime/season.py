@@ -154,7 +154,29 @@ def onsets(rows_all, blocks):
           f'{(median(gaps) - 15 * 600) / 3600:.1f} h after it began.\n')
     for label, found in (('raw onsets', raw), ('onsets held for 3 chunks (the definition used in 3.3)', held[3])):
         onset_table(found, label)
+    clustered(held[3])
     return held[3]
+
+
+def clustered(found):
+    """Onsets are not independent (review rev368b L4): merge held onsets less than g days
+    apart into one episode, timed at its first onset, and test the weekday-working-hours
+    share (60 of 168 hours) against uniform on episodes."""
+    p = 60 / 168
+    print('| Onsets merged when less than | episodes | Mon-Fri 06-18 ET | share | z against 36% | Sunday |')
+    print('|---|---|---|---|---|---|')
+    for gd in (0, 3, 7, 14):
+        ep, last = [], None
+        for t in sorted(found):
+            if last is None or t - last >= gd * 86400:
+                ep.append(t)
+            last = t
+        n = len(ep)
+        wk = sum(1 for t in ep if dt_et(t).weekday() < 5 and 6 <= dt_et(t).hour < 18)
+        sun = sum(1 for t in ep if dt_et(t).weekday() == 6)
+        z = (wk - n * p) / math.sqrt(n * p * (1 - p)) if n else 0.0
+        print(f'| {gd} days | {n} | {wk} | {100 * wk / max(1, n):.0f}% | {z:.1f} | {sun} |')
+    print()
 
 
 def onset_table(found, label):
@@ -188,8 +210,8 @@ def savings(rows):
     and the cheapest 6-hour daily window, then measure this year's mean cost there
     against the year's mean cost at a random time."""
     years = sorted({r['year'] for r in rows})
-    print('| Year | mean median rate, any time | weekly slot (from other years) | its mean | saving | daily window 6 h (from other years) | its mean | saving | fixed 22-04 ET saving | sat saved per 625-vB path, weekly slot |')
-    print('|---|---|---|---|---|---|---|---|---|---|')
+    print('| Year | mean median rate, any time | weekly slot (from other years) | its mean | saving | daily window 6 h (from other years) | its mean | saving | fixed 22-04 ET saving | sat saved per 625-vB path, weekly slot | fixed 03-09 UTC saving |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|')
     tot = []
     for y in years:
         ry = [r for r in rows if r['year'] == y]
@@ -204,10 +226,12 @@ def savings(rows):
         sl = [r['med'] for r in ry if in_slot(r, 'et', h0)]
         dl = [r['med'] for r in ry if (r['et'][1] - d0) % 24 < 6]
         fl = [r['med'] for r in ry if r['et'][1] >= 22 or r['et'][1] < 4]
-        ms, md, mf = sum(sl) / len(sl), sum(dl) / len(dl), sum(fl) / len(fl)
+        # the same window as UTC 03-09 (review rev368b L7)
+        ul = [r['med'] for r in ry if 3 <= r['utc'][1] < 9]
+        ms, md, mf, mu = sum(sl) / len(sl), sum(dl) / len(dl), sum(fl) / len(fl), sum(ul) / len(ul)
         tot.append((y, mean_all, ms, md))
         print(f'| {y} | {mean_all:.2f} | {DAYS[h0 // 24]} {h0 % 24:02d}-{(h0 % 24 + 4) % 24:02d} | {ms:.2f} | {100 * (1 - ms / mean_all):+.1f}% | '
-              f'{d0:02d}-{(d0 + 6) % 24:02d} | {md:.2f} | {100 * (1 - md / mean_all):+.1f}% | {100 * (1 - mf / mean_all):+.1f}% | {625 * (mean_all - ms):,.0f} |')
+              f'{d0:02d}-{(d0 + 6) % 24:02d} | {md:.2f} | {100 * (1 - md / mean_all):+.1f}% | {100 * (1 - mf / mean_all):+.1f}% | {625 * (mean_all - ms):,.0f} | {100 * (1 - mu / mean_all):+.1f}% |')
     print()
 
 

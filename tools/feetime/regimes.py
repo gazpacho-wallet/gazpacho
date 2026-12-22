@@ -21,6 +21,47 @@ FLOOR_LEVELS = (163, 219, 255, 466)  # L of p_min 50,000 / 67,000 / 78,000 / 141
 TOP_LEVELS = (327, 439, 511, 932)
 
 
+def burn_share(p, level):
+    """CLAIM-SAFETY.md 4.3 (R-M2): the member's claim pays the rung that confirms, at most
+    1.5 x the stretch's level x 152 vB and never more than p - 330. Returns that bound as a
+    share of p - 330: 75% at L = (p - 330)/304, all of it from 4L/3 (= (p - 330)/228) on."""
+    return min(1.0, 1.5 * level * 152 / (p - 330))
+
+
+def zone_bounds(p):
+    """The three levels of a payment of p sat: L, 4L/3 and 2L, unrounded."""
+    L = (p - 330) / 304
+    return L, 4 * L / 3, 2 * L
+
+
+def zone_table(series, p):
+    """Review rev368b M1: the share of 72-block windows by year in four zones of one
+    payment's ladder. series: list of (label, groups, years). Zone 1 below L (the claim
+    burns under 75%); zone 2, L to 4L/3 (75% up to all of p - 330); zone 3, 4L/3 to 2L
+    (it can burn all of p - 330, yet the payment is not lost to the host); zone 4, above
+    2L (held 72 blocks, the payment itself can be lost)."""
+    L, L43, L2 = zone_bounds(p)
+    print(f'### 2f. The burn zones of a {p:,}-sat payment (L {L:.1f}, 4L/3 {L43:.1f}, 2L {L2:.1f}): '
+          f'share of 72-block windows with L72 in each zone\n')
+    print(f'| Year (series) | below L: burn under 75% | L to 4L/3: 75% to all of p - 330 | '
+          f'4L/3 to 2L: up to all of p - 330, not lost to the host | above 2L: can be lost |')
+    print('|---|---|---|---|---|')
+    for label, g, years in series:
+        l72 = sliding_min([x[4] for x in g], 72)
+        by = defaultdict(list)
+        for i, v in enumerate(l72):
+            by[year_of(g[i][1])].append(v)
+        for name, ys in years:
+            v = [x for y in ys for x in by.get(y, [])]
+            if not v:
+                continue
+            n = len(v)
+            z = (sum(x <= L for x in v), sum(L < x <= L43 for x in v),
+                 sum(L43 < x <= L2 for x in v), sum(x > L2 for x in v))
+            print(f'| {name} ({label}) | ' + ' | '.join(f'{100 * k / n:.2f}%' for k in z) + ' |')
+    print()
+
+
 def runs(series, pred):
     """Maximal runs of consecutive items satisfying pred: list of (i0, i1) inclusive."""
     out, s = [], None
@@ -168,6 +209,10 @@ def main():
         level_table(g3, '3-year series from 2024')
         spike_lengths(g3, '3-year series from 2024')
         catalogue(g3, blocks, '3-year series from 2024', lo=10, peak_min=30, merge_days=1)
+        allt = [(str(y), [y]) for y in range(2017, 2024)] + [('2017–2026', list(range(2017, 2027)))]
+        recent = [('2024', [2024]), ('2025–2026', [2025, 2026])]
+        for p in (50_000, 78_000):
+            zone_table([('all-time', g, allt), ('72-block', g3, recent)], p)
 
 
 if __name__ == '__main__':
