@@ -327,6 +327,11 @@ static void ce1_claim_delay(void)
     st.claim_delay = 1;
     CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK);
     for (j = 0; j < n; j++) CHECK(h[j].tx.in[0].sequence == 1);
+    /* and under a real D: D is the host's wait on its own commitment only (critic round of #354, LT-05).
+     * Kills ce1-host-side */
+    st.claim_delay = 144;
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == 24);
+    for (j = 0; j < n; j++) CHECK(h[j].tx.in[0].sequence == 1);
 }
 
 #endif

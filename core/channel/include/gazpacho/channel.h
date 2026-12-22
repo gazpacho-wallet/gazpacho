@@ -388,11 +388,13 @@ gz_ch_err_t gz_ch_claim_ladder(const secp256k1_context *ctx, const gz_ch_state_t
  * signer before it signs, a tower or watcher before it accepts): 1 when
  * `n` rungs are one ladder of length n (rung j at index j, n_rungs n) on
  * one outpoint and value, each version 3 with lock time 0, one input whose
- * nSequence is at least gz_ch_claim_lock(j, n, claim_delay) and whose
- * outpoint is (txid, vout), one output paying exactly `payout`, each fee
- * (the spent value less the output) above the rung below's by at least
- * ceil(0.1 x V) at the same size, the top fee exactly `amount` - 330 and
- * none above it. 0 otherwise. */
+ * nSequence (and `lock`) is exactly gz_ch_claim_lock(j, n, claim_delay) and
+ * whose outpoint is (txid, vout), one output paying exactly `payout`, and
+ * each fee (the spent value less the output, and `fee`) exactly the
+ * schedule's f_j above, at the size V computed here from the transaction
+ * with its signed witness (never the `vsize` a rung states, which must equal
+ * it), so the ladder has the schedule's length and its top pays exactly
+ * `amount` - 330 (critic round of #354, LT-03). 0 otherwise. */
 int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t txid[32], uint32_t vout,
                           uint64_t amount, uint32_t claim_delay, const uint8_t *payout, size_t payout_len);
 

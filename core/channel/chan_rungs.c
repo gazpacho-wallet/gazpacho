@@ -181,10 +181,15 @@ fail:
     return e;
 }
 
+/* The offered-success leaf's length: OP_SIZE <32> OP_EQUALVERIFY OP_HASH160
+ * <20> OP_EQUALVERIFY 0x20 <key> OP_CHECKSIGVERIFY OP_1 OP_CSV. */
+#define CLAIM_LEAF_LEN 63u
+
 int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t txid[32], uint32_t vout,
                           uint64_t amount, uint32_t claim_delay, const uint8_t *payout, size_t payout_len)
 {
-    uint64_t in_value, prev_fee = 0, vsize = 0;
+    gz_ch_tx_t sized;
+    uint64_t in_value, vsize = 0, fee[GZ_CH_CLAIM_MAX_RUNGS];
     uint32_t j;
     if (!r || !txid || !payout || n == 0 || n > GZ_CH_CLAIM_MAX_RUNGS || payout_len < 4 ||
         payout_len > GZ_CH_MAX_SCRIPT || amount <= GZ_CH_CLAIM_KEEP || gz_ch_claim_delay(claim_delay) == 0)
@@ -195,31 +200,36 @@ int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t
     if (in_value != amount + GZ_CH_HTLC_ANCHOR) return 0;
     for (j = 0; j < n; j++) {
         const gz_ch_claim_rung_t *x = &r[j];
-        uint64_t fee, step;
         if (x->rung != j || x->n_rungs != n || x->tx.version != 3 || x->tx.locktime != 0 || x->tx.n_in != 1 ||
             x->tx.n_out != 1 || x->spent.value != in_value || memcmp(x->tx.in[0].txid, txid, 32) != 0 ||
             x->tx.in[0].vout != vout)
             return 0;
-        /* SG-2: each nSequence at least its schedule, and a block count (BIP 68) */
-        if ((x->tx.in[0].sequence & 0x80400000u) != 0 || x->tx.in[0].sequence > GZ_CH_CLAIM_DELAY_MAX ||
-            x->tx.in[0].sequence < gz_ch_claim_lock(j, n, claim_delay))
+        /* SG-2, exact (critic round, LT-03): each nSequence its schedule,
+         * a block count, the top at or before D / 2 (gz_ch_claim_lock) */
+        if (x->tx.in[0].sequence != gz_ch_claim_lock(j, n, claim_delay) || x->lock != x->tx.in[0].sequence)
             return 0;
         /* SG-2: only to the member's own payout script */
         if (x->tx.out[0].len != payout_len || memcmp(x->tx.out[0].script, payout, payout_len) != 0) return 0;
-        if (x->tx.out[0].value > in_value) return 0;
-        fee = in_value - x->tx.out[0].value;
-        /* SG-2: no fee above p - 330; the top exactly p - 330 */
-        if (fee > amount - GZ_CH_CLAIM_KEEP || (j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;
-        if (j == 0) {
-            vsize = x->vsize;
-            if (vsize == 0 || vsize > 1000u) return 0;
-        } else if (x->vsize != vsize) {
-            return 0;
-        }
-        /* each a replacement of the one below: at least the incremental relay fee on its size more */
-        step = fee_at(GZ_CH_RELAY_RATE, vsize);
-        if (fee < step || (j > 0 && fee < prev_fee + step)) return 0;
-        prev_fee = fee;
+    }
+    /* the signed size from the transaction itself, never the size a rung
+     * states (LT-03): rung 0 with the witness it will carry, <sig> <secret>
+     * <leaf> <control block>. Every rung is the same transaction but for its
+     * nSequence and output value (checked above), so of the same size. */
+    sized = r[0].tx;
+    sized.in[0].n_wit = 4;
+    sized.in[0].wit[0].len = 64;
+    sized.in[0].wit[1].len = 32;
+    sized.in[0].wit[2].len = CLAIM_LEAF_LEN;
+    sized.in[0].wit[3].len = 65;
+    if (gz_ch_tx_vsize(&sized, &vsize) != GZ_CH_OK) return 0;
+    /* the fee schedule at that size: the ladder must be it, rung for rung
+     * (LT-03), so each fee is f_j, each a replacement of the one below, and
+     * the top exactly p - 330 */
+    if (schedule(amount - GZ_CH_CLAIM_KEEP, vsize, fee, GZ_CH_CLAIM_MAX_RUNGS) != n) return 0;
+    for (j = 0; j < n; j++) {
+        const gz_ch_claim_rung_t *x = &r[j];
+        /* fee[j] <= p - 330 < in_value: no wrap */
+        if (x->tx.out[0].value != in_value - fee[j] || x->fee != fee[j] || x->vsize != vsize) return 0;
     }
     return 1;
 }

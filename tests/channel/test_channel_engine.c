@@ -708,6 +708,14 @@ static void ce1_default_change(void)
     CHECK(gz_ch_build_htlc_txs(ctx, &hsv->own_state, &c0, h0, GZ_CH_MAX_HTLC, &n0) == GZ_CH_OK && n0 == 1);
     CHECK(memcmp(c0.txid, hsv->own_txid, 32) == 0);
 
+    /* a D gz_ch_claim_delay refuses, the pre-CE-1 marker among them: no channel (CE-1; critic round of
+     * #354, LT-05). Kills ce1-init-refused */
+    cfg = S.host.cfg;
+    cfg.base.claim_delay = GZ_CH_CLAIM_DELAY_MIN - 1;
+    CHECK(gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+    cfg.base.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+    CHECK(gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+
     /* the host, restored by a build whose default D is 288 */
     cfg = S.host.cfg;
     cfg.base.claim_delay = 288;

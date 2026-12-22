@@ -1277,7 +1277,7 @@ typedef struct {
     uint16_t max_htlcs;             /* 24 */
     uint64_t in_flight_msat;        /* 26 */
     uint8_t ladder[CHP_LADDER_LEN]; /* 30: the ladder profile (10.3a): R_rungs = 4 and its rates */
-    uint16_t fwd_delta;             /* 32 (host): PM-7's floor */
+    uint32_t fwd_delta;             /* 32 (host): PM-7's floor, sent as u16 only when 1 to 65,535 */
     uint64_t reserve;               /* 34: the host's 0; the member's host_reserve */
     uint32_t force_by, stop_credit; /* 36, 38 (host) */
 } chp_terms_t;
@@ -1304,7 +1304,8 @@ static void own_terms(const chp_chan_t *k, chp_terms_t *t)
     t->in_flight_msat = cap <= UINT64_MAX / 1000u ? cap * 1000u : UINT64_MAX;
     ladder_terms(t->ladder);
     /* the channel's own D (CE-1), as PM-10 step 7 checks it (fix round 1 of #354, L-3) */
-    t->fwd_delta = (uint16_t)gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, g->base.claim_delay);
+    /* no cast (critic round, LT-04): 0 (a refused D) or above u16 fails closed where it is sent or compared */
+    t->fwd_delta = gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, g->base.claim_delay);
     t->reserve = k->role == GZ_CH_SIDE_HOST ? 0u : g->host_reserve;
     /* exit.md 4.4: host_stop_credit = host_force_by - 6 (B9-6 brings the host's force_plan) */
     t->stop_credit = g->host_stop_credit;
@@ -1347,7 +1348,9 @@ static size_t encode(chp_t *p, const chp_chan_t *k, const gz_che_msg_t *m, const
         PUT(26, u64, 8);
         PUT(30, tm.ladder, CHP_LADDER_LEN);
         if (k->role == GZ_CH_SIDE_HOST) {
-            gz_put_u16(u16, tm.fwd_delta);
+            /* a floor record 32 cannot carry is never sent truncated: no open_channel at all */
+            if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX) st = GZ_ERR_ARGUMENT;
+            gz_put_u16(u16, (uint16_t)(tm.fwd_delta & 0xFFFFu));
             PUT(32, u16, 2);
         }
         gz_put_u64(u64, tm.reserve);
@@ -1602,7 +1605,7 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
     }
     if (kind == 1024) {
         NEED(32, 2);
-        if (gz_get_u16(v.data) < tm.fwd_delta) {                                          /* RULE-NODE:OPEN_FWD_DELTA */
+        if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX || gz_get_u16(v.data) < tm.fwd_delta) {   /* RULE-NODE:OPEN_FWD_DELTA */
             *malformed = 0;
             return "fwd_delta";
         }

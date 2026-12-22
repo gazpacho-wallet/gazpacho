@@ -77,10 +77,20 @@ int main(void)
     CHECK(gz_pay_fwd_delta_min(3, 6, 3, 8, 144) == gz_pay_fwd_delta_min(3, 6, 3, 8, 0));
     CHECK(gz_pay_fwd_delta_min(3, 6, 3, 8, 288) == gz_pay_fwd_delta_min(3, 6, 3, 8, 144) + 144u);
     CHECK(gz_pay_fwd_delta_min(3, 6, 3, 8, 144) == 58u + 144u);   /* PM-7's 58 on signet, plus D; Kills pay-fwd-delta-d */
-    CHECK(gz_pay_fwd_delta_min(3, 6, 3, 8, 35) == 0 && gz_pay_fwd_delta_min(3, 6, 3, 8, 1) == 0);   /* refused D */
+    CHECK(gz_pay_fwd_delta_min(3, 6, 3, 8, 35) == 0 && gz_pay_fwd_delta_min(3, 6, 3, 8, 1) == 0);   /* refused D; Kills pay-fwd-d-refused */
     CHECK(gz_pay_in_delta_member(5, 6, 3, 8, 0) == gz_pay_in_delta(5, 6, 3, 8) + 144u);
     CHECK(gz_pay_in_delta_member(5, 6, 3, 8, 288) == gz_pay_in_delta(5, 6, 3, 8) + 288u);
-    CHECK(gz_pay_in_delta_member(5, 6, 3, 8, 2) == 0);
+    CHECK(gz_pay_in_delta_member(5, 6, 3, 8, 2) == 0);   /* Kills pay-in-d-refused */
+    {
+        /* critic round of #354 (LT-04): CLAIM-SAFETY 9.6's vectors through the code's own formulas, with the tree
+         * window 46 written as 7·6 + 4 (n = 6, or d_max = 2, with A = 6, B = 5), M = 152, D = 144: (b')'s hint 342
+         * and final delta c = 52. This code still builds (D-354-8, [DEVIATION]) the hint with M_host (198, the
+         * (c') shape) and c with M (204, PM-2 as on main, the (a) shape); I-1's c and I-2 come with #361 */
+        CHECK(gz_pay_fwd_delta_min(2, 6, 5, 152, 144) == 342u);
+        CHECK(gz_pay_fwd_delta_min(2, 6, 5, 8, 144) == 198u);
+        CHECK(gz_pay_invoice_c(6, 6, 5, 0) == 52u);
+        CHECK(gz_pay_invoice_c(6, 6, 5, 152) == 204u);
+    }
     {
         /* 9.6's figures, to the block: (a) 546 and (b') 394 on the last two hops at D = 144 */
         CHECK(W + M + 144u + (W + M + SLACK) == 546u);

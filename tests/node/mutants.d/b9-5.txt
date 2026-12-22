@@ -23,7 +23,7 @@ b95-open-ladder-rungs	core/node/chanpart.c	memcmp(v.data, tm.ladder, CHP_LADDER_
 b95-open-ladder-rate	core/node/chanpart.c	memcmp(v.data, tm.ladder, CHP_LADDER_LEN) != 0) {	memcmp(v.data, tm.ladder, CHP_LADDER_LEN - 4u) != 0) {
 b95-open-ladder-len	core/node/chanpart.c	v.len != CHP_LADDER_LEN ||\n        memcmp	v.len < CHP_LADDER_LEN ||\n        memcmp
 b95-open-ladder-equal	core/node/chanpart.c	memcmp(v.data, tm.ladder, CHP_LADDER_LEN) != 0) {	0) {
-b95-open-fwd	core/node/chanpart.c	if (gz_get_u16(v.data) < tm.fwd_delta) {	if (0) {
+b95-open-fwd	core/node/chanpart.c	if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX || gz_get_u16(v.data) < tm.fwd_delta) {	if (0) {
 b95-open-reserve	core/node/chanpart.c	if (gz_get_u64(v.data) != (kind == 1024 ? 0u : k->e.cfg.host_reserve)) {	if (0) {
 b95-open-K	core/node/chanpart.c	if (memcmp(v.data, k->member_K, 33) != 0) {	if (0) {
 b95-open-refusal-ignored	core/node/chanpart.c	        if (why) {\n            text_t t;\n            t_head(&t, "chan-open-refused", k);	        if (0) {\n            text_t t;\n            t_head(&t, "chan-open-refused", k);

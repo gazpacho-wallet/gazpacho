@@ -208,9 +208,11 @@ def main(argv):
                      [os.path.join(build, "core", "channel", "test_channel_htlc"),
                       os.path.join(src, "tests", "channel", "vectors.txt")],
                      [os.path.join(build, "core", "channel", "test_channel_rungs"),
-                      os.path.join(src, "tests", "channel", "vectors.txt")]]
+                      os.path.join(src, "tests", "channel", "vectors.txt")],
+                     # critic round of #354 (LT-01 (e)): the release check's count of the payment released
+                     [os.path.join(build, "core", "channel", "test_channel_limits")]]
     channel_targets = ["--target", "test_channel", "--target", "test_channel_engine", "--target", "test_channel_htlc",
-                       "--target", "test_channel_rungs"]
+                       "--target", "test_channel_rungs", "--target", "test_channel_limits"]
     # The constant-time test too, under memcheck, where valgrind and its
     # headers are (review B of #71, M3): a secret-dependent branch changes no
     # result, so only this test can kill such a mutant.

@@ -123,6 +123,14 @@ static void refusals(void)
     /* c so large that h_in would pass tip + CLTV_MAX (2,016 − 58 − 3 = 1,955 is the most) */
     x.c = 1956u;
     CHECK(sp_pay(&S, 1, &x, 1000000, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_NOT_AN_INVOICE);
+    /* a claim delay gz_ch_claim_delay refuses on the payer's channel: no incoming delta can be
+     * computed, so nothing is sent (fail closed; critic round of #354, LT-05). Kills pay-payer-d-refused */
+    {
+        uint16_t keep = S.payer.e[0]->cfg.base.claim_delay;
+        S.payer.e[0]->cfg.base.claim_delay = 1;
+        CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_NO_CHANNEL);
+        S.payer.e[0]->cfg.base.claim_delay = keep;
+    }
     CHECK(sp_payment(&S, 1) == NULL && sp_sent(&S.payer, 0, GZ_CHE_MSG_ADD) == 0);
     CHECK(sp_sync(&S) == 0);
     balances(SP_FUND, 0, 0);

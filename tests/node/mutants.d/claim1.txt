@@ -8,3 +8,12 @@ pay-ext-d	core/payment/pay_extpay.c	    return c->A + (c->B ? c->B - 1u : 0u) + 
 # test_payment_extpay's hold_claim_delay.
 pay-ext-refused	core/payment/pay_extpay.c	    c_ext = c_ext ? r->c_m + c_ext : 0xFFFFFFFFu;	    c_ext = r->c_m + c_ext;
 pay-ext-chan-d	core/payment/pay_extpay.c	    uint32_t d = c->e ? gz_ch_claim_delay(c->e->cfg.base.claim_delay) : 0;	    uint32_t d = c->e ? gz_ch_claim_delay(0) : 0;
+# Critic round of #354 (lock-triage LT-04, LT-05): a refused D fails closed in each delta, and the opening's
+# forwarding delta is never truncated to 16 bits. Killed by test_payment_route (refused D) and test_payment_payer.
+pay-fwd-d-refused	core/payment/pay_engine.c	    if (d == 0) return 0;\n    return (d_max + 5u) * A	    if (0) return 0;\n    return (d_max + 5u) * A
+pay-in-d-refused	core/payment/pay_engine.c	    if (d == 0) return 0;\n    return gz_pay_in_delta(	    if (0) return 0;\n    return gz_pay_in_delta(
+pay-payer-d-refused	core/payment/pay_payer.c	if (in_delta == 0) return GZ_PAY_WHY_NO_CHANNEL;	if (0) return GZ_PAY_WHY_NO_CHANNEL;
+# untested chp-fwd-send-bound: unreachable while config() sets no D (every channel takes the default 144, so the floor is far inside 16 bits and never 0); the D-as-a-term PR (LT-04) makes D a channel term and tests it
+chp-fwd-send-bound	core/node/chanpart.c	if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX) st = GZ_ERR_ARGUMENT;	if (0) st = GZ_ERR_ARGUMENT;
+# untested chp-fwd-check-bound: as chp-fwd-send-bound
+chp-fwd-check-bound	core/node/chanpart.c	if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX || gz_get_u16(v.data) < tm.fwd_delta) {	if (gz_get_u16(v.data) < tm.fwd_delta) {

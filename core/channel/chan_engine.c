@@ -360,9 +360,15 @@ static int released_exposed(const gz_che_t *e, const gz_che_upd_t *u)
  * ways, L7's incoming payments, and released payments still exposed. Under
  * the Slice 2 profile htlc_safe = htlc_min, so no untrimmed payment is
  * unprotected by size. */
+/* L6 (a) to (c): whether a pending (not yet removed) payment counts now. */
+static int pending_counts(const gz_che_t *e, const gz_che_upd_t *u)
+{
+    return u->amount < gz_ch_htlc_min(e->cfg.base.penalty_rate) || (u->from == GZ_CH_SIDE_HOST && l7_counts(e));
+}
+
 static uint64_t unprotected(const gz_che_t *e)
 {
-    uint64_t sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate);
+    uint64_t sum = 0;
     uint32_t i;
     for (i = 0; i < e->p.n_upd; i++) {
         const gz_che_upd_t *u = &e->p.upd[i], *r;
@@ -371,9 +377,20 @@ static uint64_t unprotected(const gz_che_t *e)
             if (r->kind == GZ_CHE_FULFILL && released_exposed(e, u)) sum += u->amount;
             continue;
         }
-        if (u->amount < hmin) sum += u->amount;
-        else if (u->from == GZ_CH_SIDE_HOST && l7_counts(e)) sum += u->amount;
+        if (pending_counts(e, u)) sum += u->amount;
     }
+    return sum;
+}
+
+/* The release check's budget (critic round of #354, LT-01 (e)): the total
+ * as it stands once payment `a` is released, `a` itself included. Pending,
+ * `a` is in unprotected() only when L6 counts it now; released, it is
+ * counted while it stays exposed (released_exposed: on a host commitment,
+ * whose direct claim, CE-4's ladder, is not wired yet). Counted once. */
+static uint64_t unprotected_at_release(const gz_che_t *e, const gz_che_upd_t *a)
+{
+    uint64_t sum = unprotected(e);
+    if (!pending_counts(e, a) && released_exposed(e, a)) sum += a->amount;
     return sum;
 }
 
@@ -1178,9 +1195,17 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
             a->fail_back = 1;
         if (a->fail_back) return GZ_CHE_E_REFUSED;
         /* L9, CH-20 (b): above UNPROTECTED_MAX, every record entry up to
-         * now acknowledged by a counting copy first */
+         * now acknowledged by a counting copy first. Both quantities hold
+         * the payment being released (critic round of #354, LT-01 (e)):
+         * the balance plus pending incoming after the release (`a` is still
+         * pending here, so `pin` holds its amount, which moves to the
+         * balance unchanged), and the L6 budget once `a` is released and
+         * still exposed. Over either, it waits (D-354-7: no new refusal
+         * until the release gates; the copy is the state record's, the
+         * claim blob's acknowledgement is LT-01 (d)) */
         tally(e, &bal, &pin);
-        if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT) && bal + pin > gz_che_unprotected_max(e) &&
+        if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT) &&
+            (bal + pin > gz_che_unprotected_max(e) || unprotected_at_release(e, a) > gz_che_unprotected_max(e)) &&
             (e->env.copy_through == GZ_CHE_NONE || e->p.other_revoked == GZ_CHE_NONE ||
              e->env.copy_through < e->p.other_revoked))
             return GZ_CHE_E_WAIT;
