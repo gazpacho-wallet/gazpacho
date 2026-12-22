@@ -12,7 +12,10 @@ transaction with a P2A anchor", and which rungs of each ladder a climb must skip
 only: no rung is left out for it. Fix round 2: the tower's late schedule by height (PRESIGN-MAP.md
 4.3a and 4.6). Fix round 3: the claim schedule (#359 G-1's start, capped by maturity at the
 confirmed tip; G-2 as written), the confirmed tip (the own node or two agreeing servers), and the
-two ladders of one host-offered output as independent schedules on one outpoint.
+two ladders of one host-offered output as independent schedules on one outpoint. Fix round 4: two
+tips (the high tip, with a clock fallback, for ordinary steps; the confirmed tip only for the last
+late rung and backed or coin rungs), the step-down on a non-final refusal, and "pays more" as fee
+and feerate.
 
 usage:
   python3 -I tools/presign/model.py            all tables (the document's)
@@ -173,21 +176,25 @@ def send_set(fees, vb, minrelay=REF_POLICY, incr=REF_POLICY):
     return keep if keep else [0]
 
 
-def late_rung(fees, o, c, t, k=LATE_K, opens=None):
-    """TR-1 (PRESIGN-MAP.md 4.6): the late rung every holder sends at tip t (for block t + 1), from
-    the blob (fees, rung 0's lock time o = L or L_h, step k) and the chain (c, T's confirmation
-    height) alone. b0 = max(o, c); rung n = floor((t - b0) / k) up to R - 2; the last rung only from
-    tip max(b0 + (R - 1)k, opens - k - 1), opens being the first block of the host's own path
-    (c + W; max(h + 1, c + D)) when the blob says it, else b0 + R * k (rev373a L-11: exact only when
-    W = D = D_late, the fallback's precondition). t is the confirmed tip (TR-7). Mapped onto the send set:
-    the highest kept rung at or below n. None before b0 (no rung is valid). No fee reading enters."""
+def late_rung(fees, o, c, t, k=LATE_K, opens=None, tc=None):
+    """TR-1 (PRESIGN-MAP.md 4.6): the late rung a holder sends at tip t (for block t + 1), from the
+    blob (fees, rung 0's lock time o = L or L_h, step k) and the chain (c, T's confirmation height)
+    alone. b0 = max(o, c); rung n = floor((t - b0) / k) up to R - 2; the last rung only from tip
+    max(b0 + (R - 1)k, opens - k - 1), opens being the first block of the host's own path (c + W;
+    max(h + 1, c + D)) when the blob says it, else b0 + R * k (rev373a L-11: exact only when
+    W = D = D_late, the fallback's precondition). Fix round 4 (TR-7): t is the HIGH tip, which moves
+    the ordinary rungs; the last rung (V - 330) also needs the CONFIRMED tip tc to reach its height,
+    and until it does the holder sends the highest ordinary rung. tc defaults to t (one honest
+    source). Mapped onto the send set: the highest kept rung at or below n. None before b0 (no rung
+    is valid). No fee reading enters."""
     if t < b0(o, c):
         return None
+    tc = t if tc is None else tc
     base, top = b0(o, c), len(fees) - 1
     if opens is None:
         opens = base + len(fees) * k
     n = min((t - base) // k, top - 1)
-    if t >= max(base + top * k, opens - k - 1):
+    if min(t, tc) >= max(base + top * k, opens - k - 1):
         n = top
     kept = send_set(fees, LATE_VB)
     return max(j for j in kept if j <= n) if any(j <= n for j in kept) else None
@@ -222,44 +229,66 @@ def claim_start(fees, c, t, rate):
     return min(ok) if ok else cap
 
 
-def claim_holder(fees, c, wake, rates, mined, backed=0, end=None):
-    """One holder of a claim ladder (towers and the locked watcher alike, TR-2): from the confirmed
-    tip `wake` it sends G-1's start; after every confirmed block in which the output stays unspent it
-    moves one rung of the send set up, and a risen reading may move it up sooner (to the lowest
-    matured rung at or above it); never above the cap; it never reads another holder's rung (TR-5).
-    Backed or coin rungs (indices len(fees) .. len(fees) + backed - 1) only under G-2 as written:
-    after THIS holder sent the coinless top and it stayed unmined for 2 confirmed blocks, then one
-    per unmined block. rates[t] is its reading at tip t; mined(t, rung) says whether block t + 1
-    mines its rung. Returns [(t, rung)] for each tip until the rung is mined (or `end`)."""
+def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None):
+    """One holder of a claim ladder (towers and the locked watcher alike, TR-2): from tip `wake` it
+    sends G-1's start; for every block the high tip advances with the output unspent it moves one
+    rung of the send set up, and a risen reading may move it up sooner (to the lowest matured rung
+    at or above it); never above the cap at the high tip; it never reads another holder's rung
+    (TR-5). Backed or coin rungs (indices len(fees) .. len(fees) + backed - 1) only under G-2 as
+    written, counted on the CONFIRMED tip: after THIS holder sent the coinless top and the confirmed
+    tip passed the tip it was sent at by 2 blocks unmined, then one per unmined confirmed block.
+    Fix round 4 (TR-7): view(t) gives the holder's (high tip, confirmed tip) when the real tip is t
+    (default (t, t)). A rung the chain has not matured at the real tip is refused as non-final by
+    every node, and the holder steps down to the highest matured rung of the send set (so the sent
+    rung never passes the real cap, whatever the high tip says). rates[t] is its reading at tip t;
+    mined(t, rung) says whether block t + 1 mines its rung. Returns [(t, rung sent)] for each tip
+    until the rung is mined (or `end`)."""
+    view = view or (lambda t: (t, t))
     kept = send_set(fees, CLAIM_VB)
     top = len(fees) - 1
-    out, cur, top_at = [], None, None
+    out, cur, top_at, last_hi = [], None, None, None
     end = end if end is not None else c + 200
     for t in range(wake, end):
-        cap = claim_cap(fees, c, t)
+        hi, conf = view(t)
+        cap = claim_cap(fees, c, hi)
         if cap is None:
             continue
         if cur is None:
-            cur = claim_start(fees, c, t, rates(t))
+            cur = claim_start(fees, c, hi, rates(t))
         elif cur < top:
-            nxt = min(j for j in kept if j > cur)          # the top is always kept
-            cur = max(cur, min(max(nxt, claim_start(fees, c, t, rates(t))), cap))
-        elif backed and top_at is not None and t >= top_at + 2:
+            for _ in range(max(hi - last_hi, 0)):          # one rung per block the high tip advances
+                if cur >= top:
+                    break
+                nxt = min(j for j in kept if j > cur)      # the top is always kept
+                cur = max(cur, min(max(nxt, claim_start(fees, c, hi, rates(t))), cap))
+            cur = max(cur, min(claim_start(fees, c, hi, rates(t)), cap))   # a risen reading
+        elif backed and top_at is not None and conf >= top_at + 2:
             cur = top + 1 if cur == top else min(cur + 1, top + backed)
-        if cur == top and top_at is None:
-            top_at = t
-        out.append((t, cur))
-        if mined(t, cur):
+        last_hi = hi
+        sent = cur
+        real = claim_cap(fees, c, t)                       # a non-final rung is refused: step down
+        if sent <= top:
+            sent = min(sent, real) if real is not None else None
+        elif c + 1 + 2 * sent > t + 1:
+            sent = max([j for j in range(top + 1, sent) if c + 1 + 2 * j <= t + 1] or [top])
+        if sent is None:
+            continue
+        if sent == top and top_at is None:                 # the top accepted (not refused non-final)
+            top_at = max(hi, conf)
+        out.append((t, sent))
+        if mined(t, sent):
             break
     return out
 
 
-def confirmed_tip(own, servers):
+def confirmed_tip(own, servers, held=-1):
     """TR-7: the confirmed tip and the seen tip. Each chain is a list of header ids by height (index =
     height), already checked to connect to the tower's chain and to pass the network's header rules.
-    The confirmed tip is the higher of the own node's tip and the highest height at which at least
-    two counted servers report the same header; the seen tip is the highest any one source reports.
-    Only the confirmed tip moves a rung; a seen tip above it only raises tip_unconfirmed."""
+    The confirmed tip is the highest of the own node's tip, the highest height at which at least two
+    counted servers report the same header, and `held`, the last confirmed tip (it holds there when
+    only one source answers; a reorg is the only way down). The seen tip is the highest any one
+    source reports. Fix round 4: the confirmed tip gates only the expensive steps (the last late
+    rung, backed and coin rungs); the high tip (high_tip) moves everything else."""
     agreed = -1
     for i, a in enumerate(servers):
         for b in servers[i + 1:]:
@@ -267,15 +296,36 @@ def confirmed_tip(own, servers):
             while h + 1 < min(len(a), len(b)) and a[h + 1] == b[h + 1]:
                 h += 1
             agreed = max(agreed, h)
-    tc = max(len(own) - 1 if own else -1, agreed)
-    ts = max([len(x) - 1 for x in servers] + ([len(own) - 1] if own else []))
+    tc = max(len(own) - 1 if own else -1, agreed, held)
+    ts = max([len(x) - 1 for x in servers if x] + ([len(own) - 1] if own else []) + [held])
     return tc, ts
 
 
+CLOCK_AFTER_MIN = 30        # TR-7's clock fallback: minutes with no new header before it starts
+CLOCK_BLOCK_MIN = 5         # one block per 5 minutes: twice the 10-minute target, so it runs ahead
+
+
+def clock_tip(h_last, minutes):
+    """TR-7's clock fallback: the last header height seen (h_last), `minutes` after it arrived. After
+    CLOCK_AFTER_MIN minutes with no new header from any source the tip advances one block per
+    CLOCK_BLOCK_MIN minutes of elapsed time. It feeds the high tip only (ordinary rungs)."""
+    return h_last + (minutes // CLOCK_BLOCK_MIN if minutes >= CLOCK_AFTER_MIN else 0)
+
+
+def high_tip(own, servers, clock=-1):
+    """TR-7's high tip: the highest height any counted source (own node or one server) reports with
+    checked headers, or the clock fallback, whichever is higher. It moves every ordinary step (claim
+    rungs, ordinary late rungs, G-6's wake); a stale, lagging or silent source cannot hold it down."""
+    return max([len(x) - 1 for x in servers if x] + ([len(own) - 1] if own else []) + [clock])
+
+
 def replaces(new, old, incr=INCR_RELAY):
-    """BIP 125 rules 3 and 4 between two spends of one outpoint, each (fee, vsize): the new one pays
-    at least the old fee plus the incremental fee on its own size. The node, not the tower, decides."""
-    return old is None or new[0] >= old[0] + math.ceil(incr * new[1])
+    """"Pays more" between two spends of one outpoint, each (fee, vsize) (fix round 4, rev373a L-12):
+    BIP 125 rules 3 and 4 (at least the old fee plus the incremental fee on the new size) AND a higher
+    feerate (rule 6 before cluster mempool; the feerate diagram after it). The two ladders of one
+    output differ in size (152 and 146 vB), so the fee alone is not enough. The node decides."""
+    return old is None or (new[0] >= old[0] + math.ceil(incr * new[1])
+                           and new[0] * old[1] > old[0] * new[1])
 
 
 def one_output(p, c, lh, market, x=None, y=None, y_dies=None, end=None):
@@ -294,8 +344,8 @@ def one_output(p, c, lh, market, x=None, y=None, y_dies=None, end=None):
         jy = late_rung(lf, lh, c, t, opens=c + LATE_W) if y and (y_dies is None or t < y_dies) else None
         sy = (lf[jy], LATE_VB) if jy is not None else None
         sends = [s for s in (sx, sy) if s]
-        if x == "both" and sx and sy:       # a holder of both sends the one that pays more
-            sends = [max(sx, sy)]
+        if x == "both" and sx and sy:       # a holder of both sends the one that pays more (L-12)
+            sends = [sx if sx[0] * sy[1] > sy[0] * sx[1] else sy]
         for s in sends:
             if replaces(s, pool):
                 pool = s
@@ -689,6 +739,111 @@ def checks():
     seq = claim_holder(fc, 0, 2 * topc, lambda t: 10_000, never, backed=BACKED_MAX, end=2 * topc + 2)
     c(all(j <= topc for _, j in seq),
       "a backed rung needs 2 confirmed blocks after the coinless top: a forged seen tip counts none")
+    # Fix round 4 (rev373a M-13, rev373b R3-M1): the height rule is asymmetric. Ordinary steps (claim
+    # rungs, ordinary late rungs, G-6's wake) follow the HIGH tip: the highest checked height any one
+    # source reports, or the clock fallback; only the last late rung and backed or coin rungs need the
+    # CONFIRMED tip (own node or two agreeing servers). The chain refuses an immature rung, and the
+    # holder steps down to the highest matured one.
+    C0 = 1_000
+    realc = [f"r{h}" for h in range(C0 + 200)]
+    def chains(t, stale_at=None, forged_ahead=0, own=False):
+        honest = realc[:t + 1]
+        other = realc[:stale_at + 1] if stale_at is not None else honest
+        if forged_ahead:
+            other = honest + [f"x{h}" for h in range(t + 1, t + 1 + forged_ahead)]
+        return (honest if own else None), [honest, other]
+    def views(stale_at=None, forged_ahead=0):
+        def v(t):
+            own, srv = chains(t, stale_at, forged_ahead)
+            return high_tip(own, srv), confirmed_tip(own, srv)[0]
+        return v
+    f15 = claim_fees(15_000)
+    at20 = lambda t, j: j < len(f15) and f15[j] >= 20 * CLAIM_VB
+    for stale in (C0 + 2, C0 + 4):
+        old = claim_holder(f15, C0, C0, lambda t: 20, at20, end=C0 + LATE_W,
+                           view=lambda t, s=stale: (confirmed_tip(*chains(t, s))[0],) * 2)
+        new = claim_holder(f15, C0, C0, lambda t: 20, at20, end=C0 + LATE_W, view=views(stale))
+        honest = claim_holder(f15, C0, C0, lambda t: 20, at20, end=C0 + LATE_W)
+        c(not at20(*old[-1]) and at20(*new[-1]) and new == honest,
+          f"M-13 / PS-H25: p = 15,000 at 20 sat/vB, two servers, one stale at c + {stale - C0}: round 3's "
+          f"confirmed tip freezes the climb past c + D; the high tip confirms it at c + {new[-1][0] + 1 - C0}, "
+          "as with two honest servers")
+    f22 = claim_fees(2_220)
+    top22 = len(f22) - 1
+    seq = claim_holder(f22, C0, C0, lambda t: 20, lambda t, j: False, backed=BACKED_MAX, end=C0 + LATE_W,
+                       view=views(C0 + 4))
+    c(all(j <= top22 for _, j in seq) and seq[-1][1] == top22,
+      "PS-H25: p = 2,220 at 20 sat/vB above its coinless top, one server stale: no backed rung without a "
+      "confirmed tip; the holder stays on the coinless top (the highest ordinary rung) and alerts")
+    seq = claim_holder(f22, C0, C0, lambda t: 20, lambda t, j: False, backed=BACKED_MAX, end=C0 + LATE_W)
+    c(any(j > top22 for _, j in seq), "the same with two honest servers: backed rungs follow G-2")
+    c(all(C0 + 1 + 2 * j <= t + 1 for t, j in seq),
+      "every backed rung sent is matured on the real chain (an immature one is refused and the holder steps down)")
+    # PS-H26: one of two servers lies high (132 headers ahead of the real tip)
+    lie = views(forged_ahead=132)
+    ok_cap = ok_nobacked = True
+    for p in (2_220, 15_000, 1_000_000):
+        f = claim_fees(p)
+        for rate in (0.5, 2, 60):
+            seq = claim_holder(f, C0, C0, lambda t: rate, lambda t, j: False, backed=BACKED_MAX,
+                               end=C0 + LATE_W, view=lie)
+            ok_cap &= all(j <= len(f) - 1 and j <= claim_cap(f, C0, t) for t, j in seq)
+            first_top = next((t for t, j in seq if j == len(f) - 1), None)
+            first_bk = next((t for t, j in seq if j > len(f) - 1), None)
+            ok_nobacked &= first_bk is None or first_bk >= first_top + 2 + 132
+    c(ok_cap and ok_nobacked,
+      "PS-H26: a server lying 132 blocks high never gets a claim rung above the real matured rung; a backed rung "
+      "only 2 confirmed blocks after the top was sent at the liar's height (later than with honest servers)")
+    m30 = lambda t, j: j < len(f15) and f15[j] >= 30 * CLAIM_VB
+    hon = claim_holder(f15, C0, C0 + 40, lambda t: 2, m30, end=C0 + LATE_W)
+    jump = claim_holder(f15, C0, C0 + 40, lambda t: 2, m30, end=C0 + LATE_W,
+                        view=lambda t: (t + 132 if t > C0 + 40 else t, t))
+    c(f15[jump[-1][1]] <= 15_000 - KEEP and f15[jump[-1][1]] > f15[hon[-1][1]] and jump[-1][0] < hon[-1][0],
+      f"PS-H26, the liar's gain: a holder with a low reading (2 sat/vB) in a 30 sat/vB market climbs to rung "
+      f"{hon[-1][1]} ({f15[hon[-1][1]]:,} sat); a server jumping 132 blocks sends it to the real matured cap, "
+      f"rung {jump[-1][1]} ({f15[jump[-1][1]]:,} sat): at most p - 330, as in a spike")
+    fl15 = late_fees(15_000)
+    lts = [late_rung(fl15, C0, C0, lie(t)[0], opens=C0 + LATE_W, tc=lie(t)[1]) for t in range(C0, C0 + 132)]
+    c(all(j is not None and j < len(fl15) - 1 for j in lts) and max(lts) == max(send_set(fl15, LATE_VB)[:-1]),
+      "PS-H26: the liar moves a late ladder at most to its cut rung (half V), never to V - 330 before the "
+      "confirmed tip reaches c + 132")
+    c(late_rung(fl15, C0, C0, C0 + 140, opens=C0 + LATE_W, tc=C0 + 50) == max(send_set(fl15, LATE_VB)[:-1]),
+      "the last late rung unconfirmed (one server stale): the holder sends the highest ordinary rung")
+    # PS-H27: both servers down from c + 5, the phone asleep; blocks every 10 minutes; a broadcast-only
+    # path (a further server's or the network's) returns at c + 40
+    dn = C0 + 5
+    clk = lambda t: (clock_tip(dn, (t - dn) * 10), dn) if t > dn else (t, t)
+    c(all(clock_tip(dn, (t - dn) * 10) >= t for t in range(dn + 3, dn + 200)),
+      "PS-H27: at 10-minute blocks the clock fallback (one block per 5 minutes after 30 minutes) is never "
+      "behind the real tip once it starts")
+    back = lambda t, j: t >= C0 + 40 and at20(t, j)
+    with_clock = claim_holder(f15, C0, C0, lambda t: 20, back, end=C0 + LATE_W, view=clk)
+    frozen = claim_holder(f15, C0, C0, lambda t: 20, back, end=C0 + LATE_W,
+                          view=lambda t: (min(t, dn), min(t, dn)))
+    c(with_clock[-1][0] == C0 + 40 and back(*with_clock[-1]) and not back(*frozen[-1]),
+      "PS-H27: with the clock the first send on the returned path is the real matured rung and confirms at "
+      "c + 41; frozen at the last header (c + 5) it would never clear 20 sat/vB")
+    c(all(j <= len(f15) - 1 for _, j in claim_holder(f15, C0, C0, lambda t: 500, lambda t, j: False,
+                                                     backed=BACKED_MAX, end=C0 + LATE_W, view=clk)),
+      "PS-H27: the clock never sends a backed rung (they need the confirmed tip)")
+    c(all(late_rung(fl15, C0, C0, clk(t)[0], opens=C0 + LATE_W, tc=clk(t)[1]) != len(fl15) - 1
+          for t in range(C0, C0 + LATE_W)),
+      "PS-H27: the clock never sends the last late rung")
+    c(clock_tip(dn, 29) == dn and clock_tip(dn, 30) == dn + 6,
+      "the clock fallback starts after 30 minutes with no new header")
+    tcs, _ = confirmed_tip(None, [realc[:C0 + 10]], held=C0 + 4)
+    c(tcs == C0 + 4, "one source answering: the confirmed tip holds at the last confirmed height (rev373b R3-M1)")
+    # rev373a L-12: "pays more" across the two ladders is fee AND feerate
+    ok_fr = True
+    for v in (2_220, 15_000, 100_000, 1_000_000):
+        for a in claim_fees(v):
+            for b in late_fees(v):
+                for new, old in (((a, CLAIM_VB), (b, LATE_VB)), ((b, LATE_VB), (a, CLAIM_VB))):
+                    if replaces(new, old):
+                        ok_fr &= new[0] / new[1] > old[0] / old[1] and new[0] >= old[0] + math.ceil(0.1 * new[1])
+    c(ok_fr, "L-12: across claim and late rungs at 2,220 to 1,000,000, a replacement has the higher fee and feerate")
+    c(not replaces((187_645, CLAIM_VB), (186_880, LATE_VB)),
+      "L-12: claim rung 23 (187,645 sat, 152 vB) does not replace late rung 7 (186,880 sat, 146 vB)")
     # rev373a L-11: the fallback O needs W = D = D_late; at D_late = 72 (R = 6) with W = 144 it is
     # the terms' c + W, and the last rung still waits for the final k blocks before c + W
     f6 = late_fees(100_000)[:5] + [late_fees(100_000)[-1]]

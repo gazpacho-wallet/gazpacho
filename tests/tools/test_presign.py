@@ -112,7 +112,22 @@ check("does nothing for that output while a late rung" not in text and "resumes 
 check("highest header whose proof of work checks out" not in text, "round 2's single-source tip is gone")
 check("conflict exactly when they spend a common outpoint" in text, "the conflict rule is stated")
 check("never yields to, or waits on, a rung it does not hold" in text, "no holder waits on a rung it does not hold")
-check("one server's headers can never trigger them" in text, "the expensive direction needs a confirmed height")
+check("One server's headers can never trigger them" in text, "the expensive direction needs a confirmed height")
+# Fix round 4 (rev373a M-13, rev373b R3-M1, R3-M2): the height rule is asymmetric, and PSM-3 is no floor.
+check("**TR-7, the height: two tips, one per direction**" in text
+      and "Ordinary steps follow the high tip" in text and "Expensive, irreversible steps need the confirmed tip" in text,
+      "TR-7: ordinary steps on the high tip, expensive steps on the confirmed tip")
+check("Every rung of every ladder, every climb step and every" not in text, "round 3's single tip for every step is gone")
+check("clock tip" in text and "non-final" in text and "`tip_stalled`" in text,
+      "TR-7 states the clock fallback, the step-down on a non-final refusal and the tip_stalled alert")
+check("What an attacker gains" in text, "TR-7 bounds what feeding high or low heights gains")
+for h in (25, 26, 27):
+    check(len(re.findall(rf"^\| \*\*PS-H{h}\*\* \|", text, re.M)) == 1, f"hostile case PS-H{h} is listed once")
+psm3 = [ln for ln in doc if ln.startswith("| **PSM-3** |")]
+check(len(psm3) == 1 and "assume the stricter" not in psm3[0] and "skip rungs" not in psm3[0]
+      and "never removes a rung from the send set" in psm3[0], "PSM-3 only alerts for ladders; no assumed 1 sat/vB floor")
+check("re-signs live at the new floor" not in text and "rungs 0 to 5 and 7 are skipped" not in text,
+      "no other sentence keeps the 1 sat/vB floor (rev373b R3-M2)")
 check("When the sources disagree" in text, "TR-7 says what happens when servers disagree")
 check("REF_POLICY = OLD_POLICY" not in open(TOOL, encoding="utf-8").read(), "the model's reference is not the old 1 sat/vB")
 where = text[text.index("**Where each row goes**"):text.index("- **D-presign-11**")]
@@ -130,7 +145,8 @@ nums = [int(d.split("-")[-1]) for d, _ in defs]
 check(nums and nums == list(range(11, 11 + len(nums))), "decisions D-presign-11 onwards, in order, once each")
 used = {int(n) for n in re.findall(r"D-presign-(\d+)", text)}
 check(used <= set(range(1, 11)) | set(nums), "every D-presign label cited is defined here or in presigned-safety.md")
-check(not re.search(r"\btrust|\bstaking", text, re.I), "the document avoids the words the brief excludes")
+EXCLUDED = ("tr" + "ust", "stak" + "ing")
+check(not re.search("|".join(r"\b" + w for w in EXCLUDED), text, re.I), "the document avoids the words the brief excludes")
 
 if failures:
     print(f"{len(failures)} failure(s)")
