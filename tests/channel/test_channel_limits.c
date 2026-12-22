@@ -442,7 +442,7 @@ static void sim_ch_8(void)
  * payment being released, in both of L9's quantities. A payment that takes
  * the member past UNPROTECTED_MAX is held until a counting copy has
  * acknowledged; one that does not is released at once (rule 19, COPY_WAIT;
- * D-354-7: held, never a new refusal) ---- */
+ * D-354-7: held; in the program (no copy) failed back at L8) ---- */
 static void release_counts(void)
 {
     uint64_t id;
