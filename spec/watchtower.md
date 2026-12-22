@@ -225,6 +225,30 @@ Every stored blob carries `retain_until` (a block height). A tower MUST keep a b
 
 **Rationale.** Without the payout backup, a member whose device is lost before E while the host is gone, after publishing its path to the leaf kickoff, cannot spend its channel or spare output: only its device held those payouts and its leaf transaction (DESIGN-2-BUILD RD2-13). Holding them encrypted costs nothing in trust or privacy. Publishing them would also end the revoked-state window for an absent member by spending the channel output at E (2.5), which is why it is proposed; whether that is worth the privacy cost is the owner's call.
 
+### 2.7 Late blobs: the late-host sweep (LH-1; 2026-12-22; TENTATIVE)
+
+**[TENTATIVE: built on the owner's WORKING ASSUMPTION 5 of 2026-12-22 (D-chat-20, D-chat-25, D-chat-26); not owner-reviewed; nothing here is locked.]** SAFE lane (`exit.md` 4.4b, LHR-5; `channel.md` 4.7).
+
+**What it is.** On an LH-1 channel the member signs, at each update, late ladders that take the host's `to_local` and each untrimmed host-offered payment output of the host commitment it is about to co-sign, once that commitment confirms after the hard deadline. A **late blob** (`store` with `blob_kind` **3**) carries them for one current or unrevoked host commitment, the way a state blob carries the penalties of a revoked one.
+
+**Locator and encryption:** as 2.1, with T the txid of that host commitment (fixed when the member co-signs it). The tower can read it only once T is on chain.
+
+**Plaintext:** as 2.2's record list, padded with kind 0 to `late_blob_size`, the size of five ladders of R = 12 rungs as complete transactions (about 18 kB, within `max_blob`), so a blob reveals nothing about the number of payments. Records: kind 1, one late rung (a complete, signed transaction), repeated per rung of each ladder, in order of lock time; kind 2, the host's per-commitment point for T (33 bytes) encrypted to the member: ChaCha20-Poly1305 with key TH("gazpacho/late-point", `backup_root` ‖ T) (`docs/notes/keys.md` 13; the backup root is found from the seed alone), nonce 12 zero bytes, no associated data. So a member restoring from its seed and any one tower can rebuild a live sweep (`safety-rule.md` C12's late-sweep exception). The tag is new, to be registered in `PROTOCOL.md` 8.2 with the code.
+
+**The tower's action.** When T confirms, a tower holding a late blob for T broadcasts each rung as it becomes valid (from L + 1, or L_h + 1 for a payment output), the earliest valid rungs first, and rebroadcasts until one rung per output is buried. The rungs are anchorless and pay their own fee from the swept value: **the tower spends nothing**. Their lock times fall after the hard deadline, so a punctual commitment's outputs are never touched by them before the host's own paths open.
+
+**Retention and deletion.** A tower MUST keep a late blob it acknowledged until the member deletes it or its `retain_until` passes; the member sets `retain_until` to at least E + D_late + max(W, D) of the factory. **A tower MUST NOT replace a late blob by channel or slot**: a new commitment has a new T, so its blob is a new item, and the older commitment's blob stays (the parking hole of `exit.md` LHR-3 is exactly a commitment the host never revoked). **The member deletes a late blob (`delete`) only once it holds that commitment's revocation secret**, and never in one batch with other blobs. This is the stated exception to 9's "let blobs expire rather than delete them"; a member MAY instead let every late blob expire at `retain_until`, at about 6 to 18 kB per update per tower (D-lh1spec-11).
+
+**The non-host tower, and the soft gate** (LHR-5; ruling 10, D-lh1spec-11). A late blob counts for the gate only at a tower not run by the member's host. The default tower is never a host's tower (register rows 265 and 106, G19); on signet the project runs both until separate operators exist (row 280). The member sends its partial signature on the host commitment T only after such a tower answered `stored` for T's late blob, or after `LATE_ACK_TIMEOUT_S` (30 s, proposed) with "late-host protection off" journaled for that update. The gate never blocks or fails a payment.
+
+**Fetch by hint.** `backup_read` (kind 42, anyone) on T's locator also returns the late blobs held under it, from every session; no new message is needed. A restoring member that sees T confirmed asks each tower it knows and decrypts the point record with its backup root. Anyone who sees T on chain can read a late blob anyway, so the request needs no session key, which a restored wallet of a new epoch could not use (`safety-rule.md` C12). Rate limits as `backup_read` (11).
+
+**What a tower learns** (9): the same as for state blobs before T confirms, **plus** which late blobs belong to one session and when its updates happen, if the member deletes them at revocation; after T confirms, that T is a late host commitment, and the member's `payout_script`.
+
+**Requirements.** A tower that accepts `blob_kind` 3 MUST follow this section; one that does not refuses the store with reason 12 `bad_request` and does not count for the gate. A member MUST store each late blob with at least one non-host tower and SHOULD store it with every tower it uses.
+
+**Rationale.** A tower publishes the late sweep for free, as it publishes penalties; a tower run by the host will not, which is why the gate names a non-host tower. Keeping every unrevoked commitment's blob closes the parking hole; encrypting the point to the backup root makes a seed plus one tower enough to sweep live.
+
 ## 3. Messages
 
 ### 3.1 Transport and sessions
@@ -240,12 +264,12 @@ A **session** is a key the member's signer derives for one tower and one factory
 | `tower_terms_request` | member | — | `tower_terms` |
 | `tower_terms` | tower | network (signet, testnet or regtest; a tower MUST refuse mainnet while Gazpacho does); `max_blob` (u32, bytes); `max_blobs_per_session` (u32); `max_retention` (u32, blocks); `max_sessions_per_connection` (u16); `price` (0 in 1.0.0) | — |
 | `session_open` | member | session public key; `state_blob_size` (u32, 2.2); signature by the session key over TH("gazpacho/tower-session", tower key ‖ session key ‖ u32 state_blob_size) | `session_opened` or `tower_reject` |
-| `store` | member | session key; `kind` (u8: 1 = state blob, 2 = backup blob); `locator` (16 bytes); `retain_until` (u32); `encrypted_blob`; signature by the session key over TH("gazpacho/tower-store", locator ‖ kind ‖ u32 retain_until ‖ SHA256(encrypted_blob)) | `stored` (5) or `tower_reject` |
+| `store` | member | session key; `kind` (u8: 1 = state blob, 2 = backup blob, 3 = late blob on an LH-1 channel, 2.7); `locator` (16 bytes); `retain_until` (u32); `encrypted_blob`; signature by the session key over TH("gazpacho/tower-store", locator ‖ kind ‖ u32 retain_until ‖ SHA256(encrypted_blob)) | `stored` (5) or `tower_reject` |
 | `extend` | member | session key; locator; new `retain_until`; session signature over TH("gazpacho/tower-extend", tower key ‖ session key ‖ locator ‖ u32 retain_until). The tower MUST refuse a value lower than the one it holds | `stored` or `tower_reject` |
 | `delete` | member | session key; locator; session signature over TH("gazpacho/tower-delete", tower key ‖ session key ‖ locator) | `deleted` or `tower_reject` |
 | `check` | member | session key; locator; a fresh 32-byte `challenge`; session signature over TH("gazpacho/tower-query", tower key ‖ session key ‖ challenge ‖ locator) | `checked` (6): `SHA256(challenge ‖ encrypted_blob)`, or "none", signed by the tower |
 | `tower_status_request` | member | session key; a fresh 32-byte `challenge`; session signature over TH("gazpacho/tower-query", tower key ‖ session key ‖ challenge ‖ 16 zero bytes) | `tower_status` (6) |
-| `backup_read` | anyone | locator | `backup_blob`: every backup blob held under that locator, from every session, or "none" (2.4) |
+| `backup_read` | anyone | locator | `backup_blob`: every backup blob held under that locator, from every session, or "none" (2.4); on a late blob's locator, every late blob under it (2.7, LH-1) |
 | `tower_reject` | tower | the request's locator if any; reason (u16, 3.3); optional text | — |
 
 ### 3.3 Reasons
@@ -449,7 +473,7 @@ A member's wallet MUST work, with the cap of `exit.md` CH-20 (a), when no tower 
 
 **Requirements.**
 - A member MUST use a separate session per tower and factory, and SHOULD reach towers over Tor where it can.
-- A member SHOULD let blobs expire rather than delete them (2.5), and MUST NOT delete a factory's blobs in one batch.
+- A member SHOULD let blobs expire rather than delete them (2.5), and MUST NOT delete a factory's blobs in one batch. Late blobs (2.7) are the stated exception: deleting one at its commitment's revocation shows the tower which late blobs belong to one session and when its updates happen; letting them expire avoids that at about 6 to 18 kB per update.
 - When the person chooses a folder (`exit.md` CH-20), the wallet MUST say, before the first write: "Whoever stores this folder (your cloud provider, for example) cannot read it, but can see when you make payments and roughly how many."
 - A tower MUST NOT publish, sell or share what it stores or learns, and SHOULD keep connection logs no longer than it needs for rate limiting.
 

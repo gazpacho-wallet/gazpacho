@@ -4687,3 +4687,228 @@ for (r_, k_), want in SO_Q13.items():
     assert so_bump_at(100, r_, so_vsize(k_)) == want, (r_, k_)
 print("  SOLO-Q13 o on the channel payout 457 at 2 sat/vB, 4,687 at 20; on a tree payout 539 and 5,543")
 print("== SOLO done")
+
+
+# ============================================================== LH-1 =========
+# Section LH (job lh1spec, 2026-12-22; TENTATIVE on the owner's WORKING
+# ASSUMPTION 5): the late-host rule of spec/exit.md 4.4b and spec/channel.md 4.7.
+# LH-1 dates, LH-2 heights, LH-3 the three script trees (test keys), LH-4 record
+# 24's bound, LH-5 storage per update, LH-6 the late sweep's size, LH-7 a late
+# ladder and one signed rung. The scripts reuse tools/channel_ref.py's builders,
+# so the unchanged leaves are byte for byte the channel's.
+import os as _lh_os
+import sys as _lh_sys
+_lh_sys.path.insert(0, _lh_os.path.dirname(_lh_os.path.abspath(__file__)))
+import channel_ref as LR  # noqa: E402
+
+LH_B, LH_A, LH_M, LH_MH, LH_STOP, LH_LAG = 3, 6, 14, 8, 6, 2   # exit.md 4.3, signet
+LH_W, LH_D, LH_DLATE, LH_SHOST, LH_SMAX, LH_PAD = 144, 144, 144, 72, 144, 3
+LH_NOTICE = 144                                               # FORCE_NOTICE_LEAD
+
+
+def lh_floor(B=LH_B, A=LH_A, MH=LH_MH):
+    return 1 + (B - 1) + A + MH
+
+
+def lh_shift(s_host=LH_SHOST, dlate=LH_DLATE):
+    return dlate + s_host - (LH_B - 1) - LH_MH
+
+
+def lh_dates(d, s_host=LH_SHOST, dlate=LH_DLATE):
+    """Offsets before E (positive numbers) of exit.md 4.4b.2, whole path missing (n_host = d + 1)."""
+    n = d + 1
+    force = dlate + s_host + n * LH_A
+    old_force = (LH_B - 1) + n * LH_A + LH_MH                  # 4.4a
+    return {"force_by": force, "stop": force + LH_STOP, "notice": force + LH_NOTICE,
+            "placement": (d + 1) * LH_A + dlate + s_host, "old_force_by": old_force,
+            "shift": force - old_force}
+
+
+assert lh_floor() == 17 and lh_shift() == 206 and lh_shift(17) == 151 and lh_shift(144) == 278
+LH_TABLE = {1: (228, 234, 372, 228, 22), 2: (234, 240, 378, 234, 28), 3: (240, 246, 384, 240, 34),
+            4: (246, 252, 390, 246, 40)}
+for d_, want in LH_TABLE.items():
+    x = lh_dates(d_)
+    assert (x["force_by"], x["stop"], x["notice"], x["placement"], x["old_force_by"]) == want, (d_, x)
+    assert x["shift"] == 206 and x["placement"] == so_dates(d_)["placement"] + 206
+print("\n== section LH (exit.md 4.4b, channel.md 4.7; TENTATIVE): the late-host rule, LH-1")
+print(f"  LH-1 S_HOST_FLOOR = 1 + (B - 1) + A + M_host = {lh_floor()}; shift = D_late + S_host - (B - 1) - M_host ="
+      f" {lh_shift()} at S_host 72 ({lh_shift(17)} at the floor, {lh_shift(144)} at 144)")
+for d_ in (1, 2, 3, 4):
+    x = lh_dates(d_)
+    print(f"  LH-1 depth {d_}: host_force_by = E - {x['force_by']}, host_stop_credit = E - {x['stop']},"
+          f" host_notice_at = E - {x['notice']}, placement E - E_wd >= {x['placement']}"
+          f" (4.4a: host_force_by E - {x['old_force_by']}; shift {x['shift']})")
+
+
+def lh_heights(E, D=LH_D, W=LH_W, dlate=LH_DLATE, s_host=LH_SHOST, d=2):
+    L = E + W - dlate - 1
+    Lh = E + D - dlate - 1
+    h_max = Lh - (LH_B - 1) - LH_A - LH_MH
+    h_host = E + D - dlate - s_host
+    stop = E - lh_dates(d, s_host, dlate)["stop"]
+    return {"L": L, "L_h": Lh, "hard": E - dlate - 1, "commit_by": E - dlate - s_host,
+            "H_max": h_max, "H_host": h_host, "c_cap": h_host - stop - LH_PAD,
+            "timeout_by": Lh - (LH_B - 1) - LH_MH, "close_ask_by": E - lh_dates(d, s_host, dlate)["force_by"] - LH_LAG}
+
+
+def lh_first(c, E, W=LH_W, dlate=LH_DLATE):
+    """(who moves first on to_local, blocks alone) for a host commitment confirmed in block c."""
+    host_open, late_open = c + W, E + W - dlate            # first blocks each leaf is valid in
+    if host_open < late_open:
+        return "host", late_open - host_open
+    if host_open == late_open:
+        return "race", 0
+    return "member", host_open - late_open
+
+
+LH_E = 300_000
+hh = lh_heights(LH_E)
+assert (hh["L"] - LH_E, hh["L_h"] - LH_E, hh["hard"] - LH_E, hh["commit_by"] - LH_E) == (-1, -1, -145, -216)
+assert (hh["H_max"] - LH_E, hh["H_host"] - LH_E, hh["c_cap"], hh["timeout_by"] - LH_E) == (-17, -72, 165, -11)
+assert hh["H_host"] == hh["H_max"] - (LH_SHOST - lh_floor())
+h288 = lh_heights(LH_E, D=288)
+assert (h288["L_h"] - LH_E, h288["H_max"] - LH_E, h288["H_host"] - LH_E, h288["c_cap"]) == (143, 127, 72, 309)
+assert [lh_heights(LH_E, d=k)["c_cap"] for k in (1, 2, 3, 4)] == [159, 165, 171, 177]
+assert lh_first(LH_E - 216, LH_E) == ("host", 72) and lh_first(LH_E - 145, LH_E) == ("host", 1)
+assert lh_first(LH_E - 144, LH_E) == ("race", 0) and lh_first(LH_E - 143, LH_E) == ("member", 1)
+assert lh_first(LH_E, LH_E) == ("member", 144) and lh_first(LH_E + 5, LH_E) == ("member", 149)
+# the host's offered timeout at h = H_host on a punctual commitment: valid by H_host, slack S_host - floor
+assert (hh["L_h"] + 1) - (hh["H_host"] + LH_A + (LH_B - 1) + LH_MH + 1) == LH_SHOST - lh_floor() == 55
+print(f"  LH-2 at E = {LH_E:,}, D = W = D_late = 144, S_host 72, d = 2: L = L_h = E - 1; hard deadline E - 145;"
+      f" host_commit_by E - 216; H_max E - 17; H_host E - 72; PM-2 cap on c = 165 (d = 1 to 4: 159, 165, 171, 177);"
+      f" offered timeout confirmed by E - 11; close_ask_by E - {LH_E - hh['close_ask_by']}")
+print("  LH-2 at D = 288: L_h = E + 143, H_max = E + 127, H_host = E + 72, cap on c = 309")
+print("  LH-2 who moves first on to_local (c: who, blocks alone): E - 216: host 72; E - 145: host 1;"
+      " E - 144: race; E - 143: member 1; E: member 144; E + 5: member 149")
+
+# --- LH-3: the three trees on an LH-1 host commitment (test keys; derived keys taken as given) ---
+def lh_k(label):
+    return LR.ser(LR.pub(test_key("lh1 " + label)))
+
+
+LH_KEYS = {n: lh_k(n) for n in ("local_delayedpubkey", "revocation_pubkey", "late_key", "local_htlcpubkey",
+                                 "remote_htlcpubkey", "K")}
+LH_PH = hashlib.sha256(b"lh1 test preimage").digest()
+
+
+def lh_late(late33, height):
+    return LR.push(late33[1:]) + LR.OP_CHECKSIGVERIFY + LR.num(height) + LR.OP_CLTV
+
+
+def lh_tree3(depth1, a, b, internal_x):
+    """(output key, root, {script: control-block path}) for depth1 at depth 1 and (a, b) at depth 2."""
+    l1, la, lb = LR.tapleaf(depth1), LR.tapleaf(a), LR.tapleaf(b)
+    br = LR.tapbranch(la, lb)
+    root = LR.tapbranch(l1, br)
+    out, parity = LR.taproot(internal_x, root)
+    return out, parity, root, {depth1: [br], a: [lb, l1], b: [la, l1]}
+
+
+K_ = LH_KEYS
+s_delay = LR.s_delay(K_["local_delayedpubkey"], LH_W)
+s_rev = LR.s_revoke(K_["local_delayedpubkey"], K_["revocation_pubkey"])
+s_late = lh_late(K_["late_key"], hh["L"])
+assert len(s_late) == 39 and s_late[0] == 0x20 and s_late[33] == 0xad and s_late[-1] == 0xb1
+tl_out, tl_par, tl_root, tl_paths = lh_tree3(s_delay, s_rev, s_late, LR.NUMS_X)
+s_succ = LR.s_offered_success(K_["remote_htlcpubkey"], LH_PH)
+s_tout = LR.s_offered_timeout(K_["local_htlcpubkey"], K_["remote_htlcpubkey"])
+s_latep = lh_late(K_["late_key"], hh["L_h"])
+of_out, of_par, of_root, of_paths = lh_tree3(s_succ, s_tout, s_latep, K_["revocation_pubkey"][1:])
+s_rem = LR.s_to_remote(K_["K"])
+rem_out, _ = LR.taproot(LR.NUMS_X, LR.tapleaf(s_rem))
+print("  LH-3 test keys: sha256('gazpacho test key: lh1 <name>') mod n, taken directly as the derived keys:")
+for n_, k_ in LH_KEYS.items():
+    print(f"    {n_:20s} = {k_.hex()}")
+print(f"  LH-3 payment_hash = sha256('lh1 test preimage') = {LH_PH.hex()}")
+print(f"  LH-3 host to_local, E = {LH_E:,} (L = {hh['L']:,}), W = 144:")
+print(f"    delay leaf (depth 1)  {s_delay.hex()}  hash {LR.tapleaf(s_delay).hex()}")
+print(f"    revoke leaf (depth 2) {s_rev.hex()}  hash {LR.tapleaf(s_rev).hex()}")
+print(f"    late leaf (depth 2)   {s_late.hex()}  hash {LR.tapleaf(s_late).hex()}")
+print(f"    merkle root {tl_root.hex()}; scriptPubKey {LR.p2tr(tl_out).hex()}")
+print(f"  LH-3 host-offered payment (internal key revocation_pubkey), L_h = {hh['L_h']:,}:")
+print(f"    success leaf (depth 1) {s_succ.hex()}")
+print(f"    timeout leaf (depth 2) {s_tout.hex()}")
+print(f"    late leaf (depth 2)    {s_latep.hex()}")
+print(f"    merkle root {of_root.hex()}; scriptPubKey {LR.p2tr(of_out).hex()}")
+print(f"  LH-3 member's to_remote on the host's commitment (CN-D4 (b)): leaf {s_rem.hex()};"
+      f" scriptPubKey {LR.p2tr(rem_out).hex()}")
+
+# --- LH-4: record 24's solo upper bound with the shift (messages.md 7.2) ---
+def lh_r24_upper(T, F, life, wd, D, s_host=None):
+    old = T + F + life + wd + (LH_B - 1) + (D + 1) * LH_A + LH_M + 6
+    if s_host is None:
+        return old
+    return T + F + life + wd + (D + 1) * LH_A + LH_DLATE + s_host + (LH_M - LH_MH) + 6
+
+
+def lh_s_ok(s_host, smax=LH_SMAX):
+    return lh_floor() <= s_host <= smax
+
+
+T_, F_, LIFE_, WD_ = 250_000, 36, 4_320, 432
+E_place = T_ + F_ + LIFE_ + WD_ + lh_dates(2)["placement"]          # the host's LH-1 placement, D = 2
+assert lh_r24_upper(T_, F_, LIFE_, WD_, 2, 72) - lh_r24_upper(T_, F_, LIFE_, WD_, 2) == 206
+assert lh_r24_upper(T_, F_, LIFE_, WD_, 2, 72) - E_place == 12 == LH_M - LH_MH + 6
+assert E_place > lh_r24_upper(T_, F_, LIFE_, WD_, 2)                  # the old bound refuses it
+assert [lh_s_ok(s) for s in (16, 17, 72, 144, 145)] == [False, True, True, True, False]
+print(f"  LH-4 T = {T_:,}, F 36, lifetime 4,320, wind-down 432, D = 2, S_host 72: the host places E = {E_place:,};"
+      f" old upper bound {lh_r24_upper(T_, F_, LIFE_, WD_, 2):,} (refuses it, reason 9); LH-1 bound"
+      f" {lh_r24_upper(T_, F_, LIFE_, WD_, 2, 72):,} (slack 12, as today); S_host 16 and 145 refused, 17 to 144 accepted")
+
+# --- LH-5: storage per update ---
+LH_POINT, LH_PAY_ENTRY, LH_MAX_PAY, LH_UNREVOKED, LH_R = 33, 32 + 8 + 4, 4, 2, LH_DLATE // 12
+assert LH_UNREVOKED * (LH_POINT + LH_MAX_PAY * LH_PAY_ENTRY) == 418
+assert LH_R * (1 + LH_MAX_PAY) == 60
+
+# --- LH-6: the late sweep's size, built ---
+def lh_sweep(prev, vout, value, path, script, parity, internal_x, locktime, fee, payout_spk, sig=b"\x00" * 64):
+    cb = bytes([0xc0 | parity]) + internal_x + b"".join(path)
+    return {"version": 2, "ins": [(prev, vout, 0xFFFFFFFD, [sig, script, cb])],
+            "outs": [(value - fee, payout_spk)], "locktime": locktime}
+
+
+LH_PAYOUT = LR.bip86_script(lh_k("payout"))
+prev_ = hashlib.sha256(b"lh1 host commitment").digest()
+v_late = LR.vsize(lh_sweep(prev_, 0, 100_000, tl_paths[s_late], s_late, tl_par, LR.NUMS_X, hh["L"], 0, LH_PAYOUT))
+v_delay_now = LR.vsize(lh_sweep(prev_, 0, 100_000, [LR.tapleaf(s_rev)], s_delay, 0, LR.NUMS_X, 0, 0, LH_PAYOUT))
+v_delay_lh = LR.vsize(lh_sweep(prev_, 0, 100_000, tl_paths[s_delay], s_delay, tl_par, LR.NUMS_X, 0, 0, LH_PAYOUT))
+v_rev_now = LR.vsize(lh_sweep(prev_, 0, 100_000, [LR.tapleaf(s_delay)], s_rev, 0, LR.NUMS_X, 0, 0, LH_PAYOUT,
+                              sig=b"\x00" * 64))
+v_rev_lh = LR.vsize(lh_sweep(prev_, 0, 100_000, tl_paths[s_rev], s_rev, tl_par, LR.NUMS_X, 0, 0, LH_PAYOUT))
+assert v_late == 146, v_late
+assert v_delay_lh == v_delay_now and v_rev_lh == v_rev_now + 8
+print(f"  LH-5 backup per channel <= 2 x (33 + 4 x 44) = 418 bytes; member signatures per update <= R x 5 = 60 (R = 12)")
+print(f"  LH-6 late sweep {v_late} vB (one input through the late leaf at depth 2, 39-byte leaf, one P2TR output);"
+      f" the host's delay-leaf sweep {v_delay_lh} vB with or without the late leaf; the revoke-leaf spend"
+      f" {v_rev_now} -> {v_rev_lh} vB (+8)")
+
+# --- LH-7: a late ladder (exit.md LHR-4) and its last rung, signed with the test late key ---
+def lh_ladder(V, v=v_late, R=LH_R, k=12, base=0):
+    rungs = []
+    for j in range(R):
+        fee = V - 330 if j == R - 1 else min(-(-10 * (2 ** j) * v // 1), V // 2)
+        rungs.append((base + j * k, fee))
+    return rungs
+
+
+lad = lh_ladder(100_000, base=hh["L"])
+assert [f for _, f in lad] == [1_460, 2_920, 5_840, 11_680, 23_360, 46_720] + [50_000] * 5 + [99_670]
+assert lad[0][0] == hh["L"] and lad[-1][0] == hh["L"] + 132 and lad[-1][0] < LH_E + LH_W - 1
+lad15 = lh_ladder(15_000, base=hh["L"])
+assert [f for _, f in lad15] == [1_460, 2_920, 5_840] + [7_500] * 8 + [14_670]
+lt_, fee_ = lad[-1]
+tx_ = lh_sweep(prev_, 0, 100_000, tl_paths[s_late], s_late, tl_par, LR.NUMS_X, lt_, fee_, LH_PAYOUT)
+late_sk = test_key("lh1 late_key")
+sh_ = LR.sighash(tx_, [(100_000, LR.p2tr(tl_out))], 0, 0, leaf=LR.tapleaf(s_late))
+sig_ = LR.schnorr_sign(sh_, late_sk, bytes(32))
+assert LR.schnorr_verify(sh_, LR.xonly(LR.pub(late_sk)), sig_)
+tx_["ins"][0] = (prev_, 0, 0xFFFFFFFD, [sig_, s_late, tx_["ins"][0][3][2]])
+assert LR.vsize(tx_) == 146
+print("  LH-7 the late ladder on V = 100,000 (lock times L + 12j): fees " + ", ".join(f"{f:,}" for _, f in lad)
+      + "; on V = 15,000: " + ", ".join(f"{f:,}" for _, f in lad15))
+print(f"  LH-7 its last rung (lock time {lt_:,}, fee {fee_:,}, 330 to the payout script), prevout"
+      f" sha256('lh1 host commitment'):0, signed with the test late key, aux 32 zero bytes:")
+print(f"    txid {LR.txid(tx_)[::-1].hex()}")
+print(f"    {LR.tx_ser(tx_).hex()}")
+print("== LH done")
