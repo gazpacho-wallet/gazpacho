@@ -4,9 +4,9 @@ Read-only scripts behind `docs/design-2026-12/FEE-TIMING.md`. They read saved co
 
 - `fetch_blocks.py <out.csv> <first> <last> [stride] [workers]`: block-level medians and fee ranges from `/api/v1/blocks/<h>` (15 blocks a call; one chunk in every `stride`); resumable.
 - `usd.py`: section 1, the reserves in dollars (arithmetic only).
-- `regimes.py <frall.json> <blocks.csv> [fr3y.json]`: section 2, the share of time above each rate, the longest stretches, L72 and the spike catalogue.
-- `season.py <blocks.csv> [first_year last_year]`: section 3, the hour-of-week heatmaps (ET and UTC), the stability by year, the spike onsets, the saving from scheduling, the payouts at R and the aim of E.
-- `monitor.py <blocks.csv> <stats.json> <frall.json>`: section 4, `classify()` (the five levels), persistence, and the mempool-depth warning.
+- `regimes.py <frall.json> <blocks.csv> [fr3y.json]`: section 2, the share of time above each rate, the longest stretches, L72 (at L and 2L), how long stretches last (for M_spike) and the spike catalogue.
+- `season.py <blocks.csv> [first_year last_year]`: section 3, the hour-of-week heatmaps (ET and UTC), the stability by year, the spike onsets (raw, and held for 3 chunks), the saving from scheduling, the payouts at R and the aim of E.
+- `monitor.py <blocks.csv> <stats.json> <frall.json>`: section 4, `classify()` (the five levels), `payment_exposure()` (the per-payment alert at L and 2L), persistence (state and fresh crossings), and the mempool-depth warning on the block-level time base (episodes, 95% intervals).
 - `common.py`: the shared loaders.
 
 2017 onward: first height 446033 (start_ts 1483228800).

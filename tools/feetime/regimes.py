@@ -15,6 +15,10 @@ from common import THRESHOLDS, chunks, day, load_blocks, load_groups, median, ye
 
 START = 1483228800
 FLOOR_LEVELS = (163, 219, 255, 466)  # L of p_min 50,000 / 67,000 / 78,000 / 141,994 (330 + 304 L)
+# 2L, the ladder's top rung (p_min - 330)/152: a stretch above it for D/2 = 72 blocks can cost the
+# payment whole (CLAIM-SAFETY.md 1.5); at L the claim still confirms but may burn up to about
+# 75% of p - 330 (CLAIM-SAFETY.md 4.3)
+TOP_LEVELS = (327, 439, 511, 932)
 
 
 def runs(series, pred):
@@ -90,7 +94,7 @@ def level_table(g, label):
     """The floor's quantity: L72 = the level the median held for 72 consecutive blocks."""
     p50 = [x[4] for x in g]
     l72 = sliding_min(p50, 72)
-    lev = (2, 5, 20, 50, 100) + FLOOR_LEVELS
+    lev = (2, 5, 20, 50, 100) + FLOOR_LEVELS + TOP_LEVELS
     print(f'### 2c. Share of 72-block windows whose sustained level L72 exceeds a rate ({label})\n')
     print('| Year | ' + ' | '.join(f'L72 > {t}' for t in lev) + ' | highest L72 |')
     print('|---|' + '---|' * len(lev) + '---|')
@@ -100,6 +104,23 @@ def level_table(g, label):
     for y in sorted(by):
         v = by[y]
         print(f'| {y} | ' + ' | '.join(f'{100 * sum(x > t for x in v) / len(v):.2f}%' for t in lev) + f' | {max(v)} |')
+    print()
+
+
+def spike_lengths(g, label):
+    """For exit.md 4.3's M_spike ("blocks a fee spike may outlast the allowance"): of the
+    stretches above X lasting 12 h (72 blocks) or more, how long they last, in blocks."""
+    p50 = [x[4] for x in g]
+    print(f'### 2e. How long stretches of 12 h or more last, in blocks ({label})\n')
+    print('| X (sat/vB) | stretches of 72 blocks or more | median length | 90th percentile | longest | share longer than 144 blocks (1 day) | share longer than 1,008 (7 days) |')
+    print('|---|---|---|---|---|---|---|')
+    for t in (20, 50, 100, 300):
+        ls = sorted(b - a + 1 for a, b in runs(p50, lambda v, t=t: v > t) if b - a + 1 >= 72)
+        if not ls:
+            print(f'| {t} | 0 | — | — | — | — | — |')
+            continue
+        print(f'| {t} | {len(ls)} | {median(ls):,.0f} | {ls[min(len(ls) - 1, int(0.9 * len(ls)))]:,} | {ls[-1]:,} | '
+              f'{100 * sum(x > 144 for x in ls) / len(ls):.0f}% | {100 * sum(x > 1008 for x in ls) / len(ls):.0f}% |')
     print()
 
 
@@ -138,12 +159,14 @@ def main():
     share_table(blocks)
     stretch_table(g, 'all-time series, groups of about 147 blocks')
     level_table(g, 'all-time series')
+    spike_lengths(g, 'all-time series')
     catalogue(g, blocks, 'all-time series')
     catalogue(g, blocks, 'all-time series, sharp spikes', lo=100, peak_min=150, merge_days=2)
     if len(sys.argv) > 3:
         g3 = load_groups(sys.argv[3], 1704067200)
         stretch_table(g3, '3-year series from 2024, groups of about 72 blocks')
         level_table(g3, '3-year series from 2024')
+        spike_lengths(g3, '3-year series from 2024')
         catalogue(g3, blocks, '3-year series from 2024', lo=10, peak_min=30, merge_days=1)
 
 

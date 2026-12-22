@@ -1,6 +1,6 @@
 # Fee timing: reserves in dollars, fee regimes, weekly lows, detection
 
-Design study, 2026-12-22, job `feetime`. **SAFE lane, documents only.** It changes no spec, code or test. It adds read-only analysis scripts under `tools/feetime/` (fee history in, tables out). Its proposals touch the inputs of the safety rule (the shown floor) and the host's operations, so they are for review and the owner. Nothing here is adopted.
+Design study, 2026-12-22, job `feetime`; fix round 1 after review rev368a, 2026-12-22. **SAFE lane, documents only.** It changes no spec, code or test. It adds read-only analysis scripts under `tools/feetime/` (fee history in, tables out). Its proposals touch the inputs of the safety rule (the shown floor) and the host's operations, so they are for review and the owner. Nothing here is adopted.
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
@@ -25,19 +25,20 @@ Marks, as in `README.md`: **[M]** measured here from public block data (sections
 
 **Six findings** [M unless marked]:
 
-1. **The host's prepaid amounts are small in dollars. The member's claim money is not.** Per member, at BTC $100k, P(R) is $0.49 to $2.74 (R = 2 to 20). The tree path's prepaid fees are $1.25 to $12.50 for T1-4's 625 vB, and $0.67 to $6.68 for the solo tree's 334 vB. A tower top-up averages $0.45 a payout (2024–2026). The member's claim at the floor is $50 to $78 (p_min 50,000 to 78,000 sat), and $142 at the worst stretch since 2017. The optional host allowance is $56 to $89. The claim money is roughly 20 to 160 times P(R). **What matters in a spike is the floor, not R.** [I, section 1]
-2. **Fee regimes have changed sharply.** Since 2017 the block median was above 5 sat/vB 61% of the time, above 100 12%, and above 300 2.1%. In 2025 it was above 5 only 7.6% of the time, and in 2026 1.8%. The last stretch above 30 sat/vB was in November 2024. The floor's level (a 72-block stretch above 163 sat/vB, the 50,000 floor) held in 32% of 2017's windows, 0 to 6% in each year from 2018 to 2024, and never since mid-2024. The spikes since 2017 lasted from 1 to about 20 days above 100 sat/vB, and up to 39 days above 300 (2017–2018). The 2024 halving peak (a 72-block level of 506) was the sharpest. (Section 2.)
+1. **The host's prepaid fees are small in dollars; its real commitment is the receiving room; the member's claim money is not small.** Per member, at BTC $100k: P(R) is $0.49 to $2.74 (R = 2 to 20). The standard factory's (solo tree, 16 members) deepest path costs $1.89 to $12.46 prepaid with its anchors (587 vB and 3 × 240 sat); 4 members' $1.15 to $7.16 (334 vB), 64 members' $2.64 to $17.76 (840 vB) [B: #367]. The host's whole overhead per member, funding / n − `channel_sat`, is 920 to 1,789 sat ($0.92 to $1.79, R = 2 to 5) [B: #367 3.1]. **What the host really commits is the member's receiving room**, `channel_sat` = 100,000 sat ($100), 98% of its lock [B: #367 0]. A tower top-up averages $0.45 a payout (2024–2026). The member's claim at the floor is $50 to $78 (p_min 50,000 to 78,000 sat), and $142 at the worst stretch since 2017. The optional host allowance is $56 to $89. **In a spike, the floor matters, not R.** [I, section 1]
+2. **Fee regimes have changed sharply.** Since 2017 the block median was above 5 sat/vB 61% of the time, above 100 12%, and above 300 2.1%. In 2025 it was above 5 only 7.6% of the time, and in 2026 1.8%. The last stretch above 30 sat/vB was in November 2024. For a payment at the 50,000 floor, the level at which its claim still confirms but may burn up to about 75% (L72 above L = 163) held in 32% of 2017's 72-block windows, 0 to 6% in each year from 2018 to 2024, and never since mid-2024. The level at which **the payment can be lost** (above 2L = 327) held in 5.9% of 2017's windows, 3.4% of 2018's, 0.6% of 2023's, 0.13% of 2024's, and never in any other year. Runs above 100 sat/vB lasted 0.8 to about 20 days from 2019 on, and 6.5 to 163 days in 2017–2018. The longest continuous stretch above 300 was 13.7 days (2018); one run held 38.8 days above 300 in all (December 2017 to January 2018). The 2024 halving peak (a 72-block level of 506) was the sharpest. (Section 2.)
 3. **The weekly low is real, large and stable.** Weekday 09:00 to 16:00 ET is up to 63% above the week's average hour. Sunday 00:00 to 08:00 ET is 26% to 39% below it. In every year since 2017, weekends were 16% to 51% cheaper than weekdays, and nights (00:00 to 06:00 ET) 10% to 31% cheaper. Each year's hour-of-week profile correlates 0.65 to 0.88 with the other years'. The Sunday 2 AM ET low holds: Sunday 03:00 and 19:00 ET tie as the cheapest hours of the pooled week (−39%). (Section 3.)
-4. **Spikes begin on weekday working hours.** Of 414 spike onsets, 77% began Monday to Friday between 06:00 and 18:00 ET, and only 3.6% on a Sunday. **Timing cannot defend against a cheating host**, though. The host picks a stretch that is already under way. Such stretches last days to months, and a 40% weekend dip does not bring a 300 sat/vB stretch anywhere near R or the floor's level. (Sections 3.3, 4.4.)
-5. **Timing can schedule the host's routine actions.** The ones with no deadline are tree publication, sweeps, payout pushes and top-ups, and renewals. Acting every night between 22:00 and 04:00 ET saved 7% to 26% of the fee in every year (about 15% on average). A Sunday-night slot (Sunday 00:00 to 04:00 ET in 7 of 10 years, chosen each time on the other years) saved 11% to 56% in 9 of 10 years, but cost 7% more in 2023. Per 625-vB tree path, that was about 4,500 sat in 2024 and 180 to 310 sat in 2025–2026. At R = 2, a payout's block median was within R 77% of the time in 2026, against 94% on Sunday nights. **An end date E cannot be aimed at a weekend 30 days ahead**: the chain's clock drifts by ±1 to 2 days (10th to 90th percentile). Schedule the push, not E. (Sections 3.4 to 3.6.)
-6. **Spikes can be seen coming, partly.** A 6-block median above X was still above X about 10 hours later in 69% to 88% of cases. Mempool depth gives an early warning. When at least 1 MvB above X sat in the mempool while blocks were still at or below X, a 12-hour stretch above X followed within 48 hours in 41% to 57% of cases, against a base rate of 3% to 13%. With 3 MvB it followed in 57% to 89% of cases (4 to 22 times the base rate). Such a reading warned of 24% to 59% of the stretches. The note proposes a five-level monitor (section 4.2), actions at each level (4.3) and alerts tagged with the fee level that point to a host cheating (4.4). **New:** the depth input, the levels, the host's scheduling and pausing, and the tags. **Already designed:** R, the floor, the presets, holds, `payment_at_risk`, the drop, LH-1 and towers (4.5).
+4. **Spikes that last mostly begin on weekday working hours.** Of 88 onsets that held for three samples (about 20 hours), 57 (65%) began Monday to Friday between 06:00 and 18:00 ET, 36% of the week's hours, and 3 on a Sunday. The 414 raw onsets show 77%, but two thirds of them faded within 10 hours: they are largely the daily cycle itself. The sampling logs an onset up to about 7 hours late. **Timing cannot defend against a cheating host**, though. The host picks a stretch that is already under way. Such stretches last days to months, and a weekend dip of about a third does not bring a 300 sat/vB stretch near R. (Sections 3.3, 3.4, 4.4.)
+5. **Timing can schedule the host's routine actions.** The ones with no deadline are tree publication, sweeps, payout pushes and top-ups, and renewals. Acting every night between 22:00 and 04:00 ET saved 6.9% to 28.0% of the fee in every year (about 16% on average). A Sunday-night slot (Sunday 00:00 to 04:00 ET in 7 of 10 years, chosen each time on the other years) saved 11% to 56% in 9 of 10 years, but cost 7% more in 2023. Per 625-vB tree path, that was about 4,500 sat in 2024 and 180 to 310 sat in 2025–2026. At R = 2, a payout's block median was within R 77% of the time in 2026, against 94% on Sunday nights. **An end date E cannot be aimed at a weekend 30 days ahead**: the chain's clock runs a median 43 hours early to 3 hours late by year, with a 10th-to-90th-percentile spread of 1.3 to 5.4 days. Schedule the push, not E. (Sections 3.4 to 3.6.)
+6. **Spikes can be seen coming only weakly.** A level already held tends to last (69% to 88% of chunks above X were still above X about 10 hours later), but **a rise first seen over 6 blocks was still there 10 hours later only about half the time** (45% to 57%). Mempool depth above X, while blocks are still at or below X, **can raise the odds of a rise**, but the backtest is not robust: on block-level rises it raised them, on 12-hour L72 stretches mostly not, and each row rests on 1 to 43 warning episodes with wide intervals (4.2). The note proposes a five-level monitor (section 4.2), actions at each level (4.3) and alerts tagged with the fee level that point to a host cheating (4.4). **New:** the depth input (advisory only), the levels, per-payment alerts, the host's scheduling and pausing, and the tags. **Already designed:** R, the floor, the presets, holds, `payment_at_risk`, the drop, LH-1, towers and the spec's spike margin M_spike, which this data says does not bound real spikes (4.5).
 
 **Recommendations** [P], each a D-feetime row (section 6):
-- adopt the monitor's five levels with depth warnings (D-feetime-1, -2);
+- adopt the monitor's five levels (D-feetime-1), with level 4 at the floor's L and per-payment alerts at each payment's own L and 2L (D-feetime-9); depth warnings stay advisory and unquantified (D-feetime-2);
 - host routine, no-deadline actions run in the nightly 22:00–04:00 ET window, and in Sunday 00:00–04:00 ET when a week's slack allows (D-feetime-3);
 - do not aim E (D-feetime-4);
-- at level 3 and above, the wallet recomputes the shown floor upward at once (D-feetime-5), and the host pauses new factories and offers renewal instead of on-chain payouts (D-feetime-6);
-- tag the existing incident events with the fee level and count them per host (D-feetime-7).
+- keep the shown floor's 144-block cadence (D-feetime-5); at level 3 and above the host pauses new factories and offers renewal instead of on-chain payouts (D-feetime-6);
+- tag the existing incident events with the fee level and count, per host, the distinct stretches with incidents (D-feetime-7);
+- M_spike: the data show natural spikes outlast both 6 and 144 blocks; which rate it is measured against is open (D-feetime-10).
 
 ---
 
@@ -47,23 +48,32 @@ Every amount is per member unless the row says otherwise. Sizes and amounts are 
 
 | Item | sat | BTC $50k | BTC $100k | BTC $200k | Who holds it | Locked or spent |
 |---|---|---|---|---|---|---|
-| **P(R)**, the channel payout reserve, R = 2 | 490 | $0.24 | $0.49 | $0.98 | the host funds it; it sits in each channel output for the factory's life | spent at the payout (fee 124·R + the 240-sat anchor) |
+| **P(R)**, the channel payout reserve, R = 2 | 490 | $0.24 | $0.49 | $0.98 | the host funds it; it sits in each channel output for the factory's life | spent at the payout (fee 125·R + the 240-sat anchor) |
 | P(R), R = 5 | 865 | $0.43 | $0.86 | $1.73 | as above | as above |
 | P(R), R = 10 | 1,490 | $0.74 | $1.49 | $2.98 | as above | as above |
 | P(R), R = 20 | 2,740 | $1.37 | $2.74 | $5.48 | as above | as above |
-| **Tree path prepaid, T1-4** (625 vB, one member's whole path), R = 2 / 5 / 10 / 20 | 1,250 / 3,125 / 6,250 / 12,500 | $0.62 / $1.56 / $3.12 / $6.25 | $1.25 / $3.12 / $6.25 / $12.50 | $2.50 / $6.25 / $12.50 / $25.00 | the host (from the funding) | spent only if that path goes on chain |
-| T1-4, per member when the whole tree pays out (501/4 + 124 vB), R = 2 / 5 / 10 / 20 | 498 / 1,246 / 2,492 / 4,985 | $0.25 / $0.62 / $1.25 / $2.49 | $0.50 / $1.25 / $2.49 / $4.99 | $1.00 / $2.49 / $4.98 / $9.97 | the host | spent at E |
-| **Solo tree path prepaid** (334 vB), R = 2 / 5 / 10 / 20 | 668 / 1,670 / 3,340 / 6,680 | $0.33 / $0.83 / $1.67 / $3.34 | $0.67 / $1.67 / $3.34 / $6.68 | $1.34 / $3.34 / $6.68 / $13.36 | the host | spent only if the path goes on chain |
+| **The receiving room**, `channel_sat` (the host's side of the member's channel at open) | 100,000 | $50.00 | $100 | $200 | the host | locked for the factory's life; returned at a cooperative end [B: #367 2.1] |
+| **Solo tree path prepaid, 16 members** (the standard factory: 587 vB and 3 × 240-sat anchors), R = 2 / 5 / 10 / 20 | 1,894 / 3,655 / 6,590 / 12,460 | $0.95 / $1.83 / $3.29 / $6.23 | $1.89 / $3.65 / $6.59 / $12.46 | $3.79 / $7.31 / $13.18 / $24.92 | the host (from the funding) | spent only if that path goes on chain |
+| Solo tree path prepaid, 4 members (334 vB, 2 anchors), R = 2 / 5 / 10 / 20 | 1,148 / 2,150 / 3,820 / 7,160 | $0.57 / $1.07 / $1.91 / $3.58 | $1.15 / $2.15 / $3.82 / $7.16 | $2.30 / $4.30 / $7.64 / $14.32 | as above | as above |
+| Solo tree path prepaid, 64 members (840 vB, 4 anchors), R = 2 / 5 / 10 / 20 | 2,640 / 5,160 / 9,360 / 17,760 | $1.32 / $2.58 / $4.68 / $8.88 | $2.64 / $5.16 / $9.36 / $17.76 | $5.28 / $10.32 / $18.72 / $35.52 | as above | as above |
+| **The host's overhead per member**, funding / n − `channel_sat` (P(R), tree fees and anchors), R = 2 / 5, at 4 / 16 / 64 members | 920 / 1,671; 967 / 1,765; 979 / 1,789 | $0.46 / $0.84; $0.48 / $0.88; $0.49 / $0.89 | $0.92 / $1.67; $0.97 / $1.76; $0.98 / $1.79 | $1.84 / $3.34; $1.93 / $3.53; $1.96 / $3.58 | the host | locked; returned at a cooperative end [B: #367 3.1] |
+| Tree path prepaid, leaf-pair T1-4 (625 vB, fees only, as in `CLAIM-SAFETY.md` 1.5), R = 2 / 5 / 10 / 20 | 1,250 / 3,125 / 6,250 / 12,500 | $0.62 / $1.56 / $3.12 / $6.25 | $1.25 / $3.12 / $6.25 / $12.50 | $2.50 / $6.25 / $12.50 / $25.00 | the host (from the funding) | spent only if that path goes on chain |
+| T1-4 fees spent per member when the whole tree pays out (501/4 + 124 vB, no anchors), R = 2 / 5 / 10 / 20 | 498 / 1,246 / 2,492 / 4,985 | $0.25 / $0.62 / $1.25 / $2.49 | $0.50 / $1.25 / $2.49 / $4.99 | $1.00 / $2.49 / $4.98 / $9.97 | the host | spent at E, on the failure path |
 | **Tower top-up per payout**, average 2024–2026 | 451 | $0.23 | $0.45 | $0.90 | the non-host tower's pool (the member's subscription or the provider's pool) | spent only when the payout needs a child |
 | the same since 2017; in a spike 2024–2026 (since 2017) | 3,693; 2,683 (5,213) | $1.85; $1.34 ($2.61) | $3.69; $2.68 ($5.21) | $7.39; $5.37 ($10.43) | the tower's pool | spent |
-| **The member's claim at the floor**, p_min = 50,000 (claim rung rate 2L = 327 sat/vB; 72-block level L = 163) | 50,000 | $25.00 | $50.00 | $100 | the member, out of the payment itself | spent only on an on-chain claim (at most p − 330 as fee) |
+| **The member's claim at the floor**, p_min = 50,000 (the ladder's top rung 2L = 327 sat/vB; L = 163) | 50,000 | $25.00 | $50.00 | $100 | the member, out of the payment itself | spent only on an on-chain claim (at most p − 330 as fee) |
 | at p_min = 67,000 (2L = 439; L = 219) | 67,000 | $33.50 | $67.00 | $134 | as above | as above |
 | at p_min = 78,000 (2L = 511; L = 255) | 78,000 | $39.00 | $78.00 | $156 | as above | as above |
 | at the worst stretch since 2017 (2L = 932; L = 466) | 141,994 | $71.00 | $142 | $284 | as above | as above |
 | **The optional host allowance F** at the 50,000 floor (CLAIM-FUTURE B2) | 55,950 | $27.98 | $55.95 | $112 | the host, inside the payment output while a small payment is pending | only the claim's fee above the plain rung; the rest returns to the host |
 | F at the 78,000 floor | 89,000 | $44.50 | $89.00 | $178 | as above | as above |
 
-**Source** for each row: P(R) = ⌈125·R⌉ + 240 [C: `spec/terms.md` 4.4; `DESIGN-2-BUILD.md` 1.4]. The 625-vB T1-4 path and the 334-vB solo path [C: `CLAIM-SAFETY.md` line 179; `tools/claimsafe/costs.py`], and the 501-vB tree [B: #344 5]. The tower's figures [B: #363 `R-RECONCILE.md` option D]. p_min = 330 + 152 × 2L, the 50,000 / 78,000 table values, the series-only 67,000 and the worst stretch's 141,994 [C: `CLAIM-SAFETY.md` 9.1 item 5; B: #355 `CLAIM-FLOOR.md` 5.2]. F [C: `CLAIM-FUTURE.md` 3.4].
+**Source** for each row: P(R) = ⌈125·R⌉ + 240 [C: `spec/terms.md` 4.4; `DESIGN-2-BUILD.md` 1.4]. The receiving room, the solo tree's shapes and paths (334 / 587 / 840 vB in 2 / 3 / 4 tree transactions, each with a 240-sat anchor) and the overhead per member [B: #367 `HOST-ECONOMICS.md` 0, 1, 2.1, 3.1, `tools/hostecon/model.py`]. The 625-vB T1-4 path and the 334-vB solo path [C: `CLAIM-SAFETY.md` line 179; `tools/claimsafe/costs.py`], and the 501-vB tree [B: #344 5]. The tower's figures [B: #363 `R-RECONCILE.md` option D]. p_min = 330 + 152 × 2L, the 50,000 / 78,000 table values, the series-only 67,000 and the worst stretch's 141,994 [C: `CLAIM-SAFETY.md` 9.1 item 5; B: #355 `CLAIM-FLOOR.md` 5.2]. F [C: `CLAIM-FUTURE.md` 3.4].
+
+**Three per-member figures for what R costs the host** [I, B: #367 2.3, D-hostecon-1]. They count different things, and each is right for what it counts:
+- **#367's funding / n − `channel_sat`** (920 / 1,671 sat at R = 2 / 5, 4 members; 967 / 1,765 at 16): the host's real extra capital, with P(R), the tree's fees and its anchors. Use it for capital and its cost.
+- **#363's 637 vB × R** (1,274 / 3,185 at T1-4): every prepaid byte a member might use, the distribution, tree payouts and commitment included, anchors excluded. Use it for "what R prepays".
+- **This note's 501/4 + 124 vB × R** (498 / 1,246 at T1-4): the fees actually **spent** per member when the whole old leaf-pair tree pays out at E (its share of the tree plus its channel payout). It leaves out anchors, the commitment and the distribution, and it is spent only on the failure path. It is the smallest because it counts only the spend.
 
 **One transaction at a market rate**, in sat and in dollars at $100k [I]:
 
@@ -72,16 +82,17 @@ Every amount is per member unless the row says otherwise. Sizes and amounts are 
 | Channel payout, 124 vB | 124 ($0.12) | 620 ($0.62) | 2,480 ($2.48) | 6,200 ($6.20) | 12,400 ($12.40) | 37,200 ($37.20) |
 | Payout + the member's child, 235 vB | 235 ($0.23) | 1,175 ($1.18) | 4,700 ($4.70) | 11,750 ($11.75) | 23,500 ($23.50) | 70,500 ($70.50) |
 | Claim rung, 152 vB | 152 ($0.15) | 760 ($0.76) | 3,040 ($3.04) | 7,600 ($7.60) | 15,200 ($15.20) | 45,600 ($45.60) |
+| Solo path, 16 members, 587 vB | 587 ($0.59) | 2,935 ($2.94) | 11,740 ($11.74) | 29,350 ($29.35) | 58,700 ($58.70) | 176,100 ($176) |
 | T1-4 path, 625 vB | 625 ($0.62) | 3,125 ($3.12) | 12,500 ($12.50) | 31,250 ($31.25) | 62,500 ($62.50) | 187,500 ($188) |
 
 **Which fee rates make each one matter** [I, with section 2's shares]:
 - **P(R) and the tree's prepaid fees** matter once the market is **above R** (2 to 5). Above it, the payout needs a top-up, from the member or a tower (row 193; #344). The median was above 5 sat/vB 61% of the time since 2017, 73% in 2024, 7.6% in 2025 and 1.8% in 2026 (2a).
 - **The presets' rate ceilings** are 20 for Low, 50 for Normal (the default and the tower's) and 200 for High [B: #344]. Above a ceiling, the payout waits. The median was above 20 in 33% and above 50 in 21% of blocks since 2017, and in none since 2025 (2a).
-- **The floor** matters when the median holds **above L = (p_min − 330)/304 for 72 blocks** (12 hours). That is 163 sat/vB for 50,000 and 255 for 78,000. Since 2017 such stretches came only in 2017, 2018, 2020–2021, 2023 and 2024 (2c).
+- **The floor** has two levels [C: `CLAIM-SAFETY.md` 1.5, 4.3, 9.1 item 5]. With the median held **above L = (p_min − 330)/304 for 72 blocks** (12 hours), a claim near p_min still confirms but may burn up to about 75% of p − 330: 163 sat/vB for 50,000, 255 for 78,000. Such stretches came only in 2017, 2018, 2020–2021, 2023 and 2024 (2.3). With it held **above 2L = (p_min − 330)/152, the ladder's top rung, for D/2 = 72 blocks, the payment can be lost** whole: 327 for 50,000, 511 for 78,000. That happened only in 2017, 2018, 2023 and 2024 at 327, and only in 2017 at 511 (2.3).
 - **The worst stretch** reached a 72-block level of 466 (2017–2018, 141,994 sat). The 2024 halving reached 506 on the 72-block series, which already sets #355's 60- and 90-day rows.
 
 **Who holds what, in one line each** [C, B]:
-- **The host** locks P(R) and the tree's prepaid fees for the factory's life. It spends them only when transactions go on chain. Its capital cost is a few sat per member per month [B: #363 0 item 2].
+- **The host** locks the member's receiving room (`channel_sat`, 100,000 sat, 98% of its lock) and, on top, P(R) and the tree's prepaid fees and anchors for the factory's life [B: #367 0]. It spends the fees only when transactions go on chain. The overhead's capital cost is a few sat per member per month [B: #363 0 item 2; #367 0].
 - **The member** holds nothing locked for fees. It pays from its own payout above R (from E), and from the payment's own value for a claim.
 - **A tower** spends from its pool only on top-ups.
 - **The allowance F** is the host's, locked only while a small payment is pending.
@@ -131,44 +142,68 @@ On the finer 3-year series (about 72 blocks), 2024's longest stretches are 7.6 d
 
 ### 2.3 The floor's quantity: the 72-block level L72
 
-L72 is the lowest block median over 72 consecutive blocks. That is the level a stretch must hold for the hold's ladder to be outbid (`CLAIM-SAFETY.md` 9.1 item 5). The table gives the share of 72-block windows with L72 above each rate, on the all-time series; 2024 to 2026 are on the 72-block series.
+L72 is the lowest block median over 72 consecutive blocks. That is the level a stretch must hold for the hold's ladder to be pushed up (`CLAIM-SAFETY.md` 9.1 item 5). The table gives the share of 72-block windows with L72 above each rate, on the all-time series; 2024 to 2026 are on the 72-block series. **On the all-time series, L72 is in effect "a 147-block group's average median above X"**: one group spans more than 72 blocks, so the minimum over 72 blocks is one or two groups' averages, which outliers can pull up (2024's 875 below; section 5 item 2). The 72-block series is closer to a true 12-hour minimum, but it too is made of averages. This is the convention #355 uses.
 
-| Year | > 2 | > 5 | > 20 | > 50 | > 100 | > 163 (50k floor) | > 219 (67k) | > 255 (78k) | > 466 (worst) | Highest L72 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2017 | 100% | 100% | 100% | 100% | 72.2% | 32.0% | 21.5% | 16.4% | 1.86% | 932 |
-| 2018 | 100% | 94.6% | 19.6% | 12.1% | 8.5% | 6.1% | 5.7% | 5.3% | 0 | 458 |
-| 2019 | 100% | 95.5% | 42.1% | 15.8% | 2.7% | 0 | 0 | 0 | 0 | 163 |
-| 2020 | 100% | 97.8% | 62.0% | 27.2% | 5.7% | 1.26% | 0.28% | 0 | 0 | 226 |
-| 2021 | 100% | 69.4% | 46.0% | 27.1% | 4.2% | 1.47% | 0.31% | 0 | 0 | 244 |
-| 2022 | 99.6% | 70.4% | 0.4% | 0 | 0 | 0 | 0 | 0 | 0 | 27 |
-| 2023 | 100% | 96.4% | 36.0% | 18.0% | 7.7% | 3.97% | 2.14% | 0.97% | 0 | 435 |
-| 2024 (72-block series) | 98.7% | 68.8% | 27.6% | 7.2% | 1.9% | 0.57% | 0.40% | 0.13% | 0.11% | 506 |
-| 2025 | 24.9% | 1.3% | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 |
-| 2026 | 1.0% | 0.1% | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 |
+**Columns at L** (a claim near that floor still confirms, but may burn up to about 75% of p − 330) and **at 2L** (the ladder's top rung: held for 72 blocks, the payment can be lost) [C: `CLAIM-SAFETY.md` 1.5, 4.3]:
 
-(The all-time series gives 2024 a highest L72 of 875, because its 147-block groups average over the halving block's outliers. The 72-block series' 506 is #355's figure.)
+| Year | > 2 | > 5 | > 20 | > 50 | > 100 | > 163 (L, 50k) | > 219 (L, 67k) | > 255 (L, 78k) | > 327 (2L, 50k) | > 439 (2L, 67k) | > 466 (L, worst) | > 511 (2L, 78k) | > 932 (2L, worst) | Highest L72 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2017 | 100% | 100% | 100% | 100% | 72.2% | 32.0% | 21.5% | 16.4% | 5.93% | 2.53% | 1.86% | 0.96% | 0 | 932 |
+| 2018 | 100% | 94.6% | 19.6% | 12.1% | 8.5% | 6.1% | 5.7% | 5.3% | 3.41% | 0.16% | 0 | 0 | 0 | 458 |
+| 2019 | 100% | 95.5% | 42.1% | 15.8% | 2.7% | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 163 |
+| 2020 | 100% | 97.8% | 62.0% | 27.2% | 5.7% | 1.26% | 0.28% | 0 | 0 | 0 | 0 | 0 | 0 | 226 |
+| 2021 | 100% | 69.4% | 46.0% | 27.1% | 4.2% | 1.47% | 0.31% | 0 | 0 | 0 | 0 | 0 | 0 | 244 |
+| 2022 | 99.6% | 70.4% | 0.4% | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 |
+| 2023 | 100% | 96.4% | 36.0% | 18.0% | 7.7% | 3.97% | 2.14% | 0.97% | 0.58% | 0 | 0 | 0 | 0 | 435 |
+| 2024 (72-block series) | 98.7% | 68.8% | 27.6% | 7.2% | 1.9% | 0.57% | 0.40% | 0.13% | 0.13% | 0.11% | 0.11% | 0 | 0 | 506 |
+| 2025 | 24.9% | 1.3% | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 |
+| 2026 | 1.0% | 0.1% | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 |
+
+(The all-time series gives 2024 a highest L72 of 875, and 0.12% above every level from 255 to 511, because its 147-block groups average over the halving block's outliers. The 72-block series' 506 is #355's figure.)
 
 ### 2.4 The spike catalogue
 
-A spike here is a run with the group median above 100 sat/vB (gaps under 2 days merged) and a peak of at least 150. The wider runs above 20 that contain them come from the same script.
+A spike here is a run with the group median above 100 sat/vB (gaps under 2 days merged) and a peak of at least 150: `regimes.py`'s "sharp spikes" table, pasted as printed. The last column is the run above 20 sat/vB (gaps under 3 days merged, peak at least 50) that contains it, from the script's first catalogue. "Highest sampled block median" is the highest block in the quarter sample between the run's first and last group timestamps.
 
-| Spike | Dates (UTC) | Days > 100 | Days > 300 | Peak group median | Highest sampled block median | Highest L72 | The run above 20 that contains it |
+| Start (UTC) | End | Days > 100 | Days > 300 (within the run) | Peak group median | Highest sampled block median | Highest L72 | The run above 20 that contains it |
 |---|---|---|---|---|---|---|---|
-| 2017, spring–summer | 2017-02-21 to 07-29 | 163 | 11.0 | 337 | 563 | 337 | 2017-01 to 2018-02 (438 days above 20) |
-| 2017-08/09 | 2017-08-09 to 09-13 | 36.3 | 4.1 | 411 | 884 | 411 | same |
-| **2017-12** | 2017-10-27 to 12-02; **2017-12-04 to 2018-01-26** | 35.0; **60.1** | 4.3; **38.8** | 693; **932** | 1,500; 1,403 | 693; **932** | same |
-| 2019-05/06 | 2019-05-27 to 06-05 | 6.3 | 0 | 163 | 214 | 163 | 2019-03-27 to 07-27 (125 days) |
-| 2020-05 | 2020-05-14 to 05-23 | 5.8 | 0 | 156 | 240 | 156 | 2020-04-29 to 06-06 |
-| 2020-10/11 | 2020-10-27 to 11-07 | 9.5 | 0 | 226 | 359 | 226 | 2020-07-07 to 2021-06-05 (323 days) |
-| **2021-04/05** | 2021-04-16 to 04-30 | 9.3 | 0 | 244 | 292 | 244 | same |
-| **2023-05** (BRC-20) | 2023-05-05 to 05-11 | 6.1 | 1.0 | 435 | 682 | 435 | 2023-04-26 to 06-30 (60 days) |
-| 2023-11 | 2023-11-09 to 11-19 (two runs) | 4.2 | 0 | 202 | 343 | 202 | 2023-11-03 to 2024-02-17 (108 days) |
-| **2023-12** | 2023-12-05 to 12-08; **2023-12-13 to 2024-01-02** | 2.7; **19.8** | 0; **2.2** | 203; **346** | 376; 670 | 203; **346** | same |
-| **2024-04 halving** | 2024-04-20 to 04-25 | 5.2 | 0.9 | 875 (147-block groups); 1,192 (72-block) | 2,892 | 506 (72-block) | 2024-04-09 to 05-08 (28 days) |
-| 2024-06 | 2024-06-07 to 06-08 | 1.1 | 0 | 222 (72-block: 397) | 540 | 222 | 2024-05-29 to 06-21 |
+| 2017-02-21 | 2017-07-29 | 162.9 | 11.0 | 337 | 563 | 337 | 2017-01-01 to 2018-02-16 (437.6 days above 20) |
+| 2017-08-09 | 2017-09-13 | 36.3 | 4.1 | 411 | 884 | 411 | same |
+| 2017-10-12 | 2017-10-19 | 6.5 | 0.0 | 201 | 884 | 201 | same |
+| 2017-10-27 | 2017-12-02 | 35.0 | 4.3 | 693 | 1,500 | 693 | same |
+| **2017-12-04** | **2018-01-26** | **60.1** | **38.8** | **932** | 1,403 | **932** | same |
+| 2019-05-27 | 2019-06-05 | 6.3 | 0.0 | 163 | 214 | 163 | 2019-03-27 to 07-27 (124.6 days) |
+| 2020-05-14 | 2020-05-23 | 5.8 | 0.0 | 156 | 240 | 156 | 2020-04-29 to 06-06 (36.3) |
+| 2020-10-27 | 2020-11-07 | 9.5 | 0.0 | 226 | 359 | 226 | 2020-07-07 to 2021-06-05 (322.5) |
+| **2021-04-16** | 2021-04-30 | 9.3 | 0.0 | 244 | 292 | 244 | same |
+| **2023-05-05** (BRC-20) | 2023-05-11 | 6.1 | 1.0 | 435 | 682 | 435 | 2023-04-26 to 06-30 (59.8) |
+| 2023-11-09 | 2023-11-10 | 1.0 | 0.0 | 164 | 243.29 | 164 | 2023-11-03 to 2024-02-17 (108.2) |
+| 2023-11-16 | 2023-11-19 | 3.2 | 0.0 | 202 | 343.83 | 202 | same |
+| 2023-12-05 | 2023-12-08 | 2.7 | 0.0 | 203 | 373.95 | 203 | same |
+| **2023-12-13** | **2024-01-02** | **19.8** | 2.2 | 346 | 670 | 346 | same |
+| 2024-01-14 | 2024-01-15 | 0.8 | 0.0 | 165 | 196.48 | 165 | same |
+| **2024-04-20** (halving) | 2024-04-25 | 5.2 | 0.9 | 875 (72-block series: 1,192) | 1,000.85 (2,870.81 in the run above 20) | 875 (72-block series: 506) | 2024-04-09 to 05-08 (27.6) |
+| 2024-06-07 | 2024-06-08 | 1.1 | 0.0 | 222 (72-block series: 397) | 557.84 | 222 (72-block series: 397) | 2024-05-29 to 06-21 (21.5) |
 | **Later** | none: no group median above 52 after October 2024 and none above 30 after November 2024; 2025's highest L72 is 11, 2026's 6 | — | — | — | — | — | — |
 
-**The shape of a spike** [M]. The block-level peaks run 1.2 to 3.3 times the group peaks, so single blocks are far spikier than any 12-hour level. Above 100 sat/vB, spikes last from 1 day (2024-06) to about 20 days (2023-12), and 60 days in 2017–2018. Above 300 they last at most about 2 days after 2018. Every spike since 2019 sits inside a run above 20 sat/vB lasting weeks to months.
+**The shape of a spike** [M]. The block-level peaks run 1.1 to 4.4 times the group peaks, so single blocks are far spikier than any 12-hour level. Above 100 sat/vB, runs lasted from 0.8 days (2024-01) to about 20 days (2023-12) from 2019 on, and from 6.5 to 163 days in 2017–2018. "Days > 300" counts the days above 300 within a run: up to 38.8 (2017-12 to 2018-01), while the longest **continuous** stretch above 300 was 13.7 days (2018, section 2.2). Above 300 no run held more than about 2 days after 2018. Every spike since 2019 sits inside a run above 20 sat/vB lasting weeks to months.
+
+### 2.4a How long a stretch lasts (for M_spike)
+
+`regimes.py` 2e: of the stretches above X lasting 12 hours or more, how long they lasted, in blocks.
+
+| Series | X | Stretches of 72 blocks or more | Median length | 90th percentile | Longest | Longer than 144 blocks | Longer than 1,008 (7 days) |
+|---|---|---|---|---|---|---|---|
+| all-time | 20 | 89 | 418 | 3,329 | 62,873 | 88% | 20% |
+| all-time | 50 | 81 | 456 | 1,741 | 61,480 | 91% | 19% |
+| all-time | 100 | 59 | 306 | 1,953 | 13,701 | 92% | 17% |
+| all-time | 300 | 14 | 461 | 1,920 | 1,977 | 79% | 14% |
+| 72-block, 2024–2026 | 20 | 26 | 222 | 1,693 | 6,111 | 69% | 12% |
+| 72-block, 2024–2026 | 50 | 21 | 84 | 707 | 1,095 | 38% | 5% |
+| 72-block, 2024–2026 | 100 | 7 | 163 | 664 | 664 | 57% | 0% |
+| 72-block, 2024–2026 | 300 | 2 | 104 | 132 | 132 | 0% | 0% |
+
+On the all-time series every stretch is at least one group (about 147 blocks) long, so its "longer than 144" shares are inflated; the 72-block series is the fairer guide for that column. Either way, **most 12-hour stretches above 20 to 100 sat/vB outlast 144 blocks, and many outlast a week.** Section 4.5 reads this against `exit.md`'s M_spike.
 
 ### 2.5 Which thresholds matter for what
 
@@ -176,11 +211,12 @@ A spike here is a run with the group median above 100 sat/vB (gaps under 2 days 
 |---|---|---|---|
 | **Above R (2 to 5)** | a payout pre-signed at R needs a top-up from the member or a tower | median > 5: 61% of blocks (73%; 2–8%) | [C] row 193; [B] #344, #363 |
 | **20 / 50 / 200** (the presets' ceilings) | Low, Normal (and the tower) or High stops raising, and the payout waits | > 20: 33% (33%; ≤ 0.2%); > 50: 21% (9%; 0) | [B] #344; [C] `exit.md` 6.4a |
-| **L72 > 163 / 255** | the 50,000 / 78,000 floor's stretch: a payment near p_min can be waited out | 2017: 32% / 16%; 2018–2024: 0–6% / 0–5%; 2025–2026: 0 | [C] `CLAIM-SAFETY.md` 9.1; [B] #355 |
-| **L72 > 466** | the worst stretch's level, P_none's margin (150,000) | 2017: 1.9%; 2024: 0.11% (72-block); else 0 | [B] #355 |
+| **L72 > L = 163 / 255** | the 50,000 / 78,000 floor's L: a claim near p_min still confirms, but may burn up to about 75% of p − 330 | 2017: 32% / 16%; 2018–2024: 0–6% / 0–5%; 2025–2026: 0 | [C] `CLAIM-SAFETY.md` 4.3, 9.1; [B] #355 |
+| **L72 > 2L = 327 / 511** | the 50,000 / 78,000 floor's top rung: **the payment can be lost** | 327: 2017 5.9%, 2018 3.4%, 2023 0.58%, 2024 0.13% (72-block), else 0; 511: 2017 0.96%, else 0 | [C] `CLAIM-SAFETY.md` 1.5, 9.1 item 5 |
+| **L72 > 466 / 932** | the worst stretch's L and 2L; P_none's margin (150,000) | 466: 2017 1.9%, 2024 0.11% (72-block), else 0; 932: never | [B] #355 |
 | **Above about 9 blocks over R** | an own route below p_min is lost (closed in practice under (b′)) | — | [C] `CLAIM-SAFETY.md` 1.5 |
 
-**For the floor**, only the 72-block level counts (12 hours sustained). Spikes of single blocks (2.4's block peaks) do not move it. **For the tower**, the Normal ceiling of 50 sets its bill and its waits [B: #363 option D]. **For R**, the question is only whether the market sits above 2 to 5, which held most of the time until 2024 and rarely since.
+**For the floor**, only the 72-block level counts (12 hours sustained), and the payment itself is at stake only at 2L. Spikes of single blocks (2.4's block peaks) do not move it. **For the tower**, the Normal ceiling of 50 sets its bill and its waits [B: #363 option D]. **For R**, the question is only whether the market sits above 2 to 5, which held most of the time until 2024 and rarely since.
 
 ---
 
@@ -252,23 +288,25 @@ Each figure compares geometric means; "correlation" is that of the year's 168-ho
 
 ### 3.3 When spikes start
 
-An onset is a 15-block chunk whose median is at least twice that of the previous 7 days' chunks and at least 10 sat/vB, after a chunk that was not. There are 414 onsets, 2017–2026; the table gives them by day and by 6-hour block, ET:
+A **raw onset** is a 15-block chunk whose median is at least twice that of the previous 7 days' chunks and at least 10 sat/vB, after a chunk that was not. There are 414, 2017–2026. But the weekday peak is about 2.7 times the Sunday trough (3.1), so in a volatile week ordinary working hours cross twice the weekly median. Only 130 raw onsets were still at twice the same reference one sample later (about 10 hours), and **88 two samples later (about 20 hours)**. Those 88 are the **spike onsets** used here [M, `season.py` 3c]:
 
-| Day | 00–06 | 06–12 | 12–18 | 18–24 | Total |
+| Day (ET) | 00–06 | 06–12 | 12–18 | 18–24 | Total |
 |---|---|---|---|---|---|
-| Mon | 2 | 24 | 35 | 2 | 63 |
-| Tue | 2 | 38 | 22 | 7 | 69 |
-| Wed | 5 | 42 | 35 | 8 | 90 |
-| Thu | 9 | 36 | 29 | 3 | 77 |
-| Fri | 12 | 33 | 26 | 3 | 74 |
-| Sat | 4 | 9 | 11 | 2 | 26 |
-| Sun | 0 | 7 | 4 | 4 | 15 |
+| Mon | 1 | 6 | 8 | 1 | 16 |
+| Tue | 1 | 7 | 2 | 1 | 11 |
+| Wed | 3 | 7 | 8 | 4 | 22 |
+| Thu | 4 | 8 | 4 | 3 | 19 |
+| Fri | 6 | 4 | 3 | 0 | 13 |
+| Sat | 0 | 2 | 1 | 1 | 4 |
+| Sun | 0 | 1 | 0 | 2 | 3 |
 
-**Spikes begin on weekday working hours** [M]: 320 of 414 (77%) begin Monday to Friday between 06:00 and 18:00 ET, which is 36% of the week's hours. Only 15 (3.6%) begin on a Sunday. The pattern is significant: chi-square 351 on 27 degrees of freedom against a uniform spread, and 78.6 on 6 by day alone (5% critical values 40.1 and 12.6). The 2024–2026 subset has 47 onsets, too few to split.
+**Spikes that last mostly begin on weekday working hours** [M]: 57 of 88 (65%) began Monday to Friday between 06:00 and 18:00 ET, which is 36% of the week's hours, and 3 (3.4%) on a Sunday. By day alone that is significant (chi-square 24.6 on 6 degrees of freedom; 5% critical value 12.6), and 57 of 88 against 36% is about 5.7 standard errors. The 28-cell chi-square (62.2 on 27) is only indicative, since most cells expect about 3 onsets. The raw onsets give a sharper but weaker-founded picture, 320 of 414 (77%) on weekday working hours and 15 on a Sunday (`season.py` prints both tables).
+
+**Detection lag.** Sampled chunks start a median 9.7 hours apart and cover 15 blocks, so an onset in the unsampled 45 blocks or so is logged up to about 7 hours late, at the next chunk. That can move a night onset into the morning, or a late-afternoon one into the evening, so the hour-of-day split is blurred by up to about 7 hours; the day-of-week split much less.
 
 ### 3.4 What timing can and cannot do
 
-**It cannot defend against a host that cheats in a spike** [I]. The floor's attack needs a 72-block stretch above L (section 2.3), and the host chooses its moment inside a stretch already running. Spikes above 100 sat/vB last from a day to about three weeks, inside runs above 20 that last weeks to months (2.4). The weekly trough is about 35% below the average hour. A stretch at 300 sat/vB therefore troughs near 200 on a Sunday, still above every floor level up to 78,000 (L = 255) part of the time, and far above R. A wallet cannot make the host's chosen moment a Sunday. The claim ladder has a deadline, so it cannot wait for one either. **Timing is no defence; the floor, the ladder, the drop and the towers are** (section 4.5).
+**It cannot defend against a host that cheats in a spike** [I]. The floor's attack needs a 72-block stretch above L (section 2.3), and the host chooses its moment inside a stretch already running. Spikes above 100 sat/vB last from a day to about three weeks, inside runs above 20 that last weeks to months (2.4). The weekly trough is about 35% below the average hour. A stretch at 300 sat/vB therefore troughs near 195 on a Sunday: above the 50,000 floor's L (163), so a claim near p_min there still burns most of its value, though below its 2L (327), where the payment itself is at stake. A stretch at 500 troughs near 325, about that 2L. The weekly dip moves a stretch across the floor's levels only at the margin, and it stays far above R. A wallet cannot make the host's chosen moment a Sunday. The claim ladder has a deadline, so it cannot wait for one either. **Timing is no defence; the floor, the ladder, the drop and the towers are** (section 4.5).
 
 **It can schedule the host's routine actions that have no deadline** [I]. These are:
 - tree publication when a host chooses to publish a path;
@@ -281,20 +319,20 @@ An onset is a 15-block chunk whose median is at least twice that of the previous
 
 The method is leave-one-year-out: the slot is chosen on the other nine years only, then this year's **mean** rate in the slot is compared with the year's mean at a random time. Means, not medians, because fees add up.
 
-| Year | Mean rate, any time | Weekly slot (from the other years) | Its mean | Saving | Nightly 6 h (from the other years) | Its mean | Saving | Sat saved per 625-vB path, weekly slot |
-|---|---|---|---|---|---|---|---|---|
-| 2017 | 170.6 | Sun 00–04 ET | 139.6 | +18.2% | 22–04 ET | 158.8 | +6.9% | 19,400 |
-| 2018 | 37.9 | Sun 00–04 | 32.1 | +15.3% | 22–04 | 35.2 | +7.2% | 3,618 |
-| 2019 | 29.1 | Sun 21–01 | 17.7 | +39.1% | 22–04 | 25.0 | +14.1% | 7,096 |
-| 2020 | 41.9 | Sun 00–04 | 18.6 | +55.6% | 00–06 | 32.7 | +21.9% | 14,543 |
-| 2021 | 34.7 | Sun 00–04 | 22.5 | +35.0% | 22–04 | 30.3 | +12.5% | 7,572 |
-| 2022 | 8.8 | Sun 00–04 | 6.8 | +22.5% | 22–04 | 7.9 | +9.7% | 1,234 |
-| 2023 | 38.3 | Sun 00–04 | 41.1 | **−7.3%** | 22–04 | 32.9 | +14.1% | −1,756 |
-| 2024 | 24.2 | Sun 00–04 | 17.0 | +29.8% | 22–04 | 18.8 | +22.6% | 4,509 |
-| 2025 | 2.50 | Sun 20–00 | 2.22 | +11.4% | 22–04 | 2.01 | +19.6% | 178 |
-| 2026 | 1.35 | Sun 22–02 | 0.85 | +36.6% | 00–06 | 1.00 | +25.7% | 308 |
+| Year | Mean rate, any time | Weekly slot (from the other years) | Its mean | Saving | Nightly 6 h (from the other years) | Its mean | Saving | **Fixed 22–04 ET** saving (the recommended window) | Sat saved per 625-vB path, weekly slot |
+|---|---|---|---|---|---|---|---|---|---|
+| 2017 | 170.6 | Sun 00–04 ET | 139.6 | +18.2% | 22–04 ET | 158.8 | +6.9% | +6.9% | 19,400 |
+| 2018 | 37.9 | Sun 00–04 | 32.1 | +15.3% | 22–04 | 35.2 | +7.2% | +7.2% | 3,618 |
+| 2019 | 29.1 | Sun 21–01 | 17.7 | +39.1% | 22–04 | 25.0 | +14.1% | +14.1% | 7,096 |
+| 2020 | 41.9 | Sun 00–04 | 18.6 | +55.6% | 00–06 | 32.7 | +21.9% | +22.3% | 14,543 |
+| 2021 | 34.7 | Sun 00–04 | 22.5 | +35.0% | 22–04 | 30.3 | +12.5% | +12.5% | 7,572 |
+| 2022 | 8.8 | Sun 00–04 | 6.8 | +22.5% | 22–04 | 7.9 | +9.7% | +9.7% | 1,234 |
+| 2023 | 38.3 | Sun 00–04 | 41.1 | **−7.3%** | 22–04 | 32.9 | +14.1% | +14.1% | −1,756 |
+| 2024 | 24.2 | Sun 00–04 | 17.0 | +29.8% | 22–04 | 18.8 | +22.6% | +22.6% | 4,509 |
+| 2025 | 2.50 | Sun 20–00 | 2.22 | +11.4% | 22–04 | 2.01 | +19.6% | +19.6% | 178 |
+| 2026 | 1.35 | Sun 22–02 | 0.85 | +36.6% | 00–06 | 1.00 | +25.7% | +28.0% | 308 |
 
-**The nightly window is the reliable one**: it saved in every year, 6.9% to 25.7% (about 15% on average). **The weekly slot saves more on average** (about 26%) but lost in 2023, a year whose weekends were sometimes its most expensive days (2.4's 2023 spikes); the data cannot say why. Combine them: act in the nightly window, and prefer Saturday or Sunday night when a week's slack allows.
+**The nightly window is the reliable one.** The window chosen on the other years was 22:00–04:00 ET in 8 of 10 years and 00:00–06:00 in 2020 and 2026; it saved 6.9% to 25.7%. The window recommended, 22:00–04:00 ET fixed, saved 6.9% to 28.0% in every year (about 16% on average). **The weekly slot saves more on average** (about 26%) but lost in 2023, a year whose weekends were sometimes its most expensive days (2.4's 2023 spikes); the data cannot say why. Combine them: act in the nightly window, and prefer Saturday or Sunday night when a week's slack allows.
 
 **In money** [I]. At 2024's rates, the weekly slot saves about 4,500 sat on a 625-vB path, about $4.50 at $100k. At 2025–2026's rates it saves 180 to 310 sat. For a host that publishes or sweeps many paths, that is the order of the saving per action. The saving cannot touch the member's money, which never moves on a schedule.
 
@@ -319,13 +357,17 @@ The method is leave-one-year-out: the slot is chosen on the other nine years onl
 | Year | Median (hours; negative = early) | 10th to 90th percentile (hours) |
 |---|---|---|
 | 2017 | −42.8 | −78.9 to −13.3 |
-| 2020 | −12.4 | −36.2 to +41.9 |
+| 2018 | −31.8 | −56.9 to +32.9 |
+| 2019 | −23.6 | −48.7 to +2.9 |
+| 2020 | −12.4 | −36.3 to +41.9 |
 | 2021 | −17.1 | −42.5 to +86.2 |
-| 2024 | −10.9 | −33.1 to +10.0 |
+| 2022 | −9.6 | −33.5 to +17.9 |
+| 2023 | −19.0 | −32.3 to −0.7 |
+| 2024 | −11.0 | −33.1 to +10.0 |
 | 2025 | −6.7 | −26.3 to +12.6 |
-| 2026 | +2.6 | −23.7 to +22.5 |
+| 2026 | +2.6 | −23.7 to +22.6 |
 
-Poisson alone gives ±11 hours (one standard deviation); hash-rate changes add a drift of hours to days. A 4-hour Sunday slot, or even a whole weekend, cannot be hit reliably 30 days ahead. **Schedule the push after E, not E** (D-feetime-4).
+The 10th-to-90th-percentile spread is 1.3 days (2023) to 5.4 days (2021). Poisson alone gives ±11 hours (one standard deviation); hash-rate changes add a drift of hours to days. A 4-hour Sunday slot, or even a whole weekend, cannot be hit reliably 30 days ahead. **Schedule the push after E, not E** (D-feetime-4).
 
 ---
 
@@ -351,9 +393,11 @@ Every input is read from **at least two counted servers not run by the host's op
 | 1 | raised | `next_block` > R, or depth(R) ≥ 3 MvB | payouts need a top-up; the presets act [B: #344] |
 | 2 | high | `next_block` ≥ 20 and L72 ≥ 20 | Low's ceiling reached; R is at most a quarter of the market |
 | 3 | spike | `next_block` ≥ 100 and L72 ≥ 50 | above Normal's and the tower's ceiling: payouts wait |
-| 4 | extreme | `next_block` ≥ 300 and L72 ≥ 163 | the 50,000 floor's level held for 12 hours: payments near p_min are exposed |
+| 4 | extreme | `next_block` ≥ 300 and L72 ≥ 163 | the 50,000 floor's L held for 12 hours: a claim near p_min still confirms but may burn up to about 75% of p − 330; payments near p_min are lost only above their 2L (327 for 50,000), which the per-payment alert below reports (D-feetime-9) |
 
-**Warnings.** Warning W(X) is set for X in {20, 50, 100} when depth(X) ≥ 1 MvB while L6 ≤ X (D-feetime-2). It is an early signal, shown to the host and logged; it changes no level.
+**Per-payment alerts** (D-feetime-9). For each pending payment of p sat, the wallet compares L72 with that payment's own levels: above (p − 330)/304 (its L), "a claim would burn most of it"; above (p − 330)/152 (its 2L, the ladder's top rung), "it can be lost". `monitor.py`'s `payment_exposure()` is this rule. These are the levels of `CLAIM-SAFETY.md` 1.5 and 4.3; nothing new is computed.
+
+**Warnings.** Warning W(X) is set for X in {20, 50, 100} when depth(X) ≥ 1 MvB while L6 ≤ X (D-feetime-2). It is an advisory signal, shown to the host and logged; it changes no level, and the backtest below does not support a number for it.
 
 **Hysteresis.** The monitor climbs a level at the first tip where both servers agree. It drops a level only after 144 blocks below that level's entry conditions, the same cadence as the floor's recompute [B: #355 D-claimfloor-5].
 
@@ -361,32 +405,45 @@ Every input is read from **at least two counted servers not run by the host's op
 
 **What the data say about the triggers** [M, `monitor.py`]:
 
-*Persistence.* Sampled chunks; "later" is the next sampled chunk, about 10 hours on:
+*Persistence.* Sampled chunks; "later" is the next sampled chunk, about 10 hours on. Two measures: the **state** (every chunk whose last 6 blocks' median is above X, long regimes such as all of 2017 included) and the **fresh crossing** (the previous chunk at or below X, this chunk's last 6 above X: the moment a rise is first seen):
 
-| X | Chunks whose last 6 blocks' median is above X | Still above X about 10 h later | Base rate above X | About 20 h later |
-|---|---|---|---|---|
-| 5 | 5,818 | 88% | 64% | 88% |
-| 20 | 2,952 | 81% | 33% | 82% |
-| 50 | 1,854 | 80% | 21% | 80% |
-| 100 | 1,074 | 77% | 12% | 76% |
-| 300 | 168 | 69% | 2.0% | 67% |
+| X | State: chunks with last-6 median above X | Still above X about 10 h later | About 20 h later | Fresh crossings | Still above X about 10 h later (95% interval) | About 20 h later | Base rate above X |
+|---|---|---|---|---|---|---|---|
+| 5 | 5,818 | 88% | 88% | 682 | 57% (53–60%) | 60% | 64.4% |
+| 10 | 4,334 | 84% | 84% | 698 | 55% (51–59%) | 59% | 48.7% |
+| 20 | 2,952 | 81% | 82% | 561 | 45% (41–50%) | 53% | 32.9% |
+| 50 | 1,854 | 80% | 80% | 373 | 47% (42–53%) | 54% | 20.9% |
+| 100 | 1,074 | 77% | 76% | 254 | 49% (43–55%) | 56% | 12.1% |
+| 300 | 168 | 69% | 67% | 61 | 51% (39–63%) | 52% | 2.0% |
 
-A rise seen over 6 blocks is usually still there half a day later. So climbing at once and falling slowly loses little.
+**A level already held tends to last; a fresh rise is close to a coin flip** [M]. Half of fresh crossings above 20 to 300 were gone 10 hours later, though that is still 1.4 to 25 times the base rate above X. So the case for climbing a level at once is not that a rise usually persists. It is that a false climb is cheap: levels 1 to 3 only defer optional host work and show a banner (4.3), and the monitor drops back after 144 blocks.
 
-*Depth as an early warning.* mempool.space `/api/v1/statistics/all`, 7,261 twelve-hourly readings, 2017–2026, against the all-time series' L72. Only **fresh** readings count, those taken while the block median was still at or below X:
+*Depth as an early warning.* mempool.space `/api/v1/statistics/all`, 7,261 twelve-hourly readings, 2017–2026. The backtest tests the rule as proposed, **depth(X) ≥ N MvB while L6 ≤ X**, with L6 taken at block level: the median of the last 6 sampled blocks, consecutive and at most an hour old at the reading. Only 1,802 readings have such blocks, since the sample holds a quarter of blocks in chunks; the others are not observed. Two targets, each on the block-level time base:
+- **A, a block-level rise**: a sampled chunk with median above X, after one at or below X, followed by the next sampled chunk (about 10 hours later) also above X;
+- **B, a 12-hour L72 stretch**: L72 > X beginning, on the all-time series with each 147-block group's value **centred on the blocks it averages** (the earlier version started it at the group's average height, about 12 hours late).
 
-| X | Depth above X at least | Fresh readings | Followed by an L72 > X stretch within 48 h | L72 > X stretches | Warned by a fresh reading in the 24 h before |
-|---|---|---|---|---|---|
-| 10 | 1 MvB | 94 | 50% | 131 | 31 (24%) |
-| 10 | 3 MvB | 14 | 57% | 131 | 8 (6%) |
-| 20 | 1 MvB | 94 | 41% | 89 | 24 (27%) |
-| 20 | 3 MvB | 12 | 75% | 89 | 8 (9%) |
-| 50 | 1 MvB | 113 | 57% | 81 | 39 (48%) |
-| 50 | 3 MvB | 28 | 89% | 81 | 20 (25%) |
-| 100 | 1 MvB | 128 | 43% | 59 | 35 (59%) |
-| 100 | 3 MvB | 34 | 74% | 59 | 18 (31%) |
+Warning readings less than 48 hours apart form one **episode**; an episode counts as followed when a rise begins within 48 hours of its first reading. Intervals are 95% Wilson intervals [M, `monitor.py` 4b]:
 
-For comparison, a stretch followed any calm reading within 48 hours in 13% (X = 10), 6.3% (20), 4.8% (50) and 3.3% (100) of cases. **A depth of 1 MvB above X makes a stretch 4 to 13 times as likely, and 3 MvB 4 to 22 times as likely.** It warns of a quarter to three fifths of the stretches. That is useful for pausing optional work, but it is not a substitute for the floor. The readings are 12 hours apart, so warnings shorter than that are invisible here (section 5).
+| X | Target | Depth at least | Fresh warning readings | Episodes | Episodes followed within 48 h (95% interval) | Base rate, every fresh reading (95% interval) | Rises | Rises with a fresh observed reading in the 24 h before | Of those, warned |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 | A | 1 MvB | 44 | 43 | 17/43 = 40% (26–54%) | 16.7% (14.5–19.2%) | 378 | 78 | 9 |
+| 10 | A | 3 MvB | 9 | 9 | 3/9 = 33% (12–65%) | 16.7% | 378 | 78 | 1 |
+| 10 | B | 1 MvB | 44 | 43 | 4/43 = 9% (4–22%) | 9.6% (7.9–11.6%) | 131 | 39 | 2 |
+| 10 | B | 3 MvB | 9 | 9 | 0/9 = 0% (0–30%) | 9.6% | 131 | 39 | 0 |
+| 20 | A | 1 MvB | 31 | 31 | 19/31 = 61% (44–76%) | 9.9% (8.3–11.7%) | 260 | 57 | 11 |
+| 20 | A | 3 MvB | 8 | 8 | 7/8 = 88% (53–98%) | 9.9% | 260 | 57 | 3 |
+| 20 | B | 1 MvB | 31 | 31 | 2/31 = 6% (2–21%) | 5.2% (4.1–6.6%) | 89 | 27 | 2 |
+| 20 | B | 3 MvB | 8 | 8 | 1/8 = 12% (2–47%) | 5.2% | 89 | 27 | 1 |
+| 50 | A | 1 MvB | 32 | 30 | 15/30 = 50% (33–67%) | 5.8% (4.7–7.1%) | 173 | 44 | 9 |
+| 50 | A | 3 MvB | 3 | 3 | 2/3 = 67% (21–94%) | 5.8% | 173 | 44 | 2 |
+| 50 | B | 1 MvB | 32 | 30 | 9/30 = 30% (17–48%) | 4.4% (3.4–5.5%) | 81 | 28 | 7 |
+| 50 | B | 3 MvB | 3 | 3 | 1/3 = 33% (6–79%) | 4.4% | 81 | 28 | 1 |
+| 100 | A | 1 MvB | 16 | 15 | 5/15 = 33% (15–58%) | 4.1% (3.3–5.2%) | 117 | 37 | 3 |
+| 100 | A | 3 MvB | 1 | 1 | 1/1 | 4.1% | 117 | 37 | 1 |
+| 100 | B | 1 MvB | 16 | 15 | 0/15 = 0% (0–20%) | 2.9% (2.2–3.9%) | 59 | 17 | 0 |
+| 100 | B | 3 MvB | 1 | 1 | 0/1 | 2.9% | 59 | 17 | 0 |
+
+**What this supports: only that depth can raise the odds** [M]. Against block-level rises (A), a warning episode was followed by a rise two to nine times as often as a fresh reading at random, and the intervals clear the base rate at 1 MvB for X = 10, 20, 50 and 100. Against 12-hour L72 stretches (B), it did no better than chance at X = 10, 20 and 100, and better only at 50 (30% against 4.4%). The samples are small (1 to 43 episodes a row), and a warning came before only a small share of the observed rises (9 of 78 at X = 10, 11 of 57 at 20 on target A). **No threshold or odds should be read from this table.** The earlier version's 41% to 89% came from a freshness test on the lagged group series, so many of its "fresh" readings were inside a rise already under way (review rev368a M1). Fixing that needs half-hourly mempool readings over years, or a full block fetch with recorded mempool snapshots (section 5).
 
 ### 4.3 What the wallet and the host do at each level
 
@@ -395,8 +452,8 @@ For comparison, a stretch followed any calm reading within 48 hours in 13% (X = 
 | 0 calm | nothing visible | runs routine no-deadline actions in the nightly window (3.5; D-feetime-3) |
 | 1 raised | the payout screen shows the preset's estimate; presets act as today [B: #344] | delays sweeps and consolidations to the nightly window; pushes payouts at E + 1 at R (free) and tops up only in cheap hours |
 | 2 high | a banner on the payout and join screens: "fees are high; payouts may wait" | proposes new factories only at the rule's R; prefers **renewal** over on-chain payouts for factories reaching E; no tree publication unless needed |
-| 3 spike | the shown floor is recomputed upward at once (D-feetime-5); `payment_at_risk` texts carry the level [B: #359]; the join screen warns | **pauses new factories** (D-feetime-6); offers every member at E a renewal or a cooperative move; defers its own sweeps; keeps the drop's duties (no change) |
-| 4 extreme | as 3, and an alert to every member with a pending payment near p_min | as 3; any host-initiated close waits unless a deadline forces it |
+| 3 spike | the shown floor keeps its cadence, at most every 144 blocks (D-feetime-5); `payment_at_risk` texts carry the level [B: #359]; the join screen warns | **pauses new factories** (D-feetime-6); offers every member at E a renewal or a cooperative move; defers its own sweeps; keeps the drop's duties (no change) |
+| 4 extreme | as 3; and, at any level, the per-payment alerts of 4.2: "a claim would burn most of it" above the payment's L, "it can be lost" above its 2L (D-feetime-9) | as 3; any host-initiated close waits unless a deadline forces it |
 | W(X) warning | nothing visible below level 2 | defers optional on-chain work, and holds off proposing factories whose signing would land in the stretch |
 
 **What does not change** [C, B]:
@@ -421,9 +478,9 @@ No single event proves cheating: a natural spike also makes an honest host fail 
 | A3 Late past E in a stretch | the host's commitment past E while the payout waits above R (the G race) | late-host detection, B-28 [B: #363 1.3; #360 LH-1] | the level tag |
 | A4 A hold in a stretch | a pin or occupant on a payout at level ≥ 2 | `exit_payout_held` [C: `exit.md` 6.4a step 3; `local-api.md` `exit_payout`] | a per-host count |
 | A5 Renewal declined in a spike | the host declines a cooperative renewal or close at E while the level is ≥ 2, so the payouts must go on chain at the members' cost | — | **new** event |
-| A6 Spike-timed terms | a proposal whose R is below the rule | C8's R floor [C: `DESIGN-2-BUILD.md` C3; B: #363] | — |
+| A6 Spike-timed terms | a proposal whose R is below the rule | C8's tree fee rate row, `max(100, min_tree_feerate)` [C: `spec/safety-rule.md` C8; B: #363] | — |
 
-**How a count becomes a signal** [I]. Suppose a level of 3 or more held a share f of the time. Its L72 condition (above 50) held in 18% of 2023's windows, 7% of 2024's and none since 2025 (2.3). A host whose k incidents all fell at that level would match chance with probability about f^k. That is 1 in 400 for two incidents at f = 5%, and 1 in 8,000 for three. The wallet shows the count. A tower or a directory may publish it. It is evidence, not a verdict.
+**How a count becomes a signal** [I]. Incidents in one spike are not independent: a host that fails once in a stretch likely fails again in it, and an honest host under load fails several times in the same one. So the count is of **distinct stretches** (each period at level 3 or more, from entry to the drop 144 blocks later) in which the host had at least one incident, not of incidents. Suppose level 3 or more held a share f of the time. Its L72 condition (above 50) held in 18% of 2023's windows, 7% of 2024's and none since 2025 (2.3). A host whose incidents fell in k distinct stretches, and never outside one, would match chance with probability of roughly f^k: 1 in 400 for two stretches at f = 5%, and 1 in 8,000 for three. Even that is approximate, since stretches cluster in busy years. The wallet shows the count. A tower or a directory may publish it. It is evidence, not a verdict.
 
 **Claim races** [I]. When a host closes into a spike, every member with a pending payment claims at once against the host's timeout, and they compete with each other for block space. The ladder's top rate is fixed per payment, so the race is decided by the floor, not by timing (`CLAIM-SAFETY.md` 9.1). What the monitor adds:
 - A2 flags the close;
@@ -441,22 +498,26 @@ No single event proves cheating: a natural spike also makes an honest host fail 
 | `payment_unsettled`, `payment_at_risk`, the drop with its grace | designed | [C: `CLAIM-SAFETY.md` 1.5, 1.6; B: #359 D-norefuse-13] |
 | LH-1's late sweep and the non-host tower's payout publishing | designed (open) | [B: #360; #348 2.6; #363 D-rrec-2, -10] |
 | `cycling_suspected` (vanished conflicts) | designed | [C: `exit.md` 4.3] |
+| **M_spike**, "blocks a fee spike may outlast the allowance": 6 on signet [M], mainnet open (proposed 144); part of the member's margin M = 14; "fee spikes last no longer than M_spike" is a listed assumption, and "M_spike unmeasured" a listed gap | designed (open) | [C: `exit.md` 4.3 constants table, the assumptions table, section 10's gaps; `safety-rule.md` section 7 and section 12 value 6] |
 | The 1-block estimate from Esplora | built | [C: `ports/chain/esplora.c`] |
 | **Mempool depth as an input; the five levels; hysteresis; W(X)** | **new** [P] | 4.1, 4.2 |
 | **The host's schedule for no-deadline actions; not aiming E** | **new** [P] | 3.5, 3.6 |
 | **The host's pause of new factories, and renewal offered in a spike** | **new** [P] | 4.3 |
-| **An immediate upward recompute of the shown floor at level 3** | **new** [P]; changes D-claimfloor-5's cadence upward only | 4.3, D-feetime-5 |
-| **Level tags and per-host counts on incident events; event A5** | **new** [P] | 4.4 |
+| An immediate upward recompute of the shown floor at level 3 | considered, **not recommended** (D-feetime-5) | 4.3 |
+| **Per-payment alerts at each pending payment's own L and 2L** | **new** [P]; reads `CLAIM-SAFETY.md`'s levels, computes nothing new | 4.2, D-feetime-9 |
+| **Level tags and per-host counts of distinct stretches with incidents; event A5** | **new** [P] | 4.4 |
+
+**What the data imply for M_spike** [I, from 2.2, 2.4 and 2.4a]. Natural spikes are not bounded by 6 blocks, nor by the proposed 144. On the 72-block series (2024–2026), 69% of the 12-hour stretches above 20 sat/vB, 38% above 50 and 57% above 100 lasted longer than 144 blocks; the longest lasted 6,111, 1,095 and 664 blocks. Since 2017, runs above 100 lasted up to 95 days (13,701 blocks) and stretches above 300 up to 13.7 days. So a margin of blocks covers a short burst, but no constant covers a spike in general. What carries the member through a long one is what it can pay: the anchors, the member's own coin and, for a payout, the child on its own output (`exit.md` 4.3's mitigation column), and the presets' ceilings (#344). **The spec does not say against which rate a spike is measured** (the member's planning rate, R, a preset's ceiling, the claim's top rung). The data give a length only once that rate is named, and the length at the plausible rates is days, not blocks. This is D-feetime-10, [UNCLEAR], for the owners of `exit.md` 4.3.
 
 ---
 
 ## 5. What the data cannot carry
 
-1. **A quarter of all blocks, in 15-block chunks.** The share tables and profiles are unbiased samples. Stretches shorter than the 60-block cycle can fall between chunks, so 2.2 and 2.3 use the full group series. A full block-by-block fetch would tighten 3.3 and 4a.
+1. **A quarter of all blocks, in 15-block chunks.** The share tables and profiles are unbiased samples. Stretches shorter than the 60-block cycle can fall between chunks, so 2.2 and 2.3 use the full group series. Onsets are logged up to about 7 hours late (3.3). The depth backtest (4.2) can observe L6 at only 1,802 of 7,261 mempool readings. A full block-by-block fetch would tighten 3.3, 4a and 4b.
 2. **Group averages are pulled by odd blocks.** A 147-block group's average median can sit far above its typical block (2024's halving: 875 against the 72-block series' 506), and a near-empty block can do the same (a 72-block group of 85 in August 2024 whose sampled blocks were at most 8). The block peaks in 2.4 are single blocks.
 3. **2025–2026 are quantised.** The source rounds many sub-1 sat/vB medians to 0, so those blocks' rate is floored at 0.1. Relative patterns in these years are coarse, and their absolute sizes are fractions of 1 sat/vB.
 4. **The median is a pessimistic clearing line** (as in #344 2). A payout at R often gets in below the block's median, so 3.6's shares are lower bounds.
-5. **Mempool readings are 12 hours apart** in the all-time statistics series. The early-warning figures cannot show leads shorter than that. Finer series exist only for recent weeks (`/statistics/1m` is half-hourly).
+5. **Mempool readings are 12 hours apart** in the all-time statistics series. The early-warning backtest cannot show leads shorter than that, and its episodes number 1 to 43 a row. Finer series exist only for recent weeks (`/statistics/1m` is half-hourly), and recent weeks hold no spike.
 6. **Miners' timestamps** can be off by up to about two hours, which blurs hour-of-week cells slightly.
 7. **No attacker is modelled.** A host that buys a spike, rather than waiting for one, is outside fee history. That case is `CLAIM-SAFETY.md`'s.
 8. **The past is not the future.** 2025–2026 show a regime of near-empty blocks. 2017 and 2023–2024 show how fast that can change. Thresholds and levels are written in sat/vB so they hold across regimes. The weekly profile was stable over ten years, but a new kind of traffic, such as 2024's round-the-clock inscriptions, can flatten it.
@@ -465,14 +526,16 @@ No single event proves cheating: a natural spike also makes an honest host fail 
 
 ## 6. Decisions
 
-- `D-feetime-1 [OPTIONS] The fee monitor's levels — options: (a) none, only the existing estimate; (b) three levels (calm / raised / spike); (c) five levels at R, 20, 100 with L72 50, and 300 with L72 163, tied to the presets' ceilings and the 50,000 floor's level, climbing at once and falling after 144 blocks — choice: (c); each threshold is one the design already uses (2.5), persistence is high (4a: 69% to 88% still above X 10 h later), so fast climbs and slow falls lose little — revisit with signet operation and the owner's preset numbers.`
-- `D-feetime-2 [OPTIONS] The early warning from mempool depth — options: none; depth ≥ 1 MvB above X while L6 ≤ X; ≥ 3 MvB — choice: 1 MvB as a warning that defers optional host work and changes no level (41% to 57% followed by a 12-h stretch within 48 h against 3% to 13%; warns of 24% to 59% of stretches); 3 MvB is more precise (57% to 89%) but warns of far fewer — revisit with block-level mempool readings.`
-- `D-feetime-3 [OPTIONS] When the host runs routine no-deadline actions (tree publication, sweeps, payout pushes and top-ups, renewals' on-chain part, consolidations) — options: any time; every night 22:00–04:00 ET; Sunday 00:00–04:00 ET only — choice: nightly by default, Saturday or Sunday night when a week's slack allows; the nightly window saved 7% to 26% in every year since 2017; the weekly slot about 26% on average but lost 7% in 2023 — revisit yearly with fresh data; host operations only, no member rule.`
-- `D-feetime-4 [UNCLEAR] Aiming the end date E at a cheap slot — options: aim E at a weekend; do not aim, schedule the push after E — choice: do not aim; 30 days ahead the chain's clock drifts by ±1 to 2 days (10th to 90th percentile), wider than a weekend; the payout has no deadline, so its push can wait for the slot — revisit if E's placement gains a reason to be precise (exit.md 3.3 bounds).`
-- `D-feetime-5 [OPTIONS] The shown floor in a spike — position: today p_min is recomputed at most every 144 blocks (D-claimfloor-5) — options: keep the cadence; recompute upward at once when the monitor reaches level 3 (never downward faster) — choice: upward at once; it only raises the floor, which D-claimfloor-1 allows, and a 72-block stretch above 50 is already a fact the next recompute would see — revisit with the owner (it changes a SAFE rule's cadence) and the floor's implementer.`
-- `D-feetime-6 [OPTIONS] New factories in a spike — options: no change; the host pauses proposals at level 3; the wallet refuses to join at level 3 — choice: the host pauses, and the wallet warns but does not refuse, because R and the floor are priced at the proposal and the member may still want in — revisit if hosts are seen proposing into spikes.`
-- `D-feetime-7 [OPTIONS] Alerts that show a host cheating — options: none beyond today's events; tag every incident event with the fee level and count per host operator; plus a new event for a renewal declined in a spike (A5) — choice: tags and counts, and A5; a single incident is no proof (an honest host also fails in spikes), but k incidents all at level ≥ 3 match chance with probability about f^k — revisit with the local API's owners; event names and fields come from the spec pass.`
-- `D-feetime-8 [UNCLEAR] Data resolution — options: the group series only (#310, #344, #355); block-level medians, a quarter of all blocks; every block — choice: a quarter, from the same public source; enough for the hour-of-week profile (13,000 blocks a year) and the onsets; a full fetch would refine 3.3 and 4a but would not change the weekly shape — revisit if a section's conclusion hinges on a single chunk.`
+- `D-feetime-1 [OPTIONS] The fee monitor's levels — options: (a) none, only the existing estimate; (b) three levels (calm / raised / spike); (c) five levels at R, 20, 100 with L72 50, and 300 with L72 163, tied to the presets' ceilings and the 50,000 floor's L, climbing at once and falling after 144 blocks — choice: (c); each threshold is one the design already uses (2.5). Climbing at once is not justified by persistence: a fresh rise is still there 10 h later only 45% to 57% of the time (4a), though a level already held lasts (69% to 88%). It is justified because a false climb is cheap: levels 1 to 3 only defer optional host work and show banners, and the fall comes after 144 blocks — revisit with signet operation and the owner's preset numbers.`
+- `D-feetime-2 [OPTIONS] The early warning from mempool depth — options: none; depth ≥ 1 MvB above X while L6 ≤ X, advisory; the same with a quantified threshold — choice: advisory only, deferring optional host work and changing no level. The backtest on one time base supports only that depth can raise the odds: it did against block-level rises, not against 12-hour L72 stretches except at 50, on 1 to 43 episodes a row with wide intervals (4.2); no threshold or odds are claimed. Building it needs a mempool histogram call in the chain port that does not exist yet [U] — revisit with half-hourly mempool readings over a spike, or a full block fetch.`
+- `D-feetime-3 [OPTIONS] When the host runs routine no-deadline actions (tree publication, sweeps, payout pushes and top-ups, renewals' on-chain part, consolidations) — options: any time; every night 22:00–04:00 ET; Sunday 00:00–04:00 ET only — choice: nightly 22:00–04:00 ET by default, Saturday or Sunday night when a week's slack allows; the fixed nightly window saved 6.9% to 28.0% in every year since 2017 (about 16% on average); the weekly slot about 26% on average but lost 7% in 2023. Consistent with the designer's view that the LSP carries on-chain fee risk and can smooth it for its clients (1242/1:41–46) — revisit yearly with fresh data; host operations only, no member rule.`
+- `D-feetime-4 [UNCLEAR] Aiming the end date E at a cheap slot — options: aim E at a weekend; do not aim, schedule the push after E — choice: do not aim; 30 days ahead the chain's clock runs a median 43 h early to 3 h late by year, with a 10th-to-90th-percentile spread of 1.3 to 5.4 days (all ten years, 3.6), wider than a weekend; the payout has no deadline, so its push can wait for the slot — revisit if E's placement gains a reason to be precise (exit.md 3.3 bounds).`
+- `D-feetime-5 [OPTIONS] The shown floor in a spike — position: p_min is recomputed at join, then at most every 144 blocks (D-claimfloor-5), from at least two counted servers' history, taking the maximum (D-claimfloor-6) — options: (a) keep the cadence; (b) recompute upward at once when the monitor reaches level 3 (never downward faster) — choice: (a). (b) would be safe, since raising the floor only refuses more payments (denial, not theft, #355), but it gains at most 144 blocks, and the 90-day maximum already covers most stretches; it would add a SAFE cadence change for little — revisit with the owner and the floor's implementer if signet shows payments accepted below a floor that the next recompute raised.`
+- `D-feetime-6 [OPTIONS] New factories in a spike — options: no change; the host pauses proposals at level 3; the wallet refuses to join at level 3 — choice: the host pauses, and the wallet warns but does not refuse, because R and the floor are priced at the proposal and the member may still want in; a cheating host will not pause, so the warning is the member's part. The designer places on-chain fee risk on the LSP (1242/1:41–46) — revisit if hosts are seen proposing into spikes.`
+- `D-feetime-7 [OPTIONS] Alerts that show a host cheating — options: none beyond today's events; tag every incident event with the fee level and count per host operator; plus a new event for a renewal declined in a spike (A5) — choice: tags and counts, and A5. The count is of distinct stretches at level ≥ 3 with at least one incident, not of incidents, since incidents in one spike are one draw; k such stretches match chance with probability of roughly f^k. A single incident is no proof (an honest host also fails in spikes). A5 needs a precise trigger from the spec pass, so that an honest host's capacity limits are not flagged — revisit with the local API's owners; event names and fields come from the spec pass.`
+- `D-feetime-8 [UNCLEAR] Data resolution — options: the group series only (#310, #344, #355); block-level medians, a quarter of all blocks; every block — choice: a quarter, from the same public source; enough for the share tables and the hour-of-week profile (13,000 blocks a year), which are stable. Not enough for onsets (logged up to about 7 h late, 3.3) or for the depth backtest (L6 observed at 1,802 of 7,261 readings, 4.2), whose conclusions are stated qualitatively for that reason — revisit with a full block fetch before any threshold is set from 3.3 or 4b.`
+- `D-feetime-9 [OPTIONS] Level 4's trigger and the member's alert near p_min (review rev368a M3) — position: CLAIM-SAFETY puts the loss of a payment at 2L (the ladder's top rung, (p − 330)/152, held for D/2 blocks) and a burn of up to about 75% at L — options: (a) level 4 at L72 ≥ 163, the 50,000 floor's L, described as "payments near p_min may lose most of a claim to fees"; (b) level 4 at L72 ≥ 327, its 2L; (c) (a) for the level, plus per-payment alerts at each pending payment's own L ("a claim would burn most of it") and 2L ("it can be lost") — choice: (c); the level stays an early, cheap signal for the host's optional work, and the member is told about its own payment at the level that matters for it, using only the floor's existing numbers — revisit with the wallet's alert texts (#359) and if D changes from 144.`
+- `D-feetime-10 [UNCLEAR] M_spike (exit.md 4.3: "blocks a fee spike may outlast the allowance", 6 on signet, proposed 144 for mainnet; part of M = 14) — position: natural spikes outlast both; on the 72-block series 38% to 69% of 12-hour stretches above 20 to 100 sat/vB lasted more than 144 blocks, the longest 664 to 6,111 blocks, and since 2017 runs above 100 lasted up to 95 days (2.4a, 4.5); the spec does not say against which rate a spike is measured — options: (a) keep M_spike as a short-burst margin and state that long spikes are carried by the member's fee capacity (anchors, coin, own-output child), not by waiting; (b) set M_spike from data once a rate is named (the member's planning rate, R or a preset's ceiling), which gives days, not blocks; (c) both — choice: (c) tentatively, pending exit.md 4.3's owners; this note changes no constant — revisit at exit.md 4.3's mainnet constants (open point 17).`
 
 Nothing here is milestone-only. The levels, the schedule and the tags hold for the real 1.0's trees.
 
@@ -495,4 +558,4 @@ python3 -I tools/feetime/season.py blocks.csv [first_year last_year] # section 3
 python3 -I tools/feetime/monitor.py blocks.csv stall.json frall.json # section 4
 ```
 
-The copies used here were fetched on 2026-12-22. Their SHA-256 prefixes: `blocks.csv` `11794c2f163fe5f0` (133,768 rows); `frall.json` `14cdb063099e24c3`; `fr3y.json` `c89622db17b0ca04`; `stall.json` `db83c0fd79409129`. The series grow daily, so a later fetch differs in the last days and reproduces the earlier years.
+Every table in sections 1 to 4 is printed by these scripts from these copies; fix round 1 reran all four. The copies used here were fetched on 2026-12-22. Their SHA-256 prefixes: `blocks.csv` `11794c2f163fe5f0` (133,768 rows); `frall.json` `14cdb063099e24c3`; `fr3y.json` `c89622db17b0ca04`; `stall.json` `db83c0fd79409129`. The series grow daily, so a later fetch differs in the last days and reproduces the earlier years.

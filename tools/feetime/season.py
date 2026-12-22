@@ -126,7 +126,7 @@ def onsets(rows_all, blocks):
     ch = chunks(blocks)
     cm = [(c[0]['ts'], median([b['med'] for b in c]), c) for c in ch]
     tss = [x[0] for x in cm]
-    found = []
+    raw, held = [], {2: [], 3: []}
     prev_hot = False
     for i, (t, m, c) in enumerate(cm):
         j0 = bisect.bisect_left(tss, t - 7 * 86400)
@@ -138,14 +138,34 @@ def onsets(rows_all, blocks):
         if hot and not prev_hot:
             # first block of the chunk at or above 2x ref
             fb = next((b for b in c if b['med'] >= 2 * ref), c[0])
-            found.append(fb['ts'])
+            raw.append(fb['ts'])
+            # persisting onsets (review rev368a M4): the next one or two sampled chunks
+            # (about 10 and 20 h on) still at or above 2x the same reference
+            nxt = [x[1] >= 2 * ref for x in cm[i + 1:i + 3]]
+            if len(nxt) >= 1 and nxt[0]:
+                held[2].append(fb['ts'])
+            if len(nxt) == 2 and all(nxt):
+                held[3].append(fb['ts'])
         prev_hot = hot
+    gaps = sorted(cm[i + 1][0] - cm[i][0] for i in range(len(cm) - 1))
+    print(f'Raw onsets (one chunk at least twice the previous 7 days\' median and at least 10 sat/vB, after a calm chunk): {len(raw)}; '
+          f'still at 2x one sample later (about 10 h): {len(held[2])}; and two samples later (about 20 h): {len(held[3])}. '
+          f'Sampled chunks start a median {median(gaps) / 3600:.1f} h apart, so an onset is logged up to about '
+          f'{(median(gaps) - 15 * 600) / 3600:.1f} h after it began.\n')
+    for label, found in (('raw onsets', raw), ('onsets held for 3 chunks (the definition used in 3.3)', held[3])):
+        onset_table(found, label)
+    return held[3]
+
+
+def onset_table(found, label):
     cnt = defaultdict(int)
     for t in found:
         e = dt_et(t)
         cnt[(e.weekday(), e.hour // 6)] += 1
     n = len(found)
-    print(f'{n} onsets (chunk median at least twice the previous 7 days\' and at least 10 sat/vB, after a calm chunk).\n')
+    wk = sum(1 for t in found if dt_et(t).weekday() < 5 and 6 <= dt_et(t).hour < 18)
+    sun = sum(1 for t in found if dt_et(t).weekday() == 6)
+    print(f'**{label}**: {n}; Monday to Friday 06-18 ET {wk} ({100 * wk / max(1, n):.0f}%; 60 of the week\'s 168 hours, 36%); Sunday {sun} ({100 * sun / max(1, n):.1f}%).\n')
     print('| Day (ET) | 00-06 | 06-12 | 12-18 | 18-24 | total |')
     print('|---|---|---|---|---|---|')
     exp = n / 28 if n else 0
@@ -161,7 +181,6 @@ def onsets(rows_all, blocks):
         dd[dt_et(t).weekday()] += 1
     chid = sum((dd[d] - n / 7) ** 2 / (n / 7) for d in range(7)) if n else 0
     print(f'By day only: chi-square {chid:.1f} on 6 degrees of freedom (5% critical value 12.6).\n')
-    return found
 
 
 def savings(rows):
@@ -169,8 +188,8 @@ def savings(rows):
     and the cheapest 6-hour daily window, then measure this year's mean cost there
     against the year's mean cost at a random time."""
     years = sorted({r['year'] for r in rows})
-    print('| Year | mean median rate, any time | weekly slot (from other years) | its mean | saving | daily window 6 h (from other years) | its mean | saving | sat saved per 625-vB path, weekly slot |')
-    print('|---|---|---|---|---|---|---|---|---|')
+    print('| Year | mean median rate, any time | weekly slot (from other years) | its mean | saving | daily window 6 h (from other years) | its mean | saving | fixed 22-04 ET saving | sat saved per 625-vB path, weekly slot |')
+    print('|---|---|---|---|---|---|---|---|---|---|')
     tot = []
     for y in years:
         ry = [r for r in rows if r['year'] == y]
@@ -184,10 +203,11 @@ def savings(rows):
         mean_all = sum(r['med'] for r in ry) / len(ry)
         sl = [r['med'] for r in ry if in_slot(r, 'et', h0)]
         dl = [r['med'] for r in ry if (r['et'][1] - d0) % 24 < 6]
-        ms, md = sum(sl) / len(sl), sum(dl) / len(dl)
+        fl = [r['med'] for r in ry if r['et'][1] >= 22 or r['et'][1] < 4]
+        ms, md, mf = sum(sl) / len(sl), sum(dl) / len(dl), sum(fl) / len(fl)
         tot.append((y, mean_all, ms, md))
         print(f'| {y} | {mean_all:.2f} | {DAYS[h0 // 24]} {h0 % 24:02d}-{(h0 % 24 + 4) % 24:02d} | {ms:.2f} | {100 * (1 - ms / mean_all):+.1f}% | '
-              f'{d0:02d}-{(d0 + 6) % 24:02d} | {md:.2f} | {100 * (1 - md / mean_all):+.1f}% | {625 * (mean_all - ms):,.0f} |')
+              f'{d0:02d}-{(d0 + 6) % 24:02d} | {md:.2f} | {100 * (1 - md / mean_all):+.1f}% | {100 * (1 - mf / mean_all):+.1f}% | {625 * (mean_all - ms):,.0f} |')
     print()
 
 
@@ -213,13 +233,10 @@ def aim(blocks, n=4320):
     date E set n blocks ahead (Poisson alone: sqrt(n) x 10 min)."""
     by_h = {b['height']: b['ts'] for b in blocks}
     hs = sorted(by_h)
-    errs = []
+    by = {}
     for h in hs[::15]:
         if h + n in by_h:
-            errs.append((by_h[h + n] - by_h[h] - n * 600) / 3600)
-    by = {}
-    for h, e in zip(hs[::15], errs):
-        by.setdefault(year_of(by_h[h]), []).append(e)
+            by.setdefault(year_of(by_h[h]), []).append((by_h[h + n] - by_h[h] - n * 600) / 3600)
     print(f'Poisson spread alone: +-{math.sqrt(n) * 600 / 3600:.1f} h (one standard deviation) over {n} blocks.\n')
     print('| Year E was set | spans | median error (h; negative = early) | 10th to 90th percentile (h) |')
     print('|---|---|---|---|')

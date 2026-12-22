@@ -8,6 +8,7 @@ Pure Python (no numpy), so it runs on a bare python3 -I.
 """
 import csv
 import json
+import math
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -26,11 +27,15 @@ def _num(x):
     return x
 
 
-def load_groups(path, start_ts=None, gapcap=400):
+def load_groups(path, start_ts=None, gapcap=400, centred=False):
     """Per-block expansion of a fee-rates series, as tools/claimsafe/market.py's load().
 
     Returns a list of (height, ts, p10, p25, p50): each group repeated over the blocks
     up to the next group, with the timestamp interpolated linearly between groups.
+    A group's value is the average over blocks on both sides of its avgHeight, so this
+    expansion lags real time by about half a group (about 12 h on the all-time series).
+    centred=True shifts each group's span back by half the gap to the next group, so a
+    value sits on the blocks it averages (used where the time base matters: monitor.py 4b).
     """
     d = json.load(open(path))
     d = [x for x in d if start_ts is None or _num(x['timestamp']) >= start_ts]
@@ -38,8 +43,9 @@ def load_groups(path, start_ts=None, gapcap=400):
     for a, b in zip(d, d[1:]):
         g = max(1, min(gapcap, _num(b['avgHeight']) - _num(a['avgHeight'])))
         dt = (_num(b['timestamp']) - _num(a['timestamp'])) / g
+        off = g // 2 if centred else 0
         for i in range(g):
-            out.append((a['avgHeight'] + i, a['timestamp'] + i * dt,
+            out.append((a['avgHeight'] + i - off, a['timestamp'] + (i - off) * dt,
                         _num(a['avgFee_10']), _num(a['avgFee_25']), _num(a['avgFee_50'])))
     x = d[-1]
     out.append((x['avgHeight'], x['timestamp'], x['avgFee_10'], x['avgFee_25'], x['avgFee_50']))
@@ -92,6 +98,17 @@ def quantile(xs, q):
         return float('nan')
     i = min(len(s) - 1, max(0, int(round(q * (len(s) - 1)))))
     return s[i]
+
+
+def wilson(k, n, z=1.96):
+    """95% Wilson score interval for k successes in n trials, as percentages (lo, hi)."""
+    if not n:
+        return float('nan'), float('nan')
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return 100 * max(0.0, c - h), 100 * min(1.0, c + h)
 
 
 def year_of(ts):
