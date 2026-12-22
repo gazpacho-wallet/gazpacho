@@ -93,8 +93,20 @@ for fig in ("3,123", "7,640", "38,960", "194,800", "319,300", "2,408", "33,728",
     check(fig in out, f"the model prints {fig}")
 # Round 4: the withdrawn forms are not recommended again (rev370a RM1 to RM3)
 for gone in ("signs no further update for that channel", "N_s = 1 for public lobbies",
-             "further incoming payments to that seat **wait**"):
+             "further incoming payments to that seat **wait**",
+             # round 5 (rev370a RM4, RM5, RL4, RL5): no failure of a written-off seat's new
+             # payments, no channel error for a late fulfil, no budget on external sends
+             "not a new refusal class", "offers the seat **no new payment**",
+             "answers with an `error`", "its own sends that fail at the payee"):
     check(gone not in text, f"the document no longer proposes: {gone}")
+# Round 5: table 4.9 separates honest members from attackers, and an honest member costs the host 0
+i_rows = tabs.get("I", [])[2:]
+check(len(i_rows) == 4 and all(r.split("|")[3].strip() == "0" and r.split("|")[4].strip() == "0"
+                               for r in i_rows),
+      "table 4.9: an honest member, back before or after U, costs the host 0")
+check("Honest" in tabs.get("I", [""])[0] and "Attacker" in tabs.get("I", [""])[0],
+      "table 4.9 has separate honest and attacker columns")
+check("12.1" in text and "trimmed_written_off" in text, "M12 names the member-side change to channel.md 12.1")
 for word in ("trust", "staking"):
     check(word not in text.lower(), f"the document does not use the word {word}")
 
