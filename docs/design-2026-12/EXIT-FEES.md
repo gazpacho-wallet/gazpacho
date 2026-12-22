@@ -243,6 +243,9 @@ All figures in sat. Shared nodes are paid once, not per member. In a cooperative
    - At R = 0.1 its tree steps are pinnable, and the anchor-only child reaches about 1 sat/vB.
    - Its HTLC transactions cannot be pinned (CH-25's keyed anchor).
    - What it can lose stays inside `UNPROTECTED_MAX` (CH-25 (iv)), plus the optional fee coin (H).
+
+     > **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. `UNPROTECTED_MAX` is then not a budget for incoming payments below their protection level: a released one is counted in E_rel and bounded by C2 alone, and it can exceed 10,000 (`NO-REFUSALS.md` 2.4, 2.5). Which bound is disclosed waits on the owner's answers in #359 (D-norefuse-14). This line describes the merged rules; it is kept as written.
+
    - With I, its steps are safe from pins at or below R.
 5. **Rejected:** A, B, C, D1, D2, F.
 6. **Stale references (not edited here; the owner's DOCS plan keeps older documents unchanged).** `docs/THREAT-MODEL.md` section 3 and `spec/safety-rule.md` section 11 (two items) cite "`spec/exit.md` 6.5" for pinning. In draft 4 the section is **5.5**. To be fixed when those files are next revised.
