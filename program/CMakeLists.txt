@@ -14,10 +14,11 @@ set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c 
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
 
-# The commit the program is built from, for the export manifest (12.3).
+# The commit the program is built from, for the export manifest (12.3). The script is not named build*:
+# the mutation runners copy the tree without build* (their build folders).
 add_custom_target(gzp_build_commit
   COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
-          -P ${CMAKE_CURRENT_SOURCE_DIR}/build_commit.cmake
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/gzp_commit.cmake
   BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
   COMMENT "" VERBATIM)
 
