@@ -47,8 +47,26 @@ check(not missing, "every model row is in HOST-ECONOMICS.md"
 r = run("--one", "16", "5", "100000")
 check(r.returncode == 0 and "LOCKED per member                     101,765 sat  $101.77" in r.stdout,
       "section 0's headline (16 members, 5 sat/vB, $100k) is 101,765 sat locked")
-check("break-even / month at 5%                  676 sat" in r.stdout, "section 0's break-even is 676 sat")
+# Section 0's table: each row's sat and USD figures are the model's --one 16 5 100000 output.
+one = {}
+for ln in r.stdout.splitlines()[2:]:
+    parts = ln.split()
+    if len(parts) >= 3 and parts[-2] == "sat":
+        one[" ".join(parts[:-3])] = (parts[-3], parts[-1])
+sec0 = "\n".join(doc[doc.index("## 0. The answer in brief"):doc.index("## 1. The factory being costed")])
+for label, row in (("receiving room (locked)", "| Receiving room"), ("P(R) (locked)", "| Payout reserve P(R)"),
+                   ("tree fees + anchors (locked)", "| Prepaid tree fees"), ("LOCKED per member", "| **Locked in all**"),
+                   ("rotation share per life (spent)", "| The day's renewal"),
+                   ("forced exit (spent, per event)", "| One straggler forced out"),
+                   ("own exit (spent, per event)", "| One member leaving alone")):
+    sat, dollars = one.get(label, ("?", "?"))
+    line = next((x for x in sec0.splitlines() if x.startswith(row)), "")
+    check(sat in line and dollars in line, f"section 0 row '{row[2:]}' shows {sat} sat and {dollars}")
+b5, b10 = one["break-even / month at 5%"], one["break-even / month at 10%"]
+line = next((x for x in sec0.splitlines() if x.startswith("| **Break-even")), "")
+check(all(v in line for v in (b5[0], b10[0], b5[1], b10[1])), f"section 0's break-even shows {b5[0]} and {b10[0]} sat")
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(TOOL))
 import model  # noqa: E402
 
@@ -59,7 +77,8 @@ for n in (3, 4, 5, 8, 16, 23, 64):
         fx = model.Factory(n, model.R_rule(f))
         check(fx.forced_exit(f) >= fx.own_exit() - model.ANCHOR_MEMBER_CM,
               f"{n} members at {f}: forcing costs at least the prepaid path")
-        check(fx.straggler(f) <= fx.failure_at_E(), f"{n} members at {f}: a straggler costs at most the failure at E")
+        check(fx.straggler(f) <= fx.forced_exit(f), f"{n} members at {f}: a straggler costs at most forcing it")
+        check(fx.straggler(f) >= fx.path_cost(f), f"{n} members at {f}: a straggler always costs its path")
 
 r = run("--bogus")
 check(r.returncode == 2, "an unknown option is refused")

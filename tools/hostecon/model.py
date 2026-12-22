@@ -41,11 +41,12 @@ def node_vb(k):
     return 81 + 43 * k
 
 
-# [C] R-RECONCILE.md (#363) 2 counts a commitment at 240 vB; channel.md 6.2
-COMMIT_VB = 240
+# [C] channel.md 6.4: V_cm(k) = 197 + 43k, the member's commitment with no payment output; the
+# host's is about 30 vB smaller (exit.md 5.10a), so 197 overstates its cost slightly (#363 2 uses 240)
+COMMIT_VB = 197
 # [C] channel.md 6.3: C_sweep = 1,370 sat at 10 sat/vB, so a to_local sweep of about 137 vB
 SWEEP_VB = 137
-# [C] TOWER-FEE.md (#348) 2: a P2A child with one coin in and change out, 153 vB
+# [C] TOWER-FEE.md (#348) 1: a P2A child with one coin in and change out, 153 vB
 CHILD_VB = 153
 # [C] LADDERING-DESIGN.md 5.3: the day's 1-in, 3-out combined transaction, about 165 vB plus
 # a 240-sat anchor; each departing member adds an output (about 43 vB)
@@ -193,24 +194,35 @@ class Factory:
             return 0
         return max(0, fee(f, vb + CHILD_VB) - prepaid - ANCHOR_TREE)
 
-    def forced_exit(self, f):
-        """The host forces one straggler out: its whole path (worst case, shared nodes not
-        split with other stragglers), its own commitment at commit_feerate = R, and the sweep
-        of its to_local at market. Prepaid fees and anchors were the host's (from the lock);
-        above R it adds a child per transaction."""
+    def path_cost(self, f):
+        """The straggler's whole path at market f (worst case: shared nodes not split with other
+        stragglers): prepaid fees and anchors (the host's, from the lock) and, above R, a child
+        per transaction."""
         R = self.R
-        txs = [node_vb(k) for k in self.path_ks] + [COMMIT_VB]
-        prepaid = sum(fee(R, v) for v in txs)
-        anchors = ANCHOR_TREE * len(self.path_ks) + ANCHOR_HOST_CM
-        children = sum(self.bump(f, v, fee(R, v)) for v in txs)
-        sweep = fee(max(f, 1), SWEEP_VB)
-        return prepaid + anchors + children + sweep
+        txs = [node_vb(k) for k in self.path_ks]
+        return (sum(fee(R, v) for v in txs) + ANCHOR_TREE * len(txs)
+                + sum(self.bump(f, v, fee(R, v)) for v in txs))
+
+    def commit_and_sweep(self, f):
+        """The host's commitment at commit_feerate = R with its P2A (a child above R), and the
+        sweep of its to_local at market."""
+        R = self.R
+        return (fee(R, COMMIT_VB) + ANCHOR_HOST_CM + self.bump(f, COMMIT_VB, fee(R, COMMIT_VB))
+                + fee(max(f, 1), SWEEP_VB))
+
+    def forced_exit(self, f):
+        """The host forces one straggler out: its path, its commitment and its sweep."""
+        return self.path_cost(f) + self.commit_and_sweep(f)
 
     def straggler(self, f, b=0):
-        """What one straggler costs the host: forcing it, or, when forcing costs more, leaving
-        its subtree to pay out at E (LADDERING-DESIGN T-10), which loses the host's side of that
-        channel (channel - b) and the member's share of the overhead. b = 0 is the worst case."""
-        return min(self.forced_exit(f), self.failure_at_E(b))
+        """What one straggler costs the host. In the solo tree its channel is an output of a last
+        tree transaction it shares with siblings, and every output above needs its signature, so
+        carrying any sibling at renewal publishes its whole path anyway (LADDERING-DESIGN 7.2
+        item 3, 7.3). The host then chooses between its commitment and sweep, and leaving the
+        channel output to pay out at E, which pays the member its capacity: the host loses its
+        side (channel - b) and P(R). b = 0 is the worst case. Only a whole factory left to E
+        (no member carried) avoids the path: failure_at_E."""
+        return self.path_cost(f) + min(self.commit_and_sweep(f), self.channel - b + P(self.R))
 
     def own_exit(self):
         """A member leaves alone: it publishes its path and its commitment, on the host's
@@ -222,7 +234,8 @@ class Factory:
 
     def rotation(self, f, departing=DEPART):
         """The day's combined transaction (LADDERING-DESIGN 5.3) per member per factory life:
-        about 165 vB plus 43 vB per departing member, at market (at least R), plus its anchor."""
+        about 165 vB plus 43 vB per departing member, at market but at least R (its fee is "at
+        least the tree fee rate", LADDERING-DESIGN 5.3), plus its anchor."""
         vb = ROTATE_VB + ROTATE_OUT_VB * departing * self.n
         return (fee(max(f, self.R), round(vb)) + ANCHOR_TREE) / self.n
 
@@ -297,14 +310,14 @@ def table_events(channel, Rfix=None):
     print("R = #363's rule at that market unless fixed. Forced exit: the member's whole path, "
           "worst case.\n")
     print("| Members | f | R | Rotation share (per life) | Own exit (host's prepaid) | "
-          "Forced exit | Failure at E (b = 0) | Straggler (the cheaper) |")
+          "Forced exit | Straggler (path + the cheaper of force and E) | Whole factory left to E (b = 0) |")
     print("|---|---|---|---|---|---|---|---|")
     for n in MEMBERS:
         for f in FEES:
             R = Rfix or R_rule(f)
             fx = Factory(n, R, channel)
             print(f"| {n} | {f} | {R:g} | {fmt(fx.rotation(f))} | {fmt(fx.own_exit())} | "
-                  f"{fmt(fx.forced_exit(f))} | {fmt(fx.failure_at_E())} | {fmt(fx.straggler(f))} |")
+                  f"{fmt(fx.forced_exit(f))} | {fmt(fx.straggler(f))} | {fmt(fx.failure_at_E())} |")
 
 
 def table_capital(channel, Rfix=None):
@@ -390,7 +403,7 @@ def one(n, f, price, channel, Rfix, straggle, ownexit):
             ("rotation share per life (spent)", fx.rotation(f)),
             ("own exit (spent, per event)", fx.own_exit()),
             ("forced exit (spent, per event)", fx.forced_exit(f)),
-            ("straggler, the cheaper of force/E", fx.straggler(f)),
+            ("straggler (path + cheaper of force/E)", fx.straggler(f)),
             ("capital 33 d at 5%", capital_cost(fx.lock_total(), 0.05, 33)),
             ("capital 33 d at 10%", capital_cost(fx.lock_total(), 0.10, 33)),
             ("break-even / month at 5%", monthly_breakeven(fx, f, 0.05, straggle, ownexit)),
