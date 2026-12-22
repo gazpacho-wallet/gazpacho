@@ -42,7 +42,11 @@ CHANNEL_SAT = 100_000      # [C] terms.md T1 `channel_sat`
 HTLC_MIN = 2_220           # [C] channel.md 1.2 `htlc_min`: below it a payment has no output (trimmed)
 PAY_MAX = 200_000          # [C] payment_max_sat in production builds (NO-REFUSALS 2.4, R48)
 BURN_SINCE_2017 = 212_000  # [C] CLAIM-SAFETY 0 item 5: the worst claim burn since 2017
-DELTA_EXT_SIGNET = 170     # [PR 361] payment.md: Delta_ext = 26 + D (D = 144), signet constants
+C_M_SIGNET = 58            # [PR 361] payment.md: c_m, the member's final delta, signet worked values
+D_WINDOW = 144             # [PR 354] CLAIM-SAFETY 1.4: window D on real factories
+A_SIGNET = 6               # [C] exit.md 4.3: A
+C_EXT_SIGNET = 228         # [PR 361] payment.md: c_ext, the external invoice's delta, signet worked values
+UPSTREAM_LOCK = C_M_SIGNET + D_WINDOW + A_SIGNET  # the host fails upstream after h_out + D + A
 
 MEMBERS = (4, 16, 64)
 FEES = (1, 5, 20, 100)
@@ -212,8 +216,12 @@ class Factory:
 
     def stall_trimmed(self, f, p):
         """I-2's forced exit for a withheld payment below htlc_min: no payment output, so nothing
-        to time out or claim; the close recovers nothing and p goes to fees."""
-        return self.forced_exit(f) + p
+        to time out or claim. Its value p is in the host's commitment fee, which lowers the child
+        bump the commitment needs; the close recovers nothing."""
+        R = self.R
+        prepaid = fee(R, COMMIT_VB) + p
+        commit = prepaid + ANCHOR_HOST_CM + self.bump(f, COMMIT_VB, prepaid)
+        return self.path_cost(f) + commit + fee(max(f, 1), SWEEP_VB)
 
     def late_close_with_output(self, f):
         """A later forced close that still carries a written-off payment's output: the member
@@ -369,11 +377,11 @@ def table_D(price):
     print()
     print(row(["f now", "Force now (I-2 stall)", "Write-off cheaper below p, member cooperates after",
                "Write-off cheaper below p, member stays hostile (forced later at f = 1)",
-               f"Trimmed p (below {HTLC_MIN:,}): forcing now costs"]))
+               f"Trimmed p (below {HTLC_MIN:,}): forcing now costs, p included"]))
     print(row(["---"] * 5))
     for f in FEES:
         print(row([f, n0(fx(16, f).stall(f)), n0(write_off_threshold(16, f, hostile_after=False)),
-                   n0(write_off_threshold(16, f)), f"{n0(fx(16, f).forced_exit(f))} + p"]))
+                   n0(write_off_threshold(16, f)), f"{n0(fx(16, f).stall_trimmed(f, HTLC_MIN - 1))} at p = {HTLC_MIN - 1:,}"]))
     print()
 
 
@@ -392,8 +400,9 @@ def table_E(price):
     print(row([f"Capital cost of 100,000 sat held for I-2's patience ({I2_PATIENCE} blocks)",
                money(capital_cost(100_000, I2_PATIENCE), price)]))
     print(row(["The member's stall before the host must force (blocks, I-2)", I2_PATIENCE]))
-    print(row(["The host's upstream slot and p stay locked after a stall, up to (blocks, Delta_ext)",
-               DELTA_EXT_SIGNET]))
+    print(row(["Upstream slot and p held after a stall, external payment (c_m + D + A, blocks)",
+               UPSTREAM_LOCK]))
+    print(row(["  at most c_ext (signet worked values, blocks)", C_EXT_SIGNET]))
     print(row(["Upstream slots one stalling seat holds on the host's public channels", MAX_ACCEPTED_HTLCS]))
     print(row(["Longest the host holds a public payment before the member commits (s)", HOLD_MAX_S]))
     print()
@@ -508,8 +517,8 @@ def self_check():
             F = fx(n, f)
             if not F.all_stalled(f) <= n * F.stall(f):
                 errs.append(f"a whole factory of stalls must not exceed n stalls n={n} f={f}")
-            if not F.stall_trimmed(f, HTLC_MIN - 1) < F.stall(f) + HTLC_MIN:
-                errs.append(f"a trimmed stall builds no HTLC-timeout n={n} f={f}")
+            if not F.forced_exit(f) <= F.stall_trimmed(f, HTLC_MIN - 1) <= F.forced_exit(f) + HTLC_MIN - 1:
+                errs.append(f"a trimmed stall costs the close plus at most p n={n} f={f}")
     if n_destroyed_per_seat(50_000, 98_685) != 98_685 or n_destroyed_per_seat(10_000, 98_685) != 39_996:
         errs.append("N per seat")
     return errs
