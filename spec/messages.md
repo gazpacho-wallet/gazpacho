@@ -2,6 +2,10 @@
 
 Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-12-22: `claim_rung_sigs` (1062), the host's rung signatures at release (release gates spec pass; TENTATIVE)
+
+**[TENTATIVE] Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22, not reviewed by the owner as written.** SAFE lane; job gatespec. New **14.12**: kind 1062, host → member, the host's signature on every rung of a covered payment's claim, sent by the host when the payment's release step comes (`COVER-1.0.md` 0W.6, D-cover10-41; `channel.md` RG-11 step 2, G2). Numbered after 14.11's 1060, in the reserved 1053 to 1151, checked unused on `main` and every open branch on 2026-12-22 (D-gatespec-18). Vector RG-V1.
+
 ## Changes, 2026-12-13: the opt-in host reserve declared at join (OD-16 (b); fix round 1 of #249)
 
 SAFE lane. Not itself reviewed. From `terms.md` 4.2a "The opt-in host reserve" (owner decision OD-16 (b), 2026-12-13; the spare and the decision in full: `docs/design-2026-12/SPARE-LIQUIDITY.md`).
@@ -1213,7 +1217,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 
 ### 14.1 Carrier, scope and the rules every channel message follows
 
-- **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1054 to 1060, even, are the wider-network messages (14.11, Slice 5); 1053 and 1061 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
+- **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1054 to 1060, even, are the wider-network messages (14.11, Slice 5); 1062 is `claim_rung_sigs` (14.12, release gates, TENTATIVE); 1053, 1061 and 1063 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
 - **`scope`** is the lobby identifier of the factory the channel is in. Record 2 of every channel message is `channel_id`. In 1.0.0 that is the leaf transaction's txid, since BOLT 2's "funding txid XOR output index" with index 0 is the txid itself (`channel.md` CN-1, CN-6). A receiver refuses a channel message whose `channel_id` is not a channel of that scope.
 - **Unsigned as messages** (no record 240): the BOLT 8 link authenticates the sender, as in BOLT 2. The signatures inside (`partial_signature_with_nonce`, `htlc_signatures`, the revocation secret) are what the channel relies on.
 - **Never split** (5): the largest, `update_add_htlc` with its 1,366-byte onion and `commitment_signed` with 24 HTLC signatures, are below 2 KB.
@@ -1432,6 +1436,25 @@ Nothing else, by design: CH-21 forbids any commitment or revocation number in it
 **Vectors** (fix round 1 of #264, review rev264 M-2): `tools/spec-vectors.py` section PW prints PW-V3 (1054), PW-V4 (1056) and PW-V4r (1056 with `refusal` 1), PW-V5 (1058) and PW-V6 (1060) as whole messages on the native carrier, and PW-V1 and PW-V2, the two signed byte strings (165 bytes; 115 bytes plus the invoice string), their tagged hashes and the signatures by the host's test key, each with a refused variant (one field changed under the same signature). The invoice strings in them are ASCII stand-ins, not valid BOLT 11.
 
 Tests owed (with the code): each refused with no state change for a wrong direction, an unknown even record, `refusal` together with any of the figures, and a `quote_sig` or `invoice_sig` over other bytes.
+
+### 14.12 `claim_rung_sigs` (1062), host → member (release gates; TENTATIVE)
+
+(`channel.md` 7.6, RG-11 step 2; `docs/design-2026-12/COVER-1.0.md` 0W.6 and 0W.7, ruling 50 assumed. Specified now so that G2 can carry it; sent only for a payment the seat's cover terms say is covered. It follows 14.1's rules: type 52791 on the member's per-lobby connection, `scope` the lobby, record 2 `channel_id`, unsigned as a message.)
+
+| Type | Field | Size | Required |
+|---|---|---|---|
+| 2 | `channel_id` | 32 | Yes |
+| 4 | `id` | `u64` | Yes. The HTLC id of the payment the host offered (14.4) |
+| 6 | `commitment_number` | `u64` | Yes. The number n of the host commitment that carries the payment at release: the only unrevoked host commitment once L9 holds |
+| 8 | `commitment_txid` | 32 | Yes. Its txid, internal byte order; equal to the member's own computation (CN-13's record S1) |
+| 10 | `rung_signatures` | 64 each, 1 to 40 | Yes. One BIP 340 signature by **the host's key in the covered payment's 2-of-2 success leaf on n** (`COVER-1.0.md` 0W.6; the leaf of `channel.md` 4.3's success-leaf variant, its key fixed with that leaf when M8 builds it), per rung of the claim ladder of that payment on n, lowest rung first, under SIGHASH_DEFAULT, over each rung as the member builds it (`channel.md` 5.5 on #354, with the covered leaf once M8 builds it) |
+
+- **When.** There is no request message. **The host sends it when it proposes the payment's release step** (`channel.md` RG-11 steps 1 and 2): for a covered payment that is irrevocably committed, on a quiet channel (n the only unrevoked host commitment), with no other released payment unsettled on the channel (G1), and that is the next to release (the lowest HTLC id among the pending, irrevocably committed, unreleased payments). It sends one for that (payment, n), and again only if the payment's commitment changes to a new number before its release. **A covered payment waiting its turn under G1 is waiting, never cover denied:** the member's **T_cov = 60 s** runs only from the moment the payment's turn comes at the member (with L9 holding), and stops whenever it stops being the payment's turn; the member withholds the fulfil until a valid 1062 arrives, at most T_cov.
+- **The member's checks** (G2, extended): the payment is covered by the seat's terms and untrimmed on n; `commitment_number` and `commitment_txid` are its last co-signed host commitment's; the count equals the number of rungs of the ladder it built; each signature verifies against its own rung. Any failure: the message is refused, no state changes, and the payment is not released as covered (the attention code names the host; the person's setting decides, `channel.md` RG-11 step 2).
+- **Saved** in the `release_ladder` record (`journal.md` 9.2) before the claim blob leaves; sealed into the claim blob (`watchtower.md` 2.8, `host_sigs`).
+- **Duplicates and stale copies.** A second 1062 for the same (`channel_id`, `id`, `commitment_number`) with the same bytes is ignored; with other bytes it is refused, and the first is kept. One for an HTLC id that is not pending is refused. One for a pending payment on a number other than the current host commitment's (stale), or for a payment that is not yet next to release, is **ignored** with no state change: it neither covers the payment nor ends T_cov (the host sends a fresh one when the turn comes on the current number).
+- **Vector** RG-V1 (`tools/spec-vectors.py`, section RG): the whole message on the native carrier with three signatures by the host's test key over stand-in rung digests (the encoding only; the digests become V-CH-15's rung sighashes once #354 merges, `channel.md` RB-8), and a refused variant (one signature over another digest); RG-V1w, the same payment's fresh 1062 on n = 9 after an earlier release settled (the n = 7 copy then stale and ignored).
+- **Tests owed** (with the code): each refused with no state change for a wrong direction, an unknown even record, a count off by one, a signature over another rung, and a 1062 for an uncovered payment; a stale `commitment_number` or a 1062 before the payment's turn ignored (no state change, T_cov not ended); and HH-17m (`channel.md` 7.6.15): a covered payment held behind G1 is released covered after the first settles, never returned as cover denied.
 
 ## 15. Factory life cycle after creation (kinds 256 to 319)
 
