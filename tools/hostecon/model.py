@@ -234,7 +234,7 @@ class Factory:
         R, cvb = self.R, COMMIT_VB + HTLC_OUT_VB
         commit = fee(R, cvb) + ANCHOR_HOST_CM + self.bump(f, cvb, fee(R, cvb))
         return (self.path_cost(f) + commit + fee(max(f, 1), SWEEP_VB)
-                + fee(max(f, 1), HTLC_VB + CHILD_VB))
+                + max(0, fee(max(f, 1), HTLC_VB + CHILD_VB) - ANCHOR_MEMBER_CM))
 
     def straggler(self, f, b=0):
         """What one straggler costs the host. In the solo tree its channel is an output of a last
