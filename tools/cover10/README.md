@@ -2,6 +2,7 @@
 
 `model.py` prints every table in `docs/design-2026-12/COVER-1.0.md`. Python 3.9+ standard library only; run with `python3 -I`.
 
-- `python3 -I tools/cover10/model.py`: arithmetic only (the allowance's sizes, a rung split, the host's cost, the attack payoffs, the no-retain timeout, build sizes).
-- `python3 -I tools/cover10/model.py <frall.json> <fr3y.json>`: also the fee-history tables (levels by year, the four zones, per-life exposure, settle-later). The inputs are saved copies of mempool.space's `/api/v1/mining/blocks/fee-rates/all` and `/3y`; treat them as untrusted. Nothing is fetched.
+- `python3 -I tools/cover10/model.py`: every table, from `feeseries.csv`: what keeping a withheld payment costs a host today, the allowance's sizes, a rung split, B2's host cost, the attack payoffs, N's griefing and honest cost, the options compared, build sizes, levels by year, the four zones, per-life exposure with the host's cost, the destroy's stretch, settle-later.
+- `feeseries.csv`: `avgHeight`, `timestamp` and `avgFee_50` from saved copies of mempool.space's `/api/v1/mining/blocks/fee-rates/all` (from 2017) and `/3y` (from 2024), fetched 2026-12-20; the header names the source files' sha256.
+- `python3 -I tools/cover10/model.py <all.json> <3y.json>`: the same tables from other saved copies (untrusted input, only read). Nothing is fetched.
 - `python3 -I tools/cover10/model.py --check`: self-checks.

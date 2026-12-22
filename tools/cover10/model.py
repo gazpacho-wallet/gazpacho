@@ -2,13 +2,14 @@
 """COVER-1.0.md: host cover for 1.0 -- sizing, theft by members, host cost, alternatives.
 
 usage:
-  python3 -I tools/cover10/model.py                      arithmetic only (sizing, costs, attacks)
-  python3 -I tools/cover10/model.py <frall.json> <fr3y.json>   also the fee-history tables
+  python3 -I tools/cover10/model.py                      every table (reads tools/cover10/feeseries.csv)
+  python3 -I tools/cover10/model.py <frall.json> <fr3y.json>   the same, from other saved copies
   python3 -I tools/cover10/model.py --check              self-checks (no data needed)
 
-The two optional inputs are saved copies of mempool.space's public
+feeseries.csv is derived from saved copies of mempool.space's public
 /api/v1/mining/blocks/fee-rates/all (groups of about 147 blocks) and .../3y (about 72 blocks),
-the files FEE-TIMING.md (#368) reads. They are untrusted input and only read. Nothing is fetched.
+fetched 2026-12-20, the copies FEE-TIMING.md (#368) reads; its header names their sha256. Other
+copies given on the command line are untrusted input and only read. Nothing is fetched.
 
 Sizes and rules carried from the notes the document cites:
   plain claim rung 152 vB, top fee p - 330, member keeps 660 at the top (#310 5.1, #354);
@@ -16,13 +17,20 @@ Sizes and rules carried from the notes the document cites:
   220 vB (+ the 43-vB refund) (CLAIM-FUTURE.md 3.1, sizes [E]);
   htlc_min 2,220 sat (channel.md 4.6, ladder profile); D = 144, so a stretch must hold
   D/2 = 72 blocks to beat a ladder's top rung (#310 1.4);
-  the burn zones of a payment p: L = (p - 330)/304, 4L/3, 2L = its own top rate (#368 2.3a).
+  the burn zones of a payment p: L = (p - 330)/304, 4L/3, 2L = its own top rate (#368 2.3a);
+  the host's commitment with its anchor child about 380 vB (CLAIM-SAFETY.md 4.3 item 1);
+  the host's HTLC-timeout 196 vB today, 163 vB with N's OP_RETURN, and its CPFP child 169 vB
+  (byte counts in section J's notes) [E];
+  max_accepted_htlcs 4 each way (channel.md 7.5); the destroy's window before the host's
+  upstream expiry about 152 blocks under (b') (route-hint delta 342 = 46 + 152 + 144).
 Host figures from HOST-ECONOMICS.md (#367): the 16-member factory at 5 sat/vB, 5% a year:
-  break-even 670 sat a member a month; one forced exit 5,565 sat.
+  break-even 670 sat a member a month; one forced exit 5,565 sat; commitment floor 1,315 at R = 5.
 """
+import csv
 import hashlib
 import json
 import math
+import os
 import sys
 import time
 from collections import defaultdict, deque
@@ -40,15 +48,37 @@ LIFE_DAYS = 33         # the standard 30 + 3-day factory (#359 2.5a)
 DAY = 144
 PAYS = (1_000, 5_000, 20_000, 49_999)   # the owner's sizes; 1,000 is trimmed today
 PRICES = (50_000, 100_000, 200_000)     # USD per BTC
+MARGIN = 1.05          # sizes are the measured peak + 5% (rev369a L1, rev369b L2)
+
+# the host's own transactions [C: CLAIM-SAFETY.md 4.3; E: byte counts in section J]
+V_COMMIT = 380         # the host's commitment with its anchor child
+V_TO = 196             # today's HTLC-timeout (version 3, zero fee, 2-of-2 leaf, keyed anchor)
+V_TO_N = 163           # the same with output 0 an OP_RETURN (script 6a): 104 non-witness bytes
+V_CHILD = 169          # its CPFP child: the 330 anchor + one host coin, one change output
+V_PKG = V_TO + V_CHILD          # 365: today's timeout package
+V_PKG_N = V_TO_N + V_CHILD      # 332: N's destroy package
+PATH_LOST = (1_670, 5_420)      # prepaid path fees lost at R = 5: solo tree, 4-member tree (#310 1.5, 4.3)
+CALM = 5               # sat/vB
 
 # #367 HOST-ECONOMICS.md, 16 members, 5 sat/vB, R = 5, 5% a year [C, #367 3.4, 3.2]
 H_BREAKEVEN = 670
 H_FORCED_EXIT = 5_565
 H_LOCK = 101_765
+H_COMMIT_FLOOR = 1_315
+CHANNEL_SAT = 100_000
+ROOM = CHANNEL_SAT - H_COMMIT_FLOOR     # 98,685: the most a member can have pending or held
 H_JOIN_FEE_MAX = 2_000   # terms.md term 64, T1 allows 0 to 2,000 per factory
+MAX_HTLC = 4             # channel.md 7.5: max_accepted_htlcs, 1.0.0 default and maximum
+W_DESTROY = 152          # blocks between the destroy's validity and the upstream expiry - margin
 
 PAYMENTS_A_MONTH = 25    # [A] 300 small payments a member a year (CLAIM-FUTURE.md 3.3)
 CRASH = (1 / 1_300_000, 1 / 60_000)   # [A] #310 1.5's tree-drop rate, a crash proxy, per payment
+SILENT = (1e-5, 1e-4, 1e-3)           # [A] a phone silent between commit and settle past the deadline
+GRIEF = (0.001, 0.01)                 # [A] griefing seats a seat-month
+NCAP = (10_000, 49_999, 66_999, None)  # N's fixed cap options; None = every untrimmed payment
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SERIES = os.path.join(HERE, 'feeseries.csv')
 
 
 def top_rate(p):
@@ -63,15 +93,16 @@ def zones_of(p):
 
 
 # ---------------------------------------------------------------- sizing options
-# Each option is the claim's top rate r_c that a covered payment's ladder reaches. The levels
-# are the highest 72-block level (L72) of the series FEE-TIMING.md 2.3 measured; model.py
-# recomputes them when the data is given and reports any difference.
+# Each option is the claim's top rate r_c that a covered payment's ladder reaches: a measured
+# peak of the 72-block level (L72) + 5%, from feeseries.csv (section G checks them).
+PEAK_1923, PEAK_24, PEAK_ALL = 436, 504, 932      # measured, feeseries.csv (section G)
 OPTIONS = (
     ('S50', 'match the 50,000 floor', (50_000 - KEEP) / V_PLAIN),
-    ('S23', '2019-2023 peak (2023-05)', 435.0),
-    ('S24', '2024 halving', 506.0),
-    ('SALL', 'all history (2017-12)', 932.0),
+    ('S23', '2019-2023 peak + 5%', float(math.ceil(MARGIN * PEAK_1923))),
+    ('S24', '2024 halving + 5%', float(math.ceil(MARGIN * PEAK_24))),
+    ('SALL', 'all history + 5%', float(math.ceil(MARGIN * PEAK_ALL))),
 )
+S23_STRICT = float(PEAK_1923)    # the strict reading, no margin (knife-edge, rev369a L1)
 
 
 def allowance(p, r_c):
@@ -100,12 +131,47 @@ def b2_split(p, F, r):
     return fee, m, a, refund, p + HTLC_ANCHOR - m
 
 
+def keep_cost(p, commit_rate=None, path=PATH_LOST[0], pkg=V_PKG):
+    """Lower bound on what a host pays to keep a withheld payment p today (section J).
+    Its timeout package must confirm while the market is above p's top rate, or replace the
+    member's live top rung (feerate above it, absolute fee above p - 330): at least pkg x r_top.
+    Its commitment (380 vB) confirms at commit_rate (None: already on chain, sunk) and it loses
+    the prepaid path it publishes (path; 0 if already on chain)."""
+    r = top_rate(p)
+    c = pkg * r
+    if commit_rate is not None:
+        c += V_COMMIT * commit_rate + path
+    return c
+
+
+def destroyed(cap, k):
+    """N: the most one seat can make the host destroy in one close: k sub-cap payments pending
+    at once, never more than the receiving room (L2, L3, L4)."""
+    per = (HTLC_MIN if cap is None else cap)
+    if cap is None:
+        return ROOM
+    return min(k * per, ROOM)
+
+
+def n_incident(cap, k, rate):
+    """(destroyed value, destroy fees, the close) for one griefing close at a fee rate."""
+    v = destroyed(cap, k)
+    n = k if cap is not None else min(MAX_HTLC, max(1, ROOM // HTLC_MIN))
+    fees = n * V_PKG_N * rate
+    close = H_FORCED_EXIT * rate / 5
+    return v, fees, close
+
+
 def usd(sat, price):
     return sat * price / 1e8
 
 
 def fmt(x):
     return f'{x:,.0f}'
+
+
+def capname(cap):
+    return 'every untrimmed' if cap is None else fmt(cap)
 
 
 # ---------------------------------------------------------------- arithmetic sections
@@ -122,6 +188,9 @@ def section_sizing():
               f'{fmt(allowance(5_000, r))} | {fmt(allowance(20_000, r))} | {fmt(allowance(49_999, r))} | '
               f'from {fmt(math.ceil(330 + 152 * r))} | {100 * fmax / 100_000:.0f}% |')
     print()
+    fs = allowance(HTLC_MIN, S23_STRICT)
+    print(f'Without the margin, S23 at the measured peak itself ({S23_STRICT:.0f}) would need F = {fmt(fs)}; '
+          f'the first version of this note used 435 from another fetch (F = 75,105).\n')
     print('1,000 sat is below htlc_min (trimmed): no output, so no allowance can attach to it '
           '(CLAIM-FUTURE.md D-claimfuture-9). Untrimmed, it would need F = '
           + ', '.join(f'{fmt(math.ceil(V_B2_TOP * r) - (1_000 - KEEP))} ({k})' for k, _, r in OPTIONS) + '.\n')
@@ -158,7 +227,7 @@ def section_host_cost():
         cap5, cap10 = F * 0.05 / 12, F * 0.10 / 12
         hon_lo = PAYMENTS_A_MONTH * CRASH[0] * 68 * 5
         hon_hi = PAYMENTS_A_MONTH * CRASH[1] * F
-        g = [F * x for x in (0.001, 0.01)]
+        g = [F * x for x in GRIEF]
         q = [(F + 330) * x for x in (0.001, 0.01, 0.05)]
         s = cap5 + hon_hi + g[0] + q[0]
         print(f'| {key} | {fmt(F)} | {fmt(cap5)} / {fmt(cap10)} | {hon_lo:.2f} .. {hon_hi:.0f} | '
@@ -168,10 +237,14 @@ def section_host_cost():
     print('Worst case per factory life (every seat a miner-colluding member, one claim each): '
           + '; '.join(f'{k} {fmt(16 * (allowance(HTLC_MIN, r) + 330))} (16 seats), '
                       f'{fmt(64 * (allowance(HTLC_MIN, r) + 330))} (64)' for k, _, r in OPTIONS) + '.\n')
+    q_room = H_JOIN_FEE_MAX - H_BREAKEVEN
+    print('Joining-fee room after #367\'s break-even: 2,000 - 670 = ' + fmt(q_room) + '; less S23\'s capital at 5%, '
+          f'{fmt(q_room - allowance(HTLC_MIN, OPTIONS[1][2]) * 0.05 / 12)}, which covers miner-colluding seats up to q = '
+          f'{100 * (q_room - allowance(HTLC_MIN, OPTIONS[1][2]) * 0.05 / 12) / (allowance(HTLC_MIN, OPTIONS[1][2]) + 330):.2f}% a seat-month.\n')
     print('If F competes with the receiving room instead (no extra capital), the member\'s room '
           'falls by F while a covered payment is pending, and a member that has received more than '
-          'channel_sat - F - the commitment floor has no room left for F: '
-          + '; '.join(f'{k} {fmt(100_000 - allowance(HTLC_MIN, r))}' for k, _, r in OPTIONS[:3])
+          'channel_sat - F - the commitment floor (1,315 at R = 5, #367) has no room left for F: '
+          + '; '.join(f'{k} {fmt(ROOM - allowance(HTLC_MIN, r))}' for k, _, r in OPTIONS[:3])
           + '; SALL: F exceeds the channel.\n')
 
 
@@ -199,36 +272,147 @@ def section_attacks():
           'forced close costs the host already.\n')
 
 
-def section_noretain():
-    print('## E. The no-retain timeout (N): the host\'s timeout destroys a small payment instead of '
-          'returning it\n')
-    print('The host\'s HTLC-timeout transaction for a payment it offered the member (channel.md 5.1) '
-          'is co-signed by the member under SIGHASH_ALL (CN-12). Under N, for p below a cap, its '
-          'output 0 is an OP_RETURN carrying p (destroyed: no miner can collect it). Costs, per '
-          'member a month [A]:\n')
-    print('| Cap | Capital | Honest on-chain timeouts (member offline past the host\'s deadline, '
-          '1e-5 .. 1e-4 a payment, p = 10,000 average) | Griefing (a member withholds its fulfil; '
-          'the host destroys p): per seat and factory, at most | 16 seats, one factory | Miner gain | '
-          'Host gain from withholding a released payment |')
+def section_keep():
+    print('## J. What keeping a withheld payment costs a host today (rev369a M1)\n')
+    print('To keep p, the host must (1) confirm its commitment (380 vB with its anchor child) so that '
+          'the stretch covers the ladder\'s top half, and (2) confirm its HTLC-timeout package '
+          f'({V_PKG} vB: the {V_TO}-vB zero-fee timeout and a {V_CHILD}-vB child) after conf + D, before '
+          'the member\'s top rung. While the market is above p\'s top rate r_top the package pays at '
+          'least the market; once the market falls below r_top it must replace the member\'s live top '
+          'rung (a higher feerate, and more than its p - 330 absolute fee). Either way at least '
+          f'{V_PKG} x r_top = {V_PKG / V_PLAIN:.2f} (p - 330). Lower bounds, at the 5-sat/vB path cost '
+          f'of the solo tree ({fmt(PATH_LOST[0])}; {fmt(PATH_LOST[1])} for the 4-member tree):\n')
+    print('| Payment | r_top | Commitment in the stretch: cost / net | Commitment already on chain '
+          '(sunk): cost / net | Predictable spike, commitment in calm at 5 / 20 sat/vB: net | Mining host, '
+          'own block, no child: break-even marginal rate p/196 (as a share of r_top) | Towers down and '
+          'member asleep (no live rung; calm 5 sat/vB): net, solo / 4-member path |')
     print('|---|---|---|---|---|---|---|')
-    for cap in (10_000, 49_999, 66_999, 200_000):
-        hon = [PAYMENTS_A_MONTH * x * min(cap, 10_000) for x in (1e-5, 1e-4)]
-        print(f'| {fmt(cap)} | 0 | {hon[0]:.1f} .. {hon[1]:.0f} | {fmt(cap)} + the close | '
-              f'{fmt(16 * cap)} + 16 closes | 0 | 0, in every stretch |')
+    for p in (HTLC_MIN, 5_000, 10_000, 20_000, 49_999, 67_000):
+        r = top_rate(p)
+        c1 = keep_cost(p, commit_rate=r)
+        c0 = keep_cost(p)
+        n5 = p - keep_cost(p, commit_rate=5)
+        n20 = p - keep_cost(p, commit_rate=20)
+        be = p / V_TO
+        tw = [p - ((V_COMMIT + V_PKG) * CALM + path) for path in PATH_LOST]
+        print(f'| {fmt(p)} | {r:.1f} | {fmt(c1)} / {fmt(p - c1)} | {fmt(c0)} / {fmt(p - c0)} | '
+              f'{fmt(n5)} / {fmt(n20)} | {be:.1f} ({100 * be / r:.0f}%) | {fmt(tw[0])} / {fmt(tw[1])} |')
+    print()
+    print('Byte counts [E]. Today\'s HTLC-timeout: 137 non-witness bytes (version, 1 input, output 0 '
+          'P2TR 43, keyed anchor P2TR 43, lock time) and 236 witness units (two signatures, the 68-byte '
+          '2-of-2 leaf, a 33-byte control block, counts and marker): 784 WU = 196 vB. N\'s: output 0 '
+          'an OP_RETURN of script 6a (10 bytes): 104 non-witness bytes, 652 WU = 163 vB. The child: '
+          'two key-path inputs, one P2TR output: 135 non-witness bytes and 134 witness units, 169 vB. '
+          'A regtest measures them (COVER-1.0.md 6.4, HH-N14).\n')
+    print('A mining host gains p - 196 x r_m - its commitment\'s cost, where r_m is the lowest rate it '
+          'would otherwise have included in its own block; positive only if its block has room below '
+          'p/196 while the market median stays above r_top for the whole window. Its share of the fees '
+          'it pays publicly (alpha) comes back to it; the table ignores that, which matters only at a '
+          'large alpha.\n')
+
+
+def section_noretain():
+    print('## E. N, the no-retain timeout: what griefing and honest timeouts cost the host\n')
+    print('Under N the host\'s HTLC-timeout for a payment it offered the member, with amount_msat/1000 '
+          'at most the fixed cap, pays output 0 to an OP_RETURN carrying the value. The member always '
+          'knows the preimage, so a timeout the host enforces always ends in p lost to the host: '
+          'destroyed, or, if the host does not confirm the destroy before its upstream expires, claimed '
+          'by the member after the sender was refunded. Policy: the host broadcasts the destroy when '
+          f'valid and confirms it within about {W_DESTROY} blocks, before its upstream expiry less a '
+          'margin.\n')
+    print('### E1. One griefing close, per seat and factory\n')
+    print(f'Destroyed value = min(k x cap, the receiving room {fmt(ROOM)}); k = sub-cap payments pending '
+          f'at once (at most {MAX_HTLC}, L3; 1 with the host-side limit). Destroy fees: one {V_PKG_N}-vB '
+          'package each (TRUC allows one unconfirmed parent per child). The close (commitment and '
+          f'path, #367: {fmt(H_FORCED_EXIT)} at 5 sat/vB) scales with the rate. "New under N" is the '
+          'destroyed value: the destroy fee replaces today\'s timeout fee, and the close is today\'s.\n')
+    print('| Cap | k | Destroyed (new under N) | Absolute at 5 sat/vB: destroyed + fees + close | at 50 | '
+          f'at {PEAK_1923} (the 2023 peak) | 16 seats at 5 sat/vB |')
+    print('|---|---|---|---|---|---|---|')
+    for cap in NCAP:
+        for k in ((1, MAX_HTLC) if cap is not None else (MAX_HTLC,)):
+            cells = []
+            for rate in (CALM, 50, PEAK_1923):
+                v, f, c = n_incident(cap, k, rate)
+                cells.append(fmt(v + f + c))
+            v, f, c = n_incident(cap, k, CALM)
+            print(f'| {capname(cap)} | {k} | {fmt(destroyed(cap, k))} | ' + ' | '.join(cells) +
+                  f' | {fmt(16 * (v + f + c))} |')
+    print()
+    print('### E2. Per member a month, and against the joining-fee room\n')
+    print(f'Griefing g a seat-month x the absolute calm incident; honest timeouts: {PAYMENTS_A_MONTH} '
+          'payments a month x a silent rate x min(cap, 10,000) (a payment lost whole, its destroy fee '
+          'replacing today\'s timeout fee). The joining-fee room after #367\'s break-even is '
+          f'{fmt(H_JOIN_FEE_MAX - H_BREAKEVEN)} a seat per 30-day factory.\n')
+    print('| Cap | k | Griefing g = 0.1% / 1% | Honest, silent 1e-5 / 1e-4 / 1e-3 | Sum (g = 0.1%, silent 1e-4) | '
+          'g at which griefing alone fills the room |')
+    print('|---|---|---|---|---|---|')
+    for cap in NCAP:
+        for k in ((1, MAX_HTLC) if cap is not None else (MAX_HTLC,)):
+            v, f, c = n_incident(cap, k, CALM)
+            inc = v + f + c
+            gr = [inc * x for x in GRIEF]
+            base = min(cap if cap is not None else 10_000, 10_000)
+            hon = [PAYMENTS_A_MONTH * x * base for x in SILENT]
+            room = H_JOIN_FEE_MAX - H_BREAKEVEN
+            print(f'| {capname(cap)} | {k} | {fmt(gr[0])} / {fmt(gr[1])} | ' +
+                  ' / '.join(f'{h:.1f}' for h in hon) + f' | {fmt(gr[0] + hon[1])} | {100 * room / inc:.1f}% |')
+    print()
+    print('Not counted: the attacker\'s cost, which is one seat (a joining fee of at most 2,000 in T1) and '
+          'routing fees; its payment is refunded upstream, and it needs no on-chain action.\n')
+
+
+def section_compare():
+    print('## K. The options compared (per seat, 5 sat/vB unless stated)\n')
+    print('| Option | Can a host profit from keeping a small payment? | Member-facing claim | Host capital | '
+          'Griefing per seat and factory (absolute; new) | Honest cost, member-month (silent 1e-4) | '
+          'Build on 1.0\'s path [E] |')
+    print('|---|---|---|---|---|---|---|')
+    s23 = allowance(HTLC_MIN, OPTIONS[1][2])
+    rows = []
+    rows.append(('Today (gates G1-G5, floor, LH-1)', 'Only in the exceptions (section J): every tower down and the '
+                 'phone off for about a day (p above about 5,400 to 9,100 at 5 sat/vB), or a mining host with '
+                 'room in its own block', 'Keeping costs '
+                 'the host more than the payment, except as disclosed', '0', 'close + timeout fee (p recovered)',
+                 '0', 'the gates'))
+    for cap, k, label in ((10_000, MAX_HTLC, 'N fixed, cap 10,000, no concurrency limit'),
+                          (10_000, 1, 'N fixed, cap 10,000, host limit k = 1'),
+                          (49_999, 1, 'N fixed, cap 49,999, host limit k = 1'),
+                          (None, MAX_HTLC, 'N on every untrimmed payment')):
+        v, f, c = n_incident(cap, k, CALM)
+        hon = PAYMENTS_A_MONTH * SILENT[1] * min(cap if cap is not None else 10_000, 10_000)
+        rows.append((label, 'No, below the cap (with the hold and the overpay rule)', 'Cannot keep any payment '
+                     'below the cap, whatever the fees', '0', f'{fmt(v + f + c)}; {fmt(v)} new', f'{hon:.0f}',
+                     '+2,000-4,000 lines, 2 PRs, partly after #354'))
+    v, f, c = n_incident(10_000, 1, CALM)
+    rows.append(('N one-slot (rev369b 2), cap 10,000', 'No, below the cap', 'As N', '0', f'{fmt(v + f + c)}; {fmt(v)} new',
+                 'less than N fixed: the window runs from the N mark to the fulfil, G3\'s wait included [A]',
+                 '+3,000-5,000, a protocol flag'))
+    rows.append((f'B2 at S23 (F = {fmt(s23)})', 'Above r_c only (and a member with a pool profits)', 'Covered while F fits',
+                 f'+{fmt(s23)} a channel', f'F + 330 = {fmt(s23 + 330)} to a pool', 'capital ' + fmt(s23 * 0.05 / 12), '+6,000-9,000, 3 PRs'))
+    rows.append(('Settle later in a spike', 'As today', 'As today; fails back a quarter to two-fifths of small '
+                 'payments in 2017-2023 markets', '0', 'as today', '0', 'small'))
+    rows.append(('Host limit k = 1 alone (no N)', 'As today (G1 already allows one release)', 'As today', '0',
+                 'as today', '0', 'small'))
+    for r in rows:
+        print('| ' + ' | '.join(r) + ' |')
     print()
 
 
 def section_build():
     print('## F. Build size, rough [E]\n')
     rows = (
-        ('Release gates G1-G5 (#359 Precondition)', '#354 (3,238 lines) + #361 (3,681) + CE-2/CE-3/T-1..T-3 '
-         'and the climb (about 2 more pieces)', '12,000-14,000', 4),
+        ('Release gates G1-G5 (#359 Precondition)', '#354 (+3,489 / -175, GitHub\'s count) + #361 (+3,681 / -228) + '
+         'CE-2/CE-3/T-1..T-3 and the climb (about 2 more pieces)', '12,000-14,000', 4),
         ('B2 (CLAIM-FUTURE.md 3.2a, 5)', 'spec pass; 2-of-2 leaf; host rung signatures in every update; '
          'member checks (about 21 signatures an update); signer rules on both sides; journal record; '
          'claim blob about 2.3x; towers; restore; terms; vectors; regtest; HH cases; signet', '6,000-9,000', 3),
-        ('N (section E)', 'spec rows; the HTLC-timeout builder for small host-offered payments; one '
-         'signer rule; vectors; a regtest that a value-carrying OP_RETURN relays and confirms; HH cases',
-         '1,000-2,000', 1),
+        ('N fixed (section E)', 'spec pass (channel.md 4.6 term, 5.1, 7.3, 7.4, 10.3, 11.2; CLAIM-SAFETY.md 1.5 and '
+         'P-1; payment.md PM-15); chan_tx.c / chan_htlc.c (the timeout shape), chan_penalty.c (no target 2 for a '
+         'destroyed output), signer/chan_sign.c and policy.c (one rule at every commitment number), the tower '
+         'state blob (signer/tower.c, 11.2), chan_claim.c (the absolute hold), the host\'s destroy-and-CPFP '
+         'policy and its upstream accounting, the cap term and its vectors, the overpay fail-back, the '
+         'host-side limit; vectors; a CI regtest; HH cases', '2,000-4,000', 2),
     )
     print('| Piece | What | Lines, code + tests [E] | Pull requests [E] |')
     print('|---|---|---|---|')
@@ -238,15 +422,16 @@ def section_build():
 
 
 # ---------------------------------------------------------------- fee history
-def load_series(path, start_ts=None, gapcap=400):
-    """Per-block expansion of a fee-rates series, lagged as tools/feetime/common.py load_groups
-    (each group repeated up to the next group): returns (medians, years)."""
-    d = json.load(open(path))
+def check_rows(d):
     for x in d:
         for k in ('avgHeight', 'timestamp', 'avgFee_50'):
             if isinstance(x[k], bool) or not isinstance(x[k], (int, float)):
                 raise ValueError('bad number in input')
-    d = [x for x in d if start_ts is None or x['timestamp'] >= start_ts]
+
+
+def expand(d, gapcap=400):
+    """Per-block expansion of a fee-rates series, lagged as tools/feetime/common.py load_groups
+    (each group repeated up to the next group): returns (medians, years)."""
     v, yr = [], []
     for a, b in zip(d, d[1:]):
         g = max(1, min(gapcap, b['avgHeight'] - a['avgHeight']))
@@ -256,6 +441,20 @@ def load_series(path, start_ts=None, gapcap=400):
     v.append(d[-1]['avgFee_50'])
     yr.append(time.gmtime(d[-1]['timestamp']).tm_year)
     return v, yr
+
+
+def load_json(path, start_ts):
+    d = json.load(open(path))
+    check_rows(d)
+    return expand([x for x in d if x['timestamp'] >= start_ts])
+
+
+def load_csv(path):
+    rows = {'all': [], '3y': []}
+    with open(path) as f:
+        for row in csv.DictReader(line for line in f if not line.startswith('#')):
+            rows[row['series']].append({k: int(row[k]) for k in ('avgHeight', 'timestamp', 'avgFee_50')})
+    return expand(rows['all']), expand(rows['3y'])
 
 
 def slide(vals, w, op):
@@ -285,8 +484,8 @@ def zone_table(series, p):
     nothing); above top (the host can keep it). Today top = 2L; under an option, max(2L, r_c)."""
     L, L43, L2 = zones_of(p)
     print(f'### {fmt(p)} sat (L {L:.1f}, 4L/3 {L43:.1f}, 2L {L2:.1f})\n')
-    print('| Year (series) | Below L | L to 4L/3 | 4L/3 to 2L (today) | **Above 2L: the host can keep it '
-          '(today)** | Kept above r_c: S50 / S23 / S24 / SALL |')
+    print('| Year (series) | Below L | L to 4L/3 | 4L/3 to 2L (today) | **Above 2L: a host can keep it, at a '
+          'loss (today)** | Above r_c: S50 / S23 / S24 / SALL |')
     print('|---|---|---|---|---|---|')
     for label, by, groups in series:
         for name, v in year_groups(by, groups):
@@ -307,14 +506,19 @@ def life_levels(v, half=HALF, days=LIFE_DAYS):
     return lw[::DAY]
 
 
+def pct(lst, q):
+    s = sorted(lst)
+    return s[min(len(s) - 1, int(q * len(s)))]
+
+
 def life_table(v_all, v_3y):
     print(f'## H. Per {LIFE_DAYS}-day factory life: share of lives in which a host that withholds one '
-          'released payment can keep it (the host picks the moment, #310 4.2)\n')
+          'released payment can keep it (the host picks the moment, #310 4.2), and what that costs it\n')
     la, l3 = life_levels(v_all), life_levels(v_3y)
     la2, l32 = life_levels(v_all, half=D), life_levels(v_3y, half=D)
-    print('| Payment | Today: 2017-2026 / 2024-2026 | Today at D = 288: 2017-2026 / 2024-2026 | '
-          'Covered S50 | S23 | S24 | SALL | Under N (below its cap) |')
-    print('|---|---|---|---|---|---|---|---|')
+    print('| Payment | Today: 2017-2026 / 2024-2026 | Today at D = 288 | B2 S50 | S23 | S24 | SALL | '
+          'N, cap 10,000 (with the hold) | The host\'s cost to keep it, at least (commitment in the stretch / sunk) |')
+    print('|---|---|---|---|---|---|---|---|---|')
 
     def sh(lst, r):
         return 100 * sum(x > r for x in lst) / len(lst)
@@ -324,8 +528,20 @@ def life_table(v_all, v_3y):
         for _, _, rc in OPTIONS:
             rr = max(r, rc)
             cells.append(f'{sh(la, rr):.2f}% / {sh(l3, rr):.2f}%')
-        print(f'| {fmt(p)} | ' + ' | '.join(cells) + ' | 0 / 0 |')
+        cells.append('0 / 0 (by construction)' if p <= NCAP[0] else f'{sh(la, r):.2f}% / {sh(l3, r):.2f}% (above the cap)')
+        cells.append(f'{fmt(keep_cost(p, commit_rate=r))} / {fmt(keep_cost(p))}')
+        print(f'| {fmt(p)} | ' + ' | '.join(cells) + ' |')
     print(f'\n({len(la)} lives on the whole series from 2017, {len(l3)} on the 72-block series from 2024.)\n')
+    print('### H2. The destroy\'s fee rate under N: the highest level held for 152 blocks in a life '
+          '(the host confirms the destroy at the cheapest block of its window)\n')
+    print('| Series | Median life | 90th percentile | Worst life | One destroy package (332 vB) at the worst | '
+          'Four at the worst |')
+    print('|---|---|---|---|---|---|')
+    for name, v in (('2017-2026', v_all), ('2024-2026', v_3y)):
+        lw = life_levels(v, half=W_DESTROY)
+        w = max(lw)
+        print(f'| {name} | {pct(lw, 0.5)} | {pct(lw, 0.9)} | {w} | {fmt(V_PKG_N * w)} | {fmt(4 * V_PKG_N * w)} |')
+    print()
     return la, l3
 
 
@@ -342,7 +558,6 @@ def hold_table(v, label, holds=(144, 432)):
     for p in (HTLC_MIN, 5_000, 20_000, 49_999):
         thr = top_rate(p)
         hi = [t is not None and t > thr for t in trail]
-        # blocks until the level is back at or below thr
         wait = [0] * n
         for i in range(n - 1, -1, -1):
             if hi[i]:
@@ -363,10 +578,9 @@ def fingerprint(path):
     return hashlib.sha256(open(path, 'rb').read()).hexdigest()[:16]
 
 
-def data_sections(p_all, p_3y):
-    print(f'<!-- inputs: all-time {fingerprint(p_all)}..., 3y {fingerprint(p_3y)}... (sha256 prefixes) -->\n')
-    v_all, y_all = load_series(p_all, 1483228800)
-    v_3y, y_3y = load_series(p_3y, 1704067200)
+def data_sections(series, label):
+    (v_all, y_all), (v_3y, y_3y) = series
+    print(f'<!-- inputs: {label} -->\n')
     l72a, l723 = slide(v_all, HALF, 'min'), slide(v_3y, HALF, 'min')
     by_a, by_3 = defaultdict(list), defaultdict(list)
     for i, x in enumerate(l72a):
@@ -379,18 +593,24 @@ def data_sections(p_all, p_3y):
     print('| Highest L72 | ' + ' | '.join(str(max(by_a[y])) for y in range(2017, 2024)) + ' | ' +
           ' | '.join(str(max(by_3[y])) if by_3.get(y) else '-' for y in (2024, 2025, 2026)) + ' |')
     peak1923 = max(max(by_a[y]) for y in range(2019, 2024))
-    print(f'\n2019-2023 peak: {peak1923} (option S23 uses 435); 2024 on the 72-block series: '
-          f'{max(by_3[2024])} (S24 uses 506); worst since 2017: {max(l72a)} (SALL uses 932).\n')
+    peak24, peakall = max(by_3[2024]), max(l72a)
+    print(f'\n2019-2023 peak: {peak1923}; 2024 on the 72-block series: {peak24}; worst since 2017: {peakall}. '
+          f'Options (peak + 5%): S23 {math.ceil(MARGIN * peak1923)}, S24 {math.ceil(MARGIN * peak24)}, '
+          f'SALL {math.ceil(MARGIN * peakall)}.')
+    if (peak1923, peak24, peakall) != (PEAK_1923, PEAK_24, PEAK_ALL):
+        print(f'**These inputs differ from feeseries.csv** (436 / 504 / 932): the arithmetic sections '
+              f'above still use the committed peaks.')
+    print()
     print('## G2. Burn zones by year for the owner\'s sizes, today and under each cover size\n')
-    print('Shares of 72-block windows. "Kept" is the share in which a host that withholds the payment '
-          'can keep it: above its own top rate today, above max(own top, r_c) when covered. Under N '
-          'it is 0 for every payment below the cap; the burn zones are unchanged under every option '
+    print('Shares of 72-block windows. "Above 2L" is the share in which a host that withholds the payment '
+          'can keep it, today at a cost above p (section J); under a cover size, above max(own top, r_c). '
+          'Under N it is 0 below the cap; the burn zones are unchanged under every option '
           '(the member pays today\'s plain rung).\n')
     allt = [(str(y), [y]) for y in range(2017, 2024)] + [('2017-2026', list(range(2017, 2027)))]
     recent = [('2024', [2024]), ('2025-2026', [2025, 2026])]
-    series = [('all-time', by_a, allt), ('72-block', by_3, recent)]
+    srs = [('all-time', by_a, allt), ('72-block', by_3, recent)]
     for p in PAYS:
-        zone_table(series, p)
+        zone_table(srs, p)
     print('1,000 sat is trimmed today: on a confirmed host commitment its amount is fee in every '
           'market (channel.md 4.5), so the host never keeps it; the zones above are those it would '
           'have if it were untrimmed (D-claimfuture-9).\n')
@@ -410,6 +630,10 @@ def check():
     assert allowance(HTLC_MIN, (50_000 - KEEP) / V_PLAIN) == 55_950, allowance(HTLC_MIN, (50_000 - KEEP) / V_PLAIN)
     assert allowance(5_000, (50_000 - KEEP) / V_PLAIN) == 53_170
     assert allowance(10_000, (50_000 - KEEP) / V_PLAIN) == 48_170
+    # the first version's S23 (435) gave 75,105 (both reviews reproduced it)
+    assert allowance(HTLC_MIN, 435.0) == 75_105
+    # the options: measured peak + 5%
+    assert [r for _, _, r in OPTIONS[1:]] == [458.0, 530.0, 979.0]
     # a payment whose plain ladder reaches r_c needs no allowance
     assert allowance(70_000, 435.0) == 0
     # B2: the member receives today's plain rung at every rate, and never less than 660
@@ -421,6 +645,19 @@ def check():
                 assert recv == b2_member_amount(p, r) >= 2 * KEEP, (key, p, r)
                 assert 0 <= a <= max(F, 0) or F == 0, (key, p, r, a, F)
                 assert refund >= 0
+    # section J: keeping costs more than p for every untrimmed payment, even with the commitment sunk
+    for p in range(HTLC_MIN, 1_000_001, 1_000):
+        assert keep_cost(p) > p, p
+        assert keep_cost(p, commit_rate=top_rate(p)) > 2 * p, p
+        # even a mining host without a child loses if its block's marginal rate is r_top
+        assert V_TO * top_rate(p) > p, p
+    # transaction sizes [E]: weight units / 4, rounded up
+    assert math.ceil((137 * 4 + 236) / 4) == V_TO
+    assert math.ceil((104 * 4 + 236) / 4) == V_TO_N
+    assert math.ceil((135 * 4 + 134) / 4) == V_CHILD
+    # N: per-seat bound is min(k x cap, room)
+    assert destroyed(10_000, 1) == 10_000 and destroyed(10_000, 4) == 40_000
+    assert destroyed(49_999, 4) == ROOM == 98_685 and destroyed(None, 4) == ROOM
     # the zone bounds of #368 2.3a for the 50,000 floor
     L, L43, L2 = zones_of(50_000)
     assert abs(L - 163.4) < 0.1 and abs(L43 - 217.9) < 0.1 and abs(L2 - 326.8) < 0.1
@@ -435,14 +672,21 @@ def main(argv):
         check()
         return
     print('# tools/cover10/model.py output\n')
+    section_keep()
     section_sizing()
     section_split()
     section_host_cost()
     section_attacks()
     section_noretain()
+    section_compare()
     section_build()
     if len(argv) > 2:
-        data_sections(argv[1], argv[2])
+        series = (load_json(argv[1], 1483228800), load_json(argv[2], 1704067200))
+        label = f'all-time {fingerprint(argv[1])}..., 3y {fingerprint(argv[2])}... (sha256 prefixes)'
+    else:
+        series = load_csv(SERIES)
+        label = f'feeseries.csv {fingerprint(SERIES)}... (sha256 prefix)'
+    data_sections(series, label)
 
 
 if __name__ == '__main__':
