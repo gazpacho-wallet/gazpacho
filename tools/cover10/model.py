@@ -1184,6 +1184,173 @@ def p1_rise(v, R, k):
     return len(trig), hits / len(trig)
 
 
+# ---------------------------------------------------------------- the hold with a way out (section W)
+# Fix round 4 (owner, 2026-12-22): the hold stays the default, but the member may always leave now by
+# publishing its own copy. What that costs for the one pending payment, by size, fee level and timing.
+# [C: channel.md 4.3 "Received payment", 4.4, 5.1, 6.4; CLAIM-SAFETY.md 5.3; sizes E]
+V_CM1 = 197 + 43       # the member's commitment with one payment output (channel.md 6.4, V_cm(1))
+V_AO = 82              # its anchor-only child, and the HTLC-success's (channel.md 4.4, 5.3)
+V_SW2 = 137            # the sweep of the second-stage output by its delay leaf, as V_sw (channel.md 6.4) [E]
+M_W = 24               # blocks before h the default policy needs left to leave without the delay [P]
+W_HOST_MAX = 144       # the member's maximum for W_host (channel.md CN-OP-6): the balance's own delay
+RS = (0.1, 1, 5, 20)   # R: the lobby default 0.1 (channel.md 6.2), and the examples of CLAIM-SAFETY.md
+
+
+def coinless_rates(R, fee_inside=True):
+    """(commitment rate, success rate) at which a coinless member's own copy confirms: the commitment's
+    fee at commit_feerate = R plus its 330-sat anchor child over both (channel.md 4.4, 6.4); the
+    HTLC-success's fee inside at R, host-funded, below p_min (CLAIM-SAFETY.md 5.3), or zero from p_min
+    (channel.md 5.1), plus its own 330-sat anchor child (channel.md 5.3)."""
+    c = (math.ceil(R * V_CM1) + HTLC_ANCHOR) / (V_CM1 + V_AO)
+    s = ((V_SUCC * R if fee_inside else 0) + HTLC_ANCHOR) / (V_SUCC + V_AO)
+    return c, s
+
+
+def host_take_after_h(p, R, fee_inside=True, r=0):
+    """The member's copy confirmed at or after h, today's script (1 CSV): the host's direct timeout and
+    the member's success both become valid one block later. To replace the success package (absolute
+    fee V_SUCC R if inside, plus the 330 child) the host pays that + INCR x its own size, or the market
+    r x its size if higher (BIP 125 rules 3 and 4; its rate is then above the package's, since 139 < 301
+    vB). Returns (cost, the host's net). Section L's own_commit_keep is the same without the child."""
+    pkg = (V_SUCC * R if fee_inside else 0) + HTLC_ANCHOR
+    cost = max(math.ceil(V_TO_DIRECT * r), math.ceil(pkg) + INCR * V_TO_DIRECT)
+    return cost, p - cost
+
+
+def leave_keeps(p, R, when, r_sweep, fee_inside=True):
+    """What the member ends with from the pending payment p when it leaves by its own copy (no cover:
+    F is on the host's commitment only). when = 'before' (its copy and success confirm before h, or
+    with the delay before conf + D), 'after' (its copy confirms at or after h, no delay), or 'spike'
+    (fees above the coinless rates until h, no delay: the host acts as they fall). The success pays p
+    to the second-stage output (the 330 goes to the anchor child); the member sweeps it after W_host
+    at r_sweep from its own value."""
+    if when == 'before':
+        return p - math.ceil(V_SW2 * r_sweep)
+    cost, net = host_take_after_h(p, R, fee_inside)
+    return 0 if net > 0 else p - math.ceil(V_SW2 * r_sweep)
+
+
+def leave_loss(v, yrs, years, c, s, b):
+    """Of the blocks of `years` whose level is at or below c (a coinless member's copy confirms), the
+    share after which every one of the next b blocks is above s (its success cannot confirm before the
+    host's timeout is valid: b = blocks left to h without the delay, D with it). Crude, as section L2:
+    the series are 72- or 147-block group averages."""
+    mins = slide(v, b, 'min')
+    trig = hits = 0
+    for i in range(len(v) - b - 1):
+        if yrs[i] in years and v[i] <= c:
+            trig += 1
+            hits += mins[i + 1] > s
+    return trig, (hits / trig if trig else 0.0)
+
+
+def longest_above(v, yrs, years, c):
+    """The longest run of blocks of `years` above c: the longest a coinless member's copy (or a tree path
+    prepaid at R) waited to confirm. Returns blocks."""
+    best = run = 0
+    for x, y in zip(v, yrs):
+        if y in years and x > c:
+            run += 1
+            best = max(best, run)
+        else:
+            run = 0
+    return best
+
+
+def section_wayout():
+    print('## W. The hold with a way out: what leaving now costs for the pending payment (fix round 4)\n')
+    print('The member leaves by publishing its own copy (channel.md 4.3, "Received payment"). Its claim is '
+          'the HTLC-success through the 2-of-2 leaf (preimage, both signatures; channel.md 5.1: version 3, '
+          'input nSequence 1, lock time 0, output 0 = p to the second-stage script, output 1 = its 330 '
+          'anchor), valid one block after its copy confirms and never expiring. The host\'s timeout on that '
+          'copy is the direct leaf `<host_htlcpubkey> CHECKSIGVERIFY 1 CSV VERIFY <h> CLTV`: valid from h, '
+          'one block after the copy confirms. Before h only the member can spend the output (or the host '
+          'with a revocation secret, never revealed for a current state). After h it is a race the host '
+          'wins by paying more. No cover on that copy: F sits on the host\'s commitment only. With the '
+          f'delay (W3) the host\'s leaf reads `{D} CSV`: valid at max(h, conf + {D}).\n')
+    print('### W1. The coinless rates of the member\'s own copy\n')
+    print('| R (sat/vB) | Commitment + anchor child | Success, fee inside at R (below p_min) | Success, zero fee '
+          '(from p_min) | The host\'s cost to take p after h: below p_min / from p_min |')
+    print('|---|---|---|---|---|')
+    for R in RS:
+        c, s = coinless_rates(R)
+        _, s0 = coinless_rates(R, False)
+        print(f'| {R} | {c:.2f} | {s:.2f} | {s0:.2f} | {fmt(host_take_after_h(0, R)[0])} / '
+              f'{fmt(host_take_after_h(0, R, False)[0])} |')
+    print()
+    print('### W1b. What the member keeps from the pending payment when it leaves now (sat)\n')
+    print('"Calm" = the level at or below the copy\'s coinless rates; the second-stage sweep at 1 and at 5 '
+          'sat/vB. "After h" = its copy confirms at or after h with today\'s script: the host can take p in '
+          'any market for the cost in W1, so the member keeps 0 whenever p is above that cost. "2024 '
+          f'spike" = {PEAK_24} sat/vB, 2024\'s highest 72-block level: nothing of a coinless member\'s '
+          'confirms; if it lasts until h, the host takes p as fees fall (its direct timeout pays 139 r, '
+          f'so it waits until r is below p/139: {fmt(HTLC_MIN / V_TO_DIRECT)} for 2,220, '
+          f'{fmt(20_000 / V_TO_DIRECT)} for 20,000). With the delay the copy confirms when fees fall, and the '
+          f'success then has {D} blocks.\n')
+    print('| Payment | Calm, before h (or any time with the delay): sweep at 1 / 5 | After h, no delay: R = 0.1 / 5 '
+          f'(host\'s net) | {PEAK_24} sat/vB until h, no delay | {PEAK_24} sat/vB, with the delay |')
+    print('|---|---|---|---|---|')
+    for p in (HTLC_MIN, 5_000, 20_000, 49_999):
+        cb = [leave_keeps(p, 5, 'before', r) for r in (1, 5)]
+        ah = [(leave_keeps(p, R, 'after', 1), host_take_after_h(p, R)[1]) for R in (0.1, 5)]
+        sp = leave_keeps(p, 5, 'spike', 1)
+        print(f'| {fmt(p)} | {fmt(cb[0])} / {fmt(cb[1])} | ' +
+              ' / '.join(f'{fmt(k)} ({fmt(n)})' for k, n in ah) +
+              f' | {fmt(sp)} | {fmt(cb[0])}, unless the level stays above the success rate for {D} blocks after '
+              f'the copy confirms (W2) |')
+    print()
+    print('Staying instead (the hold; the host\'s commitment): a covered payment loses nothing below about '
+          f'{(KEEP + 20_000) / W_COV:.1f} sat/vB at F = 20,000 (section M); at {PEAK_24} sat/vB it is above the '
+          'top level of 2,220 (123.7) and of 20,000 (224.1), so a host can make it lose all, at a cost to '
+          'itself above p. A spike hurts both choices; only leaving after h hurts in calm.\n')
+
+
+def section_wayout_data(v_all, y_all, v_3y, y_3y):
+    print('### W2. How often leaving now loses the payment, and how long a coinless leave waits (crude)\n')
+    print(f'Of the blocks at or below the copy\'s commitment rate (it confirms), the share after which all of '
+          f'the next b blocks are above the success rate: b = {M_W} (leaving without the delay with '
+          f'{M_W} blocks left before h, the default policy\'s margin) and b = {D} (with the delay). Below p_min '
+          f'(the success\'s fee inside at R). "Longest wait" is the longest run above the commitment rate: '
+          f'how long a coinless own exit (and a path prepaid at R) waited. Group averages (72 or 147 blocks) '
+          f'hide swings within a day: a lower bound on the loss, not a measurement (COVER-1.0.md 8).\n')
+    print(f'| R | Period | Blocks calm | Lost, b = {M_W} | Lost, b = {D} | Longest wait (blocks; days) |')
+    print('|---|---|---|---|---|---|')
+    periods = (('2017-2026', v_all, y_all, set(range(2017, 2027))),
+               ('2024', v_3y, y_3y, {2024}), ('2025-2026', v_3y, y_3y, {2025, 2026}))
+    for R in RS[1:]:
+        c, s = coinless_rates(R)
+        for name, v, yrs, years in periods:
+            n = sum(1 for x, y in zip(v, yrs) if y in years)
+            calm = sum(1 for x, y in zip(v, yrs) if y in years and x <= c)
+            _, l24 = leave_loss(v, yrs, years, c, s, M_W)
+            _, l144 = leave_loss(v, yrs, years, c, s, D)
+            w = longest_above(v, yrs, years, c)
+            wait = f'{fmt(w)}; {w / DAY:.1f}' if R >= 5 else 'not resolved (below)'
+            print(f'| {R} | {name} | {100 * calm / n:.1f}% | {100 * l24:.2f}% | {100 * l144:.2f}% | {wait} |')
+    print()
+    print('R = 0.1 (the lobby default) gives the same rows as R = 1: the series is whole sat/vB medians, so both '
+          'rates (1.10 and 1.77) mean "a median of 1". A median overstates what a 1.1-sat/vB transaction needs '
+          '(blocks include transactions below their median), so the R = 1 rows and every "longest wait" '
+          'overstate the wait; the R = 1 waits (years, on medians) are not shown. **The longest wait is not new**: '
+          'it is the wait of every coinless member\'s own exit and of every tree path prepaid at R '
+          '(exit.md 5.10, 6.4a), and E\'s payout waits for R too (the end-date hold). Leaving never waits '
+          'longer than staying would, since the member can still wait for the host or E.\n')
+    print('**From p_min the success pays zero fee** (channel.md 5.1; the fee inside at R is only below p_min, '
+          f'CLAIM-SAFETY.md 5.3), so it confirms coinless only at about {coinless_rates(5, False)[1]:.1f} sat/vB: '
+          f'at R = 5 the copy confirms at {coinless_rates(5)[0]:.2f} but the success waits for a median of 1. '
+          'Every payment of 2,220 to 49,999 is below p_min on calm days (#359 2.5b), and on market-term days '
+          'p_min is higher still, so these sizes take the fee-inside rows; larger ones take the table below. '
+          'Extending the fee inside to every untrimmed payment (W3) gives every size the first table\'s rows.\n')
+    c5, s5 = coinless_rates(5, False)
+    print(f'| R = 5, zero-fee success (from p_min) | Lost, b = {M_W} | Lost, b = {D} |')
+    print('|---|---|---|')
+    for name, v, yrs, years in periods:
+        _, l24 = leave_loss(v, yrs, years, c5, s5, M_W)
+        _, l144 = leave_loss(v, yrs, years, c5, s5, D)
+        print(f'| {name} | {100 * l24:.2f}% | {100 * l144:.2f}% |')
+    print()
+
+
 def fingerprint(path):
     return hashlib.sha256(open(path, 'rb').read()).hexdigest()[:16]
 
@@ -1260,6 +1427,7 @@ def data_sections(series, label):
     hold_table(v_all, 'all-time series, 2017-2026')
     hold_table(v_3y, '72-block series, 2024-2026')
     combo_tables(series)
+    section_wayout_data(v_all, y_all, v_3y, y_3y)
 
 
 # ---------------------------------------------------------------- self-checks
@@ -1359,6 +1527,26 @@ def check():
         assert worst <= B == 40_660
     lam_f, m_hold, old_third, old_seat, waits = budget_figures()
     assert 4.0 < m_hold < 4.5 and old_third > 0.9 and 0.2 < old_seat < 0.25 and waits[60][0] < 1e-4
+    # W (fix round 4): the way out
+    c, s_ = coinless_rates(5)
+    assert abs(c - 4.75) < 0.01 and abs(s_ - 4.73) < 0.01
+    assert abs(coinless_rates(5, False)[1] - 330 / 301) < 1e-9
+    assert host_take_after_h(0, 5)[0] == 1_095 + 330 + 139 == 1_564
+    assert host_take_after_h(0, 0.1)[0] == 22 + 330 + 139 and host_take_after_h(0, 5, False)[0] == 469
+    assert host_take_after_h(0, 5, r=504)[0] == 139 * 504
+    assert host_take_after_h(HTLC_MIN, 5)[1] == 656 and host_take_after_h(20_000, 5)[1] == 18_436
+    # after h every untrimmed payment is the host's to take, at any R up to 5
+    for R in (0.1, 1, 5):
+        assert all(host_take_after_h(p, R)[1] > 0 for p in range(HTLC_MIN, 200_001, 500))
+    assert leave_keeps(HTLC_MIN, 5, 'before', 1) == HTLC_MIN - 137
+    assert leave_keeps(HTLC_MIN, 5, 'after', 1) == 0 == leave_keeps(20_000, 5, 'spike', 1)
+    assert leave_keeps(1_000, 5, 'after', 1) == 1_000 - 137     # below the host's cost: not worth taking
+    toy = [1] * 50 + [9] * 30 + [1] * 50
+    yrs = [2025] * len(toy)
+    n, share = leave_loss(toy, yrs, {2025}, 4, 4, 24)
+    assert n == sum(1 for i in range(len(toy) - 25) if toy[i] <= 4)
+    assert share == sum(1 for i in range(len(toy) - 25) if toy[i] <= 4 and min(toy[i + 1:i + 25]) > 4) / n
+    assert longest_above(toy, yrs, {2025}, 4) == 30
     print('model.py --check: all checks passed')
 
 
@@ -1377,6 +1565,7 @@ def main(argv):
     section_compare()
     section_build()
     section_capped()
+    section_wayout()
     if len(argv) > 2:
         series = (load_json(argv[1], 1483228800), load_json(argv[2], 1704067200))
         label = f'all-time {fingerprint(argv[1])}..., 3y {fingerprint(argv[2])}... (sha256 prefixes)'
