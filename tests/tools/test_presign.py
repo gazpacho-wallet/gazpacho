@@ -6,7 +6,7 @@
 Runs the model's self-checks (channel.md 11.2's state_blob_size and per-1,000-payment totals,
 CLAIM-SAFETY 5.1's rung counts and low fees, the LH-1 spec's per-update figures and ladders, COVER-1.0's rung
 bytes, reproduced exactly), then checks that each table of docs/design-2026-12/PRESIGN-MAP.md
-sections 3, 4.3a, 4.6a and 4.6b holds exactly the model's rows, in order, and that the figures section 0 quotes are the
+sections 3, 4.3a, 4.6a, 4.6b and 4.6c holds exactly the model's rows, in order, and that the figures section 0 quotes are the
 model's. Standard library only; no network.
 """
 import os
@@ -64,7 +64,7 @@ def doc_rows(heading):
 
 
 SECTIONS = {"A": "### 3.1 ", "B": "### 3.2 ", "C": "### 3.3 ", "D": "### 3.4 ", "E": "### 3.7 ",
-            "F": "### 4.3a ", "G": "### 4.6a ", "H": "### 4.6b "}
+            "F": "### 4.3a ", "G": "### 4.6a ", "H": "### 4.6b ", "I": "### 4.6c "}
 tabs = model_tables(r.stdout)
 check(sorted(tabs) == sorted(SECTIONS), f"the model prints tables {''.join(sorted(tabs))}")
 for letter, heading in SECTIONS.items():
@@ -115,13 +115,13 @@ check("never yields to, or waits on, a rung it does not hold" in text, "no holde
 check("One server's headers can never trigger them" in text, "the expensive direction needs a confirmed height")
 # Fix round 4 (rev373a M-13, rev373b R3-M1, R3-M2): the height rule is asymmetric, and PSM-3 is no floor.
 check("**TR-7, the height: two tips, one per direction**" in text
-      and "Ordinary steps follow the high tip" in text and "Expensive, irreversible steps run on the confirmed tip alone" in text,
-      "TR-7: ordinary steps on the high tip, expensive steps on the confirmed tip")
+      and "Ordinary steps follow the ordinary tip" in text and "Expensive, irreversible steps run on the confirmed tip alone" in text,
+      "TR-7: ordinary steps on the ordinary tip, expensive steps on the confirmed tip")
 check("Every rung of every ladder, every climb step and every" not in text, "round 3's single tip for every step is gone")
 check("clock tip" in text and "non-final" in text and "`tip_stalled`" in text,
       "TR-7 states the clock fallback, the step-down on a non-final refusal and the tip_stalled alert")
-check("The whole rule, and what one dishonest server can cause" in text,
-      "TR-7 bounds what one dishonest server gains, in both directions")
+check("Every input, and what one dishonest or stale source can cause" in text,
+      "TR-7 bounds what one dishonest or stale source gains, per input, in both directions")
 for h in (25, 26, 27):
     check(len(re.findall(rf"^\| \*\*PS-H{h}\*\* \|", text, re.M)) == 1, f"hostile case PS-H{h} is listed once")
 # Fix round 5 (rev373a M-14, M-15, L-13, L-14; rev373b R4-M1, R4-M2, R4-L1): the clock starts only on a gap
@@ -138,17 +138,44 @@ check("if that exact transaction is not in its mempool" not in text
       and "down to the first one accepted (TR-7)" not in text,
       "no send is skipped on a mempool answer, and no refusal steps down every path")
 check("**placed**" in text and "places nothing" in text, "a rung is placed only by the own node or two servers")
-tbl = text[text.index("  - **(c) The whole rule"):text.index("  - **(d) A reorg**")]
+tbl = text[text.index("  - **(c) Every input"):text.index("  - **(d) A reorg**")]
 rows = [ln for ln in tbl.splitlines() if ln.strip().startswith("| **")]
-check([r.split("|")[1].strip().split(":")[0].split(" (")[0] for r in rows]
-      == ["**Ordinary claim rung**", "**Late rung below the last**", "**Last late rung**", "**Backed or coin rung**"],
-      "TR-7 (c): one table, the four step classes")
-check(all(len(r.split("|")) == 7 and all(re.search(r"PS-H\d+", cell) for cell in r.split("|")[2:6]) for r in rows),
-      "TR-7 (c): every cell of the four inputs names its hostile case")
-for h in (28, 29, 30):
+INPUT_ROWS = ["**Headers and heights**", "**Liveness and lag**", "**Mempool acceptance**", "**Refusals and their reasons**",
+              "**Fee readings**", "**Transactions seen**", "**The spend status**", "**Time**"]
+check([r.split("|")[1].strip().split(" (")[0] for r in rows] == INPUT_ROWS,
+      "TR-7 (c) (fix round 6): one table, one row per external input")
+check(all(len(r.split("|")) == 7 and re.search(r"PS-H\d+", r.split("|")[5]) for r in rows),
+      "TR-7 (c): every input row names its hostile cases")
+check("**(i)** it cannot cause the loss of the payment" in tbl and "**(ii)** it cannot cause a spend of the member's balance" in tbl
+      and "**Everything else is an overpayment of at most one schedule step, or an alert.**" in tbl,
+      "TR-7 (c) states the two invariants and the one-step bound")
+tabs_i = [ln for ln in tabs.get("I", []) if ln.startswith("| ") and not ln.startswith("| Input") and not ln.startswith("|---")]
+model_inputs = []
+for ln in tabs_i:
+    name = ln.split("|")[1].strip()
+    if name not in model_inputs:
+        model_inputs.append(name)
+check([n.lower().replace("transactions seen", "seen transactions").replace("the spend status", "spend status")
+       .replace("liveness and lag", "peer liveness and lag").replace("time", "time (the tower's clock)")
+       for n in (x.strip("*") for x in INPUT_ROWS)] == [n.lower() for n in model_inputs],
+      "the document's input rows are the model's table I inputs, in order")
+check(tabs_i and all(ln.rstrip().endswith("| hold |") for ln in tabs_i) and "EARLY SPEND" not in "\n".join(tabs_i),
+      "table I: both invariants hold for every lie of every input")
+for h in (28, 29, 30, 31, 32, 33, 34, 35):
     check(len(re.findall(rf"^\| \*\*PS-H{h}\*\* \|", text, re.M)) == 1, f"hostile case PS-H{h} is listed once")
 check("only when an expensive step is **due**" in text, "tip_stalled only when an expensive step is due (R4-L1)")
 check("## 12. Fix round 5: each fourth re-check finding" in text, "section 12 maps round 5's findings")
+# Fix round 6 (rev373a M-16, L-15, L-16, N-12; rev373b R5-M1, R5-L1): no fee reading from the highest server, the own
+# node never dropped, TR-5 never skips a send, a full source set for the invariants.
+check("## 13. Fix round 6: each fifth re-check finding" in text, "section 13 maps round 6's findings")
+check("Each reading takes the higher of the servers" not in text and "take the highest server's" not in rule,
+      "R5-M1: no fee reading takes the highest server's")
+check("the **lowest** reading of at least two counted servers" in text, "4.1 item 3: the own node's, else the lowest of two")
+check("raises `node_lag` and submits through its servers" not in text and "**The own node is never dropped**" in text,
+      "M-16: the own node is never dropped as a submit path")
+check("do not send the own lower rung while it is there" not in rule.replace("round 5's \"do not send", ""),
+      "R5-L1: TR-5 never skips a send on what is reported present")
+check("**full source set**" in text and "`sources_short`" in text, "the invariants' source set and the standing alert")
 psm3 = [ln for ln in doc if ln.startswith("| **PSM-3** |")]
 check(len(psm3) == 1 and "assume the stricter" not in psm3[0] and "skip rungs" not in psm3[0]
       and "never removes a rung from the send set" in psm3[0], "PSM-3 only alerts for ladders; no assumed 1 sat/vB floor")
