@@ -60,6 +60,9 @@ killed first.
 
 ## 2. Classification
 
+Line numbers here are those of the nightly's commit, 89e2fb8c (main has
+since moved some of journal.c's lines down).
+
 Every survivor of the smaller set, lobby shard 0 (105), was read; for the
 journal a random sample of 72 of its 518:
 `random.Random(20261223).sample(survivors, 72)` over the nightly's
