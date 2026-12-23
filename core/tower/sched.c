@@ -611,7 +611,7 @@ size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops
         m = s->cap;
     }
     /* in record order, so a payment ladder is looked at before its second stage */
-    qsort(s->c, m, sizeof *s->c, by_record);
+    if (m > 1) qsort(s->c, m, sizeof *s->c, by_record);   /* none: s->c may be NULL */
     if (s->cap_sends < m * 2 + 1) {
         free(s->sends);
         s->cap_sends = m * 2 + 1;

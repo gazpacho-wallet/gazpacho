@@ -2536,7 +2536,9 @@ int main(int argc, char **argv)
         /* "perf N": the work per block under N strangers' blobs, timed (ctest tower_sched_perf) */
         if (argc == 3 && strcmp(argv[1], "perf") == 0) {
             int r;
-            if (instrumented()) {
+            /* timing means nothing under a sanitizer or valgrind; with
+             * GZ_TW_PERF_NO_BUDGET set it runs there untimed, for its memory */
+            if (instrumented() && !getenv("GZ_TW_PERF_NO_BUDGET")) {
                 printf("tower_sched perf: skipped under a sanitizer or valgrind\n");
                 return 77;
             }
