@@ -6,7 +6,7 @@ Docs only, 2026-12-22 (job msplan; fix round 1 answers the two reviews rev375a a
 
 **Why this file exists.** The owner, 2026-12-22: "don't skip ahead, but make sure we have a solid plan to get from here to clearing all milestones", and: how far can we get on assumptions, and when are we blocked (answered in section 19). **1.0 is the whole of SuperScalar** (`docs/ROADMAP-1.0.md` 1); today's build is a milestone on the way, named by the owner **0.9 "Timeout tree"**. There is no release between 0.9 and 1.0 that carries a version name of its own; builds between them are signet test builds.
 
-**What it is built on.** `docs/ROADMAP-1.0.md` (the phases Payments, Safe exits, Renewal, Receiving room, Shared leaves and sales, Release; gates (a) to (d); the ten-step plan to Slice 2 on signet, P-1 to P-10; the owner's build order of 2026-12-17; 0.9's done-when in the roadmap's section on 0.9). **Refreshed against** `main` at `89e2fb8c` (2026-12-22, after #366 and #334 merged) and every open pull request of that day, each read on GitHub. **The owner's chat decisions of 2026-12-21/22** are not in the repository; this file records them where they are used (section 22 lists each, marked DECIDED or ASSUMED). Where a roadmap row and today's `main` disagree, this file follows `main` and says so.
+**What it is built on.** `docs/ROADMAP-1.0.md` (the phases Payments, Safe exits, Renewal, Receiving room, Shared leaves and sales, Release; gates (a) to (d); the ten-step plan to Slice 2 on signet, P-1 to P-10; the owner's build order of 2026-12-17; 0.9's done-when in the roadmap's section on 0.9). **Refreshed against** `main` at `89e2fb8c` (2026-12-22, after #366 and #334 merged) and every open pull request of that day, each read on GitHub; sections 0, 2 and 3 again at `8961ccf3` (2026-12-23, after #354 and #361 merged), by M1's docs pull request under section 23 rule 7. **The owner's chat decisions of 2026-12-21/22** are not in the repository; this file records them where they are used (section 22 lists each, marked DECIDED or ASSUMED). Where a roadmap row and today's `main` disagree, this file follows `main` and says so.
 
 **Sizes.** One unit, defined once in section 0.1; every size says where it comes from. **This file gives no calendar date.** Section 20 gives calendar ranges in weeks from today and what they depend on.
 
@@ -14,7 +14,7 @@ Docs only, 2026-12-22 (job msplan; fix round 1 answers the two reviews rev375a a
 
 0. In one screen (0.1 the size unit)
 1. How to read a milestone
-2. Where `main` stands today (2026-12-22)
+2. Where `main` stands today (2026-12-23)
 3. M1 Claim safety merged
 4. M2 The release gates
 5. M2a The rest of the balance gate (added)
@@ -46,7 +46,7 @@ Sizes are builder-days as defined in 0.1 (build only; reviews and fix rounds are
 
 | # | Milestone | A person can, when it is done | Size, builder-days | Needs first | On assumptions |
 |---|---|---|---|---|---|
-| M1 | Claim safety merged | the code is in place so that the host cannot keep a payment by withholding the claim (balances stay at zero until M5) | 1.5 to 4 | — | T |
+| M1 | Claim safety merged (**merged, not closed**: section 3) | the code is in place so that the host cannot keep a payment by withholding the claim (balances stay at zero until M5) | took about 1 (planned 1.5 to 4); 1 to 2 owed (the routing harness) | — | T |
 | M2 | The release gates | be sure every payment released to them is laddered, tower-acknowledged and one at a time, with a way out of a stalled hold | 21.5 to 46.5 | M1 | T |
 | M2a | The rest of the balance gate (added) | hold a balance in a test build knowing every listed protection is in code | 45 to 90 | M1 for B0-17; M2's G3 for blob acknowledgements | T |
 | M3 | LH-1, the late-host rule | be paid even when the host publishes its state too late | 25 to 51 | M1 (CE-1); M2 (same files); **LH-1's rulings for the code** | spec A; **code stops until the rulings** |
@@ -69,7 +69,9 @@ Sizes are builder-days as defined in 0.1 (build only; reviews and fix rounds are
 | M13 | Many factories, 64 members, phone wake-up (host side), the screens, the usability test | hold factories with several hosts, rolling forward; join a 64-member factory; use finished screens | 74 to 121 | M10, M12, M7c | T |
 | M14 | Release | download a reproducible, signed, audited 1.0 for the main network | 102 to 122, plus the auditor's time | everything above | **H** (real money) |
 
-**Total:** about **855 to 1,387 builder-days** from today to 1.0 without the timed layer (the owner took it out tentatively, OD-4 of 2026-12-14; ruling 87), about **919 to 1,467** with it. **M1 to M5: 178 to 345.** Review and fix rounds add about one to two job-days per SAFE builder-day (0.1), so the whole is roughly **1,700 to 4,200 job-days** of builders and reviewers together. `docs/full-scope/README.md` 1 quotes "about **365 builder-days** without the timed layer, about **425** with it" (quoted) for its files 01 to 11 only, excluding many factories (12), JIT (13), and the claim-safety, cover, LH-1, design-2 and signer work of 2026-12 that M1 to M8 and M7f carry; that work is the difference.
+**M1 (2026-12-23):** #354 and #361 are merged, but M1 is **not closed**. Three DONE-WHEN lines are owed: the regtests in CI, the decoder's lock-program mutants in CI, and no provisional merge left. Ruling 4 is OPEN (section 3).
+
+**Total:** about **854.5 to 1,385 builder-days** from today to 1.0 without the timed layer (the owner took it out tentatively, OD-4 of 2026-12-14; ruling 87), about **918.5 to 1,465** with it. **M1 to M5: 177.5 to 343.** (M1 counts only its 1 to 2 still owed; the totals were 855 to 1,387, 919 to 1,467 and 178 to 345 on 2026-12-22.) Review and fix rounds add about one to two job-days per SAFE builder-day (0.1), so the whole is roughly **1,700 to 4,200 job-days** of builders and reviewers together. `docs/full-scope/README.md` 1 quotes "about **365 builder-days** without the timed layer, about **425** with it" (quoted) for its files 01 to 11 only, excluding many factories (12), JIT (13), and the claim-safety, cover, LH-1, design-2 and signer work of 2026-12 that M1 to M8 and M7f carry; that work is the difference.
 
 **Critical path in one line** (section 21): **M1 → M2 → M3 → M4's late-host part → M5 → M7a's runs, with M6 → M7e (0.9) → M10 → M11 → M12 → M13 → M14**, with **M3a → M7f ("S1 lands") before M10 and M12**, and beside the path: M2a, M3a, M4's rest, M7b, M7c, M7d and M14's release track from today; M8, M8b and M9 after M7a. M2 and M3 rewrite the same files (the channel engine, the signer's purposes, the tower blob), so they are serial, not parallel.
 
@@ -102,20 +104,38 @@ Each milestone has the same eight parts:
 
 **Ids used.** *B0-n*: balance-gate items (`docs/SLICE-2-PLAN.md` 0.1). *P-n*: the ten-step plan (`docs/ROADMAP-1.0.md` 4.2). *CE-n, SG-n, T-n, J-1, I-n, CS-n*: pieces and tests of `docs/design-2026-12/CLAIM-SAFETY.md` 9.7. *G1 to G5*: #359's release gates (not the roadmap's gaps, which are written "roadmap G-n" here). *HH-n*: hostile cases (`docs/design-2026-12/THREAT-MODEL-2.md` 5). *LHR-n, LS-n, MP-1 to MP-12*: LH-1's rules, tests and measurements (#374, #360). *MP-21*: #369's measurement of the delay. *SN-n, R2-n*: Slice 2's signet and regtest sets. *MT-n*: `docs/MILESTONE-TEMPORARY.md` rows. *A1a to A5, S1-n*: the separate signer's pieces (`docs/notes/signer-process.md` 11.2). *Ruling n*: a row of section 22.
 
-## 2. Where `main` stands today (2026-12-22, `89e2fb8c`)
+## 2. Where `main` stands today (2026-12-23, `8961ccf3`)
 
-- **Merged since the roadmap's refresh of 2026-12-21:** #329 (the separate signer, A1a part 2: the program signs through the signer; with #316, A1a is done), #315 (journal step 1), #319 (the locked watcher on a version mismatch), #349 (B9b: the signer's tree hold fed by the node, TH-3, TH-4), #350 (the solo tree's piece solo-4 part 1: the end-date payout procedure as library code, `payout_hold`), #352 (memory fix; the program's ceiling is 23 members), #356 (claim-floor proposals), #358 (the hostile suite: HH-12 to HH-16, the coverage check, the fee-market driver), #365 (cap banners after #359), #334 (the solo tree's regtests RS-2, RS-2b, RS-2c, so **P-3 is complete**), #366 (real failures from the flake audit).
-- **Every member balance is still held at zero** (switch S-A, `cc->design2 = 0`, the stand-in stop, `UNPROTECTED_MAX`).
-- **Open pull requests, and where each lands:**
+- **Merged since the plan's first refresh** (`89e2fb8c`, 2026-12-22):
+  - #375, this plan (`43e6726d`);
+  - #371, the after-1.0 register `docs/AFTER-1.0.md` (`da50d7dd`);
+  - #354, claim safety part 1 (`89c497f7`, 2026-12-23);
+  - #361, claim safety part 2, I-2 (`8961ccf3`, 2026-12-23).
+
+  So M1's code is on `main`; M1 itself is not closed (section 3).
+- **Merged before that, since the roadmap's refresh of 2026-12-21:**
+  - #329, the separate signer, A1a part 2: the program signs through the signer. With #316, A1a is done.
+  - #315, journal step 1.
+  - #319, the locked watcher on a version mismatch.
+  - #349, B9b: the signer's tree hold fed by the node (TH-3, TH-4).
+  - #350, the solo tree's piece solo-4 part 1: the end-date payout procedure as library code, `payout_hold`.
+  - #352, a memory fix; the program's ceiling is 23 members.
+  - #356, claim-floor proposals.
+  - #358, the hostile suite: HH-12 to HH-16, the coverage check, the fee-market driver.
+  - #365, cap banners after #359.
+  - #334, the solo tree's regtests RS-2, RS-2b and RS-2c, so **P-3 is complete**.
+  - #366, real failures from the flake audit.
+- **Every member balance is still held at zero:** switch S-A, `cc->design2 = 0`, the stand-in stop, and `UNPROTECTED_MAX`. #354 and #361 change none of them.
+- **Open pull requests, and where each lands** (`gh pr list`, 2026-12-23):
 
 | PR | What | Milestone |
 |---|---|---|
-| #354, #361 | claim safety parts 1 and 2 | M1 |
 | #359 | no refusals, the release gates G1 to G5 | M2 |
+| #376 | the release gates' spec pass: no refusals, G1 to G5 and the hold (tentative; M2's first work item) | M2 |
 | #347 | claim safety: prior art, the reserve question and the ways out | M2 (the hold with a way out; its reserve question with ruling 12) |
 | #355 | the protected floor | M2 (ruling 10 decided at 50,000; its 31-to-90-day rows are ruling 11) |
 | #373 | pre-signing map | M2 (registering each automatic family as a labelled exception) |
-| #360, #374 | LH-1 study and spec | M3 |
+| #360, #374 | LH-1 study and spec (#374 carries the four changes owed after #361, D-lh1spec-19) | M3 |
 | #367 | host economics: working capital and overhead | M3 (the fee-budget reserve #360 says is owed there); M10 (the monthly fee) |
 | #363, #344 | R; the payout fee study | M4 |
 | #362 | deterministic clocks for timing tests | M5 (flaky runs block the seven green nights) |
@@ -126,40 +146,81 @@ Each milestone has the same eight parts:
 | #348 | fee-paying towers | M8b |
 | #370 | griefing audit | M9 |
 | #372 | LSP viability | M9 (decision 7), M10 (exit rates) |
-| #371 | the AFTER-1.0 register (`docs/AFTER-1.0.md`) | section 25 |
 | #8, #14 | screens prototype; interface concepts | M13 (the screens) |
+| #219, #105, #31 | the decision-ID body check; the tree builder above 256 members; the Slice 1 attempt ("do not merge") | none (project tooling; beyond 1.0's member sizes; not for merging) |
 
-- **Expected-red hostile cases:** one, HH-12 (`tests/hostile/expected-red.txt`). HH-13 to HH-15 are owed; HH-16 is partial. #358's gap table: 140 attacks, 59 covered, 31 partial, 50 with no case.
+- **Expected-red hostile cases:** one, HH-12 (`tests/hostile/expected-red.txt`). Its F1 is #354; F2 to F5 are owed. HH-13 to HH-15 are owed. HH-16 is partial: #361 adds HH-16e (`hostile_hh16e_payer_forced_close`, green), and its program half (P6x) is owed. #358's gap table: 140 attacks, 59 covered, 31 partial, 50 with no case.
 
 ## 3. M1 Claim safety merged (#354, #361)
 
+**Status (2026-12-23, `main` at `8961ccf3`): NOT CLOSED.** Both pull requests are merged, and three of the six DONE-WHEN lines are met on `main`. Three are not, and ruling 4 is still OPEN, so under section 23 rule 1 M1 stays open ("partly" is not closed). What is owed is listed under the DONE-WHEN lines.
+
 **1. A person can:** once balances are unlocked (M5), receive a payment from another member or from the wider network that the host cannot keep by withholding the claim: the host's timeout waits D blocks and the member holds a claim ladder. M1 puts the code in place; balances stay at zero until M5.
 
-**2. DONE-WHEN**
-- [ ] #354 merged: CE-1 + SG-1 (the host's HTLC-timeout carries nSequence D), CE-4 + SG-2 (the claim ladder, `gz_sg_ch_claims`), I-1 (the routing check), the decoder of the pre-CE-1 layout (D-354-2).
-- [ ] #361 merged: I-2 (receiving from the wider network), with L8a = W + `M_host` + A and HH-16e green.
+**2. DONE-WHEN** (each line read on `main` at `8961ccf3`; each review pointer names the section of the pull request's body where that review and its answer are recorded)
+- [x] #354 merged: CE-1 + SG-1 (the host's HTLC-timeout carries nSequence D), CE-4 + SG-2 (the claim ladder, `gz_sg_ch_claims`), I-1 (the routing check), the decoder of the pre-CE-1 layout (D-354-2).
+  - **Met.** Merged 2026-12-23 00:38 UTC as `89c497f7` (https://github.com/gazpacho-wallet/gazpacho/pull/354), through the merge queue; that run's CI is green (https://github.com/gazpacho-wallet/gazpacho/actions/runs/51195547347). On `main`: `GZ_CH_CLAIM_DELAY_DEFAULT` 144, `core/channel/chan_rungs.c`, `gz_sg_ch_claims`, `tests/payment/test_payment_route.c`, and the decoder `old_layout()` in `core/node/chanpart.c`.
+  - **Reviews**, in #354's body: "Changes, round 1" (reviews A and B); "Merge of main, 2026-12-22" (rev354g-a and rev354g-b, ACK at `e6e52799`, after the critic round); "Fix of the decoder" (rev354d-a); "Fix round 3" and "Fix round 4" (rev354d-b, re-checks 1 and 2); "Changes, round (critic)" (the lock triage LT-01 to LT-05, and critic-b).
+- [x] #361 merged: I-2 (receiving from the wider network), with L8a = W + `M_host` + A and HH-16e green.
+  - **Met.** Merged 2026-12-23 04:25 UTC as `8961ccf3` (https://github.com/gazpacho-wallet/gazpacho/pull/361), through the merge queue. L8a = W + `M_host` + A is fix round 1 (`2dbbb277`). `hostile_hh16e_payer_forced_close` passed in every CI build of the merge-queue run (https://github.com/gazpacho-wallet/gazpacho/actions/runs/51233707684): Release with the switch off and on, clang plain, clang ASan+UBSan, and clang MemorySanitizer.
+  - **Reviews**, in #361's body: "Changes, round 1" (reviews A and B, both NACK); "Changes, round 2" (review A re-check 1, NACK on M-1 only; review B ACK).
 - [ ] Tests green in CI on the merged head: CS-11a, CS-13 (regtest), CS-15, V-CH-15, `hold_claim_delay`, `test_payment_deadline`, `program_slice2_regtest`, `hostile_hh16e_payer_forced_close`, `hostile_hh16_external_timing`.
+  - **Not met.** In merge-queue run 51233707684 (head `8961ccf3`), these passed in every build: CS-15 and V-CH-15 (`channel_rungs`, `channel_vectors_py`, `test_signer_chan_sign`), `hold_claim_delay` (in `test_payment_extpay`), `test_payment_deadline`, and both HH-16 ctests.
+  - The three tests that need a Bitcoin Core node were **skipped** in every build of that run, and of #354's run: CS-11a (`exit_force_regtest`), CS-13 (`channel_claim_regtest`) and `program_slice2_regtest`. The merge-queue CI has no node. Only deep checks' regtest job runs them with a node ("none may skip"). It runs on the nightly "checks" night, one night in three, or by hand. It has not run on `main` since #354 merged: the last nightly run on `main` is at `89e2fb8c`, and its regtest job was skipped.
+  - Their green runs are recorded only on the build server, before the last merges of `main`: #354's "Gates, round 1" (CS-11a, CS-13), and #361's "Gates, round 2" (`program_slice2_regtest`, `channel_claim_regtest`, `exit_force_regtest`).
+  - **Owed:** a deep-checks run on `main` at or after `8961ccf3` whose regtest job runs all three, green and not skipped.
 - [ ] Mutants of the changed lines killed or triaged (`claim1.txt`, `claim2.txt`, `claim1-decoder.txt`); valgrind and both sanitizers clean in CI.
-- [ ] The four matching changes LH-1 asks of #361 (D-lh1spec-19) either made in #361 or recorded as M3 work items.
+  - **Not met.** The parts that are met: in the merge-queue CI of both merges (runs 51195547347 and 51233707684), the signer runner (`signer/tests/mutants.d/claim1.txt`) and the node runner (`tests/node/mutants.d/claim1.txt`, `claim2.txt`) left every mutant killed or triaged. In the #361 run, for example, `pay-i2-own-edge` was killed, and `pay-i2-invcheck` and `node-i2-il-held` survived as triaged, each with its reason. valgrind (6 shards), clang ASan+UBSan and clang MemorySanitizer are green in both runs.
+  - **The gap:** `tests/lock/lock_program_mutants.d/claim1-decoder.txt` (8 entries, `cd-*`) runs only in the lock-program runner of deep checks, on the nightly "except-signing" mutation night or by hand. The merge-queue CI only checks that the list applies ("mutant lists apply"). The last lock-program run on `main` is at `89e2fb8c`, before #354. By hand, two entries were killed (#354, "Gates, decoder fix": `cd-old-layout-any-build`, `cd-pre-ce1-not-noted`); the other six have no recorded run.
+  - **Owed:** a deep-checks lock-program run on `main` at or after `89c497f7`, with every `claim1-decoder.txt` entry killed or triaged.
+- [x] The four matching changes LH-1 asks of #361 (D-lh1spec-19) either made in #361 or recorded as M3 work items.
+  - **Met, as M3 work items.** They are not in #361. Its body and diff have no `H_host` cap, PM-2 writer cap, `expiry_too_far` above `H_host`, or PM-13 date min. They are recorded in M3 (section 6): the DONE-WHEN line "The four matching changes in the payment code (D-lh1spec-19)", and the work item "Payments: H_host cap, `expiry_too_far`, PM-2 cap, PM-13 date (with #361's four changes)". D-lh1spec-19 itself is in #374 (open), which applies them to #361's text now that #361 has merged.
+  - **Reviews:** this file's two reviews, rev375a and rev375b, recorded in #375's body (https://github.com/gazpacho-wallet/gazpacho/pull/375, merged as `43e6726d`).
 - [ ] No provisional merge left (section 1).
+  - **Not met.** #354 and #361 are SAFE merges made under section 23 rule 2, and neither has everything rule 3 asks recorded:
+    - **#361, reviews.** Review A's last recorded verdict is the NACK of re-check 1. Fix round 2 (`4fb1fa44`) answers it, but no re-check of round 2 is recorded. Review A's L-1 to L-3 and Nit-1 are open (#361, "Blanks to fill"). The long gates of the merge of `main` (Debug, gcc ASan+UBSan, full ctest, the claim mutant lists) are announced in "Gates, merge of main" ("results will be added here") but never recorded.
+    - **#354, findings.** rev354d-b L2 is left for later (a restart in the middle of an exchange across the upgrade fails the channel: fail-closed, but not documented or tested), and so is Nit 1 (`journal_sparse.py` step 5 flaky under ASan) ("Gates, fix round 3"). The last ACKs (rev354g-a, rev354g-b) are at `e6e52799`; the text commit `9ba93f5b` after them has no recorded re-check. The Debug and ASan+UBSan ctest, mutant lists and regtests at `5a780be5` are announced ("results added here when done") but never recorded.
+    - **Attacker runs:** none is recorded for either pull request beyond the hostile ctests (HH-16, HH-16e, green). HH-12, the withheld-claim case #354 begins to answer, stays expected-red until F2 to F5 are built (`tests/hostile/expected-red.txt`).
+    - The two CI gaps above.
+  - **Owed:** for each finding, a failing test first and then the fix (or a recorded triage); the missing re-checks and gate results recorded; attacker runs recorded.
 
-**3. Work items** (review and fix rounds are outside these sizes, 0.1)
+**Owed before M1 can close** (rule 1), in one list:
+1. A deep-checks run on `main` at or after `8961ccf3` with CS-11a, CS-13 and `program_slice2_regtest` green and not skipped.
+2. The same for the lock-program mutants of `claim1-decoder.txt`, all killed or triaged.
+3. #361: review A's re-check of fix round 2 recorded; L-1 to L-3 and Nit-1 fixed; the merge's long gates recorded.
+4. #354: rev354d-b L2 (a failing test first, then the fix or the documented refusal) and Nit 1 fixed; the re-check of `9ba93f5b` and the gates at `5a780be5` recorded.
+5. Attacker runs recorded for both pull requests.
+6. **Ruling 4 given** (OPEN today; section 22), or the owner's assumption allowed for M1.
 
-| Item | PR | Lane | Size |
-|---|---|---|---|
-| #354: the decoder fix's last changes, merge | #354 (open) | SAFE | 0 to 1 (E) |
-| #361: re-base on `main` after #354, merge | #361 (draft) | SAFE | 0.5 to 1 (E) |
-| The harness for a live multi-implementation routing run (LDK, LND, Core Lightning, Eclair; Phoenix's trampoline) in place of I-1's arithmetic (D-claim1-9: "owed ... before signet") | not started | SAFE | 1 to 2 (E); the run itself belongs to M7a |
+The coordinator decides where the records of items 3 to 5 go, now that both pull requests are merged (D-m1close-2).
+
+**3. Work items: what M1 took** (review and fix rounds are outside these sizes, 0.1)
+
+| Item | PR | Lane | Planned (2026-12-22) | Took |
+|---|---|---|---|---|
+| #354: the decoder fix's last changes, merge | #354, merged `89c497f7` | SAFE | 0 to 1 (E) | **about 0.5**. Two merges of `main` and one text commit (`739973b7`, `9ba93f5b`, `5a780be5`), 2026-12-22 18:07 to 21:36 UTC; queued 23:15; merged 2026-12-23 00:38 |
+| #361: re-base on `main` after #354, merge | #361, merged `8961ccf3` | SAFE | 0.5 to 1 (E) | **about 0.5**. A merge of `main` and two follow-ups (`925a0fef`, `942274c7`, `d3b03f3d`), 2026-12-23 01:00 to 02:24 UTC; merged 04:25 |
+| The harness for a live multi-implementation routing run (LDK, LND, Core Lightning, Eclair; Phoenix's trampoline) in place of I-1's arithmetic (D-claim1-9: "owed ... before signet") | not started (carried) | SAFE | 1 to 2 (E) | **not started**; still 1 to 2 (E). It is not a DONE-WHEN line; the run itself belongs to M7a |
+| **M1** | | | **1.5 to 4** | **about 1 taken; 1 to 2 still owed** (the harness), plus the review, gate and fix work owed above |
+
+"Took" is read from the pull requests' commit timelines, as builder time between the first and last commit of each step; one job session counts as about half a builder-day (D-m1close-3).
+
+**M1 from its first commit to its last merge**, for section 24's last row:
+- **#354:** 2026-12-21 06:10 to 2026-12-23 00:38 UTC, about 42 hours elapsed. 14 commits: 3 pieces, 7 fix-round commits (round 1, the decoder after journal step 1, the decoder fix, rounds 3 and 4, two critic-round commits), 3 merges of `main`, and 1 text commit. +3,490 / −175 lines. Review passes: A, B, rev354g-a, rev354g-b, rev354d-a, rev354d-b (twice), the lock triage and critic-b.
+- **#361:** 2026-12-21 11:05 to 2026-12-23 04:25 UTC, about 41 hours elapsed. 6 commits: 1 piece, 2 fix rounds, 1 merge of `main` and 2 follow-ups. +886 / −96 lines. Review passes: A, B, and A's re-check 1.
+- **By 0.1's line rule:** 4,647 changed lines trace to about 8 to 11.5 builder-days. Most of that work came before this plan, which sized only what remained on 2026-12-22.
 
 **4. Owner rulings:** ruling 4 (the host's patience on real factories under I-2, 153 → 15 blocks). D on signet is **decided at 144** (ruling 1); D on the main network and `C_EXT_MAX` (rulings 2, 3) move to M14 and no longer block M1.
 
 **5. Assumed today:** every rung TRUC (D-claim1-3); the top rung at p − 330 (D-claim1-5); "both ends upgrade together" with no capability bit (D-354-4).
 
-**6. Merged tentatively, awaiting ruling N:** #354 and #361, when merged, await ruling 4; their D = 144 is decided for signet (ruling 1) and awaits ruling 2 for the main network.
+**6. Merged tentatively, awaiting ruling N:** carried; nothing is cleared:
+- **#354** (`89c497f7`) and **#361** (`8961ccf3`), merged 2026-12-23, await **ruling 4**. Their D = 144 is decided for signet (ruling 1) and awaits ruling 2 for the main network.
+- **D-361-1 `[DEVIATION]`, awaiting the owner:** #354's LT-04 `c` vectors are restated under I-2 in `tests/payment/test_payment_route.c`: `gz_pay_invoice_c(6, 6, 5, 0)` = 58 and `(6, 6, 5, 152)` = 210, with `gz_pay_accept_delta(6, 6, 5, 8)` = 60 and `gz_pay_invoice_c(6, 6, 5, 8)` = 66. They were 52 and 204, PM-2's shape before I-2. Revisit if the owner picks (b′) (`c` = 52) over D-claim2-1.
 
 **7. Measurements owed:** the live routing run (D-claim1-9; section 24).
 
-**8. Risks:** a third review round on #354's decoder. LH-1's ruling 1 option 3 would withdraw #374 but not M1. A main-network D of 288 refuses all external receive until `C_EXT_MAX` is raised (rulings 2, 3), now an M14 question.
+**8. Risks:** the deep checks have failed on `main` every night since 2026-12-16 (in jobs outside M1), and run the regtest and lock-program jobs only one night in three each; items 1 and 2 above may need a run by hand. LH-1's ruling 1 option 3 would withdraw #374 but not M1. A main-network D of 288 refuses all external receive until `C_EXT_MAX` is raised (rulings 2, 3), now an M14 question.
 
 ## 4. M2 The release gates
 
@@ -1097,3 +1158,13 @@ The owner (2026-12-22): everything deferred goes in `docs/AFTER-1.0.md`. #371 cr
 - **D-msplan-17 [UNCLEAR] S1's size.** — position: the brief cites 60 to 83 builder-days for S1; that is the note's draft-4 re-estimate, which its own 11.2 table supersedes with 81 to 114 (83 to 117 with the solo tree's rows) — options: 60 to 83; the 11.2 table — choice: the 11.2 table, piece by piece: 70 to 98.5 remain after A1a (M3a 27.5 to 38, M7f 42.5 to 60.5) — revisit if the note is re-estimated.
 - **D-msplan-18 [OPTIONS] The first signet run before M6.** — position: the roadmap orders P-9 (gate (d)) before P-10; the owner now allows a signet run on test builds on assumptions (ruling 41) — options: keep P-9 first; run on test builds after M5 and close M7a after M6 — choice: the latter, with every provisional merge in the run's build fully reviewed first (rule 3) and the runs repeated if M6 changes a rule — revisit if the owner wants gate (d) first.
 - **D-msplan-19 [OPTIONS] The calendar conversion.** — position: the brief asks for one honest calendar range with no dates — options: the reviewers' throughput models; one spine stream at 1.5 to 3 estimated builder-days per calendar day with 5 useful days in 7 — choice: the latter, calibrated on A1a (#316, #329) at the fast end and on #354 and #369 at the slow end, giving M5 at about 6 to 23 weeks and the first signet run at about 7 to 26 weeks, owner waiting time excluded — revisit at M2's close with the real pace.
+
+### 26.1 Decisions of M1's docs pull request (D-m1close-n)
+
+- **D-m1close-1 [CRITICAL] M1 is not closed.** Position: #354 and #361 are merged, and three DONE-WHEN lines hold. Three do not: (a) the CI regtests, (b) the decoder's lock-program mutants in CI, (c) no provisional merge left. Ruling 4 is OPEN. Options: (1) tick (a) and (b) on the build-server runs recorded in the pull-request bodies, or on CI's skipped runs; (2) leave them unticked and list what is owed. Choice: (2). The line says "in CI on the merged head"; a skipped test is not green; and rule 6 reads status from `main`. Revisit when section 3's owed items 1 to 6 are done; a second docs pull request then closes M1.
+- **D-m1close-2 [UNCLEAR] Where the owed review records go.** Position: both pull requests are merged, and their bodies belong to their authors. Options: edit the merged bodies; a follow-up pull request per piece; this file. Choice: left to the coordinator; section 3 names each missing record. Revisit at the coordinator's answer.
+- **D-m1close-3 [OPTIONS] How "what it took" is measured.** Options: elapsed time; commit timelines, at about half a builder-day per job session; 0.1's line rule. Choice: the timelines for the two steps this plan sized (it sized only what remained on 2026-12-22). For the whole of M1, the elapsed time, commits, rounds and the line trace are given as data for section 24. Revisit at M2's close, with more data.
+- **D-m1close-4 [UNCLEAR] "Attacker runs" in the provisional-merge line.** Position: section 1 and rule 3 name them, but nothing defines them. Options: the pull request's own hostile ctests count; a separate recorded attacker pass is needed. Choice: a separate pass, since HH-16 and HH-16e are already among M1's own tests. Revisit if the coordinator defines the term.
+- **D-m1close-5 [OPTIONS] Section 0's totals.** Options: keep the totals of 2026-12-22; recompute them with M1's 1 to 2 still owed. Choice: recompute, with the old values stated beside the new ones. Section 20's calendar ranges are left as they are. Revisit at the next full refresh.
+- **D-m1close-6 [UNCLEAR] What this pull request leaves stale.** Position: the brief limits the changes to M1, section 2 and section 0, so the following are left for the next full refresh: section 25, which still says `docs/AFTER-1.0.md` is "not yet on `main`" although #371 has merged; and the header line's "Docs only, 2026-12-22 (job msplan ...)". Choice: left. Revisit at the next refresh.
+- **D-m1close-7 [UNCLEAR] Merge dates.** Position: GitHub records both merges on 2026-12-23 UTC (#354 at 00:38, #361 at 04:25); the merge commits' own dates are 2026-12-22 23:15 and 2026-12-23 03:01, the times each was queued. Choice: GitHub's merge times in UTC. Revisit never.
