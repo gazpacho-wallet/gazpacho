@@ -56,8 +56,11 @@ static void invoice_issue(void)
     uint32_t i, found = 0;
     start();
     CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
-    /* c = (n + 1)·A + (B − 1) + M + FINAL_SLACK = 6·6 + 2 + 14 + 6 = 58 at d = 2 */
-    CHECK(inv.c == 58 && gz_pay_invoice_c(SP_N, SP_A_, SP_B_, SP_M) == 58);
+    /* I-2 (PM-2, fix round 1): c = L8a + FINAL_SLACK = (n + 1)·A + (B − 1) +
+     * M_host + A + A = 6·6 + 2 + 8 + 6 + 6 = 58 at d = 2; the member's M is
+     * not in it (at signet's constants M = M_host + A, so 58 as before I-2) */
+    CHECK(inv.c == 58 && gz_pay_invoice_c(SP_N, SP_A_, SP_B_, SP_MH) == 58);   /* Kills pay-i2-c. */
+    CHECK(gz_pay_invoice_c(SP_N, SP_A_, SP_B_, SP_MH) == gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) + SP_A_);
     CHECK(inv.has_secret && inv.amount_msat == AMT * 1000u && inv.scid == 0xB2 && inv.cltv_expiry_delta == SP_FWD);
     CHECK(inv.fee_base_msat == 1000 && inv.fee_ppm == 1000);
     CHECK(memcmp(inv.payee_id, S.payee.cfg.ch[0].node_id, 33) == 0);
@@ -264,16 +267,28 @@ static void above_twice(void)
     sp_free(&S);
 }
 
+/* I-2 (CLAIM-SAFETY 9.6, 9.7; fix round 1): L8a, the floor (n + 1)·A +
+ * (B − 1) + M_host + A = 52 at d = 2, is what the final hop asks, and the
+ * host's least outgoing expiry (PM-10 step 7) too. The payee here has the
+ * real factory's M = 152, so its own route (L8b) needs 190, which gates no
+ * payment: at the floor, 138 blocks short of it, the payment is taken and
+ * paid to the satoshi (failed back before I-2, when the final hop asked
+ * L8b); one block short it is failed back and nothing moves. */
 static void l8_boundary(int short_by_one)
 {
     gz_pay_invoice_t inv, tight;
     uint8_t why = 0;
     const gz_pay_outp_t *o;
     start();
+    S.payee.pay->cfg.ch[0].M = 152u;
+    S.payee.e[0]->cfg.min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, 152u);
     CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
+    CHECK(inv.c == 58u);   /* the member's M is not in c */
+    CHECK(gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) == 52u && gz_pay_final_delta(SP_N, SP_A_, SP_B_, 152u) == 190u);
     tight = inv;
-    /* h_out = tip + c + PAY_PAD = 100 + 52 = 152: exactly L8 at tip 100 */
-    tight.c = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M) - GZ_PAY_PAD;
+    /* h_out = tip + c + PAY_PAD = 100 + 52 = 152: exactly L8a at tip 100,
+     * 138 blocks short of the own route (290) */
+    tight.c = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD;
     CHECK(sp_pay(&S, 1, &tight, 1000000, &why) == GZ_PAY_OK);
     /* the payee's view one block on when it checks */
     if (short_by_one) {
@@ -290,7 +305,7 @@ static void l8_boundary(int short_by_one)
         CHECK(o && o->state == GZ_PAY_OUT_FAILED && o->fail_code == GZ_PAY_F_INCORRECT_OR_UNKNOWN);
         balances(SP_FUND, 0, 0);
     } else {
-        CHECK(o && o->state == GZ_PAY_OUT_DONE && o->h_out == 152u);
+        CHECK(o && o->state == GZ_PAY_OUT_DONE && o->h_out == 152u);   /* Kills pay-i2-floor. */
         balances(SP_FUND - AMT - FEE, AMT, FEE);
     }
     sp_free(&S);

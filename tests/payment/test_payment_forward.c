@@ -200,11 +200,31 @@ static void stop_payee(void)
 static void other_checks(void)
 {
     gz_pay_invoice_t inv, x;
-    /* 7: h_out one block short of the payee's L8 at the host's tip */
+    /* 7 (I-2, fix round 1): h_out one block short of the payee's L8a at the
+     * host's tip, the host's H18 delta toward the payee (46) plus the release
+     * margin A: 51, where the host's date for ch_out would fall 5 blocks
+     * after the offer. Refused (round 0 forwarded from 46, the offer block
+     * itself being the host's date: review B of #361 H-1) */
     start_with_invoice(&inv);
     x = inv;
-    x.c = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M) - GZ_PAY_PAD - 1u;
-    refused_by_host(&x, GZ_PAY_F_EXPIRY_TOO_SOON, GZ_PAY_WHY_TOO_CLOSE_TO_END);
+    x.c = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD - 1u;
+    CHECK(x.c + GZ_PAY_PAD == 51u);
+    refused_by_host(&x, GZ_PAY_F_EXPIRY_TOO_SOON, GZ_PAY_WHY_TOO_CLOSE_TO_END);   /* Kills pay-i2-fwd, pay-i2-margin. */
+    sp_free(&S);
+    /* at exactly L8a (52): forwarded and paid, the host's date A blocks after
+     * the offer, never forced */
+    start_with_invoice(&inv);
+    x = inv;
+    x.c = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD;
+    {
+        uint8_t w = 0;
+        CHECK(sp_pay(&S, 1, &x, 1000000, &w) == GZ_PAY_OK);
+        CHECK(sp_sync(&S) == 0);
+        CHECK(sp_payment(&S, 1) && sp_payment(&S, 1)->state == GZ_PAY_OUT_DONE &&
+              sp_payment(&S, 1)->h_out == SP_TIP + 52u);
+        CHECK(S.host.forced[SP_A] == 0 && S.host.forced[SP_B] == 0);
+        balances(SP_FUND - AMT - FEE, AMT, FEE);
+    }
     sp_free(&S);
     /* 6: the fee one satoshi short */
     start_with_invoice(&inv);

@@ -40,6 +40,7 @@ from gzp_harness import Proc, cmd, peer_id, unlock_args
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
 SCOPE = bytes([0x31]) * 32      # the factory every channel is in (pay_live.py's)
 INDEX = struct.pack(">I", 3)
+INVOICE_C = 94                  # PM-2's c at the stand-in depth: window + M_host + 2A (claim safety I-2)
 CAP = 10000                     # sat: UNPROTECTED_MAX of the stand-in leaf's channel (1% of 1,000,500, at most
                                 # 10,000; exit.md 4.6). No member is ever above it here (DESIGN-2-BUILD 2.4a).
 PAY_OUT_STATE = {1: "pending", 2: "done", 3: "failed"}   # gz_pay_outp_t.state (gazpacho/payment.h)
@@ -342,14 +343,18 @@ class Factory:
                                (18, u64(amount + 10)))
         return r, why
 
-    def pay(self, payer, payee, amount, fails=False, fail_code=None):
+    def pay(self, payer, payee, amount, fails=False, fail_code=None, mine=True):
         """One payment through the host. fails: the payment is expected to
         be failed back (nothing moves), with the BOLT 4 code fail_code if
-        given. The ledger follows; the money and the journals are checked;
-        the payer's journal holds the payment's end."""
+        given. mine: in the regtest form, a block first (False for a payment
+        at an exact edge: each process follows the chain on its own poll, so
+        a fresh block can reach the host before the payer, and the payer's
+        expiry is then one block short at the host; review B of #361 L-2).
+        The ledger follows; the money and the journals are checked; the
+        payer's journal holds the payment's end."""
         self.n_pay += 1
         step = "payment %d (%s -> %s, %d sat%s)" % (self.n_pay, payer, payee, amount, ", fails" if fails else "")
-        if self.rt:
+        if self.rt and mine:
             self.rt.mine(1)   # a new tip before each payment (CI only)
             # Every party takes the expiries against that tip: the payer's h_out = tip + c + PAD, the
             # host's and the payee's checks of it (PM-6). Sent while one of them is a block behind, the
@@ -363,6 +368,11 @@ class Factory:
         if not self.check(inv is not None, "%s: the invoice's decoded form" % step):
             return False
         self.check(struct.unpack(">Q", inv[65:73])[0] == amount * 1000, "%s: the invoice is for %d msat" % (step, amount * 1000))
+        # claim safety I-2 (payment.md PM-2, fix round 1): c = (n + 1)*A + (B - 1) + M_host + A + FINAL_SLACK at
+        # the stand-in depth 8 (n = 11): 74 + 8 + 6 + 6 = 94; the member's M_spike is not in it (at signet's M
+        # = M_host + A the same 94 as before I-2)
+        self.check(struct.unpack(">I", inv[73:77])[0] == INVOICE_C, "%s: the invoice's final delta c is %d (%d)" %
+                   (step, INVOICE_C, struct.unpack(">I", inv[73:77])[0]))
         hm = self.host.proc.mark()
         r, why = self.send(payer, inv, amount)
         self.check(r is not None and r[0] == 202, "%s: the payer sends it (%s, %s)" % (step, r, why))

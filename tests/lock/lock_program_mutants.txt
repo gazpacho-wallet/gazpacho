@@ -25,7 +25,7 @@ il-node-h3c-after-burial	core/node/chanpart.c	if (!k->used || k->role != GZ_CH_S
 # --- (a) ends at h (IL-10 mutant 3; revlbb M3)
 # tests: ^test_payment_lock$
 il-pay-ends-at-h	core/payment/pay_state.c	if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;\n        c = &p->cfg.ch[r->ch];	if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;\n        if (p->tip >= r->cltv) continue;\n        c = &p->cfg.ch[r->ch];
-il-pay-ends-at-deadline	core/payment/pay_state.c	            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);\n	            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);\n            if (p->tip >= h->go_on_chain_by) continue;\n
+il-pay-ends-at-deadline	core/payment/pay_state.c	            h->go_on_chain_by = gz_pay_claim_date(r->cltv, p->tip, c->n, c->A, c->B, c->M, NULL);\n	            h->go_on_chain_by = gz_pay_claim_date(r->cltv, p->tip, c->n, c->A, c->B, c->M, NULL);\n            if (p->tip >= h->go_on_chain_by) continue;\n
 # --- the timer restarted by an unmarked request (IL-10 mutant 4)
 # tests: ^program_idle_lock$
 il-use-unmarked	ports/api/route.c	if (strcmp(r->user, "1") == 0) {\n            s->last_input = now;\n            srv->use_seq++;	srv->use_seq++;\n        if (strcmp(r->user, "1") == 0) {\n            s->last_input = now;

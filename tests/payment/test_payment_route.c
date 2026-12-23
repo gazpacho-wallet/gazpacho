@@ -85,11 +85,16 @@ int main(void)
         /* critic round of #354 (LT-04): CLAIM-SAFETY 9.6's vectors through the code's own formulas, with the tree
          * window 46 written as 7·6 + 4 (n = 6, or d_max = 2, with A = 6, B = 5), M = 152, D = 144: (b')'s hint 342
          * and final delta c = 52. This code still builds (D-354-8, [DEVIATION]) the hint with M_host (198, the
-         * (c') shape) and c with M (204, PM-2 as on main, the (a) shape); I-1's c and I-2 come with #361 */
+         * (c') shape) and c with M (204, PM-2 as on main, the (a) shape); I-1's c and I-2 come with #361.
+         * Since I-2 (claim safety part 2, payment.md D-claim2-1, [DEVIATION]) gz_pay_invoice_c takes M_host, not M,
+         * and builds c = L8a + FINAL_SLACK, neither (b')'s 52 nor (a)'s 204: at 9.6's constants (M_safe + M_lag
+         * = 8) L8a = 46 + 8 + 6 = 60 and c = 66; with M_host 0 or 152 the same formula gives 58 and 210 */
         CHECK(gz_pay_fwd_delta_min(2, 6, 5, 152, 144) == 342u);
         CHECK(gz_pay_fwd_delta_min(2, 6, 5, 8, 144) == 198u);
-        CHECK(gz_pay_invoice_c(6, 6, 5, 0) == 52u);
-        CHECK(gz_pay_invoice_c(6, 6, 5, 152) == 204u);
+        CHECK(gz_pay_accept_delta(6, 6, 5, 8) == 60u);
+        CHECK(gz_pay_invoice_c(6, 6, 5, 8) == 66u);
+        CHECK(gz_pay_invoice_c(6, 6, 5, 0) == 58u);
+        CHECK(gz_pay_invoice_c(6, 6, 5, 152) == 210u);
     }
     {
         /* 9.6's figures, to the block: (a) 546 and (b') 394 on the last two hops at D = 144 */
@@ -97,7 +102,14 @@ int main(void)
         CHECK(W + M + 144u + (W + SLACK) == 394u);
     }
     for (D = 144u; D <= 288u; D += 144u) {
-        uint32_t hint_signet = gz_pay_fwd_delta_min(3, 6, 3, 8, D), c_signet = gz_pay_invoice_c(5, 6, 3, 14);
+        uint32_t hint_signet = gz_pay_fwd_delta_min(3, 6, 3, 8, D), c_signet = gz_pay_invoice_c(5, 6, 3, 8);   /* M_host 8 */
+        /* I-2 as built (fix round 1), the real factory (A 6, B 3, M_host 8;
+         * M_spike no longer in c, the release margin A in it): the host's PM-7
+         * hint at D_max = 2 and the code's own c
+         * for T1-4 (n = 5) and the solo tree (n = d + 1 = 3) */
+        uint32_t hint_built = gz_pay_fwd_delta_min(2, 6, 3, 8, D), c_t14 = gz_pay_invoice_c(5, 6, 3, 8),
+                 c_solo = gz_pay_invoice_c(3, 6, 3, 8);
+        int least_t14, least_solo;
         uint32_t hint = W + M + D, c_a = W + M + SLACK, c_b = W + SLACK;
         int least_signet, least_a, least_b;
         /* the expected hops: LDK through Eclair-default nodes is the binding pair */
@@ -105,10 +117,17 @@ int main(void)
         static int b144[N_PAYERS][N_DELTAS] = {{4, 7, 8, 18}, {11, 20, 22, 47}, {11, 20, 22, 47}, {11, 20, 22, 47}};
         static int a288[N_PAYERS][N_DELTAS] = {{2, 3, 4, 9}, {9, 16, 18, 39}, {9, 16, 18, 39}, {9, 16, 18, 39}};
         static int b288[N_PAYERS][N_DELTAS] = {{3, 5, 6, 13}, {10, 18, 20, 43}, {10, 18, 20, 43}, {10, 18, 20, 43}};
-        CHECK(c_signet == 58u);   /* PM-2 at T1 d = 2 on signet */
+        CHECK(c_signet == 58u);   /* PM-2 at T1 d = 2 on signet: window + M_host + 2A (as before I-2) */
+        CHECK(c_t14 == 58u && c_solo == 46u && hint_built == 52u + D);
         least_signet = table("signet, this code (PM-2 c, PM-7 hint + D)", D, hint_signet, c_signet, NULL);
+        least_t14 = table("real factory as built (I-2), T1-4", D, hint_built, c_t14, NULL);
+        least_solo = table("real factory as built (I-2), solo tree", D, hint_built, c_solo, NULL);
+        /* the last two hops, to the block: 254 and 242 at D = 144, 398 and 386 at D = 288 */
+        CHECK(hint_built + c_t14 == (D == 144u ? 254u : 398u));
+        CHECK(hint_built + c_solo == (D == 144u ? 242u : 386u));
+        CHECK(least_t14 >= 3 && least_solo >= 3);
         least_a = table("real factory (a): PM-2 as on main, c with M", D, hint, c_a, D == 144u ? a144 : a288);
-        least_b = table("real factory (b'): c without M (needs I-2)", D, hint, c_b, D == 144u ? b144 : b288);
+        least_b = table("real factory (b'): c without M (I-2)", D, hint, c_b, D == 144u ? b144 : b288);
         /* the question: at least 3 hops for every payer at every node delta */
         CHECK(least_signet >= 3);
         CHECK(least_b >= 3);
