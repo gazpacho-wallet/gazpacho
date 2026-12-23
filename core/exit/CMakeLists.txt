@@ -44,18 +44,20 @@ target_compile_definitions(test_exit_bundle_off1 PRIVATE GZ_XB_RULE_OFF=1)
 target_compile_options(test_exit_bundle_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME exit_bundle_off1 COMMAND test_exit_bundle_off1)
 # spec/safety-rule.md 3b and 3b.1 (review b H-1): the distribution (AX-9) at the exit engine's entry points, with
-# the full register (exit_ax) and with the register compiled without AX-9 (GZ_AX_TEST_DROP, a test build only:
-# ax_drop_exit_9). The register's object comes before the libraries, so gz_ax_admit is the reduced register's.
+# the full register (exit_ax) and with the register compiled without AX-5, AX-8 or AX-9, the held set's families
+# (GZ_AX_TEST_DROP, test builds only: ax_drop_exit_5, _8, _9). The register's object comes before the libraries, so gz_ax_admit is the reduced register's.
 add_executable(test_exit_ax ${PROJECT_SOURCE_DIR}/tests/exit/test_ax_exit.c)
 target_link_libraries(test_exit_ax PRIVATE gazpacho_exit)
 target_compile_options(test_exit_ax PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME exit_ax COMMAND test_exit_ax)
-add_executable(test_exit_ax_drop9 ${PROJECT_SOURCE_DIR}/tests/exit/test_ax_exit.c
-               ${PROJECT_SOURCE_DIR}/core/gazpacho/autospend.c)
-target_link_libraries(test_exit_ax_drop9 PRIVATE gazpacho_exit)
-target_compile_options(test_exit_ax_drop9 PRIVATE ${GZ_NEW_CODE_WARNINGS})
-target_compile_definitions(test_exit_ax_drop9 PRIVATE GZ_AX_TEST_DROP=9)
-add_test(NAME ax_drop_exit_9 COMMAND test_exit_ax_drop9)
+foreach(drop 5 8 9)
+  add_executable(test_exit_ax_drop${drop} ${PROJECT_SOURCE_DIR}/tests/exit/test_ax_exit.c
+                 ${PROJECT_SOURCE_DIR}/core/gazpacho/autospend.c)
+  target_link_libraries(test_exit_ax_drop${drop} PRIVATE gazpacho_exit)
+  target_compile_options(test_exit_ax_drop${drop} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  target_compile_definitions(test_exit_ax_drop${drop} PRIVATE GZ_AX_TEST_DROP=${drop})
+  add_test(NAME ax_drop_exit_${drop} COMMAND test_exit_ax_drop${drop})
+endforeach()
 
 # The host's forcing scheduler (design 2, piece H2): H6's dates, the schedule,
 # force_plan and end_loss.

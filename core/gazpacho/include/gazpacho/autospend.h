@@ -59,7 +59,7 @@ extern "C" {
     X(6, COVER, GZ_AX_ST_PLANNED, "18")                                      \
     X(7, LATE, GZ_AX_ST_PLANNED, "20")                                       \
     X(8, TREE, GZ_AX_ST_IN_CODE, "1")                                        \
-    X(9, DISTRIBUTION, GZ_AX_ST_PLANNED, "2")                                \
+    X(9, DISTRIBUTION, GZ_AX_ST_IN_CODE, "2")                                \
     X(10, ANCHOR_CHILD, GZ_AX_ST_IN_CODE, "6")                               \
     X(11, HOST_COMMIT, GZ_AX_ST_IN_CODE, "7")                                \
     X(12, HOOKED_TWIN, GZ_AX_ST_PLANNED, "17")                               \
@@ -67,11 +67,11 @@ extern "C" {
     X(14, SALE_STEP, GZ_AX_ST_PLANNED, "27")                                 \
     X(15, POISON, GZ_AX_ST_PLANNED, "28")                                    \
     X(16, HOST_SWEEP, GZ_AX_ST_PLANNED, "30")                                \
-    X(17, HOST_HTLC, GZ_AX_ST_PLANNED, "9 10")                               \
+    X(17, HOST_HTLC, GZ_AX_ST_IN_CODE, "9 10")                               \
     X(18, TIMED_VERSION, GZ_AX_ST_PLANNED, "4")                              \
     X(19, RENEWAL, GZ_AX_ST_PLANNED, "21")                                   \
     X(20, DESTROY_TIMEOUT, GZ_AX_ST_PLANNED, "22")                           \
-    X(21, HELD_CLOSE, GZ_AX_ST_PLANNED, "29")
+    X(21, HELD_CLOSE, GZ_AX_ST_IN_CODE, "29")
 
 #define GZ_AX_ENUM_(n, NAME, st, rows) GZ_AX_##NAME = n,
 enum { GZ_AX_NONE = 0, GZ_AX_FAMILIES(GZ_AX_ENUM_) GZ_AX_END_ };

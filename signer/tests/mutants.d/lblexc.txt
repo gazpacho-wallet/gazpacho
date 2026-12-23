@@ -17,3 +17,11 @@ ax-reg-planned	core/gazpacho/autospend.c	    if (f->state != GZ_AX_ST_IN_CODE) r
 ax-reg-unknown	core/gazpacho/autospend.c	    if (!f) return GZ_AX_E_UNREGISTERED;	    if (!f) return GZ_AX_OK;
 ax-reg-match	core/gazpacho/autospend.c	if (FAMILIES[i].label == label) return &FAMILIES[i];	if (FAMILIES[i].label <= label) return &FAMILIES[i];
 ax-reg-count	core/gazpacho/autospend.c	    if (n) *n = sizeof FAMILIES / sizeof FAMILIES[0];	    if (n) *n = sizeof FAMILIES / sizeof FAMILIES[0] - 1;
+# fix round 1 of #382 (reviews a M1, b H-1 and M-1): the gates of AX-17 and AX-9. Killed by test_signer_ax_drop17
+# (the register without AX-17: sign_other refuses the host's HTLC second stages) and test_signer_round_ax_drop9
+# (without AX-9: every design-2 round's partial signature refused).
+ax-gate-host-htlc	signer/chan_sign.c	        e = gz_sg_ax_admit(GZ_AX_HOST_HTLC);	        e = GZ_SG_OK;
+ax-gate-host-htlc-side	signer/chan_sign.c	    if (other == GZ_CH_SIDE_HOST && nh > 0) {	    if (other != GZ_CH_SIDE_HOST && nh > 0) {
+ax-gate-host-htlc-none	signer/chan_sign.c	    if (other == GZ_CH_SIDE_HOST && nh > 0) {	    if (other == GZ_CH_SIDE_HOST && nh > 1) {
+ax-gate-distribution	signer/round.c	profile == GZ_TREE_PROFILE_D2) e = gz_sg_ax_admit(GZ_AX_DISTRIBUTION);	profile == GZ_TREE_PROFILE_D2) e = GZ_SG_OK;
+ax-gate-distribution-profile	signer/round.c	profile == GZ_TREE_PROFILE_D2) e = gz_sg_ax_admit(GZ_AX_DISTRIBUTION);	profile != GZ_TREE_PROFILE_D2) e = gz_sg_ax_admit(GZ_AX_DISTRIBUTION);

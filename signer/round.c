@@ -440,6 +440,7 @@ gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
 {
     GZ_AX_LABEL(TREE);   /* spec/safety-rule.md 3b: AX family TREE, signed in this round, with the payouts */
     GZ_AX_LABEL(PAYOUT);   /* spec/safety-rule.md 3b: AX family PAYOUT, signed in this round */
+    GZ_AX_LABEL(DISTRIBUTION);   /* spec/safety-rule.md 3b and 3b.1: AX family DISTRIBUTION, every design-2 round's item */
     sg_inputs_t *r;
     sg_slot_t *s;
     uint8_t profile, pscript[34], rid[32], td[32];
@@ -468,6 +469,9 @@ gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
     /* 5.12: the profile from the outer terms (term 40), the shape from the proposal; nothing else is signed */
     profile = e == GZ_SG_OK ? gz_tree_member_profile(&r->o) : 0;
     if (e == GZ_SG_OK && shape_of(&r->m.p, profile) == SG_SHAPE_NONE) e = GZ_SG_E_ROUND;
+    /* safety-rule.md 3b.1 (review b H-1): a design-2 round signs the distribution (sg_def_build requires it), so
+     * the round opens only while the register admits AX-9, before any check holds anything. RULE-SG:AX_REGISTERED */
+    if (e == GZ_SG_OK && profile == GZ_TREE_PROFILE_D2) e = gz_sg_ax_admit(GZ_AX_DISTRIBUTION);
     /* steps 3 to 5 (member), or the host's own steps; each fills sg->work (and sg->hold_pay under D2) */
     if (e == GZ_SG_OK)
         e = sg->cfg.role == GZ_SG_ROLE_MEMBER ? member_checks(sg, s, in, r, profile, pscript) : host_checks(sg, s, r, profile);

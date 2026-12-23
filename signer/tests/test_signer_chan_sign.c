@@ -968,6 +968,14 @@ static void ax_register(void)
         CHECK(gz_sg_ch_penalties(NULL, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0);
         CHECK(gz_sg_ch_claims(NULL, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_E_ARG && k == 0);
         CHECK(gz_sg_ch_sign_other(NULL, W.member.h, &st, 0, vn0, &so) == GZ_SG_E_ARG);
+        /* the same for the member's own commitment (review b L-3): refused before the signer's memory is reached */
+        {
+            static const uint8_t psig0[GZ_SG_CH_PSIG_LEN];
+            static gz_sg_ch_own_t own;
+            uint8_t sig[64], txid[32];
+            CHECK(gz_sg_ch_complete(NULL, W.member.h, &st, 0, psig0, sig, txid) == GZ_SG_E_ARG);
+            CHECK(gz_sg_ch_sign_own(NULL, W.member.h, &st, 0, NULL, 0, &own) == GZ_SG_E_ARG);
+        }
     }
 }
 #else

@@ -43,6 +43,11 @@ AX_FIELD = 11
 AX_PENALTY = 1
 AX_LATE = 7
 EXIT_VERSION = 9   # program/gzp.h GZP_EXIT_VERSION
+# Review a L6 (fix round 1): the case once failed under parallel load. Every wait is for an event, never for a time;
+# WAIT only bounds how long a loaded machine may take to reach it, so a wide bound loosens nothing. The old 10 s windows
+# and the harness's 10 s stop (after which the process is killed, exit code None, its journal possibly cut) were the
+# timing assumptions: a member slowed by a parallel build missed them.
+WAIT = 180
 
 
 def folder_files(folder):
@@ -78,8 +83,8 @@ def run(tst, work, logs, procs):
     hc = Proc("host", [tst, "--data-dir", hfolder, "--role", "host", "--listen", "127.0.0.1:0", "--name", "hosthh18",
                        "--no-chain", "--no-interface", "--test-commands"], logs, stdin=True)
     procs.append(hc)
-    hk = hc.wait_for(r"host key=([0-9a-f]{66})")
-    lp = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)")
+    hk = hc.wait_for(r"host key=([0-9a-f]{66})", timeout=WAIT)
+    lp = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)", timeout=WAIT)
     if not check(hk is not None and lp is not None, "the host starts"):
         return
     hkey, port = hk.group(1), lp.group(1)
@@ -94,14 +99,14 @@ def run(tst, work, logs, procs):
         return p
 
     mc = member("member")
-    if not check(mc.wait_for(r"connected peer=", timeout=120) is not None, "the member (no key store) connects"):
+    if not check(mc.wait_for(r"connected peer=", timeout=WAIT) is not None, "the member (no key store) connects"):
         return
     scope, index, cc = bytes([0x48]) * 32, struct.pack(">I", 3), struct.pack(">I", 9)
 
     def keys(p, role):
         mark = p.mark()
         p.send(cmd(C.CH_KEYS, (12, scope), (14, index), (16, cc)))
-        m = p.wait_for(r"node-log (chan-keys role=%s .*)" % role, start=mark)
+        m = p.wait_for(r"node-log (chan-keys role=%s .*)" % role, start=mark, timeout=WAIT)
         return C.fields(m.group(1)) if m else None
 
     def bp(k):
@@ -110,16 +115,16 @@ def run(tst, work, logs, procs):
     hkf, mkf = keys(hc, "host"), keys(mc, "member")
     if not check(hkf is not None and mkf is not None, "both sides give their channel keys"):
         return
-    mkey = mc.wait_for(r"member key=([0-9a-f]{66})").group(1)
+    mkey = mc.wait_for(r"member key=([0-9a-f]{66})", timeout=WAIT).group(1)
     mark = mc.mark()
     mc.send(cmd(C.SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, C.FEE_CAP, 0, 0, 0, 0, 0)),
                 (14, struct.pack(">I", 0))))
-    check(mc.wait_for(r"command-result .*status=200", start=mark, timeout=10) is not None,
+    check(mc.wait_for(r"command-result .*status=200", start=mark, timeout=WAIT) is not None,
           "the member saves conditions with a fee cap")
     mm, hm = mc.mark(), hc.mark()
     mc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, cc),
                 (20, bytes.fromhex(hkf["factory"])), (22, bp(hkf)), (30, struct.pack(">Q", FUND))))
-    mo = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0", start=mm, timeout=20)
+    mo = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0", start=mm, timeout=WAIT)
     hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, cc),
                 (20, bytes.fromhex(mkf["factory"])), (22, bp(mkf)), (24, bytes.fromhex(mkf["K"])),
                 (26, bytes.fromhex(mkf["payout"])), (30, struct.pack(">Q", FUND))))
@@ -127,21 +132,21 @@ def run(tst, work, logs, procs):
         return
     chan = mo.group(1)
     for n, rate in ((0, 150), (1, 200)):
-        ho = hc.wait_for(r"node-log chan-own channel=%s n=%d txid=" % (chan, n), start=hm, timeout=30)
+        ho = hc.wait_for(r"node-log chan-own channel=%s n=%d txid=" % (chan, n), start=hm, timeout=WAIT)
         if not check(ho is not None, "the host's own commitment %d is complete" % n):
             return
         mm = mc.mark()
         hc.send(cmd(C.CH_FEE, (12, bytes.fromhex(chan)), (14, struct.pack(">I", rate))))
         rv = mc.wait_for(r"node-log chan-revoked channel=%s n=%d txid=(\w+) penalties=(\d+)" % (chan, n), start=mm,
-                         timeout=30)
+                         timeout=WAIT)
         if not check(rv is not None, "update_fee %d: the member holds the revocation of the host's commitment %d"
                      % (rate, n)):
             return
-    check(mc.wait_for(r"node-log chan-signed-other channel=%s n=2 txid=" % chan, timeout=30) is not None,
+    check(mc.wait_for(r"node-log chan-signed-other channel=%s n=2 txid=" % chan, timeout=WAIT) is not None,
           "the host's commitment 2 is signed")
     time.sleep(0.5)
-    mc.stop()
-    hc.stop()
+    check(mc.stop(timeout=WAIT) is not None and hc.stop(timeout=WAIT) is not None,
+          "the member and the host stop by themselves, never killed mid-write")
 
     # L. the label is carried in the journal
     jb = dump_journal(folder, tst)
@@ -167,13 +172,13 @@ def run(tst, work, logs, procs):
         C.append_batch(os.path.join(copy, "journal.standin"), recs)
         before, jbefore = folder_files(copy), dump_journal(copy, tst)
         a = member("member-" + tag, copy)
-        sv = a.wait_for(r"start-version-mismatch record=0x([0-9a-f]{8}) field=(\d+) ", timeout=60)
+        sv = a.wait_for(r"start-version-mismatch record=0x([0-9a-f]{8}) field=(\d+) ", timeout=WAIT)
         check(sv is not None and sv.groups() == ("%08x" % S3, str(AX_FIELD)),
               "%s: the start stops as another version's record: the S3, field 11 (%s)"
               % (tag, sv.groups() if sv else None))
-        kd = a.wait_for(r"version-mismatch keys-dropped wallet-unlocked=(\d) transport-key-zero=(\d)", timeout=10)
+        kd = a.wait_for(r"version-mismatch keys-dropped wallet-unlocked=(\d) transport-key-zero=(\d)", timeout=WAIT)
         check(kd is not None and kd.groups() == ("0", "1"), "%s: the keys are dropped" % tag)
-        vp = a.wait_for(r"version-penalties source=journal channels=(\d+) entries=(\d+) missed=(\d+)", timeout=10)
+        vp = a.wait_for(r"version-penalties source=journal channels=(\d+) entries=(\d+) missed=(\d+)", timeout=WAIT)
         check(vp is not None and vp.groups() == ("1", "2", str(len(refused))),
               "%s: the locked watcher holds the two sound entries and counts each appended record missed (%s)"
               % (tag, vp.groups() if vp else None))
@@ -186,7 +191,7 @@ def run(tst, work, logs, procs):
         check(got == refused and a.count(r"version-penalties-refused") == len(refused),
               "%s: each appended record is refused, for its family or as unreadable, and only they (%s)" % (tag, got))
         time.sleep(0.5)
-        code = a.stop()
+        code = a.stop(timeout=WAIT)
         check(code == EXIT_VERSION, "%s: a stop exits %d (%s)" % (tag, EXIT_VERSION, code))
         after, jafter = folder_files(copy), dump_journal(copy, tst)
         check(after == before, "%s: no file of the data folder but the journal changed (%s)"

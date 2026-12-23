@@ -12,7 +12,8 @@ file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep 
 test_signer_chan_sign, test_signer_chan_sign_off35 and test_signer_channel (the channel signer), test_signer_hold and test_signer_round (the
 tree hold, the round operations and the creation checks), test_signer_hold_solo (the solo tree's hold; solo-3),
 test_signer_tower and test_signer_tower_session (the tower keys), test_signer_ax_drop1 and
-test_signer_ax_drop2 (the register of automatic families without AX-1, then AX-2; a mutant of
+test_signer_ax_drop2, test_signer_ax_drop17 and test_signer_round_ax_drop9
+(the register of automatic families without AX-1, AX-2, AX-17, then AX-9; a mutant of
 core/gazpacho/autospend.c, the register, runs the same tests)
 incrementally in WORK/build (configured once, Release, GZ_MUTATION_BUILD) and runs them; a mutant of a file under tools/ runs
 that tool's own test (tests/tools/test_check_*.py) on the copy. A mutant of
@@ -202,13 +203,17 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_tower")],
                      # spec/safety-rule.md 3b: the register compiled without AX-1, then AX-2 (ax_drop_signer_1, _2)
                      [os.path.join(build, "signer", "test_signer_ax_drop1")],
-                     [os.path.join(build, "signer", "test_signer_ax_drop2")]]
+                     [os.path.join(build, "signer", "test_signer_ax_drop2")],
+                     # fix round 1 of #382: without AX-17 (the host's HTLC second stages) and AX-9 (the distribution)
+                     [os.path.join(build, "signer", "test_signer_ax_drop17")],
+                     [os.path.join(build, "signer", "test_signer_round_ax_drop9")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
                "test_signer_chan_sign_off35", "--target",
                "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_hold_solo",
                "--target", "test_signer_round", "--target", "test_signer_tower_session", "--target", "test_signer_tower",
-               "--target", "test_signer_ax_drop1", "--target", "test_signer_ax_drop2"]
+               "--target", "test_signer_ax_drop1", "--target", "test_signer_ax_drop2",
+               "--target", "test_signer_ax_drop17", "--target", "test_signer_round_ax_drop9"]
     # solo-3: a mutant of core/channel (CN-1b, the member commitment's nSequence) also runs the channel's own
     # commitment and engine tests, besides the signer's, which compile against it
     channel_tests = [[os.path.join(build, "core", "channel", "test_channel"),

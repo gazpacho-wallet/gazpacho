@@ -7,10 +7,12 @@
  * does not admit AX-9 refuses the record at each of them, first, before any
  * other check, with an error of its own (review b H-1, fix round 1).
  *
- * Built twice: ctest exit_ax (the full register: each entry point answers
- * as before, by its own checks) and ctest ax_drop_exit_9 (GZ_AX_TEST_DROP=9,
- * the register compiled without AX-9: each refuses for the family). The
- * same inputs go to both, so the difference is the register alone.
+ * Built four times: ctest exit_ax (the full register: each entry point
+ * answers as before, by its own checks) and ctests ax_drop_exit_5, _8 and _9
+ * (GZ_AX_TEST_DROP, the register compiled without AX-5, the payouts, AX-8,
+ * the leaf transaction, or AX-9, the distribution: each refuses for the
+ * family). The same inputs go to every build, so the difference is the
+ * register alone.
  * Built on tentative owner decisions (2026-12-07); to be compared with the
  * owner's final answers. */
 #include "gazpacho/autospend.h"
@@ -82,13 +84,13 @@ static void entry_points(void)
     gz_status_t sp = gz_xe_set_payouts(&X, &H, &out, &refused);
     xe = gz_xb_entry(SCOPE, rec.bytes, rec.bytes, OUT, sizeof OUT, &len);
 #ifdef GZ_AX_TEST_DROP
-    CHECK(gz_ax_admit(GZ_AX_DISTRIBUTION) == GZ_AX_E_UNREGISTERED);
+    CHECK(gz_ax_admit(GZ_AX_TEST_DROP) == GZ_AX_E_UNREGISTERED && !gz_xe_held_admitted());
     CHECK(he == GZ_XE_HELD_FAMILY);
     CHECK(st == GZ_ERR_VERSION);                           /* another build's record: nothing of it acted on */
     CHECK(sp == GZ_OK && refused == GZ_XE_REFUSED_FAMILY && out.count == 0);
     CHECK(xe == GZ_XB_FAMILY && len == 0);
 #else
-    CHECK(gz_ax_admit(GZ_AX_DISTRIBUTION) == GZ_AX_OK);
+    CHECK(gz_ax_admit(GZ_AX_DISTRIBUTION) == GZ_AX_OK && gz_xe_held_admitted());
     CHECK(he != GZ_XE_HELD_OK && he != GZ_XE_HELD_FAMILY); /* refused by its own checks */
     CHECK(st == GZ_ERR_CORRUPT);
     CHECK(sp != GZ_OK || refused != GZ_XE_REFUSED_FAMILY);

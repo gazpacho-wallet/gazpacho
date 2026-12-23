@@ -71,9 +71,9 @@ Study note, 2026-12-22, job `presign`; fix round 1 the same day (job `fix373`, a
     - the locked watcher's actions (row 25);
     - live children (row 26).
   - Of the 24 pre-signed classes:
-    - 8 are built on main;
-    - 3 are specified, or built only on an open branch (the distribution, the host's timeout at D, the claim ladder);
-    - 13 are specified elsewhere, designs or ideas (rows 4, 15 to 18, 20 to 23 and 27 to 30).
+    - 11 are built on main (rows 2, 10 and 29 corrected 2026-12-23: the distribution, the host's timeout at D and the withheld close are signed on main);
+    - 1 is specified, or built only on an open branch (the claim ladder, row 14);
+    - 12 are specified elsewhere, designs or ideas (rows 4, 15 to 18, 20 to 23, 27, 28 and 30).
 - **Three fee mechanisms cover every class:**
   - **one rate R plus a P2A anchor**: the tree, the distribution, the payouts, the commitments, the renewal transaction, the sale steps and the poisons (owner decision 3);
   - **the penalty profile**: 10, 20, 50 and 200 sat/vB, the owner's exception of 2026-12-17;

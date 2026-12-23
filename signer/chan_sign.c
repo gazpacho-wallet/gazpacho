@@ -335,6 +335,7 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
                                 const uint8_t their_vnonce[66], gz_sg_ch_signed_t *out)
 {
     GZ_AX_LABEL(HOST_COMMIT);   /* spec/safety-rule.md 3b: AX family HOST_COMMIT, signed here (the member's signature on the host's commitment) */
+    GZ_AX_LABEL(HOST_HTLC);     /* 3b.1 (reviews a M1, b M-1): AX-17, the member's signature on the host's HTLC second stages */
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
     gz_ch_commit_t *c;
@@ -383,6 +384,12 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
         e = GZ_SG_E_CLAIM;
         for (i = 0; i < nh; i++)
             if (!ht[i].is_success && ht[i].tx.in[0].sequence != sg->cfg.claim_delay) goto done;
+    }
+    /* safety-rule.md 3b.1: the member signs the host's HTLC second stages, which the host broadcasts (AX-17), only
+     * while the register admits that family; before any nonce is used or anything signed. RULE-SG:AX_REGISTERED */
+    if (other == GZ_CH_SIDE_HOST && nh > 0) {
+        e = gz_sg_ax_admit(GZ_AX_HOST_HTLC);
+        if (e != GZ_SG_OK) goto done;
     }
     /* CN-13: one commitment per number of the other side */
     e = GZ_SG_E_NUMBER;
@@ -448,7 +455,7 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
 {
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
-    gz_ch_commit_t *c = &sg->ch_commit;
+    gz_ch_commit_t *c;
     sg_ch_vn_t *vn = NULL;
     secp256k1_musig_secnonce keep;
     secp256k1_musig_pubnonce mine, theirs;
@@ -467,6 +474,7 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
     if (sig) memset(sig, 0, 64);
     if (txid) memset(txid, 0, 32);
     if (!ch || !st || !their_psig || !sig || !txid || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    c = &sg->ch_commit;   /* the signer's scratch, reached only once ch says sg is live (review b L-3) */
     ctx = sg->cfg.secp;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     e = ch_state_ok(sg, ch, st);
@@ -803,8 +811,8 @@ gz_sg_err_t gz_sg_ch_sign_own(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
 {
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
-    gz_ch_commit_t *c = &sg->ch_commit;
-    gz_ch_htlc_tx_t *ht = sg->ch_htlc;
+    gz_ch_commit_t *c;
+    gz_ch_htlc_tx_t *ht;
     gz_ch_tx_t child;
     secp256k1_keypair akp, hkp;
     secp256k1_xonly_pubkey ax, hx;
@@ -815,6 +823,8 @@ gz_sg_err_t gz_sg_ch_sign_own(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
     int ok;
     if (out) memset(out, 0, sizeof *out);
     if (!ch || !st || !out || (n_pre && !pre) || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    c = &sg->ch_commit;   /* the signer's scratch, reached only once ch says sg is live (review b L-3) */
+    ht = sg->ch_htlc;
     ctx = sg->cfg.secp;
     if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;

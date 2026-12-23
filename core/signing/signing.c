@@ -4,6 +4,7 @@
  * Lines marked RULE:<name> carry one rule each; tools/signing-mutants.py
  * removes them one at a time and checks that a test fails. */
 #include "gazpacho/signing.h"
+#include "gazpacho/autospend.h"
 #include <secp256k1_schnorrsig.h>
 #include <string.h>
 
@@ -1342,6 +1343,13 @@ static void set_digest(const gz_sign_round_t *r, int i, uint8_t out[32])
 
 static int sign_item(gz_sign_t *e, gz_sign_round_t *r, int i, uint8_t out32[32])
 {
+    /* spec/safety-rule.md 3b.1: what this partial signature can be on. With the key hook's keys: the cooperative
+     * close, AX-21, which the host holds (its member checks, C40, admit the family before may_sign lets it here);
+     * in a node without a round signer (tests, the simulator), a creation round's items as the signer's are */
+    GZ_AX_LABEL(HELD_CLOSE);
+    GZ_AX_LABEL(TREE);
+    GZ_AX_LABEL(PAYOUT);
+    GZ_AX_LABEL(DISTRIBUTION);
     secp256k1_musig_partial_sig ps;
     secp256k1_pubkey fpk;                    /* function scope, not an inner block (isolation, as gz_sign_begin) */
     secp256k1_musig_pubnonce pn;
