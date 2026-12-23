@@ -316,6 +316,7 @@ static void test_reorg(void)
 
 /* Targets 1 and 2, the stop reasons per spender, and a bad record among
  * good ones (WT-T6, mutant 9, mutant 11). */
+/* Kills p51-second-stage-scan-one (the second stage is found among the blob's own records, not only its first). */
 static void test_targets_and_stops(void)
 {
     gz_tw_engine *e = new_engine();
@@ -456,6 +457,7 @@ static void test_target2_fee(void)
  * its rung 0 of every target-0 and target-1 ladder is in the first pass of
  * rung-0 sends in each of 100 seeded orders, at varying places, and a host
  * record that takes the member's outpoint does not stop the member's record. */
+/* Kills p54-already-never (never armed twice: the blob is found by its engine id). */
 static void test_flood_order(void)
 {
     enum { HOSTS = 1000, SIZE = 65536 };
@@ -783,7 +785,8 @@ static void bound_setup(gz_tw_engine **e, gz_tw_sched **s, uint8_t salt, int pay
 
 /* Kills p04-unseen-short, p05-unseen-long (cases 1 and 6), p06-bound-no-sbd, p07-bound-long, p10-held-boundary
  * (case 2), p09-t2-never-own-trigger (case 3), p11-retain-ignored, p12-retain-boundary (case 5),
- * p32-blob-bound-once (case 1, confirmed at the last block). */
+ * p32-blob-bound-once (case 1, confirmed at the last block), p45-held-not-reset, p49-expiry-entry-lost,
+ * p56-due-entry-not-requeued (every case: released, then expired at once). */
 static void test_pin_bound(void)
 {
     const uint32_t sbd = 121, unseen_last = 4990 + GZ_TW_PIN_UNSEEN, conf_last = 4990 + sbd + GZ_TW_PIN_MARGIN;
@@ -1276,7 +1279,9 @@ static void test_pin_bound_reseen(void)
  * through the start's tip + GZ_TW_PIN_UNSEEN (and while retain_until is not
  * past), and released the block after; a blob a scheduler holds is never
  * released this way. */
-/* Kills p16-unheld-boundary, p17-unheld-ignores-held, p18-unheld-ignores-retain. */
+/* Kills p16-unheld-boundary, p17-unheld-ignores-held, p18-unheld-ignores-retain. Not listed: the extended pin's
+ * re-entry into the expiry heap (`|| b->retain_until >= e->tip` dropped) is equivalent in outcome: the pin stays in
+ * the queue of parked blobs, looked at each block, and is released at the same block. */
 static void test_pin_bound_restart(void)
 {
     gz_tw_engine *e = new_engine();
@@ -1307,6 +1312,95 @@ static void test_pin_bound_restart(void)
     CHECK_EQ(gz_tw_engine_unpin_unheld(e, start, held_is, &no), 1);
     CHECK_EQ(gz_tw_engine_expire(e), 1);
     CHECK_EQ(gz_tw_engine_blobs(e), 1);   /* the other, its retain_until not past, is kept */
+    tws_engine_free(e);
+    /* a pin past its retain_until whose retain_until is then extended (an extend of a pinned blob, 2.5) is not
+     * released before the new date, and is at the block after it (the engine looks only at the blobs due) */
+    e = new_engine();
+    upload(e, &m, T_id, pt, sizeof pt);   /* retain_until 5000 */
+    CHECK_EQ(gz_tw_engine_pin(e, 0, 1), 0);
+    gz_tw_engine_set_tip(e, start + GZ_TW_PIN_UNSEEN, NULL);
+    CHECK_EQ(gz_tw_engine_unpin_unheld(e, start, held_is, &no), 0);
+    CHECK_EQ(gz_tw_engine_expire(e), 0);   /* past retain_until, pinned */
+    {
+        uint8_t sig[64], loc[16];
+        gz_tw_state_locator(T_id, loc);
+        tws_extend(m.sk, tower_key, m.pk, loc, start + GZ_TW_PIN_UNSEEN + 100, sig);
+        CHECK_EQ(gz_tw_extend(e, m.pk, loc, start + GZ_TW_PIN_UNSEEN + 100, sig, NULL), GZ_TW_OK);
+    }
+    gz_tw_engine_set_tip(e, start + GZ_TW_PIN_UNSEEN + 1, NULL);
+    CHECK_EQ(gz_tw_engine_unpin_unheld(e, start, held_is, &no), 0);
+    CHECK_EQ(gz_tw_engine_expire(e), 0);
+    gz_tw_engine_set_tip(e, start + GZ_TW_PIN_UNSEEN + 100, NULL);
+    CHECK_EQ(gz_tw_engine_unpin_unheld(e, start, held_is, &no), 0);
+    CHECK_EQ(gz_tw_engine_expire(e), 0);
+    gz_tw_engine_set_tip(e, start + GZ_TW_PIN_UNSEEN + 101, NULL);
+    CHECK_EQ(gz_tw_engine_unpin_unheld(e, start, held_is, &no), 1);
+    CHECK_EQ(gz_tw_engine_expire(e), 1);
+    CHECK_EQ(gz_tw_engine_blobs(e), 0);
+    tws_engine_free(e);
+}
+
+/* The engine's indexes (reviews rev381a M4 and P-b, rev381b M-4): 60
+ * strangers' blobs under one locator, one session each, with retain_until
+ * in a mixed order (5,000 + 37 i mod 60) and every seventh deleted first,
+ * so blobs leave the locator's list from its middle, its head and its tail
+ * in no particular order. At every block the locator still matches exactly
+ * the blobs whose retain_until is not past, and a session finds its own blob
+ * (a resend answers OK, not different_blob or a second store). */
+/* Kills m05-locator-shared-across-sessions, m14d-expire-boundary. Not listed: a mutant that leaves a dropped blob's
+ * next or prev link in place is equivalent in outcome (the dead blob stays in the locator's list, and every walk
+ * of it skips a dead blob): a cost, not a wrong answer. */
+static void test_index_paths(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec;
+    static uint8_t pt[1024], ct[1024 + 16];
+    uint8_t loc[16], hsh[32], sig[64];
+    unsigned i;
+    uint32_t tip, retain[60];
+    int deleted[60];
+    make_T(0xf1);
+    rec.kind = GZ_TW_KIND_LADDER;
+    ladder(&rec.ladder, 0, T_id, 0, 100000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&h, &rec, 1, sizeof pt, pt) == 0);
+    gz_tw_state_seal(T_id, pt, sizeof pt, ct);
+    gz_tw_state_locator(T_id, loc);
+    gz_tw_sha256(ct, sizeof ct, hsh);
+    for (i = 0; i < 60; i++) {
+        member x;
+        retain[i] = 5000 + (37 * i) % 60;
+        deleted[i] = i % 7 == 3;
+        member_of(52000 + i, &x);
+        upload_until(e, &x, T_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, retain[i]);
+    }
+    for (i = 0; i < 60; i++)
+        if (deleted[i]) {
+            member x;
+            member_of(52000 + i, &x);
+            tws_delete(x.sk, tower_key, x.pk, loc, sig);
+            CHECK_EQ(gz_tw_delete(e, x.pk, loc, sig), GZ_TW_OK);
+        }
+    for (tip = 4999; tip <= 5061; tip++) {
+        size_t want = 0;
+        gz_tw_engine_set_tip(e, tip, NULL);
+        gz_tw_engine_expire(e);
+        for (i = 0; i < 60; i++)
+            if (!deleted[i] && retain[i] >= tip) want++;
+        CHECK_EQ(gz_tw_engine_match(e, T_id, NULL, NULL), want);
+        CHECK_EQ(gz_tw_engine_blobs(e), want);
+        if (tip == 5030)
+            for (i = 0; i < 60; i++) {
+                member x;
+                member_of(52000 + i, &x);
+                tws_store(x.sk, loc, GZ_TW_BLOB_STATE, 5100, hsh, sig);
+                /* its own blob, found by its session: a resend under a later retain_until extends it */
+                if (!deleted[i] && retain[i] >= tip) {
+                    CHECK_EQ(gz_tw_store(e, x.pk, GZ_TW_BLOB_STATE, loc, 5100, ct, sizeof ct, sig, NULL), GZ_TW_OK);
+                    retain[i] = 5100;
+                }
+            }
+    }
     tws_engine_free(e);
 }
 
@@ -1534,7 +1628,7 @@ static void test_hostile_bad_whole_blob(void)
  * at its retain_until instead of being held for ever (E5). This is 2.2's
  * order only; a stranger's blob in another order was held for ever until
  * fix round 1 of PR #381 (test_hostile_held_for_ever). */
-/* Kills p03-pair-stop-ignored. */
+/* Kills p03-pair-stop-ignored, p53-pair-propagation-off (the second stage stops at the same block). */
 static void test_hostile_second_stage_orphaned(void)
 {
     unsigned c;
@@ -1796,7 +1890,8 @@ static void test_hostile_held_for_ever(void)
  * (which needs only a payment ladder that parses before it) runs: only
  * second stages run, and the blob's bound must still apply to them (with it
  * computed for targets 0 and 1 alone, the chain held the blob to 57,426). */
-/* Kills p23-blob-bound-long, p30-blob-bound-ignored, p33-pass-not-counted, p38-blob-bound-first-stages-only. */
+/* Kills p23-blob-bound-long, p30-blob-bound-ignored, p33-pass-not-counted, p38-blob-bound-first-stages-only,
+ * p57-lapse-not-own-records (every one of the blob's 49 ladders lapses). */
 static void hostile_chain(int sbd_cap, int bad_pay)
 {
     gz_tw_engine *e = new_engine();
@@ -2062,6 +2157,23 @@ static void test_hostile_mass_release(void)
     tws_engine_free(e);
 }
 
+static int holds_cb(void *c, uint64_t blob_id)
+{
+    return gz_tw_sched_holds(c, blob_id);
+}
+
+/* One block as the program runs it, with the restart's bound (since 0). */
+static size_t step_unheld(gz_tw_sched *s, gz_tw_engine *e, chain *ch, uint32_t tip, const gz_tw_send **sends)
+{
+    size_t n;
+    gz_tw_engine_set_tip(e, tip, NULL);
+    n = sends_of(s, tip, ch, tip, sends);
+    gz_tw_sched_release(s, e);
+    gz_tw_engine_unpin_unheld(e, 0, holds_cb, s);
+    gz_tw_engine_expire(e);
+    return n;
+}
+
 /* Review rev381a M4 and rev381b M-1: one tick's work is capped (11, "The
  * work per block"), and the cap serves the nearest send-by dates first, one
  * ladder per session in each round. Cap 8, at block 4,000:
@@ -2078,8 +2190,13 @@ static void test_hostile_mass_release(void)
  * every block the honest ladder sends the rung its schedule gives. With the
  * default cap, all 47 are sent. A ladder the cap leaves waiting still has
  * its bound counted every block: the mempool ladder, never served, is
- * released at 4,000 + 2,016 + 1, and the 24 ladders at 3,990 + 1 + 2,016 + 1. */
-/* Kills p39-cap-ignored, p40-cap-round-robin-off, p41-cap-far-first, p42-cap-mempool-first, p43-cap-session-best-last. */
+ * released at 4,000 + 2,016 + 1, and the 24 ladders at 3,990 + 1 + 2,016 + 1.
+ * Each block runs the restart's bound too (gz_tw_engine_unpin_unheld), which
+ * asks the scheduler, in O(1), whether it holds each parked blob: the 20
+ * strangers' blobs, past retain_until (5,000) but within their bound, are
+ * kept throughout. */
+/* Kills p39-cap-ignored, p40-cap-round-robin-off, p41-cap-far-first, p42-cap-mempool-first, p43-cap-session-best-last,
+ * p44-holds-never, p55-session-number-per-blob. */
 static void test_hostile_cap_order(void)
 {
     gz_tw_engine *e = new_engine();
@@ -2156,7 +2273,7 @@ static void test_hostile_cap_order(void)
     for (tip = 4000; tip <= 4010; tip++) {
         size_t hon = 0, hon_near = 0, nb = 0, nc = 0, na = 0;
         unsigned k, want = 0;
-        n = step(s, e, &ch, tip, &sends);
+        n = step_unheld(s, e, &ch, tip, &sends);
         CHECK_EQ(n, 8);
         for (k = 0; k < 8; k++)
             if (4000 + gz_tw_lock(k, 8, 121, 6) <= tip + 1) want = k;
@@ -2183,18 +2300,21 @@ static void test_hostile_cap_order(void)
     }
     /* the default cap serves every one */
     gz_tw_sched_set_cap(s, 0);
-    CHECK_EQ(step(s, e, &ch, 4011, &sends), 47);
+    CHECK_EQ(step_unheld(s, e, &ch, 4011, &sends), 47);
     gz_tw_sched_set_cap(s, 8);
     /* bounds count for the ladders left waiting too */
-    step(s, e, &ch, 6007, &sends);
+    step_unheld(s, e, &ch, 6007, &sends);
     CHECK_EQ(gz_tw_engine_match(e, tb_id, NULL, NULL), 1);
-    step(s, e, &ch, 6008, &sends);
+    step_unheld(s, e, &ch, 6008, &sends);
     CHECK_EQ(gz_tw_engine_match(e, tb_id, NULL, NULL), 0);
-    step(s, e, &ch, 6016, &sends);
+    step_unheld(s, e, &ch, 6016, &sends);
     CHECK_EQ(gz_tw_engine_match(e, tc_id, NULL, NULL), 1);
-    step(s, e, &ch, 6017, &sends);
+    step_unheld(s, e, &ch, 6017, &sends);
     CHECK_EQ(gz_tw_engine_match(e, tc_id, NULL, NULL), 0);
     CHECK_EQ(gz_tw_engine_match(e, th_id, NULL, NULL), 1);
+    CHECK_EQ(gz_tw_engine_match(e, ta_id, NULL, NULL), 20);   /* past retain_until, held by the scheduler */
+    CHECK(gz_tw_sched_holds(s, near_id + 2));
+    CHECK(!gz_tw_sched_holds(s, near_id + 22));   /* the 24 ladders' blob, released */
     gz_tw_sched_free(s);
     tws_engine_free(e);
 }
@@ -2243,11 +2363,6 @@ static void perf_alarm(int sig)
     (void)sig;
     if (write(2, a, sizeof a - 1) < 0 || write(2, p, strlen(p)) < 0 || write(2, "\n", 1) < 0) _exit(1);
     _exit(1);
-}
-
-static int holds_cb(void *c, uint64_t blob_id)
-{
-    return gz_tw_sched_holds(c, blob_id);
 }
 
 static void perf_budget(const char *step_name, unsigned seconds)
@@ -2454,6 +2569,7 @@ int main(int argc, char **argv)
     test_pin_bound_pairs();
     test_pin_bound_reseen();
     test_pin_bound_restart();
+    test_index_paths();
     test_bad_blobs();
     hostile_cases();
     secp256k1_context_destroy(ctx);

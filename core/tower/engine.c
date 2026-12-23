@@ -14,11 +14,7 @@
  * slot, so a key whose list became empty never breaks another key's probe. */
 #define EMPTY INT64_MIN
 
-typedef struct map {
-    size_t keylen, cap, used;
-    uint8_t *keys;      /* cap * keylen */
-    int64_t *vals;      /* EMPTY: an empty slot */
-} map;
+typedef gz_tw_map map;   /* tower.h: keys of keylen bytes, vals EMPTY in an empty slot */
 
 static uint64_t h64(const uint8_t *k, size_t n)
 {
@@ -95,6 +91,99 @@ static int map_put(map *m, const uint8_t *k, int64_t v)
     return 0;
 }
 
+int gz_tw_map_init(gz_tw_map *m, size_t keylen)
+{
+    return map_init(m, keylen);
+}
+
+void gz_tw_map_free(gz_tw_map *m)
+{
+    map_free(m);
+}
+
+int64_t gz_tw_map_get(const gz_tw_map *m, const uint8_t *k)
+{
+    return map_get(m, k);
+}
+
+int gz_tw_map_put(gz_tw_map *m, const uint8_t *k, int64_t v)
+{
+    return v < -1 ? -1 : map_put(m, k, v);
+}
+
+void gz_tw_map_clear(gz_tw_map *m)
+{
+    size_t i;
+    for (i = 0; i < m->cap; i++) m->vals[i] = EMPTY;
+    m->used = 0;
+}
+
+/* ----------------------------------------------------- a heap of heights
+ *
+ * The blobs by retain_until and the sessions by the block they expire at
+ * empty, so a block's expiry visits only what is due (reviews rev381a M4 and
+ * P-b, rev381b M-1 and M-4): a key may be stale (lower than the item's
+ * date now, after an extend or a session opened again); the item is looked
+ * at when its key comes due and put back if it is not. */
+typedef struct hent {
+    uint32_t key;
+    size_t idx;
+} hent;
+
+typedef struct heap {
+    hent *v;
+    size_t n, cap;
+} heap;
+
+static void heap_push(heap *h, uint32_t key, size_t idx)
+{
+    size_t i;
+    if (h->n == h->cap) {
+        size_t nc = h->cap ? h->cap * 2 : 64;
+        hent *nv = realloc(h->v, nc * sizeof *nv);
+        if (!nv) abort();
+        h->v = nv;
+        h->cap = nc;
+    }
+    i = h->n++;
+    while (i > 0) {
+        size_t up = (i - 1) / 2;
+        if (h->v[up].key <= key) break;
+        h->v[i] = h->v[up];
+        i = up;
+    }
+    h->v[i].key = key;
+    h->v[i].idx = idx;
+}
+
+static hent heap_pop(heap *h)
+{
+    hent top = h->v[0], last = h->v[--h->n];
+    size_t i = 0;
+    for (;;) {
+        size_t c = 2 * i + 1;
+        if (c >= h->n) break;
+        if (c + 1 < h->n && h->v[c + 1].key < h->v[c].key) c++;
+        if (h->v[c].key >= last.key) break;
+        h->v[i] = h->v[c];
+        i = c;
+    }
+    if (h->n) h->v[i] = last;
+    return top;
+}
+
+static void list_push(size_t **v, size_t *n, size_t *cap, size_t x)
+{
+    if (*n == *cap) {
+        size_t nc = *cap ? *cap * 2 : 64;
+        size_t *nv = realloc(*v, nc * sizeof *nv);
+        if (!nv) abort();
+        *v = nv;
+        *cap = nc;
+    }
+    (*v)[(*n)++] = x;
+}
+
 /* ---------------------------------------------------------------- engine */
 
 typedef struct sess {
@@ -112,6 +201,8 @@ typedef struct blob {
     uint8_t kind;
     uint8_t alive;
     uint8_t pinned;        /* armed: held past retain_until until its ladders stop (E5) */
+    uint8_t inheap;        /* has an entry in the expiry heap */
+    uint8_t parked;        /* pinned and past retain_until when its entry came due: in parkq, not the heap */
     uint8_t locator[16];
     uint32_t retain_until;
     uint32_t start_height;
@@ -119,6 +210,7 @@ typedef struct blob {
     uint8_t *data;
     size_t len;
     int64_t next;          /* the next blob under the same locator, any session */
+    int64_t prev;          /* the one before it, -1 for the first: an unlink is O(1) (review P-b) */
 } blob;
 
 struct gz_tw_engine {
@@ -138,8 +230,15 @@ struct gz_tw_engine {
     uint64_t bytes;
     map by_pk;        /* session key -> session index */
     map by_loc;       /* locator -> first blob index */
+    map by_sl;        /* session index and locator -> its blob (a store, extend, delete or check is O(1)) */
     map per_addr;     /* address -> live sessions */
     map per_prefix;   /* prefix -> live sessions */
+    heap xh;          /* blobs by retain_until */
+    heap sh;          /* sessions by the block they expire at if still empty */
+    size_t *parkq;    /* parked blobs, for gz_tw_engine_unpin_unheld */
+    size_t nparkq, cap_parkq;
+    size_t *ready;    /* blobs found due by advance(), dropped by the next expiry */
+    size_t nready, cap_ready;
 };
 
 static void be32(uint32_t v, uint8_t *p)
@@ -330,7 +429,8 @@ gz_tw_engine *gz_tw_engine_new(const gz_sg_tw_key *tower_key, const gz_tw_terms 
     e->ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     e->key = tower_key;
     if (!e->ctx || gz_sg_tw_key_pubkeys(tower_key, NULL, e->tower_key) ||
-        map_init(&e->by_pk, 32) || map_init(&e->by_loc, 16) || map_init(&e->per_addr, 16) ||
+        map_init(&e->by_pk, 32) || map_init(&e->by_loc, 16) || map_init(&e->by_sl, 20) ||
+        map_init(&e->per_addr, 16) ||
         map_init(&e->per_prefix, 16)) {
         gz_tw_engine_free(e);
         return NULL;
@@ -350,8 +450,13 @@ void gz_tw_engine_free(gz_tw_engine *e)
     free(e->s);
     map_free(&e->by_pk);
     map_free(&e->by_loc);
+    map_free(&e->by_sl);
     map_free(&e->per_addr);
     map_free(&e->per_prefix);
+    free(e->xh.v);
+    free(e->sh.v);
+    free(e->parkq);
+    free(e->ready);
     if (e->ctx) secp256k1_context_destroy(e->ctx);
     free(e);
 }
@@ -395,11 +500,21 @@ static int64_t find_sess(const gz_tw_engine *e, const uint8_t pk[32])
     return (i >= 0 && e->s[i].alive) ? i : -1;
 }
 
+static void sl_key(uint32_t si, const uint8_t loc[16], uint8_t k[20])
+{
+    memcpy(k, &si, sizeof si);
+    memcpy(k + 4, loc, 16);
+}
+
+/* O(1), not a walk of every session's blobs under the locator (a store, and
+ * a restart's replay of N blobs under one locator, were quadratic). */
 static int64_t find_blob(const gz_tw_engine *e, uint32_t si, const uint8_t loc[16])
 {
-    int64_t i = map_get(&e->by_loc, loc);
-    for (; i >= 0; i = e->b[i].next)
-        if (e->b[i].alive && e->b[i].sess == si) return i;
+    uint8_t k[20];
+    int64_t i;
+    sl_key(si, loc, k);
+    i = map_get(&e->by_sl, k);
+    if (i >= 0 && e->b[i].alive && e->b[i].sess == si) return i;
     return -1;
 }
 
@@ -453,6 +568,10 @@ static int add_session(gz_tw_engine *e, const uint8_t pk[32], uint32_t size, uin
     s->used = 0;
     count_adj(&e->per_addr, addr, 1);
     count_adj(&e->per_prefix, prefix, 1);
+    {
+        uint64_t due = (uint64_t)opened + e->terms.empty_session_expiry;
+        heap_push(&e->sh, due > 0xffffffffu ? 0xffffffffu : (uint32_t)due, (size_t)(s - e->s));
+    }
     return 0;
 }
 
@@ -483,10 +602,19 @@ static int64_t add_blob(gz_tw_engine *e, uint32_t si, uint8_t kind, const uint8_
     gz_tw_sha256(data, len, b->hash);
     head = map_get(&e->by_loc, loc);
     b->next = head;
+    b->prev = -1;
     if (map_put(&e->by_loc, loc, (int64_t)e->nb)) {
         free(b->data);
         return -1;
     }
+    if (head >= 0) e->b[head].prev = (int64_t)e->nb;
+    {
+        uint8_t k[20];
+        sl_key(si, loc, k);
+        if (map_put(&e->by_sl, k, (int64_t)e->nb)) abort();
+    }
+    heap_push(&e->xh, retain, e->nb);
+    b->inheap = 1;
     e->s[si].n_blobs++;
     e->s[si].used = 1;
     e->live_blobs++;
@@ -497,20 +625,16 @@ static int64_t add_blob(gz_tw_engine *e, uint32_t si, uint8_t kind, const uint8_
 static void drop_blob(gz_tw_engine *e, int64_t i)
 {
     blob *b = &e->b[i];
-    int64_t *link;
-    int64_t head;
     if (!b->alive) return;
-    /* unlink from its locator's list */
-    head = map_get(&e->by_loc, b->locator);
-    if (head == i) {
-        if (map_put(&e->by_loc, b->locator, b->next)) abort();
-    } else {
-        int64_t j = head;
-        while (j >= 0 && e->b[j].next != i) j = e->b[j].next;
-        if (j >= 0) {
-            link = &e->b[j].next;
-            *link = b->next;
-        }
+    /* unlink from its locator's list, in O(1) (review P-b: a walk per blob made an expiry of many blobs under
+       one locator quadratic) */
+    if (b->prev >= 0) e->b[b->prev].next = b->next;
+    else if (map_put(&e->by_loc, b->locator, b->next)) abort();
+    if (b->next >= 0) e->b[b->next].prev = b->prev;
+    {
+        uint8_t k[20];
+        sl_key(b->sess, b->locator, k);
+        if (map_put(&e->by_sl, k, -1)) abort();
     }
     b->alive = 0;
     e->s[b->sess].n_blobs--;
@@ -729,6 +853,59 @@ size_t gz_tw_backup_read(const gz_tw_engine *e, const uint8_t locator[16],
     return n;
 }
 
+/* An entry in the expiry heap for blob i, unless it has one. */
+static void xpush(gz_tw_engine *e, size_t i)
+{
+    blob *b = &e->b[i];
+    if (b->inheap || !b->alive) return;
+    heap_push(&e->xh, b->retain_until, i);
+    b->inheap = 1;
+}
+
+static void set_pinned(gz_tw_engine *e, size_t i, int on)
+{
+    blob *b = &e->b[i];
+    b->pinned = on ? 1 : 0;
+    if (!on && b->parked) {
+        b->parked = 0;
+        xpush(e, i);
+    }
+}
+
+/* A retain_until the tip has passed (2.5): the one place the expiry's boundary is drawn. */
+static int past(const gz_tw_engine *e, uint32_t retain_until)
+{
+    return retain_until < e->tip;
+}
+
+/* Every blob whose expiry entry is due at the tip, with those found due
+ * before and not yet dropped: back in the heap at its retain_until now if
+ * that is not past; parked if pinned (E5); else kept ready for the expiry.
+ * Visits only the entries due (review rev381a M4). */
+static void advance(gz_tw_engine *e)
+{
+    size_t k, keep = 0;
+    while (e->xh.n && past(e, e->xh.v[0].key)) {
+        hent t = heap_pop(&e->xh);
+        e->b[t.idx].inheap = 0;
+        list_push(&e->ready, &e->nready, &e->cap_ready, t.idx);
+    }
+    for (k = 0; k < e->nready; k++) {
+        size_t i = e->ready[k];
+        blob *b = &e->b[i];
+        if (!b->alive || b->inheap || b->parked) continue;
+        if (!past(e, b->retain_until)) {
+            xpush(e, i);   /* extended, or stored again, since its entry was made */
+        } else if (b->pinned) {
+            b->parked = 1;
+            list_push(&e->parkq, &e->nparkq, &e->cap_parkq, i);
+        } else {
+            e->ready[keep++] = i;
+        }
+    }
+    e->nready = keep;
+}
+
 int gz_tw_engine_replay(gz_tw_engine *e, const gz_tw_persist_rec *r)
 {
     int64_t si, bi;
@@ -759,7 +936,7 @@ int gz_tw_engine_replay(gz_tw_engine *e, const gz_tw_persist_rec *r)
     case GZ_TW_P_DISARM:
         si = find_sess(e, r->session);
         if (si < 0 || (bi = find_blob(e, (uint32_t)si, r->locator)) < 0) return -1;
-        e->b[bi].pinned = r->kind == GZ_TW_P_ARM;
+        set_pinned(e, (size_t)bi, r->kind == GZ_TW_P_ARM);
         return 0;
     default:
         return -1;
@@ -779,7 +956,7 @@ int gz_tw_engine_pin(gz_tw_engine *e, uint64_t blob_id, int on)
     memcpy(r.session, e->s[b->sess].pk, 32);
     memcpy(r.locator, b->locator, 16);
     if (do_persist(e, &r)) return -1;
-    b->pinned = on ? 1 : 0;
+    set_pinned(e, (size_t)blob_id, on);
     return 0;
 }
 
@@ -790,28 +967,48 @@ int gz_tw_engine_retain(const gz_tw_engine *e, uint64_t blob_id, uint32_t *retai
     return 0;
 }
 
+/* Looks only at the parked blobs (pinned, past retain_until), each in O(1)
+ * when held() is (review rev381a M4: it scanned every blob, and held()
+ * every armed one). */
 size_t gz_tw_engine_unpin_unheld(gz_tw_engine *e, uint32_t since, int (*held)(void *ctx, uint64_t blob_id),
                                  void *ctx)
 {
-    size_t i, n = 0;
+    size_t k, keep = 0, n = 0;
     if ((uint64_t)e->tip <= (uint64_t)since + GZ_TW_PIN_UNSEEN) return 0;
-    for (i = 0; i < e->nb; i++) {
-        const blob *b = &e->b[i];
-        if (b->alive && b->pinned && b->retain_until < e->tip && !held(ctx, i) && gz_tw_engine_pin(e, i, 0) == 0) n++;
+    advance(e);
+    for (k = 0; k < e->nparkq; k++) {
+        size_t i = e->parkq[k];
+        blob *b = &e->b[i];
+        if (!b->parked) continue;   /* unpinned since: back in the heap */
+        if (b->alive && b->pinned && b->retain_until < e->tip && !held(ctx, i) && gz_tw_engine_pin(e, i, 0) == 0) {
+            n++;
+            continue;
+        }
+        if (!b->alive || !b->pinned || b->retain_until >= e->tip) {
+            /* gone, or extended while parked: its entry goes back to the heap */
+            b->parked = 0;
+            xpush(e, i);
+            continue;
+        }
+        e->parkq[keep++] = i;   /* held by a scheduler, or the pin could not be undone: looked at again */
     }
+    e->nparkq = keep;
     return n;
 }
 
+/* Visits only the blobs and sessions whose date is due (reviews rev381a M4
+ * and P-b, rev381b M-4). */
 size_t gz_tw_engine_expire(gz_tw_engine *e)
 {
-    size_t i, n = 0;
-    for (i = 0; i < e->nb; i++)
-        if (e->b[i].alive && !e->b[i].pinned && e->b[i].retain_until < e->tip) {
-            drop_blob(e, (int64_t)i);
-            n++;
-        }
-    for (i = 0; i < e->ns; i++) {
-        sess *s = &e->s[i];
+    size_t k, n = 0;
+    advance(e);
+    for (k = 0; k < e->nready; k++) {   /* each alive, unpinned and past its retain_until, as advance() left it */
+        drop_blob(e, (int64_t)e->ready[k]);
+        n++;
+    }
+    e->nready = 0;
+    while (e->sh.n && e->sh.v[0].key <= e->tip) {
+        sess *s = &e->s[heap_pop(&e->sh).idx];
         if (s->alive && !s->used && e->tip >= s->opened &&
             e->tip - s->opened >= e->terms.empty_session_expiry) {
             s->alive = 0;
