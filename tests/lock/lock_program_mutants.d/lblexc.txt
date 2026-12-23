@@ -28,3 +28,7 @@ ax-lw-admit	program/lwatch.c	        if (gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK)
 # survivor: ax-lw-admit defence in depth, unreachable for the same reason: GZ_AX_LABEL(PENALTY) three lines above
 #   asserts AX-1 in code at build time, no program build defines GZ_AX_TEST_DROP, so gz_ax_admit(GZ_AX_PENALTY) is
 #   always GZ_AX_OK in lwatch.c.
+# survivor: ax-j-load-label defence in depth, equal on every path that reaches it: load_batch first calls get_snap,
+#   which calls snap_version on the same record and returns unless it is GZ_OK; snap_version is GZ_OK for a
+#   channel record only when s3_family is 1, that is field 11 absent or AX-1 admitted (0 gives GZ_ERR_VERSION, -1
+#   GZ_ERR_CORRUPT). In both cases s3_label answers GZ_AX_PENALTY, the value the mutant passes.
