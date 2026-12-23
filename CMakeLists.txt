@@ -151,6 +151,11 @@ foreach(name node node_route node_conns node_timers node_handoff node_sizing nod
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
 endforeach()
+# J-1 (spec/journal.md 9.2a): the node's release_ladder record, written and read (vector J7, every malformed
+# record refused).
+gz_add_test(node_j1 tests/node/test_node_j1.c gazpacho_node_test)
+target_include_directories(test_node_j1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_definitions(test_node_j1 PRIVATE GZ_TEST_KINDS)
 # The exit engines in the composite (P4, core half): a T1 tree built with the
 # test keys, so the import's crypto provider too.
 gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)

@@ -344,6 +344,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_journal_sparse
     COMMAND ${GZP_PY} ${GZP_T}/journal_sparse.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/journal_sparse)
   set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 600)
+  # J-1, the release journaled (CLAIM-SAFETY 9.7; spec/journal.md 9.2a): the payee's release batch holds its
+  # claim ladder; the payee stopped at every save point of the release (a crash once the ladder is durable, a
+  # kill after the fulfil, SIGKILL and a power cut before every storage call, a failing append and sync), then
+  # started again: never a release without its ladder, the payment arriving exactly; damaged, duplicated and
+  # reordered ladders replayed, refused.
+  add_test(NAME program_j1_release
+    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release)
+  set_tests_properties(program_j1_release PROPERTIES TIMEOUT 2400)
   # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
   # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
   # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after

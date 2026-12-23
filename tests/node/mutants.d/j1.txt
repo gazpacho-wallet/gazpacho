@@ -1,0 +1,66 @@
+# Mutants for tools/mutate-node.py (format: tests/node/mutants.txt). J-1, the release journaled (CLAIM-SAFETY 9.7;
+# spec/journal.md 9.2a; job j1): each rule off, and the test that must fail. Built on tentative owner decisions
+# (2026-12-07); to be compared with the owner's final answers.
+# --- the engine (core/channel/chan_engine.c). Killed by test_channel_j1.
+# j1-release-anyway: j1_signer_refuses: a refused ladder still released
+j1-release-anyway	core/channel/chan_engine.c	        if (j1 < 0) {\n            out_reset(out);	        if (0) {\n            out_reset(out);
+# j1-no-flag: j1_release, j1_crash: the release batch without the ladder
+j1-no-flag	core/channel/chan_engine.c	out_save(out, GZ_CHE_REC_S4 | (j1 > 0 ? GZ_CHE_REC_J1 : 0u));	out_save(out, GZ_CHE_REC_S4);
+# j1-legacy-signed: j1_none: a state before CE-1 asked for a ladder (refused, so never released)
+j1-legacy-signed	core/channel/chan_engine.c	    if (gz_ch_claim_delay(st->claim_delay) == 0) return 0;   /* RULE-J1:LEGACY_NONE */	    if (0) return 0;   /* RULE-J1:LEGACY_NONE */
+# j1-trimmed-signed: j1_none: a trimmed payment asked for a ladder (refused, so never released)
+j1-trimmed-signed	core/channel/chan_engine.c	    if (e->commit.trimmed[k]) return 0;   /* RULE-J1:TRIMMED_NONE */	    if (0) return 0;   /* RULE-J1:TRIMMED_NONE */
+# j1-count-zero: j1_signer_refuses: a signer answering no rungs
+j1-count-zero	core/channel/chan_engine.c	if (n == 0 || n > GZ_CH_CLAIM_MAX_RUNGS) return -1;	if (n > GZ_CH_CLAIM_MAX_RUNGS) return -1;
+# j1-len-zero: j1_signer_refuses: a rung of no bytes
+j1-len-zero	core/channel/chan_engine.c	if (l->rung[i].len == 0 || l->rung[i].len > GZ_CHE_RUNG_RAW) return -1;	if (l->rung[i].len > GZ_CHE_RUNG_RAW) return -1;
+# j1-ladder-wrong-n: j1_release: the ladder said to spend another commitment
+j1-ladder-wrong-n	core/channel/chan_engine.c	    l->n = p->other_n;	    l->n = p->other_n + 1u;
+# j1-ladder-own-txid: j1_release: the member's own commitment's txid recorded
+j1-ladder-own-txid	core/channel/chan_engine.c	memcpy(l->txid, p->other_txid, 32);	memcpy(l->txid, p->own_txid, 32);
+# j1-ladder-own-state: j1_release: the ladder sought on the member's own commitment (no such host commitment)
+j1-ladder-own-state	core/channel/chan_engine.c	    const gz_ch_state_t *st = &p->other_state;\n    gz_che_ladder_t *l = out->j1;	    const gz_ch_state_t *st = &p->own_state;\n    gz_che_ladder_t *l = out->j1;
+# j1-no-storage: j1_signer_refuses: a release with nowhere to put its ladder (out->j1 NULL) refused, not a crash
+j1-no-storage	core/channel/chan_engine.c	    if (!l || !e->cfg.signer.claims ||	    if (!e->cfg.signer.claims ||
+# --- the one-rung builder (core/channel/chan_rungs.c gz_ch_claim_rung). Killed by test_channel_j1 j1_rung_builder:
+# every rung of four ladders the same bytes as gz_ch_claim_ladder's.
+# j1-rung-version: another version
+j1-rung-version	core/channel/chan_rungs.c	    proto.tx.version = 3u;	    proto.tx.version = 2u;
+# j1-rung-keep: the top paying the whole amount
+j1-rung-keep	core/channel/chan_rungs.c	    top = p->amount - (uint64_t)GZ_CH_CLAIM_KEEP;	    top = p->amount;
+# --- the rung check (core/channel/chan_claim.c gz_ch_claim_raw_ok). Killed by test_channel_j1 j1_raw_tamper.
+# j1-raw-sig-unchecked: the signature put in place unverified: a flipped signature byte accepted
+j1-raw-sig-unchecked	core/channel/chan_claim.c	gz_ch_claim_finalize(ctx, &x, raw + off, secret) != GZ_CH_OK ||	(claim_witness(&x, raw + off, secret), 0) ||
+# --- the payment engine (core/payment/pay_payee.c). Killed by test_payment_payee j1_two_at_once.
+# j1-one-a-call: two ladders in one call (the payment engine holds one)
+j1-one-a-call	core/payment/pay_payee.c	            if (laddered) continue;	            if (0) continue;
+# --- the record (core/node/chanpart.c gz_chp_j1_put, gz_chp_j1_get). Killed by test_node_j1.
+# j1-put-kind: j7: vector J7 byte for byte
+j1-put-kind	core/node/chanpart.c	uint8_t u64[8], kind = J1_KIND_LADDER, htlc	uint8_t u64[8], kind = 2u, htlc
+# j1-kind-any: malformed: kinds 0, 2 and 3 are another version's
+j1-kind-any	core/node/chanpart.c	    if (v.data[0] != J1_KIND_LADDER) return GZ_ERR_VERSION;	    if (0) return GZ_ERR_VERSION;
+# j1-even-skipped: malformed: an unknown even field is another version's
+j1-even-skipped	core/node/chanpart.c	    if (!even_known(b, J1F_KNOWN, sizeof J1F_KNOWN, &unknown)) return GZ_ERR_VERSION;   /* RULE-J1:EVEN_UNKNOWN */	    if (0) return GZ_ERR_VERSION;   /* RULE-J1:EVEN_UNKNOWN */
+# j1-rungs-trailing: malformed: a byte after the last rung
+j1-rungs-trailing	core/node/chanpart.c	    if (at != v.len) return GZ_ERR_CORRUPT;   /* RULE-J1:RUNGS_EXACT */	    if (at > v.len) return GZ_ERR_CORRUPT;   /* RULE-J1:RUNGS_EXACT */
+# j1-rung-over: malformed: a rung of 385 bytes
+j1-rung-over	core/node/chanpart.c	if (rl == 0 || rl > GZ_CHE_RUNG_RAW || v.len - at - 2u < rl)	if (rl == 0 || v.len - at - 2u < rl)
+# j1-count-over: malformed: 81 rungs, each present
+j1-count-over	core/node/chanpart.c	    if (l->count == 0 || l->count > GZ_CH_CLAIM_MAX_RUNGS) return GZ_ERR_CORRUPT;	    if (l->count == 0) return GZ_ERR_CORRUPT;
+# --- the load's and the writer's checks (core/node/chanpart.c): only a journal of real channels reaches them, which
+# no node unit test holds; tests/program/j1_release.py kills each (program_j1_release; run with "replay" for steps
+# 1 and 4 alone).
+# untested j1-load-not-before: killed by program_j1_release step 4 "replayed" (the release batch twice)
+j1-load-not-before	core/node/chanpart.c	        if (was && was->released) return GZ_ERR_CORRUPT;   /* RULE-J1:NOT_BEFORE */	        if (0) return GZ_ERR_CORRUPT;   /* RULE-J1:NOT_BEFORE */
+# untested j1-load-flag-alone: killed by program_j1_release step 4 "s4-without-ladder"
+j1-load-flag-alone	core/node/chanpart.c	    } else if (flags & GZ_CHE_REC_J1) {\n        return GZ_ERR_CORRUPT;   /* RULE-J1:FLAG_NEEDS_RECORD */	    } else if (0) {\n        return GZ_ERR_CORRUPT;   /* RULE-J1:FLAG_NEEDS_RECORD */
+# untested j1-load-same-batch: killed by program_j1_release step 4 "ladder-alone"
+j1-load-same-batch	core/node/chanpart.c	    return P(c)->j1_pend ? GZ_ERR_CORRUPT : GZ_OK;   /* RULE-J1:SAME_BATCH */	    return GZ_OK;   /* RULE-J1:SAME_BATCH */
+# untested j1-load-one-pending: killed by program_j1_release step 4 "ladder-twice"
+j1-load-one-pending	core/node/chanpart.c	    if (p->j1_pend) return GZ_ERR_CORRUPT;   /* RULE-J1:ONE_PENDING */	    if (0) return GZ_ERR_CORRUPT;   /* RULE-J1:ONE_PENDING */
+# untested j1-load-checks: killed by program_j1_release step 4 "other-n", "other-index", "other-hash", "rung-byte"
+j1-load-checks	core/node/chanpart.c	        if (pre_ce1 || !j1_check(c, k, J1_LOAD(p), &k->snap)) return GZ_ERR_CORRUPT;	        if (pre_ce1) return GZ_ERR_CORRUPT;
+# untested j1-rung-signed: killed by program_j1_release step 4 "rung-byte", "rung-sig"
+j1-rung-signed	core/node/chanpart.c	            return 0;   /* RULE-J1:RUNG_SIGNED */	            continue;   /* RULE-J1:RUNG_SIGNED */
+# untested j1-writer-drops: killed by program_j1_release step 1 (no ladder in the release batch; the next start corrupt)
+j1-writer-drops	core/node/chanpart.c	        if ((st = save_rec(out, CHP_REC_J1, b, jl)) != GZ_OK) return st;   /* RULE-J1:BEFORE_S4 */	        (void)jl;   /* RULE-J1:BEFORE_S4 */

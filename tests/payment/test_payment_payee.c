@@ -348,6 +348,7 @@ static void release_first(void)
         fulfils++;
         CHECK(i > 0 && S.payee.log[i - 1].kind == GZ_PAY_ACT_SAVE &&
               (S.payee.log[i - 1].records & GZ_CHE_REC_S4) && (S.payee.log[i - 1].records & GZ_PAY_REC_PAYMENT_IN));
+        CHECK(S.payee.log[i - 1].records & GZ_CHE_REC_J1);   /* J-1: its claim ladder in the same batch */
         if (at < 0) at = (long)i;   /* the action index of the first fulfil */
     }
     CHECK(fulfils == 1);
@@ -365,6 +366,40 @@ static void release_first(void)
     CHECK(o && o->state == GZ_PAY_OUT_DONE);
     balances(SP_FUND - AMT - FEE, AMT, FEE);
     CHECK(S.v_p5 == 0);
+    sp_free(&S);
+}
+
+/* ---- J-1 (journal.md 9.2a): two payments to the payee on one channel,
+ * committed together: each released with its own claim ladder, never two
+ * ladders on the channel in one call (the second waits for the next) ---- */
+static void j1_two_at_once(void)
+{
+    gz_pay_invoice_t inv1, inv2;
+    uint8_t why = 0;
+    const gz_pay_outp_t *a, *b;
+    uint32_t i, fulfils = 0, laddered = 0;
+    start();
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv1, &why) == GZ_PAY_OK);
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv2, &why) == GZ_PAY_OK);
+    CHECK(sp_pay(&S, 1, &inv1, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sp_pay(&S, 2, &inv2, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    a = sp_payment(&S, 1);
+    b = sp_payment(&S, 2);
+    CHECK(a && b && a->state == GZ_PAY_OUT_DONE && b->state == GZ_PAY_OUT_DONE);
+    balances(SP_FUND - 2 * (AMT + FEE), 2 * AMT, 2 * FEE);
+    for (i = 0; i < S.payee.n_log; i++) {
+        const sp_log_t *l = &S.payee.log[i];
+        if (l->kind == GZ_PAY_ACT_SAVE && (l->records & GZ_CHE_REC_J1)) {
+            laddered++;
+            CHECK(l->records & GZ_CHE_REC_S4);
+        }
+        if (l->kind != GZ_PAY_ACT_SEND || l->type != GZ_CHE_MSG_FULFILL) continue;
+        fulfils++;
+        CHECK(i > 0 && S.payee.log[i - 1].kind == GZ_PAY_ACT_SAVE && (S.payee.log[i - 1].records & GZ_CHE_REC_J1));
+    }
+    CHECK(fulfils == 2 && laddered == 2);
+    CHECK(S.j1_twice == 0);   /* Kills j1-one-a-call */
     sp_free(&S);
 }
 
@@ -595,6 +630,7 @@ int main(void)
     l8_boundary(0);
     path_delay_fails_back();
     release_first();
+    j1_two_at_once();
     no_record();
     expired_at_payee();
     bad_payload(T_CLTV, GZ_PAY_F_FINAL_INCORRECT_CLTV);
@@ -614,6 +650,7 @@ int main(void)
     (void)l8_boundary;
     (void)path_delay_fails_back;
     (void)release_first;
+    (void)j1_two_at_once;
 #endif
     secp256k1_context_destroy(ctx);
     return check_done();

@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""J-1, the release journaled (CLAIM-SAFETY 9.7; spec/journal.md 9.2a), on the
+real programs: a payer, the host and a payee, every channel past the gate
+(--test-pay-live), no chain, as pay_live.py.
+
+The payee is the member that releases. Every payment is far above the trim
+line, so every release of the payee carries a claim ladder. Throughout, the
+payee's journal must say, after any stop: each channel record with S4 has bit
+0x40 and its release_ladder (0x00050020) just before it in the same batch,
+for the payment it releases; the payee is paid exactly once per ladder; and
+both ends of both channels agree, every sat accounted for.
+
+1. A payment: the release batch holds [release_ladder, S4 with 0x40]; the
+   ladder's fields are those of 9.2a (kind 1, the payment's hash, n, the
+   index, L rungs of 1 to 384 bytes); the payee logs chan-ladder-saved and,
+   at its next start, chan-ladder.
+2. The crash matrix of the release: the payee stopped at each point of the
+   release in turn: --test-crash-after-record 00050020 (the ladder's batch
+   durable, the fulfil not sent), --test-kill-after-send fulfill:1 (the
+   fulfil gone), then SIGKILL (--test-kill-at K) and a power cut
+   (--test-power-cut-at K) before every storage write, sync and rename of a
+   payee started anew and paid, K = 1, 2, ... until a run is paid without
+   being stopped. After each stop the payee starts again with no hook: the
+   invariant above holds, and the payment arrives. The sweep must have
+   stopped the payee both before the ladder's batch was durable and after it.
+3. A failing journal write (--test-storage-fail-at K) and a failing sync
+   (--test-sync-fail-at K) for every append and batch of a paid payee, K = 1,
+   2, ...: the release goes ahead only with its ladder durable (the
+   invariant), and the payment arrives once the payee is started again.
+4. Replay: on copies of the payee's folder as it stood just before the
+   release batch (its earlier batches appended again, --test-append-batch),
+   the release batch appended unchanged starts (the control), and each of: a
+   ladder alone in its batch, the S4 without its ladder (bit 0x40 kept), the
+   two in the other order, the ladder twice before the S4, the release batch
+   twice (a replay: corrupt, the payment already released), a rung byte
+   flipped, a rung dropped, the rungs one byte short, another n, another
+   index, another hash, another channel, stops the start as corrupt; an
+   unknown kind (2) or unknown even field stops it with version_mismatch,
+   naming the record; an unknown odd field is skipped. The S4 without its
+   ladder and without bit 0x40 starts, as every journal before J-1.
+
+Usage: j1_release.py <gazpacho-test> <workdir> [step | replay]"""
+import os
+import shutil
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import composite as C  # noqa: E402
+from gzp_harness import Checks, Proc, cmd, dump_journal, kill_all, peer_id  # noqa: E402
+from journal_sparse import enc_tlv, tlv  # noqa: E402
+
+check = Checks()
+FUND = 300000
+AMOUNT = 20000                     # far above the trim line: every release carries a ladder
+u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
+REC_J1 = 0x00050020                # spec/journal.md 9.2a release_ladder
+REC_S4_TYPE = 0x0005000e           # chanpart.c rec_type: the channel record of a batch with S4
+F_S4, F_J1 = 0x10, 0x40            # gazpacho/channel_engine.h GZ_CHE_REC_S4, GZ_CHE_REC_J1
+EXIT_VERSION = 9                   # program/gzp.h GZP_EXIT_VERSION
+CHAN_SNAP = set(range(0x00050006, 0x00050016, 2))
+
+
+def flags_of(f):
+    return struct.unpack(">I", f[4])[0] if 4 in f and len(f[4]) == 4 else 0
+
+
+def rungs(b):
+    """Field 16's rungs, or None if they do not fill it exactly."""
+    if not b:
+        return None
+    n, at, out = b[0], 1, []
+    for _ in range(n):
+        if at + 2 > len(b):
+            return None
+        ln = struct.unpack(">H", b[at:at + 2])[0]
+        if not 1 <= ln <= 384 or at + 2 + ln > len(b):
+            return None
+        out.append(b[at + 2:at + 2 + ln])
+        at += 2 + ln
+    return out if at == len(b) and 1 <= n <= 80 else None
+
+
+def enc_rungs(rs):
+    return bytes([len(rs)]) + b"".join(struct.pack(">H", len(r)) + r for r in rs)
+
+
+def ladders(journal):
+    """(batches with a release, ladders, problems) of a journal: every S4 must carry bit 0x40 and its ladder just
+    before it, of the same channel."""
+    releases, lads, bad = 0, [], []
+    for e in journal:
+        if e[0] != "BTCH":
+            continue
+        recs = e[3]
+        for i, (t, b) in enumerate(recs):
+            if t == REC_J1:
+                f = tlv(b)
+                lads.append(f)
+                nxt = tlv(recs[i + 1][1]) if i + 1 < len(recs) and recs[i + 1][0] in CHAN_SNAP else None
+                if nxt is None or flags_of(nxt) & (F_S4 | F_J1) != F_S4 | F_J1 or nxt.get(2) != f.get(2):
+                    bad.append("ladder at %d/%d not followed by its S4" % (e[1], e[2]))
+            elif t in CHAN_SNAP and flags_of(tlv(b)) & F_S4:
+                releases += 1
+                prev = recs[i - 1][0] if i > 0 else None
+                if not flags_of(tlv(b)) & F_J1 or prev != REC_J1:
+                    bad.append("S4 at %d/%d without its ladder" % (e[1], e[2]))
+    return releases, lads, bad
+
+
+def main():
+    exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    # "replay": steps 1 and 4 alone (the load's checks; the mutants of tests/node/mutants.d/j1.txt marked untested)
+    step = 0 if sys.argv[3:4] == ["replay"] else int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    shutil.rmtree(work, ignore_errors=True)
+    logs = os.path.join(work, "logs")
+    os.makedirs(logs)
+    procs = []
+    try:
+        run(exe, work, logs, procs, step)
+    finally:
+        kill_all(procs)
+    return check.result("j1_release", logs)
+
+
+def run(exe, work, logs, procs, step):
+    common = ["--no-chain", "--no-interface", "--test-commands", "--test-pay-live"]
+    hc = Proc("host", [exe, "--data-dir", os.path.join(work, "host"), "--role", "host", "--listen", "127.0.0.1:0",
+                       "--name", "hostj1"] + common, logs, stdin=True)
+    procs.append(hc)
+    hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
+    port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
+
+    def member_args(folder, extra=()):
+        return [exe, "--data-dir", os.path.join(work, folder), "--role", "member", "--name", folder] + common + \
+            ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%s" % (hkey, port)] + list(extra)
+
+    def member_proc(name, folder, extra=(), wait=True):
+        p = Proc(name, member_args(folder, extra), logs, stdin=True)
+        procs.append(p)
+        if wait:
+            check(p.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None, "%s connects" % name)
+        return p
+
+    def keys(p, role, scope, index, c):
+        mark = p.mark()
+        p.send(cmd(C.CH_KEYS, (12, scope), (14, index), (16, c)))
+        m = p.wait_for(r"node-log (chan-keys role=%s .*)" % role, start=mark)
+        return C.fields(m.group(1)) if m else None
+
+    def bp(k):
+        return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
+
+    def open_channel(mp, name, scope, c, fund):
+        index, cc = struct.pack(">I", 3), struct.pack(">I", c)
+        hk, mk = keys(hc, "host", scope, index, cc), keys(mp, "member", scope, index, cc)
+        mkey = mp.wait_for(r"member key=([0-9a-f]{66})").group(1)
+        mm = mp.mark()
+        mp.send(cmd(C.SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, C.FEE_CAP, 0, 0, 0, 0, 0)),
+                    (14, struct.pack(">I", 0))))
+        check(mp.wait_for(r"command-result .*status=200", start=mm, timeout=10) is not None,
+              "%s saves conditions" % name)
+        extra = [(30, u64(fund))] if fund else []
+        mm, hm = mp.mark(), hc.mark()
+        mp.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, cc),
+                    (20, bytes.fromhex(hk["factory"])), (22, bp(hk)), *extra))
+        mo = mp.wait_for(r"node-log chan-opened channel=(\w+) role=member", start=mm)
+        hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, cc),
+                    (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
+                    (26, bytes.fromhex(mk["payout"])), *extra))
+        if not mo:
+            check(False, "%s's channel opens" % name)
+            return None
+        chan = mo.group(1)
+        ok = hc.wait_for(r"node-log chan-own channel=%s n=0" % chan, start=hm, timeout=20) is not None and \
+            mp.wait_for(r"node-log chan-signed-other channel=%s n=0" % chan, start=mm, timeout=20) is not None
+        check(ok, "%s's channel: commitment 0 on both sides" % name)
+        return chan
+
+    pa = member_proc("payer", "payer")
+    pb = member_proc("payee", "payee")
+    ca = open_channel(pa, "payer", bytes([0x42]) * 32, 7, FUND)
+    cb = open_channel(pb, "payee", bytes([0x42]) * 32, 8, 0)
+    if not (ca and cb):
+        return
+    state = {"pa": pa, "pb": pb, "paid": 0}
+    # the payee's folder at its channel's opening, for step 4
+    pb.stop()
+    shutil.copytree(os.path.join(work, "payee"), os.path.join(work, "payee-open"))
+    state["pb"] = pb = member_proc("payee-0", "payee")
+
+    def status(p, chan):
+        mark = p.mark()
+        try:
+            p.send(cmd(C.CH_STATUS, (12, bytes.fromhex(chan))))
+        except (BrokenPipeError, OSError):
+            return {}
+        m = p.wait_for(r"node-log (chan-status .*)", start=mark, timeout=10)
+        C.wait_results(p, mark, 1)
+        return C.fields(m.group(1)) if m else {}
+
+    def balances():
+        return (int(status(state["pa"], ca).get("member_balance", -1)), int(status(hc, ca).get("member_balance", -1)),
+                int(status(state["pb"], cb).get("member_balance", -1)), int(status(hc, cb).get("member_balance", -1)))
+
+    def settled(timeout=60):
+        end, got = time.time() + timeout, None
+        while time.time() < end:
+            got = balances()
+            if got[0] == got[1] and got[2] == got[3] and got[0] + got[2] == FUND:
+                return got
+            time.sleep(0.3)
+        return got
+
+    def call(p, code, *args):
+        mark = p.mark()
+        p.send(cmd(code, *args))
+        r = C.wait_results(p, mark, 1)
+        return mark, (r[0] if r else None)
+
+    def ask(amount=AMOUNT):
+        """Payment of `amount`, payer to payee, asked for; True once the payer has sent it."""
+        end = time.time() + 60
+        while True:
+            im, r = call(state["pb"], C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600)))
+            if not state["pb"].wait_for(r"node-log pay-refused reason=host_offline", start=im, timeout=0.5) or \
+                    time.time() > end:
+                break
+            time.sleep(0.5)
+        dec = state["pb"].wait_for(r"node-log pay-test-invoice decoded=([0-9a-f]{342})", start=im, timeout=5)
+        if not (r and r[0] == 201 and dec):
+            return False
+        inv = bytes.fromhex(dec.group(1))
+        end = time.time() + 60
+        while True:
+            sm, r = call(state["pa"], C.PAY_SEND, (12, inv), (14, u64(10000)), (16, u64(amount)),
+                         (18, u64(amount + 10)))
+            if not state["pa"].wait_for(r"node-log pay-refused reason=host_offline", start=sm, timeout=0.5) or \
+                    time.time() > end:
+                break
+            time.sleep(0.5)
+        return r is not None and r[0] == 202
+
+    def dump(folder):
+        return dump_journal(os.path.join(work, folder), exe)
+
+    def invariant(why):
+        """The payee stopped: its journal's releases each with their ladder, and the payee paid once per ladder."""
+        rel, lads, bad = ladders(dump("payee"))
+        check(not bad, "%s: every release with its ladder, just before it (%s)" % (why, bad[:3]))
+        check(rel == len(lads), "%s: as many ladders as releases (%d, %d)" % (why, len(lads), rel))
+        return rel, lads
+
+    # 1. one payment: the release batch
+    now = settled()
+    check(now == (FUND, FUND, 0, 0), "1: the opening balances (%s)" % (now,))
+    pm = pb.mark()
+    check(ask(), "1: the payer sends a payment")
+    got = settled()
+    check(got == (FUND - AMOUNT, FUND - AMOUNT, AMOUNT, AMOUNT), "1: paid exactly, all four ends (%s)" % (got,))
+    m = pb.wait_for(r"node-log chan-ladder-saved channel=%s id=(\d+) n=(\d+) rungs=(\d+) top=([0-9a-f]{64})" % cb,
+                    start=pm, timeout=10)
+    check(m is not None and int(m.group(3)) >= 1, "1: the payee logs the ladder saved with the release")
+    pb.stop()
+    pre_rel = dump("payee")
+    rel, lads, bad = ladders(pre_rel)
+    check(rel == 1 and len(lads) == 1 and not bad, "1: one release, one ladder, just before it (%d, %d, %s)"
+          % (rel, len(lads), bad))
+    if lads:
+        f = lads[0]
+        rs = rungs(f.get(16, b""))
+        check(set(f) == {2, 4, 6, 8, 10, 12, 14, 16} and f[4] == b"\x01" and len(f[2]) == 32 and len(f[6]) == 8 and
+              len(f[8]) == 32 and len(f[10]) == 8 and len(f[12]) == 32 and len(f[14]) == 1 and rs is not None,
+              "1: the ladder's fields are 9.2a's, kind 1, the rungs filling field 16 (%s)" % sorted(f))
+        check(m is not None and rs is not None and int(m.group(3)) == len(rs) and
+              int(m.group(2)) == int.from_bytes(f[10], "big") and int(m.group(1)) == int.from_bytes(f[6], "big"),
+              "1: the log and the record agree (id, n, L)")
+    state["pb"] = member_proc("payee-1", "payee")
+    check(state["pb"].wait_for(r"node-log chan-ladder channel=%s id=\d+ n=\d+ rungs=\d+ top=[0-9a-f]{64}" % cb,
+                               timeout=20) is not None, "1: the start reads the ladder back and logs it")
+    state["paid"] = 1
+
+    # 2 and 3. stops at each point of the release
+    kinds = {}
+
+    def stopped_run(name, hook, dies=None):
+        """The payee started with `hook` and paid; it may stop. Then started with no hook: the invariant, and every
+        payment arrived. Returns how the run ended: 'none' (paid, never stopped), 'early' (stopped before it was
+        asked to pay), 'before' (stopped before this payment's ladder was durable), 'after' (after)."""
+        state["pb"].stop()
+        state["pb"] = p = member_proc("payee-%s" % name, "payee", hook, wait=False)
+        m = p.wait_for(r"connected peer=%s|test-kill before=\S+" % peer_id(hkey), timeout=30)
+        asked = False
+        if m is not None and m.group(0).startswith("connected"):
+            try:
+                asked = ask()
+            except (BrokenPipeError, OSError):
+                asked = False
+        code = p.exit_code(20) if p.p.poll() is not None or not asked else None
+        if code is None:
+            end = time.time() + 30
+            while time.time() < end and p.p.poll() is None:
+                got = balances()
+                if got[2] == AMOUNT * (state["paid"] + 1) and got[2] == got[3]:
+                    break
+                time.sleep(0.3)
+            alive = p.p.poll() is None
+            p.stop()
+        else:
+            alive = False
+        rel_stop, _ = invariant("%s (as stopped)" % name)
+        how = "none" if alive else ("early" if not asked else ("after" if rel_stop > state["paid"] else "before"))
+        if dies is not None:
+            check(not alive, "%s: the payee stops at the hook" % name)
+        state["pb"] = member_proc("payee-%s-again" % name, "payee")
+        if asked or not alive:
+            state["paid"] += 1 if asked else 0
+        got = settled(90)
+        check(got[0] == got[1] and got[2] == got[3] and got[2] == AMOUNT * state["paid"],
+              "%s (%s): started again, the payment arrived exactly, both ends agree (%s, %d payments)"
+              % (name, how, got, state["paid"]))
+        state["pb"].stop()
+        rel, lads = invariant("%s (after the start)" % name)
+        check(rel == state["paid"], "%s: one release and one ladder per payment (%d, %d)" % (name, rel, state["paid"]))
+        state["pb"] = member_proc("payee-%s-next" % name, "payee")
+        settled(30)
+        kinds.setdefault(hook[0] if hook else "", []).append(how)
+        return how
+
+    if step == 0:
+        state["pb"].stop()
+        replay(exe, work, logs, procs, member_args, pre_rel, cb)
+        return
+    # the named points: the ladder's batch durable (the fulfil not sent), then the fulfil gone
+    how = stopped_run("crash-after-ladder", ["--test-crash-after-record", "%08x" % REC_J1], dies=True)
+    check(how == "after", "2: stopped once the ladder's batch is durable (%s)" % how)
+    how = stopped_run("kill-after-fulfil", ["--test-kill-after-send", "fulfill:1"], dies=True)
+    check(how == "after", "2: stopped once the fulfil is gone, its ladder already durable (%s)" % how)
+
+    def sweep(hook, limit):
+        k, seen = 0, []
+        while k < limit:
+            k += step
+            how = stopped_run("%s-%d" % (hook.strip("-"), k), [hook, str(k)])
+            seen.append(how)
+            if how == "none":
+                break
+        return seen
+
+    for hook in ("--test-kill-at", "--test-power-cut-at"):
+        seen = sweep(hook, 400)
+        check("none" in seen, "2 %s: the sweep reaches a run that is paid without a stop (%d runs)" % (hook, len(seen)))
+        check("before" in seen and "after" in seen,
+              "2 %s: the sweep stops the payee before the ladder's batch is durable and after (%s)"
+              % (hook, sorted(set(seen))))
+    for hook in ("--test-storage-fail-at", "--test-sync-fail-at"):
+        seen = sweep(hook, 200)
+        check("none" in seen, "3 %s: the sweep reaches a run with no fault left (%d runs)" % (hook, len(seen)))
+
+    # 4. replay
+    state["pb"].stop()
+    replay(exe, work, logs, procs, member_args, pre_rel, cb)
+
+
+def replay(exe, work, logs, procs, member_args, journal, cb):
+    """journal: the payee's journal after its first payment. The folder as it stood before the release batch is
+    made by appending its batches but that one to a copy of the payee's opening (payee-open)."""
+    src = os.path.join(work, "payee-open")
+    batches = [e for e in journal if e[0] == "BTCH"]
+    rel_at = [i for i, e in enumerate(batches) if any(t == REC_J1 for t, _ in e[3])]
+    if not check(len(rel_at) == 1, "4: the release batch found (%s)" % rel_at):
+        return
+    rb = batches[rel_at[0]][3]
+    base = os.path.join(work, "payee-base")
+    if not check(os.path.isdir(src), "4: the payee's folder at its channel's opening was kept"):
+        return
+    shutil.rmtree(base, ignore_errors=True)
+    shutil.copytree(src, base)
+    have = len([e for e in dump_journal(base, exe) if e[0] == "BTCH"])
+    for e in batches[have:rel_at[0]]:
+        C.append_batch(os.path.join(base, "journal.standin"), e[3])
+    i_j1 = [i for i, (t, _) in enumerate(rb) if t == REC_J1][0]
+    j1 = tlv(rb[i_j1][1])
+    s4 = rb[i_j1 + 1]
+    rs = rungs(j1[16])
+
+    def with_(**kw):
+        g = dict(j1)
+        for k, v in kw.items():
+            g[int(k[1:])] = v
+        return (REC_J1, enc_tlv(g))
+
+    def flip(b, at):
+        return b[:at] + bytes([b[at] ^ 1]) + b[at + 1:]
+
+    s4f = tlv(s4[1])
+    s4_noflag = (s4[0], enc_tlv({**s4f, 4: struct.pack(">I", flags_of(s4f) & ~F_J1)}))
+    before, after = rb[:i_j1], rb[i_j1 + 2:]
+    whole = list(rb)
+    one = lambda *x: [before + list(x) + after]  # noqa: E731
+    cases = [
+        ("control", [whole], "start"),
+        ("ladder-alone", [[rb[i_j1]], before + [s4] + after], "corrupt"),
+        ("s4-without-ladder", one(s4), "corrupt"),
+        ("reordered", one(s4, rb[i_j1]), "corrupt"),
+        ("ladder-twice", one(rb[i_j1], rb[i_j1], s4), "corrupt"),
+        ("replayed", [whole, whole], "corrupt"),
+        ("rung-byte", one(with_(f16=enc_rungs([flip(rs[0], len(rs[0]) // 2)] + rs[1:])), s4), "corrupt"),
+        ("rung-sig", one(with_(f16=enc_rungs(rs[:-1] + [flip(rs[-1], 100)])), s4), "corrupt"),
+        ("rung-dropped", one(with_(f16=enc_rungs(rs[:-1])), s4), "corrupt"),
+        ("rungs-short", one(with_(f16=j1[16][:-1]), s4), "corrupt"),
+        ("other-n", one(with_(f10=u64(int.from_bytes(j1[10], "big") + 1)), s4), "corrupt"),
+        ("other-index", one(with_(f14=bytes([j1[14][0] + 1])), s4), "corrupt"),
+        ("other-hash", one(with_(f8=flip(j1[8], 0)), s4), "corrupt"),
+        ("other-channel", one(with_(f2=flip(j1[2], 31)), s4), "corrupt"),
+        ("kind-2", one(with_(f4=b"\x02"), s4), "version"),
+        ("even", one((REC_J1, enc_tlv({**j1, 18: b"\x01"})), s4), "version"),
+        ("odd", one((REC_J1, enc_tlv({**j1, 19: b"\x01"})), s4), "start"),
+        ("before-j1", one(s4_noflag), "start"),
+    ]
+    for why, add, want in cases:
+        folder = "payee-r-%s" % why
+        dst = os.path.join(work, folder)
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(base, dst)
+        for b in add:
+            C.append_batch(os.path.join(dst, "journal.standin"), b)
+        p = Proc(folder, member_args(folder), logs, stdin=True)
+        procs.append(p)
+        if want == "start":
+            ok = p.wait_for(r"start steps=\d+", timeout=30) is not None and \
+                p.find(r"chan-resumed")[0] is not None and p.find(r"start-storage-corrupt")[0] is None
+            check(ok, "4 %s: loads and the start finishes" % why)
+            lad = p.find(r"node-log chan-ladder channel=%s " % cb)[0]
+            check((lad is not None) == (why != "before-j1"),
+                  "4 %s: the ladder %s at the start" % (why, "logged" if why != "before-j1" else "absent"))
+        elif want == "corrupt":
+            m = p.wait_for(r"node-error engine=0x[0-9a-f]{4} status=corrupt", timeout=30)
+            check(m is not None and p.wait_for(r"start-storage-corrupt", timeout=10) is not None,
+                  "4 %s: the start stops as corrupt" % why)
+            check(p.find(r"ready incarnation|start-version-mismatch|chan-resumed")[0] is None,
+                  "4 %s: not ready, not a version mismatch, nothing resumed" % why)
+        else:
+            m = p.wait_for(r"start-version-mismatch record=0x%08x field=(\d+) " % REC_J1, timeout=30)
+            code = p.stop(30)
+            check(m is not None and code == EXIT_VERSION and m.group(1) == ("4" if why == "kind-2" else "18"),
+                  "4 %s: version_mismatch naming the record and field, exit %d (%s, %s)"
+                  % (why, EXIT_VERSION, m.group(1) if m else None, code))
+        p.stop()
+        shutil.rmtree(dst, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
