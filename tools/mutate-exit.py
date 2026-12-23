@@ -60,10 +60,15 @@ TEST_OBJ = {"exit_engine": "obj", "exit_force": "force_obj", "exit_cycle": "cycl
 
 def units(path):
     """The tests a mutant of PATH (a file under core/exit) runs, in order."""
-    return {"exit_force.c": ["exit_force"],
-            "exit_cycle.c": ["exit_cycle", "exit_hostpath", "exit_engine"],
-            "exit_hostpath.c": ["exit_hostpath"],
-            "exit_solo.c": ["exit_solo"]}.get(path, ["exit_engine"])
+    run = {"exit_force.c": ["exit_force"],
+           "exit_cycle.c": ["exit_cycle", "exit_hostpath", "exit_engine"],
+           "exit_hostpath.c": ["exit_hostpath"],
+           "exit_solo.c": ["exit_solo"],
+           "exit_engine.c": ["exit_engine"],
+           "exit_bundle.c": ["exit_engine"]}
+    if path not in run:   # a new file's mutants would silently run against the wrong test
+        sys.exit("NOT BUILT: tools/mutate-exit.py units(): no tests named for core/exit/%s" % path)
+    return run[path]
 
 
 def cfg_targets(root=ROOT):
@@ -134,6 +139,8 @@ def load():
 
 
 def config(path):
+    if not os.path.isfile(path):
+        sys.exit("NOT BUILT: no %s (configure the build first)" % path)
     cfg = {}
     with open(path) as f:
         for line in f:

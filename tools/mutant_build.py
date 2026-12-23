@@ -109,6 +109,8 @@ class Registry:
     """The targets and tests of the configured build BUILD."""
 
     def __init__(self, build, rerun=True):
+        if not build:   # an empty path would be the working folder: never configure the source tree in place
+            raise SystemExit("NOT BUILT: no build directory given")
         self.build = os.path.abspath(build)
         index = self._index()
         if index is None and rerun:

@@ -54,7 +54,14 @@ result.json, which the summary job merges.
       a job that did not succeed counts in the headline, even if it wrote no
       result.json. A broken runner (a shard whose tool ran no mutant: its
       preparation or its unmutated baseline failed) is named first, as an
-      error annotation too, and makes the summary exit 1.
+      error annotation too, and makes the summary exit 1. So does each of
+      these, with its own headline and annotation: a shard that did not run
+      to its end (a timeout, or a shard of the plan's mutation matrix with
+      no result); a mutant that did not compile or link; an untriaged
+      surviving mutant (on a pull request, GITHUB_EVENT_NAME=pull_request,
+      only a notice, as the smoke set's shards pass with survivors); a shard
+      that failed for another reason; a job that did not succeed. A green
+      summary means none of these happened.
 
 A tool's list is its main file, then the *.txt files of the folder named
 after it (tests/exit/exit_mutants.txt, then tests/exit/exit_mutants.d/*.txt in
@@ -272,6 +279,31 @@ def list_entries(src, tool):
                 out.append(dict(name=parts[0].strip(), path=os.path.join(t["base"], parts[1].strip()) if t["base"]
                                 else parts[1].strip(), old=un(parts[2]), nth=int(parts[4]) if len(parts) == 5 else 0,
                                 list=lst, line=no))
+    return out
+
+
+# A list entry whose mutant is refused at compile time on purpose (its very
+# point is that the compiler rejects it), on a line of its own:
+#     # expected not to compile NAME: why
+# (tools/mutant_lists.py expected_no_build, which the runners read; this file
+# cannot import it). The runners print such a mutant EXPECTED-NO-BUILD: it is
+# counted as "refused" and does not fail the shard. A mark that names no
+# mutant fails the lists check; a marked mutant that builds fails its shard.
+REFUSED_MARK = "# expected not to compile "
+
+
+def refusal_marks(src, tool):
+    """{name: (why, "list:line")} of the tool's list (and its folder)."""
+    t = TOOLS[tool]
+    out = {}
+    if not t.get("list") or not os.path.exists(os.path.join(src, t["list"])):
+        return out
+    for lst in list_files(src, t["list"]):
+        with open(os.path.join(src, lst), encoding="utf-8") as f:
+            for no, line in enumerate(f, 1):
+                if line.startswith(REFUSED_MARK):
+                    name, _, why = line[len(REFUSED_MARK):].rstrip("\n").partition(":")
+                    out[name.strip()] = (why.strip(), "%s:%d" % (lst, no))
     return out
 
 
@@ -598,7 +630,7 @@ def cmd_lists(args):
     src, out = os.path.abspath(args[0]), os.path.abspath(args[1])
     os.makedirs(out, exist_ok=True)
     start = time.time()
-    bad, checked, lines = [], 0, []
+    bad, checked, lines, marks = [], 0, [], []
     for tool, t in TOOLS.items():
         if not os.path.exists(os.path.join(src, t["script"])):
             lines.append("%-14s not on this ref" % tool)
@@ -623,6 +655,11 @@ def cmd_lists(args):
                     where = locate(src, e["path"], e["old"], e["nth"])
                     if not isinstance(where, tuple):
                         bad.append((tool, e["name"], "%s:%d: %s" % (e["list"], e["line"], where)))
+                for name, (why, at) in sorted(refusal_marks(src, tool).items()):
+                    if name not in seen:
+                        bad.append((tool, name, "%s: '# expected not to compile' names no mutant of the list" % at))
+                    else:   # every mark is shown, so that adding one is seen in review
+                        marks.append("refused at compile time: %s %s (%s): %s" % (tool, name, at, why))
                 lines.append("%-14s %d listed, %d do not apply" % (tool, len(entries), len(bad) - n0))
             elif tool == "signing-rules":
                 variants = signing_module(src).rule_variants(src)
@@ -648,6 +685,7 @@ def cmd_lists(args):
         except Exception as e:
             bad.append((tool, "-", "cannot read its mutants: %s: %s" % (type(e).__name__, e)))
             lines.append("%-14s cannot read its mutants" % tool)
+    lines += marks
     for b in bad:
         lines.append("NOT APPLIED %s %s: %s" % b)
     lines.append("%d listed mutants checked, %d do not apply" % (checked, len(bad)))
@@ -1067,6 +1105,9 @@ def mutate(src, tool, shard, of, out, o):
         f.write("".join("%s\t%s\n" % (tool, s) for s in surv))
     problems = other_problems(log_text + "\n" + text, t.get("generated", False))
     nc, nl = not_built(tool_output(log_text))
+    refused = REFUSED_LINE.findall(tool_output(log_text))
+    marked = refusal_marks(src, tool) if t.get("list") else {}
+    built_marked = [n for n in names if n in marked and n not in refused]
     # A tool that passes may still print untriaged survivors (one that only
     # reports them, such as signing-mutants.py or the journal's).
     broken = None
@@ -1080,6 +1121,10 @@ def mutate(src, tool, shard, of, out, o):
         problems = True
         note = ("%d mutants not compiled, %d not linked: they test nothing (a mutant the list expects not to build "
                 "is marked '# expected not to compile NAME: why')" % (nc, nl) + ("; " + note if note else ""))
+    if not broken and rc is not None and built_marked:
+        problems = True
+        note = ("marked '# expected not to compile' but not refused by the compiler (drop or fix the mark): %s"
+                % ", ".join(built_marked) + ("; " + note if note else ""))
     if rc is None:
         status = "timeout"
     elif broken:
@@ -1092,13 +1137,17 @@ def mutate(src, tool, shard, of, out, o):
         status = "ok"
     write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard, of=of,
                  status=status, exit=rc, mutants=len(names), survivors=len(surv), seconds=round(time.time() - start),
-                 note=note, not_compiled=nc, not_linked=nl)
+                 note=note, not_compiled=nc, not_linked=nl, refused=len(refused))
     return {"ok": 0, "survivors": SURVIVORS_ONLY}.get(status, 1)
 
 
 # The runners' line for a mutant that did not compile or link
 # (tools/mutant_lists.py not_built): never a kill; a shard with one fails.
 NOT_BUILT_LINE = re.compile(r"^\s*(NOT-COMPILED|NOT-LINKED)\s", re.M)
+
+
+# A mutant its list marks as refused at compile time, which did not build.
+REFUSED_LINE = re.compile(r"^\s*EXPECTED-NO-BUILD\s+(\S+)", re.M)
 
 
 def not_built(text):
@@ -1266,8 +1315,9 @@ def cmd_summary(args):
             with open(os.path.join(root, "survivors.txt"), errors="replace") as f:
                 survivors.extend(l.rstrip("\n") for l in f if l.strip())
     unproven = [(r, m) for r, m in covered if m not in node_killed]
-    for r, m in unproven:
-        survivors.append("signing-rules\t%s (its node mutant %s was not killed in this run)" % (r, m))
+    unproven_lines = ["signing-rules\t%s (its node mutant %s was not killed in this run)" % (r, m)
+                      for r, m in unproven]
+    survivors.extend(unproven_lines)
     results.sort(key=lambda r: (r.get("kind", ""), r.get("tool", ""), r.get("name", "")))
     bad = [r for r in results if r.get("status") != "ok"]
     jobs_bad = sorted(k for k, v in needs.items() if v.get("result") not in ("success", "skipped"))
@@ -1282,6 +1332,19 @@ def cmd_summary(args):
         for t in tools:   # an annotation on the run's page, not only in the table
             first = next(r for r in broken if (r.get("tool") or r.get("name")) == t)
             print("::error title=broken mutation runner %s::%s" % (t, (first.get("note") or "")[:200]))
+    # The other causes of a red summary (fix round 2 of #380): a green summary
+    # means every planned shard ran to its end, no runner was broken (above),
+    # every mutant built, no untriaged survivor, no other failed shard, and
+    # every job succeeded. Each has its own headline and annotation.
+    causes = summary_causes(results, survivors, needs, broken,
+                            os.environ.get("GITHUB_EVENT_NAME") == "pull_request", unproven_lines)
+    for title, head, rows in causes:
+        lines += ["**%s** %s (the summary fails):" % (title.upper() + ":", head), ""]
+        lines += ["- " + r for r in rows] + [""]
+        print("::error title=%s::%s" % (title, "; ".join(rows)[:200]))
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and survivors:
+        print("::notice::%d surviving mutants on a pull request's smoke set (listed below; a nightly fails on them)"
+              % len(survivors))
     lines.append("%d shards: %d ok, %d with surviving mutants only, %d failed or stopped (%d of them broken "
                  "runners); %d surviving mutants." % (len(results), len(results) - len(bad), len(only),
                                                       len(bad) - len(only), len(broken), len(survivors)))
@@ -1290,13 +1353,14 @@ def cmd_summary(args):
         lines.append("**Not successful: %s.** A job that fails before it writes a result (in Configure or Build, "
                      "say) is counted here, not in the table." % ", ".join(
                          "%s (%s)" % (k, needs[k].get("result")) for k in jobs_bad))
-    lines += ["", "| Shard | Status | Exit | Mutants | Survivors | Not compiled / not linked | Minutes |",
+    lines += ["", "| Shard | Status | Exit | Mutants | Survivors | Not compiled / not linked / refused | Minutes |",
               "|---|---|---|---|---|---|---|"]
     for r in results:
         lines.append("| %s | %s | %s | %s | %s | %s | %.0f |" % (
             r.get("name"), r.get("status"), r.get("exit"), "" if r.get("mutants") is None else r.get("mutants"),
             "" if r.get("kind") != "mutation" else r.get("survivors"),
-            "" if r.get("kind") != "mutation" else "%s / %s" % (r.get("not_compiled", "?"), r.get("not_linked", "?")),
+            "" if r.get("kind") != "mutation" else "%s / %s / %s" % (
+                r.get("not_compiled", "?"), r.get("not_linked", "?"), r.get("refused", "?")),
             (r.get("seconds") or 0) / 60.0))
     notes = [r for r in results if r.get("note")]
     if notes:
@@ -1321,7 +1385,71 @@ def cmd_summary(args):
         with open(step, "a") as f:
             f.write(text)
     print(text)
-    return 1 if unproven or broken else 0
+    return 1 if broken or causes else 0
+
+
+# The jobs of deep-checks.yml whose shards upload "deep-<job>[-...]" artifacts.
+def job_of(artifact, jobs):
+    """The job (of JOBS) whose artifact ARTIFACT (a path under the results) is,
+    or None: the longest job name J with a top folder deep-J or deep-J-..."""
+    top = artifact.replace(os.sep, "/").split("/")[0]
+    hits = [j for j in jobs if top == "deep-" + j or top.startswith("deep-" + j + "-")]
+    return max(hits, key=len) if hits else None
+
+
+def summary_causes(results, survivors, needs, broken, pull_request, unproven=()):
+    """[(title, headline, rows)]: every reason, other than a broken runner, why
+    the summary fails. RESULTS: the result.json contents (with "artifact");
+    SURVIVORS: the untriaged survivors; NEEDS: the jobs' results (with the
+    plan's mutation matrix); PULL_REQUEST: a pull request's smoke set, whose
+    shards pass with survivors only (deep-checks.yml), so they are a notice;
+    UNPROVEN: the signing rules whose node mutant this run did not kill (in
+    SURVIVORS too), which fail a pull request's summary as well."""
+    causes = []
+    # 1. every planned shard ran to its end
+    rows = ["%s: stopped by the time budget" % r.get("name") for r in results if r.get("status") == "timeout"]
+    try:
+        planned = json.loads(needs.get("plan", {}).get("outputs", {}).get("mutation") or "{}").get("include", [])
+    except ValueError:
+        planned = []
+        rows.append("the plan's mutation matrix cannot be read")
+    have = {(r.get("tool"), r.get("shard")) for r in results if r.get("kind") == "mutation"}
+    for m in planned:
+        if (m.get("tool"), m.get("shard")) not in have:
+            rows.append("%s %d/%d: planned, but no result (its job stopped before it wrote one)" % (
+                m.get("tool"), int(m.get("shard", 0)) + 1, int(m.get("of", 1))))
+    if rows:
+        causes.append(("shards that did not run to the end", "their mutants were not all tried", rows))
+    # 2. (broken runners: cmd_summary). 3. every mutant built
+    rows = ["%s: %d not compiled, %d not linked" % (r.get("name"), r.get("not_compiled") or 0,
+                                                    r.get("not_linked") or 0)
+            for r in results if r not in broken and ((r.get("not_compiled") or 0) + (r.get("not_linked") or 0))]
+    if rows:
+        causes.append(("mutants that did not build", "a mutant that does not compile or link tests nothing: repair "
+                       "its list entry (one refused at compile time on purpose is marked '# expected not to compile "
+                       "NAME: why')", rows))
+    # 4. no untriaged survivor
+    # (On a pull request only the signing rules whose node mutant this run did
+    # not kill: they failed the summary before fix round 2 too.)
+    count = list(unproven) if pull_request else survivors
+    if count:
+        causes.append(("untriaged surviving mutants", "%d mutants survived and are not triaged (listed below)"
+                       % len(count), sorted(count)[:20] + (["..."] if len(count) > 20 else [])))
+    # 5. no shard failed for another reason (a mutant that does not apply, a crash, an orphaned triage line)
+    counted = {id(r) for r in broken}
+    rows = ["%s: %s" % (r.get("name"), r.get("note") or "exit %s" % r.get("exit")) for r in results
+            if r.get("status") == "failed" and id(r) not in counted
+            and not ((r.get("not_compiled") or 0) + (r.get("not_linked") or 0))]
+    if rows:
+        causes.append(("failed shards", "these shards failed for another reason (see each log)", rows))
+    # 6. every job succeeded; a job whose own shards already explain it is not repeated
+    explained = {job_of(r["artifact"], needs) for r in results if r.get("status") != "ok" and r.get("artifact")}
+    rows = ["%s (%s)" % (k, v.get("result")) for k, v in sorted(needs.items())
+            if v.get("result") not in ("success", "skipped") and k not in explained]
+    if rows:
+        causes.append(("jobs not successful", "a job that stops before it writes a result (in Configure or Build, "
+                       "say) shows only here", rows))
+    return causes
 
 
 def main():

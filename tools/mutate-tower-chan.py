@@ -142,7 +142,7 @@ def toolchain(b, reg):
             p = t if (t.startswith("-l") or os.path.isabs(t)) else os.path.normpath(os.path.join(chdir, t))
             inputs.append(p)
     if not any(p.endswith("libgazpacho_tower_chan.a") for p in inputs):
-        sys.exit("mutate-tower-chan: the test's link line does not hold libgazpacho_tower_chan.a")
+        sys.exit("NOT BUILT: mutate-tower-chan: the test's link line does not hold libgazpacho_tower_chan.a")
     return inc, inputs
 
 

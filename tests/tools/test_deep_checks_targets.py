@@ -82,6 +82,11 @@ OLD_EXIT = ["test_exit_engine_obj", "test_exit_force_obj", "test_exit_cycle_obj"
 OLD_API = ["test_api_json", "test_api_status", "test_api_server", "test_api_peer", "gz-api-fake",
            "fuzz_api_http", "fuzz_api_json"]
 # The runners that build no chosen set of targets, and why.
+# How each runner that declares build_needs gets its build: "needs" (the
+# runner reads the shared build deep-checks.py prepares) or None (it builds
+# a copy of its own from build_needs).
+PREP = {"chain-watch": "needs", "net": "needs", "exit": "needs", "funding": "needs", "tower": "needs",
+        "tower-chan": "needs", "tree": None, "node": None, "api": None, "keys": None, "signer": None, "onion": None}
 WHOLE = {"storage": "builds the whole tree (prep full); its sources come from its CMakeLists.txt",
          "s5s6": "builds the whole configured tree and runs ctest -R",
          "lock-program": "builds the whole configured tree and runs ctest -R",
@@ -308,6 +313,10 @@ def main():
         if not declared:
             continue
         check(t.get("prep") in ("needs", None), "%s: prep %r (needs, or the tool builds its own copy)" % (tool, t.get("prep")))
+        # Fix round 2 of #380 (L5 of review a): pinned per tool, so that a runner
+        # that reads the shared build cannot lose its preparation unseen.
+        check(tool in PREP and t.get("prep") == PREP[tool], "%s: prep %r, pinned %r" % (tool, t.get("prep"),
+                                                                                       PREP.get(tool, "(none)")))
         if t.get("prep") is None:
             check("mutant_build.Registry(" in text and text.count("build_needs(") >= 2,
                   "%s builds what its build_needs names in its own copy" % tool)
