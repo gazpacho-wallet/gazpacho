@@ -442,7 +442,7 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | The join rule's minimum-R check | not started | SAFE | 1 to 2 (E) |
 | Host's design-2 recovery | not started | SAFE | 3 to 6 (E) |
 | Spec markers and labels | not started | SAFE | 1 to 2 (E) |
-| The upstream comparison reviewed; each class (ii) row fixed or ruled (X-2's two spends with signer checks and tests, the tower's stored scan floor and pruned-node check, the exit plan's signature check at load; D-upcmp-2) | #upcmp (this comparison, draft) | SAFE | 2 to 4 (E; judged against the claim delay term's 2 to 4) |
+| The upstream comparison reviewed; each class (ii) row fixed or ruled (X-2's two spends with signer checks and tests, the tower's stored scan floor and pruned-node check, the exit plan's signature check at load; D-upcmp-2) | #387 (this comparison, draft) | SAFE | 2 to 4 (E; judged against the claim delay term's 2 to 4) |
 | **M4** | | | **36.5 to 73.5** |
 
 **4. Owner rulings:** 29 ((b) against (b′), #363), 30 to 34 (#350's questions), 35 (no automatic outbidding of a hold, re-read under ruling 9's rule). Assumed: 28 (R at the recommended option). Decided: 36 (payout posting on), 37 (the join rule).
