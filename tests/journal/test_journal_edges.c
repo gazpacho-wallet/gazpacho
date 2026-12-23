@@ -1078,7 +1078,10 @@ static void test_restored_guard_file(void)
  * anyone who can write the file can make such a batch. */
 static void test_forged_record_length(void)
 {
-    static const uint8_t shape[] = {0, 0, 0, 2, 0x7e, 0x57, 0, 1, 0, 0, 0x10, 0, 1, 2, 3, 4};
+    /* Two records; the first claims 10 bytes where 4 are left: more than the payload holds, yet no more
+     * than the payload's length plus the offset reached (a bound written the wrong way round still
+     * refuses a far larger claim). */
+    static const uint8_t shape[] = {0, 0, 0, 2, 0x7e, 0x57, 0, 1, 0, 0, 0, 10, 1, 2, 3, 4};
     uint8_t *p = malloc(sizeof shape);
     memcpy(p, shape, sizeof shape);
     gz_record_t r[2];
