@@ -1134,6 +1134,14 @@ BROKEN = re.compile(
     r"|\bfails on the unmutated\b", re.M)
 
 
+def match_line(text, m):
+    """The whole line of TEXT where match M's text begins (a leading ^ and spaces
+    may have taken blank lines before it)."""
+    at = m.start() + len(m.group(0)) - len(m.group(0).lstrip())
+    end = text.find("\n", at)
+    return text[text.rfind("\n", 0, at) + 1:end if end >= 0 else len(text)]
+
+
 def broken_runner(text, names=None):
     """The first line of TEXT saying the runner ran no mutant (BROKEN), or
     None. With NAMES (the shard's mutants) and TEXT the tool's own output, a
@@ -1141,8 +1149,7 @@ def broken_runner(text, names=None):
     journal tool once died compiling its common objects."""
     m = BROKEN.search(text)
     if m:
-        end = text.find("\n", m.start())
-        return text[text.rfind("\n", 0, m.start()) + 1:end if end >= 0 else len(text)].strip()[:300]
+        return match_line(text, m).strip()[:300]
     if names and "Traceback (most recent call last)" in text and not any(n in text for n in names):
         last = [l.strip() for l in text.splitlines() if l.strip()]
         return ("crashed before any mutant: " + (last[-1] if last else "?"))[:300]
@@ -1162,7 +1169,7 @@ SURVIVORS_ONLY = 3
 
 def other_problems(text, generated=False):
     for m in PROBLEMS.finditer(text):
-        line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.start())]
+        line = match_line(text, m)
         if line.startswith("baseline: every test passes"):
             continue
         if generated and m.group(0).strip() in GENERATED_OK:

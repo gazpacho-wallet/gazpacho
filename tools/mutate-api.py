@@ -148,6 +148,8 @@ def main(argv):
     if code:
         print("the unmutated tests fail; fix them first:\n" + out)
         return 1
+    print("baseline: every test passes on the unmutated tree: the %d tests labelled %s (%s), built from %s" % (
+        len(reg.labelled(LABEL)), LABEL, " ".join(reg.labelled(LABEL)), " ".join(targets)), flush=True)
     expected = mutant_lists.expected_no_build(os.path.join(src, "tests", "api", "mutants.txt"))
     killed, survived, nobuild, bad, verdicts = [], [], [], [], []
     for name, rel, old, new, nth in mutants:

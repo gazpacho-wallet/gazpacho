@@ -114,6 +114,11 @@ for line in OK_LINES:
     check(dc.broken_runner("start\n" + line + "\n") is None, "not a broken runner: %r" % line[:60])
 check(dc.broken_runner("FAIL: the unmutated code does not pass (compile): x") is not None,
       "a broken line with no newline after it")
+# fix round 1 of #380: blank lines before a line (CMake's configure output ends with some) are not part of it
+check(not dc.other_problems("-- Generating done\n\n\nbaseline: every test passes on the unmutated tree\nm1 killed\n"),
+      "a passing baseline after blank lines is not a problem")
+check(dc.broken_runner("-- done\n\n\nFAIL: the unmutated keys tests fail: keys\n") ==
+      "FAIL: the unmutated keys tests fail: keys", "a broken line after blank lines is named whole")
 # The text each tool really prints for a failed baseline is one of these lines.
 for path, needle in [("tools/mutate-storage.py", "FAIL: the unmutated code does not pass"),
                      ("tools/mutate-net.py", "BASELINE FAILS: "), ("tools/mutate-tree.py", "baseline build failed:"),
