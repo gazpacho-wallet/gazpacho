@@ -959,6 +959,15 @@ static void ax_register(void)
     CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, NULL, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0 &&
           ax_pen_zero());
     CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, NULL, 0, 0, pre, claims, &k) == GZ_SG_E_ARG && k == 0);
+    /* no signer at all: refused as malformed, the signer's memory never reached (under UBSan, a member access
+     * through the null signer before the check failed here) */
+    {
+        static const uint8_t vn0[66];
+        gz_sg_ch_signed_t so;
+        CHECK(gz_sg_ch_penalties(NULL, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0);
+        CHECK(gz_sg_ch_claims(NULL, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_E_ARG && k == 0);
+        CHECK(gz_sg_ch_sign_other(NULL, W.member.h, &st, 0, vn0, &so) == GZ_SG_E_ARG);
+    }
 }
 #else
 /* The register compiled without one family (GZ_AX_TEST_DROP, ctests ax_drop_signer_1 and _2): the signer refuses

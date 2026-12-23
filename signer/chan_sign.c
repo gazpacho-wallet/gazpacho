@@ -337,8 +337,8 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
     GZ_AX_LABEL(HOST_COMMIT);   /* spec/safety-rule.md 3b: AX family HOST_COMMIT, signed here (the member's signature on the host's commitment) */
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
-    gz_ch_commit_t *c = &sg->ch_commit;
-    gz_ch_htlc_tx_t *ht = sg->ch_htlc;
+    gz_ch_commit_t *c;
+    gz_ch_htlc_tx_t *ht;
     secp256k1_musig_secnonce sec;
     secp256k1_musig_pubnonce mine, theirs;
     const secp256k1_musig_pubnonce *pn[2];
@@ -355,6 +355,8 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
     gz_sg_err_t e;
     if (out) memset(out, 0, sizeof *out);
     if (!ch || !st || !their_vnonce || !out || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
+    c = &sg->ch_commit;   /* the signer's scratch, reached only once ch says sg is live */
+    ht = sg->ch_htlc;
     ctx = sg->cfg.secp;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     e = ch_state_ok(sg, ch, st);
@@ -603,7 +605,7 @@ gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_s
 {
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
-    gz_ch_penalty_t *pen = sg->ch_pen;
+    gz_ch_penalty_t *pen;
     gz_ch_basepoints_t bp;
     secp256k1_keypair kp, tk;
     secp256k1_xonly_pubkey xq;
@@ -616,6 +618,7 @@ gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_s
     GZ_AX_LABEL(PENALTY);
     if (gz_sg_ax_admit(GZ_AX_PENALTY) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;   /* RULE-SG:AX_REGISTERED, first */
     if (!ch || !st || !secret || !out || !n) return GZ_SG_E_ARG;
+    pen = sg->ch_pen;   /* the signer's scratch, reached only once ch says sg is live */
     ctx = sg->cfg.secp;
     if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
@@ -703,8 +706,8 @@ gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_stat
 {
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
-    gz_ch_commit_t *c = &sg->ch_commit;
-    gz_ch_claim_rung_t *r = sg->ch_claim;
+    gz_ch_commit_t *c;
+    gz_ch_claim_rung_t *r;
     secp256k1_keypair hkp;
     secp256k1_xonly_pubkey hx;
     uint8_t base[32], hsk[32], hpub[33], aux[32], sig[64], h[32];
@@ -715,6 +718,8 @@ gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_stat
     GZ_AX_LABEL(CLAIM);
     if (gz_sg_ax_admit(GZ_AX_CLAIM) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;   /* RULE-SG:AX_REGISTERED, first */
     if (!ch || !st || !secret || !out || !count) return GZ_SG_E_ARG;
+    c = &sg->ch_commit;   /* the signer's scratch, reached only once ch says sg is live */
+    r = sg->ch_claim;
     ctx = sg->cfg.secp;
     if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
