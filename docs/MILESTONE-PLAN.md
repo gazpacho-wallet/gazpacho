@@ -51,7 +51,7 @@ Sizes are builder-days as defined in 0.1 (build only; reviews and fix rounds are
 | M2a | The rest of the balance gate (added) | hold a balance in a test build knowing every listed protection is in code | 45 to 90 | M1 for B0-17; M2's G3 for blob acknowledgements | T |
 | M3 | LH-1, the late-host rule | be paid even when the host publishes its state too late | 25 to 51 | M1 (CE-1); M2 (same files); **LH-1's rulings for the code** | spec A; **code stops until the rulings** |
 | M3a | The separate signer's creation slice S1-A (added) | know a hacked wallet program cannot get a bad factory signed | 27.5 to 38 (quoted) | — | A |
-| M4 | End-date design 2, the exit engine's part 2, payout posting, the join rule's R check | have a solo-tree factory pay them at its end date through the real program, a tower posting the payout if they are away | 34.5 to 69.5 | M3 for the late-host timing (one part); M2 (claim-gates) for the claim delay term | T |
+| M4 | End-date design 2, the exit engine's part 2, payout posting, the join rule's R check | have a solo-tree factory pay them at its end date through the real program, a tower posting the payout if they are away | 36.5 to 73.5 | M3 for the late-host timing (one part); M2 (claim-gates) for the claim delay term | T |
 | M5 | Balances unlocked in test builds, full regtest run | hold and move balances in a regtest factory, with every hostile case due before balances green | 25 to 50, plus run time | M1 to M4 | T |
 | M6 | The owner's final OK (gate (d)) | join a design-2 factory from a release build | 1 to 3 | M5 | **H** (the owner's final OK) |
 | M7a | Slice 2 on signet (P-10) | pay, be paid, be killed mid-payment and leave without the host, on signet | 13 to 28, plus at least one factory term per run | M5 for the runs (test builds); M6 to close | runs A; close after M6 |
@@ -71,7 +71,7 @@ Sizes are builder-days as defined in 0.1 (build only; reviews and fix rounds are
 
 **M1 (2026-12-23):** #354 and #361 are merged, but M1 is **not closed**. The regtests and the decoder's lock-program mutants have since run green in CI on the merged head; one DONE-WHEN line is owed, no provisional merge left. Ruling 4 is OPEN (section 3).
 
-**Total:** about **856.5 to 1,389 builder-days** from today to 1.0 without the timed layer (the owner took it out tentatively, OD-4 of 2026-12-14; ruling 87), about **920.5 to 1,469** with it. **M1 to M5: 179.5 to 347.** (M1 counts only its 1 to 2 still owed, 0.5 and 2 below its planned 1.5 to 4; M4 carries #379's claim delay term, 2 to 4 more. The totals were 855 to 1,387, 919 to 1,467 and 178 to 345 on 2026-12-22, and 857 to 1,391, 921 to 1,471 and 180 to 349 after #379.) Review and fix rounds add about one to two job-days per SAFE builder-day (0.1), so the whole is roughly **1,700 to 4,200 job-days** of builders and reviewers together. `docs/full-scope/README.md` 1 quotes "about **365 builder-days** without the timed layer, about **425** with it" (quoted) for its files 01 to 11 only, excluding many factories (12), JIT (13), and the claim-safety, cover, LH-1, design-2 and signer work of 2026-12 that M1 to M8 and M7f carry; that work is the difference.
+**Total:** about **858.5 to 1,393 builder-days** from today to 1.0 without the timed layer (the owner took it out tentatively, OD-4 of 2026-12-14; ruling 87), about **922.5 to 1,473** with it. **M1 to M5: 181.5 to 351.** (M1 counts only its 1 to 2 still owed, 0.5 and 2 below its planned 1.5 to 4; M4 carries #379's claim delay term, 2 to 4 more, and the upstream comparison's item, 2 to 4 more (D-upcmp-3 of `docs/design-2026-12/UPSTREAM-COMPARE.md`). The totals were 855 to 1,387, 919 to 1,467 and 178 to 345 on 2026-12-22, and 857 to 1,391, 921 to 1,471 and 180 to 349 after #379.) Review and fix rounds add about one to two job-days per SAFE builder-day (0.1), so the whole is roughly **1,700 to 4,200 job-days** of builders and reviewers together. `docs/full-scope/README.md` 1 quotes "about **365 builder-days** without the timed layer, about **425** with it" (quoted) for its files 01 to 11 only, excluding many factories (12), JIT (13), and the claim-safety, cover, LH-1, design-2 and signer work of 2026-12 that M1 to M8 and M7f carry; that work is the difference.
 
 **Critical path in one line** (section 21): **M1 → M2 → M3 → M4's late-host part → M5 → M7a's runs, with M6 → M7e (0.9) → M10 → M11 → M12 → M13 → M14**, with **M3a → M7f ("S1 lands") before M10 and M12**, and beside the path: M2a, M3a, M4's rest, M7b, M7c, M7d and M14's release track from today; M8, M8b and M9 after M7a. M2 and M3 rewrite the same files (the channel engine, the signer's purposes, the tower blob), so they are serial, not parallel.
 
@@ -424,6 +424,7 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 - [ ] **The join rule, first part** (ruling 37, decided): the wallet refuses to join a factory whose host does not cover exits up to the minimum R, with a refusal test that shows the reason on the join screen.
 - [ ] The host's design-2 recovery with a regtest that accounts for every satoshi (roadmap G4).
 - [ ] The owed `[MILESTONE-ONLY]` markers in `spec/exit.md` and `spec/safety-rule.md` and the payout-at-E label (roadmap 4.6) done in a reviewed spec pass.
+- [ ] **The upstream comparison** (`docs/design-2026-12/UPSTREAM-COMPARE.md`, owner D-chat-29): the comparison reviewed; each class (ii) row fixed or ruled. Here, before balances unlock in test builds, because its row X-2 (a member's timed-out outgoing payment is never reclaimed on chain, against `spec/exit.md` P-1 step 5) is a safety defect (D-upcmp-1, D-upcmp-2).
 - [ ] No provisional merge left.
 
 **3. Work items**
@@ -441,7 +442,8 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | The join rule's minimum-R check | not started | SAFE | 1 to 2 (E) |
 | Host's design-2 recovery | not started | SAFE | 3 to 6 (E) |
 | Spec markers and labels | not started | SAFE | 1 to 2 (E) |
-| **M4** | | | **34.5 to 69.5** |
+| The upstream comparison reviewed; each class (ii) row fixed or ruled (X-2's two spends with signer checks and tests, the tower's stored scan floor and pruned-node check, the exit plan's signature check at load; D-upcmp-2) | #upcmp (this comparison, draft) | SAFE | 2 to 4 (E; judged against the claim delay term's 2 to 4) |
+| **M4** | | | **36.5 to 73.5** |
 
 **4. Owner rulings:** 29 ((b) against (b′), #363), 30 to 34 (#350's questions), 35 (no automatic outbidding of a hold, re-read under ruling 9's rule). Assumed: 28 (R at the recommended option). Decided: 36 (payout posting on), 37 (the join rule).
 
