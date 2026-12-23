@@ -187,6 +187,20 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: Python for the hostile check, by absolute path (not PATH)
+        id: hostile-py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          update-environment: false
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job. The
+        # interpreter is setup-python's, by the absolute path it outputs, so nothing put on PATH by an
+        # earlier step stands in for it (review B of #358, M-R6).
+        run: ${{ steps.hostile-py.outputs.python-path }} -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: The payee's 1,000 receipts on one channel
         # test_payment_slots_1000 is labelled slow, so no "Test" step runs it,
         # and memcheck runs it at 200 receipts (tools/ci-valgrind.py). All
@@ -325,6 +339,20 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: Python for the hostile check, by absolute path (not PATH)
+        id: hostile-py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          update-environment: false
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job. The
+        # interpreter is setup-python's, by the absolute path it outputs, so nothing put on PATH by an
+        # earlier step stands in for it (review B of #358, M-R6).
+        run: ${{ steps.hostile-py.outputs.python-path }} -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -423,6 +451,20 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$TESTS" -E '^valgrind_' | sed -n 's/^ *Test *#[0-9]*: //p' | tr '\n' ' '; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" \
             -R "$TESTS" -E '^valgrind_' --no-tests=error
+      - name: Python for the hostile check, by absolute path (not PATH)
+        id: hostile-py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          update-environment: false
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job. The
+        # interpreter is setup-python's, by the absolute path it outputs, so nothing put on PATH by an
+        # earlier step stands in for it (review B of #358, M-R6).
+        run: ${{ steps.hostile-py.outputs.python-path }} -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: Chain worker and the chain adapter under ThreadSanitizer
         # As in build (OFF) shard 1, when ports/chain or program/ is touched.
         if: matrix.config == 'gcc-off' && needs.changes.outputs.tsan == 'true'
@@ -488,6 +530,12 @@ jobs:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # Read-only scopes for the CI-change review check below: the pull
+    # request's head and files, and its head commit's statuses.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -501,6 +549,32 @@ jobs:
         run: python3 -I tools/check-milestone-marks.py
       - name: The marker check itself
         run: python3 -I tests/tools/test_check_milestone_marks.py
+      # A change to CI or to the hostile suite's guards (.github/, any
+      # CTestCustom file, the hostile manifest, expected reds, claim oracle
+      # and coverage check, and this check) passes only if the pull
+      # request's current head commit carries the commit status
+      # ci-change-reviewed=success, which the coordinator sets on that exact
+      # commit only after both reviewers have checked it (review B of #358,
+      # M-R6, M-R8; docs/TESTING.md, "CI changes"). Any pull request can
+      # rewrite the CI it is tested by, so no check in the tree can refuse
+      # that; this one makes the human read required. A status belongs to
+      # one commit, so any later or earlier head needs its own. It runs in
+      # every mode (docs, targeted, full) because this job does. The status
+      # is read through the API when the job runs, so a re-run sees a status
+      # set since (ci-status.yml re-runs this job when it is set). In the
+      # merge queue it checks every pull request of the group. Any failed
+      # lookup fails closed.
+      - name: Fetch the merge group's base (for the CI-change review check)
+        if: github.event_name == 'merge_group'
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+      - name: The CI-change review check itself
+        run: python3 -I tests/tools/test_check_ci_change_label.py
+      - name: A change to CI or the hostile suite's guards has its head commit reviewed (status ci-change-reviewed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/check-ci-change-label.py --github
 
   # Every mutant list, in seconds and with nothing built (tools/check-mutant-lists.py;
   # docs/notes/ci.md, "mutant lists apply"): each entry applies to one place, read
@@ -692,16 +766,28 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  msan:
-    name: clang MemorySanitizer
+  # Every test of the MemorySanitizer build (less label slow) in five shards,
+  # split by measured time (tools/msan-shard.py --shard I/5: the seconds in
+  # tools/msan-weights.json, longest first to the least loaded shard, a
+  # fixture's tests kept together), so each test runs under MSan exactly once.
+  # The job "clang MemorySanitizer" below is the required check: it passes only
+  # if all five shards did and their manifests show every test run once.
+  # Five shards (2026-12-21): in one job the tests took 37 minutes on 12-17 to
+  # 12-20 and 64 on 12-21 (40 to 64 minutes of tests, plus 6 to 10 of setup and
+  # build), and #350's merge-queue run 50809564891 was cancelled at 75. By the
+  # largest time seen in 21 runs (tools/msan-weights.json) the tests take about
+  # 252 minutes under MSan, 4 at a time: five shards are about 12.6 minutes of
+  # tests each (the longest single test, signing_port_errors, is 12.6), plus
+  # the setup, about 23 minutes on a slow runner. tests/tools/test_msan_shards.py
+  # reads the shard count from these jobs and fails once a shard's weights pass
+  # 20 minutes of tests.
+  msan-shard:
+    name: clang MemorySanitizer (shard ${{ matrix.shard }} of 5)
     runs-on: ubuntu-24.04
-    # Raised from 40 to 75 on 2026-12-12. The job's own time budget, not a
-    # test's: it took 29.0, 37.4 and 28.7 minutes on the last three green
-    # merge-queue runs, and two queue runs were cancelled at 40 minutes with
-    # tests 377 to 387 of 394 done and all passing. Runner speed varies and
-    # the suite grows. 75 stays well under the queue's 360-minute check
-    # timeout.
-    timeout-minutes: 75
+    # The shards are balanced to about 23 minutes on a slow runner; the limit
+    # is a safety margin, not fitted to them. It was 75 for the single job
+    # (raised from 40 on 2026-12-12).
+    timeout-minutes: 45
     # Heavy tier (docs/notes/ci.md, "Tiers"): the merge queue, main, the
     # nightly run, a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
@@ -720,6 +806,10 @@ jobs:
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -731,14 +821,28 @@ jobs:
         uses: ./.github/actions/gz-build
         with:
           config: msan
-      - name: Test
+      - name: This shard's tests
         # exit_mutants is not defined in this build (core/exit/CMakeLists.txt):
         # under MSan it took 939, 943 and 649 s on the last three green
         # merge-queue runs and timed out at its 1200 s limit in run
         # 49192855795. It runs un-instrumented in "build (OFF)" and
-        # "clang (plain)" (150 to 315 s). The second step fails if it reappears.
-        run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow -j "$(nproc)"
+        # "clang (plain)" (150 to 315 s). The next step fails if it reappears.
+        # ctest -LE slow, --timeout 900 a test, -j "$(nproc)", as the single
+        # job ran them; the longest first (the weights as ctest's cost data).
+        # The manifest (the selection, this shard's tests and the ones ctest
+        # ran) goes to the job "clang MemorySanitizer", which checks that the
+        # shards ran each test once.
+        run: python3 -I tools/msan-shard.py build --shard ${{ matrix.shard }}/5 --manifest msan-manifest-${{ matrix.shard }}.json --timeout 900 --jobs "$(nproc)"
+      - name: Keep the shard's manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msan-manifest-${{ matrix.shard }}
+          path: msan-manifest-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: ignore
       - name: No mutation list runs under MSan
+        if: matrix.shard == 0
         run: |
           if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?$'; then
             echo "::error::a mutation list is defined in the MSan build; exclude it (core/exit/CMakeLists.txt)"; exit 1
@@ -749,29 +853,85 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: program-logs-msan
+          name: program-logs-msan-${{ matrix.shard }}
           path: build/program/**/*.log
           retention-days: 7
           if-no-files-found: ignore
 
-  # Every compiled test under memcheck, in four shards over the same list
-  # (tools/valgrind-tests.py --shard I/4: split by the measured times in
+  # The required check "clang MemorySanitizer" (its name unchanged): passes
+  # only if every shard passed and their manifests cover every test once.
+  msan:
+    name: clang MemorySanitizer
+    needs: [changes, msan-shard]
+    runs-on: ubuntu-24.04
+    # always(): it runs, and fails, when a shard failed. Heavy tier: the same
+    # condition as the shards'. On a pull request without full-ci both the
+    # shards and this job are skipped, which GitHub reports as a pass for the
+    # required check "clang MemorySanitizer".
+    if: >-
+      always() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
+      github.event_name == 'merge_group' || github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    timeout-minutes: 5
+    steps:
+      - name: All five shards passed
+        env:
+          RESULT: ${{ needs.msan-shard.result }}
+        run: |
+          echo "MemorySanitizer shards: $RESULT"
+          [ "$RESULT" = success ] || { echo "::error::a MemorySanitizer shard failed or was cancelled ($RESULT)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/msan-shard.py
+            tools/msan-weights.json
+            tools/time_shards.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: msan-manifest-*
+          path: manifests
+          merge-multiple: true
+      - name: Every test ran under MemorySanitizer exactly once
+        # The shards' manifests: one selection, shards 0 to 4 once each, and
+        # between them each test run once (tools/msan-shard.py
+        # --check-manifests). A shard missing, a test run twice or not at all,
+        # or two shards that saw different selections fail the check.
+        run: |
+          set -- manifests/msan-manifest-*.json
+          [ "$#" = 5 ] && [ -e "$1" ] || { echo "::error::$# MemorySanitizer manifests, want 5"; exit 1; }
+          python3 -I tools/msan-shard.py --check-manifests "$@"
+
+  # Every compiled test under memcheck, in six shards over the same list
+  # (tools/valgrind-tests.py --shard I/6: split by the measured times in
   # tools/valgrind-weights.json, longest first to the least loaded shard), so
   # each test runs under valgrind exactly once. The job "valgrind" below is the
-  # required check: it passes only if all four shards did and their manifests
+  # required check: it passes only if all six shards did and their manifests
   # show every selected test run exactly once.
-  # Four, not three (2026-12-17): the tests took about 354 minutes under
-  # memcheck in all (299 by the later weights), 4 at a time on a 4-core runner, so three shards are about
-  # 29.5 minutes of tests each plus 3.5 of build, too close to 35; four are
-  # about 22, and the longest single test (program_wport, 17 to 27 minutes)
-  # bounds a shard anyway, so a fifth runner would buy little.
+  # Six, not four (2026-12-21): after the signer split (#329) added about 30
+  # tests (the signing sections on the signer port and with routing, about 73
+  # minutes under memcheck), four shards took 41 to 65 minutes on slow runners
+  # (run 50714199186 was cancelled at 60). By the largest time seen in every
+  # shard of nine merge-queue runs the tests take about 621 minutes under
+  # memcheck, 4 at a time on a 4-core runner: six shards are about 26 minutes
+  # of tests each, plus about 4 of setup and build. test_payment_slots (up to
+  # 38 minutes) is now seven entries, one per part; the longest single test is
+  # program_wport (up to 27 minutes), then test_payment_slots_1000 at 200
+  # receipts (up to 26), each of which bounds one shard, so more shards would
+  # buy little. tests/tools/test_memcheck_shards.py
+  # reads the shard count from this job and fails once a shard's weights pass
+  # 28 minutes of tests.
   valgrind-shard:
-    name: valgrind (shard ${{ matrix.shard }} of 4)
+    name: valgrind (shard ${{ matrix.shard }} of 6)
     runs-on: ubuntu-24.04
     # Raised from 35 to 60 on 2026-12-12, when name-order shards took up to
     # 34.9 minutes; by 2026-12-17 one took 51 to 60 (signing_wide_items, 46
     # minutes alone, now four entries). The limit stays a safety margin: the
-    # shards are balanced to about 30 minutes, not fitted to it.
+    # shards are balanced to under 30 minutes on a slow runner, not fitted to it.
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     needs: changes
@@ -785,7 +945,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -804,7 +964,7 @@ jobs:
         # code at more memory); agent-run.yml uses the same list. The manifest
         # (the selection, this shard's tests and the ones that ran) goes to the
         # job "valgrind", which checks that the shards ran each test once.
-        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/4 --manifest valgrind-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/6 --manifest valgrind-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -886,7 +1046,7 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All four shards passed
+      - name: All six shards passed
         env:
           RESULT: ${{ needs.valgrind-shard.result }}
         run: |
@@ -905,13 +1065,13 @@ jobs:
           path: manifests
           merge-multiple: true
       - name: Every test ran under memcheck exactly once
-        # The shards' manifests: one selection, shards 0 to 3 once each, and
+        # The shards' manifests: one selection, shards 0 to 5 once each, and
         # between them each selected test run once (tools/valgrind-tests.py
         # --check-manifests). A shard missing, a test run twice or not at all,
         # or two shards that saw different selections fail the check.
         run: |
           set -- manifests/valgrind-manifest-*.json
-          [ "$#" = 4 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 4"; exit 1; }
+          [ "$#" = 6 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 6"; exit 1; }
           python3 -I tools/valgrind-tests.py --check-manifests "$@"
 
   fuzz:

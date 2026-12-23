@@ -356,6 +356,14 @@ class Factory:
         step = "payment %d (%s -> %s, %d sat%s)" % (self.n_pay, payer, payee, amount, ", fails" if fails else "")
         if self.rt and mine:
             self.rt.mine(1)   # a new tip before each payment (CI only)
+            # Every party takes the expiries against that tip: the payer's h_out = tip + c + PAD, the
+            # host's and the payee's checks of it (PM-6). Sent while one of them is a block behind, the
+            # boundary payments (the final expiry one block short of L8, then exactly at L8) went either
+            # way by which chain poll ran first.
+            h = int(self.rt.node.cli("getblockcount"))
+            seen = [p.proc.wait_for(r"chain-tip(?:-synced| told)? height=%d\b" % h, timeout=30) is not None
+                    for p in (self.members[payer], self.members[payee], self.host)]
+            self.check(all(seen), "%s: payer, payee and host at the new tip %d before it is sent (%s)" % (step, h, seen))
         inv = self.invoice(payee, amount)
         if not self.check(inv is not None, "%s: the invoice's decoded form" % step):
             return False

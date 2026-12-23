@@ -270,3 +270,21 @@ if(GZ_PYTHON3)
             ${CMAKE_CURRENT_BINARY_DIR}/claim_regtest_work)
   set_tests_properties(channel_claim_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
+
+# SOLO-TREE.md 6 (solo-3), RS-2, RS-2b and RS-2c on a real Bitcoin Core
+# regtest node (GZ_BITCOIN_BIN: the folder holding bitcoind; skipped without
+# it): T1-4's solo tree built by the rules and checked against the import,
+# each channel's commitment from this library in the solo form (CN-1b,
+# nSequence 1), the release and the sockpuppet's fresh nSequence-0 spend,
+# all signed with the test keys; the refusals as not BIP 68 final, the
+# member's anchor child confirming the node and evicting the sockpuppet's
+# child, and every channel amount asserted.
+add_executable(solo_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/solo_regtest.c)
+target_link_libraries(solo_regtest PRIVATE gazpacho_channel gazpacho_tree_import gazpacho_signer_exit_test_keys)
+target_compile_options(solo_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME channel_solo_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/solo_regtest.py $<TARGET_FILE:solo_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/solo_regtest_work)
+  set_tests_properties(channel_solo_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+endif()

@@ -301,18 +301,36 @@ static void ce1_claim_delay(void)
         st.claim_delay = 144;
         CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_OK);
         for (j = 0; j < n; j++) CHECK(memcmp(h[j].txid, h2[j].txid, 32) == 0);
-        /* out of range: refused, nothing built (never nSequence 1) */
-        st.claim_delay = GZ_CH_CLAIM_DELAY_MIN - 1;
-        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_E_ARG && n2 == 0);
-        st.claim_delay = 1;   /* Kills ce1-refuse */
+        /* out of range: refused, nothing built (never nSequence 1 for a value that is no D) */
+        st.claim_delay = GZ_CH_CLAIM_DELAY_MIN - 1;   /* Kills ce1-refuse */
         CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_E_ARG && n2 == 0);
         CHECK(h2[0].tx.n_in == 0);
+        st.claim_delay = 2;
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_E_ARG && n2 == 0);
+        CHECK(h2[0].tx.n_in == 0);
+        /* a state built before CE-1 (GZ_CH_CLAIM_DELAY_LEGACY, set only by gz_che_restore; #354, rev354d-a H1):
+         * its host HTLC-timeouts rebuilt as they were co-signed, nSequence 1, every other byte as with D. The
+         * member's signer signs no such state (SG-1, test_signer_chan_sign) and the ladder builder refuses it
+         * (test_channel_rungs). */
+        st.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        CHECK(GZ_CH_CLAIM_DELAY_LEGACY == 1 && gz_ch_claim_delay(GZ_CH_CLAIM_DELAY_LEGACY) == 0);
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_OK && n2 == n);   /* Kills ce1-legacy-kept */
+        for (j = 0; j < n; j++) {
+            CHECK(h2[j].tx.in[0].sequence == GZ_CH_SEQ_HTLC);
+            if (h[j].is_success) CHECK(memcmp(h[j].txid, h2[j].txid, 32) == 0);
+            else CHECK(memcmp(h[j].txid, h2[j].txid, 32) != 0 && h2[j].tx.locktime == h[j].tx.locktime);
+        }
     }
     /* the member's commitment: its HTLC-timeouts (payments it offered) and successes keep nSequence 1,
      * and an out-of-range D does not touch them */
     CHECK(build("h24", "member", &st, &c, h, &n) && n == 24);
     st.claim_delay = 1;
     CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK);
+    for (j = 0; j < n; j++) CHECK(h[j].tx.in[0].sequence == 1);
+    /* and under a real D: D is the host's wait on its own commitment only (critic round of #354, LT-05).
+     * Kills ce1-host-side */
+    st.claim_delay = 144;
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == 24);
     for (j = 0; j < n; j++) CHECK(h[j].tx.in[0].sequence == 1);
 }
 

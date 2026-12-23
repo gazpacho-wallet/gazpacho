@@ -341,6 +341,7 @@ typedef struct {
     uint32_t open_force_by, open_stop_credit;
     int have_snap;
     gz_che_persist_t snap;          /* the latest saved state (load) */
+    int snap_pre_ce1;               /* snap is of the layout before CE-1 (chanpart.c's decoder): every state legacy */
     gz_che_t e;
     gz_chw_file_t *file;            /* the member's penalty file: sg_mem_t.files[its slot] (take_slot) */
     uint64_t revoked_high;          /* the guard's revoked_high for this channel (R6), GZ_CHE_NONE none */
@@ -488,6 +489,9 @@ typedef struct {
     uint32_t spend_np;
     uint8_t spend_items[101u * GZ_CHW_MAX_ACT];   /* scratch: chan_spend's field 9 (GZ_CHP_SPEND_ITEM each) */
     gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
+#ifdef GZ_TEST_KINDS
+    gz_che_persist_t old_snap;      /* scratch (tests): a channel snapshot as the build before CE-1 wrote it */
+#endif
 } chp_t;
 
 /* The isolation check refuses a constant that reads as the vsyscall page:
@@ -508,6 +512,12 @@ gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec);
  * `out`'s batch. *c_out the index (also for CHP_IDX_SAME), else 0; *why
  * one of CHP_IDX_*. A refusal logs chan-index-refused and saves nothing. */
 gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_out, int *why, gz_action_list_t *out);
+/* SL2-B9 B9b, TH-3 (docs/notes/d2-open.md 7): the signer's tree hold of round r, for the slot pair (epoch,
+ * key_index), from the round's saved proposal and its lobby's terms (chanpart.c). `at` names the moment in
+ * the line ("r3", "start"). *held 1 on a hold; otherwise chan-hold-missing is said and nothing binds through
+ * the scope. The status is the line's. */
+gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, uint32_t key_index, const char *at,
+                        int *held, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
 /* B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a design-2 round's payouts and the held set's

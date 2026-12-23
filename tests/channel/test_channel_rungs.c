@@ -214,7 +214,8 @@ static void ce4_schedule(void)
     /* gz_ch_claim_lock's edges */
     CHECK(gz_ch_claim_lock(0, 0, 0) == 0 && gz_ch_claim_lock(3, 3, 0) == 0 && gz_ch_claim_lock(0, 3, 1) == 0);
     /* 36 rungs fit 2 blocks apart under D = 144 (the top at 71 <= 72); 37 do not, and are compressed */
-    CHECK(gz_ch_claim_lock(0, 1, 0) == 1 && gz_ch_claim_lock(35, 36, 0) == 71 && gz_ch_claim_lock(36, 37, 0) == 72);
+    CHECK(gz_ch_claim_lock(0, 1, 0) == 1 && gz_ch_claim_lock(35, 36, 0) == 71);
+    CHECK(gz_ch_claim_lock(36, 37, 0) == 72);   /* the top at D / 2 exactly; Kills ce4-lock-fit, ce4-lock-compress */
     CHECK(gz_ch_claim_lock(18, 37, 0) == 1 + 18 * 71 / 36 && gz_ch_claim_lock(36, 37, 288) == 73);
 }
 
@@ -268,14 +269,15 @@ static void ce4_refusals(void)
     CHECK(gz_ch_claim_ladder(ctx, &st, &c, 0, payout, 3, R, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_E_ARG);
     CHECK(gz_ch_claim_ladder(ctx, &st, &c, 0, payout, GZ_CH_MAX_SCRIPT + 1, R, GZ_CH_CLAIM_MAX_RUNGS, &n) ==
           GZ_CH_E_ARG);
-    /* a claim delay the channel refuses */
+    /* a claim delay the channel refuses: a state built before CE-1 (GZ_CH_CLAIM_DELAY_LEGACY, its host
+     * HTLC-timeouts at nSequence 1) is not claim-safe, so it gets no ladder (#354, rev354d-a H1) */
     s2 = st;
-    s2.claim_delay = 1;
+    s2.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
     CHECK(gz_ch_claim_ladder(ctx, &s2, &c, 0, payout, payout_len, R, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_E_ARG);
     /* another state than the commitment's: the output does not carry this amount */
     s2 = st;
     s2.htlcs[0].amount -= 1;
-    CHECK(gz_ch_claim_ladder(ctx, &s2, &c, 0, payout, payout_len, R, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_E_ARG);
+    CHECK(gz_ch_claim_ladder(ctx, &s2, &c, 0, payout, payout_len, R, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_E_ARG);   /* Kills ce4-value */
     /* another payment hash: the output is not this leaf's tree */
     s2 = st;
     s2.htlcs[0].payment_hash[0] ^= 1;
@@ -337,8 +339,8 @@ static void sg2_ladder_ok(void)
     });
     BAD(R2[j].tx.out[0].value = R2[j].spent.value - (p - 330) - 1);   /* a fee above p - 330 (CS-15) */
     BAD(R2[j].tx.out[0].value = R2[j].spent.value + 1);               /* more out than in */
-    BAD(R2[n - 1].tx.out[0].value += 1);                              /* the top short of p - 330; Kills ce4-ok-top */
-    BAD(R2[j].tx.out[0].value = R2[j].spent.value - (R[j - 1].fee + step152() - 1));   /* not a replacement; Kills ce4-ok-step */
+    BAD(R2[n - 1].tx.out[0].value += 1);                              /* the top short of p - 330 */
+    BAD(R2[j].tx.out[0].value = R2[j].spent.value - (R[j - 1].fee + step152() - 1));   /* not a replacement */
     BAD(R2[0].tx.out[0].value = R2[0].spent.value - (step152() - 1));  /* below the relay floor */
     BAD(R2[j].vsize = 151);
     BAD(R2[0].vsize = 0);
@@ -349,11 +351,48 @@ static void sg2_ladder_ok(void)
         R2[3] = R2[4];
         R2[4] = t;
     });
+    /* critic round of #354 (LT-03): exact, not "at least". A later lock
+     * than the schedule: the top past D / 2, or past D, would mature after
+     * the host's timeout; Kills ce4-ok-lock */
+    BAD(R2[j].tx.in[0].sequence = R2[j].lock = R[j].lock + 1);
+    BAD(R2[n - 1].tx.in[0].sequence = R2[n - 1].lock = GZ_CH_CLAIM_DELAY_DEFAULT / 2 + 1);
+    BAD(R2[n - 1].tx.in[0].sequence = R2[n - 1].lock = GZ_CH_CLAIM_DELAY_DEFAULT + 1);
+    BAD(R2[j].tx.in[0].sequence = R[j].lock + 1);                     /* the nSequence alone */
+    BAD(R2[j].lock += 2);                                             /* the stated lock not the nSequence; Kills ce4-ok-lockfield */
+    /* each fee exactly f_j: one sat more on a middle rung still clears both
+     * steps around it, but is not the schedule; Kills ce4-ok-fee */
+    CHECK(R[j].fee + 1 >= R[j - 1].fee + step152() && R[j + 1].fee >= R[j].fee + 1 + step152());
+    BAD(R2[j].tx.out[0].value -= 1);
+    BAD(R2[j].tx.out[0].value += 1);
+    BAD(R2[j].fee += 1);                                              /* the stated fee not the real one; Kills ce4-ok-feefield */
+    BAD(R2[j].vsize += 1);                                            /* the stated size not the real one; Kills ce4-ok-vsizefield */
+    /* a truncated ladder, consistent in itself (n_rungs n - 1, the locks of
+     * n - 1 rungs): no top at p - 330; Kills ce4-ok-count */
+    {
+        uint32_t u;
+        memcpy(R2, R, sizeof R2);
+        for (u = 0; u < n - 1; u++) R2[u].n_rungs = (uint8_t)(n - 1);
+        CHECK(gz_ch_claim_lock(n - 2, n - 1, 0) == R[n - 2].lock);   /* the same locks */
+        CHECK(!gz_ch_claim_ladder_ok(R2, n - 1, txid, vout, p, 0, payout, payout_len));
+    }
 #undef BAD
-    /* a later lock than the schedule is allowed (SG-2: at least) */
-    memcpy(R2, R, sizeof R2);
-    R2[j].tx.in[0].sequence = R[j].lock + 5;
-    CHECK(gz_ch_claim_ladder_ok(R2, n, txid, vout, p, 0, payout, payout_len));
+    /* the size computed from the transaction, never the size a rung states
+     * (LT-03): a ladder built for a 22-byte payout (a smaller size, so lower
+     * fees), its outputs then pointed at the 34-byte payout with every stated
+     * field kept. Each rung's stated fee and size agree with each other; the
+     * real size is 152, so the fees are short of the schedule; Kills
+     * ce4-ok-size */
+    {
+        uint32_t n2, u;
+        CHECK(gz_ch_claim_ladder(ctx, &st, &c, 0, payout, 22, R2, GZ_CH_CLAIM_MAX_RUNGS, &n2) == GZ_CH_OK);
+        CHECK(R2[0].vsize < 152 && R2[0].fee < R[0].fee);
+        CHECK(gz_ch_claim_ladder_ok(R2, n2, txid, vout, p, 0, payout, 22));
+        for (u = 0; u < n2; u++) {
+            R2[u].tx.out[0].len = (uint8_t)payout_len;
+            memcpy(R2[u].tx.out[0].script, payout, payout_len);
+        }
+        CHECK(!gz_ch_claim_ladder_ok(R2, n2, txid, vout, p, 0, payout, payout_len));
+    }
     /* the arguments: another outpoint, amount, payout, D, count */
     CHECK(!gz_ch_claim_ladder_ok(R, n, txid, vout + 1, p, 0, payout, payout_len));
     txid[1] ^= 1;

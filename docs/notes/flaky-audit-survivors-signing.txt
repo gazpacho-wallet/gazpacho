@@ -1,0 +1,454 @@
+# Survivors of the generated signing mutants (tools/signing-mutants.py) in the nightly deep checks on main:
+# runs 50285336584 (2026-12-18) and 50807331109 (2026-12-21). One per line: date seen, file:line, operator.
+# Triage of every line: owed (signing lane); see flaky-audit-survivors.md, "Signing".
+2026-12-18	core/signing/round_msg.c:31 return 0;->return 1;
+2026-12-18	core/signing/round_msg.c:62 <=-><
+2026-12-18	core/signing/round_msg.c:73 delete
+2026-12-18	core/signing/round_msg.c:82 <=-><
+2026-12-18	core/signing/round_msg.c:85 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/round_msg.c:190 return 0;->return 1;
+2026-12-18	core/signing/round_msg.c:196 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/round_msg.c:257 delete
+2026-12-18	core/signing/round_msg.c:258 delete
+2026-12-21	core/signing/round_msg.c:260 delete
+2026-12-18	core/signing/round_msg.c:284 return 0;->return 1;
+2026-12-18	core/signing/round_msg.c:284 \|\|->&&
+2026-12-18	core/signing/round_msg.c:288 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/round_msg.c:288 \|\|->&&
+2026-12-18	core/signing/round_msg.c:289 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/round_msg.c:289 \|\|->&&
+2026-12-21	core/signing/round_msg.c:297 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/round_msg.c:297 \|\|->&&
+2026-12-18	core/signing/round_msg.c:311 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/round_msg.c:316 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/round_msg.c:353 delete
+2026-12-21	core/signing/round_msg.c:366 delete
+2026-12-18	core/signing/round_msg.c:374 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/round_msg.c:374 \|\|->&&
+2026-12-21	core/signing/round_msg.c:387 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/round_msg.c:387 \|\|->&&
+2026-12-18	core/signing/round_msg.c:421 delete
+2026-12-21	core/signing/round_msg.c:434 delete
+2026-12-18	core/signing/round_msg.c:461 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/round_msg.c:474 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:181 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:182 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:207 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:208 return 1;->return 0;
+2026-12-21	core/signing/signing.c:208 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:208 ==->!=
+2026-12-21	core/signing/signing.c:209 ==->!=
+2026-12-18	core/signing/signing.c:271 delete
+2026-12-18	core/signing/signing.c:272 delete
+2026-12-18	core/signing/signing.c:273 delete
+2026-12-21	core/signing/signing.c:304 delete
+2026-12-18	core/signing/signing.c:310 return 0;->return 1;
+2026-12-18	core/signing/signing.c:334 return 0;->return 1;
+2026-12-18	core/signing/signing.c:353 return 0;->return 1;
+2026-12-18	core/signing/signing.c:375 delete
+2026-12-18	core/signing/signing.c:376 delete
+2026-12-21	core/signing/signing.c:380 return 0;->return 1;
+2026-12-21	core/signing/signing.c:448 \|\|->&&
+2026-12-21	core/signing/signing.c:449 \|\|->&&
+2026-12-21	core/signing/signing.c:460 \+ 1\b->- 1
+2026-12-18	core/signing/signing.c:480 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:493 >=->>
+2026-12-21	core/signing/signing.c:510 \|\|->&&
+2026-12-21	core/signing/signing.c:523 \|\|->&&
+2026-12-18	core/signing/signing.c:583 &&->||
+2026-12-18	core/signing/signing.c:583 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:585 delete
+2026-12-18	core/signing/signing.c:586 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:612 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:613 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:641 \|\|->&&
+2026-12-21	core/signing/signing.c:645 delete
+2026-12-18	core/signing/signing.c:661 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:689 delete
+2026-12-18	core/signing/signing.c:695 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:696 &&->||
+2026-12-18	core/signing/signing.c:708 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:711 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:720 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:721 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:722 \|\|->&&
+2026-12-18	core/signing/signing.c:723 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:724 delete
+2026-12-18	core/signing/signing.c:725 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:741 delete
+2026-12-18	core/signing/signing.c:743 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:754 delete
+2026-12-18	core/signing/signing.c:755 delete
+2026-12-18	core/signing/signing.c:764 delete
+2026-12-21	core/signing/signing.c:765 delete
+2026-12-21	core/signing/signing.c:766 delete
+2026-12-21	core/signing/signing.c:797 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:809 delete
+2026-12-18	core/signing/signing.c:810 delete
+2026-12-21	core/signing/signing.c:817 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:818 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:821 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:830 ==->!=
+2026-12-21	core/signing/signing.c:832 delete
+2026-12-18	core/signing/signing.c:851 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:856 delete
+2026-12-18	core/signing/signing.c:877 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:883 delete
+2026-12-21	core/signing/signing.c:884 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/signing.c:886 delete
+2026-12-18	core/signing/signing.c:896 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:897 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:918 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:943 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:952 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:954 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:959 \|\|->&&
+2026-12-18	core/signing/signing.c:993 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:1020 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:1032 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1034 delete
+2026-12-21	core/signing/signing.c:1036 \|\|->&&
+2026-12-21	core/signing/signing.c:1065 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1073 delete
+2026-12-18	core/signing/signing.c:1073 ==->!=
+2026-12-18	core/signing/signing.c:1074 delete
+2026-12-18	core/signing/signing.c:1075 delete
+2026-12-18	core/signing/signing.c:1076 &&->||
+2026-12-18	core/signing/signing.c:1084 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:1084 &&->||
+2026-12-18	core/signing/signing.c:1087 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1090 \|\|->&&
+2026-12-18	core/signing/signing.c:1106 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1123 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1132 \|\|->&&
+2026-12-18	core/signing/signing.c:1133 \|\|->&&
+2026-12-18	core/signing/signing.c:1155 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1157 \|\|->&&
+2026-12-18	core/signing/signing.c:1161 !(?=[a-z(])->
+2026-12-21	core/signing/signing.c:1161 &&->||
+2026-12-21	core/signing/signing.c:1161 ==->!=
+2026-12-18	core/signing/signing.c:1191 return 0;->return 1;
+2026-12-21	core/signing/signing.c:1207 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:1209 \|\|->&&
+2026-12-21	core/signing/signing.c:1210 \|\|->&&
+2026-12-18	core/signing/signing.c:1212 return 0;->return 1;
+2026-12-18	core/signing/signing.c:1234 return 0;->return 1;
+2026-12-21	core/signing/signing.c:1238 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:1267 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1294 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1295 >=->>
+2026-12-21	core/signing/signing.c:1307 delete
+2026-12-18	core/signing/signing.c:1312 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1314 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:1334 return 0;->return 1;
+2026-12-18	core/signing/signing.c:1361 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:1361 &&->||
+2026-12-18	core/signing/signing.c:1361 \|\|->&&
+2026-12-18	core/signing/signing.c:1387 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1388 delete
+2026-12-18	core/signing/signing.c:1389 ==->!=
+2026-12-18	core/signing/signing.c:1389 \+ 1\b->- 1
+2026-12-18	core/signing/signing.c:1390 delete
+2026-12-18	core/signing/signing.c:1412 delete
+2026-12-21	core/signing/signing.c:1412 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:1432 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1455 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1457 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1458 \|\|->&&
+2026-12-21	core/signing/signing.c:1480 \|\|->&&
+2026-12-21	core/signing/signing.c:1507 delete
+2026-12-21	core/signing/signing.c:1508 \+ 1\b->- 1
+2026-12-18	core/signing/signing.c:1517 delete
+2026-12-18	core/signing/signing.c:1528 delete
+2026-12-18	core/signing/signing.c:1544 delete
+2026-12-18	core/signing/signing.c:1573 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:1574 delete
+2026-12-21	core/signing/signing.c:1575 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1596 delete
+2026-12-18	core/signing/signing.c:1602 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1627 return 0;->return 1;
+2026-12-18	core/signing/signing.c:1633 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1669 >=->>
+2026-12-21	core/signing/signing.c:1670 &&->||
+2026-12-18	core/signing/signing.c:1685 >=->>
+2026-12-18	core/signing/signing.c:1688 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:1701 \|\|->&&
+2026-12-21	core/signing/signing.c:1702 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:1717 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:1722 delete
+2026-12-18	core/signing/signing.c:1742 &&->||
+2026-12-21	core/signing/signing.c:1749 delete
+2026-12-18	core/signing/signing.c:1754 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1759 delete
+2026-12-18	core/signing/signing.c:1778 >=->>
+2026-12-18	core/signing/signing.c:1806 >=->>
+2026-12-18	core/signing/signing.c:1822 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:1822 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:1832 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/signing.c:1885 &&->||
+2026-12-21	core/signing/signing.c:1906 delete
+2026-12-18	core/signing/signing.c:1907 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:1907 \|\|->&&
+2026-12-21	core/signing/signing.c:1925 >=->>
+2026-12-18	core/signing/signing.c:1933 delete
+2026-12-18	core/signing/signing.c:1936 delete
+2026-12-21	core/signing/signing.c:1953 >=->>
+2026-12-21	core/signing/signing.c:1969 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2024 \|\|->&&
+2026-12-18	core/signing/signing.c:2044 <=-><
+2026-12-21	core/signing/signing.c:2054 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/signing.c:2054 \|\|->&&
+2026-12-18	core/signing/signing.c:2062 delete
+2026-12-18	core/signing/signing.c:2073 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2077 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2103 delete
+2026-12-18	core/signing/signing.c:2122 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2132 delete
+2026-12-21	core/signing/signing.c:2211 <=-><
+2026-12-21	core/signing/signing.c:2213 delete
+2026-12-21	core/signing/signing.c:2244 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2255 delete
+2026-12-21	core/signing/signing.c:2261 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2263 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2264 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2276 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2299 delete
+2026-12-18	core/signing/signing.c:2320 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2321 return 1;->return 0;
+2026-12-21	core/signing/signing.c:2354 \|\|->&&
+2026-12-18	core/signing/signing.c:2386 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2403 \|\|->&&
+2026-12-18	core/signing/signing.c:2404 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2405 &&->||
+2026-12-18	core/signing/signing.c:2409 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:2409 \|\|->&&
+2026-12-21	core/signing/signing.c:2423 delete
+2026-12-18	core/signing/signing.c:2426 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2431 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2432 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2434 &&->||
+2026-12-18	core/signing/signing.c:2471 \|\|->&&
+2026-12-18	core/signing/signing.c:2476 &&->||
+2026-12-18	core/signing/signing.c:2516 &&->||
+2026-12-18	core/signing/signing.c:2538 delete
+2026-12-18	core/signing/signing.c:2542 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2543 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2545 delete
+2026-12-18	core/signing/signing.c:2546 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2554 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2556 delete
+2026-12-18	core/signing/signing.c:2558 delete
+2026-12-18	core/signing/signing.c:2560 delete
+2026-12-21	core/signing/signing.c:2573 &&->||
+2026-12-21	core/signing/signing.c:2577 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:2577 \|\|->&&
+2026-12-18	core/signing/signing.c:2591 delete
+2026-12-18	core/signing/signing.c:2595 \|\|->&&
+2026-12-21	core/signing/signing.c:2602 &&->||
+2026-12-18	core/signing/signing.c:2628 delete
+2026-12-18	core/signing/signing.c:2632 delete
+2026-12-21	core/signing/signing.c:2644 &&->||
+2026-12-18	core/signing/signing.c:2651 delete
+2026-12-18	core/signing/signing.c:2652 delete
+2026-12-18	core/signing/signing.c:2672 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2674 delete
+2026-12-18	core/signing/signing.c:2707 return 0;->return 1;
+2026-12-21	core/signing/signing.c:2710 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2711 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2712 return 1;->return 0;
+2026-12-21	core/signing/signing.c:2714 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2728 delete
+2026-12-21	core/signing/signing.c:2745 \|\|->&&
+2026-12-21	core/signing/signing.c:2763 \|\|->&&
+2026-12-18	core/signing/signing.c:2795 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:2796 delete
+2026-12-18	core/signing/signing.c:2798 delete
+2026-12-21	core/signing/signing.c:2800 delete
+2026-12-18	core/signing/signing.c:2807 delete
+2026-12-18	core/signing/signing.c:2808 delete
+2026-12-18	core/signing/signing.c:2809 delete
+2026-12-18	core/signing/signing.c:2810 delete
+2026-12-18	core/signing/signing.c:2811 delete
+2026-12-18	core/signing/signing.c:2812 delete
+2026-12-18	core/signing/signing.c:2820 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2821 delete
+2026-12-21	core/signing/signing.c:2847 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:2849 delete
+2026-12-18	core/signing/signing.c:2860 return 0;->return 1;
+2026-12-18	core/signing/signing.c:2860 \|\|->&&
+2026-12-18	core/signing/signing.c:2877 delete
+2026-12-21	core/signing/signing.c:2882 return 0;->return 1;
+2026-12-18	core/signing/signing.c:2886 return 0;->return 1;
+2026-12-18	core/signing/signing.c:2888 delete
+2026-12-18	core/signing/signing.c:2903 &&->||
+2026-12-18	core/signing/signing.c:2908 >=->>
+2026-12-18	core/signing/signing.c:2908 \|\|->&&
+2026-12-18	core/signing/signing.c:2919 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:2926 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/signing.c:2935 delete
+2026-12-18	core/signing/signing.c:2950 >=->>
+2026-12-18	core/signing/signing.c:2951 return 0;->return 1;
+2026-12-18	core/signing/signing.c:2961 return 0;->return 1;
+2026-12-18	core/signing/signing.c:2961 >=->>
+2026-12-18	core/signing/signing.c:2961 \|\|->&&
+2026-12-18	core/signing/signing.c:2971 &&->||
+2026-12-21	core/signing/signing.c:2981 delete
+2026-12-21	core/signing/signing.c:2982 delete
+2026-12-21	core/signing/signing.c:2983 delete
+2026-12-21	core/signing/signing.c:2985 delete
+2026-12-18	core/signing/signing.c:2986 delete
+2026-12-18	core/signing/signing.c:2987 delete
+2026-12-18	core/signing/signing.c:2991 return 0;->return 1;
+2026-12-18	core/signing/signing.c:2991 \|\|->&&
+2026-12-18	core/signing/signing.c:2996 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3025 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3040 \|\|->&&
+2026-12-18	core/signing/signing.c:3048 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/signing.c:3056 delete
+2026-12-18	core/signing/signing.c:3056 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3063 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3063 !=->==
+2026-12-18	core/signing/signing.c:3063 \|\|->&&
+2026-12-18	core/signing/signing.c:3064 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:3065 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3065 !=->==
+2026-12-21	core/signing/signing.c:3082 &&->||
+2026-12-18	core/signing/signing.c:3089 \|\|->&&
+2026-12-18	core/signing/signing.c:3091 delete
+2026-12-18	core/signing/signing.c:3092 delete
+2026-12-21	core/signing/signing.c:3098 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:3113 delete
+2026-12-18	core/signing/signing.c:3115 delete
+2026-12-18	core/signing/signing.c:3118 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3120 delete
+2026-12-18	core/signing/signing.c:3124 delete
+2026-12-21	core/signing/signing.c:3129 return 0;->return 1;
+2026-12-21	core/signing/signing.c:3129 \|\|->&&
+2026-12-21	core/signing/signing.c:3135 delete
+2026-12-21	core/signing/signing.c:3141 >=->>
+2026-12-21	core/signing/signing.c:3162 return 0;->return 1;
+2026-12-21	core/signing/signing.c:3176 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3179 \|\|->&&
+2026-12-18	core/signing/signing.c:3200 &&->||
+2026-12-18	core/signing/signing.c:3200 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3202 \|\|->&&
+2026-12-21	core/signing/signing.c:3205 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3220 delete
+2026-12-21	core/signing/signing.c:3220 \|\|->&&
+2026-12-18	core/signing/signing.c:3231 delete
+2026-12-21	core/signing/signing.c:3236 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3242 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3254 delete
+2026-12-18	core/signing/signing.c:3254 \+ 1\b->- 1
+2026-12-18	core/signing/signing.c:3256 \+ 1\b->- 1
+2026-12-18	core/signing/signing.c:3264 delete
+2026-12-18	core/signing/signing.c:3264 \+ 1\b->- 1
+2026-12-21	core/signing/signing.c:3266 \|\|->&&
+2026-12-18	core/signing/signing.c:3278 delete
+2026-12-18	core/signing/signing.c:3278 \+ 1\b->- 1
+2026-12-21	core/signing/signing.c:3291 \|\|->&&
+2026-12-18	core/signing/signing.c:3293 delete
+2026-12-18	core/signing/signing.c:3295 delete
+2026-12-18	core/signing/signing.c:3303 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:3303 \|\|->&&
+2026-12-18	core/signing/signing.c:3318 delete
+2026-12-18	core/signing/signing.c:3325 &&->||
+2026-12-21	core/signing/signing.c:3331 delete
+2026-12-18	core/signing/signing.c:3332 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3333 &&->||
+2026-12-18	core/signing/signing.c:3337 delete
+2026-12-21	core/signing/signing.c:3339 \|\|->&&
+2026-12-18	core/signing/signing.c:3356 delete
+2026-12-18	core/signing/signing.c:3357 delete
+2026-12-18	core/signing/signing.c:3384 delete
+2026-12-18	core/signing/signing.c:3386 delete
+2026-12-21	core/signing/signing.c:3389 \|\|->&&
+2026-12-18	core/signing/signing.c:3393 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3394 &&->||
+2026-12-21	core/signing/signing.c:3407 delete
+2026-12-18	core/signing/signing.c:3415 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:3418 delete
+2026-12-18	core/signing/signing.c:3421 delete
+2026-12-18	core/signing/signing.c:3438 delete
+2026-12-18	core/signing/signing.c:3440 delete
+2026-12-21	core/signing/signing.c:3441 delete
+2026-12-18	core/signing/signing.c:3442 delete
+2026-12-21	core/signing/signing.c:3443 \+ 1\b->- 1
+2026-12-18	core/signing/signing.c:3449 \|\|->&&
+2026-12-18	core/signing/signing.c:3471 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:3473 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3473 \|\|->&&
+2026-12-18	core/signing/signing.c:3478 delete
+2026-12-21	core/signing/signing.c:3480 delete
+2026-12-21	core/signing/signing.c:3482 delete
+2026-12-21	core/signing/signing.c:3490 return 0;->return 1;
+2026-12-21	core/signing/signing.c:3490 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/signing.c:3499 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3502 \|\|->&&
+2026-12-18	core/signing/signing.c:3503 delete
+2026-12-18	core/signing/signing.c:3509 \|\|->&&
+2026-12-21	core/signing/signing.c:3512 &&->||
+2026-12-21	core/signing/signing.c:3524 delete
+2026-12-18	core/signing/signing.c:3528 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:3534 \|\|->&&
+2026-12-18	core/signing/signing.c:3554 return 0;->return 1;
+2026-12-18	core/signing/signing.c:3554 !(?=[a-z(])->
+2026-12-18	core/signing/signing.c:3554 \|\|->&&
+2026-12-18	core/signing/signing.c:3555 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3556 !=->==
+2026-12-18	core/signing/signing.c:3556 &&->||
+2026-12-21	core/signing/signing.c:3580 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3593 delete
+2026-12-21	core/signing/signing.c:3629 delete
+2026-12-18	core/signing/signing.c:3630 delete
+2026-12-18	core/signing/signing.c:3634 delete
+2026-12-18	core/signing/signing.c:3661 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/signing.c:3662 delete
+2026-12-18	core/signing/signing.c:3663 delete
+2026-12-18	core/signing/signing.c:3664 delete
+2026-12-21	core/signing/signing.c:3689 \|\|->&&
+2026-12-21	core/signing/signing.c:3690 delete
+2026-12-21	core/signing/signing.c:3741 !(?=[a-z(])->
+2026-12-21	core/signing/signing.c:3742 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/signing.c:3743 return 1;->return 0;
+2026-12-21	core/signing/signing.c:3743 !=->==
+2026-12-21	core/signing/signing.c:3821 delete
+2026-12-18	core/signing/sign_tx.c:22 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/sign_tx.c:24 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:51 (?<![<>=!-])<(?![<=])-><=
+2026-12-21	core/signing/sign_tx.c:63 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:89 return 0;->return 1;
+2026-12-18	core/signing/sign_tx.c:89 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:101 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:108 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:108 \+ 1\b->- 1
+2026-12-21	core/signing/sign_tx.c:110 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:116 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:118 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/sign_tx.c:124 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/sign_tx.c:124 \|\|->&&
+2026-12-18	core/signing/sign_tx.c:197 return 0;->return 1;
+2026-12-18	core/signing/sign_tx.c:197 \|\|->&&
+2026-12-18	core/signing/sign_tx.c:207 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:207 >=->>
+2026-12-18	core/signing/sign_tx.c:207 \|\|->&&
+2026-12-21	core/signing/sign_tx.c:209 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:227 return 0;->return 1;
+2026-12-18	core/signing/sign_tx.c:227 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:227 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/sign_tx.c:227 \|\|->&&
+2026-12-18	core/signing/sign_tx.c:228 (?<![<>=-])>(?![>=])->>=
+2026-12-21	core/signing/sign_tx.c:228 \|\|->&&
+2026-12-18	core/signing/sign_tx.c:233 return 0;->return 1;
+2026-12-18	core/signing/sign_tx.c:233 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/sign_tx.c:233 \|\|->&&
+2026-12-18	core/signing/sign_tx.c:234 delete
+2026-12-18	core/signing/sign_tx.c:235 return 0;->return 1;
+2026-12-18	core/signing/sign_tx.c:235 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:241 return 0;->return 1;
+2026-12-18	core/signing/sign_tx.c:242 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:244 return 0;->return 1;
+2026-12-18	core/signing/sign_tx.c:244 (?<![<>=-])>(?![>=])->>=
+2026-12-18	core/signing/sign_tx.c:244 \|\|->&&
+2026-12-18	core/signing/sign_tx.c:307 (?<![<>=!-])<(?![<=])-><=
+2026-12-18	core/signing/sign_tx.c:311 ==->!=

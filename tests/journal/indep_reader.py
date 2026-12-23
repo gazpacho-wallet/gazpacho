@@ -28,6 +28,8 @@ KNOWN_TYPES = {
     0x00030002, 0x00030004, 0x00030006,
     # Exit and Watch (journal.md 9.1): the types the host's exit engines write (P5 step 4).
     0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070024, 0x0007002c, 0x00080002,
+    # payout_hold (solo-4, journal.md 9.1): a solo-tree payout's hold, Z, H and the person's choice.
+    0x0007002e,
     # Local API, area 0x000d (journal.md 9), the Slice 1 rows (F6).
     0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010, 0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024,
     # settings: the idle lock's N (local-api.md 4.10 IL-2).

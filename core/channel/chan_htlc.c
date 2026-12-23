@@ -91,8 +91,10 @@ gz_ch_err_t gz_ch_build_htlc_txs(const secp256k1_context *ctx, const gz_ch_state
         h->tx.in[0].vout = i;
         h->tx.in[0].sequence = GZ_CH_SEQ_HTLC;
         /* CE-1 (CLAIM-SAFETY 1.4): the host goes first. Its HTLC-timeout of
-         * a payment to the member waits D blocks after its commitment. */
-        if (offered_by_x && c->side == GZ_CH_SIDE_HOST && GZ_CH_RULE(GZ_CH_RULE_CLAIM_DELAY)) {
+         * a payment to the member waits D blocks after its commitment. A
+         * state built before CE-1 keeps the nSequence it was signed with. */
+        if (offered_by_x && c->side == GZ_CH_SIDE_HOST && st->claim_delay != GZ_CH_CLAIM_DELAY_LEGACY &&
+            GZ_CH_RULE(GZ_CH_RULE_CLAIM_DELAY)) {
             uint32_t d = gz_ch_claim_delay(st->claim_delay);
             if (d == 0) {
                 e = GZ_CH_E_ARG;

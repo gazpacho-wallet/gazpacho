@@ -78,30 +78,52 @@ GROUP_NEVER = re.compile(r"(^|/)tests?/|^fuzz/")
 #   spec/journal.md      journal_record_codes, journal_codes_unique
 #   spec/watchtower.md   tower_wire_spec
 #   spec/messages.md     signer_vectors (tools/signer-vectors.py)
+#   docs/design-2026-12/THREAT-MODEL-2.md
+#                        hostile_cases_listed (tools/check-hostile-cases.py)
+#   docs/AFTER-1.0.md    afterlist_check (tests/tools/test_afterlist.py)
 # tests/tools/test_ci_changes.py scans the ctest registrations and the
 # scripts they run, and fails when a test reads a document missing here.
-TEST_INPUTS = frozenset({"spec/journal.md", "spec/watchtower.md", "spec/messages.md"})
+# (tests/hostile/expected-red.txt, which the same check reads, is under a
+# tests/ folder, so it is never a plain document.)
+TEST_INPUTS = frozenset({"spec/journal.md", "spec/watchtower.md", "spec/messages.md",
+                         "docs/design-2026-12/THREAT-MODEL-2.md", "docs/AFTER-1.0.md"})
+# The hostile suite (THREAT-MODEL-2 5; docs/TESTING.md, the hostile-first
+# rule): its cheap checks run in every targeted pull request, whatever the
+# area; a change to the suite's own files (its cases, its list of expected
+# reds, its scripts) is never "documents only" and runs every hostile test
+# but the slow ones; and an area whose tests run the program (family
+# program) also runs the hostile cases, which drive the program.
+HOSTILE_CHEAP = ("hostile_cases_listed", "hostile_claim_oracle", "hostile_hh12_withheld_fulfil")
+HOSTILE_PATHS = re.compile(r"^(tests/hostile/|docs/design-2026-12/THREAT-MODEL-2\.md$)")
 
 
 def classify_pr(changed):
     """The outputs for a pull request whose merge commit changes CHANGED."""
     if not changed:
         return full("empty change list")
-    code = [p for p in changed if not DOCS.search(p)]
+    code = [p for p in changed if not DOCS.search(p) or HOSTILE_PATHS.search(p)]
     if not code:
         return out("docs", "documents only", interface="false", tsan="false")
     areas, families = [], set()
     for p in code:
         if FULL.search(p):
             return full(f"{p} needs the full suite")
+        if HOSTILE_PATHS.search(p):
+            if "hostile" not in areas:
+                areas.append("hostile")
+            families.add("hostile")
+            continue
         row = next((r for r in AREAS if re.search(r[1], p)), None)
         if row is None:
             return full(f"{p} is in no area")
         if row[0] not in areas:
             areas.append(row[0])
         families.update(row[2].split("|"))
-    tests = "^(" + "|".join(sorted(families)) + ")(_|$)"
     ui = "true" if families & {"program", "api"} else "false"
+    if "program" in families:
+        families.add("hostile")
+    families.update(HOSTILE_CHEAP)
+    tests = "^(" + "|".join(sorted(families)) + ")(_|$)"
     tsan = "true" if {"chain", "program"} & set(areas) else "false"
     return out("targeted", "areas: " + ", ".join(areas), tests, ui, tsan)
 

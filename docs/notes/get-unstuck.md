@@ -24,6 +24,9 @@ Owner idea, 2026-12-17: "do we need a destitute client's guide or something as w
 ## 1. In brief
 
 - Under design 2 a coinless member's **balance is never lost to fees**. A stall is a **delay**, with three exceptions: an incoming payment whose claim has a date (counted inside `UNPROTECTED_MAX` already, `spec/exit.md` 5.1 item 3); the late-host penalty at E, where the member may get its balance instead of its capacity (B-28, `spec/exit.md` 4.4 "Whom the end date deters"); and the watch interval, which is not about fees at all (O-1).
+
+  > **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. `UNPROTECTED_MAX` is then not a budget for incoming payments below their protection level: a released one is counted in E_rel and bounded by C2 alone, and it can exceed 10,000 (`NO-REFUSALS.md` 2.4, 2.5). Which bound is disclosed waits on the owner's answers in #359 (D-norefuse-14). "Counted inside `UNPROTECTED_MAX`" here and in row 5 of the table below describes the merged rules; it is kept as written.
+
 - Four kinds of help exist: **wait**; **the host returns** (it pays every fee before E, H6); **a small confirmed coin** in the member's wallet; **a helper** who receives one fully signed transaction and pays its fee through its keyless P2A anchor.
 - The helper path is the designer's "destitute client" remedy, a competitor LSP that is given the tree signatures (1143/27 [S]). It is **not trustless for timing**: the helper may simply not do it, and paying a helper in advance cannot be made safe (Optech podcast, 2024-10-31 [S]). It is **trustless for money**: the shared bytes pay the member whatever the helper does.
 - What a member may share is **only** a transaction that can never become old: the tree transactions of its own path and the payouts of its payout path (the bundle's kinds 1 to 5). **Never** a commitment, an HTLC transaction, a penalty or a sweep. In 1.0.0 nothing in kinds 1 to 5 is ever superseded, so sending "an old one" is impossible by construction; the screen's allow-list and txid check make it impossible to pick anything else (a first-milestone measure, MT-74 in 5.3: sales and timed leaves change this).
@@ -116,7 +119,7 @@ Exactly: the transaction's bytes (hex), which output is the P2A anchor (`51 02 4
 
 The bytes show: the amounts of every output; the member's **payout script**, which is an address of its own on-chain wallet (`exit.md` 3.4) and which its later sweeps reuse; the outpoint it spends, so the funding and the whole factory it came from; for a shared kickoff or the distribution transaction, the co-members' amounts and scripts. Once confirmed, all of this is public on chain anyway. **What the helper learns beyond the chain is the link: that this person owns this output.** A helper who is also an LSP learns that the member is a customer of the stuck host. The screen says this before it shows the bytes.
 
-### 5.5 What the helper must be trusted for
+### 5.5 What rests on the helper
 
 - **To act.** Nothing makes it. It can also send the parent with a low-rate pinning child, which any mempool observer can do once the parent is out; the member's wallet then shows `exit_step_held_back` as for any pin (`exit.md` 5.5).
 - **To keep quiet.** Section 5.4.

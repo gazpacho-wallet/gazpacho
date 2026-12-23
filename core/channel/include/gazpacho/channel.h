@@ -72,10 +72,21 @@ uint32_t gz_ch_seq_member(uint8_t leaf_form);
 #define GZ_CH_CLAIM_DELAY_DEFAULT 144u  /* [TENTATIVE] owner choosing 144 or 288 (D-claimsafe-11, D-claim1-1) */
 #define GZ_CH_CLAIM_DELAY_MIN 36u       /* signet's proposed D (CLAIM-SAFETY 9.5, D-claimsafe-8); none shorter */
 #define GZ_CH_CLAIM_DELAY_MAX 0xFFFFu   /* BIP 68's 16-bit block count */
-/* D for a state's `claim_delay`: 0 is the default (a state built before
- * CE-1, or one that names none); GZ_CH_CLAIM_DELAY_MIN to
- * GZ_CH_CLAIM_DELAY_MAX itself; 0 (no transaction has it) for anything
- * else. */
+/* A state built before CE-1 (#354, restored from a journal of the layout
+ * before it, spec/journal.md 9.5): its host HTLC-timeouts were built and
+ * co-signed with GZ_CH_SEQ_HTLC, so it has no D. gz_ch_build_htlc_txs keeps
+ * GZ_CH_SEQ_HTLC for it; gz_ch_claim_delay refuses it (below the minimum),
+ * so neither the claim ladder's builder nor the signer's SG-1 and SG-2
+ * treats it as claim-safe, and the member claims such a payment as before
+ * CE-1 (directly, before the expiry). Never a configuration's value
+ * (gz_che_init refuses it); only gz_che_restore sets it. */
+#define GZ_CH_CLAIM_DELAY_LEGACY 1u
+/* D for a configured `claim_delay`: 0 (the configuration names none) is
+ * GZ_CH_CLAIM_DELAY_DEFAULT; GZ_CH_CLAIM_DELAY_MIN to GZ_CH_CLAIM_DELAY_MAX
+ * itself; 0 (no transaction has it) for anything else,
+ * GZ_CH_CLAIM_DELAY_LEGACY too. A state never holds 0: gz_che_init resolves
+ * the configuration's once, so every state is built and saved with its D,
+ * and gz_che_restore refuses a saved 0 (rev354d-b M1). */
 uint32_t gz_ch_claim_delay(uint32_t claim_delay);
 #define GZ_CH_SEQ_CHILD 0xFFFFFFFDu     /* an anchor-only child's input (4.4) */
 #define GZ_CH_MAX_HTLC 24u              /* the builders' room (the vectors' 12 + 12); a channel holds 4 + 4 (7.5) */
@@ -212,10 +223,15 @@ typedef struct {
      * bytes. */
     uint8_t leaf_form;
     /* CE-1 (CLAIM-SAFETY 1.4): D, the nSequence of the host's HTLC-timeout
-     * of a payment to the member (gz_ch_claim_delay: 0 the default). It
-     * fills the last two bytes of padding before member_balance, so the
-     * saved state keeps its size and offsets, as leaf_form does; gz_che_restore
-     * sets it from the configuration, never from the saved bytes. */
+     * of a payment to the member, always the resolved value (never 0, "the
+     * default": a change of the default must not re-time a saved state), or
+     * GZ_CH_CLAIM_DELAY_LEGACY for a state built before CE-1. It fills the
+     * last two bytes of padding before member_balance, so the saved state
+     * keeps its size and offsets. A new state takes the configuration's,
+     * resolved by gz_che_init;
+     * gz_che_restore keeps each saved state's own (the D it was signed
+     * under), or marks every state legacy when the saved state is of the
+     * layout before CE-1 (gz_che_config_t.saved_pre_ce1). */
     uint16_t claim_delay;
     uint64_t member_balance;         /* B_m, less the payments the member offered that are pending */
     uint32_t n_htlcs;
@@ -372,11 +388,13 @@ gz_ch_err_t gz_ch_claim_ladder(const secp256k1_context *ctx, const gz_ch_state_t
  * signer before it signs, a tower or watcher before it accepts): 1 when
  * `n` rungs are one ladder of length n (rung j at index j, n_rungs n) on
  * one outpoint and value, each version 3 with lock time 0, one input whose
- * nSequence is at least gz_ch_claim_lock(j, n, claim_delay) and whose
- * outpoint is (txid, vout), one output paying exactly `payout`, each fee
- * (the spent value less the output) above the rung below's by at least
- * ceil(0.1 x V) at the same size, the top fee exactly `amount` - 330 and
- * none above it. 0 otherwise. */
+ * nSequence (and `lock`) is exactly gz_ch_claim_lock(j, n, claim_delay) and
+ * whose outpoint is (txid, vout), one output paying exactly `payout`, and
+ * each fee (the spent value less the output, and `fee`) exactly the
+ * schedule's f_j above, at the size V computed here from the transaction
+ * with its signed witness (never the `vsize` a rung states, which must equal
+ * it), so the ladder has the schedule's length and its top pays exactly
+ * `amount` - 330 (critic round of #354, LT-03). 0 otherwise. */
 int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t txid[32], uint32_t vout,
                           uint64_t amount, uint32_t claim_delay, const uint8_t *payout, size_t payout_len);
 

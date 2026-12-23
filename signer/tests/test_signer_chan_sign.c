@@ -687,7 +687,9 @@ static void sg1_claim_delay(void)
     gz_sg_ch_signed_t s, zero;
     uint8_t vn[66];
     uint32_t nh = 0, i, timeouts = 0;
-    static const uint32_t bad[] = {1, 2, GZ_CH_CLAIM_DELAY_MIN - 1, 143, 145, 288};
+    /* GZ_CH_CLAIM_DELAY_LEGACY (1) first: a state built before CE-1, restored from an old journal (#354,
+     * rev354d-a H1): the member signs nothing new for it */
+    static const uint32_t bad[] = {GZ_CH_CLAIM_DELAY_LEGACY, 2, GZ_CH_CLAIM_DELAY_MIN - 1, 143, 145, 288};
     fresh_world();
     CHECK(W.member.sg->cfg.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* the configuration's 0: the default */
     chw_state(&W, &st, 200000);
@@ -864,6 +866,9 @@ static void sg2_claims(void)
         var = st;
         var.claim_delay = 288;                                  /* SG-1: another D */
         CHECK(claim_refused(&var, 0, 0, pre, GZ_SG_E_CLAIM));   /* Kills sg2-delay */
+        var = st;
+        var.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;             /* a state built before CE-1: not claim-safe */
+        CHECK(claim_refused(&var, 0, 0, pre, GZ_SG_E_CLAIM));
         var = st;
         var.member_balance -= 1000;                             /* not the commitment signed at 0 */
         CHECK(claim_refused(&var, 0, 0, pre, GZ_SG_E_CLAIM));   /* Kills sg2-txid */

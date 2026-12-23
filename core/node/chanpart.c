@@ -466,6 +466,7 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     }
     cfg->chan_index = k->c;
     cfg->epoch = k->key_epoch;
+    cfg->saved_pre_ce1 = k->have_snap && k->snap_pre_ce1;   /* the decoder's fix-up (CHE_TAG_BEFORE_CE1) */
     memcpy(cfg->payout_script, k->payout, 34);
     cfg->payout_len = 34;
     /* The gate at the open and at every start (CN-17, CN-18): may this factory's
@@ -697,6 +698,113 @@ static int idx_record(gz_node_t *c, const uint8_t scope[32], uint32_t epoch, uin
     return port->index && port->index(port->ctx, scope, epoch, key_index, ci) == 0;
 }
 
+/* ---- the signer's tree hold (SL2-B9 B9b; docs/notes/d2-open.md 7, TH-3) ----------
+ * The node hands the signer the round's inputs, never a tree: the saved
+ * round_propose, the scope's outer and current terms records as its lobby
+ * stores them, with their signatures, the round_id its party signed (the
+ * journal's word, [MILESTONE-ONLY] MT-69) and a member's payout index. The
+ * signer recomputes the scope, checks every signature and builds the tree by
+ * core/tree's rules itself (gz_sg_tree_hold). Asked at R3 (signslot.c) and
+ * at every start, before any bind. A refusal leaves no hold: no channel of
+ * the scope binds, its watcher still runs, and the node says why
+ * (chan-hold-missing). */
+static gz_status_t hold_line(gz_action_list_t *out, const char *what, const uint8_t scope[32], const uint8_t round_id[32],
+                             const char *at, const char *why)
+{
+    text_t t;
+    t.n = 0;
+    t.s[0] = 0;
+    t_str(&t, what);
+    t_str(&t, " scope=");
+    t_hex(&t, scope, 8);
+    t_str(&t, " round=");
+    t_hex(&t, round_id, 8);
+    t_str(&t, " at=");
+    t_str(&t, at);
+    if (why) {
+        t_str(&t, " why=");
+        t_str(&t, why);
+    }
+    return log_text(out, &t);
+}
+
+gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, uint32_t key_index, const char *at,
+                        int *held, gz_action_list_t *out)
+{
+    const gz_chan_port_t *port = c->cfg.chan;
+    gz_chan_hold_t h;
+    const slot_t *s;
+    const char *why = NULL;
+    int i;
+    *held = 0;
+    memset(&h, 0, sizeof h);
+    memcpy(h.scope, r->def.outer_digest, 32);
+    h.key_epoch = epoch;
+    h.key_index = key_index;
+    h.propose = r->proposal;
+    h.propose_len = r->proposal_len;
+    h.signed_round_id = r->id;
+    i = gz_route_slot_by_scope(c, r->def.outer_digest);
+    s = i >= 0 ? &c->slots[i] : NULL;
+    /* the terms as its lobby stores them: once the lobby is gone there is nothing to hold from (D-b92-10) */
+    if (!s || s->kind != SLOT_KIND_LOBBY || s->host != c->cfg.host || r->proposal_len == 0)
+        why = "lobby";
+    else if (s->host) {
+        h.outer = s->lobby.h.outer;
+        h.outer_len = s->lobby.h.outer_len;
+        h.outer_sig = s->lobby.h.outer_sig;
+        h.current = s->lobby.h.current;
+        h.current_len = s->lobby.h.current_len;
+        h.current_sig = s->lobby.h.current_sig;
+    } else if (!s->lobby.m.have_terms || s->lobby.m.payout_records == 0)
+        why = "lobby";   /* a design-2 member's seat has its payout index (B9-1) */
+    else {
+        h.outer = s->lobby.m.outer;
+        h.outer_len = s->lobby.m.outer_len;
+        h.outer_sig = s->lobby.m.outer_sig;
+        h.current = s->lobby.m.current;
+        h.current_len = s->lobby.m.current_len;
+        h.current_sig = s->lobby.m.current_sig;
+        h.payout_index = s->lobby.m.payout_index;
+    }
+    if (!why && (!port->hold || port->hold(port->ctx, &h) != 0)) why = "signer";   /* RULE-NODE:HOLD_SIGNER_SAYS */
+    if (why) return hold_line(out, "chan-hold-missing", r->def.outer_digest, r->id, at, why);
+    *held = 1;
+    return hold_line(out, "chan-hold", r->def.outer_digest, r->id, at, NULL);
+}
+
+/* TH-3 at the start: the round of every reservation not ended by Dead (nor refused by the signer at this
+ * start) held again, each round once, before any bind. A round the signing engine no longer holds (or holds
+ * as Dead, or as an attempt the host gave up) gives no hold. */
+static gz_status_t hold_at_start(gz_node_t *c, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++) {
+        const chp_idx_t *x = &p->idx[i];
+        const gz_sign_round_t *r = NULL;
+        int dup = 0, held = 0;
+        if (!x->used || x->state == 3u || x->refused) continue;   /* RULE-NODE:HOLD_START_STATES */
+        for (uint32_t j = 0; j < i && !dup; j++)
+            dup = p->idx[j].used && p->idx[j].state != 3u && !p->idx[j].refused &&
+                  memcmp(p->idx[j].round_id, x->round_id, 32) == 0 && memcmp(p->idx[j].scope, x->scope, 32) == 0;
+        if (dup) continue;
+        for (size_t k = 0; c->sign_on && c->sign && k < GZ_SIGN_MAX_ROUNDS && !r; k++) {
+            const gz_sign_round_t *q = &c->sign->rounds[k];
+            if (q->state == GZ_SIGN_ROUND_FREE || q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||
+                q->state == GZ_SIGN_ROUND_FAILED)
+                continue;
+            if (memcmp(q->id, x->round_id, 32) == 0 && memcmp(q->def.outer_digest, x->scope, 32) == 0) r = q;
+        }
+        if (!r) {
+            st = hold_line(out, "chan-hold-missing", x->scope, x->round_id, "start", "round");
+            continue;
+        }
+        st = gz_chp_hold(c, r, x->epoch, x->key_index, "start", &held, out);
+    }
+    return st;
+}
+
 /* Bind the signer and set the engine up: from the saved state if any. */
 static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
 {
@@ -727,6 +835,10 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     if (k->role == GZ_CH_SIDE_MEMBER) {
         b.payout = k->payout;
         b.payout_len = 34;
+    } else {
+        /* TH-4: the host's bind names the member whose channel this is, as its reservation records it */
+        const chp_idx_t *x = idx_by_id(P(c), k->channel_id);
+        if (x && x->role == 1u && memcmp(x->scope, k->scope, 32) == 0 && x->c == k->c) b.member = x->pos;   /* RULE-NODE:HOLD_HOST_MEMBER */
     }
     memset(&sg, 0, sizeof sg);
     if (port->bind(port->ctx, &b, &sg, txid, &amount) != 0) return 0;
@@ -892,15 +1004,22 @@ enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
 /* gz_che_persist_t before CE-1 (claim safety, #354): the base tag, the layout
  * journal step 1 first wrote. CE-1 put the channel state's claim_delay (2
  * bytes) where that layout had padding, with every other leaf at the same
- * offset and the same size (layout_tags.h asserts both), and gz_che_restore
- * sets claim_delay from the configuration, never from the saved bytes (as it
- * does leaf_form). So a record of that layout, whole or sparse, is read
- * byte for byte into this build's struct, and what it held in that padding
- * is overwritten at the restore.
+ * offset and the same size (layout_tags.h asserts both). So a record of that
+ * layout, whole or sparse, is read byte for byte into this build's struct,
+ * and its fix-up is the truth about what was signed (rev354d-a H1): such a
+ * channel's host HTLC-timeouts were co-signed with nSequence 1, so the load
+ * notes the layout (chp_chan_t.snap_pre_ce1) and gz_che_restore marks every
+ * saved state GZ_CH_CLAIM_DELAY_LEGACY, overwriting what the padding held;
+ * the claim ladder and the signer never treat those states as claim-safe.
+ * States built after the restore take this build's D.
  * LAYOUT-DECODER 0x54b92bdf05501937 */
 #define CHE_TAG_BEFORE_CE1 UINT64_C(0x54b92bdf05501937)
 _Static_assert(CHE_TAG_BEFORE_CE1 == GZ_LAYOUT_CHE_BASE, "the layout before CE-1 is the base layout");
 _Static_assert(GZ_LAYOUT_CHE_SIZE == 18200u, "CE-1 kept gz_che_persist_t's size");
+
+#ifdef GZ_TEST_KINDS
+#define CHE_TEST_OLD_PADDING 0xA5A5u   /* tests: the bytes a build before CE-1 left where claim_delay is */
+#endif
 
 /* 1 if this build reads a snapshot of layout `found` as its own layout `want`:
  * the one older channel layout above, and only by a build of this layout (a
@@ -919,6 +1038,7 @@ static void snap_shape(const gz_node_t *c, uint64_t *tag, size_t *size)
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_SMALLER) *size -= 8u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_LARGER) *size += 8u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_BASE && *tag == GZ_LAYOUT_CHE) *tag = CHE_TAG_BEFORE_CE1;
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_CHAN_TAG && *tag == GZ_LAYOUT_CHE) *tag ^= 1u;
 #else
     (void)c;
     (void)tag;
@@ -939,6 +1059,16 @@ static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, ui
     snap_shape(c, &tag, &n);
     if (n > size) return gz_c_bug(c, ENG_CHAN);   /* a test build pretending to be larger only reads */
 #ifdef GZ_TEST_KINDS
+    /* a test build writing a channel snapshot in the layout before CE-1 (sparse under its tag, or whole, which is
+     * read as the base tag) writes what that layout held where claim_delay now is: padding, here a pattern no
+     * state has, so a reader that kept it would be seen (rev354d-a M1) */
+    if (size == sizeof(gz_che_persist_t) && (tag == CHE_TAG_BEFORE_CE1 || c->cfg.test_whole_snapshots)) {
+        gz_che_persist_t *o = &P(c)->old_snap;
+        memcpy(o, snap, sizeof *o);
+        o->own_state.claim_delay = o->other_state.claim_delay = CHE_TEST_OLD_PADDING;
+        o->prev_state.claim_delay = o->held_state.claim_delay = CHE_TEST_OLD_PADDING;
+        snap = o;
+    }
     if (c->cfg.test_whole_snapshots) return gz_rec_put(b, cap, at, whole_t, snap, n);
 #else
     (void)whole_t;
@@ -1054,13 +1184,15 @@ static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, g
 
 /* The snapshot of a record, whole or sparse (exactly one), into out[0..size);
  * out untouched unless GZ_OK. *whole: 1 for a whole record. */
-static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void *out, size_t size, int *whole)
+static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void *out, size_t size, int *whole,
+                            int *pre_ce1)
 {
     uint64_t tag = pay ? GZ_LAYOUT_PAY : GZ_LAYOUT_CHE;
     size_t n = size;
     uint64_t layout = 0;
     gz_bytes_t v;
     gz_status_t st = snap_version(c, rec, pay, &v, whole, &layout);
+    *pre_ce1 = 0;
     if (st != GZ_OK) return st;
     snap_shape(c, &tag, &n);
     if (layout != tag && !old_layout(tag, layout)) return GZ_ERR_BUG;   /* snap_version accepted no other */
@@ -1071,6 +1203,7 @@ static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void 
         return st;
     }
     if (n < size) memset((uint8_t *)out + n, 0, size - n);
+    *pre_ce1 = !pay && layout == CHE_TAG_BEFORE_CE1 && old_layout(tag, layout);   /* the fix-up: gz_che_restore */
     return GZ_OK;
 }
 
@@ -1170,13 +1303,14 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t v, sec;
     uint32_t flags;
     gz_status_t st;
-    int whole, has_secret;
+    int whole, has_secret, pre_ce1;
     if (!fix(rec->bytes, CHF_ID, 32, &v) || !(k = find_id(P(c), v.data))) return GZ_ERR_CORRUPT;
     if (!fix(rec->bytes, CHF_FLAGS, 4, &v)) return GZ_ERR_CORRUPT;
     flags = gz_get_u32(v.data);
     if (rec_type(flags) != rec->type) return GZ_ERR_CORRUPT;
-    st = get_snap(c, rec, 0, &k->snap, sizeof k->snap, &whole);
+    st = get_snap(c, rec, 0, &k->snap, sizeof k->snap, &whole, &pre_ce1);
     if (st != GZ_OK) return st;
+    k->snap_pre_ce1 = pre_ce1;
     if (k->snap.role != k->role) return GZ_ERR_CORRUPT;
     /* W2-0: field 22 belongs to S3 alone (review A of #315, L2) */
     if ((has_secret = gz_rec_find(rec->bytes, CHF_SECRET, &sec)) < 0) return GZ_ERR_CORRUPT;
@@ -1255,7 +1389,7 @@ typedef struct {
     uint16_t max_htlcs;             /* 24 */
     uint64_t in_flight_msat;        /* 26 */
     uint8_t ladder[CHP_LADDER_LEN]; /* 30: the ladder profile (10.3a): R_rungs = 4 and its rates */
-    uint16_t fwd_delta;             /* 32 (host): PM-7's floor */
+    uint32_t fwd_delta;             /* 32 (host): PM-7's floor, sent as u16 only when 1 to 65,535 */
     uint64_t reserve;               /* 34: the host's 0; the member's host_reserve */
     uint32_t force_by, stop_credit; /* 36, 38 (host) */
 } chp_terms_t;
@@ -1282,7 +1416,8 @@ static void own_terms(const chp_chan_t *k, chp_terms_t *t)
     t->in_flight_msat = cap <= UINT64_MAX / 1000u ? cap * 1000u : UINT64_MAX;
     ladder_terms(t->ladder);
     /* the channel's own D (CE-1), as PM-10 step 7 checks it (fix round 1 of #354, L-3) */
-    t->fwd_delta = (uint16_t)gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, g->base.claim_delay);
+    /* no cast (critic round, LT-04): 0 (a refused D) or above u16 fails closed where it is sent or compared */
+    t->fwd_delta = gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, g->base.claim_delay);
     t->reserve = k->role == GZ_CH_SIDE_HOST ? 0u : g->host_reserve;
     /* exit.md 4.4: host_stop_credit = host_force_by - 6 (B9-6 brings the host's force_plan) */
     t->stop_credit = g->host_stop_credit;
@@ -1325,7 +1460,9 @@ static size_t encode(chp_t *p, const chp_chan_t *k, const gz_che_msg_t *m, const
         PUT(26, u64, 8);
         PUT(30, tm.ladder, CHP_LADDER_LEN);
         if (k->role == GZ_CH_SIDE_HOST) {
-            gz_put_u16(u16, tm.fwd_delta);
+            /* a floor record 32 cannot carry is never sent truncated: no open_channel at all */
+            if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX) st = GZ_ERR_ARGUMENT;
+            gz_put_u16(u16, (uint16_t)(tm.fwd_delta & 0xFFFFu));
             PUT(32, u16, 2);
         }
         gz_put_u64(u64, tm.reserve);
@@ -1580,7 +1717,7 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
     }
     if (kind == 1024) {
         NEED(32, 2);
-        if (gz_get_u16(v.data) < tm.fwd_delta) {                                          /* RULE-NODE:OPEN_FWD_DELTA */
+        if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX || gz_get_u16(v.data) < tm.fwd_delta) {   /* RULE-NODE:OPEN_FWD_DELTA */
             *malformed = 0;
             return "fwd_delta";
         }
@@ -2061,8 +2198,8 @@ static gz_status_t load_pay(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t v;
     gz_status_t st;
     if (!fix(rec->bytes, PRF_FLAGS, 4, &v) || pay_rec_type(gz_get_u32(v.data)) != rec->type) return GZ_ERR_CORRUPT;
-    int whole;
-    st = get_snap(c, rec, 1, &p->psnap, sizeof p->psnap, &whole);
+    int whole, pre_ce1;   /* a payment snapshot has no decoder: always 0 */
+    st = get_snap(c, rec, 1, &p->psnap, sizeof p->psnap, &whole, &pre_ce1);
     if (st != GZ_OK) return st;
     p->have_psnap = 1;
     p->psnap_restores = c->np.restores_loaded;
@@ -3971,6 +4108,8 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
             st = idx_line(out, "chan-index-refused", x->scope, x->epoch, x->c, "signer");
         }
     }
+    /* SL2-B9 B9b, TH-3: every such reservation's round held again by the signer, before any bind */
+    if (st == GZ_OK) st = hold_at_start(c, out);
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         text_t t;
@@ -4016,6 +4155,24 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
             t_digest(&t, &k->snap, sizeof k->snap);
             t_str(&t, " high=");
             t_n(&t, k->revoked_high);
+            /* the engine's states as restored, after the decoder's fix-up (rev354d-a M1): each one's claim_delay
+             * (own, other, prev, held) and leaf form */
+            t_str(&t, " d=");
+            t_u64(&t, k->e.p.own_state.claim_delay);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.other_state.claim_delay);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.prev_state.claim_delay);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.held_state.claim_delay);
+            t_str(&t, " form=");
+            t_u64(&t, k->e.p.own_state.leaf_form);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.other_state.leaf_form);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.prev_state.leaf_form);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.held_state.leaf_form);
         }
 #endif
         st = log_text(out, &t);

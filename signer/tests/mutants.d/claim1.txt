@@ -18,10 +18,8 @@ ce4-step	core/channel/chan_rungs.c	        if (k > 0 && want < f + step) want = 
 ce4-keep	core/channel/chan_rungs.c	    top = p->amount - GZ_CH_CLAIM_KEEP;	    top = p->amount - GZ_CH_CLAIM_KEEP / 2u;
 ce4-exact	core/channel/chan_rungs.c	        hi = hi * 3u + carry;	        hi = hi * 3u;
 ce4-ok-version	core/channel/chan_rungs.c	        if (x->rung != j || x->n_rungs != n || x->tx.version != 3 ||	        if (x->rung != j || x->n_rungs != n ||
-ce4-ok-lock	core/channel/chan_rungs.c	            x->tx.in[0].sequence < gz_ch_claim_lock(j, n, claim_delay))	            0)
+ce4-ok-lock	core/channel/chan_rungs.c	        if (x->tx.in[0].sequence != gz_ch_claim_lock(j, n, claim_delay) || x->lock != x->tx.in[0].sequence)	        if (x->tx.in[0].sequence < gz_ch_claim_lock(j, n, claim_delay) || x->lock != x->tx.in[0].sequence)
 ce4-ok-payout	core/channel/chan_rungs.c	        if (x->tx.out[0].len != payout_len || memcmp(x->tx.out[0].script, payout, payout_len) != 0) return 0;	        if (x->tx.out[0].len != payout_len) return 0;
-ce4-ok-top	core/channel/chan_rungs.c	(j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)	(0)
-ce4-ok-step	core/channel/chan_rungs.c	        if (fee < step || (j > 0 && fee < prev_fee + step)) return 0;	        if (fee < step) return 0;
 ce4-fin-hash	core/channel/chan_rungs.c	    if (memcmp(r->leaf.b + 6, h160, 20) != 0) return GZ_CH_E_ARG;	    if (0) return GZ_CH_E_ARG;
 # Fix round 1 of #354 (reviews A and B): the reviewers' surviving mutants of the changed lines. sg1-tx is killed by
 # test_signer_chan_sign_off35 (rule 35 off, the channel's sources compiled in: the builder leaves the host's timeout at
@@ -33,7 +31,43 @@ ce4-ok-in	core/channel/chan_rungs.c	    if (in_value != amount + GZ_CH_HTLC_ANCH
 sg2-offered	signer/chan_sign.c	    if (htlc >= st->n_htlcs || htlc >= GZ_CH_MAX_HTLC || !st->htlcs[htlc].offered_by_host) goto done;	    if (htlc >= st->n_htlcs || htlc >= GZ_CH_MAX_HTLC) goto done;
 # equivalent sg2-ok: the ladder judged is the one gz_ch_claim_ladder built in the same call, and test_channel_rungs asserts gz_ch_claim_ladder_ok on every ladder the builder makes (V-CH-15, every amount and D tested); the call is the whole-ladder check kept as defence in depth until a holder that did not build the ladder runs it (T-1)
 sg2-ok	signer/chan_sign.c	        nr == 0 ||\n        !gz_ch_claim_ladder_ok(	        nr == 0 ||\n        0 * gz_ch_claim_ladder_ok(
-# equivalent ce4-ok-flags: a sequence with bit 31 or bit 22 set is above 0xFFFF, which the same test refuses (GZ_CH_CLAIM_DELAY_MAX = 65,535)
-ce4-ok-flags	core/channel/chan_rungs.c	        if ((x->tx.in[0].sequence & 0x80400000u) != 0 || x->tx.in[0].sequence > GZ_CH_CLAIM_DELAY_MAX ||	        if (x->tx.in[0].sequence > GZ_CH_CLAIM_DELAY_MAX ||
-# equivalent ce4-ok-cap: fees rise by at least a step from rung to rung and the top is exactly p - 330, so a rung below the top above p - 330 makes the top's step test or its exact test fail
-ce4-ok-cap	core/channel/chan_rungs.c	        if (fee > amount - GZ_CH_CLAIM_KEEP || (j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;	        if ((j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;
+ce1-legacy-kept	core/channel/chan_htlc.c	        if (offered_by_x && c->side == GZ_CH_SIDE_HOST && st->claim_delay != GZ_CH_CLAIM_DELAY_LEGACY &&	        if (offered_by_x && c->side == GZ_CH_SIDE_HOST &&
+ce1-restore-legacy	core/channel/chan_engine.c	    if (cfg->saved_pre_ce1) {	    if (0) {
+ce1-restore-unchecked	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);	    return 1;
+ce1-restore-legacy-refused	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);	    return d != 0 && gz_ch_claim_delay(d) != 0;
+# Fix round 3 of #354 (rev354d-b re-check 1, M1): every state holds the D it was signed under, never 0 ("the
+# default"), and a saved 0 is refused. Killed by test_channel_engine's ce1_default_change.
+ce1-init-resolved	core/channel/chan_engine.c	    e->cfg.base.claim_delay = (uint16_t)gz_ch_claim_delay(cfg->base.claim_delay);	    e->cfg.base.claim_delay = cfg->base.claim_delay;
+ce1-init-empty	core/channel/chan_engine.c	    e->p.prev_state.claim_delay = e->p.held_state.claim_delay = e->cfg.base.claim_delay;	    e->p.prev_state.claim_delay = e->cfg.base.claim_delay;
+ce1-restore-zero	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);	    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;
+# Critic round of #354 (lock-triage LT-01 (e), LT-03, LT-05). gz_ch_claim_ladder_ok is exact: each lock its
+# schedule, each fee f_j at the size computed from the transaction (ce4-ok-*: test_channel_rungs's sg2_ladder_ok).
+# The checks it replaced (ce4-ok-top, ce4-ok-step, ce4-ok-flags, ce4-ok-cap: the top's fee, the replacement step,
+# the BIP 68 flags, the cap) are gone: the exact schedule implies each of them.
+# not listed ce4-ok-vsize-bounds: the 1 to 1,000 vB bounds on a stated size are gone with the stated size; the size is computed from a one-input, one-output transaction of at most 34 bytes of script
+# not listed ce4-ok-outvalue: out.value > in_value is gone; the value must equal in_value - f_j, and f_j <= p - 330 < in_value
+ce4-ok-lockfield	core/channel/chan_rungs.c	gz_ch_claim_lock(j, n, claim_delay) || x->lock != x->tx.in[0].sequence)	gz_ch_claim_lock(j, n, claim_delay))
+ce4-ok-fee	core/channel/chan_rungs.c	if (x->tx.out[0].value != in_value - fee[j] ||	if (x->tx.out[0].value < in_value - fee[j] ||
+ce4-ok-feefield	core/channel/chan_rungs.c	|| x->fee != fee[j] ||	||
+ce4-ok-vsizefield	core/channel/chan_rungs.c	x->fee != fee[j] || x->vsize != vsize) return 0;	x->fee != fee[j]) return 0;
+ce4-ok-count	core/channel/chan_rungs.c	fee, GZ_CH_CLAIM_MAX_RUNGS) != n) return 0;	fee, GZ_CH_CLAIM_MAX_RUNGS) == 0) return 0;
+ce4-ok-size	core/channel/chan_rungs.c	if (gz_ch_tx_vsize(&sized, &vsize) != GZ_CH_OK) return 0;	vsize = r[0].vsize;
+# The schedule's compressed branch (chan_rungs.c gz_ch_claim_lock), the builder's value check, and the amount
+# guards; killed by test_channel_rungs's ce4_schedule and ce4_refusals.
+ce4-lock-fit	core/channel/chan_rungs.c	if (n_rungs == 1 || 1u + 2u * (n_rungs - 1u) <= half) return 1u + 2u * j;	if (n_rungs == 1 || 2u * (n_rungs - 1u) <= half) return 1u + 2u * j;
+ce4-lock-compress	core/channel/chan_rungs.c	(((uint64_t)j * (half - 1u)) / (n_rungs - 1u))	(((uint64_t)j * half) / (n_rungs - 1u))
+ce4-value	core/channel/chan_rungs.c	if (!found || c->tx.out[vout].value != p->amount + GZ_CH_HTLC_ANCHOR) return e;	if (!found) return e;
+# equivalent ce4-keep-guard: an untrimmed payment output is at least htlc_min (2,220), and a trimmed one has no output, which the next check refuses; at p = 330 exactly the top is 0, below the relay step, and schedule() returns 0
+ce4-keep-guard	core/channel/chan_rungs.c	if (!p->offered_by_host || d == 0 || p->amount <= GZ_CH_CLAIM_KEEP) return e;	if (!p->offered_by_host || d == 0) return e;
+# equivalent ce4-ok-keep-guard: below 331 the top p - 330 wraps to near 2^64, and schedule() then needs more than GZ_CH_CLAIM_MAX_RUNGS rungs before its fee passes 2^63, so it returns 0 and no ladder of any length passes; at 330 the top is 0 and schedule() returns 0
+ce4-ok-keep-guard	core/channel/chan_rungs.c	payout_len > GZ_CH_MAX_SCRIPT || amount <= GZ_CH_CLAIM_KEEP || gz_ch_claim_delay(claim_delay) == 0)	payout_len > GZ_CH_MAX_SCRIPT || gz_ch_claim_delay(claim_delay) == 0)
+# CE-1: the engine refuses a D gz_ch_claim_delay refuses (killed by test_channel_engine's ce1 tests); the host's
+# HTLC-timeout waits D only on the host's commitment (killed by test_channel_htlc).
+ce1-init-refused	core/channel/chan_engine.c	if (gz_ch_claim_delay(cfg->base.claim_delay) == 0) return GZ_CHE_E_ARG;	if (0) return GZ_CHE_E_ARG;
+ce1-host-side	core/channel/chan_htlc.c	if (offered_by_x && c->side == GZ_CH_SIDE_HOST && st->claim_delay != GZ_CH_CLAIM_DELAY_LEGACY &&	if (offered_by_x && st->claim_delay != GZ_CH_CLAIM_DELAY_LEGACY &&
+# LT-01 (e): the release check counts the payment being released (test_channel_limits's release_counts, run for a
+# core/channel mutant through test_channel_engine's build; see tools/mutate-signer.py).
+ce-release-candidate	core/channel/chan_engine.c	if (!pending_counts(e, a) && released_exposed(e, a)) sum += a->amount;	if (0) sum += a->amount;
+ce-release-once	core/channel/chan_engine.c	if (!pending_counts(e, a) && released_exposed(e, a)) sum += a->amount;	if (released_exposed(e, a)) sum += a->amount;
+ce-l9-pin	core/channel/chan_engine.c	(bal + pin > gz_che_unprotected_max(e) || unprotected_at_release	(bal > gz_che_unprotected_max(e) || unprotected_at_release
+ce-l9-budget	core/channel/chan_engine.c	|| unprotected_at_release(e, a) > gz_che_unprotected_max(e)) &&	) &&

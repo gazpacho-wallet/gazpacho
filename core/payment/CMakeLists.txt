@@ -23,11 +23,15 @@ target_compile_options(gazpacho_payment PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedanti
 # their own (gazpacho/payment_rules.h), which assert the loss each rule
 # prevents. A rule-off build compiles the sources again; nothing else links
 # these objects.
-function(gz_pay_test name src)
+# gz_pay_exe: the program alone, for a test registered in parts (below).
+function(gz_pay_exe name src)
   add_executable(${name} ${GZ_PAY_TESTS}/${src})
   target_link_libraries(${name} PRIVATE gazpacho_payment gazpacho_signer gazpacho_signer_test_hold)
   target_include_directories(${name} PRIVATE ${GZ_PAY_TESTS} ${PROJECT_SOURCE_DIR}/tests/channel)
   target_compile_options(${name} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+endfunction()
+function(gz_pay_test name src)
+  gz_pay_exe(${name} ${src})
   add_test(NAME ${name} COMMAND ${name})
   foreach(rule ${ARGN})
     add_executable(${name}_off${rule} ${GZ_PAY_TESTS}/${src} ${GZ_PAY_SOURCES})
@@ -69,8 +73,24 @@ add_test(NAME hostile_hh16e_payer_forced_close COMMAND test_payment_deadline hh1
 set_tests_properties(hostile_hh16e_payer_forced_close PROPERTIES LABELS hostile)
 # Job invslots (#300's LP-2): a paid or expired invoice's slot taken by a new
 # invoice, never a held or open one; 17 and 100 receipts, a late duplicate, a
-# restart and a reconnection at every step; 1,000 receipts as a test of its own
-gz_pay_test(test_payment_slots test_payment_slots.c)
+# restart and a reconnection at every step; 1,000 receipts as a test of its own.
+# One entry per part of the default run (test_payment_slots_<part>), read from
+# the test's own list (PARTS): in one piece it took up to 36 minutes under
+# valgrind. The program fails if one of its parts is missing from that list,
+# or if its argument runs no part; with no argument (the mutant runs) it runs
+# them all.
+gz_pay_exe(test_payment_slots test_payment_slots.c)
+file(STRINGS ${GZ_PAY_TESTS}/test_payment_slots.c gz_slots_parts_line REGEX "PARTS\\[\\] = ")
+string(REGEX MATCHALL "\"[a-z0-9-]+\"" gz_slots_parts "${gz_slots_parts_line}")
+list(LENGTH gz_slots_parts gz_slots_n)
+if(gz_slots_n LESS 2)
+  message(FATAL_ERROR "tests/payment/test_payment_slots.c: PARTS not found (${gz_slots_n} parts)")
+endif()
+foreach(p ${gz_slots_parts})
+  string(REPLACE "\"" "" arg "${p}")
+  string(REPLACE "-" "_" name "${arg}")
+  add_test(NAME test_payment_slots_${name} COMMAND test_payment_slots ${arg})
+endforeach()
 add_test(NAME test_payment_slots_1000 COMMAND test_payment_slots long)
 set_tests_properties(test_payment_slots_1000 PROPERTIES LABELS slow TIMEOUT 1500)
 # T-B0-5 items 7 to 9 (local-api.md 4.10, B0-4): the idle lock's controller

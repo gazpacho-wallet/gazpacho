@@ -20,8 +20,13 @@
 
 #define S3_TYPE 0x0005000cu
 
-/* Large: one set per process, the locked watcher's. */
+/* Large: one set per process, the locked watcher's (19 MB under the ladder profile). FILES_HI and PENDING_HI
+ * count the entries written since the last stop (or gzp_lwatch_journal_begin) cleared them: those clear these
+ * counts, not the whole arrays, so a process that never held a channel never makes them resident (every node
+ * stops its watcher once at the unlock; program_big_factory's per-process bound, rev306a L3). An entry is
+ * filled in full when taken (gz_chw_init; pend), so nothing past the counts is ever read. */
 static gz_chw_file_t FILES[GZP_LW_MAX_CH];
+static uint32_t FILES_HI, PENDING_HI;
 
 /* The penalties sent and not yet seen buried (M-2, rev2nd203 M-R2-1): each
  * is sent again at every new tip until the outpoint it spends is spent by a
@@ -304,6 +309,7 @@ static int add_entry(uint32_t *n_ch, uint64_t *entries, const gz_chpf_entry_t *e
     if (!f) {
         if (*n_ch >= GZP_LW_MAX_CH) return -1;   /* more channels than it can hold */
         f = &FILES[(*n_ch)++];
+        if (*n_ch > FILES_HI) FILES_HI = *n_ch;
         gz_chw_init(f, e->funding_txid, e->funding_vout);
     }
     if (gz_chw_add(f, e->n, e->pen, e->n_pen) != GZ_CHW_OK) return -1;
@@ -328,7 +334,8 @@ static struct {
 
 void gzp_lwatch_journal_begin(void)
 {
-    memset(FILES, 0, sizeof FILES);
+    memset(FILES, 0, (size_t)FILES_HI * sizeof FILES[0]);   /* only what was written: the rest never made resident */
+    FILES_HI = 0;
     memset(&J, 0, sizeof J);
     J.on = 1;
 }
@@ -473,8 +480,9 @@ void gzp_lwatch_stop(gzp_lwatch_t *w)
     if (w->running)
         gzp_log("lwatch stopped channels=%u pending=%u rebroadcasts=%llu exits=%u watch_refused=%u", (unsigned)w->n_ch,
                 (unsigned)still_pending(w), (unsigned long long)w->rebroadcasts, (unsigned)N_XS, (unsigned)w->watch_refused);
-    memset(FILES, 0, sizeof FILES);
-    memset(PENDING, 0, sizeof PENDING);
+    memset(FILES, 0, (size_t)FILES_HI * sizeof FILES[0]);
+    memset(PENDING, 0, (size_t)PENDING_HI * sizeof PENDING[0]);
+    FILES_HI = PENDING_HI = 0;
     memset(&J, 0, sizeof J);   /* the journal's entries were FILES': none is kept for a later start */
     for (uint32_t k = 0; k < GZ_XB_MAX_FACTORIES; k++) {
         free(XS[k]);
@@ -550,6 +558,7 @@ static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_chw_pen_t 
     PENDING[w->n_pending].prev_vout = p->prev_vout;
     PENDING[w->n_pending].done = 0;
     w->n_pending++;
+    if (w->n_pending > PENDING_HI) PENDING_HI = w->n_pending;
     if (w->no_chain || watched) return;   /* 10.3a: one watch per ladder's outpoint */
     gzp_hex(p->prev_txid, 32, a);
     gzp_log("lwatch-watch-outpoint txid=%s vout=%u", a, (unsigned)p->prev_vout);

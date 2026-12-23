@@ -160,7 +160,7 @@ void gzp_usage(void)
         "  --test-engines N              test engines in the node, 0 to 2 (default 1)\n"
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
         "  --test-whole-snapshots        write channel and payment snapshots whole, as before journal step 1\n"
-        "  --test-layout-skew tag|smaller|larger|base  write and expect snapshots as another build would\n"
+        "  --test-layout-skew tag|smaller|larger|base|chantag  write and expect snapshots as another build would\n"
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
         "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
@@ -527,7 +527,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-whole-snapshots")) { o->test_whole_snapshots = 1; takes = 0; }
         else if (!strcmp(a, "--test-layout-skew")) {
             o->test_layout_skew = !val ? 0 : !strcmp(val, "tag") ? 1 : !strcmp(val, "smaller") ? 2
-                                : !strcmp(val, "larger") ? 3 : !strcmp(val, "base") ? 4 : 0;
+                                : !strcmp(val, "larger") ? 3 : !strcmp(val, "base") ? 4
+                                : !strcmp(val, "chantag") ? 5 : 0;
             ok = o->test_layout_skew != 0;
         }
         else if (!strcmp(a, "--test-gate-failed")) { o->test_gate_failed = 1; takes = 0; }
