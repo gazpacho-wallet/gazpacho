@@ -148,6 +148,9 @@ gz_add_test(program_chan_port ${CMAKE_SOURCE_DIR}/tests/program/test_chan_port.c
 # The round signer (S1-A A1a part 2, piece 3): a member's ready by the signer only; the signer made again at a
 # new epoch or freeze, its slots registered at a lobby's first ready and dropped with the lobby.
 gz_add_test(program_rsigner ${CMAKE_SOURCE_DIR}/tests/program/test_rsigner.c gazpacho_program_test)
+# The round signer's key uses in the trace (signer.key, B7) and the secret scan (8.3), with the key port's count
+# (DG-T1 (6), DG-T2): the same entries the key port made before S1-A A1a moved the creation round's keys.
+gz_add_test(program_rsigner_diag ${CMAKE_SOURCE_DIR}/tests/program/test_rsigner_diag.c gazpacho_program_test)
 # P8, the key port (docs/notes/keys.md 10): vectors, policy, the scoped table;
 # BIP 32's rare cases forced and the wipes recorded (HMAC and gzw_wipe
 # wrapped at link time); a randomized run of the interface; under valgrind;

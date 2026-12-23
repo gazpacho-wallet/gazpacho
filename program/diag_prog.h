@@ -28,6 +28,8 @@ int gzpd_program_start(int flag, const char *network, const char *data_dir, cons
 /* DG-T1 (6): the key port's own count of secrets given out (called in the
  * port's body, below its trace call), printed at the stop as "diag-keyport". */
 void gzpd_test_key_secret_count(void);
+/* The count so far (the unit tests of the ports that count). */
+uint64_t gzpd_test_key_secret_total(void);
 #endif
 /* Each unlock (and each failed one): the key from this unlock (9.4). */
 void gzpd_program_unlocked(const gz_sc_vault_t *v, int ok);
