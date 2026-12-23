@@ -96,7 +96,8 @@ set(GZ_CORE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/action.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/runner.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/sparse.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/sparse.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/autospend.c)
 add_library(gazpacho_core STATIC ${GZ_CORE_SOURCES})
 set_target_properties(gazpacho_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/include)
@@ -125,6 +126,10 @@ gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
 gz_add_test(feecap    tests/core/test_feecap.c    gazpacho_core)   # B0-10, row 239
 gz_add_test(pset      tests/core/test_pset.c      gazpacho_core)   # SIGNING-64.md 7.1, E-SETS
+# spec/safety-rule.md 3b (owner ruling 9): the register of automatic pre-signed spends; ax_register checks it
+# against the spec's table and the pre-signing map's automatic set (tools/check-ax-register.py, with its self-test;
+# registered after find_package(Python3) below)
+gz_add_test(autospend tests/core/test_autospend.c gazpacho_core)
 # Sparse snapshots (spec/journal.md 9.5, JOURNAL-STEP1 T1.1 and T1.6's codec part): the codec's round trips, every
 # malformed input refused corrupt, another struct's refused version; with the two saved structs and their layout tags.
 gz_add_test(sparse    tests/core/test_sparse.c    gazpacho_core)
@@ -571,6 +576,10 @@ target_link_libraries(fuzz_lobby_seq PRIVATE gazpacho_lobby gazpacho_sim secp256
 target_include_directories(fuzz_lobby_seq PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 target_compile_options(fuzz_lobby_seq PRIVATE ${GZ_NEW_CODE_WARNINGS})
 find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME ax_register COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-ax-register.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --selftest)
+endif()
 if(Python3_FOUND)
   # The independent model of the start rule, the choice of signers and the
   # conditions check, compared with the engine on random cases.

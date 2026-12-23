@@ -3,6 +3,7 @@
  * tentative owner decisions (2026-12-07). */
 #include "gazpacho/channel_watch.h"
 #include "gazpacho/channel_rules.h"
+#include "gazpacho/autospend.h"
 
 #include <string.h>
 
@@ -43,8 +44,17 @@ static int same_pen(const gz_chw_file_t *f, uint32_t i, const gz_ch_penalty_sign
 
 gz_chw_err_t gz_chw_add(gz_chw_file_t *f, uint64_t n, const gz_ch_penalty_signed_t *pen, uint32_t count)
 {
+    GZ_AX_LABEL(PENALTY);
+    return gz_chw_add_family(f, GZ_AX_PENALTY, n, pen, count);
+}
+
+gz_chw_err_t gz_chw_add_family(gz_chw_file_t *f, uint32_t label, uint64_t n, const gz_ch_penalty_signed_t *pen,
+                               uint32_t count)
+{
     uint32_t i;
     gz_chw_entry_t *e;
+    /* safety-rule.md 3b (AX-R1): penalties only, and only while the register admits them; checked first */
+    if (label != GZ_AX_PENALTY || gz_ax_admit(label) != GZ_AX_OK) return GZ_CHW_E_FAMILY;
     if (!f || !pen || count == 0 || count > GZ_CH_MAX_PENALTY || pen[0].target != 0) return GZ_CHW_E_ARG;
     /* one to_local ladder first, then each payment's two; targets 0 and 1
      * spend the revoked commitment itself (10.3a) */

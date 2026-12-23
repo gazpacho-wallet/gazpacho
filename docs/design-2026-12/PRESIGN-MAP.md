@@ -207,6 +207,12 @@ After 1.0: PSM-7 (templated late blobs), PSM-9's re-sign path beyond renewal, PS
 
 These rows run without a click: A9 (`payout`, rows 2, 5, 6), A10 and A11 (old state answered, row 12), A16 (the host forcing a silent member out, rows 1 and 7 on the host's side) and A17 (spare sweeps). The claim, backed and coin rungs (14 to 16) now run under the owner's 2026-12-22 approval (decision A16, D-chat-24; section 2.4); each needs its own act number in `SLICE-1.5-2-UX.md` 1.2 (PSM-1). The cover rungs (18) and the late ladders (20) are acts of the same kind, still waiting for their rulings.
 
+### 1.2a The automatic set, as registered (added 2026-12-23, job lblexc)
+
+An inventory row is **automatic** when a holder can broadcast it without the person's action at that moment: its Holds column names the locked watcher (LW), towers (T), helpers or broadcasters, or 1.2 names it as an act that runs without a click (row 7, the host forcing a silent member out, A16). Each automatic row is one family of `spec/safety-rule.md` 3b, which registers it with its label, bounds and state, and refuses every automatic spend not in that table (owner ruling 9). Rows 3 and 5 are one family (the end-date payouts). ctest `ax_register` reads the line below, checks it against table 1.1's Holds column and against 3b and the code's register, and fails when they differ.
+
+**Automatic rows:** 1, 2, 3, 5, 6, 7, 12, 14, 15, 16, 17, 18, 20, 23, 27, 28, 30.
+
 ### 1.3 What is signed, and when
 
 Pre-signed transactions fall into five groups by when they are signed:

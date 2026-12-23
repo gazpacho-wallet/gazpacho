@@ -520,6 +520,11 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-16c, the late payer** (LN-2): a payment still pending at `host_stop_credit(m)` is never offered to m; assert the payer is failed back and the member's balance is unchanged. Defence off: `pay-ext-host-stop` (`main`) offers it.
 - Today: the engine half of HH-16a and HH-16b runs on `main` in `test_payment_extpay` (c_ext = 289 refused with zero records; 288 taken) and `test_payment_forward`; the program half is owed.
 
+**HH-18. An automatic spend of an unregistered family.** M2 (ruling 9's register, `spec/safety-rule.md` 3b; added 2026-12-23, job lblexc). A restored or forged journal, a peer or a tower asks the member to sign, hold or act on an automatic pre-signed spend whose family the register compiled into the build does not admit: an unknown label, or a registered family still planned (AX-7, the LH-1 late ladder).
+- **HH-18a, the restored journal** (`tests/hostile/hh_auto.py`): the member's journal holds two S3 records with their penalties, each carrying field 11 = AX-1; one S3 is appended whose sound penalties carry an unknown label (0x7e57), and on another copy one carrying AX-7. Assert, for each: the start stops as another version's record (`version_mismatch`, the S3, field 11); the keys drop; the locked watcher holds the two sound entries and counts the appended one missed, refused for its family (`reason=family field=11`); no file but the journal changes and the journal gains no batch. Defence off: without the check the record reads as the same entry loaded again (missed 0) and the start does not stop.
+- **HH-18b, the signer and the watch engine** (ctests `test_signer_chan_sign`, `ax_drop_signer_1` and `ax_drop_signer_2`): every unknown, zero or planned label is refused by `gz_sg_ax_admit`; with the register compiled without AX-1 (then AX-2) the signer refuses that family's ladder first on a request it signs in the full build, nothing signed and its outputs zeroed, and the watch engine holds nothing under any label but AX-1. A peer: no message today carries a family, and the signer's admission is what any later one passes through.
+- **HH-18c, the tower** (`tower_member`): a store of blob kind 3 (the late blob, AX-7) is refused `bad_request`, as any kind other than 1 and 2.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -703,6 +708,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-14 | owed | | before balances | the channel engine through the program; P6r, P6s, P6t; LH-1 for HH-14e |
 | HH-15 | owed | | before balances | the tower spec and code; P6u, P6v, P6w; the claim blob and seal (HH-15f) |
 | HH-16 | partial | `test_payment_extpay`, `test_payment_forward` | before balances | Slice 5's external payments through the program; P6x |
+| HH-18 | green | `hostile_hh18_auto_unregistered` | M2 | — (green from its first commit: the register and its refusals land with it) |
 
 ## 6. The unknowns, as experiments
 

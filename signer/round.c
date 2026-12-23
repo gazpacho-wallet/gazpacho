@@ -19,6 +19,7 @@
  * wires core/signing's engine to them and removes its key hook), so a
  * hacked program can still sign with its own keys; and the records live in
  * memory, for one signer life (piece A4 seals them). */
+#include "gazpacho/autospend.h"
 #include "internal.h"
 #include "gazpacho/lobby.h"
 
@@ -437,6 +438,8 @@ static gz_sg_err_t keep_round(gz_signer_t *sg, const sg_slot_t *s, const sg_inpu
 gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_round_in_t *in,
                              gz_sg_round_t *handle)
 {
+    GZ_AX_LABEL(TREE);   /* spec/safety-rule.md 3b: AX family TREE, signed in this round, with the payouts */
+    GZ_AX_LABEL(PAYOUT);   /* spec/safety-rule.md 3b: AX family PAYOUT, signed in this round */
     sg_inputs_t *r;
     sg_slot_t *s;
     uint8_t profile, pscript[34], rid[32], td[32];

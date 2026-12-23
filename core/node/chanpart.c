@@ -61,6 +61,7 @@
  * every update that would credit the member; until a design-2 factory is held
  * (#508, H1/G2) it answers no, so no member balance is ever credited. */
 #include "internal.h"
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel_rules.h"
 #include "gazpacho/channel_standin.h"
 #include "gazpacho/feecap.h"
@@ -1115,6 +1116,42 @@ static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *u
     return 1;
 }
 
+/* S3's field 11 (odd, so a reader that predates it passes over it; spec/journal.md 9.2): the automatic family of
+ * field 10's signed spends, its label as a u16 (gazpacho/autospend.h; spec/safety-rule.md 3b). Written beside
+ * every field 10 (always AX-1, the penalties). Kept out of the field enum above, whose members are all even
+ * (tools/check-field-numbers.py reads only all-even enums). */
+#define CHF_AX 11u
+
+/* The family of an S3's penalties (safety-rule.md 3b, AX-R1; a journal carrying an unknown label is not acted
+ * on): 1 when it is the penalty family AX-1 and the register admits it, or when field 11 is absent (a record
+ * written before the register, whose field 10 only ever held penalties; or no field 10 at all); 0 when its label
+ * is one this build's register does not admit (unknown, 0, or a planned family: another version's, or forged),
+ * which the start treats as another version's record (GZ_ERR_VERSION); -1 when malformed, or a family in code
+ * other than the penalties, or a label with no field 10 beside it (GZ_ERR_CORRUPT). */
+static int s3_family(gz_bytes_t bytes)
+{
+    gz_bytes_t v = {NULL, 0};
+    uint32_t label;
+    int has_pen = gz_rec_find(bytes, CHF_PEN, &v), has_ax = gz_rec_find(bytes, CHF_AX, &v);
+    if (has_pen < 0 || has_ax < 0) return -1;
+    if (!has_ax) return 1;
+    if (!has_pen || v.len != 2) return -1;
+    label = ((uint32_t)v.data[0] << 8) | v.data[1];
+    if (gz_ax_admit(label) != GZ_AX_OK) return 0;
+    return label == GZ_AX_PENALTY ? 1 : -1;
+}
+
+/* The label an S3 carries for field 10's spends: field 11's, or AX-1 where field 11 is absent (s3_family); 0
+ * when field 11 does not read as one. */
+static uint32_t s3_label(gz_bytes_t bytes)
+{
+    gz_bytes_t v = {NULL, 0};
+    int has_ax = gz_rec_find(bytes, CHF_AX, &v);
+    if (has_ax == 0) return GZ_AX_PENALTY;
+    if (has_ax < 0 || v.len != 2) return GZ_AX_NONE;
+    return ((uint32_t)v.data[0] << 8) | v.data[1];
+}
+
 static const uint8_t CHF_KNOWN[] = {CHF_ID, CHF_FLAGS, CHF_WHOLE, CHF_S3_N, CHF_PEN, CHF_HIGH, CHF_S4, CHF_SPARSE,
                                     CHF_SECRET};
 static const uint8_t PRF_KNOWN[] = {PRF_FLAGS, PRF_WHOLE, PRF_SPARSE};
@@ -1152,6 +1189,12 @@ static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, g
     if (!even_known(rec->bytes, pay ? PRF_KNOWN : CHF_KNOWN, pay ? sizeof PRF_KNOWN : sizeof CHF_KNOWN, &field)) {
         found = 0;
         st = GZ_ERR_VERSION;   /* RULE-SPARSE:EVEN_UNKNOWN */
+    } else if (!pay && s3_family(rec->bytes) < 0) {
+        return GZ_ERR_CORRUPT;
+    } else if (!pay && s3_family(rec->bytes) == 0) {
+        found = 0;
+        field = CHF_AX;
+        st = GZ_ERR_VERSION;   /* RULE-AX:JOURNAL_UNREGISTERED (safety-rule.md 3b): never acted on */
     } else {
         hw = gz_rec_find(rec->bytes, whole_t, &w);
         hs = gz_rec_find(rec->bytes, sparse_t, &sp);
@@ -1267,7 +1310,14 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
     if (o && (flags & GZ_CHE_REC_S3)) {
         gz_put_u64(u64, o->s3_n);
         PUT(CHF_S3_N, u64, 8);
-        if (o->n_pen) PUT(CHF_PEN, (const uint8_t *)o->pen, o->n_pen * sizeof o->pen[0]);
+        if (o->n_pen) {
+            uint8_t ax[2] = {(uint8_t)(GZ_AX_PENALTY >> 8), (uint8_t)(GZ_AX_PENALTY & 0xff)};
+            GZ_AX_LABEL(PENALTY);
+            /* safety-rule.md 3b: journaled only while the register admits the family, with its label */
+            if (st == GZ_OK && gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK) st = gz_c_bug(c, ENG_CHAN);
+            PUT(CHF_PEN, (const uint8_t *)o->pen, o->n_pen * sizeof o->pen[0]);
+            PUT(CHF_AX, ax, 2);
+        }
         gz_put_u64(u64, o->revoked_high);
         PUT(CHF_HIGH, u64, 8);
     }
@@ -1335,7 +1385,7 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
             if (k->role != GZ_CH_SIDE_MEMBER || v.len % sizeof pen[0] || cnt == 0 || cnt > GZ_CH_MAX_PENALTY)
                 return GZ_ERR_CORRUPT;
             memcpy(pen, v.data, v.len);
-            gz_chw_err_t r = gz_chw_add(k->file, n, pen, (uint32_t)cnt);
+            gz_chw_err_t r = gz_chw_add_family(k->file, s3_label(rec->bytes), n, pen, (uint32_t)cnt);
             if (r == GZ_CHW_E_FULL) {   /* kept watching what it holds; takes no more; said at the start (L-1) */
                 k->full = 1;
                 k->lost = 1;

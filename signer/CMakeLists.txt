@@ -228,6 +228,23 @@ foreach(rule 0 8 9 10 35)
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
 
+# spec/safety-rule.md 3b (AX-R4; owner ruling 9): the register of automatic families compiled without AX-1, then
+# without AX-2 (GZ_AX_TEST_DROP, test builds only): the signer refuses that family's ladder first, nothing signed,
+# and the watch engine refuses the penalties without AX-1. The register's object comes before the libraries, so
+# every call to gz_ax_admit in this program reaches the reduced register.
+foreach(drop 1 2)
+  set(t test_signer_ax_drop${drop})
+  add_executable(${t} tests/test_signer_chan_sign.c ${GZ_SG_CH_SRC} ${GZ_ROOT_DIR}/core/gazpacho/autospend.c)
+  set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(${t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+  target_link_libraries(${t} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                        gazpacho_channel gazpacho_lobby secp256k1)
+  target_compile_options(${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  target_compile_definitions(${t} PRIVATE GZ_AX_TEST_DROP=${drop})
+  add_test(NAME ax_drop_signer_${drop} COMMAND ${t})
+endforeach()
+
 # The tree hold for both roles (SL2-B9 B9-3; docs/notes/d2-open.md 7, TH-1
 # to TH-6, test T4 at the signer): a design-2 creation round's proposal and
 # terms, built and signed by a host signer, held by the host and four member

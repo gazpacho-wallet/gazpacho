@@ -1,4 +1,5 @@
 /* The exit engine, tree half. See gazpacho/exit_engine.h and spec/exit.md 6.8. */
+#include "gazpacho/autospend.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
@@ -93,6 +94,7 @@ int gz_xe_strip_witness(const uint8_t *tx, size_t len, uint8_t *out, size_t cap,
 
 void gz_xe_anchor_child(const uint8_t txid[32], uint32_t vout, uint8_t out[GZ_XE_CHILD_LEN])
 {
+    GZ_AX_LABEL(ANCHOR_CHILD);   /* spec/safety-rule.md 3b: AX family ANCHOR_CHILD, prebuilt here, no signature */
     size_t at = 0;
     out[at++] = 3; out[at++] = 0; out[at++] = 0; out[at++] = 0;          /* version 3 */
     out[at++] = 1;
@@ -2393,6 +2395,7 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
         return GZ_OK;
     }
     if (rec->type == GZ_XE_REC_PAYOUTS_HELD) {                   /* one per factory, never replaced (J1) */
+        GZ_AX_LABEL(PAYOUT);   /* spec/safety-rule.md 3b: AX family PAYOUT, journaled here */
         if (x->have_held || x->started || !gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT;
         if (x->have_plan && !held_fits(x, &x->held)) return GZ_ERR_CORRUPT;
         x->have_held = 1;

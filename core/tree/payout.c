@@ -17,6 +17,7 @@
  *                   each capacity + (budget - capacities) / n, remainder to
  *                   the first member, budget = funding - fee - anchor
  * Pure like the rest of the core: no allocation, no I/O. */
+#include "gazpacho/autospend.h"
 #include "gazpacho/tree.h"
 #include "internal.h"
 
@@ -235,6 +236,7 @@ static gz_payout_err_t solo_payouts(const gz_tree_t *t, gz_payouts_t *out)
 
 gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate, gz_payouts_t *out)
 {
+    GZ_AX_LABEL(PAYOUT);   /* spec/safety-rule.md 3b: AX family PAYOUT, created here */
     uint32_t i, j, o, m;
     gz_payout_err_t e;
     gz_payout_t *p;

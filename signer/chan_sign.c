@@ -8,6 +8,7 @@
  * erased. Nothing here derives a nonce from the seed, stores one, or returns
  * one. */
 #include "internal.h"
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel_rules.h"
 #include "gazpacho/signing.h"
 
@@ -333,6 +334,7 @@ static gz_sg_err_t ch_msg(const sg_ch_t *ch, const gz_ch_state_t *st, const gz_c
 gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
                                 const uint8_t their_vnonce[66], gz_sg_ch_signed_t *out)
 {
+    GZ_AX_LABEL(HOST_COMMIT);   /* spec/safety-rule.md 3b: AX family HOST_COMMIT, signed here (the member's signature on the host's commitment) */
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
     gz_ch_commit_t *c = &sg->ch_commit;
@@ -590,6 +592,12 @@ static void ch_taptweak(const uint8_t x[32], const uint8_t root[32], uint8_t t[3
     gz_sign_sha256_done(&s, t);
 }
 
+/* RULE-SG:AX_REGISTERED (spec/safety-rule.md 3b, AX-R1): signer_channel.h. */
+gz_sg_err_t gz_sg_ax_admit(uint32_t label)
+{
+    return gz_ax_admit(label) == GZ_AX_OK ? GZ_SG_OK : GZ_SG_E_AX_FAMILY;
+}
+
 gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, const uint8_t secret[32],
                                gz_ch_penalty_signed_t *out, uint32_t *n)
 {
@@ -605,6 +613,8 @@ gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_s
     int ok;
     if (n) *n = 0;
     if (out) memset(out, 0, sizeof *out * GZ_CH_MAX_PENALTY);
+    GZ_AX_LABEL(PENALTY);
+    if (gz_sg_ax_admit(GZ_AX_PENALTY) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;   /* RULE-SG:AX_REGISTERED, first */
     if (!ch || !st || !secret || !out || !n) return GZ_SG_E_ARG;
     ctx = sg->cfg.secp;
     if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
@@ -702,6 +712,8 @@ gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_stat
     gz_sg_err_t e;
     if (count) *count = 0;
     if (out) memset(out, 0, sizeof *out * GZ_CH_CLAIM_MAX_RUNGS);
+    GZ_AX_LABEL(CLAIM);
+    if (gz_sg_ax_admit(GZ_AX_CLAIM) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;   /* RULE-SG:AX_REGISTERED, first */
     if (!ch || !st || !secret || !out || !count) return GZ_SG_E_ARG;
     ctx = sg->cfg.secp;
     if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;

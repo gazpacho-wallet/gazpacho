@@ -20,6 +20,9 @@ set(GZ_TREE_SOURCES ${GZ_TREE_DIR}/sha256.c ${GZ_TREE_DIR}/terms.c ${GZ_TREE_DIR
 add_library(gazpacho_tree STATIC ${GZ_TREE_SOURCES})
 set_target_properties(gazpacho_tree PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_tree PUBLIC ${GZ_TREE_DIR}/include)
+# gazpacho/autospend.h only, for its compile-time family labels (spec/safety-rule.md 3b): no code of
+# core/gazpacho is linked
+target_include_directories(gazpacho_tree PRIVATE ${PROJECT_SOURCE_DIR}/core/gazpacho/include)
 target_compile_options(gazpacho_tree PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 add_library(gazpacho_tree_import STATIC import/tree_import.c)
@@ -29,7 +32,7 @@ target_compile_options(gazpacho_tree_import PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # The same isolation rules as the rest of the core (core_isolation): the
 # library, in this build's mode, and its sources scanned with this build's flags.
 string(JOIN " " GZ_TREE_SCAN_FLAGS ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}} -std=c11 ${GZ_CORE_FLAGS}
-       -I${GZ_TREE_DIR}/include)
+       -I${GZ_TREE_DIR}/include -I${PROJECT_SOURCE_DIR}/core/gazpacho/include)
 add_test(NAME tree_isolation
   COMMAND sh ${PROJECT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           $<TARGET_FILE:gazpacho_tree> --sources ${CMAKE_C_COMPILER} ${GZ_TREE_SCAN_FLAGS} ${GZ_TREE_SOURCES})
