@@ -31,7 +31,7 @@ Neither tool reads any triage: every survivor is reported, every night.
 | | mutants | killed | survived | do not build | time |
 |---|---|---|---|---|---|
 | journal, nightly (4 CPUs) | 1922 | 1376 | 518 | 28 | 63 min |
-| journal, this server (1 CPU, `--jobs 1`) | (running when this note was first pushed) | | | | |
+| journal, this server (1 CPU, `--jobs 1`) | stopped after about 920 of 1922 (see below) | | | | 157 min |
 | lobby shard 0, nightly (4 CPUs) | 570 | 461 | 105 | 4 | 14 min |
 | lobby shard 0, this server (1 CPU, `--jobs 1`) | 570 | 461 | 105 | 4 | 138 min |
 
@@ -41,7 +41,14 @@ The reproduction ran `tools/deep-checks.py mutate SRC TOOL SHARD OF OUT
 `core/lobby`, their tests or the two tools changed between 89e2fb8c and the
 reproduced commit. The lobby's reproduction gave the nightly's result exactly:
 the same 105 survivors, the same 4 that do not build, the same first kills
-by test.
+by test. The journal's was stopped part way: on this server's one CPU its
+plain stage had reached about 920 of the 1922 mutants after 157 minutes (26
+of them the full build the tool needs), and the sanitizer stage that follows
+(546 survivors, each through seven programs under ASan, the crash sweeps
+among them) would have taken many hours more. It confirmed the tool, its
+operators, the 1922 mutants in the order the nightly numbers them, the build
+and the unmutated baseline; the counts in the table are the nightly's
+(decision D-mutgen-5).
 
 Where the journal's kills come from: test_journal 849, test_journal_edges 203,
 test_journal_restore 200, test_journal_review 79, the sanitizer stage 28,
@@ -66,6 +73,11 @@ callers, its tests and the spec, and put in one class:
   it;
 - **C**: a real bug in the code as it is.
 
+Every survivor's class, its subtype or risk, the reason and a test sketch
+are in `docs/notes/generated-mutants/lobby-shard0.tsv` and
+`docs/notes/generated-mutants/journal-sample.tsv` (a record of this reading;
+no tool reads them).
+
 **Class C: none.** No survivor exposed a bug in the code as it is. One
 latent inconsistency is recorded for the register (D-mutgen-4): the clear
 format's restored-start guard cap (`journal.c:1240`,
@@ -82,15 +94,23 @@ it.
 | lobby shard 0, member.c | 23 | 12 | 0 | 35 |
 | lobby shard 0, wire.c | 1 | 3 | 0 | 4 |
 | **lobby shard 0** | **74** | **31** | **0** | **105** |
-| **journal sample** (journal.c) | **42** | **30** | **0** | **72** |
+| **journal sample** (journal.c) | **40** | **32** | **0** | **72** |
 
 By area of journal.c (A / B): SHA-256 and helpers 3 / 0; frame and codec
-5 / 10; parse and scan 4 / 2; the POSIX table 10 / 0; open and guard 12 / 10;
-save and flush 4 / 4; reader, import and restore 4 / 4. Of the 30 B, 23 are in
+5 / 10; parse and scan 3 / 3; the POSIX table 10 / 0; open and guard 11 / 11;
+save and flush 4 / 4; reader, import and restore 4 / 4. Of the 32 B, 24 are in
 code that only the sealed format runs.
 
-Scaled to all 518 journal survivors the sample says about 300 A and 215 B
-(the B share is 42 %, with a 95 % interval of roughly 30 to 53 %).
+Two of these were first read as A and the new tests killed them, so they are
+counted B: 1164 (line 1151, `offset > kept_end && ...`), where a journal
+rolled back past its anchor makes the start rule read past the kept data
+(the sanitizer stage sees it; "redundant behind the mark candidate check" was
+wrong, since the length it is given then wraps), and 0713 (line 511, `return
+-2`), where the batch parser breaks its documented -1 (its callers only test
+for a negative value).
+
+Scaled to all 518 journal survivors the sample says about 290 A and 230 B
+(the B share is 44 %, with a 95 % interval of roughly 33 to 56 %).
 
 ### What the A class is made of
 
@@ -120,7 +140,7 @@ suite) and listed separately so the choice can be checked.
    `gz_journal_mark_restored_sealed`), but none of the eight programs
    `tests/journal/mutate.py` runs uses a seal table: the sealed scan, frames,
    anchors, guard file, start rule and restore marker were invisible to it.
-   That one hole is about a third of the journal's survivors (23 of the 72),
+   That one hole is about a third of the journal's survivors (24 of the 72),
    among them the worst: a mark search that never matches (a corrupted middle
    judged a torn tail and cut, durable batches dropped), anchored batches
    confirmed without their anchor, the newest guard record not reaching the
@@ -143,7 +163,7 @@ or message a peer sees; 2, liveness; 1, cosmetic.
 
 Lobby shard 0:
 
-| place | risk | what the mutant does that no test sees | test in piece 2 |
+| place | risk | what the mutant does that no test sees | killed by this change (measured) |
 |---|---|---|---|
 | member.c:211 | 5 | factory_pub inverted: a failing port goes on with no factory key bound into the ready, a working one gives "no key" | yes |
 | member.c:482 | 5 | with an item cap set, terms that fail their checks (a forged host signature) are accepted, and good terms skip the cap | yes |
@@ -175,7 +195,7 @@ Lobby shard 0:
 
 Journal sample (the mutant's number in the tool's order, then the line):
 
-| mutant, line | risk | what the mutant does that no test sees | test in piece 2 |
+| mutant, line | risk | what the mutant does that no test sees | killed by this change (measured) |
 |---|---|---|---|
 | 0424, 280 | 5 | sealed: the mark search never matches: a corrupted middle is cut as a torn tail | yes |
 | 0493, 365 | 5 | sealed: marks carry a garbage value: the next open cuts at the first mark | yes |
@@ -191,8 +211,10 @@ Journal sample (the mutant's number in the tool's order, then the line):
 | 1488, 1426 | 4 | the start rule's has_sync_mark left unset | yes |
 | 1592, 1550 / 1704, 1673 | 4 | a sealed guard write or anchor that succeeded read as failed | yes |
 | 1873, 1874, 1892 / 1900, 1926 | 4 | sealed mark_restored and import: the restore marker never written, or the call always fails | yes |
-| 0712, 511 | 3 | the record-length bound of the batch parser gone: a forged batch reads past its payload (the sanitizer stage) | yes |
+| 0712, 511 | 3 | the record-length bound of the batch parser gone: a forged batch reads past its payload | yes (sanitizer stage) |
+| 0713, 511 | 1 | the batch parser returns -2, not its documented -1 | yes |
 | 1161, 1151 | 3 | sealed: a mark that ends exactly at the kept end is not found: a normal restart refused | yes |
+| 1164, 1151 | 3 | sealed: a journal rolled back past its anchor makes the start rule read past the kept data | yes (sanitizer stage) |
 | 1311, 1276 | 3 | sealed settle reads 40 bytes before the guard buffer | yes (sanitizer stage) |
 | 1339, 1292 | 3 | a guard file of no epochs is judged damaged and never replaced | |
 | 1847, 1844 | 3 | an I/O error on the journal's lock in an import reported as LOCKED | |
@@ -201,7 +223,7 @@ Journal sample (the mutant's number in the tool's order, then the line):
 
 ## 3. The tests of this change
 
-(Piece 2 of the pull request; this section is completed there.) Ranked by risk to member money and to the journal's integrity, the fifteen
+Ranked by risk to member money and to the journal's integrity, the fifteen
 worst gaps above have a test, each asserting an outcome, most of them with an
 adversary's move:
 
@@ -239,10 +261,74 @@ adversary's move:
   - a Retry or Failed after Active, in a lobby that has not ended, is
     refused and saves nothing.
 
-What they kill, run through the same two tools on the nightly's survivors:
-measured in piece 2.
+### What they kill
 
-## 4. For the nightly: options (D-mutgen-1)
+Every survivor of the nightly was run again through the tools' own build and
+test code (`tests/journal/mutate.py`'s plain and sanitizer stages,
+`tools/lobby-mutate.py`'s sanitizer build), with only the two test programs
+this change edits: every survivor had already passed every other test.
 
-See the pull request for the options and the recommendation; no gate changes
-here.
+| | survivors | killed by the new tests | still surviving |
+|---|---|---|---|
+| journal (all 518) | 518 | 123 (113 by the plain build, 10 only under the sanitizers) | 395 |
+| lobby, all six shards | 644 | 14 | 630 |
+| **total** | **1162** | **137** | **1025** |
+
+In the journal sample, the new tests kill 29 of its 32 B and none of its 40
+A. The kills sit where the sealed format lives: frames and codec (lines 200
+to 400: 35), open, guard and start rule (1100 to 1500: 57), save, flush,
+import and restore (1500 to 1943: 20), the anchored table and the parser
+(400 to 600: 6), the sealed scan's entry and its helpers (800 to 1000: 5).
+The lobby's are few because each targeted line had few survivors: all seven
+of the lobby's targeted gaps in shard 0 (host.c:1002, 1021, 1060, 1076;
+member.c:211, 482, 1108), and seven more in the other shards (the other
+column of host.c:1002, host.c:1022, host.c:1076's constant, member.c:211's
+constant, both mutants of member.c:212 that drop the derived factory key,
+and member.c:894, which drops the configured item cap).
+
+Still open from the lists above (no test here): the lobby's B of risk 3 and
+below (never_joined after a cancel, restore, watch drop or tighten; a full
+table of 32 seats; the second blamed member; the budget after a Retry; the
+host's payout script after a re-open; lobby_ended's cancel size; an unknown
+field 22), and in the journal sample 1032 (short reads), 1339 (a guard file
+of no epochs) and 1847 (the lock's I/O error).
+
+## 4. For the nightly: options (D-mutgen-1, a proposal; no gate changes here)
+
+Today every generated survivor is red every night, so the nightly is always
+red and says nothing.
+
+- **(a) A baseline of known survivors per file, with a ratchet.** Each tool's
+  survivors are compared with a committed file of known ones, keyed by
+  content (file, function, the line's text before and after, the operator),
+  not by line number or the tool's running number, which move with every
+  edit. A survivor not in the baseline fails, on a changed line or an old one
+  (an old line's mutant that starts to survive means a test was weakened or
+  removed); a file's count may only go down, and a baselined mutant that is
+  now killed leaves the file in the same change. *Lets slip:* every survivor
+  already in the baseline, the real gaps among them, until someone works
+  them off.
+- **(b) Equivalence marks with reasons**, as the hand-written lists have
+  (`# equivalent NAME: why`): per mutant, keyed as in (a), and a few pattern
+  marks for shapes no test can kill (a lobby record field number t to t + 1
+  for even t, `_Static_assert` lines, array parameter sizes, a flag 1 to 2
+  only tested for truth), each checked by the tool so a mark that no longer
+  matches fails. *Lets slip:* a real survivor that matches a pattern too
+  wide; alone, it leaves every real gap red, so the nightly stays red.
+- **(c) A kill-rate floor per file** (journal.c 72 %, host.c 81 %, ...).
+  *Lets slip:* a new real survivor in a file with slack, or offset by an
+  unrelated new kill; it says how many, never which.
+- **(d) Only survivors on changed lines fail.** *Lets slip:* every old
+  survivor for ever and, worse, an old line's mutant that starts to survive
+  because a test was weakened, the regression mutation testing exists to
+  catch.
+
+**Recommended: (a) with (b).** The baseline turns the nightly green without
+hiding anything: it is the list of open gaps, per file, in the tree, and can
+only shrink; any new survivor is red, a weakened test included; the marks
+keep the baseline down to real gaps, each of which can carry an owner. As a
+separate change (a runner change, reviewed as CI): the journal's runner should
+also run the journal tests it skips (journal_sha, journal_alloc, the model and
+open fuzzers, journal_tool) and a sealed test beside this one
+(fuzz_journal_sealed), and the lobby's runner the node's lobby tests or their
+equivalent.
