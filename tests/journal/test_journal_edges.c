@@ -1312,7 +1312,12 @@ static void test_restored_guard_memory(void)
     CHECK(gz_journal_mark_restored(H_DIR, gz_journal_chain_signet, &fs.os, 0) == GZ_JOURNAL_OK);
     struct rlimit old, lim;
     unsigned long long now = address_space();
-    CHECK(now > 0 && getrlimit(RLIMIT_AS, &old) == 0);
+    int got = getrlimit(RLIMIT_AS, &old) == 0;
+    CHECK(now > 0 && got);
+    if (now == 0 || !got) {
+        memfs_free(&fs);
+        return;
+    }
     lim = old;
     if (old.rlim_cur == RLIM_INFINITY || old.rlim_cur > now + (64ull << 20)) lim.rlim_cur = (rlim_t)(now + (64ull << 20));
     CHECK(setrlimit(RLIMIT_AS, &lim) == 0);
