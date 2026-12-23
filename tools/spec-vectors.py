@@ -4693,12 +4693,18 @@ print("== SOLO done")
 # channel.md 7.7 (no refusals: #359 round 5's package in the specs; job spec359, 2026-12-23).
 # NF-V1: the ceiling per channel and incident with LH-1's terms (NF-1, #359 2.5b, D-lh1spec-20),
 # every total from its parts; NF-V2: the bounds the parts come from; NF-V3: backing and the coin
-# reserve at the 33-day factory's floor of 50,000 (ruling 10) and at 78,000 (ruling 11, assumed).
+# reserve at the 33-day factory's floor of 50,000 (ruling 10) and at 78,000 (ruling 11 OPEN; #376's tentative 78,000).
+# Fix round 1: NF-V1 also asserts the worst case per state of LH-1's protection (P protected, O protection off,
+# N no tower) and the comparison with the bounds the owner was told (49,999 and 10,000).
 print("== NF (channel.md 7.7)")
 NF_HTLC_MIN, NF_UMAX, NF_PAY_MAX = 2_220, 10_000, 200_000
 NF_WORST_L = 932                       # sat/vB, the worst 72-block stretch since 2017 (#359 2.5)
 NF_X_ABS, NF_F = 50_000, 20_000        # backing's absolute cap; cover F (ruling 50, assumed)
-NF_ANCHORS, NF_P2A, NF_G = 1_320, 240, 100_000   # #374 4.4b.4; R-RECONCILE.md's G
+# Sources (re-checked at NF-RB-2 and NF-RB-4): NF_ANCHORS and NF_P2A from #374 exit.md 4.4b.4's table (rows "The host's
+# HTLC anchors", residual <= 1,320, and "The P2A", 240); NF_G from #359 2.5b's row G (R-RECONCILE.md, #363: up to
+# 100,000 a member); NF_PAY_MAX is payment_max_sat in production builds (term 76, L4); NF_UMAX channel.md 1.2.
+NF_ANCHORS, NF_P2A, NF_G = 1_320, 240, 100_000
+NF_A9, NF_FRAMING = 49_999, 10_000     # the bounds the owner was told: #359's header (A9), CLAIM-FUTURE.md line 16
 
 
 def nf_top_coinless(p):
@@ -4753,11 +4759,34 @@ assert (nf_tot + NF_F, nf_tot_res50 + NF_F, nf_tot_res78 + NF_F) == (290_436, 30
 nf_no_lh1 = NF_PAY_MAX + NF_X_ABS + nf_own + NF_G                 # anchors and P2A fall inside G
 assert (nf_no_lh1, NF_PAY_MAX + nf_res50 + nf_own + NF_G, NF_PAY_MAX + nf_res78 + nf_own + NF_G) == \
     (368_876, 385_610, 424_294)
+# The worst case per state (NF-1's second table).
+nf_O = nf_no_lh1                                                    # protection off: G is back
+nf_O_worst = nf_stretch + NF_X_ABS + nf_own + NF_G
+assert (nf_O, nf_O_worst, nf_O - nf_tot) == (368_876, 310_869, 98_440)
+assert nf_O - (nf_tot - nf_lh1) == NF_G                             # up to 100,000 more than P's parts (a) to (c)
+nf_N_default = nf_own + NF_G                                        # nothing released with no tower (RG-13 (b))
+# no counting copy: b + p <= UMAX (L9) and X <= min(p, b // 2), so p + X <= UMAX - b // 2 <= UMAX; check every b, p
+nf_N_nocopy_pay = max(p + min(p, NF_X_ABS, b // 2) for b in range(0, NF_UMAX + 1, 50) for p in range(0, NF_UMAX - b + 1, 50))
+assert nf_N_nocopy_pay == NF_UMAX, nf_N_nocopy_pay
+nf_N_nocopy = nf_N_nocopy_pay + nf_own + NF_G
+nf_N_folder = 49_999 + min(49_999, NF_X_ABS) + nf_own + NF_G         # one payment below 50,000 at a time, X <= p
+assert (nf_N_default, nf_N_nocopy, nf_N_folder) == (118_876, 128_876, 218_874), (nf_N_default, nf_N_nocopy, nf_N_folder)
+# every state exceeds both bounds told
+for v in (nf_tot, nf_tot_worst, nf_O, nf_O_worst, nf_N_default, nf_N_nocopy, nf_N_folder):
+    assert v > NF_A9 and v > NF_FRAMING
+assert (round(nf_tot / NF_A9, 1), round(nf_tot / NF_FRAMING), round(nf_O / NF_A9, 1), round(nf_O / NF_FRAMING)) == \
+    (5.4, 27, 7.4, 37)
+assert (round(nf_N_default / NF_A9, 1), round(nf_N_default / NF_FRAMING)) == (2.4, 12)
+# D-spec359-6 (b): payment_max_sat at 49,999 for new seats brings state P to 120,434
+assert 49_999 + nf_x_default(49_999, 10**9) + nf_own + nf_lh1 == 120_434
 # #359 2.5b's own totals (before LH-1's terms) are recovered by dropping (d) and (e).
 assert nf_tot - nf_lh1 == 268_876 and nf_tot_worst - nf_lh1 == 210_869
 print(f"  NF-V1 per channel and incident, with LH-1: {nf_tot:,} by default ({nf_tot_worst:,} in the worst stretch"
       f" since 2017); with the reserve {nf_tot_res50:,} (50,000 row) / {nf_tot_res78:,} (78,000); F named:"
       f" +{NF_F:,}; without LH-1 {nf_no_lh1:,}")
+print(f"  NF-V1 per state: P {nf_tot:,}; O (protection off) {nf_O:,} ({nf_O_worst:,} worst stretch); N (no tower)"
+      f" {nf_N_default:,} default / {nf_N_nocopy:,} watcher, no copy / {nf_N_folder:,} watcher and folder;"
+      f" every one above {NF_A9:,} and {NF_FRAMING:,}")
 print(f"  NF-V2 stretch {nf_stretch:,}; own sends and dust {nf_own:,}; NF-V3 reserve {nf_res50:,} / {nf_res78:,},"
       f" X_target(20,000) 48,954, P_prot 34,477 / 57,638")
 print("== NF done")

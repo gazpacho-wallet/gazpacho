@@ -18,6 +18,8 @@ Design note, 2026-12-21, job `claimplans`; fix round 1 the same day. **SAFE lane
 - **Proposal B, host-funded enforcement as a factory term:** a host that offers better terms pre-funds each small payment's claim fee inside its own commitments, where it cannot take it back and the member cannot take it either (section 3).
 
 > **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. Per `NO-REFUSALS.md` 2.5 (#359, open), that one payment can be up to p_min − 1 below its protection level (49,999 if the owner picks D-norefuse-14 (b)), and up to about 141,993 sat in the floor's miss in any stretch since 2017 (`payment_max_sat` is 200,000), plus the member's own unprotected sends up to `UNPROTECTED_MAX`. Which bound is disclosed waits on the owner's answers in #359 (D-norefuse-14); the text below is kept as written for the merged rules. Section 0 below already shows the framing does not hold even under the merged rules (the floor's miss).
+>
+> *Pending, the owner's answer (job spec359, 2026-12-23):* the per-incident figures in the specs are `spec/channel.md` NF-1, per channel and per state of LH-1's protection (270,436 protected, 368,876 with protection off, 118,876 to 218,874 with no tower; upper bounds by summation). They exceed both the framing's 10,000 and A9's 49,999; which bound the product states is the owner's (the pull request's D-spec359-6, with ruling 6 and #359 Q3). Until the owner answers, the framing above stands as the owner wrote it.
 
 **Built on:**
 - `CLAIM-SAFETY.md` (#310, merged): the host goes first, the claim ladder, p_min, C2 (one released payment at a time), L6 and `UNPROTECTED_MAX`.
