@@ -161,6 +161,8 @@ int gzp_journal_store_mark_restored(const char *dir, struct gzp_wallet *w, uint6
  * and the storage layer's alike (store_unlock.c wraps the latter). */
 void gzp_store_test_kill_at(unsigned n);
 void gzp_store_test_tick(const char *what);
+/* DG-T6a, DG-T6b: the journal table's syncs so far and their time (us). */
+void gzp_store_test_sync_time(uint64_t *syncs, uint64_t *us);
 /* --test-power-cut-at K (program/store_powercut.c): the kill at K first puts
  * the folder back to what a disk keeps: each file's data as of its last
  * fsync, the folder's names as of its last folder sync. The hooks are called

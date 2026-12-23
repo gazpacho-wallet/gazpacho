@@ -139,6 +139,8 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
         memset(&n, 0, sizeof n);
         return GZ_PAY_E_STATE;
     }
+    pay_note(p, "preimage", n.preimage, 32);         /* the secret scan (diagnostics 8.3), test builds */
+    pay_note(p, "payment_secret", n.secret, 32);
     gz_ch_sha256(n.preimage, 32, n.hash);
     n.used = 1;
     n.state = GZ_PAY_INV_OPEN;

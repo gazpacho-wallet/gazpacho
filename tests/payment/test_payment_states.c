@@ -377,6 +377,96 @@ static void replay(void)
     }
 }
 
+/* ---- the secret scan's note (diagnostics 8.3; review B's M3) ---- */
+
+#define NOTES 64u
+typedef struct {
+    uint32_t n;
+    char what[NOTES][24];
+    uint8_t v[NOTES][32];
+} notes_t;
+static notes_t N_payer, N_host, N_payee;
+
+static void note(void *ctx, const char *what, const uint8_t *v, size_t n)
+{
+    notes_t *t = ctx;
+    CHECK(n == 32);
+    if (t->n >= NOTES || n != 32) return;
+    strncpy(t->what[t->n], what, sizeof t->what[0] - 1);
+    memcpy(t->v[t->n], v, 32);
+    t->n++;
+}
+
+/* How many notes of `what` carry the value whose SHA256 is `hash` (or `v` itself, hash NULL) */
+static uint32_t noted(const notes_t *t, const char *what, const uint8_t *hash, const uint8_t *v)
+{
+    uint32_t i, c = 0;
+    uint8_t h[32];
+    for (i = 0; i < t->n; i++) {
+        if (strcmp(t->what[i], what) != 0) continue;
+        gz_ch_sha256(t->v[i], 32, h);
+        if (hash ? !memcmp(h, hash, 32) : !memcmp(t->v[i], v, 32)) c++;
+    }
+    return c;
+}
+
+static void with_notes(sp_node_t *nd, notes_t *t)
+{
+    memset(t, 0, sizeof *t);
+    nd->cfg.note.ctx = t;
+    nd->cfg.note.told = note;
+    nd->pay->cfg.note = nd->cfg.note;
+}
+
+/* Every preimage the engine draws, receives or restores is told to the note,
+ * with its own kind: the payee's as drawn, with its payment_secret; the
+ * payer's and the host's as the fulfil brings it; each node's from its
+ * records at a restore. A note dropped from any place fails here. */
+static void secret_notes(void)
+{
+    gz_pay_invoice_t inv;
+    gz_pay_view_t v;
+    gz_che_t *e[2];
+    gz_pay_t *q;
+    uint8_t why = 0;
+    printf("secret notes\n");
+    CHECK(sp_init(&S, ctx));
+    with_notes(&S.payer, &N_payer);
+    with_notes(&S.host, &N_host);
+    with_notes(&S.payee, &N_payee);
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(noted(&N_payee, "preimage", inv.hash, NULL) == 1);
+    CHECK(noted(&N_payee, "payment_secret", NULL, inv.secret) == 1);
+    CHECK(noted(&N_payer, "preimage_received", inv.hash, NULL) == 0 && noted(&N_host, "preimage_received", inv.hash, NULL) == 0);
+    CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(sent(1, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE);
+    CHECK(noted(&N_payer, "preimage_received", inv.hash, NULL) == 1);
+    CHECK(noted(&N_host, "preimage_received", inv.hash, NULL) == 1);
+    CHECK(noted(&N_payee, "preimage_received", inv.hash, NULL) == 0);   /* the payee drew it */
+    /* each node's records, loaded again */
+    {
+        sp_node_t *nds[3] = {&S.payer, &S.host, &S.payee};
+        notes_t *ts[3] = {&N_payer, &N_host, &N_payee};
+        for (int i = 0; i < 3; i++) {
+            uint32_t before = noted(ts[i], "preimage_restored", inv.hash, NULL);
+            uint32_t sbefore = noted(&N_payee, "payment_secret", NULL, inv.secret);
+            q = restored(nds[i], e);
+            CHECK(q != NULL);
+            if (q) unrestore(nds[i], q, e);
+            CHECK(noted(ts[i], "preimage_restored", inv.hash, NULL) == before + 1);
+            CHECK(noted(&N_payee, "payment_secret", NULL, inv.secret) == sbefore + (i == 2));   /* the payee's invoice */
+            /* and a start from its own journal (gz_pay_reload) */
+            q = calloc(1, sizeof *q);
+            CHECK(q && gz_pay_reload(q, &nds[i]->cfg, nds[i]->jp) == GZ_PAY_OK);
+            free(q);
+            CHECK(noted(ts[i], "preimage_restored", inv.hash, NULL) == before + 2);
+        }
+    }
+    sp_free(&S);
+}
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -389,6 +479,7 @@ int main(void)
     payee_states();
     replay();
 #endif
+    secret_notes();
     secp256k1_context_destroy(ctx);
     return check_done();
 }

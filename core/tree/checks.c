@@ -2,48 +2,28 @@
  * the host, with signing-round.md 4.1's table and messages.md 7.2's member
  * checks. The order is tree.h's (gz_tree_member_check). */
 #include "gazpacho/tree.h"
+#include "gazpacho/rules_ids.h"
 #include "internal.h"
 
 #include <string.h>
 
-uint16_t gz_tree_reason(gz_chk_t c)
+/* The rule of each check (spec/rules.md, tree range; docs/notes/diag-explain.md
+ * 5.1): the generated list holds every value but GZ_CHK_OK, and the switch has
+ * no default, so a new gz_chk_t without its row fails the build. */
+uint16_t gz_rule_of_chk(gz_chk_t c)
 {
     switch (c) {
-    case GZ_CHK_OK: return GZ_REASON_NONE;
-    case GZ_CHK_BINDING: return GZ_REASON_INVALID;
-    case GZ_CHK_C7_NOT_MY_KEY: return GZ_REASON_NOT_MY_KEY;
-    case GZ_CHK_C10_BUSY: return GZ_REASON_BUSY;
-    case GZ_CHK_C7_OTHER_TREE: return GZ_REASON_OTHER_TREE;
-    case GZ_CHK_C8A_PURPOSE: case GZ_CHK_C8A_VERSION: case GZ_CHK_C8A_DIGEST: case GZ_CHK_C8A_READY_OUTER:
-    case GZ_CHK_C8A_TERMS_BOUNDS: case GZ_CHK_C8A_FROZEN_VALUES:
-    case GZ_CHK_C8_PLACEMENT: case GZ_CHK_C8_ANCHORS: case GZ_CHK_C8_K: case GZ_CHK_C8_LAYER_STEP:
-    case GZ_CHK_C8_LAYER_STATES: case GZ_CHK_C8_HASHES: case GZ_CHK_C8_DISTRIBUTION: case GZ_CHK_C8_DEADLINES:
-    case GZ_CHK_C8_MEMBERS_TERMS: case GZ_CHK_C8_MEMBERS_OWN: case GZ_CHK_C8_NO_SHAPE: case GZ_CHK_C8_SHAPE:
-    case GZ_CHK_C8_FIXED_LEVELS: case GZ_CHK_C8_FEE_RULE: case GZ_CHK_C8_FEE_CEILING:
-    case GZ_CHK_C8_FUNDING_RULE: case GZ_CHK_C8_LSTOCK_DELAY: case GZ_CHK_C8_END_ZERO:
-    case GZ_CHK_C8_END_WINDOW: case GZ_CHK_C8_END_LOCKTIME: case GZ_CHK_C8_EXIT_TIME: case GZ_CHK_C8_UNDERFUNDED: case GZ_CHK_C8_DUST:
-    case GZ_CHK_C8_IMPORT_MINIMUM: case GZ_CHK_C8_LEAF_KIND: case GZ_CHK_C8_OWN_LEAF:
-    case GZ_CHK_C8_CHANNEL_TERMS: case GZ_CHK_C8_CHANNEL_OWN: case GZ_CHK_C6_TIERS:
-    case GZ_CHK_C8_FEE_FLOOR: case GZ_CHK_C8_PAYOUT_MEMBERS: case GZ_CHK_C8_END_LOW: case GZ_CHK_C8_END_HIGH:
-    case GZ_CHK_C8_CHANNEL_RESERVE: case GZ_CHK_C8_SPARE_DUST: case GZ_CHK_C8_SCRIPT_PATH:
-    case GZ_CHK_C8_CLOSE_ANSWER: case GZ_CHK_C8_SPARE_RULE: case GZ_CHK_C8_RULE1_AMOUNT:
-    case GZ_CHK_C8_TREE_FORM: case GZ_CHK_C8_SOLO_AMOUNT:
-        return GZ_REASON_CONDITIONS;
-    case GZ_CHK_C2_PAYOUT_SCRIPT: case GZ_CHK_C2_OWN_SCRIPT:
-        return GZ_REASON_PAYOUT_SCRIPT;
-    case GZ_CHK_C2_DUPLICATE_SCRIPT:
-        return GZ_REASON_DUPLICATE_SCRIPT;
-    case GZ_CHK_C8A_TERMS_RECORD: case GZ_CHK_C8A_TERMS_DIFFER:
-    case GZ_CHK_C1_PARTICIPANTS: case GZ_CHK_C1_DUPLICATE_KEY: case GZ_CHK_C1_BAD_KEY: case GZ_CHK_C1_HOST_KEY:
-    case GZ_CHK_C1_FUNDING_TX: case GZ_CHK_C1_FUNDING_TXID: case GZ_CHK_C1_FUNDING_VOUT:
-    case GZ_CHK_C1_FUNDING_AMOUNT: case GZ_CHK_C1_FUNDING_SCRIPT_LEN: case GZ_CHK_C1_FUNDING_SCRIPT:
-    case GZ_CHK_C1_NOT_AGGREGATE: case GZ_CHK_C1_IMPORT_DIFFERS: case GZ_CHK_C1_IMPORT_FAILED:
-    case GZ_CHK_C5_UNKNOWN_PATH: case GZ_CHK_ZB_BALANCE: case GZ_CHK_CRYPTO: case GZ_CHK_ARGUMENT:
-    case GZ_CHK_C2_PAYOUTS_MISSING: case GZ_CHK_C2_PAYOUT_PATH: case GZ_CHK_C2_PAYOUT_DIFFERS:
-    case GZ_CHK_C2_HOST_OUTPUT: case GZ_CHK_C2_CAPACITY: case GZ_CHK_C2_SPARE_PAYOUT:
-        return GZ_REASON_UNSAFE;
+    case GZ_CHK_OK: return GZ_RULE_TREE_CHECKS;
+    GZ_RULES_MAP_CHK(GZ_RULES_CASE)
     }
-    return GZ_REASON_UNSAFE;
+    return GZ_RULE_TREE_ARGUMENT;
+}
+
+/* One source: the registry's Wire column (messages.md 7.9). */
+uint16_t gz_tree_reason(gz_chk_t c)
+{
+    if (c == GZ_CHK_OK) return GZ_REASON_NONE;
+    return gz_rule_wire_reason(gz_rule_of_chk(c));
 }
 
 /* Names, NUL-separated, in enum order (generated from tree.h; test_tree_checks
@@ -144,8 +124,36 @@ const char *gz_chk_name(gz_chk_t c)
     return p;
 }
 
+/* The registry's profile values are the tree's own (spec/rules.md, gate profiles). */
+_Static_assert(GZ_RULE_PROFILE_TREE_CHECKS_INTERIM == GZ_TREE_PROFILE_INTERIM, "registry profile interim");
+_Static_assert(GZ_RULE_PROFILE_TREE_CHECKS_D2 == GZ_TREE_PROFILE_D2, "registry profile d2");
+
+/* A check about to run, recorded by its rule, one bit per number of the
+ * registry's tree range (the gate tree.checks counts them: diag-explain.md
+ * 5.1). Diagnostics only: nothing here decides. */
+static void ran_rule(gz_tree_verdict_t *v, gz_chk_t c)
+{
+    uint16_t r = gz_rule_of_chk(c);
+    if (r < GZ_RULES_TREE_FIRST || r > GZ_RULES_TREE_LAST) return;
+    r = (uint16_t)(r - GZ_RULES_TREE_FIRST);
+    v->ran_rules[r / 8] = (uint8_t)(v->ran_rules[r / 8] | (1u << (r % 8)));
+}
+#define RAN(v, c) ran_rule((v), (c))
+
+/* How many of the checks registered for `profile` ran (the gate's `ran`). */
+static uint32_t ran_count(const gz_tree_verdict_t *v, uint8_t profile)
+{
+    uint32_t n = 0, r;
+    for (r = 0; r <= GZ_RULES_TREE_LAST - GZ_RULES_TREE_FIRST; r++)
+        if ((v->ran_rules[r / 8] >> (r % 8)) & 1u
+            && gz_rule_gate_has(GZ_RULE_TREE_CHECKS, profile, (uint16_t)(GZ_RULES_TREE_FIRST + r)))
+            n++;
+    return n;
+}
+
 static int fail(gz_tree_verdict_t *v, gz_chk_t c, int32_t at)
 {
+    v->ran = ran_count(v, v->ran_profile);   /* the registered checks run up to this refusal */
     v->check = c;
     v->reason = gz_tree_reason(c);
     v->at = at;
@@ -170,6 +178,10 @@ int gz_tree_c10_busy(const gz_tree_outpoint_t *f, const gz_tree_outpoint_t *u, s
  * host's contribution key is its long-term key (signing-round.md 2). */
 static int check_participants(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, gz_tree_verdict_t *v)
 {
+    RAN(v, GZ_CHK_C1_PARTICIPANTS);
+    RAN(v, GZ_CHK_C1_BAD_KEY);
+    RAN(v, GZ_CHK_C1_DUPLICATE_KEY);
+    RAN(v, GZ_CHK_C1_HOST_KEY);
     size_t np = p->n_participants, i, j;
     const gz_tree_participant_t *ps = p->participants;
     if (!ps || np < 2 || np > GZ_TREE_MAX_MEMBERS + 1) return fail(v, GZ_CHK_C1_PARTICIPANTS, -1);
@@ -195,6 +207,7 @@ static int check_participants(const gz_tree_member_in_t *in, const gz_tree_propo
  * contribution key (K1: the factory key signs no binding). */
 static int check_bindings(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, gz_tree_verdict_t *v)
 {
+    RAN(v, GZ_CHK_BINDING);
     size_t i;
     for (i = 0; i < p->n_participants; i++) {
         const gz_tree_participant_t *q = &p->participants[i];
@@ -217,6 +230,13 @@ static int check_funding(const gz_tree_member_in_t *in, const gz_tree_proposal_t
                          gz_tree_verdict_t *v)
 {
     gz_tx_info_t info;
+    RAN(v, GZ_CHK_C1_FUNDING_TX);
+    RAN(v, GZ_CHK_C1_FUNDING_TXID);
+    RAN(v, GZ_CHK_C1_FUNDING_VOUT);
+    RAN(v, GZ_CHK_C1_FUNDING_AMOUNT);
+    RAN(v, GZ_CHK_C1_FUNDING_SCRIPT_LEN);
+    RAN(v, GZ_CHK_C1_FUNDING_SCRIPT);
+    RAN(v, GZ_CHK_C1_NOT_AGGREGATE);
     uint8_t txid[32], internal[32], out_key[32];
     uint64_t amount;
     const uint8_t *script;
@@ -305,6 +325,9 @@ static int check_import(const gz_tree_member_in_t *in, const gz_tree_build_in_t 
 {
     gz_tree_import_t *im = in->import_out;
     uint32_t i, leaves = 0;
+    RAN(v, GZ_CHK_C1_IMPORT_FAILED);
+    RAN(v, GZ_CHK_C1_IMPORT_DIFFERS);
+    RAN(v, GZ_CHK_C8_LEAF_KIND);
     int32_t at;
     gz_chk_t c;
     if (!in->import_build(in->import_ctx, bi, in->import_out)) return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);
@@ -341,6 +364,7 @@ static int check_leaf_kind(const gz_tree_t *t, gz_tree_verdict_t *v)
  * transaction's script, so the commitment's competing claim is H_leaf. */
 static int check_path(const gz_tree_t *t, uint32_t member, uint32_t E, gz_tree_verdict_t *v)
 {
+    RAN(v, GZ_CHK_C5_UNKNOWN_PATH);
     uint16_t path[GZ_TREE_MAX_DEPTH + 2];
     size_t n = 0, i, o;
     int idx = t->leaf_state[member];
@@ -885,6 +909,10 @@ size_t gz_tree_record44(const uint8_t *tx, size_t len, uint8_t *out, size_t cap)
 static int check_terms(const gz_tree_member_in_t *in, gz_tree_verdict_t *v, gz_terms_outer_t *ro,
                        gz_terms_current_t *rc)
 {
+    RAN(v, GZ_CHK_C8A_TERMS_BOUNDS);
+    RAN(v, GZ_CHK_C8A_FROZEN_VALUES);
+    RAN(v, GZ_CHK_C8A_TERMS_RECORD);
+    RAN(v, GZ_CHK_C8A_TERMS_DIFFER);
     uint8_t rod[32], rcd[32];
     gz_terms_err_t e;
     if ((e = gz_terms_check_outer(in->outer, in->policy)) != GZ_TERMS_OK)
@@ -908,6 +936,7 @@ static int check_terms(const gz_tree_member_in_t *in, gz_tree_verdict_t *v, gz_t
 static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, const gz_tree_build_in_t *bi,
                               uint32_t E, gz_tree_verdict_t *v)
 {
+    /* Its rules (C2_PAYOUT_DIFFERS, C1_IMPORT_*) are marked before it runs. */
     gz_tree_import_t *im = in->import_out;
     const gz_payout_t *d = &in->payouts_out->p[0];
     size_t len;
@@ -994,15 +1023,20 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     no_import = (in->flags & GZ_TREE_CHECK_NO_IMPORT) != 0;
 
     /* C8a: the frozen terms, as named in the member's own ready. */
+    v->ran_profile = d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;
+    RAN(v, GZ_CHK_C8A_PURPOSE);
+    RAN(v, GZ_CHK_C8A_VERSION);
     if (p->purpose != 1) { fail(v, GZ_CHK_C8A_PURPOSE, -1); return; }
     if (p->terms_version != in->frozen->version || in->ready_version != in->frozen->version) {
         fail(v, GZ_CHK_C8A_VERSION, -1);
         return;
     }
+    RAN(v, GZ_CHK_C8A_DIGEST);
     if (!tr_eq(p->terms_digest, in->frozen_digest, 32) || !tr_eq(in->ready_current_digest, in->frozen_digest, 32)) {
         fail(v, GZ_CHK_C8A_DIGEST, -1);
         return;
     }
+    RAN(v, GZ_CHK_C8A_READY_OUTER);
     if (!tr_eq(in->ready_outer_digest, in->outer_digest, 32) || !tr_eq(in->frozen->outer_digest, in->outer_digest, 32)) {
         fail(v, GZ_CHK_C8A_READY_OUTER, -1);
         return;
@@ -1022,24 +1056,34 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
                 found++;
                 own = i - 1;
             }
+    RAN(v, GZ_CHK_C7_NOT_MY_KEY);
     if (found != 1) { fail(v, GZ_CHK_C7_NOT_MY_KEY, -1); return; }
 
     /* C10. */
     memcpy(fo.txid, p->funding_txid, 32);
     fo.vout = p->funding_vout;
+    RAN(v, GZ_CHK_C10_BUSY);
     if (gz_tree_c10_busy(&fo, in->unresolved, in->n_unresolved)) { fail(v, GZ_CHK_C10_BUSY, -1); return; }
 
     /* C8: fields signing-round.md 4.1 fixes for 1.0.0 and Slice 1. */
+    RAN(v, GZ_CHK_C8_PLACEMENT);
     if (p->placement != 0) { fail(v, GZ_CHK_C8_PLACEMENT, -1); return; }
+    RAN(v, GZ_CHK_C8_ANCHORS);
     if (p->tree_anchors != 1) { fail(v, GZ_CHK_C8_ANCHORS, -1); return; }
+    RAN(v, GZ_CHK_C8_K);
     if (p->k != 1) { fail(v, GZ_CHK_C8_K, -1); return; }
+    RAN(v, GZ_CHK_C8_LAYER_STEP);
     if (p->layer_step != GZ_TREE_SLICE1_STEP) { fail(v, GZ_CHK_C8_LAYER_STEP, -1); return; }
+    RAN(v, GZ_CHK_C8_LAYER_STATES);
     if (p->layer_states != GZ_TREE_SLICE1_STATES) { fail(v, GZ_CHK_C8_LAYER_STATES, -1); return; }
+    RAN(v, GZ_CHK_C8_HASHES);
     if (p->n_lstock_hashes != 0) { fail(v, GZ_CHK_C8_HASHES, -1); return; }
     /* The payouts: an INTERIM member refuses any (safety-rule.md 12 value 1);
      * a design-2 member refuses a proposal without its payout scripts, and
      * compares a distribution record, if a host still sends one, with its
      * rebuild below (messages.md 7.2 records 44 and 64). */
+    if (!d2) RAN(v, GZ_CHK_C8_DISTRIBUTION);
+    else RAN(v, GZ_CHK_C2_PAYOUTS_MISSING);
     if (!d2 && (p->has_distribution || p->payout_scripts || p->n_payout_scripts)) {
         fail(v, GZ_CHK_C8_DISTRIBUTION, -1);
         return;
@@ -1054,22 +1098,33 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     /* solo-1 (messages.md 7.2 records 54 and 56; SOLO-TREE.md 6, the order
      * rule): until the switch (solo-6) no member accepts record 54, and record
      * 56 is refused in every proposal ([MILESTONE-ONLY] MT-79). */
+    RAN(v, GZ_CHK_C8_TREE_FORM);
     if (p->has_leaf_form || p->has_slot_kinds) { fail(v, GZ_CHK_C8_TREE_FORM, -1); return; }   /* RULE:SOLO_NOT_YET */
+    RAN(v, GZ_CHK_C8_SPARE_RULE);
     if (d2 ? (!p->has_spare_rule || p->spare_rule != GZ_TREE_SPARE_RULE_1) : p->has_spare_rule) {
         fail(v, GZ_CHK_C8_SPARE_RULE, -1);
         return;
     }
+    RAN(v, GZ_CHK_C8_DEADLINES);
     if (p->nonces_due_ms > o->step_timeout_ms || p->sigs_due_ms > o->step_timeout_ms) {
         fail(v, GZ_CHK_C8_DEADLINES, -1);
         return;
     }
     /* C8: the member count, the terms' then the member's own. */
+    RAN(v, GZ_CHK_C8_MEMBERS_TERMS);
     if (n < o->minimum || n > o->target) { fail(v, GZ_CHK_C8_MEMBERS_TERMS, (int32_t)n); return; }
+    RAN(v, GZ_CHK_C8_MEMBERS_OWN);
     if (n < cond->min_members || n > cond->max_members) { fail(v, GZ_CHK_C8_MEMBERS_OWN, (int32_t)n); return; }
     /* C8, design 2: one distribution transaction pays every member, at most 230 (TRUC's 10,000 vB). */
+    if (d2) RAN(v, GZ_CHK_C8_PAYOUT_MEMBERS);
     if (d2 && n > GZ_PAYOUT_MAX_MEMBERS) { fail(v, GZ_CHK_C8_PAYOUT_MEMBERS, (int32_t)n); return; }
     /* C2, design 2: record 64, one P2TR script per member, its own at its
      * position, all distinct (reasons 128 and 130). */
+    if (d2) {
+        RAN(v, GZ_CHK_C2_PAYOUT_SCRIPT);
+        RAN(v, GZ_CHK_C2_OWN_SCRIPT);
+        RAN(v, GZ_CHK_C2_DUPLICATE_SCRIPT);
+    }
     if (d2 && (c = gz_tree_d2_scripts(p->payout_scripts, p->n_payout_scripts, n, own, in->own_payout_script, &at))
                   != GZ_CHK_OK) {
         fail(v, c, at);
@@ -1078,12 +1133,16 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     /* C8: the spare-liquidity delay. 0 would silently become the import's
      * default (factory_set_l_stock_csv), and a CSV above 65,535 blocks is not
      * a block count under BIP 68. */
+    RAN(v, GZ_CHK_C8_LSTOCK_DELAY);
     if (p->lstock_delay == 0 || p->lstock_delay > 0xffff || p->lstock_delay < cond->min_lstock_delay
         || p->lstock_delay > cond->max_lstock_delay) {
         fail(v, GZ_CHK_C8_LSTOCK_DELAY, -1);
         return;
     }
     /* C8: shape, fixed levels, fee rate and funding, all derived from the terms. */
+    RAN(v, GZ_CHK_C8_NO_SHAPE);
+    RAN(v, GZ_CHK_C8_SHAPE);
+    RAN(v, GZ_CHK_C8_FUNDING_RULE);
     switch (gz_tree_params_rule(o, n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
                                 d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm)) {
     case GZ_TREE_P_OK: break;
@@ -1093,12 +1152,16 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     case GZ_TREE_P_OVERFLOW: fail(v, GZ_CHK_C8_FUNDING_RULE, -1); return;
     case GZ_TREE_P_RULE: fail(v, GZ_CHK_C8_SPARE_RULE, -1); return;
     }
+    RAN(v, GZ_CHK_C8_FIXED_LEVELS);
     if (p->fixed_levels != prm.D) { fail(v, GZ_CHK_C8_FIXED_LEVELS, -1); return; }
+    RAN(v, GZ_CHK_C8_FEE_RULE);
     if (p->tree_feerate != prm.tree_feerate) { fail(v, GZ_CHK_C8_FEE_RULE, -1); return; }
+    RAN(v, GZ_CHK_C8_FEE_CEILING);
     if (cond->max_tree_feerate && p->tree_feerate > cond->max_tree_feerate) { fail(v, GZ_CHK_C8_FEE_CEILING, -1); return; }
     /* C8: the member's own floor on R (row 193); under design 2 never below
      * the relay floor of 100 (terms.md 4.4). INTERIM keeps the terms' own
      * range, which today starts at 1 (terms.c). */
+    RAN(v, GZ_CHK_C8_FEE_FLOOR);
     if ((d2 && p->tree_feerate < 100) || p->tree_feerate < cond->min_tree_feerate) {
         fail(v, GZ_CHK_C8_FEE_FLOOR, -1);
         return;
@@ -1106,10 +1169,14 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     if (p->funding_amount != prm.funding_amount) { fail(v, GZ_CHK_C8_FUNDING_RULE, -1); return; }
     /* C8: the end height, then the exit-time check for the member's own leaf. */
     E = p->end_height;
+    RAN(v, GZ_CHK_C8_END_ZERO);
     if (E == 0) { fail(v, GZ_CHK_C8_END_ZERO, -1); return; }
     if (d2) {
         /* Design 2: E is the payouts' lock time; record 24's two bounds. */
+        RAN(v, GZ_CHK_C8_END_LOCKTIME);
         if (E >= 500000000) { fail(v, GZ_CHK_C8_END_LOCKTIME, -1); return; }
+        RAN(v, GZ_CHK_C8_END_LOW);
+        RAN(v, GZ_CHK_C8_END_HIGH);
         if ((c = gz_tree_d2_end_height((uint32_t)E, in->tip, prm.D, p->lstock_delay, o, cond)) != GZ_CHK_OK) {
             fail(v, c, -1);
             return;
@@ -1117,15 +1184,19 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         /* exit.md 4.3 (Slice 3): CLOSE_ANSWER_BLOCKS fits the deepest leaf's whole path and commitment */
         uint32_t deepest = 0;
         for (uint32_t dk = 0; dk < n; dk++) if (prm.depth[dk] > deepest) deepest = prm.depth[dk];
+        RAN(v, GZ_CHK_C8_CLOSE_ANSWER);
         if (!gz_exit_close_answer_ok(deepest, &cond->exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS)) {   /* RULE:S3_CLOSE_ANSWER_C8 */
             fail(v, GZ_CHK_C8_CLOSE_ANSWER, -1);
             return;
         }
     } else {
         expect = (int64_t)in->tip + o->lifetime_blocks + o->winddown_blocks;
+        RAN(v, GZ_CHK_C8_END_WINDOW);
         if (E > expect + cond->end_window || E < expect - cond->end_window) { fail(v, GZ_CHK_C8_END_WINDOW, -1); return; }
         /* Lock times from 500,000,000 are Unix times, already past (review A, S2). */
+        RAN(v, GZ_CHK_C8_END_LOCKTIME);
         if (E >= 500000000) { fail(v, GZ_CHK_C8_END_LOCKTIME, -1); return; }
+        RAN(v, GZ_CHK_C8_EXIT_TIME);
         if (!gz_exit_signing_check(E, prm.depth[own], (int64_t)in->tip + cond->funding_deadline_blocks, &cond->exit)) {
             fail(v, GZ_CHK_C8_EXIT_TIME, (int32_t)own);
             return;
@@ -1153,6 +1224,9 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     bi.spare_rule = prm.spare_rule;                                   /* the member's own reading of record 52 */
     bi.capacity = prm.capacity;
     bi.leaf_form = GZ_TREE_LEAF_FORM_PAIR;                            /* record 54 is refused above until solo-6 */
+    RAN(v, GZ_CHK_C8_UNDERFUNDED);
+    RAN(v, GZ_CHK_C8_DUST);
+    RAN(v, GZ_CHK_C8_IMPORT_MINIMUM);
     be = gz_tree_build(&bi, in->crypto, t);
     switch (be) {
     case GZ_TREE_B_OK: break;
@@ -1174,8 +1248,11 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         const gz_tree_node_t *s = &t->node[t->leaf_state[i]];
         if (tr_eq(p->participants[1 + s->first].factory_key, in->own_factory_key, 33)) leaves_of_mine++;
     }
+    RAN(v, GZ_CHK_C8_OWN_LEAF);
     if (leaves_of_mine != 1 || t->node[t->leaf_state[own]].first != own) { fail(v, GZ_CHK_C8_OWN_LEAF, (int32_t)own); return; }
     /* C8: every channel at least channel_sat, the member's own at least its own minimum. */
+    RAN(v, GZ_CHK_C8_CHANNEL_TERMS);
+    RAN(v, GZ_CHK_C8_CHANNEL_OWN);
     for (i = 0; i < n; i++)
         if (t->node[t->leaf_state[i]].out_amount[0] < o->channel_sat) { fail(v, GZ_CHK_C8_CHANNEL_TERMS, (int32_t)i); return; }
     if (t->node[t->leaf_state[own]].out_amount[0] < cond->min_own_channel_sat) {
@@ -1184,6 +1261,9 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     }
     if (d2) {
         /* C8, design 2: the payout reserve on every channel, 546 on every spare (terms.md 4.4). */
+        RAN(v, GZ_CHK_C8_CHANNEL_RESERVE);
+        RAN(v, GZ_CHK_C8_SPARE_DUST);
+        RAN(v, GZ_CHK_C5_UNKNOWN_PATH);
         if ((c = gz_tree_d2_amounts(t, o->channel_sat, cond->min_own_channel_sat, own, p->tree_feerate, &at))
             != GZ_CHK_OK) {
             fail(v, c, at);
@@ -1191,9 +1271,14 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         }
         /* C1 and C5, design 2: no script path the host could use on any
          * shared output, on the bytes (exit.md 3.3, D2-13R). */
+        RAN(v, GZ_CHK_C8_SCRIPT_PATH);
         if ((c = gz_tree_d2_tree_check(t, &bi, in->crypto, &at)) != GZ_CHK_OK) { fail(v, c, at); return; }
         /* C2: the payouts, rebuilt from the rules; the member's path checked;
          * the distribution compared with the import's and with record 44. */
+        RAN(v, GZ_CHK_C2_PAYOUT_PATH);
+        RAN(v, GZ_CHK_C2_PAYOUT_DIFFERS);
+        RAN(v, GZ_CHK_C2_HOST_OUTPUT);
+        RAN(v, GZ_CHK_C2_CAPACITY);
         switch (gz_tree_payouts(t, (uint32_t)E, p->tree_feerate, in->payouts_out)) {
         case GZ_PAYOUT_OK: break;
         case GZ_PAYOUT_TOO_MANY: fail(v, GZ_CHK_C8_PAYOUT_MEMBERS, -1); return;
@@ -1208,6 +1293,8 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         /* terms.md 4.2a steps 4 and 5, spare rule 1: the exact amounts on the
          * bytes signed, independently of both builders, which may agree on a
          * wrong tree; then every leaf's spare payout, 546 at 0.1 sat/vB. */
+        RAN(v, GZ_CHK_C8_RULE1_AMOUNT);
+        RAN(v, GZ_CHK_C2_SPARE_PAYOUT);
         if ((c = gz_tree_r1_amounts(t, prm.capacity, p->tree_feerate, p->funding_amount, &at)) != GZ_CHK_OK
             || (c = gz_tree_r1_spare_payouts(t, in->payouts_out, p->tree_feerate, &at)) != GZ_CHK_OK) {
             fail(v, c, at);
@@ -1222,6 +1309,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     }
     /* C6: one tier, every tree transaction in it; under design 2 every
      * payout too (G1, signing-round.md 5: signed with the tree). */
+    RAN(v, GZ_CHK_C6_TIERS);
     if (p->n_tiers != 1 || p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u)) {
         fail(v, GZ_CHK_C6_TIERS, -1);
         return;
@@ -1237,6 +1325,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         fail(v, GZ_CHK_C2_PAYOUT_DIFFERS, -1);
         return;
     }
+    RAN(v, GZ_CHK_C7_OTHER_TREE);
     for (i = 0; i < in->n_exposures; i++)
         if (same_outpoint(&in->exposures[i].funding, p->funding_txid, p->funding_vout)
             && !tr_eq(in->exposures[i].tree_digest, v->tree_digest, 32)) {
@@ -1261,6 +1350,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         zb.design2_payouts = d2_payouts_checked;
         zb.design2_ctx = &c2ok;
     }
+    RAN(v, GZ_CHK_ZB_BALANCE);
     if (gz_tree_zb_check(&zb, 0, in->opening_credit_sat, &profile) != GZ_ZB_OK) {
         v->profile = (uint8_t)profile;
         fail(v, GZ_CHK_ZB_BALANCE, (int32_t)own);
@@ -1272,6 +1362,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     v->leave_by = gz_exit_leave_by(E, prm.depth[own], (uint32_t)prm.depth[own] + 3, &cond->exit);
     v->check = GZ_CHK_OK;
     v->reason = GZ_REASON_NONE;
+    v->ran = ran_count(v, v->ran_profile);
 }
 
 int gz_tree_c4d_dead(const uint8_t *funding_tx, size_t len, const uint8_t spent[36], const uint8_t spender_txid[32])
