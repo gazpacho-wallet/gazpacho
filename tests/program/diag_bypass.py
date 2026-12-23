@@ -29,7 +29,7 @@ import diag_trace  # noqa: E402
 
 check = Checks()
 COMMON = ["--no-chain", "--no-interface", "--diagnostics=on", "--reconnect-ms", "100", "--max-per-address", "0",
-          "--test-pings", "6", "--test-ping-ms", "40", "--test-commands"]
+          "--test-pings", "6", "--test-ping-ms", "40", "--test-commands", "--test-frame-log", "1"]
 
 
 class Recorder(Checks):

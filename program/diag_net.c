@@ -138,17 +138,3 @@ void gzpn_own(void *ctx, const gz_peer_frame_t *f)
         gzd_skip(&e);
     gzd_end(&e);
 }
-
-void gzpn_wire(void *ctx, const gz_peer_frame_t *f)
-{
-    GZD_HOOK_OUT();
-    (void)ctx;
-#ifdef GZP_TEST_BUILD
-    char hex[2 * GZ_PEER_DIGEST_LEN + 1];
-    gzp_hex(f->digest, GZ_PEER_DIGEST_LEN, hex);
-    gzp_log("frame dir=%s peer=%016llx type=%u len=%zu digest=%s", f->dir == GZ_PEER_FRAME_IN ? "in" : "out",
-            f->have_node_id ? (unsigned long long)gzp_peer_id(f->node_id) : 0ULL, (unsigned)f->type, f->size, hex);
-#else
-    (void)f;
-#endif
-}

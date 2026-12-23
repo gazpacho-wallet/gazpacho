@@ -73,6 +73,7 @@ lobby.check = check
 slice1.check = check
 DIAG = "--diagnostics=on"
 TICK = ("--test-sign-tick-ms", "100")
+FRAMES = ("--test-frame-log", "1")   # the transport's frame log: check 3's ground truth (6.5)
 
 
 class ScanWorld(slice1.ChainWorld):
@@ -175,7 +176,7 @@ def main():
         if not check(addr is not None, "the host's first receive address is a regtest one"):
             return check.result("program_diag_complete", work)
         third_party = {rt.pay(addr, slice1.FUNDED_SAT)}   # the test's own payment: logged here
-        h = w.host(*TICK, DIAG)
+        h = w.host(*TICK, *FRAMES, DIAG)
         if not check(started(h) and w.hkey is not None, "the host starts on regtest"):
             return check.result("program_diag_complete", work)
         check(h.wait_for(r"wallet-coins count=1 total_sat=%d" % slice1.FUNDED_SAT, timeout=30) is not None,
@@ -184,7 +185,7 @@ def main():
         w.open(h, t)
         check(h.wait_for(r"slot-opened scope=%s .*role=host" % t.tag, timeout=10) is not None, "the lobby opens")
         names = ("m1", "m2", "m3")
-        ms = {n: w.member(n, "--member-signing", "auto", *TICK, DIAG) for n in names}
+        ms = {n: w.member(n, "--member-signing", "auto", *TICK, *FRAMES, DIAG) for n in names}
         check(all(started(m) for m in ms.values()), "three members start")
         for n in names:
             w.join(ms[n], t)
