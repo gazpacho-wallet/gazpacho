@@ -108,6 +108,13 @@ static int64_t helper_timeout_ms(const gz_sc_kdf_params_t *p)
 }
 
 #ifdef GZ_SC_TEST_ENTRY
+int64_t gz_sc_test_helper_timeout_ms(const gz_sc_kdf_params_t *p)
+{
+    return helper_timeout_ms(p);
+}
+#endif
+
+#ifdef GZ_SC_TEST_ENTRY
 /* Hold the passphrase back until the helper has closed its end (or the
  * deadline passes): the order in which a helper that refuses the parameters
  * answers and exits before the passphrase is sent (the race of the flaky-test

@@ -29,6 +29,9 @@ void gz_sc_test_set_helper_timeout(int64_t ms);
  * monotonic clock again). A clock held still never reaches the deadline, so
  * a check of the helper's answer does not depend on a loaded machine's pace. */
 void gz_sc_test_set_kdf_clock(int64_t (*now)(void));
+/* The deadline in ms the KDF helper call computes for these parameters (with
+ * gz_sc_test_set_helper_timeout's override, when one is set). */
+int64_t gz_sc_test_helper_timeout_ms(const gz_sc_kdf_params_t *p);
 /* Hold the passphrase back until the KDF helper has closed its end (or the
  * deadline): a helper that answers after the request's head alone is then
  * certain to exit before the passphrase is sent (0: send it at once).
