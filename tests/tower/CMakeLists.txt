@@ -23,6 +23,14 @@ target_include_directories(test_tower_serve PRIVATE ${CMAKE_SOURCE_DIR}/tests/pr
 target_compile_options(test_tower_serve PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME tower_serve COMMAND test_tower_serve)
 set_tests_properties(tower_serve PROPERTIES TIMEOUT 120)
+# Hostile sessions against the tower (the hostile-first rule, docs/TESTING.md): blobs built to make it
+# broadcast what 4.2 forbids or hold storage past retain_until (bad fees, a rung on another outpoint, a
+# backup blob posing as a state blob, a bad whole blob, an orphaned second stage), and a stranger
+# holding a connection with pings or a slow message (3.4). Mutants m10, m11, m17, m29, m30, r04, r05.
+add_test(NAME hostile_tower_blobs COMMAND test_tower_sched hostile)
+set_tests_properties(hostile_tower_blobs PROPERTIES LABELS hostile)
+add_test(NAME hostile_tower_slow_peer COMMAND test_tower_serve hostile)
+set_tests_properties(hostile_tower_slow_peer PROPERTIES LABELS hostile TIMEOUT 120)
 # The durable store: a crash at every write and sync; compaction; the key file rule.
 add_executable(test_tower_store test_tower_store.c)
 target_link_libraries(test_tower_store PRIVATE gazpacho_tower_store gazpacho_signer_tower_test_keys)

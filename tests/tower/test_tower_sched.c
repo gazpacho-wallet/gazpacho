@@ -123,18 +123,26 @@ static gz_tw_engine *new_engine(void)
     return e;
 }
 
-static void upload(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size)
+/* Opens m's session with state blobs of session_size and stores pt, sealed
+ * under T at T's state locator, as a blob of the given kind (retain_until 5000). */
+static void upload_kind(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size,
+                        uint32_t session_size, uint8_t kind)
 {
     uint8_t sig[64], h[32], loc[16], a[16] = {0};
     uint8_t *ct = malloc(size + 16);
-    tws_session(m->sk, tower_key, m->pk, (uint32_t)size, sig);
-    CHECK_EQ(gz_tw_session_open(e, m->pk, (uint32_t)size, sig, a, a), GZ_TW_OK);
+    tws_session(m->sk, tower_key, m->pk, session_size, sig);
+    CHECK_EQ(gz_tw_session_open(e, m->pk, session_size, sig, a, a), GZ_TW_OK);
     gz_tw_state_seal(T, pt, size, ct);
     gz_tw_state_locator(T, loc);
     gz_tw_sha256(ct, size + 16, h);
-    tws_store(m->sk, loc, 1, 5000, h, sig);
-    CHECK_EQ(gz_tw_store(e, m->pk, 1, loc, 5000, ct, size + 16, sig, NULL), GZ_TW_OK);
+    tws_store(m->sk, loc, kind, 5000, h, sig);
+    CHECK_EQ(gz_tw_store(e, m->pk, kind, loc, 5000, ct, size + 16, sig, NULL), GZ_TW_OK);
     free(ct);
+}
+
+static void upload(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size)
+{
+    upload_kind(e, m, T, pt, size, (uint32_t)size, GZ_TW_BLOB_STATE);
 }
 
 /* T: two outputs, 100,000 (to_local) and 20,000 (a payment). */
@@ -698,12 +706,310 @@ static void test_bad_blobs(void)
     tws_engine_free(e);
 }
 
-int main(void)
+/* ------------------------------------------------------- hostile sessions
+ *
+ * The hostile cases (ctest hostile_tower_blobs runs only these): a session,
+ * any host or stranger, uploads a blob built to make the tower broadcast
+ * what 4.2 forbids, or to hold the tower's storage past retain_until. Each
+ * asserts what is sent (nothing, or exactly the honest member's rung), what
+ * is refused and why, and whether the blob is released to expire. */
+
+/* Sends at every tip from `from` to `to` (T confirmed at `from`), summed. */
+static size_t sends_over(gz_tw_sched *s, chain *ch, uint32_t from, uint32_t to)
+{
+    const gz_tw_send *sends;
+    size_t n = 0;
+    uint32_t tip;
+    for (tip = from; tip <= to; tip++) n += sends_of(s, tip, ch, tip, &sends);
+    return n;
+}
+
+/* Mutant m10: ladders that pass every structure check but not the fee rules
+ * of 4.2 (BIP 125 rules 3 and 4, E8): rung 1 pays no more fee than rung 0, a
+ * rung pays out more than the output it spends, and a ladder names an output
+ * T does not have. Armed, each would be broadcast at every block through its
+ * locks; the tower refuses all three when it arms (the cheap checks on every
+ * blob), sends nothing at any height, and lets the blob expire on time. */
+static void test_hostile_fees_at_arm(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec[3];
+    static uint8_t pt[4096], flat[256], over[256], none[256];
+    chain ch;
+    member x;
+    size_t i;
+    memset(&ch, 0, sizeof ch);
+    make_T(0xc1);
+    member_of(50001, &x);
+    for (i = 0; i < 3; i++) rec[i].kind = GZ_TW_KIND_LADDER;
+    /* to_local: rung 1 pays exactly rung 0's fee (200 sat), at its 2.2 lock */
+    ladder(&rec[0].ladder, 0, T_id, 0, 100000, 2, 0x48);
+    rec[0].ladder.rung_len[1] = (uint32_t)tw_rung(T_id, 0, gz_tw_lock(1, 2, 121, 6), 100000 - 200, flat);
+    rec[0].ladder.rung[1] = flat;
+    /* the payment output (20,000): its one rung pays out 25,000 */
+    ladder(&rec[1].ladder, 1, T_id, 1, 20000, 1, 0x48);
+    rec[1].ladder.rung_len[0] = (uint32_t)tw_rung(T_id, 1, 0xfffffffd, 25000, over);
+    rec[1].ladder.rung[0] = over;
+    /* T:5, an output T does not have, spent by its own rung */
+    ladder(&rec[2].ladder, 0, T_id, 5, 1000, 1, 0x48);
+    rec[2].ladder.rung_len[0] = (uint32_t)tw_rung(T_id, 5, 0xfffffffd, 800, none);
+    rec[2].ladder.rung[0] = none;
+    for (i = 0; i < 3; i++) CHECK_EQ(gz_tw_check_structure(&rec[i].ladder, T_id), GZ_TW_CHECK_OK);
+    CHECK(gz_tw_blob_build(&h, rec, 3, sizeof pt, pt) == 0);
+    upload(e, &x, T_id, pt, sizeof pt);
+    gz_tw_engine_set_tip(e, 4000, NULL);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 0);
+    CHECK_EQ(gz_tw_sched_count(s), 3);
+    for (i = 0; i < 3; i++) CHECK_EQ(st(s, i).stop, GZ_TW_STOP_BAD_RECORD);
+    CHECK_EQ(st(s, 0).check, GZ_TW_CHECK_FEE);
+    CHECK_EQ(st(s, 1).check, GZ_TW_CHECK_FEE);
+    CHECK_EQ(st(s, 2).check, GZ_TW_CHECK_NO_OUTPUT);
+    /* T in the mempool, then confirmed: nothing at any height, past every lock */
+    put_tx(&ch, T_raw, T_len, GZ_TW_HEIGHT_MEMPOOL);
+    CHECK_EQ(sends_over(s, &ch, 3999, 3999), 0);
+    put_tx(&ch, T_raw, T_len, 4000);
+    CHECK_EQ(sends_over(s, &ch, 4000, 4200), 0);
+    CHECK(!gz_tw_sched_busy(s));
+    /* never held: it expires at its retain_until like any blob */
+    CHECK_EQ(gz_tw_sched_release(s, e), 0);
+    gz_tw_engine_set_tip(e, 5001, NULL);
+    CHECK_EQ(gz_tw_engine_expire(e), 1);
+    CHECK_EQ(gz_tw_engine_blobs(e), 0);
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+/* Mutant m11: a ladder naming T:0 whose rungs spend another transaction's
+ * output 0 (a victim's coin, same vout), and one whose rung 0 is right but
+ * whose rung 1 spends that coin. The tower must never broadcast a spend of
+ * an outpoint the record does not name: both are refused when armed, for
+ * their outpoint, and nothing is sent at any height. */
+static void test_hostile_rung_spends_other(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec[2];
+    static uint8_t pt[4096];
+    uint8_t victim[32];
+    chain ch;
+    member x;
+    size_t i;
+    memset(&ch, 0, sizeof ch);
+    make_T(0xc2);
+    member_of(50002, &x);
+    memset(victim, 0xee, 32);
+    rec[0].kind = rec[1].kind = GZ_TW_KIND_LADDER;
+    ladder(&rec[0].ladder, 0, victim, 0, 100000, 2, 0x48);   /* rungs on victim:0 ... */
+    memcpy(rec[0].ladder.spent_txid, T_id, 32);              /* ... named as T:0 */
+    {
+        gz_tw_ladder other;
+        ladder(&rec[1].ladder, 1, T_id, 1, 20000, 2, 0x48);
+        ladder(&other, 1, victim, 1, 20000, 2, 0x48);
+        rec[1].ladder.rung[1] = other.rung[1];               /* rung 1 alone spends victim:1 */
+        rec[1].ladder.rung_len[1] = other.rung_len[1];
+    }
+    for (i = 0; i < 2; i++) CHECK_EQ(gz_tw_check_structure(&rec[i].ladder, T_id), GZ_TW_CHECK_OUTPOINT);
+    CHECK(gz_tw_blob_build(&h, rec, 2, sizeof pt, pt) == 0);
+    upload(e, &x, T_id, pt, sizeof pt);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 0);
+    for (i = 0; i < 2; i++) {
+        CHECK_EQ(st(s, i).stop, GZ_TW_STOP_BAD_RECORD);
+        CHECK_EQ(st(s, i).check, GZ_TW_CHECK_OUTPOINT);
+    }
+    put_tx(&ch, T_raw, T_len, 1000);
+    CHECK_EQ(sends_over(s, &ch, 1000, 1200), 0);
+    CHECK(!gz_tw_sched_busy(s));
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+/* Mutant m17: a session stores, under T's state locator, a blob of the
+ * backup kind whose bytes are a state blob sealed under T (ladders on T's
+ * outputs paying its own script), so sidestepping the session's fixed state
+ * size. Only state blobs are watched (4.2): it is never matched or armed and
+ * nothing of it is sent, while the honest member's state blob under the same
+ * locator is armed and its rung is the only send. */
+static void test_hostile_backup_as_state(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec[2];
+    static uint8_t pt[4096];
+    chain ch;
+    member m, x;
+    const gz_tw_send *sends;
+    memset(&ch, 0, sizeof ch);
+    make_T(0xc3);
+    member_of(1, &m);
+    member_of(50003, &x);
+    rec[0].kind = rec[1].kind = GZ_TW_KIND_LADDER;
+    ladder(&rec[0].ladder, 0, T_id, 0, 100000, 1, 0x48);
+    ladder(&rec[1].ladder, 1, T_id, 1, 20000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&h, rec, 2, sizeof pt, pt) == 0);
+    upload_kind(e, &x, T_id, pt, sizeof pt, 1024, GZ_TW_BLOB_BACKUP);   /* 4,096 bytes on a 1,024 session */
+    CHECK_EQ(gz_tw_engine_blobs(e), 1);
+    CHECK_EQ(gz_tw_engine_match(e, T_id, NULL, NULL), 0);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 0);
+    CHECK_EQ(gz_tw_sched_count(s), 0);
+    put_tx(&ch, T_raw, T_len, 1000);
+    CHECK_EQ(sends_over(s, &ch, 1000, 1010), 0);
+    /* the member's own state blob under the same locator: armed, and the only one sent */
+    ladder(&rec[0].ladder, 0, T_id, 0, 100000, 1, 0x77);
+    CHECK(gz_tw_blob_build(&h, rec, 1, sizeof pt, pt) == 0);
+    upload(e, &m, T_id, pt, sizeof pt);
+    CHECK_EQ(gz_tw_engine_match(e, T_id, NULL, NULL), 1);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 1);
+    CHECK_EQ(sends_of(s, 1011, &ch, 1, &sends), 1);
+    CHECK(memcmp(sends[0].session, m.pk, 32) == 0);
+    CHECK_EQ(sends[0].tx_len, rec[0].ladder.rung_len[0]);
+    CHECK(memcmp(sends[0].tx, rec[0].ladder.rung[0], rec[0].ladder.rung_len[0]) == 0);
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+/* Mutant m29: two whole blobs that are bad records (4.2, E8): one with no
+ * header first, one with 50 ladders. Each is refused as a whole when it is
+ * armed (record 0xffff, bad_record, reason "empty"), before any block: the
+ * tower is not busy with them, holds neither, sends nothing at any height,
+ * keeps that verdict, and both expire at their retain_until. */
+static void test_hostile_bad_whole_blob(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    static gz_tw_record_in rec[50];
+    static uint8_t pt[65536];
+    chain ch;
+    member x, y;
+    unsigned i;
+    memset(&ch, 0, sizeof ch);
+    make_T(0xc4);
+    member_of(50004, &x);
+    member_of(50005, &y);
+    for (i = 0; i < 50; i++) {
+        rec[i].kind = GZ_TW_KIND_LADDER;
+        ladder(&rec[i].ladder, 1, T_id, 1, 20000, 1, 0x48);
+    }
+    CHECK(gz_tw_blob_build(&h, rec, 50, sizeof pt, pt) == 0);
+    upload(e, &x, T_id, pt, sizeof pt);                   /* 50 ladders: one too many */
+    CHECK(gz_tw_blob_build(&h, rec, 1, sizeof pt, pt) == 0);
+    pt[0] = GZ_TW_KIND_LADDER;                            /* the header record is not first */
+    upload(e, &y, T_id, pt, sizeof pt);
+    gz_tw_engine_set_tip(e, 4000, NULL);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 0);
+    CHECK_EQ(gz_tw_sched_count(s), 2);
+    for (i = 0; i < 2; i++) {
+        CHECK_EQ(st(s, i).record, 0xffff);
+        CHECK_EQ(st(s, i).stop, GZ_TW_STOP_BAD_RECORD);
+        CHECK_EQ(st(s, i).check, GZ_TW_CHECK_EMPTY);
+    }
+    CHECK(!gz_tw_sched_busy(s));
+    CHECK_EQ(gz_tw_sched_release(s, e), 0);
+    put_tx(&ch, T_raw, T_len, 4000);
+    CHECK_EQ(sends_over(s, &ch, 4000, 4150), 0);
+    for (i = 0; i < 2; i++) {
+        CHECK_EQ(st(s, i).stop, GZ_TW_STOP_BAD_RECORD);
+        CHECK_EQ(st(s, i).check, GZ_TW_CHECK_EMPTY);
+    }
+    gz_tw_engine_set_tip(e, 5001, NULL);
+    CHECK_EQ(gz_tw_engine_expire(e), 2);
+    CHECK_EQ(gz_tw_engine_blobs(e), 0);
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+/* Mutant m30: a payment ladder with its second stage (target 2 on the
+ * host's HTLC transaction). The payment output is taken otherwise, by the
+ * member's own payout or by a third party, and buried: the HTLC transaction
+ * can no longer appear, so the second stage stops with the same reason at
+ * once, the tower is no longer busy, and the blob is released and expires
+ * at its retain_until instead of being held for ever (E5). */
+static void test_hostile_second_stage_orphaned(void)
+{
+    unsigned c;
+    for (c = 0; c < 2; c++) {
+        gz_tw_engine *e = new_engine();
+        gz_tw_sched *s = gz_tw_sched_new(6, 0);
+        gz_tw_header h = {1, 121, 6};
+        gz_tw_record_in rec[2];
+        static uint8_t pt[4096], htlc[512], taker[512];
+        size_t htlc_len, taker_len;
+        uint8_t htlc_id[32];
+        chain ch;
+        member m;
+        memset(&ch, 0, sizeof ch);
+        make_T((uint8_t)(0xc5 + c));
+        member_of(1, &m);
+        {
+            tw_in in;
+            uint64_t v = 19000;
+            memcpy(in.txid, T_id, 32);
+            in.vout = 1;
+            in.seq = 0xfffffffd;
+            htlc_len = tw_tx(3, &in, 1, &v, 1, 0x48, htlc);
+            tw_txid(htlc, htlc_len, htlc_id);
+        }
+        rec[0].kind = rec[1].kind = GZ_TW_KIND_LADDER;
+        ladder(&rec[0].ladder, 1, T_id, 1, 20000, 1, 0x77);
+        ladder(&rec[1].ladder, 2, htlc_id, 0, 19000, 1, 0x77);
+        CHECK(gz_tw_blob_build(&h, rec, 2, sizeof pt, pt) == 0);
+        upload(e, &m, T_id, pt, sizeof pt);
+        gz_tw_engine_set_tip(e, 4000, NULL);
+        CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 2);
+        put_tx(&ch, T_raw, T_len, 4000);
+        CHECK_EQ(sends_over(s, &ch, 4000, 4000), 1);   /* the payment rung; the second stage waits */
+        {
+            /* c = 0: the member's payout script (0x77), c = 1: a third party's (0x48) */
+            tw_in in;
+            uint64_t v = 19500;
+            memcpy(in.txid, T_id, 32);
+            in.vout = 1;
+            in.seq = 0;
+            taker_len = tw_tx(3, &in, 1, &v, 1, c == 0 ? 0x77 : 0x48, taker);
+            put_spend(&ch, T_id, 1, taker, taker_len, 4001);
+        }
+        CHECK_EQ(sends_over(s, &ch, 4001, 4006), 0);
+        CHECK_EQ(st(s, 0).stop, c == 0 ? GZ_TW_STOP_MEMBER : GZ_TW_STOP_OTHER);
+        CHECK_EQ(st(s, 1).stop, st(s, 0).stop);
+        CHECK(!gz_tw_sched_busy(s));
+        CHECK_EQ(gz_tw_sched_release(s, e), 1);
+        gz_tw_engine_set_tip(e, 5001, NULL);
+        CHECK_EQ(gz_tw_engine_expire(e), 1);
+        CHECK_EQ(gz_tw_engine_blobs(e), 0);
+        gz_tw_sched_free(s);
+        tws_engine_free(e);
+    }
+}
+
+static void hostile_cases(void)
+{
+    test_hostile_fees_at_arm();
+    test_hostile_rung_spends_other();
+    test_hostile_backup_as_state();
+    test_hostile_bad_whole_blob();
+    test_hostile_second_stage_orphaned();
+}
+
+int main(int argc, char **argv)
 {
     if (sodium_init() < 0) return 2;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tw_sha256((const uint8_t *)"tower", 5, tower_sk);
     tws_pubkeys(tower_sk, NULL, tower_key);
+    if (argc > 1) {
+        /* "hostile": the hostile cases alone (ctest hostile_tower_blobs) */
+        if (argc != 2 || strcmp(argv[1], "hostile") != 0) {
+            fprintf(stderr, "usage: test_tower_sched [hostile]\n");
+            return 2;
+        }
+        hostile_cases();
+        secp256k1_context_destroy(ctx);
+        return tw_done("tower_sched hostile");
+    }
     test_schedule(1);
     test_schedule(2);
     test_schedule(8);
@@ -715,6 +1021,7 @@ int main(void)
     test_flood_rest_after_rung0();
     test_pin();
     test_bad_blobs();
+    hostile_cases();
     secp256k1_context_destroy(ctx);
     return tw_done("tower_sched");
 }
