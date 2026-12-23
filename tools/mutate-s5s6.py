@@ -7,7 +7,8 @@ Each line of tools/mutants-s5s6.txt is one small fault in the new code:
 newline). Each mutant is applied to a scratch copy of SOURCE-DIR, built in a
 scratch build tree (configured like BUILD-DIR), and the tests that cover the
 new code run: the sealed journal fuzzer, the start counter fuzzer, the
-journal and storage tests, and the program's storage tests. A mutant that no
+journal and storage tests (the sealed open with its side files among them),
+and the program's storage tests (the journal store's failed sync among them). A mutant that no
 test notices survived; one that does not compile is reported apart. A
 survivor the list triages as harmless ("# harmless NAME: why",
 tools/mutant_lists.py) is reported as TRIAGED and left out of the survivors
@@ -26,8 +27,8 @@ import mutant_lists  # noqa: E402
 
 SRC, BUILD, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
 ONLY = set(sys.argv[4:])
-TESTS = ("journal_fuzz_sealed|storage_fuzz_sc_counter|^journal$|^journal_restore$|storage_files|"
-         "program_unlock|program_storage_damage|program_journal_restore")
+TESTS = ("journal_fuzz_sealed|storage_fuzz_sc_counter|^journal$|^journal_restore$|^journal_sealed$|storage_files|"
+         "program_unlock|program_storage_damage|program_journal_restore|^program_storage_failure$")
 # A wider set for a rerun of the survivors (program_journal_kill, minutes per
 # mutant), e.g. GZP_MUT_TESTS="$DEFAULT|^program_journal_kill$".
 TESTS = os.environ.get("GZP_MUT_TESTS", TESTS)

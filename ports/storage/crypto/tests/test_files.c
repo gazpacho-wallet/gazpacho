@@ -1392,6 +1392,31 @@ static void restore_starts(void)
     rm_dir(d);
 }
 
+/* Set-up writes the start counter with 0 beside the guard (7.4, contract-v2.md section 8), so a new wallet's
+ * first start finds it: the program reports the folder's first start (GZP_COUNTER_CREATED), never a counter
+ * that is missing or a set-up that was interrupted, which would tell the person so and start as a restore with
+ * a new epoch (tools/mutants-s5s6.txt: setup_no_counter). The unlock after it reads the same counter. */
+static void setup_writes_counter(void)
+{
+    char *d = mkdir_tmp();
+    gz_sc_store_t s = store_for(d, 0);
+    gz_sc_unlocked_t u;
+    uint64_t c = 99;
+    CHECK(!exists(d, GZ_SC_FILE_STARTS));
+    CHECK_ERR(gz_sc_setup(&s, PWB(PW), &TP, ENT, SEED64, &u), GZ_SC_OK);
+    CHECK(!u.restore && exists(d, GZ_SC_FILE_STARTS));
+    CHECK_ERR(gz_sc_counter_read(&s, u.vault, &c), GZ_SC_OK);             /* setup_no_counter */
+    CHECK(c == 0);
+    gz_sc_unlocked_clear(&u);
+    c = 99;
+    CHECK_ERR(gz_sc_unlock(&s, PWB(PW), &TP, &u), GZ_SC_OK);
+    CHECK(!u.restore);
+    CHECK_ERR(gz_sc_counter_read(&s, u.vault, &c), GZ_SC_OK);
+    CHECK(c == 0);
+    gz_sc_unlocked_clear(&u);
+    rm_dir(d);
+}
+
 int main(void)
 {
     sc_test_init();
@@ -1409,5 +1434,6 @@ int main(void)
     export_floor();
     crashes();
     restore_starts();
+    setup_writes_counter();
     return sc_test_done("storage files");
 }
