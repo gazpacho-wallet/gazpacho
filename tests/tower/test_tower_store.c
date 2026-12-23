@@ -440,6 +440,56 @@ static void test_key_rules(void)
     rm_dir(dir);
 }
 
+/* spec/safety-rule.md 3b AX-R4 and watchtower.md 2.2 (review b M-2, fix round 1): the store's replay keeps only
+ * blob kinds 1 (state) and 2 (backup), as the live store does. A store entry of kind 3 (the late blob, AX-7, a
+ * planned family), 0 or an unknown kind, read back from the file, is refused (-1, counted damaged by the loader)
+ * and nothing is held under its locator; kinds 1 and 2 replay as before. */
+static void test_replay_kinds(void)
+{
+    static const uint8_t kinds[] = {0, 3, 4, 0x7e, 0xff};
+    uint8_t sk[32], blob[2048 + 16];
+    gz_tw_terms t = terms();
+    gz_tw_persist_rec r;
+    gz_tw_engine *e;
+    size_t i;
+    memset(sk, 0x21, 32);
+    memset(blob, 0x33, sizeof blob);
+    e = tws_engine_new(sk, &t, NULL, NULL);
+    CHECK(e != NULL);
+    if (!e) return;
+    gz_tw_engine_set_tip(e, 100, NULL);
+    memset(&r, 0, sizeof r);
+    r.kind = GZ_TW_P_SESSION;
+    memset(r.session, 0x44, 32);
+    r.state_blob_size = 2048;
+    r.opened_height = 90;
+    CHECK_EQ(gz_tw_engine_replay(e, &r), 0);
+    for (i = 0; i < sizeof kinds; i++) {
+        r.kind = GZ_TW_P_STORE;
+        memset(r.locator, 0x50 + (int)i, 16);
+        r.blob_kind = kinds[i];
+        r.retain_until = 500;
+        r.start_height = 95;
+        r.blob = blob;
+        r.blob_len = 300;
+        CHECK_EQ(gz_tw_engine_replay(e, &r), -1);
+        r.kind = GZ_TW_P_DELETE;                    /* nothing was held under its locator */
+        CHECK_EQ(gz_tw_engine_replay(e, &r), -1);
+    }
+    r.kind = GZ_TW_P_STORE;                         /* the controls: a state blob and a backup blob */
+    memset(r.locator, 0x61, 16);
+    r.blob_kind = GZ_TW_BLOB_STATE;
+    r.blob_len = sizeof blob;
+    CHECK_EQ(gz_tw_engine_replay(e, &r), 0);
+    memset(r.locator, 0x62, 16);
+    r.blob_kind = GZ_TW_BLOB_BACKUP;
+    r.blob_len = 300;
+    CHECK_EQ(gz_tw_engine_replay(e, &r), 0);
+    r.kind = GZ_TW_P_DELETE;
+    CHECK_EQ(gz_tw_engine_replay(e, &r), 0);
+    tws_engine_free(e);
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 2;
@@ -453,6 +503,7 @@ int main(void)
     test_compaction();
     test_damage();
     test_key_rules();
+    test_replay_kinds();
     secp256k1_context_destroy(ctx);
     return tw_done("tower_store");
 }

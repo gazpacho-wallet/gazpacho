@@ -229,10 +229,10 @@ foreach(rule 0 8 9 10 35)
 endforeach()
 
 # spec/safety-rule.md 3b (AX-R4; owner ruling 9): the register of automatic families compiled without AX-1, then
-# without AX-2 (GZ_AX_TEST_DROP, test builds only): the signer refuses that family's ladder first, nothing signed,
-# and the watch engine refuses the penalties without AX-1. The register's object comes before the libraries, so
+# without AX-2, then without AX-17 (GZ_AX_TEST_DROP, test builds only): the signer refuses that family first, nothing
+# signed, and the watch engine refuses the penalties without AX-1. The register's object comes before the libraries, so
 # every call to gz_ax_admit in this program reaches the reduced register.
-foreach(drop 1 2)
+foreach(drop 1 2 17)
   set(t test_signer_ax_drop${drop})
   add_executable(${t} tests/test_signer_chan_sign.c ${GZ_SG_CH_SRC} ${GZ_ROOT_DIR}/core/gazpacho/autospend.c)
   set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
@@ -291,6 +291,17 @@ target_link_libraries(test_signer_round PRIVATE gazpacho_signing gazpacho_wallet
 target_compile_options(test_signer_round PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_round PRIVATE GZ_SG_TEST_HOOKS)
 add_test(NAME signer_round COMMAND test_signer_round)
+# spec/safety-rule.md 3b and 3b.1 (review b H-1): the same round test with the register compiled without AX-9, the
+# INTERIM round still signing: a design-2 round, which signs the distribution, is refused by every party.
+add_executable(test_signer_round_ax_drop9 tests/test_signer_round.c ${GZ_SG_CH_SRC} ${GZ_ROOT_DIR}/core/gazpacho/autospend.c)
+set_target_properties(test_signer_round_ax_drop9 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_round_ax_drop9 PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
+target_link_libraries(test_signer_round_ax_drop9 PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar gazpacho_lobby secp256k1)
+target_compile_options(test_signer_round_ax_drop9 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_signer_round_ax_drop9 PRIVATE GZ_SG_TEST_HOOKS GZ_AX_TEST_DROP=9)
+add_test(NAME ax_drop_signer_9 COMMAND test_signer_round_ax_drop9)
 
 # The vectors the test reads, recomputed by an independent pure-Python
 # implementation (tools/signer-vectors.py).

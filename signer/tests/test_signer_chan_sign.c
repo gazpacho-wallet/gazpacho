@@ -930,11 +930,12 @@ static void ax_state(gz_ch_state_t *st, uint8_t pre[32])
  * two ladders of registered families sign exactly as before (no behaviour change for a registered family). */
 static void ax_register(void)
 {
-    static const uint32_t in_code[] = {GZ_AX_PENALTY, GZ_AX_CLAIM, GZ_AX_PAYOUT, GZ_AX_TREE, GZ_AX_ANCHOR_CHILD,
-                                       GZ_AX_HOST_COMMIT};
+    static const uint32_t in_code[] = {GZ_AX_PENALTY, GZ_AX_CLAIM, GZ_AX_PAYOUT, GZ_AX_TREE, GZ_AX_DISTRIBUTION,
+                                       GZ_AX_ANCHOR_CHILD, GZ_AX_HOST_COMMIT, GZ_AX_HOST_HTLC, GZ_AX_HELD_CLOSE};
     static const uint32_t refused[] = {GZ_AX_NONE, GZ_AX_BACKED, GZ_AX_COIN, GZ_AX_COVER, GZ_AX_LATE,
-                                       GZ_AX_DISTRIBUTION, GZ_AX_HOOKED_TWIN, GZ_AX_TOWER_CHILD, GZ_AX_SALE_STEP,
-                                       GZ_AX_POISON, GZ_AX_HOST_SWEEP, GZ_AX_END_, 0x7e57u, 0xffffu, 0x10001u};
+                                       GZ_AX_HOOKED_TWIN, GZ_AX_TOWER_CHILD, GZ_AX_SALE_STEP, GZ_AX_POISON,
+                                       GZ_AX_HOST_SWEEP, GZ_AX_TIMED_VERSION, GZ_AX_RENEWAL, GZ_AX_DESTROY_TIMEOUT,
+                                       GZ_AX_END_, 0x7e57u, 0xffffu, 0x10001u};
     gz_ch_state_t st;
     uint8_t pre[32];
     uint32_t i, np = 99, k = 99;
@@ -943,7 +944,7 @@ static void ax_register(void)
     /* Kills ax-gate-admit-any, ax-reg-planned, ax-reg-unknown and ax-reg-match. */
     for (i = 0; i < sizeof in_code / sizeof in_code[0]; i++) CHECK(gz_sg_ax_admit(in_code[i]) == GZ_SG_OK);
     for (i = 0; i < sizeof refused / sizeof refused[0]; i++) CHECK(gz_sg_ax_admit(refused[i]) == GZ_SG_E_AX_FAMILY);
-    /* every family of the table, labels 1 to 16, one row each. Kills ax-reg-count. */
+    /* every family of the table, labels 1 to 21, one row each. Kills ax-reg-count. */
     CHECK(gz_ax_families(&nf) != NULL && nf == (size_t)(GZ_AX_END_ - 1));
     ax_state(&st, pre);
     CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
@@ -976,6 +977,43 @@ static void ax_register(void)
  * ax-gate-penalties, ax-gate-claims, ax-watch-family, ax-watch-label (drop 2: AX-2's label), ax-watch-add-label
  * (drop 2: the penalties held under AX-1) and ax-watch-admit
  * (drop 1) (signer/tests/mutants.d/lblexc.txt). */
+#ifdef GZ_AX_TEST_DROP
+/* The register compiled without AX-17, the host's HTLC second stages (ctest ax_drop_signer_17; reviews a M1, b M-1):
+ * the member's signature on the host's commitment with a payment on it is refused first, for the family, nothing
+ * signed and its output zeroed; the same commitment without a payment, which carries no HTLC transaction, is
+ * signed (AX-11 is registered); the host's signer signs the member's copies, the host's own. */
+static void ax_drop17(void)
+{
+    gz_ch_state_t st, none;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], pre[32];
+    CHECK(gz_sg_ax_admit(GZ_AX_HOST_HTLC) == GZ_SG_E_AX_FAMILY);
+    CHECK(gz_sg_ax_admit(GZ_AX_HOST_COMMIT) == GZ_SG_OK);
+    memset(pre, 7, 32);
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 1;
+    st.htlcs[0].amount = 50000;
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    memset(&s, 0xaa, sizeof s);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_AX_FAMILY);
+    {
+        static const gz_sg_ch_signed_t zero;
+        CHECK(memcmp(&s, &zero, sizeof s) == 0);
+    }
+    none = st;
+    none.n_htlcs = 0;
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &none, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 1);
+}
+#endif
+
 static void ax_drop(void)
 {
     static gz_chw_file_t f;
@@ -983,6 +1021,10 @@ static void ax_drop(void)
     uint8_t pre[32];
     uint32_t np = 99, k = 99;
     gz_sg_err_t ep, ec;
+    if (GZ_AX_TEST_DROP == GZ_AX_HOST_HTLC) {
+        ax_drop17();
+        return;
+    }
     CHECK(gz_sg_ax_admit(GZ_AX_TEST_DROP) == GZ_SG_E_AX_FAMILY);
     /* the dropped row is left with label 0, which names no family. Kills ax-reg-none. */
     CHECK(gz_sg_ax_admit(GZ_AX_NONE) == GZ_SG_E_AX_FAMILY);

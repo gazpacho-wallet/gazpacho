@@ -580,6 +580,7 @@ void gz_xe_set_fee_cap(gz_xe_t *x, uint64_t cap);
 #define GZ_XE_REFUSED_PROFILE   5   /* a host plan whose profile is not INTERIM (`payout_tree`) */
 #define GZ_XE_REFUSED_NOT_HELD  6   /* release: not started, ended, or an outpoint not held */
 #define GZ_XE_REFUSED_PAYOUTS   7   /* payouts: not the member plan's path, or already held; a new plan (set_plan, begin) not the held payouts' path */
+#define GZ_XE_REFUSED_FAMILY    8   /* payouts: the register this build compiled does not admit AX-9, the distribution the set holds (spec/safety-rule.md 3b) */
 
 /* Save the plan when the factory goes live, and again whenever it changes
  * before the exit starts (journal.md 9.1): appends the save of exit_plan;
@@ -719,7 +720,9 @@ typedef enum {
     GZ_XE_HELD_ARGUMENT,             /* NULL, or a member out of range */
     GZ_XE_HELD_PATH,                 /* not exactly the payouts of the member's path (or a buffer short) */
     GZ_XE_HELD_BAD_TX,               /* a payout's bytes are not the payout's (gz_payout_tx) */
-    GZ_XE_HELD_BAD_SIGNATURE         /* the verifier refused a payout or the leaf transaction */
+    GZ_XE_HELD_BAD_SIGNATURE,        /* the verifier refused a payout or the leaf transaction */
+    GZ_XE_HELD_FAMILY                /* spec/safety-rule.md 3b: the register this build compiled does not admit the
+                                      * distribution (AX-9); nothing is made */
 } gz_xe_held_err_t;
 
 /* Build the record's contents for member `own` of the design-2 tree `t`,
