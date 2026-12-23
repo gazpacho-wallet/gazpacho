@@ -116,6 +116,30 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_hh16_external_timing": {
+   "command": [
+    "${BUILD}/core/payment/test_payment_extpay",
+    "hh16"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/payment"
+   }
+  },
+  "hostile_hh16e_payer_forced_close": {
+   "command": [
+    "${BUILD}/core/payment/test_payment_deadline",
+    "hh16e"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/payment"
+   }
+  },
   "hostile_never_fund": {
    "command": [
     "${PYTHON}",
