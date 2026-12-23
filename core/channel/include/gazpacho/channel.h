@@ -384,6 +384,14 @@ gz_ch_err_t gz_ch_claim_ladder(const secp256k1_context *ctx, const gz_ch_state_t
                                uint32_t htlc, const uint8_t *payout, size_t payout_len, gz_ch_claim_rung_t *out,
                                uint32_t cap, uint32_t *n);
 
+/* J-1 (spec/journal.md 9.2a): rung `j` alone of that ladder, the same bytes
+ * as gz_ch_claim_ladder's out[j], and the ladder's length in `n`; refused as
+ * gz_ch_claim_ladder refuses, or for `j` at or past the length. For a holder
+ * that checks a ladder rung by rung in one rung's memory. */
+gz_ch_err_t gz_ch_claim_rung(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
+                             uint32_t htlc, const uint8_t *payout, size_t payout_len, uint32_t j,
+                             gz_ch_claim_rung_t *out, uint32_t *n);
+
 /* SG-2's checks on a whole ladder, for a holder that did not build it (the
  * signer before it signs, a tower or watcher before it accepts): 1 when
  * `n` rungs are one ladder of length n (rung j at index j, n_rungs n) on
@@ -404,6 +412,16 @@ int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t
  * key in the leaf over r->sighash (GZ_CH_E_SIG otherwise). */
 gz_ch_err_t gz_ch_claim_finalize(const secp256k1_context *ctx, gz_ch_claim_rung_t *r, const uint8_t sig[64],
                                  const uint8_t secret[32]);
+
+/* J-1 (spec/journal.md 9.2a): 1 when `raw[0..len)` is rung `r` (as
+ * gz_ch_claim_ladder built it) signed: the serialised transaction with its
+ * witness <sig> <secret> <leaf> <control block>, byte for byte, but for the
+ * 64-byte signature, which must verify (BIP 340) by the leaf's key over
+ * r->sighash, and `secret` must open the leaf's hash lock. 0 otherwise. For
+ * a holder that did not sign it: the node before it journals a ladder, and
+ * its reader at a start. */
+int gz_ch_claim_raw_ok(const secp256k1_context *ctx, const gz_ch_claim_rung_t *r, const uint8_t secret[32],
+                       const uint8_t *raw, size_t len);
 
 /* CN-12: 1 signature over `h` by `pubkey` (33 bytes) under SIGHASH_ALL only.
  * `len` 64 is the wire form (0x01 implied, as simple taproot channels do);

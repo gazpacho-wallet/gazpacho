@@ -260,3 +260,107 @@ gz_ch_err_t gz_ch_claim_finalize(const secp256k1_context *ctx, gz_ch_claim_rung_
     memcpy(in->wit[3].b, r->control, 65);
     return GZ_CH_OK;
 }
+
+/* J-1 (spec/journal.md 9.2a): rung `j` alone of the ladder gz_ch_claim_ladder
+ * builds from the same arguments, the same bytes, and the ladder's length in
+ * `n`: for a holder that checks a journaled ladder rung by rung without room
+ * for all of them (the node's replay: one rung's 3 KB, not 80 rungs' 240 KB).
+ * Refused (GZ_CH_E_ARG) as gz_ch_claim_ladder refuses, and for `j` at or past
+ * the length; `out` is zeroed on a refusal. The same construction as
+ * gz_ch_claim_ladder's, step for step (test_channel_j1 compares every rung of
+ * both); the two become one builder once the labelled-exceptions change to
+ * gz_ch_claim_ladder (#382) has merged. */
+gz_ch_err_t gz_ch_claim_rung(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
+                             uint32_t htlc, const uint8_t *payout, size_t payout_len, uint32_t j,
+                             gz_ch_claim_rung_t *out, uint32_t *n)
+{
+    static const uint8_t zero64[64], zero32[32];
+    gz_ch_script_t other;
+    gz_ch_claim_rung_t proto;
+    uint8_t other_hash[32], root[32], q[32], rx[32];
+    uint64_t fee[GZ_CH_CLAIM_MAX_RUNGS], vsize = 0, top;
+    uint32_t i, vout = 0, L, d;
+    int parity, found = 0;
+    const gz_ch_htlc_t *p;
+    gz_ch_err_t e = GZ_CH_E_ARG;
+    if (n) *n = 0;
+    if (out) memset(out, 0, sizeof *out);
+    if (!ctx || !st || !c || !payout || !out || !n || payout_len < 4 || payout_len > GZ_CH_MAX_SCRIPT) return e;
+    if (c->side != GZ_CH_SIDE_HOST || htlc >= st->n_htlcs || htlc >= GZ_CH_MAX_HTLC) return e;
+    p = &st->htlcs[htlc];
+    d = gz_ch_claim_delay(st->claim_delay);
+    if (d == 0 || !p->offered_by_host || p->amount <= GZ_CH_CLAIM_KEEP) return e;
+    for (i = 0; i < c->tx.n_out; i++)
+        if (c->kind[i] == GZ_CH_OUT_HTLC && c->htlc[i] == htlc) {
+            vout = i;
+            found = 1;
+            break;
+        }
+    if (!found || c->tx.out[vout].value != GZ_CH_HTLC_ANCHOR + p->amount) return e;   /* trimmed, or not this state */
+    memset(&proto, 0, sizeof proto);
+    proto.htlc = (uint8_t)htlc;
+    proto.vout = vout;
+    proto.spent = c->tx.out[vout];
+    /* the offered-success leaf (the member is Y on the host's commitment: c->remote_htlc) and its sibling */
+    if (!gz_ch_script_offered_success(c->remote_htlc, p->payment_hash, &proto.leaf) ||
+        !gz_ch_script_offered_timeout(c->local_htlc, c->remote_htlc, &other))
+        return e;
+    gz_ch_tapleaf(proto.leaf.b, proto.leaf.len, proto.leaf_hash);
+    gz_ch_tapleaf(other.b, other.len, other_hash);
+    gz_ch_tapbranch(proto.leaf_hash, other_hash, root);
+    memcpy(rx, c->revocation + 1, 32);
+    if (gz_ch_taproot(ctx, rx, root, q, &parity) != GZ_CH_OK) return GZ_CH_E_KEY;
+    if (memcmp(q, proto.spent.script + 2, 32) != 0) return GZ_CH_E_INTERNAL;   /* the output is this tree's */
+    proto.control[0] = (uint8_t)(0xc0 | parity);
+    memcpy(proto.control + 1, rx, 32);
+    memcpy(proto.control + 33, other_hash, 32);
+    proto.tx.version = 3u;   /* TRUC (D-wayout-14, D-claim1-3) */
+    proto.tx.locktime = 0;
+    proto.tx.n_in = 1;
+    memcpy(proto.tx.in[0].txid, c->txid, 32);
+    proto.tx.in[0].vout = vout;
+    proto.tx.in[0].sequence = 1;
+    proto.tx.n_out = 1;
+    proto.tx.out[0].len = (uint8_t)payout_len;
+    memcpy(proto.tx.out[0].script, payout, payout_len);
+    proto.tx.out[0].value = proto.spent.value;
+    /* the signed size: <sig> <secret> <leaf> <control block> */
+    proto.tx.in[0].n_wit = 4;
+    proto.tx.in[0].wit[0].len = 64;
+    memcpy(proto.tx.in[0].wit[0].b, zero64, 64);
+    proto.tx.in[0].wit[1].len = 32;
+    memcpy(proto.tx.in[0].wit[1].b, zero32, 32);
+    proto.tx.in[0].wit[2].len = proto.leaf.len;
+    memcpy(proto.tx.in[0].wit[2].b, proto.leaf.b, proto.leaf.len);
+    proto.tx.in[0].wit[3].len = 65;
+    memcpy(proto.tx.in[0].wit[3].b, proto.control, 65);
+    if (gz_ch_tx_vsize(&proto.tx, &vsize) != GZ_CH_OK) return GZ_CH_E_INTERNAL;
+    memset(proto.tx.in[0].wit, 0, sizeof proto.tx.in[0].wit);
+    proto.tx.in[0].n_wit = 0;
+    top = p->amount - (uint64_t)GZ_CH_CLAIM_KEEP;
+    L = schedule(top, vsize, fee, GZ_CH_CLAIM_MAX_RUNGS);
+    if (L == 0 || j >= L) return GZ_CH_E_ARG;
+    i = j;
+    {
+        gz_ch_claim_rung_t *r = out;
+        *r = proto;
+        r->rung = (uint8_t)i;
+        r->n_rungs = (uint8_t)L;
+        r->lock = gz_ch_claim_lock(i, L, d);
+        r->rate = fee[i] * 1000u / vsize;
+        r->fee = fee[i];
+        r->vsize = vsize;
+        r->tx.in[0].sequence = r->lock;
+        r->tx.out[0].value = proto.spent.value - fee[i];
+        if (gz_ch_tx_txid(&r->tx, r->txid) != GZ_CH_OK ||
+            gz_ch_sighash(&r->tx, &r->spent, 0, 0x00, r->leaf_hash, r->sighash) != GZ_CH_OK) {
+            e = GZ_CH_E_INTERNAL;
+            goto fail;
+        }
+    }
+    *n = L;
+    return GZ_CH_OK;
+fail:
+    memset(out, 0, sizeof *out);
+    return e;
+}

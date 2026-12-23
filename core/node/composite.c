@@ -211,6 +211,11 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
             gz_status_t st = load_record(c, &batch.records[i], batch.id);
             if (st != GZ_OK) return st;
         }
+        /* J-1 (journal.md 9.2a): a release_ladder and its channel record are one batch */
+        {
+            gz_status_t st = gz_chp_batch_end(c);
+            if (st != GZ_OK) return st;
+        }
     }
     {
         gz_status_t st = gz_api_loaded(c);

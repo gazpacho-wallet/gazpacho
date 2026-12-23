@@ -309,6 +309,9 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * fields. */
 #define CHP_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_che_persist_t) + 8u) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + \
                      256u)
+/* J-1 (journal.md 9.2a): a release_ladder record, its small fields and every rung with its length; only the
+ * payment path releases (pay_payee.c), one ladder a call, so only CHP_PAY_STEP_BYTES counts it, once */
+#define CHP_J1_MAX (256u + GZ_CH_CLAIM_MAX_RUNGS * (2u + GZ_CHE_RUNG_RAW))
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
                             (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
@@ -381,6 +384,14 @@ typedef struct {
     struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
     int gf_raised;                  /* CN-18: gate_failed raised, this run */
     int gf_queued;                  /* CN-18: the leave by the held path queued with the exit slot, this run */
+    /* J-1 (journal.md 9.2a): the ladders journaled for this channel's releases, checked (the newest
+     * GZ_CHE_MAX_EACH_WAY), for the holders that take them from the journal */
+    uint32_t n_lad;
+    struct {
+        uint64_t id, n;             /* the payment, and the host commitment its ladder spends */
+        uint32_t count;             /* its rungs */
+        uint8_t top[32];            /* the top rung's txid */
+    } lad[GZ_CHE_MAX_EACH_WAY];
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -395,6 +406,7 @@ typedef struct {
     uint64_t s3_n, revoked_high, s4_id;
     uint8_t s3_secret[32];          /* the S3's revoked secret (W2-0, field 22) */
     uint32_t n_pen;
+    int j1;                         /* the call's one release with a claim ladder is here (J-1): chp_t.pb_j1 */
 } chp_pb_t;
 typedef struct {
     char id[24];                    /* "pay_" + 16 hex of the request id's hash, or "inv_" + the hash's */
@@ -405,7 +417,7 @@ typedef struct {
  * the one its slot replaced, withdrawn: job invslots). */
 #define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV)
 #define CHP_PAY_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_pay_persist_t) + 8u) + 64u)
-#define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
+#define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_J1_MAX + CHP_PAY_REC_MAX + \
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
                             (GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
 /* The part's worst step, channel and payment paths together (8.3), with a
@@ -469,7 +481,12 @@ typedef struct {
     gz_pay_persist_t psaved;        /* the payment state the journal holds (the last record saved or loaded) */
     chp_pb_t pb[GZ_NODE_MAX_CHANNELS];
     gz_ch_penalty_signed_t pb_pen[GZ_NODE_MAX_CHANNELS][GZ_CH_MAX_PENALTY];
+    gz_che_ladder_t *pb_j1;          /* J-1: the call's one ladder, in the payment engine's buffer (chp_pb_t.j1) */
     uint8_t prec[CHP_PAY_REC_MAX];  /* scratch: the payment record */
+    /* J-1 (journal.md 9.2a) */
+    gz_ch_claim_rung_t j1_rung;     /* scratch: one rung of a ladder built from public data */
+    int j1_pend;                    /* load: a release_ladder read (into pay.ladder), its channel record not yet */
+    const chp_chan_t *j1_pend_ch;
     /* the record another version wrote that stopped this start (GZ_ERR_VERSION, gz_node_version_mismatch) */
     int ver_have;
     uint32_t ver_type;
@@ -504,6 +521,16 @@ const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);
 /* One record in gz_node_version_scan's read-only pass (chanpart.c). */
 gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec);
+/* J-1 (journal.md 9.2a rule 3): the end of a batch at the load; a
+ * release_ladder whose channel record its batch did not hold is corrupt. */
+gz_status_t gz_chp_batch_end(gz_node_t *c);
+/* J-1: a release_ladder record's fields (journal.md 9.2a, vector J7), and
+ * their reading: GZ_OK, GZ_ERR_VERSION (another version's kind or even
+ * field), GZ_ERR_CORRUPT (malformed); the checks against the channel are
+ * the load's. */
+gz_status_t gz_chp_j1_put(const uint8_t channel_id[32], const gz_che_ladder_t *l, uint8_t *b, size_t cap,
+                          size_t *len);
+gz_status_t gz_chp_j1_get(gz_bytes_t b, uint8_t channel_id[32], gz_che_ladder_t *l);
 /* B9-4 (docs/notes/d2-open.md 4.1): reserve the next channel index of
  * want->epoch for the channel want->channel_id of attempt want->round_id
  * (want's scope, key_index, pos and d; its c, role and state are set
