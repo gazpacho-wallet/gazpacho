@@ -186,7 +186,8 @@ typedef enum gz_tw_check {
     GZ_TW_CHECK_OUTPOINT,        /* a rung spends another outpoint */
     GZ_TW_CHECK_LOCK,            /* a rung after rung 0 without a block lock, or locks decreasing */
     GZ_TW_CHECK_FEE,             /* a rung pays more than the spent value, or fees do not rise */
-    GZ_TW_CHECK_EMPTY
+    GZ_TW_CHECK_EMPTY,
+    GZ_TW_CHECK_ORDER            /* a target-2 ladder not right after a target-1 ladder of its blob (2.2, 4.2) */
 } gz_tw_check;
 
 /* Structural checks only (E8's cheap first pass): rungs parse, one input
@@ -336,6 +337,16 @@ size_t gz_tw_engine_expire(gz_tw_engine *e);
  * only when the state changes. 0, or -1 when the store refused the record
  * (the scheduler keeps its own copy meanwhile). */
 int gz_tw_engine_pin(gz_tw_engine *e, uint64_t blob_id, int on);
+/* The blob's retain_until; -1 when blob_id is not a live blob. */
+int gz_tw_engine_retain(const gz_tw_engine *e, uint64_t blob_id, uint32_t *retain_until);
+/* The pin's bound for a blob pinned in the store that no scheduler holds
+ * (armed before a restart, its trigger not seen again since): unpins every
+ * such state blob once the tip is past its retain_until and more than
+ * GZ_TW_PIN_UNSEEN blocks past since (the tip the program started at).
+ * held(ctx, blob_id) says whether a scheduler holds it. Returns the blobs
+ * unpinned. */
+size_t gz_tw_engine_unpin_unheld(gz_tw_engine *e, uint32_t since, int (*held)(void *ctx, uint64_t blob_id),
+                                 void *ctx);
 
 /* A match (4.1, 4.2): every live state blob held under the trigger's
  * locator, from every session. fn gets the session, the blob and an index
@@ -403,8 +414,21 @@ typedef enum gz_tw_stop {
     GZ_TW_STOP_MEMBER,           /* spent_by_member: pays the rungs' own output script */
     GZ_TW_STOP_SECOND_STAGE,     /* target 1 spent by the host's HTLC transaction */
     GZ_TW_STOP_OTHER,            /* spent_by_other */
-    GZ_TW_STOP_BAD_RECORD        /* failed 4.2's checks: never sends */
+    GZ_TW_STOP_BAD_RECORD,       /* failed 4.2's checks: never sends */
+    GZ_TW_STOP_LAPSED            /* its blob's retain_until and the pin's bound are past (4.3) */
 } gz_tw_stop;
+
+/* The bound on a pin (4.3, "The pin's bound"; D-muttower-4). Past its blob's
+ * retain_until, a running ladder is held while its trigger (T; for target 2,
+ * its HTLC transaction once seen, T before) is confirmed at h and the tip is
+ * at most h + min(send_by_delta, GZ_TW_PIN_SBD_CAP) + GZ_TW_PIN_MARGIN,
+ * while it is in the mempool, or until it has been seen nowhere (neither a
+ * block nor the mempool) for GZ_TW_PIN_UNSEEN blocks.
+ * Once every running ladder of an armed blob is past both and the tip is past
+ * retain_until, its ladders stop (lapsed) and the blob is unpinned. */
+#define GZ_TW_PIN_UNSEEN 2016u     /* the restart window (rescan_depth) and the mempool's 336 hours */
+#define GZ_TW_PIN_MARGIN 2016u     /* covers W - send_by_delta + B = 2B + A + M with room, W's own floor proposal */
+#define GZ_TW_PIN_SBD_CAP 52560u   /* the floor of max_retention (2.5): a header's send_by_delta counts to here */
 
 /* What the chain says about a txid or outpoint, read from the active chain
  * at every block (E5): the program answers from its own view. */
@@ -443,8 +467,14 @@ void gz_tw_sched_free(gz_tw_sched *s);
 size_t gz_tw_sched_arm(gz_tw_sched *s, gz_tw_engine *e, const uint8_t *trigger_raw, size_t trigger_len);
 
 /* Unpins every armed blob whose ladders have all stopped, so the engine may
- * expire it. Call after each tick. Returns the blobs released. */
+ * expire it; and, at the tip of the last tick, every armed blob whose
+ * retain_until is past and whose running ladders are all past the pin's
+ * bound, stopping them as lapsed. Call after each tick. Returns the blobs
+ * released. */
 size_t gz_tw_sched_release(gz_tw_sched *s, gz_tw_engine *e);
+
+/* True while the scheduler holds the pinned blob blob_id (it releases it). */
+int gz_tw_sched_holds(const gz_tw_sched *s, uint64_t blob_id);
 
 /* One pass at a new tip or a new mempool transaction: re-reads every
  * height from ops (E5), moves each ladder and lists its sends: first rung 0

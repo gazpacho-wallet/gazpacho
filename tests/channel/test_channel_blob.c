@@ -191,6 +191,10 @@ static void state_blobs(void)
         /* ... and publishes every rung the member signed, byte for byte, in its order */
         for (l = 0; l < parsed.n_ladders; l++) {
             CHECK(parsed.ladder_ok[l]);
+            /* the tower's order rule (watchtower.md 4.2): every second stage right after its
+             * payment ladder, so the tower arms it (the fullest state is armed end to end below) */
+            if (parsed.ladder[l].target == GZ_TW_TARGET_SECOND)
+                CHECK(l > 0 && parsed.ladder[l - 1].target == GZ_TW_TARGET_PAYMENT && parsed.ladder_ok[l - 1]);
             CHECK(gz_tw_check_structure(&parsed.ladder[l], e->trigger) == GZ_TW_CHECK_OK);
             CHECK(gz_tw_check_fees(&parsed.ladder[l], e->pen[r].in_value, 1000) == GZ_TW_CHECK_OK);
             for (k = 0; k < parsed.ladder[l].n_rungs && r < e->n_pen; k++, r++) {

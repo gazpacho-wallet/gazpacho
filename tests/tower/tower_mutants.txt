@@ -51,7 +51,7 @@ m27-second-stage-unseen ## core/tower/sched.c ## else if (x->l.target == GZ_TW_T
 # m28: its first NEW, "(void)sraw_len;", left the next "else" with no "if" and never compiled; the same fault, retargeted.
 m28-member-unseen ## core/tower/sched.c ## else if (pays_payout(x, sraw, sraw_len)) x->stop = GZ_TW_STOP_MEMBER; ## else if (0) x->stop = GZ_TW_STOP_MEMBER;
 m29-bad-blob-runs ## core/tower/sched.c ## x->stop = GZ_TW_STOP_BAD_RECORD;\n        x->check = GZ_TW_CHECK_EMPTY; ## x->check = GZ_TW_CHECK_EMPTY;
-m30-sibling-stop-ignored ## core/tower/sched.c ## if (x->l.target == GZ_TW_TARGET_SECOND && i > 0 && ## if (0 && i > 0 &&
+m30-sibling-stop-ignored ## core/tower/sched.c ## if (x->l.target == GZ_TW_TARGET_SECOND) {\n            const rt *y = &s->r[x->pair]; ## if (0) {\n            const rt *y = &s->r[x->pair];
 # the key file and the log (WTB-26, 5)
 m31-new-key-for-store ## program/tower/twstore.c ## st = GZ_TWS_KEY_MISSING;   /* never a new key for a store that has one (a-M4) */\n            goto fail; ## st = create_new(s, secret);\n            if (st != GZ_TWS_OK) goto fail;
 m31b-key-mismatch ## program/tower/twstore.c ## if (memcmp(h + 8, s->keyhash, 32) != 0) { ## if (0) {
@@ -159,3 +159,26 @@ tw-session-resume-any-key ## core/tower/member.c ## if (gz_sg_tw_session_pub(sg,
 tw-session-resume-t-zero ## core/tower/member.c ## s->t = r->t; ## s->t = 0;
 tw-session-record-no-pub ## core/tower/member.c ## memcpy(r.pub, s->pub, 32); ## (void)0;
 tw-session-journal-positive ## core/tower/member.c ## if (journal(journal_ctx, &r) != 0) { ## if (journal(journal_ctx, &r) < 0) {
+#
+# fix round 1 of #381 (reviews rev381a, rev381b H1 and M1): 2.2's order for a second stage, the pin's bound (4.3), the
+# connection's last request (3.4)
+p01-order-unchecked ## core/tower/sched.c ## if (i == 0 || !p->ladder_ok[i - 1] || p->ladder[i - 1].target != GZ_TW_TARGET_PAYMENT) { ## if (i == 0) {
+p02-order-any-ladder ## core/tower/sched.c ## || p->ladder[i - 1].target != GZ_TW_TARGET_PAYMENT) { ## || p->ladder[i - 1].target == GZ_TW_TARGET_SECOND) {
+p03-pair-stop-ignored ## core/tower/sched.c ## x->stop = y->stop;\n                continue; ## (void)y;
+p04-unseen-short ## core/tower/sched.c ## x->hold_to = sat_add(x->since, GZ_TW_PIN_UNSEEN); ## x->hold_to = sat_add(x->since, GZ_TW_PIN_UNSEEN - 1);
+p05-unseen-long ## core/tower/sched.c ## x->hold_to = sat_add(x->since, GZ_TW_PIN_UNSEEN); ## x->hold_to = sat_add(x->since, GZ_TW_PIN_UNSEEN + 1);
+p06-bound-no-sbd ## core/tower/sched.c ## (uint64_t)s->a[x->armed].sbd + GZ_TW_PIN_MARGIN ## (uint64_t)GZ_TW_PIN_MARGIN
+p07-bound-long ## core/tower/sched.c ## (uint64_t)s->a[x->armed].sbd + GZ_TW_PIN_MARGIN ## (uint64_t)s->a[x->armed].sbd + GZ_TW_PIN_MARGIN + 1
+p08-mempool-not-seen ## core/tower/sched.c ## } else if (h == GZ_TW_HEIGHT_MEMPOOL) { ## } else if (0) {
+p09-t2-never-own-trigger ## core/tower/sched.c ## if (trig != GZ_TW_HEIGHT_NONE && !x->t2_seen) { ## if (0) {
+p10-held-boundary ## core/tower/sched.c ## if (!s->ticked || s->r[i].hold_to >= s->tip) held[s->r[i].armed] = 1; ## if (!s->ticked || s->r[i].hold_to > s->tip) held[s->r[i].armed] = 1;
+p11-retain-ignored ## core/tower/sched.c ## (gz_tw_engine_retain(e, s->a[i].blob_id, &ru) != 0 || s->tip > ru)) { ## (gz_tw_engine_retain(e, s->a[i].blob_id, &ru) != 0 || 1)) {
+p12-retain-boundary ## core/tower/sched.c ## (gz_tw_engine_retain(e, s->a[i].blob_id, &ru) != 0 || s->tip > ru)) { ## (gz_tw_engine_retain(e, s->a[i].blob_id, &ru) != 0 || s->tip >= ru)) {
+p13-lapse-sends-on ## core/tower/sched.c ## if (s->r[k].armed == i && s->r[k].stop == GZ_TW_RUNNING) s->r[k].stop = GZ_TW_STOP_LAPSED; ## (void)k;
+p14-sbd-uncapped ## core/tower/sched.c ## a->sbd = p->header.send_by_delta < GZ_TW_PIN_SBD_CAP ? p->header.send_by_delta : GZ_TW_PIN_SBD_CAP; ## a->sbd = p->header.send_by_delta;
+p15-bound-never ## core/tower/sched.c ## if (running[i] && !held[i] && ## if (running[i] && 0 &&
+p16-unheld-boundary ## core/tower/engine.c ## if ((uint64_t)e->tip <= (uint64_t)since + GZ_TW_PIN_UNSEEN) return 0; ## if ((uint64_t)e->tip < (uint64_t)since + GZ_TW_PIN_UNSEEN) return 0;
+p17-unheld-ignores-held ## core/tower/engine.c ## b->retain_until < e->tip && !held(ctx, i) ## b->retain_until < e->tip
+p18-unheld-ignores-retain ## core/tower/engine.c ## b->retain_until < e->tip && !held(ctx, i) ## !held(ctx, i)
+p19-spent-conn-kept ## program/tower/twserve.c ## if (gz_twl_send(&c->link, &a) || spent) break; ## if (gz_twl_send(&c->link, &a)) break;
+p20-spent-one-early ## program/tower/twserve.c ## spent = requests > s->lim.per_conn_requests; ## spent = requests >= s->lim.per_conn_requests;

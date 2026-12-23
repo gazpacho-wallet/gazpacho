@@ -859,8 +859,14 @@ static const char *stop_name(uint8_t s)
     case GZ_TW_STOP_SECOND_STAGE: return "second_stage";
     case GZ_TW_STOP_OTHER: return "spent_by_other";
     case GZ_TW_STOP_BAD_RECORD: return "bad_record";
+    case GZ_TW_STOP_LAPSED: return "lapsed";
     default: return "running";
     }
+}
+
+static int sched_holds(void *ctx, uint64_t blob_id)
+{
+    return gz_tw_sched_holds(ctx, blob_id);
 }
 
 static void tick(watch *w)
@@ -905,7 +911,12 @@ static void tick(watch *w)
     /* an armed blob whose ladders all stopped may expire again (E5) */
     {
         size_t r = gz_tw_sched_release(w->s, w->e);
-        if (r) logf_("released %zu armed blob(s): every ladder stopped", r);
+        if (r) logf_("released %zu armed blob(s): every ladder stopped or lapsed", r);
+        /* the pin's bound for a blob armed before the start and not armed again since (4.3) */
+        if (w->caught_up) {
+            r = gz_tw_engine_unpin_unheld(w->e, w->start_tip, sched_holds, w->s);
+            if (r) logf_("released %zu blob(s) armed before the start: not seen again within the bound", r);
+        }
     }
 }
 

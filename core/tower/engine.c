@@ -783,6 +783,25 @@ int gz_tw_engine_pin(gz_tw_engine *e, uint64_t blob_id, int on)
     return 0;
 }
 
+int gz_tw_engine_retain(const gz_tw_engine *e, uint64_t blob_id, uint32_t *retain_until)
+{
+    if (blob_id >= e->nb || !e->b[blob_id].alive) return -1;
+    *retain_until = e->b[blob_id].retain_until;
+    return 0;
+}
+
+size_t gz_tw_engine_unpin_unheld(gz_tw_engine *e, uint32_t since, int (*held)(void *ctx, uint64_t blob_id),
+                                 void *ctx)
+{
+    size_t i, n = 0;
+    if ((uint64_t)e->tip <= (uint64_t)since + GZ_TW_PIN_UNSEEN) return 0;
+    for (i = 0; i < e->nb; i++) {
+        const blob *b = &e->b[i];
+        if (b->alive && b->pinned && b->retain_until < e->tip && !held(ctx, i) && gz_tw_engine_pin(e, i, 0) == 0) n++;
+    }
+    return n;
+}
+
 size_t gz_tw_engine_expire(gz_tw_engine *e)
 {
     size_t i, n = 0;
