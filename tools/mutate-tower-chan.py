@@ -73,6 +73,12 @@ def apply(text, old, new, nth):
     return text[:at] + new + text[at + len(old):]
 
 
+def build_needs(path):
+    """The CMake targets a mutant of PATH needs built first (tools/deep-checks.py
+    builds them): test_channel_blob, whose object and link line toolchain reads."""
+    return ["test_channel_blob"]
+
+
 def build_dir(arg):
     for b in (arg, os.environ.get("GZ_BUILD", ""), os.path.join(ROOT, "build-rel")):
         if b and os.path.exists(os.path.join(b, "core", "channel", "test_channel_blob")):

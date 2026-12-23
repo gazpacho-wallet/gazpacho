@@ -599,6 +599,9 @@ if(Python3_FOUND)
   # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
   # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
   add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
+  # Every target a mutant list's runner links is built first: the runner takes them from each tool's build_needs(FILE)
+  # over its list, never from a hand-kept table (the exit shards' solo test was missing); every list checked, nothing built
+  add_test(NAME deep_checks_targets COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_targets.py)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)

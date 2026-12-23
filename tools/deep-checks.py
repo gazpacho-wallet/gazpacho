@@ -77,7 +77,10 @@ import time
 #   relative to; esc: how OLD is written ("module": the tool's own unescape,
 #   "nl": only \n is a newline, "nt": \n and \t); shards: the default number
 #   of shards; prep: what the tool needs before it starts (None, "secp",
-#   "full", "configure", or a list of CMake targets); cmd: its arguments
+#   "full", "configure", or "needs": the CMake targets the tool's own
+#   build_needs(FILE) names for the entries of its list, built first; never a
+#   hand-kept list here, which drifted from what the tools link: see
+#   build_targets); cmd: its arguments
 #   ({src}, {work}, {build}, {jobs} filled in; the shard's mutant names
 #   follow); survivor: the regular expression of an untriaged survivor in its
 #   output (group 1: the name; a triaged survivor never matches); generated:
@@ -109,10 +112,10 @@ TOOLS = {
     "s5s6": dict(script="tools/mutate-s5s6.py", list="tools/mutants-s5s6.txt", sep="\t", base="", esc="nt",
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
                  survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
-    # exit: the engine's mutants link test_exit_engine's object, the forcing scheduler's (h2-*,
-    # exit_force.c) test_exit_force's, the host's climb (exit_cycle.c) test_exit_cycle's, test_exit_hostpath's and test_exit_engine's, the host's path (exit_hostpath.c) test_exit_hostpath's (cfg keys obj, force_obj, cycle_obj, hostpath_obj); all are built first.
+    # exit: each mutant links the objects of the tests tools/mutate-exit.py runs for its file
+    # (units()), as the exit_mutants.cfg template in core/exit/CMakeLists.txt names them.
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
-                 esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force", "test_exit_cycle", "test_exit_hostpath"],
+                 esc="nl", shards=2, prep="needs",
                  cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
@@ -126,13 +129,13 @@ TOOLS = {
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
     "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
-                  esc="nl", shards=2, prep=["test_tower_store", "test_tower_member"],
+                  esc="nl", shards=2, prep="needs",
                   cmd=["--build", "{build}", "-j", "{jobs}"],
                   survivor=r"^SURVIVED\s+(\S+)"),
     # tower-chan: a channel's blobs (core/tower/chan.c, SL2-B7); the mutated file is relinked into
     # test_channel_blob from the build's own link line.
     "tower-chan": dict(script="tools/mutate-tower-chan.py", list="tests/tower/tower_chan_mutants.txt", sep=" ## ",
-                       base="", esc="nl", shards=1, prep=["test_channel_blob"],
+                       base="", esc="nl", shards=1, prep="needs",
                        cmd=["--build", "{build}", "-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
 
     "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
@@ -800,10 +803,40 @@ def cmd_run(args):
 
 # --- mutation shards --------------------------------------------------------------
 
-def prepare(src, work, kind, log, deadline, jobs):
+def build_targets(src, tool):
+    """The CMake targets the runner builds for TOOL (prep "needs"): the union,
+    in list order, of the tool's build_needs(FILE) over every entry of its list
+    (FILE as the list writes it, under the tool's base folder), so a target a
+    tool starts to link is built without a second table to keep. Until
+    2026-12-23 these were a hand-kept list here, which lacked test_exit_solo
+    (exit_solo.c's mutants all failed to link, run 51060939108)."""
+    t = TOOLS[tool]
+    if t.get("prep") != "needs":
+        return []
+    mod = load_module(os.path.join(src, t["script"]), "needs_" + tool.replace("-", "_"))
+    if not callable(getattr(mod, "build_needs", None)):
+        sys.exit("%s has no build_needs(FILE): the runner cannot tell what to build" % t["script"])
+    out = []
+    for e in list_entries(src, tool):
+        if "error" in e:
+            continue
+        rel = os.path.relpath(e["path"], t["base"]) if t["base"] else e["path"]
+        for x in mod.build_needs(rel):
+            if x not in out:
+                out.append(x)
+    if not out:
+        sys.exit("%s: build_needs names no target for its list" % tool)
+    return out
+
+
+def prepare(src, work, kind, log, deadline, jobs, tool=None):
     """Returns the build directory the tool needs (or None)."""
     if kind is None:
         return None
+    if kind == "needs":
+        kind = build_targets(src, tool)
+        log.write("building the targets %s's build_needs names: %s\n" % (tool, " ".join(kind)))
+        log.flush()
     build = os.path.join(work, "build")
     if run_logged(["cmake", "-S", src, "-B", build] + CONFIGURE, log, deadline) != 0:
         sys.exit("configure failed")
@@ -967,7 +1000,7 @@ def mutate(src, tool, shard, of, out, o):
             cmd = py + [script, src, build, wdir, str(jobs)]
             survivors_file = None   # it prints its survivors; results.txt is kept below
         else:
-            build = prepare(src, work, t["prep"], log, deadline, jobs)
+            build = prepare(src, work, t["prep"], log, deadline, jobs, tool)
             fill = {"{src}": src, "{work}": os.path.join(work, "w"), "{build}": build or "", "{jobs}": str(jobs)}
             cmd = py + [script] + [a.replace("{build}", build or "") if "{build}/" in a else fill.get(a, a)
                                    for a in t["cmd"]]

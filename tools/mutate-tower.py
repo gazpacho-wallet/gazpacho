@@ -61,6 +61,13 @@ CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"
 
 
+def build_needs(path):
+    """The CMake targets a mutant of PATH needs built first (tools/deep-checks.py
+    builds them): test_tower_store makes libsecp256k1.a and libsodium.a (deps),
+    test_tower_member the link line signer_libs reads."""
+    return ["test_tower_store", "test_tower_member"]
+
+
 def deps(build):
     cands = [build, os.environ.get("GZ_BUILD", ""), os.path.join(os.path.dirname(ROOT), "build-rel"),
              os.path.join(ROOT, "build")]

@@ -22,12 +22,19 @@ test does not notice is a survivor; one that does not compile tests nothing
 and is reported apart. Every survivor must be triaged in
 tests/exit/exit_mutants.txt (a "# survivor: NAME why" note) or killed by a test.
 
+The CMake targets a mutant needs built (build_needs: its tests' objects and
+the libraries, as the cfg template in core/exit/CMakeLists.txt names them)
+are what tools/deep-checks.py builds; if any object the chosen mutants' tests
+link is missing, the run stops with NOT BUILT before any mutant, since a
+mutant that cannot link kills nothing.
+
 usage: tools/mutate-exit.py --cfg FILE [-j N] [NAME...]
 Exits 1 if any mutant survived without a triage note, or did not compile.
 Standard library only.
 """
 import concurrent.futures
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +47,59 @@ EXIT = os.path.join(ROOT, "core", "exit")
 LIST = os.path.join(ROOT, "tests", "exit", "exit_mutants.txt")
 INC = ["-I" + os.path.join(ROOT, p) for p in ("core/gazpacho/include", "core/tree/include")]
 NL = chr(92) + "n"
+
+
+# The test each unit is linked into and run as, by the cfg key of its object
+# files (core/exit/CMakeLists.txt writes the cfg).
+TEST_OBJ = {"exit_engine": "obj", "exit_force": "force_obj", "exit_cycle": "cycle_obj",
+            "exit_hostpath": "hostpath_obj", "exit_solo": "solo_obj"}
+
+
+def units(path):
+    """The tests a mutant of PATH (a file under core/exit) runs, in order."""
+    return {"exit_force.c": ["exit_force"],
+            "exit_cycle.c": ["exit_cycle", "exit_hostpath", "exit_engine"],
+            "exit_hostpath.c": ["exit_hostpath"],
+            "exit_solo.c": ["exit_solo"]}.get(path, ["exit_engine"])
+
+
+def cfg_targets(root=ROOT):
+    """{cfg key: [CMake targets]}: the targets whose files each line of the
+    cfg names, read from the file(GENERATE) template in core/exit/CMakeLists.txt
+    (imported targets such as OpenSSL::Crypto are left out: nothing builds them)."""
+    with open(os.path.join(root, "core", "exit", "CMakeLists.txt")) as f:
+        text = f.read()
+    m = re.search(r"file\(GENERATE OUTPUT \$\{CMAKE_CURRENT_BINARY_DIR\}/exit_mutants\.cfg CONTENT\s*\"(.*?)\"\)",
+                  text, re.S)
+    if not m:
+        sys.exit("core/exit/CMakeLists.txt: no exit_mutants.cfg template")
+    out = {}
+    for line in m.group(1).splitlines():
+        if "=" in line:
+            key, val = line.split("=", 1)
+            out[key.strip()] = [t for t in re.findall(r"\$<TARGET_(?:OBJECTS|LINKER_FILE):([\w:.-]+)>", val)
+                                if "::" not in t]
+    return out
+
+
+def build_needs(path, root=ROOT):
+    """The CMake targets a mutant of PATH needs built before it runs: its
+    tests' object files and the libraries every link takes (tools/deep-checks.py
+    builds the union over the list)."""
+    t = cfg_targets(root)
+    need = [x for u in units(path) for x in t.get(TEST_OBJ[u], [])] + t.get("lib", [])
+    if not all(t.get(TEST_OBJ[u]) for u in units(path)):
+        sys.exit("core/exit/CMakeLists.txt: the cfg names no target for %s" %
+                 ", ".join(TEST_OBJ[u] for u in units(path) if not t.get(TEST_OBJ[u])))
+    return list(dict.fromkeys(need))
+
+
+def missing_objects(mutants, cfg):
+    """The object files the chosen mutants' tests link that are not there (a
+    target the build did not make): each such mutant would fail to link, which
+    proves nothing, so the run stops first."""
+    keys = sorted({TEST_OBJ[u] for m in mutants for u in units(m[1])})
+    return [p for k in keys for p in cfg[k] if not os.path.exists(p)]
 
 
 def load():
@@ -67,7 +127,7 @@ def config(path):
             if "=" in line:
                 k, v = line.split("=", 1)
                 cfg[k] = [x for x in v.split(";") if x]
-    for k in ("cc", "obj", "lib", "force_obj", "cycle_obj", "hostpath_obj", "solo_obj"):
+    for k in ["cc", "lib"] + list(TEST_OBJ.values()):
         if not cfg.get(k):
             sys.exit("%s: no %s" % (path, k))
     return cfg
@@ -90,13 +150,7 @@ def run_one(m, cfg):
         for _ in range(which or 1):
             pos = text.index(old, pos + 1)
         open(target, "w").write(text[:pos] + new + text[pos + len(old):])
-        units = (["exit_force"] if path == "exit_force.c" else
-                 ["exit_cycle", "exit_hostpath", "exit_engine"] if path == "exit_cycle.c" else
-                 ["exit_hostpath"] if path == "exit_hostpath.c" else
-                 ["exit_solo"] if path == "exit_solo.c" else ["exit_engine"])
-        test_objs = {"exit_force": cfg["force_obj"], "exit_cycle": cfg["cycle_obj"],
-                     "exit_hostpath": cfg["hostpath_obj"], "exit_solo": cfg["solo_obj"],
-                     "exit_engine": cfg["obj"]}
+        test_objs = {unit: cfg[key] for unit, key in TEST_OBJ.items()}
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
         objs = []
@@ -109,7 +163,7 @@ def run_one(m, cfg):
             if r.returncode != 0:
                 return name, "no-compile"
             objs.append(obj)
-        for unit in units:
+        for unit in units(path):
             exe = os.path.join(work, "test_" + unit)
             r = subprocess.run([cc] + flags + ["-o", exe] + objs + test_objs[unit] + ["-Wl,--start-group"] + cfg["lib"] +
                                ["-Wl,--end-group", "-lpthread", "-ldl", "-lm"], capture_output=True)
@@ -141,6 +195,10 @@ def main():
     mutants, triaged = load()
     if args:
         mutants = [m for m in mutants if m[0] in args]
+    gone = missing_objects(mutants, cfg)
+    if gone:
+        print("NOT BUILT: %s (build the targets tools/mutate-exit.py build_needs names)" % ", ".join(gone))
+        return 1
     bad = 0
     counts = {}
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
