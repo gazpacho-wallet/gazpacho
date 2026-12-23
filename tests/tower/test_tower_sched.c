@@ -2,6 +2,7 @@
  * E8): the rung sent at each height, never before the trigger or the lock,
  * reorgs, stop reasons per spender, records kept apart per session, and rung
  * 0 first across sessions in a random order. */
+#define _POSIX_C_SOURCE 200809L   /* clock_gettime, for the mass release timing */
 #include "tw_test.h"
 
 #include <secp256k1.h>
@@ -719,9 +720,11 @@ static void test_bad_blobs(void)
  *
  * 4.3, "The pin's bound" (D-muttower-4): past retain_until a running ladder
  * is held while its trigger is confirmed at h and the tip is at most h +
- * send_by_delta + GZ_TW_PIN_MARGIN, while it is in the mempool, or until it
- * has been seen nowhere for GZ_TW_PIN_UNSEEN blocks (counted from the first
- * block it was found missing). Each case is run at its last held
+ * send_by_delta + GZ_TW_PIN_MARGIN, or until it has been unconfirmed, in the
+ * mempool or nowhere, for GZ_TW_PIN_UNSEEN blocks (counted from the first
+ * block it was found so, since its last confirmation); and no longer than
+ * the blob's own bound from T: c + 2 (send_by_delta + GZ_TW_PIN_MARGIN), or
+ * T unconfirmed for GZ_TW_PIN_UNSEEN blocks. Each case is run at its last held
  * block (still held, still broadcast on its trigger) and at the block after
  * (released, lapsed, nothing sent, expired). Then the honest scenarios: a
  * breach seen at retain_until with reorgs and a replaced-then-reconfirmed
@@ -776,9 +779,12 @@ static void bound_setup(gz_tw_engine **e, gz_tw_sched **s, uint8_t salt, int pay
     CHECK_EQ(gz_tw_sched_arm(*s, *e, T_raw, T_len), pay ? 3u : 1u);
 }
 
+/* Kills p04-unseen-short, p05-unseen-long (cases 1 and 6), p06-bound-no-sbd, p07-bound-long, p10-held-boundary
+ * (case 2), p09-t2-never-own-trigger (case 3), p11-retain-ignored, p12-retain-boundary (case 5),
+ * p32-blob-bound-once (case 1, confirmed at the last block). */
 static void test_pin_bound(void)
 {
-    const uint32_t sbd = 121, unseen_last = 4991 + GZ_TW_PIN_UNSEEN, conf_last = 4990 + sbd + GZ_TW_PIN_MARGIN;
+    const uint32_t sbd = 121, unseen_last = 4990 + GZ_TW_PIN_UNSEEN, conf_last = 4990 + sbd + GZ_TW_PIN_MARGIN;
     const uint32_t s_at = 5500, t2_last = s_at + sbd + GZ_TW_PIN_MARGIN;
     gz_tw_record_in rec[3];
     static uint8_t htlc[512];
@@ -789,12 +795,15 @@ static void test_pin_bound(void)
     CHECK_EQ(GZ_TW_PIN_UNSEEN, 2016);
     CHECK_EQ(GZ_TW_PIN_MARGIN, 2016);
     /* 1. T seen in the mempool at 4990 and gone at 4991: held through
-     * 4991 + 2,016, broadcast at once when it comes back then; released after */
-    for (after = 0; after < 2; after++) {
+     * 4990 + 2,016 (unconfirmed since 4990, the mempool counting as nowhere
+     * does), broadcast at once when it comes back then; released after.
+     * Back in the mempool at the last held block renews nothing (rev381b
+     * M-a); confirmed there (after = 2), it is held on from c. */
+    for (after = 0; after < 3; after++) {
         gz_tw_engine *e;
         gz_tw_sched *s;
         chain ch;
-        uint32_t tip, last = unseen_last + after;
+        uint32_t tip, last = unseen_last + (after == 1);
         memset(&ch, 0, sizeof ch);
         bound_setup(&e, &s, (uint8_t)(0xe0 + after), 0, NULL, NULL, NULL, rec);
         put_tx(&ch, T_raw, T_len, GZ_TW_HEIGHT_MEMPOOL);
@@ -802,17 +811,26 @@ static void test_pin_bound(void)
         put_tx(&ch, T_raw, T_len, GZ_TW_HEIGHT_NONE);
         for (tip = 4991; tip < last; tip++) CHECK_EQ(step(s, e, &ch, tip, &sends), 0);
         CHECK_EQ(step(s, e, &ch, last, &sends), 0);
-        if (!after) {
+        if (after != 1) {
             CHECK(gz_tw_sched_busy(s));
             CHECK_EQ(gz_tw_engine_blobs(e), 1);
             CHECK_EQ(st(s, 0).stop, GZ_TW_RUNNING);
-            /* back in the mempool at the last held block: rung 0 at once, and held on */
-            put_tx(&ch, T_raw, T_len, GZ_TW_HEIGHT_MEMPOOL);
+            /* back at the last held block: rung 0 at once */
+            put_tx(&ch, T_raw, T_len, after == 2 ? last : GZ_TW_HEIGHT_MEMPOOL);
             n = step(s, e, &ch, last, &sends);
             CHECK_EQ(n, 1);
             CHECK(n == 1 && sends[0].rung == 0 && sends[0].record == 0);
-            CHECK_EQ(step(s, e, &ch, last + 1, &sends), 1);
             CHECK_EQ(gz_tw_engine_blobs(e), 1);
+            /* the block after: in the mempool still, the tick sends and the blob is released;
+             * confirmed, it is held on through c + 121 + 2,016 */
+            CHECK_EQ(step(s, e, &ch, last + 1, &sends), 1);
+            CHECK_EQ(gz_tw_engine_blobs(e), after == 2 ? 1u : 0u);
+            CHECK_EQ(st(s, 0).stop, after == 2 ? GZ_TW_RUNNING : GZ_TW_STOP_LAPSED);
+            if (after == 2) {
+                n = step(s, e, &ch, last + sbd + GZ_TW_PIN_MARGIN, &sends);
+                CHECK(n == 1 && sends[0].rung == 7);
+                CHECK_EQ(gz_tw_engine_blobs(e), 1);
+            }
         } else {
             CHECK(!gz_tw_sched_busy(s));
             CHECK_EQ(st(s, 0).stop, GZ_TW_STOP_LAPSED);
@@ -922,6 +940,38 @@ static void test_pin_bound(void)
         gz_tw_sched_free(s);
         tws_engine_free(e);
     }
+    /* 6. target 2 on its own unconfirmed trigger: T at 4990, the HTLC
+     * transaction confirmed at 5500 (the payment ladder stops second_stage),
+     * then reorganised out at 5600 and stuck in the mempool: the second stage
+     * sends rung 0 at every block through 5600 + 2,016 and is released the
+     * block after, well inside the blob's own bound (4990 + 2 (121 + 2,016)) */
+    for (after = 0; after < 2; after++) {
+        gz_tw_engine *e;
+        gz_tw_sched *s;
+        chain ch;
+        uint32_t tip, last = 5600 + GZ_TW_PIN_UNSEEN + after;
+        size_t t2 = 0;
+        memset(&ch, 0, sizeof ch);
+        bound_setup(&e, &s, (uint8_t)(0x98 + after), 1, htlc, &htlc_len, htlc_id, rec);
+        put_tx(&ch, T_raw, T_len, 4990);
+        put_spend(&ch, T_id, 0, rec[0].ladder.rung[0], rec[0].ladder.rung_len[0], 4991);
+        put_tx(&ch, htlc, htlc_len, s_at);
+        put_spend(&ch, T_id, 1, htlc, htlc_len, s_at);
+        for (tip = 4990; tip < 5600; tip += 10) step(s, e, &ch, tip, &sends);
+        CHECK_EQ(st(s, 1).stop, GZ_TW_STOP_SECOND_STAGE);
+        put_tx(&ch, htlc, htlc_len, GZ_TW_HEIGHT_MEMPOOL);
+        for (tip = 5600; tip < last; tip++) {
+            n = step(s, e, &ch, tip, &sends);
+            if (n == 1 && sends[0].target == 2 && sends[0].rung == 0) t2++;
+        }
+        CHECK_EQ(t2, last - 5600);
+        n = step(s, e, &ch, last, &sends);
+        CHECK(n == 1 && sends[0].target == 2 && sends[0].rung == 0);
+        CHECK_EQ(st(s, 2).stop, after ? GZ_TW_STOP_LAPSED : GZ_TW_RUNNING);
+        CHECK_EQ(gz_tw_engine_blobs(e), after ? 0u : 1u);
+        gz_tw_sched_free(s);
+        tws_engine_free(e);
+    }
     /* 5. retain_until never passed (a member that runs extends it): no bound
      * applies, whatever the trigger does */
     {
@@ -956,6 +1006,7 @@ static void test_pin_bound(void)
 
 /* A header naming an absurd send_by_delta (2^32 - 1) holds its blob only to
  * h + 52,560 + 2,016 (the cap, 2.5's floor on max_retention), not for ever. */
+/* Kills p14-sbd-uncapped. */
 static void test_pin_bound_cap(void)
 {
     gz_tw_engine *e = new_engine();
@@ -990,8 +1041,8 @@ static void test_pin_bound_cap(void)
 
 /* The honest scenarios under the bound: a revoked state seen in the mempool
  * at retain_until (5000), replaced by a conflict at 5001 (seen nowhere), the
- * conflict reorganised out and T confirmed at 5001 + 2,016 (the last block
- * the bound holds it at); then a reorganisation of depth 6 (the proposed B)
+ * conflict reorganised out and T confirmed at 5001 + 2,016 (the block the
+ * bound would release it at, unconfirmed since 5000, had it not confirmed); then a reorganisation of depth 6 (the proposed B)
  * moves T three blocks later, T is reorganised out to the mempool for two
  * blocks and confirmed again, and a reorganisation of depth 144 moves it 20
  * blocks later. At every block its ladder sends exactly one rung, the
@@ -1099,6 +1150,7 @@ static size_t make_spend(const uint8_t txid[32], uint32_t vout, uint8_t tag, uin
  * gives, counted from its own HTLC transaction, at every block (so each top
  * rung is out by its send-by date); nothing lapses and the blob is kept. One
  * block past, the blob is released, its ladders lapse and it expires. */
+/* Kills p22-blob-bound-one-stage, p24-blob-bound-no-margin, p25-blob-bound-no-sbd, p31-blob-bound-boundary. */
 static void test_pin_bound_pairs(void)
 {
     gz_tw_engine *e;
@@ -1184,6 +1236,7 @@ static void test_pin_bound_pairs(void)
  * at 6000; then reorganised out at 6100, to the mempool (way 0) or to
  * nowhere (way 1). Held through 6100 + 2,016 and broadcast; released the
  * block after. */
+/* Kills p21-reseen-confirmed-kept, p26-blob-since-kept. */
 static void test_pin_bound_reseen(void)
 {
     unsigned way, after;
@@ -1221,6 +1274,7 @@ static void test_pin_bound_reseen(void)
  * through the start's tip + GZ_TW_PIN_UNSEEN (and while retain_until is not
  * past), and released the block after; a blob a scheduler holds is never
  * released this way. */
+/* Kills p16-unheld-boundary, p17-unheld-ignores-held, p18-unheld-ignores-retain. */
 static void test_pin_bound_restart(void)
 {
     gz_tw_engine *e = new_engine();
@@ -1478,6 +1532,7 @@ static void test_hostile_bad_whole_blob(void)
  * at its retain_until instead of being held for ever (E5). This is 2.2's
  * order only; a stranger's blob in another order was held for ever until
  * fix round 1 of PR #381 (test_hostile_held_for_ever). */
+/* Kills p03-pair-stop-ignored. */
 static void test_hostile_second_stage_orphaned(void)
 {
     unsigned c;
@@ -1550,7 +1605,7 @@ static void test_hostile_second_stage_orphaned(void)
  *   1: target 2 placed before its payment ladder, the payment output taken
  *      by a third party and buried;
  *   2: a target-0 ladder whose trigger is seen in the mempool and then
- *      replaced, never seen again;
+ *      replaced, never seen again (unconfirmed from the mempool on);
  *   3: target 2 after a payment ladder that fails its checks (bad_record),
  *      its HTLC transaction never appearing;
  *   4: target 2 right after a to_local ladder (not a payment ladder), the
@@ -1571,6 +1626,10 @@ static void test_hostile_second_stage_orphaned(void)
  * unconfirmed, in the mempool or nowhere, counts from the first block it was
  * found so; and no second stage holds a blob past its T's bound. */
 #define HOLD_END 9200u   /* retain_until 5000, plus twice 2,016 and a send_by_delta of 121, with room */
+/* Kills p01-order-unchecked, p02-order-any-ladder (variants 0, 1, 4); p08-mempool-held-for-ever (6);
+ * p27-blob-since-renewed, p28-blob-unconfirmed-short, p29-blob-unconfirmed-long,
+ * p37-blob-bound-unconfirmed-ignored (8); p13-lapse-sends-on, p15-bound-never, p34-lapse-unmarked,
+ * p35-lapsed-kept-pinned (every held variant). */
 static void hostile_hold(unsigned which)
 {
     gz_tw_engine *e = new_engine();
@@ -1590,7 +1649,7 @@ static void hostile_hold(unsigned which)
     /* the block it is gone at: retain_until + 1 when never held; else the bound's last + 1 */
     static const uint32_t want_gone[9] = {5001,
                                           5001,
-                                          4001 + GZ_TW_PIN_UNSEEN + 1,
+                                          4000 + GZ_TW_PIN_UNSEEN + 1,
                                           4000 + 121 + GZ_TW_PIN_MARGIN + 1,
                                           4000 + 121 + GZ_TW_PIN_MARGIN + 1,
                                           4000 + GZ_TW_PIN_UNSEEN + 1,
@@ -1725,10 +1784,12 @@ static void test_hostile_held_for_ever(void)
  * bound: held to 57,426 with a send_by_delta of 121, and to 1,368,401 (about
  * 26 years) with one at the cap. The bound is the blob's, from T's own
  * confirmation c: gone at c + 2 (min(send_by_delta, 52,560) + 2,016) + 1,
- * storage back to the honest member's blob alone, nothing of the stranger's
- * sent after, the honest blob still matched. sbd_cap 0: send_by_delta 121,
+ * storage back to the honest member's blob alone (retain_until 9,900) and
+ * that blob still matched then, when the bound falls before 9,900; nothing
+ * of the stranger's sent after the block past the bound. sbd_cap 0: send_by_delta 121,
  * every block run; 1: send_by_delta 2^32 - 1, run at each confirmation and
  * around the bound (every height is read again at each pass, E5). */
+/* Kills p23-blob-bound-long, p30-blob-bound-ignored, p33-pass-not-counted. */
 static void hostile_chain(int sbd_cap)
 {
     gz_tw_engine *e = new_engine();
@@ -1785,7 +1846,7 @@ static void hostile_chain(int sbd_cap)
             if (tip == y_at[p]) put_tx(&ch, y_raw[p], y_len[p], tip);
         gz_tw_engine_set_tip(e, tip, NULL);
         n = sends_of(s, tip, &ch, tip, &sends);
-        if (tip > ceiling)
+        if (tip > ceiling + 1)   /* the tick of the block past the bound still sends; the release follows it */
             for (i = 0; i < n; i++)
                 if (memcmp(sends[i].session, x.pk, 32) == 0) stranger_late++;
         gz_tw_sched_release(s, e);
@@ -1817,9 +1878,61 @@ static void hostile_chain(int sbd_cap)
     CHECK_EQ(gone_at, ceiling + 1);
     CHECK_EQ(stranger_late, 0);
     CHECK(!gz_tw_sched_busy(s));
-    CHECK_EQ(bytes_gone, honest_bytes);   /* when it went: the honest blob alone, still matched */
-    CHECK_EQ(honest_gone, 1);
+    if (gone_at <= 9900) {
+        CHECK_EQ(bytes_gone, honest_bytes);   /* when it went: the honest blob alone, still matched */
+        CHECK_EQ(honest_gone, 1);
+    } else {
+        CHECK_EQ(bytes_gone, 0);   /* the honest blob's retain_until (9,900) passed long before */
+        CHECK_EQ(honest_gone, 0);
+    }
     CHECK_EQ(gz_tw_engine_match(e, TN_id, NULL, NULL), 0);
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+/* Review rev381a L3: 2.2's order asks for a WELL-FORMED payment ladder right
+ * before a second stage. A payment ladder whose record does not parse (its
+ * rung count is 0; its target byte still says payment) followed by a second
+ * stage on a transaction that never appears: the payment ladder is a
+ * bad_record for its rungs, the second stage for its order, nothing is
+ * held or sent, and the blob expires at its retain_until. */
+/* Kills p36-order-ill-formed-pair. */
+static void test_hostile_order_after_unparsed(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec[2];
+    static uint8_t pt[4096], ghost[32];
+    chain ch;
+    member x;
+    size_t q;
+    memset(&ch, 0, sizeof ch);
+    make_T(0xc8);
+    member_of(50040, &x);
+    memset(ghost, 0xac, 32);
+    rec[0].kind = rec[1].kind = GZ_TW_KIND_LADDER;
+    ladder(&rec[0].ladder, 1, T_id, 1, 20000, 1, 0x48);
+    ladder(&rec[1].ladder, 2, ghost, 0, 19000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&h, rec, 2, sizeof pt, pt) == 0);
+    for (q = 0; q + 37 < sizeof pt && memcmp(pt + q, T_id, 32) != 0; q++) {}
+    CHECK(q + 37 < sizeof pt && pt[q - 1] == GZ_TW_TARGET_PAYMENT && pt[q + 36] == 1);
+    pt[q + 36] = 0;   /* the payment ladder's rung count */
+    upload(e, &x, T_id, pt, sizeof pt);
+    gz_tw_engine_set_tip(e, 4000, NULL);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 0);
+    CHECK_EQ(gz_tw_sched_count(s), 2);
+    CHECK_EQ(st(s, 0).stop, GZ_TW_STOP_BAD_RECORD);
+    CHECK_EQ(st(s, 0).check, GZ_TW_CHECK_RUNG_PARSE);
+    CHECK_EQ(st(s, 1).stop, GZ_TW_STOP_BAD_RECORD);
+    CHECK_EQ(st(s, 1).check, GZ_TW_CHECK_ORDER);
+    CHECK(!gz_tw_sched_busy(s));
+    put_tx(&ch, T_raw, T_len, 4000);
+    CHECK_EQ(sends_over(s, &ch, 4000, 4010), 0);
+    CHECK_EQ(gz_tw_sched_release(s, e), 0);
+    gz_tw_engine_set_tip(e, 5001, NULL);
+    CHECK_EQ(gz_tw_engine_expire(e), 1);
+    CHECK_EQ(gz_tw_engine_blobs(e), 0);
     gz_tw_sched_free(s);
     tws_engine_free(e);
 }
@@ -1835,10 +1948,11 @@ static void test_hostile_chained_second_stages(void)
  * replaced, lapse at the same block. An honest member's blob on its own T,
  * confirmed at 5,990, is climbing its ladder meanwhile. The release of all
  * of them takes one pass (it took one pass over every record per blob:
- * about 4 s here), so it costs about what a release with none lapsing
- * costs (one pass over the records): under 50 ms plus 20 times that, which
- * holds under valgrind too, against the thousands of times more a pass per
- * blob costs. The honest ladder sends exactly the rung its schedule gives at
+ * about 4 s here), so the scheduler's release costs about what a release
+ * with none lapsing costs (one pass over the records): under 50 ms plus 20
+ * times that, which holds under valgrind too, against the thousands of times
+ * more a pass per blob costs. (The engine's expiry that follows is timed
+ * apart from this: it is main's, untouched here.) The honest ladder sends exactly the rung its schedule gives at
  * the lapse block and the blocks around it. */
 #define MASS 4000u
 static double now_ms(void)
@@ -1855,7 +1969,7 @@ static void test_hostile_mass_release(void)
     gz_tw_header h = {1, 121, 6};
     static gz_tw_record_in rec[24];
     static uint8_t pt[4096], hpt[4096], hon_raw[512];
-    size_t hon_len, n, i, b0;
+    size_t hon_len, n, i, r;
     uint8_t hon_id[32];
     const uint32_t hc = 5990, lapse = 4000 + GZ_TW_PIN_UNSEEN + 1;
     uint32_t tip, wrong = 0;
@@ -1913,12 +2027,11 @@ static void test_hostile_mass_release(void)
         for (k = 0; k < 8; k++)
             if (hc + gz_tw_lock(k, 8, 121, 6) <= tip + 1) want = k;
         if (n != 1 || memcmp(sends[0].session, m.pk, 32) != 0 || sends[0].rung != want) wrong++;
-        b0 = gz_tw_engine_blobs(e);
         t0 = now_ms();
-        gz_tw_sched_release(s, e);
-        gz_tw_engine_expire(e);
+        r = gz_tw_sched_release(s, e);
         t0 = now_ms() - t0;
-        if (gz_tw_engine_blobs(e) < b0) {
+        gz_tw_engine_expire(e);
+        if (r) {
             if (t0 > worst) worst = t0;   /* the mass release */
         } else if (t0 > base) {
             base = t0;
@@ -1942,6 +2055,7 @@ static void hostile_cases(void)
     test_hostile_bad_whole_blob();
     test_hostile_second_stage_orphaned();
     test_hostile_held_for_ever();
+    test_hostile_order_after_unparsed();
     test_hostile_chained_second_stages();
     test_hostile_mass_release();
 }

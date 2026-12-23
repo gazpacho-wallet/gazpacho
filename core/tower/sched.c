@@ -4,9 +4,11 @@
  * of one session stops, replaces or delays another's. Every height is read
  * again from the chain at every pass (E5): nothing is kept from a first
  * confirmation, so a reorganisation moves every later lock with it. A pin
- * is bounded (4.3, "The pin's bound"): past its retain_until, a blob whose
- * running ladders' triggers are all out of the chain, or confirmed long
- * enough ago, for the bound is released, so no blob is held for ever. */
+ * is bounded (4.3, "The pin's bound"): past its retain_until, a blob is
+ * released once every running ladder of it is past its own bound, or once
+ * the blob is past its own, counted from its T alone (confirmed at c: c + 2
+ * (send_by_delta + margin); unconfirmed: the first block found so plus
+ * GZ_TW_PIN_UNSEEN), which no later transaction renews. */
 #include "gazpacho/tower.h"
 
 #include <stdlib.h>
@@ -21,6 +23,9 @@ typedef struct armed {
     size_t len;
     uint8_t pinned;        /* held by the engine past retain_until until its ladders stop (E5) */
     uint32_t sbd;          /* the header's send_by_delta, at most GZ_TW_PIN_SBD_CAP */
+    uint32_t since;        /* the first tip T was found unconfirmed, NONE while confirmed */
+    uint32_t last;         /* the blob's bound: the last tip it is held at past retain_until */
+    uint64_t pass;         /* the tick that last set since and last */
 } armed;
 
 typedef struct rt {
@@ -38,7 +43,7 @@ typedef struct rt {
     uint8_t check;
     size_t pair;           /* target 2: its target-1 ladder, the record before it (2.2's order) */
     uint8_t t2_seen;       /* target 2: its HTLC transaction has been seen, so it is its trigger now */
-    uint32_t since;        /* the first tip its trigger was found out of every block, NONE while in one */
+    uint32_t since;        /* the first tip its trigger was found unconfirmed, NONE while confirmed */
     uint32_t hold_to;      /* the last tip the pin's bound holds it at, past retain_until */
 } rt;
 
@@ -53,6 +58,7 @@ struct gz_tw_sched {
     size_t cap_sends;
     uint32_t tip;          /* the last tick's */
     int ticked;
+    uint64_t pass;         /* ticks so far */
 };
 
 gz_tw_sched *gz_tw_sched_new(uint32_t bury_depth, uint64_t incr_sat_per_kvb)
@@ -161,6 +167,9 @@ static void arm_one(void *vctx, const uint8_t session[32], uint64_t blob_id, con
     memcpy(a->session, session, 32);
     a->blob_id = blob_id;
     a->pinned = 0;
+    a->since = GZ_TW_HEIGHT_NONE;
+    a->last = GZ_TW_HEIGHT_NONE;   /* held until a tick says otherwise */
+    a->pass = 0;
     memcpy(a->trigger, c->T->txid, 32);
     a->pt = pt;
     a->len = len - GZ_TW_TAG_LEN;
@@ -273,10 +282,34 @@ static uint32_t sat_add(uint32_t a, uint64_t b)
     return v >= GZ_TW_HEIGHT_NONE ? GZ_TW_HEIGHT_NONE - 1 : (uint32_t)v;
 }
 
+/* The blob's own bound at this tip (4.3), once per tick, from its T alone so
+ * that no other transaction renews it: T confirmed at c, held to c + 2
+ * (send_by_delta + the margin), which is T's bound for the last HTLC
+ * transaction it promises to watch, plus that transaction's own; T
+ * unconfirmed (in the mempool or nowhere), held to the first tip it was
+ * found so, plus GZ_TW_PIN_UNSEEN. */
+static void blob_bound(gz_tw_sched *s, armed *a, const gz_tw_chain_ops *ops, void *ctx, uint32_t tip)
+{
+    const uint8_t *raw = NULL;
+    size_t raw_len = 0;
+    uint32_t h;
+    if (a->pass == s->pass) return;
+    a->pass = s->pass;
+    h = ops->tx_height(ctx, a->trigger, &raw, &raw_len);
+    if (confirmed(h)) {
+        a->since = GZ_TW_HEIGHT_NONE;
+        a->last = sat_add(h, 2 * ((uint64_t)a->sbd + GZ_TW_PIN_MARGIN));
+    } else {
+        if (a->since == GZ_TW_HEIGHT_NONE) a->since = tip;
+        a->last = sat_add(a->since, GZ_TW_PIN_UNSEEN);
+    }
+}
+
 /* The pin's bound for one running ladder at this tip (4.3): its trigger is T,
  * or for target 2 its HTLC transaction once seen (T before). Confirmed at h:
- * held to h + send_by_delta + the margin. In the mempool: held. Not seen at
- * all: held to the first tip it was found so, plus GZ_TW_PIN_UNSEEN. */
+ * held to h + send_by_delta + the margin. Unconfirmed, in the mempool or not
+ * seen at all: held to the first tip it was found so, plus GZ_TW_PIN_UNSEEN
+ * (a transaction kept in a mempool holds nothing for ever). */
 static void bound(const gz_tw_sched *s, rt *x, uint32_t trig, const gz_tw_chain_ops *ops, void *ctx, uint32_t tip)
 {
     uint32_t h = trig;
@@ -294,9 +327,6 @@ static void bound(const gz_tw_sched *s, rt *x, uint32_t trig, const gz_tw_chain_
     if (confirmed(h)) {
         x->since = GZ_TW_HEIGHT_NONE;
         x->hold_to = sat_add(h, (uint64_t)s->a[x->armed].sbd + GZ_TW_PIN_MARGIN);
-    } else if (h == GZ_TW_HEIGHT_MEMPOOL) {
-        x->since = GZ_TW_HEIGHT_NONE;
-        x->hold_to = GZ_TW_HEIGHT_NONE;   /* seen: held while it is */
     } else {
         if (x->since == GZ_TW_HEIGHT_NONE) x->since = tip;
         x->hold_to = sat_add(x->since, GZ_TW_PIN_UNSEEN);
@@ -348,6 +378,7 @@ size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops
     rest = s->sends + s->nr;
     s->tip = tip;
     s->ticked = 1;
+    s->pass++;
     for (i = 0; i < s->nr; i++) {
         rt *x = &s->r[i];
         const uint8_t *raw = NULL, *sraw = NULL;
@@ -368,6 +399,7 @@ size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops
         trig = ops->tx_height(ctx, x->l.target == GZ_TW_TARGET_SECOND ? x->l.spent_txid : s->a[x->armed].trigger,
                               &raw, &raw_len);
         x->trigger_height = trig;
+        blob_bound(s, &s->a[x->armed], ops, ctx, tip);
         bound(s, x, trig, ops, ctx, tip);
         if (trig == GZ_TW_HEIGHT_NONE) continue;   /* never a rung before its trigger is seen */
         if (!x->fee_checked) {
@@ -461,25 +493,27 @@ size_t gz_tw_sched_release(gz_tw_sched *s, gz_tw_engine *e)
     if (!running || !held) abort();
     for (i = 0; i < s->nr; i++)
         if (s->r[i].stop == GZ_TW_RUNNING) {
+            const armed *a = &s->a[s->r[i].armed];
             running[s->r[i].armed] = 1;
-            /* the pin's bound: held while any running ladder of it is (4.3) */
-            if (!s->ticked || s->r[i].hold_to >= s->tip) held[s->r[i].armed] = 1;
+            /* the pin's bound: held while any running ladder of it is, and the blob's own bound is not past (4.3) */
+            if (!s->ticked || (s->r[i].hold_to >= s->tip && a->last >= s->tip)) held[s->r[i].armed] = 1;
         }
     for (i = 0; i < s->na; i++) {
         uint32_t ru;
         if (running[i] && !held[i] &&
             (gz_tw_engine_retain(e, s->a[i].blob_id, &ru) != 0 || s->tip > ru)) {
-            /* past retain_until and the bound: its ladders lapse, nothing more is sent */
-            size_t k;
-            for (k = 0; k < s->nr; k++)
-                if (s->r[k].armed == i && s->r[k].stop == GZ_TW_RUNNING) s->r[k].stop = GZ_TW_STOP_LAPSED;
-            running[i] = 0;
+            /* past retain_until and the bound: its ladders lapse below, nothing more is sent */
+            running[i] = 2;
         }
-        if (s->a[i].pinned && !running[i] && gz_tw_engine_pin(e, s->a[i].blob_id, 0) == 0) {
+    }
+    /* one pass over the records for every blob that lapses together (review rev381a M2) */
+    for (i = 0; i < s->nr; i++)
+        if (running[s->r[i].armed] == 2 && s->r[i].stop == GZ_TW_RUNNING) s->r[i].stop = GZ_TW_STOP_LAPSED;
+    for (i = 0; i < s->na; i++)
+        if (s->a[i].pinned && running[i] != 1 && gz_tw_engine_pin(e, s->a[i].blob_id, 0) == 0) {
             s->a[i].pinned = 0;
             n++;
         }
-    }
     free(running);
     free(held);
     return n;

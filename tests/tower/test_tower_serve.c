@@ -168,6 +168,7 @@ static void test_hostile_slow_peer(void)
  * closed at once (within 600 ms, a fifth of the idle time), so nothing it
  * sends later is answered, and its slot is free: a new connection from the
  * same address is served. */
+/* Kills p19-spent-conn-kept, p20-spent-one-early. */
 static void test_hostile_request_cap(void)
 {
     gz_tw_terms t;

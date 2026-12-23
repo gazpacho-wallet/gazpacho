@@ -421,11 +421,14 @@ typedef enum gz_tw_stop {
 /* The bound on a pin (4.3, "The pin's bound"; D-muttower-4). Past its blob's
  * retain_until, a running ladder is held while its trigger (T; for target 2,
  * its HTLC transaction once seen, T before) is confirmed at h and the tip is
- * at most h + min(send_by_delta, GZ_TW_PIN_SBD_CAP) + GZ_TW_PIN_MARGIN,
- * while it is in the mempool, or until it has been seen nowhere (neither a
- * block nor the mempool) for GZ_TW_PIN_UNSEEN blocks.
- * Once every running ladder of an armed blob is past both and the tip is past
- * retain_until, its ladders stop (lapsed) and the blob is unpinned. */
+ * at most h + sbd' + GZ_TW_PIN_MARGIN, sbd' = min(send_by_delta,
+ * GZ_TW_PIN_SBD_CAP), or until it has been unconfirmed (in the mempool or
+ * nowhere) for GZ_TW_PIN_UNSEEN blocks since it was last confirmed. The blob
+ * itself is held no longer than its own bound, from T alone: T confirmed at
+ * c, to c + 2 (sbd' + GZ_TW_PIN_MARGIN); T unconfirmed, GZ_TW_PIN_UNSEEN
+ * blocks. Once the tip is past retain_until and every running ladder of an
+ * armed blob is past its bound, or the blob past its own, its ladders stop
+ * (lapsed) and the blob is unpinned. */
 #define GZ_TW_PIN_UNSEEN 2016u     /* the restart window (rescan_depth) and the mempool's 336 hours */
 #define GZ_TW_PIN_MARGIN 2016u     /* covers W - send_by_delta + B = 2B + A + M with room, W's own floor proposal */
 #define GZ_TW_PIN_SBD_CAP 52560u   /* the floor of max_retention (2.5): a header's send_by_delta counts to here */
