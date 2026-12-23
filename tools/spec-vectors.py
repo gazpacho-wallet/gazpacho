@@ -4777,8 +4777,37 @@ for v in (nf_tot, nf_tot_worst, nf_O, nf_O_worst, nf_N_default, nf_N_nocopy, nf_
 assert (round(nf_tot / NF_A9, 1), round(nf_tot / NF_FRAMING), round(nf_O / NF_A9, 1), round(nf_O / NF_FRAMING)) == \
     (5.4, 27, 7.4, 37)
 assert (round(nf_N_default / NF_A9, 1), round(nf_N_default / NF_FRAMING)) == (2.4, 12)
-# D-spec359-6 (b): payment_max_sat at 49,999 for new seats brings state P to 120,434
-assert 49_999 + nf_x_default(49_999, 10**9) + nf_own + nf_lh1 == 120_434
+# D-spec359-6's option table (fix round 2): the worst case per state after each option, and whether any option both
+# refuses nothing and comes within a bound told. (a) is the baseline above.
+# (b) payment_max_sat at 49,999 for new seats: returns 50,000 to 200,000 (term 76); P 120,434, O 218,874, N unchanged.
+nf_b_P = 49_999 + nf_x_default(49_999, 10**9) + nf_own + nf_lh1
+nf_b_O = 49_999 + nf_x_default(49_999, 10**9) + nf_own + NF_G
+assert (nf_b_P, nf_b_O) == (120_434, 218_874), (nf_b_P, nf_b_O)
+assert nf_b_P > NF_A9 and round(nf_b_P / NF_A9, 1) == 2.4
+# (c) backing (or the coin) off, X = 0: refuses no covered payment; P 220,436 (162,429), O 318,876, N with a folder 168,875;
+# N with no copy stays 128,876 (p alone is bounded by UMAX - b).
+nf_c_P, nf_c_P_worst = NF_PAY_MAX + nf_own + nf_lh1, nf_stretch + nf_own + nf_lh1
+nf_c_O, nf_c_N_folder = NF_PAY_MAX + nf_own + NF_G, 49_999 + nf_own + NF_G
+nf_c_N_nocopy = max(p for b in range(0, NF_UMAX + 1, 50) for p in range(0, NF_UMAX - b + 1, 50)) + nf_own + NF_G
+assert (nf_c_P, nf_c_P_worst, nf_c_O, nf_c_N_folder, nf_c_N_nocopy) == (220_436, 162_429, 318_876, 168_875, 128_876)
+# backing below about 0.38 (p - 330) leaves the claim's top rate at the coinless one (#359 3.3)
+assert (50_000 - 330 + int(0.38 * (50_000 - 330))) / 210 < nf_top_coinless(50_000) < \
+    (50_000 - 330 + int(0.39 * (50_000 - 330))) / 210
+# (d) ruling 6 (b), the band failed back: a payment at or above its protection level is still released, so the ceiling
+# is unchanged (#359 2.5: "the same ceiling under every option"); only how often more than 49,999 is at stake changes.
+# (e) a hard non-host tower gate: state O cannot arise; with no tower nothing is co-signed, so G stays with the towers
+# that acknowledged before the outage: N 20,436 (a payment released before the outage keeps P's figure).
+nf_e_N = nf_own + nf_lh1
+assert nf_e_N == 20_436
+# No option, alone or together, keeps "no refusals" and comes within 49,999: the refusing levers (b) and (e) with
+# backing off reach 49,999 in P only at payment_max_sat <= 29,563 (14,781 with backing at X <= p).
+nf_pmax_a9 = NF_A9 - nf_own - nf_lh1
+assert nf_pmax_a9 == 29_563 and nf_pmax_a9 // 2 == 14_781
+assert 49_999 + nf_own + nf_lh1 == 70_435                          # (b) + (c) + (e): still above 49,999
+# No option comes within 10,000 in any state: part (c) alone is 18,876 (UMAX itself plus 4 x 2,219 of trimmed dust).
+assert nf_own > NF_FRAMING and nf_e_N > NF_FRAMING
+for v in (nf_b_P, nf_b_O, nf_c_P, nf_c_O, nf_c_N_folder, nf_c_N_nocopy):
+    assert v > NF_A9
 # #359 2.5b's own totals (before LH-1's terms) are recovered by dropping (d) and (e).
 assert nf_tot - nf_lh1 == 268_876 and nf_tot_worst - nf_lh1 == 210_869
 print(f"  NF-V1 per channel and incident, with LH-1: {nf_tot:,} by default ({nf_tot_worst:,} in the worst stretch"
@@ -4787,6 +4816,9 @@ print(f"  NF-V1 per channel and incident, with LH-1: {nf_tot:,} by default ({nf_
 print(f"  NF-V1 per state: P {nf_tot:,}; O (protection off) {nf_O:,} ({nf_O_worst:,} worst stretch); N (no tower)"
       f" {nf_N_default:,} default / {nf_N_nocopy:,} watcher, no copy / {nf_N_folder:,} watcher and folder;"
       f" every one above {NF_A9:,} and {NF_FRAMING:,}")
+print(f"  NF-V1 D-spec359-6 options: (b) P {nf_b_P:,} / O {nf_b_O:,}; (c) P {nf_c_P:,} / O {nf_c_O:,} / N folder"
+      f" {nf_c_N_folder:,}; (d) unchanged; (e) O none / N {nf_e_N:,}; 49,999 in P needs payment_max_sat <="
+      f" {nf_pmax_a9:,} with (c) and (e); 10,000 out of reach (part (c) {nf_own:,})")
 print(f"  NF-V2 stretch {nf_stretch:,}; own sends and dust {nf_own:,}; NF-V3 reserve {nf_res50:,} / {nf_res78:,},"
       f" X_target(20,000) 48,954, P_prot 34,477 / 57,638")
 print("== NF done")
