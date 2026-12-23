@@ -526,6 +526,10 @@ target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/cor
 target_link_libraries(gazpacho_lobby PUBLIC gazpacho_core gazpacho_tree)
 target_compile_options(gazpacho_lobby PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
+# --- Discovery (core/discovery): the lobby listing, its withdrawal and the ---
+# --- reader's rules (spec/discovery.md 5, 9). Uses the lobby's tree sources. ---
+add_subdirectory(core/discovery)
+
 # Tests use libsecp256k1 for the crypto port (BIP 340 with the test keys).
 function(gz_lobby_test name source)
   add_executable(${name} ${source})
