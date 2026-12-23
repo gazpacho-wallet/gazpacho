@@ -370,5 +370,28 @@ server address. No test command, no passphrase file.
 | G4 = LIFE-3 | low | `PUT /conditions` answers the conditions as they were before the change, and without `left_lobbies` when the change leaves a lobby (13.2) | `program/api_calls.c` `answer()` | expected red |
 | G5 | low | Right after a factory goes Live the host's wallet list still shows the spent coin's absence and not the change until the next block or a refresh, so an open at once is refused `funds_short` (`have_sat: 0`) while the preview said `can_open`. Rescans wait while a funding plan is live, by design (`program/wport.c`); "Check again" shows the change | `program/wport.c`, `/host/preview` | noted, [UNCLEAR] D-life1-3 |
 
-**The interface run** (`tests/web/slice1-walkthrough.spec.mjs` through `tools/slice1-run.py`): recorded below
-when it has run.
+**The interface run** (`tests/web/slice1-walkthrough.spec.mjs` through `tools/slice1-run.py`, ctest
+`program_slice1_walkthrough`, in the regtest set; skipped without Playwright). Chromium, a host and five members,
+every action clicked: wallets with the backup check; the host's coin seen on the Hosting screen after "Check
+again"; terms previewed and the lobby opened with the password; each member adds the host by its address. A
+screenshot of each stage is kept in the test's folder (`run/ui-run-1/`, never committed).
+
+- **Refusals on screen.** mj (joining fee at most 200) sees the lobby listed apart and, on its page, "Join is off:
+  this lobby does not fit your conditions. Joining fee: the lobby offers 1,000; your limit is 200.", Join
+  greyed out. mr joins ready, tightens its fewest members to 4: "You left this lobby. Your tighter conditions
+  made the app leave. Nothing was signed.", and the host's seat table shows a refused seat.
+- **Result (2026-12-23, Debug, this PR's head):** factory 1 and, straight after on the same processes, factory 2:
+  each lobby started at its target, every member's page passed through the signing to "Signed and complete. The
+  factory is live.", the host's page Active; mj and mr signed nothing. It ends on its `EXPECTED-RED
+  WALKTHROUGH:` line with LIFE-2 only: after factory 1, every party's Factories screen says "You are in no
+  factory and host none now", and the status strip says "nothing to watch: you are in no factory" (G1). The
+  lobby page says the factory is live but shows no tree and no confirmations.
+- **What a person also sees** (not gated, for the interface's owners): the network badge says "Signet: test
+  coins, no value" on regtest; with the one local chain server the strip says "At risk: the chain view is in
+  doubt. Signing stopped." while the signing goes on (one server cannot agree with itself; two operators are
+  the rule); the fit check says "compared with the host's whole range" but compares the joining fee's current
+  1,000, not the range's top 1,500, which the same page shows as "It costs you at most 1,500 sats"; the seat
+  line reads "? ready of 3" and "Leaving alone takes at most ? blocks" after the start (G7, low).
+- **G6 (low):** right after "Make the wallet" the backup check can be refused "Too many attempts. Wait and try
+  again." (one passphrase check a second counts from the wallet's making), and the fields are emptied; the
+  person types them again. The walkthrough does so, at most three times.

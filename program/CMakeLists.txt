@@ -470,6 +470,13 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice1_life.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_life)
   set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS "expected-red"
                        PASS_REGULAR_EXPRESSION "EXPECTED-RED LIFE: |PASS: the life run through the local API")
+  # The other half: the same walkthrough clicked in the interface in Chromium (tests/web/slice1-walkthrough.spec.mjs
+  # through tools/slice1-run.py), a screenshot of each stage kept in its folder. Skipped without bitcoind or
+  # without Playwright (npm ci in tests/web). Expected red on the same rule.
+  add_test(NAME program_slice1_walkthrough
+    COMMAND ${GZP_PY} ${GZP_T}/slice1_walkthrough.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_walkthrough)
+  set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "expected-red;slow"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED WALKTHROUGH: |PASS: the walkthrough in the interface")
   # The host's timeout sweep of a Live factory (exit.md 3.2, H15; the signet run's recovery), on regtest.
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)
