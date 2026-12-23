@@ -29,6 +29,13 @@ set_tests_properties(tower_serve PROPERTIES TIMEOUT 120)
 # holding a connection with pings or a slow message (3.4). Mutants m10, m11, m17, m29, m30, r04, r05.
 add_test(NAME hostile_tower_blobs COMMAND test_tower_sched hostile)
 set_tests_properties(hostile_tower_blobs PROPERTIES LABELS hostile)
+# The work per block under a stranger's load, timed against fixed budgets (reviews rev381a M4, rev381b M-1;
+# test_tower_sched.c "the work per block, timed"): 100,000 strangers' blobs in every run, 1,000,000 (about
+# 4 GB) with the slow tests. Skipped (77) under a sanitizer or valgrind.
+add_test(NAME tower_sched_perf COMMAND test_tower_sched perf 100000)
+set_tests_properties(tower_sched_perf PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+add_test(NAME tower_sched_perf_1m COMMAND test_tower_sched perf 1000000)
+set_tests_properties(tower_sched_perf_1m PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS slow RUN_SERIAL TRUE)
 add_test(NAME hostile_tower_slow_peer COMMAND test_tower_serve hostile)
 set_tests_properties(hostile_tower_slow_peer PROPERTIES LABELS hostile TIMEOUT 120)
 # The durable store: a crash at every write and sync; compaction; the key file rule.

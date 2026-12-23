@@ -487,6 +487,13 @@ int gz_tw_sched_holds(const gz_tw_sched *s, uint64_t blob_id);
 size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops, void *ctx, uint64_t seed,
                         const gz_tw_send **sends);
 
+/* The work of one tick (11, "The work per block"; reviews rev381a M4,
+ * rev381b M-1): at most cap ladders are given their checks and a broadcast
+ * at one tick; the rest wait for a later one. GZ_TW_TICK_CAP unless set;
+ * cap 0 means GZ_TW_TICK_CAP. */
+#define GZ_TW_TICK_CAP 4096u
+void gz_tw_sched_set_cap(gz_tw_sched *s, size_t cap);
+
 /* Inspection, for the program's log and tests. */
 typedef struct gz_tw_ladder_state {
     uint8_t session[32];

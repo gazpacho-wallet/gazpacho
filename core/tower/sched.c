@@ -59,6 +59,7 @@ struct gz_tw_sched {
     uint32_t tip;          /* the last tick's */
     int ticked;
     uint64_t pass;         /* ticks so far */
+    size_t cap;            /* the most ladders one tick serves */
 };
 
 gz_tw_sched *gz_tw_sched_new(uint32_t bury_depth, uint64_t incr_sat_per_kvb)
@@ -457,6 +458,11 @@ size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops
     n = n_first + n_rest;
     *sends = s->sends;
     return n;
+}
+
+void gz_tw_sched_set_cap(gz_tw_sched *s, size_t cap)
+{
+    s->cap = cap ? cap : GZ_TW_TICK_CAP;
 }
 
 size_t gz_tw_sched_count(const gz_tw_sched *s)
