@@ -207,8 +207,8 @@ static void test_lock_rounds(int rounds)
             if (f) fclose(f);
         }
         int ok = got && copy_file(backup, staged);
-        gz_journal_status_t si = gz_journal_import(dir, gz_journal_chain_signet, NULL, staged, 0);
-        gz_journal_status_t sm = gz_journal_mark_restored(dir, gz_journal_chain_signet, NULL, 0);
+        gz_journal_status_t si = gz_journal_import(dir, gz_journal_chain_signet, gz_journal_os_posix(), staged, 0);
+        gz_journal_status_t sm = gz_journal_mark_restored(dir, gz_journal_chain_signet, gz_journal_os_posix(), 0);
         refused += ok && si == GZ_JOURNAL_ERR_LOCKED && sm == GZ_JOURNAL_ERR_LOCKED;
         if (write(down[1], "g", 1) != 1) ok = 0;
         int status;

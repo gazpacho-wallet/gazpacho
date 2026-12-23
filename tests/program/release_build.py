@@ -38,7 +38,7 @@ FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp
 # Each name the release check looks for, and that the test build does have, so
 # that each half of the check can fail (review of PR 27, M5).
 IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks", "gz_sg_test_hold")
-TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-start-hold-file", b"--test-node-error-at",
+TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--test-frame-log", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-start-hold-file", b"--test-node-error-at",
                 b"--test-drop-view", b"--test-hold-request", b"--test-funds", b"--test-idle-ms", b"--test-idle-lock-div", b"test-il-holds", b"--test-gate-failed",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
                 b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",
@@ -56,6 +56,10 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
+                # the secret scan's flag and recorder (diagnostics 8.3, DG-T18), the planted controls, the overhead lines
+                b"--test-secrets-out", b"secret %.40s", b"--test-diag-plant", b"diag-overhead steps=",
+                b"--test-diag-leak", b"test-diag-leak %.*s",
+                b"--test-diag-limit-ms", b"diag-posix journal=", b"--test-diag-dump", b"diag-keyport secret=",
                 b"--test-never-fund", b"test-never-fund held",
                 b"--test-fund-after-blocks", b"test-fund-late held", b"test-fund-late sent",
                 b"--test-replace-funding", b"test-replace-funding sent",

@@ -255,7 +255,7 @@
     [/^\/conditions$/, "conditions"], [/^\/activity$/, "activity"], [/^\/activity\/([A-Za-z0-9_-]{1,64})$/, "activityOne"],
     [/^\/host$/, "host"], [/^\/host\/new$/, "hostNew"], [/^\/host\/lobby\/([A-Za-z0-9_-]{1,64})$/, "hostLobby"],
     [/^\/factory\/([A-Za-z0-9_-]{1,64})$/, "factory"], [/^\/factories$/, "factories"],
-    [/^\/factory\/([A-Za-z0-9_-]{1,64})\/recover$/, "recover"], [/^\/factory\/([A-Za-z0-9_-]{1,64})\/leave$/, "leave"], [/^\/settings$/, "settings"], [/^\/settings\/words$/, "words"],
+    [/^\/factory\/([A-Za-z0-9_-]{1,64})\/recover$/, "recover"], [/^\/factory\/([A-Za-z0-9_-]{1,64})\/leave$/, "leave"], [/^\/settings$/, "settings"], [/^\/settings\/words$/, "words"], [/^\/settings\/diagnostics$/, "diagnostics"],
     [/^\/about$/, "about"]
   ];
 

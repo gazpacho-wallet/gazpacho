@@ -36,6 +36,10 @@ typedef struct {
 } gz_sc_os_t;
 
 extern const gz_sc_os_t gz_sc_os_posix;
+/* Calls received by gz_sc_os_posix, per function in the table's order (open,
+ * write, read, fsync, ftruncate, close, rename, unlink): diagnostics.md DG-T22. */
+#define GZ_SC_OS_CALLS 8
+uint64_t gz_sc_os_posix_calls(int call);
 
 /* One data folder of one network. */
 typedef struct {

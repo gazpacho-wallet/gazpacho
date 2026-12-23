@@ -1091,6 +1091,74 @@ jobs:
           if-no-files-found: warn
 
   # --- every shard's result in one table ---------------------------------------------
+  # DG-T6b (spec/diagnostics.md 10.4, rule 2; owner, 2026-12-20): what the
+  # diagnostic mode costs on real work, a report every nightly run (and a
+  # dispatched suite=all). End to end: a full payment through the host
+  # (slice2.py, the payments harness) and a full factory signing round
+  # (signing.py), mode off and on, interleaved; the ping workload's per-step
+  # overhead and ns per entry as trends. Flags (warnings) an overhead above
+  # about 5 % and a growth above about 10 % over the last nightly report on
+  # main (its artifact). Never a failure for a figure, never required, not in
+  # the summary's verdict. DG-T6a (OFF costs nothing) is the required test.
+  diag-overhead:
+    name: diag overhead (DG-T6b, report)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && needs.plan.outputs.suite == 'all')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    continue-on-error: true
+    # actions: read, to fetch the last nightly report (the baseline)
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Is DG-T6b on this ref?
+        id: has
+        run: |
+          if grep -q -- '--e2e' tests/program/diag_overhead.py 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::DG-T6b is not on this ref; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Install dependencies
+        if: steps.has.outputs.run == 'true'
+        run: >
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+          python3-cryptography
+      - name: Build (Release, the test program)
+        if: steps.has.outputs.run == 'true'
+        timeout-minutes: 45
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGZ_DIAG_COMPILED_OUT_VARIANT=OFF
+          cmake --build build -j --target gazpacho-test
+      - name: The baseline (the last nightly report on main)
+        if: steps.has.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          mkdir -p base
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow deep-checks.yml --branch main --event schedule --limit 15 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+            [ "$id" = "$RUN_ID" ] && continue
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n diag-overhead -D base 2>/dev/null; then echo "baseline: run $id"; break; fi
+          done
+          [ -f base/diag-overhead.json ] || echo "::notice::no earlier nightly report: no baseline this time"
+      - name: Measure (report only)
+        if: steps.has.outputs.run == 'true'
+        run: |
+          mkdir -p report
+          python3 -I tests/program/diag_overhead.py build/program/gazpacho-test "$RUNNER_TEMP/diag-overhead" --e2e --rounds 3 \
+            --report report/diag-overhead.json --baseline base/diag-overhead.json || echo "::warning title=DG-T6b::nothing measured"
+          { echo "### DG-T6b, the diagnostic mode on real work (report)"; echo '```json'; cat report/diag-overhead.json 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.has.outputs.run == 'true'
+        with:
+          name: diag-overhead
+          path: report
+          retention-days: 90
+          if-no-files-found: warn
+
   summary:
     name: summary
     needs: [plan, fuzz-build, fuzz, onion-diff, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest]

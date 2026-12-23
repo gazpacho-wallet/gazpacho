@@ -439,21 +439,21 @@ static void test_lock_real(void)
     snprintf(staged, sizeof staged, "%s/%s.import", dir, GZ_JOURNAL_FILE);
     snprintf(lock, sizeof lock, "%s/%s", dir, GZ_JOURNAL_LOCK_FILE);
     snprintf(marker, sizeof marker, "%s/%s", dir, GZ_JOURNAL_MARKER_FILE);
-    gz_journal_config_t cfg = {dir, gz_journal_chain_signet, 1, NULL, 0, 0, 0, 1, 0, NULL, NULL};
+    gz_journal_config_t cfg = {dir, gz_journal_chain_signet, 1, gz_journal_os_posix(), 0, 0, 0, 1, 0, NULL, NULL};
     gz_journal_t *a = NULL, *b = NULL, *c = NULL;
     CHECK(gz_journal_open(&a, &cfg, NULL) == GZ_JOURNAL_OK);
     CHECK(gz_journal_open(&b, &cfg, NULL) == GZ_JOURNAL_ERR_LOCKED && b == NULL);
     CHECK(copy_file(path, copy) && rename(copy, path) == 0);
     CHECK(gz_journal_open(&c, &cfg, NULL) == GZ_JOURNAL_ERR_LOCKED && c == NULL);
     CHECK(copy_file(path, staged));
-    CHECK(gz_journal_import(dir, gz_journal_chain_signet, NULL, staged, 0) == GZ_JOURNAL_ERR_LOCKED);
-    CHECK(gz_journal_mark_restored(dir, gz_journal_chain_signet, NULL, 0) == GZ_JOURNAL_ERR_LOCKED);
+    CHECK(gz_journal_import(dir, gz_journal_chain_signet, gz_journal_os_posix(), staged, 0) == GZ_JOURNAL_ERR_LOCKED);
+    CHECK(gz_journal_mark_restored(dir, gz_journal_chain_signet, gz_journal_os_posix(), 0) == GZ_JOURNAL_ERR_LOCKED);
     struct stat sb;
     CHECK(stat(lock, &sb) == 0 && (sb.st_mode & 0777) == 0600);
     gz_journal_close(a);
     CHECK(gz_journal_open(&c, &cfg, NULL) == GZ_JOURNAL_OK);
     gz_journal_close(c);
-    CHECK(gz_journal_import(dir, gz_journal_chain_signet, NULL, staged, 0) == GZ_JOURNAL_OK);
+    CHECK(gz_journal_import(dir, gz_journal_chain_signet, gz_journal_os_posix(), staged, 0) == GZ_JOURNAL_OK);
     gz_journal_open_info_t info;
     CHECK(gz_journal_open(&c, &cfg, &info) == GZ_JOURNAL_OK && info.restored && info.incarnation == 3);
     /* The lock file removed by hand while C runs: the journal's own lock
