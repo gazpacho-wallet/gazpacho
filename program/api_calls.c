@@ -699,6 +699,48 @@ static int seen_digest(const char *seen, int need, uint8_t out[32], gz_api_error
     return 0;
 }
 
+/* The condition a failing term is held to (13.1's names, 14.2's failures). */
+static const char *fit_condition(uint8_t term, uint64_t yours, uint64_t offered)
+{
+    switch (term) {
+    case GZ_TT_JOINING_FEE: return "max_joining_fee_sat";
+    case GZ_TT_FEE_BASE: return "max_fee_base_msat";
+    case GZ_TT_FEE_PROP: return "max_fee_ppm";
+    case GZ_TT_CHANNEL: return "min_channel_sat";
+    case GZ_TT_MINIMUM: return "min_members";
+    case GZ_TT_LIFETIME: return offered > yours ? "max_life_blocks" : "min_life_blocks";
+    case GZ_TT_FEERATE: return "min_tree_feerate";
+    case GZ_TT_PROFILE: return "profiles";
+    case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
+    default: return NULL;
+    }
+}
+
+/* 14.2's join refusals from the lobby's fit (13.4; GZ_VLB_FIT, u8 class, u8 term,
+ * u64 yours, u64 offered): does_not_fit is conditions_not_met with the failing
+ * condition and both numbers; fits_only_now is refused as such (the looser
+ * comparison, compare_with current_value, is the person's choice in their
+ * conditions, and the core then classes the lobby as fitting). No fit field: the
+ * core has not judged it, and the join goes on as before. */
+static int join_fit(gz_bytes_t all, gz_api_error *err)
+{
+    gz_bytes_t v;
+    const char *cond, *code;
+    uint64_t yours, offered;
+    if (gz_rec_find(all, GZ_VLB_FIT, &v) != 1 || v.len != 18) return 0;
+    if (v.data[0] != GZ_VFIT_DOES_NOT_FIT && v.data[0] != GZ_VFIT_FITS_NOW_ONLY) return 0;
+    code = v.data[0] == GZ_VFIT_DOES_NOT_FIT ? "conditions_not_met" : "fits_only_now";
+    yours = gz_get_u64(v.data + 2);
+    offered = gz_get_u64(v.data + 10);
+    cond = fit_condition(v.data[1], yours, offered);
+    if (cond)
+        gz_api_err_set(err, code, NULL, "{\"failures\":[{\"condition\":\"%s\",\"yours\":%llu,\"offered\":%llu}]}",
+                       cond, (unsigned long long)yours, (unsigned long long)offered);
+    else
+        gz_api_err_set(err, code, NULL, "{\"failures\":[]}");
+    return 409;
+}
+
 /* A ready under at_join without the passphrase: with a request id the core
  * looks the id up first and answers a replay (7.4, "MUST look the
  * request_id up before it checks the body"; review of #79, M3), and
@@ -764,6 +806,11 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
                 return 409;
             }
         }
+        /* 14.2: a lobby that does not fit the person's conditions is refused here, with
+         * both numbers, before the passphrase (the order of checks, review L4) and before
+         * anything is sent to the host: the core's own fit of this lobby (GZ_VLB_FIT,
+         * the one the list shows), as terms_changed above is. */
+        if ((st = join_fit(all, err)) != 0) return st;
         /* 14.3 rule 2: under at_join a ready join gives the passphrase; kind
          * A checks it before this phase (the server's derivation). */
         if (c->phase == GZ_API_PHASE_CHECK) return 0;

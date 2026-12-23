@@ -460,6 +460,16 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice1.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_nopackage)
   set_tests_properties(program_slice1_nopackage PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77
     ENVIRONMENT "GZ_ESPLORA_NO_PACKAGE=1")
+  # Slice 1's done-when, the automated half (docs/SLICES.md; docs/notes/integration.md 11): a host and four
+  # members from clean folders, every step through the local API only (wallets, the backup check, conditions,
+  # the lobby found by address, join, sign, fund, live), two factories in a row on the same processes, a member
+  # refused with the API's reason, then every process restarted. EXPECTED RED while its known gaps stand
+  # (KNOWN_GAPS in the script): it passes only on its "EXPECTED-RED LIFE: " line, printed when every other step
+  # passed; a gap found working fails it, and the pull request that fixes the last one makes it plain PASS.
+  add_test(NAME program_slice1_life
+    COMMAND ${GZP_PY} ${GZP_T}/slice1_life.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_life)
+  set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS "expected-red"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED LIFE: |PASS: the life run through the local API")
   # The host's timeout sweep of a Live factory (exit.md 3.2, H15; the signet run's recovery), on regtest.
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)

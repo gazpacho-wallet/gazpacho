@@ -330,3 +330,45 @@ as merged, plus this branch's block, each file with its reason:
 | `tests/node/test_node_lobby.c` | `gate_secret` 3 | #55's tests of that gate |
 | `tests/program/test_net.c` | `gzp_net_sign` 2 to 6 | F19's test |
 | `tests/program/test_wport.c` | `gzw_bip32_master` | F20's test derives the master key to look for it in the port's memory |
+
+## 11. The life run: Slice 1's done-when through the local API and the interface (2026-12-23)
+
+Until this run, every Slice 1 run recorded above was driven by test commands (`--test-commands`,
+`--test-passphrase-file`): none went through the local API or the interface, which is what Slice 1's done-when
+asks (`docs/SLICES.md`). This section records the first runs that do, on regtest, on the build server.
+
+**The API run** (`tests/program/slice1_life.py`, ctest `program_slice1_life`, in the regtest set). A host and
+four members, each a separate `gazpacho-test` process on an empty folder with its own local API, every step as
+the interface's own HTTP calls: the session from the first-run link; `create`, the 24 words revealed, the
+backup check of three of them, a preset; conditions (`PUT /conditions`); the host's address, a coin from the
+node's miner, `GET /wallet` showing it with no restart; preview and open (target 3, minimum 3); every member
+finds the lobby by the host's address (`POST /discovery/query`) and joins ready; signing, funding, burial; then a
+second lobby and factory straight after on the same processes, funded from the host's change; then every
+process stopped, started and signed in again. Start-up switches only: `--test-regtest` (the release program
+has no regtest), `--test-kdf-floor` (the derivation's cost), `--test-engines 0` (the real engines), the chain
+server address. No test command, no passphrase file.
+
+- **Refusals, with the API's reason.** Factory 1: mr's highest joining fee is 200 against the terms' 1,000; its
+  list shows the lobby `does_not_fit` with the row `joining_fee_sat` offered 1,000, yours 200, and its join is
+  answered `409 conditions_not_met`, `failures: [{condition: max_joining_fee_sat, yours: 200, offered: 1000}]`.
+  Before this PR the join was answered 200 and sent to the host (G2 below). Factory 2: mr loosens (a fresh
+  sign-in), joins ready, tightens its fewest members to 4: its lobby says `outcome {code: left, reason:
+  conditions_tightened}` and the host's seat list shows it `refused`; mr signs nothing and follows no funding.
+- **Result (head of this PR, Debug):** both factories formed with m1 to m3; on the host and each member the lobby
+  Active with the same fingerprint, each process's own log with the same signed round (`sign-outcome ... check=`)
+  and its own funding engine's buried report; the funding confirmed on the node; after the restart both lobbies
+  Active again on every process. It ends on its `EXPECTED-RED LIFE:` line: every step passed except the gaps
+  below, which are checked where they fall.
+
+**Gaps found** (each a check in the run; a gap found working fails it):
+
+| Id | Severity | What | Where | State |
+|---|---|---|---|---|
+| G1 = LIFE-2 | high | No process shows the live factory, its funding or its tree through the local API: `GET /factories` lists nothing and `GET /factories/{id}` answers 404 (factories are not in the core's view yet, P4.5); the lobby objects' `round`, `funding` and `factory_id` are always `null`. So the screen cannot show "the tree and the confirmation" | `program/api.c`, the core's view | expected red; needs the core's factory view (not in this PR's layers) |
+| G2 | medium | A join of a lobby that does not fit was answered 200 and sent to the host, against 14.2 (`conditions_not_met` with both numbers, before the passphrase) | `program/api_calls.c` | **fixed here**: refused from the core's own fit of the lobby (`GZ_VLB_FIT`, the one the list shows) |
+| G3 = LIFE-1 | medium | `GET /backup` answers `words.checked_at: null` after a passing backup check: the `words_checked` record (7.5, `0x000d0004`) is never saved, so the check is lost and `words_not_checked` can never clear | `program/api.c`, the core's API engine | expected red; needs a record in the node's API engine (not in this PR's layers) |
+| G4 = LIFE-3 | low | `PUT /conditions` answers the conditions as they were before the change, and without `left_lobbies` when the change leaves a lobby (13.2) | `program/api_calls.c` `answer()` | expected red |
+| G5 | low | Right after a factory goes Live the host's wallet list still shows the spent coin's absence and not the change until the next block or a refresh, so an open at once is refused `funds_short` (`have_sat: 0`) while the preview said `can_open`. Rescans wait while a funding plan is live, by design (`program/wport.c`); "Check again" shows the change | `program/wport.c`, `/host/preview` | noted, [UNCLEAR] D-life1-3 |
+
+**The interface run** (`tests/web/slice1-walkthrough.spec.mjs` through `tools/slice1-run.py`): recorded below
+when it has run.
