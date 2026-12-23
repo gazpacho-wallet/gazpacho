@@ -163,7 +163,7 @@ TEST_FILES = {
     "funding": ["tests/funding/*"],
     "lock": ["tests/lock/*"],
     "lock-program": ["tests/lock/*", "tests/program/b10_restart.py", "tests/program/idle_lock.py", "tests/program/idle_memory.py",
-                     "tests/program/journal_sparse.py", "tests/program/version_watch.py",
+                     "tests/program/journal_sparse.py", "tests/program/version_watch.py", "tests/hostile/hh_auto.py",
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
     "tower": ["tests/tower/test_tower_*"],

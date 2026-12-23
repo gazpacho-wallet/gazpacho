@@ -1,0 +1,19 @@
+# The register of automatic pre-signed spends (spec/safety-rule.md 3b, AX-R1 and AX-R4; owner ruling 9; M2 item 2):
+# the signer's family gate on its two ladders, the watch engine's, and the register's lookups. Killed by
+# test_signer_chan_sign (ax_register: every family signed today admitted, every planned and unknown label refused)
+# and by test_signer_ax_drop1 and _2 (the register built without AX-1, then AX-2: that ladder refused first, the
+# watch engine refusing the penalties or another family's label). The GZ_AX_LABEL sites are compile-time
+# assertions, not mutated here: a planned or unknown family there does not build, and tools/check-ax-register.py
+# checks every site.
+ax-gate-penalties	signer/chan_sign.c	    if (gz_sg_ax_admit(GZ_AX_PENALTY) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;	    (void)0;
+ax-gate-claims	signer/chan_sign.c	    if (gz_sg_ax_admit(GZ_AX_CLAIM) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;	    (void)0;
+ax-gate-admit-any	signer/chan_sign.c	    return gz_ax_admit(label) == GZ_AX_OK ? GZ_SG_OK : GZ_SG_E_AX_FAMILY;	    (void)label;\n    return GZ_SG_OK;
+ax-watch-family	core/channel/chan_watch.c	    if (label != GZ_AX_PENALTY || gz_ax_admit(label) != GZ_AX_OK) return GZ_CHW_E_FAMILY;	    (void)label;
+ax-watch-label	core/channel/chan_watch.c	if (label != GZ_AX_PENALTY || gz_ax_admit(label) != GZ_AX_OK)	if (gz_ax_admit(label) != GZ_AX_OK)
+ax-watch-admit	core/channel/chan_watch.c	if (label != GZ_AX_PENALTY || gz_ax_admit(label) != GZ_AX_OK)	if (label != GZ_AX_PENALTY)
+ax-watch-add-label	core/channel/chan_watch.c	return gz_chw_add_family(f, GZ_AX_PENALTY, n	return gz_chw_add_family(f, GZ_AX_CLAIM, n
+ax-reg-none	core/gazpacho/autospend.c	    if (label == GZ_AX_NONE) return NULL;\n	
+ax-reg-planned	core/gazpacho/autospend.c	    if (f->state != GZ_AX_ST_IN_CODE) return GZ_AX_E_PLANNED;\n	
+ax-reg-unknown	core/gazpacho/autospend.c	    if (!f) return GZ_AX_E_UNREGISTERED;	    if (!f) return GZ_AX_OK;
+ax-reg-match	core/gazpacho/autospend.c	if (FAMILIES[i].label == label) return &FAMILIES[i];	if (FAMILIES[i].label <= label) return &FAMILIES[i];
+ax-reg-count	core/gazpacho/autospend.c	    if (n) *n = sizeof FAMILIES / sizeof FAMILIES[0];	    if (n) *n = sizeof FAMILIES / sizeof FAMILIES[0] - 1;

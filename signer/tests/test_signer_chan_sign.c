@@ -938,11 +938,23 @@ static void ax_register(void)
     gz_ch_state_t st;
     uint8_t pre[32];
     uint32_t i, np = 99, k = 99;
+    size_t nf = 0;
+    static gz_chw_file_t wf;
+    /* Kills ax-gate-admit-any, ax-reg-planned, ax-reg-unknown and ax-reg-match. */
     for (i = 0; i < sizeof in_code / sizeof in_code[0]; i++) CHECK(gz_sg_ax_admit(in_code[i]) == GZ_SG_OK);
     for (i = 0; i < sizeof refused / sizeof refused[0]; i++) CHECK(gz_sg_ax_admit(refused[i]) == GZ_SG_E_AX_FAMILY);
+    /* every family of the table, labels 1 to 16, one row each. Kills ax-reg-count. */
+    CHECK(gz_ax_families(&nf) != NULL && nf == (size_t)(GZ_AX_END_ - 1));
     ax_state(&st, pre);
     CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
     CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
+    /* the watch engine holds the penalties under AX-1 only: under AX-2's label (a family the register admits, but
+     * not the penalties'), a planned one or an unknown one, nothing is held. Kills ax-watch-label. */
+    gz_chw_init(&wf, W.funding_txid, 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_CLAIM, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_LATE, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, 0x7e57u, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_PENALTY, 0, ax_pen, np) == GZ_CHW_OK && wf.n_entries == 1);
     /* the check comes first: a malformed request is still refused as before, by its own error */
     CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, NULL, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0 &&
           ax_pen_zero());
@@ -952,7 +964,9 @@ static void ax_register(void)
 /* The register compiled without one family (GZ_AX_TEST_DROP, ctests ax_drop_signer_1 and _2): the signer refuses
  * that family's ladder first, on a request it signs in the full build, with nothing signed and its outputs zeroed;
  * the other family still signs. The watch engine refuses the penalties when AX-1 is the family dropped. Kills
- * ax-gate-penalties, ax-gate-claims and ax-watch-family (signer/tests/mutants.txt). */
+ * ax-gate-penalties, ax-gate-claims, ax-watch-family, ax-watch-label (drop 2: AX-2's label), ax-watch-add-label
+ * (drop 2: the penalties held under AX-1) and ax-watch-admit
+ * (drop 1) (signer/tests/mutants.d/lblexc.txt). */
 static void ax_drop(void)
 {
     static gz_chw_file_t f;
@@ -961,6 +975,8 @@ static void ax_drop(void)
     uint32_t np = 99, k = 99;
     gz_sg_err_t ep, ec;
     CHECK(gz_sg_ax_admit(GZ_AX_TEST_DROP) == GZ_SG_E_AX_FAMILY);
+    /* the dropped row is left with label 0, which names no family. Kills ax-reg-none. */
+    CHECK(gz_sg_ax_admit(GZ_AX_NONE) == GZ_SG_E_AX_FAMILY);
     ax_state(&st, pre);
     memset(ax_pen, 0xaa, sizeof ax_pen);
     memset(claims, 0xaa, sizeof claims);
