@@ -81,27 +81,42 @@ are in `docs/notes/generated-mutants/lobby-shard0.tsv` and
 `docs/notes/generated-mutants/journal-sample.tsv` (a record of this reading;
 no tool reads them).
 
-**Class C: none.** No survivor exposed a bug in the code as it is. One
-latent inconsistency is recorded for the register (D-mutgen-4): the clear
-format's restored-start guard cap (`journal.c:1240`,
-`GZ_GUARD_MIN_LEN + 8 * 65535 + 8`) leaves out format 2's four bytes of
-`payout_high`, so a format-2 guard file with 65535 epochs would be ignored;
-the node never writes more than `NP_GUARD_MAX` epochs, so no start can meet
-it.
+**Class C: none.** No survivor exposed a bug in the code as it is, also
+after the stricter second reading below. Descriptor 0 was run, not only
+read (D-mutgen-10): the journal was started on the POSIX table with
+standard input closed, once with the folder's lock handed descriptor 0 and
+once with the new journal's temporary file handed 0; both starts succeed,
+leak nothing and leave no temporary file. Every descriptor test in
+journal.c is `< 0` or `>= 0`. Mutant 1223 (`fd < 1`) fails the second start
+with ERR_IO, leaks descriptor 0 and leaves the temporary file: a test gap
+(B), not a product bug. One latent inconsistency is recorded for the
+register (D-mutgen-4, D-mutgen-12): the clear format's restored-start
+guard cap (`journal.c:1240`, `GZ_GUARD_MIN_LEN + 8 * 65535 + 8`) leaves out
+format 2's four bytes of `payout_high`, so a format-2 guard file with 65535
+epochs would be ignored; the node never writes more than `NP_GUARD_MAX`
+epochs, so no start can meet it. The second reading also noted two restore
+checks the lobby does not make, as hardening rather than bugs, since the
+code as it is handles both deterministically (D-mutgen-13): restore takes
+two seats with the same `join_seq` (host.c:399), and a member's restore
+takes a design-2 ready with no payout index record (member.c:752).
+
+After the second reading (D-mutgen-9, below):
 
 | | A | B | C | total |
 |---|---|---|---|---|
-| lobby shard 0, act.c | 18 | 2 | 0 | 20 |
+| lobby shard 0, act.c | 17 | 3 | 0 | 20 |
 | lobby shard 0, fit.c | 0 | 2 | 0 | 2 |
-| lobby shard 0, host.c | 32 | 12 | 0 | 44 |
-| lobby shard 0, member.c | 23 | 12 | 0 | 35 |
-| lobby shard 0, wire.c | 1 | 3 | 0 | 4 |
-| **lobby shard 0** | **74** | **31** | **0** | **105** |
-| **journal sample** (journal.c) | **40** | **32** | **0** | **72** |
+| lobby shard 0, host.c | 16 | 28 | 0 | 44 |
+| lobby shard 0, member.c | 19 | 16 | 0 | 35 |
+| lobby shard 0, wire.c | 0 | 4 | 0 | 4 |
+| **lobby shard 0** | **52** | **53** | **0** | **105** |
+| **journal sample** (journal.c) | **26** | **46** | **0** | **72** |
+
+The first reading had lobby 74 A / 31 B and journal 40 A / 32 B.
 
 By area of journal.c (A / B): SHA-256 and helpers 3 / 0; frame and codec
-5 / 10; parse and scan 3 / 3; the POSIX table 10 / 0; open and guard 11 / 11;
-save and flush 4 / 4; reader, import and restore 4 / 4. Of the 32 B, 24 are in
+5 / 10; parse and scan 1 / 5; the POSIX table 5 / 5; open and guard 6 / 16;
+save and flush 3 / 5; reader, import and restore 3 / 5. Of the 46 B, 26 are in
 code that only the sealed format runs.
 
 Two of these were first read as A and the new tests killed them, so they are
@@ -112,8 +127,54 @@ wrong, since the length it is given then wraps), and 0713 (line 511, `return
 -2`), where the batch parser breaks its documented -1 (its callers only test
 for a negative value).
 
-Scaled to all 518 journal survivors the sample says about 290 A and 230 B
-(the B share is 44 %, with a 95 % interval of roughly 33 to 56 %).
+Scaled to all 518 journal survivors the sample says about 190 A and 330 B
+(the B share is 64 %, with a 95 % interval of roughly 52 to 74 %; the first
+reading said 44 %).
+
+The sample and the tables can be checked without the nightly's artifacts,
+which expire: `docs/notes/generated-mutants/journal-survivors.txt` and
+`lobby-shard0-survivors.txt` are the nightly's `survivors.txt` files (run
+51060939108). SHA-256 of each artifact's `survivors.txt`:
+
+| artifact | SHA-256 |
+|---|---|
+| deep-mutation-journal-0 | `e9f2c6b8d2c8ff60994d859d70411c35eb9f43667c9b91de2c2d3f8139145e2c` |
+| deep-mutation-lobby-0 | `e81efb5ff76a916f2783931c85ff850be92e042c262edf773a8c2888b0bf539e` |
+| deep-mutation-lobby-1 | `94cc4e2cee66fa961e1defbbb17e09bf0b684e4b216d2ef4bc6d75150bc91596` |
+| deep-mutation-lobby-2 | `b81b63caee7c61936d17df2ee72760193a3138c38558ef5a7bafbbe169538703` |
+| deep-mutation-lobby-3 | `716ea4f5a755379f6dde774c18aec7973e903bd3db3982a2fc7b73315bd9ac67` |
+| deep-mutation-lobby-4 | `e51ccccd3f61fb3db305ff840b2519c909dedc8cafac0cc169e81c4724a42c22` |
+| deep-mutation-lobby-5 | `de894023e888590b6b17ae1348934cf147c8470f7bfb4a0b97f397ec5166b3a7` |
+
+### Class A read again, under a stricter rule (D-mutgen-9)
+
+Both reviews re-judged 15 A rows each and found three wrong: 0696 (the
+batch parser's documented -1), 1263 (the guard read's bound) and 1223
+(descriptor 0). Each had been judged on the happy path only. So every A row
+of both tables was read again with this rule: a mutant is A only if it
+behaves the same under error injection (any port, OS call or allocation
+failing), resource limits (memory and address space, full tables, counts
+at their bounds), unusual but valid descriptors (0, 1, 2), hostile peers
+and damaged storage, every documented return value, the bytes saved or
+sent, the product's own POSIX table (the journal's runner uses only the
+in-memory file system), and every platform built today. A difference that
+only a test outside the runner sees is B. What stays A: compile-time
+checks that still hold, array parameter sizes, a record field number t to
+t + 1 where the decoder indexes by t / 2 (checked per row against the
+decoder), a flag 1 to 2 that every reader (encoders included) tests only
+for truth, write-only state (checked by grep), and checks made redundant
+by another named check that also holds under errors.
+
+Result: **36 of the 114 A rows move to B, none to C**: 22 of the lobby's 74
+(among them the five that only the node's tests see, D-mutgen-3, and
+host.c:694, whose saved seat record differs) and 14 of the journal's 40
+(among them the three the reviews found, five in the POSIX table, and
+three broken documented returns). Two journal rows stay A as
+platform-conditional (0913, 0914: macOS branches, not built; they come back
+if macOS is). Each moved row keeps its first reason in the table, beside the
+new one. With one A call in eight wrong at the first reading and one in
+three at the second's rule, the A tables must not seed equivalence marks
+(option (b) below) without a further reading of each mark.
 
 ### What the A class is made of
 
@@ -122,18 +183,19 @@ again, and that no test can kill:
 
 - a record field number plus one (`FLD(10)` to `FLD(11)`, `gz_lf_fixed(&f, 7,
   ...)`): the lobby's records index fields by `t / 2`, so an even field and
-  the odd number after it name the same slot (19 of the lobby's 74);
+  the odd number after it name the same slot (16 of the lobby's 52);
 - a flag set to 2 instead of 1 where every reader tests it for truth (8);
 - `_Static_assert` conditions that still hold (5);
+- a constant one byte too long that writes into the next member of the same
+  struct, which is set right after (5);
 - array parameter sizes (`p[64]` to `p[65]`) and `sizeof x / sizeof x[1]`;
-- the POSIX table (`px_*`, `direct_read`, macOS branches): the journal's
-  runner uses the in-memory file system only;
+- the POSIX table's macOS branches (platform-conditional: not built on
+  Linux) and the table's few lines that stay equivalent under errors;
 - checks made redundant by another one, which the note's tables name by line.
 
-Five lobby A survivors (`host.c:355, 362, 372, 373, 380`) are behaviour that
-`tests/node/test_node_lobby.c` asserts; the lobby's runner does not run the
-node's tests, so they survive there. They are counted A (seen by the product's
-suite) and listed separately so the choice can be checked.
+The five lobby survivors that only `tests/node/test_node_lobby.c` sees
+(`host.c:355, 362, 372, 373, 380`) were counted A at the first reading; by
+the definition of B they are B (D-mutgen-3, resolved).
 
 ### The two structural findings
 
@@ -177,7 +239,14 @@ Lobby shard 0:
 | host.c:1076 | 4 | restore takes a start_sent that starts nobody: Signing with no member chosen | yes |
 | act.c:354 | 3 | a lobby_ended whose cancel is 385 to 389 bytes reads as valid with scope, state and reason unset | |
 | act.c:75 | 3 | an unknown even field 22 is taken in every record type but the seat | |
-| host.c:329 | 3 | a ready check at a full table (32 seats) writes one seat past the array, into the connections | |
+| host.c:399 | 4 | restore takes two seats with the same join_seq (damaged storage): tied seats reach signing in another order than the start list | |
+| host.c:1259 | 4 | a seat save that does not fit is skipped and round_result still returns OK: a seat changed in memory, never saved | |
+| member.c:752 | 4 | a restored design-2 ready without a payout record (or the reverse): a reason-130 status retires the index or leaves instead of being ignored | |
+| host.c:329 | 4 | a ready check at a full table (32 seats) writes one seat past the array, into the connections (memory safety) | |
+| host.c:355 | 3 | a paused lobby at its deadline ends Failed (reason 3), not Cancelled (reason 2); only a node test sees it | |
+| host.c:362 | 3 | a funds-blocked lobby outlives its deadline and can start a check late; only a node test sees it | |
+| host.c:457 | 3 | with the skip table full, a different blamed member sits out the next check | |
+| host.c:694 | 3 | a joined seat saved with min_members 1 (the journal's bytes differ; the host's view shows 1) | |
 | host.c:454 | 3 | only the first member blamed for a failed attempt sits out the next check | |
 | host.c:848 | 3 | after a Retry the budget timer is ignored in Open: the lobby outlives its budget | |
 | host.c:944 | 3 | after a failed open and a re-open the host's own participant has a non-zero payout script | |
@@ -191,10 +260,22 @@ Lobby shard 0:
 | member.c:856 | 2 | a JOIN or READY sent by the host is ignored, not refused | |
 | host.c:396 | 2 | a host whose port refused at restore never hands the saved round over | |
 | host.c:487 | 2 | a port that refuses only the host binding: starts sent, no round begins | |
-| host.c:674 | 2 | at 32 seats the join's count reads one seat past the table | |
+| host.c:674 | 4 | at 32 seats the join's count reads one seat past the table (memory safety) | |
+| host.c:302 | 2 | after the sign port refuses a ready_check, the next event that is not a seat event retries it and can send one | |
+| host.c:372, 373 | 2 | start_due wrong for Open and for paused lobbies; only node tests see it | |
+| host.c:380 | 2 | pause_changed always refuses and never re-runs the start rule; only a node test sees it | |
+| host.c:437 | 2 | a spent budget's timer carries 1 ms, not 0: queued events run before the lobby ends | |
+| host.c:553, 556 | 2 | with the hello table full and a tie on time, another key is evicted | |
+| host.c:1271 | 2 | an extra deadline timer after the deadline can retry a refused check | |
+| member.c:810 | 2 | payout_wait never clears: an unrelated retry timer re-sends the ready after a refusal | |
+| member.c:1258, 1265 | 2 | the idle-lock freeze moves the gate without its hooks: a later locked notice is lost | |
 | host.c:1265 | 2 | after a Retry and an end, every member is shown NOT_CHOSEN | |
 | wire.c:74, 75 | 1 | a 1-byte outer or current is refused at decode, not as bad terms | |
 | wire.c:145 | 1 | an offer without its outer decodes (and fails the terms checks) | |
+| wire.c:160 | 1 | an unsigned message decodes with signed_len 0: the public gz_lobby_msg_hash hashes no records | |
+| act.c:395 | 1 | gz_lobby_choose returns -2, not its documented -1 (the tree's callers test only the sign) | |
+| host.c:473 | 1 | check_open stays set after the window: a late ready shows as answered in the host's view | |
+| host.c:940 | 1 | a refused open leaves the terms filled with 0x01, against lobby.h's "as init left it" | |
 
 Journal sample (the mutant's number in the tool's order, then the line):
 
@@ -221,8 +302,22 @@ Journal sample (the mutant's number in the tool's order, then the line):
 | 1311, 1276 | 3 | sealed settle reads 40 bytes before the guard buffer | yes (sanitizer stage) |
 | 1339, 1292 | 3 | a guard file of no epochs is judged damaged and never replaced | |
 | 1847, 1844 | 3 | an I/O error on the journal's lock in an import reported as LOCKED | |
+| 1816, 1797 | 4 | descriptor 0 for the journal in an import or mark_restored taken as an error, with a stale errno: possibly read as "no journal" (marker base 0; the floor ignores the old journal) | yes |
 | 1409, 1347 | 2 | the seal table's size check weakened | yes |
+| 1263, 1240 | 2 | clear restored start: the guard read's bound wraps to about 4 GB and is allocated first: under a memory or address-space limit the start fails ERR_NO_MEMORY | yes |
+| 1223, 1194 | 2 | descriptor 0 for a new journal's temporary file taken as an error: a new wallet cannot start, descriptor 0 leaked, the temporary file left | yes |
+| 0916, 803 | 2 | POSIX table: the random source on descriptor 0 taken as an error: creation fails, descriptor 0 leaked | yes |
 | 1032, 1000 | 2 | a one-byte short read counted as an I/O error | |
+| 0827, 631 | 2 | the scan also tries a mark one byte early: a crafted clear file reads CORRUPT where it is TORN | |
+| 0851, 661 | 2 | POSIX table: a failed fchmod leaks the new descriptor | |
+| 0894, 758 | 2 | POSIX table: errno not kept across free: an O_DIRECT refusal may not fall back, and the open fails ERR_IO | |
+| 0928, 808 | 2 | POSIX table: a random source at end of file loops for ever | |
+| 1267, 1240 | 2 | a guard.gzg one byte over the bound is read, not skipped: a read error there fails the restored start | |
+| 1313, 1276 | 2 | sealed: a guard file equal to the record is rewritten: a failed write fails the open | |
+| 0696, 504 | 1 | the batch parser returns -2, not its documented -1, for a payload shorter than its count | yes |
+| 1730, 1702 | 1 | gz_journal_failed returns 2, not its documented 1 | yes |
+| 0918, 803 | 1 | POSIX table: the random source returns -2, not the table's documented -1 | |
+| 1496, 1438 | 1 | sealed restored start of a journal with no incarnation: the new incarnation is 2, not 1 | |
 
 ## 3. The tests of this change
 
@@ -241,7 +336,9 @@ adversary's move:
   - `test_sealed_damage`: a flipped byte before the last mark is corruption,
     refused with the file untouched; a torn tail is cut; the journal put back
     from a copy older than its anchor is refused BEHIND, and so is a copy
-    older than the guard file;
+    older than the guard file (BEHIND is the verdict of the test's own start
+    rule: the test shows that journal.c gives the rule the right view and
+    acts on its verdict, not that `gz_sc_check_start` is right);
   - `test_sealed_restore`: mark_restored and import write the sealed marker
     only after the journals are read (a refused import leaves it), the start
     is a restore, the node gets the guard file (not one for another chain),
@@ -251,7 +348,26 @@ adversary's move:
   - `test_restored_guard_file`: a clear restored start hands the node
     guard.gzg only when it is whole, checked and of this chain;
   - `test_forged_record_length`: a batch whose first record claims more bytes
-    than the payload holds is refused without a read past it.
+    than the payload holds is refused without a read past it, and a payload
+    shorter than its record count gives the documented -1;
+  - `test_descriptor_zero` (the in-memory file system's new `fd0_path`):
+    each of the journal's files in turn is handed descriptor 0 (the lock,
+    the journal, the creation's temporary file, the guard file and its
+    temporary file, the restore marker and its temporary file); the journal
+    is created, takes batches with guard records, opens again with what was
+    confirmed, is marked restored and starts as a restore with its guard
+    file; then an open that fails after it got 0. Every time nothing stays
+    open, nothing is closed twice and no temporary file is left;
+  - `test_descriptor_zero_posix`: the same through the POSIX table on a real
+    folder; the process gives up descriptor 0 just before the n-th call
+    that makes a descriptor, for every n (25 runs), under a umask that
+    leaves the files' 0600 to the table's own fchmod;
+  - `test_restored_guard_memory`: a clear restored start succeeds and hands
+    the node its guard file with the address space held to what the
+    process has plus 64 MiB (Linux), whatever the machine's memory
+    (D-mutgen-11);
+  - `test_runner_refusal` now asserts `gz_journal_failed` returns its
+    documented 1.
 - `tests/lobby/test_lobby.c`:
   - `test_member_production_ports`: a failing factory_pub port lets no ready
     leave; a working one binds exactly its key; the item cap refuses terms
@@ -273,12 +389,25 @@ this change edits: every survivor had already passed every other test.
 
 | | survivors | killed by the new tests | still surviving |
 |---|---|---|---|
-| journal (all 518) | 518 | 123 (113 by the plain build, 10 only under the sanitizers) | 395 |
+| journal (all 518) | 518 | 160 (150 by the plain build, 10 only under the sanitizers) | 358 |
 | lobby, all six shards | 644 | 14 | 630 |
-| **total** | **1162** | **137** | **1025** |
+| **total** | **1162** | **174** | **988** |
 
-In the journal sample, the new tests kill 29 of its 32 B and none of its 40
-A. The kills sit where the sealed format lives: frames and codec (lines 200
+The journal's plain-build kills were measured again at this branch's head
+(each survivor applied to the current journal.c, built with the runner's
+flags and run against `test_journal_edges`; one, 1884, no longer applies:
+its line changed on main). 150 are killed, against 113 before the second
+round of tests; the 37 new kills are the 35 descriptor-0, memory-bound and
+documented-return survivors the second round aimed at (0696, 0845, 0848,
+0857, 0858, 0916, 0917, 0978, 0980, 1001, 1002, 1037, 1038, 1222, 1223, 1263,
+1431, 1433, 1439, 1440, 1555 to 1558, 1730, 1816, 1817, 1824 to 1827, 1917 to
+1920), each checked to survive the first round's tests, and two descriptor
+leaks the POSIX test sees (0860, 0931: a deleted `close`). The 10
+sanitizer-only kills are the first measurement's and were not run again.
+The killed ids are listed in `docs/notes/generated-mutants/journal-kills.txt`.
+
+In the journal sample, the new tests kill 35 of its 46 B (32 in the plain
+build, and 0712, 1164 and 1311 under the sanitizers) and none of its 26 A. The kills sit where the sealed format lives: frames and codec (lines 200
 to 400: 35), open, guard and start rule (1100 to 1500: 57), save, flush,
 import and restore (1500 to 1943: 20), the anchored table and the parser
 (400 to 600: 6), the sealed scan's entry and its helpers (800 to 1000: 5).
@@ -293,24 +422,28 @@ Still open from the lists above (no test here): the lobby's B of risk 3 and
 below (never_joined after a cancel, restore, watch drop or tighten; a full
 table of 32 seats; the second blamed member; the budget after a Retry; the
 host's payout script after a re-open; lobby_ended's cancel size; an unknown
-field 22), and in the journal sample 1032 (short reads), 1339 (a guard file
-of no epochs) and 1847 (the lock's I/O error).
+field 22; the B rows the second reading added, among them the two that
+read or write one seat past a full table, host.c:329 and 674, now rated 4:
+a full-table test under the sanitizers is the next to write), and in the
+journal sample 1032 (short reads), 1339 (a guard file of no epochs), 1847
+(the lock's I/O error) and eight of the rows the second reading moved:
+0827, 0851, 0894, 0918, 0928, 1267, 1313 and 1496.
 
-## 4. For the nightly: options (D-mutgen-1, a proposal; no gate changes here)
+## 4. For the nightly: options (D-mutgen-1, with the key of D-mutgen-8; a proposal; no gate changes here)
 
 Today every generated survivor is red every night, so the nightly is always
 red and says nothing.
 
 - **(a) A baseline of known survivors per file, with a ratchet.** Each tool's
   survivors are compared with a committed file of known ones, keyed by
-  content (file, function, the line's text before and after, the operator),
-  not by line number or the tool's running number, which move with every
-  edit. A survivor not in the baseline fails, on a changed line or an old one
-  (an old line's mutant that starts to survive means a test was weakened or
-  removed); a file's count may only go down, and a baselined mutant that is
-  now killed leaves the file in the same change. *Lets slip:* every survivor
-  already in the baseline, the real gaps among them, until someone works
-  them off.
+  content (the key below), not by line number or the tool's running number,
+  which move with every edit. A survivor not in the baseline fails, on a
+  changed line or an old one (an old line's mutant that starts to survive
+  means a test was weakened or removed); a file's count may only go down,
+  and a baselined mutant that is now killed leaves the file in the same
+  change. *Lets slip:* every survivor already in the baseline, the real gaps
+  among them, until someone works them off; and what the key section below
+  lists.
 - **(b) Equivalence marks with reasons**, as the hand-written lists have
   (`# equivalent NAME: why`): per mutant, keyed as in (a), and a few pattern
   marks for shapes no test can kill (a lobby record field number t to t + 1
@@ -326,12 +459,96 @@ red and says nothing.
   because a test was weakened, the regression mutation testing exists to
   catch.
 
-**Recommended: (a) with (b).** The baseline turns the nightly green without
-hiding anything: it is the list of open gaps, per file, in the tree, and can
-only shrink; any new survivor is red, a weakened test included; the marks
-keep the baseline down to real gaps, each of which can carry an owner. As a
+**Recommended: (a) with (b), keyed as below.** The baseline turns the
+nightly green without hiding anything: it is the list of open gaps, per
+file, in the tree, and can only shrink; a survivor whose key is not in the
+baseline is red, and because every mutant's key is unique, a weakened test
+that lets a killed mutant survive is red too (the first proposal's key
+could not promise this, see below); the marks keep the baseline down to
+real gaps, each of which can carry an owner. As a
 separate change (a runner change, reviewed as CI): the journal's runner should
 also run the journal tests it skips (journal_sha, journal_alloc, the model and
 open fuzzers, journal_tool) and a sealed test beside this one
 (fuzz_journal_sealed), and the lobby's runner the node's lobby tests or their
 equivalent.
+
+### The key (D-mutgen-8, [OPTIONS])
+
+The first proposal keyed a mutant by its file, function, the line's text
+before and after the change, and the operator. That key is not unique: over
+the nightly's 1922 journal mutants 32 such keys are shared by 76 mutants,
+and 16 of them pair a surviving mutant with a killed twin (`frame_open`'s
+`return 1;` mutant at line 256 survives, the same at 272 is killed;
+`settle_guard`'s `if (fr < 0) return GZ_JOURNAL_ERR_IO;` at 1275 and 1296;
+`load_file_guard`'s `free(buf);` at 1245 and 1256). A change that weakened
+the test killing the twin would add a survivor whose key is already in the
+baseline, and the night would stay green. In the lobby 25 keys are shared
+by 65 mutants.
+
+The key proposed instead, for every generated mutant:
+
+    file | function | context | operator | ordinal | occurrence
+
+- *file*: the mutated file's path in the repository;
+- *function*: the enclosing function's name (empty at file scope);
+- *context*: a hash (SHA-256, 16 hex digits) of the mutated line and the two
+  code lines before and after it, as the generator counts code lines (no
+  comment, blank or `#` line), white space collapsed;
+- *operator*: the generator's operator (the journal's substitution,
+  "const+1" or "delete"; the lobby's own label without its column) and a
+  hash of the mutated line's text, white space collapsed;
+- *ordinal*: which match of that operator on the line (0, 1, ...);
+- *occurrence*: the n-th mutant, in file order, with the same five fields
+  before it (almost always 0).
+
+The lobby's named mutants are keyed by file, "named" and their label.
+`docs/notes/generated-mutants/mutant-key.py` computes the key over
+everything the two generators make (it reads their code, runs no test).
+Result, at the nightly's commit 89e2fb8c:
+
+| | mutants | first key: shared keys (mutants) | new key without occurrence | new key |
+|---|---|---|---|---|
+| journal | 1922 | 32 (76), 16 pairing a survivor with a killed twin | 4 (8) | **0 collisions**, 1922 distinct |
+| lobby | 3417 | 25 (65) | 0 (0) | **0 collisions**, 3417 distinct |
+
+At this branch's head (journal.c has 1943 mutants on main) the counts are
+the same: 0 collisions. The four shared journal keys without the occurrence
+index are identical five-line stretches in one function; the index tells
+them apart, so the baseline is a set of unique keys and is compared as a
+set.
+
+Rules that go with the key:
+
+- the ratchet is checked by CI, not trusted: the baseline file is compared
+  with the base branch's, and any added key fails unless the same change
+  adds an equivalence mark with a reason for it (SAFE review);
+- renaming or splitting a file or a function is a change of its own, with a
+  committed map from old keys to new ones, never a regenerated baseline,
+  and its total may not rise;
+- timeouts and build errors are reported apart from kills, and a rise in
+  timeout kills fails (a slower test must not turn survivors into kills);
+- the fuzzers' seeds are fixed in the runners, so a baselined mutant does
+  not flap.
+
+What the rule would still let slip:
+
+- every survivor already in the baseline, the real gaps among them, until
+  worked off (the baseline is their list);
+- re-keying: an edit within two code lines of a baselined survivor changes
+  its key. It comes back red (noise), and whoever re-keys the entry must
+  check it is the same mutant; that is where a new real gap could be traded
+  for an old one (the edit-churn swap). The base-branch comparison and the
+  reason per changed entry make this visible, not impossible;
+- the occurrence index shifts when an identical stretch earlier in the same
+  function is added or removed, so a killed twin can take a baselined
+  twin's index. Only four stretches in journal.c have twins today, and such
+  a change edits that function, so the shift is in its diff;
+- mutants the generators never make (operators they lack), and gaps only
+  tests outside the runner see (runner scope);
+- a pattern equivalence mark that is too wide (option (b)).
+
+Options for the key: (i) the first proposal's (not unique: rejected);
+(ii) (i) with the occurrence index alone (unique, but every edit above a
+twin renumbers it); (iii) the key above (context, operator, ordinal and
+occurrence). Recommended: (iii). Revisit: with D-mutgen-1, when the
+coordinator picks the nightly's rule.

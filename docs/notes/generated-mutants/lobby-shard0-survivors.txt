@@ -1,0 +1,105 @@
+lobby	act.c:29 && -> || @60
+lobby	act.c:31 >= -> > @32
+lobby	act.c:32 && -> || @64
+lobby	act.c:34 >= -> > @32
+lobby	act.c:40 1024 -> 1025 @76
+lobby	act.c:49 8 -> 9 @49
+lobby	act.c:51 10 -> 11 @41
+lobby	act.c:51 22 -> 23 @101
+lobby	act.c:53 10 -> 11 @52
+lobby	act.c:55 6 -> 7 @42
+lobby	act.c:58 4 -> 5 @29
+lobby	act.c:60 4 -> 5 @33
+lobby	act.c:62 10 -> 11 @54
+lobby	act.c:75 4 -> 5 @14
+lobby	act.c:77 1 -> 2 @12
+lobby	act.c:138 0 -> 1 @16
+lobby	act.c:212 0 -> 1 @25
+lobby	act.c:280 || -> && @29
+lobby	act.c:354 return 0; -> return 1; @83
+lobby	act.c:395 1 -> 2 @32
+lobby	fit.c:89 0 -> 1 @94
+lobby	fit.c:106 > -> >= @69
+lobby	host.c:100 0 -> 1 @85
+lobby	host.c:133 0 -> 1 @97
+lobby	host.c:135 1 -> 2 @36
+lobby	host.c:302 delete statement
+lobby	host.c:329 < -> <= @18
+lobby	host.c:355 2 -> 3 @77
+lobby	host.c:362 1000 -> 1001 @28
+lobby	host.c:372 != -> == @24
+lobby	host.c:373 return 0; -> return 1; @58
+lobby	host.c:380 drop ! @15
+lobby	host.c:396 && -> || @19
+lobby	host.c:399 > -> >= @56
+lobby	host.c:437 0 -> 1 @76
+lobby	host.c:454 && -> || @29
+lobby	host.c:457 0 -> 1 @32
+lobby	host.c:473 delete statement
+lobby	host.c:487 0 -> 1 @49
+lobby	host.c:490 0 -> 1 @31
+lobby	host.c:510 delete statement
+lobby	host.c:553 0 -> 1 @19
+lobby	host.c:556 0 -> 1 @14
+lobby	host.c:623 > -> >= @28
+lobby	host.c:635 0 -> 1 @60
+lobby	host.c:649 1 -> 2 @21
+lobby	host.c:674 < -> <= @18
+lobby	host.c:689 33 -> 34 @33
+lobby	host.c:694 0 -> 1 @22
+lobby	host.c:796 1 -> 2 @27
+lobby	host.c:848 >= -> > @78
+lobby	host.c:930 33 -> 34 @55
+lobby	host.c:940 0 -> 1 @23
+lobby	host.c:944 0 -> 1 @20
+lobby	host.c:947 64 -> 65 @31
+lobby	host.c:1002 || -> && @90
+lobby	host.c:1006 6 -> 7 @46
+lobby	host.c:1021 || -> && @97
+lobby	host.c:1021 12 -> 13 @63
+lobby	host.c:1060 || -> && @51
+lobby	host.c:1076 || -> && @84
+lobby	host.c:1082 35 -> 36 @28
+lobby	host.c:1128 1 -> 2 @21
+lobby	host.c:1259 delete statement
+lobby	host.c:1265 0 -> 1 @88
+lobby	host.c:1271 1000 -> 1001 @21
+lobby	member.c:88 1 -> 2 @22
+lobby	member.c:121 < -> <= @23
+lobby	member.c:148 >= -> > @46
+lobby	member.c:168 0 -> 1 @22
+lobby	member.c:211 != -> == @57
+lobby	member.c:266 1 -> 2 @29
+lobby	member.c:289 1 -> 2 @27
+lobby	member.c:317 32 -> 33 @55
+lobby	member.c:384 || -> && @40
+lobby	member.c:440 0 -> 1 @25
+lobby	member.c:482 == -> != @12
+lobby	member.c:515 64 -> 65 @44
+lobby	member.c:704 delete statement
+lobby	member.c:722 1 -> 2 @20
+lobby	member.c:752 || -> && @25
+lobby	member.c:760 delete statement
+lobby	member.c:766 0 -> 1 @21
+lobby	member.c:810 delete statement
+lobby	member.c:856 || -> && @59
+lobby	member.c:917 8 -> 9 @80
+lobby	member.c:918 10 -> 11 @57
+lobby	member.c:938 10 -> 11 @30
+lobby	member.c:1001 8 -> 9 @29
+lobby	member.c:1012 4 -> 5 @35
+lobby	member.c:1023 drop ! @67
+lobby	member.c:1028 6 -> 7 @57
+lobby	member.c:1108 || -> && @18
+lobby	member.c:1126 delete statement
+lobby	member.c:1143 0 -> 1 @21
+lobby	member.c:1161 0 -> 1 @30
+lobby	member.c:1187 delete statement
+lobby	member.c:1248 drop ! @23
+lobby	member.c:1251 0 -> 1 @36
+lobby	member.c:1258 0 -> 1 @22
+lobby	member.c:1265 delete statement
+lobby	wire.c:74 1 -> 2 @30
+lobby	wire.c:75 1 -> 2 @30
+lobby	wire.c:145 0 -> 1 @21
+lobby	wire.c:160 delete statement
