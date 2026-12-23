@@ -123,6 +123,14 @@ static void refusals(void)
     /* c so large that h_in would pass tip + CLTV_MAX (2,016 − 58 − 3 = 1,955 is the most) */
     x.c = 1956u;
     CHECK(sp_pay(&S, 1, &x, 1000000, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_NOT_AN_INVOICE);
+    /* a claim delay gz_ch_claim_delay refuses on the payer's channel: no incoming delta can be
+     * computed, so nothing is sent (fail closed; critic round of #354, LT-05). Kills pay-payer-d-refused */
+    {
+        uint16_t keep = S.payer.e[0]->cfg.base.claim_delay;
+        S.payer.e[0]->cfg.base.claim_delay = 1;
+        CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_NO_CHANNEL);
+        S.payer.e[0]->cfg.base.claim_delay = keep;
+    }
     CHECK(sp_payment(&S, 1) == NULL && sp_sent(&S.payer, 0, GZ_CHE_MSG_ADD) == 0);
     CHECK(sp_sync(&S) == 0);
     balances(SP_FUND, 0, 0);
@@ -199,11 +207,12 @@ static void add_fields(void)
     start_with_invoice(&inv);
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     o = sp_payment(&S, 1);
-    /* h_out = 100 + 58 + 3; h_in = h_out + max(fwd_delta 58, (5 + 2)·6 + 2 + 8 = 52) */
-    CHECK(o && o->h_out == 161u && o->h_in == 219u && o->amt_in == AMT + FEE && o->amt_out_msat == AMT * 1000u);
+    /* h_out = 100 + 58 + 3; h_in = h_out + max(fwd_delta 58 + D, (5 + 2)·6 + 2 + 8 + D = 52 + D),
+     * D = 144 (CE-1) */
+    CHECK(o && o->h_out == 161u && o->h_in == 363u   /* Kills pay-in-delta-d */ && o->amt_in == AMT + FEE && o->amt_out_msat == AMT * 1000u);
     CHECK(S.out->n == 2 && S.out->act[0].kind == GZ_PAY_ACT_SAVE && (S.out->act[0].records & GZ_PAY_REC_PAYMENT) &&
           S.out->act[1].kind == GZ_PAY_ACT_SEND && S.out->act[1].w.m.type == GZ_CHE_MSG_ADD &&
-          S.out->act[1].w.m.amount == AMT + FEE && S.out->act[1].w.m.cltv == 219u && S.out->act[1].w.has_onion);
+          S.out->act[1].w.m.amount == AMT + FEE && S.out->act[1].w.m.cltv == 363u && S.out->act[1].w.has_onion);
     CHECK(sp_sync(&S) == 0);
     sp_free(&S);
 }

@@ -9,6 +9,18 @@ uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, u
     return (uint64_t)h > sub ? (uint32_t)(h - sub) : 0u;
 }
 
+uint32_t gz_pay_claim_date(uint32_t h, uint32_t tip, uint32_t n, uint32_t A, uint32_t B, uint32_t M, int *own)
+{
+    uint32_t by = gz_pay_go_on_chain_by(h, n, A, B, M);
+    /* open while L8b holds, h >= tip + (n + 1)A + (B - 1) + M, that is
+     * tip <= by: started at the tip `by` the path still has its whole
+     * budget; one block later it is a block short (fix round 2) */
+    int open = by != 0 && tip <= by;
+    if (own) *own = open;
+    if (open) return by;
+    return h > A ? h - A : 0u;
+}
+
 /* from `by` − A on, past its expected time */
 static int late(const gz_pay_t *p, uint32_t by, uint32_t A)
 {
@@ -74,9 +86,15 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
                 v->state = GZ_PAY_ST_DONE;
                 return GZ_PAY_OK;
             }
-            v->back_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
-            /* back_by 0: go_on_chain_by saturated, already past it (N-1) */
-            v->state = !v->back_by || late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
+            int own;
+            /* I-2 (fix round 1): stuck, with may_need_chain, only while the
+             * payee's own route is open and its date near; once that route
+             * has closed (go_on_chain_by(h) passed or saturated, N-1) its own
+             * move would lose the payment to the host's timeout, so the view
+             * shows it pending, waiting for the host to go first
+             * (CLAIM-SAFETY 1.4, 1.5), back_by h − A */
+            v->back_by = gz_pay_claim_date(r->cltv, p->tip, c->n, c->A, c->B, c->M, &own);
+            v->state = own && late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
             v->may_need_chain = v->state == GZ_PAY_ST_STUCK;
         } else {
             v->state = GZ_PAY_ST_PENDING;
@@ -126,7 +144,7 @@ uint32_t gz_pay_holds(const gz_pay_t *p, gz_pay_hold_t *out, uint32_t cap)
             h->id = r->id;
             h->amount_sat = r->amount;
             h->h = r->cltv;
-            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
+            h->go_on_chain_by = gz_pay_claim_date(r->cltv, p->tip, c->n, c->A, c->B, c->M, NULL);
             memcpy(h->hash, r->hash, 32);
         }
         n++;

@@ -59,8 +59,8 @@ static void done(uint8_t req)
 
 /* ---- R2-4's boundary in arithmetic, each step delayed to its allowance
  * (PM-12): the payee holds the payment and reveals the secret on chain as
- * late as it can, one A after h_out (its claim races the host's own
- * timeout); the host then forces the silent payer's whole path and claims:
+ * late as it can, A + D after h_out (its claim races the host's own
+ * timeout, which CE-1 holds D blocks after the host's commitment); the host then forces the silent payer's whole path and claims:
  * (n(payer) + 1)·A + (B − 1) + max(M, M_host) blocks more (PM-OP-5: the
  * margin the host plans with until channel.md 7.3 settles it). It collects
  * amt_in only if that is done by h_in; otherwise the payer reclaims by
@@ -68,7 +68,7 @@ static void done(uint8_t req)
 #define SP_MIN_MARGIN (SP_M > SP_MH ? SP_M : SP_MH)
 static int64_t r24_host_net(uint32_t h_in, uint32_t h_out, uint64_t amt_in, uint64_t amt_out)
 {
-    uint64_t learn = (uint64_t)h_out + SP_A_;
+    uint64_t learn = (uint64_t)h_out + SP_A_ + SP_D;   /* CE-1: the host's timeout waits D after its commitment */
     uint64_t claimed = learn + (SP_N + 1u) * SP_A_ + (SP_B_ - 1u) + SP_MIN_MARGIN;
     return (claimed <= h_in ? (int64_t)amt_in : 0) - (int64_t)amt_out;
 }
@@ -81,7 +81,7 @@ static void in_delta(void)
     const gz_pay_outp_t *o;
     uint8_t why = 0;
     start_with_invoice(&inv);
-    /* the payer's view of the delta one short: (5 + 2)·6 + 2 + 13 = 57
+    /* the payer's view of the delta one short: (5 + 2)·6 + 2 + 13 + D = 57 + 144 = 201
      * (its M one short; M = 14 > M_host = 8 is the margin, PM-OP-5), and
      * no fwd_delta in the hint */
     x = inv;
@@ -89,10 +89,11 @@ static void in_delta(void)
     S.payer.pay->cfg.ch[0].M = SP_M - 1u;
     CHECK(sp_pay(&S, 1, &x, 1000000, &why) == GZ_PAY_OK);
     o = sp_payment(&S, 1);
-    CHECK(o && o->h_in - o->h_out == 57u);
+    CHECK(o && o->h_in - o->h_out == 57u + SP_D);
     CHECK(sp_sync(&S) == 0);
     o = sp_payment(&S, 1);
     if (GZ_PAY_RULE(GZ_PAY_RULE_IN_DELTA)) {
+        /* Kills pay-fwd-member: without D the host forwards the delta D short */
         CHECK(o && o->state == GZ_PAY_OUT_FAILED && o->fail_code == GZ_PAY_F_INCORRECT_CLTV_EXPIRY);
         CHECK(sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
         balances(SP_FUND, 0, 0);
@@ -111,7 +112,7 @@ static void in_delta(void)
         CHECK(sp_pay(&S, 2, &y, 1000000, &why) == GZ_PAY_OK);
         CHECK(sp_sync(&S) == 0);
         o = sp_payment(&S, 2);
-        CHECK(o && o->state == GZ_PAY_OUT_DONE && o->h_in - o->h_out == 58u);
+        CHECK(o && o->state == GZ_PAY_OUT_DONE && o->h_in - o->h_out == 58u + SP_D);
         CHECK(o && r24_host_net(o->h_in, o->h_out, o->amt_in, AMT) == (int64_t)FEE);
         CHECK(o && r24_host_net(o->h_in - 1u, o->h_out, o->amt_in, AMT) == -(int64_t)AMT);
     }
@@ -199,11 +200,31 @@ static void stop_payee(void)
 static void other_checks(void)
 {
     gz_pay_invoice_t inv, x;
-    /* 7: h_out one block short of the payee's L8 at the host's tip */
+    /* 7 (I-2, fix round 1): h_out one block short of the payee's L8a at the
+     * host's tip, the host's H18 delta toward the payee (46) plus the release
+     * margin A: 51, where the host's date for ch_out would fall 5 blocks
+     * after the offer. Refused (round 0 forwarded from 46, the offer block
+     * itself being the host's date: review B of #361 H-1) */
     start_with_invoice(&inv);
     x = inv;
-    x.c = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M) - GZ_PAY_PAD - 1u;
-    refused_by_host(&x, GZ_PAY_F_EXPIRY_TOO_SOON, GZ_PAY_WHY_TOO_CLOSE_TO_END);
+    x.c = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD - 1u;
+    CHECK(x.c + GZ_PAY_PAD == 51u);
+    refused_by_host(&x, GZ_PAY_F_EXPIRY_TOO_SOON, GZ_PAY_WHY_TOO_CLOSE_TO_END);   /* Kills pay-i2-fwd, pay-i2-margin. */
+    sp_free(&S);
+    /* at exactly L8a (52): forwarded and paid, the host's date A blocks after
+     * the offer, never forced */
+    start_with_invoice(&inv);
+    x = inv;
+    x.c = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD;
+    {
+        uint8_t w = 0;
+        CHECK(sp_pay(&S, 1, &x, 1000000, &w) == GZ_PAY_OK);
+        CHECK(sp_sync(&S) == 0);
+        CHECK(sp_payment(&S, 1) && sp_payment(&S, 1)->state == GZ_PAY_OUT_DONE &&
+              sp_payment(&S, 1)->h_out == SP_TIP + 52u);
+        CHECK(S.host.forced[SP_A] == 0 && S.host.forced[SP_B] == 0);
+        balances(SP_FUND - AMT - FEE, AMT, FEE);
+    }
     sp_free(&S);
     /* 6: the fee one satoshi short */
     start_with_invoice(&inv);

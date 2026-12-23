@@ -1,0 +1,30 @@
+# Claim safety, part 2, I-2 (CLAIM-SAFETY.md 9.6, 9.7; payment.md section 0; job claim2; fix round 1): c without the
+# member's M_spike, L8 split into the floor L8a (the host's H18 plus the release margin A) and the own route L8b; the
+# host forwards at L8a at least; the view and the lock's date of a payment with no own route. Killed by the payment
+# and channel tests tools/mutate-node.py runs.
+pay-i2-c	core/payment/pay_engine.c	    return gz_pay_accept_delta(n, A, B, M_host) + A;	    return gz_pay_accept_delta(n, A, B, M_host);
+pay-i2-margin	core/payment/pay_engine.c	    return gz_pay_final_delta(n, A, B, M_host) + A;   /* the release margin R = A	    return gz_pay_final_delta(n, A, B, M_host);   /* the release margin R = A
+pay-i2-floor	core/payment/pay_payee.c	        (uint64_t)r->cltv < (uint64_t)p->tip + gz_pay_accept_delta(c->n, c->A, c->B, c->M_host))	        (uint64_t)r->cltv < (uint64_t)p->tip + gz_pay_final_delta(c->n, c->A, c->B, c->M))
+pay-i2-fwd	core/payment/pay_forward.c	gz_pay_accept_delta(co->n, co->A, co->B, co->M_host))	gz_pay_final_delta(co->n, co->A, co->B, co->M_host))
+pay-i2-invcheck	core/payment/pay_payee.c	n.c < gz_pay_accept_delta(c->n, c->A, c->B, c->M_host) + c->A)	n.c < gz_pay_accept_delta(c->n, c->A, c->B, c->M_host))
+# equivalent pay-i2-invcheck: n.c is gz_pay_invoice_c, which is L8a + A by construction two lines above, so neither
+# bound can fail (the self-check guards a later change of either formula; review B of #361 N-2)
+pay-i2-view	core/payment/pay_state.c	            v->state = own && late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;	            v->state = late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
+pay-i2-date	core/payment/pay_state.c	    if (open) return by;	    return by;
+pay-i2-own-edge	core/payment/pay_state.c	    int open = by != 0 && tip <= by;	    int open = by != 0 && tip < by;
+pay-i2-holds	core/payment/pay_state.c	            h->go_on_chain_by = gz_pay_claim_date(r->cltv, p->tip, c->n, c->A, c->B, c->M, NULL);	            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
+ch-i2-floor	core/channel/chan_engine.c	(uint64_t)e->env.tip + accept_delta(e);	(uint64_t)e->env.tip + e->cfg.min_expiry_delta;
+ch-i2-init	core/channel/chan_engine.c	 || cfg->accept_delta > cfg->min_expiry_delta))	))
+ch-i2-fallback	core/channel/chan_engine.c	    return e->cfg.accept_delta ? e->cfg.accept_delta : e->cfg.min_expiry_delta;	    return e->cfg.accept_delta;
+node-i2-standin	core/node/chanpart.c	        cfg->accept_delta = gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH);   /* L8a (I-2) */	        cfg->accept_delta = 0;   /* L8a (I-2) */
+# equivalent node-i2-standin: since fix round 1 the stand-in floor L8a (window + M_host + A = 88 at depth 8) equals the
+# stand-in L8b (88), signet's M being M_host + A, so with no floor set (L8b in its place) the member asks the same.
+# Under round 0's floor (74) it was not equivalent: program_slice2's payment 12 (at the host's least expiry, 82 then)
+# killed it (reviews of #361, M-2 and L-1), and that step stays in the program test. It becomes killable once SL2-B9
+# gives the member its real M; the floor's own effect is killed in the engine by ch-i2-floor and ch-i2-fallback
+node-i2-il-held	core/node/chanpart.c	it->deadline = gz_pay_claim_date(r->cltv, c->tip, pc->n, pc->A, pc->B, pc->M, NULL);   /* I-2 */	it->deadline = gz_pay_go_on_chain_by(r->cltv, pc->n, pc->A, pc->B, pc->M);   /* I-2 */
+node-i2-il-rec	core/node/chanpart.c	it->deadline = gz_pay_claim_date(r.cltv, c->tip, pc->n, pc->A, pc->B, pc->M, NULL);   /* I-2 */	it->deadline = gz_pay_go_on_chain_by(r.cltv, pc->n, pc->A, pc->B, pc->M);   /* I-2 */
+# untested node-i2-il-held: the held engine's saved-record path (RULE-IL:HELD_ENGINE_HOLDS) at the stand-in constants
+# gives the same date until the tip passes go_on_chain_by(h); no node test reaches a held engine that late. The
+# date's rule is gz_pay_claim_date's, killed by pay-i2-date and pay-i2-holds
+# untested node-i2-il-rec: the same for a record read back (gz_chp_il_claims_rec); covered as node-i2-il-held

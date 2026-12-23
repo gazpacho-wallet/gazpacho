@@ -37,9 +37,14 @@ expiring at X; member 1 withholds the preimage and the channel fails at X.
 The host is told nothing earlier is due, then at X the notice and the
 forcing in the same block (no lead for a failed channel); it publishes the
 path and its commitment with the HTLC, then its HTLC-timeout (member 1's
-signature, the host's, and an anchor child, as a package). The timeout is
-buried with M_host to spare by the host's upstream expiry U = X + 46 (H18 at
-d = 2); 144 blocks later (the lead, the rule switched off) it would miss U.
+signature, the host's, and an anchor child, as a package). Since claim
+safety's CE-1 (CLAIM-SAFETY.md 1.4; regtest CS-11a) the timeout carries
+nSequence D = 144: it is refused as non-BIP68-final at every tip from the
+commitment's confirmation until D blocks after it, whatever X, and accepted
+then. The host's upstream expiry therefore carries D too (payment.md's
+route hint, I-1): U = X + 46 + D (H18 at d = 2, plus D). The timeout is
+buried with M_host to spare by U; 144 blocks later (the lead, the rule
+switched off) it would miss U.
 The test passes only if all four hold.
 
 It starts its own regtest bitcoind (own datadir, a free RPC port on
@@ -68,6 +73,7 @@ LEAD = 144   # FORCE_NOTICE_LEAD, the lobby term's default
 A = 6
 M_HOST = 8
 HTLC = 10000
+D = 144      # CE-1: the claim delay, the host's HTLC-timeout's nSequence (channel.md 5.1)
 
 
 def free_port():
@@ -162,7 +168,7 @@ def scenario(node, tool, mode):
     ewd = tip0 + 150                                            # the wind-down ends here (notice after tip0)
     E = ewd + 190                                               # placement: E - E_wd = 190 >= 184 at d = 2
     X = tip0 + 6                                                # "failed": the HTLC's expiry and the failure
-    U = X + (2 + 3 + 1) * A + (B - 1) + M_HOST                  # the host's upstream expiry: H18 at d = 2
+    U = X + (2 + 3 + 1) * A + (B - 1) + M_HOST + D              # the host's upstream expiry: H18 at d = 2, plus D (I-1)
     nodes, payouts, depths, commit, sweep, htlc = [], [], {}, None, None, None
     for line in run([tool, "build", ftxid, str(vout), str(amount), str(E)] + ([str(X)] if failed else [])).splitlines():
         w = line.split()
@@ -258,10 +264,20 @@ def scenario(node, tool, mode):
                 assert node.rpc("sendrawtransaction", tx) == txid, txid
                 sent.append(txid)
         # the HTLC-timeout with its anchor child, once the commitment is in a block (its lock time X has passed)
-        if failed and "htlc_sent" not in seen and conf_height(node, commit["txid"]) is not None and tip >= X:
-            r = node.rpc("submitpackage", [htlc["tx"], htlc["child"]])
-            assert r.get("package_msg") == "success", r
-            seen["htlc_sent"] = tip
+        # CS-11a: non-final (BIP 68) until D blocks after the commitment, whatever X; tried at every tip
+        cc = conf_height(node, commit["txid"])
+        if failed and "htlc_sent" not in seen and cc is not None and tip >= X:
+            if tip + 1 < cc + D:
+                r = node.rpc("testmempoolaccept", [htlc["tx"], htlc["child"]])
+                assert not r[0]["allowed"] and r[0].get("reject-reason") == "non-BIP68-final", (tip, cc, r)
+                seen.setdefault("htlc_refused_first", tip)
+                seen["htlc_refused_last"] = tip
+                r = node.rpc("submitpackage", [htlc["tx"], htlc["child"]])
+                assert r.get("package_msg") != "success", (tip, r)
+            else:
+                r = node.rpc("submitpackage", [htlc["tx"], htlc["child"]])
+                assert r.get("package_msg") == "success", r
+                seen["htlc_sent"] = tip
         if failed and "htlc_sent" in seen and "htlc_conf" not in seen:
             hc = conf_height(node, htlc["txid"])
             if hc is not None:
@@ -298,9 +314,14 @@ def scenario(node, tool, mode):
         htx = node.rpc("getrawtransaction", htlc["txid"], True)
         assert htx["vin"][0]["txid"] == commit["txid"] and htx["vin"][0]["vout"] == int(htlc["vout"]), htx["vin"]
         assert htx["locktime"] == X and sats(htx["vout"][0]["value"]) == HTLC == int(htlc["amount"]), htx
+        cc = conf_height(node, commit["txid"])
+        assert seen["htlc_refused_first"] == cc and seen["htlc_refused_last"] == cc + D - 2, (seen, cc)   # CS-11a
+        assert seen["htlc_sent"] == cc + D - 1 and hc == cc + D, (seen, cc, hc)   # the first block it may enter
         assert hc + (B - 1) + M_HOST <= U, (hc, U)              # buried, M_host to spare, by the upstream expiry
         assert hc + LEAD + (B - 1) + M_HOST > U and hc + LEAD > U   # with the lead: not even mined by U
-        print(f"[failed] HTLC of {HTLC} offered to member 1, expiry X = {X}; upstream expiry U = X + 46 = {U}")
+        print(f"[failed] HTLC of {HTLC} offered to member 1, expiry X = {X}; upstream expiry U = X + 46 + D = {U}")
+        print(f"[failed] CS-11a: the commitment confirmed at {cc}; the HTLC-timeout (nSequence D = {D}) was refused "
+              f"non-BIP68-final at every tip from {cc} to {cc + D - 2}, accepted at {cc + D - 1}, mined at {hc}")
         print(f"[failed] channel failed at {X}: notice and forcing at {ft}, same block; path and commitment confirmed; "
               f"HTLC-timeout (package with its anchor child) confirmed at {hc}, buried by {hc + B - 1}, "
               f"+ M_host = {hc + B - 1 + M_HOST} <= U")
