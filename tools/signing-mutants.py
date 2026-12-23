@@ -185,10 +185,12 @@ RULES = {
     "PORT_KEEP_REVIVABLE": ("if (r->ever_partial) wipe_nonces(r);", "if (0) wipe_nonces(r);"),
     "ROUTE_ACK_NEEDS_BOTH": ("if (cfg->rebuilt_ack_on_keys && !cfg->close_on_keys) return GZ_ERR_ARGUMENT;", "{}"),
     "PORT_PARTIAL_MADE": ("if (e->keys_port) r->sg_partial = 1;", "(void)0;"),
-    # Equivalent since review of #329 (H1), so SURVIVOR in a signing run by design: wipe_secrets now runs only for a
-    # round that leaves memory (memset after it), is settled (resolve, abandoned, failed, aborted, the engine wiped),
-    # or was cancelled with no partial out (its secret nonces gone, it can make none), none of which is acked again; a round that may still be acked keeps its signer round and sg_partial
-    # (wipe_failed, PORT_KEEP_REVIVABLE). The line keeps "no handle, no partial made" true as hygiene.
+    # No ack routing depends on it since review of #329 (H1): wipe_secrets runs only for a round that leaves memory
+    # (memset after it), is settled (resolve, abandoned, failed, aborted, the engine wiped), or was cancelled with no
+    # partial out (its secret nonces gone, it can make none), none of which is acked again; a round that may still be
+    # acked keeps its signer round and sg_partial (wipe_failed, PORT_KEEP_REVIVABLE). The line keeps "no handle, no
+    # partial made" true in the round the engine shows (gz_sign_round_t); killed since 2026-12-23 by
+    # test_signing_port's test_port_settled_wipe, which reads a settled round's memory after the call.
     "PORT_WIPE_MADE": ("r->sg_partial = 0;", "(void)0;"),
     "ROUTE_OPEN": ("if (!via_port(e, r->def.purpose) || r->sg_handle) return 1;", "if (!PORT(e) || r->sg_handle) return 1;"),
     "ROUTE_ABORT": ("m.purpose = purpose;", "(void)purpose;"),

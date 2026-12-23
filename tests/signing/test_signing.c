@@ -4211,6 +4211,41 @@ static void test_port_honest(void)
     h_free(&h);
 }
 
+/* A member's round settled for good (gz_sign_resolve: Live, Abandoned, not live, Dead) stays in its slot but holds
+ * nothing of its signer round: read in the engine's memory after the call, its secret nonces are zero, it names no
+ * signer handle and no partial made by one (sg_handle, sg_partial: "no handle, no partial made"), and its signer
+ * round is closed in the signer (C6: the signer forgets it and wipes its nonces). Acked through the signer first
+ * (its partial made there, its finals given before the ack). RULE:PORT_WIPE_MADE RULE:PORT_CLOSE_ON_WIPE */
+static void test_port_settled_wipe(void)
+{
+    static const uint8_t ends[] = {GZ_SIGN_END_LIVE, GZ_SIGN_END_ABANDONED, GZ_SIGN_END_NOT_LIVE, GZ_SIGN_END_DEAD};
+    static const int states[] = {GZ_SIGN_ROUND_LIVE, GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_NOT_LIVE, GZ_SIGN_ROUND_DEAD};
+    for (size_t k = 0; k < sizeof ends; k++) {
+        harness_t h;
+        gz_action_list_t list;
+        uint8_t id[32];
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        const gz_sign_round_t *m = h_newest(&h, 1);
+        CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == 1);
+        CHECK(m && m->sg_handle != 0 && m->sg_partial && gz_sst_counts(W_SST[1]).finals > 0);
+        if (!m) { h_free(&h); continue; }
+        memcpy(id, m->id, 32);
+        uint32_t open0 = gz_sst_counts(W_SST[1]).open_now;
+        CHECK(open0 == 1);
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, id, ends[k], &list) == GZ_OK);
+        h_apply(&h, 1, &list);
+        m = h_find(&h, 1, id);
+        CHECK(m && (int)m->state == states[k]);
+        CHECK(m && port_zero(m->secnonce, sizeof m->secnonce) && port_zero(m->secnonce_serial, sizeof m->secnonce_serial));
+        CHECK(m && m->sg_handle == 0 && m->sg_partial == 0);            /* RULE:PORT_WIPE_MADE */
+        CHECK(gz_sst_counts(W_SST[1]).open_now == open0 - 1);
+        h_free(&h);
+    }
+}
+
 /* The member's signer refuses the round (its own checks), though the member's builder took it: the member
  * refuses with reason 1 and nothing of it leaves (no nonce, no partial, no ack), and its signer holds no
  * round. The host's own signer refusing: the host proposes nothing. */
@@ -4346,7 +4381,8 @@ int main(int argc, char **argv)
                    test_g2_member_release_order()));
 #ifdef W_SIGNER_PORT
     hook0 = W_KEY_HOOK_CALLS;
-    SECTION("port", (test_port_init(), test_port_honest(), test_port_refused(), test_port_faults(), test_port_own_key()));
+    SECTION("port", (test_port_init(), test_port_honest(), test_port_refused(), test_port_faults(), test_port_own_key(),
+                     test_port_settled_wipe()));
     hook_port = W_KEY_HOOK_CALLS - hook0;
 #endif
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
