@@ -587,6 +587,8 @@ if(Python3_FOUND)
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
   # tools/core-floor.py: a node below Bitcoin Core 29.2 (CVE-2025-62861) fails every regtest run; on stand-in bitcoinds
   add_test(NAME core_floor COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_core_floor.py)
+  # tools/presign/model.py: the pre-signing map's model self-checks, and PRESIGN-MAP.md's section 3 tables are its output
+  add_test(NAME presign_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_presign.py)
   # The mutant lists' per-feature folders (LIST.d/*.txt after LIST.txt): every tool's loader, close-rules.py and
   # tools/deep-checks.py read them, in order, refusing a stray file; on throwaway trees, nothing built
   add_test(NAME mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_lists.py)
@@ -606,6 +608,11 @@ if(Python3_FOUND)
   # exactly one shard, the shards' manifests checked, the committed weights within 30 minutes a shard at 4
   # shards; stand-in ctest and valgrind, nothing built
   add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
+  # CI's MemorySanitizer shards by measured time (tools/msan-shard.py, tools/msan-weights.json): each test in
+  # exactly one shard, a fixture's tests together, the manifests checked, the committed weights within 20 minutes
+  # of tests a shard at ci.yml's shard count, the required "clang MemorySanitizer" aggregating them; a stand-in
+  # ctest, nothing built
+  add_test(NAME msan_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_msan_shards.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
@@ -614,6 +621,11 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # CI's review check for changes to CI and the hostile suite's guards (tools/check-ci-change-label.py; review B of
+  # #358, M-R6, M-R8): a fake changed-files list with and without an approved head, the commit status
+  # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),
+  # pull request and merge group events against a stand-in GitHub API, and its step in ci.yml; nothing built
+  add_test(NAME ci_change_label COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_ci_change_label.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
   # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
   # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)
@@ -645,6 +657,10 @@ if(Python3_FOUND)
   # The decision tools (tools/decisions/: decgate, regdoc, dectrack) on made-up fixtures: labels found, the register's
   # gaps named, rows built in its format and appended only on request, never inside a git tree; a stand-in gh
   add_test(NAME decision_tools COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_decisions.py)
+  # The after-1.0 register (docs/AFTER-1.0.md): a pull request's decision lines that defer something name an AF
+  # row the register holds, and the register's own rows are numbered, sourced and given a status (tools/afterlist);
+  # throwaway registers and bodies, then this tree's register; nothing built, no network
+  add_test(NAME afterlist_check COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_afterlist.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.

@@ -22,6 +22,7 @@
 #define GZ_CH_STANDIN_A 6u
 #define GZ_CH_STANDIN_B 3u
 #define GZ_CH_STANDIN_M 14u
+#define GZ_CH_STANDIN_M_HOST 8u   /* M_safe + M_lag (exit.md 4.3) */
 
 /* No end height known: every tip the engine is given (one at least, the node
  * gives none before it knows the tip) is at or past it, so no payment is kept. */
@@ -38,6 +39,23 @@ static inline uint32_t gz_ch_final_delta(uint32_t depth, uint32_t A, uint32_t B,
 static inline uint32_t gz_ch_standin_delta(uint32_t max_depth)
 {
     return gz_ch_final_delta(max_depth, GZ_CH_STANDIN_A, GZ_CH_STANDIN_B, GZ_CH_STANDIN_M);
+}
+
+/* L8a (I-2, fix round 1; payment.md section 0): the acceptance floor, the
+ * host's own delta toward the member at M_host (exit.md H18) plus the release
+ * margin A: (n + 1)·A + (B − 1) + M_host + A, n = d + 3. The member's last
+ * commit or release is then A blocks before the host's forced-exit date
+ * toward it, go_on_chain_by(h) at M_host (PM-13). */
+static inline uint32_t gz_ch_accept_delta(uint32_t depth, uint32_t A, uint32_t B, uint32_t M_host)
+{
+    return gz_ch_final_delta(depth, A, B, M_host) + A;
+}
+
+/* The stand-in floor for a member at most `max_depth` deep (at signet's
+ * constants it equals gz_ch_standin_delta: M = M_host + A). */
+static inline uint32_t gz_ch_standin_accept_delta(uint32_t max_depth)
+{
+    return gz_ch_accept_delta(max_depth, GZ_CH_STANDIN_A, GZ_CH_STANDIN_B, GZ_CH_STANDIN_M_HOST);
 }
 
 #endif

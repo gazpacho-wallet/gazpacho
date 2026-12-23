@@ -1,7 +1,9 @@
 /* A KDF helper that fails (spec 8.4, test 14): GZ_SC_BAD=crash (the
  * default) aborts after reading the request; short answers 3 bytes and exits
  * 0; exit1 answers in full and exits 1; garbage answers status 9; hang never
- * answers; linger answers "ok" in full and then never exits (review A, L3). */
+ * answers; linger answers "ok" in full and then never exits (review A, L3);
+ * early answers "ok" in full after the request's head alone and exits 0 (a
+ * key that cannot come from the passphrase). */
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +27,8 @@ int main(void)
     }
     if (strcmp(mode, "short") == 0)
         return write(0, ans, 3) == 3 ? 0 : 2;
+    if (strcmp(mode, "early") == 0)
+        return write(0, ans, sizeof ans) == (ssize_t)sizeof ans ? 0 : 2;
     if (strcmp(mode, "garbage") == 0) {
         ans[0] = 9;
         return write(0, ans, sizeof ans) == (ssize_t)sizeof ans ? 0 : 2;

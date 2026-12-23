@@ -7,7 +7,8 @@
  * decisions (2026-12-07).
  *
  * Built again as test_signer_chan_sign_offN with rule N off
- * (gazpacho/channel_rules.h: 8 CH1, 9 NONCE_ONCE, 10 REVEAL), where it runs
+ * (gazpacho/channel_rules.h: 8 CH1, 9 NONCE_ONCE, 10 REVEAL, 35 CLAIM_DELAY,
+ * the last with the channel's sources compiled in too), where it runs
  * that rule's scenario only and asserts the loss the rule prevents. */
 #include "internal.h"
 #include "gazpacho/channel_rules.h"
@@ -676,6 +677,220 @@ static void htlc_sigs(void)
     CHECK(memcmp(s.txid, c.txid, 32) == 0);
 }
 
+/* ---- SG-1 (CLAIM-SAFETY 1.4, 9.7): the member signs the host's HTLC-timeout
+ * of a payment to it only with nSequence D, its own ---- */
+static void sg1_claim_delay(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t ht[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st, var;
+    gz_sg_ch_signed_t s, zero;
+    uint8_t vn[66];
+    uint32_t nh = 0, i, timeouts = 0;
+    /* GZ_CH_CLAIM_DELAY_LEGACY (1) first: a state built before CE-1, restored from an old journal (#354,
+     * rev354d-a H1): the member signs nothing new for it */
+    static const uint32_t bad[] = {GZ_CH_CLAIM_DELAY_LEGACY, 2, GZ_CH_CLAIM_DELAY_MIN - 1, 143, 145, 288};
+    fresh_world();
+    CHECK(W.member.sg->cfg.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* the configuration's 0: the default */
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 2;
+    st.htlcs[0].amount = 50000;   /* to the member: the host's HTLC-timeout on its commitment */
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    st.htlcs[0].payment_hash[0] = 1;
+    st.htlcs[1].amount = 30000;   /* from the member: the host's HTLC-success */
+    st.htlcs[1].cltv_expiry = 900;
+    st.htlcs[1].payment_hash[0] = 2;
+    points(&st, 0, 0);
+    memset(&zero, 0, sizeof zero);
+    /* another D in the state: refused before anything is signed, nothing used up (CN-13: n is still free) */
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        var = st;
+        var.claim_delay = (uint16_t)bad[i];
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 0, vn, &s) == GZ_SG_E_CLAIM);   /* Kills sg1-state */
+        CHECK(memcmp(&s, &zero, sizeof s) == 0);
+    }
+    /* the default: signed, and the signatures are over the transactions with nSequence D */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2 && s.n_htlc == 2);
+    CHECK(gz_ch_check_htlc_sigs(ctx, &c, ht, nh, (const uint8_t(*)[64])s.htlc_sig, s.n_htlc) == GZ_CH_OK);
+    for (i = 0; i < nh; i++) {
+        CHECK(memcmp(s.htlc_txid[i], ht[i].txid, 32) == 0);
+        if (ht[i].is_success) {
+            CHECK(ht[i].tx.in[0].sequence == 1);
+            continue;
+        }
+        timeouts++;
+        CHECK(ht[i].tx.in[0].sequence == GZ_CH_CLAIM_DELAY_DEFAULT);
+    }
+    CHECK(timeouts == 1);
+    /* the member's signature on the timeout does not sign the same transaction at nSequence 1 */
+    {
+        static gz_ch_htlc_tx_t one[1];
+        for (i = 0; i < nh && ht[i].is_success; i++) {}
+        CHECK(i < nh);
+        one[0] = ht[i];
+        one[0].tx.in[0].sequence = 1;
+        CHECK(gz_ch_sighash(&one[0].tx, &one[0].spent, 0, 0x01, one[0].leaf_hash, one[0].sighash) == GZ_CH_OK);
+        CHECK(gz_ch_htlc_sig_check(ctx, &one[0], c.remote_htlc, s.htlc_sig[i], 64) == GZ_CH_E_SIG);
+    }
+    /* the host's signer signing the member's commitment is not concerned: D is the member's check */
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    var = st;
+    var.claim_delay = 288;
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &var, 0, vn, &s) == GZ_SG_OK);
+    /* a member signer configured with D = 288 signs only 288 */
+    fresh_world();
+    W.member.sg->cfg.claim_delay = 288;
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_CLAIM);   /* 0: the default, 144 */
+    var = st;
+    var.claim_delay = 288;
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 0, vn, &s) == GZ_SG_OK);
+    /* the configuration: 0 the default, MIN to MAX, nothing else; never from a caller */
+    {
+        gz_signer_t *x = malloc(gz_signer_size());
+        gz_sg_config_t cf;
+        CHECK(x != NULL);
+        if (!x) return;
+        memset(&cf, 0, sizeof cf);
+        cf.secp = ctx;
+        cf.role = GZ_SG_ROLE_MEMBER;
+        cf.network = GZW_NET_REGTEST;
+        cf.max_feerate = 1000;
+        cf.seed.seed = chw_seed_fn;
+        cf.seed.ctx = &W.member.seed;
+        cf.random.fill = chw_fill;
+        cf.random.ctx = &W.member.rnd;
+        cf.claim_delay = GZ_CH_CLAIM_DELAY_MIN - 1;
+        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_E_ARG);   /* Kills sg1-config */
+        cf.claim_delay = GZ_CH_CLAIM_DELAY_MAX + 1;
+        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_E_ARG);
+        cf.claim_delay = GZ_CH_CLAIM_DELAY_MIN;
+        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_OK && x->cfg.claim_delay == GZ_CH_CLAIM_DELAY_MIN);
+        gz_signer_wipe(x);
+        cf.claim_delay = 0;
+        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_OK && x->cfg.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);
+        gz_signer_wipe(x);
+        free(x);
+    }
+}
+
+/* ---- CE-4, SG-2 (CLAIM-SAFETY 5.1, 9.7; RULE-SG:CLAIM_LADDER): the member's
+ * claim ladder on the host commitment it last signed, built, judged and
+ * signed in the signer; every refusal signs nothing ---- */
+static gz_sg_ch_claim_t claims[GZ_CH_CLAIM_MAX_RUNGS];
+static gz_ch_claim_rung_t rungs[GZ_CH_CLAIM_MAX_RUNGS];
+
+static int claims_zero(void)
+{
+    static const gz_sg_ch_claim_t z;
+    uint32_t i;
+    for (i = 0; i < GZ_CH_CLAIM_MAX_RUNGS; i++)
+        if (memcmp(&claims[i], &z, sizeof z) != 0) return 0;
+    return 1;
+}
+
+/* A refused claim request: GZ_SG_E_CLAIM (or `want`), no rung, nothing written. */
+static int claim_refused(const gz_ch_state_t *st, uint64_t n, uint32_t htlc, const uint8_t pre[32], gz_sg_err_t want)
+{
+    uint32_t k = 99;
+    gz_sg_err_t e = gz_sg_ch_claims(W.member.sg, W.member.h, st, n, htlc, pre, claims, &k);
+    return e == want && k == 0 && claims_zero();
+}
+
+static void sg2_claims(void)
+{
+    static gz_ch_commit_t c;
+    gz_ch_state_t st, var;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], pre[32], pre1[32], pre2[32];
+    uint32_t k = 0, n = 0, i;
+    memset(pre, 7, 32);
+    memset(pre1, 8, 32);
+    memset(pre2, 9, 32);
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 3;
+    st.htlcs[0].amount = 50000;   /* to the member: the ladder's payment */
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+    st.htlcs[1].amount = 30000;   /* from the member */
+    st.htlcs[1].cltv_expiry = 900;
+    gz_ch_sha256(pre1, 32, st.htlcs[1].payment_hash);
+    st.htlcs[2].amount = 1000;    /* to the member, trimmed: no output, no ladder */
+    st.htlcs[2].cltv_expiry = 900;
+    st.htlcs[2].offered_by_host = 1;
+    gz_ch_sha256(pre2, 32, st.htlcs[2].payment_hash);
+    points(&st, 0, 0);
+    /* nothing signed of the host's yet: no ladder */
+    CHECK(claim_refused(&st, 0, 0, pre, GZ_SG_E_CLAIM));
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK);
+    /* the ladder: as the channel builds it, each rung signed by the member's HTLC key at pcp_host */
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK && memcmp(c.txid, s.txid, 32) == 0);
+    CHECK(gz_ch_claim_ladder(ctx, &st, &c, 0, W.payout, 34, rungs, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_OK);
+    CHECK(k == 21 && n == k);
+    for (i = 0; i < k && i < n; i++) {
+        static uint8_t raw[GZ_SG_CH_CLAIM_RAW];
+        gz_ch_claim_rung_t r = rungs[i];
+        size_t len = 0;
+        /* the signature, the witness's first item: after version, marker, flag, the input, the output */
+        const size_t at = 4 + 2 + 1 + 32 + 4 + 1 + 4 + 1 + 8 + 1 + 34 + 1 + 1;
+        CHECK(claims[i].rung == i && claims[i].n_rungs == k && claims[i].lock == r.lock && claims[i].lock == 1 + 2 * i);
+        CHECK(claims[i].fee == r.fee && claims[i].vsize == r.vsize && memcmp(claims[i].txid, r.txid, 32) == 0);
+        CHECK(claims[i].len > at + 64 && claims[i].raw[at - 1] == 64);
+        /* it finalizes the channel's own rung (gz_ch_claim_finalize verifies under the leaf's key) */
+        CHECK(gz_ch_claim_finalize(ctx, &r, claims[i].raw + at, pre) == GZ_CH_OK);
+        CHECK(gz_ch_tx_serialize(&r.tx, 1, raw, sizeof raw, &len) == GZ_CH_OK);
+        CHECK(len == claims[i].len && memcmp(raw, claims[i].raw, len) == 0);
+        /* CS-15: the member's payout script, and the top's fee p - 330 */
+        CHECK(r.tx.out[0].len == 34 && memcmp(r.tx.out[0].script, W.payout, 34) == 0);
+    }
+    CHECK(k > 0 && claims[k - 1].fee == 50000 - 330);
+    /* SG-2's refusals, each signing nothing */
+    {
+        uint8_t bad[32];
+        memcpy(bad, pre, 32);
+        bad[31] ^= 1;
+        CHECK(claim_refused(&st, 0, 0, bad, GZ_SG_E_CLAIM));     /* Kills sg2-secret */
+        CHECK(claim_refused(&st, 0, 1, pre1, GZ_SG_E_CLAIM));    /* the member's own payment */
+        CHECK(claim_refused(&st, 0, 2, pre2, GZ_SG_E_CLAIM));    /* trimmed */
+        CHECK(claim_refused(&st, 0, 3, pre, GZ_SG_E_CLAIM));     /* no such payment */
+        CHECK(claim_refused(&st, 1, 0, pre, GZ_SG_E_CLAIM));     /* a number not signed; Kills sg2-number */
+        var = st;
+        var.claim_delay = 288;                                  /* SG-1: another D */
+        CHECK(claim_refused(&var, 0, 0, pre, GZ_SG_E_CLAIM));   /* Kills sg2-delay */
+        var = st;
+        var.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;             /* a state built before CE-1: not claim-safe */
+        CHECK(claim_refused(&var, 0, 0, pre, GZ_SG_E_CLAIM));
+        var = st;
+        var.member_balance -= 1000;                             /* not the commitment signed at 0 */
+        CHECK(claim_refused(&var, 0, 0, pre, GZ_SG_E_CLAIM));   /* Kills sg2-txid */
+        CHECK(gz_sg_ch_claims(W.host.sg, W.host.h, &st, 0, 0, pre, claims, &k) == GZ_SG_E_KIND && k == 0);   /* Kills sg2-role */
+        CHECK(claim_refused(NULL, 0, 0, pre, GZ_SG_E_ARG));
+        CHECK(claim_refused(&st, 0, 0, NULL, GZ_SG_E_ARG));
+    }
+    /* once the member has signed the host's next commitment, the older one gets no ladder */
+    var = st;
+    var.htlcs[0].cltv_expiry = 801;
+    memcpy(var.pcp_host, host_point[1], 33);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 1, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 1, vn, &s) == GZ_SG_OK);
+    CHECK(claim_refused(&st, 0, 0, pre, GZ_SG_E_CLAIM));
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &var, 1, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
+    /* the signer's scratch is left zero */
+    {
+        static const gz_ch_claim_rung_t z;
+        CHECK(memcmp(&W.member.sg->ch_claim[0], &z, sizeof z) == 0);
+    }
+}
+
 /* ---- refusals: frozen, wrong role, foreign basepoints ---- */
 static void refusals(void)
 {
@@ -712,6 +927,59 @@ static void refusals(void)
  * or a form no factory has is refused by every signing operation, with no
  * signature, no nonce used and no number taken. Not part of rule 8 (CH-1):
  * built and run in the CH1-off build as well. */
+#if GZ_CH_RULE_OFF == 0 || GZ_CH_RULE_OFF == 35 /* GZ_CH_RULE_CLAIM_DELAY */
+/* RULE-SG:CLAIM_DELAY_TX (SG-1): every host HTLC-timeout as built carries
+ * the signer's D before the member signs it. With rule 35 off the channel
+ * builder leaves the host's timeout at nSequence 1 while the state names the
+ * signer's own D: only this check stands between the member and a timeout
+ * the host may confirm at once, and it refuses with nothing signed and the
+ * number still free. Built on (rule 0), the same state is signed with D on
+ * the timeout. (Fix round 1 of #354: review A L-2, review B L-2.) */
+static void sg1_claim_delay_tx(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t ht[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st, none;
+    gz_sg_ch_signed_t s, zero;
+    uint8_t vn[66];
+    uint32_t nh = 0, i, timeouts = 0;
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    none = st;
+    st.n_htlcs = 2;
+    st.htlcs[0].amount = 50000;   /* to the member: the host's HTLC-timeout */
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    st.htlcs[0].payment_hash[0] = 1;
+    st.htlcs[1].amount = 30000;   /* from the member: the host's HTLC-success */
+    st.htlcs[1].cltv_expiry = 900;
+    st.htlcs[1].payment_hash[0] = 2;
+    points(&st, 0, 0);
+    points(&none, 0, 0);
+    memset(&zero, 0, sizeof zero);
+    CHECK(gz_ch_claim_delay(st.claim_delay) == W.member.sg->cfg.claim_delay);   /* RULE-SG:CLAIM_DELAY passes */
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2);
+    for (i = 0; i < nh; i++) {
+        if (ht[i].is_success) continue;
+        timeouts++;
+        CHECK(ht[i].tx.in[0].sequence == (GZ_CH_RULE(GZ_CH_RULE_CLAIM_DELAY) ? GZ_CH_CLAIM_DELAY_DEFAULT : 1u));
+    }
+    CHECK(timeouts == 1);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    if (GZ_CH_RULE(GZ_CH_RULE_CLAIM_DELAY)) {
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 2);
+        return;
+    }
+    /* rule off: the timeout at nSequence 1 is refused, nothing signed; Kills sg1-tx */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_CLAIM);
+    CHECK(memcmp(&s, &zero, sizeof s) == 0);
+    /* the refusal is that transaction's: the same number without the payment
+     * to the member (no timeout) is still free and signed */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &none, 0, vn, &s) == GZ_SG_OK);
+}
+#endif
+
 #if GZ_CH_RULE_OFF == 0 || GZ_CH_RULE_OFF == 8 /* GZ_CH_RULE_CH1 */
 static void cn_1b_pair(void)
 {
@@ -920,6 +1188,9 @@ int main(void)
     v_ch_10();
     sim_ch_7();
     htlc_sigs();
+    sg1_claim_delay();
+    sg1_claim_delay_tx();
+    sg2_claims();
     refusals();
     rule_ch1();
     rule_nonce_once();
@@ -935,6 +1206,9 @@ int main(void)
 #endif
         break;
     case GZ_CH_RULE_NONCE_ONCE: rule_nonce_once(); break;
+#if GZ_CH_RULE_OFF == 35
+    case GZ_CH_RULE_CLAIM_DELAY: sg1_claim_delay_tx(); break;
+#endif
     case GZ_CH_RULE_REVEAL:
         rule_reveal();
         rule_reveal_point();

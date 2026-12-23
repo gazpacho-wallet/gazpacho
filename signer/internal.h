@@ -200,6 +200,7 @@ struct gz_signer {
     uint64_t ch_counter;                 /* session_id32's in-memory counter (signing-round.md 8) */
     gz_ch_penalty_t ch_pen[GZ_CH_MAX_PENALTY];   /* gz_sg_ch_penalties' builds, zero between calls */
     gz_ch_penalty_scratch_t ch_pen_sc;   /* gz_ch_penalties' work space, zero between calls */
+    gz_ch_claim_rung_t ch_claim[GZ_CH_CLAIM_MAX_RUNGS];   /* gz_sg_ch_claims' builds, zero between calls */
     /* row 170: the signer's own context, its illegal-argument callback's
      * count (for status) and the per-request flag every round operation
      * checks after its last library call */

@@ -49,6 +49,9 @@ static secp256k1_context *ctx;
 #define AMT_EXT 30000000ull     /* 30,000 sat from a public payer */
 #define FEE_IN 30000ull         /* the terms' 1,000 ppm (PW-D4) */
 #define RECV_SAT 29970u
+/* Δ_ext = A + (B − 1) + M_host + K_node = 26, plus D (CE-1, PW-12; claim safety, job claim1): 170; c_ext = c_m 58 (I-2: PM-2's window + M_host + 2A, not M; at signet's M the value before I-2) + Δ_ext */
+#define DELTA_EXT (26u + SP_D)
+#define C_EXT (58u + DELTA_EXT)
 
 /* tools/spec-vectors.py section PW: test_key("host") (the host's long-term key) */
 #define HOST_SEC "a2b76dc0ece912aa1bab120a5fbec3f96915b7bfca5ef87d67054cde99fa7861"
@@ -661,7 +664,7 @@ static const gz_pay_xhold_t *ask_hold(gz_pw_hold_req_t *req)
     CHECK(X->S.out->n == 2 && X->S.out->act[1].kind == GZ_PAY_ACT_RETURN);
     sp_run(&X->S, &X->S.payee);
     CHECK(X->S.payee.jp->inv[0].used && X->S.payee.jp->inv[0].kind == 1 && X->S.payee.jp->inv[0].amount_msat == RECV_SAT * 1000ull);
-    CHECK(req->c_m == 58u && req->amt_ext_msat == AMT_EXT);
+    CHECK(req->c_m == 58u && req->amt_ext_msat == AMT_EXT);   /* PM-2's c, window + M_host + 2A (I-2) */
     CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, req, &refusal, X->S.out) == GZ_PAY_OK);
     CHECK(X->S.out->n == 1 && X->S.out->act[0].records == GZ_PAY_REC_EXT_HOLD);
     sp_run(&X->S, &X->S.host);
@@ -702,12 +705,12 @@ static const gz_pay_xhold_t *received(gz_pw_hold_req_t *req)
     const gz_pay_xhold_t *h = ask_hold(req);
     gz_pw_hold_inv_t hi;
     uint8_t why = 0;
-    CHECK(h && h->state == GZ_PAY_XH_OPEN && h->c_ext == 84u && h->fee_in_msat == FEE_IN);
+    CHECK(h && h->state == GZ_PAY_XH_OPEN && h->c_ext == C_EXT && h->fee_in_msat == FEE_IN);   /* Kills pay-ext-d */
     hi = host_answer(h);
     CHECK(member_accept(&hi, &why) == GZ_PAY_OK);
     CHECK(X->S.payee.jp->inv[0].ext_ok && strcmp(X->S.payee.jp->inv[0].ext_str, h->inv) == 0);
     /* a public payer pays: the lowest expiry c_ext + 3 blocks ahead */
-    fn_hold_paid(&X->f, req->payment_hash, AMT_EXT, X->S.tip + 84u + 3u);
+    fn_hold_paid(&X->f, req->payment_hash, AMT_EXT, X->S.tip + C_EXT + 3u);
     return h;
 }
 
@@ -721,7 +724,7 @@ static void settled_once(const gz_pw_hold_req_t *req)
     CHECK(sp_bal(&X->S.payee, 0) == RECV_SAT);                                 /* member +29,970; host's side −29,970 */
     CHECK((int64_t)X->f.node - (int64_t)RECV_SAT * 1000 == (int64_t)FEE_IN);   /* host net +30 sat */
     CHECK(h->h_ext == X->S.tip + 87u - 0u || h->h_ext > 0);
-    CHECK(h->h_out == h->h_ext - 26u);
+    CHECK(h->h_out == h->h_ext - DELTA_EXT);
     CHECK(gz_pay_view_received(X->S.payee.pay, req->payment_hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE);
 }
 
@@ -833,11 +836,11 @@ static void sim_w14_cancel(void)
             CHECK(member_accept(&hi, &why) == GZ_PAY_OK);
         }
         if (k == 0) {
-            fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 83u);   /* h_out = tip + 57 < tip + c_m */
+            fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + C_EXT - 1u);   /* h_out = tip + 57 < tip + c_m */
             CHECK(sp_sync(&X->S) == 0);
         } else {
             each_cfg(&X->S.host, SP_B, cfg_conn, 0);   /* the member is offline */
-            fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 87u);
+            fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + C_EXT + 3u);
             CHECK(sp_sync(&X->S) == 0);
             CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED);   /* held, within hold_max_s */
             set_now(X->S.now + 61u);
@@ -1042,6 +1045,99 @@ static void member_refusals(void)
     xs_free();
 }
 
+/* D-claim1-10 [CRITICAL] (fix round 1 of #354, M-2): Δ_ext carries D, and
+ * C_EXT_MAX (288) is kept, so a hold request whose c_ext = c_m + 26 + D
+ * passes 288 is refused: GZ_PW_REFUSE_AMOUNT, nothing sent, nothing asked of
+ * the node. Never a hold taken with a delta short of D. The c_m values are
+ * CLAIM-SAFETY 9.6's real factory: (a) PM-2 before I-2, 204; (b′) 9.6's 52;
+ * the code's own c since I-2 (claim safety part 2, fix round 1) for T1-4,
+ * the solo tree and the deepest tree; and signet's 58. The channel's D is set on
+ * the host's engine for each request and put back. */
+static uint32_t xd_tag;
+
+static int xd_refused(const gz_pw_hold_req_t *req, uint32_t c_m, uint16_t d)
+{
+    gz_che_t *e = X->S.host.pay->cfg.ch[SP_B].e;
+    uint16_t keep = e->cfg.base.claim_delay;
+    gz_pw_hold_req_t bad = *req;
+    int holds = X->f.n_holds;
+    uint8_t refusal = 0;
+    int ok;
+    bad.payment_hash[1] ^= (uint8_t)++xd_tag;
+    bad.c_m = c_m;
+    e->cfg.base.claim_delay = d;
+    ok = gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
+         refusal == GZ_PW_REFUSE_AMOUNT && X->S.out->n == 0;
+    e->cfg.base.claim_delay = keep;
+    CHECK(sp_sync(&X->S) == 0);
+    return ok && X->f.n_holds == holds && gz_pay_ext_hold_answer(X->S.host.pay, bad.payment_hash) == NULL;
+}
+
+/* taken: the hold's c_ext is c_m + 26 + D, the whole delta */
+static int xd_taken(const gz_pw_hold_req_t *req, uint32_t c_m, uint16_t d, uint32_t c_ext)
+{
+    gz_che_t *e = X->S.host.pay->cfg.ch[SP_B].e;
+    uint16_t keep = e->cfg.base.claim_delay;
+    gz_pw_hold_req_t ok = *req;
+    const gz_pay_xhold_t *h;
+    int holds = X->f.n_holds;
+    uint8_t refusal = 0;
+    int r;
+    ok.payment_hash[1] ^= (uint8_t)++xd_tag;
+    ok.c_m = c_m;
+    e->cfg.base.claim_delay = d;
+    r = gz_pay_ext_hold_request(X->S.host.pay, SP_B, &ok, &refusal, X->S.out) == GZ_PAY_OK;
+    if (r) sp_run(&X->S, &X->S.host);
+    e->cfg.base.claim_delay = keep;
+    CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, ok.payment_hash);
+    return r && X->f.n_holds == holds + 1 && h && h->c_ext == c_ext && c_ext == c_m + 26u + d;
+}
+
+static void hold_claim_delay(void)
+{
+    gz_pw_hold_req_t req;
+    const gz_pay_xhold_t *h;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    CHECK(SP_D == 144 && DELTA_EXT == 170 && GZ_PW_C_EXT_MAX == 288);
+    /* I-2 (fix round 1): the member's c_m is PM-2's c, window + M_host + 2A,
+     * not M: 58 at signet's d = 2 (M = M_host + A there, so as before I-2):
+     * c_ext = 58 + 26 + 144 = 228, taken */
+    h = ask_hold(&req);
+    CHECK(req.c_m == gz_pay_invoice_c(SP_N, SP_A_, SP_B_, SP_MH) && req.c_m == 58u);
+    CHECK(h && h->state == GZ_PAY_XH_OPEN && h->c_ext == 228u && X->f.n_holds == 1);   /* Kills pay-i2-c. */
+    /* (a), the real factory before I-2: c_m 204 (CLAIM-SAFETY 9.6), and T1-4's
+     * own 196 = 38 + 152 + 6 */
+    CHECK(xd_refused(&req, 204, 144));   /* 204 + 26 + 144 = 374 > 288: refused at D = 144 too */
+    CHECK(xd_refused(&req, 204, 288));   /* 204 + 26 + 288 = 518 */
+    CHECK(xd_refused(&req, 38 + 152 + 6, 144));   /* 366 */
+    /* I-2, from the code's own c at the real factory's A 6, B 3, M_host 8
+     * (M_spike no longer in c; the release margin A and FINAL_SLACK in it):
+     * T1-4 (n = 5) 58, the solo tree (n = d + 1 = 3) 46, the deepest tree the
+     * program takes (d = 8, n = 11) 94 */
+    CHECK(gz_pay_invoice_c(5, 6, 3, 8) == 58u && gz_pay_invoice_c(3, 6, 3, 8) == 46u &&
+          gz_pay_invoice_c(11, 6, 3, 8) == 94u);
+    CHECK(xd_taken(&req, 46, 144, 216));   /* solo: 46 + 26 + 144 */
+    CHECK(xd_taken(&req, 94, 144, 264));   /* the deepest tree, 24 blocks under C_EXT_MAX */
+    CHECK(xd_taken(&req, 118, 144, 288));  /* the largest c_m that fits at D = 144 */
+    CHECK(xd_refused(&req, 119, 144));
+    /* D = 288 still refuses every one (D-claim1-10, D-claim2-2: C_EXT_MAX is
+     * the owner's) */
+    CHECK(xd_refused(&req, 46, 288));      /* 360 */
+    CHECK(xd_refused(&req, 94, 288));      /* 408 */
+    /* signet c_m 58 at D = 288, and the least c_m: D = 288 refuses every external receive */
+    CHECK(xd_refused(&req, 58, 288));   /* 372 */
+    CHECK(xd_refused(&req, 1, 288));    /* 1 + 26 + 288 = 315 */
+    /* the edge, D counted whole: 58 + 26 + 204 = 288 taken, D = 205 refused */
+    CHECK(xd_taken(&req, 58, 204, 288));   /* Kills pay-ext-chan-d */
+    CHECK(xd_refused(&req, 58, 205));
+    /* a D the channel refuses (below 36): refused, never Δ_ext without D */
+    CHECK(xd_refused(&req, 58, GZ_CH_CLAIM_DELAY_MIN - 1));
+    CHECK(xd_refused(&req, 1, 1));   /* Kills pay-ext-refused */
+    CHECK(X->f.n_holds == 5);   /* the first, 216, 264, 288 (118), 288 (58 at D = 204) */
+    xs_free();
+}
+
 /* PW-12: hold requests the host refuses, and one asked twice. */
 static void hold_refusals(void)
 {
@@ -1068,10 +1164,10 @@ static void hold_refusals(void)
     bad.amt_ext_msat = AMT_EXT + 1u;
     CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
           refusal == GZ_PW_REFUSE_AMOUNT && X->S.out->n == 0);
-    /* c_ext = c_m + 26 above C_EXT_MAX (288): c_m 263 */
+    /* c_ext = c_m + Δ_ext above C_EXT_MAX (288): c_m 119 */
     bad = req;
     bad.payment_hash[0] ^= 2;
-    bad.c_m = GZ_PW_C_EXT_MAX - 26u + 1u;
+    bad.c_m = GZ_PW_C_EXT_MAX - DELTA_EXT + 1u;
     CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
           refusal == GZ_PW_REFUSE_AMOUNT && X->S.out->n == 0);
     /* the member's channel past host_stop_credit, or another channel's id:
@@ -1098,7 +1194,7 @@ static void hold_refusals(void)
     CHECK(X->f.n_holds == 1);
     bad = req;
     bad.payment_hash[0] ^= 2;
-    bad.c_m = GZ_PW_C_EXT_MAX - 26u;   /* 262: exactly 288, taken */
+    bad.c_m = GZ_PW_C_EXT_MAX - DELTA_EXT;   /* 118: exactly 288, taken */
     CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_OK);
     sp_run(&X->S, &X->S.host);
     CHECK(sp_sync(&X->S) == 0 && X->f.n_holds == 2);
@@ -1207,7 +1303,7 @@ static void hold_lost_offer(void)
                 CHECK(h->readded);
             } else {
                 /* the chain moved: h_ext − Δ_ext < tip + c_m, L8 cannot pass */
-                set_tip(h->h_ext - 26u - 58u + 1u);
+                set_tip(h->h_ext - DELTA_EXT - 58u + 1u);
             }
             CHECK(sp_sync(&X->S) == 0);
             h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
@@ -1285,7 +1381,7 @@ static void hold_and_forward(void)
         else CHECK(sp_tick(&X->S, &X->S.host) >= 0);
     }
     CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
-    fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 84u + 3u);   /* the public payer pays now */
+    fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + C_EXT + 3u);   /* the public payer pays now */
     CHECK(sp_sync(&X->S) == 0);
     CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 2);
     /* the forward: fulfilled upstream, the payer paid 10,000 sat + 10 sat fee */
@@ -1351,7 +1447,7 @@ static void hold_hash_forward(void)
         CHECK(sp_pay(&X->S, 2, &inv, 1000000, &why) == GZ_PAY_OK);
         fwd_add_first();
         if (k == 0) {
-            fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 84u + 3u);
+            fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + C_EXT + 3u);
             for (j = 0; j < 64 && sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) < 2; j++) CHECK(sp_tick(&X->S, &X->S.host) >= 0);
             CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 2);
             CHECK(X->real.cancel(X->real.ctx, req.payment_hash, &cls) == 0);   /* the node gives up before any settle */
@@ -1444,9 +1540,9 @@ static void sim_w8_unsigned(void)
     CHECK(h && h->state == GZ_PAY_XH_OPEN);
     X->S.payee.crashed = 1;   /* the member gone: nothing it receives is answered */
     X->S.payee.silent = 1;
-    fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 200u);
+    fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 200u + SP_D);
     c = &X->S.host.pay->cfg.ch[SP_B];
-    by = X->S.tip + 200u - 26u - gz_pay_final_delta(c->n, c->A, c->B, c->M_host);
+    by = X->S.tip + 200u + SP_D - DELTA_EXT - gz_pay_final_delta(c->n, c->A, c->B, c->M_host);
     set_tip(by);
     X->f.info.tip = by;
     CHECK(sp_tick(&X->S, &X->S.host) >= 0);   /* the offer: P11 and the add, nothing signed yet */
@@ -1587,7 +1683,121 @@ static void record_types(void)
     CHECK(gz_pay_record_type(GZ_PAY_REC_EXT_PAY | GZ_PAY_REC_RESOLVED | GZ_PAY_REC_PAYMENT_IN) == 0x00060014u);
 }
 
-int main(void)
+/* ---- HH-16, external payer timing (THREAT-MODEL-2 5.2, #358), the engine
+ * half with I-2 (claim safety part 2, fix round 1; CLAIM-SAFETY 9.6). The
+ * member's c_m is 58 (PM-2: window + M_host + 2A), its floor L8a 52 (the
+ * host's H18 46 plus the release margin A), its own route's window L8b 52 at
+ * signet's M 14, 190 at the real factory's M 152 (d = 2). Sub-cases by
+ * THREAT-MODEL-2 5.2's letters: HH-16b, never a too-short delta (here at
+ * the member's edge: a late public payer, a host that offers under the
+ * floor); HH-16a is hold_claim_delay's, HH-16c hold_stop_credit's. HH-16d
+ * and HH-16e are new, proposed for 5.2 (D-claim2-6): (d) the honest external
+ * receive with no own route, (e) no payer-chosen expiry makes the host force
+ * the member's channel (this file: never forced in any settled or cancelled
+ * run below; member-to-member: test_payment_deadline hh16e). Each step
+ * asserts amounts to the msat. Run alone as ctest
+ * hostile_hh16_external_timing (argument "hh16"). ---- */
+static void hh16_settled(const gz_pw_hold_req_t *req, uint32_t h_out_rel)
+{
+    const gz_pay_xhold_t *h = gz_pay_ext_hold_answer(X->S.host.pay, req->payment_hash);
+    CHECK(h && h->h_out == X->S.tip + h_out_rel);
+    settled_once(req);
+    CHECK(no_violation());
+    /* HH-16e: settled, the host never forced the member's channel; its date,
+     * h_out − 46, is at least A blocks after the offer */
+    CHECK(h_out_rel >= 52u && X->S.host.forced[SP_B] == 0 && X->S.host.forced[SP_A] == 0);
+}
+
+static void hh16_cancelled(const gz_pw_hold_req_t *req, uint32_t adds)
+{
+    const gz_pay_xhold_t *h = gz_pay_ext_hold_answer(X->S.host.pay, req->payment_hash);
+    CHECK(h && h->state == GZ_PAY_XH_END && h->end == GZ_PAY_XH_END_CANCELLED && !h->has_preimage);
+    CHECK(fn_hold(&X->f, req->payment_hash)->state == GZ_HN_HELD_CANCELLED && X->f.payer == 0 && X->f.node == 0);
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == adds && sp_bal(&X->S.payee, 0) == 0);
+    CHECK(X->S.host.forced[SP_B] == 0);   /* HH-16e: failed back in time, never forced */
+}
+
+static gz_pay_xhold_t *hh16_hold(const gz_pw_hold_req_t *req)
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_XHOLD; i++)
+        if (X->S.host.pay->p.xhold[i].used && memcmp(X->S.host.pay->p.xhold[i].hash, req->payment_hash, 32) == 0)
+            return &X->S.host.pay->p.xhold[i];
+    return NULL;
+}
+
+/* The hold asked, answered and accepted; the public payer pays h_ext. With
+ * `c_m` non-zero the host's own record of the member's c_m is set to it (a
+ * host that ignores what the member asked). */
+static void hh16_paid(gz_pw_hold_req_t *req, uint32_t h_ext, uint32_t c_m)
+{
+    gz_pw_hold_inv_t hi;
+    uint8_t why = 0;
+    gz_pay_xhold_t *h;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    ask_hold(req);
+    hi = host_answer(gz_pay_ext_hold_answer(X->S.host.pay, req->payment_hash));
+    CHECK(member_accept(&hi, &why) == GZ_PAY_OK);
+    if (c_m) {
+        CHECK((h = hh16_hold(req)) != NULL);
+        if (h) h->c_m = c_m;
+    }
+    fn_hold_paid(&X->f, req->payment_hash, AMT_EXT, h_ext);
+    CHECK(sp_sync(&X->S) == 0);
+}
+
+static void hh16_external_timing(void)
+{
+    gz_pw_hold_req_t req;
+    CHECK(gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) == 52u && gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M) == 52u);
+    CHECK(C_EXT == 228u && C_EXT <= GZ_PW_C_EXT_MAX);
+    /* HH-16d (I-2, proposed). The honest hold, c_ext = 58 + 170 = 228; a
+     * public payer at the lowest expiry it may use, tip + c_ext + 3: offered
+     * at tip + 61, taken and settled: member +29,970 sat, host +30, payer
+     * −30,000 */
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    received(&req);
+    CHECK(sp_sync(&X->S) == 0);
+    hh16_settled(&req, 61u);
+    xs_free();
+    /* the same at the real factory's M (152): the member's own route needs
+     * h ≥ tip + 190, so before I-2 its invoice's c_m was 196 (c_ext 366,
+     * refused under C_EXT_MAX, D-claim1-10) and its L8 failed back anything
+     * under 190. Now c_m is 58 still, the offer at tip + 61 has no own route,
+     * and it is taken and settled: the host goes first (CLAIM-SAFETY 1.4) */
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    X->S.payee.pay->cfg.ch[0].M = 152u;
+    X->S.payee.e[0]->cfg.min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, 152u);
+    CHECK(X->S.payee.e[0]->cfg.min_expiry_delta == 190u);
+    received(&req);
+    CHECK(sp_sync(&X->S) == 0);
+    hh16_settled(&req, 61u);   /* Kills pay-i2-floor. */
+    CHECK(sp_bal(&X->S.payee, 0) == RECV_SAT);
+    xs_free();
+    /* HH-16b, a public payer one block late: h_ext = tip + c_ext − 1 leaves
+     * h_out one block under the member's c_m: the host never offers it
+     * (PW-14 step 1), cancels at the node, nothing moves. At tip + c_ext it
+     * is offered at tip + 58 and settled */
+    hh16_paid(&req, X->S.tip + C_EXT - 1u, 0);
+    hh16_cancelled(&req, 0);
+    xs_free();
+    hh16_paid(&req, X->S.tip + C_EXT, 0);
+    hh16_settled(&req, 58u);
+    xs_free();
+    /* HH-16b, a host that ignores the member's c_m (its record lowered to 30)
+     * and offers under the member's floor, at tip + 51: the member fails it
+     * back, nothing is credited, the host cancels at the node and the
+     * public payer is refunded. At exactly the floor, tip + 52, the member
+     * takes it: the floor, not the own route, is what the member asks */
+    hh16_paid(&req, X->S.tip + DELTA_EXT + 51u, 30u);
+    hh16_cancelled(&req, 1);
+    xs_free();
+    hh16_paid(&req, X->S.tip + DELTA_EXT + 52u, 30u);
+    hh16_settled(&req, 52u);
+    xs_free();
+}
+
+int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -1596,6 +1806,12 @@ int main(void)
     X = calloc(1, sizeof *X);
     CHECK(X != NULL);
 #define FOR_RULE(a) (GZ_PAY_RULE_OFF == 0 || GZ_PAY_RULE_OFF == (a))
+    if (argc > 1 && strcmp(argv[1], "hh16") == 0) {   /* ctest hostile_hh16_external_timing */
+        if (FOR_RULE(0)) RUN_COUNTED(hh16_external_timing);
+        free(X);
+        secp256k1_context_destroy(ctx);
+        return check_done();
+    }
     if (FOR_RULE(0)) {
         RUN_COUNTED(vector_pw_v2);
         RUN_COUNTED(sim_w1);
@@ -1613,6 +1829,7 @@ int main(void)
         RUN_COUNTED(deadline_in_flight);
         RUN_COUNTED(member_refusals);
         RUN_COUNTED(hold_refusals);
+        RUN_COUNTED(hold_claim_delay);
         RUN_COUNTED(hold_short);
         RUN_COUNTED(hold_member_fails);
         RUN_COUNTED(hold_loss);
@@ -1626,6 +1843,7 @@ int main(void)
         RUN_COUNTED(hold_stop_credit);
         RUN_COUNTED(hold_cancel_due);
         RUN_COUNTED(hold_fee_all);
+        RUN_COUNTED(hh16_external_timing);
     }
     if (FOR_RULE(GZ_PAY_RULE_P8)) RUN_COUNTED(sim_w3);
     if (FOR_RULE(GZ_PAY_RULE_EXT_ONCE)) RUN_COUNTED(d_s5p2_7_late);

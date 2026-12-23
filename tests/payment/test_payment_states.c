@@ -158,7 +158,7 @@ static void payer_states(void)
     o = sp_payment(&S, 1);
     CHECK(o != NULL);
     h_in = o ? o->h_in : 0;
-    CHECK(h_in == SP_TIP + 58u + GZ_PAY_PAD + gz_pay_in_delta(SP_N, SP_A_, SP_B_, SP_MH) ||
+    CHECK(h_in == SP_TIP + 58u + GZ_PAY_PAD + gz_pay_in_delta(SP_N, SP_A_, SP_B_, SP_MH) + SP_D ||
           h_in == SP_TIP + 58u + GZ_PAY_PAD + SP_FWD);
     CHECK(sent(1, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_PENDING && v.back_by == h_in && !v.may_need_chain);
     CHECK(v.amount_msat == AMT * 1000u);
@@ -200,6 +200,7 @@ static void payee_states(void)
     uint32_t back_by;
     start_with_invoice(&inv);
     CHECK(received(inv.hash, &v) == GZ_PAY_E_STATE);   /* no payment of it yet */
+    CHECK(inv.c == 58u);   /* h = tip + 58 + 3, 9 blocks inside the payee's own route (L8b, 52) */
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     /* pending: an incoming payment committed, not yet released */
     CHECK(sync_until(payee_has_in));
@@ -234,6 +235,67 @@ static void payee_states(void)
     CHECK(sp_sync(&S) == 0);
     CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE && v.back_by == 0 && !v.may_need_chain);
     CHECK(sp_bal(&S.payee, 0) == AMT);
+    sp_free(&S);
+    /* I-2 (fix round 1; review A of #361 M-1, review B M-1): a released
+     * payment whose own route has closed. The payee here has the real
+     * factory's M (152): h = tip + 61, so go_on_chain_by(h) at M is 0 (far
+     * past) and its own commitment would lose the payment to the host's
+     * timeout. The view never says stuck nor may_need_chain: pending,
+     * waiting for the host to go first, back_by h − A = 155, and the lock's
+     * date (H3 a) the same; done once removed, credited */
+    start_with_invoice(&inv);
+    S.payee.pay->cfg.ch[0].M = 152u;
+    S.payee.cfg.ch[0].M = 152u;   /* the restored engine's (from_journal) */
+    S.payee.e[0]->cfg.min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, 152u);
+    CHECK(inv.c == 58u && sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sync_until(payee_released));
+    CHECK(gz_pay_go_on_chain_by(SP_TIP + 61u, SP_N, SP_A_, SP_B_, 152u) == 0);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK);
+#if GZ_PAY_RULE_OFF != 14
+    CHECK(v.state == GZ_PAY_ST_PENDING && v.back_by == SP_TIP + 61u - SP_A_ && !v.may_need_chain);
+    {
+        gz_pay_hold_t ph;
+        int own = 1;
+        CHECK(gz_pay_holds(S.payee.pay, &ph, 1) == 1 && ph.go_on_chain_by == SP_TIP + 55u && ph.h == SP_TIP + 61u);   /* Kills pay-i2-holds. */
+        CHECK(gz_pay_claim_date(ph.h, SP_TIP, SP_N, SP_A_, SP_B_, 152u, &own) == SP_TIP + 55u && !own);
+        /* nearer its expiry it stays pending: no own-route move at any tip */
+        sp_set_tip(&S, SP_TIP + 55u);
+        CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_PENDING && !v.may_need_chain);   /* Kills pay-i2-view. */
+        sp_set_tip(&S, SP_TIP);
+    }
+#endif
+    CHECK(sp_sync(&S) == 0);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE && sp_bal(&S.payee, 0) == AMT);
+    sp_free(&S);
+    /* the same at signet's M (14), the own route open at release (its date
+     * tip + 9): stuck from tip + 3 as above, and still at the date itself
+     * (L8b holds with equality: h − tip = W + M, the path's whole budget
+     * left); once the tip has passed the date (tip + 10) the route is closed
+     * and the view is pending again, back_by h − A, not stuck: the person is
+     * never told to make the losing move */
+    start_with_invoice(&inv);
+    CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sync_until(payee_released));
+#if GZ_PAY_RULE_OFF != 14
+    {
+        int own = 0;
+        CHECK(gz_pay_claim_date(SP_TIP + 61u, SP_TIP + 8u, SP_N, SP_A_, SP_B_, SP_M, &own) == SP_TIP + 9u && own);
+        /* by − 1, by (kills pay-i2-own-edge), by + 1 */
+        CHECK(gz_pay_claim_date(SP_TIP + 61u, SP_TIP + 9u, SP_N, SP_A_, SP_B_, SP_M, &own) == SP_TIP + 9u && own);
+        CHECK(gz_pay_claim_date(SP_TIP + 61u, SP_TIP + 10u, SP_N, SP_A_, SP_B_, SP_M, &own) == SP_TIP + 55u && !own);
+    }
+    sp_set_tip(&S, SP_TIP + 8u);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_STUCK && v.back_by == SP_TIP + 9u && v.may_need_chain);
+    sp_set_tip(&S, SP_TIP + 9u);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_STUCK && v.back_by == SP_TIP + 9u &&
+          v.may_need_chain);   /* Kills pay-i2-own-edge. */
+    sp_set_tip(&S, SP_TIP + 10u);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_PENDING && v.back_by == SP_TIP + 55u &&
+          !v.may_need_chain);   /* Kills pay-i2-date. */
+    sp_set_tip(&S, SP_TIP);
+#endif
+    CHECK(sp_sync(&S) == 0);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE && sp_bal(&S.payee, 0) == AMT);
     sp_free(&S);
     /* failed: failed back (a wrong payment_secret), on record with the invoice */
     start_with_invoice(&inv);

@@ -1,0 +1,60 @@
+name: CI (review status)
+# ci-change-reviewed: when a commit status of this context is set on a
+# commit (the coordinator sets success on a pull request's exact head commit
+# once both reviewers have checked its CI change, or another state to
+# withdraw it), re-run the job "no addresses or local paths" of the newest
+# ci.yml run of that commit for each pull request it heads, so the required
+# check turns green or red with the status (docs/TESTING.md, "CI changes").
+# GitHub runs status workflows only from the default branch's copy of this
+# file, so a pull request cannot change what this one does. A fork's run
+# lists no pull request; a maintainer re-runs the job by hand there.
+on:
+  status
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-status-${{ github.event.sha }}-${{ github.event.context }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: re-run the CI-change review check
+    if: github.event.context == 'ci-change-reviewed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # actions: write, to re-run one job of a pull request's run; nothing else
+    permissions:
+      actions: write
+    steps:
+      - name: Re-run "no addresses or local paths" in each pull request's newest run of the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB: no addresses or local paths
+          SHA: ${{ github.event.sha }}
+        run: |
+          set -eu
+          case "$SHA" in *[!0-9a-f]*|'') echo "::error::not a commit: $SHA"; exit 1;; esac
+          [ "${#SHA}" -eq 40 ] || { echo "::error::not a full commit id: $SHA"; exit 1; }
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA&per_page=100" \
+                   --jq '[.workflow_runs[] | select((.pull_requests | length) > 0)]
+                         | group_by(.pull_requests[0].number) | map(max_by(.created_at) | .id) | .[]')
+          [ -n "$runs" ] || { echo "no pull request run of $SHA to re-run"; exit 0; }
+          bad=0
+          for run in $runs; do
+            # A job can be re-run only once its run is done.
+            for i in $(seq 1 170); do
+              st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)
+              [ "$st" = completed ] && break
+              sleep 30
+            done
+            [ "$st" = completed ] || { echo "::error::run $run did not finish; re-run $JOB by hand"; bad=1; continue; }
+            job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+                    --jq '.jobs[] | select(.name == env.JOB) | .id' | head -n 1)
+            [ -n "$job" ] || { echo "::error::run $run has no job $JOB"; bad=1; continue; }
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$job/rerun" > /dev/null ||
+              { echo "::error::could not re-run $JOB in run $run; re-run it by hand"; bad=1; continue; }
+            echo "re-running $JOB in https://github.com/$GITHUB_REPOSITORY/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$bad"

@@ -107,6 +107,36 @@ static int64_t helper_timeout_ms(const gz_sc_kdf_params_t *p)
     return 30000 + (int64_t)((uint64_t)p->t * p->m_kib / 64u);
 }
 
+#ifdef GZ_SC_TEST_ENTRY
+/* Hold the passphrase back until the helper has closed its end (or the
+ * deadline passes): the order in which a helper that refuses the parameters
+ * answers and exits before the passphrase is sent (the race of the flaky-test
+ * audit, test_files.c:511), made certain. */
+static int test_hold_passphrase, test_holds_closed;
+int gz_sc_test_set_helper_hold_passphrase(int on)
+{
+    int n = test_holds_closed;
+    test_hold_passphrase = on;
+    test_holds_closed = 0;
+    return n;
+}
+
+static void hold_until_closed(int fd, int64_t deadline)
+{
+    for (;;) {
+        int64_t left = deadline - now_ms();
+        if (left <= 0)
+            return;
+        struct pollfd pfd = {fd, 0, 0}; /* POLLHUP is reported without asking */
+        int pr = poll(&pfd, 1, left > 60000 ? 60000 : (int)left);
+        if (pr > 0 && (pfd.revents & (POLLHUP | POLLERR))) {
+            test_holds_closed++;
+            return;
+        }
+    }
+}
+#endif
+
 /* recv_all against a deadline: -1 on an error, end of file or the deadline. */
 static int recv_until(int fd, void *p, size_t n, int64_t deadline)
 {
@@ -261,9 +291,18 @@ gz_sc_err_t gz_sc_kdf_helper(void *ctx, const uint8_t *pw, size_t pw_len, const 
     memcpy(head + 16, salt, 16);
     sc_put32(head + 32, (uint32_t)pw_len);
     int64_t deadline = now_ms() + helper_timeout_ms(params);
-    /* The request (at most 4 KiB beyond its head) fits the socket's buffer. */
-    int ok = send_all(sv[0], head, sizeof head) == 0 && send_all(sv[0], pw, pw_len) == 0 &&
-             recv_until(sv[0], ans, sizeof ans, deadline) == 0;
+    /* The request (at most 4 KiB beyond its head) fits the socket's buffer.
+     * A helper that refuses the parameters answers after the head alone and
+     * exits, possibly before the passphrase is sent: that send then fails
+     * (EPIPE) and the answer, already queued, still decides. Without the
+     * passphrase sent in full only a refusal is taken, never a key. */
+    int head_sent = send_all(sv[0], head, sizeof head) == 0;
+#ifdef GZ_SC_TEST_ENTRY
+    if (head_sent && test_hold_passphrase)
+        hold_until_closed(sv[0], deadline);
+#endif
+    int pw_sent = head_sent && send_all(sv[0], pw, pw_len) == 0;
+    int ok = head_sent && recv_until(sv[0], ans, sizeof ans, deadline) == 0;
     close(sv[0]);
     if (!ok) {
         kill(pid, SIGKILL); /* silent, stopped or past its deadline */
@@ -272,7 +311,7 @@ gz_sc_err_t gz_sc_kdf_helper(void *ctx, const uint8_t *pw, size_t pw_len, const 
     int exited_ok = reap(pid, deadline);
     e = GZ_SC_HELPER_FAILED;
     if (ok && exited_ok) {
-        if (ans[0] == 0) {
+        if (ans[0] == 0 && pw_sent) {
             memcpy(pk, ans + 2, 32);
             if (mem_locked)
                 *mem_locked = ans[1] == 1;

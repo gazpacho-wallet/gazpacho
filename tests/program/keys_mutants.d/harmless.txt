@@ -14,3 +14,7 @@
 # harmless main-payout-check: self-check; both routes are covered by the vectors and by the embit cross-check
 # harmless exec-sign-range: defence in depth; no node path reaches a generic key hook with an index of 2^31 or more
 # harmless exec-pub-range: defence in depth; no node path reaches a generic key hook with an index of 2^31 or more
+# Restated 2026-12-21 (the flaky-test audit's survivors, docs/notes/flaky-audit-survivors.md):
+# the triage of 2026-12-18 in keys_mutants.txt already calls these two equivalent.
+# harmless exec-grant-on-error: equivalent; ok is 0 only with the incarnation's fatal error set, after which nothing reaches the node, and the next incarnation clears every slot and its grant before any key is asked
+# harmless main-scoped-only: equivalent by H3 (review A of PR 55); the executor sets the key routing from the signing setting in force at every incarnation's first start step, and main.c's value is never read under AT_JOIN before it

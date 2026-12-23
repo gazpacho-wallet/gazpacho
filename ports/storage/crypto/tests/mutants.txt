@@ -208,7 +208,7 @@ A_p_setup_nocheck	sc_files.c	if ((e = gz_sc_params_check(params)) != GZ_SC_OK)\n
 A_p_newwrap_below_stored	sc_core.c	(!stored || out->m_kib / 2 >= stored->m_kib))	(1))
 A_p_newwrap_ignore_stored_m	sc_core.c	if (stored->m_kib > out->m_kib)	if (0)
 A_helper_crash_is_wrong	sc_kdf.c	e = GZ_SC_HELPER_FAILED;\n    if (ok	e = GZ_SC_WRONG_PASSPHRASE;\n    if (ok
-A_helper_status_any	sc_kdf.c	if (ans[0] == 0) {	if (ans[0] != 1) {
+A_helper_status_any	sc_kdf.c	if (ans[0] == 0 && pw_sent) {	if (ans[0] != 1 && pw_sent) {
 A_ct_commit_memcmp	sc_core.c	ok = sodium_memcmp(c, stored, 32) == 0;	ok = memcmp(c, stored, 32) == 0;
 A_ct_msk_memcmp	sc_core.c	int same = sodium_memcmp(v->msk, msk, 32) == 0;	int same = memcmp(v->msk, msk, 32) == 0;
 A_pass_bytes_not_cps	sc_pass.c	cps < GZ_SC_PASS_MIN_CP ?	len < GZ_SC_PASS_MIN_CP ?
@@ -258,3 +258,14 @@ b9b_guard_open_any	sc_journal.c	(data[8] != 1 && data[8] != 2))	(data[8] == 0))
 b9b_guard_format_byte	sc_journal.c	        out[8] = guard_v1(g) ? 1 : 2;	        out[8] = 2;
 b9b_guard_format_match	sc_journal.c	if (e == GZ_SC_OK && g->format != data[8]) {	if (e == GZ_SC_OK && 0) {
 b9b_guard_len_v1_strict	sc_journal.c	uint8_t format = len == 18 + 8 * (size_t)n ? 1	uint8_t format = len >= 18 + 8 * (size_t)n ? 1
+#
+# --- the helper's answer against the passphrase's send (sc_kdf.c; the
+# flaky-test audit's storage_files:511, job realfails)
+race_answer_needs_pw_sent	sc_kdf.c	int ok = head_sent && recv_until(	int ok = pw_sent && recv_until(
+race_key_without_pw	sc_kdf.c	if (ans[0] == 0 && pw_sent) {	if (ans[0] == 0) {
+# equivalent race_answer_without_head: a head not sent in full leaves the helper without a request; it reads to end of file and exits with no answer (gz_sc_helper_main's first recv_all), so the answer read fails all the same
+race_answer_without_head	sc_kdf.c	int ok = head_sent && recv_until(	int ok = recv_until(
+# equivalent race_pw_without_head: when the head was not sent, ok is 0 and pw_sent is never read
+race_pw_without_head	sc_kdf.c	int pw_sent = head_sent && send_all(	int pw_sent = send_all(
+race_hold_off	sc_kdf.c	if (head_sent && test_hold_passphrase)	if (0)
+race_hold_not_counted	sc_kdf.c	            test_holds_closed++;\n	

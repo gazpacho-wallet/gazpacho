@@ -17,6 +17,8 @@ Design note, 2026-12-21, job `claimplans`; fix round 1 the same day. **SAFE lane
 - **Proposal A, a withheld-release fund:** a fee-paying tower pool that pays a claim's fee only when a released payment is on a confirmed host commitment and the plain ladder cannot reach the market (section 2);
 - **Proposal B, host-funded enforcement as a factory term:** a host that offers better terms pre-funds each small payment's claim fee inside its own commitments, where it cannot take it back and the member cannot take it either (section 3).
 
+> **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. Per `NO-REFUSALS.md` 2.5 (#359, open), that one payment can be up to p_min − 1 below its protection level (49,999 if the owner picks D-norefuse-14 (b)), and up to about 141,993 sat in the floor's miss in any stretch since 2017 (`payment_max_sat` is 200,000), plus the member's own unprotected sends up to `UNPROTECTED_MAX`. Which bound is disclosed waits on the owner's answers in #359 (D-norefuse-14); the text below is kept as written for the merged rules. Section 0 below already shows the framing does not hold even under the merged rules (the floor's miss).
+
 **Built on:**
 - `CLAIM-SAFETY.md` (#310, merged): the host goes first, the claim ladder, p_min, C2 (one released payment at a time), L6 and `UNPROTECTED_MAX`.
 - `CLAIM-WAYOUT.md` (#347, branch `claim-wayout` at `262f0219`): balance backing (D-wayout-1), the wallet coin (D-wayout-2), the hooked top-rung twin (D-wayout-3), strict mode (D-wayout-9), and the rejection of host funds in its 4.2 (d).
@@ -36,6 +38,9 @@ Design note, 2026-12-21, job `claimplans`; fix round 1 the same day. **SAFE lane
 ## 0. The answer, in plain words
 
 **The owner's framing holds, with two corrections.**
+
+> **Superseded in part by NO-REFUSALS (PR #359):** see the banner after the owner's framing above; "at most the cap" below describes the merged rules.
+
 - **The cap holds, inside the floor's own margin.** On every host commitment, L6 holds the total unprotected value at or below `UNPROTECTED_MAX` = min(1% of the channel, 10,000 sat). C2 allows one released, unsettled payment per channel. So one incident, which means one host commitment confirmed, takes at most the cap from one member, **or** one payment at or above p_min in a stretch beyond the floor's margin, which the shipped floor misses in **1.6% (lives of 30 days or less) to 4.0% (61 to 90 days)** of windows since 2017 [floor 5.2]. Such a payment is lost whole and can exceed 10,000 sat. A host that closes many channels in one stretch can take this from each of them.
 - **Closing just to steal loses money**, if the host's commitment confirms inside the stretch. Its commitment with its anchor child (about 380 vB) then costs 2.1 to 2.4 times the payment, before its tree path.
 - **The second correction.** A host that confirms its commitment just *before* a stretch it expects pays the calm rate, not the stretch rate. At 5 sat/vB that is 1,900 sat against a 10,000-sat take, but the stretch must start within about 13 to 21 blocks or the ladder confirms. A host that is closing anyway (shutting down, a deadline close, a forced exit) pays nothing extra to steal. So the bound is **the cap (or the floor's miss), taken where fees allow it**. The host's cost does not bound it in every case (1.3).
@@ -60,6 +65,8 @@ Design note, 2026-12-21, job `claimplans`; fix round 1 the same day. **SAFE lane
 | 200,000 | 2,000 | Below `htlc_min` (2,220 sat): every untrimmed payment below p_min is refused, only trimmed ones are counted [R] |
 
 ### 1.2 One release at a time bounds the take per incident
+
+> **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. Under the package a released payment below p_min is no longer refused or counted in L6; it is counted in E_rel and bounded by C2 alone (`NO-REFUSALS.md` 2.4). The figures are in the banner after the owner's framing above; the text below is kept as written for the merged rules.
 
 - **C2:** one released, unsettled payment per channel; a second waits seconds, until the first settles [#310 4.5, C2].
 - **Only a released payment can be taken.** For an unreleased one the member never gave the secret, so the host's timeout only fails the payment back to the payer: no member money moves.
@@ -323,6 +330,8 @@ The member can force the host on chain alone: it receives a small payment (its o
 
 ### 3.5 How it removes the refused band
 
+> **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. Under the package nothing is refused for its size, so the band and the "10,000-sat cap" this section compares B with are the merged rules' (`NO-REFUSALS.md` 2.4, 2.5).
+
 Today, a single payment between `UNPROTECTED_MAX` + 1 and p_min is always refused, and a smaller one is refused once the budget is full [floor 2.4; #347 3.3]. Under B, a payment p ≥ `htlc_min` whose host commitment carries F with a top rate at p_min's is **protected** under L12: it is not counted in L6 and gets the ladder and the two tower acknowledgements. With a free allowance slot, **no payment from 2,220 sat up is refused for its size**, for a newcomer with nothing as much as for anyone.
 
 **The trade, said plainly (rev356a L1).** A covered payment leaves L6. In the floor's own miss (1.6% to 4.0% of windows, 1.2), a covered released payment is lost whole, as a p_min payment is today. So under B the take per incident is still at most one released payment, but that payment can be any covered size up to p_min − 1 (about 50,000 sat), not only one counted under the 10,000-sat cap. The probability does not rise; the size that can be lost in a miss does, for payments that today are refused or counted.
@@ -376,6 +385,8 @@ It covers a newcomer with nothing. It removes the refused band. Its cost:
 ---
 
 ## 4. Compared
+
+> **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. The "Today" row describes the merged rules (#310 and the floor), not the package.
 
 | | Newcomer with nothing | Member with a balance | Cost, and to whom | What is left, and who can cause it | Lowers p_min / removes the refused band? | Build order |
 |---|---|---|---|---|---|---|

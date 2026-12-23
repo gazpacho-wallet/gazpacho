@@ -24,7 +24,11 @@ interior level; 16: [4]; 64: [8]; 128: [8, 4], the R6 shapes). For each size:
   * If the program's own limits allow the size (a round has at most
     GZ_SIGN_MAX_PARTICIPANTS signers, host included; a member signs a tree of
     at most GZ_SIGN_MAX_ITEMS transactions; a lobby has GZ_LOBBY_MAX_SEATS
-    seats; read from the headers, so the expectation follows the code):
+    seats; and the node's own, which stay below the engine's until Slice 2b
+    piece 5: a node's round has at most GZ_NODE_MAX_PARTICIPANTS signers, and
+    its lobbies take trees of at most GZ_NODE_MAX_TREE transactions, refused
+    at the open (M2); read from the headers, so the expectation follows the
+    code):
     the lobby fills, the round is signed, the host funds and every party goes
     Live. Then S2 and S3: the host is stopped, every member but the two
     chosen is stopped, and two members at the deepest leaves (siblings where
@@ -192,6 +196,10 @@ LIMITS = {
     "seats": define("core/lobby/include/gazpacho/lobby.h", "GZ_LOBBY_MAX_SEATS"),
     "conns": define("core/gazpacho/include/gazpacho/node.h", "GZ_NODE_MAX_CONNS"),
     "tree_members": define("core/tree/include/gazpacho/tree.h", "GZ_TREE_MAX_MEMBERS"),
+    # The node's own limits, below the engine's until Slice 2b piece 5 (core/node/internal.h): the
+    # host's open refuses a larger tree with bad_terms (M2), and its rounds take so many signers.
+    "node_participants": define("core/node/internal.h", "GZ_NODE_MAX_PARTICIPANTS"),
+    "node_tree": define("core/node/internal.h", "GZ_NODE_MAX_TREE"),
     "rmsg_header": define("core/signing/include/gazpacho/round_msg.h", "GZ_RMSG_HEADER"),
     "rmsg_one": define("core/signing/include/gazpacho/round_msg.h", "GZ_RMSG_MAX_RECORDS_ONE"),
     "rmsg_whole": define("core/signing/include/gazpacho/round_msg.h", "GZ_RMSG_MAX_WHOLE"),
@@ -236,6 +244,10 @@ def program_fits(n, p):
         why.append("tree transactions %d > GZ_SIGN_MAX_ITEMS %d" % (p["nodes"], LIMITS["items"]))
     if n > LIMITS["seats"]:
         why.append("seats %d > GZ_LOBBY_MAX_SEATS %d" % (n, LIMITS["seats"]))
+    if p["nodes"] > LIMITS["node_tree"]:
+        why.append("tree transactions %d > GZ_NODE_MAX_TREE %d" % (p["nodes"], LIMITS["node_tree"]))
+    if n + 1 > LIMITS["node_participants"]:
+        why.append("participants %d > GZ_NODE_MAX_PARTICIPANTS %d" % (n + 1, LIMITS["node_participants"]))
     return why
 
 

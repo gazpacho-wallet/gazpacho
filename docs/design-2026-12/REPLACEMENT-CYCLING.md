@@ -38,6 +38,9 @@ So, layer by layer:
    - "Alert when two servers see a conflicting spend": as written, it would never fire for a member, because no valid conflicting spend exists during the quiet window. Alert on chain facts instead (4.3).
    - "Pay more now": a coinless member has nothing to pay with, and the claim's ladder already offers everything up to the payment.
 3. **Layer 3.** Drop #260's 25% / 90% member budget once #310's pieces are built: no member path is then left for it to defend, except the own route below p_min, which is inside `UNPROTECTED_MAX`. The member needs no cycling budget. (Rule (iv), the end-date payout contest bound of `exit.md` 6.4a, is not a cycling budget and is unchanged.)
+
+   > **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. `UNPROTECTED_MAX` is then not a budget for incoming payments below their protection level: a released one is counted in E_rel and bounded by C2 alone, and it can exceed 10,000 (`NO-REFUSALS.md` 2.4, 2.5). Which bound is disclosed waits on the owner's answers in #359 (D-norefuse-14). "Inside `UNPROTECTED_MAX`" here and elsewhere in this note (0, 1.3, 5.1, 7.1, 10) describes the merged rules; the text is kept as written.
+
    - **But #310's own claim ladder is a climb from the payment** (up to p − 330), and it must stay uncapped. Capping it at the 10,000-sat fee cap would let a host that waits keep any payment above 10,330 sat in up to 17% of 30-day lives in 2024–2026 and up to 37% since 2017 (upper bounds from #310's necessary condition; about 10% in 2024–2026 allowing for when the capped top rung matures; section 5).
    - The ladder is not what the owner rejected. It rises with time, never with an attack. In a calm market it pays a few hundred sat. Only the host's choice of moment can make it pay more, and that costs the host more than the member burns (#310 4.3).
 

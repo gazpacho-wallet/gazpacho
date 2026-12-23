@@ -285,6 +285,52 @@ static void anchor_refusals(void)
 /* A clock held still, for the KDF helper's deadline. */
 static int64_t still_clock(void) { return 0; }
 
+/* The helper's answer against the passphrase's send (the flaky-test audit:
+ * test_files.c's "parameters refused" check read "could not be checked" in CI
+ * run 50623651111). A helper that refuses the parameters answers after the
+ * request's head and exits; when it is gone before the passphrase is sent,
+ * that send fails and the refusal must still read as a refusal. A helper that
+ * answers "ok" before the passphrase is sent has no key from it: never taken. */
+static void helper_answers_before_passphrase(void)
+{
+    char *d = mkdir_tmp();
+    gz_sc_store_t s = store_for(d, 1);
+    gz_sc_unlocked_t u;
+    CHECK_ERR(gz_sc_setup(&s, PWB(PW), &TP, ENT, SEED64, &u), GZ_SC_OK);
+    gz_sc_unlocked_clear(&u);
+    CHECK(gz_sc_test_set_helper_hold_passphrase(1) == 0);
+    /* 64 KiB: this process's test floor accepts it, the helper's release floor does not. */
+    unsetenv("GZ_SC_TEST_FLOOR");
+    /* Kills race_answer_needs_pw_sent (the answer read only after the passphrase's send). */
+    CHECK_ERR(gz_sc_unlock(&s, PWB(PW), &TP, &u), GZ_SC_PARAMS_REFUSED);
+    CHECK(u.vault == NULL);
+    uint8_t salt[16] = {0}, pk[32];
+    memset(pk, 0x5a, sizeof pk);
+    CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_HELPER, PWB(PW), salt, &TP, pk, NULL), GZ_SC_PARAMS_REFUSED);
+    setenv("GZ_SC_TEST_FLOOR", "1", 1);
+    gz_sc_store_t bad = s;
+    bad.kdf_ctx = (void *)GZ_SC_BAD_HELPER;
+    setenv("GZ_SC_BAD", "early", 1);
+    int locked = -1;
+    /* Kills race_key_without_pw (an "ok" taken without the passphrase sent). */
+    CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_BAD_HELPER, PWB(PW), salt, &TP, pk, &locked), GZ_SC_HELPER_FAILED);
+    CHECK(locked == -1);
+    {
+        uint8_t untouched[32];
+        memset(untouched, 0x5a, sizeof untouched);
+        CHECK(memcmp(pk, untouched, 32) == 0);
+    }
+    CHECK_ERR(gz_sc_unlock(&bad, PWB(PW), &TP, &u), GZ_SC_HELPER_FAILED);
+    unsetenv("GZ_SC_BAD");
+    /* Each of the four helpers above was gone before its passphrase was sent
+     * (kills race_hold_off and race_hold_not_counted). */
+    CHECK(gz_sc_test_set_helper_hold_passphrase(0) == 4);
+    /* The passphrase sent at once again: the helper derives as before. */
+    CHECK_ERR(gz_sc_unlock(&s, PWB(PW), &TP, &u), GZ_SC_OK);
+    gz_sc_unlocked_clear(&u);
+    rm_dir(d);
+}
+
 /* The KDF helper's deadline (review A, L3, probe P5): a helper that never
  * answers, or answers and never exits, is killed and reported as "could not
  * be checked", within the deadline. */
@@ -509,6 +555,7 @@ static void flow(void)
      * at the deadline and read as "could not be checked" (helper_deadline
      * checks the deadline itself). */
     gz_sc_test_set_kdf_clock(still_clock);
+    /* Kills race_key_without_pw (an "ok" taken without the passphrase sent). */
     CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_HELPER, PWB(PW), salt, &real, pk, &locked), GZ_SC_OK);
     gz_sc_test_set_kdf_clock(NULL);
     CHECK(locked == 0 || locked == 1);
@@ -1363,6 +1410,7 @@ int main(void)
     read_failures();
     anchor_refusals();
     helper_deadline();
+    helper_answers_before_passphrase();
     passphrase_rules();
     secrets_scan();
     setup_over_a_wallet();
