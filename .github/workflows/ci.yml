@@ -56,8 +56,9 @@ jobs:
   # docs-only pull requests skip the builds; other pull requests run a
   # targeted set; the full suite runs in the merge queue.) Outputs mode:
   #   docs      every changed file is a document: no build or test job runs;
-  #             the document checks (no-addresses, specification vectors,
-  #             handbook, check-tags in signer boundary, the import check) do.
+  #             the document checks (no-addresses with the milestone-marker
+  #             and after-1.0 checks, specification vectors, handbook,
+  #             check-tags in signer boundary, the import check) do.
   #   targeted  every changed file is in an area of the table below: the
   #             build shards, clang and (unless its area is touched) the
   #             browser job skip, and "targeted build" runs the Release build
@@ -549,6 +550,16 @@ jobs:
         run: python3 -I tools/check-milestone-marks.py
       - name: The marker check itself
         run: python3 -I tests/tools/test_check_milestone_marks.py
+      # docs/AFTER-1.0.md: a decision line in docs/design-2026-12/ or spec/
+      # that defers something ("later", "after 1.0", "deferred", ...) names an
+      # AF row the register holds, or says no-AF: with its reason; lines in
+      # tools/afterlist/docs-baseline.txt aside. The register's own rows are
+      # checked too. A step here, not a ctest: no ctest runs on a docs pull
+      # request, and a ctest reading these documents would make every one of
+      # them a document a ctest reads (tools/ci-changes.py, TEST_INPUTS). Its
+      # tests run in ctest afterlist_check.
+      - name: Deferring decision lines in the design notes and specs name an after-1.0 row
+        run: python3 -I tools/afterlist/check.py --docs
       # A change to CI or to the hostile suite's guards (.github/, any
       # CTestCustom file, the hostile manifest, expected reds, claim oracle
       # and coverage check, and this check) passes only if the pull
