@@ -19,6 +19,9 @@ host's commitments 0 and 1, so the member's journal holds two S3 records with th
      reason=family field=11). Were the label not checked, the record would be read as the same entry loaded
      again: missed=0, and the start would not stop.
   P. The same with a registered but planned family, AX-7 (the LH-1 late ladder): refused the same way.
+  W. The U record, then a second S3 whose field 11 is three bytes (00 01 00: AX-1 were only its first two read):
+     the start stops at the first, and the locked watcher refuses both, the second as unreadable (field 0): two
+     missed. Were field 11's length not checked, the second would be read as AX-1, the same entry again.
 
 Exit 0 when every assert holds, 1 otherwise. Standard library only."""
 import os
@@ -150,12 +153,18 @@ def run(tst, work, logs, procs):
           % [f.get(AX_FIELD) for f in with_pen])
 
     # U and P: a restored journal naming an unregistered (U) or a planned (P) family
-    for tag, label in (("U", 0x7e57), ("P", AX_LATE)):
+    unknown = struct.pack(">H", 0x7e57)
+    for tag, labels, refused in (("U", [unknown], [("family", "11")]),
+                                 ("P", [struct.pack(">H", AX_LATE)], [("family", "11")]),
+                                 ("W", [unknown, b"\x00\x01\x00"], [("family", "11"), ("unreadable", "0")])):
         copy = os.path.join(work, "member-" + tag)
         shutil.copytree(folder, copy)
-        f = dict(with_pen[-1])
-        f[AX_FIELD] = struct.pack(">H", label)
-        C.append_batch(os.path.join(copy, "journal.standin"), [(S3, JS.enc_tlv(f))])
+        recs = []
+        for label in labels:
+            f = dict(with_pen[-1])
+            f[AX_FIELD] = label
+            recs.append((S3, JS.enc_tlv(f)))
+        C.append_batch(os.path.join(copy, "journal.standin"), recs)
         before, jbefore = folder_files(copy), dump_journal(copy, tst)
         a = member("member-" + tag, copy)
         sv = a.wait_for(r"start-version-mismatch record=0x([0-9a-f]{8}) field=(\d+) ", timeout=60)
@@ -165,13 +174,17 @@ def run(tst, work, logs, procs):
         kd = a.wait_for(r"version-mismatch keys-dropped wallet-unlocked=(\d) transport-key-zero=(\d)", timeout=10)
         check(kd is not None and kd.groups() == ("0", "1"), "%s: the keys are dropped" % tag)
         vp = a.wait_for(r"version-penalties source=journal channels=(\d+) entries=(\d+) missed=(\d+)", timeout=10)
-        check(vp is not None and vp.groups() == ("1", "2", "1"),
-              "%s: the locked watcher holds the two sound entries and counts the appended record missed (%s)"
+        check(vp is not None and vp.groups() == ("1", "2", str(len(refused))),
+              "%s: the locked watcher holds the two sound entries and counts each appended record missed (%s)"
               % (tag, vp.groups() if vp else None))
-        rf = a.find(r"version-penalties-refused reason=(\S+) field=(\d+)")[1]
-        check(rf is not None and rf.groups() == ("family", str(AX_FIELD)) and
-              a.count(r"version-penalties-refused") == 1,
-              "%s: the appended record is refused for its family, and only it (%s)" % (tag, rf.groups() if rf else None))
+        # Kills ax-lw-label-any, ax-lw-reason and ax-lw-field (U, P); ax-lw-len (W: the second record unreadable).
+        got, at = [], 0
+        for _ in refused:   # the refusals in journal order
+            i, m = a.find(r"version-penalties-refused reason=(\S+) field=(\d+)", start=at)
+            got.append(m.groups() if m else None)
+            at = i + 1 if m else at
+        check(got == refused and a.count(r"version-penalties-refused") == len(refused),
+              "%s: each appended record is refused, for its family or as unreadable, and only they (%s)" % (tag, got))
         time.sleep(0.5)
         code = a.stop()
         check(code == EXIT_VERSION, "%s: a stop exits %d (%s)" % (tag, EXIT_VERSION, code))
