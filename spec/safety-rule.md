@@ -6,6 +6,10 @@ This document defines the check a member's software runs before it contributes t
 
 Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 6), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
 
+## Changes, 2026-12-23: no refusals in the member's checks (job spec359; TENTATIVE)
+
+**[TENTATIVE] Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22 (rulings 7 and 8 assumed), not reviewed by the owner as written; nothing is locked.** SAFE lane; spec text only. New **3c** (NF-S1, NF-S2): what this module may still refuse in an incoming payment's update under the release gates (a closed list), and the three residuals of the package named for section 11, which gains a pointer. Beside #376's 3b; under `channel.md` NF-0. **No refusal is removed in code by this text.**
+
 ## Changes, 2026-12-17: the solo tree (job solospec; owner question 1)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6). New section **3a**: C1 to C11 for a solo-tree factory (`terms.md` 4.2b), and the zero-balance gate's condition for it. Section 3's rows for the leaf kickoff, the leaf transaction, the spare, the kickoff payout and spare rule 1 stay for INTERIM and for design-2 factories saved under spare rule 0 or 1 (MT-78, `terms.md` 4.2b). Decisions D-solospec-2, -3, -8.
@@ -486,6 +490,19 @@ Built on tentative owner decisions (2026-12-07). A request on a factory whose sa
 
 **The zero-balance gate (12) for a solo-tree factory.** It credits a member only when the member holds, fully signed and verified, every tree transaction of its path, the distribution, every tree payout on its path and its channel payout (C11; `payouts_held`; revssb L3), and the held tree passes the checks above when re-run from the saved proposal. There is no kickoff-payout condition (B0-3's condition is for leaf-pair factories). It reads the tree form from the saved records and from the held bytes (`gz_tree_profile`'s SOLO profile), never from a software flag; the two must agree, else it credits nothing (revssb M5).
 
+## 3c. No refusals in the member's checks (NF-S; pending `channel.md` NF-0; TENTATIVE)
+
+(Job spec359, 2026-12-23; `docs/design-2026-12/NO-REFUSALS.md` round 5 at `b4812289`, 7.2 and 8.4; `channel.md` 7.7. Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22, not reviewed by the owner as written. Beside #376's 3b (the register of automatic pre-signed spends) and its pending texts for option C and the pin line, which it does not repeat. **No refusal is removed in code by this text.**)
+
+**NF-S1. What this module may refuse in an incoming payment's update** (pending NF-0). An incoming payment's commitment update runs this module (C13). In a build that meets NF-0 the module refuses it only for: C13's exposed set (a cooperative close under way, R55); a check of C1 to C12 that the update itself fails (a signature, a script, a key, a nSequence, the host's HTLC-timeout without nSequence D (R31), and on an LH-1 channel LC-1 to LC-3); and option C's L5′ with **no** counting copy configured (R6, R62; option C in 9, R8, with #376's pending text). It never refuses one because of the payment's size, p_min, E_rel, `UNPROTECTED_MAX` (other than that L5′), backing, or a missing fee estimate. LH-1's LC-4 is a soft gate and refuses nothing (#374 LHR-5). Every other way a payment can still be returned is `payment.md` NF-P1's list.
+
+**NF-S2. The residuals the package leaves, named in 11** (pending NF-0; NF-7's names; the ceiling is `channel.md` NF-1). Section 11 gains three entries, worded as follows, in the pull request that removes the first refusal:
+- **One released payment per channel below its protection level, or in the floor's miss**: lost if the host withholds its revocation and closes into a fee stretch above the payment's own claim's top rate for D/2 blocks; plus what backing or a coin burns on that payment and the member's own sends and dust. Economic floor (capped, disclosed): one payment per channel and incident, at most `channel.md` NF-1's sum.
+- **One released payment per channel held by one counting tower only** (ruling 7, assumed: the wallet needs one working tower of two): lost if the host closes, that tower fails or is the host's under another name (declared, not verifiable), and the phone is offline for D blocks, in any market. Tower-dependent (capped, disclosed): above 49,999 only after the 10-minute wait for the second tower (`channel.md` RG-12).
+- **One released payment per channel with no tower** (ruling 8, assumed; only with a declared always-on watcher or the person's own tower, `channel.md` RG-13 (c), NF-6): lost if the host closes and the phone is offline for D blocks, in any market. Device-dependent (capped, disclosed): within L9, at most `UNPROTECTED_MAX` less the balance.
+
+**Rationale.** The signing module is where a refusal becomes final, so the list of what it may refuse for an incoming update is closed here; the residuals the package accepts belong with the others this rule does not protect against, in the same words the screens use.
+
 ## 4. Tree changes and the channel
 
 A channel is funded by an output of a leaf transaction. When the tree under a channel changes, that output changes. In the first milestone trees are advanceless (owner decision 9, 2026-11-12: fixed levels only), so it happens only through rotation, which creates a new factory and a new funding output. From the receiving-room phase of 1.0, **a state update in a timed layer** also changes it: it rebuilds every transaction below it, so every channel below gains a new anchor. Leaf changes belong to the receiving-room phase of 1.0 (section 4.2).
@@ -728,6 +745,7 @@ The host's software runs the same module with the roles exchanged, plus:
 - **A fixed pre-signed payout that is smaller than the member's balance,** if the member did not exit first.
 - **Bugs in the imported tree builder** that make two honest parties build different trees.
 - **Someone tying up the member's receiving capacity.**
+- **Under the release gates, three residuals of the no-refusals package** (pending `channel.md` NF-0): one released payment per channel below its protection level or in the floor's miss (economic floor), one held by one tower only (tower-dependent), one released with no tower (device-dependent), each capped and disclosed; worded in 3c, NF-S2, and bounded together by `channel.md` NF-1.
 - **Privacy.** The host sees its members' payments, membership and network addresses.
 
 ## 12. Slice 1 profile

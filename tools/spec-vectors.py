@@ -4687,3 +4687,77 @@ for (r_, k_), want in SO_Q13.items():
     assert so_bump_at(100, r_, so_vsize(k_)) == want, (r_, k_)
 print("  SOLO-Q13 o on the channel payout 457 at 2 sat/vB, 4,687 at 20; on a tree payout 539 and 5,543")
 print("== SOLO done")
+
+
+# ================================================================ section NF ===
+# channel.md 7.7 (no refusals: #359 round 5's package in the specs; job spec359, 2026-12-23).
+# NF-V1: the ceiling per channel and incident with LH-1's terms (NF-1, #359 2.5b, D-lh1spec-20),
+# every total from its parts; NF-V2: the bounds the parts come from; NF-V3: backing and the coin
+# reserve at the 33-day factory's floor of 50,000 (ruling 10) and at 78,000 (ruling 11, assumed).
+print("== NF (channel.md 7.7)")
+NF_HTLC_MIN, NF_UMAX, NF_PAY_MAX = 2_220, 10_000, 200_000
+NF_WORST_L = 932                       # sat/vB, the worst 72-block stretch since 2017 (#359 2.5)
+NF_X_ABS, NF_F = 50_000, 20_000        # backing's absolute cap; cover F (ruling 50, assumed)
+NF_ANCHORS, NF_P2A, NF_G = 1_320, 240, 100_000   # #374 4.4b.4; R-RECONCILE.md's G
+
+
+def nf_top_coinless(p):
+    return (p - 330) / 152
+
+
+def nf_coin_reserve(floor):
+    # the coin that lifts every untrimmed payment (from htlc_min) to the floor's top rate, 210-vB rung
+    return -(-210 * (floor - 330) // 152) - (NF_HTLC_MIN - 330)
+
+
+def nf_x_target(p, floor):
+    return max(0, -(-210 * (floor - 330) // 152) - (p - 330))
+
+
+def nf_x_default(p, balance):
+    return min(p, NF_X_ABS, balance // 2)
+
+
+def nf_p_prot(floor, k=1):
+    # the smallest payment that backing X = min(k p, X_abs) lifts to the floor's coinless top (exact)
+    p = NF_HTLC_MIN
+    while not (152 * (p - 330 + min(k * p, NF_X_ABS)) >= 210 * (floor - 330) or p >= floor):
+        p += 1
+    return p
+
+
+# NF-V2: the parts' bounds.
+nf_stretch = 330 + 152 * NF_WORST_L - 1
+assert nf_stretch == 141_993, nf_stretch
+nf_own = NF_UMAX + 4 * (NF_HTLC_MIN - 1)
+assert nf_own == 18_876, nf_own
+assert nf_top_coinless(NF_PAY_MAX) > 1_313 and nf_top_coinless(NF_PAY_MAX) < 1_314   # 200,000 needs > 1,313 sat/vB
+assert round(nf_top_coinless(50_000), 1) == 326.8
+# NF-V3: backing and the reserve.
+nf_res50, nf_res78 = nf_coin_reserve(50_000), nf_coin_reserve(78_000)
+assert (nf_res50, nf_res78) == (66_734, 105_418), (nf_res50, nf_res78)
+assert nf_x_target(20_000, 50_000) == 48_954
+assert nf_p_prot(50_000) == 34_477 and nf_p_prot(78_000) == 57_638
+assert nf_x_default(20_000, 20_000) == 10_000 and nf_x_default(20_000, 100_000) == 20_000
+assert nf_x_default(200_000, 1_000_000) == NF_X_ABS
+assert min(nf_res50, 4 * NF_PAY_MAX) == nf_res50                 # the coin part min(coin, 4p) at p = 200,000
+# NF-V1: the totals of NF-1's table.
+nf_lh1 = NF_ANCHORS + NF_P2A
+nf_tot = NF_PAY_MAX + NF_X_ABS + nf_own + nf_lh1
+nf_tot_worst = nf_stretch + NF_X_ABS + nf_own + nf_lh1
+nf_tot_res50 = NF_PAY_MAX + nf_res50 + nf_own + nf_lh1
+nf_tot_res78 = NF_PAY_MAX + nf_res78 + nf_own + nf_lh1
+assert (nf_tot, nf_tot_worst, nf_tot_res50, nf_tot_res78) == (270_436, 212_429, 287_170, 325_854), \
+    (nf_tot, nf_tot_worst, nf_tot_res50, nf_tot_res78)
+assert (nf_tot + NF_F, nf_tot_res50 + NF_F, nf_tot_res78 + NF_F) == (290_436, 307_170, 345_854)
+nf_no_lh1 = NF_PAY_MAX + NF_X_ABS + nf_own + NF_G                 # anchors and P2A fall inside G
+assert (nf_no_lh1, NF_PAY_MAX + nf_res50 + nf_own + NF_G, NF_PAY_MAX + nf_res78 + nf_own + NF_G) == \
+    (368_876, 385_610, 424_294)
+# #359 2.5b's own totals (before LH-1's terms) are recovered by dropping (d) and (e).
+assert nf_tot - nf_lh1 == 268_876 and nf_tot_worst - nf_lh1 == 210_869
+print(f"  NF-V1 per channel and incident, with LH-1: {nf_tot:,} by default ({nf_tot_worst:,} in the worst stretch"
+      f" since 2017); with the reserve {nf_tot_res50:,} (50,000 row) / {nf_tot_res78:,} (78,000); F named:"
+      f" +{NF_F:,}; without LH-1 {nf_no_lh1:,}")
+print(f"  NF-V2 stretch {nf_stretch:,}; own sends and dust {nf_own:,}; NF-V3 reserve {nf_res50:,} / {nf_res78:,},"
+      f" X_target(20,000) 48,954, P_prot 34,477 / 57,638")
+print("== NF done")

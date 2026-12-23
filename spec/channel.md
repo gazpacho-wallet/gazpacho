@@ -24,6 +24,10 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY as in BOLT 0 (RFC 2119). "The member" is the member's wallet; "the host" is the host's program. Where a rule binds only one side it says "the member (reader)" or "the host (writer)" as `exit.md` does. Every section ends with its **rationale**.
 
+## Changes, 2026-12-23: no refusals, the rules of #359 in the specs (job spec359; TENTATIVE)
+
+**[TENTATIVE] Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22 (`docs/MILESTONE-PLAN.md` 22: rulings 9 and 10 DECIDED; rulings 7, 8, 15 to 24 and 50 ASSUMED), which the owner has not reviewed as written here; nothing is locked.** SAFE lane; spec text only. New section **7.7**: the part of #359's no-refusals package (`docs/design-2026-12/NO-REFUSALS.md`, round 5, `b4812289`; D-norefuse-pkg) that the release-gates spec pass (#376, branch `gates-spec`, section 7.6) and the LH-1 spec (#374, branch `lh1-spec`) do not already write: the hard gate as one rule for every file (NF-0), a crosswalk of every element of the package to the one place its rule lives (7.7.1), **the ceiling per channel and incident with LH-1's terms** (NF-1, D-lh1spec-20; vector NF-V1), the pending texts #365 left for 1.2, 4.6, D9, SIM-CH-8 and SIM-CH-15 (NF-2 to NF-5), towers down read with LH-1's soft gate (NF-6) and the names of the residuals (NF-7). The same pass adds `payment.md` 30, `exit.md` 6.11 and `safety-rule.md` 3c. **No refusal is removed in code, and the balance gate is not lifted, by this text** (NF-0). Decisions D-spec359-1 to -14 (in the pull request).
+
 ## Changes, 2026-12-21: claim safety, part 1 (CLAIM-SAFETY.md pieces CE-1, CE-4, SG-1, SG-2, I-1; job claim1)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane. Builds the first pieces of `docs/design-2026-12/CLAIM-SAFETY.md` (PR #310, merged), in its order. Nothing here unlocks a balance: `UNPROTECTED_MAX` and every balance-gate lock are unchanged, and the hold, the sealed hand-off, the towers' claim blob, the release checks (CE-2, CE-3, CE-5, T-1 to T-3, J-1, I-2) are not built yet.
@@ -526,6 +530,100 @@ The member's outgoing payments are bounded by its balance and by the host's limi
 **L8 at release** (rev2nd197 L-1; [UNCLEAR], tentative). At release L8a is checked again with the commit-time bound (since I-2 the floor; L8b is never a reason to fail back), so a payment offered at the least expiry is failed back if a block passes before its release. This costs liveness only: the bound is the time an on-chain claim needs, and a released payment is final (12.1). A shorter release-time window waits for `exit.md` 4.4 to give the claim time on its own.
 
 **Rationale for section 7.** Each cap answers one named loss: L2 the payout at E paying less than the balance; L5 a host returning an old backup (T3) before any copy exists; L6 and L7 payments the member could not claim on chain (L7 (b): a released payment on the member's commitment whose zero-fee HTLC-success no counted server relays cannot be claimed before `cltv_expiry`, and the host's timeout path takes it, CH-12's loss with a host gone before E); L8 the deadlines; L9 the host closing with an older commitment that lacks the payment. Members only send and receive, so the incoming direction carries the rules. The cap on the number of payments is low because every payment output costs two ladders in every tower blob, padded to the largest state (decision CN-D6).
+
+### 7.7 No refusals: the rules of #359 that 7.6 does not write (NF; pending G1 to G5)
+
+**[TENTATIVE] Job spec359, 2026-12-23; SAFE lane; spec text only.** Source: `docs/design-2026-12/NO-REFUSALS.md` (#359, branch `no-refusals`), **round 5 at `b4812289`**, as the owner's package D-norefuse-pkg; round 4's text and its towers-down option for every member are not used. Written beside the release-gates spec pass (#376, branch `gates-spec`, at `65fa6a3a`: section 7.6 here, `exit.md` 6.9 and 6.10, `payment.md` 29, `safety-rule.md` 3b), the LH-1 spec (#374, branch `lh1-spec`, at `14e170f9`), the cover study (#369, branch `cover-1-0`, at `5953a9fa`) and the pre-signing map (#373, branch `presign-map`, at `378c8231`). **This section repeats no rule that 7.6 or #374 writes**: 7.7.1 says where each lives, and adds only what is missing (D-spec359-1). Until #376 merges, an "RG-n" below names the rule of that number on its branch (re-base rows NF-RB-1 to NF-RB-4, 7.7.6). The rulings named are those of `docs/MILESTONE-PLAN.md` 22: **DECIDED** 9 (automatic pre-signed spends, a labelled exception) and 10 (the floor of the 33-day factory, 50,000); **ASSUMED** 7 (one working tower of two), 8 (towers down), 15 to 24 (LH-1, for the spec only) and 50 (in-flight cover, F = 20,000); **OPEN** 6 (A8 against A9) and 11 (other factory lengths).
+
+**NF-0. The hard gate (one rule, for every no-refusals text in `channel.md`, `payment.md`, `exit.md` and `safety-rule.md`).** No refusal is removed, and the balance gate (14; `safety-rule.md` 12; #215 and G43) is not lifted, **until G1 to G5 are in code, merged and tested in that build**: G1 one unsettled payment at a time, G2 the claim ladder signed and journaled at release, G3 a tower acknowledgement of blob and seal before release, G4 the release budget counting the payment being released, G5 the climb on non-inclusion (#359's Precondition; RG-0 states the same gate with its tests). Every rule of this section, of `payment.md` 30, `exit.md` 6.11 and `safety-rule.md` 3c that removes or softens a refusal, or replaces a text in force, is **pending**: in a build without all five gates the text on `main` stands exactly as written, and every refusal it describes keeps refusing. The pull request that removes a refusal from code is the one that turns its HH-17 cases green (checklist 38), and it is not opened before G1 to G5 have merged. Nothing here loosens a lock: S-A, `cc->design2 = 0`, the stand-in stop and `UNPROTECTED_MAX` in code stay as they are.
+
+#### 7.7.1 Where each part of the package lives
+
+Every element of #359 round 5's package, and the one place its rule is written. "Here" is this pass. A row marked *assumed* rests on a ruling the owner allowed as an assumption and has not confirmed.
+
+| #359 (round 5) | What | Its rule |
+|---|---|---|
+| Precondition, G1 to G5 | The hard gate | NF-0 here; RG-0 and its gate table (#376) |
+| 1 (all of it) | Every refusal place and its fate (64 places; R25a and the R24 note of D-lh1spec-20) | 7.6.1 (#376); the payment-layer rows as rules: `payment.md` NF-P1 to NF-P4 (here) |
+| 2.1 NR-1 to NR-5 | Accept like Lightning, bounded; one at a time; waits; counted, never refused; no copy | RG-1 to RG-5 (#376) |
+| 2.2, 2.3 | Why accepting is safe; C2's wait | RG-8, RG-9 (#376) |
+| 2.4 | D_trim, U_unecon, E_rel, E_ch; `UNPROTECTED_MAX`'s two uses; the revoked-state bound | RG-6 (#376); the terms in 1.2, 4.6 and D9 as pending texts: NF-2 to NF-4 (here) |
+| 2.5, 2.5a | The line B; A8 against A9; the floor's rows | RG-17 (rows; ruling 10 DECIDED at **50,000 for the 33-day factory**), RG-18 (ruling 6 OPEN; option (a) tentatively) (#376). The fee-adaptive floor is not added (`docs/AFTER-1.0.md` AF-85) |
+| 2.5b | The ceiling per incident, in one place | **NF-1 (here), with LH-1's terms** |
+| 2.6 | L5: a wait with a copy configured, a refusal with none | RG-5, L5′ (#376); `exit.md` 6.10's CH-20 (a) (#376) |
+| 2.7 | The join screen | RG-21 (#376); its worst-case line is NF-1's sum (here) |
+| 2.8 | The alerts | `payment.md` 29, CA-1 to CA-12 (#376) |
+| 2.9 | LH-1 as a dependency; towers down and LH-1 cite each other | `exit.md` NF-E3 (here); NF-6 (here) with RG-13 (#376) and #374's LHR-5 |
+| 3.1, 3.3, 3.4 | Backing on by default, X = min(p, 50,000, ½ of the balance); consent | RG-19 (#376); `safety-rule.md` AX-3, AX-R2 (#376; ruling 9 DECIDED: confirmed once at join) |
+| 3.2, 3.2a | The guard G-1 to G-6, the climb on non-inclusion | RG-16 by reference to the pre-signing map (#376, #373); G-5 (backed and coin rungs never on one tower) in RG-12 (#376) |
+| 4.1, 4.2 | One at a time is not a hidden refusal; the stalled channel | RG-10 (#376); `payment.md` 29.1 (#376) |
+| 4.3 | Towers down | RG-13 (#376; ruling 8 *assumed*), read with LH-1's soft gate by NF-6 (here) |
+| 4.3a | One working tower of two, with the wait above 49,999 | RG-12, RG-12a, RG-14 (#376; ruling 7 *assumed*) |
+| 4.4 | No copy yet | RG-5 (#376) |
+| 5.1, 5.2 | A live CPFP from a wallet coin | `exit.md` NF-E4 (here) |
+| 5.3 | The coin reserve, its cap | RG-6 (a) (#376); `safety-rule.md` AX-4 (#376) |
+| 6 | Advanced opt-ins: own tower, own servers, strict mode, coin reserve, backing cap | RG-12, RG-13, RG-17, RG-19, RG-20 (#376) |
+| 7.1, 7.2 | Worst cases and residuals, named | NF-1 and NF-7 (here); `safety-rule.md` NF-S2 (here) |
+| 7.3 | The hostile suite | 7.6.15 (#376); NF-6's change to HH-17f's burst variant (here) |
+| 8.2 | `channel.md` diffs | 7.6.13 (#376: L5′, L6′, L7′, L11, L12); NF-2 to NF-5 (here: 1.2, 4.6, D9, SIM-CH-8, SIM-CH-15) |
+| 8.3 | `exit.md` diffs | `exit.md` 6.10 (#376); NF-E1, NF-E2 (here: the assumptions table and D-cyclefix-4) |
+| 8.4 | `safety-rule.md` diffs | option C and the pin line (#376) |
+| 8.7 | `payment.md` PM-3, terms 74 and 76 | `payment.md` 29.1 (#376); NF-P2 (here) |
+| 8.1, 8.8 | `CLAIM-SAFETY.md` and other documents | banners by #365 (merged); the two-tower places #365 left: banners here (`CLAIM-SAFETY.md` 4.5, 6.1, 6.4); `specs/02-paths.md` PA-D1, `docs/THREAT-MODEL.md`, `THREAT-MODEL-2.md` B-14 and HH-7f: pending notes here |
+| 9 | B2 later, as a host badge | superseded by ruling 50 (*assumed*): #369's capped cover in 1.0; `safety-rule.md` AX-6 (#376) |
+
+#### 7.7.2 The ceiling per channel and incident, with LH-1's terms
+
+**NF-1. One sum, cited by every screen and document that states what a member can lose.** In one incident (one host commitment of the channel confirmed, the host hostile), the member's own money at stake on one channel is at most the sum of the parts below. It is per channel: a member with k channels shared with one host faces k times it (in 1.0's first milestone one channel per factory, K = 1). The figures are the rules' maxima, not measured outcomes. Default settings: the 33-day factory (floor 50,000, ruling 10), backing at X = min(p, 50,000, ½ of the balance), LH-1 adopted (rulings 15 to 24, assumed for the spec), `htlc_min` = 2,220, `UNPROTECTED_MAX` = 10,000.
+
+| Part | Default | With the suggested coin reserve (in place of backing; one of the two confirms) | Kind (NF-7) |
+|---|---|---|---|
+| (a) One released payment | up to **200,000**, the largest the channel accepts (`payment_max_sat` in production builds, L4); **141,993** the most any fee stretch since 2017 could take (330 + 152 × 932 − 1) | the same | economic floor (below its line, or in the floor's miss); tower-dependent above 49,999 when only one tower holds it (RG-12); device-dependent only under RG-13 (c), within L9 |
+| (b) Backing or coin burned on that payment | X ≤ **50,000** | the coin part, at most min(coin, 4 × p): the suggested reserve, **66,734** at the 50,000 row (105,418 at the 78,000 row, ruling 11) | economic floor |
+| (c) The member's own sends and dust | `UNPROTECTED_MAX` + 4 × (`htlc_min` − 1) = **18,876** (RG-6's revoked-state bound) | the same | economic floor |
+| (d) LH-1: the host's HTLC anchors | **1,320** (#374 4.4b.4) | the same | late host |
+| (e) LH-1: the P2A | **240** (#374 4.4b.4) | the same | late host |
+| **Total, with LH-1** | **270,436** (**212,429** in the worst stretch since 2017) | **287,170** at the 50,000 row (325,854 at 78,000) | |
+| (f) Cover F, a covered payment only (ruling 50, assumed) | + F ≤ **20,000**: host-funded, not the member's own money (#374 4.4b.4: "residual ≤ F through a claim rung") | + 20,000 | named, not in the member's own total |
+| Total with F named | 290,436 | 307,170 (345,854 at 78,000) | |
+| **Without LH-1** (rulings 15 to 24 not given for the code) | 368,876: (a) + (b) + (c) + G, the late-host race, up to 100,000 a member (`R-RECONCILE.md`); (d) and (e) fall inside G | 385,610 (424,294 at 78,000) | |
+
+- **What the person is shown.** The join screen's line "worst case on this channel if your host turns hostile: n sats" (RG-21; #359 2.7) shows **the total with LH-1** for the person's settings, live, "per channel"; the detail shows each part, F named on a covered seat, and the without-LH-1 total while LH-1 is not in the wallet (`exit.md` NF-E3). No screen or document states a smaller bound per incident (in particular not 10,000, nor 49,999 as the whole worst case).
+- **What lowers it.** LH-1 (G); RG-12's wait above 49,999 (the tower-dependent part waits for the second tower first); the coin's cap (k_c, D-norefuse-28); backing off or a lower share (RG-19).
+- **Vector NF-V1** (`tools/spec-vectors.py`, section NF) asserts every figure of this table from its parts.
+
+#### 7.7.3 The terms and texts #365 left (pending, NF-0)
+
+These replace the named texts **only in a build that meets NF-0**; until then the texts above stand. They change no number.
+
+- **NF-2. 1.2, the terms.** The row of `UNPROTECTED_MAX` reads: "1% of the channel, at most 10,000 sat (`exit.md` 5.8, 7.6, CH-20). It bounds exactly two things: (1) **the send cap**, D_trim + U_unecon (L6′): the member sends no payment, and releases no trimmed incoming one, beyond it; (2) **the balance before any counting copy has acknowledged a write** (L5′): with a copy configured a release beyond it waits (L9); with none configured an incoming payment that would take balance plus pending incoming beyond it is refused at commit, the only refusal it keeps. It is not a budget for incoming payments below their protection level." Four rows follow it: **D_trim**, the dust budget: trimmed outgoing pending payments plus the released, unsettled trimmed incoming payment (at most one, C2); **U_unecon**: the member's untrimmed outgoing pending payments below `htlc_safe`; **E_rel**: the released, unsettled untrimmed incoming payment below its protection level (its claim's top rate below a p_min payment's, or released with no counting tower holding blob and seal, or above 49,999 released on one tower after T_tw), at most one per channel (C2), counted, shown and alerted, separate from `UNPROTECTED_MAX` (RG-6); **E_ch** = D_trim + U_unecon + E_rel, shown as "unprotected right now: n sats"; its maximum per incident is NF-1's sum.
+- **NF-3. 4.6, trimming.** "Between `htlc_min` and `htlc_safe` it is untrimmed but unprotected, and counts toward the budget of 7.3 L6" reads "… untrimmed but unprotected: an outgoing one counts in U_unecon (L6′); an incoming one, once released, is E_rel". Under the ladder profile, "A payment below it is trimmed and counts toward L6 (a)" reads "A payment below it is trimmed and counts in the dust budget D_trim (L6′): outgoing while pending; incoming once released (at most one, C2), its release waiting while the budget lacks room; never refused at commit for it".
+- **NF-4. 15, D9.** The departure column reads: "Payments trimmed below `htlc_min` (…), with shorter ladders for small payments; a dust budget of `UNPROTECTED_MAX` counting trimmed payments only (outgoing, and the released incoming one), plus the member's uneconomic sends under the same send cap", and its reason gains: "Lightning fails a committed trimmed HTLC above its dust limit (BOLT 2's dust exposure); here an incoming one is never failed for it: its release waits, and only one is released at a time (C2)".
+- **NF-5. 19, SIM-CH-8 and SIM-CH-15** (the rows #359 8.2 gives; RG-0's planned tests). SIM-CH-8: "CH-12 / L9: a payment that takes the balance above `UNPROTECTED_MAX`, tower slow to acknowledge | No secret released until the acknowledgement; below the cap no wait; no acknowledgement for T_tw: RG-13". SIM-CH-15: "Payments at `htlc_min` − 1, `htlc_min`, `htlc_safe` − 1 and `htlc_safe`, outgoing and incoming, with the send cap L6′ one sat from full | Trimmed or unprotected ones counted in L6′; the outgoing one that overflows it not sent; the incoming ones committed, the trimmed one's release waiting until the cap has room, the others released in turn and counted in E_rel while unsettled; every rung kept leaves ≥ 330 sat; a revoked state then costs the member, against its balance before, at most `UNPROTECTED_MAX` plus (`htlc_min` − 1) for each trimmed incoming payment committed in that state and settled afterwards (`watchtower.md` WT-T25 and its variant, WT-T26). Under the ladder profile the same at `htlc_min` = `htlc_safe` computed at `penalty_rate`". The simulator tests change in the pull request that removes the refusal, not before (NF-0).
+
+#### 7.7.4 Towers down, read with LH-1's soft gate
+
+**NF-6.** (Ruling 8, **ASSUMED** at #359 round 5's recommendation, the owner's correction D-chat-28; [CRITICAL] D-spec359-8; with ruling 10 of LH-1, ruling 24, assumed for the spec.) The towers-down rule is RG-13's: **by default a payment for which no counting tower answers `stored` within T_tw (10 minutes) is failed back at T_tw**, its secret never sent; **only when the person has declared an always-on watcher or their own tower** is a payment below 50,000 that L9 allows released resting on the device, counted in E_rel, device-dependent. On an LH-1 channel the settlement of such a payment is an update like any other: the member sends its partial signature after a non-host tower's acknowledgement of the late blob **or after `LATE_ACK_TIMEOUT_S` with "late-host protection off" journaled and shown** (#374 LHR-5, LC-4: a soft gate that never blocks, fails or refuses a payment). So under RG-13 (c) the payment settles and the next one may be released in turn (C2): **L9, not LH-1, bounds what rests on the device**: with no counting copy, every release keeps the balance after it within `UNPROTECTED_MAX`, so at most `UNPROTECTED_MAX` less the balance in all, per channel. RG-13's sentence "so under (c) at most one such payment per channel is released and it stays unsettled until a tower answers" reads LH-1's gate as hard and is replaced by this paragraph when both texts are on `main` ([OPTIONS] D-spec359-2). HH-17f's burst variant (#359 7.3) then asserts: four payments of 2,500 at balance 0 under (c), each released after the previous settles (its settlement journaled "late-host protection off"), while L9 allows; the fourth released only if the balance after it stays within `UNPROTECTED_MAX`; nothing failed back by LH-1.
+
+#### 7.7.5 What the residuals are called
+
+**NF-7. One vocabulary for what is left** (#359's wording rule). Every spec, screen and document names a residual by what it rests on, and by nothing else:
+- **economic floor (capped, disclosed)**: what the fee market can take below a protection level, or in the floor's miss, and what backing, a coin or the member's own sends can burn (NF-1 (a) to (c));
+- **tower-dependent (capped, disclosed)**: a released payment held by one counting tower only; the towers line says the wallet **needs one working tower of two** (ruling 7, assumed), and that the operators are declared, not verifiable (D-norefuse-25);
+- **device-dependent (capped, disclosed)**: a payment released with no tower holding its claim (RG-13 (c), RG-14), resting on the phone and L9;
+- **late host**: LH-1's residuals beyond the balance (NF-1 (d), (e); #374 4.4b.4).
+No residual of this design is described as resting on anyone's good faith, and no text calls a tower's or the device's part "enforced".
+
+#### 7.7.6 To re-base
+
+| Row | When | What moves |
+|---|---|---|
+| NF-RB-1 | #376 merges | Every "RG-n", "7.6.x", "`payment.md` 29", "`exit.md` 6.9, 6.10" and "`safety-rule.md` 3b" above becomes a plain citation; the section numbers 7.7, `payment.md` 30, `exit.md` 6.11 and `safety-rule.md` 3c follow #376's (D-spec359-13). NF-6 replaces RG-13's last sentence (D-spec359-2) |
+| NF-RB-2 | #374 merges | NF-1 (d), (e), (f) cite `exit.md` 4.4b.4 on `main`; NF-6 cites LHR-5 and LC-4 on `main`; `payment.md` NF-P3 and NF-P4 cite PM-2, PW-14 and PM-10 7a on `main` |
+| NF-RB-3 | #373 is approved | D-spec359-4 and D-spec359-5 (the member's CPFP package; the late rungs before any backed or coin rung) are checked against the approved map with RB-15 (#376) |
+| NF-RB-4 | Ruling 6, 7, 8, 11, 15 to 24 or 50 changes | NF-1's parts and totals, NF-6 and NF-7 are re-derived in the pull request that applies the ruling, with vector NF-V1 |
+
+**Rationale for 7.7.** The release-gates pass already writes the rules; what the package still lacked in the specs was one stated ceiling that carries LH-1's terms, the terms and simulator rows #365 left counting incoming payments in `UNPROTECTED_MAX`, and a reading of towers down that agrees with LH-1's soft gate. Writing them beside 7.6, with a map, keeps one text per rule.
 
 ## 8. Opening, inside the creation round
 

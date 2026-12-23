@@ -188,7 +188,7 @@ Optech (newsletter 273) wrote that the mitigations make the attack less practica
 - A mining attacker recovers its hash share of the fees.
 - A secret-revealing spend sent privately to a miner defeats scanning.
 - Griefing can raise the honest party's fees up to the path's budget, at only about 0.3 to 0.4 × that cost to the attacker under schedule C.
-- The keyless-anchor pin on a claim below A5_min: the per-step share cannot evict the occupant, so the host can hold the claim for free while the market stays high. Such claims count toward `UNPROTECTED_MAX` at acceptance.
+- The keyless-anchor pin on a claim below A5_min: the per-step share cannot evict the occupant, so the host can hold the claim for free while the market stays high. Such claims count toward `UNPROTECTED_MAX` at acceptance. *Pending under the release gates (`spec/channel.md` NF-0; `spec/safety-rule.md` 11): such a claim counts as unprotected (E_rel), never refused, within `spec/channel.md` NF-1.*
 - The margin at the cap is thin in its own cell (5 steps in 34 blocks: theft costs about 1.0 to 1.05 × S near 390,000), so a miner's hash share or a small model error makes cycling profitable there; on-time claims have large margins.
 
 ## 3. Not defended, in one list

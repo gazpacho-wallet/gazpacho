@@ -81,6 +81,8 @@ Quotes are at most 15 words, from the copies named above. superscalar.win is quo
 | PA-W1 | superscalar.win, evidence: "Client misses dying period and never returns" → "LSP (via CLTV timeout path)" (`#how-it-works/force-close`, copy line 2345) | No host timeout path in a design-2 factory; the member is paid at E (PA-END1 to PA-END3) | DEVIATION from the docs, deliberate (owner decision 1); MATCH with 1242/1 line 615 | — |
 | PA-W2 | superscalar.win, evidence: the redistribution "each = (L-stock amount − fee) / n_clients" on a **stale** leaf state (`#core-concepts/l-stock-redistribution`, copy line 128) | No poison on chained steps; a chained ancestor is not stale (PA-PS6) | CONFLICT with the docs (1.1.0) | path-audit CRITICAL, carried as T3-8 |
 
+*Pending under the release gates* (`spec/channel.md` NF-0; job spec359, 2026-12-23): wherever this part bounds a member's loss by "payments inside `UNPROTECTED_MAX`" (PA-D1, PA-PAY1 and the member rows of the worst-case table), an incoming payment below its protection level is instead counted in E_rel, one released payment per channel at a time, and the ceiling per channel and incident is `spec/channel.md` NF-1; `UNPROTECTED_MAX` keeps bounding the member's own sends and dust. Until a build meets NF-0 the text stands as written.
+
 Counts for this table (19 points, each counted once): MATCH 9 (PA-D1, D2, D3, D4, D8, D9, D10, D16, D17), DEVIATION 2 (PA-D15, PA-W1), GAP 4 (PA-D5, D7, D11, D12), CONFLICT 3 (PA-D6, counted by its cost; PA-D14; PA-W2), UNCLEAR 1 (PA-D13). Section 11.1 gives the totals of the part.
 
 ## 3. The money in a factory
