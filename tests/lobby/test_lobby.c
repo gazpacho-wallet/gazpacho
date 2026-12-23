@@ -1523,6 +1523,53 @@ static void test_host_restart(void)
             r.bytes.len = lt_rec_seat(sr, sizeof sr, SCOPE, key, NULL, NULL, GZ_SEAT_JOINED, 0, 0, 1, NULL, 0);
             CHECK(r.bytes.len > 0 && gz_lobby_host_restore(&H3, &r) == GZ_OK);
         }
+        /* Damaged storage the generated mutants showed untested (docs/notes/generated-mutants.md): a
+         * lobby_opened without one of its two signatures, or with one of the wrong size; a seat without its
+         * min_members (14) or ready_version (16), or with one of the wrong size; and a payout script (22) in
+         * a lobby that is not design 2. Each is refused before anything is taken from it. */
+        {
+            static uint8_t rb[GZ_LOBBY_REC_MAX + 64], sr[GZ_LOBBY_REC_MAX_SEAT + 64], z[65], ps[34];
+            static const unsigned sigs[2] = {6, 10}, seatf[2] = {14, 16};
+            uint8_t key[33];
+            size_t sn;
+            gz_record_t r;
+            memset(z, 0x11, sizeof z);
+            for (i = 0; i < 2; i++) {
+                size_t sz;
+                for (sz = 0; sz < 3; sz++) {                 /* absent, 63 bytes, 65 bytes */
+                    r.type = GZ_REC_LOBBY_OPENED; r.bytes.data = rb;
+                    r.bytes.len = lt_rec_with(recs[0].bytes.data, recs[0].bytes.len, sigs[i], sz ? z : NULL,
+                                              sz == 1 ? 63 : 65, rb, sizeof rb);
+                    gz_lobby_host_init(&H3, &p, &cr, NULL, &cfg);
+                    CHECK(r.bytes.len > 0 && gz_lobby_host_restore(&H3, &r) == GZ_ERR_CORRUPT &&
+                          H3.state == GZ_LOBBY_UNKNOWN);
+                }
+            }
+            gz_lobby_host_init(&H3, &p, &cr, NULL, &cfg);
+            CHECK(gz_lobby_host_restore(&H3, &recs[0]) == GZ_OK);   /* the control */
+            memset(key, 0, sizeof key);
+            key[0] = 2; key[1] = 0x72;
+            sn = lt_rec_seat(sr, sizeof sr, SCOPE, key, NULL, NULL, GZ_SEAT_JOINED, 3, 2, 1, NULL, 0);
+            for (i = 0; i < 2; i++) {
+                size_t sz;
+                for (sz = 0; sz < 3; sz++) {                 /* absent, one byte short, one byte long */
+                    size_t want = seatf[i] == 14 ? 2 : 4;
+                    r.type = GZ_REC_SEAT; r.bytes.data = rb;
+                    r.bytes.len = lt_rec_with(sr, sn, seatf[i], sz ? z : NULL, sz == 1 ? want - 1 : want + 1, rb,
+                                              sizeof rb);
+                    CHECK(r.bytes.len > 0 && gz_lobby_host_restore(&H3, &r) == GZ_ERR_CORRUPT && H3.n_seats == 0);
+                }
+            }
+            /* a well-formed payout script, of record 64's form, in this (not design 2) lobby */
+            memset(ps, 0x5a, sizeof ps);
+            ps[0] = 0x51; ps[1] = 0x20;
+            r.type = GZ_REC_SEAT; r.bytes.data = rb;
+            r.bytes.len = lt_rec_with(sr, sn, 22, ps, 34, rb, sizeof rb);
+            CHECK(H3.terms.tree_design != 2 && r.bytes.len > sn && gz_lobby_host_restore(&H3, &r) == GZ_ERR_CORRUPT);
+            r.bytes.data = sr; r.bytes.len = sn;
+            CHECK(gz_lobby_host_restore(&H3, &r) == GZ_OK && H3.n_seats == 1 && H3.seats[0].min_members == 3 &&
+                  H3.seats[0].ready_version == 2);   /* the control */
+        }
         /* a host restarted after its deadline sets the deadline timer due at once */
         gz_lobby_host_init(&H3, &p, &cr, NULL, &cfg);
         CHECK(gz_lobby_host_restore(&H3, &recs[0]) == GZ_OK);
@@ -1959,6 +2006,11 @@ static void test_host_checks(void)
                     rec.bytes.len = lt_rec_with(r, rl, 6, zero8, 8, z, rl + 16);
                     CHECK(rec.bytes.len == rl && gz_lobby_host_restore(&H, &rec) == GZ_ERR_CORRUPT);
                     H.budget_ms = budget;                       /* the rest it rewrote is the same */
+                    /* a start_sent that starts nobody is damaged too: restored, the host would sign
+                     * with no member chosen (a generated mutant, docs/notes/generated-mutants.md) */
+                    rec.bytes.len = lt_rec_with(r, rl, 8, zero8, 0, z, rl + 16);
+                    CHECK(rec.bytes.len > 0 && rec.bytes.len < rl && gz_lobby_host_restore(&H, &rec) == GZ_ERR_CORRUPT &&
+                          H.budget_ms == budget);
                     free(z);
                 }
             }
@@ -3710,6 +3762,25 @@ static void test_review_member(void)
         acts_reset();
         CHECK(gz_lobby_member_round_result(&ms, GZ_LOBBY_ROUND_ACTIVE, NULL, &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) && !any_save());
         CHECK(gz_lobby_member_round_result(&ms, GZ_LOBBY_ROUND_RETRY, held_check(&ms), &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT));
+        /* Active never goes back, in a lobby that has not ended either: a late or repeated Retry or
+         * Failed from the signing engine for the very check that became the factory is refused and
+         * saves nothing (no Open after Active in the journal; a generated mutant,
+         * docs/notes/generated-mutants.md) */
+        member_sg(&ms, &cond);
+        feed(&ms, ob, on);
+        xn = host_msg(x, sizeof x, GZ_KIND_READY_CHECK, chk, 1, cd2, 30000, 0, &HOST);
+        feed(&ms, x, xn);
+        xn = host_msg(x, sizeof x, GZ_KIND_START, chk, 0, NULL, 0, 1, &HOST);
+        CHECK(feed(&ms, x, xn) == GZ_OK && gz_lobby_member_accepted(&ms, chk, 1, NULL) && !ms.ended);
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&ms, GZ_LOBBY_ROUND_ACTIVE, NULL, &A.l) == GZ_OK && !refused(GZ_CMD_ROUND_RESULT) &&
+              saves(GZ_REC_LOBBY_STATE) == 1 && ms.lobby_state == GZ_LOBBY_ACTIVE && !ms.ended);
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&ms, GZ_LOBBY_ROUND_RETRY, chk, &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) &&
+              !any_save() && ms.lobby_state == GZ_LOBBY_ACTIVE && ms.round_state == GZ_LOBBY_ACTIVE);
+        acts_reset();
+        CHECK(gz_lobby_member_round_result(&ms, GZ_LOBBY_ROUND_FAILED, NULL, &A.l) == GZ_OK && refused(GZ_CMD_ROUND_RESULT) &&
+              !any_save() && ms.lobby_state == GZ_LOBBY_ACTIVE);
     }
     /* a lost unready is resent while Open or in a check, not once Signing */
     {
@@ -5116,6 +5187,76 @@ static void test_k1_member(void)
     }
 }
 
+/* Two ports the node gives every member and no lobby test set before (gaps the generated mutants of
+ * core/lobby showed: docs/notes/generated-mutants.md):
+ *  - factory_pub (K1 stage 3): the seat's factory key, derived at its first ready. A port that cannot give
+ *    it stops the ready (no key), and never lets a ready leave bound to a key the wallet did not give; a
+ *    port that gives it binds exactly that key.
+ *  - the item cap (M2, max_tree_nodes): terms past it are refused, and with it set, terms that fail their
+ *    own checks (a forged host signature) are still refused. */
+static uint8_t FPUB[33];
+static int FPUB_OK, FPUB_CALLS;
+static int fpub(void *ctx, uint8_t pub[33])
+{
+    (void)ctx;
+    FPUB_CALLS++;
+    if (!FPUB_OK) return 0;
+    memcpy(pub, FPUB, 33);
+    return 1;
+}
+
+static void member_with(gz_lobby_member_t *m, const gz_lobby_crypto_t *cr, uint32_t cap)
+{
+    gz_lobby_conditions_t cond = lt_cond_fits();
+    gz_ports_t p = ports();
+    gz_lobby_member_config_t cfg = lt_member_cfg(SCOPE, HOST.key[1].pub, M1.key[2].pub, M1.key[3].pub, 1);
+    cfg.max_tree_nodes = cap;
+    acts_reset();
+    CHECK(gz_lobby_member_init(m, &p, cr, NULL, NULL, &cond, &cfg) == GZ_OK);
+    m_in(m, GZ_LIN_CONNECTED);
+}
+
+static void test_member_production_ports(void)
+{
+    static gz_lobby_member_t m;
+    gz_lobby_crypto_t cr = lt_crypto(&M1);
+    uint8_t buf[2000], env[GZ_LOBBY_MAX_SAVED_MSG], b[32];
+    const uint8_t *v;
+    size_t n, en, vn;
+    memcpy(FPUB, MEM[7].key[3].pub, 33);                 /* not the configured key: the port's */
+    cr.factory_pub = fpub;
+    n = offer(buf, sizeof buf, SCOPE, T1, T1N, T2, T2N, &HOST);
+    /* the port fails: no ready leaves */
+    FPUB_OK = 0;
+    FPUB_CALLS = 0;
+    member_with(&m, &cr, 0);
+    CHECK(feed(&m, buf, n) == GZ_OK && FPUB_CALLS >= 1 && sends(GZ_KIND_READY) == 0 &&
+          note(GZ_NOTE_NO_KEY, GZ_LOBBY_KEY_FACTORY, -1));
+    /* the port gives the key: the ready carries it, bound by the contribution key */
+    FPUB_OK = 1;
+    member_with(&m, &cr, 0);
+    CHECK(feed(&m, buf, n) == GZ_OK && sends(GZ_KIND_READY) == 1 && !note(GZ_NOTE_NO_KEY, -1, -1));
+    en = k1_sent(GZ_KIND_READY, env, sizeof env);
+    CHECK(en > 0 && k1_field(env, en, 12, &v, &vn) == 1 && vn == 33 && memcmp(v, FPUB, 33) == 0);
+    gz_lobby_binding(SCOPE, FPUB, M1.key[2].pub, b);
+    CHECK(k1_field(env, en, 14, &v, &vn) == 1 && vn == 64 && lt_verify(NULL, M1.key[2].pub, b, v) == 1);
+
+    /* the item cap */
+    cr = lt_crypto(&M1);
+    member_with(&m, &cr, 1u << 20);                        /* room for T1's tree: taken */
+    CHECK(feed(&m, buf, n) == GZ_OK && sends(GZ_KIND_JOIN) == 1 && !m.ended && m.have_terms);
+    member_with(&m, &cr, 1);                               /* no room: refused before any seat */
+    CHECK(feed(&m, buf, n) == GZ_OK && refusals() == 1 && sends(GZ_KIND_JOIN) == 0 && m.ended && m.never_joined &&
+          m.end_how == GZ_LOBBY_END_BAD_TERMS && !m.have_terms);
+    {   /* a hostile host's forged terms, with the cap set: refused as without it */
+        uint8_t fb[2000];
+        size_t fn = offer(fb, sizeof fb, SCOPE, T1, T1N, T2, T2N, &OTHER);
+        member_with(&m, &cr, 1u << 20);
+        CHECK(feed(&m, fb, fn) == GZ_OK && refusals() == 1 && sends(GZ_KIND_JOIN) == 0 && m.ended &&
+              m.end_how == GZ_LOBBY_END_BAD_TERMS && !m.have_terms);
+    }
+}
+
 /* A join of K1's form: no records. */
 static size_t k1_join(uint8_t *buf, size_t cap)
 {
@@ -5626,6 +5767,7 @@ int main(void)
     lt_outer(T1, T1N, &T1O);
     gz_terms_outer_digest(T1, T1N, SCOPE);
     test_k1_member();
+    test_member_production_ports();
     test_k1_host();
     test_k1_later_binding();
     test_k1_member_resends();
