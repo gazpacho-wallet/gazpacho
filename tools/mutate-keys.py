@@ -11,6 +11,14 @@ notices is a survivor. A survivor the list triages as harmless
 ("# harmless NAME: why", tools/mutant_lists.py) prints TRIAGED and does not
 fail the run; any other survivor does.
 
+The CMake targets rebuilt are build_needs(FILE, reg): the targets whose
+files the tests below run or take, read from the scratch build's CMake
+registration (tools/mutant_build.py), never a hand-kept list. The unmutated
+copy must build and pass every test first ("FAIL: the unmutated keys ..."
+otherwise). A mutant that does not compile or link is NOT-COMPILED /
+NOT-LINKED: never a kill, and it fails the run unless the list marks it
+"# expected not to compile NAME: why" (tools/mutant_lists.py).
+
 usage: tools/mutate-keys.py SOURCE-DIR SCRATCH-DIR [NAME...]
 """
 import os
@@ -18,9 +26,9 @@ import shutil
 import subprocess
 import sys
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_build  # noqa: E402
 import mutant_lists  # noqa: E402
 
-TARGETS = ["test_program_keys", "test_program_keys_rare", "fuzz_keys", "test_program_net", "gazpacho-test"]
 TESTS = [  # name, argv (relative to the build), fast ones first
     ("keys", ["program/test_program_keys"]),
     ("keys_rare", ["program/test_program_keys_rare"]),
@@ -29,6 +37,33 @@ TESTS = [  # name, argv (relative to the build), fast ones first
     ("vectors", [sys.executable, "-I", "{src}/tools/keys-vectors.py", "--check", "{src}/tests/program/keys_vectors.h"]),
     ("derived_keys", [sys.executable, "-I", "{src}/tests/program/derived_keys.py", "program/gazpacho-test", "{work}/dk"]),
 ]
+
+
+def tests(reg):
+    """[(name, argv)]: the commands run for every mutant, in order, with the
+    paths of REG's build (the programs relative to it) and source copy."""
+    work = os.path.dirname(reg.build)
+    out = []
+    for tname, argv in TESTS:
+        argv = [a.format(src=reg.source, work=work) for a in argv]
+        out.append((tname, [os.path.join(reg.build, a) if a.startswith("program/") else a for a in argv]))
+    return out
+
+
+def uses(path, reg):
+    """What a mutant of PATH runs: every test's command."""
+    return [("argv", argv) for _, argv in tests(reg)]
+
+
+def build_needs(path, reg):
+    """The CMake targets a mutant of PATH needs rebuilt: those whose files
+    its tests run or take (REG: the build's registration)."""
+    out = []
+    for _, argv in uses(path, reg):
+        for t in reg.targets_of_argv(argv, "mutate-keys"):
+            if t not in out:
+                out.append(t)
+    return out
 
 
 def unescape(t):
@@ -74,6 +109,15 @@ def run(argv, cwd, timeout):
         return -1
 
 
+def run_build(cmd, cwd, timeout):
+    """(exit code, output) of a build command."""
+    try:
+        r = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        return r.returncode, r.stdout.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        return -1, "timeout"
+
+
 def main():
     src, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     only = set(sys.argv[3:])
@@ -81,13 +125,31 @@ def main():
     if not os.path.isdir(tree):
         shutil.copytree(src, tree, ignore=shutil.ignore_patterns(".git", "build*"))
     if not os.path.isdir(build):
-        subprocess.check_call(["cmake", "-S", tree, "-B", build, "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DGZ_MUTATION_BUILD=ON", "-DGZ_VALGRIND_TESTS=OFF"],
-                              stdout=subprocess.DEVNULL)
-    subprocess.check_call(["cmake", "--build", build, "-j3", "--target"] + TARGETS, stdout=subprocess.DEVNULL)
+        if mutant_build.configure(tree, build, ["-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DGZ_MUTATION_BUILD=ON",
+                                                "-DGZ_VALGRIND_TESTS=OFF"]) != 0:
+            sys.exit("configure failed")
     survivors, killed, broken = [], 0, []
     lst = os.path.join(src, "tests/program/keys_mutants.txt")
     triaged = mutant_lists.harmless(lst)
+    expected = mutant_lists.expected_no_build(lst)
     listed, dead = load(lst), []
+    reg = mutant_build.Registry(build)
+    targets = mutant_build.union(sys.modules[__name__], [m[1] for m in listed if not only or m[0] in only], reg)
+    make = ["cmake", "--build", build, "-j3", "--target"] + targets
+    code, out = run_build(make, build, 3600)
+    if code != 0:
+        print("FAIL: the unmutated keys tree does not build:\n" + out[-3000:])
+        return 1
+    gone = mutant_build.missing(reg, targets)
+    if gone:
+        print("NOT BUILT: %s (the targets build_needs names)" % ", ".join(gone[:5]))
+        return 1
+    for tname, argv in tests(reg):
+        if run(argv, build, 600) != 0:
+            print("FAIL: the unmutated keys tests fail: %s" % tname)
+            return 1
+    print("baseline: every test passes on the unmutated tree", flush=True)
+    nobuild = []
     for name, rel, old, new, nth in listed:
         if only and name not in only:
             continue
@@ -101,14 +163,12 @@ def main():
         with open(path, "w") as f:
             f.write(text)
         try:
-            if run(["cmake", "--build", build, "-j3", "--target"] + TARGETS, build, 900) != 0:
-                print("%-40s killed by the compiler" % name)
-                killed += 1
-                dead.append(name)
+            code, out = run_build(make, build, 900)
+            if code != 0:   # tests nothing: never a kill
+                nobuild.append(mutant_lists.not_built(name, out, expected))
                 continue
             by = None
-            for tname, argv in TESTS:
-                argv = [a.format(src=tree, work=work) for a in argv]
+            for tname, argv in tests(reg):
                 if run(argv, build, 600) != 0:
                     by = tname
                     break
@@ -126,13 +186,15 @@ def main():
             with open(path, "w") as f:
                 f.write(orig)
             sys.stdout.flush()
-    subprocess.call(["cmake", "--build", build, "-j3", "--target"] + TARGETS, stdout=subprocess.DEVNULL)
+    subprocess.call(make, stdout=subprocess.DEVNULL)
     untriaged, orphans = mutant_lists.triage_report([m[0] for m in listed], dead, survivors, triaged, not only)
     print("mutants: %d killed, %d survived untriaged %r, %d not applied %r"
           % (killed, len(untriaged), untriaged, len(broken), broken))
     if len(survivors) > len(untriaged):
         print("triaged harmless: %s" % " ".join(s for s in survivors if s not in untriaged))
-    return 1 if untriaged or broken or orphans else 0
+    print(mutant_lists.not_built_counts(nobuild))
+    failed = [v for v in nobuild if v != "expected"]
+    return 1 if untriaged or broken or orphans or failed else 0
 
 
 if __name__ == "__main__":

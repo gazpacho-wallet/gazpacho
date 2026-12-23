@@ -19,6 +19,13 @@ the summary job stayed green, so no storage mutant ran for a week unnoticed.
    a crash after a mutant ran gives "failed".
 3. summary: a broken shard is named at the top, as a GitHub error
    annotation, and the summary exits 1; without one it exits 0.
+   Fix round 1 of #380 (M1 of both reviews): a runner that could not build
+   what it needs (a "NOT BUILT:" line, tower-chan's or tower's "no build
+   directory") is broken, not failed, so the summary fails; a shard none of
+   whose mutants was built is broken too. A mutant that did not compile or
+   link (NOT-COMPILED / NOT-LINKED, tools/mutant_lists.py not_built) is
+   counted apart (not_compiled, not_linked), never as a kill, and fails the
+   shard: status "failed", distinct from "survivors".
 4. tools/mutate-storage.py takes the library's sources and fuzz targets from
    ports/storage/crypto/CMakeLists.txt: on this tree, exactly the sc_*.c
    files of the folder and the fuzz_sc_*.c files of its tests (so a new
@@ -81,6 +88,11 @@ BROKEN_LINES = [
     "baseline: test_lobby_vectors does not link",
     "baseline: core/lobby does not build",
     "baseline: test vectors (test_lobby_vectors) fails on the unmutated engine: 1",
+    "NOT BUILT: /b/core/exit/CMakeFiles/test_exit_solo_obj.dir/test_exit_solo.c.o (build the targets build_needs names)",
+    "mutate-tower-chan: no build directory with the program of channel_blob (set GZ_BUILD)",
+    "mutate-tower: no build directory with libsecp256k1.a and libsodium.a (set GZ_BUILD)",
+    "FAIL: the unmutated exit tests do not pass (exit_solo): not linked: undefined reference to `main'",
+    "FAIL: cannot read the targets of tools/signing-mutants.py (no build_needs or RUNS)",
 ]
 OK_LINES = [
     "baseline: every test passes on the unmutated engine",
@@ -90,6 +102,10 @@ OK_LINES = [
     "INVALID  m1                                 OLD occurs 0 times",
     "COMPILE  m2                                 x.c:1: error",
     "207 mutants: 200 killed, 7 survived, 0 did not compile, 0 invalid",
+    "NOT-COMPILED m3 x.c:1: error: expected ';'",
+    "NOT-LINKED   m4 undefined reference to `gz_x'",
+    "EXPECTED-NO-BUILD m5 (not compiled; the list: the type change cannot compile)",
+    "not built: 1 not compiled, 1 not linked, 0 expected not to compile (marked in the list)",
 ]
 for line in BROKEN_LINES:
     got = dc.broken_runner("start\n" + line + "\nmore\n")
@@ -128,6 +144,25 @@ if mode == "crash-after":
 if mode == "invalid":
     print("INVALID  %s OLD occurs 0 times" % names[0])
     sys.exit(1)
+if mode == "notbuilt":
+    print("NOT BUILT: /b/core/exit/CMakeFiles/test_exit_solo_obj.dir/test_exit_solo.c.o (build the targets)")
+    sys.exit(1)
+if mode == "nobuilddir":
+    print("mutate-tower-chan: no build directory with the program of channel_blob (set GZ_BUILD)")
+    sys.exit(1)
+if mode == "nocompile":
+    print("KILLED   %s" % names[0])
+    print("NOT-COMPILED %s x.c:1: error: expected ';'" % names[1])
+    print("not built: 1 not compiled, 0 not linked, 0 expected not to compile (marked in the list)")
+    sys.exit(1)
+if mode == "nolink-all":
+    for n in names:
+        print("NOT-LINKED   %s undefined reference to `gz_x'" % n)
+    sys.exit(1)
+if mode == "expected":
+    print("KILLED   %s" % names[0])
+    print("EXPECTED-NO-BUILD %s (not compiled; the list: why)" % names[1])
+    sys.exit(0)
 for n in names:
     print(("SURVIVED %s" if mode == "survive" and n == "m2" else "KILLED   %s") % n)
 sys.exit(0)
@@ -193,6 +228,23 @@ try:
     rc, r, out_nolist = run_mutate(src, tmp, "ok", tool="fake-nolist")
     check(r["status"] == "broken" and rc == 1 and "FAILED before the run" in r.get("note", ""),
           "an unreadable list: broken (got %s, %r)" % (r["status"], r.get("note", "")[:60]))
+    # fix round 1 of #380, M1: a target the runner needs that was not built is a broken runner
+    rc, r, out_notbuilt = run_mutate(src, tmp, "notbuilt")
+    check(r["status"] == "broken" and rc == 1 and "NOT BUILT" in r.get("note", ""),
+          "a target not built (NOT BUILT): broken, exit 1 (got %s, %r)" % (r["status"], r.get("note", "")[:60]))
+    rc, r, _ = run_mutate(src, tmp, "nobuilddir")
+    check(r["status"] == "broken" and rc == 1, "tower-chan's no build directory: broken (got %s)" % r["status"])
+    rc, r, out_nocomp = run_mutate(src, tmp, "nocompile")
+    check(r["status"] == "failed" and rc == 1 and r.get("not_compiled") == 1 and r.get("not_linked") == 0
+          and "1 mutants not compiled" in r.get("note", ""),
+          "a mutant that did not compile: counted apart, the shard failed, not ok and not survivors (got %s, %s, %r)"
+          % (r["status"], r.get("not_compiled"), r.get("note", "")[:60]))
+    rc, r, _ = run_mutate(src, tmp, "nolink-all")
+    check(r["status"] == "broken" and rc == 1 and r.get("not_linked") == 2,
+          "no mutant of the shard linked: broken (got %s, %r)" % (r["status"], r.get("note", "")[:70]))
+    rc, r, _ = run_mutate(src, tmp, "expected")
+    check(r["status"] == "ok" and rc == 0 and r.get("not_compiled") == 0,
+          "a mutant the list expects not to compile: not counted, ok (got %s)" % r["status"])
 
     # --- 3. the summary ----------------------------------------------------------------
     def summary(dirs, name):
@@ -217,6 +269,14 @@ try:
           "survivors and a failed shard alone: no broken runner, exit 0 (exit %d)" % rc)
     rc, stdout, md = summary([out_nolist], "nolist")
     check(rc == 1 and "fake-nolist" in md.split("\n")[2], "an unreadable list is named as broken too")
+    rc, stdout, md = summary([out_notbuilt, out_ok], "notbuilt")
+    check(rc == 1 and md.split("\n")[2].startswith("**BROKEN RUNNERS: fake") and "NOT BUILT" in md
+          and "::error title=broken mutation runner fake::" in stdout,
+          "a target not built fails the summary, named first (exit %d)" % rc)
+    rc, stdout, md = summary([out_nocomp, out_ok], "nocomp")
+    check("| fake 1/1 | failed | 1 | 2 | 0 | 1 / 0 |" in md and "BROKEN" not in md,
+          "the summary table counts the mutants not compiled / not linked apart: %r" %
+          [l for l in md.splitlines() if l.startswith("| fake")][:1])
 
     # --- 4. mutate-storage.py reads the build's lists --------------------------------
     crypto = os.path.join(ROOT, "ports", "storage", "crypto")

@@ -29,7 +29,10 @@ link is missing, the run stops with NOT BUILT before any mutant, since a
 mutant that cannot link kills nothing.
 
 usage: tools/mutate-exit.py --cfg FILE [-j N] [NAME...]
-Exits 1 if any mutant survived without a triage note, or did not compile.
+Exits 1 if any mutant survived without a triage note, or did not compile or
+link (NOT-COMPILED / NOT-LINKED: never a kill) unless the list marks it
+"# expected not to compile NAME: why"; first the unmutated code must pass
+the chosen mutants' tests ("FAIL: the unmutated ..." otherwise).
 Standard library only.
 """
 import concurrent.futures
@@ -82,10 +85,11 @@ def cfg_targets(root=ROOT):
     return out
 
 
-def build_needs(path, root=ROOT):
+def build_needs(path, reg=None, root=ROOT):
     """The CMake targets a mutant of PATH needs built before it runs: its
-    tests' object files and the libraries every link takes (tools/deep-checks.py
-    builds the union over the list)."""
+    tests' object files and the libraries every link takes, as the cfg
+    template names them (tools/deep-checks.py builds the union over the list;
+    REG, the build's registration, is not needed: the template is CMake's)."""
     t = cfg_targets(root)
     need = [x for u in units(path) for x in t.get(TEST_OBJ[u], [])] + t.get("lib", [])
     if not all(t.get(TEST_OBJ[u]) for u in units(path)):
@@ -94,12 +98,22 @@ def build_needs(path, root=ROOT):
     return list(dict.fromkeys(need))
 
 
+def uses(path, reg):
+    """What a mutant of PATH links that a build made, as the build's own
+    exit_mutants.cfg (written by CMake at configure time) names it: its tests'
+    objects and every library, [("file", path)]. build_needs reads the
+    template instead; tests/tools/test_deep_checks_targets.py checks that the
+    two agree."""
+    cfg = config(os.path.join(reg.build, "core", "exit", "exit_mutants.cfg"))
+    return [("file", p) for p in [p for u in units(path) for p in cfg[TEST_OBJ[u]]] + cfg["lib"]]
+
+
 def missing_objects(mutants, cfg):
-    """The object files the chosen mutants' tests link that are not there (a
-    target the build did not make): each such mutant would fail to link, which
-    proves nothing, so the run stops first."""
+    """The object files and libraries the chosen mutants' tests link that are
+    not there (a target the build did not make): each such mutant would fail
+    to link, which proves nothing, so the run stops first."""
     keys = sorted({TEST_OBJ[u] for m in mutants for u in units(m[1])})
-    return [p for k in keys for p in cfg[k] if not os.path.exists(p)]
+    return [p for p in [p for k in keys for p in cfg[k]] + cfg["lib"] if not os.path.exists(p)]
 
 
 def load():
@@ -133,23 +147,27 @@ def config(path):
     return cfg
 
 
-def run_one(m, cfg):
+def run_one(m, cfg, only_units=None):
+    """(name, verdict): "SURVIVED", "killed ...", "bad-list ...", or
+    ("not compiled" | "not linked", the compiler's output). A mutant with no
+    FILE (None) is the unmutated code, run against ONLY_UNITS."""
     name, path, old, new, which = m
     work = tempfile.mkdtemp(prefix="gz-mute-")
     try:
         src = os.path.join(work, "exit")
         shutil.copytree(EXIT, src)
-        target = os.path.join(src, path)
-        text = open(target).read()
-        count = text.count(old)
-        if which == 0 and count != 1:
-            return name, "bad-list (%d matches)" % count
-        if which and count < which:
-            return name, "bad-list (%d matches)" % count
-        pos = -1
-        for _ in range(which or 1):
-            pos = text.index(old, pos + 1)
-        open(target, "w").write(text[:pos] + new + text[pos + len(old):])
+        if path is not None:
+            target = os.path.join(src, path)
+            text = open(target).read()
+            count = text.count(old)
+            if which == 0 and count != 1:
+                return name, "bad-list (%d matches)" % count
+            if which and count < which:
+                return name, "bad-list (%d matches)" % count
+            pos = -1
+            for _ in range(which or 1):
+                pos = text.index(old, pos + 1)
+            open(target, "w").write(text[:pos] + new + text[pos + len(old):])
         test_objs = {unit: cfg[key] for unit, key in TEST_OBJ.items()}
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
@@ -161,14 +179,14 @@ def run_one(m, cfg):
             r = subprocess.run([cc] + flags + ["-std=c11", "-O1", "-w", "-c", "-o", obj, "-I" + os.path.join(src, "include")] +
                                INC + [os.path.join(src, c)], capture_output=True)
             if r.returncode != 0:
-                return name, "no-compile"
+                return name, ("not compiled", r.stderr.decode(errors="replace"))
             objs.append(obj)
-        for unit in units(path):
+        for unit in (only_units if path is None else units(path)):
             exe = os.path.join(work, "test_" + unit)
             r = subprocess.run([cc] + flags + ["-o", exe] + objs + test_objs[unit] + ["-Wl,--start-group"] + cfg["lib"] +
                                ["-Wl,--end-group", "-lpthread", "-ldl", "-lm"], capture_output=True)
             if r.returncode != 0:
-                return name, "no-link: " + r.stderr.decode(errors="replace")[-300:]
+                return name, ("not linked", r.stderr.decode(errors="replace"))
             try:
                 r = subprocess.run([exe], capture_output=True, timeout=300)
             except subprocess.TimeoutExpired:
@@ -199,18 +217,39 @@ def main():
     if gone:
         print("NOT BUILT: %s (build the targets tools/mutate-exit.py build_needs names)" % ", ".join(gone))
         return 1
+    if not mutants:
+        print("mutants: 0")
+        return 0
+    expected = mutant_lists.expected_no_build(LIST)
+    # The unmutated code must build and pass every test the chosen mutants
+    # run, or every verdict below is the runner's, not a mutant's.
+    need = sorted({u for m in mutants for u in units(m[1])})
+    _, res = run_one(("baseline", None, None, None, 0), cfg, need)
+    if res != "SURVIVED":
+        print("FAIL: the unmutated exit tests do not pass (%s): %s" % (
+            ", ".join(need), res if isinstance(res, str) else res[0] + ": " + mutant_lists.first_error(res[1])))
+        return 1
+    print("baseline: every test passes on the unmutated exit code (%s)" % ", ".join(need), flush=True)
     bad = 0
     counts = {}
+    nobuild = []
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
         for name, res in ex.map(lambda m: run_one(m, cfg), mutants):
+            if isinstance(res, tuple):   # did not compile or link: never a kill
+                kind = mutant_lists.not_built(name, res[1], expected, kind=res[0])
+                nobuild.append(kind)
+                counts[kind] = counts.get(kind, 0) + 1
+                bad += kind != "expected"
+                continue
             kind = res.split()[0].rstrip(":")
             if kind == "SURVIVED" and name in triaged:
                 res, kind = "survived (triaged)", "triaged"
             counts[kind] = counts.get(kind, 0) + 1
             print("%-40s %s" % (name, res), flush=True)
-            if kind in ("SURVIVED", "no-compile", "no-link", "bad-list"):
+            if kind in ("SURVIVED", "bad-list"):
                 bad += 1
     print("mutants: %d; %s" % (len(mutants), ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
+    print(mutant_lists.not_built_counts(nobuild))
     return 1 if bad else 0
 
 

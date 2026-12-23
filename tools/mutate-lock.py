@@ -54,8 +54,8 @@ def load():
 def build_run(src, exe):
     r = subprocess.run([CC, "-std=c11", "-O1", "-w", "-o", exe, "-I" + os.path.join(src, "include"),
                         os.path.join(src, "idle_lock.c"), TEST], capture_output=True)
-    if r.returncode != 0:
-        return "no-compile"
+    if r.returncode != 0:   # compiled and linked in one step: the output says which failed
+        return ("no-build", r.stderr.decode(errors="replace"))
     try:
         r = subprocess.run([exe], capture_output=True, timeout=120)
     except subprocess.TimeoutExpired:
@@ -98,20 +98,29 @@ def main():
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if base != "SURVIVED":
-        print("the unmutated build fails: %s" % base)
+        print("the unmutated build fails: %s" % (base if isinstance(base, str) else mutant_lists.first_error(base[1])))
         return 1
+    expected = mutant_lists.expected_no_build(LIST)
     bad = 0
     counts = {}
+    nobuild = []
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
         for name, res in ex.map(run_one, mutants):
+            if isinstance(res, tuple):   # did not compile or link: never a kill
+                kind = mutant_lists.not_built(name, res[1], expected)
+                nobuild.append(kind)
+                counts[kind] = counts.get(kind, 0) + 1
+                bad += kind != "expected"
+                continue
             kind = res.split()[0]
             if kind == "SURVIVED" and name in triaged:
                 res, kind = "survived (triaged)", "triaged"
             counts[kind] = counts.get(kind, 0) + 1
             print("%-40s %s" % (name, res), flush=True)
-            if kind in ("SURVIVED", "no-compile", "bad-list"):
+            if kind in ("SURVIVED", "bad-list"):
                 bad += 1
     print("mutants: %d; %s" % (len(mutants), ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
+    print(mutant_lists.not_built_counts(nobuild))
     return 1 if bad else 0
 
 

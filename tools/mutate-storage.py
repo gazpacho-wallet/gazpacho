@@ -213,6 +213,8 @@ def main():
     mutants = [m for m in mutants if not only or m[0] in only]
     work_root = tempfile.mkdtemp(prefix="gz-mutate-storage-")
     results = {"killed": [], "survived": [], "compile": [], "invalid": []}
+    expected = mutant_lists.expected_no_build(os.path.join(src, "tests", "mutants.txt"))
+    nobuild = []
     try:
         base = os.path.join(work_root, "base")
         shutil.copytree(src, base)
@@ -230,6 +232,12 @@ def main():
                 print("INVALID  %-34s %s" % (name, problem), flush=True)
                 continue
             status, err = build_and_test(work, deps)
+            if status == "compile":   # did not compile or link: never a kill
+                kind = mutant_lists.not_built(name, err, expected)
+                nobuild.append(kind)
+                if kind != "expected":
+                    results["compile"].append(name)
+                continue
             results[status].append(name)
             if status == "survived" and name in triaged:
                 print("TRIAGED  %-34s %s" % (name, triaged[name]), flush=True)
@@ -239,10 +247,11 @@ def main():
                 print("NOTE     %s is killed but still triaged: drop its triage line" % name, flush=True)
     finally:
         shutil.rmtree(work_root, ignore_errors=True)
-    total = len(mutants) - len(results["invalid"]) - len(results["compile"])
+    total = len(mutants) - len(results["invalid"]) - len(nobuild)
     print("\n%d mutants: %d killed, %d survived, %d did not compile, %d invalid" % (
         len(mutants), len(results["killed"]), len(results["survived"]), len(results["compile"]),
         len(results["invalid"])))
+    print(mutant_lists.not_built_counts(nobuild))
     if total:
         print("score: %.1f%% of compiling mutants killed" % (100.0 * len(results["killed"]) / total))
     untriaged = [n for n in results["survived"] if n not in triaged]

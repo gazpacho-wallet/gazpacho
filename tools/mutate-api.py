@@ -11,8 +11,14 @@ The source tree is copied once to a scratch folder (never edited in place)
 and configured there; each mutant is applied to the copy, the API targets
 are rebuilt, and every test labelled `api` runs (unit tests, the fuzz
 targets' plain drivers, the end-to-end run against gz-api-fake). A mutant
-that no test notices is a survivor. A mutant that does not build counts as
-"no build", not as killed.
+that no test notices is a survivor. The targets rebuilt are build_needs(FILE,
+reg): the programs of every test registered with the label api, read from
+the scratch build's CMake registration (tools/mutant_build.py), never a
+hand-kept list (until 2026-12-23 that list lacked test_api_positions, so the
+unmutated api_positions test never ran and every shard stopped). A mutant
+that does not compile or link is NOT-COMPILED / NOT-LINKED: never a kill,
+and it fails the run unless the list marks it "# expected not to compile
+NAME: why" (tools/mutant_lists.py).
 
 usage: tools/mutate-api.py SOURCE-DIR [-j N] [NAME...]
 Standard library only; needs cmake, a C compiler, OpenSSL and python3.
@@ -24,10 +30,24 @@ import sys
 import tempfile
 import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_build  # noqa: E402
 import mutant_lists  # noqa: E402
 
-TARGETS = ["test_api_json", "test_api_status", "test_api_server", "test_api_peer", "gz-api-fake",
-           "fuzz_api_http", "fuzz_api_json"]
+LABEL = "api"   # the tests run for every mutant: ctest -L api
+
+
+def uses(path, reg):
+    """What a mutant of PATH runs: every test registered with LABEL."""
+    names = reg.labelled(LABEL)
+    if not names:
+        raise SystemExit("NOT BUILT: no test is registered with the label %s in %s" % (LABEL, reg.build))
+    return [("test", n) for n in names]
+
+
+def build_needs(path, reg):
+    """The CMake targets a mutant of PATH needs rebuilt: the programs (and
+    the target files they take) of the tests uses() names."""
+    return reg.targets_of_tests([n for _, n in uses(path, reg)])
 
 
 def unescape(text):
@@ -105,20 +125,31 @@ def main(argv):
         text = f.read()
     with open(top, "w", encoding="utf-8") as f:
         f.write(text.replace("set(GZ_NEW_CODE_WARNINGS -Wall -Wextra -Werror)", "set(GZ_NEW_CODE_WARNINGS -Wall -Wextra)"))
+    mutant_build.request(build)
     code, out = run(["cmake", "-S", copy, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
                      "-DGZW_BREAK_CHECKS=OFF"], work, 900)
     if code:
         print(out)
+        print("FAIL: the unmutated api tree does not configure")
         return 1
-    code, out = run(["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS, work, 1800)
+    reg = mutant_build.Registry(build)
+    targets = mutant_build.union(sys.modules[__name__], [m[1] for m in mutants] or ["ports/api"], reg)
+    make = ["cmake", "--build", build, "-j", jobs, "--target"] + targets
+    code, out = run(make, work, 1800)
     if code:
         print(out)
+        print("FAIL: the unmutated api tree does not build")
         return 1
-    code, out = run(["ctest", "--test-dir", build, "-L", "api", "--timeout", "300", "-j", "2"], work, 1800)
+    gone = mutant_build.missing(reg, targets)
+    if gone:
+        print("NOT BUILT: %s (the targets build_needs names)" % ", ".join(gone[:5]))
+        return 1
+    code, out = run(["ctest", "--test-dir", build, "-L", LABEL, "--timeout", "300", "-j", "2"], work, 1800)
     if code:
         print("the unmutated tests fail; fix them first:\n" + out)
         return 1
-    killed, survived, nobuild = [], [], []
+    expected = mutant_lists.expected_no_build(os.path.join(src, "tests", "api", "mutants.txt"))
+    killed, survived, nobuild, bad, verdicts = [], [], [], [], []
     for name, rel, old, new, nth in mutants:
         path = os.path.join(copy, rel)
         start = time.time()
@@ -126,17 +157,20 @@ def main(argv):
             original, mutated = apply(path, old, new, nth)
         except ValueError as e:
             print("%-34s BAD MUTANT: %s" % (name, e))
-            nobuild.append(name)
+            bad.append(name)
             continue
         with open(path, "w", encoding="utf-8") as f:
             f.write(mutated)
         try:
-            code, out = run(["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS, work, 1800)
-            if code:
-                verdict = "no build"
-                nobuild.append(name)
+            code, out = run(make, work, 1800)
+            if code:   # tests nothing: never a kill
+                verdict = None
+                v = mutant_lists.not_built(name, out, expected)
+                verdicts.append(v)
+                if v != "expected":
+                    nobuild.append(name)
             else:
-                code, out = run(["ctest", "--test-dir", build, "-L", "api", "--timeout", "300", "-j", "2"],
+                code, out = run(["ctest", "--test-dir", build, "-L", LABEL, "--timeout", "300", "-j", "2"],
                                 work, 2400)
                 if code:
                     verdict = "killed"
@@ -147,13 +181,15 @@ def main(argv):
         finally:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(original)
-        print("%-34s %-9s %5.0fs" % (name, verdict, time.time() - start), flush=True)
+        if verdict:
+            print("%-34s %-9s %5.0fs" % (name, verdict, time.time() - start), flush=True)
     shutil.rmtree(work, ignore_errors=True)
-    print("\n%d mutants: %d killed, %d survived, %d did not build" %
-          (len(mutants), len(killed), len(survived), len(nobuild)))
+    print("\n%d mutants: %d killed, %d survived, %d did not build, %d bad" %
+          (len(mutants), len(killed), len(survived), len(nobuild), len(bad)))
+    print(mutant_lists.not_built_counts(verdicts))
     if survived:
         print("survivors: " + ", ".join(survived))
-    return 1 if survived else 0
+    return 1 if survived or nobuild or bad else 0
 
 
 if __name__ == "__main__":

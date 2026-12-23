@@ -393,14 +393,15 @@ for s_name, lst in cc.SUITES.items():
     check(not any(f == "" or f.startswith("/") or ".." in f for f in scope_file["suites"][s_name]["folders"]),
           f"scope: {s_name}'s folders are repository paths")
 
-# The scope file names the targets the tools build (the CMake-derived folders
-# are checked by CTest ci_mutant_scope, which configures a tree).
+# The tools' runtime inputs and Python tests are in scope. That the scope
+# file names exactly the targets the tools build (their build_needs, read from
+# a configured tree's CMake registration since fix round 1 of #380), and the
+# CMake-derived folders, are checked by CTest ci_mutant_scope, which
+# configures a tree.
 spec2 = importlib.util.spec_from_file_location("ci_mutant_scope", os.path.join(ROOT, "tools", "ci-mutant-scope.py"))
 ms = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(ms)
 for s_name in cc.SUITES:
-    check(sorted(scope_file["suites"][s_name]["targets"]) == ms.suite_targets(ROOT, s_name),
-          f"scope: tools/mutant-scope.json names every target tools/mutate-{s_name}.py builds")
     for p in ms.tool_runtime_inputs(ROOT, s_name) + ms.tool_python_tests(ROOT, s_name):
         check(cc.classify_group([p])[s_name + "_mutants"] == "true", f"scope: {p}, which the {s_name} tool's tests read, runs it")
 check("signer/tests/vectors.txt" in ms.tool_runtime_inputs(ROOT, "signer")

@@ -75,7 +75,7 @@ def git(tree, *args):
 
 def make_tree(tmp):
     tree = os.path.join(tmp, "src")
-    for rel in ("tools/deep-checks.py", "tools/mutant_lists.py", "tools/mutate-node.py", "tools/mutate-tree.py",
+    for rel in ("tools/deep-checks.py", "tools/mutant_lists.py", "tools/mutant_build.py", "tools/mutate-node.py", "tools/mutate-tree.py",
                 "tools/mutate-exit.py", "tools/mutate-storage.py", "tools/time_shards.py"):
         os.makedirs(os.path.dirname(os.path.join(tree, rel)), exist_ok=True)
         shutil.copy(os.path.join(ROOT, rel), os.path.join(tree, rel))

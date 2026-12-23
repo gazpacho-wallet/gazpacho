@@ -90,16 +90,24 @@ def tool_text(src, suite):
         return f.read()
 
 
-def suite_targets(src, suite):
-    """The CMake targets the suite's tool builds, read from the tool itself."""
-    text = tool_text(src, suite)
-    if suite == "node":
-        # The tool's own TARGETS list (the module runs nothing on import).
-        spec = importlib.util.spec_from_file_location("mutate_node", os.path.join(src, SUITES[suite]["tool"]))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return sorted(set(mod.TARGETS))
-    return sorted(set(re.findall(r'"--target",\s*"([^"]+)"', text)))
+def load_src_module(src, rel, name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(src, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)   # the tools run nothing on import
+    return mod
+
+
+def suite_targets(src, suite, build):
+    """The CMake targets the suite's tool builds: its own build_needs(FILE,
+    reg) over every file its list targets, read from BUILD (configured as
+    the tool configures it, with the file API) through tools/mutant_build.py.
+    The signer's constant-time test counts as built (it is where valgrind is,
+    as on CI's runners)."""
+    mb = load_src_module(src, "tools/mutant_build.py", "mutant_build_scope")
+    mod = load_src_module(src, SUITES[suite]["tool"], "mutate_" + suite + "_scope")
+    if hasattr(mod, "ctime_here"):
+        mod.ctime_here = lambda: True
+    return sorted(set(mb.union(mod, mutant_files(src, suite), mb.Registry(build, rerun=False))))
 
 
 def tool_python_tests(src, suite):
@@ -166,11 +174,12 @@ def configure(src, build, deps, options):
 
 
 def derive(src, deps=None):
-    """{suite: sorted folders}, from CMake's target graph."""
+    """({suite: sorted folders}, {suite: the targets its tool builds}), from
+    CMake's target graph."""
     src = os.path.realpath(src)
     work = tempfile.mkdtemp(prefix="mutant-scope-")
     try:
-        out = {}
+        out, built = {}, {}
         for suite in SUITES:
             # A tree configured exactly as the suite's tool configures it.
             build = os.path.join(work, suite)
@@ -184,7 +193,8 @@ def derive(src, deps=None):
             by_name = {t["name"]: tid for tid, t in targets.items()}
             files, missing, generated = set(), [], set()
             todo = []
-            for name in suite_targets(src, suite):
+            built[suite] = suite_targets(src, suite, build)
+            for name in built[suite]:
                 if name not in by_name:
                     missing.append(name)
                 else:
@@ -222,7 +232,7 @@ def derive(src, deps=None):
             rels.update(SUITES[suite]["runtime"])
             rels.update(tool_python_tests(src, suite))
             out[suite] = sorted({folder(r) for r in rels} | generated)
-        return out
+        return out, built
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -274,10 +284,11 @@ def check(src, deps):
     src = os.path.realpath(src)
     folders, targets = load_scope(os.path.join(src, "tools", "mutant-scope.json"))
     bad = []
+    got, built = derive(src, deps)
     for suite in SUITES:
-        if sorted(targets[suite]) != suite_targets(src, suite):
+        if sorted(targets[suite]) != built[suite]:
             bad.append("%s: the scope file's targets %s are not the tool's %s"
-                       % (suite, targets[suite], suite_targets(src, suite)))
+                       % (suite, targets[suite], built[suite]))
         text = tool_text(src, suite)
         for opt in SUITES[suite]["configure"]:
             if '"%s"' % opt not in text:
@@ -288,7 +299,6 @@ def check(src, deps):
         for p in tool_runtime_inputs(src, suite):
             if folder(p) not in folders[suite]:
                 bad.append("%s: the tool hands its tests %s, outside the scope" % (suite, p))
-    got = derive(src, deps)
     for suite in SUITES:
         for f in got[suite]:
             if f not in folders[suite]:
@@ -314,11 +324,11 @@ def main(argv):
     src = argv[1]
     if argv[0] == "check":
         return check(src, deps)
-    got = derive(src, deps)
+    got, built = derive(src, deps)
     data = {"comment": "Written by tools/ci-mutant-scope.py derive . --write; checked by CTest ci_mutant_scope. "
                        "Each suite's folders: what its test targets compile and include, and what its tool "
                        "hands its tests. docs/notes/ci.md, \"Path-scoped mutation suites\".",
-            "suites": {s: {"targets": suite_targets(src, s), "folders": got[s]} for s in SUITES}}
+            "suites": {s: {"targets": built[s], "folders": got[s]} for s in SUITES}}
     text = json.dumps(data, indent=1, sort_keys=True) + "\n"
     if "--write" in argv:
         with open(os.path.join(src, "tools", "mutant-scope.json"), "w", encoding="utf-8") as f:

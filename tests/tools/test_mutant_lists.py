@@ -64,7 +64,7 @@ def write(path, text):
 
 def tool_tree(tmp, script, lst):
     """A throwaway tree holding the tool, the helper and the tool's real list."""
-    for rel in (script, "tools/mutant_lists.py", "tools/time_shards.py"):
+    for rel in (script, "tools/mutant_lists.py", "tools/mutant_build.py", "tools/time_shards.py"):
         dest = os.path.join(tmp, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copy(os.path.join(ROOT, rel), dest)
