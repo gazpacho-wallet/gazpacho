@@ -708,7 +708,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-14 | owed | | before balances | the channel engine through the program; P6r, P6s, P6t; LH-1 for HH-14e |
 | HH-15 | owed | | before balances | the tower spec and code; P6u, P6v, P6w; the claim blob and seal (HH-15f) |
 | HH-16 | partial | `test_payment_extpay`, `test_payment_forward` | before balances | Slice 5's external payments through the program; P6x |
-| HH-18 | green | `hostile_hh18_auto_unregistered` | M2 | — (green from its first commit: the register and its refusals land with it) |
+| HH-18 | green | `hostile_hh18_auto_unregistered` | before balances | — (green from its first commit: the register and its refusals land with it) |
 
 ## 6. The unknowns, as experiments
 

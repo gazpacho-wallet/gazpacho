@@ -585,6 +585,9 @@ def forged(exe, work, logs, procs, member_args):
             t = int(k[1:])
             if v is None:
                 g.pop(t, None)
+                if t == 10:
+                    # The family label (field 11) is written only beside field 10 (spec/journal.md 9.5).
+                    g.pop(11, None)
             else:
                 g[t] = v
         return g
