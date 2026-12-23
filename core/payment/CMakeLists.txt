@@ -51,6 +51,9 @@ gz_pay_test(test_payment_forward test_payment_forward.c 6 7 10)
 gz_pay_test(test_payment_back test_payment_back.c 8)
 gz_pay_test(test_payment_guard test_payment_guard.c 11)
 gz_pay_test(test_payment_states test_payment_states.c 14)
+# Claim safety I-1 (CLAIM-SAFETY.md): payers through 3 or more hops still
+# reach a member with the claim delay D on the host's delta, at D = 144 and 288
+gz_pay_test(test_payment_route test_payment_route.c)
 # SL2-E2a: every channel batch through the engine reaches the node's batch port
 gz_pay_test(test_payment_batch test_payment_batch.c)
 # the kill matrix (SIM-PM-10's payment cells): each node, paid and failed
@@ -63,6 +66,11 @@ endforeach()
 gz_pay_test(test_payment_onion test_payment_onion.c)
 gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
 gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
+# HH-16e (proposed for THREAT-MODEL-2 5.2; claim safety I-2, fix round 1): no
+# payer-chosen expiry makes the host force a member's channel, and no member
+# releases after the host's forced-exit date
+add_test(NAME hostile_hh16e_payer_forced_close COMMAND test_payment_deadline hh16e)
+set_tests_properties(hostile_hh16e_payer_forced_close PROPERTIES LABELS hostile)
 # Job invslots (#300's LP-2): a paid or expired invoice's slot taken by a new
 # invoice, never a held or open one; 17 and 100 receipts, a late duplicate, a
 # restart and a reconnection at every step; 1,000 receipts as a test of its own.
@@ -121,6 +129,11 @@ target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)
 # host test key (signer/tests). Each rule-off build runs with the fake's guard
 # off and asserts the loss
 gz_pay_test(test_payment_extpay test_payment_extpay.c 30 31 32)
+# HH-16, external payer timing (THREAT-MODEL-2 5.2): the engine half, with I-2
+# (claim safety part 2): HH-16b at the member's edge, HH-16d and HH-16e
+# (proposed), every outcome to the msat
+add_test(NAME hostile_hh16_external_timing COMMAND test_payment_extpay hh16)
+set_tests_properties(hostile_hh16_external_timing PROPERTIES LABELS hostile)
 foreach(t test_payment_extpay test_payment_extpay_off30 test_payment_extpay_off31 test_payment_extpay_off32)
   target_link_libraries(${t} PRIVATE gazpacho_payment_fake_node gazpacho_signer_exit_test_keys)
 endforeach()

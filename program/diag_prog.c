@@ -473,6 +473,10 @@ void gzpd_test_key_secret_count(void)
 {
     key_secrets++;
 }
+uint64_t gzpd_test_key_secret_total(void)
+{
+    return key_secrets;
+}
 #endif
 
 void gzpd_program_stop(int why, uint64_t now_mono)

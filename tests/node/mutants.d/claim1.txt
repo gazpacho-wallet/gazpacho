@@ -1,0 +1,19 @@
+# Claim safety, part 1 (CLAIM-SAFETY.md 1.4, I-1; job claim1): the host's deltas toward a member grow by D
+# (payment.md PM-6, PM-7, PM-10 step 7, PW-12). Killed by the payment tests tools/mutate-node.py runs.
+pay-in-delta-d	core/payment/pay_engine.c	    return gz_pay_in_delta(n_payer, A, B, M_host) + d;   /* CE-1: plus D */	    return gz_pay_in_delta(n_payer, A, B, M_host);   /* CE-1: plus D */
+pay-fwd-delta-d	core/payment/pay_engine.c	    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host + d;   /* CE-1: plus D */	    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host;   /* CE-1: plus D */
+pay-fwd-member	core/payment/pay_forward.c	gz_pay_in_delta_member(ci->n, ci->A, ci->B, pay_m_in(ci), co->e->cfg.base.claim_delay)	gz_pay_in_delta(ci->n, ci->A, ci->B, pay_m_in(ci))
+pay-ext-d	core/payment/pay_extpay.c	    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node + d;	    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node;
+# Fix round 1 of #354 (M-2, D-claim1-10): Δ_ext takes the channel's own D, and a refused D fails closed. Killed by
+# test_payment_extpay's hold_claim_delay.
+pay-ext-refused	core/payment/pay_extpay.c	    c_ext = c_ext ? r->c_m + c_ext : 0xFFFFFFFFu;	    c_ext = r->c_m + c_ext;
+pay-ext-chan-d	core/payment/pay_extpay.c	    uint32_t d = c->e ? gz_ch_claim_delay(c->e->cfg.base.claim_delay) : 0;	    uint32_t d = c->e ? gz_ch_claim_delay(0) : 0;
+# Critic round of #354 (lock-triage LT-04, LT-05): a refused D fails closed in each delta, and the opening's
+# forwarding delta is never truncated to 16 bits. Killed by test_payment_route (refused D) and test_payment_payer.
+pay-fwd-d-refused	core/payment/pay_engine.c	    if (d == 0) return 0;\n    return (d_max + 5u) * A	    if (0) return 0;\n    return (d_max + 5u) * A
+pay-in-d-refused	core/payment/pay_engine.c	    if (d == 0) return 0;\n    return gz_pay_in_delta(	    if (0) return 0;\n    return gz_pay_in_delta(
+pay-payer-d-refused	core/payment/pay_payer.c	if (in_delta == 0) return GZ_PAY_WHY_NO_CHANNEL;	if (0) return GZ_PAY_WHY_NO_CHANNEL;
+# untested chp-fwd-send-bound: unreachable while config() sets no D (every channel takes the default 144, so the floor is far inside 16 bits and never 0); the D-as-a-term PR (LT-04) makes D a channel term and tests it
+chp-fwd-send-bound	core/node/chanpart.c	if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX) st = GZ_ERR_ARGUMENT;	if (0) st = GZ_ERR_ARGUMENT;
+# untested chp-fwd-check-bound: as chp-fwd-send-bound
+chp-fwd-check-bound	core/node/chanpart.c	if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX || gz_get_u16(v.data) < tm.fwd_delta) {	if (gz_get_u16(v.data) < tm.fwd_delta) {

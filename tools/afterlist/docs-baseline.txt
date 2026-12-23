@@ -1,0 +1,22 @@
+# afterlist --docs baseline: decision lines in docs/design-2026-12/ and spec/
+# on main that already used a deferring word with no AF row when the rule
+# came in (docs/AFTER-1.0.md). One "path<TAB>D-label" a line. A line whose
+# document is next edited should name its AF row (or say no-AF: and why) and
+# leave this list; never add an entry for a new decision.
+# Several are words that defer nothing ("D-331-5 below", "a conflict that
+# later vanished"); the deferrals among them have rows: D-cycle-1 AF-8,
+# D-sparedoc-9 AF-26, D-storeprior-1 AF-57.
+docs/design-2026-12/COMPATIBILITY.md	D-331-5
+docs/design-2026-12/COMPATIBILITY.md	D-compat-19
+docs/design-2026-12/COMPATIBILITY.md	D-compat-20
+docs/design-2026-12/INVERSION-PLACEMENT.md	D-inversiondeep-4
+docs/design-2026-12/INVERSION-PLACEMENT.md	D-inversiondeep-5
+docs/design-2026-12/REPLACEMENT-CYCLING.md	D-cycle-1
+docs/design-2026-12/SOLO-TREE.md	D-solo4-8
+docs/design-2026-12/SPARE-LIQUIDITY.md	D-sparedoc-11
+docs/design-2026-12/SPARE-LIQUIDITY.md	D-sparedoc-5
+docs/design-2026-12/SPARE-LIQUIDITY.md	D-sparedoc-9
+docs/design-2026-12/STORAGE-PRIOR-ART.md	D-storeprior-1
+spec/exit.md	D-rework260-7
+spec/terms.md	D-b03spec-6
+spec/terms.md	D-sparedoc-11

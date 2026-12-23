@@ -16,6 +16,21 @@
 #include "gzp.h"
 #include "net.h"
 
+#ifdef GZP_TEST_BUILD
+/* The test build's transport frame log (spec/diagnostics.md 6.5), the ground truth DG-T1 (3) compares the
+ * trace with: one line per plaintext message at the transport's queue and decrypt points, written for the
+ * transport whatever the trace does (never one of its hooks, so the same in every variant), and only when a
+ * test asks for it (--test-frame-log). */
+static void net_frame_log(void *ctx, const gz_peer_frame_t *f)
+{
+    char hex[2 * GZ_PEER_DIGEST_LEN + 1];
+    (void)ctx;
+    gzp_hex(f->digest, GZ_PEER_DIGEST_LEN, hex);
+    gzp_log("frame dir=%s peer=%016llx type=%u len=%zu digest=%s", f->dir == GZ_PEER_FRAME_IN ? "in" : "out",
+            f->have_node_id ? (unsigned long long)gzp_peer_id(f->node_id) : 0ULL, (unsigned)f->type, f->size, hex);
+}
+#endif
+
 uint64_t gzp_peer_id(const uint8_t key[33])
 {
     uint8_t d[32];
@@ -54,10 +69,10 @@ int gzp_net_init(gzp_net_t *n, const secp256k1_context *secp, const uint8_t priv
      * part (node.h: one number for the three). */
     if (n->cfg.max_conns > GZP_MAX_CONNS) n->cfg.max_conns = GZP_MAX_CONNS;
     /* The trace at the transport's own sites (B15b); the test build's frame
-     * log at its queue and decrypt points. */
+     * log at its queue and decrypt points, when a test asks for it. */
     n->cfg.on_own = gzpn_own;
 #ifdef GZP_TEST_BUILD
-    n->cfg.on_wire = gzpn_wire;
+    if (lim->frame_log) n->cfg.on_wire = net_frame_log;
 #endif
     if (!secp256k1_ec_pubkey_create(secp, &pk, n->cfg.static_key) ||
         !secp256k1_ec_pubkey_serialize(secp, n->pub, &len, &pk, SECP256K1_EC_COMPRESSED))

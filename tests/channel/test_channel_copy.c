@@ -50,7 +50,10 @@ static void start(void)
     CHECK(sim_init(&S, ctx, 1, 1));
     S.member.cfg.min_expiry_delta = 40;
     S.member.cfg.host_stop_credit = 10000;
-    S.member.e->cfg = S.member.cfg;
+    /* only the limits change: a copy of the whole configuration would put back the unresolved
+     * claim_delay 0 that gz_che_init resolved, and every state would then be saved without its D */
+    S.member.e->cfg.min_expiry_delta = S.member.cfg.min_expiry_delta;
+    S.member.e->cfg.host_stop_credit = S.member.cfg.host_stop_credit;
     S.auto_ack = 0;   /* L5 and L9 from the copy, below */
     memset(&env, 0, sizeof env);
     env.tip = 600;

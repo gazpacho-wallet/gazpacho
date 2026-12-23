@@ -293,6 +293,14 @@ typedef struct {
     uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
     uint64_t host_reserve;           /* L2a: the member-imposed host reserve (7.2, CH-2; proposed), 0 none */
     uint32_t min_expiry_delta;       /* L8: (n + 1)·A + (B - 1) + M (exit.md 4.4) */
+    /* L8a (I-2, fix round 1; payment.md section 0): the acceptance floor,
+     * (n + 1)·A + (B - 1) + M_host + A, so the member's last commit or
+     * release is A blocks before the host's forced-exit date toward it
+     * (PM-13); 0 takes min_expiry_delta (the floor before I-2), above it the
+     * engine refuses the config. A payment
+     * between this floor and min_expiry_delta (L8b) is taken, with no own
+     * route: it waits for the host to go first (CLAIM-SAFETY 1.4) */
+    uint32_t accept_delta;
     uint32_t host_stop_credit;       /* L8: the height from which no payment is committed (exit.md 4.4) */
     int coinless;                    /* L7 (a): the member's wallet holds no coin */
     /* the penalty record's fixed part (CH-19, 10.2) */
@@ -305,6 +313,12 @@ typedef struct {
      * engine starts frozen (gz_che_frozen). The node derives it again at
      * every start, from the held set, never from a saved flag. */
     int gate_failed;
+    /* gz_che_restore only: the saved state is of gz_che_persist_t's layout
+     * before CE-1 (#354; the node's decoder, spec/journal.md 9.5). Every
+     * saved state is then marked GZ_CH_CLAIM_DELAY_LEGACY: its HTLC-timeouts
+     * were signed with nSequence 1, and what the saved bytes hold there was
+     * padding. 0: each state keeps the claim_delay it was saved with. */
+    int saved_pre_ce1;
     /* The zero-balance gate (14, CN-17) asked again before every credit to
      * the member, with what the member holds before (owed_held) and after
      * (owed_new): 1 lets the credit happen; GZ_CHE_GATE_FAILED (the member
@@ -359,9 +373,18 @@ typedef struct {
  * raises gate_failed and leaves alone by the held path. 1 when frozen. */
 int gz_che_frozen(const gz_che_t *e);
 
+/* cfg->base.claim_delay 0 is resolved here to GZ_CH_CLAIM_DELAY_DEFAULT
+ * (e->cfg keeps the resolved D), so every state built and saved holds its
+ * D, never 0 (CE-1, rev354d-b M1). */
 gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg);
 /* After a restart: the state of the last batch saved. The signer must be
- * bound again with own_n, other_n and other_txid (signer_channel.h). */
+ * bound again with own_n, other_n and other_txid (signer_channel.h). Each
+ * saved state keeps its claim_delay (CE-1: the D its transactions were
+ * signed under), every one GZ_CH_CLAIM_DELAY_LEGACY under
+ * cfg->saved_pre_ce1; GZ_CHE_E_ARG for a saved claim_delay that is neither
+ * legacy nor a D gz_ch_claim_delay accepts, 0 included (no state is saved
+ * with 0; reading it as the default would re-time the state when the
+ * default changes): fail closed. */
 gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved);
 
 /* The opening (messages.md 14.2): the host sends open_channel (O1); the

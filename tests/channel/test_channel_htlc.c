@@ -101,12 +101,14 @@ static void v_ch_5(void)
         CHECK(gz_ch_htlc_sig_check(ctx, &h[j], c.remote_htlc, ys, 64) == GZ_CH_OK);
         CHECK(gz_ch_htlc_sig_check(ctx, &h[j], c.local_htlc, xs, 64) == GZ_CH_OK);
         CHECK(gz_ch_htlc_sig_check(ctx, &h[j], c.local_htlc, ys, 64) == GZ_CH_E_SIG);   /* the wrong key */
-        /* 5.1's shape: v3, nSequence 1, lock time by kind, zero fee, the broadcaster's 330-sat anchor */
+        /* 5.1's shape: v3, nSequence 1 (D on the host's HTLC-timeout, CE-1), lock time by kind, zero fee,
+         * the broadcaster's 330-sat anchor */
         {
             const gz_ch_htlc_t *pay = &st.htlcs[h[j].htlc];
             const uint8_t *anchor_key = vec_side(o.w[2]) == GZ_CH_SIDE_HOST ? st.host.anchor : st.member.anchor;
             uint8_t spk[34];
-            CHECK(h[j].tx.version == 3 && h[j].tx.n_in == 1 && h[j].tx.in[0].sequence == 1 && h[j].tx.n_out == 2);
+            uint32_t want = (!h[j].is_success && vec_side(o.w[2]) == GZ_CH_SIDE_HOST) ? GZ_CH_CLAIM_DELAY_DEFAULT : 1;
+            CHECK(h[j].tx.version == 3 && h[j].tx.n_in == 1 && h[j].tx.in[0].sequence == want && h[j].tx.n_out == 2);
             CHECK(h[j].tx.locktime == (h[j].is_success ? 0 : pay->cltv_expiry));
             CHECK(h[j].is_success == (pay->offered_by_host != (vec_side(o.w[2]) == GZ_CH_SIDE_HOST)));
             CHECK(h[j].tx.out[0].value == pay->amount && h[j].tx.out[1].value == 330);
@@ -241,7 +243,127 @@ static void sim_ch_19(void)
     CHECK(gz_ch_htlc_sig_check(ctx, &h[0], c.remote_htlc, s, 63) == GZ_CH_E_ARG);
 }
 
+
+/* BIP 68 for a version-2-or-later transaction's input: the blocks after its
+ * parent's confirmation before it may enter a block; 0 for no relative lock. */
+static uint32_t bip68_blocks(uint32_t seq)
+{
+    if (seq & 0x80000000u) return 0;   /* disable flag */
+    if (seq & 0x00400000u) return 0xFFFFFFFFu;   /* a time lock: not used by the channel */
+    return seq & 0xFFFFu;
+}
+
+/* ---- CE-1 (CLAIM-SAFETY 1.4, 9.7): the host goes first ---- */
+static void ce1_claim_delay(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st;
+    uint32_t n, j, timeouts = 0;
+    static const uint32_t bad[] = {1, 2, GZ_CH_CLAIM_DELAY_MIN - 1, GZ_CH_CLAIM_DELAY_MAX + 1, 0x00400090u,
+                                   0x80000090u};
+    /* the parameter: 0 the default, MIN to MAX itself, anything else nothing */
+    CHECK(gz_ch_claim_delay(0) == GZ_CH_CLAIM_DELAY_DEFAULT && GZ_CH_CLAIM_DELAY_DEFAULT == 144);
+    CHECK(gz_ch_claim_delay(GZ_CH_CLAIM_DELAY_MIN) == GZ_CH_CLAIM_DELAY_MIN);
+    CHECK(gz_ch_claim_delay(288) == 288 && gz_ch_claim_delay(GZ_CH_CLAIM_DELAY_MAX) == GZ_CH_CLAIM_DELAY_MAX);
+    for (j = 0; j < sizeof bad / sizeof bad[0]; j++) CHECK(gz_ch_claim_delay(bad[j]) == 0);   /* Kills ce1-range */
+    /* the field sits in padding: the saved state's size and member_balance's offset are as before */
+    CHECK(offsetof(gz_ch_state_t, claim_delay) == offsetof(gz_ch_state_t, leaf_form) + 1);
+    CHECK(offsetof(gz_ch_state_t, member_balance) == offsetof(gz_ch_state_t, claim_delay) + 2);
+    /* h24 on the host's commitment: 12 payments to the member (timeouts, D), 12 from it (success, 1) */
+    CHECK(build("h24", "host", &st, &c, h, &n) && n == 24);
+    for (j = 0; j < n; j++) {
+        if (h[j].is_success) {
+            CHECK(h[j].tx.in[0].sequence == 1);
+            continue;
+        }
+        timeouts++;
+        CHECK(st.htlcs[h[j].htlc].offered_by_host);
+        /* valid only D blocks after the host's commitment, whatever h: CS-11a's arithmetic */
+        CHECK(h[j].tx.in[0].sequence == 144 && bip68_blocks(h[j].tx.in[0].sequence) == 144);   /* Kills ce1-seq */
+        CHECK(h[j].tx.locktime == st.htlcs[h[j].htlc].cltv_expiry);
+    }
+    CHECK(timeouts == 12);
+    /* D = 288: another txid, the same everything else; the success transactions unchanged */
+    {
+        static gz_ch_htlc_tx_t h2[GZ_CH_MAX_HTLC];
+        uint32_t n2;
+        st.claim_delay = 288;
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_OK && n2 == n);
+        for (j = 0; j < n; j++) {
+            if (h[j].is_success) {
+                CHECK(memcmp(h[j].txid, h2[j].txid, 32) == 0);
+                continue;
+            }
+            CHECK(h2[j].tx.in[0].sequence == 288 && memcmp(h[j].txid, h2[j].txid, 32) != 0);
+        }
+        /* an explicit 144 is the default's bytes */
+        st.claim_delay = 144;
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_OK);
+        for (j = 0; j < n; j++) CHECK(memcmp(h[j].txid, h2[j].txid, 32) == 0);
+        /* out of range: refused, nothing built (never nSequence 1 for a value that is no D) */
+        st.claim_delay = GZ_CH_CLAIM_DELAY_MIN - 1;   /* Kills ce1-refuse */
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_E_ARG && n2 == 0);
+        CHECK(h2[0].tx.n_in == 0);
+        st.claim_delay = 2;
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_E_ARG && n2 == 0);
+        CHECK(h2[0].tx.n_in == 0);
+        /* a state built before CE-1 (GZ_CH_CLAIM_DELAY_LEGACY, set only by gz_che_restore; #354, rev354d-a H1):
+         * its host HTLC-timeouts rebuilt as they were co-signed, nSequence 1, every other byte as with D. The
+         * member's signer signs no such state (SG-1, test_signer_chan_sign) and the ladder builder refuses it
+         * (test_channel_rungs). */
+        st.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        CHECK(GZ_CH_CLAIM_DELAY_LEGACY == 1 && gz_ch_claim_delay(GZ_CH_CLAIM_DELAY_LEGACY) == 0);
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h2, GZ_CH_MAX_HTLC, &n2) == GZ_CH_OK && n2 == n);   /* Kills ce1-legacy-kept */
+        for (j = 0; j < n; j++) {
+            CHECK(h2[j].tx.in[0].sequence == GZ_CH_SEQ_HTLC);
+            if (h[j].is_success) CHECK(memcmp(h[j].txid, h2[j].txid, 32) == 0);
+            else CHECK(memcmp(h[j].txid, h2[j].txid, 32) != 0 && h2[j].tx.locktime == h[j].tx.locktime);
+        }
+    }
+    /* the member's commitment: its HTLC-timeouts (payments it offered) and successes keep nSequence 1,
+     * and an out-of-range D does not touch them */
+    CHECK(build("h24", "member", &st, &c, h, &n) && n == 24);
+    st.claim_delay = 1;
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK);
+    for (j = 0; j < n; j++) CHECK(h[j].tx.in[0].sequence == 1);
+    /* and under a real D: D is the host's wait on its own commitment only (critic round of #354, LT-05).
+     * Kills ce1-host-side */
+    st.claim_delay = 144;
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == 24);
+    for (j = 0; j < n; j++) CHECK(h[j].tx.in[0].sequence == 1);
+}
+
 #endif
+
+/* GZ_CH_RULE_CLAIM_DELAY (CE-1): the host's HTLC-timeout of a payment to the
+ * member. */
+static void rule_claim_delay(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st;
+    uint32_t n;
+    CHECK(build("h1", "host", &st, &c, h, &n) && n == 1 && !h[0].is_success);
+    if (GZ_CH_RULE(GZ_CH_RULE_CLAIM_DELAY)) {
+        CHECK(h[0].tx.in[0].sequence == GZ_CH_CLAIM_DELAY_DEFAULT);
+    } else {
+        /* the loss (CLAIM-SAFETY 1.3 item 5, CS-11 "fails today"): nSequence 1, so a
+         * host that withholds its revocation and publishes its commitment after h
+         * times the payment out one block later, before a sleeping member's
+         * claim; the transaction is no longer V-CH-5's */
+        static vec_words_t o;
+        size_t i;
+        int seen = 0;
+        CHECK(h[0].tx.in[0].sequence == 1 && h[0].tx.locktime == st.htlcs[0].cltv_expiry);
+        for (i = 0; i < vec_n; i++)
+            if (vec_is(i, &o, 10, "htlc", "h1") && strcmp(o.w[2], "host") == 0) {
+                CHECK(!vec_txid_is(h[0].txid, o.w[6]));
+                seen++;
+            }
+        CHECK(seen == 1);
+    }
+}
 
 /* GZ_CH_RULE_SIGHASH: the host signs the member's HTLC transaction under
  * SIGHASH_SINGLE|ANYONECANPAY (as the extension does) or SIGHASH_DEFAULT. */
@@ -306,9 +428,12 @@ int main(int argc, char **argv)
     v_ch_5();
     one_per_output();
     sim_ch_19();
+    ce1_claim_delay();
     rule_sighash();
+    rule_claim_delay();
 #else
     if (GZ_CH_RULE_OFF == GZ_CH_RULE_SIGHASH) rule_sighash();
+    else if (GZ_CH_RULE_OFF == GZ_CH_RULE_CLAIM_DELAY) rule_claim_delay();
     else CHECK(0);
     (void)receive;
 #endif

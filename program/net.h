@@ -97,6 +97,7 @@ typedef struct {
     int max_per_address; /* -1: the transport's default */
     unsigned max_queue;  /* 0: the transport's default */
     unsigned max_conns;  /* tests: 0, or fewer than GZP_MAX_CONNS */
+    int frame_log;       /* the test build's frame log (--test-frame-log; diagnostics 6.5); ignored otherwise */
 } gzp_net_limits_t;
 
 typedef struct {

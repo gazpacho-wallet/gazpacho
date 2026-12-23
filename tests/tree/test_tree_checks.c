@@ -246,6 +246,7 @@ static int ran_exactly(const gz_tree_verdict_t *v, uint8_t profile)
 static int expect_at(gz_chk_t want, uint16_t reason, int line)
 {
     gz_tree_verdict_t v = run();
+    /* Kills dg2r-reason-ok (a pass's reason must be none). */
     int ok = v.check == want && v.reason == reason && gz_tree_reason(want) == reason;
     /* DG-2 (X1): the refusal names its own registry row, whose wire reason is
      * the one sent, and that check is recorded as run (but the two failures,
@@ -290,7 +291,10 @@ static void honest(void)
             scenario(n, me);
             v = run();
             CHECK(v.check == GZ_CHK_OK);
-            /* the gate tree.checks: every one of its 59 INTERIM rows ran, and no other (DG-2, 5.1; row 474) */
+            /* the gate tree.checks: every one of its 59 INTERIM rows ran, and no other (DG-2, 5.1; row 474).
+             * Kills dg2r-ran-bit, dg2r-count-short, dg2r-profile-flip, dg2r-ran-count-gone, dg2r-no-fee-floor,
+             * dg2r-no-zb, dg2r-no-tree-form, dg2r-no-spare-rule, dg2r-payout-members-always, dg2r-no-end-window,
+             * dg2r-no-c6 and dg2r-no-other-tree. */
             CHECK(v.ran == 59u && ran_exactly(&v, GZ_TREE_PROFILE_INTERIM));
             CHECK(v.own_member == me - 1 && v.own_depth == S.prm.depth[me - 1]);
             CHECK(v.leave_by == gz_exit_leave_by(TIP + 180, v.own_depth, v.own_depth + 3u, &SIG));
@@ -302,7 +306,8 @@ static void c8a(void)
     scenario(4, 2);
     OK();
     S.p.purpose = 0; EXPECT(GZ_CHK_C8A_PURPOSE, 9);
-    {   /* refused at the first check: two registered checks marked (C8a purpose and version) */
+    {   /* refused at the first check: two registered checks marked (C8a purpose and version).
+         * Kills dg2r-count-any and dg2r-fail-no-count. */
         gz_tree_verdict_t v = run();
         CHECK(v.ran == 2u && v.ran_profile == GZ_TREE_PROFILE_INTERIM);
     }
@@ -1221,7 +1226,10 @@ static void d2_c1(void)
             scenario_d2(n, me);
             v = run();
             CHECK(v.check == GZ_CHK_OK && v.own_member == me - 1);
-            /* the gate tree.checks: every one of its 73 D2 rows ran, and no other (DG-2, 5.1; row 474) */
+            /* the gate tree.checks: every one of its 73 D2 rows ran, and no other (DG-2, 5.1; row 474).
+             * Kills dg2r-distribution-always, dg2r-no-payouts-missing, dg2r-no-own-script, dg2r-no-end-low,
+             * dg2r-no-close-answer, dg2r-no-reserve, dg2r-no-d2-c5, dg2r-no-script-path, dg2r-no-host-output,
+             * dg2r-no-rule1 and dg2r-no-spare-payout. */
             CHECK(v.ran == 73u && ran_exactly(&v, GZ_TREE_PROFILE_D2));
             for (i = 0; i < TREE.n_nodes; i++)
                 CHECK(TREE.node[i].cltv == 0 && !TREE.node[i].has_merkle && tr_rd_le32(TREE.node[i].tx + 42) == 1);
@@ -1752,6 +1760,7 @@ static void rules(void)
     };
     unsigned i, c, seen[GZ_CHK_C8_SOLO_AMOUNT + 1] = {0}, interim = 0, d2 = 0;
     CHECK(sizeof T / sizeof T[0] == (size_t)GZ_CHK_C8_SOLO_AMOUNT);
+    /* Kills dg2r-rule-of-ok. */
     CHECK(gz_rule_of_chk(GZ_CHK_OK) == GZ_RULE_TREE_CHECKS && gz_rule_wire_reason(GZ_RULE_TREE_CHECKS) == 0);
     CHECK(gz_rule_n_args(GZ_RULE_TREE_CHECKS) == 2 && gz_rule_gate_n_profiles(GZ_RULE_TREE_CHECKS) == 2);
     for (i = 0; i < sizeof T / sizeof T[0]; i++) {
@@ -1772,7 +1781,7 @@ static void rules(void)
     CHECK(d2 == 73u && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_D2) == d2);
     /* A profile the gate does not have registers nothing. */
     CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, 0) == 0 && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, 3) == 0);
-    /* An out-of-range value is never a pass. */
+    /* An out-of-range value is never a pass. Kills dg2r-rule-default. */
     CHECK(gz_rule_of_chk((gz_chk_t)200) == GZ_RULE_TREE_ARGUMENT && gz_tree_reason((gz_chk_t)200) == 1);
 }
 

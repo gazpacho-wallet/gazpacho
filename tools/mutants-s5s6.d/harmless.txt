@@ -10,3 +10,7 @@
 # harmless counter_format: post-authentication check; only a holder of the keys can make a counter that fails it (defence in depth)
 # harmless sealed_create: the program never opens a sealed journal that is not there (set-up makes it; a missing one is restore step 0)
 # harmless commit_recheck: a second set-up between derive and commit cannot happen under the folder lock
+# Restated 2026-12-21 (the flaky-test audit's survivors, docs/notes/flaky-audit-survivors.md):
+# the triage of 2026-12-18 in mutants-s5s6.txt already calls these two equivalent in the program.
+# harmless wrong_not_counted: equivalent in the program; gzp_wallet_begin counts every checked passphrase durably before the check (precount, killed by program_unlock), and the uncounted branch is reached only under READ_ONLY_UNLOCK, 0 outside GZP_TEST_BUILD
+# harmless wrong_not_counted_check: equivalent in the program; as wrong_not_counted, on the check's path

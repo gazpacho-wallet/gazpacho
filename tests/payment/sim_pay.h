@@ -38,7 +38,8 @@
 #define SP_N 5u
 #define SP_HFB 1006u        /* host_force_by, either member */
 #define SP_HSC 1000u        /* host_stop_credit = host_force_by − PAY_STOP */
-#define SP_FWD 58u          /* fwd_delta at D_max = 3 (PM-7) */
+#define SP_D GZ_CH_CLAIM_DELAY_DEFAULT   /* the claim delay D (CE-1), the program default */
+#define SP_FWD (58u + SP_D)  /* fwd_delta at D_max = 3 (PM-7), plus D (CE-1) */
 #define SP_TIP 100u
 #define SP_NOW 1000000u
 #ifndef SP_FUND
@@ -294,7 +295,8 @@ static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_
     c->signer.penalties = simp_penalties;
     c->tree_rate = 100;
     c->host_stop_credit = SP_HSC;
-    c->min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M);
+    c->min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M);   /* L8b, the own route */
+    c->accept_delta = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH);      /* L8a, the floor (I-2): 52, = L8b at signet's M */
     c->fee_ceiling = 1000000;    /* CN-15: the member's update_fee ceiling, 1,000 sat/vB, as sim_channel.h; the engine refuses none (rev2nd197 L-3) */
     c->chan_index = CHW_C;
     memcpy(c->payout_script, w->payout, 34);

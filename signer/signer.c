@@ -83,11 +83,13 @@ gz_sg_err_t gz_signer_init(gz_signer_t *sg, size_t size, const gz_sg_config_t *c
         return GZ_SG_E_ARG;
     if (cfg->sweep_ceiling > GZ_SG_FEERATE_HARD_MAX) return GZ_SG_E_ARG;   /* host_sweep's ceiling, 0: the default */
     if (cfg->sweep_index_cap > GZ_SG_INDEX_LIMIT) return GZ_SG_E_ARG;     /* host_sweep's index cap, 0: the default */
+    if (gz_ch_claim_delay(cfg->claim_delay) == 0) return GZ_SG_E_ARG;    /* SG-1's D, 0: the default */
     if (secp256k1_context_preallocated_size(SG_CTX_FLAGS) > sizeof sg->ctx_mem) return GZ_SG_E_INTERNAL;
     gzw_wipe(sg, sizeof *sg);
     sg->cfg = *cfg;
     if (sg->cfg.sweep_ceiling == 0) sg->cfg.sweep_ceiling = GZ_SG_SWEEP_CEILING_DEFAULT;
     if (sg->cfg.sweep_index_cap == 0) sg->cfg.sweep_index_cap = GZ_SG_SWEEP_INDEX_CAP_DEFAULT;
+    sg->cfg.claim_delay = gz_ch_claim_delay(sg->cfg.claim_delay);
     sg->net_level = level;
     /* Row 170 (c): the library owns its context in both link modes, made in its own memory, randomised,
      * with the counted callback; the caller's context is not used (signer-process.md 9). */

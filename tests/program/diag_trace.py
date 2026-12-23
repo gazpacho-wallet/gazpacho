@@ -90,7 +90,8 @@ check = Checks()
 JOIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "diag-join.py")
 PINGS = 25
 COMMON = ["--no-chain", "--no-interface", "--handshake-ms", "3000", "--recv-ms", "3000", "--send-ms", "3000",
-          "--reconnect-ms", "100", "--max-per-address", "0", "--test-pings", str(PINGS), "--test-ping-ms", "40"]
+          "--reconnect-ms", "100", "--max-per-address", "0", "--test-pings", str(PINGS), "--test-ping-ms", "40",
+          "--test-frame-log", "1"]   # the transport's frame log: DG-T1 (3)'s ground truth (6.5)
 
 
 def diag_dump(exe, folder):

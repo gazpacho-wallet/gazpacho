@@ -145,7 +145,7 @@ What the drop does, exactly (1.5 gives the numbers). It gives the host no new mo
 
 **The own route is open** for a released, unsettled payment only while all of these hold:
 - p < p_min;
-- the tip is before `go_on_chain_by(h)`, that is, L8's own-route window (9.1 item 10) is still left;
+- the tip is at or before `go_on_chain_by(h)`, that is, L8's own-route window (9.1 item 10) is still left (`h ≥ tip + (n + 1)·A + (B − 1) + M`, inclusive as L8 is; at the date itself the path still has its whole margin M, one block later it does not; review A of #361, re-check 1, M-1);
 - the estimate (9.1 item 6) is at most R/2.
 
 A payment of at least p_min never has an open own route.
@@ -852,6 +852,7 @@ Each piece is one commit in one PR, as the stack rule says. Every test asserts a
   - Tests first: invoice vectors for `c` = 52 and the hint 342 at the 9.6 constants (fail today: PM-2 adds M); a host forwarding check refusing a member-bound HTLC whose delta is below the hint.
   - A routing check on regtest or testnet (revcsa RC3-L2): an LDK payer (cap 1,008) reaches a member through the host over 4 Eclair-style hops of 144, and fails at 5; LND, Core Lightning and Eclair payers at their defaults; and a Phoenix-style trampoline payer, whose budget is not yet known.
 - **I-2.** L8 at commit and at the final hop (PM-14 step 6) gates only the own route.
+  - Built (claim safety part 2, 2026-12-21, fix round 1; `payment.md` section 0): the floor L8a = the tree window + `M_host` + A, so the member's last commit or release is A blocks before the host's PM-13 date; the host forwards at L8a at least (PM-10 step 7), so no payer-chosen expiry makes it force a member; L8b the own route; `c` = L8a + `FINAL_SLACK` (neither (b′) nor (b) exactly: `payment.md` D-claim2-1, D-claim2-4); the view and the lock's date stop pointing at the own route once it has closed (D-claim2-5). No refusal added against `main`; `C_EXT_MAX` unchanged (D-claim2-2); the host's patience on real factories, 15 blocks from an honest offer against 153, is the owner's (D-claim2-7).
   - Tests first (simulator): a payment below p_min with h between `c` and L8's window is accepted, has no own route, is held (CS-23b), and counts in `UNPROTECTED_MAX` (fails today: refused); the same payment at or above p_min is accepted and protected by the ladder.
 
 ## 10. Prior art

@@ -1,0 +1,21 @@
+# Claim safety part 1 (#354), merged with journal step 1: chanpart.c's decoder of gz_che_persist_t's layout before
+# CE-1 (the base tag; CE-1's claim_delay took two bytes of its padding), each rule off, built into the whole program,
+# killed by the program test named. Built on tentative owner decisions (2026-12-07); to be compared with the owner's
+# final answers.
+# tests: ^program_journal_sparse$
+# cd-old-layout-none: no decoder: step 4 (whole journals, read as the base tag) and step 9 stop with version_mismatch
+cd-old-layout-none	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;	    return (void)want, (void)found, 0;
+# cd-old-layout-any-build: a build of another channel tag decodes it too: step 9's chantag build opens it
+cd-old-layout-any-build	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;	    return (void)want, found == CHE_TAG_BEFORE_CE1;
+# cd-old-whole-refused: whole records of the base layout refused: step 4
+cd-old-whole-refused	core/node/chanpart.c	            st = ((base == tag || old_layout(tag, base)) && w.len == n) ? GZ_OK : GZ_ERR_VERSION;	            st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;
+# cd-old-sparse-refused: sparse records of the base layout refused: step 9
+cd-old-sparse-refused	core/node/chanpart.c	            if (st == GZ_OK && ((found != tag && !old_layout(tag, found)) || fsize != n)) st = GZ_ERR_VERSION;	            if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;
+# cd-old-decoded-as-new: an old sparse record decoded under this build's tag (the codec refuses it): step 9
+cd-old-decoded-as-new	core/node/chanpart.c	    } else if ((st = gz_sparse_decode(v, layout, out, n, NULL, NULL)) != GZ_OK) {	    } else if ((st = gz_sparse_decode(v, tag, out, n, NULL, NULL)) != GZ_OK) {
+# cd-pre-ce1-not-noted: the layout found not passed on: the restore keeps the old padding (0xa5a5): steps 4 and 9 (d=)
+cd-pre-ce1-not-noted	core/node/chanpart.c	    *pre_ce1 = !pay && layout == CHE_TAG_BEFORE_CE1 && old_layout(tag, layout);   /* the fix-up: gz_che_restore */	    *pre_ce1 = 0;
+# cd-restore-not-told: the engine not told the saved state is of the layout before CE-1: steps 4 and 9 (d=)
+cd-restore-not-told	core/node/chanpart.c	    cfg->saved_pre_ce1 = k->have_snap && k->snap_pre_ce1;   /* the decoder's fix-up (CHE_TAG_BEFORE_CE1) */	    cfg->saved_pre_ce1 = 0;
+# cd-chantag-skew-none: the channel-only tag skew writes and expects this build's tag: step 9's chantag build opens the journal
+cd-chantag-skew-none	core/node/chanpart.c	    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_CHAN_TAG && *tag == GZ_LAYOUT_CHE) *tag ^= 1u;	    (void)0;

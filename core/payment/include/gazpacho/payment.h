@@ -575,10 +575,13 @@ typedef struct {
  * or failed; stuck from h_in − A. GZ_PAY_E_STATE: no such request. */
 gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN], gz_pay_view_t *v);
 /* The payee's payment of the invoice with `hash`: pending once an incoming
- * payment is in the log (back_by go_on_chain_by(h) once released), done
+ * payment is in the log (back_by gz_pay_claim_date once released), done
  * once the fulfil's removal is irrevocably committed (PM-17), failed when
  * the last one on record was failed back (a refused add leaves no record);
- * stuck from go_on_chain_by(h) − A, or at once when that is 0. GZ_PAY_E_STATE: no payment of it yet. */
+ * stuck, with may_need_chain, from go_on_chain_by(h) − A to that date
+ * inclusive, while its own route is open; once the tip has passed that date
+ * (or it is 0) it stays pending, the
+ * host going first (I-2). GZ_PAY_E_STATE: no payment of it yet. */
 gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_pay_view_t *v);
 /* The member's channel `ch`: what it can send now (its balance net of the
  * payments it offered) and still receive (PM-3's room, as gz_pay_invoice
@@ -587,6 +590,14 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
 void gz_pay_amounts(const gz_pay_t *p, uint32_t ch, uint64_t *can_send_sat, uint64_t *can_receive_sat);
 /* exit.md 4.4: go_on_chain_by(h) = h − (B − 1) − (n + 1)·A − M (0 if negative) */
 uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, uint32_t M);
+/* The member's date for a released, unremoved incoming payment at `tip`
+ * (I-2, fix round 1): go_on_chain_by(h) at its M while its own route is
+ * open (tip at or before it, L8b: h >= tip + (n + 1)A + (B - 1) + M; *own 1);
+ * once the tip has passed it, or it is 0, the member has
+ * no own-route move, since its own commitment would lose the payment to the
+ * host's direct timeout (CLAIM-SAFETY 1.4, 1.5): h − A, CE-3's release
+ * deadline, and *own 0. `own` may be NULL. */
+uint32_t gz_pay_claim_date(uint32_t h, uint32_t tip, uint32_t n, uint32_t A, uint32_t B, uint32_t M, int *own);
 
 /* attention (local-api.md 11.4) */
 #define GZ_PAY_ATT_HOST_RESTORE_UNPROVEN 0x01u   /* the host's records are not proved current (H22) */
@@ -594,14 +605,36 @@ uint32_t gz_pay_attention(const gz_pay_t *p);
 
 /* ---- formulas (exit.md 4.4; payment.md 2, 3, 5) ---- */
 
-/* L8: (n + 1)·A + (B − 1) + M */
+/* L8b, the member's own route: (n + 1)·A + (B − 1) + M */
 uint32_t gz_pay_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M);
-/* PM-2: c = L8's delta + FINAL_SLACK (= A) */
-uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M);
+/* L8a, the acceptance floor (I-2, fix round 1; payment.md section 0): the
+ * host's H18 delta toward the member plus the release margin R = A,
+ * (n + 1)·A + (B − 1) + M_host + A. The member commits and releases only
+ * while h ≥ tip + L8a, so its last move is A blocks before the host's
+ * forced-exit date toward it, go_on_chain_by(h) at M_host (PM-13). It is
+ * also the host's least outgoing expiry (PM-10 step 7), so whatever expiry
+ * a payer writes, the host's date is at least A blocks after the offer and
+ * the member fails the payment back A blocks before it */
+uint32_t gz_pay_accept_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M_host);
+/* PM-2 (I-2): c = L8a + FINAL_SLACK (= A) = (n + 1)·A + (B − 1) + M_host +
+ * 2A. The member's M_spike is left out: it covers only the member's own
+ * route, which a payment needs no longer (the host goes first). An honest
+ * payer (h = tip + c + PAD) leaves the host A + FINAL_SLACK + PAD = 15 blocks
+ * before its date and the member 9 to settle (D-claim2-1) */
+uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M_host);
 /* PM-10 step 7: the host's incoming delta, (n(payer) + 2)·A + (B − 1) + M_host */
 uint32_t gz_pay_in_delta(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host);
-/* PM-7: the floor of fwd_delta, (D_max + 5)·A + (B − 1) + M_host */
-uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M_host);
+/* PM-7: the floor of fwd_delta, (D_max + 5)·A + (B − 1) + M_host + D, D
+ * the claim delay of the host's HTLC-timeout toward the member
+ * (gz_ch_claim_delay(claim_delay): 0 the default; CLAIM-SAFETY 1.4, CE-1:
+ * the host's timeout waits D blocks after its commitment, so its delta
+ * toward members grows by D). 0 for a claim delay gz_ch_claim_delay
+ * refuses. */
+uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M_host, uint32_t claim_delay);
+/* PM-10 step 7 with CE-1: the incoming delta of a payment forwarded to a
+ * member, gz_pay_in_delta plus D of the outgoing channel (0 for a refused
+ * claim delay, which the caller treats as a failure). */
+uint32_t gz_pay_in_delta_member(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host, uint32_t claim_delay);
 /* PM-6: the fee on amt_out, msat */
 uint64_t gz_pay_fee_msat(uint64_t amt_out_msat, uint32_t base_msat, uint32_t ppm);
 
@@ -678,7 +711,8 @@ typedef struct {
     uint64_t id;                     /* the channel payment id (the host's counter) */
     uint64_t amount_sat;
     uint32_t h;                      /* its expiry, cltv */
-    uint32_t go_on_chain_by;         /* exit.md 4.4, from the channel's n, A, B, M */
+    uint32_t go_on_chain_by;         /* the member's date, gz_pay_claim_date: exit.md 4.4's
+                                      * go_on_chain_by(h) while its own route is open, else h − A (I-2) */
     uint8_t hash[32];
 } gz_pay_hold_t;
 

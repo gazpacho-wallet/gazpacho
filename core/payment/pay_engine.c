@@ -29,9 +29,14 @@ uint32_t gz_pay_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M)
     return (n + 1u) * A + (B ? B - 1u : 0u) + M;
 }
 
-uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M)
+uint32_t gz_pay_accept_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M_host)
 {
-    return gz_pay_final_delta(n, A, B, M) + A;   /* FINAL_SLACK = A (PM-D9) */
+    return gz_pay_final_delta(n, A, B, M_host) + A;   /* the release margin R = A (I-2, fix round 1) */
+}
+
+uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M_host)
+{
+    return gz_pay_accept_delta(n, A, B, M_host) + A;   /* FINAL_SLACK = A (PM-D9); M_host + A, not M (I-2) */
 }
 
 uint32_t gz_pay_in_delta(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host)
@@ -39,9 +44,18 @@ uint32_t gz_pay_in_delta(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_ho
     return (n_payer + 2u) * A + (B ? B - 1u : 0u) + M_host;
 }
 
-uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M_host)
+uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M_host, uint32_t claim_delay)
 {
-    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host;
+    uint32_t d = gz_ch_claim_delay(claim_delay);
+    if (d == 0) return 0;
+    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host + d;   /* CE-1: plus D */
+}
+
+uint32_t gz_pay_in_delta_member(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host, uint32_t claim_delay)
+{
+    uint32_t d = gz_ch_claim_delay(claim_delay);
+    if (d == 0) return 0;
+    return gz_pay_in_delta(n_payer, A, B, M_host) + d;   /* CE-1: plus D */
 }
 
 uint64_t gz_pay_fee_msat(uint64_t amt_out_msat, uint32_t base_msat, uint32_t ppm)

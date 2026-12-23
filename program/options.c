@@ -161,7 +161,7 @@ void gzp_usage(void)
         "  --test-engines N              test engines in the node, 0 to 2 (default 1)\n"
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
         "  --test-whole-snapshots        write channel and payment snapshots whole, as before journal step 1\n"
-        "  --test-layout-skew tag|smaller|larger  write and expect snapshots as another build would\n"
+        "  --test-layout-skew tag|smaller|larger|base|chantag  write and expect snapshots as another build would\n"
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
         "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
@@ -193,6 +193,7 @@ void gzp_usage(void)
         "  --test-append-batch HEX       save one batch of records (type, length, bytes ...), then stop\n"
         "  --test-drop-kind K            drop every received message of kind K\n"
         "  --test-log-sends 1            log every message sent and every key derived under an epoch\n"
+        "  --test-frame-log 1            the transport's frame log: a line per plaintext message in and out\n"
         "  --test-lock-after-drop        lock once after the first dropped message, then unlock again\n"
         "  --test-lock-after-command N   lock once after the N-th command answered 200, then unlock again\n"
         "  --test-commands               read test commands from standard input\n"
@@ -222,7 +223,7 @@ void gzp_usage(void)
         "  --test-gate-failed            every channel's factory fails the gate (CN-18: a held balance freezes)\n"
 
         "  --test-pay-refuse             the payment engine's start refuses its saved record (a held engine)\n"
-        "  --test-final-cltv-short N     member: payments go out N blocks short of the payee's final delta (L8)\n"
+        "  --test-final-cltv-short N     member: payments go out N blocks short of the least the host forwards (L8a)\n"
         "  --test-kill-after-send KIND:M exit at once after the M-th channel message of KIND has gone\n"
         "                                (add, fulfill, fail, commit, revoke or the kind's number), before any\n"
         "                                later storage write\n"
@@ -499,6 +500,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-max-conns")) { ok = num(val, 1, 64, &v); o->test_max_conns = (int)v; }
         else if (!strcmp(a, "--test-drop-kind")) { ok = num(val, 1, 65535, &v); o->test_drop_kind = (int)v; }
         else if (!strcmp(a, "--test-log-sends")) { ok = num(val, 0, 1, &v); o->test_log_sends = (int)v; }
+        else if (!strcmp(a, "--test-frame-log")) { ok = num(val, 0, 1, &v); o->test_frame_log = (int)v; }
         else if (!strcmp(a, "--test-funds")) {
             if (!strcmp(val, "ok")) o->test_funds = 0;
             else if (!strcmp(val, "short")) o->test_funds = 1;
@@ -541,7 +543,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-whole-snapshots")) { o->test_whole_snapshots = 1; takes = 0; }
         else if (!strcmp(a, "--test-layout-skew")) {
             o->test_layout_skew = !val ? 0 : !strcmp(val, "tag") ? 1 : !strcmp(val, "smaller") ? 2
-                                : !strcmp(val, "larger") ? 3 : 0;
+                                : !strcmp(val, "larger") ? 3 : !strcmp(val, "base") ? 4
+                                : !strcmp(val, "chantag") ? 5 : 0;
             ok = o->test_layout_skew != 0;
         }
         else if (!strcmp(a, "--test-gate-failed")) { o->test_gate_failed = 1; takes = 0; }

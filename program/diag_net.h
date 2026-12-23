@@ -37,8 +37,5 @@ gzd_ref_t gzpn_link(const uint8_t *key, int event, int outbound, int have_key_sl
 /* The transport's on_own callback (net.frame_own; a factory message not
  * delivered is a net.recv). */
 void gzpn_own(void *ctx, const gz_peer_frame_t *f);
-/* The transport's on_wire callback: the test build's frame log, one line per
- * plaintext message at the transport's queue and decrypt points (6.5). */
-void gzpn_wire(void *ctx, const gz_peer_frame_t *f);
 
 #endif

@@ -34,7 +34,7 @@ check = Checks()
 diag_trace.check = check
 PINGS = 8
 COMMON = ["--no-chain", "--no-interface", "--diagnostics=on", "--reconnect-ms", "100", "--max-per-address", "0",
-          "--test-pings", str(PINGS), "--test-ping-ms", "40"]
+          "--test-pings", str(PINGS), "--test-ping-ms", "40", "--test-frame-log", "1"]
 KEEPALIVE = {16, 17, 18, 19}   # init, error, ping, pong: the transport's own, timing-dependent
 
 
