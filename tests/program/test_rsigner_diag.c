@@ -9,7 +9,7 @@
  *   - a member's slot registered: its contribution key at i and factory key at i + 1, both given;
  *   - a host's: its long-term key (host_secret) and its factory key at i + 1;
  *   - an envelope signed (a member's ready, a round envelope, a host's kind): this party's own key, once;
- *   - a refused signing: the entry says none;
+ *   - a refused signing, or a host's round the signer refuses to open (its factory key check): none;
  *   - a nonce or partial for a handle of no signer: the signer is not called, no entry;
  * and in the secret scan (test build): each derived key reported once under the kind the key port used
  * (lobby_key, host_key), equal to the key at that path and to the public key the signer answered, and every
@@ -244,6 +244,21 @@ int main(void)
     CHECK(gzp_keys_lobby_raw(&HK, 8, 6, sec, pub, NULL) == 1 && !memcmp(pub, f, 33) && has_line(buf, "lobby_key", sec));
     CHECK(p.sign_msg(p.ctx, 1, 8, 5, b, 30, recs, sizeof recs, sig) == 1);   /* the host key: host_secret */
     CHECK(gzpd_test_key_secret_total() == k5);
+    /* a host's round the signer refuses to open (no proposal of it): its factory key check, outcome none */
+    {
+        gz_node_round_open_t in;
+        static gz_sign_def_t def;
+        uint32_t hd = 5;
+        memset(&in, 0, sizeof in);
+        in.propose = recs; in.propose_len = sizeof recs;
+        in.outer = recs; in.outer_len = sizeof recs; in.outer_sig = sig;
+        in.current = recs; in.current_len = sizeof recs; in.current_sig = sig;
+        def.purpose = 1;
+        in.def = &def; in.round_id = recs; in.host_random = recs;
+        CHECK(p.open(p.ctx, 1, 8, 5, b, &in, &hd) == 0 && hd == 0);
+        CHECK(gzpd_test_key_secret_total() == k5 + 1);
+        k5++;
+    }
     memset(sec, 0, sizeof sec);
 
     gzpd_step_end(&d, GZ_OK, NULL, 0, 0);
@@ -258,7 +273,14 @@ int main(void)
     CHECK(count(&g, "\"op\":\"secret\"", "\"epoch\":8,\"index\":5,", "\"given\"") == 2);   /* slot, envelope */
     CHECK(count(&g, "\"op\":\"secret\"", "\"epoch\":8,\"index\":5,", "\"none\"") == 2);    /* refusal, ready */
     CHECK(count(&g, "\"op\":\"secret\"", "\"epoch\":8,\"index\":6,", "\"given\"") == 2);   /* member and host factory */
-    CHECK(count(&g, "\"op\":\"secret\"", "\"none\"", NULL) == 5);
+    CHECK(count(&g, "\"op\":\"secret\"", "\"none\"", NULL) == 6);
+    CHECK(count(&g, "\"op\":\"secret\"", "\"epoch\":8,\"index\":6,", "\"none\"") == 1);    /* the host's open */
+    {   /* the nonce's two and the partial's one for no open round: no position */
+        int nopos = 0;
+        for (int i = 0; i < g.n; i++)
+            if (strstr(g.text[i], "\"op\":\"secret\"") && !strstr(g.text[i], "\"epoch\"")) nopos++;
+        CHECK(nopos == 3);
+    }
     CHECK(count(&g, "\"op\":\"host_secret\"", "\"given\"", NULL) == 2);                     /* slot, envelope */
     /* every secret draw reported is one port.random purpose=secret entry, and there were some (aux_rand) */
     CHECK(lines_of(buf, "random_secret") > 0 &&
