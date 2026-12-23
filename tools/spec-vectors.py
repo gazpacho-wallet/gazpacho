@@ -547,6 +547,15 @@ state, v = read_journal(h1)
 assert state == "torn" and v == off_j3
 print(f"== H1 check: a peer's mark inside a torn batch (no salt) is cut as a torn tail at {v}")
 
+# journal.md 9.2a, J-1: the release_ladder record (0x00050020), an encoding vector
+j7_raw = bytes.fromhex("deadbeef")
+j7 = tlv([(2, b"\x11" * 32), (4, u8(1)), (6, u64(3)), (8, b"\x33" * 32), (10, u64(5)), (12, b"\x44" * 32),
+          (14, u8(0)), (16, u8(1) + len(j7_raw).to_bytes(2, "big") + j7_raw)])
+assert j7.hex() == ("0220" + "11" * 32 + "040101" + "06080000000000000003" + "0820" + "33" * 32 +
+                    "0a080000000000000005" + "0c20" + "44" * 32 + "0e0100" + "1007010004deadbeef")
+assert len(j7) == 137
+print(f"== journal.md: vector J7, a release_ladder record (J-1), {len(j7)} bytes\n{j7.hex()}")
+
 # ===================================================== discovery.md ==========
 # Draft 4.1 (after docs/reviews/review-discovery-d4-confirm.md): the reader's pending
 # pool checks the price first and evicts from the link holding most (D28, E1);
