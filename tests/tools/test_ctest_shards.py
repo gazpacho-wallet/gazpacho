@@ -125,6 +125,30 @@ def test_plan():
                 b = bound(tests, out, weights, default, n)
                 check(worst <= b + 1e-9, "%s: worst estimate %.0f s within the greedy bound %.0f s" % (tag, worst, b))
                 check("unweighted_1" in home and "unweighted_2" in home, "%s: tests without a weight are placed" % tag)
+    # the estimate itself: a lock's tests one after another, RUN_SERIAL ones alone before the rest
+    ld = cs.Load()
+    for i in range(8):
+        ld.add(T("q%d" % i), 100.0)
+    check(cs.JOBS == 4 and ld.estimate() == 200.0, "estimate: eight tests of 100 s, 4 at a time, take 200 s (%s)" % ld.estimate())
+    ld = cs.Load()
+    for i in range(4):
+        ld.add(T("l%d" % i, locks=["gzp_free_port"]), 100.0)
+    check(ld.estimate() == 400.0, "estimate: four locked tests of 100 s take 400 s, not a quarter (%s)" % ld.estimate())
+    ld.add(T("s", serial=True), 50.0)
+    check(ld.estimate() == 450.0, "estimate: a RUN_SERIAL test of 50 s adds 50 s (%s)" % ld.estimate())
+    ld.add(T("big"), 1000.0)
+    check(ld.estimate() == 1050.0, "estimate: the longest test bounds the rest (%s)" % ld.estimate())
+    # 20 short tests that hold the lock (beside two long ones) or run alone: a split blind to the lock or
+    # to RUN_SERIAL sees room in shard 1 and puts all 20 there; counted from the lists here, not from the
+    # tool's own estimate
+    for kind, prop, longs, most in (("locked", {"locks": ["gzp_free_port"]}, 2, 1000.0),
+                                    ("RUN_SERIAL", {"serial": True}, 0, 600.0)):
+        lt = [T("a%d" % i) for i in range(longs)] + [T("z%02d" % i, **prop) for i in range(20)]
+        lw = dict({"a%d" % i: 1000.0 for i in range(longs)}, **{"z%02d" % i: 60.0 for i in range(20)})
+        out, _ = cs.plan(lt, 2, None, lw, 1.0)
+        per = [60.0 * sum(1 for x in out[i] if x.startswith("z")) for i in (1, 2)]
+        check(max(per) <= most, "20 %s tests of 60 s (beside %d of 1000 s): at most %.0f s of them a shard (%s)"
+              % (kind, longs, most, per))
     out, loads = cs.plan(tests, 4, serial, weights, default)
     locked = sum(weights.get(t["name"], default) for t in tests if t["locks"])
     most = max(loads[i].locks.get("gzp_free_port", 0.0) for i in range(1, 5))
