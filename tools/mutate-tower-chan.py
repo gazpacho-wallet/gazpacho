@@ -219,7 +219,7 @@ def main():
         print("FAIL: the unmutated %s does not pass %s: %s" % (
             SRC, TEST, how if isinstance(how, str) else how[0] + ": " + mutant_lists.first_error(how[1])))
         return 1
-    print("baseline: %s passes on the unmutated %s" % (TEST, SRC), flush=True)
+    print("baseline: every test passes on the unmutated %s (%s)" % (SRC, TEST), flush=True)
     expected = mutant_lists.expected_no_build(LIST)
     res, nobuild = {}, []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:

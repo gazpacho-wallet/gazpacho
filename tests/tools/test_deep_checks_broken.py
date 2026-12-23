@@ -44,6 +44,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -114,6 +115,15 @@ for line in OK_LINES:
     check(dc.broken_runner("start\n" + line + "\n") is None, "not a broken runner: %r" % line[:60])
 check(dc.broken_runner("FAIL: the unmutated code does not pass (compile): x") is not None,
       "a broken line with no newline after it")
+# fix round 1 of #380: a runner's line for a passing baseline is the one deep-checks lets pass ("baseline:" alone
+# is a problem word): tower-chan's first wording made its clean shard "failed"
+for path in sorted(glob.glob(os.path.join(ROOT, "tools", "mutate-*.py"))):
+    with open(path) as f:
+        lines = [l.strip() for l in f if re.match(r'\s*print\("baseline:', l)]
+    check(all(l.startswith('print("baseline: every test passes') for l in lines),
+          "%s's baseline line is not a problem: %s" % (os.path.basename(path), lines))
+    check(not [l for l in lines if dc.other_problems(l.split('"')[1] + "\n")],
+          "%s's baseline line passes other_problems" % os.path.basename(path))
 # fix round 1 of #380: blank lines before a line (CMake's configure output ends with some) are not part of it
 check(not dc.other_problems("-- Generating done\n\n\nbaseline: every test passes on the unmutated tree\nm1 killed\n"),
       "a passing baseline after blank lines is not a problem")
