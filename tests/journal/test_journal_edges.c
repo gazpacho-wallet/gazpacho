@@ -5,6 +5,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "../check.h"
 #include "harness.h"
@@ -316,7 +323,7 @@ static void test_runner_refusal(void)
     CHECK(h_open(h, NULL) == GZ_JOURNAL_OK);
     h_step(h);
     gz_runner_storage_failed(&h->runner);
-    CHECK(gz_journal_flush(h->j) == GZ_JOURNAL_ERR_FAILED && gz_journal_failed(h->j) && !h->confirmed[0]);
+    CHECK(gz_journal_flush(h->j) == GZ_JOURNAL_ERR_FAILED && gz_journal_failed(h->j) == 1 && !h->confirmed[0]);
     CHECK(gz_journal_flush(h->j) == GZ_JOURNAL_ERR_FAILED);
     h_close(h);
     memfs_free(&h->fs);
@@ -804,6 +811,7 @@ static void test_sealed_round_trip(void)
           info.scan.verdict == GZ_JOURNAL_CLEAN && info.scan.n_batches == 3 && info.scan.n_marks == 2 &&
           info.scan.valid_end == len);
     CHECK(TOY.rule_calls == 2 && TOY.seen_highest == 1 && TOY.seen_guard == 7);
+    if (!j) return; /* failed above: nothing to read */
     gz_storage_reader_t rd = gz_journal_reader(j);
     gz_stored_batch_t sb;
     int ok = rd.next(rd.ctx, &sb) && sb.id.incarnation == 1 && sb.id.sequence == 1 && sb.n_records == 2 &&
@@ -957,7 +965,8 @@ static void test_sealed_restore(void)
     memcpy(TOY.guard, gf, 66);
     TOY.guard_len = 66;
     j = toy_open_journal(&fs, &t, &st, &info);
-    CHECK(st == GZ_JOURNAL_OK && info.restored && gz_journal_restored(j) && info.incarnation == 2);
+    CHECK(st == GZ_JOURNAL_OK && j != NULL && info.restored && gz_journal_restored(j) && info.incarnation == 2);
+    if (!j) return; /* failed above: nothing to read */
     gz_storage_reader_t rd = gz_journal_reader(j);
     CHECK(rd.restored == 1 && rd.guard.len == 66 && rd.guard.data && memcmp(rd.guard.data, gf, 66) == 0);
     /* The guard file is the node's to write back: not replaced at the start. */
@@ -966,6 +975,8 @@ static void test_sealed_restore(void)
     /* A guard file for another chain gives the node nothing. */
     TOY.guard[8] ^= 1;
     j = toy_open_journal(&fs, &t, &st, &info);
+    CHECK(j != NULL);
+    if (!j) return;
     rd = gz_journal_reader(j);
     CHECK(st == GZ_JOURNAL_OK && info.restored && rd.guard.len == 0 && rd.guard.data == NULL);
     gz_journal_close(j);
@@ -1062,6 +1073,11 @@ static void test_restored_guard_file(void)
         memfs_put(&fs, H_GUARD, f, fl);
         CHECK(gz_journal_mark_restored(H_DIR, gz_journal_chain_signet, &fs.os, 0) == GZ_JOURNAL_OK);
         j = open_on(&fs, 0, 0, 0, &st, &info);
+        CHECK(j != NULL);
+        if (!j) {
+            memfs_free(&fs);
+            continue;
+        }
         gz_storage_reader_t rd = gz_journal_reader(j);
         if (v == 0)
             CHECK(st == GZ_JOURNAL_OK && rd.restored && rd.guard.len == 66 && memcmp(rd.guard.data, g, 66) == 0);
@@ -1088,7 +1104,228 @@ static void test_forged_record_length(void)
     size_t kept = 99;
     CHECK(gz_journal_parse_batch(p, sizeof shape, r, 2, &kept) == -1 && kept == 99);
     CHECK(gz_journal_parse_batch(p, sizeof shape, NULL, 0, NULL) == -1);
+    /* Shorter than its record count: the same documented -1 (journal.h). */
+    CHECK(gz_journal_parse_batch(p, 3, NULL, 0, NULL) == -1);
     free(p);
+}
+
+/* Descriptor 0 is a valid descriptor: a program started with its standard
+ * input closed is handed 0 by the first open. Each of the journal's files in
+ * turn gets 0 (the folder's lock, the journal, the temporary file of its
+ * creation, the guard file and its temporary file, the restore marker and
+ * its temporary file); every time, the journal is created, takes batches with
+ * guard records, opens again with what was confirmed, is marked restored and
+ * starts as a restore with its guard file, and closes holding nothing open,
+ * closing nothing twice and leaving no temporary file. */
+static void test_descriptor_zero(void)
+{
+    static const char *const at[] = {
+        H_DIR "/" GZ_JOURNAL_LOCK_FILE,   H_JOURNAL,
+        H_JOURNAL ".tmp",                 H_GUARD,
+        H_GUARD ".tmp",                   H_DIR "/" GZ_JOURNAL_MARKER_FILE,
+        H_DIR "/" GZ_JOURNAL_MARKER_FILE ".tmp",
+    };
+    static h_t h;
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) {
+        gz_journal_open_info_t info;
+        memset(&h, 0, sizeof h);
+        memfs_init(&h.fs);
+        h.guards = 1;
+        h.fs.fd0_path = at[i];
+        int created = h_open(&h, &info) == GZ_JOURNAL_OK && info.created;
+        int steps = created;
+        for (int g = 0; steps && g < 12; g++) steps = h_step(&h) == GZ_OK;
+        if (h.j) h_close(&h);
+        int held = memfs_open_fds(&h.fs);
+        int again = h_open(&h, &info) == GZ_JOURNAL_OK && !info.created && h_verify(&h, 0, 0) == 0;
+        if (h.j) h_close(&h);
+        int marked = gz_journal_mark_restored(H_DIR, gz_journal_chain_signet, &h.fs.os, 0) == GZ_JOURNAL_OK;
+        int restored = 0;
+        if (h_open(&h, &info) == GZ_JOURNAL_OK) {
+            gz_storage_reader_t rd = gz_journal_reader(h.j);
+            restored = info.restored && rd.restored && rd.guard.len >= 66;
+            h_close(&h);
+        }
+        int leftovers = memfs_exists(&h.fs, H_JOURNAL ".tmp") || memfs_exists(&h.fs, H_GUARD ".tmp") ||
+                        memfs_exists(&h.fs, H_DIR "/" GZ_JOURNAL_MARKER_FILE ".tmp");
+        if (!(created && steps && held == 0 && again && marked && restored && !leftovers))
+            printf("  descriptor 0 for %s: created %d steps %d held %d again %d marked %d restored %d leftovers %d\n",
+                   at[i], created, steps, held, again, marked, restored, leftovers);
+        CHECK(created && steps && again && marked && restored);
+        CHECK(held == 0 && memfs_open_fds(&h.fs) == 0 && h.fs.bad_closes == 0 && !leftovers);
+        CHECK(h.fs.fd0_given > 0); /* the file did get descriptor 0 */
+        /* An open that fails after it was handed 0 (every read of the
+         * journal fails) gives back what it holds, 0 included. */
+        h.fs.fail_path = H_JOURNAL;
+        h.fs.fail_path_how = 2;
+        int given = h.fs.fd0_given;
+        CHECK(h_open(&h, &info) == GZ_JOURNAL_ERR_IO && h.j == NULL);
+        CHECK(memfs_open_fds(&h.fs) == 0 && h.fs.bad_closes == 0);
+        if (i < 2) CHECK(h.fs.fd0_given > given); /* the lock or the journal got 0 in that open */
+        memfs_free(&h.fs);
+    }
+}
+
+#ifdef __linux__
+/* The same through the POSIX table the program uses, on a real folder. The
+ * process holds descriptor 0 (on /dev/null) and gives it up just before the
+ * n-th call that makes a descriptor (an open, the folder sync's open of the
+ * folder, the random source's open), for every n the run reaches, so each
+ * of them in turn is handed 0. The umask takes the owner's bits away, so a
+ * file is 0600 only through the table's own fchmod. Every run must succeed,
+ * leave every file 0600, no temporary file and no descriptor open. */
+static const gz_journal_os_t *zpx;
+static unsigned zcalls, ztarget;
+static void zpoint(void)
+{
+    if (++zcalls == ztarget) close(0);
+}
+static int z_open(void *c, const char *p, int how) { zpoint(); return zpx->open(c, p, how); }
+static int z_sync_dir(void *c, const char *d) { zpoint(); return zpx->sync_dir(c, d); }
+static int z_random(void *c, uint8_t *b, size_t n) { zpoint(); return zpx->random(c, b, n); }
+
+static int open_descriptors(void)
+{
+    int n = 0;
+    DIR *d = opendir("/proc/self/fd");
+    if (!d) return -1;
+    for (struct dirent *e; (e = readdir(d)) != NULL;) n += e->d_name[0] != '.';
+    closedir(d);
+    return n - 1; /* not the one reading the folder */
+}
+
+static int mode_0600(const char *dir, const char *name)
+{
+    char path[300];
+    struct stat st;
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    return stat(path, &st) != 0 || (st.st_mode & 0777) == 0600; /* absent is no finding */
+}
+
+static int absent(const char *dir, const char *name)
+{
+    char path[300];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    return access(path, F_OK) != 0;
+}
+
+static void test_descriptor_zero_posix(void)
+{
+    static h_t h;
+    char dir[] = "/tmp/gzj-fd0-XXXXXX", cmd[300];
+    CHECK(mkdtemp(dir) != NULL);
+    zpx = gz_journal_os_posix();
+    gz_journal_os_t z = *zpx;
+    z.open = z_open;
+    z.sync_dir = z_sync_dir;
+    z.random = z_random;
+    int saved = dup(0), runs = 0, bad = 0;
+    for (ztarget = 1;; ztarget++) {
+        snprintf(cmd, sizeof cmd, "rm -f '%s'/*", dir);
+        if (system(cmd) != 0) bad++;
+        close(0);
+        if (open("/dev/null", O_RDONLY) != 0) { bad++; break; }
+        int before = open_descriptors() - 1; /* the /dev/null this run holds */
+        mode_t mask = umask(0277);
+        memset(&h, 0, sizeof h);
+        h.guards = 1;
+        h.os = &z;
+        h.dir = dir;
+        zcalls = 0;
+        gz_journal_open_info_t info;
+        int created = h_open(&h, &info) == GZ_JOURNAL_OK && info.created;
+        int steps = created;
+        for (int g = 0; steps && g < 12; g++) steps = h_step(&h) == GZ_OK;
+        if (h.j) h_close(&h);
+        int again = h_open(&h, &info) == GZ_JOURNAL_OK && !info.created && h_verify(&h, 0, 0) == 0;
+        if (h.j) h_close(&h);
+        int marked = gz_journal_mark_restored(dir, gz_journal_chain_signet, &z, 0) == GZ_JOURNAL_OK;
+        int restored = 0;
+        if (h_open(&h, &info) == GZ_JOURNAL_OK) {
+            gz_storage_reader_t rd = gz_journal_reader(h.j);
+            restored = info.restored && rd.restored && rd.guard.len >= 66;
+            h_close(&h);
+        }
+        umask(mask);
+        int reached = zcalls >= ztarget;
+        if (reached && close(0) == 0) before--; /* given up: whoever got 0 after must have closed it */
+        int after = open_descriptors() - (reached ? 0 : 1);
+        int modes = mode_0600(dir, GZ_JOURNAL_FILE) && mode_0600(dir, GZ_JOURNAL_GUARD_FILE) &&
+                    mode_0600(dir, GZ_JOURNAL_LOCK_FILE) && mode_0600(dir, GZ_JOURNAL_MARKER_FILE);
+        int clean = absent(dir, GZ_JOURNAL_FILE ".tmp") && absent(dir, GZ_JOURNAL_GUARD_FILE ".tmp") &&
+                    absent(dir, GZ_JOURNAL_MARKER_FILE ".tmp");
+        if (!reached) break;
+        runs++;
+        if (!(created && steps && again && marked && restored && modes && clean && after == before)) {
+            printf("  descriptor 0 at call %u: created %d steps %d again %d marked %d restored %d modes %d clean %d "
+                   "descriptors %d then %d\n", ztarget, created, steps, again, marked, restored, modes, clean,
+                   before, after);
+            bad++;
+        }
+    }
+    if (saved >= 0) {
+        dup2(saved, 0);
+        close(saved);
+    } else {
+        close(0);
+    }
+    printf("  descriptor 0 through the POSIX table: %d runs\n", runs);
+    CHECK(bad == 0 && runs >= 20);
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    CHECK(system(cmd) == 0);
+}
+
+/* The process's address space now, in bytes (Linux: /proc/self/statm). */
+static unsigned long long address_space(void)
+{
+    unsigned long long pages = 0;
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (f) {
+        if (fscanf(f, "%llu", &pages) != 1) pages = 0;
+        fclose(f);
+    }
+    long page = sysconf(_SC_PAGESIZE);
+    return page > 0 ? pages * (unsigned long long)page : 0;
+}
+#endif
+
+/* A clear restored start reads guard.gzg into a buffer of the largest guard
+ * file's size (66 + 8 x 65535 + 8 bytes, about 512 KiB). With the address
+ * space held to what the process has now plus 64 MiB, whatever this machine's
+ * memory, the start still succeeds and hands the node its guard file: a bound
+ * that wrapped (about 4 GB) would fail here with ERR_NO_MEMORY, as it would
+ * on a small device. */
+static void test_restored_guard_memory(void)
+{
+#ifdef __linux__
+    memfs_t fs;
+    gz_journal_status_t st;
+    gz_journal_open_info_t info;
+    uint8_t g[66 + 8], h[32];
+    h_guard_bytes(g, 12);
+    sha256(g, 66, h);
+    memcpy(g + 66, h, 8);
+    memfs_init(&fs);
+    gz_journal_t *j = open_on(&fs, 0, 0, 0, &st, NULL);
+    gz_journal_close(j);
+    memfs_put(&fs, H_GUARD, g, sizeof g);
+    CHECK(gz_journal_mark_restored(H_DIR, gz_journal_chain_signet, &fs.os, 0) == GZ_JOURNAL_OK);
+    struct rlimit old, lim;
+    unsigned long long now = address_space();
+    CHECK(now > 0 && getrlimit(RLIMIT_AS, &old) == 0);
+    lim = old;
+    if (old.rlim_cur == RLIM_INFINITY || old.rlim_cur > now + (64ull << 20)) lim.rlim_cur = (rlim_t)(now + (64ull << 20));
+    CHECK(setrlimit(RLIMIT_AS, &lim) == 0);
+    j = open_on(&fs, 0, 0, 0, &st, &info);
+    CHECK(setrlimit(RLIMIT_AS, &old) == 0);
+    CHECK(st == GZ_JOURNAL_OK && j != NULL);
+    if (j) {
+        gz_storage_reader_t rd = gz_journal_reader(j);
+        CHECK(rd.restored && rd.guard.len == 66 && memcmp(rd.guard.data, g, 66) == 0);
+        gz_journal_close(j);
+    }
+    memfs_free(&fs);
+#endif
 }
 
 int main(void)
@@ -1099,6 +1336,11 @@ int main(void)
     test_anchored_table();
     test_restored_guard_file();
     test_forged_record_length();
+    test_descriptor_zero();
+#ifdef __linux__
+    test_descriptor_zero_posix();
+#endif
+    test_restored_guard_memory();
     test_every_byte();
     test_more();
     test_constants();

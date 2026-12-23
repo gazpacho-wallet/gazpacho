@@ -86,6 +86,11 @@ typedef struct {
      * writing, 2 every pread through a descriptor on it; errno, 0: EIO. */
     const char *fail_path;
     int fail_path_how, fail_path_errno;
+    /* An open of this path gets descriptor 0 when 0 is free, as in a program
+     * started with its standard input closed: 0 is a valid descriptor. NULL:
+     * descriptors start at 3. `fd0_given` counts the opens that got 0. */
+    const char *fd0_path;
+    int fd0_given;
     uint64_t random_ctr;               /* the next "random" byte (a counter) */
     int random_fails;                  /* 1: the random source fails */
     /* Called after every successful file sync with the inode's durable length. */
@@ -101,6 +106,8 @@ void memfs_free(memfs_t *m);
 void memfs_settle(memfs_t *m, int mode, uint64_t seed);
 /* Current contents of a named file, as a read sees them (NULL if absent). */
 const uint8_t *memfs_get(const memfs_t *m, const char *path, size_t *len);
+/* 1 if `path` is a current name (a file of any length, even empty). */
+int memfs_exists(const memfs_t *m, const char *path);
 /* What the disk holds for a named file now (NULL if no such current name). */
 const uint8_t *memfs_disk(const memfs_t *m, const char *path, size_t *len);
 /* Replace a file's contents, durably (to set up a test). */
