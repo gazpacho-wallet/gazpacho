@@ -158,6 +158,91 @@ static void test_hostile_slow_peer(void)
     tws_engine_free(e);
 }
 
+/* Reviews rev381a M1 and rev381b M1 (hostile, ctest hostile_tower_slow_peer):
+ * a stranger that keeps a listener connection with one small request inside
+ * every idle time would hold a slot for ever, since past per_conn_requests it
+ * was refused but kept connected. Here per_conn_requests is 20 and an address
+ * may hold one connection. An honest member's long session (20 requests,
+ * 150 ms apart, 3 s in all) is served throughout. The stranger's requests 1
+ * to 20 are served; request 21 is refused rate_limited and the connection is
+ * closed at once (within 600 ms, a fifth of the idle time), so nothing it
+ * sends later is answered, and its slot is free: a new connection from the
+ * same address is served. */
+static void test_hostile_request_cap(void)
+{
+    gz_tw_terms t;
+    gz_tw_engine *e;
+    gz_twsrv *srv;
+    gz_twsrv_limits lim;
+    gz_twl l;
+    gz_tww_msg q, a;
+    uint8_t tip[32] = {7};
+    unsigned i, served = 0, later = 0;
+    uint64_t t0;
+    int closed = 0;
+    memset(&t, 0, sizeof t);
+    t.network = 3;
+    t.max_blob = 131072;
+    t.max_blobs_per_session = 100;
+    t.max_retention = 1000;
+    t.max_sessions_per_connection = 2;
+    t.storage_budget = 64u << 20;
+    t.storage_reserve = 1u << 20;
+    t.max_sessions_per_addr = 100;
+    t.max_sessions_per_prefix = 100;
+    t.empty_session_expiry = 144;
+    e = tws_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine_set_tip(e, 100, tip);
+    gz_twsrv_default_limits(&lim);
+    lim.per_addr_per_minute = 1000;
+    lim.per_conn_requests = 20;
+    lim.max_conns_per_addr = 1;
+    lim.idle_ms = 3000;
+    srv = gz_twsrv_start("127.0.0.1", 0, tower_sk, 3, e, &elock, &lim, quiet);
+    CHECK(srv != NULL);
+    if (!srv) {
+        tws_engine_free(e);
+        return;
+    }
+    memset(&q, 0, sizeof q);
+    q.kind = GZ_TWW_K_TERMS_REQUEST;
+    /* the honest member's long session: every request at the bound served */
+    CHECK_EQ(conn(&l, gz_twsrv_port(srv), 3), 0);
+    for (i = 0; i < 20; i++) {
+        if (gz_twl_ask(&l, &q, &a) == 0 && a.kind == GZ_TWW_K_TERMS) served++;
+        usleep(150000);
+    }
+    CHECK_EQ(served, 20);
+    gz_twl_close(&l);
+    usleep(200000);
+    /* the stranger: 20 served, the 21st refused, then closed */
+    served = 0;
+    CHECK_EQ(conn(&l, gz_twsrv_port(srv), 3), 0);
+    for (i = 0; i < 20; i++)
+        if (gz_twl_ask(&l, &q, &a) == 0 && a.kind == GZ_TWW_K_TERMS) served++;
+    CHECK_EQ(served, 20);
+    CHECK(gz_twl_ask(&l, &q, &a) == 0 && a.kind == GZ_TWW_K_REJECT && a.reason == GZ_TW_R_RATE_LIMITED);
+    /* the next request, 150 ms later, finds the connection closed, and well before the idle time */
+    t0 = now_ms();
+    usleep(150000);
+    if (gz_twl_ask(&l, &q, &a) == 0) later++;
+    else closed = 1;
+    CHECK(closed);
+    CHECK_EQ(later, 0);
+    CHECK(now_ms() - t0 < 600);
+    /* its slot is free again, though the stranger never closed its own end: the same
+     * address (one connection at most) is served on a new connection */
+    {
+        gz_twl l2;
+        CHECK_EQ(conn(&l2, gz_twsrv_port(srv), 3), 0);
+        CHECK(gz_twl_ask(&l2, &q, &a) == 0 && a.kind == GZ_TWW_K_TERMS);
+        gz_twl_close(&l2);
+    }
+    gz_twl_close(&l);
+    gz_twsrv_stop(srv);
+    tws_engine_free(e);
+}
+
 int main(int argc, char **argv)
 {
     gz_tw_terms t;
@@ -182,11 +267,13 @@ int main(int argc, char **argv)
             return 2;
         }
         test_hostile_slow_peer();
+        test_hostile_request_cap();
         secp256k1_context_destroy(ctx);
         return tw_done("tower_serve hostile");
     }
     test_rate_limiter();
     test_hostile_slow_peer();
+    test_hostile_request_cap();
     memset(&t, 0, sizeof t);
     t.network = 3;
     t.max_blob = 131072;

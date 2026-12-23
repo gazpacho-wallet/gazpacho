@@ -124,9 +124,9 @@ static gz_tw_engine *new_engine(void)
 }
 
 /* Opens m's session with state blobs of session_size and stores pt, sealed
- * under T at T's state locator, as a blob of the given kind (retain_until 5000). */
-static void upload_kind(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size,
-                        uint32_t session_size, uint8_t kind)
+ * under T at T's state locator, as a blob of the given kind, kept until retain. */
+static void upload_until(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size,
+                         uint32_t session_size, uint8_t kind, uint32_t retain)
 {
     uint8_t sig[64], h[32], loc[16], a[16] = {0};
     uint8_t *ct = malloc(size + 16);
@@ -135,9 +135,16 @@ static void upload_kind(gz_tw_engine *e, const member *m, const uint8_t T[32], c
     gz_tw_state_seal(T, pt, size, ct);
     gz_tw_state_locator(T, loc);
     gz_tw_sha256(ct, size + 16, h);
-    tws_store(m->sk, loc, kind, 5000, h, sig);
-    CHECK_EQ(gz_tw_store(e, m->pk, kind, loc, 5000, ct, size + 16, sig, NULL), GZ_TW_OK);
+    tws_store(m->sk, loc, kind, retain, h, sig);
+    CHECK_EQ(gz_tw_store(e, m->pk, kind, loc, retain, ct, size + 16, sig, NULL), GZ_TW_OK);
     free(ct);
+}
+
+/* As upload_until, retain_until 5000. */
+static void upload_kind(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size,
+                        uint32_t session_size, uint8_t kind)
+{
+    upload_until(e, m, T, pt, size, session_size, kind, 5000);
 }
 
 static void upload(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size)
@@ -985,6 +992,132 @@ static void test_hostile_second_stage_orphaned(void)
     }
 }
 
+/* Reviews rev381a H1 and rev381b H1: a stranger's blob that the tower would
+ * hold for ever past retain_until, filling its storage. Each variant is
+ * stored by a stranger under a transaction T it does not own (arm on store),
+ * retain_until 5000, next to an honest member's blob on another transaction
+ * (retain_until 9900, its trigger not yet seen). The tip runs block by block
+ * from 4000 to HOLD_END, past retain_until and the pin's bound, with the
+ * scheduler, the release and the expiry run at every block as the program
+ * runs them. At the end the stranger's blob is released and expired, the
+ * tower is not busy, storage is back to the honest blob's alone, nothing of
+ * the stranger's is sent, and the honest blob is still held, matched and
+ * sent at once when its own trigger confirms.
+ *   0: a lone target-2 ladder on a txid that never appears;
+ *   1: target 2 placed before its payment ladder, the payment output taken
+ *      by a third party and buried;
+ *   2: a target-0 ladder whose trigger is seen in the mempool and then
+ *      replaced, never seen again;
+ *   3: target 2 after a payment ladder that fails its checks (bad_record),
+ *      its HTLC transaction never appearing. */
+#define HOLD_END 9200u   /* retain_until 5000, plus twice 2,016 and a send_by_delta of 121, with room */
+static void hostile_hold(unsigned which)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h = {1, 121, 6};
+    gz_tw_record_in rec[2];
+    static uint8_t pt[4096], hon_raw[512], htlc[512], taker[512], ghost[32];
+    size_t hon_len, htlc_len, taker_len, nrec = 0;
+    uint8_t hon_id[32], htlc_id[32];
+    uint64_t honest_bytes;
+    chain ch;
+    member m, x;
+    const gz_tw_send *sends;
+    uint32_t tip;
+    size_t n, i, stranger_sends_late = 0;
+    memset(&ch, 0, sizeof ch);
+    member_of(1, &m);
+    member_of(50010 + which, &x);
+    /* the honest member's blob: to_local of its own revoked state, not yet seen */
+    make_T((uint8_t)(0xd0 + which));
+    memcpy(hon_raw, T_raw, T_len);
+    hon_len = T_len;
+    memcpy(hon_id, T_id, 32);
+    rec[0].kind = GZ_TW_KIND_LADDER;
+    ladder(&rec[0].ladder, 0, hon_id, 0, 100000, 8, 0x77);
+    CHECK(gz_tw_blob_build(&h, rec, 1, sizeof pt, pt) == 0);
+    upload_until(e, &m, hon_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 9900);
+    honest_bytes = gz_tw_engine_bytes(e);
+    /* the stranger's blob on T */
+    make_T((uint8_t)(0xd8 + which));
+    memset(ghost, 0xab, 32);
+    {
+        tw_in in;
+        uint64_t v = 19000;
+        memcpy(in.txid, T_id, 32);
+        in.vout = 1;
+        in.seq = 0xfffffffd;
+        htlc_len = tw_tx(3, &in, 1, &v, 1, 0x48, htlc);
+        tw_txid(htlc, htlc_len, htlc_id);
+    }
+    rec[0].kind = rec[1].kind = GZ_TW_KIND_LADDER;
+    if (which == 0) {
+        ladder(&rec[nrec++].ladder, 2, ghost, 0, 19000, 1, 0x48);
+    } else if (which == 1) {
+        ladder(&rec[nrec++].ladder, 2, htlc_id, 0, 19000, 1, 0x48);
+        ladder(&rec[nrec++].ladder, 1, T_id, 1, 20000, 1, 0x48);
+    } else if (which == 2) {
+        ladder(&rec[nrec++].ladder, 0, T_id, 0, 100000, 8, 0x48);
+    } else {
+        ladder(&rec[nrec].ladder, 1, T_id, 1, 20000, 1, 0x48);
+        rec[nrec++].ladder.spent_vout = 5;   /* an output T does not have: a bad record */
+        ladder(&rec[nrec++].ladder, 2, ghost, 0, 19000, 1, 0x48);
+    }
+    CHECK(gz_tw_blob_build(&h, rec, nrec, sizeof pt, pt) == 0);
+    upload_until(e, &x, T_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 5000);
+    CHECK_EQ(gz_tw_engine_blobs(e), 2);
+    CHECK(gz_tw_engine_bytes(e) > honest_bytes);
+    /* T seen at 4000 (the mempool for variant 2, a block otherwise): armed on store */
+    gz_tw_engine_set_tip(e, 4000, NULL);
+    put_tx(&ch, T_raw, T_len, which == 2 ? GZ_TW_HEIGHT_MEMPOOL : 4000);
+    gz_tw_sched_arm(s, e, T_raw, T_len);
+    for (tip = 4000; tip <= HOLD_END; tip++) {
+        if (which == 2 && tip == 4001) put_tx(&ch, T_raw, T_len, GZ_TW_HEIGHT_NONE);   /* replaced */
+        if (which == 1 && tip == 4001) {
+            tw_in in;
+            uint64_t v = 19500;
+            memcpy(in.txid, T_id, 32);
+            in.vout = 1;
+            in.seq = 0;
+            taker_len = tw_tx(3, &in, 1, &v, 1, 0x50, taker);   /* a third party's script */
+            put_spend(&ch, T_id, 1, taker, taker_len, 4001);
+        }
+        gz_tw_engine_set_tip(e, tip, NULL);
+        n = sends_of(s, tip, &ch, tip, &sends);
+        if (tip + 100 > HOLD_END)
+            for (i = 0; i < n; i++)
+                if (memcmp(sends[i].session, x.pk, 32) == 0) stranger_sends_late++;
+        gz_tw_sched_release(s, e);
+        gz_tw_engine_expire(e);
+    }
+    CHECK(!gz_tw_sched_busy(s));
+    CHECK_EQ(stranger_sends_late, 0);
+    CHECK_EQ(gz_tw_engine_match(e, T_id, NULL, NULL), 0);
+    CHECK_EQ(gz_tw_engine_blobs(e), 1);
+    CHECK_EQ(gz_tw_engine_bytes(e), honest_bytes);
+    /* the honest blob is untouched: matched, armed, and its rung 0 sent at once on confirmation */
+    CHECK_EQ(gz_tw_engine_match(e, hon_id, NULL, NULL), 1);
+    CHECK_EQ(gz_tw_sched_arm(s, e, hon_raw, hon_len), 1);
+    put_tx(&ch, hon_raw, hon_len, HOLD_END + 1);
+    gz_tw_engine_set_tip(e, HOLD_END + 1, NULL);
+    n = sends_of(s, HOLD_END + 1, &ch, 1, &sends);
+    CHECK_EQ(n, 1);
+    if (n == 1) {
+        CHECK(memcmp(sends[0].session, m.pk, 32) == 0);
+        CHECK_EQ(sends[0].rung, 0);
+    }
+    CHECK(gz_tw_sched_busy(s));
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+static void test_hostile_held_for_ever(void)
+{
+    unsigned w;
+    for (w = 0; w < 4; w++) hostile_hold(w);
+}
+
 static void hostile_cases(void)
 {
     test_hostile_fees_at_arm();
@@ -992,6 +1125,7 @@ static void hostile_cases(void)
     test_hostile_backup_as_state();
     test_hostile_bad_whole_blob();
     test_hostile_second_stage_orphaned();
+    test_hostile_held_for_ever();
 }
 
 int main(int argc, char **argv)
