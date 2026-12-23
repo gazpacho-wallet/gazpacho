@@ -59,7 +59,35 @@ typedef enum {
 /* The member's commitment's nSequence for leaf form `leaf_form`; 0 (no
  * commitment has it) for any value but the two above. */
 uint32_t gz_ch_seq_member(uint8_t leaf_form);
-#define GZ_CH_SEQ_HTLC 0x00000001u      /* an HTLC transaction's input (5.1) */
+#define GZ_CH_SEQ_HTLC 0x00000001u      /* an HTLC transaction's input (5.1), but the one below */
+/* The host goes first (CLAIM-SAFETY.md 1.4 and 9.1 item 1, piece CE-1;
+ * channel.md 5.1): the host's HTLC-timeout of a payment to the member (a
+ * payment the host offered, on the host's commitment) carries input
+ * nSequence D, the claim delay, so BIP 68 keeps it out of every block until
+ * D blocks after the host's commitment confirms, whatever the payment's
+ * expiry: for those D blocks only the member's direct claim (its ladder,
+ * channel_claim.h) can spend the output. A block count (BIP 68: bits 22 and
+ * 31 clear), so 1 to 0xFFFF. Built on tentative owner decisions
+ * (2026-12-07). */
+#define GZ_CH_CLAIM_DELAY_DEFAULT 144u  /* [TENTATIVE] owner choosing 144 or 288 (D-claimsafe-11, D-claim1-1) */
+#define GZ_CH_CLAIM_DELAY_MIN 36u       /* signet's proposed D (CLAIM-SAFETY 9.5, D-claimsafe-8); none shorter */
+#define GZ_CH_CLAIM_DELAY_MAX 0xFFFFu   /* BIP 68's 16-bit block count */
+/* A state built before CE-1 (#354, restored from a journal of the layout
+ * before it, spec/journal.md 9.5): its host HTLC-timeouts were built and
+ * co-signed with GZ_CH_SEQ_HTLC, so it has no D. gz_ch_build_htlc_txs keeps
+ * GZ_CH_SEQ_HTLC for it; gz_ch_claim_delay refuses it (below the minimum),
+ * so neither the claim ladder's builder nor the signer's SG-1 and SG-2
+ * treats it as claim-safe, and the member claims such a payment as before
+ * CE-1 (directly, before the expiry). Never a configuration's value
+ * (gz_che_init refuses it); only gz_che_restore sets it. */
+#define GZ_CH_CLAIM_DELAY_LEGACY 1u
+/* D for a configured `claim_delay`: 0 (the configuration names none) is
+ * GZ_CH_CLAIM_DELAY_DEFAULT; GZ_CH_CLAIM_DELAY_MIN to GZ_CH_CLAIM_DELAY_MAX
+ * itself; 0 (no transaction has it) for anything else,
+ * GZ_CH_CLAIM_DELAY_LEGACY too. A state never holds 0: gz_che_init resolves
+ * the configuration's once, so every state is built and saved with its D,
+ * and gz_che_restore refuses a saved 0 (rev354d-b M1). */
+uint32_t gz_ch_claim_delay(uint32_t claim_delay);
 #define GZ_CH_SEQ_CHILD 0xFFFFFFFDu     /* an anchor-only child's input (4.4) */
 #define GZ_CH_MAX_HTLC 24u              /* the builders' room (the vectors' 12 + 12); a channel holds 4 + 4 (7.5) */
 #define GZ_CH_MAX_AMOUNT 2100000000000000ull
@@ -194,6 +222,17 @@ typedef struct {
      * gz_che_restore sets it from the configuration, never from the saved
      * bytes. */
     uint8_t leaf_form;
+    /* CE-1 (CLAIM-SAFETY 1.4): D, the nSequence of the host's HTLC-timeout
+     * of a payment to the member, always the resolved value (never 0, "the
+     * default": a change of the default must not re-time a saved state), or
+     * GZ_CH_CLAIM_DELAY_LEGACY for a state built before CE-1. It fills the
+     * last two bytes of padding before member_balance, so the saved state
+     * keeps its size and offsets. A new state takes the configuration's,
+     * resolved by gz_che_init;
+     * gz_che_restore keeps each saved state's own (the D it was signed
+     * under), or marks every state legacy when the saved state is of the
+     * layout before CE-1 (gz_che_config_t.saved_pre_ce1). */
+    uint16_t claim_delay;
     uint64_t member_balance;         /* B_m, less the payments the member offered that are pending */
     uint32_t n_htlcs;
     gz_ch_htlc_t htlcs[GZ_CH_MAX_HTLC];
@@ -267,12 +306,104 @@ typedef struct {
 
 /* 5.1: exactly one HTLC transaction per untrimmed payment output of `c`
  * (CH-24), in the commitment's output order (the order of `htlc_signatures`,
- * 9.1): v3, the payment output with nSequence 1, lock time 0 (success) or
+ * 9.1): v3, the payment output with nSequence 1 (D, gz_ch_claim_delay of
+ * st->claim_delay, on the host's HTLC-timeout of a payment the host offered:
+ * CE-1; GZ_CH_E_ARG when that D is 0), lock time 0 (success) or
  * cltv_expiry (timeout), output 0 the payment's amount to the second-stage
  * script, output 1 the broadcaster's 330-sat keyed anchor, zero fee. `c` must
  * be the commitment gz_ch_build_commitment built from `st`. */
 gz_ch_err_t gz_ch_build_htlc_txs(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
                                  gz_ch_htlc_tx_t *out, uint32_t cap, uint32_t *n);
+
+/* ---- the member's claim ladder on the host's commitment (CLAIM-SAFETY.md
+ * 5.1, piece CE-4; channel.md 5.5) ----
+ *
+ * The member's direct claim on the payment output of a payment the host
+ * offered it, on the host's commitment: the offered-success leaf (the
+ * secret, the member's HTLC key, 1 CSV), pre-signed at release at rising
+ * fees taken from the payment itself, each rung a valid replacement of the
+ * one below and each held back by its own BIP 68 lock, so that whoever holds
+ * the ladder (a tower, the locked watcher) can broadcast only the rungs that
+ * have matured. Every rung is TRUC: version 3 (D-wayout-14, D-claim1-3,
+ * TENTATIVE). Built on tentative owner decisions (2026-12-07).
+ *
+ * Rung j of a ladder of L:
+ *   - rate r_j = GZ_CH_CLAIM_START_RATE x 1.5^j sat/kvB (110: exit.md's
+ *     start rate, owner decision C542), exactly, never rounded between rungs;
+ *   - fee f_j = max(ceil(r_j x V / 1000), f_{j-1} + ceil(GZ_CH_RELAY_RATE x
+ *     V / 1000)), V the rung's signed virtual size, so each rung adds at
+ *     least the incremental relay fee times its size (BIP 125 rule 4): 17,
+ *     33, 49, 65, 85, 127, then x1.5, at V = 152;
+ *   - the rungs below the top are those j with f_j at most top - ceil(0.1 x
+ *     V), top = the payment's amount p less 330; the last rung pays exactly
+ *     top (p - 330: the member keeps at least 330 of the payment, and the
+ *     330-sat anchor funding the host put on the output: D-claim1-5);
+ *   - nSequence 1 + 2j when 1 + 2(L - 1) <= floor(D / 2), else
+ *     1 + floor(j x (floor(D / 2) - 1) / (L - 1)): the top rung matures by
+ *     D / 2 at the latest (D-claim1-6), rung 0 one block after the host's
+ *     commitment (the leaf's 1 CSV);
+ *   - version 3, lock time 0, one input (the payment output), one output
+ *     to the member's payout script (exit.md 3.4), of the output's value
+ *     less f_j. The witness: <sig> <secret> <leaf> <control block>, the
+ *     signature BIP 340 under SIGHASH_DEFAULT by the member's HTLC key at the
+ *     host's per-commitment point (c->remote_htlc). */
+#define GZ_CH_CLAIM_START_RATE 110u     /* sat/kvB, 0.11 sat/vB (C542) */
+#define GZ_CH_CLAIM_MAX_RUNGS 80u       /* room for any amount up to GZ_CH_MAX_AMOUNT */
+#define GZ_CH_CLAIM_KEEP 330u           /* the top rung's fee is the payment less this */
+
+typedef struct {
+    uint8_t rung, n_rungs;           /* its place, and the ladder's length L */
+    uint8_t htlc;                    /* the payment's index in the state */
+    uint32_t vout;                   /* the payment output of the host's commitment */
+    uint32_t lock;                   /* its input's nSequence (BIP 68 blocks) */
+    uint64_t rate;                   /* the rate its fee gives, sat/kvB, rounded down */
+    uint64_t fee, vsize;             /* f_j, and the signed virtual size */
+    gz_ch_tx_t tx;                   /* unsigned until gz_ch_claim_finalize */
+    gz_ch_out_t spent;               /* the payment output */
+    uint8_t txid[32];
+    uint8_t sighash[32];             /* BIP 341 script path, SIGHASH_DEFAULT */
+    gz_ch_script_t leaf;             /* the offered-success leaf */
+    uint8_t leaf_hash[32];
+    uint8_t control[65];             /* (0xc0 | parity) || revocation x-only key || the timeout leaf's hash */
+} gz_ch_claim_rung_t;
+
+/* The nSequence of rung j of a ladder of n_rungs under claim delay D (as
+ * above); 0 for j >= n_rungs, n_rungs 0, or a D gz_ch_claim_delay refuses. */
+uint32_t gz_ch_claim_lock(uint32_t j, uint32_t n_rungs, uint32_t claim_delay);
+
+/* The ladder of payment `htlc` (its index in `st`) on the host's commitment
+ * `c`, which gz_ch_build_commitment built from `st` for GZ_CH_SIDE_HOST:
+ * `out` receives the rungs, lowest first, `n` their count. Refused
+ * (GZ_CH_E_ARG): a member commitment, a payment the member offered, one
+ * without an output on `c` (trimmed), a payout script that is not 4 to 34
+ * bytes, an output too small for even the top rung to pay the relay floor
+ * (p - 330 below ceil(0.1 x V)), st->claim_delay refused by
+ * gz_ch_claim_delay, or `cap` below the ladder's length. `out` is zeroed on
+ * a refusal. */
+gz_ch_err_t gz_ch_claim_ladder(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
+                               uint32_t htlc, const uint8_t *payout, size_t payout_len, gz_ch_claim_rung_t *out,
+                               uint32_t cap, uint32_t *n);
+
+/* SG-2's checks on a whole ladder, for a holder that did not build it (the
+ * signer before it signs, a tower or watcher before it accepts): 1 when
+ * `n` rungs are one ladder of length n (rung j at index j, n_rungs n) on
+ * one outpoint and value, each version 3 with lock time 0, one input whose
+ * nSequence (and `lock`) is exactly gz_ch_claim_lock(j, n, claim_delay) and
+ * whose outpoint is (txid, vout), one output paying exactly `payout`, and
+ * each fee (the spent value less the output, and `fee`) exactly the
+ * schedule's f_j above, at the size V computed here from the transaction
+ * with its signed witness (never the `vsize` a rung states, which must equal
+ * it), so the ladder has the schedule's length and its top pays exactly
+ * `amount` - 330 (critic round of #354, LT-03). 0 otherwise. */
+int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t txid[32], uint32_t vout,
+                          uint64_t amount, uint32_t claim_delay, const uint8_t *payout, size_t payout_len);
+
+/* Put the member's signature and the payment's secret into rung `r`'s
+ * witness. The secret must hash (SHA-256, then RIPEMD-160) to the leaf's
+ * hash lock (GZ_CH_E_ARG otherwise); the signature must verify against the
+ * key in the leaf over r->sighash (GZ_CH_E_SIG otherwise). */
+gz_ch_err_t gz_ch_claim_finalize(const secp256k1_context *ctx, gz_ch_claim_rung_t *r, const uint8_t sig[64],
+                                 const uint8_t secret[32]);
 
 /* CN-12: 1 signature over `h` by `pubkey` (33 bytes) under SIGHASH_ALL only.
  * `len` 64 is the wire form (0x01 implied, as simple taproot channels do);

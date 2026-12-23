@@ -17,8 +17,8 @@
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/payment.h"
 
-/* gz_che_persist_t: 18200 bytes, 173 leaves */
-#define GZ_LAYOUT_CHE UINT64_C(0x54b92bdf05501937)
+/* gz_che_persist_t: 18200 bytes, 177 leaves */
+#define GZ_LAYOUT_CHE UINT64_C(0xa5f3e7d937c62588)
 #define GZ_LAYOUT_CHE_BASE UINT64_C(0x54b92bdf05501937)
 #define GZ_LAYOUT_CHE_SIZE 18200u
 _Static_assert(sizeof(gz_che_persist_t) == 18200, "gz_che_persist_t: the layout the tag names");
@@ -96,6 +96,7 @@ _Static_assert(offsetof(gz_che_persist_t, own_state.member_K) == 8546 && sizeof(
 _Static_assert(offsetof(gz_che_persist_t, own_state.pcp_host) == 8579 && sizeof(((gz_che_persist_t *)0)->own_state.pcp_host) == 33, "own_state.pcp_host");
 _Static_assert(offsetof(gz_che_persist_t, own_state.pcp_member) == 8612 && sizeof(((gz_che_persist_t *)0)->own_state.pcp_member) == 33, "own_state.pcp_member");
 _Static_assert(offsetof(gz_che_persist_t, own_state.leaf_form) == 8645 && sizeof(((gz_che_persist_t *)0)->own_state.leaf_form) == 1, "own_state.leaf_form");
+_Static_assert(offsetof(gz_che_persist_t, own_state.claim_delay) == 8646 && sizeof(((gz_che_persist_t *)0)->own_state.claim_delay) == 2, "own_state.claim_delay");
 _Static_assert(offsetof(gz_che_persist_t, own_state.member_balance) == 8648 && sizeof(((gz_che_persist_t *)0)->own_state.member_balance) == 8, "own_state.member_balance");
 _Static_assert(offsetof(gz_che_persist_t, own_state.n_htlcs) == 8656 && sizeof(((gz_che_persist_t *)0)->own_state.n_htlcs) == 4, "own_state.n_htlcs");
 _Static_assert(offsetof(gz_che_persist_t, own_state.htlcs) == 8664 && sizeof(((gz_che_persist_t *)0)->own_state.htlcs) == 1152, "own_state.htlcs");
@@ -131,6 +132,7 @@ _Static_assert(offsetof(gz_che_persist_t, other_state.member_K) == 11898 && size
 _Static_assert(offsetof(gz_che_persist_t, other_state.pcp_host) == 11931 && sizeof(((gz_che_persist_t *)0)->other_state.pcp_host) == 33, "other_state.pcp_host");
 _Static_assert(offsetof(gz_che_persist_t, other_state.pcp_member) == 11964 && sizeof(((gz_che_persist_t *)0)->other_state.pcp_member) == 33, "other_state.pcp_member");
 _Static_assert(offsetof(gz_che_persist_t, other_state.leaf_form) == 11997 && sizeof(((gz_che_persist_t *)0)->other_state.leaf_form) == 1, "other_state.leaf_form");
+_Static_assert(offsetof(gz_che_persist_t, other_state.claim_delay) == 11998 && sizeof(((gz_che_persist_t *)0)->other_state.claim_delay) == 2, "other_state.claim_delay");
 _Static_assert(offsetof(gz_che_persist_t, other_state.member_balance) == 12000 && sizeof(((gz_che_persist_t *)0)->other_state.member_balance) == 8, "other_state.member_balance");
 _Static_assert(offsetof(gz_che_persist_t, other_state.n_htlcs) == 12008 && sizeof(((gz_che_persist_t *)0)->other_state.n_htlcs) == 4, "other_state.n_htlcs");
 _Static_assert(offsetof(gz_che_persist_t, other_state.htlcs) == 12016 && sizeof(((gz_che_persist_t *)0)->other_state.htlcs) == 1152, "other_state.htlcs");
@@ -164,6 +166,7 @@ _Static_assert(offsetof(gz_che_persist_t, prev_state.member_K) == 14386 && sizeo
 _Static_assert(offsetof(gz_che_persist_t, prev_state.pcp_host) == 14419 && sizeof(((gz_che_persist_t *)0)->prev_state.pcp_host) == 33, "prev_state.pcp_host");
 _Static_assert(offsetof(gz_che_persist_t, prev_state.pcp_member) == 14452 && sizeof(((gz_che_persist_t *)0)->prev_state.pcp_member) == 33, "prev_state.pcp_member");
 _Static_assert(offsetof(gz_che_persist_t, prev_state.leaf_form) == 14485 && sizeof(((gz_che_persist_t *)0)->prev_state.leaf_form) == 1, "prev_state.leaf_form");
+_Static_assert(offsetof(gz_che_persist_t, prev_state.claim_delay) == 14486 && sizeof(((gz_che_persist_t *)0)->prev_state.claim_delay) == 2, "prev_state.claim_delay");
 _Static_assert(offsetof(gz_che_persist_t, prev_state.member_balance) == 14488 && sizeof(((gz_che_persist_t *)0)->prev_state.member_balance) == 8, "prev_state.member_balance");
 _Static_assert(offsetof(gz_che_persist_t, prev_state.n_htlcs) == 14496 && sizeof(((gz_che_persist_t *)0)->prev_state.n_htlcs) == 4, "prev_state.n_htlcs");
 _Static_assert(offsetof(gz_che_persist_t, prev_state.htlcs) == 14504 && sizeof(((gz_che_persist_t *)0)->prev_state.htlcs) == 1152, "prev_state.htlcs");
@@ -198,6 +201,7 @@ _Static_assert(offsetof(gz_che_persist_t, held_state.member_K) == 16882 && sizeo
 _Static_assert(offsetof(gz_che_persist_t, held_state.pcp_host) == 16915 && sizeof(((gz_che_persist_t *)0)->held_state.pcp_host) == 33, "held_state.pcp_host");
 _Static_assert(offsetof(gz_che_persist_t, held_state.pcp_member) == 16948 && sizeof(((gz_che_persist_t *)0)->held_state.pcp_member) == 33, "held_state.pcp_member");
 _Static_assert(offsetof(gz_che_persist_t, held_state.leaf_form) == 16981 && sizeof(((gz_che_persist_t *)0)->held_state.leaf_form) == 1, "held_state.leaf_form");
+_Static_assert(offsetof(gz_che_persist_t, held_state.claim_delay) == 16982 && sizeof(((gz_che_persist_t *)0)->held_state.claim_delay) == 2, "held_state.claim_delay");
 _Static_assert(offsetof(gz_che_persist_t, held_state.member_balance) == 16984 && sizeof(((gz_che_persist_t *)0)->held_state.member_balance) == 8, "held_state.member_balance");
 _Static_assert(offsetof(gz_che_persist_t, held_state.n_htlcs) == 16992 && sizeof(((gz_che_persist_t *)0)->held_state.n_htlcs) == 4, "held_state.n_htlcs");
 _Static_assert(offsetof(gz_che_persist_t, held_state.htlcs) == 17000 && sizeof(((gz_che_persist_t *)0)->held_state.htlcs) == 1152, "held_state.htlcs");

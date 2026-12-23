@@ -33,10 +33,16 @@ static int net_eq(const char *a, const char *b)
     return 0;
 }
 
-/* Δ_ext = A + (B − 1) + M_host + K_node (PW-14, PW-D5) */
+/* Δ_ext = A + (B − 1) + M_host + K_node (PW-14, PW-D5), plus D (CE-1,
+ * CLAIM-SAFETY 1.4): the host's HTLC-timeout toward the member waits D
+ * blocks after its commitment, so the member may claim that much later and
+ * the host must still settle upstream before the node cancels. 0 for a claim
+ * delay the channel refuses: the caller fails closed. */
 static uint32_t delta_ext(const gz_pay_t *p, const gz_pay_chan_t *c)
 {
-    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node;
+    uint32_t d = c->e ? gz_ch_claim_delay(c->e->cfg.base.claim_delay) : 0;
+    if (d == 0) return 0;
+    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node + d;
 }
 
 static int host_ready(const gz_pay_t *p)
@@ -459,7 +465,8 @@ gz_pay_err_t gz_pay_ext_hold_request(gz_pay_t *p, uint32_t ch, const gz_pw_hold_
     }
     fee_in = gz_pay_fee_msat(r->amt_ext_msat, c->fee_base_msat, c->fee_ppm);
     recv = r->amt_ext_msat > fee_in ? r->amt_ext_msat - fee_in : 0;
-    c_ext = r->c_m + delta_ext(p, c);
+    c_ext = delta_ext(p, c);
+    c_ext = c_ext ? r->c_m + c_ext : 0xFFFFFFFFu;   /* a refused D: past C_EXT_MAX, refused below */
     if (r->amt_ext_msat > 2100000000000000000ull || recv == 0 || recv % 1000u || recv < 1000u * c->payment_min_sat ||
         recv > 1000u * c->payment_max_sat || r->c_m == 0 || c_ext > GZ_PW_C_EXT_MAX || r->expiry_s == 0) {
         *refusal = GZ_PW_REFUSE_AMOUNT;
@@ -525,7 +532,7 @@ static int xh_offer_ok(const gz_pay_t *p, const gz_pay_xhold_t *h)
 {
     const gz_pay_chan_t *c = &p->cfg.ch[h->ch];
     uint32_t dx = delta_ext(p, c);
-    return h->h_ext > dx && (uint64_t)h->h_ext - dx >= (uint64_t)p->tip + h->c_m && chan_ok(c) && c->connected &&
+    return dx != 0 && h->h_ext > dx && (uint64_t)h->h_ext - dx >= (uint64_t)p->tip + h->c_m && chan_ok(c) && c->connected &&
            pay_ch_live(p, h->ch) && p->tip < c->host_stop_credit;
 }
 

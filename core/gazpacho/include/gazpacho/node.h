@@ -622,6 +622,8 @@ int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown);
 #define GZ_TEST_SKEW_TAG 1u           /* the layout tag with its lowest bit flipped */
 #define GZ_TEST_SKEW_SMALLER 2u       /* the struct 8 bytes smaller */
 #define GZ_TEST_SKEW_LARGER 3u        /* the struct 8 bytes larger */
+#define GZ_TEST_SKEW_BASE 4u          /* channel snapshots in the layout before CE-1 (the base tag, chanpart.c) */
+#define GZ_TEST_SKEW_CHAN_TAG 5u      /* the channel layout tag alone with its lowest bit flipped (payments as this build) */
 
 /* The member_signing in force for this run: cfg.member_signing until the
  * start's first call has walked storage, then the setting saved through the

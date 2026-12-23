@@ -96,12 +96,15 @@ static uint16_t checks(gz_pay_t *p, const gz_pay_in_t *r, const gz_pay_fwd_t *se
         r->amount * 1000u < hop->amt_msat + gz_pay_fee_msat(hop->amt_msat, co->fee_base_msat, co->fee_ppm))
         return GZ_PAY_F_FEE_INSUFFICIENT;
     /* 7: the incoming delta (S2-D9 (a) plus one A, PM-D8) at the payer's
-     * depth and the larger of M and M_host (PM-OP-5, fail closed); the
-     * outgoing expiry at the payee's L8 */
+     * depth and the larger of M and M_host (PM-OP-5, fail closed), plus D
+     * of the payee's channel (CE-1: the host's HTLC-timeout toward the
+     * member waits D blocks after its commitment); the outgoing expiry at
+     * the payee's L8 */
     if (hop->cltv > r->cltv) return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
-    if (GZ_PAY_RULE(GZ_PAY_RULE_IN_DELTA) &&
-        (uint64_t)r->cltv - hop->cltv < gz_pay_in_delta(ci->n, ci->A, ci->B, pay_m_in(ci)))
-        return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
+    if (GZ_PAY_RULE(GZ_PAY_RULE_IN_DELTA)) {
+        uint32_t need = gz_pay_in_delta_member(ci->n, ci->A, ci->B, pay_m_in(ci), co->e->cfg.base.claim_delay);
+        if (need == 0 || (uint64_t)r->cltv - hop->cltv < need) return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
+    }
     if ((uint64_t)hop->cltv < (uint64_t)p->tip + gz_pay_final_delta(co->n, co->A, co->B, co->M))
         return GZ_PAY_F_EXPIRY_TOO_SOON;
     return 0;

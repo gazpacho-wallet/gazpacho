@@ -586,8 +586,17 @@ uint32_t gz_pay_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M);
 uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M);
 /* PM-10 step 7: the host's incoming delta, (n(payer) + 2)·A + (B − 1) + M_host */
 uint32_t gz_pay_in_delta(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host);
-/* PM-7: the floor of fwd_delta, (D_max + 5)·A + (B − 1) + M_host */
-uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M_host);
+/* PM-7: the floor of fwd_delta, (D_max + 5)·A + (B − 1) + M_host + D, D
+ * the claim delay of the host's HTLC-timeout toward the member
+ * (gz_ch_claim_delay(claim_delay): 0 the default; CLAIM-SAFETY 1.4, CE-1:
+ * the host's timeout waits D blocks after its commitment, so its delta
+ * toward members grows by D). 0 for a claim delay gz_ch_claim_delay
+ * refuses. */
+uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M_host, uint32_t claim_delay);
+/* PM-10 step 7 with CE-1: the incoming delta of a payment forwarded to a
+ * member, gz_pay_in_delta plus D of the outgoing channel (0 for a refused
+ * claim delay, which the caller treats as a failure). */
+uint32_t gz_pay_in_delta_member(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host, uint32_t claim_delay);
 /* PM-6: the fee on amt_out, msat */
 uint64_t gz_pay_fee_msat(uint64_t amt_out_msat, uint32_t base_msat, uint32_t ppm);
 

@@ -48,7 +48,12 @@ static void start(uint64_t max_in_flight, uint64_t host_reserve)
     S.member.cfg.host_reserve = host_reserve;
     S.member.cfg.min_expiry_delta = 40;
     S.member.cfg.host_stop_credit = 10000;
-    S.member.e->cfg = S.member.cfg;
+    /* only the limits change: a copy of the whole configuration would put back the unresolved
+     * claim_delay 0 that gz_che_init resolved, and every state would then be saved without its D */
+    S.member.e->cfg.max_in_flight = S.member.cfg.max_in_flight;
+    S.member.e->cfg.host_reserve = S.member.cfg.host_reserve;
+    S.member.e->cfg.min_expiry_delta = S.member.cfg.min_expiry_delta;
+    S.member.e->cfg.host_stop_credit = S.member.cfg.host_stop_credit;
     S.auto_ack = 0;   /* L5 and L9 set here */
     memset(&env, 0, sizeof env);
     env.tip = 600;
@@ -433,6 +438,88 @@ static void sim_ch_8(void)
     sim_free(&S);
 }
 
+/* ---- Critic round of #354, LT-01 (e): the release check counts the
+ * payment being released, in both of L9's quantities. A payment that takes
+ * the member past UNPROTECTED_MAX is held until a counting copy has
+ * acknowledged; one that does not is released at once (rule 19, COPY_WAIT;
+ * D-354-7: held; in the program (no copy) failed back at L8) ---- */
+static void release_counts(void)
+{
+    uint64_t id;
+    uint8_t pre[32], hs[32];
+    int k;
+    /* balance + pending incoming: 7,000 settled + 3,000 = 10,000, the cap:
+     * released with no copy (a small payment) */
+    start(0, 0);
+    pay(7000);
+    CHECK(offer(3000, 900, &id) == 0);
+    hash_of(pre, hs, seq);
+    CHECK(env()->copy_through < S.member.e->p.other_revoked);   /* no copy of the latest */
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0 && S.member.e->p.own_state.member_balance == 10000);
+    sim_free(&S);
+    /* 7,000 + 3,001 = 10,001: the counted value includes the payment, so it
+     * is held (without it, 7,000 would pass); released once the copy holds
+     * the record. Kills ce-l9-pin */
+    start(0, 0);
+    pay(7000);
+    CHECK(offer(3001, 900, &id) == 0);
+    hash_of(pre, hs, seq);
+    k = sim_call_fulfill(&S, &S.member, id, pre);
+    if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT)) {
+        CHECK(k == GZ_CHE_E_WAIT && S.member.sent[S.member.n_sent - 1].type != GZ_CHE_MSG_FULFILL);
+        CHECK(!gz_che_must_fail_back(S.member.e, id));   /* held, not refused */
+        env()->copy_through = S.member.e->p.other_revoked;
+        CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0 && S.member.e->p.own_state.member_balance == 10001);
+    } else {
+        CHECK(k == GZ_CHE_OK);   /* the loss: 10,001 released with no copy (CH-20 (b)) */
+    }
+    sim_free(&S);
+    /* the L6 budget after the release: 9,000 settled, then four trimmed
+     * payments of the member's (8,000, counted) leave a balance of 1,000;
+     * the host's 3,000 (untrimmed, protected while pending: not counted)
+     * gives balance + pending 4,000, inside the cap, but once released it
+     * stays on the host's commitment, whose claim is not wired (CE-4), and
+     * the budget is 8,000 + 3,000 = 11,000. Held until the copy; without
+     * the payment counted, 8,000 would pass. Kills ce-release-candidate, ce-l9-budget */
+    start(0, 0);
+    pay(9000);
+    for (k = 0; k < 4; k++) {
+        hash_of(pre, hs, 900 + k);
+        CHECK(sim_call_add(&S, &S.member, 2000, hs, 900) == GZ_CHE_OK);
+    }
+    CHECK(sim_sync(&S) == 0 && S.member.e->p.own_state.member_balance == 1000);
+    CHECK(offer(3000, 900, &id) == 0 && has_payment(&S.member.e->p.own_state, 3000));
+    hash_of(pre, hs, seq);
+    k = sim_call_fulfill(&S, &S.member, id, pre);
+    if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT)) {
+        CHECK(k == GZ_CHE_E_WAIT && !gz_che_must_fail_back(S.member.e, id));
+        env()->copy_through = S.member.e->p.other_revoked;
+        CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0 && S.member.e->p.own_state.member_balance == 4000);
+    } else {
+        CHECK(k == GZ_CHE_OK);   /* the loss: 11,000 unprotected once released, with no copy */
+    }
+    sim_free(&S);
+    /* the same with the host's payment at 2,000, trimmed, so counted while
+     * pending: the budget after the release is 8,000 + 2,000 = 10,000, the
+     * payment counted once, never twice: released at once. Kills ce-release-once */
+    start(0, 0);
+    pay(9000);
+    for (k = 0; k < 4; k++) {
+        hash_of(pre, hs, 910 + k);
+        CHECK(sim_call_add(&S, &S.member, 2000, hs, 900) == GZ_CHE_OK);
+    }
+    CHECK(sim_sync(&S) == 0);
+    CHECK(offer(2000, 900, &id) == 0);
+    hash_of(pre, hs, seq);
+    CHECK(env()->copy_through < S.member.e->p.other_revoked);
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0 && S.member.e->p.own_state.member_balance == 3000);
+    sim_free(&S);
+}
+
 /* ---- SIM-CH-18 and SIM-CH-21: CN-15a (rule 20, RATE) ---- */
 static void sim_ch_18(void)
 {
@@ -485,6 +572,7 @@ int main(void)
     no_env();
     standin();
     sim_ch_8();
+    release_counts();
     sim_ch_18();
 #else
     switch (GZ_CH_RULE_OFF) {
@@ -495,7 +583,10 @@ int main(void)
         no_env();
         standin();
         break;
-    case GZ_CH_RULE_COPY_WAIT: sim_ch_8(); break;
+    case GZ_CH_RULE_COPY_WAIT:
+        sim_ch_8();
+        release_counts();
+        break;
     case GZ_CH_RULE_RATE: sim_ch_18(); break;
     default: CHECK(0);
     }

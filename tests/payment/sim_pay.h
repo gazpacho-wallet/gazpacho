@@ -38,7 +38,8 @@
 #define SP_N 5u
 #define SP_HFB 1006u        /* host_force_by, either member */
 #define SP_HSC 1000u        /* host_stop_credit = host_force_by − PAY_STOP */
-#define SP_FWD 58u          /* fwd_delta at D_max = 3 (PM-7) */
+#define SP_D GZ_CH_CLAIM_DELAY_DEFAULT   /* the claim delay D (CE-1), the program default */
+#define SP_FWD (58u + SP_D)  /* fwd_delta at D_max = 3 (PM-7), plus D (CE-1) */
 #define SP_TIP 100u
 #define SP_NOW 1000000u
 #ifndef SP_FUND

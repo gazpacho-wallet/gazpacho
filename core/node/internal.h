@@ -341,6 +341,7 @@ typedef struct {
     uint32_t open_force_by, open_stop_credit;
     int have_snap;
     gz_che_persist_t snap;          /* the latest saved state (load) */
+    int snap_pre_ce1;               /* snap is of the layout before CE-1 (chanpart.c's decoder): every state legacy */
     gz_che_t e;
     gz_chw_file_t *file;            /* the member's penalty file: sg_mem_t.files[its slot] (take_slot) */
     uint64_t revoked_high;          /* the guard's revoked_high for this channel (R6), GZ_CHE_NONE none */
@@ -488,6 +489,9 @@ typedef struct {
     uint32_t spend_np;
     uint8_t spend_items[101u * GZ_CHW_MAX_ACT];   /* scratch: chan_spend's field 9 (GZ_CHP_SPEND_ITEM each) */
     gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
+#ifdef GZ_TEST_KINDS
+    gz_che_persist_t old_snap;      /* scratch (tests): a channel snapshot as the build before CE-1 wrote it */
+#endif
 } chp_t;
 
 /* The isolation check refuses a constant that reads as the vsyscall page:

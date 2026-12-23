@@ -197,13 +197,25 @@ endforeach()
 
 # The commitments' MuSig2 signatures (SL2-B3: CN-7 to CN-10, CN-13, CH-1),
 # white box, with rules 8 CH1, 9 NONCE_ONCE and 10 REVEAL each built off.
-foreach(rule 0 8 9 10)
+# Rule 35 CLAIM_DELAY is the channel builder's (CE-1): its build compiles the
+# channel's sources in too, so the builder leaves the host's HTLC-timeout at
+# nSequence 1 and only the signer's RULE-SG:CLAIM_DELAY_TX refuses it.
+set(GZ_SG_CH_OFF35_SRC)
+foreach(f chan_tx chan_script chan_commit chan_htlc chan_engine chan_penalty chan_watch chan_pfile chan_copy chan_claim
+          chan_rungs chan_fee)
+  list(APPEND GZ_SG_CH_OFF35_SRC ${GZ_ROOT_DIR}/core/channel/${f}.c)
+endforeach()
+foreach(rule 0 8 9 10 35)
   if(rule EQUAL 0)
     set(t test_signer_chan_sign)
   else()
     set(t test_signer_chan_sign_off${rule})
   endif()
-  add_executable(${t} tests/test_signer_chan_sign.c ${GZ_SG_CH_SRC})
+  if(rule EQUAL 35)
+    add_executable(${t} tests/test_signer_chan_sign.c ${GZ_SG_CH_SRC} ${GZ_SG_CH_OFF35_SRC})
+  else()
+    add_executable(${t} tests/test_signer_chan_sign.c ${GZ_SG_CH_SRC})
+  endif()
   set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   target_include_directories(${t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
                              ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)

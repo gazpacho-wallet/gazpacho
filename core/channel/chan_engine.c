@@ -360,9 +360,15 @@ static int released_exposed(const gz_che_t *e, const gz_che_upd_t *u)
  * ways, L7's incoming payments, and released payments still exposed. Under
  * the Slice 2 profile htlc_safe = htlc_min, so no untrimmed payment is
  * unprotected by size. */
+/* L6 (a) to (c): whether a pending (not yet removed) payment counts now. */
+static int pending_counts(const gz_che_t *e, const gz_che_upd_t *u)
+{
+    return u->amount < gz_ch_htlc_min(e->cfg.base.penalty_rate) || (u->from == GZ_CH_SIDE_HOST && l7_counts(e));
+}
+
 static uint64_t unprotected(const gz_che_t *e)
 {
-    uint64_t sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate);
+    uint64_t sum = 0;
     uint32_t i;
     for (i = 0; i < e->p.n_upd; i++) {
         const gz_che_upd_t *u = &e->p.upd[i], *r;
@@ -371,9 +377,20 @@ static uint64_t unprotected(const gz_che_t *e)
             if (r->kind == GZ_CHE_FULFILL && released_exposed(e, u)) sum += u->amount;
             continue;
         }
-        if (u->amount < hmin) sum += u->amount;
-        else if (u->from == GZ_CH_SIDE_HOST && l7_counts(e)) sum += u->amount;
+        if (pending_counts(e, u)) sum += u->amount;
     }
+    return sum;
+}
+
+/* The release check's budget (critic round of #354, LT-01 (e)): the total
+ * as it stands once payment `a` is released, `a` itself included. Pending,
+ * `a` is in unprotected() only when L6 counts it now; released, it is
+ * counted while it stays exposed (released_exposed: on a host commitment,
+ * whose direct claim, CE-4's ladder, is not wired yet). Counted once. */
+static uint64_t unprotected_at_release(const gz_che_t *e, const gz_che_upd_t *a)
+{
+    uint64_t sum = unprotected(e);
+    if (!pending_counts(e, a) && released_exposed(e, a)) sum += a->amount;
     return sum;
 }
 
@@ -577,6 +594,8 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
         return GZ_CHE_E_ARG;
     /* CN-1b (solo-3): the factory's leaf form, its member commitment's nSequence; no other form */
     if (gz_ch_seq_member(cfg->base.leaf_form) == 0) return GZ_CHE_E_ARG;
+    /* CE-1: D, the host's HTLC-timeout's nSequence for a payment to the member; no other value */
+    if (gz_ch_claim_delay(cfg->base.claim_delay) == 0) return GZ_CHE_E_ARG;
     /* CN-15: the member refuses above its own ceiling; none fails open
      * (rev2nd197 L-3) */
     if (cfg->role == GZ_CH_SIDE_MEMBER && GZ_CH_RULE(GZ_CH_RULE_FEE_BOUNDS) && cfg->fee_ceiling == 0)
@@ -587,6 +606,12 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
         return GZ_CHE_E_ARG;
     memset(e, 0, sizeof *e);
     e->cfg = *cfg;
+    /* CE-1 (#354, rev354d-b M1): every state holds the D it is signed under, never 0 ("the default"): the
+     * configuration's 0 is resolved once, here, so a later change of GZ_CH_CLAIM_DELAY_DEFAULT re-times no
+     * saved state. The empty states carry it too, so every state this engine saves holds a D. */
+    e->cfg.base.claim_delay = (uint16_t)gz_ch_claim_delay(cfg->base.claim_delay);
+    e->p.own_state.claim_delay = e->p.other_state.claim_delay = e->cfg.base.claim_delay;
+    e->p.prev_state.claim_delay = e->p.held_state.claim_delay = e->cfg.base.claim_delay;
     /* nothing known until the wallet sets the environment (qr197 M1): no
      * tip, the package check not passed, no copy */
     e->env.copy_through = GZ_CHE_NONE;
@@ -598,6 +623,14 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
     /* CN-18: the gate failed at the open or start with a balance held */
     if (cfg->gate_failed && cfg->role == GZ_CH_SIDE_MEMBER) freeze(e);   /* RULE-CH:CN18_START */
     return GZ_CHE_OK;
+}
+
+/* A saved state's claim_delay this build acts on: legacy (a state built before CE-1, carried forward) or a D.
+ * Never 0: no state of the CE-1 layout is saved without its D (gz_che_init), and reading 0 as "the default"
+ * would re-time the state whenever the default changes (rev354d-b M1). */
+static int saved_d_ok(uint16_t d)
+{
+    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);
 }
 
 gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved)
@@ -613,6 +646,18 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
     e->p.other_state.leaf_form = cfg->base.leaf_form;
     e->p.prev_state.leaf_form = cfg->base.leaf_form;
     e->p.held_state.leaf_form = cfg->base.leaf_form;
+    /* CE-1 (#354, rev354d-a H1, M3): D is what each state was signed under, never the configuration's. A
+     * state saved before CE-1 had no D: its host HTLC-timeouts carry nSequence 1, and its bytes here were
+     * padding. A state saved since keeps its own D; a value no transaction has, or 0, stops the restore. */
+    if (cfg->saved_pre_ce1) {
+        e->p.own_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        e->p.other_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        e->p.prev_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        e->p.held_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+    } else if (!saved_d_ok(e->p.own_state.claim_delay) || !saved_d_ok(e->p.other_state.claim_delay) ||
+               !saved_d_ok(e->p.prev_state.claim_delay) || !saved_d_ok(e->p.held_state.claim_delay)) {
+        return GZ_CHE_E_ARG;
+    }
     return GZ_CHE_OK;
 }
 
@@ -1150,9 +1195,17 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
             a->fail_back = 1;
         if (a->fail_back) return GZ_CHE_E_REFUSED;
         /* L9, CH-20 (b): above UNPROTECTED_MAX, every record entry up to
-         * now acknowledged by a counting copy first */
+         * now acknowledged by a counting copy first. Both quantities hold
+         * the payment being released (critic round of #354, LT-01 (e)):
+         * the balance plus pending incoming after the release (`a` is still
+         * pending here, so `pin` holds its amount, which moves to the
+         * balance unchanged), and the L6 budget once `a` is released and
+         * still exposed. Over either, it waits (D-354-7: no new refusal
+         * until the release gates; the copy is the state record's, the
+         * claim blob's acknowledgement is LT-01 (d)) */
         tally(e, &bal, &pin);
-        if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT) && bal + pin > gz_che_unprotected_max(e) &&
+        if (GZ_CH_RULE(GZ_CH_RULE_COPY_WAIT) &&
+            (bal + pin > gz_che_unprotected_max(e) || unprotected_at_release(e, a) > gz_che_unprotected_max(e)) &&
             (e->env.copy_through == GZ_CHE_NONE || e->p.other_revoked == GZ_CHE_NONE ||
              e->env.copy_through < e->p.other_revoked))
             return GZ_CHE_E_WAIT;
