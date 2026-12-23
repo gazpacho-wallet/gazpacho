@@ -14,7 +14,8 @@ the check reads every line exactly as the runner will. Then:
      own apply function where it has one that does not write the tree. OLD is
      not empty and differs from NEW, and no name is used twice in a tool.
      The signing rules (tools/signing-mutants.py) and the lobby's named
-     mutants (tools/lobby-mutate.py) are checked the same way.
+     mutants (tools/lobby-mutate.py) are checked the same way; every
+     "# harmless NAME: why" line of tools/signing-mutants.d/ names a rule.
   2. No orphaned triage note: every "# equivalent NAME:", "# untested NAME:"
      or "# survivor: NAME" line names a mutant of its own list, in a form its
      runner reads (a note the runner ignores leaves its survivor failing the
@@ -373,6 +374,8 @@ def check(src, base=None):
     # The named mutants the generating tools keep in their own code.
     problems += named_rules(src, dc, lines)
     # Every tracked list file belongs to a runner.
+    if os.path.exists(os.path.join(src, "tools", "signing-mutants.py")):
+        seen_lists.add("tools/signing-mutants.py")   # its triage folder, tools/signing-mutants.d/
     for p in tracked:
         if is_list_file(p):
             owner = [l for l in seen_lists if p == l or p.startswith(os.path.splitext(l)[0] + ".d/")]
@@ -399,6 +402,15 @@ def named_rules(src, dc, lines):
             for name in bad:
                 out.append(("signing-rules", name, "core/signing/signing.c",
                             "its RULE: marker is not on exactly one line, or the line lacks the rule's text"))
+            # Its triage (tools/signing-mutants.d/, "# harmless NAME: why", tools/mutant_lists.py): every line
+            # names a rule; a malformed one stops the runner, so it is a problem here too.
+            ml = load_module(os.path.join(src, "tools", "mutant_lists.py"), "gz_mutant_lists")
+            rules = {v[0] for v in variants}
+            orphans = sorted(set(ml.harmless(os.path.join(src, "tools", "signing-mutants.py"))) - rules)
+            for name in orphans:
+                out.append(("signing-rules", name, "tools/signing-mutants.d",
+                            "a '# harmless' line naming no signing rule (an orphan: tools/signing-mutants.py's RULES)"))
+            bad += orphans
             lines.append("%-14s %4d rules, %d problems" % ("signing-rules", len(variants), len(bad)))
         except (SystemExit, Exception) as e:
             out.append(("signing-rules", "-", "tools/signing-mutants.py", "cannot read: %s" % e))

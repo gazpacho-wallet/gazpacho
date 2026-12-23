@@ -246,6 +246,25 @@ case("7. a node list line of three fields: the runner cannot read the list, and 
 case("7. a stray file in a list's folder fails",
      put("tests/node/mutants.d/new.tx", "x\n"),
      ["node -: tests/node/mutants.txt: its runner cannot read the list"])
+# The signing tool's triage folder (tools/signing-mutants.d/, "# harmless NAME: why"): owned by the tool, and
+# every line names one of its rules. A stand-in tool with one rule, R_ONE.
+SIGNING_STANDIN = ('RULES = {"R_ONE": ("int a = 1;", "int a = 2;")}\n'
+                   'def rule_variants(src):\n    return [("R_ONE", "core/signing/signing.c", "int a = 2;\\n")]\n')
+
+
+def signing_triage(line):
+    def change(tree):
+        write(tree, "tools/signing-mutants.py", SIGNING_STANDIN)
+        write(tree, "tools/signing-mutants.d/harmless.txt", line)
+    return change
+
+
+case("7. the signing tool's triage of one of its rules passes (the folder is the tool's)",
+     signing_triage("# harmless R_ONE: why\n"), [])
+case("7. a signing triage line naming no rule fails (an orphan)", signing_triage("# harmless R_TWO: why\n"),
+     ["signing-rules R_TWO: tools/signing-mutants.d: a '# harmless' line naming no signing rule"])
+case("7. a malformed signing triage line fails (the runner would stop)", signing_triage("# harmless R_ONE why\n"),
+     ["signing-rules -: tools/signing-mutants.py: cannot read"])
 def new_note_form(tree):
     """The exit runner learns a note form the check does not know."""
     path = os.path.join(tree, "tools", "mutate-exit.py")
