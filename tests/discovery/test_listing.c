@@ -145,7 +145,7 @@ static uint8_t CHAIN[32];
 typedef struct {
     const tkey_t *keys[8];
     int n_keys;
-    int refuse, lie, calls;
+    int refuse, lie, calls, refuse_after;   /* refuse_after: writes a good signature, then says no */
     char last_tag[32];
 } dsigner_t;
 
@@ -160,7 +160,7 @@ static int dsign(void *ctx, const char *tag, const uint8_t digest[32], const uin
         if (memcmp(d->keys[i]->x, key + 1, 32) != 0) continue;
         schnorr(d->keys[i]->sk, digest, sig);
         if (d->lie) sig[5] ^= 1;
-        return 1;
+        return d->refuse_after ? 0 : 1;
     }
     return 0;
 }
@@ -393,10 +393,10 @@ static void test_vectors(void)
           an.valid_until == VALID_UNTIL && memcmp(an.outpoint, D2_OP, 36) == 0);
     /* D2's allowances at the signet unit. */
     CHECK(gz_disc_allowance(2499, GZ_DISC_UNIT_SIGNET) == 0);
-    CHECK(gz_disc_allowance(2500, GZ_DISC_UNIT_SIGNET) == 1);
+    CHECK(gz_disc_allowance(2500, GZ_DISC_UNIT_SIGNET) == 1);   /* Kills disc-allowance-quarter. */   /* Kills disc-allowance-floor. */
     CHECK(gz_disc_allowance(19999, GZ_DISC_UNIT_SIGNET) == 1);
     CHECK(gz_disc_allowance(20000, GZ_DISC_UNIT_SIGNET) == 2);
-    CHECK(gz_disc_allowance(100000, GZ_DISC_UNIT_SIGNET) == 4);
+    CHECK(gz_disc_allowance(100000, GZ_DISC_UNIT_SIGNET) == 4);   /* Kills disc-allowance-cap. */
     /* D2t: P, t = TH("TapTweak", x(P)), Q = P + tG, coin_sig by the tweaked secret. */
     CHECK(eqhex(internal.x, 32, D2T_P));
     th("TapTweak", internal.x, 32, dg);
@@ -424,7 +424,7 @@ static void test_vectors(void)
           eqhex(b + 51 + T1N, 110, D2_ANCHOR) && eqhex(b + 161 + T1N, 66, D4_TAIL));
     memcpy(D4, b, n); D4N = n;
     CHECK(gz_disc_listing_parse(D4, D4N, &l) == GZ_DISC_OK);
-    CHECK(eqhex(l.listing_digest, 32, D4_DIGEST) && eqhex(l.listing_id, 32, T1_DIGEST));
+    CHECK(eqhex(l.listing_digest, 32, D4_DIGEST) && eqhex(l.listing_id, 32, T1_DIGEST));   /* Kills disc-digest-span. */
     CHECK(l.start_height == START && l.expiry_height == EXPIRY && l.anchor.kind == GZ_DISC_ANCHOR_COIN &&
           l.outer_len == T1N && memcmp(l.outer, T1, T1N) == 0 && memcmp(l.host_key, HOST.pub, 33) == 0);
     /* D4w */
@@ -437,7 +437,7 @@ static void test_vectors(void)
     /* D4x: the builder will not make it; signed by hand, it is the published
      * signature, and a reader drops it at L4. */
     in.expiry_height = START + 1009;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-lifetime. */
     {
         buf_t o;
         gz_disc_ctx_t c = ctx_default();
@@ -448,7 +448,7 @@ static void test_vectors(void)
         reset_chain();
         mk_listing(&L, &o);
         CHECK(eqhex(o.b + o.n - 64, 64, D4X_SIG));
-        CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_DIRECT, TIP, NOW, &ck) == GZ_DISC_E_HEIGHTS);
+        CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_DIRECT, TIP, NOW, &ck) == GZ_DISC_E_HEIGHTS);   /* Kills disc-l4-lifetime. */
         L.expiry = START + 1008; L.anchor = NULL;
         mk_listing(&L, &o);
         CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_DIRECT, TIP, NOW, &ck) == GZ_DISC_OK);
@@ -490,13 +490,13 @@ static void test_encoding(void)
     size_t i;
 
     /* Truncation anywhere: never accepted. */
-    for (i = 0; i < D4N; i++) CHECK(gz_disc_listing_parse(D4, i, &l) != GZ_DISC_OK);
-    for (i = 0; i < D4WN; i++) CHECK(gz_disc_withdrawal_parse(D4W_B, i, &w) != GZ_DISC_OK);
+    for (i = 0; i < D4N; i++) CHECK(gz_disc_listing_parse(D4, i, &l) != GZ_DISC_OK);   /* Kills disc-trunc-len. */   /* Kills disc-missing. */
+    for (i = 0; i < D4WN; i++) CHECK(gz_disc_withdrawal_parse(D4W_B, i, &w) != GZ_DISC_OK);   /* Kills disc-missing-w. */
     CHECK(gz_disc_listing_parse(D4, D4N - 1, &l) == GZ_DISC_E_TRUNCATED);
     /* A non-minimal BigSize: record 2's length as fd 00 21. */
     memcpy(b, "\x02\xfd\x00\x21", 4);
     memcpy(b + 4, D4 + 2, D4N - 2);
-    CHECK(gz_disc_listing_parse(b, D4N + 2, &l) == GZ_DISC_E_NOT_MINIMAL);
+    CHECK(gz_disc_listing_parse(b, D4N + 2, &l) == GZ_DISC_E_NOT_MINIMAL);   /* Kills disc-bigsize-minimal. */
     memcpy(b, "\x02\xfd\x00\x21", 4);
     memcpy(b + 4, D4W_B + 2, D4WN - 2);
     CHECK(gz_disc_withdrawal_parse(b, D4WN + 2, &w) == GZ_DISC_E_NOT_MINIMAL);
@@ -504,7 +504,7 @@ static void test_encoding(void)
     o.n = 0; put32(&o, 6, START); put(&o, 2, HOST.pub, 33);
     CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_ORDER);
     o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 2, HOST.pub, 33);
-    CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_ORDER);
+    CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_ORDER);   /* Kills disc-order-listing. */
     CHECK(gz_disc_withdrawal_parse(o.b, o.n, &w) == GZ_DISC_E_ORDER);
     /* A fixed-width field one byte short or long. */
     {
@@ -520,7 +520,7 @@ static void test_encoding(void)
         o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, 31);
         CHECK(gz_disc_withdrawal_parse(o.b, o.n, &w) == GZ_DISC_E_LENGTH);
         o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, 33);
-        CHECK(gz_disc_withdrawal_parse(o.b, o.n, &w) == GZ_DISC_E_LENGTH);
+        CHECK(gz_disc_withdrawal_parse(o.b, o.n, &w) == GZ_DISC_E_LENGTH);   /* Kills disc-wd-id-len. */
         o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, 32); put(&o, 6, T1, 5);
         CHECK(gz_disc_withdrawal_parse(o.b, o.n, &w) == GZ_DISC_E_LENGTH);
         o.n = 0; put(&o, 240, T1, 63);
@@ -528,7 +528,7 @@ static void test_encoding(void)
         CHECK(gz_disc_withdrawal_parse(o.b, o.n, &w) == GZ_DISC_E_LENGTH);
         /* an empty outer record; an empty anchor */
         o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, 0);
-        CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_LENGTH);
+        CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_LENGTH);   /* Kills disc-outer-len. */
         o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, T1N); put32(&o, 6, 1); put32(&o, 8, 2); put(&o, 10, T1, 0);
         CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_LENGTH);
     }
@@ -560,14 +560,14 @@ static void test_encoding(void)
     }
     /* An unknown even record (and record 10 in a withdrawal, record 8 too). */
     o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 12, T1, 1);
-    CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_UNKNOWN_EVEN);
+    CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_UNKNOWN_EVEN);   /* Kills disc-unknown-even. */
     o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, 32); put32(&o, 6, 1); put32(&o, 8, 1);
     CHECK(gz_disc_withdrawal_parse(o.b, o.n, &w) == GZ_DISC_E_UNKNOWN_EVEN);
     /* A record after 240 is outside the signature: dropped, odd or not. */
     memcpy(b, D4, D4N); b[D4N] = 241; b[D4N + 1] = 0;
-    CHECK(gz_disc_listing_parse(b, D4N + 2, &l) == GZ_DISC_E_AFTER_SIG);
+    CHECK(gz_disc_listing_parse(b, D4N + 2, &l) == GZ_DISC_E_AFTER_SIG);   /* Kills disc-after-sig. */
     memcpy(b, D4W_B, D4WN); b[D4WN] = 243; b[D4WN + 1] = 1; b[D4WN + 2] = 0;
-    CHECK(gz_disc_withdrawal_parse(b, D4WN + 3, &w) == GZ_DISC_E_AFTER_SIG);
+    CHECK(gz_disc_withdrawal_parse(b, D4WN + 3, &w) == GZ_DISC_E_AFTER_SIG);   /* Kills disc-after-sig-w. */
     /* Anchors (9.1): exactly one kind. */
     unhex(D2_ANCHOR, b, sizeof b);
     CHECK(gz_disc_anchor_parse(b, 110, &a) == GZ_DISC_OK && a.kind == GZ_DISC_ANCHOR_COIN);
@@ -576,7 +576,7 @@ static void test_encoding(void)
     o.n = 0; put(&o, 2, T1, 10);
     CHECK(gz_disc_anchor_parse(o.b, o.n, &a) == GZ_DISC_OK && a.kind == GZ_DISC_ANCHOR_CHANNEL && a.channel_len == 10);
     o.n = 0; put(&o, 2, T1, 10); memcpy(o.b + o.n, b, 110); o.n += 110;   /* both kinds */
-    CHECK(gz_disc_anchor_parse(o.b, o.n, &a) == GZ_DISC_E_ANCHOR);
+    CHECK(gz_disc_anchor_parse(o.b, o.n, &a) == GZ_DISC_E_ANCHOR);   /* Kills disc-anchor-kind. */
     o.n = 0; put(&o, 2, T1, 0);
     CHECK(gz_disc_anchor_parse(o.b, o.n, &a) == GZ_DISC_E_LENGTH);
     o.n = 0; put(&o, 2, T1, 10); put(&o, 12, T1, 1);
@@ -591,7 +591,7 @@ static void test_encoding(void)
     CHECK(gz_disc_anchor_parse(o.b, o.n, &a) == GZ_DISC_E_LENGTH);
     o.n = 0; put32(&o, 6, 1); put(&o, 4, T1, 36);
     CHECK(gz_disc_anchor_parse(o.b, o.n, &a) == GZ_DISC_E_ORDER);
-    CHECK(gz_disc_anchor_parse(o.b, 0, &a) == GZ_DISC_E_LENGTH);
+    CHECK(gz_disc_anchor_parse(o.b, 0, &a) == GZ_DISC_E_LENGTH);   /* Kills disc-anchor-len0. */
     /* The largest listing: 4,817 bytes decode (L1); 4,818 do not. Outer
      * 4,096 bytes, a channel anchor of 600. */
     memset(big, 0x41, sizeof big);
@@ -606,11 +606,11 @@ static void test_encoding(void)
     CHECK(o.n == GZ_DISC_LISTING_MAX);
     CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_OK && l.anchor.kind == GZ_DISC_ANCHOR_CHANNEL);
     o.b[o.n] = 0;
-    CHECK(gz_disc_listing_parse(o.b, o.n + 1, &l) == GZ_DISC_E_TOO_LONG);
+    CHECK(gz_disc_listing_parse(o.b, o.n + 1, &l) == GZ_DISC_E_TOO_LONG);   /* Kills disc-too-long. */
     /* An outer record of 4,097 bytes; an anchor of 601. */
     o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, big, 4097);
     CHECK(gz_disc_listing_parse(o.b, o.n, &l) == GZ_DISC_E_LENGTH);
-    CHECK(gz_disc_anchor_parse(big, 601, &a) == GZ_DISC_E_TOO_LONG);
+    CHECK(gz_disc_anchor_parse(big, 601, &a) == GZ_DISC_E_TOO_LONG);   /* Kills disc-anchor-max. */
     /* A withdrawal of 256 bytes with an unknown odd record decodes and its
      * signature covers it; 257 does not decode. */
     {
@@ -628,7 +628,7 @@ static void test_encoding(void)
         ow.n = 0; put(&ow, 2, HOST.pub, 33); put(&ow, 4, id, 32); put32(&ow, 6, TIP);
         put(&ow, 7, big, 257 - ow.n - 66 - 2);
         seal(&ow, "gazpacho/withdrawal", HOST.sk);
-        CHECK(ow.n == 257 && gz_disc_withdrawal_parse(ow.b, ow.n, &w) == GZ_DISC_E_TOO_LONG);
+        CHECK(ow.n == 257 && gz_disc_withdrawal_parse(ow.b, ow.n, &w) == GZ_DISC_E_TOO_LONG);   /* Kills disc-too-long-w. */
     }
 }
 
@@ -647,7 +647,7 @@ static void test_classify(void)
     {
         buf_t o;
         o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, 32); put32(&o, 6, 1); put32(&o, 8, 2); put(&o, 240, T1, 64);
-        CHECK(gz_disc_classify(o.b, o.n) == GZ_DISC_REC_NONE);
+        CHECK(gz_disc_classify(o.b, o.n) == GZ_DISC_REC_NONE);   /* Kills disc-classify. */
         o.n = 0; put(&o, 2, HOST.pub, 33); put(&o, 4, T1, 33); put32(&o, 6, 1); put32(&o, 8, 2); put(&o, 240, T1, 64);
         CHECK(gz_disc_classify(o.b, o.n) == GZ_DISC_REC_LISTING);
     }
@@ -808,9 +808,9 @@ static void test_d3_anchor(void)
     /* 22: 6 confirmations accepted, 5 dropped; spent dropped. */
     reset_chain();
     put_coin(D2_OP, COIN.x, 100000, 6, 0);
-    CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_NOSTR, TIP, NOW, &ck) == GZ_DISC_OK && ck.anchor_value == 100000);
+    CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_NOSTR, TIP, NOW, &ck) == GZ_DISC_OK && ck.anchor_value == 100000);   /* Kills disc-a1-statement. */
     put_coin(D2_OP, COIN.x, 100000, 5, 0);
-    CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_NOSTR, TIP, NOW, &ck) == GZ_DISC_E_ANCHOR_CONF);   /* Kills disc-a1-conf. */
+    CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_NOSTR, TIP, NOW, &ck) == GZ_DISC_E_ANCHOR_CONF);   /* Kills disc-a1-conf. */   /* Kills disc-l5-coin. */
     put_coin(D2_OP, COIN.x, 100000, 50, 1);
     CHECK(gz_disc_listing_check(o.b, o.n, &c, GZ_DISC_NOSTR, TIP, NOW, &ck) == GZ_DISC_E_ANCHOR_SPENT);   /* Kills disc-a1-spent. */
     /* An anchor present on a direct answer is checked too (L5). */
@@ -931,8 +931,8 @@ static void test_anchor_recheck(void)
     calls = CHAIN_CALLS;
     CHECK(shown(TIP + 6, out, 8) == 1);       /* checked 6 blocks ago: still cached */
     CHECK(CHAIN_CALLS == calls);
-    CHECK(shown(TIP + 7, out, 8) == 0);       /* Kills disc-a2-recheck. */
-    CHECK(RD.n_listings == 0);                /* dropped, not just hidden */
+    CHECK(shown(TIP + 7, out, 8) == 0);   /* Kills disc-a2-spent. */
+    CHECK(RD.n_listings == 0);                /* dropped, not just hidden */   /* Kills disc-a2-recheck. */
     /* A chain view that cannot answer hides it, keeps it, and it shows again
      * when an answer comes. */
     reader();
@@ -943,7 +943,7 @@ static void test_anchor_recheck(void)
     CHECK(shown(TIP + 8, out, 8) == 1 && out[0].checked_height == TIP + 8);
     /* A reorganisation takes it below 6 confirmations: dropped at the re-check. */
     put_coin(D2_OP, COIN.x, 100000, 5, 0);
-    CHECK(shown(TIP + 15, out, 8) == 0);
+    CHECK(shown(TIP + 15, out, 8) == 0);   /* Kills disc-a2-conf. */
     /* valid_until reached: dropped without asking. */
     reader();
     CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
@@ -953,8 +953,8 @@ static void test_anchor_recheck(void)
     CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
     put_coin(D2_OP, COIN.x, 40000, 10, 0);
     CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP + 5, NOW) == GZ_DISC_OK);
-    CHECK(shown(TIP + 5, out, 8) == 1 && out[0].carriers == (GZ_DISC_NOSTR | GZ_DISC_DIRECT) &&
-          out[0].value == 40000 && out[0].checked_height == TIP + 5);   /* Kills disc-same-bytes. */
+    CHECK(shown(TIP + 5, out, 8) == 1 && out[0].carriers == (GZ_DISC_NOSTR | GZ_DISC_DIRECT) &&   /* Kills disc-same-bytes. */   /* Kills disc-same-bytes-check. */
+          out[0].value == 40000 && out[0].checked_height == TIP + 5);
     put_coin(D2_OP, COIN.x, 40000, 10, 1);
     CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP + 5, NOW) == GZ_DISC_E_ANCHOR_SPENT);
 }
@@ -1073,8 +1073,8 @@ static void test_d6_replay_and_d23(void)
     L.outer = ob; L.outer_len = n; L.start = TIP + 100; L.expiry = TIP + 244;
     mk_listing(&L, &o);
     CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_STORE, TIP + 101, NOW) == GZ_DISC_OK);
-    CHECK(shown(TIP + 101, out, 16) == 4);   /* Kills disc-a4-cap. */
-    CHECK(memcmp(out[0].listing_id, new_id, 32) == 0);   /* latest start first; Kills disc-a5-latest. */
+    CHECK(shown(TIP + 101, out, 16) == 4);   /* Kills disc-a4-cap. */   /* Kills disc-a4-rank. */
+    CHECK(memcmp(out[0].listing_id, new_id, 32) == 0);   /* latest start first; Kills disc-a5-latest. */   /* Kills disc-a5-latest. */
     /* D23 (d): with the four old lobbies' withdrawals: only the new lobby. */
     for (i = 0; i < 4; i++) {
         mk_withdrawal(&HOST, old_ids[i], TIP + 50, &w);
@@ -1210,7 +1210,7 @@ static void test_caps(void)
     CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
     CHECK(shown(TIP, out, 16) == 5);
     /* The output is ordered by host key. */
-    CHECK(memcmp(out[0].host_key, out[4].host_key, 33) < 0);
+    CHECK(memcmp(out[0].host_key, out[4].host_key, 33) < 0);   /* Kills disc-out-order. */
     /* Nostr: a coin of 20,000 sat (allowance 2) behind 5 listings: 2 shown,
      * the latest starts (A3, test 25). */
     reader();
@@ -1227,11 +1227,11 @@ static void test_caps(void)
         /* the first one also arrives directly from the host */
         if (i == 0) CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 4, NOW) == GZ_DISC_OK);
     }
-    CHECK(shown(TIP + 4, out, 16) == 3);   /* Kills disc-a3-coin. */
+    CHECK(shown(TIP + 4, out, 16) == 3);   /* Kills disc-a3-coin. */   /* Kills disc-a3-nostr-only. */
     CHECK(out[0].start_height == TIP + 4 && out[1].start_height == TIP + 3 && out[2].start_height == TIP);
     /* A coin of 100,000 (allowance 4) behind 5: the host cap and the coin both give 4. */
     put_coin(D2_OP, COIN.x, 100000, 10, 0);
-    CHECK(shown(TIP + 11, out, 16) == 4);   /* re-checked at + 11: value now 100,000 */
+    CHECK(shown(TIP + 11, out, 16) == 4);   /* re-checked at + 11: value now 100,000 */   /* Kills disc-a2-value. */
     /* Below unit / 4: nothing on Nostr alone. */
     put_coin(D2_OP, COIN.x, 2499, 10, 0);
     CHECK(shown(TIP + 18, out, 16) == 1 && out[0].start_height == TIP && out[0].carriers & GZ_DISC_DIRECT);   /* Kills disc-a3-zero. */
@@ -1275,7 +1275,7 @@ static void test_bounds(void)
     CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_E_FULL);   /* Kills disc-full-listings. */
     CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
     /* Once one has expired, the newcomer takes its place. */
-    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_OK);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_OK);   /* Kills disc-full-dead. */
     CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
     /* 256 withdrawals of lobbies nobody listed, by a host with nothing held. */
     for (i = 0; i < (int)GZ_DISC_READER_WITHDRAWALS; i++) {
@@ -1299,14 +1299,14 @@ static void test_bounds(void)
         size_t total = 0;
         gz_disc_reader_shown(&RD, TIP + 10, NOW, out, 8, &total);
         CHECK(total == GZ_DISC_READER_LISTINGS - 1);
-        CHECK(gz_disc_reader_shown(&RD, TIP + 10, NOW, out, 8, NULL) == 8);
+        CHECK(gz_disc_reader_shown(&RD, TIP + 10, NOW, out, 8, NULL) == 8);   /* Kills disc-out-cap. */
         CHECK(gz_disc_reader_shown(&RD, TIP + 10, NOW, NULL, 0, &total) == 0 && total == GZ_DISC_READER_LISTINGS - 1);
     }
     /* The evicted one was the oldest withdrawn_height (TIP + 0). */
     {
         int still = 0;
         for (i = 0; i < (int)RD.n_tombs; i++) if (RD.tombs[i].withdrawn_height == TIP) still++;
-        CHECK(still == 36);   /* 37 of the 256 had height TIP (i % 7 == 0); one went */
+        CHECK(still == 36);   /* 37 of the 256 had height TIP (i % 7 == 0); one went */   /* Kills disc-full-oldest. */
     }
 }
 
@@ -1355,7 +1355,7 @@ static void test_builders_and_arguments(void)
         outer_opts_t op;
         memset(&op, 0, sizeof op); op.profile = 4;
         in.outer = ob; in.outer_len = mk_outer(&op, ob, sizeof ob);
-        CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+        CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-circle. */
         in.outer = T1; in.outer_len = T1N;
     }
     memset(big, 0, sizeof big);
@@ -1366,11 +1366,11 @@ static void test_builders_and_arguments(void)
     in.anchor = NULL; in.anchor_len = 0;
     CHECK(gz_disc_listing_build(NULL, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
     CHECK(gz_disc_listing_build(&in, &SIGNER, NULL, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
-    CHECK(gz_disc_withdrawal_build(HOST.pub, id, TIP, &SIGNER, &CRYPTO, b, 140, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_withdrawal_build(HOST.pub, id, TIP, &SIGNER, &CRYPTO, b, 140, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-put-room. */
     {
         uint8_t bad[33];
         memset(bad, 0, 33); bad[0] = 2;
-        CHECK(gz_disc_withdrawal_build(bad, id, TIP, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+        CHECK(gz_disc_withdrawal_build(bad, id, TIP, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-wd-point. */
     }
     CHECK(gz_disc_coin_anchor_build(CHAIN, HOST.pub, D2_OP, TIP, COIN.x, &SIGNER, &CRYPTO, b, 109, &n) == GZ_DISC_E_ARGUMENT);
     /* The reader: signet only; a crypto provider required; bad carriers. */
@@ -1411,6 +1411,83 @@ static void test_builders_and_arguments(void)
 /* 07-discovery.md T-DC6's part that this piece can show: nothing here moves
  * money or asks the chain for anything but coin facts. A whole find-and-read
  * flow calls the chain view only for coin lookups and signs nothing. */
+/* The faults the first mutation run left alive, each a test of its own. */
+static void test_mutation_followups(void)
+{
+    gz_disc_listing_in_t in;
+    gz_disc_entry_t out[8];
+    uint8_t b[6000], id[32], zero[16], a[200];
+    size_t n = 0;
+    buf_t o;
+    lst_t L;
+    int calls;
+
+    /* A signer that writes a valid signature but answers "no" has refused:
+     * the builder never uses that signature. */
+    memset(&in, 0, sizeof in);
+    in.outer = T1; in.outer_len = T1N; in.start_height = TIP; in.expiry_height = TIP + 10;
+    DS.refuse_after = 1;
+    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER);   /* Kills disc-build-refuse. */
+    DS.refuse_after = 0;
+    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_OK);
+    /* An anchor that is not one kind of 9.1 is refused before the signer is
+     * asked for anything. */
+    memset(zero, 0, sizeof zero);
+    in.anchor = zero; in.anchor_len = sizeof zero;
+    calls = DS.calls;
+    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(DS.calls == calls);   /* Kills disc-build-anchor. */
+    /* A withdrawal arriving at withdrawn_height + 1,013 is still kept (W2). */
+    gz_terms_outer_digest(T1, T1N, id);
+    reader();
+    mk_withdrawal(&HOST, id, TIP, &o);
+    CHECK(gz_disc_reader_add_withdrawal(&RD, o.b, o.n, TIP + 1013) == GZ_DISC_OK && RD.n_tombs == 1);   /* Kills disc-w2-past. */
+    /* The shown list does not rely on the tables' invariant: a listing held
+     * beside its own withdrawal (put there by hand) is not shown. */
+    reader();
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    memcpy(RD.tombs[0].host_key, HOST.pub, 33);
+    memcpy(RD.tombs[0].listing_id, id, 32);
+    RD.tombs[0].withdrawn_height = TIP;
+    RD.n_tombs = 1;
+    CHECK(shown(TIP, out, 8) == 0);   /* Kills disc-w3-shown. */
+    /* Past the outer deadline a held listing is no longer shown (5.1). */
+    reader();
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    CHECK(gz_disc_reader_shown(&RD, TIP, 1794441600ull - 1, out, 8, NULL) == 1);
+    CHECK(gz_disc_reader_shown(&RD, TIP, 1794441600ull, out, 8, NULL) == 0);   /* Kills disc-live-deadline. */
+    CHECK(RD.n_listings == 0);
+    /* A chain view whose answer about the coin's script changes: the re-check
+     * drops the listing (only a P2TR output can anchor). */
+    reader();
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
+    COINS[0].c.script[0] = 0x00;
+    CHECK(shown(TIP + 7, out, 8) == 0 && RD.n_listings == 0);   /* Kills disc-a2-script. */
+    /* A3 takes the smallest value its coin's listings last saw: two Nostr
+     * listings on one coin, one re-checked lower (10,000: allowance 1). */
+    reader();
+    put_coin(D2_OP, COIN.x, 40000, 10, 0);
+    memset(&L, 0, sizeof L);
+    L.anchor = a; L.anchor_len = mk_anchor(HOST.pub, D2_OP, VALID_UNTIL, &COIN, a);
+    {
+        uint8_t ob[600];
+        outer_opts_t op;
+        buf_t first;
+        memset(&op, 0, sizeof op); op.salt = 600;
+        L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP; L.expiry = TIP + 500;
+        mk_listing(&L, &first);
+        CHECK(gz_disc_reader_add_listing(&RD, first.b, first.n, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
+        memset(&op, 0, sizeof op); op.salt = 601;
+        L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP + 1;
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP + 1, NOW) == GZ_DISC_OK);
+        CHECK(shown(TIP + 1, out, 8) == 2);
+        put_coin(D2_OP, COIN.x, 10000, 10, 0);
+        CHECK(gz_disc_reader_add_listing(&RD, first.b, first.n, GZ_DISC_NOSTR, TIP + 2, NOW) == GZ_DISC_OK);
+        CHECK(shown(TIP + 2, out, 8) == 1 && out[0].start_height == TIP + 1);   /* Kills disc-a3-min. */
+    }
+}
+
 static void test_no_signing_on_read(void)
 {
     gz_disc_entry_t out[4];
@@ -1453,6 +1530,7 @@ int main(void)
     RUN_COUNTED(test_bounds);
     RUN_COUNTED(test_builders_and_arguments);
     RUN_COUNTED(test_no_signing_on_read);
+    RUN_COUNTED(test_mutation_followups);
     secp256k1_context_destroy(CTX);
     return check_done();
 }

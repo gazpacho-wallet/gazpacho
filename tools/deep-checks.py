@@ -137,6 +137,10 @@ TOOLS = {
 
     "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
                   shards=2, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$"),
+    # discovery: the listing module (core/discovery, spec/discovery.md 5 and 9).
+    "discovery": dict(script="tools/mutate-discovery.py", list="tests/discovery/listing_mutants.txt", sep="\t", base="",
+                      esc="module", shards=1, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"],
+                      survivor=r"^SURVIVED (\S+)\s*$"),
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
                   generated=True),
     "journal": dict(script="tests/journal/mutate.py", list=None, shards=1, prep="full", whole=True,
@@ -171,6 +175,7 @@ TEST_FILES = {
                    "tests/tower/tw_sg.h"],
 
     "onion": ["tests/onion/*", "tests/onion/electrum/*"],
+    "discovery": ["tests/discovery/*"],
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],
 }
