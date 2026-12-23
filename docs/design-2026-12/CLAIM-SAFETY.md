@@ -417,6 +417,8 @@ A mining host recovers its hash share α of any spike, which multiplies the cost
 | Spreading (one release at a time, MPP counted by hash) | Parallel releases | Kept |
 | A wider window (D = 288) | Nothing; the host's routing delta grows by another day | Owner's option (4.2 rows) |
 
+> **Superseded in part, pending (one working tower of two):** under the owner's package (D-norefuse-pkg; ruling 7, assumed) the release waits for **one** counting tower's acknowledgement of blob and seal, not two; a payment above 49,999 waits up to 10 minutes for the second, then is released counted as tower-dependent; with none, the towers-down rule (ruling 8, assumed). The rules are `spec/channel.md` RG-12 to RG-14 (release-gates spec pass, PR #376) and 7.7 (PR for #359's spec pass), and take effect only in a build with G1 to G5 (`spec/channel.md` NF-0). The text here stays as written for the merged rules.
+
 ### 4.6 The small-payment floor since 2017: the owner's options (RC-M3, R-L1)
 
 "None from 100,000" held in 2024–2026 only. Since 2017 a payment of 100,000 sat could be waited out in 2.5% of factory lives, and the worst life's floor was 142,000 sat (4.2).
@@ -530,6 +532,8 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
 7. **Settle** as BOLT 2: the host's revocation of n. The claim blob for n is then harmless: against a revoked n the penalty blob takes everything anyway. The member may replace it with that penalty blob.
 8. **If the host withholds,** nobody needs to act until the host publishes n, at the latest before E. The towers and the watcher then broadcast the rungs (5.1). If the host never publishes, the payouts at E pay the member (`exit.md` 4.4). Meanwhile the hold of 1.5 applies.
 
+> **Superseded in part, pending:** one working tower of two, not two; see the banner in 4.5. Steps 4 and 5 then read "at least one counting tower" (`spec/channel.md` RG-12, RG-12a: no seal before the acknowledgements the member's mode requires).
+
 ### 6.2 What a tower may learn, and when
 
 | Who | Learns the secret | Why that is safe |
@@ -537,6 +541,8 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
 | A tower not run by the host | Only when the host's commitment appears on chain: the key is that commitment's txid, which only the host and the member know until then | The secret goes on chain moments later anyway. An upstream node colluding with this tower learns nothing early |
 | A tower run by the host, or one the host told the txid | At step 5, when it receives the seal, after two counting towers hold the sealed blob | The release counts from the first seal (step 5), and the host learning the secret then changes nothing |
 | Any tower, before step 5 | Never: before the seal, a blob is unreadable | A secret readable before the decision, or before two towers hold the blob, would let a host-run tower release for the member with no honest copy in place. That is the "too early" hazard, closed by the seal |
+
+> **Superseded in part, pending:** one working tower of two, not two; see the banner in 4.5. With one acknowledgement the seal still keeps the secret from every tower before the member decides; what it no longer guarantees is a second honest copy, which is the tower-dependent residual (NO-REFUSALS 4.3a).
 
 ### 6.3 What a dishonest or host-run tower can do
 
@@ -548,6 +554,7 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
 ### 6.4 How many towers, who pays, what is stored, for how long
 
 - **How many.** At least two counting towers of different operators (`watchtower.md` 7.1, 7.2) acknowledge before release. A tower whose key is the host's, or that the person marked as the host's, does not count. The member cannot detect a host behind another name; what rests on its choice of towers is a **tower- or device-dependent residual, disclosed** (11 item 1): one released payment per channel (C2, 4.5); its size is open (Q1).
+  > **Superseded in part, pending:** "how many" becomes one working tower of two, of distinct declared operators, neither a listed host; see the banner in 4.5.
 - **Who pays.**
   - The rung fees come from the payment, as a penalty takes its fee from what it sweeps (`watchtower.md` 10).
   - The blob is one more in the member's existing sessions. Nobody adds a coin.

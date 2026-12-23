@@ -4687,3 +4687,138 @@ for (r_, k_), want in SO_Q13.items():
     assert so_bump_at(100, r_, so_vsize(k_)) == want, (r_, k_)
 print("  SOLO-Q13 o on the channel payout 457 at 2 sat/vB, 4,687 at 20; on a tree payout 539 and 5,543")
 print("== SOLO done")
+
+
+# ================================================================ section NF ===
+# channel.md 7.7 (no refusals: #359 round 5's package in the specs; job spec359, 2026-12-23).
+# NF-V1: the ceiling per channel and incident with LH-1's terms (NF-1, #359 2.5b, D-lh1spec-20),
+# every total from its parts; NF-V2: the bounds the parts come from; NF-V3: backing and the coin
+# reserve at the 33-day factory's floor of 50,000 (ruling 10) and at 78,000 (ruling 11 OPEN; #376's tentative 78,000).
+# Fix round 1: NF-V1 also asserts the worst case per state of LH-1's protection (P protected, O protection off,
+# N no tower) and the comparison with the bounds the owner was told (49,999 and 10,000).
+print("== NF (channel.md 7.7)")
+NF_HTLC_MIN, NF_UMAX, NF_PAY_MAX = 2_220, 10_000, 200_000
+NF_WORST_L = 932                       # sat/vB, the worst 72-block stretch since 2017 (#359 2.5)
+NF_X_ABS, NF_F = 50_000, 20_000        # backing's absolute cap; cover F (ruling 50, assumed)
+# Sources (re-checked at NF-RB-2 and NF-RB-4): NF_ANCHORS and NF_P2A from #374 exit.md 4.4b.4's table (rows "The host's
+# HTLC anchors", residual <= 1,320, and "The P2A", 240); NF_G from #359 2.5b's row G (R-RECONCILE.md, #363: up to
+# 100,000 a member); NF_PAY_MAX is payment_max_sat in production builds (term 76, L4); NF_UMAX channel.md 1.2.
+NF_ANCHORS, NF_P2A, NF_G = 1_320, 240, 100_000
+NF_A9, NF_FRAMING = 49_999, 10_000     # the bounds the owner was told: #359's header (A9), CLAIM-FUTURE.md line 16
+
+
+def nf_top_coinless(p):
+    return (p - 330) / 152
+
+
+def nf_coin_reserve(floor):
+    # the coin that lifts every untrimmed payment (from htlc_min) to the floor's top rate, 210-vB rung
+    return -(-210 * (floor - 330) // 152) - (NF_HTLC_MIN - 330)
+
+
+def nf_x_target(p, floor):
+    return max(0, -(-210 * (floor - 330) // 152) - (p - 330))
+
+
+def nf_x_default(p, balance):
+    return min(p, NF_X_ABS, balance // 2)
+
+
+def nf_p_prot(floor, k=1):
+    # the smallest payment that backing X = min(k p, X_abs) lifts to the floor's coinless top (exact)
+    p = NF_HTLC_MIN
+    while not (152 * (p - 330 + min(k * p, NF_X_ABS)) >= 210 * (floor - 330) or p >= floor):
+        p += 1
+    return p
+
+
+# NF-V2: the parts' bounds.
+nf_stretch = 330 + 152 * NF_WORST_L - 1
+assert nf_stretch == 141_993, nf_stretch
+nf_own = NF_UMAX + 4 * (NF_HTLC_MIN - 1)
+assert nf_own == 18_876, nf_own
+assert nf_top_coinless(NF_PAY_MAX) > 1_313 and nf_top_coinless(NF_PAY_MAX) < 1_314   # 200,000 needs > 1,313 sat/vB
+assert round(nf_top_coinless(50_000), 1) == 326.8
+# NF-V3: backing and the reserve.
+nf_res50, nf_res78 = nf_coin_reserve(50_000), nf_coin_reserve(78_000)
+assert (nf_res50, nf_res78) == (66_734, 105_418), (nf_res50, nf_res78)
+assert nf_x_target(20_000, 50_000) == 48_954
+assert nf_p_prot(50_000) == 34_477 and nf_p_prot(78_000) == 57_638
+assert nf_x_default(20_000, 20_000) == 10_000 and nf_x_default(20_000, 100_000) == 20_000
+assert nf_x_default(200_000, 1_000_000) == NF_X_ABS
+assert min(nf_res50, 4 * NF_PAY_MAX) == nf_res50                 # the coin part min(coin, 4p) at p = 200,000
+# NF-V1: the totals of NF-1's table.
+nf_lh1 = NF_ANCHORS + NF_P2A
+nf_tot = NF_PAY_MAX + NF_X_ABS + nf_own + nf_lh1
+nf_tot_worst = nf_stretch + NF_X_ABS + nf_own + nf_lh1
+nf_tot_res50 = NF_PAY_MAX + nf_res50 + nf_own + nf_lh1
+nf_tot_res78 = NF_PAY_MAX + nf_res78 + nf_own + nf_lh1
+assert (nf_tot, nf_tot_worst, nf_tot_res50, nf_tot_res78) == (270_436, 212_429, 287_170, 325_854), \
+    (nf_tot, nf_tot_worst, nf_tot_res50, nf_tot_res78)
+assert (nf_tot + NF_F, nf_tot_res50 + NF_F, nf_tot_res78 + NF_F) == (290_436, 307_170, 345_854)
+nf_no_lh1 = NF_PAY_MAX + NF_X_ABS + nf_own + NF_G                 # anchors and P2A fall inside G
+assert (nf_no_lh1, NF_PAY_MAX + nf_res50 + nf_own + NF_G, NF_PAY_MAX + nf_res78 + nf_own + NF_G) == \
+    (368_876, 385_610, 424_294)
+# The worst case per state (NF-1's second table).
+nf_O = nf_no_lh1                                                    # protection off: G is back
+nf_O_worst = nf_stretch + NF_X_ABS + nf_own + NF_G
+assert (nf_O, nf_O_worst, nf_O - nf_tot) == (368_876, 310_869, 98_440)
+assert nf_O - (nf_tot - nf_lh1) == NF_G                             # up to 100,000 more than P's parts (a) to (c)
+nf_N_default = nf_own + NF_G                                        # nothing released with no tower (RG-13 (b))
+# no counting copy: b + p <= UMAX (L9) and X <= min(p, b // 2), so p + X <= UMAX - b // 2 <= UMAX; check every b, p
+nf_N_nocopy_pay = max(p + min(p, NF_X_ABS, b // 2) for b in range(0, NF_UMAX + 1, 50) for p in range(0, NF_UMAX - b + 1, 50))
+assert nf_N_nocopy_pay == NF_UMAX, nf_N_nocopy_pay
+nf_N_nocopy = nf_N_nocopy_pay + nf_own + NF_G
+nf_N_folder = 49_999 + min(49_999, NF_X_ABS) + nf_own + NF_G         # one payment below 50,000 at a time, X <= p
+assert (nf_N_default, nf_N_nocopy, nf_N_folder) == (118_876, 128_876, 218_874), (nf_N_default, nf_N_nocopy, nf_N_folder)
+# every state exceeds both bounds told
+for v in (nf_tot, nf_tot_worst, nf_O, nf_O_worst, nf_N_default, nf_N_nocopy, nf_N_folder):
+    assert v > NF_A9 and v > NF_FRAMING
+assert (round(nf_tot / NF_A9, 1), round(nf_tot / NF_FRAMING), round(nf_O / NF_A9, 1), round(nf_O / NF_FRAMING)) == \
+    (5.4, 27, 7.4, 37)
+assert (round(nf_N_default / NF_A9, 1), round(nf_N_default / NF_FRAMING)) == (2.4, 12)
+# D-spec359-6's option table (fix round 2): the worst case per state after each option, and whether any option both
+# refuses nothing and comes within a bound told. (a) is the baseline above.
+# (b) payment_max_sat at 49,999 for new seats: returns 50,000 to 200,000 (term 76); P 120,434, O 218,874, N unchanged.
+nf_b_P = 49_999 + nf_x_default(49_999, 10**9) + nf_own + nf_lh1
+nf_b_O = 49_999 + nf_x_default(49_999, 10**9) + nf_own + NF_G
+assert (nf_b_P, nf_b_O) == (120_434, 218_874), (nf_b_P, nf_b_O)
+assert nf_b_P > NF_A9 and round(nf_b_P / NF_A9, 1) == 2.4
+# (c) backing (or the coin) off, X = 0: refuses no covered payment; P 220,436 (162,429), O 318,876, N with a folder 168,875;
+# N with no copy stays 128,876 (p alone is bounded by UMAX - b).
+nf_c_P, nf_c_P_worst = NF_PAY_MAX + nf_own + nf_lh1, nf_stretch + nf_own + nf_lh1
+nf_c_O, nf_c_N_folder = NF_PAY_MAX + nf_own + NF_G, 49_999 + nf_own + NF_G
+nf_c_N_nocopy = max(p for b in range(0, NF_UMAX + 1, 50) for p in range(0, NF_UMAX - b + 1, 50)) + nf_own + NF_G
+assert (nf_c_P, nf_c_P_worst, nf_c_O, nf_c_N_folder, nf_c_N_nocopy) == (220_436, 162_429, 318_876, 168_875, 128_876)
+# backing below about 0.38 (p - 330) leaves the claim's top rate at the coinless one (#359 3.3)
+assert (50_000 - 330 + int(0.38 * (50_000 - 330))) / 210 < nf_top_coinless(50_000) < \
+    (50_000 - 330 + int(0.39 * (50_000 - 330))) / 210
+# (d) ruling 6 (b), the band failed back: a payment at or above its protection level is still released, so the ceiling
+# is unchanged (#359 2.5: "the same ceiling under every option"); only how often more than 49,999 is at stake changes.
+# (e) a hard non-host tower gate: state O cannot arise; with no tower nothing is co-signed, so G stays with the towers
+# that acknowledged before the outage: N 20,436 (a payment released before the outage keeps P's figure).
+nf_e_N = nf_own + nf_lh1
+assert nf_e_N == 20_436
+# No option, alone or together, keeps "no refusals" and comes within 49,999: the refusing levers (b) and (e) with
+# backing off reach 49,999 in P only at payment_max_sat <= 29,563 (14,781 with backing at X <= p).
+nf_pmax_a9 = NF_A9 - nf_own - nf_lh1
+assert nf_pmax_a9 == 29_563 and nf_pmax_a9 // 2 == 14_781
+assert 49_999 + nf_own + nf_lh1 == 70_435                          # (b) + (c) + (e): still above 49,999
+# No option comes within 10,000 in any state: part (c) alone is 18,876 (UMAX itself plus 4 x 2,219 of trimmed dust).
+assert nf_own > NF_FRAMING and nf_e_N > NF_FRAMING
+for v in (nf_b_P, nf_b_O, nf_c_P, nf_c_O, nf_c_N_folder, nf_c_N_nocopy):
+    assert v > NF_A9
+# #359 2.5b's own totals (before LH-1's terms) are recovered by dropping (d) and (e).
+assert nf_tot - nf_lh1 == 268_876 and nf_tot_worst - nf_lh1 == 210_869
+print(f"  NF-V1 per channel and incident, with LH-1: {nf_tot:,} by default ({nf_tot_worst:,} in the worst stretch"
+      f" since 2017); with the reserve {nf_tot_res50:,} (50,000 row) / {nf_tot_res78:,} (78,000); F named:"
+      f" +{NF_F:,}; without LH-1 {nf_no_lh1:,}")
+print(f"  NF-V1 per state: P {nf_tot:,}; O (protection off) {nf_O:,} ({nf_O_worst:,} worst stretch); N (no tower)"
+      f" {nf_N_default:,} default / {nf_N_nocopy:,} watcher, no copy / {nf_N_folder:,} watcher and folder;"
+      f" every one above {NF_A9:,} and {NF_FRAMING:,}")
+print(f"  NF-V1 D-spec359-6 options: (b) P {nf_b_P:,} / O {nf_b_O:,}; (c) P {nf_c_P:,} / O {nf_c_O:,} / N folder"
+      f" {nf_c_N_folder:,}; (d) unchanged; (e) O none / N {nf_e_N:,}; 49,999 in P needs payment_max_sat <="
+      f" {nf_pmax_a9:,} with (c) and (e); 10,000 out of reach (part (c) {nf_own:,})")
+print(f"  NF-V2 stretch {nf_stretch:,}; own sends and dust {nf_own:,}; NF-V3 reserve {nf_res50:,} / {nf_res78:,},"
+      f" X_target(20,000) 48,954, P_prot 34,477 / 57,638")
+print("== NF done")
