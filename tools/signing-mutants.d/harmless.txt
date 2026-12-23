@@ -1,0 +1,15 @@
+# Rules of tools/signing-mutants.py whose rule-removed variant changes nothing a caller of the engine can see,
+# triaged in the form tools/mutant_lists.py reads ("# harmless NAME: why"): such a survivor of a rules run prints
+# TRIAGED, not SURVIVOR, and does not fail the run. Each reason is a proof, not a hope; a rule a test kills
+# is never listed here (a NOTE asks to drop its line), and a line naming no rule fails a whole run (ORPHAN).
+#
+# HOST_PROPOSE_SIGNED (2026-12-23, job muts5s6; the rule's comment in signing-mutants.py said the same): every way
+# sign_env returns 0 writes 64 zero bytes as the signature (take_keys failing, the port's refusal or a key not
+# the round's, sign_digest's key check or a failed BIP 340 sign). A BIP 340 signature whose r is 0 never verifies
+# (lift_x(0) fails: 0^3 + 7 = 7 is not a square modulo p), so the read-back that follows, load_round, refuses at
+# HOST_SIG, and gz_sign_begin takes the same branch as the rule's own (the slot zeroed, the keys dropped,
+# GZ_ERR_REFUSED, nothing emitted, no counter moved). In between only scratch is written: e->scratch past the
+# proposal and e->prop, and every reader of e->prop decodes into it first (load_round, member_proposal, the
+# exposure record, the replay's purpose). test_port_refused (the host's signer refusing with a good signature
+# written out) holds the behaviour.
+# harmless HOST_PROPOSE_SIGNED: equivalent; sign_env zeroes the signature it refuses, a zero BIP 340 signature never verifies (lift_x(0) fails), so load_round's read-back refuses on the same branch, with only scratch (e->scratch, e->prop) written in between

@@ -2,7 +2,9 @@
 """Rule-removed runs and mutation testing of the signing engine.
 
 usage:
-  signing-mutants.py rules   SRC BUILD...     each safety rule removed in turn: the tests must fail
+  signing-mutants.py rules   SRC BUILD...     each safety rule removed in turn: the tests must fail (a rule
+                                              triaged in tools/signing-mutants.d/ as "# harmless NAME: why",
+                                              tools/mutant_lists.py's form, prints TRIAGED, not SURVIVOR)
   signing-mutants.py mutants SRC BUILD... [--limit N] [--file F] [--names FILE]
                                               (--names: only the mutants named, one per line, e.g. earlier survivors)
 
@@ -18,6 +20,8 @@ GZ_RUN_WRAP, if set, is a command prefix (split on spaces) put before every
 build and test command, e.g. the server's load gate.
 """
 import os, re, subprocess, sys, threading, queue, time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 ENGINE = ["core/signing/signing.c", "core/signing/sign_tx.c", "core/signing/round_msg.c"]
 WRAP = os.environ.get("GZ_RUN_WRAP", "").split()
@@ -163,7 +167,7 @@ RULES = {
     "PORT_REOPEN_FOR_NONCE": ("if (!port_open(e, r) || !r->sg_handle || i > 0xffff ||", "if (!r->sg_handle || i > 0xffff ||"),
     "PORT_REOPEN_FOR_ACK": ("int fin = port_open(e, r) && r->sg_handle != 0;", "int fin = r->sg_handle != 0;"),
     "PORT_FINALS_BEFORE_ACK": ("e->cfg.signer.final(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, r->final_sig[i]) != 1) fin = 0;", "(e->cfg.signer.final(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, r->final_sig[i]), 0)) fin = 0;"),
-    # Equivalent, so SURVIVOR in a signing run by design: sign_env zeroes the signature it refuses, and the host's
+    # Equivalent, triaged in tools/signing-mutants.d/harmless.txt (TRIAGED in a rules run): sign_env zeroes the signature it refuses, and the host's
     # read-back of its own proposal (load_round, as a member reads it) verifies that signature under the host's
     # key, so the round is refused there too. The check stays as the first word; test_port_refused (the host's
     # signer refusing with a good signature written out) holds the behaviour.
@@ -452,8 +456,19 @@ def main():
     counts = {}
     for _, (k, _) in results: counts[k] = counts.get(k, 0) + 1
     print("SUMMARY %s: %s in %.0f s" % (mode, counts, time.time() - start))
+    # A rules run reads the triage of tools/signing-mutants.d/ (tools/mutant_lists.py's form): a triaged survivor
+    # prints TRIAGED with its reason, never SURVIVOR; a triage line naming no rule fails a whole run (ORPHAN).
+    triaged = mutant_lists.harmless(os.path.join(src, "tools", "signing-mutants.py")) if mode == "rules" else {}
+    killed = [name for name, (k, _) in results if k == "killed"]
+    survived = [name for name, (k, _) in results if k == "survived"]
+    _, orphans = mutant_lists.triage_report(list(RULES) if mode == "rules" else [], killed, survived, triaged,
+                                            mode == "rules" and names is None)
     for name, (k, _) in sorted(results):
-        if k in ("survived", "marker-missing"): print("SURVIVOR" if k == "survived" else "MISSING", name)
+        if k == "survived" and name in triaged: print("TRIAGED %s harmless: %s" % (name, triaged[name]))
+        elif k in ("survived", "marker-missing"): print("SURVIVOR" if k == "survived" else "MISSING", name)
+    if orphans:
+        print("FAIL: %d triage line(s) naming no rule" % len(orphans))
+        sys.exit(1)
     # A rule whose marker or text no longer matches the code is not checked at all: never a quiet pass.
     if counts.get("marker-missing"):
         print("FAIL: %d rule(s) whose marker or text no longer matches the code" % counts["marker-missing"])

@@ -250,6 +250,14 @@ check(dc.survivors_of("s5s6", "TRIAGED view_kept harmless: x\n17 mutants, 1 surv
       "deep-checks: s5s6's survivors line names only the untriaged")
 check(not dc.other_problems("TRIAGED view_kept harmless: x\nNOTE        m is killed but still triaged harmless\n", False),
       "deep-checks: TRIAGED and NOTE lines are not problems")
+check(dc.survivors_of("signing-rules", "TRIAGED HOST_PROPOSE_SIGNED harmless: x\nSURVIVOR PORT_WIPE_MADE\n")
+      == ["PORT_WIPE_MADE"], "deep-checks: signing-rules' TRIAGED line is not a survivor")
+# The signing tool's rules are a dict in the tool, not a list file: its triage names rules of RULES.
+_sm_spec = importlib.util.spec_from_file_location("signing_mutants", os.path.join(ROOT, "tools", "signing-mutants.py"))
+_sm = importlib.util.module_from_spec(_sm_spec)
+_sm_spec.loader.exec_module(_sm)
+_sm_tri = ml.harmless(os.path.join(ROOT, "tools", "signing-mutants.py"))
+check(_sm_tri and set(_sm_tri) <= set(_sm.RULES), "tools/signing-mutants.d: every harmless line names a rule")
 for lst in ("tests/program/keys_mutants.txt", "tests/net/mutants.txt", "tools/mutants-s5s6.txt"):
     listed = {l.split("\t")[0] for _, l in ml.lines(os.path.join(ROOT, lst), encoding=None)
               if l.strip() and not l.startswith("#")}
