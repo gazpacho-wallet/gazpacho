@@ -488,7 +488,7 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
         ("other-hash", one(with_(f8=flip(j1[8], 0)), s4), "corrupt"),
         ("other-channel", one(with_(f2=flip(j1[2], 31)), s4), "corrupt"),
         ("kind-2", one(with_(f4=b"\x02"), s4), "version"),
-        ("even", one((REC_J1, enc_tlv({**j1, 18: b"\x01"})), s4), "version"),
+        ("even", one((REC_J1, enc_tlv({**j1, 20: b"\x01"})), s4), "version"),
         ("odd", one((REC_J1, enc_tlv({**j1, 19: b"\x01"})), s4), "start"),
         # M-1: no ladder and no bit 0x40 is no release. Kills j1-m1-no-ladder
         ("before-j1", one(s4_noflag), "corrupt"),
@@ -517,7 +517,7 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
         else:
             m = p.wait_for(r"start-version-mismatch record=0x%08x field=(\d+) " % REC_J1, timeout=30)
             code = p.stop(30)
-            check(m is not None and code == EXIT_VERSION and m.group(1) == ("4" if why == "kind-2" else "18"),
+            check(m is not None and code == EXIT_VERSION and m.group(1) == ("4" if why == "kind-2" else "20"),
                   "4 %s: version_mismatch naming the record and field, exit %d (%s, %s)"
                   % (why, EXIT_VERSION, m.group(1) if m else None, code))
         p.stop()

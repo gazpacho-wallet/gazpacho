@@ -295,6 +295,12 @@ typedef struct {
     uint8_t txid[32];                /* n's txid */
     uint32_t count;                  /* rungs, 1 to GZ_CH_CLAIM_MAX_RUNGS */
     gz_che_rung_t rung[GZ_CH_CLAIM_MAX_RUNGS];
+    /* CE-2: a covered payment's host rung signatures (claim_rung_sigs for
+     * this id and n, checked), one per rung, and the key they verify by;
+     * n_host 0 for an uncovered payment */
+    uint32_t n_host;
+    uint8_t host_key[32];
+    uint8_t host_sig[GZ_CH_RUNG_SIGS_MAX][64];
 } gz_che_ladder_t;
 
 /* ---- what to do, in order ---- */
@@ -326,6 +332,11 @@ typedef struct {
      * one buffer serves a payment engine's calls, not one per output). NULL:
      * no storage, so no release a ladder must cover (GZ_CHE_E_SIGNER) */
     gz_che_ladder_t *j1;
+    /* CE-2: the host's claim_rung_sigs the caller kept for a covered
+     * payment (gz_che_rung_sigs accepted it), in the caller's storage; every
+     * call keeps the pointer. A covered release takes it only for its own
+     * id, n and txid; otherwise the release waits (GZ_CHE_E_WAIT) */
+    const gz_ch_rung_sigs_t *cover;
 } gz_che_out_t;
 
 /* ---- the engine ---- */
@@ -373,6 +384,16 @@ typedef struct {
      * (core/node/chanpart.c) gives the live gate, a test its own. */
     int (*gate)(void *gate_ctx, uint64_t owed_held, uint64_t owed_new);
     void *gate_ctx;
+    /* CE-2 (COVER-1.0.md 0W.6, 0W.7; #376 channel.md RG-11 step 2), the
+     * member's: 1 when the seat's cover terms say the host's payment `id` of
+     * `amount` sat is covered, with the host's x-only key in its covered
+     * success leaf in `key`; 0 uncovered. A covered payment is released only
+     * with the host's rung signatures for the commitment that carries it
+     * (gz_che_rung_sigs, out->cover), checked before anything is signed and
+     * journaled with the ladder. NULL: nothing is covered (no build has
+     * cover terms or the covered leaf yet, D-ce2-1). */
+    int (*covered)(void *cover_ctx, uint64_t id, uint64_t amount, uint8_t key[32]);
+    void *cover_ctx;
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
 } gz_che_config_t;
@@ -459,6 +480,23 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
  * 7.4). No ladder for a state before CE-1, a payment trimmed there, CN-18's
  * keep, or a fulfil sent again. */
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out);
+/* CE-2 (#376 messages.md 14.12, channel.md RG-11 step 2): the member's
+ * reading of the host's claim_rung_sigs `m`, with nothing in the engine
+ * changed; `kept` is the one the caller holds (count 0: none), replaced by
+ * `m` only on GZ_CHE_OK.
+ * - GZ_CHE_OK: accepted; the caller keeps it for the release (out->cover).
+ * - GZ_CHE_E_WAIT: ignored, no state change: for a commitment other than
+ *   the host's latest (stale), while an earlier host commitment is
+ *   unrevoked (not quiet), for a payment not yet irrevocably committed or
+ *   not the next to release (the lowest pending id), or the same bytes as
+ *   `kept` again.
+ * - GZ_CHE_E_REFUSED: refused, `kept` unchanged: on a host's engine, for an
+ *   id that is no pending payment of the host's, an uncovered or trimmed
+ *   payment, n's txid not the one the member co-signed, a count other than
+ *   the ladder's, a signature that does not verify by the cover key over its
+ *   own rung, or other bytes for the (id, n) of `kept`.
+ * GZ_CHE_E_ARG for NULL arguments. */
+gz_che_err_t gz_che_rung_sigs(const gz_che_t *e, const gz_ch_rung_sigs_t *m, gz_ch_rung_sigs_t *kept);
 gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out);
 /* update_fail_htlc for the other side's payment `id`: once it is
  * irrevocably committed (BOLT 2); it releases nothing, and nothing is saved

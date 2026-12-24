@@ -87,10 +87,11 @@ enum {   /* release_ladder's fields */
     J1F_N = 10,          /* the host commitment the ladder spends (u64) */
     J1F_TXID = 12,       /* its txid */
     J1F_HTLC = 14,       /* the payment's index in its state (u8) */
-    J1F_RUNGS = 16       /* the count (u8), then each rung: a u16 length and the signed transaction */
+    J1F_RUNGS = 16,      /* the count (u8), then each rung: a u16 length and the signed transaction */
+    J1F_HOST = 18        /* CE-2, a covered payment: the cover key (x-only, 32), the count (u8), each host signature */
 };
 #define J1_KIND_LADDER 1u
-static const uint8_t J1F_KNOWN[] = {J1F_ID, J1F_KIND, J1F_PAY, J1F_HASH, J1F_N, J1F_TXID, J1F_HTLC, J1F_RUNGS};
+static const uint8_t J1F_KNOWN[] = {J1F_ID, J1F_KIND, J1F_PAY, J1F_HASH, J1F_N, J1F_TXID, J1F_HTLC, J1F_RUNGS, J1F_HOST};
 /* the release_ladder being loaded: in the payment engine's ladder buffer, which no call uses during the load */
 #define J1_LOAD(p) (&(p)->pay.ladder)
 #define PAY_REC_STATE   0x00060010u   /* payment_state: a batch with no P-record (this part's, journal.md open point 3) */
@@ -1328,6 +1329,20 @@ gz_status_t gz_chp_j1_put(const uint8_t channel_id[32], const gz_che_ladder_t *l
         memcpy(b + at + 2, l->rung[i].raw, l->rung[i].len);
         at += 2u + l->rung[i].len;
     }
+    if (l->n_host) {   /* CE-2: the host's rung signatures, one per rung (RULE-CE2:J1_HOST_EACH) */
+        size_t hl = 33u + 64u * (size_t)l->n_host;
+        if (l->n_host != l->count || l->n_host > GZ_CH_RUNG_SIGS_MAX) return GZ_ERR_ARGUMENT;
+        nt = gz_bigsize_put(J1F_HOST, t);
+        nn = gz_bigsize_put(hl, n);
+        if (nt + nn + hl > cap - at) return GZ_ERR_NO_SPACE;
+        memcpy(b + at, t, nt);
+        memcpy(b + at + nt, n, nn);
+        at += nt + nn;
+        memcpy(b + at, l->host_key, 32);
+        b[at + 32] = (uint8_t)l->n_host;
+        memcpy(b + at + 33, l->host_sig, 64u * (size_t)l->n_host);
+        at += hl;
+    }
     *len = at;
     return GZ_OK;
 }
@@ -1369,6 +1384,18 @@ gz_status_t gz_chp_j1_get(gz_bytes_t b, uint8_t channel_id[32], gz_che_ladder_t 
         at += 2u + rl;
     }
     if (at != v.len) return GZ_ERR_CORRUPT;   /* RULE-J1:RUNGS_EXACT */
+    {   /* CE-2: a covered payment's host rung signatures, one per rung */
+        int h = gz_rec_find(b, J1F_HOST, &v);
+        if (h < 0) return GZ_ERR_CORRUPT;
+        if (h == 1) {
+            if (v.len < 33u || v.data[32] == 0 || v.data[32] > GZ_CH_RUNG_SIGS_MAX || v.data[32] != l->count ||
+                v.len != 33u + 64u * (size_t)v.data[32])
+                return GZ_ERR_CORRUPT;   /* RULE-CE2:J1_HOST_EXACT */
+            l->n_host = v.data[32];
+            memcpy(l->host_key, v.data, 32);
+            memcpy(l->host_sig, v.data + 33, 64u * (size_t)l->n_host);
+        }
+    }
     return GZ_OK;
 }
 
@@ -1413,6 +1440,22 @@ static int j1_check(gz_node_t *c, const chp_chan_t *k, const gz_che_ladder_t *l,
             return 0;
         if (!gz_ch_claim_raw_ok(c->cfg.secp, &p->j1_rung, ful->preimage, l->rung[i].raw, l->rung[i].len))
             return 0;   /* RULE-J1:RUNG_SIGNED */
+    }
+    if (l->n_host) {   /* CE-2: the host's signature on every rung verifies by the cover key (RULE-CE2:J1_HOST_SIGNED) */
+        gz_ch_rung_sigs_t m;
+        gz_ch_claim_rung_t top = p->j1_rung;   /* the top rung, kept for j1_keep */
+        int ok;
+        if (l->n_host != l->count) return 0;
+        memset(&m, 0, sizeof m);
+        m.id = l->id;
+        m.n = l->n;
+        memcpy(m.txid, l->txid, 32);
+        m.count = l->n_host;
+        memcpy(m.sig, l->host_sig, 64u * (size_t)l->n_host);
+        ok = gz_ch_rung_sigs_ok(c->cfg.secp, st, cm, l->htlc, k->payout, sizeof k->payout, l->host_key, &m,
+                                &p->j1_rung);
+        p->j1_rung = top;
+        if (!ok) return 0;
     }
     return l->count > 0;
 }

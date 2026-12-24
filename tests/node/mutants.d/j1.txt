@@ -21,7 +21,7 @@ j1-ladder-own-txid	core/channel/chan_engine.c	memcpy(l->txid, p->other_txid, 32)
 # j1-ladder-own-state: j1_release: the ladder sought on the member's own commitment (no such host commitment)
 j1-ladder-own-state	core/channel/chan_engine.c	    const gz_ch_state_t *st = &p->other_state;\n    gz_che_ladder_t *l = out->j1;	    const gz_ch_state_t *st = &p->own_state;\n    gz_che_ladder_t *l = out->j1;
 # j1-no-storage: j1_signer_refuses: a release with nowhere to put its ladder (out->j1 NULL) refused, not a crash
-j1-no-storage	core/channel/chan_engine.c	    if (!l || !e->cfg.signer.claims ||	    if (!e->cfg.signer.claims ||
+j1-no-storage	core/channel/chan_engine.c	    if (!l) return -1;\n    /* CE-2	    if (0) return -1;\n    /* CE-2
 # --- the one-rung builder (core/channel/chan_rungs.c gz_ch_claim_rung). Killed by test_channel_j1 j1_rung_builder:
 # every rung of four ladders the same bytes as gz_ch_claim_ladder's.
 # j1-rung-version: another version

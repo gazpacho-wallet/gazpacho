@@ -120,8 +120,8 @@ static void malformed(void)
     CHECK(get_hex(REC("0401" "02", "0e01" "00", "1007" "01" "0004" "deadbeef")) == GZ_ERR_VERSION);   /* Kills j1-kind-any */
     CHECK(get_hex(REC("0401" "03", "0e01" "00", "1007" "01" "0004" "deadbeef")) == GZ_ERR_VERSION);
     CHECK(get_hex(REC("0401" "00", "0e01" "00", "1007" "01" "0004" "deadbeef")) == GZ_ERR_VERSION);
-    CHECK(get_hex(REC("0401" "01", "0e01" "00", "1007" "01" "0004" "deadbeef" "1201" "00")) ==
-          GZ_ERR_VERSION);   /* Kills j1-even-skipped */
+    CHECK(get_hex(REC("0401" "01", "0e01" "00", "1007" "01" "0004" "deadbeef" "1401" "00")) ==
+          GZ_ERR_VERSION);   /* Kills j1-even-skipped (field 20: 18 is CE-2's) */
     /* an unknown odd field: skipped */
     CHECK(get_hex(REC("0401" "01", "0e01" "00", "1007" "01" "0004" "deadbeef" "1301" "00")) == GZ_OK);
     /* the kind's size, the index's, an index past GZ_CH_MAX_HTLC */
@@ -188,10 +188,74 @@ static void malformed(void)
 #undef REC
 }
 
+/* CE-2 (journal.md 9.2a field 18): a covered payment's host rung signatures, the cover key, the count (equal
+ * to the ladder's), each 64 bytes; written only with them, read back whole, every malformed field corrupt. */
+static void host_sigs(void)
+{
+    char h[2048], k[65], sg[129];
+    uint8_t ch[32], ch2[32];
+    size_t len = 0;
+    uint32_t i;
+    memset(k, '5', 64), k[64] = 0;
+    memset(sg, '6', 128), sg[128] = 0;
+    /* J7 with one host signature: the round trip, and the bytes */
+    memset(&L, 0, sizeof L);
+    memset(ch, 0x11, 32);
+    L.id = 3;
+    memset(L.hash, 0x33, 32);
+    L.n = 5;
+    memset(L.txid, 0x44, 32);
+    L.count = 1;
+    L.rung[0].len = 4;
+    memcpy(L.rung[0].raw, "\xde\xad\xbe\xef", 4);
+    L.n_host = 1;
+    memset(L.host_key, 0x55, 32);
+    memset(L.host_sig[0], 0x66, 64);
+    CHECK(gz_chp_j1_put(ch, &L, buf, sizeof buf, &len) == GZ_OK && len == 137 + 2 + 97);
+    snprintf(h, sizeof h, "%s" "1261" "%s" "01" "%s", J7, k, sg);
+    {
+        size_t wl = unhex(h, rec);
+        CHECK(wl == len && memcmp(buf, rec, wl) == 0);   /* Kills ce2-j1-host-unwritten */
+    }
+    CHECK(gz_chp_j1_get((gz_bytes_t){buf, len}, ch2, &M) == GZ_OK && M.n_host == 1 &&
+          memcmp(M.host_key, L.host_key, 32) == 0 && memcmp(M.host_sig[0], L.host_sig[0], 64) == 0);
+    /* none: n_host 0, no field 18 (J7 itself) */
+    L.n_host = 0;
+    CHECK(gz_chp_j1_put(ch, &L, buf, sizeof buf, &len) == GZ_OK && len == 137);
+    CHECK(gz_chp_j1_get((gz_bytes_t){buf, len}, ch2, &M) == GZ_OK && M.n_host == 0);
+    /* the writer refuses a count other than the ladder's */
+    L.n_host = 2;
+    CHECK(gz_chp_j1_put(ch, &L, buf, sizeof buf, &len) == GZ_ERR_ARGUMENT);
+    /* malformed: a count of 0, 2 (the ladder has 1), 41; one byte short or over */
+    snprintf(h, sizeof h, "%s" "1261" "%s" "00" "%s", J7, k, sg);
+    CHECK(get_hex(h) == GZ_ERR_CORRUPT);
+    snprintf(h, sizeof h, "%s" "12a1" "%s" "02" "%s%s", J7, k, sg, sg);
+    CHECK(get_hex(h) == GZ_ERR_CORRUPT);   /* Kills ce2-j1-host-count */
+    snprintf(h, sizeof h, "%s" "1260" "%s" "01" "%.126s", J7, k, sg);
+    CHECK(get_hex(h) == GZ_ERR_CORRUPT);
+    snprintf(h, sizeof h, "%s" "1262" "%s" "01" "%s" "00", J7, k, sg);
+    CHECK(get_hex(h) == GZ_ERR_CORRUPT);
+    snprintf(h, sizeof h, "%s" "1221" "%s" "29", J7, k);
+    CHECK(get_hex(h) == GZ_ERR_CORRUPT);
+    snprintf(h, sizeof h, "%s" "1220" "%s", J7, k);
+    CHECK(get_hex(h) == GZ_ERR_CORRUPT);
+    /* the largest: 40 rungs, 40 host signatures, within CHP_J1_MAX */
+    memset(&L, 0, sizeof L);
+    L.count = L.n_host = GZ_CH_RUNG_SIGS_MAX;
+    for (i = 0; i < L.count; i++) {
+        L.rung[i].len = GZ_CHE_RUNG_RAW;
+        memset(L.host_sig[i], (int)i, 64);
+    }
+    CHECK(gz_chp_j1_put(ch, &L, buf, CHP_J1_MAX, &len) == GZ_OK && len <= CHP_J1_MAX);
+    CHECK(gz_chp_j1_get((gz_bytes_t){buf, len}, ch2, &M) == GZ_OK && M.n_host == GZ_CH_RUNG_SIGS_MAX &&
+          M.host_sig[39][0] == 39);
+}
+
 int main(void)
 {
     j7();
     full();
     malformed();
+    host_sigs();
     return check_done();
 }
