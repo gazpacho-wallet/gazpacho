@@ -39,7 +39,7 @@
 #include <secp256k1.h>
 
 /* The classes: what a tower holds, one row of the pre-signing map
- * (docs/design-2026-12/PRESIGN-MAP.md section 1.1) each. Classes 0 to 2
+ * (docs/design-2026-12/PRESIGN-MAP.md, section 1, the inventory table) each. Classes 0 to 2
  * are the state blob's ladder targets (spec/watchtower.md 2.2), same
  * numbers. */
 typedef enum gz_twv_class {
@@ -149,6 +149,7 @@ typedef struct gz_twv_facts {
     uint64_t out_total;           /* the outputs' total */
     uint64_t fee;                 /* in_amount - out_total */
     uint64_t feerate;             /* sat/kvB: floor(fee x 1000 / vsize), computed here */
+    uint8_t below_floor;          /* 1: fee < ceil(floor x vsize / 1000) (stage 3; the verdict waits for the signature) */
     uint8_t txid[32], wtxid[32];  /* internal order */
 } gz_twv_facts;
 

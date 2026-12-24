@@ -18,6 +18,7 @@
  *      constant bounds on every call this test makes.
  *
  * Usage: test_tower_verify VECTORS (tests/channel/vectors.txt). */
+#define _POSIX_C_SOURCE 200809L   /* strtok_r (vec.h), also under the mutation runner's -std=c11 */
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/tower_verify.h"
 #include "../check.h"
@@ -382,31 +383,44 @@ static void honest_rows(void)
         input_of(h, &in);
         v = run(&in, &f);
         (void)gz_twv_verify(ctx, &in, NULL, &w);
+        /* Kills v18-sequence-final, v40-revoke-key-offset, v41-success-key-offset, v44-leaf-csv (the delay),
+         * v47-ripemd-length, v48-branch-order, v49-tweak-parity, v61-sighash-index, v62-sighash-codesep,
+         * v63-sighash-spk-length, v64-sighash-spend-type, v65-script-path-as-key. */
         CHECK(v == GZ_TWV_VALID);
         if (v != GZ_TWV_VALID) printf("  honest %u (class %u rung %d): %s\n", (unsigned)i, h->cls, h->rung, gz_twv_verdict_name(v));
         N_BY_CLASS[h->cls] += v == GZ_TWV_VALID;
         CHECK(f.cls == h->cls);
+        /* Kills v69-path-fact. */
         CHECK(f.path == (h->cls == GZ_TWV_PEN_TO_LOCAL ? GZ_TWV_PATH_REVOKE_LEAF
                          : h->cls == GZ_TWV_CLAIM      ? GZ_TWV_PATH_OFFERED_SUCCESS
                                                        : GZ_TWV_PATH_KEY));
         /* the delay read from the bytes is the builder's lock; the leaf's CSV its template's */
-        CHECK(f.delay == h->lock);
-        CHECK(f.leaf_csv == (h->cls == GZ_TWV_CLAIM ? 1u : 0u));
-        CHECK(f.lock_time == 0 && f.abs_final == 1);
+        CHECK(f.delay == h->lock);   /* Kills v19-delay-fact. */
+        CHECK(f.leaf_csv == (h->cls == GZ_TWV_CLAIM ? 1u : 0u));   /* Kills v44-leaf-csv. */
+        CHECK(f.lock_time == 0 && f.abs_final == 1);   /* Kills v21-abs-final. */
         /* amounts: the builder's fee and output, computed here from the node's amount */
-        CHECK(f.in_amount == h->amount && f.fee == h->fee && f.out_total == h->out_value);
-        CHECK(f.vsize == h->vsize && f.vsize == (f.weight + 3) / 4);
-        CHECK(f.feerate == h->fee * 1000u / h->vsize);
+        CHECK(f.in_amount == h->amount && f.fee == h->fee && f.out_total == h->out_value);   /* Kills v52-fee. */
+        CHECK(f.vsize == h->vsize && f.vsize == (f.weight + 3) / 4);   /* Kills v34-weight-scale, v35-weight-marker. */
+        CHECK(f.feerate == h->fee * 1000u / h->vsize);   /* Kills v53-feerate. */
+        CHECK(f.below_floor == 0);
         CHECK(f.weight <= gz_twv_class_max_weight(h->cls) && h->len <= gz_twv_class_max_bytes(h->cls));
         at_max[h->cls] += f.weight == gz_twv_class_max_weight(h->cls) && h->len == gz_twv_class_max_bytes(h->cls);
         /* the ids against the builder's txid and an independent double SHA-256 */
-        CHECK(memcmp(f.txid, h->txid, 32) == 0);
+        CHECK(memcmp(f.txid, h->txid, 32) == 0);   /* Kills v66-txid-locktime. */
         dsha(h->raw, h->len, wtxid);
-        CHECK(memcmp(f.wtxid, wtxid, 32) == 0);
+        CHECK(memcmp(f.wtxid, wtxid, 32) == 0);   /* Kills v67-wtxid. */
         /* a key-path or script-path leaf hash only where a leaf is */
         {
             static const uint8_t zero[32];
             CHECK((memcmp(f.leaf_hash, zero, 32) == 0) == (f.path == GZ_TWV_PATH_KEY));
+            if (f.path != GZ_TWV_PATH_KEY) {
+                /* the leaf hash against the channel's own BIP 341 code, from the witness's leaf */
+                ttx t;
+                uint8_t lh[32];
+                tparse(h->raw, h->len, &t);
+                gz_ch_tapleaf(t.in[0].wit[t.in[0].n_wit - 2].b, t.in[0].wit[t.in[0].n_wit - 2].len, lh);
+                CHECK(memcmp(f.leaf_hash, lh, 32) == 0);   /* Kills v68-leaf-hash-fact. */
+            }
         }
         /* the exact work of a valid rung of each class (constant: the template fixes it) */
         CHECK(w.ec == (f.path == GZ_TWV_PATH_KEY ? 2u : 4u));
@@ -415,7 +429,9 @@ static void honest_rows(void)
         {
             gz_twv_facts g;
             in.relay_floor = f.feerate + 1000u;
-            CHECK(run(&in, &g) == GZ_TWV_VALID_BELOW_FLOOR);
+            CHECK(run(&in, &g) == GZ_TWV_VALID_BELOW_FLOOR);   /* Kills v59-below-verdict. */
+            CHECK(g.below_floor == 1);   /* Kills v70-below-fact. */
+            g.below_floor = 0;
             CHECK(memcmp(&f, &g, sizeof f) == 0);
             in.relay_floor = 0;
         }
@@ -426,6 +442,8 @@ static void honest_rows(void)
     CHECK(N_BY_CLASS[3] > 14 * 10);
     /* the sim pays a 34-byte P2TR payout: every rung is at its class's ceiling */
     CHECK(at_max[0] == 4 && at_max[1] == 4 && at_max[2] == 16);
+    printf("at the class ceiling: %u claim rungs (a 34-byte payout)\n", at_max[3]);
+    CHECK(at_max[3] >= 1);
 }
 
 /* ------------------------------------------------- 2. the refusals */
@@ -440,19 +458,19 @@ static void refusals_call(void)
     CHECK(h != NULL);
     if (!h) return;
     input_of(h, &in);
-    CHECK(gz_twv_verify(NULL, &in, NULL, NULL) == GZ_TWV_R_ARG);
+    CHECK(gz_twv_verify(NULL, &in, NULL, NULL) == GZ_TWV_R_ARG);   /* Kills v01-arg-no-ctx. */
     CHECK(gz_twv_verify(ctx, NULL, NULL, NULL) == GZ_TWV_R_ARG);
     in.rung = NULL;
     CHECK(run(&in, NULL) == GZ_TWV_R_ARG);
     input_of(h, &in);
     in.prev_spk = NULL;
-    CHECK(run(&in, NULL) == GZ_TWV_R_ARG);
+    CHECK(run(&in, NULL) == GZ_TWV_R_ARG);   /* Kills v02-arg-spk-null. */
     /* an unknown class; a reserved one (rows 5, 15, 20): never verified */
     for (c = 0; c < 256; c++) {
         input_of(h, &in);
         in.cls = (uint8_t)c;
-        if (c >= GZ_TWV_N_CLASSES) CHECK(run(&in, NULL) == GZ_TWV_R_CLASS_UNKNOWN);
-        else if (c >= GZ_TWV_PAYOUT) CHECK(run(&in, &f) == GZ_TWV_R_CLASS_UNSUPPORTED && f.cls == c);
+        if (c >= GZ_TWV_N_CLASSES) CHECK(run(&in, NULL) == GZ_TWV_R_CLASS_UNKNOWN);   /* Kills v03-class-unknown-edge. */
+        else if (c >= GZ_TWV_PAYOUT) CHECK(run(&in, &f) == GZ_TWV_R_CLASS_UNSUPPORTED && f.cls == c);   /* Kills v04-reserved-verified. */
     }
     CHECK(gz_twv_class_max_weight(GZ_TWV_PAYOUT) == 0 && gz_twv_class_max_weight(GZ_TWV_N_CLASSES) == 0);
     CHECK(gz_twv_class_max_bytes(GZ_TWV_LATE) == 0 && gz_twv_class_max_bytes(200) == 0);
@@ -461,18 +479,26 @@ static void refusals_call(void)
     memcpy(spk, h->spk, 34);
     spk[0] = 0x00;   /* P2WSH */
     in.prev_spk = spk;
-    CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);
+    CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);   /* Kills v06-prevout-not-v1. */
     spk[0] = 0x51;
     spk[1] = 0x21;
-    CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);
+    CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);   /* Kills v07-prevout-push. */
     input_of(h, &in);
     in.prev_spk_len = 33;
     CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);
+    {
+        uint8_t spk35[35];
+        memcpy(spk35, h->spk, 34);
+        spk35[34] = 0;
+        in.prev_spk = spk35;
+        in.prev_spk_len = 35;
+        CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);   /* Kills v05-prevout-len. */
+    }
     input_of(h, &in);
     in.prev_amount = GZ_TWV_MAX_MONEY + 1;
-    CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);
+    CHECK(run(&in, NULL) == GZ_TWV_R_PREVOUT);   /* Kills v08b-prevout-money-off. */
     in.prev_amount = GZ_TWV_MAX_MONEY;   /* the bound itself is an amount: the signature then fails (it commits to it) */
-    CHECK(run(&in, NULL) == GZ_TWV_R_SIGNATURE);
+    CHECK(run(&in, NULL) == GZ_TWV_R_SIGNATURE);   /* Kills v08-prevout-money. */
     CHECK(strcmp(gz_twv_verdict_name(GZ_TWV_VALID), "valid") == 0 &&
           strcmp(gz_twv_verdict_name(GZ_TWV_R_SIGNATURE), "r_signature") == 0 &&
           strcmp(gz_twv_verdict_name(GZ_TWV_N_VERDICTS), "?") == 0 && strcmp(gz_twv_verdict_name(-1), "?") == 0);
@@ -497,17 +523,38 @@ static void refusals_structure(void)
     tw.out[0].spk_len = 22;
     CHECK(edited(h, &tw) == GZ_TWV_R_SIGNATURE);
     /* sizes: below the least transaction, above the class's ceiling, huge */
-    CHECK(run_raw(h, h->raw, GZ_TWV_MIN_RUNG - 1, NULL) == GZ_TWV_R_SIZE);
+    CHECK(run_raw(h, h->raw, GZ_TWV_MIN_RUNG - 1, NULL) == GZ_TWV_R_SIZE);   /* Kills v09-size-min. */
     CHECK(run_raw(h, h->raw, 0, NULL) == GZ_TWV_R_SIZE);
     memcpy(big, h->raw, h->len);
-    CHECK(run_raw(h, big, gz_twv_class_max_bytes(h->cls) + 1, NULL) == GZ_TWV_R_SIZE);
+    CHECK(run_raw(h, big, gz_twv_class_max_bytes(h->cls) + 1, NULL) == GZ_TWV_R_SIZE);   /* Kills v10-size-max. */
+    {
+        /* each class's ceiling: its honest rung at the ceiling, one byte more */
+        uint8_t c;
+        for (c = 0; c <= GZ_TWV_CLAIM; c++) {
+            size_t i;
+            for (i = 0; i < NH; i++)
+                if (H[i].cls == c && H[i].len == gz_twv_class_max_bytes(c)) {
+                    memcpy(big, H[i].raw, H[i].len);
+                    big[H[i].len] = 0;
+                    CHECK(run_raw(&H[i], big, H[i].len + 1, NULL) == GZ_TWV_R_SIZE);   /* Kills v10b-class-bytes, v10c-claim-bytes. */
+                    break;
+                }
+            CHECK(i < NH);
+        }
+    }
     CHECK(run_raw(h, big, sizeof big, NULL) == GZ_TWV_R_SIZE);
     /* truncated, one byte short: parsed and refused */
     CHECK(run_raw(h, h->raw, h->len - 1, NULL) == GZ_TWV_R_PARSE);
     /* version */
     t = t0;
     t.version = 2;
+    CHECK(edited(h, &t) == GZ_TWV_R_VERSION);   /* Kills v11-version. */
+    t.version = 4;
     CHECK(edited(h, &t) == GZ_TWV_R_VERSION);
+    /* the segwit flag: only 0x01 */
+    memcpy(big, h->raw, h->len);
+    big[5] = 0x02;
+    CHECK(run_raw(h, big, h->len, NULL) == GZ_TWV_R_PARSE);   /* Kills v30-parse-flag. */
     /* an extra input (no class takes an anchor or fee input), an extra output: refused for the shape, before
      * anything is hashed (the to_local's room, its leaf and control block cut short to fit) */
     {
@@ -527,7 +574,7 @@ static void refusals_structure(void)
         u.in[1].wit[0].len = 1;
         in.rung_len = tser(&u, buf);
         CHECK(in.rung_len <= gz_twv_class_max_bytes(tl->cls));
-        CHECK(run(&in, NULL) == GZ_TWV_R_SHAPE);
+        CHECK(run(&in, NULL) == GZ_TWV_R_SHAPE);   /* Kills v12-shape-inputs. */
         CHECK(gz_twv_verify(ctx, &in, NULL, &w) == GZ_TWV_R_SHAPE && w.hash_calls == 0 && w.ec == 0);
         u.n_in = 3;   /* more inputs than any class: refused while parsing */
         u.in[2] = u.in[1];
@@ -538,7 +585,7 @@ static void refusals_structure(void)
         u.n_out = 2;
         u.out[1] = u.out[0];
         in.rung_len = tser(&u, buf);
-        CHECK(run(&in, NULL) == GZ_TWV_R_SHAPE);
+        CHECK(run(&in, NULL) == GZ_TWV_R_SHAPE);   /* Kills v13-shape-outputs. */
         u.n_out = 3;
         u.out[2] = u.out[1];
         in.rung_len = tser(&u, buf);
@@ -550,8 +597,11 @@ static void refusals_structure(void)
     t.in[0].txid[7] ^= 1;
     CHECK(edited(h, &t) == GZ_TWV_R_OUTPOINT);
     t = t0;
+    t.in[0].txid[31] ^= 1;
+    CHECK(edited(h, &t) == GZ_TWV_R_OUTPOINT);   /* Kills v14-outpoint-txid. */
+    t = t0;
     t.in[0].vout += 1;
-    CHECK(edited(h, &t) == GZ_TWV_R_OUTPOINT);
+    CHECK(edited(h, &t) == GZ_TWV_R_OUTPOINT);   /* Kills v15-outpoint-vout. */
     input_of(h, &in);
     in.prev_vout ^= 1;
     CHECK(run(&in, NULL) == GZ_TWV_R_OUTPOINT);
@@ -559,7 +609,7 @@ static void refusals_structure(void)
     t = tw;
     t.in[0].ss_len = 1;
     t.in[0].ss[0] = 0x51;
-    CHECK(edited(h, &t) == GZ_TWV_R_SCRIPTSIG);
+    CHECK(edited(h, &t) == GZ_TWV_R_SCRIPTSIG);   /* Kills v16-scriptsig. */
     /* nSequence: a time-based lock, the disable flag with a value, the type flag, above 16 bits */
     {
         static const uint32_t bad[] = {0x00400005u, 0x80000005u, 0xFFFFFFFEu, 0xFFFFFFFDu, 0x00010000u, 0x7FFFFFFFu};
@@ -567,7 +617,7 @@ static void refusals_structure(void)
         for (b = 0; b < sizeof bad / sizeof bad[0]; b++) {
             t = t0;
             t.in[0].seq = bad[b];
-            CHECK(edited(h, &t) == GZ_TWV_R_SEQUENCE);
+            CHECK(edited(h, &t) == GZ_TWV_R_SEQUENCE);   /* Kills v17-sequence-bits (0x00010000). */
         }
         /* the edges a class may carry: 0xFFFF and 0 pass stage 1 (the signature then fails) */
         t = t0;
@@ -579,7 +629,7 @@ static void refusals_structure(void)
     /* lock time */
     t = t0;
     t.locktime = 1;
-    CHECK(edited(h, &t) == GZ_TWV_R_LOCKTIME);
+    CHECK(edited(h, &t) == GZ_TWV_R_LOCKTIME);   /* Kills v20-locktime. */
     t.locktime = 500000001u;
     CHECK(edited(h, &t) == GZ_TWV_R_LOCKTIME);
     /* output scripts: OP_RETURN, a bare OP_TRUE, a witness v2 program, a 33-byte P2TR-like, each standard one passes */
@@ -588,7 +638,7 @@ static void refusals_structure(void)
         t = t0;
         memcpy(t.out[0].spk, opret, 5);
         t.out[0].spk_len = 5;
-        CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);
+        CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);   /* Kills v22-output-script. */
         t.out[0].spk[0] = 0x51;
         t.out[0].spk_len = 1;
         CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);
@@ -602,6 +652,10 @@ static void refusals_structure(void)
         t.out[0].spk[1] = 0x14;   /* P2TR's prefix with a 20-byte push */
         CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);
         t = t0;
+        t.out[0].spk[0] = 0x00;
+        t.out[0].spk[1] = 0x21;   /* a 34-byte v0 script that is no P2WSH */
+        CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);   /* Kills v27-p2wsh-push. */
+        t = t0;
         t.out[0].spk[0] = 0x00;   /* P2WSH: standard, so only the signature refuses it */
         CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);
         t.out[0].spk[1] = 0x14;
@@ -612,7 +666,7 @@ static void refusals_structure(void)
         t.out[0].spk_len = 23;   /* P2SH */
         CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);
         t.out[0].spk[22] = 0x88;
-        CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);
+        CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);   /* Kills v26-p2sh-end. */
         t.out[0].spk[0] = 0x76;
         t.out[0].spk[1] = 0xa9;
         t.out[0].spk[2] = 0x14;
@@ -621,7 +675,7 @@ static void refusals_structure(void)
         t.out[0].spk_len = 25;   /* P2PKH */
         CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);
         t.out[0].spk[24] = 0xad;
-        CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);
+        CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);   /* Kills v25-p2pkh-end. */
         t.out[0].spk[24] = 0xac;
         t.out[0].spk[23] = 0x87;
         CHECK(edited(h, &t) == GZ_TWV_R_OUTPUT_SCRIPT);
@@ -646,7 +700,7 @@ static void refusals_structure(void)
     t = tw;
     t.in[0].wit[0].len = 65;
     t.in[0].wit[0].b[64] = 0x01;
-    CHECK(edited(h, &t) == GZ_TWV_R_WITNESS);
+    CHECK(edited(h, &t) == GZ_TWV_R_WITNESS);   /* Kills v29-witness-lengths. */
     t = t0;
     t.in[0].wit[0].len = 63;
     CHECK(edited(h, &t) == GZ_TWV_R_WITNESS);
@@ -654,7 +708,7 @@ static void refusals_structure(void)
     t.in[0].n_wit = 2;
     t.in[0].wit[1].len = 1;
     t.in[0].wit[1].b[0] = 0x50;   /* an annex */
-    CHECK(edited(h, &t) == GZ_TWV_R_WITNESS);
+    CHECK(edited(h, &t) == GZ_TWV_R_WITNESS);   /* Kills v28-witness-count. */
     t = t0;
     t.in[0].n_wit = 5;   /* more items than any class: refused while parsing */
     {
@@ -679,7 +733,7 @@ static void refusals_structure(void)
     /* a segwit form whose witnesses are all empty is not canonical */
     t = t0;
     t.in[0].n_wit = 0;
-    CHECK(edited(h, &t) == GZ_TWV_R_PARSE);
+    CHECK(edited(h, &t) == GZ_TWV_R_PARSE);   /* Kills v33-parse-empty-witness. */
     /* a trailing byte inside the size bound */
     {
         uint8_t buf[200];
@@ -690,7 +744,7 @@ static void refusals_structure(void)
         n = tser(&u, buf);
         CHECK(run_raw(h, buf, n, NULL) == GZ_TWV_R_SIGNATURE);
         buf[n] = 0;
-        CHECK(run_raw(h, buf, n + 1, NULL) == GZ_TWV_R_PARSE);
+        CHECK(run_raw(h, buf, n + 1, NULL) == GZ_TWV_R_PARSE);   /* Kills v32-parse-trailing. */
     }
     /* a non-minimal count: the output count 1 written as 0xfd 0x01 0x00 */
     {
@@ -702,7 +756,7 @@ static void refusals_structure(void)
         buf[at + 2] = 0x00;
         memcpy(buf + at + 3, h->raw + at + 1, h->len - at - 1);
         CHECK(run_raw(h, buf, h->len + 2, NULL) == GZ_TWV_R_SIZE);   /* at its ceiling already */
-        CHECK(run_raw(tl, buf, h->len + 2, NULL) == GZ_TWV_R_PARSE);   /* in a larger class's room */
+        CHECK(run_raw(tl, buf, h->len + 2, NULL) == GZ_TWV_R_PARSE);   /* in a larger class's room. Kills v31-parse-minimal. */
     }
 }
 
@@ -740,11 +794,11 @@ static void refusals_path(void)
         size_t k;
         t = t0;
         t.in[0].wit[1].b[33] = 0xad;   /* OP_CHECKSIGVERIFY where OP_DROP stands */
-        CHECK(edited(tl, &t) == GZ_TWV_R_LEAF);
+        CHECK(edited(tl, &t) == GZ_TWV_R_LEAF);   /* Kills v36-leaf-revoke-drop. */
         for (k = 0; k < sizeof at / sizeof at[0]; k++) {
             t = t0;
             t.in[0].wit[1].b[at[k]] ^= 0x01;
-            CHECK(edited(tl, &t) == GZ_TWV_R_LEAF);
+            CHECK(edited(tl, &t) == GZ_TWV_R_LEAF);   /* Kills v37-leaf-revoke-end (67). */
         }
         /* the delayed key the leaf drops is not checked here, but it is committed: the commitment fails */
         t = t0;
@@ -761,22 +815,22 @@ static void refusals_path(void)
         for (k = 0; k < sizeof at / sizeof at[0]; k++) {
             t = c0;
             t.in[0].wit[2].b[at[k]] ^= 0x01;
-            CHECK(edited(cl, &t) == GZ_TWV_R_LEAF);
+            CHECK(edited(cl, &t) == GZ_TWV_R_LEAF);   /* Kills v38-leaf-success-head (5), v39-leaf-success-tail (62). */
         }
     }
     /* the control block: leaf version, NUMS, sibling, parity */
     t = t0;
     t.in[0].wit[2].b[0] = 0xc2;
-    CHECK(edited(tl, &t) == GZ_TWV_R_CONTROL);
+    CHECK(edited(tl, &t) == GZ_TWV_R_CONTROL);   /* Kills v42-leaf-version. */
     t = t0;
     t.in[0].wit[2].b[0] ^= 0x01;   /* the parity: still leaf version 0xc0 */
-    CHECK(edited(tl, &t) == GZ_TWV_R_COMMITMENT);
+    CHECK(edited(tl, &t) == GZ_TWV_R_COMMITMENT);   /* Kills v49-tweak-parity. */
     t = t0;
     t.in[0].wit[2].b[5] ^= 0x01;   /* not NUMS: someone could hold the key path */
-    CHECK(edited(tl, &t) == GZ_TWV_R_CONTROL);
+    CHECK(edited(tl, &t) == GZ_TWV_R_CONTROL);   /* Kills v43-nums. */
     t = t0;
-    t.in[0].wit[2].b[40] ^= 0x01;  /* the sibling: a forged path */
-    CHECK(edited(tl, &t) == GZ_TWV_R_COMMITMENT);
+    t.in[0].wit[2].b[40] ^= 0x01;  /* the sibling: a forged path (no signature covers it) */
+    CHECK(edited(tl, &t) == GZ_TWV_R_COMMITMENT);   /* Kills v50-commitment-off. */
     t = c0;
     t.in[0].wit[3].b[64] ^= 0x01;
     CHECK(edited(cl, &t) == GZ_TWV_R_COMMITMENT);
@@ -793,7 +847,7 @@ static void refusals_path(void)
      * or with the lock disabled, is refused before any signature; the facts show what the bytes say */
     t = c0;
     t.in[0].seq = 0;
-    CHECK(edited(cl, &t) == GZ_TWV_R_DELAY);
+    CHECK(edited(cl, &t) == GZ_TWV_R_DELAY);   /* Kills v45-delay. */
     t.in[0].seq = 0xFFFFFFFFu;
     CHECK(edited(cl, &t) == GZ_TWV_R_DELAY);
     t.in[0].seq = 1;   /* at the leaf's CSV: passes the path, the signature (over rung 3's nSequence) fails */
@@ -802,7 +856,7 @@ static void refusals_path(void)
     /* the hash lock: another secret */
     t = c0;
     t.in[0].wit[1].b[9] ^= 0x01;
-    CHECK(edited(cl, &t) == GZ_TWV_R_HASHLOCK);
+    CHECK(edited(cl, &t) == GZ_TWV_R_HASHLOCK);   /* Kills v46-hashlock (the signature does not cover the secret). */
     /* another channel's rung for this outpoint: the input rewritten to name it; the leaf commits to another key */
     {
         const honest *other = NULL;
@@ -843,7 +897,7 @@ static void refusals_amounts_sigs(void)
     /* outputs above the input: the node reports less than the rung pays out */
     input_of(h, &in);
     in.prev_amount = h->out_value - 1;
-    CHECK(run(&in, &f) == GZ_TWV_R_AMOUNT && f.out_total == h->out_value && f.fee == 0);
+    CHECK(run(&in, &f) == GZ_TWV_R_AMOUNT && f.out_total == h->out_value && f.fee == 0);   /* Kills v51-amount-total. */
     in.prev_amount = h->out_value;   /* a zero fee is an amount, below any floor; the signature then fails */
     CHECK(run(&in, NULL) == GZ_TWV_R_SIGNATURE);
     /* an output above 21e6 BTC, and the largest value a field holds */
@@ -859,14 +913,14 @@ static void refusals_amounts_sigs(void)
     /* dust: below 330 at a P2TR, 294 at a P2WPKH; at the threshold it passes to the signature */
     t = t0;
     t.out[0].value = 329;
-    CHECK(edited(h, &t) == GZ_TWV_R_DUST);
+    CHECK(edited(h, &t) == GZ_TWV_R_DUST);   /* Kills v23-p2tr-dust. */
     t.out[0].value = 330;
-    CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);
+    CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);   /* Kills v54-dust-edge. */
     t.out[0].spk[0] = 0x00;
     t.out[0].spk[1] = 0x14;
     t.out[0].spk_len = 22;
     t.out[0].value = 293;
-    CHECK(edited(h, &t) == GZ_TWV_R_DUST);
+    CHECK(edited(h, &t) == GZ_TWV_R_DUST);   /* Kills v24-p2wpkh-dust. */
     t.out[0].value = 294;
     CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);
     t.out[0].spk[0] = 0xa9;
@@ -897,9 +951,21 @@ static void refusals_amounts_sigs(void)
     while ((in.relay_floor * h->vsize + 999u) / 1000u <= h->fee) in.relay_floor++;
     CHECK(run(&in, NULL) == GZ_TWV_VALID_BELOW_FLOOR);
     in.relay_floor--;
-    CHECK(run(&in, NULL) == GZ_TWV_VALID);
+    CHECK(run(&in, NULL) == GZ_TWV_VALID);   /* Kills v57-floor-edge. */
+    {
+        /* the default floor (0.1 sat/vB) on a fee the node's amount sets: below_floor is decided in stage 3, so it
+         * shows on a rung whose signature then fails (the amount is under the signature) */
+        uint64_t need = (GZ_TWV_RELAY_FLOOR * h->vsize + 999u) / 1000u;
+        in.relay_floor = 0;
+        in.prev_amount = h->out_value + need;
+        CHECK(run(&in, &f) == GZ_TWV_R_SIGNATURE && f.below_floor == 0 && f.fee == need);
+        in.prev_amount = h->out_value + need - 1;
+        CHECK(run(&in, &f) == GZ_TWV_R_SIGNATURE && f.below_floor == 1);   /* Kills v55-floor-default, v56-floor-round. */
+        CHECK(GZ_TWV_RELAY_FLOOR * h->vsize % 1000u != 0);   /* the rounding is seen at this size */
+        input_of(h, &in);
+    }
     in.relay_floor = UINT64_MAX;
-    CHECK(run(&in, NULL) == GZ_TWV_VALID_BELOW_FLOOR);
+    CHECK(run(&in, NULL) == GZ_TWV_VALID_BELOW_FLOOR);   /* Kills v58-floor-overflow. */
     in.relay_floor = 0;   /* the default, 0.1 sat/vB */
     CHECK(run(&in, NULL) == GZ_TWV_VALID && GZ_TWV_RELAY_FLOOR == 100u);
     in.relay_floor = 1;
@@ -907,7 +973,7 @@ static void refusals_amounts_sigs(void)
     /* a bad signature: each half */
     t = t0;
     t.in[0].wit[0].b[3] ^= 0x01;
-    CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);
+    CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);   /* Kills v60-sig-ignored. */
     t = t0;
     t.in[0].wit[0].b[40] ^= 0x01;
     CHECK(edited(h, &t) == GZ_TWV_R_SIGNATURE);
@@ -950,7 +1016,8 @@ static int same_facts(const gz_twv_facts *a, const gz_twv_facts *b)
            a->delay == b->delay && a->leaf_csv == b->leaf_csv && a->lock_time == b->lock_time &&
            a->abs_final == b->abs_final && a->sequence == b->sequence && a->weight == b->weight &&
            a->in_amount == b->in_amount && a->out_total == b->out_total && a->fee == b->fee &&
-           a->feerate == b->feerate && memcmp(a->txid, b->txid, 32) == 0;
+           a->feerate == b->feerate && a->below_floor == b->below_floor && memcmp(a->txid, b->txid, 32) == 0 &&
+           memcmp(a->wtxid, b->wtxid, 32) == 0;
 }
 
 static void single_bytes(void)
@@ -1002,6 +1069,27 @@ static void single_bytes(void)
           refused[GZ_TWV_R_COMMITMENT] && refused[GZ_TWV_R_SIGNATURE] && refused[GZ_TWV_R_HASHLOCK]);
 }
 
+/* GZ_TWV_SEEDS=1: print the first honest rung of each class as the fuzz
+ * target's seeds (fuzz/corpus/tower_verify, tests/tower/fuzz_tower_verify.c):
+ * class, txid, vout, amount, the outpoint's script, the rung, in hex. */
+static void seeds(void)
+{
+    uint8_t c;
+    if (!getenv("GZ_TWV_SEEDS")) return;
+    for (c = 0; c <= GZ_TWV_CLAIM; c++) {
+        const honest *h = first_of(c, -1);
+        size_t i;
+        if (!h) continue;
+        printf("SEED %u ", c);
+        for (i = 0; i < 32; i++) printf("%02x", h->prev_txid[i]);
+        printf(" %u %llu ", (unsigned)h->prev_vout, (unsigned long long)h->amount);
+        for (i = 0; i < 34; i++) printf("%02x", h->spk[i]);
+        printf(" ");
+        for (i = 0; i < h->len; i++) printf("%02x", h->raw[i]);
+        printf("\n");
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -1011,6 +1099,7 @@ int main(int argc, char **argv)
     vec_load(argv[1]);
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     RUN_COUNTED(honest_rows);
+    seeds();
     RUN_COUNTED(refusals_call);
     RUN_COUNTED(refusals_structure);
     RUN_COUNTED(refusals_path);

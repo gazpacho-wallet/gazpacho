@@ -524,7 +524,7 @@ static gz_twv_verdict verify(const secp256k1_context *ctx, const gz_twv_input *i
         /* to_local's internal key is NUMS (channel.md 4.3): nobody holds its key path */
         if (rule->path == GZ_TWV_PATH_REVOKE_LEAF && memcmp(cb + 1, NUMS, 32) != 0) return GZ_TWV_R_CONTROL;
         /* BIP 68 / BIP 112: the leaf's CSV needs a block lock at least its value, read from the bytes */
-        if (f->leaf_csv && (i0->seq == 0xFFFFFFFFu || f->delay < f->leaf_csv)) return GZ_TWV_R_DELAY;
+        if (f->delay < f->leaf_csv) return GZ_TWV_R_DELAY;   /* d0 is 0 when the lock is disabled */
         if (rule->path == GZ_TWV_PATH_OFFERED_SUCCESS) {
             uint8_t h1[32], h2[20];
             sha(w, i0->wit[1], 32, h1);
@@ -560,10 +560,10 @@ static gz_twv_verdict verify(const secp256k1_context *ctx, const gz_twv_input *i
 
     /* ---- stage 3: amounts ---- */
     f->in_amount = in->prev_amount;
-    for (k = 0; k < t.n_out; k++) {
-        if (t.out[k].value > GZ_TWV_MAX_MONEY) return GZ_TWV_R_AMOUNT;
-        total += t.out[k].value;   /* at most 2 x 21e14: no overflow */
-    }
+    /* One output (stage 1) and an amount of at most 21e6 BTC (the call's
+     * check): an output above it, or above the amount, is refused here, and
+     * the total cannot overflow. */
+    for (k = 0; k < t.n_out; k++) total += t.out[k].value;
     f->out_total = total;
     if (total > in->prev_amount) return GZ_TWV_R_AMOUNT;
     f->fee = in->prev_amount - total;
@@ -574,6 +574,7 @@ static gz_twv_verdict verify(const secp256k1_context *ctx, const gz_twv_input *i
     /* Bitcoin Core rounds the floor's fee up: ceil(rate x vsize / 1000) */
     min_fee = floor_rate > (UINT64_MAX - 999u) / f->vsize ? UINT64_MAX : (floor_rate * f->vsize + 999u) / 1000u;
     below = f->fee < min_fee;
+    f->below_floor = (uint8_t)below;
 
     /* ---- stage 4: the signature ---- */
     {

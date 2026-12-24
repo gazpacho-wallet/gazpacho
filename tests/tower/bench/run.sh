@@ -11,7 +11,7 @@
 # node is started here with its own data folder, deleted at the end.
 #
 # Knobs (environment): REPS (31), THREADS (1,2,4), JOBS (2), SEND_N (10000),
-# MEM_BIG (1000000), SKIP_CHECK=1, SKIP_SEND=1, SKIP_MEM=1, MAX_LOAD (9: wait while the
+# MEM_BIG (1000000), SKIP_CHECK=1, SKIP_VERIFY=1, VERIFY_CALLS (20000), SKIP_SEND=1, SKIP_MEM=1, MAX_LOAD (9: wait while the
 # 1-minute load is at or above it).
 # Never run by CTest or CI: the option is OFF by default and nothing here is
 # an add_test.
@@ -49,7 +49,7 @@ steal_now() {   # steal % over one second, machine-wide
 wait_load
 mkdir -p "$BUILD"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DGZ_TOWER_BENCH=ON >/dev/null 2>&1
-cmake --build "$BUILD" -j "$JOBS" --target bench_tower_check bench_tower_send >/dev/null
+cmake --build "$BUILD" -j "$JOBS" --target bench_tower_check bench_tower_send bench_tower_verify >/dev/null
 CHECK=$BUILD/tests/tower/bench/bench_tower_check
 SEND=$BUILD/tests/tower/bench/bench_tower_send
 
@@ -71,6 +71,13 @@ SEND=$BUILD/tests/tower/bench/bench_tower_send
 if [ "${SKIP_CHECK:-0}" != 1 ]; then
   wait_load
   "$CHECK" --reps "$REPS" --threads "$THREADS" >> "$OUT"
+fi
+
+# T-1, the rung verifier (gazpacho/tower_verify.h): worst case per call by class.
+if [ "${SKIP_VERIFY:-0}" != 1 ]; then
+  wait_load
+  { echo; echo "## (1b) The rung verifier (T-1), per class"; echo; } >> "$OUT"
+  "$BUILD/tests/tower/bench/bench_tower_verify" --calls "${VERIFY_CALLS:-20000}" >> "$OUT"
 fi
 
 if [ "${SKIP_MEM:-0}" != 1 ]; then

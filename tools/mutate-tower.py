@@ -14,6 +14,11 @@ does not compile is reported apart, since it tests nothing. Mutants are
 compiled with warnings off (-w): a mutant that leaves a parameter unused, for
 example, builds here although the project's GZ_WERROR build would refuse it.
 
+The rung verifier's mutants (tests/tower/tower_mutants.d/verify.txt, the
+folder read after the list) are caught by test_tower_verify, which links the
+channel's builders and the member's signer from the build directory (build
+test_tower_verify there) and runs only for core/tower/verify.c's mutants.
+
 The tower links libsecp256k1 and libsodium: point GZ_BUILD at a configured
 build directory (--build DIR, or GZ_BUILD; else build-rel next to the
 repository, or ./build) whose _deps and libsodium trees hold them; building
@@ -37,9 +42,11 @@ import mutant_lists  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = os.path.join(ROOT, "tests", "tower", "tower_mutants.txt")
 # tests/program: keys_vectors.h, which the member's tests include (tw_member_sg.h).
-TREES = ["core/tower", "program/tower", "tests/tower", "ports/net", "signer", "tests/program"]
+TREES = ["core/tower", "program/tower", "tests/tower", "ports/net", "signer", "tests/program", "tests/channel"]
+# tests/check.h: the plain checks test_tower_verify includes ("../check.h").
+FILES = ["tests/check.h"]
 LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c", "wire.c",
-                                   "serve.c")] + ["signer/tower.c", "signer/tests/tw_test_keys.c"]
+                                   "serve.c", "verify.c")] + ["signer/tower.c", "signer/tests/tw_test_keys.c"]
 # The member's side signs through the wallet signer's session keys
 # (signer-process.md 5.9): its tests also compile member.c and link the
 # wallet signer and what it needs, prebuilt in the build directory (signer/
@@ -48,7 +55,15 @@ MEMBER = ["core/tower/member.c"]
 MEMBER_TESTS = ("member", "serve")
 DROP = ("libgazpacho_tower.a", "libgazpacho_tower_member.a", "libgazpacho_signer_tower.a",
         "libgazpacho_signer_tower_test_keys.a", "libgazpacho_tower_link.a")
-TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
+# The rung verifier (T-1, core/tower/verify.c) is called by test_tower_verify
+# alone, which builds its honest rungs with the channel's builders and the
+# member's signer (the two-party simulator): it links those prebuilt from the
+# build directory, as the member's tests do, takes the channel vectors as its
+# argument, and runs first and only for verify.c's mutants (and the baseline),
+# since no other test calls the verifier and the verifier calls no other file.
+VERIFY = ("verify", "tests/tower/test_tower_verify.c", "verify")
+VERIFY_FILE = "core/tower/verify.c"
+TESTS = [VERIFY, ("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
          ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
          ("rev2nd184", "tests/tower/test_rev2nd184.c", True), ("wire", "tests/tower/test_tower_wire.c", False),
          ("vectors", "tests/tower/test_tower_vectors.c", False), ("member", "tests/tower/test_tower_member.c", False),
@@ -75,13 +90,14 @@ def deps(build):
     sys.exit("mutate-tower: no build directory with libsecp256k1.a and libsodium.a (set GZ_BUILD)")
 
 
-def signer_libs(build):
-    """The libraries test_tower_member links beyond the tower's own sources,
-    read from CMake's link line in the build directory, as absolute paths."""
+def signer_libs(build, target="test_tower_member"):
+    """The libraries TARGET (test_tower_member, test_tower_verify) links
+    beyond the tower's own sources, read from CMake's link line in the build
+    directory, as absolute paths."""
     for b in (build, os.environ.get("GZ_BUILD", ""), os.path.join(os.path.dirname(ROOT), "build-rel"),
               os.path.join(ROOT, "build")):
         d = os.path.join(b, "tests", "tower") if b else ""
-        link = os.path.join(d, "CMakeFiles", "test_tower_member.dir", "link.txt") if d else ""
+        link = os.path.join(d, "CMakeFiles", target + ".dir", "link.txt") if d else ""
         if link and os.path.exists(link):
             with open(link) as f:
                 words = f.read().split()
@@ -90,7 +106,7 @@ def signer_libs(build):
                    if (w.startswith("-l") or w.endswith((".a", ".so")) or ".so." in os.path.basename(w))
                    and os.path.basename(w) not in DROP]
             return ["-Wl,--start-group"] + out + ["-Wl,--end-group"]
-    sys.exit("mutate-tower: no build directory with test_tower_member's link line (build test_tower_member)")
+    sys.exit("mutate-tower: no build directory with %s's link line (build %s)" % (target, target))
 
 
 def signer_incs():
@@ -137,6 +153,8 @@ def run_one(mutant, inc, libs, slibs):
     try:
         for t in TREES:
             shutil.copytree(os.path.join(ROOT, t), os.path.join(work, t))
+        for f in FILES:
+            shutil.copy(os.path.join(ROOT, f), os.path.join(work, f))
         if path is not None:                        # None: the baseline, the code as it is
             target = os.path.join(work, path)
             with open(target) as f:
@@ -146,6 +164,8 @@ def run_one(mutant, inc, libs, slibs):
             with open(target, "w") as f:
                 f.write(text)
         for test, source, store in TESTS:
+            if store == "verify" and path is not None and path != VERIFY_FILE:
+                continue
             exe = os.path.join(work, "t_" + test)
             cmd = [CC, "-std=c11", "-O1", "-w", "-I" + os.path.join(work, "core/tower/include"),
                    "-I" + os.path.join(work, "signer/include"), "-I" + os.path.join(work, "signer/tests"),
@@ -154,17 +174,21 @@ def run_one(mutant, inc, libs, slibs):
             cmd += [os.path.join(work, s) for s in LIB]
             if test in MEMBER_TESTS:
                 cmd += [os.path.join(work, s) for s in MEMBER] + slibs["inc"]
+            if store == "verify":
+                cmd += slibs["inc"] + ["-I" + os.path.join(work, "tests/channel")]
             if store is True:
                 cmd.append(os.path.join(work, "program/tower/twstore.c"))
             if store == "link":
                 cmd += ["-I" + os.path.join(work, "ports/net"), "-D_GNU_SOURCE"] + [os.path.join(work, s) for s in LINK]
-            cmd += [os.path.join(work, source), "-o", exe] + (slibs["libs"] if test in MEMBER_TESTS else []) + libs + \
+            cmd += [os.path.join(work, source), "-o", exe] + (slibs["libs"] if test in MEMBER_TESTS else []) + \
+                (slibs["verify"] if store == "verify" else []) + libs + \
                 ["-lpthread"] + (["-lcrypto"] if store == "link" else [])
             built = subprocess.run(cmd, capture_output=True, text=True)
             if built.returncode != 0:
                 return name, "NO-COMPILE", "%s: %s" % (test, first_error(built.stderr))
             try:
-                ran = subprocess.run([exe], capture_output=True, timeout=LIMIT, cwd=work)
+                argv = [exe] + ([os.path.join(work, "tests/channel/vectors.txt")] if store == "verify" else [])
+                ran = subprocess.run(argv, capture_output=True, timeout=LIMIT, cwd=work)
                 if ran.returncode != 0:
                     return name, "caught", test
             except subprocess.TimeoutExpired:
@@ -199,7 +223,7 @@ def main():
         print("%d mutants: %d apply, %d do not" % (len(mutants), len(mutants) - bad, bad))
         return 1 if bad else 0
     inc, libs = deps(build)
-    slibs = {"libs": signer_libs(build), "inc": signer_incs()}
+    slibs = {"libs": signer_libs(build), "inc": signer_incs(), "verify": signer_libs(build, "test_tower_verify")}
     # The unmutated code must build and pass every test, or every verdict
     # below is the runner's, not a mutant's (27 to 29 of 66 once "did not
     # compile" for a header the runner did not copy).

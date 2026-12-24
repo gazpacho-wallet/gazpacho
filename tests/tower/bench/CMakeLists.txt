@@ -15,3 +15,9 @@ target_include_directories(bench_tower_send PRIVATE ${CMAKE_SOURCE_DIR}/program/
 target_link_libraries(bench_tower_send PRIVATE gazpacho_tower gazpacho_chain gazpacho_signer_bench_keys
                       OpenSSL::Crypto Threads::Threads)
 target_compile_options(bench_tower_send PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# T-1: the rung verifier's cost per class (gazpacho/tower_verify.h), each call timed alone.
+add_executable(bench_tower_verify bench_tower_verify.c)
+target_link_libraries(bench_tower_verify PRIVATE gazpacho_tower gazpacho_signer_bench_keys OpenSSL::Crypto)
+# bench_common.h is a header of static helpers; this benchmark uses its timing ones only.
+target_compile_options(bench_tower_verify PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)

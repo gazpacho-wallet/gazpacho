@@ -76,3 +76,15 @@ target_link_libraries(test_tower_verify PRIVATE gazpacho_tower gazpacho_channel 
 target_include_directories(test_tower_verify PRIVATE ${CMAKE_SOURCE_DIR}/tests/channel)
 target_compile_options(test_tower_verify PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME tower_verify COMMAND test_tower_verify ${CMAKE_SOURCE_DIR}/tests/channel/vectors.txt)
+# T-1's fuzz target: with -DGZ_LIBFUZZER=ON linked with libFuzzer
+# (tools/run-fuzz.sh, corpus fuzz/corpus/tower_verify), else the plain
+# driver (tests/net/fuzz_main.c) as a CTest test.
+if(GZ_LIBFUZZER)
+  add_executable(fuzz_tower_verify fuzz_tower_verify.c)
+  target_link_options(fuzz_tower_verify PRIVATE -fsanitize=fuzzer)
+else()
+  add_executable(fuzz_tower_verify fuzz_tower_verify.c ${CMAKE_SOURCE_DIR}/tests/net/fuzz_main.c)
+  add_test(NAME tower_verify_fuzz COMMAND fuzz_tower_verify 100000)
+endif()
+target_link_libraries(fuzz_tower_verify PRIVATE gazpacho_tower)
+target_compile_options(fuzz_tower_verify PRIVATE ${GZ_NEW_CODE_WARNINGS})
