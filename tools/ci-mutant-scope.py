@@ -1,44 +1,38 @@
 #!/usr/bin/env python3
-"""Which merge queue changes the mutation suites of .github/workflows/ci.yml
-must see; docs/notes/ci.md, "Path-scoped mutation suites".
+"""Which changes the mutation suites of .github/workflows/ci.yml must see, in a merge group or a full-ci pull
+request; docs/notes/ci.md, "Path-scoped mutation suites".
 
     python3 -I tools/ci-mutant-scope.py derive SOURCE-DIR [--deps DIR] [--write]
     python3 -I tools/ci-mutant-scope.py check SOURCE-DIR [--deps DIR]
+    python3 -I tools/ci-mutant-scope.py cmake-diff REPO BASE HEAD SUITE[,SUITE] [--output FILE] [--deps DIR]
 
-A suite (the node mutants, tools/mutate-node.py; the signer mutants,
-tools/mutate-signer.py) can only change its verdict when a file its run
-depends on changes: a file a mutant targets, a file compiled or included
-into a test target it builds, or a file a test it runs reads. Its scope is
-the set of folders holding those files: a changed file is in scope when
-the folder it sits in is listed (that folder only, not its subfolders; a
-new file beside the listed ones is in scope too, and a file in a new
-subfolder can only reach the suite through a CMake change, which runs
-every suite, or through an #include in a file that is in scope, and the
-check below then fails until its folder is listed). tools/mutant-scope.json holds each suite's
-scope; tools/ci-changes.py reads it, adds the folders of the files the
-suite's mutant list targets at that commit, and runs the suite in a merge
-group only when a changed file is under one of them. Anything that can
-change every suite (CI, tools/, CMake, a shared header, a mutant list)
-runs every suite there.
+A suite (the node mutants, tools/mutate-node.py; the signer mutants, tools/mutate-signer.py) can only change
+its verdict when a file its run depends on changes: a file a mutant targets, a file compiled or included into
+a test target it builds, a file a test it runs reads, or a tools/ file its run uses. tools/mutant-scope.json
+holds each suite's scope (folders, matched by the folder a changed file sits in, that folder only; and
+files, tools/ matched file by file) and "none", the folders and tools/ files no suite needs.
+tools/ci-changes.py reads it, adds what the suite's mutant list targets at that commit, and runs a suite only
+when a changed file is in its scope; a changed file in no scope and not under none (a new folder or tool)
+runs every suite, and so do CI's own files, the scoping, imported and core code. CMake code runs a suite
+unless cmake-diff shows the suite's build is the same at both commits.
 
-derive configures SOURCE-DIR in a throwaway build folder as the mutation
-tools do (Release, GZ_MUTATION_BUILD), with CMake's file API, and walks
-CMake's own target graph from each suite's test targets: every target they
-link, every source of those, every header those sources include (quoted or
-angled, resolved against the file's folder and the target's include
-folders, followed to the end), plus the files the tools hand their tests
-(RUNTIME_INPUTS) and the tools' own Python tests. It prints the scope, or
-with --write stores it in tools/mutant-scope.json. --deps DIR is a build's
-FetchContent folder (its _deps): the dependencies' sources are taken from
-there, so nothing is downloaded.
+derive configures SOURCE-DIR in a throwaway build folder as the mutation tools do (Release,
+GZ_MUTATION_BUILD), with CMake's file API, and walks CMake's own target graph from each suite's test targets:
+every target they link, every source of those, every header those sources include (quoted or angled,
+resolved against the file's folder and the target's include folders, followed to the end, with every
+folder an include was looked up in), plus the files the tools hand their tests (RUNTIME_INPUTS), the tools'
+own Python tests, the non-CMake files CMake reads, and the tools/ files the run names. It prints the scope,
+or with --write stores it in tools/mutant-scope.json. --deps DIR is a build's FetchContent folder (its
+_deps): the dependencies' sources are taken from there, so nothing is downloaded.
 
-check (CTest ci_mutant_scope, on a plain build) derives again and fails if
-any derived folder is outside the committed scope, if the committed scope
-names a suite target the tools no longer build or misses one they do, or if
-a file the tools hand their tests is outside it. A change that adds a
-dependency changes CMake, so it runs every suite anyway, and this check then
-makes it bring the scope up to date in the same change. Standard library
-only (and cmake for derive and check).
+check (CTest ci_mutant_scope, on a plain build) derives again and fails if any derived folder or file is
+outside the committed scope or listed under none, if the committed scope names a suite target the tools no
+longer build or misses one they do, if a file the tools hand their tests is outside it, or if a tracked
+file under core/, signer/, wallet/, ports/ or program/ is in no suite's folders and not under none.
+
+cmake-diff (ci.yml's "which mutation suites a CMake change reaches") compares each named suite's build at
+two commits (see "CMake changes" below) and writes SUITE_cmake=same or differs; any error is "differs".
+Standard library only (and cmake and git for derive, check and cmake-diff).
 """
 import glob
 import importlib.util
