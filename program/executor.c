@@ -2462,6 +2462,11 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
         /* DG-T6a times nothing under a sanitizer or valgrind: the build says
          * which it is (compile-time macros, and valgrind's client request). */
         gzp_log("diag-build checker=%s", gzp_test_checker());
+        /* DG-T6a's code placements: where the code both builds share sits
+         * in its page (the node's entry point; the load address is page
+         * aligned), so the test can check that the offset between the two
+         * builds' shared code moves from placement to placement. */
+        gzp_log("diag-layout node=%llu", (unsigned long long)((uintptr_t)&gz_node_handle % 4096u));
     }
     gzp_log("diag-off-work scopes=%llu log=%llu hash=%llu alloc=%llu syscall=%llu both_log=%llu both_hash=%llu "
             "both_alloc=%llu both_syscall=%llu first=%s first_both=%s",

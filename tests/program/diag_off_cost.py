@@ -10,8 +10,12 @@ GAZPACHO_TEST is the test build with the trace compiled in, run with
 trace hook compiled out (GZP_DIAG_OUT, diag.h). Each may be a comma-separated
 list of the same build at several code placements (program/CMakeLists.txt,
 layout_pad.c.in), the two lists of the same length; round n uses placement
-n mod their number for both. Two checks, on the same runs of the ping
-workload (diag_bench.py), at most ROUNDS rounds (default 24):
+n mod their number for both; the compiled-out build is moved twice as far
+as OFF at each placement, so the offset between the two builds' shared code
+(every library but the program's own) moves too, and the test checks that
+it does (diag-layout: a different offset at each placement). Two checks,
+on the same runs of the ping workload (diag_bench.py), at most ROUNDS
+rounds (default 24):
 
 1. The deterministic guard, exact (no timing). Every hook of the hook surface
    opens a counting scope at its first statement (GZD_HOOK_OUT or
@@ -177,6 +181,7 @@ def main():
     timed = timing == "required"
     diffs = {key: [] for key, _, _ in NAMES}
     measured, scopes, bad, n = 0, {"off": 0, "out": 0}, 0, 0
+    rel = {}  # placement: the offsets (bytes, in a page) of OFF's shared code from compiled out's
     print("at most %d rounds, %d code placements, the two builds at the same time in each; timing %s" %
           (rounds, len(ins), timing), flush=True)
     while n < (rounds if timed else GUARD_ROUNDS):
@@ -188,6 +193,14 @@ def main():
             break
         measured += 1
         bad += guard(n, got, scopes)
+        for role in ("host", "member"):
+            lay = [got[s]["procs"][role]["layout"] for s in ("off", "out")]
+            if None in lay:
+                check(False, "round %d, %s: where the shared code sits reported by both builds (diag-layout)" %
+                      (n, role))
+                bad += 1
+            else:
+                rel.setdefault(n % len(ins), set()).add((lay[0] - lay[1]) % 4096)
         checkers = sorted({p["checker"] or "unreported" for s in ("off", "out") for p in got[s]["procs"].values()})
         if checkers != ["none"]:
             if not check(not timed, "round %d: the processes run under %s%s" % (
@@ -221,6 +234,20 @@ def main():
           "with the mode off, OFF as compiled out: none in the compiled-out hooks, the same as compiled out in the "
           "others; no trace record made" %
           (measured, scopes["off"], scopes["out"]))
+    # The placements must move the two builds' shared code against each other,
+    # not only together (program/CMakeLists.txt): a fixed relative offset is a
+    # fixed bias in every round. One offset per placement, each a different
+    # one. (With clang's 16-byte alignment of the core's code they also take
+    # the four positions in a cache line; gcc aligns those objects to 64
+    # bytes, so there the shared code has the same position in a cache line
+    # in both builds at every placement.)
+    offs = [sorted(rel.get(i, ())) for i in range(len(ins))]
+    single = [o[0] for o in offs if len(o) == 1]
+    check(len(single) == len(ins) and len(set(single)) == len(ins),
+          "the code placements rotate the offset between the two builds' shared code: %s bytes (in a page) at "
+          "placements 0 to %d, %d of them different (%d different in a cache line)" %
+          (", ".join("/".join(str(x) for x in o) or "none" for o in offs), len(ins) - 1, len(set(single)),
+           len({x % 64 for x in single})))
     if not timed:
         print("dg-t6a timing check skipped (%s): the guard ran on %d rounds" % (timing[5:], measured), flush=True)
         return check.result("diag_off_cost", logs)

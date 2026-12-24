@@ -35,6 +35,8 @@ KEYS = ("steps", "step_us", "saves", "save_us", "syncs", "sync_us", "entries")
 QLINE = r"diag-quantiles ((?:\w+=\d+ ?)+)"
 BLINE = r"diag-build checker=(\w+)"
 WLINE = r"diag-off-work ((?:\w+=\d+ ?)+)first=(\S+) first_both=(\S+)"
+# Where the shared code sits in its page (DG-T6a's placements: diag_off_cost.py).
+LLINE = r"diag-layout node=(\d+)"
 
 
 # DG-T6a's per-process location of each quantity (ns): the median, which a
@@ -84,8 +86,9 @@ def run_pings(exe, work, logs, mode, tag, pings=PINGS, ping_ms=5):
                 return None
             for i, key in enumerate(KEYS):
                 tot[key] += int(o.group(i + 1))
-            q, w, b = p.find(QLINE)[1], p.find(WLINE)[1], p.find(BLINE)[1]
+            q, w, b, lo = p.find(QLINE)[1], p.find(WLINE)[1], p.find(BLINE)[1], p.find(LLINE)[1]
             procs_figs[role] = {"q": _fields(q.group(1)) if q else None, "checker": b.group(1) if b else None,
+                                "layout": int(lo.group(1)) if lo else None,
                                 "work": dict(_fields(w.group(1)), first=w.group(2), first_both=w.group(3)) if w else None}
         if tot["steps"] < 100 or tot["saves"] < 20 or tot["syncs"] < 20:
             return None

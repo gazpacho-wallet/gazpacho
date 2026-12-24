@@ -143,9 +143,19 @@ endif()
 # no change to the code (measured: 2.4 % between two placements of the same
 # compiled-out build), and the two builds' code sits at different places, so
 # a single pair carries a fixed placement bias of either sign that no number
-# of rounds removes. The test rotates through the four placements, the same
-# one for both builds in a round, so placement becomes noise of mean about
-# zero instead of a bias (diag_off_cost.py).
+# of rounds removes. The test rotates through the four placements, so
+# placement becomes noise of mean about zero instead of a bias
+# (diag_off_cost.py). The two builds share every library but the program's
+# own, so what a round compares is the shared code at two offsets: moved by
+# the same pad in both, that relative offset would never change (a fixed
+# bias again: the likely cause of +6 % on CI's clang build once PR 211 moved
+# the signing code, about 0 with gcc). The compiled-out build is moved twice as far
+# (2080, 4160 and 6240 bytes), so the offset between the two builds' shared
+# code also steps by 1040 bytes a placement: a quarter page, and with clang
+# (which aligns the core's code to 16 bytes) through all four positions in a
+# cache line; gcc aligns those objects to 64 bytes, so there the shared code
+# keeps one position in a cache line in both builds. Every process logs
+# where its shared code sits (diag-layout), and the test checks the rotation.
 set(GZP_LAYOUT_TEST $<TARGET_FILE:gazpacho-test>)
 set(GZP_LAYOUT_DIAGOUT "")
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
@@ -153,13 +163,17 @@ if(GZ_DIAG_COMPILED_OUT_VARIANT)
   foreach(i 1 2 3)
     math(EXPR GZP_PAD "${i} * 1040")
     configure_file(layout_pad.c.in ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_${i}.c @ONLY)
+    math(EXPR GZP_PAD "${i} * 2080")
+    configure_file(layout_pad.c.in ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_out_${i}.c @ONLY)
     foreach(base gazpacho-test gazpacho-test-diagout)
       if(base STREQUAL "gazpacho-test")
         set(lib gazpacho_program_test)
+        set(pad layout_pad_${i}.c)
       else()
         set(lib gazpacho_program_test_diagout)
+        set(pad layout_pad_out_${i}.c)
       endif()
-      add_executable(${base}-layout${i} main.c ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_${i}.c
+      add_executable(${base}-layout${i} main.c ${CMAKE_CURRENT_BINARY_DIR}/${pad}
                      ${CMAKE_SOURCE_DIR}/tests/program/test_wrap.c)
       target_link_libraries(${base}-layout${i} PRIVATE ${lib})
       target_compile_options(${base}-layout${i} PRIVATE ${GZ_NEW_CODE_WARNINGS})
@@ -404,6 +418,15 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=${GZP_OFF_COST_TIMING} ${GZP_LAYOUT_TEST}
               ${GZP_LAYOUT_DIAGOUT} ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost)
     set_tests_properties(program_diag_off_cost PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # Its placement check's negative test (ENGINEERING-CHECKLIST 6): both lists
+    # the OFF build's four placements, so the two sides move together and the
+    # offset between them stays 0, as when both builds took the same pads;
+    # the test must report it (the guard's four rounds only; nothing timed).
+    add_test(NAME program_diag_off_cost_fixed_placement
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=skip:negative-test ${GZP_LAYOUT_TEST} ${GZP_LAYOUT_TEST}
+              ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost_fixed)
+    set_tests_properties(program_diag_off_cost_fixed_placement PROPERTIES TIMEOUT 300
+      PASS_REGULAR_EXPRESSION "FAIL the code placements rotate the offset between the two builds' shared code: 0, 0, 0, 0 bytes \\(in a page\\) at placements 0 to 3, 1 of them different")
     # Its decision rule on its own: the sign test's bound, the stated
     # false-failure rate and the power, by simulation; no program run.
     add_test(NAME program_diag_off_cost_stats COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost_stats.py)
