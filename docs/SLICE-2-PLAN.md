@@ -505,7 +505,7 @@ Beyond the 35 points, one fact was not verified (S2-D13); S2-D14 is closed.
 ### 7.5 What must change in code, and when
 
 - **Now (Slice 2):** DESIGN-2-BUILD's pieces (its 4.1), SL2-A4, SL2-A7, SL2-B1 to SL2-B9 (SL2-B6c only after Q2), SL2-C1 to SL2-C5, SL2-D1 to SL2-D3, SL2-E1 to SL2-E5, SL2-F3. Of this plan's pieces, none changes existing code's behaviour except the locked state of `local-api.md` 4.7 (SL2-D1); design 2's changes (row 119's flip among them) are DESIGN-2-BUILD's.
-- **Later:** track G (after the owner's answer), track H (before Slice 3's milestone, section 5), multipath (S2-D8), cut-through and chaining (later in 1.0).
+- **Later:** track G (after the owner's answer), track H (before Slice 3's milestone, section 5), multipath (S2-D8), cut-through and chaining (later in 1.0; this contradicts 7.3's "never in 1.0.0", and the owner decides it: ruling 123 of `docs/MILESTONE-PLAN.md` 22, [UNCLEAR] D-slicehomes-23).
 - **Not at all:** the LSP-timeout HTLC rule of superscalar.win (point 14), upstream's 18-block final delta (point 12), `exit.md` 5.6's pre-signed child ladder (S2-D18).
 
 ---
