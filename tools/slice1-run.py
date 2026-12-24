@@ -197,7 +197,8 @@ class SignetChain:
 
 
 class Control:
-    """The walkthrough's control server: POST /fund {address}; GET /fund/ID. It pays only
+    """The walkthrough's control server: POST /fund {address}; GET /fund/ID; on regtest POST /mine
+    {blocks} (1 to 6). It pays only
     the run's own amount (--fund-sat), at most once per interface or API run, and only
     to a request that carries the run's token, as JSON, with no Origin header (no web
     page can make it pay). On signet it pays only through --fund-cmd."""
@@ -231,6 +232,15 @@ class Control:
                     body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 4096)) or b"{}")
                 except ValueError:
                     return self._send(400, {"error": "bad request"})
+                if self.path == "/mine":
+                    # regtest only: blocks on demand, so a screen can be seen counting confirmations up by itself
+                    n = body.get("blocks", 1)
+                    if not hasattr(outer.chain, "mine") or not isinstance(n, int) or not 1 <= n <= 6:
+                        return self._send(400, {"error": "regtest only, 1 to 6 blocks"})
+                    with outer.chain.lock:
+                        outer.chain.mine(n)
+                    outer.log("control: %d block(s) mined on request" % n)
+                    return self._send(200, {"mined": n})
                 if self.path != "/fund" or not re.fullmatch(r"(tb1|bcrt1)[a-z0-9]{20,90}", str(body.get("address", ""))):
                     return self._send(400, {"error": "bad request"})
                 if "sat" in body and body["sat"] != outer.sat:
