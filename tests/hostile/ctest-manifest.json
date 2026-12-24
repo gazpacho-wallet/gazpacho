@@ -243,6 +243,30 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_sweep": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_sweep",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_sweep_signer": {
+   "command": [
+    "${BUILD}/core/exit/test_sweep_build",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_withhold_complete": {
    "command": [
     "${PYTHON}",
