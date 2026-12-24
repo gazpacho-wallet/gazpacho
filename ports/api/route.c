@@ -1338,12 +1338,15 @@ void gz_job_finished(gz_api_server *srv, gz_job *j)
                 gz_jw_init(&w);
                 gz_jw_obj(&w);
                 gz_jw_kbool(&w, "ok", ok);
-                if (ok) gz_jw_kint(&w, "checked_at", now_s);
+                if (ok) gz_jw_kint(&w, "checked_at", pp->a > 0 ? pp->a : now_s);   /* the time the backend saved */
                 gz_jw_end_obj(&w);
                 gz_respond_json(srv, c, 200, &w, NULL);
                 gz_jw_free(&w);
             }
             if (!ok && s) gz_session_end(srv, s);        /* a failed check ends the session (4.9) */
+        } else if (c && pp->result == GZ_API_PPR_NODE_STOPPED) {
+            /* passed, but the backend could not save it (7.5): not said to have passed; the id stays usable */
+            gz_respond_error(srv, c, 503, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
         } else if (c) {
             gz_respond_error(srv, c, 500, "internal", NULL, "{\"ref\":\"check\"}");
         }

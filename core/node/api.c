@@ -581,6 +581,11 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
             c->api.have_lock_after = 1;
         }
         return GZ_OK;
+    case GZ_RECORD_WORDS_CHECKED:
+        /* the backup check that passed (local-api.md 12.3, 7.5): the newest in force */
+        if (!only_fields(b, 0x02u) || !arg(b, 2, 8, &v) || gz_get_u64(v.data) == 0) return GZ_ERR_CORRUPT;
+        c->api.words_checked_at = gz_get_u64(v.data);
+        return GZ_OK;
     case GZ_RECORD_ACTIVITY:
         return gz_act_load(c, rec);
     default:
@@ -1220,6 +1225,25 @@ static gz_status_t cmd_lock_note(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t 
     return result(c, cmd, 200, NULL, NULL, NULL, out);
 }
 
+/* 12.3, 7.5: a passed check of the words, saved before the program answers it (the program compared the words;
+ * this saves the time only). */
+static gz_status_t cmd_words_checked(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    uint8_t *rec = c->api.rec;
+    size_t at = 0;
+    if (!arg(cmd, 12, 8, &v) || gz_get_u64(v.data) == 0) return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    if (gz_rec_put(rec, sizeof c->api.rec, &at, 2, v.data, 8) != GZ_OK) return gz_c_bug(c, ENG_NODE);
+    gz_record_t rr = {GZ_RECORD_WORDS_CHECKED, {rec, at}};
+    gz_action_t a = {.kind = GZ_ACTION_SAVE};
+    a.u.save.records = &rr;
+    a.u.save.n_records = 1;
+    gz_status_t st = gz_action_list_add(out, &a);
+    if (st != GZ_OK) return st;
+    c->api.words_checked_at = gz_get_u64(v.data);
+    return result(c, cmd, 200, NULL, NULL, NULL, out);
+}
+
 gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_status_t st = gz_c_node_bracket_begin(c, out);
@@ -1232,6 +1256,7 @@ gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_actio
     case GZ_CMD_API_SET_CONDITIONS: st = cmd_conditions(c, cmd, out); break;
     case GZ_CMD_API_SET_LOCK_AFTER: st = cmd_set_lock_after(c, cmd, out); break;
     case GZ_CMD_API_LOCK_NOTE: st = cmd_lock_note(c, cmd, out); break;
+    case GZ_CMD_API_WORDS_CHECKED: st = cmd_words_checked(c, cmd, out); break;
     default: st = result(c, cmd, 404, "unknown_command", NULL, NULL, out); break;
     }
     if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);
