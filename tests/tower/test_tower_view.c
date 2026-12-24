@@ -131,7 +131,7 @@ static void test_view_tick_work(void)
 {
     gz_twv v;
     uint32_t i, wrong = 0;
-    uint8_t id[32], by[32], got[32];
+    uint8_t id[32], by[32], got[32], *ids;
     static const uint8_t r[4] = {9, 9, 9, 9};
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -144,19 +144,31 @@ static void test_view_tick_work(void)
         gz_twv_note_seen(&v, id, 1000 + i % 100, r, 4);
         gz_twv_note_spend(&v, id, i & 3, by, GZ_TW_HEIGHT_MEMPOOL, r, 4);
     }
+    /* the ids are hashed before the clock starts: at -O0 their SHA-256s
+     * alone took most of the budget, which timed the test, not the view */
+    ids = malloc((size_t)VIEW_N * 64);
+    CHECK(ids != NULL);
+    if (!ids) {
+        gz_twv_free(&v);
+        return;
+    }
+    for (i = 0; i < VIEW_N; i++) {
+        id_of(i, 't', ids + (size_t)i * 64);
+        id_of(i, 's', ids + (size_t)i * 64 + 32);
+    }
     if (!instrumented()) alarm(10);
     for (i = 0; i < VIEW_N; i++) {
         const uint8_t *raw = NULL;
         size_t len = 0;
         uint32_t q = (i * 7919u) % VIEW_N;   /* not in the order noted */
-        id_of(q, 't', id);
-        id_of(q, 's', by);
-        if (gz_twv_tx(&v, id, &raw, &len) != 1000 + q % 100 || len != 4) wrong++;
-        if (gz_twv_spender(&v, id, q & 3, got, &raw, &len) != GZ_TW_HEIGHT_MEMPOOL || memcmp(got, by, 32) != 0)
+        const uint8_t *qid = ids + (size_t)q * 64, *qby = qid + 32;
+        if (gz_twv_tx(&v, qid, &raw, &len) != 1000 + q % 100 || len != 4) wrong++;
+        if (gz_twv_spender(&v, qid, q & 3, got, &raw, &len) != GZ_TW_HEIGHT_MEMPOOL || memcmp(got, qby, 32) != 0)
             wrong++;
     }
     alarm(0);
     CHECK_EQ(wrong, 0);
+    free(ids);
     gz_twv_free(&v);
 }
 
