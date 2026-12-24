@@ -1260,7 +1260,7 @@ jobs:
         run: python3 -I tools/signer-vectors.py --check signer/tests/vectors.txt
 
   # The composite node's mutants (tests/node/mutants.txt, tools/mutate-node.py),
-  # in twelve shards: each mutant must be killed by a node test, or triaged in the
+  # in twenty shards: each mutant must be killed by a node test, or triaged in the
   # list with a reason. Not required for merging; "node mutants" below is.
   # The shards are split by measured time (tools/node-mutant-weights.json,
   # longest first to the least loaded shard; tools/time_shards.py), not every
@@ -1271,8 +1271,17 @@ jobs:
   # were eight. With eight, the weights measured again (runs 50178184606 and
   # 50188082228) put 40 minutes in each shard and shards took up to 57, then
   # one passed 60 in the queue (2026-12-17): twelve, about 27 minutes each.
+  # By 2026-12-23 the weights were stale (they said 30.5 minutes a shard; the
+  # shards' mutants took 32 to 57) and two shards hit 60 in the queue. In the
+  # 21 runs to then a mutant's time is mostly its tests, not its rebuild: one
+  # killed by the first test takes about 6 s, a survivor (every test) about
+  # 68 s. Re-measured (8 runs, median): 503 minutes in all; the slowest runner
+  # took 1.42 times the weights, setup up to 4.5 minutes. Twenty shards put
+  # 25.2 minutes in each: about 40 at worst (two thirds of 60), 27 usually.
+  # The count is in four places (the name, the matrix, --shard and the
+  # manifest count below); the test node_mutant_shards checks they agree.
   node-mutants-shard:
-    name: node mutants (shard ${{ matrix.shard }} of 12)
+    name: node mutants (shard ${{ matrix.shard }} of 20)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1288,7 +1297,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1299,7 +1308,7 @@ jobs:
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "node mutants", which checks that the shards
         # ran each listed mutant once.
-        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/12 --manifest node-mutants-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/20 --manifest node-mutants-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1355,7 +1364,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The stable name for the twelve node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the twenty node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:
@@ -1419,13 +1428,13 @@ jobs:
       - name: Every listed node mutant ran exactly once
         if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
-        # list at this commit, shards 0 to 11 once each, and between them each
+        # list at this commit, shards 0 to 19 once each, and between them each
         # mutant run once (tools/mutate-node.py --check-manifests). A shard
         # missing, a mutant run twice or not at all, or a selection that is
         # not the list fail the check.
         run: |
           set -- manifests/node-mutants-manifest-*.json
-          [ "$#" = 12 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 12"; exit 1; }
+          [ "$#" = 20 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 20"; exit 1; }
           python3 -I tools/mutate-node.py --check-manifests . "$@"
 
   # The stable name for the three signer mutant shards: like "valgrind", it passes only if every one
