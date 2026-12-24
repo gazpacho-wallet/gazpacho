@@ -61,7 +61,7 @@ MUTANTS = [
     ("el-last-shape", E, " || !last_shape(id, &last))", ")"),
     ("el-last-shape-eq", E, "if (memcmp(p->nodes[k], h, GZ_HASH_LEN) != 0) return false; /* a real right neighbour */", "(void)0;"),
     ("el-depth-floor", E, "if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_BAD_PROOF; /* fewer than the depth says */", "if (r == GZ_CHAIN_NOT_FOUND) { lo = 0; hi = 1; }"),
-    ("el-coinbase-branch", E, "  if (!gz_merkle_verify(cb, &proof, header)) return GZ_CHAIN_BAD_PROOF;\n", ""),
+    ("el-coinbase-branch", E, "  if (!gz_merkle_verify(cb, &proof, header)) return GZ_CHAIN_BAD_PROOF;\n  uint32_t d = proof.depth", "  uint32_t d = proof.depth"),
     ("el-count", E, "    count = lo + 1;", "    count = lo;"),
     ("el-tls-rule", E, "  if (!cfg->tls && !gz_host_is_loopback(host)) return GZ_CHAIN_INVALID_ARG;\n", ""),
     ("el-fetch-txid", E, "memcmp(check, txid, GZ_HASH_LEN) != 0) {\n    /* what was decoded", "0) {\n    /* what was decoded"),
@@ -156,6 +156,14 @@ TRIAGE = {
     "el-tip-pow": "equivalent since piece 2: the tip must then equal a held header or the last of the headers "
                   "fetched up to it (el_chain_sync), each of which met its proof of work",
     "el2-connect-pow": "equivalent: as el-tip-pow, for the tip read on connection",
+    "el-header-pow": "equivalent since piece 2: every header read by blockchain.block.header is then held by "
+                     "its hash to a header of the held chain, the checkpoint or the genesis block (el_header, "
+                     "el_chain_down, el_genesis_check), each of which met its proof of work or is fixed",
+    "el-above-tip": "equivalent since piece 2: el_header, called next with the same tip, refuses a height "
+                    "above it (GZ_CHAIN_NOT_FOUND, which this caller reads as GZ_CHAIN_MALFORMED, the same "
+                    "result); kept as the early refusal",
+    "pa2-headers-len": "equivalent: gz_hex_decode is then given exactly n headers' room, so a longer hex "
+                       "fails it and a shorter one decodes short (got != n * 80): both still malformed",
     "el2-depth-pinned": "equivalent: a branch of another depth that reaches the root needs a 64-byte "
                         "transaction (refused by gz_txid_from_raw, which hashes every txid used here) or a "
                         "SHA-256d collision; kept as the leaf rule in its own words",

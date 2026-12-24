@@ -1061,6 +1061,10 @@ static void branch_json(int branch, uint32_t height, int pos, bool flip, char *o
   snprintf(out + at, cap - at, "]");
 }
 
+static void lie_coin(fe_server *s, const uint8_t *script, size_t script_len, const uint8_t txid[GZ_HASH_LEN],
+                     uint32_t vout, uint64_t value, int32_t height);
+static void serve_raw(fe_server *s, int tx);
+
 static void test_each_check(test_state *T) {
   char line[4096], br[2048], t1[65], t2[65];
   gz_chain_output outs[8];
@@ -1139,6 +1143,54 @@ static void test_each_check(test_state *T) {
   F.a.graft_height = 3;
   memcpy(F.a.graft, blk(1, 5)->header, GZ_HEADER_LEN);
   CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_BAD_PROOF);
+  gz_chain_destroy(&c);
+
+  /* Kills el-merkle-verify: the transaction's own branch is wrong, the
+   * coinbase's (which pins the depth) is good */
+  setup();
+  F.a.bad_tx_merkle = true;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_BAD_PROOF);
+  CHECK(st.state == GZ_TX_UNKNOWN);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0);
+  gz_chain_destroy(&c);
+
+  /* Kills el-vcache-block: X5 checked in A's block 5, then a reorganisation
+   * to B (more work), and the server still places X5 at height 5, where B's
+   * block does not hold it: the cached check names A's block and is not
+   * reused, and the server has no branch for it there */
+  setup();
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.x5), &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 5 && memcmp(st.block_hash, blk(0, 5)->id, GZ_HASH_LEN) == 0);
+  F.a.branch = 1;
+  F.a.tip = 7;
+  gz_chain_tip tip;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  {
+    static const uint8_t filler0[2] = {0x01, 0x01}; /* X5's output script */
+    lie_coin(&F.a, filler0, sizeof filler0, id_of(F.x5), 0, 1000, 5);
+    serve_raw(&F.a, F.x5);
+  }
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.x5), &st), GZ_CHAIN_MALFORMED);
+  CHECK(st.state == GZ_TX_UNKNOWN);
+  gz_chain_destroy(&c);
+
+  /* Kills el-drop-after-error: a reply under another id ends the connection */
+  setup();
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  F.a.fault = FE_WRONG_ID;
+  F.a.fault_method = "blockchain.transaction.get";
+  F.a.fault_times = 1;
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_MALFORMED);
+  {
+    gz_electrum_state es;
+    CHECK(gz_electrum_get_state(&c, &es) && !es.connected && es.connections == 1);
+  }
+  F.a.fault = FE_NONE;
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_OK);
   gz_chain_destroy(&c);
 
   /* Kills el-above-tip: a confirmation above the tip the server announces */
@@ -1487,6 +1539,35 @@ static void test_chain_lies(test_state *T) {
   CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
   CHECK(tip.height == 0);
   gz_chain_destroy(&c);
+  /* ... and a script asked first: the connection itself fails, nothing sent */
+  setup();
+  F.a.tip_lie = true;
+  memcpy(F.a.graft, blk(1, 6)->header, GZ_HEADER_LEN);
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0 && !asked_scripts(&F.a));
+  gz_chain_destroy(&c);
+
+  /* a header in the middle of the chain below its own target, every header
+   * after it relinked and meeting its own: Kills el2-headers-pow */
+  setup();
+  {
+    fw_block *b3 = &F.w.blk[F.w.chain[0][3]];
+    fw_weaken(b3->header);
+    gz_header_hash(b3->header, b3->id);
+    for (uint32_t h = 4; h <= F.w.top[0]; h++) {
+      fw_block *b = &F.w.blk[F.w.chain[0][h]];
+      memcpy(b->header + 4, F.w.blk[F.w.chain[0][h - 1]].id, GZ_HASH_LEN);
+      for (uint32_t nonce = 0; gz_header_check_pow(b->header, GZ_NET_REGTEST) != GZ_POW_OK; nonce++)
+        for (int k = 0; k < 4; k++) b->header[76 + k] = (uint8_t)(nonce >> (8 * k));
+      gz_header_hash(b->header, b->id);
+    }
+  }
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0 && !asked_scripts(&F.a));
+  gz_chain_destroy(&c);
 
   /* a fork with less work, then with as much, then with more */
   setup();
@@ -1539,6 +1620,15 @@ static void test_chain_lies(test_state *T) {
   CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.x1), &st), GZ_CHAIN_OK); /* block 2, below it */
   CHECK(st.state == GZ_TX_CONFIRMED && st.height == 2 && memcmp(st.block_hash, blk(0, 2)->id, GZ_HASH_LEN) == 0);
   CHECK(gz_electrum_get_state(&c, &es) && es.held_base == 2);
+  /* ... a tip announced at the checkpoint's height that is another block,
+   * with the chain held above it; Kills el2-checkpoint-block */
+  F.a.tip_lie = true;
+  F.a.claim_tip = 3;
+  memcpy(F.a.graft, blk(1, 5)->header, GZ_HEADER_LEN);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(gz_electrum_get_state(&c, &es) && es.held_base == 2 && es.held_top == 6);
+  F.a.tip_lie = false;
+  F.a.claim_tip = 0;
   /* ... a header below it that is not the one the checkpoint names; Kills el2-down-link */
   F.a.graft_height = 1;
   memcpy(F.a.graft, blk(1, 5)->header, GZ_HEADER_LEN);
@@ -1677,6 +1767,9 @@ static void test_error_forms(test_state *T) {
           "\"id\":%ID%,\"jsonrpc\":\"2.0\"}");
   CHECK_RESULT(gz_chain_broadcast(&c, F.w.tx[F.n].raw, F.w.tx[F.n].len, &br), GZ_CHAIN_REJECTED);
   CHECK(strstr(br.reason, "rejected by network rules") != NULL);
+  /* an error object without a message is no error object; Kills pa-error-message */
+  one_bad(&F.a, "blockchain.transaction.get", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"error\":{\"code\":2}}");
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_MALFORMED);
   /* an error object with more than code and message stays refused
    * (D-electrum1-12; no server known sends more) */
   snprintf(line, sizeof line, "%s",

@@ -124,6 +124,7 @@ typedef struct fe_server {
   size_t huge;
   /* lies that are not transport faults */
   bool bad_merkle;           /* flips a byte of every Merkle branch */
+  bool bad_tx_merkle;        /* the same, for get_merkle's branches only (the coinbase's stay good) */
   uint32_t weak_height;      /* not 0: the header there fails its proof of work */
   bool weak_tip;             /* the tip it announces fails its proof of work */
   uint32_t graft_height;     /* not 0: the header there is `graft` (another chain's) */

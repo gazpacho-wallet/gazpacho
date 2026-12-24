@@ -612,7 +612,7 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
     int depth;
     for (int k = 0; k < b->ntx; k++) memcpy(ids[k], s->w->tx[b->tx[k]].id, GZ_HASH_LEN);
     fw_merkle((const uint8_t(*)[GZ_HASH_LEN])ids, b->ntx, pos, br, &depth, NULL);
-    if (s->bad_merkle && depth > 0) br[0][5] ^= 0x40;
+    if ((s->bad_merkle || s->bad_tx_merkle) && depth > 0) br[0][5] ^= 0x40;
     size_t at = (size_t)snprintf(a->text, sizeof a->text, "{\"block_height\":%u,\"merkle\":[", h);
     pos >>= cut;
     for (int k = cut; k < depth; k++) {
