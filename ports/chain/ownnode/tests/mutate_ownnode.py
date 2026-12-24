@@ -5,7 +5,8 @@ Each entry of MUTANTS below is a deliberate small fault in ownnode.c or
 ownnode_parse.c: (NAME, FILE, OLD, NEW). OLD must occur exactly once in
 FILE. Each mutant is applied to a scratch copy of the port (never to the
 source tree), the mutated file is compiled and linked with the rest
-(compiled once), and chain_test_ownnode is run. A mutant the tests do not
+(compiled once), and chain_test_ownnode then chain_test_ownnode_reorg are
+run. A mutant the tests do not
 notice is a survivor; one that does not compile tests nothing and is
 reported apart. TRIAGE holds the survivors examined, with the reason.
 
@@ -25,8 +26,8 @@ ON = os.path.dirname(HERE)
 PORT = os.path.dirname(ON)
 CC = os.environ.get("CC", "cc")
 LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c", "chainw.c"]
-OURS = ["ownnode/ownnode.c", "ownnode/ownnode_parse.c", "ownnode/tests/fake_node.c",
-        "ownnode/tests/test_ownnode.c"]
+MAINS = ["ownnode/tests/test_ownnode.c", "ownnode/tests/test_ownnode_reorg.c"]
+OURS = ["ownnode/ownnode.c", "ownnode/ownnode_parse.c", "ownnode/tests/fake_node.c"] + MAINS
 INC = ["-I", "include", "-I", "ownnode/include"]
 CFLAGS = ["-std=gnu11", "-O1", "-w"]
 
@@ -67,8 +68,29 @@ MUTANTS = [
     ("on-range-limit", O, "  if (*lo <= *hi && *hi - *lo + 1u > b->cfg.max_scan_blocks) {", "  if (0) {"),
     ("on-incomplete", O, "      if (!complete) return needs_other(b, why);\n      return GZ_CHAIN_OK;", "      return GZ_CHAIN_OK;"),
     ("on-memo-active", O, "    if (yes) {\n      f->found = true;\n      f->height = m->height;", "    if (1) {\n      f->found = true;\n      f->height = m->height;"),
-    ("on-memo-miss-top", O, "      if (yes) scan_lo = m->hi + 1u; /* lo..m->hi already read */", "      scan_lo = m->hi + 1u;"),
-    ("on-memo-miss-use", O, "      if (yes) scan_lo = m->hi + 1u; /* lo..m->hi already read */", "      (void)yes;"),
+    # the search walks parent hashes from the call's tip; a miss is reused only under the same hash
+    ("on-walk-parent", O, "    memcpy(cur, blk->header + 4, GZ_HASH_LEN); /* the parent */\n", ""),
+    ("on-walk-stop-hash", O, "    if (stop_hash != NULL && h == stop_h && memcmp(cur, stop_hash, GZ_HASH_LEN) == 0) break;", "    if (stop_hash != NULL && h == stop_h) break;"),
+    ("on-walk-stop-off", O, "    if (stop_hash != NULL && h == stop_h && memcmp(cur, stop_hash, GZ_HASH_LEN) == 0) break;", "    if (0) break;"),
+    ("on-memo-top-hash", O, "        memcpy(m->hi_hash, b->info.best, GZ_HASH_LEN);\n", ""),
+    ("on-memo-reuse-lo", O, "    bool reuse = m != NULL && !m->found && m->lo <= lo;", "    bool reuse = m != NULL && !m->found;"),
+    # a call answers only from a tip seen before and after it (settle)
+    ("on-settle-moved", O, "  if (!same) {\n    *done = false;", "  if (0) {\n    *done = false;"),
+    ("on-settle-onmoved", O, "  if (r == ON_MOVED) {\n    *done = false;\n    return r;\n  }\n", ""),
+    ("on-settle-malformed", O, "      r != GZ_CHAIN_MALFORMED && r != GZ_CHAIN_BAD_PROOF)", "      r != GZ_CHAIN_BAD_PROOF)"),
+    ("on-settle-tries", O, "#define ON_SETTLE_TRIES 4", "#define ON_SETTLE_TRIES 1"),
+    ("on-moving-malformed", O, "  if (!b->tip_moved) return GZ_CHAIN_MALFORMED;\n", ""),
+    ("on-status-reset", O, "    memset(out, 0, sizeof *out);\n    gz_chain_result r = ready(b);\n    if (r != GZ_CHAIN_OK) return r;\n    bool done;\n    r = settle(b, tx_status_try(", "    gz_chain_result r = ready(b);\n    if (r != GZ_CHAIN_OK) return r;\n    bool done;\n    r = settle(b, tx_status_try("),
+    ("on-outspend-reset", O, "    memset(out, 0, sizeof *out);\n    gz_chain_result r = ready(b);\n    if (r != GZ_CHAIN_OK) return r;\n    bool done;\n    r = settle(b, outspend_try(", "    gz_chain_result r = ready(b);\n    if (r != GZ_CHAIN_OK) return r;\n    bool done;\n    r = settle(b, outspend_try("),
+    ("on-raw-giveup-clear", O, "  *len = 0;\n  return moving(b);", "  return moving(b);"),
+    ("on-outputs-giveup-clear", O, "  *count = 0;\n  return moving(b);", "  return moving(b);"),
+    ("on-scan-tip", O, "  if (scan_height != b->info.blocks || memcmp(scan_best, b->info.best, GZ_HASH_LEN) != 0) {", "  if (0) {"),
+    ("on-history-link", O, "    if (h > lo && memcmp(blk->header + 4, parent, GZ_HASH_LEN) != 0) {", "    if (0) {"),
+    ("on-history-tip", O, "    if (h == hi && memcmp(blk->hash, b->info.best, GZ_HASH_LEN) != 0) {", "    if (0) {"),
+    # M1: "no such output" only from an index or a search from block 0
+    ("on-birthday", O, "    if (!b->st.txindex && b->cfg.history_floor > 0) {", "    if (0) {"),
+    ("on-birthday-index", O, "    if (!b->st.txindex && b->cfg.history_floor > 0) {", "    if (b->cfg.history_floor > 0) {"),
+    ("on-birthday-floor", O, "    if (!b->st.txindex && b->cfg.history_floor > 0) {", "    if (!b->st.txindex) {"),
     ("on-txindex-active", O, "    if (!active) return GZ_CHAIN_MALFORMED; /* the index names a block off the chain */\n", ""),
     ("on-txindex-inblock", O, "    if (pos < 0) return GZ_CHAIN_BAD_PROOF; /* the block does not hold it */\n", ""),
     ("on-spend-vout", O, "        if (in->prev_vout == vout && memcmp(in->prev_txid, txid, GZ_HASH_LEN) == 0) {", "        if (memcmp(in->prev_txid, txid, GZ_HASH_LEN) == 0) {"),
@@ -148,14 +170,22 @@ def compile_base(work):
 
 
 def link_and_run(work, objs, out, timeout):
-    r = subprocess.run([CC] + objs + ["-o", out, "-lcrypto", "-lpthread"], capture_output=True, text=True)
-    if r.returncode != 0:
-        return "NOLINK"
-    try:
-        t = subprocess.run([out], cwd=work, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return "KILLED"  # a hang is noticed: ctest's limit would fail it
-    return "SURVIVED" if t.returncode == 0 else "KILLED"
+    """Each test program (chain_test_ownnode, then chain_test_ownnode_reorg);
+    killed as soon as one fails."""
+    mains = [m.replace("/", "_") + ".o" for m in MAINS]
+    for i, main_obj in enumerate(mains):
+        mine = [o for o in objs if not any(o.endswith(m) for m in mains) or o.endswith(main_obj)]
+        exe = "%s.%d" % (out, i)
+        r = subprocess.run([CC] + mine + ["-o", exe, "-lcrypto", "-lpthread"], capture_output=True, text=True)
+        if r.returncode != 0:
+            return "NOLINK"
+        try:
+            t = subprocess.run([exe], cwd=work, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "KILLED"  # a hang is noticed: ctest's limit would fail it
+        if t.returncode != 0:
+            return "KILLED"
+    return "SURVIVED"
 
 
 def run_one(base, objs, mutant):
@@ -181,7 +211,7 @@ def run_one(base, objs, mutant):
             return name, "NOCOMPILE"
         key = path.replace("/", "_") + ".o"
         mine = [obj if o.endswith(key) else o for o in objs]
-        return name, link_and_run(base, mine, os.path.join(work, "t"), 120)
+        return name, link_and_run(base, mine, os.path.join(work, "t"), 300)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -209,7 +239,7 @@ def main(argv):
         base = os.path.join(top, "p")
         shutil.copytree(PORT, base, ignore=shutil.ignore_patterns(".mut-*"))
         objs = compile_base(base)
-        if link_and_run(base, objs, os.path.join(base, "unmutated"), 120) != "SURVIVED":
+        if link_and_run(base, objs, os.path.join(base, "unmutated"), 300) != "SURVIVED":
             sys.exit("the unmutated tests do not pass")
         bad = 0
         counts = {}

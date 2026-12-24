@@ -20,6 +20,11 @@
 #define ON_CRED_MAX 512
 #define ON_MEMO 64
 #define ON_RPC_ATTEMPTS_MAX 10
+/* Tries of one call while the chain keeps changing under it. */
+#define ON_SETTLE_TRIES 4
+/* Internal only, never returned by a port call: a try saw two chains (the
+ * node changed branch between two of its requests); settle() tries again. */
+#define ON_MOVED ((gz_chain_result)99)
 
 /* Core's RPC error codes used here (src/rpc/protocol.h). */
 #define RPC_MISC_ERROR (-1)
@@ -37,7 +42,13 @@ typedef struct cache_entry {
 } cache_entry;
 
 /* What a search for a transaction or a spend found, so that a poll reads
- * only the blocks that came since. Keyed by (kind, txid, vout). */
+ * only the blocks that came since. Keyed by (kind, txid, vout).
+ * Found: believed again only while `block` is still the active chain's block
+ * at `height` (and the call settles, see settle()). Not found: the blocks
+ * lo..hi of the chain whose block at hi is `hi_hash` were read, each by the
+ * parent hash in the header of the one above it; used only when a later
+ * search, walking down the same way from its own tip, reaches height hi with
+ * that same hash (a block's hash names all of its ancestors). */
 typedef struct memo {
   bool used;
   int kind; /* MEMO_TX or MEMO_SPEND */
@@ -51,7 +62,7 @@ typedef struct memo {
   uint32_t pos;                  /* the transaction's index in the block */
   uint8_t spender[GZ_HASH_LEN]; /* MEMO_SPEND */
   uint32_t vin;
-  /* not found: the blocks lo..hi were read, hi's hash then */
+  /* not found: the blocks lo..hi under hi_hash were read */
   uint32_t lo, hi;
   uint8_t hi_hash[GZ_HASH_LEN];
 } memo;
@@ -88,6 +99,7 @@ typedef struct on_backend {
   memo memos[ON_MEMO];
   mp_entry *mp;
   size_t mp_n;
+  bool tip_moved; /* this call saw the tip change (settle()) */
 } on_backend;
 
 static const gz_chain_ops ownnode_ops;
@@ -595,15 +607,27 @@ static void search_range(on_backend *b, uint32_t from, uint32_t *lo, uint32_t *h
   }
 }
 
-/* Reads blocks hi down to lo looking for `txid` (MEMO_TX) or for an input
- * spending (txid, vout) (MEMO_SPEND). Kills nothing on a miss. */
-static gz_chain_result scan_blocks(on_backend *b, int kind, const uint8_t txid[GZ_HASH_LEN],
-                                   uint32_t vout, uint32_t lo, uint32_t hi, found *f) {
+/*
+ * Reads the chain the call started from (tip b->info.best at b->info.blocks)
+ * from that tip down to `lo`, looking for `txid` (MEMO_TX) or for an input
+ * spending (txid, vout) (MEMO_SPEND). Each block below the tip is the one its
+ * child's checked header names as parent, so every block read is on that one
+ * chain whatever the node does meanwhile; nothing is asked by height. Stops
+ * without reading further on reaching height `stop_h` with hash `stop_hash`
+ * (non-NULL): the top of a range already read on this same chain.
+ */
+static gz_chain_result scan_chain(on_backend *b, int kind, const uint8_t txid[GZ_HASH_LEN],
+                                  uint32_t vout, uint32_t lo, const uint8_t *stop_hash,
+                                  uint32_t stop_h, found *f) {
   f->found = false;
+  uint32_t hi = b->info.blocks;
   if (lo > hi) return GZ_CHAIN_OK;
+  uint8_t cur[GZ_HASH_LEN];
+  memcpy(cur, b->info.best, GZ_HASH_LEN);
   for (uint32_t h = hi;; h--) {
+    if (stop_hash != NULL && h == stop_h && memcmp(cur, stop_hash, GZ_HASH_LEN) == 0) break;
     const gz_on_block *blk;
-    gz_chain_result r = block_at(b, h, &blk);
+    gz_chain_result r = load_block(b, h, cur, &blk);
     if (r != GZ_CHAIN_OK) return r;
     if (kind == MEMO_TX) {
       long pos = gz_on_block_find(blk, txid);
@@ -629,6 +653,7 @@ static gz_chain_result scan_blocks(on_backend *b, int kind, const uint8_t txid[G
       }
     }
     if (h == lo) break;
+    memcpy(cur, blk->header + 4, GZ_HASH_LEN); /* the parent */
   }
   return GZ_CHAIN_OK;
 }
@@ -698,27 +723,20 @@ static gz_chain_result locate(on_backend *b, int kind, const uint8_t txid[GZ_HAS
     bool complete;
     gz_ownnode_why why;
     search_range(b, from, &lo, &hi, &complete, &why);
-    uint32_t scan_lo = lo;
-    if (m != NULL && !m->found && m->lo <= lo && m->hi <= hi) {
-      bool yes;
-      r = still_active(b, m->hi, m->hi_hash, &yes);
-      if (r != GZ_CHAIN_OK) return r;
-      if (yes) scan_lo = m->hi + 1u; /* lo..m->hi already read */
-    }
-    r = scan_blocks(b, kind, txid, vout, scan_lo, hi, f);
+    /* A miss remembered from lo or lower: the walk stops where it meets it. */
+    bool reuse = m != NULL && !m->found && m->lo <= lo;
+    r = scan_chain(b, kind, txid, vout, lo, reuse ? m->hi_hash : NULL, reuse ? m->hi : 0, f);
     if (r != GZ_CHAIN_OK) return r;
     if (!f->found) {
-      if (m == NULL) m = memo_new(b, kind, txid, vout);
-      m->found = false;
-      m->lo = lo;
-      m->hi = hi;
       if (lo <= hi) {
-        r = get_block_hash(b, hi, m->hi_hash);
-        if (r != GZ_CHAIN_OK) {
-          m->used = false;
-          return r == GZ_CHAIN_NOT_FOUND ? GZ_CHAIN_MALFORMED : r;
-        }
-      } else {
+        /* lo..hi of the chain under the tip just walked from, read now or
+         * before under the same hashes */
+        if (m == NULL) m = memo_new(b, kind, txid, vout);
+        m->found = false;
+        m->lo = lo;
+        m->hi = hi;
+        memcpy(m->hi_hash, b->info.best, GZ_HASH_LEN);
+      } else if (m != NULL) {
         m->used = false;
       }
       if (!complete) return needs_other(b, why);
@@ -751,6 +769,56 @@ static gz_chain_result in_mempool(on_backend *b, const uint8_t txid[GZ_HASH_LEN]
   if (rep.result_len < 2 || rep.result[0] != '{') return GZ_CHAIN_MALFORMED;
   *yes = true;
   return GZ_CHAIN_OK;
+}
+
+/* ---- a call that holds still -----------------------------------------------------------
+ *
+ * A call is many requests, and the node's chain may change between any two.
+ * Each call that reads more than one request's worth of chain state answers
+ * from the tip ready() read (b->info), and before answering reads the tip
+ * again: if it moved, everything is asked again from the new tip (searches
+ * reuse what is still on it), up to ON_SETTLE_TRIES times, then "cannot know
+ * yet" (GZ_CHAIN_UNREACHABLE, why MOVING). So an answer always describes one
+ * chain, the one whose tip was seen both before and after it.
+ */
+
+/* Whether the node's tip is still the one this try started from. */
+static gz_chain_result tip_unchanged(on_backend *b, bool *same) {
+  gz_on_chaininfo ci;
+  gz_chain_result r = get_chaininfo(b, &ci);
+  if (r != GZ_CHAIN_OK) return r;
+  *same = ci.blocks == b->info.blocks && memcmp(ci.best, b->info.best, GZ_HASH_LEN) == 0;
+  return GZ_CHAIN_OK;
+}
+
+/* After one try that returned `r`: *done with the result to give, or not
+ * done (the chain moved, or the try saw it move: try again). Failures of
+ * the connection, the credential or the arguments are given as they are. */
+static gz_chain_result settle(on_backend *b, gz_chain_result r, bool *done) {
+  *done = true;
+  if (r == ON_MOVED) {
+    *done = false;
+    return r;
+  }
+  if (r != GZ_CHAIN_OK && r != GZ_CHAIN_NOT_FOUND && r != GZ_CHAIN_NEEDS_OTHER_SOURCE &&
+      r != GZ_CHAIN_MALFORMED && r != GZ_CHAIN_BAD_PROOF)
+    return r;
+  bool same;
+  gz_chain_result t = tip_unchanged(b, &same);
+  if (t != GZ_CHAIN_OK) return t;
+  if (!same) {
+    *done = false;
+    b->tip_moved = true;
+  }
+  return r;
+}
+
+/* Every try spent: "cannot know yet" while the tip kept moving; a node that
+ * contradicted itself on every try under one unchanged tip is malformed. */
+static gz_chain_result moving(on_backend *b) {
+  if (!b->tip_moved) return GZ_CHAIN_MALFORMED;
+  set_why(b, GZ_OWNNODE_WHY_MOVING, "the chain changed during the call: ask again");
+  return GZ_CHAIN_UNREACHABLE;
 }
 
 /* ---- the port's calls ------------------------------------------------------------------ */
@@ -814,12 +882,10 @@ static gz_chain_result op_block_summary(void *ctx, uint32_t height, gz_block_sum
   return GZ_CHAIN_OK;
 }
 
-static gz_chain_result op_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN], gz_tx_status *out) {
-  on_backend *b = ctx;
-  gz_chain_result r = ready(b);
-  if (r != GZ_CHAIN_OK) return r;
+static gz_chain_result tx_status_try(on_backend *b, const uint8_t txid[GZ_HASH_LEN],
+                                     gz_tx_status *out) {
   bool mp;
-  r = in_mempool(b, txid, &mp);
+  gz_chain_result r = in_mempool(b, txid, &mp);
   if (r != GZ_CHAIN_OK) return r;
   if (mp) {
     out->state = GZ_TX_MEMPOOL;
@@ -840,6 +906,21 @@ static gz_chain_result op_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN], 
   return GZ_CHAIN_OK;
 }
 
+static gz_chain_result op_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN], gz_tx_status *out) {
+  on_backend *b = ctx;
+  b->tip_moved = false;
+  for (int t = 0; t < ON_SETTLE_TRIES; t++) {
+    memset(out, 0, sizeof *out);
+    gz_chain_result r = ready(b);
+    if (r != GZ_CHAIN_OK) return r;
+    bool done;
+    r = settle(b, tx_status_try(b, txid, out), &done);
+    if (done) return r;
+  }
+  memset(out, 0, sizeof *out);
+  return moving(b);
+}
+
 /* Decodes a transaction reply into the caller's buffer and holds it to the
  * txid. */
 static gz_chain_result take_raw(const gz_on_reply *rep, const uint8_t txid[GZ_HASH_LEN],
@@ -856,11 +937,9 @@ static gz_chain_result take_raw(const gz_on_reply *rep, const uint8_t txid[GZ_HA
   return GZ_CHAIN_OK;
 }
 
-static gz_chain_result op_raw_tx(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint8_t *buf,
-                                 size_t cap, size_t *len) {
-  on_backend *b = ctx;
-  gz_chain_result r = ready(b);
-  if (r != GZ_CHAIN_OK) return r;
+static gz_chain_result raw_tx_try(on_backend *b, const uint8_t txid[GZ_HASH_LEN], uint8_t *buf,
+                                  size_t cap, size_t *len) {
+  gz_chain_result r;
   size_t rcap = cap > GZ_TX_CONSENSUS_MAX_BYTES ? GZ_TX_CONSENSUS_MAX_BYTES : cap;
   size_t reply_cap = 2 * rcap + 128;
   uint8_t *rb = malloc(reply_cap);
@@ -902,13 +981,27 @@ done:
   return r;
 }
 
-static gz_chain_result op_merkle_proof(void *ctx, const uint8_t txid[GZ_HASH_LEN],
-                                       gz_merkle_proof *out) {
+static gz_chain_result op_raw_tx(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint8_t *buf,
+                                 size_t cap, size_t *len) {
   on_backend *b = ctx;
-  gz_chain_result r = ready(b);
-  if (r != GZ_CHAIN_OK) return r;
+  b->tip_moved = false;
+  for (int t = 0; t < ON_SETTLE_TRIES; t++) {
+    *len = 0;
+    gz_chain_result r = ready(b);
+    if (r != GZ_CHAIN_OK) return r;
+    bool done;
+    r = settle(b, raw_tx_try(b, txid, buf, cap, len), &done);
+    if (r != GZ_CHAIN_OK) *len = 0;
+    if (done) return r;
+  }
+  *len = 0;
+  return moving(b);
+}
+
+static gz_chain_result merkle_try(on_backend *b, const uint8_t txid[GZ_HASH_LEN],
+                                  gz_merkle_proof *out) {
   found f;
-  r = locate(b, MEMO_TX, txid, 0, b->cfg.history_floor, &f);
+  gz_chain_result r = locate(b, MEMO_TX, txid, 0, b->cfg.history_floor, &f);
   if (r != GZ_CHAIN_OK) return r;
   if (!f.found) return GZ_CHAIN_NOT_FOUND;
   const gz_on_block *blk;
@@ -921,6 +1014,23 @@ static gz_chain_result op_merkle_proof(void *ctx, const uint8_t txid[GZ_HASH_LEN
   p.block_height = f.height;
   *out = p;
   return GZ_CHAIN_OK;
+}
+
+static gz_chain_result op_merkle_proof(void *ctx, const uint8_t txid[GZ_HASH_LEN],
+                                       gz_merkle_proof *out) {
+  on_backend *b = ctx;
+  b->tip_moved = false;
+  for (int t = 0; t < ON_SETTLE_TRIES; t++) {
+    memset(out, 0, sizeof *out);
+    gz_chain_result r = ready(b);
+    if (r != GZ_CHAIN_OK) return r;
+    bool done;
+    r = settle(b, merkle_try(b, txid, out), &done);
+    if (r != GZ_CHAIN_OK) memset(out, 0, sizeof *out);
+    if (done) return r;
+  }
+  memset(out, 0, sizeof *out);
+  return moving(b);
 }
 
 /* gettxout with the mempool: is (txid, vout) an unspent output right now? */
@@ -1018,14 +1128,9 @@ static int output_cmp(const void *x, const void *y) {
   return a->vout < c->vout ? -1 : a->vout > c->vout;
 }
 
-static gz_chain_result op_script_outputs(void *ctx, const uint8_t *script, size_t script_len,
-                                         gz_chain_output *out, size_t cap, size_t *count,
-                                         bool *unconfirmed_differs) {
-  on_backend *b = ctx;
-  (void)unconfirmed_differs; /* one node: always false */
-  if (script_len == 0 || script_len > GZ_SCRIPT_MAX_LEN) return GZ_CHAIN_INVALID_ARG;
-  gz_chain_result r = ready(b);
-  if (r != GZ_CHAIN_OK) return r;
+static gz_chain_result outputs_try(on_backend *b, const uint8_t *script, size_t script_len,
+                                   gz_chain_output *out, size_t cap, size_t *count) {
+  gz_chain_result r;
   size_t lim = cap < GZ_OWNNODE_MAX_ITEMS ? cap : GZ_OWNNODE_MAX_ITEMS;
   char *params = malloc(2 * script_len + 32);
   gz_on_unspent *u = malloc((lim + 1) * sizeof *u);
@@ -1059,6 +1164,11 @@ static gz_chain_result op_script_outputs(void *ctx, const uint8_t *script, size_
   r = gz_on_parse_scan(rep.result, rep.result_len, script, script_len, u, lim, &nu, &scan_height,
                        scan_best);
   if (r != GZ_CHAIN_OK) goto done;
+  /* The scan read the UTXO set at another tip than this try's: ask again. */
+  if (scan_height != b->info.blocks || memcmp(scan_best, b->info.best, GZ_HASH_LEN) != 0) {
+    r = ON_MOVED;
+    goto done;
+  }
   size_t n = 0;
   for (size_t i = 0; i < nu; i++) {
     /* The coin's block, on the chain the node follows now. */
@@ -1067,7 +1177,7 @@ static gz_chain_result op_script_outputs(void *ctx, const uint8_t *script, size_
     if (r == GZ_CHAIN_NOT_FOUND) r = GZ_CHAIN_MALFORMED;
     if (r != GZ_CHAIN_OK) goto done;
     if (u[i].has_block && memcmp(bh, u[i].block_hash, GZ_HASH_LEN) != 0) {
-      r = GZ_CHAIN_MALFORMED; /* a reorganisation during the scan: ask again */
+      r = ON_MOVED; /* a reorganisation during the scan: ask again */
       goto done;
     }
     bool unspent;
@@ -1128,12 +1238,29 @@ done:
   return r;
 }
 
-static gz_chain_result op_script_history(void *ctx, const uint8_t *script, size_t script_len,
-                                         gz_script_history *out) {
+static gz_chain_result op_script_outputs(void *ctx, const uint8_t *script, size_t script_len,
+                                         gz_chain_output *out, size_t cap, size_t *count,
+                                         bool *unconfirmed_differs) {
   on_backend *b = ctx;
+  (void)unconfirmed_differs; /* one node: always false */
   if (script_len == 0 || script_len > GZ_SCRIPT_MAX_LEN) return GZ_CHAIN_INVALID_ARG;
-  gz_chain_result r = ready(b);
-  if (r != GZ_CHAIN_OK) return r;
+  b->tip_moved = false;
+  for (int t = 0; t < ON_SETTLE_TRIES; t++) {
+    *count = 0;
+    gz_chain_result r = ready(b);
+    if (r != GZ_CHAIN_OK) return r;
+    bool done;
+    r = settle(b, outputs_try(b, script, script_len, out, cap, count), &done);
+    if (r != GZ_CHAIN_OK) *count = 0;
+    if (done) return r;
+  }
+  *count = 0;
+  return moving(b);
+}
+
+static gz_chain_result history_try(on_backend *b, const uint8_t *script, size_t script_len,
+                                   gz_script_history *out) {
+  gz_chain_result r;
   uint32_t lo, hi;
   bool complete;
   gz_ownnode_why why;
@@ -1146,10 +1273,22 @@ static gz_chain_result op_script_history(void *ctx, const uint8_t *script, size_
   gz_on_in *coins = malloc(capc * sizeof *coins); /* outpoints paying the script */
   if (coins == NULL) return GZ_CHAIN_NO_MEMORY;
   uint64_t conf = 0, mem = 0;
+  uint8_t parent[GZ_HASH_LEN];
   for (uint32_t h = lo; h <= hi && lo <= hi; h++) {
     const gz_on_block *blk;
     r = block_at(b, h, &blk);
     if (r != GZ_CHAIN_OK) goto done;
+    /* Upward by height, so each block must be the child of the one before
+     * and the last the tip this try started from: one chain, or ask again. */
+    if (h > lo && memcmp(blk->header + 4, parent, GZ_HASH_LEN) != 0) {
+      r = ON_MOVED;
+      goto done;
+    }
+    if (h == hi && memcmp(blk->hash, b->info.best, GZ_HASH_LEN) != 0) {
+      r = ON_MOVED;
+      goto done;
+    }
+    memcpy(parent, blk->hash, GZ_HASH_LEN);
     /* In block order, so a coin made and spent in one block is seen. */
     size_t ii = 0, oi = 0;
     for (uint32_t t = 0; t < blk->n_tx; t++) {
@@ -1201,13 +1340,28 @@ done:
   return r;
 }
 
-static gz_chain_result op_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
-                                   gz_outspend *out) {
+static gz_chain_result op_script_history(void *ctx, const uint8_t *script, size_t script_len,
+                                         gz_script_history *out) {
   on_backend *b = ctx;
-  gz_chain_result r = ready(b);
-  if (r != GZ_CHAIN_OK) return r;
+  if (script_len == 0 || script_len > GZ_SCRIPT_MAX_LEN) return GZ_CHAIN_INVALID_ARG;
+  b->tip_moved = false;
+  for (int t = 0; t < ON_SETTLE_TRIES; t++) {
+    memset(out, 0, sizeof *out);
+    gz_chain_result r = ready(b);
+    if (r != GZ_CHAIN_OK) return r;
+    bool done;
+    r = settle(b, history_try(b, script, script_len, out), &done);
+    if (r != GZ_CHAIN_OK) memset(out, 0, sizeof *out);
+    if (done) return r;
+  }
+  memset(out, 0, sizeof *out);
+  return moving(b);
+}
+
+static gz_chain_result outspend_try(on_backend *b, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                                    gz_outspend *out) {
   bool unspent;
-  r = txout_unspent(b, txid, vout, &unspent);
+  gz_chain_result r = txout_unspent(b, txid, vout, &unspent);
   if (r != GZ_CHAIN_OK) return r;
   if (unspent) return GZ_CHAIN_OK; /* out is cleared: not spent */
   /* Spent in the mempool? */
@@ -1226,7 +1380,7 @@ static gz_chain_result op_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], u
     uint8_t *raw = malloc(GZ_TX_MAX_BYTES);
     if (raw == NULL) return GZ_CHAIN_NO_MEMORY;
     size_t rl;
-    r = op_raw_tx(b, spender, raw, GZ_TX_MAX_BYTES, &rl);
+    r = raw_tx_try(b, spender, raw, GZ_TX_MAX_BYTES, &rl);
     gz_on_block tx;
     if (r == GZ_CHAIN_OK && !gz_on_tx_read(raw, rl, &tx)) r = GZ_CHAIN_MALFORMED;
     free(raw);
@@ -1253,7 +1407,16 @@ static gz_chain_result op_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], u
     r = in_mempool(b, txid, &mp);
     if (r != GZ_CHAIN_OK) return r;
     if (mp) return GZ_CHAIN_MALFORMED; /* in the mempool, its output neither unspent nor spent */
-    return GZ_CHAIN_OK; /* no such output: "not spent", as chain.h says servers answer */
+    /* The output is not in the UTXO set. "No such output" (answered "not
+     * spent", as chain.h says servers answer) is known only when the
+     * transaction is nowhere: from -txindex, or a search from block 0. Else
+     * it may have been made below history_floor and spent since. */
+    if (!b->st.txindex && b->cfg.history_floor > 0) {
+      set_why(b, GZ_OWNNODE_WHY_NO_INDEX,
+              "the output's transaction may be older than history_floor (no -txindex)");
+      return GZ_CHAIN_NEEDS_OTHER_SOURCE;
+    }
+    return GZ_CHAIN_OK;
   }
   const gz_on_block *blk;
   r = load_block(b, made.height, made.block, &blk);
@@ -1273,6 +1436,23 @@ static gz_chain_result op_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], u
   out->height = sp.height;
   memcpy(out->block_hash, sp.block, GZ_HASH_LEN);
   return GZ_CHAIN_OK;
+}
+
+static gz_chain_result op_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                                   gz_outspend *out) {
+  on_backend *b = ctx;
+  b->tip_moved = false;
+  for (int t = 0; t < ON_SETTLE_TRIES; t++) {
+    memset(out, 0, sizeof *out);
+    gz_chain_result r = ready(b);
+    if (r != GZ_CHAIN_OK) return r;
+    bool done;
+    r = settle(b, outspend_try(b, txid, vout, out), &done);
+    if (r != GZ_CHAIN_OK) memset(out, 0, sizeof *out);
+    if (done) return r;
+  }
+  memset(out, 0, sizeof *out);
+  return moving(b);
 }
 
 static void fee_param(uint64_t sat_per_kvb, char *out, size_t cap) {

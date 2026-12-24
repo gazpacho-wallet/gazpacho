@@ -339,6 +339,21 @@ static int spent_in_mempool(const fake_node *f, const uint8_t txid[32], uint32_t
   return -1;
 }
 
+void fn_hook_in(fake_node *f, unsigned k, void (*fn)(fake_node *, void *), void *arg) {
+  f->hook = fn;
+  f->hook_arg = arg;
+  f->hook_at = f->requests + k;
+  f->hook_fired = false;
+}
+
+long fn_confirmed_height(const fake_node *f, int tx) { return confirmed_at(f, tx); }
+
+bool fn_spent_anywhere(const fake_node *f, const uint8_t txid[32], uint32_t vout) {
+  return spent_in_chain(f, txid, vout) || spent_in_mempool(f, txid, vout) >= 0;
+}
+
+bool fn_in_mempool(const fake_node *f, int tx) { return in_mempool_idx(f, tx, NULL); }
+
 /* ---- requests ------------------------------------------------------------------------- */
 
 typedef struct req {
@@ -453,7 +468,12 @@ static void handle(fake_node *f, const req *r, wb *w) {
     unsigned long long h = strtoull(r->params + 1, NULL, 10);
     if (h > f->tip) return err(w, r, -8, "Block height out of range");
     wb_str(w, "\"");
-    wb_hash(w, f->blk[f->active[h]].hash);
+    if (f->lie_count > 0 && h == f->lie_height) {
+      f->lie_count--;
+      wb_hash(w, f->lie_hash);
+    } else {
+      wb_hash(w, f->blk[f->active[h]].hash);
+    }
     wb_str(w, "\"");
   } else if (strcmp(m, "getblockheader") == 0) {
     uint8_t h[32];
@@ -670,6 +690,10 @@ static gz_rpc_io_result fn_post(void *ctx, const gz_rpc_target *target, const ch
   fake_node *f = ctx;
   (void)target;
   f->requests++;
+  if (f->hook != NULL && !f->hook_fired && f->requests == f->hook_at) {
+    f->hook_fired = true;
+    f->hook(f, f->hook_arg);
+  }
   f->last_timeout_ms = timeout_ms;
   *got = 0;
   *status = 0;
@@ -679,6 +703,7 @@ static gz_rpc_io_result fn_post(void *ctx, const gz_rpc_target *target, const ch
   snprintf(f->last_method, sizeof f->last_method, "%s", r.method);
   snprintf(f->last_params, sizeof f->last_params, "%.*s", (int)(r.plen < 255 ? r.plen : 255), r.params);
   f->calls_of[method_index(r.method)]++;
+  if (f->on_method != NULL) f->on_method(f, r.method, f->on_method_arg);
   wb w = {0};
   long st = 200;
   for (size_t i = 0; i < f->n_scripts; i++) {

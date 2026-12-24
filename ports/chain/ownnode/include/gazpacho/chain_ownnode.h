@@ -184,7 +184,8 @@ typedef enum gz_ownnode_why {
   GZ_OWNNODE_WHY_CHAIN = 8,         /* the node is on another chain than the one configured */
   GZ_OWNNODE_WHY_OLD_NODE = 9,      /* the node is older than GZ_OWNNODE_MIN_VERSION */
   GZ_OWNNODE_WHY_NOT_ALLOWED = 10,  /* the node refused the method (rpcwhitelist) */
-  GZ_OWNNODE_WHY_BUSY = 11          /* another UTXO scan is running on the node */
+  GZ_OWNNODE_WHY_BUSY = 11,         /* another UTXO scan is running on the node */
+  GZ_OWNNODE_WHY_MOVING = 12        /* the chain changed during every try of the call: ask again */
 } gz_ownnode_why;
 
 /* What a backend made by gz_ownnode_create knows about its node. */

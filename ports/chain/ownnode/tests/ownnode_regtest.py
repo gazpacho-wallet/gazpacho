@@ -16,7 +16,13 @@ the backend through the real libcurl transport with ownnode_probe:
   5. a wrong cookie: refused (rejected), never "not found";
   6. a pruned node (-prune=1 -fastprune, pruneblockchain): the tip, headers,
      current coins and recent blocks answered; an old block, an old
-     transaction and a script's history: needs-other-source.
+     transaction and a script's history: needs-other-source;
+  7. a reorganisation inside one call: depth 1, 2 and 6, landing before
+     each request of a query in turn (status, outspend, raw bytes, a
+     branch; on a new and on a warm backend), made by the probe itself
+     (invalidateblock, generateblock); every answer after it equal to a
+     fresh backend's, a spent coin never "not spent", a confirmed
+     transaction never "unknown".
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
 
 usage: ownnode_regtest.py OWNNODE_PROBE WORKDIR
@@ -113,6 +119,50 @@ def signed_spend(node, w, txid, vout, value, to):
     s = node.rpc("signrawtransactionwithwallet", raw, wallet=w)
     assert s["complete"]
     return s["hex"]
+
+
+def reorg_injection(exe, bindir, work):
+    n = Node(bindir, os.path.join(work, "reorg"), [])
+    try:
+        w = "r"
+        n.rpc("createwallet", w)
+        mine_to = n.rpc("getnewaddress", "", "bech32", wallet=w)
+        n.rpc("generatetoaddress", 1600, mine_to)
+        coins = sorted((u for u in n.rpc("listunspent", 101, 99999, wallet=w) if u["amount"] == 50),
+                       key=lambda u: -u["confirmations"])
+        used = 0
+        cases, bad, failed_reorgs = 0, [], 0
+        for depth in (1, 2, 6):
+            for query in ("status-x", "outspend-x", "raw-x", "proof-y"):
+                for warm in (0, 1):
+                    for k in range(1, 400):
+                        coin = coins[used]
+                        used += 1
+                        dest = n.rpc("getnewaddress", "", "bech32", wallet=w)
+                        x_hex = signed_spend(n, w, coin["txid"], coin["vout"], 49.9999, dest)
+                        x = n.rpc("decoderawtransaction", x_hex)
+                        spk = n.rpc("getaddressinfo", dest, wallet=w)["scriptPubKey"]
+                        yraw = n.rpc("createrawtransaction", [{"txid": x["txid"], "vout": 0}], [{mine_to: 49.9998}])
+                        ys = n.rpc("signrawtransactionwithwallet", yraw,
+                                   [{"txid": x["txid"], "vout": 0, "scriptPubKey": spk, "amount": 49.9999}], wallet=w)
+                        floor = n.rpc("getblockcount") - 8
+                        r = probe(exe, n, floor, "reorgat", k, depth, warm, query, mine_to, x_hex, ys["hex"])
+                        if r.get("result") == "reorg-failed":
+                            failed_reorgs += 1
+                            break
+                        if r.get("fired") != "1":
+                            break
+                        cases += 1
+                        if r.get("verdict") != "ok":
+                            bad.append(f"depth {depth} before request {k} of {query} ({'warm' if warm else 'new'}): "
+                                       f"during {r.get('during')}; {r.get('mismatch')}")
+        for b in bad[:10]:
+            print("     " + b)
+        check(failed_reorgs == 0, "reorganisation inside a call: the probe's reorganisations were all made")
+        check(cases > 200, f"reorganisation inside a call: {cases} cases (depths 1, 2, 6 before each request)")
+        check(not bad, f"reorganisation inside a call: every answer a fresh backend's ({len(bad)} differ)")
+    finally:
+        n.stop()
 
 
 def main():
@@ -294,6 +344,8 @@ def main():
         check(os_["result"] == "needs-other-source", "pruned: a spend of a coin made below the prune height: needs another source")
     finally:
         pn.stop()
+
+    reorg_injection(exe, bindir, work)
 
     print(f"chain_ownnode_regtest: {len(FAILED)} failed, {time.time() - started:.0f} s")
     return 1 if FAILED else 0

@@ -869,11 +869,25 @@ static void test_malformed(tstate *T) {
   snprintf(scan, sizeof scan, "{\"success\":true,\"height\":8,\"bestblock\":\"%s\",\"unspents\":[%s,%s]}", best, e1, e1);
   fn_on(f, "scantxoutset", FN_RESULT, scan, 0, 1);
   CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
-  /* a block hash that is not the coin's height's on the chain (a reorganisation mid-scan) */
+  /* a block hash that is not the coin's height's on the chain (a reorganisation mid-scan):
+   * asked again; said on every try under one unchanged tip, the node is malformed */
   snprintf(e1, sizeof e1, "{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"%s\",\"amount\":0.30000000,\"height\":7,\"blockhash\":\"%s\"}", fx, aa, best);
   snprintf(scan, sizeof scan, "{\"success\":true,\"height\":8,\"bestblock\":\"%s\",\"unspents\":[%s]}", best, e1);
-  fn_on(f, "scantxoutset", FN_RESULT, scan, 0, 1);
+  fn_on(f, "scantxoutset", FN_RESULT, scan, 0, -1);
+  n = 99;
   CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+  CHECK(n == 0);
+  fn_clear_scripts(f);
+  /* said once: the next try's scan is believed, the claim never */
+  fn_on(f, "scantxoutset", FN_RESULT, scan, 0, 1);
+  unsigned scans = fn_calls(f, "scantxoutset");
+  CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 8, &n, NULL), GZ_CHAIN_OK);
+  CHECK(fn_calls(f, "scantxoutset") == scans + 2);
+  CHECK(n == 2 && outs[0].confirmed != outs[1].confirmed);
+  for (size_t i = 0; i < n; i++)
+    if (outs[i].confirmed)
+      CHECK(memcmp(outs[i].txid, f->tx[w.F].txid, 32) == 0 && outs[i].height == 7 &&
+            memcmp(outs[i].block_hash, f->blk[f->active[7]].hash, 32) == 0);
   fn_clear_scripts(f);
 
   /* transactions: bytes that are another transaction's */

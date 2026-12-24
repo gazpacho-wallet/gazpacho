@@ -138,6 +138,23 @@ typedef struct fake_node {
   char last_maxfeerate[32];
   unsigned sleeps;
   uint32_t last_timeout_ms;
+
+  /* An action run once, just before the request numbered hook_at (counted
+   * in `requests`, scripted requests included) is answered: a change of the
+   * chain landing between two requests of one port call. */
+  void (*hook)(struct fake_node *f, void *arg);
+  void *hook_arg;
+  unsigned hook_at;
+  bool hook_fired;
+  /* Called before every request is answered, with its method. */
+  void (*on_method)(struct fake_node *f, const char *method, void *arg);
+  void *on_method_arg;
+
+  /* The next lie_count answers of getblockhash for lie_height name
+   * lie_hash instead (a node seen mid-switch between two branches). */
+  uint32_t lie_height;
+  uint8_t lie_hash[32];
+  int lie_count;
 } fake_node;
 
 /* A node on regtest with block 0 only, version 29.2, the auth "Basic dTpw"
@@ -170,6 +187,14 @@ void fn_mempool_drop(fake_node *f, int tx);
  * `kind`. */
 void fn_on(fake_node *f, const char *method, fn_kind kind, const char *text, long status, int count);
 void fn_clear_scripts(fake_node *f);
+/* Arms the hook: `fn` runs once before the `k`-th request from now (k >= 1). */
+void fn_hook_in(fake_node *f, unsigned k, void (*fn)(fake_node *, void *), void *arg);
+
+/* The truth the tests hold answers to. The active height holding `tx` or -1;
+ * whether (txid, vout) is spent on the active chain or in the mempool. */
+long fn_confirmed_height(const fake_node *f, int tx);
+bool fn_spent_anywhere(const fake_node *f, const uint8_t txid[32], uint32_t vout);
+bool fn_in_mempool(const fake_node *f, int tx);
 unsigned fn_calls(const fake_node *f, const char *method);
 
 #endif /* GZ_FAKE_NODE_H */

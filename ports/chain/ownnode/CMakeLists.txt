@@ -26,6 +26,14 @@ if(GZ_CHAIN_TESTS)
   target_compile_options(chain_test_ownnode PRIVATE ${GZ_CHAIN_WARNINGS})
   add_test(NAME chain_ownnode COMMAND chain_test_ownnode)
 
+  # The chain changing under one port call: a reorganisation or a block
+  # landing before each request in turn, then a seeded property run.
+  add_executable(chain_test_ownnode_reorg tests/test_ownnode_reorg.c)
+  target_link_libraries(chain_test_ownnode_reorg PRIVATE gazpacho_chain_ownnode_fake)
+  target_compile_options(chain_test_ownnode_reorg PRIVATE ${GZ_CHAIN_WARNINGS})
+  add_test(NAME chain_ownnode_reorg COMMAND chain_test_ownnode_reorg)
+  set_tests_properties(chain_ownnode_reorg PROPERTIES TIMEOUT 900)
+
   # The reply parsers and the block reader against arbitrary bytes (the
   # project's fuzz pattern: a plain driver as a CTest test, libFuzzer with
   # -DGZ_LIBFUZZER=ON).
