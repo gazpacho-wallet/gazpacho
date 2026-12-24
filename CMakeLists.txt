@@ -540,6 +540,7 @@ gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
 gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
 gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
+gz_lobby_test(test_lobby_invite  tests/lobby/test_lobby_invite.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
 # Real stack frames, so a record byte left unwritten keeps the poison the test puts there.
@@ -553,6 +554,13 @@ add_test(NAME lobby_hostile COMMAND test_lobby_hostile 200000 1)
 # B9-1 (docs/notes/d2-open.md 3.1): a design-2 seat's payout index and ready record 64, the host's rules
 # (reasons 5 and 130), the retirements, switch S-A, restarts and damaged records.
 add_test(NAME lobby_d2 COMMAND test_lobby_d2)
+# Invitation-only lobbies (messages.md 6.3, 6.11): each refusal with its reason, a valid invitation seats as an
+# open join does, spent once (two joins back to back, restarts), the limits, an open lobby unchanged, damaged records.
+add_test(NAME lobby_invite COMMAND test_lobby_invite)
+# HH-17 (THREAT-MODEL-2 5.2): strangers without an invitation, or with a stolen spent, altered, foreign or expired
+# one, among invited members and restarts; no stranger takes a seat. Pinned in tests/hostile/ctest-manifest.json.
+add_test(NAME hostile_hh17_invite_seat COMMAND test_lobby_invite hostile 20000 1)
+set_tests_properties(hostile_hh17_invite_seat PROPERTIES LABELS "hostile" TIMEOUT 600)
 # One host and 3 to 8 members: mixed faults, crashes only, network only, none.
 # 25 seeds per profile here (about two minutes under the sanitizers); the
 # reports quote runs of 100 seeds per profile, made by hand.
@@ -692,6 +700,7 @@ if(GZ_VALGRIND AND NOT GZ_SANITIZE)
   add_test(NAME valgrind_lobby COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby>)
   add_test(NAME valgrind_lobby_v2 COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_v2>)
   add_test(NAME valgrind_lobby_hostile COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_hostile> 3000 2)
+  add_test(NAME valgrind_lobby_invite COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_invite>)
   if(NOT GZ_LIBFUZZER)
     add_test(NAME valgrind_lobby_fuzz COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby> 3000 2)
     add_test(NAME valgrind_lobby_fuzz_seq COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby_seq> 300 2)
