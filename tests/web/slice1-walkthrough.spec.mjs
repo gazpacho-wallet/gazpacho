@@ -96,16 +96,16 @@ async function party(name, role, extra) {
   const data = join(dir, 'd');
   mkdirSync(data, { mode: 0o700 });
   const port = await freePort();
-  const p = { name, role, dir, data, port, url: `http://127.0.0.1:${port}/`, origin: `http://127.0.0.1:${port}`, out: '', runs: 0, proc: null };
+  const p = { name, role, dir, data, port, url: `http://127.0.0.1:${port}/`, origin: `http://127.0.0.1:${port}`, out: '', all: '', runs: 0, proc: null };
   p.start = async () => {
     p.runs += 1;
-    p.out = '';
+    p.out = '';   // this run's output, for until(); p.all keeps every run's, for the checks at the end
     const args = ['--data-dir', data, '--role', role, '--name', name, '--interface-port', String(port),
       '--test-engines', '0', ...CHAIN, ...EXTRA, ...extra];
     const logFile = join(OUT, `${name}-${p.runs}.log`);
     writeFileSync(logFile, 'args: ' + args.join(' ') + '\n');
     p.proc = spawn(EXE, args, { env: { ...process.env, XDG_RUNTIME_DIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const take = (b) => { p.out += b; appendFileSync(logFile, b); };
+    const take = (b) => { p.out += b; p.all += b; appendFileSync(logFile, b); };
     p.proc.stdout.on('data', take);
     p.proc.stderr.on('data', take);
     p.exited = new Promise((r) => p.proc.on('exit', r));
@@ -625,8 +625,8 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     await expect(pages.mr.getByText('You are in no factory and host none now.')).toBeVisible();
 
     // The refusing members: never seated, signed nothing, follow no funding.
-    expect(ms.mj.out).not.toMatch(/sign-begin|sign-outcome|fund-report/);
-    expect(ms.mr.out).not.toMatch(/sign-begin|sign-outcome|fund-report/);
+    expect(ms.mj.all).not.toMatch(/sign-begin|sign-outcome|fund-report/);
+    expect(ms.mr.all).not.toMatch(/sign-begin|sign-outcome|fund-report/);
     await mr.goto(ms.mr.url);
     await expect(mr.locator('body[data-chrome="app"], h1:text-is("Sign in")').first()).toBeVisible({ timeout: 30000 });
     await signInAgain(mr);   // idle through the whole burial
@@ -637,12 +637,12 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
       }
     }
     await shot(mr, 'mr not in the factory');
-    expect(host.out).toMatch(/sign-begin scope=\S+ .*members=3/);
-    expect(host.out).not.toMatch(/sign-begin scope=\S+ .*members=4/);
+    expect(host.all).toMatch(/sign-begin scope=\S+ .*members=3/);
+    expect(host.all).not.toMatch(/sign-begin scope=\S+ .*members=4/);
     for (const p of parties) {
-      expect(p.out, p.name + ': no node error, repair or fatal line').not.toMatch(/node-error|repair|fatal/i);
+      expect(p.all, p.name + ': no node error, repair or fatal line').not.toMatch(/node-error|repair|fatal/i);
       // a boolean, so a failure never prints the password it found (A L8)
-      for (const s of [hostPass, ...Object.values(pass)]) expect(p.out.includes(s), p.name + ': a password in its output').toBe(false);
+      for (const s of [hostPass, ...Object.values(pass)]) expect(p.all.includes(s), p.name + ': a password in its output').toBe(false);
     }
     for (const w of watched) {
       for (const u of w.requests) {
