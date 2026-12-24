@@ -39,6 +39,7 @@
 #include "twrpc.h"
 #include "twserve.h"
 #include "twstore.h"
+#include "twview.h"
 #include <pthread.h>
 
 /* ------------------------------------------------------------- config */
@@ -210,22 +211,6 @@ static void log_line(const char *line)
 
 /* ------------------------------------------------------- the chain view */
 
-typedef struct seen {
-    uint8_t txid[32];
-    uint32_t height;
-    uint8_t *raw;
-    size_t len;
-} seen;
-
-typedef struct spend {
-    uint8_t txid[32];
-    uint32_t vout;
-    uint8_t by[32];
-    uint32_t height;
-    uint8_t *raw;
-    size_t len;
-} spend;
-
 typedef struct btx {
     const uint8_t *raw;
     size_t len;
@@ -240,12 +225,7 @@ typedef struct watch {
     uint8_t (*hashes)[32];
     size_t nh, cap_h;
     uint32_t tip;
-    seen *sn;
-    size_t nsn, cap_sn;
-    gz_tw_map sn_ix;          /* txid -> its index in sn */
-    spend *sp;
-    size_t nsp, cap_sp;
-    gz_tw_map sp_ix;          /* outpoint -> its index in sp */
+    gz_twv v;                 /* what was seen and spent, each looked up in O(1) (twview.h) */
     uint8_t (*mp)[32];
     size_t nmp;
     /* what the scheduler watches, added to as it grows: a lookup per transaction is O(1) (review rev381a M4:
@@ -319,112 +299,25 @@ static int confirmed(uint32_t h)
     return h != GZ_TW_HEIGHT_NONE && h != GZ_TW_HEIGHT_MEMPOOL;
 }
 
-static uint8_t *dup_bytes(const uint8_t *b, size_t n)
-{
-    uint8_t *d = malloc(n ? n : 1);
-    if (!d) abort();
-    memcpy(d, b, n);
-    return d;
-}
-
 static void note_seen(watch *w, const uint8_t txid[32], uint32_t h, const uint8_t *raw, size_t len)
 {
-    int64_t ix = gz_tw_map_get(&w->sn_ix, txid);
-    if (ix >= 0) {
-        size_t i = (size_t)ix;
-        if (confirmed(w->sn[i].height) && !confirmed(h)) return;   /* a block's word stands over the mempool's */
-        if (w->sn[i].height != h) w->dirty = 1;
-        w->sn[i].height = h;
-        return;
-    }
-    if (w->nsn == w->cap_sn) {
-        w->cap_sn = w->cap_sn ? w->cap_sn * 2 : 32;
-        w->sn = realloc(w->sn, w->cap_sn * sizeof *w->sn);
-        if (!w->sn) abort();
-    }
-    memcpy(w->sn[w->nsn].txid, txid, 32);
-    w->sn[w->nsn].height = h;
-    w->sn[w->nsn].raw = dup_bytes(raw, len);
-    w->sn[w->nsn].len = len;
-    put_ix(&w->sn_ix, txid, w->nsn);
-    w->nsn++;
-    w->dirty = 1;
+    if (gz_twv_note_seen(&w->v, txid, h, raw, len)) w->dirty = 1;
 }
 
 static void note_spend(watch *w, const uint8_t txid[32], uint32_t vout, const uint8_t by[32], uint32_t h,
                        const uint8_t *raw, size_t len)
 {
-    uint8_t k[36];
-    int64_t ix;
-    op_key(txid, vout, k);
-    ix = gz_tw_map_get(&w->sp_ix, k);
-    if (ix >= 0) {
-        size_t i = (size_t)ix;
-        if (confirmed(w->sp[i].height) && !confirmed(h)) return;
-        if (memcmp(w->sp[i].by, by, 32) != 0) {
-            free(w->sp[i].raw);
-            w->sp[i].raw = dup_bytes(raw, len);
-            w->sp[i].len = len;
-            memcpy(w->sp[i].by, by, 32);
-        }
-        if (w->sp[i].height != h) w->dirty = 1;
-        w->sp[i].height = h;
-        return;
-    }
-    if (w->nsp == w->cap_sp) {
-        w->cap_sp = w->cap_sp ? w->cap_sp * 2 : 32;
-        w->sp = realloc(w->sp, w->cap_sp * sizeof *w->sp);
-        if (!w->sp) abort();
-    }
-    memcpy(w->sp[w->nsp].txid, txid, 32);
-    w->sp[w->nsp].vout = vout;
-    memcpy(w->sp[w->nsp].by, by, 32);
-    w->sp[w->nsp].height = h;
-    w->sp[w->nsp].raw = dup_bytes(raw, len);
-    w->sp[w->nsp].len = len;
-    put_ix(&w->sp_ix, k, w->nsp);
-    w->nsp++;
-    w->dirty = 1;
+    if (gz_twv_note_spend(&w->v, txid, vout, by, h, raw, len)) w->dirty = 1;
 }
 
 /* Forget what a reorganisation or the mempool took back (E5). */
-static void forget(watch *w, int (*gone)(const watch *, uint32_t h, const uint8_t txid[32]))
+static void forget(watch *w, int (*gone)(void *, uint32_t h, const uint8_t txid[32]))
 {
-    size_t i, k = 0, n0 = w->nsn + w->nsp;
-    for (i = 0; i < w->nsn; i++) {
-        if (gone(w, w->sn[i].height, w->sn[i].txid)) {
-            free(w->sn[i].raw);
-            w->dirty = 1;
-        } else {
-            w->sn[k++] = w->sn[i];
-        }
-    }
-    w->nsn = k;
-    k = 0;
-    for (i = 0; i < w->nsp; i++) {
-        if (gone(w, w->sp[i].height, w->sp[i].by)) {
-            free(w->sp[i].raw);
-            w->dirty = 1;
-        } else {
-            w->sp[k++] = w->sp[i];
-        }
-    }
-    w->nsp = k;
-    if (w->nsn + w->nsp != n0) {
-        /* their places moved: the indexes are made again, only when something was forgotten */
-        gz_tw_map_clear(&w->sn_ix);
-        gz_tw_map_clear(&w->sp_ix);
-        for (i = 0; i < w->nsn; i++) put_ix(&w->sn_ix, w->sn[i].txid, i);
-        for (i = 0; i < w->nsp; i++) {
-            uint8_t key[36];
-            op_key(w->sp[i].txid, w->sp[i].vout, key);
-            put_ix(&w->sp_ix, key, i);
-        }
-    }
+    if (gz_twv_forget(&w->v, gone, w)) w->dirty = 1;
 }
 
 static uint32_t fork_height;
-static int above_fork(const watch *w, uint32_t h, const uint8_t txid[32])
+static int above_fork(void *w, uint32_t h, const uint8_t txid[32])
 {
     (void)w;
     (void)txid;
@@ -442,7 +335,7 @@ static int in_mempool(const watch *w, const uint8_t txid[32])
     return w->nmp && bsearch(txid, w->mp, w->nmp, 32, cmp32) != NULL;
 }
 
-static int left_mempool(const watch *w, uint32_t h, const uint8_t txid[32])
+static int left_mempool(void *w, uint32_t h, const uint8_t txid[32])
 {
     return h == GZ_TW_HEIGHT_MEMPOOL && !in_mempool(w, txid);
 }
@@ -867,34 +760,6 @@ static int poll_mempool(watch *w)
 
 /* --- the scheduler's view of the chain */
 
-static uint32_t ops_tx(void *c, const uint8_t txid[32], const uint8_t **raw, size_t *len)
-{
-    watch *w = c;
-    size_t i;
-    for (i = 0; i < w->nsn; i++)
-        if (memcmp(w->sn[i].txid, txid, 32) == 0) {
-            *raw = w->sn[i].raw;
-            *len = w->sn[i].len;
-            return w->sn[i].height;
-        }
-    return GZ_TW_HEIGHT_NONE;
-}
-
-static uint32_t ops_spender(void *c, const uint8_t txid[32], uint32_t vout, uint8_t by[32], const uint8_t **raw,
-                            size_t *len)
-{
-    watch *w = c;
-    size_t i;
-    for (i = 0; i < w->nsp; i++)
-        if (w->sp[i].vout == vout && memcmp(w->sp[i].txid, txid, 32) == 0) {
-            memcpy(by, w->sp[i].by, 32);
-            *raw = w->sp[i].raw;
-            *len = w->sp[i].len;
-            return w->sp[i].height;
-        }
-    return GZ_TW_HEIGHT_NONE;
-}
-
 static const char *stop_name(uint8_t s)
 {
     switch (s) {
@@ -926,12 +791,12 @@ static void log_stop(void *ctx, size_t i)
 
 static void tick(watch *w)
 {
-    static const gz_tw_chain_ops OPS = {ops_tx, ops_spender};
+    static const gz_tw_chain_ops OPS = {gz_twv_tx, gz_twv_spender};
     const gz_tw_send *sends;
     uint64_t seed;
     size_t n, i;
     if (getrandom(&seed, sizeof seed, 0) != sizeof seed) seed = (uint64_t)time(NULL);
-    n = gz_tw_sched_tick(w->s, w->tip, &OPS, w, seed, &sends);
+    n = gz_tw_sched_tick(w->s, w->tip, &OPS, &w->v, seed, &sends);
     for (i = 0; i < n; i++) {
         gz_tw_tx tx;
         char id[65], sess[17];
@@ -1154,7 +1019,7 @@ int main(int argc, char **argv)
         }
     }
     memset(&w, 0, sizeof w);
-    if (gz_tw_map_init(&w.sn_ix, 32) || gz_tw_map_init(&w.sp_ix, 36) || gz_tw_map_init(&w.w_tx, 32) ||
+    if (gz_twv_init(&w.v) || gz_tw_map_init(&w.w_tx, 32) ||
         gz_tw_map_init(&w.w_op, 36) || gz_tw_map_init(&w.wl_ix, 16))
         abort();
     w.cfg = &cfg;
@@ -1248,8 +1113,7 @@ int main(int argc, char **argv)
     }
     gz_tw_sched_free(w.s);
     gz_tw_engine_free(w.e);
-    gz_tw_map_free(&w.sn_ix);
-    gz_tw_map_free(&w.sp_ix);
+    gz_twv_free(&w.v);
     gz_tw_map_free(&w.w_tx);
     gz_tw_map_free(&w.w_op);
     gz_tw_map_free(&w.wl_ix);

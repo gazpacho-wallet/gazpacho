@@ -224,6 +224,20 @@
     "WORKING_DIRECTORY": "${BUILD}/tests/tower"
    }
   },
+  "hostile_tower_overdue": {
+   "command": [
+    "${BUILD}/tests/tower/test_tower_sched",
+    "overdue",
+    "100000"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}/tests/tower"
+   }
+  },
   "hostile_tower_slow_peer": {
    "command": [
     "${BUILD}/tests/tower/test_tower_serve",

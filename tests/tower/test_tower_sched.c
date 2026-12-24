@@ -127,15 +127,19 @@ static gz_tw_engine *new_engine(void)
     return e;
 }
 
+/* The network address and prefix (/24 or /48) the next sessions open from:
+ * all zero unless a case sets it (11: a tick's rounds go by prefix). */
+static uint8_t pfx_[16];
+
 /* Opens m's session with state blobs of session_size and stores pt, sealed
  * under T at T's state locator, as a blob of the given kind, kept until retain. */
 static void upload_until(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size,
                          uint32_t session_size, uint8_t kind, uint32_t retain)
 {
-    uint8_t sig[64], h[32], loc[16], a[16] = {0};
+    uint8_t sig[64], h[32], loc[16];
     uint8_t *ct = malloc(size + 16);
     tws_session(m->sk, tower_key, m->pk, session_size, sig);
-    CHECK_EQ(gz_tw_session_open(e, m->pk, session_size, sig, a, a), GZ_TW_OK);
+    CHECK_EQ(gz_tw_session_open(e, m->pk, session_size, sig, pfx_, pfx_), GZ_TW_OK);
     gz_tw_state_seal(T, pt, size, ct);
     gz_tw_state_locator(T, loc);
     gz_tw_sha256(ct, size + 16, h);
@@ -2174,49 +2178,60 @@ static size_t step_unheld(gz_tw_sched *s, gz_tw_engine *e, chain *ch, uint32_t t
     return n;
 }
 
-/* Review rev381a M4 and rev381b M-1: one tick's work is capped (11, "The
- * work per block"), and the cap serves the nearest send-by dates first, one
- * ladder per session in each round. Cap 8, at block 4,000:
- * - the honest member: a to_local ladder on its T (send_by_delta 121: send-by
- *   4,121) and another blob of the same session on a second T (send-by
- *   4,000 + 52,560);
- * - 20 strangers' sessions, one ladder each on their T (send-by 56,560);
- * - one stranger's session of 24 ladders on a T confirmed at 3,990 with a
- *   send_by_delta of 1 (send-by 3,991: overdue, the nearest of all);
- * - one stranger's ladder on a T in the mempool (its send-by date unknown).
- * The first round has 23 sessions for 8 places: the 24-ladder session gets
- * one (its nearest), the honest member one (its to_local, the nearer of its
- * two), and 6 of the 20 the rest; the mempool trigger's ladder none. At
- * every block the honest ladder sends the rung its schedule gives. With the
- * default cap, all 47 are sent. A ladder the cap leaves waiting still has
- * its bound counted every block: the mempool ladder, never served, is
- * released at 4,000 + 2,016 + 1, and the 24 ladders at 3,990 + 1 + 2,016 + 1.
- * Each block runs the restart's bound too (gz_tw_engine_unpin_unheld), which
- * asks the scheduler, in O(1), whether it holds each parked blob: the 20
- * strangers' blobs, past retain_until (5,000) but within their bound, are
- * kept throughout. */
+/* Review rev381a M4 and rev381b M-1, and their re-checks rev381e and rev381f
+ * H-1: one block's work is capped (11, "The work per block"), and the cap's
+ * places go in rounds by network prefix (the /24 or /48 the admission quotas
+ * count), then by session within a prefix, each the least recently served
+ * first; only within one session does the send-by date order its ladders
+ * (a confirmed trigger before one in the mempool, then the nearest date).
+ * Cap 8, at block 4,000, eight prefixes, so every prefix gets exactly one
+ * place a block:
+ * - prefix 1, the honest member: a to_local ladder on its T (send_by_delta
+ *   121: send-by 4,121) and another blob of the same session on a second T
+ *   (send-by 4,000 + 52,560): its place goes to the nearer, the to_local,
+ *   with the rung its schedule gives, at every block;
+ * - prefix 2, 20 strangers' sessions, one ladder each (send-by 56,560): one
+ *   place a block, to the session served least recently, so each of the 20
+ *   is served exactly once in any 20 blocks running;
+ * - prefix 3, one stranger's session of 24 ladders on a T confirmed at 3,990
+ *   with a send_by_delta of 1 (overdue): one place, not 24 and not first;
+ * - prefix 4, one stranger's session with a ladder on a T in the mempool
+ *   (send_by_delta 1) and one on a confirmed T (send-by 56,560): its place
+ *   goes to the confirmed one;
+ * - prefixes 5 to 8, one stranger's session each, overdue: one place each.
+ * With the default cap, all 52 are sent. A ladder the cap leaves waiting
+ * still has its bound counted every block: the 24 ladders and the four
+ * overdue ones are released at 3,990 + 1 + 2,016 + 1, the mempool ladder
+ * (never served) at 4,000 + 2,016 + 1. Each block runs the restart's bound
+ * too (gz_tw_engine_unpin_unheld), which asks the scheduler, in O(1),
+ * whether it holds each parked blob: the 20 strangers' blobs, past
+ * retain_until (5,000) but within their bound, are kept throughout. */
 /* Kills p39-cap-ignored, p40-cap-round-robin-off, p41-cap-far-first, p42-cap-mempool-first, p43-cap-session-best-last,
- * p44-holds-never, p55-session-number-per-blob. */
+ * p44-holds-never, p55-session-number-per-blob, f01 to f12. */
 static void test_hostile_cap_order(void)
 {
     gz_tw_engine *e = new_engine();
     gz_tw_sched *s = gz_tw_sched_new(6, 0);
     gz_tw_header hn = {1, 121, 6}, hf = {1, GZ_TW_PIN_SBD_CAP, 6}, h1 = {1, 1, 0};
     static gz_tw_record_in rec[24];
-    static uint8_t pt[4096], th_raw[512], th2_raw[512], ta_raw[512], tc_raw[512];
-    size_t th_len, th2_len, ta_len, tc_len, i, n;
-    uint8_t th_id[32], th2_id[32], ta_id[32], tc_id[32], tb_id[32];
-    uint64_t near_id = 0;
-    member m, b, c;
+    static uint8_t pt[4096], th_raw[512], th2_raw[512], ta_raw[512], tc_raw[512], td_raw[512], te_raw[512];
+    size_t th_len, th2_len, ta_len, tc_len, td_len, te_len, i, n;
+    uint8_t th_id[32], th2_id[32], ta_id[32], tc_id[32], td_id[32], te_id[32], tb_id[32];
+    uint64_t near_id = 0, cd_id = 0;
+    unsigned a_served[20];
+    member m, b, c, o[4], a[20];
     chain ch;
     const gz_tw_send *sends;
     uint32_t tip;
     memset(&ch, 0, sizeof ch);
+    memset(a_served, 0, sizeof a_served);
     member_of(1, &m);
     member_of(51100, &b);
     member_of(51101, &c);
+    for (i = 0; i < 4; i++) member_of(51200u + (unsigned)i, &o[i]);
     for (i = 0; i < 24; i++) rec[i].kind = GZ_TW_KIND_LADDER;
-    /* the honest member's two blobs */
+    /* prefix 1: the honest member's two blobs */
+    pfx_[0] = 1;
     make_T(0xb1);
     memcpy(th_raw, T_raw, T_len);
     th_len = T_len;
@@ -2232,7 +2247,8 @@ static void test_hostile_cap_order(void)
     ladder(&rec[0].ladder, 0, th2_id, 0, 100000, 1, 0x77);
     CHECK(gz_tw_blob_build(&hf, rec, 1, sizeof pt, pt) == 0);
     upload_until(e, &m, th2_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 9900);
-    /* 20 strangers, far send-by dates */
+    /* prefix 2: 20 strangers, far send-by dates */
+    pfx_[0] = 2;
     make_T(0xb3);
     memcpy(ta_raw, T_raw, T_len);
     ta_len = T_len;
@@ -2240,17 +2256,18 @@ static void test_hostile_cap_order(void)
     ladder(&rec[0].ladder, 0, ta_id, 0, 100000, 1, 0x48);
     CHECK(gz_tw_blob_build(&hf, rec, 1, sizeof pt, pt) == 0);
     for (i = 0; i < 20; i++) {
-        member x;
-        member_of(51000u + (unsigned)i, &x);
-        upload_until(e, &x, ta_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 5000);
+        member_of(51000u + (unsigned)i, &a[i]);
+        upload_until(e, &a[i], ta_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 5000);
     }
-    /* one stranger, 24 ladders, overdue */
+    /* prefix 3: one stranger, 24 ladders, overdue */
+    pfx_[0] = 3;
     make_TN(0xb4, 24);
     memcpy(tb_id, TN_id, 32);
     for (i = 0; i < 24; i++) ladder(&rec[i].ladder, 1, tb_id, (uint32_t)i + 1, 20000, 1, 0x48);
     CHECK(gz_tw_blob_build(&h1, rec, 24, sizeof pt, pt) == 0);
     upload_until(e, &b, tb_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 5000);
-    /* one stranger on a trigger in the mempool */
+    /* prefix 4: one stranger, a ladder on a trigger in the mempool and one on a confirmed T, far */
+    pfx_[0] = 4;
     make_T(0xb5);
     memcpy(tc_raw, T_raw, T_len);
     tc_len = T_len;
@@ -2258,55 +2275,99 @@ static void test_hostile_cap_order(void)
     ladder(&rec[0].ladder, 0, tc_id, 0, 100000, 1, 0x48);
     CHECK(gz_tw_blob_build(&h1, rec, 1, sizeof pt, pt) == 0);
     upload_until(e, &c, tc_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 5000);
+    make_T(0xb6);
+    memcpy(td_raw, T_raw, T_len);
+    td_len = T_len;
+    memcpy(td_id, T_id, 32);
+    ladder(&rec[0].ladder, 0, td_id, 0, 100000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&hf, rec, 1, sizeof pt, pt) == 0);
+    upload_until(e, &c, td_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 5000);
+    cd_id = gz_tw_engine_blobs(e) - 1;
+    /* prefixes 5 to 8: one overdue stranger each */
+    make_T(0xb7);
+    memcpy(te_raw, T_raw, T_len);
+    te_len = T_len;
+    memcpy(te_id, T_id, 32);
+    ladder(&rec[0].ladder, 0, te_id, 0, 100000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&h1, rec, 1, sizeof pt, pt) == 0);
+    for (i = 0; i < 4; i++) {
+        pfx_[0] = (uint8_t)(5 + i);
+        upload_until(e, &o[i], te_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 5000);
+    }
+    memset(pfx_, 0, sizeof pfx_);
     gz_tw_engine_set_tip(e, 4000, NULL);
     put_tx(&ch, th_raw, th_len, 4000);
     put_tx(&ch, th2_raw, th2_len, 4000);
     put_tx(&ch, ta_raw, ta_len, 4000);
     put_tx(&ch, TN_raw, TN_len, 3990);
     put_tx(&ch, tc_raw, tc_len, GZ_TW_HEIGHT_MEMPOOL);
+    put_tx(&ch, td_raw, td_len, 4000);
+    put_tx(&ch, te_raw, te_len, 3990);
     CHECK_EQ(gz_tw_sched_arm(s, e, th_raw, th_len), 1);
     CHECK_EQ(gz_tw_sched_arm(s, e, th2_raw, th2_len), 1);
     CHECK_EQ(gz_tw_sched_arm(s, e, ta_raw, ta_len), 20);
     CHECK_EQ(gz_tw_sched_arm(s, e, TN_raw, TN_len), 24);
     CHECK_EQ(gz_tw_sched_arm(s, e, tc_raw, tc_len), 1);
+    CHECK_EQ(gz_tw_sched_arm(s, e, td_raw, td_len), 1);
+    CHECK_EQ(gz_tw_sched_arm(s, e, te_raw, te_len), 4);
     gz_tw_sched_set_cap(s, 8);
-    for (tip = 4000; tip <= 4010; tip++) {
-        size_t hon = 0, hon_near = 0, nb = 0, nc = 0, na = 0;
+    for (tip = 4000; tip <= 4039; tip++) {
+        size_t hon = 0, hon_near = 0, nb = 0, nc = 0, nc_conf = 0, na = 0, no[4] = {0, 0, 0, 0};
         unsigned k, want = 0;
         n = step_unheld(s, e, &ch, tip, &sends);
         CHECK_EQ(n, 8);
         for (k = 0; k < 8; k++)
             if (4000 + gz_tw_lock(k, 8, 121, 6) <= tip + 1) want = k;
         for (i = 0; i < n; i++) {
+            size_t q;
             if (memcmp(sends[i].session, m.pk, 32) == 0) {
                 hon++;
                 if (sends[i].blob_id == near_id) {
                     hon_near++;
                     CHECK_EQ(sends[i].rung, want);
                 }
-            } else if (memcmp(sends[i].session, b.pk, 32) == 0) {
-                nb++;
-            } else if (memcmp(sends[i].session, c.pk, 32) == 0) {
-                nc++;
-            } else {
-                na++;
+                continue;
             }
+            if (memcmp(sends[i].session, b.pk, 32) == 0) {
+                nb++;
+                continue;
+            }
+            if (memcmp(sends[i].session, c.pk, 32) == 0) {
+                nc++;
+                if (sends[i].blob_id == cd_id) nc_conf++;
+                continue;
+            }
+            for (q = 0; q < 4; q++)
+                if (memcmp(sends[i].session, o[q].pk, 32) == 0) no[q]++;
+            for (q = 0; q < 20; q++)
+                if (memcmp(sends[i].session, a[q].pk, 32) == 0) {
+                    na++;
+                    a_served[q]++;
+                }
         }
         CHECK_EQ(hon, 1);
         CHECK_EQ(hon_near, 1);
         CHECK_EQ(nb, 1);
-        CHECK_EQ(nc, 0);
-        CHECK_EQ(na, 6);
+        CHECK_EQ(nc, 1);
+        CHECK_EQ(nc_conf, 1);
+        CHECK_EQ(na, 1);
+        for (i = 0; i < 4; i++) CHECK_EQ(no[i], 1);
+        if (tip == 4019 || tip == 4039) {
+            /* the 20 sessions of prefix 2 in turn: each once in every 20 blocks */
+            for (i = 0; i < 20; i++) CHECK_EQ(a_served[i], tip == 4019 ? 1 : 2);
+        }
     }
     /* the default cap serves every one */
     gz_tw_sched_set_cap(s, 0);
-    CHECK_EQ(step_unheld(s, e, &ch, 4011, &sends), 47);
+    CHECK_EQ(step_unheld(s, e, &ch, 4040, &sends), 52);
     gz_tw_sched_set_cap(s, 8);
     /* bounds count for the ladders left waiting too */
     step_unheld(s, e, &ch, 6007, &sends);
     CHECK_EQ(gz_tw_engine_match(e, tb_id, NULL, NULL), 1);
+    CHECK_EQ(gz_tw_engine_match(e, te_id, NULL, NULL), 4);
     step_unheld(s, e, &ch, 6008, &sends);
     CHECK_EQ(gz_tw_engine_match(e, tb_id, NULL, NULL), 0);
+    CHECK_EQ(gz_tw_engine_match(e, te_id, NULL, NULL), 0);
     step_unheld(s, e, &ch, 6016, &sends);
     CHECK_EQ(gz_tw_engine_match(e, tc_id, NULL, NULL), 1);
     step_unheld(s, e, &ch, 6017, &sends);
@@ -2317,6 +2378,265 @@ static void test_hostile_cap_order(void)
     CHECK(!gz_tw_sched_holds(s, near_id + 22));   /* the 24 ladders' blob, released */
     gz_tw_sched_free(s);
     tws_engine_free(e);
+}
+
+/* Reviews rev381e and rev381f H-1: no stranger buys the cap. A stranger's
+ * session, its send-by date and its trigger cost no coins, so none of them
+ * may rank one ladder over another's across prefixes. Cap 8, every stranger
+ * ladder overdue (send_by_delta 1 on a T confirmed at 3,990), the honest
+ * member's to_local (send_by_delta 121) confirmed at 4,000; at each block
+ * the honest rung sent must be the one its schedule gives. The bounds of
+ * 11, "The work per block", with C the cap, P the prefixes with a ladder in
+ * flight and S the sessions in flight in the member's prefix:
+ * (a) 16 strangers' prefixes of 4 sessions each, the member alone in its
+ *     own: P = 17 > C, so the member's prefix gets a place at least once in
+ *     every ceil(P / C) = 3 blocks (each block the C prefixes served least
+ *     recently get one): over 120 blocks, never 3 running without it;
+ * (b) 7 strangers' prefixes of 20 sessions each: P = 8 = C, so every prefix
+ *     gets a place at every block: the member at each of 120;
+ * (c) the member shares its prefix with 20 strangers' sessions, and 3 other
+ *     prefixes hold 10 each: P = 4, so its prefix gets at least floor(C / P)
+ *     = 2 places a block, served to its S = 21 sessions in turn: the member
+ *     at least once in every ceil(S / 2) = 11 blocks.
+ * Kills f01 to f12, f20 to f22. */
+static void cap_prefix_case(unsigned np, unsigned per, unsigned shared, unsigned bound)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header hn = {1, 121, 6}, h1 = {1, 1, 0};
+    gz_tw_record_in rec;
+    static uint8_t pt[1024], th_raw[512], ts_raw[512];
+    size_t th_len, ts_len, n, i;
+    uint8_t th_id[32], ts_id[32];
+    unsigned p, q, gap = 0, worst = 0, served = 0;
+    member m;
+    chain ch;
+    const gz_tw_send *sends;
+    uint32_t tip;
+    memset(&ch, 0, sizeof ch);
+    rec.kind = GZ_TW_KIND_LADDER;
+    member_of(1, &m);
+    make_T(0xc1);
+    memcpy(th_raw, T_raw, T_len);
+    th_len = T_len;
+    memcpy(th_id, T_id, 32);
+    ladder(&rec.ladder, 0, th_id, 0, 100000, 8, 0x77);
+    CHECK(gz_tw_blob_build(&hn, &rec, 1, sizeof pt, pt) == 0);
+    pfx_[0] = 0xaa;
+    upload_until(e, &m, th_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 9900);
+    make_T(0xc2);
+    memcpy(ts_raw, T_raw, T_len);
+    ts_len = T_len;
+    memcpy(ts_id, T_id, 32);
+    ladder(&rec.ladder, 0, ts_id, 0, 100000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&h1, &rec, 1, sizeof pt, pt) == 0);
+    for (q = 0; q < shared; q++) {   /* the member's own prefix */
+        member x;
+        member_of(70000u + q, &x);
+        upload_until(e, &x, ts_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 9900);
+    }
+    for (p = 0; p < np; p++)
+        for (q = 0; q < per; q++) {
+            member x;
+            member_of(71000u + p * 100u + q, &x);
+            pfx_[0] = (uint8_t)(0x10 + p);
+            upload_until(e, &x, ts_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 9900);
+        }
+    memset(pfx_, 0, sizeof pfx_);
+    gz_tw_engine_set_tip(e, 4000, NULL);
+    put_tx(&ch, ts_raw, ts_len, 3990);
+    put_tx(&ch, th_raw, th_len, 4000);
+    CHECK_EQ(gz_tw_sched_arm(s, e, ts_raw, ts_len), shared + np * per);
+    CHECK_EQ(gz_tw_sched_arm(s, e, th_raw, th_len), 1);
+    gz_tw_sched_set_cap(s, 8);
+    for (tip = 4000; tip < 4120; tip++) {
+        unsigned k, want = 0, hon = 0;
+        n = step_unheld(s, e, &ch, tip, &sends);
+        CHECK_EQ(n, 8);
+        for (k = 0; k < 8; k++)
+            if (4000 + gz_tw_lock(k, 8, 121, 6) <= tip + 1) want = k;
+        for (i = 0; i < n; i++)
+            if (memcmp(sends[i].session, m.pk, 32) == 0) {
+                hon++;
+                CHECK_EQ(sends[i].rung, want);
+            }
+        CHECK(hon <= 1);
+        gap = hon ? 0 : gap + 1;
+        served += hon;
+        if (gap > worst) worst = gap;
+    }
+    if (worst >= bound) fprintf(stderr, "cap by prefix: %u blocks running without the member (bound %u)\n", worst, bound);
+    CHECK(worst < bound);   /* served at least once in every `bound` blocks */
+    CHECK(served >= 120 / bound);
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+static void test_hostile_cap_prefixes(void)
+{
+    cap_prefix_case(16, 4, 0, 3);
+    cap_prefix_case(7, 20, 0, 1);
+    cap_prefix_case(3, 10, 20, 11);
+}
+
+/* Review rev381e M-1: the cap is per block, as 11 says, not per tick: the
+ * program ticks again whenever a watched mempool transaction changes, which
+ * a stranger controls. Cap 8, 13 sessions in 13 prefixes, each with one
+ * ladder in flight: block 4,000's first tick serves 8; a second and a third
+ * tick at 4,000 (two mempool polls) serve none; block 4,001 serves 8 again,
+ * the 5 left waiting at 4,000 among them. Kills f13, f14, f15. */
+static void test_hostile_cap_per_block(void)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header h1 = {1, 1, 0};
+    gz_tw_record_in rec;
+    static uint8_t pt[1024];
+    uint8_t got[13];
+    size_t n, i, q;
+    member x[13];
+    chain ch;
+    const gz_tw_send *sends;
+    memset(&ch, 0, sizeof ch);
+    memset(got, 0, sizeof got);
+    rec.kind = GZ_TW_KIND_LADDER;
+    make_T(0xc5);
+    ladder(&rec.ladder, 0, T_id, 0, 100000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&h1, &rec, 1, sizeof pt, pt) == 0);
+    for (q = 0; q < 13; q++) {
+        member_of(72000u + (unsigned)q, &x[q]);
+        pfx_[0] = (uint8_t)(0x20 + q);
+        upload_until(e, &x[q], T_id, pt, sizeof pt, sizeof pt, GZ_TW_BLOB_STATE, 9900);
+    }
+    memset(pfx_, 0, sizeof pfx_);
+    gz_tw_engine_set_tip(e, 4000, NULL);
+    put_tx(&ch, T_raw, T_len, 3990);
+    CHECK_EQ(gz_tw_sched_arm(s, e, T_raw, T_len), 13);
+    gz_tw_sched_set_cap(s, 8);
+    n = sends_of(s, 4000, &ch, 1, &sends);
+    CHECK_EQ(n, 8);
+    for (i = 0; i < n; i++)
+        for (q = 0; q < 13; q++)
+            if (memcmp(sends[i].session, x[q].pk, 32) == 0) got[q] = 1;
+    CHECK_EQ(sends_of(s, 4000, &ch, 2, &sends), 0);
+    CHECK_EQ(sends_of(s, 4000, &ch, 3, &sends), 0);
+    n = sends_of(s, 4001, &ch, 4, &sends);
+    CHECK_EQ(n, 8);
+    for (i = 0; i < n; i++)
+        for (q = 0; q < 13; q++)
+            if (memcmp(sends[i].session, x[q].pk, 32) == 0 && !got[q]) got[q] = 2;
+    for (q = 0; q < 13; q++) CHECK(got[q] != 0);   /* the 5 left waiting went first at 4,001 */
+    /* a reorganisation to a lower tip is a new block: its own places */
+    CHECK_EQ(sends_of(s, 4000, &ch, 5, &sends), 8);
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+}
+
+/* Reviews rev381e and rev381f H-1, at the scale of the attack: N strangers'
+ * ladders (4,352, 20,000; 100,000 in ctest hostile_tower_overdue), one per
+ * session, spread over 16 network prefixes (N / 16 sessions each, more than
+ * the 256 a prefix the default terms admit), every one overdue
+ * (send_by_delta 1 on a T confirmed at 4,990), against the honest member's
+ * to_local (send_by_delta 121) on its T confirmed at 5,000, alone in its own
+ * prefix; the default cap of 4,096. P = 17 prefixes is under the cap, so the
+ * member's prefix gets a place at every block (bound: 1 block; its rung's
+ * deadline is 121 blocks after its trigger): at each of the 130 blocks from
+ * 5,000 the member's rung is sent, exactly the rung its schedule gives, and
+ * every block sends exactly the cap. The strangers' blobs go in by the
+ * restart's replay path (no signatures to make). No timing is asserted. */
+static int overdue_load(unsigned long N, uint32_t blocks)
+{
+    gz_tw_engine *e = new_engine();
+    gz_tw_sched *s = gz_tw_sched_new(6, 0);
+    gz_tw_header hs = {1, 1, 0}, hh = {1, 121, 6};
+    gz_tw_record_in rec;
+    static uint8_t pt[1024], ct[1024 + 16], hpt[4096], ta_raw[512], th_raw[512];
+    size_t ta_len, th_len, n, i;
+    uint8_t ta_id[32], th_id[32], loc[16];
+    unsigned long j;
+    uint32_t tip, missed = 0, wrong = 0, short_ = 0;
+    member m;
+    chain ch;
+    const gz_tw_send *sends;
+    memset(&ch, 0, sizeof ch);
+    member_of(1, &m);
+    make_T(0xd1);
+    memcpy(th_raw, T_raw, T_len);
+    th_len = T_len;
+    memcpy(th_id, T_id, 32);
+    rec.kind = GZ_TW_KIND_LADDER;
+    ladder(&rec.ladder, 0, th_id, 0, 100000, 8, 0x77);
+    CHECK(gz_tw_blob_build(&hh, &rec, 1, sizeof hpt, hpt) == 0);
+    pfx_[0] = 0xaa;
+    upload_until(e, &m, th_id, hpt, sizeof hpt, sizeof hpt, GZ_TW_BLOB_STATE, 9900);
+    memset(pfx_, 0, sizeof pfx_);
+    make_T(0xd2);
+    memcpy(ta_raw, T_raw, T_len);
+    ta_len = T_len;
+    memcpy(ta_id, T_id, 32);
+    ladder(&rec.ladder, 0, ta_id, 0, 100000, 1, 0x48);
+    CHECK(gz_tw_blob_build(&hs, &rec, 1, sizeof pt, pt) == 0);
+    gz_tw_state_seal(ta_id, pt, sizeof pt, ct);
+    gz_tw_state_locator(ta_id, loc);
+    for (j = 0; j < N; j++) {
+        gz_tw_persist_rec r;
+        memset(&r, 0, sizeof r);
+        r.kind = GZ_TW_P_SESSION;
+        memset(r.session, 0xdd, 32);
+        memcpy(r.session, &j, sizeof j);
+        r.state_blob_size = 1024;
+        r.opened_height = 10;
+        r.addr[0] = r.prefix[0] = (uint8_t)(0x30 + j % 16);   /* 16 prefixes */
+        r.addr[15] = (uint8_t)j;
+        if (gz_tw_engine_replay(e, &r)) {
+            CHECK(0);
+            break;
+        }
+        r.kind = GZ_TW_P_STORE;
+        memcpy(r.locator, loc, 16);
+        r.blob_kind = GZ_TW_BLOB_STATE;
+        r.retain_until = 9900;
+        r.start_height = 10;
+        r.blob = ct;
+        r.blob_len = sizeof ct;
+        if (gz_tw_engine_replay(e, &r)) {
+            CHECK(0);
+            break;
+        }
+    }
+    gz_tw_engine_set_tip(e, 5000, NULL);
+    put_tx(&ch, ta_raw, ta_len, 4990);
+    put_tx(&ch, th_raw, th_len, 5000);
+    CHECK_EQ(gz_tw_sched_arm(s, e, ta_raw, ta_len), N);
+    CHECK_EQ(gz_tw_sched_arm(s, e, th_raw, th_len), 1);
+    for (tip = 5000; tip < 5000 + blocks; tip++) {
+        unsigned k, want = 0, hon = 0;
+        n = step_unheld(s, e, &ch, tip, &sends);
+        if (n != (N + 1 < GZ_TW_TICK_CAP ? N + 1 : GZ_TW_TICK_CAP)) short_++;
+        for (k = 0; k < 8; k++)
+            if (5000 + gz_tw_lock(k, 8, 121, 6) <= tip + 1) want = k;
+        for (i = 0; i < n; i++)
+            if (memcmp(sends[i].session, m.pk, 32) == 0) {
+                hon++;
+                if (sends[i].rung != want) wrong++;
+            }
+        if (hon != 1) missed++;
+    }
+    if (missed || wrong || short_)
+        fprintf(stderr, "overdue N=%lu: the member missed %u of %u blocks, %u wrong rungs, %u blocks off the cap\n", N,
+                missed, blocks, wrong, short_);
+    CHECK_EQ(missed, 0);
+    CHECK_EQ(wrong, 0);
+    CHECK_EQ(short_, 0);
+    gz_tw_sched_free(s);
+    tws_engine_free(e);
+    return tw_done("tower_sched overdue");
+}
+
+static void test_hostile_overdue(void)
+{
+    overdue_load(4352, 130);
+    overdue_load(20000, 130);
 }
 
 /* ------------------------------------------------- the work per block, timed
@@ -2401,7 +2721,9 @@ static int perf_load(unsigned long N)
     rec.kind = GZ_TW_KIND_LADDER;
     ladder(&rec.ladder, 0, th_id, 0, 100000, 8, 0x77);
     CHECK(gz_tw_blob_build(&hh, &rec, 1, sizeof hpt, hpt) == 0);
+    pfx_[0] = 0xaa;   /* the member's own prefix */
     upload_until(e, &m, th_id, hpt, sizeof hpt, sizeof hpt, GZ_TW_BLOB_STATE, 9900);
+    memset(pfx_, 0, sizeof pfx_);
     make_T(0xe2);
     memcpy(t1_raw, T_raw, T_len);
     t1_len = T_len;
@@ -2426,6 +2748,11 @@ static int perf_load(unsigned long N)
         memcpy(r.session, &j, sizeof j);
         r.state_blob_size = 1024;
         r.opened_height = 10;
+        r.prefix[0] = (uint8_t)(j >> 16);   /* 256 sessions a prefix, the default terms' most */
+        r.prefix[1] = (uint8_t)(j >> 8);
+        r.prefix[2] = 0xee;
+        memcpy(r.addr, r.prefix, 16);
+        r.addr[15] = (uint8_t)j;
         if (gz_tw_engine_replay(e, &r)) {
             CHECK(0);
             break;
@@ -2524,6 +2851,9 @@ static void hostile_cases(void)
     test_hostile_chained_second_stages();
     test_hostile_mass_release();
     test_hostile_cap_order();
+    test_hostile_cap_prefixes();
+    test_hostile_cap_per_block();
+    test_hostile_overdue();
 }
 
 int main(int argc, char **argv)
@@ -2546,9 +2876,15 @@ int main(int argc, char **argv)
             secp256k1_context_destroy(ctx);
             return r;
         }
+        /* "overdue N": N overdue strangers' ladders over 16 prefixes (ctest hostile_tower_overdue) */
+        if (argc == 3 && strcmp(argv[1], "overdue") == 0) {
+            int r = overdue_load(strtoul(argv[2], NULL, 10), 130);
+            secp256k1_context_destroy(ctx);
+            return r;
+        }
         /* "hostile": the hostile cases alone (ctest hostile_tower_blobs) */
         if (argc != 2 || strcmp(argv[1], "hostile") != 0) {
-            fprintf(stderr, "usage: test_tower_sched [hostile | perf N]\n");
+            fprintf(stderr, "usage: test_tower_sched [hostile | perf N | overdue N]\n");
             return 2;
         }
         hostile_cases();

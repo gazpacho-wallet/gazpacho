@@ -36,8 +36,19 @@ add_test(NAME tower_sched_perf COMMAND test_tower_sched perf 100000)
 set_tests_properties(tower_sched_perf PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 add_test(NAME tower_sched_perf_1m COMMAND test_tower_sched perf 1000000)
 set_tests_properties(tower_sched_perf_1m PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS slow RUN_SERIAL TRUE)
+# Reviews rev381e and rev381f H-1 at the scale of the attack: 100,000 strangers' overdue ladders over 16
+# prefixes, and the honest member's rung sent at each of 130 blocks (test_tower_sched.c overdue_load).
+add_test(NAME hostile_tower_overdue COMMAND test_tower_sched overdue 100000)
+set_tests_properties(hostile_tower_overdue PROPERTIES LABELS hostile TIMEOUT 600)
 add_test(NAME hostile_tower_slow_peer COMMAND test_tower_serve hostile)
 set_tests_properties(hostile_tower_slow_peer PROPERTIES LABELS hostile TIMEOUT 120)
+# The program's view of the chain (program/tower/twview.h): its rules, and a tick's lookups in O(1)
+# each (review rev381e H-2), timed against a fixed budget; unbudgeted under a sanitizer or valgrind.
+add_executable(test_tower_view test_tower_view.c)
+target_link_libraries(test_tower_view PRIVATE gazpacho_tower_view gazpacho_signer_tower_test_keys)
+target_include_directories(test_tower_view PRIVATE ${CMAKE_SOURCE_DIR}/tests/program)
+target_compile_options(test_tower_view PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME tower_view COMMAND test_tower_view)
 # The durable store: a crash at every write and sync; compaction; the key file rule.
 add_executable(test_tower_store test_tower_store.c)
 target_link_libraries(test_tower_store PRIVATE gazpacho_tower_store gazpacho_signer_tower_test_keys)

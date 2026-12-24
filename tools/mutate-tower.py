@@ -8,7 +8,7 @@ Each line of tests/tower/tower_mutants.txt is a deliberate small fault:
 OLD must occur exactly once in FILE (a path under the repository root), or N
 says which occurrence (1-based). "\\n" in OLD or NEW is a newline. Each mutant
 is applied to a scratch copy of the tower's sources (never to the source
-tree); the library, the store and the five unit tests are compiled there with
+tree); the library, the store, the program's chain view and the unit tests are compiled there with
 the C compiler alone and run. A mutant no test notices is a survivor; one that
 does not compile is reported apart, since it tests nothing. Mutants are
 compiled with warnings off (-w): a mutant that leaves a parameter unused, for
@@ -52,7 +52,8 @@ TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower
          ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
          ("rev2nd184", "tests/tower/test_rev2nd184.c", True), ("wire", "tests/tower/test_tower_wire.c", False),
          ("vectors", "tests/tower/test_tower_vectors.c", False), ("member", "tests/tower/test_tower_member.c", False),
-         ("serve", "tests/tower/test_tower_serve.c", "link"), ("signer", "signer/tests/test_signer_tower.c", False)]
+         ("serve", "tests/tower/test_tower_serve.c", "link"), ("signer", "signer/tests/test_signer_tower.c", False),
+         ("view", "tests/tower/test_tower_view.c", "view")]
 # The listener's test also needs the BOLT 8 link and the transport (OpenSSL for its ChaCha20-Poly1305).
 LINK = ["program/tower/twlink.c", "program/tower/twserve.c"] + ["ports/net/" + f for f in (
     "noise.c", "frame.c", "conn.c", "wipe.c", "envelope.c", "lnmsg.c", "peers.c")]
@@ -156,6 +157,8 @@ def run_one(mutant, inc, libs, slibs):
                 cmd += [os.path.join(work, s) for s in MEMBER] + slibs["inc"]
             if store is True:
                 cmd.append(os.path.join(work, "program/tower/twstore.c"))
+            if store == "view":
+                cmd.append(os.path.join(work, "program/tower/twview.c"))
             if store == "link":
                 cmd += ["-I" + os.path.join(work, "ports/net"), "-D_GNU_SOURCE"] + [os.path.join(work, s) for s in LINK]
             cmd += [os.path.join(work, source), "-o", exe] + (slibs["libs"] if test in MEMBER_TESTS else []) + libs + \
