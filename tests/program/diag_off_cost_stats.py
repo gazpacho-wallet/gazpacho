@@ -17,6 +17,12 @@ spec/diagnostics.md 10.4 rule 1, D-offcost-4). No program is run.
 4. The early stop (diag_off_cost.decided): on 20,000 random sequences of
    rounds (excesses around the floor, so both outcomes occur), the outcome at
    the round the test stops is the full 24 rounds' outcome, every time.
+5. The rare-step quantity (diag_off_cost.rare_round, the same code the test
+   runs, early pass included): with no OFF cost, the long steps that used
+   their CPU fall on either build alike (Poisson per build per round, from
+   none to 3 a round, the loaded server's), and it fails at most at alpha;
+   with 1 step in 1,000 (and 1 in 64) made 2.5 ms dearer on OFF (about 650
+   steps a build a round, as measured), it is caught.
 """
 import math
 import os
@@ -24,8 +30,8 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from diag_bench import sign_bound, sign_rank  # noqa: E402
-from diag_off_cost import decided  # noqa: E402
+from diag_bench import binom_upper, perm_upper, sign_bound, sign_rank  # noqa: E402
+from diag_off_cost import RARE_ROUNDS, decided, rare_new, rare_round  # noqa: E402
 from gzp_harness import Checks  # noqa: E402
 
 check = Checks()
@@ -82,6 +88,56 @@ def main():
         same += decided(d[:n], ROUNDS, ROUNDS - sign_rank(ROUNDS, ALPHA) + 1) == full
     check(same == 20000, "the early stop's outcome is the full 24 rounds' in %d of 20000 sequences (stopped after "
           "%.1f rounds on average)" % (same, sum(stops) / len(stops)))
+
+    def poisson(r, mu):
+        k, p, t = 0, math.exp(-mu), r.random()
+        c = p
+        while t > c:
+            k += 1
+            p *= mu / k
+            c += p
+        return k
+
+    def rare_run(r, noise, extra, step_us=5000, heavy_us=2500):
+        """One run's rare-step outcome: per round, compiled out's long CPU
+        steps Poisson(noise), OFF's Poisson(noise) plus Poisson(extra) of
+        heavy_us; the noise steps' times drawn from 300 us to 3 ms
+        (log-uniform: the machine's own long steps, as long as the injected
+        ones at their top); step_us, compiled out's step time per round (two
+        processes)."""
+        st = rare_new()
+
+        def noise_steps():
+            return [int(300 * 10 ** r.random()) for _ in range(poisson(r, noise))]
+        for n in range(RARE_ROUNDS):
+            a = noise_steps() + [heavy_us] * poisson(r, extra)
+            rare_round(st, n, a, noise_steps(), step_us)
+            if st["state"]:
+                break
+        return st["state"]
+
+    # perm_upper against the binomial it reduces to with equal values, and
+    # against brute force on small sets.
+    ok = all(abs(perm_upper([500] * a, [500] * b) - binom_upper(a, a + b)) < 1e-12
+             for a in range(0, 12) for b in range(0, 12))
+    for _ in range(300):
+        a = [rng.randint(1, 30) * 100 for _ in range(rng.randint(0, 6))]
+        b = [rng.randint(1, 30) * 100 for _ in range(rng.randint(0, 6))]
+        allv, s = a + b, sum(a)
+        brute = sum(sum(v for i, v in enumerate(allv) if m >> i & 1) >= s for m in range(2 ** len(allv)))
+        ok &= abs(perm_upper(a, b) - brute / 2 ** len(allv)) < 1e-12 if a else perm_upper(a, b) == 1.0
+    check(ok, "perm_upper: the binomial tail when every value is equal; the exact split count on 300 small sets")
+    for noise in (0.0, 0.1, 1.0, 3.0):
+        trials = 10000
+        f = sum(rare_run(rng, noise, 0.0) == "fail" for _ in range(trials)) / trials
+        check(f <= ALPHA + 3 * math.sqrt(ALPHA / trials) + 1.0 / trials, "rare steps, no OFF cost, %.1f long CPU steps a build a round: %.4f %% failed, at "
+              "most %.2f %%" % (noise, 100 * f, 100 * ALPHA))
+    for what, extra, noise, want in (("1 step in 1,000 made 2.5 ms dearer", 0.65, 0.1, 0.80),
+                                     ("1 step in 64 made 2.5 ms dearer", 10.0, 0.1, 0.999),
+                                     ("1 step in 64 made 2.5 ms dearer, loaded", 10.0, 3.0, 0.999)):
+        c = sum(rare_run(rng, noise, extra) == "fail" for _ in range(2000)) / 2000
+        check(c >= want, "rare steps, %s (%.1f long CPU steps a round besides): caught in %.1f %% of runs (at "
+              "least %.1f %%)" % (what, noise, 100 * c, 100 * want))
     return check.result("diag_off_cost_stats", "-")
 
 

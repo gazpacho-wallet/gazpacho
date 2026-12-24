@@ -39,6 +39,7 @@ WLINE = r"diag-off-work ((?:\w+=\d+ ?)+)first=(\S+) first_both=(\S+)"
 # the steps of 40 medians and more, and those of them that used CPU for at
 # least half their wall time (not preempted), with their time.
 RLINE = r"diag-rare ((?:\w+=\d+ ?)+)"
+RSLINE = r"diag-rare-steps us=([\d,]*)"
 
 
 # DG-T6a's per-process location of each quantity (ns): the median, which a
@@ -89,11 +90,12 @@ def run_pings(exe, work, logs, mode, tag, pings=PINGS, ping_ms=5):
             for i, key in enumerate(KEYS):
                 tot[key] += int(o.group(i + 1))
             q, w, b = p.find(QLINE)[1], p.find(WLINE)[1], p.find(BLINE)[1]
-            rr = p.find(RLINE)[1]
+            rr, rs = p.find(RLINE)[1], p.find(RSLINE)[1]
             procs_figs[role] = {"q": _fields(q.group(1)) if q else None, "checker": b.group(1) if b else None,
                                 "work": (dict(_fields(w.group(1)), first=w.group(2), first_both=w.group(3)) if w
                                          else None),
-                                "rare": _fields(rr.group(1)) if rr else None,
+                                "rare": (dict(_fields(rr.group(1)), steps=[int(x) for x in rs.group(1).split(",") if x])
+                                         if rr and rs else None),
                                 "step_us": int(o.group(2))}
         if tot["steps"] < 100 or tot["saves"] < 20 or tot["syncs"] < 20:
             return None
@@ -115,6 +117,31 @@ def binom_upper(a, n):
     events falling on one side when each falls on either with
     probability 1/2."""
     return sum(math.comb(n, k) for k in range(a, n + 1)) / 2 ** n if n else 1.0
+
+
+def perm_upper(a, b, unit=10):
+    """P(sum of a random half-split >= sum(a)): each value of a + b falls on
+    a's side or b's with probability 1/2, independently; the exact chance
+    that a's side sums to at least what a does. The values are first put in
+    units of `unit` (us), rounded to the nearest, the same for every value
+    whichever side it is on (so the bound is exact for the rounded values).
+    The generating function prod(1 + x^v), its coefficients packed in one
+    integer."""
+    va = [(v + unit // 2) // unit for v in a]
+    vb = [(v + unit // 2) // unit for v in b]
+    s = sum(va)
+    if not a or s <= 0:
+        return 1.0
+    vals = [v for v in va + vb if v > 0]
+    w = len(vals) + 1  # bits per coefficient: each at most 2^len(vals)
+    g = 1
+    for v in vals:
+        g += g << (v * w)
+    mask = (1 << w) - 1
+    hit = 0
+    for k in range(s, sum(vals) + 1):
+        hit += (g >> (k * w)) & mask
+    return hit / 2 ** len(vals)
 
 
 def sign_rank(n, alpha):

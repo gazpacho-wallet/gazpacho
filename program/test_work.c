@@ -73,7 +73,7 @@ const char *gzp_test_checker(void)
  * both builds. A step the scheduler preempted is long in wall time with
  * little CPU; a step a hook made dearer is long with its CPU. At the
  * process's end it prints, for the steps of 40 medians and more, how many
- * used CPU for at least half their wall time, and their time. */
+ * used CPU for at least half their wall time, their time, and each one's. */
 static uint32_t step_cpu[DUR_KEEP];
 static _Thread_local uint64_t step_cpu_last;
 static uint64_t thread_cpu_now(void)
@@ -98,6 +98,14 @@ static void rare_print(void)
     }
     printf("diag-rare step_n=%llu step_long40=%llu step_heavy40=%llu step_heavy40_us=%llu\n", (unsigned long long)n,
            (unsigned long long)longs, (unsigned long long)heavy, (unsigned long long)(heavy_ns / 1000));
+    /* Each such step's time (us), for the test's exact permutation bound. */
+    printf("diag-rare-steps us=");
+    for (uint64_t i = 0, k = 0; q50 && i < kept; i++) {
+        uint64_t d = dur[GZP_TD_STEP][i];
+        if (d >= 40 * q50 && 2 * (uint64_t)step_cpu[i] >= d)
+            printf("%s%llu", k++ ? "," : "", (unsigned long long)(d / 1000));
+    }
+    printf("\n");
     fflush(stdout);
 }
 
