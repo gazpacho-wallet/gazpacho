@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "diag.h"
 
@@ -175,6 +176,14 @@ void gzp_test_inject(void)
         const char *e = getenv("GZP_INJECT");
         period = 0;
         if (e && sscanf(e, "%ld:%ld", &period, &iters) != 2) period = 0;
+        /* A random phase per process: a run makes a few hundred calls, so a
+         * count from 0 would never reach a period of 1,000; each call is
+         * the one in PERIOD alike. */
+        if (period > 0) {
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            calls = (unsigned long)((uint64_t)t.tv_nsec * 2654435761u ^ (uint64_t)getpid()) % (unsigned long)period;
+        }
     }
     if (period <= 0 || ++calls % (unsigned long)period) return;
     uint64_t x = sink;
