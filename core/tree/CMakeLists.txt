@@ -20,9 +20,9 @@ set(GZ_TREE_SOURCES ${GZ_TREE_DIR}/sha256.c ${GZ_TREE_DIR}/terms.c ${GZ_TREE_DIR
 add_library(gazpacho_tree STATIC ${GZ_TREE_SOURCES})
 set_target_properties(gazpacho_tree PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_tree PUBLIC ${GZ_TREE_DIR}/include)
-# gazpacho/autospend.h only, for its compile-time family labels (spec/safety-rule.md 3b): no code of
-# core/gazpacho is linked
-target_include_directories(gazpacho_tree PRIVATE ${PROJECT_SOURCE_DIR}/core/gazpacho/include)
+# The rule registry's numbers (gazpacho/rules_ids.h: no dependency) and gazpacho/autospend.h, for its
+# compile-time family labels (spec/safety-rule.md 3b): headers only, no code of core/gazpacho is linked.
+target_include_directories(gazpacho_tree PUBLIC ${PROJECT_SOURCE_DIR}/core/gazpacho/include)
 target_compile_options(gazpacho_tree PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 add_library(gazpacho_tree_import STATIC import/tree_import.c)

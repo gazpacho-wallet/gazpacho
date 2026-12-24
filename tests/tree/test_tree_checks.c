@@ -4,8 +4,10 @@
  * passes every check; each test changes one thing. */
 #include "tree_test.h"
 #include "gazpacho/tree_import.h"
+#include "gazpacho/rules_ids.h"
 #include "../../core/tree/internal.h"
 
+#define GZ_V_REFUSED_BIT 2 /* explain.h GZ_V_REFUSED */
 #define TIP 290000u
 static const gz_exit_consts_t SIG = GZ_EXIT_SIGNET_INIT;
 static const gz_terms_policy_t SLICE1 = {1};
@@ -218,10 +220,55 @@ static gz_tree_verdict_t run(void)
     return v;
 }
 
+/* DG-2 (X1, row 474): the rule `r` of the tree range is recorded as run. */
+static int ran_has(const gz_tree_verdict_t *v, uint16_t r)
+{
+    unsigned b;
+    if (r < GZ_RULES_TREE_FIRST || r > GZ_RULES_TREE_LAST) return 0;
+    b = (unsigned)(r - GZ_RULES_TREE_FIRST);
+    return (v->ran_rules[b / 8] >> (b % 8)) & 1u;
+}
+
+/* The checks that ran are exactly the ones the registry registers for the
+ * gate tree.checks under `profile`, rule by rule, and `ran` is their count. */
+static int ran_exactly(const gz_tree_verdict_t *v, uint8_t profile)
+{
+    unsigned r;
+    for (r = GZ_RULES_TREE_FIRST; r <= GZ_RULES_TREE_LAST; r++)
+        if (ran_has(v, (uint16_t)r) != (gz_rule_gate_has(GZ_RULE_TREE_CHECKS, profile, (uint16_t)r) != 0)) {
+            printf("rule %u: ran %d, registered for profile %u %d\n", r, ran_has(v, (uint16_t)r), profile,
+                   gz_rule_gate_has(GZ_RULE_TREE_CHECKS, profile, (uint16_t)r));
+            return 0;
+        }
+    return v->ran_profile == profile && v->ran == gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, profile) && v->ran > 0;
+}
+
 static int expect_at(gz_chk_t want, uint16_t reason, int line)
 {
     gz_tree_verdict_t v = run();
+    /* Kills dg2r-reason-ok (a pass's reason must be none). */
     int ok = v.check == want && v.reason == reason && gz_tree_reason(want) == reason;
+    /* DG-2 (X1): the refusal names its own registry row, whose wire reason is
+     * the one sent, and that check is recorded as run (but the two failures,
+     * which are no checks); a pass names the gate, with exactly the checks
+     * registered for the member's profile run (row 474). */
+    if (want != GZ_CHK_OK) {
+        uint16_t r = gz_rule_of_chk(v.check);
+        ok = ok && r == gz_rule_of_chk(want) && r >= GZ_RULES_TREE_FIRST && r <= GZ_RULES_TREE_LAST && gz_rule_known(r)
+             && gz_rule_wire_reason(r) == reason && (gz_rule_verdicts(r) & (1u << GZ_V_REFUSED_BIT)) != 0;
+        if (want != GZ_CHK_CRYPTO && want != GZ_CHK_ARGUMENT) ok = ok && ran_has(&v, r);
+        /* `ran` counts the profile's registered checks marked so far, and
+         * only those: at most a pass's, and none before the profile is known
+         * (an argument refused first). */
+        if (v.ran_profile) {
+            unsigned q, marked = 0;
+            for (q = GZ_RULES_TREE_FIRST; q <= GZ_RULES_TREE_LAST; q++)
+                marked += ran_has(&v, (uint16_t)q) && gz_rule_gate_has(GZ_RULE_TREE_CHECKS, v.ran_profile, (uint16_t)q);
+            ok = ok && v.ran == marked && v.ran <= gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, v.ran_profile);
+        } else
+            ok = ok && v.ran == 0;
+    } else
+        ok = ok && ran_exactly(&v, S.in.profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM);
     check_count++;
     if (!ok) {
         printf("FAIL line %d: want %s (%u), got %s (%u) at %d\n", line, gz_chk_name(want), reason, gz_chk_name(v.check),
@@ -244,6 +291,11 @@ static void honest(void)
             scenario(n, me);
             v = run();
             CHECK(v.check == GZ_CHK_OK);
+            /* the gate tree.checks: every one of its 59 INTERIM rows ran, and no other (DG-2, 5.1; row 474).
+             * Kills dg2r-ran-bit, dg2r-count-short, dg2r-profile-flip, dg2r-ran-count-gone, dg2r-no-fee-floor,
+             * dg2r-no-zb, dg2r-no-tree-form, dg2r-no-spare-rule, dg2r-payout-members-always, dg2r-no-end-window,
+             * dg2r-no-c6 and dg2r-no-other-tree. */
+            CHECK(v.ran == 59u && ran_exactly(&v, GZ_TREE_PROFILE_INTERIM));
             CHECK(v.own_member == me - 1 && v.own_depth == S.prm.depth[me - 1]);
             CHECK(v.leave_by == gz_exit_leave_by(TIP + 180, v.own_depth, v.own_depth + 3u, &SIG));
         }
@@ -253,7 +305,13 @@ static void c8a(void)
 {
     scenario(4, 2);
     OK();
-    S.p.purpose = 0; EXPECT(GZ_CHK_C8A_PURPOSE, 9); S.p.purpose = 2; EXPECT(GZ_CHK_C8A_PURPOSE, 9); S.p.purpose = 1;
+    S.p.purpose = 0; EXPECT(GZ_CHK_C8A_PURPOSE, 9);
+    {   /* refused at the first check: two registered checks marked (C8a purpose and version).
+         * Kills dg2r-count-any and dg2r-fail-no-count. */
+        gz_tree_verdict_t v = run();
+        CHECK(v.ran == 2u && v.ran_profile == GZ_TREE_PROFILE_INTERIM);
+    }
+    S.p.purpose = 2; EXPECT(GZ_CHK_C8A_PURPOSE, 9); S.p.purpose = 1;
     S.p.terms_version = 0; EXPECT(GZ_CHK_C8A_VERSION, 9); S.p.terms_version = 2; EXPECT(GZ_CHK_C8A_VERSION, 9); S.p.terms_version = 1;
     S.in.ready_version = 2; EXPECT(GZ_CHK_C8A_VERSION, 9); S.in.ready_version = 1;
     S.p.terms_digest[31] ^= 1; EXPECT(GZ_CHK_C8A_DIGEST, 9); S.p.terms_digest[31] ^= 1;
@@ -1168,6 +1226,11 @@ static void d2_c1(void)
             scenario_d2(n, me);
             v = run();
             CHECK(v.check == GZ_CHK_OK && v.own_member == me - 1);
+            /* the gate tree.checks: every one of its 73 D2 rows ran, and no other (DG-2, 5.1; row 474).
+             * Kills dg2r-distribution-always, dg2r-no-payouts-missing, dg2r-no-own-script, dg2r-no-end-low,
+             * dg2r-no-close-answer, dg2r-no-reserve, dg2r-no-d2-c5, dg2r-no-script-path, dg2r-no-host-output,
+             * dg2r-no-rule1 and dg2r-no-spare-payout. */
+            CHECK(v.ran == 73u && ran_exactly(&v, GZ_TREE_PROFILE_D2));
             for (i = 0; i < TREE.n_nodes; i++)
                 CHECK(TREE.node[i].cltv == 0 && !TREE.node[i].has_merkle && tr_rd_le32(TREE.node[i].tx + 42) == 1);
         }
@@ -1647,6 +1710,81 @@ static void d2_c3(void)
 }
 
 /* Every check's name, against its enum value (the names are a list in enum order). */
+/* DG-2 (X1; row 474): every check is its own registry row, in the Round
+ * area; rows 101 to 157 keep the numbers they were given as 100 + the value,
+ * later checks take 158 onward. A check is a member of the gate tree.checks
+ * under the profiles that run it (the two failures, and the solo tree's amount
+ * check before solo-6, of none); the per-profile registered counts are 59
+ * (INTERIM) and 73 (D2). The registry's wire reasons are exactly the
+ * messages.md 7.9 reasons the hand-written table gave before (kept here,
+ * independently of the registry). */
+static void rules(void)
+{
+    static const struct { gz_chk_t c; uint16_t rule, reason; uint8_t interim, d2; } T[] = {
+        {GZ_CHK_C8A_PURPOSE, 101, 9, 1, 1}, {GZ_CHK_C8A_VERSION, 102, 9, 1, 1}, {GZ_CHK_C8A_DIGEST, 103, 9, 1, 1},
+        {GZ_CHK_C8A_READY_OUTER, 104, 9, 1, 1}, {GZ_CHK_C8A_TERMS_BOUNDS, 105, 9, 1, 1},
+        {GZ_CHK_C8A_FROZEN_VALUES, 106, 9, 1, 1}, {GZ_CHK_C8A_TERMS_RECORD, 107, 1, 1, 1},
+        {GZ_CHK_C8A_TERMS_DIFFER, 108, 1, 1, 1}, {GZ_CHK_C1_PARTICIPANTS, 109, 1, 1, 1},
+        {GZ_CHK_C1_DUPLICATE_KEY, 110, 1, 1, 1}, {GZ_CHK_C1_BAD_KEY, 111, 1, 1, 1}, {GZ_CHK_C1_HOST_KEY, 112, 1, 1, 1},
+        {GZ_CHK_C1_FUNDING_TX, 113, 1, 1, 1}, {GZ_CHK_C1_FUNDING_TXID, 114, 1, 1, 1},
+        {GZ_CHK_C1_FUNDING_VOUT, 115, 1, 1, 1}, {GZ_CHK_C1_FUNDING_AMOUNT, 116, 1, 1, 1},
+        {GZ_CHK_C1_FUNDING_SCRIPT_LEN, 117, 1, 1, 1}, {GZ_CHK_C1_FUNDING_SCRIPT, 118, 1, 1, 1},
+        {GZ_CHK_C1_NOT_AGGREGATE, 119, 1, 1, 1}, {GZ_CHK_C1_IMPORT_DIFFERS, 120, 1, 1, 1},
+        {GZ_CHK_C1_IMPORT_FAILED, 121, 1, 1, 1}, {GZ_CHK_BINDING, 122, 5, 1, 1}, {GZ_CHK_C7_NOT_MY_KEY, 123, 12, 1, 1},
+        {GZ_CHK_C10_BUSY, 124, 6, 1, 1}, {GZ_CHK_C7_OTHER_TREE, 125, 11, 1, 1}, {GZ_CHK_C8_PLACEMENT, 126, 9, 1, 1},
+        {GZ_CHK_C8_ANCHORS, 127, 9, 1, 1}, {GZ_CHK_C8_K, 128, 9, 1, 1}, {GZ_CHK_C8_LAYER_STEP, 129, 9, 1, 1},
+        {GZ_CHK_C8_LAYER_STATES, 130, 9, 1, 1}, {GZ_CHK_C8_HASHES, 131, 9, 1, 1},
+        {GZ_CHK_C8_DISTRIBUTION, 132, 9, 1, 0}, {GZ_CHK_C8_DEADLINES, 133, 9, 1, 1},
+        {GZ_CHK_C8_MEMBERS_TERMS, 134, 9, 1, 1}, {GZ_CHK_C8_MEMBERS_OWN, 135, 9, 1, 1},
+        {GZ_CHK_C8_NO_SHAPE, 136, 9, 1, 1}, {GZ_CHK_C8_SHAPE, 137, 9, 1, 1}, {GZ_CHK_C8_FIXED_LEVELS, 138, 9, 1, 1},
+        {GZ_CHK_C8_FEE_RULE, 139, 9, 1, 1}, {GZ_CHK_C8_FEE_CEILING, 140, 9, 1, 1},
+        {GZ_CHK_C8_FUNDING_RULE, 141, 9, 1, 1}, {GZ_CHK_C8_LSTOCK_DELAY, 142, 9, 1, 1},
+        {GZ_CHK_C8_END_ZERO, 143, 9, 1, 1}, {GZ_CHK_C8_END_WINDOW, 144, 9, 1, 0},
+        {GZ_CHK_C8_END_LOCKTIME, 145, 9, 1, 1}, {GZ_CHK_C8_EXIT_TIME, 146, 9, 1, 0},
+        {GZ_CHK_C8_UNDERFUNDED, 147, 9, 1, 1}, {GZ_CHK_C8_DUST, 148, 9, 1, 1},
+        {GZ_CHK_C8_IMPORT_MINIMUM, 149, 9, 1, 1}, {GZ_CHK_C8_LEAF_KIND, 150, 9, 1, 1},
+        {GZ_CHK_C8_OWN_LEAF, 151, 9, 1, 1}, {GZ_CHK_C8_CHANNEL_TERMS, 152, 9, 1, 1},
+        {GZ_CHK_C8_CHANNEL_OWN, 153, 9, 1, 1}, {GZ_CHK_C6_TIERS, 154, 9, 1, 1},
+        {GZ_CHK_C5_UNKNOWN_PATH, 155, 1, 1, 1}, {GZ_CHK_CRYPTO, 156, 1, 0, 0}, {GZ_CHK_ARGUMENT, 157, 1, 0, 0},
+        {GZ_CHK_C8_FEE_FLOOR, 158, 9, 1, 1}, {GZ_CHK_C8_PAYOUT_MEMBERS, 159, 9, 0, 1},
+        {GZ_CHK_C8_END_LOW, 160, 9, 0, 1}, {GZ_CHK_C8_END_HIGH, 161, 9, 0, 1},
+        {GZ_CHK_C8_CHANNEL_RESERVE, 162, 9, 0, 1}, {GZ_CHK_C8_SPARE_DUST, 163, 9, 0, 1},
+        {GZ_CHK_C8_SCRIPT_PATH, 164, 9, 0, 1}, {GZ_CHK_C8_CLOSE_ANSWER, 165, 9, 0, 1},
+        {GZ_CHK_C2_PAYOUTS_MISSING, 166, 1, 0, 1}, {GZ_CHK_C2_PAYOUT_SCRIPT, 167, 128, 0, 1},
+        {GZ_CHK_C2_OWN_SCRIPT, 168, 128, 0, 1}, {GZ_CHK_C2_DUPLICATE_SCRIPT, 169, 130, 0, 1},
+        {GZ_CHK_C2_PAYOUT_PATH, 170, 1, 0, 1}, {GZ_CHK_C2_PAYOUT_DIFFERS, 171, 1, 0, 1},
+        {GZ_CHK_C2_HOST_OUTPUT, 172, 1, 0, 1}, {GZ_CHK_C2_CAPACITY, 173, 1, 0, 1},
+        {GZ_CHK_C8_SPARE_RULE, 174, 9, 1, 1}, {GZ_CHK_C8_RULE1_AMOUNT, 175, 9, 0, 1},
+        {GZ_CHK_C2_SPARE_PAYOUT, 176, 1, 0, 1}, {GZ_CHK_ZB_BALANCE, 177, 1, 1, 1},
+        {GZ_CHK_C8_TREE_FORM, 178, 9, 1, 1}, {GZ_CHK_C8_SOLO_AMOUNT, 179, 9, 0, 0},
+    };
+    unsigned i, c, seen[GZ_CHK_C8_SOLO_AMOUNT + 1] = {0}, interim = 0, d2 = 0;
+    CHECK(sizeof T / sizeof T[0] == (size_t)GZ_CHK_C8_SOLO_AMOUNT);
+    /* Kills dg2r-rule-of-ok. */
+    CHECK(gz_rule_of_chk(GZ_CHK_OK) == GZ_RULE_TREE_CHECKS && gz_rule_wire_reason(GZ_RULE_TREE_CHECKS) == 0);
+    CHECK(gz_rule_n_args(GZ_RULE_TREE_CHECKS) == 2 && gz_rule_gate_n_profiles(GZ_RULE_TREE_CHECKS) == 2);
+    for (i = 0; i < sizeof T / sizeof T[0]; i++) {
+        uint16_t r = gz_rule_of_chk(T[i].c);
+        c = (unsigned)T[i].c;
+        CHECK(c >= 1 && c <= (unsigned)GZ_CHK_C8_SOLO_AMOUNT && !seen[c]);
+        if (c <= (unsigned)GZ_CHK_C8_SOLO_AMOUNT) seen[c] = 1;
+        CHECK(r == T[i].rule && gz_rule_known(r));
+        CHECK(gz_tree_reason(T[i].c) == T[i].reason && gz_rule_wire_reason(r) == T[i].reason);
+        CHECK(gz_rule_area(r) == 0x0002u && gz_rule_n_args(r) == 0);
+        CHECK(gz_rule_gate(r) == ((T[i].interim || T[i].d2) ? GZ_RULE_TREE_CHECKS : 0));
+        CHECK(!!gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_INTERIM, r) == T[i].interim);
+        CHECK(!!gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_D2, r) == T[i].d2);
+        interim += T[i].interim;
+        d2 += T[i].d2;
+    }
+    CHECK(interim == 59u && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_INTERIM) == interim);
+    CHECK(d2 == 73u && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_D2) == d2);
+    /* A profile the gate does not have registers nothing. */
+    CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, 0) == 0 && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, 3) == 0);
+    /* An out-of-range value is never a pass. Kills dg2r-rule-default. */
+    CHECK(gz_rule_of_chk((gz_chk_t)200) == GZ_RULE_TREE_ARGUMENT && gz_tree_reason((gz_chk_t)200) == 1);
+}
+
 /* The zero-balance gate at signing (safety-rule.md 12): the tree every
  * proposal builds today is INTERIM, so an opening split that credits the
  * member anything is refused (reason 1), for every member of every size;
@@ -1764,6 +1902,7 @@ static void names(void)
     };
     size_t i;
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_chk_name(NAMES[i].c), NAMES[i].n) == 0);
+    rules();
 }
 
 /* messages.md 7.12 written out here, apart from the library: the tree digest

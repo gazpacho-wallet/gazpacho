@@ -160,6 +160,10 @@ def folder_files(folder):
             # what every start writes (storage 6.3 step 5: the start counter; the unlock's attempts file; the lock)
             if rel.startswith("journal") or rel in ("starts.gzs", "attempts.gza", "lock", "first-run.html"):
                 continue
+            # and, with the trace on (the development default, spec/diagnostics.md 3.2), the trace's own folder:
+            # every run writes new segments and its run marker there (9.5, 9.6), never the wallet's state
+            if rel.startswith("diag" + os.sep):
+                continue
             with open(p, "rb") as fh:
                 out[rel] = hashlib.sha256(fh.read()).hexdigest()
     return out
