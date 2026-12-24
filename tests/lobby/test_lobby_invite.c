@@ -700,6 +700,60 @@ static void test_limits(void)
     CHECK(gz_lobby_host_invite_known(NULL, inv) == 0 && gz_lobby_host_invite_known(&h, NULL) == 0);
 }
 
+/* The edges of the checks: a table row not yet issued, a near copy asked of the other lobbies, the states that
+ * issue, a repeated draw. */
+static void test_edges(void)
+{
+    static gz_lobby_host_t h;
+    uint8_t inv[GZ_LOBBY_INVITE_LEN], zero[GZ_LOBBY_INVITE_LEN], alt[GZ_LOBBY_INVITE_LEN];
+    uint64_t ctr;
+    int st;
+    CLOCK = T0;
+    host_open(&h, 1, T1, T1N, T2, T2N);
+    CHECK(issue(&h, T0S + 3600, inv));
+    /* an invitation of all zero bytes is no row of the table, also the unused row after the last issued one */
+    memset(zero, 0, sizeof zero);
+    CHECK(join(&h, 1, 1, zero, sizeof zero) == GZ_OK);
+    expect_refused(&h, 1, GZ_LOBBY_R_INVITE_FORGED);
+    CHECK(gz_lobby_host_invite_known(&h, zero) == 0);
+    /* what the other lobbies are asked (reason 22): the whole invitation as issued, not its id alone */
+    CHECK(gz_lobby_host_invite_known(&h, inv) == 1);
+    memcpy(alt, inv, sizeof alt);
+    alt[GZ_LOBBY_INVITE_ID + 7] ^= 1;                 /* the expiry */
+    CHECK(gz_lobby_host_invite_known(&h, alt) == 0);
+    memcpy(alt, inv, sizeof alt);
+    alt[GZ_LOBBY_INVITE_ID + 8 + 63] ^= 1;            /* the signature */
+    CHECK(gz_lobby_host_invite_known(&h, alt) == 0);
+    memcpy(alt, inv, sizeof alt);
+    alt[0] ^= 1;                                      /* the id */
+    CHECK(gz_lobby_host_invite_known(&h, alt) == 0);
+    /* a draw that repeats an issued id issues nothing (here the first row's) */
+    ctr = RAND_CTR;
+    RAND_CTR = 1;
+    while (RAND_CTR < ctr) {                          /* find the draw that gave row 0 */
+        uint64_t at = RAND_CTR;
+        uint8_t d[GZ_LOBBY_INVITE_ID];
+        c_rand(NULL, GZ_RANDOM_ORDINARY, d, sizeof d);
+        if (memcmp(d, h.invites[0].id, sizeof d) == 0) { RAND_CTR = at; break; }
+    }
+    CHECK(RAND_CTR < ctr);
+    acts_reset();
+    CHECK(gz_lobby_host_invite(&h, T0S + 3600, alt, &A.l) == GZ_OK && !saves_any() && h.n_invites == 1);
+    CHECK(A.l.count == 1 && A.s[0].kind == GZ_ACTION_NOTIFY && A.s[0].u.notify.code == GZ_NOTE_COMMAND_REFUSED);
+    RAND_CTR = ctr;
+    /* the states that issue: Open to Signing (a standby may still be seated); none from Funding on */
+    for (st = GZ_LOBBY_OPEN; st <= GZ_LOBBY_FAILED; st++) {
+        int was = h.state;
+        uint16_t n = h.n_invites;
+        h.state = st;
+        acts_reset();
+        CHECK(gz_lobby_host_invite(&h, T0S + 3600, alt, &A.l) == GZ_OK);
+        CHECK((saved(GZ_REC_INVITE_ISSUED, NULL) != NULL) == (st <= GZ_LOBBY_SIGNING));
+        CHECK(h.n_invites == n + (st <= GZ_LOBBY_SIGNING));
+        h.state = was;
+    }
+}
+
 /* ------------------------------------------------- 5. an open lobby as before */
 
 static void test_open_unchanged(void)
@@ -1078,6 +1132,7 @@ int main(int argc, char **argv)
     RUN_COUNTED(test_member_presents);
     RUN_COUNTED(test_race_and_restart);
     RUN_COUNTED(test_limits);
+    RUN_COUNTED(test_edges);
     RUN_COUNTED(test_open_unchanged);
     RUN_COUNTED(test_damaged);
     CHECK(OVERSIZE == 0);
