@@ -11,7 +11,7 @@ set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
                      ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
-                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c)
+                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_sweep.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -75,6 +75,30 @@ target_link_libraries(test_exit_drain PRIVATE gazpacho_exit)
 add_test(NAME exit_drain COMMAND test_exit_drain)
 add_test(NAME hostile_drain COMMAND test_exit_drain hostile)
 set_tests_properties(hostile_drain PROPERTIES LABELS hostile)
+
+# The member's sweeps after leaving alone (exit.md 6.3 step 7; UPSTREAM-COMPARE.md X-9, X-10, D-upcmp-7): when
+# each of its own delayed outputs is due, the batch, the fee from the swept value, the dust rule, the save points,
+# a reorganised parent, release builds ("not enabled"). Its hostile half: never early, a reorganised or replaced
+# parent, a conflicting spend, a corrupt record (tests/hostile/ctest-manifest.json).
+add_library(test_exit_sweep_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_sweep.c)
+target_link_libraries(test_exit_sweep_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_sweep_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_sweep $<TARGET_OBJECTS:test_exit_sweep_obj>)
+target_link_libraries(test_exit_sweep PRIVATE gazpacho_exit)
+add_test(NAME exit_sweep COMMAND test_exit_sweep)
+add_test(NAME hostile_sweep COMMAND test_exit_sweep hostile)
+set_tests_properties(hostile_sweep PROPERTIES LABELS hostile)
+# The sweep's construction (wallet/sweep) on a member's own commitment with two payments in flight: the items, the
+# batched transaction, its exact weight and fee, the script-path signature hash against the channel's own, and the
+# proposed signer purpose 0x0612 (D-sweeps-1): every wider request refused, signed only through the test-only hook
+# (signer/tests/sweep_test_hook.c). Its hostile half: the wider requests.
+add_executable(test_sweep_build ${GZ_EXIT_TESTS}/test_sweep_build.c)
+target_link_libraries(test_sweep_build PRIVATE gazpacho_wallet_sweep gazpacho_signer_sweep_test_hook gazpacho_exit
+                      gazpacho_tree)
+target_compile_options(test_sweep_build PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME exit_sweep_build COMMAND test_sweep_build)
+add_test(NAME hostile_sweep_signer COMMAND test_sweep_build hostile)
+set_tests_properties(hostile_sweep_signer PROPERTIES LABELS hostile)
 
 # Replacement cycling (exit.md 5.4; B0-14, B0-15), the host's own defence
 # (REPLACEMENT-CYCLING.md 7.3): schedule C's climb under the operator's
@@ -189,6 +213,7 @@ hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
+sweep_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_sweep_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants
@@ -261,6 +286,22 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/cycle_regtest.py $<TARGET_FILE:exit_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/cycle_regtest_work)
   set_tests_properties(exit_cycle_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
+
+# The member's sweeps on regtest (exit.md 6.3 step 7; UPSTREAM-COMPARE.md X-9, X-10 and section 3a's gate line;
+# SLICE-3-PLAN S3-T4 (a)): member 1 leaves alone on T1-4's D2 tree, its own commitment confirms, and the engine
+# (core/exit/exit_sweep.c) sweeps to_local after W_host and each second stage after its own delay, exact to the sat,
+# across a restart at every save point and a reorganised commitment; never sent early (the node refuses the same
+# sweep one block before). Signed through the test-only hook (signer/tests/sweep_test_hook.c).
+add_executable(sweep_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/sweep_regtest.c)
+target_link_libraries(sweep_regtest PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import gazpacho_wallet_sweep
+                      gazpacho_signer_sweep_test_hook gazpacho_signer_exit_test_keys)
+target_compile_options(sweep_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_sweep_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/sweep_regtest.py $<TARGET_FILE:sweep_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/sweep_regtest_work)
+  set_tests_properties(exit_sweep_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
 endif()
 
 # solo-4 on regtest (exit.md 6.4a; SOLO-TREE.md 6: RS-1, RS-3d, RS-3e, RS-3g, RS-3j, RS-4 and the

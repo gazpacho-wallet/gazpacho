@@ -75,6 +75,19 @@ target_include_directories(gazpacho_signer_exit_test_keys PUBLIC ${GZ_SIGNER_DIR
 target_link_libraries(gazpacho_signer_exit_test_keys PUBLIC gazpacho_superscalar secp256k1)
 target_compile_options(gazpacho_signer_exit_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+# TEST ONLY: the member's sweeps signed with a test secret behind the proposed
+# purpose 0x0612's check (tests/sweep_test_hook.h; D-sweeps-1: the purpose is
+# reserved and the allow list does not grow without the owner's yes). Linked
+# by core/exit's test_sweep_build and sweep_regtest only; never shipped
+# (tests/program/release_build.py). GZ_SWEEP_TEST_HOOK is defined on this
+# target alone: the source refuses to compile anywhere else.
+add_library(gazpacho_signer_sweep_test_hook STATIC tests/sweep_test_hook.c)
+set_target_properties(gazpacho_signer_sweep_test_hook PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_sweep_test_hook PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_compile_definitions(gazpacho_signer_sweep_test_hook PRIVATE GZ_SWEEP_TEST_HOOK=1)
+target_link_libraries(gazpacho_signer_sweep_test_hook PUBLIC gazpacho_wallet_sweep secp256k1)
+target_compile_options(gazpacho_signer_sweep_test_hook PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
 # The stand-in tree hold (tests/standin_hold.h; [MILESTONE-ONLY] MT-54): the
 # channel tests' stand-in leaves and the test program's stand-in opening hold
 # their one pair for the bind's TH-4 check until the opening runs inside the
