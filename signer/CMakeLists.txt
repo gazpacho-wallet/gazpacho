@@ -85,7 +85,7 @@ add_library(gazpacho_signer_sweep_test_hook STATIC tests/sweep_test_hook.c)
 set_target_properties(gazpacho_signer_sweep_test_hook PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_sweep_test_hook PUBLIC ${GZ_SIGNER_DIR}/tests)
 target_compile_definitions(gazpacho_signer_sweep_test_hook PRIVATE GZ_SWEEP_TEST_HOOK=1)
-target_link_libraries(gazpacho_signer_sweep_test_hook PUBLIC gazpacho_wallet_sweep secp256k1)
+target_link_libraries(gazpacho_signer_sweep_test_hook PUBLIC gazpacho_wallet_sweep gazpacho_wallet_keys secp256k1)
 target_compile_options(gazpacho_signer_sweep_test_hook PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # The stand-in tree hold (tests/standin_hold.h; [MILESTONE-ONLY] MT-54): the

@@ -19,16 +19,22 @@
  *   3. gzs_check: THE PROPOSED SIGNER PURPOSE 0x0612 (D-sweeps-1,
  *      [OPTIONS][CRITICAL], not in the signer: its allow list does not grow
  *      without the owner's yes). What a signer would sign, and nothing
- *      wider: every input is the to_local output of this member's own
- *      commitment built from the bound state, or output 0 of one of that
- *      commitment's HTLC transactions, each recomputed here, never taken
- *      from the caller; no input twice; each nSequence equal to that
- *      output's delay; version 2, locktime 0, empty scriptSigs; exactly one
- *      output, paying one of the scripts the signer derived itself (its
- *      pinned payout script, or a receive index of its own wallet), at
- *      least 330 sat; a fee above 0 and at most the signer's own max rate
- *      times the sweep's signed size. The test-only signing hook
- *      (signer/tests/sweep_test_hook.c) signs only what this passes.
+ *      wider, judged against the SIGNER'S OWN records and policy only
+ *      (fix round 1: nothing in it comes from the request): every input is
+ *      the to_local output of this member's own completed commitment,
+ *      rebuilt from the state the signer itself recorded for it, or output
+ *      0 of one of that commitment's HTLC transactions, each recomputed
+ *      here; no input twice; each nSequence equal to that output's delay;
+ *      version 2, locktime 0, empty scriptSigs; exactly one output, paying
+ *      the one script the signer derived itself from its own receive chain
+ *      (the index bounded by the signer: signer/tests/sweep_test_hook.h), at
+ *      least 330 sat; a fee above 0, at most the signer's own max rate
+ *      times the sweep's signed size AND at most the signer's own absolute
+ *      fee ceiling. The test-only signing hook (signer/tests/
+ *      sweep_test_hook.c) signs only what this passes.
+ *   4. gzs_pays_own: whether a transaction that spent one of the outputs
+ *      pays only this wallet's own receive chain (another copy of this
+ *      wallet swept it: the engine's spender_ours).
  *
  * The weights here are exact for the signed form (one 64-byte signature
  * per input, SIGHASH_DEFAULT) and are the figures the engine
@@ -67,8 +73,17 @@ typedef enum {
     GZS_WHY_SEQUENCE,   /* an input's nSequence is not its output's delay */
     GZS_WHY_DEST,       /* the output pays a script the signer did not derive */
     GZS_WHY_DUST,       /* the output is below 330 sat */
-    GZS_WHY_FEE         /* no fee, or a fee above max_feerate times the signed size */
+    GZS_WHY_FEE,        /* no fee, or a fee above the signer's max_feerate times the signed size */
+    GZS_WHY_FEE_ABS,    /* a fee above the signer's own absolute fee ceiling */
+    GZS_WHY_CHANNEL,    /* the hook: no record of a completed own commitment for this channel and number */
+    GZS_WHY_INDEX       /* the hook: a destination index past the signer's cap, the gap window, or its pin */
 } gzs_why_t;
+
+/* The signer's own policy for 0x0612 (from its settings, never from a request). */
+typedef struct {
+    uint64_t max_feerate;  /* sat/kvB: the sweep ceiling */
+    uint64_t max_fee;      /* sat: the absolute fee ceiling */
+} gzs_policy_t;
 
 #define GZS_SWEEP_VERSION 2u
 #define GZS_TO_LOCAL_CONTROL 65u   /* 0xc0|parity, NUMS, the revoke leaf's hash */
@@ -110,12 +125,18 @@ gzs_err_t gzs_sighash(const gzt_tx *tx, const gzt_spent_output *spent, uint32_t 
 gzs_err_t gzs_attach(gzt_tx *tx, uint32_t in, const uint8_t sig[64]);
 
 /* The proposed purpose 0x0612 (D-sweeps-1): GZS_OK only for a sweep it
- * allows, else GZS_E_REFUSED with `why`. `dest` holds the n_dest scripts the
- * signer derived itself; max_feerate is the signer's own, sat/kvB. On
- * GZS_OK, `matched[j]` is the item input j spends (cap GZ_XSW_MAX_ITEMS). */
-gzs_err_t gzs_check(const secp256k1_context *ctx, const gz_ch_state_t *st, const gzt_tx *tx,
-                    const uint8_t (*dest)[34], uint32_t n_dest, uint64_t max_feerate, gzs_item_t *matched,
-                    gzs_why_t *why);
+ * allows, else GZS_E_REFUSED with `why`. `st` is the state the SIGNER
+ * recorded for its own completed commitment (never a request's), `dest` the
+ * one script it derived itself, `pol` its own policy. On GZS_OK,
+ * `matched[j]` is the item input j spends (cap GZ_XSW_MAX_ITEMS). */
+gzs_err_t gzs_check(const secp256k1_context *ctx, const gz_ch_state_t *st, const gzt_tx *tx, const uint8_t dest[34],
+                    const gzs_policy_t *pol, gzs_item_t *matched, gzs_why_t *why);
+
+/* 1 if `spender` has at least one output and every output pays one of the
+ * `n_own` scripts of this wallet's own receive chain (the gap window the
+ * wallet watches); 0 otherwise (anyone else: a counterparty's claim, a
+ * penalty). */
+int gzs_pays_own(const gzt_tx *spender, const uint8_t (*own)[34], uint32_t n_own);
 
 #ifdef __cplusplus
 }

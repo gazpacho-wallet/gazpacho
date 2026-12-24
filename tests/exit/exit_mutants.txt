@@ -899,26 +899,50 @@ xsw-no-burial ## exit_sweep.c ## if (v->tip - v->conf[i] + 1u < p->B) return 0; 
 xsw-send-unconfirmed-parent ## exit_sweep.c ## if (!confirmed(v, i)) return 0;                                         /* RULE:XSW_SEND_PARENT_CONFIRMED */ ## (void)0;
 xsw-send-early ## exit_sweep.c ## if (next < (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## if (next + 1u < (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## 2
 xsw-confirmed-gone ## exit_sweep.c ## return v->conf[i] != 0 && !v->gone[i] && v->conf[i] <= v->tip; ## return v->conf[i] != 0 && v->conf[i] <= v->tip;
-xsw-vsize-floor ## exit_sweep.c ## vsize = (w + 3u) / 4u; ## vsize = w / 4u;
-xsw-fee-floor ## exit_sweep.c ## return (rate * vsize + 999u) / 1000u; ## return rate * vsize / 1000u;
+xsw-vsize-floor ## exit_sweep.c ## return (w + 3u) / 4u; ## return w / 4u;
+xsw-fee-floor ## exit_sweep.c ## return (rate * vsize_of(s, mask) + 999u) / 1000u; ## return rate * vsize_of(s, mask) / 1000u;
 xsw-no-floor ## exit_sweep.c ## if (estimate < p->floor_rate) return p->floor_rate; ## (void)0;
 xsw-no-ceiling ## exit_sweep.c ## if (estimate > p->ceiling_rate) return p->ceiling_rate; ## (void)0;
 xsw-no-estimate-floor ## exit_sweep.c ## if (!params_ok(p) || estimate == 0) return 0; ## if (!params_ok(p)) return 0;
 xsw-economic-gt ## exit_sweep.c ## return fee != 0 && s->item[i].value >= fee + GZ_XSW_DUST; ## return fee != 0 && s->item[i].value > fee + GZ_XSW_DUST;
 xsw-economic-no-dust ## exit_sweep.c ## return fee != 0 && s->item[i].value >= fee + GZ_XSW_DUST; ## return fee != 0 && s->item[i].value >= fee;
-xsw-batch-one ## exit_sweep.c ## mask |= 1u << i; ## { mask = 1u << i; break; } ## 1
+xsw-batch-one ## exit_sweep.c ## cand |= 1u << i; ## { cand = 1u << i; break; }
 xsw-send-before-save ## exit_sweep.c ## if (s->cand_built) { ## if (0) {
 xsw-send-every-call ## exit_sweep.c ## if (s->sent_any[k] && s->sent_tip[k] == v->tip) continue; ## (void)0;
-xsw-resend-confirmed ## exit_sweep.c ## if (s->sweep[k].state != GZ_XSW_S_SAVED || v->sweep_conf[k]) continue; ## if (s->sweep[k].state != GZ_XSW_S_SAVED) continue;
-xsw-returned-early ## exit_sweep.c ## v->tip - v->sweep_conf[k] + 1u >= p->B ## v->tip - v->sweep_conf[k] + 2u >= p->B
-xsw-conflict-ignored ## exit_sweep.c ## if (v->sweep_conflict[k] || any_gone(s, v, w->mask)) { ## if (any_gone(s, v, w->mask)) {
-xsw-gone-ignored ## exit_sweep.c ## if (v->sweep_conflict[k] || any_gone(s, v, w->mask)) { ## if (v->sweep_conflict[k]) {
-xsw-cap-ignored ## exit_sweep.c ## if (gz_fc_judge(fee, p->cap, 0, 0) != GZ_FC_WITHIN) return GZ_XSW_OK; ## (void)0;
+xsw-resend-confirmed ## exit_sweep.c ## if (w->state != GZ_XSW_S_SAVED || v->sweep_conf[k]) continue; ## if (w->state != GZ_XSW_S_SAVED) continue;
+xsw-returned-early ## exit_sweep.c ## return h != 0 && h <= v->tip && v->tip - h + 1u >= p->B; ## return h != 0 && h <= v->tip && v->tip - h + 2u >= p->B;
+xsw-conflict-ignored ## exit_sweep.c ## if ((w->mask & (1u << i)) && buried(p, v, v->spent_h[i]) && version_of(w, v->spender[i]) < 0) ## if (0)
+xsw-dead-at-one ## exit_sweep.c ## if ((w->mask & (1u << i)) && buried(p, v, v->spent_h[i]) && version_of(w, v->spender[i]) < 0) ## if ((w->mask & (1u << i)) && v->spent_h[i] != 0 && version_of(w, v->spender[i]) < 0)
+xsw-gone-ignored ## exit_sweep.c ## if (any_gone(s, v, w->mask)) return 1; ## (void)0;
+xsw-cap-ignored ## exit_sweep.c ## if (gz_fc_judge(gz_xsw_fee(s, mask | (1u << best), rate), p->cap, 0, 0) == GZ_FC_WITHIN) ## if (1)
+xsw-split-none ## exit_sweep.c ## mask |= 1u << best;\n    } ## mask |= 1u << best;\n        else\n            return 0;\n    }
 xsw-release-builds ## exit_sweep.c ## if (!p->enabled) return GZ_XSW_OK; ## (void)0;
 xsw-amount-plus-fee ## exit_sweep.c ## a->amount = sum - fee; ## a->amount = sum;
-xsw-built-overlap ## exit_sweep.c ## (live_mask(s) & a->mask) != 0) ## 0)
-xsw-dead-height ## exit_sweep.c ## w->height = a->state == GZ_XSW_S_RETURNED ? a->height : 0; ## w->height = a->height;
-xsw-record-sum-ignored ## exit_sweep.c ## w.fee + w.amount != sum_values(s, w.mask)) ## 0)
-xsw-record-overlap ## exit_sweep.c ## if (live & w.mask) goto corrupt; ## (void)0;
-xsw-record-trailing ## exit_sweep.c ## if (n != len) goto corrupt; ## (void)0;
-xsw-view-asked ## exit_sweep.c ## GZ_FC_WITHIN ? GZ_XSW_V_DUE : GZ_XSW_V_ASKED; ## GZ_FC_WITHIN ? GZ_XSW_V_ASKED : GZ_XSW_V_DUE;
+xsw-built-overlap ## exit_sweep.c ## (live_mask(s) & a->mask) != 0 || ## 0 ||
+xsw-dead-height ## exit_sweep.c ## w->height = 0; ## w->height = a->height;
+xsw-record-sum-ignored ## exit_sweep.c ## w.fee + w.amount != sum) ## 0)
+xsw-record-overlap ## exit_sweep.c ## if (live & w.mask) return corrupt(s); ## (void)0;
+xsw-record-trailing ## exit_sweep.c ## if (n != len) return corrupt(s); ## (void)0;
+xsw-record-dest-first ## exit_sweep.c ## if (count && !in[1]) return corrupt(s); ## (void)0;
+xsw-record-strikes ## exit_sweep.c ## out[6] = t.strikes; ## out[6] = 0;
+xsw-view-asked ## exit_sweep.c ## if (gz_fc_judge(gz_xsw_fee(s, 1u << i, rate), p->cap, 0, 0) != GZ_FC_WITHIN) { ## if (0) {
+# Fix round 1 of #410 (the reviewers' High, M2, M3, M4): a spent input, the one destination, the split, the re-fee.
+xsw-lookup-never ## exit_sweep.c ## if (s->look_any[k] && s->look_tip[k] == v->tip) continue; ## continue;
+xsw-classify-ours ## exit_sweep.c ## a->cls = v->spender_ours[i] ? GZ_XSW_C_OURS_ELSEWHERE : GZ_XSW_C_TAKEN; ## a->cls = GZ_XSW_C_OURS_ELSEWHERE;
+xsw-alert-every-tip ## exit_sweep.c ## if (s->alerted & (1u << i)) continue; ## (void)0;
+xsw-taken-not-serious ## exit_sweep.c ## a->serious = a->cls != GZ_XSW_C_OURS_ELSEWHERE; ## a->serious = 0;
+xsw-rebuild-spent ## exit_sweep.c ## skip = live_mask(s) | spent_mask(s, v); ## skip = live_mask(s);
+xsw-backoff-none ## exit_sweep.c ## gz_xsw_backoff(s->strikes))\n        return GZ_XSW_OK; ## gz_xsw_backoff(s->strikes))\n        (void)0;
+xsw-backoff-unbounded ## exit_sweep.c ## if (strikes > 8u) return GZ_XSW_BACKOFF_MAX; ## if (strikes > 8u) return 1u << 8;
+xsw-no-slot-reuse ## exit_sweep.c ## if (s->sweep[k].state == GZ_XSW_S_DEAD) return k; ## (void)0;
+xsw-dest-lazy ## exit_sweep.c ## if (s->dest_state == GZ_XSW_DEST_NONE) { ## if (0) {
+xsw-dest-saved-first ## exit_sweep.c ## if (s->dest_state == GZ_XSW_DEST_TAKEN) { ## if (0) {
+xsw-one-dest ## exit_sweep.c ## s->dest_state != GZ_XSW_DEST_SAVED || dest_index != s->dest_index) ## s->dest_state != GZ_XSW_DEST_SAVED)
+xsw-refee-no-wait ## exit_sweep.c ## if ((uint64_t)v->tip < (uint64_t)w->built_tip + GZ_XSW_REFEE_GAP) return 0; ## (void)0;
+xsw-refee-never ## exit_sweep.c ## if (!bump_of(s, p, v, k, &rate, &fee)) continue; ## continue;
+xsw-refee-day ## exit_sweep.c ## target = 2u * w->rate; ## (void)0;
+xsw-refee-ceiling ## exit_sweep.c ## if (r > p->ceiling_rate) r = p->ceiling_rate; ## (void)0;
+xsw-refee-bip125 ## exit_sweep.c ## if (f < w->fee + incr_fee) return 0; ## (void)0;
+xsw-refee-cap ## exit_sweep.c ## if (gz_fc_judge(f, p->cap, 0, 0) != GZ_FC_WITHIN) return 0; ## (void)0;
+xsw-versions-unbounded ## exit_sweep.c ## if (w->n_old >= GZ_XSW_MAX_VERSIONS - 1u) return 0; ## (void)0;
+xsw-old-version-foreign ## exit_sweep.c ## if (memcmp(w->old[j].txid, txid, 32) == 0) return (int)j + 1; ## (void)0;

@@ -183,24 +183,22 @@ static gzs_err_t refuse(gzs_why_t *why, gzs_why_t w)
     return GZS_E_REFUSED;
 }
 
-gzs_err_t gzs_check(const secp256k1_context *ctx, const gz_ch_state_t *st, const gzt_tx *tx,
-                    const uint8_t (*dest)[34], uint32_t n_dest, uint64_t max_feerate, gzs_item_t *matched,
-                    gzs_why_t *why)
+gzs_err_t gzs_check(const secp256k1_context *ctx, const gz_ch_state_t *st, const gzt_tx *tx, const uint8_t dest[34],
+                    const gzs_policy_t *pol, gzs_item_t *matched, gzs_why_t *why)
 {
     gz_ch_commit_t own;
     gz_ch_htlc_tx_t htlc[GZ_CH_MAX_HTLC];
     gzs_item_t items[GZ_XSW_MAX_ITEMS];
     uint32_t n_htlc = 0, n_items = 0, i, j, used = 0;
     uint64_t sum = 0, weight = GZ_XSW_BASE_WEIGHT, vsize, fee, most;
-    int dest_ok = 0;
     if (why) *why = GZS_WHY_NONE;
-    if (!ctx || !st || !tx || !dest || n_dest == 0 || !matched || max_feerate == 0 ||
-        max_feerate > GZT_FEERATE_MAX_SAT_PER_KVB)
+    if (!ctx || !st || !tx || !dest || !pol || !matched || pol->max_feerate == 0 ||
+        pol->max_feerate > GZT_FEERATE_MAX_SAT_PER_KVB || pol->max_fee == 0 || pol->max_fee > MAX_MONEY)
         return GZS_E_ARG;
     if (tx->n_in == 0 || tx->n_in > GZ_XSW_MAX_ITEMS || tx->n_out != 1) return refuse(why, GZS_WHY_SHAPE);   /* RULE:SWP_SHAPE */
     if (tx->version != GZS_SWEEP_VERSION) return refuse(why, GZS_WHY_VERSION);                             /* RULE:SWP_VERSION */
     if (tx->locktime != 0) return refuse(why, GZS_WHY_LOCKTIME);                                          /* RULE:SWP_LOCKTIME */
-    /* the outputs the signer would allow, recomputed from the bound state: never the caller's scripts */
+    /* the outputs the signer would allow, recomputed from its own recorded state: never the caller's scripts */
     if (gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_MEMBER, &own) != GZ_CH_OK) return GZS_E_ARG;
     if (own.n_untrimmed && gz_ch_build_htlc_txs(ctx, st, &own, htlc, GZ_CH_MAX_HTLC, &n_htlc) != GZ_CH_OK)
         return GZS_E_ARG;
@@ -219,14 +217,27 @@ gzs_err_t gzs_check(const secp256k1_context *ctx, const gz_ch_state_t *st, const
         sum += items[hit].core.value;
         weight += items[hit].core.weight;
     }
-    for (i = 0; i < n_dest; i++)
-        if (tx->out[0].script_len == 34 && memcmp(tx->out[0].script, dest[i], 34) == 0) dest_ok = 1;
-    if (!dest_ok) return refuse(why, GZS_WHY_DEST);                                                       /* RULE:SWP_OWN_DEST */
+    if (tx->out[0].script_len != 34 || memcmp(tx->out[0].script, dest, 34) != 0)
+        return refuse(why, GZS_WHY_DEST);                                                                 /* RULE:SWP_OWN_DEST */
     if (tx->out[0].value < GZ_XSW_DUST) return refuse(why, GZS_WHY_DUST);                                 /* RULE:SWP_DUST */
     if (tx->out[0].value >= sum) return refuse(why, GZS_WHY_FEE);                                         /* RULE:SWP_FEE_POSITIVE */
     fee = sum - tx->out[0].value;
     vsize = (weight + 3u) / 4u;
-    most = (max_feerate * vsize + 999u) / 1000u;
+    most = (pol->max_feerate * vsize + 999u) / 1000u;
     if (fee > most) return refuse(why, GZS_WHY_FEE);                                                      /* RULE:SWP_FEE_BOUNDED */
+    if (fee > pol->max_fee) return refuse(why, GZS_WHY_FEE_ABS);                                          /* RULE:SWP_FEE_ABSOLUTE */
     return GZS_OK;
+}
+
+int gzs_pays_own(const gzt_tx *spender, const uint8_t (*own)[34], uint32_t n_own)
+{
+    uint32_t o, i;
+    if (!spender || !own || n_own == 0 || spender->n_out == 0 || spender->n_out > GZT_MAX_OUTPUTS) return 0;
+    for (o = 0; o < spender->n_out; o++) {
+        int hit = 0;
+        for (i = 0; i < n_own; i++)
+            if (spender->out[o].script_len == 34 && memcmp(spender->out[o].script, own[i], 34) == 0) hit = 1;
+        if (!hit) return 0;                                                     /* RULE:SWP_OURS_EVERY_OUTPUT */
+    }
+    return 1;
 }

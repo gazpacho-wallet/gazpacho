@@ -20,7 +20,18 @@
  *     output, a wallet coin or an older state's to_local; one output twice;
  *     a short or missing delay; another destination; two outputs; version 3;
  *     a locktime; a scriptSig; a dust output; no fee; a fee one sat above
- *     the ceiling; another key. */
+ *     the ceiling; and, since fix round 1 (the narrowed purpose), a request
+ *     whose sweep was built from a forged state (the signer judges by its
+ *     own record of its completed commitment), a request for another
+ *     commitment number or channel, a fee above the signer's own absolute
+ *     ceiling with any rate ceiling (review: 59,670 sat was signed), and a
+ *     destination index past the gap window, past the signer's cap, or not
+ *     the channel's pinned one;
+ *   - the destination (fix round 1, M2): the one receive index the receive
+ *     mark gives, and a wallet restored from its words alone finds the
+ *     swept coins on its receive chain within the gap, to the sat;
+ *   - the spender's class: a transaction paying only this wallet's receive
+ *     chain is ours (another copy of the wallet), any other output is not. */
 #include "sweep_fixture.h"
 #include "gazpacho/exit_sweep.h"
 #include "gazpacho/wallet_sweep.h"
@@ -31,7 +42,11 @@
 #define BAL 60000u
 #define RATE 100u
 #define CEIL 50000u
+#define MAXFEE 10000u
 #define EXPIRY 500u
+#define HANDLE 1u
+#define NUM 7u          /* the own commitment number the signer completed */
+#define MARK 5u         /* the receive mark: indexes 0 to 4 were given out before the exit */
 
 static gz_ch_state_t ST;
 static gz_ch_commit_t OWN;
@@ -39,9 +54,29 @@ static gz_ch_htlc_tx_t HT[GZ_CH_MAX_HTLC];
 static uint32_t NH;
 static gzs_item_t IT[GZ_XSW_MAX_ITEMS];
 static uint32_t NI;
-static uint8_t DEST[1][34];
+static uint8_t DEST[1][34];   /* the channel's one destination: receive index MARK */
 static uint8_t SK[32];
 static int TL = -1, SUC = -1, TMO = -1;
+static gzst_sweep_signer_t SG;
+
+/* a fresh test signer with its own policy, having completed own commitment NUM of channel HANDLE on ST */
+static int signer(uint64_t max_feerate, uint64_t max_fee)
+{
+    uint8_t seed[64];
+    gzs_policy_t pol;
+    int ok;
+    pol.max_feerate = max_feerate;
+    pol.max_fee = max_fee;
+    ok = swf_seed(seed) && gzst_sweep_signer_init(&SG, test_ctx(), seed, 64, GZW_NET_REGTEST, &pol, 0) == GZS_OK &&
+         gzst_sweep_signer_own_done(&SG, HANDLE, NUM, &ST, SK) == GZS_OK;
+    gzw_wipe(seed, sizeof seed);
+    return ok;
+}
+
+static gzs_err_t sign_req(gzt_tx *tx, uint32_t index, gzs_why_t *why)
+{
+    return gzst_sweep_sign_test_only(&SG, HANDLE, NUM, tx, index, MARK, why);
+}
 
 static int setup(void)
 {
@@ -58,7 +93,7 @@ static int setup(void)
         if (IT[i].core.kind == GZ_XSW_SECOND_TIMEOUT) TMO = (int)i;
     }
     test_secret("member 1 delayed basepoint", SK);
-    return swf_dest(0, DEST[0]);
+    return swf_dest(MARK, DEST[0]) && signer(CEIL, MAXFEE);
 }
 
 /* the engine's view of the items */
@@ -132,8 +167,7 @@ static void test_build_and_sign(void)
     CHECK(tx.version == 2 && tx.locktime == 0 && tx.n_in == 3 && tx.n_out == 1 && tx.out[0].value == 95000u - 29u);
     CHECK(memcmp(tx.out[0].script, DEST[0], 34) == 0);
     for (j = 0; j < 3; j++) CHECK(tx.in[j].sequence == SWF_W);   /* Kills swp-build-sequence. */
-    CHECK(gzst_sweep_sign_test_only(test_ctx(), &ST, SK, &tx, (const uint8_t(*)[34])DEST, 1, CEIL, &why) == GZS_OK &&
-          why == GZS_WHY_NONE);
+    CHECK(sign_req(&tx, MARK, &why) == GZS_OK && why == GZS_WHY_NONE);
     /* the signed weight is exactly the engine's figure: 214 + 335 + 303 + 303 */
     CHECK(gzt_tx_weight(&tx, &weight, &vsize) == GZT_OK && weight == 1155 && vsize == 289);
     /* every signature verifies under the delayed key, over the script-path hash */
@@ -143,7 +177,7 @@ static void test_build_and_sign(void)
     /* to_local alone: 14 sat, paying 59,986 (S3-T4 (a)'s figure at 0.1 sat/vB) */
     CHECK(gz_xsw_fee(&s, 1u << TL, RATE) == 14);
     CHECK(build(1u << TL, 14, &tx, spent, sh) && tx.out[0].value == 59986u);
-    CHECK(gzst_sweep_sign_test_only(test_ctx(), &ST, SK, &tx, (const uint8_t(*)[34])DEST, 1, CEIL, &why) == GZS_OK);
+    CHECK(sign_req(&tx, MARK, &why) == GZS_OK);
     CHECK(gzt_tx_weight(&tx, &weight, &vsize) == GZT_OK && weight == 214u + 335u && vsize == 138);
     /* gzs_build refuses an output below dust and no fee */
     CHECK(gzs_build(IT, NI, 1u << SUC, DEST[0], SWF_A - 329u, &tx, spent, sh) == GZS_E_ARG);
@@ -191,10 +225,10 @@ static void test_sighash(void)
 
 /* ---- hostile: the proposed purpose refuses every wider request ---- */
 
-static void refused(const char *what, gzt_tx *tx, const uint8_t (*dest)[34], uint64_t ceil_rate, gzs_why_t want)
+static void refused(const char *what, gzt_tx *tx, gzs_why_t want)
 {
     gzs_why_t why = GZS_WHY_NONE;
-    gzs_err_t e = gzst_sweep_sign_test_only(test_ctx(), &ST, SK, tx, dest, 1, ceil_rate, &why);
+    gzs_err_t e = sign_req(tx, MARK, &why);
     CHECK(e == GZS_E_REFUSED && why == want && unsigned_sig(tx));
     if (!(e == GZS_E_REFUSED && why == want)) printf("  refusal case %s: got %d why %d, want why %d\n", what, e, why, want);
 }
@@ -204,7 +238,6 @@ static void test_wider(void)
     gzt_tx base, tx;
     gzt_spent_output spent[GZ_XSW_MAX_ITEMS];
     uint8_t sh[GZ_XSW_MAX_ITEMS][32], host_spk[34];
-    const uint8_t(*D)[34] = (const uint8_t(*)[34])DEST;
     uint32_t o, j;
     gzs_why_t why;
     if (NI != 3) return;
@@ -215,12 +248,12 @@ static void test_wider(void)
         if (OWN.kind[o] == GZ_CH_OUT_TO_LOCAL) continue;
         tx = base;
         tx.in[0].prev_vout = o;
-        refused("commitment output", &tx, D, CEIL, GZS_WHY_INPUT);
+        refused("commitment output", &tx, GZS_WHY_INPUT);
     }
     /* a wallet coin; an older state's to_local (the signer recomputes from the bound state, never the caller's) */
     tx = base;
     memset(tx.in[0].prev_txid, 0x77, 32);
-    refused("wallet coin", &tx, D, CEIL, GZS_WHY_INPUT);
+    refused("wallet coin", &tx, GZS_WHY_INPUT);
     {
         gz_ch_state_t old = ST;
         gz_ch_commit_t oc;
@@ -228,67 +261,229 @@ static void test_wider(void)
         CHECK(gz_ch_build_commitment(test_ctx(), &old, GZ_CH_SIDE_MEMBER, &oc) == GZ_CH_OK);
         tx = base;
         memcpy(tx.in[0].prev_txid, oc.txid, 32);
-        refused("older state", &tx, D, CEIL, GZS_WHY_INPUT);
+        refused("older state", &tx, GZS_WHY_INPUT);
     }
     /* one output twice. Kills swp-twice. */
     tx = base;
     tx.n_in = 2;
     tx.in[1] = tx.in[0];
     tx.out[0].value = 2u * BAL - 30u;
-    refused("twice", &tx, D, CEIL, GZS_WHY_TWICE);
+    refused("twice", &tx, GZS_WHY_TWICE);
     /* the delay: one block short, and none. Kills swp-sequence-ignored. */
     tx = base;
     tx.in[0].sequence = SWF_W - 1u;
-    refused("short delay", &tx, D, CEIL, GZS_WHY_SEQUENCE);
+    refused("short delay", &tx, GZS_WHY_SEQUENCE);
     tx = base;
     tx.in[0].sequence = 0xffffffffu;
-    refused("no delay", &tx, D, CEIL, GZS_WHY_SEQUENCE);
+    refused("no delay", &tx, GZS_WHY_SEQUENCE);
     /* another destination (the host's script). Kills swp-dest-ignored. */
     CHECK(gz_ch_bip86_script(test_ctx(), ST.host.delayed, host_spk) == GZ_CH_OK);
     tx = base;
     memcpy(tx.out[0].script, host_spk, 34);
-    refused("host destination", &tx, D, CEIL, GZS_WHY_DEST);
+    refused("host destination", &tx, GZS_WHY_DEST);
     /* two outputs; none in; version 3; a locktime; a scriptSig */
     tx = base;
     tx.n_out = 2;
     tx.out[1] = tx.out[0];
     tx.out[0].value = 1000;
     tx.out[1].value = BAL - 14u - 1000u;
-    refused("two outputs", &tx, D, CEIL, GZS_WHY_SHAPE);
+    refused("two outputs", &tx, GZS_WHY_SHAPE);
     tx = base;
     tx.n_in = 0;
-    refused("no input", &tx, D, CEIL, GZS_WHY_SHAPE);
+    refused("no input", &tx, GZS_WHY_SHAPE);
     tx = base;   /* Kills swp-version, swp-locktime, swp-scriptsig, swp-shape-outputs (with the two above) */
     tx.version = 3;
-    refused("version 3", &tx, D, CEIL, GZS_WHY_VERSION);
+    refused("version 3", &tx, GZS_WHY_VERSION);
     tx = base;
     tx.locktime = 1;
-    refused("locktime", &tx, D, CEIL, GZS_WHY_LOCKTIME);
+    refused("locktime", &tx, GZS_WHY_LOCKTIME);
     tx = base;
     tx.in[0].script_sig_len = 1;
     tx.in[0].script_sig[0] = 0x51;
-    refused("scriptSig", &tx, D, CEIL, GZS_WHY_SCRIPTSIG);
+    refused("scriptSig", &tx, GZS_WHY_SCRIPTSIG);
     /* dust; no fee; a fee one sat above the ceiling at that ceiling. Kills swp-dust, swp-fee-unbounded. */
     tx = base;
     tx.out[0].value = 329;
-    refused("dust", &tx, D, CEIL, GZS_WHY_DUST);
+    refused("dust", &tx, GZS_WHY_DUST);
     tx = base;
     tx.out[0].value = BAL;
-    refused("no fee", &tx, D, CEIL, GZS_WHY_FEE);   /* Kills swp-fee-positive. */
-    tx = base;   /* fee 14 at vsize 138: allowed at 100 sat/kvB (13.8 -> 14), refused at 15 */
+    refused("no fee", &tx, GZS_WHY_FEE);   /* Kills swp-fee-positive. */
+    /* fee 14 at vsize 138: allowed at the signer's own 100 sat/kvB (13.8 -> 14), refused at 15 */
+    CHECK(signer(100, MAXFEE));
+    tx = base;
     tx.out[0].value = BAL - 15u;
-    refused("fee above the ceiling", &tx, D, 100, GZS_WHY_FEE);
+    refused("fee above the ceiling", &tx, GZS_WHY_FEE);
     tx = base;
     why = GZS_WHY_SHAPE;
-    CHECK(gzst_sweep_sign_test_only(test_ctx(), &ST, SK, &tx, D, 1, 100, &why) == GZS_OK && why == GZS_WHY_NONE);   /* Kills swp-fee-ceil. */
-    /* another key (the host's delayed basepoint): nothing signed */
+    CHECK(sign_req(&tx, MARK, &why) == GZS_OK && why == GZS_WHY_NONE);   /* Kills swp-fee-ceil. */
+    CHECK(signer(CEIL, MAXFEE));
+    /* another key (the host's delayed basepoint) is not the signer's own record: refused at once */
     {
         uint8_t hsk[32];
+        gzst_sweep_signer_t other = SG;
         test_secret("host delayed basepoint", hsk);
-        tx = base;
-        CHECK(gzst_sweep_sign_test_only(test_ctx(), &ST, hsk, &tx, D, 1, CEIL, &why) == GZS_E_KEY && unsigned_sig(&tx));
+        CHECK(gzst_sweep_signer_own_done(&other, 2, 0, &ST, hsk) == GZS_E_KEY);
+        gzst_sweep_signer_wipe(&other);
     }
     for (j = 0; j < 1; j++) (void)spent[j];
+}
+
+/* The narrowed purpose (fix round 1 of #410): nothing the check judges by comes from the request. */
+static void test_narrowed(void)
+{
+    gzt_tx base, tx;
+    gzt_spent_output spent[GZ_XSW_MAX_ITEMS];
+    uint8_t sh[GZ_XSW_MAX_ITEMS][32], far_spk[34];
+    gzs_why_t why;
+    if (NI != 3) return;
+    CHECK(signer(CEIL, MAXFEE));
+    CHECK(build(1u << TL, 14, &base, spent, sh));
+    /* A FORGED STATE: the request's sweep built from a state with 1,000 sat more for the member (and so a
+     * commitment of its own making). The signer rebuilds from the state IT recorded: the input is not its
+     * own output (refused by the own-output check: swp-own-output-only). */
+    {
+        gz_ch_state_t forged = ST;
+        gz_ch_commit_t fc;
+        gz_ch_htlc_tx_t fh[GZ_CH_MAX_HTLC];
+        gzs_item_t fit[GZ_XSW_MAX_ITEMS];
+        uint32_t fnh = 0, fni = 0;
+        forged.member_balance += 1000u;
+        CHECK(gz_ch_build_commitment(test_ctx(), &forged, GZ_CH_SIDE_MEMBER, &fc) == GZ_CH_OK);
+        CHECK(gz_ch_build_htlc_txs(test_ctx(), &forged, &fc, fh, GZ_CH_MAX_HTLC, &fnh) == GZ_CH_OK);
+        CHECK(gzs_items(test_ctx(), &forged, &fc, fh, fnh, fit, GZ_XSW_MAX_ITEMS, &fni) == GZS_OK && fni == 3);
+        CHECK(fit[0].core.kind == GZ_XSW_TO_LOCAL && fit[0].core.value == BAL + 1000u);
+        CHECK(gzs_build(fit, fni, 1u, DEST[0], 14, &tx, spent, sh) == GZS_OK);
+        refused("forged state", &tx, GZS_WHY_INPUT);
+    }
+    /* another commitment number, another channel: no record, refused before anything is read. Kills
+     * swp-own-record. */
+    tx = base;
+    why = GZS_WHY_NONE;
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM + 1u, &tx, MARK, MARK, &why) == GZS_E_REFUSED &&
+          why == GZS_WHY_CHANNEL && unsigned_sig(&tx));
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM - 1u, &tx, MARK, MARK, &why) == GZS_E_REFUSED &&
+          why == GZS_WHY_CHANNEL && unsigned_sig(&tx));
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE + 1u, NUM, &tx, MARK, MARK, &why) == GZS_E_REFUSED &&
+          why == GZS_WHY_CHANNEL && unsigned_sig(&tx));
+    /* A HUGE FEE: review's 59,670 sat signed with a large request ceiling. The request has no ceiling now;
+     * a signer whose own RATE ceiling would allow it (1,000,000 sat/kvB: 138,000 sat on 138 vB) still
+     * refuses by its own absolute ceiling, 10,000; 10,000 itself passes. Kills swp-fee-absolute. */
+    CHECK(signer(1000000u, MAXFEE));
+    tx = base;
+    tx.out[0].value = BAL - 59670u;
+    refused("huge fee", &tx, GZS_WHY_FEE_ABS);
+    tx = base;
+    tx.out[0].value = BAL - MAXFEE - 1u;
+    refused("fee one above the absolute ceiling", &tx, GZS_WHY_FEE_ABS);
+    tx = base;
+    tx.out[0].value = BAL - MAXFEE;
+    why = GZS_WHY_SHAPE;
+    CHECK(sign_req(&tx, MARK, &why) == GZS_OK && why == GZS_WHY_NONE);
+    /* AN INDEX FAR AWAY: the destination the signer derives at index MARK + 20 (and the script matches the
+     * request's): past the gap window of the reported mark. MARK + 19 is the last allowed. Kills
+     * swp-index-gap. */
+    CHECK(signer(CEIL, MAXFEE));
+    CHECK(swf_dest(MARK + GZST_SWEEP_GAP, far_spk));
+    CHECK(gzs_build(IT, NI, 1u << TL, far_spk, 14, &tx, spent, sh) == GZS_OK);
+    why = GZS_WHY_NONE;
+    CHECK(sign_req(&tx, MARK + GZST_SWEEP_GAP, &why) == GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));
+    /* a reported mark inflated to reach it: the signer's own cap still bounds it (index 1,000) */
+    CHECK(swf_dest(GZST_SWEEP_INDEX_CAP, far_spk));
+    CHECK(gzs_build(IT, NI, 1u << TL, far_spk, 14, &tx, spent, sh) == GZS_OK);
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM, &tx, GZST_SWEEP_INDEX_CAP, GZST_SWEEP_INDEX_CAP, &why) ==
+              GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));   /* Kills swp-index-cap. */
+    CHECK(swf_dest(MARK + GZST_SWEEP_GAP - 1u, far_spk));
+    CHECK(gzs_build(IT, NI, 1u << TL, far_spk, 14, &tx, spent, sh) == GZS_OK);
+    CHECK(sign_req(&tx, MARK + GZST_SWEEP_GAP - 1u, &why) == GZS_OK);
+    /* the pin: that first signature pinned index MARK + 19 for the channel; index MARK is refused after it,
+     * so one channel's sweeps pay one address. Kills swp-pin. */
+    tx = base;
+    CHECK(sign_req(&tx, MARK, &why) == GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));
+    /* a script for another index than the one named: the derived script differs */
+    CHECK(signer(CEIL, MAXFEE));
+    tx = base;   /* pays index MARK */
+    CHECK(sign_req(&tx, MARK + 1u, &why) == GZS_E_REFUSED && why == GZS_WHY_DEST && unsigned_sig(&tx));
+    CHECK(signer(CEIL, MAXFEE));
+}
+
+/* M2: the destination is the receive mark's next index, and a wallet restored from its words alone finds the
+ * swept coins on its receive chain within the gap (20), to the sat. */
+static void test_restore_finds(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gzt_tx tx;
+    gzt_spent_output spent[GZ_XSW_MAX_ITEMS];
+    uint8_t sh[GZ_XSW_MAX_ITEMS][32], txid[32], chain[MARK + 1u][34];
+    uint64_t amount[MARK + 1u], found = 0;
+    uint32_t mark = MARK, i, unused = 0, n_chain = 0, seen = 0;
+    gzs_why_t why;
+    if (NI != 3) return;
+    CHECK(signer(CEIL, MAXFEE));
+    engine(&s);
+    gz_xsw_params_signet(&p);
+    p.enabled = 1;
+    memset(&v, 0, sizeof v);
+    v.tip = 2000;
+    v.estimate = RATE;
+    for (i = 0; i < NI; i++) v.conf[i] = 1000;
+    /* the coins of the indexes given out before (0 to 4): what the chain holds besides the sweep */
+    for (i = 0; i < MARK; i++) {
+        CHECK(swf_dest(i, chain[n_chain]));
+        amount[n_chain++] = 1000u + i;
+    }
+    /* the engine asks for the destination first, saves it, then builds the batch to it */
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_TAKE_DEST);
+    CHECK(gz_xsw_dest_taken(&s, &a, mark++) == GZ_XSW_OK);   /* the mark is raised past it and kept first */
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE_DEST && gz_xsw_saved(&s, &a) == GZ_XSW_OK);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.mask == 7u && a.fee == 29);
+    CHECK(gzs_build(IT, NI, a.mask, DEST[0], a.fee, &tx, spent, sh) == GZS_OK);
+    CHECK(sign_req(&tx, s.dest_index, &why) == GZS_OK && gzt_tx_txid(&tx, txid) == GZT_OK);
+    CHECK(gz_xsw_built(&s, &a, txid, MARK + 1u) == GZ_XSW_STATE);   /* another index: refused. Kills xsw-one-dest. */
+    CHECK(gz_xsw_built(&s, &a, txid, s.dest_index) == GZ_XSW_OK);
+    memcpy(chain[n_chain], tx.out[0].script, 34);
+    amount[n_chain++] = tx.out[0].value;
+    /* restored from the words: walk the receive chain, stop after 20 unused in a row */
+    for (i = 0; unused < 20u; i++) {
+        uint8_t spk[34];
+        uint32_t k;
+        int hit = 0;
+        CHECK(swf_dest(i, spk));
+        for (k = 0; k < n_chain; k++)
+            if (memcmp(spk, chain[k], 34) == 0) {
+                hit = 1;
+                seen++;
+                if (k == MARK) found = amount[k];
+            }
+        unused = hit ? 0 : unused + 1u;
+    }
+    CHECK(seen == MARK + 1u && found == 95000u - 29u);
+    CHECK(s.dest_index == MARK && i == MARK + 1u + 20u);
+}
+
+/* the spender's class (the engine's spender_ours): every output pays this wallet's receive chain, or not */
+static void test_pays_own(void)
+{
+    gzt_tx t;
+    uint8_t own[2][34], host_spk[34];
+    CHECK(swf_dest(MARK, own[0]) && swf_dest(MARK + 3u, own[1]));
+    CHECK(gz_ch_bip86_script(test_ctx(), ST.host.delayed, host_spk) == GZ_CH_OK);
+    memset(&t, 0, sizeof t);
+    t.n_out = 1;
+    t.out[0].script_len = 34;
+    memcpy(t.out[0].script, own[1], 34);
+    CHECK(gzs_pays_own(&t, (const uint8_t(*)[34])own, 2) == 1);
+    t.n_out = 2;
+    t.out[1].script_len = 34;
+    memcpy(t.out[1].script, host_spk, 34);
+    CHECK(gzs_pays_own(&t, (const uint8_t(*)[34])own, 2) == 0);   /* Kills swp-ours-any-output. */
+    t.n_out = 1;
+    memcpy(t.out[0].script, host_spk, 34);
+    CHECK(gzs_pays_own(&t, (const uint8_t(*)[34])own, 2) == 0);
+    t.n_out = 0;
+    CHECK(gzs_pays_own(&t, (const uint8_t(*)[34])own, 2) == 0);
 }
 
 int main(int argc, char **argv)
@@ -299,7 +494,11 @@ int main(int argc, char **argv)
         RUN_COUNTED(test_items);
         RUN_COUNTED(test_build_and_sign);
         RUN_COUNTED(test_sighash);
+        RUN_COUNTED(test_restore_finds);
+        RUN_COUNTED(test_pays_own);
     }
     RUN_COUNTED(test_wider);
+    RUN_COUNTED(test_narrowed);
+    gzst_sweep_signer_wipe(&SG);
     return check_done();
 }

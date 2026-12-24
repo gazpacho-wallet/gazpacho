@@ -217,8 +217,17 @@ sweep_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_sweep_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants
-    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg)
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg
+            --except exit_sweep.c)
   set_tests_properties(exit_mutants PROPERTIES TIMEOUT 1200)
+  # The member's sweeps' mutants (exit_sweep.c, 53 in fix round 1 of #410) in a test of their own: every mutant
+  # recompiles the whole exit core, so they would add about a minute to exit_mutants, already at 922 s of its
+  # 1,200 s on the clang plain runner (tools/ctest-weights-clang-plain.json). The two tests run the one list
+  # (tests/exit/exit_mutants.txt) between them, every mutant exactly once.
+  add_test(NAME exit_sweep_mutants
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg
+            --only exit_sweep.c)
+  set_tests_properties(exit_sweep_mutants PROPERTIES TIMEOUT 600)
 endif()
 
 # The member's exit engine on its design-2 payouts against a real Bitcoin Core

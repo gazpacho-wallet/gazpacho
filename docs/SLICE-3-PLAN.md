@@ -324,8 +324,9 @@ The sweeps of S3-T4 (a) and of `exit.md` 6.3 step 7 are built as the pure core `
 
 1. **Save before the first broadcast.** Write `member_sweep` (`journal.md` 9.1) and check the save before the sweep's bytes leave; on a failed save, send nothing.
 2. **Rebuild, never keep signed bytes.** After a restart, build and sign the saved sweep again from the record (same txid) before sending it (D-sweeps-3).
-3. **Pay only the member's own wallet.** The destination is a fresh receive index of the member's own wallet from the one allocator, and the signer derives its script itself (D-sweeps-2).
-4. **Every date from the chain view.** Confirmation heights, conflicts and the estimate come from the member's own chain view (`exit.md` 6.2), never from a host message.
+3. **Pay only the member's own wallet, one address a channel.** The destination is one receive index of the member's own wallet per channel, taken from the one allocator just before the first sweep is signed and saved first (`exit.md` 3.4, register row 89; fix round 1 of #410, D-sweeps-2), and the signer derives its script itself.
+4. **Every date from the chain view.** Confirmation heights, conflicts, the spends of each swept output (asked per outpoint) and the estimate come from the member's own chain view (`exit.md` 6.2), never from a host message.
+5. **A lost output is an event, a taken one an alert.** The engine's `GZ_XSW_A_ALERT` becomes the exit event and the exit view's state: "already returned to your wallet in transaction T" for another copy of the wallet, an alert naming the output and the transaction for anyone else's spend or a parent that can never confirm (fix round 1 of #410).
 
 Done when a program test (a host program and a member program on regtest) shows R2-10's sweep and S3-T4 (a) through the local API, with the amounts of `tests/regtest/sweep_regtest.py`.
 

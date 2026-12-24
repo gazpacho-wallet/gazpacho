@@ -26,7 +26,14 @@ test does not notice is a survivor; one that does not compile tests nothing
 and is reported apart. Every survivor must be triaged in
 tests/exit/exit_mutants.txt (a "# survivor: NAME why" note) or killed by a test.
 
-usage: tools/mutate-exit.py --cfg FILE [-j N] [NAME...]
+usage: tools/mutate-exit.py --cfg FILE [-j N] [--only SRC | --except SRC] [NAME...]
+
+--only SRC runs only the mutants of the source file SRC (for example
+exit_sweep.c), --except SRC every other one: the CTest tests exit_mutants
+(--except exit_sweep.c) and exit_sweep_mutants (--only exit_sweep.c) split the
+one list between them, so that together they run every mutant exactly once
+and neither nears its time limit (fix round 1 of #410: exit_mutants was at
+922 s of its 1,200 s on the clang plain runner).
 Exits 1 if any mutant survived without a triage note, or did not compile.
 Standard library only.
 """
@@ -137,17 +144,27 @@ def run_one(m, cfg):
 
 def main():
     args = sys.argv[1:]
-    jobs, cfg_path = 4, None
-    while args[:1] in (["-j"], ["--cfg"]):
+    jobs, cfg_path, only, other = 4, None, None, None
+    while args[:1] in (["-j"], ["--cfg"], ["--only"], ["--except"]):
+        if len(args) < 2:
+            sys.exit(__doc__)
         if args[0] == "-j":
             jobs = int(args[1])
+        elif args[0] == "--only":
+            only = args[1]
+        elif args[0] == "--except":
+            other = args[1]
         else:
             cfg_path = args[1]
         args = args[2:]
-    if not cfg_path:
+    if not cfg_path or (only and other):
         sys.exit(__doc__)
     cfg = config(cfg_path)
     mutants, triaged = load()
+    if only or other:
+        if (only or other) not in set(m[1] for m in mutants):
+            sys.exit("%s: no mutant of %s in the list" % (cfg_path, only or other))
+        mutants = [m for m in mutants if m[1] == only] if only else [m for m in mutants if m[1] != other]
     if args:
         mutants = [m for m in mutants if m[0] in args]
     bad = 0

@@ -10,6 +10,7 @@
 
 #include "../tree/tree_test.h"
 #include "gazpacho/channel.h"
+#include "gazpacho/wallet_keys.h"
 
 #define SWF_W 144u
 #define SWF_A 20000u
@@ -57,15 +58,29 @@ static inline void swf_state(gz_ch_state_t *st, const uint8_t funding_txid[32], 
     }
 }
 
-/* The destination: a fresh receive address of member 1's own wallet (D-sweeps-2), here the test key
- * "member 1 sweep receive N" as a BIP 86 script. */
+/* The member's own wallet: the BIP 39 test phrase below (a published test vector; never for coins), on
+ * regtest. Its receive chain m/86'/1'/0'/0/n is where the sweeps pay: ONE index per channel, taken from the
+ * receive mark (exit.md 3.4 "One allocator"; register row 89; fix round 1 of #410, M2). */
+#define SWF_PHRASE "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+
+static inline int swf_seed(uint8_t seed[64])
+{
+    return gzw_phrase_to_seed(SWF_PHRASE, NULL, seed) == 1;
+}
+
+/* The receive script at index n, derived from the words alone (what a restored wallet derives). */
 static inline int swf_dest(uint32_t n, uint8_t spk[34])
 {
-    char label[64];
-    uint8_t pub[33];
-    snprintf(label, sizeof label, "member 1 sweep receive %u", n);
-    test_pub(label, pub);
-    return gz_ch_bip86_script(test_ctx(), pub, spk) == GZ_CH_OK;
+    uint8_t seed[64];
+    gzw_xprv m;
+    gzw_bip86_output o;
+    gzw_reason r = GZW_REASON_OK;
+    int ok = swf_seed(seed) && gzw_bip32_master(test_ctx(), seed, 64, &m, &r) == 1 &&
+             gzw_bip86_output_from_master(test_ctx(), &m, GZW_NET_REGTEST, 0, 0, n, &o, &r) == 1;
+    if (ok) memcpy(spk, o.script_pubkey, 34);
+    gzw_wipe(seed, sizeof seed);
+    gzw_wipe(&m, sizeof m);
+    return ok;
 }
 
 #endif
