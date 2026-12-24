@@ -48,10 +48,15 @@
 #define GZ_DISC_MIN_CONF        6u     /* A1 */
 #define GZ_DISC_UNIT_SIGNET     10000u /* 8.2, A3: unit on signet (discovery runs on signet only, section 2) */
 
-/* Records (5.1, 5.3, 9.1). */
-enum {
-    GZ_DL_HOST_KEY = 2, GZ_DL_OUTER = 4, GZ_DL_START = 6, GZ_DL_EXPIRY = 8, GZ_DL_ANCHOR = 10, GZ_DL_SIG = 240,
-    GZ_DW_HOST_KEY = 2, GZ_DW_LISTING_ID = 4, GZ_DW_HEIGHT = 6, GZ_DW_SIG = 240,
+/* Records: one field table per record type (each record is its own TLV
+ * stream, so the same number may appear in two tables). */
+enum { /* listing (5.1) */
+    GZ_DL_HOST_KEY = 2, GZ_DL_OUTER = 4, GZ_DL_START = 6, GZ_DL_EXPIRY = 8, GZ_DL_ANCHOR = 10, GZ_DL_SIG = 240
+};
+enum { /* withdrawal (5.3) */
+    GZ_DW_HOST_KEY = 2, GZ_DW_LISTING_ID = 4, GZ_DW_HEIGHT = 6, GZ_DW_SIG = 240
+};
+enum { /* anchor (9.1) */
     GZ_DA_CHANNEL = 2, GZ_DA_OUTPOINT = 4, GZ_DA_VALID_UNTIL = 6, GZ_DA_COIN_SIG = 8
 };
 
