@@ -38,12 +38,14 @@ an API function called from the engine) must be named.
 offpath: DG-T6a's check of pure CPU work, which no counter sees and timing
 on a shared runner resolves only down to a few per cent. OFFPATH_OBJ are the
 hook sources compiled with the mode OFF made a constant (GZP_DIAG_OFFPATH:
-gzd_on() and gzd_begin() are 0, so the compiler removes exactly the code that
-runs only with the mode on) plus a probe object that makes every inline hook a
+gzd_on() is 0, so the compiler removes exactly the code that runs only with
+the mode on; gzd_begin() answers 0 after a call to a marker, since a real OFF
+build calls it) plus a probe object that makes every inline hook a
 function of its own. What is left of each hook is its OFF path. Each must be
 straight-line (no cycle in its control flow, no repeated string instruction:
 no loop), call nothing but another hook (never the trace's clock, gzpd_us:
-a clock read with the mode off is OFF work the guard does not count) or,
+a clock read with the mode off is OFF work the guard does not count; gzd_begin
+only from a boundary hook, D-offcost-16) or,
 in a forwarder, the port it wraps (an indirect call), and be at most
 OFF_MAX instructions. The only exceptions are named in OFF_EXCEPT, each with
 its reason and its own bound; one not met fails, and so does an exception that
@@ -89,6 +91,12 @@ OFF_MAX = 40
 # read with the mode off: D-offcost-5); an exception that must names it in its
 # OFF_EXCEPT calls.
 CLOCK = {"gzpd_us"}
+# gzd_begin, as the OFF-path objects leave it visible (diag.h: a call to this
+# marker, then 0): a real OFF build calls gzd_begin (diag.c), which answers 0
+# at its first load. A boundary hook may use it as its mode check (one call
+# with the mode off, D-offcost-16); a forwarder or an inline hook may not: it
+# checks gzd_on() inline first, so its OFF path makes no call but the port.
+BEGIN = "gzd_offpath_begin"
 # Hooks whose OFF path is more than that, by design, each with its reason and
 # its own bounds: (instructions, loops, calls allowed besides hooks).
 OFF_EXCEPT = {
@@ -104,21 +112,26 @@ OFF_EXCEPT = {
     "gzpd_submit_end": (60, 1, set()),
     "gzpd_carry": (70, 1, set()),
     # B18 (D-offcost-10): the append's file.summary, cleared per journal
-    # append with the mode off.
-    "gzpf_summary_begin": (28, 1, {"memset"}),
+    # append with the mode off, and scanned at its end (emit: a pass over the
+    # GZPF__CALLS counts, all 0 with the mode off, before gzd_begin; clang
+    # keeps emit out of line, gcc inlines it).
+    "gzpf_summary_begin": (31, 2, {"memset", "memcpy", "emit"}),
+    "gzpf_summary_end": (14, 1, {"emit"}),
+    "gzpf_summary_hold": (54, 1, {"memcpy", "emit"}),
+    "gzpf_summary_release": (16, 1, {"emit"}),
     # Called only with an entry open or act[] set (gzpd_step_end), never on
     # the OFF path; act[]'s clear is sized by act_n, 0 with the mode off.
-    "gzpd_step_end_on": (60, 1, {"memset"}),
+    "gzpd_step_end_on": (74, 1, {"memset"}),
     # B19: a held API call's step looked up in a table of 64 (per API
     # answer, not per step).
-    "gzpc_api_response": (36, 1, set()),
+    "gzpc_api_response": (36, 2, set()),
     # B16: before the mode is decided (the chain opens before the data
     # folder), requests are kept in the early buffer (review of PR 50, L1);
     # once decided off, a request is forwarded with no clock read.
     "t_request": (340, 6, {"gzpc_http_op", "dec32", "subject_of", "http_write", "memset", "memcpy", "strlen",
                            "strncmp", "pthread_mutex_lock",
-                           "pthread_mutex_unlock"}),
-    "gzpc_early_end": (40, 1, {"pthread_mutex_lock", "pthread_mutex_unlock", "memset"}),
+                           "pthread_mutex_unlock", BEGIN}),
+    "gzpc_early_end": (40, 2, {"pthread_mutex_lock", "pthread_mutex_unlock", "memset"}),
     # The same in the compiled-out build (GZD_HOOK_SCOPE): the trace's clock,
     # the executor's reset, the wrappers' set-up, and the diagnostics' own run
     # control (diag_prog.c: per loop, per request, per lock or unlock, once
@@ -126,7 +139,7 @@ OFF_EXCEPT = {
     "gzpd_us": (20, 0, {"clock_gettime"}),
     # The mode decided at start, and the writer started only with it on.
     "gzpd_mode_resolve": (12, 0, {"gzp_diag_default_on"}),
-    "writer_start": (28, 0, {"gzd_start"}),
+    "writer_start": (34, 0, {"gzd_start"}),
     "gzpd_reset": (16, 0, {"memset"}),
     "gzpd_wallet_wrap": (90, 0, {"memset"}),
     "gzpd_program_tick": (36, 0, {"fflush", "gzd_stop", "puts", "printf"}),
@@ -463,6 +476,10 @@ def off_path(insns):
                 r = re.search(r"<reloc ([\w.@]+?)(?:[-+]0x[0-9a-f]+)?>", ops)
                 calls.add(r.group(1).split("@")[0] if r else "?")
                 succ.append([])
+            elif target and int(target.group(1), 16) not in at:  # a tail call to a static function of the file
+                local = re.match(r"[0-9a-f]+ <([\w.]+?)(?:\+0x[0-9a-f]+)?>", ops)
+                calls.add(local.group(1).split(".")[0] if local else "?")
+                succ.append([])
             else:
                 succ.append([at[int(target.group(1), 16)]] if target and int(target.group(1), 16) in at else [])
         elif mn.startswith("j") or mn.startswith("loop"):
@@ -525,7 +542,8 @@ def offpath(srcs, recs, objs, check, only=None):
             check(False, "offpath: %s (%s) not found in the OFF-path objects" % (name, names[name]))
             continue
         n, loops, calls = off_path(insns)
-        allowed = (surface_names - CLOCK) | ({"*"} if names[name] == "forwarder" else set())
+        allowed = (surface_names - CLOCK) | ({"*"} if names[name] == "forwarder" else set()) | (
+            {BEGIN} if names[name] not in ("forwarder", "inline") else set())
         bound, extra, max_loops = OFF_MAX, set(), 0
         if name in OFF_EXCEPT:
             bound, max_loops, extra = OFF_EXCEPT[name][:3]

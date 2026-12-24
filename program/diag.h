@@ -113,7 +113,20 @@ typedef struct {
 
 /* ---- making entries (any thread) ----------------------------------------- */
 /* 0 (and nothing to do) if the mode is off or the writer has failed. */
-#ifdef GZD_OFF_CONSTANT_
+#if defined(GZP_DIAG_OFFPATH) && !defined(GZP_DIAG_OUT)
+/* The OFF-path objects: a real OFF build calls gzd_begin (diag.c), which
+ * answers 0 at its first load; the call is left visible to the check as a
+ * call to this marker (never defined: the objects are never linked). */
+void gzd_offpath_begin(void);
+static inline int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
+{
+    (void)e;
+    (void)type;
+    (void)cause;
+    gzd_offpath_begin();
+    return 0;
+}
+#elif defined(GZD_OFF_CONSTANT_)
 static inline int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
 {
     (void)e;
