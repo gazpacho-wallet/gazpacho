@@ -1008,6 +1008,8 @@ static void ax_drop17(void)
     points(&st, 0, 0);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
     memset(&s, 0xaa, sizeof s);
+    /* the host's commitment with one payment refused for AX-17. Kills ax-gate-host-htlc, ax-gate-host-htlc-side
+     * and ax-gate-host-htlc-none (signer/tests/mutants.d/lblexc.txt). */
     CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_AX_FAMILY);
     {
         static const gz_sg_ch_signed_t zero;

@@ -1981,6 +1981,8 @@ static void ax_drop9(void)
     CHECK(DA->design2 && DA->n_items > PA.tree->n_nodes);
     for (uint32_t i = 0; i < NM; i++) CHECK(ready_sign(&M[i], &TA, 1, TA.cd, PSCR[i]) == GZ_SG_OK);
     for (uint8_t k = 0; k <= NM; k++) {
+        /* the design-2 round refused for AX-9. Kills ax-gate-distribution and ax-gate-distribution-profile
+         * (signer/tests/mutants.d/lblexc.txt). */
         REFUSED(party_at(k), &in, GZ_SG_E_AX_FAMILY);
         for (size_t r = 0; r < GZ_SG_ROUNDS; r++) CHECK(!party_at(k)->sg->rounds[r].used);
     }

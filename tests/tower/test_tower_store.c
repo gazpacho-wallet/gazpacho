@@ -472,6 +472,8 @@ static void test_replay_kinds(void)
         r.start_height = 95;
         r.blob = blob;
         r.blob_len = 300;
+        /* kinds 0, 3 and unknown refused at replay. Kills m16d-replay-any-kind
+         * (tests/tower/tower_mutants.txt). */
         CHECK_EQ(gz_tw_engine_replay(e, &r), -1);
         r.kind = GZ_TW_P_DELETE;                    /* nothing was held under its locator */
         CHECK_EQ(gz_tw_engine_replay(e, &r), -1);
@@ -480,10 +482,12 @@ static void test_replay_kinds(void)
     memset(r.locator, 0x61, 16);
     r.blob_kind = GZ_TW_BLOB_STATE;
     r.blob_len = sizeof blob;
+    /* a state blob replays. Kills m16e-replay-kind-or and m16g-replay-no-state. */
     CHECK_EQ(gz_tw_engine_replay(e, &r), 0);
     memset(r.locator, 0x62, 16);
     r.blob_kind = GZ_TW_BLOB_BACKUP;
     r.blob_len = 300;
+    /* a backup blob replays. Kills m16e-replay-kind-or and m16f-replay-no-backup. */
     CHECK_EQ(gz_tw_engine_replay(e, &r), 0);
     r.kind = GZ_TW_P_DELETE;
     CHECK_EQ(gz_tw_engine_replay(e, &r), 0);
