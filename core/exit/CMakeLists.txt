@@ -10,7 +10,8 @@
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
-                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c)
+                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
+                     ${GZ_EXIT_DIR}/exit_request.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -52,6 +53,16 @@ target_compile_options(test_exit_force_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_force $<TARGET_OBJECTS:test_exit_force_obj>)
 target_link_libraries(test_exit_force PRIVATE gazpacho_exit)
 add_test(NAME exit_force COMMAND test_exit_force)
+
+# The member's close request (Slice 3, piece S3-3; exit.md CH-21, 4.4, 6.1, U-4): the pre-freeze, the two
+# saves (T_req, T_sent) and the resend, close_answer_due, close_unanswered and its offer, what ends a request,
+# and the host's wrong answers refused (S3-T4, S3-T4b, S3-T5, S3-T7, S3-T13 at the core).
+add_library(test_exit_request_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_request.c)
+target_link_libraries(test_exit_request_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_request_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_request $<TARGET_OBJECTS:test_exit_request_obj>)
+target_link_libraries(test_exit_request PRIVATE gazpacho_exit)
+add_test(NAME exit_request COMMAND test_exit_request)
 
 # Replacement cycling (exit.md 5.4; B0-14, B0-15), the host's own defence
 # (REPLACEMENT-CYCLING.md 7.3): schedule C's climb under the operator's
@@ -112,6 +123,19 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/answer_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/answer_regtest_work)
   set_tests_properties(exit_answer_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-3 (CH-21, U-4): the member's close request; close_unanswered exactly past T_sent + 152, an
+  # offer only; the host's wrong answers refused and the member leaving by force with exactly its balance; T_sent
+  # from the first live send (S3-T4b); kill points K-M1 to K-M3 (tests/regtest/request_regtest.py, same driver)
+  add_test(NAME exit_request_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/request_regtest_work unreachable nearend kills)
+  set_tests_properties(exit_request_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
+  # The hostile suite's HH-19 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): a host silent after a close request,
+  # and a host answering it wrong; the same script's two hostile scenarios (tests/hostile/ctest-manifest.json).
+  add_test(NAME hostile_close_request
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_close_request_work unanswered hostile)
+  set_tests_properties(hostile_close_request PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS hostile)
 endif()
 
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each
@@ -140,6 +164,7 @@ force_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_force_obj>,;>
 cycle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_cycle_obj>,;>
 hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
+request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants

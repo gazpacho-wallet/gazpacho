@@ -520,6 +520,12 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-16c, the late payer** (LN-2): a payment still pending at `host_stop_credit(m)` is never offered to m; assert the payer is failed back and the member's balance is unchanged. Defence off: `pay-ext-host-stop` (`main`) offers it.
 - Today: the engine half of HH-16a and HH-16b runs on `main` in `test_payment_extpay` (c_ext = 289 refused with zero records; 288 taken) and `test_payment_forward`; the program half is owed.
 
+**HH-19. A host that does not answer a close request, or answers it wrong.** Before balances (Slice 3, piece S3-3; `spec/exit.md` CH-21, 4.4, 6.1 `close_unanswered`, U-4; `docs/SLICE-3-PLAN.md` S3-R4, S3-T4). No switch: what the host does on chain (publishing the held path, broadcasting a commitment) is done by the regtest script with the test keys (rule 2's spirit), and the member runs its request core (`core/exit/exit_request.c`) at every tip with its closing entries in a file (`tests/regtest/request_regtest.py` on `force_regtest`).
+- **HH-19a, silent after the receipt** (S3-T4 (b)): the host saves the request (H-4) and stops. Assert: `close_unanswered` is not raised at T_sent + 144 + M_lag + M_safe and is raised one block later, naming b = 1,000 (leave now) and the distribution transaction's held amount for the member (wait); nothing is published before the person's choice; the person waits, and at tip E the distribution transaction confirms with its held txid in block E + 1, paying the member exactly its held amount at its payout script. Defence off: `s3q-due-cab-minus-1`, `s3q-due-from-t-req`, `s3q-trigger-at-due` (`tests/exit/exit_mutants.txt`) each raise it early, and `s3q-trigger-not-inside` raises it with the balance gone.
+- **HH-19b, a wrong answer** (S3-T4 (a)): the host publishes the member's held path, then answers with a commitment one sat short, one paying another key, and one at another fee, none co-signed by the member. Assert: no node takes any (`script-verify` refusal); the member's core refuses each as an answer (`refused`) and the channel output stays unspent; at the due date + 1 the offer names 1,000 and the channel payout's held amount; the person leaves now and its own commitment confirms with `to_local` exactly 1,000. Defence off: `s3q-answer-not-cosigned`, `s3q-answer-amount`, `s3q-answer-amount-short`, `s3q-answer-script`, `s3q-answer-fee`, `s3q-wrong-answer-open` each count a wrong answer.
+- **HH-19c, a stale answer**: the host answers with a commitment the member has revoked. The core classifies it revoked, never answered, with no trigger (`test_exit_request`; defence off: `s3q-revoked-answered`); the chain half (the penalty taking it by `penalty_send_by`, S3-T5) is **owed** with Slice 3's regtests (S3-7).
+- Residual: a request first sent on a connection that is lost, and received only at a later resend, can give the host a later due date than the member's; the offer then says the host may still be answering (`exit.md` 4.4). Only an offer: no money moves by it.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -703,6 +709,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-14 | owed | | before balances | the channel engine through the program; P6r, P6s, P6t; LH-1 for HH-14e |
 | HH-15 | owed | | before balances | the tower spec and code; P6u, P6v, P6w; the claim blob and seal (HH-15f) |
 | HH-16 | partial | `test_payment_extpay`, `test_payment_forward` | before balances | Slice 5's external payments through the program; P6x |
+| HH-19 | partial | `hostile_close_request` | before balances | HH-19c's penalty run (S3-T5, S3-7); the member program's wiring of the request (MT-82, S3-4) |
 
 ## 6. The unknowns, as experiments
 

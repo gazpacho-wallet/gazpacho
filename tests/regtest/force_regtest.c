@@ -23,6 +23,9 @@
  *         "commit txid T tx HEX member_vout V member_value X member_script S fee F
  *          host_value H topup U balance B channel C"  (member_vout -1: no output)
  *         "sweep txid T tx HEX csv S value X script S"
+ *         "own txid T tx HEX to_local_vout V to_local X delay W fee F"   (member 1's own commitment)
+ *         "bad amount|script|fee txid T tx HEX member_value X member_script_ok K fee F"
+ *                                              (wrong answers: the host's key alone; no node takes them)
  *         "htlc txid T tx HEX vout V amount A expiry X child_txid C child HEX" (with X)
  *   force_regtest due E EWD TIP NOTIFIED FLAGS CAPACITY BALANCE SPARE MODE D1 .. Dn
  *       The host's forcing scheduler (core/exit/exit_force.h) for members of
@@ -50,6 +53,29 @@
  *         "request save|held|late|nothing|none"
  *         "answer start_by S due D"        (once a request is saved)
  *         "act NOTICE|FORCE|END_LOSS"      (for member 1)
+ *   force_regtest member REC E TIP ask ORIGIN STAKE INFLIGHT WAITED KILL
+ *   force_regtest member REC E TIP send LIVE KILL
+ *   force_regtest member REC E TIP view INSIDE BALANCE WAIT N
+ *   force_regtest member REC E TIP spend KIND CONFS SECRET COSIGNED MVAL MSCRIPT FEE WVAL WFEE
+ *       Slice 3, piece S3-3: member 1's close request (core/exit/
+ *       exit_request.h), its two closing entries kept in the file REC across
+ *       runs. Every run first prints
+ *         "state saved S t_req T delivered D t_sent T origin O may_update U close_check C"
+ *       ask: the person's (ORIGIN 0), a restored wallet's (1) or a failed
+ *       channel's (2) request at TIP, close_ask_by from E at d = 2; KILL "-",
+ *       "before_save" (exit 3, nothing written: K-M1) or "after_save" (exit
+ *       3 once request_saved is written: K-M2). Prints
+ *         "ask save|wait|held|late|no_stake|close_held|ended ask_by A t_req T may_update U"
+ *       send: before a send on a connection (LIVE 1: established and
+ *       authenticated); KILL "after_delivered" (exit 3 once
+ *       request_delivered is written, before the bytes leave: K-M3). Prints
+ *         "send save_first|now|not_live|none t_sent T"
+ *       view: close_unanswered at TIP; INSIDE 1 while the balance is inside
+ *       the factory, BALANCE b, WAIT the payout that applies, N the
+ *       transactions still to confirm to leave alone. Prints
+ *         "offer due D raised R leave_now L leave V wait W wait_value V may_answer M"  (due -1: none yet)
+ *       spend: classify a spend of the channel output (gz_xq_spend_t's
+ *       fields in order). Prints "end open|answered|revoked|own|payout|close|unexplained|refused"
  *   force_regtest how COMMIT_HEIGHT E
  *       The host's ended_how for member 1 whose host commitment confirmed at
  *       COMMIT_HEIGHT: forced_by_host (9) when it is buried (B = 3) by tip
@@ -59,6 +85,7 @@
 #include "gazpacho/channel.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/exit_force.h"
+#include "gazpacho/exit_request.h"
 #include "gazpacho/tree_import.h"
 #include "exit_test_keys.h"   /* the test keys and every signature, under signer/ (signer/tests) */
 
@@ -199,6 +226,64 @@ static int htlc_timeout(const gz_ch_state_t *st, const gz_ch_commit_t *c)
     return 1;
 }
 
+/* Slice 3, piece S3-3: member 1's own commitment of the same state (U-1, leaving now: its to_local holds b,
+ * delayed by W_host), signed by both keys as the member completes it (CH-1). */
+static int own_commitment(const gz_ch_state_t *st, const gz_ch_out_t *spent)
+{
+    gz_ch_commit_t c;
+    uint8_t sh[32], sig[64], txid[32], buf[GZ_CH_MAX_TX_BYTES];
+    size_t len;
+    if (gz_ch_build_commitment(test_ctx(), st, GZ_CH_SIDE_MEMBER, &c) != GZ_CH_OK) { fprintf(stderr, "no own commitment\n"); return 0; }
+    if (gz_ch_sighash(&c.tx, spent, 0, 0x00, NULL, sh) != GZ_CH_OK || !sign(0, 1, NULL, sh, spent->script, sig)) return 0;
+    c.tx.in[0].n_wit = 1; c.tx.in[0].wit[0].len = 64; memcpy(c.tx.in[0].wit[0].b, sig, 64);
+    if (gz_ch_tx_serialize(&c.tx, 1, buf, sizeof buf, &len) != GZ_CH_OK || gz_ch_tx_txid(&c.tx, txid) != GZ_CH_OK) return 0;
+    int lv = -1;
+    for (uint8_t o = 0; o < c.tx.n_out; o++)
+        if (c.kind[o] == GZ_CH_OUT_TO_LOCAL) lv = o;
+    if (lv < 0) { fprintf(stderr, "own commitment: no to_local\n"); return 0; }
+    printf("own txid ");
+    print_txid(txid);
+    printf(" tx ");
+    print_hex(buf, len);
+    printf(" to_local_vout %d to_local %llu delay %u fee %llu\n", lv, (unsigned long long)c.tx.out[lv].value, c.delay,
+           (unsigned long long)c.fee);
+    return 1;
+}
+
+/* Slice 3, piece S3-3, hostile: the host's wrong answers to a close request, each a host commitment the member
+ * never co-signed (one sat short; another receive key; another fee rate), so signed by the host's key alone: no
+ * node takes them, and the member's core refuses them as answers. */
+static int wrong_answers(const gz_ch_state_t *good, const gz_ch_out_t *spent, const gz_ch_commit_t *cosigned)
+{
+    static const char *names[] = {"amount", "script", "fee"};
+    for (int w = 0; w < 3; w++) {
+        gz_ch_state_t st = *good;
+        gz_ch_commit_t c;
+        uint8_t sh[32], sig[64], txid[32], buf[GZ_CH_MAX_TX_BYTES];
+        size_t len;
+        if (w == 0 && good->member_balance == 0) continue;
+        if (w == 0) st.member_balance = good->member_balance - 1;
+        if (w == 1) test_pub("member 2 receive K", st.member_K);
+        if (w == 2) st.commit_feerate = good->commit_feerate * 2;
+        if (gz_ch_build_commitment(test_ctx(), &st, GZ_CH_SIDE_HOST, &c) != GZ_CH_OK) return 0;
+        if (gz_ch_sighash(&c.tx, spent, 0, 0x00, NULL, sh) != GZ_CH_OK || !gzst_xk_sign_host(test_ctx(), sh, sig)) return 0;
+        c.tx.in[0].n_wit = 1; c.tx.in[0].wit[0].len = 64; memcpy(c.tx.in[0].wit[0].b, sig, 64);
+        if (gz_ch_tx_serialize(&c.tx, 1, buf, sizeof buf, &len) != GZ_CH_OK || gz_ch_tx_txid(&c.tx, txid) != GZ_CH_OK) return 0;
+        if (memcmp(txid, cosigned->txid, 32) == 0) { fprintf(stderr, "a wrong answer equals the co-signed one\n"); return 0; }
+        int mv = -1;
+        for (uint8_t o = 0; o < c.tx.n_out; o++)
+            if (c.kind[o] == GZ_CH_OUT_TO_REMOTE) mv = o;
+        int script_ok = mv >= 0 && memcmp(c.tx.out[mv].script, cosigned->tx.out[mv].script, 34) == 0;
+        printf("bad %s txid ", names[w]);
+        print_txid(txid);
+        printf(" tx ");
+        print_hex(buf, len);
+        printf(" member_value %llu member_script_ok %d fee %llu\n", (unsigned long long)(mv >= 0 ? c.tx.out[mv].value : 0),
+               script_ok, (unsigned long long)c.fee);
+    }
+    return 1;
+}
+
 /* Member 1's host commitment: the host's latest co-signed state, member balance b, at R; with expiry X > 0,
  * also an HTLC of HTLC_SAT the host offered member 1, and its HTLC-timeout. */
 static int commitment(int leaf, uint64_t channel_amount, uint32_t htlc_expiry)
@@ -277,7 +362,8 @@ static int commitment(int leaf, uint64_t channel_amount, uint32_t htlc_expiry)
     printf(" fee %llu host_value %llu topup %llu balance %llu channel %llu\n", (unsigned long long)c.fee,
            (unsigned long long)c.tx.out[hv].value, (unsigned long long)c.topup, (unsigned long long)BAL,
            (unsigned long long)channel_amount);
-    return !htlc_expiry || htlc_timeout(&st, &c);
+    if (htlc_expiry) return htlc_timeout(&st, &c);
+    return own_commitment(&st, &spent) && wrong_answers(&st, &spent, &c);
 }
 
 /* The host's spare sweep: the spare output's CSV leaf, the host's key alone, nSequence S_spare. */
@@ -543,6 +629,120 @@ static int host(int argc, char **argv)
     return 0;
 }
 
+/* Slice 3, piece S3-3: the member's close request (core/exit/exit_request.h), its two closing entries kept in the
+ * file REC across runs (written whole, then renamed: a crash leaves the old entries or the new ones). */
+static int rec_load(const char *path, gz_xq_t *q)
+{
+    uint8_t b[64];
+    memset(q, 0, sizeof *q);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    return gz_xq_decode(b, n, q) ? 1 : -1;
+}
+
+static int rec_save(const char *path, const gz_xq_t *q)
+{
+    uint8_t b[GZ_XQ_RECORD_MAX];
+    char tmp[4096];
+    size_t n = gz_xq_encode(q, b, sizeof b);
+    if (!n || snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) return 0;
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return 0;
+    int ok = fwrite(b, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    return ok && rename(tmp, path) == 0;
+}
+
+static int member(int argc, char **argv)
+{
+    gz_xq_consts_t k;
+    gz_xq_t q;
+    if (argc < 6) return 2;
+    const char *path = argv[2], *act = argv[5];
+    uint32_t E = (uint32_t)strtoul(argv[3], NULL, 10), tip = (uint32_t)strtoul(argv[4], NULL, 10);
+    gz_xq_consts_signet(&k);
+    int r = rec_load(path, &q);
+    if (r < 0) { fprintf(stderr, "closing entries corrupt\n"); return 1; }
+    printf("state saved %d t_req %u delivered %d t_sent %u origin %u may_update %d close_check %u\n", q.saved, q.t_req,
+           q.delivered, q.t_sent, q.origin, gz_xq_may_update(&q), gz_xq_close_check(&q));
+    if (strcmp(act, "ask") == 0) {          /* ORIGIN STAKE INFLIGHT WAITED KILL */
+        static const char *names[] = {"save", "wait", "held", "late", "no_stake", "close_held", "ended", "bad"};
+        gz_xf_consts_t xk;
+        gz_xq_ask_in_t in;
+        uint32_t na, sb, fb, sc;
+        if (argc != 11) return 2;
+        gz_xf_consts_signet(&xk, CSV);
+        /* host_force_by(m), design 2, as the member computes it from its exit_plan: d = 2, the whole path */
+        if (gz_xf_dates(E, 4, &xk, &na, &sb, &fb, &sc) != GZ_XF_OK) return 1;
+        memset(&in, 0, sizeof in);
+        in.tip = tip;
+        if (gz_xq_ask_by(fb, &k, &in.ask_by) != GZ_XQ_OK) return 1;
+        in.origin = (uint8_t)strtoul(argv[6], NULL, 10);
+        in.stake = (uint8_t)strtoul(argv[7], NULL, 10);
+        in.in_flight = (uint32_t)strtoul(argv[8], NULL, 10);
+        in.waited_s = (uint32_t)strtoul(argv[9], NULL, 10);
+        gz_xq_ask_t a = gz_xq_ask(&q, &k, &in);
+        if (a == GZ_XQ_ASK_BAD) return 1;
+        if (a == GZ_XQ_ASK_SAVE && strcmp(argv[10], "before_save") == 0) return 3;       /* K-M1: never saved */
+        if (a == GZ_XQ_ASK_SAVE && !rec_save(path, &q)) {
+            gz_xq_abandon(&q);                                                           /* no request: say so */
+            fprintf(stderr, "save failed\n");
+            return 1;
+        }
+        if (a == GZ_XQ_ASK_SAVE && strcmp(argv[10], "after_save") == 0) return 3;        /* K-M2 */
+        printf("ask %s ask_by %u t_req %u may_update %d\n", names[a], in.ask_by, q.t_req, gz_xq_may_update(&q));
+        return 0;
+    }
+    if (strcmp(act, "send") == 0) {         /* LIVE KILL */
+        static const char *names[] = {"save_first", "now", "not_live", "none"};
+        if (argc != 8) return 2;
+        gz_xq_send_t s = gz_xq_send(&q, &k, tip, strcmp(argv[6], "1") == 0);
+        if (s == GZ_XQ_SEND_SAVE_FIRST && !rec_save(path, &q)) { fprintf(stderr, "save failed\n"); return 1; }
+        if (s == GZ_XQ_SEND_SAVE_FIRST && strcmp(argv[7], "after_delivered") == 0) return 3;   /* K-M3: before the bytes leave */
+        printf("send %s t_sent %u\n", names[s], q.t_sent);
+        return 0;
+    }
+    if (strcmp(act, "view") == 0) {         /* INSIDE BALANCE WAIT N */
+        gz_xq_view_t v;
+        gz_xq_offer_t o;
+        uint32_t due = 0;
+        if (argc != 10) return 2;
+        memset(&v, 0, sizeof v);
+        v.tip = tip; v.end_height = E;
+        v.inside = (uint8_t)strtoul(argv[6], NULL, 10);
+        v.balance = strtoull(argv[7], NULL, 10);
+        v.wait_value = strtoull(argv[8], NULL, 10);
+        v.n = (uint32_t)strtoul(argv[9], NULL, 10);
+        gz_xq_err_t e = gz_xq_answer_due(&q, &k, &due);
+        if (e == GZ_XQ_ARGUMENT) return 1;
+        gz_xq_unanswered(&q, &k, &v, &o);
+        printf("offer due %d raised %d leave_now %d leave %llu wait %d wait_value %llu may_answer %d\n",
+               e == GZ_XQ_OK ? (int)due : -1, o.raised, o.leave_now, (unsigned long long)o.leave_value, o.wait,
+               (unsigned long long)o.wait_value, o.may_answer);
+        return 0;
+    }
+    if (strcmp(act, "spend") == 0) {        /* KIND CONFS SECRET COSIGNED MVAL MSCRIPT FEE WVAL WFEE */
+        static const char *names[] = {"open", "answered", "revoked", "own", "payout", "close", "unexplained", "refused"};
+        gz_xq_spend_t s;
+        if (argc != 15) return 2;
+        memset(&s, 0, sizeof s);
+        s.kind = (uint8_t)strtoul(argv[6], NULL, 10);
+        s.confs = (uint32_t)strtoul(argv[7], NULL, 10);
+        s.secret_held = (uint8_t)strtoul(argv[8], NULL, 10);
+        s.cosigned = (uint8_t)strtoul(argv[9], NULL, 10);
+        s.member_value = strtoull(argv[10], NULL, 10);
+        s.member_script = (uint8_t)strtoul(argv[11], NULL, 10);
+        s.fee = strtoull(argv[12], NULL, 10);
+        s.want_value = strtoull(argv[13], NULL, 10);
+        s.want_fee = strtoull(argv[14], NULL, 10);
+        printf("end %s\n", names[gz_xq_spent(&q, &s, tip)]);
+        return 0;
+    }
+    return 2;
+}
+
 int main(int argc, char **argv)
 {
     gz_tree_crypto_t cr;
@@ -551,6 +751,7 @@ int main(int argc, char **argv)
     if (argc < 2) { fprintf(stderr, "usage: see the top of tests/regtest/force_regtest.c\n"); return 2; }
     if (strcmp(argv[1], "due") == 0) return due(argc, argv);
     if (strcmp(argv[1], "host") == 0) return host(argc, argv);
+    if (strcmp(argv[1], "member") == 0) return member(argc, argv);
     if (strcmp(argv[1], "how") == 0) {
         if (argc != 4) return 2;
         uint32_t ch = (uint32_t)strtoul(argv[2], NULL, 10), E = (uint32_t)strtoul(argv[3], NULL, 10);
