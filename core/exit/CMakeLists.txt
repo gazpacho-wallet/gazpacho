@@ -142,12 +142,6 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/request_regtest_work unreachable nearend kills)
   set_tests_properties(exit_request_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
-  # The hostile suite's HH-19 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): a host silent after a close request,
-  # and a host answering it wrong; the same script's two hostile scenarios (tests/hostile/ctest-manifest.json).
-  add_test(NAME hostile_close_request
-    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
-            ${CMAKE_CURRENT_BINARY_DIR}/hostile_close_request_work unanswered hostile)
-  set_tests_properties(hostile_close_request PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS hostile)
   # Slice 3, piece S3-5 (SLICE-3-PLAN S3-R6, S3-T9): member 1 drained: no watch_by, the payouts watched, the payout
   # at E shown not owed with the amount that applies at each tip; paid exactly that at E with the host stopped (before
   # and after its path is published); nothing when the host forces it at host_spare_by (tests/regtest/drain_regtest.py)
@@ -155,6 +149,16 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/drain_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/drain_regtest_work stopped leaf forced)
   set_tests_properties(exit_drain_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
+endif()
+# The hostile suite's HH-19 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): a host silent after a close request,
+# and a host answering it wrong; the same script's two hostile scenarios (tests/hostile/ctest-manifest.json).
+# A hostile ctest runs on the configured Python (Python3_EXECUTABLE, as every other hostile ctest), the
+# interpreter the manifest's ${PYTHON} stands for; a python3 found on PATH can be another file.
+if(Python3_Interpreter_FOUND)
+  add_test(NAME hostile_close_request
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_close_request_work unanswered hostile)
+  set_tests_properties(hostile_close_request PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS hostile)
 endif()
 
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each
