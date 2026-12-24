@@ -37,9 +37,11 @@ static gz_http_result f_request(void *ctx, const gz_http_request *req, uint8_t *
     resp->len = next_len;
     return next_result;
 }
+static unsigned now_calls; /* the inner clock's reads */
 static uint64_t f_now(void *ctx)
 {
     (void)ctx;
+    now_calls++;
     return clock_ms;
 }
 static void f_sleep(void *ctx, uint32_t ms)
@@ -136,7 +138,10 @@ int main(void)
     CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 7, 900) == GZ_HTTP_OK);
     CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 7, 901) == GZ_HTTP_OK);
     CHECK(gzpc_early_end() == 0);
+    /* Decided off: forwarded with no clock read (DG-T6a), and nothing kept. */
+    unsigned reads = now_calls;
     CHECK(ask(&h, url, 0, GZ_HTTP_OK, 200, 7, 902) == GZ_HTTP_OK);
+    CHECK(now_calls == reads);
 
     /* B. Before the writer: one more than the cap and one over, each told apart by its latency. */
     gzpc_test_early_reset();
