@@ -217,6 +217,9 @@ int gzp_wport_coins_attention(const gzp_wport_coins_t *c);
 /* The error code a host open or start answers for the funds check's result
  * (local-api.md 8.1, 15.2): NULL for OK. */
 const char *gzp_wport_funds_error(gz_fund_funds_t r);
+/* The coin list's `error` word for a failed lookup's result: every code named, GZ_CHAIN_NEEDS_OTHER_SOURCE as
+ * "needs_other_source", never "not_found" (D-chainwire-2). */
+const char *gzp_wport_result_name(gz_chain_result r);
 /* 1 if the scan's attempt `n` is logged (the first, then every 10th). */
 int gzp_wport_log_attempt(unsigned n);
 /* Where the change mark is kept: loads it now (next_change goes past it, and

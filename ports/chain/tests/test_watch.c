@@ -947,6 +947,94 @@ static void test_watch_failed(test_state *T) {
   fx_close(&f);
 }
 
+/* D-chainwire-2: GZ_CHAIN_NEEDS_OTHER_SOURCE for one watch (a pruned node asked about an old transaction, and
+ * nobody else answered it) is no answer: never "unknown", "unconfirmed" or "not spent". The watch is told pending
+ * at once with the result, TIP_SYNCED does not wait for it, the other watches are told as ever, the sources stay
+ * ok, and it is asked again at every pass: once a source answers, the answer and its SYNCED are told. */
+typedef struct nos_fx {
+  const gz_chain *inner;
+  const uint8_t *txid; /* tx_status of this one answers GZ_CHAIN_NEEDS_OTHER_SOURCE while `on` */
+  bool on;
+} nos_fx;
+static gz_chain_result nos_tip(void *c, gz_chain_tip *o) { return gz_chain_tip_get(((nos_fx *)c)->inner, o); }
+static gz_chain_result nos_hash(void *c, uint32_t h, uint8_t o[GZ_HASH_LEN]) {
+  return gz_chain_block_hash(((nos_fx *)c)->inner, h, o);
+}
+static gz_chain_result nos_header(void *c, uint32_t h, uint8_t o[GZ_HEADER_LEN]) {
+  return gz_chain_block_header(((nos_fx *)c)->inner, h, o);
+}
+static gz_chain_result nos_summary(void *c, uint32_t h, gz_block_summary *o) {
+  return gz_chain_block_summary(((nos_fx *)c)->inner, h, o);
+}
+static gz_chain_result nos_status(void *c, const uint8_t t[GZ_HASH_LEN], gz_tx_status *o) {
+  nos_fx *f = c;
+  if (f->on && memcmp(t, f->txid, GZ_HASH_LEN) == 0) return GZ_CHAIN_NEEDS_OTHER_SOURCE;
+  return gz_chain_tx_status(f->inner, t, o);
+}
+static gz_chain_result nos_outputs(void *c, const uint8_t *s, size_t l, gz_chain_output *o, size_t cap, size_t *n,
+                                   bool *d) {
+  return gz_chain_script_outputs(((nos_fx *)c)->inner, s, l, o, cap, n, d);
+}
+static gz_chain_result nos_outspend(void *c, const uint8_t t[GZ_HASH_LEN], uint32_t v, gz_outspend *o) {
+  return gz_chain_outspend(((nos_fx *)c)->inner, t, v, o);
+}
+static gz_chain_result nos_raw(void *c, const uint8_t t[GZ_HASH_LEN], uint8_t *b, size_t cap, size_t *len) {
+  return gz_chain_raw_tx(((nos_fx *)c)->inner, t, b, cap, len);
+}
+static gz_chain_result nos_proof(void *c, const uint8_t t[GZ_HASH_LEN], gz_merkle_proof *o) {
+  return gz_chain_merkle_proof(((nos_fx *)c)->inner, t, o);
+}
+static gz_chain_result nos_bcast(void *c, const uint8_t *r, size_t l, gz_broadcast_result *o) {
+  return gz_chain_broadcast(((nos_fx *)c)->inner, r, l, o);
+}
+static gz_chain_result nos_fees(void *c, gz_fee_estimates *o) { return gz_chain_fee_estimates(((nos_fx *)c)->inner, o); }
+static bool nos_describe(void *c, gz_chain_info *o) { return gz_chain_describe(((nos_fx *)c)->inner, o); }
+static void nos_destroy(void *c) { (void)c; }
+static const gz_chain_ops NOS_OPS = {.tip = nos_tip, .block_hash = nos_hash, .block_header = nos_header,
+                                     .block_summary = nos_summary, .tx_status = nos_status,
+                                     .script_outputs = nos_outputs, .outspend = nos_outspend, .raw_tx = nos_raw,
+                                     .merkle_proof = nos_proof, .broadcast = nos_bcast, .fee_estimates = nos_fees,
+                                     .describe = nos_describe, .destroy = nos_destroy};
+
+static void test_needs_other_source(test_state *T) {
+  fx f;
+  nos_fx n;
+  gz_chain wrapped;
+  const char *s;
+  for (int synced = 1; synced >= 0; synced--) {
+    fx_open(&f);
+    n.inner = &f.stack.multi;
+    n.txid = TXID(&f, SIM_T);
+    n.on = true;
+    wrapped.ctx = &n;
+    wrapped.ops = &NOS_OPS;
+    f.cfg.chain = &wrapped;
+    f.cfg.report_synced = synced;
+    fx_start(&f);
+    CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+    CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 5, 0) == GZ_CHAINW_OK);
+    both(&f, SIM_A, SIM_H0 + 9);
+    s = go(&f);
+    if (synced) {
+      CHECK(strstr(s, "pending T needs-other-source") != NULL && strstr(s, "spent P:0 by S1 n=4 at a6") != NULL &&
+            strstr(s, "synced P:0") != NULL && strstr(s, "tip-synced 1009") != NULL && strstr(s, "sources") == NULL);
+    } else {
+      CHECK(strstr(s, "sources needs-other-source") != NULL && strstr(s, "pending") == NULL);
+    }
+    CHECK(strstr(s, "unconfirmed T") == NULL && strstr(s, "confirmed T") == NULL && strstr(s, "failed") == NULL);
+    both(&f, SIM_A, SIM_H0 + 10);
+    s = go(&f);
+    if (synced) CHECK(strstr(s, "tip-synced 1010") != NULL && strstr(s, "pending") == NULL); /* told once */
+    CHECK(strstr(s, "confirmed T") == NULL);
+    n.on = false; /* a source that has it answers */
+    s = go(&f);
+    for (int k = 0; k < 4 && strstr(s, "confirmed T") == NULL; k++) s = go(&f);
+    CHECK(strstr(s, "confirmed T n=6 at a5") != NULL);
+    if (synced) CHECK(strstr(s, "synced T") != NULL);
+    fx_close(&f);
+  }
+}
+
 static void test_config(test_state *T) {
   fx f;
   fx_open(&f);
@@ -1994,6 +2082,7 @@ int main(void) {
   RUN(test_watch_set);
   RUN(test_synced);
   RUN(test_watch_failed);
+  RUN(test_needs_other_source);
   RUN(test_witness_split);
   RUN(test_watch_deferred);
   RUN(test_link_step);

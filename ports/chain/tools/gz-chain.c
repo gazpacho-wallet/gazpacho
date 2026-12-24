@@ -147,8 +147,22 @@ static int verdict_line(const app *a, gz_chain_result r) {
     case GZ_CHAIN_NO_QUORUM:
       printf(" (fewer than two operators answered: cannot confirm)\n");
       return 1;
-    default: printf("\n"); return 1;
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE:
+      printf(" (no source asked has this any more, a pruned node's old block: ask another source; NOT \"not "
+             "found\")\n");
+      return 1;
+    case GZ_CHAIN_REJECTED:
+    case GZ_CHAIN_UNSUPPORTED:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY: printf("\n"); return 1;
   }
+  printf("\n");
+  return 1;
 }
 
 static void print_tx_status(const gz_tx_status *s) {
@@ -227,7 +241,18 @@ static void print_package(const gz_package_result *p) {
       printf("; ");
       print_package_side("child", &p->child);
       return;
-    default:
+    case GZ_CHAIN_NOT_FOUND:
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: /* not taken: its name says why (D-chainwire-1) */
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY:
       printf("%s (HTTP %ld)%s%s", gz_chain_result_name(p->result), p->server_status,
              p->reason[0] ? ": " : "", p->reason);
       return;
@@ -515,8 +540,20 @@ static int cmd_package(app *a, const char *arg_parent, const char *arg_child) {
     case GZ_CHAIN_UNSUPPORTED:
       printf("package: no server here has a package endpoint; nothing was sent as a package\n");
       return 1;
-    default: return 1;
+    case GZ_CHAIN_NOT_FOUND:
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: /* not taken by anyone (D-chainwire-1) */
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY: return 1;
   }
+  return 1;
 }
 
 /* Plan S12 step 1: per server, is there a package endpoint? Each server on

@@ -8,7 +8,6 @@
 #include <openssl/sha.h>
 
 const char *gz_chain_result_name(gz_chain_result r) {
-  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return "needs-other-source";
   switch (r) {
     case GZ_CHAIN_OK: return "ok";
     case GZ_CHAIN_NOT_FOUND: return "not-found";
@@ -19,6 +18,7 @@ const char *gz_chain_result_name(gz_chain_result r) {
     case GZ_CHAIN_BAD_PROOF: return "bad-proof";
     case GZ_CHAIN_WRONG_NETWORK: return "wrong-network";
     case GZ_CHAIN_UNSUPPORTED: return "unsupported";
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "needs-other-source";
     case GZ_CHAIN_DISAGREE: return "servers-disagree";
     case GZ_CHAIN_NO_QUORUM: return "no-quorum";
     case GZ_CHAIN_LAG: return "server-lagging";

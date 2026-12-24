@@ -825,7 +825,8 @@ int gzp_wport_log_attempt(unsigned n)
     return n == 1 || n % 10 == 0;
 }
 
-static const char *result_name(gz_chain_result r)
+/* The words of a failed lookup, for the coin list's `error` (every code named: tools/check-chain-results.py). */
+const char *gzp_wport_result_name(gz_chain_result r)
 {
     switch (r) {
     case GZ_CHAIN_UNREACHABLE: return "unreachable";
@@ -833,9 +834,21 @@ static const char *result_name(gz_chain_result r)
     case GZ_CHAIN_TOO_LARGE: return "too_large";
     case GZ_CHAIN_REJECTED: return "rejected";
     case GZ_CHAIN_NOT_FOUND: return "not_found";
-    default: return "failed";
+    /* a pruned node's "I no longer have it": no answer, never "not found" (D-chainwire-2) */
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "needs_other_source";
+    case GZ_CHAIN_OK:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_UNSUPPORTED:
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY: return "failed";
     }
+    return "failed";
 }
+#define result_name gzp_wport_result_name
 
 static void set_coins(gzp_wport_t *w, int state, const char *reason, int chain, int index, const char *error)
 {
@@ -865,6 +878,7 @@ static int history_agrees(const gz_chain *view, const gzw_bip86_output *o, int *
     gz_chain_result r = gz_chain_script_history(view, o->script_pubkey, sizeof o->script_pubkey, &hs);
     *res = r;
     if (r == GZ_CHAIN_INVALID_ARG || r == GZ_CHAIN_UNSUPPORTED) *no_history = 1;
+    /* GZ_CHAIN_NEEDS_OTHER_SOURCE too: not asked, never "never used" (D-chainwire-2) */
     if (r != GZ_CHAIN_OK) return -1;   /* not asked: a failure, not a disagreement (L1, review A of PR 97) */
     return hs.confirmed_txs != 0 || hs.mempool_txs != 0;
 }
@@ -938,6 +952,16 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                 hr = gz_chain_script_history(view, o.script_pubkey, sizeof o.script_pubkey, &hr_s);
                 if (hr == GZ_CHAIN_OK) {
                     rhist = hr_s.confirmed_txs > 0 || hr_s.mempool_txs > 0;
+                } else if (hr == GZ_CHAIN_NEEDS_OTHER_SOURCE) {
+                    /* the source no longer has this history (a pruned node): no answer, never "never used";
+                     * the read is not published and is asked again, as for a server that cannot be reached
+                     * (D-chainwire-2) */
+                    set_coins(w, GZP_COINS_SCANNING, "lookup", 0, (int)j, result_name(hr));
+                    if (gzp_wport_log_attempt(attempt))
+                        gzp_log("wallet-coins incomplete why=history chain=0 index=%u error=%s attempt=%u", (unsigned)j,
+                                result_name(hr), attempt);
+                    OPENSSL_cleanse(found, sizeof found);
+                    return w->stop ? -1 : 0;
                 } else if (hr == GZ_CHAIN_REJECTED || hr == GZ_CHAIN_NOT_FOUND) {
                     rhist = 1;          /* counted as used, its use not known */
                     recv_left = 1;
@@ -963,7 +987,15 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                  * outputs too, not only what it holds now (H-1, review B of PR 93) */
                 gz_script_history hs;
                 gz_chain_result hr = gz_chain_script_history(view, o.script_pubkey, sizeof o.script_pubkey, &hs);
-                if (hr == GZ_CHAIN_OK) {
+                if (hr == GZ_CHAIN_NEEDS_OTHER_SOURCE) {
+                    /* as above: no answer, the wide read not settled and asked again (D-chainwire-2) */
+                    set_coins(w, GZP_COINS_SCANNING, "lookup", 1, (int)j, result_name(hr));
+                    if (gzp_wport_log_attempt(attempt))
+                        gzp_log("wallet-coins incomplete why=history chain=1 index=%u error=%s attempt=%u", (unsigned)j,
+                                result_name(hr), attempt);
+                    OPENSSL_cleanse(found, sizeof found);
+                    return w->stop ? -1 : 0;
+                } else if (hr == GZ_CHAIN_OK) {
                     w->hist_refusals[j] = 0;
                     known = 1;
                     if (hs.confirmed_txs == 0 && hs.mempool_txs == 0) {
@@ -1007,7 +1039,16 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                 r = gz_chain_script_outputs(view, o.script_pubkey, sizeof o.script_pubkey, outs, GZP_WPORT_ADDR_MAX,
                                             &n, NULL);
             uint8_t *refused = j < GZP_WPORT_CHANGE_MAX ? &w->refusals[change][j] : NULL;
-            if (r == GZ_CHAIN_OK) {
+            if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) {
+                /* a source that no longer has the outputs: no answer, never "no coins"; nothing published, asked
+                 * again (D-chainwire-2) */
+                set_coins(w, GZP_COINS_SCANNING, "lookup", (int)change, (int)j, result_name(r));
+                if (gzp_wport_log_attempt(attempt))
+                    gzp_log("wallet-coins incomplete why=lookup chain=%u index=%u error=%s attempt=%u",
+                            (unsigned)change, (unsigned)j, result_name(r), attempt);
+                OPENSSL_cleanse(found, sizeof found);
+                return w->stop ? -1 : 0;
+            } else if (r == GZ_CHAIN_OK) {
                 if (refused) *refused = 0;
                 if (never && n == 0) {
                     unused++;

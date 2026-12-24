@@ -117,6 +117,15 @@ typedef enum gz_chain_result {
    * endpoint). Nothing was sent that it could have acted on. From the
    * comparing backend: no server that could be asked offers it. */
   GZ_CHAIN_UNSUPPORTED = 15,
+  /* The source no longer has, or never kept, what the answer needs: a pruned
+   * node asked about a block below its prune height, or about history that
+   * would be there, or a search longer than its limit (ports/chain/ownnode).
+   * NEVER a "not found", an "unknown" or a "not spent": no answer was
+   * obtained, ask another source. The comparing backend counts it as no
+   * reply, as it does every code but the first two. Joined the enum with the
+   * program's wiring of the chain sources (D-chainwire-1, which closes
+   * D-ownnode1-2); every caller names it (tools/check-chain-results.py). */
+  GZ_CHAIN_NEEDS_OTHER_SOURCE = 16,
 
   /* Comparing backend only: servers gave answers that contradict each other
    * about confirmed data. Treat as not confirmed. gz_multi_last_report holds
@@ -139,15 +148,16 @@ typedef enum gz_chain_result {
   GZ_CHAIN_NO_MEMORY = 31
 } gz_chain_result;
 
-/* The source no longer has, or never kept, what the answer needs: a pruned
- * node asked about a block below its prune height, or about history that
- * would be there (ports/chain/ownnode). Not a "not found": ask another
- * source. The comparing backend counts it as no reply, as it does every code
- * but the first two. A constant outside the enum, so that the switches over
- * gz_chain_result elsewhere keep compiling without a case for it (they take
- * their fallback); the program's wiring of the own node adds it to the enum
- * (ports/chain/ownnode/README.md, D-ownnode1-2). */
-#define GZ_CHAIN_NEEDS_OTHER_SOURCE ((gz_chain_result)16)
+/* Every result code, once, in the enum's order. A table-driven test walks it
+ * (ports/chain/tests/test_results.c): each code has its own name, and the
+ * list is exactly the enum. A new code is added here too, and
+ * tools/check-chain-results.py then fails until every caller's switch names
+ * it. */
+#define GZ_CHAIN_RESULT_LIST(X)                                                                      \
+  X(GZ_CHAIN_OK) X(GZ_CHAIN_NOT_FOUND) X(GZ_CHAIN_REJECTED) X(GZ_CHAIN_UNREACHABLE)                 \
+  X(GZ_CHAIN_MALFORMED) X(GZ_CHAIN_TOO_LARGE) X(GZ_CHAIN_BAD_PROOF) X(GZ_CHAIN_WRONG_NETWORK)       \
+  X(GZ_CHAIN_UNSUPPORTED) X(GZ_CHAIN_NEEDS_OTHER_SOURCE) X(GZ_CHAIN_DISAGREE) X(GZ_CHAIN_NO_QUORUM) \
+  X(GZ_CHAIN_LAG) X(GZ_CHAIN_INVALID_ARG) X(GZ_CHAIN_NO_MEMORY)
 
 /* Short fixed name of a result code, for logs. Never NULL. */
 const char *gz_chain_result_name(gz_chain_result r);

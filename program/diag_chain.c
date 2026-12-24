@@ -297,6 +297,8 @@ int gzpc_state_index(gz_chain_result r)
     case GZ_CHAIN_LAG: return 11;
     case GZ_CHAIN_INVALID_ARG: return 12;
     case GZ_CHAIN_NO_MEMORY: return 13;
+    /* after "unknown" (14), so the numbers already written keep their words (D-chainwire-1) */
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: return 15;
     }
     return 14;
 }

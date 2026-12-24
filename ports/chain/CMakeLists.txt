@@ -52,7 +52,7 @@ target_compile_options(gazpacho_chain_test_support PRIVATE ${GZ_CHAIN_WARNINGS})
 target_compile_definitions(gazpacho_chain_test_support PRIVATE
   GZ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
-foreach(t json headers esplora multi confirm model fuzz)
+foreach(t json headers esplora multi confirm model fuzz results)
   add_executable(chain_test_${t} tests/test_${t}.c)
   target_link_libraries(chain_test_${t} PRIVATE gazpacho_chain_test_support)
   target_compile_options(chain_test_${t} PRIVATE ${GZ_CHAIN_WARNINGS})

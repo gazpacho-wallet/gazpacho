@@ -106,6 +106,10 @@ static inline void st_format(const sim_world *w, const gz_chainw_event *ev, char
         snprintf(out, cap, "pending %s:%u", st_tx_name(w, ev->outpoint_txid), ev->outpoint_vout);
       else
         snprintf(out, cap, "pending %s", st_tx_name(w, ev->txid));
+      if (ev->sources == GZ_CHAIN_NEEDS_OTHER_SOURCE) { /* D-chainwire-2: said beside it */
+        size_t used = strlen(out);
+        snprintf(out + used, cap > used ? cap - used : 0, " needs-other-source");
+      }
       break;
     case GZ_CHAINW_WATCH_FAILED:
       if (ev->outpoint_watch)

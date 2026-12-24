@@ -23,6 +23,10 @@ typedef struct multi {
   /* the period of lag now running, if any: since when it has been seen */
   bool lag_running;
   uint64_t lag_since_ms;
+  /* absent_lowers_quorum: since when each server has given no usable reply,
+   * only "unreachable" (bad_seen false: it last gave a usable one) */
+  bool bad_seen[GZ_MULTI_MAX_SERVERS];
+  uint64_t bad_since_ms[GZ_MULTI_MAX_SERVERS];
 } multi;
 
 static bool usable(gz_chain_result r) { return r == GZ_CHAIN_OK || r == GZ_CHAIN_NOT_FOUND; }
@@ -78,6 +82,50 @@ static size_t operators_among(const multi *m, const bool *in) {
     }
   }
   return count;
+}
+
+/* absent_lowers_quorum: server i is absent from this call (chain_multi.h). */
+static bool absent(const multi *m, size_t i, uint64_t now) {
+  gz_chain_result r = m->report.answers[i].result;
+  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return true;
+  return r == GZ_CHAIN_UNREACHABLE && m->bad_seen[i] && now - m->bad_since_ms[i] >= m->cfg.absent_after_ms;
+}
+
+/*
+ * Whether the usable replies marked in `in` come from enough operators: the
+ * quorum, or with absent_lowers_quorum the quorum less one for each operator
+ * all of whose servers are absent, and at least one (D-chainwire-3). Keeps
+ * the record of how long each server has been unreachable.
+ */
+static bool quorum_met(multi *m, const bool *in) {
+  size_t have = operators_among(m, in);
+  if (!m->cfg.absent_lowers_quorum) return have >= m->cfg.quorum;
+  uint64_t now = m->cfg.now_ms(m->cfg.clock_ctx);
+  for (size_t i = 0; i < m->n; i++) {
+    gz_chain_result r = m->report.answers[i].result;
+    if (usable(r)) {
+      m->bad_seen[i] = false;
+    } else if (r == GZ_CHAIN_UNREACHABLE && !m->bad_seen[i]) {
+      m->bad_seen[i] = true;
+      m->bad_since_ms[i] = now;
+    }
+  }
+  if (have >= m->cfg.quorum) return true;
+  if (have == 0) return false;
+  bool not_absent[GZ_MULTI_MAX_SERVERS] = {false}, seen[GZ_MULTI_MAX_SERVERS] = {false};
+  for (size_t i = 0; i < m->n; i++)
+    if (in[i] || !absent(m, i, now)) not_absent[m->op[i]] = true;
+  size_t gone = 0;
+  for (size_t i = 0; i < m->n; i++) {
+    if (seen[m->op[i]]) continue;
+    seen[m->op[i]] = true;
+    if (!not_absent[m->op[i]]) gone++;
+  }
+  size_t need = m->cfg.quorum > gone ? m->cfg.quorum - gone : 1;
+  if (need < 1) need = 1;
+  if (have < need) return false;
+  m->report.quorum_lowered = true;
+  return true;
 }
 
 /*
@@ -202,7 +250,7 @@ static gz_chain_result compare_all(multi *m, same_fn same, uint32_t height, heig
     if (height_of != NULL) height = height_of(&m->report.answers[first_ok]);
     return lagging(m, in, has, height) ? GZ_CHAIN_LAG : GZ_CHAIN_DISAGREE;
   }
-  if (operators_among(m, in) < m->cfg.quorum) return no_quorum(m);
+  if (!quorum_met(m, in)) return no_quorum(m);
   *which = first_ok != m->n ? first_ok : first_missing;
   return m->report.answers[*which].result;
 }
@@ -222,7 +270,7 @@ static gz_chain_result multi_tip(void *ctx, gz_chain_tip *out) {
     in[i] = true;
     if (lowest == m->n || a[i].u.tip.height < a[lowest].u.tip.height) lowest = i;
   }
-  if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
+  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
 
   const gz_chain_tip *low = &a[lowest].u.tip;
   bool all_level = true;
@@ -247,7 +295,7 @@ static gz_chain_result multi_tip(void *ctx, gz_chain_tip *out) {
       in[i] = false; /* could not be compared: counts as no reply */
     }
   }
-  if (operators_among(m, in) < m->cfg.quorum) return finish(m, GZ_CHAIN_NO_QUORUM);
+  if (!quorum_met(m, in)) return finish(m, GZ_CHAIN_NO_QUORUM);
   if (all_level) lag_over(m); /* every server at one tip: nobody is behind */
   *out = *low;
   return finish(m, GZ_CHAIN_OK);
@@ -343,7 +391,7 @@ static gz_chain_result multi_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN
     }
   }
   if (conflict) return finish(m, GZ_CHAIN_DISAGREE);
-  if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
+  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
 
   if (n_confirmed == 0) {
     /* nothing confirmed anywhere: that much is agreed */
@@ -488,7 +536,7 @@ static gz_chain_result multi_script_outputs(void *ctx, const uint8_t *script, si
     in[i] = true;
     if (first == m->n) first = i;
   }
-  if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
+  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
 
   /* the confirmed outputs must be the same everywhere */
   for (size_t i = 0; i < m->n; i++) {
@@ -543,7 +591,7 @@ static gz_chain_result multi_script_history(void *ctx, const uint8_t *script, si
     in[i] = true;
     if (first == m->n) first = i;
   }
-  if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
+  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
   for (size_t i = 0; i < m->n; i++) {
     if (!in[i]) continue;
     if (a[i].u.history.confirmed_txs != a[first].u.history.confirmed_txs) {
@@ -600,7 +648,7 @@ static gz_chain_result multi_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN]
     }
   }
   if (conflict) return finish(m, GZ_CHAIN_DISAGREE);
-  if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
+  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
 
   if (n_confirmed == 0) {
     /* no confirmed spend anywhere: that much is agreed */
@@ -859,6 +907,7 @@ static gz_chain_result multi_fee_estimates(void *ctx, gz_fee_estimates *out) {
     in[i] = true;
     for (size_t k = 0; k < a[i].u.fees.count; k++) targets[n_targets++] = a[i].u.fees.entries[k].target;
   }
+  /* opinions, not facts: the full quorum, absent servers or not (D-chainwire-3) */
   if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
 
   /* Every target any answering server lists, lowest first. For each, only

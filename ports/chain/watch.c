@@ -408,6 +408,8 @@ static void recheck_above(gz_watch *e, uint32_t height, bool all) {
 /* A header the servers say exists, checked for its proof of work. */
 static gz_chain_result get_header(gz_watch *e, uint32_t height, uint8_t out[GZ_HEADER_LEN]) {
   gz_chain_result r = gz_chain_block_header(e->cfg.chain, height, out);
+  /* the source no longer has it: no answer, never the chain moving (D-chainwire-2) */
+  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r;
   /* a block that was there a moment ago: the chain moved, ask again */
   if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_LAG;
   if (r != GZ_CHAIN_OK) return r;
@@ -510,6 +512,7 @@ static gz_chain_result sync_headers(gz_watch *e) {
     memcpy(id, tip.hash, GZ_HASH_LEN);
   } else {
     r = gz_chain_block_hash(e->cfg.chain, common, id);
+    if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r; /* no answer, never "moved" (D-chainwire-2) */
     if (r != GZ_CHAIN_OK) return r == GZ_CHAIN_NOT_FOUND ? GZ_CHAIN_LAG : r;
   }
   while (!hash_eq(id, hash_at(e, common))) {
@@ -518,6 +521,7 @@ static gz_chain_result sync_headers(gz_watch *e) {
     if (common == e->hbase) return chain_start(e, &tip, e->hbase, e->hn);
     common--;
     r = gz_chain_block_hash(e->cfg.chain, common, id);
+    if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r;
     if (r != GZ_CHAIN_OK) return r == GZ_CHAIN_NOT_FOUND ? GZ_CHAIN_LAG : r;
   }
   if (common == tip.height) return GZ_CHAIN_OK; /* their tip is a block we already hold */
@@ -763,6 +767,8 @@ static gz_chain_result check_spender(gz_watch *e, const watch *w, const gz_outsp
     if (e->txbuf == NULL) return GZ_CHAIN_NO_MEMORY;
   }
   gz_chain_result r = gz_chain_raw_tx(e->cfg.chain, sp->spender_txid, e->txbuf, GZ_TX_CONSENSUS_MAX_BYTES, &len);
+  /* the source no longer has the spender's bytes: no answer, never "already gone" (D-chainwire-2) */
+  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r;
   if (r == GZ_CHAIN_NOT_FOUND) return R_LATER; /* named and already gone */
   if (r != GZ_CHAIN_OK) return r;
   if (!gz_watch_tx_input(e->txbuf, len, sp->spender_vin, prev, &vout) ||
@@ -871,8 +877,21 @@ static gz_chainw_outcome outcome_of(gz_chain_result r, bool already_known) {
     case GZ_CHAIN_REJECTED:
     case GZ_CHAIN_INVALID_ARG: return GZ_CHAINW_REJECTED;
     case GZ_CHAIN_UNSUPPORTED: return GZ_CHAINW_NO_PACKAGE_RELAY;
-    default: return GZ_CHAINW_UNREACHABLE;
+    /* not sent, or not known to be: tried again as for a server not reached; a source that "needs another
+     * source" for a broadcast was not given it (D-chainwire-2) */
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE:
+    case GZ_CHAIN_NOT_FOUND:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_NO_MEMORY: return GZ_CHAINW_UNREACHABLE;
   }
+  return GZ_CHAINW_UNREACHABLE;
 }
 
 static void copy_reason(char out[GZ_CHAINW_REASON_MAX], const char *in) {
@@ -1093,6 +1112,20 @@ gz_chain_result gz_watch_step(gz_watch *e) {
         if (!w->pending_told) later = true;
       } else if (r == R_LATER) {
         later = true;
+      } else if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE && e->cfg.report_synced) {
+        /* No source asked has what this watch needs (a pruned node asked about a block below its prune
+         * height, and no other source answered it): no answer, never "unknown" or "not spent". Told
+         * pending at once, with the result, and asked again at every tip; it holds back TIP_SYNCED only
+         * for its own factory, as a confirmation still being linked does, so one old watch does not stop
+         * the deadline checks of every other (D-chainwire-2). */
+        if (!w->pending_told) {
+          gz_chainw_event ev;
+          watch_event(w, &ev, GZ_CHAINW_WATCH_PENDING);
+          ev.outpoint_watch = w->kind != KIND_TX;
+          ev.sources = GZ_CHAIN_NEEDS_OTHER_SOURCE;
+          w->pending_told = true;
+          emit(e, &ev);
+        }
       } else if (worst == GZ_CHAIN_OK) {
         worst = r;
       }

@@ -153,6 +153,22 @@ typedef struct gz_multi_config {
   /* See fee_estimates above. Factor 1..100. */
   uint32_t fee_disagree_factor;
   uint64_t fee_disagree_slack_sat_per_kvb;
+  /* Off by default. When set, an operator ABSENT from a call counts as not
+   * configured for it: the quorum asked of the others is lowered by one for
+   * each absent operator, never below one operator (D-chainwire-3). A server
+   * is absent when it answered GZ_CHAIN_NEEDS_OTHER_SOURCE (it no longer has
+   * what the call needs: a pruned node's old block), or when it has given no
+   * usable reply, only GZ_CHAIN_UNREACHABLE, for absent_after_ms or longer by
+   * the clock above. Nothing else makes a server absent: a malformed reply, a
+   * bad proof, another network or a reply too large still leave the call
+   * without a quorum. Disagreement is never affected: usable replies that
+   * contradict each other are GZ_CHAIN_DISAGREE (or LAG) whatever is absent,
+   * so a source that goes away lets the others go on, and a source that lies
+   * is caught while the others answer. Fee estimates keep the full quorum.
+   * gz_multi_report.quorum_lowered says when an answer rested on fewer
+   * operators than the quorum. */
+  bool absent_lowers_quorum;
+  uint32_t absent_after_ms;
 } gz_multi_config;
 
 /* quorum 2, tip_slack GZ_MULTI_LAG_MAX_BLOCKS, max_outputs 256, fee ceiling
@@ -218,6 +234,9 @@ typedef struct gz_multi_report {
   gz_multi_answer answers[GZ_MULTI_MAX_SERVERS]; /* in the order given at creation */
   /* The operator each server was counted under. */
   char operators[GZ_MULTI_MAX_SERVERS][GZ_OPERATOR_MAX];
+  /* The answer rested on fewer operators than the quorum because the others
+   * were absent (absent_lowers_quorum). Never set without it. */
+  bool quorum_lowered;
 } gz_multi_report;
 
 /*

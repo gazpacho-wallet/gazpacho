@@ -221,7 +221,7 @@ const char *const GZD_E_REQ_OUTCOME[] = {"queued", "no_chain", "refused", "faile
 const char *const GZD_E_CHAIN_STATE[] = {"ok", "not_found", "rejected", "unreachable", "malformed", "too_large",
                                          "bad_proof", "wrong_network", "unsupported", "servers_disagree",
                                          "no_quorum", "server_lagging", "invalid_argument", "no_memory",
-                                         "unknown", NULL};
+                                         "unknown", "needs_other_source", NULL};
 static const char *const E_BROADCAST_OUTCOME[] = {"none", "accepted", "refused", "unreachable", NULL};
 static const char *const E_HTTP_METHOD[] = {"other", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", NULL};
 static const char *const E_VIA[] = {"http", "socket", NULL};

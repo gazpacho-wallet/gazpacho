@@ -1481,6 +1481,164 @@ static void test_one_down_of_two(test_state *T) {
   mfx_close(&x);
 }
 
+/* ---- an absent source (D-chainwire-3) ---- */
+
+/* A server that forwards to a real backend but, while `pruned`, answers
+ * GZ_CHAIN_NEEDS_OTHER_SOURCE to everything about old data (as a pruned own
+ * node does below its prune height), and while `lies_conf`, reports TX_A
+ * confirmed in another block. */
+typedef struct pruned_fx {
+  gz_chain inner;
+  bool pruned, lies_conf;
+} pruned_fx;
+static gz_chain_result pf_tip(void *c, gz_chain_tip *o) { return gz_chain_tip_get(&((pruned_fx *)c)->inner, o); }
+static gz_chain_result pf_hash(void *c, uint32_t h, uint8_t o[GZ_HASH_LEN]) {
+  return gz_chain_block_hash(&((pruned_fx *)c)->inner, h, o);
+}
+static gz_chain_result pf_header(void *c, uint32_t h, uint8_t o[GZ_HEADER_LEN]) {
+  return gz_chain_block_header(&((pruned_fx *)c)->inner, h, o);
+}
+static gz_chain_result pf_summary(void *c, uint32_t h, gz_block_summary *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_block_summary(&f->inner, h, o);
+}
+static gz_chain_result pf_status(void *c, const uint8_t t[GZ_HASH_LEN], gz_tx_status *o) {
+  pruned_fx *f = c;
+  if (f->pruned) return GZ_CHAIN_NEEDS_OTHER_SOURCE;
+  gz_chain_result r = gz_chain_tx_status(&f->inner, t, o);
+  if (r == GZ_CHAIN_OK && f->lies_conf && o->state == GZ_TX_CONFIRMED) o->block_hash[0] ^= 1;
+  return r;
+}
+static gz_chain_result pf_outputs(void *c, const uint8_t *s, size_t l, gz_chain_output *o, size_t cap, size_t *n,
+                                  bool *d) {
+  return gz_chain_script_outputs(&((pruned_fx *)c)->inner, s, l, o, cap, n, d);
+}
+static gz_chain_result pf_outspend(void *c, const uint8_t t[GZ_HASH_LEN], uint32_t v, gz_outspend *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_outspend(&f->inner, t, v, o);
+}
+static gz_chain_result pf_raw(void *c, const uint8_t t[GZ_HASH_LEN], uint8_t *b, size_t cap, size_t *len) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_raw_tx(&f->inner, t, b, cap, len);
+}
+static gz_chain_result pf_proof(void *c, const uint8_t t[GZ_HASH_LEN], gz_merkle_proof *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_merkle_proof(&f->inner, t, o);
+}
+static gz_chain_result pf_bcast(void *c, const uint8_t *r, size_t l, gz_broadcast_result *o) {
+  return gz_chain_broadcast(&((pruned_fx *)c)->inner, r, l, o);
+}
+static gz_chain_result pf_fees(void *c, gz_fee_estimates *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_fee_estimates(&f->inner, o);
+}
+static bool pf_describe(void *c, gz_chain_info *o) { return gz_chain_describe(&((pruned_fx *)c)->inner, o); }
+static void pf_destroy(void *c) { (void)c; }
+static const gz_chain_ops PF_OPS = {.tip = pf_tip, .block_hash = pf_hash, .block_header = pf_header,
+                                    .block_summary = pf_summary, .tx_status = pf_status,
+                                    .script_outputs = pf_outputs, .outspend = pf_outspend, .raw_tx = pf_raw,
+                                    .merkle_proof = pf_proof, .broadcast = pf_bcast, .fee_estimates = pf_fees,
+                                    .describe = pf_describe, .destroy = pf_destroy};
+
+/* Two servers, the second behind the pruned wrapper; the comparing backend
+ * made with absent_lowers_quorum `lower` and absent_after_ms 60 s. */
+static void pfx_open(mfx *x, pruned_fx *pf, bool lower) {
+  gz_multi_config mc;
+  gz_chain both[2];
+  mfx_open(x, 2);
+  gz_chain_destroy(&x->multi);
+  memset(pf, 0, sizeof *pf);
+  pf->inner = x->server[1];
+  both[0] = x->server[0];
+  both[1].ctx = pf;
+  both[1].ops = &PF_OPS;
+  gz_multi_config_default(&mc, GZ_NET_SIGNET);
+  mc.now_ms = test_clock;
+  mc.absent_lowers_quorum = lower;
+  mc.absent_after_ms = 60000;
+  if (gz_multi_create(&mc, both, 2, &x->multi) != GZ_CHAIN_OK) exit(2);
+}
+
+static void test_absent_source(test_state *T) {
+  mfx x;
+  pruned_fx pf;
+  ids k;
+  gz_chain_tip tip;
+  gz_tx_status st;
+  gz_outspend o;
+  gz_fee_estimates f;
+  uint8_t raw[1024];
+  size_t n;
+  ids_init(&k);
+
+  /* off (the default): a source that needs another source is no reply, as before: no quorum */
+  pfx_open(&x, &pf, false);
+  const gz_multi_report *rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  pf.pruned = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(!rep->quorum_lowered && rep->answers[1].result == GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  mfx_close(&x);
+
+  /* on: "needs another source" makes that server absent at once; the other answers, marked */
+  pfx_open(&x, &pf, true);
+  rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->quorum_lowered);
+  pf.pruned = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 329438 && rep->quorum_lowered);
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
+  CHECK(o.spent && rep->quorum_lowered);
+  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_OK);
+  /* fee estimates are opinions: the full quorum still */
+  CHECK_RESULT(gz_chain_fee_estimates(&x.multi, &f), GZ_CHAIN_NO_QUORUM);
+  /* the tip, which the pruned node has, is compared as ever: no lowering */
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->quorum_lowered);
+  /* a source that answers and contradicts is never absent: disagreement */
+  pf.pruned = false;
+  pf.lies_conf = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE);
+  CHECK(st.state == GZ_TX_UNKNOWN && !rep->quorum_lowered);
+  pf.lies_conf = false;
+
+  /* unreachable: not absent until it has been so for absent_after_ms */
+  x.fake[1].down = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  clock_now_ms += 59999;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  clock_now_ms += 1;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && rep->quorum_lowered);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK); /* the deadline checks' tip goes on */
+  CHECK(tip.height == TIP_HEIGHT && rep->quorum_lowered);
+  /* back: a usable reply clears the record; gone again, the wait starts again */
+  x.fake[1].down = false;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->quorum_lowered);
+  x.fake[1].down = true;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
+  clock_now_ms += 60000;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  /* both absent: never an answer from nobody */
+  x.fake[0].down = true;
+  clock_now_ms += 60000;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_UNREACHABLE);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_UNREACHABLE);
+  mfx_close(&x);
+
+  /* a malformed reply is not absence */
+  pfx_open(&x, &pf, true);
+  rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/status", 200, "{\"confirmed\":tru");
+  clock_now_ms += 600000;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->answers[1].result == GZ_CHAIN_MALFORMED && !rep->quorum_lowered);
+  mfx_close(&x);
+}
+
 static void test_one_down_of_three(test_state *T) {
   mfx x;
   ids k;
@@ -2015,6 +2173,7 @@ int main(void) {
   RUN(test_lying_server_invents_a_confirmation);
   RUN(test_invented_tip_does_not_raise_confirmations);
   RUN(test_one_down_of_two);
+  RUN(test_absent_source);
   RUN(test_script_history_compared);
   RUN(test_one_down_of_three);
   RUN(test_three_servers_one_wrong);
