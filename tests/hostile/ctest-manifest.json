@@ -55,6 +55,23 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_disc_wiring": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/program/disc_wiring_regtest.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/disc_wiring"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_feemarket": {
    "command": [
     "${PYTHON}",
