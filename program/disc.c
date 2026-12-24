@@ -90,6 +90,9 @@ struct gzp_disc {
     size_t lie_len;
     uint8_t lie_index[GZ_DISC_INDEX_MAX];
     size_t lie_index_len;
+    gz_disc_entry_hint_t lie_hint;
+    int have_lie_hint;
+    uint32_t lie_index_tip;
 #endif
 };
 
@@ -195,6 +198,7 @@ static void keep_listing(gzp_disc_t *d, const uint8_t *b, size_t n);
 
 #ifdef GZP_DISC_SIG_INPUT
 static void lie_receive(gzp_disc_t *d, const uint8_t key[33], uint16_t kind);
+static void lie_index(gzp_disc_t *d);
 #endif
 
 static void on_message(void *ctx, const uint8_t key[33], int outbound, const uint8_t *group, size_t group_len,
@@ -569,8 +573,10 @@ static const kept_t *kept_of(const gzp_disc_t *d, const uint8_t digest[32])
 static void member_poll(gzp_disc_t *d)
 {
     uint64_t ms = gzp_mono_ms();
-    size_t i;
+    size_t i, open = 0;
     d->busy = 0;
+    for (i = 0; i < GZP_DISC_HOSTS; i++)
+        if (d->hosts[i].used && d->hosts[i].state != MH_IDLE) open++;
     gz_disc_asker_tick(d->ask, ms);
     for (i = 0; i < GZP_DISC_HOSTS; i++) {
         mhost_t *m = &d->hosts[i];
@@ -579,6 +585,13 @@ static void member_poll(gzp_disc_t *d)
         x = ask_node(d, m->key);
         if (m->state == MH_IDLE && d->have_tip) {
             size_t len = 0;
+            /* A host is asked only with an asker's connection free for it
+             * (net.h, GZP_DISC_CONNS): a request that could not be sent
+             * would lapse and leave the host alone for 10 minutes (F3). */
+            if (open >= GZP_DISC_CONNS) {
+                d->busy = 1;
+                continue;
+            }
             gz_disc_err_t e = m->now ? gz_disc_ask_index_now(d->ask, m->key, 0, ms, m->req, sizeof m->req, &len)
                                      : gz_disc_ask_index(d->ask, m->key, 0, ms, m->req, sizeof m->req, &len);
             m->now = 0;
@@ -590,6 +603,7 @@ static void member_poll(gzp_disc_t *d)
                 continue;
             }
             m->state = MH_CONNECTING;
+            open++;
             d->busy = 1;
         } else if (m->state != MH_IDLE) {
             /* Nothing pending any more (answered, or lapsed after 30 s): closed. */
@@ -618,6 +632,9 @@ void gzp_disc_turn(gzp_disc_t *d, const gzp_view_t *view, void (*changed)(void *
         if (!d->have_tip) return;
         host_follow(d, view);
         if (d->index_tip != d->tip) make_index(d);
+#ifdef GZP_DISC_SIG_INPUT
+        if (d->lie[0]) lie_index(d);
+#endif
         host_serve(d);
         return;
     }
@@ -643,19 +660,22 @@ int gzp_disc_timeout(const gzp_disc_t *d)
 
 /* ---- the API's items ------------------------------------------------------------ */
 
+/* A found lobby's id: the route's lobby form (lob_), never one the core gives (lob_ and hex). */
+#define ID_PREFIX "lob_listing_"
+
 static void item_json(gzp_disc_t *d, gz_jw *w, const gz_disc_entry_t *e)
 {
     const kept_t *k = kept_of(d, e->listing_digest);
     const mhost_t *m = mhost(d, e->host_key);
     gz_disc_listing_t l;
     gz_terms_outer_t t;
-    char hex[67], id[19], host[160], alias[33];
+    char hex[67], id[32], host[160], alias[33];
     if (!k || gz_disc_listing_parse(k->b, k->n, &l) != GZ_DISC_OK ||
         gz_terms_decode_outer(l.outer, l.outer_len, gz_lobby_policy(), &t) != GZ_TERMS_OK)
         return;
     gz_jw_obj(w);
-    memcpy(id, "d_", 2);
-    hex_of(e->listing_id, 8, id + 2);
+    memcpy(id, ID_PREFIX, sizeof ID_PREFIX - 1);
+    hex_of(e->listing_id, 8, id + sizeof ID_PREFIX - 1);
     gz_jw_kstr(w, "id", id);
     gz_jw_kstr(w, "source", "listing");
     gz_jw_kbool(w, "verified", 1);
@@ -712,13 +732,15 @@ int gzp_disc_item(gzp_disc_t *d, const char *id, gz_jw *w)
 {
     gz_disc_entry_t out[GZP_DISC_SHOWN];
     uint8_t h[32];
-    char want[19];
+    char want[32];
     size_t n, i;
-    if (!d || d->host || !d->have_tip || !id || strncmp(id, "d_", 2) != 0 || strlen(id) != 18) return 0;
+    if (!d || d->host || !d->have_tip || !id || strncmp(id, ID_PREFIX, sizeof ID_PREFIX - 1) != 0 ||
+        strlen(id) != sizeof ID_PREFIX - 1 + 16)
+        return 0;
     n = shown(d, out, h);
     for (i = 0; i < n; i++) {
-        memcpy(want, "d_", 2);
-        hex_of(out[i].listing_id, 8, want + 2);
+        memcpy(want, ID_PREFIX, sizeof ID_PREFIX - 1);
+        hex_of(out[i].listing_id, 8, want + sizeof ID_PREFIX - 1);
         if (!strcmp(want, id)) {
             item_json(d, w, &out[i]);
             return 1;
@@ -758,15 +780,9 @@ int gzp_disc_sig_in(gzp_disc_t *d, const uint8_t digest[32], const uint8_t sig[6
                 hint.deadline = t.deadline;
                 hint.profile = t.profile;
                 hint.channel_sat = t.channel_sat;
-                {
-                    pend_t *q = pend_new(d);
-                    if (!q || gz_disc_index_prepare(d->ctx.chain, d->host_key, d->tip, &hint, 1, q->buf, sizeof q->buf,
-                                                    &q->body_len, q->digest) != GZ_DISC_OK)
-                        return -1;
-                    q->what = GZP_DISC_WHAT_INDEX;
-                    q->lobby = -2; /* the lying index */
-                    (void)pend_ask(d, q);
-                }
+                d->lie_hint = hint;
+                d->have_lie_hint = 1;
+                d->lie_index_tip = d->tip - 1; /* asked at the next turn (lie_index below) */
                 return 0;
             }
             if (gz_disc_host_list(d->h, p->buf, len) != GZ_DISC_OK) return -1;
@@ -807,6 +823,22 @@ int gzp_disc_test_anchor(gzp_disc_t *d, const uint8_t *anchor, size_t len)
     memcpy(d->anchor, anchor, len);
     d->anchor_len = len;
     return 0;
+}
+
+/* The lying host's own index naming its one listing, signed again at each
+ * tip like an honest one (Q1's 6 blocks). */
+static void lie_index(gzp_disc_t *d)
+{
+    pend_t *q;
+    if (!d->have_lie_hint || d->lie_index_tip == d->tip || pend_has(d, GZP_DISC_WHAT_INDEX, -2) || !(q = pend_new(d)))
+        return;
+    if (gz_disc_index_prepare(d->ctx.chain, d->host_key, d->tip, &d->lie_hint, 1, q->buf, sizeof q->buf, &q->body_len,
+                              q->digest) != GZ_DISC_OK)
+        return;
+    q->what = GZP_DISC_WHAT_INDEX;
+    q->lobby = -2;
+    d->lie_index_tip = d->tip;
+    (void)pend_ask(d, q);
 }
 
 /* The lying host answers by itself, past the module's checks and budgets:

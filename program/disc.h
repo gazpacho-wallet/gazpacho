@@ -88,7 +88,7 @@ int gzp_disc_add_host(gzp_disc_t *d, const uint8_t key[33], const char *address,
 void gzp_disc_ask_now(gzp_disc_t *d, const uint8_t key[33]);
 
 /* Member: GET /api/v1/lobbies's items found by listing (into an open
- * array), and GET /api/v1/lobbies/{id} for one ("d_" ids). */
+ * array), and GET /api/v1/lobbies/{id} for one ("lob_listing_" ids). */
 void gzp_disc_items(gzp_disc_t *d, gz_jw *w);
 int gzp_disc_item(gzp_disc_t *d, const char *id, gz_jw *w);
 /* Host: "listed" for a host lobby object: "not_enabled" (the signature

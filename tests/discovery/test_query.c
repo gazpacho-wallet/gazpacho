@@ -1263,6 +1263,68 @@ static void test_m1_table(void)
 /* DQ2 and F3: once per node per hour, at most 32 nodes per hour; a node that
  * did not answer in 30 s is left alone for 10 minutes; at most 4 listing
  * requests pending per node. */
+/* A query the person starts (gz_disc_ask_index_now; local-api.md 21): once
+ * per 10 s per host, outside DQ2's hour and 32 nodes, still under a pending
+ * request and F3. Hostile first: the person cannot be made to flood a host,
+ * and a host that did not answer is still left alone. */
+static void ask_answered_now(uint64_t t)
+{
+    gz_disc_source_t s = src_clear((int)(t / 1000) + 1, (int)(t / 1000) + 1);
+    gz_disc_entry_hint_t hints[4];
+    size_t nh = 0;
+    gz_disc_index_req_t q;
+    uint8_t r[64];
+    size_t rn = 0;
+    memset(&q, 0, sizeof q);
+    memcpy(q.chain, gz_terms_signet(), 32);   /* the request as the asker wrote it (a refused ask clears IREQ) */
+    CHECK(gz_disc_index_req_build(&q, r, sizeof r, &rn) == GZ_DISC_OK);
+    CHECK(gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, r, rn, t) == GZ_DISC_OK);
+    CHECK(gz_disc_host_next(&HS, t, TIP, NOW, ANS_CONN, &ANS_KIND, ANS, sizeof ANS, &ANSN) == GZ_DISC_OK);
+    CHECK(gz_disc_on_index(&AS, HOST.pub, ANS, ANSN, TIP, t, hints, &nh) == GZ_DISC_OK);
+}
+
+static void test_person_query(void)
+{
+    uint8_t node[33];
+    int i, rate = 0;
+    host_up(TIP);
+    asker_up();
+    /* every 10 s, never sooner (the API's own limit) */
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 0, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_OK && IREQN == 34);
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 1, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_RATE);
+    ask_answered_now(100);
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 9999, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_RATE);   /* Kills disc-now-10s, disc-now-ever. */
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 10000, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_OK);   /* Kills disc-now-10s-edge. */
+    ask_answered_now(10100);
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 15000, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_RATE);   /* Kills disc-now-stamp. */
+    /* outside DQ2's hour for that node: the asker's own poll is still refused, the person's is not */
+    CHECK(gz_disc_ask_index(&AS, HOST.pub, 0, 20100, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_OK);   /* the program's first poll */
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 20150, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_RATE);   /* pending. Kills disc-now-pending. */
+    ask_answered_now(20200);
+    CHECK(gz_disc_ask_index(&AS, HOST.pub, 0, 30200, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_RATE);
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 30200, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_OK);   /* Kills disc-now-hour. */
+    /* a host that did not answer: F3 holds for the person too */
+    gz_disc_asker_tick(&AS, 30200 + 30000);
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 30200 + 30000 + 599999, IREQ, sizeof IREQ, &IREQN) ==
+          GZ_DISC_E_RATE);   /* Kills disc-now-f3. */
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0, 30200 + 30000 + 600000, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_OK);
+    /* the person's asks are not counted in DQ2's 32 nodes an hour */
+    asker_up();
+    memset(node, 0, 33);
+    node[0] = 2;
+    for (i = 0; i < 40; i++) {
+        node[1] = (uint8_t)i;
+        CHECK(gz_disc_ask_index_now(&AS, node, 0, (uint64_t)i * 1000, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_OK);
+    }
+    node[1] = 200;
+    for (i = 0; i < 32; i++)
+        if (gz_disc_ask_index(&AS, node, 0, 50000, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_RATE) rate++;
+    CHECK(rate == 31);   /* the first poll passes (DQ2 has 32 free), then this node waits its hour */
+    /* arguments, as gz_disc_ask_index */
+    CHECK(gz_disc_ask_index_now(NULL, HOST.pub, 0, 0, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_ask_index_now(&AS, HOST.pub, 0x08, 0, IREQ, sizeof IREQ, &IREQN) == GZ_DISC_E_ARGUMENT);
+}
+
 static void test_dq2_asker(void)
 {
     uint8_t node[33], id[32];
@@ -1395,6 +1457,7 @@ int main(void)
     RUN_COUNTED(test_h2_tor);
     RUN_COUNTED(test_m1_table);
     RUN_COUNTED(test_dq2_asker);
+    RUN_COUNTED(test_person_query);
     RUN_COUNTED(test_arguments);
     secp256k1_context_destroy(CTX);
     if (MISSING) {

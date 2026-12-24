@@ -593,9 +593,10 @@ if(Python3_Interpreter_FOUND)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).
-  add_test(NAME program_disc_wiring_regtest
+  # A hostile case (tests/hostile/ctest-manifest.json; THREAT-MODEL-2 DS-2).
+  add_test(NAME hostile_disc_wiring
     COMMAND ${GZP_PY} ${GZP_T}/disc_wiring_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/disc_wiring)
-  set_tests_properties(program_disc_wiring_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  set_tests_properties(hostile_disc_wiring PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "hostile")
   # B22, F22: a chain server that throttles (429, as public servers do) still gives the host its coins.
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)

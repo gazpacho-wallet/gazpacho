@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""program_disc_wiring_regtest (spec/discovery.md design C: 3, 6.1, 6.3 to
+"""hostile_disc_wiring (spec/discovery.md design C: 3, 6.1, 6.3 to
 6.5, 14 DQ2; local-api.md 21.1): discovery in the running program, every
 party a separate gazpacho-test process over the real transport, the chain a
 real Bitcoin Core regtest node behind the Esplora look-alike.
@@ -37,6 +37,7 @@ import json
 import os
 import re
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -44,7 +45,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
-from gzp_harness import Proc, free_port  # noqa: E402
+from gzp_harness import Proc, free_port, passphrase_file  # noqa: E402
 import channel_ref as CR  # noqa: E402
 import keys_ref as KR  # noqa: E402
 import lobby  # noqa: E402
@@ -52,7 +53,17 @@ import slice1  # noqa: E402
 from lobby import CANCEL, cmd, parse_tlv, started  # noqa: E402
 from recover_api import Api  # noqa: E402
 
-check = slice1.check
+_check = slice1.check
+
+
+def check(cond, what, extra=None):
+    """slice1's check, with what was seen printed when it fails."""
+    r = _check(bool(cond), what)
+    if not cond and extra is not None:
+        print("     " + repr(extra)[:600])
+    return r
+
+
 LIES = ("badsig", "expired", "anchor", "oversize", "flood")
 
 
@@ -142,6 +153,21 @@ class World(slice1.ChainWorld):
         return p
 
 
+def js(v):
+    return json.loads(v) if isinstance(v, str) else v
+
+
+def fund(w, rt, args):
+    """A host folder made with these arguments, its first receive address read
+    (--check-chain) and paid from a real regtest coin, before it runs."""
+    a = list(args) + ["--check-chain", "--test-passphrase-file", passphrase_file(), "--test-kdf-floor"]
+    r = subprocess.run(a, capture_output=True, text=True, timeout=120)
+    m = re.search(r"first-address=(bcrt1[a-z0-9]+)", r.stdout + r.stderr)
+    if m:
+        rt.pay(m.group(1), slice1.FUNDED_SAT)
+    return m is not None
+
+
 def lobby_items(api):
     st, j = api.call("GET", "/lobbies")
     return st, [x for x in ((j or {}).get("items") or []) if x.get("source") == "listing"]
@@ -174,15 +200,14 @@ def p2tr_coin(rt, sk):
     while n:
         n, r = divmod(n, 58)
         wif = alphabet[r] + wif
-    desc = rt.cli("getdescriptorinfo", "tr(%s)" % wif)
-    info = json.loads(desc) if isinstance(desc, str) else desc
+    info = js(rt.cli("getdescriptorinfo", "tr(%s)" % wif))
     rt.cli("-named", "createwallet", "wallet_name=anch", "blank=true")
     rt.cli("-rpcwallet=anch", "importdescriptors",
            json.dumps([{"desc": "tr(%s)#%s" % (wif, info["checksum"]), "timestamp": "now"}]))
-    addr = json.loads(rt.cli("deriveaddresses", info["descriptor"]))[0]
+    addr = js(rt.cli("deriveaddresses", info["descriptor"]))[0]
     txid = rt.cli("-rpcwallet=miner", "-named", "sendtoaddress", "address=" + addr, "amount=0.01", "fee_rate=1")
     rt.mine(7)
-    tx = json.loads(rt.cli("getrawtransaction", txid, "true"))
+    tx = js(rt.cli("-rpcwallet=miner", "gettransaction", txid, "false", "true"))["decoded"]
     vout = next(o["n"] for o in tx["vout"] if o["scriptPubKey"].get("address") == addr)
     outpoint = bytes.fromhex(txid)[::-1] + struct.pack(">I", vout)
     return outpoint, xq, q
@@ -203,8 +228,10 @@ def run(exe, work, rt):
         # ---- the honest host
         h_ent = b"\x00" * 32
         h_sk = host_secret(h_ent)
+        check(fund(w, rt, w.args("host", "host") + ["--test-entropy-hex", h_ent.hex()]), "H's folder made and funded")
         h = w.host("--test-entropy-hex", h_ent.hex())
         check(started(h) and w.hkey == pub_hex(h_sk), "H starts; its key is the one its test words give")
+        check(h.wait_for(r"wallet-coins count=1 ", timeout=60) is not None, "H: its coin found")
         sg = Signer(h, h_sk)
         sg.start()
         signers.append(sg)
@@ -220,12 +247,16 @@ def run(exe, work, rt):
             ent = hashlib.sha256(("disc liar %d" % i).encode()).digest()
             sk = host_secret(ent)
             port = free_port()
+            la = w.args("liar-" + how, "host")
+            la[la.index("--listen") + 1] = "127.0.0.1:%d" % port
+            check(fund(w, rt, la + ["--test-entropy-hex", ent.hex()]), "liar %s: folder made and funded" % how)
             p = w.other_host("liar-" + how, port, ent)
             k = p.wait_for(r"host key=([0-9a-f]{66})", timeout=60)
             check(k is not None and k.group(1) == pub_hex(sk) and started(p), "liar %s starts with its known key" % how)
             s = Signer(p, sk)
             s.start()
             signers.append(s)
+            check(p.wait_for(r"wallet-coins count=1 ", timeout=60) is not None, "liar %s: its coin found" % how)
             p.send("disc-lie " + how)
             if how == "anchor":
                 coin_sk = int.from_bytes(hashlib.sha256(b"disc anchor coin").digest(), "big") % CR.N
@@ -248,11 +279,17 @@ def run(exe, work, rt):
         for how, (_, key, port, _) in liars.items():
             builtin += ["--test-disc-builtin", "%s@127.0.0.1:%d" % (key, port)]
         w.api_ports["m1"], w.api_ports["m2"] = free_port(), free_port()
+        # Every process here asks from 127.0.0.1, one address group: H answers it one index request
+        # per 10 s window (H2), so m2 starts once m1 has had its answer and that window is over.
         m1 = w.member("m1", *builtin)
-        m2 = w.member("m2", "--disc-host", "%s@127.0.0.1:%d" % (w.hkey, w.port))
         a1, a2 = Api(w.api_ports["m1"]), Api(w.api_ports["m2"])
-        check(started(m1) and started(m2), "m1 and m2 start")
+        check(started(m1), "m1 starts")
         check(m1.wait_for(r"interface listening", timeout=30) is not None and a1.sign_in(), "m1: signed in")
+        check(m1.wait_for(r"disc-listing peer=%s kind=2 result=0\b" % w.hkey[:16], timeout=60) is not None,
+              "m1 takes H's listing")
+        time.sleep(11)
+        m2 = w.member("m2", "--disc-host", "%s@127.0.0.1:%d" % (w.hkey, w.port))
+        check(started(m2), "m2 starts")
         check(m2.wait_for(r"interface listening", timeout=30) is not None and a2.sign_in(), "m2: signed in")
 
         digest = t.scope.hex()
@@ -273,7 +310,7 @@ def run(exe, work, rt):
         lst = x.get("listing") or {}
         check(lst.get("from") == "host_list" and lst.get("coin_backed") is False and
               lst.get("expiry_height", 0) > lst.get("start_height", 0), "1: from the built-in list, no coin, live", lst)
-        st, one = a1.call("GET", "/lobbies/" + x.get("id", "d_"))
+        st, one = a1.call("GET", "/lobbies/" + x.get("id", "lob_listing_"))
         check(st == 200 and (one or {}).get("lobby_digest") == digest, "1: GET /lobbies/{id} answers the same lobby")
         i2 = honest(wait_items(a2, lambda it: honest(it), 90))
         check(len(i2) == 1 and (i2[0].get("listing") or {}).get("from") == "host_you_added",
@@ -301,8 +338,6 @@ def run(exe, work, rt):
         check(st == 200 and not [x for x in items if x.get("lobby_digest") in liar_digests],
               "2: no lying host's lobby is ever shown", [x.get("lobby_digest") for x in items])
         check(len(honest(items)) == 1, "2: and H's is still shown (not pushed out)")
-        check(m1.count(r"disc-listing peer=%s kind=\d+ result=0\b" % w.hkey[:16]) >= 1,
-              "2: m1 took H's listing (result 0)")
 
         # ---- the withdrawal
         h.send(cmd(CANCEL, (12, t.scope)))
@@ -333,7 +368,7 @@ def main():
         run(exe, work, rt)
     finally:
         rt.stop()
-    return check.result("program_disc_wiring_regtest", work)
+    return _check.result("hostile_disc_wiring", work)
 
 
 if __name__ == "__main__":

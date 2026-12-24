@@ -77,3 +77,11 @@ disc-m1-tor-conn	core/discovery/query.c	if (src->tor && !src->resource && memcmp
 disc-m1-same-tor	core/discovery/query.c	if (a->tor || b->tor) return a->tor && b->tor;	if (a->tor || b->tor) return 0;
 # equivalent disc-h2-src-serve: since M-1 (review of #396) a request is taken only while the source's used count plus everything it has waiting is under its budget, and serving moves one request from waiting to used, so a waiting request always finds its source within budget when served; the check stays as a guard
 # equivalent disc-h2-lst-serve: as disc-h2-src-serve, for listing requests
+# The person's query (gz_disc_ask_index_now; discovery piece 3), test_person_query.
+disc-now-pending	core/discovery/query.c	if (x && (x->idx_pending || x->quiet_until_ms > now_ms ||\n              (x->person_ever	if (x && (x->quiet_until_ms > now_ms ||\n              (x->person_ever
+disc-now-f3	core/discovery/query.c	x->quiet_until_ms > now_ms ||\n              (x->person_ever	0 ||\n              (x->person_ever
+disc-now-10s	core/discovery/query.c	(x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))	(0 && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))
+disc-now-10s-edge	core/discovery/query.c	now_ms - x->person_ms < GZ_DISC_PERSON_MS)))	now_ms - x->person_ms <= GZ_DISC_PERSON_MS)))
+disc-now-hour	core/discovery/query.c	(x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))	(x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS) ||\n              (x->asked_ever && now_ms - x->last_asked_ms < GZ_DISC_POLL_NODE_MS)))
+disc-now-stamp	core/discovery/query.c	    x->person_ms = now_ms;\n	    x->person_ms = 0;\n
+disc-now-ever	core/discovery/query.c	    x->person_ever = 1;\n	
