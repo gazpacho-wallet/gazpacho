@@ -36,6 +36,25 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_close_request": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/regtest/request_regtest.py",
+    "${BUILD}/core/exit/force_regtest",
+    "${BUILD}/core/exit/hostile_close_request_work",
+    "unanswered",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_crash": {
    "command": [
     "${PYTHON}",
@@ -53,6 +72,18 @@
     "SKIP_RETURN_CODE": 77,
     "TIMEOUT": 1500.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_drain": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_drain",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
   "hostile_feemarket": {
@@ -210,6 +241,30 @@
     "SKIP_RETURN_CODE": 77,
     "TIMEOUT": 1500.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_sweep": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_sweep",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_sweep_signer": {
+   "command": [
+    "${BUILD}/core/exit/test_sweep_build",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
   "hostile_withhold_complete": {

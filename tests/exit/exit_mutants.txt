@@ -819,3 +819,130 @@ xso4-occ-agree-one ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (!c-
 xso4-occ-agree-never ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (0) {
 xso4-occ-not-first ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (n_occ >= need) {
 xso4-single-agreed ## exit_solo.c ## if (!reports(s) || ours(st, s->txid) || (c->have && (c->servers & (1u << i)))) continue; ## if (!reports(s) || ours(st, s->txid)) continue;
+# Slice 3, piece S3-3: the member's close request (exit_request.c; exit.md CH-21, 4.4, 6.1, U-4;
+# docs/SLICE-3-PLAN.md S3-R2, S3-R4, S3-T15), killed by test_exit_request.
+s3q-due-cab-minus-1 ## exit_request.c ## uint64_t d = (uint64_t)q->t_sent + k->answer + k->M_lag + k->M_safe; ## uint64_t d = (uint64_t)q->t_sent + k->answer - 1 + k->M_lag + k->M_safe;
+s3q-due-from-t-req ## exit_request.c ## uint64_t d = (uint64_t)q->t_sent + k->answer + k->M_lag + k->M_safe; ## uint64_t d = (uint64_t)q->t_req + k->answer + k->M_lag + k->M_safe;
+s3q-due-no-margin ## exit_request.c ## uint64_t d = (uint64_t)q->t_sent + k->answer + k->M_lag + k->M_safe; ## uint64_t d = (uint64_t)q->t_sent + k->answer;
+s3q-due-before-send ## exit_request.c ## if (!q->saved || !q->delivered) return GZ_XQ_NO_DATE; ## if (!q->saved) return GZ_XQ_NO_DATE;
+s3q-trigger-at-due ## exit_request.c ## if (v->tip <= due) return 0; ## if (v->tip < due) return 0;
+s3q-trigger-not-inside ## exit_request.c ## if (q->ended || !v->inside) return 0; ## if (q->ended) return 0;
+s3q-trigger-after-end ## exit_request.c ## if (q->ended || !v->inside) return 0; ## if (!v->inside) return 0;
+s3q-wait-only-never ## exit_request.c ## int near_e = done >= v->end_height; ## int near_e = 0;
+s3q-wait-only-edge ## exit_request.c ## int near_e = done >= v->end_height; ## int near_e = done > v->end_height;
+s3q-restored-leaves ## exit_request.c ## int restored = q->origin == GZ_XQ_RESTORED; ## int restored = 0;
+s3q-leave-value ## exit_request.c ## o->leave_value = v->balance; ## o->leave_value = v->wait_value;
+s3q-may-answer-lost ## exit_request.c ## o->may_answer = q->resent_late; ## o->may_answer = 0;
+s3q-ask-by-no-lag ## exit_request.c ## *ask_by = host_force_by - k->M_lag; ## *ask_by = host_force_by;
+s3q-ask-late-at-edge ## exit_request.c ## if (in->tip > in->ask_by) return GZ_XQ_ASK_LATE; ## if (in->tip >= in->ask_by) return GZ_XQ_ASK_LATE;
+s3q-ask-late-never ## exit_request.c ## if (in->tip > in->ask_by) return GZ_XQ_ASK_LATE; ## (void)0;
+s3q-ask-no-stake ## exit_request.c ## if (!in->stake) return GZ_XQ_ASK_NO_STAKE; ## (void)0;
+s3q-ask-close-held ## exit_request.c ## if (in->close_held) return GZ_XQ_ASK_CLOSE_HELD; ## (void)0;
+s3q-t-req-moved ## exit_request.c ## if (q->saved) return GZ_XQ_ASK_HELD; ## (void)0;
+s3q-prefreeze-unbounded ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## if (in->in_flight) return GZ_XQ_ASK_WAIT;
+s3q-prefreeze-off ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## (void)0;
+s3q-prefreeze-payments-go-on ## exit_request.c ## q->freezing = 1; ## q->freezing = 0;
+s3q-accepted-before-save ## exit_request.c ## q->saved = 1;\n    q->t_req = in->tip; ## q->saved = 0;\n    q->t_req = in->tip;
+s3q-abandon-keeps ## exit_request.c ## memset(q, 0, sizeof *q); ## (void)q;
+s3q-signs-after-save ## exit_request.c ## return !q->saved && !q->freezing; ## return !q->freezing;
+s3q-close-check-ready ## exit_request.c ## return q && q->saved ? GZ_XQ_CLOSE_NOT_READY : 0u; ## return 0u;
+s3q-t-sent-resaved ## exit_request.c ## if (!q->delivered) {\n        q->delivered = 1; ## if (1) {\n        q->delivered = 1;
+s3q-t-sent-not-live ## exit_request.c ## if (!live) return GZ_XQ_SEND_NOT_LIVE; ## (void)live;
+s3q-resend-after-end ## exit_request.c ## if (!q || !consts_ok(k) || !q->saved || q->ended) return GZ_XQ_SEND_NONE; ## if (!q || !consts_ok(k) || !q->saved) return GZ_XQ_SEND_NONE;
+s3q-late-resend-edge ## exit_request.c ## if ((uint64_t)tip > (uint64_t)q->t_sent + k->M_lag + k->M_safe) q->resent_late = 1; ## if ((uint64_t)tip >= (uint64_t)q->t_sent + k->M_lag + k->M_safe) q->resent_late = 1;
+s3q-answer-not-cosigned ## exit_request.c ## if (!s->cosigned) return 0; ## (void)0;
+s3q-answer-amount ## exit_request.c ## if (s->member_value != s->want_value) return 0; ## (void)0;
+s3q-answer-amount-short ## exit_request.c ## if (s->member_value != s->want_value) return 0; ## if (s->member_value < s->want_value) return 0;
+s3q-answer-script ## exit_request.c ## if (s->want_value && !s->member_script) return 0; ## (void)0;
+s3q-answer-fee ## exit_request.c ## return s->fee == s->want_fee; ## return 1;
+s3q-revoked-answered ## exit_request.c ## if (s->secret_held) return GZ_XQ_END_REVOKED; ## (void)0;
+s3q-restored-strict ## exit_request.c ## if (q->origin == GZ_XQ_RESTORED) return GZ_XQ_END_ANSWERED; ## (void)0;
+s3q-unconfirmed-ends ## exit_request.c ## if (s->confs < 1) { ## if (0) {
+s3q-wrong-answer-open ## exit_request.c ## return GZ_XQ_END_REFUSED; ## return GZ_XQ_END_OPEN;
+s3q-first-not-kept ## exit_request.c ## if (q->ended) return (gz_xq_end_t)q->end; ## (void)0;
+s3q-other-answered ## exit_request.c ## default: return GZ_XQ_END_UNEXPLAINED; ## default: return GZ_XQ_END_ANSWERED;
+s3q-decode-delivered-alone ## exit_request.c ## if (gz_rec_find(s, 2, &v) != 1 || v.len != 6 || v.data[0] != GZ_XQ_REASON_SAVED || v.data[1] > GZ_XQ_FAILED)\n        return 0; ## if (gz_rec_find(s, 2, &v) != 1 || v.len != 6 || v.data[0] != GZ_XQ_REASON_SAVED || v.data[1] > GZ_XQ_FAILED)\n        return gz_rec_find(s, 4, &v) == 1;
+s3q-decode-reason ## exit_request.c ## if (v.len != 5 || v.data[0] != GZ_XQ_REASON_DELIVERED) return 0; ## if (v.len != 5) return 0;
+s3q-decode-even-field ## exit_request.c ## if (type != 2 && type != 4 && !(type & 1u)) return 0; ## (void)0;
+# Slice 3, piece S3-5 (exit_drain.c; SLICE-3-PLAN S3-R6): the drained state and the watch duty's end and return,
+# each killed by test_exit_drain (named there beside the assertion that kills it).
+s3d-drain-not-largest ## exit_drain.c ## if (with_fee(mid, fee_ppm) <= room) lo = mid; ## if (with_fee(mid, fee_ppm) < room) lo = mid;
+s3d-drain-base-equal ## exit_drain.c ## if (balance_msat <= fee_base_msat) return GZ_XD_NOTHING; ## if (balance_msat < fee_base_msat) return GZ_XD_NOTHING;
+s3d-restored-drained ## exit_drain.c ## if (!ch || ch->restored) return 0; ## if (!ch) return 0;
+s3d-both-own-only ## exit_drain.c ## if (ch->own_msat / 1000u != 0 || ch->host_msat / 1000u != 0) return 0; ## if (ch->host_msat / 1000u != 0) return 0;
+s3d-both-host-only ## exit_drain.c ## if (ch->own_msat / 1000u != 0 || ch->host_msat / 1000u != 0) return 0; ## if (ch->own_msat / 1000u != 0) return 0;
+s3d-both-msat ## exit_drain.c ## if (ch->own_msat / 1000u != 0 || ch->host_msat / 1000u != 0) return 0; ## if (ch->own_msat != 0 || ch->host_msat != 0) return 0;
+s3d-in-flight-own-only ## exit_drain.c ## if (ch->own_htlcs || ch->host_htlcs) return 0; ## if (ch->own_htlcs) return 0;
+s3d-in-flight-host-only ## exit_drain.c ## if (ch->own_htlcs || ch->host_htlcs) return 0; ## if (ch->host_htlcs) return 0;
+s3d-update-ignored ## exit_drain.c ## if (ch->pending) return 0; ## (void)0;
+s3d-spent-ignored ## exit_drain.c ## if (in->output_spent) return GZ_XD_OK; ## (void)0;
+s3d-payout-watch-dropped ## exit_drain.c ## d->payout_watch = 1; ## d->payout_watch = (uint8_t)!d->drained;
+s3d-copies-dropped ## exit_drain.c ## d->keep_copies = 1; ## d->keep_copies = (uint8_t)!d->drained;
+s3d-not-owed-never ## exit_drain.c ## d->not_owed = d->drained; ## d->not_owed = 0;
+s3d-duty-never-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = 1;
+s3d-duty-always-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = (uint8_t)(in->breach);
+s3d-breach-ignored ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = (uint8_t)(!d->drained);
+s3d-cap-ignored ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by = in->tower_cap; ## (void)0;
+s3d-cap-always ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by = in->tower_cap; ## if (in->tower_cap) by = in->tower_cap;
+s3d-return-unarmed ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!d.penalty_duty) return 0;
+s3d-return-no-duty ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!armed) return 0;
+# survivor: s3d-return-no-duty equivalent: with no penalty duty gz_xd_duty leaves watch_by 0, so the next line's watch_by > tip refuses too (test_exit_drain's hostile case asserts the refusal); the duty check is kept as the belt to its braces
+s3d-return-uncovered ## exit_drain.c ## return d.watch_by > in->tip; ## return 1;
+s3d-return-at-tip ## exit_drain.c ## return d.watch_by > in->tip; ## return d.watch_by >= in->tip;
+
+# The member's sweeps after leaving alone (exit_sweep.c; exit.md 6.3 step 7; UPSTREAM-COMPARE.md X-9, X-10), each
+# killed by test_exit_sweep (named there beside the assertion that kills it).
+xsw-back-at-b ## exit_sweep.c ## d = s->item[i].csv > p->B ? s->item[i].csv : p->B; ## d = s->item[i].csv;
+xsw-early-by-one ## exit_sweep.c ## if (next < (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## if (next + 1u < (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## 1
+xsw-late-by-one ## exit_sweep.c ## if (next < (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## if (next <= (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## 1
+xsw-no-burial ## exit_sweep.c ## if (v->tip - v->conf[i] + 1u < p->B) return 0; ## (void)0;
+xsw-send-unconfirmed-parent ## exit_sweep.c ## if (!confirmed(v, i)) return 0;                                         /* RULE:XSW_SEND_PARENT_CONFIRMED */ ## (void)0;
+xsw-send-early ## exit_sweep.c ## if (next < (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## if (next + 1u < (uint64_t)v->conf[i] + s->item[i].csv) return 0; ## 2
+xsw-confirmed-gone ## exit_sweep.c ## return v->conf[i] != 0 && !v->gone[i] && v->conf[i] <= v->tip; ## return v->conf[i] != 0 && v->conf[i] <= v->tip;
+xsw-vsize-floor ## exit_sweep.c ## return (w + 3u) / 4u; ## return w / 4u;
+xsw-fee-floor ## exit_sweep.c ## return (rate * vsize_of(s, mask) + 999u) / 1000u; ## return rate * vsize_of(s, mask) / 1000u;
+xsw-no-floor ## exit_sweep.c ## if (estimate < p->floor_rate) return p->floor_rate; ## (void)0;
+xsw-no-ceiling ## exit_sweep.c ## if (estimate > p->ceiling_rate) return p->ceiling_rate; ## (void)0;
+xsw-no-estimate-floor ## exit_sweep.c ## if (!params_ok(p) || estimate == 0) return 0; ## if (!params_ok(p)) return 0;
+xsw-economic-gt ## exit_sweep.c ## return fee != 0 && s->item[i].value >= fee + GZ_XSW_DUST; ## return fee != 0 && s->item[i].value > fee + GZ_XSW_DUST;
+xsw-economic-no-dust ## exit_sweep.c ## return fee != 0 && s->item[i].value >= fee + GZ_XSW_DUST; ## return fee != 0 && s->item[i].value >= fee;
+xsw-batch-one ## exit_sweep.c ## cand |= 1u << i; ## { cand = 1u << i; break; }
+xsw-send-before-save ## exit_sweep.c ## if (s->cand_built) { ## if (0) {
+xsw-send-every-call ## exit_sweep.c ## if (s->sent_any[k] && s->sent_tip[k] == v->tip) continue; ## (void)0;
+xsw-resend-confirmed ## exit_sweep.c ## if (w->state != GZ_XSW_S_SAVED || v->sweep_conf[k]) continue; ## if (w->state != GZ_XSW_S_SAVED) continue;
+xsw-returned-early ## exit_sweep.c ## return h != 0 && h <= v->tip && v->tip - h + 1u >= p->B; ## return h != 0 && h <= v->tip && v->tip - h + 2u >= p->B;
+xsw-conflict-ignored ## exit_sweep.c ## if ((w->mask & (1u << i)) && buried(p, v, v->spent_h[i]) && version_of(w, v->spender[i]) < 0) ## if (0)
+xsw-dead-at-one ## exit_sweep.c ## if ((w->mask & (1u << i)) && buried(p, v, v->spent_h[i]) && version_of(w, v->spender[i]) < 0) ## if ((w->mask & (1u << i)) && v->spent_h[i] != 0 && version_of(w, v->spender[i]) < 0)
+xsw-gone-ignored ## exit_sweep.c ## if (any_gone(s, v, w->mask)) return 1; ## (void)0;
+xsw-cap-ignored ## exit_sweep.c ## if (gz_fc_judge(gz_xsw_fee(s, mask | (1u << best), rate), p->cap, 0, 0) == GZ_FC_WITHIN) ## if (1)
+xsw-split-none ## exit_sweep.c ## mask |= 1u << best;\n    } ## mask |= 1u << best;\n        else\n            return 0;\n    }
+xsw-release-builds ## exit_sweep.c ## if (!p->enabled) return GZ_XSW_OK; ## (void)0;
+xsw-amount-plus-fee ## exit_sweep.c ## a->amount = sum - fee; ## a->amount = sum;
+xsw-built-overlap ## exit_sweep.c ## (live_mask(s) & a->mask) != 0 || ## 0 ||
+xsw-dead-height ## exit_sweep.c ## w->height = 0; ## w->height = a->height;
+xsw-record-sum-ignored ## exit_sweep.c ## w.fee + w.amount != sum) ## 0)
+xsw-record-overlap ## exit_sweep.c ## if (live & w.mask) return corrupt(s); ## (void)0;
+xsw-record-trailing ## exit_sweep.c ## if (n != len) return corrupt(s); ## (void)0;
+xsw-record-dest-first ## exit_sweep.c ## if (count && !in[1]) return corrupt(s); ## (void)0;
+xsw-record-strikes ## exit_sweep.c ## out[6] = t.strikes; ## out[6] = 0;
+xsw-view-asked ## exit_sweep.c ## if (gz_fc_judge(gz_xsw_fee(s, 1u << i, rate), p->cap, 0, 0) != GZ_FC_WITHIN) { ## if (0) {
+# Fix round 1 of #410 (the reviewers' High, M2, M3, M4): a spent input, the one destination, the split, the re-fee.
+xsw-lookup-never ## exit_sweep.c ## if (s->look_any[k] && s->look_tip[k] == v->tip) continue; ## continue;
+xsw-classify-ours ## exit_sweep.c ## a->cls = v->spender_ours[i] ? GZ_XSW_C_OURS_ELSEWHERE : GZ_XSW_C_TAKEN; ## a->cls = GZ_XSW_C_OURS_ELSEWHERE;
+xsw-alert-every-tip ## exit_sweep.c ## if (s->alerted & (1u << i)) continue; ## (void)0;
+xsw-taken-not-serious ## exit_sweep.c ## a->serious = a->cls != GZ_XSW_C_OURS_ELSEWHERE; ## a->serious = 0;
+xsw-rebuild-spent ## exit_sweep.c ## skip = live_mask(s) | spent_mask(s, v); ## skip = live_mask(s);
+xsw-backoff-none ## exit_sweep.c ## gz_xsw_backoff(s->strikes))\n        return GZ_XSW_OK; ## gz_xsw_backoff(s->strikes))\n        (void)0;
+xsw-backoff-unbounded ## exit_sweep.c ## if (strikes > 8u) return GZ_XSW_BACKOFF_MAX; ## if (strikes > 8u) return 1u << 8;
+xsw-no-slot-reuse ## exit_sweep.c ## if (s->sweep[k].state == GZ_XSW_S_DEAD) return k; ## (void)0;
+xsw-dest-lazy ## exit_sweep.c ## if (s->dest_state == GZ_XSW_DEST_NONE) { ## if (0) {
+xsw-dest-saved-first ## exit_sweep.c ## if (s->dest_state == GZ_XSW_DEST_TAKEN) { ## if (0) {
+xsw-one-dest ## exit_sweep.c ## s->dest_state != GZ_XSW_DEST_SAVED || dest_index != s->dest_index) ## s->dest_state != GZ_XSW_DEST_SAVED)
+xsw-refee-no-wait ## exit_sweep.c ## if ((uint64_t)v->tip < (uint64_t)w->built_tip + GZ_XSW_REFEE_GAP) return 0; ## (void)0;
+xsw-refee-never ## exit_sweep.c ## if (!bump_of(s, p, v, k, &rate, &fee)) continue; ## continue;
+xsw-refee-day ## exit_sweep.c ## target = 2u * w->rate; ## (void)0;
+xsw-refee-ceiling ## exit_sweep.c ## if (r > p->ceiling_rate) r = p->ceiling_rate; ## (void)0;
+xsw-refee-bip125 ## exit_sweep.c ## if (f < w->fee + incr_fee) return 0; ## (void)0;
+xsw-refee-cap ## exit_sweep.c ## if (gz_fc_judge(f, p->cap, 0, 0) != GZ_FC_WITHIN) return 0; ## (void)0;
+xsw-versions-unbounded ## exit_sweep.c ## if (w->n_old >= GZ_XSW_MAX_VERSIONS - 1u) return 0; ## (void)0;
+xsw-old-version-foreign ## exit_sweep.c ## if (memcmp(w->old[j].txid, txid, 32) == 0) return (int)j + 1; ## (void)0;

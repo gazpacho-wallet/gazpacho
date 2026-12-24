@@ -10,7 +10,8 @@
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
-                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c)
+                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
+                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_sweep.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -52,6 +53,52 @@ target_compile_options(test_exit_force_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_force $<TARGET_OBJECTS:test_exit_force_obj>)
 target_link_libraries(test_exit_force PRIVATE gazpacho_exit)
 add_test(NAME exit_force COMMAND test_exit_force)
+
+# The member's close request (Slice 3, piece S3-3; exit.md CH-21, 4.4, 6.1, U-4): the pre-freeze, the two
+# saves (T_req, T_sent) and the resend, close_answer_due, close_unanswered and its offer, what ends a request,
+# and the host's wrong answers refused (S3-T4, S3-T4b, S3-T5, S3-T7, S3-T13 at the core).
+add_library(test_exit_request_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_request.c)
+target_link_libraries(test_exit_request_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_request_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_request $<TARGET_OBJECTS:test_exit_request_obj>)
+target_link_libraries(test_exit_request PRIVATE gazpacho_exit)
+add_test(NAME exit_request COMMAND test_exit_request)
+
+# The in-host drain (Slice 3, piece S3-5; exit.md 6.1, 6.4; SLICE-3-PLAN S3-R6): "pay out everything", the drained
+# state, the watch duty's end and its return before a secret is released (S3-T9, S3-T10 at the core). Its hostile
+# half alone is the hostile suite's HH-20 (docs/design-2026-12/THREAT-MODEL-2.md 5.2; tests/hostile/ctest-manifest.json).
+add_library(test_exit_drain_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_drain.c)
+target_link_libraries(test_exit_drain_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_drain_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_drain $<TARGET_OBJECTS:test_exit_drain_obj>)
+target_link_libraries(test_exit_drain PRIVATE gazpacho_exit)
+add_test(NAME exit_drain COMMAND test_exit_drain)
+add_test(NAME hostile_drain COMMAND test_exit_drain hostile)
+set_tests_properties(hostile_drain PROPERTIES LABELS hostile)
+
+# The member's sweeps after leaving alone (exit.md 6.3 step 7; UPSTREAM-COMPARE.md X-9, X-10, D-upcmp-7): when
+# each of its own delayed outputs is due, the batch, the fee from the swept value, the dust rule, the save points,
+# a reorganised parent, release builds ("not enabled"). Its hostile half: never early, a reorganised or replaced
+# parent, a conflicting spend, a corrupt record (tests/hostile/ctest-manifest.json).
+add_library(test_exit_sweep_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_sweep.c)
+target_link_libraries(test_exit_sweep_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_sweep_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_sweep $<TARGET_OBJECTS:test_exit_sweep_obj>)
+target_link_libraries(test_exit_sweep PRIVATE gazpacho_exit)
+add_test(NAME exit_sweep COMMAND test_exit_sweep)
+add_test(NAME hostile_sweep COMMAND test_exit_sweep hostile)
+set_tests_properties(hostile_sweep PROPERTIES LABELS hostile)
+# The sweep's construction (wallet/sweep) on a member's own commitment with two payments in flight: the items, the
+# batched transaction, its exact weight and fee, the script-path signature hash against the channel's own, and the
+# proposed signer purpose 0x0612 (D-sweeps-1): every wider request refused, signed only through the test-only hook
+# (signer/tests/sweep_test_hook.c). Its hostile half: the wider requests.
+add_executable(test_sweep_build ${GZ_EXIT_TESTS}/test_sweep_build.c)
+target_link_libraries(test_sweep_build PRIVATE gazpacho_wallet_sweep gazpacho_signer_sweep_test_hook gazpacho_exit
+                      gazpacho_tree)
+target_compile_options(test_sweep_build PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME exit_sweep_build COMMAND test_sweep_build)
+add_test(NAME hostile_sweep_signer COMMAND test_sweep_build hostile)
+set_tests_properties(hostile_sweep_signer PROPERTIES LABELS hostile)
 
 # Replacement cycling (exit.md 5.4; B0-14, B0-15), the host's own defence
 # (REPLACEMENT-CYCLING.md 7.3): schedule C's climb under the operator's
@@ -112,6 +159,30 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/answer_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/answer_regtest_work)
   set_tests_properties(exit_answer_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-3 (CH-21, U-4): the member's close request; close_unanswered exactly past T_sent + 152, an
+  # offer only; the host's wrong answers refused and the member leaving by force with exactly its balance; T_sent
+  # from the first live send (S3-T4b); kill points K-M1 to K-M3 (tests/regtest/request_regtest.py, same driver)
+  add_test(NAME exit_request_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/request_regtest_work unreachable nearend kills)
+  set_tests_properties(exit_request_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-5 (SLICE-3-PLAN S3-R6, S3-T9): member 1 drained: no watch_by, the payouts watched, the payout
+  # at E shown not owed with the amount that applies at each tip; paid exactly that at E with the host stopped (before
+  # and after its path is published); nothing when the host forces it at host_spare_by (tests/regtest/drain_regtest.py)
+  add_test(NAME exit_drain_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/drain_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/drain_regtest_work stopped leaf forced)
+  set_tests_properties(exit_drain_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
+endif()
+# The hostile suite's HH-19 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): a host silent after a close request,
+# and a host answering it wrong; the same script's two hostile scenarios (tests/hostile/ctest-manifest.json).
+# A hostile ctest runs on the configured Python (Python3_EXECUTABLE, as every other hostile ctest), the
+# interpreter the manifest's ${PYTHON} stands for; a python3 found on PATH can be another file.
+if(Python3_Interpreter_FOUND)
+  add_test(NAME hostile_close_request
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_close_request_work unanswered hostile)
+  set_tests_properties(hostile_close_request PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS hostile)
 endif()
 
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each
@@ -140,11 +211,23 @@ force_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_force_obj>,;>
 cycle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_cycle_obj>,;>
 hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
+request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
+drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
+sweep_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_sweep_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants
-    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg)
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg
+            --except exit_sweep.c)
   set_tests_properties(exit_mutants PROPERTIES TIMEOUT 1200)
+  # The member's sweeps' mutants (exit_sweep.c, 53 in fix round 1 of #410) in a test of their own: every mutant
+  # recompiles the whole exit core, so they would add about a minute to exit_mutants, already at 922 s of its
+  # 1,200 s on the clang plain runner (tools/ctest-weights-clang-plain.json). The two tests run the one list
+  # (tests/exit/exit_mutants.txt) between them, every mutant exactly once.
+  add_test(NAME exit_sweep_mutants
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg
+            --only exit_sweep.c)
+  set_tests_properties(exit_sweep_mutants PROPERTIES TIMEOUT 600)
 endif()
 
 # The member's exit engine on its design-2 payouts against a real Bitcoin Core
@@ -212,6 +295,22 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/cycle_regtest.py $<TARGET_FILE:exit_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/cycle_regtest_work)
   set_tests_properties(exit_cycle_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
+
+# The member's sweeps on regtest (exit.md 6.3 step 7; UPSTREAM-COMPARE.md X-9, X-10 and section 3a's gate line;
+# SLICE-3-PLAN S3-T4 (a)): member 1 leaves alone on T1-4's D2 tree, its own commitment confirms, and the engine
+# (core/exit/exit_sweep.c) sweeps to_local after W_host and each second stage after its own delay, exact to the sat,
+# across a restart at every save point and a reorganised commitment; never sent early (the node refuses the same
+# sweep one block before). Signed through the test-only hook (signer/tests/sweep_test_hook.c).
+add_executable(sweep_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/sweep_regtest.c)
+target_link_libraries(sweep_regtest PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import gazpacho_wallet_sweep
+                      gazpacho_signer_sweep_test_hook gazpacho_signer_exit_test_keys)
+target_compile_options(sweep_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_sweep_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/sweep_regtest.py $<TARGET_FILE:sweep_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/sweep_regtest_work)
+  set_tests_properties(exit_sweep_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
 endif()
 
 # solo-4 on regtest (exit.md 6.4a; SOLO-TREE.md 6: RS-1, RS-3d, RS-3e, RS-3g, RS-3j, RS-4 and the
