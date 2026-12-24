@@ -448,14 +448,174 @@ def check(src, deps):
     return 0
 
 
+# --- CMake changes: does a suite's build change? -------------------------------------------------------
+#
+# A change to CMake code can change any target, so tools/ci-changes.py runs every suite for it, unless this
+# comparison shows the suite's build is the same at both commits (owner, 2026-12-24; docs/notes/ci.md,
+# "Path-scoped mutation suites"). Each commit is extracted with git archive into folders laid out alike and
+# configured as the suite's tool configures it (no --deps: each tree downloads its own pinned sources). The
+# suite's build is: its tool's target list; for every target those reach in CMake's graph, every file of its
+# CMakeFiles/<target>.dir (the rules, custom commands, flags and link lines the generator wrote), less
+# progress.make (a count over every target); every file the configure wrote outside CMakeFiles (generated
+# headers, the ExternalProject scripts with their URLs and hashes); and the content of every downloaded
+# source tree under _deps. Paths are written relative to each tree. Same at both commits: the CMake change
+# cannot change what the suite builds or runs (the files themselves are scoped by path). Anything that
+# fails, differs or cannot be read: the suite runs.
+
+SKIP_FILES = {"Makefile", "cmake_install.cmake", "CTestTestfile.cmake", "CMakeCache.txt", "compile_commands.json",
+              "progress.make", "Makefile2", "Makefile.cmake", "TargetDirectories.txt", "CMakeRuleHashes.txt",
+              "progress.marks", "InstallScripts.json"}
+
+
+def _digest(path, subs):
+    import hashlib
+    with open(path, "rb") as f:
+        data = f.read()
+    for a, b in subs:
+        data = data.replace(a, b)
+    return hashlib.sha256(data).hexdigest()
+
+
+def build_fingerprint(src, build, suite, names=None):
+    """{relative path: sha256} of what the suite builds in BUILD, configured from SRC (see above); NAMES, if
+    given, are the targets instead of the suite tool's."""
+    src, build = os.path.realpath(src), os.path.realpath(build)
+    subs = [(build.encode(), b"@BUILD@"), (src.encode(), b"@SRC@")]
+    reply = os.path.join(build, ".cmake", "api", "v1", "reply")
+    index = json.load(open(sorted(glob.glob(os.path.join(reply, "index-*.json")))[-1]))
+    cm = json.load(open(os.path.join(reply, index["reply"]["codemodel-v2"]["jsonFile"])))
+    targets = {t["id"]: json.load(open(os.path.join(reply, t["jsonFile"]))) for t in cm["configurations"][0]["targets"]}
+    by_name = {t["name"]: tid for tid, t in targets.items()}
+    names = suite_targets(src, suite) if names is None else names
+    out = {"targets": " ".join(names)}
+    missing = [n for n in names if n not in by_name]
+    if missing:
+        raise RuntimeError("%s: the tool builds targets CMake does not define: %s" % (suite, " ".join(missing)))
+    todo, seen = [by_name[n] for n in names], set()
+    while todo:
+        tid = todo.pop()
+        if tid in seen:
+            continue
+        seen.add(tid)
+        t = targets[tid]
+        todo += [d["id"] for d in t.get("dependencies", [])]
+        d = os.path.join(build, t["paths"]["build"], "CMakeFiles", t["name"] + ".dir")
+        if not os.path.isdir(d):
+            raise RuntimeError("%s: no folder %s for target %s" % (suite, os.path.relpath(d, build), t["name"]))
+        out["target " + t["name"]] = t["type"]
+        for root, dirs, files in os.walk(d):
+            dirs.sort()
+            for f in sorted(files):
+                if f != "progress.make":
+                    p = os.path.join(root, f)
+                    out[os.path.relpath(p, build)] = _digest(p, subs)
+    for root, dirs, files in os.walk(build):
+        rel = os.path.relpath(root, build)
+        keep = []
+        for x in sorted(dirs):
+            r = os.path.normpath(os.path.join(rel, x))
+            if x in ("CMakeFiles", ".cmake", "Testing", ".git"):
+                continue
+            if r.startswith("_deps" + os.sep) and r.count(os.sep) == 1 and not x.endswith("-src"):
+                continue   # _deps/NAME-build and NAME-subbuild: the download's own work
+            keep.append(x)
+        dirs[:] = keep
+        for f in sorted(files):
+            if f in SKIP_FILES:
+                continue
+            p = os.path.join(root, f)
+            if os.path.islink(p) or not os.path.isfile(p):
+                out[os.path.relpath(p, build)] = "link " + (os.readlink(p) if os.path.islink(p) else "?")
+                continue
+            out[os.path.relpath(p, build)] = _digest(p, subs)
+    return out
+
+
+def extract(repo, rev, dest):
+    """The tree of REV in REPO, written to DEST with git archive (tracked files only)."""
+    os.makedirs(dest)
+    a = subprocess.run(["git", "-C", repo, "archive", "--format=tar", rev], capture_output=True)
+    if a.returncode != 0:
+        raise RuntimeError("git archive %s failed: %s" % (rev, a.stderr.decode(errors="replace")[-500:]))
+    t = subprocess.run(["tar", "-x", "-C", dest], input=a.stdout, capture_output=True)
+    if t.returncode != 0:
+        raise RuntimeError("tar failed: %s" % t.stderr.decode(errors="replace")[-500:])
+
+
+def cmake_same(repo, base, head, suites, deps=None, work=None, plan=None):
+    """{suite: (same, why)} comparing each suite's build at BASE and HEAD of REPO. Raises on any error. PLAN
+    (tests): {suite: (configure options, targets)} instead of SUITES and the tools' targets."""
+    own = work is None
+    work = work or tempfile.mkdtemp(prefix="mutant-cmake-")
+    try:
+        prints = {}
+        for side, rev in (("base", base), ("head", head)):
+            # Both sides at the same depth, so relative paths in the generated files agree.
+            src = os.path.join(work, side, "src")
+            extract(repo, rev, src)
+            for suite in suites:
+                build = os.path.join(work, side, "build-" + suite)
+                options, names = plan[suite] if plan else (SUITES[suite]["configure"], None)
+                try:
+                    configure(src, build, deps, options)
+                except SystemExit as e:
+                    raise RuntimeError("%s at %s: %s" % (suite, side, e))
+                prints[(side, suite)] = build_fingerprint(src, build, suite, names)
+        out = {}
+        for suite in suites:
+            a, b = prints[("base", suite)], prints[("head", suite)]
+            diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+            if diff:
+                more = " and %d more" % (len(diff) - 1) if len(diff) > 1 else ""
+                out[suite] = (False, "its build differs: %s%s" % (diff[0], more))
+            else:
+                out[suite] = (True, "its build is the same at both commits (%d files compared)" % len(a))
+        return out
+    finally:
+        if own:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def cmd_cmake_diff(argv, deps):
+    """cmake-diff REPO BASE HEAD SUITE[,SUITE] [--output FILE]: for each suite writes SUITE_cmake=same (its build
+    is the same) or SUITE_cmake=differs, and SUITE_cmake_why, to FILE (GitHub's output file) and stdout. Never
+    fails on a difference or an error: either writes differs (the suite runs); exit 2 only for bad usage."""
+    out_file = None
+    if "--output" in argv:
+        k = argv.index("--output")
+        out_file = argv[k + 1]
+        del argv[k:k + 2]
+    if len(argv) != 5 or any(s not in SUITES for s in argv[4].split(",")):
+        print(__doc__)
+        return 2
+    repo, base, head, suites = argv[1], argv[2], argv[3], argv[4].split(",")
+    try:
+        got = cmake_same(repo, base, head, suites, deps)
+    except Exception as e:   # fail closed: every suite asked about runs
+        print("::warning::the CMake comparison failed (%s): every suite asked about runs" % str(e)[:500])
+        got = {s: (False, "the CMake comparison failed: " + " ".join(str(e).split())[:300]) for s in suites}
+    lines = []
+    for s in suites:
+        same, why = got[s]
+        lines += ["%s_cmake=%s" % (s, "same" if same else "differs"), "%s_cmake_why=%s" % (s, why)]
+    text = "\n".join(lines) + "\n"
+    sys.stdout.write(text)
+    if out_file:
+        with open(out_file, "a", encoding="utf-8") as f:
+            f.write(text)
+    return 0
+
+
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ("derive", "check"):
+    if len(argv) < 2 or argv[0] not in ("derive", "check", "cmake-diff"):
         sys.exit(__doc__)
     deps = None
     if "--deps" in argv:
         k = argv.index("--deps")
         deps = argv[k + 1]
         del argv[k:k + 2]
+    if argv[0] == "cmake-diff":
+        return cmd_cmake_diff(argv, deps)
     src = argv[1]
     if argv[0] == "check":
         return check(src, deps)

@@ -111,6 +111,9 @@ jobs:
       node_mutants_why: ${{ steps.scope.outputs.node_mutants_why }}
       signer_mutants: ${{ steps.scope.outputs.signer_mutants }}
       signer_mutants_why: ${{ steps.scope.outputs.signer_mutants_why }}
+      cmake_check: ${{ steps.scope.outputs.cmake_check }}
+      cmake_base: ${{ steps.scope.outputs.cmake_base }}
+      cmake_head: ${{ steps.scope.outputs.cmake_head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,6 +137,50 @@ jobs:
         # The classifier, its area table and its tests: tools/ci-changes.py,
         # tests/tools/test_ci_changes.py (ctest ci_changes).
         run: python3 -I tools/ci-changes.py
+
+  # When CMake code is the only change that can reach a mutation suite
+  # (cmake_check from "which checks?", a merge group or a full-ci pull
+  # request), this job configures both commits as the suite's tool does and
+  # compares what the suite builds (tools/ci-mutant-scope.py cmake-diff): the
+  # rules, flags and link lines of every target it reaches, every file the
+  # configure writes and every downloaded source. "same" lets the suite's
+  # shards skip; "differs", any error, or this job failing or not running
+  # leaves them on. Not a required check. docs/notes/ci.md, "Path-scoped
+  # mutation suites".
+  mutant-cmake:
+    name: which mutation suites a CMake change reaches
+    needs: changes
+    if: >-
+      !cancelled() && github.event.pull_request.draft != true && needs.changes.result == 'success' &&
+      needs.changes.outputs.cmake_check != '' &&
+      (github.event_name == 'merge_group' || github.event_name == 'pull_request')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      node_cmake: ${{ steps.compare.outputs.node_cmake }}
+      node_cmake_why: ${{ steps.compare.outputs.node_cmake_why }}
+      signer_cmake: ${{ steps.compare.outputs.signer_cmake }}
+      signer_cmake_why: ${{ steps.compare.outputs.signer_cmake_why }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - name: Fetch the base
+        if: github.event_name == 'merge_group'
+        env:
+          BASE: ${{ needs.changes.outputs.cmake_base }}
+        run: git fetch --no-tags --depth=1 origin "$BASE"
+      - name: Install dependencies
+        # The signer shards' packages (a superset of the node shards'), so both trees configure as theirs do.
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+      - name: Compare each suite's build at the base and the head
+        id: compare
+        env:
+          BASE: ${{ needs.changes.outputs.cmake_base }}
+          HEAD_SHA: ${{ needs.changes.outputs.cmake_head }}
+          SUITES: ${{ needs.changes.outputs.cmake_check }}
+        run: python3 -I tools/ci-mutant-scope.py cmake-diff . "$BASE" "$HEAD_SHA" "$SUITES" --output "$GITHUB_OUTPUT"
 
   build-off-shard:
     name: build (OFF, shard ${{ matrix.shard }})
@@ -1441,11 +1488,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
-    needs: changes
+    needs: [changes, mutant-cmake]
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
       !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
-      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false') && (
+      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.node_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',node,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.node_cmake == 'same'))) && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1487,11 +1534,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
-    needs: changes
+    needs: [changes, mutant-cmake]
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
       !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
-      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false') && (
+      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.signer_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',signer,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.signer_cmake == 'same'))) && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1525,7 +1572,7 @@ jobs:
   # A required check on main (owner's decision after #96).
   node-mutants:
     name: node mutants
-    needs: [changes, node-mutants-shard]
+    needs: [changes, mutant-cmake, node-mutants-shard]
     runs-on: ubuntu-24.04
     if: >-
       always() && github.event.pull_request.draft != true &&
@@ -1545,8 +1592,8 @@ jobs:
       - name: Is this change in the suite's scope?
         id: scope
         env:
-          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false' }}
-          WHY: ${{ needs.changes.outputs.node_mutants_why }}
+          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.node_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',node,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.node_cmake == 'same')) }}
+          WHY: ${{ needs.changes.outputs.node_mutants == 'false' && needs.changes.outputs.node_mutants_why || format('{0}; the CMake comparison says {1}', needs.changes.outputs.node_mutants_why, needs.mutant-cmake.outputs.node_cmake_why) }}
           RESULT: ${{ needs.node-mutants-shard.result }}
         run: |
           if [ "$OUT_OF_SCOPE" != true ]; then
@@ -1599,7 +1646,7 @@ jobs:
   # A required check on main (owner's decision after #96).
   signer-mutants:
     name: signer mutants
-    needs: [changes, signer-mutants-shard]
+    needs: [changes, mutant-cmake, signer-mutants-shard]
     runs-on: ubuntu-24.04
     if: >-
       always() && github.event.pull_request.draft != true &&
@@ -1619,8 +1666,8 @@ jobs:
       - name: Is this change in the suite's scope?
         id: scope
         env:
-          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false' }}
-          WHY: ${{ needs.changes.outputs.signer_mutants_why }}
+          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.signer_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',signer,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.signer_cmake == 'same')) }}
+          WHY: ${{ needs.changes.outputs.signer_mutants == 'false' && needs.changes.outputs.signer_mutants_why || format('{0}; the CMake comparison says {1}', needs.changes.outputs.signer_mutants_why, needs.mutant-cmake.outputs.signer_cmake_why) }}
           RESULT: ${{ needs.signer-mutants-shard.result }}
         run: |
           if [ "$OUT_OF_SCOPE" != true ]; then

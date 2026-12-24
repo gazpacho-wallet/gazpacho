@@ -639,6 +639,10 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # The CMake comparison that lets a CMake change skip a mutation suite whose build it leaves the same
+  # (tools/ci-mutant-scope.py cmake-diff): a small CMake project in a throwaway git repository, configured only
+  add_test(NAME ci_mutant_cmake COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_mutant_cmake.py)
+  set_tests_properties(ci_mutant_cmake PROPERTIES TIMEOUT 300)
   # CI's review check for changes to CI and the hostile suite's guards (tools/check-ci-change-label.py; review B of
   # #358, M-R6, M-R8): a fake changed-files list with and without an approved head, the commit status
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),

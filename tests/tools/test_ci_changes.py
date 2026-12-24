@@ -154,7 +154,9 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, v, log = run(repo, EVENT="merge_group", BASE=base, HEAD_SHA=docs)
     check(rc == 0 and v.get("heavy") == "false" and v.get("mode") == "full", "command: a docs-only group gives heavy=false")
     check(set(v) == {"mode", "tests", "interface", "tsan", "heavy", "node_mutants", "node_mutants_why",
-                     "signer_mutants", "signer_mutants_why"}, "command: every output is written")
+                     "signer_mutants", "signer_mutants_why", "cmake_check", "cmake_base", "cmake_head"},
+          "command: every output is written")
+    check(v.get("cmake_check") == "" and v.get("cmake_base") == "", "command: a docs-only group asks for no CMake comparison")
     check(v.get("node_mutants") == "false" and v.get("signer_mutants") == "false",
           "command: a docs-only group skips both mutation suites")
 
@@ -173,7 +175,17 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, v, log = run(repo, EVENT="merge_group", BASE=signer_c, HEAD_SHA=other)
     check(rc == 0 and v.get("heavy") == "true" and v.get("node_mutants") == "false" and v.get("signer_mutants") == "false"
           and "scope" in v.get("signer_mutants_why", ""), "command: an unrelated code change skips both suites, saying why")
+    cm = commit(repo, {"ports/net/CMakeLists.txt": "# x\n", "ports/net/n.c": "int k;\n"}, "CMake code only")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=other, HEAD_SHA=cm)
+    check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true" and v.get("cmake_check") == "node,signer"
+          and v.get("cmake_base") == other and v.get("cmake_head") == cm and "CMake" in v.get("node_mutants_why", ""),
+          "command: a CMake change outside every scope runs both suites and asks for the CMake comparison of both")
+    cm2 = commit(repo, {"core/lobby/CMakeLists.txt": "# y\n", "signer/signer.c": "int u;\n"}, "CMake and the signer")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=cm, HEAD_SHA=cm2)
+    check(v.get("cmake_check") == "" and v.get("signer_mutants") == "true" and v.get("node_mutants") == "true",
+          "command: a CMake change beside files in both scopes asks for no comparison (both run)")
     lst = commit(repo, {"signer/tests/mutants.d/new.txt": "x\n"}, "a mutant list")
+    other = cm2
     rc, v, log = run(repo, EVENT="merge_group", BASE=other, HEAD_SHA=lst)
     check(v.get("signer_mutants") == "true" and v.get("node_mutants") == "false",
           "command: a change to the signer's mutant list runs the signer suite (and not the node suite)")
@@ -319,7 +331,7 @@ for name, block in cj.items():
     reads = "needs.changes.outputs.heavy" in block
     if name in HEAVY:
         check(GROUP in cond, f"ci.yml: heavy job {name} skips in a docs-only merge group")
-        check(re.search(r"^    needs: (changes|\[changes, [a-z-]+\])$", block, re.M) is not None,
+        check(re.search(r"^    needs: (changes|\[changes(, [a-z-]+)+\])$", block, re.M) is not None,
               f"ci.yml: heavy job {name} needs which checks?")
         status = "always()" if name in AGGREGATORS else "!cancelled()"
         check(cond.startswith(status + " "), f"ci.yml: {name} starts with {status}, so it runs when which checks? failed")
@@ -411,6 +423,25 @@ for p in (".github/workflows/ci.yml", ".github/actions/gz-build/action.yml", "to
           "cmake/x.cmake", "core/tree/tree.c", ".gitattributes",
           "core/gazpacho/action.c", "ports/api/third_party/llhttp/src/llhttp.c"):
     check(suites([p, "ports/net/noise.c"]) == ("true", "true"), f"scope: {p} runs every suite")
+# CMake code alone asks for the CMake comparison of the suites nothing else reaches; CMake code that is
+# also imported or core code, or beside a run-everything file, runs every suite without asking.
+for p in ("CMakeLists.txt", "ports/net/CMakeLists.txt", "cmake/x.cmake", "core/channel/CMakeLists.txt"):
+    check(cc.cmake_only(p) and cc.mutant_run_all(p), f"scope: {p} is CMake code the comparison may clear")
+for p in ("core/tree/CMakeLists.txt", "ports/api/third_party/llhttp/CMakeLists.txt", "core/gazpacho/x.cmake",
+          ".github/workflows/ci.yml", "tools/mutant-scope.json", "core/node/api.c", "CMakeLists.txt.orig"):
+    check(not cc.cmake_only(p), f"scope: {p} is not CMake code the comparison may clear")
+o = cc.mutant_suites(["CMakeLists.txt", "docs/notes/ci.md"])
+check(o["cmake_check"] == "node,signer" and o["node_mutants"] == "true" and o["signer_mutants"] == "true",
+      "scope: the root CMakeLists.txt alone runs both suites unless the comparison clears them")
+o = cc.mutant_suites(["CMakeLists.txt", "core/node/api.c"])
+check(o["cmake_check"] == "signer" and o["node_mutants"] == "true" and "in its scope" in o["node_mutants_why"],
+      "scope: CMake and a node file: node runs, only signer is left to the comparison")
+for extra in (".github/workflows/ci.yml", "core/tree/tree.c", "core/newarea/x.c", "tools/new-tool.py"):
+    o = cc.mutant_suites(["CMakeLists.txt", extra])
+    check(o["cmake_check"] == "" and o["node_mutants"] == "true" and o["signer_mutants"] == "true",
+          f"scope: CMake beside {extra} runs every suite, no comparison asked")
+check(cc.mutant_suites(["core/node/api.c"])["cmake_check"] == "", "scope: no CMake change, no comparison")
+
 # Fail closed: a file in no suite's scope and not listed under none (a new folder, a new tool) runs every suite.
 for p in ("wallet/cli/main.c", "core/newarea/x.c", "tools/new-tool.py", "fuzz/newdir/x", "newtop/x.c"):
     o = cc.classify_group([p, "docs/notes/ci.md"])
@@ -556,15 +587,18 @@ with tempfile.TemporaryDirectory() as tmp:
 # only when no shard ran; no other job and no other workflow reads the outputs.
 for s_name in cc.SUITES:
     out_key = f"needs.changes.outputs.{s_name}_mutants == 'false'"
-    skip = (f"!((github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
-            f"needs.changes.result == 'success' && {out_key})")
+    cleared = (f"(github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
+               f"needs.changes.result == 'success' && ({out_key} || "
+               f"(contains(format(',{{0}},', needs.changes.outputs.cmake_check), ',{s_name},') && "
+               f"needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.{s_name}_cmake == 'same'))")
+    skip = f"!({cleared})"
     shard = cj[f"{s_name}-mutants-shard"]
     check(skip in job_if(shard), f"ci.yml: {s_name} mutant shards skip only in an out-of-scope merge group or full-ci pull request")
     agg = cj[f"{s_name}-mutants"]
     check(out_key not in job_if(agg), f"ci.yml: the required {s_name} mutants check is not skipped by scope (it runs and says why)")
-    check(f"OUT_OF_SCOPE: ${{{{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
-          f"needs.changes.result == 'success' && {out_key} }}}}" in agg
-          and f"WHY: ${{{{ needs.changes.outputs.{s_name}_mutants_why }}}}" in agg
+    check(f"OUT_OF_SCOPE: ${{{{ {cleared} }}}}" in agg
+          and f"needs.changes.outputs.{s_name}_mutants_why" in agg and f"needs.mutant-cmake.outputs.{s_name}_cmake_why" in agg
+          and re.search(r"^    needs: \[changes, mutant-cmake, " + s_name + r"-mutants-shard\]$", agg, re.M)
           and '[ "$RESULT" = skipped ] ||' in agg and "GITHUB_STEP_SUMMARY" in agg,
           f"ci.yml: {s_name} mutants passes out of scope only with its shards skipped, and says why")
     steps = re.split(r"\n      - ", agg)
@@ -576,12 +610,28 @@ for s_name in cc.SUITES:
 for name, block in cj.items():
     if name in ("changes", "node-mutants-shard", "signer-mutants-shard", "node-mutants", "signer-mutants"):
         continue
+    check("mutant-cmake.outputs" not in block and "cmake_check" not in block or name == "mutant-cmake",
+          f"ci.yml: {name} does not read the CMake comparison")
     check("_mutants ==" not in block and "_mutants_why" not in block, f"ci.yml: {name} does not read the suites' scope")
 for m in re.finditer(r"needs\.changes\.outputs\.[a-z]+_mutants == 'false'", ci):
     before = ci[max(0, m.start() - 200):m.start()]
+    if before.rsplit("\n", 1)[-1].lstrip().startswith("WHY: "):
+        continue   # the aggregator's message only picks which reason to print
     check("(github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
-          "needs.changes.result == 'success' && " in before[-140:],
+          "needs.changes.result == 'success' && (" in before[-140:],
           "ci.yml: a suite is skipped by scope only in a merge group or a pull request (never nightly or dispatched)")
+# The CMake comparison: only where the suites are scoped, only when asked, and only its outputs clear a
+# suite; its own failure leaves the suites on (the shards test its result).
+mc = cj["mutant-cmake"]
+check("needs.changes.outputs.cmake_check != ''" in job_if(mc) and "needs.changes.result == 'success'" in job_if(mc)
+      and "github.event_name == 'merge_group' || github.event_name == 'pull_request'" in job_if(mc),
+      "ci.yml: the CMake comparison runs only when asked, in a merge group or pull request")
+check('tools/ci-mutant-scope.py cmake-diff . "$BASE" "$HEAD_SHA" "$SUITES" --output "$GITHUB_OUTPUT"' in mc
+      and "persist-credentials: false" in mc, "ci.yml: the CMake comparison runs the tool on the two commits")
+for s_name in cc.SUITES:
+    check(f"{s_name}_cmake: ${{{{ steps.compare.outputs.{s_name}_cmake }}}}" in mc, f"ci.yml: mutant-cmake exports {s_name}_cmake")
+check(re.search(r"^  mutant-cmake:\n    name: which mutation suites a CMake change reaches$", ci, re.M) is not None,
+      "ci.yml: the comparison's job name is not a required check's name")
 for f in sorted(os.listdir(WF)):
     if f != "ci.yml":
         check("_mutants ==" not in open(os.path.join(WF, f)).read(), f"{f}: never scoped (the nightly deep checks run every suite)")

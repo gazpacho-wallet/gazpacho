@@ -180,10 +180,24 @@ MUTANT_RUN_ALL = re.compile(r"(^|/)CMakeLists\.txt$|\.cmake$|(^|/)\.gitattribute
                             r"|^\.github/(workflows/ci\.yml$|actions/)"
                             r"|^tools/(ci-changes\.py|ci-mutant-scope\.py|mutant-scope\.json)$"
                             r"|(^|/)third_party/|^core/(superscalar|gazpacho|tree)/")
+# CMake code (since 2026-12-24): run every suite, unless "which mutation suites a CMake change reaches"
+# (ci.yml, tools/ci-mutant-scope.py cmake-diff) finds the suite's build the same at both commits. A CMake
+# file that also matches the rest of MUTANT_RUN_ALL (under third_party/, core/tree/, ...) runs every suite.
+CMAKE = re.compile(r"(^|/)CMakeLists\.txt$|\.cmake$")
+MUTANT_RUN_ALL_NOT_CMAKE = re.compile(r"(^|/)\.gitattributes$"
+                                      r"|^\.github/(workflows/ci\.yml$|actions/)"
+                                      r"|^tools/(ci-changes\.py|ci-mutant-scope\.py|mutant-scope\.json)$"
+                                      r"|(^|/)third_party/|^core/(superscalar|gazpacho|tree)/")
 
 
 def mutant_run_all(p):
+    """P runs every suite, or (CMake code) every suite whose build the CMake comparison finds changed."""
     return bool(MUTANT_RUN_ALL.search(p))
+
+
+def cmake_only(p):
+    """P is CMake code and nothing else of MUTANT_RUN_ALL: the CMake comparison may clear it."""
+    return bool(CMAKE.search(p)) and not MUTANT_RUN_ALL_NOT_CMAKE.search(p)
 
 
 def folder(p):
@@ -254,17 +268,20 @@ def mutant_suites(changed, root=None):
     """{SUITE_mutants, SUITE_mutants_why} for a change of the files CHANGED (a merge group not of plain
     documents only, or a pull request labelled full-ci). Fails closed: every suite runs on any error, and
     when a changed file is in no suite's scope and not known to need none (a new folder, a new tool)."""
-    o = {}
+    o = {"cmake_check": ""}
 
     def every(why):
         for s in SUITES:
             o[s + "_mutants"], o[s + "_mutants_why"] = "true", why
+        o["cmake_check"] = ""
         return o
     if not changed:
         return every("no change list")
-    hit = next((p for p in changed if mutant_run_all(p)), None)
+    hit = next((p for p in changed if mutant_run_all(p) and not cmake_only(p)), None)
     if hit is not None:
         return every(f"{hit} can change every mutation suite")
+    cmake = [p for p in changed if cmake_only(p)]
+    changed = [p for p in changed if not cmake_only(p)]
     try:
         scopes, none = suite_scopes(root)
     except Exception as e:
@@ -274,16 +291,26 @@ def mutant_suites(changed, root=None):
     if lost is not None:
         return every(f"{lost} is in no suite's scope and not listed as needed by none "
                      "(tools/mutant-scope.json): every suite runs")
+    check = []
     for s in SUITES:
         mine = [p for p in changed if in_scope(p, scopes[s])]
         if mine:
             more = f" and {len(mine) - 1} more" if len(mine) > 1 else ""
             o[s + "_mutants"], o[s + "_mutants_why"] = "true", f"{mine[0]}{more} in its scope"
+        elif cmake:
+            # Runs unless the CMake comparison clears it (its job fails or is skipped: it runs).
+            more = f" and {len(cmake) - 1} more" if len(cmake) > 1 else ""
+            o[s + "_mutants"] = "true"
+            o[s + "_mutants_why"] = (f"only CMake code ({cmake[0]}{more}) can reach it, none of the other "
+                                     f"{len(changed)} changed files is in its scope: runs unless its build is the "
+                                     "same at both commits")
+            check.append(s)
         else:
             o[s + "_mutants"] = "false"
             o[s + "_mutants_why"] = (f"none of the {len(changed)} changed files is in its scope "
                                      f"({len(scopes[s]['folders'])} folders and {len(scopes[s]['files'])} files: "
                                      "tools/mutant-scope.json and its mutant list's files)")
+    o["cmake_check"] = ",".join(check)
     return o
 
 
@@ -291,6 +318,7 @@ def out(mode, why, tests="", interface="true", tsan="true", heavy="true"):
     o = dict(mode=mode, why=why, tests=tests, interface=interface, tsan=tsan, heavy=heavy)
     for s in SUITES:
         o[s + "_mutants"], o[s + "_mutants_why"] = "true", "not scoped: " + why
+    o["cmake_check"], o["cmake_base"], o["cmake_head"] = "", "", ""
     return o
 
 
@@ -319,6 +347,9 @@ def changes(env):
             # reaches it, as in the merge queue (the same rule, so the queue never runs less than this).
             o = full("labelled full-ci")
             o.update(mutant_suites(changed))
+            if o["cmake_check"]:
+                o["cmake_base"] = git("rev-parse", "--verify", "HEAD^1^{commit}").strip()
+                o["cmake_head"] = git("rev-parse", "--verify", "HEAD^{commit}").strip()
             return o
         return classify_pr(changed)
     if event == "merge_group":
@@ -335,7 +366,10 @@ def changes(env):
             print(f"::warning::could not list the merge group's changes ({e}): running every job")
             return full("no change list")
         print("changed files:\n  " + "\n  ".join(changed))
-        return classify_group(changed)
+        o = classify_group(changed)
+        if o.get("cmake_check"):
+            o["cmake_base"], o["cmake_head"] = base, head
+        return o
     return full("not a pull request or merge group")
 
 
@@ -348,6 +382,11 @@ def main():
     keys = ["mode", "tests", "interface", "tsan", "heavy"]
     for s in SUITES:
         keys += [s + "_mutants", s + "_mutants_why"]
+    keys += ["cmake_check", "cmake_base", "cmake_head"]
+    if not o.get("cmake_check") or not re.fullmatch(r"[0-9a-f]{40}", o.get("cmake_base", "")) \
+            or not re.fullmatch(r"[0-9a-f]{40}", o.get("cmake_head", "")):
+        o["cmake_check"], o["cmake_base"], o["cmake_head"] = "", "", ""   # no comparison: the suites run
+    print(f"cmake_check={o['cmake_check']} base={o['cmake_base']} head={o['cmake_head']}")
     print(f"mode={o['mode']} ({o['why']})\ntests={o['tests']}\n"
           f"interface={o['interface']} tsan={o['tsan']} heavy={o['heavy']}")
     for s in SUITES:
