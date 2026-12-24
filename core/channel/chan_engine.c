@@ -1171,7 +1171,7 @@ static gz_che_err_t keep_release(gz_che_t *e, uint64_t id, const uint8_t preimag
     u->id = id;
     memcpy(u->preimage, preimage, 32);
     a->released = 1;
-    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */
+    out_save(out, GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT);   /* RULE-CH:CN18_KEEP */
     out->s4_id = id;
     memcpy(out->s4_preimage, preimage, 32);
     out_done(e, out);

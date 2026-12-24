@@ -199,6 +199,11 @@ typedef struct {
  * ladder covers. The batch holds 0x00050020 release_ladder (out->j1) before
  * its channel record, whose flags carry this bit */
 #define GZ_CHE_REC_J1       0x40u
+/* M-1 of J-1's read (journal.md 9.2a rule 5): with S4, a CN-18 keep (the
+ * fulfil kept in the member's own log, never sent): no ladder covers it, the
+ * claim is from the member's own commitment (gz_chcl_package). Every other
+ * release a ladder must cover loads only with that ladder */
+#define GZ_CHE_REC_KEPT     0x80u
 
 /* ---- the state that is saved ---- */
 

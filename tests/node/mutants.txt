@@ -828,8 +828,8 @@ ch-cn18-add-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_F
 ch-cn18-fail-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		4
 ch-cn18-fulfill-refused	core/channel/chan_engine.c	    if (frozen(e)) return keep_release(e, id, preimage, out);   /* CN-18: kept, never sent (D-cn18-1) */	    if (frozen(e)) return GZ_CHE_E_FROZEN;
 ch-cn18-fulfill-call	core/channel/chan_engine.c	    if (frozen(e)) return keep_release(e, id, preimage, out);   /* CN-18: kept, never sent (D-cn18-1) */	
-ch-cn18-keep-no-record	core/channel/chan_engine.c	    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */	    out_save(out, 0);   /* RULE-CH:CN18_KEEP */
-ch-cn18-keep-not-released	core/channel/chan_engine.c	    a->released = 1;\n    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */	    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */
+ch-cn18-keep-no-record	core/channel/chan_engine.c	    out_save(out, GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT);   /* RULE-CH:CN18_KEEP */	    out_save(out, 0);   /* RULE-CH:CN18_KEEP */
+ch-cn18-keep-not-released	core/channel/chan_engine.c	    a->released = 1;\n    out_save(out, GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT);   /* RULE-CH:CN18_KEEP */	    out_save(out, GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT);   /* RULE-CH:CN18_KEEP */
 ch-cn18-keep-twice	core/channel/chan_engine.c	    if (a && released(a)) return GZ_CHE_E_FROZEN;   /* kept once */	    if (0) return GZ_CHE_E_FROZEN;   /* kept once */
 ch-cn18-keep-early	core/channel/chan_engine.c	    if (!committed(a) || e->p.waiting_revoke || !on_state(&e->p.own_state, a->hash)) return GZ_CHE_E_REFUSED;	    if (!on_state(&e->p.own_state, a->hash)) return GZ_CHE_E_REFUSED;
 ch-cn18-keep-host	core/channel/chan_engine.c	    if (me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_FROZEN;\n    a = find_add	    a = find_add

@@ -67,3 +67,13 @@ j1-load-checks	core/node/chanpart.c	        if (pre_ce1 || !j1_check(c, k, J1_LO
 j1-rung-signed	core/node/chanpart.c	            return 0;   /* RULE-J1:RUNG_SIGNED */	            continue;   /* RULE-J1:RUNG_SIGNED */
 # untested j1-writer-drops: killed by program_j1_release step 1 (no ladder in the release batch; the next start corrupt)
 j1-writer-drops	core/node/chanpart.c	        if ((st = save_rec(out, CHP_REC_J1, b, jl)) != GZ_OK) return st;   /* RULE-J1:BEFORE_S4 */	        (void)jl;   /* RULE-J1:BEFORE_S4 */
+# --- M-1 of J-1's read (journal.md 9.2a rule 5, job ce2): no release a ladder must cover loads without it;
+# CN-18's keep told by bit 0x80.
+# j1-m1-kept-flag: test_channel_interim gate_failed_release: a keep journaled as a release
+j1-m1-kept-flag	core/channel/chan_engine.c	    out_save(out, GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT);   /* RULE-CH:CN18_KEEP */	    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */
+# untested j1-m1-no-ladder: killed by program_j1_release's replay case before-j1 (tests/program/j1_release.py, 'Kills j1-m1-no-ladder'; checked by applying it and running j1_release.py ... replay)
+j1-m1-no-ladder	core/node/chanpart.c	        if (j1_needed(c, s, a)) return 0;   /* RULE-J1:M1_NO_LADDER */	        if (0) return 0;   /* RULE-J1:M1_NO_LADDER */
+# untested j1-m1-trimmed: a trimmed release with no ladder then corrupt at the start; killed by program_j1_release only when its payee releases a trimmed payment, which its run does not (the engine side is j1_none's)
+j1-m1-trimmed	core/node/chanpart.c	    return !cm->trimmed[k];   /* RULE-J1:M1_TRIMMED */	    return 1;   /* RULE-J1:M1_TRIMMED */
+# untested j1-m1-kept-s4: a channel record with bit 0x80 and no S4 is no writer's; no test journal holds one (a guard against a damaged flag)
+j1-m1-kept-s4	core/node/chanpart.c	    if ((flags & GZ_CHE_REC_KEPT) && !(flags & GZ_CHE_REC_S4)) return GZ_ERR_CORRUPT;   /* RULE-J1:KEPT_IS_S4 */	    if (0) return GZ_ERR_CORRUPT;   /* RULE-J1:KEPT_IS_S4 */

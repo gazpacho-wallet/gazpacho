@@ -40,7 +40,9 @@ both ends of both channels agree, every sat accounted for.
    index, another hash, another channel, stops the start as corrupt; an
    unknown kind (2) or unknown even field stops it with version_mismatch,
    naming the record; an unknown odd field is skipped. The S4 without its
-   ladder and without bit 0x40 starts, as every journal before J-1.
+   ladder and without bit 0x40 is corrupt too (M-1 of J-1's read: there are
+   no journals from before J-1 to honour, so a release a ladder must cover
+   loads only with that ladder).
 
 Usage: j1_release.py <gazpacho-test> <workdir> [STEP [FIRST] | replay]   (default 1 and 4; step 3's sweeps always
 take every K)"""
@@ -488,7 +490,8 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
         ("kind-2", one(with_(f4=b"\x02"), s4), "version"),
         ("even", one((REC_J1, enc_tlv({**j1, 18: b"\x01"})), s4), "version"),
         ("odd", one((REC_J1, enc_tlv({**j1, 19: b"\x01"})), s4), "start"),
-        ("before-j1", one(s4_noflag), "start"),
+        # M-1: no ladder and no bit 0x40 is no release. Kills j1-m1-no-ladder
+        ("before-j1", one(s4_noflag), "corrupt"),
     ]
     for why, add, want in cases:
         folder = "payee-r-%s" % why
@@ -504,8 +507,7 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
                 p.find(r"chan-resumed")[0] is not None and p.find(r"start-storage-corrupt")[0] is None
             check(ok, "4 %s: loads and the start finishes" % why)
             lad = p.find(r"node-log chan-ladder channel=%s " % cb)[0]
-            check((lad is not None) == (why != "before-j1"),
-                  "4 %s: the ladder %s at the start" % (why, "logged" if why != "before-j1" else "absent"))
+            check(lad is not None, "4 %s: the ladder logged at the start" % why)
         elif want == "corrupt":
             m = p.wait_for(r"node-error engine=0x[0-9a-f]{4} status=corrupt", timeout=30)
             check(m is not None and p.wait_for(r"start-storage-corrupt", timeout=10) is not None,

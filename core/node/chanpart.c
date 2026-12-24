@@ -1417,6 +1417,48 @@ static int j1_check(gz_node_t *c, const chp_chan_t *k, const gz_che_ladder_t *l,
     return l->count > 0;
 }
 
+/* M-1 of J-1's read (journal.md 9.2a rule 5): 1 when the member's release of the host's payment `a` in snapshot
+ * `s` is one the engine covers with a ladder (chan_engine.c release_ladder): a claim-safe state (CE-1's D) whose
+ * host commitment n carries the payment untrimmed, or does not carry it at all (the engine then releases nothing:
+ * fail closed). 0: no ladder can apply (a state before CE-1, the payment trimmed on n). */
+static int j1_needed(gz_node_t *c, const gz_che_persist_t *s, const gz_che_upd_t *a)
+{
+    const gz_ch_state_t *st = &s->other_state;
+    gz_ch_commit_t *cm = &P(c)->live[0];   /* scratch */
+    uint32_t k;
+    if (gz_ch_claim_delay(st->claim_delay) == 0) return 0;   /* RULE-J1:M1_LEGACY */
+    if (s->other_n == GZ_CHE_NONE) return 1;
+    for (k = 0; k < st->n_htlcs && k < GZ_CH_MAX_HTLC; k++) {
+        const gz_ch_htlc_t *h = &st->htlcs[k];
+        if (h->offered_by_host && h->amount == a->amount && h->cltv_expiry == a->cltv &&
+            memcmp(h->payment_hash, a->hash, 32) == 0)
+            break;
+    }
+    if (k >= st->n_htlcs || k >= GZ_CH_MAX_HTLC) return 1;
+    if (gz_ch_build_commitment(c->cfg.secp, st, GZ_CH_SIDE_HOST, cm) != GZ_CH_OK ||
+        memcmp(cm->txid, s->other_txid, 32) != 0)
+        return 1;
+    return !cm->trimmed[k];   /* RULE-J1:M1_TRIMMED */
+}
+
+/* M-1: every host payment the record `s` shows released and the channel's snapshot before it did not (`was`,
+ * `n_was`: the ids released there) is either the batch's ladder's payment (`lad`, when `has_lad`), or needs no
+ * ladder, or the record is a CN-18 keep (GZ_CHE_REC_KEPT: never sent). 1 when that holds; 0: corrupt. */
+static int j1_all_laddered(gz_node_t *c, const gz_che_persist_t *s, const uint64_t *was, uint32_t n_was,
+                           uint32_t flags, int has_lad, uint64_t lad)
+{
+    if (s->role != GZ_CH_SIDE_MEMBER || (flags & GZ_CHE_REC_KEPT)) return 1;
+    for (uint32_t i = 0; i < s->n_upd && i < GZ_CHE_MAX_UPD; i++) {
+        const gz_che_upd_t *a = &s->upd[i];
+        uint32_t j;
+        if (a->kind != GZ_CHE_ADD || a->from != (uint8_t)GZ_CH_SIDE_HOST || !a->released) continue;
+        for (j = 0; j < n_was && was[j] != a->id; j++) {}
+        if (j < n_was || (has_lad && a->id == lad)) continue;   /* released before; or this batch's ladder */
+        if (j1_needed(c, s, a)) return 0;   /* RULE-J1:M1_NO_LADDER */
+    }
+    return 1;
+}
+
 /* A checked ladder kept with its channel (the newest GZ_CHE_MAX_EACH_WAY), with the top rung's txid j1_check
  * built last (chp_t.j1_rung). */
 static void j1_keep(chp_chan_t *k, const gz_che_ladder_t *l, const uint8_t top[32])
@@ -1539,6 +1581,8 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
     uint32_t flags;
     gz_status_t st;
     int whole, has_secret, pre_ce1, j1 = 0;
+    uint64_t was[GZ_CHE_MAX_UPD];
+    uint32_t n_was = 0;
     if (!fix(rec->bytes, CHF_ID, 32, &v) || !(k = find_id(P(c), v.data))) return GZ_ERR_CORRUPT;
     if (!fix(rec->bytes, CHF_FLAGS, 4, &v)) return GZ_ERR_CORRUPT;
     flags = gz_get_u32(v.data);
@@ -1553,6 +1597,12 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
     } else if (flags & GZ_CHE_REC_J1) {
         return GZ_ERR_CORRUPT;   /* RULE-J1:FLAG_NEEDS_RECORD */
     }
+    if ((flags & GZ_CHE_REC_KEPT) && !(flags & GZ_CHE_REC_S4)) return GZ_ERR_CORRUPT;   /* RULE-J1:KEPT_IS_S4 */
+    /* M-1: the payments released before this record, to tell the ones it releases */
+    for (uint32_t i = 0; k->have_snap && i < k->snap.n_upd && i < GZ_CHE_MAX_UPD; i++)
+        if (k->snap.upd[i].kind == GZ_CHE_ADD && k->snap.upd[i].from == (uint8_t)GZ_CH_SIDE_HOST &&
+            k->snap.upd[i].released)
+            was[n_was++] = k->snap.upd[i].id;
     st = get_snap(c, rec, 0, &k->snap, sizeof k->snap, &whole, &pre_ce1);
     if (st != GZ_OK) return st;
     k->snap_pre_ce1 = pre_ce1;
@@ -1561,6 +1611,10 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
         if (pre_ce1 || !j1_check(c, k, J1_LOAD(p), &k->snap)) return GZ_ERR_CORRUPT;   /* RULE-J1:LOAD_CHECKS */
         j1_keep(k, J1_LOAD(p), p->j1_rung.txid);
     }
+    /* M-1 (journal.md 9.2a rule 5): no release a ladder must cover loads without it; no journal from before
+     * J-1 is honoured (the project is pre-launch) */
+    if (!pre_ce1 && !j1_all_laddered(c, &k->snap, was, n_was, flags, j1, j1 ? J1_LOAD(p)->id : 0))
+        return GZ_ERR_CORRUPT;
     if (k->snap.role != k->role) return GZ_ERR_CORRUPT;
     /* W2-0: field 22 belongs to S3 alone (review A of #315, L2) */
     if ((has_secret = gz_rec_find(rec->bytes, CHF_SECRET, &sec)) < 0) return GZ_ERR_CORRUPT;

@@ -240,6 +240,8 @@ static void gate_failed_release(void)
     CHECK(S.member.n_sent == sent && S.host.in.head == S.host.in.tail);    /* no secret left */
     CHECK(S.member.n_saves == saves + 1 && (S.member.saves[saves].records & GZ_CHE_REC_S4) &&
           S.member.saves[saves].s4_id == 1 && memcmp(S.member.saves[saves].s4_preimage, pre, 32) == 0);
+    /* M-1 (journal.md 9.2a rule 5): a keep is told from a release by its own bit: no ladder covers it */
+    CHECK(S.member.saves[saves].records == (GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT));   /* Kills j1-m1-kept-flag */
     CHECK(gz_che_must_fail_back(S.member.e, 1) == 0);                      /* never failed back */
     CHECK(sim_call_fail(&S, &S.member, 1) == GZ_CHE_E_FROZEN);
     CHECK(sim_call_fulfill(&S, &S.member, 1, pre) == GZ_CHE_E_FROZEN);      /* kept once */
