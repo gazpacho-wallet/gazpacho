@@ -179,6 +179,7 @@ typedef struct {
 #define GZ_DISC_HOST_CONNS     64u  /* connections with requests waiting or counted */
 #define GZ_DISC_HOST_GROUPS    64u  /* clearnet groups counted in this window */
 #define GZ_DISC_PEND_LISTING   4u   /* listing requests waiting per connection */
+#define GZ_DISC_GROUP_PLACES   4u   /* places with requests waiting per clearnet address group (M-1) */
 
 typedef struct {
     uint8_t outer_digest[32];
@@ -297,6 +298,7 @@ typedef struct {
     uint8_t idx_chain[32];
     uint8_t n_lst;
     gz_disc_pend_t lst[GZ_DISC_ASK_PENDING];
+    uint8_t chosen;                /* the user added this host by hand (M-2): its listings go in as DIRECT | CHOSEN */
 } gz_disc_ask_node_t;
 
 typedef struct {
@@ -339,6 +341,10 @@ gz_disc_err_t gz_disc_ask_listing(gz_disc_asker_t *a, const uint8_t node[33], co
 gz_disc_err_t gz_disc_on_listing(gz_disc_asker_t *a, gz_disc_reader_t *reader, const uint8_t node[33],
                                  const uint8_t *records, size_t n, uint32_t tip, uint64_t now, uint64_t now_ms,
                                  gz_disc_ans_kind_t *kind);
+/* M-2: the node, once remembered (after gz_disc_ask_index took it), is a
+ * host the user added by hand: the listings it answers with are passed to
+ * the reader as DIRECT | CHOSEN. Nothing if the node is not remembered. */
+void gz_disc_asker_choose(gz_disc_asker_t *a, const uint8_t node[33]);
 /* Time passes: requests pending 30 s are dropped (Q5) and, for an index
  * request, the node is left alone for 10 minutes (F3). */
 void gz_disc_asker_tick(gz_disc_asker_t *a, uint64_t now_ms);

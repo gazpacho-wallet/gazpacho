@@ -208,7 +208,7 @@ ln-pong-bytes-unchecked	ports/net/lnmsg.c	if (len - 4 < get16(msg + 2)) return G
 ln-ping-max	ports/net/lnmsg.c	if ((size_t)byteslen + 6 > out_cap || (size_t)byteslen + 6 > GZ_MSG_MAX) return 1;	if ((size_t)byteslen + 6 > out_cap) return 1;
 ln-alert-unsanitized	ports/net/lnmsg.c	text[i] = (msg[36 + i] >= 0x20 && msg[36 + i] <= 0x7e) ? (char)msg[36 + i] : '?';	text[i] = (char)msg[36 + i];
 ln-signet-byte	ports/net/lnmsg.c	0xf6, 0x1e, 0xee	0xf6, 0x1e, 0xef
-ln-init-tlv-networks-type	ports/net/lnmsg.c	out[6] = 1;	out[6] = 3;
+ln-init-tlv-networks-type	ports/net/lnmsg.c	out[6 + flen] = 1;	out[6 + flen] = 3;
 peers-huge-ping-answered	ports/net/peers.c	if (v >= GZ_LN_PONG_IGNORE_FROM) { /* BOLT 1: ignore */	if (v > GZ_LN_PONG_IGNORE_FROM) { /* BOLT 1: ignore */
 peers-pong-length-unchecked	ports/net/peers.c	if (v != c->ping_expect) {	if (0) {
 peers-pong-not-cleared	ports/net/peers.c	c->ping_out = 0;\n        p->stats.pongs_received++;	p->stats.pongs_received++;
@@ -349,3 +349,14 @@ b91-ready-payout-unknown	ports/net/envelope.c	FIX(14, 64, 1), FIX(64, 34, 0), SI
 # --- B0-3: record 52 in round_propose's envelope (test builds; killed by test_testkind, and the release refusal by test_envelope)
 r1-env-52-gone	ports/net/envelope.c	    FIX(52, 1, 0),                                 /* B0-3: design 2's spare rule (messages.md 7.2), test builds only */\n	
 r1-env-52-two-bytes	ports/net/envelope.c	    FIX(52, 1, 0),	    FIX(52, 2, 0),
+# --- discovery, piece 3 (spec/discovery.md 3, 6.3): bit 449 in init and the design-C kinds (killed by test_peers, test_discovery_kinds)
+net-disc-bit-read	ports/net/lnmsg.c	return byte < n && (f[n - 1 - byte] >> (bit % 8) & 1) != 0;	return byte < n && (f[byte] >> (bit % 8) & 1) != 0;
+net-disc-cfg-len	ports/net/peers.c	 || config->init_features_len > GZ_LN_FEATURES_MAX)	)
+net-disc-peer-bit	ports/net/peers.c	c->peer_disc = gz_ln_init_has_bit(m, len, 449u);	c->peer_disc = 0;
+net-disc-group	ports/net/peers.c	if (!c->outbound && c->addrlen) n->ev.group_len	if (0) n->ev.group_len
+net-disc-deliver	ports/net/peers.c	            if (count_ignored(p, c)) deliver(p, c, &env, 0);	            if (count_ignored(p, c)) (void)0;
+net-disc-host-kinds	ports/net/peers.c	return kind == 129u || kind == 133u;	return kind >= 129u;
+net-disc-member-kinds	ports/net/peers.c	if (c->outbound) return kind == 131u || kind == 135u;	if (c->outbound) return kind >= 129u;
+net-disc-need-bit	ports/net/peers.c	if (!p->cfg.disc_kinds || !c->peer_disc) return 0;	if (!p->cfg.disc_kinds) return 0;
+net-disc-need-on	ports/net/peers.c	if (!p->cfg.disc_kinds || !c->peer_disc) return 0;	if (!c->peer_disc) return 0;
+net-disc-count	ports/net/peers.c	            if (count_ignored(p, c)) deliver(p, c, &env, 0);	            deliver(p, c, &env, 0);

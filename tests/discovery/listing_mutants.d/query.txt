@@ -45,13 +45,13 @@ disc-host-h6	core/discovery/query.c	if (memcmp(q.chain, h->ctx.chain, 32) != 0) 
 disc-host-fresh	core/discovery/query.c	index_ok = h->index_len > 0 && (uint64_t)tip <= (uint64_t)h->index_as_of + GZ_DISC_AS_OF_SLACK &&	index_ok = h->index_len > 0 &&
 disc-host-seal-own	core/discovery/query.c	if (gz_disc_index_parse(buf, *len, &x) != GZ_DISC_OK || memcmp(x.host_key, h->host_key, 33) != 0 ||	if (gz_disc_index_parse(buf, *len, &x) != GZ_DISC_OK ||
 disc-host-w2	core/discovery/query.c	(uint64_t)h->wd[i].withdrawn_height + GZ_DISC_WD_KEEP) host_wd_drop(h, i);	(uint64_t)h->wd[i].withdrawn_height + GZ_DISC_WD_KEEP + 1) host_wd_drop(h, i);
-disc-h2-src	core/discovery/query.c	if (c->idx_pending || !used || *used >= GZ_DISC_SRC_INDEX) return GZ_DISC_E_BUDGET;	if (c->idx_pending || !used) return GZ_DISC_E_BUDGET;
+disc-h2-src	core/discovery/query.c	if (c->idx_pending || !used || *used + src_waiting(h, &c->src, 0) >= GZ_DISC_SRC_INDEX) return GZ_DISC_E_BUDGET;	if (c->idx_pending || !used) return GZ_DISC_E_BUDGET;
 disc-h2-src-serve	core/discovery/query.c	if (used && *used < GZ_DISC_SRC_INDEX && (!c->src.tor	if (used && (!c->src.tor
 disc-h2-group	core/discovery/query.c	    if (c->src.tor) {\n        if (c->window != window) {	    if (1) {\n        if (c->window != window) {
 disc-h2-tor-conn	core/discovery/query.c	    if (c->src.tor) {\n        if (c->window != window) {	    if (0) {\n        if (c->window != window) {
-disc-h2-group-slots	core/discovery/query.c	if (!src->resource && !src->tor && group >= 4) return NULL;	if (!src->resource && !src->tor && group >= 5) return NULL;
+disc-h2-group-slots	core/discovery/query.c	if (!src->resource && !src->tor && mine >= GZ_DISC_GROUP_PLACES) return NULL;	if (!src->resource && !src->tor && mine >= GZ_DISC_GROUP_PLACES + 1) return NULL;
 disc-h2-second	core/discovery/query.c	if (h->second_used >= GZ_DISC_PER_SECOND) return GZ_DISC_E_NONE;	if (h->second_used >= GZ_DISC_PER_SECOND + 1) return GZ_DISC_E_NONE;
-disc-h2-lst	core/discovery/query.c	*used + c->n_lst >= GZ_DISC_SRC_LISTING) return GZ_DISC_E_BUDGET;	*used + c->n_lst > GZ_DISC_SRC_LISTING) return GZ_DISC_E_BUDGET;
+disc-h2-lst	core/discovery/query.c	*used + src_waiting(h, &c->src, 1) >= GZ_DISC_SRC_LISTING)	*used + src_waiting(h, &c->src, 1) > GZ_DISC_SRC_LISTING)
 disc-h2-lst-serve	core/discovery/query.c	if (used && *used < GZ_DISC_SRC_LISTING && (!c->src.tor	if (used && (!c->src.tor
 disc-h2-dup	core/discovery/query.c	if (memcmp(c->lst[i].outer_digest, q.outer_digest, 32) == 0) return GZ_DISC_E_BUDGET;	if (0) return GZ_DISC_E_BUDGET;
 disc-h2-stale	core/discovery/query.c	if (c->idx_pending && now_ms - c->idx_at_ms >= GZ_DISC_ANSWER_WAIT_MS) c->idx_pending = 0;	if (c->idx_pending && now_ms - c->idx_at_ms > GZ_DISC_ANSWER_WAIT_MS) c->idx_pending = 0;
@@ -59,7 +59,7 @@ disc-h2-stale-lst	core/discovery/query.c	if (now_ms - c->lst[k].at_ms >= GZ_DISC
 disc-h2-tor-total	core/discovery/query.c	h->tor_idx_used < GZ_DISC_TOR_INDEX)	h->tor_idx_used < GZ_DISC_TOR_INDEX + 2)
 disc-h2-turn	core/discovery/query.c	    if (a->served_ever != b->served_ever) return a->served_ever < b->served_ever;\n	
 disc-h2-resource	core/discovery/query.c	    if (a->src.resource != b->src.resource) return a->src.resource > b->src.resource;\n	
-disc-h2-tor-slots	core/discovery/query.c	tor >= GZ_DISC_HOST_CONNS / 2) return NULL;	tor >= GZ_DISC_HOST_CONNS / 2 + 1) return NULL;
+disc-h2-tor-slots	core/discovery/query.c	if (!src->resource && src->tor && mine >= GZ_DISC_HOST_CONNS / 2) return NULL;	if (!src->resource && src->tor && mine >= GZ_DISC_HOST_CONNS / 2 + 1) return NULL;
 disc-h2-resource-room	core/discovery/query.c	    if (!v && src->resource) {	    if (0) {
 disc-dq2-node	core/discovery/query.c	(x->asked_ever && now_ms - x->last_asked_ms < GZ_DISC_POLL_NODE_MS)))	(0)))
 disc-dq2-nodes	core/discovery/query.c	if (in_hour >= GZ_DISC_POLL_NODES) return GZ_DISC_E_RATE;	if (in_hour >= GZ_DISC_POLL_NODES + 1) return GZ_DISC_E_RATE;
@@ -68,3 +68,12 @@ disc-f3-from	core/discovery/query.c	uint64_t q = x->lst[k].at_ms + GZ_DISC_ANSWE
 disc-f3-index	core/discovery/query.c	quiet = x->idx_at_ms + GZ_DISC_ANSWER_WAIT_MS + GZ_DISC_GIVE_UP_MS;	quiet = 0;
 disc-ask-four	core/discovery/query.c	x->n_lst == GZ_DISC_ASK_PENDING)) return GZ_DISC_E_RATE;	x->n_lst == GZ_DISC_ASK_PENDING + 1)) return GZ_DISC_E_RATE;
 disc-ask-node-busy	core/discovery/query.c	if (x->idx_pending || x->n_lst || x->quiet_until_ms > now_ms) continue;	if (x->idx_pending) continue;
+disc-m1-evict	core/discovery/query.c	        if (most < mine + 2) v = NULL;	        v = NULL;
+disc-m1-two	core/discovery/query.c	if (most < mine + 2) v = NULL;	if (most < mine + 1) v = NULL;
+disc-m1-most	core/discovery/query.c	if (k > most || (k == most && v && h->conns[i].seen_ms > v->seen_ms)) {	if (k < most || (k == most && v && h->conns[i].seen_ms > v->seen_ms)) {
+disc-m1-src-waiting	core/discovery/query.c	n += listing ? c->n_lst : c->idx_pending;	n += listing ? 0 : c->idx_pending;
+disc-m1-src-index	core/discovery/query.c	n += listing ? c->n_lst : c->idx_pending;	n += listing ? c->n_lst : 0;
+disc-m1-tor-conn	core/discovery/query.c	if (src->tor && !src->resource && memcmp(c->src.conn, src->conn, 33) != 0) continue; /* Tor: per connection */	(void)0;
+disc-m1-same-tor	core/discovery/query.c	if (a->tor || b->tor) return a->tor && b->tor;	if (a->tor || b->tor) return 0;
+# equivalent disc-h2-src-serve: since M-1 (review of #396) a request is taken only while the source's used count plus everything it has waiting is under its budget, and serving moves one request from waiting to used, so a waiting request always finds its source within budget when served; the check stays as a guard
+# equivalent disc-h2-lst-serve: as disc-h2-src-serve, for listing requests

@@ -322,6 +322,8 @@ static size_t ANSN;
 static uint8_t ANS_CONN[33];
 static uint16_t ANS_KIND;
 
+static void lreq_for(int n);
+
 static int drain(uint64_t t, int *n_index, int *n_listing)
 {
     int n = 0;
@@ -959,20 +961,33 @@ static void test_h2_clearnet(void)
         drain(20000 + (uint64_t)i * 50, &ni, NULL);
     }
     CHECK(ni == 1 && full == 1);   /* Kills disc-h2-group. */
-    /* with nothing to answer yet, no more than 4 connections of one group wait */
+    /* with nothing to answer yet, one index request of the group waits, from
+     * whichever connection (M-1: the group's waiting requests count against
+     * its budget) */
     host_up(TIP);
     HS.index_len = 0;
     full = 0;
     for (i = 0; i < 10; i++) {
         s = src_clear(8, 300 + i);
-        if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_E_FULL) full++;
+        if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK) full++;
     }
-    CHECK(full == 6);   /* Kills disc-h2-group-slots. */
+    CHECK(full == 1);
+    /* and no more than 4 connections of one group hold a place: four with a
+     * listing request each, then a fifth is refused */
+    for (i = 0; i < 4; i++) {
+        s = src_clear(18, 320 + i);
+        lreq_for(320 + i);
+        CHECK(gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_OK);
+    }
+    s = src_clear(18, 330);
+    CHECK(gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_E_FULL);   /* Kills disc-h2-group-slots. */
+    for (i = 0; i < (int)GZ_DISC_HOST_CONNS; i++)
+        if (HS.conns[i].used && HS.conns[i].src.group[1] == 18) gz_disc_host_gone(&HS, HS.conns[i].src.conn);
     reindex(TIP);
     ni = 0;
     drain(0, &ni, NULL);
     drain(9999, &ni, NULL);
-    CHECK(ni == 1);   /* the group's one answer of the window */   /* Kills disc-h2-src-serve. */
+    CHECK(ni == 1);   /* the group's one answer of the window */
     /* 100 groups at once: at most 50 answers in that second */
     host_up(TIP);
     ni = 0;
@@ -1021,13 +1036,13 @@ static void test_h2_clearnet(void)
             if (gz_disc_host_receive(&HS, &s1, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 80000) == GZ_DISC_OK) okc++;
             if (gz_disc_host_receive(&HS, &s2, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 80000) == GZ_DISC_OK) okc++;
         }
-        CHECK(okc == 8);   /* both wait: nothing is spent yet */
+        CHECK(okc == 4);   /* M-1: what waits counts against the group's budget, across its connections */
         nl = 0;
         drain(80000, NULL, &nl);
         drain(89999, NULL, &nl);
-        CHECK(nl == 4);   /* Kills disc-h2-lst-serve. */
+        CHECK(nl == 4);
         drain(90000, NULL, &nl);
-        CHECK(nl == 8);
+        CHECK(nl == 4);
     }
     /* a listing request not answered in 30 s is not answered */
     host_up(TIP);
@@ -1122,7 +1137,7 @@ static void test_h2_tor(void)
         gz_disc_source_t s = src_tor(400 + i, 0);
         if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_E_FULL) full++;
     }
-    CHECK(full == 8);   /* Kills disc-h2-tor-slots. */
+    CHECK(full == 8);   /* Kills disc-h2-tor-slots. */   /* Kills disc-m1-tor-conn. */   /* Kills disc-m1-same-tor. */
     {
         gz_disc_source_t c = src_clear(77, 77);
         CHECK(gz_disc_host_receive(&HS, &c, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);
@@ -1133,10 +1148,114 @@ static void test_h2_tor(void)
         (void)gz_disc_host_receive(&HS, &c, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0);
     }
     {
+        /* M-1 (review of #396): a newcomer of a group not yet in the table
+         * takes a place of the free Tor keys, which hold the most. */
         gz_disc_source_t c = src_clear(900, 900);
-        CHECK(gz_disc_host_receive(&HS, &c, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_E_FULL);
+        CHECK(gz_disc_host_receive(&HS, &c, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);
     }
     CHECK(gz_disc_host_receive(&HS, &res, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);   /* Kills disc-h2-resource-room. */
+}
+
+/* A listing request for the digest made of `n`. */
+static void lreq_for(int n)
+{
+    gz_disc_listing_req_t q;
+    memset(&q, 0, sizeof q);
+    memcpy(q.chain, CHAIN, 32);
+    q.outer_digest[0] = 0x4d; q.outer_digest[1] = (uint8_t)(n >> 8); q.outer_digest[2] = (uint8_t)n;
+    if (gz_disc_listing_req_build(&q, LREQ, sizeof LREQ, &LREQN) != GZ_DISC_OK) abort();
+}
+
+static int tor_places(void)
+{
+    int i, n = 0;
+    for (i = 0; i < (int)GZ_DISC_HOST_CONNS; i++)
+        if (HS.conns[i].used && HS.conns[i].src.tor && !HS.conns[i].src.resource &&
+            (HS.conns[i].idx_pending || HS.conns[i].n_lst))
+            n++;
+    return n;
+}
+
+/* M-1 (review of #396), hostile first: a few address groups and free Tor keys
+ * cannot fill the host's table so that honest newcomers are refused, and the
+ * connections of one group share one budget for what waits. The bound: a
+ * newcomer of a group holding no place is refused only while 64 different
+ * sources hold one place each. */
+static void test_m1_table(void)
+{
+    int i, j, ok = 0;
+    gz_disc_source_t s;
+    /* 16 groups x 4 connections, each with a listing request waiting: 64 places */
+    host_up(TIP);
+    HS.index_len = 0;
+    for (i = 0; i < 16; i++)
+        for (j = 0; j < 4; j++) {
+            s = src_clear(2000 + i, 2000 + i * 4 + j);
+            lreq_for(i * 4 + j);
+            if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_OK) ok++;
+        }
+    CHECK(ok == 64);
+    s = src_clear(2100, 2100);   /* an honest asker of a new group */
+    CHECK(gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);   /* Kills disc-m1-evict. */
+    reindex(TIP);
+    {
+        int got = 0;
+        while (gz_disc_host_next(&HS, 0, TIP, NOW, ANS_CONN, &ANS_KIND, ANS, sizeof ANS, &ANSN) == GZ_DISC_OK)
+            if (ANS_KIND == GZ_DISC_KIND_INDEX && memcmp(ANS_CONN, s.conn, 33) == 0) got = 1;
+        CHECK(got == 1);   /* and it is answered */
+    }
+    /* 32 free Tor keys and 8 groups x 4: 64 places; an honest clearnet
+     * newcomer still gets in, in place of a free Tor key */
+    host_up(TIP);
+    HS.index_len = 0;
+    ok = 0;
+    for (i = 0; i < 32; i++) {
+        s = src_tor(2200 + i, 0);
+        if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK) ok++;
+    }
+    for (i = 0; i < 8; i++)
+        for (j = 0; j < 4; j++) {
+            s = src_clear(2300 + i, 2300 + i * 4 + j);
+            lreq_for(100 + i * 4 + j);
+            if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_OK) ok++;
+        }
+    CHECK(ok == 64 && tor_places() == 32);
+    s = src_clear(2400, 2400);
+    CHECK(gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);
+    CHECK(tor_places() == 31);   /* Kills disc-m1-most. */
+    /* the bound: 64 groups, one place each; the 65th group is refused, and
+     * so is a second connection of a group already holding one */
+    host_up(TIP);
+    HS.index_len = 0;
+    ok = 0;
+    for (i = 0; i < 64; i++) {
+        s = src_clear(2500 + i, 2500 + i);
+        if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK) ok++;
+    }
+    CHECK(ok == 64);
+    s = src_clear(2600, 2600);
+    CHECK(gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_E_FULL);   /* Kills disc-m1-two. */
+    s = src_clear(2500, 2601);
+    lreq_for(7);
+    CHECK(gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_E_FULL);
+    /* one group's connections share its budget for what waits: 4 connections
+     * with 2 listing requests each queue 4, not 8 */
+    host_up(TIP);
+    ok = 0;
+    for (j = 0; j < 4; j++)
+        for (i = 0; i < 2; i++) {
+            s = src_clear(2700, 2700 + j);
+            lreq_for(200 + j * 2 + i);
+            if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_OK) ok++;
+        }
+    CHECK(ok == (int)GZ_DISC_SRC_LISTING);   /* Kills disc-m1-src-waiting. */
+    /* and one index request waits for the whole group */
+    ok = 0;
+    for (j = 0; j < 4; j++) {
+        s = src_clear(2800, 2800 + j);
+        if (gz_disc_host_receive(&HS, &s, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK) ok++;
+    }
+    CHECK(ok == 1);   /* Kills disc-m1-src-index. */
 }
 
 /* ------------------------------------------------------------ the asker */
@@ -1274,6 +1393,7 @@ int main(void)
     RUN_COUNTED(test_host_answers);
     RUN_COUNTED(test_h2_clearnet);
     RUN_COUNTED(test_h2_tor);
+    RUN_COUNTED(test_m1_table);
     RUN_COUNTED(test_dq2_asker);
     RUN_COUNTED(test_arguments);
     secp256k1_context_destroy(CTX);
