@@ -42,6 +42,7 @@
 #include "notify.h"
 #include "api.h"
 #include "pchain.h"
+#include "csrc.h"
 #include "store_unlock.h"
 #include "lwatch.h"
 #include "pfile.h"
@@ -77,6 +78,79 @@ static void on_signal(int sig)
 static gzp_exec_t ex;          /* large: kept off the stack */
 static gzp_net_t net;
 static gzp_chain_t chain;
+/* The chain sources this run opens (D-chainwire-5): the command line's, or the settings store's. */
+static gz_source_spec chain_src[GZP_CHAIN_SERVERS];
+static size_t n_chain_src;
+static uint32_t chain_src_version;
+static int chain_src_accept_one;
+
+/* The sources: each given one parsed (its kind's form, chain_source.h), with its --chain-operator; none given: the
+ * settings store's (csrc.h), read only (the data folder is not locked yet: nothing is written). 0, or an exit
+ * status after saying why. */
+static int chain_sources(const gzp_options_t *o, gz_network network)
+{
+    char why[300];
+    int rc;
+    (void)network;
+    n_chain_src = 0;
+    if (o->n_chain_urls > GZP_CHAIN_SERVERS) {
+        fprintf(stderr, "gazpacho: from one to %d chain sources\n", GZP_CHAIN_SERVERS);
+        return GZP_EXIT_USAGE;
+    }
+    for (int i = 0; i < o->n_chain_urls; i++) {
+        gz_source_spec *s = &chain_src[i];
+        if (!gz_source_parse((gz_source_kind)o->chain_kinds[i], o->chain_urls[i], s, why, sizeof why)) {
+            /* the text is not repeated: a mistyped option could hold what should never be printed */
+            fprintf(stderr, "gazpacho: chain source %d (%s): %s\n", i + 1,
+                    gz_source_kind_name((gz_source_kind)o->chain_kinds[i]), why);
+            return GZP_EXIT_USAGE;
+        }
+        if (o->chain_operators[i]) {
+            if (s->operator_id[0] || !gz_operator_name_valid(o->chain_operators[i]) ||
+                strlen(o->chain_operators[i]) >= sizeof s->operator_id) {
+                fprintf(stderr, "gazpacho: --chain-operator %s: lowercase letters, digits, '.' and '-', once\n",
+                        o->chain_operators[i]);
+                return GZP_EXIT_USAGE;
+            }
+            snprintf(s->operator_id, sizeof s->operator_id, "%s", o->chain_operators[i]);
+        }
+        n_chain_src++;
+    }
+    if (n_chain_src) {
+        /* [DEVIATION] D-chainwire-4: one source on the command line stays allowed (tests, development); its
+         * limit is logged at the start and shown in the status */
+        chain_src_accept_one = n_chain_src == 1;
+        return 0;
+    }
+    rc = gzp_csrc_load(o->data_dir, o->network, chain_src, &n_chain_src, &chain_src_accept_one, &chain_src_version,
+                       why, sizeof why);
+    if (rc == 1) {
+        fprintf(stderr, "gazpacho: give a chain source (--chain-url, an Esplora server for %s; --chain-electrum; "
+                        "--chain-node) or --no-chain; none is saved in the settings\n", o->network);
+        return GZP_EXIT_USAGE;
+    }
+    if (rc != 0) {
+        fprintf(stderr, "gazpacho: the saved chain sources: %s\n", why);
+        return GZP_EXIT_DATA;
+    }
+    if (n_chain_src == 1 && !chain_src_accept_one) {
+        fprintf(stderr, "gazpacho: the saved chain sources have one source and its limit was not accepted\n");
+        return GZP_EXIT_DATA;
+    }
+    gzp_log("chain-sources from=settings count=%zu version=%u", n_chain_src, chain_src_version);
+    return 0;
+}
+
+/* The wallet scan's source: the person's own node when there is one (it checks everything itself and closes the
+ * one-server scan gap, docs/SLICES.md), else the first Esplora source, else the first. */
+static const gz_source_spec *scan_source(void)
+{
+    for (size_t i = 0; i < n_chain_src; i++)
+        if (chain_src[i].kind == GZ_SOURCE_OWN_NODE) return &chain_src[i];
+    for (size_t i = 0; i < n_chain_src; i++)
+        if (chain_src[i].kind == GZ_SOURCE_ESPLORA) return &chain_src[i];
+    return n_chain_src ? &chain_src[0] : NULL;
+}
 #ifdef GZP_TEST_BUILD
 #define DUMPING (opt.test_dump_journal)
 #else
@@ -106,7 +180,8 @@ static struct {
     const secp256k1_context *secp;
     gzw_network wnet;
     uint32_t burial;
-    const char *url;   /* the chain server the scan reads; NULL with no chain (the receive chain invented) */
+    const gz_source_spec *src;   /* the chain source the scan reads; NULL with no chain (the receive chain invented) */
+    gz_network net;
     int state;         /* 0 not opened yet, 1 open, -1 refused */
 } pw;
 static gzp_wport_t *payout_wport_get(void *ctx)
@@ -123,7 +198,7 @@ static gzp_wport_t *payout_wport_get(void *ctx)
             gzp_log("member-payout-wallet unavailable why=receive-mark");
             return NULL;
         }
-        if (pw.url) gzp_wport_scan_start(&wport, pw.url, 20);
+        if (pw.src) gzp_wport_scan_start_source(&wport, pw.src, pw.net, 20);
         else gzp_wport_invent_receive(&wport);
         gzp_log("member-payout-wallet opened");
         pw.state = 1;
@@ -1016,10 +1091,19 @@ int main(int argc, char **argv)
         lim.watches = (uint32_t)opt.test_chain_watches;
         lim.backlog = (size_t)opt.test_chain_backlog;
 #endif
-        if ((rc = gzp_chain_open(&chain, (const char *const *)opt.chain_urls,
-                                 (const char *const *)opt.chain_operators, (size_t)opt.n_chain_urls, network,
-                                 opt.chain_poll_ms, &lim)) != 0)
+        gzp_chain_opts_t copts;
+        memset(&copts, 0, sizeof copts);
+#ifdef GZP_TEST_BUILD
+        copts.absent_ms = (uint32_t)opt.test_chain_absent_ms;
+        copts.monitor_ms = (uint32_t)opt.test_chain_monitor_ms;
+#endif
+        if ((rc = chain_sources(&opt, network)) != 0) return rc;
+        if ((rc = gzp_chain_open_sources(&chain, chain_src, n_chain_src, network, opt.chain_poll_ms, &lim,
+                                         &copts)) != 0)
             return rc;
+        gzp_csrc_set_meta(&chain, chain_src_version, chain_src_accept_one, opt.n_chain_urls == 0);
+        if (n_chain_src == 1)
+            gzp_log("chain-one-source accepted=%d limit=\"%s\"", chain_src_accept_one, GZP_ONE_SOURCE_LIMIT);
     }
 
 #ifdef GZP_TEST_BUILD
@@ -1049,7 +1133,7 @@ int main(int argc, char **argv)
         /* The tip the chain open read, the first chain.tip. */
         if (chain.active && chain.have_tip) gzpc_tip(chain.tip.height, chain.tip.hash, GZ_CHAIN_OK);
         /* The export manifest's settings summary (12.3): counts and modes only. */
-        gzpd_program_settings(chain.active ? (size_t)opt.n_chain_urls : 0, !opt.no_interface);
+        gzpd_program_settings(chain.active ? n_chain_src : 0, !opt.no_interface);
     }
 #ifdef GZP_TEST_BUILD
     if (opt.test_diag_plant && !opt.test_dump_journal && !opt.test_diag_dump) gzpd_test_plant();
@@ -1219,7 +1303,7 @@ int main(int argc, char **argv)
             wport.mempool_min = gzp_chain_mempool_min;
             wport.mempool_ctx = &chain;
         }
-        if (chain.active) gzp_wport_scan_start(&wport, opt.chain_urls[0], 20);
+        if (chain.active) gzp_wport_scan_start_source(&wport, scan_source(), network, 20);
 #ifdef GZP_TEST_BUILD
         else gzp_wport_invent(&wport);
 #endif
@@ -1233,7 +1317,8 @@ int main(int argc, char **argv)
         pw.secp = secp;
         pw.wnet = wnet;
         pw.burial = ex.funding_burial;
-        pw.url = chain.active ? opt.chain_urls[0] : NULL;
+        pw.src = chain.active ? scan_source() : NULL;
+        pw.net = network;
         ex.payout_wport_get = payout_wport_get;
         ex.payout_wport_ctx = &pw;
     }

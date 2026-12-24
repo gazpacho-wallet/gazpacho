@@ -88,7 +88,8 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 # journal step 1 (#315): another build's snapshots, and the whole-snapshot mode (test builds only)
                 b"--test-layout-skew", b"--test-whole-snapshots",
                 b"--test-sign-delay-ms", b"--test-sign-outcome", b"--test-sign-tick-ms",
-                b"--test-chain-small", b"--test-chain-watches", b"--test-chain-backlog", b"--test-no-block-poll",
+                b"--test-chain-small", b"--test-chain-watches", b"--test-chain-backlog", b"--test-chain-absent-ms",
+                b"--test-chain-monitor-ms", b"--test-no-block-poll",
                 b"--test-regtest",
                 # the hostile-host suite (tests/hostile, THREAT-MODEL-2 section 5): the host withholds the result
                 b"--test-withhold-result", b"test-withhold-result dropped",

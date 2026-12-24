@@ -48,8 +48,11 @@ typedef struct {
     uint16_t interface_port;       /* 0: the default for the network */
     /* chain */
     int no_chain;
-    const char *chain_urls[GZP_MAX_CHAIN_URLS];
-    const char *chain_operators[GZP_MAX_CHAIN_URLS]; /* --chain-operator, per URL; NULL: from the host name */
+    /* the chain sources given on the command line, in order (D-chainwire-5): --chain-url (Esplora),
+     * --chain-electrum, --chain-node; none: the settings store's (csrc.h) */
+    const char *chain_urls[GZP_MAX_CHAIN_URLS];      /* each source's text (chain_source.h's form) */
+    int chain_kinds[GZP_MAX_CHAIN_URLS];             /* gz_source_kind */
+    const char *chain_operators[GZP_MAX_CHAIN_URLS]; /* --chain-operator, per source; NULL: from the host name */
     int n_chain_urls;
     uint32_t chain_poll_ms;
     int check_chain;               /* --check-chain: the start-up chain check, read-only, then stop */
@@ -78,6 +81,8 @@ typedef struct {
     int test_chain_watches;        /* the chain worker's watch set, if not 0 (FULL tests) */
     int test_chain_backlog;        /* the chain backlog, if not 0 (full-backlog tests) */
     int test_chain_small;          /* small chain worker queues (BUSY tests) */
+    int test_chain_absent_ms;      /* a source that went away is left out after MS (D-chainwire-3), if not 0 */
+    int test_chain_monitor_ms;     /* the chain sources' status is read every MS (csrc.h), if not 0 */
     int test_node_error_always;    /* ... in every incarnation (restart policy tests) */
     int test_node_error_on_command;/* a node error after the first incarnation handles this command code */
     int test_stop_at_restart;      /* SIGTERM to itself as an incarnation ends (a stop during a restart) */

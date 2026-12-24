@@ -3359,6 +3359,27 @@ Server `state`: `ok`, `catching_up`, `lagging`, `disagrees`, `unreachable`.
 - Every server the person adds, an own server and an own node included, has the operator **`you`**, one operator for all of them, whatever name it is given.
 - The chain view counts as two operators only when the agreeing servers include **at least one built-in server**, and at least two distinct operators in all (11.2, `agree`). So the person's own servers can add a second view, never replace the public one, and a session that adds servers cannot make a view of its own choosing trusted.
 
+#### 20.3.1 Chain sources, as built (D-chainwire-4 to D-chainwire-9; 2026-12-24, tentative)
+
+Built before 1.0.0's server calls: the chain sources are read and changed whole. A **source** is one of three kinds, each with its settings in one line of text, the same form the command line (`--chain-url`, `--chain-electrum`, `--chain-node`) and the settings store use (D-chainwire-5):
+
+| `kind` | `settings` | Notes |
+|---|---|---|
+| `esplora` | `URL[,operator=NAME]` | `https://`; `http://` to this machine only |
+| `electrum` | `HOST:PORT[,tls=on\|off][,pin=HEX][,operator=NAME]` | TLS on by default. `pin` is the SHA-256 of the key the server shows, 64 lowercase hex digits |
+| `own-node` | `HOST:PORT\|unix:/PATH,cookie=/PATH` or `…,user=NAME,password-file=/PATH`, `[,remote=yes][,tls=on][,operator=NAME]` | The person's Bitcoin Core node. Never a password: `password=` is refused with `bad_value`; the password is read from a file closed to others. A node on another machine only with `remote=yes` |
+
+**`GET`** adds to `chain` (D-chainwire-9): each server's `kind`, `behind` (blocks behind the highest tip read), `last_error` (plain words, or `null`), `settings` (the text above; a file is named by its path, never its contents), and for an Electrum server over TLS `key` (the key it showed, hex, or `null`) and `key_confirmed`. Server `state` gains `key_unconfirmed`, `key_changed`, `wrong_network` and `refused`; `catching_up` before the first read. `sources_disagree` (two sources show different blocks at one height, or the comparing backend says so; also a `chain` event), `compared` (two sources or more), `one_source` `{ "on", "accepted", "limit", "rule" }` with the plan's limit in words, `pending` (below, or `null`), and `start_uses` (`command_line` when the program was started with sources, which then win at the next start; `settings` otherwise). Every server the person set through this call has the operator `you` (above). `version` is the settings' version.
+
+**`PATCH`**, fresh sign-in: `{ "based_on_version", "chain": { "sources": [ { "kind", "settings" } ], "accept_one_source": true } }`, one to four sources, no source twice. One source only with `accept_one_source: true`, else `409 one_source_not_accepted` with `params.limit` and `params.rule` (D-chainwire-4: the plan, `docs/SLICES.md` "Chain sources", says one Esplora server "can hide or delay something"; it does not say whether one source is allowed on signet, so the safer choice asks). `listings`, `hosts` and `privacy` still answer `501 not_in_this_release`. Errors: `changed_elsewhere`, `bad_value` (`params.reason`, which never repeats the text sent), `unknown_field`, `missing_field`, `internal` (the settings could not be saved; nothing changed). The sources are saved at once (the next start uses them) and become the **pending** set:
+
+- **The change while factories are open (D-chainwire-6).** The sources in use keep answering every watch and deadline check until **every** new source has synced to the tip the wallet follows: its tip at or above that height, and its block at that height the same block. Then, at a moment when nothing waits on the old sources (no broadcast without its result), the new ones take over and every watch is set again on them. A new source that cannot be reached, is on another network, or shows a key not confirmed holds the change back, and `pending.why` says so; the old sources go on. `pending.state`: `syncing`, `held`, `ready`. A later `PATCH` replaces the pending set; one equal to the sources in use clears it.
+- Mainnet is refused for every kind; a source on another network than the program's is `wrong_network` and never used.
+
+**`POST /api/v1/settings/connections/chain/key`** (D-chainwire-7), fresh sign-in: `{ "address": "HOST:PORT", "key": "<64 hex>", "confirm_key": "<the same>" }`. An Electrum server over TLS is used only with a key the person confirmed: the first contact shows its key (`key_unconfirmed`), and a server that later shows another key is refused (`key_changed`) until the person confirms the new one, whatever a certificate authority says (the safer choice of D-electrum2-3). Only the key the server showed is accepted: `409 key_not_shown` otherwise; `confirm_mismatch`; `404 not_found` for no such source. The confirmed key is saved with the source, and the set with it becomes the pending set (above).
+
+**The strip (D-chainwire-8, [CRITICAL]).** The program has no built-in server list, so 11.2's `agree` cannot be reached: with two sources compared and agreeing the strip still says `one_source` (servers and operators counted honestly), `disagree` when they differ, `unreachable` when none answers. The owner settles whether sources given on the command line may stand in for built-in ones.
+
 ### 20.4 Application: `GET`/`PATCH /api/v1/settings/application` (1.0.0)
 
 | Field | Values | Notes |

@@ -1,0 +1,128 @@
+/*
+ * A chain source as a person names it: its kind (an Esplora server, an
+ * Electrum-protocol server, the person's own Bitcoin node), where it is, and
+ * how it proves who it is. One form for the command line, the program's
+ * settings store and the local API (D-chainwire-5), and the opening of an
+ * Electrum or own-node backend from it with its own transport.
+ *
+ * A source spec never holds a secret. The own node's credential is a file
+ * the program reads when it connects: the node's cookie file, or a file
+ * holding the rpcauth password (closed to other users), never the password
+ * itself: no password on a command line, in the environment, in the
+ * settings store, in an API answer or in a log line.
+ *
+ * The text form: an address, then options, each `key=value`, separated by
+ * commas (no spaces, no commas inside a value; paths absolute):
+ *
+ *   esplora   URL[,operator=NAME]
+ *   electrum  HOST:PORT[,tls=on|off][,pin=64HEX][,operator=NAME]
+ *   own-node  HOST:PORT|unix:/PATH,cookie=/PATH|user=NAME,password-file=/PATH
+ *             [,remote=yes][,tls=on][,operator=NAME]
+ */
+#ifndef GAZPACHO_CHAIN_SOURCE_H
+#define GAZPACHO_CHAIN_SOURCE_H
+
+#include "gazpacho/chain.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum gz_source_kind {
+  GZ_SOURCE_NONE = 0,
+  GZ_SOURCE_ESPLORA = 1,
+  GZ_SOURCE_ELECTRUM = 2,
+  GZ_SOURCE_OWN_NODE = 3
+} gz_source_kind;
+
+#define GZ_SOURCE_URL_MAX 200   /* GZ_ESPLORA_URL_MAX */
+#define GZ_SOURCE_PATH_MAX 256
+#define GZ_SOURCE_USER_MAX 64
+#define GZ_SOURCE_TEXT_MAX 1024 /* the longest text form */
+
+typedef struct gz_source_spec {
+  gz_source_kind kind;
+  char url[GZ_SOURCE_URL_MAX + 1];      /* esplora */
+  char host[GZ_HOST_MAX];               /* electrum, own node (empty with unix_path) */
+  uint16_t port;
+  char unix_path[108];                  /* own node */
+  bool tls;                             /* electrum: default on; own node: default off */
+  bool pinned;                          /* electrum: the confirmed key */
+  uint8_t pin[GZ_HASH_LEN];
+  char cookie_path[GZ_SOURCE_PATH_MAX]; /* own node: one of cookie_path, rpc_user */
+  char rpc_user[GZ_SOURCE_USER_MAX];
+  char password_file[GZ_SOURCE_PATH_MAX];
+  bool allow_remote;                    /* own node */
+  char operator_id[GZ_OPERATOR_MAX];    /* empty: from the host */
+} gz_source_spec;
+
+/* "esplora", "electrum", "own-node"; "none" otherwise. */
+const char *gz_source_kind_name(gz_source_kind k);
+/* Parses the three names above. */
+bool gz_source_kind_from_name(const char *name, gz_source_kind *out);
+
+/* Parses `text` (the form above) as a source of `kind`. On failure returns
+ * false and writes why, in plain words, to why[0..why_cap). Checks the form
+ * only: a host is put in canonical form and the rules the backends hold
+ * (plain TCP only on this machine, a remote node only with remote=yes) are
+ * checked again when it is opened. */
+bool gz_source_parse(gz_source_kind kind, const char *text, gz_source_spec *out, char *why, size_t why_cap);
+/* The text form of `s` (parsed back by gz_source_parse to the same spec).
+ * False if it does not fit. */
+bool gz_source_format(const gz_source_spec *s, char *out, size_t cap);
+/* Where it is, for people and logs: the URL, HOST:PORT or unix:/PATH. Never
+ * a credential. */
+void gz_source_address(const gz_source_spec *s, char *out, size_t cap);
+/* True if both name the same server (kind and address). */
+bool gz_source_same_server(const gz_source_spec *a, const gz_source_spec *b);
+
+/* ---- opening an Electrum or own-node source (libcurl builds only) ------- */
+
+typedef struct gz_source_options {
+  /* Own node: the lowest height whose history may be asked about (the
+   * wallet's birthday; gz_ownnode_config.history_floor). */
+  uint32_t history_floor;
+  /* Own node: the highest fee rate a broadcast may pay, sat/kvB (0: the
+   * backend's default). */
+  uint64_t max_fee_rate_sat_per_kvb;
+  /* Limit for each request; 0: the backend's default. */
+  uint32_t timeout_ms;
+  /* Electrum: a socks5h:// proxy (an onion host needs one); NULL: none. */
+  const char *proxy;
+  /* Least time between two requests (Electrum); 0: the backend's default. */
+  uint32_t min_interval_ms;
+} gz_source_options;
+
+/* One opened source's transport, owned. Zero it before the first use. */
+typedef struct gz_source_link {
+  gz_source_kind kind;
+  bool have_stream, have_rpc;
+  /* opaque storage for the transport (a gz_stream or a gz_rpc_transport) */
+  void *transport;
+} gz_source_link;
+
+/* Opens an Electrum or own-node source: its transport into *link and its
+ * backend into *out (free the backend with gz_chain_destroy, then the link
+ * with gz_source_close). An Esplora spec answers GZ_CHAIN_INVALID_ARG: the
+ * caller makes those with its own pacing (gz_esplora_create). Mainnet is
+ * refused for every kind. The own node's password file is read here, must be
+ * closed to other users, and is wiped from memory once the backend has its
+ * copy. Sends nothing. On failure writes why to why[0..why_cap), never with a
+ * secret in it. */
+gz_chain_result gz_source_open(const gz_source_spec *s, gz_network network, const gz_source_options *o,
+                               gz_source_link *link, gz_chain *out, char *why, size_t why_cap);
+/* From another thread: ends the wait in progress (Electrum; an own node's
+ * request runs to its time limit) and makes later calls fail at once until
+ * called again with `on` false. */
+void gz_source_interrupt(gz_source_link *link, bool on);
+void gz_source_close(gz_source_link *link);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* GAZPACHO_CHAIN_SOURCE_H */

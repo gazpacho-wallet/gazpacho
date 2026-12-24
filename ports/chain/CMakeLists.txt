@@ -18,7 +18,7 @@ endif()
 # watch.c is the watch engine; chainw.c runs it on the chain worker thread
 # (POSIX threads and a pipe).
 find_package(Threads REQUIRED)
-add_library(gazpacho_chain STATIC chain.c headers.c verify.c json.c esplora.c multi.c watch.c chainw.c)
+add_library(gazpacho_chain STATIC chain.c headers.c verify.c json.c esplora.c multi.c watch.c chainw.c source.c)
 target_include_directories(gazpacho_chain PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gazpacho_chain PUBLIC OpenSSL::Crypto Threads::Threads)
 target_compile_options(gazpacho_chain PRIVATE ${GZ_CHAIN_WARNINGS})
@@ -174,3 +174,18 @@ endif() # GZ_CHAIN_TESTS
 add_subdirectory(electrum)
 # The own-node backend: Bitcoin Core over JSON-RPC (its own directory, its own tests).
 add_subdirectory(ownnode)
+
+# A chain source opened from its settings (chain_source.h): the program's one way to open an Electrum or own-node
+# source. The parsing (source.c) is in gazpacho_chain and needs no libcurl.
+if(CURL_FOUND)
+  add_library(gazpacho_chain_source STATIC source_open.c)
+  target_link_libraries(gazpacho_chain_source PUBLIC gazpacho_chain_electrum_curl gazpacho_chain_ownnode_curl
+                        gazpacho_chain_curl)
+  target_compile_options(gazpacho_chain_source PRIVATE ${GZ_CHAIN_WARNINGS})
+endif()
+if(GZ_CHAIN_TESTS)
+  add_executable(chain_test_source tests/test_source.c)
+  target_link_libraries(chain_test_source PRIVATE gazpacho_chain_test_support)
+  target_compile_options(chain_test_source PRIVATE ${GZ_CHAIN_WARNINGS})
+  add_test(NAME chain_source COMMAND chain_test_source)
+endif()

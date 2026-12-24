@@ -109,6 +109,9 @@ typedef struct gzp_api {
     int64_t locked_since_at;
     char il_json[8192], il_kinds_json[1024], il_params[8192];
     char il_not_done[8192];          /* lock_not_done's params, "" while none */
+    /* the chain sources (api_chain.c) */
+    const char *data_dir;            /* where the settings store is written */
+    uint32_t chain_gen_seen;         /* the sources' status generation last told */
 } gzp_api_t;
 
 #define GZP_IL_WAKE_LEAD 36u         /* blocks (proposed, local-api.md 4.10 IL-8, IL-D8) */

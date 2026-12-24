@@ -64,6 +64,8 @@ int gzpc_http_op(const char *url, int post)
 }
 
 /* One chain.http's fields. */
+static uint64_t CALLS[2];   /* the call number last given, by kind of client (atomic) */
+
 typedef struct {
     int client, op, result, have_status, have_size, have_server;
     uint64_t status, latency, size, server, call;
@@ -188,7 +190,11 @@ static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *
     h.latency = t1 >= t0 ? t1 - t0 : 0;
     h.have_size = r == GZ_HTTP_OK && resp;
     h.size = h.have_size ? resp->len : 0;
-    h.call = __atomic_add_fetch(&t->calls, 1, __ATOMIC_RELAXED);
+    /* one numbering per kind of client for the whole run: the chain's clients are several (the worker's, the
+     * loop's, the sources' status probes, and new ones after a change of sources, csrc.h), and no two requests
+     * of one kind share a number */
+    h.call = __atomic_add_fetch(&CALLS[t->client == GZPC_CLIENT_WALLET], 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&t->calls, h.call, __ATOMIC_RELAXED);
     for (size_t i = 0; req->url && i < t->n_bases; i++) {
         const char *b = t->bases[i];
         size_t bl = b ? strlen(b) : 0;

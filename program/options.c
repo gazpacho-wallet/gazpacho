@@ -17,6 +17,7 @@
 
 #include "gzp.h"
 #include "gazpacho/funding.h"
+#include "gazpacho/chain_source.h"
 
 static const char *log_name = "gazpacho";
 
@@ -121,9 +122,13 @@ void gzp_usage(void)
         "  --connect KEY@ADDR:PORT       member: the host's key (66 hex) and numeric address\n"
         "  --interface-port PORT         the local interface's port\n"
         "  --no-interface                no local interface\n"
-        "  --chain-url URL               an Esplora chain server (https); --no-chain for none. Up to 4,\n"
-        "                                compared with each other (servers of different operators)\n"
-        "  --chain-operator NAME         who runs the --chain-url just before (default: from its host name)\n"
+        "  --chain-url URL               an Esplora chain server (https); --no-chain for none. Up to 4 chain\n"
+        "                                sources of any kind, compared (sources of different operators)\n"
+        "  --chain-electrum HOST:PORT[,tls=on|off][,pin=HEX]   an Electrum server (TLS: its key confirmed)\n"
+        "  --chain-node HOST:PORT|unix:/PATH,cookie=/PATH|user=NAME,password-file=/PATH   your own node\n"
+        "                                (never a password on the command line); no source given: the\n"
+        "                                chain sources saved in the settings (DIR/chain-sources)\n"
+        "  --chain-operator NAME         who runs the chain source just before (default: from its host name)\n"
         "  --chain-poll-ms MS            how often to ask for the chain tip (default 60000)\n"
         "  --name LABEL                  label for output lines (default: the role)\n"
         "  --check-chain                 check the chain server (read-only) and stop\n"
@@ -157,6 +162,8 @@ void gzp_usage(void)
         "  --test-chain-small            small chain worker queues (16 watches, 32 requests)\n"
         "  --test-chain-watches N        a chain worker that holds N watches (fewer than the node may ask)\n"
         "  --test-chain-backlog N        a chain backlog of N requests\n"
+        "  --test-chain-absent-ms MS     a chain source that went away is left out after MS (default 120000)\n"
+        "  --test-chain-monitor-ms MS    the chain sources' status read every MS (default 15000)\n"
         "  --test-stop-at-restart        a SIGTERM to itself as an incarnation ends\n"
         "  --test-engines N              test engines in the node, 0 to 2 (default 1)\n"
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
@@ -351,6 +358,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-chain-small")) { o->test_chain_small = 1; takes = 0; }
         else if (!strcmp(a, "--test-chain-watches")) { ok = num(val, 1, 256, &v); o->test_chain_watches = (int)v; }
         else if (!strcmp(a, "--test-chain-backlog")) { ok = num(val, 1, 1024, &v); o->test_chain_backlog = (int)v; }
+        else if (!strcmp(a, "--test-chain-absent-ms")) { ok = num(val, 100, 3600000, &v); o->test_chain_absent_ms = (int)v; }
+        else if (!strcmp(a, "--test-chain-monitor-ms")) { ok = num(val, 50, 3600000, &v); o->test_chain_monitor_ms = (int)v; }
         else if (!strcmp(a, "--test-stop-at-restart")) { o->test_stop_at_restart = 1; takes = 0; }
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
         else if (!strcmp(a, "--test-diag-dump")) { o->test_diag_dump = 1; takes = 0; }
@@ -403,12 +412,18 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             o->have_connect = ok;
         }
         else if (!strcmp(a, "--interface-port")) { ok = num(val, 1, 65535, &v); o->interface_port = (uint16_t)v; }
-        else if (!strcmp(a, "--chain-url")) {
+        else if (!strcmp(a, "--chain-url") || !strcmp(a, "--chain-electrum") || !strcmp(a, "--chain-node")) {
+            /* checked when the program starts (main.c, chain_source.h's form) */
             ok = o->n_chain_urls < GZP_MAX_CHAIN_URLS;
-            if (ok) o->chain_urls[o->n_chain_urls++] = val;
+            if (ok) {
+                o->chain_kinds[o->n_chain_urls] = !strcmp(a, "--chain-url")        ? GZ_SOURCE_ESPLORA
+                                                  : !strcmp(a, "--chain-electrum") ? GZ_SOURCE_ELECTRUM
+                                                                                   : GZ_SOURCE_OWN_NODE;
+                o->chain_urls[o->n_chain_urls++] = val;
+            }
         }
         else if (!strcmp(a, "--chain-operator")) {
-            /* Names who runs the --chain-url just before it, for the
+            /* Names who runs the chain source just before it, for the
              * comparing backend: servers of one operator count once. */
             ok = o->n_chain_urls > 0 && !o->chain_operators[o->n_chain_urls - 1];
             if (ok) o->chain_operators[o->n_chain_urls - 1] = val;
@@ -635,16 +650,24 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
     }
 #endif
     if (o->no_chain && o->n_chain_urls) {
-        fprintf(stderr, "gazpacho: --no-chain and --chain-url together\n");
+        fprintf(stderr, "gazpacho: --no-chain and a chain source together\n");
         return GZP_EXIT_USAGE;
     }
     if (o->check_chain && o->no_chain) {
-        fprintf(stderr, "gazpacho: --check-chain needs --chain-url\n");
+        fprintf(stderr, "gazpacho: --check-chain needs a chain source\n");
         return GZP_EXIT_USAGE;
     }
     if (!o->no_chain && o->n_chain_urls == 0) {
-        fprintf(stderr, "gazpacho: give --chain-url (an Esplora server for %s) or --no-chain\n", o->network);
-        return GZP_EXIT_USAGE;
+        /* no source and no --no-chain: the settings store's (csrc.h), read and checked at the start (main.c);
+         * without one, refused here */
+        char path[4200];
+        struct stat sb;
+        int k = o->data_dir ? snprintf(path, sizeof path, "%s/chain-sources", o->data_dir) : -1;
+        if (k < 0 || (size_t)k >= sizeof path || lstat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) {
+            fprintf(stderr, "gazpacho: give a chain source (--chain-url, an Esplora server for %s; --chain-electrum; "
+                            "--chain-node) or --no-chain; none is saved in the settings\n", o->network);
+            return GZP_EXIT_USAGE;
+        }
     }
     if (o->no_interface && o->interface_port) {
         fprintf(stderr, "gazpacho: --no-interface and --interface-port together\n");

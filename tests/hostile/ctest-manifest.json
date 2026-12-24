@@ -21,6 +21,22 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_chain_sources": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/program/chain_sources.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/chain_sources"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 300.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_claim_oracle": {
    "command": [
     "${PYTHON}",

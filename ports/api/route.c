@@ -124,6 +124,14 @@ static const field S_SETTINGS_APP[] = {
     {"units", 0, 0}, {"fiat", 0, 0}, {"theme", 0, 0}, {"language", 0, 0}, {"sign_out_after_idle_s", 0, 0},
     {"interface", 0, 0}, {"hosting_place_on_phones", 0, 0}, {NULL, 0, 0}};
 
+/* The chain sources (20.3; D-chainwire-9): `chain` alone is built; the scope's other fields are accepted so that
+ * the call answers them 501 not_in_this_release. Type 0: any. */
+static const field S_CONNECTIONS[] = {{"based_on_version", T_INT, 1}, {"chain", T_OBJ, 0}, {"listings", 0, 0},
+                                      {"hosts", 0, 0}, {"privacy", 0, 0}, {NULL, 0, 0}};
+/* An Electrum server's key, confirmed by the person (D-chainwire-7): the key shown, repeated. */
+static const field S_CHAIN_KEY[] = {{"address", T_STR, 1}, {"key", T_STR, 1}, {"confirm_key", T_STR, 1},
+                                    {NULL, 0, 0}};
+
 #define S1(m, p, h, call, fl, sc, q) {m, p, R_S1, h, call, fl, sc, q}
 #define RES(m, p, rel) {m, p, rel, H_RESERVED, 0, 0, NULL, NULL}
 
@@ -280,7 +288,9 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/settings/watching/towers/check", R_100),
     RES(M_PATCH, "/api/v1/settings/watching/towers/{x}", R_100),
     RES(M_DELETE, "/api/v1/settings/watching/towers/{x}", R_100),
-    RES(M_PATCH, "/api/v1/settings/connections", R_100),
+    S1(M_PATCH, "/api/v1/settings/connections", H_CALL, GZ_API_C_CONNECTIONS_PATCH, F_FRESH, S_CONNECTIONS, NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/key", H_CALL, GZ_API_C_CHAIN_KEY_CONFIRM, F_FRESH, S_CHAIN_KEY,
+       NULL),
     RES(M_POST, "/api/v1/settings/connections/servers", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/servers/{x}", R_100),
     RES(M_POST, "/api/v1/settings/connections/check", R_100),
