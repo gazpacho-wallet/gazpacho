@@ -886,5 +886,6 @@ s3d-cap-ignored ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by =
 s3d-cap-always ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by = in->tower_cap; ## if (in->tower_cap) by = in->tower_cap;
 s3d-return-unarmed ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!d.penalty_duty) return 0;
 s3d-return-no-duty ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!armed) return 0;
+# survivor: s3d-return-no-duty equivalent: with no penalty duty gz_xd_duty leaves watch_by 0, so the next line's watch_by > tip refuses too (test_exit_drain's hostile case asserts the refusal); the duty check is kept as the belt to its braces
 s3d-return-uncovered ## exit_drain.c ## return d.watch_by > in->tip; ## return 1;
 s3d-return-at-tip ## exit_drain.c ## return d.watch_by > in->tip; ## return d.watch_by >= in->tip;

@@ -264,7 +264,7 @@ static void hostile(void)
     gz_xd_in_t lapsed = input(TIP, TIP, DIST_SAT);
     CHECK(!gz_xd_may_credit(&c, &lapsed, 1));
     gz_xd_chan_t still = chan(0, 0, 0, 0, 0);                         /* asked with no payment on it: fail closed */
-    CHECK(!gz_xd_may_credit(&still, &in, 1));                          /* Kills s3d-return-no-duty. */
+    CHECK(!gz_xd_may_credit(&still, &in, 1));    /* s3d-return-no-duty survives as equivalent (watch_by 0) */
     in.output_spent = 1;
     CHECK(!gz_xd_may_credit(&c, &in, 1));
     in.output_spent = 0;
