@@ -177,10 +177,10 @@ static gz_stream_result sc_open(void *ctx, const gz_stream_target *to, uint32_t 
     }
     return rc == CURLE_OPERATION_TIMEDOUT ? GZ_STREAM_E_TIMEOUT : GZ_STREAM_E_CONNECT;
   }
+  uint8_t got[GZ_HASH_LEN];
+  bool have = tls && leaf_key_hash(e, got);
   if (to->pinned) {
     /* the key read back from this very handshake decides */
-    uint8_t got[GZ_HASH_LEN];
-    bool have = leaf_key_hash(e, got);
     if (!have || memcmp(got, to->pin, GZ_HASH_LEN) != 0) {
       curl_easy_cleanup(e);
       if (have && seen != NULL && seen_key != NULL) {
@@ -189,6 +189,10 @@ static gz_stream_result sc_open(void *ctx, const gz_stream_target *to, uint32_t 
       }
       return GZ_STREAM_E_CERT;
     }
+  }
+  if (have && seen != NULL && seen_key != NULL) {
+    memcpy(seen_key, got, GZ_HASH_LEN);
+    *seen = true;
   }
   *conn = e;
   return GZ_STREAM_OK;

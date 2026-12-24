@@ -58,9 +58,10 @@ typedef struct gz_stream_target {
  *
  * open: connects to the target within timeout_ms, with TLS if to->tls and
  *   the certificate rule of gz_stream_target. On GZ_STREAM_OK *conn is a
- *   handle for the other calls. On GZ_STREAM_E_CERT nothing was sent, and
- *   if the server's public key could be read, its SHA-256 is in seen_key
- *   and *seen is true (to show the person, who may confirm it as the pin).
+ *   handle for the other calls. On GZ_STREAM_E_CERT nothing was sent. On
+ *   GZ_STREAM_OK with TLS, and on GZ_STREAM_E_CERT, if the server's public
+ *   key could be read, its SHA-256 is in seen_key and *seen is true (to
+ *   show the person, who may confirm it as the pin).
  * write: sends all `len` bytes within timeout_ms, or fails.
  * read: waits at most timeout_ms for bytes, then writes between 1 and `cap`
  *   of them to buf and sets *got. GZ_STREAM_E_TIMEOUT if none came,
@@ -190,8 +191,10 @@ typedef struct gz_electrum_state {
   uint64_t polled;
   /* the held header chain: heights held_base..held_top */
   uint32_t held_base, held_top;
-  /* the last connection attempt's certificate was refused; cert_seen holds
-   * the SHA-256 of the public key the server showed, if it could be read */
+  /* cert_refused: the last connection attempt's certificate was refused.
+   * cert_seen_known: cert_seen holds the SHA-256 of the public key the server
+   * showed on that attempt (refused, or accepted over TLS), to show the
+   * person and to pin on first use */
   bool cert_refused;
   bool cert_seen_known;
   uint8_t cert_seen[GZ_HASH_LEN];

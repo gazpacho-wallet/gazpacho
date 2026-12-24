@@ -26,6 +26,10 @@ if(GZ_CHAIN_TESTS)
   target_link_libraries(chain_test_electrum PRIVATE gazpacho_chain_electrum_fake)
   target_compile_options(chain_test_electrum PRIVATE ${GZ_CHAIN_WARNINGS})
   add_test(NAME chain_electrum COMMAND chain_test_electrum)
+  # The same binary's lying, stalling and refused servers as a case of the
+  # hostile suite (tests/hostile/ctest-manifest.json lists it).
+  add_test(NAME hostile_electrum_servers COMMAND chain_test_electrum hostile)
+  set_tests_properties(hostile_electrum_servers PROPERTIES LABELS "hostile" TIMEOUT 300)
 
   # The reply parser against arbitrary bytes (the project's fuzz pattern:
   # a plain driver as a CTest test, libFuzzer with -DGZ_LIBFUZZER=ON).

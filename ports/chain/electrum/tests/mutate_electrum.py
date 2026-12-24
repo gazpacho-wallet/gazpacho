@@ -140,6 +140,7 @@ MUTANTS = [
     # piece 2: certificates
     ("el2-cert-refused", E, "  if (sr == GZ_STREAM_E_CERT) {", "  if (0) {"),
     ("el2-cert-seen", E, "    el->cert_seen_known = seen_ok;\n", ""),
+    ("el2-cert-seen-ok", E, "  el->cert_seen_known = to.tls && seen_ok; /* Kills el2-cert-seen-ok. */", "  el->cert_seen_known = false;"),
     # piece 2: the headers parser
     ("pa2-headers-len", P, "    if (tok_len(t) != (size_t)n * 2 * GZ_HEADER_LEN) return GZ_EL_LIST_MALFORMED;\n", ""),
     ("pa2-headers-list-count", P, "    if (a->size != n) return GZ_EL_LIST_MALFORMED;\n", ""),

@@ -311,8 +311,11 @@ static gz_chain_result el_connect_steps(electrum *el) {
     return GZ_CHAIN_BAD_PROOF;
   }
   if (sr != GZ_STREAM_OK) return GZ_CHAIN_UNREACHABLE;
+  /* the key of an accepted TLS server is kept too, for the person to pin
+   * on first use (D-electrum2-3) */
   el->cert_refused = false;
-  el->cert_seen_known = false;
+  el->cert_seen_known = to.tls && seen_ok; /* Kills el2-cert-seen-ok. */
+  memcpy(el->cert_seen, seen, GZ_HASH_LEN);
   el->conn = conn;
   el->rx_len = 0;
   el->consumed = 0;

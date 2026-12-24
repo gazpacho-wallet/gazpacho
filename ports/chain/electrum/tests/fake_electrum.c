@@ -817,6 +817,10 @@ static gz_stream_result fe_open(void *ctx, const gz_stream_target *to, uint32_t 
     s->tip_sub = false;
     s->close_now = false;
     s->connections++;
+    if (to->tls) {
+      memcpy(seen_key, s->key, GZ_HASH_LEN);
+      *seen = true;
+    }
     *conn = s;
     return GZ_STREAM_OK;
   }

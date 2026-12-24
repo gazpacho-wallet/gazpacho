@@ -1625,6 +1625,8 @@ static void test_certs(test_state *T) {
   CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
   CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
   CHECK(gz_electrum_get_state(&c, &es) && !es.cert_refused);
+  /* an accepted server's key is reported too, to pin on first use; Kills el2-cert-seen-ok */
+  CHECK(es.cert_seen_known && memcmp(es.cert_seen, F.a.key, GZ_HASH_LEN) == 0);
   /* the server's key changes (the certificate now valid under the trust
    * store): refused until the person confirms the new one */
   F.a.key[5] ^= 1;
@@ -1633,6 +1635,19 @@ static void test_certs(test_state *T) {
   CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
   CHECK(gz_electrum_get_state(&c, &es) && es.cert_refused && memcmp(es.cert_seen, F.a.key, GZ_HASH_LEN) == 0);
   gz_chain_destroy(&c);
+
+  /* plain TCP to this machine: no key to report */
+  setup();
+  base_cfg(&cfg, "localhost", "op-l");
+  cfg.tls = false;
+  fe_server_free(&F.a);
+  fe_server_init(&F.a, &F.w, "localhost", 0, 6);
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(gz_electrum_get_state(&c, &es) && !es.cert_refused && !es.cert_seen_known);
+  gz_chain_destroy(&c);
+  base_cfg(&cfg, "a.example", "op-a");
+  cfg.cert_pinned = true;
 
   /* a pin without TLS is a configuration error */
   cfg.tls = false;
@@ -1724,11 +1739,18 @@ static void test_parse_headers(test_state *T) {
   CHECK(headers_of("[]", 4, &n, out) == GZ_EL_LIST_MALFORMED);
 }
 
-int main(void) {
+/* With the argument "hostile": only the lying, stalling and refused-server
+ * cases (ctest hostile_electrum_servers); with none: every test. */
+int main(int argc, char **argv) {
   test_state st = {0, 0, 0}, *T = &st;
+  bool all = argc < 2;
+  if (!all && (argc != 2 || strcmp(argv[1], "hostile") != 0)) {
+    fprintf(stderr, "usage: chain_test_electrum [hostile]\n");
+    return 2;
+  }
   gz_network_allow_regtest(true);
-  RUN(test_normal_sync);
-  RUN(test_multi_agrees);
+  if (all) RUN(test_normal_sync);
+  if (all) RUN(test_multi_agrees);
   RUN(test_hides_spend);
   RUN(test_hides_coin);
   RUN(test_wrong_merkle);
@@ -1736,21 +1758,21 @@ int main(void) {
   RUN(test_oversize);
   RUN(test_malformed);
   RUN(test_stall);
-  RUN(test_reconnect);
+  if (all) RUN(test_reconnect);
   RUN(test_reorg);
-  RUN(test_packages);
-  RUN(test_config);
-  RUN(test_parse_fee);
-  RUN(test_parse_status);
+  if (all) RUN(test_packages);
+  if (all) RUN(test_config);
+  if (all) RUN(test_parse_fee);
+  if (all) RUN(test_parse_status);
   RUN(test_each_check);
-  RUN(test_parse_history);
+  if (all) RUN(test_parse_history);
   RUN(test_coin_lies);
   RUN(test_many_scripts);
   RUN(test_chain_lies);
   RUN(test_certs);
-  RUN(test_error_forms);
-  RUN(test_parse_headers);
+  if (all) RUN(test_error_forms);
+  if (all) RUN(test_parse_headers);
   fe_server_free(&F.a);
   fe_server_free(&F.b);
-  TEST_MAIN_END("chain_electrum");
+  TEST_MAIN_END(all ? "chain_electrum" : "hostile_electrum_servers");
 }
