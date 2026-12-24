@@ -6,6 +6,7 @@ complete text of the project's documents. Nothing is typed into the page by hand
 it is generated from the Markdown files, so it cannot drift from them.
 
     python tools/build-handbook.py
+    python tools/build-handbook.py --inputs   # the files the page is built from
 
 Requires the "markdown" package. The output needs no server; open it from disk.
 """
@@ -214,5 +215,16 @@ def main():
     io.open(OUT, "w", encoding="utf-8", newline="\n").write(page)
     print("handbook.html built: %d chapters, %d sections, %d KB" % (len(CHAPTERS), total, len(page) // 1024))
 
+def inputs():
+    """Every file the page depends on: each chapter, this script and its pinned renderer.
+    CI's "handbook up to date" compares the page strictly on any pull request or merge
+    group that changes one of them (docs/notes/ci.md, "The handbook")."""
+    return [rel for _, rel, _ in CHAPTERS] + ["tools/build-handbook.py", "tools/handbook-requirements.txt"]
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--inputs"]:
+        print("\n".join(inputs()))
+    elif sys.argv[1:]:
+        sys.exit("usage: build-handbook.py [--inputs]")
+    else:
+        main()
