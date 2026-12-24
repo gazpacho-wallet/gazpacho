@@ -24,6 +24,7 @@
 #include "api_lobby.h"
 #include "api_close.h"
 #include "api_recover.h"
+#include "disc.h"
 
 static const char *jstr(const gz_json *b, const char *k)
 {
@@ -583,6 +584,7 @@ static void list_page(gzp_api_t *a, gz_jw *w, uint32_t kind)
             if (kind == GZ_VIEW_LOBBY) gzp_api_lobby_json(a, w, &a->view.obj[i], 1);
             else gzp_api_host_lobby_json(a, w, &a->view.obj[i], 1);
         }
+    if (kind == GZ_VIEW_LOBBY) gzp_disc_items(a->disc, w);   /* found by listing (disc.h; local-api.md 21) */
     gz_jw_end_arr(w);
     gz_jw_knull(w, "next_cursor");
     gz_jw_end_obj(w);
@@ -726,7 +728,8 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         list_page(a, w, GZ_VIEW_HOST_LOBBY);
         return 200;
     case GZ_API_C_LOBBY:
-        if (!(o = gzp_api_find(a, GZ_VIEW_LOBBY, c->path_id))) return not_found(err);
+        if (!(o = gzp_api_find(a, GZ_VIEW_LOBBY, c->path_id)))
+            return gzp_disc_item(a->disc, c->path_id, w) ? 200 : not_found(err);
         gzp_api_lobby_json(a, w, o, 0);
         return 200;
     case GZ_API_C_HOST_LOBBY:
@@ -742,6 +745,8 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         }
         put(&x, 12, key, 33);
         put(&x, 14, addr, strlen(addr));
+        if (c->phase != GZ_API_PHASE_CHECK && gzp_disc_add_host(a->disc, key, addr, 1) == 0)
+            gzp_disc_ask_now(a->disc, key);   /* polled, chosen, and asked now (disc.h) */
         return send(a, c, GZ_CMD_LOBBY_QUERY, &x, 0, err);
     case GZ_API_C_JOIN: {
         gz_bytes_t v, all;

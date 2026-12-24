@@ -299,6 +299,8 @@ typedef struct {
     uint8_t n_lst;
     gz_disc_pend_t lst[GZ_DISC_ASK_PENDING];
     uint8_t chosen;                /* the user added this host by hand (M-2): its listings go in as DIRECT | CHOSEN */
+    uint64_t person_ms;            /* the last index request the person started (gz_disc_ask_index_now) */
+    uint8_t person_ever;
 } gz_disc_ask_node_t;
 
 typedef struct {
@@ -314,6 +316,14 @@ gz_disc_err_t gz_disc_asker_init(gz_disc_asker_t *a, const gz_disc_ctx_t *ctx);
  * `profiles` 0 means every profile (record 3 absent). */
 gz_disc_err_t gz_disc_ask_index(gz_disc_asker_t *a, const uint8_t node[33], uint8_t profiles, uint64_t now_ms,
                                 uint8_t *out, size_t cap, size_t *len);
+/* The same for a query the person starts (local-api.md 21: at most once
+ * per 10 s per host, that API's own limit). DQ2's limits are for the
+ * asker's own polls: this request neither waits for them nor counts in
+ * them. A request already pending to the node, F3's quiet time, or a
+ * person's request to it under 10 s ago: GZ_DISC_E_RATE. */
+#define GZ_DISC_PERSON_MS 10000u
+gz_disc_err_t gz_disc_ask_index_now(gz_disc_asker_t *a, const uint8_t node[33], uint8_t profiles, uint64_t now_ms,
+                                    uint8_t *out, size_t cap, size_t *len);
 /* A lobby_index from `node` (the connection's BOLT 8 key). Q1 and Q5: a
  * request to that node pending and under 30 s; the index decodes within 640
  * bytes; its chain is the request's, its host key the node's, its signature

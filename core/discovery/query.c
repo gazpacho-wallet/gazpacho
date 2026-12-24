@@ -970,6 +970,37 @@ gz_disc_err_t gz_disc_ask_index(gz_disc_asker_t *a, const uint8_t node[33], uint
     return GZ_DISC_OK;
 }
 
+gz_disc_err_t gz_disc_ask_index_now(gz_disc_asker_t *a, const uint8_t node[33], uint8_t profiles, uint64_t now_ms,
+                                    uint8_t *out, size_t cap, size_t *len)
+{
+    gz_disc_ask_node_t *x;
+    gz_disc_index_req_t q;
+    gz_disc_err_t e;
+    if (!a || !node || !out || !len) return GZ_DISC_E_ARGUMENT;
+    *len = 0;
+    if (profiles & 0xf8u) return GZ_DISC_E_ARGUMENT;
+    gz_disc_asker_tick(a, now_ms);
+    x = node_find(a, node);
+    if (x && (x->idx_pending || x->quiet_until_ms > now_ms ||
+              (x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))
+        return GZ_DISC_E_RATE;
+    memset(&q, 0, sizeof q);
+    memcpy(q.chain, a->ctx.chain, 32);
+    q.profiles = profiles;
+    q.has_profiles = profiles != 0;
+    if ((e = gz_disc_index_req_build(&q, out, cap, len)) != GZ_DISC_OK) return e;
+    if (!x && !(x = node_new(a, node, now_ms))) {
+        *len = 0;
+        return GZ_DISC_E_RATE;
+    }
+    x->idx_pending = 1;
+    x->idx_at_ms = now_ms;
+    memcpy(x->idx_chain, a->ctx.chain, 32);
+    x->person_ms = now_ms;
+    x->person_ever = 1;
+    return GZ_DISC_OK;
+}
+
 gz_disc_err_t gz_disc_on_index(gz_disc_asker_t *a, const uint8_t node[33], const uint8_t *records, size_t n,
                                uint32_t tip, uint64_t now_ms, gz_disc_entry_hint_t hints[GZ_DISC_ENTRIES_MAX],
                                size_t *n_hints)
