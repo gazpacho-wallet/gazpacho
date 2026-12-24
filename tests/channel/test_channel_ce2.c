@@ -283,7 +283,11 @@ static void ce2_read(void)
     cover_on = 1;
     /* on the host's engine (the wrong direction), even with cover terms there */
     S.host.e->cfg.covered = t_covered;
-    CHECK(gz_che_rung_sigs(S.host.e, &m, &kept) == GZ_CHE_E_REFUSED);   /* Kills ce2-rs-direction */
+    CHECK(gz_che_rung_sigs(S.host.e, &m, &kept) == GZ_CHE_E_REFUSED);
+    /* a stale number there is refused too, not ignored: the direction comes first */
+    b = m;
+    b.n = S.host.e->p.other_n + 1;
+    CHECK(gz_che_rung_sigs(S.host.e, &b, &kept) == GZ_CHE_E_REFUSED);   /* Kills ce2-rs-direction */
     S.host.e->cfg.covered = NULL;
     /* the member's check itself refuses another commitment's txid (the engine asks first, too) */
     {
