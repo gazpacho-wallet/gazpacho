@@ -359,4 +359,4 @@ net-disc-host-kinds	ports/net/peers.c	return kind == 129u || kind == 133u;	retur
 net-disc-member-kinds	ports/net/peers.c	if (c->outbound) return kind == 131u || kind == 135u;	if (c->outbound) return kind >= 129u;
 net-disc-need-bit	ports/net/peers.c	if (!p->cfg.disc_kinds || !c->peer_disc) return 0;	if (!p->cfg.disc_kinds) return 0;
 net-disc-need-on	ports/net/peers.c	if (!p->cfg.disc_kinds || !c->peer_disc) return 0;	if (!c->peer_disc) return 0;
-net-disc-count	ports/net/peers.c	            if (count_ignored(p, c)) deliver(p, c, &env, 0);	            deliver(p, c, &env, 0);
+net-disc-count	ports/net/peers.c	            if (count_ignored(p, c)) deliver(p, c, &env, 0);\n            else own_emit(p, &f, GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_NONE);	            deliver(p, c, &env, 0);
