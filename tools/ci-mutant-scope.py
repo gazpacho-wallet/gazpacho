@@ -151,7 +151,8 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.M)
 def configure(src, build, deps, options):
     q = os.path.join(build, ".cmake", "api", "v1", "query")
     os.makedirs(q)
-    open(os.path.join(q, "codemodel-v2"), "w").close()
+    for kind in ("codemodel-v2", "cmakeFiles-v1"):
+        open(os.path.join(q, kind), "w").close()
     cmd = ["cmake", "-S", src, "-B", build] + options
     if deps:
         for name in ("secp256k1-zkp", "utf8proc"):
@@ -165,9 +166,91 @@ def configure(src, build, deps, options):
         sys.exit("configure failed:\n" + (r.stdout + r.stderr)[-3000:])
 
 
+def tracked(src):
+    """Every file git tracks in SOURCE-DIR (the derivation needs the folders that exist)."""
+    r = subprocess.run(["git", "-C", src, "ls-files"], capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        sys.exit("git ls-files failed in %s: the scope needs the tracked files" % src)
+    return r.stdout.splitlines()
+
+
+def classifier(src):
+    """tools/ci-changes.py of SOURCE-DIR, for its rules (run_all, DOCS)."""
+    spec = importlib.util.spec_from_file_location("ci_changes", os.path.join(src, "tools", "ci-changes.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def code_text(path):
+    """The part of a tools/ file that can name another file at run time: for Python, its names and its
+    string literals other than docstrings (comments and docstrings dropped); for a shell script, its lines
+    less comment lines; for anything else (data: .txt, .json), nothing."""
+    import io
+    import tokenize
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+    if path.endswith(".py") or text.startswith("#!/usr/bin/env python"):
+        keep, prev = [], tokenize.NEWLINE
+        words = {tokenize.NAME, tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", tokenize.STRING)}
+        statement_start = (tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING)
+        try:
+            for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+                docstring = tok.type == tokenize.STRING and prev in statement_start
+                if tok.type in words and not docstring:
+                    keep.append(tok.string)
+                if tok.type not in (tokenize.COMMENT, tokenize.NL):
+                    prev = tok.type
+        except (tokenize.TokenError, SyntaxError):
+            return text   # unreadable as Python: every word counts
+        return "\n".join(keep)
+    if path.endswith(".sh") or text.startswith("#!"):
+        return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    return ""
+
+
+def tool_closure(src, seeds, files):
+    """The tracked tools/ files the SEEDS depend on: every tools/ file whose name (or, for a Python module,
+    whose module name as a word) appears in the code of a seed or of a file already found (code_text: names
+    and string literals, not comments or docstrings), followed to the end."""
+    tools = [p for p in files if p.startswith("tools/")]
+    found, todo, seen = set(), list(seeds), set()
+    while todo:
+        p = todo.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        if p.startswith("tools/"):
+            found.add(p)
+        text = code_text(os.path.join(src, p))
+        for t in tools:
+            if t in seen:
+                continue
+            name = os.path.basename(t)
+            stem = name[:-3] if name.endswith(".py") else None
+            if name in text or (stem and stem.isidentifier() and re.search(r"\b%s\b" % re.escape(stem), text)):
+                todo.append(t)
+    return found
+
+
 def derive(src, deps=None):
-    """{suite: sorted folders}, from CMake's target graph."""
+    """{suite: {"folders": [...], "files": [...]}, "none": {...}}, from CMake's target graph.
+
+    A suite's folders: the folders of every file its test targets compile or include, of the files its tool
+    hands its tests and of the tool's Python tests, every folder of the include folders of those targets
+    (and their subfolders: a header added there could be found first by an #include), and its mutant list's
+    folder and the list's .d folder. Its files: the tools/ files its tool, its mutants' tools/ targets and its
+    Python tests name (tools/ is matched file by file, never as a folder), and the files CMake reads while
+    configuring that are not CMake code (CMake code runs every suite). "none": the tracked folders outside
+    docs/, spec/, specs/, tools/ and .github/ that no suite needs, and the tools/ files no suite needs and
+    that do not run every suite: a change there runs no suite. A changed file in none of these lists runs
+    every suite (tools/ci-changes.py), so a new folder or tool is never skipped by mistake."""
     src = os.path.realpath(src)
+    cc = classifier(src)
+    files_all = tracked(src)
+    folders_all = sorted({folder(p) for p in files_all})
     work = tempfile.mkdtemp(prefix="mutant-scope-")
     try:
         out = {}
@@ -178,11 +261,12 @@ def derive(src, deps=None):
             reply = os.path.join(build, ".cmake", "api", "v1", "reply")
             index = json.load(open(sorted(glob.glob(os.path.join(reply, "index-*.json")))[-1]))
             cm = json.load(open(os.path.join(reply, index["reply"]["codemodel-v2"]["jsonFile"])))
+            cf = json.load(open(os.path.join(reply, index["reply"]["cmakeFiles-v1"]["jsonFile"])))
             targets = {}
             for t in cm["configurations"][0]["targets"]:
                 targets[t["id"]] = json.load(open(os.path.join(reply, t["jsonFile"])))
             by_name = {t["name"]: tid for tid, t in targets.items()}
-            files, missing, generated = set(), [], set()
+            files, missing, generated, cands = set(), [], set(), set()
             todo = []
             for name in suite_targets(src, suite):
                 if name not in by_name:
@@ -217,11 +301,40 @@ def derive(src, deps=None):
                         generated.update(GENERATED[rel])
                         continue
                     p = p if os.path.isabs(p) else os.path.join(src, p)
-                    follow(os.path.realpath(p), incs, files)
+                    follow(os.path.realpath(p), incs, files, cands)
             rels = repo_paths(files, src, deps)
             rels.update(SUITES[suite]["runtime"])
             rels.update(tool_python_tests(src, suite))
-            out[suite] = sorted({folder(r) for r in rels} | generated)
+            # Every folder an #include of those files was looked up in, up to where it was found: a header
+            # added there would be compiled in instead (repository folders only).
+            incfolders = {folder(c) for c in repo_paths(cands, src, deps)}
+            # Files CMake read while configuring (configure_file inputs, file(READ), ...), not CMake code.
+            inputs = set()
+            for i in cf.get("inputs", []):
+                if i.get("isCMake") or i.get("isExternal") or i.get("isGenerated"):
+                    continue
+                p = i["path"] if os.path.isabs(i["path"]) else os.path.join(src, i["path"])
+                inputs |= repo_paths({os.path.realpath(p)}, src, deps)
+            inputs = {p for p in inputs if not cc.mutant_run_all(p)}
+            lst = SUITES[suite]["list"]
+            seeds = {SUITES[suite]["tool"], lst} | set(tool_python_tests(src, suite))
+            seeds |= {p for p in mutant_files(src, suite) if p.startswith("tools/")}
+            seeds |= {p for p in files_all if p.startswith(lst[:-len(".txt")] + ".d/")}
+            tool_files = tool_closure(src, seeds, files_all)
+            tool_files = {p for p in tool_files if not cc.mutant_run_all(p)}
+            fold = {folder(r) for r in rels if not r.startswith("tools/")} | generated | incfolders
+            fold |= {folder(lst), lst[:-len(".txt")] + ".d/"}
+            fold = {f for f in fold if not f.startswith(("tools/", ".github/"))}
+            fls = {r for r in rels | inputs if r.startswith("tools/")} | tool_files | inputs
+            out[suite] = {"folders": sorted(fold), "files": sorted(fls)}
+        used_folders = set().union(*(set(v["folders"]) for v in out.values()))
+        used_files = set().union(*(set(v["files"]) for v in out.values()))
+        none_folders = sorted(f for f in folders_all
+                              if f not in used_folders and not f.startswith(("tools/", ".github/"))
+                              and not cc.DOCS.search(f) and not cc.mutant_run_all(f + "x.c"))
+        none_files = sorted(p for p in files_all
+                            if p.startswith("tools/") and p not in used_files and not cc.mutant_run_all(p))
+        out["none"] = {"folders": none_folders, "files": none_files}
         return out
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -244,8 +357,10 @@ def repo_paths(files, src, deps=None):
     return rels
 
 
-def follow(path, incs, files):
-    """PATH and every header it includes, resolved against its folder then INCS, followed to the end."""
+def follow(path, incs, files, cands=None):
+    """PATH and every header it includes, resolved against its folder then INCS, followed to the end. CANDS,
+    if given, gets every path an #include was looked up at up to the one found (all of them when none was):
+    a file added at one of those paths would be compiled in instead, so their folders are in the scope."""
     todo = [path]
     while todo:
         p = todo.pop()
@@ -259,6 +374,8 @@ def follow(path, incs, files):
         for inc in INCLUDE.findall(text):
             for base in [os.path.dirname(p)] + incs:
                 cand = os.path.realpath(os.path.join(base, inc))
+                if cands is not None:
+                    cands.add(cand)
                 if os.path.isfile(cand):
                     todo.append(cand)
                     break
@@ -267,17 +384,33 @@ def follow(path, incs, files):
 def load_scope(path=SCOPE_FILE):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    return {s: data["suites"][s]["folders"] for s in SUITES}, {s: data["suites"][s]["targets"] for s in SUITES}
+    return data
+
+
+# The source roots whose every tracked file must sit in a folder of some suite's scope or of "none" (a new
+# folder there fails CTest ci_mutant_scope and ci_changes until the scope file is derived again; until then
+# a change in it runs every suite).
+ROOTS = ("core/", "signer/", "wallet/", "ports/", "program/")
+
+
+def unmapped(data, files, run_all):
+    """The tracked FILES under ROOTS whose folder is in no suite's folders and not in none's, less those
+    RUN_ALL(path) says run every suite (imported and vendored code)."""
+    known = set(data["none"]["folders"])
+    for s in SUITES:
+        known |= set(data["suites"][s]["folders"])
+    return sorted(p for p in files if p.startswith(ROOTS) and folder(p) not in known and not run_all(p))
 
 
 def check(src, deps):
     src = os.path.realpath(src)
-    folders, targets = load_scope(os.path.join(src, "tools", "mutant-scope.json"))
+    data = load_scope(os.path.join(src, "tools", "mutant-scope.json"))
     bad = []
     for suite in SUITES:
-        if sorted(targets[suite]) != suite_targets(src, suite):
+        committed = data["suites"][suite]
+        if sorted(committed["targets"]) != suite_targets(src, suite):
             bad.append("%s: the scope file's targets %s are not the tool's %s"
-                       % (suite, targets[suite], suite_targets(src, suite)))
+                       % (suite, committed["targets"], suite_targets(src, suite)))
         text = tool_text(src, suite)
         for opt in SUITES[suite]["configure"]:
             if '"%s"' % opt not in text:
@@ -286,20 +419,32 @@ def check(src, deps):
             bad.append("%s: the tool's configure options are not exactly %s; update SUITES"
                        % (suite, SUITES[suite]["configure"]))
         for p in tool_runtime_inputs(src, suite):
-            if folder(p) not in folders[suite]:
+            if folder(p) not in committed["folders"]:
                 bad.append("%s: the tool hands its tests %s, outside the scope" % (suite, p))
+    for p in unmapped(data, tracked(src), classifier(src).mutant_run_all):
+        bad.append("%s is in no suite's folders and not in none's" % p)
     got = derive(src, deps)
     for suite in SUITES:
-        for f in got[suite]:
-            if f not in folders[suite]:
+        committed = data["suites"][suite]
+        for f in got[suite]["folders"]:
+            if f not in committed["folders"]:
                 bad.append("%s: %s is a dependency of the suite but not in tools/mutant-scope.json" % (suite, f))
+            if f in data["none"]["folders"]:
+                bad.append("%s: %s is a dependency of the suite but listed as needed by none" % (suite, f))
+        for p in got[suite]["files"]:
+            if p not in committed["files"] and (p.startswith("tools/") or folder(p) not in committed["folders"]):
+                bad.append("%s: %s is a dependency of the suite but not in tools/mutant-scope.json" % (suite, p))
+            if p in data["none"]["files"]:
+                bad.append("%s: %s is a dependency of the suite but listed as needed by none" % (suite, p))
     for b in bad:
         print("FAIL " + b)
     if bad:
         print("refresh: python3 -I tools/ci-mutant-scope.py derive . --write")
         return 1
-    print("ok   every suite's derived dependencies are in tools/mutant-scope.json (%s)"
-          % ", ".join("%s: %d folders" % (s, len(folders[s])) for s in SUITES))
+    print("ok   every suite's derived dependencies are in tools/mutant-scope.json (%s; none: %d folders, %d files)"
+          % (", ".join("%s: %d folders, %d files" % (s, len(data["suites"][s]["folders"]),
+                                                      len(data["suites"][s]["files"])) for s in SUITES),
+             len(data["none"]["folders"]), len(data["none"]["files"])))
     return 0
 
 
@@ -316,9 +461,14 @@ def main(argv):
         return check(src, deps)
     got = derive(src, deps)
     data = {"comment": "Written by tools/ci-mutant-scope.py derive . --write; checked by CTest ci_mutant_scope. "
-                       "Each suite's folders: what its test targets compile and include, and what its tool "
-                       "hands its tests. docs/notes/ci.md, \"Path-scoped mutation suites\".",
-            "suites": {s: {"targets": suite_targets(src, s), "folders": got[s]} for s in SUITES}}
+                       "Each suite's folders: what its test targets compile and include (with every folder "
+                       "under their include folders), what its tool hands its tests, its mutant list's folders; "
+                       "its files: the tools/ files its run names and the non-CMake files CMake reads. none: "
+                       "the folders and tools/ files no suite needs. A changed file in none of these runs "
+                       "every suite. docs/notes/ci.md, \"Path-scoped mutation suites\".",
+            "suites": {s: {"targets": suite_targets(src, s), "folders": got[s]["folders"],
+                           "files": got[s]["files"]} for s in SUITES},
+            "none": got["none"]}
     text = json.dumps(data, indent=1, sort_keys=True) + "\n"
     if "--write" in argv:
         with open(os.path.join(src, "tools", "mutant-scope.json"), "w", encoding="utf-8") as f:
