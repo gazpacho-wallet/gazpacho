@@ -626,6 +626,11 @@ if(Python3_FOUND)
   # of tests a shard at ci.yml's shard count, the required "clang MemorySanitizer" aggregating them; a stand-in
   # ctest, nothing built
   add_test(NAME msan_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_msan_shards.py)
+  # CI's gcc and clang ctest shards (tools/ctest-shard.py, tools/ctest-weights-*.json): each test in exactly one
+  # shard, a fixture's tests together, the old name-order split unchanged without weights, the split by time
+  # within its greedy bound and spreading the program tests' port lock, each build's weights wired to ci.yml at
+  # its matrix's shard count and within 70% of the job's limit; a stand-in ctest, nothing built
+  add_test(NAME ctest_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ctest_shards.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
