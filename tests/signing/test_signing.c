@@ -2503,11 +2503,18 @@ static void test_revived_ack_route(void)
         uint32_t fin0 = gz_sst_counts(W_SST[1]).finals;
 #endif
         size_t acks = h_count_kind(&h, 1, GZ_SIGN_MSG_ACK);
+        CHECK(h.p[1].e->acked_unreported == 0);
         h_inject(&h, 0, 1, res, rlen);
         h_inject(&h, 0, 1, cpl, clen);
         m = h_find(&h, 1, id);
         if (how >= 4) CHECK(m && m->state != GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks);
         else CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks + 1);
+        /* After its lobby's cancel no Retry was told, so REPORT_ONCE swallows the Funding of the acked round, and the
+         * embedding is told so (acked_unreported, read by the node's after-start pass). After the host's abort in
+         * Signed its lobby was told Retry and hears Funding instead: no flag. Kills SWALLOWED_FUNDING_FLAG in the
+         * signing rules' own run (review of #383; tests/node/mutants.txt swallowed-funding-flag-gone is the node's). */
+        if (how == 2) CHECK(h.p[1].e->acked_unreported == 1);                    /* RULE:SWALLOWED_FUNDING_FLAG */
+        if (how == 0) CHECK(h.p[1].e->acked_unreported == 0);
 #ifdef W_SIGNER_PORT
         /* through the signer: it took the finals before it signed the ack (C6) */
         if (how <= 2) CHECK(gz_sst_counts(W_SST[1]).finals > fin0);
@@ -4212,10 +4219,13 @@ static void test_port_honest(void)
 }
 
 /* A member's round settled for good (gz_sign_resolve: Live, Abandoned, not live, Dead) stays in its slot but holds
- * nothing of its signer round: read in the engine's memory after the call, its secret nonces are zero, it names no
- * signer handle and no partial made by one (sg_handle, sg_partial: "no handle, no partial made"), and its signer
- * round is closed in the signer (C6: the signer forgets it and wipes its nonces). Acked through the signer first
- * (its partial made there, its finals given before the ack). RULE:PORT_WIPE_MADE RULE:PORT_CLOSE_ON_WIPE */
+ * nothing of its signer round: read in the engine's memory after the call, it names no signer handle and no partial
+ * made by one (sg_handle, sg_partial: "no handle, no partial made"), and its signer round is closed in the signer
+ * (C6: the signer forgets it and wipes its nonces). Acked through the signer first (its partial made there, its
+ * finals given before the ack). The engine of this build never writes a secret nonce (the signer holds them), so
+ * the zero secnonce checked here only holds that so; the wipe of a held secret at the settle is checked in the
+ * key-hook build, test_settled_wipe_key_hook in test_signing_wb.c (review A of #383, L1).
+ * RULE:PORT_WIPE_MADE RULE:PORT_CLOSE_ON_WIPE */
 static void test_port_settled_wipe(void)
 {
     static const uint8_t ends[] = {GZ_SIGN_END_LIVE, GZ_SIGN_END_ABANDONED, GZ_SIGN_END_NOT_LIVE, GZ_SIGN_END_DEAD};

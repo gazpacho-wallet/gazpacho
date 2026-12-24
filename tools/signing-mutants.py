@@ -167,10 +167,12 @@ RULES = {
     "PORT_REOPEN_FOR_NONCE": ("if (!port_open(e, r) || !r->sg_handle || i > 0xffff ||", "if (!r->sg_handle || i > 0xffff ||"),
     "PORT_REOPEN_FOR_ACK": ("int fin = port_open(e, r) && r->sg_handle != 0;", "int fin = r->sg_handle != 0;"),
     "PORT_FINALS_BEFORE_ACK": ("e->cfg.signer.final(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, r->final_sig[i]) != 1) fin = 0;", "(e->cfg.signer.final(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, r->final_sig[i]), 0)) fin = 0;"),
-    # Equivalent, triaged in tools/signing-mutants.d/harmless.txt (TRIAGED in a rules run): sign_env zeroes the signature it refuses, and the host's
-    # read-back of its own proposal (load_round, as a member reads it) verifies that signature under the host's
-    # key, so the round is refused there too. The check stays as the first word; test_port_refused (the host's
-    # signer refusing with a good signature written out) holds the behaviour.
+    # Equivalent, triaged in tools/signing-mutants.d/harmless.txt with its row in tools/mutant-triage-allowed.txt
+    # (TRIAGED in a rules run): sign_env zeroes the signature it refuses, and the host's read-back of its own
+    # proposal (load_round, as a member reads it) verifies that signature under the host's key, so the round is
+    # refused there too. The check stays as the first word; test_port_refused (the host's signer refusing with a
+    # good signature written out) holds the behaviour, and test_signing_wb's test_sign_env_zeroes_refused holds
+    # the premise (every failing path of sign_env leaves the signature zero; review A of #383, M1).
     "HOST_PROPOSE_SIGNED": ("if (!sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL, r->def.purpose)) {", "if ((sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL, r->def.purpose), 0)) {"),
     "PORT_HOST_OPEN": ("if (!port_open(e, r)) {", "if ((port_open(e, r), 0)) {"),
     "PORT_WHOLE": ("if (port ? !(sp->pubs && sp->sign_msg && sp->nonce && sp->partial && sp->final && sp->close)", "if (port ? !(sp->pubs)"),
@@ -194,7 +196,8 @@ RULES = {
     # partial out (its secret nonces gone, it can make none), none of which is acked again; a round that may still be
     # acked keeps its signer round and sg_partial (wipe_failed, PORT_KEEP_REVIVABLE). The line keeps "no handle, no
     # partial made" true in the round the engine shows (gz_sign_round_t); killed since 2026-12-23 by
-    # test_signing_port's test_port_settled_wipe, which reads a settled round's memory after the call.
+    # test_signing_port's test_port_settled_wipe, which reads a settled round's memory after the call, and by
+    # test_signing_wb's test_settled_wipe_key_hook (the key-hook build).
     "PORT_WIPE_MADE": ("r->sg_partial = 0;", "(void)0;"),
     "ROUTE_OPEN": ("if (!via_port(e, r->def.purpose) || r->sg_handle) return 1;", "if (!PORT(e) || r->sg_handle) return 1;"),
     "ROUTE_ABORT": ("m.purpose = purpose;", "(void)purpose;"),
@@ -222,9 +225,9 @@ RULES = {
     "ACK_DEPTH_LOADED": ("r->has_ack_depth = g[5].present;", "r->has_ack_depth = 0;"),
     "STALE_SCOPE_KEEPS_STATE": ("keep_exposed_state(e, r);", "(void)0;"),
     "H11_AT_SIGNING": ("if (!e->cfg.host && r->def.purpose == 1 && h11_refuses(e, r)) { member_fail(e, r, GZ_SIGN_WHY_H11, em); return; }", ";"),
-    # Killed at node level only: the flag is read by the node's after-start pass, which the signing tests cannot
-    # see. tests/node/mutants.txt swallowed-funding-flag-gone (the same text) is killed by test_node_lobby, so this
-    # rule shows SURVIVOR in a signing run by design.
+    # The flag is read by the node's after-start pass; tests/node/mutants.txt swallowed-funding-flag-gone (the same
+    # text) is killed by test_node_lobby. Since #383 killed in a signing run too: test_signing's
+    # test_revived_ack_route reads the flag after a cancelled lobby's round is acked.
     "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
     # Slice 2b piece 2 (SIGNING-64.md 7.2, 8.1 E-65): each ceiling one past (review A of #275, R2 to R4)
     "ITEMS_CEILING": ("d->n_items > GZ_SIGN_MAX_ITEMS)", "d->n_items > GZ_SIGN_MAX_ITEMS + 1)"),

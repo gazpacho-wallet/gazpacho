@@ -1808,6 +1808,139 @@ static void test_sign_digest_own_key(void)
     h_free(&h);
 }
 
+/* A signer port for test_sign_env_zeroes_refused: its sign_msg writes 0x5A bytes, then answers `wb_port_answer`. */
+static int wb_port_answer;
+static int wb_port_sign(void *ctx, const uint8_t scope[32], uint16_t kind, const uint8_t *records, size_t len,
+                        uint8_t sig[64])
+{
+    (void)ctx; (void)scope; (void)kind; (void)records; (void)len;
+    memset(sig, 0x5a, 64);
+    return wb_port_answer;
+}
+
+static int wb_all(const uint8_t *p, size_t n, uint8_t v)
+{
+    for (size_t i = 0; i < n; i++)
+        if (p[i] != v) return 0;
+    return 1;
+}
+
+/* The premise of the HOST_PROPOSE_SIGNED triage (tools/signing-mutants.d/harmless.txt; review A of #383, M1): every
+ * way sign_env returns 0 leaves the signature all zero, whatever the buffer held before and whatever the signer
+ * port wrote into it. The rule's removal is unobservable only because a zero BIP 340 signature never verifies, so
+ * that load_round's read-back refuses on the rule's own branch. A failing path that left bytes in `sig` (a port's
+ * valid signature written before its refusal) would make the mutant observable while its triage stayed; this test
+ * then fails, and the triage must be argued again. Each path, with `sig` filled with 0xA5 first:
+ *   no key           the key hook gives none: take_keys fails
+ *   wrong key        the key held is not the round's own: sign_digest's check (KEYS_SAME_CONTRIBUTION_SIGN)
+ *   sign fails       secp256k1_schnorrsig_sign32 refuses: an invalid keypair held
+ *   port refuses     the port's sign_msg writes a signature, then answers 0
+ *   port, wrong key  the port's key is not the round's own: sign_msg is not asked (PORT_SAME_CONTRIBUTION)
+ * and, as controls, the key hook's signature (which verifies) and the port's bytes when it agrees, so that the
+ * zeros above are the engine's own doing. */
+static void test_sign_env_zeroes_refused(void)
+{
+    harness_t h;
+    static const uint8_t recs[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint8_t sig[64], d[32], other[33], own[33];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    deliver_until_sent(&h, 1, GZ_SIGN_MSG_NONCES);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_round_t *r = round_of(&h, 1);
+    CHECK(r && e->keys_held == KEYS_NONE && !e->keys_port);
+    if (r) {
+        const uint8_t *scope = r->def.outer_digest;
+        uint8_t purpose = r->def.purpose;
+        /* control: the key hook's own signature, which verifies under the round's own key */
+        memset(sig, 0xa5, 64);
+        CHECK(take_keys(e, scope, NULL, 0, purpose));
+        memcpy(own, e->work_ckey, 33);
+        drop_keys(e);
+        CHECK(sign_env(e, scope, GZ_SIGN_MSG_ABORT, recs, sizeof recs, sig, 1, own, purpose) == 1);
+        gz_rmsg_hash(GZ_SIGN_MSG_ABORT, scope, recs, sizeof recs, d);
+        CHECK(verify33(e, own, d, sig) && e->keys_held == KEYS_NONE);
+        /* no key */
+        h.builder.no_keys = 1u << 1;
+        memset(sig, 0xa5, 64);
+        CHECK(sign_env(e, scope, GZ_SIGN_MSG_ABORT, recs, sizeof recs, sig, 1, NULL, purpose) == 0);
+        CHECK(wb_all(sig, 64, 0) && e->keys_held == KEYS_NONE);
+        h.builder.no_keys = 0;
+        /* wrong key: held by the operation (as host_begin holds them), not the round's own */
+        memcpy(other, own, 33); other[7] ^= 1;
+        CHECK(take_keys(e, scope, NULL, 0, purpose));
+        memset(sig, 0xa5, 64);
+        CHECK(sign_env(e, scope, GZ_SIGN_MSG_ABORT, recs, sizeof recs, sig, 1, other, purpose) == 0);
+        CHECK(wb_all(sig, 64, 0));
+        /* sign fails: the keypair held is not a keypair (the library's illegal-argument callback fires once or
+         * more for it; that count is put back after) */
+        {
+            int illegal = g_illegal;
+            memset(&e->work_ckp, 0, sizeof e->work_ckp);
+            memset(sig, 0xa5, 64);
+            CHECK(sign_env(e, scope, GZ_SIGN_MSG_ABORT, recs, sizeof recs, sig, 1, NULL, purpose) == 0);
+            CHECK(wb_all(sig, 64, 0) && g_illegal > illegal);
+            g_illegal = illegal;
+        }
+        drop_keys(e);
+        /* the signer port: held as take_keys holds a port's keys (public keys only), its sign_msg a stand-in */
+        {
+            gz_sign_signer_t saved = e->cfg.signer;
+            e->cfg.signer.sign_msg = wb_port_sign;
+            e->keys_held = KEYS_CONTRIBUTION; e->keys_port = 1; memcpy(e->work_ckey, own, 33);
+            wb_port_answer = 1;                                    /* control: its bytes pass when it agrees */
+            memset(sig, 0xa5, 64);
+            CHECK(sign_env(e, scope, GZ_SIGN_MSG_ABORT, recs, sizeof recs, sig, 0, own, purpose) == 1 && wb_all(sig, 64, 0x5a));
+            wb_port_answer = 0;                                    /* port refuses, after writing */
+            memset(sig, 0xa5, 64);
+            CHECK(sign_env(e, scope, GZ_SIGN_MSG_ABORT, recs, sizeof recs, sig, 0, NULL, purpose) == 0 && wb_all(sig, 64, 0));
+            wb_port_answer = 1;                                    /* port, wrong key: never asked */
+            memset(sig, 0xa5, 64);
+            CHECK(sign_env(e, scope, GZ_SIGN_MSG_ABORT, recs, sizeof recs, sig, 0, other, purpose) == 0 && wb_all(sig, 64, 0));
+            drop_keys(e);
+            e->cfg.signer = saved;
+        }
+    }
+    h_free(&h);
+}
+
+/* The key-hook build's settled wipe (review A of #383, L1; test_port_settled_wipe is the port build's, where the
+ * engine never holds a secret nonce). A member's round settled by gz_sign_resolve (Live, Abandoned, not live,
+ * Dead) holds no secret nonce after the call: wipe_secrets runs wipe_nonces. No path of this build brings a round to
+ * gz_sign_resolve still holding one (signing wipes them, test_wipe_after_sign; a failing round wipes them,
+ * wipe_failed), so the secret is put in its slot here, as a round would hold it between its nonces and its
+ * partial: only this way can the settle's own wipe be seen. RULE:WIPE_ON_ABORT RULE:PORT_WIPE_MADE */
+static void test_settled_wipe_key_hook(void)
+{
+    static const uint8_t ends[] = {GZ_SIGN_END_LIVE, GZ_SIGN_END_ABANDONED, GZ_SIGN_END_NOT_LIVE, GZ_SIGN_END_DEAD};
+    static const int states[] = {GZ_SIGN_ROUND_LIVE, GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_NOT_LIVE, GZ_SIGN_ROUND_DEAD};
+    for (size_t k = 0; k < sizeof ends; k++) {
+        harness_t h;
+        gz_action_list_t list;
+        uint8_t id[32];
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        gz_sign_round_t *m = (gz_sign_round_t *)h_newest(&h, 1);
+        CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && !m->sg_handle);
+        if (!m) { h_free(&h); continue; }
+        CHECK(wb_all((const uint8_t *)m->secnonce, sizeof m->secnonce, 0));    /* signing wiped them already */
+        memset(m->secnonce, 0x3c, sizeof m->secnonce);                        /* a secret held, as before a partial */
+        for (size_t i = 0; i < GZ_SIGN_MAX_ITEMS; i++) m->secnonce_serial[i] = 7 + i;
+        m->sg_partial = 1;
+        memcpy(id, m->id, 32);
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, id, ends[k], &list) == GZ_OK);
+        h_apply(&h, 1, &list);
+        m = (gz_sign_round_t *)h_find(&h, 1, id);
+        CHECK(m && (int)m->state == states[k]);
+        CHECK(m && wb_all((const uint8_t *)m->secnonce, sizeof m->secnonce, 0) &&
+              wb_all((const uint8_t *)m->secnonce_serial, sizeof m->secnonce_serial, 0));        /* RULE:WIPE_ON_ABORT */
+        CHECK(m && m->sg_partial == 0);                                                          /* RULE:PORT_WIPE_MADE */
+        h_free(&h);
+    }
+}
+
 /* SUPERSEDE_OWN_CHECK: a proposal supersedes only an older attempt of its own check in its own lobby;
  * the same attempt, a later one, another check or another lobby runs on. */
 static void test_older_attempt(void)
@@ -2251,6 +2384,8 @@ int main(void)
     test_attempt_required();
     test_keys_still_rounds();
     test_sign_digest_own_key();
+    test_sign_env_zeroes_refused();
+    test_settled_wipe_key_hook();
     test_older_attempt();
     test_exposure_per_round();
     test_excuse_only_released();
