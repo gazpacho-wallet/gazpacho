@@ -21,6 +21,11 @@ endif()
 # for 60 seconds. See docs/notes/ci.md.
 option(GZ_LIBFUZZER "Link fuzz_* targets against clang's libFuzzer instead of the plain driver" OFF)
 
+# The tower's benchmarks (T-7 measurements, docs/design-2026-12/TOWER-MEASUREMENTS.md):
+# OFF by default, so no CI job builds or runs them; nothing in them is a test or
+# is linked into a product. tests/tower/bench/run.sh builds and runs them.
+option(GZ_TOWER_BENCH "Build the tower's check and send benchmarks (never run by CTest)" OFF)
+
 # --- secp256k1-zkp at the exact commit SuperScalar pins, same modules ---------
 # Mirrors SuperScalar CMakeLists.txt lines 80-95. tools/update-import.sh checks this tag
 # against the pinned SuperScalar commit's CMakeLists.txt.
@@ -981,3 +986,8 @@ endif()
 
 # --- The test oracle in no library but its own, no program but its driver (DESIGN-2-BUILD.md 2.4 (c)).
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle/oracle_guard.cmake)
+
+# The tower's benchmarks (GZ_TOWER_BENCH, declared at the top): built only when asked.
+if(GZ_TOWER_BENCH)
+  add_subdirectory(tests/tower/bench)
+endif()
