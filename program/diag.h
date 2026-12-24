@@ -56,8 +56,23 @@ typedef struct {
  * gzd_on are the constant 0, and the B9, B11 and B16 wrappers hand the inner
  * port over as it is. The B18 tables stay as forwarders. Never a shipped
  * build: the trace cannot be turned on in it. GZD_HOOK_OUT(ret) is the first
- * statement of every hook. */
+ * statement of every hook.
+ *
+ * Test builds (both variants): it also opens the hook's counting scope
+ * (test_work.h), DG-T6a's deterministic guard: the work the program's own
+ * code counts inside a hook while the mode is off must be none. The scope is
+ * the same in the compiled-out build, so the two builds' timings carry the
+ * same counting cost. */
+#ifdef GZP_TEST_BUILD
+#include "test_work.h"
+#define GZD_HOOK_SCOPE_ \
+    __attribute__((cleanup(gzp_test_scope_exit))) gzp_test_scope_t gzd_hook_scope_ = gzp_test_scope_enter()
 #ifdef GZP_DIAG_OUT
+#define GZD_HOOK_OUT(...) GZD_HOOK_SCOPE_; return __VA_ARGS__
+#else
+#define GZD_HOOK_OUT(...) GZD_HOOK_SCOPE_
+#endif
+#elif defined(GZP_DIAG_OUT)
 #define GZD_HOOK_OUT(...) return __VA_ARGS__
 #else
 #define GZD_HOOK_OUT(...) do { } while (0)
