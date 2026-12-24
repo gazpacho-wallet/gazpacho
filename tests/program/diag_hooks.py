@@ -42,7 +42,8 @@ gzd_on() and gzd_begin() are 0, so the compiler removes exactly the code that
 runs only with the mode on) plus a probe object that makes every inline hook a
 function of its own. What is left of each hook is its OFF path. Each must be
 straight-line (no cycle in its control flow, no repeated string instruction:
-no loop), call nothing but another hook or,
+no loop), call nothing but another hook (never the trace's clock, gzpd_us:
+a clock read with the mode off is OFF work the guard does not count) or,
 in a forwarder, the port it wraps (an indirect call), and be at most
 OFF_MAX instructions. The only exceptions are named in OFF_EXCEPT, each with
 its reason and its own bound; one not met fails, and so does an exception that
@@ -50,8 +51,9 @@ names no hook of the surface (so the list cannot go stale).
 
 offpath-neg: the OFF-path check's negative test: the probe compiled again
 with work placed in gzpd_step_end, a CPU loop on one step in 64 (the
-reviewer's case) and straight-line computation on every step (about 2 % of a
-step); the check must fail on each, naming gzpd_step_end.
+reviewer's case), straight-line computation on every step (about 2 % of a
+step) and a clock read on every step; the check must fail on each, naming
+gzpd_step_end.
 """
 import os
 import re
@@ -83,6 +85,10 @@ KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "do", "_Alignof"
 # No loop, no call but a hook (and, in a forwarder, the wrapped port). The
 # exceptions' bounds hold for both compilers.
 OFF_MAX = 40
+# The trace's clock: a hook, but no other hook's OFF path may call it (a clock
+# read with the mode off: D-offcost-5); an exception that must names it in its
+# OFF_EXCEPT calls.
+CLOCK = {"gzpd_us"}
 # Hooks whose OFF path is more than that, by design, each with its reason and
 # its own bounds: (instructions, loops, calls allowed besides hooks).
 OFF_EXCEPT = {
@@ -499,6 +505,7 @@ def offpath(srcs, recs, objs, check, only=None):
             for name, (_, _, body, *_) in functions(text).items():
                 if name not in names and not exempt(name) and first_statement(body).startswith(SCOPES):
                     names[name] = "internal" + (" static" if functions(text)[name][0] else "")
+    surface_names = set(names)  # a call to any hook is allowed, also when only some are read
     if only is not None:
         names = {k: v for k, v in names.items() if k in only}
     funcs = disassembly(objs)
@@ -518,7 +525,7 @@ def offpath(srcs, recs, objs, check, only=None):
             check(False, "offpath: %s (%s) not found in the OFF-path objects" % (name, names[name]))
             continue
         n, loops, calls = off_path(insns)
-        allowed = set(names) | ({"*"} if names[name] == "forwarder" else set())
+        allowed = (surface_names - CLOCK) | ({"*"} if names[name] == "forwarder" else set())
         bound, extra, max_loops = OFF_MAX, set(), 0
         if name in OFF_EXCEPT:
             bound, max_loops, extra = OFF_EXCEPT[name][:3]
@@ -551,13 +558,23 @@ def main():
     if mode == "offpath-neg":
         i = args.index("--")
         j = args.index("--", i + 1)
+        k = args.index("--", j + 1)
         recs = nm_records(args[:i])
-        for what, objs in (("a CPU loop on one step in 64 (the reviewer's case)", args[i + 1:j]),
-                           ("straight-line work on every step (about 2 % of a step)", args[j + 1:])):
+        def over(f, what):  # "N what (at most M)" with N > M
+            m = re.search(r"(\d+) %s \(at most (\d+)\)" % re.escape(what), f)
+            return bool(m) and int(m.group(1)) > int(m.group(2))
+        # Each must fail for its own reason (not for a call to gzpd_step_end_on,
+        # which the plain OFF path makes and the check allows).
+        for what, objs, why in (
+                ("a CPU loop on one step in 64 (the reviewer's case)", args[i + 1:j], lambda f: over(f, "loop(s)")),
+                ("straight-line work on every step (about 2 % of a step)", args[j + 1:k],
+                 lambda f: over(f, "instructions")),
+                ("a clock read on every step (gzpd_us)", args[k + 1:],
+                 lambda f: re.search(r"; calls .*\bgzpd_us\b", f) is not None)):
             inner = Checks()
             offpath(srcs, recs, objs, inner, only={"gzpd_step_end"})
-            check(any("gzpd_step_end" in f for f in inner.failures),
-                  "offpath-neg: %s in gzpd_step_end fails the OFF-path check, naming it" % what)
+            check(any("gzpd_step_end" in f and why(f) for f in inner.failures),
+                  "offpath-neg: %s in gzpd_step_end fails the OFF-path check, naming it and the reason" % what)
         return check.result("diag_hooks offpath-neg", "-")
     if mode == "offpath":
         i = args.index("--")

@@ -218,8 +218,9 @@ add_dependencies(gazpacho_offpath gzp_build_commit)
 target_compile_definitions(gazpacho_offpath PRIVATE GZP_DIAG_OFFPATH=1 GZ_DIAG_DEFAULT_ON=1)
 target_compile_options(gazpacho_offpath PRIVATE ${GZP_OFFPATH_FLAGS})
 # Its negative test: the probe again with work placed in gzpd_step_end (the
-# reviewer's CPU loop on one step in 64; straight-line work on every step).
-foreach(neg loop line)
+# reviewer's CPU loop on one step in 64; straight-line work on every step; a
+# clock read on every step).
+foreach(neg loop line clock)
   add_library(gazpacho_offpath_${neg} OBJECT ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_${neg}.c)
   target_include_directories(gazpacho_offpath_${neg} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/program)
   target_link_libraries(gazpacho_offpath_${neg} PRIVATE gazpacho_node gazpacho_net gazpacho_chain gazpacho_api
@@ -408,7 +409,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_diag_offpath COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath ${GZP_SYMTAB} --
            $<TARGET_OBJECTS:gazpacho_offpath>)
   add_test(NAME program_diag_offpath_neg COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath-neg ${GZP_SYMTAB} --
-           $<TARGET_OBJECTS:gazpacho_offpath_loop> -- $<TARGET_OBJECTS:gazpacho_offpath_line>)
+           $<TARGET_OBJECTS:gazpacho_offpath_loop> -- $<TARGET_OBJECTS:gazpacho_offpath_line> --
+           $<TARGET_OBJECTS:gazpacho_offpath_clock>)
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>
