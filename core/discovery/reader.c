@@ -66,6 +66,81 @@ static int withdrawn(const gz_disc_reader_t *r, const uint8_t hk[33], const uint
     return 0;
 }
 
+/* As withdrawn(), and the withdrawal that matched is marked as one that has
+ * hidden a listing (kept before others when the table is full; review of
+ * #389, L-1). */
+static int withdrawn_hides(gz_disc_reader_t *r, const uint8_t hk[33], const uint8_t id[32])
+{
+    size_t i;
+    for (i = 0; i < r->n_tombs; i++)
+        if (same_lobby(r->tombs[i].host_key, r->tombs[i].listing_id, hk, id)) {
+            r->tombs[i].hid = 1;
+            return 1;
+        }
+    return 0;
+}
+
+static int before(const gz_disc_entry_t *a, const gz_disc_entry_t *b);
+static int nostr_coin(const gz_disc_entry_t *e);
+static int same_host(const gz_disc_entry_t *a, const gz_disc_entry_t *b);
+static int same_coin(const gz_disc_entry_t *a, const gz_disc_entry_t *b);
+static uint32_t coin_cap(const gz_disc_reader_t *r, const gz_disc_entry_t *e);
+
+/* The caps at insert (review of #389, M-1). Within the group of `e` (its
+ * host; or, for a Nostr-only coin listing, its coin), only the `lim` latest
+ * starts (A5) of the live held entries and `e` are kept. Returns 0 if `e`
+ * is among them, marking in `drop` the held ones that are not; 1 if `e` is
+ * not (nothing marked). So no host holds more than 4 places (A4) and no coin
+ * more than its allowance on Nostr alone (A3), whatever arrives first. */
+static int cap_at_insert(const gz_disc_reader_t *r, const gz_disc_entry_t *e, uint32_t tip, uint64_t now,
+                         int (*same)(const gz_disc_entry_t *, const gz_disc_entry_t *), int coin_group,
+                         uint32_t lim, uint8_t *drop)
+{
+    uint8_t mark[GZ_DISC_READER_LISTINGS];
+    uint32_t rank = 0;
+    size_t i, j;
+    memset(mark, 0, sizeof mark);
+    for (i = 0; i < r->n_listings; i++) {
+        const gz_disc_entry_t *h = &r->listings[i];
+        if (!live(h, tip, now) || !same(h, e) || (coin_group && !nostr_coin(h))) continue;
+        if (before(h, e)) rank++;
+    }
+    if (rank >= lim) return 1;
+    for (i = 0; i < r->n_listings; i++) {
+        const gz_disc_entry_t *h = &r->listings[i];
+        uint32_t hr = before(e, h) ? 1 : 0;   /* e is kept, and before h */
+        if (!live(h, tip, now) || !same(h, e) || (coin_group && !nostr_coin(h))) continue;
+        for (j = 0; j < r->n_listings; j++) {
+            const gz_disc_entry_t *g = &r->listings[j];
+            if (j != i && live(g, tip, now) && same(g, e) && (!coin_group || nostr_coin(g)) && before(g, h)) hr++;
+        }
+        if (hr >= lim) mark[i] = 1;
+    }
+    for (i = 0; i < r->n_listings; i++)
+        if (mark[i]) drop[i] = 1;
+    return 0;
+}
+
+/* A full table and a listing from a direct query (a host the user chose):
+ * the place of an entry not seen directly, from the host holding the most
+ * places, its last by A5. GZ_DISC_READER_LISTINGS if every entry was seen
+ * directly. */
+static size_t direct_victim(const gz_disc_reader_t *r)
+{
+    size_t i, j, v = GZ_DISC_READER_LISTINGS, vc = 0;
+    for (i = 0; i < r->n_listings; i++) {
+        size_t hc = 0;
+        if (r->listings[i].carriers & GZ_DISC_DIRECT) continue;
+        for (j = 0; j < r->n_listings; j++)
+            if (same_host(&r->listings[i], &r->listings[j])) hc++;
+        if (v == GZ_DISC_READER_LISTINGS || hc > vc || (hc == vc && before(&r->listings[v], &r->listings[i]))) {
+            v = i;
+            vc = hc;
+        }
+    }
+    return v;
+}
+
 gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, size_t n, gz_disc_carrier_t carrier,
                                          uint32_t tip, uint64_t now)
 {
@@ -78,7 +153,7 @@ gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, 
     if ((err = gz_disc_listing_check(b, n, &r->ctx, carrier, tip, now, &c)) != GZ_DISC_OK) return err;
     forget_tombs(r, tip);
     /* W3, whichever came first. */
-    if (withdrawn(r, c.l.host_key, c.l.listing_id)) return GZ_DISC_E_WITHDRAWN;
+    if (withdrawn_hides(r, c.l.host_key, c.l.listing_id)) return GZ_DISC_E_WITHDRAWN;
     memset(&e, 0, sizeof e);
     memcpy(e.host_key, c.l.host_key, 33);
     memcpy(e.listing_id, c.l.listing_id, 32);
@@ -110,13 +185,33 @@ gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, 
             }
             return GZ_DISC_OK;
         }
+        /* L6 compares two valid listings: a held version that is no longer
+         * live is as good as absent (review of #389, L-2). */
+        if (!live(h, tip, now)) {
+            *h = e;
+            return GZ_DISC_OK;
+        }
         if (h->expiry_height < e.expiry_height ||
             (h->expiry_height == e.expiry_height && memcmp(h->listing_digest, e.listing_digest, 32) < 0))
             return GZ_DISC_E_SUPERSEDED;
         *h = e;
         return GZ_DISC_OK;
     }
+    /* A4 and A3 at insert, then the places they free. */
+    {
+        uint8_t drop[GZ_DISC_READER_LISTINGS];
+        memset(drop, 0, sizeof drop);
+        if (cap_at_insert(r, &e, tip, now, same_host, 0, GZ_DISC_HOST_CAP, drop)) return GZ_DISC_E_OVER_CAP;
+        if (nostr_coin(&e) && cap_at_insert(r, &e, tip, now, same_coin, 1, coin_cap(r, &e), drop))
+            return GZ_DISC_E_OVER_CAP;
+        for (i = r->n_listings; i-- > 0;)
+            if (drop[i]) drop_listing(r, i);
+    }
     if (r->n_listings == GZ_DISC_READER_LISTINGS) drop_dead(r, tip, now);
+    if (r->n_listings == GZ_DISC_READER_LISTINGS && carrier == GZ_DISC_DIRECT) {
+        size_t v = direct_victim(r);
+        if (v != GZ_DISC_READER_LISTINGS) drop_listing(r, v);
+    }
     if (r->n_listings == GZ_DISC_READER_LISTINGS) return GZ_DISC_E_FULL;
     r->listings[r->n_listings++] = e;
     return GZ_DISC_OK;
@@ -153,11 +248,15 @@ gz_disc_err_t gz_disc_reader_add_withdrawal(gz_disc_reader_t *r, const uint8_t *
     if (r->n_tombs == GZ_DISC_READER_WITHDRAWALS) {
         /* Full. A withdrawal that hides a held listing may take the place of
          * one whose host has no listing held here (the one withdrawn
-         * longest ago); any other is dropped (L8). */
+         * longest ago); any other is dropped (L8). One that has itself hidden
+         * a listing goes last: its host often has nothing held precisely
+         * because it hides that lobby, and once it went a replay of the
+         * lobby would be shown again (review of #389, L-1). */
         size_t victim = GZ_DISC_READER_WITHDRAWALS;
-        if (hides) {
+        int pass;
+        for (pass = 0; hides && pass < 2 && victim == GZ_DISC_READER_WITHDRAWALS; pass++) {
             for (i = 0; i < r->n_tombs; i++) {
-                if (host_has_listing(r, r->tombs[i].host_key)) continue;
+                if (r->tombs[i].hid != pass || host_has_listing(r, r->tombs[i].host_key)) continue;
                 if (victim == GZ_DISC_READER_WITHDRAWALS ||
                     r->tombs[i].withdrawn_height < r->tombs[victim].withdrawn_height)
                     victim = i;
@@ -169,6 +268,7 @@ gz_disc_err_t gz_disc_reader_add_withdrawal(gz_disc_reader_t *r, const uint8_t *
     memcpy(r->tombs[r->n_tombs].host_key, w.host_key, 33);
     memcpy(r->tombs[r->n_tombs].listing_id, w.listing_id, 32);
     r->tombs[r->n_tombs].withdrawn_height = w.withdrawn_height;
+    r->tombs[r->n_tombs].hid = (uint8_t)hides;
     r->n_tombs++;
     /* W3: every held version of the lobby goes. */
     i = 0;
@@ -206,6 +306,9 @@ static int recheck(const gz_disc_reader_t *r, gz_disc_entry_t *e, uint32_t tip)
     if (e->valid_until <= tip) return 0;
     memset(&coin, 0, sizeof coin);
     if (!cv || !cv->coin || cv->coin(cv->ctx, e->outpoint, &coin) != 1) return -1;
+    /* Q itself is not compared with the key verified on arrival: an outpoint's
+     * script does not change, so an honest chain view gives the same Q
+     * (review of #389, N-1). Only its form is checked again. */
     if (coin.script_len != 34 || coin.script[0] != 0x51 || coin.script[1] != 0x20) return 0;
     if (coin.spent || coin.confirmations < GZ_DISC_MIN_CONF) return 0;
     e->value = coin.value_sat;

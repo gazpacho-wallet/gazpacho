@@ -94,6 +94,7 @@ typedef enum {
     GZ_DISC_E_WITHDRAWN,       /* W3: a withdrawal for this lobby is held */
     GZ_DISC_E_SUPERSEDED,      /* L6: the version held has the smaller expiry (or digest) */
     GZ_DISC_E_FULL,            /* the reader's table is full (L8: a reader may drop more) */
+    GZ_DISC_E_OVER_CAP,        /* over its host's cap (A4) or its coin's allowance (A3), and not among the latest starts (A5) */
     GZ_DISC_E_SIG_IN,          /* a signature handed to a builder does not verify under the key it must be by */
     GZ_DISC_E_ARGUMENT         /* a NULL pointer, a buffer too small, a value a builder refuses */
 } gz_disc_err_t;
@@ -291,6 +292,7 @@ typedef struct {
     uint8_t host_key[33];
     uint8_t listing_id[32];
     uint32_t withdrawn_height;
+    uint8_t hid;                   /* 1: it has hidden a listing (kept before others when full) */
 } gz_disc_tomb_t;
 
 typedef struct {
@@ -304,8 +306,17 @@ typedef struct {
  * numbers, signet only); GZ_DISC_E_ARGUMENT without a crypto provider. */
 gz_disc_err_t gz_disc_reader_init(gz_disc_reader_t *r, const gz_disc_ctx_t *ctx);
 /* A listing as it arrives: L1 to L5, then W3 against the held withdrawals,
- * then L6 against the held version. GZ_DISC_OK if this version is held now
- * (also when the same bytes come again, by another carrier). */
+ * then L6 against the held version (a held version no longer live counts as
+ * absent). A new lobby is then held under the caps, applied at insert so
+ * that no host and no coin can take more places than it may show: at most 4
+ * live entries per host key (A4) and, for a listing seen on Nostr alone, at
+ * most its coin's allowance (A3), keeping the latest starts (A5); a newcomer
+ * that is not among them gets GZ_DISC_E_OVER_CAP, else it takes the place of
+ * the held one that no longer is. A full table refuses a newcomer
+ * (GZ_DISC_E_FULL) unless it came from a direct query: that one takes the
+ * place of an entry not seen directly, from the host holding the most, its
+ * last by A5. GZ_DISC_OK if this version is held now (also when the same
+ * bytes come again, by another carrier). */
 gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, size_t n, gz_disc_carrier_t carrier,
                                          uint32_t tip, uint64_t now);
 /* A withdrawal as it arrives: W1, then held (W2) and every held version of

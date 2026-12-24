@@ -165,7 +165,7 @@ static uint8_t CHAIN[32];
 
 /* The chain view: a table of coins, and how often it was asked. */
 typedef struct { uint8_t op[36]; gz_disc_coin_t c; } fcoin_t;
-static fcoin_t COINS[16];
+static fcoin_t COINS[64];
 static int N_COINS, CHAIN_CALLS, CHAIN_DOWN;
 
 static int fchain(void *ctx, const uint8_t op[36], gz_disc_coin_t *out)
@@ -187,7 +187,7 @@ static fcoin_t *put_coin(const uint8_t op[36], const uint8_t q[32], uint64_t val
     int i;
     for (i = 0; i < N_COINS; i++)
         if (memcmp(COINS[i].op, op, 36) == 0) f = &COINS[i];
-    if (!f) { if (N_COINS == 16) abort(); f = &COINS[N_COINS++]; }
+    if (!f) { if (N_COINS == 64) abort(); f = &COINS[N_COINS++]; }
     memset(f, 0, sizeof *f);
     memcpy(f->op, op, 36);
     f->c.script[0] = 0x51; f->c.script[1] = 0x20;
@@ -1224,8 +1224,13 @@ static void test_caps(void)
         gz_terms_outer_digest(ob, n, ids[i]);
         L.outer = ob; L.outer_len = n; L.start = TIP; L.expiry = TIP + 500;
         mk_listing(&L, &o);
-        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+        {
+            /* held, or refused at insert when four smaller ids are held (A4, A5) */
+            gz_disc_err_t e = gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW);
+            CHECK(e == GZ_DISC_OK || e == GZ_DISC_E_OVER_CAP);
+        }
     }
+    CHECK(RD.n_listings == 4);
     CHECK(shown(TIP, out, 16) == 4);
     {
         int ok = 1, j;
@@ -1245,13 +1250,15 @@ static void test_caps(void)
     CHECK(shown(TIP, out, 16) == 5);
     /* The output is ordered by host key. */
     CHECK(memcmp(out[0].host_key, out[4].host_key, 33) < 0);   /* Kills disc-out-order. */
-    /* Nostr: a coin of 20,000 sat (allowance 2) behind 5 listings: 2 shown,
-     * the latest starts (A3, test 25). */
+    /* Nostr: a coin of 100,000 sat (allowance 4) behind 4 listings, the first
+     * also seen directly: all 4 held and shown. Re-checked at 20,000
+     * (allowance 2): the 2 latest Nostr-only ones and the direct one are
+     * shown (A3, test 25; the cap applies to listings seen on Nostr alone). */
     reader();
-    put_coin(D2_OP, COIN.x, 20000, 10, 0);
+    put_coin(D2_OP, COIN.x, 100000, 10, 0);
     L.signer = NULL;
     an = mk_anchor(HOST.pub, D2_OP, VALID_UNTIL, &COIN, a);
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < 4; i++) {
         memset(&op, 0, sizeof op); op.salt = 400 + i;
         n = mk_outer(&op, ob, sizeof ob);
         L.outer = ob; L.outer_len = n; L.start = TIP + (uint32_t)i; L.expiry = TIP + 500;
@@ -1261,14 +1268,30 @@ static void test_caps(void)
         /* the first one also arrives directly from the host */
         if (i == 0) CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 4, NOW) == GZ_DISC_OK);
     }
-    CHECK(shown(TIP + 4, out, 16) == 3);   /* Kills disc-a3-coin. */   /* Kills disc-a3-nostr-only. */
-    CHECK(out[0].start_height == TIP + 4 && out[1].start_height == TIP + 3 && out[2].start_height == TIP);
-    /* A coin of 100,000 (allowance 4) behind 5: the host cap and the coin both give 4. */
-    put_coin(D2_OP, COIN.x, 100000, 10, 0);
-    CHECK(shown(TIP + 11, out, 16) == 4);   /* re-checked at + 11: value now 100,000 */   /* Kills disc-a2-value. */
+    CHECK(shown(TIP + 4, out, 16) == 4);
+    put_coin(D2_OP, COIN.x, 20000, 10, 0);
+    CHECK(shown(TIP + 11, out, 16) == 3);   /* re-checked at + 11: value now 20,000 */   /* Kills disc-a2-value. */   /* Kills disc-a3-coin. */   /* Kills disc-a3-nostr-only. */
+    CHECK(out[0].start_height == TIP + 3 && out[1].start_height == TIP + 2 && out[2].start_height == TIP);
     /* Below unit / 4: nothing on Nostr alone. */
     put_coin(D2_OP, COIN.x, 2499, 10, 0);
     CHECK(shown(TIP + 18, out, 16) == 1 && out[0].start_height == TIP && out[0].carriers & GZ_DISC_DIRECT);   /* Kills disc-a3-zero. */
+    /* The cap at show time still holds when the tip goes back (a
+     * reorganisation): a listing that had expired at the insert of four newer
+     * ones is live again, and only the 4 latest starts are shown (A4). */
+    reader();
+    L.anchor = NULL; L.anchor_len = 0;
+    memset(&op, 0, sizeof op); op.salt = 450;
+    L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP + 5; L.expiry = TIP + 20;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 5, NOW) == GZ_DISC_OK);
+    for (i = 0; i < 4; i++) {
+        memset(&op, 0, sizeof op); op.salt = 451 + i;
+        L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP + 10 + (uint32_t)i; L.expiry = TIP + 500;
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 20, NOW) == GZ_DISC_OK);
+    }
+    CHECK(RD.n_listings == 5);
+    CHECK(shown(TIP + 19, out, 16) == 4 && out[3].start_height == TIP + 10);   /* Kills disc-a4-cap. */   /* Kills disc-a4-rank. */
 }
 
 /* The reader's bounds: full tables drop (L8), never grow, and a full
@@ -1547,6 +1570,256 @@ static void test_no_signing_on_read(void)
     CHECK(shown(TIP + 10, out, 4) == 0 && RD.n_listings == 0 && RD.n_tombs == 1);
 }
 
+/* ------------------------------------------------------------ review of #389 */
+
+/* M-1: one host with one coin of 2,500 sat (allowance 1) sends 200 Nostr
+ * lobbies. The reader holds at most one of them (A3 at insert), and a second
+ * host's listing from a direct query is accepted and shown, then and 499
+ * blocks later. */
+static void test_m1_one_coin_cannot_fill(void)
+{
+    gz_disc_entry_t out[8];
+    uint8_t ob[600], a[200], op_small[36];
+    buf_t o;
+    lst_t L;
+    outer_opts_t op;
+    int i, refused = 0;
+    size_t an;
+    gz_disc_err_t e;
+
+    reader();
+    outpoint("m1 small coin", 0, op_small);
+    put_coin(op_small, COIN.x, 2500, 10, 0);
+    an = mk_anchor(HOST.pub, op_small, VALID_UNTIL, &COIN, a);
+    memset(&L, 0, sizeof L);
+    for (i = 0; i < 200; i++) {
+        memset(&op, 0, sizeof op); op.salt = 1000 + i;
+        L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+        L.start = TIP; L.expiry = TIP + 500; L.anchor = a; L.anchor_len = an;
+        mk_listing(&L, &o);
+        e = gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP, NOW);
+        if (e == GZ_DISC_E_OVER_CAP) refused++;
+        else CHECK(e == GZ_DISC_OK);
+    }
+    CHECK(RD.n_listings == 1);   /* Kills disc-ins-coin. */
+    CHECK(refused > 0);
+    /* The honest second host, asked directly. */
+    memset(&op, 0, sizeof op); op.host = OTHER.pub; op.salt = 1300;
+    memset(&L, 0, sizeof L);
+    L.signer = &OTHER; L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+    L.start = TIP; L.expiry = TIP + 600;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    CHECK(shown(TIP, out, 8) == 2);
+    CHECK(shown(TIP + 499, out, 8) == 2);
+    /* A coin below unit / 4 backs no Nostr listing: refused at once. */
+    reader();
+    put_coin(op_small, COIN.x, 2499, 10, 0);
+    memset(&L, 0, sizeof L);
+    memset(&op, 0, sizeof op); op.salt = 1000;
+    L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+    L.start = TIP; L.expiry = TIP + 500; L.anchor = a; L.anchor_len = an;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_E_OVER_CAP);
+    CHECK(RD.n_listings == 0);
+    /* The same bytes from the host directly: held (no coin cap there). */
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK && RD.n_listings == 1);
+}
+
+/* M-1, the host cap at insert (A4, A5): ten listings of one host hold four,
+ * the latest starts; an older fifth is refused, a newer one takes the place
+ * of the oldest held. */
+static void test_m1_host_cap_at_insert(void)
+{
+    gz_disc_entry_t out[8];
+    uint8_t ob[600];
+    buf_t o;
+    lst_t L;
+    outer_opts_t op;
+    int i, ok = 1;
+    reader();
+    memset(&L, 0, sizeof L);
+    for (i = 0; i < 10; i++) {
+        memset(&op, 0, sizeof op); op.salt = 1400 + i;
+        L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+        L.start = TIP + (uint32_t)i; L.expiry = TIP + 500;
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 9, NOW) == GZ_DISC_OK);
+    }
+    CHECK(RD.n_listings == GZ_DISC_HOST_CAP);   /* Kills disc-ins-host. */
+    for (i = 0; i < (int)RD.n_listings; i++) if (RD.listings[i].start_height < TIP + 6) ok = 0;
+    CHECK(ok);   /* Kills disc-ins-rank. */
+    /* Older than all four held: refused. */
+    memset(&op, 0, sizeof op); op.salt = 1420;
+    L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP + 1;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 9, NOW) == GZ_DISC_E_OVER_CAP);
+    CHECK(shown(TIP + 9, out, 8) == 4 && out[0].start_height == TIP + 9 && out[3].start_height == TIP + 6);
+    /* Once the four held have expired they do not count: an older start is held. */
+    L.expiry = TIP + 600;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 500, NOW) == GZ_DISC_OK);   /* Kills disc-ins-live. */
+}
+
+/* M-1, room for a host the user asked: a table full of Nostr listings (32
+ * hosts, each 4 lobbies on its own coin of 100,000 sat) still takes a listing
+ * from a direct query, in place of a Nostr one. Another Nostr listing is
+ * refused; a table full of direct answers refuses a direct one too (L8). */
+static void test_m1_direct_room(void)
+{
+    static tkey_t keys[40];
+    gz_disc_entry_t out[8];
+    uint8_t ob[600], a[200], opc[36];
+    buf_t o;
+    lst_t L;
+    outer_opts_t op;
+    int i, j, direct = 0;
+    size_t an;
+    char label[32];
+
+    reader();
+    memset(&L, 0, sizeof L);
+    for (i = 0; i < 33; i++) {
+        snprintf(label, sizeof label, "bounds %d", i);
+        keys[i] = test_key(label);
+    }
+    for (i = 0; i < 32; i++) {
+        outpoint("m1 coin", (uint32_t)i, opc);
+        put_coin(opc, COIN.x, 100000, 10, 0);
+        an = mk_anchor(keys[i].pub, opc, VALID_UNTIL, &COIN, a);
+        for (j = 0; j < 4; j++) {
+            memset(&op, 0, sizeof op); op.host = keys[i].pub; op.salt = 1 + i * 4 + j;
+            L.signer = &keys[i]; L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+            L.start = TIP; L.expiry = TIP + 500; L.anchor = a; L.anchor_len = an;
+            mk_listing(&L, &o);
+            CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
+        }
+    }
+    CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
+    /* Another Nostr listing (a 33rd host): full. */
+    outpoint("m1 coin", 99, opc);
+    put_coin(opc, COIN.x, 100000, 10, 0);
+    memset(&op, 0, sizeof op); op.host = keys[32].pub; op.salt = 999;
+    L.signer = &keys[32]; L.outer_len = mk_outer(&op, ob, sizeof ob);
+    L.anchor_len = mk_anchor(keys[32].pub, opc, VALID_UNTIL, &COIN, a);
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_E_FULL);
+    /* The same host asked directly (no anchor): held, in place of a Nostr one. */
+    L.anchor = NULL; L.anchor_len = 0;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);   /* Kills disc-ins-direct. */
+    CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
+    {
+        size_t total = 0;
+        gz_disc_reader_shown(&RD, TIP, NOW, out, 8, &total);
+        CHECK(total == GZ_DISC_READER_LISTINGS);
+    }
+    for (i = 0; i < (int)RD.n_listings; i++) if (RD.listings[i].carriers & GZ_DISC_DIRECT) direct++;
+    CHECK(direct == 1);
+    /* The Nostr entry that went was from a host holding the most, its last by A5. */
+    {
+        int per[33], most = 0;
+        memset(per, 0, sizeof per);
+        for (i = 0; i < (int)RD.n_listings; i++)
+            for (j = 0; j < 33; j++) if (memcmp(RD.listings[i].host_key, keys[j].pub, 33) == 0) per[j]++;
+        for (j = 0; j < 32; j++) if (per[j] == 3) most++;
+        CHECK(most == 1 && per[32] == 1);   /* Kills disc-ins-victim. */
+    }
+    /* Three more of that host's lobbies, asked directly, with an earlier
+     * start: it now holds 4, all seen directly and last by A5. A fifth host's
+     * direct answer still takes a Nostr entry's place, never a direct one. */
+    for (i = 0; i < 3; i++) {
+        memset(&op, 0, sizeof op); op.host = keys[32].pub; op.salt = 1000 + i;
+        L.signer = &keys[32]; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP - 1;
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    }
+    memset(&op, 0, sizeof op); op.host = OTHER.pub; op.salt = 1010;
+    L.signer = &OTHER; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    direct = 0;
+    for (i = 0; i < (int)RD.n_listings; i++) if (RD.listings[i].carriers & GZ_DISC_DIRECT) direct++;
+    CHECK(direct == 5 && RD.n_listings == GZ_DISC_READER_LISTINGS);   /* Kills disc-ins-skip-direct. */
+}
+
+/* L-1: a withdrawal that hid a held listing is not the first to go when the
+ * withdrawal table is full: free withdrawals from a key never seen with a
+ * listing go first, so the withdrawn lobby is never shown again. */
+static void test_l1_hiding_tomb_kept(void)
+{
+    gz_disc_entry_t out[8];
+    uint8_t ob[600], id[32], id_k0[32];
+    buf_t o, w;
+    lst_t L;
+    outer_opts_t op;
+    int i;
+    tkey_t k0 = test_key("bounds 0");
+
+    reader();
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_OK);
+    CHECK(gz_disc_reader_add_withdrawal(&RD, D4W_B, D4WN, TIP + 10) == GZ_DISC_OK && RD.n_listings == 0);
+    /* 255 free withdrawals of lobbies nobody listed, withdrawn later. */
+    for (i = 0; i < (int)GZ_DISC_READER_WITHDRAWALS - 1; i++) {
+        memset(id, 0, 32); id[0] = (uint8_t)i; id[1] = 0x5a;
+        mk_withdrawal(&OTHER, id, TIP + 16, &w);
+        CHECK(gz_disc_reader_add_withdrawal(&RD, w.b, w.n, TIP + 10) == GZ_DISC_OK);
+    }
+    CHECK(RD.n_tombs == GZ_DISC_READER_WITHDRAWALS);
+    /* A third host's lobby, then its withdrawal: it hides a held listing, so
+     * it takes a place. */
+    memset(&op, 0, sizeof op); op.host = k0.pub; op.salt = 1500;
+    memset(&L, 0, sizeof L);
+    L.signer = &k0; L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP; L.expiry = TIP + 500;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_OK);
+    gz_terms_outer_digest(ob, L.outer_len, id_k0);
+    mk_withdrawal(&k0, id_k0, TIP + 10, &w);
+    CHECK(gz_disc_reader_add_withdrawal(&RD, w.b, w.n, TIP + 10) == GZ_DISC_OK && RD.n_listings == 0);
+    /* T1's withdrawal is still held: D4 replayed is refused, never shown. */
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP + 10, NOW) == GZ_DISC_E_WITHDRAWN);   /* Kills disc-tomb-hid. */
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_E_WITHDRAWN);
+    CHECK(shown(TIP + 10, out, 8) == 0);
+    /* The other order: the withdrawal first (it hid nothing yet), then the
+     * listing, refused, which marks it; the same flood does not evict it. */
+    reader();
+    CHECK(gz_disc_reader_add_withdrawal(&RD, D4W_B, D4WN, TIP + 10) == GZ_DISC_OK);
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP + 10, NOW) == GZ_DISC_E_WITHDRAWN);
+    for (i = 0; i < (int)GZ_DISC_READER_WITHDRAWALS - 1; i++) {
+        memset(id, 0, 32); id[0] = (uint8_t)i; id[1] = 0x5a;
+        mk_withdrawal(&OTHER, id, TIP + 16, &w);
+        CHECK(gz_disc_reader_add_withdrawal(&RD, w.b, w.n, TIP + 10) == GZ_DISC_OK);
+    }
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_OK);
+    mk_withdrawal(&k0, id_k0, TIP + 10, &w);
+    CHECK(gz_disc_reader_add_withdrawal(&RD, w.b, w.n, TIP + 10) == GZ_DISC_OK && RD.n_listings == 0);
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_E_WITHDRAWN);   /* Kills disc-tomb-hid-refused. */
+}
+
+/* L-2: a held version that is no longer live does not supersede a valid
+ * newcomer of the same lobby with a later expiry. N-3: a listing at
+ * tip == expiry_height is not shown. */
+static void test_l2_dead_held_and_n3(void)
+{
+    gz_disc_entry_t out[4];
+    buf_t a, b;
+    lst_t L;
+    memset(&L, 0, sizeof L);
+    L.start = TIP; L.expiry = TIP + 10;
+    mk_listing(&L, &a);
+    L.expiry = TIP + 200;
+    mk_listing(&L, &b);
+    reader();
+    CHECK(gz_disc_reader_add_listing(&RD, a.b, a.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    CHECK(shown(TIP + 9, out, 4) == 1);
+    CHECK(shown(TIP + 10, out, 4) == 0);   /* N-3: at tip == expiry_height, not shown */
+    reader();
+    CHECK(gz_disc_reader_add_listing(&RD, a.b, a.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    CHECK(gz_disc_reader_add_listing(&RD, b.b, b.n, GZ_DISC_DIRECT, TIP + 9, NOW) == GZ_DISC_E_SUPERSEDED);
+    CHECK(gz_disc_reader_add_listing(&RD, b.b, b.n, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_OK);   /* Kills disc-l6-dead. */
+    CHECK(shown(TIP + 10, out, 4) == 1 && out[0].expiry_height == TIP + 200);
+}
+
 int main(void)
 {
     uint8_t chain[32];
@@ -1577,6 +1850,11 @@ int main(void)
     RUN_COUNTED(test_builders_and_arguments);
     RUN_COUNTED(test_no_signing_on_read);
     RUN_COUNTED(test_mutation_followups);
+    RUN_COUNTED(test_m1_one_coin_cannot_fill);
+    RUN_COUNTED(test_m1_host_cap_at_insert);
+    RUN_COUNTED(test_m1_direct_room);
+    RUN_COUNTED(test_l1_hiding_tomb_kept);
+    RUN_COUNTED(test_l2_dead_held_and_n3);
     secp256k1_context_destroy(CTX);
     if (MISSING) {
         printf("FAIL: %d keys or signatures missing from disc_sigs.h: save the NEED lines above to a file and run\n"

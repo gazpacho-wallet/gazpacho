@@ -91,4 +91,18 @@ disc-a5-latest	core/discovery/reader.c	if (a->start_height != b->start_height) r
 disc-a5-tie	core/discovery/reader.c	    return memcmp(a->listing_id, b->listing_id, 32) < 0;\n}	    return memcmp(a->listing_id, b->listing_id, 32) > 0;\n}
 disc-out-order	core/discovery/reader.c	if (c != 0) return c < 0;	if (c != 0) return c > 0;
 disc-out-cap	core/discovery/reader.c	for (i = 0; i < n && i < cap; i++) out[i] = r->listings[order[i]];	for (i = 0; i < n; i++) out[i] = r->listings[order[i]];
+disc-ins-host	core/discovery/reader.c	if (cap_at_insert(r, &e, tip, now, same_host, 0, GZ_DISC_HOST_CAP, drop)) return GZ_DISC_E_OVER_CAP;	if (0) return GZ_DISC_E_OVER_CAP;
+disc-ins-coin	core/discovery/reader.c	if (nostr_coin(&e) && cap_at_insert(r, &e, tip, now, same_coin, 1, coin_cap(r, &e), drop))	if (0 && cap_at_insert(r, &e, tip, now, same_coin, 1, coin_cap(r, &e), drop))
+disc-ins-rank	core/discovery/reader.c	if (rank >= lim) return 1;	if (rank > lim) return 1;
+disc-ins-drop	core/discovery/reader.c	if (hr >= lim) mark[i] = 1;	if (hr > lim) mark[i] = 1;
+disc-ins-drop-apply	core/discovery/reader.c	            if (drop[i]) drop_listing(r, i);	            if (drop[i]) (void)0;
+disc-ins-live	core/discovery/reader.c	if (!live(h, tip, now) || !same(h, e) || (coin_group && !nostr_coin(h))) continue;\n        if (before(h, e)) rank++;	if (!same(h, e) || (coin_group && !nostr_coin(h))) continue;\n        if (before(h, e)) rank++;
+disc-ins-coin-group	core/discovery/reader.c	if (!live(h, tip, now) || !same(h, e) || (coin_group && !nostr_coin(h))) continue;\n        if (before(h, e)) rank++;	if (!live(h, tip, now) || !same(h, e)) continue;\n        if (before(h, e)) rank++;
+disc-ins-direct	core/discovery/reader.c	if (r->n_listings == GZ_DISC_READER_LISTINGS && carrier == GZ_DISC_DIRECT) {	if (r->n_listings == GZ_DISC_READER_LISTINGS && carrier == GZ_DISC_STORE) {
+disc-ins-victim	core/discovery/reader.c	hc > vc ||	hc < vc ||
+disc-ins-skip-direct	core/discovery/reader.c	if (r->listings[i].carriers & GZ_DISC_DIRECT) continue;	(void)0;
+disc-l6-dead	core/discovery/reader.c	if (!live(h, tip, now)) {\n            *h = e;	if (0) {\n            *h = e;
+disc-tomb-hid	core/discovery/reader.c	if (r->tombs[i].hid != pass ||	if (0 ||
+disc-tomb-hid-set	core/discovery/reader.c	r->tombs[r->n_tombs].hid = (uint8_t)hides;	r->tombs[r->n_tombs].hid = 0;
+disc-tomb-hid-refused	core/discovery/reader.c	            r->tombs[i].hid = 1;	            (void)0;
 # equivalent disc-a2-until: A1 accepts a coin only with valid_until at least the listing's expiry_height, and the reader drops a listing once the tip reaches its expiry (drop_dead, before any re-check), so a re-checked coin always has valid_until above the tip; the line stays as a guard

@@ -503,6 +503,7 @@ const char *gz_disc_err_name(gz_disc_err_t e)
     case GZ_DISC_E_WITHDRAWN: return "withdrawn";
     case GZ_DISC_E_SUPERSEDED: return "superseded";
     case GZ_DISC_E_FULL: return "full";
+    case GZ_DISC_E_OVER_CAP: return "over_cap";
     case GZ_DISC_E_SIG_IN: return "sig_in";
     case GZ_DISC_E_ARGUMENT: return "argument";
     }
