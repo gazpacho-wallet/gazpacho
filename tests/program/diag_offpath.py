@@ -84,7 +84,8 @@ STARTUP = {
     # review of PR 50, L1): each request is kept in the early buffer, a few
     # plain records (GZPC_EARLY_CAP), under its lock; the server's index and
     # the subject parsed (a pass over the servers, the URL's digits).
-    "t_request": (920, 14, {"strlen", "strncmp", "strstr", "strchr", "bcmp", "memcmp", "memset", "memcpy",
+    # gcc 15: 727 instructions, 11 loops; clang 21: 317, 8 (the rule above).
+    "t_request": (910, 11, {"strlen", "strncmp", "strstr", "strchr", "bcmp", "memcmp", "memset", "memcpy",
                             "pthread_mutex_lock", "pthread_mutex_unlock"}),
 }
 # Calls a function the objects do not hold, each with its reason and bound.
@@ -110,47 +111,51 @@ EXTERNAL = {
 
 # Hooks whose OFF path is more than OFF_MAX by design, each with its reason
 # and its own bounds: (instructions, loops, calls a function the objects do
-# not hold), its callees included. Instructions are bounded with headroom
-# over gcc 13 and 15 and clang 18 and 21 (D-offcost-18); loops and calls
-# exactly.
+# not hold), its callees included. Instructions: 1.25 times the larger of
+# gcc 15's and clang 21's count, rounded up to 5 (D-offcost-18; CI's gcc 13
+# and clang 18 not measured here); loops: the larger of PR 407's bound
+# (gcc 13, clang 18) and the count measured; calls exactly. A hook the
+# compiled-out build runs too is bounded beyond its compiled-out copy, with
+# no loop more.
 OFF_EXCEPT = {
     # B18: the file classes, kept from each open whatever the mode, so a mode
     # turned on later in the run names the files already open: per open,
-    # never per step or per read and write.
-    "gzpf_class_of": (300, 4, {"strcmp", "strncmp", "strrchr", "strlen", "memcmp", "bcmp"}),
+    # never per step or per read and write. Run in both builds: 0
+    # instructions beyond compiled out (gcc 15, clang 21).
+    "gzpf_class_of": (40, 0, {"strcmp", "strncmp", "strrchr", "strlen", "memcmp", "bcmp"}),
     # B3, B13 (D-offcost-10): the held-action FIFO is kept with the mode off
     # (per submit, passed[] cleared and a pass over the step's list; per
     # action handed over, a search of it), so a mode turned on later in the
     # run attributes the actions still held. Bounded by GZPD_LIST_MAX.
-    "gzpd_submit_begin": (40, 1, {"memset"}),
+    "gzpd_submit_begin": (20, 1, {"memset"}),
     "gzpd_submit_end": (170, 1, set()),
-    "gzpd_carry": (100, 1, set()),
+    "gzpd_carry": (95, 1, set()),
     # B18 (D-offcost-10): the append's file.summary, cleared per journal
     # append with the mode off, and scanned at its end (emit: a pass over the
     # GZPF__CALLS counts, all 0 with the mode off, before gzd_begin).
-    "gzpf_summary_begin": (90, 2, {"memset", "memcpy"}),
-    "gzpf_summary_end": (70, 1, set()),
-    "gzpf_summary_hold": (110, 1, {"memcpy"}),
-    "gzpf_summary_release": (70, 1, set()),
+    "gzpf_summary_begin": (80, 2, {"memset", "memcpy"}),
+    "gzpf_summary_end": (55, 1, set()),
+    "gzpf_summary_hold": (95, 1, {"memcpy"}),
+    "gzpf_summary_release": (60, 1, set()),
     # Called only with an entry open or act[] set (gzpd_step_end), never on
     # the OFF path; act[]'s clear is sized by act_n, 0 with the mode off.
     "gzpd_step_end_on": (120, 1, {"memset"}),
     # B19: a held API call's step looked up in a table of 64 (per API
     # answer, not per step).
-    "gzpc_api_response": (70, 2, set()),
+    "gzpc_api_response": (55, 2, set()),
     # B16: once per run, when the program decides the mode: the early buffer
     # written (only with the mode on: http_write's gzd_begin), cleared and
     # sealed, under its lock.
-    "gzpc_early_end": (90, 2, {"pthread_mutex_lock", "pthread_mutex_unlock", "memset"}),
+    "gzpc_early_end": (55, 2, {"pthread_mutex_lock", "pthread_mutex_unlock", "memset"}),
     # The diagnostics' run control (diag_prog.c), once per run or per request
     # of the person, never per step or per call: the build default by the
     # network's name (3.2), the wallet's wrappers set up, the run's start and
     # stop, the person's mode request (20.5's PATCH).
-    "gzpd_mode_resolve": (60, 1, {"strcmp"}),
-    "gzpd_wallet_wrap": (110, 0, {"memset"}),
-    "gzpd_program_start": (200, 1, {"strcmp"}),
-    "gzpd_program_stop": (60, 0, {"gzpd_export_wipe_all"}),
-    "gzpd_program_set": (100, 0, set()),
+    "gzpd_mode_resolve": (45, 0, {"strcmp"}),
+    "gzpd_wallet_wrap": (100, 0, {"memset"}),
+    "gzpd_program_start": (170, 0, {"strcmp"}),
+    "gzpd_program_stop": (40, 0, {"gzpd_export_wipe_all"}),
+    "gzpd_program_set": (70, 0, set()),
 }
 # A hook with an exception may be called from another hook's OFF path only
 # where listed here, with the reason (reviews of PR 407: an exception's loop
