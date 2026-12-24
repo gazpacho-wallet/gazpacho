@@ -26,6 +26,13 @@ CTestCustom*                          @8144225309
 /tools/check-hostile-cases.py         @8144225309
 /tools/check-ci-change-label.py       @8144225309
 /tests/tools/test_check_ci_change_label.py  @8144225309
+/tools/ci-changes.py                  @8144225309
+/tools/mutant-scope.json              @8144225309
+/tools/mutant_lists.py                @8144225309
+/tools/ci-mutant-scope.py             @8144225309
+/tools/nightly-alarm.py               @8144225309
+/tests/tools/test_ci_changes.py       @8144225309
+/tests/tools/test_ci_cancel_alarm.py  @8144225309
 # The test oracle's guards: what the boundary check leaves uncounted rests on them.
 /tests/oracle/upstream/               @8144225309
 /tests/oracle/IMPORT.md               @8144225309

@@ -38,6 +38,11 @@ The guarded paths (PROTECTED below):
     the coverage check (tests/hostile/ctest-manifest.json,
     tests/hostile/expected-red.txt, tests/hostile/hh_claim.py,
     tools/check-hostile-cases.py);
+  - what decides which checks a run needs: tools/ci-changes.py, the scope
+    file tools/mutant-scope.json, tools/mutant_lists.py (which it reads),
+    tools/ci-mutant-scope.py (the scope file's check) and
+    tests/tools/test_ci_changes.py; and the red-nightly alarm
+    (tools/nightly-alarm.py, tests/tools/test_ci_cancel_alarm.py);
   - this check and its test.
 A rename counts by its old path and by its new one.
 
@@ -85,6 +90,12 @@ PROTECTED = (
     (re.compile(r"^tests/hostile/(ctest-manifest\.json|expected-red\.txt|hh_claim\.py)$"),
      "the hostile suite's manifest, expected reds or claim oracle"),
     (re.compile(r"^tools/check-hostile-cases\.py$"), "the hostile coverage check"),
+    # What decides which checks a run needs (job "which checks?" of ci.yml runs the head's own copy), the
+    # scope file and the code it reads, the check of that file, and the red-nightly alarm (review C of
+    # #402, M2): a change to them is a change to CI.
+    (re.compile(r"^(tools/(ci-changes\.py|mutant-scope\.json|mutant_lists\.py|ci-mutant-scope\.py"
+                r"|nightly-alarm\.py)|tests/tools/(test_ci_changes|test_ci_cancel_alarm)\.py)$"),
+     "what decides which checks run (tools/ci-changes.py, its scope file and their tests) or the nightly alarm"),
     (re.compile(r"^(tools/check-ci-change-label\.py|tests/tools/test_check_ci_change_label\.py)$"),
      "this check"),
 )

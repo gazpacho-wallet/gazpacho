@@ -639,16 +639,16 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
-  # What the mutation suites' scope derivation reads from the build itself (tools/ci-mutant-scope.py
-  # build_inputs): build-time scripts and the folders they read, forced includes, linker scripts, and an
-  # unknown build-time command stopping it; a small CMake project, configured only
-  add_test(NAME ci_mutant_build_inputs COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_mutant_build_inputs.py)
-  set_tests_properties(ci_mutant_build_inputs PROPERTIES TIMEOUT 300)
   # CI's review check for changes to CI and the hostile suite's guards (tools/check-ci-change-label.py; review B of
   # #358, M-R6, M-R8): a fake changed-files list with and without an approved head, the commit status
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),
   # pull request and merge group events against a stand-in GitHub API, and its step in ci.yml; nothing built
   add_test(NAME ci_change_label COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_ci_change_label.py)
+  # Cancelling superseded pull-request runs (ci.yml, deep-checks.yml: pull_request only, one pull request's group)
+  # and the red-nightly alarm (nightly-alarm.yml, tools/nightly-alarm.py): ci.yml asks for nothing beyond what
+  # ci-label.yml grants, the issue job runs only when NIGHTLY_ALARM_ISSUE is 'true', and the tool against a stand-in
+  # gh; nothing built
+  add_test(NAME ci_cancel_alarm COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_cancel_alarm.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
   # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
   # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)

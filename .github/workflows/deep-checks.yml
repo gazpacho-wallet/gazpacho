@@ -114,7 +114,8 @@ permissions:
   contents: read
 
 # One deep-checks run at a time, in the order they were made, none cancelled
-# but a pull request's stale smoke set (since 2026-12-15, ci-flow). Before, three groups (nightly, dispatch, smoke)
+# but a pull request's superseded smoke set (since 2026-12-15, ci-flow; the
+# exception since 2026-12-24, below). Before, three groups (nightly, dispatch, smoke)
 # could run side by side, up to 6 runners, while the merge queue waited for
 # runners; and GitHub keeps only one waiting run per concurrency group, so a
 # dispatch made while another waited replaced it (13 of 53 dispatches from
@@ -126,8 +127,7 @@ permissions:
 # run and for every open run whose attempt started before its own (so a
 # re-run of an old run queues as a new one). The nightly run has its own lane
 # and never waits, so it always runs, beside at most the one run already
-# going; a pull request's smoke set does not wait either (2026-12-24: it runs
-# one job at a time, so its waiting plan held the same one runner, longer). A run holds at most 3 runners (nightly), 2 (dispatch) or 1 (smoke)
+# going. A run holds at most 3 runners (nightly), 2 (dispatch) or 1 (smoke)
 # once it starts, plus one per run waiting. A run with both lanes (see Runners)
 # holds both: the nightly checks share 4 runners most of the time (2 sanitizer
 # or valgrind shards, 2 fuzz targets, or the onion differential and regtest)
@@ -140,10 +140,11 @@ concurrency:
     deep-checks-${{ github.event_name == 'pull_request'
     && format('smoke-{0}', github.event.pull_request.number) || github.run_id }}
   # A newer push to the same pull request cancels its smoke set in progress
-  # (2026-12-24: 5 of the 40 smoke sets before then ran to the end after a
-  # newer push, 963 runner-minutes). Only a pull request's group: a nightly
-  # or dispatched run has a group of its own (its run id) and is never
-  # cancelled; this workflow has no merge_group trigger.
+  # (5 of the 40 smoke sets to 2026-12-24 ran to the end after a newer push:
+  # 963 runner-minutes). Only a pull request's own group: a nightly or
+  # dispatched run has a group of its own (its run id) and is never
+  # cancelled, and this workflow has no merge_group trigger. ci.yml already
+  # cancels a superseded pull_request run the same way.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every third-party action is pinned to a full commit SHA; the comment names
@@ -192,8 +193,7 @@ jobs:
         # The queue (tools/deep-checks.py queue): a run waits for any open nightly
         # run and for every open run whose attempt started before its own, up to
         # 4 h 30 min, then fails saying which runs are ahead. The nightly run
-        # and a pull request's smoke set wait for no one. 10 failed lookups in
-        # a row: the run starts, warned.
+        # waits for no one. 10 failed lookups in a row: the run starts, warned.
         run: python3 -I ci/tools/deep-checks.py queue --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --event "$EVENT"
       - name: Let a waiting merge queue go first (nightly run, 60 min at most)
         if: github.event_name == 'schedule'

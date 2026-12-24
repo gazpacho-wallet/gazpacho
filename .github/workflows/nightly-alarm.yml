@@ -1,0 +1,88 @@
+name: Nightly alarm
+# After each scheduled CI run on main completes: which jobs are red, and
+# since which run (tools/nightly-alarm.py; docs/notes/ci.md, "Nightly
+# alarm"). Its own workflow, so ci.yml keeps its read-only token: ci-label.yml
+# calls ci.yml with read-only rights, and a ci.yml job asking for more would
+# make GitHub reject every full-ci label run at startup.
+#
+# Off by default. The job "nightly result" only reads (actions: read) and
+# writes the result to its run's summary. The job "nightly issue", the only
+# one whose token may write issues, runs only when the repository variable
+# NIGHTLY_ALARM_ISSUE is 'true' (Settings, Secrets and variables, Actions,
+# Variables): it opens, comments on or closes the issue "Nightly CI is red"
+# in this public repository. Unset or any other value: no issue, and no
+# job gets a token that can write.
+#
+# workflow_run runs this file and the tool as they are on the default
+# branch, never the triggering run's code, and only for scheduled runs on
+# main of this repository.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: nightly-alarm
+  cancel-in-progress: false
+
+# Every third-party action is pinned to a full commit SHA; the comment names
+# the release. Update both together (docs/notes/ci.md).
+jobs:
+  report:
+    name: nightly result
+    if: >-
+      github.event.workflow_run.event == 'schedule'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # actions: read, for the run's jobs; contents: read, for the checkout
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The run's red jobs, and since which run (summary only)
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
+          NIGHTLY_ALARM_ISSUE: ${{ vars.NIGHTLY_ALARM_ISSUE }}
+        run: >-
+          python3 -I tools/nightly-alarm.py report --repo "$GITHUB_REPOSITORY"
+          --run-id "$RUN_ID" --workflow-id "$WORKFLOW_ID" --conclusion "$CONCLUSION"
+
+  issue:
+    name: nightly issue
+    needs: report
+    if: vars.NIGHTLY_ALARM_ISSUE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # issues: write, to open, comment on or close the one issue; contents:
+    # read, for the checkout. Nothing else.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, comment on or close the issue "Nightly CI is red"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.report.outputs.report }}
+        run: |
+          set -eu
+          printf '%s\n' "$REPORT" > "$RUNNER_TEMP/report.json"
+          python3 -I tools/nightly-alarm.py issue --repo "$GITHUB_REPOSITORY" --report "$RUNNER_TEMP/report.json"

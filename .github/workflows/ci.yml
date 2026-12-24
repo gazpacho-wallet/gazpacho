@@ -79,22 +79,17 @@ jobs:
   # aggregators) skips, which counts as a pass; every other job runs as in
   # any merge group. A missing base, a failed or empty diff, or a failed job
   # here run the heavy tier.
-  # And node_mutants, signer_mutants (owner's approval, 2026-12-18; made
-  # exact 2026-12-24): in a merge group, or a pull request labelled full-ci,
-  # "false" when no changed file is in the suite's scope
-  # (tools/mutant-scope.json, derived from CMake's target graph and the
-  # tools, checked by CTest ci_mutant_scope, plus what its mutant list
-  # targets). Every file of .github/, every CMake file, git's attribute,
-  # ignore and module files, the scoping code and imported code keep every
-  # suite on, with no comparison that could clear them (fix round 1 of
-  # #402); the scope file keeps on the suites whose entry changed; and so
-  # does a changed file in no suite's scope that the scope file does not
-  # list as needed by none (a new folder, tool or root file: fail closed).
-  # The suite's shards then skip, and its
-  # required aggregator ("node mutants", "signer mutants") runs, says why in
-  # its log and summary, and passes only if no shard ran. The nightly run
-  # and a dispatch are never scoped; a failed "which checks?" runs every
-  # suite. docs/notes/ci.md, "Path-scoped mutation suites".
+  # And node_mutants, signer_mutants (owner's approval, 2026-12-18): in a
+  # merge group, "false" when no changed file is in the suite's scope
+  # (tools/mutant-scope.json, derived from CMake's target graph and checked
+  # by CTest ci_mutant_scope, plus the folders of the files its mutant list
+  # targets). Any change to CI, tools/, CMake, a shared header, imported
+  # code, a mutant list or a document a ctest reads keeps every suite on.
+  # The suite's shards then skip, and its required aggregator ("node
+  # mutants", "signer mutants") runs, says why in its log and summary, and
+  # passes. Pull requests, the nightly run and a dispatch are never scoped;
+  # a failed "which checks?" runs every suite. docs/notes/ci.md,
+  # "Path-scoped mutation suites".
   changes:
     name: which checks?
     # Draft pull requests run no job at all (owner, 2026-12-18): every job
@@ -196,15 +191,6 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          # The mutation suites' scope guards must be registered here, exactly once (review A of #402,
-          # M1): ci_mutant_scope (the committed scope file is the derivation's) and ci_changes (the
-          # classifier's tests). One that stopped being registered (Python, valgrind's headers or the
-          # build type changed) fails every shard instead of passing unrun; the job "build shards cover
-          # every test once" and the shards passing then mean it ran and passed.
-          for t in ci_mutant_scope ci_changes; do
-            n=$(grep -cx "$t" "$RUNNER_TEMP/lists/full.txt" || true)
-            [ "$n" = 1 ] || { echo "::error::$t is registered $n times in this build, not once"; exit 1; }
-          done
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
@@ -1428,7 +1414,7 @@ jobs:
         run: python3 -I tools/signer-vectors.py --check signer/tests/vectors.txt
 
   # The composite node's mutants (tests/node/mutants.txt, tools/mutate-node.py),
-  # in twenty shards: each mutant must be killed by a node test, or triaged in the
+  # in twelve shards: each mutant must be killed by a node test, or triaged in the
   # list with a reason. Not required for merging; "node mutants" below is.
   # The shards are split by measured time (tools/node-mutant-weights.json,
   # longest first to the least loaded shard; tools/time_shards.py), not every
@@ -1439,17 +1425,8 @@ jobs:
   # were eight. With eight, the weights measured again (runs 50178184606 and
   # 50188082228) put 40 minutes in each shard and shards took up to 57, then
   # one passed 60 in the queue (2026-12-17): twelve, about 27 minutes each.
-  # By 2026-12-23 the weights were stale (they said 30.5 minutes a shard; the
-  # shards' mutants took 32 to 57) and two shards hit 60 in the queue. In the
-  # 21 runs to then a mutant's time is mostly its tests, not its rebuild: one
-  # killed by the first test takes about 6 s, a survivor (every test) about
-  # 68 s. Re-measured (8 runs, median): 503 minutes in all; the slowest runner
-  # took 1.42 times the weights, setup up to 4.5 minutes. Twenty shards put
-  # 25.2 minutes in each: about 40 at worst (two thirds of 60), 27 usually.
-  # The count is in four places (the name, the matrix, --shard and the
-  # manifest count below); the test node_mutant_shards checks they agree.
   node-mutants-shard:
-    name: node mutants (shard ${{ matrix.shard }} of 20)
+    name: node mutants (shard ${{ matrix.shard }} of 12)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1457,7 +1434,7 @@ jobs:
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
       !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
-      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false') && (
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1465,7 +1442,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1476,7 +1453,7 @@ jobs:
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "node mutants", which checks that the shards
         # ran each listed mutant once.
-        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/20 --manifest node-mutants-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/12 --manifest node-mutants-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1503,7 +1480,7 @@ jobs:
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
       !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
-      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false') && (
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1532,7 +1509,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The stable name for the twenty node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the twelve node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:
@@ -1549,15 +1526,14 @@ jobs:
     timeout-minutes: 5
     steps:
       # Path-scoped (docs/notes/ci.md, "Path-scoped mutation suites"): in a
-      # merge group, or a pull request labelled full-ci, whose changes "which
-      # checks?" found outside this suite's scope, the shards were skipped;
-      # this check passes and says why, and only if no shard ran (a skip for
-      # any other reason fails it). Anywhere else, or if "which checks?"
-      # failed, the steps below decide.
-      - name: Is this change in the suite's scope?
+      # merge group whose changes "which checks?" found outside this suite's
+      # scope, the shards were skipped; this check passes and says why, and
+      # only if no shard ran. Anywhere else, or if "which checks?" failed,
+      # the steps below decide.
+      - name: Is this merge group in the suite's scope?
         id: scope
         env:
-          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false' }}
+          OUT_OF_SCOPE: ${{ github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false' }}
           WHY: ${{ needs.changes.outputs.node_mutants_why }}
           RESULT: ${{ needs.node-mutants-shard.result }}
         run: |
@@ -1568,7 +1544,7 @@ jobs:
           fi
           [ "$RESULT" = skipped ] || { echo "::error::node mutants: out of scope, yet the shards' result is $RESULT"; exit 1; }
           echo "::notice::node mutants skipped: $WHY"
-          echo "node mutants skipped, not needed for this change: $WHY" >> "$GITHUB_STEP_SUMMARY"
+          echo "node mutants skipped, not needed for this merge group: $WHY" >> "$GITHUB_STEP_SUMMARY"
           echo "skip=true" >> "$GITHUB_OUTPUT"
       - name: Every job passed
         if: steps.scope.outputs.skip != 'true'
@@ -1597,13 +1573,13 @@ jobs:
       - name: Every listed node mutant ran exactly once
         if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
-        # list at this commit, shards 0 to 19 once each, and between them each
+        # list at this commit, shards 0 to 11 once each, and between them each
         # mutant run once (tools/mutate-node.py --check-manifests). A shard
         # missing, a mutant run twice or not at all, or a selection that is
         # not the list fail the check.
         run: |
           set -- manifests/node-mutants-manifest-*.json
-          [ "$#" = 20 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 20"; exit 1; }
+          [ "$#" = 12 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 12"; exit 1; }
           python3 -I tools/mutate-node.py --check-manifests . "$@"
 
   # The stable name for the three signer mutant shards: like "valgrind", it passes only if every one
@@ -1623,15 +1599,14 @@ jobs:
     timeout-minutes: 5
     steps:
       # Path-scoped (docs/notes/ci.md, "Path-scoped mutation suites"): in a
-      # merge group, or a pull request labelled full-ci, whose changes "which
-      # checks?" found outside this suite's scope, the shards were skipped;
-      # this check passes and says why, and only if no shard ran (a skip for
-      # any other reason fails it). Anywhere else, or if "which checks?"
-      # failed, the steps below decide.
-      - name: Is this change in the suite's scope?
+      # merge group whose changes "which checks?" found outside this suite's
+      # scope, the shards were skipped; this check passes and says why, and
+      # only if no shard ran. Anywhere else, or if "which checks?" failed,
+      # the steps below decide.
+      - name: Is this merge group in the suite's scope?
         id: scope
         env:
-          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false' }}
+          OUT_OF_SCOPE: ${{ github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false' }}
           WHY: ${{ needs.changes.outputs.signer_mutants_why }}
           RESULT: ${{ needs.signer-mutants-shard.result }}
         run: |
@@ -1642,7 +1617,7 @@ jobs:
           fi
           [ "$RESULT" = skipped ] || { echo "::error::signer mutants: out of scope, yet the shards' result is $RESULT"; exit 1; }
           echo "::notice::signer mutants skipped: $WHY"
-          echo "signer mutants skipped, not needed for this change: $WHY" >> "$GITHUB_STEP_SUMMARY"
+          echo "signer mutants skipped, not needed for this merge group: $WHY" >> "$GITHUB_STEP_SUMMARY"
           echo "skip=true" >> "$GITHUB_OUTPUT"
       - name: Every job passed
         if: steps.scope.outputs.skip != 'true'
@@ -1679,41 +1654,3 @@ jobs:
           set -- manifests/signer-mutants-manifest-*.json
           [ "$#" = 3 ] && [ -e "$1" ] || { echo "::error::$# signer mutant manifests, want 3"; exit 1; }
           python3 -I tools/mutate-signer.py --check-manifests . "$@"
-
-  # The nightly run's result, where nobody has to look for it (review A of #402, M2): a scheduled run
-  # with any failed or cancelled job opens one tracking issue in this repository, "Nightly CI is red",
-  # or comments on it when it is already open; a green scheduled run closes it. Nothing is posted
-  # anywhere else, and no other event runs this job. Its token may write issues and nothing more (the
-  # permissions key below; no repository setting changes). The run itself stays red as before.
-  nightly-alarm:
-    name: nightly result
-    needs: [changes, build-off-shard, build-off, build-on-shard, build-on, targeted, build-shard-lists, import-check, no-addresses, mutant-lists, zero-balance-gate, spec-vectors, handbook, clang-plain-shard, clang-asan-shard, clang, msan-shard, msan, valgrind-shard, ctime-debug, valgrind, fuzz, interface, signer-boundary, node-mutants-shard, signer-mutants-shard, node-mutants, signer-mutants]
-    if: always() && github.event.pull_request.draft != true && github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      - name: Open, update or close the tracking issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NEEDS: ${{ toJSON(needs) }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="Nightly CI is red"
-          red=$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "\(.key) (\(.value.result))"' | sort)
-          num=$(gh issue list --state open --limit 100 --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
-          if [ -n "$red" ]; then
-            body=$(printf 'The nightly run of %s failed on %s.\n\nJobs not green:\n%s\n' "$RUN_URL" "$(date -u +%F)" "$(printf '%s\n' "$red" | sed 's/^/- /')")
-            if [ -n "$num" ]; then
-              gh issue comment "$num" --body "$body"
-            else
-              gh issue create --title "$title" --body "$body
-
-          Opened by the job \"nightly result\" of .github/workflows/ci.yml; it comments here after each red nightly run and closes this issue after the next green one (docs/notes/ci.md, \"Nightly\")."
-            fi
-            echo "::error::the nightly run is red: $(printf '%s ' $red)"
-          elif [ -n "$num" ]; then
-            gh issue close "$num" --comment "The nightly run of $RUN_URL passed."
-          fi

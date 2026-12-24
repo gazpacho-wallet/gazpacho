@@ -65,8 +65,16 @@ GUARDED = [
     "tools/check-hostile-cases.py",
     "tools/check-ci-change-label.py",
     "tests/tools/test_check_ci_change_label.py",
+    "tools/ci-changes.py",
+    "tools/mutant-scope.json",
+    "tools/mutant_lists.py",
+    "tools/ci-mutant-scope.py",
+    "tools/nightly-alarm.py",
+    "tests/tools/test_ci_changes.py",
+    "tests/tools/test_ci_cancel_alarm.py",
 ]
-PLAIN = ["core/tree/payout.c", "docs/TESTING.md", "tests/hostile/hh.py", "tools/ci-changes.py",
+PLAIN = ["core/tree/payout.c", "docs/TESTING.md", "tests/hostile/hh.py", "tools/ci-summary.py",
+         "tools/ci-changes.py.orig", "tools/old/ci-changes.py", "tests/tools/test_ci_changes_extra.py",
          "docs/github/notes.md", "tests/hostile/expected-red.txt.orig/x"]
 for p in GUARDED:
     rc, out = cli(["core/x.c", p], "--head", H)
