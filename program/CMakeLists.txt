@@ -310,6 +310,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME hostile_chain_sources
       COMMAND ${GZP_PY} ${GZP_T}/chain_sources.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_sources)
     set_tests_properties(hostile_chain_sources PROPERTIES TIMEOUT 300 LABELS "hostile")
+    # The chain source calls of the API (20.3.1) on the program over the same fakes: refusals naming their field,
+    # the key call, a change pending and then in use, the store.
+    add_test(NAME program_api_chain
+      COMMAND ${GZP_PY} ${GZP_T}/api_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/api_chain)
+    set_tests_properties(program_api_chain PROPERTIES TIMEOUT 600)
     # gz-chain --node and --electrum over the same fakes: compared answers, a password refused, mainnet refused,
     # and the Electrum key asked for (D-chainwire-7). Skipped without the openssl command.
     if(TARGET gz-chain-test)

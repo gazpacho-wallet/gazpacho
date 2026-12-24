@@ -123,7 +123,9 @@ static const char *str(const gz_json *o, const char *k)
 int gz_fake_connections_patch(const gz_json *body, gz_jw *w, gz_api_error *err, const char *hosts_json)
 {
     const gz_json *ch = gz_json_get(body, "chain"), *list, *m, *acc, *ver = gz_json_get(body, "based_on_version");
-    char ptr[40];
+    static const char *const PTR[FC_MAX] = {"/chain/sources/0", "/chain/sources/1", "/chain/sources/2",
+                                            "/chain/sources/3"}; /* kept until the reply is written */
+    const char *ptr;
     int n = 0;
     init();
     if (gz_json_get(body, "listings") || gz_json_get(body, "hosts") || gz_json_get(body, "privacy")) {
@@ -141,7 +143,7 @@ int gz_fake_connections_patch(const gz_json *body, gz_jw *w, gz_api_error *err, 
     }
     for (m = list->child; m; m = m->next, n++) {
         const char *k = str(m, "kind"), *s = str(m, "settings");
-        snprintf(ptr, sizeof ptr, "/chain/sources/%d", n);
+        ptr = PTR[n];
         if (!k || !s || (strcmp(k, "own-node") && strcmp(k, "electrum") && strcmp(k, "esplora")) || !*s ||
             strlen(s) >= sizeof S.pset[0]) {
             gz_api_err_set(err, "bad_value", ptr, "{\"reason\":\"a source is {kind, settings}\"}");

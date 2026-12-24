@@ -124,12 +124,20 @@ static const char *jstr(const gz_json *o, const char *k)
 }
 
 /* Saves the set, makes it the pending one, answers with the connections. */
+
+/* The network the store is checked against when it is loaded (main.c: the program's own name, "regtest" in a
+ * test build's local chain), not the name the API shows. */
+static const char *store_network(const gzp_api_t *a)
+{
+    return a->opt && a->opt->network ? a->opt->network : a->network;
+}
+
 static int save_and_propose(gzp_api_t *a, const gz_source_spec *src, size_t n, int accept_one, gz_jw *w,
                             gz_api_error *err)
 {
     gzp_csrc_view_t v;
     gzp_csrc_view(a->chain, &v);
-    if (!a->data_dir || gzp_csrc_save(a->data_dir, a->network, src, n, accept_one, v.version + 1) != 0) {
+    if (!a->data_dir || gzp_csrc_save(a->data_dir, store_network(a), src, n, accept_one, v.version + 1) != 0) {
         gzp_log("chain-sources-save failed");
         gz_api_err_set(err, "internal", NULL, "{\"ref\":\"chain-sources-save\"}");
         return 500;
@@ -141,6 +149,11 @@ static int save_and_propose(gzp_api_t *a, const gz_source_spec *src, size_t n, i
     return 200;
 }
 
+/* An error's field is kept as a pointer until the reply is written, after this call returns: constant text */
+static const char *const SOURCE_PTR[GZP_CHAIN_SERVERS] = {"/chain/sources/0", "/chain/sources/1",
+                                                         "/chain/sources/2", "/chain/sources/3"};
+_Static_assert(GZP_CHAIN_SERVERS == 4, "one pointer text for each source");
+
 static int connections_patch(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err)
 {
     const gz_json *chain = gz_json_get(c->body, "chain"), *list, *m, *acc;
@@ -148,7 +161,7 @@ static int connections_patch(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_ap
     gzp_csrc_view_t v;
     size_t n = 0;
     int accept = 0;
-    char ptr[48];
+    const char *ptr;
     if (gz_json_get(c->body, "listings") || gz_json_get(c->body, "hosts") || gz_json_get(c->body, "privacy")) {
         gz_api_err_set(err, "not_in_this_release", NULL, "{\"release\":\"1.0.0\"}");
         return 501;
@@ -194,7 +207,7 @@ static int connections_patch(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_ap
         const char *kind = jstr(m, "kind"), *text = jstr(m, "settings");
         gz_source_kind k;
         char why[160];
-        snprintf(ptr, sizeof ptr, "/chain/sources/%zu", n);
+        ptr = SOURCE_PTR[n];
         if (m->type != GZ_JSON_OBJ || m->len != 2 || !kind || !text || !gz_source_kind_from_name(kind, &k)) {
             gz_api_err_set(err, "bad_value", ptr, "{\"reason\":\"a source is {kind, settings}; kind esplora, "
                                                   "electrum or own-node\"}");

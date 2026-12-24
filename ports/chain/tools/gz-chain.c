@@ -632,6 +632,8 @@ static int cmd_broadcast(app *a, const char *arg) {
   return 1;
 }
 
+static bool electrum_key_ok(app *a, size_t i);
+
 /* Opens the --electrum or --node source `i` and, for Electrum over TLS,
  * applies the key rule (D-chainwire-7) before any command: the key is asked
  * for every time, so a server whose key is not pinned is refused with the key
@@ -650,28 +652,39 @@ static int open_source(app *a, size_t i) {
     return -1;
   }
   if (s->kind != GZ_SOURCE_ELECTRUM || !s->tls) return 0;
+  if (!electrum_key_ok(a, i)) {
+    gz_chain_destroy(&a->servers[i]);
+    gz_source_close(&a->links[i]);
+    return -1;
+  }
+  return 0;
+}
+
+/* The key rule for the opened Electrum source `i`: false (and why, printed) to refuse it. */
+static bool electrum_key_ok(app *a, size_t i) {
+  const gz_source_spec *s = &a->specs[i];
   gz_network seen = GZ_NET_INVALID;
   gz_chain_result r = gz_chain_identify_network(&a->servers[i], &seen);
   gz_electrum_state st;
   char hex[2 * GZ_HASH_LEN + 1];
-  if (!gz_electrum_get_state(&a->servers[i], &st)) return 0;
+  if (!gz_electrum_get_state(&a->servers[i], &st)) return true;
   /* in byte order, as pin= takes it (not reversed as a txid is shown) */
   for (size_t k = 0; k < GZ_HASH_LEN; k++) snprintf(hex + 2 * k, 3, "%02x", st.cert_seen[k]);
   if (st.cert_refused && st.cert_seen_known && s->pinned) {
     fprintf(stderr, "gz-chain: the Electrum server %s showed another key, %s: refused until you\n"
                     "          check it with its operator and give it as pin=\n", a->urls[i], hex);
-    return -1;
+    return false;
   }
   if (!s->pinned && st.cert_seen_known) {
     fprintf(stderr, "gz-chain: the Electrum server %s showed the key %s\n"
                     "          check it with its operator, then give it as pin=%s\n", a->urls[i], hex, hex);
-    return -1;
+    return false;
   }
   if (!s->pinned && r == GZ_CHAIN_OK) {
     fprintf(stderr, "gz-chain: the Electrum server %s showed no key to confirm: refused\n", a->urls[i]);
-    return -1;
+    return false;
   }
-  return 0;
+  return true;
 }
 
 int main(int argc, char **argv) {
