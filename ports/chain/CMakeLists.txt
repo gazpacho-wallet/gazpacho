@@ -169,3 +169,6 @@ if(CURL_FOUND)
   endif()
 endif()
 endif() # GZ_CHAIN_TESTS
+
+# The own-node backend: Bitcoin Core over JSON-RPC (its own directory, its own tests).
+add_subdirectory(ownnode)

@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Mutation run for the own-node backend (ports/chain/ownnode).
+
+Each entry of MUTANTS below is a deliberate small fault in ownnode.c or
+ownnode_parse.c: (NAME, FILE, OLD, NEW). OLD must occur exactly once in
+FILE. Each mutant is applied to a scratch copy of the port (never to the
+source tree), the mutated file is compiled and linked with the rest
+(compiled once), and chain_test_ownnode is run. A mutant the tests do not
+notice is a survivor; one that does not compile tests nothing and is
+reported apart. TRIAGE holds the survivors examined, with the reason.
+
+usage: python3 -I ports/chain/ownnode/tests/mutate_ownnode.py [-j N] [NAME...]
+Exits 1 if any untriaged mutant survived or any did not compile.
+Standard library only; needs a C compiler and libcrypto.
+"""
+import concurrent.futures
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ON = os.path.dirname(HERE)
+PORT = os.path.dirname(ON)
+CC = os.environ.get("CC", "cc")
+LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c", "chainw.c"]
+OURS = ["ownnode/ownnode.c", "ownnode/ownnode_parse.c", "ownnode/tests/fake_node.c",
+        "ownnode/tests/test_ownnode.c"]
+INC = ["-I", "include", "-I", "ownnode/include"]
+CFLAGS = ["-std=gnu11", "-O1", "-w"]
+
+O = "ownnode/ownnode.c"
+P = "ownnode/ownnode_parse.c"
+MUTANTS = [
+    # connecting: the network, the node, the credential
+    ("on-mainnet", O, "  if (strcmp(ci->chain, \"main\") == 0) {", "  if (0) {"),
+    ("on-chain-name", O, "  if (strcmp(ci->chain, chain_name(b->cfg.network)) != 0) {", "  if (0) {"),
+    ("on-genesis", O, "  if (!gz_network_genesis(b->cfg.network, want) || memcmp(g, want, GZ_HASH_LEN) != 0) {", "  if (!gz_network_genesis(b->cfg.network, want)) {"),
+    ("on-sticky", O, "  if (b->wrong_network) return GZ_CHAIN_WRONG_NETWORK;\n  if (b->connected)", "  if (b->connected)"),
+    ("on-version", O, "  if (version < GZ_OWNNODE_MIN_VERSION) {", "  if (0) {"),
+    ("on-ibd", O, "  if (ci.ibd) {", "  if (0) {"),
+    ("on-recheck-chain", O, "  if (r == GZ_CHAIN_OK) r = check_chain(b, &ci);\n  if (r != GZ_CHAIN_OK) {\n    b->connected", "  if (r != GZ_CHAIN_OK) {\n    b->connected"),
+    ("on-warmup", O, "    if (r == GZ_CHAIN_OK && rep->is_error && rep->err_code == RPC_IN_WARMUP) {", "    if (0) {"),
+    ("on-401-reread", O, "      if (b->cookie_path[0] != '\\0' && !reread) {", "      if (0) {"),
+    ("on-401-loop", O, "        reread = true;\n", ""),
+    ("on-403", O, "    if (status == 403) {", "    if (0) {"),
+    ("on-status-200", O, "    if (status != 200) {\n      r = GZ_CHAIN_MALFORMED;", "    if (0) {\n      r = GZ_CHAIN_MALFORMED;"),
+    ("on-write-once", O, "      if (io != GZ_RPC_IO_CONNECT && kind == CALL_WRITE) break;\n", ""),
+    ("on-backoff", O, "        backoff = backoff > 15000 ? 30000 : backoff * 2;\n", ""),
+    ("on-cookie-colon", O, " && strchr(tmp, ':') != NULL;", ";"),
+    ("on-create-remote", O, "(gz_host_is_loopback(b->host) || cfg->allow_remote);", "true;"),
+    ("on-create-mainnet", O, "|| cfg->network == GZ_NET_MAINNET) return GZ_CHAIN_INVALID_ARG;", ") return GZ_CHAIN_INVALID_ARG;"),
+    ("on-create-one-cred", O, "  if (ok) ok = cookie != pass;\n", ""),
+    # headers and blocks
+    ("on-header-hash", O, "  if (memcmp(got, hash, GZ_HASH_LEN) != 0) return GZ_CHAIN_BAD_PROOF;\n  if (gz_header_check_pow", "  if (gz_header_check_pow"),
+    ("on-header-pow", O, "  if (gz_header_check_pow(h, b->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;\n", ""),
+    ("on-block-header-match", O, "  if (len < GZ_HEADER_LEN || memcmp(raw, header, GZ_HEADER_LEN) != 0) {", "  if (len < GZ_HEADER_LEN) {"),
+    ("on-block-root-code", O, "    r = rr == GZ_ON_READ_BAD_ROOT ? GZ_CHAIN_BAD_PROOF : GZ_CHAIN_MALFORMED;", "    r = GZ_CHAIN_MALFORMED;"),
+    ("on-cache-height", O, "    if (e->used && e->height == height && memcmp(e->b.hash, hash, GZ_HASH_LEN) == 0) {", "    if (e->used && memcmp(e->b.hash, hash, GZ_HASH_LEN) == 0) {"),
+    ("on-cache-hash", O, "    if (e->used && e->height == height && memcmp(e->b.hash, hash, GZ_HASH_LEN) == 0) {", "    if (e->used && e->height == height) {"),
+    ("on-pruned-early", O, "  if (pruned_below(b, height)) return needs_other(b, GZ_OWNNODE_WHY_PRUNED);\n  uint8_t header", "  uint8_t header"),
+    ("on-pruned-error", O, "    if (rep.err_code == RPC_MISC_ERROR && (b->info.pruned || strstr(rep.err_msg, \"pruned\") != NULL)) {", "    if (0) {"),
+    ("on-pruned-below", O, "  return b->info.pruned && height < b->info.prune_height;", "  return b->info.pruned && height + 1 < b->info.prune_height;"),
+    # the search
+    ("on-range-pruned", O, "    *complete = false;\n    *why = GZ_OWNNODE_WHY_PRUNED;", "    *why = GZ_OWNNODE_WHY_PRUNED;"),
+    ("on-range-limit", O, "  if (*lo <= *hi && *hi - *lo + 1u > b->cfg.max_scan_blocks) {", "  if (0) {"),
+    ("on-incomplete", O, "      if (!complete) return needs_other(b, why);\n      return GZ_CHAIN_OK;", "      return GZ_CHAIN_OK;"),
+    ("on-memo-active", O, "    if (yes) {\n      f->found = true;\n      f->height = m->height;", "    if (1) {\n      f->found = true;\n      f->height = m->height;"),
+    ("on-memo-miss-top", O, "      if (yes) scan_lo = m->hi + 1u; /* lo..m->hi already read */", "      scan_lo = m->hi + 1u;"),
+    ("on-memo-miss-use", O, "      if (yes) scan_lo = m->hi + 1u; /* lo..m->hi already read */", "      (void)yes;"),
+    ("on-txindex-active", O, "    if (!active) return GZ_CHAIN_MALFORMED; /* the index names a block off the chain */\n", ""),
+    ("on-txindex-inblock", O, "    if (pos < 0) return GZ_CHAIN_BAD_PROOF; /* the block does not hold it */\n", ""),
+    ("on-spend-vout", O, "        if (in->prev_vout == vout && memcmp(in->prev_txid, txid, GZ_HASH_LEN) == 0) {", "        if (memcmp(in->prev_txid, txid, GZ_HASH_LEN) == 0) {"),
+    ("on-scan-stop", O, "    if (h == lo) break;\n", "    if (h == lo || h == hi) break;\n"),
+    # the calls
+    ("on-reorg-count", O, "    if (!yes) b->st.reorgs++;", "    (void)yes;"),
+    ("on-tip-header", O, "  r = get_header(b, b->info.best, header);\n  if (r == GZ_CHAIN_NOT_FOUND) r = GZ_CHAIN_MALFORMED;\n  if (r != GZ_CHAIN_OK) return r;\n  /* Following", "  /* Following"),
+    ("on-claimed-conf", O, "  out->claimed_confirmations = b->info.blocks - f.height + 1u;", "  out->claimed_confirmations = b->info.blocks - f.height;"),
+    ("on-raw-txid", O, "  if (!gz_txid_from_raw(buf, n, got) || memcmp(got, txid, GZ_HASH_LEN) != 0) {", "  if (!gz_txid_from_raw(buf, n, got)) {"),
+    ("on-coin-block", O, "    if (u[i].has_block && memcmp(bh, u[i].block_hash, GZ_HASH_LEN) != 0) {", "    if (0) {"),
+    ("on-coin-mempool-spent", O, "    if (!unspent) continue; /* spent in the mempool */", "    (void)unspent;"),
+    ("on-mempool-unspent", O, "        if (!unspent) continue;\n        bool dup", "        bool dup"),
+    ("on-outputs-cap", O, "        if (n >= lim) {", "        if (0) {"),
+    ("on-history-incomplete", O, "  if (!complete) return needs_other(b, why);\n  uint8_t sh[GZ_HASH_LEN];", "  uint8_t sh[GZ_HASH_LEN];"),
+    ("on-history-spend", O, "      for (; ii < blk->n_ins && blk->ins[ii].tx == t; ii++)\n        for (size_t c = 0; c < ncoins && !hit; c++)", "      for (; ii < blk->n_ins && blk->ins[ii].tx == t; ii++)\n        for (size_t c = 0; c < 0 && !hit; c++)"),
+    ("on-spender-checked", O, "    if (!hit) return GZ_CHAIN_MALFORMED; /* the named spender does not spend it */\n", ""),
+    ("on-neither", O, "  if (!sp.found) return GZ_CHAIN_MALFORMED; /* neither unspent nor spent anywhere */", "  if (!sp.found) return GZ_CHAIN_OK;"),
+    ("on-output-exists", O, "  if (!exists) return GZ_CHAIN_OK; /* no such output */\n", ""),
+    ("on-broadcast-txid", O, "    if (r == GZ_CHAIN_OK && memcmp(got, txid, GZ_HASH_LEN) != 0) r = GZ_CHAIN_MALFORMED;", ""),
+    ("on-already-shown", O, "    if (r == GZ_CHAIN_OK && s.state != GZ_TX_UNKNOWN) {", "    if (r == GZ_CHAIN_OK) {"),
+    ("on-fee-param", O, "  fee_param(b->cfg.max_fee_rate_sat_per_kvb, fee, sizeof fee);\n  char *params = malloc(2 * len + 64);", "  fee_param(b->cfg.max_fee_rate_sat_per_kvb * 10, fee, sizeof fee);\n  char *params = malloc(2 * len + 64);"),
+    ("on-package-missing", O, "  if (r == GZ_CHAIN_UNSUPPORTED || (r == GZ_CHAIN_OK && rep.is_error && rep.err_code == RPC_METHOD_NOT_FOUND)) {", "  if (r == GZ_CHAIN_UNSUPPORTED) {"),
+    ("on-package-success", O, "  bool ok = strcmp(msg, \"success\") == 0 && ps.listed && ps.ok && cs.listed && cs.ok;", "  bool ok = ps.listed && ps.ok && cs.listed && cs.ok;"),
+    # the parsers
+    ("pa-env-id", P, "  if (len < pre + suf + 1 || memcmp(s + len - suf, suffix, suf) != 0) return GZ_CHAIN_MALFORMED;", "  if (len < pre + suf + 1) return GZ_CHAIN_MALFORMED;"),
+    ("pa-env-newline", P, "  if (len > 0 && s[len - 1] == '\\n') len--;", "  while (len > 0 && s[len - 1] == '\\n') len--;"),
+    ("pa-env-error-keys", P, "t[0].type != GZ_JSON_OBJECT || t[0].size != 2)", "t[0].type != GZ_JSON_OBJECT)"),
+    ("pa-amount-decimals", P, "    if (fd == 0 || fd > 8) return false;", "    if (fd == 0 || fd > 9) return false;"),
+    ("pa-amount-max", P, "  if (v > GZ_MAX_MONEY) return false;\n  *sat = v;", "  *sat = v;"),
+    ("pa-uint-leading-zero", P, "  if (len > 1 && s[0] == '0') return false;\n  uint64_t v = 0;", "  uint64_t v = 0;"),
+    ("pa-chain-pruned-height", P, "    if (c.prune_height > c.blocks + 1u) return GZ_CHAIN_MALFORMED;\n", ""),
+    ("pa-chain-no-prune-height", P, "  } else if (ph != 0) {", "  } else if (0) {"),
+    ("pa-scan-success", P, "  if (!tok_bool(&j, member(&j, 0, \"success\"), &ok) || !ok) goto done;", "  if (!tok_bool(&j, member(&j, 0, \"success\"), &ok)) goto done;"),
+    ("pa-scan-height", P, "    if (u.height > height) goto done; /* a coin above the scan's own tip */\n", ""),
+    ("pa-scan-script", P, "    if (bl != script_len || memcmp(buf, script, bl) != 0) goto done; /* another script's coin */\n", ""),
+    ("pa-scan-dup", P, "      if (memcmp(out[m].txid, u.txid, GZ_HASH_LEN) == 0 && out[m].vout == u.vout) goto done;\n", ""),
+    ("pa-scan-cap", P, "  if (t[a].size > cap) {\n    r = GZ_CHAIN_TOO_LARGE;", "  if (0) {\n    r = GZ_CHAIN_TOO_LARGE;"),
+    ("pa-fee-max", P, "rate == 0 || rate > GZ_FEE_MAX_SAT_PER_KVB || b == 0)", "rate == 0 || b == 0)"),
+    ("pa-fee-blocks", P, "member(&j, 0, \"blocks\"), 1008, &b)", "member(&j, 0, \"blocks\"), 100000, &b)"),
+    ("pa-minfee-max", P, "  if (!tok_amount(&j, member(&j, 0, \"mempoolminfee\"), &rate) || rate > GZ_FEE_MAX_SAT_PER_KVB)", "  if (!tok_amount(&j, member(&j, 0, \"mempoolminfee\"), &rate))"),
+    ("pa-spending-txid", P, "  if (!tok_hash(&j, member(&j, 1, \"txid\"), h) || memcmp(h, txid, GZ_HASH_LEN) != 0)\n    return GZ_CHAIN_MALFORMED;\n  if (!tok_u32(&j, member(&j, 1, \"vout\")", "  if (!tok_hash(&j, member(&j, 1, \"txid\"), h))\n    return GZ_CHAIN_MALFORMED;\n  if (!tok_u32(&j, member(&j, 1, \"vout\")"),
+    ("pa-rawtx-same", P, "  if (!same) goto done;\n", ""),
+    ("pa-pkg-txid", P, "  if (j->t[e].type != GZ_JSON_OBJECT || !tok_hash(j, member(j, e, \"txid\"), h) ||\n      memcmp(h, txid, GZ_HASH_LEN) != 0) {", "  if (j->t[e].type != GZ_JSON_OBJECT || !tok_hash(j, member(j, e, \"txid\"), h)) {"),
+    ("pa-pkg-unsent", P, "    else return GZ_CHAIN_MALFORMED; /* a transaction that was not sent */", "    else continue;"),
+    ("pa-block-coinbase-first", P, "    if (block && cb != (i == 0)) return GZ_ON_READ_MALFORMED;\n", ""),
+    ("pa-block-leftover", P, "  if (r.pos != len) return GZ_ON_READ_MALFORMED;\n", ""),
+    ("pa-block-root", P, "    if (memcmp(root, h.merkle_root, GZ_HASH_LEN) != 0) {", "    if (0) {"),
+    ("pa-varint-canonical", P, "    if (x < 0xfd) return false;\n", ""),
+    ("pa-witness-flag", P, "    if (r->p[r->pos + 1] != 0x01) return false;\n", ""),
+    ("pa-merkle-odd", P, "    if (sib >= n) sib = idx; /* the last of an odd row is paired with itself */\n", ""),
+    ("pa-txid-locktime", P, "            EVP_DigestUpdate(c, r->p + lock_at, 4) == 1 && EVP_DigestFinal_ex(c, h1, &hl) == 1 &&", "            EVP_DigestFinal_ex(c, h1, &hl) == 1 &&"),
+]
+
+# Survivors examined: why no test can tell them apart from the original.
+TRIAGE = {
+}
+
+
+def compile_base(work):
+    objs = []
+    for src in LIB + OURS:
+        obj = os.path.join(work, "obj", src.replace("/", "_") + ".o")
+        os.makedirs(os.path.dirname(obj), exist_ok=True)
+        r = subprocess.run([CC] + CFLAGS + INC + ["-c", src, "-o", obj], cwd=work, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit("the unmutated source does not compile: %s\n%s" % (src, r.stderr))
+        objs.append(obj)
+    return objs
+
+
+def link_and_run(work, objs, out, timeout):
+    r = subprocess.run([CC] + objs + ["-o", out, "-lcrypto", "-lpthread"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return "NOLINK"
+    try:
+        t = subprocess.run([out], cwd=work, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "KILLED"  # a hang is noticed: ctest's limit would fail it
+    return "SURVIVED" if t.returncode == 0 else "KILLED"
+
+
+def run_one(base, objs, mutant):
+    name, path, old, new = mutant
+    work = tempfile.mkdtemp(prefix="gz-onmut-")
+    try:
+        text = open(os.path.join(base, path)).read()
+        if text.count(old) != 1:
+            return name, "BADLIST"
+        obj = os.path.join(work, "m.o")
+        inc = []
+        for i in range(0, len(INC), 2):
+            inc += [INC[i], os.path.join(base, INC[i + 1])]
+        # compiled beside the original, so its relative includes resolve
+        mfile = os.path.join(base, os.path.dirname(path), ".mut-" + name + ".c")
+        with open(mfile, "w") as f:
+            f.write(text.replace(old, new))
+        try:
+            r = subprocess.run([CC] + CFLAGS + inc + ["-c", mfile, "-o", obj], capture_output=True, text=True)
+        finally:
+            os.unlink(mfile)
+        if r.returncode != 0:
+            return name, "NOCOMPILE"
+        key = path.replace("/", "_") + ".o"
+        mine = [obj if o.endswith(key) else o for o in objs]
+        return name, link_and_run(base, mine, os.path.join(work, "t"), 120)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main(argv):
+    jobs = 2
+    names = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "-j":
+            jobs = int(argv[i + 1])
+            i += 2
+            continue
+        names.append(argv[i])
+        i += 1
+    seen = set()
+    for m in MUTANTS:
+        if m[0] in seen:
+            sys.exit("mutant name used twice: " + m[0])
+        seen.add(m[0])
+    chosen = [m for m in MUTANTS if not names or m[0] in names]
+    top = tempfile.mkdtemp(prefix="gz-onmut-base-")
+    try:
+        # a scratch copy of the port: the source tree is never written
+        base = os.path.join(top, "p")
+        shutil.copytree(PORT, base, ignore=shutil.ignore_patterns(".mut-*"))
+        objs = compile_base(base)
+        if link_and_run(base, objs, os.path.join(base, "unmutated"), 120) != "SURVIVED":
+            sys.exit("the unmutated tests do not pass")
+        bad = 0
+        counts = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+            for name, verdict in ex.map(lambda m: run_one(base, objs, m), chosen):
+                if verdict == "SURVIVED" and name in TRIAGE:
+                    verdict = "EQUIVALENT"
+                counts[verdict] = counts.get(verdict, 0) + 1
+                print("%-10s %s%s" % (verdict, name, ("  (" + TRIAGE[name] + ")") if verdict == "EQUIVALENT" else ""))
+                sys.stdout.flush()
+                if verdict in ("SURVIVED", "NOCOMPILE", "NOLINK", "BADLIST"):
+                    bad += 1
+        print("%d mutants: %s" % (len(chosen), ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
+        return 1 if bad else 0
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

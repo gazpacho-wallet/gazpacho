@@ -8,6 +8,7 @@
 #include <openssl/sha.h>
 
 const char *gz_chain_result_name(gz_chain_result r) {
+  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return "needs-other-source";
   switch (r) {
     case GZ_CHAIN_OK: return "ok";
     case GZ_CHAIN_NOT_FOUND: return "not-found";
