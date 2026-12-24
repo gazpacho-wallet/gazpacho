@@ -1646,7 +1646,7 @@ static void test_m1_host_cap_at_insert(void)
         mk_listing(&L, &o);
         CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 9, NOW) == GZ_DISC_OK);
     }
-    CHECK(RD.n_listings == GZ_DISC_HOST_CAP);   /* Kills disc-ins-host. */
+    CHECK(RD.n_listings == GZ_DISC_HOST_CAP);   /* Kills disc-ins-host, disc-ins-drop, disc-ins-drop-apply. */
     for (i = 0; i < (int)RD.n_listings; i++) if (RD.listings[i].start_height < TIP + 6) ok = 0;
     CHECK(ok);   /* Kills disc-ins-rank. */
     /* Older than all four held: refused. */
@@ -1743,6 +1743,69 @@ static void test_m1_direct_room(void)
     CHECK(direct == 5 && RD.n_listings == GZ_DISC_READER_LISTINGS);   /* Kills disc-ins-skip-direct. */
 }
 
+/* M-1, the two choices inside the caps. (a) The direct query's place comes
+ * from the host holding the most: with 31 hosts at 4 and four at 1, a host
+ * at 1 keeps its place. (b) The coin cap counts only Nostr-only listings of
+ * the coin: a direct listing on the same coin, started later, does not use
+ * up the coin's one Nostr place. */
+static void test_m1_cap_choices(void)
+{
+    static tkey_t keys[40];
+    uint8_t ob[600], a[200], opc[36];
+    buf_t o;
+    lst_t L;
+    outer_opts_t op;
+    int i, j, singles = 0;
+    size_t an;
+    char label[32];
+
+    reader();
+    memset(&L, 0, sizeof L);
+    for (i = 0; i < 35; i++) {
+        snprintf(label, sizeof label, "bounds %d", i);
+        keys[i] = test_key(label);
+    }
+    for (i = 0; i < 35; i++) {
+        outpoint("m1 coin", (uint32_t)i, opc);
+        put_coin(opc, COIN.x, 100000, 10, 0);
+        an = mk_anchor(keys[i].pub, opc, VALID_UNTIL, &COIN, a);
+        for (j = 0; j < (i < 31 ? 4 : 1); j++) {
+            memset(&op, 0, sizeof op); op.host = keys[i].pub; op.salt = 1 + i * 4 + j;
+            L.signer = &keys[i]; L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+            L.start = TIP; L.expiry = TIP + 500; L.anchor = a; L.anchor_len = an;
+            mk_listing(&L, &o);
+            CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
+        }
+    }
+    CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
+    memset(&op, 0, sizeof op); op.host = OTHER.pub; op.salt = 1500;
+    memset(&L, 0, sizeof L);
+    L.signer = &OTHER; L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+    L.start = TIP; L.expiry = TIP + 500;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    for (j = 31; j < 35; j++)
+        for (i = 0; i < (int)RD.n_listings; i++)
+            if (memcmp(RD.listings[i].host_key, keys[j].pub, 33) == 0) singles++;
+    CHECK(singles == 4);   /* Kills disc-ins-victim. */
+    /* (b) */
+    reader();
+    outpoint("m1 small coin", 0, opc);
+    put_coin(opc, COIN.x, 2500, 10, 0);   /* allowance 1 */
+    an = mk_anchor(HOST.pub, opc, VALID_UNTIL, &COIN, a);
+    memset(&L, 0, sizeof L);
+    memset(&op, 0, sizeof op); op.salt = 1600;
+    L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+    L.start = TIP + 1; L.expiry = TIP + 500; L.anchor = a; L.anchor_len = an;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 1, NOW) == GZ_DISC_OK);
+    memset(&op, 0, sizeof op); op.salt = 1601;
+    L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP + 1, NOW) == GZ_DISC_OK);   /* Kills disc-ins-coin-group. */
+    CHECK(RD.n_listings == 2);
+}
+
 /* L-1: a withdrawal that hid a held listing is not the first to go when the
  * withdrawal table is full: free withdrawals from a key never seen with a
  * listing go first, so the withdrawn lobby is never shown again. */
@@ -1777,7 +1840,7 @@ static void test_l1_hiding_tomb_kept(void)
     mk_withdrawal(&k0, id_k0, TIP + 10, &w);
     CHECK(gz_disc_reader_add_withdrawal(&RD, w.b, w.n, TIP + 10) == GZ_DISC_OK && RD.n_listings == 0);
     /* T1's withdrawal is still held: D4 replayed is refused, never shown. */
-    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP + 10, NOW) == GZ_DISC_E_WITHDRAWN);   /* Kills disc-tomb-hid. */
+    CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP + 10, NOW) == GZ_DISC_E_WITHDRAWN);   /* Kills disc-tomb-hid, disc-tomb-hid-set. */
     CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_DIRECT, TIP + 10, NOW) == GZ_DISC_E_WITHDRAWN);
     CHECK(shown(TIP + 10, out, 8) == 0);
     /* The other order: the withdrawal first (it hid nothing yet), then the
@@ -1853,6 +1916,7 @@ int main(void)
     RUN_COUNTED(test_m1_one_coin_cannot_fill);
     RUN_COUNTED(test_m1_host_cap_at_insert);
     RUN_COUNTED(test_m1_direct_room);
+    RUN_COUNTED(test_m1_cap_choices);
     RUN_COUNTED(test_l1_hiding_tomb_kept);
     RUN_COUNTED(test_l2_dead_held_and_n3);
     secp256k1_context_destroy(CTX);

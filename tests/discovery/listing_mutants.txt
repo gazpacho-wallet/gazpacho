@@ -60,7 +60,7 @@ disc-w2-forget	core/discovery/reader.c	if ((uint64_t)tip >= (uint64_t)r->tombs[i
 disc-w2-keep	core/discovery/reader.c	if ((uint64_t)tip >= (uint64_t)r->tombs[i].withdrawn_height + GZ_DISC_WD_KEEP) drop_tomb(r, i);	if ((uint64_t)tip + 1 >= (uint64_t)r->tombs[i].withdrawn_height + GZ_DISC_WD_KEEP) drop_tomb(r, i);
 disc-w2-past	core/discovery/reader.c	if ((uint64_t)tip >= (uint64_t)w.withdrawn_height + GZ_DISC_WD_KEEP) return GZ_DISC_OK;	if ((uint64_t)tip + 1 >= (uint64_t)w.withdrawn_height + GZ_DISC_WD_KEEP) return GZ_DISC_OK;
 disc-w2-later	core/discovery/reader.c	if (w.withdrawn_height > t->withdrawn_height) t->withdrawn_height = w.withdrawn_height;	t->withdrawn_height = w.withdrawn_height;
-disc-w3-first	core/discovery/reader.c	if (withdrawn(r, c.l.host_key, c.l.listing_id)) return GZ_DISC_E_WITHDRAWN;	if (0) return GZ_DISC_E_WITHDRAWN;
+disc-w3-first	core/discovery/reader.c	if (withdrawn_hides(r, c.l.host_key, c.l.listing_id)) return GZ_DISC_E_WITHDRAWN;	if (0) return GZ_DISC_E_WITHDRAWN;
 disc-w3-drop	core/discovery/reader.c	if (same_lobby(r->listings[i].host_key, r->listings[i].listing_id, w.host_key, w.listing_id)) drop_listing(r, i);\n        else i++;	i++;
 disc-w3-shown	core/discovery/reader.c	if (withdrawn(r, e->host_key, e->listing_id)) keep[i] = 0;	(void)0;
 disc-live-deadline	core/discovery/reader.c	return tip < e->expiry_height && now < e->deadline;	return tip < e->expiry_height;
@@ -70,8 +70,8 @@ disc-l6-expiry	core/discovery/reader.c	if (h->expiry_height < e.expiry_height ||
 disc-l6-tie	core/discovery/reader.c	memcmp(h->listing_digest, e.listing_digest, 32) < 0))	memcmp(h->listing_digest, e.listing_digest, 32) > 0))
 disc-full-listings	core/discovery/reader.c	    if (r->n_listings == GZ_DISC_READER_LISTINGS) return GZ_DISC_E_FULL;	    if (r->n_listings == GZ_DISC_READER_LISTINGS) r->n_listings--;
 disc-full-dead	core/discovery/reader.c	    if (r->n_listings == GZ_DISC_READER_LISTINGS) drop_dead(r, tip, now);\n	
-disc-full-orphan	core/discovery/reader.c	        if (hides) {	        {
-disc-full-hides	core/discovery/reader.c	                if (host_has_listing(r, r->tombs[i].host_key)) continue;	                if (!host_has_listing(r, r->tombs[i].host_key)) continue;
+disc-full-orphan	core/discovery/reader.c	for (pass = 0; hides && pass < 2 &&	for (pass = 0; pass < 2 &&
+disc-full-hides	core/discovery/reader.c	if (r->tombs[i].hid != pass || host_has_listing(r, r->tombs[i].host_key)) continue;	if (r->tombs[i].hid != pass || !host_has_listing(r, r->tombs[i].host_key)) continue;
 disc-full-oldest	core/discovery/reader.c	r->tombs[i].withdrawn_height < r->tombs[victim].withdrawn_height)	r->tombs[i].withdrawn_height > r->tombs[victim].withdrawn_height)
 disc-a2-recheck	core/discovery/reader.c	if (e->coin && (uint64_t)tip > (uint64_t)e->checked_height + GZ_DISC_RECHECK && recheck(r, e, tip) == 0)	if (e->coin && (uint64_t)tip > (uint64_t)e->checked_height + GZ_DISC_RECHECK + 1 && recheck(r, e, tip) == 0)
 disc-a2-hide	core/discovery/reader.c	if (e->coin && (uint64_t)tip > (uint64_t)e->checked_height + GZ_DISC_RECHECK) keep[i] = 0;	(void)0;

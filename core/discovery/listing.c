@@ -4,6 +4,7 @@
 #include "gazpacho/listing.h"
 #include <string.h>
 #include "../tree/internal.h"   /* core/tree's SHA-256: one copy in the core */
+#include "disc_internal.h"
 
 /* ------------------------------------------------------------ TLV */
 
@@ -91,6 +92,39 @@ static void tagged(const char *tag, const uint8_t *b, size_t n, uint8_t out[32])
     tr_tagged_init(&s, tag);
     tr_sha256_write(&s, b, n);
     tr_sha256_done(&s, out);
+}
+
+/* The same TLV reader and writer for piece 2 (disc_internal.h). */
+gz_disc_err_t gz_disc_tlv_next(const uint8_t *b, size_t n, size_t *at, uint64_t *type, size_t *start,
+                               const uint8_t **v, size_t *len)
+{
+    rd_t r;
+    rec_t rec;
+    gz_disc_err_t e;
+    r.b = b; r.n = n; r.at = *at;
+    if ((e = next_rec(&r, &rec)) != GZ_DISC_OK) return e;
+    *at = r.at; *type = rec.type; *start = rec.start; *v = rec.v; *len = rec.len;
+    return GZ_DISC_OK;
+}
+
+size_t gz_disc_tlv_put(uint8_t *out, size_t at, size_t cap, uint8_t type, const uint8_t *v, size_t len)
+{
+    return put_rec(out, at, cap, type, v, len);
+}
+
+void gz_disc_th(const char *tag, const uint8_t *b, size_t n, uint8_t out[32])
+{
+    tagged(tag, b, n, out);
+}
+
+int gz_disc_verify(const gz_tree_crypto_t *c, const uint8_t msg[32], const uint8_t pub[33], const uint8_t sig[64])
+{
+    return c && c->verify && c->verify(c->ctx, msg, pub, sig) == 1;
+}
+
+int gz_disc_point_ok(const gz_tree_crypto_t *c, const uint8_t pub[33])
+{
+    return c && c->point_valid && c->point_valid(c->ctx, pub) == 1;
 }
 
 /* ------------------------------------------------------------ parsing */
@@ -504,6 +538,20 @@ const char *gz_disc_err_name(gz_disc_err_t e)
     case GZ_DISC_E_SUPERSEDED: return "superseded";
     case GZ_DISC_E_FULL: return "full";
     case GZ_DISC_E_OVER_CAP: return "over_cap";
+    case GZ_DISC_E_KIND: return "kind";
+    case GZ_DISC_E_DIRECTION: return "direction";
+    case GZ_DISC_E_SCOPE: return "scope";
+    case GZ_DISC_E_RESERVED: return "reserved";
+    case GZ_DISC_E_ENTRIES: return "entries";
+    case GZ_DISC_E_AS_OF: return "as_of";
+    case GZ_DISC_E_UNASKED: return "unasked";
+    case GZ_DISC_E_LATE: return "late";
+    case GZ_DISC_E_WRONG_HOST: return "wrong_host";
+    case GZ_DISC_E_NOT_ASKED: return "not_asked";
+    case GZ_DISC_E_BUDGET: return "budget";
+    case GZ_DISC_E_RATE: return "rate";
+    case GZ_DISC_E_NONE: return "none";
+    case GZ_DISC_E_ONE_OF: return "one_of";
     case GZ_DISC_E_SIG_IN: return "sig_in";
     case GZ_DISC_E_ARGUMENT: return "argument";
     }

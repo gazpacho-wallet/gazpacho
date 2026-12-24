@@ -1,6 +1,8 @@
 # Discovery, piece 1 (spec/discovery.md 5 and 9; docs/full-scope/07-discovery.md
 # 13, design C row): the lobby listing, its withdrawal and the coin anchor, and
-# the reader that decides which listings are shown.
+# the reader that decides which listings are shown. Piece 2 (3, 6.1, 6.3 to
+# 6.5, 14): bit 449 and the native queries, kinds 129 to 135, host and asker
+# (gazpacho/query.h).
 #
 #   gazpacho_discovery   pure core: strict C11, freestanding, no allocation, no
 #                        I/O; the terms and SHA-256 are core/tree's; chain
@@ -9,7 +11,7 @@
 #                        it (gazpacho/listing.h)
 set(GZ_DISC_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_DISC_TESTS ${PROJECT_SOURCE_DIR}/tests/discovery)
-set(GZ_DISC_SOURCES ${GZ_DISC_DIR}/listing.c ${GZ_DISC_DIR}/reader.c)
+set(GZ_DISC_SOURCES ${GZ_DISC_DIR}/listing.c ${GZ_DISC_DIR}/reader.c ${GZ_DISC_DIR}/query.c)
 
 add_library(gazpacho_discovery STATIC ${GZ_DISC_SOURCES})
 set_target_properties(gazpacho_discovery PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -49,6 +51,18 @@ if(GZ_MEMCHECK)
   add_test(NAME valgrind_disc_listing COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_disc_listing>)
 endif()
 
+# Piece 2, the queries (kinds 129 to 135, H1 to H6, Q1 to Q5, DQ2): vector D5,
+# the host's budgets and the asker's rules, hostile first. Signatures from
+# disc_sigs.h as above. No network: the two sides talk through buffers.
+add_executable(test_disc_query ${GZ_DISC_TESTS}/test_query.c)
+target_link_libraries(test_disc_query PRIVATE gazpacho_discovery gazpacho_tree_import secp256k1)
+target_include_directories(test_disc_query PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_options(test_disc_query PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME disc_query COMMAND test_disc_query)
+if(GZ_MEMCHECK)
+  add_test(NAME valgrind_disc_query COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_disc_query>)
+endif()
+
 # The decoders and the reader under hostile bytes (section 21: "Decoders are
 # generated from the tables and fuzzed"), as the lobby's fuzz targets: a plain
 # driver of mutated seeds and a CTest test normally; with GZ_LIBFUZZER, linked
@@ -62,3 +76,15 @@ else()
 endif()
 target_link_libraries(fuzz_disc_listing PRIVATE gazpacho_discovery)
 target_compile_options(fuzz_disc_listing PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# Piece 2's decoders and both sides of a query under hostile bytes (seeds in
+# fuzz/corpus/disc_query).
+if(GZ_LIBFUZZER)
+  add_executable(fuzz_disc_query ${GZ_DISC_TESTS}/fuzz_query.c)
+  target_link_options(fuzz_disc_query PRIVATE -fsanitize=fuzzer)
+else()
+  add_executable(fuzz_disc_query ${GZ_DISC_TESTS}/fuzz_query.c ${GZ_DISC_TESTS}/fuzz_listing_main.c)
+  add_test(NAME disc_query_fuzz COMMAND fuzz_disc_query 200000 1)
+endif()
+target_link_libraries(fuzz_disc_query PRIVATE gazpacho_discovery)
+target_compile_options(fuzz_disc_query PRIVATE ${GZ_NEW_CODE_WARNINGS})

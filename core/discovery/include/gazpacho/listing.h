@@ -95,6 +95,21 @@ typedef enum {
     GZ_DISC_E_SUPERSEDED,      /* L6: the version held has the smaller expiry (or digest) */
     GZ_DISC_E_FULL,            /* the reader's table is full (L8: a reader may drop more) */
     GZ_DISC_E_OVER_CAP,        /* over its host's cap (A4) or its coin's allowance (A3), and not among the latest starts (A5) */
+    /* Piece 2: the queries (gazpacho/query.h). Each means "ignore". */
+    GZ_DISC_E_KIND,            /* not one of the design-C kinds 129 to 135 */
+    GZ_DISC_E_DIRECTION,       /* a kind sent the wrong way (6.3) */
+    GZ_DISC_E_SCOPE,           /* a nonzero scope (6.3) */
+    GZ_DISC_E_RESERVED,        /* index record 10 (draft 1's card): never sent (6.1, 15) */
+    GZ_DISC_E_ENTRIES,         /* index entries: not 49 bytes each, more than 4, or not strictly increasing */
+    GZ_DISC_E_AS_OF,           /* as_of_height more than 6 blocks from the asker's tip (Q1) */
+    GZ_DISC_E_UNASKED,         /* no request of this kind pending to that node (Q5) */
+    GZ_DISC_E_LATE,            /* the request is older than 30 s (Q5) */
+    GZ_DISC_E_WRONG_HOST,      /* signed by a key other than the node asked (Q1, Q4) */
+    GZ_DISC_E_NOT_ASKED,       /* a lobby other than the one asked (Q4) */
+    GZ_DISC_E_BUDGET,          /* over the source's budget (H2) */
+    GZ_DISC_E_RATE,            /* the asker may not ask that node now (DQ2, F3) */
+    GZ_DISC_E_NONE,            /* nothing to answer now */
+    GZ_DISC_E_ONE_OF,          /* a listing answer without exactly one of records 2, 4, 6, 8 (6.1) */
     GZ_DISC_E_SIG_IN,          /* a signature handed to a builder does not verify under the key it must be by */
     GZ_DISC_E_ARGUMENT         /* a NULL pointer, a buffer too small, a value a builder refuses */
 } gz_disc_err_t;

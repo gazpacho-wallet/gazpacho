@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Mutation run for discovery's listing module (core/discovery: the listing,
-the withdrawal, the coin anchor and the reader; spec/discovery.md 5 and 9).
+"""Mutation run for discovery (core/discovery: the listing, the withdrawal,
+the coin anchor and the reader, spec/discovery.md 5 and 9; the direct
+queries, 3 and 6).
 
-Each line of tests/discovery/listing_mutants.txt is a deliberate small fault:
+Each line of tests/discovery/listing_mutants.txt, and of the files in
+tests/discovery/listing_mutants.d/ (query.txt: the queries), is a deliberate
+small fault:
     NAME <tab> FILE <tab> OLD <tab> NEW [<tab> N]
 OLD must occur exactly once in FILE, or N says which occurrence (1-based).
 In OLD and NEW, \\n is a newline and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once and configured in
 WORK/build (Release). For each mutant the one file is changed, the two
-programs are rebuilt, and BOTH checks run, so the run says which one kills
+programs are rebuilt, and EVERY check runs, so the run says which one kills
 each mutant:
-    test_disc_listing  the vectors and every reader rule (tests/discovery);
-    disc_fuzz          the fuzz target's invariants on 20,000 mutated inputs.
+    test_disc_listing  the vectors and every reader rule (tests/discovery/test_listing.c);
+    test_disc_query    D5 and the host and asker rules (tests/discovery/test_query.c);
+    disc_fuzz          the listing fuzz target's invariants on 20,000 mutated inputs;
+    disc_query_fuzz    the query fuzz target's (tests/discovery/fuzz_query.c), likewise.
 A mutant neither notices is a survivor. A survivor the list names in a line
 "# equivalent NAME: why" or "# untested NAME: why" has been triaged. The run
 exits 1 if any survivor is not triaged, or any mutant does not apply or
@@ -30,7 +35,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lis
 import mutant_lists  # noqa: E402
 
 LIST = "tests/discovery/listing_mutants.txt"
-TARGETS = ["test_disc_listing", "fuzz_disc_listing"]
+TARGETS = ["test_disc_listing", "fuzz_disc_listing", "test_disc_query", "fuzz_disc_query"]
 FUZZ_ARGS = ["20000", "7"]
 
 
@@ -89,7 +94,9 @@ def run(cmd, cwd=None, timeout=600):
 def checks(src, build):
     disc = os.path.join(build, "core", "discovery")
     return [("test_disc_listing", [os.path.join(disc, "test_disc_listing")]),
-            ("disc_fuzz", [os.path.join(disc, "fuzz_disc_listing")] + FUZZ_ARGS)]
+            ("disc_fuzz", [os.path.join(disc, "fuzz_disc_listing")] + FUZZ_ARGS),
+            ("test_disc_query", [os.path.join(disc, "test_disc_query")]),
+            ("disc_query_fuzz", [os.path.join(disc, "fuzz_disc_query")] + FUZZ_ARGS)]
 
 
 def main():
