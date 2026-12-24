@@ -87,7 +87,7 @@ static bool leaf_key_hash(CURL *e, uint8_t out[GZ_HASH_LEN]) {
   return true;
 }
 
-/* The common options of a connection; `verify`: the trust store and the name
+/* The common options of a connection; `verify`: the CA store and the name
  * decide (no pin), else the key alone. */
 static bool set_common(stream_ctx *c, CURL *e, const char *url, bool tls, bool verify,
                        uint32_t timeout_ms) {

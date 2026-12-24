@@ -1607,7 +1607,7 @@ static void test_certs(test_state *T) {
   gz_electrum_state es;
   gz_electrum_config cfg;
 
-  /* not valid under the trust store, not pinned: refused before anything is
+  /* not valid under the CA store, not pinned: refused before anything is
    * sent, once (no retry), the key shown; Kills el2-cert-refused and el2-cert-seen */
   setup();
   F.a.ca_invalid = true;
@@ -1627,7 +1627,7 @@ static void test_certs(test_state *T) {
   CHECK(gz_electrum_get_state(&c, &es) && !es.cert_refused);
   /* an accepted server's key is reported too, to pin on first use; Kills el2-cert-seen-ok */
   CHECK(es.cert_seen_known && memcmp(es.cert_seen, F.a.key, GZ_HASH_LEN) == 0);
-  /* the server's key changes (the certificate now valid under the trust
+  /* the server's key changes (the certificate now valid under the CA
    * store): refused until the person confirms the new one */
   F.a.key[5] ^= 1;
   F.a.ca_invalid = false;

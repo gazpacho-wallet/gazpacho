@@ -145,7 +145,7 @@ typedef struct fe_server {
   bool headers_list;         /* blockchain.block.headers answers in protocol 1.6's list form */
   bool headers_short;        /* blockchain.block.headers gives one header fewer than it has */
   /* TLS: the SHA-256 of its public key, and whether its certificate is
-   * valid for its name under the trust store */
+   * valid for its name under the CA store */
   uint8_t key[GZ_HASH_LEN];
   bool ca_invalid;
   unsigned cert_refusals;

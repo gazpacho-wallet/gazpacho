@@ -32,7 +32,7 @@ typedef enum gz_stream_result {
   GZ_STREAM_E_FAILED = 4,  /* anything else */
   /* TLS: the server's certificate was refused, before anything was sent:
    * with a pin, its public key is not the pinned one; without, it is not
-   * valid for the host name under the trust store. */
+   * valid for the host name under the CA store. */
   GZ_STREAM_E_CERT = 5
 } gz_stream_result;
 
@@ -47,7 +47,7 @@ typedef struct gz_stream_target {
    * not consulted (an Electrum server's certificate is usually its own);
    * a server showing any other key is refused, even with a certificate a
    * public authority signed. When not set, the certificate must be valid
-   * for the host name under the trust store. */
+   * for the host name under the CA store. */
   bool pinned;
   uint8_t pin[GZ_HASH_LEN];
 } gz_stream_target;
@@ -117,7 +117,7 @@ typedef struct gz_electrum_config {
    * (SubjectPublicKeyInfo, DER) that the person confirmed; any other key is
    * refused, a changed certificate included, until the person confirms the
    * new one. Not pinned: the certificate must be valid for the host name
-   * under the trust store. Either way a refused certificate ends the call
+   * under the CA store. Either way a refused certificate ends the call
    * with GZ_CHAIN_BAD_PROOF before anything is sent, and
    * gz_electrum_get_state reports the key the server showed. */
   bool cert_pinned;
