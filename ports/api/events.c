@@ -14,7 +14,8 @@
 #include "internal.h"
 
 static const char *const TOPICS[] = {"status", "session", "chain", "lobby", "host_lobby", "conditions", "factory",
-                                     "payments", "wallet", "activity", "discovery", "settings", "hosting", "reset"};
+                                     "payments", "wallet", "activity", "discovery", "settings", "hosting", "reset",
+                                     "diagnostics"};
 
 static int topic_ok(const char *t)
 {

@@ -26,6 +26,7 @@
 #define GAZPACHO_TREE_H
 
 #include "gazpacho/terms.h"
+#include "gazpacho/rules_ids.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -702,6 +703,9 @@ typedef enum {
 } gz_chk_t;
 
 uint16_t gz_tree_reason(gz_chk_t c);
+/* The registry's rule for a check (spec/rules.md, the tree range): GZ_CHK_OK
+ * gives the gate, tree.checks. gz_tree_reason(c) is gz_rule_wire_reason of it. */
+uint16_t gz_rule_of_chk(gz_chk_t c);
 const char *gz_chk_name(gz_chk_t c);
 
 /* --------------------------------------------- the member's checks */
@@ -942,6 +946,17 @@ typedef struct {
     int64_t leave_by;        /* all d + 3 steps missing */
     uint8_t tree_digest[32];
     uint8_t profile;         /* gz_tree_profile_t of the checked tree (set once the tree is built) */
+    /* The checks run, one bit per rule of the registry's tree range (bit
+     * r - GZ_RULES_TREE_FIRST for rule r; spec/rules.md), sized from the
+     * registry so any number of checks fits; the profile they ran under
+     * (GZ_TREE_PROFILE_*); and how many of that profile's registered checks
+     * ran (on a refusal, up to it): on success the gate tree.checks's `ran`,
+     * equal to its registered count for the profile when every one of them
+     * ran (docs/notes/diag-explain.md 5.1). Diagnostics only: no check reads
+     * them. */
+    uint8_t ran_rules[GZ_RULES_TREE_BYTES];
+    uint8_t ran_profile;
+    uint32_t ran;
 } gz_tree_verdict_t;
 
 /* The member's checks on a creation proposal, in this order:

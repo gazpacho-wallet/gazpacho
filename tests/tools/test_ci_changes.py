@@ -221,6 +221,18 @@ with tempfile.TemporaryDirectory() as tmp:
 # Scripts that read documents but run only in jobs every merge group still
 # runs (handbook, no addresses, signer boundary), never under ctest.
 CHEAP_ONLY = {"tools/build-handbook.py", "tools/check-milestone-marks.py", "tools/check-tags.py"}
+# afterlist --docs walks docs/design-2026-12/ and spec/ (the scan cannot see
+# a walk) and runs as a step of "no addresses or local paths", never under
+# ctest: no ctest may run it on the tree, else every document there is read
+# by a ctest and belongs in TEST_INPUTS.
+cmake_all = "".join(open(os.path.join(ROOT, f), errors="replace").read()
+                    for f in subprocess.run(["git", "-C", ROOT, "ls-files"], capture_output=True, text=True).stdout.split()
+                    if f.endswith(("CMakeLists.txt", ".cmake")))
+check("--docs" not in cmake_all, "no ctest runs afterlist --docs on the tree (its documents are not in TEST_INPUTS)")
+wf_ci = open(os.path.join(ROOT, ".github", "workflows", "ci.yml")).read()
+check(re.search(r"^  no-addresses:\n(?:(?!^  \S).*\n)*?        run: python3 -I tools/afterlist/check\.py --docs$",
+                wf_ci, re.M) is not None,
+      "ci.yml: the job no addresses or local paths runs afterlist --docs (every event, documents-only included)")
 # A joined path's next part is one path component (letters, digits, _ . -), so
 # out("docs", "documents only", ...) is not taken for docs/documents only.
 JOIN = re.compile(r"""["'](spec|docs|specs)["']\s*,\s*["']([A-Za-z0-9_.-]+)["']""")

@@ -81,8 +81,8 @@ confirm-to-all	core/node/handoff.c	        if (!(mask & (1u << e)) || !ops_of(c,
 confirm-empty-error	core/node/handoff.c	        *result = np_drop(c, DROP_CONFIRM, 0, out);\n        return;	        *result = GZ_ERR_BUG;\n        return;
 # --- action.c: the merge primitive
 merge-order-reversed	core/gazpacho/action.c	        for (size_t r = 0; r < a->u.save.n_records; r++) merged[k++] = a->u.save.records[r];	        for (size_t r = a->u.save.n_records; r > 0; r--) merged[k++] = a->u.save.records[r - 1];
-merge-keeps-later-saves	core/gazpacho/action.c	        if (i < to && list->slots[i].kind == GZ_ACTION_SAVE) continue;\n        list->slots[at++] = list->slots[i];	        list->slots[at++] = list->slots[i];
-merge-drops-past-range	core/gazpacho/action.c	        if (i < to && list->slots[i].kind == GZ_ACTION_SAVE) continue;\n        list->slots[at++] = list->slots[i];	        if (list->slots[i].kind == GZ_ACTION_SAVE) continue;\n        list->slots[at++] = list->slots[i];
+merge-keeps-later-saves	core/gazpacho/action.c	        if (i < to && list->slots[i].kind == GZ_ACTION_SAVE) {	        if (0) {
+merge-drops-past-range	core/gazpacho/action.c	        if (i < to && list->slots[i].kind == GZ_ACTION_SAVE) {	        if (list->slots[i].kind == GZ_ACTION_SAVE) {
 merge-one-save	core/gazpacho/action.c	    if (n_saves < 2) return GZ_OK;\n    gz_record_t *merged = NULL;	    if (n_saves < 1) return GZ_OK;\n    gz_record_t *merged = NULL;
 merge-range-unchecked	core/gazpacho/action.c	    if (!list || from > to || to > list->count) return GZ_ERR_ARGUMENT;	    if (!list || from > to) return GZ_ERR_ARGUMENT;
 merge-count-wrong	core/gazpacho/action.c	    list->slots[first].u.save.n_records = n_records;	    list->slots[first].u.save.n_records = n_records - 1;

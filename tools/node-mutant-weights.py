@@ -71,6 +71,20 @@ def gh(*args):
                           errors="replace").stdout
 
 
+def job_log(job):
+    """One job's log. A job log holds terminal escape sequences (the compiler's colours), and gh 2.108
+    refuses to print those unless told to: it then prints nothing and fails. An older gh does not know the
+    flag, and prints the log without it."""
+    path = "%s/actions/jobs/%s/logs" % (REPO, job)
+    r = subprocess.run(["gh", "api", "--allow-escape-sequences", path], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, text=True, errors="replace")
+    if r.returncode == 0:
+        return r.stdout
+    if "allow-escape-sequences" in r.stderr:
+        return gh("api", path)
+    sys.exit("gh api %s failed: %s" % (path, r.stderr.strip()))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="*")
@@ -95,7 +109,7 @@ def main():
         if not jobs:
             sys.exit("run %s has no %s ...) jobs" % (run, jobname))
         for job in jobs:
-            times(gh("api", "%s/actions/jobs/%s/logs" % (REPO, job)), seen)
+            times(job_log(job), seen)
     if not seen:
         print("FAIL: no timed mutant result lines found")
         return 1
