@@ -783,6 +783,34 @@ static void test_damaged(void)
         }
         j.r[ii] = keep1;
     }
+    /* an issued record whose signature does not verify (a damaged journal) reads back, but its invitation
+     * seats no one: the join checks the host key's signature, not only the saved copy */
+    {
+        static gz_lobby_host_t d;
+        static journal_t dj;
+        uint8_t bad[GZ_LOBBY_INVITE_LEN], rb2[GZ_LOBBY_REC_MAX_INVITE + 16];
+        size_t q;
+        dj.n = 0;
+        CLOCK = T0;
+        host_open(&d, 1, T1, T1N, T2, T2N);
+        keep(&dj);
+        CHECK(issue(&d, T0S + 3600, bad));
+        keep(&dj);
+        bad[GZ_LOBBY_INVITE_ID + 8 + 5] ^= 1;
+        for (q = 0; q < dj.n && dj.r[q].type != GZ_REC_INVITE_ISSUED; q++) {}
+        CHECK(q < dj.n);
+        if (q < dj.n) {
+            gz_record_t was = dj.r[q];
+            dj.r[q].bytes.data = rb2;
+            dj.r[q].bytes.len =
+                lt_rec_with(was.bytes.data, was.bytes.len, 8, bad + GZ_LOBBY_INVITE_ID + 8, 64, rb2, sizeof rb2);
+            CHECK(dj.r[q].bytes.len == was.bytes.len && restore(&d, &dj, 1) == GZ_OK && d.n_invites == 1);
+            CHECK(join(&d, 1, 1, bad, sizeof bad) == GZ_OK);
+            expect_refused(&d, 1, GZ_LOBBY_R_INVITE_FORGED);
+            dj.r[q] = was;
+        }
+        journal_free(&dj);
+    }
     /* the index of each record */
     size_t i_open = 0, i_inv = 1, i_seat = 2;
     CHECK(j.r[i_open].type == GZ_REC_LOBBY_OPENED && j.r[i_inv].type == GZ_REC_INVITE_ISSUED && j.r[i_seat].type == GZ_REC_SEAT);

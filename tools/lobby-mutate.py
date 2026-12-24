@@ -449,6 +449,7 @@ def prebuild():
     os.makedirs(OBJ, exist_ok=True)
     srcs = {f"lobby_{f[:-2]}": f"{REPO}/core/lobby/{f}" for f in FILES}
     srcs.update({"action": f"{REPO}/core/gazpacho/action.c", "runner": f"{REPO}/core/gazpacho/runner.c",
+                 "explain": f"{REPO}/core/gazpacho/explain.c",   # action.c's activity entries (DG-2 X0)
                  "rng": f"{REPO}/sim/rng.c"})
     srcs.update({f"tree_{t}": f"{REPO}/core/tree/{t}.c" for t in tree_sources()})
     srcs.update({m: f"{REPO}/tests/lobby/{m}.c" for m in MAINS})
@@ -479,7 +480,7 @@ def link(work, name, binary):
     fast = binary.endswith("_fast")
     sfx = ".fast.o" if fast else ".o"
     objs = [f"{work}/mut{sfx}" if f == name else f"{OBJ}/lobby_{f[:-2]}{sfx}" for f in FILES]
-    objs += [f"{OBJ}/action{sfx}", f"{OBJ}/runner{sfx}", f"{OBJ}/rng{sfx}"]
+    objs += [f"{OBJ}/action{sfx}", f"{OBJ}/runner{sfx}", f"{OBJ}/explain{sfx}", f"{OBJ}/rng{sfx}"]
     objs += [f"{OBJ}/tree_{t}{sfx}" for t in tree_sources()]
     main_obj = {"lobby_model_driver": "model_driver", "test_lobby_sim_fast": "test_lobby_sim"}.get(binary, binary)
     mains = [main_obj] + ({"fuzz_lobby": ["fuzz_lobby_main"], "fuzz_lobby_seq": ["fuzz_lobby_seq_main"]}.get(binary, []))
