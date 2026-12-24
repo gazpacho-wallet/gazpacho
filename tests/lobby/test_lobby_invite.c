@@ -864,11 +864,14 @@ static void test_damaged(void)
         open_j.r[open_j.n++] = j.r[i_inv];
         CHECK(restore(&r, &open_j, 0) == GZ_ERR_CORRUPT);
         open_j.n--;
-        n = lt_rec_with(open_j.r[1].bytes.data, open_j.r[1].bytes.len, 24, inv, 16, out, sizeof out);
-        open_j.r[1].bytes.data = out; open_j.r[1].bytes.len = n;
-        CHECK(restore(&r, &open_j, 0) == GZ_ERR_CORRUPT);
-        open_j.r[1].bytes.data = NULL;                /* not ours to free */
-        free((void *)open_j.r[0].bytes.data);
+        {
+            gz_record_t seat1 = open_j.r[1];
+            n = lt_rec_with(seat1.bytes.data, seat1.bytes.len, 24, inv, 16, out, sizeof out);
+            open_j.r[1].bytes.data = out; open_j.r[1].bytes.len = n;
+            CHECK(restore(&r, &open_j, 0) == GZ_ERR_CORRUPT);
+            open_j.r[1] = seat1;                      /* journal_free frees what keep() copied */
+        }
+        journal_free(&open_j);
         open_j.n = 0;
     }
     journal_free(&j);
