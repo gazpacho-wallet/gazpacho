@@ -367,24 +367,18 @@ gz_disc_err_t gz_disc_withdrawal_check(const uint8_t *b, size_t n, const gz_disc
 
 /* ------------------------------------------------------------ building */
 
-static gz_disc_err_t sign_check(const gz_disc_signer_t *sg, const gz_tree_crypto_t *crypto, const char *tag,
-                                const uint8_t digest[32], const uint8_t key[33], uint8_t sig[64])
-{
-    if (!sg || !sg->sign || sg->sign(sg->ctx, tag, digest, key, sig) != 1) return GZ_DISC_E_SIGNER;
-    if (!verify(crypto, digest, key, sig)) return GZ_DISC_E_SIGNER;
-    return GZ_DISC_OK;
-}
+/* Nothing here signs: a builder writes what is to be signed, and a seal
+ * checks the signature it is handed before writing it (see listing.h). */
 
-gz_disc_err_t gz_disc_listing_build(const gz_disc_listing_in_t *in, const gz_disc_signer_t *sg,
-                                    const gz_tree_crypto_t *crypto, uint8_t *out, size_t cap, size_t *len)
+gz_disc_err_t gz_disc_listing_prepare(const gz_disc_listing_in_t *in, uint8_t *out, size_t cap, size_t *body_len,
+                                      uint8_t digest[32])
 {
     gz_terms_outer_t o;
     gz_disc_anchor_t a;
-    gz_disc_listing_t check;
-    uint8_t h[4], dg[32], sig[64];
+    uint8_t h[4];
     size_t at = 0;
-    if (!in || !in->outer || !out || !len || !crypto) return GZ_DISC_E_ARGUMENT;
-    *len = 0;
+    if (!in || !in->outer || !out || !body_len || !digest) return GZ_DISC_E_ARGUMENT;
+    *body_len = 0;
     if (in->outer_len < 1 || in->outer_len > GZ_TERMS_OUTER_MAX) return GZ_DISC_E_ARGUMENT;
     if (gz_terms_parse_outer(in->outer, in->outer_len, &o) != GZ_TERMS_OK || o.profile == 4) return GZ_DISC_E_ARGUMENT;
     if (in->expiry_height < in->start_height ||
@@ -399,56 +393,78 @@ gz_disc_err_t gz_disc_listing_build(const gz_disc_listing_in_t *in, const gz_dis
     put32(h, in->expiry_height);
     if (at) at = put_rec(out, at, cap, GZ_DL_EXPIRY, h, 4);
     if (at && in->anchor) at = put_rec(out, at, cap, GZ_DL_ANCHOR, in->anchor, in->anchor_len);
-    if (!at) return GZ_DISC_E_ARGUMENT;
-    tagged("gazpacho/listing", out, at, dg);
-    if (sign_check(sg, crypto, "gazpacho/listing", dg, o.host_key, sig) != GZ_DISC_OK) return GZ_DISC_E_SIGNER;
-    at = put_rec(out, at, cap, GZ_DL_SIG, sig, 64);
-    if (!at || at > GZ_DISC_LISTING_MAX) return GZ_DISC_E_ARGUMENT;
-    /* What leaves decodes as it will be read. */
-    if (gz_disc_listing_parse(out, at, &check) != GZ_DISC_OK) return GZ_DISC_E_ARGUMENT;
+    /* room for record 240 (66 bytes), within the cap and 4,817 bytes */
+    if (!at || cap - at < 66 || at + 66 > GZ_DISC_LISTING_MAX) return GZ_DISC_E_ARGUMENT;
+    tagged("gazpacho/listing", out, at, digest);
+    *body_len = at;
+    return GZ_DISC_OK;
+}
+
+gz_disc_err_t gz_disc_listing_seal(uint8_t *buf, size_t cap, size_t body_len, const uint8_t sig[64],
+                                   const gz_tree_crypto_t *crypto, size_t *len)
+{
+    gz_disc_listing_t l;
+    size_t at;
+    if (!buf || !sig || !crypto || !len) return GZ_DISC_E_ARGUMENT;
+    *len = 0;
+    at = put_rec(buf, body_len, cap, GZ_DL_SIG, sig, 64);
+    /* What leaves decodes as it will be read, and its signature is the host's. */
+    if (!at || gz_disc_listing_parse(buf, at, &l) != GZ_DISC_OK) return GZ_DISC_E_ARGUMENT;
+    if (!verify(crypto, l.listing_digest, l.host_key, sig)) return GZ_DISC_E_SIG_IN;
     *len = at;
     return GZ_DISC_OK;
 }
 
-gz_disc_err_t gz_disc_withdrawal_build(const uint8_t host_key[33], const uint8_t listing_id[32], uint32_t height,
-                                       const gz_disc_signer_t *sg, const gz_tree_crypto_t *crypto,
-                                       uint8_t *out, size_t cap, size_t *len)
+gz_disc_err_t gz_disc_withdrawal_prepare(const uint8_t host_key[33], const uint8_t listing_id[32], uint32_t height,
+                                         const gz_tree_crypto_t *crypto, uint8_t *out, size_t cap, size_t *body_len,
+                                         uint8_t digest[32])
 {
-    uint8_t h[4], dg[32], sig[64];
+    uint8_t h[4];
     size_t at = 0;
-    if (!host_key || !listing_id || !out || !len || !crypto) return GZ_DISC_E_ARGUMENT;
-    *len = 0;
+    if (!host_key || !listing_id || !out || !body_len || !digest || !crypto) return GZ_DISC_E_ARGUMENT;
+    *body_len = 0;
     if (!point_ok(crypto, host_key)) return GZ_DISC_E_ARGUMENT;
     at = put_rec(out, at, cap, GZ_DW_HOST_KEY, host_key, 33);
     if (at) at = put_rec(out, at, cap, GZ_DW_LISTING_ID, listing_id, 32);
     put32(h, height);
     if (at) at = put_rec(out, at, cap, GZ_DW_HEIGHT, h, 4);
-    if (!at) return GZ_DISC_E_ARGUMENT;
-    tagged("gazpacho/withdrawal", out, at, dg);
-    if (sign_check(sg, crypto, "gazpacho/withdrawal", dg, host_key, sig) != GZ_DISC_OK) return GZ_DISC_E_SIGNER;
-    at = put_rec(out, at, cap, GZ_DW_SIG, sig, 64);
-    if (!at) return GZ_DISC_E_ARGUMENT;
+    if (!at || cap - at < 66) return GZ_DISC_E_ARGUMENT;
+    tagged("gazpacho/withdrawal", out, at, digest);
+    *body_len = at;
+    return GZ_DISC_OK;
+}
+
+gz_disc_err_t gz_disc_withdrawal_seal(uint8_t *buf, size_t cap, size_t body_len, const uint8_t sig[64],
+                                      const gz_tree_crypto_t *crypto, size_t *len)
+{
+    gz_disc_withdrawal_t w;
+    size_t at;
+    if (!buf || !sig || !crypto || !len) return GZ_DISC_E_ARGUMENT;
+    *len = 0;
+    at = put_rec(buf, body_len, cap, GZ_DW_SIG, sig, 64);
+    if (!at || gz_disc_withdrawal_parse(buf, at, &w) != GZ_DISC_OK) return GZ_DISC_E_ARGUMENT;
+    if (!verify(crypto, w.digest, w.host_key, sig)) return GZ_DISC_E_SIG_IN;
     *len = at;
     return GZ_DISC_OK;
 }
 
 gz_disc_err_t gz_disc_coin_anchor_build(const uint8_t chain[32], const uint8_t host_key[33],
                                         const uint8_t outpoint[36], uint32_t valid_until, const uint8_t q[32],
-                                        const gz_disc_signer_t *sg, const gz_tree_crypto_t *crypto,
+                                        const uint8_t coin_sig[64], const gz_tree_crypto_t *crypto,
                                         uint8_t *out, size_t cap, size_t *len)
 {
-    uint8_t h[4], dg[32], sig[64], key[33];
+    uint8_t h[4], dg[32], key[33];
     size_t at = 0;
-    if (!chain || !host_key || !outpoint || !q || !out || !len || !crypto) return GZ_DISC_E_ARGUMENT;
+    if (!chain || !host_key || !outpoint || !q || !coin_sig || !out || !len || !crypto) return GZ_DISC_E_ARGUMENT;
     *len = 0;
     key[0] = 0x02;
     memcpy(key + 1, q, 32);
     gz_disc_anchor_digest(chain, host_key, outpoint, valid_until, dg);
-    if (sign_check(sg, crypto, "gazpacho/anchor", dg, key, sig) != GZ_DISC_OK) return GZ_DISC_E_SIGNER;
+    if (!verify(crypto, dg, key, coin_sig)) return GZ_DISC_E_SIG_IN;
     at = put_rec(out, at, cap, GZ_DA_OUTPOINT, outpoint, 36);
     put32(h, valid_until);
     if (at) at = put_rec(out, at, cap, GZ_DA_VALID_UNTIL, h, 4);
-    if (at) at = put_rec(out, at, cap, GZ_DA_COIN_SIG, sig, 64);
+    if (at) at = put_rec(out, at, cap, GZ_DA_COIN_SIG, coin_sig, 64);
     if (!at) return GZ_DISC_E_ARGUMENT;
     *len = at;
     return GZ_DISC_OK;
@@ -487,7 +503,7 @@ const char *gz_disc_err_name(gz_disc_err_t e)
     case GZ_DISC_E_WITHDRAWN: return "withdrawn";
     case GZ_DISC_E_SUPERSEDED: return "superseded";
     case GZ_DISC_E_FULL: return "full";
-    case GZ_DISC_E_SIGNER: return "signer";
+    case GZ_DISC_E_SIG_IN: return "sig_in";
     case GZ_DISC_E_ARGUMENT: return "argument";
     }
     return "?";

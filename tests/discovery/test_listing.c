@@ -7,18 +7,23 @@
  * 07-discovery.md 5.3's D3 (a listing that fails a check), D5 (a
  * withdrawal), D6 (a replay) each have their own function.
  *
- * Signatures are real (secp256k1, the test keys of terms.md 11, auxiliary
- * randomness 32 zero bytes, so they equal the published bytes); the signer
- * is a double holding the test keys; the chain view is a table. No network. */
+ * Signatures are real BIP 340 signatures by the test keys of terms.md 11
+ * (auxiliary randomness 32 zero bytes, so they equal the published bytes),
+ * but this program makes none: the module signs nothing, and neither do its
+ * tests (the signer boundary, docs/notes/signer.md 7.1). Every key and every
+ * signature comes from disc_sigs.h, written by tools/disc-vectors.py, where
+ * signing for vectors happens; a missing one is printed as a NEED line and
+ * fails the run. Verification and the BIP 86 tweak check use public-key
+ * operations only. The chain view is a table. No network. */
 #include "../check.h"
 #include <stdlib.h>
 #include <string.h>
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
-#include <secp256k1_schnorrsig.h>
 #include "gazpacho/listing.h"
 #include "gazpacho/tree_import.h"
 #include "../../core/tree/internal.h"
+#include "disc_sigs.h"
 
 /* ------------------------------------------------------------ vectors */
 
@@ -96,38 +101,55 @@ static int eqhex(const uint8_t *b, size_t n, const char *h)
 static secp256k1_context *CTX;
 static gz_tree_crypto_t CRYPTO;
 
-typedef struct { uint8_t sk[32]; uint8_t pub[33]; uint8_t x[32]; } tkey_t;
+typedef struct { char label[48]; uint8_t pub[33]; uint8_t x[32]; } tkey_t;
 
-static void key_from_sk(tkey_t *k)
+static int MISSING;   /* keys and signatures disc_sigs.h lacks (NEED lines printed) */
+
+static void tohex(const uint8_t *b, size_t n, char *out)
 {
-    secp256k1_pubkey p;
-    secp256k1_keypair kp;
-    secp256k1_xonly_pubkey xo;
-    size_t len = 33;
-    if (!secp256k1_ec_pubkey_create(CTX, &p, k->sk)) abort();
-    secp256k1_ec_pubkey_serialize(CTX, k->pub, &len, &p, SECP256K1_EC_COMPRESSED);
-    if (!secp256k1_keypair_create(CTX, &kp, k->sk)) abort();
-    if (!secp256k1_keypair_xonly_pub(CTX, &xo, NULL, &kp)) abort();
-    secp256k1_xonly_pubkey_serialize(CTX, k->x, &xo);
+    static const char *H = "0123456789abcdef";
+    size_t i;
+    for (i = 0; i < n; i++) { out[2 * i] = H[b[i] >> 4]; out[2 * i + 1] = H[b[i] & 15]; }
+    out[2 * n] = 0;
 }
 
-/* terms.md 11: SHA256("gazpacho test key: " || label) mod n (each label used
- * here is below n). */
+/* terms.md 11's test key named `label`: its public key from disc_sigs.h. */
 static tkey_t test_key(const char *label)
 {
     tkey_t k;
-    char buf[128];
-    snprintf(buf, sizeof buf, "gazpacho test key: %s", label);
-    tr_sha256((const uint8_t *)buf, strlen(buf), k.sk);
-    key_from_sk(&k);
+    size_t i;
+    memset(&k, 0, sizeof k);
+    snprintf(k.label, sizeof k.label, "%s", label);
+    for (i = 0; DISC_KEYS[i].label; i++)
+        if (strcmp(DISC_KEYS[i].label, label) == 0) {
+            unhex(DISC_KEYS[i].pub, k.pub, 33);
+            memcpy(k.x, k.pub + 1, 32);
+            return k;
+        }
+    printf("NEED-KEY\t%s\n", label);
+    fflush(stdout);
+    MISSING++;
+    k.pub[0] = 2;
     return k;
 }
 
-static void schnorr(const uint8_t sk[32], const uint8_t msg[32], uint8_t sig[64])
+/* The signature by `k` over `msg`, from disc_sigs.h (made by
+ * tools/disc-vectors.py, never here). A miss prints a NEED line and leaves a
+ * signature of zeros, which verifies under no key. */
+static void schnorr(const tkey_t *k, const uint8_t msg[32], uint8_t sig[64])
 {
-    secp256k1_keypair kp;
-    static const uint8_t aux[32] = {0};
-    if (!secp256k1_keypair_create(CTX, &kp, sk) || !secp256k1_schnorrsig_sign32(CTX, sig, msg, &kp, aux)) abort();
+    char hx[65];
+    size_t i;
+    tohex(msg, 32, hx);
+    for (i = 0; DISC_SIGS[i].label; i++)
+        if (strcmp(DISC_SIGS[i].label, k->label) == 0 && strcmp(DISC_SIGS[i].digest, hx) == 0) {
+            unhex(DISC_SIGS[i].sig, sig, 64);
+            return;
+        }
+    printf("NEED-SIG\t%s\t%s\n", k->label, hx);
+    fflush(stdout);
+    MISSING++;
+    memset(sig, 0, 64);
 }
 
 static void th(const char *tag, const uint8_t *b, size_t n, uint8_t out[32])
@@ -138,35 +160,8 @@ static void th(const char *tag, const uint8_t *b, size_t n, uint8_t out[32])
     tr_sha256_done(&s, out);
 }
 
-static tkey_t HOST, OTHER, COIN, COIN86;   /* COIN86: the tweaked secret of D2t */
+static tkey_t HOST, OTHER, COIN, COIN86;   /* COIN86: D2t's output key Q (the tweaked internal key) */
 static uint8_t CHAIN[32];
-
-/* The signer double: the keys it holds, and what it was asked. */
-typedef struct {
-    const tkey_t *keys[8];
-    int n_keys;
-    int refuse, lie, calls, refuse_after;   /* refuse_after: writes a good signature, then says no */
-    char last_tag[32];
-} dsigner_t;
-
-static int dsign(void *ctx, const char *tag, const uint8_t digest[32], const uint8_t key[33], uint8_t sig[64])
-{
-    dsigner_t *d = ctx;
-    int i;
-    d->calls++;
-    snprintf(d->last_tag, sizeof d->last_tag, "%s", tag);
-    if (d->refuse) return 0;
-    for (i = 0; i < d->n_keys; i++) {
-        if (memcmp(d->keys[i]->x, key + 1, 32) != 0) continue;
-        schnorr(d->keys[i]->sk, digest, sig);
-        if (d->lie) sig[5] ^= 1;
-        return d->refuse_after ? 0 : 1;
-    }
-    return 0;
-}
-
-static dsigner_t DS;
-static gz_disc_signer_t SIGNER = {&DS, dsign};
 
 /* The chain view: a table of coins, and how often it was asked. */
 typedef struct { uint8_t op[36]; gz_disc_coin_t c; } fcoin_t;
@@ -243,13 +238,47 @@ static void put32(buf_t *o, uint64_t type, uint32_t x)
     put(o, type, v, 4);
 }
 
-/* Sign what is in `o` under `tag` with `sk` and append record 240. */
-static void seal(buf_t *o, const char *tag, const uint8_t sk[32])
+/* Append record 240: `k`'s signature over TH(tag, what is in `o`). */
+static void seal(buf_t *o, const char *tag, const tkey_t *k)
 {
     uint8_t dg[32], sig[64];
     th(tag, o->b, o->n, dg);
-    schnorr(sk, dg, sig);
+    schnorr(k, dg, sig);
     put(o, 240, sig, 64);
+}
+
+/* The module's two steps, with `k`'s signature handed in between. */
+static gz_disc_err_t build_listing(const gz_disc_listing_in_t *in, const tkey_t *k, uint8_t *out, size_t cap,
+                                   size_t *len)
+{
+    uint8_t dg[32], sig[64];
+    size_t bl = 7;
+    gz_disc_err_t e = gz_disc_listing_prepare(in, out, cap, &bl, dg);
+    *len = 0;
+    if (e != GZ_DISC_OK) return e;
+    schnorr(k, dg, sig);
+    return gz_disc_listing_seal(out, cap, bl, sig, &CRYPTO, len);
+}
+
+static gz_disc_err_t build_withdrawal(const tkey_t *k, const uint8_t id[32], uint32_t height, uint8_t *out,
+                                      size_t cap, size_t *len)
+{
+    uint8_t dg[32], sig[64];
+    size_t bl = 7;
+    gz_disc_err_t e = gz_disc_withdrawal_prepare(k->pub, id, height, &CRYPTO, out, cap, &bl, dg);
+    *len = 0;
+    if (e != GZ_DISC_OK) return e;
+    schnorr(k, dg, sig);
+    return gz_disc_withdrawal_seal(out, cap, bl, sig, &CRYPTO, len);
+}
+
+static gz_disc_err_t build_anchor(const uint8_t host[33], const uint8_t op[36], uint32_t until, const tkey_t *coin,
+                                  uint8_t *out, size_t cap, size_t *len)
+{
+    uint8_t dg[32], sig[64];
+    gz_disc_anchor_digest(CHAIN, host, op, until, dg);
+    schnorr(coin, dg, sig);
+    return gz_disc_coin_anchor_build(CHAIN, host, op, until, coin->x, sig, &CRYPTO, out, cap, len);
 }
 
 /* An outer record: T1 with another host key, salt (seed), profile or deadline. */
@@ -300,7 +329,7 @@ static void mk_listing(const lst_t *l, buf_t *o)
     put32(o, 8, l->expiry);
     if (l->anchor) put(o, 10, l->anchor, l->anchor_len);
     if (l->odd11) { static const uint8_t z[3] = {1, 2, 3}; put(o, 11, z, 3); }
-    seal(o, "gazpacho/listing", k->sk);
+    seal(o, "gazpacho/listing", k);
 }
 
 static void mk_withdrawal(const tkey_t *k, const uint8_t id[32], uint32_t height, buf_t *o)
@@ -309,7 +338,7 @@ static void mk_withdrawal(const tkey_t *k, const uint8_t id[32], uint32_t height
     put(o, 2, k->pub, 33);
     put(o, 4, id, 32);
     put32(o, 6, height);
-    seal(o, "gazpacho/withdrawal", k->sk);
+    seal(o, "gazpacho/withdrawal", k);
 }
 
 /* A coin anchor for `host` on `op`, signed by the key with secret `coin`. */
@@ -319,7 +348,7 @@ static size_t mk_anchor(const uint8_t host[33], const uint8_t op[36], uint32_t u
     buf_t o;
     o.n = 0;
     gz_disc_anchor_digest(CHAIN, host, op, until, dg);
-    schnorr(coin->sk, dg, sig);
+    schnorr(coin, dg, sig);
     put(&o, 4, op, 36);
     put32(&o, 6, until);
     put(&o, 8, sig, 64);
@@ -374,9 +403,11 @@ static void test_vectors(void)
     gz_disc_listing_t l;
     gz_disc_withdrawal_t w;
     gz_disc_anchor_t an;
-    secp256k1_keypair kp;
     secp256k1_xonly_pubkey xo;
+    secp256k1_pubkey tw;
     tkey_t internal = test_key("host coin internal");
+    uint8_t sig[64], q33[33];
+    size_t bl = 0, ql = 33;
 
     CHECK(eqhex(HOST.pub, 33, HOST_PUB));
     CHECK(eqhex(COIN.x, 32, D2_Q));
@@ -385,10 +416,8 @@ static void test_vectors(void)
     /* D2 */
     gz_disc_anchor_digest(CHAIN, HOST.pub, D2_OP, VALID_UNTIL, dg);
     CHECK(eqhex(dg, 32, D2_DIGEST));
-    CHECK(gz_disc_coin_anchor_build(CHAIN, HOST.pub, D2_OP, VALID_UNTIL, COIN.x, &SIGNER, &CRYPTO, a, sizeof a, &n)
-          == GZ_DISC_OK);
+    CHECK(build_anchor(HOST.pub, D2_OP, VALID_UNTIL, &COIN, a, sizeof a, &n) == GZ_DISC_OK);
     CHECK(eqhex(a, n, D2_ANCHOR) && n == 110);
-    CHECK(strcmp(DS.last_tag, "gazpacho/anchor") == 0);
     CHECK(gz_disc_anchor_parse(a, n, &an) == GZ_DISC_OK && an.kind == GZ_DISC_ANCHOR_COIN &&
           an.valid_until == VALID_UNTIL && memcmp(an.outpoint, D2_OP, 36) == 0);
     /* D2's allowances at the signet unit. */
@@ -397,28 +426,32 @@ static void test_vectors(void)
     CHECK(gz_disc_allowance(19999, GZ_DISC_UNIT_SIGNET) == 1);
     CHECK(gz_disc_allowance(20000, GZ_DISC_UNIT_SIGNET) == 2);
     CHECK(gz_disc_allowance(100000, GZ_DISC_UNIT_SIGNET) == 4);   /* Kills disc-allowance-cap. */
-    /* D2t: P, t = TH("TapTweak", x(P)), Q = P + tG, coin_sig by the tweaked secret. */
+    /* D2t: P, t = TH("TapTweak", x(P)), Q = P + tG (public-key arithmetic
+     * only), coin_sig by the tweaked key. */
     CHECK(eqhex(internal.x, 32, D2T_P));
     th("TapTweak", internal.x, 32, dg);
     CHECK(eqhex(dg, 32, D2T_T));
-    if (!secp256k1_keypair_create(CTX, &kp, internal.sk) || !secp256k1_keypair_xonly_tweak_add(CTX, &kp, dg)) abort();
-    if (!secp256k1_keypair_sec(CTX, COIN86.sk, &kp)) abort();
-    key_from_sk(&COIN86);
-    CHECK(eqhex(COIN86.x, 32, D2T_Q));
-    if (!secp256k1_keypair_xonly_pub(CTX, &xo, NULL, &kp)) abort();
-    secp256k1_xonly_pubkey_serialize(CTX, P, &xo);
-    CHECK(memcmp(P, COIN86.x, 32) == 0);
-    DS.keys[DS.n_keys++] = &COIN86;
-    CHECK(gz_disc_coin_anchor_build(CHAIN, HOST.pub, D2_OP, VALID_UNTIL, COIN86.x, &SIGNER, &CRYPTO, a, sizeof a, &m)
-          == GZ_DISC_OK);
+    if (!secp256k1_xonly_pubkey_parse(CTX, &xo, internal.x) || !secp256k1_xonly_pubkey_tweak_add(CTX, &tw, &xo, dg))
+        abort();
+    secp256k1_ec_pubkey_serialize(CTX, q33, &ql, &tw, SECP256K1_EC_COMPRESSED);
+    memcpy(P, q33 + 1, 32);
+    CHECK(eqhex(COIN86.x, 32, D2T_Q) && memcmp(P, COIN86.x, 32) == 0);
+    CHECK(build_anchor(HOST.pub, D2_OP, VALID_UNTIL, &COIN86, a, sizeof a, &m) == GZ_DISC_OK);
     CHECK(m == 110 && eqhex(a + 46, 64, D2T_SIG));
+    /* A coin_sig that does not verify under Q: nothing written. */
+    gz_disc_anchor_digest(CHAIN, HOST.pub, D2_OP, VALID_UNTIL, dg);
+    schnorr(&COIN, dg, sig);
+    m = 7;
+    CHECK(gz_disc_coin_anchor_build(CHAIN, HOST.pub, D2_OP, VALID_UNTIL, COIN86.x, sig, &CRYPTO, a, sizeof a, &m)
+          == GZ_DISC_E_SIG_IN && m == 0);   /* Kills disc-build-verify-anchor. */
     /* D4 */
     memset(&in, 0, sizeof in);
     in.outer = T1; in.outer_len = T1N; in.start_height = START; in.expiry_height = EXPIRY;
     unhex(D2_ANCHOR, a, sizeof a);
     in.anchor = a; in.anchor_len = 110;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_OK);
-    CHECK(strcmp(DS.last_tag, "gazpacho/listing") == 0);
+    CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &bl, dg) == GZ_DISC_OK && bl == 452 - 66);
+    CHECK(eqhex(dg, 32, D4_DIGEST));   /* the digest handed out to be signed is the published one */
+    CHECK(build_listing(&in, &HOST, b, sizeof b, &n) == GZ_DISC_OK);
     CHECK(n == 452);
     CHECK(n == 452 && eqhex(b, 37, D4_HEAD) && memcmp(b + 37, T1, T1N) == 0 && eqhex(b + 37 + T1N, 14, D4_MID) &&
           eqhex(b + 51 + T1N, 110, D2_ANCHOR) && eqhex(b + 161 + T1N, 66, D4_TAIL));
@@ -428,8 +461,9 @@ static void test_vectors(void)
     CHECK(l.start_height == START && l.expiry_height == EXPIRY && l.anchor.kind == GZ_DISC_ANCHOR_COIN &&
           l.outer_len == T1N && memcmp(l.outer, T1, T1N) == 0 && memcmp(l.host_key, HOST.pub, 33) == 0);
     /* D4w */
-    CHECK(gz_disc_withdrawal_build(HOST.pub, t1d, WD_HEIGHT, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_OK);
-    CHECK(strcmp(DS.last_tag, "gazpacho/withdrawal") == 0);
+    CHECK(gz_disc_withdrawal_prepare(HOST.pub, t1d, WD_HEIGHT, &CRYPTO, b, sizeof b, &bl, dg) == GZ_DISC_OK &&
+          bl == GZ_DISC_WITHDRAWAL_LEN - 66 && eqhex(dg, 32, D4W_DIGEST));
+    CHECK(build_withdrawal(&HOST, t1d, WD_HEIGHT, b, sizeof b, &n) == GZ_DISC_OK);
     CHECK(n == GZ_DISC_WITHDRAWAL_LEN && eqhex(b, n, D4W));
     memcpy(D4W_B, b, n); D4WN = n;
     CHECK(gz_disc_withdrawal_parse(D4W_B, D4WN, &w) == GZ_DISC_OK && eqhex(w.digest, 32, D4W_DIGEST) &&
@@ -437,7 +471,7 @@ static void test_vectors(void)
     /* D4x: the builder will not make it; signed by hand, it is the published
      * signature, and a reader drops it at L4. */
     in.expiry_height = START + 1009;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-lifetime. */
+    CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &bl, dg) == GZ_DISC_E_ARGUMENT && bl == 0);   /* Kills disc-build-lifetime. */
     {
         buf_t o;
         gz_disc_ctx_t c = ctx_default();
@@ -620,14 +654,14 @@ static void test_encoding(void)
         memcpy(id, l.listing_id, 32);
         ow.n = 0; put(&ow, 2, HOST.pub, 33); put(&ow, 4, id, 32); put32(&ow, 6, TIP);
         put(&ow, 7, big, 256 - ow.n - 66 - 2);
-        seal(&ow, "gazpacho/withdrawal", HOST.sk);
+        seal(&ow, "gazpacho/withdrawal", &HOST);
         CHECK(ow.n == 256);
         CHECK(gz_disc_withdrawal_check(ow.b, ow.n, &c, TIP, &w) == GZ_DISC_OK && w.n_unknown_odd == 1);
         ow.b[50 + 33] ^= 1;   /* inside record 7: the signature fails */
         CHECK(gz_disc_withdrawal_check(ow.b, ow.n, &c, TIP, &w) == GZ_DISC_E_SIG);
         ow.n = 0; put(&ow, 2, HOST.pub, 33); put(&ow, 4, id, 32); put32(&ow, 6, TIP);
         put(&ow, 7, big, 257 - ow.n - 66 - 2);
-        seal(&ow, "gazpacho/withdrawal", HOST.sk);
+        seal(&ow, "gazpacho/withdrawal", &HOST);
         CHECK(ow.n == 257 && gz_disc_withdrawal_parse(ow.b, ow.n, &w) == GZ_DISC_E_TOO_LONG);   /* Kills disc-too-long-w. */
     }
 }
@@ -873,7 +907,7 @@ static void test_d3_anchor(void)
             uint8_t wd[160], id[32];
             size_t wn;
             gz_terms_outer_digest(ob, on, id);
-            CHECK(gz_disc_withdrawal_build(OTHER.pub, id, TIP, &SIGNER, &CRYPTO, wd, sizeof wd, &wn) == GZ_DISC_OK);
+            CHECK(build_withdrawal(&OTHER, id, TIP, wd, sizeof wd, &wn) == GZ_DISC_OK);
             CHECK(gz_disc_reader_add_withdrawal(&RD, wd, wn, TIP) == GZ_DISC_OK);
             CHECK(shown(TIP, out, 8) == 1 && memcmp(out[0].host_key, HOST.pub, 33) == 0);
         }
@@ -1310,69 +1344,85 @@ static void test_bounds(void)
     }
 }
 
-/* The builders: a signer that refuses or lies, bad inputs; the reader's
- * network; arguments. */
+/* The builders: a signature handed in that does not verify, bad inputs; the
+ * reader's network; arguments. */
 static void test_builders_and_arguments(void)
 {
     gz_disc_listing_in_t in;
     gz_disc_ctx_t c = ctx_default();
     gz_disc_checked_t ck;
     gz_disc_withdrawal_t w;
-    uint8_t b[6000], id[32], big[5000];
-    size_t n = 7;
+    uint8_t b[6000], id[32], big[5000], dg[32], sig[64];
+    size_t n = 7, bl = 7;
     gz_disc_reader_t *r = &RD;
 
     memset(&in, 0, sizeof in);
     in.outer = T1; in.outer_len = T1N; in.start_height = TIP; in.expiry_height = TIP + 10;
-    DS.refuse = 1;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER && n == 0);   /* Kills disc-build-refuse. */
-    DS.refuse = 0; DS.lie = 1;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER);   /* Kills disc-build-verify. */
+    /* A signature with one bit flipped, or another key's over the same
+     * digest: refused, nothing returned. */
+    CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &bl, dg) == GZ_DISC_OK);
+    schnorr(&HOST, dg, sig);
+    sig[5] ^= 1;
+    CHECK(gz_disc_listing_seal(b, sizeof b, bl, sig, &CRYPTO, &n) == GZ_DISC_E_SIG_IN && n == 0);   /* Kills disc-build-verify. */
+    schnorr(&OTHER, dg, sig);
+    CHECK(gz_disc_listing_seal(b, sizeof b, bl, sig, &CRYPTO, &n) == GZ_DISC_E_SIG_IN && n == 0);
+    schnorr(&HOST, dg, sig);
+    CHECK(gz_disc_listing_seal(b, sizeof b, bl, sig, &CRYPTO, &n) == GZ_DISC_OK && n == bl + 66);
     gz_terms_outer_digest(T1, T1N, id);
-    CHECK(gz_disc_withdrawal_build(HOST.pub, id, TIP, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER);
-    CHECK(gz_disc_coin_anchor_build(CHAIN, HOST.pub, D2_OP, TIP, COIN.x, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER);
-    DS.lie = 0;
-    /* A key the signer does not hold. */
-    {
-        tkey_t stranger = test_key("stranger");
-        CHECK(gz_disc_withdrawal_build(stranger.pub, id, TIP, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER);
-    }
-    CHECK(gz_disc_listing_build(&in, NULL, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER);
+    CHECK(gz_disc_withdrawal_prepare(HOST.pub, id, TIP, &CRYPTO, b, sizeof b, &bl, dg) == GZ_DISC_OK);
+    schnorr(&OTHER, dg, sig);
+    CHECK(gz_disc_withdrawal_seal(b, sizeof b, bl, sig, &CRYPTO, &n) == GZ_DISC_E_SIG_IN && n == 0);   /* Kills disc-build-verify-w. */
+    schnorr(&HOST, dg, sig);
+    CHECK(gz_disc_withdrawal_seal(b, sizeof b, bl, sig, &CRYPTO, &n) == GZ_DISC_OK && n == GZ_DISC_WITHDRAWAL_LEN);
+    /* A seal over bytes that are not what a prepare wrote: refused. */
+    CHECK(gz_disc_withdrawal_seal(b, sizeof b, bl - 1, sig, &CRYPTO, &n) == GZ_DISC_E_ARGUMENT && n == 0);
+    CHECK(gz_disc_listing_seal(b, sizeof b, bl, sig, &CRYPTO, &n) == GZ_DISC_E_ARGUMENT && n == 0);
+    CHECK(gz_disc_listing_seal(b, sizeof b, bl, NULL, &CRYPTO, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_listing_seal(b, sizeof b, bl, sig, NULL, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_withdrawal_seal(b, sizeof b, bl, sig, NULL, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_coin_anchor_build(CHAIN, HOST.pub, D2_OP, TIP, COIN.x, NULL, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
     /* Inputs a builder refuses. */
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, 100, &n) == GZ_DISC_E_ARGUMENT);
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, 37 + T1N + 12, &n) == GZ_DISC_E_ARGUMENT);   /* no room for 240 */
+    CHECK(gz_disc_listing_prepare(&in, b, 100, &bl, dg) == GZ_DISC_E_ARGUMENT && bl == 0);
+    CHECK(gz_disc_listing_prepare(&in, b, 37 + T1N + 12, &bl, dg) == GZ_DISC_E_ARGUMENT);   /* no room for 240 */
+    CHECK(gz_disc_listing_prepare(&in, b, 37 + T1N + 12 + 65, &bl, dg) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-room. */
+    CHECK(gz_disc_listing_prepare(&in, b, 37 + T1N + 12 + 66, &bl, dg) == GZ_DISC_OK && bl == 37 + T1N + 12);
+    schnorr(&HOST, dg, sig);
+    CHECK(gz_disc_listing_seal(b, 37 + T1N + 12 + 66, bl, sig, &CRYPTO, &n) == GZ_DISC_OK);
+    CHECK(gz_disc_listing_seal(b, 37 + T1N + 12 + 65, bl, sig, &CRYPTO, &n) == GZ_DISC_E_ARGUMENT && n == 0);
     in.expiry_height = TIP - 1;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(build_listing(&in, &HOST, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
     in.expiry_height = TIP + 1008;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_OK);
+    CHECK(build_listing(&in, &HOST, b, sizeof b, &n) == GZ_DISC_OK);
     in.outer_len = 5;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(build_listing(&in, &HOST, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
     in.outer_len = 0;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(build_listing(&in, &HOST, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
     in.outer_len = T1N;
     {
         uint8_t ob[600];
         outer_opts_t op;
         memset(&op, 0, sizeof op); op.profile = 4;
         in.outer = ob; in.outer_len = mk_outer(&op, ob, sizeof ob);
-        CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-circle. */
+        CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &bl, dg) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-circle. */
         in.outer = T1; in.outer_len = T1N;
     }
     memset(big, 0, sizeof big);
     in.anchor = big; in.anchor_len = 10;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &bl, dg) == GZ_DISC_E_ARGUMENT);
     in.anchor_len = 601;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &bl, dg) == GZ_DISC_E_ARGUMENT);
     in.anchor = NULL; in.anchor_len = 0;
-    CHECK(gz_disc_listing_build(NULL, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
-    CHECK(gz_disc_listing_build(&in, &SIGNER, NULL, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
-    CHECK(gz_disc_withdrawal_build(HOST.pub, id, TIP, &SIGNER, &CRYPTO, b, 140, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-put-room. */
+    CHECK(gz_disc_listing_prepare(NULL, b, sizeof b, &bl, dg) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &bl, NULL) == GZ_DISC_E_ARGUMENT);
+    CHECK(gz_disc_withdrawal_prepare(HOST.pub, id, TIP, &CRYPTO, b, 140, &bl, dg) == GZ_DISC_E_ARGUMENT);   /* Kills disc-put-room. */
+    CHECK(gz_disc_withdrawal_prepare(HOST.pub, id, TIP, &CRYPTO, b, 141, &bl, dg) == GZ_DISC_OK);
+    CHECK(gz_disc_withdrawal_prepare(HOST.pub, id, TIP, NULL, b, 141, &bl, dg) == GZ_DISC_E_ARGUMENT);
     {
         uint8_t bad[33];
         memset(bad, 0, 33); bad[0] = 2;
-        CHECK(gz_disc_withdrawal_build(bad, id, TIP, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-wd-point. */
+        CHECK(gz_disc_withdrawal_prepare(bad, id, TIP, &CRYPTO, b, sizeof b, &bl, dg) == GZ_DISC_E_ARGUMENT);   /* Kills disc-build-wd-point. */
     }
-    CHECK(gz_disc_coin_anchor_build(CHAIN, HOST.pub, D2_OP, TIP, COIN.x, &SIGNER, &CRYPTO, b, 109, &n) == GZ_DISC_E_ARGUMENT);
+    CHECK(build_anchor(HOST.pub, D2_OP, TIP, &COIN, b, 109, &n) == GZ_DISC_E_ARGUMENT);
     /* The reader: signet only; a crypto provider required; bad carriers. */
     {
         gz_disc_ctx_t x = c;
@@ -1416,27 +1466,24 @@ static void test_mutation_followups(void)
 {
     gz_disc_listing_in_t in;
     gz_disc_entry_t out[8];
-    uint8_t b[6000], id[32], zero[16], a[200];
+    uint8_t b[6000], id[32], zero[16], a[200], dg[32];
     size_t n = 0;
     buf_t o;
     lst_t L;
-    int calls;
 
-    /* A signer that writes a valid signature but answers "no" has refused:
-     * the builder never uses that signature. */
+    /* An anchor that is not one kind of 9.1 is refused before anything is
+     * handed out to be signed. */
     memset(&in, 0, sizeof in);
     in.outer = T1; in.outer_len = T1N; in.start_height = TIP; in.expiry_height = TIP + 10;
-    DS.refuse_after = 1;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_SIGNER);   /* Kills disc-build-refuse. */
-    DS.refuse_after = 0;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_OK);
-    /* An anchor that is not one kind of 9.1 is refused before the signer is
-     * asked for anything. */
     memset(zero, 0, sizeof zero);
     in.anchor = zero; in.anchor_len = sizeof zero;
-    calls = DS.calls;
-    CHECK(gz_disc_listing_build(&in, &SIGNER, &CRYPTO, b, sizeof b, &n) == GZ_DISC_E_ARGUMENT);
-    CHECK(DS.calls == calls);   /* Kills disc-build-anchor. */
+    memset(dg, 0, sizeof dg);
+    n = 7;
+    CHECK(gz_disc_listing_prepare(&in, b, sizeof b, &n, dg) == GZ_DISC_E_ARGUMENT && n == 0);   /* Kills disc-build-anchor. */
+    {
+        static const uint8_t z32[32] = {0};
+        CHECK(memcmp(dg, z32, 32) == 0);
+    }
     /* A withdrawal arriving at withdrawn_height + 1,013 is still kept (W2). */
     gz_terms_outer_digest(T1, T1N, id);
     reader();
@@ -1488,15 +1535,16 @@ static void test_mutation_followups(void)
     }
 }
 
+/* Reading signs nothing: the module has no signing port at all (CI's signer
+ * boundary check counts any), and a whole read of a listing and its
+ * withdrawal ends with nothing shown. */
 static void test_no_signing_on_read(void)
 {
     gz_disc_entry_t out[4];
-    int calls = DS.calls;
     reader();
     CHECK(gz_disc_reader_add_listing(&RD, D4, D4N, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
     CHECK(gz_disc_reader_add_withdrawal(&RD, D4W_B, D4WN, TIP + 10) == GZ_DISC_OK);
-    CHECK(shown(TIP + 10, out, 4) == 0);
-    CHECK(DS.calls == calls);
+    CHECK(shown(TIP + 10, out, 4) == 0 && RD.n_listings == 0 && RD.n_tombs == 1);
 }
 
 int main(void)
@@ -1509,9 +1557,7 @@ int main(void)
     HOST = test_key("host");
     OTHER = test_key("other host");
     COIN = test_key("host coin");
-    DS.keys[DS.n_keys++] = &HOST;
-    DS.keys[DS.n_keys++] = &OTHER;
-    DS.keys[DS.n_keys++] = &COIN;
+    COIN86 = test_key("host coin internal, BIP 86 tweaked");
     T1N = unhex(T1_OUTER, T1, sizeof T1);
     tr_sha256((const uint8_t *)"gazpacho test coin txid", 23, D2_OP);
     memset(D2_OP + 32, 0, 4);
@@ -1532,5 +1578,10 @@ int main(void)
     RUN_COUNTED(test_no_signing_on_read);
     RUN_COUNTED(test_mutation_followups);
     secp256k1_context_destroy(CTX);
+    if (MISSING) {
+        printf("FAIL: %d keys or signatures missing from disc_sigs.h: save the NEED lines above to a file and run\n"
+               "  python3 tools/disc-vectors.py --add tests/discovery/disc_sigs.h FILE\n", MISSING);
+        return 1;
+    }
     return check_done();
 }

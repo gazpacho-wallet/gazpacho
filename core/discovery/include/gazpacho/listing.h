@@ -3,8 +3,11 @@
  * row "listing and withdrawal records, checks L1 to L8, W1 to W7").
  *
  * What this module does:
- *   - builds and signs a listing (5.1), a withdrawal (5.3) and a coin anchor
- *     (9.1), the signature through a signer interface (gz_disc_signer_t);
+ *   - builds a listing (5.1), a withdrawal (5.3) and a coin anchor (9.1),
+ *     and signs none of them: a builder writes the bytes to be signed and
+ *     their digest, and takes the signature as an input that it verifies
+ *     before writing it (secret-key operations live in signer/ only,
+ *     docs/notes/signer.md 7.1);
  *   - decodes each record strictly (canonical TLV, sizes, required records);
  *   - checks one record as a reader does: L1 to L5 for a listing (with A1 for
  *     a coin anchor, against chain facts handed in through gz_disc_chain_t),
@@ -22,8 +25,9 @@
  * hello with the listing's outer_digest as scope, checked by terms.md 7.
  *
  * Pure C11 like core/tree: no allocation, no input or output, no clock, no
- * global state. The tip and the clock are arguments. Signatures and point
- * checks go through core/tree's crypto provider (gz_tree_crypto_t). */
+ * global state. The tip and the clock are arguments. Signature and point
+ * checks go through core/tree's crypto provider (gz_tree_crypto_t), which
+ * only verifies. */
 #ifndef GAZPACHO_LISTING_H
 #define GAZPACHO_LISTING_H
 
@@ -90,7 +94,7 @@ typedef enum {
     GZ_DISC_E_WITHDRAWN,       /* W3: a withdrawal for this lobby is held */
     GZ_DISC_E_SUPERSEDED,      /* L6: the version held has the smaller expiry (or digest) */
     GZ_DISC_E_FULL,            /* the reader's table is full (L8: a reader may drop more) */
-    GZ_DISC_E_SIGNER,          /* the signer refused, or returned a signature that does not verify */
+    GZ_DISC_E_SIG_IN,          /* a signature handed to a builder does not verify under the key it must be by */
     GZ_DISC_E_ARGUMENT         /* a NULL pointer, a buffer too small, a value a builder refuses */
 } gz_disc_err_t;
 
@@ -151,18 +155,6 @@ void gz_disc_anchor_digest(const uint8_t chain[32], const uint8_t host_key[33], 
                            uint32_t valid_until, uint8_t out[32]);
 
 /* ---------------------------------------------------------- the ports */
-
-/* Who signs. `tag` is the record's tag ("gazpacho/listing",
- * "gazpacho/withdrawal" or "gazpacho/anchor"), `digest` the tagged hash the
- * signature is over, `key` the key that must sign: the host key for a
- * listing or a withdrawal; 02 || Q for a coin anchor. Returns 1 and writes a
- * BIP 340 signature, or 0. The host's signer has no typed operation for
- * these yet (signer/policy.c lists the tags only); see the pull request's
- * D-disc1 row on the signer purpose. Tests use a double. */
-typedef struct gz_disc_signer {
-    void *ctx;
-    int (*sign)(void *ctx, const char *tag, const uint8_t digest[32], const uint8_t key[33], uint8_t sig[64]);
-} gz_disc_signer_t;
 
 /* What the chain view says about a coin (A1). */
 typedef struct {
@@ -232,21 +224,43 @@ typedef struct {
     size_t anchor_len;
 } gz_disc_listing_in_t;
 
-/* 5.1: the host key is the outer record's. Refuses (GZ_DISC_E_ARGUMENT) an
+/* Building is two steps, and this module signs nothing. *_prepare writes
+ * every record before record 240 and the digest to be signed; the caller has
+ * that digest signed by the key it must be by (the host key; for an anchor
+ * 02 || Q) and hands the signature to *_seal, which verifies it under that
+ * key before writing record 240. Who signs is the program's business, through
+ * the signer, once its typed operation is settled (D-disc1-1); nothing here
+ * reaches a secret.
+ *
+ * 5.1: the host key is the outer record's. Refuses (GZ_DISC_E_ARGUMENT) an
  * outer record that does not decode under terms.md 2, profile 4, heights
  * outside L4's order and 1,008, an anchor that is not one kind of 9.1, or a
- * result over 4,817 bytes. The signature is checked under the host key
- * before anything is returned (GZ_DISC_E_SIGNER). */
-gz_disc_err_t gz_disc_listing_build(const gz_disc_listing_in_t *in, const gz_disc_signer_t *sg,
-                                    const gz_tree_crypto_t *crypto, uint8_t *out, size_t cap, size_t *len);
-/* 5.3 (W7: the host makes one when a lobby starts or is cancelled): 141 bytes. */
-gz_disc_err_t gz_disc_withdrawal_build(const uint8_t host_key[33], const uint8_t listing_id[32], uint32_t height,
-                                       const gz_disc_signer_t *sg, const gz_tree_crypto_t *crypto,
-                                       uint8_t *out, size_t cap, size_t *len);
-/* 9.1, a coin anchor of 110 bytes signed by the output key Q (x-only). */
+ * result that would be over 4,817 bytes or `cap` once signed. `*body_len`
+ * gets the length of the records before 240, `digest` TH("gazpacho/listing",
+ * those bytes). */
+gz_disc_err_t gz_disc_listing_prepare(const gz_disc_listing_in_t *in, uint8_t *out, size_t cap, size_t *body_len,
+                                      uint8_t digest[32]);
+/* Appends record 240 holding `sig` to the `body_len` bytes of `buf` that
+ * gz_disc_listing_prepare wrote, if `sig` verifies under the listing's host
+ * key over its digest (GZ_DISC_E_SIG_IN otherwise, and `*len` stays 0). What
+ * it returns decodes as it will be read (L1). */
+gz_disc_err_t gz_disc_listing_seal(uint8_t *buf, size_t cap, size_t body_len, const uint8_t sig[64],
+                                   const gz_tree_crypto_t *crypto, size_t *len);
+/* 5.3 (W7: the host makes one when a lobby starts or is cancelled): records
+ * 2, 4 and 6 (75 bytes) and TH("gazpacho/withdrawal", them). The host key
+ * must be a point. */
+gz_disc_err_t gz_disc_withdrawal_prepare(const uint8_t host_key[33], const uint8_t listing_id[32], uint32_t height,
+                                         const gz_tree_crypto_t *crypto, uint8_t *out, size_t cap, size_t *body_len,
+                                         uint8_t digest[32]);
+/* Appends record 240 (141 bytes in all) if `sig` verifies under the host key. */
+gz_disc_err_t gz_disc_withdrawal_seal(uint8_t *buf, size_t cap, size_t body_len, const uint8_t sig[64],
+                                      const gz_tree_crypto_t *crypto, size_t *len);
+/* 9.1, a coin anchor of 110 bytes. `coin_sig` is the output key Q's (x-only)
+ * signature over gz_disc_anchor_digest(chain, host_key, outpoint,
+ * valid_until); it is verified under 02 || Q before anything is written. */
 gz_disc_err_t gz_disc_coin_anchor_build(const uint8_t chain[32], const uint8_t host_key[33],
                                         const uint8_t outpoint[36], uint32_t valid_until, const uint8_t q[32],
-                                        const gz_disc_signer_t *sg, const gz_tree_crypto_t *crypto,
+                                        const uint8_t coin_sig[64], const gz_tree_crypto_t *crypto,
                                         uint8_t *out, size_t cap, size_t *len);
 
 /* ---------------------------------------------------------- the reader */

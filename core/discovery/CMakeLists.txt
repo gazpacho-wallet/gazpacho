@@ -3,8 +3,10 @@
 # the reader that decides which listings are shown.
 #
 #   gazpacho_discovery   pure core: strict C11, freestanding, no allocation, no
-#                        I/O; the terms and SHA-256 are core/tree's; signing and
-#                        chain facts come through ports (gazpacho/listing.h)
+#                        I/O; the terms and SHA-256 are core/tree's; chain
+#                        facts come through a port, and it signs nothing: a
+#                        builder takes the signature as an input and verifies
+#                        it (gazpacho/listing.h)
 set(GZ_DISC_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_DISC_TESTS ${PROJECT_SOURCE_DIR}/tests/discovery)
 set(GZ_DISC_SOURCES ${GZ_DISC_DIR}/listing.c ${GZ_DISC_DIR}/reader.c)
@@ -28,13 +30,21 @@ add_test(NAME discovery_isolation
   COMMAND sh ${PROJECT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           $<TARGET_FILE:gazpacho_discovery_isolation> --sources ${CMAKE_C_COMPILER} ${GZ_DISC_SCAN_FLAGS} ${GZ_DISC_SOURCES})
 
-# The vectors and the reader's rules, with real signatures (secp256k1-zkp, the
-# test keys), a signer double and a chain table. No network.
+# The vectors and the reader's rules, with real signatures by the test keys,
+# all of them made by tools/disc-vectors.py (tests/discovery/disc_sigs.h): the
+# test signs nothing and uses secp256k1-zkp for verifying and public-key
+# arithmetic only. A chain table. No network.
 add_executable(test_disc_listing ${GZ_DISC_TESTS}/test_listing.c)
 target_link_libraries(test_disc_listing PRIVATE gazpacho_discovery gazpacho_tree_import secp256k1)
 target_include_directories(test_disc_listing PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 target_compile_options(test_disc_listing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME disc_listing COMMAND test_disc_listing)
+# Every key and signature of disc_sigs.h recomputed, independently of the C code.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+  add_test(NAME disc_sigs_check
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/disc-vectors.py --check ${GZ_DISC_TESTS}/disc_sigs.h)
+endif()
 if(GZ_MEMCHECK)
   add_test(NAME valgrind_disc_listing COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_disc_listing>)
 endif()

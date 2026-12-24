@@ -46,8 +46,10 @@ disc-a1-conf	core/discovery/listing.c	if (coin.confirmations < GZ_DISC_MIN_CONF)
 disc-w1-point	core/discovery/listing.c	if (!point_ok(ctx->crypto, out->host_key)) return GZ_DISC_E_HOST_KEY;	if (0) return GZ_DISC_E_HOST_KEY;
 disc-w1-sig	core/discovery/listing.c	if (!verify(ctx->crypto, out->digest, out->host_key, out->sig)) return GZ_DISC_E_SIG;	if (0) return GZ_DISC_E_SIG;
 disc-w1-ahead	core/discovery/listing.c	if (out->withdrawn_height > (uint64_t)tip + GZ_DISC_AHEAD) return GZ_DISC_E_AHEAD;	if (out->withdrawn_height > (uint64_t)tip + GZ_DISC_AHEAD + 1) return GZ_DISC_E_AHEAD;
-disc-build-refuse	core/discovery/listing.c	if (!sg || !sg->sign || sg->sign(sg->ctx, tag, digest, key, sig) != 1) return GZ_DISC_E_SIGNER;	if (!sg || !sg->sign) return GZ_DISC_E_SIGNER;\n    (void)sg->sign(sg->ctx, tag, digest, key, sig);
-disc-build-verify	core/discovery/listing.c	if (!verify(crypto, digest, key, sig)) return GZ_DISC_E_SIGNER;	if (0) return GZ_DISC_E_SIGNER;
+disc-build-verify	core/discovery/listing.c	if (!verify(crypto, l.listing_digest, l.host_key, sig)) return GZ_DISC_E_SIG_IN;	if (0) return GZ_DISC_E_SIG_IN;
+disc-build-verify-w	core/discovery/listing.c	if (!verify(crypto, w.digest, w.host_key, sig)) return GZ_DISC_E_SIG_IN;	if (0) return GZ_DISC_E_SIG_IN;
+disc-build-verify-anchor	core/discovery/listing.c	if (!verify(crypto, dg, key, coin_sig)) return GZ_DISC_E_SIG_IN;	if (0) return GZ_DISC_E_SIG_IN;
+disc-build-room	core/discovery/listing.c	if (!at || cap - at < 66 || at + 66 > GZ_DISC_LISTING_MAX) return GZ_DISC_E_ARGUMENT;	if (!at || cap - at < 65 || at + 66 > GZ_DISC_LISTING_MAX) return GZ_DISC_E_ARGUMENT;
 disc-build-lifetime	core/discovery/listing.c	in->expiry_height > (uint64_t)in->start_height + GZ_DISC_LIFETIME_MAX)	in->expiry_height > (uint64_t)in->start_height + GZ_DISC_LIFETIME_MAX + 1)
 disc-build-circle	core/discovery/listing.c	!= GZ_TERMS_OK || o.profile == 4) return GZ_DISC_E_ARGUMENT;	!= GZ_TERMS_OK) return GZ_DISC_E_ARGUMENT;
 disc-build-anchor	core/discovery/listing.c	if (in->anchor && (in->anchor_len > GZ_DISC_ANCHOR_MAX || gz_disc_anchor_parse(in->anchor, in->anchor_len, &a) != GZ_DISC_OK))	if (in->anchor && in->anchor_len > GZ_DISC_ANCHOR_MAX + 1)
