@@ -3,11 +3,13 @@
  * Bitcoin Core's own answer (bitcoin-tx -json) for recorded signet
  * transactions, with and without witness data, and 0 for bytes that are not
  * one transaction (cut short, a byte too many, a count past the end); the
- * hook gzpc_vsize answers 0 with the mode off (DG-T6a). */
+ * hook gzpc_vsize answers 0 with the mode off (DG-T6a) and the parse with
+ * it on. */
 #include "diag_chain.h"
 
 #include "../check.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,5 +84,9 @@ int main(void)
     /* The hook the broadcast calls: no parse with the mode off (DG-T6a). */
     n = unhex(TX_A, b, sizeof b);
     CHECK(!gzd_on() && gzpc_vsize(b, n) == 0);
+    /* With the mode on (its flag alone: no writer needed for a parse), the parse. */
+    atomic_store(&gzd_live, 1);
+    CHECK(gzd_on() && gzpc_vsize(b, n) == 163);
+    atomic_store(&gzd_live, 0);
     return check_done();
 }
