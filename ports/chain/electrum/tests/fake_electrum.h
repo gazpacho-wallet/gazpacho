@@ -87,7 +87,23 @@ enum {
 
 #define FE_LOG_MAX 65536
 #define FE_IO_MAX (2u << 20)
-#define FE_MAX_SUBS 32
+#define FE_MAX_SUBS 8192
+
+/* A coin a lying server adds to one script's history and unspent list,
+ * consistently (the status covers it), with the bytes it serves for its txid
+ * and, optionally, a branch cut from a real transaction's. */
+typedef struct fe_lie {
+  bool on;
+  uint8_t sh[GZ_HASH_LEN];
+  uint8_t txid[GZ_HASH_LEN];
+  uint32_t vout;
+  uint64_t value;
+  int32_t height;          /* 0: the mempool */
+  uint8_t raw[FW_TX_MAX];  /* what blockchain.transaction.get serves for txid */
+  size_t raw_len;          /* 0: withheld */
+  int cut_from;            /* >= 0: get_merkle for txid serves this transaction's */
+  int cut;                 /*   branch with its first `cut` nodes dropped */
+} fe_lie;
 
 typedef struct fe_server {
   fw_world *w;
@@ -120,6 +136,19 @@ typedef struct fe_server {
   bool status_null;          /* says every script has no history, whatever it lists */
   bool utxo_reverse;         /* lists unspent outputs in reverse chain order */
   bool hist_shift;           /* histories (and their statuses) put confirmed entries a block higher */
+  int64_t utxo_value_delta;  /* added to every unspent output's value */
+  int utxo_vout_delta;       /* added to every unspent output's index */
+  bool withhold[FW_MAX_TXS]; /* transaction.get refuses it; histories still list it */
+  fe_lie lie;
+  bool genesis_lie;          /* its block 0 is not the regtest genesis block */
+  bool tip_lie;              /* headers.subscribe announces `graft` at its tip height; the rest is honest */
+  bool headers_list;         /* blockchain.block.headers answers in protocol 1.6's list form */
+  bool headers_short;        /* blockchain.block.headers gives one header fewer than it has */
+  /* TLS: the SHA-256 of its public key, and whether its certificate is
+   * valid for its name under the trust store */
+  uint8_t key[GZ_HASH_LEN];
+  bool ca_invalid;
+  unsigned cert_refusals;
   /* connection */
   bool connected;
   uint8_t *in, *out;
@@ -152,6 +181,8 @@ gz_stream fe_stream(fe_net *n);
  * subscribed script's status. */
 void fe_notify_tip(fe_server *s);
 void fe_notify_scripts(fe_server *s);
+/* The status of one script, as a notification, if this connection subscribed it. */
+void fe_notify_script(fe_server *s, const uint8_t sh[GZ_HASH_LEN]);
 /* Times `method` was asked (counting every connection). */
 unsigned fe_count(const fe_server *s, const char *method);
 void fe_log_clear(fe_server *s);

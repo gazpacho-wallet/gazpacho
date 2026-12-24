@@ -205,6 +205,9 @@ void fe_server_init(fe_server *s, fw_world *w, const char *host, int branch, uin
   s->branch = branch;
   s->tip = tip;
   s->minor = 4;
+  s->lie.cut_from = -1;
+  memset(s->key, 0x5c, GZ_HASH_LEN);
+  s->key[0] = (uint8_t)host[0];
   s->in = malloc(FE_IO_MAX);
   s->out = malloc(FE_IO_MAX);
   if (s->in == NULL || s->out == NULL) die("no memory");
@@ -293,18 +296,33 @@ static bool touches(const fw_world *w, const fw_tx *t, const uint8_t sh[GZ_HASH_
 }
 
 typedef struct hist_entry {
-  int tx;
+  int tx; /* -1: the lie */
   int32_t height;
 } hist_entry;
+
+static const uint8_t *entry_id(const fe_server *s, const hist_entry *h) {
+  return h->tx < 0 ? s->lie.txid : s->w->tx[h->tx].id;
+}
 
 static int history(const fe_server *s, const uint8_t sh[GZ_HASH_LEN], hist_entry *out) {
   int list[FW_MAX_TXS * 2];
   int32_t heights[FW_MAX_TXS * 2];
   int n = view_txs(s, list, heights, true), m = 0;
+  bool lie = s->lie.on && memcmp(s->lie.sh, sh, GZ_HASH_LEN) == 0;
   for (int i = 0; i < n; i++) {
+    /* the lie goes where its height puts it: confirmed in height order, the mempool last */
+    if (lie && s->lie.height > 0 && (heights[i] <= 0 || heights[i] > s->lie.height)) {
+      out[m].tx = -1;
+      out[m++].height = s->lie.height;
+      lie = false;
+    }
     if (!touches(s->w, &s->w->tx[list[i]], sh)) continue;
     out[m].tx = list[i];
     out[m++].height = heights[i];
+  }
+  if (lie) {
+    out[m].tx = -1;
+    out[m++].height = s->lie.height;
   }
   return m;
 }
@@ -319,7 +337,7 @@ static bool status_of(const fe_server *s, const uint8_t sh[GZ_HASH_LEN], char ou
   size_t p = 0;
   for (int i = 0; i < n; i++) {
     char hex[65];
-    gz_hash_to_hex(s->w->tx[h[i].tx].id, hex);
+    gz_hash_to_hex(entry_id(s, &h[i]), hex);
     int ht = (int)h[i].height + (s->hist_shift && h[i].height > 0 ? 1 : 0);
     p += (size_t)snprintf(text + p, sizeof text - p, "%s:%d:", hex, ht);
   }
@@ -380,6 +398,10 @@ void fe_log_clear(fe_server *s) {
 
 static void header_of(const fe_server *s, uint32_t h, uint8_t out[GZ_HEADER_LEN]) {
   memcpy(out, view_block(s, h)->header, GZ_HEADER_LEN);
+  if (h == 0 && s->genesis_lie) {
+    out[68] ^= 1; /* another time: another block 0, still meeting the target */
+    for (uint32_t nonce = 0; gz_header_check_pow(out, GZ_NET_REGTEST) != GZ_POW_OK; nonce++) put32(out + 76, nonce);
+  }
   if (s->weak_height != 0 && h == s->weak_height) fw_weaken(out);
   if (s->graft_height != 0 && h == s->graft_height) memcpy(out, s->graft, GZ_HEADER_LEN);
 }
@@ -394,6 +416,17 @@ void fe_notify_tip(fe_server *s) {
         "{\"jsonrpc\":\"2.0\",\"method\":\"blockchain.headers.subscribe\",\"params\":[{\"height\":%u,"
         "\"hex\":\"%s\"}]}\n",
         view_top(s), hex);
+}
+
+void fe_notify_script(fe_server *s, const uint8_t sh[GZ_HASH_LEN]) {
+  char hex[65], st[65];
+  bool subscribed = false;
+  for (int i = 0; i < s->nsubs && !subscribed; i++) subscribed = memcmp(s->subs[i], sh, GZ_HASH_LEN) == 0;
+  if (!s->connected || !subscribed) return; /* a server notifies only what was subscribed */
+  gz_hash_to_hex(sh, hex);
+  bool has = status_of(s, sh, st);
+  emitf(s, "{\"jsonrpc\":\"2.0\",\"method\":\"blockchain.scripthash.subscribe\",\"params\":[\"%s\",%s%s%s]}\n",
+        hex, has ? "\"" : "", has ? st : "null", has ? "\"" : "");
 }
 
 void fe_notify_scripts(fe_server *s) {
@@ -449,10 +482,29 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
     uint8_t hd[GZ_HEADER_LEN];
     uint32_t top = s->claim_tip != 0 ? s->claim_tip : view_top(s);
     header_of(s, top, hd);
+    if (s->tip_lie) memcpy(hd, s->graft, GZ_HEADER_LEN);
     if (s->weak_tip) fw_weaken(hd);
     plain_hex(hd, GZ_HEADER_LEN, hex);
     s->tip_sub = true;
     snprintf(a->text, sizeof a->text, "{\"height\":%u,\"hex\":\"%s\"}", top, hex);
+  } else if (strcmp(method, "blockchain.block.headers") == 0) {
+    uint32_t start, count;
+    if (p0 == NULL || p1 == NULL || !param_u32(line, p0, &start) || !param_u32(line, p1, &count))
+      return set_error(a, 1, "bad request");
+    uint32_t top = view_top(s);
+    uint32_t n = start > top ? 0 : (top - start + 1 < count ? top - start + 1 : count);
+    if (n > 2016) n = 2016;
+    if (s->headers_short && n > 0) n--;
+    size_t at = (size_t)snprintf(a->text, sizeof a->text, "{\"count\":%u,%s", n, s->headers_list ? "\"headers\":[" : "\"hex\":\"");
+    for (uint32_t k = 0; k < n; k++) {
+      uint8_t hd[GZ_HEADER_LEN];
+      header_of(s, start + k, hd);
+      if (s->headers_list) at += (size_t)snprintf(a->text + at, sizeof a->text - at, "%s\"", k ? "," : "");
+      plain_hex(hd, GZ_HEADER_LEN, a->text + at);
+      at += 2 * GZ_HEADER_LEN;
+      if (s->headers_list) at += (size_t)snprintf(a->text + at, sizeof a->text - at, "\"");
+    }
+    snprintf(a->text + at, sizeof a->text - at, "%s,\"max\":2016}", s->headers_list ? "]" : "\"");
   } else if (strcmp(method, "blockchain.block.header") == 0) {
     uint32_t h;
     if (p0 == NULL || !param_u32(line, p0, &h)) return set_error(a, 1, "bad request");
@@ -486,7 +538,7 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
     if (strstr(method, "get_history") != NULL) {
       for (int i = 0; i < n; i++) {
         char t[65];
-        gz_hash_to_hex(s->w->tx[h[i].tx].id, t);
+        gz_hash_to_hex(entry_id(s, &h[i]), t);
         int ht = (int)h[i].height + (s->hist_shift && h[i].height > 0 ? 1 : 0);
         at += (size_t)snprintf(a->text + at, sizeof a->text - at, "%s{\"tx_hash\":\"%s\",\"height\":%d%s}",
                                first ? "" : ",", t, ht, h[i].height <= 0 ? ",\"fee\":200" : "");
@@ -496,6 +548,16 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
       /* unspent: outputs paying the script that nothing shown spends */
       for (int ii = 0; ii < n; ii++) {
         int i = s->utxo_reverse ? n - 1 - ii : ii;
+        if (h[i].tx < 0) {
+          char tx[65];
+          gz_hash_to_hex(s->lie.txid, tx);
+          at += (size_t)snprintf(a->text + at, sizeof a->text - at,
+                                 "%s{\"tx_hash\":\"%s\",\"tx_pos\":%u,\"height\":%d,\"value\":%llu}",
+                                 first ? "" : ",", tx, s->lie.vout, (int)s->lie.height,
+                                 (unsigned long long)s->lie.value);
+          first = false;
+          continue;
+        }
         const fw_tx *t = &s->w->tx[h[i].tx];
         for (int o = 0; o < t->nout; o++) {
           if (!pays(t, o, sh)) continue;
@@ -513,8 +575,8 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
           gz_hash_to_hex(t->id, tx);
           at += (size_t)snprintf(a->text + at, sizeof a->text - at,
                                  "%s{\"tx_hash\":\"%s\",\"tx_pos\":%d,\"height\":%d,\"value\":%llu}",
-                                 first ? "" : ",", tx, o, h[i].height > 0 ? (int)h[i].height : 0,
-                                 (unsigned long long)t->value[o]);
+                                 first ? "" : ",", tx, o + s->utxo_vout_delta, h[i].height > 0 ? (int)h[i].height : 0,
+                                 (unsigned long long)((int64_t)t->value[o] + s->utxo_value_delta));
           first = false;
         }
       }
@@ -522,8 +584,14 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
     snprintf(a->text + at, sizeof a->text - at, "]");
   } else if (strcmp(method, "blockchain.transaction.get") == 0) {
     if (p0 == NULL || !param_hash(line, p0, id)) return set_error(a, 1, "bad txid");
+    if (s->lie.on && memcmp(id, s->lie.txid, GZ_HASH_LEN) == 0) {
+      if (s->lie.raw_len == 0) return set_error(a, 2, "daemon error: No such mempool or blockchain transaction");
+      plain_hex(s->lie.raw, s->lie.raw_len, hex);
+      snprintf(a->text, sizeof a->text, "\"%s\"", hex);
+      return;
+    }
     int i = tx_index(s->w, id);
-    if (i < 0 || where(s, i, NULL, NULL, NULL, false) == 0)
+    if (i < 0 || where(s, i, NULL, NULL, NULL, false) == 0 || s->withhold[i])
       return set_error(a, 2, "daemon error: No such mempool or blockchain transaction");
     plain_hex(s->w->tx[i].raw, s->w->tx[i].len, hex);
     snprintf(a->text, sizeof a->text, "\"%s\"", hex);
@@ -533,7 +601,11 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
     int pos = 0;
     if (p0 == NULL || p1 == NULL || !param_hash(line, p0, id) || !param_u32(line, p1, &h))
       return set_error(a, 1, "bad request");
-    int i = tx_index(s->w, id);
+    int i = tx_index(s->w, id), cut = 0;
+    if (s->lie.on && memcmp(id, s->lie.txid, GZ_HASH_LEN) == 0 && s->lie.cut_from >= 0) {
+      i = s->lie.cut_from;
+      cut = s->lie.cut;
+    }
     if (i < 0 || where(s, i, &height, &b, &pos, false) != 2 || height != h)
       return set_error(a, 1, "tx not in block at height");
     uint8_t ids[FW_BLOCK_TXS][GZ_HASH_LEN], br[FW_BLOCK_TXS][GZ_HASH_LEN];
@@ -542,10 +614,11 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
     fw_merkle((const uint8_t(*)[GZ_HASH_LEN])ids, b->ntx, pos, br, &depth, NULL);
     if (s->bad_merkle && depth > 0) br[0][5] ^= 0x40;
     size_t at = (size_t)snprintf(a->text, sizeof a->text, "{\"block_height\":%u,\"merkle\":[", h);
-    for (int k = 0; k < depth; k++) {
+    pos >>= cut;
+    for (int k = cut; k < depth; k++) {
       char t[65];
       gz_hash_to_hex(br[k], t);
-      at += (size_t)snprintf(a->text + at, sizeof a->text - at, "%s\"%s\"", k ? "," : "", t);
+      at += (size_t)snprintf(a->text + at, sizeof a->text - at, "%s\"%s\"", k > cut ? "," : "", t);
     }
     snprintf(a->text + at, sizeof a->text - at, "],\"pos\":%d}", pos);
   } else if (strcmp(method, "blockchain.transaction.id_from_pos") == 0) {
@@ -720,17 +793,23 @@ void fe_net_add(fe_net *n, fe_server *s) {
   n->srv[n->n++] = s;
 }
 
-static gz_stream_result fe_open(void *ctx, const char *host, uint16_t port, bool tls, uint32_t timeout_ms,
-                                void **conn) {
+static gz_stream_result fe_open(void *ctx, const gz_stream_target *to, uint32_t timeout_ms, void **conn,
+                                uint8_t seen_key[GZ_HASH_LEN], bool *seen) {
   fe_net *n = ctx;
-  (void)port;
-  (void)tls;
+  *seen = false;
   for (int i = 0; i < n->n; i++) {
     fe_server *s = n->srv[i];
-    if (strcmp(s->host, host) != 0) continue;
+    if (strcmp(s->host, to->host) != 0) continue;
     if (s->down) {
       n->now += timeout_ms / 10; /* a refusal takes a little time */
       return GZ_STREAM_E_CONNECT;
+    }
+    /* the certificate rule of gz_stream_target, as the libcurl stream applies it */
+    if (to->tls && (to->pinned ? memcmp(to->pin, s->key, GZ_HASH_LEN) != 0 : s->ca_invalid)) {
+      memcpy(seen_key, s->key, GZ_HASH_LEN);
+      *seen = true;
+      s->cert_refusals++;
+      return GZ_STREAM_E_CERT;
     }
     s->connected = true;
     s->in_len = s->out_len = s->out_off = 0;

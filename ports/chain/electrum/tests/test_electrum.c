@@ -423,7 +423,9 @@ static void test_bad_work(test_state *T) {
   CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_BAD_PROOF);
   CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
   CHECK(n == 0);
-  CHECK_RESULT(gz_chain_block_header(&c, 4, header), GZ_CHAIN_OK); /* the rest is fine */
+  /* piece 2: nothing above it links to the held chain either (piece 1
+   * believed block 4 here, checking it alone) */
+  CHECK_RESULT(gz_chain_block_header(&c, 4, header), GZ_CHAIN_BAD_PROOF);
   gz_chain_destroy(&c);
 
   /* a tip below its own target */
@@ -435,24 +437,29 @@ static void test_bad_work(test_state *T) {
   CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_BAD_PROOF);
   gz_chain_destroy(&c);
 
-  /* a header with good work from another chain: it does not link, and the
-   * checked confirmation's walk along the headers refuses it */
+  /* a header with good work from another chain: it does not link, so the
+   * held chain refuses it (piece 2; piece 1 returned it and left the walk
+   * along the headers to the checked confirmation, which refuses it too) */
   setup();
   F.a.graft_height = 4;
   memcpy(F.a.graft, blk(1, 5)->header, GZ_HEADER_LEN);
   c = open_el("a.example", "op-a");
-  CHECK_RESULT(gz_chain_block_header(&c, 4, header), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_block_header(&c, 4, header), GZ_CHAIN_BAD_PROOF);
+  CHECK(all_zero(header, sizeof header));
   CHECK_RESULT(gz_chain_confirm_tx(&c, GZ_NET_REGTEST, id_of(F.f1), 3, &conf), GZ_CHAIN_BAD_PROOF);
   gz_chain_destroy(&c);
 
-  /* work too easy for the network: regtest headers told as signet */
+  /* work too easy for the network: regtest headers told as signet. Piece 2
+   * finds it at block 0, which must be signet's genesis block, before
+   * anything else is asked */
   setup();
   gz_electrum_config cfg;
   base_cfg(&cfg, "a.example", "op-a");
   cfg.network = GZ_NET_SIGNET;
   CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
-  CHECK_RESULT(gz_chain_block_header(&c, 3, header), GZ_CHAIN_BAD_PROOF);
-  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK_RESULT(gz_chain_block_header(&c, 3, header), GZ_CHAIN_WRONG_NETWORK);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_WRONG_NETWORK);
+  CHECK(fe_count(&F.a, "blockchain.headers.subscribe") == 0);
   gz_chain_destroy(&c);
 }
 
@@ -764,8 +771,9 @@ static void test_reconnect(test_state *T) {
   CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
   CHECK(tip.height == 6);
   CHECK(gz_electrum_get_state(&c, &es) && es.connections == 2 && es.connected);
+  /* piece 2: block 0 is held to the network's genesis before the tip */
   CHECK(strcmp(F.a.log,
-               "blockchain.headers.subscribe\nserver.version\nblockchain.headers.subscribe\n"
+               "blockchain.headers.subscribe\nserver.version\nblockchain.block.header\nblockchain.headers.subscribe\n"
                "blockchain.scripthash.subscribe\nblockchain.scripthash.subscribe\n"
                "blockchain.headers.subscribe\n") == 0);
   CHECK(F.a.nsubs == 2); /* the server holds both again */
@@ -1208,6 +1216,514 @@ static void test_parse_history(test_state *T) {
 #undef B
 }
 
+/* ---- piece 2: every coin held to its transaction (M1) ------------------------------ */
+
+static void lie_coin(fe_server *s, const uint8_t *script, size_t script_len, const uint8_t txid[GZ_HASH_LEN],
+                     uint32_t vout, uint64_t value, int32_t height) {
+  memset(&s->lie, 0, sizeof s->lie);
+  s->lie.on = true;
+  fe_script_hash(script, script_len, s->lie.sh);
+  memcpy(s->lie.txid, txid, GZ_HASH_LEN);
+  s->lie.vout = vout;
+  s->lie.value = value;
+  s->lie.height = height;
+  s->lie.cut_from = -1;
+}
+
+static void serve_raw(fe_server *s, int tx) {
+  memcpy(s->lie.raw, F.w.tx[tx].raw, F.w.tx[tx].len);
+  s->lie.raw_len = F.w.tx[tx].len;
+}
+
+static void test_coin_lies(test_state *T) {
+  gz_chain_output outs[8];
+  size_t n = 77;
+  gz_chain c;
+  memset(outs, 0, sizeof outs);
+
+  /* a coin's value is not its output's: F1:1 and S:0 each listed 1 sat
+   * higher; Kills el2-coin-check */
+  setup();
+  F.a.utxo_value_delta = 1;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0 && all_zero(outs, sizeof outs));
+  /* ... and lower: Kills el2-coin-value */
+  F.a.utxo_value_delta = -1;
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  F.a.utxo_value_delta = 0;
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_OK);
+  CHECK(n == 2);
+  gz_chain_destroy(&c);
+
+  /* a vout the transaction does not have: F2:1 (F2 has one output); Kills el2-coin-vout */
+  setup();
+  F.a.utxo_vout_delta = 1;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w1, sizeof F.w1, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0);
+  gz_chain_destroy(&c);
+
+  /* an output that pays another script: F2:0 pays W1, listed under W2 (the
+   * mempool), history and status covering it; Kills el2-coin-script */
+  setup();
+  lie_coin(&F.a, F.w2, sizeof F.w2, id_of(F.f2), 0, 20000, 0);
+  serve_raw(&F.a, F.f2);
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0);
+  gz_chain_destroy(&c);
+  /* ... confirmed: X1:0 (block 2, a good branch) listed under W2 */
+  setup();
+  lie_coin(&F.a, F.w2, sizeof F.w2, id_of(F.x1), 0, 1000, 2);
+  serve_raw(&F.a, F.x1);
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0);
+  gz_chain_destroy(&c);
+
+  /* an inner node of block 3's tree as a txid: H(F1 || X4), at height 3,
+   * with F1's branch less its first node (a correct branch from that node),
+   * and the 64 bytes F1 || X4 as its "transaction" */
+  setup();
+  {
+    uint8_t pair[2 * GZ_HASH_LEN], inner[GZ_HASH_LEN];
+    memcpy(pair, id_of(F.f1), GZ_HASH_LEN);
+    memcpy(pair + GZ_HASH_LEN, id_of(F.x4), GZ_HASH_LEN);
+    gz_sha256d(pair, sizeof pair, inner);
+    gz_merkle_proof check;
+    memset(&check, 0, sizeof check);
+    lie_coin(&F.a, F.w2, sizeof F.w2, inner, 0, 7000, 3);
+    memcpy(F.a.lie.raw, pair, sizeof pair);
+    F.a.lie.raw_len = sizeof pair;
+    F.a.lie.cut_from = F.f1;
+    F.a.lie.cut = 1;
+    c = open_el("a.example", "op-a");
+    CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+    CHECK(n == 0 && all_zero(outs, sizeof outs));
+    /* the same with the "transaction" withheld: no answer either */
+    F.a.lie.raw_len = 0;
+    CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+    /* the lie's branch does reach the root: only the leaf rule refuses it */
+    gz_tx_status st;
+    CHECK_RESULT(gz_chain_tx_status(&c, inner, &st), GZ_CHAIN_OK);
+    CHECK(st.state == GZ_TX_UNKNOWN);
+    gz_chain_destroy(&c);
+  }
+
+  /* a coinbase branch that does not reach the root (the coin's own branch
+   * is good): the depth it would pin is no answer; Kills el2-depth-root */
+  setup();
+  {
+    char line[2048], br[1024], cb[65];
+    branch_json(0, 3, 0, true, br, sizeof br);
+    gz_hash_to_hex(id_of(blk(0, 3)->tx[0]), cb);
+    snprintf(line, sizeof line, "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":{\"tx_hash\":\"%s\",\"merkle\":%s}}", cb, br);
+    c = open_el("a.example", "op-a");
+    one_bad(&F.a, "blockchain.transaction.id_from_pos", line);
+    CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+    CHECK(n == 0);
+    gz_chain_destroy(&c);
+  }
+
+  /* a real coin whose transaction is withheld: cannot know, never a coin
+   * without its transaction; Kills el2-coin-withheld */
+  setup();
+  F.a.withhold[F.f1] = true;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+  CHECK(n == 0);
+  gz_chain_destroy(&c);
+  /* compared with an honest operator: no quorum, nothing counted */
+  setup();
+  F.a.utxo_value_delta = 1;
+  gz_chain a, b, m = open_multi(&a, &b);
+  CHECK_RESULT(gz_chain_script_outputs(&m, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_NO_QUORUM);
+  CHECK(n == 0);
+  gz_chain_destroy(&m);
+  gz_chain_destroy(&a);
+  gz_chain_destroy(&b);
+}
+
+/* ---- piece 2: more scripts than the subscription table (M2) ------------------------- */
+
+static void script_n(uint8_t out[22], uint32_t i) {
+  out[0] = 0x00;
+  out[1] = 0x14;
+  memset(out + 2, 0xc3, 20);
+  for (int k = 0; k < 4; k++) out[2 + k] = (uint8_t)(i >> (8 * k));
+}
+
+static void test_many_scripts(test_state *T) {
+  enum { MANY = 5000 };
+  static uint8_t scripts[MANY][22];
+  gz_chain_output outs[8];
+  size_t n = 77;
+  gz_electrum_state es;
+  gz_chain_tip tip;
+  uint8_t changed[8][GZ_HASH_LEN];
+  setup();
+  for (uint32_t i = 0; i < MANY; i++) script_n(scripts[i], i);
+  gz_chain c = open_el("a.example", "op-a"); /* the default table: 1024 */
+  for (uint32_t i = 0; i < 1025; i++) {
+    gz_chain_result r = gz_chain_script_outputs(&c, scripts[i], 22, outs, 8, &n, NULL);
+    if (r != GZ_CHAIN_OK || n != 0) {
+      CHECK_RESULT(r, GZ_CHAIN_OK);
+      break;
+    }
+  }
+  CHECK(gz_electrum_get_state(&c, &es) && es.subscriptions == 1024 && es.polled == 1 && es.connections == 1);
+  CHECK(F.a.nsubs == 1024); /* the 1,025th was never subscribed */
+
+  /* Kills el2-table-full (above) and el2-polled-count.
+   * the 1,025th script and a kept one both get a coin: the server tells of
+   * the kept one only; the connection stays, and polling finds the other */
+  int t1025 = tx1(-1, 0x22, 1, scripts[1024], 22, 4100);
+  int t5 = tx1(-1, 0x22, 2, scripts[5], 22, 4200);
+  F.a.mempool[t1025] = F.a.mempool[t5] = true;
+  uint8_t sh[GZ_HASH_LEN];
+  fe_script_hash(scripts[1024], 22, sh);
+  fe_notify_script(&F.a, sh); /* not subscribed: nothing sent */
+  fe_script_hash(scripts[5], 22, sh);
+  fe_notify_script(&F.a, sh);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(gz_electrum_get_state(&c, &es) && es.connections == 1 && es.connected && es.changed == 1);
+  CHECK(gz_electrum_take_changes(&c, changed, 8) == 1 && memcmp(changed[0], sh, GZ_HASH_LEN) == 0);
+  CHECK_RESULT(gz_chain_script_outputs(&c, scripts[1024], 22, outs, 8, &n, NULL), GZ_CHAIN_OK);
+  CHECK(n == 1 && find_out(outs, n, t1025, 0) != NULL && outs[0].value == 4100 && !outs[0].confirmed);
+  CHECK(gz_electrum_get_state(&c, &es) && es.polled == 2);
+  /* a polled coin is checked like any other: a listed value that is not its output's */
+  F.a.utxo_value_delta = 5;
+  CHECK_RESULT(gz_chain_script_outputs(&c, scripts[1024], 22, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  F.a.utxo_value_delta = 0;
+
+  /* 5,000 scripts: still 1,024 subscriptions, the rest polled */
+  for (uint32_t i = 1025; i < MANY; i++) {
+    gz_chain_result r = gz_chain_script_outputs(&c, scripts[i], 22, outs, 8, &n, NULL);
+    if (r != GZ_CHAIN_OK) {
+      CHECK_RESULT(r, GZ_CHAIN_OK);
+      break;
+    }
+  }
+  CHECK(gz_electrum_get_state(&c, &es) && es.subscriptions == 1024 && es.polled == 3 + (MANY - 1025) &&
+        es.connections == 1);
+  CHECK(F.a.nsubs == 1024);
+  /* the last one confirms in a new block: found by polling */
+  int t4999 = tx1(-1, 0x22, 3, scripts[MANY - 1], 22, 4300);
+  int mined[] = {t4999};
+  fw_mine(&F.w, 0, mined, 1);
+  F.a.tip = 7;
+  fe_notify_tip(&F.a);
+  CHECK_RESULT(gz_chain_script_outputs(&c, scripts[MANY - 1], 22, outs, 8, &n, NULL), GZ_CHAIN_OK);
+  CHECK(n == 1 && outs[0].confirmed && outs[0].height == 7 && memcmp(outs[0].block_hash, blk(0, 7)->id, GZ_HASH_LEN) == 0);
+  /* a reconnection renews the 1,024 kept, never the 3,976 others */
+  F.a.close_now = true;
+  fe_log_clear(&F.a);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(fe_count(&F.a, "blockchain.scripthash.subscribe") == 1024 && F.a.nsubs == 1024);
+  gz_chain_destroy(&c);
+}
+
+/* ---- piece 2: the held header chain ------------------------------------------------- */
+
+static bool asked_scripts(const fe_server *s) { return strstr(s->log, "blockchain.scripthash.") != NULL; }
+
+static void test_chain_lies(test_state *T) {
+  gz_chain c;
+  gz_chain_tip tip;
+  gz_tx_status st;
+  gz_chain_output outs[8];
+  size_t n = 77;
+  gz_electrum_state es;
+  uint8_t hash[GZ_HASH_LEN];
+
+  /* another network's block 0: nothing else asked, no script sent; Kills
+   * el2-genesis and el2-genesis-asked */
+  setup();
+  F.a.genesis_lie = true;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_WRONG_NETWORK);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_WRONG_NETWORK);
+  CHECK(n == 0 && !asked_scripts(&F.a) && fe_count(&F.a, "blockchain.headers.subscribe") == 0);
+  gz_chain_destroy(&c);
+
+  /* a tip that does not link to the chain below it (another branch's block
+   * 6 announced on branch A): no answer, and no script sent */
+  setup();
+  F.a.graft_height = 6;
+  memcpy(F.a.graft, blk(1, 6)->header, GZ_HEADER_LEN);
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0 && !asked_scripts(&F.a) && st.state == GZ_TX_UNKNOWN);
+  gz_chain_destroy(&c);
+
+  /* the scripts are not renewed on a connection whose chain fails: a tip
+   * below its target, then one with good work that does not link; Kills
+   * el2-sync-before-scripts */
+  setup();
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_OK);
+  F.a.close_now = true;
+  F.a.weak_tip = true;
+  fe_log_clear(&F.a);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(!asked_scripts(&F.a));
+  F.a.weak_tip = false;
+  F.a.graft_height = 6;
+  memcpy(F.a.graft, blk(1, 6)->header, GZ_HEADER_LEN);
+  fe_log_clear(&F.a);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(!asked_scripts(&F.a) && fe_count(&F.a, "blockchain.headers.subscribe") >= 1);
+  gz_chain_destroy(&c);
+
+  /* a tip whose header is not the one the chain below it ends in (the
+   * headers are honest, the announced tip is B's block 6); Kills el2-sync-tip-hash */
+  setup();
+  F.a.tip_lie = true;
+  memcpy(F.a.graft, blk(1, 6)->header, GZ_HEADER_LEN);
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(tip.height == 0);
+  gz_chain_destroy(&c);
+
+  /* a fork with less work, then with as much, then with more */
+  setup();
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(tip.height == 6 && gz_electrum_get_state(&c, &es) && es.held_base == 0 && es.held_top == 6);
+  F.a.branch = 1;
+  F.a.tip = 5; /* B's 5: one block against A's 5 and 6; Kills el2-fork-work */
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_BAD_PROOF); /* block 3, on both */
+  CHECK(st.state == GZ_TX_UNKNOWN);
+  F.a.tip = 6; /* as much work: the first seen is kept; Kills el2-fork-equal */
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(gz_electrum_get_state(&c, &es) && es.held_top == 6);
+  CHECK_RESULT(gz_chain_block_hash(&c, 5, hash), GZ_CHAIN_BAD_PROOF);
+  F.a.tip = 7; /* more: B replaces A above 4 (Kills el2-tip-sync with the refusals above) */
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(tip.height == 7 && memcmp(tip.hash, blk(1, 7)->id, GZ_HASH_LEN) == 0);
+  CHECK_RESULT(gz_chain_block_hash(&c, 5, hash), GZ_CHAIN_OK);
+  CHECK(memcmp(hash, blk(1, 5)->id, GZ_HASH_LEN) == 0);
+  F.a.branch = 0;
+  F.a.tip = 6; /* back to A: less work than the B now held */
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_BAD_PROOF);
+  CHECK(n == 0);
+  gz_chain_destroy(&c);
+
+  /* a block on the chain's own heights that is not the held one: Kills el2-header-held */
+  setup();
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  F.a.graft_height = 2;
+  memcpy(F.a.graft, blk(1, 5)->header, GZ_HEADER_LEN);
+  uint8_t header[GZ_HEADER_LEN];
+  CHECK_RESULT(gz_chain_block_header(&c, 2, header), GZ_CHAIN_BAD_PROOF);
+  CHECK(all_zero(header, sizeof header));
+  gz_chain_destroy(&c);
+
+  /* a checkpoint: held from block 3, and down from it when asked */
+  setup();
+  gz_electrum_config cfg;
+  base_cfg(&cfg, "a.example", "op-a");
+  cfg.has_checkpoint = true;
+  cfg.checkpoint_height = 3;
+  memcpy(cfg.checkpoint_hash, blk(0, 3)->id, GZ_HASH_LEN);
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.s), &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 5);
+  CHECK(gz_electrum_get_state(&c, &es) && es.held_base == 3 && es.held_top == 6);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.x1), &st), GZ_CHAIN_OK); /* block 2, below it */
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 2 && memcmp(st.block_hash, blk(0, 2)->id, GZ_HASH_LEN) == 0);
+  CHECK(gz_electrum_get_state(&c, &es) && es.held_base == 2);
+  /* ... a header below it that is not the one the checkpoint names; Kills el2-down-link */
+  F.a.graft_height = 1;
+  memcpy(F.a.graft, blk(1, 5)->header, GZ_HEADER_LEN);
+  CHECK_RESULT(gz_chain_block_hash(&c, 1, hash), GZ_CHAIN_BAD_PROOF);
+  gz_chain_destroy(&c);
+  /* ... and a server whose chain does not hold the checkpoint */
+  setup();
+  cfg.checkpoint_height = 5;
+  memcpy(cfg.checkpoint_hash, blk(1, 5)->id, GZ_HASH_LEN); /* B's block 5; the server is on A */
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(!asked_scripts(&F.a));
+  F.a.tip = 5; /* another block at the checkpoint's height; Kills el2-checkpoint-block */
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  F.a.tip = 4; /* below the checkpoint; Kills el2-below-checkpoint */
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  gz_chain_destroy(&c);
+
+  /* a checkpoint whose own height the server answers with another block
+   * that names the right parent: refused when the chain is extended down
+   * from it; Kills el2-down-base */
+  setup();
+  cfg.checkpoint_height = 3;
+  memcpy(cfg.checkpoint_hash, blk(0, 3)->id, GZ_HASH_LEN);
+  F.a.graft_height = 3;
+  memcpy(F.a.graft, blk(0, 3)->header, GZ_HEADER_LEN);
+  F.a.graft[68] ^= 1;
+  for (uint32_t nonce = 0; gz_header_check_pow(F.a.graft, GZ_NET_REGTEST) != GZ_POW_OK; nonce++)
+    for (int k = 0; k < 4; k++) F.a.graft[76 + k] = (uint8_t)(nonce >> (8 * k));
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK); /* 4 names the checkpoint: fine */
+  CHECK_RESULT(gz_chain_block_hash(&c, 2, hash), GZ_CHAIN_BAD_PROOF);
+  CHECK(gz_electrum_get_state(&c, &es) && es.held_base == 3);
+  /* block 0 below the held chain is held to the genesis block; Kills el2-below-genesis */
+  F.a.graft_height = 0;
+  uint8_t genesis[GZ_HASH_LEN];
+  CHECK(gz_network_genesis(GZ_NET_REGTEST, genesis));
+  CHECK_RESULT(gz_chain_block_hash(&c, 0, hash), GZ_CHAIN_OK);
+  CHECK(memcmp(hash, genesis, GZ_HASH_LEN) == 0);
+  F.a.genesis_lie = true; /* on the open connection */
+  CHECK_RESULT(gz_chain_block_hash(&c, 0, hash), GZ_CHAIN_WRONG_NETWORK);
+  gz_chain_destroy(&c);
+
+  /* fewer headers than the server's chain has: no answer; Kills el2-headers-count */
+  setup();
+  F.a.headers_short = true;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_MALFORMED);
+  gz_chain_destroy(&c);
+
+  /* protocol 1.6's list of headers reads the same */
+  setup();
+  F.a.headers_list = true;
+  F.a.minor = 6;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.s), &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 5 && st.tip_height == 6);
+  gz_chain_destroy(&c);
+}
+
+/* ---- piece 2: certificates ---------------------------------------------------------- */
+
+static void test_certs(test_state *T) {
+  gz_chain c;
+  gz_chain_tip tip;
+  gz_electrum_state es;
+  gz_electrum_config cfg;
+
+  /* not valid under the trust store, not pinned: refused before anything is
+   * sent, once (no retry), the key shown; Kills el2-cert-refused and el2-cert-seen */
+  setup();
+  F.a.ca_invalid = true;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(F.a.requests == 0 && F.a.connections == 0 && F.a.cert_refusals == 1);
+  CHECK(gz_electrum_get_state(&c, &es) && es.cert_refused && es.cert_seen_known &&
+        memcmp(es.cert_seen, F.a.key, GZ_HASH_LEN) == 0);
+  gz_chain_destroy(&c);
+
+  /* the person confirms that key: pinned, it is accepted */
+  base_cfg(&cfg, "a.example", "op-a");
+  cfg.cert_pinned = true;
+  memcpy(cfg.cert_pin, es.cert_seen, GZ_HASH_LEN);
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(gz_electrum_get_state(&c, &es) && !es.cert_refused);
+  /* the server's key changes (the certificate now valid under the trust
+   * store): refused until the person confirms the new one */
+  F.a.key[5] ^= 1;
+  F.a.ca_invalid = false;
+  F.a.close_now = true;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_BAD_PROOF);
+  CHECK(gz_electrum_get_state(&c, &es) && es.cert_refused && memcmp(es.cert_seen, F.a.key, GZ_HASH_LEN) == 0);
+  gz_chain_destroy(&c);
+
+  /* a pin without TLS is a configuration error */
+  cfg.tls = false;
+  cfg.host = "localhost";
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_INVALID_ARG);
+}
+
+/* ---- piece 2: real servers' error objects ------------------------------------------- */
+
+static void test_error_forms(test_state *T) {
+  char line[512], t1[65];
+  gz_tx_status st;
+  gz_broadcast_result br;
+  setup();
+  gz_chain c = open_el("a.example", "op-a");
+  gz_hash_to_hex(id_of(F.f1), t1);
+  /* ElectrumX's "not found", spaced as Python writes JSON */
+  one_bad(&F.a, "blockchain.transaction.get",
+          "{\"jsonrpc\": \"2.0\", \"error\": {\"code\": 2, \"message\": \"daemon error: DaemonError({'code': -5, "
+          "'message': 'No such mempool or blockchain transaction. Use gettransaction for wallet transactions.'})\"}, "
+          "\"id\": %ID%}");
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_UNKNOWN);
+  /* Fulcrum's broadcast refusal: the reason on several lines */
+  one_bad(&F.a, "blockchain.transaction.broadcast",
+          "{\"error\":{\"code\":1,\"message\":\"the transaction was rejected by network rules.\\n\\nbad-txns-inputs-missingorspent\\n\"},"
+          "\"id\":%ID%,\"jsonrpc\":\"2.0\"}");
+  CHECK_RESULT(gz_chain_broadcast(&c, F.w.tx[F.n].raw, F.w.tx[F.n].len, &br), GZ_CHAIN_REJECTED);
+  CHECK(strstr(br.reason, "rejected by network rules") != NULL);
+  /* an error object with more than code and message stays refused
+   * (D-electrum1-12; no server known sends more) */
+  snprintf(line, sizeof line, "%s",
+           "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"error\":{\"code\":2,\"message\":\"x\",\"data\":1}}");
+  one_bad(&F.a, "blockchain.transaction.get", line);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_MALFORMED);
+  gz_chain_destroy(&c);
+}
+
+/* ---- piece 2: the blockchain.block.headers parser ------------------------------------ */
+
+static gz_el_list_result headers_of(const char *text, size_t cap, size_t *count, uint8_t (*out)[GZ_HEADER_LEN]) {
+  static gz_json_tok toks[256];
+  size_t n;
+  if (!gz_chain_json_parse(text, strlen(text), toks, 256, &n)) return GZ_EL_LIST_MALFORMED;
+  return gz_el_parse_headers(text, toks, 0, out, cap, count);
+}
+
+static void test_parse_headers(test_state *T) {
+  static char text[4096];
+  char h1[161], h2[161];
+  uint8_t out[4][GZ_HEADER_LEN];
+  size_t n = 0;
+  setup();
+  for (size_t i = 0; i < GZ_HEADER_LEN; i++) {
+    snprintf(h1 + 2 * i, 3, "%02x", blk(0, 1)->header[i]);
+    snprintf(h2 + 2 * i, 3, "%02x", blk(0, 2)->header[i]);
+  }
+  /* protocol 1.4's form and 1.6's form give the same headers */
+  snprintf(text, sizeof text, "{\"count\":2,\"hex\":\"%s%s\",\"max\":2016}", h1, h2);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_OK && n == 2 && memcmp(out[1], blk(0, 2)->header, GZ_HEADER_LEN) == 0);
+  snprintf(text, sizeof text, "{\"max\":2016,\"count\":2,\"headers\":[\"%s\",\"%s\"]}", h1, h2);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_OK && n == 2 && memcmp(out[0], blk(0, 1)->header, GZ_HEADER_LEN) == 0);
+  CHECK(headers_of("{\"count\":0,\"hex\":\"\",\"max\":2016}", 4, &n, out) == GZ_EL_LIST_OK && n == 0);
+  /* Kills pa2-headers-len: a count the hex does not have */
+  snprintf(text, sizeof text, "{\"count\":2,\"hex\":\"%s\",\"max\":2016}", h1);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  snprintf(text, sizeof text, "{\"count\":1,\"hex\":\"%s%s\",\"max\":2016}", h1, h2);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  /* Kills pa2-headers-list-count: a count the list does not have */
+  snprintf(text, sizeof text, "{\"count\":1,\"headers\":[\"%s\",\"%s\"],\"max\":2016}", h1, h2);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  /* Kills pa2-headers-cap: more than asked */
+  snprintf(text, sizeof text, "{\"count\":2,\"hex\":\"%s%s\",\"max\":2016}", h1, h2);
+  CHECK(headers_of(text, 1, &n, out) == GZ_EL_LIST_TOO_MANY);
+  /* Kills pa2-headers-keys: count or max missing */
+  snprintf(text, sizeof text, "{\"hex\":\"%s\",\"max\":2016}", h1);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  snprintf(text, sizeof text, "{\"count\":1,\"hex\":\"%s\"}", h1);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  /* both forms at once, another key, upper case, a short entry */
+  snprintf(text, sizeof text, "{\"count\":1,\"hex\":\"%s\",\"headers\":[\"%s\"],\"max\":2016}", h1, h1);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  snprintf(text, sizeof text, "{\"count\":1,\"hex\":\"%s\",\"max\":2016,\"root\":\"00\"}", h1);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  CHECK(headers_of("{\"count\":1,\"hex\":\"ZZ\",\"max\":2016}", 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  snprintf(text, sizeof text, "{\"count\":1,\"headers\":[\"%.158s\"],\"max\":2016}", h1);
+  CHECK(headers_of(text, 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  CHECK(headers_of("{\"count\":2017,\"hex\":\"\",\"max\":2016}", 4, &n, out) == GZ_EL_LIST_MALFORMED);
+  CHECK(headers_of("[]", 4, &n, out) == GZ_EL_LIST_MALFORMED);
+}
+
 int main(void) {
   test_state st = {0, 0, 0}, *T = &st;
   gz_network_allow_regtest(true);
@@ -1228,6 +1744,12 @@ int main(void) {
   RUN(test_parse_status);
   RUN(test_each_check);
   RUN(test_parse_history);
+  RUN(test_coin_lies);
+  RUN(test_many_scripts);
+  RUN(test_chain_lies);
+  RUN(test_certs);
+  RUN(test_error_forms);
+  RUN(test_parse_headers);
   fe_server_free(&F.a);
   fe_server_free(&F.b);
   TEST_MAIN_END("chain_electrum");

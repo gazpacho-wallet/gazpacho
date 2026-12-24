@@ -33,8 +33,8 @@ CFLAGS = ["-std=gnu11", "-O1", "-w"]
 E = "electrum/electrum.c"
 P = "electrum/electrum_parse.c"
 MUTANTS = [
-    ("el-header-pow", E, "  if (gz_header_check_pow(got, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;\n", ""),
-    ("el-tip-pow", E, "  if (gz_header_check_pow(header, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;\n  el->notified_height = h;\n  out->height", "  el->notified_height = h;\n  out->height"),
+    ("el-header-pow", E, "  if (gz_header_check_pow(out, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;\n  return GZ_CHAIN_OK;\n}\n\n/* The server's block 0", "  return GZ_CHAIN_OK;\n}\n\n/* The server's block 0"),
+    ("el-tip-pow", E, "  if (gz_header_check_pow(header, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;\n  el->notified_height = h;\n  r = el_chain_sync", "  el->notified_height = h;\n  r = el_chain_sync"),
     ("el-merkle-verify", E, "  if (!gz_merkle_verify(txid, &proof, header)) return GZ_CHAIN_BAD_PROOF;\n", ""),
     ("el-above-tip", E, "if (height == 0 || height > tip.height) return GZ_CHAIN_MALFORMED;", "if (height == 0) return GZ_CHAIN_MALFORMED;"),
     ("el-merkle-height", E, "  if (proof->block_height != height) return GZ_CHAIN_MALFORMED; /* not the block asked about */\n", ""),
@@ -105,12 +105,63 @@ MUTANTS = [
     ("pa-header-hex", P, "  return gz_hex_decode(s + t->start, tok_len(t), header, GZ_HEADER_LEN, &n) && n == GZ_HEADER_LEN;", "  (void)gz_hex_decode(s + t->start, tok_len(t), header, GZ_HEADER_LEN, &n);\n  return true;"),
     ("pa-header-note-keys", P, "if (!tok_is(o, GZ_JSON_OBJECT) || o->size != 2) return false;\n  bool has_h = false, has_hex = false;", "if (!tok_is(o, GZ_JSON_OBJECT)) return false;\n  bool has_h = false, has_hex = false;"),
     ("pa-tx-output-index", P, "    if (i == vout) {", "    if (i + 1 == vout) {"),
+    # piece 2: every coin held to its transaction (M1)
+    ("el2-coin-check", E, "    r = el_check_coin(el, u, script, script_len, &is_cb);\n", "    r = GZ_CHAIN_OK;\n"),
+    ("el2-coin-withheld", E, "  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* Kills el2-coin-withheld. */", "  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_OK;"),
+    ("el2-coin-vout", E, "  bool ok = gz_el_tx_output(raw, len, u->vout, &s, &slen, &value) &&", "  bool ok = !gz_el_tx_output(raw, len, u->vout, &s, &slen, &value) ||"),
+    ("el2-coin-value", E, "            value == u->value &&                                    /* Kills el2-coin-value. */", "            true &&"),
+    ("el2-coin-script", E, "            slen == script_len && memcmp(s, script, slen) == 0;     /* Kills el2-coin-script. */", "            true;"),
+    ("el2-coin-confirmed", E, "    if (r == GZ_CHAIN_OK && u->height != 0)\n      r = el_check_confirmed(el, u->txid, is_cb, u->height, o->block_hash, NULL, NULL);\n", ""),
+    ("el2-depth-pinned", E, "  if (proof.depth != depth) return GZ_CHAIN_BAD_PROOF; /* Kills el2-depth-pinned. */\n", ""),
+    ("el2-coinbase-pos", E, "  if (proof.pos == 0 ? memcmp(txid, cb, GZ_HASH_LEN) != 0 : is_coinbase)\n    return GZ_CHAIN_BAD_PROOF; /* Kills el2-coinbase-pos. */\n", ""),
+    ("el2-depth-coinbase", E, "  if (!is_cb) return GZ_CHAIN_BAD_PROOF; /* Kills el2-depth-coinbase. */\n", ""),
+    ("el2-depth-root", E, "  proof.pos = 0;\n  if (!gz_merkle_verify(cb, &proof, header)) return GZ_CHAIN_BAD_PROOF;\n  uint8_t *raw;", "  proof.pos = 0;\n  uint8_t *raw;"),
+    # piece 2: scripts past the subscription table (M2)
+    ("el2-table-full", E, "  if (s == NULL && el->nsubs >= el->cfg.max_subscriptions) return GZ_CHAIN_OK;", "  if (s == NULL && el->nsubs > el->cfg.max_subscriptions) return GZ_CHAIN_OK;"),
+    ("el2-polled-count", E, "      el->polled++;\n", ""),
+    # piece 2: the held header chain
+    ("el2-genesis", E, "  if (!gz_network_genesis(el->cfg.network, want) || memcmp(hash, want, GZ_HASH_LEN) != 0)\n    return GZ_CHAIN_WRONG_NETWORK;\n  return GZ_CHAIN_OK;", "  return GZ_CHAIN_OK;"),
+    ("el2-genesis-asked", E, "  r = el_genesis_check(el);\n  if (r != GZ_CHAIN_OK) return r;\n", ""),
+    ("el2-sync-before-scripts", E, "  r = el_chain_sync(el, h, header);\n  if (r != GZ_CHAIN_OK) return r;\n  for (size_t i = 0; i < el->nsubs; i++) {", "  for (size_t i = 0; i < el->nsubs; i++) {"),
+    ("el2-connect-pow", E, "  el->notified_height = h;\n  if (gz_header_check_pow(header, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;\n", "  el->notified_height = h;\n"),
+    ("el2-tip-sync", E, "  r = el_chain_sync(el, h, header);\n  if (r != GZ_CHAIN_OK) return r;\n  out->height = h;", "  out->height = h;"),
+    ("el2-sync-link", E, "      if (memcmp(el->hbuf[i] + 4, last, GZ_HASH_LEN) != 0) {", "      if (0) {"),
+    ("el2-sync-tip-hash", E, "  if (r == GZ_CHAIN_OK && memcmp(last, tip_hash, GZ_HASH_LEN) != 0) r = GZ_CHAIN_BAD_PROOF;\n", ""),
+    ("el2-headers-pow", E, "    if (gz_header_check_pow(el->hbuf[i], el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;\n", ""),
+    ("el2-headers-count", E, "    if (r == GZ_CHAIN_NOT_FOUND || (r == GZ_CHAIN_OK && got != want)) r = GZ_CHAIN_MALFORMED;", "    if (r == GZ_CHAIN_NOT_FOUND) r = GZ_CHAIN_MALFORMED;"),
+    ("el2-fork-equal", E, "  bool more = ok && BN_cmp(theirs, mine) > 0;", "  bool more = ok && BN_cmp(theirs, mine) >= 0;"),
+    ("el2-fork-work", E, "  bool more = ok && BN_cmp(theirs, mine) > 0;", "  bool more = ok;"),
+    ("el2-header-held", E, "  } else if (memcmp(got_hash, c->hash[height - c->base], GZ_HASH_LEN) != 0) {\n    return GZ_CHAIN_BAD_PROOF;", "  } else if (0) {\n    return GZ_CHAIN_BAD_PROOF;"),
+    ("el2-below-checkpoint", E, "  if (height < c->anchor) return GZ_CHAIN_BAD_PROOF; /* its chain leaves out the checkpoint */\n", ""),
+    ("el2-checkpoint-block", E, "  if (height == c->anchor && memcmp(c->hash[height - c->base], tip_hash, GZ_HASH_LEN) != 0)\n    return GZ_CHAIN_BAD_PROOF; /* another block at the checkpoint */\n", ""),
+    ("el2-down-link", E, "      if (memcmp(h, want, GZ_HASH_LEN) != 0) return GZ_CHAIN_BAD_PROOF;\n      memcpy(want, el->hbuf[i] + 4, GZ_HASH_LEN);", "      memcpy(want, el->hbuf[i] + 4, GZ_HASH_LEN);"),
+    ("el2-down-base", E, "  if (memcmp(h, c->hash[0], GZ_HASH_LEN) != 0) return GZ_CHAIN_BAD_PROOF;\n", ""),
+    ("el2-below-genesis", E, "    if (!gz_network_genesis(el->cfg.network, want) || memcmp(got_hash, want, GZ_HASH_LEN) != 0)\n      return GZ_CHAIN_WRONG_NETWORK;", "    (void)want;"),
+    # piece 2: certificates
+    ("el2-cert-refused", E, "  if (sr == GZ_STREAM_E_CERT) {", "  if (0) {"),
+    ("el2-cert-seen", E, "    el->cert_seen_known = seen_ok;\n", ""),
+    # piece 2: the headers parser
+    ("pa2-headers-len", P, "    if (tok_len(t) != (size_t)n * 2 * GZ_HEADER_LEN) return GZ_EL_LIST_MALFORMED;\n", ""),
+    ("pa2-headers-list-count", P, "    if (a->size != n) return GZ_EL_LIST_MALFORMED;\n", ""),
+    ("pa2-headers-cap", P, "  if (n > cap) return GZ_EL_LIST_TOO_MANY;\n", ""),
+    ("pa2-headers-keys", P, "  if (!has_count || !has_max || (hex == 0 && list == 0)) return GZ_EL_LIST_MALFORMED;", "  if (hex == 0 && list == 0) return GZ_EL_LIST_MALFORMED;"),
 ]
 
 # Survivors examined: why no test can tell them apart from the original.
 TRIAGE = {
     "el-buffer-cap": "equivalent: without the early stop an unterminated line is still refused as too large, "
                      "once the receive buffer (the hard bound) is full; only more bytes are read first",
+    # piece 2: checks kept as early refusals or as defence in depth
+    "el-tip-pow": "equivalent since piece 2: the tip must then equal a held header or the last of the headers "
+                  "fetched up to it (el_chain_sync), each of which met its proof of work",
+    "el2-connect-pow": "equivalent: as el-tip-pow, for the tip read on connection",
+    "el2-depth-pinned": "equivalent: a branch of another depth that reaches the root needs a 64-byte "
+                        "transaction (refused by gz_txid_from_raw, which hashes every txid used here) or a "
+                        "SHA-256d collision; kept as the leaf rule in its own words",
+    "el2-coinbase-pos": "equivalent: a transaction at position 0 that is not the coinbase, or the coinbase "
+                        "elsewhere, cannot reach the root without a SHA-256d collision",
+    "el2-depth-coinbase": "equivalent: the id at position 0 reached the root, so it is the coinbase's (a "
+                          "collision otherwise); kept so the depth never rests on a branch alone",
 }
 
 
