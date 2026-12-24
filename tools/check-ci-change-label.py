@@ -34,6 +34,17 @@ approval.
 The guarded paths (PROTECTED below):
   - everything under .github/ (workflows, the build action, CODEOWNERS);
   - any CTestCustom file, anywhere;
+  - the triage of mutants in signing and key-handling code, and what reads
+    and honours it (review A of #383, H1: one unreviewed "# harmless" line
+    turned a signing survivor green): the guarded allow list
+    tools/mutant-triage-allowed.txt, the triage files
+    tools/signing-mutants.d/, tools/mutants-s5s6.d/harmless.txt and
+    tests/program/keys_mutants.d/harmless.txt, tools/mutant_lists.py,
+    tools/check-mutant-lists.py, the runners tools/signing-mutants.py,
+    tools/mutate-signer.py, tools/mutate-keys.py and tools/mutate-s5s6.py,
+    tools/deep-checks.py (which counts their survivors), and the tests of
+    the triage code (tests/tools/test_mutant_lists.py,
+    tests/tools/test_check_mutant_lists.py);
   - the hostile manifest, the list of expected reds, the claim oracle and
     the coverage check (tests/hostile/ctest-manifest.json,
     tests/hostile/expected-red.txt, tests/hostile/hh_claim.py,
@@ -87,6 +98,17 @@ PROTECTED = (
     (re.compile(r"^tools/check-hostile-cases\.py$"), "the hostile coverage check"),
     (re.compile(r"^(tools/check-ci-change-label\.py|tests/tools/test_check_ci_change_label\.py)$"),
      "this check"),
+    # The triage of mutants in signing and key-handling code, and what reads and honours it (review A of #383,
+    # H1): a survivor of these runners is triaged only by a reasoned line with a row in the guarded allow list
+    # (tools/mutant_lists.py, GUARDED), so the list, the triage files, the code that applies them and its tests
+    # change only under this review.
+    (re.compile(r"^(tools/(mutant-triage-allowed\.txt|mutant_lists\.py|check-mutant-lists\.py|signing-mutants\.py"
+                r"|signing-mutants\.d/[^/]+|mutants-s5s6\.d/harmless\.txt|mutate-signer\.py|mutate-keys\.py"
+                r"|mutate-s5s6\.py|deep-checks\.py)"
+                r"|tests/program/keys_mutants\.d/harmless\.txt"
+                r"|tests/tools/(test_mutant_lists|test_check_mutant_lists)\.py)$"),
+     "the triage of signing and key-handling mutants (the guarded allow list, its triage files, or the code that "
+     "reads and honours them)"),
 )
 API = "https://api.github.com"
 SHOWN = 20

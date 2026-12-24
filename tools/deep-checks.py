@@ -1039,7 +1039,7 @@ def mutate(src, tool, shard, of, out, o):
 PROBLEMS = re.compile(
     r"^\s*(BAD\b|BROKEN\b|NOBUILD\b|NO BUILD\b|NO-COMPILE\b|BAD-LIST\b|INVALID\b|NOT APPLIED\b|not applicable:|"
     r"MISSING\b|BASELINE FAILS|baseline:|Traceback|FAIL:|configure failed|the unmutated|STOPPED:|invalid |"
-    r"ORPHAN\b|COMPILE\b|FAILED before)"
+    r"ORPHAN\b|STALE\b|COMPILE\b|FAILED before)"
     r"|\b(BAD MUTANT|no build|BAD-MUTANT|does-not-compile|no-compile|marker-missing|bad-list|no-link|"
     r"does not apply|does not compile|fails before any mutant)\b|\b[1-9][0-9]* not applied\b",
     re.M)

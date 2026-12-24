@@ -385,6 +385,18 @@ def mutant_variants(src, only=None):
     return out
 
 
+def rule_ids():
+    """{rule: tools/mutant_lists.py identity()} of each rule's removal: the marked line's text and its replacement."""
+    return {name: mutant_lists.identity("core/signing/signing.c", old, new) for name, (old, new) in RULES.items()}
+
+
+def triage_of(src):
+    """The honoured triage of a rules run: tools/signing-mutants.d/'s "# harmless NAME: why" lines, less any
+    tools/mutant_lists.py refuses (no written reason, or no matching row of the guarded allow list)."""
+    triaged = mutant_lists.harmless(os.path.join(src, "tools", "signing-mutants.py"), folder_only=True)
+    return mutant_lists.honoured("signing-rules", src, triaged, rule_ids())
+
+
 def run_variant(build, rel, text, args, timeout):
     src = os.path.join(build, "..", "src")
     path = os.path.join(src, rel)
@@ -456,18 +468,21 @@ def main():
     counts = {}
     for _, (k, _) in results: counts[k] = counts.get(k, 0) + 1
     print("SUMMARY %s: %s in %.0f s" % (mode, counts, time.time() - start))
-    # A rules run reads the triage of tools/signing-mutants.d/ (tools/mutant_lists.py's form): a triaged survivor
-    # prints TRIAGED with its reason, never SURVIVOR; a triage line naming no rule fails a whole run (ORPHAN).
-    triaged = mutant_lists.harmless(os.path.join(src, "tools", "signing-mutants.py")) if mode == "rules" else {}
+    # A rules run reads the triage of tools/signing-mutants.d/ alone (tools/mutant_lists.py's form; never a line of
+    # this file: review A of #383, L2). A triage is honoured only with a written reason and a row of the guarded
+    # allow list naming the rule's present text (tools/mutant_lists.py, GUARDED; review A of #383, H1, M1): it then
+    # prints TRIAGED with its reason; any other prints REFUSED and its survivor stays a SURVIVOR. A triage line
+    # naming no rule fails a whole run (ORPHAN), and one naming a killed rule fails any run (STALE).
+    triaged = triage_of(src) if mode == "rules" else {}
     killed = [name for name, (k, _) in results if k == "killed"]
     survived = [name for name, (k, _) in results if k == "survived"]
     _, orphans = mutant_lists.triage_report(list(RULES) if mode == "rules" else [], killed, survived, triaged,
-                                            mode == "rules" and names is None)
+                                            mode == "rules" and names is None, "signing-rules")
     for name, (k, _) in sorted(results):
         if k == "survived" and name in triaged: print("TRIAGED %s harmless: %s" % (name, triaged[name]))
         elif k in ("survived", "marker-missing"): print("SURVIVOR" if k == "survived" else "MISSING", name)
     if orphans:
-        print("FAIL: %d triage line(s) naming no rule" % len(orphans))
+        print("FAIL: %d triage line(s) naming no rule or a killed rule: %s" % (len(orphans), " ".join(orphans)))
         sys.exit(1)
     # A rule whose marker or text no longer matches the code is not checked at all: never a quiet pass.
     if counts.get("marker-missing"):

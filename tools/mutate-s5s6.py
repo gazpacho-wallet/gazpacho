@@ -60,7 +60,9 @@ def load(src):
 
 def main():
     mutants = [m for m in load(SRC) if not ONLY or m[0] in ONLY]
-    triaged = mutant_lists.harmless(os.path.join(SRC, "tools/mutants-s5s6.txt"))
+    # Guarded triage (tools/mutant_lists.py, GUARDED): a reason and a row of the guarded allow list, or REFUSED.
+    triaged = mutant_lists.honoured("s5s6", SRC, mutant_lists.harmless(os.path.join(SRC, "tools/mutants-s5s6.txt")),
+                                    {m[0]: mutant_lists.identity(m[1], m[2], m[3]) for m in load(SRC)})
     os.makedirs(WORK, exist_ok=True)
     src = os.path.join(WORK, "src")
     bld = os.path.join(WORK, "build")
@@ -120,7 +122,7 @@ def main():
     surv = [n for n, r in results if r == "SURVIVED"]
     bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r == "does-not-compile"]
     dead = [n for n, r in results if r.startswith("killed by")]
-    surv, orphans = mutant_lists.triage_report([m[0] for m in load(SRC)], dead, surv, triaged, not ONLY)
+    surv, orphans = mutant_lists.triage_report([m[0] for m in load(SRC)], dead, surv, triaged, not ONLY, "s5s6")
     for n, r in results:
         if r == "SURVIVED" and n in triaged:
             print("TRIAGED %s harmless: %s" % (n, triaged[n]))
