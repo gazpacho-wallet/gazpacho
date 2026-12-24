@@ -152,6 +152,7 @@ static _Atomic uint64_t off_work[GZP_TW__N], both_work[GZP_TW__N];
 
 void gzp_test_scope_exit(gzp_test_scope_t *s)
 {
+    GZP_TEST_BARRIER_(); /* test_work.h: the counts read where the hook ends */
     /* A load and a store, not a locked add: the count only shows the scopes
      * are live; a lost update between threads does not matter. */
     atomic_store_explicit(&scopes, atomic_load_explicit(&scopes, memory_order_relaxed) + 1, memory_order_relaxed);

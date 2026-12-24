@@ -56,10 +56,18 @@ typedef struct {
     const char *hook; /* the hook's name (__func__) */
     int both;         /* GZD_HOOK_SCOPE: run the same in the compiled-out build */
 } gzp_test_scope_t;
+/* The counts are read exactly where the scope opens and the port's call
+ * begins and ends: compilers take malloc and free to touch no memory the
+ * program sees (clang moved a GZD_INNER's first read past the port's malloc,
+ * charging it to the forwarder; a hook's own allocation could as well be
+ * moved out of its scope). A compiler barrier keeps each read in place. */
+#define GZP_TEST_BARRIER_() __asm__ __volatile__("" ::: "memory")
 static inline gzp_test_scope_t gzp_test_scope_enter(const char *hook, int both)
 {
     gzp_test_scope_t s;
+    GZP_TEST_BARRIER_();
     for (int i = 0; i < GZP_TW__N; i++) s.at[i] = gzp_test_work[i];
+    GZP_TEST_BARRIER_();
     s.hook = hook;
     s.both = both;
     return s;
@@ -72,12 +80,16 @@ typedef struct {
 static inline gzp_test_inner_t gzp_test_inner_begin(void)
 {
     gzp_test_inner_t t;
+    GZP_TEST_BARRIER_();
     for (int i = 0; i < GZP_TW__N; i++) t.at[i] = gzp_test_work[i];
+    GZP_TEST_BARRIER_();
     return t;
 }
 static inline void gzp_test_inner_end(gzp_test_scope_t *s, const gzp_test_inner_t *t)
 {
+    GZP_TEST_BARRIER_();
     for (int i = 0; i < GZP_TW__N; i++) s->at[i] += gzp_test_work[i] - t->at[i];
+    GZP_TEST_BARRIER_();
 }
 /* The scope's end (the hook returns): what it counted is added to the OFF
  * path's work if the trace is not making entries. */
