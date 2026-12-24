@@ -60,6 +60,12 @@ if(GZ_CHAIN_TESTS)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ownnode_regtest.py
                 $<TARGET_FILE:ownnode_probe> ${CMAKE_CURRENT_BINARY_DIR}/ownnode_regtest)
       set_tests_properties(chain_ownnode_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+      # A reorganisation made by the probe before each request of a call:
+      # several hundred cases, each a new probe process and up to 6 blocks.
+      add_test(NAME chain_ownnode_reorg_regtest
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ownnode_regtest.py
+                $<TARGET_FILE:ownnode_probe> ${CMAKE_CURRENT_BINARY_DIR}/ownnode_reorg_regtest reorg)
+      set_tests_properties(chain_ownnode_reorg_regtest PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
     endif()
   endif()
 endif()

@@ -25,7 +25,9 @@ the backend through the real libcurl transport with ownnode_probe:
      transaction never "unknown".
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
 
-usage: ownnode_regtest.py OWNNODE_PROBE WORKDIR
+usage: ownnode_regtest.py OWNNODE_PROBE WORKDIR [reorg]
+  without "reorg": parts 1 to 6 (ctest chain_ownnode_regtest);
+  with it: part 7 only (ctest chain_ownnode_reorg_regtest).
 """
 import base64
 import http.client
@@ -94,7 +96,7 @@ FAILED = []
 
 
 def check(cond, what):
-    print(("ok   " if cond else "FAIL ") + what)
+    print(("ok   " if cond else "FAIL ") + what, flush=True)
     if not cond:
         FAILED.append(what)
 
@@ -127,8 +129,9 @@ def reorg_injection(exe, bindir, work):
         w = "r"
         n.rpc("createwallet", w)
         mine_to = n.rpc("getnewaddress", "", "bech32", wallet=w)
-        n.rpc("generatetoaddress", 1600, mine_to)
-        coins = sorted((u for u in n.rpc("listunspent", 101, 99999, wallet=w) if u["amount"] == 50),
+        n.rpc("generatetoaddress", 1200, mine_to)
+        # regtest halves the subsidy every 150 blocks: any mature coin of 0.01 or more
+        coins = sorted((u for u in n.rpc("listunspent", 101, 99999, wallet=w) if u["amount"] >= 0.01),
                        key=lambda u: -u["confirmations"])
         used = 0
         cases, bad, failed_reorgs = 0, [], 0
@@ -139,14 +142,19 @@ def reorg_injection(exe, bindir, work):
                         coin = coins[used]
                         used += 1
                         dest = n.rpc("getnewaddress", "", "bech32", wallet=w)
-                        x_hex = signed_spend(n, w, coin["txid"], coin["vout"], 49.9999, dest)
+                        xv = round(float(coin["amount"]) - 0.0001, 8)
+                        x_hex = signed_spend(n, w, coin["txid"], coin["vout"], xv, dest)
                         x = n.rpc("decoderawtransaction", x_hex)
                         spk = n.rpc("getaddressinfo", dest, wallet=w)["scriptPubKey"]
-                        yraw = n.rpc("createrawtransaction", [{"txid": x["txid"], "vout": 0}], [{mine_to: 49.9998}])
+                        yraw = n.rpc("createrawtransaction", [{"txid": x["txid"], "vout": 0}],
+                                     [{mine_to: round(xv - 0.0001, 8)}])
                         ys = n.rpc("signrawtransactionwithwallet", yraw,
-                                   [{"txid": x["txid"], "vout": 0, "scriptPubKey": spk, "amount": 49.9999}], wallet=w)
+                                   [{"txid": x["txid"], "vout": 0, "scriptPubKey": spk, "amount": xv}], wallet=w)
                         floor = n.rpc("getblockcount") - 8
-                        r = probe(exe, n, floor, "reorgat", k, depth, warm, query, mine_to, x_hex, ys["hex"])
+                        # a new coinbase address each time: an empty block mined again on the
+                        # same parent in the same second would be one already invalidated
+                        cb_to = n.rpc("getnewaddress", "", "bech32", wallet=w)
+                        r = probe(exe, n, floor, "reorgat", k, depth, warm, query, cb_to, x_hex, ys["hex"])
                         if r.get("result") == "reorg-failed":
                             failed_reorgs += 1
                             break
@@ -166,10 +174,11 @@ def reorg_injection(exe, bindir, work):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "reorg"):
         print(__doc__)
         return 2
     exe, work = sys.argv[1], sys.argv[2]
+    only_reorg = len(sys.argv) == 4
     bindir = os.environ.get("GZ_BITCOIN_BIN")
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
         print("GZ_BITCOIN_BIN not set: skipped")
@@ -177,6 +186,10 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     started = time.time()
+    if only_reorg:
+        reorg_injection(exe, bindir, work)
+        print(f"chain_ownnode_reorg_regtest: {len(FAILED)} failed, {time.time() - started:.0f} s")
+        return 1 if FAILED else 0
 
     # ---- 1 to 5: a full node -------------------------------------------------
     n = Node(bindir, os.path.join(work, "full"), [])
@@ -344,8 +357,6 @@ def main():
         check(os_["result"] == "needs-other-source", "pruned: a spend of a coin made below the prune height: needs another source")
     finally:
         pn.stop()
-
-    reorg_injection(exe, bindir, work)
 
     print(f"chain_ownnode_regtest: {len(FAILED)} failed, {time.time() - started:.0f} s")
     return 1 if FAILED else 0
