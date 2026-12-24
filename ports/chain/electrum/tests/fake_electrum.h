@@ -78,7 +78,7 @@ enum {
   FE_GARBAGE,   /* replies with `garbage` (a line, newline added) */
   FE_HUGE,      /* replies with a string result `huge` bytes long */
   FE_STALL,     /* never replies */
-  FE_DRIP,      /* replies one byte at a time, each a second late */
+  FE_DRIP,      /* replies one byte at a time, each 0.7 s late, even past a read's limit */
   FE_WRONG_ID,  /* replies under the next id */
   FE_CLOSE,     /* closes the connection instead of replying */
   FE_FLOOD,     /* sends 2000 tip notifications before the reply */
@@ -116,6 +116,10 @@ typedef struct fe_server {
   bool short_count;          /* id_from_pos says the last transaction of a block is not there */
   bool hide_from_history;    /* hidden txs vanish from histories only (get still answers) */
   const char *reject;        /* not NULL: broadcasts are refused with these words */
+  uint32_t claim_tip;        /* not 0: the tip it announces (headers above it are still served) */
+  bool status_null;          /* says every script has no history, whatever it lists */
+  bool utxo_reverse;         /* lists unspent outputs in reverse chain order */
+  bool hist_shift;           /* histories (and their statuses) put confirmed entries a block higher */
   /* connection */
   bool connected;
   uint8_t *in, *out;

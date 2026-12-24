@@ -320,7 +320,8 @@ static bool status_of(const fe_server *s, const uint8_t sh[GZ_HASH_LEN], char ou
   for (int i = 0; i < n; i++) {
     char hex[65];
     gz_hash_to_hex(s->w->tx[h[i].tx].id, hex);
-    p += (size_t)snprintf(text + p, sizeof text - p, "%s:%d:", hex, (int)h[i].height);
+    int ht = (int)h[i].height + (s->hist_shift && h[i].height > 0 ? 1 : 0);
+    p += (size_t)snprintf(text + p, sizeof text - p, "%s:%d:", hex, ht);
   }
   if (s->status_lie) p = (size_t)snprintf(text, sizeof text, "a status of nothing");
   uint8_t digest[GZ_HASH_LEN];
@@ -446,11 +447,12 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
     snprintf(a->text, sizeof a->text, "[\"FakeServer 1.0\",\"1.%u\"]", s->minor);
   } else if (strcmp(method, "blockchain.headers.subscribe") == 0) {
     uint8_t hd[GZ_HEADER_LEN];
-    header_of(s, view_top(s), hd);
+    uint32_t top = s->claim_tip != 0 ? s->claim_tip : view_top(s);
+    header_of(s, top, hd);
     if (s->weak_tip) fw_weaken(hd);
     plain_hex(hd, GZ_HEADER_LEN, hex);
     s->tip_sub = true;
-    snprintf(a->text, sizeof a->text, "{\"height\":%u,\"hex\":\"%s\"}", view_top(s), hex);
+    snprintf(a->text, sizeof a->text, "{\"height\":%u,\"hex\":\"%s\"}", top, hex);
   } else if (strcmp(method, "blockchain.block.header") == 0) {
     uint32_t h;
     if (p0 == NULL || !param_u32(line, p0, &h)) return set_error(a, 1, "bad request");
@@ -469,7 +471,7 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
       bool known = false;
       for (int i = 0; i < s->nsubs; i++) known = known || memcmp(s->subs[i], sh, GZ_HASH_LEN) == 0;
       if (!known && s->nsubs < FE_MAX_SUBS) memcpy(s->subs[s->nsubs++], sh, GZ_HASH_LEN);
-      if (status_of(s, sh, st)) {
+      if (!s->status_null && status_of(s, sh, st)) {
         snprintf(a->text, sizeof a->text, "\"%s\"", st);
       } else {
         snprintf(a->text, sizeof a->text, "null");
@@ -485,13 +487,15 @@ static void answer_request(fe_server *s, const char *line, const gz_json_tok *to
       for (int i = 0; i < n; i++) {
         char t[65];
         gz_hash_to_hex(s->w->tx[h[i].tx].id, t);
+        int ht = (int)h[i].height + (s->hist_shift && h[i].height > 0 ? 1 : 0);
         at += (size_t)snprintf(a->text + at, sizeof a->text - at, "%s{\"tx_hash\":\"%s\",\"height\":%d%s}",
-                               first ? "" : ",", t, (int)h[i].height, h[i].height <= 0 ? ",\"fee\":200" : "");
+                               first ? "" : ",", t, ht, h[i].height <= 0 ? ",\"fee\":200" : "");
         first = false;
       }
     } else {
       /* unspent: outputs paying the script that nothing shown spends */
-      for (int i = 0; i < n; i++) {
+      for (int ii = 0; ii < n; ii++) {
+        int i = s->utxo_reverse ? n - 1 - ii : ii;
         const fw_tx *t = &s->w->tx[h[i].tx];
         for (int o = 0; o < t->nout; o++) {
           if (!pays(t, o, sh)) continue;
@@ -768,12 +772,10 @@ static gz_stream_result fe_read(void *ctx, void *conn, uint8_t *buf, size_t cap,
   if (s->out_off < s->out_len) {
     size_t left = s->out_len - s->out_off, take = left < cap ? left : cap;
     if (drip_mode) {
+      /* 700 ms a byte, whatever the read's limit: a slow socket can
+       * overrun a wait by that much */
       take = 1;
-      if (timeout_ms < 1000) {
-        n->now += timeout_ms;
-        return GZ_STREAM_E_TIMEOUT;
-      }
-      n->now += 1000;
+      n->now += 700;
     }
     if (take > 7919) take = 7919; /* arrives in pieces, as from a socket */
     memcpy(buf, s->out + s->out_off, take);

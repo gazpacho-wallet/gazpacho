@@ -11,6 +11,7 @@ Chain sources, piece 1 (`docs/MILESTONE-PLAN.md` M7d, roadmap B12, track S2; `do
 | `tests/fake_electrum.c`, `.h` | A made-up regtest chain and scripted fake servers behind `gz_stream`, in the test process |
 | `tests/test_electrum.c` | ctest `chain_electrum` |
 | `tests/fuzz_electrum_parse.c` | ctest `chain_fuzz_electrum`; libFuzzer with `-DGZ_LIBFUZZER=ON` |
+| `tests/mutate_electrum.py` | The mutation run: 72 faults in `electrum.c` and `electrum_parse.c`, each in a scratch copy |
 
 ## The protocol calls used
 
@@ -59,12 +60,15 @@ What one server can still do, as for Esplora: hide a transaction or a coin, repo
 | Wrong Merkle branch; a block count cut short | `test_wrong_merkle` | `GZ_CHAIN_BAD_PROOF` from every call that relies on it; `GZ_CHAIN_NO_QUORUM` in the comparing backend |
 | Headers with bad work: below their own target, at the tip, too easy for the network, from another chain | `test_bad_work` | `GZ_CHAIN_BAD_PROOF`, nothing written |
 | Oversize replies | `test_oversize` | `GZ_CHAIN_TOO_LARGE`, the connection dropped, the next call reconnects |
-| Malformed replies (34 kinds) | `test_malformed` | `GZ_CHAIN_MALFORMED`, nothing written |
+| Malformed replies (37 kinds) | `test_malformed`, `test_parse_history` | `GZ_CHAIN_MALFORMED`, nothing written |
+| Each consistency check alone (an unspent output outside the history or at another height, a branch labelled with another height, a confirmation above the announced tip, a null status with a history, a transaction listed under none of its scripts, another txid for a broadcast, another transaction's bytes, a bad coinbase branch, a cached check after the header changed, list order) | `test_each_check` | The one check's refusal, nothing written |
 | A stall, a drip, a stalled broadcast, a server down | `test_stall` | `GZ_CHAIN_UNREACHABLE` within attempts x limit; the broadcast sent once |
 | Reconnection and resubscription | `test_reconnect` | Both subscriptions renewed on the new connection before the request; a change while away and a change by notification are both seen |
 | A reorganisation | `test_reorg` | The new block, height and hash everywhere; back to the mempool; two operators on two branches disagree |
 | Packages, refusals, "already known" | `test_packages` | As in the table above |
 | Configuration and mainnet | `test_config` | Refusals at creation; no request sent for a mainnet broadcast |
+
+**Mutants:** `python3 -I ports/chain/electrum/tests/mutate_electrum.py -j 2`. Each of the 72 is killed by the tests, except `el-buffer-cap`, which is equivalent (reason in the runner's `TRIAGE`). The checks added for the mutants that survived the first run name them ("Kills NAME").
 
 **Not tested here:** the libcurl stream against a real TLS server (`stream_curl.c` builds with the port's warnings but no test opens a socket); a live server.
 
@@ -81,8 +85,9 @@ What one server can still do, as for Esplora: hide a transaction or a coin, repo
 - D-electrum1-9 [UNCLEAR] `server_status` in broadcast results is 0 for this backend (the field is an HTTP status).
 - D-electrum1-10 [DEVIATION] The client name sent in `server.version` is empty.
 - D-electrum1-11 [UNCLEAR] Plain TCP is refused for every host but this machine's, so an onion server reached over Tor without TLS cannot be configured yet: the next piece settles it with the Tor setting.
-- D-electrum1-12 [OPTIONS] Replies must carry `"jsonrpc":"2.0"`, and error objects exactly `code` and `message`; the servers named in `docs/notes/chain-port.md` section 11 all send that shape. A server adding `data` to errors would be refused until allowed.
+- D-electrum1-12 [OPTIONS] Replies must carry `"jsonrpc":"2.0"`, and error objects exactly `code` and `message`. Not yet checked against live servers: a server adding `data` to errors would be refused until allowed.
+- D-electrum1-13 [OPTIONS] The mutant list lives in its runner in this directory, not in `tools/deep-checks.py`'s `TOOLS` (a shared file other jobs edit, whose entries set the merge queue's shards). Registering it there is part of the next piece.
 
 ## The next piece
 
-Wiring it into the program: a setting for Electrum servers (host, port, TLS, operator), the default list with the two signet operators of `docs/notes/chain-port.md` section 11, the screens, `gz-chain --electrum`, the chain worker's interrupt hook for `gz_stream_curl_interrupt`, onion hosts over the Tor setting (D-electrum1-11), and a local TLS test of `stream_curl.c` against a server on 127.0.0.1.
+Wiring it into the program: a setting for Electrum servers (host, port, TLS, operator), the default list with the two signet operators of `docs/notes/chain-port.md` section 11, the screens, `gz-chain --electrum`, the chain worker's interrupt hook for `gz_stream_curl_interrupt`, onion hosts over the Tor setting (D-electrum1-11), a local TLS test of `stream_curl.c` against a server on 127.0.0.1, and the mutation runner's registration in `tools/deep-checks.py` (D-electrum1-13).

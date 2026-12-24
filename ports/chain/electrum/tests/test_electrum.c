@@ -6,6 +6,7 @@
  * connection and its resubscription, and a reorganisation. Each case
  * asserts the outcome (the result code and what was or was not written).
  */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -522,6 +523,23 @@ static gz_chain_result call_for(gz_chain *c, const char *method) {
   return r == GZ_CHAIN_OK || tip.height == 0 ? r : GZ_CHAIN_NO_MEMORY;
 }
 
+/* A reply line of its own: each call returns a new buffer, so the calls in
+ * one initializer may run in any order. */
+static const char *line_of(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static const char *line_of(const char *fmt, ...) {
+  static char lines[48][1024];
+  static size_t used;
+  if (used >= sizeof lines / sizeof lines[0]) {
+    fprintf(stderr, "too many reply lines\n");
+    exit(2);
+  }
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(lines[used], sizeof lines[used], fmt, ap);
+  va_end(ap);
+  return lines[used++];
+}
+
 static void test_malformed(test_state *T) {
   setup();
   const fw_block *b3 = blk(0, 3);
@@ -531,33 +549,30 @@ static void test_malformed(test_state *T) {
   }
   char tx[65];
   gz_hash_to_hex(F.w.tx[F.f1].id, tx);
-  static char lines[40][1024];
-  size_t k = 0;
-#define LINE(...) (snprintf(lines[k], sizeof lines[k], __VA_ARGS__), lines[k++])
   const bad_reply cases[] = {
       {"blockchain.block.header", "not json at all", GZ_CHAIN_MALFORMED},
       {"blockchain.block.header", "{}", GZ_CHAIN_MALFORMED},
       {"blockchain.block.header", "{\"jsonrpc\":\"2.0\",\"id\":", GZ_CHAIN_MALFORMED},
       {"blockchain.block.header", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":\"zz\"}", GZ_CHAIN_MALFORMED},
-      {"blockchain.block.header", LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_upper),
+      {"blockchain.block.header", line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_upper),
        GZ_CHAIN_MALFORMED},
-      {"blockchain.block.header", LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%.158s\"}", hdr3_hex),
+      {"blockchain.block.header", line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%.158s\"}", hdr3_hex),
        GZ_CHAIN_MALFORMED},
-      {"blockchain.block.header", LINE("{\"jsonrpc\":\"1.0\",\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_hex),
+      {"blockchain.block.header", line_of("{\"jsonrpc\":\"1.0\",\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_hex),
        GZ_CHAIN_MALFORMED},
-      {"blockchain.block.header", LINE("{\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_hex), GZ_CHAIN_MALFORMED},
+      {"blockchain.block.header", line_of("{\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_hex), GZ_CHAIN_MALFORMED},
       {"blockchain.block.header",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\",\"extra\":1}", hdr3_hex), GZ_CHAIN_MALFORMED},
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\",\"extra\":1}", hdr3_hex), GZ_CHAIN_MALFORMED},
       {"blockchain.block.header",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_hex), GZ_CHAIN_MALFORMED},
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"id\":%%ID%%,\"result\":\"%s\"}", hdr3_hex), GZ_CHAIN_MALFORMED},
       {"blockchain.block.header",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\",\"error\":{\"code\":1,\"message\":\"x\"}}",
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\",\"error\":{\"code\":1,\"message\":\"x\"}}",
             hdr3_hex),
        GZ_CHAIN_MALFORMED},
       {"blockchain.block.header", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"error\":{\"code\":1}}", GZ_CHAIN_MALFORMED},
-      {"blockchain.block.header", LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\"} x", hdr3_hex),
+      {"blockchain.block.header", line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\"} x", hdr3_hex),
        GZ_CHAIN_MALFORMED},
-      {"blockchain.block.header", LINE("{\"jsonrpc\":\"2.0\",\"id\":1%%ID%%,\"result\":\"%s\"}", hdr3_hex),
+      {"blockchain.block.header", line_of("{\"jsonrpc\":\"2.0\",\"id\":1%%ID%%,\"result\":\"%s\"}", hdr3_hex),
        GZ_CHAIN_MALFORMED}, /* another request's id */
       {"blockchain.block.header", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":\"\xc3\xa9\"}", GZ_CHAIN_MALFORMED},
       {"blockchain.block.header",
@@ -568,22 +583,22 @@ static void test_malformed(test_state *T) {
        GZ_CHAIN_MALFORMED}, /* a script never subscribed */
       {"blockchain.block.header", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":160}", GZ_CHAIN_MALFORMED},
       {"blockchain.scripthash.listunspent",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":3,"
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":3,"
             "\"value\":2100000000000001}]}",
             tx),
        GZ_CHAIN_MALFORMED},
       {"blockchain.scripthash.listunspent",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":3,"
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":3,"
             "\"value\":7000},{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":3,\"value\":7000}]}",
             tx, tx),
        GZ_CHAIN_MALFORMED},
       {"blockchain.scripthash.listunspent",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":-1,"
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":-1,"
             "\"value\":7000}]}",
             tx),
        GZ_CHAIN_MALFORMED},
       {"blockchain.scripthash.listunspent",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":3,"
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":3,"
             "\"value\":7000,\"x\":0}]}",
             tx),
        GZ_CHAIN_MALFORMED},
@@ -594,19 +609,19 @@ static void test_malformed(test_state *T) {
        "\"value\":7000}]}",
        GZ_CHAIN_MALFORMED},
       {"blockchain.scripthash.get_history",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":0},"
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":0},"
             "{\"tx_hash\":\"%s\",\"height\":3}]}",
             tx, tx),
        GZ_CHAIN_MALFORMED},
       {"blockchain.scripthash.get_history",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":3,\"fee\":1}]}", tx),
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":3,\"fee\":1}]}", tx),
        GZ_CHAIN_MALFORMED},
       {"blockchain.scripthash.get_history",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":-2}]}", tx),
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":-2}]}", tx),
        GZ_CHAIN_MALFORMED},
       /* well formed, but not the history the server's own status hashes */
       {"blockchain.scripthash.get_history",
-       LINE("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":3}]}", tx),
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"height\":3}]}", tx),
        GZ_CHAIN_MALFORMED},
       {"blockchain.estimatefee", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":\"0.0001\"}", GZ_CHAIN_MALFORMED},
       {"blockchain.estimatefee", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":0.06}", GZ_CHAIN_MALFORMED},
@@ -616,8 +631,17 @@ static void test_malformed(test_state *T) {
       {"server.version", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":[\"X\",\"1.4\",\"x\"]}", GZ_CHAIN_MALFORMED},
       {"blockchain.headers.subscribe", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":{\"height\":6}}",
        GZ_CHAIN_MALFORMED},
+      /* Kills pa-header-note-keys: a third key beside height and hex */
+      {"blockchain.headers.subscribe",
+       line_of("{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":{\"height\":3,\"hex\":\"%s\",\"x\":1}}", hdr3_hex),
+       GZ_CHAIN_MALFORMED},
+      /* Kills pa-error-extra: an error object with more than code and message */
+      {"blockchain.block.header",
+       "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"error\":{\"code\":1,\"message\":\"x\",\"data\":1}}",
+       GZ_CHAIN_MALFORMED},
+      /* Kills pa-version-max: a version above the range offered */
+      {"server.version", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":[\"X\",\"1.7\"]}", GZ_CHAIN_MALFORMED},
   };
-#undef LINE
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
     gz_chain c = open_el("a.example", "op-a");
     F.a.fault = FE_GARBAGE;
@@ -678,12 +702,12 @@ static void test_stall(test_state *T) {
   CHECK(gz_electrum_get_state(&c, &es) && es.connections == 3 && !es.connected);
   CHECK(fe_count(&F.a, "blockchain.block.header") == 3);
 
-  /* a reply that drips in a byte a second never completes in time */
+  /* a reply that drips in a byte at a time never completes in time; Kills el-deadline */
   F.a.fault = FE_DRIP;
   F.a.fault_seen = 0;
   t0 = F.net.now;
   CHECK_RESULT(gz_chain_block_header(&c, 3, header), GZ_CHAIN_UNREACHABLE);
-  CHECK(F.net.now - t0 <= 3 * 2000 + 300 + 50);
+  CHECK(F.net.now - t0 <= 3 * (2000 + 700) + 300); /* each try ends at its limit, a byte's overrun at most */
   gz_chain_destroy(&c);
 
   /* a broadcast that stalls is never sent again */
@@ -972,6 +996,7 @@ static void test_parse_fee(test_state *T) {
   CHECK(fee_of("0.000012345", &has, &r) && has && r == 1235); /* rounded up */
   CHECK(fee_of("1.5e-5", &has, &r) && has && r == 1500);
   CHECK(fee_of("1e-12", &has, &r) && has && r == 1);         /* above zero: never rounded to nothing */
+  CHECK(fee_of("1e-30", &has, &r) && has && r == 1);         /* Kills pa-fee-tiny */
   CHECK(fee_of("0.05", &has, &r) && has && r == 5000000);    /* the largest allowed */
   CHECK(!fee_of("0.050000001", &has, &r));                    /* above it */
   CHECK(!fee_of("12345678901234567890123", &has, &r));
@@ -999,6 +1024,190 @@ static void test_parse_status(test_state *T) {
   CHECK(memcmp(got, want, GZ_HASH_LEN) != 0);
 }
 
+
+/* ---- each check caught alone ---------------------------------------------------- */
+
+/* A reply for one request only, wrong in one way. */
+static void one_bad(fe_server *s, const char *method, const char *line) {
+  s->fault = FE_GARBAGE;
+  s->fault_method = method;
+  s->garbage = line;
+  s->fault_times = 1;
+  s->fault_seen = 0;
+  s->fault_skip = 0;
+}
+
+static void branch_json(int branch, uint32_t height, int pos, bool flip, char *out, size_t cap) {
+  const fw_block *b = blk(branch, height);
+  uint8_t ids[FW_BLOCK_TXS][GZ_HASH_LEN], br[FW_BLOCK_TXS][GZ_HASH_LEN];
+  int depth;
+  for (int k = 0; k < b->ntx; k++) memcpy(ids[k], id_of(b->tx[k]), GZ_HASH_LEN);
+  fw_merkle((const uint8_t(*)[GZ_HASH_LEN])ids, b->ntx, pos, br, &depth, NULL);
+  if (flip) br[0][7] ^= 1;
+  size_t at = (size_t)snprintf(out, cap, "[");
+  for (int k = 0; k < depth; k++) {
+    char h[65];
+    gz_hash_to_hex(br[k], h);
+    at += (size_t)snprintf(out + at, cap - at, "%s\"%s\"", k ? "," : "", h);
+  }
+  snprintf(out + at, cap - at, "]");
+}
+
+static void test_each_check(test_state *T) {
+  char line[4096], br[2048], t1[65], t2[65];
+  gz_chain_output outs[8];
+  size_t n = 77;
+  gz_tx_status st;
+  gz_chain c;
+
+  /* Kills el-utxo-in-history: X1:0 is confirmed with a good branch, but it
+   * is in no transaction of W2's history */
+  setup();
+  c = open_el("a.example", "op-a");
+  gz_hash_to_hex(id_of(F.x1), t1);
+  snprintf(line, sizeof line,
+           "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":0,\"height\":2,\"value\":1000}]}", t1);
+  one_bad(&F.a, "blockchain.scripthash.listunspent", line);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+  CHECK(n == 0);
+  /* Kills el-utxo-height-match: F1:1 listed as unconfirmed, its history says 3 */
+  gz_hash_to_hex(id_of(F.f1), t1);
+  snprintf(line, sizeof line,
+           "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":1,\"height\":0,\"value\":7000}]}", t1);
+  one_bad(&F.a, "blockchain.scripthash.listunspent", line);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+  /* Kills el-merkle-height: F1's good branch, labelled with another height */
+  branch_json(0, 3, 2, false, br, sizeof br);
+  snprintf(line, sizeof line, "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":{\"block_height\":4,\"merkle\":%s,\"pos\":2}}", br);
+  one_bad(&F.a, "blockchain.transaction.get_merkle", line);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_MALFORMED);
+  CHECK(st.state == GZ_TX_UNKNOWN);
+  /* Kills el-broadcast-txid: "accepted" under another txid */
+  gz_hash_to_hex(id_of(F.f2), t2);
+  snprintf(line, sizeof line, "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\"}", t2);
+  one_bad(&F.a, "blockchain.transaction.broadcast", line);
+  gz_broadcast_result bres;
+  CHECK_RESULT(gz_chain_broadcast(&c, F.w.tx[F.n].raw, F.w.tx[F.n].len, &bres), GZ_CHAIN_MALFORMED);
+  CHECK(all_zero(bres.txid, GZ_HASH_LEN));
+  /* Kills el-coinbase-branch: a bad branch for the coinbase alone */
+  {
+    char cb[65];
+    gz_hash_to_hex(id_of(blk(0, 3)->tx[0]), cb);
+    branch_json(0, 3, 0, true, br, sizeof br);
+    snprintf(line, sizeof line, "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":{\"tx_hash\":\"%s\",\"merkle\":%s}}", cb, br);
+    one_bad(&F.a, "blockchain.transaction.id_from_pos", line);
+    gz_block_summary sum;
+    CHECK_RESULT(gz_chain_block_summary(&c, 3, &sum), GZ_CHAIN_BAD_PROOF);
+    CHECK(sum.tx_count == 0);
+  }
+  /* Kills el-fetch-txid, el-fetch-clear: another transaction's bytes */
+  {
+    char hex[2 * FW_TX_MAX + 1];
+    uint8_t raw[FW_TX_MAX];
+    size_t len = 99;
+    for (size_t i = 0; i < F.w.tx[F.f2].len; i++) snprintf(hex + 2 * i, 3, "%02x", F.w.tx[F.f2].raw[i]);
+    snprintf(line, sizeof line, "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":\"%s\"}", hex);
+    one_bad(&F.a, "blockchain.transaction.get", line);
+    memset(raw, 0x5a, sizeof raw);
+    CHECK_RESULT(gz_chain_raw_tx(&c, id_of(F.f1), raw, sizeof raw, &len), GZ_CHAIN_MALFORMED);
+    CHECK(len == 0 && all_zero(raw, F.w.tx[F.f2].len));
+  }
+  /* Kills el-outspend-vout, el-outspend-contradiction: F1:1 not listed as
+   * unspent, and nothing in W2's history spends it (S spends F1:0) */
+  one_bad(&F.a, "blockchain.scripthash.listunspent", "{\"jsonrpc\":\"2.0\",\"id\":%ID%,\"result\":[]}");
+  gz_outspend sp;
+  CHECK_RESULT(gz_chain_outspend(&c, id_of(F.f1), 1, &sp), GZ_CHAIN_MALFORMED);
+  CHECK(!sp.spent);
+  /* Kills el-outspend-unspent-listed: another output of F1 listed unspent */
+  snprintf(line, sizeof line,
+           "{\"jsonrpc\":\"2.0\",\"id\":%%ID%%,\"result\":[{\"tx_hash\":\"%s\",\"tx_pos\":5,\"height\":3,\"value\":1}]}", t1);
+  one_bad(&F.a, "blockchain.scripthash.listunspent", line);
+  CHECK_RESULT(gz_chain_outspend(&c, id_of(F.f1), 0, &sp), GZ_CHAIN_OK);
+  CHECK(sp.spent && memcmp(sp.spender_txid, id_of(F.s), GZ_HASH_LEN) == 0);
+  F.a.fault = FE_NONE;
+  /* Kills el-vcache-block: F1 checked at 3, then the header at 3 replaced:
+   * the cached check names the old block and is not reused */
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_OK);
+  F.a.graft_height = 3;
+  memcpy(F.a.graft, blk(1, 5)->header, GZ_HEADER_LEN);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_BAD_PROOF);
+  gz_chain_destroy(&c);
+
+  /* Kills el-above-tip: a confirmation above the tip the server announces */
+  setup();
+  F.a.claim_tip = 4;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.s), &st), GZ_CHAIN_MALFORMED);
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_OK); /* at 3, below it: fine */
+  gz_chain_destroy(&c);
+
+  /* Kills el-status-null: "no history" with a history listed */
+  setup();
+  F.a.status_null = true;
+  c = open_el("a.example", "op-a");
+  gz_script_history h;
+  CHECK_RESULT(gz_chain_script_history(&c, F.w1, sizeof F.w1, &h), GZ_CHAIN_MALFORMED);
+  gz_chain_destroy(&c);
+
+  /* Kills el-locate-unlisted: the transaction is served but listed under
+   * none of its scripts */
+  setup();
+  F.a.hide[F.f1] = true;
+  F.a.hide_from_history = true;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tx_status(&c, id_of(F.f1), &st), GZ_CHAIN_MALFORMED);
+  gz_chain_destroy(&c);
+
+  /* Kills el-utxo-height-match: the unspent list and the history name two
+   * heights for one transaction (the branch at the list's height is good) */
+  setup();
+  F.a.hist_shift = true;
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
+  CHECK(n == 0);
+  gz_chain_destroy(&c);
+
+  /* Kills el-sort: sorted whichever order the server lists in */
+  for (int rev = 0; rev < 2; rev++) {
+    setup();
+    F.a.utxo_reverse = rev != 0;
+    c = open_el("a.example", "op-a");
+    CHECK_RESULT(gz_chain_script_outputs(&c, F.w2, sizeof F.w2, outs, 8, &n, NULL), GZ_CHAIN_OK);
+    CHECK(n == 2 && memcmp(outs[0].txid, outs[1].txid, GZ_HASH_LEN) < 0);
+    gz_chain_destroy(&c);
+  }
+}
+
+static gz_el_list_result hist_of(const char *text, size_t *count) {
+  static gz_json_tok toks[256];
+  gz_el_hist h[8];
+  size_t n;
+  if (!gz_chain_json_parse(text, strlen(text), toks, 256, &n)) return GZ_EL_LIST_MALFORMED;
+  return gz_el_parse_history(text, toks, 0, h, 8, count);
+}
+
+static void test_parse_history(test_state *T) {
+  size_t n = 0;
+#define A "\"aa00000000000000000000000000000000000000000000000000000000000000\""
+#define B "\"bb00000000000000000000000000000000000000000000000000000000000000\""
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":3},{\"tx_hash\":" B ",\"height\":0,\"fee\":5}]", &n) == GZ_EL_LIST_OK && n == 2);
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":-1}]", &n) == GZ_EL_LIST_OK);
+  /* Kills pa-hist-order: a confirmed entry after a mempool one */
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":0},{\"tx_hash\":" B ",\"height\":3}]", &n) == GZ_EL_LIST_MALFORMED);
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":4},{\"tx_hash\":" B ",\"height\":3}]", &n) == GZ_EL_LIST_MALFORMED);
+  /* Kills pa-hist-fee: a fee on a confirmed entry */
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":3,\"fee\":5}]", &n) == GZ_EL_LIST_MALFORMED);
+  /* Kills pa-hist-neg: no height below -1 */
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":-2}]", &n) == GZ_EL_LIST_MALFORMED);
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":3},{\"tx_hash\":" A ",\"height\":4}]", &n) == GZ_EL_LIST_MALFORMED);
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":3}]", &n) == GZ_EL_LIST_OK && n == 1);
+  size_t many = 0;
+  CHECK(hist_of("[{\"tx_hash\":" A ",\"height\":1},{\"tx_hash\":" B ",\"height\":1}]", &many) == GZ_EL_LIST_OK && many == 2);
+#undef A
+#undef B
+}
+
 int main(void) {
   test_state st = {0, 0, 0}, *T = &st;
   gz_network_allow_regtest(true);
@@ -1017,6 +1226,8 @@ int main(void) {
   RUN(test_config);
   RUN(test_parse_fee);
   RUN(test_parse_status);
+  RUN(test_each_check);
+  RUN(test_parse_history);
   fe_server_free(&F.a);
   fe_server_free(&F.b);
   TEST_MAIN_END("chain_electrum");
