@@ -147,7 +147,7 @@ jobs:
   # request), this job configures both commits as the suite's tool does and
   # compares what the suite builds (tools/ci-mutant-scope.py cmake-diff): the
   # rules, flags and link lines of every target it reaches, every file the
-  # configure writes and every downloaded source. "same" lets the suite's
+  # configure writes that those can reach, and every downloaded source. "same" lets the suite's
   # shards skip; "differs", any error, or this job failing or not running
   # leaves them on. Not a required check. docs/notes/ci.md, "Path-scoped
   # mutation suites".

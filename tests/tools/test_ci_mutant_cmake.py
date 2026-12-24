@@ -112,6 +112,29 @@ with tempfile.TemporaryDirectory() as tmp:
         "add_subdirectory(lib)", "file(WRITE ${CMAKE_BINARY_DIR}/_deps/dep-src/d.h \"int d;\\n\")\nadd_subdirectory(lib)")},
          "a downloaded source tree's content", False)
     same({"other/o.c": "int main(void) { return 1; }\n"}, "a non-CMake change (scoped by path, not here)", True)
+    same({"other/CMakeLists.txt": BASE_FILES["other/CMakeLists.txt"]
+          + "file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/other.cfg \"x=2\\n\")\n"},
+         "a file another area's CMake writes in its own build folder", True)
+    same({"lib/CMakeLists.txt": BASE_FILES["lib/CMakeLists.txt"]
+          + "file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/tlib.cfg \"x=2\\n\")\n"},
+         "a file written in the linked library's build folder", False)
+    same({"CMakeLists.txt": BASE_FILES["CMakeLists.txt"] + "file(WRITE ${CMAKE_BINARY_DIR}/data/vec.txt \"v\\n\")\n",
+          "app/CMakeLists.txt": BASE_FILES["app/CMakeLists.txt"]
+          + "target_compile_definitions(test_t PRIVATE VEC=\\\"${CMAKE_BINARY_DIR}/data/vec.txt\\\")\n"},
+         "a generated data file the test is compiled to read", False)
+
+    # A generated data file named only in the test's flags: its content alone changes, through CMake.
+    git(repo, "checkout", "-q", base)
+    vec = lambda v: {"CMakeLists.txt": BASE_FILES["CMakeLists.txt"] + "file(WRITE ${CMAKE_BINARY_DIR}/data/vec.txt \"%s\\n\")\n" % v,
+                     "app/CMakeLists.txt": BASE_FILES["app/CMakeLists.txt"]
+                     + "target_compile_definitions(test_t PRIVATE VEC=\\\"${CMAKE_BINARY_DIR}/data/vec.txt\\\")\n"}
+    b2 = commit(repo, vec("v1"), "a data file the test reads")
+    h2 = commit(repo, vec("v2"), "its content changed")
+    got = ms.cmake_same(repo, b2, h2, ["node"], plan=PLAN)["node"]
+    check(not got[0] and "data/vec.txt" in got[1], f"a generated data file named in the test's flags, its content changed: differs ({got[1]})")
+    h3 = commit(repo, {"other/CMakeLists.txt": BASE_FILES["other/CMakeLists.txt"] + "# x\n"}, "unrelated")
+    got = ms.cmake_same(repo, h2, h3, ["node"], plan=PLAN)["node"]
+    check(got[0], f"with that data file, an unrelated CMake change: same ({got[1]})")
 
     # Errors: the comparison raises; the command reports differs and exits 0.
     git(repo, "checkout", "-q", base)

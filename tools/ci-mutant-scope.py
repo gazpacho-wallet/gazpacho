@@ -450,9 +450,10 @@ def check(src, deps):
 # configured as the suite's tool configures it (no --deps: each tree downloads its own pinned sources). The
 # suite's build is: its tool's target list; for every target those reach in CMake's graph, every file of its
 # CMakeFiles/<target>.dir (the rules, custom commands, flags and link lines the generator wrote), less
-# progress.make (a count over every target); every file the configure wrote outside CMakeFiles (generated
-# headers, the ExternalProject scripts with their URLs and hashes); and the content of every downloaded
-# source tree under _deps. Paths are written relative to each tree. Same at both commits: the CMake change
+# progress.make (a count over every target); every file the configure wrote outside CMakeFiles that the
+# build can reach (in an include folder or a build folder of one of those targets, or named in their rules or
+# in a file so taken: generated headers, the ExternalProject scripts with their URLs and hashes); and the
+# content of every downloaded source tree under _deps. Paths are written relative to each tree. Same at both commits: the CMake change
 # cannot change what the suite builds or runs (the files themselves are scoped by path). Anything that
 # fails, differs or cannot be read: the suite runs.
 
@@ -486,6 +487,7 @@ def build_fingerprint(src, build, suite, names=None):
     if missing:
         raise RuntimeError("%s: the tool builds targets CMake does not define: %s" % (suite, " ".join(missing)))
     todo, seen = [by_name[n] for n in names], set()
+    texts, incdirs, tdirs = [], set(), set()
     while todo:
         tid = todo.pop()
         if tid in seen:
@@ -497,12 +499,25 @@ def build_fingerprint(src, build, suite, names=None):
         if not os.path.isdir(d):
             raise RuntimeError("%s: no folder %s for target %s" % (suite, os.path.relpath(d, build), t["name"]))
         out["target " + t["name"]] = t["type"]
+        tdirs.add(os.path.normpath(t["paths"]["build"]))
+        for g in t.get("compileGroups", []):
+            for i in g.get("includes", []):
+                p = os.path.realpath(i["path"] if os.path.isabs(i["path"]) else os.path.join(build, i["path"]))
+                if p == build or p.startswith(build + os.sep):
+                    incdirs.add(os.path.relpath(p, build))
         for root, dirs, files in os.walk(d):
             dirs.sort()
             for f in sorted(files):
                 if f != "progress.make":
                     p = os.path.join(root, f)
                     out[os.path.relpath(p, build)] = _digest(p, subs)
+                    texts.append(open(p, "rb").read())
+    # The files the configure wrote outside CMakeFiles that the suite's build can reach: every downloaded
+    # source tree under _deps; a file in an include folder of one of its targets (or below), or directly in
+    # one of its targets' build folders; and, followed to the end, a file whose name appears in the rules of
+    # its targets or in a file already taken (a generated header naming another file). Others (another
+    # area's generated files) cannot change what it builds.
+    gen = {}
     for root, dirs, files in os.walk(build):
         rel = os.path.relpath(root, build)
         keep = []
@@ -515,13 +530,31 @@ def build_fingerprint(src, build, suite, names=None):
             keep.append(x)
         dirs[:] = keep
         for f in sorted(files):
-            if f in SKIP_FILES:
-                continue
-            p = os.path.join(root, f)
-            if os.path.islink(p) or not os.path.isfile(p):
-                out[os.path.relpath(p, build)] = "link " + (os.readlink(p) if os.path.islink(p) else "?")
-                continue
-            out[os.path.relpath(p, build)] = _digest(p, subs)
+            if f not in SKIP_FILES:
+                gen[os.path.normpath(os.path.relpath(os.path.join(root, f), build))] = os.path.join(root, f)
+
+    def under(rel, folders):
+        return any(f == "." or rel == f or rel.startswith(f + os.sep) for f in folders)
+    take = {r for r in gen if r.startswith("_deps" + os.sep) or under(os.path.dirname(r), incdirs)
+            or (os.path.dirname(r) or ".") in tdirs}
+    grown = True
+    while grown:
+        grown = False
+        names = b"\n".join(texts)
+        for r in sorted(set(gen) - take):
+            if os.path.basename(r).encode() in names:
+                take.add(r)
+                grown = True
+                if os.path.isfile(gen[r]) and not os.path.islink(gen[r]):
+                    texts.append(open(gen[r], "rb").read())
+        if not grown:
+            break
+    for r in sorted(take):
+        p = gen[r]
+        if os.path.islink(p) or not os.path.isfile(p):
+            out[r] = "link " + (os.readlink(p) if os.path.islink(p) else "?")
+        else:
+            out[r] = _digest(p, subs)
     return out
 
 
