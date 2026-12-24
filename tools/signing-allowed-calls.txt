@@ -1,4 +1,7 @@
 gz_action_list_add
+gz_action_list_add_r
+gz_x_record
+gz_x_visit
 secp256k1_ec_pubkey_parse
 secp256k1_ec_pubkey_serialize
 secp256k1_keypair_create
