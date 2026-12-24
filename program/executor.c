@@ -2443,17 +2443,33 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     /* DG-T6a: per-process quantiles (ns) of each duration, robust to the
      * scheduler's preemptions, and the deterministic guard's counts: hook
      * scopes entered, and the work counted inside them with the mode off. */
-    gzp_log("diag-quantiles step_n=%llu step_q50=%llu save_n=%llu save_q50=%llu sync_n=%llu sync_q50=%llu",
-            (unsigned long long)gzp_test_dur_count(GZP_TD_STEP),
-            (unsigned long long)gzp_test_dur_quantile(GZP_TD_STEP, 0.5),
-            (unsigned long long)gzp_test_dur_count(GZP_TD_SAVE),
-            (unsigned long long)gzp_test_dur_quantile(GZP_TD_SAVE, 0.5),
-            (unsigned long long)gzp_test_dur_count(GZP_TD_SYNC),
-            (unsigned long long)gzp_test_dur_quantile(GZP_TD_SYNC, 0.5));
-    gzp_log("diag-off-work scopes=%llu log=%llu hash=%llu alloc=%llu syscall=%llu first=%s",
+    {
+        /* The steps' total cost a rare expensive step cannot hide from: the
+         * mean of every step under 40 times the median (a step preempted for
+         * a scheduler slice, milliseconds, is left out; a step a hook made
+         * twenty times dearer counts in full), and the process's CPU time
+         * (user and system, every thread) from its first step. */
+        uint64_t q50 = gzp_test_dur_quantile(GZP_TD_STEP, 0.5), over = 0;
+        uint64_t cm = gzp_test_dur_mean_below(GZP_TD_STEP, 40 * q50, &over);
+        gzp_log("diag-quantiles step_n=%llu step_q50=%llu step_cm40=%llu step_over40=%llu cpu_us=%llu save_n=%llu "
+                "save_q50=%llu sync_n=%llu sync_q50=%llu",
+                (unsigned long long)gzp_test_dur_count(GZP_TD_STEP), (unsigned long long)q50, (unsigned long long)cm,
+                (unsigned long long)over, (unsigned long long)(gzp_test_cpu_ns() / 1000),
+                (unsigned long long)gzp_test_dur_count(GZP_TD_SAVE),
+                (unsigned long long)gzp_test_dur_quantile(GZP_TD_SAVE, 0.5),
+                (unsigned long long)gzp_test_dur_count(GZP_TD_SYNC),
+                (unsigned long long)gzp_test_dur_quantile(GZP_TD_SYNC, 0.5));
+        /* DG-T6a times nothing under a sanitizer or valgrind: the build says
+         * which it is (compile-time macros, and valgrind's client request). */
+        gzp_log("diag-build checker=%s", gzp_test_checker());
+    }
+    gzp_log("diag-off-work scopes=%llu log=%llu hash=%llu alloc=%llu syscall=%llu both_log=%llu both_hash=%llu "
+            "both_alloc=%llu both_syscall=%llu first=%s first_both=%s",
             (unsigned long long)gzp_test_scopes(), (unsigned long long)gzp_test_off_work(GZP_TW_LOG),
             (unsigned long long)gzp_test_off_work(GZP_TW_HASH), (unsigned long long)gzp_test_off_work(GZP_TW_ALLOC),
-            (unsigned long long)gzp_test_off_work(GZP_TW_SYSCALL), gzp_test_off_first());
+            (unsigned long long)gzp_test_off_work(GZP_TW_SYSCALL), (unsigned long long)gzp_test_both_work(GZP_TW_LOG),
+            (unsigned long long)gzp_test_both_work(GZP_TW_HASH), (unsigned long long)gzp_test_both_work(GZP_TW_ALLOC),
+            (unsigned long long)gzp_test_both_work(GZP_TW_SYSCALL), gzp_test_off_first(), gzp_test_both_first());
 #endif
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;

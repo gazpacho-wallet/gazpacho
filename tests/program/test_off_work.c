@@ -73,7 +73,57 @@ static gzd_ref_t hook_valued(void)
     return (gzd_ref_t){1, 1};
 }
 
+/* A hook the compiled-out build runs too (GZD_HOOK_SCOPE): its work is
+ * counted apart, in both builds alike. */
+static void hook_both(void)
+{
+    GZD_HOOK_SCOPE();
+    kept = malloc(16);
+    free(kept);
+}
+
+/* A forwarder: the port it wraps does its own work (GZD_INNER), not counted;
+ * what the forwarder itself does is. */
+static void port_call(void)
+{
+    kept = malloc(32);
+    free(kept);
+    (void)close(-1);
+}
+static void forwarder_clean(void)
+{
+    GZD_HOOK_SCOPE();
+    GZD_INNER(port_call());
+}
+static void forwarder_logs(void)
+{
+    GZD_HOOK_SCOPE();
+    GZD_INNER(port_call());
+    gzp_log("forwarder work");
+}
+
 static uint64_t work(int kind) { return gzp_test_off_work(kind); }
+
+static void test_both(void)
+{
+    uint64_t off[GZP_TW__N], both[GZP_TW__N];
+    int k;
+    for (k = 0; k < GZP_TW__N; k++) {
+        off[k] = work(k);
+        both[k] = gzp_test_both_work(k);
+    }
+    hook_both(); /* both builds: one allocation, counted apart */
+    CHECK(gzp_test_both_work(GZP_TW_ALLOC) == both[GZP_TW_ALLOC] + 1);
+    CHECK(strncmp(gzp_test_both_first(), "hook_both:", 10) == 0);
+    forwarder_clean(); /* the port's allocation and system call: not the hook's */
+    for (k = 0; k < GZP_TW__N; k++) CHECK(work(k) == off[k]);
+    CHECK(gzp_test_both_work(GZP_TW_ALLOC) == both[GZP_TW_ALLOC] + 1);
+    CHECK(gzp_test_both_work(GZP_TW_SYSCALL) == both[GZP_TW_SYSCALL]);
+    forwarder_logs(); /* the forwarder's own log line: counted */
+    CHECK(gzp_test_both_work(GZP_TW_LOG) > both[GZP_TW_LOG]);
+    CHECK(gzp_test_both_work(GZP_TW_SYSCALL) == both[GZP_TW_SYSCALL] + 0);
+    for (k = 0; k < GZP_TW__N; k++) CHECK(work(k) == off[k]);
+}
 
 static void test_counted(void)
 {
@@ -185,6 +235,7 @@ int main(void)
     gzp_log_set_name("off-work");
     RUN_COUNTED(test_counted);
     RUN_COUNTED(test_signal_not_counted);
+    RUN_COUNTED(test_both);
 #ifndef GZP_DIAG_OUT
     RUN_COUNTED(test_mode_on_not_counted);
 #endif

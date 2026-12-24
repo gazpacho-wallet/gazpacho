@@ -32,6 +32,17 @@ void gzp_test_dur_add(int kind, uint64_t ns);
  * 0 if none. */
 uint64_t gzp_test_dur_quantile(int kind, double q);
 uint64_t gzp_test_dur_count(int kind);
+/* The mean of the durations kept below cap_ns (ns), and how many were at or
+ * above it (*over); 0 if none below. */
+uint64_t gzp_test_dur_mean_below(int kind, uint64_t cap_ns, uint64_t *over);
+/* The process's CPU time (user + system, every thread), ns, since the first
+ * step (gzp_test_dur_add of a GZP_TD_STEP); 0 before it. */
+uint64_t gzp_test_cpu_ns(void);
+/* What runs this build's code under a checker that makes timing meaningless:
+ * "asan", "msan", "tsan" (the compilers' macros), "sanitizer" (CMake saw
+ * -fsanitize: GZP_TEST_SANITIZED; UBSan has no macro), "valgrind" (at run
+ * time, its client request, where valgrind's header is installed), or "none". */
+const char *gzp_test_checker(void);
 
 /* ---- work counted (the deterministic guard) ---------------------------------- */
 enum { GZP_TW_LOG, GZP_TW_HASH, GZP_TW_ALLOC, GZP_TW_SYSCALL, GZP_TW__N };
@@ -43,23 +54,44 @@ extern _Thread_local const char *gzp_test_last[GZP_TW__N];
 typedef struct {
     uint64_t at[GZP_TW__N];
     const char *hook; /* the hook's name (__func__) */
+    int both;         /* GZD_HOOK_SCOPE: run the same in the compiled-out build */
 } gzp_test_scope_t;
-static inline gzp_test_scope_t gzp_test_scope_enter(const char *hook)
+static inline gzp_test_scope_t gzp_test_scope_enter(const char *hook, int both)
 {
     gzp_test_scope_t s;
     for (int i = 0; i < GZP_TW__N; i++) s.at[i] = gzp_test_work[i];
     s.hook = hook;
+    s.both = both;
     return s;
+}
+/* A forwarder's call to the port it wraps (GZD_INNER, diag.h): what the port
+ * itself counts is taken out of the hook's scope. */
+typedef struct {
+    uint64_t at[GZP_TW__N];
+} gzp_test_inner_t;
+static inline gzp_test_inner_t gzp_test_inner_begin(void)
+{
+    gzp_test_inner_t t;
+    for (int i = 0; i < GZP_TW__N; i++) t.at[i] = gzp_test_work[i];
+    return t;
+}
+static inline void gzp_test_inner_end(gzp_test_scope_t *s, const gzp_test_inner_t *t)
+{
+    for (int i = 0; i < GZP_TW__N; i++) s->at[i] += gzp_test_work[i] - t->at[i];
 }
 /* The scope's end (the hook returns): what it counted is added to the OFF
  * path's work if the trace is not making entries. */
 void gzp_test_scope_exit(gzp_test_scope_t *s);
-/* Hook scopes entered so far, and the work counted in them with the mode off. */
+/* Hook scopes entered so far, and the work counted in them with the mode off:
+ * in the hooks compiled out (GZD_HOOK_OUT), and apart, in the hooks the
+ * compiled-out build runs too (GZD_HOOK_SCOPE). */
 uint64_t gzp_test_scopes(void);
 uint64_t gzp_test_off_work(int kind);
+uint64_t gzp_test_both_work(int kind);
 /* The first hook that counted work with the mode off and the last call it
  * counted ("hook:call"), or "-" if none. */
 const char *gzp_test_off_first(void);
+const char *gzp_test_both_first(void); /* the same for the GZD_HOOK_SCOPE hooks */
 /* Raised by the wrappers (test_wrap.c), and by tests that inject work. */
 static inline void gzp_test_count_at(int kind, const char *call)
 {
@@ -68,5 +100,10 @@ static inline void gzp_test_count_at(int kind, const char *call)
 }
 static inline void gzp_test_count(int kind) { gzp_test_count_at(kind, "?"); }
 
+#ifdef GZP_TEST_INJECT
+/* DG-T6a's catch table only (CMake GZ_DIAG_OFF_COST_INJECT, never in CI):
+ * a CPU loop of GZP_INJECT=ITERS on one call in PERIOD ("PERIOD:ITERS"). */
+void gzp_test_inject(void);
+#endif
 #endif
 #endif

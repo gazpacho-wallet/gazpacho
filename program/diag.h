@@ -62,25 +62,58 @@ typedef struct {
  * (test_work.h), DG-T6a's deterministic guard: the work the program's own
  * code counts inside a hook while the mode is off must be none. The scope is
  * the same in the compiled-out build, so the two builds' timings carry the
- * same counting cost. */
+ * same counting cost.
+ *
+ * GZD_HOOK_SCOPE() is the first statement of a hook that is NOT compiled out
+ * (it runs the same in both builds: a port's forwarder, the trace's clock,
+ * the mode's own controls): the guard counts in it all the same. Every
+ * function of the hook surface opens one or the other (DG-T6a's coverage
+ * check, tests/program/diag_hooks.py, enumerates the surface from the
+ * program's symbol table and the hook headers and fails on one that does
+ * not). What a GZD_HOOK_SCOPE hook counts with the mode off is kept apart:
+ * the compiled-out build runs it too, so the guard requires the two builds'
+ * counts to be equal (a forwarder, which the compiled-out build does not
+ * have, must count none). GZD_INNER(stmt) runs the port a forwarder hands a
+ * call to, the port's own work not counted as the hook's. */
 #ifdef GZP_TEST_BUILD
 #include "test_work.h"
-#define GZD_HOOK_SCOPE_ \
-    __attribute__((cleanup(gzp_test_scope_exit))) gzp_test_scope_t gzd_hook_scope_ = gzp_test_scope_enter(__func__)
+#define GZD_HOOK_SCOPE_(both)                                                                                  \
+    __attribute__((cleanup(gzp_test_scope_exit))) gzp_test_scope_t gzd_hook_scope_ =                              \
+        gzp_test_scope_enter(__func__, both)
 #ifdef GZP_DIAG_OUT
-#define GZD_HOOK_OUT(...) GZD_HOOK_SCOPE_; return __VA_ARGS__
+#define GZD_HOOK_OUT(...) GZD_HOOK_SCOPE_(0); return __VA_ARGS__
 #else
-#define GZD_HOOK_OUT(...) GZD_HOOK_SCOPE_
+#define GZD_HOOK_OUT(...) GZD_HOOK_SCOPE_(0)
 #endif
+#define GZD_HOOK_SCOPE() GZD_HOOK_SCOPE_(1)
+#define GZD_INNER(...)                                                \
+    do {                                                              \
+        gzp_test_inner_t gzd_inner_ = gzp_test_inner_begin();         \
+        __VA_ARGS__;                                                  \
+        gzp_test_inner_end(&gzd_hook_scope_, &gzd_inner_);            \
+    } while (0)
 #elif defined(GZP_DIAG_OUT)
 #define GZD_HOOK_OUT(...) return __VA_ARGS__
 #else
 #define GZD_HOOK_OUT(...) do { } while (0)
 #endif
+#ifndef GZP_TEST_BUILD
+#define GZD_HOOK_SCOPE() do { } while (0)
+#define GZD_INNER(...) do { __VA_ARGS__; } while (0)
+#endif
+
+/* ---- the OFF path, read (DG-T6a) -------------------------------------------
+ * GZP_DIAG_OFFPATH: the hook sources compiled with the mode OFF a constant
+ * (gzd_on and gzd_begin 0), into objects that are never linked: what is left
+ * of each hook is exactly its OFF path, which tests/program/diag_hooks.py
+ * reads (no loop, no call but a hook or the wrapped port, a few instructions). */
+#if defined(GZP_DIAG_OUT) || defined(GZP_DIAG_OFFPATH)
+#define GZD_OFF_CONSTANT_ 1
+#endif
 
 /* ---- making entries (any thread) ----------------------------------------- */
 /* 0 (and nothing to do) if the mode is off or the writer has failed. */
-#ifdef GZP_DIAG_OUT
+#ifdef GZD_OFF_CONSTANT_
 static inline int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
 {
     (void)e;
@@ -154,7 +187,7 @@ gzd_state_t gzd_state(void);
 /* 1 while entries are made. Inline, one relaxed load of a flag on its own
  * line, so a hook's OFF path is one branch and no call (DG-T6a); gzd_begin
  * checks the ring's own flag again. */
-#ifdef GZP_DIAG_OUT
+#ifdef GZD_OFF_CONSTANT_
 static inline int gzd_on(void) { return 0; }
 #else
 extern _Atomic int gzd_live;

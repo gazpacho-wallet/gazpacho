@@ -129,6 +129,13 @@ foreach(exe gazpacho-test gazpacho-test-diagout)
   endif()
 endforeach()
 
+# DG-T6a's catch table (never in CI): a CPU loop in the OFF path of the step
+# hook, set at run time by GZP_INJECT=PERIOD:ITERS (test_work.c).
+option(GZ_DIAG_OFF_COST_INJECT "DG-T6a's deliberate OFF cost, for its catch table" OFF)
+if(GZ_DIAG_OFF_COST_INJECT)
+  target_compile_definitions(gazpacho_program_test PUBLIC GZP_TEST_INJECT)
+endif()
+
 # DG-T6a's code placement variants: the two executables it compares, each
 # again three times with all code after main.c moved by 1040, 2080 and 3120
 # bytes (layout_pad.c.in: a quarter page apart, and 16, 32 and 48 bytes into
@@ -173,10 +180,68 @@ if(GZ_DIAG_COMPILED_OUT_VARIANT)
               gazpacho_program_test_diagout)
   list(APPEND GZP_OFF_WORK_TESTS program_off_work_diagout)
 endif()
+# The reviewer's case (review of PR 407): a log call and a system call placed
+# in the inline step hook gzpd_step_end are counted and named; nothing
+# compiled out.
+gz_add_test(program_off_work_step ${CMAKE_SOURCE_DIR}/tests/program/test_off_work_step.c gazpacho_program_test)
+list(APPEND GZP_OFF_WORK_TESTS program_off_work_step)
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  gz_add_test(program_off_work_step_diagout ${CMAKE_SOURCE_DIR}/tests/program/test_off_work_step.c
+              gazpacho_program_test_diagout)
+  list(APPEND GZP_OFF_WORK_TESTS program_off_work_step_diagout)
+endif()
 foreach(t ${GZP_OFF_WORK_TESTS})
   target_sources(test_${t} PRIVATE ${CMAKE_SOURCE_DIR}/tests/program/test_wrap.c)
   target_link_options(test_${t} PRIVATE ${GZP_WRAP_FLAGS})
 endforeach()
+
+# DG-T6a's OFF-path check (tests/program/diag_hooks.py offpath): the hook
+# sources compiled with the mode OFF a constant (GZP_DIAG_OFFPATH, diag.h) and
+# a probe that makes each inline hook a function of its own, as objects that
+# are never linked; what is left of each hook is its OFF path. At -O2 whatever
+# the build type, with no sanitizer, coverage or stack-protector code, so what
+# is read is the code a release build runs, in every CI job alike.
+add_library(gazpacho_offpath OBJECT diag_exec.c diag_wallet.c diag_chain.c diag_net.c diag_file.c diag_prog.c diag.c
+            ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
+target_include_directories(gazpacho_offpath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(gazpacho_offpath PRIVATE gazpacho_node gazpacho_net gazpacho_wallet_keys gazpacho_chain
+                      gazpacho_journal gazpacho_storage_crypto gazpacho_api gazpacho_tree_import gazpacho_wallet_tx
+                      gazpacho_funding gazpacho_signer OpenSSL::Crypto)
+if(TARGET gazpacho_chain_curl)
+  target_link_libraries(gazpacho_offpath PRIVATE gazpacho_chain_curl)
+endif()
+add_dependencies(gazpacho_offpath gzp_build_commit)
+target_compile_definitions(gazpacho_offpath PRIVATE GZP_DIAG_OFFPATH=1 GZ_DIAG_DEFAULT_ON=1)
+target_compile_options(gazpacho_offpath PRIVATE -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs
+                       -fno-test-coverage -U_FORTIFY_SOURCE -fcf-protection=none -w)
+# Its negative test: the probe again with work placed in gzpd_step_end (the
+# reviewer's CPU loop on one step in 64; straight-line work on every step).
+foreach(neg loop line)
+  add_library(gazpacho_offpath_${neg} OBJECT ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_${neg}.c)
+  target_include_directories(gazpacho_offpath_${neg} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/program)
+  target_link_libraries(gazpacho_offpath_${neg} PRIVATE gazpacho_node gazpacho_net gazpacho_chain gazpacho_api
+                        gazpacho_funding gazpacho_storage_crypto gazpacho_signer OpenSSL::Crypto)
+  target_compile_definitions(gazpacho_offpath_${neg} PRIVATE GZP_DIAG_OFFPATH=1)
+  target_compile_options(gazpacho_offpath_${neg} PRIVATE -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs
+                         -fno-test-coverage -U_FORTIFY_SOURCE -fcf-protection=none -w)
+endforeach()
+# main.c's own calls into the hook surface (the symbol table's boundary).
+add_library(gazpacho_main_obj OBJECT main.c)
+target_link_libraries(gazpacho_main_obj PRIVATE gazpacho_program_test)
+
+# DG-T6a's timing check means nothing under a sanitizer (or valgrind): it is
+# skipped there, decided by the build's own flags, never by the environment;
+# everywhere else it is required to run (diag_off_cost.py --timing).
+if(GZ_SANITIZE OR CMAKE_C_FLAGS MATCHES "-fsanitize")
+  set(GZP_OFF_COST_TIMING "skip:sanitizer")
+  foreach(lib gazpacho_program_test gazpacho_program_test_diagout)
+    if(TARGET ${lib})
+      target_compile_definitions(${lib} PRIVATE GZP_TEST_SANITIZED=1)
+    endif()
+  endforeach()
+else()
+  set(GZP_OFF_COST_TIMING "required")
+endif()
 
 # A BOLT 8 client that completes the handshake and then never sends init
 # (T6). Uses conn.h, which the program itself never does.
@@ -320,14 +385,28 @@ if(Python3_Interpreter_FOUND)
   # round, through the four code placements, decided by a sign-test bound.
   if(GZ_DIAG_COMPILED_OUT_VARIANT)
     add_test(NAME program_diag_off_cost
-      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py ${GZP_LAYOUT_TEST} ${GZP_LAYOUT_DIAGOUT}
-              ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost)
-    set_tests_properties(program_diag_off_cost PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=${GZP_OFF_COST_TIMING} ${GZP_LAYOUT_TEST}
+              ${GZP_LAYOUT_DIAGOUT} ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost)
+    set_tests_properties(program_diag_off_cost PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
     # Its decision rule on its own: the sign test's bound, the stated
     # false-failure rate and the power, by simulation; no program run.
     add_test(NAME program_diag_off_cost_stats COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost_stats.py)
     set_tests_properties(program_diag_off_cost_stats PROPERTIES TIMEOUT 300)
   endif()
+  # DG-T6a's hook surface (diag_hooks.py): enumerated from the symbol table,
+  # the hook headers and the diagnostics sources; every hook opens the guard's
+  # scope (coverage), the checker names each planted omission (selftest), and
+  # each hook's OFF path is straight-line, calls only hooks and is a few
+  # instructions (offpath). Under every build type and sanitizer.
+  set(GZP_HOOK_ARGS ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:gazpacho_program_test> $<TARGET_OBJECTS:gazpacho_main_obj>
+      --release $<TARGET_FILE:gazpacho_program>)
+  add_test(NAME program_diag_hooks COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py coverage ${GZP_HOOK_ARGS})
+  add_test(NAME program_diag_hooks_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py selftest ${GZP_HOOK_ARGS})
+  set(GZP_SYMTAB ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:gazpacho_program_test> $<TARGET_OBJECTS:gazpacho_main_obj>)
+  add_test(NAME program_diag_offpath COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath ${GZP_SYMTAB} --
+           $<TARGET_OBJECTS:gazpacho_offpath>)
+  add_test(NAME program_diag_offpath_neg COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath-neg ${GZP_SYMTAB} --
+           $<TARGET_OBJECTS:gazpacho_offpath_loop> -- $<TARGET_OBJECTS:gazpacho_offpath_line>)
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>

@@ -14,6 +14,9 @@ spec/diagnostics.md 10.4 rule 1, D-offcost-4). No program is run.
 3. Power: a 400 ns cost on a 4.5 us step (+8.9 %, as measured with the
    deliberate cost) is caught under the per-round spread measured on a busy
    server (3 %); a cost within the floor is not.
+4. The early stop (diag_off_cost.decided): on 20,000 random sequences of
+   rounds (excesses around the floor, so both outcomes occur), the outcome at
+   the round the test stops is the full 24 rounds' outcome, every time.
 """
 import math
 import os
@@ -22,6 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from diag_bench import sign_bound, sign_rank  # noqa: E402
+from diag_off_cost import decided  # noqa: E402
 from gzp_harness import Checks  # noqa: E402
 
 check = Checks()
@@ -67,6 +71,17 @@ def main():
           (100 * power))
     within = rate(lambda r: math.log1p(0.005) + r.gauss(0, 0.03), 2000, rng)
     check(within <= 0.01, "a +0.5 %% excess (within the floor): failed in %.2f %% of runs" % (100 * within))
+
+    same, stops = 0, []
+    for i in range(20000):
+        mu = FLOOR + rng.choice((-0.02, 0.0, 0.01, 0.03))
+        d = [mu + rng.gauss(0, 0.03) for _ in range(ROUNDS)]
+        full = "fail" if fails(d) else "pass"
+        n = next(n for n in range(1, ROUNDS + 1) if decided(d[:n], ROUNDS, ROUNDS - sign_rank(ROUNDS, ALPHA) + 1))
+        stops.append(n)
+        same += decided(d[:n], ROUNDS, ROUNDS - sign_rank(ROUNDS, ALPHA) + 1) == full
+    check(same == 20000, "the early stop's outcome is the full 24 rounds' in %d of 20000 sequences (stopped after "
+          "%.1f rounds on average)" % (same, sum(stops) / len(stops)))
     return check.result("diag_off_cost_stats", "-")
 
 
