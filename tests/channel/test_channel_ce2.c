@@ -251,7 +251,8 @@ static void ce2_read(void)
     /* wrong outpoint: n's txid not the one the member co-signed */
     b = m;
     b.txid[0] ^= 1;
-    CHECK(gz_che_rung_sigs(S.member.e, &b, &kept) == GZ_CHE_E_REFUSED && kept.count == 0);   /* Kills ce2-rs-outpoint */
+    /* ce2-rs-outpoint is equivalent here: ce2-claim-outpoint (below) is the guard that refuses it */
+    CHECK(gz_che_rung_sigs(S.member.e, &b, &kept) == GZ_CHE_E_REFUSED && kept.count == 0);
     /* wrong key: every signature by another key */
     CHECK(make_sigs(&st, k, 0, m.n, SK_OTHER, &b));
     CHECK(gz_che_rung_sigs(S.member.e, &b, &kept) == GZ_CHE_E_REFUSED && kept.count == 0);
