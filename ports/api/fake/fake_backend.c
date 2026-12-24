@@ -13,6 +13,7 @@
 #include <openssl/sha.h>
 
 #include "fake_backend.h"
+#include "fake_chain.h"
 #include "gazpacho/api_exit.h"
 
 #define LOBBY_ID "lob_7k2q"
@@ -2691,22 +2692,15 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         break;
     }
     case GZ_API_C_CONNECTIONS_GET:
-        gz_jw_obj(w);
-        gz_jw_kint(w, "version", 3);
-        gz_jw_kraw(w, "chain", "{\"mode\":\"public\",\"servers\":["
-                               "{\"id\":\"s1\",\"name\":\"signet-a.example\",\"operator\":\"Operator A\",\"protocol\":\"http\","
-                               "\"state\":\"ok\",\"height\":330437,\"checked_at\":1794434280},"
-                               "{\"id\":\"s2\",\"name\":\"signet-b.example\",\"operator\":\"Operator B\",\"protocol\":\"http\","
-                               "\"state\":\"ok\",\"height\":330437,\"checked_at\":1794434280}],"
-                               "\"own_server\":null,\"own_node\":null}");
-        gz_jw_kraw(w, "listings", "{\"nostr\":{\"on\":false},\"relays\":[]}");
-        gz_jw_key(w, "hosts");
-        gz_jw_arr(w);
-        if (f->query_no) gz_jw_raw(w, "{\"key\":\"" HOST_KEY "\",\"address\":\"tomato.example:9735\",\"source\":\"added\"}");
-        gz_jw_end_arr(w);
-        gz_jw_kraw(w, "privacy", "{\"route\":\"direct\"}");
-        gz_jw_end_obj(w);
+    case GZ_API_C_CONNECTIONS_PATCH:
+    case GZ_API_C_CHAIN_KEY_CONFIRM: {
+        /* the chain sources (fake_chain.c, local-api.md 20.3.1) */
+        const char *hosts = f->query_no ? "[{\"key\":\"" HOST_KEY "\",\"address\":\"tomato.example:9735\",\"source\":\"added\"}]" : "[]";
+        if (c->id == GZ_API_C_CONNECTIONS_GET) gz_fake_connections_get(w, hosts);
+        else if (c->id == GZ_API_C_CONNECTIONS_PATCH) status = gz_fake_connections_patch(c->body, w, err, hosts);
+        else status = gz_fake_chain_key(c->body, w, err, hosts);
         break;
+    }
     case GZ_API_C_LOBBIES: {
         int only_fits = 0;
         for (i = 0; i < c->nquery; i++)

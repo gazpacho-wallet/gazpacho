@@ -250,6 +250,36 @@ def run(port, data, tmp, proc):
                  "/api/v1/settings/connections", "/api/v1/conditions", "/api/v1/host/lobbies"):
         s, b, _ = c.call("GET", path)
         check(s == 200 and isinstance(b, dict), "GET " + path)
+    # chain sources (20.3.1, D-chainwire-4 to -9): the fake's own node and Electrum server, the key shown, a
+    # password refused without echoing it, one source refused until its limit is accepted, then pending
+    s, cn, _ = c.call("GET", "/api/v1/settings/connections")
+    srv = cn["chain"]["servers"]
+    check(len(srv) == 2 and cn["chain"]["compared"] is True and cn["chain"]["pending"] is None, "two sources, compared")
+    el = [x for x in srv if x["kind"] == "electrum"][0]
+    check(el["state"] == "key_unconfirmed" and el["key_confirmed"] is False and len(el["key"]) == 64, "key shown")
+    s, b, _ = c.call("POST", "/api/v1/settings/connections/chain/key",
+                     {"address": el["name"], "key": el["key"], "confirm_key": "0" * 64})
+    check(s == 409 and b["code"] == "confirm_mismatch", "key: the confirmation must repeat it")
+    s, b, _ = c.call("POST", "/api/v1/settings/connections/chain/key",
+                     {"address": el["name"], "key": el["key"], "confirm_key": el["key"]})
+    el2 = [x for x in b["chain"]["servers"] if x["kind"] == "electrum"][0]
+    check(s == 200 and el2["key_confirmed"] is True and el2["state"] == "ok", "key confirmed")
+    ver = b["version"]
+    one = [{"kind": "own-node", "settings": "localhost:38332,cookie=/n/signet/.cookie"}]
+    s, b, _ = c.call("PATCH", "/api/v1/settings/connections",
+                     {"based_on_version": ver, "chain": {"sources": [{"kind": "own-node",
+                      "settings": "localhost:38332,user=gz,password=hunter2"}]}})
+    check(s == 400 and b["code"] == "bad_value" and "hunter2" not in json.dumps(b), "password refused, not echoed")
+    s, b, _ = c.call("PATCH", "/api/v1/settings/connections", {"based_on_version": ver, "chain": {"sources": one}})
+    check(s == 409 and b["code"] == "one_source_not_accepted" and "hide a transaction" in b["params"]["limit"],
+          "one source refused until its limit is accepted")
+    s, b, _ = c.call("PATCH", "/api/v1/settings/connections",
+                     {"based_on_version": ver - 1, "chain": {"sources": one, "accept_one_source": True}})
+    check(s == 409 and b["code"] == "changed_elsewhere", "an old version refused")
+    s, b, _ = c.call("PATCH", "/api/v1/settings/connections",
+                     {"based_on_version": ver, "chain": {"sources": one, "accept_one_source": True}})
+    check(s == 200 and b["chain"]["pending"]["state"] == "syncing" and len(b["chain"]["servers"]) == 2,
+          "accepted: pending, the sources in use go on")
     s, b, _ = c.call("POST", "/api/v1/wallet/address", {})
     check(s == 200 and b["address"].startswith("tb1p"), "new address")
     s, b, _ = c.call("POST", "/api/v1/receiving-room/quote", {})

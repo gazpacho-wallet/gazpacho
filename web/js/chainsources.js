@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MIT
+/* Settings > Chain sources (spec/local-api.md 20.3.1, D-chainwire-4 to -9): the sources in use with what each
+   says now, a change waiting for its sources to catch up, an Electrum server's key to confirm, and the form that
+   changes the sources (an own node, an Electrum server, an Esplora server; one to four).
+   Calls: GET/PATCH /settings/connections, POST /settings/connections/chain/key. */
+(function () {
+  "use strict";
+  var gz = window.gz, u = gz.util, h = u.h, ui = gz.ui, api = gz.api;
+
+  var KINDS = [["own-node", "My own node (Bitcoin Core)"], ["electrum", "Electrum server"], ["esplora", "Esplora server"]];
+  var KIND_WORDS = { "own-node": "Own node", electrum: "Electrum", esplora: "Esplora" };
+  var HINTS = {
+    "own-node": "HOST:PORT,cookie=/PATH (or user=NAME,password-file=/PATH). Never the password itself.",
+    electrum: "HOST:PORT (TLS on), or HOST:PORT,tls=off on this computer only.",
+    esplora: "The server's API address, starting with https."
+  };
+  var STATE = { ok: "Answering", catching_up: "Checking", lagging: "Behind", disagrees: "Disagrees", unreachable: "Not answering",
+    key_unconfirmed: "Key not confirmed", key_changed: "Showed another key: refused", wrong_network: "Another network: refused",
+    refused: "Refused" };
+  var PENDING = { syncing: "Checking the new sources", held: "Held back", ready: "Ready: switching over" };
+
+  /* The form between live redraws: what the person typed is kept. */
+  var draft = null;
+
+  function stateOf(s) { return Object.prototype.hasOwnProperty.call(STATE, s.state) ? STATE[s.state] : "Unknown"; }
+
+  function keyCell(s, redraw) {
+    if (s.kind !== "electrum" || typeof s.key !== "string" && s.key_confirmed !== true) return "";
+    if (s.key_confirmed && s.state !== "key_changed") return h("span", { class: "mute" }, "Key confirmed");
+    if (typeof s.key !== "string") return h("span", { class: "mute" }, "No key shown yet");
+    var msg = h("div", {});
+    var btn = ui.button("Confirm this key", function () {
+      var b = this;
+      ui.confirm({
+        title: "Confirm the server's key?", yes: "Confirm the key",
+        body: h("div", {},
+          h("p", {}, s.state === "key_changed"
+            ? h("b", {}, "This server now shows another key than the one you confirmed. ")
+            : "Gazpacho uses an Electrum server over TLS only with a key you confirmed. ",
+            "Check this key with the server's operator before you confirm it:"),
+          h("pre", { class: "addr", id: "key-to-confirm" }, s.key))
+      }).then(function (yes) {
+        if (!yes) return;
+        ui.run(b, msg, function () {
+          return api.act("POST", "/settings/connections/chain/key", { address: s.name, key: s.key, confirm_key: s.key },
+            { why: "Confirming a server's key changes where Gazpacho reads the chain, so it asks for your password." })
+            .then(function () { redraw(); });
+        });
+      });
+    });
+    btn.setAttribute("data-key-for", s.name);
+    return h("div", {}, h("code", { class: "small" }, u.shortHex(s.key)), " ", btn, msg);
+  }
+
+  function table(caption, list, redraw, id) {
+    var rows = h("tbody", {});
+    list.forEach(function (s) {
+      rows.appendChild(h("tr", { "data-source": s.name },
+        h("th", { scope: "row" }, KIND_WORDS[s.kind] || "?"), h("td", {}, String(s.name)), h("td", {}, String(s.operator)),
+        h("td", { class: "src-state" }, stateOf(s), s.last_error ? h("div", { class: "small mute" }, String(s.last_error)) : null),
+        h("td", {}, typeof s.height === "number" ? u.number(s.height) + (s.behind ? " (" + u.number(s.behind) + " behind)" : "") : ""),
+        h("td", {}, keyCell(s, redraw))));
+    });
+    return h("div", { class: "tablewrap" }, h("table", { id: id }, h("caption", {}, caption),
+      h("thead", {}, h("tr", {}, ["Kind", "Address", "Operator", "State", "Block", "Key"].map(function (t) {
+        return h("th", { scope: "col" }, t);
+      }))), rows));
+  }
+
+  function formBox(c, redraw) {
+    var ch = c.chain || {}, msg = h("div", { id: "sources-msg" }), list = h("div", { id: "source-rows" });
+    if (!draft) {
+      draft = { rows: (ch.servers || []).map(function (s) { return { kind: s.kind, settings: s.settings || "" }; }), accept: false };
+      if (!draft.rows.length) draft.rows.push({ kind: "own-node", settings: "" });
+    }
+    function rowsDraw() {
+      u.clear(list);
+      draft.rows.forEach(function (r, i) {
+        var sel = h("select", { "aria-label": "Kind of source " + (i + 1), class: "src-kind" });
+        KINDS.forEach(function (k) {
+          var o = h("option", { value: k[0] }, k[1]);
+          if (k[0] === r.kind) o.selected = true;
+          sel.appendChild(o);
+        });
+        var f = ui.field("Source " + (i + 1), { type: "text", value: r.settings, class: "src-settings", autocapitalize: "off",
+          spellcheck: "false" }, HINTS[r.kind]);
+        sel.addEventListener("change", function () { r.kind = sel.value; rowsDraw(); });
+        f.input.addEventListener("input", function () { r.settings = f.input.value; });
+        var rm = ui.button("Remove", function () { draft.rows.splice(i, 1); rowsDraw(); });
+        rm.disabled = draft.rows.length < 2;
+        list.appendChild(h("div", { class: "src-row" }, sel, f.wrap, rm));
+      });
+      add.disabled = draft.rows.length >= 4;
+      one.hidden = draft.rows.length !== 1;
+    }
+    var add = ui.button("Add a source", function () { draft.rows.push({ kind: "electrum", settings: "" }); rowsDraw(); });
+    var acc = h("input", { type: "checkbox", id: "accept-one" });
+    acc.checked = draft.accept;
+    acc.addEventListener("change", function () { draft.accept = acc.checked; });
+    var limit = (ch.one_source && ch.one_source.limit) || "One source can hide a transaction from you.";
+    var one = h("div", { class: "cond-warn", id: "one-source-accept" }, h("label", { for: "accept-one" }, acc, " ",
+      h("b", {}, limit), " I accept this for one source."));
+    var save = ui.button("Save the sources", function () {
+      var btn = this;
+      ui.run(btn, msg, function () {
+        var body = { based_on_version: c.version, chain: { sources: draft.rows.map(function (r) {
+          return { kind: r.kind, settings: r.settings.trim() };
+        }) } };
+        if (draft.rows.length === 1) body.chain.accept_one_source = draft.accept;
+        return api.act("PATCH", "/settings/connections", body,
+          { why: "This changes where Gazpacho reads the chain, so it asks for your password." })
+          .then(function () { draft = null; ui.toast("Saved. The sources in use go on until the new ones have caught up."); redraw(); });
+      });
+    }, "primary");
+    save.id = "save-sources";
+    rowsDraw();
+    return h("section", { class: "card", id: "change-sources" }, h("h2", {}, "Change the sources"),
+      h("p", { class: "small mute" }, "Two sources of different operators are compared; your own node checks every block itself. " +
+        "Saved sources are used from the next start too. While factories are open, the sources in use keep watching until every new source has reached the same block."),
+      list, one, ui.actions(add, save), msg);
+  }
+
+  gz.screens.chainSources = {
+    title: "Chain sources", nav: "settings", topics: ["chain", "settings"],
+    render: function () {
+      return api.get("/settings/connections").then(function (c) {
+        var ch = c.chain || {}, redraw = function () { gz.app.redraw(); }, p = ch.pending;
+        return h("div", {}, h("h1", {}, "Chain sources"),
+          h("p", {}, h("a", { href: "#/settings" }, "Back to Settings")),
+          ch.sources_disagree ? h("div", { id: "sources-disagree" }, ui.notice("bad", "The sources disagree.",
+            "They show different blocks. Gazpacho acts on nothing they say until they agree again.")) : null,
+          ch.one_source && ch.one_source.on ? h("div", { id: "one-source" }, ui.notice("warn", "One source.", ch.one_source.limit)) : null,
+          h("section", { class: "card", id: "sources" }, h("h2", {}, "In use"),
+            (ch.servers || []).length ? table("Chain sources in use", ch.servers, redraw, "sources-table")
+              : h("p", { class: "mute" }, "No chain source: the app is not reading the chain."),
+            ch.start_uses === "command_line" ? h("p", { class: "small mute" }, "This run was started with sources on its command line; those are used at the next start.") : null),
+          p ? h("section", { class: "card", id: "pending" }, h("h2", {}, "Waiting to take over"),
+            h("p", { id: "pending-state" }, (PENDING[p.state] || "Waiting") + (p.why ? ": " + p.why : ".")),
+            table("New sources", p.servers || [], redraw, "pending-table")) : null,
+          formBox(c, redraw));
+      });
+    }
+  };
+})();

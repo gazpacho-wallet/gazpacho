@@ -19,7 +19,7 @@ set(GZ_WEB_DIR ${PROJECT_SOURCE_DIR}/web)
 set(GZ_INTERFACE_FILES
   index.html app.css
   js/util.js js/words.js js/api.js js/ui.js js/access.js js/home.js js/conditions.js js/lobbies.js
-  js/host.js js/factory.js js/exits.js js/settings.js js/diagnostics.js js/app.js js/bip39.js js/eff.js)
+  js/host.js js/factory.js js/exits.js js/settings.js js/diagnostics.js js/chainsources.js js/app.js js/bip39.js js/eff.js)
 set(GZ_INTERFACE_DEPS)
 foreach(f ${GZ_INTERFACE_FILES})
   list(APPEND GZ_INTERFACE_DEPS ${GZ_WEB_DIR}/${f})
@@ -44,7 +44,7 @@ target_link_libraries(gazpacho_api PUBLIC gazpacho_llhttp OpenSSL::Crypto Thread
 target_compile_options(gazpacho_api PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # --- TEST ONLY: the fake backend, for the tests and gz-api-fake, never the program ---
-add_library(gazpacho_api_fake STATIC fake/fake_backend.c)
+add_library(gazpacho_api_fake STATIC fake/fake_backend.c fake/fake_chain.c)
 set_target_properties(gazpacho_api_fake PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_compile_definitions(gazpacho_api_fake PUBLIC GZ_API_FAKE_BACKEND)
 target_include_directories(gazpacho_api_fake PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/fake)

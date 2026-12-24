@@ -43,8 +43,8 @@ static void test_round_trips(test_state *T) {
   round_trip(T, GZ_SOURCE_ELECTRUM,
              "electrum.example:50002,tls=on,pin=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
              "electrum.example:50002,tls=on,pin=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
-  round_trip(T, GZ_SOURCE_OWN_NODE, "localhost:38332,cookie=/var/lib/bitcoind/signet/.cookie",
-             "localhost:38332,cookie=/var/lib/bitcoind/signet/.cookie");
+  round_trip(T, GZ_SOURCE_OWN_NODE, "localhost:38332,cookie=/n/signet/.cookie",
+             "localhost:38332,cookie=/n/signet/.cookie");
   round_trip(T, GZ_SOURCE_OWN_NODE, "unix:/run/node.sock,user=gz,password-file=/etc/gz/rpc",
              "unix:/run/node.sock,user=gz,password-file=/etc/gz/rpc");
   round_trip(T, GZ_SOURCE_OWN_NODE, "node.example:38332,cookie=/c,remote=yes,tls=on,operator=me",
