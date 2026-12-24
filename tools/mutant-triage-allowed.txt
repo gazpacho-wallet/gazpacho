@@ -1,0 +1,77 @@
+# The guarded allow list of mutant triage (tools/mutant_lists.py, GUARDED; review A of #383, H1 and M1).
+#
+# A survivor of a mutation run of the signing rules (tools/signing-mutants.py), the signer
+# (tools/mutate-signer.py), the key handling (tools/mutate-keys.py) or the sealed journal and storage files
+# (tools/mutate-s5s6.py) is treated as triaged only if its triage line gives a written reason AND it has a row
+# here whose HASH is the mutant's present tools/mutant_lists.py identity() (its file, old text, new text and
+# occurrence). Anything else is REFUSED by the runner (the survivor fails the run) and is a PROBLEM in
+# tools/check-mutant-lists.py (CI job "mutant lists apply"). A killed mutant still triaged fails the runner
+# (STALE). A row with no triage line is a PROBLEM too.
+#
+# This file is a CI-gating file (tools/check-ci-change-label.py, .github/CODEOWNERS): a pull request that
+# changes it needs the commit status ci-change-reviewed on its head commit, which the coordinator sets only
+# after both reviewers have checked each new or changed row's reason (docs/TESTING.md, "CI changes"). So a
+# signing or key-handling survivor can no longer be silenced by one unreviewed line.
+#
+# Adding a row: argue the equivalence in the triage line (and in the pull request), get its hash with
+#     python3 -I tools/check-mutant-lists.py     (the PROBLEM line names the mutant's present hash)
+# and write who reviewed it. When a mutant's text or its rule changes, its hash changes and its row must be
+# reviewed again.
+#
+# TOOL           NAME                         HASH              APPROVAL (who reviewed the reason, when)
+signing-rules  HOST_PROPOSE_SIGNED          537a8d53f884aa5a  2026-12-24 #383: proof checked by review A of #383 (equivalence section); second review pending
+keys           exec-forget                  5f6d9dc8955f2670  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           exec-forget-all              9b9b986042a189ca  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           exec-grant-on-error          b1def5f85b2be18e  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           exec-pub-range               8b4d33b73a47d0e9  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           exec-sign-range              a9e0c4ce017da96d  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           host-no-zero-fail            8464dcc4a77ada40  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           main-payout-check            6ca8ce09978eb9c6  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           main-scoped-only             35d44ad0226dc903  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           pub-wipe                     78faaa47e5a26bf2  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           raw-no-zero-fail             901d53b9ef2297a2  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           scope-index-range            5a4f7bb577150819  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+keys           scope-raw                    3abada4137ad54e2  grandfathered 2026-12-24 #383: triaged before this list (keys_mutants.txt, reviews of #53, #55; 2026-12-21 audit)
+s5s6           commit_recheck               34f59ad67163a0a4  grandfathered 2026-12-24 #383: triaged before this list (mutants-s5s6.txt, 2026-12-18; 2026-12-21 audit)
+s5s6           counter_format               195baebff553c7de  grandfathered 2026-12-24 #383: triaged before this list (mutants-s5s6.txt, 2026-12-18; 2026-12-21 audit)
+s5s6           frame_small_len              08a2895754260cf5  grandfathered 2026-12-24 #383: triaged before this list (mutants-s5s6.txt, 2026-12-18; 2026-12-21 audit)
+s5s6           sealed_create                5d5452c32ee84268  grandfathered 2026-12-24 #383: triaged before this list (mutants-s5s6.txt, 2026-12-18; 2026-12-21 audit)
+s5s6           view_kept                    75b95e576a311f63  grandfathered 2026-12-24 #383: triaged before this list (mutants-s5s6.txt, 2026-12-18; 2026-12-21 audit)
+s5s6           wrong_not_counted            a93ab79fe206d37a  grandfathered 2026-12-24 #383: triaged before this list (mutants-s5s6.txt, 2026-12-18; 2026-12-21 audit)
+s5s6           wrong_not_counted_check      bd1f68af57f685d5  grandfathered 2026-12-24 #383: triaged before this list (mutants-s5s6.txt, 2026-12-18; 2026-12-21 audit)
+signer         bigsize-w8-edge              813bdb4791ad8076  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         bind-keyagg-check            e76622cf8a074278  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         bind-other-parse             44d809553f7441cc  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         boundary-continued           f79c2758cc7d3364  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         ce4-keep-guard               adef281f5bc5477a  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         ce4-ok-keep-guard            90197fec5dd7932e  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         env-key                      f4e4df0508c4427b  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         env-tag                      650619fdb9619fb7  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         env-verify                   a17862fbc3ab01c4  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         fee-cap-overflow             320754a7199b5787  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         fee-ceiling-zero             62a5fdafe52fd97d  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         fee-max-eq                   0829ff6dd6c87d35  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         hold-refusal-wipes           93d3882e485367c5  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         old-fee-cap-ceiling          9d2c876d3664fc05  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         pair-epoch                   bf7b62b0c59d5dcc  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-c7-exposures              72d2c31895e36c0d  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-c8a-skip                  70b2ec003c2061ba  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-cond-widen                b3c9431bfc876892  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-keys-distinct             01f4898c01fd6045  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-purpose-default-allow     80fb9d2f53126779  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-purpose-proposal          27cdb002fd5ea3ba  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-ready-bind-any-fkey       6806aa7df252dd3d  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-ready-clear               575b66399d07cd6a  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg-ready-factory             a2b5192c71fd9431  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg2-offered                  f967cbe16e4c6b30  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sg2-ok                       df978849478d4fe7  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-bind-script            95721aa591ee2bad  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-bind-value             e5b4d513fdac1a04  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-commit-host-off        23d1741a2f9e1bb5  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-form-unread            fadaac954677d517  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-hold-channel-unread    5a4a0e5df7062cea  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-names-any-form         0b90317a6fbe8f3b  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-solo-any-form          203a54091cf5d0de  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         solo3-tree-check-skipped     39a64ff820ae9d88  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sweep-dest-reason            4b19b017a1c257d0  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signer         sweep-fee-over-total         e09fc6dc3ab110ce  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list

@@ -1,10 +1,9 @@
 # Survivors the triage in mutants-s5s6.txt ("Kept, with the reason") already
 # calls redundant, defence in depth, unreachable from the program or without
 # effect, restated in the form tools/mutate-s5s6.py reads (tools/mutant_lists.py):
-# these print TRIAGED and stay out of the survivors line. Not restated, so they
-# still fail: view_inc (its triage names a case that behaves differently and
-# asks for a test), setup_no_counter (killed only by program_journal_kill, which
-# the default set does not run), and every survivor with no triage.
+# these print TRIAGED and stay out of the survivors line. Not restated: view_inc
+# and setup_no_counter (both killed in the default set since 2026-12-23, by
+# journal_sealed and storage_files), and every survivor with no triage.
 # harmless view_kept: frame_mark_candidate and entry_at check the length again; the removed bound is redundant
 # harmless frame_small_len: post-authentication check; only a holder of the keys can make a frame that fails it (defence in depth)
 # harmless counter_format: post-authentication check; only a holder of the keys can make a counter that fails it (defence in depth)

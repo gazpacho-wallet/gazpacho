@@ -40,12 +40,12 @@ Triage, one of:
 
 | Mutant | Last survived | Triage |
 |---|---|---|
-| view_inc | 12-19 | **owed** (storage lane): the follow-up test with two forked copies of one folder (mutants-s5s6.txt) |
-| setup_no_counter | 12-19 | **owed** (storage lane): killed by `program_journal_kill`, which only the wider rerun set runs (`GZP_MUT_TESTS`); the nightly shard should use that set for it, or a faster test should catch it |
+| view_inc | 12-22 | **killed** since 12-23 by `journal_sealed` (two forked copies of one folder, one's mark file with the other's journal: behind) |
+| setup_no_counter | 12-22 | **killed** since 12-23 in the default set by `storage_files` (`setup_writes_counter`: set-up leaves starts.gzs at 0) |
 | wrong_not_counted, wrong_not_counted_check | 12-16 | equivalent in the program, restated here |
-| append_no_flush | 12-16 | **owed** (storage lane): the sync-failure cases of `program_storage_failure` on the journal store (the list's follow-up) |
-| settle_newer | 12-16 | **owed** (storage lane): a readout of guard.gzg's counter in the dump, compared with the journal's after each kill (the list's follow-up) |
-| mark_restart | 12-16 | **owed** (storage lane): no triage, and shard s5s6 2 has not run since 12-16 (deadline); rerun it first |
+| append_no_flush | 12-22 | **killed** since 12-23 by `program_storage_failure` case 5 (the journal store's failed sync refused at its save), now in the default set |
+| settle_newer | 12-22 | **killed** since 12-23 by `journal_sealed` (guard.gzg behind a kept guard record brought up at the open) |
+| mark_restart | 12-22 | **killed** since 12-23 by `journal_sealed` (a table with no start rule, restore.gzr set: the mark file restarted, its failure fails the open) |
 | view_kept, sealed_create, commit_recheck, frame_small_len, counter_format | 12-16 | harmless, in harmless.txt |
 
 ## Funding (`tools/mutate-funding.py`)

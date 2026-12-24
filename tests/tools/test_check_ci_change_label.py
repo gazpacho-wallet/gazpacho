@@ -77,6 +77,25 @@ for p in PLAIN:
     expect("%s is not guarded" % p, ccl.guarded(p) is None, str(ccl.guarded(p)))
 rc, out = cli(PLAIN)
 expect("a change of unguarded files passes without an approval", rc == 0, "rc %d: %s" % (rc, out))
+# The triage of signing and key-handling mutants and what honours it (review A of #383, H1): guarded; a new
+# feature file of mutants beside a triage file, or the main lists, are not (check-mutant-lists.py refuses a
+# triage line there, and the allow list is required anyway).
+TRIAGE_GUARDED = ["tools/mutant-triage-allowed.txt", "tools/signing-mutants.d/harmless.txt",
+                  "tools/signing-mutants.d/new.txt", "tools/mutants-s5s6.d/harmless.txt",
+                  "tests/program/keys_mutants.d/harmless.txt", "tools/mutant_lists.py", "tools/check-mutant-lists.py",
+                  "tools/signing-mutants.py", "tools/mutate-signer.py", "tools/mutate-keys.py", "tools/mutate-s5s6.py",
+                  "tools/deep-checks.py", "tests/tools/test_mutant_lists.py", "tests/tools/test_check_mutant_lists.py"]
+TRIAGE_PLAIN = ["tools/mutants-s5s6.txt", "tools/mutants-s5s6.d/j9.txt", "tests/program/keys_mutants.txt",
+                "tests/program/keys_mutants.d/k2.txt", "tools/mutant-triage-allowed.txt.orig",
+                "tools/signing-mutants.d/sub/x.txt", "tools/mutate-net.py", "signer/tests/mutants.txt"]
+for p in TRIAGE_GUARDED:
+    rc, out = cli(["core/x.c", p], "--head", H)
+    expect("triage guard: without an approval, %s is refused" % p, rc == 1 and p in out, "rc %d: %s" % (rc, out))
+    rc, out = cli(["core/x.c", p], "--head", H, "--reviewed", H)
+    expect("triage guard: with the head approved, %s is allowed" % p, rc == 0, "rc %d: %s" % (rc, out))
+for p in TRIAGE_PLAIN:
+    expect("triage guard: %s is not guarded here" % p,
+           ccl.guarded(p) is None or not ccl.guarded(p).startswith("the triage"), str(ccl.guarded(p)))
 rc, out = cli(["core/x.c", ".github/workflows/ci.yml"], "--head", H, "--reviewed", OLD)
 expect("command line: an approval of an older commit does not count", rc == 1 and H in out, "rc %d: %s" % (rc, out))
 rc, out = cli(["core/x.c", ".github/workflows/ci.yml"], "--reviewed", H)

@@ -159,6 +159,10 @@ def main(argv):
     # From SOURCE, not the copy (tracked files only), so an untracked new file of
     # signer/tests/mutants.d/ is read too.
     mutants, triaged = load(os.path.join(source, "signer", "tests", "mutants.txt"))
+    # Guarded triage (tools/mutant_lists.py, GUARDED): an equivalence note is honoured only with a written reason
+    # and a row of the guarded allow list naming the mutant's present text; any other prints REFUSED.
+    triaged = mutant_lists.honoured("signer", source, triaged,
+                                    {m[0]: mutant_lists.identity(m[1], m[2], m[3], m[4]) for m in mutants})
     if only:
         mutants = [m for m in mutants if m[0] in only]
     selection = [m[0] for m in mutants]
@@ -292,9 +296,11 @@ def main(argv):
     if manifest:
         ran = [b[0] for b in bad] + killed + survived + kept
         time_shards.write_manifest(manifest, shard_k, shard_n, selection, mine, ran)
-    print("%d mutants: %d killed, %d survived untriaged, %d triaged, %d bad, %.0f s" %
-          (len(mutants), len(killed), len(survived), len(kept), len(bad), time.time() - start))
-    return 1 if survived or bad else 0
+    # A killed mutant still triaged equivalent: its note no longer describes the code (tools/mutant_lists.py).
+    _, stale = mutant_lists.triage_report([], killed, [], triaged, False, "signer")
+    print("%d mutants: %d killed, %d survived untriaged, %d triaged, %d bad, %d stale triage, %.0f s" %
+          (len(mutants), len(killed), len(survived), len(kept), len(bad), len(stale), time.time() - start))
+    return 1 if survived or bad or stale else 0
 
 
 if __name__ == "__main__":

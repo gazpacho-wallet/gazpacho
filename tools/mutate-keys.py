@@ -86,8 +86,10 @@ def main():
     subprocess.check_call(["cmake", "--build", build, "-j3", "--target"] + TARGETS, stdout=subprocess.DEVNULL)
     survivors, killed, broken = [], 0, []
     lst = os.path.join(src, "tests/program/keys_mutants.txt")
-    triaged = mutant_lists.harmless(lst)
     listed, dead = load(lst), []
+    # Guarded triage (tools/mutant_lists.py, GUARDED): a reason and a row of the guarded allow list, or REFUSED.
+    triaged = mutant_lists.honoured("keys", src, mutant_lists.harmless(lst),
+                                    {m[0]: mutant_lists.identity(m[1], m[2], m[3], m[4]) for m in listed})
     for name, rel, old, new, nth in listed:
         if only and name not in only:
             continue
@@ -127,7 +129,8 @@ def main():
                 f.write(orig)
             sys.stdout.flush()
     subprocess.call(["cmake", "--build", build, "-j3", "--target"] + TARGETS, stdout=subprocess.DEVNULL)
-    untriaged, orphans = mutant_lists.triage_report([m[0] for m in listed], dead, survivors, triaged, not only)
+    untriaged, orphans = mutant_lists.triage_report([m[0] for m in listed], dead, survivors, triaged, not only,
+                                                   "keys")
     print("mutants: %d killed, %d survived untriaged %r, %d not applied %r"
           % (killed, len(untriaged), untriaged, len(broken), broken))
     if len(survivors) > len(untriaged):

@@ -14,7 +14,8 @@ the check reads every line exactly as the runner will. Then:
      own apply function where it has one that does not write the tree. OLD is
      not empty and differs from NEW, and no name is used twice in a tool.
      The signing rules (tools/signing-mutants.py) and the lobby's named
-     mutants (tools/lobby-mutate.py) are checked the same way.
+     mutants (tools/lobby-mutate.py) are checked the same way; every
+     "# harmless NAME: why" line of tools/signing-mutants.d/ names a rule.
   2. No orphaned triage note: every "# equivalent NAME:", "# untested NAME:"
      or "# survivor: NAME" line names a mutant of its own list, in a form its
      runner reads (a note the runner ignores leaves its survivor failing the
@@ -30,6 +31,17 @@ the check reads every line exactly as the runner will. Then:
      names). Naming the mutant beside the assertion that kills it ("Kills
      NAME") is the convention. A new mutant named only in the list's own
      comments, or only in a test another runner runs, fails here.
+
+  4. Guarded triage (tools/mutant_lists.py, GUARDED: the signing rules, the
+     signer, the key handling and the sealed journal and storage files,
+     s5s6): every triage line of such a tool gives a written reason (a bare
+     "equivalent" fails) and has a row in the guarded allow list
+     tools/mutant-triage-allowed.txt whose hash is the mutant's present
+     identity() (a changed mutant or rule needs a new review); every row there
+     names a triage line; a "# harmless" line of signing-rules, keys or s5s6
+     stands in its tool's one triage file (TRIAGE_FILE), a CI-gating file, and
+     names a mutant of its tool. A killed mutant still triaged is seen only by
+     running it: the runners then fail (STALE).
 
 Also: a tracked *mutants*.txt file no runner reads fails (its mutants would
 never run). Exits 1 on any problem, with every problem printed as
@@ -90,6 +102,12 @@ READS = {"node": ("equivalent", "untested"), "onion": ("equivalent", "untested")
          "lock-program": ("survivor",), "storage": ("equivalent", "untested")}
 # A record of a mutant deliberately not listed (no runner reads it).
 NOT_LISTED = "# not listed NAME: why"
+# The one file each guarded "# harmless" tool's triage lines may stand in; each is a CI-gating file
+# (tools/check-ci-change-label.py's PROTECTED). The signer's "# equivalent" notes stay beside its mutants,
+# under signer/ (code-owned), and are held by the allow list alone.
+TRIAGE_FILE = {"signing-rules": "tools/signing-mutants.d/harmless.txt",
+               "keys": "tests/program/keys_mutants.d/harmless.txt",
+               "s5s6": "tools/mutants-s5s6.d/harmless.txt"}
 
 
 def load_module(path, name, argv=None):
@@ -304,6 +322,13 @@ def check(src, base=None):
     tracked = git(src, "ls-files").splitlines()
     problems, lines = [], []
     seen_lists = set()
+    ml = load_module(os.path.join(src, "tools", "mutant_lists.py"), "gz_mutant_lists")
+    try:
+        rows = ml.allowed(src)
+    except SystemExit as e:
+        problems.append(("-", "-", ml.ALLOWED, str(e.code)))
+        rows = {}
+    GUARDED_SEEN.clear()
     for tool, script, lst, sep in cases:
         seen_lists.add(lst)
         if not os.path.exists(os.path.join(src, script)) or not os.path.exists(os.path.join(src, lst)):
@@ -348,6 +373,19 @@ def check(src, base=None):
             elif kind not in READS.get(tool, ()):
                 problems.append((tool, name, at, "a '# %s' note %s does not read (%s reads %s)" % (
                     kind, os.path.basename(script), tool, triage_forms(tool))))
+        # 4. guarded triage: a written reason, a row of the guarded allow list, the triage file
+        if tool in ml.GUARDED:
+            try:
+                if tool == "signer":
+                    reasons = mod.load(os.path.join(src, lst))[1]
+                    places = {}
+                else:
+                    reasons = ml.harmless(os.path.join(src, lst))
+                    places = harmless_places(ml, os.path.join(src, lst), src)
+                ids = {e[0]: ml.identity(e[1] or "", e[2] or "", e[3] or "", e[4]) for e in entries}
+                problems += guarded_problems(ml, src, tool, reasons, ids, places)
+            except SystemExit as e:
+                problems.append((tool, "-", lst, "its triage cannot be read: %s" % e.code))
         # 3. new entries: triaged, or named in a test file the runner runs
         new = []
         if base:
@@ -372,7 +410,15 @@ def check(src, base=None):
             tool, len(entries), len(notes), ", %d new" % len(new) if base else "", len(problems) - n0))
     # The named mutants the generating tools keep in their own code.
     problems += named_rules(src, dc, lines)
+    # Every row of the guarded allow list names a triage line of its tool (a row with none would pre-approve a
+    # future line without its review).
+    for (tool, name), (_, _, where) in sorted(rows.items()):
+        if name not in GUARDED_SEEN.get(tool, set()):
+            problems.append((tool, name, where, "a row of the guarded allow list with no triage line of %s: drop it"
+                             % tool))
     # Every tracked list file belongs to a runner.
+    if os.path.exists(os.path.join(src, "tools", "signing-mutants.py")):
+        seen_lists.add("tools/signing-mutants.py")   # its triage folder, tools/signing-mutants.d/
     for p in tracked:
         if is_list_file(p):
             owner = [l for l in seen_lists if p == l or p.startswith(os.path.splitext(l)[0] + ".d/")]
@@ -380,6 +426,43 @@ def check(src, base=None):
                 problems.append(("-", "-", p, "a mutant list no runner reads (or tools/check-mutant-lists.py "
                                  "does not know): its mutants never run"))
     return problems, lines
+
+
+GUARDED_SEEN = {}   # tool -> the names its triage holds (filled by guarded_problems)
+
+
+def harmless_places(ml, path, src, folder_only=False):
+    """{name: "file:line"} of the "# harmless" lines of the list at PATH (relative file names; FOLDER_ONLY: of
+    its folder alone, as harmless() reads it)."""
+    out = {}
+    for where, line in ml.lines(path):
+        if folder_only and where.startswith(path + ":"):
+            continue
+        if line.startswith(ml.HARMLESS):
+            name = line[len(ml.HARMLESS):].partition(":")[0].strip()
+            out.setdefault(name, os.path.relpath(where.rsplit(":", 1)[0], src) + ":" + where.rsplit(":", 1)[1])
+    return out
+
+
+def guarded_problems(ml, src, tool, reasons, ids, places):
+    """Problems of a GUARDED tool's triage (section 4 of the module's text). REASONS: {name: why}; IDS:
+    {mutant name: identity()}; PLACES: {name: "file:line"} of its "# harmless" lines (empty for the signer)."""
+    out = []
+    GUARDED_SEEN.setdefault(tool, set()).update(reasons)
+    home = TRIAGE_FILE.get(tool)
+    for name in sorted(reasons):
+        at = places.get(name, home or tool)
+        if home and not at.startswith(home + ":"):
+            out.append((tool, name, at, "a triage line outside %s, the tool's one guarded triage file" % home))
+        if name not in ids:
+            out.append((tool, name, at, "a triage line naming no mutant of %s (an orphan)" % tool))
+    try:
+        refused = ml.triage_refusals(tool, src, reasons, ids)
+    except SystemExit:   # a malformed allow list: reported once, by check()
+        refused = {name: "not checked: the guarded allow list cannot be read" for name in reasons if name in ids}
+    for name, why in sorted(refused.items()):
+        out.append((tool, name, places.get(name, home or tool), why))
+    return out
 
 
 def triage_forms(tool):
@@ -399,6 +482,25 @@ def named_rules(src, dc, lines):
             for name in bad:
                 out.append(("signing-rules", name, "core/signing/signing.c",
                             "its RULE: marker is not on exactly one line, or the line lacks the rule's text"))
+            # Its triage (tools/signing-mutants.d/, "# harmless NAME: why", tools/mutant_lists.py): every line
+            # names a rule; a malformed one stops the runner, so it is a problem here too.
+            # Read from the folder alone (review A of #383, L2); a "# harmless" line in the tool's own source is a
+            # problem, never a triage. Guarded (section 4): a reason and a row of the allow list per line.
+            ml = load_module(os.path.join(src, "tools", "mutant_lists.py"), "gz_mutant_lists")
+            sm = dc.signing_module(src)
+            script = os.path.join(src, "tools", "signing-mutants.py")
+            with open(script, encoding="utf-8") as fh:
+                for no, line in enumerate(fh, 1):
+                    if line.startswith(ml.HARMLESS):
+                        out.append(("signing-rules", "-", "tools/signing-mutants.py:%d" % no,
+                                    "a '# harmless' line in the runner's own source: triage stands in %s only"
+                                    % TRIAGE_FILE["signing-rules"]))
+            reasons = ml.harmless(script, folder_only=True)
+            places = harmless_places(ml, script, src, folder_only=True)
+            ids = {name: ml.identity("core/signing/signing.c", old, new) for name, (old, new) in sm.RULES.items()}
+            n0 = len(out)
+            out += guarded_problems(ml, src, "signing-rules", reasons, ids, places)
+            bad += [p[1] for p in out[n0:]]
             lines.append("%-14s %4d rules, %d problems" % ("signing-rules", len(variants), len(bad)))
         except (SystemExit, Exception) as e:
             out.append(("signing-rules", "-", "tools/signing-mutants.py", "cannot read: %s" % e))

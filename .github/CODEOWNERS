@@ -36,3 +36,17 @@ CTestCustom*                          @8144225309
 /tests/oracle/test_bypasses.sh        @8144225309
 /tests/oracle/bypass/                 @8144225309
 /tests/oracle/CMakeLists.txt          @8144225309
+# The triage of mutants in signing and key-handling code (review A of #383, H1): a survivor there is triaged only
+# by a reasoned line with a row in the guarded allow list; tools/check-ci-change-label.py guards the same paths.
+/tools/mutant-triage-allowed.txt      @8144225309
+/tools/signing-mutants.d/             @8144225309
+/tools/signing-mutants.py             @8144225309
+/tools/mutants-s5s6.d/harmless.txt    @8144225309
+/tests/program/keys_mutants.d/harmless.txt  @8144225309
+/tools/mutant_lists.py                @8144225309
+/tools/check-mutant-lists.py          @8144225309
+/tools/deep-checks.py                 @8144225309
+/tools/mutate-keys.py                 @8144225309
+/tools/mutate-s5s6.py                 @8144225309
+/tests/tools/test_mutant_lists.py     @8144225309
+/tests/tools/test_check_mutant_lists.py  @8144225309
