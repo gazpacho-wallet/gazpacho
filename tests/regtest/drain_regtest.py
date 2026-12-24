@@ -216,8 +216,12 @@ def scenario_forced(node, tool, work, tag):
     receive = [o for o in tx["vout"] if o["scriptPubKey"]["hex"] == f["m1_payout_script"]]
     assert receive == [] and int(c["member_vout"]) == -1, receive
     outs = sorted(sats(o["value"]) for o in tx["vout"])
-    host_value = int(c["host_value"])
-    assert host_value in outs and sum(outs) + int(c["fee"]) == CHANNEL, (outs, c)
+    host_value, chan_out = int(c["host_value"]), int(c["channel"])
+    spent = node.rpc("getrawtransaction", tx["vin"][0]["txid"], True)["vout"][tx["vin"][0]["vout"]]
+    assert sats(spent["value"]) == chan_out, (spent, c)                   # the channel output, read from the chain
+    # channel.md 4.5 at B_m = 0: the host's main output is the channel output less the fee and the 240 anchor, with
+    # no topup; the two outputs are exactly the host's and the anchor
+    assert outs == sorted([host_value, 240]) and host_value == chan_out - int(c["fee"]) - 240, (outs, c)
     for q in (f["chan"], f["dist"]):
         r = accept(node, q["tx"])
         assert not r["allowed"], (q["txid"], r)
@@ -225,7 +229,7 @@ def scenario_forced(node, tool, work, tag):
     assert d["penalty_duty"] == 0 and d["payout_watch"] == 0 and d["drained"] == 0, d
     print(f"[{tag}] request by test switch at {t_ask}: deferred; the host forced member 1 from host_spare_by = "
           f"{started} (E - 184); its commitment {c['txid'][:16]}.. confirmed at {ch} with no output for member 1 "
-          f"(host {host_value}, fee {c['fee']}): member 1 received nothing, as owed; its channel payout and the "
+          f"(outputs: host {host_value} = {chan_out} - fee {c['fee']} - anchor 240): member 1 received nothing, as owed; its channel payout and the "
           f"distribution transaction refused (input spent); no duty left")
 
 
