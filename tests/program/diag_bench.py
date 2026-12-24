@@ -35,6 +35,10 @@ KEYS = ("steps", "step_us", "saves", "save_us", "syncs", "sync_us", "entries")
 QLINE = r"diag-quantiles ((?:\w+=\d+ ?)+)"
 BLINE = r"diag-build checker=(\w+)"
 WLINE = r"diag-off-work ((?:\w+=\d+ ?)+)first=(\S+) first_both=(\S+)"
+# DG-T6a's rare-step figures (test_work.c, printed at the process's end):
+# the steps of 40 medians and more, and those of them that used CPU for at
+# least half their wall time (not preempted), with their time.
+RLINE = r"diag-rare ((?:\w+=\d+ ?)+)"
 
 
 # DG-T6a's per-process location of each quantity (ns): the median, which a
@@ -85,8 +89,12 @@ def run_pings(exe, work, logs, mode, tag, pings=PINGS, ping_ms=5):
             for i, key in enumerate(KEYS):
                 tot[key] += int(o.group(i + 1))
             q, w, b = p.find(QLINE)[1], p.find(WLINE)[1], p.find(BLINE)[1]
+            rr = p.find(RLINE)[1]
             procs_figs[role] = {"q": _fields(q.group(1)) if q else None, "checker": b.group(1) if b else None,
-                                "work": dict(_fields(w.group(1)), first=w.group(2), first_both=w.group(3)) if w else None}
+                                "work": (dict(_fields(w.group(1)), first=w.group(2), first_both=w.group(3)) if w
+                                         else None),
+                                "rare": _fields(rr.group(1)) if rr else None,
+                                "step_us": int(o.group(2))}
         if tot["steps"] < 100 or tot["saves"] < 20 or tot["syncs"] < 20:
             return None
         r = dict(tot)
@@ -100,6 +108,13 @@ def run_pings(exe, work, logs, mode, tag, pings=PINGS, ping_ms=5):
         kill_all(procs)
         shutil.rmtree(hdir, ignore_errors=True)
         shutil.rmtree(mdir, ignore_errors=True)
+
+
+def binom_upper(a, n):
+    """P(Binomial(n, 1/2) >= a): the exact one-sided p-value of a of n
+    events falling on one side when each falls on either with
+    probability 1/2."""
+    return sum(math.comb(n, k) for k in range(a, n + 1)) / 2 ** n if n else 1.0
 
 
 def sign_rank(n, alpha):

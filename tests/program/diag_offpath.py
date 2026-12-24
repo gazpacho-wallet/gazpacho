@@ -84,8 +84,8 @@ STARTUP = {
     # review of PR 50, L1): each request is kept in the early buffer, a few
     # plain records (GZPC_EARLY_CAP), under its lock; the server's index and
     # the subject parsed (a pass over the servers, the URL's digits).
-    "t_request": (640, 8, {"strlen", "strncmp", "strstr", "strchr", "memset", "memcpy", "pthread_mutex_lock",
-                           "pthread_mutex_unlock"}),
+    "t_request": (920, 14, {"strlen", "strncmp", "strstr", "strchr", "bcmp", "memcmp", "memset", "memcpy",
+                            "pthread_mutex_lock", "pthread_mutex_unlock"}),
 }
 # Calls a function the objects do not hold, each with its reason and bound.
 # A hook may make one only where its exception (OFF_EXCEPT, STARTUP) lists it.
@@ -123,7 +123,7 @@ OFF_EXCEPT = {
     # action handed over, a search of it), so a mode turned on later in the
     # run attributes the actions still held. Bounded by GZPD_LIST_MAX.
     "gzpd_submit_begin": (40, 1, {"memset"}),
-    "gzpd_submit_end": (90, 1, set()),
+    "gzpd_submit_end": (170, 1, set()),
     "gzpd_carry": (100, 1, set()),
     # B18 (D-offcost-10): the append's file.summary, cleared per journal
     # append with the mode off, and scanned at its end (emit: a pass over the
@@ -147,9 +147,9 @@ OFF_EXCEPT = {
     # network's name (3.2), the wallet's wrappers set up, the run's start and
     # stop, the person's mode request (20.5's PATCH).
     "gzpd_mode_resolve": (60, 1, {"strcmp"}),
-    "gzpd_wallet_wrap": (130, 0, {"memset"}),
-    "gzpd_program_start": (160, 1, {"strcmp"}),
-    "gzpd_program_stop": (120, 0, {"gzpd_export_wipe_all"}),
+    "gzpd_wallet_wrap": (110, 0, {"memset"}),
+    "gzpd_program_start": (200, 1, {"strcmp"}),
+    "gzpd_program_stop": (60, 0, {"gzpd_export_wipe_all"}),
     "gzpd_program_set": (100, 0, set()),
 }
 # A hook with an exception may be called from another hook's OFF path only
@@ -173,9 +173,11 @@ HOOK_CALLS = {
 # request of the person: diag_prog.c); never a per-step or per-call hook.
 NOT_OFF = {
     "gzpd_program_start": {"writer_start": "only when the mode resolves on (P.on)",
+                           "gzd_start": "writer_start's, where the compiler inlines it: only when the mode resolves on",
                            "printf": "the 'mode is on' line, only when the mode resolves on",
                            "fflush": "after that line only"},
     "gzpd_program_set": {"writer_start": "the person turning the mode on (20.5's PATCH), once per request",
+                         "gzd_start": "writer_start's, where the compiler inlines it: the same request",
                          "gzd_set_key": "the same request, with the mode turned on",
                          "printf": "the same request's line", "fflush": "after that line only"},
     "gzpd_program_stop": {"gzd_stop": "only with P.on (the mode on): the writer stopped"},
@@ -336,9 +338,11 @@ def region(code, fn, insns, facts=()):
             continue
         if mn.startswith("jmp"):
             if ops.startswith("*"):
+                # A tail call through a pointer (a forwarder's port), or a
+                # switch's jump table, whose targets the code does not show:
+                # the objects are compiled with -fno-jump-tables, so one here
+                # is a call to the port, allowed in a forwarder only.
                 calls.append((i, "*"))
-                bad.append("an indirect jump (a switch table or a tail call through a pointer)") \
-                    if "(%rip)" not in ops and "*0x" not in ops and not re.match(r"^\*%\w+$", ops) else None
                 succ.append([])
             elif ins.reloc and not ins.reloc.startswith("."):
                 calls.append((i, call_target(code, fn, ins)))
@@ -475,8 +479,9 @@ class Checker:
         for c in sorted(set(calls), key=str):
             cn = base_name(c) if c not in ("*", "?") else c
             if c == "*":
-                if kind != "forwarder":
-                    probs.append("%s: an indirect call (only a forwarder calls its port)" % name)
+                if kind != "forwarder" or name != root:
+                    probs.append("%s: an indirect call or jump (only a forwarder calls its port; a jump table cannot "
+                                 "be followed)" % name)
                 continue
             if c == "?":
                 probs.append("%s: a call whose target was not read" % name)

@@ -202,9 +202,10 @@ endforeach()
 # the build type, with no sanitizer, coverage or stack-protector code and the
 # frame pointer omitted (the sanitizer builds keep it, and with it gcc lays a
 # loop out with more back edges), so what is read is the code a release build
-# runs, in every CI job alike.
+# runs, in every CI job alike. No jump tables: a switch becomes compares the
+# check can follow (never cheaper than the table a release build has).
 set(GZP_OFFPATH_FLAGS -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs -fno-test-coverage
-    -U_FORTIFY_SOURCE -fcf-protection=none -fomit-frame-pointer -g0 -w)
+    -U_FORTIFY_SOURCE -fcf-protection=none -fomit-frame-pointer -fno-jump-tables -g0 -w)
 set(GZP_OFFPATH_DEPS gazpacho_node gazpacho_net gazpacho_wallet_keys gazpacho_chain gazpacho_journal
     gazpacho_storage_crypto gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer
     OpenSSL::Crypto)

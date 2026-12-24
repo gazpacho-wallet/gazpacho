@@ -72,18 +72,23 @@ A run that does not measure fails the test; nothing is retried.
 """
 import math
 import os
+import random
 import shutil
 import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from diag_bench import sign_bound, sign_rank, run_pings  # noqa: E402
+from diag_bench import binom_upper, sign_bound, sign_rank, run_pings  # noqa: E402
 from gzp_harness import Checks  # noqa: E402
 
 check = Checks()
 ALPHA = 0.001  # each quantity's false-failure rate, at most
 FLOOR = 0.01  # the excess the check allows: 1 %
-PINGS = 100  # per run: about 250 steps a process
+PINGS = 100  # per run: about 300 steps a process
+# The rare-step quantity's horizon: its counts pooled over the first
+# RARE_ROUNDS rounds (about 7,000 steps a build), decided there, once; the
+# run goes on at least that far unless another quantity has failed.
+RARE_ROUNDS = 24
 GUARD_ROUNDS = 4  # with the timing skipped: every placement once
 WORK = ("log", "hash", "alloc", "syscall")
 NAMES = (("step", "engine time per step (median)", "step_q50"),
@@ -91,6 +96,35 @@ NAMES = (("step", "engine time per step (median)", "step_q50"),
          ("cpu", "process CPU time (user + system)", "cpu_us"),
          ("sync", "journal sync time (journal.batch.sync_us)", "sync_q50"),
          ("save", "journal append with its syncs and hooks", "save_q50"))
+
+
+def schedule(n_place, rounds, rng):
+    """The code placement of each build in each round, drawn independently
+    for the two builds and balanced (each placement as often as the others,
+    in a random order): no pair of layouts recurs in step, so the layouts'
+    bias is noise around their mean rather than a fixed offset per round."""
+    out = []
+    for _ in range(2):
+        seq = []
+        while len(seq) < rounds:
+            block = list(range(n_place))
+            rng.shuffle(block)
+            seq += block
+        out.append(seq[:rounds])
+    return list(zip(*out))
+
+
+def rare_state(a, b, a_us, b_us, out_us):
+    """The rare-step quantity's outcome over the pooled rounds: OFF's steps of
+    40 medians and more that used their CPU (a, their time a_us) against
+    compiled out's (b, b_us). Run at the same time, a step the machine made
+    long falls on either build alike: with no OFF cost each such step is
+    OFF's with probability 1/2 at most, so P(Binomial(a + b, 1/2) >= a) is
+    an exact bound on the chance of a count this lopsided. Fails when that is
+    at most ALPHA and the excess time is above the floor (1 % of compiled
+    out's step time)."""
+    p = binom_upper(a, a + b)
+    return ("fail" if p <= ALPHA and a_us - b_us > FLOOR * out_us else "pass"), p
 
 
 def round_pair(exe_in, exe_out, work, logs, n):
@@ -157,6 +191,8 @@ def main():
     args = sys.argv[1:]
     timing = next((a.split("=", 1)[1] for a in args if a.startswith("--timing=")), None)
     args = [a for a in args if not a.startswith("--timing=")]
+    seed = next((int(a.split("=", 1)[1]) for a in args if a.startswith("--seed=")), None)
+    args = [a for a in args if not a.startswith("--seed=")]
     if timing is None or not (timing == "required" or timing.startswith("skip:")) or len(args) not in (3, 4):
         print(__doc__)
         return 2
@@ -171,16 +207,21 @@ def main():
         print("at least %d rounds" % next(n for n in range(1, 100) if sign_rank(n, ALPHA) >= 1))
         return 2
     fail_at = rounds - k + 1
+    if seed is None:
+        seed = int.from_bytes(os.urandom(4), "big")
+    places = schedule(len(ins), max(rounds, GUARD_ROUNDS), random.Random(seed))
+    rare = {"a": 0, "b": 0, "a_us": 0, "b_us": 0, "out_us": 0, "state": None, "p": 1.0}
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
     timed = timing == "required"
     diffs = {key: [] for key, _, _ in NAMES}
     measured, scopes, bad, n = 0, {"off": 0, "out": 0}, 0, 0
-    print("at most %d rounds, %d code placements, the two builds at the same time in each; timing %s" %
-          (rounds, len(ins), timing), flush=True)
+    print("at most %d rounds, %d code placements each drawn per round (seed %d), the two builds at the same time "
+          "in each; timing %s" % (rounds, len(ins), seed, timing), flush=True)
     while n < (rounds if timed else GUARD_ROUNDS):
-        got = round_pair(ins[n % len(ins)], outs[n % len(outs)], work, logs, n)
+        pi, po = places[n]
+        got = round_pair(ins[pi], outs[po], work, logs, n)
         for name in ("out", "off"):
             if got[name] is None:
                 check(False, "round %d, %s: measured" % (n, name))
@@ -206,11 +247,25 @@ def main():
                 continue
             diffs[key].append(sum(per_role) / len(per_role))
             line.append("%s %+.2f %%" % (key, 100 * (math.exp(diffs[key][-1]) - 1)))
+        rr = {s_: [got[s_]["procs"][r]["rare"] for r in ("host", "member")] for s_ in ("off", "out")}
+        if any(x is None for v in rr.values() for x in v):
+            check(False, "round %d: the rare-step figures (diag-rare) reported by every process" % n)
+        elif n < RARE_ROUNDS:
+            rare["a"] += sum(x["step_heavy40"] for x in rr["off"])
+            rare["b"] += sum(x["step_heavy40"] for x in rr["out"])
+            rare["a_us"] += sum(x["step_heavy40_us"] for x in rr["off"])
+            rare["b_us"] += sum(x["step_heavy40_us"] for x in rr["out"])
+            rare["out_us"] += sum(got["out"]["procs"][r]["step_us"] for r in ("host", "member"))
+            line.append("rare %d against %d (long %d against %d)" % (
+                sum(x["step_heavy40"] for x in rr["off"]), sum(x["step_heavy40"] for x in rr["out"]),
+                sum(x["step_long40"] for x in rr["off"]), sum(x["step_long40"] for x in rr["out"])))
         n += 1
-        print("round %d (placement %d): OFF over compiled out: %s" % (n - 1, (n - 1) % len(ins), ", ".join(line)),
-              flush=True)
+        if timed and n == RARE_ROUNDS:
+            rare["state"], rare["p"] = rare_state(rare["a"], rare["b"], rare["a_us"], rare["b_us"], rare["out_us"])
+        print("round %d (placements OFF %d, compiled out %d): OFF over compiled out: %s" % (
+            n - 1, pi, po, ", ".join(line)), flush=True)
         if timed:
-            states = [decided(diffs[key], rounds, fail_at) for key, _, _ in NAMES]
+            states = [decided(diffs[key], rounds, fail_at) for key, _, _ in NAMES] + [rare["state"]]
             if "fail" in states or all(states):
                 break
     if not check(measured == n and n > 0, "every round measured (%d)" % measured):
@@ -241,6 +296,19 @@ def main():
                  {"fail": "failed", "pass": "cannot fail"}.get(state, "undecided")))
         print("dg-t6a " + line, flush=True)
         check(state == "pass", line)
+    what = "steps of 40 medians and more that used their CPU (pooled over the first %d rounds)" % RARE_ROUNDS
+    if rare["state"] is None:
+        line = "%s: undecided (%d rounds run: another quantity decided the run)" % (what, n)
+        print("dg-t6a " + line, flush=True)
+        check(n < RARE_ROUNDS and any(decided(diffs[key], rounds, fail_at) == "fail" for key, _, _ in NAMES), line)
+    else:
+        line = ("%s: OFF %d (%.0f us) against compiled out %d (%.0f us), P(Binomial) %.2g, excess %.2f %% of the "
+                "steps' time (fails at P <= %g and over %.0f %%: %s)" % (
+                    what, rare["a"], rare["a_us"], rare["b"], rare["b_us"], rare["p"],
+                    100 * (rare["a_us"] - rare["b_us"]) / max(rare["out_us"], 1), ALPHA, 100 * FLOOR,
+                    "failed" if rare["state"] == "fail" else "passed"))
+        print("dg-t6a " + line, flush=True)
+        check(rare["state"] == "pass", line)
     return check.result("diag_off_cost", logs)
 
 

@@ -67,10 +67,55 @@ const char *gzp_test_checker(void)
 #endif
 }
 
+/* DG-T6a's rare-step quantity: per step, the CPU time the stepping thread
+ * used since the previous step ended (the step and what ran between), read
+ * after the step's end stamp, so outside its timed window and the same in
+ * both builds. A step the scheduler preempted is long in wall time with
+ * little CPU; a step a hook made dearer is long with its CPU. At the
+ * process's end it prints, for the steps of 40 medians and more, how many
+ * used CPU for at least half their wall time, and their time. */
+static uint32_t step_cpu[DUR_KEEP];
+static _Thread_local uint64_t step_cpu_last;
+static uint64_t thread_cpu_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+static void rare_print(void)
+{
+    uint64_t q50 = gzp_test_dur_quantile(GZP_TD_STEP, 0.5), n = dur_n[GZP_TD_STEP], kept, longs = 0, heavy = 0;
+    uint64_t heavy_ns = 0;
+    kept = n < DUR_KEEP ? n : DUR_KEEP;
+    for (uint64_t i = 0; q50 && i < kept; i++) {
+        uint64_t d = dur[GZP_TD_STEP][i];
+        if (d < 40 * q50) continue;
+        longs++;
+        if (2 * (uint64_t)step_cpu[i] >= d) {
+            heavy++;
+            heavy_ns += d;
+        }
+    }
+    printf("diag-rare step_n=%llu step_long40=%llu step_heavy40=%llu step_heavy40_us=%llu\n", (unsigned long long)n,
+           (unsigned long long)longs, (unsigned long long)heavy, (unsigned long long)(heavy_ns / 1000));
+    fflush(stdout);
+}
+
 void gzp_test_dur_add(int kind, uint64_t ns)
 {
     if (kind < 0 || kind >= GZP_TD__N) return;
-    if (kind == GZP_TD_STEP && !cpu0) cpu0 = cpu_now();
+    if (kind == GZP_TD_STEP) {
+        uint64_t c = thread_cpu_now();
+        if (!cpu0) {
+            cpu0 = cpu_now();
+            atexit(rare_print);
+        }
+        if (dur_n[kind] < DUR_KEEP) {
+            uint64_t d = step_cpu_last ? c - step_cpu_last : 0;
+            step_cpu[dur_n[kind]] = d > UINT32_MAX ? UINT32_MAX : (uint32_t)d;
+        }
+        step_cpu_last = c;
+    }
     if (dur_n[kind] < DUR_KEEP) dur[kind][dur_n[kind]] = ns > UINT32_MAX ? UINT32_MAX : (uint32_t)ns;
     dur_n[kind]++;
 }
