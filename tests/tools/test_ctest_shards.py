@@ -206,7 +206,9 @@ def test_committed():
               "%s: a shard \"serial\" exactly where --serial picks a test" % job)
         if config.startswith("clang"):
             agg = jobs.get("clang", "")
-            check('[ "$#" -eq %d ]' % n in agg, "ci.yml: clang's aggregator wants %d shard lists" % n)
+            entry = re.search(r"\n          - name: [^\n]+\n            config: %s\n            shards: (\d+)\n" % config, agg)
+            check('[ "$#" -eq "$SHARDS" ]' in agg and "SHARDS: ${{ matrix.shards }}" in agg and entry is not None
+                  and int(entry.group(1)) == n, "ci.yml: clang's aggregator wants %d shard lists for %s" % (n, config))
             check(job in agg.split("\n    needs:")[1].split("\n")[0], "ci.yml: clang's aggregator needs %s" % job)
         lim = re.search(r"\n    timeout-minutes: (\d+)\n", block)
         limit = int(lim.group(1)) if lim else 0
