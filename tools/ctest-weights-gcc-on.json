@@ -277,6 +277,7 @@
   "program_funding_package": 1,
   "program_host_funds": 1,
   "program_idle_lock": 26,
+  "program_j1_release": 460,
   "program_journal_kill": 445,
   "program_journal_powercut": 219,
   "program_journal_restore": 60,
