@@ -4,6 +4,7 @@
 #include "diag_chain.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include "diag_exec.h"
@@ -170,14 +171,23 @@ static pthread_mutex_t early_mu = PTHREAD_MUTEX_INITIALIZER;
 static http_rec_t early[GZPC_EARLY_CAP];
 static size_t early_n;
 static uint64_t early_lost;
-static int early_sealed;
+static _Atomic int early_sealed; /* set under early_mu; read without it by t_request */
 
 static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *buf, size_t cap, gz_http_response *resp)
 {
+    GZD_HOOK_SCOPE();
     gzpc_http_t *t = ctx;
-    uint64_t t0 = t->inner.now_ms(t->inner.ctx);
-    gz_http_result r = t->inner.request(t->inner.ctx, req, buf, cap, resp);
-    uint64_t t1 = t->inner.now_ms(t->inner.ctx);
+    gz_http_result r;
+    if (!gzd_on() && atomic_load_explicit(&early_sealed, memory_order_relaxed)) {
+        /* The mode decided off: the request and its call number (every request has
+         * one, so a later record's stays right), no clock read, no record (DG-T6a). */
+        GZD_INNER(r = t->inner.request(t->inner.ctx, req, buf, cap, resp));
+        (void)__atomic_add_fetch(&t->calls, 1, __ATOMIC_RELAXED);
+        return r;
+    }
+    uint64_t t0, t1;
+    GZD_INNER(t0 = t->inner.now_ms(t->inner.ctx); r = t->inner.request(t->inner.ctx, req, buf, cap, resp);
+              t1 = t->inner.now_ms(t->inner.ctx));
     http_rec_t h;
     memset(&h, 0, sizeof h);
     h.client = t->client;
@@ -221,6 +231,7 @@ static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *
 
 uint64_t gzpc_early_end(void)
 {
+    GZD_HOOK_SCOPE();
     pthread_mutex_lock(&early_mu);
     for (size_t i = 0; i < early_n; i++)
         http_write(&early[i]); /* nothing if the mode is off */
@@ -228,7 +239,7 @@ uint64_t gzpc_early_end(void)
     memset(early, 0, sizeof early);
     early_n = 0;
     early_lost = 0;
-    early_sealed = 1;
+    atomic_store_explicit(&early_sealed, 1, memory_order_relaxed);
     pthread_mutex_unlock(&early_mu);
     return lost;
 }
@@ -239,30 +250,36 @@ void gzpc_test_early_reset(void)
     pthread_mutex_lock(&early_mu);
     early_n = 0;
     early_lost = 0;
-    early_sealed = 0;
+    atomic_store_explicit(&early_sealed, 0, memory_order_relaxed);
     pthread_mutex_unlock(&early_mu);
 }
 #endif
 
 static uint64_t t_now(void *ctx)
 {
+    GZD_HOOK_SCOPE();
     gzpc_http_t *t = ctx;
-    return t->inner.now_ms(t->inner.ctx);
+    uint64_t now;
+    GZD_INNER(now = t->inner.now_ms(t->inner.ctx));
+    return now;
 }
 static void t_sleep(void *ctx, uint32_t ms)
 {
+    GZD_HOOK_SCOPE();
     gzpc_http_t *t = ctx;
-    t->inner.sleep_ms(t->inner.ctx, ms);
+    GZD_INNER(t->inner.sleep_ms(t->inner.ctx, ms));
 }
 
 void gzpc_http_set_servers(gzpc_http_t *t, const char *const *bases, size_t n)
 {
+    GZD_HOOK_SCOPE();
     t->bases = bases;
     t->n_bases = n;
 }
 
 void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *out)
 {
+    GZD_HOOK_SCOPE();
     t->inner = *inner;
     t->client = client;
     t->bases = NULL;
@@ -402,6 +419,16 @@ static int skip(size_t n, size_t *at, uint64_t k)
 
 uint64_t gzpc_vsize(const uint8_t *t, size_t n)
 {
+    /* chain.broadcast's vsize, computed by the caller for the hook: only
+     * while entries are made (DG-T6a: a parse with the mode off is OFF work). */
+    GZD_HOOK_OUT(((void)t, (void)n, 0));
+    if (!gzd_on())
+        return 0;
+    return gzpc_tx_vsize(t, n);
+}
+
+uint64_t gzpc_tx_vsize(const uint8_t *t, size_t n)
+{
     size_t at = 4, wstart = 0, wend = 0;
     uint64_t nin, nout, k;
     if (!t || n < 10)
@@ -523,7 +550,11 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
 
 static gzd_ref_t cmd_step;
 
-void gzpc_note_command_step(gzd_ref_t step) { cmd_step = step; }
+void gzpc_note_command_step(gzd_ref_t step)
+{
+    GZD_HOOK_SCOPE();
+    cmd_step = step;
+}
 
 gzd_ref_t gzpc_take_command_step(void)
 {
@@ -533,7 +564,11 @@ gzd_ref_t gzpc_take_command_step(void)
     return r;
 }
 
-gzd_ref_t gzpc_peek_command_step(void) { return cmd_step; }
+gzd_ref_t gzpc_peek_command_step(void)
+{
+    GZD_HOOK_SCOPE();
+    return cmd_step;
+}
 
 /* The server writes a held call's answer later, in its own dispatch: the
  * step is kept by the call's handle until then (the loop thread only). */

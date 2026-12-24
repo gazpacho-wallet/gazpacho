@@ -6,12 +6,13 @@ exchange test pings over loopback; at their stop (SIGTERM) each prints its
 "diag-overhead" line (test builds, executor.c): the steps and their time
 with their hooks, the journal appends and their time with their syncs and
 hooks, the journal table's syncs and their time, and the trace records made.
-The two processes' figures are summed.
+The two processes' figures are summed. Each also prints its "diag-quantiles"
+(the median of each duration, ns) and "diag-off-work" (DG-T6a's
+deterministic guard: hook scopes, and the work counted in them with the mode
+off) lines, kept per process under "procs".
 
-paired() compares a build or mode with a reference measured in the same
-rounds, interleaved: the median of the per-round ratios, and the noise band,
-the larger of 1 % and three standard errors of that median (from the
-spread of the per-round ratios, so a load that moves both alike cancels).
+sign_bound() is DG-T6a's decision: a distribution-free confidence bound on
+the median of per-round paired differences (diag_off_cost.py).
 """
 import math
 import os
@@ -25,41 +26,57 @@ from gzp_harness import Proc, kill_all
 
 PINGS = 200
 COMMON = ["--no-chain", "--no-interface", "--handshake-ms", "3000", "--recv-ms", "3000", "--send-ms", "3000",
-          "--reconnect-ms", "100", "--max-per-address", "0", "--test-pings", str(PINGS), "--test-ping-ms", "5"]
+          "--reconnect-ms", "100", "--max-per-address", "0"]
 LINE = (r"diag-overhead steps=(\d+) step_us=(\d+) saves=(\d+) save_us=(\d+) syncs=(\d+) sync_us=(\d+)"
         r" entries=(\d+)")
 KEYS = ("steps", "step_us", "saves", "save_us", "syncs", "sync_us", "entries")
-FLOOR = 0.01  # the band's floor: 1 %
+# DG-T6a's per-process figures (test builds, executor.c): quantiles of each
+# duration in ns, and the deterministic guard's counts.
+QLINE = r"diag-quantiles ((?:\w+=\d+ ?)+)"
+BLINE = r"diag-build checker=(\w+)"
+WLINE = r"diag-off-work ((?:\w+=\d+ ?)+)first=(\S+) first_both=(\S+)"
 
 
-def run_pings(exe, work, logs, mode, tag):
+# DG-T6a's per-process location of each quantity (ns): the median, which a
+# step the scheduler preempted does not move.
+LOCATION = {"step": lambda p: p["q"] and p["q"]["step_q50"], "save": lambda p: p["q"] and p["q"]["save_q50"],
+            "sync": lambda p: p["q"] and p["q"]["sync_q50"]}
+
+
+def _fields(text):
+    return {k: int(v) for k, v in (f.split("=") for f in text.split())}
+
+
+def run_pings(exe, work, logs, mode, tag, pings=PINGS, ping_ms=5):
     """{'step': us per step, 'save': us per append, 'sync': us per sync,
     'entries_per_step', plus the raw sums}, or None if the run did not
     measure (too few steps, appends or syncs, or a process missing)."""
     hdir, mdir = os.path.join(work, tag + "-h"), os.path.join(work, tag + "-m")
+    common = COMMON + ["--test-pings", str(pings), "--test-ping-ms", str(ping_ms)]
     procs = []
     try:
         h = Proc(tag + "-host", [exe, "--data-dir", hdir, "--role", "host", "--listen", "127.0.0.1:0", "--name", "h",
-                                 "--diagnostics=" + mode] + COMMON, logs)
+                                 "--diagnostics=" + mode] + common, logs)
         procs.append(h)
         k = h.wait_for(r"host key=([0-9a-f]{66})")
         port = h.wait_for(r"listening address=127\.0\.0\.1:(\d+)")
         if not k or not port:
             return None
         m = Proc(tag + "-member", [exe, "--data-dir", mdir, "--role", "member", "--name", "m", "--connect",
-                                   "%s@127.0.0.1:%s" % (k.group(1), port.group(1)), "--diagnostics=" + mode] + COMMON,
+                                   "%s@127.0.0.1:%s" % (k.group(1), port.group(1)), "--diagnostics=" + mode] + common,
                  logs)
         procs.append(m)
         # The first side to finish its pings says so and closes the link,
         # which ends the other's; either line ends the workload.
-        end = time.time() + 60
+        end = time.time() + 60 + pings * ping_ms / 1000
         while not (h.find(r"pings-done")[1] or m.find(r"pings-done")[1]):
             if time.time() > end:
                 return None
             time.sleep(0.05)
         time.sleep(0.5)
         tot = dict.fromkeys(KEYS, 0)
-        for p in (m, h):
+        procs_figs = {}
+        for role, p in (("member", m), ("host", h)):
             p.p.send_signal(signal.SIGTERM)
             p.exit_code(30)
             o = p.find(LINE)[1]
@@ -67,6 +84,9 @@ def run_pings(exe, work, logs, mode, tag):
                 return None
             for i, key in enumerate(KEYS):
                 tot[key] += int(o.group(i + 1))
+            q, w, b = p.find(QLINE)[1], p.find(WLINE)[1], p.find(BLINE)[1]
+            procs_figs[role] = {"q": _fields(q.group(1)) if q else None, "checker": b.group(1) if b else None,
+                                "work": dict(_fields(w.group(1)), first=w.group(2), first_both=w.group(3)) if w else None}
         if tot["steps"] < 100 or tot["saves"] < 20 or tot["syncs"] < 20:
             return None
         r = dict(tot)
@@ -74,6 +94,7 @@ def run_pings(exe, work, logs, mode, tag):
         r["save"] = tot["save_us"] / tot["saves"]
         r["sync"] = tot["sync_us"] / tot["syncs"]
         r["entries_per_step"] = tot["entries"] / tot["steps"]
+        r["procs"] = procs_figs
         return r
     finally:
         kill_all(procs)
@@ -81,15 +102,28 @@ def run_pings(exe, work, logs, mode, tag):
         shutil.rmtree(mdir, ignore_errors=True)
 
 
-def paired(ref, test):
-    """ref, test: per-round values of the same rounds. Returns (median of
-    ref, median of test, the median per-round excess of test over ref as a
-    fraction, the noise band as a fraction)."""
-    ratios = [t / r for r, t in zip(ref, test) if r > 0]
-    excess = statistics.median(ratios) - 1.0
-    sd = statistics.stdev(ratios) if len(ratios) > 1 else float("inf")
-    se_median = 1.2533 * sd / math.sqrt(len(ratios))  # the standard error of a median
-    return statistics.median(ref), statistics.median(test), excess, max(FLOOR, 3.0 * se_median)
+def sign_rank(n, alpha):
+    """The largest k with P(Binomial(n, 1/2) <= k - 1) <= alpha (0 if none):
+    the k-th smallest of n independent paired differences is a lower
+    confidence bound, at 1 - alpha, of their median (the sign test), and the
+    k-th largest an upper one. Distribution-free: no normal noise assumed."""
+    c, k = 0.0, 0
+    while k <= n:
+        c += math.comb(n, k) / 2 ** n
+        if c > alpha:
+            return k
+        k += 1
+    return n
+
+
+def sign_bound(diffs, alpha):
+    """(k, the median, the lower bound, the upper bound) of the per-round
+    differences, at 1 - alpha each (sign_rank)."""
+    d = sorted(diffs)
+    k = sign_rank(len(d), alpha)
+    if k == 0:
+        return 0, statistics.median(d), float("-inf"), float("inf")
+    return k, statistics.median(d), d[k - 1], d[len(d) - k]
 
 
 def wanted(line):

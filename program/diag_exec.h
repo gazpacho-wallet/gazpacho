@@ -53,7 +53,8 @@ void gzpd_reset(gzpd_exec_t *d);
 void gzpd_tree_wrap(gzpd_exec_t *d, const gz_tree_crypto_t *inner, gz_tree_crypto_t *out);
 /* The per-step hooks and the synchronous ports' hooks are inline: with the
  * mode OFF each is one branch and no call (DG-T6a); the _on functions
- * (diag_exec.c) make the entries. */
+ * (diag_exec.c) make the entries. Each opens with GZD_HOOK_OUT (diag.h):
+ * compiled out it returns there; in test builds it is the guard's scope. */
 void gzpd_step_begin_on(gzpd_exec_t *d, const gz_event_t *ev);
 void gzpd_step_end_on(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list, int gate, unsigned area);
 void gzpd_random_on(gzpd_exec_t *d, int secret, size_t len);
@@ -62,35 +63,30 @@ void gzpd_crypto_on(gzpd_exec_t *d, int op, int key_role, uint32_t epoch, uint32
 /* B1, B2: before gz_node_handle (ev) or gz_node_start (ev NULL). */
 static inline void gzpd_step_begin(gzpd_exec_t *d, const gz_event_t *ev)
 {
-#ifdef GZP_DIAG_OUT
-    (void)d;
-    (void)ev;
-#else
+    GZD_HOOK_OUT();
     if (gzd_on()) {
         gzpd_step_begin_on(d, ev);
         return;
     }
     d->step = (gzd_ref_t){0, 0};
     d->root = (gzd_ref_t){0, 0}; /* a root causes the one step it brought */
-#endif
 }
 /* After the node returns: engine.step_end, and engine.action per action on GZ_OK. */
 static inline void gzpd_step_end(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list, int gate,
                                  unsigned area)
 {
-#ifdef GZP_DIAG_OUT
-    (void)d;
-    (void)st;
-    (void)list;
-    (void)gate;
-    (void)area;
-#else
+    GZD_HOOK_OUT();
+#ifdef GZPD_TEST_STEP_END_WORK
+    GZPD_TEST_STEP_END_WORK; /* DG-T6a's negative test only (test_off_work.c): work placed in this hook */
+#endif
+#ifdef GZP_TEST_INJECT
+    gzp_test_inject(); /* DG-T6a's catch table only (GZ_DIAG_OFF_COST_INJECT): a deliberate OFF cost */
+#endif
     if (!d->step.seq && !d->act_n) { /* no entry this step, and act[] all zero */
         d->step_end = (gzd_ref_t){0, 0};
         return;
     }
     gzpd_step_end_on(d, st, list, gate, area);
-#endif
 }
 /* B3: around gz_runner_submit. */
 void gzpd_submit_begin(gzpd_exec_t *d);
@@ -116,14 +112,17 @@ void gzpd_replay(gzpd_exec_t *d, int event, uint64_t pass, const gz_stored_batch
 /* B5 to B10. */
 static inline void gzpd_random(gzpd_exec_t *d, int secret, size_t len)
 {
+    GZD_HOOK_OUT();
     if (gzd_on()) gzpd_random_on(d, secret, len);
 }
 static inline void gzpd_key(gzpd_exec_t *d, int op, int has_epoch, uint32_t epoch, uint32_t index, int given)
 {
+    GZD_HOOK_OUT();
     if (gzd_on()) gzpd_key_on(d, op, has_epoch, epoch, index, given);
 }
 static inline void gzpd_crypto(gzpd_exec_t *d, int op, int key_role, uint32_t epoch, uint32_t index, int ok)
 {
+    GZD_HOOK_OUT();
     if (gzd_on()) gzpd_crypto_on(d, op, key_role, epoch, index, ok);
 }
 void gzpd_tree_import(gzpd_exec_t *d, int ok);
