@@ -56,8 +56,11 @@ j1-load-not-before	core/node/chanpart.c	        if (was && was->released) return
 j1-load-flag-alone	core/node/chanpart.c	    } else if (flags & GZ_CHE_REC_J1) {\n        return GZ_ERR_CORRUPT;   /* RULE-J1:FLAG_NEEDS_RECORD */	    } else if (0) {\n        return GZ_ERR_CORRUPT;   /* RULE-J1:FLAG_NEEDS_RECORD */
 # untested j1-load-same-batch: killed by program_j1_release step 4 "ladder-alone"
 j1-load-same-batch	core/node/chanpart.c	    return P(c)->j1_pend ? GZ_ERR_CORRUPT : GZ_OK;   /* RULE-J1:SAME_BATCH */	    return GZ_OK;   /* RULE-J1:SAME_BATCH */
-# untested j1-load-one-pending: killed by program_j1_release step 4 "ladder-twice"
+# equivalent j1-load-one-pending: unreachable: chp_load refuses any record but a channel snapshot while a ladder
+# is pending (RULE-J1:NOTHING_BETWEEN, mutant j1-load-between), before load_j1; kept for any later caller
 j1-load-one-pending	core/node/chanpart.c	    if (p->j1_pend) return GZ_ERR_CORRUPT;   /* RULE-J1:ONE_PENDING */	    if (0) return GZ_ERR_CORRUPT;   /* RULE-J1:ONE_PENDING */
+# untested j1-load-between: killed by program_j1_release step 4 "between" (a second ladder still meets ONE_PENDING)
+j1-load-between	core/node/chanpart.c	    if (P(c)->j1_pend && !chan_snap_type(rec->type)) return GZ_ERR_CORRUPT;   /* RULE-J1:NOTHING_BETWEEN */	    if (0) return GZ_ERR_CORRUPT;   /* RULE-J1:NOTHING_BETWEEN */
 # untested j1-load-checks: killed by program_j1_release step 4 "other-n", "other-index", "other-hash", "rung-byte"
 j1-load-checks	core/node/chanpart.c	        if (pre_ce1 || !j1_check(c, k, J1_LOAD(p), &k->snap)) return GZ_ERR_CORRUPT;	        if (pre_ce1) return GZ_ERR_CORRUPT;
 # untested j1-rung-signed: killed by program_j1_release step 4 "rung-byte", "rung-sig"

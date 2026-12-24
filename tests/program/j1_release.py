@@ -20,7 +20,8 @@ both ends of both channels agree, every sat accounted for.
    fulfil gone), then SIGKILL (--test-kill-at K) and a power cut
    (--test-power-cut-at K) before every storage write, sync and rename of a
    payee started anew and paid, K = 1, 2, ... until a run is paid without
-   being stopped. After each stop the payee starts again with no hook: the
+   being stopped (the start's own calls, before the payee connects, four at
+   a time: journal_kill.py runs each of those). After each stop the payee starts again with no hook: the
    invariant above holds, and the payment arrives. The sweep must have
    stopped the payee both before the ladder's batch was durable and after it.
 3. A failing journal write (--test-storage-fail-at K) and a failing sync
@@ -52,14 +53,16 @@ from gzp_harness import Checks, Proc, cmd, dump_journal, kill_all, peer_id  # no
 from journal_sparse import enc_tlv, tlv  # noqa: E402
 
 check = Checks()
-FUND = 300000
-AMOUNT = 20000                     # far above the trim line: every release carries a ladder
+FUND = 900000                      # the payer's opening balance: 150 payments; the sweeps take about 120
+AMOUNT = 6000                      # far above the trim line, below UNPROTECTED_MAX (9,000 here): every release
+                                   # carries a ladder and waits for no copy
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
 REC_J1 = 0x00050020                # spec/journal.md 9.2a release_ladder
 REC_S4_TYPE = 0x0005000e           # chanpart.c rec_type: the channel record of a batch with S4
 F_S4, F_J1 = 0x10, 0x40            # gazpacho/channel_engine.h GZ_CHE_REC_S4, GZ_CHE_REC_J1
 EXIT_VERSION = 9                   # program/gzp.h GZP_EXIT_VERSION
 CHAN_SNAP = set(range(0x00050006, 0x00050016, 2))
+COARSE = 4                         # the sweeps' step through the start's own storage calls
 
 
 def flags_of(f):
@@ -245,9 +248,9 @@ def run(exe, work, logs, procs, step):
     def dump(folder):
         return dump_journal(os.path.join(work, folder), exe)
 
-    def invariant(why):
+    def invariant(why, journal=None):
         """The payee stopped: its journal's releases each with their ladder, and the payee paid once per ladder."""
-        rel, lads, bad = ladders(dump("payee"))
+        rel, lads, bad = ladders(journal if journal is not None else dump("payee"))
         check(not bad, "%s: every release with its ladder, just before it (%s)" % (why, bad[:3]))
         check(rel == len(lads), "%s: as many ladders as releases (%d, %d)" % (why, len(lads), rel))
         return rel, lads
@@ -287,7 +290,9 @@ def run(exe, work, logs, procs, step):
     def stopped_run(name, hook, dies=None):
         """The payee started with `hook` and paid; it may stop. Then started with no hook: the invariant, and every
         payment arrived. Returns how the run ended: 'none' (paid, never stopped), 'early' (stopped before it was
-        asked to pay), 'before' (stopped before this payment's ladder was durable), 'after' (after)."""
+        asked to pay), 'before' (stopped before this payment's ladder was durable), 'after' (after), 'refused' (a
+        failed write: the node restarted from its storage and took no payment), 'restarted' (a failed write after the
+        payment was asked: the node restarted from its storage, and was paid after)."""
         state["pb"].stop()
         state["pb"] = p = member_proc("payee-%s" % name, "payee", hook, wait=False)
         m = p.wait_for(r"connected peer=%s|test-kill before=\S+" % peer_id(hkey), timeout=30)
@@ -297,8 +302,21 @@ def run(exe, work, logs, procs, step):
                 asked = ask()
             except (BrokenPipeError, OSError):
                 asked = False
-        code = p.exit_code(20) if p.p.poll() is not None or not asked else None
-        if code is None:
+        refused = False
+        if not asked and p.p.poll() is None and m is not None and m.group(0).startswith("connected"):
+            # alive and connected, and still no payment: a failed write the node refused on (it restarts from its
+            # storage and takes no payment), or not a fault the hook made (the payer short of funds?)
+            refused = p.wait_for(r"fatal why=storage-failed", timeout=0) is not None
+        if refused:
+            p.stop()
+        elif not asked and p.p.poll() is None and m is not None and m.group(0).startswith("connected"):
+            p.stop()
+            check(False, "%s: the payment is asked for (the payer holds %s)" % (name, balances()[0]))
+            return "error"
+        code = p.exit_code(20) if (p.p.poll() is not None or not asked) and not refused else None
+        if refused:
+            alive = True
+        elif code is None:
             end = time.time() + 30
             while time.time() < end and p.p.poll() is None:
                 got = balances()
@@ -309,8 +327,24 @@ def run(exe, work, logs, procs, step):
             p.stop()
         else:
             alive = False
-        rel_stop, _ = invariant("%s (as stopped)" % name)
-        how = "none" if alive else ("early" if not asked else ("after" if rel_stop > state["paid"] else "before"))
+        jn = dump("payee")
+        rel_stop, _ = invariant("%s (as stopped)" % name, jn)
+        # a failed write (--test-storage-fail-at, --test-sync-fail-at): its batch's seq, the incarnation it ended
+        # (the node restarts from its storage in the same process), and that incarnation's batches
+        failed = p.wait_for(r"save-failed seq=(\d+)", timeout=0)
+        ended = p.wait_for(r"fatal why=storage-failed incarnation=(\d+)", timeout=0)
+        first = p.wait_for(r"ready incarnation=(\d+)", timeout=0)
+        inc = int(ended.group(1)) if ended else (int(first.group(1)) if first else None)
+        state["last"] = {"failed": int(failed.group(1)) if failed and ended else None,
+                         "batches": {e[2]: tuple(t for t, _ in e[3]) for e in jn if e[0] == "BTCH" and e[1] == inc}}
+        if refused:
+            how = "refused"
+            check(rel_stop == state["paid"], "%s: the failed write took no release (%d, %d)"
+                  % (name, rel_stop, state["paid"]))
+        else:
+            how = "none" if alive else ("early" if not asked else ("after" if rel_stop > state["paid"] else "before"))
+            if how == "none" and state["last"]["failed"] is not None:
+                how = "restarted"
         if dies is not None:
             check(not alive, "%s: the payee stops at the hook" % name)
         state["pb"] = member_proc("payee-%s-again" % name, "payee")
@@ -323,8 +357,6 @@ def run(exe, work, logs, procs, step):
         state["pb"].stop()
         rel, lads = invariant("%s (after the start)" % name)
         check(rel == state["paid"], "%s: one release and one ladder per payment (%d, %d)" % (name, rel, state["paid"]))
-        state["pb"] = member_proc("payee-%s-next" % name, "payee")
-        settled(30)
         kinds.setdefault(hook[0] if hook else "", []).append(how)
         return how
 
@@ -339,11 +371,23 @@ def run(exe, work, logs, procs, step):
     check(how == "after", "2: stopped once the fulfil is gone, its ladder already durable (%s)" % how)
 
     def sweep(hook, limit):
-        k, seen = 0, []
+        """K = 1, 2, ... until a run is paid unstopped. The start's own storage calls (stopped before the payee
+        connects: 'early'; tests/program/journal_kill.py runs every one of them) are passed COARSE at a time;
+        from the first run that connects, back COARSE - 1 and every step-th K from there."""
+        k, seen, coarse = 0, [], True
+        state["runs"] = {}
         while k < limit:
-            k += step
+            k += COARSE if coarse else step
             how = stopped_run("%s-%d" % (hook.strip("-"), k), [hook, str(k)])
+            print("sweep %s K=%d: %s" % (hook, k, how))
             seen.append(how)
+            state["runs"][k] = dict(state["last"], how=how)
+            if how == "error":
+                break
+            if coarse and how != "early":
+                coarse = False
+                k -= COARSE
+                continue
             if how == "none":
                 break
         return seen
@@ -357,6 +401,25 @@ def run(exe, work, logs, procs, step):
     for hook in ("--test-storage-fail-at", "--test-sync-fail-at"):
         seen = sweep(hook, 200)
         check("none" in seen, "3 %s: the sweep reaches a run with no fault left (%d runs)" % (hook, len(seen)))
+        check("refused" in seen, "3 %s: a failed write takes no payment (%s)" % (hook, sorted(set(seen))))
+        # the release batch's own write failed: the unstopped run's release is its R-th batch; run K = R failed at
+        # seq R after the same R - 1 batches and was paid once after it. A failed append leaves no batch R: no
+        # ladder, no release. A failed sync may leave batch R whole on the disk (written, its durability not
+        # confirmed; nothing sent): then it is the clean run's release batch, ladder and release together.
+        runs = state["runs"]
+        clean = runs[max(runs)]
+        rs = [q for q, ts in clean["batches"].items() if REC_J1 in ts]
+        r = rs[0] if len(rs) == 1 else None
+        hit = runs.get(r) if r is not None else None
+        check(clean["how"] == "none" and r is not None and hit is not None and hit["failed"] == r and
+              hit["how"] == "restarted" and
+              all(hit["batches"].get(q) == clean["batches"].get(q) for q in range(1, r)) and
+              not any(REC_J1 in ts for q, ts in hit["batches"].items() if q != r) and
+              (hit["batches"].get(r) is None or
+               (hook == "--test-sync-fail-at" and hit["batches"].get(r) == clean["batches"].get(r))),
+              "3 %s: the release batch's write failed (K=%s): its ladder and release kept whole or neither, paid once "
+              "after the restart (%s)"
+              % (hook, r, None if hit is None else (hit["failed"], hit["how"], sorted(hit["batches"]))))
 
     # 4. replay
     state["pb"].stop()
@@ -405,6 +468,10 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
         ("s4-without-ladder", one(s4), "corrupt"),
         ("reordered", one(s4, rb[i_j1]), "corrupt"),
         ("ladder-twice", one(rb[i_j1], rb[i_j1], s4), "corrupt"),
+        # a second ladder must not replace the first: a wrong one, then the right one, is refused too
+        ("ladder-twice-other", one(with_(f10=u64(int.from_bytes(j1[10], "big") + 1)), rb[i_j1], s4), "corrupt"),
+        # nothing between a ladder and its channel record: the batch's next record moved between them
+        ("between", [before + [rb[i_j1]] + after[:1] + [s4] + after[1:]] if after else [], "corrupt"),
         ("replayed", [whole, whole], "corrupt"),
         ("rung-byte", one(with_(f16=enc_rungs([flip(rs[0], len(rs[0]) // 2)] + rs[1:])), s4), "corrupt"),
         ("rung-sig", one(with_(f16=enc_rungs(rs[:-1] + [flip(rs[-1], 100)])), s4), "corrupt"),

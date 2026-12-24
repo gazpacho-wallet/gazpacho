@@ -4312,7 +4312,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     gz_node_t *c = e;
     (void)at;
     /* J-1, rule 3: nothing between a release_ladder and its channel record */
-    if (P(c)->j1_pend && !chan_snap_type(rec->type)) return GZ_ERR_CORRUPT;
+    if (P(c)->j1_pend && !chan_snap_type(rec->type)) return GZ_ERR_CORRUPT;   /* RULE-J1:NOTHING_BETWEEN */
     if (rec->type == CHP_REC_J1) return load_j1(c, rec);
     if (rec->type == CHP_REC_OPEN) return load_open(c, rec);
     if (rec->type == CHP_REC_INDEX) return load_index(c, rec);
