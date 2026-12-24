@@ -90,12 +90,14 @@ static void test_dates(void)
     uint32_t due = 0, ab = 0;
     gz_xq_consts_signet(&K);
     CHECK(K.A == 6 && K.M_lag == 2 && K.M_safe == 6 && K.answer == 144 && K.prefreeze_s == 60);
+    /* Kills s3q-ask-by-no-lag */
     CHECK(ask_by_d2() == E - 42);                           /* close_ask_by = host_force_by - M_lag */
     CHECK(gz_xq_ask_by(1, &K, &ab) == GZ_XQ_ARGUMENT);      /* no wrap */
     CHECK(gz_xq_ask_by(2, &K, &ab) == GZ_XQ_OK && ab == 0);
     memset(&q, 0, sizeof q);
     CHECK(gz_xq_answer_due(&q, &K, &due) == GZ_XQ_NO_DATE);
     asked(&q, 900, 1000);
+    /* Kills s3q-due-cab-minus-1 s3q-due-from-t-req s3q-due-no-margin */
     CHECK(gz_xq_answer_due(&q, &K, &due) == GZ_XQ_OK && due == 1000 + 144 + 2 + 6);   /* from T_sent, not T_req */
     q.t_sent = UINT32_MAX - 151;
     CHECK(gz_xq_answer_due(&q, &K, &due) == GZ_XQ_ARGUMENT);
@@ -114,18 +116,23 @@ static void test_ask_offer(void)
     uint32_t ab = ask_by_d2();
     memset(&q, 0, sizeof q);
     in = person(ab + 1);
+    /* Kills s3q-ask-late-never */
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_LATE && !q.saved && gz_xq_may_update(&q));
     CHECK(gz_xq_send(&q, &K, ab + 1, 1) == GZ_XQ_SEND_NONE);                 /* nothing saved, nothing sent */
     in = person(ab);
     in.stake = 0;
+    /* Kills s3q-ask-late-at-edge s3q-ask-no-stake */
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_NO_STAKE && !q.saved);
     in = person(ab);
     in.close_held = 1;
+    /* Kills s3q-ask-close-held */
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_CLOSE_HELD && !q.saved);
     in = person(ab);
+    /* Kills s3q-accepted-before-save */
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_SAVE && q.saved && q.t_req == ab && q.origin == GZ_XQ_PERSON);
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_HELD);
     in = person(ab - 5);
+    /* Kills s3q-t-req-moved */
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_HELD && q.t_req == ab);       /* T_req never moves */
     in.origin = 3;
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_BAD);
@@ -141,12 +148,15 @@ static void test_prefreeze(void)
     CHECK(gz_xq_may_update(&q) && gz_xq_close_check(&q) == 0);
     in.in_flight = 2;
     in.waited_s = 0;
+    /* Kills s3q-prefreeze-off s3q-prefreeze-payments-go-on */
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_WAIT && !q.saved && !gz_xq_may_update(&q));   /* no payment added */
     CHECK(gz_xq_close_check(&q) == 0);                                       /* not saved yet */
     in.waited_s = 59;
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_WAIT && !q.saved);
     in.waited_s = 60;                                                        /* never past PREFREEZE_S */
+    /* Kills s3q-prefreeze-unbounded */
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_SAVE && q.saved && q.t_req == 5000);
+    /* Kills s3q-close-check-ready */
     CHECK(!gz_xq_may_update(&q) && gz_xq_close_check(&q) == GZ_XQ_CLOSE_NOT_READY && GZ_XQ_CLOSE_NOT_READY == 138);
     /* they settled in time */
     memset(&q, 0, sizeof q);
@@ -177,24 +187,29 @@ static void test_kill_points(void)
     in.in_flight = 0;
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_SAVE);
     gz_xq_abandon(&q);                                                       /* the save failed: no request */
+    /* Kills s3q-abandon-keeps */
     CHECK(!q.saved && gz_xq_may_update(&q) && gz_xq_close_check(&q) == 0 && gz_xq_send(&q, &K, 3001, 1) == GZ_XQ_SEND_NONE);
     /* K-M2: request_saved on disk, killed before request_delivered */
     memset(&q, 0, sizeof q);
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_SAVE);
     n = gz_xq_encode(&q, rec, sizeof rec);
     CHECK(n == 8 && gz_xq_decode(rec, n, &back) == 1 && back.saved && back.t_req == 3000 && !back.delivered);
+    /* Kills s3q-t-sent-not-live */
     CHECK(gz_xq_send(&back, &K, 3010, 0) == GZ_XQ_SEND_NOT_LIVE && !back.delivered);    /* no live connection */
     CHECK(gz_xq_send(&back, &K, 3020, 1) == GZ_XQ_SEND_SAVE_FIRST && back.t_sent == 3020 && back.t_req == 3000);
     /* K-M3: request_delivered on disk, killed before the bytes left */
     n = gz_xq_encode(&back, rec, sizeof rec);
     CHECK(n == 15 && gz_xq_decode(rec, n, &q) == 1 && q.delivered && q.t_sent == 3020 && q.t_req == 3000);
+    /* Kills s3q-t-sent-resaved */
     CHECK(gz_xq_send(&q, &K, 3025, 1) == GZ_XQ_SEND_NOW && q.t_sent == 3020);      /* resent, never re-saved */
     CHECK(!q.resent_late);
+    /* Kills s3q-late-resend-edge */
     CHECK(gz_xq_send(&q, &K, 3028, 1) == GZ_XQ_SEND_NOW && !q.resent_late);         /* t_sent + 8: on time */
     CHECK(gz_xq_send(&q, &K, 3029, 1) == GZ_XQ_SEND_NOW && q.resent_late && q.t_sent == 3020);
     uint32_t due = 0;
     CHECK(gz_xq_answer_due(&q, &K, &due) == GZ_XQ_OK && due == 3020 + 152);
     /* a restart keeps the closing state: no signature, close_check not ready */
+    /* Kills s3q-signs-after-save */
     CHECK(!gz_xq_may_update(&q) && gz_xq_close_check(&q) == 138);
 }
 
@@ -214,9 +229,12 @@ static void test_record_damage(void)
     memcpy(bad, rec, n); bad[3] = 3;
     CHECK(gz_xq_decode(bad, n, &back) == 0);                                 /* no such origin */
     memcpy(bad, rec, n); bad[10] = GZ_XQ_REASON_SAVED;
+    /* Kills s3q-decode-reason */
     CHECK(gz_xq_decode(bad, n, &back) == 0);
+    /* Kills s3q-decode-delivered-alone */
     CHECK(gz_xq_decode(rec + 8, n - 8, &back) == 0);                         /* delivered without saved */
     memcpy(bad, rec, n); bad[n] = 6; bad[n + 1] = 0;
+    /* Kills s3q-decode-even-field */
     CHECK(gz_xq_decode(bad, n + 2, &back) == 0);                             /* an unknown even field */
     bad[n] = 7;
     CHECK(gz_xq_decode(bad, n + 2, &back) == 1 && back.t_sent == 900);      /* odd: ignored */
@@ -233,23 +251,28 @@ static void test_unanswered(void)
     asked(&q, 1000, 1000);
     uint32_t due = 1000 + 144 + 2 + 6;
     v = view(due);
+    /* Kills s3q-trigger-at-due */
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 0 && !o.raised && o.due == due);   /* not one block earlier */
     v = view(1000 + 144);                                                    /* the host's own due date */
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 0);
     v = view(due + 1);
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 1 && o.raised && o.leave_now && o.wait && !o.may_answer);
+    /* Kills s3q-leave-value */
     CHECK(o.leave_value == BAL && o.wait_value == WAIT_SAT);
     /* the balance has left the factory: never raised */
     v.inside = 0;
+    /* Kills s3q-trigger-not-inside */
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 0 && !o.raised);
     /* waiting only once T_dl + n*A >= E */
     v = view(E - 5u * 6u);
+    /* Kills s3q-wait-only-never s3q-wait-only-edge */
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 1 && !o.leave_now && o.wait && o.leave_value == 0);
     v = view(E - 5u * 6u - 1u);
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 1 && o.leave_now && o.wait);
     /* a late resend: the offer says the host may still be answering */
     CHECK(gz_xq_send(&q, &K, 1009, 1) == GZ_XQ_SEND_NOW);
     v = view(due + 1);
+    /* Kills s3q-may-answer-lost */
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 1 && o.may_answer && o.leave_now);
     CHECK(gz_xq_unanswered(NULL, &K, &v, &o) == 0 && gz_xq_unanswered(&q, &K, &v, NULL) == 0);
 }
@@ -266,6 +289,7 @@ static void test_unreachable(void)
     for (uint32_t t = 500; t < 700; t++) {
         CHECK(gz_xq_send(&q, &K, t, 0) == GZ_XQ_SEND_NOT_LIVE);
         v = view(t);
+        /* Kills s3q-due-before-send */
         CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 0);
     }
     v = view(500 + 153);                                                     /* T_req's date would have fired here */
@@ -277,11 +301,14 @@ static void test_unreachable(void)
     }
     /* the host answers at T_recv = 700 + 2, confirmed by T_recv + 144: ends the request, no trigger after */
     gz_xq_spend_t s = answer(0);
+    /* Kills s3q-unconfirmed-ends */
     CHECK(gz_xq_spent(&q, &s, 800) == GZ_XQ_END_OPEN && !q.ended);          /* in a mempool: not yet */
     s.confs = 1;
     CHECK(gz_xq_spent(&q, &s, 846) == GZ_XQ_END_ANSWERED && q.ended && q.end_height == 846);
     v = view(853);
+    /* Kills s3q-trigger-after-end */
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 0 && !o.raised);
+    /* Kills s3q-resend-after-end */
     CHECK(gz_xq_send(&q, &K, 853, 1) == GZ_XQ_SEND_NONE);                    /* resent only until a spend confirms */
     /* a second run: T_dl past E - n*A at the trigger: waiting only */
     memset(&q, 0, sizeof q);
@@ -310,15 +337,18 @@ static void test_endings(void)
         asked(&q, 1000, 1000);
         s = answer(1);
         s.kind = cases[i].kind; s.secret_held = cases[i].secret;
+        /* Kills s3q-other-answered */
         CHECK(gz_xq_spent(&q, &s, 1100) == cases[i].want && q.ended);
         CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 0 && !o.raised);
         s = answer(1);                                                       /* the first classification stands */
+        /* Kills s3q-first-not-kept */
         CHECK(gz_xq_spent(&q, &s, 1101) == cases[i].want && q.end_height == 1100);
     }
     /* a revoked commitment, even one paying the member exactly its balance, is never an answer */
     asked(&q, 1000, 1000);
     s = answer(1);
     s.secret_held = 1;
+    /* Kills s3q-revoked-answered */
     CHECK(gz_xq_spent(&q, &s, 1100) == GZ_XQ_END_REVOKED);
     /* the freeze mid-update: the previous commitment, its revocation outstanding, co-signed: answered */
     asked(&q, 1000, 1000);
@@ -353,6 +383,8 @@ static void test_wrong_answers(void)
         if (w == 2) s.fee = CFEE + 1;                                        /* another fee (taken from the member) */
         if (w == 3) s.cosigned = 0;                                          /* a commitment the member never signed */
         if (w == 4) { s.member_value = BAL + 1; }                            /* more is still not the co-signed state */
+        /* Kills s3q-answer-not-cosigned s3q-answer-amount s3q-answer-amount-short
+         * s3q-answer-script s3q-answer-fee s3q-wrong-answer-open */
         CHECK(gz_xq_spent(&q, &s, 1050) == GZ_XQ_END_REFUSED && !q.ended);
         /* the request stays open: the trigger raises at its date and leaving now is offered */
         v = view(1153);
@@ -386,10 +418,12 @@ static void test_restored(void)
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_SAVE);
     CHECK(gz_xq_send(&q, &K, 1000, 1) == GZ_XQ_SEND_SAVE_FIRST);
     v = view(1153);
+    /* Kills s3q-restored-leaves */
     CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 1 && o.wait && !o.leave_now && o.leave_value == 0 && o.wait_value == WAIT_SAT);
     /* (iv): a host commitment it holds no secret for counts as answered, co-signed or not (6.7's stated risk) */
     s = answer(1);
     s.cosigned = 0; s.member_value = 0;
+    /* Kills s3q-restored-strict */
     CHECK(gz_xq_spent(&q, &s, 1160) == GZ_XQ_END_ANSWERED);
     /* (ii): one it holds the secret for is the penalty's */
     memset(&q, 0, sizeof q);
