@@ -297,7 +297,9 @@ def case_speedup(exe, work, rt):
               "%s: nothing was sent: C1 is not in the mempool, the funding still is" % name)
         w.ports["host"] = free_port()   # the crashed host's port can still be held for a while
         h = w.host(*TICK)
-        check(started(h) and h.wait_for(r"speedup-resume children=1", timeout=60) is not None,
+        # a restart reads the journal again: slower than a first start under the sanitizers
+        check(h.wait_for(r"ready incarnation=", timeout=120) is not None and
+              h.wait_for(r"speedup-resume children=1", timeout=60) is not None,
               "%s: restarted, the host finds the kept child" % name)
         sent = h.wait_for(r"speedup-sent funding=%s child=%s why=block how=(\S+)" % (f, c1), timeout=90)
         check(sent is not None and sent.group(1) == "package" and wait(lambda: in_mempool(rt, c1), 30),

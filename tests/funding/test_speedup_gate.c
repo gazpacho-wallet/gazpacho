@@ -15,6 +15,8 @@ static int fails;
 typedef struct { uint8_t txid[32]; uint32_t vout; } in_t;
 typedef struct { uint64_t value; uint8_t script[34]; } out_t;
 
+static int g_ss;   /* bytes of scriptSig on every input (0: none, as a segwit spend has) */
+
 static size_t put_le(uint8_t *p, uint64_t v, int n)
 {
     for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i));
@@ -34,7 +36,9 @@ static size_t tx(uint8_t *b, const in_t *in, size_t n_in, const out_t *out, size
         memcpy(b + at, in[i].txid, 32);
         at += 32;
         at += put_le(b + at, in[i].vout, 4);
-        b[at++] = 0;
+        b[at++] = (uint8_t)g_ss;
+        memset(b + at, 0x51, (size_t)g_ss);
+        at += (size_t)g_ss;
         at += put_le(b + at, 0xfffffffdu, 4);
     }
     b[at++] = (uint8_t)n_out;
@@ -85,6 +89,7 @@ int main(void)
         memcpy(h.txid, fid, 32);
         h.vout = 1;
         cl = tx(c, &h, 1, &o, 1, 1);
+        /* Kills su-child-is-other. */
         CHECK(gz_fund_speedup_check(f, fl, 0, 1, c, cl) == GZ_FUND_SU_CHILD);
         CHECK(gz_fund_speedup_check(fs, fsl, 0, 1, c, cl) == GZ_FUND_SU_CHILD);
         cl = tx(c, &h, 1, &o, 1, 0);
@@ -92,10 +97,12 @@ int main(void)
         /* ... but not as a handle that is the factory's output, or no output at all */
         CHECK(gz_fund_speedup_check(f, fl, 0, 0, c, cl) == GZ_FUND_SU_NOT_HANDLE);
         CHECK(gz_fund_speedup_check(f, fl, 0, 2, c, cl) == GZ_FUND_SU_NOT_HANDLE);
+        /* Kills su-shape-factory-vout. */
         CHECK(gz_fund_speedup_check(f, fl, 2, 1, c, cl) == GZ_FUND_SU_SHAPE);
         /* two outputs: not the one child Gazpacho builds */
         {
             out_t two[2] = {p2tr(8000, 0xcc), p2tr(8000, 0xdd)};
+            /* Kills su-handle-two-out. */
             cl = tx(c, &h, 1, two, 2, 1);
             CHECK(gz_fund_speedup_check(f, fl, 0, 1, c, cl) == GZ_FUND_SU_NOT_HANDLE);
         }
@@ -104,6 +111,7 @@ int main(void)
             in_t two[2];
             two[0] = h;
             two[1] = other;
+            /* Kills su-handle-two-in. */
             cl = tx(c, two, 2, &o, 1, 1);
             CHECK(gz_fund_speedup_check(f, fl, 0, 1, c, cl) == GZ_FUND_SU_NOT_HANDLE);
         }
@@ -115,6 +123,7 @@ int main(void)
     {
         out_t bumped[2] = {p2tr(500000, 0xfa), p2tr(17173 - 5000, 0xcc)};
         cl = tx(c, &coin, 1, bumped, 2, 1);
+        /* Kills su-no-replace-check, su-replace-txid-only. */
         CHECK(gz_fund_speedup_check(fs, fsl, 0, 1, c, cl) == GZ_FUND_SU_REPLACES);
         CHECK(gz_fund_speedup_check(f, fl, 0, 1, c, cl) == GZ_FUND_SU_REPLACES);
         /* a one-output spend-back of the input: also a replacement */
@@ -126,9 +135,68 @@ int main(void)
             memcpy(two[0].txid, fid, 32);
             two[0].vout = 1;
             two[1] = coin;
+            /* Kills su-replace-first-input. */
             cl = tx(c, two, 2, &bumped[1], 1, 1);
             CHECK(gz_fund_speedup_check(fs, fsl, 0, 1, c, cl) == GZ_FUND_SU_REPLACES);
         }
+    }
+
+    /* A funding of two coins: spending its second input again is a replacement too. */
+    {
+        uint8_t f2[1024];
+        size_t f2l;
+        in_t two[2], h2;
+        out_t o = p2tr(17173 - 249, 0xcc);
+        two[0] = coin;
+        two[1] = other;
+        f2l = tx(f2, two, 2, fout, 2, 0);
+        /* Kills su-replace-first-funding-input. */
+        cl = tx(c, &other, 1, &o, 1, 1);
+        CHECK(gz_fund_speedup_check(f2, f2l, 0, 1, c, cl) == GZ_FUND_SU_REPLACES);
+        gz_tx_txid(f2, f2l, h2.txid);
+        h2.vout = 1;
+        cl = tx(c, &h2, 1, &o, 1, 1);
+        CHECK(gz_fund_speedup_check(f2, f2l, 0, 1, c, cl) == GZ_FUND_SU_CHILD);
+    }
+
+    /* Not the handle: output 1 of another transaction; output 2 of a funding with three
+     * outputs; the handle spent with a scriptSig (a P2TR key-path child has none). */
+    {
+        uint8_t f3[1024];
+        size_t f3l;
+        in_t h;
+        out_t o = p2tr(17173 - 249, 0xcc), three[3] = {p2tr(500000, 0xfa), p2tr(17173, 0xcc), p2tr(9000, 0xbb)};
+        /* Kills su-handle-other-tx. */
+        memcpy(h.txid, other.txid, 32);
+        h.vout = 1;
+        cl = tx(c, &h, 1, &o, 1, 1);
+        CHECK(gz_fund_speedup_check(f, fl, 0, 1, c, cl) == GZ_FUND_SU_NOT_HANDLE);
+        /* Kills su-handle-other-vout. */
+        f3l = tx(f3, &coin, 1, three, 3, 0);
+        gz_tx_txid(f3, f3l, h.txid);
+        h.vout = 2;
+        cl = tx(c, &h, 1, &o, 1, 1);
+        CHECK(gz_fund_speedup_check(f3, f3l, 0, 1, c, cl) == GZ_FUND_SU_NOT_HANDLE);
+        CHECK(gz_fund_speedup_check(f3, f3l, 0, 2, c, cl) == GZ_FUND_SU_CHILD);
+        memcpy(h.txid, fid, 32);
+        h.vout = 1;
+        /* Kills su-handle-scriptsig. */
+        g_ss = 1;
+        cl = tx(c, &h, 1, &o, 1, 0);
+        g_ss = 0;
+        CHECK(gz_fund_speedup_check(f, fl, 0, 1, c, cl) == GZ_FUND_SU_NOT_HANDLE);
+    }
+
+    /* A transaction with no input at all spends nothing: not a speed-up of anything. */
+    {
+        uint8_t z[64];
+        size_t zl = put_le(z, 2, 4);
+        z[zl++] = 0;   /* no inputs (the parser may read this as a segwit marker: refused either way) */
+        z[zl++] = 1;
+        zl += put_le(z + zl, 1000, 8);
+        z[zl++] = 0;
+        zl += put_le(z + zl, 0, 4);
+        CHECK(gz_fund_speedup_check(f, fl, 0, 1, z, zl) == GZ_FUND_SU_SHAPE);
     }
 
     /* The factory's output: what every member's tree spends. */
@@ -138,6 +206,7 @@ int main(void)
         memcpy(fo.txid, fid, 32);
         fo.vout = 0;
         cl = tx(c, &fo, 1, &o, 1, 1);
+        /* Kills su-no-factory-check, su-factory-any-vout. */
         CHECK(gz_fund_speedup_check(f, fl, 0, 1, c, cl) == GZ_FUND_SU_FACTORY_OUTPUT);
     }
 
@@ -146,6 +215,7 @@ int main(void)
     CHECK(gz_fund_speedup_check(f, 10, 0, 1, f, fl) == GZ_FUND_SU_SHAPE);
     CHECK(gz_fund_speedup_check(NULL, 0, 0, 1, f, fl) == GZ_FUND_SU_SHAPE);
     CHECK(gz_fund_speedup_check(f, fl, 0, 1, NULL, 0) == GZ_FUND_SU_SHAPE);
+    /* Kills su-name-replaces. */
     CHECK(!strcmp(gz_fund_su_name(GZ_FUND_SU_REPLACES), "replaces_funding"));
     CHECK(!strcmp(gz_fund_su_name(GZ_FUND_SU_CHILD), "child"));
 

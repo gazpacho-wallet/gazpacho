@@ -28,7 +28,9 @@ static void test_fee(void)
     gzt_cpfp_request r = req(1000, 17173);
     CHECK(gzt_funding_child_vsize() == 111);
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK);
+    /* Kills package-parent-only, child-fee-whole-package, child-out-wrong. */
     CHECK(p.child_vsize == 111 && p.child_fee == 265 - 16 && p.child_out == 17173 - 249);
+    /* Kills package-fee-wrong, package-rate-wrong. */
     CHECK(p.package_fee == 265 && p.package_vsize == 265 && p.package_rate.sat_per_kvb == 1000);
     r = req(200, 17173);
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK && p.child_fee == 53 - 16 && p.package_fee == 53);
@@ -38,6 +40,12 @@ static void test_fee(void)
     r.parent_fee = 27;
     r.parent_vsize = 260;
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK && p.child_fee == 12);
+    /* a funding below the floor, lifted to a rate still below it: the package alone would ask
+     * 16 - 8 = 8 sat of the child, but the child pays 0.1 sat/vB of its own 111 vB (12 sat) */
+    r = req(60, 17173);
+    r.parent_fee = 8;
+    /* Kills no-child-floor. */
+    CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK && p.child_fee == 12 && p.package_fee == 20);
 }
 
 static void test_refusals(void)
@@ -45,40 +53,52 @@ static void test_refusals(void)
     gzt_cpfp_plan p;
     gzt_cpfp_request r = req(1001, 17173);
     /* the hard ceiling: refused whatever the coins, and nothing planned */
+    /* Kills no-ceiling, ceiling-off-by-one. */
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_ABOVE_CEILING && p.child_fee == 0 && p.child_out == 0);
     r = req(GZT_FEERATE_MAX_SAT_PER_KVB, UINT64_C(2000000000000000));
     r.ceiling.sat_per_kvb = 1000;
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_ABOVE_CEILING);
     /* the funding alone already pays the rate: nothing to lift */
+    /* Kills not-higher-dropped. */
     r = req(100, 17173);
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_NOT_HIGHER);
     r = req(103, 17173);   /* 16 * 1000 = 16,000 >= 103 * 154 = 15,862 */
+    CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_NOT_HIGHER);
+    /* Kills not-higher-strict. */
+    r = req(100, 17173);   /* exactly the funding's own rate: 16 * 1000 = 100 * 160 */
+    r.parent_vsize = 160;
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_NOT_HIGHER);
     r = req(104, 17173);   /* 16,016 > 16,000: something to lift */
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK);
     /* the change cannot pay the child and keep 330 sat */
     r = req(1000, 579);
+    /* Kills dust-value. */
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK && p.child_out == 330);
     r = req(1000, 578);
+    /* Kills dust-not-kept, short-dropped. */
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_SHORT && p.child_fee == 0);
     r = req(200, 329);
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_SHORT);
     r = req(200, 0);
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_SHORT);
     /* bad values */
+    /* Kills target-zero-allowed. */
     r = req(0, 17173);
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_ARG);
     r = req(200, 17173);
+    /* Kills parent-vsize-zero. */
     r.parent_vsize = 0;
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_ARG);
     r.parent_vsize = 1000001;
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_ARG);
     r = req(200, 17173);
+    /* Kills ceiling-zero-allowed. */
     r.ceiling.sat_per_kvb = 0;
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_ARG);
     r = req(200, GZT_MAX_MONEY + 1);
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_ARG);
     CHECK(gzt_cpfp_plan_child(NULL, &p) == GZT_CPFP_ARG && gzt_cpfp_plan_child(&r, NULL) == GZT_CPFP_ARG);
+    /* Kills name-ceiling. */
     CHECK(!strcmp(gzt_cpfp_err_name(GZT_CPFP_ABOVE_CEILING), "fee_above_ceiling"));
     CHECK(!strcmp(gzt_cpfp_err_name(GZT_CPFP_SHORT), "change_too_small"));
 }
@@ -109,6 +129,7 @@ static void test_replace_child(void)
     gzt_cpfp_plan p;
     gzt_cpfp_request r = req(200, 17173);
     r.replaces_fee = 37;
+    /* Kills no-replace-bump, replace-bump-equal, no-replace-path. */
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK && p.child_fee == 37 + 12);
     r.incremental.sat_per_kvb = 1000;
     CHECK(gzt_cpfp_plan_child(&r, &p) == GZT_CPFP_OK && p.child_fee == 37 + 111);
