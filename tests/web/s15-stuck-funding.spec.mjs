@@ -26,8 +26,9 @@ test('host: normal, amber, red, each with the deadline date first; speed up by a
   await page.goto(fake.url + '#/host/lobby/lob_4c08');
   const w = page.locator('#waiting');
   await expect(w).toHaveAttribute('data-level', 'normal');
-  await expect(w).toContainText('Waiting for the funding\'s first confirmation, sent Wed 11 Nov, 21:30 at 0.1 sat/vB. Deadline Thu 12 Nov, about 00:45 (block 330,470).');
-  await expect(w).toContainText('Waited 3 blocks; the lobby ends in 33 blocks if it does not confirm.');
+  // 15.7.1: the facts in plain words, and why it is stuck
+  await expect(page.locator('#funding-facts')).toHaveText('Funding is waiting: 3 blocks, paying 0.1 sat/vB, the network wants about 1 sat/vB. Deadline Thu 12 Nov, about 00:45 (block 330,470). The lobby ends in 33 blocks if it does not confirm.');
+  await expect(page.locator('#stuck')).toHaveText('It is stuck: it pays less than the network asks now.');
   await expect(w).not.toContainText('spends its coins back');
   await fake.cmd('funding-wait amber');
   await expect(w).toHaveAttribute('data-level', 'amber');
@@ -41,10 +42,14 @@ test('host: normal, amber, red, each with the deadline date first; speed up by a
   await w.getByRole('button', { name: 'Speed up' }).click();
   await expect(page.getByLabel('Rate for both transactions together, sat/vB')).toHaveValue('1');
   await page.getByRole('button', { name: 'Preview' }).click();
-  await expect(page.locator('#speed-preview')).toHaveText('Adds an extra transaction that pays 381 sats so both transactions together pay 1 sat/vB. It spends this wallet\'s change of 17,173 sats. The funding itself does not change.');
+  // the cost in sats before anything is sent, and the ceiling named
+  await expect(page.locator('#speed-preview')).toHaveText('Costs 381 sats: an extra transaction so both transactions together pay 1 sat/vB. It spends this wallet\'s change of 17,173 sats and returns the rest to it. The funding itself does not change, so what the members signed still holds.');
+  await expect(page.locator('#waiting')).toContainText('At most 1 sat/vB (ten times the funding\'s own rate).');
   expect(posts).toHaveLength(0);                         // nothing sent by the preview
-  await page.locator('#waiting').getByRole('button', { name: 'Speed up' }).click();
-  await expect(page.locator('#sped-up')).toContainText('An extra transaction paying more was sent with it. The funding itself did not change.');
+  await page.locator('#waiting').getByRole('button', { name: 'Pay 381 sats to speed up' }).click();
+  await expect(page.locator('#sped-up')).toHaveText('Sped up: an extra transaction (9b5c4e3a…8e0d2c4b) pays 381 sats so both pay 1 sat/vB together. The funding itself did not change.');
+  // a second speed-up is offered: it would replace the extra transaction, never the funding
+  await expect(page.locator('#waiting').getByRole('button', { name: 'Speed up more' })).toHaveCount(1);
   expect(posts).toHaveLength(1);
   expect(posts[0]).toMatchObject({ preview_id: 'pv_s15_1000', confirm_fee_sat: 381 });
   // recorded, with its saved copy
@@ -59,7 +64,7 @@ test('host: normal, amber, red, each with the deadline date first; speed up by a
 test('host: no handle says so and offers no button; then the spend-back, sent and done, recorded', async ({ page }, info) => {
   await start(page, info, ['host-funding', 'speed-up-handle none']);
   await page.goto(fake.url + '#/host/lobby/lob_4c08');
-  await expect(page.locator('#no-handle')).toHaveText('This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone.');
+  await expect(page.locator('#no-handle')).toHaveText('This funding cannot be sped up: it has no change Gazpacho can spend. It confirms when fees fall; if not by the deadline, the lobby ends, the members are released and the coins come back to this wallet.');
   await expect(page.locator('#waiting').getByRole('button', { name: 'Speed up' })).toHaveCount(0);
   await fake.cmd('funding-wait spend-back');
   await expect(page.locator('#waiting')).toContainText('The deadline passed. Gazpacho sent the spend-back (8a4b3d2f…7d9c1b3a); it is not confirmed yet. The lobby has not ended until it is.');
@@ -76,7 +81,9 @@ test('member: the waiting status with its date, no button, and "you put in nothi
   await start(page, info, ['member-funding', 'funding-wait amber']);
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   const w = page.locator('#funding-waiting');
-  await expect(w).toHaveText('The host\'s funding is waiting to confirm. If it does not by Thu 12 Nov, about 00:00 (block 330,461), the lobby ends and you are released. You put in nothing and need do nothing.');
+  await expect(w).toContainText('Waiting for the funding transaction. If it does not confirm by Thu 12 Nov, about 00:00 (block 330,461), the lobby ends and you are released. You put in nothing and need do nothing.');
+  // 15.7.1: never a silent wait: how long, which funding, and that a speed-up changes nothing the member signed
+  await expect(page.locator('#funding-facts')).toHaveText('Waited 12 blocks, not yet confirmed; funding 9f1c2a7e…bbaa9988. It is slow: the host can speed it up by adding a transaction that pays more. The funding itself never changes, so what you signed still holds.');
   await expect(w.getByRole('button')).toHaveCount(0);
   await fake.cmd('funding-wait spend-back');
   await expect(w).toHaveText('The host\'s funding did not confirm in time and is being replaced by the host\'s spend-back. Until one of them confirms, the lobby has not ended. You put in nothing.');

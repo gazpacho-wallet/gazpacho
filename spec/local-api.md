@@ -51,6 +51,20 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-24: a stuck funding's waiting status and Speed up, wired (job speedup; D-speedup-n)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane (the calls build and send a transaction that pays a fee from the host's wallet). Not itself reviewed. Adds to 15.7 and 16.1; no rule of `safety-rule.md` changes: H16 already says the funding is never replaced and a stuck funding is helped only by a child on its handle.
+
+| Change | Where |
+|---|---|
+| `waiting` gains the facts: `funding_txid`, `counted_from_height`, `deadline_height`, `confirmations`, `rate_sat_per_kvb` (host), `network_rate_sat_per_kvb`, `stuck` and `stuck_rule` (D-speedup-4) | 15.7 |
+| `speed_up` gains `available`, `unavailable`, `ceiling_sat_per_kvb`, `lowest_rate_sat_per_kvb` and `child` | 15.7 |
+| The preview's and the call's answers and refusals in full: `host_only` (403), `fee_above_ceiling`, `rate_not_higher`, `no_speed_up_handle` with its `reason`, `not_waiting` with its `reason`, `speed_up_refused`; the call answers the child's txid | 15.7 |
+| A second Speed up replaces the child, never the funding; the hard ceiling and the child's fee rule (D-speedup-2, D-speedup-6) | 15.7 |
+| The speed-up gate: every child passes the core's check before it is kept or sent (D-speedup-1) | 15.7 |
+| The child is kept on disk before it is sent, and sent again after a restart (D-speedup-8) | 15.7 |
+| The factory object's separate part `funding_wait` (D-speedup-5) | 16.1 |
+
 ## Changes, 2026-12-20: fee help presets and hold alerts, solo tree (solo-4; owner direction, tentative)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane: the setting bounds what the wallet spends by itself. Not itself reviewed. The owner's direction of 2026-12-20 (`spec/exit.md` 6.4a step 3 as amended that day); every number and choice is **[TENTATIVE, owner to confirm]**. The procedure is built as library code (`core/exit/exit_solo.c`, solo-4); the handlers, the setting's storage and the screens come with the program's wiring (D-solo4-1), so every row below is "Release: the program's wiring of solo-4".
@@ -2996,11 +3010,54 @@ Every plan prefers change (another coin is taken for it when one can). When a ha
 | `POST /api/v1/host/lobbies/{id}/speed-up/preview` | S1.5 | `{ "fee_rate_sat_per_kvb" }`: the child's rate | `{ "preview_id", "spends": "change", "child_vsize", "child_fee_sat", "package_rate_sat_per_kvb", "expires_at" }` | `not_waiting` (no funding broadcast and unconfirmed), `no_speed_up_handle`, `chain_in_doubt`, `bad_value` |
 | `POST /api/v1/host/lobbies/{id}/speed-up` | S1.5 | `{ "request_id", "preview_id", "confirm_fee_sat" }` (kind B: it pays a fee) | `202`; the child is sent with the funding as one package (`POST /txs/package`), else alone | `preview_expired`, `confirm_mismatch`, `not_waiting`, `no_speed_up_handle` |
 
-The child spends the handle whole back to the wallet's own change chain. While a child on the handle is waiting, the funding deadline's spend-back (`exit.md` 5.7) still spends funding input 0 and does not count the child: the child falls out with the funding it spent (open, `docs/notes/stuck-funding.md` 7).
+The child spends the handle whole back to the wallet's own change chain. While a child on the handle is waiting, the funding deadline's spend-back (`exit.md` 5.7) still spends funding input 0 and does not count the child: the child falls out with the funding it spent (open, `docs/notes/stuck-funding.md` 8; D-speedup-11).
 
 **The waiting status** (`waiting`), in the host's and every member's lobby object while the funding is broadcast and not buried: `{ "waited_blocks": N, "ends_in_blocks": M, "level": "normal" | "amber" | "red" }`. N counts from the tip at the acknowledgement, M to the funding deadline (that tip plus 36). Red when M is 6 or fewer; else amber when N is more than 6; else normal. The host reads "Funding not confirmed: waited N blocks; the lobby ends in M blocks if it doesn't confirm"; a member reads "The host's funding is waiting; you are released automatically in M blocks", with no button. A member's checks never read the funding's other outputs (`safety-rule.md` C1).
 
-**In this release** the setting is the program's option `--speed-up-output`; the handle and its least change, the preference for change, the warning (written to the log as `funding-warning`) and the servers' minimum fee are built, and the waiting rule is the funding engine's (`gz_fund_wait_level`). The calls and fields of this section are not wired yet: they answer `not_in_this_release` (`params.release = "1.5"`) until they are.
+**In this release** the setting is the program's option `--speed-up-output`; the handle and its least change, the preference for change, the warning (written to the log as `funding-warning`) and the servers' minimum fee are built, and the waiting rule is the funding engine's (`gz_fund_wait_level`). The waiting status, `speed_up` and the two calls are wired as 15.7.1 says (2026-12-24); `speed_up_output` in `/host/setup` is not wired yet.
+
+#### 15.7.1 The waiting status and Speed up, as wired (2026-12-24; D-speedup-n)
+
+**The rule that decides everything (H16).** A factory's tree is signed against one funding outpoint, so once any member has signed, the funding's txid must never change: a replacement by fee would void every member's signed exit. Speed up therefore builds exactly one kind of transaction: a **child** that spends the funding's change (the handle) whole, one input to one P2TR output by the key path (111 vB), back to the change's own script. **A second Speed up replaces the child**, never the funding. Every child passes the core's **speed-up gate** (`gz_fund_speedup_check`, `core/funding/speedup.c`) before it is kept or sent: a transaction that spends any input of the funding is refused there as `replaces_funding`, one that spends the factory's output as `spends_factory_output`, anything else but the handle alone as `not_the_handle`. The screen never offers a replacement, and the core would refuse one if anything did. The one spend of a funding input the host ever makes is the deadline spend-back (`exit.md` 5.7), by the funding engine after the funding deadline, not through this gate.
+
+**When nothing can speed it up** (no change, or change too small): the answer says so plainly, `no_speed_up_handle`, with the blocks left; the funding confirms when fees fall, or at the funding deadline (the acknowledgement's tip plus 36 blocks) the lobby ends, the members are released, and the host's spend-back returns the coins (`exit.md` 5.7, H16).
+
+**`waiting`** (D-speedup-4), on the host's and every member's lobby object while the funding waits: the host's from the signed funding until it is Live; a member's from its acknowledgement until its creation leaves Acked. `null` otherwise.
+
+| Field | Meaning |
+|---|---|
+| `funding_txid` | The funding's txid (display order). It never changes |
+| `waited_blocks`, `ends_in_blocks`, `level` | As above: N, M and the colour (`gz_fund_wait_level`) |
+| `counted_from_height` | Where N counts from: a member's acknowledgement tip; the host's plan tip, the base of its funding deadline (D-speedup-4) |
+| `deadline_height` | The funding deadline: past it the lobby ends |
+| `confirmations` | The funding's confirmations as the funding engine last heard them |
+| `rate_sat_per_kvb` | The funding's own rate, from its fee and size; host only, `null` for a member (it does not know the funding's inputs) |
+| `network_rate_sat_per_kvb` | The chain servers' estimate for 6 blocks (`/fee-estimates`), read at most once a block; an opinion, never a fact; `null` when none answers |
+| `stuck`, `stuck_rule` | `true` when unconfirmed and either at least one block has passed while it pays less than `network_rate_sat_per_kvb` (`below_network_rate`, host only), or more than 6 blocks have passed (`waited_long`, the amber line) (D-speedup-4); `stuck_rule` `null` when not stuck |
+| `spend_back` | `null` (the spend-back's state is not wired yet) |
+
+**`speed_up`** (host only), beside `waiting`: `{ "handle", "change_sat", "warning", "available", "unavailable", "ceiling_sat_per_kvb", "lowest_rate_sat_per_kvb", "sent", "child" }`. `handle` and `warning` as above; `change_sat` the change, or `null` without one. `available` is `true` when the preview and the call can act now; else `unavailable` names why: `no_speed_up_handle`, `confirming` (a confirmation is seen), `deadline_passed`, or `signer_purpose_pending` (this build cannot sign the child: D-speedup-1). `ceiling_sat_per_kvb` is the hard ceiling, ten times the rate the funding was planned at. `lowest_rate_sat_per_kvb` is where the rate box starts: the servers' estimate when it is above the funding's rate, else twice the funding's rate, never above the ceiling. `child`: `null`, or the child kept for this funding, `{ "txid", "fee_sat", "package_rate_sat_per_kvb", "sent" }`.
+
+**The preview**, `POST /api/v1/host/lobbies/{id}/speed-up/preview`, `{ "fee_rate_sat_per_kvb" }` (the rate for the funding and the child together) → `200 { "preview_id", "spends": "change", "funding_txid", "change_sat", "child_vsize", "child_fee_sat", "child_out_sat", "package_rate_sat_per_kvb", "funding_rate_sat_per_kvb", "ceiling_sat_per_kvb", "replaces_child_txid", "expires_at" }`. The child's fee is the largest of: what lifts the two to the rate asked, ⌈rate × (funding vsize + 111) / 1000⌉ − the funding's fee; the relay floor on its own size (0.1 sat/vB, 12 sat); and, when a child is already kept for this funding, that child's fee plus 1 sat/vB on 111 vB (D-speedup-6). Its output is the change less that fee, at least 330 sat (`gzt_cpfp_plan_child`, `wallet/tx`). Single-use, 10 minutes, in memory only.
+
+**The call**, `POST /api/v1/host/lobbies/{id}/speed-up`, kind B (a fresh sign-in), `{ "request_id", "preview_id", "confirm_fee_sat" }` → `202 { "child_txid", "funding_txid", "child_fee_sat", "package_rate_sat_per_kvb", "replaces_child_txid", "sent" }`. `sent`: `package` (the funding and the child as one package), `alone` (no package route; the child alone), `refused` (with `reason`, the server's words; the child is kept and sent again at each block) or `not_sent` (no chain). The child is written to the data folder and synced **before** it is sent (D-speedup-8); a restart sends the same child again (the same txid) with its funding, and while the funding waits the child goes out again at each new block. A known `request_id` is answered again with `replayed: true`.
+
+| Refusal | HTTP | When; `params` |
+|---|---|---|
+| `host_only` | 403 | `{id}` is a lobby this program is in as a member (`reason: member`), or a member program (`not_host`) (D-speedup-7) |
+| `not_found` | 404 | No such lobby |
+| `not_waiting` | 409 | `reason`: `not_broadcast`, `confirming` (a confirmation is seen), `buried`, `deadline_passed` |
+| `no_speed_up_handle` | 409 | `reason`: `no_change` (the funding has no change), `change_too_small` (`change_sat`); `ends_in_blocks`. The honest answer: it confirms when fees fall, or the lobby ends at its deadline |
+| `fee_above_ceiling` | 400 | The rate asked is above the hard ceiling; `asked_sat_per_kvb`, `ceiling_sat_per_kvb`, `funding_rate_sat_per_kvb`; `field` `/fee_rate_sat_per_kvb` |
+| `rate_not_higher` | 409 | The funding alone already pays the rate asked; `asked_sat_per_kvb`, `funding_rate_sat_per_kvb` |
+| `bad_value` | 400 | The rate is missing, not a whole number, 0 or above 100,000 sat/vB |
+| `preview_expired` | 409 | Unknown, spent or older than 10 minutes; or the funding, its change, the child it replaces or the fee moved since |
+| `confirm_mismatch` | 409 | `confirm_fee_sat` is not the preview's `child_fee_sat`; `expected`, `given` |
+| `speed_up_refused` | 409 | The speed-up gate refused the transaction (`reason`: `replaces_funding`, `spends_factory_output`, `not_the_handle`, `bad_transaction`). Never expected: a build that reaches it has a bug, and nothing was kept or sent |
+| `not_in_this_release` | 501 | `{ "release": "owner", "needs": "signer_cpfp_purpose" }`: this build has no signer purpose for the child (D-speedup-1) |
+| `node_stopped` | 503 | The node is rebuilding, or the child could not be written (`reason: storage_failed`; nothing sent) |
+
+**Members** read `waiting` only, with no button: "The host's funding is waiting; you are released automatically in M blocks." Their checks never read the funding's other outputs (C1), and a child on the host's change changes nothing they signed.
 
 ---
 
@@ -3073,6 +3130,7 @@ The child spends the handle whole back to the wallet's own change chain. While a
 - `trouble[]`: `{ "code", "at", "params" }` with `code` `old_state_published` (`answer`: `sent`, `confirmed`, `buried`), `host_caught_cheating`, `branch_partly_on_chain`, `funding_reorganised`, `host_fault_evidence` (two values under one version, or a version after the freeze). Answering is not winning: `answer` says how far it got.
 - `close` (the cooperative close piece; `close.md`): `null`, or `{ "state": "asked"|"signing"|"unfinished"|"held"|"broadcast"|"confirming"|"buried"|"dead", "amount_sat", "txid", "check_id", "proposed_at", "approval": "not_needed"|"needed"|"given"|"declined", "payments_paused": true|false }`. `amount_sat` is b, what the close pays this member (0: no output); for the host, `host_view.close` adds `{ "host_sat", "fee_sat", "members_ready", "members_not_ready": [ { "member", "reason" } ] }`.
 - `unfinished_round`: `null`, or `{ "purpose": "start"\|"move", "sent_at", "last_heard_at", "checked_to_height", "both_outcomes_watched": true, "deadline": { a date }, "payments_paused": true }`.
+- `funding_wait` (2026-12-24, D-speedup-5): a separate part, kept apart from the rest of the object so that the factory list and detail can grow beside it: `null`, or while the funding waits (`state` `awaiting_funding`) `{ "waiting", "speed_up" }`, each exactly as 15.7.1 gives them on the lobby objects (`speed_up` for the host only; a member's has `waiting` alone). The calls stay on the hosted lobby (15.7.1).
 - `host_view` (a factory this program hosts; then `channel` and `tree.path` are `null`): `{ "funded_sat", "members_online", "members_moved", "fee_funds_ready_sat", "deadlines": [ dates ], "tree": { "depth", "levels", "leaves", "leaf", "members" } }`. From S1.5 `host_view` also has `recovery` (15.6): `null` when the factory has no recovery plan, else `{ "state": "planned"|"running"|"done", "auto_from_height", "progress" }`. `host_view.tree` is the whole tree's shape, without any member's path, so the host's Slice 1 screen can show "the lobby, the tree and the confirmation" (`SLICES.md`; review gap G7).
 
 ### 16.2 Dates and "where this date comes from"

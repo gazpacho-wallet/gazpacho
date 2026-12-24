@@ -42,6 +42,8 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"--test-drop-view", b"--test-hold-request", b"--test-funds", b"--test-idle-ms", b"--test-idle-lock-div", b"test-il-holds", b"--test-gate-failed",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
                 b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",
+                # Speed up's test switches (program/speedup.c, test build only)
+                b"--test-speedup-replace", b"--test-crash-before-child-send",
                 # the host's timeout sweep and the one-coin spend (program/sweep.c, test build only)
                 b"--test-sweep", b"--test-sweep-force", b"--test-sweep-to", b"--test-owed",
                 b"--test-close-amount", b"--test-close-force-propose", b"--test-close-refuse", b"--test-close-drop-answer",

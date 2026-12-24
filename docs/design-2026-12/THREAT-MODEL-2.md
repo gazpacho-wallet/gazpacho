@@ -686,7 +686,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 
 | Case | State | ctests | Earliest milestone | Turns green with |
 |---|---|---|---|---|
-| HH-0 | partial | `hostile_never_fund`, `hostile_replace_funding`, `hostile_fund_late` | Slice 1.5 | P6c and P6e in the suite with sat and txid asserts |
+| HH-0 | partial | `hostile_never_fund`, `hostile_replace_funding`, `hostile_fund_late`, `hostile_speedup`, `hostile_speedup_refusals` | Slice 1.5 | P6c and P6e in the suite with sat and txid asserts; a stuck funding sped up by a child only, its txid unchanged and a member's pre-signed exit confirmed on it, and a replacement of the funding refused by the core's gate (D-speedup) |
 | HH-1 | owed | | Slice 1.5 (keys); before balances (penalties) | P6h; option C's independent copy |
 | HH-2 | owed | | before balances | `channel.md` penalties through the program; P6i |
 | HH-3 | partial | `hostile_withhold_tier`, `hostile_withhold_complete` | Slice 1.5 (rounds); before balances (channels, towers) | P6k; towers (HH-15a) |

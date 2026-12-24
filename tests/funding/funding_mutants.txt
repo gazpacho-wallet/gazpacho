@@ -313,3 +313,22 @@ guard-load-full-open ## funding.c ## if (!stopped_add(f, GZ_FUND_G_UNGUARDED, sc
 guard-load-unguarded-any ## funding.c ## if (g || stopped_find(f, sc.data, &o)) return GZ_ERR_CORRUPT;  /* saved only for a factory with no entry */ ## (void)0;
 guard-load-unguarded-dropped ## funding.c ## if (!stopped_add(f, GZ_FUND_G_UNGUARDED, sc.data, &o, 0)) f->guard_lost++;\n        return GZ_OK;\n    case GZ_FUND_G_FINAL: ## return GZ_OK;\n    case GZ_FUND_G_FINAL:
 guard-void-at-none ## funding.c ## if (f->stopped[k].used && f->stopped[k].state == GZ_FUND_G_VOID && n++ == i) { ## if (0) {
+# The speed-up gate (speedup.c gz_fund_speedup_check; H16, local-api.md 15.7, D-speedup-1)
+su-no-replace-check ## speedup.c ## if (memcmp(cop, op, 36) == 0) return GZ_FUND_SU_REPLACES; ## (void)cop;
+su-replace-txid-only ## speedup.c ## if (memcmp(cop, op, 36) == 0) return GZ_FUND_SU_REPLACES; ## if (memcmp(cop, op, 32) == 0 && cop[32] == 0xff) return GZ_FUND_SU_REPLACES;
+su-replace-first-input ## speedup.c ## for (size_t i = 0; i < ci.n_in; i++) {\n        const uint8_t *cop; ## for (size_t i = 0; i < 1 && i < ci.n_in; i++) {\n        const uint8_t *cop;
+su-replace-first-funding-input ## speedup.c ## for (size_t j = 0; j < fi.n_in; j++) { ## for (size_t j = 0; j < 1 && j < fi.n_in; j++) {
+su-no-factory-check ## speedup.c ## if (memcmp(op, ftxid, 32) == 0 && le32(op + 32) == factory_vout) return GZ_FUND_SU_FACTORY_OUTPUT; ## (void)0;
+su-factory-any-vout ## speedup.c ## && le32(op + 32) == factory_vout) return GZ_FUND_SU_FACTORY_OUTPUT; ## && le32(op + 32) == 7u) return GZ_FUND_SU_FACTORY_OUTPUT;
+su-handle-is-factory ## speedup.c ## if (handle_vout == factory_vout || handle_vout >= fi.n_out || ## if (handle_vout >= fi.n_out ||
+su-handle-two-in ## speedup.c ## ci.n_in != 1 || ci.n_out != 1 || ## ci.n_out != 1 ||
+su-handle-two-out ## speedup.c ## ci.n_in != 1 || ci.n_out != 1 || ## ci.n_in != 1 ||
+su-handle-other-tx ## speedup.c ## memcmp(op, ftxid, 32) != 0 ||\n        le32 ## 0 ||\n        le32
+su-handle-other-vout ## speedup.c ## le32(op + 32) != handle_vout || sl != 0) ## sl != 0)
+su-handle-scriptsig ## speedup.c ## le32(op + 32) != handle_vout || sl != 0) ## le32(op + 32) != handle_vout)
+su-shape-no-inputs ## speedup.c ## || ci.n_in == 0 || ## ||
+su-shape-factory-vout ## speedup.c ## factory_vout >= fi.n_out)\n        return GZ_FUND_SU_SHAPE; ## 0)\n        return GZ_FUND_SU_SHAPE;
+su-child-is-other ## speedup.c ##     return GZ_FUND_SU_CHILD;\n} ##     return GZ_FUND_SU_NOT_HANDLE;\n}
+su-name-replaces ## speedup.c ## case GZ_FUND_SU_REPLACES: return "replaces_funding"; ## case GZ_FUND_SU_REPLACES: return "child";
+# survivor: su-handle-is-factory equivalent: a handle that is the factory's output is only matched by a spend of that output, which check 2 refuses first (spends_factory_output); the test above sees that refusal
+# survivor: su-shape-no-inputs equivalent: a transaction with no input is refused either way (not_the_handle wants exactly one input); only the name of the refusal differs, and gz_tx_parse reads a zero count as a segwit marker

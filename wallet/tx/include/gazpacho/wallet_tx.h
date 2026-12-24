@@ -366,6 +366,46 @@ uint64_t gzt_funding_child_vsize(void);
    UINT64_MAX when the rate or the sizes are out of range. */
 uint64_t gzt_funding_handle_min(gzt_feerate target, uint64_t funding_vsize, uint64_t funding_fee);
 
+/* ---- the speed-up child of a stuck funding (H16; local-api.md 15.7) -------
+
+   What the one child Gazpacho builds for a waiting funding pays: it spends
+   the funding's change (the speed-up handle) whole, one input to one P2TR
+   output by the key path (gzt_funding_child_vsize()), so that the funding
+   and the child together pay `target`.  The funding itself is never replaced
+   (its txid is fixed by the signed tree): a second speed-up replaces the
+   child, paying the old child's fee plus `incremental` on its own size.
+   Arithmetic only; nothing is built or signed here. */
+typedef struct {
+    uint64_t parent_fee;        /* the funding's fee, sat */
+    uint64_t parent_vsize;      /* the funding's vsize, 1 to 1,000,000 */
+    uint64_t change_sat;        /* the handle, spent whole */
+    gzt_feerate target;         /* the rate asked for the two together */
+    gzt_feerate ceiling;        /* the hard ceiling: ten times the funding's rate (15.7) */
+    uint64_t replaces_fee;      /* the fee of the child already sent on this handle; 0: none */
+    gzt_feerate incremental;    /* the relay's incremental rate, for a replacement */
+} gzt_cpfp_request;
+
+typedef struct {
+    uint64_t child_vsize, child_fee, child_out;   /* child_out = change_sat - child_fee, at least 330 */
+    uint64_t package_fee, package_vsize;
+    gzt_feerate package_rate;                     /* floor(package_fee * 1000 / package_vsize) */
+} gzt_cpfp_plan;
+
+typedef enum {
+    GZT_CPFP_OK = 0,
+    GZT_CPFP_ARG,               /* a value out of range */
+    GZT_CPFP_ABOVE_CEILING,     /* target above the ceiling: refused whatever the coins */
+    GZT_CPFP_NOT_HIGHER,        /* the funding alone already pays target: nothing to lift */
+    GZT_CPFP_SHORT              /* the change cannot pay the child and keep 330 sat */
+} gzt_cpfp_err;
+
+/* The child's fee: the larger of what lifts the two to `target`, the relay
+   floor (0.1 sat/vB) on the child's own size and, for a replacement,
+   replaces_fee + fee(incremental, child).  `out` is zeroed unless OK. */
+gzt_cpfp_err gzt_cpfp_plan_child(const gzt_cpfp_request *r, gzt_cpfp_plan *out);
+/* "ok", "bad_value", "fee_above_ceiling", "rate_not_higher", "change_too_small". */
+const char *gzt_cpfp_err_name(gzt_cpfp_err e);
+
 /* Sign and serialise the funding.  Call it after the whole tree is signed.
    Refused (GZT_ERR_STATE) unless f was built, its transaction is within the
    caps, and the txid recomputed from it equals both expect_txid and

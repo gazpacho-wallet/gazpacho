@@ -1,0 +1,22 @@
+# Faults for tools/mutate-cpfp.py (wallet/tx/src/cpfp.c, D-speedup-2):
+#     NAME ## OLD ## NEW [## N]
+no-ceiling ## if (r->target.sat_per_kvb > r->ceiling.sat_per_kvb) return GZT_CPFP_ABOVE_CEILING; ## (void)0;
+ceiling-off-by-one ## r->target.sat_per_kvb > r->ceiling.sat_per_kvb) return ## r->target.sat_per_kvb > r->ceiling.sat_per_kvb + 1) return
+ceiling-zero-allowed ## r->ceiling.sat_per_kvb == 0 || ## 0 ||
+target-zero-allowed ## r->target.sat_per_kvb == 0 || ## 0 ||
+parent-vsize-zero ## if (vp == 0 || ## if (
+not-higher-dropped ## if (r->parent_fee * 1000 >= r->target.sat_per_kvb * vp) return GZT_CPFP_NOT_HIGHER; ## (void)0;
+not-higher-strict ## r->parent_fee * 1000 >= r->target ## r->parent_fee * 1000 > r->target
+package-parent-only ## pkg_v = vp + vc; ## pkg_v = vp;
+child-fee-whole-package ## cf = pkg_fee > r->parent_fee ? pkg_fee - r->parent_fee : 0; ## cf = pkg_fee;
+no-child-floor ## if (cf < floor_fee) cf = floor_fee; ## (void)floor_fee;
+no-replace-bump ## if (cf < r->replaces_fee + bump) cf = r->replaces_fee + bump; ## (void)bump;
+replace-bump-equal ## if (cf < r->replaces_fee + bump) cf = r->replaces_fee + bump; ## if (cf < r->replaces_fee) cf = r->replaces_fee;
+no-replace-path ## if (r->replaces_fee) { ## if (0) {
+dust-not-kept ## cf > r->change_sat - P2TR_DUST) return GZT_CPFP_SHORT; ## cf > r->change_sat) return GZT_CPFP_SHORT;
+dust-value ## #define P2TR_DUST UINT64_C(330) ## #define P2TR_DUST UINT64_C(0)
+short-dropped ## if (r->change_sat < P2TR_DUST || cf > r->change_sat - P2TR_DUST) return GZT_CPFP_SHORT; ## if (r->change_sat < P2TR_DUST) return GZT_CPFP_SHORT;
+child-out-wrong ## out->child_out = r->change_sat - cf; ## out->child_out = r->change_sat;
+package-fee-wrong ## out->package_fee = r->parent_fee + cf; ## out->package_fee = cf;
+package-rate-wrong ## out->package_rate.sat_per_kvb = out->package_fee * 1000 / pkg_v; ## out->package_rate.sat_per_kvb = out->package_fee * 1000 / vp;
+name-ceiling ## case GZT_CPFP_ABOVE_CEILING: return "fee_above_ceiling"; ## case GZT_CPFP_ABOVE_CEILING: return "bad_value";

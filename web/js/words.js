@@ -94,7 +94,10 @@
     no_exit_plan: "Gazpacho has no plan for leaving this factory yet. Nothing was sent.",
     no_such_factory: "Gazpacho does not know this factory.",
     not_waiting: "This funding is not waiting to confirm any more.",
-    no_speed_up_handle: "This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone."
+    no_speed_up_handle: "This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone.",
+    host_only: "Only the host of this lobby can speed its funding up. You need do nothing.",
+    rate_not_higher: "The funding already pays that rate. Choose a higher one.",
+    speed_up_refused: "Gazpacho refused this: speeding up may only add a transaction, never replace the funding. Nothing was sent."
   };
 
   function errorText(e) {
@@ -125,6 +128,13 @@
     if (code === "not_yet" && typeof p.first_valid_height === "number") return "Nothing to take back yet. The next output is due from block " + u.number(p.first_valid_height) + ".";
     if (code === "member_owed" && Array.isArray(p.members) && p.members.length) return errors.member_owed + " (" + u.count(p.members.length, "member", "members") + " owed.)";
     if (code === "bad_value" && e.field === "/fee_rate_sat_per_kvb") return "That rate is below what is already paid, or above what the signer allows.";
+    if (code === "fee_above_ceiling" && typeof p.ceiling_sat_per_kvb === "number")
+      return "That rate is above the most this funding may pay (" + String(p.ceiling_sat_per_kvb / 1000) + " sat/vB, ten times its own rate). Choose a lower one.";
+    if (code === "no_speed_up_handle" && p.reason === "change_too_small")
+      return "This funding's change (" + u.sats(p.change_sat) + ") is too small to pay for speeding it up at that rate. Try a lower rate, or wait: it confirms when fees fall, or the lobby ends at its deadline and the coins come back.";
+    if (code === "not_waiting" && p.reason === "deadline_passed") return "The funding's deadline has passed: the lobby ends and the coins come back. Nothing to speed up.";
+    if (code === "not_waiting" && p.reason === "confirming") return "The funding has a confirmation. Nothing to speed up.";
+    if (code === "not_in_this_release" && p.needs === "signer_cpfp_purpose") return "Speeding up is not in this build yet: it waits for the owner's decision on the signer. The funding confirms when fees fall, or the lobby ends at its deadline.";
     if (code === "not_in_this_release") return "This is not in this build of Gazpacho yet.";
     if (code === "deadline_pending_unwatched") return deadlineRefusalText(p);
     if (code === "already_in_lobby" || errors[code]) return errors[code];

@@ -209,6 +209,8 @@ void gzp_usage(void)
         "  --test-funding-rate SATKVB    host: plan the funding at SATKVB sat/kvB, below the term's floor too\n"
         "  --test-funding-child SATKVB   host: send the funding first as a package with a child on its change\n"
         "                                at SATKVB sat/kvB, then alone as usual\n"
+        "  --test-speedup-replace        host: Speed up offers a replacement of the funding to the gate (refused)\n"
+        "  --test-crash-before-child-send host: Speed up exits once its child is kept, before it is sent\n"
         "  --test-withhold-ack           member: sign as usual, never send round_ack\n"
         "  --test-replay-propose         host: send each round_propose again, once, to a peer\n"
         "                                that connects later (its own, or all to a new peer)\n"
@@ -539,6 +541,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-replace-funding")) { ok = num(val, 1, 100000000, &v); o->test_replace_funding = (int)v; }
         else if (!strcmp(a, "--test-funding-rate")) { ok = num(val, 1, 100000000, &v); o->test_funding_rate = (int)v; }
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
+        else if (!strcmp(a, "--test-speedup-replace")) { o->test_speedup_replace = 1; takes = 0; }
+        else if (!strcmp(a, "--test-crash-before-child-send")) { o->test_crash_before_child_send = 1; takes = 0; }
         else if (!strcmp(a, "--test-pay-live")) { o->test_pay_live = 1; takes = 0; }
         else if (!strcmp(a, "--test-whole-snapshots")) { o->test_whole_snapshots = 1; takes = 0; }
         else if (!strcmp(a, "--test-layout-skew")) {

@@ -210,23 +210,35 @@
       return h("div", { class: "notice", id: "waiting", "data-level": wt.level }, "Funding not confirmed by the deadline. Gazpacho spent its coins back to this wallet" +
         (wt.spend_back_txid ? " (" + u.shortHex(wt.spend_back_txid) + ")" : "") + ". The lobby ended; nothing was signed again.");
     }
-    var parts = [h("p", {}, "Waiting for the funding's first confirmation" + (typeof wt.since_at === "number" ? ", sent " + u.when(wt.since_at) : "") +
-      (typeof wt.rate_sat_per_kvb === "number" ? " at " + String(wt.rate_sat_per_kvb / 1000) + " sat/vB" : "") + ". ",
-      h("b", {}, "Deadline " + by + "."), " Waited " + u.plural(wt.waited_blocks, "block") + "; the lobby ends in " + u.plural(wt.ends_in_blocks, "block") + " if it does not confirm.")];
+    function satVb(k) { return String(k / 1000); }
+    /* 15.7.1: the facts first, in plain words, so the host sees why it waits */
+    var parts = [h("p", { id: "funding-facts" }, "Funding is waiting: " + u.plural(wt.waited_blocks, "block") +
+      (typeof wt.rate_sat_per_kvb === "number" ? ", paying " + satVb(wt.rate_sat_per_kvb) + " sat/vB" : "") +
+      (typeof wt.network_rate_sat_per_kvb === "number" ? ", the network wants about " + satVb(wt.network_rate_sat_per_kvb) + " sat/vB" : "") + ". ",
+      h("b", {}, "Deadline " + by + "."), " The lobby ends in " + u.plural(wt.ends_in_blocks, "block") + " if it does not confirm.")];
+    if (wt.stuck) parts.push(h("p", { id: "stuck" }, wt.stuck_rule === "below_network_rate"
+      ? "It is stuck: it pays less than the network asks now."
+      : "It is taking longer than usual."));
     if (wt.level === "red") parts.push(h("p", {}, "If it is not confirmed by then, Gazpacho spends its coins back to this wallet by itself, so the lobby ends."));
+    if (su.child) {
+      parts.push(h("p", { id: "sped-up" }, "Sped up: an extra transaction (" + u.shortHex(su.child.txid) + ") pays " + u.sats(su.child.fee_sat) +
+        " so both pay " + satVb(su.child.package_rate_sat_per_kvb) + " sat/vB together. The funding itself did not change."));
+    }
     if (su.handle !== "change") {
-      parts.push(h("p", { id: "no-handle" }, "This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone."));
-    } else if (su.sent) {
-      parts.push(h("p", { id: "sped-up" }, "An extra transaction paying more was sent with it. The funding itself did not change."));
+      parts.push(h("p", { id: "no-handle" }, "This funding cannot be sped up: it has no change Gazpacho can spend. It confirms when fees fall; if not by the deadline, the lobby ends, the members are released and the coins come back to this wallet."));
+    } else if (!su.available) {
+      parts.push(h("p", { id: "no-speed-up" }, su.unavailable === "signer_purpose_pending"
+        ? "Speeding up is not in this build yet. The funding confirms when fees fall; if not by the deadline, the lobby ends and the coins come back."
+        : "Nothing to speed up now."));
     } else if (!st.open) {
-      parts.push(ui.actions(ui.button("Speed up", function () {
+      parts.push(ui.actions(ui.button(su.child ? "Speed up more" : "Speed up", function () {
         st.open = true;
-        st.rate = typeof su.lowest_rate_sat_per_kvb === "number" ? String(su.lowest_rate_sat_per_kvb / 1000) : "";
+        st.rate = typeof su.lowest_rate_sat_per_kvb === "number" ? satVb(su.lowest_rate_sat_per_kvb) : "";
         gz.app.redraw();
       })));
     } else {
       var fld = ui.field("Rate for both transactions together, sat/vB", { type: "text", inputmode: "decimal", value: st.rate || "", id: "speed-rate" },
-        "It starts at the lowest rate the chain servers relay now.");
+        "At most " + satVb(su.ceiling_sat_per_kvb) + " sat/vB (ten times the funding's own rate).");
       fld.input.addEventListener("input", function () { st.rate = fld.input.value; st.preview = null; });
       var look = ui.button("Preview", function () {
         var v = Math.round(Number(String(st.rate || "").replace(",", ".")) * 1000);
@@ -241,19 +253,21 @@
       });
       parts.push(fld.wrap, ui.actions(look, ui.button("Not now", function () { speed[l.id] = null; gz.app.redraw(); })));
       if (st.preview) {
-        var pv = st.preview, go = ui.button("Speed up", function () {
+        var pv = st.preview, go = ui.button("Pay " + u.sats(pv.child_fee_sat) + " to speed up", function () {
           ui.run(go, box, function () {
             return api.act("POST", "/host/lobbies/" + l.id + "/speed-up", { request_id: st.rid, preview_id: pv.preview_id, confirm_fee_sat: pv.child_fee_sat },
-              { why: "Speeding up pays a fee from this wallet, so Gazpacho asks for your password again." }).then(function () {
+              { why: "Speeding up pays a fee from this wallet, so Gazpacho asks for your password again." }).then(function (r) {
               speed[l.id] = null;
-              ui.toast("Sped up: an extra transaction paying more was sent with the funding.");
+              ui.toast(r && r.sent === "refused"
+                ? "The extra transaction was kept but the network refused it for now; Gazpacho sends it again each block."
+                : "Sped up: an extra transaction (" + u.shortHex(r && r.child_txid || "") + ") paying " + u.sats(r && r.child_fee_sat || pv.child_fee_sat) + " was sent with the funding.");
               gz.app.redraw();
             });
           });
         }, "primary");
-        parts.push(h("div", { class: "notice", id: "speed-preview" }, "Adds an extra transaction that pays " + u.sats(pv.child_fee_sat) + " so both transactions together pay " +
-          String(pv.package_rate_sat_per_kvb / 1000) + " sat/vB. It spends this wallet's change" + (typeof pv.change_sat === "number" ? " of " + u.sats(pv.change_sat) : "") +
-          ". The funding itself does not change."), ui.actions(go));
+        parts.push(h("div", { class: "notice", id: "speed-preview" }, "Costs " + u.sats(pv.child_fee_sat) + ": an extra transaction so both transactions together pay " +
+          satVb(pv.package_rate_sat_per_kvb) + " sat/vB. It spends this wallet's change" + (typeof pv.change_sat === "number" ? " of " + u.sats(pv.change_sat) : "") +
+          " and returns the rest to it." + (pv.replaces_child_txid ? " It replaces the extra transaction sent before." : "") + " The funding itself does not change, so what the members signed still holds."), ui.actions(go));
       }
     }
     parts.push(box);

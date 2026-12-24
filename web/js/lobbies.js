@@ -358,8 +358,12 @@
       return h("div", { class: "notice", id: "funding-waiting", "data-level": wt.level },
         "The funding never confirmed in time. You were released. Gazpacho keeps watching in case it still appears.");
     }
+    /* 15.7.1: the facts, so the wait is never silent: how long, the funding's id, what happens next */
+    var facts = "Waited " + u.plural(wt.waited_blocks, "block") + (typeof wt.confirmations === "number" && wt.confirmations > 0 ? ", " + u.plural(wt.confirmations, "confirmation") + " so far" : ", not yet confirmed") +
+      (wt.funding_txid ? "; funding " + u.shortHex(wt.funding_txid) : "") + ".";
     return h("div", { class: "notice" + (wt.level === "red" ? " bad" : wt.level === "amber" ? " warn" : ""), id: "funding-waiting", "data-level": wt.level },
-      "The host's funding is waiting to confirm. If it does not by " + by + ", the lobby ends and you are released. You put in nothing and need do nothing.");
+      h("p", {}, "Waiting for the funding transaction. If it does not confirm by " + by + ", the lobby ends and you are released. You put in nothing and need do nothing."),
+      h("p", { id: "funding-facts" }, facts + (wt.stuck ? " It is slow: the host can speed it up by adding a transaction that pays more. The funding itself never changes, so what you signed still holds." : "")));
   }
 
   function joinBox(l, sg) {

@@ -1911,6 +1911,12 @@ static void s15_waiting(gz_jw *w, gz_fake *f)
     gz_jw_kstr(w, "level", l == 1 ? "normal" : l == 2 ? "amber" : "red");
     gz_jw_kint(w, "since_at", T0 - WAITED[l] * 600);               /* UX-S11, proposed */
     gz_jw_kint(w, "rate_sat_per_kvb", FW_RATE);                     /* UX-S11, proposed */
+    /* 15.7.1 (D-speedup-4): the facts, and "stuck" by its rule */
+    gz_jw_kstr(w, "funding_txid", FUNDING_TXID);
+    gz_jw_kint(w, "confirmations", 0);
+    gz_jw_kint(w, "network_rate_sat_per_kvb", 1000);
+    gz_jw_kbool(w, "stuck", 1);
+    gz_jw_kstr(w, "stuck_rule", WAITED[l] > 6 ? "waited_long" : "below_network_rate");
     gz_jw_key(w, "deadline");                                       /* UX-S11, proposed */
     s15_date(w, "funding_deadline", TIP + ENDS[l], "lobby_cancelled");
     gz_jw_kstr(w, "spend_back", l == 4 ? "sent" : l == 5 ? "done" : NULL);   /* proposed */
@@ -1931,6 +1937,15 @@ static void s15_speed_up(gz_jw *w, gz_fake *f)
     }
     gz_jw_kint(w, "lowest_rate_sat_per_kvb", 1000);              /* UX plan SC-9, proposed: the servers' minimum now */
     gz_jw_kbool(w, "sent", f->fw_sped);
+    /* 15.7.1: what can be done now, the hard ceiling, and the child kept */
+    gz_jw_kbool(w, "available", f->fw_handle);
+    if (f->fw_handle) gz_jw_knull(w, "unavailable");
+    else gz_jw_kstr(w, "unavailable", "no_speed_up_handle");
+    gz_jw_kint(w, "ceiling_sat_per_kvb", 10 * FW_RATE);
+    if (f->fw_sped)
+        gz_jw_kraw(w, "child", "{\"txid\":\"" CHILD_TXID "\",\"fee_sat\":381,\"package_rate_sat_per_kvb\":1000,\"sent\":true}");
+    else
+        gz_jw_knull(w, "child");
     gz_jw_end_obj(w);
 }
 
@@ -2180,7 +2195,12 @@ static int s15_call(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *er
             f->fw_sped = 1;
             gz_jw_obj(w);
             gz_jw_kstr(w, "txid", CHILD_TXID);
+            gz_jw_kstr(w, "child_txid", CHILD_TXID);                   /* 15.7.1 */
+            gz_jw_kstr(w, "funding_txid", FUNDING_TXID);
             gz_jw_kint(w, "child_fee_sat", (r * 411 + 999) / 1000 - 30);
+            gz_jw_kint(w, "package_rate_sat_per_kvb", r);
+            gz_jw_knull(w, "replaces_child_txid");
+            gz_jw_kstr(w, "sent", "package");
             gz_jw_end_obj(w);
             return 202;
         }

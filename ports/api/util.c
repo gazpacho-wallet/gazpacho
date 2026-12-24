@@ -255,6 +255,13 @@ static const char *const ERRORS[][2] = {
         {"headers_too_large", "The request headers are too large."},
         {"rate_limited", "Too many attempts. Wait and try again."},
         {"not_in_this_release", "This call is not in this release."},
+        /* a stuck funding's Speed up (local-api.md 15.7.1, D-speedup-n) */
+        {"host_only", "Only the lobby's host can do this."},
+        {"not_waiting", "The funding is not waiting to confirm."},
+        {"no_speed_up_handle", "This funding cannot be sped up: it has no change Gazpacho can spend."},
+        {"fee_above_ceiling", "That rate is above the most this funding may pay."},
+        {"rate_not_higher", "The funding already pays that rate."},
+        {"speed_up_refused", "Refused: a speed-up may only add a transaction; it never replaces the funding."},
         {"node_stopped", "The wallet's core has stopped."},
         {"node_busy", "The wallet is busy and has not confirmed this yet. Try again with the same request."},
         {"internal", "Internal error."},

@@ -64,11 +64,12 @@ sys.dont_write_bytecode = True   # loading the runners must not write into the t
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The lists no deep-checks.py tool holds: (tool, runner, list, separator).
-EXTRA = [("close", "tools/close-rules.py", "tests/close/close_mutants.txt", " ## ")]
-EXTRA_TEST_FILES = {"close": ["tests/close/*", "core/close/test_*"]}
+EXTRA = [("close", "tools/close-rules.py", "tests/close/close_mutants.txt", " ## "),
+         ("cpfp", "tools/mutate-cpfp.py", "wallet/tx/tests/cpfp_mutants.txt", " ## ")]
+EXTRA_TEST_FILES = {"close": ["tests/close/*", "core/close/test_*"], "cpfp": ["wallet/tx/tests/test_tx_cpfp.c"]}
 # The folder a list's FILE field is relative to (default: the tree's root).
 BASE_DIR = {"chain-watch": "ports/chain", "exit": "core/exit", "funding": "core/funding", "lock": "core/lock",
-            "storage": "ports/storage/crypto", "close": "core/close"}
+            "storage": "ports/storage/crypto", "close": "core/close", "cpfp": "wallet/tx/src"}
 # A triage note, in the forms the runners read: "# equivalent NAME: why",
 # "# untested NAME: why" (tools/mutate-node.py, mutate-onion.py, ...) and
 # "# survivor: NAME why" (mutate-exit.py, ...). Group 1: the kind, 2: the name.
@@ -87,7 +88,7 @@ NEAR = re.compile(r"^# (?:(?:equivalent|untested) [A-Za-z0-9][\w.+-]*(?:\s|$)|su
 # of these forms, or the check stops (teach it the runner's new form).
 READS = {"node": ("equivalent", "untested"), "onion": ("equivalent", "untested"), "tree": ("equivalent",),
          "signer": ("equivalent",), "exit": ("survivor",), "funding": ("survivor",), "lock": ("survivor",),
-         "lock-program": ("survivor",), "storage": ("equivalent", "untested")}
+         "lock-program": ("survivor",), "storage": ("equivalent", "untested"), "cpfp": ("survivor",)}
 # A record of a mutant deliberately not listed (no runner reads it).
 NOT_LISTED = "# not listed NAME: why"
 
@@ -123,7 +124,7 @@ def run_load(tool, mod, src, lst):
             res = mod.load(root)
             if res is not None:
                 res = (res, mod.triage(root))
-        elif tool in ("chain-watch", "exit", "funding", "lock", "tower", "tower-chan"):
+        elif tool in ("chain-watch", "exit", "funding", "lock", "tower", "tower-chan", "cpfp"):
             res = mod.load()   # the list beside the runner (its ROOT is SRC)
         else:
             raise SystemExit("tools/check-mutant-lists.py does not know how %s loads its list; teach it" % tool)

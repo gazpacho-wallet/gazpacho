@@ -24,6 +24,7 @@
  * Every call into another engine from here is nested as in signslot.c: the
  * callee's actions are its own, and no engine is entered from its own hook. */
 #include "internal.h"
+#include "gazpacho/node_fund.h"
 #ifdef GZ_TEST_KINDS
 #include "gazpacho/test_engine.h"
 #endif
@@ -1211,4 +1212,20 @@ gz_status_t gz_fd_init(gz_node_t *c)
     gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
     c->fd_void_scan = 1;  /* each start: fd_void_rescan */
     return GZ_OK;
+}
+
+/* ---- the local API's read of a stuck funding (node_fund.h; local-api.md 15.7) ---- */
+
+const gz_fund_factory_t *gz_node_fund_factory(const struct gz_node *c, const uint8_t scope[32], uint32_t *tip,
+                                              int *host)
+{
+    const gz_fund_factory_t *best = NULL;
+    if (tip) *tip = c ? c->tip : 0;
+    if (host) *host = c && c->fund_on && c->fund ? c->fund->cfg.host : 0;
+    if (!c || !scope || !c->fund_on || !c->fund) return NULL;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &c->fund->fac[i];
+        if (x->used && memcmp(x->scope, scope, 32) == 0 && (!best || x->seq > best->seq)) best = x;
+    }
+    return best;
 }

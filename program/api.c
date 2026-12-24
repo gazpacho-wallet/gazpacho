@@ -20,6 +20,7 @@
 #include "gazpacho/view.h"
 #include "unlock_impl.h"
 #include "wport.h"
+#include "speedup.h"
 
 /* ---- the passphrase layer behind the server's passphrase operations ---------- */
 
@@ -864,6 +865,7 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             gz_api_err_set(err, "locked", NULL, NULL);
             return 409;
         }
+        if ((st = gzp_speedup_call(a, c, w, err)) >= 0) return st;   /* 15.7: before the core's calls */
         st = gzp_api_lobby_call(a, c, w, err);
         return st >= 0 ? st : not_yet(err, "core-view");
     }
