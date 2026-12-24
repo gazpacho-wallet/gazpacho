@@ -93,7 +93,10 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 # the hostile-host suite (tests/hostile, THREAT-MODEL-2 section 5): the host withholds the result
                 b"--test-withhold-result", b"test-withhold-result dropped",
                 # journal step 1 (spec/journal.md 9.5): whole snapshots as before the step, and another build's layout
-                b"--test-whole-snapshots", b"--test-layout-skew")
+                b"--test-whole-snapshots", b"--test-layout-skew",
+                # discovery piece 3 (spec/local-api.md 21.1): the built-in host list for tests and the listing signature hook
+                b"--test-disc-builtin", b"disc-sig-wanted what=", b"disc-sig-in result=", b"disc-lie-index",
+                b"disc-lie how=", b"disc-anchor result=")
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),

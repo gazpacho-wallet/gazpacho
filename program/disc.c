@@ -144,8 +144,9 @@ static int c_coin(void *ctx, const uint8_t outpoint[36], gz_disc_coin_t *out)
 }
 
 /* The signature port (disc.h). The release program: not enabled
- * (D-disc1-1). The test build's hook: the digest goes to the output and the
- * signature comes back through gzp_disc_sig_in. */
+ * (D-disc1-1). The test build's hook (D-disc3-1; gazpacho-test only): the
+ * digest goes to the output and the signature comes back through
+ * gzp_disc_sig_in. */
 static int sig_ask(gzp_disc_t *d, int what, const uint8_t digest[32])
 {
 #ifdef GZP_DISC_SIG_INPUT

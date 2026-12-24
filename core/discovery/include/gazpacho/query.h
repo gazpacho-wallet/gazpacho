@@ -320,7 +320,7 @@ gz_disc_err_t gz_disc_ask_index(gz_disc_asker_t *a, const uint8_t node[33], uint
  * per 10 s per host, that API's own limit). DQ2's limits are for the
  * asker's own polls: this request neither waits for them nor counts in
  * them. A request already pending to the node, F3's quiet time, or a
- * person's request to it under 10 s ago: GZ_DISC_E_RATE. */
+ * person's request to it under 10 s ago: GZ_DISC_E_RATE (D-disc3-4). */
 #define GZ_DISC_PERSON_MS 10000u
 gz_disc_err_t gz_disc_ask_index_now(gz_disc_asker_t *a, const uint8_t node[33], uint8_t profiles, uint64_t now_ms,
                                     uint8_t *out, size_t cap, size_t *len);
