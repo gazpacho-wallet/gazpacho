@@ -131,10 +131,10 @@ jobs:
                        job("break-checks", "wallet break-checks", "ctest", "wallet", fixed_regex="^wallet_break_checks$", timeout="1500")]
           elif suite == "heavy":
               jobs.append(job("msan", "clang MemorySanitizer", "ctest", "msan", noslow=True, timeout="900"))
-              jobs += [job("valgrind-%d" % i, "valgrind (shard %d of 6)" % i, "valgrind", "valgrind", shard="%d/6" % i) for i in range(6)]
+              jobs += [job("valgrind-%d" % i, "valgrind (shard %d of 8)" % i, "valgrind", "valgrind", shard="%d/8" % i) for i in range(8)]
               jobs.append(job("ctime-debug", "constant time (Debug build)", "ctime", "debug"))
               jobs.append(job("fuzz", "libFuzzer, 60 s per target", "fuzz", "fuzz"))
-              jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of 12)" % i, "node-mutants", shard="%d/12" % i) for i in range(12)]
+              jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of 20)" % i, "node-mutants", shard="%d/20" % i) for i in range(20)]
               jobs += [job("signer-mutants-%d" % i, "signer mutants (shard %d of 3)" % i, "signer-mutants", shard="%d/3" % i) for i in range(3)]
           elif suite == "mutants":
               if not names: err("suite mutants needs mutant names (suite heavy runs them all)")
@@ -274,7 +274,7 @@ jobs:
               [ -n "$EXCLUDE" ] && a+=(--exclude "$EXCLUDE")
               st=0
               python3 -I "$vg" "${a[@]}" || st=$?
-              if [ "$SHARD" = 0/6 ] && [ -z "$REGEX" ]; then
+              if [ "$SHARD" = 0/8 ] && [ -z "$REGEX" ]; then
                 ctest --test-dir build -R '^(storage|signing|signer)_ctime$' --output-on-failure --no-tests=error || st=1
               fi
               return $st ;;

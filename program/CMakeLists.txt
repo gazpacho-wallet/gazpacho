@@ -218,6 +218,19 @@ if(Python3_Interpreter_FOUND)
   # use, the locked shape, the setting and its restart, the manual lock.
   add_test(NAME program_idle_lock
     COMMAND ${GZP_PY} ${GZP_T}/idle_lock.py ${CMAKE_BINARY_DIR})
+  # The idle lock's holds (local-api.md 4.10 IL-4 to IL-6; B0-4, B0-13): it waits while a
+  # signing round has partial signatures out (H1) and while a released payment is unsettled
+  # (H3 a), and locks within the bound of the hold's end. No chain.
+  add_test(NAME program_idle_lock_holds
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_holds.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_holds)
+  set_tests_properties(program_idle_lock_holds PROPERTIES TIMEOUT 300)
+  # Finding D-idlereg-1, red until fixed: a released payment that settles leaves its B10 entry in the
+  # bundle, and the idle lock drops with it (IL-8, IL-5 step 4). Passes only on its EXPECTED-RED line;
+  # it fails once the entry is removed. The fix removes the pass expression and asserts it in H3.
+  add_test(NAME program_idle_lock_b10_settled
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_holds.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_b10 b10)
+  set_tests_properties(program_idle_lock_b10_settled PROPERTIES TIMEOUT 300
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED D-idlereg-1: ")
   add_test(NAME program_two_process
     COMMAND ${GZP_PY} ${GZP_T}/two_process.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/two_process)
   # The diagnostic trace on a multi-process run (spec/diagnostics.md DG-T1
@@ -606,6 +619,21 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_locked_regtest
     COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest)
   set_tests_properties(program_locked_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The idle lock on regtest (local-api.md 4.10, 4.7; B0-4's R-B0-5 cases the program can run):
+  # a member whose channel is on the chain; a request just before N restarts the timer; engine
+  # work (an update_fee, blocks) is not use; locked and wiped; locked, its watcher answers the
+  # breach to the sat while its node, signing and calls stop; the setting survives a restart.
+  add_test(NAME program_idle_lock_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_regtest)
+  set_tests_properties(program_idle_lock_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Finding D-idlereg-2, red until fixed: right after an unlock, a breach whose penalty was buried while
+  # locked still holds the idle lock (fee_short) until the node has followed B more blocks (IL-4 (c) ends
+  # at the burial). Passes only on its EXPECTED-RED line; it fails once nothing holds at the unlock.
+  add_test(NAME program_idle_lock_after_breach
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_breach
+            breach)
+  set_tests_properties(program_idle_lock_after_breach PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED D-idlereg-2: ")
   # SL2-B6c, the ladder profile: the same breach against a market (blocks take nothing below it),
   # member locked: the rung the market lets through is mined exactly at its lock, never before,
   # the member paid that rung's swept value less its fee; "40late": a watcher started 100 blocks late.
