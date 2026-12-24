@@ -130,10 +130,14 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/request_regtest_work unreachable nearend kills)
   set_tests_properties(exit_request_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
-  # The hostile suite's HH-19 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): a host silent after a close request,
-  # and a host answering it wrong; the same script's two hostile scenarios (tests/hostile/ctest-manifest.json).
+endif()
+# The hostile suite's HH-19 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): a host silent after a close request,
+# and a host answering it wrong; the same script's two hostile scenarios (tests/hostile/ctest-manifest.json).
+# A hostile ctest runs on the configured Python (Python3_EXECUTABLE, as every other hostile ctest), the
+# interpreter the manifest's ${PYTHON} stands for; a python3 found on PATH can be another file.
+if(Python3_Interpreter_FOUND)
   add_test(NAME hostile_close_request
-    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/hostile_close_request_work unanswered hostile)
   set_tests_properties(hostile_close_request PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS hostile)
 endif()
