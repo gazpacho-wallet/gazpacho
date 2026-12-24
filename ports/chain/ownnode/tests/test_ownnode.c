@@ -270,6 +270,9 @@ static void test_normal_sync(tstate *T) {
         memcmp(os.block_hash, f->blk[f->active[6]].hash, 32) == 0);
   CHECK_R(gz_chain_outspend(&ch, f->tx[w.B].txid, 0, &os), GZ_CHAIN_OK);
   CHECK(os.spent && !os.confirmed && memcmp(os.spender_txid, f->tx[w.E].txid, 32) == 0 && os.height == 0);
+  /* A:1 is spent at 5 by B; block 6, read first, spends A:0 (kills on-spend-vout) */
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.A].txid, 1, &os), GZ_CHAIN_OK);
+  CHECK(os.spent && os.confirmed && os.height == 5 && memcmp(os.spender_txid, f->tx[w.B].txid, 32) == 0);
   CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_OK);
   CHECK(!os.spent && zero(os.spender_txid, 32));
   CHECK_R(gz_chain_outspend(&ch, f->tx[w.A].txid, 5, &os), GZ_CHAIN_OK); /* no such output */
@@ -381,8 +384,15 @@ static void test_pruned(tstate *T) {
   CHECK(os.spent && !os.confirmed);
 
   /* History below the prune height: "needs another source", never "not found" */
+  unsigned gbk = fn_calls(f, "getblock");
   CHECK_R(gz_chain_block_summary(&ch, 3, &bs), GZ_CHAIN_NEEDS_OTHER_SOURCE);
   CHECK(why_of(&ch) == GZ_OWNNODE_WHY_PRUNED && zero(&bs, sizeof bs));
+  /* the last pruned height and the first kept one; nothing asked for a block
+   * the prune height already says is gone (kills on-pruned-early, -below) */
+  CHECK_R(gz_chain_block_summary(&ch, 5, &bs), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(fn_calls(f, "getblock") == gbk);
+  CHECK_R(gz_chain_block_summary(&ch, 6, &bs), GZ_CHAIN_OK);
+  CHECK(fn_calls(f, "getblock") == gbk + 1 && bs.tx_count == 2);
   memset(&s, 0x11, sizeof s);
   CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_NEEDS_OTHER_SOURCE);
   CHECK(why_of(&ch) == GZ_OWNNODE_WHY_PRUNED && zero(&s, sizeof s));
@@ -569,7 +579,7 @@ static void test_credentials(tstate *T) {
   CHECK(why_of(&ch) == GZ_OWNNODE_WHY_CREDENTIAL && f->requests == before);
   /* a cookie file that is no cookie */
   fp = fopen(path, "w");
-  fputs("no colon here", fp);
+  fputs("nocolonhere", fp); /* printable, but no user:password (kills on-cookie-colon) */
   fclose(fp);
   CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
   CHECK(why_of(&ch) == GZ_OWNNODE_WHY_CREDENTIAL && f->requests == before);
@@ -827,7 +837,7 @@ static void test_malformed(tstate *T) {
     const char *success;
   } sc[] = {
       {"{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"0014bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"amount\":0.30000000,\"height\":7}", 8, "true"}, /* another script */
-      {"{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"%s\",\"amount\":0.30000000,\"height\":9}", 8, "true"}, /* above the scan */
+      {"{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"%s\",\"amount\":0.30000000,\"height\":7}", 6, "true"}, /* above the scan */
       {"{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"%s\",\"amount\":0.300000001,\"height\":7}", 8, "true"}, /* 9 decimals */
       {"{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"%s\",\"amount\":-0.3,\"height\":7}", 8, "true"},
       {"{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"%s\",\"amount\":21000000.00000001,\"height\":7}", 8, "true"},
@@ -1125,6 +1135,265 @@ static void test_parse(tstate *T) {
   CHECK(b.txids == NULL);
 }
 
+/* ---- the checks the first mutation run found untested ------------------------------------------ */
+
+static void hexs(char *out, const uint8_t *p, size_t n) {
+  for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", p[i]);
+}
+
+/* A block of the given transactions under a header holding their Merkle
+ * root (no proof of work: the reader does not check it). */
+static size_t block_of(const fake_node *f, const int *txs, size_t n, uint8_t *out) {
+  uint8_t ids[8][32];
+  for (size_t i = 0; i < n; i++) memcpy(ids[i], f->tx[txs[i]].txid, 32);
+  size_t m = n;
+  while (m > 1) {
+    size_t k = 0;
+    for (size_t i = 0; i < m; i += 2) {
+      uint8_t pair[64];
+      memcpy(pair, ids[i], 32);
+      memcpy(pair + 32, ids[i + 1 < m ? i + 1 : i], 32);
+      gz_sha256d(pair, 64, ids[k++]);
+    }
+    m = k;
+  }
+  memset(out, 0, 80);
+  out[0] = 1;
+  memcpy(out + 36, ids[0], 32);
+  size_t len = 80;
+  out[len++] = (uint8_t)n;
+  for (size_t i = 0; i < n; i++) {
+    memcpy(out + len, f->tx[txs[i]].raw, f->tx[txs[i]].len);
+    len += f->tx[txs[i]].len;
+  }
+  return len;
+}
+
+static void test_mutant_kills(tstate *T) {
+  world w;
+  build(&w);
+  fake_node *f = w.f;
+  gz_ownnode_config c;
+  cfg_default(&c);
+  gz_rpc_transport t;
+  gz_chain ch = make(f, &c, &t);
+  gz_chain_tip tip;
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+
+  /* on-status-200: a well-formed answer under an HTTP status other than 200 */
+  char hx[70];
+  gz_hash_to_hex(f->blk[f->active[3]].hash, hx + 1);
+  hx[0] = '"';
+  hx[65] = '"';
+  hx[66] = 0;
+  uint8_t h[32];
+  fn_on(f, "getblockhash", FN_RESULT_HTTP, hx, 500, 1);
+  CHECK_R(gz_chain_block_hash(&ch, 3, h), GZ_CHAIN_MALFORMED);
+  fn_on(f, "getblockhash", FN_RESULT_HTTP, hx, 201, 1);
+  CHECK_R(gz_chain_block_hash(&ch, 3, h), GZ_CHAIN_MALFORMED);
+  CHECK(zero(h, 32));
+  fn_clear_scripts(f);
+
+  /* on-header-pow: a tip whose header hashes to its hash but whose target is
+   * easier than regtest allows */
+  {
+    uint8_t hb[80], hh[32];
+    memcpy(hb, f->blk[f->active[8]].header, 80);
+    hb[72] = 0xff; hb[73] = 0xff; hb[74] = 0x00; hb[75] = 0x21;
+    gz_header_hash(hb, hh);
+    char best[65], info[600], hdr[200];
+    gz_hash_to_hex(hh, best);
+    snprintf(info, sizeof info, "{\"chain\":\"regtest\",\"blocks\":8,\"headers\":8,\"bestblockhash\":\"%s\",\"initialblockdownload\":false,\"pruned\":false}", best);
+    hdr[0] = '"';
+    hexs(hdr + 1, hb, 80);
+    strcat(hdr, "\"");
+    fn_on(f, "getblockchaininfo", FN_RESULT, info, 0, 1);
+    fn_on(f, "getblockheader", FN_RESULT, hdr, 0, 1);
+    memset(&tip, 0x55, sizeof tip);
+    CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_BAD_PROOF);
+    CHECK(zero(&tip, sizeof tip));
+    fn_clear_scripts(f);
+  }
+
+  /* on-mempool-unspent: an unconfirmed coin already spent by another
+   * mempool transaction is not listed */
+  {
+    uint8_t s1[22];
+    fn_script_p2wpkh(0x02, s1);
+    fn_out o[1] = {out_to(s1, 19990000u)};
+    int Z = spend(f, w.D, 0, o, 1);
+    fn_mempool_add(f, Z);
+    gz_chain_output outs[8];
+    size_t n;
+    CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 8, &n, NULL), GZ_CHAIN_OK);
+    CHECK(n == 1 && memcmp(outs[0].txid, f->tx[w.F].txid, 32) == 0 && outs[0].confirmed);
+    /* more unconfirmed coins than room: refused, not written past the list
+     * (on-outputs-cap; the sanitizer build sees the overflow) */
+    fn_out o2[3] = {out_to(w.s_aa, 1000u), out_to(w.s_aa, 2000u), out_to(w.s_aa, 3000u)};
+    int Q = spend(f, Z, 0, o2, 3);
+    fn_mempool_add(f, Q);
+    /* a cap of 2 passes the scan (F and B:0, which the mempool spends) and
+     * meets the three unconfirmed coins */
+    CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 2, &n, NULL), GZ_CHAIN_TOO_LARGE);
+    CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 1, &n, NULL), GZ_CHAIN_TOO_LARGE);
+    CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 8, &n, NULL), GZ_CHAIN_OK);
+    CHECK(n == 4);
+    fn_mempool_drop(f, Q);
+    fn_mempool_drop(f, Z);
+  }
+
+  /* on-package-success: entries without errors but a package refused as a whole */
+  {
+    uint8_t s1[22];
+    fn_script_p2wpkh(0x02, s1);
+    fn_out p1[1] = {out_to(s1, 4999990000u)};
+    int P = spend(f, f->blk[f->active[8]].txs[0], 0, p1, 1);
+    fn_out c1[1] = {out_to(s1, 4999980000u)};
+    int K = spend(f, P, 0, c1, 1);
+    char pk[1024], ph[65], kh[65];
+    gz_hash_to_hex(f->tx[P].txid, ph);
+    gz_hash_to_hex(f->tx[K].txid, kh);
+    snprintf(pk, sizeof pk, "{\"package_msg\":\"package-not-validated\",\"tx-results\":{\"%s\":{\"txid\":\"%s\"},\"%s\":{\"txid\":\"%s\"}}}", ph, ph, kh, kh);
+    fn_on(f, "submitpackage", FN_RESULT, pk, 0, 1);
+    gz_package_result pr;
+    CHECK_R(gz_chain_broadcast_package(&ch, f->tx[P].raw, f->tx[P].len, f->tx[K].raw, f->tx[K].len, &pr), GZ_CHAIN_REJECTED);
+    CHECK(strcmp(pr.reason, "package-not-validated") == 0);
+    fn_clear_scripts(f);
+  }
+
+  /* pa-spending-txid: an answer about another outpoint, naming a spender
+   * that does spend the one asked about */
+  {
+    char sp[512], ax[65], ex[65];
+    gz_hash_to_hex(f->tx[w.A].txid, ax);
+    gz_hash_to_hex(f->tx[w.E].txid, ex);
+    snprintf(sp, sizeof sp, "[{\"txid\":\"%s\",\"vout\":0,\"spendingtxid\":\"%s\"}]", ax, ex);
+    fn_on(f, "gettxspendingprevout", FN_RESULT, sp, 0, 1);
+    gz_outspend os;
+    CHECK_R(gz_chain_outspend(&ch, f->tx[w.B].txid, 0, &os), GZ_CHAIN_MALFORMED);
+    CHECK(!os.spent);
+    fn_clear_scripts(f);
+  }
+  gz_chain_destroy(&ch);
+
+  /* on-txindex-active and pa-rawtx-same: the index's answers held to the chain */
+  f->txindex = true;
+  ch = make(f, &c, &t);
+  {
+    char v[2048], bh[65], ax[65];
+    gz_hash_to_hex(f->blk[f->active[4]].hash, bh);
+    gz_hash_to_hex(f->tx[w.A].txid, ax);
+    /* the right txid over another transaction's bytes */
+    size_t k = (size_t)snprintf(v, sizeof v, "{\"txid\":\"%s\",\"hex\":\"", ax);
+    hexs(v + k, f->tx[w.B].raw, f->tx[w.B].len);
+    k += 2 * f->tx[w.B].len;
+    snprintf(v + k, sizeof v - k, "\",\"blockhash\":\"%s\"}", bh);
+    fn_on(f, "getrawtransaction", FN_RESULT, v, 0, 1);
+    gz_tx_status s;
+    CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_MALFORMED);
+    CHECK(s.state == GZ_TX_UNKNOWN);
+    fn_clear_scripts(f);
+    /* a block the node itself says is off the active chain */
+    char hi[300];
+    snprintf(hi, sizeof hi, "{\"hash\":\"%s\",\"confirmations\":-1,\"height\":4}", bh);
+    fn_on(f, "getblockheader", FN_RESULT, hi, 0, 1);
+    CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_MALFORMED);
+    fn_clear_scripts(f);
+    CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_OK);
+    CHECK(s.state == GZ_TX_CONFIRMED && s.height == 4);
+  }
+  gz_chain_destroy(&ch);
+  f->txindex = false;
+
+  /* on-memo-miss-use and on-memo-miss-top: a polled miss reads only what is
+   * new, and starts again when the top it remembers left the chain */
+  ch = make(f, &c, &t);
+  {
+    uint8_t s1[22];
+    fn_script_p2wpkh(0x02, s1);
+    fn_out o[1] = {out_to(s1, 2999990000u)};
+    int X = spend(f, w.cb[3], 0, o, 1);
+    gz_tx_status s;
+    CHECK_R(gz_chain_tx_status(&ch, f->tx[X].txid, &s), GZ_CHAIN_OK);
+    CHECK(s.state == GZ_TX_UNKNOWN);
+    unsigned gh = fn_calls(f, "getblockhash");
+    CHECK_R(gz_chain_tx_status(&ch, f->tx[X].txid, &s), GZ_CHAIN_OK);
+    CHECK(fn_calls(f, "getblockhash") - gh <= 2); /* the remembered top, checked: no search */
+    /* the chain from 6 replaced: X confirmed at 7 on the new branch, tip 8 */
+    fn_mempool_drop(f, w.D);
+    fn_mempool_drop(f, w.E);
+    fn_rewind(f, 6);
+    fn_mempool_drop(f, w.F);
+    fn_mempool_drop(f, w.D);
+    fn_mempool_drop(f, w.E);
+    fn_mine(f, 0x05, false, &X, 1);
+    fn_mine(f, 0x05, false, NULL, 0);
+    CHECK_R(gz_chain_tx_status(&ch, f->tx[X].txid, &s), GZ_CHAIN_OK);
+    CHECK(s.state == GZ_TX_CONFIRMED && s.height == 7 && memcmp(s.block_hash, f->blk[f->active[7]].hash, 32) == 0);
+  }
+  gz_chain_destroy(&ch);
+  fn_free(f);
+
+  /* the block reader: each rule alone, on blocks whose root is right */
+  world w2;
+  build(&w2);
+  f = w2.f;
+  uint8_t raw[4096];
+  gz_on_block b;
+  int good[3] = {w2.cb[1], w2.A, w2.B};
+  size_t len = block_of(f, good, 3, raw);
+  CHECK(gz_on_block_read(raw, len, &b) == GZ_ON_READ_OK && b.n_tx == 3);
+  /* pa-merkle-odd: the last transaction of an odd row */
+  for (uint32_t i = 0; i < 3; i++) {
+    gz_merkle_proof p;
+    CHECK(gz_on_merkle_branch(&b, i, &p) && gz_merkle_verify(b.txids[i], &p, b.header));
+  }
+  gz_on_block_free(&b);
+  raw[len] = 0x00; /* pa-block-leftover */
+  CHECK(gz_on_block_read(raw, len + 1, &b) == GZ_ON_READ_MALFORMED);
+  int nocb[2] = {w2.A, w2.B}; /* pa-block-coinbase-first: no coinbase */
+  len = block_of(f, nocb, 2, raw);
+  CHECK(gz_on_block_read(raw, len, &b) == GZ_ON_READ_MALFORMED);
+  int late[2] = {w2.A, w2.cb[1]}; /* a coinbase second */
+  len = block_of(f, late, 2, raw);
+  CHECK(gz_on_block_read(raw, len, &b) == GZ_ON_READ_MALFORMED);
+  /* pa-varint-canonical: the count 2 written in three bytes */
+  int two[2] = {w2.cb[1], w2.A};
+  len = block_of(f, two, 2, raw);
+  CHECK(gz_on_block_read(raw, len, &b) == GZ_ON_READ_OK);
+  gz_on_block_free(&b);
+  uint8_t wide[4096];
+  memcpy(wide, raw, 80);
+  wide[80] = 0xfd;
+  wide[81] = 0x02;
+  wide[82] = 0x00;
+  memcpy(wide + 83, raw + 81, len - 81);
+  CHECK(gz_on_block_read(wide, len + 2, &b) == GZ_ON_READ_MALFORMED);
+  /* pa-witness-flag: a marker followed by a flag other than 1, with a
+   * witness section that would otherwise read */
+  {
+    const fn_tx *a = &f->tx[w2.A];
+    uint8_t tx[2048];
+    size_t k = 0;
+    memcpy(tx, a->raw, 4);
+    k = 4;
+    tx[k++] = 0x00;
+    tx[k++] = 0x02; /* not the segwit flag */
+    memcpy(tx + k, a->raw + 4, a->len - 8);
+    k += a->len - 8;
+    tx[k++] = 0x01; /* one witness item for the one input */
+    tx[k++] = 0x01;
+    tx[k++] = 0xab;
+    memcpy(tx + k, a->raw + a->len - 4, 4);
+    k += 4;
+    CHECK(!gz_on_tx_read(tx, k, &b));
+    tx[5] = 0x01; /* the same with the real flag reads */
+    CHECK(gz_on_tx_read(tx, k, &b) && memcmp(b.hash, a->txid, 32) == 0);
+    gz_on_block_free(&b);
+  }
+  fn_free(f);
+}
+
 int main(void) {
   gz_network_allow_regtest(true);
   tstate st = {0}, *T = &st;
@@ -1139,6 +1408,7 @@ int main(void) {
   RUN(test_reorg);
   RUN(test_search);
   RUN(test_parse);
+  RUN(test_mutant_kills);
   printf("chain_ownnode: %d tests, %d checks, %d failed\n", T->tests, T->checks, T->failed);
   return T->failed == 0 ? 0 : 1;
 }

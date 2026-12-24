@@ -694,9 +694,11 @@ static gz_rpc_io_result fn_post(void *ctx, const gz_rpc_target *target, const ch
         st = s->kind == FN_STATUS ? s->status : 200;
         goto send;
       case FN_RESULT:
+      case FN_RESULT_HTTP:
         ok_open(&w);
         wb_str(&w, s->text);
         ok_close(&w, &r);
+        if (s->kind == FN_RESULT_HTTP) st = s->status;
         goto send;
       case FN_ERROR:
         err(&w, &r, (int)s->status, s->text);

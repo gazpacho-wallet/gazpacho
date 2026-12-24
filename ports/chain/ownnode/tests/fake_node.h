@@ -90,7 +90,8 @@ typedef enum fn_kind {
   FN_OVERSIZE = 4,   /* GZ_RPC_IO_TOO_LARGE */
   FN_STATUS = 5,     /* answer HTTP `status` with `text` */
   FN_RESULT = 6,     /* {"jsonrpc":"2.0","result":<text>,"id":<the request's>} */
-  FN_ERROR = 7       /* an error reply with code `status` and message `text` */
+  FN_ERROR = 7,      /* an error reply with code `status` and message `text` */
+  FN_RESULT_HTTP = 8 /* as FN_RESULT, with HTTP status `status` */
 } fn_kind;
 
 typedef struct fn_script {
