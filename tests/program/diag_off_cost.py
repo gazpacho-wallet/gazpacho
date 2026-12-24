@@ -310,6 +310,9 @@ def main():
         print("dg-t6a timing check skipped (%s): the guard ran on %d rounds" % (timing[5:], measured), flush=True)
         return check.result("diag_off_cost", logs)
     print("dg-t6a timing check ran: %d rounds (the outcome of %d, decided)" % (n, rounds), flush=True)
+    # A quantity still open when another failed is reported as such, not as
+    # a failure of its own; the run fails either way.
+    failed = rare["state"] == "fail" or any(decided(diffs[key], rounds, fail_at) == "fail" for key, _, _ in NAMES)
     for key, what, _ in NAMES:
         if not check(len(diffs[key]) == n, "%s measured in every round" % what):
             continue
@@ -323,15 +326,18 @@ def main():
             bound = ", %.1f %% bound [%+.2f %%, %+.2f %%]" % (100 * (1 - ALPHA), pct(lo), pct(hi))
         line = ("%s: OFF over compiled out, median %+.2f %%%s (%d rounds, %d over %.0f %%, fails at %d of %d: %s)" %
                 (what, pct(med), bound, len(d), over, 100 * FLOOR, fail_at, rounds,
-                 {"fail": "failed", "pass": "cannot fail"}.get(state, "undecided")))
+                 {"fail": "failed", "pass": "cannot fail"}.get(
+                     state, "undecided, another quantity failed" if failed else "undecided")))
         print("dg-t6a " + line, flush=True)
+        if state is None and failed:
+            continue
         check(state == "pass", line)
     what = "steps of 40 medians and more that used their CPU (pooled over %d rounds%s)" % (
         min(n, RARE_ROUNDS), ", at most %d more on OFF: cannot fail" % RARE_SLACK if rare.get("early") else "")
     if rare["state"] is None:
         line = "%s: undecided (%d rounds run: another quantity decided the run)" % (what, n)
         print("dg-t6a " + line, flush=True)
-        check(n < RARE_ROUNDS and any(decided(diffs[key], rounds, fail_at) == "fail" for key, _, _ in NAMES), line)
+        check(n < RARE_ROUNDS and failed, line)
     else:
         a_us, b_us = sum(rare["a_steps"]), sum(rare["b_steps"])
         line = ("%s: OFF %d (%d us) against compiled out %d (%d us), P %.2g, excess %.2f %% of the steps' time "

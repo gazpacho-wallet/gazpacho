@@ -41,21 +41,24 @@ hook sources compiled with the mode OFF made a constant (GZP_DIAG_OFFPATH:
 gzd_on() is 0, so the compiler removes exactly the code that runs only with
 the mode on; gzd_begin() answers 0 after a call to a marker, since a real OFF
 build calls it) plus a probe object that makes every inline hook a
-function of its own. What is left of each hook is its OFF path. Each must be
-straight-line (no cycle in its control flow, no repeated string instruction:
-no loop), call nothing but another hook (never the trace's clock, gzpd_us:
-a clock read with the mode off is OFF work the guard does not count; gzd_begin
-only from a boundary hook, D-offcost-16) or,
-in a forwarder, the port it wraps (an indirect call), and be at most
-OFF_MAX instructions. The only exceptions are named in OFF_EXCEPT, each with
-its reason and its own bound; one not met fails, and so does an exception that
+function of its own. What is left of each hook is its OFF path, read from
+the machine code by diag_offpath.py with every call on it followed: the real
+gzd_begin and gzd_on read whole, a function of the objects charged to the
+hook, a function they do not hold only where the hook's exception lists it
+and EXTERNAL gives its reason and bound, anything else a failure (closed).
+Each OFF path, callees included, must be straight-line (no cycle in its
+control flow, no repeated string instruction: no loop), make no system call
+and read no clock, and be at most OFF_MAX instructions. The only exceptions
+are named in diag_offpath.OFF_EXCEPT (and STARTUP, FACTS), each with its
+reason and its own bound; one not met fails, and so does an exception that
 names no hook of the surface (so the list cannot go stale).
 
-offpath-neg: the OFF-path check's negative test: the probe compiled again
-with work placed in gzpd_step_end, a CPU loop on one step in 64 (the
-reviewer's case), straight-line computation on every step (about 2 % of a
-step) and a clock read on every step; the check must fail on each, naming
-gzpd_step_end.
+offpath-neg: the OFF-path check's negative test: work placed in
+gzpd_step_end (a CPU loop on one step in 64, the reviewer's case;
+straight-line computation of about 2 % of a step; a clock read; a call to an
+unlisted function; a loop in an out-of-line helper), and in copies of the
+real sources (a loop and a system call in gzd_begin, a loop in gzd_on); the
+check must fail on each for its own reason.
 """
 import os
 import re
