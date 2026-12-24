@@ -25,7 +25,7 @@
  *         "sweep txid T tx HEX csv S value X script S"
  *         "own txid T tx HEX to_local_vout V to_local X delay W fee F"   (member 1's own commitment)
  *         "bad amount|script|fee txid T tx HEX member_value X member_script_ok K fee F"
- *                                              (wrong answers: the host's key alone; no node takes them)
+ *                                              (wrong answers: the host's key alone; no node takes them; at b <= 330 the wrong amount is b + 200)
  *         "htlc txid T tx HEX vout V amount A expiry X child_txid C child HEX" (with X)
  *   force_regtest due E EWD TIP NOTIFIED FLAGS CAPACITY BALANCE SPARE MODE D1 .. Dn
  *       The host's forcing scheduler (core/exit/exit_force.h) for members of
@@ -261,8 +261,9 @@ static int wrong_answers(const gz_ch_state_t *good, const gz_ch_out_t *spent, co
         gz_ch_commit_t c;
         uint8_t sh[32], sig[64], txid[32], buf[GZ_CH_MAX_TX_BYTES];
         size_t len;
-        if (w == 0 && good->member_balance == 0) continue;
-        if (w == 0) st.member_balance = good->member_balance - 1;
+        /* one sat short; at or below the 330 floor a sat less changes nothing (the topup, channel.md 4.5), so
+         * there the wrong amount is 200 sat more */
+        if (w == 0) st.member_balance = good->member_balance > GZ_CH_DUST ? good->member_balance - 1 : good->member_balance + 200;
         if (w == 1) test_pub("member 2 receive K", st.member_K);
         if (w == 2) st.commit_feerate = good->commit_feerate * 2;
         if (gz_ch_build_commitment(test_ctx(), &st, GZ_CH_SIDE_HOST, &c) != GZ_CH_OK) return 0;
