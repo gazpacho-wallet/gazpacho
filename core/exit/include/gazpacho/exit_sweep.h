@@ -41,7 +41,7 @@
  *     NOT_ENABLED: "sweeping is not enabled in this release; your coins are
  *     waiting and safe: only your key can spend them".
  *
- * [MILESTONE-ONLY] MT-83 (proposed): this core is run by the regtest driver
+ * [MILESTONE-ONLY] MT-84 (proposed): this core is run by the regtest driver
  * (tests/regtest/sweep_regtest.c) and the unit tests only; the member
  * program does not yet publish its own commitment (SL2-D3a), so it has no
  * caller there, and the member_sweep record is kept by the driver in a file.
@@ -64,7 +64,7 @@
  * output count, one 34-byte output (8 + 1 + 34), locktime, all times 4,
  * plus the segwit marker and flag. */
 #define GZ_XSW_BASE_WEIGHT 214u
-/* spec/journal.md 9.1: the member's sweeps (proposed; MT-83: kept in a file by the driver until the journal). */
+/* spec/journal.md 9.1: the member's sweeps (proposed; MT-84: kept in a file by the driver until the journal). */
 #define GZ_XSW_REC_MEMBER_SWEEP 0x00070030u
 
 typedef enum {
@@ -209,7 +209,7 @@ gz_xsw_err_t gz_xsw_saved(gz_xsw_t *s, const gz_xsw_action_t *a);
 gz_xsw_err_t gz_xsw_encode(const gz_xsw_t *s, int with_cand, uint8_t *out, size_t cap, size_t *len);
 gz_xsw_err_t gz_xsw_decode(gz_xsw_t *s, const uint8_t *in, size_t len);
 
-/* ---- the screen (the exit view; local-api.md 16.3, owed: MT-83) ---- */
+/* ---- the screen (the exit view; local-api.md 16.3, owed: MT-84) ---- */
 
 typedef enum {
     GZ_XSW_V_WAITING = 1,  /* its parent is not confirmed */

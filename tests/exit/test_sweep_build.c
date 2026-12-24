@@ -95,7 +95,7 @@ static void test_items(void)
     CHECK(IT[TL].control_len == 65 && IT[SUC].control_len == 33 && memcmp(IT[TL].control + 1, gz_ch_nums_x(), 32) == 0 &&
           memcmp(IT[SUC].control + 1, OWN.revocation + 1, 32) == 0);
     /* the weights the engine prices with (tests/exit/test_exit_sweep.c uses these figures) */
-    CHECK(IT[TL].core.weight == 335 && IT[SUC].core.weight == 303 && IT[TMO].core.weight == 303);
+    CHECK(IT[TL].core.weight == 335 && IT[SUC].core.weight == 303 && IT[TMO].core.weight == 303);   /* Kills swp-weight. */
     /* a host commitment has nothing of the member's to sweep this way */
     {
         gz_ch_commit_t host;
@@ -131,7 +131,7 @@ static void test_build_and_sign(void)
     CHECK(build(7u, fee, &tx, spent, sh));
     CHECK(tx.version == 2 && tx.locktime == 0 && tx.n_in == 3 && tx.n_out == 1 && tx.out[0].value == 95000u - 29u);
     CHECK(memcmp(tx.out[0].script, DEST[0], 34) == 0);
-    for (j = 0; j < 3; j++) CHECK(tx.in[j].sequence == SWF_W);
+    for (j = 0; j < 3; j++) CHECK(tx.in[j].sequence == SWF_W);   /* Kills swp-build-sequence. */
     CHECK(gzst_sweep_sign_test_only(test_ctx(), &ST, SK, &tx, (const uint8_t(*)[34])DEST, 1, CEIL, &why) == GZS_OK &&
           why == GZS_WHY_NONE);
     /* the signed weight is exactly the engine's figure: 214 + 335 + 303 + 303 */
@@ -180,7 +180,7 @@ static void test_sighash(void)
     memcpy(c.out[0].script, tx.out[0].script, 34);
     for (j = 0; j < 2; j++) {
         const gzs_item_t *it = &IT[j == 0 ? (TL < TMO ? TL : TMO) : (TL < TMO ? TMO : TL)];
-        CHECK(gz_ch_sighash(&c, cs, j, 0x00, it->leaf_hash, ch) == GZ_CH_OK && memcmp(ch, sh[j], 32) == 0);
+        CHECK(gz_ch_sighash(&c, cs, j, 0x00, it->leaf_hash, ch) == GZ_CH_OK && memcmp(ch, sh[j], 32) == 0);   /* Kills swp-sighash-ext. */
     }
     /* and the txid */
     {
@@ -210,7 +210,7 @@ static void test_wider(void)
     if (NI != 3) return;
     CHECK(build(1u << TL, 14, &base, spent, sh));
     /* an input that is another output of the member's own commitment: the host's main output, the anchor, a
-     * payment output (before its second stage). Kills swp-any-commit-output. */
+     * payment output (before its second stage). Kills swp-own-output-only. */
     for (o = 0; o < OWN.tx.n_out; o++) {
         if (OWN.kind[o] == GZ_CH_OUT_TO_LOCAL) continue;
         tx = base;
@@ -258,7 +258,7 @@ static void test_wider(void)
     tx = base;
     tx.n_in = 0;
     refused("no input", &tx, D, CEIL, GZS_WHY_SHAPE);
-    tx = base;
+    tx = base;   /* Kills swp-version, swp-locktime, swp-scriptsig, swp-shape-outputs (with the two above) */
     tx.version = 3;
     refused("version 3", &tx, D, CEIL, GZS_WHY_VERSION);
     tx = base;
@@ -274,13 +274,13 @@ static void test_wider(void)
     refused("dust", &tx, D, CEIL, GZS_WHY_DUST);
     tx = base;
     tx.out[0].value = BAL;
-    refused("no fee", &tx, D, CEIL, GZS_WHY_FEE);
+    refused("no fee", &tx, D, CEIL, GZS_WHY_FEE);   /* Kills swp-fee-positive. */
     tx = base;   /* fee 14 at vsize 138: allowed at 100 sat/kvB (13.8 -> 14), refused at 15 */
     tx.out[0].value = BAL - 15u;
     refused("fee above the ceiling", &tx, D, 100, GZS_WHY_FEE);
     tx = base;
     why = GZS_WHY_SHAPE;
-    CHECK(gzst_sweep_sign_test_only(test_ctx(), &ST, SK, &tx, D, 1, 100, &why) == GZS_OK && why == GZS_WHY_NONE);
+    CHECK(gzst_sweep_sign_test_only(test_ctx(), &ST, SK, &tx, D, 1, 100, &why) == GZS_OK && why == GZS_WHY_NONE);   /* Kills swp-fee-ceil. */
     /* another key (the host's delayed basepoint): nothing signed */
     {
         uint8_t hsk[32];

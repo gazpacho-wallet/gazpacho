@@ -107,20 +107,20 @@ static void test_to_local(void)
     view_at(&v, C - 1);
     CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_WAITING && vi.back_at == 0);
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_NONE);
-    /* confirmed at C: "your coins come back to your wallet at block C + 144". Kills xsw-back-at-b. */
+    /* confirmed at C: "your coins come back to your wallet at block C + 144" */
     view_at(&v, C);
     v.conf[0] = C;
     CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_MATURING && vi.back_at == C + W);
-    /* two blocks before: nothing. Kills xsw-early-by-one, xsw-early-gte. */
+    /* two blocks before: nothing. Kills xsw-early-by-one. */
     view_at(&v, C + W - 2);
     v.conf[0] = C;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_NONE);
     CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_MATURING);
     /* due at C + 143: built at 0.1 sat/vB, vsize ceil((214 + 335) / 4) = 138, fee ceil(13.8) = 14, paying
-     * 59,986. Kills xsw-fee-floor, xsw-vsize-floor, xsw-amount-plus-fee. */
+     * 59,986. Kills xsw-late-by-one, xsw-fee-floor, xsw-amount-plus-fee. */
     view_at(&v, C + W - 1);
     v.conf[0] = C;
-    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_DUE);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_DUE);   /* Kills xsw-view-asked. */
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD);
     CHECK(a.mask == 1u && a.rate == 100 && a.fee == 14 && a.amount == 59986 && a.height == C + W - 1);
     CHECK(gz_xsw_fee(&s, 1u, 100) == 14);
@@ -206,7 +206,7 @@ static void test_burial_and_batch(void)
     v.sweep_conf[0] = C + W;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.mask == 6u && a.fee == 21 &&
           a.amount == 34979);
-    /* the dead sweep's outputs are free again; a live one's are not (gz_xsw_built refuses an overlap) */
+    /* a live sweep's outputs are not built into another (gz_xsw_built refuses an overlap). Kills xsw-built-overlap. */
     {
         gz_xsw_action_t bad = a;
         bad.mask = 1u;
@@ -236,7 +236,7 @@ static void test_fee_rules(void)
     v.estimate = 0;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_NONE);
     CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_NO_ESTIMATE);
-    /* at the ceiling, 50 sat/vB: fee 138 x 50 = 6,900 */
+    /* at the ceiling, 50 sat/vB: fee 138 x 50 = 6,900 (137 x 50 with the size rounded down). Kills xsw-vsize-floor. */
     v.estimate = 70000;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.fee == 6900 && a.amount == 53100);
     /* over the absolute cap (6,899): asked, never built. Kills xsw-cap-ignored. */
@@ -443,16 +443,16 @@ static void test_dead(void)
     v.conf[0] = C;
     v.sweep_conflict[0] = 1;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE_DONE && a.state == GZ_XSW_S_DEAD);
-    CHECK(gz_xsw_saved(&s, &a) == GZ_XSW_OK && s.sweep[0].state == GZ_XSW_S_DEAD && s.sweep[0].height == 0);
+    CHECK(gz_xsw_saved(&s, &a) == GZ_XSW_OK && s.sweep[0].state == GZ_XSW_S_DEAD && s.sweep[0].height == 0);   /* Kills xsw-dead-height. */
     CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_LOST);
     /* the HTLC transaction replaced (its input spent otherwise, buried): the second stage is LOST, never built.
-     * Kills xsw-gone-ignored. */
+     * Kills xsw-confirmed-gone. */
     view_at(&v, C + W + 200);
     v.conf[1] = C + 1;
     v.gone[1] = 1;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && (a.kind == GZ_XSW_A_NONE || !(a.mask & 2u)));
     CHECK(gz_xsw_view_item(&s, &p, &v, 1, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_LOST);
-    /* a saved sweep whose parent becomes gone ends DEAD */
+    /* a saved sweep whose parent becomes gone ends DEAD. Kills xsw-gone-ignored. */
     gz_xsw_init(&s);
     CHECK(gz_xsw_add_item(&s, &s1) == GZ_XSW_OK);
     view_at(&v, C + W);
@@ -491,7 +491,7 @@ static void test_corrupt(void)
     memcpy(bad, rec, len);
     bad[2 + 33 + 36 + 8 + 7] ^= 1;   /* the amount's last byte */
     CHECK(gz_xsw_decode(&r, bad, len) == GZ_XSW_CORRUPT);
-    /* a trailing byte, a short record, an unknown version, a bad state */
+    /* a trailing byte (Kills xsw-record-trailing), a short record, an unknown version, a bad state */
     memcpy(bad, rec, len);
     bad[len] = 0;
     CHECK(gz_xsw_decode(&r, bad, len + 1) == GZ_XSW_CORRUPT);
@@ -502,7 +502,7 @@ static void test_corrupt(void)
     memcpy(bad, rec, len);
     bad[len - 5] = 4;
     CHECK(gz_xsw_decode(&r, bad, len) == GZ_XSW_CORRUPT);
-    /* one output in two live sweeps */
+    /* one output in two live sweeps. Kills xsw-record-overlap. */
     {
         uint8_t two[GZ_XSW_REC_MAX];
         size_t one = len - 2;
