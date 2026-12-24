@@ -8,10 +8,15 @@ it is generated from the Markdown files, so it cannot drift from them.
     python tools/build-handbook.py
     python tools/build-handbook.py --inputs   # the files the page is built from
 
-Requires the "markdown" package. The output needs no server; open it from disk.
+Building requires the "markdown" package (tools/handbook-requirements.txt);
+--inputs and --classify do not. The output needs no server; open it from disk.
+
+CI's "handbook up to date" uses two more modes (docs/notes/ci.md, "handbook up to date"):
+
+    python tools/build-handbook.py --as-committed     # rebuild with the committed page's build date
+    python tools/build-handbook.py --classify FILE    # FILE: the change's file list; prints strict or lenient
 """
 import io, json, os, re, sys, html, datetime
-import markdown
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "handbook.html")
@@ -68,6 +73,7 @@ def read(rel):
     return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
 
 def render(md):
+    import markdown  # here, not at the top: --inputs and --classify run without it
     h = markdown.markdown(md, extensions=["tables", "fenced_code"])
     h = re.sub(r"<(/?)h[1-3]>", r"<\1h4>", h)
     return h.replace("<table>", '<div class="tw"><table>').replace("</table>", "</table></div>")
@@ -156,7 +162,7 @@ q.addEventListener('input',function(){
 });
 """
 
-def main():
+def main(built=None):
     nav, body, total = [], [], 0
     background_started = False
     for i, (name, rel, desc) in enumerate(CHAPTERS, 1):
@@ -180,7 +186,7 @@ def main():
         body.append("\n".join(out))
     ctx = {"about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
            "repository": "https://github.com/gazpacho-wallet/gazpacho",
-           "built": datetime.date.today().isoformat(),
+           "built": built,
            "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
            "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
            "chapters": [{"name": n, "file": f, "summary": d} for n, f, d in CHAPTERS],
@@ -210,21 +216,67 @@ def main():
 <script>%s</script>
 </body>
 </html>
-""" % (CSS, "\n".join(nav), datetime.date.today().isoformat(), "\n".join(body),
+""" % (CSS, "\n".join(nav), built, "\n".join(body),
        json.dumps(ctx, ensure_ascii=False, indent=1).replace("</", "<\\/"), JS)
     io.open(OUT, "w", encoding="utf-8", newline="\n").write(page)
     print("handbook.html built: %d chapters, %d sections, %d KB" % (len(CHAPTERS), total, len(page) // 1024))
 
 def inputs():
-    """Every file the page depends on: each chapter, this script and its pinned renderer.
-    CI's "handbook up to date" compares the page strictly on any pull request or merge
-    group that changes one of them (docs/notes/ci.md, "The handbook")."""
+    """Every file the page is built from: each chapter, this script and its pinned renderer.
+    The CSS and JS (the page's templates) are literals in this script."""
     return [rel for _, rel, _ in CHAPTERS] + ["tools/build-handbook.py", "tools/handbook-requirements.txt"]
 
+# The generated page itself. A change to it is judged like a change to an input:
+# a hand edit must not pass (review of #405, M1).
+OUTPUT = "docs/handbook.html"
+
+def triggers():
+    """The files whose change makes CI compare the page strictly: the inputs and the output."""
+    return inputs() + [OUTPUT]
+
+def classify(changed):
+    """(strict, reason) for a change whose changed files are `changed` (a list of
+    repository paths), or None when they could not be listed. Strict unless the list
+    was read, is not empty, and names no trigger: fail closed."""
+    if changed is None:
+        return True, "its changed files could not be listed (fail closed)"
+    changed = [f for f in changed if f]
+    if not changed:
+        return True, "its list of changed files is empty (fail closed)"
+    t = set(triggers())
+    touched = [f for f in changed if f in t]
+    if touched:
+        return True, "the change touches the handbook's inputs or the page: " + " ".join(touched)
+    return False, "the change touches neither the handbook's inputs nor the page"
+
+def read_list(path):
+    """The lines of a changed-files list, or None if it cannot be read."""
+    try:
+        with io.open(path, encoding="utf-8") as f:
+            return f.read().split("\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+def committed_date():
+    """The build date the committed page carries, or today's if it carries none."""
+    try:
+        m = re.search(r'^ "built": "(\d{4}-\d{2}-\d{2})",$', io.open(OUT, encoding="utf-8").read(), re.M)
+        return datetime.date.fromisoformat(m.group(1)).isoformat()
+    except (OSError, UnicodeDecodeError, AttributeError, ValueError):
+        return datetime.date.today().isoformat()
+
+USAGE = "usage: build-handbook.py [--inputs | --as-committed | --classify FILE]"
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--inputs"]:
+    a = sys.argv[1:]
+    if a == ["--inputs"]:
         print("\n".join(inputs()))
-    elif sys.argv[1:]:
-        sys.exit("usage: build-handbook.py [--inputs]")
+    elif len(a) == 2 and a[0] == "--classify":
+        strict, why = classify(read_list(a[1]))
+        print("%s: %s" % ("strict" if strict else "lenient", why))
+    elif a == ["--as-committed"]:
+        main(committed_date())
+    elif a:
+        sys.exit(USAGE)
     else:
-        main()
+        main(datetime.date.today().isoformat())
