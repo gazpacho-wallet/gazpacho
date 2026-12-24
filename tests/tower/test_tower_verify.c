@@ -26,6 +26,7 @@
 #include "vec.h"
 
 #include <secp256k1.h>
+#include <secp256k1_extrakeys.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -827,7 +828,22 @@ static void refusals_path(void)
     CHECK(edited(tl, &t) == GZ_TWV_R_COMMITMENT);   /* Kills v49-tweak-parity. */
     t = t0;
     t.in[0].wit[2].b[5] ^= 0x01;   /* not NUMS: someone could hold the key path */
-    CHECK(edited(tl, &t) == GZ_TWV_R_CONTROL);   /* Kills v43-nums. */
+    CHECK(edited(tl, &t) == GZ_TWV_R_CONTROL);
+    {
+        /* Not NUMS but a point on the curve, so the refusal is the NUMS rule's,
+           not the parse's (most one-bit changes leave the curve). */
+        int found = 0;
+        size_t bit;
+        for (bit = 8; bit < 256 && !found; bit++) {
+            secp256k1_xonly_pubkey p;
+            t = t0;
+            t.in[0].wit[2].b[1 + bit / 8] ^= (uint8_t)(1u << (bit % 8));
+            if (!secp256k1_xonly_pubkey_parse(ctx, &p, t.in[0].wit[2].b + 1)) continue;
+            found = 1;
+            CHECK(edited(tl, &t) == GZ_TWV_R_CONTROL);   /* Kills v43-nums. */
+        }
+        CHECK(found);
+    }
     t = t0;
     t.in[0].wit[2].b[40] ^= 0x01;  /* the sibling: a forged path (no signature covers it) */
     CHECK(edited(tl, &t) == GZ_TWV_R_COMMITMENT);   /* Kills v50-commitment-off. */
