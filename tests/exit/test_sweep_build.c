@@ -62,15 +62,11 @@ static gzst_sweep_signer_t SG;
 /* a fresh test signer with its own policy, having completed own commitment NUM of channel HANDLE on ST */
 static int signer(uint64_t max_feerate, uint64_t max_fee)
 {
-    uint8_t seed[64];
     gzs_policy_t pol;
-    int ok;
     pol.max_feerate = max_feerate;
     pol.max_fee = max_fee;
-    ok = swf_seed(seed) && gzst_sweep_signer_init(&SG, test_ctx(), seed, 64, GZW_NET_REGTEST, &pol, 0) == GZS_OK &&
-         gzst_sweep_signer_own_done(&SG, HANDLE, NUM, &ST, SK) == GZS_OK;
-    gzw_wipe(seed, sizeof seed);
-    return ok;
+    return gzst_sweep_signer_init_words(&SG, test_ctx(), SWF_PHRASE, GZW_NET_REGTEST, &pol, 0) == GZS_OK &&
+           gzst_sweep_signer_own_done(&SG, HANDLE, NUM, &ST, SK) == GZS_OK;
 }
 
 static gzs_err_t sign_req(gzt_tx *tx, uint32_t index, gzs_why_t *why)

@@ -76,6 +76,17 @@ gzs_err_t gzst_sweep_signer_init(gzst_sweep_signer_t *sg, const secp256k1_contex
 gzs_err_t gzst_sweep_signer_own_done(gzst_sweep_signer_t *sg, uint32_t handle, uint64_t n, const gz_ch_state_t *st,
                                      const uint8_t delayed_secret[32]);
 
+/* As gzst_sweep_signer_init, the seed from BIP 39 words (no passphrase). */
+gzs_err_t gzst_sweep_signer_init_words(gzst_sweep_signer_t *sg, const secp256k1_context *ctx, const char *phrase,
+                                       gzw_network net, const gzs_policy_t *pol, uint32_t index_cap);
+
+/* The receive script m/86'/coin'/0'/0/index of the wallet whose BIP 39 words
+ * are `phrase` (no passphrase) on `net`, from the words alone: what a wallet
+ * restored from them derives. Test only; the seed stays under signer/
+ * (tools/check-signer-boundary.sh). */
+gzs_err_t gzst_words_receive(const secp256k1_context *ctx, const char *phrase, gzw_network net, uint32_t index,
+                             uint8_t spk[34]);
+
 /* The script the signer pays for `index` (what the wallet also derives). */
 gzs_err_t gzst_sweep_signer_dest(const gzst_sweep_signer_t *sg, uint32_t index, uint8_t spk[34]);
 

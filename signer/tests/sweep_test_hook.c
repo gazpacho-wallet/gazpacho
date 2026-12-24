@@ -27,6 +27,32 @@ gzs_err_t gzst_sweep_signer_init(gzst_sweep_signer_t *sg, const secp256k1_contex
     return GZS_OK;
 }
 
+gzs_err_t gzst_sweep_signer_init_words(gzst_sweep_signer_t *sg, const secp256k1_context *ctx, const char *phrase,
+                                       gzw_network net, const gzs_policy_t *pol, uint32_t index_cap)
+{
+    uint8_t seed[64];
+    gzs_err_t e;
+    if (!phrase) return GZS_E_ARG;
+    if (gzw_phrase_to_seed(phrase, NULL, seed) != 1) return GZS_E_KEY;
+    e = gzst_sweep_signer_init(sg, ctx, seed, sizeof seed, net, pol, index_cap);
+    gzw_wipe(seed, sizeof seed);
+    return e;
+}
+
+gzs_err_t gzst_words_receive(const secp256k1_context *ctx, const char *phrase, gzw_network net, uint32_t index,
+                             uint8_t spk[34])
+{
+    gzst_sweep_signer_t sg;
+    gzs_policy_t pol;
+    gzs_err_t e;
+    pol.max_feerate = 1;
+    pol.max_fee = 1;
+    e = gzst_sweep_signer_init_words(&sg, ctx, phrase, net, &pol, 0);
+    if (e == GZS_OK) e = gzst_sweep_signer_dest(&sg, index, spk);
+    gzst_sweep_signer_wipe(&sg);
+    return e;
+}
+
 void gzst_sweep_signer_wipe(gzst_sweep_signer_t *sg)
 {
     if (sg) gzw_wipe(sg, sizeof *sg);

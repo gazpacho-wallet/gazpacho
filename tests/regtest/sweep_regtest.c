@@ -212,15 +212,14 @@ static int setup(char **argv, int print)
     }
     if (gzs_items(test_ctx(), &ST, &OWN, HT, NH, IT, GZ_XSW_MAX_ITEMS, &NI) != GZS_OK) { fprintf(stderr, "no items\n"); return 0; }
     {
-        uint8_t seed[64], sk[32];
+        uint8_t sk[32];
         gzs_policy_t pol;
         int ok;
         pol.max_feerate = CEIL;
         pol.max_fee = GZ_FC_DEFAULT_SAT;
         test_secret("member 1 delayed basepoint", sk);
-        ok = swf_seed(seed) && gzst_sweep_signer_init(&SG, test_ctx(), seed, 64, GZW_NET_REGTEST, &pol, 0) == GZS_OK &&
+        ok = gzst_sweep_signer_init_words(&SG, test_ctx(), SWF_PHRASE, GZW_NET_REGTEST, &pol, 0) == GZS_OK &&
              gzst_sweep_signer_own_done(&SG, HANDLE, 0, &ST, sk) == GZS_OK;
-        memset(seed, 0, sizeof seed);
         memset(sk, 0, sizeof sk);
         if (!ok) { fprintf(stderr, "no test signer\n"); return 0; }
     }
