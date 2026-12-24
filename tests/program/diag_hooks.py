@@ -65,6 +65,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gzp_harness import Checks  # noqa: E402
+import diag_offpath as dp  # noqa: E402
 
 # The diagnostics API: called by the person's request through api.c, never on
 # the wallet's own path. Exempt from the scope, checked to be called from these
@@ -81,76 +82,6 @@ API_FILES = ("diag_cli.c", "diag_export.c")
 SCOPES = ("GZD_HOOK_OUT(", "GZD_HOOK_SCOPE(")
 HOOK_NAME = re.compile(r"^(gzp[dcnf]_\w+)$")
 KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "do", "_Alignof", "__attribute__", "defined"}
-
-# offpath: the OFF path's bound per hook, in instructions (x86-64, as compiled
-# at -O2 by gcc 13 or clang 18): a load and branch on the mode, a few stores.
-# No loop, no call but a hook (and, in a forwarder, the wrapped port). The
-# exceptions' bounds hold for both compilers.
-OFF_MAX = 40
-# The trace's clock: a hook, but no other hook's OFF path may call it (a clock
-# read with the mode off: D-offcost-5); an exception that must names it in its
-# OFF_EXCEPT calls.
-CLOCK = {"gzpd_us"}
-# gzd_begin, as the OFF-path objects leave it visible (diag.h: a call to this
-# marker, then 0): a real OFF build calls gzd_begin (diag.c), which answers 0
-# at its first load. A boundary hook may use it as its mode check (one call
-# with the mode off, D-offcost-16); a forwarder or an inline hook may not: it
-# checks gzd_on() inline first, so its OFF path makes no call but the port.
-BEGIN = "gzd_offpath_begin"
-# Hooks whose OFF path is more than that, by design, each with its reason and
-# its own bounds: (instructions, loops, calls allowed besides hooks).
-OFF_EXCEPT = {
-    # B18: the file classes, kept from each open whatever the mode, so a mode
-    # turned on later in the run names the files already open: per open,
-    # never per step or per read and write.
-    "gzpf_class_of": (240, 4, {"strcmp", "strncmp", "strrchr", "strlen", "memcmp", "bcmp"}),
-    # B3, B13 (D-offcost-10): the held-action FIFO is kept with the mode off
-    # (per submit, passed[] cleared and a pass over the step's list; per
-    # action handed over, a search of it), so a mode turned on later in the
-    # run attributes the actions still held. Bounded by GZPD_LIST_MAX.
-    "gzpd_submit_begin": (24, 1, {"memset"}),
-    "gzpd_submit_end": (60, 1, set()),
-    "gzpd_carry": (70, 1, set()),
-    # B18 (D-offcost-10): the append's file.summary, cleared per journal
-    # append with the mode off, and scanned at its end (emit: a pass over the
-    # GZPF__CALLS counts, all 0 with the mode off, before gzd_begin; clang
-    # keeps emit out of line, gcc inlines it).
-    "gzpf_summary_begin": (31, 2, {"memset", "memcpy", "emit"}),
-    "gzpf_summary_end": (14, 1, {"emit"}),
-    "gzpf_summary_hold": (54, 1, {"memcpy", "emit"}),
-    "gzpf_summary_release": (16, 1, {"emit"}),
-    # Called only with an entry open or act[] set (gzpd_step_end), never on
-    # the OFF path; act[]'s clear is sized by act_n, 0 with the mode off.
-    "gzpd_step_end_on": (74, 1, {"memset"}),
-    # B19: a held API call's step looked up in a table of 64 (per API
-    # answer, not per step).
-    "gzpc_api_response": (36, 2, set()),
-    # B16: before the mode is decided (the chain opens before the data
-    # folder), requests are kept in the early buffer (review of PR 50, L1);
-    # once decided off, a request is forwarded with no clock read.
-    "t_request": (340, 6, {"gzpc_http_op", "dec32", "subject_of", "http_write", "memset", "memcpy", "strlen",
-                           "strncmp", "pthread_mutex_lock",
-                           "pthread_mutex_unlock", BEGIN}),
-    "gzpc_early_end": (40, 2, {"pthread_mutex_lock", "pthread_mutex_unlock", "memset"}),
-    # The same in the compiled-out build (GZD_HOOK_SCOPE): the trace's clock,
-    # the executor's reset, the wrappers' set-up, and the diagnostics' own run
-    # control (diag_prog.c: per loop, per request, per lock or unlock, once
-    # per run), whose calls are taken only with the mode on.
-    "gzpd_us": (20, 0, {"clock_gettime"}),
-    # The mode decided at start, and the writer started only with it on.
-    "gzpd_mode_resolve": (12, 0, {"gzp_diag_default_on"}),
-    "writer_start": (34, 0, {"gzd_start"}),
-    "gzpd_reset": (16, 0, {"memset"}),
-    "gzpd_wallet_wrap": (90, 0, {"memset"}),
-    "gzpd_program_tick": (36, 0, {"fflush", "gzd_stop", "puts", "printf"}),
-    "gzpd_program_locked": (12, 0, {"gzd_new_segment", "gzpd_export_wipe_all"}),
-    "gzpd_program_unlocked": (56, 0, {"gz_sc_diag_keypair", "gz_sc_salloc", "gz_sc_sfree", "gz_sc_vault_ids",
-                                      "gzd_set_key", "memset"}),
-    "gzpd_program_set": (100, 0, {"fflush", "gzd_set_key", "gzd_stop", "gzd_start", "printf", "puts"}),
-    "gzpd_program_start": (120, 0, {"fflush", "gzp_diag_default_on", "gzd_start", "printf", "puts", "memcpy"}),
-    "gzpd_program_stop": (24, 0, {"gzd_stop", "gzpd_export_wipe_all", "fflush", "printf"}),
-}
-
 
 def strip_c(text):
     """Comments and string and character literals blanked, lines kept."""
@@ -420,146 +351,112 @@ def selftest(srcs, recs, release, check):
 
 
 # ---- offpath -------------------------------------------------------------------------------
-def disassembly(objs):
-    """{(object, function): [(address, mnemonic, operands)]} of the objects' text."""
-    funcs = {}
-    for o in objs:
-        out = subprocess.run(["objdump", "-d", "-r", "--no-show-raw-insn", "-M", "att", o], capture_output=True,
-                             text=True, check=True).stdout
-        cur = None
-        for line in out.splitlines():
-            m = re.match(r"^[0-9a-f]+ <([^>]+)>:$", line)
-            if m:
-                cur = (os.path.basename(o), m.group(1))
-                funcs[cur] = []
-                continue
-            if cur is None:
-                continue
-            m = re.match(r"^\s+([0-9a-f]+):\s+R_\w+\s+(\S+)$", line)
-            if m:
-                if funcs[cur]:
-                    a, mn, ops = funcs[cur][-1]
-                    funcs[cur][-1] = (a, mn, ops + " <reloc " + m.group(2) + ">")
-                continue
-            m = re.match(r"^\s+([0-9a-f]+):\s+(\S+)\s*(.*)$", line)
-            if m:
-                funcs[cur].append((int(m.group(1), 16), m.group(2), m.group(3)))
-    return funcs
-
-
-def off_path(insns):
-    """(instructions, cycles, calls) of one function's code: its control-flow
-    graph from the entry (fall-through, jump targets; nothing after a return
-    or an indirect jump), its cycles counted as back edges of a depth-first
-    walk, a repeated string instruction (rep stos, rep movs: a loop in one
-    instruction) counted as one more; calls named by their relocation, '*'
-    for an indirect call or tail jump."""
-    calls, at = set(), {}
-    for i, (a, _, _) in enumerate(insns):
-        at[a] = i
-    succ, reps = [], 0
-    for i, (a, mn, ops) in enumerate(insns):
-        nxt = [i + 1] if i + 1 < len(insns) else []
-        target = re.match(r"([0-9a-f]+) <", ops)
-        indirect = ops.startswith("*")
-        if mn.startswith("call"):
-            r = re.search(r"<reloc ([\w.@]+?)(?:[-+]0x[0-9a-f]+)?>", ops)
-            local = re.match(r"[0-9a-f]+ <([\w.]+?)(?:\+0x[0-9a-f]+)?>", ops)  # a static function of the same file
-            calls.add("*" if indirect else (r.group(1).split("@")[0] if r else
-                                            local.group(1).split(".")[0] if local else "?"))
-            succ.append(nxt)
-        elif mn.startswith("jmp"):
-            if indirect:
-                calls.add("*")
-                succ.append([])
-            elif "<reloc" in ops:  # a tail call to another function
-                r = re.search(r"<reloc ([\w.@]+?)(?:[-+]0x[0-9a-f]+)?>", ops)
-                calls.add(r.group(1).split("@")[0] if r else "?")
-                succ.append([])
-            elif target and int(target.group(1), 16) not in at:  # a tail call to a static function of the file
-                local = re.match(r"[0-9a-f]+ <([\w.]+?)(?:\+0x[0-9a-f]+)?>", ops)
-                calls.add(local.group(1).split(".")[0] if local else "?")
-                succ.append([])
-            else:
-                succ.append([at[int(target.group(1), 16)]] if target and int(target.group(1), 16) in at else [])
-        elif mn.startswith("j") or mn.startswith("loop"):
-            t = [at[int(target.group(1), 16)]] if target and int(target.group(1), 16) in at else []
-            succ.append(nxt + t)
-        elif mn.startswith(("ret", "ud2", "hlt")):
-            succ.append([])
-        else:
-            if mn.startswith("rep") or mn.startswith("repz") or mn.startswith("repnz"):
-                reps += 1
-            succ.append(nxt)
-    color, back, stack = [0] * len(insns), 0, [(0, 0)] if insns else []
-    if insns:
-        color[0] = 1
-    while stack:
-        i, k = stack.pop()
-        if k < len(succ[i]):
-            stack.append((i, k + 1))
-            j = succ[i][k]
-            if color[j] == 1:
-                back += 1
-            elif color[j] == 0:
-                color[j] = 1
-                stack.append((j, 0))
-        else:
-            color[i] = 2
-    reached = [i for i in range(len(insns)) if color[i]]
-    n = sum(1 for i in reached if insns[i][1] not in ("nop", "nopw", "nopl", "xchg", "endbr64", "data16", "cs"))
-    return n, back + reps, calls
-
-
-def offpath(srcs, recs, objs, check, only=None):
+def hook_names(srcs, recs):
+    """{hook: kind} of the surface the OFF-path check reads, and {hook:
+    'OUT'|'SCOPE'}: which scope it opens (GZD_HOOK_SCOPE runs compiled out too)."""
     hooks, _, _ = surface(srcs, recs)
     names = {h[0]: h[1] for h in hooks if h[1] not in ("macro", "callback") and not exempt(h[0])}
     # The diagnostics sources' internal hooks too (a scope at their first
-    # statement, called only from other hooks): each checked, and a call to
-    # one allowed.
+    # statement, called only from other hooks): each checked.
     for f, text in srcs.items():
         if f.startswith("diag") and f.endswith(".c") and f not in API_FILES:
-            for name, (_, _, body, *_) in functions(text).items():
+            fns = functions(text)
+            for name, (st, _, body, *_) in fns.items():
                 if name not in names and not exempt(name) and first_statement(body).startswith(SCOPES):
-                    names[name] = "internal" + (" static" if functions(text)[name][0] else "")
-    surface_names = set(names)  # a call to any hook is allowed, also when only some are read
-    if only is not None:
-        names = {k: v for k, v in names.items() if k in only}
-    funcs = disassembly(objs)
-    probe = {f: v for (o, f), v in funcs.items() if "offpath_probe" in o}
-    other = {f: v for (o, f), v in funcs.items() if "offpath_probe" not in o}
-    lines, used = [], set()
+                    names[name] = "internal" + (" static" if st else "")
+    scope = {}
+    for f, text in srcs.items():
+        if f.startswith("diag"):
+            for name, (_, _, body, *_) in functions(text).items():
+                if name in names and name not in scope:
+                    first = first_statement(body)
+                    scope[name] = "SCOPE" if first.startswith("GZD_HOOK_SCOPE(") else "OUT"
+    return names, scope
+
+
+def offpath(srcs, recs, out_recs, groups, check, only=None, quiet=False):
+    """groups: {'model': objs, 'real': objs, 'out': objs}. Each hook's OFF
+    path and every callee it reaches (diag_offpath.py)."""
+    names, scope = hook_names(srcs, recs)
+    model, real, out = (dp.Code(groups[k]) for k in ("model", "real", "out"))
+    for code, what in ((model, "OFF-path"), (real, "real"), (out, "compiled-out")):
+        for p in code.problems:
+            check(False, "offpath: the %s objects read whole: %s" % (what, p))
+        check(len(code.funcs) > 0, "offpath: the %s objects hold functions (%d)" % (what, len(code.funcs)))
+    reach = dp.out_reachable(out, out_recs, is_diag_obj)
+    c = dp.Checker(names, scope, model, real, out, reach)
+    probe = {f: v for f, v in model.funcs.items() if "offpath_probe" in model.obj_of[f]}
+    lines = []
+    probs, n_on = c.on()
+    for p in probs:
+        check(False, "offpath: " + p)
+    bn, _, bprobs, _ = c.begin()
+    for p in bprobs:
+        check(False, "offpath: " + p)
+    if only is None or "gzd_begin" in only:
+        check(not probs and not bprobs, "offpath: the real gzd_on (%d instructions, at most %d) and gzd_begin "
+              "(%d, at most %d): no loop, no call, no system call" % (n_on, dp.ON_MAX, bn, dp.BEGIN_MAX))
     for name in sorted(names):
-        insns = probe.get(name) if names[name] == "inline" else other.get(name)
-        if insns is None:  # a static function's local copy (name.isra.0 and the like)
-            insns = next((v for f, v in other.items() if f.startswith(name + ".")), None)
-        if insns is None and names[name] == "internal static":
-            # Inlined into every caller: its code is read there.
-            lines.append("%-28s %-9s inlined into its callers" % (name, "internal"))
-            used.add(name)
+        if only is not None and name not in only:
             continue
-        if insns is None:
-            check(False, "offpath: %s (%s) not found in the OFF-path objects" % (name, names[name]))
-            continue
-        n, loops, calls = off_path(insns)
-        allowed = (surface_names - CLOCK) | ({"*"} if names[name] == "forwarder" else set()) | (
-            {BEGIN} if names[name] not in ("forwarder", "inline") else set())
-        bound, extra, max_loops = OFF_MAX, set(), 0
-        if name in OFF_EXCEPT:
-            bound, max_loops, extra = OFF_EXCEPT[name][:3]
-            used.add(name)
-        bad_calls = sorted(c for c in calls if c not in allowed and c not in extra)
-        ok = n <= bound and loops <= max_loops and not bad_calls
-        lines.append("%-28s %-9s %3d instructions%s%s%s" % (name, names[name], n, ", %d loop(s)" % loops if loops else "",
-                                                             ", calls " + " ".join(sorted(calls)) if calls else "",
-                                                             "  [exception]" if name in OFF_EXCEPT else ""))
-        check(ok, "offpath: %s's OFF path: %d instructions (at most %d), %d loop(s) (at most %d)%s" % (
-            name, n, bound, loops, max_loops, "; calls " + ", ".join(bad_calls) if bad_calls else ""))
-        if name in OFF_EXCEPT and n <= OFF_MAX and not loops and not (calls - allowed):
-            print("note: %s is within the plain bound with this compiler" % name)
-    for name in sorted(set(OFF_EXCEPT) - used) if only is None else ():
-        check(False, "offpath: the exception %s names no hook of the surface: remove it" % name)
+        line, fails = c.hook(name, probe.get(name) if names[name] == "inline" else None)
+        if line:
+            lines.append(line)
+        for f in fails:
+            check(False, f)
+        if not fails and not quiet:
+            check(True, "offpath: %s" % line.split("  [")[0].strip())
+    if only is None:
+        for name in sorted(set(dp.OFF_EXCEPT) | set(dp.STARTUP) | set(dp.FACTS)):
+            check(name in names, "offpath: the exception %s names a hook of the surface" % name)
+        for caller, callees in sorted(dp.HOOK_CALLS.items()):
+            check(caller in names and all(k in names for k in callees),
+                  "offpath: HOOK_CALLS %s names hooks of the surface" % caller)
+        listed = set().union(*(v[2] for v in list(dp.OFF_EXCEPT.values()) + list(dp.STARTUP.values())))
+        check(listed <= set(dp.EXTERNAL), "offpath: every external call an exception lists has its reason and "
+              "bound in EXTERNAL (%s)" % ", ".join(sorted(listed - set(dp.EXTERNAL))) or "-")
+        check(not (set(dp.EXTERNAL) - c.used_ext - listed), "offpath: EXTERNAL names no call nothing lists (%s)" %
+              (", ".join(sorted(set(dp.EXTERNAL) - c.used_ext - listed)) or "-"))
     print("\n".join(lines))
+    return c
+
+
+NEG_CASES = (
+    # (name, what, which group the objects replace, hook named, reason (a regular expression))
+    ("loop", "a CPU loop on one step in 64 (the reviewer's case) in gzpd_step_end", "probe", "gzpd_step_end",
+     r"gzpd_step_end's OFF path: \d+ instructions \(at most \d+\), [1-9]\d* loop"),
+    ("line", "straight-line work on every step (about 2 % of a step) in gzpd_step_end", "probe", "gzpd_step_end",
+     r"gzpd_step_end's OFF path: (4[1-9]|[5-9]\d|\d{3,}) instructions \(at most 40\)"),
+    ("clock", "a clock read on every step (gzpd_us) in gzpd_step_end", "probe", "gzpd_step_end",
+     r"gzpd_step_end: calls the trace's clock gzpd_us"),
+    ("call", "a call to an unlisted function (getpid) in gzpd_step_end", "probe", "gzpd_step_end",
+     r"gzpd_step_end: calls getpid, which the objects do not hold"),
+    ("helper", "a loop in an out-of-line helper gzpd_step_end calls", "probe", "gzpd_step_end",
+     r"gzpd_step_end's OFF path: \d+ instructions \(at most \d+\), [1-9]\d* loop"),
+    ("begin_loop", "the reviewers' loop in gzd_begin (2 M iterations on 1 call in 1024, before the mode test)",
+     "real", "gzd_begin", r"gzd_begin: [1-9]\d* loop"),
+    ("begin_syscall", "a system call in gzd_begin", "real", "gzd_begin", r"gzd_begin: a system call instruction"),
+    ("on_loop", "a loop in gzd_on", "real", "gzd_on", r"gzd_on: [1-9]\d* loop"),
+)
+
+
+def offpath_neg(srcs, recs, out_recs, groups, cases, check):
+    """Each planted case must fail the OFF-path check for its own reason."""
+    for name, what, group, hook, why in NEG_CASES:
+        if name not in cases:
+            check(False, "offpath-neg: the case %s was given" % name)
+            continue
+        g = dict(groups)
+        if group == "probe":
+            g["model"] = [o for o in groups["model"] if "offpath_probe" not in os.path.basename(o)] + cases[name]
+        else:
+            g["real"] = cases[name]
+        inner = Checks()
+        print("---- %s" % what)
+        offpath(srcs, recs, out_recs, g, inner, only={hook} if hook.startswith("gzpd") else {"gzd_begin"},
+                quiet=True)
+        check(any(re.search(why, f) for f in inner.failures),
+              "offpath-neg: %s fails the OFF-path check, naming %s and the reason" % (what, hook))
 
 
 def main():
@@ -573,31 +470,29 @@ def main():
         check(False, "nm and objdump (binutils) are on the path")
         return check.result("diag_hooks " + mode, "-")
     srcs = read_sources(src)
-    if mode == "offpath-neg":
-        i = args.index("--")
-        j = args.index("--", i + 1)
-        k = args.index("--", j + 1)
-        recs = nm_records(args[:i])
-        def over(f, what):  # "N what (at most M)" with N > M
-            m = re.search(r"(\d+) %s \(at most (\d+)\)" % re.escape(what), f)
-            return bool(m) and int(m.group(1)) > int(m.group(2))
-        # Each must fail for its own reason (not for a call to gzpd_step_end_on,
-        # which the plain OFF path makes and the check allows).
-        for what, objs, why in (
-                ("a CPU loop on one step in 64 (the reviewer's case)", args[i + 1:j], lambda f: over(f, "loop(s)")),
-                ("straight-line work on every step (about 2 % of a step)", args[j + 1:k],
-                 lambda f: over(f, "instructions")),
-                ("a clock read on every step (gzpd_us)", args[k + 1:],
-                 lambda f: re.search(r"; calls .*\bgzpd_us\b", f) is not None)):
-            inner = Checks()
-            offpath(srcs, recs, objs, inner, only={"gzpd_step_end"})
-            check(any("gzpd_step_end" in f and why(f) for f in inner.failures),
-                  "offpath-neg: %s in gzpd_step_end fails the OFF-path check, naming it and the reason" % what)
+    if mode.startswith("offpath"):
+        if "--out-lib" not in args:
+            print(__doc__)
+            return 2
+        i = args.index("--out-lib")
+        out_lib, args = args[i + 1], args[:i] + args[i + 2:]
+        parts, cur = [[]], None
+        for a in args:
+            if a == "--":
+                parts.append([])
+            else:
+                parts[-1].append(a)
+        if len(parts) < 4:
+            print(__doc__)
+            return 2
+        recs, out_recs = nm_records(parts[0]), nm_records([out_lib])
+        groups = {"model": parts[1], "real": parts[2], "out": parts[3]}
+        if mode == "offpath":
+            offpath(srcs, recs, out_recs, groups, check)
+            return check.result("diag_hooks offpath", "-")
+        cases = {p[0]: p[1:] for p in parts[4:] if p}
+        offpath_neg(srcs, recs, out_recs, groups, cases, check)
         return check.result("diag_hooks offpath-neg", "-")
-    if mode == "offpath":
-        i = args.index("--")
-        offpath(srcs, nm_records(args[:i]), args[i + 1:], check)
-        return check.result("diag_hooks offpath", "-")
     release = None
     if "--release" in args:
         i = args.index("--release")

@@ -205,28 +205,63 @@ endforeach()
 # runs, in every CI job alike.
 set(GZP_OFFPATH_FLAGS -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs -fno-test-coverage
     -U_FORTIFY_SOURCE -fcf-protection=none -fomit-frame-pointer -g0 -w)
-add_library(gazpacho_offpath OBJECT diag_exec.c diag_wallet.c diag_chain.c diag_net.c diag_file.c diag_prog.c diag.c
-            ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
-target_include_directories(gazpacho_offpath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(gazpacho_offpath PRIVATE gazpacho_node gazpacho_net gazpacho_wallet_keys gazpacho_chain
-                      gazpacho_journal gazpacho_storage_crypto gazpacho_api gazpacho_tree_import gazpacho_wallet_tx
-                      gazpacho_funding gazpacho_signer OpenSSL::Crypto)
+set(GZP_OFFPATH_DEPS gazpacho_node gazpacho_net gazpacho_wallet_keys gazpacho_chain gazpacho_journal
+    gazpacho_storage_crypto gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer
+    OpenSSL::Crypto)
 if(TARGET gazpacho_chain_curl)
-  target_link_libraries(gazpacho_offpath PRIVATE gazpacho_chain_curl)
+  list(APPEND GZP_OFFPATH_DEPS gazpacho_chain_curl)
 endif()
-add_dependencies(gazpacho_offpath gzp_build_commit)
-target_compile_definitions(gazpacho_offpath PRIVATE GZP_DIAG_OFFPATH=1 GZ_DIAG_DEFAULT_ON=1)
-target_compile_options(gazpacho_offpath PRIVATE ${GZP_OFFPATH_FLAGS})
+set(GZP_OFFPATH_SOURCES diag_exec.c diag_wallet.c diag_chain.c diag_net.c diag_file.c diag_prog.c diag.c)
+# gzp_offpath_lib(NAME DEFINITIONS SOURCES...): one set of the check's objects.
+function(gzp_offpath_lib name defs)
+  add_library(${name} OBJECT ${ARGN})
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}
+                             ${CMAKE_SOURCE_DIR}/tests/program)
+  target_link_libraries(${name} PRIVATE ${GZP_OFFPATH_DEPS})
+  add_dependencies(${name} gzp_build_commit)
+  target_compile_definitions(${name} PRIVATE ${defs} GZ_DIAG_DEFAULT_ON=1)
+  target_compile_options(${name} PRIVATE ${GZP_OFFPATH_FLAGS})
+endfunction()
+# The model: the mode OFF a constant, every inline hook a function of its own.
+gzp_offpath_lib(gazpacho_offpath GZP_DIAG_OFFPATH=1 ${GZP_OFFPATH_SOURCES}
+                ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
+# The real mode check: diag.c's gzd_begin and diag.h's gzd_on as every build
+# compiles them (the model replaces both), read by the check whole.
+gzp_offpath_lib(gazpacho_offpath_real "" diag.c ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+# The reference: the same sources compiled out (GZP_DIAG_OUT), for the hooks
+# that run in both builds (GZD_HOOK_SCOPE): what OFF adds is measured.
+gzp_offpath_lib(gazpacho_offpath_out GZP_DIAG_OUT=1 ${GZP_OFFPATH_SOURCES}
+                ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
 # Its negative test: the probe again with work placed in gzpd_step_end (the
 # reviewer's CPU loop on one step in 64; straight-line work on every step; a
-# clock read on every step).
-foreach(neg loop line clock)
-  add_library(gazpacho_offpath_${neg} OBJECT ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_${neg}.c)
-  target_include_directories(gazpacho_offpath_${neg} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/program)
-  target_link_libraries(gazpacho_offpath_${neg} PRIVATE gazpacho_node gazpacho_net gazpacho_chain gazpacho_api
-                        gazpacho_funding gazpacho_storage_crypto gazpacho_signer OpenSSL::Crypto)
-  target_compile_definitions(gazpacho_offpath_${neg} PRIVATE GZP_DIAG_OFFPATH=1)
-  target_compile_options(gazpacho_offpath_${neg} PRIVATE ${GZP_OFFPATH_FLAGS})
+# clock read on every step; a call to an unlisted function; a loop in an
+# out-of-line helper), and the real mode check with work planted in it (the
+# reviewers' loop in gzd_begin, a system call in gzd_begin, a loop in gzd_on;
+# offpath_plant.cmake, from copies of the real sources).
+foreach(neg loop line clock call helper)
+  gzp_offpath_lib(gazpacho_offpath_${neg} GZP_DIAG_OFFPATH=1 ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_${neg}.c)
+endforeach()
+foreach(plant begin_loop begin_syscall on_loop)
+  set(dir ${CMAKE_CURRENT_BINARY_DIR}/offpath_plant/${plant})
+  if(plant STREQUAL "on_loop")
+    set(in ${CMAKE_CURRENT_SOURCE_DIR}/diag.h)
+    set(planted ${dir}/diag.h)
+    set(srcs diag.c ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+  else()
+    set(in ${CMAKE_CURRENT_SOURCE_DIR}/diag.c)
+    set(planted ${dir}/diag.c)
+    set(srcs ${planted} ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+  endif()
+  add_custom_command(OUTPUT ${planted}
+    COMMAND ${CMAKE_COMMAND} -DIN=${in} -DOUT=${planted} -DWHAT=${plant}
+            -P ${CMAKE_SOURCE_DIR}/tests/program/offpath_plant.cmake
+    DEPENDS ${in} ${CMAKE_SOURCE_DIR}/tests/program/offpath_plant.cmake VERBATIM)
+  gzp_offpath_lib(gazpacho_offpath_${plant} "" ${srcs})
+  target_include_directories(gazpacho_offpath_${plant} BEFORE PRIVATE ${dir})
+  if(plant STREQUAL "on_loop")
+    target_sources(gazpacho_offpath_${plant} PRIVATE ${planted})
+    set_source_files_properties(${planted} PROPERTIES HEADER_FILE_ONLY TRUE)
+  endif()
 endforeach()
 # main.c's own calls into the hook surface (the symbol table's boundary).
 add_library(gazpacho_main_obj OBJECT main.c)
@@ -406,11 +441,21 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_diag_hooks COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py coverage ${GZP_HOOK_ARGS})
   add_test(NAME program_diag_hooks_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py selftest ${GZP_HOOK_ARGS})
   set(GZP_SYMTAB ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:gazpacho_program_test> $<TARGET_OBJECTS:gazpacho_main_obj>)
-  add_test(NAME program_diag_offpath COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath ${GZP_SYMTAB} --
-           $<TARGET_OBJECTS:gazpacho_offpath>)
-  add_test(NAME program_diag_offpath_neg COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath-neg ${GZP_SYMTAB} --
-           $<TARGET_OBJECTS:gazpacho_offpath_loop> -- $<TARGET_OBJECTS:gazpacho_offpath_line> --
-           $<TARGET_OBJECTS:gazpacho_offpath_clock>)
+  # The compiled-out program's symbol table: which hooks it runs (GZD_HOOK_SCOPE).
+  if(GZ_DIAG_COMPILED_OUT_VARIANT)
+    set(GZP_OUT_LIB $<TARGET_FILE:gazpacho_program_test_diagout>)
+  else()
+    set(GZP_OUT_LIB $<TARGET_FILE:gazpacho_program>)
+  endif()
+  set(GZP_OFFPATH_ARGS ${GZP_SYMTAB} --out-lib ${GZP_OUT_LIB} -- $<TARGET_OBJECTS:gazpacho_offpath>
+      -- $<TARGET_OBJECTS:gazpacho_offpath_real> -- $<TARGET_OBJECTS:gazpacho_offpath_out>)
+  add_test(NAME program_diag_offpath COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath ${GZP_OFFPATH_ARGS})
+  set(GZP_OFFPATH_NEG "")
+  foreach(neg loop line clock call helper begin_loop begin_syscall on_loop)
+    list(APPEND GZP_OFFPATH_NEG -- ${neg} $<TARGET_OBJECTS:gazpacho_offpath_${neg}>)
+  endforeach()
+  add_test(NAME program_diag_offpath_neg COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath-neg ${GZP_OFFPATH_ARGS}
+           ${GZP_OFFPATH_NEG})
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>
