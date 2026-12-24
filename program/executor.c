@@ -2450,10 +2450,10 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
             (unsigned long long)gzp_test_dur_quantile(GZP_TD_SAVE, 0.5),
             (unsigned long long)gzp_test_dur_count(GZP_TD_SYNC),
             (unsigned long long)gzp_test_dur_quantile(GZP_TD_SYNC, 0.5));
-    gzp_log("diag-off-work scopes=%llu log=%llu hash=%llu alloc=%llu syscall=%llu",
+    gzp_log("diag-off-work scopes=%llu log=%llu hash=%llu alloc=%llu syscall=%llu first=%s",
             (unsigned long long)gzp_test_scopes(), (unsigned long long)gzp_test_off_work(GZP_TW_LOG),
             (unsigned long long)gzp_test_off_work(GZP_TW_HASH), (unsigned long long)gzp_test_off_work(GZP_TW_ALLOC),
-            (unsigned long long)gzp_test_off_work(GZP_TW_SYSCALL));
+            (unsigned long long)gzp_test_off_work(GZP_TW_SYSCALL), gzp_test_off_first());
 #endif
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;

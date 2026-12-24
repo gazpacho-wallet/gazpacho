@@ -66,7 +66,7 @@ typedef struct {
 #ifdef GZP_TEST_BUILD
 #include "test_work.h"
 #define GZD_HOOK_SCOPE_ \
-    __attribute__((cleanup(gzp_test_scope_exit))) gzp_test_scope_t gzd_hook_scope_ = gzp_test_scope_enter()
+    __attribute__((cleanup(gzp_test_scope_exit))) gzp_test_scope_t gzd_hook_scope_ = gzp_test_scope_enter(__func__)
 #ifdef GZP_DIAG_OUT
 #define GZD_HOOK_OUT(...) GZD_HOOK_SCOPE_; return __VA_ARGS__
 #else

@@ -107,6 +107,9 @@ static void test_counted(void)
     CHECK(want ? work(GZP_TW_LOG) > base[GZP_TW_LOG] : work(GZP_TW_LOG) == base[GZP_TW_LOG]);
     CHECK(work(GZP_TW_HASH) == base[GZP_TW_HASH] && work(GZP_TW_ALLOC) == base[GZP_TW_ALLOC]);
     base[GZP_TW_LOG] = work(GZP_TW_LOG);
+    /* The failure names the first hook and the call it counted. */
+    CHECK(want ? strncmp(gzp_test_off_first(), "hook_logs:", 10) == 0 && strlen(gzp_test_off_first()) > 10
+               : strcmp(gzp_test_off_first(), "-") == 0);
 
     hook_hashes();
     CHECK(work(GZP_TW_HASH) == base[GZP_TW_HASH] + want);

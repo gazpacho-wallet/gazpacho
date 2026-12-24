@@ -38,7 +38,7 @@
     ret __wrap_##name params;                                                                                         \
     ret __wrap_##name params                                                                                          \
     {                                                                                                                 \
-        gzp_test_count(cat);                                                                                          \
+        gzp_test_count_at(cat, #name);                                                                                \
         return __real_##name args;                                                                                    \
     }
 
@@ -68,7 +68,7 @@ W(L, int, __vsnprintf_chk, (char *b, size_t n, int flag, size_t len, const char 
     {                                                                                                                 \
         va_list ap;                                                                                                   \
         ret r;                                                                                                        \
-        gzp_test_count(GZP_TW_LOG);                                                                                   \
+        gzp_test_count_at(GZP_TW_LOG, #name);                                                                         \
         va_start(ap, last);                                                                                           \
         r = call;                                                                                                     \
         va_end(ap);                                                                                                   \
@@ -165,7 +165,7 @@ int __wrap_open(const char *p, int fl, ...);
 int __wrap_open(const char *p, int fl, ...)
 {
     mode_t m = 0;
-    gzp_test_count(GZP_TW_SYSCALL);
+    gzp_test_count_at(GZP_TW_SYSCALL, "open");
     if (fl & (O_CREAT | O_TMPFILE)) {
         va_list ap;
         va_start(ap, fl);

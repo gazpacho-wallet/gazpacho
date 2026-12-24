@@ -94,8 +94,8 @@ def guard(n, got, scopes):
             elif not w["scopes"]:
                 problem = "no hook scope counted: the guard is not running"
             elif any(w[k] for k in WORK):
-                problem = ("work in a hook with the mode off, counted %s; compiled out does none" %
-                           {k: w[k] for k in WORK if w[k]})
+                problem = ("work in a hook with the mode off, counted %s, first in %s; compiled out does none" %
+                           ({k: w[k] for k in WORK if w[k]}, w["first"]))
             else:
                 continue
             check(False, where + problem)

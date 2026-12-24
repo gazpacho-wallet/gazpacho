@@ -33,7 +33,7 @@ KEYS = ("steps", "step_us", "saves", "save_us", "syncs", "sync_us", "entries")
 # DG-T6a's per-process figures (test builds, executor.c): quantiles of each
 # duration in ns, and the deterministic guard's counts.
 QLINE = r"diag-quantiles ((?:\w+=\d+ ?)+)"
-WLINE = r"diag-off-work ((?:\w+=\d+ ?)+)"
+WLINE = r"diag-off-work ((?:\w+=\d+ ?)+)first=(\S+)"
 
 
 # DG-T6a's per-process location of each quantity (ns): the median, which a
@@ -84,7 +84,8 @@ def run_pings(exe, work, logs, mode, tag, pings=PINGS, ping_ms=5):
             for i, key in enumerate(KEYS):
                 tot[key] += int(o.group(i + 1))
             q, w = p.find(QLINE)[1], p.find(WLINE)[1]
-            procs_figs[role] = {"q": _fields(q.group(1)) if q else None, "work": _fields(w.group(1)) if w else None}
+            procs_figs[role] = {"q": _fields(q.group(1)) if q else None,
+                                "work": dict(_fields(w.group(1)), first=w.group(2)) if w else None}
         if tot["steps"] < 100 or tot["saves"] < 20 or tot["syncs"] < 20:
             return None
         r = dict(tot)
