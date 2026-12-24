@@ -66,3 +66,13 @@ target_include_directories(test_rev2nd196 PRIVATE ${CMAKE_SOURCE_DIR}/tests/prog
 target_compile_options(test_rev2nd196 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME rev2nd196 COMMAND test_rev2nd196)
 set_tests_properties(rev2nd196 PROPERTIES TIMEOUT 180)
+
+# T-1, the rung verifier (gazpacho/tower_verify.h): the honest rows of the
+# pre-signing map built by the channel's builders and signed by the member's
+# signer (the two-party simulator) or the reference (V-CH-15), every refusal,
+# single-byte changes, the work bounds.
+add_executable(test_tower_verify test_tower_verify.c)
+target_link_libraries(test_tower_verify PRIVATE gazpacho_tower gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_tower_verify PRIVATE ${CMAKE_SOURCE_DIR}/tests/channel)
+target_compile_options(test_tower_verify PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME tower_verify COMMAND test_tower_verify ${CMAKE_SOURCE_DIR}/tests/channel/vectors.txt)
