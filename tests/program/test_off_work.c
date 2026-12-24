@@ -184,6 +184,25 @@ static void on_usr1(int sig)
     (void)close(-1);
     handled++;
 }
+static void on_usr1_info(int sig, siginfo_t *info, void *uc)
+{
+    (void)info;
+    (void)uc;
+    on_usr1(sig);
+}
+/* The thread's raw counts, read one by one (as test_work.h does): gcc 15.2
+ * with -fsanitize=undefined miscompiled memcpy from the thread-local array
+ * after a CHECK, its null check reusing the CHECK's flags. */
+static void snap_counts(uint64_t *at)
+{
+    for (int i = 0; i < GZP_TW__N; i++) at[i] = gzp_test_work[i];
+}
+static int same_counts(const uint64_t *at)
+{
+    for (int i = 0; i < GZP_TW__N; i++)
+        if (at[i] != gzp_test_work[i]) return 0;
+    return 1;
+}
 static void hook_interrupted(void)
 {
     GZD_HOOK_OUT();
@@ -209,6 +228,43 @@ static void test_signal_not_counted(void)
     /* The handler as given is what the caller reads back. */
     CHECK(sigaction(SIGUSR1, NULL, &old) == 0 && old.sa_handler == on_usr1);
     CHECK(signal(SIGUSR1, SIG_DFL) == on_usr1);
+    CHECK(sigaction(SIGUSR1, NULL, &old) == 0 && old.sa_handler == SIG_DFL);
+
+    /* Through signal(), and what signal() hands back put back again (the
+     * save-and-restore a caller does): the handler in place is still the
+     * caller's behind the trampoline, so it runs exactly once and its system
+     * call is taken back off the thread's counts. A trampoline handed back,
+     * or a sanitizer runtime's own handler, would recurse or not run it. */
+    void (*saved)(int);
+    uint64_t now[GZP_TW__N];
+    sig_atomic_t before;
+    CHECK(signal(SIGUSR1, on_usr1) == SIG_DFL);
+    saved = signal(SIGUSR1, SIG_IGN);
+    CHECK(saved == on_usr1);
+    CHECK(signal(SIGUSR1, saved) == SIG_IGN);
+    before = handled;
+    snap_counts(now);
+    CHECK(raise(SIGUSR1) == 0);
+    CHECK(handled == before + 1);
+    CHECK(same_counts(now));
+    for (k = 0; k < GZP_TW__N; k++) CHECK(work(k) == base[k]);
+    CHECK(signal(SIGUSR1, SIG_DFL) == on_usr1);
+
+    /* An SA_SIGINFO action: run the same way, and what signal() replacing it
+     * hands back is the action (the union read as a handler), never the
+     * trampoline. */
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_usr1_info;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    CHECK(sigaction(SIGUSR1, &sa, NULL) == 0);
+    before = handled;
+    snap_counts(now);
+    CHECK(raise(SIGUSR1) == 0);
+    CHECK(handled == before + 1);
+    CHECK(same_counts(now));
+    CHECK(sigaction(SIGUSR1, NULL, &old) == 0 && (old.sa_flags & SA_SIGINFO) && old.sa_sigaction == on_usr1_info);
+    CHECK(signal(SIGUSR1, SIG_DFL) == sa.sa_handler);
 }
 
 #ifndef GZP_DIAG_OUT

@@ -33,13 +33,28 @@
 
 #include "test_work.h"
 
+/* Only the outermost wrapped call is counted. A library linked statically has
+ * its own calls wrapped too (the MemorySanitizer build links OpenSSL
+ * statically: SHA256 there allocates through the wrapped malloc); those are
+ * the library's work inside the call the program made, which is counted
+ * once, in its own kind, whichever way the library is linked. */
+static _Thread_local unsigned wrap_depth;
+#define COUNTED_(cat, name, r, call)                                                                                  \
+    do {                                                                                                              \
+        if (wrap_depth == 0) gzp_test_count_at(cat, name);                                                            \
+        wrap_depth++;                                                                                                 \
+        r = call;                                                                                                     \
+        wrap_depth--;                                                                                                 \
+    } while (0)
+
 #define W(cat, ret, name, params, args)                                                                               \
     ret __real_##name params;                                                                                         \
     ret __wrap_##name params;                                                                                         \
     ret __wrap_##name params                                                                                          \
     {                                                                                                                 \
-        gzp_test_count_at(cat, #name);                                                                                \
-        return __real_##name args;                                                                                    \
+        ret r;                                                                                                        \
+        COUNTED_(cat, #name, r, __real_##name args);                                                                  \
+        return r;                                                                                                     \
     }
 
 /* ---- log output and formatting ----------------------------------------------------- */
@@ -68,9 +83,8 @@ W(L, int, __vsnprintf_chk, (char *b, size_t n, int flag, size_t len, const char 
     {                                                                                                                 \
         va_list ap;                                                                                                   \
         ret r;                                                                                                        \
-        gzp_test_count_at(GZP_TW_LOG, #name);                                                                         \
         va_start(ap, last);                                                                                           \
-        r = call;                                                                                                     \
+        COUNTED_(GZP_TW_LOG, #name, r, call);                                                                         \
         va_end(ap);                                                                                                   \
         return r;                                                                                                     \
     }
@@ -165,14 +179,15 @@ int __wrap_open(const char *p, int fl, ...);
 int __wrap_open(const char *p, int fl, ...)
 {
     mode_t m = 0;
-    gzp_test_count_at(GZP_TW_SYSCALL, "open");
+    int r;
     if (fl & (O_CREAT | O_TMPFILE)) {
         va_list ap;
         va_start(ap, fl);
         m = (mode_t)va_arg(ap, unsigned int);
         va_end(ap);
     }
-    return __real_open(p, fl, m);
+    COUNTED_(GZP_TW_SYSCALL, "open", r, __real_open(p, fl, m));
+    return r;
 }
 
 /* ---- signal handlers: their work never counted against what they interrupt ---- */
@@ -229,18 +244,30 @@ int __wrap_sigaction(int sig, const struct sigaction *act, struct sigaction *old
 }
 
 typedef void (*gzp_sig_t)(int);
+/* The handler signal() returns is read with sigaction, not taken from the
+ * real signal(): MemorySanitizer's signal() returns the runtime's own
+ * internal handler, not the one it was given (its sigaction returns the one
+ * given), so the trampoline would never be recognised and the caller would
+ * get a handler that is neither its own nor the trampoline. */
 static gzp_sig_t install(gzp_sig_t (*real)(int, gzp_sig_t), int sig, gzp_sig_t h)
 {
-    gzp_sig_t prev, r;
+    struct sigaction o;
+    gzp_sig_t prev;
     if (sig <= 0 || sig >= SIG_SLOTS) return real(sig, h);
-    prev = user_handler[sig];
+    if (__real_sigaction(sig, NULL, &o) != 0) return SIG_ERR;
+    if ((o.sa_flags & SA_SIGINFO) && o.sa_sigaction == tramp_action) {
+        o.sa_sigaction = user_action[sig];
+        prev = o.sa_handler; /* the union read as the real signal() reads it */
+    } else if (!(o.sa_flags & SA_SIGINFO) && o.sa_handler == tramp_handler)
+        prev = user_handler[sig];
+    else
+        prev = o.sa_handler;
     if (is_function(h)) {
         user_handler[sig] = h;
-        r = real(sig, tramp_handler);
-    } else {
-        r = real(sig, h);
+        h = tramp_handler;
     }
-    return r == tramp_handler ? prev : r; /* the caller sees its own handler, never the trampoline */
+    if (real(sig, h) == SIG_ERR) return SIG_ERR;
+    return prev; /* the caller sees its own handler, never the trampoline */
 }
 gzp_sig_t __real_signal(int sig, gzp_sig_t h);
 gzp_sig_t __wrap_signal(int sig, gzp_sig_t h);
