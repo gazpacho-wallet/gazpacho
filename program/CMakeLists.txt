@@ -477,6 +477,9 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice1_walkthrough.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_walkthrough)
   set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "expected-red;slow"
                        PASS_REGULAR_EXPRESSION "EXPECTED-RED WALKTHROUGH: |PASS: the walkthrough in the interface")
+  # Both pick their ports by binding port 0 and letting go, as the tests above do: one such test at a time,
+  # or another test's client can reach a party on a port it picked first (a wallet made on a fresh folder).
+  set_tests_properties(program_slice1_life program_slice1_walkthrough PROPERTIES RESOURCE_LOCK gzp_free_port)
   # The host's timeout sweep of a Live factory (exit.md 3.2, H15; the signet run's recovery), on regtest.
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)

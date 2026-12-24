@@ -351,7 +351,7 @@ server address. No test command, no passphrase file.
 - **Refusals, with the API's reason.** Factory 1: mr's highest joining fee is 200 against the terms' 1,000; its
   list shows the lobby `does_not_fit` with the row `joining_fee_sat` offered 1,000, yours 200, and its join is
   answered `409 conditions_not_met`, `failures: [{condition: max_joining_fee_sat, yours: 200, offered: 1000}]`.
-  Before this PR the join was answered 200 and sent to the host (G2 below). Factory 2: mr loosens (a fresh
+  Before this PR the join was answered 200 and sent to the host (G2 below). mr's tightening is answered with `left_lobbies` naming the lobby it left (G4). Factory 2: mr loosens (a fresh
   sign-in), joins ready, tightens its fewest members to 4: its lobby says `outcome {code: left, reason:
   conditions_tightened}` and the host's seat list shows it `refused`; mr signs nothing and follows no funding.
 - **Result (head of this PR, Debug):** both factories formed with m1 to m3; on the host and each member the lobby
@@ -367,8 +367,13 @@ server address. No test command, no passphrase file.
 | G1 = LIFE-2 | high | No process shows the live factory, its funding or its tree through the local API: `GET /factories` lists nothing and `GET /factories/{id}` answers 404 (factories are not in the core's view yet, P4.5); the lobby objects' `round`, `funding` and `factory_id` are always `null`. So the screen cannot show "the tree and the confirmation" | `program/api.c`, the core's view | expected red; needs the core's factory view (not in this PR's layers) |
 | G2 | medium | A join of a lobby that does not fit was answered 200 and sent to the host, against 14.2 (`conditions_not_met` with both numbers, before the passphrase) | `program/api_calls.c` | **fixed here**: refused from the core's own fit of the lobby (`GZ_VLB_FIT`, the one the list shows) |
 | G3 = LIFE-1 | medium | `GET /backup` answers `words.checked_at: null` after a passing backup check: the `words_checked` record (7.5, `0x000d0004`) is never saved, so the check is lost and `words_not_checked` can never clear | `program/api.c`, the core's API engine | expected red; needs a record in the node's API engine (not in this PR's layers) |
-| G4 = LIFE-3 | low | `PUT /conditions` answers the conditions as they were before the change, and without `left_lobbies` when the change leaves a lobby (13.2) | `program/api_calls.c` `answer()` | expected red |
+| G4 | low | `PUT /conditions` answered without `left_lobbies` when the change left a lobby (13.2), though the core's answer names them; and its conditions are read from the program's view, which the core's change can reach a moment later, so the answer sometimes still shows the old values (seen in three runs of four) | `program/api_calls.c` `answer()` | `left_lobbies` **fixed here** (passed through from the core's answer; the API run checks it); the stale values are a race, logged by the run ("OBSERVED G4"), not gated |
 | G5 | low | Right after a factory goes Live the host's wallet list still shows the spent coin's absence and not the change until the next block or a refresh, so an open at once is refused `funds_short` (`have_sat: 0`) while the preview said `can_open`. Rescans wait while a funding plan is live, by design (`program/wport.c`); "Check again" shows the change | `program/wport.c`, `/host/preview` | noted, [UNCLEAR] D-life1-3 |
+
+**G8 (low, the test set-up):** CTest gives every `program_*` test `GZP_TEST_PASSPHRASE_FILE`
+(`program/CMakeLists.txt`, "The unlock for every program test"), and with it the test build makes and unlocks a
+wallet by itself at its start. A run that means to go through the API must take it out of its processes'
+environment (both runs do); otherwise the first `POST /session/start` answers `wallet_exists`.
 
 **The interface run** (`tests/web/slice1-walkthrough.spec.mjs` through `tools/slice1-run.py`, ctest
 `program_slice1_walkthrough`, in the regtest set; skipped without Playwright). Chromium, a host and five members,

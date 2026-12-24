@@ -405,6 +405,37 @@ static void fit_summary(gzp_api_t *a, gz_jw *w, const gz_lobby_conditions_t *c, 
     gz_jw_end_obj(w);
 }
 
+static int conditions_get(gzp_api_t *a, gz_jw *w);
+
+/* PUT /conditions' answer (13.2): the new GET answer, plus left_lobbies, the lobbies the change left, as
+ * the core's answer names them (core api.c cmd_conditions: params {"version", "left_lobbies": [local ids]}).
+ * An array of plain ids only; anything else in its place is answered as none. */
+static void conditions_put_answer(gzp_api_t *a, gz_jw *w, const char *params)
+{
+    char left[2 + 32 * (GZ_LOCAL_ID_MAX + 3)];
+    const char *at = params ? strstr(params, "\"left_lobbies\":[") : NULL, *end;
+    size_t n = 0;
+    int ok = 0;
+    if (at) {
+        at += strlen("\"left_lobbies\":");
+        end = strchr(at, ']');
+        n = end ? (size_t)(end - at) + 1 : 0;
+        ok = n >= 2 && n < sizeof left;
+        for (size_t i = 1; ok && i + 1 < n; i++)
+            ok = (at[i] >= 'a' && at[i] <= 'z') || (at[i] >= 'A' && at[i] <= 'Z') || (at[i] >= '0' && at[i] <= '9') ||
+                 at[i] == '_' || at[i] == '-' || at[i] == '"' || at[i] == ',';
+    }
+    if (ok) {
+        memcpy(left, at, n);
+        left[n] = 0;
+    } else {
+        memcpy(left, "[]", 3);
+    }
+    a->cond_left_raw = left;
+    conditions_get(a, w);
+    a->cond_left_raw = NULL;
+}
+
 static int conditions_get(gzp_api_t *a, gz_jw *w)
 {
     gz_lobby_conditions_t c;
@@ -420,6 +451,7 @@ static int conditions_get(gzp_api_t *a, gz_jw *w)
     fit_summary(a, w, &c, NULL);
     gz_jw_kraw(w, "copied_into", "[]");
     gz_jw_kbool(w, "editable", 1);
+    if (a->cond_left_raw) gz_jw_kraw(w, "left_lobbies", a->cond_left_raw);
     gz_jw_end_obj(w);
     return 200;
 }
@@ -656,7 +688,7 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
         }
         break;
     case GZ_API_C_CONDITIONS_PUT:
-        conditions_get(a, w);
+        conditions_put_answer(a, w, params);
         return;
     case GZ_API_C_SETTINGS_APP_PATCH:
         (void)gzp_il_settings(a, &(gz_api_call){.id = GZ_API_C_SETTINGS_APP_GET}, NULL, w, NULL);

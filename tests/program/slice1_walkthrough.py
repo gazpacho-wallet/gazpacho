@@ -31,6 +31,11 @@ def main():
         print(__doc__)
         return 2
     program, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    # CTest gives every program_* test GZP_TEST_PASSPHRASE_FILE (program/CMakeLists.txt, "The unlock for every
+    # program test"): with it the test build makes and unlocks a wallet by itself at its start, the very step a
+    # person does here. Taken out of every process this run starts, so each makes its wallet through the API.
+    for k in ("GZP_TEST_PASSPHRASE_FILE", "GZP_TEST_KDF_FLOOR"):
+        os.environ.pop(k, None)
     bindir = sys.argv[3] if len(sys.argv) > 3 else os.environ.get("GZ_BITCOIN_BIN", "")
     if not bindir and shutil.which("bitcoind"):
         bindir = os.path.dirname(shutil.which("bitcoind"))
