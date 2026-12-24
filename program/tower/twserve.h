@@ -14,7 +14,7 @@
 
 typedef struct gz_twsrv_limits {
     unsigned per_addr_per_minute;   /* requests from one address in any 60 s (60) */
-    unsigned per_conn_requests;     /* requests on one connection (600) */
+    unsigned per_conn_requests;     /* requests on one connection (600); the next is refused, then closed */
     unsigned max_conns;             /* connections at once (64) */
     unsigned max_conns_per_addr;    /* from one address at once (4) */
     int idle_ms;                    /* silence that closes a connection (30,000) */

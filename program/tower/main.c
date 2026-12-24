@@ -39,6 +39,7 @@
 #include "twrpc.h"
 #include "twserve.h"
 #include "twstore.h"
+#include "twview.h"
 #include <pthread.h>
 
 /* ------------------------------------------------------------- config */
@@ -210,22 +211,6 @@ static void log_line(const char *line)
 
 /* ------------------------------------------------------- the chain view */
 
-typedef struct seen {
-    uint8_t txid[32];
-    uint32_t height;
-    uint8_t *raw;
-    size_t len;
-} seen;
-
-typedef struct spend {
-    uint8_t txid[32];
-    uint32_t vout;
-    uint8_t by[32];
-    uint32_t height;
-    uint8_t *raw;
-    size_t len;
-} spend;
-
 typedef struct btx {
     const uint8_t *raw;
     size_t len;
@@ -240,21 +225,16 @@ typedef struct watch {
     uint8_t (*hashes)[32];
     size_t nh, cap_h;
     uint32_t tip;
-    seen *sn;
-    size_t nsn, cap_sn;
-    spend *sp;
-    size_t nsp, cap_sp;
+    gz_twv v;                 /* what was seen and spent, each looked up in O(1) (twview.h) */
     uint8_t (*mp)[32];
     size_t nmp;
-    /* what the scheduler watches, rebuilt when it grows */
+    /* what the scheduler watches, added to as it grows: a lookup per transaction is O(1) (review rev381a M4:
+       one scanned every ladder ever armed, for every transaction and input of every block and mempool poll) */
     size_t watched_for;
-    uint8_t (*w_txid)[32];
-    uint32_t *w_vout;
-    size_t nw;
+    gz_tw_map w_tx;           /* the txids its ladders spend from */
+    gz_tw_map w_op;           /* the outpoints they spend */
     uint64_t incr;
     int dirty;
-    uint8_t *last_stop;
-    size_t n_last_stop;
     uint32_t start_tip;       /* the node's tip at start: the engine stays there during the rescan */
     int caught_up;
     uint32_t warned_block;    /* the last block whose trouble was logged, so it is logged once */
@@ -262,6 +242,7 @@ typedef struct watch {
        stored after its trigger was seen is armed at once (rev2nd196 F3) */
     struct winloc { uint8_t loc[16]; uint32_t height; } *wl;
     size_t nwl, cap_wl;
+    gz_tw_map wl_ix;          /* locator -> the lowest height it has in wl (a late store looked up in O(1)) */
     /* state blobs acknowledged since the last pass, to look up among what was already seen */
     uint8_t (*late)[16];
     size_t nlate, cap_late;
@@ -274,41 +255,43 @@ static void on_signal(int sig)
     stop_flag = 1;
 }
 
+static void op_key(const uint8_t txid[32], uint32_t vout, uint8_t k[36])
+{
+    memcpy(k, txid, 32);
+    memcpy(k + 32, &vout, 4);
+}
+
+static void put_ix(gz_tw_map *m, const uint8_t *k, size_t v)
+{
+    if (gz_tw_map_put(m, k, (int64_t)v)) abort();
+}
+
+/* The scheduler's records only grow: the new ones are added. */
 static void rebuild_watched(watch *w)
 {
     size_t i, n = gz_tw_sched_count(w->s);
-    if (w->watched_for == n) return;
-    free(w->w_txid);
-    free(w->w_vout);
-    w->w_txid = malloc((n + 1) * sizeof *w->w_txid);
-    w->w_vout = malloc((n + 1) * sizeof *w->w_vout);
-    if (!w->w_txid || !w->w_vout) abort();
-    w->nw = 0;
-    for (i = 0; i < n; i++) {
+    for (i = w->watched_for; i < n; i++) {
         gz_tw_ladder_state x;
+        uint8_t k[36];
         gz_tw_sched_get(w->s, i, &x);
         if (x.stop == GZ_TW_STOP_BAD_RECORD && x.record == 0xffff) continue;
-        memcpy(w->w_txid[w->nw], x.spent_txid, 32);
-        w->w_vout[w->nw] = x.spent_vout;
-        w->nw++;
+        put_ix(&w->w_tx, x.spent_txid, 1);
+        op_key(x.spent_txid, x.spent_vout, k);
+        put_ix(&w->w_op, k, 1);
     }
     w->watched_for = n;
 }
 
 static int watched_txid(const watch *w, const uint8_t txid[32])
 {
-    size_t i;
-    for (i = 0; i < w->nw; i++)
-        if (memcmp(w->w_txid[i], txid, 32) == 0) return 1;
-    return 0;
+    return gz_tw_map_get(&w->w_tx, txid) >= 0;
 }
 
 static int watched_outpoint(const watch *w, const uint8_t txid[32], uint32_t vout)
 {
-    size_t i;
-    for (i = 0; i < w->nw; i++)
-        if (w->w_vout[i] == vout && memcmp(w->w_txid[i], txid, 32) == 0) return 1;
-    return 0;
+    uint8_t k[36];
+    op_key(txid, vout, k);
+    return gz_tw_map_get(&w->w_op, k) >= 0;
 }
 
 static int confirmed(uint32_t h)
@@ -316,96 +299,25 @@ static int confirmed(uint32_t h)
     return h != GZ_TW_HEIGHT_NONE && h != GZ_TW_HEIGHT_MEMPOOL;
 }
 
-static uint8_t *dup_bytes(const uint8_t *b, size_t n)
-{
-    uint8_t *d = malloc(n ? n : 1);
-    if (!d) abort();
-    memcpy(d, b, n);
-    return d;
-}
-
 static void note_seen(watch *w, const uint8_t txid[32], uint32_t h, const uint8_t *raw, size_t len)
 {
-    size_t i;
-    for (i = 0; i < w->nsn; i++)
-        if (memcmp(w->sn[i].txid, txid, 32) == 0) {
-            if (confirmed(w->sn[i].height) && !confirmed(h)) return;   /* a block's word stands over the mempool's */
-            if (w->sn[i].height != h) w->dirty = 1;
-            w->sn[i].height = h;
-            return;
-        }
-    if (w->nsn == w->cap_sn) {
-        w->cap_sn = w->cap_sn ? w->cap_sn * 2 : 32;
-        w->sn = realloc(w->sn, w->cap_sn * sizeof *w->sn);
-        if (!w->sn) abort();
-    }
-    memcpy(w->sn[w->nsn].txid, txid, 32);
-    w->sn[w->nsn].height = h;
-    w->sn[w->nsn].raw = dup_bytes(raw, len);
-    w->sn[w->nsn].len = len;
-    w->nsn++;
-    w->dirty = 1;
+    if (gz_twv_note_seen(&w->v, txid, h, raw, len)) w->dirty = 1;
 }
 
 static void note_spend(watch *w, const uint8_t txid[32], uint32_t vout, const uint8_t by[32], uint32_t h,
                        const uint8_t *raw, size_t len)
 {
-    size_t i;
-    for (i = 0; i < w->nsp; i++)
-        if (w->sp[i].vout == vout && memcmp(w->sp[i].txid, txid, 32) == 0) {
-            if (confirmed(w->sp[i].height) && !confirmed(h)) return;
-            if (memcmp(w->sp[i].by, by, 32) != 0) {
-                free(w->sp[i].raw);
-                w->sp[i].raw = dup_bytes(raw, len);
-                w->sp[i].len = len;
-                memcpy(w->sp[i].by, by, 32);
-            }
-            if (w->sp[i].height != h) w->dirty = 1;
-            w->sp[i].height = h;
-            return;
-        }
-    if (w->nsp == w->cap_sp) {
-        w->cap_sp = w->cap_sp ? w->cap_sp * 2 : 32;
-        w->sp = realloc(w->sp, w->cap_sp * sizeof *w->sp);
-        if (!w->sp) abort();
-    }
-    memcpy(w->sp[w->nsp].txid, txid, 32);
-    w->sp[w->nsp].vout = vout;
-    memcpy(w->sp[w->nsp].by, by, 32);
-    w->sp[w->nsp].height = h;
-    w->sp[w->nsp].raw = dup_bytes(raw, len);
-    w->sp[w->nsp].len = len;
-    w->nsp++;
-    w->dirty = 1;
+    if (gz_twv_note_spend(&w->v, txid, vout, by, h, raw, len)) w->dirty = 1;
 }
 
 /* Forget what a reorganisation or the mempool took back (E5). */
-static void forget(watch *w, int (*gone)(const watch *, uint32_t h, const uint8_t txid[32]))
+static void forget(watch *w, int (*gone)(void *, uint32_t h, const uint8_t txid[32]))
 {
-    size_t i, k = 0;
-    for (i = 0; i < w->nsn; i++) {
-        if (gone(w, w->sn[i].height, w->sn[i].txid)) {
-            free(w->sn[i].raw);
-            w->dirty = 1;
-        } else {
-            w->sn[k++] = w->sn[i];
-        }
-    }
-    w->nsn = k;
-    k = 0;
-    for (i = 0; i < w->nsp; i++) {
-        if (gone(w, w->sp[i].height, w->sp[i].by)) {
-            free(w->sp[i].raw);
-            w->dirty = 1;
-        } else {
-            w->sp[k++] = w->sp[i];
-        }
-    }
-    w->nsp = k;
+    if (gz_twv_forget(&w->v, gone, w)) w->dirty = 1;
 }
 
 static uint32_t fork_height;
-static int above_fork(const watch *w, uint32_t h, const uint8_t txid[32])
+static int above_fork(void *w, uint32_t h, const uint8_t txid[32])
 {
     (void)w;
     (void)txid;
@@ -423,7 +335,7 @@ static int in_mempool(const watch *w, const uint8_t txid[32])
     return w->nmp && bsearch(txid, w->mp, w->nmp, 32, cmp32) != NULL;
 }
 
-static int left_mempool(const watch *w, uint32_t h, const uint8_t txid[32])
+static int left_mempool(void *w, uint32_t h, const uint8_t txid[32])
 {
     return h == GZ_TW_HEIGHT_MEMPOOL && !in_mempool(w, txid);
 }
@@ -453,6 +365,10 @@ static void note_winloc(watch *w, const uint8_t txid[32], uint32_t h)
     }
     gz_tw_state_locator(txid, w->wl[w->nwl].loc);
     w->wl[w->nwl].height = h;
+    {
+        int64_t low = gz_tw_map_get(&w->wl_ix, w->wl[w->nwl].loc);
+        if (low < 0 || (uint64_t)low > h) put_ix(&w->wl_ix, w->wl[w->nwl].loc, h);
+    }
     w->nwl++;
 }
 
@@ -463,6 +379,23 @@ static void trim_winloc(watch *w, uint32_t above, uint32_t below)
     for (i = 0; i < w->nwl; i++)
         if (w->wl[i].height <= above && w->wl[i].height >= below) w->wl[k++] = w->wl[i];
     w->nwl = k;
+    gz_tw_map_clear(&w->wl_ix);
+    for (i = 0; i < w->nwl; i++) {
+        int64_t low = gz_tw_map_get(&w->wl_ix, w->wl[i].loc);
+        if (low < 0 || (uint64_t)low > w->wl[i].height) put_ix(&w->wl_ix, w->wl[i].loc, w->wl[i].height);
+    }
+}
+
+/* The first mempool txid whose first 16 bytes (its state locator) are not below loc: w->mp is sorted. */
+static size_t mp_lower(const watch *w, const uint8_t loc[16])
+{
+    size_t lo = 0, hi = w->nmp;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (memcmp(w->mp[mid], loc, 16) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
 }
 
 /* Called under the engine lock when a state blob is acknowledged (the listener, the test spool). */
@@ -512,8 +445,9 @@ static void arm_late(watch *w)
     for (q = 0; q < w->nlate; q++) {
         const uint8_t *loc = w->late[q];
         uint32_t lowest = GZ_TW_HEIGHT_NONE;
-        for (i = 0; i < w->nmp; i++)
-            if (!memcmp(w->mp[i], loc, 16)) {
+        int64_t low;
+        /* O(log) in the mempool and O(1) in the window, per late store (each was a scan of both) */
+        for (i = mp_lower(w, loc); i < w->nmp && !memcmp(w->mp[i], loc, 16); i++) {
                 uint8_t *raw;
                 size_t len;
                 gz_tw_tx tx;
@@ -525,8 +459,10 @@ static void arm_late(watch *w)
                 }
                 free(raw);
             }
-        for (i = 0; i < w->nwl; i++)
-            if (!memcmp(w->wl[i].loc, loc, 16) && w->wl[i].height < lowest) lowest = w->wl[i].height;
+        low = gz_tw_map_get(&w->wl_ix, loc);
+        /* the window is the last rescan_depth blocks, as a restart would read again (wl is trimmed only daily) */
+        if (low >= 0 && (w->tip <= w->cfg->rescan_depth || (uint64_t)low + w->cfg->rescan_depth >= w->tip))
+            lowest = (uint32_t)low;
         if (lowest != GZ_TW_HEIGHT_NONE && lowest >= w->base && lowest - w->base < w->nh) {
             uint8_t *blk;
             size_t blen, n;
@@ -783,8 +719,9 @@ static int follow(watch *w)
         gz_tw_engine_expire(w->e);
         w->dirty = 1;
     }
-    /* the locators kept are the last rescan_depth blocks', as a restart would read again */
-    if (w->tip > w->cfg->rescan_depth && w->nwl && w->wl[0].height + w->cfg->rescan_depth < w->tip)
+    /* the locators kept are the last rescan_depth blocks', as a restart would read again: trimmed once a
+       day (144 blocks), arm_late reading only the window's, so the index is not made again every block */
+    if (w->tip > w->cfg->rescan_depth && w->nwl && (uint64_t)w->wl[0].height + w->cfg->rescan_depth + 144 < w->tip)
         trim_winloc(w, UINT32_MAX, w->tip - w->cfg->rescan_depth);
     return 0;
 }
@@ -823,34 +760,6 @@ static int poll_mempool(watch *w)
 
 /* --- the scheduler's view of the chain */
 
-static uint32_t ops_tx(void *c, const uint8_t txid[32], const uint8_t **raw, size_t *len)
-{
-    watch *w = c;
-    size_t i;
-    for (i = 0; i < w->nsn; i++)
-        if (memcmp(w->sn[i].txid, txid, 32) == 0) {
-            *raw = w->sn[i].raw;
-            *len = w->sn[i].len;
-            return w->sn[i].height;
-        }
-    return GZ_TW_HEIGHT_NONE;
-}
-
-static uint32_t ops_spender(void *c, const uint8_t txid[32], uint32_t vout, uint8_t by[32], const uint8_t **raw,
-                            size_t *len)
-{
-    watch *w = c;
-    size_t i;
-    for (i = 0; i < w->nsp; i++)
-        if (w->sp[i].vout == vout && memcmp(w->sp[i].txid, txid, 32) == 0) {
-            memcpy(by, w->sp[i].by, 32);
-            *raw = w->sp[i].raw;
-            *len = w->sp[i].len;
-            return w->sp[i].height;
-        }
-    return GZ_TW_HEIGHT_NONE;
-}
-
 static const char *stop_name(uint8_t s)
 {
     switch (s) {
@@ -859,18 +768,35 @@ static const char *stop_name(uint8_t s)
     case GZ_TW_STOP_SECOND_STAGE: return "second_stage";
     case GZ_TW_STOP_OTHER: return "spent_by_other";
     case GZ_TW_STOP_BAD_RECORD: return "bad_record";
+    case GZ_TW_STOP_LAPSED: return "lapsed";
     default: return "running";
     }
 }
 
+static int sched_holds(void *ctx, uint64_t blob_id)
+{
+    return gz_tw_sched_holds(ctx, blob_id);
+}
+
+static void log_stop(void *ctx, size_t i)
+{
+    watch *w = ctx;
+    gz_tw_ladder_state x;
+    char sess[17];
+    gz_tw_sched_get(w->s, i, &x);
+    gz_tw_hex(x.session, 8, sess);
+    logf_("ladder session=%s record=%u target=%u state=%s check=%u", sess, x.record, x.target, stop_name(x.stop),
+          x.check);
+}
+
 static void tick(watch *w)
 {
-    static const gz_tw_chain_ops OPS = {ops_tx, ops_spender};
+    static const gz_tw_chain_ops OPS = {gz_twv_tx, gz_twv_spender};
     const gz_tw_send *sends;
     uint64_t seed;
     size_t n, i;
     if (getrandom(&seed, sizeof seed, 0) != sizeof seed) seed = (uint64_t)time(NULL);
-    n = gz_tw_sched_tick(w->s, w->tip, &OPS, w, seed, &sends);
+    n = gz_tw_sched_tick(w->s, w->tip, &OPS, &w->v, seed, &sends);
     for (i = 0; i < n; i++) {
         gz_tw_tx tx;
         char id[65], sess[17];
@@ -882,30 +808,18 @@ static void tick(watch *w)
               sends[i].target, sends[i].rung, w->tip, id, ok == 0 ? "ok" : w->cfg->rpc.last_error);
         gz_tw_tx_free(&tx);
     }
-    /* log each ladder's stop once */
-    n = gz_tw_sched_count(w->s);
-    if (n > w->n_last_stop) {
-        w->last_stop = realloc(w->last_stop, n);
-        if (!w->last_stop) abort();
-        memset(w->last_stop + w->n_last_stop, 0xff, n - w->n_last_stop);
-        w->n_last_stop = n;
-    }
-    for (i = 0; i < n; i++) {
-        gz_tw_ladder_state x;
-        gz_tw_sched_get(w->s, i, &x);
-        if (x.stop != w->last_stop[i]) {
-            char sess[17];
-            gz_tw_hex(x.session, 8, sess);
-            if (x.stop != GZ_TW_RUNNING || w->last_stop[i] != 0xff)
-                logf_("ladder session=%s record=%u target=%u state=%s check=%u", sess, x.record, x.target,
-                      stop_name(x.stop), x.check);
-            w->last_stop[i] = x.stop;
-        }
-    }
+    /* log each ladder's stop once: the ones that stopped since the last tick, never a scan of every ladder */
+    gz_tw_sched_drain_stops(w->s, log_stop, w);
     /* an armed blob whose ladders all stopped may expire again (E5) */
     {
         size_t r = gz_tw_sched_release(w->s, w->e);
-        if (r) logf_("released %zu armed blob(s): every ladder stopped", r);
+        gz_tw_sched_drain_stops(w->s, log_stop, w);   /* lapsed */
+        if (r) logf_("released %zu armed blob(s): every ladder stopped or lapsed", r);
+        /* the pin's bound for a blob armed before the start and not armed again since (4.3) */
+        if (w->caught_up) {
+            r = gz_tw_engine_unpin_unheld(w->e, w->start_tip, sched_holds, w->s);
+            if (r) logf_("released %zu blob(s) armed before the start: not seen again within the bound", r);
+        }
     }
 }
 
@@ -1105,6 +1019,9 @@ int main(int argc, char **argv)
         }
     }
     memset(&w, 0, sizeof w);
+    if (gz_twv_init(&w.v) || gz_tw_map_init(&w.w_tx, 32) ||
+        gz_tw_map_init(&w.w_op, 36) || gz_tw_map_init(&w.wl_ix, 16))
+        abort();
     w.cfg = &cfg;
     /* the key goes into signer/, which alone signs with it (WT-8). The
      * program's copy is kept only until the listener has its BOLT 8 static
@@ -1196,6 +1113,10 @@ int main(int argc, char **argv)
     }
     gz_tw_sched_free(w.s);
     gz_tw_engine_free(w.e);
+    gz_twv_free(&w.v);
+    gz_tw_map_free(&w.w_tx);
+    gz_tw_map_free(&w.w_op);
+    gz_tw_map_free(&w.wl_ix);
     gz_sg_tw_key_free(tkey);
     gz_tws_close(store);
     return rc;

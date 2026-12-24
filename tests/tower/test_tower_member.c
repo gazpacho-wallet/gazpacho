@@ -531,6 +531,14 @@ static void test_liveness(void)
         CHECK_EQ(gz_twm_watch_by(3000, r, 3), 3000);
         CHECK_EQ(gz_twm_watch_by(0, r, 0), 0);
     }
+    /* r02 (WT-T22): a blob whose retain_until is at or below 144 makes the date 0, "run now", and
+       a later blob never moves it back out, in either order */
+    {
+        uint32_t lo_first[3] = {100, 50000, 9000}, lo_last[3] = {50000, 9000, 144};
+        CHECK_EQ(gz_twm_watch_by(0, lo_first, 3), 0);
+        CHECK_EQ(gz_twm_watch_by(0, lo_last, 3), 0);
+        CHECK_EQ(gz_twm_watch_by(20000, lo_first, 3), 0);
+    }
 }
 
 /* ------------------------------------- factory blobs: backfill, scan (2.4.1) */

@@ -200,16 +200,17 @@ static void *serve_conn(void *arg)
     if (!blobs || gz_twl_hello(&c->link, s->network)) goto out;
     while (!s->stop) {
         gz_tww_msg q, a;
-        int allowed;
+        int allowed, spent;
         if (gz_twl_recv(&c->link, &q)) break;
         requests += 1 + c->link.ignored;   /* pings and other types count against the connection (rev2nd196 F5) */
         c->link.ignored = 0;
         pthread_mutex_lock(&s->mu);
         allowed = gz_twrl_allow(s->rl, c->key, now_ms());
         pthread_mutex_unlock(&s->mu);
-        if (!allowed || requests > s->lim.per_conn_requests ||
-            (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection)) {
-            /* refused, never dropped: nothing is stored, nothing acknowledged earlier is touched (11) */
+        /* past per_conn_requests the connection has had its share: refused, then closed (3.4) */
+        spent = requests > s->lim.per_conn_requests;
+        if (!allowed || spent || (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection)) {
+            /* refused: nothing is stored, nothing acknowledged earlier is touched (11) */
             gz_tw_reject(q.kind, GZ_TW_R_RATE_LIMITED, &a);
             pthread_mutex_lock(&s->mu);
             s->limited++;
@@ -226,7 +227,7 @@ static void *serve_conn(void *arg)
             pthread_mutex_unlock(&s->mu);
         }
         if (s->stop) gz_tw_reject(q.kind, GZ_TW_R_SHUTTING_DOWN, &a);
-        if (gz_twl_send(&c->link, &a)) break;
+        if (gz_twl_send(&c->link, &a) || spent) break;
     }
 out:
     free(blobs);

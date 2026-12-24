@@ -186,7 +186,8 @@ typedef enum gz_tw_check {
     GZ_TW_CHECK_OUTPOINT,        /* a rung spends another outpoint */
     GZ_TW_CHECK_LOCK,            /* a rung after rung 0 without a block lock, or locks decreasing */
     GZ_TW_CHECK_FEE,             /* a rung pays more than the spent value, or fees do not rise */
-    GZ_TW_CHECK_EMPTY
+    GZ_TW_CHECK_EMPTY,
+    GZ_TW_CHECK_ORDER            /* a target-2 ladder not right after a target-1 ladder of its blob (2.2, 4.2) */
 } gz_tw_check;
 
 /* Structural checks only (E8's cheap first pass): rungs parse, one input
@@ -273,6 +274,21 @@ typedef int (*gz_tw_persist_fn)(void *ctx, const gz_tw_persist_rec *rec);
 
 typedef struct gz_tw_engine gz_tw_engine;
 
+/* A small open-addressing map from keys of keylen bytes to values of -1 or
+ * more (the engine's, shared with the scheduler and the program, so a lookup
+ * per transaction or ladder is O(1), never a scan). get answers -1 for a key
+ * never put; put refuses a value below -1; clear empties it. */
+typedef struct gz_tw_map {
+    size_t keylen, cap, used;
+    uint8_t *keys;      /* cap * keylen */
+    int64_t *vals;      /* INT64_MIN: an empty slot */
+} gz_tw_map;
+int gz_tw_map_init(gz_tw_map *m, size_t keylen);
+void gz_tw_map_free(gz_tw_map *m);
+int64_t gz_tw_map_get(const gz_tw_map *m, const uint8_t *key);
+int gz_tw_map_put(gz_tw_map *m, const uint8_t *key, int64_t value);
+void gz_tw_map_clear(gz_tw_map *m);
+
 typedef struct gz_tw_ack {           /* `stored` (5) */
     uint8_t locator[GZ_TW_LOCATOR_LEN];
     uint8_t kind;
@@ -336,6 +352,23 @@ size_t gz_tw_engine_expire(gz_tw_engine *e);
  * only when the state changes. 0, or -1 when the store refused the record
  * (the scheduler keeps its own copy meanwhile). */
 int gz_tw_engine_pin(gz_tw_engine *e, uint64_t blob_id, int on);
+/* The blob's retain_until; -1 when blob_id is not a live blob. */
+int gz_tw_engine_retain(const gz_tw_engine *e, uint64_t blob_id, uint32_t *retain_until);
+/* The network prefix (/24 or /48) the session holding blob_id was opened
+ * from, the unit of the admission quotas, for a tick's rounds (11, "The work
+ * per block"). O(1). 0, or -1 when blob_id is no blob. */
+int gz_tw_engine_blob_prefix(const gz_tw_engine *e, uint64_t blob_id, uint8_t prefix[16]);
+/* The pin's bound for a blob pinned in the store that no scheduler holds
+ * (armed before a restart, its trigger not seen again since): unpins every
+ * such state blob once the tip is past its retain_until and more than
+ * GZ_TW_PIN_UNSEEN blocks past since (the tip the program started at).
+ * held(ctx, blob_id) says whether a scheduler holds it (asked once per
+ * such blob, so it must answer in constant time, as gz_tw_sched_holds does).
+ * Only blobs whose retain_until has come due are looked at, from an index by
+ * date, never every stored blob (11, "The work per block"). Returns the
+ * blobs unpinned. */
+size_t gz_tw_engine_unpin_unheld(gz_tw_engine *e, uint32_t since, int (*held)(void *ctx, uint64_t blob_id),
+                                 void *ctx);
 
 /* A match (4.1, 4.2): every live state blob held under the trigger's
  * locator, from every session. fn gets the session, the blob and an index
@@ -403,8 +436,24 @@ typedef enum gz_tw_stop {
     GZ_TW_STOP_MEMBER,           /* spent_by_member: pays the rungs' own output script */
     GZ_TW_STOP_SECOND_STAGE,     /* target 1 spent by the host's HTLC transaction */
     GZ_TW_STOP_OTHER,            /* spent_by_other */
-    GZ_TW_STOP_BAD_RECORD        /* failed 4.2's checks: never sends */
+    GZ_TW_STOP_BAD_RECORD,       /* failed 4.2's checks: never sends */
+    GZ_TW_STOP_LAPSED            /* its blob's retain_until and the pin's bound are past (4.3) */
 } gz_tw_stop;
+
+/* The bound on a pin (4.3, "The pin's bound"; D-muttower-4). Past its blob's
+ * retain_until, a running ladder is held while its trigger (T; for target 2,
+ * its HTLC transaction once seen, T before) is confirmed at h and the tip is
+ * at most h + sbd' + GZ_TW_PIN_MARGIN, sbd' = min(send_by_delta,
+ * GZ_TW_PIN_SBD_CAP), or until it has been unconfirmed (in the mempool or
+ * nowhere) for GZ_TW_PIN_UNSEEN blocks since it was last confirmed. The blob
+ * itself is held no longer than its own bound, from T alone: T confirmed at
+ * c, to c + 2 (sbd' + GZ_TW_PIN_MARGIN); T unconfirmed, GZ_TW_PIN_UNSEEN
+ * blocks. Once the tip is past retain_until and every running ladder of an
+ * armed blob is past its bound, or the blob past its own, its ladders stop
+ * (lapsed) and the blob is unpinned. */
+#define GZ_TW_PIN_UNSEEN 2016u     /* the restart window (rescan_depth) and the mempool's 336 hours */
+#define GZ_TW_PIN_MARGIN 2016u     /* covers W - send_by_delta + B = 2B + A + M with room, W's own floor proposal */
+#define GZ_TW_PIN_SBD_CAP 52560u   /* the floor of max_retention (2.5): a header's send_by_delta counts to here */
 
 /* What the chain says about a txid or outpoint, read from the active chain
  * at every block (E5): the program answers from its own view. */
@@ -443,16 +492,39 @@ void gz_tw_sched_free(gz_tw_sched *s);
 size_t gz_tw_sched_arm(gz_tw_sched *s, gz_tw_engine *e, const uint8_t *trigger_raw, size_t trigger_len);
 
 /* Unpins every armed blob whose ladders have all stopped, so the engine may
- * expire it. Call after each tick. Returns the blobs released. */
+ * expire it; and, at the tip of the last tick, every armed blob whose
+ * retain_until is past and whose running ladders are all past the pin's
+ * bound, stopping them as lapsed. Call after each tick. Returns the blobs
+ * released. */
 size_t gz_tw_sched_release(gz_tw_sched *s, gz_tw_engine *e);
 
+/* True while the scheduler holds the pinned blob blob_id (it releases it).
+ * Constant time: an index by blob id. */
+int gz_tw_sched_holds(const gz_tw_sched *s, uint64_t blob_id);
+
 /* One pass at a new tip or a new mempool transaction: re-reads every
- * height from ops (E5), moves each ladder and lists its sends: first rung 0
- * of every target-0 and target-1 ladder that sends rung 0, interleaved across
- * sessions in an order drawn from seed, then every other send in another such
- * order (E8). Returns the number of sends; *sends points into the scheduler. */
+ * running ladder's heights from ops (E5) and counts its bounds (4.3); then
+ * gives at most the cap's ladders a block (gz_tw_sched_set_cap; the ticks at
+ * one tip share it) their checks and moves them, chosen in rounds of one
+ * ladder per network prefix, the prefix served least recently first, a
+ * prefix's places going to its sessions likewise, and a session's own
+ * ladders in its own order (confirmed triggers first, then the nearest
+ * send-by date, ties in an order drawn from seed) (11, "The work per
+ * block"; reviews rev381e and rev381f H-1); and lists their sends:
+ * first rung 0 of every target-0 and target-1 ladder that sends rung 0,
+ * interleaved across sessions in an order drawn from seed, then every other
+ * send in another such order (E8). Linear in the running ladders, plus the
+ * candidates sorted when they are more than the places left. Returns the
+ * number of sends; *sends points into the scheduler. */
 size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops, void *ctx, uint64_t seed,
                         const gz_tw_send **sends);
+
+/* The work of one block (11, "The work per block"; reviews rev381a M4,
+ * rev381b M-1, rev381e M-1): at most cap ladders are given their checks and
+ * a broadcast at one tip, over every tick at it; the rest wait for the next
+ * block. GZ_TW_TICK_CAP unless set; cap 0 means GZ_TW_TICK_CAP. */
+#define GZ_TW_TICK_CAP 4096u
+void gz_tw_sched_set_cap(gz_tw_sched *s, size_t cap);
 
 /* Inspection, for the program's log and tests. */
 typedef struct gz_tw_ladder_state {
@@ -473,6 +545,10 @@ size_t gz_tw_sched_count(const gz_tw_sched *s);
 int gz_tw_sched_get(const gz_tw_sched *s, size_t i, gz_tw_ladder_state *out);
 /* True while any ladder runs (nothing may be forgotten yet). */
 int gz_tw_sched_busy(const gz_tw_sched *s);
+/* Calls fn(ctx, i) for every ladder i that stopped, or was armed stopped (a
+ * bad_record), since the last call, in the order they stopped; for the
+ * program's log, so it never scans every ladder per block. */
+void gz_tw_sched_drain_stops(gz_tw_sched *s, void (*fn)(void *ctx, size_t record), void *ctx);
 
 /* -------------------------------------------- factory backups (member side) */
 
