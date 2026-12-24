@@ -116,7 +116,6 @@
    "tools/verify-libsodium.sh"
   ],
   "folders": [
-   "",
    "fuzz/corpus/chain_parse/",
    "fuzz/corpus/journal_model/",
    "fuzz/corpus/round_msg/",

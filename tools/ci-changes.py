@@ -27,15 +27,13 @@ docs/notes/ci.md, "Path-scoped mutation suites"): a suite runs when a
 changed file is in its scope (tools/mutant-scope.json, derived from CMake's
 target graph and the tools by tools/ci-mutant-scope.py and checked by CTest
 ci_mutant_scope, plus what its mutant list targets); every suite runs when
-any changed file is in MUTANT_RUN_ALL (the scoping code, imported code,
-the core every area uses; ci.yml when its triggers or the suites' jobs
-differ from the base's), or is in no
-suite's scope and not listed as needed by none (fail closed: a new folder or
-tool runs everything). tools/mutant-scope.json runs the suites whose entry
-differs from the base's copy. CMake code runs a suite unless ci.yml's CMake
-comparison clears it (cmake_check, cmake_base, cmake_head name the suites
-and commits). A scope file or mutant list that cannot be read runs every
-suite. The nightly run and a dispatch are never scoped.
+any changed file is in MUTANT_RUN_ALL (every file of .github/, every CMake
+file, git's attribute, ignore and module files, the scoping code, imported
+code, the core every area uses), or is in no suite's scope and not listed
+as needed by none (fail closed: a new folder, tool or root file runs
+everything). tools/mutant-scope.json runs the suites whose entry differs
+from the base's copy. A scope file or mutant list that cannot be read runs
+every suite. The nightly run and a dispatch are never scoped.
 
 Pull requests (owner, 2026-12-08): the changes of the merge commit HEAD
 against its first parent. Merge groups (owner, 2026-12-18): BASE..HEAD.
@@ -145,7 +143,7 @@ def plain_document(p):
             and not GROUP_NEVER.search(p) and p not in TEST_INPUTS)
 
 
-def classify_group(changed, root=None, base_scope=None, base_ci=None):
+def classify_group(changed, root=None, base_scope=None):
     """The outputs for a merge queue group that changes CHANGED: always the
     full mode; the heavy tier skips only when every file is a plain document;
     each mutation suite runs only when a changed file is in its scope (the
@@ -155,7 +153,7 @@ def classify_group(changed, root=None, base_scope=None, base_ci=None):
     for p in changed:
         if not plain_document(p):
             o = full(f"{p} is not a plain document: every job runs")
-            o.update(mutant_suites(changed, root, base_scope, base_ci))
+            o.update(mutant_suites(changed, root, base_scope))
             return o
     why = "merge group of documents only: the heavy tier skips"
     o = out("full", why, heavy="false")
@@ -166,42 +164,43 @@ def classify_group(changed, root=None, base_scope=None, base_ci=None):
 
 # Path-scoped mutation suites: the suites, each with its mutant list.
 SUITES = {"node": "tests/node/mutants.txt", "signer": "signer/tests/mutants.txt"}
-# Any of these runs every suite: CMake code (a CMakeLists.txt anywhere can
-# change any target), the CI file that runs the suites and the build action,
-# the scoping itself (this classifier, tools/ci-mutant-scope.py and
-# tools/mutant-scope.json), and vendored or imported code and the core every
-# area uses (and a .gitattributes, which can change the files checked out).
-# Not here, since 2026-12-24: a header under an include/ folder
-# (each suite's scope holds every folder under its targets' include
-# folders, derived), any other file of .github/ (no other workflow, template
-# or CODEOWNERS changes what ci.yml's suite jobs run), and the other tools/
-# files (each suite's scope names the tools/ files its run depends on, file
-# by file; tools/ci-mutant-scope.py derives them). A mutant list runs its own
-# suite (its folders are in that suite's scope). A document a ctest reads is
-# not here either: the mutation tools run test programs and the signer tool's
-# Python tests, none of which reads one; it still runs the heavy tier.
-MUTANT_RUN_ALL = re.compile(r"(^|/)CMakeLists\.txt$|\.cmake$|(^|/)\.gitattributes$"
-                            r"|^\.github/workflows/ci\.yml$"
+# Any of these runs every suite (fail closed, fix round 1 of #402: no
+# comparison clears them):
+#   - every file of .github/: a workflow's text cannot be compared soundly
+#     without a YAML parser (none in the standard library, and PyYAML does
+#     not read YAML the way GitHub does: anchors, merge keys, `on`), and a
+#     job inherits from keys anywhere in its file (env, defaults,
+#     permissions, concurrency, triggers), from local actions and reusable
+#     workflows;
+#   - every CMake file: a CMakeLists.txt, *.cmake or *.cmake.in, a preset
+#     file, anything under a cmake/ folder. CMake code can change any target
+#     (a global flag), and a script run at build time (`cmake -P`, e.g.
+#     ports/api/embed.cmake) is invisible to anything that compares
+#     configured builds. The non-CMake files a build-time command reads are
+#     in the scope of the suites whose targets run it (derived from the
+#     generator's rules by tools/ci-mutant-scope.py);
+#   - .gitattributes, .gitignore and .gitmodules anywhere (they change the
+#     files checked out, or the files tools/mutate-node.py copies);
+#   - the scoping itself (this classifier, tools/ci-mutant-scope.py; the
+#     scope file runs the suites whose entry changed, see mutant_suites);
+#   - vendored or imported code and the core every area uses.
+# A file at the root of the repository that is not a document is in no
+# scope and not under none (the scope file lists no root folder), so it runs
+# every suite too. Not here: a header under an include/ folder (each suite's
+# scope holds every folder under its targets' include folders, derived), and
+# the other tools/ files (each suite's scope names the tools/ files its run
+# depends on, file by file). A mutant list runs its own suite. A document a
+# ctest reads is not here either: the mutation tools run test programs and
+# the signer tool's Python tests, none of which reads one; it still runs the
+# heavy tier.
+CMAKE_FILE = r"(^|/)CMakeLists\.txt$|\.cmake(\.in)?$|(^|/)CMake(User)?Presets\.json$|(^|/)cmake/"
+MUTANT_RUN_ALL = re.compile(CMAKE_FILE + r"|^\.github/|(^|/)\.git(attributes|ignore|modules)$"
                             r"|^tools/(ci-changes\.py|ci-mutant-scope\.py|mutant-scope\.json)$"
                             r"|(^|/)third_party/|^core/(superscalar|gazpacho|tree)/")
-# CMake code (since 2026-12-24): run every suite, unless "which mutation suites a CMake change reaches"
-# (ci.yml, tools/ci-mutant-scope.py cmake-diff) finds the suite's build the same at both commits. A CMake
-# file that also matches the rest of MUTANT_RUN_ALL (under third_party/, core/tree/, ...) runs every suite.
-CMAKE = re.compile(r"(^|/)CMakeLists\.txt$|\.cmake$")
-MUTANT_RUN_ALL_NOT_CMAKE = re.compile(r"(^|/)\.gitattributes$"
-                                      r"|^\.github/workflows/ci\.yml$"
-                                      r"|^tools/(ci-changes\.py|ci-mutant-scope\.py|mutant-scope\.json)$"
-                                      r"|(^|/)third_party/|^core/(superscalar|gazpacho|tree)/")
 
 
 def mutant_run_all(p):
-    """P runs every suite, or (CMake code) every suite whose build the CMake comparison finds changed."""
     return bool(MUTANT_RUN_ALL.search(p))
-
-
-def cmake_only(p):
-    """P is CMake code and nothing else of MUTANT_RUN_ALL: the CMake comparison may clear it."""
-    return bool(CMAKE.search(p)) and not MUTANT_RUN_ALL_NOT_CMAKE.search(p)
 
 
 def folder(p):
@@ -266,64 +265,27 @@ def in_scope(p, sc):
 
 
 def needs_none(p, none):
-    """P is known to need no suite: a document (docs/, spec/, specs/, *.md), a file of .github/ other than
-    those that run every suite, a tools/ file listed under none, or a file of a folder listed under none."""
-    if DOCS.search(p) or p.startswith(".github/"):
+    """P is known to need no suite: a document (docs/, spec/, specs/, *.md), a tools/ file listed under
+    none, or a file of a folder listed under none (never the root: a new root file runs every suite)."""
+    if DOCS.search(p):
         return True
     if p.startswith("tools/"):
         return p in none["files"]
-    return folder(p) in none["folders"]
+    return folder(p) != "" and folder(p) in none["folders"]
 
 
 SCOPE_FILE = "tools/mutant-scope.json"
-CI_FILE = ".github/workflows/ci.yml"
-# The jobs of ci.yml a mutation suite's verdict depends on: the classifier, the CMake comparison, the
-# shards and the required aggregators. The shards install their own packages and use no local action.
-MUTANT_JOBS = ("changes", "mutant-cmake", "node-mutants-shard", "signer-mutants-shard", "node-mutants",
-               "signer-mutants")
-# A YAML anchor (an alias needs one): "key: &name", "- &name" or "&name" opening a value line. A shell
-# line in a run: block that looks like one also counts (every suite runs: fail closed).
-YAML_ANCHOR = re.compile(r"^\s*(?:-\s+)?(?:[\w\"'.-]+:\s+)?&[\w.-]+(?:\s|$)")
 
 
-def ci_mutant_part(text):
-    """{part: text} of ci.yml: everything before its jobs (triggers, permissions, concurrency, env), and
-    each job of MUTANT_JOBS, as written (comments included). Raises when a part is missing or the file
-    uses YAML anchors or aliases (a job could then take text from elsewhere)."""
-    lines = text.split("\n")
-    if any(YAML_ANCHOR.search(x) for x in lines):
-        raise ValueError("ci.yml uses a YAML anchor or alias")
-    if "jobs:" not in lines:
-        raise ValueError("ci.yml has no jobs: line")
-    k = lines.index("jobs:")
-    parts, name = {"(before jobs)": "\n".join(lines[:k])}, None
-    for x in lines[k + 1:]:
-        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", x)
-        if m:
-            name = m.group(1)
-            if name in parts:
-                raise ValueError(f"ci.yml names the job {name} twice")
-            parts[name] = []
-        elif name is not None:
-            parts[name].append(x)
-    out = {"(before jobs)": parts["(before jobs)"]}
-    for j in MUTANT_JOBS:
-        if j not in parts:
-            raise ValueError(f"ci.yml has no job {j}")
-        out[j] = "\n".join(parts[j])
-    return out
-
-
-def mutant_suites(changed, root=None, base_scope=None, base_ci=None):
+def mutant_suites(changed, root=None, base_scope=None):
     """{SUITE_mutants, SUITE_mutants_why} for a change of the files CHANGED (a merge group not of plain
     documents only, or a pull request labelled full-ci). Fails closed: every suite runs on any error, and
     when a changed file is in no suite's scope and not known to need none (a new folder, a new tool)."""
-    o = {"cmake_check": ""}
+    o = {}
 
     def every(why):
         for s in SUITES:
             o[s + "_mutants"], o[s + "_mutants_why"] = "true", why
-        o["cmake_check"] = ""
         return o
     if not changed:
         return every("no change list")
@@ -341,28 +303,9 @@ def mutant_suites(changed, root=None, base_scope=None, base_ci=None):
         except Exception as e:
             return every(f"{SCOPE_FILE} changed and its base copy could not be compared ({e}): every suite runs")
         changed = [p for p in changed if p != SCOPE_FILE]
-    # ci.yml (since 2026-12-24): every suite runs when the part before its jobs or one of MUTANT_JOBS
-    # differs from the base's copy (BASE_CI(), its text); a change to other jobs runs none. No base copy, a
-    # part missing, or a YAML anchor: every suite runs.
-    if CI_FILE in changed:
-        try:
-            if base_ci is None:
-                raise ValueError("no base to compare with")
-            r = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            with open(os.path.join(r, CI_FILE), encoding="utf-8") as f:
-                new = ci_mutant_part(f.read())
-            old = ci_mutant_part(base_ci())
-        except Exception as e:
-            return every(f"{CI_FILE} changed and could not be compared with its base copy ({e}): every suite runs")
-        moved = [k for k in new if new[k] != old[k]]
-        if moved:
-            return every(f"{CI_FILE} changes {moved[0]}, which the mutation suites run through: every suite runs")
-        changed = [p for p in changed if p != CI_FILE]
-    hit = next((p for p in changed if mutant_run_all(p) and not cmake_only(p)), None)
+    hit = next((p for p in changed if mutant_run_all(p)), None)
     if hit is not None:
         return every(f"{hit} can change every mutation suite")
-    cmake = [p for p in changed if cmake_only(p)]
-    changed = [p for p in changed if not cmake_only(p)]
     try:
         scopes, none = suite_scopes(root)
     except Exception as e:
@@ -372,7 +315,6 @@ def mutant_suites(changed, root=None, base_scope=None, base_ci=None):
     if lost is not None:
         return every(f"{lost} is in no suite's scope and not listed as needed by none "
                      "(tools/mutant-scope.json): every suite runs")
-    check = []
     for s in SUITES:
         mine = [p for p in changed if in_scope(p, scopes[s])]
         if s in scope_changed:
@@ -380,20 +322,11 @@ def mutant_suites(changed, root=None, base_scope=None, base_ci=None):
         if mine:
             more = f" and {len(mine) - 1} more" if len(mine) > 1 else ""
             o[s + "_mutants"], o[s + "_mutants_why"] = "true", f"{mine[0]}{more} in its scope"
-        elif cmake:
-            # Runs unless the CMake comparison clears it (its job fails or is skipped: it runs).
-            more = f" and {len(cmake) - 1} more" if len(cmake) > 1 else ""
-            o[s + "_mutants"] = "true"
-            o[s + "_mutants_why"] = (f"only CMake code ({cmake[0]}{more}) can reach it, none of the other "
-                                     f"{len(changed)} changed files is in its scope: runs unless its build is the "
-                                     "same at both commits")
-            check.append(s)
         else:
             o[s + "_mutants"] = "false"
             o[s + "_mutants_why"] = (f"none of the {len(changed)} changed files is in its scope "
                                      f"({len(scopes[s]['folders'])} folders and {len(scopes[s]['files'])} files: "
                                      "tools/mutant-scope.json and its mutant list's files)")
-    o["cmake_check"] = ",".join(check)
     return o
 
 
@@ -401,7 +334,6 @@ def out(mode, why, tests="", interface="true", tsan="true", heavy="true"):
     o = dict(mode=mode, why=why, tests=tests, interface=interface, tsan=tsan, heavy=heavy)
     for s in SUITES:
         o[s + "_mutants"], o[s + "_mutants_why"] = "true", "not scoped: " + why
-    o["cmake_check"], o["cmake_base"], o["cmake_head"] = "", "", ""
     return o
 
 
@@ -435,11 +367,7 @@ def changes(env):
             # Labelled full-ci: every job and the heavy tier, and each mutation suite only when the change
             # reaches it, as in the merge queue (the same rule, so the queue never runs less than this).
             o = full("labelled full-ci")
-            o.update(mutant_suites(changed, base_scope=lambda: json_at("HEAD^1"),
-                                   base_ci=lambda: git("show", f"HEAD^1:{CI_FILE}")))
-            if o["cmake_check"]:
-                o["cmake_base"] = git("rev-parse", "--verify", "HEAD^1^{commit}").strip()
-                o["cmake_head"] = git("rev-parse", "--verify", "HEAD^{commit}").strip()
+            o.update(mutant_suites(changed, base_scope=lambda: json_at("HEAD^1")))
             return o
         return classify_pr(changed)
     if event == "merge_group":
@@ -456,10 +384,7 @@ def changes(env):
             print(f"::warning::could not list the merge group's changes ({e}): running every job")
             return full("no change list")
         print("changed files:\n  " + "\n  ".join(changed))
-        o = classify_group(changed, base_scope=lambda: json_at(base), base_ci=lambda: git("show", f"{base}:{CI_FILE}"))
-        if o.get("cmake_check"):
-            o["cmake_base"], o["cmake_head"] = base, head
-        return o
+        return classify_group(changed, base_scope=lambda: json_at(base))
     return full("not a pull request or merge group")
 
 
@@ -472,11 +397,6 @@ def main():
     keys = ["mode", "tests", "interface", "tsan", "heavy"]
     for s in SUITES:
         keys += [s + "_mutants", s + "_mutants_why"]
-    keys += ["cmake_check", "cmake_base", "cmake_head"]
-    if not o.get("cmake_check") or not re.fullmatch(r"[0-9a-f]{40}", o.get("cmake_base", "")) \
-            or not re.fullmatch(r"[0-9a-f]{40}", o.get("cmake_head", "")):
-        o["cmake_check"], o["cmake_base"], o["cmake_head"] = "", "", ""   # no comparison: the suites run
-    print(f"cmake_check={o['cmake_check']} base={o['cmake_base']} head={o['cmake_head']}")
     print(f"mode={o['mode']} ({o['why']})\ntests={o['tests']}\n"
           f"interface={o['interface']} tsan={o['tsan']} heavy={o['heavy']}")
     for s in SUITES:

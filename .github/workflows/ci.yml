@@ -84,14 +84,13 @@ jobs:
   # "false" when no changed file is in the suite's scope
   # (tools/mutant-scope.json, derived from CMake's target graph and the
   # tools, checked by CTest ci_mutant_scope, plus what its mutant list
-  # targets). The scoping code and imported code keep every suite on; so
-  # does this file when its triggers or the jobs the suites run through
-  # (this one, mutant-cmake, the shards and their aggregators) change; the
-  # scope file, only the suites whose entry changed; and so does a changed file in no suite's scope
-  # that the scope file does not list as needed by none (a new folder or
-  # tool: fail closed). CMake code keeps a suite on unless "which mutation
-  # suites a CMake change reaches" finds its build the same at both commits
-  # (cmake_check names the suites it compares). The suite's shards then skip, and its
+  # targets). Every file of .github/, every CMake file, git's attribute,
+  # ignore and module files, the scoping code and imported code keep every
+  # suite on, with no comparison that could clear them (fix round 1 of
+  # #402); the scope file keeps on the suites whose entry changed; and so
+  # does a changed file in no suite's scope that the scope file does not
+  # list as needed by none (a new folder, tool or root file: fail closed).
+  # The suite's shards then skip, and its
   # required aggregator ("node mutants", "signer mutants") runs, says why in
   # its log and summary, and passes only if no shard ran. The nightly run
   # and a dispatch are never scoped; a failed "which checks?" runs every
@@ -115,9 +114,6 @@ jobs:
       node_mutants_why: ${{ steps.scope.outputs.node_mutants_why }}
       signer_mutants: ${{ steps.scope.outputs.signer_mutants }}
       signer_mutants_why: ${{ steps.scope.outputs.signer_mutants_why }}
-      cmake_check: ${{ steps.scope.outputs.cmake_check }}
-      cmake_base: ${{ steps.scope.outputs.cmake_base }}
-      cmake_head: ${{ steps.scope.outputs.cmake_head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,50 +137,6 @@ jobs:
         # The classifier, its area table and its tests: tools/ci-changes.py,
         # tests/tools/test_ci_changes.py (ctest ci_changes).
         run: python3 -I tools/ci-changes.py
-
-  # When CMake code is the only change that can reach a mutation suite
-  # (cmake_check from "which checks?", a merge group or a full-ci pull
-  # request), this job configures both commits as the suite's tool does and
-  # compares what the suite builds (tools/ci-mutant-scope.py cmake-diff): the
-  # rules, flags and link lines of every target it reaches, every file the
-  # configure writes that those can reach, and every downloaded source. "same" lets the suite's
-  # shards skip; "differs", any error, or this job failing or not running
-  # leaves them on. Not a required check. docs/notes/ci.md, "Path-scoped
-  # mutation suites".
-  mutant-cmake:
-    name: which mutation suites a CMake change reaches
-    needs: changes
-    if: >-
-      !cancelled() && github.event.pull_request.draft != true && needs.changes.result == 'success' &&
-      needs.changes.outputs.cmake_check != '' &&
-      (github.event_name == 'merge_group' || github.event_name == 'pull_request')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      node_cmake: ${{ steps.compare.outputs.node_cmake }}
-      node_cmake_why: ${{ steps.compare.outputs.node_cmake_why }}
-      signer_cmake: ${{ steps.compare.outputs.signer_cmake }}
-      signer_cmake_why: ${{ steps.compare.outputs.signer_cmake_why }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      - name: Fetch the base
-        if: github.event_name == 'merge_group'
-        env:
-          BASE: ${{ needs.changes.outputs.cmake_base }}
-        run: git fetch --no-tags --depth=1 origin "$BASE"
-      - name: Install dependencies
-        # The signer shards' packages (a superset of the node shards'), so both trees configure as theirs do.
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
-      - name: Compare each suite's build at the base and the head
-        id: compare
-        env:
-          BASE: ${{ needs.changes.outputs.cmake_base }}
-          HEAD_SHA: ${{ needs.changes.outputs.cmake_head }}
-          SUITES: ${{ needs.changes.outputs.cmake_check }}
-        run: python3 -I tools/ci-mutant-scope.py cmake-diff . "$BASE" "$HEAD_SHA" "$SUITES" --output "$GITHUB_OUTPUT"
 
   build-off-shard:
     name: build (OFF, shard ${{ matrix.shard }})
@@ -244,6 +196,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
+          # The mutation suites' scope guards must be registered here, exactly once (review A of #402,
+          # M1): ci_mutant_scope (the committed scope file is the derivation's) and ci_changes (the
+          # classifier's tests). One that stopped being registered (Python, valgrind's headers or the
+          # build type changed) fails every shard instead of passing unrun; the job "build shards cover
+          # every test once" and the shards passing then mean it ran and passed.
+          for t in ci_mutant_scope ci_changes; do
+            n=$(grep -cx "$t" "$RUNNER_TEMP/lists/full.txt" || true)
+            [ "$n" = 1 ] || { echo "::error::$t is registered $n times in this build, not once"; exit 1; }
+          done
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
@@ -1492,11 +1453,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
-    needs: [changes, mutant-cmake]
+    needs: changes
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
       !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
-      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.node_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',node,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.node_cmake == 'same'))) && (
+      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1538,11 +1499,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
-    needs: [changes, mutant-cmake]
+    needs: changes
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
       !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
-      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.signer_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',signer,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.signer_cmake == 'same'))) && (
+      !((github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1576,7 +1537,7 @@ jobs:
   # A required check on main (owner's decision after #96).
   node-mutants:
     name: node mutants
-    needs: [changes, mutant-cmake, node-mutants-shard]
+    needs: [changes, node-mutants-shard]
     runs-on: ubuntu-24.04
     if: >-
       always() && github.event.pull_request.draft != true &&
@@ -1596,8 +1557,8 @@ jobs:
       - name: Is this change in the suite's scope?
         id: scope
         env:
-          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.node_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',node,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.node_cmake == 'same')) }}
-          WHY: ${{ needs.changes.outputs.node_mutants == 'false' && needs.changes.outputs.node_mutants_why || format('{0}; the CMake comparison says {1}', needs.changes.outputs.node_mutants_why, needs.mutant-cmake.outputs.node_cmake_why) }}
+          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false' }}
+          WHY: ${{ needs.changes.outputs.node_mutants_why }}
           RESULT: ${{ needs.node-mutants-shard.result }}
         run: |
           if [ "$OUT_OF_SCOPE" != true ]; then
@@ -1650,7 +1611,7 @@ jobs:
   # A required check on main (owner's decision after #96).
   signer-mutants:
     name: signer mutants
-    needs: [changes, mutant-cmake, signer-mutants-shard]
+    needs: [changes, signer-mutants-shard]
     runs-on: ubuntu-24.04
     if: >-
       always() && github.event.pull_request.draft != true &&
@@ -1670,8 +1631,8 @@ jobs:
       - name: Is this change in the suite's scope?
         id: scope
         env:
-          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && (needs.changes.outputs.signer_mutants == 'false' || (contains(format(',{0},', needs.changes.outputs.cmake_check), ',signer,') && needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.signer_cmake == 'same')) }}
-          WHY: ${{ needs.changes.outputs.signer_mutants == 'false' && needs.changes.outputs.signer_mutants_why || format('{0}; the CMake comparison says {1}', needs.changes.outputs.signer_mutants_why, needs.mutant-cmake.outputs.signer_cmake_why) }}
+          OUT_OF_SCOPE: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false' }}
+          WHY: ${{ needs.changes.outputs.signer_mutants_why }}
           RESULT: ${{ needs.signer-mutants-shard.result }}
         run: |
           if [ "$OUT_OF_SCOPE" != true ]; then
@@ -1718,3 +1679,41 @@ jobs:
           set -- manifests/signer-mutants-manifest-*.json
           [ "$#" = 3 ] && [ -e "$1" ] || { echo "::error::$# signer mutant manifests, want 3"; exit 1; }
           python3 -I tools/mutate-signer.py --check-manifests . "$@"
+
+  # The nightly run's result, where nobody has to look for it (review A of #402, M2): a scheduled run
+  # with any failed or cancelled job opens one tracking issue in this repository, "Nightly CI is red",
+  # or comments on it when it is already open; a green scheduled run closes it. Nothing is posted
+  # anywhere else, and no other event runs this job. Its token may write issues and nothing more (the
+  # permissions key below; no repository setting changes). The run itself stays red as before.
+  nightly-alarm:
+    name: nightly result
+    needs: [changes, build-off-shard, build-off, build-on-shard, build-on, targeted, build-shard-lists, import-check, no-addresses, mutant-lists, zero-balance-gate, spec-vectors, handbook, clang-plain-shard, clang-asan-shard, clang, msan-shard, msan, valgrind-shard, ctime-debug, valgrind, fuzz, interface, signer-boundary, node-mutants-shard, signer-mutants-shard, node-mutants, signer-mutants]
+    if: always() && github.event.pull_request.draft != true && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly CI is red"
+          red=$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "\(.key) (\(.value.result))"' | sort)
+          num=$(gh issue list --state open --limit 100 --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -n "$red" ]; then
+            body=$(printf 'The nightly run of %s failed on %s.\n\nJobs not green:\n%s\n' "$RUN_URL" "$(date -u +%F)" "$(printf '%s\n' "$red" | sed 's/^/- /')")
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --body "$body"
+            else
+              gh issue create --title "$title" --body "$body
+
+          Opened by the job \"nightly result\" of .github/workflows/ci.yml; it comments here after each red nightly run and closes this issue after the next green one (docs/notes/ci.md, \"Nightly\")."
+            fi
+            echo "::error::the nightly run is red: $(printf '%s ' $red)"
+          elif [ -n "$num" ]; then
+            gh issue close "$num" --comment "The nightly run of $RUN_URL passed."
+          fi

@@ -154,9 +154,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, v, log = run(repo, EVENT="merge_group", BASE=base, HEAD_SHA=docs)
     check(rc == 0 and v.get("heavy") == "false" and v.get("mode") == "full", "command: a docs-only group gives heavy=false")
     check(set(v) == {"mode", "tests", "interface", "tsan", "heavy", "node_mutants", "node_mutants_why",
-                     "signer_mutants", "signer_mutants_why", "cmake_check", "cmake_base", "cmake_head"},
-          "command: every output is written")
-    check(v.get("cmake_check") == "" and v.get("cmake_base") == "", "command: a docs-only group asks for no CMake comparison")
+                     "signer_mutants", "signer_mutants_why"}, "command: every output is written")
     check(v.get("node_mutants") == "false" and v.get("signer_mutants") == "false",
           "command: a docs-only group skips both mutation suites")
 
@@ -175,22 +173,12 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, v, log = run(repo, EVENT="merge_group", BASE=signer_c, HEAD_SHA=other)
     check(rc == 0 and v.get("heavy") == "true" and v.get("node_mutants") == "false" and v.get("signer_mutants") == "false"
           and "scope" in v.get("signer_mutants_why", ""), "command: an unrelated code change skips both suites, saying why")
-    cm = commit(repo, {"ports/net/CMakeLists.txt": "# x\n", "ports/net/n.c": "int k;\n"}, "CMake code only")
-    rc, v, log = run(repo, EVENT="merge_group", BASE=other, HEAD_SHA=cm)
-    check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true" and v.get("cmake_check") == "node,signer"
-          and v.get("cmake_base") == other and v.get("cmake_head") == cm and "CMake" in v.get("node_mutants_why", ""),
-          "command: a CMake change outside every scope runs both suites and asks for the CMake comparison of both")
-    cm2 = commit(repo, {"core/lobby/CMakeLists.txt": "# y\n", "signer/signer.c": "int u;\n"}, "CMake and the signer")
-    rc, v, log = run(repo, EVENT="merge_group", BASE=cm, HEAD_SHA=cm2)
-    check(v.get("cmake_check") == "" and v.get("signer_mutants") == "true" and v.get("node_mutants") == "true",
-          "command: a CMake change beside files in both scopes asks for no comparison (both run)")
     sf = commit(repo, {"tools/mutant-scope.json": "{}\n"}, "a scope file the base does not have")
-    rc, v, log = run(repo, EVENT="merge_group", BASE=cm2, HEAD_SHA=sf)
+    rc, v, log = run(repo, EVENT="merge_group", BASE=other, HEAD_SHA=sf)
     check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true" and "base copy" in v.get("node_mutants_why", ""),
           "command: a scope file with no base copy runs every suite")
-    cm2 = sf
+    other = sf
     lst = commit(repo, {"signer/tests/mutants.d/new.txt": "x\n"}, "a mutant list")
-    other = cm2
     rc, v, log = run(repo, EVENT="merge_group", BASE=other, HEAD_SHA=lst)
     check(v.get("signer_mutants") == "true" and v.get("node_mutants") == "false",
           "command: a change to the signer's mutant list runs the signer suite (and not the node suite)")
@@ -336,7 +324,7 @@ for name, block in cj.items():
     reads = "needs.changes.outputs.heavy" in block
     if name in HEAVY:
         check(GROUP in cond, f"ci.yml: heavy job {name} skips in a docs-only merge group")
-        check(re.search(r"^    needs: (changes|\[changes(, [a-z-]+)+\])$", block, re.M) is not None,
+        check(re.search(r"^    needs: (changes|\[changes, [a-z-]+\])$", block, re.M) is not None,
               f"ci.yml: heavy job {name} needs which checks?")
         status = "always()" if name in AGGREGATORS else "!cancelled()"
         check(cond.startswith(status + " "), f"ci.yml: {name} starts with {status}, so it runs when which checks? failed")
@@ -387,6 +375,70 @@ for f in sorted(os.listdir(WF)):
     if "plan" in js:
         check(DRAFT in job_if(js["plan"]), f"{f}: its plan skips on a draft")
 
+# --- Fix round 1 of #402 (review A: M1, M2): the scope guards are registered; a red nightly is seen ---------
+# M1: every build (OFF) shard fails unless ci_mutant_scope and ci_changes are each registered exactly once
+# (before its ctest run), so a CMake or package change cannot unregister the scope check silently.
+_off = cj["build-off-shard"]
+for _t in ("ci_mutant_scope", "ci_changes"):
+    check(re.search(r"for t in ci_mutant_scope ci_changes; do\n\s+n=\$\(grep -cx \"\$t\" \"\$RUNNER_TEMP/lists/full.txt\""
+                    r" \|\| true\)\n\s+\[ \"\$n\" = 1 \] \|\| \{ echo \"::error::\$t is registered \$n times in this build,"
+                    r" not once\"; exit 1; \}\n\s+done\n\s+ctest --test-dir build --output-on-failure", _off) is not None,
+          f"ci.yml: every build (OFF) shard requires {_t} registered exactly once, before its tests run")
+_cm = open(os.path.join(ROOT, "CMakeLists.txt")).read()
+check("add_test(NAME ci_mutant_scope" in _cm and "LABELS" not in _cm[_cm.index("add_test(NAME ci_mutant_scope"):
+                                                                    _cm.index("add_test(NAME ci_mutant_scope") + 400],
+      "CMakeLists.txt: ci_mutant_scope is registered with no label (no -LE slow drops it)")
+check("ci_mutant_cmake" not in _cm and not os.path.exists(os.path.join(ROOT, "tests", "tools", "test_ci_mutant_cmake.py")),
+      "CMakeLists.txt: the configured-build comparison's test is gone with the comparison")
+check("ci_mutant_build_inputs" in _cm, "CMakeLists.txt: the derivation's build-input test is registered")
+# M2: the job "nightly result" needs every other job, runs only on the schedule, may write issues and
+# nothing else, and posts only to this repository's one tracking issue.
+_na = cj["nightly-alarm"]
+_needs = re.search(r"^    needs: \[(.*)\]$", _na, re.M)
+check(_needs is not None and set(x.strip() for x in _needs.group(1).split(",")) == set(cj) - {"nightly-alarm"},
+      "ci.yml: nightly result needs every other job")
+check(job_if(_na) == "always() && " + DRAFT + " && github.event_name == 'schedule'",
+      "ci.yml: nightly result runs after every job, on the schedule only")
+check(re.search(r"^    permissions:\n      issues: write\n    steps:", _na, re.M) is not None,
+      "ci.yml: nightly result's token may write issues and nothing more")
+check("GH_REPO: ${{ github.repository }}" in _na and "uses:" not in _na and "checkout" not in _na,
+      "ci.yml: nightly result posts to this repository only, runs no action and checks out nothing")
+_run = re.search(r"^        run: \|\n((?:          .*\n|\n)+)", _na + "\n", re.M).group(1)
+_run = "\n".join(x[10:] for x in _run.split("\n"))
+check(set(re.findall(r"\bgh ([a-z]+ [a-z]+)", _run)) == {"issue list", "issue comment", "issue create", "issue close"},
+      "ci.yml: nightly result only lists, comments on, opens and closes issues")
+
+
+def _alarm(needs, open_issue):
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "calls")
+        with open(os.path.join(d, "gh"), "w") as f:
+            f.write("#!/bin/sh\nprintf '%s\\n@@\\n' \"$*\" >> " + log + "\n"
+                    "case \"$1 $2\" in 'issue list') " + ("echo 7" if open_issue else "true") + ";; esac\n")
+        os.chmod(os.path.join(d, "gh"), 0o755)
+        env = {"PATH": d + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "NEEDS": json.dumps(needs),
+               "RUN_URL": "https://example.invalid/run/1", "GH_REPO": "o/r"}
+        r = subprocess.run(["bash", "-e", "-c", _run], env=env, capture_output=True, text=True)
+        calls = open(log).read().split("\n@@\n")[:-1] if os.path.exists(log) else []
+        return r.returncode, calls, r.stdout + r.stderr
+
+
+import json
+_green = {"handbook": {"result": "success"}, "targeted": {"result": "skipped"}}
+_red = {"handbook": {"result": "failure"}, "node-mutants-shard": {"result": "cancelled"}, "x": {"result": "success"}}
+rc, calls, out = _alarm(_red, False)
+check(rc == 0 and len(calls) == 2 and calls[1].startswith("issue create --title Nightly CI is red --body")
+      and "handbook (failure)" in calls[1] and "node-mutants-shard (cancelled)" in calls[1] and "x (" not in calls[1],
+      f"nightly result: a red run with no open issue opens one naming the jobs not green ({calls})")
+rc, calls, out = _alarm(_red, True)
+check(rc == 0 and len(calls) == 2 and calls[1].startswith("issue comment 7 --body") and "handbook (failure)" in calls[1],
+      f"nightly result: a red run with the issue open comments on it ({calls})")
+rc, calls, out = _alarm(_green, True)
+check(rc == 0 and len(calls) == 2 and calls[1].startswith("issue close 7 --comment"),
+      f"nightly result: a green run closes the open issue ({calls})")
+rc, calls, out = _alarm(_green, False)
+check(rc == 0 and len(calls) == 1 and calls[0].startswith("issue list"), f"nightly result: a green run with no issue posts nothing ({calls})")
+
 # --- 6. path-scoped mutation suites ---------------------------------------------------
 
 def suites(changed, root=None):
@@ -411,9 +463,7 @@ for p in sorted(cc.TEST_INPUTS):
     check(o["heavy"] == "true" and suites([p]) == ("false", "false"),
           f"scope: {p} (read by a ctest, by no mutation tool) runs the heavy tier but no mutation suite")
 for p in ("ports/net/noise.c", "ports/chain/x.c", "ports/storage/journal.c", "tests/web/flows.spec.js",
-          "fuzz/corpus/chain_parse/x", "sim/sim.c", "docs/notes/s2b-measure/model.py", ".github/CODEOWNERS",
-          ".github/workflows/deep-checks.yml", "tools/build-handbook.py",
-          ".github/actions/gz-build/action.yml"):   # the mutant shards install their own packages
+          "fuzz/corpus/chain_parse/x", "sim/sim.c", "docs/notes/s2b-measure/model.py", "tools/build-handbook.py"):
     check(suites([p, "docs/notes/ci.md"]) == ("false", "false"), f"scope: unrelated {p} skips both suites")
     check("not in" not in cc.classify_group([p])["signer_mutants_why"]
           and "scope" in cc.classify_group([p])["signer_mutants_why"], f"scope: a skipped suite says why ({p})")
@@ -424,55 +474,11 @@ for p, want in (("tests/node/mutants.txt", ("true", "false")), ("tests/node/muta
                 ("signer/tests/mutants.d/new.txt", ("false", "true")), ("tools/mutate-signer.py", ("false", "true"))):
     check(suites([p, "ports/net/noise.c"]) == want, f"scope: {p} runs its own suite {want}")
 check(suites(["tools/mutant_lists.py"]) == ("true", "true"), "scope: the list loader both tools use runs both suites")
-for p in (".github/workflows/ci.yml", "tools/mutant-scope.json",
+for p in (".github/workflows/ci.yml", ".github/actions/gz-build/action.yml", "tools/mutant-scope.json",
           "tools/ci-changes.py", "tools/ci-mutant-scope.py", "CMakeLists.txt", "ports/net/CMakeLists.txt",
           "cmake/x.cmake", "core/tree/tree.c", ".gitattributes",
           "core/gazpacho/action.c", "ports/api/third_party/llhttp/src/llhttp.c"):
     check(suites([p, "ports/net/noise.c"]) == ("true", "true"), f"scope: {p} runs every suite")
-# CMake code alone asks for the CMake comparison of the suites nothing else reaches; CMake code that is
-# also imported or core code, or beside a run-everything file, runs every suite without asking.
-for p in ("CMakeLists.txt", "ports/net/CMakeLists.txt", "cmake/x.cmake", "core/channel/CMakeLists.txt"):
-    check(cc.cmake_only(p) and cc.mutant_run_all(p), f"scope: {p} is CMake code the comparison may clear")
-for p in ("core/tree/CMakeLists.txt", "ports/api/third_party/llhttp/CMakeLists.txt", "core/gazpacho/x.cmake",
-          ".github/workflows/ci.yml", "tools/mutant-scope.json", "core/node/api.c", "CMakeLists.txt.orig"):
-    check(not cc.cmake_only(p), f"scope: {p} is not CMake code the comparison may clear")
-o = cc.mutant_suites(["CMakeLists.txt", "docs/notes/ci.md"])
-check(o["cmake_check"] == "node,signer" and o["node_mutants"] == "true" and o["signer_mutants"] == "true",
-      "scope: the root CMakeLists.txt alone runs both suites unless the comparison clears them")
-o = cc.mutant_suites(["CMakeLists.txt", "core/node/api.c"])
-check(o["cmake_check"] == "signer" and o["node_mutants"] == "true" and "in its scope" in o["node_mutants_why"],
-      "scope: CMake and a node file: node runs, only signer is left to the comparison")
-for extra in (".github/workflows/ci.yml", "core/tree/tree.c", "core/newarea/x.c", "tools/new-tool.py"):
-    o = cc.mutant_suites(["CMakeLists.txt", extra])
-    check(o["cmake_check"] == "" and o["node_mutants"] == "true" and o["signer_mutants"] == "true",
-          f"scope: CMake beside {extra} runs every suite, no comparison asked")
-check(cc.mutant_suites(["core/node/api.c"])["cmake_check"] == "", "scope: no CMake change, no comparison")
-# ci.yml: compared with its base copy, every suite runs when the part before the jobs or a job the suites
-# run through changed; another job's change runs none; no base copy, a missing job or an anchor runs every suite.
-_ci_head = open(os.path.join(WF, "ci.yml")).read()
-def _ci(base_text, extra=("core/payment/pay_ext.c",)):
-    o = cc.mutant_suites([".github/workflows/ci.yml"] + list(extra), base_ci=lambda: base_text)
-    return o["node_mutants"], o["signer_mutants"], o["node_mutants_why"]
-check(_ci(_ci_head, ())[:2] == ("false", "false"), "scope: ci.yml with the suites' jobs unchanged runs no suite")
-check(_ci(_ci_head)[:2] == ("true", "false"), "scope: ci.yml unchanged for the suites, beside a node file, runs the node suite")
-_other = _ci_head.replace("\n  build-off-shard:\n", "\n  build-off-shard:\n    # another job's change\n", 1)
-check(_other != _ci_head and _ci(_other, ())[:2] == ("false", "false"), "scope: a change to another job of ci.yml runs no suite")
-for job in ("changes", "mutant-cmake", "node-mutants-shard", "signer-mutants-shard", "node-mutants", "signer-mutants"):
-    t = _ci_head.replace(f"\n  {job}:\n", f"\n  {job}:\n    # changed\n", 1)
-    r = _ci(t, ())
-    check(t != _ci_head and r[:2] == ("true", "true") and job in r[2], f"scope: a change to the job {job} runs every suite")
-t = _ci_head.replace("\njobs:\n", "\nenv:\n  X: 1\njobs:\n", 1)
-check(_ci(t, ())[:2] == ("true", "true"), "scope: a change before the jobs (triggers, env, concurrency) runs every suite")
-t = re.sub(r"\n  mutant-cmake:\n(    .*\n|\n)*", "\n", _ci_head, count=1)
-check(t != _ci_head and _ci(t, ())[:2] == ("true", "true"), "scope: a base without one of the suites' jobs runs every suite")
-t = _ci_head.replace("\n  build-off-shard:\n", "\n  build-off-shard:\n    env: &shared\n      A: 1\n", 1)
-check(_ci(t, ())[:2] == ("true", "true"), "scope: a YAML anchor anywhere in ci.yml runs every suite")
-for bad in (None, lambda: (_ for _ in ()).throw(ValueError("no base"))):
-    o = cc.mutant_suites([".github/workflows/ci.yml"], base_ci=bad)
-    check((o["node_mutants"], o["signer_mutants"]) == ("true", "true"), "scope: ci.yml with no readable base copy runs every suite")
-check(cc.YAML_ANCHOR.search("    foo: &a1 bar") and cc.YAML_ANCHOR.search("- &x") and not cc.YAML_ANCHOR.search("run: a && b"),
-      "scope: YAML anchors are found, a shell && is not")
-
 # The scope file: compared with its base copy, a suite runs when its own entry changed; no base copy, or one
 # that cannot be read, runs every suite.
 import copy as _copy
@@ -499,6 +505,112 @@ for what, bs in (("no base copy", None), ("an unreadable base copy", lambda: (_ 
                  ("a base copy without the suite", lambda: {"suites": {}})):
     o = cc.mutant_suites(["tools/mutant-scope.json"], base_scope=bs)
     check((o["node_mutants"], o["signer_mutants"]) == ("true", "true"), f"scope: the scope file with {what} runs every suite")
+
+# --- Fix round 1 of #402 (review A: H1, H2, L2) -------------------------------------------------------
+# No comparison clears a workflow or a CMake change: every file of .github/ and every CMake file runs every
+# suite (tools/ci-changes.py MUTANT_RUN_ALL), and so does a new root file. The reviewer's reproductions
+# run as commands on throwaway repositories (the scope comes from the tool's own tree, as in CI).
+_ci_text = open(os.path.join(WF, "ci.yml")).read()
+_embed = open(os.path.join(ROOT, "ports", "api", "embed.cmake")).read()
+_new_job = "\n  zz-notes:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n"
+H1_ATTACKS = {
+    # H1.1: a top-level key after a new last job is inherited by every shard.
+    "a new last job, then a top-level env (CFLAGS=-DNDEBUG)": _ci_text + _new_job + "env:\n  CFLAGS: -DNDEBUG\n",
+    "a new last job, then top-level defaults": _ci_text + _new_job + "defaults:\n  run:\n    shell: bash -e {0}\n",
+    # H1.2: anchors the old text rule could not see.
+    "an anchor after a tag (!!str &x)": _ci_text.replace("permissions:\n  contents: read",
+                                                         "permissions:\n  contents: !!str &x read", 1),
+    "an anchor in a flow mapping ({A: &x 1})": _ci_text + "  zz-flow:\n    env: {A: &x 1}\n    runs-on: ubuntu-24.04\n"
+                                               "    steps:\n      - run: true\n",
+    "a comment only": _ci_text + "# a comment\n",
+}
+with tempfile.TemporaryDirectory() as tmp:
+    repo = os.path.join(tmp, "r")
+    os.makedirs(repo)
+    git(repo, "init", "-q")
+    prev = commit(repo, {".github/workflows/ci.yml": _ci_text, "ports/api/embed.cmake": _embed,
+                         "README.md": "r\n"}, "base")
+    for what, text in H1_ATTACKS.items():
+        check(text != _ci_text, f"fix round 1, H1: the attack changes ci.yml ({what})")
+        head = commit(repo, {".github/workflows/ci.yml": text}, what)
+        rc, v, log = run(repo, EVENT="merge_group", BASE=prev, HEAD_SHA=head)
+        check(rc == 0 and v.get("node_mutants") == "true" and v.get("signer_mutants") == "true"
+              and "every mutation suite" in v.get("node_mutants_why", ""),
+              f"fix round 1, H1: ci.yml with {what} runs every suite")
+        prev = head
+    # H2: embed.cmake runs at build time and writes static_files.c, which test_node_lobby links; the review
+    # dropped its "/" alias row. Any CMake file runs every suite, whatever a configured build says.
+    row = next((x for x in _embed.splitlines() if '{\\"/\\",' in x), None)
+    check(row is not None, "fix round 1, H2: embed.cmake has the \"/\" alias row the review dropped")
+    head = commit(repo, {"ports/api/embed.cmake": _embed.replace(row + "\n", "", 1) if row else _embed + "#\n"},
+                  "embed.cmake without the / alias row")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=prev, HEAD_SHA=head)
+    check(rc == 0 and v.get("node_mutants") == "true" and v.get("signer_mutants") == "true",
+          "fix round 1, H2: the review's embed.cmake change runs every suite (node included)")
+    check(not any(k.startswith("cmake_") for k in v), "fix round 1, H2: no CMake comparison is asked for or written")
+    prev = head
+    head = commit(repo, {"Dockerfile": "FROM x\n"}, "a new root file")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=prev, HEAD_SHA=head)
+    check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true",
+          "fix round 1, L2: a new file at the root runs every suite")
+check("" not in _json.load(open(os.path.join(ROOT, "tools", "mutant-scope.json")))["none"]["folders"],
+      "fix round 1, L2: the scope file lists no root folder under none")
+check(not hasattr(cc, "ci_mutant_part") and not hasattr(cc, "cmake_only"),
+      "fix round 1: the ci.yml text comparison and the CMake shortcut are gone")
+_scope_tool = open(os.path.join(ROOT, "tools", "ci-mutant-scope.py")).read()
+check("cmake-diff" not in _scope_tool and "build_fingerprint" not in _scope_tool,
+      "fix round 1: the configured-build comparison is gone from tools/ci-mutant-scope.py")
+
+# The re-attack (PR body, "Ten ways to change mutant behaviour without touching a suite's own files"): each
+# row is a change that alters what a suite builds or runs, and what must run. "all": every suite, for a
+# reason that is not a scope hit; "node", "signer": that suite runs (whatever the other does).
+TEN_WAYS = [
+    (1, "a shared header", "core/gazpacho/include/gazpacho/gazpacho.h", "all"),
+    (1, "a shared header the node tests include", "core/node/include/gazpacho/chan_port.h", "node"),
+    (1, "a new header that shadows a system one", "core/node/include/stdint.h", "node"),
+    (2, "a compile flag in the parent CMakeLists", "CMakeLists.txt", "all"),
+    (2, "a compile flag in an area's CMakeLists", "ports/net/CMakeLists.txt", "all"),
+    (2, "a CMake module", "cmake/flags.cmake", "all"),
+    (2, "a preset or toolchain file", "CMakePresets.json", "all"),
+    (2, "a toolchain file", "toolchains/arm.cmake", "all"),
+    (3, "a build-time generator script", "ports/api/embed.cmake", "all"),
+    (3, "a generated source's input", "web/js/app.js", "node"),
+    (3, "a configure_file template", "program/gzp_config.h.cmake.in", "all"),
+    (3, "a build-time script's input", "web/index.html", "node"),
+    (4, "a node test helper", "tests/node/node_test.h", "node"),
+    (4, "a signer test helper", "signer/tests/sign_standin.h", "signer"),
+    (5, "the node runner", "tools/mutate-node.py", "node"),
+    (5, "the signer runner", "tools/mutate-signer.py", "signer"),
+    (6, "the mutant list loader", "tools/mutant_lists.py", "node"),
+    (6, "the mutant list loader", "tools/mutant_lists.py", "signer"),
+    (6, "the node mutant list", "tests/node/mutants.txt", "node"),
+    (6, "the shard split", "tools/node-mutant-weights.json", "node"),
+    (6, "the scope file's tools", "tools/ci-mutant-scope.py", "all"),
+    (7, "an environment variable in the workflow", ".github/workflows/ci.yml", "all"),
+    (7, "an environment variable in the build action", ".github/actions/gz-build/configs.sh", "all"),
+    (7, "a reusable workflow", ".github/workflows/new-reusable.yml", "all"),
+    (8, "a job timeout", ".github/workflows/ci.yml", "all"),
+    (8, "the runner's per-mutant timeout", "tools/mutate-node.py", "node"),
+    (8, "the signer shard split", "tools/signer-mutant-weights.json", "signer"),
+    (9, "the runner image", ".github/workflows/ci.yml", "all"),
+    (9, "a container or tool pin at the root", "Dockerfile", "all"),
+    (9, "a new folder (a dev container)", ".devcontainer/devcontainer.json", "all"),
+    (9, "a local action", ".github/actions/gz-build/action.yml", "all"),
+    (10, "a git attribute", ".gitattributes", "all"),
+    (10, "a git attribute in a folder", "core/node/.gitattributes", "all"),
+    (10, "an ignore file (which files the node runner copies)", ".gitignore", "all"),
+    (10, "an ignore file in a folder", "signer/.gitignore", "all"),
+    (10, "a submodule", ".gitmodules", "all"),
+]
+for n, what, path, want in TEN_WAYS:
+    o = cc.classify_group([path, "docs/notes/ci.md"])
+    got = (o["node_mutants"], o["signer_mutants"])
+    if want == "all":
+        ok = got == ("true", "true") and "in its scope" not in o["node_mutants_why"]
+    else:
+        ok = o[want + "_mutants"] == "true"
+    check(ok, f"ten ways, row {n} ({what}): {path} runs {want} ({got})")
+check(len({r[0] for r in TEN_WAYS}) == 10, "ten ways: ten kinds of change, each with a test")
 
 # Fail closed: a file in no suite's scope and not listed under none (a new folder, a new tool) runs every suite.
 for p in ("wallet/cli/main.c", "core/newarea/x.c", "tools/new-tool.py", "fuzz/newdir/x", "newtop/x.c"):
@@ -645,18 +757,15 @@ with tempfile.TemporaryDirectory() as tmp:
 # only when no shard ran; no other job and no other workflow reads the outputs.
 for s_name in cc.SUITES:
     out_key = f"needs.changes.outputs.{s_name}_mutants == 'false'"
-    cleared = (f"(github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
-               f"needs.changes.result == 'success' && ({out_key} || "
-               f"(contains(format(',{{0}},', needs.changes.outputs.cmake_check), ',{s_name},') && "
-               f"needs.mutant-cmake.result == 'success' && needs.mutant-cmake.outputs.{s_name}_cmake == 'same'))")
-    skip = f"!({cleared})"
+    skip = (f"!((github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
+            f"needs.changes.result == 'success' && {out_key})")
     shard = cj[f"{s_name}-mutants-shard"]
     check(skip in job_if(shard), f"ci.yml: {s_name} mutant shards skip only in an out-of-scope merge group or full-ci pull request")
     agg = cj[f"{s_name}-mutants"]
     check(out_key not in job_if(agg), f"ci.yml: the required {s_name} mutants check is not skipped by scope (it runs and says why)")
-    check(f"OUT_OF_SCOPE: ${{{{ {cleared} }}}}" in agg
-          and f"needs.changes.outputs.{s_name}_mutants_why" in agg and f"needs.mutant-cmake.outputs.{s_name}_cmake_why" in agg
-          and re.search(r"^    needs: \[changes, mutant-cmake, " + s_name + r"-mutants-shard\]$", agg, re.M)
+    check(f"OUT_OF_SCOPE: ${{{{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
+          f"needs.changes.result == 'success' && {out_key} }}}}" in agg
+          and f"WHY: ${{{{ needs.changes.outputs.{s_name}_mutants_why }}}}" in agg
           and '[ "$RESULT" = skipped ] ||' in agg and "GITHUB_STEP_SUMMARY" in agg,
           f"ci.yml: {s_name} mutants passes out of scope only with its shards skipped, and says why")
     steps = re.split(r"\n      - ", agg)
@@ -668,28 +777,12 @@ for s_name in cc.SUITES:
 for name, block in cj.items():
     if name in ("changes", "node-mutants-shard", "signer-mutants-shard", "node-mutants", "signer-mutants"):
         continue
-    check("mutant-cmake.outputs" not in block and "cmake_check" not in block or name == "mutant-cmake",
-          f"ci.yml: {name} does not read the CMake comparison")
     check("_mutants ==" not in block and "_mutants_why" not in block, f"ci.yml: {name} does not read the suites' scope")
 for m in re.finditer(r"needs\.changes\.outputs\.[a-z]+_mutants == 'false'", ci):
     before = ci[max(0, m.start() - 200):m.start()]
-    if before.rsplit("\n", 1)[-1].lstrip().startswith("WHY: "):
-        continue   # the aggregator's message only picks which reason to print
     check("(github.event_name == 'merge_group' || github.event_name == 'pull_request') && "
-          "needs.changes.result == 'success' && (" in before[-140:],
+          "needs.changes.result == 'success' && " in before[-140:],
           "ci.yml: a suite is skipped by scope only in a merge group or a pull request (never nightly or dispatched)")
-# The CMake comparison: only where the suites are scoped, only when asked, and only its outputs clear a
-# suite; its own failure leaves the suites on (the shards test its result).
-mc = cj["mutant-cmake"]
-check("needs.changes.outputs.cmake_check != ''" in job_if(mc) and "needs.changes.result == 'success'" in job_if(mc)
-      and "github.event_name == 'merge_group' || github.event_name == 'pull_request'" in job_if(mc),
-      "ci.yml: the CMake comparison runs only when asked, in a merge group or pull request")
-check('tools/ci-mutant-scope.py cmake-diff . "$BASE" "$HEAD_SHA" "$SUITES" --output "$GITHUB_OUTPUT"' in mc
-      and "persist-credentials: false" in mc, "ci.yml: the CMake comparison runs the tool on the two commits")
-for s_name in cc.SUITES:
-    check(f"{s_name}_cmake: ${{{{ steps.compare.outputs.{s_name}_cmake }}}}" in mc, f"ci.yml: mutant-cmake exports {s_name}_cmake")
-check(re.search(r"^  mutant-cmake:\n    name: which mutation suites a CMake change reaches$", ci, re.M) is not None,
-      "ci.yml: the comparison's job name is not a required check's name")
 for f in sorted(os.listdir(WF)):
     if f != "ci.yml":
         check("_mutants ==" not in open(os.path.join(WF, f)).read(), f"{f}: never scoped (the nightly deep checks run every suite)")
