@@ -27,11 +27,14 @@ docs/notes/ci.md, "Path-scoped mutation suites"): a suite runs when a
 changed file is in its scope (tools/mutant-scope.json, derived from CMake's
 target graph and the tools by tools/ci-mutant-scope.py and checked by CTest
 ci_mutant_scope, plus what its mutant list targets); every suite runs when
-any changed file is in MUTANT_RUN_ALL (CMake, ci.yml and the build action,
-the scoping itself, imported code, the core every area uses), or is in no
+any changed file is in MUTANT_RUN_ALL (ci.yml and the build action, the
+scoping code, imported code, the core every area uses), or is in no
 suite's scope and not listed as needed by none (fail closed: a new folder or
-tool runs everything). A scope file or mutant list that cannot be read runs
-every suite. The nightly run and a dispatch are never scoped.
+tool runs everything). tools/mutant-scope.json runs the suites whose entry
+differs from the base's copy. CMake code runs a suite unless ci.yml's CMake
+comparison clears it (cmake_check, cmake_base, cmake_head name the suites
+and commits). A scope file or mutant list that cannot be read runs every
+suite. The nightly run and a dispatch are never scoped.
 
 Pull requests (owner, 2026-12-08): the changes of the merge commit HEAD
 against its first parent. Merge groups (owner, 2026-12-18): BASE..HEAD.
@@ -141,7 +144,7 @@ def plain_document(p):
             and not GROUP_NEVER.search(p) and p not in TEST_INPUTS)
 
 
-def classify_group(changed, root=None):
+def classify_group(changed, root=None, base_scope=None):
     """The outputs for a merge queue group that changes CHANGED: always the
     full mode; the heavy tier skips only when every file is a plain document;
     each mutation suite runs only when a changed file is in its scope (the
@@ -151,7 +154,7 @@ def classify_group(changed, root=None):
     for p in changed:
         if not plain_document(p):
             o = full(f"{p} is not a plain document: every job runs")
-            o.update(mutant_suites(changed, root))
+            o.update(mutant_suites(changed, root, base_scope))
             return o
     why = "merge group of documents only: the heavy tier skips"
     o = out("full", why, heavy="false")
@@ -203,6 +206,13 @@ def cmake_only(p):
 def folder(p):
     d = os.path.dirname(p)
     return d + "/" if d else ""
+
+
+def _load_scope(root=None):
+    import json
+    root = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "tools", "mutant-scope.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
 def suite_scopes(root=None):
@@ -264,7 +274,10 @@ def needs_none(p, none):
     return folder(p) in none["folders"]
 
 
-def mutant_suites(changed, root=None):
+SCOPE_FILE = "tools/mutant-scope.json"
+
+
+def mutant_suites(changed, root=None, base_scope=None):
     """{SUITE_mutants, SUITE_mutants_why} for a change of the files CHANGED (a merge group not of plain
     documents only, or a pull request labelled full-ci). Fails closed: every suite runs on any error, and
     when a changed file is in no suite's scope and not known to need none (a new folder, a new tool)."""
@@ -277,6 +290,20 @@ def mutant_suites(changed, root=None):
         return o
     if not changed:
         return every("no change list")
+    # The scope file itself (since 2026-12-24): a suite runs when its own entry differs from the base's
+    # copy (BASE_SCOPE(), the parsed file at the base); CTest ci_mutant_scope, in the same run, fails a
+    # scope file that is not the derivation's. No base copy: every suite runs.
+    scope_changed = []
+    if SCOPE_FILE in changed:
+        try:
+            if base_scope is None:
+                raise ValueError("no base to compare with")
+            old = base_scope()
+            new = _load_scope(root)
+            scope_changed = [s for s in SUITES if old["suites"][s] != new["suites"][s]]
+        except Exception as e:
+            return every(f"{SCOPE_FILE} changed and its base copy could not be compared ({e}): every suite runs")
+        changed = [p for p in changed if p != SCOPE_FILE]
     hit = next((p for p in changed if mutant_run_all(p) and not cmake_only(p)), None)
     if hit is not None:
         return every(f"{hit} can change every mutation suite")
@@ -294,6 +321,8 @@ def mutant_suites(changed, root=None):
     check = []
     for s in SUITES:
         mine = [p for p in changed if in_scope(p, scopes[s])]
+        if s in scope_changed:
+            mine = [SCOPE_FILE + " (its entry changed)"] + mine
         if mine:
             more = f" and {len(mine) - 1} more" if len(mine) > 1 else ""
             o[s + "_mutants"], o[s + "_mutants_why"] = "true", f"{mine[0]}{more} in its scope"
@@ -330,6 +359,12 @@ def git(*a):
     return subprocess.run(["git", *a], check=True, capture_output=True, text=True).stdout
 
 
+def json_at(rev):
+    """tools/mutant-scope.json as committed at REV (raises if absent or unreadable)."""
+    import json
+    return json.loads(git("show", f"{rev}:{SCOPE_FILE}"))
+
+
 def changes(env):
     event = env.get("EVENT", "")
     if event == "pull_request":
@@ -346,7 +381,7 @@ def changes(env):
             # Labelled full-ci: every job and the heavy tier, and each mutation suite only when the change
             # reaches it, as in the merge queue (the same rule, so the queue never runs less than this).
             o = full("labelled full-ci")
-            o.update(mutant_suites(changed))
+            o.update(mutant_suites(changed, base_scope=lambda: json_at("HEAD^1")))
             if o["cmake_check"]:
                 o["cmake_base"] = git("rev-parse", "--verify", "HEAD^1^{commit}").strip()
                 o["cmake_head"] = git("rev-parse", "--verify", "HEAD^{commit}").strip()
@@ -366,7 +401,7 @@ def changes(env):
             print(f"::warning::could not list the merge group's changes ({e}): running every job")
             return full("no change list")
         print("changed files:\n  " + "\n  ".join(changed))
-        o = classify_group(changed)
+        o = classify_group(changed, base_scope=lambda: json_at(base))
         if o.get("cmake_check"):
             o["cmake_base"], o["cmake_head"] = base, head
         return o

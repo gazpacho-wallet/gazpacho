@@ -184,6 +184,11 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, v, log = run(repo, EVENT="merge_group", BASE=cm, HEAD_SHA=cm2)
     check(v.get("cmake_check") == "" and v.get("signer_mutants") == "true" and v.get("node_mutants") == "true",
           "command: a CMake change beside files in both scopes asks for no comparison (both run)")
+    sf = commit(repo, {"tools/mutant-scope.json": "{}\n"}, "a scope file the base does not have")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=cm2, HEAD_SHA=sf)
+    check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true" and "base copy" in v.get("node_mutants_why", ""),
+          "command: a scope file with no base copy runs every suite")
+    cm2 = sf
     lst = commit(repo, {"signer/tests/mutants.d/new.txt": "x\n"}, "a mutant list")
     other = cm2
     rc, v, log = run(repo, EVENT="merge_group", BASE=other, HEAD_SHA=lst)
@@ -441,6 +446,32 @@ for extra in (".github/workflows/ci.yml", "core/tree/tree.c", "core/newarea/x.c"
     check(o["cmake_check"] == "" and o["node_mutants"] == "true" and o["signer_mutants"] == "true",
           f"scope: CMake beside {extra} runs every suite, no comparison asked")
 check(cc.mutant_suites(["core/node/api.c"])["cmake_check"] == "", "scope: no CMake change, no comparison")
+# The scope file: compared with its base copy, a suite runs when its own entry changed; no base copy, or one
+# that cannot be read, runs every suite.
+import copy as _copy
+import json as _json
+_head_scope = _json.load(open(os.path.join(ROOT, "tools", "mutant-scope.json")))
+o = cc.mutant_suites(["tools/mutant-scope.json"], base_scope=lambda: _copy.deepcopy(_head_scope))
+check((o["node_mutants"], o["signer_mutants"]) == ("false", "false"), "scope: the scope file with no suite entry changed runs no suite")
+_b = _copy.deepcopy(_head_scope)
+_b["none"]["folders"] = _b["none"]["folders"][1:]
+o = cc.mutant_suites(["tools/mutant-scope.json", "docs/x.md"], base_scope=lambda: _b)
+check((o["node_mutants"], o["signer_mutants"]) == ("false", "false"), "scope: only the none list changed runs no suite")
+_b = _copy.deepcopy(_head_scope)
+_b["suites"]["node"]["folders"] = _b["suites"]["node"]["folders"][1:]
+o = cc.mutant_suites(["tools/mutant-scope.json"], base_scope=lambda: _b)
+check((o["node_mutants"], o["signer_mutants"]) == ("true", "false") and "entry changed" in o["node_mutants_why"],
+      "scope: the node entry changed runs the node suite only")
+_b = _copy.deepcopy(_head_scope)
+_b["suites"]["signer"]["files"] = []
+o = cc.mutant_suites(["tools/mutant-scope.json", "core/node/api.c"], base_scope=lambda: _b)
+check((o["node_mutants"], o["signer_mutants"]) == ("true", "true"), "scope: the signer entry changed beside a node file runs both")
+o = cc.mutant_suites(["tools/mutant-scope.json", "core/newarea/x.c"], base_scope=lambda: _copy.deepcopy(_head_scope))
+check((o["node_mutants"], o["signer_mutants"]) == ("true", "true"), "scope: the scope file beside an unmapped path runs every suite")
+for what, bs in (("no base copy", None), ("an unreadable base copy", lambda: (_ for _ in ()).throw(ValueError("x"))),
+                 ("a base copy without the suite", lambda: {"suites": {}})):
+    o = cc.mutant_suites(["tools/mutant-scope.json"], base_scope=bs)
+    check((o["node_mutants"], o["signer_mutants"]) == ("true", "true"), f"scope: the scope file with {what} runs every suite")
 
 # Fail closed: a file in no suite's scope and not listed under none (a new folder, a new tool) runs every suite.
 for p in ("wallet/cli/main.c", "core/newarea/x.c", "tools/new-tool.py", "fuzz/newdir/x", "newtop/x.c"):

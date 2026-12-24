@@ -84,10 +84,13 @@ jobs:
   # "false" when no changed file is in the suite's scope
   # (tools/mutant-scope.json, derived from CMake's target graph and the
   # tools, checked by CTest ci_mutant_scope, plus what its mutant list
-  # targets). CMake, this file, the build action, the scoping itself and
-  # imported code keep every suite on, and so does a changed file in no
-  # suite's scope that the scope file does not list as needed by none (a new
-  # folder or tool: fail closed). The suite's shards then skip, and its
+  # targets). This file, the build action, the scoping code and imported
+  # code keep every suite on (the scope file, only the suites whose entry
+  # changed), and so does a changed file in no suite's scope
+  # that the scope file does not list as needed by none (a new folder or
+  # tool: fail closed). CMake code keeps a suite on unless "which mutation
+  # suites a CMake change reaches" finds its build the same at both commits
+  # (cmake_check names the suites it compares). The suite's shards then skip, and its
   # required aggregator ("node mutants", "signer mutants") runs, says why in
   # its log and summary, and passes only if no shard ran. The nightly run
   # and a dispatch are never scoped; a failed "which checks?" runs every
