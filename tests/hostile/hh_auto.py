@@ -25,6 +25,7 @@ host's commitments 0 and 1, so the member's journal holds two S3 records with th
 
 Exit 0 when every assert holds, 1 otherwise. Standard library only."""
 import os
+import re
 import shutil
 import struct
 import sys
@@ -48,6 +49,7 @@ EXIT_VERSION = 9   # program/gzp.h GZP_EXIT_VERSION
 # and the harness's 10 s stop (after which the process is killed, exit code None, its journal possibly cut) were the
 # timing assumptions: a member slowed by a parallel build missed them.
 WAIT = 180
+NEW_SEGMENT = re.compile(r"diag/[0-9a-f]{16}\.gzt")
 
 
 def folder_files(folder):
@@ -194,6 +196,10 @@ def run(tst, work, logs, procs):
         code = a.stop(timeout=WAIT)
         check(code == EXIT_VERSION, "%s: a stop exits %d (%s)" % (tag, EXIT_VERSION, code))
         after, jafter = folder_files(copy), dump_journal(copy, tst)
+        # With the trace on (the development default, spec/diagnostics.md 3.2) every run writes new segments of its
+        # own under diag/ (9.1, 9.5), never the wallet's state: only such a NEW segment may appear. Every file that was
+        # there, the trace's older segments and its key included, must still be byte for byte the same.
+        after = {k: v for k, v in after.items() if k in before or not NEW_SEGMENT.fullmatch(k.replace(os.sep, "/"))}
         check(after == before, "%s: no file of the data folder but the journal changed (%s)"
               % (tag, sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))))
         check([e for e in jafter if e[0] == "BTCH"] == [e for e in jbefore if e[0] == "BTCH"],
