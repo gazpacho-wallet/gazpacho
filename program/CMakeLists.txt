@@ -348,10 +348,14 @@ if(Python3_Interpreter_FOUND)
   # claim ladder; the payee stopped at every save point of the release (a crash once the ladder is durable, a
   # kill after the fulfil, SIGKILL and a power cut before every storage call, a failing append and sync), then
   # started again: never a release without its ladder, the payment arriving exactly; damaged, duplicated and
-  # reordered ladders replayed, refused.
+  # reordered ladders replayed, refused. In CI the kill and power-cut sweeps take every fifth save point past
+  # the start (about 10 minutes on the build server); every one on the build server (slow, about 30 minutes).
   add_test(NAME program_j1_release
-    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release)
+    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release 5 16)
+  add_test(NAME program_j1_release_full
+    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release_full)
   set_tests_properties(program_j1_release PROPERTIES TIMEOUT 2400)
+  set_tests_properties(program_j1_release_full PROPERTIES TIMEOUT 3600 LABELS "slow")
   # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
   # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
   # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after

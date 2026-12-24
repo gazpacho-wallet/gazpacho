@@ -20,8 +20,10 @@ both ends of both channels agree, every sat accounted for.
    fulfil gone), then SIGKILL (--test-kill-at K) and a power cut
    (--test-power-cut-at K) before every storage write, sync and rename of a
    payee started anew and paid, K = 1, 2, ... until a run is paid without
-   being stopped (the start's own calls, before the payee connects, four at
-   a time: journal_kill.py runs each of those). After each stop the payee starts again with no hook: the
+   being stopped (the start's own calls, before the payee connects, FIRST at
+   a time: journal_kill.py runs each of those; from the first run that
+   connects, every STEP-th K: program_j1_release_full (slow) 4 and 1,
+   program_j1_release 16 and 5). After each stop the payee starts again with no hook: the
    invariant above holds, and the payment arrives. The sweep must have
    stopped the payee both before the ladder's batch was durable and after it.
 3. A failing journal write (--test-storage-fail-at K) and a failing sync
@@ -40,7 +42,8 @@ both ends of both channels agree, every sat accounted for.
    naming the record; an unknown odd field is skipped. The S4 without its
    ladder and without bit 0x40 starts, as every journal before J-1.
 
-Usage: j1_release.py <gazpacho-test> <workdir> [step | replay]"""
+Usage: j1_release.py <gazpacho-test> <workdir> [STEP [FIRST] | replay]   (default 1 and 4; step 3's sweeps always
+take every K)"""
 import os
 import shutil
 import struct
@@ -116,18 +119,19 @@ def main():
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     # "replay": steps 1 and 4 alone (the load's checks; the mutants of tests/node/mutants.d/j1.txt marked untested)
     step = 0 if sys.argv[3:4] == ["replay"] else int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    first = int(sys.argv[4]) if len(sys.argv) > 4 else COARSE
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
     procs = []
     try:
-        run(exe, work, logs, procs, step)
+        run(exe, work, logs, procs, step, first)
     finally:
         kill_all(procs)
     return check.result("j1_release", logs)
 
 
-def run(exe, work, logs, procs, step):
+def run(exe, work, logs, procs, step, first=COARSE):
     common = ["--no-chain", "--no-interface", "--test-commands", "--test-pay-live"]
     hc = Proc("host", [exe, "--data-dir", os.path.join(work, "host"), "--role", "host", "--listen", "127.0.0.1:0",
                        "--name", "hostj1"] + common, logs, stdin=True)
@@ -370,14 +374,14 @@ def run(exe, work, logs, procs, step):
     how = stopped_run("kill-after-fulfil", ["--test-kill-after-send", "fulfill:1"], dies=True)
     check(how == "after", "2: stopped once the fulfil is gone, its ladder already durable (%s)" % how)
 
-    def sweep(hook, limit):
+    def sweep(hook, limit, fine, jump):
         """K = 1, 2, ... until a run is paid unstopped. The start's own storage calls (stopped before the payee
-        connects: 'early'; tests/program/journal_kill.py runs every one of them) are passed COARSE at a time;
-        from the first run that connects, back COARSE - 1 and every step-th K from there."""
+        connects: 'early'; tests/program/journal_kill.py runs every one of them) are passed `jump` at a time;
+        from the first run that connects, back `jump` and every `fine`-th K from there."""
         k, seen, coarse = 0, [], True
         state["runs"] = {}
         while k < limit:
-            k += COARSE if coarse else step
+            k += jump if coarse else fine
             how = stopped_run("%s-%d" % (hook.strip("-"), k), [hook, str(k)])
             print("sweep %s K=%d: %s" % (hook, k, how))
             seen.append(how)
@@ -386,20 +390,20 @@ def run(exe, work, logs, procs, step):
                 break
             if coarse and how != "early":
                 coarse = False
-                k -= COARSE
+                k -= jump
                 continue
             if how == "none":
                 break
         return seen
 
     for hook in ("--test-kill-at", "--test-power-cut-at"):
-        seen = sweep(hook, 400)
+        seen = sweep(hook, 400, step, first)
         check("none" in seen, "2 %s: the sweep reaches a run that is paid without a stop (%d runs)" % (hook, len(seen)))
         check("before" in seen and "after" in seen,
               "2 %s: the sweep stops the payee before the ladder's batch is durable and after (%s)"
               % (hook, sorted(set(seen))))
     for hook in ("--test-storage-fail-at", "--test-sync-fail-at"):
-        seen = sweep(hook, 200)
+        seen = sweep(hook, 200, 1, COARSE)
         check("none" in seen, "3 %s: the sweep reaches a run with no fault left (%d runs)" % (hook, len(seen)))
         check("refused" in seen, "3 %s: a failed write takes no payment (%s)" % (hook, sorted(set(seen))))
         # the release batch's own write failed: the unstopped run's release is its R-th batch; run K = R failed at
