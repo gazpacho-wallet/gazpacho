@@ -207,17 +207,55 @@ p37-blob-bound-unconfirmed-ignored ## core/tower/sched.c ## if (confirmed(h)) {\
 # due, a tick's cap served nearest send-by date first in rounds across sessions, the engine's indexes (blob id, session
 # and locator, a doubly linked locator list, expiry by date), and the blob's bound when only second stages run (r16)
 p38-blob-bound-first-stages-only ## core/tower/sched.c ## blob_bound(s, &s->a[x->armed], ops, ctx, tip); ## if (x->l.target != GZ_TW_TARGET_SECOND) blob_bound(s, &s->a[x->armed], ops, ctx, tip);
-p39-cap-ignored ## core/tower/sched.c ## if (nc > s->cap) { ## if (0) {
-p40-cap-round-robin-off ## core/tower/sched.c ## k = (i > 0 && sess == prev) ? k + 1 : 0; ## k = 0;
+p39-cap-ignored ## core/tower/sched.c ## if (nc > avail) { ## if (0) {
+p40-cap-round-robin-off ## core/tower/sched.c ## s->c[i].ks = (i > 0 && s->c[i].sess == s->c[i - 1].sess) ? s->c[i - 1].ks + 1 : 0; ## s->c[i].ks = 0;
 p41-cap-far-first ## core/tower/sched.c ## return cls << 63 | by << 24 | (mix(&st) & 0xffffffu); ## return cls << 63 | (0xffffffffu - by) << 24 | (mix(&st) & 0xffffffu);
 p42-cap-mempool-first ## core/tower/sched.c ## cls = 1; ## cls = 0;
-p43-cap-session-best-last ## core/tower/sched.c ## return a->key < b->key ? -1 : a->key > b->key;\n}\n\nstatic int by_record ## return a->key > b->key ? -1 : a->key < b->key;\n}\n\nstatic int by_record
+p43-cap-session-best-last ## core/tower/sched.c ## return a->key < b->key ? -1 : a->key > b->key;\n}\n\n/* A prefix ## return a->key > b->key ? -1 : a->key < b->key;\n}\n\n/* A prefix
 p44-holds-never ## core/tower/sched.c ## return s->a[s->byid[blob_id] - 1].pinned; ## return 0;
 p45-held-not-reset ## core/tower/sched.c ## a->held = 0;\n            s->touched[nt++] = x->armed; ## s->touched[nt++] = x->armed;
 p49-expiry-entry-lost ## core/tower/engine.c ## if (!on && b->parked) { ## if (0) {
 p51-second-stage-scan-one ## core/tower/sched.c ## for (i = a->r0; i < a->r0 + a->nrec; i++) { ## for (i = a->r0; i < a->r0 + 1; i++) {
 p53-pair-propagation-off ## core/tower/sched.c ## pair_stop(s, &s->r[s->c[j].rec + 1]); ## (void)0;
 p54-already-never ## core/tower/sched.c ## return memcmp(s->a[s->byid[blob_id] - 1].session, session, 32) == 0; ## return 0;
-p55-session-number-per-blob ## core/tower/sched.c ## if (v >= 0) return (size_t)v; ## (void)v;
+p55-session-number-per-blob ## core/tower/sched.c ## if (v >= 0) return (size_t)v; ## (void)v; ## 2
 p56-due-entry-not-requeued ## core/tower/engine.c ## xpush(e, i);   /* extended, or stored again, since its entry was made */ ## (void)0;
 p57-lapse-not-own-records ## core/tower/sched.c ## for (q = a->r0; q < a->r0 + a->nrec; q++) ## for (q = a->r0; q < a->r0 + 1; q++)
+#
+# fix round 4 of #381 (re-check 3: rev381e and rev381f H-1, rev381e H-2 and M-1): the cap's places by network prefix,
+# then by session, each the least recently served first, per block; the program's chain view looked up in O(1)
+f01-prefix-rounds-off ## core/tower/sched.c ## s->c[i].rank = (i > 0 && s->c[i].pfx == s->c[i - 1].pfx) ? s->c[i - 1].rank + 1 : 0; ## s->c[i].rank = 0;
+f02-rounds-by-session-only ## core/tower/sched.c ## s->c[i].rank = (i > 0 && s->c[i].pfx == s->c[i - 1].pfx) ? s->c[i - 1].rank + 1 : 0; ## s->c[i].rank = s->c[i].ks;
+f03-prefix-stamp-ignored ## core/tower/sched.c ## return a->ps < b->ps; ## return 0;
+f04-prefix-newest-first ## core/tower/sched.c ## return a->ps < b->ps; ## return a->ps > b->ps;
+f05-prefix-not-restamped ## core/tower/sched.c ## s->pfx_stamp[s->c[i].pfx] = ++s->stamp; ## (void)0;
+f06-session-not-restamped ## core/tower/sched.c ## s->sess_stamp[s->c[i].sess] = ++s->stamp; ## (void)0;
+f07-session-stamp-ignored ## core/tower/sched.c ## return a->ss < b->ss ? -1 : a->ss > b->ss; ## return 0;
+f08-session-newest-first ## core/tower/sched.c ## return a->ss < b->ss ? -1 : a->ss > b->ss; ## return a->ss > b->ss ? -1 : a->ss < b->ss;
+f09-session-rounds-off-in-prefix ## core/tower/sched.c ## if (a->ks != b->ks) return a->ks < b->ks ? -1 : 1; ## (void)0;
+f10-restamp-in-any-order ## core/tower/sched.c ## qsort(s->c, avail, sizeof *s->c, by_round); ## (void)by_round;
+f11-cap-per-tick ## core/tower/sched.c ## avail = s->used < s->cap ? s->cap - s->used : 0; ## avail = s->cap;
+f12-places-not-counted ## core/tower/sched.c ## s->used += m; ## (void)m;
+f13-places-never-renewed ## core/tower/sched.c ## s->used = 0; ## (void)0;
+f14-block-not-noted ## core/tower/sched.c ## s->used_tip = tip;\n        s->used = 0; ## s->used = 0;
+f15-prefix-unknown ## core/tower/sched.c ## if (gz_tw_engine_blob_prefix(c->e, blob_id, pfx)) memset(pfx, 0, sizeof pfx); ## memset(pfx, 0, sizeof pfx);
+f16-prefix-number-per-session ## core/tower/sched.c ## if (v >= 0) return (size_t)v; ## (void)v; ## 1
+f17-prefix-rank-across-prefixes ## core/tower/sched.c ## if (a->pfx != b->pfx) return a->pfx < b->pfx ? -1 : 1; ## (void)0;
+f18-new-prefix-first ## core/tower/sched.c ## s->pfx_stamp[s->npfx] = ++s->stamp; ## s->pfx_stamp[s->npfx] = 0;
+f19-new-session-first ## core/tower/sched.c ## s->sess_stamp[s->nsess] = ++s->stamp; ## s->sess_stamp[s->nsess] = 0;
+f20-session-ladders-mixed ## core/tower/sched.c ## if (a->sess != b->sess) return a->sess < b->sess ? -1 : 1; ## (void)0;
+f21-round-ignored ## core/tower/sched.c ## if (a->rank != b->rank) return a->rank < b->rank; ## (void)0;
+f22-session-prefix-zero ## core/tower/sched.c ## s->sess_pfx[s->nsess] = prefix_no(s, prefix); ## s->sess_pfx[s->nsess] = 0;
+f23-places-left-unserved ## core/tower/sched.c ## select_first(s->c, nc, avail);\n            /* those ## select_first(s->c, nc, avail > 1 ? avail - 1 : avail);\n            /* those
+e01-blob-prefix-none ## core/tower/engine.c ## memcpy(prefix, e->s[e->b[blob_id].sess].prefix, 16); ## memset(prefix, 0, 16);
+v01-seen-block-overridden ## program/tower/twview.c ## if (confirmed(s->height) && !confirmed(h)) return 0;   /* a block's word stands over the mempool's */ ## if (0) return 0;
+v02-seen-change-unreported ## program/tower/twview.c ## changed = s->height != h; ## changed = 0; ## 1
+v03-spend-change-unreported ## program/tower/twview.c ## changed = s->height != h; ## changed = 0; ## 2
+v04-spend-block-overridden ## program/tower/twview.c ## if (confirmed(s->height) && !confirmed(h)) return 0;\n        if (memcmp ## if (0) return 0;\n        if (memcmp
+v05-spender-not-replaced ## program/tower/twview.c ## memcpy(s->by, by, 32); ## (void)by;
+v06-forget-no-reindex ## program/tower/twview.c ## if (v->nsn + v->nsp != n0) { ## if (0) {
+v07-forget-spend-by-spent-txid ## program/tower/twview.c ## if (gone(ctx, v->sp[i].height, v->sp[i].by)) ## if (gone(ctx, v->sp[i].height, v->sp[i].txid))
+v08-forget-count-wrong ## program/tower/twview.c ## return n0 - (v->nsn + v->nsp); ## return 0;
+v09-tx-lookup-scans ## program/tower/twview.c ## int64_t ix = gz_tw_map_get(&v->sn_ix, txid);\n    if (ix < 0) return GZ_TW_HEIGHT_NONE;\n    *raw ## int64_t ix = -1;\n    size_t q;\n    for (q = 0; q < v->nsn; q++)\n        if (memcmp(v->sn[q].txid, txid, 32) == 0) {\n            ix = (int64_t)q;\n            break;\n        }\n    if (ix < 0) return GZ_TW_HEIGHT_NONE;\n    *raw
+v10-spender-lookup-scans ## program/tower/twview.c ## ix = gz_tw_map_get(&v->sp_ix, k);\n    if (ix < 0) return GZ_TW_HEIGHT_NONE;\n    memcpy(by ## ix = -1;\n    {\n        size_t q;\n        for (q = 0; q < v->nsp; q++)\n            if (v->sp[q].vout == vout && memcmp(v->sp[q].txid, txid, 32) == 0) {\n                ix = (int64_t)q;\n                break;\n            }\n    }\n    if (ix < 0) return GZ_TW_HEIGHT_NONE;\n    memcpy(by
+v11-outpoint-vout-ignored ## program/tower/twview.c ## memcpy(k + 32, &vout, 4); ## memset(k + 32, 0, 4);

@@ -15,10 +15,21 @@
  * record per blob: a blob is found by its engine id in O(1), its records are
  * a range, the running ones a list, the blobs to release a list. A tick
  * reads every running ladder's heights and bounds (a few lookups each), then
- * gives at most `cap` of them their checks and a broadcast: in rounds of one
- * ladder per session, each session's nearest send-by date first, and in a
- * round the nearest send-by dates first, a trigger in the mempool after every
- * confirmed one, ties in an order drawn from the seed. */
+ * gives at most `cap` of them a block their checks and a broadcast.
+ *
+ * Who gets the cap's places (reviews rev381e and rev381f H-1: a stranger's
+ * sessions, send-by dates and triggers cost no coins, so none of them may
+ * buy a place): rounds by network prefix (the /24 or /48 the admission
+ * quotas count), one ladder per prefix in each round, and within a round
+ * the prefixes served least recently first; within a prefix, its places go
+ * to its sessions likewise, one per session in each round, the least
+ * recently served first; only within one session does the order of its own
+ * ladders follow their send-by dates (a trigger in the mempool after every
+ * confirmed one, then the nearest date, ties drawn from the seed). With C
+ * the cap and P the prefixes with a ladder in flight, each prefix gets at
+ * least floor(C / P) places at every block while P <= C, and one at least
+ * once in every ceil(P / C) blocks otherwise; a session among S in flight in
+ * its prefix, given q places a block, at least once in every ceil(S / q). */
 #include "gazpacho/tower.h"
 
 #include <stdlib.h>
@@ -65,9 +76,12 @@ typedef struct rt {
 } rt;
 
 typedef struct cand {      /* a running ladder whose trigger is seen, at one tick */
-    uint64_t key;          /* class, send-by date, a draw from the seed */
+    uint64_t key;          /* its order within its session: class, send-by date, a draw from the seed */
+    uint64_t ss, ps;       /* when its session and its prefix last got a place */
     size_t rec;
-    size_t rank;           /* its session's number, then its place among that session's */
+    size_t sess, pfx;      /* its session's and its prefix's numbers */
+    size_t ks;             /* its place among its session's */
+    size_t rank;           /* its place among its prefix's: the round it is in */
     const uint8_t *raw;    /* its trigger's bytes, when known */
     size_t raw_len;
 } cand;
@@ -96,6 +110,16 @@ struct gz_tw_sched {
     size_t nchg, cap_chg;
     gz_tw_map sessions;    /* session key -> number */
     size_t nsess;
+    size_t *sess_pfx;      /* per session number: its prefix's number */
+    uint64_t *sess_stamp;  /* per session number: when it last got a place (see stamp) */
+    size_t cap_sess;
+    gz_tw_map prefixes;    /* network prefix -> number */
+    size_t npfx;
+    uint64_t *pfx_stamp;   /* per prefix number: when it last got a place */
+    size_t cap_pfx;
+    uint64_t stamp;        /* a counter: each place given, and each session or prefix first seen, takes the next */
+    uint32_t used_tip;     /* the tip the `used` places were given at */
+    size_t used;           /* places given at used_tip: the cap is per block (rev381e M-1) */
     cand *c;
     size_t cap_c;
     size_t *touched;       /* the release's scratch */
@@ -123,6 +147,12 @@ gz_tw_sched *gz_tw_sched_new(uint32_t bury_depth, uint64_t incr_sat_per_kvb)
         free(s);
         return NULL;
     }
+    if (gz_tw_map_init(&s->prefixes, 16)) {
+        gz_tw_map_free(&s->sessions);
+        free(s);
+        return NULL;
+    }
+    s->used_tip = GZ_TW_HEIGHT_NONE;
     s->bury = bury_depth ? bury_depth : 1;
     s->incr = incr_sat_per_kvb;
     s->cap = GZ_TW_TICK_CAP;
@@ -147,6 +177,10 @@ void gz_tw_sched_free(gz_tw_sched *s)
     free(s->c);
     free(s->touched);
     gz_tw_map_free(&s->sessions);
+    gz_tw_map_free(&s->prefixes);
+    free(s->sess_pfx);
+    free(s->sess_stamp);
+    free(s->pfx_stamp);
     free(s);
 }
 
@@ -230,11 +264,45 @@ static void note_id(gz_tw_sched *s, uint64_t blob_id, size_t ai)
     s->byid[blob_id] = ai + 1;
 }
 
-static size_t session_no(gz_tw_sched *s, const uint8_t session[32])
+/* A prefix first seen, or a session, comes after every one seen before it
+ * in its round's order (least recently served first), so none waits behind
+ * a newcomer. */
+static size_t prefix_no(gz_tw_sched *s, const uint8_t prefix[16])
+{
+    int64_t v = gz_tw_map_get(&s->prefixes, prefix);
+    if (v >= 0) return (size_t)v;
+    if (s->npfx == s->cap_pfx) {
+        size_t nc = s->cap_pfx ? s->cap_pfx * 2 : 64;
+        uint64_t *n = realloc(s->pfx_stamp, nc * sizeof *n);
+        if (!n) abort();
+        s->pfx_stamp = n;
+        s->cap_pfx = nc;
+    }
+    if (gz_tw_map_put(&s->prefixes, prefix, (int64_t)s->npfx)) abort();
+    s->pfx_stamp[s->npfx] = ++s->stamp;
+    return s->npfx++;
+}
+
+/* The session's number; its prefix is the one it was first armed under (a
+ * session's prefix is fixed when it opens). */
+static size_t session_no(gz_tw_sched *s, const uint8_t session[32], const uint8_t prefix[16])
 {
     int64_t v = gz_tw_map_get(&s->sessions, session);
     if (v >= 0) return (size_t)v;
+    if (s->nsess == s->cap_sess) {
+        size_t nc = s->cap_sess ? s->cap_sess * 2 : 64;
+        size_t *np = realloc(s->sess_pfx, nc * sizeof *np);
+        uint64_t *ns;
+        if (!np) abort();
+        s->sess_pfx = np;
+        ns = realloc(s->sess_stamp, nc * sizeof *ns);
+        if (!ns) abort();
+        s->sess_stamp = ns;
+        s->cap_sess = nc;
+    }
     if (gz_tw_map_put(&s->sessions, session, (int64_t)s->nsess)) abort();
+    s->sess_pfx[s->nsess] = prefix_no(s, prefix);
+    s->sess_stamp[s->nsess] = ++s->stamp;
     return s->nsess++;
 }
 
@@ -246,7 +314,7 @@ static void arm_one(void *vctx, const uint8_t session[32], uint64_t blob_id, con
     gz_tw_parsed *p;
     gz_tw_parse_status ps;
     size_t ai, i;
-    uint8_t *pt;
+    uint8_t *pt, pfx[16];
     int running = 0;
     if (len < GZ_TW_TAG_LEN || already(s, session, blob_id)) return;
     pt = malloc(len - GZ_TW_TAG_LEN + 1);
@@ -273,7 +341,8 @@ static void arm_one(void *vctx, const uint8_t session[32], uint64_t blob_id, con
     a->last = GZ_TW_HEIGHT_NONE;   /* held until a tick says otherwise */
     a->pass = 0;
     a->r0 = s->nr;
-    a->sess = session_no(s, session);
+    if (gz_tw_engine_blob_prefix(c->e, blob_id, pfx)) memset(pfx, 0, sizeof pfx);
+    a->sess = session_no(s, session, pfx);
     note_id(s, blob_id, ai);
     memcpy(a->trigger, c->T->txid, 32);
     a->pt = pt;
@@ -500,9 +569,11 @@ static int pair_stop(gz_tw_sched *s, rt *x)
     return 0;
 }
 
-/* The order of a tick (11): a confirmed trigger before one in the mempool,
- * then the send-by date (c or s + send_by_delta; for a trigger in the mempool
- * the earliest it can get, the next block's), then a draw from the seed. */
+/* The order of one session's own ladders at a tick (11): a confirmed trigger
+ * before one in the mempool, then the send-by date (c or s + send_by_delta;
+ * for a trigger in the mempool the earliest it can get, the next block's),
+ * then a draw from the seed. It orders nothing across sessions: a stranger
+ * picks its dates and its triggers (rev381e, rev381f H-1). */
 static uint64_t order_key(const gz_tw_sched *s, const rt *x, uint32_t trig, uint32_t tip, uint64_t seed, size_t i)
 {
     uint64_t by, cls = 0, st = seed ^ ((uint64_t)i * 0xd6e8feb86659fd93ull);
@@ -516,11 +587,23 @@ static uint64_t order_key(const gz_tw_sched *s, const rt *x, uint32_t trig, uint
     return cls << 63 | by << 24 | (mix(&st) & 0xffffffu);
 }
 
+/* A session's ladders together, in the session's own order. */
 static int by_session(const void *pa, const void *pb)
 {
     const cand *a = pa, *b = pb;
-    if (a->rank != b->rank) return a->rank < b->rank ? -1 : 1;
+    if (a->sess != b->sess) return a->sess < b->sess ? -1 : 1;
     return a->key < b->key ? -1 : a->key > b->key;
+}
+
+/* A prefix's ladders together, in the order its places go: one per session
+ * in each round, the session served least recently first (no two sessions
+ * share a stamp). */
+static int by_prefix_round(const void *pa, const void *pb)
+{
+    const cand *a = pa, *b = pb;
+    if (a->pfx != b->pfx) return a->pfx < b->pfx ? -1 : 1;
+    if (a->ks != b->ks) return a->ks < b->ks ? -1 : 1;
+    return a->ss < b->ss ? -1 : a->ss > b->ss;
 }
 
 static int by_record(const void *pa, const void *pb)
@@ -529,12 +612,21 @@ static int by_record(const void *pa, const void *pb)
     return a->rec < b->rec ? -1 : a->rec > b->rec;
 }
 
+/* The order the cap's places go in: one per prefix in each round, the
+ * prefix served least recently first (no two prefixes share a stamp). */
 static int cand_less(const cand *a, const cand *b)
 {
-    return a->rank < b->rank || (a->rank == b->rank && a->key < b->key);
+    if (a->rank != b->rank) return a->rank < b->rank;
+    return a->ps < b->ps;
 }
 
-/* Puts the k least of v[0..n) (by round, then key) first, in expected O(n). */
+static int by_round(const void *pa, const void *pb)
+{
+    const cand *a = pa, *b = pb;
+    return cand_less(a, b) ? -1 : cand_less(b, a);
+}
+
+/* Puts the k least of v[0..n) (cand_less) first, in expected O(n). */
 static void select_first(cand *v, size_t n, size_t k)
 {
     size_t lo = 0, hi = n;
@@ -563,9 +655,15 @@ static void select_first(cand *v, size_t n, size_t k)
 size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops, void *ctx, uint64_t seed,
                         const gz_tw_send **sends)
 {
-    size_t i, j, nc = 0, m, n_first = 0, n_rest = 0, n;
+    size_t i, j, nc = 0, m, n_first = 0, n_rest = 0, n, avail;
     gz_tw_send *first, *rest;
     compact_run(s);
+    /* the cap is per block (rev381e M-1): a tick between blocks gets what the block's ticks left */
+    if (s->used_tip != tip) {
+        s->used_tip = tip;
+        s->used = 0;
+    }
+    avail = s->used < s->cap ? s->cap - s->used : 0;
     if (s->cap_c < s->nrun) {
         free(s->c);
         s->cap_c = s->nrun;
@@ -591,25 +689,38 @@ size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops
         if (trig == GZ_TW_HEIGHT_NONE) continue;   /* never a rung before its trigger is seen */
         s->c[nc].key = order_key(s, x, trig, tip, seed, s->run[j]);
         s->c[nc].rec = s->run[j];
-        s->c[nc].rank = s->a[x->armed].sess;
+        s->c[nc].sess = s->a[x->armed].sess;
+        s->c[nc].pfx = s->sess_pfx[s->c[nc].sess];
         s->c[nc].raw = raw;
         s->c[nc].raw_len = raw_len;
         nc++;
     }
-    /* more than the cap: rounds of one ladder per session, each session's nearest first (11) */
+    /* more than the places left: rounds by prefix, then by session within a prefix, the least recently
+       served first (11, "The work per block") */
     m = nc;
-    if (nc > s->cap) {
-        size_t k = 0, prev = 0;
-        qsort(s->c, nc, sizeof *s->c, by_session);
-        for (i = 0; i < nc; i++) {
-            size_t sess = s->c[i].rank;
-            k = (i > 0 && sess == prev) ? k + 1 : 0;   /* its place among its session's */
-            prev = sess;
-            s->c[i].rank = k;
+    if (nc > avail) {
+        if (avail) {
+            qsort(s->c, nc, sizeof *s->c, by_session);
+            for (i = 0; i < nc; i++) {   /* its place among its session's */
+                s->c[i].ks = (i > 0 && s->c[i].sess == s->c[i - 1].sess) ? s->c[i - 1].ks + 1 : 0;
+                s->c[i].ss = s->sess_stamp[s->c[i].sess];
+            }
+            qsort(s->c, nc, sizeof *s->c, by_prefix_round);
+            for (i = 0; i < nc; i++) {   /* its place among its prefix's */
+                s->c[i].rank = (i > 0 && s->c[i].pfx == s->c[i - 1].pfx) ? s->c[i - 1].rank + 1 : 0;
+                s->c[i].ps = s->pfx_stamp[s->c[i].pfx];
+            }
+            select_first(s->c, nc, avail);
+            /* those served go after every one left waiting, in the order they were served */
+            qsort(s->c, avail, sizeof *s->c, by_round);
+            for (i = 0; i < avail; i++) {
+                s->pfx_stamp[s->c[i].pfx] = ++s->stamp;
+                s->sess_stamp[s->c[i].sess] = ++s->stamp;
+            }
         }
-        select_first(s->c, nc, s->cap);
-        m = s->cap;
+        m = avail;
     }
+    s->used += m;
     /* in record order, so a payment ladder is looked at before its second stage */
     if (m > 1) qsort(s->c, m, sizeof *s->c, by_record);   /* none: s->c may be NULL */
     if (s->cap_sends < m * 2 + 1) {

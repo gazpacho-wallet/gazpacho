@@ -967,6 +967,13 @@ int gz_tw_engine_retain(const gz_tw_engine *e, uint64_t blob_id, uint32_t *retai
     return 0;
 }
 
+int gz_tw_engine_blob_prefix(const gz_tw_engine *e, uint64_t blob_id, uint8_t prefix[16])
+{
+    if (blob_id >= e->nb) return -1;
+    memcpy(prefix, e->s[e->b[blob_id].sess].prefix, 16);
+    return 0;
+}
+
 /* Looks only at the parked blobs (pinned, past retain_until), each in O(1)
  * when held() is (review rev381a M4: it scanned every blob, and held()
  * every armed one). */

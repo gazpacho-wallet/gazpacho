@@ -354,6 +354,10 @@ size_t gz_tw_engine_expire(gz_tw_engine *e);
 int gz_tw_engine_pin(gz_tw_engine *e, uint64_t blob_id, int on);
 /* The blob's retain_until; -1 when blob_id is not a live blob. */
 int gz_tw_engine_retain(const gz_tw_engine *e, uint64_t blob_id, uint32_t *retain_until);
+/* The network prefix (/24 or /48) the session holding blob_id was opened
+ * from, the unit of the admission quotas, for a tick's rounds (11, "The work
+ * per block"). O(1). 0, or -1 when blob_id is no blob. */
+int gz_tw_engine_blob_prefix(const gz_tw_engine *e, uint64_t blob_id, uint8_t prefix[16]);
 /* The pin's bound for a blob pinned in the store that no scheduler holds
  * (armed before a restart, its trigger not seen again since): unpins every
  * such state blob once the tip is past its retain_until and more than
@@ -500,22 +504,25 @@ int gz_tw_sched_holds(const gz_tw_sched *s, uint64_t blob_id);
 
 /* One pass at a new tip or a new mempool transaction: re-reads every
  * running ladder's heights from ops (E5) and counts its bounds (4.3); then
- * gives at most the cap's ladders (gz_tw_sched_set_cap) their checks and
- * moves them, chosen in rounds of one ladder per session, the nearest
- * send-by date first and mempool triggers after confirmed ones, ties in an
- * order drawn from seed (11, "The work per block"); and lists their sends:
+ * gives at most the cap's ladders a block (gz_tw_sched_set_cap; the ticks at
+ * one tip share it) their checks and moves them, chosen in rounds of one
+ * ladder per network prefix, the prefix served least recently first, a
+ * prefix's places going to its sessions likewise, and a session's own
+ * ladders in its own order (confirmed triggers first, then the nearest
+ * send-by date, ties in an order drawn from seed) (11, "The work per
+ * block"; reviews rev381e and rev381f H-1); and lists their sends:
  * first rung 0 of every target-0 and target-1 ladder that sends rung 0,
  * interleaved across sessions in an order drawn from seed, then every other
  * send in another such order (E8). Linear in the running ladders, plus the
- * cap's ladders sorted. Returns the number of sends; *sends points into the
- * scheduler. */
+ * candidates sorted when they are more than the places left. Returns the
+ * number of sends; *sends points into the scheduler. */
 size_t gz_tw_sched_tick(gz_tw_sched *s, uint32_t tip, const gz_tw_chain_ops *ops, void *ctx, uint64_t seed,
                         const gz_tw_send **sends);
 
-/* The work of one tick (11, "The work per block"; reviews rev381a M4,
- * rev381b M-1): at most cap ladders are given their checks and a broadcast
- * at one tick; the rest wait for a later one. GZ_TW_TICK_CAP unless set;
- * cap 0 means GZ_TW_TICK_CAP. */
+/* The work of one block (11, "The work per block"; reviews rev381a M4,
+ * rev381b M-1, rev381e M-1): at most cap ladders are given their checks and
+ * a broadcast at one tip, over every tick at it; the rest wait for the next
+ * block. GZ_TW_TICK_CAP unless set; cap 0 means GZ_TW_TICK_CAP. */
 #define GZ_TW_TICK_CAP 4096u
 void gz_tw_sched_set_cap(gz_tw_sched *s, size_t cap);
 

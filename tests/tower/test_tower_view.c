@@ -17,15 +17,19 @@ static void id_of(uint32_t i, uint8_t tag, uint8_t id[32])
     gz_tw_sha256(b, 5, id);
 }
 
-static int gone_height;
+static uint32_t gone_height;
+static const uint8_t *gone_id;
 static int gone_at(void *ctx, uint32_t h, const uint8_t txid[32])
 {
     (void)ctx;
-    (void)txid;
-    return h == (uint32_t)gone_height;
+    return h == gone_height || (gone_id && memcmp(txid, gone_id, 32) == 0);
 }
 
-/* Kills v01 to v08 of tower_mutants.txt. */
+/* Kills v01-seen-block-overridden, v02-seen-change-unreported,
+ * v03-spend-change-unreported, v04-spend-block-overridden,
+ * v05-spender-not-replaced, v06-forget-no-reindex,
+ * v07-forget-spend-by-spent-txid, v08-forget-count-wrong,
+ * v11-outpoint-vout-ignored. */
 static void test_view_rules(void)
 {
     gz_twv v;
@@ -54,6 +58,7 @@ static void test_view_rules(void)
     /* spends: by outpoint, vout and txid both */
     CHECK_EQ(gz_twv_spender(&v, a, 0, got, &raw, &len), GZ_TW_HEIGHT_NONE);
     CHECK_EQ(gz_twv_note_spend(&v, a, 1, by1, GZ_TW_HEIGHT_MEMPOOL, s1, 1), 1);
+    CHECK_EQ(gz_twv_note_spend(&v, a, 1, by1, GZ_TW_HEIGHT_MEMPOOL, s1, 1), 0);   /* nothing new */
     CHECK_EQ(gz_twv_spender(&v, a, 0, got, &raw, &len), GZ_TW_HEIGHT_NONE);
     CHECK_EQ(gz_twv_spender(&v, b, 1, got, &raw, &len), GZ_TW_HEIGHT_NONE);
     CHECK_EQ(gz_twv_spender(&v, a, 1, got, &raw, &len), GZ_TW_HEIGHT_MEMPOOL);
@@ -78,6 +83,14 @@ static void test_view_rules(void)
     /* a forgotten one comes back new */
     CHECK_EQ(gz_twv_note_seen(&v, b, 103, rb, 2), 1);
     CHECK_EQ(gz_twv_tx(&v, b, &raw, &len), 103);
+    /* a spend is forgotten by its spender's txid (the mempool dropped the spender), not the spent one's */
+    gone_height = 0;
+    gone_id = by2;
+    CHECK_EQ(gz_twv_forget(&v, gone_at, NULL), 1);
+    CHECK_EQ(gz_twv_spender(&v, a, 1, got, &raw, &len), GZ_TW_HEIGHT_NONE);
+    CHECK_EQ(gz_twv_tx(&v, a, &raw, &len), 100);
+    CHECK_EQ(gz_twv_tx(&v, b, &raw, &len), 103);
+    gone_id = NULL;
     gz_twv_free(&v);
 }
 
@@ -111,7 +124,8 @@ static void over_budget(int sig)
  * minutes. The budget (10 s, SIGALRM) is about thirty times or more what
  * the indexed lookups take on a loaded runner and a small part of what a
  * scan takes; under a sanitizer or valgrind it runs unbudgeted, for its
- * memory. Every lookup must also find its own entry. Kills v09, v10. */
+ * memory. Every lookup must also find its own entry. Kills
+ * v09-tx-lookup-scans, v10-spender-lookup-scans. */
 #define VIEW_N 300000u
 static void test_view_tick_work(void)
 {

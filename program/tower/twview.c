@@ -145,30 +145,29 @@ size_t gz_twv_forget(gz_twv *v, int (*gone)(void *ctx, uint32_t h, const uint8_t
     return n0 - (v->nsn + v->nsp);
 }
 
+/* O(1): through the index (review rev381e H-2: a scan of every transaction
+ * seen, once or more per running ladder per tick). */
 uint32_t gz_twv_tx(void *ctx, const uint8_t txid[32], const uint8_t **raw, size_t *len)
 {
-    gz_twv *v = ctx;
-    size_t i;
-    for (i = 0; i < v->nsn; i++)
-        if (memcmp(v->sn[i].txid, txid, 32) == 0) {
-            *raw = v->sn[i].raw;
-            *len = v->sn[i].len;
-            return v->sn[i].height;
-        }
-    return GZ_TW_HEIGHT_NONE;
+    const gz_twv *v = ctx;
+    int64_t ix = gz_tw_map_get(&v->sn_ix, txid);
+    if (ix < 0) return GZ_TW_HEIGHT_NONE;
+    *raw = v->sn[ix].raw;
+    *len = v->sn[ix].len;
+    return v->sn[ix].height;
 }
 
 uint32_t gz_twv_spender(void *ctx, const uint8_t txid[32], uint32_t vout, uint8_t by[32], const uint8_t **raw,
                         size_t *len)
 {
-    gz_twv *v = ctx;
-    size_t i;
-    for (i = 0; i < v->nsp; i++)
-        if (v->sp[i].vout == vout && memcmp(v->sp[i].txid, txid, 32) == 0) {
-            memcpy(by, v->sp[i].by, 32);
-            *raw = v->sp[i].raw;
-            *len = v->sp[i].len;
-            return v->sp[i].height;
-        }
-    return GZ_TW_HEIGHT_NONE;
+    const gz_twv *v = ctx;
+    uint8_t k[36];
+    int64_t ix;
+    op_key(txid, vout, k);
+    ix = gz_tw_map_get(&v->sp_ix, k);
+    if (ix < 0) return GZ_TW_HEIGHT_NONE;
+    memcpy(by, v->sp[ix].by, 32);
+    *raw = v->sp[ix].raw;
+    *len = v->sp[ix].len;
+    return v->sp[ix].height;
 }
