@@ -318,6 +318,19 @@ S3-5 built S3-R6's watch duty as the pure core `core/exit/exit_drain.c` (`gz_xd_
 
 Done when a program test (a host program and a member program on regtest) shows S3-T9 and S3-T10 through the local API, with the amounts of `tests/regtest/drain_regtest.py` and S3-T10's third run, the penalty on chain, with S3-7.
 
+### 7.4 The member's sweeps after a forced exit (added by job sweeps, 2026-12-24)
+
+The sweeps of S3-T4 (a) and of `exit.md` 6.3 step 7 are built as the pure core `core/exit/exit_sweep.c` (`gz_xsw_next`, `gz_xsw_built`, `gz_xsw_saved`, the record `gz_xsw_encode`) and the wallet's construction `wallet/sweep` (`gzs_items`, `gzs_build`, `gzs_check`), driven only by the regtest driver `tests/regtest/sweep_regtest.c` and `tests/regtest/sweep_regtest.py`, which signs through the test-only hook `signer/tests/sweep_test_hook.c` (never in a release build). The signer purpose 0x0612 is proposed and not allowed (D-sweeps-1): a release build builds no sweep and the exit view says the coins are waiting and safe. The wiring, built with S3-4 (the member program) and SL2-D3a, SAFE, MUST:
+
+1. **Save before the first broadcast.** Write `member_sweep` (`journal.md` 9.1) and check the save before the sweep's bytes leave; on a failed save, send nothing.
+2. **Rebuild, never keep signed bytes.** After a restart, build and sign the saved sweep again from the record (same txid) before sending it (D-sweeps-3).
+3. **Pay only the member's own wallet.** The destination is a fresh receive index of the member's own wallet from the one allocator, and the signer derives its script itself (D-sweeps-2).
+4. **Every date from the chain view.** Confirmation heights, conflicts and the estimate come from the member's own chain view (`exit.md` 6.2), never from a host message.
+
+Done when a program test (a host program and a member program on regtest) shows R2-10's sweep and S3-T4 (a) through the local API, with the amounts of `tests/regtest/sweep_regtest.py`.
+
+[MILESTONE-ONLY] MT-84, The member's sweeps not yet run by the member program or signed by the signer. Here: the sweep core and its construction are driven only by the regtest driver, its record is kept in the driver's file, and only the test-only hook signs; a release build builds no sweep; allowed only while the zero-balance gate keeps every member at or below `UNPROTECTED_MAX`. Real 1.0: the member program runs the sweep from the exit engine (SL2-D3a), saves `member_sweep` in the journal before each broadcast, and the signer signs it under purpose 0x0612 once the owner allows it (section 7.4's four rules). Designed: `docs/SLICE-3-PLAN.md` 7.4; `spec/exit.md` 6.3.
+
 ## 8. Owner decisions
 
 ### OD-33 (register row 159): the held set after an old host-kept backup

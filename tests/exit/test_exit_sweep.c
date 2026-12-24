@@ -27,7 +27,9 @@
  *     commitment restarts the delay (nothing sent at the old due tip), a
  *     parent replaced or a sweep's input spent by another transaction ends
  *     the sweep DEAD and the output LOST, a view that puts a parent above the
- *     tip is not a confirmation, and a corrupt or foreign record is refused.
+ *     tip is not a confirmation, a stalling host (commitment or sweep kept out
+ *     of blocks) gets no early or second sweep, and a corrupt or foreign
+ *     record is refused.
  * The regtest outcomes are tests/regtest/sweep_regtest.py. */
 #include "../check.h"
 #include "gazpacho/exit_sweep.h"
@@ -464,6 +466,46 @@ static void test_dead(void)
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE_DONE && a.state == GZ_XSW_S_DEAD);
 }
 
+/* A host that stalls: the member's commitment kept out of blocks for 2,000 tips (a host congesting the
+ * mempool, or simply gone), then the sweep itself kept unconfirmed for 100 tips. The sweep needs nothing
+ * from the host: nothing is built while the parent is unconfirmed and the screen gives no date; once due it
+ * is built once, offered once a tip with the same txid, never built a second time beside itself, and never
+ * counted returned before B confirmations. */
+static void test_stall(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W);
+    uint32_t t, builds = 0, sends = 0, dones = 0;
+    int b, se, d;
+    params(&p);
+    gz_xsw_init(&s);
+    CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK);
+    for (t = C; t < C + 2000; t++) {
+        view_at(&v, t);
+        if (!run_tip(&s, &p, &v, &b, &se, &d)) break;
+        builds += (uint32_t)b;
+        sends += (uint32_t)se;
+    }
+    CHECK(t == C + 2000 && builds == 0 && sends == 0 && s.n_sweeps == 0);   /* Kills xsw-send-early. */
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_WAITING && vi.back_at == 0);
+    /* confirmed at C + 2000; due at C + 2000 + 143; the sweep then sits unconfirmed for 100 tips */
+    for (t = C + 2000; t < C + 2000 + W - 1 + 100; t++) {
+        view_at(&v, t);
+        v.conf[0] = C + 2000;
+        if (!run_tip(&s, &p, &v, &b, &se, &d)) break;
+        builds += (uint32_t)b;
+        sends += (uint32_t)se;
+        dones += (uint32_t)d;
+    }
+    CHECK(t == C + 2000 + W - 1 + 100);
+    CHECK(builds == 1 && s.n_sweeps == 1 && dones == 0 && s.sweep[0].state == GZ_XSW_S_SAVED);   /* Kills xsw-built-overlap. */
+    CHECK(sends == 100);   /* once a tip, from the due tip on. Kills xsw-send-every-call. */
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_SENT && vi.returned == 59986);
+}
+
 static void test_corrupt(void)
 {
     gz_xsw_t s, r;
@@ -529,6 +571,7 @@ int main(int argc, char **argv)
     }
     RUN_COUNTED(test_reorg);
     RUN_COUNTED(test_dead);
+    RUN_COUNTED(test_stall);
     RUN_COUNTED(test_corrupt);
     return check_done();
 }
