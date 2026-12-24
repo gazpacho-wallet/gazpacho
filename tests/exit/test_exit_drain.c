@@ -111,8 +111,8 @@ static void drained_state(void)
     CHECK(gz_xd_drained(&c));
     c = chan(999, 999, 0, 0, 0);                    /* the residue: below 1 sat on both. Kills s3d-both-msat. */
     CHECK(gz_xd_drained(&c));
-    c = chan(1000, 0, 0, 0, 0); CHECK(!gz_xd_drained(&c));           /* Kills s3d-both-own-only, s3d-both-host-only. */
-    c = chan(0, 1000, 0, 0, 0); CHECK(!gz_xd_drained(&c));
+    c = chan(1000, 0, 0, 0, 0); CHECK(!gz_xd_drained(&c));           /* Kills s3d-both-own-only. */
+    c = chan(0, 1000, 0, 0, 0); CHECK(!gz_xd_drained(&c));           /* Kills s3d-both-host-only. */
     c = chan(0, 0, 1, 0, 0); CHECK(!gz_xd_drained(&c));              /* Kills s3d-in-flight-host-only. */
     c = chan(0, 0, 0, 1, 0); CHECK(!gz_xd_drained(&c));              /* Kills s3d-in-flight-own-only. */
     c = chan(0, 0, 0, 0, 1); CHECK(!gz_xd_drained(&c));              /* Kills s3d-update-ignored. */
