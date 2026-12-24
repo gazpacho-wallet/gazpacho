@@ -68,7 +68,7 @@ gz_chain_result gz_source_open(const gz_source_spec *s, gz_network network, cons
   }
   /* mainnet is refused for every kind, whatever the backend would do (the program runs on test networks only) */
   if (!gz_network_is_test(network) && network != GZ_NET_REGTEST)
-    return say(why, cap, GZ_CHAIN_WRONG_NETWORK, "refused: chain sources are for test networks only");
+    return say(why, cap, GZ_CHAIN_WRONG_NETWORK, "refused on mainnet: chain sources are for test networks only");
   if (s->kind == GZ_SOURCE_ELECTRUM) {
     gz_electrum_config cfg;
     gz_stream_curl_config sc;

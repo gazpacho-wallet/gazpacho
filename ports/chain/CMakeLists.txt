@@ -33,7 +33,7 @@ if(CURL_FOUND)
   target_compile_options(gazpacho_chain_curl PRIVATE ${GZ_CHAIN_WARNINGS})
 
   add_executable(gz-chain tools/gz-chain.c)
-  target_link_libraries(gz-chain PRIVATE gazpacho_chain_curl)
+  target_link_libraries(gz-chain PRIVATE gazpacho_chain_source gazpacho_chain_curl)
   target_compile_options(gz-chain PRIVATE ${GZ_CHAIN_WARNINGS})
 else()
   message(WARNING "libcurl development files not found: the HTTPS transport and gz-chain are not built "
@@ -114,7 +114,7 @@ if(CURL_FOUND)
   # gz-chain-test: the same tool with --test-regtest (the local test chain, for
   # the regtest half of plan S12: program_packages). Tests only, never installed.
   add_executable(gz-chain-test tools/gz-chain.c)
-  target_link_libraries(gz-chain-test PRIVATE gazpacho_chain_curl)
+  target_link_libraries(gz-chain-test PRIVATE gazpacho_chain_source gazpacho_chain_curl)
   target_compile_options(gz-chain-test PRIVATE ${GZ_CHAIN_WARNINGS})
   target_compile_definitions(gz-chain-test PRIVATE GZ_CHAIN_TOOL_TEST)
   add_test(NAME chain_tool_regtest_needs_server

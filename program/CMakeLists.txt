@@ -310,6 +310,14 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME hostile_chain_sources
       COMMAND ${GZP_PY} ${GZP_T}/chain_sources.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_sources)
     set_tests_properties(hostile_chain_sources PROPERTIES TIMEOUT 300 LABELS "hostile")
+    # gz-chain --node and --electrum over the same fakes: compared answers, a password refused, mainnet refused,
+    # and the Electrum key asked for (D-chainwire-7). Skipped without the openssl command.
+    if(TARGET gz-chain-test)
+      add_test(NAME chain_tool_sources
+        COMMAND ${GZP_PY} ${GZP_T}/chain_tool_sources.py $<TARGET_FILE:gz-chain-test>
+                ${CMAKE_CURRENT_BINARY_DIR}/chain_tool_sources)
+      set_tests_properties(chain_tool_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
     # B16, B17: the chain hooks against the same stub, checked against what it served.
     add_test(NAME program_diag_chain
       COMMAND ${GZP_PY} ${GZP_T}/diag_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain)
