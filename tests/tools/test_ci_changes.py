@@ -412,7 +412,8 @@ for p in sorted(cc.TEST_INPUTS):
           f"scope: {p} (read by a ctest, by no mutation tool) runs the heavy tier but no mutation suite")
 for p in ("ports/net/noise.c", "ports/chain/x.c", "ports/storage/journal.c", "tests/web/flows.spec.js",
           "fuzz/corpus/chain_parse/x", "sim/sim.c", "docs/notes/s2b-measure/model.py", ".github/CODEOWNERS",
-          ".github/workflows/deep-checks.yml", "tools/build-handbook.py"):
+          ".github/workflows/deep-checks.yml", "tools/build-handbook.py",
+          ".github/actions/gz-build/action.yml"):   # the mutant shards install their own packages
     check(suites([p, "docs/notes/ci.md"]) == ("false", "false"), f"scope: unrelated {p} skips both suites")
     check("not in" not in cc.classify_group([p])["signer_mutants_why"]
           and "scope" in cc.classify_group([p])["signer_mutants_why"], f"scope: a skipped suite says why ({p})")
@@ -423,7 +424,7 @@ for p, want in (("tests/node/mutants.txt", ("true", "false")), ("tests/node/muta
                 ("signer/tests/mutants.d/new.txt", ("false", "true")), ("tools/mutate-signer.py", ("false", "true"))):
     check(suites([p, "ports/net/noise.c"]) == want, f"scope: {p} runs its own suite {want}")
 check(suites(["tools/mutant_lists.py"]) == ("true", "true"), "scope: the list loader both tools use runs both suites")
-for p in (".github/workflows/ci.yml", ".github/actions/gz-build/action.yml", "tools/mutant-scope.json",
+for p in (".github/workflows/ci.yml", "tools/mutant-scope.json",
           "tools/ci-changes.py", "tools/ci-mutant-scope.py", "CMakeLists.txt", "ports/net/CMakeLists.txt",
           "cmake/x.cmake", "core/tree/tree.c", ".gitattributes",
           "core/gazpacho/action.c", "ports/api/third_party/llhttp/src/llhttp.c"):
@@ -446,6 +447,32 @@ for extra in (".github/workflows/ci.yml", "core/tree/tree.c", "core/newarea/x.c"
     check(o["cmake_check"] == "" and o["node_mutants"] == "true" and o["signer_mutants"] == "true",
           f"scope: CMake beside {extra} runs every suite, no comparison asked")
 check(cc.mutant_suites(["core/node/api.c"])["cmake_check"] == "", "scope: no CMake change, no comparison")
+# ci.yml: compared with its base copy, every suite runs when the part before the jobs or a job the suites
+# run through changed; another job's change runs none; no base copy, a missing job or an anchor runs every suite.
+_ci_head = open(os.path.join(WF, "ci.yml")).read()
+def _ci(base_text, extra=("core/payment/pay_ext.c",)):
+    o = cc.mutant_suites([".github/workflows/ci.yml"] + list(extra), base_ci=lambda: base_text)
+    return o["node_mutants"], o["signer_mutants"], o["node_mutants_why"]
+check(_ci(_ci_head, ())[:2] == ("false", "false"), "scope: ci.yml with the suites' jobs unchanged runs no suite")
+check(_ci(_ci_head)[:2] == ("true", "false"), "scope: ci.yml unchanged for the suites, beside a node file, runs the node suite")
+_other = _ci_head.replace("\n  build-off-shard:\n", "\n  build-off-shard:\n    # another job's change\n", 1)
+check(_other != _ci_head and _ci(_other, ())[:2] == ("false", "false"), "scope: a change to another job of ci.yml runs no suite")
+for job in ("changes", "mutant-cmake", "node-mutants-shard", "signer-mutants-shard", "node-mutants", "signer-mutants"):
+    t = _ci_head.replace(f"\n  {job}:\n", f"\n  {job}:\n    # changed\n", 1)
+    r = _ci(t, ())
+    check(t != _ci_head and r[:2] == ("true", "true") and job in r[2], f"scope: a change to the job {job} runs every suite")
+t = _ci_head.replace("\njobs:\n", "\nenv:\n  X: 1\njobs:\n", 1)
+check(_ci(t, ())[:2] == ("true", "true"), "scope: a change before the jobs (triggers, env, concurrency) runs every suite")
+t = re.sub(r"\n  mutant-cmake:\n(    .*\n|\n)*", "\n", _ci_head, count=1)
+check(t != _ci_head and _ci(t, ())[:2] == ("true", "true"), "scope: a base without one of the suites' jobs runs every suite")
+t = _ci_head.replace("\n  build-off-shard:\n", "\n  build-off-shard:\n    env: &shared\n      A: 1\n", 1)
+check(_ci(t, ())[:2] == ("true", "true"), "scope: a YAML anchor anywhere in ci.yml runs every suite")
+for bad in (None, lambda: (_ for _ in ()).throw(ValueError("no base"))):
+    o = cc.mutant_suites([".github/workflows/ci.yml"], base_ci=bad)
+    check((o["node_mutants"], o["signer_mutants"]) == ("true", "true"), "scope: ci.yml with no readable base copy runs every suite")
+check(cc.YAML_ANCHOR.search("    foo: &a1 bar") and cc.YAML_ANCHOR.search("- &x") and not cc.YAML_ANCHOR.search("run: a && b"),
+      "scope: YAML anchors are found, a shell && is not")
+
 # The scope file: compared with its base copy, a suite runs when its own entry changed; no base copy, or one
 # that cannot be read, runs every suite.
 import copy as _copy
