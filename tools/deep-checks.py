@@ -713,14 +713,18 @@ def queue_ahead(runs, me, event):
     list --json databaseId,status,event,headBranch,startedAt).
 
     The nightly run has a lane of its own: a schedule run waits for no one, so
-    it always runs, beside at most the one run already going. Every other run
-    waits for any open schedule run, and for every open run whose attempt
-    started before its own (startedAt, then the run id). startedAt is the
-    start of the run's latest attempt, so a re-run of an old run queues as a
-    new run would, behind the runs already waiting. The order is total and
-    the schedule run waits for nothing, so no two runs wait for each other.
-    Raises ValueError if ME is not in RUNS."""
-    if event == "schedule":
+    it always runs, beside at most the one run already going. So does a pull
+    request's smoke set (since 2026-12-24): it runs one job at a time, so
+    waiting held exactly the one runner its run would hold, for longer (its
+    plans held runners for 1,723 minutes while waiting in the 19 smoke sets of
+    2026-12-18 to 12-24). Every other run waits for any open schedule run,
+    and for every open run whose attempt started before its own (startedAt,
+    then the run id), smoke sets included. startedAt is the start of the
+    run's latest attempt, so a re-run of an old run queues as a new run
+    would, behind the runs already waiting. The order is total and the
+    schedule run and the smoke sets wait for nothing, so no two runs wait for
+    each other. Raises ValueError if ME is not in RUNS."""
+    if event in ("schedule", "pull_request"):
         return []
     mine = [r for r in runs if r.get("databaseId") == me]
     if not mine:
@@ -749,6 +753,9 @@ def cmd_queue(args):
     me, event = int(o["run-id"]), o["event"]
     if event == "schedule":
         print("the nightly run's own lane: it does not wait (every other run waits for it)")
+        return 0
+    if event == "pull_request":
+        print("a pull request's smoke set (one job at a time): it does not wait, since waiting held a runner too")
         return 0
     errors, start, ahead, last = 0, time.time(), [], None
     while True:

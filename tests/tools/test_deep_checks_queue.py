@@ -4,13 +4,14 @@ first step in .github/workflows/deep-checks.yml; docs/notes/ci.md, "The queue").
 
     python3 -I tests/tools/test_deep_checks_queue.py
 
-1. queue_ahead() on made-up run lists: the nightly (schedule) run waits for
-   no one, however long the queue; every other run waits for an open nightly
+1. queue_ahead() on made-up run lists: the nightly (schedule) run and a pull
+   request's smoke set wait for no one, however long the queue; every other
+   run waits for an open nightly
    run and for the open runs whose attempt started before its own; a re-run
    of an old run (its small id, its new start) queues behind the runs already
    waiting; and over every pair of open runs, never do both wait for the other.
 2. A dry run of the command itself, with a stand-in gh answering from a
-   script: the nightly run starts without asking gh; a dispatch waits until
+   script: the nightly run and a smoke set start without asking gh; a dispatch waits until
    the run ahead completes; it fails after its minutes, naming the run ahead;
    it starts, warned, after 10 failed lookups.
 Standard library only; nothing is built and GitHub is not called.
@@ -65,15 +66,20 @@ check(ids(dc.queue_ahead(q, 100, "workflow_dispatch")) == [200], "the first disp
 # Completed runs never hold anyone.
 done = [run(1, "workflow_dispatch", "2026-12-15T00:00:00Z", status="completed"),
         run(2, "schedule", "2026-12-15T00:00:00Z", status="completed"),
-        run(3, "pull_request", "2026-12-15T01:00:00Z")]
-check(dc.queue_ahead(done, 3, "pull_request") == [], "completed runs, nightly ones too, hold no one")
+        run(3, "workflow_dispatch", "2026-12-15T01:00:00Z")]
+check(dc.queue_ahead(done, 3, "workflow_dispatch") == [], "completed runs, nightly ones too, hold no one")
 # A re-run of an old run: id 50, its new attempt started after run 300 began waiting.
 rr = [run(50, "workflow_dispatch", "2026-12-15T10:05:00Z"),
       run(300, "workflow_dispatch", "2026-12-15T10:00:00Z", status="in_progress"),
       run(301, "pull_request", "2026-12-15T10:06:00Z", status="queued")]
 check(ids(dc.queue_ahead(rr, 50, "workflow_dispatch")) == [300], "a re-run of an old run waits for the run going now")
 check(ids(dc.queue_ahead(rr, 300, "workflow_dispatch")) == [], "the run going now does not wait for the re-run")
-check(ids(dc.queue_ahead(rr, 301, "pull_request")) == [50, 300], "a run made after the re-run waits for it")
+rr.append(run(302, "workflow_dispatch", "2026-12-15T10:07:00Z", status="queued"))
+check(ids(dc.queue_ahead(rr, 302, "workflow_dispatch")) == [50, 300, 301], "a run made after the re-run waits for it")
+# A pull request's smoke set (one job at a time) waits for no one, as waiting held a runner too; every
+# later run still waits for it.
+check(dc.queue_ahead(rr, 301, "pull_request") == [], "a smoke set waits for no one, with two runs open before it")
+check(301 in ids(dc.queue_ahead(rr, 302, "workflow_dispatch")), "a later dispatch waits for an open smoke set")
 # Same start second: the smaller id goes first.
 tie = [run(7, "workflow_dispatch", "2026-12-15T10:00:00Z"), run(8, "workflow_dispatch", "2026-12-15T10:00:00Z")]
 check(ids(dc.queue_ahead(tie, 8, "workflow_dispatch")) == [7] and dc.queue_ahead(tie, 7, "workflow_dispatch") == [],
@@ -137,8 +143,10 @@ rc, out, calls = dry_run([None], "workflow_dispatch", 11)
 check(rc == 0 and calls == 10 and "::warning::" in out, "dry run: 10 failed lookups, then it starts with a warning")
 rc, out, calls = dry_run([[ahead]], "workflow_dispatch", 11)
 check(rc == 0 and calls == 10 and "not among" in out, "dry run: its own run missing counts as a failed lookup")
-rc, out, calls = dry_run([[dict(ahead, status="completed"), me]], "pull_request", 11)
+rc, out, calls = dry_run([[dict(ahead, status="completed"), me]], "workflow_dispatch", 11)
 check(rc == 0 and calls == 1 and "no earlier deep-checks run is open" in out, "dry run: an empty queue starts at once")
+rc, out, calls = dry_run([[ahead, me]], "pull_request", 11)
+check(rc == 0 and calls == 0 and "smoke set" in out, "dry run: a smoke set starts at once, without asking gh")
 
 if failures:
     print("%d FAILED" % len(failures))
