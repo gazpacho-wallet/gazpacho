@@ -190,8 +190,9 @@ def main():
         bad += guard(n, got, scopes)
         checkers = sorted({p["checker"] or "unreported" for s in ("off", "out") for p in got[s]["procs"].values()})
         if checkers != ["none"]:
-            if not check(not timed, "round %d: the processes run under %s, but the build requires the timing check "
-                                    "(--timing=required)" % (n, ", ".join(checkers))):
+            if not check(not timed, "round %d: the processes run under %s%s" % (
+                    n, ", ".join(checkers), ", but the build requires the timing check (--timing=required)" if timed
+                    else ", and the build skips the timing check (--timing=%s)" % timing)):
                 break
         line = []
         for key, _, field in NAMES:

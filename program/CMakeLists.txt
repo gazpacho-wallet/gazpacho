@@ -199,8 +199,12 @@ endforeach()
 # sources compiled with the mode OFF a constant (GZP_DIAG_OFFPATH, diag.h) and
 # a probe that makes each inline hook a function of its own, as objects that
 # are never linked; what is left of each hook is its OFF path. At -O2 whatever
-# the build type, with no sanitizer, coverage or stack-protector code, so what
-# is read is the code a release build runs, in every CI job alike.
+# the build type, with no sanitizer, coverage or stack-protector code and the
+# frame pointer omitted (the sanitizer builds keep it, and with it gcc lays a
+# loop out with more back edges), so what is read is the code a release build
+# runs, in every CI job alike.
+set(GZP_OFFPATH_FLAGS -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs -fno-test-coverage
+    -U_FORTIFY_SOURCE -fcf-protection=none -fomit-frame-pointer -g0 -w)
 add_library(gazpacho_offpath OBJECT diag_exec.c diag_wallet.c diag_chain.c diag_net.c diag_file.c diag_prog.c diag.c
             ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
 target_include_directories(gazpacho_offpath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
@@ -212,8 +216,7 @@ if(TARGET gazpacho_chain_curl)
 endif()
 add_dependencies(gazpacho_offpath gzp_build_commit)
 target_compile_definitions(gazpacho_offpath PRIVATE GZP_DIAG_OFFPATH=1 GZ_DIAG_DEFAULT_ON=1)
-target_compile_options(gazpacho_offpath PRIVATE -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs
-                       -fno-test-coverage -U_FORTIFY_SOURCE -fcf-protection=none -w)
+target_compile_options(gazpacho_offpath PRIVATE ${GZP_OFFPATH_FLAGS})
 # Its negative test: the probe again with work placed in gzpd_step_end (the
 # reviewer's CPU loop on one step in 64; straight-line work on every step).
 foreach(neg loop line)
@@ -222,8 +225,7 @@ foreach(neg loop line)
   target_link_libraries(gazpacho_offpath_${neg} PRIVATE gazpacho_node gazpacho_net gazpacho_chain gazpacho_api
                         gazpacho_funding gazpacho_storage_crypto gazpacho_signer OpenSSL::Crypto)
   target_compile_definitions(gazpacho_offpath_${neg} PRIVATE GZP_DIAG_OFFPATH=1)
-  target_compile_options(gazpacho_offpath_${neg} PRIVATE -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs
-                         -fno-test-coverage -U_FORTIFY_SOURCE -fcf-protection=none -w)
+  target_compile_options(gazpacho_offpath_${neg} PRIVATE ${GZP_OFFPATH_FLAGS})
 endforeach()
 # main.c's own calls into the hook surface (the symbol table's boundary).
 add_library(gazpacho_main_obj OBJECT main.c)
