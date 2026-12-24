@@ -4,8 +4,12 @@
  *   0-11  one reply line through the envelope parser, then its value through
  *         one of the result parsers;
  *   12    the transaction output reader (bytes the server sent as a tx);
- *   13    the whole backend: the rest is what the server sends on the
- *         connection, whatever was asked, read by every call in turn.
+ *   13    the whole backend: after an honest handshake (the version and
+ *         signet's block 0, so the calls get past the genesis check), the
+ *         rest is what the server sends on the connection, whatever was
+ *         asked, read by every call in turn;
+ *   14    one reply line through the envelope parser, then its value through
+ *         the blockchain.block.headers parser (both forms).
  * The input is copied into a heap block of exactly its size, with no
  * terminating zero, so a read one byte too far is seen by AddressSanitizer.
  *
@@ -14,6 +18,7 @@
  * and with libFuzzer when GZ_LIBFUZZER is ON.
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,7 +27,7 @@
 
 #include "../electrum_parse.h"
 
-#define TARGETS 14
+#define TARGETS 15
 
 static void must(int ok) {
   if (!ok) abort();
@@ -35,17 +40,20 @@ typedef struct fz {
   size_t len, off;
   uint64_t now;
   int opens;
+  const char *prefix; /* the honest handshake, sent first on each connection */
+  size_t prefix_len, prefix_off;
 } fz;
 
-static gz_stream_result fz_open(void *ctx, const char *host, uint16_t port, bool tls,
-                                uint32_t timeout_ms, void **conn) {
+static gz_stream_result fz_open(void *ctx, const gz_stream_target *to, uint32_t timeout_ms,
+                                void **conn, uint8_t seen_key[GZ_HASH_LEN], bool *seen) {
   fz *f = ctx;
-  (void)host;
-  (void)port;
-  (void)tls;
+  (void)to;
   (void)timeout_ms;
+  (void)seen_key;
+  *seen = false;
   if (f->opens++ > 6) return GZ_STREAM_E_CONNECT;
   f->off = 0;
+  f->prefix_off = 0;
   *conn = f;
   return GZ_STREAM_OK;
 }
@@ -64,6 +72,14 @@ static gz_stream_result fz_read(void *ctx, void *conn, uint8_t *buf, size_t cap,
   fz *f = ctx;
   (void)conn;
   *got = 0;
+  if (f->prefix_off < f->prefix_len) {
+    size_t take = f->prefix_len - f->prefix_off;
+    if (take > cap) take = cap;
+    memcpy(buf, f->prefix + f->prefix_off, take);
+    f->prefix_off += take;
+    *got = take;
+    return GZ_STREAM_OK;
+  }
   if (f->off >= f->len) {
     f->now += timeout_ms;
     return GZ_STREAM_E_TIMEOUT;
@@ -84,8 +100,42 @@ static void fz_close(void *ctx, void *conn) {
 static uint64_t fz_now(void *ctx) { return ((fz *)ctx)->now; }
 static void fz_sleep(void *ctx, uint32_t ms) { ((fz *)ctx)->now += ms; }
 
+static void put32(uint8_t *p, uint32_t v) {
+  for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+/* The version reply and signet's block 0, as replies 1 and 2. */
+static size_t handshake(char *out, size_t cap) {
+  uint8_t g[GZ_HEADER_LEN], hash[GZ_HASH_LEN], want[GZ_HASH_LEN];
+  char hex[2 * GZ_HEADER_LEN + 1];
+  static const char root[] = "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b";
+  memset(g, 0, sizeof g);
+  put32(g, 1);
+  must(gz_hash_from_hex(root, 64, g + 36));
+  put32(g + 68, 1598918400u);
+  put32(g + 72, 0x1e0377aeu);
+  put32(g + 76, 52613770u);
+  gz_header_hash(g, hash);
+  must(gz_network_genesis(GZ_NET_SIGNET, want) && memcmp(hash, want, GZ_HASH_LEN) == 0);
+  for (size_t i = 0; i < GZ_HEADER_LEN; i++) {
+    static const char digits[] = "0123456789abcdef";
+    hex[2 * i] = digits[g[i] >> 4];
+    hex[2 * i + 1] = digits[g[i] & 15];
+  }
+  hex[2 * GZ_HEADER_LEN] = '\0';
+  int w = snprintf(out, cap,
+                   "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[\"x\",\"1.4\"]}\n"
+                   "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":\"%s\"}\n",
+                   hex);
+  must(w > 0 && (size_t)w < cap);
+  return (size_t)w;
+}
+
 static void whole_backend(const uint8_t *d, size_t n) {
-  fz f = {d, n, 0, 1000, 0};
+  static char prefix[512];
+  static size_t prefix_len;
+  if (prefix_len == 0) prefix_len = handshake(prefix, sizeof prefix);
+  fz f = {d, n, 0, 1000, 0, prefix, prefix_len, 0};
   gz_stream s = {&f, fz_open, fz_write, fz_read, fz_close, fz_now, fz_sleep};
   gz_electrum_config cfg;
   gz_chain c;
@@ -151,6 +201,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
   } else if (which == 13) {
     whole_backend((const uint8_t *)s, len);
+  } else if (which == 14) {
+    static gz_json_tok toks[4096];
+    static uint8_t hdrs[64][GZ_HEADER_LEN];
+    size_t n = 0, cnt = 0;
+    gz_el_msg m;
+    if (gz_el_parse_msg(s, len, toks, 4096, &n, &m) &&
+        gz_el_parse_headers(s, toks, m.value, hdrs, 64, &cnt) == GZ_EL_LIST_OK)
+      must(cnt <= 64);
   } else {
     static gz_json_tok toks[512];
     size_t n = 0;
