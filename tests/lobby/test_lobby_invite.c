@@ -362,6 +362,17 @@ static void test_refusals(void)
     bad[GZ_LOBBY_INVITE_LEN - 1] ^= 1;
     CHECK(join(&h, 9, 1, bad, GZ_LOBBY_INVITE_LEN) == GZ_OK);
     expect_refused(&h, 9, GZ_LOBBY_R_INVITE_FORGED);
+    /* forged, not expired: the expiry moved into the past; and an altered copy costs no signature check */
+    memcpy(bad, inv, sizeof inv);
+    gz_lw_put(bad + GZ_LOBBY_INVITE_ID, T0S - 60, 8);
+    v0 = HOST.verifies;
+    CHECK(join(&h, 38, 1, bad, GZ_LOBBY_INVITE_LEN) == GZ_OK);
+    expect_refused(&h, 38, GZ_LOBBY_R_INVITE_FORGED);
+    memcpy(bad, inv, sizeof inv);
+    bad[GZ_LOBBY_INVITE_LEN - 1] ^= 1;
+    CHECK(join(&h, 39, 1, bad, GZ_LOBBY_INVITE_LEN) == GZ_OK);
+    expect_refused(&h, 39, GZ_LOBBY_R_INVITE_FORGED);
+    CHECK(HOST.verifies == v0);
     /* forged: signed by the host's key for this lobby, but never issued (not in the lobby's saved list) */
     memset(bad, 0x5a, GZ_LOBBY_INVITE_ID);
     gz_lw_put(bad + GZ_LOBBY_INVITE_ID, T0S + 3600, 8);
