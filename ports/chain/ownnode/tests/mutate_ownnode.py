@@ -127,7 +127,8 @@ TRIAGE = {
     "on-cache-height": "equivalent: a block hash names one block at one height, and every height passed "
                        "with a hash comes from the node's own getblockhash or getblockheader for that hash, "
                        "so a cache hit by hash alone is always at the same height",
-    "on-outputs-cap": "no outcome changes in a plain build: the final count check still refuses the list "
+    "on-outputs-cap": "kept for when it survives: its only plain-build kill is a crash from heap corruption, "
+                      "which depends on memory layout; the final count check still refuses the list "
                       "(GZ_CHAIN_TOO_LARGE); without the in-loop check the list is written past its end, "
                       "which test_mutant_kills provokes (three unconfirmed coins over a cap of two) and "
                       "AddressSanitizer reports as a heap overflow (README.md, Mutants)",

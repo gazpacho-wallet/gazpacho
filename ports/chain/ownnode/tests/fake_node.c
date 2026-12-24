@@ -35,6 +35,7 @@ typedef struct wb {
 } wb;
 
 static void wb_put(wb *w, const void *d, size_t n) {
+  if (n == 0) return; /* memcpy from or to NULL is undefined even for 0 bytes */
   if (w->len + n > w->cap) {
     size_t c = w->cap ? w->cap * 2 : 4096;
     while (c < w->len + n) c *= 2;
