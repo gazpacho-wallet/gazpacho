@@ -56,6 +56,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "chan_signer.h"
 #include "faults.h"
 #endif
+#include "speedup.h"
 #include "chanport.h"
 
 
@@ -2121,6 +2122,8 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
     now = gzp_mono_ms();
     gzp_net_dispatch(ex->net, fds + 2, n_net, now);
     if (ex->api) gzp_api_dispatch(ex->api, fds + api_at, n_api);
+    /* a kept speed-up child goes out again at a new block while its funding waits (speedup.h) */
+    if (ex->api && !ex->fatal) gzp_speedup_turn(ex->api);
     /* A lock stops the node (unlock.h; local-api.md 4.7): this incarnation ends. */
     if (ex->api && gzp_api_lock_pending(ex->api)) return GZP_RUN_LOCKED;
     /* The idle lock (local-api.md 4.10): its check, in this turn, with no

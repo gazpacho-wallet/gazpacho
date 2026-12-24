@@ -144,6 +144,8 @@ typedef struct {
     int test_replace_funding;      /* host: right after the funding, a replacement at this sat/kvB (faults.h) */
     int test_funding_rate;         /* host: the funding planned at this sat/kvB, not the engine's (faults.h) */
     int test_funding_child;        /* host: the funding sent first with a child on its change, at this sat/kvB */
+    int test_speedup_replace;      /* host: Speed up offers the core's gate a replacement of the funding (speedup.h) */
+    int test_crash_before_child_send; /* host: Speed up exits once its child is kept, before it is sent (speedup.h) */
     int test_withhold_ack;         /* member: every round_ack it would send is dropped (faults.h) */
     int test_replay_propose;       /* host: each round_propose sent again to peers that connect later (faults.h) */
     int test_withhold_result;      /* host: 1 every round_tier_result and round_complete dropped, 2 round_complete

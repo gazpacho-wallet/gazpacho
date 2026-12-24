@@ -5,7 +5,7 @@
 set(GZT_TESTS ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
 # The library: no I/O, no randomness source, no global state.
-add_library(gazpacho_wallet_tx STATIC src/tx.c src/sighash.c src/funding.c)
+add_library(gazpacho_wallet_tx STATIC src/tx.c src/sighash.c src/funding.c src/cpfp.c)
 target_include_directories(gazpacho_wallet_tx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gazpacho_wallet_tx PUBLIC gazpacho_wallet_keys secp256k1 OpenSSL::Crypto)
 target_compile_options(gazpacho_wallet_tx PRIVATE ${GZW_WARNINGS})
@@ -24,6 +24,11 @@ add_executable(test_tx_funding_port tests/test_tx_funding_port.c)
 target_link_libraries(test_tx_funding_port PRIVATE gazpacho_wallet_tx)
 target_compile_options(test_tx_funding_port PRIVATE ${GZW_WARNINGS})
 add_test(NAME wallet_tx_funding_port COMMAND test_tx_funding_port)
+# The speed-up child of a stuck funding (H16; local-api.md 15.7, D-speedup-2).
+add_executable(test_tx_cpfp tests/test_tx_cpfp.c)
+target_link_libraries(test_tx_cpfp PRIVATE gazpacho_wallet_tx)
+target_compile_options(test_tx_cpfp PRIVATE ${GZW_WARNINGS})
+add_test(NAME wallet_tx_cpfp COMMAND test_tx_cpfp)
 
 # The parser's fuzz target (docs/notes/ci.md): with GZ_LIBFUZZER the target
 # alone, linked with libFuzzer and run by tools/run-fuzz.sh; otherwise with

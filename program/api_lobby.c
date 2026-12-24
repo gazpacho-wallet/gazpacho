@@ -23,6 +23,7 @@
 #include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "speedup.h"
 #include "gazpacho/tree.h"
 
 /* ---- reading a view object -------------------------------------------------- */
@@ -602,6 +603,8 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
         gz_jw_knull(w, "funding");
         gz_jw_knull(w, "factory_id");
         gz_jw_knull(w, "terms_change");
+        /* 15.7: the host's funding waiting, as this member's funding engine follows it */
+        if (field(o, GZ_VLB_FINGERPRINT, &v) && v.len == 32) gzp_speedup_lobby_json(a, w, v.data, 0);
     }
     /* exit.md 5.10 (S3): shown before joining, at the member's own planning rate; null unless
      * this node signs these terms as design 2, so no end-date payout is shown for a tree that
@@ -630,7 +633,6 @@ void gzp_api_host_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, in
     char fp[65];
     int stage = f8(o, GZ_VHL_STAGE, 0), joined = 0, ready = 0, locked = 0, refused = 0;
     uint64_t aside = f64(o, GZ_VHL_SET_ASIDE);
-    (void)a;
     terms_of(o, GZ_VHL_OUTER, GZ_VHL_CURRENT, &t);
     if (field(o, GZ_VHL_COUNTS, &v) && v.len == 8) {
         joined = gz_get_u16(v.data);
@@ -697,6 +699,8 @@ void gzp_api_host_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, in
         gz_jw_knull(w, "round");
         gz_jw_knull(w, "funding_tx");
         gz_jw_knull(w, "factory_id");
+        /* 15.7: the funding waiting, and Speed up */
+        if (field(o, GZ_VHL_FINGERPRINT, &v) && v.len == 32) gzp_speedup_lobby_json(a, w, v.data, 1);
     }
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);

@@ -212,6 +212,42 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_speedup": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/speedup.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_speedup",
+    "speedup"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_speedup_refusals": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/speedup.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_speedup_refusals",
+    "speedup_refusals"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_withhold_complete": {
    "command": [
     "${PYTHON}",

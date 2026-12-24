@@ -9,7 +9,7 @@
 #                  the placeholder's bytes until P4), and the --test-* hooks
 # The release binary's symbols are checked (program_release_build, T12).
 
-set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
+set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c speedup.c testping.c
                 pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
@@ -533,6 +533,15 @@ if(Python3_Interpreter_FOUND)
   # Three worlds in one case (a kill at each step), about 15 minutes: out of CI's per-PR runs (-LE slow);
   # the nightly deep checks run every hostile case (ctest -L hostile, .github/workflows/deep-checks.yml).
   set_tests_properties(hostile_crash PROPERTIES LABELS "hostile;slow")
+  # A stuck funding and Speed up through the local API (tests/hostile/speedup.py; spec/local-api.md 15.7.1):
+  # the funding's txid never changes once members signed; the child on the change is the only speed-up, a
+  # second one replaces the child; a replacement of the funding is refused by the core's gate.
+  foreach(c speedup speedup_refusals)
+    add_test(NAME hostile_${c}
+      COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/speedup.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/hostile_${c} ${c})
+    set_tests_properties(hostile_${c} PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS "hostile")
+  endforeach()
   # The regtest fee-market driver (tests/hostile/feemarket.py): its own node with compressed blocks; in every
   # step (5, then 1 sat/vB) every block is full and holds nothing under the step's rate: probes below it (a
   # 65-vB anchor spend among them) are held out, one above it is taken at once.

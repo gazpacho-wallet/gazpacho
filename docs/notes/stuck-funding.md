@@ -59,10 +59,19 @@ The engine's plan check (`plan_ok`) accepts the factory's output 0 alone, or wit
 6. **[UNCLEAR] A handle is change a one-input, one-output child can spend to lift the package to the funding's fee ceiling (ten times its rate), keeping 330 sat** (review B of #156, M-1). Position: 17c says the output must let the host bump; it gives no amount. Options: (a) a least amount, as here; (b) an exogenous child, the handle plus another confirmed wallet coin, with "has a handle" also requiring such a coin (row 193: the party with the interest pays from its own coins). Choice: (a): it is decided at the plan from the plan alone, needs no second coin kept back, and matches the child the program builds; the ceiling is the rate the host has already accepted for this funding. Revisit: the owner's target rate for a bump, the API's speed-up call (which may add coins, so (b)), or a market far above ten times the funding's rate.
 7. **[DEVIATION] No setting refuses a funding without a handle; Auto and Always warn** (review B of #156, M-2). Position: 17c: the preview "warns plainly"; the round-1 build refused under Auto at ≤ 1 sat/vB and under Always, answered as `funds_short`. Options: refuse (fail closed) with its own code; warn and plan. Choice: warn and plan, under every setting, as 17c says; the funding deadline's spend-back is the recovery when it does stick, and the coins stay the host's. Revisit: if the owner wants Always to refuse (then with its own code, not `funds_short`).
 
-## 7. Not built yet (blanks to fill)
+## 7. Speed up through the local API (job speedup, 2026-12-24)
 
-- The API: `speed_up_output` in `/api/v1/host/setup`, the lobby object's `speed_up` and `waiting`, and the speed-up preview and call (`local-api.md` 15.7). The program answers `not_in_this_release` for them.
-- The waiting status in the views for host and members (the rule is built and tested; the views do not carry it yet).
+The waiting status and Speed up are wired (`spec/local-api.md` 15.7.1; `program/speedup.c`):
+
+- **The rule.** Once members signed, the funding's txid must not change: the tree spends its output 0. Speed up is a child on the handle only; a second Speed up replaces the child, never the funding. The core's gate `gz_fund_speedup_check` (`core/funding/speedup.c`) is asked about every transaction the call would send: one that spends any input of the funding (an RBF bump, the spend-back), the factory's output, or anything but the handle alone, is refused (`speed_up_refused`) before it is kept or sent. `tests/funding/test_speedup_gate.c` and `hostile_speedup_refusals` test it.
+- **The child's sums** are `gzt_cpfp_plan_child` (`wallet/tx/src/cpfp.c`): the package at the asked rate, at least 0.1 sat/vB of its own, the change keeping 330 sat, the ceiling ten times the funding's rate, and BIP 125's rules when it replaces an earlier child (1 sat/vB incremental).
+- **Restart.** The child is kept in `fundchild.gzc` (synced, with a SHA-256 trailer) before it is sent, and sent again with its funding each block until the funding confirms, the deadline passes or the factory ends.
+- **The signer.** The release build has no signer purpose for the child (the allow list of `tools/check-signer-boundary.sh` must not grow without the owner): it answers `not_in_this_release` (`signer_cpfp_purpose`); the test build signs through its test spend path. D-speedup-1.
+
+## 8. Not built yet (blanks to fill)
+
+- The release build's signing of the child: a signer purpose for it, the owner's call (D-speedup-1).
 - The funds check's `need_sat` still counts the change's dust floor for every setting; it can show 330 sat more than a plan needs. The answer (short or not) is the dry run's and is right.
-- The funding deadline's spend-back spends input 0 and does not count a child already sent on the handle (review A of #156, L-1): the child falls out with the funding. A precondition for the API's speed-up call.
-- The servers' minimum is read with the chain client's defaults (up to 15 s × 3 attempts a server) on the loop; a short single attempt or a per-tip cache before the API wiring (reviews of #156, L-2).
+- The funding deadline's spend-back spends input 0 and does not count a child already sent on the handle (review A of #156, L-1): the child falls out with the funding (D-speedup-11).
+- The servers' minimum is read with the chain client's defaults (up to 15 s × 3 attempts a server) on the loop; the Speed up estimate is cached per tip and minute.
+- The factory detail's `funding_wait` part waits for the factory detail itself (job factview).

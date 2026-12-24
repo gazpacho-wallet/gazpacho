@@ -857,4 +857,38 @@ typedef enum { GZ_FUND_WAIT_OK = 0, GZ_FUND_WAIT_AMBER = 1, GZ_FUND_WAIT_RED = 2
 gz_fund_wait_t gz_fund_wait_level(uint32_t tip, uint32_t ack_tip, uint32_t deadline, uint32_t *waited,
                                   uint32_t *left);
 
+/* The speed-up gate (H16; spec/local-api.md 15.7, D-speedup-1). A funding's
+ * txid is fixed before anything is signed: every member's tree spends its
+ * output `factory_vout`. So the only transaction that may ever be offered as
+ * a speed-up is a CHILD of its speed-up handle: one input, exactly the
+ * funding's output `handle_vout` (its change), with an empty script, and one
+ * output. Every speed-up the program builds passes this gate before it is
+ * kept or sent; nothing reaches the chain around it.
+ *   GZ_FUND_SU_REPLACES  the candidate spends an input of the funding: a
+ *                        replacement by fee, which would change the funding's
+ *                        txid and void every member's signed exit. Refused
+ *                        always: the one spend of a funding input the host
+ *                        ever makes is the deadline spend-back (exit.md 5.7),
+ *                        by the funding engine after the funding deadline, never
+ *                        through this gate.
+ *   GZ_FUND_SU_FACTORY_OUTPUT  it spends the factory's output.
+ *   GZ_FUND_SU_NOT_HANDLE      it spends anything else, or more, or pays more
+ *                        than one output; or the handle is the factory's
+ *                        output or not an output of the funding.
+ *   GZ_FUND_SU_SHAPE     either is not one parseable transaction (signed or
+ *                        not), or the candidate is above 3 KiB.
+ * Both may be given with or without witnesses. Checked in this order, so a
+ * replacement is named as one whatever else is wrong with it. */
+typedef enum {
+    GZ_FUND_SU_CHILD = 0,
+    GZ_FUND_SU_REPLACES = 1,
+    GZ_FUND_SU_FACTORY_OUTPUT = 2,
+    GZ_FUND_SU_NOT_HANDLE = 3,
+    GZ_FUND_SU_SHAPE = 4
+} gz_fund_su_t;
+gz_fund_su_t gz_fund_speedup_check(const uint8_t *funding, size_t funding_len, uint32_t factory_vout,
+                                   uint32_t handle_vout, const uint8_t *cand, size_t cand_len);
+/* "child", "replaces_funding", "spends_factory_output", "not_the_handle", "bad_transaction". */
+const char *gz_fund_su_name(gz_fund_su_t r);
+
 #endif

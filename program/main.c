@@ -32,6 +32,7 @@
 #include "datadir.h"
 #include "api_close.h"
 #include "api_recover.h"
+#include "speedup.h"
 #include "executor.h"
 #include "diag_prog.h"
 #include "diag_chain.h"
@@ -1323,6 +1324,11 @@ int main(int argc, char **argv)
         recover.ep = &ex.exitport;
         recover.wport = ex.wport;
         api.recover = &recover;
+        {   /* host: a stuck funding's Speed up (speedup.h; local-api.md 15.7) */
+            static gzp_speedup_t speedup;
+            (void)gzp_speedup_open(&speedup, dir.dir);
+            api.speedup = &speedup;
+        }
     }
     ex.opt = &opt;
     ex.dir = &dir;
