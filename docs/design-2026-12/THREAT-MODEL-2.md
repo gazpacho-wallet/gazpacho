@@ -526,6 +526,12 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-19c, a stale answer**: the host answers with a commitment the member has revoked. The core classifies it revoked, never answered, with no trigger (`test_exit_request`; defence off: `s3q-revoked-answered`); the chain half (the penalty taking it by `penalty_send_by`, S3-T5) is **owed** with Slice 3's regtests (S3-7).
 - Residual: a request first sent on a connection that is lost, and received only at a later resend, can give the host a later due date than the member's; the offer then says the host may still be answering (`exit.md` 4.4). Only an offer: no money moves by it.
 
+**HH-20. A host that tries to switch off a drained member's watch, or to pay it back in unwatched.** Before balances (Slice 3, piece S3-5; `spec/exit.md` 6.1, 6.4; `docs/SLICE-3-PLAN.md` S3-R6, S3-T9, S3-T10). The member's drained-state core (`core/exit/exit_drain.c`) decides from the member's own records whether the penalty watch, and its `watch_by` date, may end. Run alone as `hostile_drain` (`test_exit_drain hostile`).
+- **HH-20a, settled but not settled**: the host says the drain is done while its revocation is outstanding, or while the payment is still on one commitment. Assert: never drained, the duty and `watch_by` stay. Defence off: `s3d-update-ignored`, `s3d-in-flight-own-only`, `s3d-in-flight-host-only` (`tests/exit/exit_mutants.txt`).
+- **HH-20b, a one-sided drain**: 0 on the host's commitment and 1 sat on the member's own, or the reverse. Assert: not drained. Defence off: `s3d-both-own-only`, `s3d-both-host-only`, `s3d-both-msat`.
+- **HH-20c, paid back unwatched**: the host pays a drained member while its penalty watch is not armed, or after its tower's retention lapsed in the drained period, meaning to publish a revoked drained-period state (the member at 0) once the balance is up. Assert: no secret is released, and no crediting batch signed, until the watch is armed and `watch_by` is ahead of the tip; the penalty data of the drained period was kept (`keep_copies`). Defence off: `s3d-return-unarmed`, `s3d-return-uncovered`, `s3d-return-at-tip`, `s3d-return-no-duty`, `s3d-copies-dropped`. The chain half (the penalty taking such a state, S3-T10's third run) is **owed** with Slice 3's regtests (S3-7).
+- **HH-20d, a stale restore**: a restored wallet whose stale records show 0 is never drained. Defence off: `s3d-restored-drained`.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -710,6 +716,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-15 | owed | | before balances | the tower spec and code; P6u, P6v, P6w; the claim blob and seal (HH-15f) |
 | HH-16 | partial | `test_payment_extpay`, `test_payment_forward` | before balances | Slice 5's external payments through the program; P6x |
 | HH-19 | partial | `hostile_close_request` | before balances | HH-19c's penalty run (S3-T5, S3-7); the member program's wiring of the request (MT-82, S3-4) |
+| HH-20 | partial | `hostile_drain` | before balances | HH-20c's penalty run (S3-T10, S3-7); the member program's wiring of the watch duty (SLICE-3-PLAN 7.3, S3-4) |
 
 ## 6. The unknowns, as experiments
 

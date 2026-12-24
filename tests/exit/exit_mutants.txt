@@ -864,3 +864,27 @@ s3q-other-answered ## exit_request.c ## default: return GZ_XQ_END_UNEXPLAINED; #
 s3q-decode-delivered-alone ## exit_request.c ## if (gz_rec_find(s, 2, &v) != 1 || v.len != 6 || v.data[0] != GZ_XQ_REASON_SAVED || v.data[1] > GZ_XQ_FAILED)\n        return 0; ## if (gz_rec_find(s, 2, &v) != 1 || v.len != 6 || v.data[0] != GZ_XQ_REASON_SAVED || v.data[1] > GZ_XQ_FAILED)\n        return gz_rec_find(s, 4, &v) == 1;
 s3q-decode-reason ## exit_request.c ## if (v.len != 5 || v.data[0] != GZ_XQ_REASON_DELIVERED) return 0; ## if (v.len != 5) return 0;
 s3q-decode-even-field ## exit_request.c ## if (type != 2 && type != 4 && !(type & 1u)) return 0; ## (void)0;
+# Slice 3, piece S3-5 (exit_drain.c; SLICE-3-PLAN S3-R6): the drained state and the watch duty's end and return,
+# each killed by test_exit_drain (named there beside the assertion that kills it).
+s3d-drain-not-largest ## exit_drain.c ## if (with_fee(mid, fee_ppm) <= room) lo = mid; ## if (with_fee(mid, fee_ppm) < room) lo = mid;
+s3d-drain-base-equal ## exit_drain.c ## if (balance_msat <= fee_base_msat) return GZ_XD_NOTHING; ## if (balance_msat < fee_base_msat) return GZ_XD_NOTHING;
+s3d-restored-drained ## exit_drain.c ## if (!ch || ch->restored) return 0; ## if (!ch) return 0;
+s3d-both-own-only ## exit_drain.c ## if (ch->own_msat / 1000u != 0 || ch->host_msat / 1000u != 0) return 0; ## if (ch->host_msat / 1000u != 0) return 0;
+s3d-both-host-only ## exit_drain.c ## if (ch->own_msat / 1000u != 0 || ch->host_msat / 1000u != 0) return 0; ## if (ch->own_msat / 1000u != 0) return 0;
+s3d-both-msat ## exit_drain.c ## if (ch->own_msat / 1000u != 0 || ch->host_msat / 1000u != 0) return 0; ## if (ch->own_msat != 0 || ch->host_msat != 0) return 0;
+s3d-in-flight-own-only ## exit_drain.c ## if (ch->own_htlcs || ch->host_htlcs) return 0; ## if (ch->own_htlcs) return 0;
+s3d-in-flight-host-only ## exit_drain.c ## if (ch->own_htlcs || ch->host_htlcs) return 0; ## if (ch->host_htlcs) return 0;
+s3d-update-ignored ## exit_drain.c ## if (ch->pending) return 0; ## (void)0;
+s3d-spent-ignored ## exit_drain.c ## if (in->output_spent) return GZ_XD_OK; ## (void)0;
+s3d-payout-watch-dropped ## exit_drain.c ## d->payout_watch = 1; ## d->payout_watch = (uint8_t)!d->drained;
+s3d-copies-dropped ## exit_drain.c ## d->keep_copies = 1; ## d->keep_copies = (uint8_t)!d->drained;
+s3d-not-owed-never ## exit_drain.c ## d->not_owed = d->drained; ## d->not_owed = 0;
+s3d-duty-never-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = 1;
+s3d-duty-always-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = (uint8_t)(in->breach);
+s3d-breach-ignored ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = (uint8_t)(!d->drained);
+s3d-cap-ignored ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by = in->tower_cap; ## (void)0;
+s3d-cap-always ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by = in->tower_cap; ## if (in->tower_cap) by = in->tower_cap;
+s3d-return-unarmed ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!d.penalty_duty) return 0;
+s3d-return-no-duty ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!armed) return 0;
+s3d-return-uncovered ## exit_drain.c ## return d.watch_by > in->tip; ## return 1;
+s3d-return-at-tip ## exit_drain.c ## return d.watch_by > in->tip; ## return d.watch_by >= in->tip;

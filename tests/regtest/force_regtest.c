@@ -76,6 +76,18 @@
  *         "offer due D raised R leave_now L leave V wait W wait_value V may_answer M"  (due -1: none yet)
  *       spend: classify a spend of the channel output (gz_xq_spend_t's
  *       fields in order). Prints "end open|answered|revoked|own|payout|close|unexplained|refused"
+ *   force_regtest drain TIP OWN HOST OWN_HTLCS HOST_HTLCS PENDING RESTORED CAP SPENT BREACH PAYOUT ARMED
+ *       Slice 3, piece S3-5: member 1's drained state and watch duty (core/
+ *       exit/exit_drain.h) at TIP: OWN and HOST its balance in msat on its own
+ *       and the host's current commitment, the payments on each, PENDING 1
+ *       for an update under way, RESTORED 1 after a restore, CAP the towers'
+ *       watch_by cap (0: none), SPENT 1 once a payout or a current commitment
+ *       spent the channel output, BREACH 1 for a revoked host commitment
+ *       found, PAYOUT the payout that applies, ARMED 1 when its penalty watch
+ *       is armed. The watch interval is signet's 121. Prints
+ *         "duty drained D penalty_duty P watch_by W payout_watch X keep K not_owed N payout V may_credit C"
+ *       (build bal=0 builds member 1 drained: its host commitment has no
+ *       main output, and no own commitment or wrong answers are printed)
  *   force_regtest how COMMIT_HEIGHT E
  *       The host's ended_how for member 1 whose host commitment confirmed at
  *       COMMIT_HEIGHT: forced_by_host (9) when it is buried (B = 3) by tip
@@ -83,6 +95,7 @@
  * Exit 0 on success, 1 on a refusal, 2 on bad arguments. */
 #include "../tree/tree_test.h"
 #include "gazpacho/channel.h"
+#include "gazpacho/exit_drain.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/exit_force.h"
 #include "gazpacho/exit_request.h"
@@ -364,6 +377,7 @@ static int commitment(int leaf, uint64_t channel_amount, uint32_t htlc_expiry)
            (unsigned long long)c.tx.out[hv].value, (unsigned long long)c.topup, (unsigned long long)BAL,
            (unsigned long long)channel_amount);
     if (htlc_expiry) return htlc_timeout(&st, &c);
+    if (BAL == 0) return 1;      /* S3-5's drained member: no to_local of its own to leave with, no amount to get wrong */
     return own_commitment(&st, &spent) && wrong_answers(&st, &spent, &c);
 }
 
@@ -744,6 +758,34 @@ static int member(int argc, char **argv)
     return 2;
 }
 
+/* Slice 3, piece S3-5: member 1's drained state and watch duty at TIP (gz_xd_duty, gz_xd_may_credit). */
+static int drain(int argc, char **argv)
+{
+    gz_xd_chan_t ch;
+    gz_xd_in_t in;
+    gz_xd_duty_t d;
+    if (argc != 14) return 2;
+    memset(&ch, 0, sizeof ch);
+    memset(&in, 0, sizeof in);
+    in.tip = (uint32_t)strtoul(argv[2], NULL, 10);
+    ch.own_msat = strtoull(argv[3], NULL, 10);
+    ch.host_msat = strtoull(argv[4], NULL, 10);
+    ch.own_htlcs = (uint32_t)strtoul(argv[5], NULL, 10);
+    ch.host_htlcs = (uint32_t)strtoul(argv[6], NULL, 10);
+    ch.pending = (uint8_t)strtoul(argv[7], NULL, 10);
+    ch.restored = (uint8_t)strtoul(argv[8], NULL, 10);
+    in.tower_cap = (uint32_t)strtoul(argv[9], NULL, 10);
+    in.output_spent = (uint8_t)strtoul(argv[10], NULL, 10);
+    in.breach = (uint8_t)strtoul(argv[11], NULL, 10);
+    in.payout_at_e = strtoull(argv[12], NULL, 10);
+    in.interval = 144u - 3u - 6u - 14u;      /* W - B - A - M on signet (exit.md 4.3) */
+    if (gz_xd_duty(&ch, &in, &d) != GZ_XD_OK) return 1;
+    printf("duty drained %d penalty_duty %d watch_by %u payout_watch %d keep %d not_owed %d payout %llu may_credit %d\n",
+           d.drained, d.penalty_duty, d.watch_by, d.payout_watch, d.keep_copies, d.not_owed,
+           (unsigned long long)d.payout_at_e, gz_xd_may_credit(&ch, &in, strcmp(argv[13], "1") == 0));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     gz_tree_crypto_t cr;
@@ -753,6 +795,7 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "due") == 0) return due(argc, argv);
     if (strcmp(argv[1], "host") == 0) return host(argc, argv);
     if (strcmp(argv[1], "member") == 0) return member(argc, argv);
+    if (strcmp(argv[1], "drain") == 0) return drain(argc, argv);
     if (strcmp(argv[1], "how") == 0) {
         if (argc != 4) return 2;
         uint32_t ch = (uint32_t)strtoul(argv[2], NULL, 10), E = (uint32_t)strtoul(argv[3], NULL, 10);

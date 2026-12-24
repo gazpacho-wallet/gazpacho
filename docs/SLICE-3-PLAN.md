@@ -307,6 +307,17 @@ Done when a program test (a host program and a member program on regtest) shows 
 
 [MILESTONE-ONLY] MT-82, The member's close request not yet run by the member program. Here: the request is built in `core/exit/exit_request.c` and driven only by the regtest driver; the member program sends no `close_request` through it and keeps no closing entries in `channel_status`; allowed only while the zero-balance gate keeps every member at or below `UNPROTECTED_MAX`. Real 1.0: the member program routes the person's request, every send, every `close_check` answer and every spend of the channel output through the core and saves the two closing entries before it answers or sends (section 7.2's five rules). Designed: `docs/SLICE-3-PLAN.md` 7.2; `spec/exit.md` 6.1.
 
+### 7.3 The member program's wiring of the drained state and the watch duty (added by S3-5)
+
+S3-5 built S3-R6's watch duty as the pure core `core/exit/exit_drain.c` (`gz_xd_drain_amount`, `gz_xd_drained`, `gz_xd_duty`, `gz_xd_may_credit`), run today by `tests/exit/test_exit_drain.c` and the regtest driver (`tests/regtest/force_regtest.c drain`, `tests/regtest/drain_regtest.py`). Nothing of it is saved: the state is derived at every call from the channel's records and the tip, so it has no save point and a restart derives it again. Until the program calls it, the member program never ends the watch duty, which is the safe side: a drained member is only asked to keep running when it need not. The wiring, built with S3-4 and SAFE, MUST:
+
+1. **Derive from the member's own records.** `own_msat` and `host_msat` from the member's current commitment and the host commitment it last co-signed, the payments on each, `pending` for any update proposed, signed and not yet revoked, or failing back, and `restored` for a channel that comes from a restore; never from a host message.
+2. **Drop only the date.** While `penalty_duty` is 0, the screen shows no `watch_by` for that channel and shows the payout at E as not owed, with `payout_at_e` from `payouts_held` and the chain view. Every revocation still updates the penalty record and the towers' blobs, retention is still extended (`keep_copies`), and the watcher keeps running for the payouts at E (`payout_watch`).
+3. **Return before crediting.** Release no incoming payment's secret, and sign no batch that credits the member, while `gz_xd_may_credit` is 0: arm the penalty watch for the channel (`armed`), extend a tower retention that lapsed while drained, then ask again; `tower_cap` is `gz_twm_watch_by` over the counting towers' state blobs.
+4. **A breach keeps the duty.** `breach` is 1 from the confirmation of a revoked host commitment until its penalty is buried, drained or not.
+
+Done when a program test (a host program and a member program on regtest) shows S3-T9 and S3-T10 through the local API, with the amounts of `tests/regtest/drain_regtest.py` and S3-T10's third run, the penalty on chain, with S3-7.
+
 ## 8. Owner decisions
 
 ### OD-33 (register row 159): the held set after an old host-kept backup
