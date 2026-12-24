@@ -246,10 +246,9 @@ def run(exe, work, rt):
         for i, how in enumerate(LIES):
             ent = hashlib.sha256(("disc liar %d" % i).encode()).digest()
             sk = host_secret(ent)
-            port = free_port()
             la = w.args("liar-" + how, "host")
-            la[la.index("--listen") + 1] = "127.0.0.1:%d" % port
             check(fund(w, rt, la + ["--test-entropy-hex", ent.hex()]), "liar %s: folder made and funded" % how)
+            port = free_port()   # chosen just before it listens: the funding run above takes seconds
             p = w.other_host("liar-" + how, port, ent)
             k = p.wait_for(r"host key=([0-9a-f]{66})", timeout=60)
             check(k is not None and k.group(1) == pub_hex(sk) and started(p), "liar %s starts with its known key" % how)
