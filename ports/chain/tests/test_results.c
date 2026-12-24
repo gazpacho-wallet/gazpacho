@@ -31,7 +31,7 @@ static void test_list_is_the_enum(test_state *T) {
 static void test_needs_other_source_is_sixteen(test_state *T) {
   bool found = false;
   CHECK((int)GZ_CHAIN_NEEDS_OTHER_SOURCE == 16); /* the number #395 took (D-ownnode1-2) */
-  CHECK(strcmp(gz_chain_result_name(GZ_CHAIN_NEEDS_OTHER_SOURCE), "needs-other-source") == 0);
+  CHECK(strcmp(gz_chain_result_name(GZ_CHAIN_NEEDS_OTHER_SOURCE), "needs-other-source") == 0); /* Kills cw-name-16. */
   for (size_t i = 0; i < N_LISTED; i++)
     if (LISTED[i] == GZ_CHAIN_NEEDS_OTHER_SOURCE) found = strcmp(LISTED_TEXT[i], "GZ_CHAIN_NEEDS_OTHER_SOURCE") == 0;
   CHECK(found);

@@ -1016,6 +1016,7 @@ static void test_needs_other_source(test_state *T) {
     both(&f, SIM_A, SIM_H0 + 9);
     s = go(&f);
     if (synced) {
+      /* Kills cw-name-16 (the event names the result), cw-w-pending-sources. */
       CHECK(strstr(s, "pending T needs-other-source") != NULL && strstr(s, "spent P:0 by S1 n=4 at a6") != NULL &&
             strstr(s, "synced P:0") != NULL && strstr(s, "tip-synced 1009") != NULL && strstr(s, "sources") == NULL);
     } else {

@@ -12,6 +12,9 @@ chain_sources.py), with its interface on, set up through the API (start token, c
      one source without its limit accepted (409 one_source_not_accepted, the limit in the plan's words);
   4. POST /settings/connections/chain/key: the confirmation must repeat the key; an address that is no Electrum
      server over TLS is 404;
+  4b. the swap rule (D-chainwire-6): a new Electrum server five blocks behind the tip the program was told stays
+     pending, "catching up", and nothing is swapped; once it has the same blocks it is put in use; one whose block
+     at that height is another (a fork) stays pending, named so, and nothing is swapped;
   5. the Electrum key (D-chainwire-7): a PATCH putting in an Electrum server over TLS (a certificate of its own)
      without a pin is accepted and pending; the server shows its key and stays key_unconfirmed, nothing swapped;
      a key it did not show is refused (409 key_not_shown); its own key confirmed, the new sources reach the tip
@@ -234,6 +237,55 @@ def main():
                        {"address": "127.0.0.1:%d" % el.port, "key": "a" * 64, "confirm_key": "a" * 64})
         check(st == 404, "4: an Electrum server over plain TCP has no key to confirm: 404", (st, e))
 
+        # 4b. the swap waits for the new sources to reach the told tip, on the same block
+        behind = chain.copy()
+        behind.blocks = behind.blocks[:116]                 # tip 115
+        el_b = fc.ElectrumServer(fc.FakeNode(behind))
+        fork = chain.copy()
+        fork.blocks = fork.blocks[:120]
+        fork.mine(tag=b"fork")                              # another block 120
+        el_f = fc.ElectrumServer(fc.FakeNode(fork))
+        swaps = lambda: sum(1 for line in list(p.lines) if "chain-swap sources=" in line)
+        try:
+            ver = conn_until(p, lambda c: True)["version"]
+            b_set = "127.0.0.1:%d,tls=off,operator=elb" % el_b.port
+            st, b = p.call("PATCH", "/settings/connections", {"based_on_version": ver, "chain": {"sources": [
+                two[0], {"kind": "electrum", "settings": b_set}]}})
+            check(st == 200 and b["chain"]["pending"] is not None, "4b: a source behind accepted, pending", (st, b))
+            b = conn_until(p, lambda c: c["pending"] and "catching up to block 120" in (c["pending"]["why"] or ""))
+            time.sleep(1.5)
+            b2 = conn_until(p, lambda c: True)
+            check(b and b2["chain"]["pending"] is not None and "catching up" in (b2["chain"]["pending"]["why"] or "")
+                  and swaps() == 0 and not any("operator=elb" in x["settings"] for x in b2["chain"]["servers"]),
+                  "4b: behind the told tip: pending, catching up, nothing swapped", b2 and b2["chain"])
+            behind.blocks = list(chain.blocks)              # it catches up, the same blocks
+            b = conn_until(p, lambda c: c["pending"] is None and any("operator=elb" in x["settings"]
+                                                                     for x in c["servers"]), timeout=30)
+            check(b and b["chain"]["pending"] is None and swaps() == 1,
+                  "4b: at the tip on the same block: put in use", b and b["chain"])
+            ver = b["version"]
+            f_set = "127.0.0.1:%d,tls=off,operator=elf" % el_f.port
+            st, b = p.call("PATCH", "/settings/connections", {"based_on_version": ver, "chain": {"sources": [
+                two[0], {"kind": "electrum", "settings": f_set}]}})
+            check(st == 200 and b["chain"]["pending"] is not None, "4b: a source on a fork accepted, pending", (st, b))
+            b = conn_until(p, lambda c: c["pending"] and "is not the one the wallet follows" in
+                           (c["pending"]["why"] or ""))
+            time.sleep(1.5)
+            b2 = conn_until(p, lambda c: True)
+            check(b and b2["chain"]["pending"] is not None and swaps() == 1 and
+                  not any("operator=elf" in x["settings"] for x in b2["chain"]["servers"]),
+                  "4b: another block at the told height: pending, named so, nothing swapped", b2 and b2["chain"])
+            ver = b2["version"]
+            # back to the first two, for what follows (the fork's set is replaced while pending)
+            st, b = p.call("PATCH", "/settings/connections", {"based_on_version": ver, "chain": {"sources": two}})
+            b = conn_until(p, lambda c: c["pending"] is None and any("operator=elx" in x["settings"]
+                                                                     for x in c["servers"]), timeout=30)
+            check(st == 200 and b and swaps() == 2, "4b: the first two back in use", b and b["chain"])
+            ver = b["version"]
+        finally:
+            el_b.go_away()
+            el_f.go_away()
+
         # 5. an Electrum server over TLS: its key shown, confirmed, then the swap
         tls_addr = "127.0.0.1:%d" % tls.port
         new = [two[0], {"kind": "electrum", "settings": tls_addr + ",operator=ely"}]
@@ -248,7 +300,7 @@ def main():
         b = conn_until(p, lambda c: True)
         check(b["chain"]["pending"] is not None and len(b["chain"]["servers"]) == 2 and
               not any("operator=ely" in s["settings"] for s in b["chain"]["servers"]) and
-              not p.wait_line(r"chain-swap sources=", timeout=0.1),
+              swaps() == 2,
               "5: nothing swapped while its key is unconfirmed; the sources in use go on", b["chain"])
         other = "c" * 64
         st, e = p.call("POST", "/settings/connections/chain/key", {"address": tls_addr, "key": other,
@@ -265,7 +317,10 @@ def main():
               any(s.get("key") == good and s.get("key_confirmed") is True for s in c["servers"]),
               "5: the new sources in use, answering, the key confirmed", c)
         check((b or {}).get("version", 0) > ver, "5: the version up", (b or {}).get("version"))
-        check(p.wait_line(r"chain-swap sources=2 "), "5: the program says it swapped")
+        end = time.time() + 10
+        while swaps() < 3 and time.time() < end:
+            time.sleep(0.1)
+        check(swaps() == 3, "5: the program says it swapped", swaps())
         check(any(m.startswith("blockchain.") for m in tls.log), "5: the TLS server was asked")
         store = os.path.join(p.data, "chain-sources")
         mode = stat.S_IMODE(os.stat(store).st_mode) if os.path.exists(store) else None

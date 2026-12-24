@@ -1576,7 +1576,7 @@ static void test_absent_source(test_state *T) {
   const gz_multi_report *rep = gz_multi_last_report(&x.multi);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
   pf.pruned = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM); /* Kills cw-absent-off. */
   CHECK(!rep->quorum_lowered && rep->answers[1].result == GZ_CHAIN_NEEDS_OTHER_SOURCE);
   mfx_close(&x);
 
@@ -1586,12 +1586,12 @@ static void test_absent_source(test_state *T) {
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
   CHECK(!rep->quorum_lowered);
   pf.pruned = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
-  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 329438 && rep->quorum_lowered);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK); /* Kills cw-absent-16. */
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 329438 && rep->quorum_lowered); /* Kills cw-lowered-mark. */
   CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
   CHECK(o.spent && rep->quorum_lowered);
   CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_OK);
-  /* fee estimates are opinions: the full quorum still */
+  /* fee estimates are opinions: the full quorum still. Kills cw-fee-full-quorum. */
   CHECK_RESULT(gz_chain_fee_estimates(&x.multi, &f), GZ_CHAIN_NO_QUORUM);
   /* the tip, which the pruned node has, is compared as ever: no lowering */
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
@@ -1599,17 +1599,17 @@ static void test_absent_source(test_state *T) {
   /* a source that answers and contradicts is never absent: disagreement */
   pf.pruned = false;
   pf.lies_conf = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE); /* Kills cw-answering-counts. */
   CHECK(st.state == GZ_TX_UNKNOWN && !rep->quorum_lowered);
   pf.lies_conf = false;
 
   /* unreachable: not absent until it has been so for absent_after_ms */
   x.fake[1].down = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM); /* Kills cw-absent-at-once. */
   clock_now_ms += 59999;
   CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
   clock_now_ms += 1;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK); /* Kills cw-absent-late. */
   CHECK(st.state == GZ_TX_CONFIRMED && rep->quorum_lowered);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK); /* the deadline checks' tip goes on */
   CHECK(tip.height == TIP_HEIGHT && rep->quorum_lowered);
@@ -1618,6 +1618,7 @@ static void test_absent_source(test_state *T) {
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
   CHECK(!rep->quorum_lowered);
   x.fake[1].down = true;
+  /* Kills cw-absent-clear (the old record would make it absent at once), cw-absent-restart. */
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
   clock_now_ms += 60000;
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);

@@ -1,0 +1,26 @@
+# Chain sources (D-chainwire-1 to -5): "needs another source" (16) in the watch engine, an absent source in the
+# comparing backend (multi.c, run against chain_test_multi first), and a source's settings (source.c, against
+# chain_test_source first). Each is named beside the assertion that kills it ("Kills NAME").
+cw-name-16 ## chain.c ## case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "needs-other-source"; ## case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "unknown";
+cw-absent-16 ## multi.c ## if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return true; ## if (0) return true;
+cw-absent-at-once ## multi.c ## return r == GZ_CHAIN_UNREACHABLE && m->bad_seen[i] && now - m->bad_since_ms[i] >= m->cfg.absent_after_ms; ## return r == GZ_CHAIN_UNREACHABLE && m->bad_seen[i];
+cw-absent-late ## multi.c ## now - m->bad_since_ms[i] >= m->cfg.absent_after_ms; ## now - m->bad_since_ms[i] > m->cfg.absent_after_ms;
+cw-absent-off ## multi.c ## if (!m->cfg.absent_lowers_quorum) return have >= m->cfg.quorum; ## if (0) return have >= m->cfg.quorum;
+cw-absent-clear ## multi.c ## if (usable(r)) {\n      m->bad_seen[i] = false; ## if (usable(r)) {\n      ;
+cw-absent-restart ## multi.c ## } else if (r == GZ_CHAIN_UNREACHABLE && !m->bad_seen[i]) { ## } else if (r == GZ_CHAIN_UNREACHABLE) {
+cw-answering-counts ## multi.c ## if (in[i] || !absent(m, i, now)) not_absent[m->op[i]] = true; ## if (in[i]) not_absent[m->op[i]] = true;
+cw-lowered-mark ## multi.c ## m->report.quorum_lowered = true;\n  return true; ## return true;
+cw-fee-full-quorum ## multi.c ## if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));\n\n  /* Every target ## if (!quorum_met(m, in)) return finish(m, no_quorum(m));\n\n  /* Every target
+cw-w-pending-sources ## watch.c ## ev.sources = GZ_CHAIN_NEEDS_OTHER_SOURCE; ## ev.sources = GZ_CHAIN_OK;
+cw-s-password ## source.c ## } else if (KEY("password") && kind == GZ_SOURCE_OWN_NODE) { ## } else if (0) {
+cw-s-plain ## source.c ## if (!plain(text, n)) return fail( ## if (0) return fail(
+cw-s-cookie-or-user ## source.c ## if (cookie == user) return fail( ## if (0) return fail(
+cw-s-user-needs-file ## source.c ## if (user != (o->password_file[0] != 0)) return fail( ## if (0) return fail(
+cw-s-pin-tls ## source.c ## if (kind == GZ_SOURCE_ELECTRUM && o->pinned && !o->tls) ## if (0)
+cw-s-remote-yes ## source.c ## if (vn != 3 || memcmp(v, "yes", 3)) return fail( ## if (0) return fail(
+cw-s-esplora-scheme ## source.c ## if (strncmp(o->url, "https://", 8) != 0 && strncmp(o->url, "http://", 7) != 0) ## if (0)
+# not listed cw-nobody: if (have == 0) return false; dropped is the same: need is at least 1, so no usable reply is refused below
+# not listed cw-w-header-16: get_header's line naming 16 dropped, the next line (r != OK) returns the same 16; the static check
+#   (chain_results_handled: NOT_FOUND compared, 16 never named) fails on it
+# not listed cw-w-spender-16: the same for check_spender's raw_tx (chain_results_handled fails on it)
+# not listed cw-w-hash-16: the same for reorg_check's first block_hash: the next line returns 16 as it is
