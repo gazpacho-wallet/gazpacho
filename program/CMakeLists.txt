@@ -465,18 +465,21 @@ if(Python3_Interpreter_FOUND)
   # the lobby found by address, join, sign, fund, live), two factories in a row on the same processes, a member
   # refused with the API's reason, then every process restarted. EXPECTED RED while its known gaps stand
   # (KNOWN_GAPS in the script): it passes only on its "EXPECTED-RED LIFE: " line, printed when every other step
-  # passed; a gap found working fails it, and the pull request that fixes the last one makes it plain PASS.
+  # passed; a gap found working fails it. Label known-gap, not the hostile suite's expected-red (that label puts a
+  # ctest under tests/hostile/ctest-manifest.json). The rule for a known-gap ctest: exactly one pass expression, its
+  # own EXPECTED-RED line, so a crash, a skipped step or the plain PASS of a run with no gap left fails it; the
+  # pull request that fixes the last gap removes the label and the pass expression in the same change.
   add_test(NAME program_slice1_life
     COMMAND ${GZP_PY} ${GZP_T}/slice1_life.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_life)
-  set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS "expected-red"
-                       PASS_REGULAR_EXPRESSION "EXPECTED-RED LIFE: |PASS: the life run through the local API")
+  set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS "known-gap"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED LIFE: ")
   # The other half: the same walkthrough clicked in the interface in Chromium (tests/web/slice1-walkthrough.spec.mjs
   # through tools/slice1-run.py), a screenshot of each stage kept in its folder. Skipped without bitcoind or
-  # without Playwright (npm ci in tests/web). Expected red on the same rule.
+  # without Playwright (npm ci in tests/web). Known-gap on the same rule.
   add_test(NAME program_slice1_walkthrough
     COMMAND ${GZP_PY} ${GZP_T}/slice1_walkthrough.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_walkthrough)
-  set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "expected-red;slow"
-                       PASS_REGULAR_EXPRESSION "EXPECTED-RED WALKTHROUGH: |PASS: the walkthrough in the interface")
+  set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "known-gap;slow"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED WALKTHROUGH: ")
   # Both pick their ports by binding port 0 and letting go, as the tests above do: one such test at a time,
   # or another test's client can reach a party on a port it picked first (a wallet made on a fresh folder).
   set_tests_properties(program_slice1_life program_slice1_walkthrough PROPERTIES RESOURCE_LOCK gzp_free_port)
