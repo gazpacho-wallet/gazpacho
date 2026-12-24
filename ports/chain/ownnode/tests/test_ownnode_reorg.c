@@ -612,12 +612,17 @@ static int stale_sibling(sw *w, uint32_t height) {
   fake_node *f = w->f;
   fn_rewind(f, height - 1);
   fn_mempool_drop(f, w->Z);
+  /* two transactions paying S_CC, in the stale block only: its count is 2
+   * where the active block at that height counts 1 (Z) or 0 */
   fn_out p[1] = {out_to(w->s_cc, 1000u)};
-  int P = spend(f, w->X, 1, p, 1); /* pays S_CC, in the stale block only */
-  fn_mine(f, 0x05, false, &P, 1);
+  int P[2];
+  P[0] = spend(f, w->X, 1, p, 1);
+  P[1] = spend(f, P[0], 0, p, 1);
+  fn_mine(f, 0x05, false, P, 2);
   int stale = f->active[height];
   fn_rewind(f, height - 1);
-  fn_mempool_drop(f, P);
+  fn_mempool_drop(f, P[0]);
+  fn_mempool_drop(f, P[1]);
   for (uint32_t h = height; h < 15; h++) fn_mine(f, 0x01, false, NULL, 0);
   fn_mine(f, 0x01, false, &w->Z, 1);
   return stale;

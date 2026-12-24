@@ -870,9 +870,12 @@ static void test_malformed(tstate *T) {
   fn_on(f, "scantxoutset", FN_RESULT, scan, 0, 1);
   CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
   /* a block hash that is not the coin's height's on the chain (a reorganisation mid-scan):
-   * asked again; said on every try under one unchanged tip, the node is malformed */
+   * asked again; said on every try under one unchanged tip, the node is malformed. The
+   * scan names the real tip, so only the coin's block is wrong. */
+  char tiphex[65];
+  gz_hash_to_hex(f->blk[f->active[f->tip]].hash, tiphex);
   snprintf(e1, sizeof e1, "{\"txid\":\"%s\",\"vout\":0,\"scriptPubKey\":\"%s\",\"amount\":0.30000000,\"height\":7,\"blockhash\":\"%s\"}", fx, aa, best);
-  snprintf(scan, sizeof scan, "{\"success\":true,\"height\":8,\"bestblock\":\"%s\",\"unspents\":[%s]}", best, e1);
+  snprintf(scan, sizeof scan, "{\"success\":true,\"height\":%u,\"bestblock\":\"%s\",\"unspents\":[%s]}", (unsigned)f->tip, tiphex, e1);
   fn_on(f, "scantxoutset", FN_RESULT, scan, 0, -1);
   n = 99;
   CHECK_R(gz_chain_script_outputs(&ch, w.s_aa, 22, outs, 8, &n, NULL), GZ_CHAIN_MALFORMED);
