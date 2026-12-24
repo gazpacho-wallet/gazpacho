@@ -188,7 +188,10 @@ typedef struct {
 
 /* The chain view (the wallet's own, DESIGN.md 10). `coin` returns 1 and
  * fills `out` when it knows the output; 0 when it cannot answer (no server,
- * no such output). The reader fails closed on 0. */
+ * no such output). The reader fails closed on 0. It is called on the
+ * program's loop, so it must answer from memory and never wait on a server
+ * (the program's coin desk, program/disc_coins.h, asks the chain worker
+ * and answers 0 until the answer is in). */
 typedef struct gz_disc_chain {
     void *ctx;
     int (*coin)(void *ctx, const uint8_t outpoint[36], gz_disc_coin_t *out);

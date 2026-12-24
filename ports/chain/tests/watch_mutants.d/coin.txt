@@ -1,0 +1,19 @@
+# The worker's coin lookups (gz_chainw_coin, review of #404) and gz_raw_tx_output: NAME ## FILE ## OLD ## NEW [## N]
+# Killed in tests/test_chainw.c, test_coin_lookups, test_coin_busy_engine and test_tx_output ("Kills NAME").
+c-coin-full ## chainw.c ## int rc = w->coins == GZ_CHAINW_MAX_COINS ? GZ_CHAINW_FULL : enqueue(w, &r); ## int rc = enqueue(w, &r);
+c-coin-count ## chainw.c ## if (rc == GZ_CHAINW_OK) w->coins++; ## (void)0;
+c-coin-answered ## chainw.c ## if (ev->kind == GZ_CHAINW_COIN && w->coins > 0) w->coins--; ## (void)0;
+c-coin-emit ## chainw.c ## if (!w->stop && !w->reset_pending && w->n_coin_q > 0) {\n          gz_chainw_event ev = w->coin_ev; ## if (0) {\n          gz_chainw_event ev = w->coin_ev;
+c-coin-reset ## chainw.c ## w->n_coin_q = 0; /* the old generation's lookups: their answers belong to nobody */ ## (void)0;
+c-coin-known ## chainw.c ## a->known = true; ## a->known = false;
+c-coin-spent ## chainw.c ## a->spent = sp.spent; ## a->spent = false;
+c-coin-conf ## chainw.c ## a->confirmations = w->coin_tip.height - w->coin_st.height + 1; ## a->confirmations = w->coin_tip.height - w->coin_st.height;
+c-coin-confirmed ## chainw.c ## if (a->result != GZ_CHAIN_OK || w->coin_st.state != GZ_TX_CONFIRMED) return true; ## if (a->result != GZ_CHAIN_OK) return true;
+c-coin-owed ## chainw.c ## w->coin_owed = true; ## (void)0;
+c-coin-next ## chainw.c ## w->coin_stage = 3; ## w->coin_stage = 2;
+c-coin-done-stage ## chainw.c ## if (done) {\n        w->coin_stage = 0; ## if (done) {
+c-txout-first ## chain.c ## if (i == vout) { ## if (i == 0) {
+c-txout-value ## chain.c ## *value = v;\n      return true; ## *value = 0;\n      return true;
+c-txout-room ## chain.c ## if (n > cap) return false; ## if (n > cap + 1) return false;
+c-txout-room-edge ## chain.c ## if (n > cap) return false; ## if (n >= cap) return false;
+c-txout-cut ## chain.c ## if (!rd_varint(&r, &n) || n > r.len - r.pos) return false; ## if (!rd_varint(&r, &n)) return false;

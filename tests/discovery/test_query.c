@@ -928,6 +928,60 @@ static void test_host_answers(void)
     CHECK(gz_disc_answer_parse(ANS, ANSN, &an) == GZ_DISC_OK && an.kind == GZ_DISC_ANS_UNKNOWN);   /* Kills disc-host-w2. */
 }
 
+/* H2 at serve time (review of #404: the two mutants once noted as
+ * equivalent). A connection's source is the one it named last: a request
+ * taken under one group's budget and still waiting when the same connection
+ * names another group is served only within that other group's budget. */
+static void test_h2_serve_budget(void)
+{
+    gz_disc_source_t a, b;
+    int ni = 0, nl = 0, i;
+    memset(IREQ, 0, sizeof IREQ);
+    {
+        gz_disc_index_req_t q;
+        memset(&q, 0, sizeof q); memcpy(q.chain, CHAIN, 32);
+        gz_disc_index_req_build(&q, IREQ, sizeof IREQ, &IREQN);
+    }
+    /* index: group 41 has had its one answer of the window */
+    host_up(TIP);
+    b = src_clear(41, 401);
+    CHECK(gz_disc_host_receive(&HS, &b, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);
+    drain(0, &ni, NULL);
+    CHECK(ni == 1);
+    /* A asks the index from group 40 (taken), then names group 41 with a listing request */
+    a = src_clear(40, 400);
+    CHECK(gz_disc_host_receive(&HS, &a, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);
+    a = src_clear(41, 400);
+    lreq_for(400);
+    CHECK(gz_disc_host_receive(&HS, &a, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_OK);
+    ni = nl = 0;
+    drain(0, &ni, &nl);
+    CHECK(nl == 1);
+    CHECK(ni == 0);   /* group 41's index budget is spent: Kills disc-h2-src-serve. */
+    /* listing: group 51 has had its four listing answers of the window */
+    host_up(TIP);
+    b = src_clear(51, 501);
+    for (i = 0; i < 4; i++) {
+        lreq_for(510 + i);
+        CHECK(gz_disc_host_receive(&HS, &b, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_OK);
+    }
+    nl = 0;
+    drain(0, NULL, &nl);
+    CHECK(nl == 4);
+    a = src_clear(50, 500);
+    lreq_for(500);
+    CHECK(gz_disc_host_receive(&HS, &a, GZ_DISC_KIND_LISTING_REQ, LREQ, LREQN, 0) == GZ_DISC_OK);
+    a = src_clear(51, 500);
+    CHECK(gz_disc_host_receive(&HS, &a, GZ_DISC_KIND_INDEX_REQ, IREQ, IREQN, 0) == GZ_DISC_OK);
+    ni = nl = 0;
+    drain(0, &ni, &nl);
+    CHECK(ni == 1);
+    CHECK(nl == 0);   /* group 51's listing budget is spent: Kills disc-h2-lst-serve. */
+    /* the next window: served */
+    drain(GZ_DISC_WINDOW_MS, &ni, &nl);
+    CHECK(nl == 1);
+}
+
 /* Test 17 and H2: budgets per clearnet address group, per second in total. */
 static void test_h2_clearnet(void)
 {
@@ -1454,6 +1508,7 @@ int main(void)
     RUN_COUNTED(test_empty_index);
     RUN_COUNTED(test_host_answers);
     RUN_COUNTED(test_h2_clearnet);
+    RUN_COUNTED(test_h2_serve_budget);
     RUN_COUNTED(test_h2_tor);
     RUN_COUNTED(test_m1_table);
     RUN_COUNTED(test_dq2_asker);

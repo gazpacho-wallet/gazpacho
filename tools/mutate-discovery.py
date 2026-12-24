@@ -17,7 +17,9 @@ each mutant:
     test_disc_listing  the vectors and every reader rule (tests/discovery/test_listing.c);
     test_disc_query    D5 and the host and asker rules (tests/discovery/test_query.c);
     disc_fuzz          the listing fuzz target's invariants on 20,000 mutated inputs;
-    disc_query_fuzz    the query fuzz target's (tests/discovery/fuzz_query.c), likewise.
+    disc_query_fuzz    the query fuzz target's (tests/discovery/fuzz_query.c), likewise;
+    test_disc_program  the program's glue and coin desk (program/disc.c, disc_coins.c; program.txt),
+                       tests/discovery/test_disc_program.c.
 A mutant neither notices is a survivor. A survivor the list names in a line
 "# equivalent NAME: why" or "# untested NAME: why" has been triaged. The run
 exits 1 if any survivor is not triaged, or any mutant does not apply or
@@ -35,7 +37,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lis
 import mutant_lists  # noqa: E402
 
 LIST = "tests/discovery/listing_mutants.txt"
-TARGETS = ["test_disc_listing", "fuzz_disc_listing", "test_disc_query", "fuzz_disc_query"]
+TARGETS = ["test_disc_listing", "fuzz_disc_listing", "test_disc_query", "fuzz_disc_query", "test_disc_program"]
 FUZZ_ARGS = ["20000", "7"]
 
 
@@ -96,7 +98,8 @@ def checks(src, build):
     return [("test_disc_listing", [os.path.join(disc, "test_disc_listing")]),
             ("disc_fuzz", [os.path.join(disc, "fuzz_disc_listing")] + FUZZ_ARGS),
             ("test_disc_query", [os.path.join(disc, "test_disc_query")]),
-            ("disc_query_fuzz", [os.path.join(disc, "fuzz_disc_query")] + FUZZ_ARGS)]
+            ("disc_query_fuzz", [os.path.join(disc, "fuzz_disc_query")] + FUZZ_ARGS),
+            ("test_disc_program", [os.path.join(build, "program", "test_disc_program")])]
 
 
 def main():

@@ -15,10 +15,10 @@
 #include "gazpacho/query.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/view.h"
-#include "gazpacho/wallet_tx.h"
 #include "net.h"
 #include "pchain.h"
 #include "disc.h"
+#include "disc_coins.h"
 #include "api.h"
 #include "gzp.h"
 
@@ -46,6 +46,8 @@ enum { MH_IDLE = 0, MH_CONNECTING, MH_UP };
 
 typedef struct {
     int used, chosen, state, now;
+    int permanent;                  /* the built-in list or --disc-host: never expires */
+    uint64_t until_ms;              /* else: forgotten after this (GZP_DISC_QUERIED_S after the person's last query) */
     uint8_t key[33];
     char addr[80];
     uint8_t req[GZ_DISC_INDEX_REQ_MAX];
@@ -82,6 +84,8 @@ struct gzp_disc {
     kept_t kept[GZ_DISC_READER_ALL];
     uint8_t shown_hash[32];
     int busy;                       /* a request pending or a connection open: turns every second */
+    gzp_coins_t *coins;             /* the coin desk (disc_coins.h): the reader's chain view, memory only */
+    const uint8_t *cur_host;        /* the host whose listing the reader is checking, or NULL */
 #ifdef GZP_DISC_SIG_INPUT
     char lie[16];
     uint8_t anchor[GZ_DISC_ANCHOR_MAX];
@@ -112,35 +116,48 @@ static int c_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], con
     return gzp_net_verify(ctx, pub, msg, sig);
 }
 
-/* A1's facts about a coin, from the chain source's own lookup client: spent
- * (outspend), confirmations (the transaction's height against the tip), and
- * the output's value and script (the transaction, whose txid the port
- * checks). 0 when anything cannot be read: the reader fails closed. */
+/* The host of a coin-backed listing the reader holds for `outpoint`, or NULL. */
+static const uint8_t *holder(const gzp_disc_t *d, const uint8_t outpoint[36])
+{
+    for (size_t i = 0; d->rd && i < d->rd->n_listings; i++)
+        if (d->rd->listings[i].coin && !memcmp(d->rd->listings[i].outpoint, outpoint, 36))
+            return d->rd->listings[i].host_key;
+    return NULL;
+}
+
+/* The reader's chain view (A1, A2): answered from the coin desk only, never
+ * from the network (review of #404: this runs on the program's one loop). A
+ * coin not known at this tip is put on the desk's list; the chain worker is
+ * asked for it at a later turn (coin_turn) and its answer comes back as an
+ * event (on_coin). 0 meanwhile: the reader fails closed. */
 static int c_coin(void *ctx, const uint8_t outpoint[36], gz_disc_coin_t *out)
 {
     gzp_disc_t *d = ctx;
-    gz_outspend sp;
-    gz_tx_status st;
-    gz_chain_tip tip;
-    static uint8_t raw[GZT_MAX_TX_BYTES];
-    static gzt_tx tx;
-    size_t len = 0;
-    uint32_t vout = (uint32_t)outpoint[32] << 24 | (uint32_t)outpoint[33] << 16 | (uint32_t)outpoint[34] << 8 | outpoint[35];
     memset(out, 0, sizeof *out);
-    if (!d->chain || !d->chain->active || !d->chain->lookup.view) return 0;
-    if (gz_chain_tx_status(d->chain->lookup.view, outpoint, &st) != GZ_CHAIN_OK || st.state != GZ_TX_CONFIRMED)
-        return 0;
-    if (gz_chain_tip_get(d->chain->lookup.view, &tip) != GZ_CHAIN_OK || tip.height < st.height) return 0;
-    if (gz_chain_raw_tx(d->chain->lookup.view, outpoint, raw, sizeof raw, &len) != GZ_CHAIN_OK) return 0;
-    if (gzt_tx_parse(raw, len, &tx) != GZT_OK || vout >= tx.n_out || tx.out[vout].script_len > sizeof out->script)
-        return 0;
-    if (gz_chain_outspend(d->chain->lookup.view, outpoint, vout, &sp) != GZ_CHAIN_OK || sp.unconfirmed_differs) return 0;
-    out->spent = sp.spent ? 1 : 0;
-    out->confirmations = tip.height - st.height + 1;
-    out->value_sat = tx.out[vout].value;
-    memcpy(out->script, tx.out[vout].script, tx.out[vout].script_len);
-    out->script_len = tx.out[vout].script_len;
-    return 1;
+    if (!d->coins) return 0;
+    return gzp_coins_get(d->coins, outpoint, d->cur_host ? d->cur_host : holder(d, outpoint), d->tip, gzp_mono_ms(),
+                         out);
+}
+
+/* The chain worker's answer to a lookup (pchain.h, coin_answer). */
+static void on_coin(void *ctx, const gz_chainw_event *ev)
+{
+    gzp_disc_t *d = ctx;
+    gz_disc_coin_t coin;
+    int taken;
+    memset(&coin, 0, sizeof coin);
+    if (ev->coin.known && ev->coin.script_len <= sizeof coin.script) {
+        coin.spent = ev->coin.spent ? 1 : 0;
+        coin.confirmations = ev->coin.confirmations;
+        coin.value_sat = ev->coin.value;
+        memcpy(coin.script, ev->coin.script, ev->coin.script_len);
+        coin.script_len = ev->coin.script_len;
+        taken = gzp_coins_answer(d->coins, ev->coin.id, &coin, d->tip, gzp_mono_ms());
+    } else {
+        taken = gzp_coins_answer(d->coins, ev->coin.id, NULL, d->tip, gzp_mono_ms());
+    }
+    gzp_log("disc-coin-answer id=%llu known=%d spent=%d conf=%u taken=%d", (unsigned long long)ev->coin.id,
+            ev->coin.known ? 1 : 0, coin.spent, coin.confirmations, taken);
 }
 
 /* The signature port (disc.h). The release program: not enabled
@@ -223,7 +240,9 @@ static void on_message(void *ctx, const uint8_t key[33], int outbound, const uin
         memcpy(src.conn, key, 33);
         if (group && group_len <= sizeof src.group) memcpy(src.group, group, group_len);
         /* No Tor transport and no resource proof yet (D-disc3-5): every
-         * asker is a clearnet stranger counted by its address group. */
+         * asker is a clearnet stranger counted by its address group.
+         * Setting src.tor needs docs/MILESTONE-TEMPORARY.md section 6
+         * cleared first (TOR-1, TOR-2). */
         e = gz_disc_host_receive(d->h, &src, kind, rec, len, ms);
         gzp_log("disc-request kind=%u peer=%s result=%d", (unsigned)kind, pid, (int)e);
         return;
@@ -255,10 +274,22 @@ static void on_message(void *ctx, const uint8_t key[33], int outbound, const uin
     } else if (kind == GZ_DISC_KIND_LISTING) {
         gz_disc_ans_kind_t ak = (gz_disc_ans_kind_t)0;
         gz_disc_answer_t ans;
+        gz_disc_listing_t l;
+        const mhost_t *m = mhost(d, key);
+        d->cur_host = key;
         e = gz_disc_on_listing(d->ask, d->rd, key, rec, len, d->tip, now_s(), ms, &ak);
+        d->cur_host = NULL;
         gzp_log("disc-listing peer=%s kind=%d result=%d", pid, (int)ak, (int)e);
-        if (e == GZ_DISC_OK && ak == GZ_DISC_ANS_LISTING && gz_disc_answer_parse(rec, len, &ans) == GZ_DISC_OK)
+        if (ak != GZ_DISC_ANS_LISTING || gz_disc_answer_parse(rec, len, &ans) != GZ_DISC_OK) return;
+        if (e == GZ_DISC_OK) {
             keep_listing(d, ans.rec, ans.rec_len);
+        } else if (e == GZ_DISC_E_ANCHOR_UNKNOWN && gz_disc_listing_parse(ans.rec, ans.rec_len, &l) == GZ_DISC_OK &&
+                   l.anchor.kind == GZ_DISC_ANCHOR_COIN) {
+            /* Its coin is not known yet: kept until the chain worker answers (coin_turn). */
+            int r = gzp_coins_park(d->coins, key, m && m->chosen ? GZ_DISC_DIRECT | GZ_DISC_CHOSEN : GZ_DISC_DIRECT,
+                                   l.anchor.outpoint, ans.rec, ans.rec_len, ms);
+            gzp_log("disc-parked peer=%s result=%d", pid, r);
+        }
     }
 }
 
@@ -291,9 +322,15 @@ gzp_disc_t *gzp_disc_new(int host, gzp_net_t *net, gzp_chain_t *chain, const uin
     } else {
         d->ask = calloc(1, sizeof *d->ask);
         d->rd = calloc(1, sizeof *d->rd);
-        if (!d->ask || !d->rd || gz_disc_asker_init(d->ask, &d->ctx) != GZ_DISC_OK ||
+        d->coins = calloc(1, sizeof *d->coins);
+        if (!d->ask || !d->rd || !d->coins || gz_disc_asker_init(d->ask, &d->ctx) != GZ_DISC_OK ||
             gz_disc_reader_init(d->rd, &d->ctx) != GZ_DISC_OK)
             goto fail;
+        gzp_coins_init(d->coins);
+        if (chain) {
+            chain->coin_answer = on_coin;
+            chain->coin_ctx = d;
+        }
     }
     if (gz_disc_feature_set(f, &fl, sizeof f) != GZ_DISC_OK) goto fail;
     hooks.ctx = d;
@@ -307,11 +344,16 @@ fail:
 void gzp_disc_free(gzp_disc_t *d)
 {
     if (!d) return;
+    if (d->chain && d->chain->coin_ctx == d) {
+        d->chain->coin_answer = NULL;
+        d->chain->coin_ctx = NULL;
+    }
     for (size_t i = 0; i < GZ_DISC_READER_ALL; i++) free(d->kept[i].b);
     free(d->h);
     free(d->pend);
     free(d->ask);
     free(d->rd);
+    free(d->coins);
     free(d);
 }
 
@@ -503,7 +545,7 @@ const char *gzp_disc_listed_state(const gzp_disc_t *d, const uint8_t outer_diges
 
 /* ---- member -------------------------------------------------------------------- */
 
-int gzp_disc_add_host(gzp_disc_t *d, const uint8_t key[33], const char *address, int chosen)
+int gzp_disc_add_host(gzp_disc_t *d, const uint8_t key[33], const char *address, int chosen, int permanent)
 {
     mhost_t *m;
     if (!d || d->host || !address || !address[0] || strlen(address) >= sizeof m->addr || !gzp_net_point_ok(d->net, key))
@@ -518,6 +560,8 @@ int gzp_disc_add_host(gzp_disc_t *d, const uint8_t key[33], const char *address,
     }
     snprintf(m->addr, sizeof m->addr, "%s", address);
     if (chosen) m->chosen = 1;
+    if (permanent) m->permanent = 1;
+    m->until_ms = gzp_mono_ms() + (uint64_t)GZP_DISC_QUERIED_S * 1000u;   /* a queried host: forgotten a day after the last query */
     return 0;
 }
 
@@ -583,6 +627,13 @@ static void member_poll(gzp_disc_t *d)
         mhost_t *m = &d->hosts[i];
         const gz_disc_ask_node_t *x;
         if (!m->used) continue;
+        if (!m->permanent && m->state == MH_IDLE && ms >= m->until_ms) {
+            char pid[17];
+            hex_of(m->key, 8, pid);
+            gzp_log("disc-host-expired peer=%s", pid);
+            memset(m, 0, sizeof *m);
+            continue;
+        }
         x = ask_node(d, m->key);
         if (m->state == MH_IDLE && d->have_tip) {
             size_t len = 0;
@@ -626,6 +677,55 @@ static size_t shown(gzp_disc_t *d, gz_disc_entry_t *out, uint8_t hash[32])
     return n;
 }
 
+/* The coin desk's share of a turn (disc_coins.h), the whole of discovery's
+ * chain work, none of it waiting: lookups past their time counted failed, at
+ * most GZP_DISC_COIN_ASKS_TURN coins handed to the chain worker, and at most
+ * GZP_DISC_REOFFER_TURN parked listings offered to the reader again now that
+ * their coin is known (or dropped: coin given up, or parked too long). */
+static void coin_turn(gzp_disc_t *d)
+{
+    gzp_coin_t *due[GZP_DISC_COIN_ASKS_TURN];
+    uint64_t ms = gzp_mono_ms();
+    size_t n = gzp_coins_due(d->coins, ms, due, GZP_DISC_COIN_ASKS_TURN), i;
+    for (i = 0; i < n; i++) {
+        gzp_coin_t *c = due[i];
+        uint32_t vout = (uint32_t)c->outpoint[32] << 24 | (uint32_t)c->outpoint[33] << 16 |
+                        (uint32_t)c->outpoint[34] << 8 | c->outpoint[35];
+        char coin[17], pid[17];
+        hex_of(c->outpoint, 8, coin);
+        hex_of(c->host, 8, pid);
+        if (!d->chain) {   /* no chain source: every coin fails closed */
+            (void)gzp_coins_answer(d->coins, c->id, NULL, d->tip, ms);
+            continue;
+        }
+        if (gzp_chain_coin(d->chain, c->id, c->outpoint, vout) != 0) {
+            gzp_coins_refused(d->coins, c, ms);
+            gzp_log("disc-coin-refused coin=%s:%u", coin, vout);
+            continue;
+        }
+        gzp_log("disc-coin-ask id=%llu coin=%s:%u host=%s try=%u", (unsigned long long)c->id, coin, vout, pid,
+                c->tries + 1);
+    }
+    for (i = 0; i < GZP_DISC_REOFFER_TURN; i++) {
+        int drop = 0;
+        gzp_parked_t *p = gzp_coins_ready(d->coins, d->tip, ms, &drop);
+        char pid[17];
+        if (!p) break;
+        hex_of(p->host, 8, pid);
+        if (drop) {
+            gzp_log("disc-parked-dropped peer=%s", pid);
+        } else {
+            gz_disc_err_t e;
+            d->cur_host = p->host;
+            e = gz_disc_reader_add_listing(d->rd, p->b, p->n, (gz_disc_carrier_t)p->carrier, d->tip, now_s());
+            d->cur_host = NULL;
+            gzp_log("disc-listing peer=%s kind=%d result=%d reoffer=1", pid, (int)GZ_DISC_ANS_LISTING, (int)e);
+            if (e == GZ_DISC_OK) keep_listing(d, p->b, p->n);
+        }
+        gzp_coins_unpark(p);
+    }
+}
+
 void gzp_disc_turn(gzp_disc_t *d, const gzp_view_t *view, void (*changed)(void *ctx), void *ctx)
 {
     if (!d) return;
@@ -640,6 +740,7 @@ void gzp_disc_turn(gzp_disc_t *d, const gzp_view_t *view, void (*changed)(void *
         return;
     }
     member_poll(d);
+    if (d->have_tip) coin_turn(d);
     if (d->have_tip) {
         gz_disc_entry_t out[GZP_DISC_SHOWN];
         uint8_t h[32];
@@ -656,7 +757,7 @@ int gzp_disc_timeout(const gzp_disc_t *d)
 {
     if (!d) return -1;
     if (d->host) return 1000;   /* requests are answered in turn, within H2's windows */
-    return d->busy ? 1000 : 10000;
+    return d->busy || gzp_coins_busy(d->coins) ? 1000 : 10000;
 }
 
 /* ---- the API's items ------------------------------------------------------------ */

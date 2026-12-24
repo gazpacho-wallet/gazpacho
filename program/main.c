@@ -1311,7 +1311,7 @@ int main(int argc, char **argv)
         uint8_t dk[33];
         char da[80];
         if (!gzp_api_parse_host(opt.disc_hosts[i], dk, da, sizeof da) ||
-            gzp_disc_add_host(disc, dk, da, opt.disc_chosen[i]) != 0) {
+            gzp_disc_add_host(disc, dk, da, opt.disc_chosen[i], 1) != 0) {
             fprintf(stderr, "gazpacho: --disc-host %s: not a host key and address\n", opt.disc_hosts[i]);
             rc = GZP_EXIT_USAGE;
             goto out;

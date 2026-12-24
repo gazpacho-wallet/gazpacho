@@ -30,6 +30,19 @@ hook: it answers "listing signing is not enabled" (D-disc1-1).
      asks H again (POST /api/v1/discovery/query) and the lobby is gone from
      m2's list. (m1 polls H once an hour at most, DQ2: it learns the
      withdrawal at its next poll or at the listing's expiry.)
+  4. Stalls (review of #404: no coin check may hold the loop). Member mS
+     polls a host that accepts a connection and never says a word, and a
+     host FL serving four coin-backed listings (a flood of coin checks),
+     while mS's chain source holds every request about FL's coins: two of
+     them for 30 s, two for good (the program's own time limit ends them),
+     and the flooding host of step 2 (64 unasked answers a poll). Meanwhile
+     H, mS and two honest members sign a round, and mS's person asks the
+     flooding host again while it runs (a second flood). The round reaches
+     Funding within ROUND_S of the last join; mS's 100 ms test timer never
+     waits more than GAP_S (program_loop_liveness's measure of the loop's
+     longest turn); GET /api/v1/lobbies on mS always answers within API_S;
+     no coin is asked of the chain source again sooner than 30 s after its
+     last ask (the back-off), and never two of FL's at once (one per host).
 Every process is checked for no node-error, repair or fatal line.
 """
 import hashlib
@@ -65,6 +78,9 @@ def check(cond, what, extra=None):
 
 
 LIES = ("badsig", "expired", "anchor", "oversize", "flood")
+ROUND_S = 60      # step 4: the round, from the last join to the host's Funding
+GAP_S = 2.0       # step 4: the longest wait of mS's 100 ms timer (program_loop_liveness's bound)
+API_S = 1.0       # step 4: the slowest GET /api/v1/lobbies on mS
 
 
 def disc_errors():
@@ -136,9 +152,12 @@ class World(slice1.ChainWorld):
     def __init__(self, exe, work, name, rt):
         super().__init__(exe, work, name, rt)
         self.api_ports = {}
+        self.chain_urls = {}
 
     def args(self, who, role):
         a = super().args(who, role)
+        if who in self.chain_urls:
+            a[a.index("--chain-url") + 1] = self.chain_urls[who]
         if who in self.api_ports:
             a[a.index("--no-interface")] = "--interface-port"
             a.insert(a.index("--interface-port") + 1, str(self.api_ports[who]))
@@ -219,6 +238,249 @@ def anchor_value(chain, host_key, outpoint, valid_until, xq, q):
     sig = CR.schnorr_sign(dg, q, os.urandom(32))
     assert CR.schnorr_verify(dg, xq, sig)
     return (bytes([4, 36]) + outpoint + bytes([6, 4]) + struct.pack(">I", valid_until) + bytes([8, 64]) + sig)
+
+
+class StallChain:
+    """The Esplora look-alike behind a proxy that holds every request naming a
+    txid of `late` for 30 s (then passes it on) and of `never` until the
+    asker gives up."""
+
+    def __init__(self, url):
+        import http.server
+        import urllib.error
+        import urllib.request
+        self.late, self.never, self.held = set(), set(), []
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def go(self, body=None):
+                m = re.search(r"/tx/([0-9a-f]{64})", self.path)
+                if m and m.group(1) in outer.never:
+                    outer.held.append((time.time(), self.path))
+                    time.sleep(600)
+                    return
+                if m and m.group(1) in outer.late:
+                    outer.held.append((time.time(), self.path))
+                    time.sleep(30)
+                req = urllib.request.Request(url + self.path, data=body, method=self.command)
+                for k in ("Content-Type",):
+                    if self.headers.get(k):
+                        req.add_header(k, self.headers[k])
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        code, out = r.status, r.read()
+                except urllib.error.HTTPError as e:
+                    code, out = e.code, e.read()
+                except OSError:
+                    code, out = 502, b""
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                except OSError:
+                    pass
+
+            def do_GET(self):
+                self.go()
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                self.go(self.rfile.read(n) if n else b"")
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
+
+    def stop(self):
+        self.srv.shutdown()
+
+
+class SilentHost:
+    """A host that accepts connections and never says a word."""
+
+    def __init__(self):
+        import socket
+        self.s = socket.socket()
+        self.s.bind(("127.0.0.1", 0))
+        self.s.listen(16)
+        self.port = self.s.getsockname()[1]
+        self.conns = []
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                c, _ = self.s.accept()
+            except OSError:
+                return
+            self.conns.append(c)
+
+    def stop(self):
+        self.s.close()
+        for c in self.conns:
+            c.close()
+
+
+def fake_coin(i):
+    """A coin no chain has: its txid as Esplora writes it, and the outpoint (36 bytes)."""
+    txid = hashlib.sha256(b"disc stall coin %d" % i).hexdigest()
+    return txid, bytes.fromhex(txid)[::-1] + struct.pack(">I", i)
+
+
+def timer_gaps(p, t1):
+    """The 100 ms timer's fires from the process's `ready` line up to t1, and the longest wait between two
+    marks, the `ready` line the first: a turn that held the loop shows as a long wait from the first turn
+    on (the listings of the built-in hosts are fetched and checked right after `ready`)."""
+    marks = []
+    lines, times = list(p.lines), list(p.times)
+    for i, l in enumerate(lines[:len(times)]):
+        if times[i] > t1:
+            break
+        if not marks and re.search(r"\bready incarnation=", l):
+            marks.append(times[i])
+        elif marks and "test-timer fired" in l:
+            marks.append(times[i])
+    gaps = [b - a for a, b in zip(marks, marks[1:])]
+    return len(marks) - 1 if marks else 0, (max(gaps) if gaps else 99.0)
+
+
+def stalls(w, rt, h, chain, signers, liars):
+    """Step 4 (the docstring)."""
+    stall = StallChain(rt.url)
+    quiet = SilentHost()
+    try:
+        # FL: four lobbies, each listing anchored to a coin the chain source holds back
+        ent = hashlib.sha256(b"disc flood host").digest()
+        sk = host_secret(ent)
+        la = w.args("fl", "host")
+        check(fund(w, rt, la + ["--test-entropy-hex", ent.hex()]), "4: FL's folder made and funded")
+        port = free_port()
+        fl = w.other_host("fl", port, ent)
+        k = fl.wait_for(r"host key=([0-9a-f]{66})", timeout=60)
+        check(k is not None and started(fl), "4: FL starts")
+        sg = Signer(fl, sk)
+        sg.start()
+        signers.append(sg)
+        check(fl.wait_for(r"wallet-coins count=1 ", timeout=60) is not None, "4: FL: its coin found")
+        fkey = pub_hex(sk)
+        tip = int(rt.cli("getblockcount"))
+        coins = []
+        for i in range(4):
+            txid, op = fake_coin(i)
+            (stall.late if i % 2 else stall.never).add(txid)
+            coins.append(txid)
+            q = int.from_bytes(hashlib.sha256(b"disc stall key %d" % i).digest(), "big") % CR.N
+            xq = KR.mul(q)[0].to_bytes(32, "big")
+            if KR.mul(q)[1] % 2:
+                q = CR.N - q
+            fl.send("disc-anchor " + anchor_value(chain, bytes.fromhex(fkey), op, tip + 500, xq, q).hex())
+            check(fl.wait_for(r"disc-anchor result=0", timeout=30, start=0) is not None, "4: FL: anchor %d taken" % i)
+            lt = slice1.Terms(fkey, 3600 + 7 * i, lifetime=144)
+            fl.send(cmd(lobby.OPEN, (12, lt.outer), (14, lt.current), (16, b"\x01")))
+            end = time.time() + 60
+            while fl.count(r"disc-listed") < i + 1 and time.time() < end:
+                time.sleep(0.2)
+        check(fl.count(r"disc-listed") == 4, "4: FL lists four coin-backed lobbies")
+        # a host signs its index once per tip: a block makes FL sign one that names its four listings
+        rt.mine(1)
+        tip1 = int(rt.cli("getblockcount"))
+        check(fl.wait_for(r"disc-index-signed as_of=%d" % tip1, timeout=60, start=0) is not None,
+              "4: FL's index naming its listings is signed")
+
+        # the round's lobby on H, and its three members: mS (the stalled one), m4, m5
+        t2 = slice1.Terms(w.hkey, 1800)
+        w.open(h, t2, listed=0)
+        check(h.wait_for(r"slot-opened scope=%s .*role=host" % t2.tag, timeout=30) is not None, "4: H opens the round's lobby")
+        w.chain_urls["ms"] = stall.url
+        w.api_ports["ms"] = free_port()
+        tick = ("--test-sign-tick-ms", "100")
+        _, flkey, flport, _ = liars["flood"]
+        ms = w.member("ms", "--member-signing", "auto", "--test-timer-ms", "100", *tick,
+                      "--test-disc-builtin", "%s@127.0.0.1:%d" % (pub_hex(host_secret(b"\x51" * 32)), quiet.port),
+                      "--test-disc-builtin", "%s@127.0.0.1:%d" % (fkey, port),
+                      "--test-disc-builtin", "%s@127.0.0.1:%d" % (flkey, flport))
+        m4 = w.member("m4", "--member-signing", "auto", *tick)
+        m5 = w.member("m5", "--member-signing", "auto", *tick)
+        api = Api(w.api_ports["ms"])
+        check(started(ms) and started(m4) and started(m5), "4: mS, m4 and m5 start")
+        check(ms.wait_for(r"interface listening", timeout=30) is not None and api.sign_in(), "4: mS: signed in")
+        t0 = time.time()
+        # the API, every half second, timed
+        lat, stop_ = [], []
+
+        def poll_api():
+            while not stop_:
+                a = time.time()
+                st, _ = api.call("GET", "/lobbies")
+                lat.append((time.time() - a, st))
+                time.sleep(0.5)
+
+        pt = threading.Thread(target=poll_api, daemon=True)
+        pt.start()
+        check(ms.wait_for(r"disc-parked peer=%s result=0" % fkey[:16], timeout=90) is not None,
+              "4: mS takes FL's listings and parks them for their coins")
+        check(ms.wait_for(r"disc-coin-ask id=\d+ ", timeout=60) is not None, "4: mS hands a coin check to its chain worker")
+        # the round, during the stalls
+        for m in (ms, m4, m5):
+            w.join(m, t2)
+        t_join = time.time()
+        # and while the round runs (FL's coins still held), mS's person asks the flooding host again:
+        # a second flood of unasked answers, as large as the first (mS cuts the connection each time)
+        fl_before = ms.count(r"disc-listing peer=%s " % flkey[:16])
+        q1 = api.call("POST", "/discovery/query", {"host": "%s@127.0.0.1:%d" % (flkey, flport)})[0]
+        check(q1 == 202 and fl_before > 0, "4: mS's person asks the flooding host during the round (%s; %d answers of"
+              " its first flood)" % (q1, fl_before))
+        signed = slice1.state(h, t2, "host", slice1.FUNDING, timeout=ROUND_S + 30)
+        took = time.time() - t_join
+        check(signed and took < ROUND_S, "4: the round is signed during the stalls: H reaches Funding %.1f s after the joins"
+              " (bound %d s)" % (took, ROUND_S))
+        check(slice1.has(h, r"sign-begin scope=%s .*members=3" % t2.tag), "4: with mS, m4 and m5")
+        # keep the stalls going past one never-answered check (the program's limit: 3 x 15 s) and the late ones
+        while time.time() - t0 < 110:
+            time.sleep(1)
+        t1 = time.time()
+        stop_.append(1)
+        flood = ms.count(r"disc-listing peer=%s " % flkey[:16])
+        check(flood - fl_before >= fl_before and ms.count(r"disc-listing peer=%s kind=\d+ result=0\b" % flkey[:16]) == 0,
+              "4: mS took a second flood after its query and kept none of it (%d answers before, %d after)"
+              % (fl_before, flood - fl_before))
+        pt.join(5)
+        n, gap = timer_gaps(ms, t1)
+        print("     note: mS's timer fired %d times from its start, longest wait %.2f s" % (n, gap))
+        check(n >= 300 and gap < GAP_S, "4: mS's loop never held from its start: its 100 ms timer's longest wait %.2f s"
+              " (bound %.1f s)" % (gap, GAP_S))
+        slow = max((x for x, _ in lat), default=99.0)
+        check(len(lat) >= 100 and all(st == 200 for _, st in lat) and slow < API_S,
+              "4: mS's GET /lobbies answered %d times, the slowest in %.2f s (bound %.1f s)" % (len(lat), slow, API_S))
+        asks = [(ms.times[i], m.group(1), m.group(2)) for i, l in enumerate(list(ms.lines))
+                for m in [re.search(r"disc-coin-ask id=(\d+) coin=([0-9a-f]{16}):\d+ ", l)] if m]
+        by = {}
+        for at, _, c in asks:
+            by.setdefault(c, []).append(at)
+        spacing = min((b - a for v in by.values() for a, b in zip(v, v[1:])), default=99.0)
+        check(len(by) >= 2 and spacing >= 29.0,
+              "4: no coin asked again within 30 s of its last ask (%d coins, %d asks, closest %.1f s apart)"
+              % (len(by), len(asks), spacing))
+        ids_open, most = set(), 0
+        for i, l in enumerate(list(ms.lines)):
+            m = re.search(r"disc-coin-ask id=(\d+) ", l)
+            if m:
+                ids_open.add(m.group(1))
+            m = re.search(r"disc-coin-answer id=(\d+) ", l)
+            if m:
+                ids_open.discard(m.group(1))
+            most = max(most, len(ids_open))
+        check(most == 1, "4: never two of FL's coins asked at once (at most %d)" % most)
+        check(len(stall.held) >= 2, "4: the chain source held mS's coin checks (%d requests)" % len(stall.held))
+        check(ms.count(r"disc-listing peer=%s kind=2 result=0\b" % fkey[:16]) == 0, "4: none of FL's listings shown")
+    finally:
+        stall.stop()
+        quiet.stop()
 
 
 def run(exe, work, rt):
@@ -348,6 +610,7 @@ def run(exe, work, rt):
         check(not honest(gone), "3: m2 no longer shows the withdrawn lobby", gone)
         check(m2.wait_for(r"disc-listing peer=%s kind=6 result=0\b" % w.hkey[:16], timeout=10) is not None,
               "3: m2 took H's withdrawal")
+        stalls(w, rt, h, chain, signers, liars)
         w.clean("disc")
     finally:
         for s in signers:

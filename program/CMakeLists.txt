@@ -13,6 +13,7 @@ set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c 
                 pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 disc.c        # discovery's glue (disc.h), both roles
+                disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
                 diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
 
 # The commit the program is built from, for the export manifest (12.3). The script is not named build*:
@@ -93,6 +94,16 @@ foreach(variant ${GZP_VARIANTS})
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
 endforeach()
+
+# Discovery in the program and its coin desk (program/disc.c, disc_coins.c; review of #404): disc.c over
+# stand-ins for the transport, the chain adapter and the clock. Its mutants: tools/mutate-discovery.py.
+add_executable(test_disc_program ${CMAKE_SOURCE_DIR}/tests/discovery/test_disc_program.c disc_coins.c)   # disc.c: included by the test
+target_link_libraries(test_disc_program PRIVATE gazpacho_program_test)
+target_compile_options(test_disc_program PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME disc_program COMMAND test_disc_program)
+if(GZ_MEMCHECK)
+  add_test(NAME valgrind_disc_program COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_disc_program>)
+endif()
 
 add_executable(gazpacho main.c)
 target_link_libraries(gazpacho PRIVATE gazpacho_program)

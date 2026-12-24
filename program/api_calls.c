@@ -745,7 +745,7 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         }
         put(&x, 12, key, 33);
         put(&x, 14, addr, strlen(addr));
-        if (c->phase != GZ_API_PHASE_CHECK && gzp_disc_add_host(a->disc, key, addr, 1) == 0)
+        if (c->phase != GZ_API_PHASE_CHECK && gzp_disc_add_host(a->disc, key, addr, 1, 0) == 0)
             gzp_disc_ask_now(a->disc, key);   /* polled, chosen, and asked now (disc.h) */
         return send(a, c, GZ_CMD_LOBBY_QUERY, &x, 0, err);
     case GZ_API_C_JOIN: {

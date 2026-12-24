@@ -54,6 +54,7 @@
 #define GZP_DISC_RENEW      6u     /* blocks before expiry it is renewed */
 #define GZP_DISC_SHOWN      32u    /* listings one GET /lobbies shows */
 #define GZP_DISC_PENDING    12u    /* signatures waiting at once (host) */
+#define GZP_DISC_QUERIED_S  86400u /* a host the person queried is polled for a day after the last query */
 
 /* What the signature port says for one digest. */
 enum { GZP_DISC_SIG_NOT_ENABLED = 0, GZP_DISC_SIG_LATER = 1 };
@@ -80,8 +81,12 @@ void gzp_disc_turn(gzp_disc_t *d, const gzp_view_t *view, void (*changed)(void *
 int gzp_disc_timeout(const gzp_disc_t *d);
 
 /* Member: a host to poll, "key" as 66 hex and "host:port". `chosen`: the
- * person added it (M-2). 0, or -1 (bad key or address, list full). */
-int gzp_disc_add_host(gzp_disc_t *d, const uint8_t key[33], const char *address, int chosen);
+ * person added it (M-2). `permanent`: the built-in list or --disc-host,
+ * polled for as long as the program runs; otherwise (POST
+ * /api/v1/discovery/query) the host is forgotten GZP_DISC_QUERIED_S after
+ * it was last added, once nothing is pending with it (review of #404). 0, or
+ * -1 (bad key or address, list full). */
+int gzp_disc_add_host(gzp_disc_t *d, const uint8_t key[33], const char *address, int chosen, int permanent);
 /* Member: the person asked this (added) host now (POST /api/v1/discovery/query):
  * its index is asked at the next turn, outside DQ2's limits and within the
  * API's own once per 10 s (gz_disc_ask_index_now). */
