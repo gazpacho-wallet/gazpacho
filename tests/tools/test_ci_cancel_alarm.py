@@ -115,6 +115,9 @@ check(triggers(na) == {"workflow_run"}, "nightly-alarm.yml: triggered by workflo
 check(re.search(r"^  workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches: \[main\]\n", na, re.M)
       is not None, "nightly-alarm.yml: only completed runs of CI on main")
 check(re.search(r"^permissions: \{\}$", na, re.M) is not None, "nightly-alarm.yml: no permission at the top")
+check(re.search(r"^concurrency:\n  group: nightly-alarm-\$\{\{ github\.run_id \}\}\n"
+                r"  cancel-in-progress: false\n", na, re.M) is not None,
+      "nightly-alarm.yml: one group per alarm run, never cancelling, so no night's report replaces another")
 nj = jobs(na)
 check(set(nj) == {"report", "issue"}, "nightly-alarm.yml: two jobs, report and issue (%s)" % sorted(nj))
 rp = nj.get("report", "")

@@ -24,8 +24,11 @@ on:
 
 permissions: {}
 
+# One group per alarm run (each completed CI run starts one): GitHub keeps
+# one pending run per group, so a shared group let any later CI completion
+# replace a night's waiting report.
 concurrency:
-  group: nightly-alarm
+  group: nightly-alarm-${{ github.run_id }}
   cancel-in-progress: false
 
 # Every third-party action is pinned to a full commit SHA; the comment names
