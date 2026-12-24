@@ -1120,7 +1120,10 @@ static void test_tx_output(test_state *T) {
   CHECK(!gz_raw_tx_output(raw, sizeof raw, 2, &value, script, sizeof script, &sl)); /* no output 2 */
   CHECK(!gz_raw_tx_output(raw, sizeof raw, 0, &value, script, 33, &sl));            /* Kills c-txout-room. */
   CHECK(gz_raw_tx_output(raw, sizeof raw, 0, &value, script, 34, &sl) && sl == 34); /* Kills c-txout-room-edge. */
-  CHECK(!gz_raw_tx_output(raw, sizeof raw - 30, 1, &value, script, sizeof script, &sl)); /* Kills c-txout-cut. */
+  CHECK(!gz_raw_tx_output(raw, sizeof raw - 30, 1, &value, script, sizeof script, &sl)); /* output 1's value cut */
+  /* output 1's value and length whole, 12 of its 22 script bytes left (the
+   * locktime and 10 script bytes cut off) */
+  CHECK(!gz_raw_tx_output(raw, sizeof raw - 14, 1, &value, script, sizeof script, &sl)); /* Kills c-txout-cut. */
 }
 
 static void test_coin_lookups(test_state *T) {
@@ -1180,9 +1183,28 @@ static void test_coin_lookups(test_state *T) {
   stall(&x, false);
   gz_chainw_stats_get(x.w, &st);
   CHECK(st.coins == 0);
-  CHECK(!take_coin(&x, 200, &ev, 1500)); /* Kills c-coin-reset. */
+  CHECK(!take_coin(&x, 200, &ev, 1500));
   CHECK(gz_chainw_coin(x.w, 301, t->id, 0) == GZ_CHAINW_OK);
   CHECK(take_coin(&x, 301, &ev, LONG_MS) && ev.coin.known);
+  /* a lookup the worker has already taken in, held at the server's status
+   * question: a reset drops it too, and it is never answered */
+  sim_lock(&x.net);
+  x.net.stall_path = "/status";
+  x.net.stall = true;
+  sim_unlock(&x.net);
+  CHECK(gz_chainw_coin(x.w, 400, t->id, 0) == GZ_CHAINW_OK);
+  wait_stalled(&x);
+  sim_lock(&x.net);
+  CHECK(x.net.stalled == 1);
+  sim_unlock(&x.net);
+  (void)gz_chainw_reset(x.w);
+  stall(&x, false);
+  sim_lock(&x.net);
+  x.net.stall_path = NULL;
+  sim_unlock(&x.net);
+  CHECK(!take_coin(&x, 400, &ev, 1500)); /* Kills c-coin-reset. */
+  CHECK(gz_chainw_coin(x.w, 401, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 401, &ev, LONG_MS) && ev.coin.known);
   wx_close(&x);
   /* T only in the mempool (tip 1004): not confirmed, so not known */
   wx_open(&x);
