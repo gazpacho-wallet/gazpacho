@@ -1050,7 +1050,7 @@ jobs:
         with:
           config: msan
       - name: This shard's tests
-        # exit_mutants is not defined in this build (core/exit/CMakeLists.txt):
+        # exit_mutants (its parts exit_mutants_1 to _6) is not defined in this build (core/exit/CMakeLists.txt):
         # under MSan it took 939, 943 and 649 s on the last three green
         # merge-queue runs and timed out at its 1200 s limit in run
         # 49192855795. It runs un-instrumented in "build (OFF)" and
@@ -1072,7 +1072,7 @@ jobs:
       - name: No mutation list runs under MSan
         if: matrix.shard == 0
         run: |
-          if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?$'; then
+          if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?(_[0-9]+)?$'; then
             echo "::error::a mutation list is defined in the MSan build; exclude it (core/exit/CMakeLists.txt)"; exit 1
           fi
       - name: Keep the program tests' logs when a test fails

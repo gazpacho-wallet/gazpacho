@@ -80,6 +80,30 @@ def main():
     ci = open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8").read()
     check("-R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: %d$'" % n in ci,
           "ci.yml's 'exit mutation list ran here' step counts %d parts" % n)
+
+    # ci.yml's MSan guard ("No mutation list runs under MSan") must match every mutation-list test CMake
+    # registers (a test whose command runs a tools/mutate-*.py runner), in one piece or in parts, so a
+    # renamed or split list cannot slip past it; and it must not match the tools' own tests.
+    gm = re.search(r"- name: No mutation list runs under MSan\n(?:.*\n){0,4}?.*ctest --test-dir build -N \| "
+                   r"grep -E '([^']+)'", ci)
+    check(gm is not None, "ci.yml has the MSan mutation-list guard")
+    guard = re.compile(gm.group(1)) if gm else re.compile(r"(?!)")
+    regs = []
+    for d, _, files in os.walk(ROOT):
+        if any(x in d for x in ("/build", "/.git", "/_deps")):
+            continue
+        if "CMakeLists.txt" in files:
+            t = open(os.path.join(d, "CMakeLists.txt"), encoding="utf-8").read()
+            for name, cmd in re.findall(r"add_test\(\s*NAME\s+(\S+)\s+COMMAND\s+([^)]*)\)", t):
+                if re.search(r"tools/mutate-[a-z0-9\-]+\.py", cmd):
+                    regs.append(name)
+    names = sorted({r.replace("${k}", str(k)) for r in regs for k in range(1, n + 1)})
+    check("exit_mutants_1" in names and "exit_mutants_%d" % n in names,
+          "the mutation-list tests are found: %s" % " ".join(names))
+    for t in names + ["exit_mutants", "exit_mutants_12", "keys_mutant", "node_mutants_3"]:
+        check(guard.search("  Test  #417: %s" % t) is not None, "the MSan guard matches %s" % t)
+    for t in ("exit_mutant_parts", "mutant_lists", "mutant_inputs", "node_mutant_shards", "exit_mutants_x"):
+        check(guard.search("  Test  #417: %s" % t) is None, "the MSan guard leaves %s alone" % t)
     if failures:
         print("FAIL: %d checks failed" % len(failures))
         return 1
