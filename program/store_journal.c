@@ -24,6 +24,7 @@
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_request.h"
 #include "gazpacho/layout_tags.h"
 #include "gazpacho/payment.h"
 #include "gazpacho/sparse.h"
@@ -888,8 +889,17 @@ static void dump_money(const gz_record_t *r)
         if (!dump_snap(r, 6, 16, GZ_LAYOUT_CHE, &e, sizeof e)) return;
         printf("journal-chan type=0x%08x channel=", (unsigned)r->type);
         for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
-        printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u\n", flags, (unsigned long long)e.own_n,
-               (unsigned long long)e.own_state.member_balance, (unsigned)e.failed);
+        printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u stopped=%u", flags, (unsigned long long)e.own_n,
+               (unsigned long long)e.own_state.member_balance, (unsigned)e.failed, (unsigned)e.stopped);
+        /* S3-4: the member's closing entries (field 24; exit_request.h), when the record holds them */
+        if (gz_rec_find(r->bytes, 24, &v) == 1) {
+            gz_xq_t q;
+            if (gz_xq_decode(v.data, v.len, &q))
+                printf(" closing=1 origin=%u t_req=%u delivered=%u t_sent=%u", (unsigned)q.origin, (unsigned)q.t_req,
+                       (unsigned)q.delivered, (unsigned)q.t_sent);
+            else printf(" closing=bad");
+        }
+        printf("\n");
         OPENSSL_cleanse(&e, sizeof e);
     } else if ((r->type >> 16) == 0x0006u) {
         gz_pay_persist_t *pp = malloc(sizeof *pp);

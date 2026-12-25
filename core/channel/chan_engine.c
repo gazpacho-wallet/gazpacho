@@ -976,6 +976,7 @@ static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
     }
     if (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > umax) return GZ_CHE_WHY_BUDGET;   /* L6, L7 */
     if (!expiry_ok(e, u)) u->fail_back = 1;                           /* L8: fail back */
+    if (e->env.hold & (GZ_CHE_HOLD_NEW | GZ_CHE_HOLD_RELEASE)) u->fail_back = 1;   /* RULE-CH:HOLD_NEW_FAILS_BACK */
     /* L10: the host's floor on both commitments of the next state; the
      * latest point stands in (the floor does not depend on it) */
     n = e->p.own_n;
@@ -1205,6 +1206,7 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
         if (!g || !expiry_ok(e, a) ||
             (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > gz_che_unprotected_max(e)))
             a->fail_back = 1;
+        if (e->env.hold & GZ_CHE_HOLD_RELEASE) a->fail_back = 1;                    /* RULE-CH:HOLD_RELEASE_FAILS_BACK */
         if (a->fail_back) return GZ_CHE_E_REFUSED;
         /* L9, CH-20 (b): above UNPROTECTED_MAX, every record entry up to
          * now acknowledged by a counting copy first. Both quantities hold
@@ -1489,6 +1491,19 @@ int gz_che_may_close(const gz_che_t *e)
 {
     if (!e) return 0;
     return !e->p.behind || !GZ_CH_RULE(GZ_CH_RULE_BEHIND);
+}
+
+/* CH-21, S3-R2 (docs/SLICE-3-PLAN.md 7.2 rule 3): the member's own close
+ * request is saved. As 12.2's stop, without its save and its message: the
+ * caller's request record carries this state and the caller sends. */
+gz_che_err_t gz_che_closing(gz_che_t *e)
+{
+    if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;                 /* RULE-CH:CLOSING_MEMBER_ONLY */
+    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */
+    e->p.stopped = 1;                                                            /* RULE-CH:CLOSING_STOPS */
+    e->p.reest = 0;
+    scratch_clear(e);
+    return GZ_CHE_OK;
 }
 
 /* Our own per-commitment secret n, if we can say it. */

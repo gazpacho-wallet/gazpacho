@@ -1372,6 +1372,15 @@ static void test_line(gzp_exec_t *ex, char *line)
         gzp_log("test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout, ev.u.chain.confirmations);
         deliver(ex, &ev);
         drain(ex);
+    } else if (!strcmp(w, "chain-unspend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* chain-unspend OUTPOINT_TXID VOUT SPENDER_TXID: the spender reported has left the chain and the
+         * mempools; the outpoint is unspent again (a reorganisation; S3-4) */
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_UNSPENT;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        gzp_log("test-chain-unspend vout=%u", ev.u.chain.outpoint.vout);
+        deliver(ex, &ev);
+        drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
         ev.u.chain.height = (uint32_t)strtoul(a1, NULL, 10);

@@ -23,10 +23,11 @@ set(GZ_NODE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/view.c ${CMAKE_CURRENT_SOURCE_DIR}/api.c ${CMAKE_CURRENT_SOURCE_DIR}/activity.c
   ${CMAKE_CURRENT_SOURCE_DIR}/zbgate.c
   ${CMAKE_CURRENT_SOURCE_DIR}/chanpart.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/leave.c
   PARENT_SCOPE)
 set(GZ_NODE_SOURCES_HERE
   composite.c handoff.c route.c timers.c watches.c nodepart.c test_engine.c test_slot.c lobbyslot.c signslot.c fundslot.c view.c
-  api.c discovery.c exitslot.c closeslot.c activity.c zbgate.c chanpart.c)
+  api.c discovery.c exitslot.c closeslot.c activity.c zbgate.c chanpart.c leave.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")

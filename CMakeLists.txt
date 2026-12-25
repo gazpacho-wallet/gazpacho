@@ -185,6 +185,12 @@ gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)
 target_compile_definitions(test_node_close PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_close PRIVATE secp256k1)
 target_include_directories(test_node_close PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty as the node asks
+# the two cores (core/node/leave.c); and the host's hostile moves through the same wiring (HH-19, HH-20).
+gz_add_test(node_leave tests/node/test_node_leave.c gazpacho_node_test)
+target_include_directories(test_node_leave PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+add_test(NAME hostile_leave COMMAND test_node_leave hostile)
+set_tests_properties(hostile_leave PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)

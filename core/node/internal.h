@@ -34,6 +34,7 @@
 #include "gazpacho/node_exit.h"
 #include "gazpacho/close.h"
 #include "gazpacho/close_member.h"
+#include "leave.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -313,6 +314,9 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
                             (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
 
+/* S3-4: the outputs of a revoked commitment the channel part follows for the watch duty (exit_drain.h): its
+ * to_local, its payment outputs and their second stages. */
+#define CHP_LV_OUTS (1u + 2u * GZ_CH_MAX_HTLC)
 typedef struct {
     int used;
     int active;                     /* bound and its engine set up: messages are taken */
@@ -381,6 +385,24 @@ typedef struct {
     struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
     int gf_raised;                  /* CN-18: gate_failed raised, this run */
     int gf_queued;                  /* CN-18: the leave by the held path queued with the exit slot, this run */
+    /* S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3; leave.h): the member's close request (its saved entries are
+     * channel_status field 24) and what the chain view said of the channel output; on a breach, what it said of
+     * each output of the revoked commitment that a penalty of the file spends (kept past the watch's release, so
+     * a buried penalty stays buried here) */
+    gz_lv_t lv;
+    struct {
+        uint8_t op[36];             /* txid, vout */
+        uint8_t by;                 /* gz_xd_by_t */
+        uint32_t conf;
+    } lv_out[CHP_LV_OUTS];
+    uint32_t lv_n_out;
+    uint64_t lv_line;               /* the last chan-leave line's hash: logged again only when it changes */
+    /* test builds only (CHP_CMD_LEAVE): the towers the channel's blobs were given to (the tower ledger comes
+     * with SL2-B7), the watch disarmed, the stand-in plan's E and the payout that applies */
+    gz_xd_tower_t lv_t_towers[2];
+    uint8_t lv_t_n_towers, lv_t_unarmed;
+    uint32_t lv_t_end;
+    uint64_t lv_t_wait;
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -411,8 +433,15 @@ typedef struct {
 /* The part's worst step, channel and payment paths together (8.3), with a
  * spend record and a channel view per channel (row 234), and CN-18's
  * gate_failed item and line per channel. */
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS)
-#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u)
+/* S3-4: the close request's save, at most CHP_LV_SAVES in one step (a
+ * request accepted on a live connection saves both its entries in one record;
+ * another channel's waits for the next event, frozen meanwhile), and per
+ * channel the close_request, three lines and the view again. */
+#define CHP_LV_SAVES 1u
+#define CHP_LV_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
+#define CHP_LV_STEP_BYTES (CHP_LV_SAVES * CHP_REC_MAX + GZ_NODE_MAX_CHANNELS * 2048u)
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + CHP_LV_STEP_ACTIONS)
+#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + CHP_LV_STEP_BYTES)
 
 /* B9-4 (docs/notes/d2-open.md 4.1; journal.md 9.2): a channel_index
  * reservation, loaded from the journal or put into a batch this run. The
@@ -450,6 +479,8 @@ typedef struct {
     gz_chw_out_t wout;
     gz_ch_tx_t tx[2];               /* scratch: the stand-in leaf */
     gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];   /* scratch: a loaded entry */
+    gz_xd_out_t lv_outs[CHP_LV_OUTS];                /* scratch: a breach's outputs (S3-4) */
+    uint32_t lv_saves;                               /* the close requests' saves of this step (CHP_LV_SAVES) */
     uint8_t rec[CHP_REC_MAX];       /* scratch: one record */
     uint8_t send[8192];             /* scratch: one message's records */
     /* the payment part (SL2-E2b) */
@@ -1300,6 +1331,9 @@ void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32]);
 int gz_xs_gate_failed(gz_node_t *c, const uint8_t scope[32]);
 /* CN-18: 1 when a member's channel in that factory is frozen because the factory failed the gate (chanpart.c). */
 int gz_chp_gate_failed(const gz_node_t *c, const uint8_t scope[32]);
+/* S3-4 (exit.md CH-21, CCL-4; docs/SLICE-3-PLAN.md 7.2): 1 when a member's channel of `scope` holds a saved
+ * close request: close_check answers not ready, no cooperative close starts on it. */
+int gz_chp_closing(const gz_node_t *c, const uint8_t scope[32]);
 /* CN-18: the gate_failed attention item (at_risk, local-api.md 11.4), "att_gf_" and 16 hex digits of the channel id,
  * naming the factory by its view id (its lobby's local id) when one is kept; never the fingerprint. */
 gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
