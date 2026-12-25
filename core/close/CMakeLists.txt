@@ -30,6 +30,13 @@ add_executable(test_close ${PROJECT_SOURCE_DIR}/tests/close/test_close.c)
 target_link_libraries(test_close PRIVATE gazpacho_close gazpacho_tree secp256k1)
 target_compile_options(test_close PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME close_lib COMMAND test_close)
+# spec/safety-rule.md 3b and 3b.1: the register compiled without AX-21, the withheld co-signed close (GZ_AX_TEST_DROP,
+# a test build only): C40 refuses the honest close first. The register's object comes before the libraries.
+add_executable(test_close_ax_drop21 ${PROJECT_SOURCE_DIR}/tests/close/test_close.c ${PROJECT_SOURCE_DIR}/core/gazpacho/autospend.c)
+target_link_libraries(test_close_ax_drop21 PRIVATE gazpacho_close gazpacho_tree secp256k1)
+target_compile_options(test_close_ax_drop21 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_close_ax_drop21 PRIVATE GZ_AX_TEST_DROP=21)
+add_test(NAME ax_drop_close_21 COMMAND test_close_ax_drop21)
 
 # The member's side after its checks (6.1, 6.6, 7, 8): the answer and the pause, the approval, the
 # held close's broadcast and watches, burial and Dead, the replay.
