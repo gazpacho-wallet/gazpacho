@@ -1367,6 +1367,118 @@ static void test_withdrawn_before_signing(void)
     free_all();
 }
 
+/* ---- 19b. the fail-closed gate before balances (second-opinion audit of #382, M-3; exit audit F-cl-1) ---- */
+
+/* The member's node records a balance for the factory (here through the test channel state the M5 gate reads;
+ * in a product build through the channel part): its close view still carries the constants b = 0 and "quiet",
+ * so it answers not ready with reason 9 and says why; the host cancels, proposes nothing, and nobody holds a
+ * signature of a close. The other member, which records nothing, answered ready: the refusal is m1's own. */
+static void test_balance_held_not_ready(void)
+{
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    gz_c_test_channel((gz_node_t *)H[1].n, SCOPE, 1, 5000);
+    size_t m1 = h_mark(&H[1]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(h_said(&H[1], m1, "close-refused-balance-held scope=5c5c5c5c recorded_sat=5000"));
+    CHECK(h_said(&H[1], m1, "close-answer not-ready scope=5c5c5c5c reason=9"));
+    CHECK(h_said(&H[0], 0, "close-cancel scope=5c5c5c5c reason=1"));
+    CHECK(sent_of(0, 0, GZ_KIND_ROUND_PROPOSE) == 0);
+    CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 0 && saved_of(1, GZ_SIGN_REC_EXPOSURE) == 0 && !paused(1));
+    CHECK(NBC == 0);
+    CHECK(h_said(&H[2], 0, "close-answer ready scope=5c5c5c5c"));
+    free_all();
+}
+
+/* The balance appears between the member's ready answer and the signature (round_propose taken up, the nonces
+ * not yet in): at round_all_nonces the member runs C40 again, on the balance as recorded then, and refuses: no
+ * partial signature leaves it, no exposure record, no close; the host cancels with reason 2. */
+static void test_balance_held_before_signing(void)
+{
+    static wmsg_t held[4];
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    CHECK(close_cmd() == GZ_OK);
+    CHECK(pump_holding(GZ_KIND_ROUND_ALL_NONCES, 1, held) == 1);
+    CHECK(sent_of(1, 0, GZ_KIND_ROUND_NONCES) == 1);    /* m1 answered ready and took the proposal up */
+    gz_c_test_channel((gz_node_t *)H[1].n, SCOPE, 1, 1);  /* one satoshi is a balance */
+    size_t m1 = h_mark(&H[1]);
+    deliver(&held[0]);
+    pump();
+    CHECK(sent_of(1, m1, GZ_KIND_ROUND_PARTIAL_SIGS) == 0);
+    CHECK(saved_of(1, GZ_SIGN_REC_EXPOSURE) == 0);
+    CHECK(close_rounds(1, GZ_SIGN_ROUND_UNFINISHED, NULL, NULL) == 0 && !paused(1));
+    CHECK(h_said(&H[0], 0, "close-cancel scope=5c5c5c5c reason=2"));
+    CHECK(NBC == 0);
+    for (uint32_t i = 0; i < NP; i++) CHECK(saved_of(i, GZ_CLOSE_REC_STATUS) == 0);
+    free_all();
+}
+
+/* The same refusal from the channel part's record (what a product build reads): a member channel of this
+ * factory with a balance of 700 sat, planted in the channel part's table. With the channel part's record alone
+ * (the test channel state says nothing) the member answers not ready, reason 9; a channel of another factory,
+ * the host's side of a channel, or an unused entry is not its balance in this factory and does not refuse. */
+static void test_balance_held_channel_part(void)
+{
+    for (int form = 0; form < 4; form++) {
+        world();
+        for (uint32_t i = 0; i < NP; i++) party(i);
+        start_all();
+        for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+        /* this harness runs no channel part: one is planted, holding the one entry and nothing else */
+        static chp_t part;
+        gz_node_t *n = (gz_node_t *)H[1].n;
+        CHECK(!n->chp_on && !n->chp);
+        memset(&part, 0, sizeof part);
+        n->chp = &part;
+        n->chp_on = 1;
+        chp_chan_t *k = &part.ch[0];
+        k->used = form != 3;
+        k->active = 1;
+        k->role = form == 2 ? GZ_CH_SIDE_HOST : GZ_CH_SIDE_MEMBER;
+        memcpy(k->scope, SCOPE, 32);
+        if (form == 1) k->scope[31] ^= 1;
+        k->e.p.own_state.member_balance = 700;
+        size_t m1 = h_mark(&H[1]);
+        CHECK(close_cmd() == GZ_OK);
+        pump();
+        if (form == 0) {
+            CHECK(h_said(&H[1], m1, "close-refused-balance-held scope=5c5c5c5c recorded_sat=700"));
+            CHECK(h_said(&H[1], m1, "close-answer not-ready scope=5c5c5c5c reason=9"));
+            CHECK(sent_of(0, 0, GZ_KIND_ROUND_PROPOSE) == 0 && saved_of(1, GZ_SIGN_REC_EXPOSURE) == 0 && NBC == 0);
+        } else {
+            CHECK(!h_said(&H[1], m1, "close-refused-balance-held"));
+            CHECK(h_said(&H[1], m1, "close-answer ready scope=5c5c5c5c"));
+        }
+        n->chp_on = 0;                               /* the planted part holds nothing to free */
+        n->chp = NULL;
+        free_all();
+    }
+}
+
+/* The control of the two tests above: the same world with a channel recorded at balance 0 signs the close. */
+static void test_balance_zero_signs(void)
+{
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    gz_c_test_channel((gz_node_t *)H[1].n, SCOPE, 1, 0);
+    /* the gate is the member's: a state recorded at the host (which pays from host_record, not from it) refuses nothing */
+    gz_c_test_channel((gz_node_t *)H[0].n, SCOPE, 1, 5000);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(h_said(&H[1], 0, "close-answer ready scope=5c5c5c5c"));
+    CHECK(!h_said(&H[1], 0, "close-refused-balance-held"));
+    CHECK(NBC == NP);                                   /* every party holds the signed close and sent it */
+    free_all();
+}
+
 /* ---- 20. revcl2b M1: the close table (GZ_NODE_CLOSES) is not a cap on the node's factories ----------- */
 
 /* Another factory's scope (as other_basis makes it). */
@@ -2030,6 +2142,10 @@ int main(void)
     test_proposal_not_from_host();
     test_foreign_proposal_keeps_no_pause();
     test_withdrawn_before_signing();
+    test_balance_held_not_ready();
+    test_balance_held_before_signing();
+    test_balance_held_channel_part();
+    test_balance_zero_signs();
     test_member_many_approvals();
     test_host_many_cancels();
     test_host_restart_signing();

@@ -1,0 +1,11 @@
+# The fail-closed gate before balances (second-opinion audit of #382, M-3; exit audit F-cl-1; job fix382m2): the
+# member's close view carries the balance the node records (the channel part's, the leave gate's channel state), and
+# the close library refuses on any (tests/close/close_mutants.d/axfix.txt). Each line drops one source, the host's
+# exemption, the view's field or the line that says why. Format: tests/node/mutants.txt. Killed by test_node_close
+# (test_balance_held_not_ready, _before_signing, _channel_part, test_balance_zero_signs).
+close-balance-view-zero	core/node/closeslot.c	    m->recorded_balance = recorded_balance(c, b);	    m->recorded_balance = 0;
+close-balance-ignores-state	core/node/closeslot.c	    return held > state ? held : state;	    return held;
+close-balance-ignores-chanpart	core/node/closeslot.c	    return held > state ? held : state;	    return state;
+close-balance-smaller-source	core/node/closeslot.c	    return held > state ? held : state;	    return held < state ? held : state;
+close-balance-host-refuses	core/node/closeslot.c	    if (b->host) return 0;\n    held = gz_chp_member_held(c, b->scope);	    held = gz_chp_member_held(c, b->scope);
+close-balance-reason-unsaid	core/node/closeslot.c	    if (!ans.ready && ans.reason == GZ_CLOSE_A_BALANCE_HELD)	    if (0)

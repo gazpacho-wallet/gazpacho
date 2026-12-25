@@ -564,6 +564,23 @@ static int other_round(const gz_node_t *c, const uint8_t scope[32])
 
 static uint32_t node_epoch(const gz_node_t *c) { return c->np.have_epoch ? c->np.epoch : 0; }
 
+/* The balance this node records for itself in the factory of `scope`: the channel part's (the member's balance
+ * and the payments it offered, gz_chp_member_held) and the channel state the leave gate reads
+ * (gz_c_channel_state); the larger of the two, so that either source alone refuses. 0 on the host, whose own
+ * record of each member is host_record's. The fail-closed gate before balances (second-opinion audit of #382,
+ * M-3; of the exit engine, F-cl-1): view_of fills b and channel_quiet with constants, so any balance here
+ * stops the close before a signature. [MILESTONE-ONLY] MT-26: replaced when the close reads b and the quiet
+ * state from the channel and is signed inside the signer (docs/MILESTONE-PLAN.md 3, M5's close gate). */
+static uint64_t recorded_balance(gz_node_t *c, const cl_basis_t *b)
+{
+    int has = 0;
+    uint64_t state = 0, held;
+    if (b->host) return 0;
+    held = gz_chp_member_held(c, b->scope);
+    gz_c_channel_state(c, b->scope, &has, &state);
+    return held > state ? held : state;                                               /* RULE-NODE:CLOSE_BALANCE_HELD */
+}
+
 static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
 {
     cl_basis_t *b = basis_of(c, e);
@@ -584,6 +601,7 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
     m->n_participants = b->n_parts;
     m->me = b->me;
     m->b = 0;                                                                         /* INTERIM (MT-26): no balance */
+    m->recorded_balance = recorded_balance(c, b);   /* a constant b never meets a real balance: C40 refuses first */
     m->exit_feerate = b->rate_floor;
     m->min_tree_feerate = b->rate_floor;
     m->max_feerate = b->rate_ceiling;
@@ -720,8 +738,12 @@ static gz_status_t member_check(gz_node_t *c, const gz_event_t *ev, gz_action_li
 #endif
     if ((n = gz_close_answer_encode(&ans, c->cl->msg + GZ_RMSG_HEADER, sizeof c->cl->msg - GZ_RMSG_HEADER - 66)) == 0)
         return gz_c_bug(c, ENG_EXIT);
-    gz_status_t st = cl_line(c, out, ans.ready ? "close-answer ready" : "close-answer not-ready", b->scope, " reason=",
-                             ans.reason);
+    gz_status_t st = GZ_OK;
+    /* the gate before balances, in words: why this member will sign no close of this factory */
+    if (!ans.ready && ans.reason == GZ_CLOSE_A_BALANCE_HELD)
+        st = cl_line(c, out, "close-refused-balance-held", b->scope, " recorded_sat=", c->cl->view.recorded_balance);
+    if (st == GZ_OK)
+        st = cl_line(c, out, ans.ready ? "close-answer ready" : "close-answer not-ready", b->scope, " reason=", ans.reason);
     if (st != GZ_OK) return st;
     /* a ready answer pauses: the close's tick ends the pause at its time if no proposal comes (record 8) */
     if (ans.ready && (st = timer_arm(c, out)) != GZ_OK) return st;                     /* RULE-NODE:CLOSE_PAUSE_ENDS */
