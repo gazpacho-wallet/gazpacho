@@ -17,7 +17,14 @@
  *     confirmation; an action held with the mode on keeps its
  *     engine.action;
  *   - a slot of passed[] set by a step with the mode off is clear at the
- *     next submit (runner.submit's passed and held).
+ *     next submit (runner.submit's passed and held);
+ *   - an action held and released with the mode off leaves the FIFO's
+ *     head where it was; a confirmation with the mode off clears the cause
+ *     an action released next would be given;
+ *   - an append begun with the mode off and ended or held with it on, no
+ *     call counted since, writes nothing (the summary not cleared then);
+ *   - a submit the runner refused, or with storage broken, holds nothing;
+ *   - the FIFO wraps in place, its kinds kept.
  * Run under valgrind and MemorySanitizer too (no read of a byte never
  * written). */
 #include "diag.h"
@@ -223,6 +230,84 @@ int main(void)
     gzpd_carry(&d, &list, &slots[1]);
     gzpd_submit_end(&d, &list, GZ_OK, 0);
 
+    /* 5. Mode off: a step [SAVE, SET_TIMER], both held; a confirmation and the SAVE released with the mode
+     * off; a refused submit and one with storage broken hold nothing; an append begun off is ended, and
+     * another held and released, after the mode is turned on, nothing counted since. Then, the mode on, the
+     * timer released with no confirmation since the mode was turned on: kind set_timer, no stale cause. */
+    static const gz_action_kind_t k5[] = {GZ_ACTION_SAVE, GZ_ACTION_SET_TIMER};
+    step(2, k5);
+    gzpd_submit_begin(&d);
+    gzpd_submit_end(&d, &list, GZ_OK, 0);
+    CHECK(d.fn == 2);
+    gzpd_confirm(&d, (gz_batch_id_t){1, 2}, 2);
+    {
+        gz_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = GZ_ACTION_SAVE;
+        gzpd_carry(&d, &list, &a);
+        d.carry = (gzd_ref_t){0, 0};
+    }
+    CHECK(d.fn == 1);
+    step(2, k5);
+    gzpd_submit_begin(&d);
+    gzpd_submit_end(&d, &list, GZ_ERR_REFUSED, 0);
+    gzpd_submit_begin(&d);
+    gzpd_submit_end(&d, &list, GZ_OK, 1);
+    CHECK(d.fn == 1);
+    gzpf_summary_begin();
+    mode_on();
+    gzpf_summary_end(GZPF_WITHIN_BATCH, (gzd_ref_t){0, 0});
+    mode_off();
+    gzpf_summary_begin();
+    mode_on();
+    gzpf_summary_hold(GZPF_WITHIN_BATCH);
+    gzpf_summary_release((gzd_ref_t){0, 0});
+    {
+        gz_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = GZ_ACTION_SET_TIMER;
+        gzpd_carry(&d, &list, &a);
+        d.carry = (gzd_ref_t){0, 0};
+    }
+    CHECK(d.fn == 0);
+    mode_off();
+
+    /* 6. The FIFO wraps: with the mode off, rounds of held set_timer actions, each released, until its head
+     * is the last slot; then, the mode on, three SAVEs held (slots last, 0 and 1) and released, each a SAVE. */
+    static const gz_action_kind_t k6[] = {GZ_ACTION_SET_TIMER, GZ_ACTION_SET_TIMER, GZ_ACTION_SET_TIMER,
+                                          GZ_ACTION_SET_TIMER};
+    static const gz_action_kind_t k6on[] = {GZ_ACTION_SAVE, GZ_ACTION_SAVE, GZ_ACTION_SAVE};
+    int rounds = 0;
+    while (d.fh != GZPD_FIFO_MAX - 1 && rounds++ < 2 * GZPD_FIFO_MAX) {
+        size_t n = (GZPD_FIFO_MAX - 1 - d.fh) % 4 ? 1 : 4;
+        step(n, k6);
+        gzpd_submit_begin(&d);
+        gzpd_submit_end(&d, &list, GZ_OK, 0);
+        gzpd_confirm(&d, (gz_batch_id_t){1, 3}, n);
+        for (size_t i = 0; i < n; i++) {
+            gz_action_t a;
+            memset(&a, 0, sizeof a);
+            a.kind = GZ_ACTION_SET_TIMER;
+            gzpd_carry(&d, &list, &a);
+            d.carry = (gzd_ref_t){0, 0};
+        }
+    }
+    CHECK(d.fh == GZPD_FIFO_MAX - 1 && d.fn == 0);
+    mode_on();
+    step(3, k6on);
+    gzpd_submit_begin(&d);
+    gzpd_submit_end(&d, &list, GZ_OK, 0);
+    gzpd_confirm(&d, (gz_batch_id_t){1, 4}, 3);
+    for (int i = 0; i < 3; i++) {
+        gz_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = GZ_ACTION_SAVE;
+        gzpd_carry(&d, &list, &a);
+        d.carry = (gzd_ref_t){0, 0};
+    }
+    CHECK(d.fn == 0 && d.fh == 2);
+    mode_off();
+
     static got_t g;
     gzd_read_stats_t st;
     CHECK(gzd_read(ROOT, CHAIN, VID, DSK, collect, &g, &st) == 0);
@@ -237,14 +322,17 @@ int main(void)
     CHECK(count_type(&g, GZD_T_FILE_OP) == 0);
     CHECK(count_type(&g, GZD_T_JOURNAL_BATCH) == 0);
     CHECK(count_type(&g, GZD_T_TIMER_SET) == 0);
-    /* Two submits: 1 (passed 1, held 1) and 3 (passed 0, held 3). */
-    CHECK(count_type(&g, GZD_T_RUNNER_SUBMIT) == 2);
+    /* Three submits: 1 (passed 1, held 1), 3 (passed 0, held 3) and 6's (passed 0, held 3). */
+    CHECK(count_type(&g, GZD_T_RUNNER_SUBMIT) == 3);
+    CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 2, NULL), "\"passed\":0") &&
+          has(nth(&g, GZD_T_RUNNER_SUBMIT, 2, NULL), "\"held\":3"));
     CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 0, NULL), "\"passed\":1") &&
           has(nth(&g, GZD_T_RUNNER_SUBMIT, 0, NULL), "\"held\":1"));
     CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 1, NULL), "\"passed\":0") &&
           has(nth(&g, GZD_T_RUNNER_SUBMIT, 1, NULL), "\"held\":3"));
-    /* Carries: 1's SEND, then the three released by the confirmation, then 3's three; none a mismatch. */
-    CHECK(count_type(&g, GZD_T_RUNNER_CARRY) == 7);
+    /* Carries: 1's SEND, then the three released by the confirmation, then 3's three, 5's timer and 6's
+     * three SAVEs; none a mismatch. */
+    CHECK(count_type(&g, GZD_T_RUNNER_CARRY) == 11);
     for (int i = 0; i < count_type(&g, GZD_T_RUNNER_CARRY); i++)
         CHECK(has(nth(&g, GZD_T_RUNNER_CARRY, i, NULL), "\"outcome\":\"ok\""));
     /* The first released is 1's SAVE: its engine.action (the second engine.action made). */
@@ -261,6 +349,24 @@ int main(void)
         CHECK(has(g.line[at], "\"action\":0"));
     }
     CHECK(has(nth(&g, GZD_T_RUNNER_CARRY, 3, NULL), "\"kind\":\"set_timer\""));
+    /* 5's timer: its kind, and not caused by 3's confirmation (5's, made with the mode off, cleared it). */
+    nth(&g, GZD_T_RUNNER_CARRY, 7, &at);
+    CHECK(at >= 0 && has(g.line[at], "\"kind\":\"set_timer\""));
+    CHECK(at >= 0 && c_conf >= 0 && g.cause[at] != g.seq[c_conf]);
+    /* 6's three, through the FIFO's wrap: each a SAVE, caused by its own engine.action (6's three, in
+     * order), released after 6's confirmation. */
+    int c6 = -1, na = count_type(&g, GZD_T_ENGINE_ACTION);
+    nth(&g, GZD_T_JOURNAL_CONFIRM, 1, &c6);
+    CHECK(count_type(&g, GZD_T_JOURNAL_CONFIRM) == 2 && c6 >= 0 && na >= 3);
+    for (int k = 8; k <= 10; k++) {
+        int ea = -1;
+        char after[40];
+        nth(&g, GZD_T_RUNNER_CARRY, k, &at);
+        nth(&g, GZD_T_ENGINE_ACTION, na - 3 + (k - 8), &ea);
+        snprintf(after, sizeof after, "\"after\":%llu", c6 >= 0 ? (unsigned long long)g.seq[c6] : 0ULL);
+        CHECK(at >= 0 && ea >= 0 && has(g.line[at], "\"kind\":\"save\"") && has(g.line[at], after) &&
+              g.cause[at] == g.seq[ea]);
+    }
 
     gz_sc_sfree(DSK);
     char cmd[300];

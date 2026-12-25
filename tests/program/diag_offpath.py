@@ -160,19 +160,13 @@ OFF_EXCEPT = {
     # instructions beyond compiled out (gcc 15, clang 21).
     "gzpf_class_of": (40, 0, {"strcmp", "strncmp", "strrchr", "strlen", "memcmp", "bcmp"}),
     # B3, B13 (D-offcost-10): the held-action FIFO is kept with the mode off
-    # (per submit, passed[] cleared and a pass over the step's list; per
-    # action handed over, a search of it), so a mode turned on later in the
-    # run attributes the actions still held. Bounded by GZPD_LIST_MAX.
-    "gzpd_submit_begin": (20, 1, {"memset"}),
-    "gzpd_submit_end": (170, 1, set()),
-    "gzpd_carry": (95, 1, set()),
-    # B18 (D-offcost-10): the append's file.summary, cleared per journal
-    # append with the mode off, and scanned at its end (emit: a pass over the
-    # GZPF__CALLS counts, all 0 with the mode off, before gzd_begin).
-    "gzpf_summary_begin": (80, 2, {"memset", "memcpy"}),
-    "gzpf_summary_end": (55, 1, set()),
-    "gzpf_summary_hold": (95, 1, {"memcpy"}),
-    "gzpf_summary_release": (60, 1, set()),
+    # (per submit, a pass over the step's list, each passed[] mark cleared as
+    # it is read; per action handed over, a search of it), so a mode turned
+    # on later in the run attributes the actions still held. Bounded by
+    # GZPD_LIST_MAX. gzpd_submit_begin and the file summary's hooks clear
+    # nothing with the mode off since D-offm1-1: plain hooks, no exception.
+    "gzpd_submit_end": (135, 1, set()),  # gcc 15 51, clang 21 108 (D-offm1-1)
+    "gzpd_carry": (70, 1, set()),  # gcc 15 51, clang 21 53 (D-offm1-1)
     # Called only with an entry open or act[] set (gzpd_step_end), never on
     # the OFF path; act[]'s clear is sized by act_n, 0 with the mode off.
     "gzpd_step_end_on": (120, 1, {"memset"}),
@@ -200,9 +194,6 @@ OFF_EXCEPT = {
 # exception bounds it.
 HOOK_CALLS = {
     "gzpd_step_end": {"gzpd_step_end_on": "only with an entry open or act[] set, never with the mode off"},
-    "gzpd_program_stop": {"gzpf_summary_release": "once per run, at stop; bounded by its own exception"},
-    "gzpd_journal_start": {"gzpf_summary_release": "once per journal open (per run): a start's summary decided; "
-                                                   "bounded by its own exception"},
     "gzpf_open_class": {"gzpf_class_of": "per open (B18), never per read or write; bounded by its own exception"},
     "gzpd_program_start": {"gzpd_mode_resolve": "once per run: the mode decided (3.1); bounded by its own "
                                                  "exception"},
