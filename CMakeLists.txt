@@ -693,6 +693,13 @@ if(Python3_FOUND)
   # GZ_SIGNING_SECTIONS against test_signing's sections and parts: every section registered once, whole or as
   # its halves
   add_test(NAME signing_sections COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signing_sections.py)
+  # Every mutation tool's build inputs on this configured build (tools/check-mutant-lists.py --build): each
+  # mutant's C file is compiled into a target its tool builds and runs, or into its scratch build; what a tool
+  # links from a build is built by its deep-checks.py preparation; the exit configuration's targets exist
+  add_test(NAME mutant_inputs COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-mutant-lists.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
+  # That check's own tests, on throwaway trees and builds; nothing built
+  add_test(NAME mutant_inputs_check COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_inputs.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built

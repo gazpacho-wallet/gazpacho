@@ -2,7 +2,7 @@
 """Every mutant list, checked in seconds without building anything
 (docs/notes/ci.md, "Mutant lists"; CI job "mutant lists apply").
 
-    python3 -I tools/check-mutant-lists.py [SRC] [--base REV]
+    python3 -I tools/check-mutant-lists.py [SRC] [--base REV] [--build DIR]
 
 SRC is the source tree (default: the tree this file is in). Each mutation
 runner is loaded from SRC as a module, and its own loader reads its list (the
@@ -39,6 +39,13 @@ or the test program of the same name without "_obj", is in TOOLS["exit"]
 with it ends "no-link" and fails the shard (the xso4-* group, test_exit_solo,
 left out when the solo tree's payout procedure was added). Exits 1 on any problem, with every problem printed as
 "PROBLEM <tool> <name>: <file:line>: <why>". Standard library only.
+
+Every tool's build inputs (tool_inputs below): a tool that links a target
+from the build has that target built by its deep-checks.py preparation, and
+every mutant's file is one the tool compiles; with --build DIR (a configured
+build; the ctest mutant_inputs passes its own), also for the tools that
+rebuild CMake targets (node, tree, api, onion, keys, signer), from the build's
+own record of each target's sources and link line.
 
 What this cannot see: whether a mutant is really killed. Neither a new
 mutant's named test, nor an existing mutant's test after a code change, is
@@ -301,7 +308,7 @@ def mentioned(src, files, names):
     return found
 
 
-def check(src, base=None):
+def check(src, base=None, build=None):
     """[(tool, name, where, why)] of every problem, and the summary lines."""
     dc = load_module(os.path.join(src, "tools", "deep-checks.py"), "gz_deep_checks")
     cases = [(t, v["script"], v["list"], v["sep"]) for t, v in dc.TOOLS.items() if v.get("list")] + EXTRA
@@ -385,7 +392,224 @@ def check(src, base=None):
             if not owner:
                 problems.append(("-", "-", p, "a mutant list no runner reads (or tools/check-mutant-lists.py "
                                  "does not know): its mutants never run"))
+    # Every tool's build inputs: what it links from a build is built by its preparation, and every mutant's
+    # file is one the tool compiles (with --build, also for the tools that rebuild CMake targets).
+    problems += tool_inputs(src, dc, cases, lines, build)
     return problems, lines
+
+
+# --- the build inputs of every mutation tool ----------------------------------------------------------
+# A mutant whose file the tool never compiles is never built: it "survives" every run, or (where the tool
+# links a prebuilt test) ends no-link when that test is not built first. #382 found the second kind for the
+# exit tool (exit_prep above); these checks generalise it to every tool of deep-checks.py TOOLS that has a
+# preparation or target list (and close-rules.py).
+#
+# Without a build (the job "mutant lists apply"):
+#   a. a tool that reads a CMake target's link line (CMakeFiles/T.dir/link.txt: its objects and archives) needs
+#      T built by its preparation (deep-checks.py prep: a list holding T, or "full"); one that reads only a
+#      target's flags (flags.make) needs a configured build (prep not None);
+#   b. a tool that compiles a fixed set of sources from its scratch copy (exit, funding, lock, chain-watch,
+#      tower, tower-chan) compiles every mutant's file: a C file of that set, or a header under a folder it
+#      copies.
+# With --build DIR (a configured build: the ctest mutant_inputs):
+#   c. a tool that rebuilds CMake targets (TARGETS: node, tree, api, onion, keys; mutate-signer.py's --target
+#      list) and runs them has every mutant's C file compiled into one of those targets or an archive one of
+#      them links (the build's DependInfo.cmake and link.txt files); one that rebuilds the whole build (s5s6,
+#      lock-program), into some target of it. (net and storage compile source lists of their own: not checked.)
+#   d. every object library and archive the exit configuration (exit_mutants.cfg) links is a target of the
+#      build.
+LINK_READ = re.compile(r'"CMakeFiles",\s*"([\w.+-]+)\.dir",\s*"link\.txt"')
+FLAGS_READ = re.compile(r'"CMakeFiles",\s*"([\w.+-]+)\.dir",\s*"flags\.make"')
+TARGET_TOOLS = ("node", "tree", "api", "onion", "keys", "signer")
+WHOLE_BUILD_TOOLS = ("s5s6", "lock-program")      # they rebuild the whole build for each mutant
+
+
+def headers_under(src, dirs):
+    out = set()
+    for d in dirs:
+        for root, _, files in os.walk(os.path.join(src, d)):
+            out.update(os.path.relpath(os.path.join(root, f), src) for f in files if f.endswith(".h"))
+    return out
+
+
+def scratch_sources(src, tool, mod):
+    """The repository paths `tool` compiles from its scratch copy (C files and the headers it copies), or None
+    for a tool that does not compile a fixed set (it rebuilds CMake targets, or generates its mutants)."""
+    if tool == "exit":
+        d = os.path.join("core", "exit")
+        return {os.path.join(d, f) for f in os.listdir(os.path.join(src, d)) if f.endswith(".c")} | \
+            headers_under(src, [d])
+    if tool == "funding":
+        text = open(mod.__file__, encoding="utf-8").read()
+        m = re.search(r"srcs = \[(.*?)\] \+ OTHER", text, re.S)
+        if not m:
+            raise ValueError("cannot read the sources mutate-funding.py compiles (srcs = [...] + OTHER)")
+        return {os.path.join("core", "funding", f) for f in re.findall(r'"(\w+\.c)"', m.group(1))} | \
+            headers_under(src, ["core/funding"])
+    if tool == "lock":
+        text = open(mod.__file__, encoding="utf-8").read()
+        return {os.path.join("core", "lock", f) for f in re.findall(r'os\.path\.join\(src, "(\w+\.c)"\)', text)} | \
+            headers_under(src, ["core/lock"])
+    if tool == "chain-watch":
+        files = list(mod.LIB) + [t[1] for t in mod.TESTS] + [t[1] for t in getattr(mod, "ESPLORA_TESTS", [])]
+        return {os.path.join("ports", "chain", f) for f in files} | headers_under(src, ["ports/chain"])
+    if tool == "tower":
+        files = list(mod.LIB) + list(mod.MEMBER) + list(mod.LINK) + ["program/tower/twstore.c"] + \
+            [t[1] for t in mod.TESTS]
+        return set(files) | headers_under(src, mod.TREES)
+    if tool == "tower-chan":
+        return {mod.SRC}
+    return None
+
+
+def target_index(build):
+    """{target: its CMakeFiles/T.dir folder} of a configured build."""
+    idx = {}
+    for root, dirs, _ in os.walk(build):
+        if os.path.basename(root) == "CMakeFiles":
+            for d in dirs:
+                if d.endswith(".dir"):
+                    idx.setdefault(d[:-4], os.path.join(root, d))
+            dirs[:] = [d for d in dirs if not d.endswith(".dir")]
+        elif root.endswith(".dir"):
+            dirs[:] = []
+    return idx
+
+
+def target_sources(src, tdir):
+    """The repository paths of the C files a target compiles (its DependInfo.cmake)."""
+    p = os.path.join(tdir, "DependInfo.cmake")
+    if not os.path.exists(p):
+        return set()
+    text = open(p, encoding="utf-8").read()
+    out = set()
+    for f in re.findall(r'^\s*"([^"]+\.c)" "', text, re.M):
+        rel = os.path.relpath(os.path.realpath(f), os.path.realpath(src))
+        if not rel.startswith(".."):
+            out.add(rel)
+    return out
+
+
+def target_compiles(src, idx, target):
+    """Every C file built into `target` or an archive or object library its link line names."""
+    tdir = idx.get(target)
+    if not tdir:
+        return None
+    out = set(target_sources(src, tdir))
+    link = os.path.join(tdir, "link.txt")
+    if os.path.exists(link):
+        for w in open(link, encoding="utf-8").read().split():
+            b = os.path.basename(w)
+            if b.endswith(".a") and b.startswith("lib") and b[3:-2] in idx:
+                out |= target_sources(src, idx[b[3:-2]])
+            elif b.endswith(".o") and ".dir" in w:
+                lib = w.split("CMakeFiles/")[-1].split(".dir/")[0]
+                if lib in idx:
+                    out |= target_sources(src, idx[lib])
+    return out
+
+
+def tool_targets(tool, mod):
+    """The CMake targets a target-rebuilding tool builds and runs."""
+    if tool == "signer":
+        text = open(mod.__file__, encoding="utf-8").read()
+        return sorted(set(re.findall(r'"--target",\s*"([\w.+-]+)"', text)))
+    return list(getattr(mod, "TARGETS", []))
+
+
+def tool_inputs(src, dc, cases, lines, build=None):
+    out = []
+    idx = target_index(build) if build else None
+    if idx and not any(os.path.exists(os.path.join(d, "DependInfo.cmake")) for d in idx.values()):
+        idx = {}   # another generator (Ninja) keeps no DependInfo.cmake: nothing to read the sources from
+    if build and not idx:
+        out.append(("-", "-", build, "--build: no CMake target folders (CMakeFiles/*.dir) here: not a configured "
+                    "build of the Unix Makefiles generator"))
+        idx = None
+    tools = dict(dc.TOOLS)
+    for tool, t in sorted(tools.items()):
+        script = os.path.join(src, t["script"])
+        if not os.path.exists(script):
+            continue
+        text = open(script, encoding="utf-8").read()
+        prep = t.get("prep")
+        n0 = len(out)
+        # a. what the tool reads from the build is built (or configured) by its preparation
+        for tg in sorted(set(LINK_READ.findall(text))):
+            if not (prep == "full" or (isinstance(prep, list) and tg in prep)):
+                out.append((tool, tg, t["script"], "the tool reads %s's link line (its objects and archives) from "
+                            "the build, but tools/deep-checks.py's %s prep (%r) does not build %s: every mutant "
+                            "ends no-link (or the tool stops) in the deep checks" % (tg, tool, prep, tg)))
+        for tg in sorted(set(FLAGS_READ.findall(text)) - set(LINK_READ.findall(text))):
+            if prep is None:
+                out.append((tool, tg, t["script"], "the tool reads %s's flags from a configured build, but "
+                            "tools/deep-checks.py's %s prep is None (nothing configured)" % (tg, tool)))
+        if idx is not None and isinstance(prep, list):
+            for tg in prep:
+                if tg not in idx:
+                    out.append((tool, tg, "tools/deep-checks.py", "the %s prep builds %s, which is no target of "
+                                "this build" % (tool, tg)))
+        # b, c. every mutant's file is compiled by the tool
+        lst = t.get("list")
+        if not lst or not os.path.exists(os.path.join(src, lst)):
+            continue
+        try:
+            argv = [src, src, src] if tool == "s5s6" else []
+            mod = load_module(script, "gz_inputs_" + tool.replace("-", "_"), argv)
+            entries, _ = run_load(tool, mod, src, lst)
+        except (SystemExit, Exception):
+            lines.append("%-14s inputs: its list cannot be read (the problem above)" % tool)
+            continue
+        try:
+            compiled = scratch_sources(src, tool, mod)
+        except (SystemExit, Exception) as e:
+            msg = e.code if isinstance(e, SystemExit) else "%s: %s" % (type(e).__name__, e)
+            out.append((tool, "-", t["script"], "cannot read what the tool compiles: %s" % msg))
+            continue
+        where_of = entry_lines(src, lst, t["sep"])
+        how = "static"
+        if compiled is None and idx is not None and tool in TARGET_TOOLS:
+            targets = tool_targets(tool, mod)
+            compiled, missing = set(), []
+            for tg in targets:
+                c = target_compiles(src, idx, tg)
+                if c is None:
+                    missing.append(tg)
+                else:
+                    compiled |= c
+            for tg in missing:
+                out.append((tool, tg, t["script"], "the tool builds and runs %s, which is no target of this "
+                            "build" % tg))
+            how = "%d targets" % len(targets)
+        elif compiled is None and idx is not None and tool in WHOLE_BUILD_TOOLS:
+            compiled = set()
+            for tdir in idx.values():
+                compiled |= target_sources(src, tdir)
+            how = "the whole build"
+        if compiled is None:
+            lines.append("%-14s inputs: %d problems (its mutants' files: %s)" % (
+                tool, len(out) - n0, "need --build" if tool in TARGET_TOOLS + WHOLE_BUILD_TOOLS else
+                "not checked: it compiles its own source lists"))
+            continue
+        for e in entries:
+            f = os.path.normpath(e[1]) if e[1] else None
+            if f and f not in compiled and (how == "static" or f.endswith(".c")):
+                out.append((tool, e[0], where_of.get(e[0], lst), "%s is not compiled by %s (%s): the mutant is "
+                            "never built, so it can never be killed" % (
+                                f, os.path.basename(t["script"]),
+                                "its scratch build" if how == "static" else "its " + how + " and what they link")))
+        lines.append("%-14s inputs (%s): %d mutants' files compiled, %d problems" % (
+            tool, how, len(entries), len(out) - n0))
+    # d. the exit configuration's object libraries and archives are targets of this build
+    if idx is not None:
+        cml = os.path.join(src, "core", "exit", "CMakeLists.txt")
+        if os.path.exists(cml):
+            m = re.search(r"exit_mutants\.cfg\s+CONTENT\s+\"(.*?)\"\)", open(cml, encoding="utf-8").read(), re.S)
+            for tg in (re.findall(r"\$<TARGET_(?:OBJECTS|LINKER_FILE):([\w.+-]+)>", m.group(1)) if m else []):
+                if tg not in idx and "::" not in tg:
+                    out.append(("exit", tg, "core/exit/CMakeLists.txt", "exit_mutants.cfg links %s, which is no "
+                                "target of this build" % tg))
+    return out
 
 
 def triage_forms(tool):
@@ -443,13 +667,16 @@ def exit_prep(src, dc, lines):
 
 
 def main(argv):
-    args, base = [], None
+    args, base, build = [], None, None
     i = 0
     while i < len(argv):
-        if argv[i] == "--base":
+        if argv[i] in ("--base", "--build"):
             if i + 1 >= len(argv):
                 sys.exit(__doc__)
-            base = argv[i + 1]
+            if argv[i] == "--base":
+                base = argv[i + 1]
+            else:
+                build = os.path.abspath(argv[i + 1])
             i += 2
             continue
         if argv[i].startswith("-"):
@@ -465,7 +692,7 @@ def main(argv):
         except subprocess.CalledProcessError:
             sys.exit("--base %s: no such commit in %s (fetch it first)" % (base, src))
     start = time.time()
-    problems, lines = check(src, base)
+    problems, lines = check(src, base, build)
     for line in lines:
         print(line)
     for tool, name, where, why in problems:
