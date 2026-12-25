@@ -1566,15 +1566,26 @@ jobs:
           if-no-files-found: ignore
 
   # The signer's mutants (signer/tests/mutants.txt and its folder,
-  # tools/mutate-signer.py), in three shards split by measured time
+  # tools/mutate-signer.py), in six shards split by measured time
   # (tools/signer-mutant-weights.json, tools/time_shards.py), exactly as the
   # node mutants above. Not required for merging; "signer mutants" below is.
   # One job of 45 minutes held them until #316 added 77 mutants (333 in all):
   # in its merge-queue run (2026-12-18) the one job had run 232 of them after
-  # 33 minutes and was cancelled at 45. The list then holds about 46 minutes of
+  # 33 minutes and was cancelled at 45. The list then held about 46 minutes of
   # mutants (docs/notes/ci.md, "signer mutants"): three shards of about 16.
+  # By 2026-12-25 it held 480 mutants and 97 minutes: in six green merge-queue
+  # runs the three shards took 22 to 41 minutes (91 % of 45 at worst) and one
+  # was cancelled at 45 in the queue. Measured in those runs (per mutant, from
+  # the logs' time stamps): the slowest runner took 1.25 times the weights,
+  # setup up to 1.9 minutes. Six shards put 16.1 minutes in each: about 22 at
+  # worst (49 %). A mutant with no weight counts as the 95th percentile of the
+  # weights (default_s "p95"). The count is written once, in the matrix below:
+  # the job's name and its shard argument take it from strategy.job-total, the
+  # job "signer mutants" and agent-run.yml read it from the matrix. To change it, edit the
+  # matrix only; `python3 -I tools/mutate-signer.py --plan` names the count to
+  # set. The limit stays 45 minutes.
   signer-mutants-shard:
-    name: signer mutants (shard ${{ matrix.shard }} of 3)
+    name: signer mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1590,7 +1601,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1601,7 +1612,7 @@ jobs:
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "signer mutants", which checks that the shards
         # ran each listed mutant once.
-        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/3 --manifest signer-mutants-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/${{ strategy.job-total }} --manifest signer-mutants-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1686,7 +1697,7 @@ jobs:
           [ -e "$1" ] || { echo "::error::no node mutant manifests"; exit 1; }
           python3 -I tools/mutate-node.py --check-manifests . "$@"
 
-  # The stable name for the three signer mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the signer mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   signer-mutants:
@@ -1735,6 +1746,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            .github/workflows/ci.yml
             tools/mutate-signer.py
             tools/mutant_lists.py
             tools/time_shards.py
@@ -1750,11 +1762,12 @@ jobs:
       - name: Every listed signer mutant ran exactly once
         if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
-        # list at this commit, shards 0 to 2 once each, and between them each
-        # mutant run once (tools/mutate-signer.py --check-manifests). A shard
-        # missing, a mutant run twice or not at all, or a selection that is
-        # not the list fail the check.
+        # list at this commit, as many manifests as the matrix of
+        # signer-mutants-shard has shards, shards 0 to N-1 once each, and
+        # between them each mutant run once (tools/mutate-signer.py
+        # --check-manifests). A shard missing, a mutant run twice or not at
+        # all, or a selection that is not the list fail the check.
         run: |
           set -- manifests/signer-mutants-manifest-*.json
-          [ "$#" = 3 ] && [ -e "$1" ] || { echo "::error::$# signer mutant manifests, want 3"; exit 1; }
+          [ -e "$1" ] || { echo "::error::no signer mutant manifests"; exit 1; }
           python3 -I tools/mutate-signer.py --check-manifests . "$@"

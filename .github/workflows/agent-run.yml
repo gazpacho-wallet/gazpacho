@@ -144,7 +144,13 @@ jobs:
               if nm != list(range(len(nm))): err("ci.yml: the node mutant shards' matrix is not 0 to N-1")
               nn = len(nm)
               jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of %d)" % (i, nn), "node-mutants", shard="%d/%d" % (i, nn)) for i in range(nn)]
-              jobs += [job("signer-mutants-%d" % i, "signer mutants (shard %d of 3)" % i, "signer-mutants", shard="%d/3" % i) for i in range(3)]
+              # The signer mutant shard count, read the same way from the matrix of signer-mutants-shard.
+              blk = ci[ci.index("\n  signer-mutants-shard:\n") + 1:]
+              blk = blk[:re.search(r"\n  [A-Za-z0-9_-]+:\n", blk).start()]
+              sm = [int(x) for x in re.findall(r"\n        shard: \[([0-9, ]*)\]", blk)[0].split(",")]
+              if sm != list(range(len(sm))): err("ci.yml: the signer mutant shards' matrix is not 0 to N-1")
+              sn = len(sm)
+              jobs += [job("signer-mutants-%d" % i, "signer mutants (shard %d of %d)" % (i, sn), "signer-mutants", shard="%d/%d" % (i, sn)) for i in range(sn)]
           elif suite == "mutants":
               if not names: err("suite mutants needs mutant names (suite heavy runs them all)")
               def listed(path):
