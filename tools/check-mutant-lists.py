@@ -85,7 +85,8 @@ NEAR = re.compile(r"^# (?:(?:equivalent|untested) [A-Za-z0-9][\w.+-]*(?:\s|$)|su
 # runner not named reads none. Checked against the runner on every run: the
 # names its loader returns as triaged must be exactly the names of the notes
 # of these forms, or the check stops (teach it the runner's new form).
-READS = {"node": ("equivalent", "untested"), "onion": ("equivalent", "untested"), "tree": ("equivalent",),
+READS = {"node": ("equivalent", "untested"), "onion": ("equivalent", "untested"),
+         "discovery": ("equivalent", "untested"), "tree": ("equivalent",),
          "signer": ("equivalent",), "exit": ("survivor",), "funding": ("survivor",), "lock": ("survivor",),
          "lock-program": ("survivor",), "storage": ("equivalent", "untested")}
 # A record of a mutant deliberately not listed (no runner reads it).
@@ -110,7 +111,7 @@ def run_load(tool, mod, src, lst):
     (name, file from SRC, old, new, nth); nth 0: OLD must occur once."""
     path = os.path.join(src, lst)
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        if tool in ("tree", "node", "signer", "onion", "keys"):
+        if tool in ("tree", "node", "signer", "onion", "discovery", "keys"):
             res = mod.load(path)
         elif tool in ("api", "net", "s5s6", "close"):
             res = mod.load(src)
@@ -168,7 +169,7 @@ def runner_apply(tool, mod, src, entry):
         return "OLD and NEW are the same: the mutant changes nothing"
     count = text.count(old)
     why = "OLD occurs %d times in %s%s" % (count, rel, ", occurrence %d wanted" % nth if nth else ", not once")
-    if tool in ("tree", "node", "onion"):
+    if tool in ("tree", "node", "onion", "discovery"):
         return None if mod.replaced(text, old, new, nth)[0] is not None else why
     if tool in ("signer", "lock-program", "tower-chan"):
         return None if mod.apply(text, old, new, nth) is not None else why
