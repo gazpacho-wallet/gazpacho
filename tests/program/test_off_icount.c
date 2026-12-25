@@ -13,7 +13,7 @@
  *
  * Every event a node is given (but its start) goes through the functions diag_off_icount.py counts
  * (callgrind, collection toggled on them): gzp_off_icount_step, the step as the executor runs it
- * (deliver(): executor.c's own gzp_exec_step_open and gzp_exec_step_close, the step's hooks, around
+ * (deliver(): executor_step.h's gzp_exec_step_open and gzp_exec_step_close, the step's hooks, around
  * gz_node_handle, and the ports' notes inside it), gzp_off_icount_before and _after, the hooks the
  * executor calls around a step (confirm_one, submit, execute_one, timer_set, timer_cancel), called as
  * executor.c calls them, and gzp_off_icount_append, a journal append as do_save makes it (B14, its file
@@ -24,8 +24,8 @@
  *
  * Its controls (diag_off_icount.py --control): OFFICOUNT_PLANT_COST puts a loop of $GZP_ICOUNT_PLANT
  * iterations in the step hook's OFF path (GZPD_TEST_STEP_END_WORK); OFFICOUNT_PLANT_HELPER a call to a
- * helper before the step hook's test of the mode, on one step in 64 (GZPD_TEST_STEP_BEGIN_WORK); both in
- * executor.c's step sites, compiled again for them (off_icount_step.c); OFFICOUNT_PLANT_BEGIN a loop
+ * helper before the step hook's test of the mode, on one step in 64 (GZPD_TEST_STEP_BEGIN_WORK), both in
+ * the step sites as this program inlines them; OFFICOUNT_PLANT_BEGIN a loop
  * of $GZP_ICOUNT_PLANT iterations at the entry of gzd_begin (a link-time wrapper, -Wl,--wrap=gzd_begin).
  * The submit control is this driver linked with its own copy of program/diag_exec.c, compiled with
  * GZPD_TEST_SUBMIT_BEGIN_WORK: gzpd_submit_begin clears passed[] again with the mode off (CMake).
@@ -35,26 +35,38 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(OFFICOUNT_PLANT_COST) || defined(OFFICOUNT_PLANT_BEGIN)
-unsigned off_icount_plant;
+/* In every build, so the programs' data lie alike (a string function's count depends on its operands'
+ * alignment): the begin control must count exactly as the OFF build does. */
+static unsigned off_icount_plant;
+#ifdef OFFICOUNT_PLANT_COST
+#define GZPD_TEST_STEP_END_WORK                                                                                   \
+    do {                                                                                                          \
+        for (unsigned i_ = 0; i_ < off_icount_plant; i_++) __asm__ volatile("" ::: "memory");                     \
+    } while (0)
 #endif
 #ifdef OFFICOUNT_PLANT_HELPER
-unsigned off_icount_helper_n;
+/* On one step in 64: a function compiled out never runs is caught however rarely it runs, and the
+ * control fails on that, not on the step's 1 %. */
+static unsigned off_icount_helper_n;
 void off_icount_planted_helper(void *d);
+#define GZPD_TEST_STEP_BEGIN_WORK                                                                                 \
+    do {                                                                                                          \
+        if ((++off_icount_helper_n & 63) == 0) off_icount_planted_helper(d);                                      \
+    } while (0)
 #endif
 
 #include "diag_exec.h"
 #include "diag_file.h"
-#include "executor.h"
+#include "executor_step.h"
 #include "gzp.h"
 #include "memfs.h"
 #include "store.h"
 
 /* The step is program/executor.c's own: deliver() makes its hooks through gzp_exec_step_open and
- * gzp_exec_step_close, and so does this driver (executor.c stays the one caller of gz_node_handle in the
- * program, tools/check-diag-hooks.py H1, so the call between them is repeated here). diag_off_icount.py
- * checks that the counted step calls those two symbols once each a step and that deliver() makes no
- * other call of the trace between them (D-offm1-3). The ports' notes (port_random, port_clock, port_mono)
+ * gzp_exec_step_close (executor_step.h, one definition, inlined in both), and so does this driver
+ * (executor.c stays the one caller of gz_node_handle in the program, tools/check-diag-hooks.py H1, so the
+ * call between them is repeated here). diag_off_icount.py reads both sources: deliver() makes no other
+ * call of the trace between them, and the counted step calls the same two (D-offm1-3). The ports' notes (port_random, port_clock, port_mono)
  * are repeated below and compared with executor.c's by the same check. */
 
 static inline void port_random_seen(gz_random_purpose_t purpose, uint8_t *out, size_t len)
@@ -342,10 +354,7 @@ int main(int argc, char **argv)
     const char *plant = getenv("GZP_ICOUNT_PLANT");
     uint8_t hk[33], mk[33];
     char payload[32];
-    (void)plant;
-#if defined(OFFICOUNT_PLANT_COST) || defined(OFFICOUNT_PLANT_BEGIN)
     off_icount_plant = plant ? (unsigned)strtoul(plant, NULL, 10) : 0;
-#endif
     if (rounds < 1 || rounds > 10000) {
         printf("usage: %s [ROUNDS 1..10000]\n", argv[0]);
         return 2;
@@ -403,13 +412,7 @@ int main(int argc, char **argv)
         unsigned before = off_icount_begin_calls;
         gzpd_journal_start(&sides[0].dg, 1, 0, 0, 0);
         printf("off_icount: gzd_begin's wrapper ran %u times in the workload, then %u for a boundary hook, its "
-               "loop %u iterations\n", before, off_icount_begin_calls - before,
-#if defined(OFFICOUNT_PLANT_COST) || defined(OFFICOUNT_PLANT_BEGIN)
-               off_icount_plant
-#else
-               0u
-#endif
-        );
+               "loop %u iterations\n", before, off_icount_begin_calls - before, off_icount_plant);
     }
     for (int k = 0; k < 2; k++) h_free(&sides[k].h);
     gz_journal_close(jr);

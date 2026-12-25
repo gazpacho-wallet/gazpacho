@@ -456,7 +456,7 @@ void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t s
     GZD_HOOK_OUT();
     d->in_submit = 0;
     unsigned held = 0;
-    int kept = st == GZ_OK && !storage_broken;
+    size_t fn0 = d->fn;
     /* Every action not handed over at once is held: into the FIFO in list
      * order, as the runner releases them (runner.h), whatever the mode
      * (D-offcost-10). Each slot of passed[] read is cleared here, so it is
@@ -467,8 +467,6 @@ void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t s
             d->passed[i] = 0;
             continue;
         }
-        if (!kept)
-            continue;
         held++;
         if (d->fn < GZPD_FIFO_MAX) {
             size_t at = d->fh + d->fn; /* fh < GZPD_FIFO_MAX and fn < GZPD_FIFO_MAX: one wrap at most */
@@ -478,6 +476,14 @@ void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t s
             d->fifo_kind[at] = (uint8_t)action_index(list->slots[i].kind);
             d->fn++;
         }
+    }
+    /* A refused list, or storage broken, holds nothing: the slots written
+     * above lie past the FIFO's end again (never read), and none is
+     * counted. After the loop, not a test in it (one loop latch, what
+     * program_diag_offpath reads, on every compiler). */
+    if (st != GZ_OK || storage_broken) {
+        d->fn = fn0;
+        held = 0;
     }
     if (d->step.seq && gzd_on())
         submit_entry(d, st, storage_broken, held);

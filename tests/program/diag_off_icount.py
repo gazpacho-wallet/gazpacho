@@ -68,7 +68,7 @@ AROUND_FNS = ("gzp_off_icount_before", "gzp_off_icount_after", "gzp_off_icount_a
 APPEND_FNS = ("gzp_off_icount_append",)
 # L1 (D-offm1-3): the counted step is executor.c's own: deliver() makes the step's hooks through these two
 # functions, and so does the driver; each must run once a step in the counted step.
-STEP_SITES = ("gzp_exec_step_open", "gzp_exec_step_close")
+STEP_SITES = ("gzp_exec_step_open", "gzp_exec_step_close")  # executor_step.h: one definition, inlined
 # The guard's own counting (program/test_work.c: the scope every hook opens in a test build): test builds
 # only, compiled into each test library separately (with and without GZP_DIAG_OUT), so not the same code in
 # the two builds; left out of the gate's totals with what it calls, and printed (D-offreg-7).
@@ -97,21 +97,25 @@ HOOK = re.compile(r"^gzp[dcnfw]_\w+$")
 # compiler's, so they are kept per compiler and major version, like the OFF-path check's bounds
 # (diag_hooks.py OFF_COMPILERS, D-offreg-9): CI's compilers, gcc 13 and clang 18, gate; any other compiler
 # fails, naming this table and printing its measured figures to extend it with. Each ceiling is the
-# compiler's measured figure, rounded up to the next whole instruction, plus 2 (D-offm1-2). Measured on
-# the build server: gcc 15 and clang 21. gcc 13 and clang 18 (CI's) are not installed there: their rows
-# are, for now, the same family's newer row, and the first CI run's printed table confirms or replaces
-# them with their own measured figures by the same rule (D-offm1-2, for the owner).
-_GCC = {"submit": 33, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 11, "batch": 11, "append": 46}
-_CLANG = {"submit": 39, "carry": 38, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
-          "append": 150}
+# compiler's measured figure, rounded up to the next whole instruction, plus 2 (D-offm1-2), on the final
+# code. Measured with gcc 13.4, gcc 15.2, clang 18.1.8 and clang 21.1.8; CI's gcc 13.3 and clang 18.1.3
+# printed the same figures for every group in their first run, before the last change to gzpd_submit_end
+# (one loop on gcc 13's OFF path, D-offm1-7), which moved only the submit group.
 CEILINGS = {
-    ("gcc", 15): _GCC,  # measured: submit 30.79, carry 34, confirm 5, timer 3, other 0, summary 9, batch 9,
-    #                     append 44
-    ("clang", 21): _CLANG,  # measured: submit 36.59, carry 36, confirm 6, timer 4, other 0, summary 12, batch 10,
-    #                         append 148 (the journal table's forwarders evaluate the descriptor's class, an
-    #                         argument, before gzpf_op tests the mode: D-offcost-23)
-    ("gcc", 13): dict(_GCC),  # provisional (D-offm1-2)
-    ("clang", 18): dict(_CLANG),  # provisional (D-offm1-2)
+    # measured: submit 36.99, carry 34, confirm 5, timer 3, other 0, summary 10, batch 9, append 104
+    ("gcc", 13): {"submit": 39, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 12, "batch": 11,
+                  "append": 106},
+    # measured: submit 35.39, carry 34, confirm 5, timer 3, other 0, summary 9, batch 9, append 44
+    ("gcc", 15): {"submit": 38, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 11, "batch": 11,
+                  "append": 46},
+    # measured: submit 38.99, carry 36, confirm 6, timer 4, other 0, summary 12, batch 10, append 148 (the
+    # journal table's forwarders evaluate the descriptor's class, an argument, before gzpf_op tests the
+    # mode: D-offcost-23)
+    ("clang", 18): {"submit": 41, "carry": 38, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
+                    "append": 150},
+    # measured: submit 40.39, carry 36, confirm 6, timer 4, other 0, summary 12, batch 10, append 148
+    ("clang", 21): {"submit": 43, "carry": 38, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
+                    "append": 150},
 }
 
 
@@ -305,16 +309,6 @@ def gate(off, out, what="OFF", compiler=None):
         bad += 1
     else:
         ok(line + " (%d functions)" % len(off["step"]["self"]))
-    # L1 (D-offm1-3): the counted step runs executor.c's own step sites, once each a step, in both builds.
-    for r, who in ((off, what), (out, "compiled out")):
-        n = [r["step"]["calls"].get(f, 0) for f in STEP_SITES]
-        line = ("the counted step of %s runs executor.c's step sites, once each a step (%s: %s calls, %d steps)" %
-                (who, " and ".join(STEP_SITES), " and ".join(str(x) for x in n), steps))
-        if n != [steps] * len(STEP_SITES):
-            fail(line)
-            bad += 1
-        else:
-            ok(line)
     print("dg-t6a in the step, where %s and compiled out differ (every function whose count differs):" % what)
     print("\n".join(breakdown(off["step"], out["step"])), flush=True)
     for region, title in (("around", "the hooks around the step (before it, submit, carry, timers; the append "
@@ -427,11 +421,25 @@ def norm(body):
     return re.sub(r"\s+", "", body or "")
 
 
-def source_check(executor_text, driver_text):
-    """L1 (D-offm1-3), on the sources: deliver() makes the step's hooks through executor.c's step sites, with
-    nothing between them but gz_node_handle and its own bookkeeping, test-build code left out; the driver's
-    counted step makes the same calls; the driver's port notes are executor.c's. Returns failure lines."""
+def source_check(executor_text, driver_text, step_text=None):
+    """L1 (D-offm1-3), on the sources: deliver() makes the step's hooks through the step sites of
+    executor_step.h (one definition each, inlined where called), with nothing between them but gz_node_handle
+    and its own bookkeeping, test-build code left out; the driver's counted step makes the same calls; both
+    sources take the step sites from that header and neither defines its own; the header's sites make the
+    step hooks; the driver's port notes are executor.c's. Returns failure lines."""
     errs = []
+    for who, text in (("executor.c", executor_text), ("the counted driver", driver_text)):
+        if '#include "executor_step.h"' not in text:
+            errs.append("%s takes the step sites from executor_step.h" % who)
+        for f in STEP_SITES:
+            if re.search(r"\b%s\s*\([^;{)]*\)\s*\{" % f, text):
+                errs.append("%s defines no step site of its own (%s)" % (who, f))
+    if step_text is not None:
+        for f, hook in zip(STEP_SITES, ("gzpd_step_begin", "gzpd_step_end")):
+            m = re.search(r"static inline void %s\([^;{]*\)\s*\{" % f, step_text)
+            b = c_body(step_text, m.group(0)) if m else None
+            if b is None or calls_in(b)[:1] != [hook]:
+                errs.append("executor_step.h's %s makes the step hook %s" % (f, hook))
     d = c_body(executor_text, "static void deliver(")
     if d is None:
         return ["executor.c: deliver() not found"]
@@ -471,6 +479,7 @@ def source_check(executor_text, driver_text):
 
 
 GOOD_EXECUTOR = """
+#include "executor_step.h"
 static void port_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {
     gzp_os_random(out, len);
@@ -512,7 +521,19 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
     submit(ex);
 }
 """
+GOOD_STEP = """
+static inline void gzp_exec_step_open(gzpd_exec_t *dg, const gz_event_t *ev)
+{
+    gzpd_step_begin(dg, ev);
+}
+static inline void gzp_exec_step_close(gzpd_exec_t *dg, gz_node_t *node, gz_status_t st,
+                                       const gz_action_list_t *list, int gate)
+{
+    gzpd_step_end(dg, st, list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(node) : 0));
+}
+"""
 GOOD_DRIVER = """
+#include "executor_step.h"
 static inline void port_random_seen(gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {
     gzpd_random(gzpd_current, purpose == GZ_RANDOM_SECRET, len);
@@ -566,12 +587,12 @@ def selftest():
     STEPS = 1000
 
     def build(step, around, append=100000, fns_step=("a",), fns_around=("x",), wl=(200, STEPS, 400, 400),
-              submit=0, sites=STEPS):
+              submit=0):
         def region(total, fns, hooks=None, calls=None):
             return {"total": total + 7, "self": {f: 1 for f in fns}, "guard": 7, "product": total,
                     "hooks": hooks or {}, "calls": calls or {}}
         calls = {"gzpd_submit_begin": 100, "gzpd_carry": 300, "gzpd_confirm": 50, "gzpd_timer": 10}
-        return {"step": region(step, fns_step, calls={f: sites for f in STEP_SITES}),
+        return {"step": region(step, fns_step),
                 "around": region(around, fns_around, {"gzpd_submit_begin": 500 + submit, "gzpd_carry": 900}, calls),
                 "append": region(append, ("j",), {"gzpf_summary_begin": 400, "gzpd_batch": 400, "gzpf_op": 800},
                                  {"gzpf_summary_begin": 400, "gzpd_batch": 400}),
@@ -589,8 +610,7 @@ def selftest():
                  gate(build(100000, 500, submit=1001), out, compiler=TC),
                  gate(build(100000, 500, submit=1000), out, compiler=TC),
                  gate(build(100000, 500), out, compiler=("testcc", 2)),
-                 gate(build(100000, 500, wl=(200, 1001, 400, 400)), out, compiler=TC),
-                 gate(build(100000, 500, sites=STEPS - 1), out, compiler=TC)]
+                 gate(build(100000, 500, wl=(200, 1001, 400, 400)), out, compiler=TC)]
         finally:
             sys.stdout = keep
     del CEILINGS[TC]
@@ -603,7 +623,6 @@ def selftest():
     expect(r[6] == 0, "a hook group exactly at its ceiling passes")
     expect(r[7] == 1, "a compiler with no ceilings fails")
     expect(r[8] == 1, "a different workload fails")
-    expect(r[9] == 1, "a counted step that does not call executor.c's step sites once a step fails (L1)")
     path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "diag_off_icount_selftest.%d" % os.getpid())
     with open(path, "w") as f:
         f.write("version: 1\nevents: Ir\nfl=x.c\nfn=gzp_test_scope_exit\n0 5\ncfn=memcmp\ncalls=1 0\n0 3\n"
@@ -621,8 +640,8 @@ def selftest():
     expect(hooks.get("gzpd_carry") == 14 and ncalls.get("gzpd_us") == 2 and ncalls.get("memset") == 2,
            "a hook's count is its own with what it calls that is neither a hook nor the guard (%s, calls %s)" %
            (hooks, ncalls))
-    expect(source_check(GOOD_EXECUTOR, GOOD_DRIVER) == [], "L1: deliver() and the counted step agree (%s)" %
-           source_check(GOOD_EXECUTOR, GOOD_DRIVER))
+    expect(source_check(GOOD_EXECUTOR, GOOD_DRIVER, GOOD_STEP) == [], "L1: deliver() and the counted step agree "
+           "(%s)" % source_check(GOOD_EXECUTOR, GOOD_DRIVER, GOOD_STEP))
     planted = [
         ("deliver() with a trace call between its step sites",
          GOOD_EXECUTOR.replace("    ex->delivered++;\n",
@@ -642,9 +661,17 @@ def selftest():
         ("executor.c's random note drifted",
          GOOD_EXECUTOR.replace("purpose == GZ_RANDOM_SECRET, len); /* B5 */", "1, len);"), GOOD_DRIVER),
     ]
+    planted += [
+        ("the driver with a step site of its own", GOOD_EXECUTOR,
+         GOOD_DRIVER + "\nstatic inline void gzp_exec_step_open(gzpd_exec_t *dg, const gz_event_t *ev)\n{\n}\n"),
+        ("executor.c not taking the step sites from executor_step.h",
+         GOOD_EXECUTOR.replace('#include "executor_step.h"\n', ""), GOOD_DRIVER),
+    ]
     for what, ex, dr in planted:
-        e = source_check(ex, dr)
+        e = source_check(ex, dr, GOOD_STEP)
         expect(len(e) >= 1, "L1 fails on %s (%s)" % (what, "; ".join(e)))
+    e = source_check(GOOD_EXECUTOR, GOOD_DRIVER, GOOD_STEP.replace("gzpd_step_end(dg", "gzpd_step_end_on(dg"))
+    expect(len(e) >= 1, "L1 fails on executor_step.h's closing site not making the step hook (%s)" % "; ".join(e))
     print("RESULT: %s" % ("FAIL" if bad else "PASS"))
     return 1 if bad else 0
 
@@ -686,7 +713,9 @@ def main():
             ex_text = f.read()
         with open(os.path.join(root, "tests", "program", "test_off_icount.c")) as f:
             dr_text = f.read()
-        errs = source_check(ex_text, dr_text)
+        with open(os.path.join(root, "program", "executor_step.h")) as f:
+            st_text = f.read()
+        errs = source_check(ex_text, dr_text, st_text)
         for e in errs:
             fail("L1 " + e)
         if not errs:

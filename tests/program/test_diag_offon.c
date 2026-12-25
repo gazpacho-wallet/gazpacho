@@ -23,17 +23,22 @@
  *     an action released next would be given;
  *   - an append begun with the mode off and ended or held with it on, no
  *     call counted since, writes nothing (the summary not cleared then);
- *   - a submit the runner refused, or with storage broken, holds nothing;
+ *   - a submit the runner refused, or with storage broken, holds nothing,
+ *     with the mode off and with it on (its entry held 0);
+ *   - a failed step through deliver()'s step sites names its engine's
+ *     error area;
  *   - the FIFO wraps in place, its kinds kept.
  * Run under valgrind and MemorySanitizer too (no read of a byte never
  * written). */
 #include "diag.h"
 #include "diag_exec.h"
 #include "diag_file.h"
+#include "executor_step.h"
 #include "gz_storage_crypto.h"
 #include "gzp.h"
 
 #include "../check.h"
+#include "../node/node_test.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -55,7 +60,7 @@ static int collect(void *ctx, const gzd_entry_t *e)
     got_t *g = ctx;
     if (e->type != GZD_T_FILE_SUMMARY && e->type != GZD_T_RUNNER_SUBMIT && e->type != GZD_T_RUNNER_CARRY &&
         e->type != GZD_T_ENGINE_ACTION && e->type != GZD_T_JOURNAL_CONFIRM && e->type != GZD_T_JOURNAL_BATCH &&
-        e->type != GZD_T_FILE_OP && e->type != GZD_T_TIMER_SET)
+        e->type != GZD_T_FILE_OP && e->type != GZD_T_TIMER_SET && e->type != GZD_T_ENGINE_ERROR)
         return 0;
     CHECK(g->n < MAXE);
     if (g->n >= MAXE)
@@ -306,6 +311,41 @@ int main(void)
         d.carry = (gzd_ref_t){0, 0};
     }
     CHECK(d.fn == 0 && d.fh == 2);
+
+    /* 7. Mode on: a step [SAVE], held; a refused submit and one with storage broken hold nothing (their
+     * entries held 0, the FIFO as it was); then a step through deliver()'s own step sites
+     * (executor_step.h) on a node whose second engine fails with an error area: its engine.error names it. */
+    static const gz_action_kind_t k7[] = {GZ_ACTION_SAVE};
+    step(1, k7); /* one engine.action, the last made */
+    size_t fn7 = d.fn;
+    gzpd_submit_begin(&d);
+    gzpd_submit_end(&d, &list, GZ_ERR_REFUSED, 0);
+    CHECK(d.fn == fn7);
+    gzpd_submit_begin(&d);
+    gzpd_submit_end(&d, &list, GZ_OK, 1);
+    CHECK(d.fn == fn7);
+    {
+        static h_t h;
+        gz_link_t l = h_host_link(3);
+        uint8_t after[4], area[2];
+        h_init(&h, 1, 2);
+        h.mute = 1;
+        CHECK(h_start(&h) == GZ_OK);
+        gz_put_u32(after, 1);
+        gz_put_u16(area, GZ_AREA_TEST2);
+        h_arg_t a[2] = {{10, area, 2}, {12, after, 4}};
+        CHECK(h_cmd(&h, GZ_TE_CMD_FAIL, a, 2) == GZ_OK);
+        gz_action_list_reset(&h.list);
+        gz_event_t ev;
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_PEER_CONNECTED;
+        ev.u.peer.link = l;
+        gzp_exec_step_open(&d, &ev);
+        gz_status_t st = gz_node_handle(h.n, &ev, &h.list);
+        gzp_exec_step_close(&d, h.n, st, &h.list, 0);
+        CHECK(st == GZ_ERR_NO_SPACE && gz_node_error_area(h.n) == GZ_AREA_TEST2);
+        h_free(&h);
+    }
     mode_off();
 
     static got_t g;
@@ -322,8 +362,17 @@ int main(void)
     CHECK(count_type(&g, GZD_T_FILE_OP) == 0);
     CHECK(count_type(&g, GZD_T_JOURNAL_BATCH) == 0);
     CHECK(count_type(&g, GZD_T_TIMER_SET) == 0);
-    /* Three submits: 1 (passed 1, held 1), 3 (passed 0, held 3) and 6's (passed 0, held 3). */
-    CHECK(count_type(&g, GZD_T_RUNNER_SUBMIT) == 3);
+    /* Five submits: 1 (passed 1, held 1), 3 (passed 0, held 3), 6's (passed 0, held 3) and 7's two, refused
+     * and with storage broken (held 0). */
+    CHECK(count_type(&g, GZD_T_RUNNER_SUBMIT) == 5);
+    CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 3, NULL), "\"held\":0") &&
+          has(nth(&g, GZD_T_RUNNER_SUBMIT, 4, NULL), "\"held\":0"));
+    /* 7's failed step: one engine.error, with its engine's area. */
+    {
+        char want[32];
+        snprintf(want, sizeof want, "\"area\":%u", (unsigned)GZ_AREA_TEST2);
+        CHECK(count_type(&g, GZD_T_ENGINE_ERROR) == 1 && has(nth(&g, GZD_T_ENGINE_ERROR, 0, NULL), want));
+    }
     CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 2, NULL), "\"passed\":0") &&
           has(nth(&g, GZD_T_RUNNER_SUBMIT, 2, NULL), "\"held\":3"));
     CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 0, NULL), "\"passed\":1") &&
@@ -354,15 +403,15 @@ int main(void)
     CHECK(at >= 0 && has(g.line[at], "\"kind\":\"set_timer\""));
     CHECK(at >= 0 && c_conf >= 0 && g.cause[at] != g.seq[c_conf]);
     /* 6's three, through the FIFO's wrap: each a SAVE, caused by its own engine.action (6's three, in
-     * order), released after 6's confirmation. */
+     * order, before 7's one), released after 6's confirmation. */
     int c6 = -1, na = count_type(&g, GZD_T_ENGINE_ACTION);
     nth(&g, GZD_T_JOURNAL_CONFIRM, 1, &c6);
-    CHECK(count_type(&g, GZD_T_JOURNAL_CONFIRM) == 2 && c6 >= 0 && na >= 3);
+    CHECK(count_type(&g, GZD_T_JOURNAL_CONFIRM) == 2 && c6 >= 0 && na >= 4);
     for (int k = 8; k <= 10; k++) {
         int ea = -1;
         char after[40];
         nth(&g, GZD_T_RUNNER_CARRY, k, &at);
-        nth(&g, GZD_T_ENGINE_ACTION, na - 3 + (k - 8), &ea);
+        nth(&g, GZD_T_ENGINE_ACTION, na - 4 + (k - 8), &ea);
         snprintf(after, sizeof after, "\"after\":%llu", c6 >= 0 ? (unsigned long long)g.seq[c6] : 0ULL);
         CHECK(at >= 0 && ea >= 0 && has(g.line[at], "\"kind\":\"save\"") && has(g.line[at], after) &&
               g.cause[at] == g.seq[ea]);

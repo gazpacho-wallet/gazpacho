@@ -144,12 +144,6 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex);
 int gzp_exec_wait_version(gzp_exec_t *ex);
 /* After GZP_RUN_STOP, once the connections are closed. */
 void gzp_exec_close_storage(gzp_exec_t *ex);
-/* B1: the step's hook sites deliver() makes around gz_node_handle (executor.c); also DG-T6a's counted step
- * (tests/program/test_off_icount.c). */
-struct gzpd_exec;
-void gzp_exec_step_open(struct gzpd_exec *dg, const gz_event_t *ev);
-void gzp_exec_step_close(struct gzpd_exec *dg, gz_node_t *node, gz_status_t st, const gz_action_list_t *list,
-                         int gate);
 
 /* Tests: 1 if the node's and the signing engine's memory read all zero. */
 int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_zero);

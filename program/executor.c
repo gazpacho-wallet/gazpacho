@@ -42,6 +42,7 @@
 #include "executor.h"
 #include "diag_chain.h"
 #include "diag_exec.h"
+#include "executor_step.h"
 #include "diag_file.h"
 #include "diag_wallet.h"
 #include "test_work.h"
@@ -1014,20 +1015,6 @@ static void keys_command_done(gzp_exec_t *ex, int gate, const uint8_t sc[32], in
     gzp_keys_forget(ex->keys, sc);
     gzp_log("key-scope-closed scope=%02x%02x%02x%02x %s used=%d held=%zu", sc[0], sc[1], sc[2], sc[3],
             gate == 2 ? "join" : "ready", used, gzp_keys_scopes_held(ex->keys));
-}
-
-/* B1: the step's two hook sites, as deliver() makes them around gz_node_handle. Functions of their own so
- * that DG-T6a's instruction count runs these very functions as its step (tests/program/test_off_icount.c,
- * checked by diag_off_icount.py: the counted step calls these symbols, once each a step, and deliver()
- * calls nothing else of the trace between them; D-offm1-3). */
-void gzp_exec_step_open(gzpd_exec_t *dg, const gz_event_t *ev)
-{
-    gzpd_step_begin(dg, ev);
-}
-
-void gzp_exec_step_close(gzpd_exec_t *dg, gz_node_t *node, gz_status_t st, const gz_action_list_t *list, int gate)
-{
-    gzpd_step_end(dg, st, list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(node) : 0));
 }
 
 static void deliver(gzp_exec_t *ex, const gz_event_t *ev)

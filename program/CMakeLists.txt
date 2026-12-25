@@ -225,13 +225,12 @@ endforeach()
 # single-process run of the ping workload (test_off_icount.c), the test build
 # against the build with every hook compiled out. Its controls, OFF side only:
 # a loop in the step hook's OFF path (cost), a helper called before its test
-# of the mode (helper), both planted in a copy of executor.c, whose step
-# sites the step hooks are inlined into (off_icount_step.c), a loop at
-# gzd_begin's entry (begin, a link-time wrapper), the hooks around the step's per-hook ceilings (submit: the driver
-# linked with its own copy of diag_exec.c, where gzpd_submit_begin clears
-# passed[] with the mode off again; the archive's diag_exec.o is then never
-# pulled in), and the same OFF driver with 1040 bytes of code linked before the
-# rest (pad: must count exactly the same). The journal append is counted on
+# of the mode (helper, on one step in 64), a loop at gzd_begin's entry
+# (begin, a link-time wrapper), the hooks around the step's per-hook ceilings
+# (submit: the driver linked with its own copy of diag_exec.c, where
+# gzpd_submit_begin clears passed[] with the mode off again; the archive's
+# diag_exec.o is then never pulled in), and the same OFF driver with 1040
+# bytes of code linked before the rest (pad: must count exactly the same). The journal append is counted on
 # the journal tests' file system in memory (gazpacho_journal_testfs).
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
   set(GZP_ICOUNT_SRC ${CMAKE_SOURCE_DIR}/tests/program/test_off_icount.c)
@@ -245,9 +244,6 @@ if(GZ_DIAG_COMPILED_OUT_VARIANT)
   target_link_libraries(test_program_off_icount_pad PRIVATE gazpacho_program_test)
   foreach(c cost helper begin)
     add_executable(test_program_off_icount_${c} ${GZP_ICOUNT_SRC})
-    if(NOT c STREQUAL "begin")
-      target_sources(test_program_off_icount_${c} PRIVATE ${CMAKE_SOURCE_DIR}/tests/program/off_icount_step.c)
-    endif()
     target_link_libraries(test_program_off_icount_${c} PRIVATE gazpacho_program_test)
   endforeach()
   target_compile_definitions(test_program_off_icount_cost PRIVATE OFFICOUNT_PLANT_COST=1)
