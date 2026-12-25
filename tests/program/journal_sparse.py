@@ -28,8 +28,11 @@ taken past the gate (--test-pay-live), no chain.
    digest the start logs, against this test's own reading of the journal).
    Two payments, exact on all four ends.
 5. A crash after every kind of save a payment makes (each record type the
-   payer and the host wrote in step 4, --test-crash-after-record): the
-   program exits once that batch is durable, restarts, and its restored
+   payer and the host wrote in step 4, --test-crash-after-record, and the
+   status record, which a reconnection that sends something again writes,
+   never a payment: it follows a crash after S2, which cuts an exchange): the
+   program exits 70 once that batch is durable (its line names the batch, the
+   last of its journal), restarts, and its restored
    snapshots are the newest records, sparse ones decoded by this test's own
    decoder (an independent reading of gazpacho/sparse.h). The money stays
    exact: both ends of both channels agree and the total is unchanged.
@@ -83,6 +86,9 @@ EXIT_VERSION = 9                             # program/gzp.h GZP_EXIT_VERSION
 SAME_FILES = ("mark.gzm", "guard.gzg", "change.gzm", "receive.gzm", "keys.gzk", "identity", "watch.gzp", "watch.gzw",
               "watch.gzl", "watch.gzp.newer")
 REC_S3 = 0x08                                # gazpacho/channel_engine.h GZ_CHE_REC_S3
+REC_STATUS = 0x00050014                      # chanpart.c CHP_REC_STATUS: a batch with no S-record
+REC_CUT = 0x0005000a                         # chanpart.c CHP_REC_S2: own_commitment, then the revoke_and_ack
+CRASH_WAIT = 180                             # s: bounds the wait for a crash event (a slow sanitizer build)
 CHE_BEFORE_CE1 = 0x54b92bdf05501937          # gz_che_persist_t's tag before CE-1, the base tag (chanpart.c)
 LEGACY_D = "1,1,1,1"                         # every state GZ_CH_CLAIM_DELAY_LEGACY (gazpacho/channel.h)
 LAYOUT_H = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "gazpacho", "include",
@@ -481,26 +487,56 @@ def run(exe, work, logs, procs):
     state["pb"] = member_proc("payee-5", "payee", skew["payee"])
     now = settled()
     n = 0
-    for f in ("payer", "host"):
-        for t in seen[f]:
-            n += 1
-            key = "pa" if f == "payer" else "hc"
-            marks = (state["pa"].mark(), state["pb"].mark())
-            state[key].stop()
-            crash = ["--test-crash-after-record", "%08x" % t]
-            state[key] = host_proc("host-crash-%08x" % t, crash, port) if f == "host" else \
-                member_proc("payer-crash-%08x" % t, "payer", crash)
-            if f == "host":   # both members back on the restarted host before the payment
-                state["pa"].wait_for(r"connected peer=%s" % peer_id(hkey), start=marks[0], timeout=20)
-                state["pb"].wait_for(r"connected peer=%s" % peer_id(hkey), start=marks[1], timeout=20)
+
+    def crash_at(f, t, name, pay_n):
+        """Restart f to stop once a batch holding a record of type t is durable (--test-crash-after-record),
+        with a payment asked for when pay_n is given; wait for that event, not for a time; then the journal,
+        read after the exit. f must exit 70 (GZP_EXIT_TEST) with the batch it named (its seq) the last in its
+        journal and holding a record of type t: never before that batch is durable, and nothing written after."""
+        key = "pa" if f == "payer" else "hc"
+        marks = (state["pa"].mark(), state["pb"].mark())
+        state[key].stop()
+        crash = ["--test-crash-after-record", "%08x" % t]
+        state[key] = host_proc(name, crash, port) if f == "host" else member_proc(name, "payer", crash)
+        if f == "host":   # both members back on the restarted host before the payment
+            state["pa"].wait_for(r"connected peer=%s" % peer_id(hkey), start=marks[0], timeout=20)
+            state["pb"].wait_for(r"connected peer=%s" % peer_id(hkey), start=marks[1], timeout=20)
+        if pay_n is not None:
             time.sleep(0.5)
             try:
-                pay("5.%d" % n, 300 + n, now, expect=False)
+                pay("5.%d" % pay_n, 300 + pay_n, now, expect=False)
             except (BrokenPipeError, OSError):
                 pass   # it saved that record and stopped before the payment was asked for (a reconnection's save)
-            code = state[key].exit_code(30)
-            check(code == 70, "5: %s exits once a 0x%08x record is durable (exit %s)" % (f, t, code))
-            jj = dump(f)
+        # The event: the program's own line, written once the batch is durable and just before it exits. The
+        # deadline only bounds a run that never gets there; a passing run waits no longer than the event takes.
+        m = state[key].wait_for(r"test-crash after-record type=%08x seq=(\d+)" % t, timeout=CRASH_WAIT)
+        code = state[key].exit_code(30)
+        jj = dump(f)
+        last = [e for e in jj if e[0] == "BTCH"][-1]
+        newest_inc = max(e[1] for e in jj if e[0] == "INCN")
+        check(m is not None and code == 70 and last[1] == newest_inc and last[2] == int(m.group(1)) and
+              any(x == t for x, _ in last[3]),
+              "5: %s exits once a 0x%08x record is durable (exit %s; crash line %s; last batch inc %d of %d, seq %d, "
+              "types %s)" % (f, t, code, m.group(1) if m else None, last[1], newest_inc, last[2],
+                             " ".join("%x" % x for x, _ in last[3])))
+        return jj
+
+    for f in ("payer", "host"):
+        # A status record is written by a reconnection that sends something again (channel.md 9.4; a
+        # stop, a close or a failure too), never by a payment: step 4 holds one only when its stop cut an
+        # exchange, which a slow build does more often. So it is not taken from step 4 but always tested,
+        # on its own event: f first stops after its own commitment is durable and before the revoke_and_ack
+        # that follows it goes out (S2), then restarts to stop after the status record its reconnection
+        # writes, with no payment asked for.
+        for t in [x for x in seen[f] if x != REC_STATUS] + [REC_STATUS]:
+            n += 1
+            name = "%s-crash-%08x" % (f, t)
+            if t == REC_STATUS:
+                crash_at(f, REC_CUT, "%s-cut-%08x" % (f, REC_CUT), n)
+                jj = crash_at(f, t, name, None)
+            else:
+                jj = crash_at(f, t, name, n)
+            key = "pa" if f == "payer" else "hc"
             state[key] = host_proc("host-after-%08x" % t, port=port) if f == "host" else \
                 member_proc("payer-after-%08x" % t, "payer")
             restored(state[key], jj, "%s after a crash at 0x%08x" % (f, t))
@@ -585,9 +621,17 @@ def forged(exe, work, logs, procs, member_args):
             t = int(k[1:])
             if v is None:
                 g.pop(t, None)
+                if t == 10:
+                    # The family label (field 11) is written only beside field 10 (spec/journal.md 9.5).
+                    g.pop(11, None)
             else:
                 g[t] = v
         return g
+    # The control S3 holds penalties (field 10) and, beside them, field 11 = AX-1, the penalty family
+    # (spec/safety-rule.md 3b; spec/journal.md 9.5). Kills ax-j-no-label and ax-j-wrong-label.
+    if not check(10 in f and f.get(11) == b"\x00\x01",
+                 "8: the last S3 holds penalties (field 10) and field 11 = AX-1 (%s)" % (f.get(11),)):
+        return
     sec = f[22]
     flags = struct.unpack(">I", f[4])[0] & ~REC_S3
     not_s3 = with_(f4=struct.pack(">I", flags), f8=None, f10=None, f12=None, f22=None)
@@ -607,7 +651,19 @@ def forged(exe, work, logs, procs, member_args):
         ("not-s3-control", chan_rec_type(flags), not_s3, "start"),
         ("not-s3", chan_rec_type(flags), {**not_s3, 22: sec}, "corrupt"),
         ("odd", 0x0005000c, {**f, 23: b"\x01"}, "start"),
-        ("even", 0x0005000c, {**f, 24: b"\x01"}, "version"),
+        ("even", 0x0005000c, {**f, 24: b"\x01"}, "version24"),
+        # Field 11, the family of field 10's spends (spec/safety-rule.md 3b; journal.md 9.5). Absent alone: a record
+        # written before the register, read as AX-1 (D-lblexc-4); kills ax-j-absent-refused. An unknown or a planned
+        # family (AX-7): another version's record, field 11 named; kills ax-j-unknown-acted and ax-j-version-field.
+        # Another family in code (AX-2), a label of the wrong length, or a label with no field 10 beside it:
+        # corrupt; kills ax-j-corrupt-as-version, ax-j-len and ax-j-orphan.
+        ("label-absent", 0x0005000c, {k: v for k, v in f.items() if k != 11}, "start"),
+        ("label-unknown", 0x0005000c, {**f, 11: b"\x7e\x57"}, "version11"),
+        ("label-planned", 0x0005000c, {**f, 11: b"\x00\x07"}, "version11"),
+        ("label-other-family", 0x0005000c, {**f, 11: b"\x00\x02"}, "corrupt"),
+        ("label-long", 0x0005000c, {**f, 11: b"\x00\x01\x00"}, "corrupt"),
+        ("label-short", 0x0005000c, {**f, 11: b"\x01"}, "corrupt"),
+        ("label-orphan", 0x0005000c, {**with_(f10=None), 11: f[11]}, "corrupt"),
     ]
     for why, typ, rec, want in cases:
         folder = "payer-f-%s" % why
@@ -629,11 +685,13 @@ def forged(exe, work, logs, procs, member_args):
             check(p.find(r"ready incarnation|start-version-mismatch|chan-resumed")[0] is None,
                   "8 %s: not ready, not a version mismatch, nothing resumed" % why)
         else:
-            m = p.wait_for(r"start-version-mismatch record=0x0005000c field=24 ", timeout=30)
+            fld = int(want[len("version"):])
+            m = p.wait_for(r"start-version-mismatch record=0x0005000c field=%d " % fld, timeout=30)
             code = p.stop(30)
             # Kills jw-stop-not-version (this stop lands while the journal's penalties are read).
             check(m is not None and code == EXIT_VERSION,
-                  "8 %s: an unknown even field: version_mismatch naming field 24, exit %d (%s)" % (why, EXIT_VERSION, code))
+                  "8 %s: another version's record: version_mismatch naming field %d, exit %d (%s)"
+                  % (why, fld, EXIT_VERSION, code))
             check(files(dst) == before, "8 %s: nothing touched" % why)
         p.stop()
         shutil.rmtree(dst, ignore_errors=True)

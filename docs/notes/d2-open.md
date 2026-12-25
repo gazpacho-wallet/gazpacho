@@ -428,6 +428,7 @@ T-S asserts at B9b and again at B9c that a host offer is failed back while the g
 | Every balance | **Row 289** (dectrack H4) | FORCE consumed by the node | No balance (DZ-3) |
 | Every balance | **Row 590 (#236, CN-18)** and **D-cn18-6** | Freeze and leave; the UNKNOWN split | No balance; DZ-2 is this note's answer to D-cn18-6. #236 keeps the leave; B9d adds the cause code (DZ-2) |
 | Every balance | **SL2-D3b**, the claim broadcast (row 590 precondition) | Released payments claimed on chain | No balance |
+| Every balance above `UNPROTECTED_MAX` | **D-upcmp-7** [CRITICAL] (`docs/design-2026-12/UPSTREAM-COMPARE.md` X-9, X-10, section 3a; added by #387's fix round 1, tentative) | The member's own `to_local` sweep and its second-stage HTLC output sweeps (signer purpose 0x0612), tested on regtest with exact amounts; SL2-D3a lands with or after them | No balance above the cap |
 | Every balance | **#235, OD-30/OD-37** (idle lock, B0-4/B0-13) | The lock waits for claims | No balance |
 | Section 2 (a new outer term) | **Row 227** (D2B-19, the exception to the frozen proto specs) | Editing `spec/` | As every spec pass since 2026-12-08 |
 | Section 4.2 | **Row 214** (decided) | The payout is never the factory key | — |

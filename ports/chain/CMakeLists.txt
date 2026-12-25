@@ -170,5 +170,7 @@ if(CURL_FOUND)
 endif()
 endif() # GZ_CHAIN_TESTS
 
+# The Electrum-protocol backend (its own directory, its own tests).
+add_subdirectory(electrum)
 # The own-node backend: Bitcoin Core over JSON-RPC (its own directory, its own tests).
 add_subdirectory(ownnode)

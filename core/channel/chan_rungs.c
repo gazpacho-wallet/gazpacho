@@ -3,6 +3,7 @@
  * data only, no key and no signature here (the signer signs: SG-2). Built on
  * tentative owner decisions (2026-12-07); to be compared with the owner's
  * final answers. */
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel.h"
 #include "gazpacho/channel_rules.h"
 
@@ -91,6 +92,7 @@ gz_ch_err_t gz_ch_claim_ladder(const secp256k1_context *ctx, const gz_ch_state_t
                                uint32_t htlc, const uint8_t *payout, size_t payout_len, gz_ch_claim_rung_t *out,
                                uint32_t cap, uint32_t *n)
 {
+    GZ_AX_LABEL(CLAIM);   /* spec/safety-rule.md 3b: AX family CLAIM, created here */
     static const uint8_t zero64[64], zero32[32];
     gz_ch_script_t other;
     gz_ch_claim_rung_t proto;
