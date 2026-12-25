@@ -549,7 +549,7 @@ static void test_sv_needs_tick(void)
     memset(&e->exposed[0], 0, sizeof e->exposed[0]);
     e->exposed[0].round_id[0] = 9;
     e->exposed[0].state = GZ_SIGN_ROUND_UNFINISHED;
-    CHECK(needs_tick(e) == 1);                                    /* Kills core/signing/signing.c:214 return 1;->return 0; */
+    CHECK(needs_tick(e) == 1);                                    /* Kills core/signing/signing.c:214 return 1;->return 0; */ /* Kills core/signing/signing.c:213 !(?=[a-z(])-> */
     e->exposed[0].state = GZ_SIGN_ROUND_LIVE;
     CHECK(needs_tick(e) == 0);                                    /* Kills core/signing/signing.c:214 ==->!= */
     memset(&e->exposed[0], 0, sizeof e->exposed[0]);
@@ -895,8 +895,8 @@ static void test_sv_ceilings(void)
     last->n_signers = GZ_SIGN_MAX_SIGNERS;
     for (int s = 0; s < GZ_SIGN_MAX_SIGNERS; s++) last->signers[s] = (uint8_t)s;
     /* under ASan+UBSan: */
-    keep_round(e, &r);                                             /* Kills core/signing/signing.c:790 (?<![<>=!-])<(?![<=])-><= */
-    CHECK(old->used && old->seq == 999 && old->id[0] == 0x99);
+    keep_round(e, &r);
+    CHECK(old->used && old->seq == 999 && old->id[0] == 0x99);     /* Kills core/signing/signing.c:790 (?<![<>=!-])<(?![<=])-><= */
     CHECK(old->answered == 0 && !gz_pset_has(&old->acked, 3) && !gz_pset_has(&old->excused, 2));   /* Kills core/signing/signing.c:795 delete */
     CHECK(old->tiers_done == (1u << (GZ_SIGN_MAX_TIERS - 1)) - 1);   /* Kills core/signing/signing.c:803 (?<![<>=!-])<(?![<=])-><= */
     CHECK(old->n_participants == GZ_SIGN_MAX_PARTICIPANTS && old->ckeys[GZ_SIGN_MAX_PARTICIPANTS - 1][0] == GZ_SIGN_MAX_PARTICIPANTS);   /* Kills core/signing/signing.c:802 (?<![<>=!-])<(?![<=])-><= */
@@ -2356,10 +2356,12 @@ static void test_sv_replay_round_records(void)
             free(l);
         }
     }
-    /* round_started of another round id than the saved proposal's: refused */
+    /* round_started of another round id than the saved proposal's, as the journal's last record: refused (by
+     * replay, or by the resume for the proposal left without its round_started; the record's own refusal is
+     * test_sv_replay_other_started_same_batch's) */
     n = sv_rec_edit(0, &h.p[1].recs[ms0], T_STARTED, NFIELDS(T_STARTED), 0, other, 32, 0);
     CHECK(n && sv_restart_edit(&h, 1, ms0, NULL, 0, (size_t)ms0 + 1) == GZ_OK);
-    CHECK(sv_restart_edit(&h, 1, ms0, sv_rb[0], n, (size_t)ms0 + 1) != GZ_OK);   /* Kills core/signing/signing.c:3146 return 0;->return 1; */
+    CHECK(sv_restart_edit(&h, 1, ms0, sv_rb[0], n, (size_t)ms0 + 1) != GZ_OK);
     /* round_started naming another output of the funding transaction: refused (the whole journal after it) */
     f = sv_rec_field(&h.p[1].recs[ms0], T_STARTED, NFIELDS(T_STARTED), 1, &fl);
     CHECK(f && fl == 36);

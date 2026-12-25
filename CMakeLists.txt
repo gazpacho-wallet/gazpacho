@@ -832,7 +832,10 @@ target_include_directories(test_signing_wb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/c
                            ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
 target_link_libraries(test_signing_wb PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_signing_wb PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
-add_test(NAME signing_wb COMMAND test_signing_wb)
+# Two entries, so that neither nears its time limit (under valgrind the whole program was projected at about 1,470 s):
+# the checks of the surviving mutants (tests/signing/wb_survivors*.h), and the rest.
+add_test(NAME signing_wb COMMAND test_signing_wb main)
+add_test(NAME signing_wb_survivors COMMAND test_signing_wb survivors)
 
 # The cooperative close's round (purpose 4, spec/close.md 6.3 to 6.6) through the engine, white-box as
 # above, with the close library's member checks (core/close) as the builder and the at-signing hook.

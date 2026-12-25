@@ -1018,6 +1018,38 @@ static void test_sv_close_c10_slots(void)
     }
 }
 
+/* The close's C10 guard over the exposure entries (RULE:CLOSE_C10_EXPOSED) matches the funding outpoint whole:
+ * an unresolved creation entry on another transaction's output of the same index, or on another output of the
+ * same transaction, does not hold the close back; the control: the same outpoint refuses it busy (6). */
+static void test_sv_close_c10_outpoint_whole(void)
+{
+    for (int k = 0; k < 3; k++) {
+        harness_t h;
+        uint64_t zero[CM] = {0};
+        c_world(zero, 0);
+        c_init(&h);
+        CHECK(c_begin(&h, 1) == GZ_OK);
+        gz_sign_t *e = h.p[1].e;
+        const gz_sign_round_t *hr = c_round(&h, 0, 1);
+        size_t n = e->n_exposures;
+        CHECK(hr && n < GZ_SIGN_MAX_EXPOSURES);
+        if (!hr || n >= GZ_SIGN_MAX_EXPOSURES) { h_free(&h); continue; }
+        gz_sign_exposed_t *x = &e->exposed[n];
+        memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+        x->state = GZ_SIGN_ROUND_UNFINISHED; x->purpose = GZ_SIGN_PURPOSE_CREATION; memset(x->round_id, 0x73, 32);
+        memcpy(e->exposures[n].funding.txid, hr->def.funding_txid, 32); e->exposures[n].funding.vout = hr->def.funding_vout;
+        if (k == 0) e->exposures[n].funding.txid[5] ^= 1;               /* another transaction, the same index */
+        if (k == 1) e->exposures[n].funding.vout ^= 1;                  /* the same transaction, another output */
+        e->n_exposures = n + 1;
+        h_flush(&h, 100000);
+        if (k < 2) CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1215 \|\|->&& */
+        else CHECK(last_abort(&h, 1) == 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+        memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+        e->n_exposures = n;
+        h_free(&h);
+    }
+}
+
 /* Restarts at the journal points (close.md 6.4):
  * MJ1, after the nonce and before the partial signature: the secret nonce is memory only, so the
  *   restarted member never signs that round (reason 3) and the attempt fails; nothing is held.
@@ -1328,6 +1360,7 @@ int main(void)
     test_unheld_prior_busy();
     test_sv_close_prior_bounds();
     test_sv_close_c10_slots();
+    test_sv_close_c10_outpoint_whole();
     test_restart_j1();
     test_restart_j2();
     test_host_restart_done();
