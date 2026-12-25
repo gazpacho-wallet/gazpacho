@@ -737,6 +737,13 @@ static void test_tx_reader_survivors(void)
         CHECK(gz_sign_tx_parse(tx, cut + 38, &t) && t.witness_len == 32);   /* the control */
         memcpy(tx + cut + 1, wrap, sizeof wrap);
         CHECK(gz_sign_tx_parse(tx, cut + 1, &t) == 0);                /* Kills core/signing/sign_tx.c:85 >=->> */
+        /* A witness of one item counted as 2 (or 0): not the one key-path signature this reader takes. */
+        tx[cut] = 1; tx[cut + 1] = 32; fill(tx + cut + 2, 32, 0x77); memset(tx + cut + 34, 0, 4);
+        CHECK(gz_sign_tx_parse(tx, cut + 38, &t));                      /* the control */
+        tx[cut] = 2;
+        CHECK(gz_sign_tx_parse(tx, cut + 38, &t) == 0);                 /* Kills core/signing/sign_tx.c:123 \|\|->&& */
+        tx[cut] = 0;
+        CHECK(gz_sign_tx_parse(tx, cut + 38, &t) == 0);
     }
 }
 

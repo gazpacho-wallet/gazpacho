@@ -826,6 +826,58 @@ static void test_silent_then_identical_retry(void)
     h_free(&h);
 }
 
+/* RULE:CLOSE_PRIOR_LIST, which earlier attempts the builder is handed (CCL-12, close.md 6.5): every one that
+ * may hold this member's partial signature, and no other. (1) Attempt 1 with the members' partial signatures
+ * out and its result withheld: still Active, it is handed over with attempt 2. (2) Attempt 1 still in its nonce
+ * step (Active, no partial out): attempt 2 is handed nothing. The host's attempt 1 fails at its own deadline
+ * while the members, untouched by time, hold theirs as they were. (test_silent_then_identical_retry has the
+ * Unfinished case.) */
+static void test_prior_list_active(void)
+{
+    static const char *const how[2] = {"partials out", "nonce step"};
+    for (int k = 0; k < 2; k++) {
+        harness_t h;
+        uint64_t b[CM] = {1000, 2000, 0};
+        c_world(b, 1);
+        c_init(&h);
+        CHECK(c_begin(&h, 1) == GZ_OK);
+        h.drop_to = 0;
+        for (size_t guard = 0; h.nq && guard < 100000; guard++) {
+            uint8_t kind = h_kind_of(h.q[0].b, h.q[0].len);
+            int keep = k == 0 ? !(h.q[0].from == 0 && (kind == GZ_SIGN_MSG_RESULT || kind == GZ_SIGN_MSG_COMPLETE))
+                              : (h.q[0].from == 0 && kind == GZ_SIGN_MSG_PROPOSE);
+            if (keep) h_deliver(&h, 0, 0); else h_drop_msg(&h, 0);
+        }
+        for (uint32_t g = 1; g < CP; g++) {
+            gz_sign_round_t *r = c_round(&h, g, 1);
+            CHECK(r && r->state == GZ_SIGN_ROUND_ACTIVE && r->ever_partial == (k == 0));
+        }
+        for (int t = 0; t < 200 && c_round(&h, 0, 1) && c_round(&h, 0, 1)->state == GZ_SIGN_ROUND_ACTIVE; t++) {
+            h_tick(&h, 0);
+            while (h.nq) h_drop_msg(&h, 0);
+        }
+        CHECK(c_round(&h, 0, 1) && c_round(&h, 0, 1)->state != GZ_SIGN_ROUND_ACTIVE);
+        for (uint32_t g = 1; g < CP; g++) V[g].last_n_prior = 99;
+        CHECK(c_begin(&h, 2) == GZ_OK);
+        for (size_t guard = 0; h.nq && guard < 100000; guard++) {
+            if (h.q[0].from == 0 && h_kind_of(h.q[0].b, h.q[0].len) == GZ_SIGN_MSG_PROPOSE) h_deliver(&h, 0, 0);
+            else h_drop_msg(&h, 0);
+        }
+        for (uint32_t g = 1; g < CP; g++) {
+            gz_sign_round_t *r1 = c_round(&h, g, 1);
+            if (k == 0) {
+                CHECK(V[g].last_n_prior == 1 && r1 && V[g].prior0_len == r1->def.items[0].tx_len &&
+                      memcmp(V[g].prior0, gz_sign_item_tx(&r1->def, 0), V[g].prior0_len) == 0);   /* Kills core/signing/signing.c:1166 ==->!= */ /* Kills core/signing/signing.c:1166 !(?=[a-z(])-> */
+            } else {
+                CHECK(V[g].last_n_prior == 0);                           /* Kills core/signing/signing.c:1166 &&->|| */
+            }
+            CHECK(c_round(&h, g, 2) != NULL);
+            if (V[g].last_n_prior != (k == 0 ? 1u : 0u)) printf("  %s: member %u handed %zu earlier attempts\n", how[k], (unsigned)g, V[g].last_n_prior);
+        }
+        h_free(&h);
+    }
+}
+
 /* A round of a member that released its partial signature and then left memory (evicted, or
  * restarted before the result) cannot be compared with a new attempt: the new attempt is refused
  * with busy (6) until it is resolved (RULE:CLOSE_PRIOR_UNHELD). */
@@ -1165,6 +1217,7 @@ int main(void)
     test_no_hook_at_signing(0);
     test_no_hook_at_signing(1);
     test_silent_then_identical_retry();
+    test_prior_list_active();
     test_unheld_prior_busy();
     test_restart_j1();
     test_restart_j2();

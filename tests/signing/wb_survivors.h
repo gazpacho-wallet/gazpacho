@@ -302,6 +302,76 @@ static void test_sv_build_inputs(void)
     h_free(&h);
 }
 
+/* gz_sign_round_id (public; the signer computes it too, signer/round.c) hashes each item's spent outpoint, all
+ * zero for an item whose transaction does not parse: never the item before it's. An item made unparsable (its
+ * length cut) gives the same identifier as the same item with a transaction that spends the zero outpoint, and
+ * gz_sign_item_set_tx refuses an index past the items (the definition untouched). */
+static void test_sv_round_id_spent(void)
+{
+    harness_t h;
+    static gz_sign_def_t dd;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    const gz_sign_round_t *r = h_newest(&h, 0);
+    CHECK(r && r->def.n_items >= 2);
+    if (r && r->def.n_items >= 2) {
+        uint8_t id0[32], ida[32], idb[32], hr[32];
+        const uint8_t (*dg)[32] = (const uint8_t (*)[32])r->digest, (*tw)[32] = (const uint8_t (*)[32])r->tweak;
+        memset(hr, 9, 32);
+        dd = r->def;
+        uint8_t *tx1 = gz_sign_item_txw(&dd, 1);
+        uint32_t len1 = dd.items[1].tx_len;
+        CHECK(len1 > 41 && tx1[4] == 1 && tx1[5 + 36] == 0);           /* one input, no witness, an empty script */
+        gz_sign_round_id(&dd, dg, tw, hr, id0);
+        dd.items[1].tx_len = 5;                                         /* item 1 does not parse */
+        gz_sign_round_id(&dd, dg, tw, hr, ida);
+        dd.items[1].tx_len = len1;
+        memset(tx1 + 5, 0, 36);                                         /* item 1 spends the zero outpoint */
+        gz_sign_round_id(&dd, dg, tw, hr, idb);
+        CHECK(memcmp(ida, idb, 32) == 0);                                /* Kills core/signing/signing.c:567 delete */
+        CHECK(memcmp(id0, idb, 32) != 0);                                /* the control: the outpoint is hashed */
+        /* an index past the items: refused, nothing written */
+        dd = r->def;
+        uint32_t used = dd.tx_used;
+        CHECK(gz_sign_item_set_tx(&dd, GZ_SIGN_MAX_ITEMS, tx1, 60) == 0 && dd.tx_used == used);   /* Kills core/signing/signing.c:419 >=->> */
+        CHECK(gz_sign_item_set_tx(&dd, GZ_SIGN_MAX_ITEMS - 1, gz_sign_item_tx(&r->def, 0), r->def.items[0].tx_len) == 1);   /* the control */
+    }
+    h_free(&h);
+}
+
+/* S6 (RULE:S2_KNOWN_ROUND): other bytes for a round already known, under the host's valid signature, are
+ * evidence of the host signing two proposals: the round is marked and the counter counts it once, however
+ * often it comes. The second proposal: the first with an unknown odd record before its signature (messages.md
+ * 4.2, skipped by readers), signed again by the host (world.h's w_pad). */
+static void test_sv_evidence_once(void)
+{
+    harness_t h;
+    static uint8_t prop[GZ_SIGN_MAX_PROPOSAL], other[GZ_SIGN_MAX_PROPOSAL + 64];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    long pi = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
+    CHECK(pi >= 0 && h.q[pi].len <= sizeof prop);
+    if (pi >= 0 && h.q[pi].len <= sizeof prop) {
+        size_t n = h.q[pi].len;
+        memcpy(prop, h.q[pi].b, n);
+        h_deliver(&h, (size_t)pi, 0);
+        gz_sign_t *e = h.p[1].e;
+        const gz_sign_round_t *r = h_newest(&h, 1);
+        uint64_t ev0 = e->counters[GZ_SIGN_COUNT_EVIDENCE];
+        CHECK(r && !r->evidence);
+        h_inject(&h, 0, 1, prop, n);                                    /* the same bytes again: no evidence */
+        CHECK(r && !r->evidence && e->counters[GZ_SIGN_COUNT_EVIDENCE] == ev0);
+        size_t m = w_pad(prop, n, 8, 0, other);
+        CHECK(m == n + 10 && memcmp(other, prop, 40) == 0);
+        h_inject(&h, 0, 1, other, m);
+        CHECK(r && r->evidence && e->counters[GZ_SIGN_COUNT_EVIDENCE] == ev0 + 1);   /* Kills core/signing/signing.c:1757 !(?=[a-z(])-> */
+        h_inject(&h, 0, 1, other, m);                                   /* again: counted once */
+        CHECK(e->counters[GZ_SIGN_COUNT_EVIDENCE] == ev0 + 1);          /* Kills core/signing/signing.c:1758 delete */
+        CHECK(r && r->state == GZ_SIGN_ROUND_ACTIVE);
+    }
+    h_free(&h);
+}
+
 /* An error leaves the action list exactly as it was: a member's start that must answer a round restarted in
  * its nonce step (an abort, RULE:RESTART_ANSWERS_ABORT) into a list with no room; the host's member_left
  * that fails the round into the same. */
@@ -446,6 +516,8 @@ static void test_wb_survivors(void)
     test_sv_supersede_other_tree();
     test_sv_nonces_due_one_tick();
     test_sv_build_inputs();
+    test_sv_round_id_spent();
+    test_sv_evidence_once();
     test_sv_error_keeps_list();
     test_sv_definition();
     test_sv_needs_tick();
