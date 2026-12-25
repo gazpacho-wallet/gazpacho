@@ -416,11 +416,21 @@ def check(src, base=None, build=None):
 #      list) and runs them has every mutant's C file compiled into one of those targets or an archive one of
 #      them links (the build's DependInfo.cmake and link.txt files); one that rebuilds the whole build (s5s6,
 #      lock-program), into some target of it. (net and storage compile source lists of their own: not checked.)
+#      A target the tool builds only on some hosts (HOST_TARGETS: test_signer_ctime, where valgrind's headers
+#      are) is required where the build's CMakeCache.txt says this is such a host, and not checked elsewhere.
 #   d. every object library and archive the exit configuration (exit_mutants.cfg) links is a target of the
 #      build.
 LINK_READ = re.compile(r'"CMakeFiles",\s*"([\w.+-]+)\.dir",\s*"link\.txt"')
 FLAGS_READ = re.compile(r'"CMakeFiles",\s*"([\w.+-]+)\.dir",\s*"flags\.make"')
 TARGET_TOOLS = ("node", "tree", "api", "onion", "keys", "signer")
+# A target a tool builds only on some hosts, with the CMake cache entry that says whether this build is one:
+# mutate-signer.py builds and runs test_signer_ctime only where valgrind and its headers are (CI's signer mutant
+# jobs install valgrind), and signer/CMakeLists.txt defines it only where valgrind/memcheck.h is. Where the entry
+# is true the target must exist like any other; where it is false the tool would not build it either, so this
+# build does not judge it (CI's clang and MSan builds have no valgrind); a cache without the entry is a problem.
+# host_targets_static() checks that the tool and the CMakeLists.txt still hold that condition.
+HOST_TARGETS = {("signer", "test_signer_ctime"): ("GZ_SIGNER_HAVE_MEMCHECK_H", "signer/CMakeLists.txt",
+                                                  "valgrind and its headers are (the signer mutant jobs)")}
 WHOLE_BUILD_TOOLS = ("s5s6", "lock-program")      # they rebuild the whole build for each mutant
 
 
@@ -517,6 +527,54 @@ def tool_targets(tool, mod):
     return list(getattr(mod, "TARGETS", []))
 
 
+def cache_entries(build):
+    """{name: value} of a build's CMakeCache.txt ({} without one)."""
+    p = os.path.join(build, "CMakeCache.txt")
+    out = {}
+    if os.path.exists(p):
+        for line in open(p, encoding="utf-8", errors="replace"):
+            m = re.match(r"([\w.+-]+):[A-Z]+=(.*)$", line.rstrip("\n"))
+            if m:
+                out[m.group(1)] = m.group(2)
+    return out
+
+
+def cache_true(v):
+    """CMake's truth of a cache value."""
+    v = v.strip().upper()
+    return not (v in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") or v.endswith("-NOTFOUND"))
+
+
+def host_targets_static(src, dc):
+    """Each HOST_TARGETS entry still matches its tool and its CMakeLists.txt: the tool adds the target once, under
+    an if that names valgrind/memcheck.h, and the CMakeLists.txt defines it only inside if(ENTRY), ENTRY being
+    set by check_include_file(valgrind/memcheck.h ENTRY). Needs no build: it runs in every configuration."""
+    out = []
+    for (tool, tg), (var, cml, _) in sorted(HOST_TARGETS.items()):
+        t = dict(dc.TOOLS).get(tool)
+        if not t or not os.path.exists(os.path.join(src, t["script"])):
+            continue
+        lines = open(os.path.join(src, t["script"]), encoding="utf-8").read().splitlines()
+        at = [i for i, l in enumerate(lines) if re.search(r'"--target",\s*"%s"' % re.escape(tg), l)]
+        ok = len(at) == 1
+        if ok:
+            ind = len(lines[at[0]]) - len(lines[at[0]].lstrip())
+            head = next((l for l in reversed(lines[:at[0]]) if l.strip() and len(l) - len(l.lstrip()) < ind), "")
+            ok = head.lstrip().startswith("if ") and "valgrind/memcheck.h" in head
+        if not ok:
+            out.append((tool, tg, t["script"], "tools/check-mutant-lists.py's HOST_TARGETS takes %s as built only "
+                        "where valgrind/memcheck.h is, but the tool no longer adds it once under such an if: "
+                        "update HOST_TARGETS" % tg))
+        p = os.path.join(src, cml)
+        text = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+        if not (re.search(r"if\(%s\)\s*\n\s*add_executable\(%s\s" % (re.escape(var), re.escape(tg)), text) and
+                re.search(r"check_include_file\(valgrind/memcheck\.h\s+%s\)" % re.escape(var), text)):
+            out.append((tool, tg, cml, "tools/check-mutant-lists.py's HOST_TARGETS takes %s as defined inside "
+                        "if(%s), set by check_include_file(valgrind/memcheck.h %s), but %s no longer says so: "
+                        "update HOST_TARGETS" % (tg, var, var, cml)))
+    return out
+
+
 def tool_inputs(src, dc, cases, lines, build=None):
     out = []
     idx = target_index(build) if build else None
@@ -526,6 +584,8 @@ def tool_inputs(src, dc, cases, lines, build=None):
         out.append(("-", "-", build, "--build: no CMake target folders (CMakeFiles/*.dir) here: not a configured "
                     "build of the Unix Makefiles generator"))
         idx = None
+    cache = cache_entries(build) if idx is not None else {}
+    out += host_targets_static(src, dc)
     tools = dict(dc.TOOLS)
     for tool, t in sorted(tools.items()):
         script = os.path.join(src, t["script"])
@@ -567,11 +627,20 @@ def tool_inputs(src, dc, cases, lines, build=None):
             out.append((tool, "-", t["script"], "cannot read what the tool compiles: %s" % msg))
             continue
         where_of = entry_lines(src, lst, t["sep"])
-        how = "static"
+        how, elsewhere = "static", []
         if compiled is None and idx is not None and tool in TARGET_TOOLS:
             targets = tool_targets(tool, mod)
-            compiled, missing = set(), []
+            compiled, missing, elsewhere = set(), [], []
             for tg in targets:
+                host = HOST_TARGETS.get((tool, tg))
+                if host and host[0] not in cache:
+                    out.append((tool, tg, t["script"], "the tool builds %s only where %s; this build's "
+                                "CMakeCache.txt has no %s to say whether it is such a build (renamed?)" % (
+                                    tg, host[2], host[0])))
+                    continue
+                if host and not cache_true(cache[host[0]]):
+                    elsewhere.append(tg)   # the tool would not build it here either
+                    continue
                 c = target_compiles(src, idx, tg)
                 if c is None:
                     missing.append(tg)
@@ -580,7 +649,10 @@ def tool_inputs(src, dc, cases, lines, build=None):
             for tg in missing:
                 out.append((tool, tg, t["script"], "the tool builds and runs %s, which is no target of this "
                             "build" % tg))
-            how = "%d targets" % len(targets)
+            for tg in elsewhere:
+                lines.append("%-14s %s: not checked here: the tool builds it only where %s (%s is false in this "
+                             "build)" % (tool, tg, HOST_TARGETS[(tool, tg)][2], HOST_TARGETS[(tool, tg)][0]))
+            how = "%d targets" % (len(targets) - len(elsewhere))
         elif compiled is None and idx is not None and tool in WHOLE_BUILD_TOOLS:
             compiled = set()
             for tdir in idx.values():
@@ -591,15 +663,20 @@ def tool_inputs(src, dc, cases, lines, build=None):
                 tool, len(out) - n0, "need --build" if tool in TARGET_TOOLS + WHOLE_BUILD_TOOLS else
                 "not checked: it compiles its own source lists"))
             continue
+        unjudged = 0
         for e in entries:
             f = os.path.normpath(e[1]) if e[1] else None
             if f and f not in compiled and (how == "static" or f.endswith(".c")):
+                if how != "static" and elsewhere:
+                    unjudged += 1   # perhaps compiled by the target this build lacks: judged where it is built
+                    continue
                 out.append((tool, e[0], where_of.get(e[0], lst), "%s is not compiled by %s (%s): the mutant is "
                             "never built, so it can never be killed" % (
                                 f, os.path.basename(t["script"]),
                                 "its scratch build" if how == "static" else "its " + how + " and what they link")))
-        lines.append("%-14s inputs (%s): %d mutants' files compiled, %d problems" % (
-            tool, how, len(entries), len(out) - n0))
+        lines.append("%-14s inputs (%s): %d mutants' files compiled, %d problems%s" % (
+            tool, how, len(entries) - unjudged, len(out) - n0,
+            "; %d not checked here (not compiled by the targets this build has)" % unjudged if unjudged else ""))
     # d. the exit configuration's object libraries and archives are targets of this build
     if idx is not None:
         cml = os.path.join(src, "core", "exit", "CMakeLists.txt")

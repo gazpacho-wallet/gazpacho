@@ -13,7 +13,10 @@
      lacks fails; without --build its files are not judged (the line says --build is needed);
   5. --build on a folder with no target folders fails;
   6. the exit configuration's targets must exist in the build;
-  7. the real tree, with nothing built, has no input problem.
+  7. the real tree, with nothing built, has no input problem;
+  8. a target a tool builds only where valgrind's headers are (test_signer_ctime): required where the
+     build's CMakeCache.txt says they are, not checked where it says not, a problem where it lacks the entry;
+     the tool or the CMakeLists.txt dropping that condition fails (HOST_TARGETS stale).
 Standard library only; nothing is built.
 """
 import importlib.util
@@ -135,6 +138,57 @@ def main():
         out = cml.tool_inputs(src, DC({}), [], [], build)
         check([p[1] for p in out] == ["gazpacho_gone"], "an exit configuration target the build lacks fails, an "
               "imported one (OpenSSL::Crypto) is not asked for (%s)" % [p[1] for p in out])
+        os.remove(os.path.join(src, "core", "exit", "CMakeLists.txt"))
+
+        # 8. a target the tool builds only where valgrind's headers are (HOST_TARGETS: the signer's
+        #    test_signer_ctime): required where the build's cache says this is such a build, not checked where it
+        #    says not, a problem where the cache lacks the entry; and the tool and the CMakeLists.txt must still
+        #    hold that condition (no build needed)
+        sig_tool = textwrap.dedent('''\
+            import os, shutil
+            targets = ["--target", "test_n"]
+            if shutil.which("valgrind") and os.path.exists("/usr/include/valgrind/memcheck.h"):
+                targets += ["--target", "test_signer_ctime"]
+            def load(path):
+                return ([("s-in-lib", "core/n/a.c", "int a = 1;", "int a = 0;")], set())
+            ''')
+        sig_cml = ("check_include_file(valgrind/memcheck.h GZ_SIGNER_HAVE_MEMCHECK_H)\n"
+                   "if(GZ_SIGNER_HAVE_MEMCHECK_H)\n  add_executable(test_signer_ctime tests/x.c)\nendif()\n")
+        write(os.path.join(src, "tools", "mutate-signer.py"), sig_tool)
+        write(os.path.join(src, "signer", "CMakeLists.txt"), sig_cml)
+        write(os.path.join(src, "signer", "tests", "mutants.txt"), "x\n")
+        sdc = DC({"signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t",
+                                 prep=None)})
+        cache = os.path.join(build, "CMakeCache.txt")
+        for value, want in (("1", ["test_signer_ctime"]), ("ON", ["test_signer_ctime"]), ("", []), ("0", []),
+                            (None, ["test_signer_ctime"])):
+            write(cache, "CMAKE_BUILD_TYPE:STRING=Release\n" +
+                  ("" if value is None else "GZ_SIGNER_HAVE_MEMCHECK_H:INTERNAL=%s\n" % value))
+            lines = []
+            out = cml.tool_inputs(src, sdc, [], lines, build)
+            check([p[1] for p in out] == want, "the valgrind-only target with GZ_SIGNER_HAVE_MEMCHECK_H %r: %s (%s)"
+                  % (value, "fails when absent" if want else "not checked here", out))
+            if not want:
+                check(any("test_signer_ctime: not checked here" in l for l in lines) and
+                      any("signer" in l and "inputs (1 targets): 1 mutants' files compiled, 0 problems" in l
+                          for l in lines), "the line says what is not checked here (%s)" % lines)
+        # with the cache saying valgrind's headers are, the target present passes
+        fake_build(build, src, {"test_signer_ctime": ("signer", ["core/n/a.c"], [])})
+        write(cache, "GZ_SIGNER_HAVE_MEMCHECK_H:INTERNAL=1\n")
+        out = cml.tool_inputs(src, sdc, [], [], build)
+        check(out == [], "the valgrind-only target present where the cache says so passes (%s)" % out)
+        # the tool adds it unconditionally, or the CMakeLists.txt drops the condition: HOST_TARGETS is stale
+        write(os.path.join(src, "tools", "mutate-signer.py"),
+              sig_tool.replace('    targets += ["--target", "test_signer_ctime"]\n', "    pass\n")
+              .replace('targets = ["--target", "test_n"]', 'targets = ["--target", "test_n", "--target", '
+                       '"test_signer_ctime"]'))
+        out = cml.tool_inputs(src, sdc, [], [])
+        check([p[2] for p in out] == ["tools/mutate-signer.py"], "the tool building it unconditionally fails (%s)"
+              % out)
+        write(os.path.join(src, "tools", "mutate-signer.py"), sig_tool)
+        write(os.path.join(src, "signer", "CMakeLists.txt"), "add_executable(test_signer_ctime tests/x.c)\n")
+        out = cml.tool_inputs(src, sdc, [], [])
+        check([p[2] for p in out] == ["signer/CMakeLists.txt"], "the target defined unconditionally fails (%s)" % out)
 
     # 2. the scratch-build tools, read from the real runners
     def mod(script):
