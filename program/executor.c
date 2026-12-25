@@ -407,12 +407,28 @@ static void version_stop(gzp_exec_t *ex)
             snprintf(what, sizeof what, "Nothing is watched: this version holds no penalty it can send%s, publishes "
                      "no exit and does not know the unlock_by deadline.",
                      missed ? " (the journal's could not be read)" : "");
-        fprintf(stderr, "gazpacho: this wallet's journal was written by another version of Gazpacho (layout %016llx "
-                "of %llu bytes, field %llu; this version reads layout %016llx of %llu bytes). This version changed "
-                "nothing in it and does not restore. While it is stopped it runs no channel, payment or exit for "
-                "this wallet. %s Go back to the version used before now, before any unlock_by deadline.\n",
-                (unsigned long long)ft, (unsigned long long)fs, (unsigned long long)fd, (unsigned long long)wt,
-                (unsigned long long)ws, what);
+        /* journal.md 9.2a rule 5 (audit M-409-1): the cause and the remedy that costs no funds, said by name.
+         * This build never opens such a journal, also once the payment has settled (nothing is compacted yet) */
+        if (gz_node_version_older(ex->node)) {
+            gzp_log("start-version-older-build cause=release-without-ladder record=0x%08x", (unsigned)type);
+            fprintf(stderr, "gazpacho: this wallet's journal was written by an older build of Gazpacho: it holds a "
+                    "received payment released with no claim ladder journaled beside it (record 0x%08x), which "
+                    "builds from before that record write. It is not damaged. This build changed nothing in it, "
+                    "will not open it, also after that payment settles, and does not restore: do NOT restore "
+                    "this wallet, a restore would cost its channels. While it is stopped it runs no channel, "
+                    "payment or exit for this wallet. %s Open this wallet with the build that wrote it, now, "
+                    "before any unlock_by deadline: every coin is where that build left it. To move to this "
+                    "build, first close the channels or leave the factory with that build, then start this "
+                    "build with a new wallet.\n", (unsigned)type, what);
+        } else {
+            fprintf(stderr, "gazpacho: this wallet's journal was written by another version of Gazpacho (layout "
+                    "%016llx of %llu bytes, field %llu; this version reads layout %016llx of %llu bytes). This "
+                    "version changed nothing in it and does not restore. While it is stopped it runs no channel, "
+                    "payment or exit for this wallet. %s Go back to the version used before now, before any "
+                    "unlock_by deadline.\n",
+                    (unsigned long long)ft, (unsigned long long)fs, (unsigned long long)fd, (unsigned long long)wt,
+                    (unsigned long long)ws, what);
+        }
     }
     fail(ex, "start-version-mismatch");
     ex->version_stop = 1;

@@ -351,6 +351,22 @@ static void replay_family(void)
     st = rf_run(junk, sizeof junk, &scan, &noted, &type, &field, &stored);
     CHECK(scan == GZ_OK && noted == 0);
     CHECK(st == GZ_ERR_CORRUPT && stored == 1);
+    /* field 18, the host's rung signatures, is the covered claim's family, AX-6, planned and not signed (audit
+     * L-409-1): a ladder that carries it is another version's record in every build today, in the pass (field
+     * 18 named, nothing written) and at the load */
+    {
+        char h[1024], k[65], sg[129];
+        uint8_t cov[512];
+        size_t cl;
+        memset(k, '5', 64), k[64] = 0;
+        memset(sg, '6', 128), sg[128] = 0;
+        snprintf(h, sizeof h, "%s" "1261" "%s" "01" "%s", J7, k, sg);
+        cl = unhex(h, cov);
+        CHECK(gz_ax_admit(GZ_AX_COVER) != GZ_AX_OK);
+        st = rf_run(cov, cl, &scan, &noted, &type, &field, &stored);
+        CHECK(scan == GZ_ERR_VERSION && noted == 1 && type == 0x00050020u && field == 18);   /* Kills j1-cover-scan, j1-cover-any */
+        CHECK(st == GZ_ERR_VERSION && stored == 1);   /* Kills j1-cover-replay */
+    }
 #endif
 }
 

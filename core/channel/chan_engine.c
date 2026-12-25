@@ -1345,8 +1345,6 @@ gz_che_err_t gz_che_rung_sigs(const gz_che_t *e, const gz_ch_rung_sigs_t *m, gz_
     if (!e || !m || !kept) return GZ_CHE_E_ARG;
     p = &e->p;
     if (me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_DIRECTION: host -> member only */
-    if (kept->count && kept->id == m->id && kept->n == m->n)   /* RULE-CE2:RS_DUPLICATE: the first is kept */
-        return rs_same(kept, m) ? GZ_CHE_E_WAIT : GZ_CHE_E_REFUSED;
     for (i = 0; i < p->n_upd && i < GZ_CHE_MAX_UPD; i++) {
         const gz_che_upd_t *u = &p->upd[i];
         if (u->kind != GZ_CHE_ADD || u->from != (uint8_t)GZ_CH_SIDE_HOST) continue;
@@ -1355,9 +1353,14 @@ gz_che_err_t gz_che_rung_sigs(const gz_che_t *e, const gz_ch_rung_sigs_t *m, gz_
         if (!released(u) && !u->refused && !u->fail_back && committed(u) && !find_removal(e, u) && u->id < next)
             next = u->id;
     }
-    if (!a || released(a) || a->refused || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+    /* a payment being failed back is no longer pending either (messages.md 14.12; audit L-409-3) */
+    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
     if (!e->cfg.covered || e->cfg.covered(e->cfg.cover_ctx, a->id, a->amount, key) == 0)
         return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_UNCOVERED */
+    /* after the two above (audit L-409-3): a copy of a kept message for a payment no longer pending or not
+     * covered is refused like any other, not ignored */
+    if (kept->count && kept->id == m->id && kept->n == m->n)   /* RULE-CE2:RS_DUPLICATE: the first is kept */
+        return rs_same(kept, m) ? GZ_CHE_E_WAIT : GZ_CHE_E_REFUSED;
     /* stale, not quiet, or not its turn: ignored, the host sends a fresh one when the turn comes */
     if (p->other_n == GZ_CHE_NONE || m->n != p->other_n) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_STALE */
     if (p->waiting_revoke || !committed(a) || a->id != next) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_TURN */

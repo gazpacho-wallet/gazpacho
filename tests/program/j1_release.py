@@ -40,9 +40,16 @@ both ends of both channels agree, every sat accounted for.
    index, another hash, another channel, stops the start as corrupt; an
    unknown kind (2) or unknown even field stops it with version_mismatch,
    naming the record; an unknown odd field is skipped. The S4 without its
-   ladder and without bit 0x40 is corrupt too (M-1 of J-1's read: there are
-   no journals from before J-1 to honour, so a release a ladder must cover
-   loads only with that ladder).
+   ladder and without bit 0x40 is what a build from before J-1 wrote (M-1 of
+   J-1's read; second-opinion audit M-409-1): it is refused as that build's
+   record, version_mismatch with the cause and the remedy named, never as
+   corrupt and never with a restore; the journal's batches are the same
+   before and after the refusal, and it stays refused with the later batches
+   of the same payment settling appended (nothing is compacted). The whole
+   journal, later batches included, starts (the read-only pass refuses no
+   journal of this build). With GZ_J1_OLDER_EXE naming a gazpacho-test built
+   from before J-1 (not in ctest: no such build is at hand there), that
+   build then opens the refused folder: the remedy the message states.
 
 Usage: j1_release.py <gazpacho-test> <workdir> [STEP [FIRST] | replay]   (default 1 and 4; step 3's sweeps always
 take every K)"""
@@ -468,8 +475,12 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
     before, after = rb[:i_j1], rb[i_j1 + 2:]
     whole = list(rb)
     one = lambda *x: [before + list(x) + after]  # noqa: E731
+    later = [e[3] for e in batches[rel_at[0] + 1:]]   # the payment's commitment round after the release, settling it
+    check(len(later) > 0, "4: the journal holds batches after the release batch (%d)" % len(later))
     cases = [
         ("control", [whole], "start"),
+        # the read-only pass follows every channel record of a whole journal of this build and refuses none
+        ("control-settled", [whole] + later, "start"),
         ("ladder-alone", [[rb[i_j1]], before + [s4] + after], "corrupt"),
         ("s4-without-ladder", one(s4), "corrupt"),
         ("reordered", one(s4, rb[i_j1]), "corrupt"),
@@ -490,9 +501,15 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
         ("kind-2", one(with_(f4=b"\x02"), s4), "version"),
         ("even", one((REC_J1, enc_tlv({**j1, 20: b"\x01"})), s4), "version"),
         ("odd", one((REC_J1, enc_tlv({**j1, 19: b"\x01"})), s4), "start"),
-        # M-1: no ladder and no bit 0x40 is no release. Kills j1-m1-no-ladder
-        ("before-j1", one(s4_noflag), "corrupt"),
+        # M-1: no ladder and no bit 0x40 is no release of this build's: an older build's record, said so (audit
+        # M-409-1). Kills j1-m1-no-ladder, j1-older-pass, j1-older-note, j1-older-load
+        ("before-j1", one(s4_noflag), "older"),
+        # refused for good: the same journal once the payment has settled
+        ("before-j1-settled", one(s4_noflag) + later, "older"),
+        # only that shape: with a ladder before it, an unflagged S4 is no build's. Kills j1-older-after-ladder
+        ("ladder-then-unflagged", one(rb[i_j1], s4_noflag), "corrupt"),
     ]
+    older_exe = os.environ.get("GZ_J1_OLDER_EXE")
     for why, add, want in cases:
         folder = "payee-r-%s" % why
         dst = os.path.join(work, folder)
@@ -500,6 +517,8 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
         shutil.copytree(base, dst)
         for b in add:
             C.append_batch(os.path.join(dst, "journal.standin"), b)
+        # what the journal holds before the start (read while no program has the folder)
+        held = [e for e in dump_journal(dst, exe) if e[0] == "BTCH"] if want == "older" else None
         p = Proc(folder, member_args(folder), logs, stdin=True)
         procs.append(p)
         if want == "start":
@@ -514,6 +533,42 @@ def replay(exe, work, logs, procs, member_args, journal, cb):
                   "4 %s: the start stops as corrupt" % why)
             check(p.find(r"ready incarnation|start-version-mismatch|chan-resumed")[0] is None,
                   "4 %s: not ready, not a version mismatch, nothing resumed" % why)
+        elif want == "older":
+            m = p.wait_for(r"start-version-mismatch record=0x%08x field=4 " % s4[0], timeout=30)
+            cause = p.wait_for(r"start-version-older-build cause=release-without-ladder record=0x%08x" % s4[0],
+                               timeout=10)
+            said = p.wait_for(r"written by an older build of Gazpacho.*It is not damaged.*do NOT restore.*"
+                              r"Open this wallet with the build that wrote it.*first close the channels or leave "
+                              r"the factory with that build", timeout=10)
+            code = p.stop(30)
+            check(m is not None and cause is not None and code == EXIT_VERSION,
+                  "4 %s: version_mismatch naming the channel record, its flags and the cause, exit %d (%s)"
+                  % (why, EXIT_VERSION, code))
+            check(p.find(r"version-scan status=")[0] is not None,
+                  "4 %s: found in the read-only pass, before anything the journal feeds is written" % why)
+            check(said is not None, "4 %s: the person is told the cause and the remedy that costs no funds" % why)
+            check(p.find(r"start-storage-corrupt|status=corrupt|restore-|ready incarnation|chan-resumed|"
+                         r"penalty-file-written")[0] is None,
+                  "4 %s: not corrupt, no restore, not ready, nothing resumed" % why)
+            now = [e for e in dump_journal(dst, exe) if e[0] == "BTCH"]
+            check(now == held and len(now) > 0,
+                  "4 %s: the journal's batches are the same after the refusal (%d, %d)" % (why, len(held), len(now)))
+            # refused again at the next start, the same way, nothing changed in between
+            p2 = Proc(folder + "-again", member_args(folder), logs, stdin=True)
+            procs.append(p2)
+            m2 = p2.wait_for(r"start-version-older-build cause=release-without-ladder", timeout=30)
+            check(m2 is not None and p2.stop(30) == EXIT_VERSION, "4 %s: refused the same way at the next start" % why)
+            if older_exe:
+                # the remedy: the build that wrote such a journal opens the folder this build refused
+                p3 = Proc(folder + "-older", [os.path.abspath(older_exe)] + member_args(folder)[1:], logs, stdin=True)
+                procs.append(p3)
+                ok = p3.wait_for(r"start steps=\d+", timeout=30) is not None and \
+                    p3.find(r"chan-resumed")[0] is not None and \
+                    p3.find(r"start-storage-corrupt|start-version-mismatch")[0] is None
+                check(ok, "4 %s: the older build opens the refused folder and resumes its channel" % why)
+                p3.stop(30)
+            else:
+                print("4 %s: GZ_J1_OLDER_EXE not set: the older build's start of the refused folder not run" % why)
         else:
             m = p.wait_for(r"start-version-mismatch record=0x%08x field=(\d+) " % REC_J1, timeout=30)
             code = p.stop(30)

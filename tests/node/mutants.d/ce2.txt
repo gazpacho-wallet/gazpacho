@@ -23,7 +23,12 @@ ce2-rs-direction	core/channel/chan_engine.c	    if (me(e) != GZ_CH_SIDE_MEMBER) 
 # ce2-rs-dup: test_channel_ce2 ce2_read: the same bytes again accepted, not ignored
 ce2-rs-dup	core/channel/chan_engine.c	    if (kept->count && kept->id == m->id && kept->n == m->n)   /* RULE-CE2:RS_DUPLICATE: the first is kept */	    if (0)   /* RULE-CE2:RS_DUPLICATE: the first is kept */
 # ce2-rs-pending: test_channel_ce2 ce2_release: a 1062 for a released payment not refused
-ce2-rs-pending	core/channel/chan_engine.c	    if (!a || released(a) || a->refused || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */	    if (!a) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+ce2-rs-pending	core/channel/chan_engine.c	    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */	    if (!a) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+# --- second-opinion audit L-409-3 (job fixj1): the duplicate rule after the pending and covered checks; a payment being failed back is not pending
+# ce2-rs-failback: test_channel_ce2 ce2_read: a 1062 for a payment being failed back ignored, not refused
+ce2-rs-failback	core/channel/chan_engine.c	    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */	    if (!a || released(a) || a->refused || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+# ce2-rs-dup-first: test_channel_ce2 ce2_release: the duplicate rule before the pending check again: a copy of the kept message for a released payment ignored
+ce2-rs-dup-first	core/channel/chan_engine.c	    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */	    if (kept->count && kept->id == m->id && kept->n == m->n && rs_same(kept, m)) return GZ_CHE_E_WAIT;\n    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
 # ce2-rs-uncovered: test_channel_ce2 ce2_read: a 1062 for an uncovered payment accepted
 ce2-rs-uncovered	core/channel/chan_engine.c	    if (!e->cfg.covered || e->cfg.covered(e->cfg.cover_ctx, a->id, a->amount, key) == 0)\n        return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_UNCOVERED */	    if (!e->cfg.covered)\n        return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_UNCOVERED */
 # ce2-rs-stale: test_channel_ce2 ce2_read: a stale commitment number accepted

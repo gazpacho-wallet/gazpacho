@@ -1279,10 +1279,22 @@ static int j1_admitted(void)
     return gz_ax_admit(GZ_AX_CLAIM) == GZ_AX_OK;
 }
 
+/* Field 18 of a release_ladder, the host's rung signatures, is another family: the covered claim, AX-6, planned
+ * and not signed (safety-rule.md 3b; second-opinion audit L-409-1). While the register does not admit it no
+ * ladder with field 18 is written, and one read is another version's record. It carries no GZ_AX_LABEL: a
+ * label names a family signed today, and this one is refused. 1 when `l` may be journaled or replayed. */
+static int j1_cover_admitted(const gz_che_ladder_t *l)
+{
+    return l->n_host == 0 || gz_ax_admit(GZ_AX_COVER) == GZ_AX_OK;   /* RULE-AX:J1_COVER_PLANNED */
+}
+
+static gz_status_t scan_older(gz_node_t *c, const gz_record_t *rec);
+
 /* The start's read-only pass (spec/journal.md 5 step 7): GZ_ERR_VERSION for
  * a channel or payment record another version wrote, else GZ_OK (anything
  * else is the load's to judge). Nothing is loaded or changed but the note
- * gz_node_version_mismatch reads. */
+ * gz_node_version_mismatch reads (and the pass's own view of each channel,
+ * which gz_chp_version_scan_end clears). */
 gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec)
 {
     gz_bytes_t v;
@@ -1295,19 +1307,55 @@ gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec)
         int admitted;
         GZ_AX_LABEL(CLAIM);
         admitted = j1_admitted();   /* first: RULE-AX:J1_UNREGISTERED (safety-rule.md 3b, AX-R4) */
-        if (admitted && gz_chp_j1_get(rec->bytes, id, J1_LOAD(p)) != GZ_ERR_VERSION) return GZ_OK;
+        gz_status_t st = admitted ? gz_chp_j1_get(rec->bytes, id, J1_LOAD(p)) : GZ_ERR_VERSION;
+        int cover = st != GZ_OK || j1_cover_admitted(J1_LOAD(p));   /* 0: field 18 of a family not admitted */
+        if (st != GZ_ERR_VERSION && cover) {
+            p->vs_lad = 1;   /* the channel record after a ladder is this build's: the load judges it whole */
+            return GZ_OK;
+        }
         if (!p->ver_have) {
             p->ver_have = 1;
             p->ver_type = rec->type;
             /* field 0: the record itself is a family this build's register does not admit */
             if (!admitted) p->ver_field = 0;
+            else if (!cover) p->ver_field = J1F_HOST;
             else p->ver_field = even_known(rec->bytes, J1F_KNOWN, sizeof J1F_KNOWN, &field) ? J1F_KIND : field;
             p->ver_found = p->ver_found_size = p->ver_want = p->ver_want_size = 0;
         }
         return GZ_ERR_VERSION;
     }
     if (!pay && !chan_snap_type(rec->type)) return GZ_OK;
-    return snap_version(c, rec, pay, &v, &whole, &layout) == GZ_ERR_VERSION ? GZ_ERR_VERSION : GZ_OK;
+    {
+        gz_status_t st = snap_version(c, rec, pay, &v, &whole, &layout);
+        if (st == GZ_OK && !pay) return scan_older(c, rec);   /* RULE-J1:OLDER_IN_PASS */
+        return st == GZ_ERR_VERSION ? GZ_ERR_VERSION : GZ_OK;
+    }
+}
+
+void gz_chp_version_scan_begin(gz_node_t *c)
+{
+    chp_t *p = P(c);
+    memset(p->vs, 0, sizeof p->vs);
+    p->vs_lad = 0;
+    p->vs_off = 0;
+    /* the pass borrows the channel slots' snapshots, which only a node that has loaded nothing can lend */
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->ch[i].used) p->vs_off = 1;
+}
+
+void gz_chp_version_scan_end(gz_node_t *c)
+{
+    chp_t *p = P(c);
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->vs[i].used && !p->vs_off) memset(&p->ch[i].snap, 0, sizeof p->ch[i].snap);   /* as the pass found it */
+    memset(p->vs, 0, sizeof p->vs);
+    p->vs_lad = 0;
+}
+
+int gz_node_version_older(const gz_node_t *c)
+{
+    return c && c->chp_on && ((const chp_t *)P((gz_node_t *)c))->ver_have &&
+           ((const chp_t *)P((gz_node_t *)c))->ver_older;
 }
 
 int gz_node_version_mismatch(const gz_node_t *c, uint32_t *type, uint64_t *field, uint64_t *found_tag,
@@ -1559,6 +1607,60 @@ static int j1_all_laddered(gz_node_t *c, const gz_che_persist_t *s, const uint64
     return 1;
 }
 
+/* journal.md 9.2a rule 5, the honest name of its refusal (second-opinion audit M-409-1, D-fixj1-4): a channel
+ * record that releases a payment a ladder must cover, with no ladder before it and without bit 0x40, is what a
+ * build from before J-1 wrote (and a CN-18 keep of a build before bit 0x80). The records are sealed, so only
+ * another build writes that shape: it is another version's record (version_mismatch), never corruption, whose
+ * remedy, a restore, would cost the channels. Noted for gz_node_version_mismatch and gz_node_version_older. */
+static gz_status_t j1_older(chp_t *p, const gz_record_t *rec)
+{
+    if (!p->ver_have) {
+        p->ver_have = 1;
+        p->ver_older = 1;
+        p->ver_type = rec->type;
+        p->ver_field = CHF_FLAGS;   /* the flags that lack bit 0x40 */
+        p->ver_found = p->ver_found_size = p->ver_want = p->ver_want_size = 0;
+    }
+    return GZ_ERR_VERSION;   /* RULE-J1:OLDER_IS_VERSION */
+}
+
+/* Rule 5 in the start's read-only pass, so that such a journal is refused before the start writes anything the
+ * journal feeds. The pass follows each channel as the load does: the snapshot before this record (borrowed from
+ * the channel slots, which hold nothing before a load; gz_chp_version_scan_end clears them) tells which payments
+ * this record releases. It answers only for a record without bit 0x40 and with no ladder before it; every
+ * other record, and anything it cannot read, is the load's to judge (GZ_OK). */
+static gz_status_t scan_older(gz_node_t *c, const gz_record_t *rec)
+{
+    chp_t *p = P(c);
+    gz_bytes_t v;
+    uint64_t was[GZ_CHE_MAX_UPD];
+    uint32_t n_was = 0, flags;
+    int i, whole, pre_ce1, lad = p->vs_lad;
+    gz_che_persist_t *s;
+    p->vs_lad = 0;
+    if (p->vs_off || !fix(rec->bytes, CHF_ID, 32, &v)) return GZ_OK;
+    for (i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->vs[i].used && memcmp(p->vs[i].id, v.data, 32) == 0) break;
+    if (i == GZ_NODE_MAX_CHANNELS) {
+        for (i = 0; i < GZ_NODE_MAX_CHANNELS && p->vs[i].used; i++) {}
+        if (i == GZ_NODE_MAX_CHANNELS) return GZ_OK;   /* more channels than a node holds: the load refuses it */
+        p->vs[i].used = 1;
+        p->vs[i].have = 0;
+        memcpy(p->vs[i].id, v.data, 32);
+    }
+    s = &p->ch[i].snap;
+    if (!fix(rec->bytes, CHF_FLAGS, 4, &v)) return GZ_OK;
+    flags = gz_get_u32(v.data);
+    for (uint32_t j = 0; p->vs[i].have && j < s->n_upd && j < GZ_CHE_MAX_UPD; j++)
+        if (s->upd[j].kind == GZ_CHE_ADD && s->upd[j].from == (uint8_t)GZ_CH_SIDE_HOST && s->upd[j].released)
+            was[n_was++] = s->upd[j].id;
+    if (get_snap(c, rec, 0, s, sizeof *s, &whole, &pre_ce1) != GZ_OK) return GZ_OK;
+    p->vs[i].have = 1;
+    if (lad || (flags & GZ_CHE_REC_J1) || pre_ce1) return GZ_OK;   /* RULE-J1:OLDER_NOT_FLAGGED */
+    if (j1_all_laddered(c, s, was, n_was, flags, 0, 0)) return GZ_OK;
+    return j1_older(p, rec);
+}
+
 /* A checked ladder kept with its channel (the newest GZ_CHE_MAX_EACH_WAY), with the top rung's txid j1_check
  * built last (chp_t.j1_rung). */
 static void j1_keep(chp_chan_t *k, const gz_che_ladder_t *l, const uint8_t top[32])
@@ -1604,6 +1706,7 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
         /* safety-rule.md 3b: journaled only while the register admits the family; first, so nothing of the
          * ladder is checked, kept or handed over (as the S3's penalties below) */
         if (!j1_admitted()) return gz_c_bug(c, ENG_CHAN);   /* RULE-AX:J1_SAVE_ADMITTED */
+        if (!j1_cover_admitted(o->j1)) return gz_c_bug(c, ENG_CHAN);   /* RULE-AX:J1_COVER_SAVE */
         if (!j1_check(c, k, o->j1, snap)) return gz_c_bug(c, ENG_CHAN);   /* RULE-J1:WRITER_CHECKS */
         j1_keep(&P(c)->ch[k - P(c)->ch], o->j1, P(c)->j1_rung.txid);
         /* the record in the record scratch: the list copies it (gz_action_list_add) before the channel
@@ -1675,6 +1778,7 @@ static gz_status_t load_j1(gz_node_t *c, const gz_record_t *rec)
     if (p->j1_pend) return GZ_ERR_CORRUPT;   /* RULE-J1:ONE_PENDING */
     st = gz_chp_j1_get(rec->bytes, id, J1_LOAD(p));
     if (st != GZ_OK) return st;
+    if (!j1_cover_admitted(J1_LOAD(p))) return GZ_ERR_VERSION;   /* RULE-AX:J1_COVER_UNREGISTERED */
     k = find_id(p, id);
     if (!k || k->role != GZ_CH_SIDE_MEMBER) return GZ_ERR_CORRUPT;
     p->j1_pend = 1;
@@ -1727,9 +1831,10 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
         j1_keep(k, J1_LOAD(p), p->j1_rung.txid);
     }
     /* M-1 (journal.md 9.2a rule 5): no release a ladder must cover loads without it; no journal from before
-     * J-1 is honoured (the project is pre-launch) */
+     * J-1 is honoured (the project is pre-launch). Beside this batch's ladder it is corrupt; with no ladder and
+     * no bit 0x40 it is a record an older build wrote: version_mismatch, as the read-only pass found it first */
     if (!pre_ce1 && !j1_all_laddered(c, &k->snap, was, n_was, flags, j1, j1 ? J1_LOAD(p)->id : 0))
-        return GZ_ERR_CORRUPT;
+        return j1 ? GZ_ERR_CORRUPT : j1_older(p, rec);   /* RULE-J1:OLDER_AT_LOAD */
     if (k->snap.role != k->role) return GZ_ERR_CORRUPT;
     /* W2-0: field 22 belongs to S3 alone (review A of #315, L2) */
     if ((has_secret = gz_rec_find(rec->bytes, CHF_SECRET, &sec)) < 0) return GZ_ERR_CORRUPT;

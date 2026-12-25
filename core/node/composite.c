@@ -371,9 +371,11 @@ gz_status_t gz_node_version_scan(gz_node_t *c, const gz_storage_reader_t *storag
     if (!c || !storage || !storage->next || !storage->rewind) return GZ_ERR_ARGUMENT;
     if (!c->chp_on) return GZ_OK;
     storage->rewind(storage->ctx);
+    gz_chp_version_scan_begin(c);
     while (st == GZ_OK && storage->next(storage->ctx, &batch))
         for (size_t i = 0; i < batch.n_records && st == GZ_OK; i++)
             st = gz_chp_version_scan(c, &batch.records[i]);
+    gz_chp_version_scan_end(c);
     storage->rewind(storage->ctx);
     return st;
 }

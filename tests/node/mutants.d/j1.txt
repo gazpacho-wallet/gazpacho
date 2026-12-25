@@ -85,7 +85,7 @@ j1-ax-replay	core/node/chanpart.c	    if (!j1_admitted()) return GZ_ERR_VERSION;
 # j1-ax-scan: the start's read-only pass does not ask, so the program would write before the load refuses
 j1-ax-scan	core/node/chanpart.c	        admitted = j1_admitted();   /* first: RULE-AX:J1_UNREGISTERED (safety-rule.md 3b, AX-R4) */	        admitted = 1;   /* first: RULE-AX:J1_UNREGISTERED (safety-rule.md 3b, AX-R4) */
 # j1-ax-scan-field: the refusal reported as an unknown kind (field 4), not as the record's family (field 0)
-j1-ax-scan-field	core/node/chanpart.c	            if (!admitted) p->ver_field = 0;\n            else p->ver_field	            p->ver_field
+j1-ax-scan-field	core/node/chanpart.c	            if (!admitted) p->ver_field = 0;\n            else if (!cover)	            if (!cover)
 # j1-ax-admit-any: the family admitted whatever the register says
 j1-ax-admit-any	core/node/chanpart.c	    return gz_ax_admit(GZ_AX_CLAIM) == GZ_AX_OK;	    return 1;
 # equivalent j1-ax-save-admit: unreachable in every build that can reach it, as lblexc's ax-j-save-admit for the
@@ -93,3 +93,30 @@ j1-ax-admit-any	core/node/chanpart.c	    return gz_ax_admit(GZ_AX_CLAIM) == GZ_A
 # GZ_AX_TEST_DROP=2 (test_node_j1_ax_drop2, test_signer_ax_drop2), which holds no channel, and there the signer
 # refuses the family first (ax-gate-claims), so no ladder reaches save_batch. Kept as the second guard.
 j1-ax-save-admit	core/node/chanpart.c	        if (!j1_admitted()) return gz_c_bug(c, ENG_CHAN);   /* RULE-AX:J1_SAVE_ADMITTED */	        (void)0;   /* RULE-AX:J1_SAVE_ADMITTED */
+# --- second-opinion audit of CE-2 (job fixj1), M-409-1: rule 5's refusal of a release written before J-1 is
+# version_mismatch, found in the read-only pass, with its cause; never corrupt. The five marked untested are each
+# killed by program_j1_release's replay (tests/program/j1_release.py; checked by applying each and running
+# j1_release.py ... replay): the node's unit tests hold no channel snapshot.
+# untested j1-older-pass: the read-only pass does not look: the refusal comes at the load, after the penalty file and bundle were written (case before-j1: version-scan line)
+j1-older-pass	core/node/chanpart.c	        if (st == GZ_OK && !pay) return scan_older(c, rec);   /* RULE-J1:OLDER_IN_PASS */	        if (0) return scan_older(c, rec);   /* RULE-J1:OLDER_IN_PASS */
+# untested j1-older-note: the cause not noted: the person is told of a layout, not of the older build and its remedy (case before-j1)
+j1-older-note	core/node/chanpart.c	        p->ver_older = 1;	        p->ver_older = 0;
+# untested j1-older-after-ladder: an unflagged S4 after a ladder told as an older build's (case ladder-then-unflagged: corrupt)
+j1-older-after-ladder	core/node/chanpart.c	    if (lad || (flags & GZ_CHE_REC_J1) || pre_ce1) return GZ_OK;   /* RULE-J1:OLDER_NOT_FLAGGED */	    if ((lad && 0) || (flags & GZ_CHE_REC_J1) || pre_ce1) return GZ_OK;   /* RULE-J1:OLDER_NOT_FLAGGED */
+# untested j1-older-flagged: an S4 with bit 0x40 and no ladder told as an older build's (case s4-without-ladder: corrupt)
+j1-older-flagged	core/node/chanpart.c	    if (lad || (flags & GZ_CHE_REC_J1) || pre_ce1) return GZ_OK;   /* RULE-J1:OLDER_NOT_FLAGGED */	    if (lad || pre_ce1) return GZ_OK;   /* RULE-J1:OLDER_NOT_FLAGGED */
+# untested j1-older-history: the pass forgets each channel's snapshot before: a payment released earlier is taken for a new release and this build's own journal refused (case control-settled: starts)
+j1-older-history	core/node/chanpart.c	    p->vs[i].have = 1;	    p->vs[i].have = 0;
+# untested j1-older-load: reached only by a caller that starts without the read-only pass; the program always runs the pass first (j1-older-pass), so the load's own answer is its second guard
+j1-older-load	core/node/chanpart.c	        return j1 ? GZ_ERR_CORRUPT : j1_older(p, rec);   /* RULE-J1:OLDER_AT_LOAD */	        return GZ_ERR_CORRUPT;   /* RULE-J1:OLDER_AT_LOAD */
+# equivalent j1-older-borrow: the load reads a slot's snapshot only after it has written it (have_snap), so what the pass left there is never read; the clearing keeps the node as the pass found it
+j1-older-borrow	core/node/chanpart.c	        if (p->vs[i].used && !p->vs_off) memset(&p->ch[i].snap, 0, sizeof p->ch[i].snap);   /* as the pass found it */	        (void)i;   /* as the pass found it */
+# --- L-409-1: field 18 behind its family, AX-6 (planned). Killed by test_node_j1 replay_family.
+# j1-cover-scan: the read-only pass lets a ladder with field 18 through
+j1-cover-scan	core/node/chanpart.c	        int cover = st != GZ_OK || j1_cover_admitted(J1_LOAD(p));   /* 0: field 18 of a family not admitted */	        int cover = 1;   /* 0: field 18 of a family not admitted */
+# j1-cover-replay: the load reads a ladder with field 18 (then corrupt, not version)
+j1-cover-replay	core/node/chanpart.c	    if (!j1_cover_admitted(J1_LOAD(p))) return GZ_ERR_VERSION;   /* RULE-AX:J1_COVER_UNREGISTERED */	    if (0) return GZ_ERR_VERSION;   /* RULE-AX:J1_COVER_UNREGISTERED */
+# j1-cover-any: field 18 admitted whatever the register says
+j1-cover-any	core/node/chanpart.c	    return l->n_host == 0 || gz_ax_admit(GZ_AX_COVER) == GZ_AX_OK;   /* RULE-AX:J1_COVER_PLANNED */	    return l->n_host == 0 || 1;   /* RULE-AX:J1_COVER_PLANNED */
+# untested j1-cover-save: no node receives a ladder with host signatures: the engine's covered hook is set by no build and no node test has a covered payment; kept as the writer's guard
+j1-cover-save	core/node/chanpart.c	        if (!j1_cover_admitted(o->j1)) return gz_c_bug(c, ENG_CHAN);   /* RULE-AX:J1_COVER_SAVE */	        (void)0;   /* RULE-AX:J1_COVER_SAVE */

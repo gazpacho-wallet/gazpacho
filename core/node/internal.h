@@ -491,6 +491,10 @@ typedef struct {
     const chp_chan_t *j1_pend_ch;
     /* the record another version wrote that stopped this start (GZ_ERR_VERSION, gz_node_version_mismatch) */
     int ver_have;
+    int ver_older;                  /* it is a release with no ladder, written before J-1 (gz_node_version_older) */
+    /* the read-only pass's own view of each channel (scan_older): which slot's snapshot it borrowed */
+    struct { int used, have; uint8_t id[32]; } vs[GZ_NODE_MAX_CHANNELS];
+    int vs_lad, vs_off;             /* a release_ladder was the record before; the pass may not borrow (loaded) */
     uint32_t ver_type;
     uint64_t ver_field, ver_found, ver_want, ver_found_size, ver_want_size;
     chp_pview_t pv_out[GZ_PAY_MAX_OUTP], pv_inv[GZ_PAY_MAX_INV];
@@ -523,6 +527,9 @@ const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);
 /* One record in gz_node_version_scan's read-only pass (chanpart.c). */
 gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec);
+/* Before the pass's first record and after its last: the pass's own state, and the slots it borrowed cleared. */
+void gz_chp_version_scan_begin(gz_node_t *c);
+void gz_chp_version_scan_end(gz_node_t *c);
 /* J-1 (journal.md 9.2a rule 3): the end of a batch at the load; a
  * release_ladder whose channel record its batch did not hold is corrupt. */
 gz_status_t gz_chp_batch_end(gz_node_t *c);

@@ -303,6 +303,20 @@ static void ce2_read(void)
     /* nothing above changed the engine */
     CHECK(same_persist(&before, &S.member.e->p));
     CHECK(n_claims == 0);
+    /* audit L-409-3: a payment being failed back is not pending: refused, not ignored as "not its turn" */
+    {
+        gz_che_upd_t *u = NULL;
+        for (uint32_t i = 0; i < S.member.e->p.n_upd; i++)
+            if (S.member.e->p.upd[i].kind == GZ_CHE_ADD && S.member.e->p.upd[i].from == (uint8_t)GZ_CH_SIDE_HOST &&
+                S.member.e->p.upd[i].id == m.id)
+                u = &S.member.e->p.upd[i];
+        CHECK(u != NULL);
+        if (u) {
+            u->fail_back = 1;
+            CHECK(gz_che_rung_sigs(S.member.e, &m, &kept) == GZ_CHE_E_REFUSED && kept.count == 0);   /* Kills ce2-rs-failback */
+            u->fail_back = 0;
+        }
+    }
     /* the honest one: accepted and kept */
     CHECK(gz_che_rung_sigs(S.member.e, &m, &kept) == GZ_CHE_OK && kept.count == m.count && kept.id == 0);
     /* the same bytes again: ignored; other bytes for the same (id, n): refused, the first kept */
@@ -378,6 +392,9 @@ static void ce2_release(void)
         CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
         CHECK(gz_ch_rung_sigs_ok(ctx, &st, &c, S.out.j1->htlc, S.w.payout, 34, S.out.j1->host_key, &j, &r));
     }
+    /* audit L-409-3: the same bytes as the kept message, its payment now released: refused, not ignored as a
+     * duplicate (the pending check comes first) */
+    CHECK(kept.count == m.count && gz_che_rung_sigs(S.member.e, &m, &kept) == GZ_CHE_E_REFUSED);   /* Kills ce2-rs-dup-first */
     /* a 1062 for the payment now released (its fulfil sent, not yet settled): refused */
     memset(&kept, 0, sizeof kept);
     CHECK(gz_che_rung_sigs(S.member.e, &m, &kept) == GZ_CHE_E_REFUSED && kept.count == 0);   /* Kills ce2-rs-pending */
