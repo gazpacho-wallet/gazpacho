@@ -76,16 +76,18 @@
  *         "offer due D raised R leave_now L leave V wait W wait_value V may_answer M"  (due -1: none yet)
  *       spend: classify a spend of the channel output (gz_xq_spend_t's
  *       fields in order). Prints "end open|answered|revoked|own|payout|close|unexplained|refused"
- *   force_regtest drain TIP OWN HOST OWN_HTLCS HOST_HTLCS PENDING RESTORED CAP SPENT BREACH PAYOUT ARMED
+ *   force_regtest drain TIP OWN HOST OWN_HTLCS HOST_HTLCS PENDING RESTORED SPEND DEPTH PAYOUT ARMED [TOWER...]
  *       Slice 3, piece S3-5: member 1's drained state and watch duty (core/
  *       exit/exit_drain.h) at TIP: OWN and HOST its balance in msat on its own
  *       and the host's current commitment, the payments on each, PENDING 1
- *       for an update under way, RESTORED 1 after a restore, CAP the towers'
- *       watch_by cap (0: none), SPENT 1 once a payout or a current commitment
- *       spent the channel output, BREACH 1 for a revoked host commitment
- *       found, PAYOUT the payout that applies, ARMED 1 when its penalty watch
- *       is armed. The watch interval is signet's 121. Prints
- *         "duty drained D penalty_duty P watch_by W payout_watch X keep K not_owed N payout V may_credit C"
+ *       for an update under way, RESTORED 1 after a restore, SPEND what spent
+ *       the channel output (none, payout, current, revoked or unexplained)
+ *       and DEPTH its confirmations, PAYOUT the payout that applies, ARMED 1
+ *       when its penalty watch is armed, and each TOWER as
+ *       COUNTS:ACKED:RETAIN_UNTIL. The watch interval is signet's 121 and B
+ *       is 3. Prints
+ *         "duty drained D penalty_duty P watch_by W payout_watch X keep K not_owed N payout V closed C breach R
+ *          escalate E towers T may_credit M credit REASON"
  *       (build bal=0 builds member 1 drained: its host commitment has no
  *       main output, and no own commitment or wrong answers are printed)
  *   force_regtest how COMMIT_HEIGHT E
@@ -758,15 +760,20 @@ static int member(int argc, char **argv)
     return 2;
 }
 
-/* Slice 3, piece S3-5: member 1's drained state and watch duty at TIP (gz_xd_duty, gz_xd_may_credit). */
+/* Slice 3, piece S3-5: member 1's drained state and watch duty at TIP (gz_xd_duty, gz_xd_credit). */
 static int drain(int argc, char **argv)
 {
+    static const char *kinds[] = {"none", "payout", "current", "revoked", "unexplained"};
+    static const char *why[] = {"yes", "argument", "breach", "unexplained", "closed", "no_duty", "unarmed",
+                                "no_tower", "uncovered"};
     gz_xd_chan_t ch;
     gz_xd_in_t in;
     gz_xd_duty_t d;
-    if (argc != 14) return 2;
+    gz_xd_tower_t t[GZ_XD_MAX_TOWERS];
+    if (argc < 13 || argc - 13 > (int)GZ_XD_MAX_TOWERS) return 2;
     memset(&ch, 0, sizeof ch);
     memset(&in, 0, sizeof in);
+    memset(t, 0, sizeof t);
     in.tip = (uint32_t)strtoul(argv[2], NULL, 10);
     ch.own_msat = strtoull(argv[3], NULL, 10);
     ch.host_msat = strtoull(argv[4], NULL, 10);
@@ -774,15 +781,29 @@ static int drain(int argc, char **argv)
     ch.host_htlcs = (uint32_t)strtoul(argv[6], NULL, 10);
     ch.pending = (uint8_t)strtoul(argv[7], NULL, 10);
     ch.restored = (uint8_t)strtoul(argv[8], NULL, 10);
-    in.tower_cap = (uint32_t)strtoul(argv[9], NULL, 10);
-    in.output_spent = (uint8_t)strtoul(argv[10], NULL, 10);
-    in.breach = (uint8_t)strtoul(argv[11], NULL, 10);
-    in.payout_at_e = strtoull(argv[12], NULL, 10);
+    size_t k = 0;
+    while (k < sizeof kinds / sizeof kinds[0] && strcmp(argv[9], kinds[k]) != 0) k++;
+    if (k == sizeof kinds / sizeof kinds[0]) return 2;
+    in.spend.kind = (uint8_t)k;
+    in.spend.depth = (uint32_t)strtoul(argv[10], NULL, 10);
+    in.payout_at_e = strtoull(argv[11], NULL, 10);
+    for (int i = 13; i < argc; i++) {
+        unsigned c, a;
+        unsigned long r;
+        if (sscanf(argv[i], "%u:%u:%lu", &c, &a, &r) != 3 || r > UINT32_MAX) return 2;
+        t[i - 13].counts = (uint8_t)(c != 0); t[i - 13].acked = (uint8_t)(a != 0); t[i - 13].retain_until = (uint32_t)r;
+    }
+    in.towers = t;
+    in.n_towers = (size_t)(argc - 13);
     in.interval = 144u - 3u - 6u - 14u;      /* W - B - A - M on signet (exit.md 4.3) */
+    in.bury = 3u;
     if (gz_xd_duty(&ch, &in, &d) != GZ_XD_OK) return 1;
-    printf("duty drained %d penalty_duty %d watch_by %u payout_watch %d keep %d not_owed %d payout %llu may_credit %d\n",
+    gz_xd_credit_t cr = gz_xd_credit(&ch, &in, strcmp(argv[12], "1") == 0);
+    printf("duty drained %d penalty_duty %d watch_by %u payout_watch %d keep %d not_owed %d payout %llu closed %d "
+           "breach %d escalate %d towers %u may_credit %d credit %s\n",
            d.drained, d.penalty_duty, d.watch_by, d.payout_watch, d.keep_copies, d.not_owed,
-           (unsigned long long)d.payout_at_e, gz_xd_may_credit(&ch, &in, strcmp(argv[13], "1") == 0));
+           (unsigned long long)d.payout_at_e, d.closed, d.breach, d.escalate, d.towers_covering,
+           cr == GZ_XD_CREDIT_YES, why[cr]);
     return 0;
 }
 

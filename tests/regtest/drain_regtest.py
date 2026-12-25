@@ -47,7 +47,14 @@ import answer_regtest  # noqa: E402
 
 WALLET = "gz-drain"
 INTERVAL = 121       # W - B - A - M on signet
+B = 3                # the burial depth on signet (exit.md 4.3)
 CHANNEL = 100000
+# The T1-4 tree this driver builds (funding 804,835, spare rule 0; docs/SLICE-3-PLAN.md section 5's second table,
+# fix round 1 of #399, rev399a M-2): what member 1 is paid at E by how far its path is published, fixed figures
+# rather than the tool's own held amounts (rev399b L2)
+DIST_M1 = 201143
+PATH_M1 = [201143, 201016, 200763, 200510, CHANNEL]
+COMMIT = {"channel": 100253, "fee": 13, "host_value": 100000}
 
 
 def build(node, tool, tag):
@@ -60,6 +67,8 @@ def build(node, tool, tag):
     f["chan_m1"] = next(a for m, a, _ in f["chan"]["pays"] if m == 0)
     f["m1_payout_script"] = next(s for m, _, s in f["dist"]["pays"] if m == 0)
     assert f["chan_m1"] == CHANNEL, f["chan_m1"]
+    assert f["dist_m1"] == DIST_M1, f["dist_m1"]
+    assert {k: int(c[k]) for k in COMMIT} == COMMIT, c
     return f
 
 
@@ -78,17 +87,35 @@ def m1_amount(q):
     return next(a for m, a, _ in q["pays"] if m == 0)
 
 
-def duty(tool, tip, payout, spent=0, armed=1):
-    """member 1 drained: 0 msat on both commitments, nothing in flight, no update under way, no tower cap"""
-    w = run([tool, "drain", str(tip), "0", "0", "0", "0", "0", "0", "0", str(spent), "0", str(payout), str(armed)]).split()
+def duty(tool, tip, payout, spend="none", depth=0, armed=1):
+    """member 1 drained: 0 msat on both commitments, nothing in flight, no update under way, no tower; SPEND what
+    spent the channel output, DEPTH its confirmations"""
+    w = run([tool, "drain", str(tip), "0", "0", "0", "0", "0", "0", spend, str(depth), str(payout), str(armed)]).split()
     assert w[0] == "duty", w
-    return {k: int(v) for k, v in kv(w[1:]).items()}
+    d = kv(w[1:])
+    return {k: (v if k == "credit" else int(v)) for k, v in d.items()}
+
+
+def ended_when_buried(node, f, tool, height, spend, tag):
+    """the channel output spent at HEIGHT by a payout or a current commitment: never credited; the payout watch and
+    the copies stay until the spend is buried (B), then nothing is left"""
+    while True:
+        tip = node.rpc("getblockcount")
+        depth = tip - height + 1
+        d = duty(tool, tip, 0, spend, depth)
+        assert d["closed"] == 1 and d["may_credit"] == 0 and d["credit"] == "closed" and d["breach"] == 0, d
+        if depth >= B:
+            assert d["penalty_duty"] == 0 and d["payout_watch"] == 0 and d["keep"] == 0 and d["watch_by"] == 0, d
+            return depth
+        assert d["payout_watch"] == 1 and d["keep"] == 1, (depth, d)   # may still be undone: keep watching
+        mine(node, f)
 
 
 def drained_at(tool, tip, payout):
     d = duty(tool, tip, payout)
     assert d == {"drained": 1, "penalty_duty": 0, "watch_by": 0, "payout_watch": 1, "keep": 1, "not_owed": 1,
-                 "payout": payout, "may_credit": 0}, (tip, d)
+                 "payout": payout, "closed": 0, "breach": 0, "escalate": 0, "towers": 0, "may_credit": 0,
+                 "credit": "no_duty"}, (tip, d)
     return d
 
 
@@ -121,11 +148,10 @@ def pay_at_end(node, tool, f, q, tag):
     script = next(s for m, _, s in q["pays"] if m == 0)
     got = pays_m1(node, q["txid"], script)
     assert got == [m1_amount(q)], (got, m1_amount(q))
-    d = duty(tool, node.rpc("getblockcount"), 0, spent=1)
-    assert d["penalty_duty"] == 0 and d["payout_watch"] == 0 and d["keep"] == 0 and d["watch_by"] == 0, d
+    depth = ended_when_buried(node, f, tool, h, "payout", tag)
     print(f"[{tag}] at tip E = {E} the {'distribution transaction' if q['node'] == '-1' else 'channel payout'} "
           f"{q['txid'][:16]}.. (held txid) confirmed in block {h}, paying member 1 exactly {got[0]} at its payout "
-          f"script (shown not owed); then no duty is left")
+          f"script (shown not owed); the payouts watched until it was buried at depth {depth}, then no duty is left")
     return got[0]
 
 
@@ -138,7 +164,7 @@ def scenario_stopped(node, tool, work, tag):
           f"penalty data kept, the payout at E shown not owed: {d['payout']} (the distribution transaction); no close "
           f"request offered; the host stopped")
     got = pay_at_end(node, tool, f, f["dist"], tag)
-    assert got == f["dist_m1"]
+    assert got == f["dist_m1"] == DIST_M1
 
 
 def scenario_leaf(node, tool, work, tag):
@@ -154,7 +180,7 @@ def scenario_leaf(node, tool, work, tag):
         shown.append(drained_at(tool, node.rpc("getblockcount"), m1_amount(applies(f, k + 1)))["payout"])
     leaf = f["nodes"][f["path"][-1]]["txid"]
     assert node.rpc("gettxout", leaf, 0, True) is not None and shown[-1] == CHANNEL, shown
-    assert shown[0] == f["dist_m1"] and all(a > b for a, b in zip(shown, shown[1:])), shown
+    assert shown == PATH_M1, shown
     print(f"[{tag}] the host published member 1's path level by level, then stopped: the amount shown not owed "
           f"went {' -> '.join(str(a) for a in shown)} at the tips the levels confirmed")
     got = pay_at_end(node, tool, f, f["chan"], tag)
@@ -225,8 +251,7 @@ def scenario_forced(node, tool, work, tag):
     for q in (f["chan"], f["dist"]):
         r = accept(node, q["tx"])
         assert not r["allowed"], (q["txid"], r)
-    d = duty(tool, node.rpc("getblockcount"), 0, spent=1)
-    assert d["penalty_duty"] == 0 and d["payout_watch"] == 0 and d["drained"] == 0, d
+    ended_when_buried(node, f, tool, ch, "current", tag)
     print(f"[{tag}] request by test switch at {t_ask}: deferred; the host forced member 1 from host_spare_by = "
           f"{started} (E - 184); its commitment {c['txid'][:16]}.. confirmed at {ch} with no output for member 1 "
           f"(outputs: host {host_value} = {chan_out} - fee {c['fee']} - anchor 240): member 1 received nothing, as owed; its channel payout and the "
