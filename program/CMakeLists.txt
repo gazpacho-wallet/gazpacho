@@ -136,51 +136,59 @@ if(GZ_DIAG_OFF_COST_INJECT)
   target_compile_definitions(gazpacho_program_test PUBLIC GZP_TEST_INJECT)
 endif()
 
-# DG-T6a's code placement variants: the two executables it compares, each
-# again three times with all code after main.c moved by 1040, 2080 and 3120
-# bytes (layout_pad.c.in: a quarter page apart, and 16, 32 and 48 bytes into
-# a cache line). Where code sits moves a step's time by a few per cent with
-# no change to the code (measured: 2.4 % between two placements of the same
-# compiled-out build), and the two builds' code sits at different places, so
-# a single pair carries a fixed placement bias of either sign that no number
-# of rounds removes. The test rotates through the four placements, so
-# placement becomes noise of mean about zero instead of a bias
-# (diag_off_cost.py). The two builds share every library but the program's
-# own, so what a round compares is the shared code at two offsets: moved by
-# the same pad in both, that relative offset would never change (a fixed
-# bias again: the likely cause of +6 % on CI's clang build once PR 211 moved
-# the signing code, about 0 with gcc). The compiled-out build is moved twice as far
-# (2080, 4160 and 6240 bytes), so the offset between the two builds' shared
-# code also steps by 1040 bytes a placement: a quarter page, and with clang
-# (which aligns the core's code to 16 bytes) through all four positions in a
-# cache line; gcc aligns those objects to 64 bytes, so there the shared code
-# keeps one position in a cache line in both builds. Every process logs
-# where its shared code sits (diag-layout), and the test checks the rotation.
-set(GZP_LAYOUT_TEST $<TARGET_FILE:gazpacho-test>)
+# DG-T6a's code placement variants, for its wall-clock report (nightly; not a
+# merge gate since D-chat-38: diag_off_cost.py --timing=report): the two
+# executables it compares, each again three times with all code after main.c
+# moved by 1040, 2080 and 3120 bytes (layout_pad.c.in: a quarter page apart,
+# and 16, 32 and 48 bytes into a cache line). Where code sits moves a step's
+# time by a few per cent with no change to the code, and the two builds share
+# every library but the program's own, so what a round compares is the shared
+# code at two offsets. The report pairs the placements in eight ways, OFF's
+# pad against compiled out's: (0,0) (1,0) (2,0) (3,0) (1,1) (0,1) (0,2) (0,3),
+# so the offset between the two builds' shared code takes seven values (+-1040,
+# +-2080, +-3120 and 0, twice) and the larger pad falls on each build in three
+# pairings of eight: an effect that tracks the pad's size cancels instead of
+# landing on one side (rev416a M2). Every process logs where its shared code
+# sits (diag-layout), and the test checks the rotation.
+set(GZP_LAYOUT_TEST "")
 set(GZP_LAYOUT_DIAGOUT "")
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
-  set(GZP_LAYOUT_DIAGOUT $<TARGET_FILE:gazpacho-test-diagout>)
+  set(GZP_LAYOUT_EXE_TEST0 $<TARGET_FILE:gazpacho-test>)
+  set(GZP_LAYOUT_EXE_DIAGOUT0 $<TARGET_FILE:gazpacho-test-diagout>)
   foreach(i 1 2 3)
     math(EXPR GZP_PAD "${i} * 1040")
     configure_file(layout_pad.c.in ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_${i}.c @ONLY)
-    math(EXPR GZP_PAD "${i} * 2080")
-    configure_file(layout_pad.c.in ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_out_${i}.c @ONLY)
     foreach(base gazpacho-test gazpacho-test-diagout)
       if(base STREQUAL "gazpacho-test")
         set(lib gazpacho_program_test)
-        set(pad layout_pad_${i}.c)
       else()
         set(lib gazpacho_program_test_diagout)
-        set(pad layout_pad_out_${i}.c)
       endif()
-      add_executable(${base}-layout${i} main.c ${CMAKE_CURRENT_BINARY_DIR}/${pad}
+      add_executable(${base}-layout${i} main.c ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_${i}.c
                      ${CMAKE_SOURCE_DIR}/tests/program/test_wrap.c)
       target_link_libraries(${base}-layout${i} PRIVATE ${lib})
       target_compile_options(${base}-layout${i} PRIVATE ${GZ_NEW_CODE_WARNINGS})
       target_link_options(${base}-layout${i} PRIVATE ${GZP_WRAP_FLAGS})
     endforeach()
-    string(APPEND GZP_LAYOUT_TEST ",$<TARGET_FILE:gazpacho-test-layout${i}>")
-    string(APPEND GZP_LAYOUT_DIAGOUT ",$<TARGET_FILE:gazpacho-test-diagout-layout${i}>")
+    set(GZP_LAYOUT_EXE_TEST${i} $<TARGET_FILE:gazpacho-test-layout${i}>)
+    set(GZP_LAYOUT_EXE_DIAGOUT${i} $<TARGET_FILE:gazpacho-test-diagout-layout${i}>)
+  endforeach()
+  set(GZP_PAIRS "0:0" "1:0" "2:0" "3:0" "1:1" "0:1" "0:2" "0:3")
+  set(sep "")
+  foreach(pair ${GZP_PAIRS})
+    string(REPLACE ":" ";" pq ${pair})
+    list(GET pq 0 po)
+    list(GET pq 1 pd)
+    string(APPEND GZP_LAYOUT_TEST "${sep}${GZP_LAYOUT_EXE_TEST${po}}")
+    string(APPEND GZP_LAYOUT_DIAGOUT "${sep}${GZP_LAYOUT_EXE_DIAGOUT${pd}}")
+    set(sep ",")
+  endforeach()
+  # The placement check's negative test pairs the OFF build with itself at the same pads.
+  set(GZP_LAYOUT_SAME "")
+  set(sep "")
+  foreach(i 0 1 2 3 0 1 2 3)
+    string(APPEND GZP_LAYOUT_SAME "${sep}${GZP_LAYOUT_EXE_TEST${i}}")
+    set(sep ",")
   endforeach()
 endif()
 
@@ -208,6 +216,37 @@ foreach(t ${GZP_OFF_WORK_TESTS})
   target_sources(test_${t} PRIVATE ${CMAKE_SOURCE_DIR}/tests/program/test_wrap.c)
   target_link_options(test_${t} PRIVATE ${GZP_WRAP_FLAGS})
 endforeach()
+
+# DG-T6a's merge gate (tests/program/diag_off_icount.py): the instructions an
+# event takes with the mode off, counted (callgrind) in one deterministic
+# single-process run of the ping workload (test_off_icount.c), the test build
+# against the build with every hook compiled out. Its controls, OFF side only:
+# a loop in the step hook's OFF path (cost), a helper called before its test
+# of the mode (helper), a loop at gzd_begin's entry (begin, a link-time
+# wrapper), and the same OFF driver with 1040 bytes of code linked before the
+# rest (pad: must count exactly the same).
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  set(GZP_ICOUNT_SRC ${CMAKE_SOURCE_DIR}/tests/program/test_off_icount.c)
+  set(GZP_PAD 1040)
+  configure_file(layout_pad.c.in ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_icount.c @ONLY)
+  add_executable(test_program_off_icount ${GZP_ICOUNT_SRC})
+  target_link_libraries(test_program_off_icount PRIVATE gazpacho_program_test)
+  add_executable(test_program_off_icount_diagout ${GZP_ICOUNT_SRC})
+  target_link_libraries(test_program_off_icount_diagout PRIVATE gazpacho_program_test_diagout)
+  add_executable(test_program_off_icount_pad ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_icount.c ${GZP_ICOUNT_SRC})
+  target_link_libraries(test_program_off_icount_pad PRIVATE gazpacho_program_test)
+  foreach(c cost helper begin)
+    add_executable(test_program_off_icount_${c} ${GZP_ICOUNT_SRC})
+    target_link_libraries(test_program_off_icount_${c} PRIVATE gazpacho_program_test)
+  endforeach()
+  target_compile_definitions(test_program_off_icount_cost PRIVATE OFFICOUNT_PLANT_COST=1)
+  target_compile_definitions(test_program_off_icount_helper PRIVATE OFFICOUNT_PLANT_HELPER=1)
+  target_compile_definitions(test_program_off_icount_begin PRIVATE OFFICOUNT_PLANT_BEGIN=1)
+  target_link_options(test_program_off_icount_begin PRIVATE -Wl,--wrap=gzd_begin)
+  foreach(t off_icount off_icount_diagout off_icount_pad off_icount_cost off_icount_helper off_icount_begin)
+    target_compile_options(test_program_${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  endforeach()
+endif()
 
 # DG-T6a's OFF-path check (tests/program/diag_hooks.py offpath): the hook
 # sources compiled with the mode OFF a constant (GZP_DIAG_OFFPATH, diag.h) and
@@ -246,18 +285,24 @@ endforeach()
 add_library(gazpacho_main_obj OBJECT main.c)
 target_link_libraries(gazpacho_main_obj PRIVATE gazpacho_program_test)
 
-# DG-T6a's timing check means nothing under a sanitizer (or valgrind): it is
+# DG-T6a's measurements mean nothing under a sanitizer: the instruction count
+# (the merge gate, diag_off_icount.py --count) would count the sanitizer's
+# instrumentation, and the wall-clock report (nightly) its time. Both are
 # skipped there, decided by the build's own flags, never by the environment;
-# everywhere else it is required to run (diag_off_cost.py --timing).
+# everywhere else the count is required (and needs valgrind), and the guard
+# and the placement check run (diag_off_cost.py --timing=skip:nightly), the
+# wall clock in the nightly report only (--timing=report).
 if(GZ_SANITIZE OR CMAKE_C_FLAGS MATCHES "-fsanitize")
   set(GZP_OFF_COST_TIMING "skip:sanitizer")
+  set(GZP_OFF_ICOUNT "skip:sanitizer")
   foreach(lib gazpacho_program_test gazpacho_program_test_diagout)
     if(TARGET ${lib})
       target_compile_definitions(${lib} PRIVATE GZP_TEST_SANITIZED=1)
     endif()
   endforeach()
 else()
-  set(GZP_OFF_COST_TIMING "required")
+  set(GZP_OFF_COST_TIMING "skip:nightly")
+  set(GZP_OFF_ICOUNT "required")
 endif()
 
 # A BOLT 8 client that completes the handshake and then never sends init
@@ -408,27 +453,73 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_diag_overhead
     COMMAND ${GZP_PY} ${GZP_T}/diag_overhead.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_overhead)
   set_tests_properties(program_diag_overhead PROPERTIES TIMEOUT 1800 LABELS "slow")
-  # DG-T6a, OFF COSTS NOTHING (spec/diagnostics.md 10.2; owner, 2026-12-20): a
-  # required test. The mode OFF against the trace compiled out: the work done
-  # in a hook with the mode off, counted (exactly none), and per step, per
-  # journal sync and per append, the two builds run at the same time in each
-  # round, through the four code placements, decided by a sign-test bound.
+  # DG-T6a, OFF COSTS NOTHING (spec/diagnostics.md 10.4 rule 1; owner, 2026-12-20; D-chat-38). The
+  # merge gate is deterministic: the instructions of the engine step with the mode OFF against the
+  # trace compiled out, counted exactly (callgrind) in one single-process run of the ping workload,
+  # at most 1 % more, and nothing new run (program_diag_off_icount), with its controls; the guard
+  # over every hook and the placement check (program_diag_off_cost, the wall clock skipped); and the
+  # machine-code check (program_diag_offpath, below). The wall clock runs nightly as a report
+  # (program_diag_off_cost_wallclock, labels slow and nightly: deep-checks.yml).
   if(GZ_DIAG_COMPILED_OUT_VARIANT)
+    set(GZP_ICOUNT_ARGS --count=${GZP_OFF_ICOUNT})
+    if(GZ_VALGRIND)
+      list(APPEND GZP_ICOUNT_ARGS --valgrind=${GZ_VALGRIND})
+    endif()
+    set(GZP_ICOUNT_EXES $<TARGET_FILE:test_program_off_icount> $<TARGET_FILE:test_program_off_icount_diagout>)
+    add_test(NAME program_diag_off_icount
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} ${GZP_ICOUNT_EXES}
+              ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount)
+    set_tests_properties(program_diag_off_icount PROPERTIES TIMEOUT 300)
+    # Its rules on their own (the 1 % exactly, nothing new, the parser), in every build.
+    add_test(NAME program_diag_off_icount_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py --selftest)
+    if(GZP_OFF_ICOUNT STREQUAL "required")
+      # Its controls (ENGINEERING-CHECKLIST 6), each failing the gate for its own reason and no other;
+      # and a change of code placement alone that must count exactly the same.
+      set(GZP_ICOUNT_OTHER "FAIL the same workload;: the counted run of;FAIL exact;the callgrind output read")
+      foreach(c cost helper begin pad)
+        add_test(NAME program_diag_off_icount_control_${c}
+          COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} --control=${c}
+                  --control-exe=$<TARGET_FILE:test_program_off_icount_${c}> ${GZP_ICOUNT_EXES}
+                  ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount_${c})
+        set_tests_properties(program_diag_off_icount_control_${c} PROPERTIES TIMEOUT 300)
+      endforeach()
+      set_tests_properties(program_diag_off_icount_control_cost PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL instructions per step \\(B1\\), the control \\(cost\\) over compiled out: \\+[1-9]"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL nothing runs")
+      set_tests_properties(program_diag_off_icount_control_helper PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(helper\\)'s steps that compiled out's steps never run: off_icount_planted_helper"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;hooks around the step that compiled out never runs there, but what they call with the mode off today \\([^)]*\\): ")
+      set_tests_properties(program_diag_off_icount_control_begin PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(begin\\)'s hooks around the step that compiled out never runs there, but what they call with the mode off today \\([^)]*\\): __wrap_gzd_begin"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(begin\\)'s steps")
+    endif()
+    # The guard over every hook (exact) and the placement check, on the eight placement pairs, the wall
+    # clock skipped (nightly) or, under a sanitizer, meaningless.
     add_test(NAME program_diag_off_cost
       COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=${GZP_OFF_COST_TIMING} ${GZP_LAYOUT_TEST}
               ${GZP_LAYOUT_DIAGOUT} ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost)
-    set_tests_properties(program_diag_off_cost PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
-    # Its placement check's negative test (ENGINEERING-CHECKLIST 6): both lists
-    # the OFF build's four placements, so the two sides move together and the
-    # offset between them stays 0, as when both builds took the same pads;
-    # the test must report it (the guard's four rounds only; nothing timed).
+    set_tests_properties(program_diag_off_cost PROPERTIES TIMEOUT 300)
+    # The wall clock, as a report (nightly, deep-checks.yml; never a merge gate): per placement pair and
+    # quantity, the median excess and the spread across placements, written to diag_off_cost_report.json
+    # and .md; it fails only on a gross effect (diag_off_cost.py: every placement's median above +5 % for
+    # both step quantities).
+    if(GZP_OFF_COST_TIMING STREQUAL "skip:nightly")
+      add_test(NAME program_diag_off_cost_wallclock
+        COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=report ${GZP_LAYOUT_TEST} ${GZP_LAYOUT_DIAGOUT}
+                ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost_wallclock)
+      set_tests_properties(program_diag_off_cost_wallclock PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE
+                           LABELS "slow;nightly")
+    endif()
+    # Its placement check's negative test (ENGINEERING-CHECKLIST 6): both lists the OFF build's
+    # placements, so the two sides move together and the offset between them stays 0, as when both
+    # builds took the same pads at every pairing; the test must report it (the guard's rounds only).
     add_test(NAME program_diag_off_cost_fixed_placement
-      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=skip:negative-test ${GZP_LAYOUT_TEST} ${GZP_LAYOUT_TEST}
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=skip:negative-test ${GZP_LAYOUT_SAME} ${GZP_LAYOUT_SAME}
               ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost_fixed)
     set_tests_properties(program_diag_off_cost_fixed_placement PROPERTIES TIMEOUT 300
-      PASS_REGULAR_EXPRESSION "FAIL the code placements rotate the offset between the two builds' shared code: 0, 0, 0, 0 bytes \\(in a page\\) at placements 0 to 3, 1 of them different")
-    # Its decision rule on its own: the sign test's bound, the stated
-    # false-failure rate and the power, by simulation; no program run.
+      PASS_REGULAR_EXPRESSION "FAIL the code placements rotate the offset between the two builds' shared code: 0, 0, 0, 0, 0, 0, 0, 0 bytes \\(in a page\\) at placements 0 to 7, 1 of them different")
+    # Its decision rule on its own: the sign test's bound, the stated false-failure rate and the power,
+    # by simulation; no program run (the nightly report's statistic).
     add_test(NAME program_diag_off_cost_stats COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost_stats.py)
     set_tests_properties(program_diag_off_cost_stats PROPERTIES TIMEOUT 300)
   endif()

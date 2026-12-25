@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""DG-T6a, OFF COSTS NOTHING (spec/diagnostics.md 10.4 rule 1, 16; owner,
-2026-12-20). A required test.
+"""DG-T6a, OFF COSTS NOTHING (spec/diagnostics.md 10.4 rule 1, 16; owner, 2026-12-20): the guard over every
+hook (a merge gate) and the wall clock (a nightly report since D-chat-38; the merge gate's measure is the
+instruction count, diag_off_icount.py).
 
-    python3 -I diag_off_cost.py --timing=required|skip:WHY GAZPACHO_TEST[,...] GAZPACHO_TEST_DIAGOUT[,...]
+    python3 -I diag_off_cost.py --timing=report|skip:WHY GAZPACHO_TEST[,...] GAZPACHO_TEST_DIAGOUT[,...]
                                 WORK_DIR [ROUNDS]
 
 GAZPACHO_TEST is the test build with the trace compiled in, run with
 --diagnostics=off; GAZPACHO_TEST_DIAGOUT is the same sources with every
 trace hook compiled out (GZP_DIAG_OUT, diag.h). Each may be a comma-separated
 list of the same build at several code placements (program/CMakeLists.txt,
-layout_pad.c.in), the two lists of the same length; round n uses placement
-n mod their number for both; the compiled-out build is moved twice as far
-as OFF at each placement, so the offset between the two builds' shared code
-(every library but the program's own) moves too, and the test checks that
-it does (diag-layout: a different offset at each placement). Two checks,
-on the same runs of the ping workload (diag_bench.py), at most ROUNDS
-rounds (default 24):
+layout_pad.c.in), the two lists of the same length; round n uses pair
+n mod their number. The pairs move the offset between the two builds' shared
+code (every library but the program's own) through seven values, the larger
+pad on each build in as many pairs, and the test checks that the offset moves
+(diag-layout: one offset per pair, at least four different). Two checks, on
+the same runs of the ping workload (diag_bench.py):
 
 1. The deterministic guard, exact (no timing). Every hook of the hook surface
    opens a counting scope at its first statement (GZD_HOOK_OUT or
@@ -35,48 +35,39 @@ rounds (default 24):
    the OFF-path check's (program_diag_offpath: no loop, no call, a few
    instructions per hook), not timed.
 
-2. The timing check, statistical. Each round runs the workload on the two
-   builds AT THE SAME TIME (two host-member pairs), so the machine's speed of
-   the moment falls on both alike; which pair starts first alternates. The
-   rounds rotate through the code placements (where code sits moves a step's
-   time by a few per cent; rotated, that is noise of mean about zero). Five
+2. The wall clock (--timing=report, nightly; skipped with skip:WHY, which
+   runs the guard on one round per placement pair). Each round runs the
+   workload on the two builds AT THE SAME TIME (two host-member pairs), so the
+   machine's speed of the moment falls on both alike; which pair starts first
+   alternates; the rounds rotate through the placement pairs. Five
    quantities, each per process, a round's excess the mean over host and
    member of ln(OFF / compiled out):
-     step       the median step (with its hooks): every step's typical cost;
-     step-total the mean of the steps under 40 times the process's median
-                step: the steps' total cost, which a cost on a few steps
-                cannot hide from (a step preempted for a scheduler slice,
-                milliseconds, is left out; one a hook made twenty times
-                dearer counts in full);
-     cpu        the process's CPU time (user and system, every thread, from
-                its first step): the whole run's cost, hooks outside the
-                steps included; preemption does not inflate it;
+     step       the median step (with its hooks);
+     step-total the mean of the steps under 40 times the process's median;
+     cpu        the process's CPU time (user and system, every thread);
      sync       the median journal sync (journal.batch.sync_us);
      save       the median journal append with its syncs and hooks.
-   Each fails when the lower confidence bound of its median excess, at
-   1 - ALPHA, is above the floor (1 %): with 24 rounds, when 20 or more rounds
-   show OFF over compiled out by more than 1 %. The bound is the sign test's
-   (diag_bench.sign_bound): distribution-free, so if OFF's true median excess
-   is at most 1 % a quantity fails with probability at most ALPHA (0.1 %),
-   whatever the noise; the five together at most 0.5 %. The test stops as
-   soon as every quantity's outcome is decided (a quantity with 5 rounds at
-   or under the floor can no longer reach 20 of 24; one with 20 over has
-   failed): the outcome is exactly the full 24 rounds', in fewer.
+   The REPORT (WORK_DIR/diag_off_cost_report.json and .md, and the job
+   summary when $GITHUB_STEP_SUMMARY is set): per quantity, the median excess
+   at each placement pair, the spread across pairs (the placement bias, which
+   three versions of this check found larger than the 1 % it tested), the
+   median over all rounds and the sign test's 99.9 % bound (diag_bench.
+   sign_bound). It fails only on a gross effect: both step quantities with
+   every pair's median above +5 % (GROSS), a cost no placement explains, so a
+   real cache-level slowdown that adds no instructions still raises a flag.
+   All ROUNDS rounds run (default 32: four per pair); nothing stops early.
 
-   The timing means nothing under a sanitizer or valgrind. --timing comes
-   from the build (CMake: required, or skip:sanitizer when the build's flags
-   have -fsanitize); every process also says what checks it (diag-build:
-   the compilers' macros, valgrind's client request). With skip, or with a
-   process under a checker, the timing check is skipped (4 rounds, the guard
-   only); a checker under --timing=required fails the test, so a plain build
-   can never skip it, and a run that timed says so ("dg-t6a timing check
-   ran").
+   The wall clock means nothing under a sanitizer or valgrind: every process
+   says what checks it (diag-build); a process under a checker in a report
+   run fails the test.
 
 A run that does not measure fails the test; nothing is retried.
 """
+import json
 import math
 import os
 import shutil
+import statistics
 import sys
 import threading
 
@@ -86,9 +77,10 @@ from gzp_harness import Checks  # noqa: E402
 
 check = Checks()
 ALPHA = 0.001  # each quantity's false-failure rate, at most
-FLOOR = 0.01  # the excess the check allows: 1 %
+
 PINGS = 100  # per run: about 250 steps a process
-GUARD_ROUNDS = 4  # with the timing skipped: every placement once
+GROSS = 0.05  # the report fails when both step quantities exceed this at every placement pair
+REPORT_ROUNDS = 32  # four per placement pair
 WORK = ("log", "hash", "alloc", "syscall")
 NAMES = (("step", "engine time per step (median)", "step_q50"),
          ("step-total", "engine time of all steps (mean under 40 medians)", "step_cm40"),
@@ -146,45 +138,85 @@ def guard(n, got, scopes):
     return bad
 
 
-def decided(diffs, rounds, fail_at):
-    """'fail', 'pass' or None: the sign test's outcome at `rounds`, if the
-    rounds so far already fix it."""
-    over = sum(d > math.log1p(FLOOR) for d in diffs)
-    if over >= fail_at:
-        return "fail"
-    if len(diffs) - over > rounds - fail_at:
-        return "pass"
-    return None
+def pct(x):
+    return 100 * (math.exp(x) - 1)
+
+
+def report(diffs, pairs, n_pairs, rounds, work):
+    """The wall-clock report: per quantity and placement pair, the median excess; the spread; the bound.
+    Writes WORK_DIR/diag_off_cost_report.json and .md (and the job summary); returns the gross effect's
+    quantities (empty: none)."""
+    rep = {"rounds": rounds, "pairs": n_pairs, "gross_floor_pct": 100 * GROSS, "quantities": {}}
+    md = ["### DG-T6a wall clock, OFF over compiled out (nightly report; not a merge gate)", "",
+          "%d rounds over %d placement pairs; per pair the median excess, %%; spread = largest less smallest "
+          "pair median (the placement bias); gross = every pair above +%.0f %%." % (rounds, n_pairs, 100 * GROSS),
+          "", "| quantity | " + " | ".join("pair %d" % i for i in range(n_pairs)) +
+          " | spread | median | 99.9 % bound | gross |", "|" + "---|" * (n_pairs + 5)]
+    gross = []
+    for key, what, _ in NAMES:
+        d = diffs[key]
+        if not d:
+            continue
+        per = []
+        for i in range(n_pairs):
+            x = [v for v, p in zip(d, pairs) if p == i]
+            per.append(statistics.median(x) if x else None)
+        got = [x for x in per if x is not None]
+        _, med, lo, hi = sign_bound(d, ALPHA)
+        is_gross = len(got) == n_pairs and all(x > math.log1p(GROSS) for x in got)
+        if is_gross and key in ("step", "step-total"):
+            gross.append(key)
+        spread = pct(max(got)) - pct(min(got)) if got else 0.0
+        rep["quantities"][key] = {"what": what, "pair_median_pct": [round(pct(x), 3) if x is not None else None
+                                                                   for x in per],
+                                  "spread_pct": round(spread, 3), "median_pct": round(pct(med), 3),
+                                  "bound_pct": [round(pct(lo), 3), round(pct(hi), 3)], "gross": is_gross}
+        md.append("| %s | %s | %.2f | %+.2f | [%+.2f, %+.2f] | %s |" % (
+            key, " | ".join("%+.2f" % pct(x) if x is not None else "-" for x in per), spread, pct(med), pct(lo),
+            pct(hi), "yes" if is_gross else "no"))
+        print("dg-t6a report %s: per pair %s; spread %.2f %%; median %+.2f %%, 99.9 %% bound [%+.2f %%, %+.2f %%]%s" %
+              (what, ", ".join("%+.2f %%" % pct(x) if x is not None else "-" for x in per), spread, pct(med),
+               pct(lo), pct(hi), ", every pair above +%.0f %%" % (100 * GROSS) if is_gross else ""), flush=True)
+    rep["gross"] = gross
+    md += ["", "Fails only when both step quantities are gross: %s." % (", ".join(gross) if gross else "no")]
+    with open(os.path.join(work, "diag_off_cost_report.json"), "w") as f:
+        json.dump(rep, f, indent=1)
+    with open(os.path.join(work, "diag_off_cost_report.md"), "w") as f:
+        f.write("\n".join(md) + "\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write("\n".join(md) + "\n")
+    return gross
 
 
 def main():
     args = sys.argv[1:]
     timing = next((a.split("=", 1)[1] for a in args if a.startswith("--timing=")), None)
     args = [a for a in args if not a.startswith("--timing=")]
-    if timing is None or not (timing == "required" or timing.startswith("skip:")) or len(args) not in (3, 4):
+    if timing is None or not (timing == "report" or timing.startswith("skip:")) or len(args) not in (3, 4):
         print(__doc__)
         return 2
     ins, outs = ([os.path.abspath(e) for e in a.split(",")] for a in args[0:2])
     work = os.path.abspath(args[2])
-    rounds = int(args[3]) if len(args) == 4 else 24
+    timed = timing == "report"
+    rounds = int(args[3]) if len(args) == 4 else (REPORT_ROUNDS if timed else len(ins))
     if len(ins) != len(outs):
         print("the two lists of placements differ in length")
         return 2
-    k = sign_rank(rounds, ALPHA)
-    if k < 1:
+    if timed and sign_rank(rounds, ALPHA) < 1:
         print("at least %d rounds" % next(n for n in range(1, 100) if sign_rank(n, ALPHA) >= 1))
         return 2
-    fail_at = rounds - k + 1
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
-    timed = timing == "required"
     diffs = {key: [] for key, _, _ in NAMES}
+    pairs = []
     measured, scopes, bad, n = 0, {"off": 0, "out": 0}, 0, 0
-    rel = {}  # placement: the offsets (bytes, in a page) of OFF's shared code from compiled out's
-    print("at most %d rounds, %d code placements, the two builds at the same time in each; timing %s" %
+    rel = {}  # placement pair: the offsets (bytes, in a page) of OFF's shared code from compiled out's
+    print("%d rounds, %d code placement pairs, the two builds at the same time in each; timing %s" %
           (rounds, len(ins), timing), flush=True)
-    while n < (rounds if timed else GUARD_ROUNDS):
+    while n < rounds:
         got = round_pair(ins[n % len(ins)], outs[n % len(outs)], work, logs, n)
         for name in ("out", "off"):
             if got[name] is None:
@@ -204,28 +236,26 @@ def main():
         checkers = sorted({p["checker"] or "unreported" for s in ("off", "out") for p in got[s]["procs"].values()})
         if checkers != ["none"]:
             if not check(not timed, "round %d: the processes run under %s%s" % (
-                    n, ", ".join(checkers), ", but the build requires the timing check (--timing=required)" if timed
-                    else ", and the build skips the timing check (--timing=%s)" % timing)):
+                    n, ", ".join(checkers), ", but the wall-clock report needs a plain build" if timed
+                    else ", and the build skips the wall clock (--timing=%s)" % timing)):
                 break
         line = []
-        for key, _, field in NAMES:
-            per_role = []
-            for role in ("host", "member"):
-                q = [got[s]["procs"][role]["q"] for s in ("off", "out")]
-                a, b = (x.get(field) if x else None for x in q)
-                per_role.append(math.log(a / b) if a and b else None)
-            if None in per_role:
-                check(False, "round %d: %s measured in both processes of both builds" % (n, key))
-                continue
-            diffs[key].append(sum(per_role) / len(per_role))
-            line.append("%s %+.2f %%" % (key, 100 * (math.exp(diffs[key][-1]) - 1)))
-        n += 1
-        print("round %d (placement %d): OFF over compiled out: %s" % (n - 1, (n - 1) % len(ins), ", ".join(line)),
-              flush=True)
         if timed:
-            states = [decided(diffs[key], rounds, fail_at) for key, _, _ in NAMES]
-            if "fail" in states or all(states):
-                break
+            for key, _, field in NAMES:
+                per_role = []
+                for role in ("host", "member"):
+                    q = [got[s]["procs"][role]["q"] for s in ("off", "out")]
+                    a, b = (x.get(field) if x else None for x in q)
+                    per_role.append(math.log(a / b) if a and b else None)
+                if None in per_role:
+                    check(False, "round %d: %s measured in both processes of both builds" % (n, key))
+                    continue
+                diffs[key].append(sum(per_role) / len(per_role))
+                line.append("%s %+.2f %%" % (key, pct(diffs[key][-1])))
+            pairs.append(n % len(ins))
+        n += 1
+        print("round %d (pair %d)%s" % (n - 1, (n - 1) % len(ins),
+                                         ": OFF over compiled out: " + ", ".join(line) if line else ""), flush=True)
     if not check(measured == n and n > 0, "every round measured (%d)" % measured):
         return check.result("diag_off_cost", logs)
     check(bad == 0,
@@ -234,40 +264,26 @@ def main():
           "with the mode off, OFF as compiled out: none in the compiled-out hooks, the same as compiled out in the "
           "others; no trace record made" %
           (measured, scopes["off"], scopes["out"]))
-    # The placements must move the two builds' shared code against each other,
-    # not only together (program/CMakeLists.txt): a fixed relative offset is a
-    # fixed bias in every round. One offset per placement, each a different
-    # one. (With clang's 16-byte alignment of the core's code they also take
-    # the four positions in a cache line; gcc aligns those objects to 64
-    # bytes, so there the shared code has the same position in a cache line
-    # in both builds at every placement.)
+    # The pairs must move the two builds' shared code against each other, not only together
+    # (program/CMakeLists.txt): a fixed relative offset is a fixed bias in every round. One offset per pair,
+    # at least four different ones (the pads take four values a build; with gcc's 64-byte alignment of the
+    # core's objects the positions in a cache line may be fewer: printed).
     offs = [sorted(rel.get(i, ())) for i in range(len(ins))]
     single = [o[0] for o in offs if len(o) == 1]
-    check(len(single) == len(ins) and len(set(single)) == len(ins),
+    check(len(single) == len(ins) and len(set(single)) >= min(4, len(ins)),
           "the code placements rotate the offset between the two builds' shared code: %s bytes (in a page) at "
           "placements 0 to %d, %d of them different (%d different in a cache line)" %
           (", ".join("/".join(str(x) for x in o) or "none" for o in offs), len(ins) - 1, len(set(single)),
            len({x % 64 for x in single})))
     if not timed:
-        print("dg-t6a timing check skipped (%s): the guard ran on %d rounds" % (timing[5:], measured), flush=True)
+        print("dg-t6a wall clock skipped (%s): the guard ran on %d rounds" % (timing[5:], measured), flush=True)
         return check.result("diag_off_cost", logs)
-    print("dg-t6a timing check ran: %d rounds (the outcome of %d, decided)" % (n, rounds), flush=True)
+    print("dg-t6a wall clock ran: %d rounds (a report; the merge gate is the instruction count)" % n, flush=True)
     for key, what, _ in NAMES:
-        if not check(len(diffs[key]) == n, "%s measured in every round" % what):
-            continue
-        d = diffs[key]
-        over = sum(x > math.log1p(FLOOR) for x in d)
-        state = decided(d, rounds, fail_at)
-        _, med, lo, hi = sign_bound(d, ALPHA)
-        pct = lambda x: 100 * (math.exp(x) - 1)  # noqa: E731
-        bound = ""
-        if len(d) == rounds:
-            bound = ", %.1f %% bound [%+.2f %%, %+.2f %%]" % (100 * (1 - ALPHA), pct(lo), pct(hi))
-        line = ("%s: OFF over compiled out, median %+.2f %%%s (%d rounds, %d over %.0f %%, fails at %d of %d: %s)" %
-                (what, pct(med), bound, len(d), over, 100 * FLOOR, fail_at, rounds,
-                 {"fail": "failed", "pass": "cannot fail"}.get(state, "undecided")))
-        print("dg-t6a " + line, flush=True)
-        check(state == "pass", line)
+        check(len(diffs[key]) == n, "%s measured in every round" % what)
+    gross = report(diffs, pairs, len(ins), n, work)
+    check(len(gross) < 2, "no gross effect: both step quantities above +%.0f %% at every placement pair%s" %
+          (100 * GROSS, " (%s)" % ", ".join(gross) if gross else ""))
     return check.result("diag_off_cost", logs)
 
 

@@ -64,6 +64,9 @@ void gzpd_crypto_on(gzpd_exec_t *d, int op, int key_role, uint32_t epoch, uint32
 static inline void gzpd_step_begin(gzpd_exec_t *d, const gz_event_t *ev)
 {
     GZD_HOOK_OUT();
+#ifdef GZPD_TEST_STEP_BEGIN_WORK
+    GZPD_TEST_STEP_BEGIN_WORK; /* DG-T6a's instruction-count controls only (test_off_icount.c): before the test */
+#endif
     if (gzd_on()) {
         gzpd_step_begin_on(d, ev);
         return;

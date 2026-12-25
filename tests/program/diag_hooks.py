@@ -82,11 +82,19 @@ SCOPES = ("GZD_HOOK_OUT(", "GZD_HOOK_SCOPE(")
 HOOK_NAME = re.compile(r"^(gzp[dcnf]_\w+)$")
 KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "do", "_Alignof", "__attribute__", "defined"}
 
-# offpath: the OFF path's bound per hook, in instructions (x86-64, as compiled
-# at -O2 by gcc 13 or clang 18): a load and branch on the mode, a few stores.
-# No loop, no call but a hook (and, in a forwarder, the wrapped port). The
-# exceptions' bounds hold for both compilers.
+# offpath: the OFF path's bound per hook, in instructions (x86-64, at -O2): a
+# load and branch on the mode, a few stores. No loop, no call but a hook (and,
+# in a forwarder, the wrapped port). Instruction counts are the compiler's, so
+# the bounds are keyed by compiler and major version (OFF_COMPILERS): measured
+# for CI's compilers, gcc 13 (ubuntu-24.04's) and clang 18 (configs.sh). The
+# same table holds for both; a compiler whose figures differ gets its own rows
+# in OFF_EXCEPT_BY_COMPILER. A build with any other compiler FAILS the check,
+# saying which table to extend: a new compiler on CI is a change to what CI
+# gates, made in a pull request of its own with the new compiler's measured
+# bounds (docs/notes/ci.md), never a flaky failure after an image update.
 OFF_MAX = 40
+OFF_COMPILERS = {("gcc", 13), ("clang", 18)}
+OFF_EXCEPT_BY_COMPILER = {}  # (compiler, major): {hook: (instructions, loops, calls)}, over OFF_EXCEPT
 # The trace's clock: a hook, but no other hook's OFF path may call it (a clock
 # read with the mode off: D-offcost-5); an exception that must names it in its
 # OFF_EXCEPT calls.
@@ -511,7 +519,36 @@ def off_path(insns):
     return n, back + reps, calls
 
 
+def compiler_of(objs):
+    """(name, major) of the compiler that made the objects, from their .comment section, or None."""
+    for o in objs:
+        r = subprocess.run(["objdump", "-s", "-j", ".comment", o], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True)
+        text = "".join(re.findall(r"^ [0-9a-f]+ (?:[0-9a-f]+ +){1,4}(.*)$", r.stdout, re.M)) if r.returncode == 0 else ""
+        dump = re.sub(r"\s+", "", text)
+        m = re.search(r"clangversion(\d+)\.", dump)
+        if m:
+            return ("clang", int(m.group(1)))
+        m = re.search(r"GCC:\(.*?\)(\d+)\.", dump)
+        if m:
+            return ("gcc", int(m.group(1)))
+    return None
+
+
 def offpath(srcs, recs, objs, check, only=None):
+    cc = compiler_of(objs)
+    known = cc in OFF_COMPILERS
+    print("offpath: the objects were compiled by %s; bounds measured for %s" % (
+        "%s %d" % cc if cc else "an unrecognised compiler",
+        ", ".join("%s %d" % c for c in sorted(OFF_COMPILERS))))
+    if only is None:
+        check(known, "offpath: bounds for this build's compiler (%s): the OFF-path bounds in tests/program/"
+              "diag_hooks.py are kept per compiler and major version; extend OFF_COMPILERS (and, where its figures "
+              "differ, OFF_EXCEPT_BY_COMPILER) with this compiler's measured bounds, printed below, in a pull request "
+              "of its own: a change to what CI gates (docs/notes/ci.md); never by raising another compiler's bound" %
+              ("%s %d" % cc if cc else "unrecognised: no GCC or clang version in the objects' .comment"))
+    table = dict(OFF_EXCEPT)
+    table.update(OFF_EXCEPT_BY_COMPILER.get(cc, {}))
     hooks, _, _ = surface(srcs, recs)
     names = {h[0]: h[1] for h in hooks if h[1] not in ("macro", "callback") and not exempt(h[0])}
     # The diagnostics sources' internal hooks too (a scope at their first
@@ -545,8 +582,8 @@ def offpath(srcs, recs, objs, check, only=None):
         allowed = (surface_names - CLOCK) | ({"*"} if names[name] == "forwarder" else set()) | (
             {BEGIN} if names[name] not in ("forwarder", "inline") else set())
         bound, extra, max_loops = OFF_MAX, set(), 0
-        if name in OFF_EXCEPT:
-            bound, max_loops, extra = OFF_EXCEPT[name][:3]
+        if name in table:
+            bound, max_loops, extra = table[name][:3]
             used.add(name)
         bad_calls = sorted(c for c in calls if c not in allowed and c not in extra)
         ok = n <= bound and loops <= max_loops and not bad_calls
@@ -555,9 +592,9 @@ def offpath(srcs, recs, objs, check, only=None):
                                                              "  [exception]" if name in OFF_EXCEPT else ""))
         check(ok, "offpath: %s's OFF path: %d instructions (at most %d), %d loop(s) (at most %d)%s" % (
             name, n, bound, loops, max_loops, "; calls " + ", ".join(bad_calls) if bad_calls else ""))
-        if name in OFF_EXCEPT and n <= OFF_MAX and not loops and not (calls - allowed):
+        if name in table and n <= OFF_MAX and not loops and not (calls - allowed):
             print("note: %s is within the plain bound with this compiler" % name)
-    for name in sorted(set(OFF_EXCEPT) - used) if only is None else ():
+    for name in sorted(set(table) - used) if only is None else ():
         check(False, "offpath: the exception %s names no hook of the surface: remove it" % name)
     print("\n".join(lines))
 
