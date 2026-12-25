@@ -680,6 +680,40 @@ static void test_tx_reader_survivors(void)
         CHECK(gz_sign_tx_find_output(tx, n, 0, &a, &script, &sl) == 0);   /* Kills core/signing/sign_tx.c:227 \|\|->&& */
         CHECK(gz_sign_tx_inputs(tx, n, ins, 4) == -1 && gz_sign_tx_n_inputs(tx, n) == -1);
     }
+
+    /* Every proper prefix of a transaction is refused, by every reader, though the rest of it follows in the
+     * buffer: in particular a cut exactly where a compact size would begin (the input count, a script length,
+     * the output count, the witness), which must not be read from the byte past the end. For the readers of
+     * any input: two inputs with 3-byte scripts, two outputs, the second with a 300-byte script (a 3-byte
+     * compact size). For gz_sign_tx_parse (one input, empty script): the same outputs, without and with a
+     * witness of one 32-byte item. */
+    {
+        static uint8_t sw[1000];
+        size_t lens[2] = {34, 300}, ns;
+        int refused = 1;
+        n = tx_legacy(tx, 2, 3, 2, amt, lens);
+        CHECK(gz_sign_tx_inputs(tx, n, ins, 4) == 2 && gz_sign_tx_n_inputs(tx, n) == 2);
+        CHECK(gz_sign_tx_find_output(tx, n, 1, &a, &script, &sl) == 1 && sl == 300);
+        for (size_t cut = 0; cut < n; cut++)
+            if (gz_sign_tx_inputs(tx, cut, ins, 4) != -1 || gz_sign_tx_n_inputs(tx, cut) != -1 ||
+                gz_sign_tx_find_output(tx, cut, 0, &a, &script, &sl) || gz_sign_tx_find_output(tx, cut, 1, &a, &script, &sl)) {
+                printf("  a prefix of %zu of %zu bytes was read\n", cut, n);
+                refused = 0;
+            }
+        n = tx_legacy(tx, 1, 0, 2, amt, lens);
+        CHECK(gz_sign_tx_parse(tx, n, &t) && t.outputs_end == n - 4);
+        memcpy(sw, tx, 4); sw[4] = 0; sw[5] = 1;                    /* marker and flag */
+        memcpy(sw + 6, tx + 4, n - 8);                              /* the inputs and outputs */
+        ns = 6 + n - 8;
+        sw[ns++] = 1; sw[ns++] = 32; fill(sw + ns, 32, 0x77); ns += 32;   /* one witness item */
+        memset(sw + ns, 0, 4); ns += 4;
+        CHECK(gz_sign_tx_parse(sw, ns, &t) && t.witness_len == 32);
+        for (size_t cut = 0; cut < n; cut++)
+            if (gz_sign_tx_parse(tx, cut, &t)) { printf("  a prefix of %zu of %zu bytes was parsed\n", cut, n); refused = 0; }
+        for (size_t cut = 0; cut < ns; cut++)
+            if (gz_sign_tx_parse(sw, cut, &t)) { printf("  a prefix of %zu of %zu bytes (witness) was parsed\n", cut, ns); refused = 0; }
+        CHECK(refused);   /* Kills core/signing/sign_tx.c:85 >=->> */ /* Kills core/signing/sign_tx.c:85 return 0;->return 1; */
+    }
 }
 
 static void test_codec_survivors(void)

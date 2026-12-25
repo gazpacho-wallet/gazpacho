@@ -112,6 +112,119 @@ static void test_sv_nonce_needs_keys(void)
     h_free(&h);
 }
 
+/* A signed envelope needs this party's key and a whole message. With no key from the hook (or the signer
+ * port), sign_env signs nothing and says so, and msg_end_signed gives nothing to send; a message the
+ * writer could not hold gives nothing to send; a message without record 240 is signed by no one. */
+static void test_sv_signed_envelope(void)
+{
+    harness_t h;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    deliver_until_sent(&h, 1, GZ_SIGN_MSG_NONCES);
+    gz_sign_round_t *r = round_of(&h, 1);
+    gz_sign_t *e = h.p[1].e;
+    CHECK(r && e->keys_held == KEYS_NONE);
+    if (r) {
+        uint8_t sig[64], zero[64] = {0}, rec[4] = {2, 1, 0, 0}, buf[GZ_SIGN_MAX_SMALL_MSG];
+        msg_t m;
+        gz_sign_msg_t d;
+        size_t n;
+        /* with the key: a signature by participant 1's contribution key */
+        CHECK(sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_ABORT, rec, sizeof rec, sig, 0, NULL, r->def.purpose) == 1);
+        msg_begin(&m, buf, sizeof buf, GZ_SIGN_MSG_COMPLETE, r->def.outer_digest);
+        m.purpose = r->def.purpose;
+        gz_rmsg_put(&m.w, 2, r->id, 32);
+        n = msg_end_signed(e, &m, 0);
+        CHECK(n > 0 && gz_sign_decode(buf, n, &d) && d.sig != NULL);
+        CHECK(n > 0 && signed_by(e, &d, r->def.participants[1].contribution_key) == 1);
+        CHECK(e->keys_held == KEYS_NONE);
+        /* the same message without its signature record: signed by no one */
+        d.sig = NULL;
+        CHECK(signed_by(e, &d, r->def.participants[1].contribution_key) == 0);   /* Kills core/signing/signing.c:358 return 0;->return 1; */
+        /* no key for this party */
+        h.builder.no_keys = 1u << h.p[1].hctx.g;
+        e->no_key = 0;
+        memset(sig, 0xA5, sizeof sig);
+        CHECK(sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_ABORT, rec, sizeof rec, sig, 0, NULL, r->def.purpose) == 0);   /* Kills core/signing/signing.c:385 return 0;->return 1; */
+        CHECK(memcmp(sig, zero, 64) == 0 && e->no_key == 1 && e->keys_held == KEYS_NONE);
+        msg_begin(&m, buf, sizeof buf, GZ_SIGN_MSG_COMPLETE, r->def.outer_digest);
+        m.purpose = r->def.purpose;
+        gz_rmsg_put(&m.w, 2, r->id, 32);
+        CHECK(msg_end_signed(e, &m, 0) == 0);                                 /* Kills core/signing/signing.c:385 return 0;->return 1; */
+        h.builder.no_keys = 0;
+        /* a buffer too small for the header: nothing to send, with the key there */
+        e->no_key = 0;
+        msg_begin(&m, buf, GZ_RMSG_HEADER - 1, GZ_SIGN_MSG_COMPLETE, r->def.outer_digest);
+        m.purpose = r->def.purpose;
+        CHECK(msg_end_signed(e, &m, 0) == 0);                                 /* Kills core/signing/signing.c:401 return 0;->return 1; */
+        /* room for the header and the round id, not for the signature: msg_end_signed's own put fails */
+        msg_begin(&m, buf, GZ_RMSG_HEADER + 34 + 10, GZ_SIGN_MSG_COMPLETE, r->def.outer_digest);
+        m.purpose = r->def.purpose;
+        gz_rmsg_put(&m.w, 2, r->id, 32);
+        CHECK(msg_end_signed(e, &m, 0) == 0);
+        CHECK(e->keys_held == KEYS_NONE);
+    }
+    h_free(&h);
+}
+
+/* Another tree on the same funding output: the last item's transaction changed (as scenarios.h's other_tree). */
+static void sv_other_tree(gz_sign_def_t *dd, int which)
+{
+    (void)which;
+    gz_sign_item_txw(dd, (uint16_t)(dd->n_items - 1))[0] ^= 1;
+}
+
+/* RULE:C7_NONCE_STEP's exception: a newer attempt of the same check in the same lobby supersedes a round of
+ * ours still in its nonce step (no partial signature out), even with another tree on the same outpoint. Member
+ * 1 takes attempt 2 (tree T2) while attempt 1 (tree T1) waits for its nonce sets: attempt 2 runs (its nonces
+ * sent), attempt 1 is superseded (its abort sent, the only one). A second world's host stands in for the same host (the worlds'
+ * keys are fixed), as in test_c7_audit.c: the harness host itself holds one round per outpoint. (With a partial
+ * signature out, the exposure record refuses another tree first, RULE:C7_OTHER_TREE: sc_exposure.) */
+static void test_sv_supersede_other_tree(void)
+{
+    static harness_t h, h2;
+    h_init(&h, 3);
+    h_init(&h2, 3);
+    h.p[0].e->cfg.retry = NULL;
+    h2.p[0].e->cfg.retry = NULL;
+    CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);                    /* attempt 1, tree T1 */
+    long pi = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
+    CHECK(pi >= 0);
+    if (pi >= 0) h_deliver(&h, (size_t)pi, 0);
+    const gz_sign_round_t *a = h_newest(&h, 1);
+    CHECK(a && a->state == GZ_SIGN_ROUND_ACTIVE && !a->ever_partial && h.p[1].e->n_exposures == 0);
+    uint8_t ida[32] = {0};
+    if (a) memcpy(ida, a->id, 32);
+    while (h.nq) h_drop_msg(&h, 0);                                 /* attempt 1 hears nothing more */
+    size_t nonces = h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES), aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT);
+    h2.begun = 1;                                                    /* the next begin is attempt 2 */
+    h2.builder.mutate = sv_other_tree;
+    CHECK(h_begin(&h2, 1, 3, WF_SAME_TREE) == GZ_OK);                   /* attempt 2, tree T2, the same outpoint */
+    const gz_sign_round_t *b0 = h_newest(&h2, 0);
+    CHECK(b0 && a && memcmp(b0->def.tree_digest, a->def.tree_digest, 32) != 0 &&
+          memcmp(b0->def.funding_txid, a->def.funding_txid, 32) == 0 && b0->def.funding_vout == a->def.funding_vout &&
+          memcmp(b0->check_id, a->check_id, 32) == 0 && b0->attempt > a->attempt);
+    pi = q_find(&h2, 0, 1, GZ_SIGN_MSG_PROPOSE);
+    CHECK(pi >= 0 && b0);
+    if (pi >= 0 && b0) {
+        h.builder.mutate = sv_other_tree;                            /* member 1 builds T2 from its parameters */
+        h_inject(&h, 0, 1, h2.q[pi].b, h2.q[pi].len);
+        h.builder.mutate = NULL;
+        const gz_sign_round_t *b = h_find(&h, 1, b0->id);
+        CHECK(b != NULL && b->state == GZ_SIGN_ROUND_ACTIVE);            /* Kills core/signing/signing.c:1243 !(?=[a-z(])-> */
+        CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES) == nonces + 1 && h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT) == aborts + 1);
+        for (size_t k = 0; k < h.nq; k++) {                          /* the one abort is attempt 1's, never attempt 2's */
+            gz_sign_msg_t am;
+            if (h.q[k].from == 1 && h_kind_of(h.q[k].b, h.q[k].len) == GZ_SIGN_MSG_ABORT)
+                CHECK(gz_sign_decode(h.q[k].b, h.q[k].len, &am) && am.round_id && memcmp(am.round_id, ida, 32) == 0);
+        }
+        a = h_find(&h, 1, ida);
+        CHECK(a && a->state != GZ_SIGN_ROUND_ACTIVE && a->why == GZ_SIGN_WHY_SUPERSEDED);
+    }
+    h_free(&h);
+    h_free(&h2);
+}
+
 /* An error leaves the action list exactly as it was: a member's start that must answer a round restarted in
  * its nonce step (an abort, RULE:RESTART_ANSWERS_ABORT) into a list with no room; the host's member_left
  * that fails the round into the same. */
@@ -252,6 +365,8 @@ static void test_wb_survivors(void)
     test_sv_holds_scope();
     test_sv_arguments();
     test_sv_nonce_needs_keys();
+    test_sv_signed_envelope();
+    test_sv_supersede_other_tree();
     test_sv_error_keeps_list();
     test_sv_definition();
     test_sv_needs_tick();
