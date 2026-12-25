@@ -265,6 +265,7 @@ static gz_chain_result rpc(on_backend *b, const char *method, const char *params
       if (b->cookie_path[0] != '\0' && !reread) {
         reread = true;
         b->have_auth = false;
+        b->connected = false; /* a node that started again: nothing read from the old one holds */
         continue;
       }
       set_why(b, GZ_OWNNODE_WHY_AUTH, "the node refused the credential");
@@ -279,6 +280,7 @@ static gz_chain_result rpc(on_backend *b, const char *method, const char *params
     if (status == 503) { /* starting up */
       set_why(b, GZ_OWNNODE_WHY_SYNCING, "the node is starting");
       r = GZ_CHAIN_UNREACHABLE;
+      b->connected = false; /* it started again */
       break;
     }
     if (status != 200) {
@@ -289,6 +291,7 @@ static gz_chain_result rpc(on_backend *b, const char *method, const char *params
     if (r == GZ_CHAIN_OK && rep->is_error && rep->err_code == RPC_IN_WARMUP) {
       set_why(b, GZ_OWNNODE_WHY_SYNCING, "the node is starting");
       r = GZ_CHAIN_UNREACHABLE;
+      b->connected = false; /* it started again */
     }
     break;
   }
@@ -365,20 +368,49 @@ static gz_chain_result connect_node(on_backend *b) {
     set_why(b, GZ_OWNNODE_WHY_CHAIN, "the node's block 0 is not this network's");
     return GZ_CHAIN_WRONG_NETWORK;
   }
-  /* -txindex: asked once per connection. A node that does not allow
-   * getindexinfo is taken to have none. */
-  r = rpc(b, "getindexinfo", "[\"txindex\"]", 4096, b->cfg.timeout_ms, CALL_READ, NULL, &rep);
-  bool txi = false;
-  if (r == GZ_CHAIN_OK && !rep.is_error) {
-    r = gz_on_parse_indexinfo(rep.result, rep.result_len, &txi);
-    if (r != GZ_CHAIN_OK) return r;
-  } else if (r != GZ_CHAIN_OK && r != GZ_CHAIN_UNSUPPORTED) {
-    return r;
-  }
-  b->st.txindex = txi;
   b->connected = true;
   b->st.connected = true;
   return GZ_CHAIN_OK;
+}
+
+/*
+ * -txindex: asked at the start of EVERY call, never kept from an earlier one.
+ * The node may have been started again without its index between two calls
+ * with no request of ours failing (a restart shorter than a poll gap), and
+ * its index may be dropped or rebuilt. getindexinfo answers {} when the index
+ * is not running and "synced" false while it is being built: both are "no
+ * index" for this call. A node that does not allow getindexinfo is taken to
+ * have none. (locate() also checks each "nowhere" the index gives.)
+ */
+static gz_chain_result read_txindex(on_backend *b) {
+  gz_on_reply rep;
+  b->st.txindex = false;
+  gz_chain_result r = rpc(b, "getindexinfo", "[\"txindex\"]", 4096, b->cfg.timeout_ms, CALL_READ, NULL, &rep);
+  if (r == GZ_CHAIN_UNSUPPORTED) return GZ_CHAIN_OK;
+  if (r != GZ_CHAIN_OK) return r;
+  if (rep.is_error) return GZ_CHAIN_OK;
+  bool txi = false;
+  r = gz_on_parse_indexinfo(rep.result, rep.result_len, &txi);
+  if (r != GZ_CHAIN_OK) return r;
+  b->st.txindex = txi;
+  return GZ_CHAIN_OK;
+}
+
+/*
+ * Whether a getrawtransaction error -5 says the node READ its transaction
+ * index and found nothing. Bitcoin Core (28 to 30, rpc/rawtransaction.cpp)
+ * answers -5 in three cases told apart only by the words: "No such mempool or
+ * blockchain transaction" (index present and caught up with the chain: it
+ * waits for the index before answering), "No such mempool transaction. Use
+ * -txindex ..." (no index) and "No such mempool transaction. Blockchain
+ * transactions are still in the process of being indexed". Only the first is
+ * "nowhere". Any other wording, a later version's included, is taken as "the
+ * index did not answer": the blocks are searched instead, which is right
+ * without an index and answers "needs another source" where it cannot reach.
+ */
+static bool index_said_nowhere(const gz_on_reply *rep) {
+  static const char said[] = "No such mempool or blockchain transaction";
+  return strncmp(rep->err_msg, said, sizeof said - 1) == 0;
 }
 
 /* Connects if needed and reads the chain state every call answers from:
@@ -394,6 +426,7 @@ static gz_chain_result ready(on_backend *b) {
   gz_on_chaininfo ci;
   r = get_chaininfo(b, &ci);
   if (r == GZ_CHAIN_OK) r = check_chain(b, &ci);
+  if (r == GZ_CHAIN_OK) r = read_txindex(b);
   if (r != GZ_CHAIN_OK) {
     b->connected = b->st.connected = false;
     return r;
@@ -696,17 +729,24 @@ static gz_chain_result locate(on_backend *b, int kind, const uint8_t txid[GZ_HAS
     m->used = false; /* reorganised away: search again */
     m = NULL;
   }
-  if (kind == MEMO_TX && b->st.txindex) {
-    char hex[65], p[96];
+  bool by_index = kind == MEMO_TX && b->st.txindex;
+  char hex[65], p[96];
+  gz_on_reply rep;
+  if (by_index) {
     gz_hash_to_hex(txid, hex);
     snprintf(p, sizeof p, "[\"%s\",true]", hex);
-    gz_on_reply rep;
     r = rpc(b, "getrawtransaction", p, 0, b->cfg.timeout_ms, CALL_READ, NULL, &rep);
     if (r != GZ_CHAIN_OK) return r;
     if (rep.is_error) {
-      if (rep.err_code == RPC_INVALID_ADDRESS_OR_KEY) return GZ_CHAIN_OK; /* nowhere */
-      return GZ_CHAIN_MALFORMED;
+      if (rep.err_code != RPC_INVALID_ADDRESS_OR_KEY) return GZ_CHAIN_MALFORMED;
+      if (index_said_nowhere(&rep)) return GZ_CHAIN_OK; /* nowhere: the index was read for THIS answer */
+      /* -5 without the index's word (the node came back without -txindex, or
+       * is building it): not "nowhere". The blocks are searched instead. */
+      b->st.txindex = false;
+      by_index = false;
     }
+  }
+  if (by_index) {
     bool conf;
     uint8_t bh[GZ_HASH_LEN];
     r = gz_on_parse_rawtx_verbose(rep.result, rep.result_len, txid, &conf, bh);

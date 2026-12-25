@@ -588,12 +588,13 @@ static void test_flip(tstate *T) {
   for (int i = 0; i < 3; i++) ask(&fresh, f, &q[i], &want[i]);
   gz_chain_tip tp;
   CHECK_R(gz_chain_tip_get(&ch, &tp), GZ_CHAIN_OK);
-  /* the UTXO scan made on the other branch: request 2 of the call */
+  /* the UTXO scan made on the other branch: request 3 of the call (after getblockchaininfo and getindexinfo,
+   * which every call now starts with) */
   for (int i = 0; i < 2; i++) {
     flip x;
     x.w = &w;
     unsigned sc = fn_calls(f, "scantxoutset");
-    fn_hook_in(f, 2, flip_away, &x);
+    fn_hook_in(f, 3, flip_away, &x);
     ans a;
     ask(&ch, f, &q[i], &a);
     CHECK(same(&a, &want[i]));

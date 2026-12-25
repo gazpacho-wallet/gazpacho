@@ -570,8 +570,14 @@ static void test_credentials(tstate *T) {
   fputs("__cookie__:bbbb", fp);
   fclose(fp);
   snprintf(f->auth, sizeof f->auth, "Basic X19jb29raWVfXzpiYmJi"); /* __cookie__:bbbb */
+  unsigned ni = fn_calls(f, "getnetworkinfo");
   CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
   CHECK(strcmp(f->last_auth, f->auth) == 0);
+  /* a new cookie is a node that started again: the next call checks it from the start (version, chain, block 0)
+   * (kills on-401-reconnect) */
+  CHECK(fn_calls(f, "getnetworkinfo") == ni);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  CHECK(fn_calls(f, "getnetworkinfo") == ni + 1);
   /* a cookie the node does not take, even after reading it again */
   snprintf(f->auth, sizeof f->auth, "Basic other");
   CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_REJECTED);
@@ -1151,6 +1157,166 @@ static void test_reorg(tstate *T) {
   fn_free(f);
 }
 
+/* ---- the node comes back without its index (fix round 4 of the wiring, rev415g/h finding 1) ------------------ */
+
+static void lose_index(fake_node *f, const char *method, void *arg) {
+  if (strcmp(method, (const char *)arg) == 0) f->txindex = false;
+}
+static void index_building(fake_node *f, const char *method, void *arg) {
+  if (strcmp(method, (const char *)arg) == 0) f->txindex_building = true;
+}
+
+/* Bitcoin Core answers getrawtransaction with -5 both for "no such transaction" and for "confirmed, but I have no
+ * index" (or "still indexing"). The backend never takes "nowhere" from an index it has not seen answer for THIS
+ * call: -txindex is read at every call, and a -5 counts only in the index's own words. */
+static void test_index_lost(tstate *T) {
+  world w;
+  build(&w);
+  fake_node *f = w.f;
+  gz_ownnode_config c;
+  cfg_default(&c);
+  gz_rpc_transport t;
+  gz_ownnode_state st;
+  gz_outspend os;
+  gz_tx_status s;
+  gz_chain_tip tip;
+  uint8_t nothing[32];
+  memset(nothing, 0x5a, 32);
+  fn_out g[1] = {out_to(w.s_bb, 29990000u)};
+
+  /* THE REVIEWS' CASE. The node has -txindex; F:0 is unspent. */
+  f->txindex = true;
+  gz_chain ch = make(f, &c, &t);
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_OK);
+  CHECK(!os.spent && gz_ownnode_get_state(&ch, &st) && st.txindex);
+  /* it is started again WITHOUT the index between two polls (no request failed), and F:0 is then spent in a
+   * block the wallet never saw in the mempool: the same backend must say so */
+  f->txindex = false;
+  int G = spend(f, w.F, 0, g, 1);
+  fn_mine(f, 0x01, false, &G, 1);
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_OK);
+  CHECK(os.spent && os.confirmed && os.height == 9 && memcmp(os.spender_txid, f->tx[G].txid, 32) == 0);
+  CHECK(gz_ownnode_get_state(&ch, &st) && !st.txindex);
+  /* a confirmed transaction is not "unknown" either */
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_OK);
+  CHECK(s.state == GZ_TX_CONFIRMED && s.height == 4);
+  gz_chain_destroy(&ch);
+
+  /* The flag is read at every call, whatever the call (kills on-index-stale): after a call that looks nothing up */
+  f->txindex = true;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  CHECK(gz_ownnode_get_state(&ch, &st) && st.txindex);
+  f->txindex = false;
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  CHECK(gz_ownnode_get_state(&ch, &st) && !st.txindex);
+  /* ... and back WITH the index: its answers are used again ("unknown" is final without a search) */
+  f->txindex = true;
+  unsigned gb = fn_calls(f, "getblock");
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_OK);
+  CHECK(s.state == GZ_TX_UNKNOWN && fn_calls(f, "getblock") == gb);
+  CHECK(gz_ownnode_get_state(&ch, &st) && st.txindex);
+  gz_chain_destroy(&ch);
+
+  /* Where the blocks cannot answer in the index's place, the answer is "needs another source" (16), never "not
+   * spent" and never "unknown": a search of 2 blocks does not reach the block that made F (7). */
+  c.max_scan_blocks = 2;
+  f->txindex = true;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_OK); /* the index: final */
+  f->txindex = false;
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(!os.spent && zero(&os, sizeof os) && why_of(&ch) == GZ_OWNNODE_WHY_SCAN_LIMIT);
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(s.state == GZ_TX_UNKNOWN);
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  gz_chain_destroy(&ch);
+
+  /* THE INDEX GOES INSIDE ONE CALL: getindexinfo still showed it, the node then answers getrawtransaction in
+   * the words of a node without one. Not "nowhere" (kills on-index-words, on-index-words-prefix). */
+  f->txindex = true;
+  ch = make(f, &c, &t);
+  f->on_method = lose_index;
+  f->on_method_arg = "getrawtransaction";
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(!f->txindex && zero(&os, sizeof os));
+  f->txindex = true;
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(!f->txindex && s.state == GZ_TX_UNKNOWN);
+  f->on_method = NULL;
+  gz_chain_destroy(&ch);
+  c.max_scan_blocks = 4320;
+  f->txindex = true;
+  ch = make(f, &c, &t);
+  f->on_method = lose_index;
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_OK); /* the blocks answer in its place */
+  CHECK(!f->txindex && os.spent && os.confirmed && os.height == 9);
+  CHECK(gz_ownnode_get_state(&ch, &st) && !st.txindex);
+  f->on_method = NULL;
+  gz_chain_destroy(&ch);
+
+  /* The index being built (Core: "synced" false; -5 "... still in the process of being indexed"): no index for
+   * this call, at its start or inside it. */
+  f->txindex = true;
+  f->txindex_building = true;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[w.A].txid, &s), GZ_CHAIN_OK);
+  CHECK(s.state == GZ_TX_CONFIRMED && s.height == 4 && gz_ownnode_get_state(&ch, &st) && !st.txindex);
+  f->txindex_building = false;
+  f->on_method = index_building;
+  f->on_method_arg = "getrawtransaction";
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[w.B].txid, &s), GZ_CHAIN_OK); /* B: not remembered from the call before */
+  CHECK(f->txindex_building && s.state == GZ_TX_CONFIRMED && s.height == 5);
+  f->on_method = NULL;
+  f->txindex_building = false;
+  gz_chain_destroy(&ch);
+
+  /* Words this backend does not know (a later version's) are not the index's "nowhere": the blocks are searched. */
+  c.max_scan_blocks = 2;
+  ch = make(f, &c, &t);
+  snprintf(f->rawtx_words, sizeof f->rawtx_words, "No such transaction");
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  f->rawtx_words[0] = '\0';
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_OK);
+  CHECK(s.state == GZ_TX_UNKNOWN);
+  gz_chain_destroy(&ch);
+  c.max_scan_blocks = 4320;
+
+  /* An output made below history_floor: with the index lost inside the call, "no such output" is not known
+   * (kills on-index-fallback-flag: the flag the birthday rule reads is cleared with the index's answer). */
+  c.history_floor = 6;
+  f->txindex = true;
+  ch = make(f, &c, &t);
+  uint8_t gone[32];
+  memset(gone, 0x6b, 32);
+  CHECK_R(gz_chain_outspend(&ch, gone, 0, &os), GZ_CHAIN_OK); /* the index: no such output, final */
+  CHECK(!os.spent);
+  f->on_method = lose_index;
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.A].txid, 0, &os), GZ_CHAIN_NEEDS_OTHER_SOURCE); /* made at 4, spent at 6 */
+  CHECK(why_of(&ch) == GZ_OWNNODE_WHY_NO_INDEX && zero(&os, sizeof os));
+  f->on_method = NULL;
+  gz_chain_destroy(&ch);
+  c.history_floor = 0;
+
+  /* A node seen starting (503, or -28 "warming up") on any request is a new node at the next call: checked from
+   * the start again (kills on-503-reconnect, on-warmup-reconnect). */
+  f->txindex = false;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  unsigned ni = fn_calls(f, "getnetworkinfo");
+  fn_on(f, "getblockheader", FN_STATUS, "", 503, 1);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(fn_calls(f, "getnetworkinfo") == ni);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  CHECK(fn_calls(f, "getnetworkinfo") == ni + 1);
+  fn_on(f, "getblockheader", FN_ERROR, "Loading block index...", -28, 1);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  CHECK(fn_calls(f, "getnetworkinfo") == ni + 2);
+  gz_chain_destroy(&ch);
+  fn_free(f);
+}
+
 /* ---- the search window, the memo, -txindex ------------------------------------------------------ */
 
 static void test_search(tstate *T) {
@@ -1526,6 +1692,7 @@ int main(void) {
   RUN(test_oversize);
   RUN(test_malformed);
   RUN(test_reorg);
+  RUN(test_index_lost);
   RUN(test_search);
   RUN(test_parse);
   RUN(test_mutant_kills);

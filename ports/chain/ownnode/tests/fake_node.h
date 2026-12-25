@@ -109,6 +109,8 @@ typedef struct fake_node {
   bool pruned;
   uint32_t prune_height;
   bool txindex;
+  bool txindex_building; /* with txindex: the index is there but not synced yet */
+  char rawtx_words[128]; /* not "": the words of getrawtransaction's -5 (a wording this backend does not know) */
   bool package; /* offers submitpackage */
   char auth[256]; /* the Authorization the node takes */
   /* fee table for estimatesmartfee: rate (BTC/kvB text) for targets up to

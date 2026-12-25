@@ -507,7 +507,8 @@ static void handle(fake_node *f, const req *r, wb *w) {
     for (size_t i = 0; i < b->n_tx; i++) wb_hex(w, f->tx[b->txs[i]].raw, f->tx[b->txs[i]].len);
     wb_str(w, "\"");
   } else if (strcmp(m, "getindexinfo") == 0) {
-    if (f->txindex) wb_fmt(w, "{\"txindex\":{\"synced\":true,\"best_block_height\":%llu}}", f->tip);
+    if (f->txindex && f->txindex_building) wb_str(w, "{\"txindex\":{\"synced\":false,\"best_block_height\":0}}");
+    else if (f->txindex) wb_fmt(w, "{\"txindex\":{\"synced\":true,\"best_block_height\":%llu}}", f->tip);
     else wb_str(w, "{}");
   } else if (strcmp(m, "getmempoolentry") == 0) {
     uint8_t h[32];
@@ -528,8 +529,17 @@ static void handle(fake_node *f, const req *r, wb *w) {
       reply_tx_json(f, w, ti, verbose);
     } else {
       bool mp = ti >= 0 && in_mempool_idx(f, ti, NULL);
-      bool chain = ti >= 0 && f->txindex && confirmed_at(f, ti) >= 0;
-      if (!mp && !chain) return err(w, r, -5, "No such mempool or blockchain transaction");
+      bool index = f->txindex && !f->txindex_building;
+      bool chain = ti >= 0 && index && confirmed_at(f, ti) >= 0;
+      /* Bitcoin Core's three wordings of -5 (rpc/rawtransaction.cpp, 28 to 30) */
+      if (!mp && !chain)
+        return err(w, r, -5,
+                   f->rawtx_words[0] != '\0' ? f->rawtx_words
+                   : index ? "No such mempool or blockchain transaction. Use gettransaction for wallet transactions."
+                   : f->txindex ? "No such mempool transaction. Blockchain transactions are still in the process of "
+                                  "being indexed. Use gettransaction for wallet transactions."
+                   : "No such mempool transaction. Use -txindex or provide a block hash to enable blockchain "
+                     "transaction queries. Use gettransaction for wallet transactions.");
       reply_tx_json(f, w, ti, verbose);
     }
   } else if (strcmp(m, "gettxout") == 0) {
