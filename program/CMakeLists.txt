@@ -222,9 +222,14 @@ endforeach()
 # single-process run of the ping workload (test_off_icount.c), the test build
 # against the build with every hook compiled out. Its controls, OFF side only:
 # a loop in the step hook's OFF path (cost), a helper called before its test
-# of the mode (helper), a loop at gzd_begin's entry (begin, a link-time
-# wrapper), and the same OFF driver with 1040 bytes of code linked before the
-# rest (pad: must count exactly the same).
+# of the mode (helper), both planted in a copy of executor.c, whose step
+# sites the step hooks are inlined into (off_icount_step.c), a loop at
+# gzd_begin's entry (begin, a link-time wrapper), the hooks around the step's per-hook ceilings (submit: the driver
+# linked with its own copy of diag_exec.c, where gzpd_submit_begin clears
+# passed[] with the mode off again; the archive's diag_exec.o is then never
+# pulled in), and the same OFF driver with 1040 bytes of code linked before the
+# rest (pad: must count exactly the same). The journal append is counted on
+# the journal tests' file system in memory (gazpacho_journal_testfs).
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
   set(GZP_ICOUNT_SRC ${CMAKE_SOURCE_DIR}/tests/program/test_off_icount.c)
   set(GZP_PAD 1040)
@@ -237,14 +242,22 @@ if(GZ_DIAG_COMPILED_OUT_VARIANT)
   target_link_libraries(test_program_off_icount_pad PRIVATE gazpacho_program_test)
   foreach(c cost helper begin)
     add_executable(test_program_off_icount_${c} ${GZP_ICOUNT_SRC})
+    if(NOT c STREQUAL "begin")
+      target_sources(test_program_off_icount_${c} PRIVATE ${CMAKE_SOURCE_DIR}/tests/program/off_icount_step.c)
+    endif()
     target_link_libraries(test_program_off_icount_${c} PRIVATE gazpacho_program_test)
   endforeach()
   target_compile_definitions(test_program_off_icount_cost PRIVATE OFFICOUNT_PLANT_COST=1)
   target_compile_definitions(test_program_off_icount_helper PRIVATE OFFICOUNT_PLANT_HELPER=1)
   target_compile_definitions(test_program_off_icount_begin PRIVATE OFFICOUNT_PLANT_BEGIN=1)
   target_link_options(test_program_off_icount_begin PRIVATE -Wl,--wrap=gzd_begin)
-  foreach(t off_icount off_icount_diagout off_icount_pad off_icount_cost off_icount_helper off_icount_begin)
+  add_executable(test_program_off_icount_submit ${GZP_ICOUNT_SRC} ${CMAKE_SOURCE_DIR}/tests/program/off_icount_submit.c)
+  target_link_libraries(test_program_off_icount_submit PRIVATE gazpacho_program_test)
+  foreach(t off_icount off_icount_diagout off_icount_pad off_icount_cost off_icount_helper off_icount_begin
+          off_icount_submit)
     target_compile_options(test_program_${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+    target_link_libraries(test_program_${t} PRIVATE gazpacho_journal_testfs)
+    target_include_directories(test_program_${t} PRIVATE ${CMAKE_SOURCE_DIR}/tests/journal)
   endforeach()
 endif()
 
@@ -464,22 +477,25 @@ if(Python3_Interpreter_FOUND)
   # machine-code check (program_diag_offpath, below). The wall clock runs nightly as a report
   # (program_diag_off_cost_wallclock, labels slow and nightly: deep-checks.yml).
   if(GZ_DIAG_COMPILED_OUT_VARIANT)
-    set(GZP_ICOUNT_ARGS --count=${GZP_OFF_ICOUNT})
+    # The compiler keys the per-hook ceilings (D-offm1-2); the sources give the L1 check (D-offm1-3).
+    set(GZP_ICOUNT_ARGS --count=${GZP_OFF_ICOUNT} --compiler=${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION})
     if(GZ_VALGRIND)
       list(APPEND GZP_ICOUNT_ARGS --valgrind=${GZ_VALGRIND})
     endif()
     set(GZP_ICOUNT_EXES $<TARGET_FILE:test_program_off_icount> $<TARGET_FILE:test_program_off_icount_diagout>)
     add_test(NAME program_diag_off_icount
-      COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} ${GZP_ICOUNT_EXES}
-              ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount)
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} --source=${CMAKE_SOURCE_DIR}
+              ${GZP_ICOUNT_EXES} ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount)
     set_tests_properties(program_diag_off_icount PROPERTIES TIMEOUT 300)
     # Its rules on their own (the 1 % exactly, nothing new, the parser), in every build.
     add_test(NAME program_diag_off_icount_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py --selftest)
     if(GZP_OFF_ICOUNT STREQUAL "required")
-      # Its controls (ENGINEERING-CHECKLIST 6), each failing the gate for its own reason and no other;
-      # and a change of code placement alone that must count exactly the same.
+      # Its controls (ENGINEERING-CHECKLIST 6), each failing the gate for its own reason and no other
+      # (cost, helper, submit); and two that must count exactly the same as the OFF build: a change of
+      # code placement alone (pad), and a loop at gzd_begin's entry, which no counted hook reaches with
+      # the mode off (begin, D-offm1-1).
       set(GZP_ICOUNT_OTHER "FAIL the same workload;: the counted run of;FAIL exact;the callgrind output read")
-      foreach(c cost helper begin pad)
+      foreach(c cost helper submit begin pad)
         add_test(NAME program_diag_off_icount_control_${c}
           COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} --control=${c}
                   --control-exe=$<TARGET_FILE:test_program_off_icount_${c}> ${GZP_ICOUNT_EXES}
@@ -491,10 +507,17 @@ if(Python3_Interpreter_FOUND)
         FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL nothing runs")
       set_tests_properties(program_diag_off_icount_control_helper PROPERTIES
         PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(helper\\)'s steps that compiled out's steps never run: off_icount_planted_helper"
-        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;hooks around the step that compiled out never runs there, but what they call with the mode off today \\([^)]*\\): ")
-      set_tests_properties(program_diag_off_icount_control_begin PROPERTIES
-        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(begin\\)'s hooks around the step that compiled out never runs there, but what they call with the mode off today \\([^)]*\\): __wrap_gzd_begin"
-        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(begin\\)'s steps")
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(helper\\)'s hooks around;FAIL nothing runs in the control \\(helper\\)'s journal append")
+      # A memset of passed[] planted back in gzpd_submit_begin's OFF path: a function compiled out never
+      # runs there, and over the submit group's ceiling.
+      set_tests_properties(program_diag_off_icount_control_submit PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(submit\\)'s hooks around the step that compiled out never runs there: [^\n]*off_icount_submit_clear.*FAIL the hooks around the step, group submit: the control \\(submit\\) over compiled out \\+[0-9.]+ instructions a unit"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(submit\\)'s steps;FAIL nothing runs in the control \\(submit\\)'s journal append;FAIL instructions per journal append;FAIL the hooks around the step, group (carry|confirm|timer|other|summary|batch|append): ;no ceiling for this group;an unknown compiler")
+      foreach(c begin pad)
+        set_tests_properties(program_diag_off_icount_control_${c} PROPERTIES
+          PASS_REGULAR_EXPRESSION "ok the OFF build [^\n]* counts exactly the same, function by function"
+          FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL the OFF build")
+      endforeach()
     endif()
     # The guard over every hook (exact) and the placement check, on the eight placement pairs, the wall
     # clock skipped (nightly) or, under a sanitizer, meaningless.

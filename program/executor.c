@@ -1016,6 +1016,20 @@ static void keys_command_done(gzp_exec_t *ex, int gate, const uint8_t sc[32], in
             gate == 2 ? "join" : "ready", used, gzp_keys_scopes_held(ex->keys));
 }
 
+/* B1: the step's two hook sites, as deliver() makes them around gz_node_handle. Functions of their own so
+ * that DG-T6a's instruction count runs these very functions as its step (tests/program/test_off_icount.c,
+ * checked by diag_off_icount.py: the counted step calls these symbols, once each a step, and deliver()
+ * calls nothing else of the trace between them; D-offm1-3). */
+void gzp_exec_step_open(gzpd_exec_t *dg, const gz_event_t *ev)
+{
+    gzpd_step_begin(dg, ev);
+}
+
+void gzp_exec_step_close(gzpd_exec_t *dg, gz_node_t *node, gz_status_t st, const gz_action_list_t *list, int gate)
+{
+    gzpd_step_end(dg, st, list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(node) : 0));
+}
+
 static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
 {
     gz_status_t st;
@@ -1028,7 +1042,7 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
 #ifdef GZP_TEST_BUILD
     uint64_t ov_t0 = gzp_test_ns(); /* DG-T6: the step with its hooks */
 #endif
-    gzpd_step_begin(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
+    gzp_exec_step_open(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
     st = gz_node_handle(ex->node, ev, &ex->list);
     ex->delivered++;
 #ifdef GZP_TEST_BUILD
@@ -1050,7 +1064,7 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
         }
     }
 #endif
-    gzpd_step_end(&ex->dg, st, &ex->list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(ex->node) : 0));
+    gzp_exec_step_close(&ex->dg, ex->node, st, &ex->list, gate);
 #ifdef GZP_TEST_BUILD
     {
         uint64_t dt = gzp_test_ns() - ov_t0;

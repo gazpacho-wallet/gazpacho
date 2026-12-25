@@ -59,24 +59,60 @@ import shutil
 import subprocess
 import sys
 
-FLOOR = 0.01  # the excess the gate allows: 1 %
+FLOOR = 0.01  # the excess the gate allows: 1 % (the step, B1; the append, B14)
 STEP_FNS = ("gzp_off_icount_step",)
-AROUND_FNS = ("gzp_off_icount_before", "gzp_off_icount_after")
+# Around the step: collection toggles on at the entry of each of these and off again at its exit, so the
+# append (also named, and called from inside _after) toggles it off while it runs: the append is counted
+# in a run of its own (APPEND_FNS), never twice.
+AROUND_FNS = ("gzp_off_icount_before", "gzp_off_icount_after", "gzp_off_icount_append")
+APPEND_FNS = ("gzp_off_icount_append",)
+# L1 (D-offm1-3): the counted step is executor.c's own: deliver() makes the step's hooks through these two
+# functions, and so does the driver; each must run once a step in the counted step.
+STEP_SITES = ("gzp_exec_step_open", "gzp_exec_step_close")
 # The guard's own counting (program/test_work.c: the scope every hook opens in a test build): test builds
 # only, compiled into each test library separately (with and without GZP_DIAG_OUT), so not the same code in
 # the two builds; left out of the gate's totals with what it calls, and printed (D-offreg-7).
 GUARD_FNS = ("gzp_test_scope_enter", "gzp_test_scope_exit", "gzp_test_inner_begin", "gzp_test_inner_end")
-COUNTED = STEP_FNS + AROUND_FNS
-PLANT_PCT = 1.5  # the cost and begin controls' planted cost, per cent of a step
-# What the hooks around a step call with the mode off on main, that compiled out never runs (D-offreg-6):
-# gzpf_summary_end's emit of the empty file summary, gzd_begin from the runner and journal hooks (which test
-# the mode there), and the C library's memset (gzpf_summary_begin clears its summary, about 7.5 KB, at every
-# journal append; the name is the C library's variant for the machine: __memset_avx2_unaligned_erms, ...).
-AROUND_KNOWN = ("emit", "gzd_begin", "memset")
-
-
-def around_known(name):
-    return name in AROUND_KNOWN or (name.startswith("__memset_") and name.count(" ") == 0)
+PLANT_PCT = 1.5  # the cost control's planted cost, per cent of a step
+# The hooks around the step, per hook (D-offm1-2). A hook's count is its own instructions with what it calls
+# that is not itself a hook or the guard's counting (emit, gzd_begin, memset, ... are charged to the hook
+# that called them; a hook a hook calls is charged to its own group). The groups, each with the calls that
+# are its unit: (group, region, hooks, unit hook). Any other hook in the append is the journal table's (B18:
+# the forwarders' clock and their file.op/summary note, gzpf_op, gzpf_us, gzpf_fd_class, ...), per append;
+# any other hook around the step is "other", per step.
+GROUPS = (
+    ("submit", "around", ("gzpd_submit_begin", "gzpd_submit_end"), "gzpd_submit_begin"),  # B3, per submit
+    ("carry", "around", ("gzpd_carry",), "gzpd_carry"),  # B13, per action handed over
+    ("confirm", "around", ("gzpd_confirm",), "gzpd_confirm"),  # B4, per confirmation
+    ("timer", "around", ("gzpd_timer",), "gzpd_timer"),  # timers, per call
+    ("other", "around", None, None),  # any other hook before or after the step, per step
+    ("summary", "append", ("gzpf_summary_begin", "gzpf_summary_end", "gzpf_summary_hold", "gzpf_summary_release"),
+     "gzpf_summary_begin"),  # B18's file.summary, per append
+    ("batch", "append", ("gzpd_batch",), "gzpd_batch"),  # B14's journal.batch, per append
+    ("append", "append", None, "gzpf_summary_begin"),  # B18: the journal table's hooks, per append
+)
+HOOK = re.compile(r"^gzp[dcnfw]_\w+$")
+# The ceilings: OFF's instructions over compiled out's, per unit of each group, at most (an absolute count,
+# exact like the rest: the workload's counts are the same in every run). Instruction counts are the
+# compiler's, so they are kept per compiler and major version, like the OFF-path check's bounds
+# (diag_hooks.py OFF_COMPILERS, D-offreg-9): CI's compilers, gcc 13 and clang 18, gate; any other compiler
+# fails, naming this table and printing its measured figures to extend it with. Each ceiling is the
+# compiler's measured figure, rounded up to the next whole instruction, plus 2 (D-offm1-2). Measured on
+# the build server: gcc 15 and clang 21. gcc 13 and clang 18 (CI's) are not installed there: their rows
+# are, for now, the same family's newer row, and the first CI run's printed table confirms or replaces
+# them with their own measured figures by the same rule (D-offm1-2, for the owner).
+_GCC = {"submit": 33, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 11, "batch": 11, "append": 46}
+_CLANG = {"submit": 39, "carry": 38, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
+          "append": 150}
+CEILINGS = {
+    ("gcc", 15): _GCC,  # measured: submit 30.79, carry 34, confirm 5, timer 3, other 0, summary 9, batch 9,
+    #                     append 44
+    ("clang", 21): _CLANG,  # measured: submit 36.59, carry 36, confirm 6, timer 4, other 0, summary 12, batch 10,
+    #                         append 148 (the journal table's forwarders evaluate the descriptor's class, an
+    #                         argument, before gzpf_op tests the mode: D-offcost-23)
+    ("gcc", 13): dict(_GCC),  # provisional (D-offm1-2)
+    ("clang", 18): dict(_CLANG),  # provisional (D-offm1-2)
+}
 
 
 def fail(msg):
@@ -93,6 +129,7 @@ def parse(path):
     callee's inclusive cost: not the caller's self cost. A function callgrind cannot name (a PLT stub, at
     another address in each executable) is named after the one function it calls: "plt:memcmp"."""
     self_, firstcall, guard, fn, cfn, call, total = {}, {}, 0, None, None, False, None
+    edges, ncalls = {}, {}  # (caller, callee): inclusive cost of the calls; callee: number of calls
     for line in open(path):
         line = line.rstrip("\n")
         if line.startswith("fn="):
@@ -102,6 +139,7 @@ def parse(path):
             firstcall.setdefault(fn, cfn)
         elif line.startswith("calls="):
             call = True
+            ncalls[cfn] = ncalls.get(cfn, 0) + int(line[6:].split()[0])
         elif line.startswith("totals:") or line.startswith("summary:"):
             total = int(line.split()[1])
         elif line and (line[0].isdigit() or line[0] in "+-*"):
@@ -111,18 +149,31 @@ def parse(path):
             cost = int(parts[1])
             if call:
                 call = False
+                edges[(fn, cfn)] = edges.get((fn, cfn), 0) + cost
                 if fn in GUARD_FNS and cfn not in GUARD_FNS:
                     guard += cost
             else:
                 self_[fn] = self_.get(fn, 0) + cost
                 if fn in GUARD_FNS:
                     guard += cost
+
+    def name(n):
+        if re.fullmatch(r"0x[0-9a-f]+", n):
+            return "plt:" + re.sub(r"^__(\w+?)_(avx|evex|sse|erms)\w*$", r"\1", firstcall.get(n, "?"))
+        return n
     named = {}
     for n, c in self_.items():
-        if re.fullmatch(r"0x[0-9a-f]+", n):
-            n = "plt:" + re.sub(r"^__(\w+?)_(avx|evex|sse|erms)\w*$", r"\1", firstcall.get(n, "?"))
-        named[n] = named.get(n, 0) + c
-    return total, named, guard
+        named[name(n)] = named.get(name(n), 0) + c
+    # Per hook: its own instructions, with the inclusive cost of what it calls that is neither a hook nor the
+    # guard's counting (a hook it calls is counted as that hook).
+    hooks = {}
+    for n, c in self_.items():
+        if HOOK.match(n):
+            hooks[n] = hooks.get(n, 0) + c
+    for (a, b), c in edges.items():
+        if HOOK.match(a) and not HOOK.match(b) and b not in GUARD_FNS:
+            hooks[a] = hooks.get(a, 0) + c
+    return total, named, guard, hooks, ncalls
 
 
 def run_native(exe, rounds):
@@ -156,7 +207,7 @@ def count(valgrind, exe, rounds, work, tag, env=None):
     plant = int((env or {}).get("GZP_ICOUNT_PLANT", "0"))
     e = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
     e.update({"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GZP_ICOUNT_PLANT": "%0*d" % (PLANT_WIDTH, plant)})
-    for region, fns in (("step", STEP_FNS), ("around", AROUND_FNS)):
+    for region, fns in (("step", STEP_FNS), ("around", AROUND_FNS), ("append", APPEND_FNS)):
         name = "%s-%s" % (tag, region)
         outf = os.path.join(work, name + ".callgrind")
         cmd = [valgrind, "--tool=callgrind", "--callgrind-out-file=" + outf, "--collect-atstart=no",
@@ -172,7 +223,7 @@ def count(valgrind, exe, rounds, work, tag, env=None):
                  (name, os.path.basename(exe), p.returncode, name))
             print("\n".join(p.stdout.splitlines()[-15:]))
             return None
-        total, self_, guard = parse(outf)
+        total, self_, guard, hooks, ncalls = parse(outf)
         if total is None or total != sum(self_.values()) or not total or not all(f in self_ for f in fns[:1]):
             fail("%s: the callgrind output read: totals %s, the functions' sum %d" % (name, total, sum(self_.values())))
             return None
@@ -180,7 +231,8 @@ def count(valgrind, exe, rounds, work, tag, env=None):
             fail("%s: the same workload in both counted runs of one build" % name)
             return None
         res["workload"] = wl
-        res[region] = {"total": total, "self": self_, "guard": guard, "product": total - guard}
+        res[region] = {"total": total, "self": self_, "guard": guard, "product": total - guard, "hooks": hooks,
+                       "calls": ncalls}
     return res
 
 
@@ -195,11 +247,37 @@ def breakdown(a, b, limit=25):
 
 
 def same(a, b):
-    return a["step"]["self"] == b["step"]["self"] and a["around"]["self"] == b["around"]["self"]
+    return all(a[r]["self"] == b[r]["self"] for r in ("step", "around", "append"))
 
 
-def gate(off, out, what="OFF"):
-    """The gate's checks 1 to 3 on two builds' counts; returns the number of failures."""
+def group_counts(r, region):
+    """{group: (count, units)} of one build's region: the hooks' counts summed per group (GROUPS)."""
+    hooks, calls = r[region]["hooks"], r[region]["calls"]
+    named = set(h for g in GROUPS if g[1] == region and g[2] for h in g[2])
+    out = {}
+    for g, reg, members, unit in GROUPS:
+        if reg != region:
+            continue
+        if members:
+            c = sum(hooks.get(h, 0) for h in members)
+        else:
+            c = sum(v for h, v in hooks.items() if h not in named)
+        units = calls.get(unit, 0) if unit else r["workload"][1]
+        out[g] = (c, units)
+    return out
+
+
+def compiler_key(spec):
+    """("gcc", 13) from CMake's "GNU-13.3.0", ("clang", 18) from "Clang-18.1.3"; None if not given."""
+    m = re.fullmatch(r"(GNU|Clang|AppleClang)-(\d+)(\.[\d.]*)?", spec or "")
+    if not m:
+        return None
+    return ("gcc" if m.group(1) == "GNU" else "clang", int(m.group(2)))
+
+
+def gate(off, out, what="OFF", compiler=None):
+    """The gate's checks on two builds' counts; returns the number of failures. Prints every figure, the
+    per cent and the per-hook counts included, whatever the outcome (L2: CI prints these lines)."""
     bad = 0
     if off["workload"] != out["workload"]:
         fail("the same workload in both builds: %s %s, compiled out %s (rounds, events, saves, sends)" %
@@ -226,27 +304,250 @@ def gate(off, out, what="OFF"):
         bad += 1
     else:
         ok(line + " (%d functions)" % len(off["step"]["self"]))
+    # L1 (D-offm1-3): the counted step runs executor.c's own step sites, once each a step, in both builds.
+    for r, who in ((off, what), (out, "compiled out")):
+        n = [r["step"]["calls"].get(f, 0) for f in STEP_SITES]
+        line = ("the counted step of %s runs executor.c's step sites, once each a step (%s: %s calls, %d steps)" %
+                (who, " and ".join(STEP_SITES), " and ".join(str(x) for x in n), steps))
+        if n != [steps] * len(STEP_SITES):
+            fail(line)
+            bad += 1
+        else:
+            ok(line)
     print("dg-t6a in the step, where %s and compiled out differ (every function whose count differs):" % what)
     print("\n".join(breakdown(off["step"], out["step"])), flush=True)
-    o, c = off["around"]["total"], out["around"]["total"]
-    print("dg-t6a around the step (the executor's hooks before a step and around carrying out its actions), %s over "
-          "compiled out: %+d instructions in all, %+.2f a step (%d against %d; reported, not held to the 1 %%: "
-          "D-offreg-6)" % (what, o - c, (o - c) / steps, o, c), flush=True)
-    new = sorted(n for n in off["around"]["self"] if n not in out["around"]["self"] and not around_known(n))
-    line = ("nothing runs in %s's hooks around the step that compiled out never runs there, but what they call with "
-            "the mode off today (%s: D-offreg-6)" % (what, ", ".join(AROUND_KNOWN[:2]) + " and memset"))
-    if new:
-        fail(line + ": " + ", ".join(new))
+    for region, title in (("around", "the hooks around the step (before it, submit, carry, timers; the append "
+                                     "counted on its own)"),
+                          ("append", "the journal append (do_save, B14, with its file calls through the traced "
+                                     "table, B18)")):
+        o, c = off[region]["product"], out[region]["product"]
+        print("dg-t6a %s, %s over compiled out: %+d instructions in all, %+.2f a step (%d against %d)" %
+              (title, what, o - c, (o - c) / steps, o, c), flush=True)
+        new = sorted(n for n in off[region]["self"] if n not in out[region]["self"])
+        line = "nothing runs in %s's %s that compiled out never runs there" % (what, title.split(" (")[0][4:])
+        if new:
+            fail(line + ": " + ", ".join(new))
+            bad += 1
+        else:
+            ok(line)
+        print("dg-t6a %s, where %s and compiled out differ (every function whose count differs):" %
+              (title.split(" (")[0], what))
+        print("\n".join(breakdown(off[region], out[region])), flush=True)
+    # B14: the whole append path, OFF over compiled out, at most 1 % of the append's own instructions.
+    o, c = off["append"]["product"], out["append"]["product"]
+    saves = out["workload"][2]
+    line = ("instructions per journal append (B14, the append with its hooks), %s over compiled out: %+.3f %% (%d "
+            "against %d over %d appends: %+.2f an append; the gate: at most +%.0f %%)" %
+            (what, 100.0 * (o - c) / c if c else 0.0, o, c, saves, (o - c) / saves if saves else 0.0, 100 * FLOOR))
+    print("dg-t6a " + line, flush=True)
+    if not c or o > c * (1 + FLOOR):
+        fail(line)
         bad += 1
     else:
         ok(line)
-    print("dg-t6a around the step, where %s and compiled out differ (every function whose count differs):" % what)
-    print("\n".join(breakdown(off["around"], out["around"])), flush=True)
+    # The per-hook ceilings (D-offm1-2).
+    table = CEILINGS.get(compiler) if compiler else None
+    print("dg-t6a the hooks around the step, per hook group, %s over compiled out (compiler %s; ceilings %s):" %
+          (what, "%s %d" % compiler if compiler else "not given",
+           "CEILINGS[%r]" % (compiler,) if table else "none: an unknown compiler"), flush=True)
+    print("    %-8s %10s %12s %12s %10s %9s %9s" % ("group", "units", "OFF", "compiled out", "excess", "a unit",
+                                                     "ceiling"))
+    measured = {}
+    for region in ("around", "append"):
+        go, gc = group_counts(off, region), group_counts(out, region)
+        for g in go:
+            (co, units), (cc, _) = go[g], gc[g]
+            ex = co - cc
+            per = ex / units if units else float(ex)
+            measured[g] = per
+            ceil = table.get(g) if table else None
+            print("    %-8s %10d %12d %12d %+10d %+9.2f %9s" % (g, units, co, cc, ex, per,
+                                                             "-" if ceil is None else ceil), flush=True)
+            if table is None:
+                continue
+            line = ("the hooks around the step, group %s: %s over compiled out %+.2f instructions a unit (%+d over "
+                    "%d), at most %s" % (g, what, per, ex, units, ceil))
+            if ceil is None or per > ceil:
+                fail(line + ("" if ceil is not None else ": no ceiling for this group"))
+                bad += 1
+            else:
+                ok(line)
+    if table is None:
+        fail("the per-hook ceilings are kept per compiler and major version (CEILINGS in diag_off_icount.py, measured "
+             "for CI's gcc 13 and clang 18); this build's compiler %s has none: add its row from the figures above "
+             "(each rounded up, plus 2) in a pull request of its own (D-offm1-2)" %
+             ("%s %d" % compiler if compiler else "(not given: --compiler)"))
+        print("dg-t6a measured row: %r: {%s}" % (compiler, ", ".join('"%s": %.2f' % kv for kv in measured.items())))
+        bad += 1
     return bad
 
 
+DELIVER_CALLS = ["gz_node_handle"]
+DRIVER_CALLS = ["gzp_exec_step_open", "gz_node_handle", "gzp_exec_step_close"]
+
+
+def c_body(text, head):
+    """The body of the function whose definition starts with `head` (brace-matched), comments blanked and
+    each #ifdef GZP_TEST_BUILD ... #endif block left out (test-build code; nested #if blocks kept whole)."""
+    i = text.find(head)
+    if i < 0:
+        return None
+    j = text.find("{", i)
+    depth, k = 0, j
+    while k < len(text):
+        depth += {"{": 1, "}": -1}.get(text[k], 0)
+        if depth == 0:
+            break
+        k += 1
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", " ", text[j + 1:k], flags=re.S)
+    out, skip = [], 0
+    for ln in body.split("\n"):
+        t = ln.strip()
+        if skip:
+            skip += 1 if t.startswith("#if") else -1 if t.startswith("#endif") else 0
+            continue
+        if t.startswith("#ifdef GZP_TEST_BUILD"):
+            skip = 1
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
+
+def calls_in(body):
+    return [m.group(1) for m in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body)
+            if m.group(1) not in ("if", "while", "for", "switch", "return", "sizeof")]
+
+
+def norm(body):
+    return re.sub(r"\s+", "", body or "")
+
+
+def source_check(executor_text, driver_text):
+    """L1 (D-offm1-3), on the sources: deliver() makes the step's hooks through executor.c's step sites, with
+    nothing between them but gz_node_handle and its own bookkeeping, test-build code left out; the driver's
+    counted step makes the same calls; the driver's port notes are executor.c's. Returns failure lines."""
+    errs = []
+    d = c_body(executor_text, "static void deliver(")
+    if d is None:
+        return ["executor.c: deliver() not found"]
+    k = calls_in(d)
+    if k.count("gzp_exec_step_open") != 1 or k.count("gzp_exec_step_close") != 1:
+        errs.append("deliver() calls gzp_exec_step_open and gzp_exec_step_close once each (calls: %s)" % ", ".join(k))
+    else:
+        mid = k[k.index("gzp_exec_step_open") + 1:k.index("gzp_exec_step_close")]
+        if mid != DELIVER_CALLS:
+            errs.append("deliver() calls nothing but %s between its step sites (test-build code left out): %s" %
+                        (", ".join(DELIVER_CALLS), ", ".join(mid) or "(none)"))
+    for f in ("gzpd_step_begin", "gzpd_step_end"):
+        if f in k:
+            errs.append("deliver() makes the step's hooks only through executor.c's step sites, not %s" % f)
+    m = re.search(r"gz_status_t gzp_off_icount_step\([^;{]*\)\s*\{", driver_text)
+    s = c_body(driver_text, m.group(0)) if m else None
+    if s is None or calls_in(s) != DRIVER_CALLS:
+        errs.append("the counted step makes exactly deliver()'s calls: %s (it makes: %s)" %
+                    (", ".join(DRIVER_CALLS), ", ".join(calls_in(s)) if s is not None else "not found"))
+    # The ports' notes: executor.c's port_clock and port_mono keep their counters as the driver's do; its
+    # port_random notes the draw as the driver's does.
+    for ex_head, dr_head in (("static uint64_t port_clock(void *ctx)", "static inline uint64_t port_clock_seen("),
+                             ("static uint64_t port_mono(void *ctx)", "static inline uint64_t port_mono_seen(")):
+        eb, db = c_body(executor_text, ex_head), c_body(driver_text, dr_head)
+        ei = eb[eb.find("gzpd_exec_t"):] if eb else ""
+        di = db[db.find("gzpd_exec_t"):] if db else ""
+        if not ei or norm(ei) != norm(di):
+            errs.append("the driver's %s keeps the counters as executor.c's %s does" %
+                        (dr_head.split()[-1].rstrip("("), ex_head.split()[1] + " " + ex_head.split()[2].split("(")[0]))
+    eb = c_body(executor_text, "static void port_random(void *ctx")
+    db = c_body(driver_text, "static inline void port_random_seen(")
+    pick = lambda b: [norm(x) for x in (b or "").split(";")  # noqa: E731
+                      if norm(x).startswith(("gzpd_random(", "if(purpose==GZ_RANDOM_SECRET)"))]
+    if not pick(eb) or pick(eb) != pick(db):
+        errs.append("the driver's port_random_seen notes a draw as executor.c's port_random does")
+    return errs
+
+
+GOOD_EXECUTOR = """
+static void port_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
+{
+    gzp_os_random(out, len);
+    gzpd_random(gzpd_current, purpose == GZ_RANDOM_SECRET, len); /* B5 */
+    if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("random_secret", out, len);
+}
+static uint64_t port_clock(void *ctx)
+{
+    uint64_t t = gzp_wall_ms();
+    gzpd_exec_t *d = gzpd_current;
+    if (d) {
+        if (!d->now_calls++) d->now_first = t;
+        d->now_last = t;
+    }
+    return t;
+}
+static uint64_t port_mono(void *ctx)
+{
+    uint64_t t = gzp_mono_ms();
+    gzpd_exec_t *d = gzpd_current;
+    if (d) {
+        if (!d->mono_calls++) d->mono_first = t;
+        d->mono_last = t;
+    }
+    return t;
+}
+static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
+{
+    gz_action_list_reset(&ex->list);
+    gzp_exec_step_open(&ex->dg, ev); /* B1 */
+    st = gz_node_handle(ex->node, ev, &ex->list);
+    ex->delivered++;
+#ifdef GZP_TEST_BUILD
+    if (ex->opt->x) {
+        gz_action_list_reset(&ex->list);
+    }
+#endif
+    gzp_exec_step_close(&ex->dg, ex->node, st, &ex->list, gate);
+    submit(ex);
+}
+"""
+GOOD_DRIVER = """
+static inline void port_random_seen(gz_random_purpose_t purpose, uint8_t *out, size_t len)
+{
+    gzpd_random(gzpd_current, purpose == GZ_RANDOM_SECRET, len);
+    if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("random_secret", out, len);
+    (void)out;
+}
+static inline uint64_t port_clock_seen(uint64_t t)
+{
+    gzpd_exec_t *d = gzpd_current;
+    if (d) {
+        if (!d->now_calls++) d->now_first = t;
+        d->now_last = t;
+    }
+    return t;
+}
+static inline uint64_t port_mono_seen(uint64_t t)
+{
+    gzpd_exec_t *d = gzpd_current;
+    if (d) {
+        if (!d->mono_calls++) d->mono_first = t;
+        d->mono_last = t;
+    }
+    return t;
+}
+__attribute__((noinline)) gz_status_t gzp_off_icount_step(gzpd_exec_t *dg, gz_node_t *node, const gz_event_t *ev,
+                                                          gz_action_list_t *list);
+__attribute__((noinline)) gz_status_t gzp_off_icount_step(gzpd_exec_t *dg, gz_node_t *node, const gz_event_t *ev,
+                                                          gz_action_list_t *list)
+{
+    gzp_exec_step_open(dg, ev);
+    gz_status_t st = gz_node_handle(node, ev, list);
+    gzp_exec_step_close(dg, node, st, list, 0);
+    return st;
+}
+"""
+
+
 def selftest():
-    """The gate's own rules on made-up counts and a made-up callgrind file (no valgrind, no program)."""
+    """The gate's own rules on made-up counts, a made-up callgrind file and made-up sources (no valgrind, no
+    program)."""
     bad = 0
 
     def expect(cond, what):
@@ -254,39 +555,86 @@ def selftest():
         print(("ok   " if cond else "FAIL ") + "selftest: " + what, flush=True)
         bad += not cond
 
-    def build(step, around, fns_step=("a",), fns_around=("emit",), wl=(200, 1000, 400, 400)):
-        def region(total, fns):
-            return {"total": total + 7, "self": {f: 1 for f in fns}, "guard": 7, "product": total}
-        return {"step": region(step, fns_step), "around": region(around, fns_around), "workload": wl}
+    TC = ("testcc", 1)
+    CEILINGS[TC] = {"submit": 10, "carry": 10, "confirm": 10, "timer": 10, "other": 0, "summary": 10, "batch": 10,
+                    "append": 10}
+    STEPS = 1000
+
+    def build(step, around, append=100000, fns_step=("a",), fns_around=("x",), wl=(200, STEPS, 400, 400),
+              submit=0, sites=STEPS):
+        def region(total, fns, hooks=None, calls=None):
+            return {"total": total + 7, "self": {f: 1 for f in fns}, "guard": 7, "product": total,
+                    "hooks": hooks or {}, "calls": calls or {}}
+        calls = {"gzpd_submit_begin": 100, "gzpd_carry": 300, "gzpd_confirm": 50, "gzpd_timer": 10}
+        return {"step": region(step, fns_step, calls={f: sites for f in STEP_SITES}),
+                "around": region(around, fns_around, {"gzpd_submit_begin": 500 + submit, "gzpd_carry": 900}, calls),
+                "append": region(append, ("j",), {"gzpf_summary_begin": 400, "gzpd_batch": 400, "gzpf_op": 800},
+                                 {"gzpf_summary_begin": 400, "gzpd_batch": 400}),
+                "workload": wl}
 
     out = build(100000, 500)
     with open(os.devnull, "w") as null:
         keep, sys.stdout = sys.stdout, null
         try:
-            r = [gate(build(101000, 900), out), gate(build(101001, 500), out), gate(build(100000, 500, ("a", "h")), out),
-                 gate(build(100000, 500, fns_around=("emit", "gzd_begin", "__memset_avx2_unaligned_erms")), out),
-                 gate(build(100000, 500, fns_around=("emit", "w")), out),
-                 gate(build(100000, 500, wl=(200, 1001, 400, 400)), out)]
+            r = [gate(build(101000, 900, 101000), out, compiler=TC),
+                 gate(build(101001, 500), out, compiler=TC),
+                 gate(build(100000, 500, fns_step=("a", "h")), out, compiler=TC),
+                 gate(build(100000, 500, fns_around=("x", "emit")), out, compiler=TC),
+                 gate(build(100000, 500, 101001), out, compiler=TC),
+                 gate(build(100000, 500, submit=1001), out, compiler=TC),
+                 gate(build(100000, 500, submit=1000), out, compiler=TC),
+                 gate(build(100000, 500), out, compiler=("testcc", 2)),
+                 gate(build(100000, 500, wl=(200, 1001, 400, 400)), out, compiler=TC),
+                 gate(build(100000, 500, sites=STEPS - 1), out, compiler=TC)]
         finally:
             sys.stdout = keep
-    expect(r[0] == 0, "OFF exactly 1 % over compiled out passes (the around count is not held to it)")
-    expect(r[1] == 1, "one instruction more than 1 % fails")
+    del CEILINGS[TC]
+    expect(r[0] == 0, "OFF exactly 1 % over compiled out, step and append, passes (the around total is printed only)")
+    expect(r[1] == 1, "one instruction more than 1 % of the step fails")
     expect(r[2] == 1, "a function in OFF's steps that compiled out's never run fails")
-    expect(r[3] == 0, "around the step, emit, gzd_begin and the C library's memset are known")
-    expect(r[4] == 1, "around the step, any other new function fails")
-    expect(r[5] == 1, "a different workload fails")
+    expect(r[3] == 1, "around the step, any function compiled out never runs there fails (emit included)")
+    expect(r[4] == 1, "one instruction more than 1 % of the append fails (B14)")
+    expect(r[5] == 1, "a hook group over its ceiling by one instruction in all fails (submit: 10.01 a submit)")
+    expect(r[6] == 0, "a hook group exactly at its ceiling passes")
+    expect(r[7] == 1, "a compiler with no ceilings fails")
+    expect(r[8] == 1, "a different workload fails")
+    expect(r[9] == 1, "a counted step that does not call executor.c's step sites once a step fails (L1)")
     path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "diag_off_icount_selftest.%d" % os.getpid())
     with open(path, "w") as f:
         f.write("version: 1\nevents: Ir\nfl=x.c\nfn=gzp_test_scope_exit\n0 5\ncfn=memcmp\ncalls=1 0\n0 3\n"
                 "fn=0x0000000004070600\n0 2\ncfn=__memcmp_avx2_movbe\ncalls=4 0\n0 9\nfn=__memcmp_avx2_movbe\n0 12\n"
-                "fn=memcmp\n0 3\nfn=step\n0 40\n+1 6\ncfn=gzp_test_scope_exit\ncalls=1 0\n0 8\ntotals: 68\n")
-    total, self_, guard = parse(path)
+                "fn=memcmp\n0 3\nfn=step\n0 40\n+1 6\ncfn=gzp_test_scope_exit\ncalls=1 0\n0 8\n"
+                "fn=gzpd_carry\n0 5\ncfn=memset\ncalls=2 0\n0 9\ncfn=gzp_test_scope_exit\ncalls=2 0\n0 0\n"
+                "cfn=gzpd_us\ncalls=2 0\n0 0\nfn=memset\n0 9\ntotals: 82\n")
+    total, self_, guard, hooks, ncalls = parse(path)
     os.unlink(path)
-    expect(total == 68 and sum(self_.values()) == 68, "the parser's self costs add up to the totals (calls are not "
+    expect(total == 82 and sum(self_.values()) == 82, "the parser's self costs add up to the totals (calls are not "
            "the caller's own: %s)" % sorted(self_.items()))
     expect(self_.get("step") == 46 and guard == 8, "a function's self cost is its own lines; the guard's own counting "
            "is its self cost with what it calls (%s, %d)" % (self_.get("step"), guard))
     expect(self_.get("plt:memcmp") == 2, "a function callgrind cannot name is named after its one callee: plt:memcmp")
+    expect(hooks.get("gzpd_carry") == 14 and ncalls.get("gzpd_us") == 2 and ncalls.get("memset") == 2,
+           "a hook's count is its own with what it calls that is neither a hook nor the guard (%s, calls %s)" %
+           (hooks, ncalls))
+    expect(source_check(GOOD_EXECUTOR, GOOD_DRIVER) == [], "L1: deliver() and the counted step agree (%s)" %
+           source_check(GOOD_EXECUTOR, GOOD_DRIVER))
+    planted = [
+        ("deliver() with a trace call between its step sites",
+         GOOD_EXECUTOR.replace("    ex->delivered++;\n",
+                               "    ex->delivered++;\n    gzpd_random(gzpd_current, 0, 1);\n"),
+         GOOD_DRIVER),
+        ("deliver() making the step hook itself", GOOD_EXECUTOR.replace("gzp_exec_step_open(&ex->dg, ev);",
+                                                                       "gzpd_step_begin(&ex->dg, ev);"), GOOD_DRIVER),
+        ("the counted step without executor.c's closing site", GOOD_EXECUTOR,
+         GOOD_DRIVER.replace("gzp_exec_step_close(dg, node, st, list, 0);", "gzpd_step_end(dg, st, list, 0, 0);")),
+        ("the driver's clock note drifted", GOOD_EXECUTOR,
+         GOOD_DRIVER.replace("if (!d->now_calls++) d->now_first = t;", "d->now_calls++;")),
+        ("executor.c's random note drifted",
+         GOOD_EXECUTOR.replace("purpose == GZ_RANDOM_SECRET, len); /* B5 */", "1, len);"), GOOD_DRIVER),
+    ]
+    for what, ex, dr in planted:
+        e = source_check(ex, dr)
+        expect(len(e) >= 1, "L1 fails on %s (%s)" % (what, "; ".join(e)))
     print("RESULT: %s" % ("FAIL" if bad else "PASS"))
     return 1 if bad else 0
 
@@ -311,14 +659,30 @@ def main():
     rounds = int(opt.get("rounds", "200"))
     control = opt.get("control")
     cexe = os.path.abspath(opt["control-exe"]) if "control-exe" in opt else None
-    if control and (control not in ("cost", "helper", "begin", "pad") or not cexe):
+    if control and (control not in ("cost", "helper", "begin", "pad", "submit") or not cexe):
         print(__doc__)
         return 2
+    compiler = compiler_key(opt.get("compiler"))
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     bad = 0
-    print("dg-t6a instruction count: %s against %s, %d rounds of the ping workload, count %s" %
-          (os.path.basename(off_exe), os.path.basename(out_exe), rounds, mode), flush=True)
+    print("dg-t6a instruction count: %s against %s, %d rounds of the ping workload, count %s, compiler %s" %
+          (os.path.basename(off_exe), os.path.basename(out_exe), rounds, mode, opt.get("compiler", "not given")),
+          flush=True)
+    if "source" in opt and not control:
+        # L1 (D-offm1-3): the counted step is deliver()'s, read from the sources (also under a sanitizer).
+        root = opt["source"]
+        with open(os.path.join(root, "program", "executor.c")) as f:
+            ex_text = f.read()
+        with open(os.path.join(root, "tests", "program", "test_off_icount.c")) as f:
+            dr_text = f.read()
+        errs = source_check(ex_text, dr_text)
+        for e in errs:
+            fail("L1 " + e)
+        if not errs:
+            ok("L1 the counted step is deliver()'s: executor.c's step sites around gz_node_handle, nothing else of "
+               "the trace between them, the ports' notes the same")
+        bad += len(errs)
     if mode.startswith("skip:"):
         res = {}
         for tag, exe in (("off", off_exe), ("out", out_exe)):
@@ -348,10 +712,9 @@ def main():
         print("RESULT: FAIL")
         return 1
     T = lambda r: r["step"]["product"] + r["around"]["product"]  # noqa: E731
-    if control in ("cost", "begin"):
+    if control == "cost":
         # Calibrate: the loop's cost per iteration from one run with 64 iterations, then plant 1.5 % of a
-        # compiled-out step (cost: one loop a step; begin: one loop per gzd_begin call, so 1.5 % of a step
-        # over each gzd_begin call of the run).
+        # compiled-out step (one loop a step).
         base = count(valgrind, off_exe, rounds, work, "off")
         probe = count(valgrind, cexe, rounds, work, "probe", {"GZP_ICOUNT_PLANT": "64"})
         if not base or not probe:
@@ -364,35 +727,40 @@ def main():
             return 1
         per_iter = added / 64.0
         iters = max(1, int(round(PLANT_PCT / 100.0 * out["step"]["product"] / per_iter)))
-        print("dg-t6a control %s: %.1f instructions per planted iteration in a run (%s), %d iterations planted: about "
-              "%.1f %% of a compiled-out step's instructions, in all" %
-              (control, per_iter, "one loop a step" if control == "cost" else "one loop per gzd_begin call", iters,
-               PLANT_PCT), flush=True)
+        print("dg-t6a control %s: %.1f instructions per planted iteration in a run (one loop a step), %d iterations "
+              "planted: about %.1f %% of a compiled-out step's instructions, in all" %
+              (control, per_iter, iters, PLANT_PCT), flush=True)
         off = count(valgrind, cexe, rounds, work, "control", {"GZP_ICOUNT_PLANT": str(iters)})
         if not off:
             print("RESULT: FAIL")
             return 1
-        bad += gate(off, out, "the control (%s)" % control)
-    elif control == "helper":
+        bad += gate(off, out, "the control (%s)" % control, compiler)
+    elif control in ("helper", "submit"):
         off = count(valgrind, cexe, rounds, work, "control")
         if not off:
             print("RESULT: FAIL")
             return 1
-        bad += gate(off, out, "the control (helper)")
-    elif control == "pad":
+        bad += gate(off, out, "the control (%s)" % control, compiler)
+    elif control in ("pad", "begin"):
+        # pad: the OFF build with 1040 bytes of code linked first; begin: a loop of 1.5 % of a step at
+        # gzd_begin's entry (a link-time wrapper): with the mode off no hook counted here reaches gzd_begin
+        # (D-offm1-1), so both count exactly as the OFF build does, function by function.
         a = count(valgrind, off_exe, rounds, work, "off")
-        b = count(valgrind, cexe, rounds, work, "pad")
+        b = count(valgrind, cexe, rounds, work, control, {"GZP_ICOUNT_PLANT": "20000"} if control == "begin" else None)
         if not a or not b:
             print("RESULT: FAIL")
             return 1
-        line = ("the OFF build at another code placement (1040 bytes of code linked first) counts exactly the same, "
-                "function by function: step %d and %d, around %d and %d" %
-                (a["step"]["total"], b["step"]["total"], a["around"]["total"], b["around"]["total"]))
+        what = ("the OFF build at another code placement (1040 bytes of code linked first)" if control == "pad" else
+                "the OFF build with a loop at gzd_begin's entry (never reached with the mode off)")
+        line = ("%s counts exactly the same, function by function: step %d and %d, around %d and %d, append %d and %d" %
+                (what, a["step"]["total"], b["step"]["total"], a["around"]["total"], b["around"]["total"],
+                 a["append"]["total"], b["append"]["total"]))
         if same(a, b):
             ok(line)
         else:
             fail(line)
-            print("\n".join(breakdown(b["step"], a["step"]) + breakdown(b["around"], a["around"])))
+            print("\n".join(breakdown(b["step"], a["step"]) + breakdown(b["around"], a["around"]) +
+                            breakdown(b["append"], a["append"])))
             bad += 1
     else:
         again = count(valgrind, out_exe, rounds, work, "out2")
@@ -401,15 +769,17 @@ def main():
             print("RESULT: FAIL")
             return 1
         line = ("exact: the compiled-out build counted twice, the same function by function (step %d and %d, around "
-                "%d and %d)" % (out["step"]["total"], again["step"]["total"], out["around"]["total"],
-                                again["around"]["total"]))
+                "%d and %d, append %d and %d)" % (out["step"]["total"], again["step"]["total"], out["around"]["total"],
+                                                  again["around"]["total"], out["append"]["total"],
+                                                  again["append"]["total"]))
         if same(again, out):
             ok(line)
         else:
             fail(line)
-            print("\n".join(breakdown(again["step"], out["step"]) + breakdown(again["around"], out["around"])))
+            print("\n".join(breakdown(again["step"], out["step"]) + breakdown(again["around"], out["around"]) +
+                            breakdown(again["append"], out["append"])))
             bad += 1
-        bad += gate(off, out)
+        bad += gate(off, out, "OFF", compiler)
     print("RESULT: %s" % ("FAIL" if bad else "PASS"))
     return 1 if bad else 0
 

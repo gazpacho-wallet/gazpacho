@@ -11,55 +11,51 @@
  * pings the other ROUNDS times (default 200), one ping every 5 ms of that clock, as --test-pings does; the
  * test engines save, reply, acknowledge and answer hellos as in a live run.
  *
- * Every event a node is given (but its start) goes through the three functions diag_off_icount.py counts
+ * Every event a node is given (but its start) goes through the functions diag_off_icount.py counts
  * (callgrind, collection toggled on them): gzp_off_icount_step, the step as the executor runs it
- * (deliver(): the step's hooks around gz_node_handle, the ports' notes inside it), and
- * gzp_off_icount_before and _after, the hooks the executor calls around a step (confirm_one, submit,
- * execute_one, do_save, timer_set, timer_cancel), called as executor.c calls them. The actions themselves
- * are carried out by the harness, outside the count. Same inputs, so the two builds
- * run the same core code on the same bytes: what differs is the hooks.
+ * (deliver(): executor.c's own gzp_exec_step_open and gzp_exec_step_close, the step's hooks, around
+ * gz_node_handle, and the ports' notes inside it), gzp_off_icount_before and _after, the hooks the
+ * executor calls around a step (confirm_one, submit, execute_one, timer_set, timer_cancel), called as
+ * executor.c calls them, and gzp_off_icount_append, a journal append as do_save makes it (B14, its file
+ * calls through the program's own traced table, B18) on the journal tests' file system in memory, so no
+ * system call is made (one journal for both nodes' saves). The other actions are carried out by the
+ * harness, outside the count. Same inputs, so the two builds run the same core code on the same bytes:
+ * what differs is the hooks.
  *
  * Its controls (diag_off_icount.py --control): OFFICOUNT_PLANT_COST puts a loop of $GZP_ICOUNT_PLANT
  * iterations in the step hook's OFF path (GZPD_TEST_STEP_END_WORK); OFFICOUNT_PLANT_HELPER a call to a
- * helper before the step hook's test of the mode (GZPD_TEST_STEP_BEGIN_WORK); OFFICOUNT_PLANT_BEGIN a loop
+ * helper before the step hook's test of the mode, on one step in 64 (GZPD_TEST_STEP_BEGIN_WORK); both in
+ * executor.c's step sites, compiled again for them (off_icount_step.c); OFFICOUNT_PLANT_BEGIN a loop
  * of $GZP_ICOUNT_PLANT iterations at the entry of gzd_begin (a link-time wrapper, -Wl,--wrap=gzd_begin).
+ * The submit control is this driver linked with its own copy of program/diag_exec.c, compiled with
+ * GZPD_TEST_SUBMIT_BEGIN_WORK: gzpd_submit_begin clears passed[] again with the mode off (CMake).
  */
 #include <alloca.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef OFFICOUNT_PLANT_COST
-static unsigned off_icount_plant;
-#define GZPD_TEST_STEP_END_WORK                                                                                   \
-    do {                                                                                                          \
-        for (unsigned i_ = 0; i_ < off_icount_plant; i_++) __asm__ volatile("" ::: "memory");                     \
-    } while (0)
+#if defined(OFFICOUNT_PLANT_COST) || defined(OFFICOUNT_PLANT_BEGIN)
+unsigned off_icount_plant;
 #endif
 #ifdef OFFICOUNT_PLANT_HELPER
+unsigned off_icount_helper_n;
 void off_icount_planted_helper(void *d);
-#define GZPD_TEST_STEP_BEGIN_WORK off_icount_planted_helper(d)
 #endif
 
 #include "diag_exec.h"
 #include "diag_file.h"
+#include "executor.h"
 #include "gzp.h"
+#include "memfs.h"
+#include "store.h"
 
-/* The step as program/executor.c's deliver() runs it (B1), and its ports' notes (port_random, port_clock,
- * port_mono): the same calls, in the same order, of the same hooks (diag_exec.h, inline; executor.c stays
- * the one caller of gz_node_handle in the program, tools/check-diag-hooks.py H1). A change to those lines
- * in executor.c is made here too (D-offreg-10); any work added to a hook is counted whatever its caller. */
-static inline gz_status_t step_handle(gzpd_exec_t *dg, gz_node_t *node, const gz_event_t *ev, gz_action_list_t *list)
-{
-    gzpd_step_begin(dg, ev);
-    return gz_node_handle(node, ev, list);
-}
-
-static inline void step_close(gzpd_exec_t *dg, gz_node_t *node, gz_status_t st, const gz_action_list_t *list,
-                              int gate)
-{
-    gzpd_step_end(dg, st, list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(node) : 0));
-}
+/* The step is program/executor.c's own: deliver() makes its hooks through gzp_exec_step_open and
+ * gzp_exec_step_close, and so does this driver (executor.c stays the one caller of gz_node_handle in the
+ * program, tools/check-diag-hooks.py H1, so the call between them is repeated here). diag_off_icount.py
+ * checks that the counted step calls those two symbols once each a step and that deliver() makes no
+ * other call of the trace between them (D-offm1-3). The ports' notes (port_random, port_clock, port_mono)
+ * are repeated below and compared with executor.c's by the same check. */
 
 static inline void port_random_seen(gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {
@@ -101,7 +97,6 @@ __attribute__((noinline)) void off_icount_planted_helper(void *d)
 }
 #endif
 #ifdef OFFICOUNT_PLANT_BEGIN
-static unsigned off_icount_plant;
 int __real_gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause);
 int __wrap_gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause);
 int __wrap_gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
@@ -151,14 +146,51 @@ __attribute__((noinline)) gz_status_t gzp_off_icount_step(gzpd_exec_t *dg, gz_no
 __attribute__((noinline)) gz_status_t gzp_off_icount_step(gzpd_exec_t *dg, gz_node_t *node, const gz_event_t *ev,
                                                           gz_action_list_t *list)
 {
-    gz_status_t st = step_handle(dg, node, ev, list); /* deliver, B1 */
-    step_close(dg, node, st, list, 0);
+    gzp_exec_step_open(dg, ev); /* deliver, B1 */
+    gz_status_t st = gz_node_handle(node, ev, list);
+    gzp_exec_step_close(dg, node, st, list, 0);
     return st;
 }
 
+/* The journal both nodes' saves go to: the journal tests' file system in memory under the program's own
+ * traced table (store_journal.c's forwarders, B18), opened as the program opens it (pull mode). */
+static memfs_t jfs;
+static gz_journal_os_t jtraced;
+static gz_journal_t *jr;
+static uint64_t jseq;
+
+static void journal_open(void)
+{
+    gz_journal_config_t cfg;
+    gz_journal_open_info_t info;
+    memfs_init(&jfs);
+    gzp_store_test_traced_os(&jtraced, &jfs.os);
+    memset(&cfg, 0, sizeof cfg);
+    cfg.dir = "/j";
+    cfg.chain = gz_journal_chain_signet;
+    cfg.clock_ms = 1794000000000ull;
+    cfg.os = &jtraced;
+    cfg.pull = 1;
+    CHECK(gz_journal_open(&jr, &cfg, &info) == GZ_JOURNAL_OK);
+}
+
+/* do_save (executor.c) on its success path, B14: the trace's clock, the file summary around the append,
+ * the append as js_append makes it (store_journal.c: the batch entry, then the syncs), journal.batch. */
+__attribute__((noinline)) void gzp_off_icount_append(gzpd_exec_t *dg, const gz_action_t *a);
+__attribute__((noinline)) void gzp_off_icount_append(gzpd_exec_t *dg, const gz_action_t *a)
+{
+    gz_action_t save = *a;
+    save.u.save.batch.incarnation = gz_journal_incarnation(jr);
+    save.u.save.batch.sequence = ++jseq;
+    uint64_t t0 = gzpd_us();
+    gzpf_summary_begin();
+    int stored = gz_journal_save(jr, &save) == GZ_JOURNAL_OK && gz_journal_flush(jr) == GZ_JOURNAL_OK;
+    gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(dg, &save, stored, gzpd_us() - t0));
+}
+
 /* Around the step: the hooks the executor calls before it (confirm_one, B4; the loop's timer firing) and
- * to carry out its actions (submit, B3; execute_one, B13; do_save, B14 and B18; timer_set, timer_cancel),
- * in executor.c's order. */
+ * to carry out its actions (submit, B3; execute_one, B13; do_save, B14 and B18, counted on its own;
+ * timer_set, timer_cancel), in executor.c's order. */
 __attribute__((noinline)) void gzp_off_icount_before(gzpd_exec_t *dg, const gz_event_t *ev);
 __attribute__((noinline)) void gzp_off_icount_before(gzpd_exec_t *dg, const gz_event_t *ev)
 {
@@ -174,10 +206,13 @@ __attribute__((noinline)) void gzp_off_icount_after(gzpd_exec_t *dg, const gz_ac
         const gz_action_t *a = &list->slots[i];
         gzpd_carry(dg, list, a);
         switch (a->kind) {
-        case GZ_ACTION_SAVE:
-            gzpf_summary_begin();
-            gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(dg, a, 1, 0));
+        case GZ_ACTION_SAVE: {
+            gzp_off_icount_append(dg, a);
+            gz_batch_id_t id;
+            while (gz_journal_complete(jr, &id)) { /* the confirmations, taken (outside the count) */
+            }
             break;
+        }
         case GZ_ACTION_SET_TIMER:
             gzpd_timer(dg, 0, a->u.set_timer.timer_id, a->u.set_timer.delay_ms, 0, 0, 0);
             break;
@@ -313,6 +348,7 @@ int main(int argc, char **argv)
         printf("usage: %s [ROUNDS 1..10000]\n", argv[0]);
         return 2;
     }
+    journal_open();
     h_key('H', 0, hk);
     h_key('M', 1, mk);
     for (int k = 0; k < 2; k++) {
@@ -351,10 +387,13 @@ int main(int argc, char **argv)
         CHECK(sides[k].h.last == GZ_OK);
         CHECK(h_records_of(&sides[k].h, (uint32_t)GZ_AREA_TEST << 16 | 0x0001u) == (size_t)rounds); /* every ping saved */
     }
+    CHECK(jseq == sides[0].saves + sides[1].saves && !gz_journal_failed(jr)); /* every save appended */
     printf("icount-done rounds=%d events=%llu host_events=%llu member_events=%llu saves=%llu sends=%llu\n", rounds,
            (unsigned long long)(sides[0].events + sides[1].events), (unsigned long long)sides[0].events,
            (unsigned long long)sides[1].events, (unsigned long long)(sides[0].saves + sides[1].saves),
            (unsigned long long)(sides[0].sends + sides[1].sends));
     for (int k = 0; k < 2; k++) h_free(&sides[k].h);
+    gz_journal_close(jr);
+    memfs_free(&jfs);
     return check_done();
 }
