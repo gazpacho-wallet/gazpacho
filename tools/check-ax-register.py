@@ -225,6 +225,25 @@ def c_lines(text):
     return out
 
 
+def c_declared(decl):
+    """The name a file-scope declarator declares: in `(*name` for a pointer to function, else the last identifier
+    outside brackets and parameter lists."""
+    words = [t[1] for t in decl]
+    for i in range(len(decl) - 2):
+        if words[i] == "(" and words[i + 1] == "*":
+            return next((t[1] for t in decl[i + 2:] if t[0] == "id" and t[1] not in ("const", "volatile", "restrict")),
+                        None)
+    d = 0
+    for k, v in reversed(decl):
+        if v in ("]", ")"):
+            d += 1
+        elif v in ("[", "("):
+            d -= 1
+        elif k == "id" and d == 0:
+            return v
+    return None
+
+
 def c_scan(path, text):
     """(nodes, loose, errors) of one file. loose: the tokens of file-scope statements that are in no node
     (prototypes, typedefs, declarations), as a node of kind "file"."""
@@ -308,7 +327,7 @@ def c_scan(path, text):
                     continue
                 if "=" in words:
                     j = words.index("=")
-                    name = next((t[1] for t in reversed(stmt[:j]) if t[0] == "id"), None)
+                    name = c_declared(stmt[:j])
                     cur = CNode(path, name or "?", "object", "static" in words)
                     cur.add(stmt[j:])
                     nodes.append(cur)
@@ -355,7 +374,7 @@ def c_scan(path, text):
                 words = [t[1] for t in stmt]
                 if "=" in words and "typedef" not in words:
                     j = words.index("=")
-                    name = next((t[1] for t in reversed(stmt[:j]) if t[0] == "id"), None)
+                    name = c_declared(stmt[:j])
                     o = CNode(path, name or "?", "object", "static" in words)
                     o.add(stmt[j:])
                     nodes.append(o)
@@ -803,7 +822,151 @@ def selftest(root):
     s["files"] = {k: v.replace("GZ_AX_LABEL(PENALTY)", "") for k, v in base["files"].items()}
     if not check(s, root):
         faults.append("selftest: a file without its label was not refused")
+    # 9: the audit's probes and the further ways round a scan by name: each refused, for its own reason
+    for name, what, ok, why in run_probes(root, base):
+        if not ok:
+            faults.append("selftest: probe %s (%s) was not refused as required: %s" % (name, what, why))
     return faults
+
+
+# The probes of the second-opinion audit of #382 (M-1, its probe table), each a change to a copy of the tree that the
+# check before this one passed unseen, and further ways round a scan by name. Every one must be refused, and for the
+# reason given. (name, what is injected, {file: (anchor or None, text)}, a piece of the finding it must raise):
+# with anchors (each found after the one before) the text goes in after the last; without, it is appended, or the
+# file is new.
+P_SIG = "unsigned char *sig, const unsigned char *m, const secp256k1_keypair *kp"
+PROBES = (
+    ("P1", "a second secp256k1_schnorrsig_sign32 call, on a new message, inside gz_sg_ch_sign_other (a listed row)",
+     {"signer/chan_sign.c": (("\ngz_sg_err_t gz_sg_ch_sign_other(", "\n{\n"),
+                             "    { unsigned char ax_probe_sig[64], ax_probe_msg[32] = {0}; secp256k1_keypair ax_probe_kp;\n"
+                             "      secp256k1_schnorrsig_sign32(sg->cfg.secp, ax_probe_sig, ax_probe_msg, &ax_probe_kp, NULL); }\n")},
+     "gz_sg_ch_sign_other references secp256k1_schnorrsig_sign32 2 times, tools/ax-signing-reach.txt pins 1"),
+    ("P2", "a new signer function calling the deprecated name secp256k1_schnorrsig_sign",
+     {"signer/chan_sign.c": (None, "\nint ax_probe_p2(secp256k1_context *c, %s)\n{\n"
+                                   "    return secp256k1_schnorrsig_sign(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "ax_probe_p2 signs (secp256k1_schnorrsig_sign)"),
+    ("P3", "a new signer function whose signing call is on a line that starts with a comment",
+     {"signer/chan_sign.c": (None, "\nint ax_probe_p3(secp256k1_context *c, %s)\n{\n"
+                                   "    /* a comment first */ return secp256k1_schnorrsig_sign32(c, sig, m, kp, NULL);\n}\n"
+                                   % P_SIG)},
+     "ax_probe_p3 signs (secp256k1_schnorrsig_sign32)"),
+    ("P4", "a new signer function that signs through a function pointer",
+     {"signer/chan_sign.c": (None, "\nint ax_probe_p4(secp256k1_context *c, %s)\n{\n"
+                                   "    int (*f)(const secp256k1_context *, unsigned char *, const unsigned char *,\n"
+                                   "             const secp256k1_keypair *, const unsigned char *) = secp256k1_schnorrsig_sign32;\n"
+                                   "    return f(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "ax_probe_p4 signs (secp256k1_schnorrsig_sign32)"),
+    ("P4-macro", "a macro alias of the signing call, and a new function that uses it",
+     {"signer/chan_sign.c": (None, "\n#define AX_PROBE_SIGN secp256k1_schnorrsig_sign32\n"
+                                   "int ax_probe_p4m(secp256k1_context *c, %s)\n{\n"
+                                   "    return AX_PROBE_SIGN(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "macro AX_PROBE_SIGN names secp256k1_schnorrsig_sign32: an alias"),
+    ("P4-table", "a file-scope table of function pointers holding the signing call",
+     {"signer/chan_sign.c": (None, "\nstatic int (*const ax_probe_tbl[])(const secp256k1_context *, unsigned char *,\n"
+                                   "    const unsigned char *, const secp256k1_keypair *, const unsigned char *) =\n"
+                                   "    {secp256k1_schnorrsig_sign32};\n")},
+     "object ax_probe_tbl names secp256k1_schnorrsig_sign32: an alias"),
+    ("P5", "a new function, in a new file, that calls an existing row (gz_sg_ch_penalties)",
+     {"program/ax_probe_p5.c": (None, "#include \"gazpacho/signer_channel.h\"\n"
+                                      "int ax_probe_p5(gz_signer_t *sg, const gz_sg_ch_pen_req_t *rq, gz_sg_ch_pen_t *o)\n{\n"
+                                      "    return gz_sg_ch_penalties(sg, rq, o);\n}\n")},
+     "program/ax_probe_p5.c ax_probe_p5 reaches a signature (through gz_sg_ch_penalties) and is not pinned"),
+    ("P5-second-call", "a second call of gz_sg_partial inside its one caller (a new use of a listed row)",
+     {"program/rsigner.c": (("\nstatic int rs_partial(", "\n{\n"), "    (void)gz_sg_partial(0, 0, 0, 0, 0, 0);\n")},
+     "rs_partial references gz_sg_partial 2 times, tools/ax-signing-reach.txt pins 1"),
+    ("P6-vectors", "a signing function in a new folder named vectors/ under signer/",
+     {"signer/vectors/ax_probe_p6.c": (None, "int ax_probe_p6(secp256k1_context *c, %s)\n{\n"
+                                             "    return secp256k1_schnorrsig_sign32(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "signer/vectors/ax_probe_p6.c ax_probe_p6 signs"),
+    ("P6-tests", "a signing function in a new folder named tests/ under core/",
+     {"core/tests/ax_probe_p6.c": (None, "int ax_probe_p6t(secp256k1_context *c, %s)\n{\n"
+                                         "    return secp256k1_schnorrsig_sign32(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "core/tests/ax_probe_p6.c ax_probe_p6t signs"),
+    ("P7", "the audit's control: a plain new function calling secp256k1_schnorrsig_sign32",
+     {"signer/chan_sign.c": (None, "\nint ax_probe_p7(secp256k1_context *c, %s)\n{\n"
+                                   "    return secp256k1_schnorrsig_sign32(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "ax_probe_p7 signs (secp256k1_schnorrsig_sign32)"),
+    ("X1-paste", "the signing call spelled by token pasting",
+     {"signer/chan_sign.c": (None, "\n#define AX_PROBE_CAT(x) secp256k1_schnorrsig_##x\n"
+                                   "int ax_probe_x1(secp256k1_context *c, %s)\n{\n"
+                                   "    return AX_PROBE_CAT(sign32)(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "macro AX_PROBE_CAT pastes \"secp256k1_schnorrsig_\""),
+    ("X1-paste-params", "a macro that pastes two parameters, which can spell the signing call",
+     {"signer/chan_sign.c": (None, "\n#define AX_PROBE_CAT2(a, b) a##b\n"
+                                   "int ax_probe_x1b(secp256k1_context *c, %s)\n{\n"
+                                   "    return AX_PROBE_CAT2(secp256k1_schnorrsig_, sign32)(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "macro AX_PROBE_CAT2 pastes two of its parameters"),
+    ("X2-asm-alias", "the signing call under another name, by an asm label",
+     {"signer/chan_sign.c": (None, "\nextern int ax_probe_other_name(const secp256k1_context *, unsigned char *,\n"
+                                   "    const unsigned char *, const secp256k1_keypair *, const unsigned char *)\n"
+                                   "    __asm__(\"secp256k1_schnorrsig_sign32\");\n"
+                                   "int ax_probe_x2(secp256k1_context *c, %s)\n{\n"
+                                   "    return ax_probe_other_name(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "holds the name secp256k1_schnorrsig_sign32 in a string"),
+    ("X3-inline-header", "a static inline helper in a new header that signs",
+     {"signer/ax_probe_helper.h": (None, "static inline int ax_probe_x3(secp256k1_context *c, %s)\n{\n"
+                                         "    return secp256k1_schnorrsig_sign32(c, sig, m, kp, NULL);\n}\n" % P_SIG)},
+     "signer/ax_probe_helper.h ax_probe_x3 signs"),
+    ("X4-wrapper-elsewhere", "a wrapper of a listed row in another folder, and its caller",
+     {"ports/net/ax_probe_x4.c": (None, "int ax_probe_x4(void *sg, void *a, void *b)\n{\n"
+                                        "    return gz_sg_sign_envelope(sg, a, b);\n}\n"
+                                        "int ax_probe_x4_caller(void *sg) { return ax_probe_x4(sg, 0, 0); }\n")},
+     "ports/net/ax_probe_x4.c ax_probe_x4_caller reaches a signature (through ax_probe_x4) and is not pinned"),
+    ("X5-unclassified", "a call of a crypto-library function the classification does not hold",
+     {"signer/chan_sign.c": (None, "\nint ax_probe_x5(secp256k1_context *c, unsigned char *sig)\n{\n"
+                                   "    return secp256k1_frost_partial_sign(c, sig, 0, 0, 0, 0, 0);\n}\n")},
+     "secp256k1_frost_partial_sign, which tools/ax-sign-primitives.txt does not classify"),
+    ("X6-conditional", "a signing call in the #else arm of a conditional inside a function that reaches no signature",
+     {"ports/net/ax_probe_x6.c": (None, "int ax_probe_x6(secp256k1_context *c, %s)\n{\n#ifdef AX_PROBE_NEVER\n"
+                                        "    return 0;\n#else\n"
+                                        "    return secp256k1_schnorrsig_sign32(c, sig, m, kp, NULL);\n#endif\n}\n" % P_SIG)},
+     "ports/net/ax_probe_x6.c ax_probe_x6 signs"),
+    ("X7-nonce", "a new function that generates a MuSig2 signing nonce",
+     {"core/tree/ax_probe_x7.c": (None, "int ax_probe_x7(secp256k1_context *c, void *a, void *b, unsigned char *s)\n{\n"
+                                        "    return secp256k1_musig_nonce_gen(c, a, b, s, 0, 0, 0, 0);\n}\n")},
+     "core/tree/ax_probe_x7.c ax_probe_x7 signs (secp256k1_musig_nonce_gen)"),
+)
+
+
+def run_probes(root, base):
+    """[(name, what, refused, finding or why not)] for every probe, each over the scan of the real tree."""
+    out = []
+    for name, what, files, expect in PROBES:
+        overlay = {}
+        made = True
+        for f, (anchor, text) in files.items():
+            p = os.path.join(root, f)
+            old = ""
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8") as fh:
+                    old = fh.read()
+            at = 0
+            for a in anchor or ():
+                at = old.find(a, at)
+                if at < 0:
+                    break
+                at += len(a)
+            if anchor is None:
+                overlay[f] = old + text
+            elif at >= 0:
+                overlay[f] = old[:at] + text + old[at:]
+            else:
+                made = False
+        if not made:
+            out.append((name, what, False, "the probe cannot be made (its anchor is gone)"))
+            continue
+        s = dict(base)
+        s.pop("memo", None)
+        s["scan"] = scan_tree(root, overlay, base["scan"])
+        errs = check(s, root)
+        hit = [e for e in errs if expect in e]
+        if hit:
+            out.append((name, what, True, hit[0]))
+        elif errs:
+            out.append((name, what, False, "refused, but not for the expected reason: " + errs[0]))
+        else:
+            out.append((name, what, False, "PASS (unseen)"))
+    return out
 
 
 def main():
@@ -820,6 +983,12 @@ def main():
             f.write(format_reach(r["pins"]))
         print("wrote %s: %d nodes" % (REACH, len(r["pins"])))
         return 0
+    if "--probes" in sys.argv:
+        # the table of the pull request: every probe and the finding that refuses it
+        res = run_probes(root, load(root))
+        for name, what, ok, why in res:
+            print("%-18s %s\n    %s: %s" % (name, what, "FAIL, as required" if ok else "NOT REFUSED", why))
+        return 0 if all(r[2] for r in res) else 1
     errs = selftest(root) if "--selftest" in sys.argv else check(load(root), root)
     for e in errs:
         print("FAIL " + e)
