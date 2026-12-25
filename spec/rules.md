@@ -146,7 +146,102 @@ The creation checks of `core/tree/checks.c`, one row per `gz_chk_t` value (X1). 
 | 179 | `tree.c8_solo_amount` | member | `safety-rule.md` 3a; `terms.md` 4.2b step 4 | refused | `round_abort 9` | — | — | `chk:GZ_CHK_C8_SOLO_AMOUNT` | unit `tree_solo`: planted in `tests/tree/test_tree_solo.c` (no member check reaches it before solo-6) | 0.1 | — |
 | 199 | `tree.checks` | member | `safety-rule.md` 3 (every check before signing); `signing-round.md` 4.1 | passed | — | `ran:count`, `profile:enum` | — | — | unit `tree_checks`: the honest proposal under each profile; regtest `slice1` | 0.1 | — |
 
-## 6. test
+## 6. signing
+
+The signing engine's refusals and failures, one row per `GZ_SIGN_WHY_*` value (X5): 701 to 729 were 700 + the value when the range was made and keep those numbers; a later value takes the next free number (`signing.d2_order` 730, `signing.d2_not_held` 731; register row 474; `signing.signer` 732, main's signer port), and the code-to-rule list (`why:`) is the only link. The wire reasons are `messages.md` 7.9's, as `gz_sign_reason()` gave them before (now read from here), except `signing.build`, whose reason is the builder's own (the tree row names the check; 1 when it gives none). The member's two releases are labelled and must follow their gate's `passed` in the same step and scope (6.3 item 6); a saved message sent again is `signing.resend_saved`, never a release.
+
+| No. | Name | Side | Spec | Verdicts | Wire | Args | Gate | Code | Reach | Since | Retired |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 701 | `signing.build` | both | `signing-round.md` 4.1 (the builder: the safe-to-sign checks; the tree row names the check) | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_BUILD` | unit `signing_errors_explained` | 0.1 | — |
+| 702 | `signing.invalid_round` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_INVALID_ROUND` | unit `signing_errors_explained` | 0.1 | — |
+| 703 | `signing.id_mismatch` | both | `messages.md` 7.2 | refused | `round_abort 2` | — | — | `why:GZ_SIGN_WHY_ID_MISMATCH` | unit `signing_errors_explained` | 0.1 | — |
+| 704 | `signing.bad_host_sig` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_HOST_SIG` | unit `signing_errors_explained` | 0.1 | — |
+| 705 | `signing.known_round` | both | `messages.md` 7.2 (the round_id table) | refused | `round_abort 3` | — | — | `why:GZ_SIGN_WHY_KNOWN_ROUND` | unit `signing_errors_explained` | 0.1 | — |
+| 706 | `signing.busy` | both | `messages.md` 7.2; `safety-rule.md` C10 (one round per output) | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_BUSY` | unit `signing_errors_explained` | 0.1 | — |
+| 707 | `signing.bad_nonce` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_NONCE` | unit `signing_errors_explained` | 0.1 | — |
+| 708 | `signing.own_nonce_changed` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_OWN_NONCE_CHANGED` | unit `signing_errors_explained` | 0.1 | — |
+| 709 | `signing.restarted` | both | `messages.md` 7.2 (never contribute again to a saved round_id) | refused | `round_abort 3` | — | — | `why:GZ_SIGN_WHY_RESTARTED` | unit `signing_errors_explained` | 0.1 | — |
+| 710 | `signing.deadline` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_DEADLINE` | unit `signing_errors_explained` | 0.1 | — |
+| 711 | `signing.host_abort` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_HOST_ABORT` | unit `signing_errors_explained` | 0.1 | — |
+| 712 | `signing.bad_partial` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_PARTIAL` | unit `signing_errors_explained` | 0.1 | — |
+| 713 | `signing.equivocation` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_EQUIVOCATION` | unit `signing_errors_explained` | 0.1 | — |
+| 714 | `signing.bad_result` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_RESULT` | unit `signing_errors_explained` | 0.1 | — |
+| 715 | `signing.host_restart` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_HOST_RESTART` | unit `signing_errors_explained` | 0.1 | — |
+| 716 | `signing.member_abort` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_MEMBER_ABORT` | unit `signing_errors_explained` | 0.1 | — |
+| 717 | `signing.bad_message` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_MESSAGE` | unit `signing_errors_explained` | 0.1 | — |
+| 718 | `signing.superseded` | both | `signing-round.md` 6 (a newer attempt of the check) | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_SUPERSEDED` | unit `signing_errors_explained` | 0.1 | — |
+| 719 | `signing.not_my_key` | both | `safety-rule.md` C7; `messages.md` 7.9 reason 12 | refused | `round_abort 12` | — | — | `why:GZ_SIGN_WHY_NOT_MY_KEY` | unit `signing_errors_explained` | 0.1 | — |
+| 720 | `signing.capacity` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 9` | — | — | `why:GZ_SIGN_WHY_CAPACITY` | unit `signing_errors_explained` | 0.1 | — |
+| 721 | `signing.other_tree` | both | `safety-rule.md` C7 | refused | `round_abort 11` | — | — | `why:GZ_SIGN_WHY_OTHER_TREE` | unit `signing_errors_explained` | 0.1 | — |
+| 722 | `signing.ack_refused` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | — | — | — | `why:GZ_SIGN_WHY_ACK_REFUSED` | unit `signing_errors_explained` | 0.1 | — |
+| 723 | `signing.ignore` | member | `signing-round.md` 13 (only what the lobby accepted) | ignored | — | — | — | `why:GZ_SIGN_WHY_IGNORE` | unit `signing_errors_explained` | 0.1 | — |
+| 724 | `signing.budget` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_BUDGET` | unit `signing_errors_explained` | 0.1 | — |
+| 725 | `signing.cancelled` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_CANCELLED` | unit `signing_errors_explained` | 0.1 | — |
+| 726 | `signing.member_left` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_MEMBER_LEFT` | unit `signing_errors_explained` | 0.1 | — |
+| 727 | `signing.h11` | member | `safety-rule.md` H11 | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_H11` | unit `signing_errors_explained` | 0.1 | — |
+| 728 | `signing.watch_budget` | member | `safety-rule.md` C7 (the watch budget) | refused | `round_abort 129` | — | — | `why:GZ_SIGN_WHY_WATCH_BUDGET` | unit `signing_errors_explained` | 0.1 | — |
+| 729 | `signing.stale_epoch` | member | `safety-rule.md` BD2 | refused | `round_abort 12` | — | — | `why:GZ_SIGN_WHY_STALE_EPOCH` | unit `signing_errors_explained` | 0.1 | — |
+| 730 | `signing.d2_order` | member | `exit.md` 3.3; `docs/design-2026-12/DESIGN-2-BUILD.md` 4.1 G2 (final signatures before the member's commitment 0 was stored) | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_D2_ORDER` | unit `signing_g2` | 0.1 | — |
+| 731 | `signing.d2_not_held` | member | `exit.md` 3.3; `docs/design-2026-12/DESIGN-2-BUILD.md` 4.1 G2 (not every payout of its path, its distribution and its leaf transaction held) | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_D2_NOT_HELD` | unit `signing_g2` | 0.1 | — |
+| 732 | `signing.signer` | member | `docs/notes/signer-process.md` 5.10 P-1 (the signer port checks the round itself before any nonce, and may refuse it, its nonce or its partial; main's #329) | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_SIGNER` | unit `signing_port_port` | 0.1 | — |
+| 780 | `signing.release_nonces` | member | `signing-round.md` 6 step 2; `safety-rule.md` 3 | acted | — | — | `safety.gate_nonce` | — | unit `signing_honest_explained`; regtest `slice1` | 0.1 | — |
+| 781 | `signing.release_partials` | member | `signing-round.md` 6 step 5; `safety-rule.md` 3 and C7 | acted | — | — | `safety.gate_partial` | — | unit `signing_honest_explained`; regtest `slice1` | 0.1 | — |
+| 782 | `signing.resend_saved` | member | `messages.md` 7.2 (S3: the saved bytes again, never new ones) | acted | — | — | — | — | unit `signing_errors_explained` | 0.1 | — |
+
+## 7. safety
+
+The member's safe-to-sign gates (`diag-explain.md` 5.2; X5). A gate's `passed` record carries `ran`, the checks it considered in that step; its `registered` count is the rows naming it. A refusal inside a gate is recorded with the signing row of its `why`; these rows count the checks. The host's H-rules and BD4 come with the composite's slot (stage 2).
+
+| No. | Name | Side | Spec | Verdicts | Wire | Args | Gate | Code | Reach | Since | Retired |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 300 | `safety.gate_nonce` | member | the gate before the member's nonces leave (`signing-round.md` 6 step 2) | passed | — | `ran:count` | — | — | unit `signing_honest_explained` | 0.1 | — |
+| 301 | `safety.gn_round_accepted` | member | the round is Active: its proposal passed the safe-to-sign checks when it came (`safety-rule.md` 3) | refused | — | — | `safety.gate_nonce` | — | unit `signing_honest_explained` | 0.1 | — |
+| 302 | `safety.gn_key_held` | member | `safety-rule.md` C7: the factory key under the scope is held | refused | — | — | `safety.gate_nonce` | — | unit `signing_honest_explained` | 0.1 | — |
+| 310 | `safety.gate_partial` | member | the gate before the member's partial signatures leave (`signing-round.md` 6 step 5) | passed | — | `ran:count` | — | — | unit `signing_honest_explained` | 0.1 | — |
+| 311 | `safety.gp_message_shape` | member | `messages.md` 7.4: every item of the tier once, with every signer | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 312 | `safety.gp_nonce_sigs` | member | `signing-round.md` 6: every nonce signed by its owner | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 313 | `safety.gp_own_nonce` | member | `signing-round.md` 6: the member's own nonces unchanged | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 314 | `safety.gp_exposure_room` | member | `safety-rule.md` C7: room for the exposure record first | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 315 | `safety.gp_c7_other_tree` | member | `safety-rule.md` C7: no exposure on the outpoint for another tree | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 316 | `safety.gp_h11` | member | `safety-rule.md` H11, at signing | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 317 | `safety.gp_watch_budget` | member | `safety-rule.md` C7, the watch budget, before the first partial signature | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 318 | `safety.gp_key_held` | member | `safety-rule.md` C7: the factory key under the scope is held | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 319 | `safety.gp_close_checks` | member | `close.md` 5, 6.4 step 4: a close's checks C40 again, before its exposure record and partial signature | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 320 | `safety.gp_d2_reserve` | member | `docs/notes/d2-open.md` 3.2 R3, 4.1: design 2's channel index reserved before the first partial signatures | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+
+## 8. lobby
+
+The member's withdrawals from a lobby (X4): one row per `unready` and `leave` reason of `messages.md` 6.5 and 6.6. The reason sent is the row's Wire, read from the registry by the lobby's `send_reason`; a reason restored from an older record that no row names goes out as before, with the legacy label. The host's lobby rules and the member's refusals of a proposal follow in a later piece.
+
+| No. | Name | Side | Spec | Verdicts | Wire | Args | Gate | Code | Reach | Since | Retired |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 501 | `lobby.unready_conditions` | member | `messages.md` 6.5 reason 1: the latest values no longer meet the member's conditions (`terms.md` 9) | acted | `unready 1` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 502 | `lobby.unready_user` | member | `messages.md` 6.5 reason 2: the person's choice (`local-api.md`) | acted | `unready 2` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 503 | `lobby.unready_locked` | member | `messages.md` 6.5 reason 3: the signing gate is closed (`composite-node.md` 12.2) | acted | `unready 3` | — | — | — | unit `lobby_v2_explained` | 0.1 | — |
+| 504 | `lobby.unready_watch_budget` | member | `messages.md` 6.5 reason 4: `safety-rule.md` C7's watch budget | acted | `unready 4` | — | — | — | unit `lobby_v2_explained` | 0.1 | — |
+| 511 | `lobby.leave_conditions` | member | `messages.md` 6.6 reason 1: the conditions, or C7's watch budget (the member stops following the lobby) | acted | `leave 1` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 512 | `lobby.leave_user` | member | `messages.md` 6.6 reason 2: the person's choice (the person may always leave, `local-api.md`) | acted | `leave 2` | — | — | — | unit `lobby_explained` | 0.1 | — |
+| 513 | `lobby.leave_host_fault` | member | `messages.md` 6.6 reason 3: a host fault seen (two values, a change after the freeze), its evidence saved first | acted | `leave 3` | — | — | — | unit `lobby_explained` | 0.1 | — |
+
+## 9. exit
+
+The exit engine's plan and preview errors (X6, first part): one row per `gz_xe_plan_err_t` and `gz_xe_pv_err_t` value, mapped by the exhaustive switches of `core/exit/exit_rules.c` (a new value without a row fails the build). No wire reason: they are the local API's error states. The spend classes, the publish and fee decisions and the engine's decision functions follow in the exit engine's next piece.
+
+| No. | Name | Side | Spec | Verdicts | Wire | Args | Gate | Code | Reach | Since | Retired |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1101 | `exit.plan_argument` | both | `exit.md` 6.8 (the plan): a NULL input or a tree over the bounds; the owed snapshot required, never read as nobody owed (D2) | refused | — | — | — | `plan:GZ_XE_PLAN_ARGUMENT` | unit `exit_rules` | 0.1 | — |
+| 1102 | `exit.plan_not_ours` | member | `exit.md` 6.8: not the member's own key, or not its own one-member leaf (`not_ours`) | refused | — | — | — | `plan:GZ_XE_PLAN_NOT_OURS` | unit `exit_rules` | 0.1 | — |
+| 1103 | `exit.plan_bad_tree` | both | `exit.md` 6.8; `local-api.md` `host_recovery_unplanned` `bad_tree`: the transactions do not chain, or are not TRUC with a P2A last | refused | — | — | — | `plan:GZ_XE_PLAN_BAD_TREE` | unit `exit_rules` | 0.1 | — |
+| 1104 | `exit.plan_bad_signature` | both | `exit.md` 6.8; `local-api.md` `host_recovery_unplanned` `bad_signature`: the verifier refused a step | refused | — | — | — | `plan:GZ_XE_PLAN_BAD_SIGNATURE` | unit `exit_rules` | 0.1 | — |
+| 1105 | `exit.plan_not_tree_half` | member | `exit.md` 6.8: the tree half only; the member holds a channel or a balance | refused | — | — | — | `plan:GZ_XE_PLAN_NOT_TREE_HALF` | unit `exit_rules` | 0.1 | — |
+| 1106 | `exit.plan_payout_tree` | host | `exit.md` 6.8; `safety-rule.md` 12: the derived profile is not INTERIM (`payout_tree`) | refused | — | — | — | `plan:GZ_XE_PLAN_PAYOUT_TREE` | unit `exit_rules` | 0.1 | — |
+| 1111 | `exit.pv_argument` | host | `local-api.md` the recovery preview: NULL, or not a host engine | refused | — | — | — | `pv:GZ_XE_PV_ARGUMENT` | unit `exit_rules` | 0.1 | — |
+| 1112 | `exit.pv_no_plan` | host | `local-api.md` the recovery preview, `no_recovery_plan` | refused | — | — | — | `pv:GZ_XE_PV_NO_PLAN` | unit `exit_rules` | 0.1 | — |
+| 1113 | `exit.pv_payout` | host | `local-api.md` the recovery preview, `payout_tree` | refused | — | — | — | `pv:GZ_XE_PV_PAYOUT` | unit `exit_rules` | 0.1 | — |
+| 1114 | `exit.pv_in_doubt` | host | `local-api.md` the recovery preview, `chain_in_doubt`; `exit.md` 6.8 (when the engine decides) | waited | — | — | — | `pv:GZ_XE_PV_IN_DOUBT` | unit `exit_rules` | 0.1 | — |
+| 1115 | `exit.pv_ended` | host | `local-api.md` the recovery preview, `nothing_to_recover` | refused | — | — | — | `pv:GZ_XE_PV_ENDED` | unit `exit_rules` | 0.1 | — |
+
+## 10. test
 
 The core's own tests of the side list, the helpers and the invariants. Never in a real trace.
 

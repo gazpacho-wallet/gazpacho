@@ -306,6 +306,13 @@ target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
+# DG-2 (docs/notes/diag-explain.md 6.4, DG-T24 for the signing engine): the
+# same sections with explanations on. The golden digests and every assertion
+# must hold unchanged, and every step keeps the invariants of 6.3.
+foreach(section golden model faults honest t1 crashes restores errors g1 g2)
+  add_test(NAME signing_${section}_explained COMMAND test_signing ${section})
+  set_tests_properties(signing_${section}_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
+endforeach()
 # The same engine tests on the engine's signer port (S1-A A1a part 2): every nonce and signature behind the
 # port, made by the signer's stand-in (gazpacho_signer_sign_standin), with no key hook at all.
 add_executable(test_signing_port tests/signing/test_signing.c)
@@ -546,11 +553,18 @@ gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
 gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
+# DG-2 (docs/notes/diag-explain.md 6.4): the same tests with explanations on.
+# Every assertion holds unchanged, and every unready and leave carries its
+# reason's registry row (spec/rules.md, section "lobby").
+add_test(NAME lobby_explained COMMAND test_lobby)
+set_tests_properties(lobby_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # Real stack frames, so a record byte left unwritten keeps the poison the test puts there.
 set_tests_properties(lobby PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
 # Contract v2: the largest record of every type, the signing gate, the
 # accepted record, a port that will not sign, the node part's helpers.
 add_test(NAME lobby_v2 COMMAND test_lobby_v2)
+add_test(NAME lobby_v2_explained COMMAND test_lobby_v2)
+set_tests_properties(lobby_v2_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # The engine rule under a hostile peer: 200,000 inputs to a host and as many
 # to a member, seed 1; every call GZ_OK, every restore and resume too.
 add_test(NAME lobby_hostile COMMAND test_lobby_hostile 200000 1)
@@ -630,6 +644,11 @@ if(Python3_FOUND)
   # of tests a shard at ci.yml's shard count, the required "clang MemorySanitizer" aggregating them; a stand-in
   # ctest, nothing built
   add_test(NAME msan_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_msan_shards.py)
+  # CI's gcc and clang ctest shards (tools/ctest-shard.py, tools/ctest-weights-*.json): each test in exactly one
+  # shard, a fixture's tests together, the old name-order split unchanged without weights, the split by time
+  # within its greedy bound and spreading the program tests' port lock, each build's weights wired to ci.yml at
+  # its matrix's shard count and within 70% of the job's limit; a stand-in ctest, nothing built
+  add_test(NAME ctest_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ctest_shards.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
