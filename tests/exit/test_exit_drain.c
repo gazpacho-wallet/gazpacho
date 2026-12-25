@@ -57,21 +57,21 @@ static gz_xd_in_t input(uint32_t tip, uint32_t cap, uint64_t payout)
     in.tip = tip; in.interval = INTERVAL; in.bury = BURY; in.payout_at_e = payout;
     if (cap) {
         gz_xd_tower_t *t = &tower_ring[tower_next++ % (sizeof tower_ring / sizeof tower_ring[0])];
-        t->counts = 1; t->acked = 1; t->retain_until = cap + GZ_XD_TOWER_MARGIN;
+        t->counts = 1; t->blobs = 1; t->acked = 1; t->retain_until = cap + GZ_XD_TOWER_MARGIN;
         in.towers = t; in.n_towers = 1;
     }
     return in;
 }
 
-/* the cap the towers give, 0 when none covers */
+/* the cap the towers give (watchtower.md 2.5: every counting tower that still holds a blob), 0 when none */
 static uint32_t cap_of(const gz_xd_in_t *in)
 {
     uint32_t cap = 0;
     for (size_t i = 0; i < in->n_towers; i++) {
         const gz_xd_tower_t *t = &in->towers[i];
-        if (!t->counts || !t->acked || t->retain_until <= GZ_XD_TOWER_MARGIN) continue;
-        uint32_t c = t->retain_until - GZ_XD_TOWER_MARGIN;
-        if (c > in->tip && (!cap || c < cap)) cap = c;
+        if (!t->counts || !t->acked || t->retain_until < in->tip) continue;
+        uint32_t c = t->retain_until > GZ_XD_TOWER_MARGIN ? t->retain_until - GZ_XD_TOWER_MARGIN : 1;
+        if (!cap || c < cap) cap = c;
     }
     return cap;
 }
@@ -294,16 +294,17 @@ static gz_xd_out_t out(uint8_t role, uint8_t by, uint32_t depth, uint32_t pay_in
 static void spends_table(void)
 {
     enum { W = GZ_XD_FATE_WATCH, C = GZ_XD_FATE_CHILD, D = GZ_XD_FATE_DONE, L = GZ_XD_FATE_LOST,
-           U = GZ_XD_FATE_UNKNOWN };
+           U = GZ_XD_FATE_UNKNOWN, G = GZ_XD_FATE_LOSING };
     static const char *roles[] = {"to_local", "to_remote", "payment", "second_stage", "anchor"};
     static const char *bys[] = {"unspent", "our_penalty", "our_claim", "host_htlc", "host_delay", "unknown"};
-    static const char *fates[] = {"WATCH", "CHILD", "DONE", "LOST", "UNKNOWN"};
-    /* [role][by]: before burial (depth BURY - 1), then buried (depth BURY) */
+    static const char *fates[] = {"WATCH", "CHILD", "DONE", "LOST", "UNKNOWN", "LOSING"};
+    /* [role][by]: before burial (in the mempool, confirmed once, depth BURY - 1), then buried (depth BURY). Fix round 2
+     * (rev399c 1 = rev399d 1): the host's delay leaf is LOSING (G) until buried: still owed, the copies kept. */
     static const uint8_t before[5][6] = {
-        /* to_local     */ {W, W, U, U, L, U},
+        /* to_local     */ {W, W, U, U, G, U},
         /* to_remote    */ {D, U, D, U, U, U},
         /* payment      */ {W, W, W, C, U, U},
-        /* second_stage */ {W, W, U, U, L, U},
+        /* second_stage */ {W, W, U, U, G, U},
         /* anchor       */ {D, D, D, D, D, D}};
     static const uint8_t buried[5][6] = {
         /* to_local     */ {W, D, U, U, L, U},
@@ -311,34 +312,60 @@ static void spends_table(void)
         /* payment      */ {W, D, D, C, U, U},
         /* second_stage */ {W, D, U, U, L, U},
         /* anchor       */ {D, D, D, D, D, D}};
+    /* every row along one history: the mempool, confirmed once, BURY - 1, BURY, deep, then a reorg below B (BURY -
+     * 1), and a reorg back to the mempool: the fate follows the depth each time (nothing is kept between calls) */
+    static const uint32_t hist[] = {0, 1, BURY - 1, BURY, BURY + 100, BURY - 1, 0};
+    static const int deep[] = {0, 0, 0, 1, 1, 0, 0};
     int all = 1;
     for (uint8_t r = 0; r < 5; r++)
-        for (uint8_t b = 0; b < 6; b++) {
-            gz_xd_out_t o0 = out(r, b, 0, 0), o1 = out(r, b, BURY - 1, 0), o2 = out(r, b, BURY, 0);
-            gz_xd_out_t o3 = out(r, b, BURY + 100, 0);
-            gz_xd_fate_t f0 = gz_xd_fate(&o0, BURY), f1 = gz_xd_fate(&o1, BURY), f2 = gz_xd_fate(&o2, BURY);
-            if (f0 != before[r][b] || f1 != before[r][b] || f2 != buried[r][b] || gz_xd_fate(&o3, BURY) != f2) {
-                printf("spends: %s spent by %s: %s / %s, want %s / %s\n", roles[r], bys[b], fates[f1], fates[f2],
-                       fates[before[r][b]], fates[buried[r][b]]);
-                all = 0;
+        for (uint8_t b = 0; b < 6; b++)
+            for (size_t h = 0; h < sizeof hist / sizeof hist[0]; h++) {
+                gz_xd_out_t o = out(r, b, hist[h], 0);
+                gz_xd_fate_t f = gz_xd_fate(&o, BURY), want = deep[h] ? buried[r][b] : before[r][b];
+                if (f != want) {
+                    printf("spends: %s spent by %s at depth %u (step %zu): %s, want %s\n", roles[r], bys[b], hist[h],
+                           h, fates[f], fates[want]);
+                    all = 0;
+                }
             }
-        }
-    CHECK(all);
+    CHECK(all);   /* fix round 2: also kills s3d-fate-lost-unburied, s3d-fate-lost-never */
     gz_xd_out_t o = out(GZ_XD_ROLE_TO_LOCAL, GZ_XD_BY_OUR_PENALTY, BURY, 0);
     CHECK(gz_xd_fate(NULL, BURY) == GZ_XD_FATE_UNKNOWN && gz_xd_fate(&o, 0) == GZ_XD_FATE_UNKNOWN);
     o.role = 9;
     CHECK(gz_xd_fate(&o, BURY) == GZ_XD_FATE_UNKNOWN);
-    /* the channel output itself: each spend kind, before and after burial, on a channel with a balance */
-    struct { uint8_t kind; uint32_t depth; uint8_t duty, closed, breach, esc, payout_watch, keep; } k[] = {
-        {GZ_XD_SPEND_NONE, 0, 1, 0, 0, 0, 1, 1},
-        {GZ_XD_SPEND_PAYOUT, BURY - 1, 1, 1, 0, 0, 1, 1},     /* may be undone: still watched, never credited */
-        {GZ_XD_SPEND_PAYOUT, BURY, 0, 1, 0, 0, 0, 0},
-        {GZ_XD_SPEND_CURRENT, BURY - 1, 1, 1, 0, 0, 1, 1},
-        {GZ_XD_SPEND_CURRENT, BURY, 0, 1, 0, 0, 0, 0},
-        {GZ_XD_SPEND_REVOKED, 0, 1, 1, 1, 0, 0, 1},            /* no outputs listed: the to_local is still owed */
-        {GZ_XD_SPEND_REVOKED, BURY + 10, 1, 1, 1, 0, 0, 1},    /* the spend buried does not end a breach */
-        {GZ_XD_SPEND_UNEXPLAINED, 0, 1, 1, 0, 1, 1, 1},
-        {GZ_XD_SPEND_UNEXPLAINED, BURY + 10, 1, 1, 0, 1, 1, 1}};
+    /* the channel output itself: each spend kind along a history (the mempool, confirmed once, BURY - 1, BURY, deep,
+     * then a reorg below B and one back to the mempool), on a channel with a balance. watch_by: tip + interval, and on
+     * a breach or an unexplained spend at most tip - depth + 1 + interval (fix round 2, rev399d 2). */
+    struct { uint8_t kind; uint32_t depth; uint8_t duty, closed, breach, esc, payout_watch, keep; uint32_t by; } k[] = {
+        {GZ_XD_SPEND_NONE, 0, 1, 0, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_PAYOUT, 0, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},             /* may be undone: still watched */
+        {GZ_XD_SPEND_PAYOUT, 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_PAYOUT, BURY - 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_PAYOUT, BURY, 0, 1, 0, 0, 0, 0, 0},
+        {GZ_XD_SPEND_PAYOUT, BURY + 100, 0, 1, 0, 0, 0, 0, 0},
+        {GZ_XD_SPEND_PAYOUT, BURY - 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},      /* reorg below B: back */
+        {GZ_XD_SPEND_PAYOUT, 0, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CURRENT, 0, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CURRENT, 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CURRENT, BURY - 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CURRENT, BURY, 0, 1, 0, 0, 0, 0, 0},
+        {GZ_XD_SPEND_CURRENT, BURY + 100, 0, 1, 0, 0, 0, 0, 0},
+        {GZ_XD_SPEND_CURRENT, BURY - 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CURRENT, 0, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_REVOKED, 0, 1, 1, 1, 0, 0, 1, TIP + INTERVAL},            /* no outputs listed: to_local owed */
+        {GZ_XD_SPEND_REVOKED, 1, 1, 1, 1, 0, 0, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_REVOKED, BURY - 1, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY - 2)},
+        {GZ_XD_SPEND_REVOKED, BURY, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY - 1)},
+        {GZ_XD_SPEND_REVOKED, BURY + 10, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY + 9)}, /* buried: no end */
+        {GZ_XD_SPEND_REVOKED, BURY - 1, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY - 2)},
+        {GZ_XD_SPEND_REVOKED, 0, 1, 1, 1, 0, 0, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_UNEXPLAINED, 0, 1, 1, 0, 1, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_UNEXPLAINED, 1, 1, 1, 0, 1, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_UNEXPLAINED, BURY - 1, 1, 1, 0, 1, 1, 1, TIP + INTERVAL - (BURY - 2)},
+        {GZ_XD_SPEND_UNEXPLAINED, BURY, 1, 1, 0, 1, 1, 1, TIP + INTERVAL - (BURY - 1)},
+        {GZ_XD_SPEND_UNEXPLAINED, BURY + 10, 1, 1, 0, 1, 1, 1, TIP + INTERVAL - (BURY + 9)},
+        {GZ_XD_SPEND_UNEXPLAINED, BURY - 1, 1, 1, 0, 1, 1, 1, TIP + INTERVAL - (BURY - 2)},
+        {GZ_XD_SPEND_UNEXPLAINED, 0, 1, 1, 0, 1, 1, 1, TIP + INTERVAL}};
     int ok = 1;
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
         gz_xd_in_t in = input(TIP, 0, DIST_SAT);
@@ -346,14 +373,14 @@ static void spends_table(void)
         gz_xd_duty_t d = duty(chan(BAL_MSAT, BAL_MSAT, 0, 0, 0), in);
         if (d.penalty_duty != k[i].duty || d.closed != k[i].closed || d.breach != k[i].breach ||
             d.escalate != k[i].esc || d.payout_watch != k[i].payout_watch || d.keep_copies != k[i].keep ||
-            d.watch_by != (k[i].duty ? TIP + INTERVAL : 0)) {
-            printf("spends: the channel output, kind %u depth %u: duty %u closed %u breach %u escalate %u\n",
-                   k[i].kind, k[i].depth, d.penalty_duty, d.closed, d.breach, d.escalate);
+            d.watch_by != k[i].by) {
+            printf("spends: the channel output, kind %u depth %u: duty %u closed %u breach %u escalate %u by %u\n",
+                   k[i].kind, k[i].depth, d.penalty_duty, d.closed, d.breach, d.escalate, d.watch_by);
             ok = 0;
         }
     }
     CHECK(ok);   /* Kills s3d-closed-never, s3d-spent-unburied, s3d-spent-payout-only, s3d-unexplained-quiet,
-                  * s3d-unexplained-unwatched. */
+                  * s3d-unexplained-unwatched, s3d-breach-date-ignored. */
     /* refusals of the input */
     gz_xd_chan_t c = chan(BAL_MSAT, BAL_MSAT, 0, 0, 0);
     gz_xd_duty_t d;
@@ -377,8 +404,8 @@ static void spends_table(void)
     CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT);
     in.outs = &bad[1];
     CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT);
-    printf("spends: 5 roles x 6 spenders x before/after burial, and 5 kinds of spend of the channel output, as "
-           "the table in exit_drain.h\n");
+    printf("spends: 5 roles x 6 spenders and 5 kinds of spend of the channel output, each along the mempool, "
+           "confirmed, BURY - 1, BURY, deep and two reorgs, as the table in exit_drain.h\n");
 }
 
 /* HH-20e (rev399b M1): the channel output spent by a revoked host commitment, then a payment offered on the dead
@@ -427,12 +454,13 @@ static void hostile_breach_credit(void)
 
 /* HH-20f (rev399a M-1, the brief's (2)): the cheater's second stage does not end the duty. Only the member's own
  * penalty buried to B, or the value swept to it, ends each output's duty. Kills s3d-child-ends, s3d-child-any-index,
- * s3d-child-unburied, s3d-breach-no-to-local, s3d-breach-owed-ignored, s3d-breach-escalate-quiet, s3d-breach-holds. */
+ * s3d-breach-no-to-local, s3d-breach-owed-ignored, s3d-breach-escalate-quiet, s3d-breach-holds. */
 static void hostile_second_stage(void)
 {
     gz_xd_chan_t c = chan(BAL_MSAT, BAL_MSAT, 0, 0, 0);
     gz_xd_in_t in = input(TIP, 0, DIST_SAT);
-    in.spend.kind = GZ_XD_SPEND_REVOKED; in.spend.depth = BURY + 20;
+    in.spend.kind = GZ_XD_SPEND_REVOKED; in.spend.depth = BURY + 20; in.n_pay = 2;
+    const uint32_t by = TIP + 1 + INTERVAL - (BURY + 20);              /* the breach's date bound (rev399d 2) */
     /* the revoked state: to_local taken by our penalty (buried), the member's to_remote, two payment outputs; the
      * host spends payment 1 with its HTLC transaction */
     gz_xd_out_t o[6];
@@ -444,7 +472,7 @@ static void hostile_second_stage(void)
     in.outs = o; in.n_outs = 5;
     gz_xd_duty_t d = duty(c, in);
     /* the second stage's output not yet seen: the duty holds, on the child */
-    CHECK(d.breach && d.penalty_duty && d.owed == 1 && d.watch_by == TIP + INTERVAL && d.keep_copies && !d.escalate);
+    CHECK(d.breach && d.penalty_duty && d.owed == 1 && d.watch_by == by && d.keep_copies && !d.escalate);
     /* Kills s3d-child-ends, s3d-child-any-role. */
     /* the second stage's output seen, unspent; then a second stage of another payment taken: still owed */
     o[5] = out(GZ_XD_ROLE_SECOND_STAGE, GZ_XD_BY_NONE, 0, 1);
@@ -461,8 +489,12 @@ static void hostile_second_stage(void)
     o[5].depth = BURY;
     d = duty(c, in);
     CHECK(!d.breach && !d.penalty_duty && d.owed == 0 && !d.escalate && !d.keep_copies && !d.payout_watch);
-    /* the host's delay leaf won it after W: resolved, escalated (the penalty failed) */
+    /* the host's delay leaf after W, confirmed once: still owed (our top rung may still win), escalated, the copies
+     * kept (fix round 2); buried: resolved, escalated (the penalty failed) */
     o[5] = out(GZ_XD_ROLE_SECOND_STAGE, GZ_XD_BY_HOST_DELAY, 1, 1);
+    d = duty(c, in);
+    CHECK(d.breach && d.penalty_duty && d.escalate && d.keep_copies && d.owed == 1);
+    o[5].depth = BURY;
     d = duty(c, in);
     CHECK(!d.breach && !d.penalty_duty && d.escalate);
     /* the to_local's penalty not yet buried: owed */
@@ -484,7 +516,7 @@ static void hostile_second_stage(void)
     o[1] = out(GZ_XD_ROLE_TO_REMOTE, GZ_XD_BY_NONE, 0, 0);
     o[3] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_NONE, 0, 1);
     d = duty(chan(0, 0, 0, 0, 0), in);
-    CHECK(d.breach && d.penalty_duty && !d.drained && !d.not_owed && d.watch_by == TIP + INTERVAL);
+    CHECK(d.breach && d.penalty_duty && !d.drained && !d.not_owed && d.watch_by == by);
     printf("HH-20f: the host's second stage moves the duty to its output; only the member's penalty buried to B, "
            "its own claim, or the host's win after W (escalated) ends an output's duty\n");
 }
@@ -498,22 +530,25 @@ static void hostile_lapsed_tower(void)
     gz_xd_tower_t t[2];
     gz_xd_in_t in = input(TIP, 0, DIST_SAT);
     in.towers = t; in.n_towers = 2;
-    /* A lapsed while drained (its cap 30 blocks behind the tip), B working (cap TIP + 300) */
-    t[0].counts = 1; t[0].acked = 1; t[0].retain_until = TIP - 30 + GZ_XD_TOWER_MARGIN;
-    t[1].counts = 1; t[1].acked = 1; t[1].retain_until = TIP + 300 + GZ_XD_TOWER_MARGIN;
+    memset(t, 0, sizeof t);
+    /* A lapsed while drained (every blob past its retain_until, 30 blocks ago: it holds none), B working (cap TIP +
+     * 300) */
+    t[0].counts = 1; t[0].blobs = 4; t[0].acked = 0; t[0].retain_until = 0;
+    t[1].counts = 1; t[1].blobs = 4; t[1].acked = 4; t[1].retain_until = TIP + 300 + GZ_XD_TOWER_MARGIN;
     gz_xd_duty_t d = duty(c, in);
     CHECK(d.towers_covering == 1 && d.watch_by == TIP + INTERVAL);     /* A neither covers nor caps */
     CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_YES);
-    /* B lapses too: none covers; no credit until one is extended */
-    t[1].retain_until = TIP + GZ_XD_TOWER_MARGIN;
+    /* B lapses too: past its retain_until, it holds none; no credit until one is extended */
+    t[1].acked = 0; t[1].retain_until = 0;
     d = duty(c, in);
     CHECK(d.towers_covering == 0 && d.watch_by == TIP + INTERVAL && d.penalty_duty);
     CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
-    /* B extended but its acknowledgement of the latest blob or the retention is not in: not covering */
-    t[1].retain_until = TIP + 50 + GZ_XD_TOWER_MARGIN; t[1].acked = 0;
+    /* B extended but its acknowledgement of a blob is not in (the latest, or an earlier one): not covering; the
+     * blobs it holds still cap (2.5; HH-20i) */
+    t[1].retain_until = TIP + 50 + GZ_XD_TOWER_MARGIN; t[1].acked = 3;
     CHECK(duty(c, in).towers_covering == 0 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
     /* acknowledged but no longer counting (not live, or the host's) */
-    t[1].acked = 1; t[1].counts = 0;
+    t[1].acked = 4; t[1].counts = 0;
     CHECK(duty(c, in).towers_covering == 0 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
     /* working again: covers, and its cap TIP + 50 sets watch_by */
     t[1].counts = 1;
@@ -522,23 +557,262 @@ static void hostile_lapsed_tower(void)
     /* one block from lapsing (cap TIP + 1) still covers; at the tip it does not */
     t[1].retain_until = TIP + 1 + GZ_XD_TOWER_MARGIN;
     CHECK(duty(c, in).towers_covering == 1 && duty(c, in).watch_by == TIP + 1);
-    /* a retention below the margin never covers (no wrap) */
+    /* a retention below the margin never covers (no wrap); held, it caps at a date already past, never 0 ("none") */
     t[1].retain_until = GZ_XD_TOWER_MARGIN - 44;
     CHECK(duty(c, in).towers_covering == 0);
     gz_xd_in_t low = input(10, 0, DIST_SAT);
-    gz_xd_tower_t lt = {1, 1, GZ_XD_TOWER_MARGIN - 44};
+    gz_xd_tower_t lt = {1, 1, 1, GZ_XD_TOWER_MARGIN - 44};
     low.towers = &lt; low.n_towers = 1;
     CHECK(duty(c, low).towers_covering == 0 && gz_xd_credit(&c, &low, 1) == GZ_XD_CREDIT_NO_TOWER);
+    CHECK(duty(c, low).watch_by == 1 && duty(c, low).penalty_duty);   /* Kills s3d-tower-margin. */
     /* both working: both cover, the earlier cap wins */
-    t[0].retain_until = TIP + 80 + GZ_XD_TOWER_MARGIN;
+    t[0].acked = 4; t[0].retain_until = TIP + 80 + GZ_XD_TOWER_MARGIN;
     t[1].retain_until = TIP + 70 + GZ_XD_TOWER_MARGIN;
     d = duty(c, in);
     CHECK(d.towers_covering == 2 && d.watch_by == TIP + 70);
-    /* no tower set up: the member's own armed watch (CH-20 (a)), not a lapsed tower */
+    /* no tower ever given the blobs: the member's own armed watch (CH-20 (a)); a lapsed or non-counting tower is
+     * listed, never left out (rev399c 6) */
     in.n_towers = 0; in.towers = NULL;
     CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_YES && duty(c, in).towers_covering == 0);
     printf("HH-20g: a lapsed, unacknowledged or not-counting tower neither covers nor caps; the return needs one "
            "working tower of two\n");
+}
+
+/* ---- fix round 2 (reviews c and d of #399) ---- */
+
+/* HH-20h (rev399c 1 = rev399d 1): after W the host's delay leaf sweeps the revoked state's to_local (or a
+ * second-stage output) while the member's penalty was missed. In the mempool, confirmed once, or at BURY - 1 the
+ * member's top rung can still replace it or win after a reorg: the duty, the copies and the date stay, escalated,
+ * until the host's spend is at depth B; a reorg below B brings them back. Kills s3d-fate-lost-unburied,
+ * s3d-breach-losing-quiet, s3d-breach-losing-not-owed. */
+static void hostile_host_sweep_unburied(void)
+{
+    static const uint8_t roles[] = {GZ_XD_ROLE_TO_LOCAL, GZ_XD_ROLE_SECOND_STAGE};
+    gz_xd_chan_t c = chan(BAL_MSAT, BAL_MSAT, 0, 0, 0);
+    for (size_t r = 0; r < 2; r++) {
+        gz_xd_in_t in = input(TIP, 0, DIST_SAT);
+        in.spend.kind = GZ_XD_SPEND_REVOKED; in.spend.depth = 1; in.n_pay = 1;
+        gz_xd_out_t o[5];
+        o[0] = out(GZ_XD_ROLE_TO_LOCAL, GZ_XD_BY_OUR_PENALTY, BURY, 0);
+        o[1] = out(GZ_XD_ROLE_TO_REMOTE, GZ_XD_BY_NONE, 0, 0);
+        o[2] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_HOST_HTLC, BURY, 0);
+        o[3] = out(GZ_XD_ROLE_SECOND_STAGE, GZ_XD_BY_OUR_PENALTY, BURY, 0);
+        o[4] = out(GZ_XD_ROLE_ANCHOR, GZ_XD_BY_NONE, 0, 0);
+        size_t at = roles[r] == GZ_XD_ROLE_TO_LOCAL ? 0 : 3;
+        in.outs = o; in.n_outs = 5;
+        static const uint32_t hist[] = {0, 1, BURY - 1, BURY, BURY + 50, BURY - 1, 0};
+        static const int deep[] = {0, 0, 0, 1, 1, 0, 0};
+        int ok = 1;
+        for (size_t h = 0; h < sizeof hist / sizeof hist[0]; h++) {
+            o[at] = out(roles[r], GZ_XD_BY_HOST_DELAY, hist[h], 0);
+            gz_xd_duty_t d = duty(c, in);
+            if (deep[h] ? (d.breach || d.penalty_duty || d.keep_copies || d.watch_by || !d.escalate || !d.closed)
+                        : (!d.breach || !d.penalty_duty || !d.keep_copies || d.watch_by != TIP + INTERVAL ||
+                           !d.escalate || d.owed != 1 || d.missing))
+                ok = 0;
+            if (gz_xd_credit(&c, &in, 1) != GZ_XD_CREDIT_BREACH) ok = 0;
+        }
+        CHECK(ok);
+        /* our top rung replaces the host's sweep: owed until buried, not escalated; buried: resolved */
+        o[at] = out(roles[r], GZ_XD_BY_OUR_PENALTY, 0, 0);
+        gz_xd_duty_t d = duty(c, in);
+        CHECK(d.breach && d.owed == 1 && !d.escalate && d.keep_copies);
+        o[at].depth = BURY;
+        d = duty(c, in);
+        CHECK(!d.breach && !d.penalty_duty && !d.escalate);
+    }
+    printf("HH-20h: the host's delay-leaf sweep after W holds the duty, the copies and the date (escalated) in the "
+           "mempool, confirmed once and at B - 1; only at depth B is the output lost; a reorg below B brings the "
+           "duty back\n");
+}
+
+/* HH-20i (rev399c 2): the date cap follows watchtower.md 2.5 exactly: "The member's `watch_by` date (`exit.md`
+ * 10.2) MUST NOT be later than the earliest `retain_until`, less 144 blocks, among the state blobs its counting
+ * towers hold for a channel whose output is unspent" (and WT-T22; a blob is held "until the tip passes
+ * `retain_until`", WT-T10: still returned at retain_until - 1). So a counting tower caps while it holds any blob,
+ * working or not: in its last 144 blocks, or with a blob not yet acknowledged. Kills s3d-tower-cap-working-only,
+ * s3d-tower-holds-past, s3d-tower-holds-at-tip, s3d-tower-cap-not-counting, s3d-tower-covers-band. */
+static void hostile_tower_cap(void)
+{
+    gz_xd_chan_t c = chan(0, 0, 1, 1, 0);
+    gz_xd_tower_t t[2];
+    gz_xd_in_t in = input(TIP, 0, DIST_SAT);
+    memset(t, 0, sizeof t);
+    in.towers = t; in.n_towers = 1;
+    /* one tower, every blob acknowledged, retain_until TIP + 144 (in the band): caps at TIP, does not work */
+    t[0].counts = 1; t[0].blobs = 3; t[0].acked = 3; t[0].retain_until = TIP + GZ_XD_TOWER_MARGIN;
+    gz_xd_duty_t d = duty(c, in);
+    CHECK(d.watch_by == TIP && d.towers_covering == 0 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
+    /* one counting tower, the latest blob not yet acknowledged, the others held to TIP + 200: caps at TIP + 56 */
+    t[0].blobs = 4; t[0].acked = 3; t[0].retain_until = TIP + 200;
+    d = duty(c, in);
+    CHECK(d.watch_by == TIP + 56 && d.towers_covering == 0 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
+    /* a band tower and a working one: one works, but the date is TIP: UNCOVERED */
+    in.n_towers = 2;
+    t[0].blobs = 3; t[0].acked = 3; t[0].retain_until = TIP + GZ_XD_TOWER_MARGIN;
+    t[1].counts = 1; t[1].blobs = 3; t[1].acked = 3; t[1].retain_until = TIP + 300 + GZ_XD_TOWER_MARGIN;
+    d = duty(c, in);
+    CHECK(d.watch_by == TIP && d.towers_covering == 1 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_UNCOVERED);
+    /* a late-acknowledging tower and a working one: credited, with the late tower's date TIP + 56 */
+    t[0].blobs = 4; t[0].acked = 3; t[0].retain_until = TIP + 200;
+    d = duty(c, in);
+    CHECK(d.watch_by == TIP + 56 && d.towers_covering == 1 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_YES);
+    /* the edges: retain_until TIP + 145 works, watch_by TIP + 1; at the tip still held (caps at TIP - 144); one
+     * block past: holds none, no cap */
+    in.n_towers = 1;
+    t[0].blobs = 3; t[0].acked = 3; t[0].retain_until = TIP + GZ_XD_TOWER_MARGIN + 1;
+    d = duty(c, in);
+    CHECK(d.watch_by == TIP + 1 && d.towers_covering == 1 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_YES);
+    t[0].retain_until = TIP;
+    d = duty(c, in);
+    CHECK(d.watch_by == TIP - GZ_XD_TOWER_MARGIN && d.towers_covering == 0);
+    t[0].acked = 0; t[0].retain_until = TIP - 1;
+    d = duty(c, in);
+    CHECK(d.watch_by == TIP + INTERVAL && d.towers_covering == 0 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
+    t[0].acked = 3;                                       /* the same, acknowledgements still listed: past is past */
+    CHECK(duty(c, in).watch_by == TIP + INTERVAL);
+    /* a tower that does not count gives no cap (2.5: its counting towers) */
+    t[0].counts = 0; t[0].retain_until = TIP + 10;
+    CHECK(duty(c, in).watch_by == TIP + INTERVAL);
+    printf("HH-20i: watch_by is capped by every counting tower that holds a blob (retain_until - 144), in its last "
+           "144 blocks or acknowledging late, as watchtower.md 2.5 says; only a working tower covers\n");
+}
+
+/* HH-20j (rev399c 3): a tower lapsed while the member was drained, then acknowledged a new latest blob (or an
+ * extend of it) only: it may have dropped the drained-period blobs, so it does not work, and a second working tower
+ * is still needed; it works again once every blob is re-stored and acknowledged. Kills s3d-tower-latest-only,
+ * s3d-tower-no-blob-works, s3d-input-acked-above. */
+static void hostile_tower_latest_only(void)
+{
+    gz_xd_chan_t c = chan(0, 0, 1, 1, 0);
+    gz_xd_tower_t t[2];
+    gz_xd_in_t in = input(TIP, 0, DIST_SAT);
+    memset(t, 0, sizeof t);
+    in.towers = t; in.n_towers = 1;
+    t[0].counts = 1; t[0].blobs = 12; t[0].acked = 1; t[0].retain_until = TIP + 500 + GZ_XD_TOWER_MARGIN;
+    gz_xd_duty_t d = duty(c, in);
+    CHECK(d.towers_covering == 0 && d.watch_by == TIP + INTERVAL && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
+    /* with a second, working tower: credited, but the re-acked one is not counted */
+    in.n_towers = 2;
+    t[1].counts = 1; t[1].blobs = 12; t[1].acked = 12; t[1].retain_until = TIP + 400 + GZ_XD_TOWER_MARGIN;
+    d = duty(c, in);
+    CHECK(d.towers_covering == 1 && d.watch_by == TIP + INTERVAL && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_YES);
+    /* every one of the 12 re-stored byte for byte and acknowledged: it works again */
+    t[0].acked = 12;
+    CHECK(duty(c, in).towers_covering == 2);
+    /* one short of all: not working */
+    t[0].acked = 11; t[1].acked = 11;
+    CHECK(duty(c, in).towers_covering == 0 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
+    /* no blob built or acknowledged at all: nothing proves it works (the safe side) */
+    t[0].blobs = 0; t[0].acked = 0; t[0].retain_until = 0; in.n_towers = 1;
+    CHECK(duty(c, in).towers_covering == 0 && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_NO_TOWER);
+    t[0].blobs = 0; t[0].acked = 0; t[0].retain_until = TIP + 500;
+    CHECK(duty(c, in).towers_covering == 0 && duty(c, in).watch_by == TIP + INTERVAL);
+    /* more acknowledged than built: refused */
+    t[0].blobs = 2; t[0].acked = 3;
+    CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT && gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_ARGUMENT);
+    printf("HH-20j: a tower re-acknowledged on the latest blob only, after a lapse, does not work until every blob "
+           "is re-stored; the return still needs one working tower of two\n");
+}
+
+/* HH-20k (rev399c 4): the revoked state's payment output is left out of the chain view (the host hopes nobody
+ * looks, then takes it through its second stage and the delay leaf). Missing is not spent: the duty holds for it,
+ * the outputs that are listed are not cut short, and missing says how many to find. Kills s3d-pay-missing-ignored,
+ * s3d-pay-listed-any-role, s3d-pay-listed-any-index, s3d-missing-uncounted, s3d-input-pay-index, s3d-input-pay-bound. */
+static void hostile_missing_payment(void)
+{
+    gz_xd_chan_t c = chan(BAL_MSAT, BAL_MSAT, 0, 0, 0);
+    gz_xd_in_t in = input(TIP, 0, DIST_SAT);
+    in.spend.kind = GZ_XD_SPEND_REVOKED; in.spend.depth = 1; in.n_pay = 2;
+    gz_xd_out_t o[6];
+    o[0] = out(GZ_XD_ROLE_TO_LOCAL, GZ_XD_BY_OUR_PENALTY, BURY, 0);
+    o[1] = out(GZ_XD_ROLE_TO_REMOTE, GZ_XD_BY_NONE, 0, 0);
+    o[2] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_OUR_PENALTY, BURY, 0);
+    in.outs = o; in.n_outs = 3;
+    /* payment 1 not in the view: owed, missing 1, the copies kept */
+    gz_xd_duty_t d = duty(c, in);
+    CHECK(d.breach && d.penalty_duty && d.owed == 1 && d.missing == 1 && d.keep_copies && d.watch_by == TIP + INTERVAL);
+    /* listed, unspent: owed, not missing (it is there: watched) */
+    o[3] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_NONE, 0, 1);
+    in.n_outs = 4;
+    d = duty(c, in);
+    CHECK(d.breach && d.owed == 1 && d.missing == 0);
+    /* its penalty buried: resolved */
+    o[3] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_OUR_PENALTY, BURY, 1);
+    d = duty(c, in);
+    CHECK(!d.breach && !d.penalty_duty && d.owed == 0 && d.missing == 0);
+    /* listed only as a second stage (not as the payment output): still missing */
+    o[3] = out(GZ_XD_ROLE_SECOND_STAGE, GZ_XD_BY_OUR_PENALTY, BURY, 1);
+    d = duty(c, in);
+    CHECK(d.breach && d.owed == 1 && d.missing == 1);
+    /* payment 0 missing instead (payment 1 listed twice): still missing */
+    o[2] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_OUR_PENALTY, BURY, 1);
+    o[3] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_OUR_PENALTY, BURY, 1);
+    d = duty(c, in);
+    CHECK(d.breach && d.owed == 1 && d.missing == 1);
+    /* both missing, and the to_local too: three to find */
+    in.n_outs = 2; o[0] = out(GZ_XD_ROLE_TO_REMOTE, GZ_XD_BY_NONE, 0, 0);
+    d = duty(c, in);
+    CHECK(d.breach && d.owed == 3 && d.missing == 3);
+    /* the host's HTLC transaction spent payment 0, its output not in the view: owed and missing */
+    o[0] = out(GZ_XD_ROLE_TO_LOCAL, GZ_XD_BY_OUR_PENALTY, BURY, 0);
+    o[2] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_HOST_HTLC, 2, 0);
+    o[3] = out(GZ_XD_ROLE_PAYMENT, GZ_XD_BY_OUR_PENALTY, BURY, 1);
+    in.n_outs = 4;
+    d = duty(c, in);
+    CHECK(d.breach && d.owed == 1 && d.missing == 1);
+    /* an output the penalty record does not know (pay_index not below n_pay), or n_pay above its bound: refused */
+    in.n_pay = 1;
+    CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT);
+    in.n_pay = 2; o[3] = out(GZ_XD_ROLE_SECOND_STAGE, GZ_XD_BY_NONE, 0, 2);
+    CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT);
+    o[3] = out(GZ_XD_ROLE_SECOND_STAGE, GZ_XD_BY_NONE, 0, 1);
+    CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_OK);
+    in.n_pay = GZ_XD_MAX_PAY + 1;
+    CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT);
+    in.n_pay = GZ_XD_MAX_PAY;
+    /* 29 payment outputs not listed, and payment 0's second stage (its HTLC transaction seen) not listed */
+    CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_OK && d.missing == GZ_XD_MAX_PAY && d.owed == GZ_XD_MAX_PAY + 1);
+    printf("HH-20k: a payment output left out of the view is missing, not spent: the breach holds for it and "
+           "the listed outputs keep their own fates\n");
+}
+
+/* HH-20l (rev399d 2): a breach seen late (the revoked commitment already deep) must not show a date past the moment
+ * the host's delay leaf can be spent (W after its confirmation): watch_by is at most its confirmation height plus
+ * watch_interval (W - B - A - M), leaving B + A + M blocks for the penalty. Kills s3d-breach-date-ignored,
+ * s3d-breach-date-off-by-one, s3d-breach-date-floor. */
+static void hostile_late_breach(void)
+{
+    const uint32_t W = 144u;                              /* signet; INTERVAL = W - 3 - 6 - 14 */
+    gz_xd_chan_t c = chan(BAL_MSAT, BAL_MSAT, 0, 0, 0);
+    static const uint32_t depths[] = {0, 1, 2, BURY, 23, 100, 121, 122, 123, 500, TIP + 1 + INTERVAL,
+                                      TIP + 2 + INTERVAL, UINT32_MAX};
+    static const uint8_t kinds[] = {GZ_XD_SPEND_REVOKED, GZ_XD_SPEND_UNEXPLAINED};
+    int ok = 1;
+    for (size_t k = 0; k < 2; k++)
+        for (size_t i = 0; i < sizeof depths / sizeof depths[0]; i++) {
+            gz_xd_in_t in = input(TIP, 0, DIST_SAT);
+            in.spend.kind = kinds[k]; in.spend.depth = depths[i];
+            gz_xd_duty_t d = duty(c, in);
+            uint64_t conf = depths[i] ? (uint64_t)TIP + 1 - depths[i] : (uint64_t)TIP + 1;  /* may be "negative" */
+            uint64_t want = (uint64_t)TIP + INTERVAL;
+            if (depths[i] > 1) want = (uint64_t)TIP + 1 + INTERVAL > depths[i] ? (uint64_t)TIP + 1 + INTERVAL - depths[i] : 1;
+            if (d.watch_by != want || !d.penalty_duty || d.watch_by == 0) ok = 0;
+            /* the member runs by watch_by: B + A + M blocks are left before the host's delay leaf can be spent */
+            if (depths[i] <= TIP && (uint64_t)d.watch_by + (W - INTERVAL) > conf + W) ok = 0;
+        }
+    CHECK(ok);
+    gz_xd_in_t in = input(TIP, 0, DIST_SAT);
+    in.spend.kind = GZ_XD_SPEND_REVOKED; in.spend.depth = 100;
+    CHECK(duty(c, in).watch_by == TIP + 22);              /* rev399d's case: was TIP + 121 */
+    in.spend.depth = 122;
+    CHECK(duty(c, in).watch_by == TIP);                   /* overdue: the wallet must run now */
+    /* a tower's earlier cap still wins */
+    in = input(TIP, TIP + 10, DIST_SAT);
+    in.spend.kind = GZ_XD_SPEND_REVOKED; in.spend.depth = 100;
+    CHECK(duty(c, in).watch_by == TIP + 10);
+    printf("HH-20l: a breach found at depth 100 shows watch_by tip + 22, never past its confirmation plus the watch "
+           "interval\n");
 }
 
 /* ---- hostile: HH-20 (docs/design-2026-12/THREAT-MODEL-2.md 5.2) ---- */
@@ -579,6 +853,12 @@ static void hostile(void)
     hostile_breach_credit();
     hostile_second_stage();
     hostile_lapsed_tower();
+    /* Fix round 2 (reviews c and d of #399): HH-20h to HH-20l */
+    hostile_host_sweep_unburied();
+    hostile_tower_cap();
+    hostile_tower_latest_only();
+    hostile_missing_payment();
+    hostile_late_breach();
 }
 
 int main(int argc, char **argv)

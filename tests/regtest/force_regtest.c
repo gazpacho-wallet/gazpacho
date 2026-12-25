@@ -84,7 +84,7 @@
  *       the channel output (none, payout, current, revoked or unexplained)
  *       and DEPTH its confirmations, PAYOUT the payout that applies, ARMED 1
  *       when its penalty watch is armed, and each TOWER as
- *       COUNTS:ACKED:RETAIN_UNTIL. The watch interval is signet's 121 and B
+ *       COUNTS:BLOBS:ACKED:RETAIN_UNTIL. The watch interval is signet's 121 and B
  *       is 3. Prints
  *         "duty drained D penalty_duty P watch_by W payout_watch X keep K not_owed N payout V closed C breach R
  *          escalate E towers T may_credit M credit REASON"
@@ -788,10 +788,11 @@ static int drain(int argc, char **argv)
     in.spend.depth = (uint32_t)strtoul(argv[10], NULL, 10);
     in.payout_at_e = strtoull(argv[11], NULL, 10);
     for (int i = 13; i < argc; i++) {
-        unsigned c, a;
+        unsigned c, b, a;
         unsigned long r;
-        if (sscanf(argv[i], "%u:%u:%lu", &c, &a, &r) != 3 || r > UINT32_MAX) return 2;
-        t[i - 13].counts = (uint8_t)(c != 0); t[i - 13].acked = (uint8_t)(a != 0); t[i - 13].retain_until = (uint32_t)r;
+        if (sscanf(argv[i], "%u:%u:%u:%lu", &c, &b, &a, &r) != 4 || r > UINT32_MAX) return 2;
+        t[i - 13].counts = (uint8_t)(c != 0); t[i - 13].blobs = b; t[i - 13].acked = a;
+        t[i - 13].retain_until = (uint32_t)r;
     }
     in.towers = t;
     in.n_towers = (size_t)(argc - 13);

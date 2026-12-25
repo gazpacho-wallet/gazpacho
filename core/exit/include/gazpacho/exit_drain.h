@@ -43,13 +43,38 @@
  *   - no secret is released and no crediting batch signed on a channel whose
  *     output is spent in any way (revoked, current, payout or unexplained,
  *     buried or not), and gz_xd_credit says why;
- *   - a tower covers the channel only while it counts (watchtower.md 7.2),
- *     has acknowledged the channel's latest blob and its current retention,
- *     and that retention, less 144, is ahead of the tip. A lapsed tower is
- *     not reported as covering and gives no cap. With towers set up, the
- *     return needs one working tower of two (at least one that covers); a
- *     wallet with no tower relies on its own armed watch (CH-20 (a)'s cap
- *     applies elsewhere).
+ *   - a tower WORKS for the channel (covers it) only while it counts
+ *     (watchtower.md 7.2), has acknowledged EVERY state blob of the channel
+ *     (one per revoked host commitment, the first to the latest) with a
+ *     retention not past the tip, and the earliest of those retentions, less
+ *     144, is ahead of the tip (fix round 2 of #399, rev399c 3). The proof is
+ *     the tower's signed `stored` acknowledgement of each blob (watchtower.md
+ *     5), kept in the journal, with the retain_until it names (an `extend`
+ *     is answered by a new `stored`); that the tower STILL holds them is
+ *     only sampled (6: blob_count and a random `check`, both part of
+ *     "counts"). A tower re-acknowledged on the latest blob only, after a
+ *     lapse, may have dropped the drained-period blobs: it does not work
+ *     until every one is re-stored byte for byte (2.1's resend rule, the
+ *     journaled ciphertexts of 2.4). No acknowledged blob at all: not
+ *     working (the safe side). With towers set up, the return needs one
+ *     working tower of two (at least one that covers); a wallet with no
+ *     tower relies on its own armed watch (CH-20 (a)'s cap applies
+ *     elsewhere);
+ *   - the date is capped as watchtower.md 2.5 says, apart from the cover:
+ *     "The member's `watch_by` date (`exit.md` 10.2) MUST NOT be later than
+ *     the earliest `retain_until`, less 144 blocks, among the state blobs
+ *     its counting towers hold for a channel whose output is unspent". So
+ *     every counting tower that still holds any of the channel's blobs caps
+ *     it, working or not: one acknowledged late, or in its last 144 blocks
+ *     (rev399c 2). A tower whose every blob is past retain_until holds none
+ *     and gives no cap;
+ *   - on a breach (or an unexplained spend) the date is also bounded by the
+ *     spend's confirmation: confirmed at depth d, at tip - d + 1, its
+ *     penalty's first rung is due by that height plus watch_interval
+ *     (watchtower.md 2.2's send_by_delta, W - B - A - M), so watch_by is at
+ *     most tip - d + 1 + interval, before the host's delay leaf (W after
+ *     that confirmation) can be spent (rev399d 2). In the mempool (d = 0)
+ *     the bound is tip + interval.
  *
  * THE SPENDS OF EACH WATCHED OUTPUT (channel.md 4.2, 4.3, 5.1, 10.3), and
  * what each does to the duty. "Buried" is at depth bury (B) or more; before
@@ -67,8 +92,11 @@
  *                          (the member never co-signs another spend, CN-4)
  *   on the revoked host commitment (gz_xd_out_t):
  *     to_local (target 0)  unspent: WATCH; our penalty (revoke leaf): DONE
- *                          when buried; the host's delay leaf after W: LOST
- *                          (escalates; nothing left to watch); else UNKNOWN
+ *                          when buried; the host's delay leaf after W:
+ *                          LOSING until buried (still owed: our top rung can
+ *                          replace it, or win after a reorg; the copies are
+ *                          kept; escalates), LOST when buried (escalates;
+ *                          nothing left to watch); else UNKNOWN
  *     to_remote (ours)     key path by the member's key only: unspent or our
  *                          sweep: DONE (no penalty is owed on it); else
  *                          UNKNOWN
@@ -79,14 +107,19 @@
  *                          over that transaction's output 0 (same pay_index)
  *                          until it is DONE or LOST; else UNKNOWN
  *     second-stage output  unspent: WATCH; our penalty (target 2): DONE when
- *       (target 2)         buried; the host's delay leaf after W: LOST; else
- *                          UNKNOWN
+ *       (target 2)         buried; the host's delay leaf after W: LOSING,
+ *                          then LOST when buried (as to_local); else UNKNOWN
  *     anchors              the host's P2A and the HTLC transactions' anchors
  *                          carry none of the member's money: not watched
  *                          (DONE whatever spends them)
  *   UNKNOWN escalates and keeps the duty (fail closed). The breach is
- *   resolved only when the to_local is listed and every listed output is
- *   DONE or LOST (any LOST escalates).
+ *   resolved only when the to_local and every payment output of the revoked
+ *   state (n_pay of them, from its penalty record) are listed, and every
+ *   listed output is DONE or LOST (any LOST escalates). An output not in
+ *   the chain view is MISSING, never SPENT: it holds the duty (counted in
+ *   owed and in missing) and shortens nothing for the outputs that are
+ *   listed (rev399c 4). Every depth is read afresh at each call, so a
+ *   reorg below B brings the duty back.
  *
  * The state is derived at every call from the channel's records and the
  * tip; nothing of it is saved, so a restart derives it again (no save
@@ -174,7 +207,9 @@ typedef enum {
     GZ_XD_FATE_CHILD,              /* owed on its child: the second-stage output of the same pay_index */
     GZ_XD_FATE_DONE,               /* the member's, buried; or nothing of the member's to protect */
     GZ_XD_FATE_LOST,               /* the host took it: escalate; nothing left to watch on it */
-    GZ_XD_FATE_UNKNOWN             /* not explained: escalate and keep the duty */
+    GZ_XD_FATE_UNKNOWN,            /* not explained: escalate and keep the duty */
+    GZ_XD_FATE_LOSING              /* the host's delay-leaf spend, not yet buried: still owed (our top rung may replace
+                                    * it, or win after a reorg), escalate, keep the copies */
 } gz_xd_fate_t;
 
 /* The table above, for one output; bury is B (above 0). */
@@ -183,12 +218,17 @@ gz_xd_fate_t gz_xd_fate(const gz_xd_out_t *o, uint32_t bury);
 #define GZ_XD_TOWER_MARGIN 144u    /* watchtower.md 2.5: watch_by at most retain_until less 144 */
 #define GZ_XD_MAX_TOWERS 8u
 #define GZ_XD_MAX_OUTS 64u         /* 2 main outputs, 2 anchors, up to 30 payments and their second stages */
+#define GZ_XD_MAX_PAY 30u          /* payment outputs of one revoked state */
 
-/* One tower the member gave this channel's blobs to. */
+/* One tower the member ever gave this channel's blobs to, counting or not
+ * (a tower that stopped counting is listed, never left out: rev399c 6). */
 typedef struct {
     uint8_t counts;                /* gz_twm_counts: live, not the host's (watchtower.md 7.2) */
-    uint8_t acked;                 /* it acknowledged the channel's latest state blob and its current retain_until */
-    uint32_t retain_until;         /* that acknowledged retain_until */
+    uint32_t blobs;                /* the channel's state blobs the member built for it: one per revoked host
+                                    * commitment, the first to the latest */
+    uint32_t acked;                /* of them, those with the tower's verified `stored` acknowledgement (5) whose
+                                    * retain_until is not past the tip; at most blobs */
+    uint32_t retain_until;         /* the earliest retain_until among those acknowledged blobs (0 when none) */
 } gz_xd_tower_t;
 
 /* What the watch engine and the screen need besides. */
@@ -196,11 +236,14 @@ typedef struct {
     uint32_t tip;                  /* the wallet runs now, at this tip */
     uint32_t interval;             /* watch_interval = W - B - A - M (exit.md 4.4), above 0 */
     uint32_t bury;                 /* B, the burial depth (exit.md 4.3), above 0 */
-    const gz_xd_tower_t *towers;   /* the towers set up for this channel (none: n_towers 0) */
+    const gz_xd_tower_t *towers;   /* every tower given this channel's blobs, counting or not (none: n_towers 0) */
     size_t n_towers;               /* at most GZ_XD_MAX_TOWERS */
     gz_xd_spend_t spend;           /* what spent the channel output */
     const gz_xd_out_t *outs;       /* on a breach: the revoked commitment's outputs and their second stages */
     size_t n_outs;                 /* at most GZ_XD_MAX_OUTS */
+    uint32_t n_pay;                /* on a breach: the revoked state's payment outputs, its penalty record's target-1
+                                    * ladders (watchtower.md 2.2); every pay_index listed is below it; at most
+                                    * GZ_XD_MAX_PAY */
     uint64_t payout_at_e;          /* the payout that applies to the path's current state (payouts_held) */
 } gz_xd_in_t;
 
@@ -208,8 +251,9 @@ typedef struct {
     uint8_t drained;               /* gz_xd_drained */
     uint8_t penalty_duty;          /* the penalty watch protects something: the wallet or a watcher MUST run by
                                     * watch_by */
-    uint32_t watch_by;             /* min(tip + interval, the covering towers' earliest retain_until less 144); 0 when
-                                    * no duty ("none") */
+    uint32_t watch_by;             /* min(tip + interval, the counting towers' earliest held retain_until less 144,
+                                    * on a breach tip - depth + 1 + interval); never 0 with a duty (a date already
+                                    * past is 1 at least); 0 when no duty ("none") */
     uint8_t payout_watch;          /* the watcher keeps running for the payouts at E (output unspent) */
     uint8_t keep_copies;           /* the penalty record, the towers' blobs and their retention are still written and
                                     * extended at every revocation, and nothing is deleted: 1 while the output is
@@ -220,13 +264,17 @@ typedef struct {
     uint8_t escalate;              /* tell the person: an output the host took (LOST) or a spend not explained */
     uint8_t closed;                /* the channel output is spent, in any way, buried or not: no credit */
     uint32_t owed;                 /* on a breach: the outputs that still hold the duty */
-    uint32_t towers_covering;      /* towers that count, acknowledged the latest blob, and whose retention less 144
-                                    * is ahead of the tip */
+    uint32_t missing;              /* of them, those not in the chain view (the to_local, a payment output, or the
+                                    * second stage of one the host's HTLC transaction spent): find them */
+    uint32_t towers_covering;      /* working towers: counting, every blob acknowledged and held, the earliest
+                                    * retention less 144 ahead of the tip */
 } gz_xd_duty_t;
 
 /* The duty of the channel at in->tip. GZ_XD_ARGUMENT for a NULL, a zero
  * interval or bury, an unknown spend kind, role or spender, a towers or outs
- * pointer NULL with a count, or a count above its bound (d is then zeroed,
+ * pointer NULL with a count, a count above its bound, a tower with more
+ * blobs acknowledged than built, or a payment or second-stage output whose
+ * pay_index is not below n_pay (d is then zeroed,
  * which shows no drained state and no date: the caller keeps the last duty
  * it had). */
 gz_xd_err_t gz_xd_duty(const gz_xd_chan_t *ch, const gz_xd_in_t *in, gz_xd_duty_t *d);
@@ -240,7 +288,7 @@ typedef enum {
     GZ_XD_CREDIT_CLOSED,           /* spent by a payout or a current commitment (buried or not) */
     GZ_XD_CREDIT_NO_DUTY,          /* the channel looks drained: there is no payment on it to credit */
     GZ_XD_CREDIT_UNARMED,          /* the penalty watch is not armed for this channel */
-    GZ_XD_CREDIT_NO_TOWER,         /* towers are set up and none covers (lapsed, unacknowledged or not counting) */
+    GZ_XD_CREDIT_NO_TOWER,         /* towers are set up and none works (lapsed, a blob unacknowledged, or not counting) */
     GZ_XD_CREDIT_UNCOVERED         /* watch_by is not ahead of the tip */
 } gz_xd_credit_t;
 
