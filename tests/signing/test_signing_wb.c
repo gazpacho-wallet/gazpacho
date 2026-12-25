@@ -2194,6 +2194,8 @@ static void test_partials_out_two_lobbies(void)
 #define MEM_SIGN_MAX  15830000u
 #define MEM_ROUND_MAX 1040000u
 #define MEM_DEF_MAX   350000u
+#include "wb_survivors.h"
+
 static void test_mem(void)
 {
     printf("  gz_sign_t %zu, gz_sign_round_t %zu, gz_sign_def_t %zu, gz_sign_kept_t %zu\n", sizeof(gz_sign_t),
@@ -2262,6 +2264,7 @@ int main(void)
     test_unheld_complete_stays_complete();
     test_partials_out_real_flow();
     test_partials_out_two_lobbies();
+    test_wb_survivors();
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);
