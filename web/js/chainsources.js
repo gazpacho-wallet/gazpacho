@@ -133,8 +133,12 @@
     var w = (c.chain || {}).waiting;
     if (!w || !w.on) return null;
     if (w.accepted) {
-      return h("div", { id: "chain-waiting" }, ui.notice("warn", "One chain source is unreachable: using the other alone, as you accepted.",
-        String(w.unreachable) + " is not answering. " + w.limit + ". This ends by itself when it is back."));
+      /* fix round 2: the acceptance names one source and its absent partner, since when */
+      var since = w.accepted_at ? " since " + new Date(w.accepted_at * 1000).toLocaleString() : "";
+      return h("div", { id: "chain-waiting" }, ui.notice("warn", "One chain source is unreachable: using " +
+        String(w.accepted_source || "the other") + " alone, as you accepted" + since + ".",
+        String(w.accepted_absent || w.unreachable) + " is not answering. " + w.limit + ". This ends by itself when it is back, " +
+        "or if " + String(w.accepted_source || "the other source") + " stops answering or shows another key; then you are asked again."));
     }
     var msg = h("div", {});
     var btn = ui.button("Use the other sources alone", function () {
@@ -150,8 +154,8 @@
     });
     btn.id = "accept-one-now";
     return h("div", { id: "chain-waiting" }, ui.notice("bad", "One chain source is unreachable: waiting.",
-      String(w.unreachable) + " is not answering. Gazpacho believes no block, confirmation or spend on the other's word alone; " +
-      "a transaction already signed to protect your funds is still sent."), btn, msg);
+      String(w.unreachable) + " is not answering. Gazpacho believes no block or confirmation on the other's word alone; " +
+      "a spend of an output it watches is still checked and acted on, and a transaction already signed to protect your funds is still sent."), btn, msg);
   }
 
   /* A change that cannot complete because the sources in use are gone or wrong (rev415a M2): the person may confirm it. */

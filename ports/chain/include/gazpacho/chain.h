@@ -243,6 +243,14 @@ typedef struct gz_outspend {
   bool confirmed;       /* false: the spending transaction is in the mempool */
   uint32_t height;
   uint8_t block_hash[GZ_HASH_LEN];
+  /* Comparing backend only (chain_multi.h, "Self-proving evidence"): set
+   * whatever the result, when the answer does not settle the spend but one
+   * server named a spender whose bytes passed gz_multi_spender_checks. Never
+   * a depth, never "unspent": evidence that the outpoint is being spent, for
+   * a protective duty only. The caller zeroes the struct before the call. */
+  bool seen_spender;
+  uint8_t seen_txid[GZ_HASH_LEN];
+  uint32_t seen_vin;
 } gz_outspend;
 
 typedef struct gz_merkle_proof {

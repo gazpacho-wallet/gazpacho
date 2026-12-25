@@ -23,35 +23,19 @@ static gz_chain_result say(char *why, size_t cap, gz_chain_result r, const char 
   return r;
 }
 
-/* The password file: a regular file of this user's, closed to others, one line. Never echoed. */
-static int read_password(const char *path, char out[PASSWORD_MAX], char *why, size_t cap) {
-  struct stat st;
-  ssize_t got;
-  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (fd < 0) {
-    if (why && cap) snprintf(why, cap, "cannot read the password file (%s)", strerror(errno));
-    return -1;
-  }
-  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) {
-    close(fd);
-    if (why && cap) snprintf(why, cap, "the password file must be a file of this user's closed to others (chmod 600)");
-    return -1;
-  }
-  got = read(fd, out, PASSWORD_MAX - 1);
-  close(fd);
-  if (got <= 0) {
-    OPENSSL_cleanse(out, PASSWORD_MAX);
-    if (why && cap) snprintf(why, cap, "the password file is empty");
-    return -1;
-  }
-  out[got] = 0;
-  out[strcspn(out, "\r\n")] = 0;
-  if (!out[0]) {
-    OPENSSL_cleanse(out, PASSWORD_MAX);
-    if (why && cap) snprintf(why, cap, "the password file's first line is empty");
-    return -1;
-  }
-  return 0;
+/* An own node's cookie: its path and the folders, copied, for every read (the backend's read_cookie). */
+typedef struct {
+  char path[GZ_SOURCE_PATH_MAX];
+  char roots[GZ_SOURCE_MAX_CRED_ROOTS][4096];
+  const char *root_ptr[GZ_SOURCE_MAX_CRED_ROOTS];
+  size_t n_roots;
+} cookie_ctx;
+
+/* Every read of the cookie, the first and each one after the node refused it, under every rule
+ * (gz_source_read_credential): never by its path alone (fix round 2, review c M2). */
+static bool read_cookie(void *ctx, char *out, size_t cap, size_t *len) {
+  const cookie_ctx *k = ctx;
+  return gz_source_read_credential(k->path, true, k->root_ptr, k->n_roots, out, cap, len, NULL, 0) == GZ_CHAIN_OK;
 }
 
 gz_chain_result gz_source_open(const gz_source_spec *s, gz_network network, const gz_source_options *o,
@@ -132,9 +116,29 @@ gz_chain_result gz_source_open(const gz_source_spec *s, gz_network network, cons
     if (o->timeout_ms) cfg.timeout_ms = o->timeout_ms;
     memset(password, 0, sizeof password);
     if (s->cookie_path[0]) {
+      cookie_ctx *k = calloc(1, sizeof *k);
+      if (k == NULL || o->n_cred_roots > GZ_SOURCE_MAX_CRED_ROOTS) {
+        free(k);
+        gz_source_close(link);
+        return say(why, cap, k == NULL ? GZ_CHAIN_NO_MEMORY : GZ_CHAIN_INVALID_ARG, "too many credential folders");
+      }
+      snprintf(k->path, sizeof k->path, "%s", s->cookie_path);
+      for (size_t i = 0; i < o->n_cred_roots; i++) {
+        if (o->cred_roots[i] == NULL) continue;
+        snprintf(k->roots[k->n_roots], sizeof k->roots[k->n_roots], "%s", o->cred_roots[i]);
+        k->root_ptr[k->n_roots] = k->roots[k->n_roots];
+        k->n_roots++;
+      }
+      link->cred = k;
       cfg.cookie_path = s->cookie_path;
+      cfg.read_cookie = read_cookie;
+      cfg.read_cookie_ctx = k;
     } else {
-      if (read_password(s->password_file, password, why, cap) != 0) {
+      size_t plen = 0;
+      /* the password file, under every rule, read once from the descriptor checked */
+      if (gz_source_read_credential(s->password_file, false, o->cred_roots, o->n_cred_roots, password,
+                                    sizeof password, &plen, why, cap) != GZ_CHAIN_OK) {
+        OPENSSL_cleanse(password, sizeof password);
         gz_source_close(link);
         return GZ_CHAIN_INVALID_ARG;
       }
@@ -163,5 +167,9 @@ void gz_source_close(gz_source_link *link) {
   if (link->have_stream && link->transport) gz_stream_curl_destroy((gz_stream *)link->transport);
   if (link->have_rpc && link->transport) gz_rpc_curl_destroy((gz_rpc_transport *)link->transport);
   free(link->transport);
+  if (link->cred) {
+    OPENSSL_cleanse(link->cred, sizeof(cookie_ctx));
+    free(link->cred);
+  }
   memset(link, 0, sizeof *link);
 }

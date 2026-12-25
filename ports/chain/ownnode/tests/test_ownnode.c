@@ -12,6 +12,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
+
+#include <openssl/evp.h>
+
+#include "gazpacho/chain_source.h"
 
 /* ---- the standard chain ------------------------------------------------------- */
 
@@ -545,7 +550,8 @@ static void test_credentials(tstate *T) {
         !contains(&info, sizeof info, "u:"));
   gz_chain_destroy(&ch);
 
-  /* a cookie file, rewritten when the node restarts */
+  /* a cookie file, rewritten when the node restarts (closed to others, as Bitcoin Core writes it) */
+  mode_t old_mask = umask(077);
   char dir[] = "/tmp/gz-ownnode-XXXXXX";
   CHECK(mkdtemp(dir) != NULL);
   char path[256];
@@ -583,9 +589,105 @@ static void test_credentials(tstate *T) {
   fclose(fp);
   CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
   CHECK(why_of(&ch) == GZ_OWNNODE_WHY_CREDENTIAL && f->requests == before);
+  /* fix round 2 (review c M2): the backend's own read checks the descriptor: a cookie others may read is
+   * refused, and so is a link in its place. Kills on-cookie-mode, on-cookie-nofollow. */
   unlink(path);
-  rmdir(dir);
+  fp = fopen(path, "w");
+  fputs("__cookie__:aaaa\n", fp);
+  fclose(fp);
+  snprintf(f->auth, sizeof f->auth, "Basic X19jb29raWVfXzphYWFh");
+  CHECK(chmod(path, 0644) == 0);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(why_of(&ch) == GZ_OWNNODE_WHY_CREDENTIAL && f->requests == before);
+  CHECK(chmod(path, 0600) == 0);
+  char other[300];
+  snprintf(other, sizeof other, "%s/other", dir);
+  CHECK(rename(path, other) == 0);
+  CHECK(symlink(other, path) == 0);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(why_of(&ch) == GZ_OWNNODE_WHY_CREDENTIAL && f->requests == before);
+  unlink(path);
+  unlink(other);
   gz_chain_destroy(&ch);
+  rmdir(dir);
+  umask(old_mask);
+  fn_free(f);
+}
+
+/* Fix round 2 (review c M2): the program's checked read (gz_source_read_credential) is the backend's read_cookie,
+ * so the file is checked at the first use AND at the read after a 401. The cookie is swapped for a link between
+ * the first use and the node's restart: the read again refuses it, and its content is never sent. */
+typedef struct {
+  char path[300];
+  const char *roots[1];
+  unsigned reads;
+} cookie_rules;
+static bool checked_cookie(void *ctx, char *out, size_t cap, size_t *len) {
+  cookie_rules *k = ctx;
+  k->reads++;
+  return gz_source_read_credential(k->path, true, k->roots, 1, out, cap, len, NULL, 0) == GZ_CHAIN_OK;
+}
+
+#define COOKIE_A "__cookie__:" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#define COOKIE_B "__cookie__:" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+static void auth_of(char out[200], const char *line) {
+  unsigned char enc[200];
+  int n = EVP_EncodeBlock(enc, (const unsigned char *)line, (int)strlen(line));
+  snprintf(out, 200, "Basic %.*s", n, (const char *)enc);
+}
+
+static void test_cookie_checked_reread(tstate *T) {
+  world w;
+  build(&w);
+  fake_node *f = w.f;
+  gz_ownnode_config c;
+  gz_chain ch;
+  gz_chain_tip tip;
+  gz_rpc_transport t;
+  cookie_rules k;
+  char dir[] = "/tmp/gz-ownnode-XXXXXX", other[300];
+  mode_t old_mask = umask(077);
+  memset(&k, 0, sizeof k);
+  CHECK(mkdtemp(dir) != NULL);
+  k.roots[0] = dir;
+  snprintf(k.path, sizeof k.path, "%s/.cookie", dir);
+  snprintf(other, sizeof other, "%s/elsewhere", dir);
+  FILE *fp = fopen(k.path, "w");
+  fputs(COOKIE_A "\n", fp);
+  fclose(fp);
+  auth_of(f->auth, COOKIE_A);
+  cfg_default(&c);
+  c.rpc_user = c.rpc_password = NULL;
+  c.cookie_path = k.path;
+  c.read_cookie = checked_cookie;
+  c.read_cookie_ctx = &k;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  CHECK(k.reads == 1);
+  /* the node restarts with cookie B, and the cookie path is now a link to a file holding B: the 401's read again
+   * goes through the checks and refuses the link; B is never sent */
+  fp = fopen(other, "w");
+  fputs(COOKIE_B "\n", fp);
+  fclose(fp);
+  CHECK(unlink(k.path) == 0 && symlink(other, k.path) == 0);
+  auth_of(f->auth, COOKIE_B);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(k.reads == 2 && why_of(&ch) == GZ_OWNNODE_WHY_CREDENTIAL);
+  CHECK(strcmp(f->last_auth, f->auth) != 0);
+  /* the real file back in place: read through the checks, and taken */
+  CHECK(unlink(k.path) == 0 && rename(other, k.path) == 0);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+  CHECK(k.reads == 3 && strcmp(f->last_auth, f->auth) == 0);
+  /* a cookie file others may read: refused at the read again too */
+  CHECK(chmod(k.path, 0640) == 0);
+  auth_of(f->auth, COOKIE_A);
+  CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(why_of(&ch) == GZ_OWNNODE_WHY_CREDENTIAL);
+  gz_chain_destroy(&ch);
+  unlink(k.path);
+  rmdir(dir);
+  umask(old_mask);
   fn_free(f);
 }
 
@@ -1419,6 +1521,7 @@ int main(void) {
   RUN(test_pruned);
   RUN(test_wrong_network);
   RUN(test_credentials);
+  RUN(test_cookie_checked_reread);
   RUN(test_stall);
   RUN(test_oversize);
   RUN(test_malformed);

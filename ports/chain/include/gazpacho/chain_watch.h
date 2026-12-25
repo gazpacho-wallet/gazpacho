@@ -65,7 +65,8 @@ typedef enum gz_chainw_kind {
    * the spender is unconfirmed, else as for TX_CONFIRMED with `height`,
    * `block_hash` and `buried`. `replaced`: a different spender from the one
    * reported before. `reorg`: the spender reported before was confirmed and
-   * is no longer, or its count went down. */
+   * is no longer, or its count went down. `one_source`: seen by one server
+   * only, its spender checked (D-chainwire-17), confirmations 0. */
   GZ_CHAINW_OUTPOINT_SPENT = 4,
   /* The outcome of a broadcast: `broadcast`. */
   GZ_CHAINW_BROADCAST = 5,
@@ -186,6 +187,10 @@ typedef struct gz_chainw_event {
   bool replaced;
   bool in_mempool;
   bool outpoint_watch; /* SYNCED: an outpoint watch, else a transaction watch */
+  /* OUTPOINT_SPENT: self-proving evidence from one server (chain_multi.h, D-chainwire-17): the spender's bytes
+   * were checked to spend the outpoint, but no second source settles it. Always 0 confirmations; sent only while
+   * no spender was told for the outpoint; followed by OUTPOINT_UNSPENT only when the sources agree. */
+  bool one_source;
   /* SYNCED, WATCH_FAILED, WATCH_PENDING: the tag of the watch's latest
    * setting (gz_chainw_watch_tx_tagged, gz_chainw_watch_outpoint_tagged), 0
    * if none */

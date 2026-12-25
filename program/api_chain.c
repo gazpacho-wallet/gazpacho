@@ -106,6 +106,10 @@ static void connections_get(gzp_api_t *a, gz_jw *w)
     gz_jw_kbool(w, "accepted", active && v.accept_now);
     if (active && v.accept_now && v.accepted_at) gz_jw_kint(w, "accepted_at", (int64_t)v.accepted_at);
     else gz_jw_knull(w, "accepted_at");
+    /* fix round 2, High A: which source is accepted alone, for which absent partner; why the last one ended */
+    gz_jw_kstr(w, "accepted_source", active && v.accept_now && v.accepted_source[0] ? v.accepted_source : NULL);
+    gz_jw_kstr(w, "accepted_absent", active && v.accept_now && v.accepted_absent[0] ? v.accepted_absent : NULL);
+    gz_jw_kstr(w, "last_ended", active && v.accept_ended[0] ? v.accept_ended : NULL);
     gz_jw_kstr(w, "limit", GZP_ONE_SOURCE_LIMIT);
     gz_jw_end_obj(w);
     gz_jw_kint(w, "operators", active ? (int64_t)v.operators : 0);
@@ -175,7 +179,9 @@ static void host_of(const gz_source_spec *s, char *out, size_t cap)
     if (s->kind == GZ_SOURCE_ESPLORA) {
         const char *h = strstr(s->url, "://");
         h = h ? h + 3 : s->url;
-        snprintf(out, cap, "%.*s", (int)strcspn(h, "/:"), h);
+        /* an IPv6 literal whole, brackets included (review c nit 7) */
+        snprintf(out, cap, "%.*s", (int)(h[0] == '[' ? strcspn(h, "]") + (h[strcspn(h, "]")] == ']') : strcspn(h, "/:")),
+                 h);
     } else if (s->unix_path[0]) {
         snprintf(out, cap, "unix:%s", s->unix_path);
     } else {
@@ -349,8 +355,13 @@ static int key_confirm(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         gz_api_err_set(err, "key_not_shown", "/key", NULL);
         return 409;
     }
-    /* the set with the key becomes a set of the settings: each source the operator `you` (20.3) */
-    for (size_t i = 0; i < n; i++) snprintf(src[i].operator_id, sizeof src[i].operator_id, "you");
+    /* the set with the key becomes a set of the settings: each source the operator `you` (20.3), and each under
+     * the Settings checks (review c L6: a node on another machine stays a command-line source) */
+    for (size_t i = 0; i < n; i++) {
+        int st2;
+        src[i].operator_id[0] = 0;
+        if ((st2 = settings_source(a, &src[i], SOURCE_PTR[i], err)) != 0) return st2;
+    }
     gzp_csrc_view(a->chain, &v);
     /* L3 of rev415a: never an acceptance the person did not give: the saved one, or this request's */
     accept = v.accept_one || (acc && acc->type == GZ_JSON_BOOL && acc->i);

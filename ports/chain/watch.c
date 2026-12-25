@@ -162,6 +162,8 @@ static bool stopped(const gz_watch *e) {
   return e->cfg.stop != NULL && e->cfg.stop(e->cfg.stop_ctx);
 }
 static void emit(gz_watch *e, const gz_chainw_event *ev) { e->cfg.emit(e->cfg.emit_ctx, ev); }
+static void between(gz_watch *e);
+static void run_due(gz_watch *e);
 static uint32_t top_height(const gz_watch *e) { return e->hbase + e->hn - 1; }
 static const uint8_t *hash_at(const gz_watch *e, uint32_t height) {
   return e->hash[height - e->hbase];
@@ -777,6 +779,41 @@ static gz_chain_result check_spender(gz_watch *e, const watch *w, const gz_outsp
   return GZ_CHAIN_OK;
 }
 
+/* Self-proving evidence (chain_multi.h, D-chainwire-17): no settled answer, but one server named a spender whose
+ * bytes the comparing backend checked. Told as an unconfirmed spend, marked `one_source`, so that the protective
+ * duty starts at once; never a depth, never "unspent". Only while no spender has been told for this outpoint: a
+ * lone report never replaces one already told (a quorum's, or an earlier lone one), so it can never make a
+ * consumer drop a spender it holds. */
+static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspend *sp) {
+  gz_chainw_event ev;
+  if (!sp->seen_spender || (r == GZ_CHAIN_OK && sp->spent) || w->state != ST_NONE) return;
+  set_none(w);
+  w->state = ST_MEMPOOL;
+  memcpy(w->subject, sp->seen_txid, GZ_HASH_LEN);
+  w->vin = sp->seen_vin;
+  watch_event(w, &ev, GZ_CHAINW_OUTPOINT_SPENT);
+  ev.one_source = true;
+  emit(e, &ev);
+}
+
+/* The headers could not be read (no quorum, waiting, a disagreement): no depth and no tip can be told, but a spend
+ * of a watched output is still asked about, so that self-proving evidence from one server is never held back by
+ * the waiting state (fix round 2, High B). Watches held back (not before a broadcast) are never asked. */
+static void evidence_pass(gz_watch *e) {
+  for (size_t i = 0; i < e->cfg.max_watches; i++) {
+    watch *w = &e->w[i];
+    gz_outspend sp;
+    if (!w->used || w->held || w->failed || w->kind == KIND_TX || w->state != ST_NONE) continue;
+    memset(&sp, 0, sizeof sp);
+    gz_chain_result r = gz_chain_outspend(e->cfg.chain, w->txid, w->vout, &sp);
+    if (stopped(e)) return;
+    tell_seen(e, w, r, &sp);
+    between(e);
+    run_due(e);
+    if (stopped(e)) return;
+  }
+}
+
 static gz_chain_result poll_outpoint(gz_watch *e, watch *w, bool ask) {
   gz_chainw_event ev;
   if (!ask) {
@@ -784,7 +821,9 @@ static gz_chain_result poll_outpoint(gz_watch *e, watch *w, bool ask) {
     return GZ_CHAIN_OK;
   }
   gz_outspend sp;
+  memset(&sp, 0, sizeof sp);
   gz_chain_result r = gz_chain_outspend(e->cfg.chain, w->txid, w->vout, &sp);
+  tell_seen(e, w, r, &sp);
   if (r != GZ_CHAIN_OK) return r;
   if (!sp.spent) {
     /* servers that differ about an unconfirmed spend settle nothing, unless
@@ -1039,6 +1078,10 @@ gz_chain_result gz_watch_step(gz_watch *e) {
     between(e);
     run_due(e);
     if (stopped(e)) return GZ_CHAIN_OK;
+    if (worst != GZ_CHAIN_OK && worst != GZ_CHAIN_WRONG_NETWORK) {
+      evidence_pass(e);
+      if (stopped(e)) return GZ_CHAIN_OK;
+    }
   }
   if (worst == GZ_CHAIN_OK && e->hn != 0) {
     if (e->tell_tip) emit_tip(e);

@@ -1065,8 +1065,28 @@ static void test_lie_while_the_other_is_down(test_state *T) {
           strstr(s, "unspent"))
         told_any = true;
     }
-    /* Kills cw-no-drop (the lone server's word would be told), cw-waiting-16. */
+    /* Kills cw-no-drop (the lone server's word would be told), cw-waiting-16. Its spender S1 carries nothing
+     * that could authorise the spend (no witness, no scriptSig): a false spend report, refused (D-chainwire-17).
+     * Kills cw-seen-authorise. */
     CHECK(told_sources && !told_any);
+    /* Fix round 2, High B: the same lone server now serves S1 with a witness. A spend of a watched output is
+     * self-proving: told at once, unconfirmed and marked one-source (the protective duty starts), once; never its
+     * depth, never a tip, a confirmation or "synced" (the headers fail: the evidence pass asks). Kills
+     * cw-seen-spender, cw-watch-evidence, cw-watch-seen-once. */
+    f.net.view[1].alt_witness[SIM_S1] = true;
+    {
+      int seen = 0;
+      bool other = false;
+      for (int k = 0; k < 6; k++) {
+        f.net.now += 60000;
+        s = go(&f);
+        if (strstr(s, "spent P:0 by S1 n=0 one-source")) seen++;
+        if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "synced") || strstr(s, "unspent") ||
+            strstr(s, " at a"))
+          other = true;
+      }
+      CHECK(seen == 1 && !other);
+    }
     /* the other back, at the same tip: both agree, it is told */
     f.net.view[0].fault = 0;
     f.net.view[0].branch = SIM_A;
@@ -1082,6 +1102,43 @@ static void test_lie_while_the_other_is_down(test_state *T) {
     CHECK(tip && conf && spent);
     fx_close(&f);
   }
+}
+
+/* Fix round 2, High B, and the same gap on main's two-source compare: both servers answer, one HIDES the breach
+ * (it says the watched output is unspent), the other shows it confirmed. Before, that was a disagreement and
+ * nothing was told: a penalty could be missed. Now the spend is self-proving: told at once, unconfirmed, marked
+ * one-source; the disagreement is still reported, and no depth is told until both agree. Kills cw-seen-disagree,
+ * cw-watch-seen. */
+static void test_hidden_breach_both_up(test_state *T) {
+  fx f;
+  const char *s;
+  fx_open(&f);
+  fx_start(&f);
+  CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 5, 0) == GZ_CHAINW_OK);
+  s = go(&f);
+  CHECK(strstr(s, "tip 1003") != NULL);
+  both(&f, SIM_A, SIM_H0 + 7);
+  f.net.view[0].hide[SIM_S1] = true;
+  f.net.view[1].alt_witness[SIM_S1] = true;
+  int seen = 0;
+  bool depth = false, dis = false;
+  for (int k = 0; k < 6; k++) {
+    f.net.now += 60000;
+    s = go(&f);
+    if (strstr(s, "spent P:0 by S1 n=0 one-source")) seen++;
+    if (strstr(s, "spent P:0 by S1 n=") && strstr(s, " at a")) depth = true;
+    if (strstr(s, "sources servers-disagree") || strstr(s, "sources ")) dis = true;
+  }
+  CHECK(seen == 1 && !depth && dis);
+  /* the hiding server shows it again: both agree, the depth is told */
+  f.net.view[0].hide[SIM_S1] = false;
+  for (int k = 0; k < 6 && !depth; k++) {
+    f.net.now += 60000;
+    s = go(&f);
+    if (strstr(s, "spent P:0 by S1 n=") && strstr(s, " at a")) depth = true;
+  }
+  CHECK(depth);
+  fx_close(&f);
 }
 
 static void test_config(test_state *T) {
@@ -2133,6 +2190,7 @@ int main(void) {
   RUN(test_watch_failed);
   RUN(test_needs_other_source);
   RUN(test_lie_while_the_other_is_down);
+  RUN(test_hidden_breach_both_up);
   RUN(test_witness_split);
   RUN(test_watch_deferred);
   RUN(test_link_step);

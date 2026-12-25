@@ -124,12 +124,34 @@ typedef struct gz_source_options {
 gz_chain_result gz_source_check_credentials(const gz_source_spec *s, const char *const *roots, size_t n_roots,
                                             char *why, size_t why_cap);
 
+/*
+ * Reads one credential file under every rule above (fix round 2, review c
+ * M2): the folder rule on the path (every link followed) BEFORE anything is
+ * opened, so a path outside the folders is never opened and always gets
+ * the same answer; then open with O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK |
+ * O_NOCTTY; every other rule on that descriptor (fstat: a regular file,
+ * the owner, the mode, the size); the folder rule again on the file opened
+ * (/proc/self/fd, where there is one); the bytes read from that same
+ * descriptor; the format. On GZ_CHAIN_OK out[0..*len) holds the line (no
+ * line end) and out[*len] is 0; on a refusal out is empty and why says
+ * which rule, never anything read. This is the ONLY way the program reads
+ * a credential: at the check, at the first use and at every read again
+ * after the node refuses the credential (a node writes a new cookie each
+ * time it starts).
+ */
+gz_chain_result gz_source_read_credential(const char *path, bool cookie, const char *const *roots, size_t n_roots,
+                                          char *out, size_t cap, size_t *len, char *why, size_t why_cap);
+
+#define GZ_SOURCE_MAX_CRED_ROOTS 4
+
 /* One opened source's transport, owned. Zero it before the first use. */
 typedef struct gz_source_link {
   gz_source_kind kind;
   bool have_stream, have_rpc;
   /* opaque storage for the transport (a gz_stream or a gz_rpc_transport) */
   void *transport;
+  /* an own node with a cookie: its path and the folders, for every read of it (gz_source_read_credential) */
+  void *cred;
 } gz_source_link;
 
 /* Opens an Electrum or own-node source: its transport into *link and its

@@ -188,12 +188,49 @@ static void test_credentials(test_state *T) {
   put(outside_dir, ".cookie", COOKIE_OK, 0600, q, sizeof q);
   CHECK_RESULT(cred("localhost:38332", "cookie=", q, why), GZ_CHAIN_INVALID_ARG);
   CHECK(strstr(why, "allowed folder") != NULL);
-  /* a link in the allowed folder to it: refused (the last name a link). Kills cw-c-nofollow. */
+  /* a link in the allowed folder to it: refused by the folder rule, checked before anything is opened (fix round
+   * 2, review c M2: a path outside the folders is never opened, and gets the same answer as a missing file) */
   snprintf(p, sizeof p, "%s/link.cookie", cred_dir);
   unlink(p);
   CHECK(symlink(q, p) == 0);
   CHECK_RESULT(cred("localhost:38332", "cookie=", p, why), GZ_CHAIN_INVALID_ARG);
-  CHECK(strstr(why, "link") != NULL);
+  CHECK(strstr(why, "allowed folder") != NULL);
+  {
+    char missing[600], why2[300];
+    snprintf(missing, sizeof missing, "%s/no-such-file", outside_dir);
+    CHECK_RESULT(cred("localhost:38332", "cookie=", missing, why2), GZ_CHAIN_INVALID_ARG);
+    CHECK(strcmp(why, why2) == 0); /* outside, there or not: one answer (no oracle) */
+    /* a FIFO outside the folders: never opened, the same answer (opened, it would be "not a regular file").
+     * Kills cw-c-root-first. */
+    snprintf(missing, sizeof missing, "%s/fifo", outside_dir);
+    CHECK(mkfifo(missing, 0600) == 0);
+    CHECK_RESULT(cred("localhost:38332", "cookie=", missing, why2), GZ_CHAIN_INVALID_ARG);
+    CHECK(strcmp(why, why2) == 0);
+  }
+  /* a link that stays inside the folder: refused, the last name a link. Kills cw-c-nofollow. */
+  {
+    char inside[600];
+    put(cred_dir, "real.cookie", COOKIE_OK, 0600, inside, sizeof inside);
+    unlink(p);
+    CHECK(symlink(inside, p) == 0);
+    CHECK_RESULT(cred("localhost:38332", "cookie=", p, why), GZ_CHAIN_INVALID_ARG);
+    CHECK(strstr(why, "link") != NULL);
+  }
+  /* the checked read gives the line, and only through every rule (gz_source_read_credential) */
+  {
+    char line[200];
+    size_t n = 0;
+    const char *roots[1] = {cred_dir};
+    char good[600];
+    put(cred_dir, "good.cookie", COOKIE_OK, 0600, good, sizeof good);
+    CHECK_RESULT(gz_source_read_credential(good, true, roots, 1, line, sizeof line, &n, why, 300), GZ_CHAIN_OK);
+    CHECK(n == strlen(COOKIE_OK) && memcmp(line, COOKIE_OK, n) == 0 && line[n] == 0);
+    CHECK_RESULT(gz_source_read_credential(p, true, roots, 1, line, sizeof line, &n, why, 300),
+                 GZ_CHAIN_INVALID_ARG);
+    CHECK(n == 0 && line[0] == 0);
+    CHECK_RESULT(gz_source_read_credential(good, true, roots, 1, line, 10, &n, why, 300), GZ_CHAIN_INVALID_ARG);
+    CHECK(line[0] == 0); /* too small a buffer: nothing written */
+  }
   /* a folder link out of the allowed folder: refused (followed, then found outside) */
   snprintf(p, sizeof p, "%s/out", cred_dir);
   unlink(p);

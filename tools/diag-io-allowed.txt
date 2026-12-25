@@ -67,7 +67,8 @@ ports/chain/http_curl.c	curl_url_cleanup	B16
 ports/chain/http_curl.c	curl_url_get	B16
 ports/chain/http_curl.c	curl_url_set	B16
 ports/chain/http_curl.c	curl_version_info	B16
-ports/chain/ownnode/ownnode.c	fopen	pending-6.3
+ports/chain/ownnode/ownnode.c	open	pending-6.3
+ports/chain/ownnode/ownnode.c	read	pending-6.3
 ports/chain/ownnode/rpc_curl.c	clock_gettime	B20
 ports/chain/ownnode/rpc_curl.c	curl_easy_cleanup	pending-6.3
 ports/chain/ownnode/rpc_curl.c	curl_easy_getinfo	pending-6.3
@@ -77,8 +78,6 @@ ports/chain/ownnode/rpc_curl.c	curl_easy_setopt	pending-6.3
 ports/chain/ownnode/rpc_curl.c	curl_global_init	pending-6.3
 ports/chain/ownnode/rpc_curl.c	curl_slist_append	pending-6.3
 ports/chain/ownnode/rpc_curl.c	curl_slist_free_all	pending-6.3
-ports/chain/source_open.c	open	pending-6.3
-ports/chain/source_open.c	read	pending-6.3
 ports/chain/source_cred.c	open	pending-6.3
 ports/chain/source_cred.c	read	pending-6.3
 ports/net/conn.c	accept4	B15b

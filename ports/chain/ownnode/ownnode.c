@@ -3,6 +3,7 @@
  * node's JSON-RPC interface. What each call asks and what is checked before
  * it answers is in README.md, "The RPC calls used".
  */
+#define _POSIX_C_SOURCE 200809L /* open flags O_NOFOLLOW, O_CLOEXEC */
 #include "gazpacho/chain_ownnode.h"
 
 #include "ownnode_parse.h"
@@ -10,7 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -78,6 +81,8 @@ typedef struct on_backend {
   char host[GZ_HOST_MAX];
   char unix_path[ON_UNIX_MAX + 1];
   char cookie_path[ON_PATH_MAX];
+  bool (*read_cookie)(void *ctx, char *out, size_t cap, size_t *len);
+  void *read_cookie_ctx;
   char user[ON_CRED_MAX];
   char password[ON_CRED_MAX];
   char operator_id[GZ_OPERATOR_MAX];
@@ -167,18 +172,24 @@ static bool load_auth(on_backend *b) {
   char tmp[ON_CRED_MAX + 2];
   size_t n = 0;
   bool ok = false;
-  if (b->cookie_path[0] != '\0') {
-    FILE *f = fopen(b->cookie_path, "rb");
-    if (f == NULL) return false;
+  if (b->cookie_path[0] != '\0' && b->read_cookie != NULL) {
+    /* the caller's checked read, every time (fix round 2, review c M2) */
+    ok = b->read_cookie(b->read_cookie_ctx, tmp, sizeof tmp, &n) && n > 0 && n < sizeof tmp &&
+         strlen(tmp) == n && printable(tmp, sizeof tmp) && memchr(tmp, ':', n) != NULL;
+  } else if (b->cookie_path[0] != '\0') {
+    /* never through a link, never inherited by a child; every rule on the descriptor read from */
+    int fd = open(b->cookie_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0) return false;
     struct stat sb;
-    if (fstat(fileno(f), &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_size > 0 &&
-        sb.st_size <= ON_CRED_MAX) {
-      n = fread(tmp, 1, sizeof tmp - 1, f);
+    if (fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_uid == geteuid() && (sb.st_mode & 077) == 0 &&
+        sb.st_size > 0 && sb.st_size <= ON_CRED_MAX) {
+      ssize_t got = read(fd, tmp, sizeof tmp - 1);
+      n = got > 0 ? (size_t)got : 0;
       while (n > 0 && (tmp[n - 1] == '\n' || tmp[n - 1] == '\r')) n--;
       tmp[n] = '\0';
       ok = n > 0 && strlen(tmp) == n && printable(tmp, sizeof tmp) && strchr(tmp, ':') != NULL;
     }
-    fclose(f);
+    close(fd);
   } else {
     int w = snprintf(tmp, sizeof tmp, "%s:%s", b->user, b->password);
     ok = w > 0 && (size_t)w < sizeof tmp;
@@ -1737,6 +1748,12 @@ gz_chain_result gz_ownnode_create(const gz_ownnode_config *cfg, const gz_rpc_tra
   bool pass = cfg->rpc_user != NULL || cfg->rpc_password != NULL;
   if (ok) ok = cookie != pass;
   if (ok && cookie) ok = copy_str(b->cookie_path, sizeof b->cookie_path, cfg->cookie_path);
+  if (ok && cookie) {
+    b->read_cookie = cfg->read_cookie;
+    b->read_cookie_ctx = cfg->read_cookie_ctx;
+  } else if (cfg->read_cookie != NULL) {
+    ok = false; /* a cookie reader without a cookie */
+  }
   if (ok && pass)
     ok = cfg->rpc_user != NULL && cfg->rpc_password != NULL && printable(cfg->rpc_user, 256) &&
          strchr(cfg->rpc_user, ':') == NULL && printable(cfg->rpc_password, 256) &&

@@ -12,6 +12,10 @@ create, finish-setup), then:
      doubt; a block the Electrum server alone shows is not told (no tip); accept-one-source refuses a wrong echo
      and a wrong passphrase, then, accepted, the block is told and the acceptance shown; the node back, the
      acceptance ends by itself (logged, shown); accept-one-source when nothing waits: 409 not_waiting;
+  W2. THE FLIP (fix round 2, High A): accepted (the Electrum server alone, the node absent: both named in the
+     status), then the Electrum server goes away as the node comes back: the acceptance ends (named why), the
+     status waits on the Electrum server; both back, not waiting;
+  W3. accepted again, the node back: ended (back);
   2. kind A (4.8): a PATCH without the passphrase is refused, with a wrong one 401 wrong_passphrase, nothing changed;
   3. PATCH refusals, each naming the field, nothing changed: a password in a source's settings (not repeated);
      not {kind, settings}; the same source twice; two sources on one host (one operator, 20.3); another
@@ -284,11 +288,45 @@ def main():
               isinstance(b["chain"]["waiting"]["accepted_at"], int), "W: accepted, shown", (st, b))
         check(p.wait_line(r"chain-one-source-accepted unreachable=\"%s\"" % re.escape(node_addr)) and
               p.wait_line(r"chain-tip height=121"), "W: accepted (logged): the Electrum server's block told")
+        el_addr = "127.0.0.1:%d" % el.port
+        w = b["chain"]["waiting"]
+        check(w.get("accepted_source") == el_addr and w.get("accepted_absent") == node_addr,
+              "W2: the status names the source accepted alone and its absent partner", w)
+        # W2. THE FLIP (fix round 2, High A): the Electrum server goes away as the node comes back. The
+        # acceptance named the Electrum server: it ends, and the status is waiting on the Electrum server, not
+        # accepted. (The node, the person's own, may still stand alone for what it proves, D-chainwire-13, never on
+        # the acceptance; that the other source alone is not believed after a flip is hostile_chain_sources 9,
+        # with two Electrum servers.)
+        mk2 = len(p.lines)
+        el.go_away()
+        ns.come_back()
+        b = conn_until(p, lambda c: (c.get("waiting") or {}).get("on") and
+                       (c.get("waiting") or {}).get("unreachable") == el_addr and
+                       not (c.get("waiting") or {}).get("accepted"), timeout=25)
+        w = ((b or {}).get("chain") or {}).get("waiting") or {}
+        check(w.get("accepted") is False and w.get("accepted_source") is None and
+              w.get("last_ended") in ("another_source_alone", "back", "accepted_source_unreachable"),
+              "W2: waiting on the Electrum server, the acceptance ended (named why)", w)
+        check(any("chain-one-source-ended why=" in line for line in p.lines[mk2:]), "W2: the end logged")
+        # both back: compared again, the block told, nothing accepted
+        el.come_back()
+        b = conn_until(p, lambda c: not (c.get("waiting") or {}).get("on"), timeout=25)
+        check(b is not None and not b["chain"]["waiting"]["accepted"], "W2: not waiting, nothing accepted",
+              b and b["chain"].get("waiting"))
+        # W3. accepted again (the node away), then the node back: the acceptance ends by itself (back)
+        ns.go_away()
+        b = conn_until(p, lambda c: (c.get("waiting") or {}).get("on") and
+                       (c.get("waiting") or {}).get("unreachable") == node_addr, timeout=20)
+        st, b = paced(p, "POST", "/settings/connections/chain/accept-one-source",
+                      {"confirm": "accept_one_source", "confirm_unreachable": node_addr, "passphrase": PASS})
+        check(st == 200 and b["chain"]["waiting"]["accepted"] is True, "W3: accepted again", (st, b))
+        mk3 = len(p.lines)
         ns.come_back()
         b = conn_until(p, lambda c: not (c.get("waiting") or {}).get("on") and
                        not (c.get("waiting") or {}).get("accepted"), timeout=20)
-        check(b and p.wait_line(r"chain-one-source-ended why=back"),
-              "W: the node back: the acceptance ends by itself", b and b["chain"].get("waiting"))
+        check(b and p.wait_line(r"chain-one-source-ended why=back") and
+              any("chain-one-source-ended why=back" in line for line in p.lines[mk3:]),
+              "W3: the node back: the acceptance ends by itself", b and b["chain"].get("waiting"))
         ver = conn_until(p, lambda c: True)["version"]
 
         two = [{"kind": "own-node", "settings": node_set}, {"kind": "electrum", "settings": el_set}]

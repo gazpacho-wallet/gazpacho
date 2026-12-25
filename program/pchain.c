@@ -28,6 +28,11 @@ struct gzp_chain_net {
     gz_http traced;     /* what the Esplora sources are given */
     gz_source_spec src[GZP_CHAIN_SERVERS];   /* the specs, kept for the client's life (the trace names the URLs) */
     const char *urls[GZP_CHAIN_SERVERS];
+    size_t n;
+    /* the program's acceptance callbacks, told this client's sources (fix round 2) */
+    bool (*accepted)(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering, uint32_t absent);
+    void (*answered)(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering);
+    void *accept_ctx;
 };
 #endif
 
@@ -599,8 +604,8 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_OUTPOINT_SPENT:
             gz_hash_to_hex(w.outpoint_txid, hex2);
-            gzp_log("chain-spent outpoint=%s:%u by=%s vin=%u conf=%u%s", hex2, w.outpoint_vout, hex, w.vin,
-                    w.confirmations, w.replaced ? " replaced" : "");
+            gzp_log("chain-spent outpoint=%s:%u by=%s vin=%u conf=%u%s%s", hex2, w.outpoint_vout, hex, w.vin,
+                    w.confirmations, w.replaced ? " replaced" : "", w.one_source ? " one_source" : "");
             ev->u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
             memcpy(ev->u.chain.outpoint.txid, w.outpoint_txid, 32);
             ev->u.chain.outpoint.vout = w.outpoint_vout;
@@ -819,15 +824,120 @@ static int electrum_key_rule(const gz_chain *server, const gz_source_spec *s, gz
 }
 #endif
 
-/* gz_multi_config.accepted: a set of one operator stands on the person's acceptance of one source
- * (D-chainwire-4); a set of two or more only while the person accepts, a source being unreachable, that the other
- * answer alone (D-chainwire-3, fix round 1). Called on the worker's thread. */
-#ifdef GZP_HAVE_CURL
-static bool chain_accepted(void *ctx, size_t operators)
+void gzp_chain_source_id(const gz_source_spec *s, char *out, size_t cap)
+{
+    char addr[GZ_SOURCE_URL_MAX + 16], pin[65] = "-";
+    gz_source_address(s, addr, sizeof addr);
+    if (s->pinned) gzp_hex(s->pin, 32, pin);
+    snprintf(out, cap, "%s|%s|%s|%s", gz_source_kind_name(s->kind), addr, s->operator_id, pin);
+}
+
+/* Whether src[0..n) is the set the acceptance was given for, source by source. Under accept_mu. */
+static int acc_same_set(const gzp_chain_t *c, const gz_source_spec *src, size_t n)
+{
+    char id[GZ_SOURCE_URL_MAX + 160];
+    if (n != c->acc.n) return 0;
+    for (size_t i = 0; i < n; i++) {
+        gzp_chain_source_id(&src[i], id, sizeof id);
+        if (strcmp(id, c->acc.id[i]) != 0) return 0;
+    }
+    return 1;
+}
+
+/* Under accept_mu. */
+static int acc_end_locked(gzp_chain_t *c, const char *why)
+{
+    if (!__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) return 0;
+    __atomic_store_n(&c->accept_now, 0, __ATOMIC_RELEASE);
+    snprintf(c->acc.ended, sizeof c->acc.ended, "%s", why);
+    c->acc.ended_count++;
+    gzp_log("chain-one-source-ended why=%s", why);
+    return 1;
+}
+
+int gzp_chain_accept_init(gzp_chain_t *c)
+{
+    if (c->have_accept_mu) return 0;
+    if (pthread_mutex_init(&c->accept_mu, NULL) != 0) return -1;
+    c->have_accept_mu = 1;
+    return 0;
+}
+
+int gzp_chain_accept_end(gzp_chain_t *c, const char *why)
+{
+    int r;
+    if (!c->have_accept_mu) return 0;
+    pthread_mutex_lock(&c->accept_mu);
+    r = acc_end_locked(c, why);
+    pthread_mutex_unlock(&c->accept_mu);
+    return r;
+}
+
+void gzp_chain_accept_record(gzp_chain_t *c, const gz_source_spec *src, size_t n, uint32_t answering,
+                             uint32_t absent, const int *key_known, const uint8_t (*key)[32])
+{
+    if (!c->have_accept_mu || n > GZP_CHAIN_SERVERS) return;
+    pthread_mutex_lock(&c->accept_mu);
+    memset(&c->acc.key_known, 0, sizeof c->acc.key_known);
+    c->acc.n = n;
+    for (size_t i = 0; i < n; i++) {
+        gzp_chain_source_id(&src[i], c->acc.id[i], sizeof c->acc.id[i]);
+        if (key_known && key && key_known[i]) {
+            c->acc.key_known[i] = 1;
+            memcpy(c->acc.key[i], key[i], 32);
+        }
+    }
+    c->acc.answering = answering;
+    c->acc.absent = absent;
+    c->acc.ended[0] = 0;
+    __atomic_store_n(&c->accept_now, 1, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&c->accept_mu);
+}
+
+/* gz_multi_config.accepted (through the client's trampoline): a set of one operator stands on the person's
+ * acceptance of one source (D-chainwire-4); a set of two or more only in the case the person accepted (High A, fix
+ * round 2): the same set, only the accepted sources answering and every one of the absent partners absent. Any
+ * other case of one source answering ends the acceptance (a new one needs the passphrase again). A client over
+ * another set (a pending set's) is simply refused. Called on the worker's and the loop's threads. */
+bool gzp_chain_accept_check(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering, uint32_t absent)
 {
     gzp_chain_t *c = ctx;
-    return operators <= 1 ? __atomic_load_n(&c->accept_one, __ATOMIC_ACQUIRE) != 0
-                          : __atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE) != 0;
+    bool ok = false;
+    if (gzp_chain_operators(src, n) <= 1) return __atomic_load_n(&c->accept_one, __ATOMIC_ACQUIRE) != 0;
+    if (!c->have_accept_mu || !__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) return false;
+    pthread_mutex_lock(&c->accept_mu);
+    if (__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE) && acc_same_set(c, src, n)) {
+        if (answering != 0 && (answering & ~c->acc.answering) == 0 && (c->acc.absent & ~absent) == 0)
+            ok = true;
+        else
+            (void)acc_end_locked(c, "another_source_alone");
+    }
+    pthread_mutex_unlock(&c->accept_mu);
+    return ok;
+}
+
+/* gz_multi_config.answered: an absent partner answering again ends the acceptance at once. */
+void gzp_chain_accept_answered(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering)
+{
+    gzp_chain_t *c = ctx;
+    if (!c->have_accept_mu || !__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) return;
+    pthread_mutex_lock(&c->accept_mu);
+    if (acc_same_set(c, src, n) && (answering & c->acc.absent) != 0) (void)acc_end_locked(c, "back");
+    pthread_mutex_unlock(&c->accept_mu);
+}
+
+#ifdef GZP_HAVE_CURL
+/* The comparing backend's callbacks, told this client's sources. */
+static bool net_accepted(void *ctx, uint32_t answering, uint32_t absent)
+{
+    gzp_chain_net_t *net = ctx;
+    return net->accepted && net->accepted(net->accept_ctx, net->src, net->n, answering, absent);
+}
+
+static void net_answered(void *ctx, uint32_t answering)
+{
+    gzp_chain_net_t *net = ctx;
+    if (net->answered) net->answered(net->accept_ctx, net->src, net->n, answering);
 }
 #endif
 
@@ -977,10 +1087,15 @@ int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size
         /* No automatic drop (D-chainwire-3, fix round 1): one operator's word stands only when the person accepted
          * it (an authenticated call), or for what the person's own node can stand behind. */
         for (i = 0; i < n; i++) mc.alone[i] = gzp_chain_alone_for(src[i].kind);
+        k->net->n = n;
         if (opts) {
-            mc.accepted = opts->accepted;
-            mc.accept_ctx = opts->accept_ctx;
+            k->net->accepted = opts->accepted;
+            k->net->answered = opts->answered;
+            k->net->accept_ctx = opts->accept_ctx;
         }
+        mc.accepted = net_accepted;
+        mc.answered = net_answered;
+        mc.accept_ctx = k->net;
         if ((r = gz_multi_create(&mc, k->servers, n, &k->multi)) != GZ_CHAIN_OK) {
             complain(why, cap, "the chain sources cannot be compared (%s): give sources on different hosts",
                      gz_chain_result_name(r));
@@ -1123,8 +1238,10 @@ int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, 
     c->n_src = n;
     if (opts) c->opts = *opts;
     /* the comparing backend asks this chain whether one operator's word may stand (D-chainwire-3, fix round 1) */
-    c->opts.accepted = chain_accepted;
+    c->opts.accepted = gzp_chain_accept_check;
+    c->opts.answered = gzp_chain_accept_answered;
     c->opts.accept_ctx = c;
+    if (gzp_chain_accept_init(c) != 0) return GZP_EXIT_FAILED;
     __atomic_store_n(&c->accept_one, c->opts.accept_one ? 1 : 0, __ATOMIC_RELEASE);
     if (lim) c->lim = *lim;
     c->poll_ms = poll_ms;
@@ -1353,5 +1470,7 @@ void gzp_chain_close(gzp_chain_t *c)
     c->n_watches = 0;
     if (c->have_tip_mu) pthread_mutex_destroy(&c->tip_mu);
     c->have_tip_mu = 0;
+    if (c->have_accept_mu) pthread_mutex_destroy(&c->accept_mu);
+    c->have_accept_mu = 0;
     c->active = 0;
 }

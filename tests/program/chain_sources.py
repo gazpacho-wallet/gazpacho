@@ -24,7 +24,13 @@ Electrum server over the same chain (plain TCP on this machine). gazpacho-test r
      server beside it, still pending: the Electrum server alone is believed for nothing (D-chainwire-13);
   6. the cookie's contents appear in no output line;
   7. one source unreachable at the start does not stop the program (rev415a M3): it starts "waiting", tells no
-     tip until one stands, and goes on once the source is back.
+     tip until one stands, and goes on once the source is back;
+  8. SELF-PROVING EVIDENCE (fix round 2, High B): two Electrum servers, one away; a breach (a revoked commitment
+     spending the funding output) on the live one is told at once, unconfirmed and one-source, so the penalty duty
+     starts; a "spend" carrying nothing that authorises it is refused; no tip and no depth from the lone server;
+     both back, the depth told;
+  9. THE FLIP (fix round 2, High A), through the API: the person accepts server B alone while A is away; B goes
+     away as A returns: A alone is not believed, the acceptance ends, the status waits on B.
 
 The same with a real bitcoind (GZ_BITCOIN_BIN) runs on CI's runners (chain_ownnode_regtest and
 chain_electrum_live cover the backends there); nothing here needs one.
@@ -50,7 +56,8 @@ procs = []
 
 A = 0x7e57
 TE_WATCH = 0x7e05
-KIND_CONFIRMED, KIND_TIP = 2, 3
+TE_WATCH_OUTPOINT = 0x7e0c
+KIND_CONFIRMED, KIND_TIP, KIND_SPENT = 2, 3, 5
 
 
 def spend(chain, height, tag):
@@ -86,6 +93,119 @@ def saw(p, kind, conf=None, height=None, start=0, timeout=30):
 def no_trouble(p, what):
     check(p.count(r"node-error|chain-request-refused|chain-backlog-full|chain-swap-failed") == 0,
           "%s: nothing fatal" % what)
+
+
+API_PASS = "a long enough passphrase, test only"
+procs_api = []
+
+
+class ApiProg:
+    """gazpacho-test with its interface on, set up through the API (as api_chain.py does), for case 9."""
+
+    def __init__(self, name, sources):
+        import socket
+        import subprocess
+        import threading
+
+        def free_port():
+            k = socket.socket()
+            k.bind(("127.0.0.1", 0))
+            port = k.getsockname()[1]
+            k.close()
+            return port
+        self.data = os.path.join(WORK, name)
+        os.makedirs(self.data, mode=0o700, exist_ok=True)
+        self.port = free_port()
+        args = [EXE, "--data-dir", self.data, "--role", "host", "--name", name, "--test-regtest",
+                "--listen", "127.0.0.1:%d" % free_port(), "--interface-port", str(self.port),
+                "--chain-poll-ms", "200", "--test-chain-monitor-ms", "300", "--bitcoind-datadir", WORK] + sources
+        env = dict(os.environ, XDG_RUNTIME_DIR=WORK)
+        env.pop("GZP_TEST_PASSPHRASE_FILE", None)
+        self.p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
+        self.lines, self.session = [], None
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        with open(os.path.join(LOGS, "api-flip.log"), "a") as log:
+            for line in self.p.stdout:
+                self.lines.append(line.rstrip("\n"))
+                log.write(line)
+
+    def wait_line(self, pattern, timeout=20):
+        import re
+        end, rx = time.time() + timeout, re.compile(pattern)
+        while time.time() < end:
+            if any(rx.search(line) for line in list(self.lines)):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def call(self, method, path, body=None):
+        import http.client
+        import json
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=180)
+        h = {"Host": "127.0.0.1:%d" % self.port, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
+             "Sec-Fetch-Dest": "empty"}
+        if method != "GET":
+            h["Origin"] = "http://127.0.0.1:%d" % self.port
+        if self.session:
+            h["X-Gazpacho-Session"] = self.session
+        data = None
+        if body is not None:
+            data = json.dumps(body)
+            h["Content-Type"] = "application/json"
+        c.request(method, "/api/v1" + path, data, h)
+        r = c.getresponse()
+        raw = r.read().decode("utf-8", "replace")
+        c.close()
+        try:
+            return r.status, json.loads(raw) if raw else None
+        except ValueError:
+            return r.status, None
+
+    def set_up(self):
+        import re
+        if not self.wait_line(r"interface listening", timeout=60):
+            return False
+        page = open(os.path.join(self.data, "first-run.html")).read()
+        tok = re.search(r"#start=([A-Za-z0-9_-]{43})", page).group(1)
+        st, x = self.call("POST", "/session/start", {"start_token": tok})
+        self.session = x["session"] if st == 200 and x else None
+        st, _ = self.call("POST", "/wallet/create", {"confirm": "create_wallet", "passphrase": API_PASS,
+                                                     "confirm_passphrase": API_PASS})
+        if st != 200:
+            return False
+        st, f = self.call("POST", "/wallet/finish-setup", {"preset": "everyday", "find": "browse"})
+        return st == 200 and f and f.get("state") == "ready"
+
+    def conn_until(self, cond, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            st, x = self.call("GET", "/settings/connections")
+            if st == 200 and x and cond(x["chain"]):
+                return x
+            time.sleep(0.3)
+        return None
+
+    def paced(self, method, path, body):
+        for _ in range(6):
+            st, x = self.call(method, path, body)
+            if st == 429:
+                time.sleep(((x or {}).get("params") or {}).get("retry_after_s", 1) + 0.05)
+                continue
+            return st, x
+        return st, x
+
+    def stop(self):
+        import signal
+        import subprocess
+        if self.p.poll() is None:
+            self.p.send_signal(signal.SIGTERM)
+            try:
+                self.p.wait(15)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait()
 
 
 try:
@@ -239,6 +359,86 @@ try:
     no_trouble(p3, "7")
     p3.stop()
 
+    # 8. SELF-PROVING EVIDENCE (fix round 2, High B, D-chainwire-17) --------------------------------------------
+    # Two Electrum servers (no own node: neither may be believed alone for anything), one goes away. A revoked
+    # commitment (a breach) spending the channel's funding output appears on the live one: the spend is told at
+    # once (unconfirmed, one source), so the penalty duty starts (lwatch act_on / chanpart on_spent answer a
+    # revoked commitment at 0 confirmations); a "spend" whose bytes carry nothing that authorises it is refused;
+    # nothing else (tip, depth) is believed from the lone server.
+    chan, other = spend(chain, 7, b"chan"), spend(chain, 8, b"other")
+    chain.mine([chan, other])
+    elA, elB = fc.ElectrumServer(fc.FakeNode(chain)), fc.ElectrumServer(fc.FakeNode(chain))
+    TWO_EL = ["--chain-electrum", "127.0.0.1:%d,tls=off,operator=ela" % elA.port,
+              "--chain-electrum", "localhost:%d,tls=off,operator=elb" % elB.port]
+    h8 = start("lone", *TWO_EL)
+    check(h8.wait_for(r" ready incarnation=") is not None, "8: two Electrum servers, compared")
+    mk = h8.mark()
+    for t in (chan, other):
+        h8.send(cmd(TE_WATCH_OUTPOINT, area(A), (12, bytes.fromhex(t.txid)[::-1]), (14, struct.pack(">I", 0)),
+                    (16, struct.pack(">I", 1))))
+    time.sleep(1.5)
+    elB.go_away()
+    check(h8.wait_for(r"chain-waiting on unreachable=\"localhost:%d\"" % elB.port, timeout=20, start=mk)
+          is not None, "8: waiting on the server that went away")
+    tip8 = chain.tip().height
+    mk = h8.mark()
+    breach = fc.Tx([(chan.txid, 0)], [(48 * 100_000_000, b"\x00\x14" + bytes(20))],
+                   witness=[[b"\x30" * 71, b"chan"]])          # the witness script the funding output commits to
+    fake = fc.Tx([(other.txid, 0)], [(48 * 100_000_000, b"\x00\x14" + bytes(20))])   # nothing authorises it
+    chain.mempool += [breach, fake]
+    check(h8.wait_for(r"chain-spent outpoint=%s:0 by=%s vin=0 conf=0.* one_source" % (chan.txid, breach.txid),
+                      timeout=40, start=mk) is not None,
+          "8: the breach seen by the live server alone is told at once (one source, unconfirmed)")
+    check(saw(h8, KIND_SPENT, 0, start=mk, timeout=10), "8: the engine is told the spend (its duty starts)")
+    time.sleep(4.0)
+    check(h8.find(r"chain-spent outpoint=%s:0" % other.txid, start=mk)[0] is None,
+          "8: a spend whose bytes carry nothing that authorises it is refused: nothing told")
+    chain.mine([breach])
+    time.sleep(4.0)
+    check(h8.find(r"chain-tip height=%d" % (tip8 + 1), start=mk)[0] is None and
+          h8.find(r"chain-spent outpoint=%s:0 by=%s vin=0 conf=1" % (chan.txid, breach.txid), start=mk)[0] is None,
+          "8: the lone server's block and the breach's depth are not believed")
+    mk = h8.mark()
+    elB.come_back()
+    check(h8.wait_for(r"chain-spent outpoint=%s:0 by=%s vin=0 conf=1" % (chan.txid, breach.txid), timeout=40,
+                      start=mk) is not None, "8: both back: the depth told")
+    no_trouble(h8, "8")
+    h8.stop()
+    chain.mempool = [t for t in chain.mempool if t.txid != fake.txid]
+
+    # 9. THE FLIP (fix round 2, High A), through the API ----------------------------------------------------------
+    ap = ApiProg("flip", TWO_EL)
+    procs_api.append(ap)
+    check(ap.set_up(), "9: the program set up through its API")
+    a_addr, b_addr = "127.0.0.1:%d" % elA.port, "localhost:%d" % elB.port
+    check(ap.conn_until(lambda c: len(c["servers"]) == 2 and all(x["state"] == "ok" for x in c["servers"])) is not None,
+          "9: both servers answering")
+    elA.go_away()
+    check(ap.conn_until(lambda c: (c.get("waiting") or {}).get("unreachable") == a_addr) is not None,
+          "9: waiting on A")
+    st, b = ap.paced("POST", "/settings/connections/chain/accept-one-source",
+                     {"confirm": "accept_one_source", "confirm_unreachable": a_addr, "passphrase": API_PASS})
+    w = ((b or {}).get("chain") or {}).get("waiting") or {}
+    check(st == 200 and w.get("accepted") is True and w.get("accepted_source") == b_addr and
+          w.get("accepted_absent") == a_addr, "9: B accepted alone, A named as the absent partner %s" % str((st, w))[:300])
+    # the flip: B away, A back; A then shows a block of its own (served alone)
+    mk = len(ap.lines)
+    elB.go_away()
+    elA.come_back()
+    chain.mine()
+    time.sleep(10)
+    check(not any(("chain-tip height=%d" % chain.tip().height) in line for line in ap.lines[mk:]),
+          "9: A alone is not believed (the acceptance named B): its block is not told")
+    b = ap.conn_until(lambda c: (c.get("waiting") or {}).get("unreachable") == b_addr and
+                      not (c.get("waiting") or {}).get("accepted"), timeout=25)
+    w = ((b or {}).get("chain") or {}).get("waiting") or {}
+    check(w.get("on") is True and w.get("accepted") is False and w.get("accepted_source") is None and
+          w.get("last_ended") in ("another_source_alone", "accepted_source_unreachable", "back"),
+          "9: the acceptance ended (named why); waiting on B, nothing accepted %s" % str(w)[:300])
+    elB.come_back()
+    check(ap.wait_line(r"chain-tip height=%d" % chain.tip().height, timeout=40), "9: both back: the block told")
+    ap.stop()
+
     # 6. no secret in any line ----------------------------------------------------------------------------------
     secret = open(ns.cookie).read().split(":", 1)[1]
     psecret = open(ps.cookie).read().split(":", 1)[1]
@@ -246,5 +446,7 @@ try:
     check(not leaked, "6: the cookie's contents in no output line %s" % leaked)
 finally:
     kill_all(procs)
+    for ap_ in procs_api:
+        ap_.stop()
 
 sys.exit(check.result("program_chain_sources", LOGS))

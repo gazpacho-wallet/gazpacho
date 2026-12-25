@@ -60,6 +60,7 @@ struct gzp_csrc {
     uint64_t waiting_since;
     char unreachable[200];
     uint64_t accepted_at;
+    uint32_t ended_count;  /* acceptances ended (c->acc.ended_count) when last shown */
     uint32_t force_gen;    /* the pending set whose swap the person confirmed (pend_gen + 1: none) */
     int forced;
 };
@@ -274,6 +275,35 @@ static int set_waiting(const gz_source_spec *src, const gzp_src_status_t *st, si
     return some && gone;
 }
 
+/* The acceptance's case is over (High A, fix round 2): nobody unreachable; a partner absent at the acceptance
+ * answers; a source accepted to answer alone does not answer, or shows another key than it showed then; or the set
+ * is not the one it was given for. Ends it (gzp_chain_accept_end) and returns 1. */
+int gzp_csrc_acc_over(gzp_chain_t *c, const gz_source_spec *act, const gzp_src_status_t *st, size_t n, int w)
+{
+    const char *why = NULL;
+    char id[GZ_SOURCE_URL_MAX + 160];
+    if (!c->have_accept_mu || !__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) return 0;
+    pthread_mutex_lock(&c->accept_mu);
+    if (c->acc.n != n) why = "swap";
+    for (size_t i = 0; i < n && !why; i++) {
+        gzp_chain_source_id(&act[i], id, sizeof id);
+        if (strcmp(id, c->acc.id[i]) != 0) why = "swap";
+    }
+    for (size_t i = 0; i < n && !why; i++) {
+        uint32_t bit = 1u << i;
+        if ((c->acc.absent & bit) && answering(st[i].state)) why = "back";
+        else if ((c->acc.answering & bit) &&
+                 (st[i].state == GZP_SRC_KEY_CHANGED ||
+                  (c->acc.key_known[i] && st[i].key_known && memcmp(st[i].key, c->acc.key[i], 32) != 0)))
+            why = "identity_changed";
+        else if ((c->acc.answering & bit) && !answering(st[i].state) && st[i].state != GZP_SRC_CHECKING)
+            why = "accepted_source_unreachable";
+    }
+    if (!why && !w) why = "back";
+    pthread_mutex_unlock(&c->accept_mu);
+    return why ? gzp_chain_accept_end(c, why) : 0;
+}
+
 static void wait_turn(struct gzp_csrc *cs)
 {
     struct timespec ts;
@@ -378,11 +408,14 @@ static void *monitor(void *arg)
                     cs->unreachable[0] = 0;
                     cs->gen++;
                 }
-                /* the acceptance ends by itself once every operator answers again (D-chainwire-3, fix round 1) */
-                if (!w && __atomic_load_n(&cs->c->accept_now, __ATOMIC_ACQUIRE)) {
-                    __atomic_store_n(&cs->c->accept_now, 0, __ATOMIC_RELEASE);
-                    cs->accepted_at = 0;
-                    gzp_log("chain-one-source-ended why=back");
+                /* the acceptance ends by itself once its case is over (High A, fix round 2) */
+                if (gzp_csrc_acc_over(cs->c, act, st, n, w)) cs->gen++;
+                if (cs->accepted_at && !__atomic_load_n(&cs->c->accept_now, __ATOMIC_ACQUIRE)) {
+                    cs->accepted_at = 0;   /* ended here, or by the worker (another source alone, the partner back) */
+                    cs->gen++;
+                }
+                if (cs->ended_count != cs->c->acc.ended_count) {
+                    cs->ended_count = cs->c->acc.ended_count;
                     cs->gen++;
                 }
             }
@@ -537,11 +570,7 @@ void gzp_csrc_turn(gzp_chain_t *c)
         cs->forced = 0;
         cs->force_gen = 0;
         /* a new set: an acceptance of one source while another was unreachable does not carry over */
-        if (__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) {
-            __atomic_store_n(&c->accept_now, 0, __ATOMIC_RELEASE);
-            cs->accepted_at = 0;
-            gzp_log("chain-one-source-ended why=swap");
-        }
+        if (gzp_chain_accept_end(c, "swap")) cs->accepted_at = 0;
         cs->waiting = 0;
         cs->waiting_since = 0;
         cs->unreachable[0] = 0;
@@ -615,6 +644,26 @@ void gzp_csrc_view(gzp_chain_t *c, gzp_csrc_view_t *out)
     snprintf(out->unreachable, sizeof out->unreachable, "%s", cs->unreachable);
     out->accept_now = __atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE);
     out->accepted_at = out->accept_now ? cs->accepted_at : 0;
+    if (c->have_accept_mu) {
+        size_t ua = 0, ub = 0;
+        pthread_mutex_lock(&c->accept_mu);
+        for (size_t i = 0; out->accept_now && i < cs->n && i < c->acc.n; i++) {
+            char addr[GZ_SOURCE_URL_MAX + 16];
+            int k;
+            gz_source_address(&cs->act[i], addr, sizeof addr);
+            if (c->acc.answering & (1u << i)) {
+                k = snprintf(out->accepted_source + ua, sizeof out->accepted_source - ua, "%s%s", ua ? ", " : "",
+                             addr);
+                if (k > 0 && (size_t)k < sizeof out->accepted_source - ua) ua += (size_t)k;
+            } else if (c->acc.absent & (1u << i)) {
+                k = snprintf(out->accepted_absent + ub, sizeof out->accepted_absent - ub, "%s%s", ub ? ", " : "",
+                             addr);
+                if (k > 0 && (size_t)k < sizeof out->accepted_absent - ub) ub += (size_t)k;
+            }
+        }
+        snprintf(out->accept_ended, sizeof out->accept_ended, "%s", c->acc.ended);
+        pthread_mutex_unlock(&c->accept_mu);
+    }
     out->forced = cs->n_pend && cs->force_gen == cs->pend_gen;
     out->gen = cs->gen + (uint32_t)c->dg_state;
     pthread_mutex_unlock(&cs->mu);
@@ -645,10 +694,27 @@ int gzp_csrc_accept_now(gzp_chain_t *c, const char *confirm_unreachable)
     } else if (!confirm_unreachable || strcmp(confirm_unreachable, cs->unreachable) != 0) {
         rc = -2;
     } else {
-        if (!__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) cs->accepted_at = gzp_wall_ms() / 1000u;
-        __atomic_store_n(&c->accept_now, 1, __ATOMIC_RELEASE);
-        gzp_log("chain-one-source-accepted unreachable=\"%s\" limit=\"%s\"", cs->unreachable, GZP_ONE_SOURCE_LIMIT);
-        cs->gen++;
+        /* High A, fix round 2: the acceptance names its case: the sources answering now (one operator's) and the
+         * absent partner, and each source's key now. Any other case needs a new acceptance. */
+        uint32_t ans = 0, gone = 0;
+        int kk[GZP_CHAIN_SERVERS] = {0};
+        uint8_t key[GZP_CHAIN_SERVERS][32];
+        memset(key, 0, sizeof key);
+        for (size_t i = 0; i < cs->n; i++) {
+            if (answering(cs->st[i].state)) ans |= 1u << i;
+            else gone |= 1u << i;
+            kk[i] = cs->st[i].key_known;
+            memcpy(key[i], cs->st[i].key, 32);
+        }
+        if (!ans || !gone) {
+            rc = -1;
+        } else {
+            gzp_chain_accept_record(c, cs->act, cs->n, ans, gone, kk, (const uint8_t (*)[32])key);
+            cs->accepted_at = gzp_wall_ms() / 1000u;
+            gzp_log("chain-one-source-accepted unreachable=\"%s\" answering=0x%x absent=0x%x limit=\"%s\"",
+                    cs->unreachable, (unsigned)ans, (unsigned)gone, GZP_ONE_SOURCE_LIMIT);
+            cs->gen++;
+        }
     }
     pthread_mutex_unlock(&cs->mu);
     return rc;

@@ -400,8 +400,14 @@ try:
     check(o.wait_for(r"chain-sources servers-disagree", timeout=30) is not None,
           "7: the worker reports that the servers disagree")
     time.sleep(3.0)
-    check(o.count(r"node-log test-chain area=0x7e57 kind=(2|5) ") == 0,
-          "7: nothing about the hidden transaction reported while they disagree")
+    check(o.count(r"node-log test-chain area=0x7e57 kind=2 ") == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=5 conf=[1-9]") == 0,
+          "7: no confirmation and no spend depth reported while they disagree")
+    # fix round 2, High B (D-chainwire-17): the spend of the watched output the honest server shows is
+    # self-proving: told once, unconfirmed, one source, though the other hides it (main's compare told nothing)
+    check(o.count(r"chain-spent outpoint=%s:0 by=\w+ vin=0 conf=0 one_source" % TX_A) == 1 and
+          o.count(r"node-log test-chain area=0x7e57 kind=5 conf=0 ") == 1,
+          "7: the spend the liar hides is told once, unconfirmed, one source")
     check(requests_for(TX_A, before) > 0, "7: both were asked")
     mk = o.mark()
     liar.hide = False

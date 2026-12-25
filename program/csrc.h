@@ -25,7 +25,11 @@
  * rests on one operator's word (pchain.c, chain_multi.h), the status says "one chain source is unreachable:
  * waiting", and a `chain` event is sent. The person may accept that the others answer alone until it is back
  * (gzp_csrc_accept_now, the passphrase in the request, the unreachable source named); the acceptance is logged,
- * shown, never saved, and ends by itself as soon as every operator answers again.
+ * shown, never saved. It names its case (fix round 2, High A): exactly the sources answering then are believed,
+ * only while exactly the partner absent then is absent. It ends when the partner answers again, when an accepted
+ * source stops answering or shows another key, on a swap, or at the first call where any other source answers
+ * alone (the comparing backend tells the program who answered: pchain.c chain_accepted); any other case is
+ * "waiting" again and needs a new acceptance with the passphrase.
  *
  * The settings store: `chain-sources` in the data folder, written whole and synced, closed to others; it holds no
  * secret (an own node's credential is a file path). Read at start when no source is given on the command line. */
@@ -85,6 +89,10 @@ typedef struct {
     char unreachable[200];     /* the unreachable sources' addresses, ", " between them */
     int accept_now;            /* the person accepted that the others answer alone while it is unreachable */
     uint64_t accepted_at;      /* wall seconds; 0 when not accepted */
+    char accepted_source[200]; /* the sources accepted to answer alone (fix round 2, High A) */
+    char accepted_absent[200]; /* the absent partner the acceptance names */
+    char accept_ended[48];     /* why the last acceptance ended: back, another_source_alone, identity_changed,
+                                * accepted_source_unreachable, swap; "" when none ended */
     int forced;                /* the person confirmed the pending set's swap without the same-tip rule */
     uint32_t gen;              /* rises with every change the status shows */
 } gzp_csrc_view_t;
@@ -117,6 +125,11 @@ int gzp_csrc_confirm_key(gzp_chain_t *c, const char *address, const uint8_t key[
  * back. `confirm_unreachable` must name exactly what the status shows (`unreachable`). 0; -1 not waiting; -2 the
  * echo does not match. */
 int gzp_csrc_accept_now(gzp_chain_t *c, const char *confirm_unreachable);
+/* The monitor's test of an acceptance's case (fix round 2, High A), over the active set act[0..n) as just read
+ * (st), `w` whether the set is waiting: ends it (gzp_chain_accept_end) when its partner answers (back), an accepted
+ * source does not answer (accepted_source_unreachable) or shows another key (identity_changed), the set is not
+ * the one accepted (swap), or nothing waits (back). 1 if it ended one. */
+int gzp_csrc_acc_over(gzp_chain_t *c, const gz_source_spec *act, const gzp_src_status_t *st, size_t n, int w);
 /* The person confirms the pending set's swap without the same-tip rule (the escape above). `version`: the
  * settings' version the person saw. 0; -1 nothing pending; -2 another version; -3 a pending source does not
  * answer (nothing would be gained). */

@@ -42,9 +42,10 @@ def varint(n):
 
 
 class Tx:
-    """A transaction without witness data: inputs (txid hex, vout), outputs (value in sat, script bytes)."""
+    """A transaction: inputs (txid hex, vout), outputs (value in sat, script bytes); `witness`, optional, one list
+    of items (bytes) per input: then served in the segwit form, its txid over the form without the witness."""
 
-    def __init__(self, vin, vout, coinbase_tag=None):
+    def __init__(self, vin, vout, coinbase_tag=None, witness=None):
         self.vin, self.vout, self.coinbase = list(vin), list(vout), coinbase_tag is not None
         raw = struct.pack("<I", 2) + varint(len(self.vin) if not self.coinbase else 1)
         if self.coinbase:
@@ -57,8 +58,11 @@ class Tx:
         for value, script in self.vout:
             raw += struct.pack("<q", value) + varint(len(script)) + script
         raw += struct.pack("<I", 0)
-        self.raw = raw
         self.txid = dsha(raw)[::-1].hex()
+        if witness is not None:
+            wit = b"".join(varint(len(items)) + b"".join(varint(len(i)) + i for i in items) for items in witness)
+            raw = raw[:4] + b"\x00\x01" + raw[4:-4] + wit + raw[-4:]
+        self.raw = raw
 
     def as_json(self):
         vin = [{"coinbase": "00", "sequence": 4294967295}] if self.coinbase else \

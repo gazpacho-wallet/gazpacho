@@ -168,11 +168,17 @@ typedef struct gz_multi_config {
    * `waiting` is set), never an answer, unless one of the two rules below
    * lets it stand:
    *
-   *  - `accepted`, when set and it returns true for the operator count, lets
-   *    the operators that answered stand for the quorum (report
-   *    `quorum_lowered`). The program sets it only after the person accepted
-   *    one source and its limit through an authenticated call, and clears it
-   *    when the absent source answers again (spec/local-api.md 20.3.1).
+   *  - `accepted`, when set and it returns true, lets the servers that
+   *    answered stand for the quorum (report `quorum_lowered`). It is told
+   *    EXACTLY which servers answered and which were absent (bit i: server
+   *    i), so that an acceptance names one source and one absent partner and
+   *    holds for that case only (fix round 2, D-chainwire-3): the program
+   *    returns true only after the person accepted, through an authenticated
+   *    call, that exactly these servers answer alone while exactly those are
+   *    absent (spec/local-api.md 20.3.1). `answered`, when set, is told the
+   *    servers that gave a usable reply on every call that met the full
+   *    quorum, so that an absent partner's return ends the acceptance at
+   *    once, between two reads of the program's monitor.
    *  - `alone[i]` says what server i may be believed for ALONE. With
    *    GZ_MULTI_ALONE_INCLUSION a positive claim it can stand behind (a tip
    *    and its blocks, a block hash, header or summary, a confirmed
@@ -183,12 +189,25 @@ typedef struct gz_multi_config {
    *    says nothing is missing) keep the full quorum. Default
    *    GZ_MULTI_ALONE_NOTHING (0).
    *
+   * Self-proving evidence (fix round 2, D-chainwire-17). A spend of an
+   * outpoint is evidence the wallet can check by itself: the spender's bytes
+   * hash to its txid and its input spends that outpoint. So whenever
+   * outspend gives no settled "spent" answer (waiting, no quorum, a
+   * disagreement, lag, or servers that differ about an unconfirmed spend)
+   * but a server named a spender, the backend fetches that spender's bytes
+   * from THAT server, checks them (gz_multi_spender_checks) and, if they
+   * hold, reports them in gz_outspend.seen_*, whatever the verdict. That is
+   * never a belief: no depth, never "unspent", never "not found". The watch
+   * turns it into an unconfirmed spend (a protective duty starts); nothing
+   * stops watching, releases or credits on it.
+   *
    * Disagreement is never affected: usable replies that contradict each
    * other are GZ_CHAIN_DISAGREE (or LAG) whatever is absent. Fee estimates
    * keep the full quorum. Broadcasts go to every server, as ever: one that
    * takes the transaction is enough. */
   uint8_t alone[GZ_MULTI_MAX_SERVERS];
-  bool (*accepted)(void *accept_ctx, size_t operators);
+  bool (*accepted)(void *accept_ctx, uint32_t answering, uint32_t absent);
+  void (*answered)(void *accept_ctx, uint32_t answering);
   void *accept_ctx;
 } gz_multi_config;
 
@@ -263,6 +282,10 @@ typedef struct gz_multi_report {
   /* No answer: too few operators answered and every other one was absent
    * (the call returned GZ_CHAIN_NEEDS_OTHER_SOURCE). */
   bool waiting;
+  /* outspend: a server's spender passed gz_multi_spender_checks and is in
+   * gz_outspend.seen_* (the index of that server in `seen_server`). */
+  bool seen_spender;
+  size_t seen_server;
 } gz_multi_report;
 
 /*
@@ -293,6 +316,20 @@ const gz_multi_report *gz_multi_last_report(const gz_chain *multi);
 /* Number of distinct operators among the servers; 0 if `multi` is not a
  * comparing backend. Below the quorum, nothing can ever be answered. */
 size_t gz_multi_operator_count(const gz_chain *multi);
+
+/* The checks a lone server's spender passes before it is reported in
+ * gz_outspend.seen_* (D-chainwire-17): `raw` hashes to `spender_txid`; input
+ * `vin` spends `txid`:`vout`; that input carries a witness or a scriptSig;
+ * and, when `prev` (the bytes of the transaction `txid`, NULL if the server
+ * did not give them) hashes to `txid`, its output `vout` exists and, for a
+ * P2WSH output, the input's last witness item is the script it commits to,
+ * for P2TR a key-path signature (64 or 65 bytes) or a script path whose
+ * control block has a valid shape. Signatures are NOT checked: a false
+ * report only makes the wallet send an already-signed protective
+ * transaction the network refuses (D-chainwire-18). */
+bool gz_multi_spender_checks(const uint8_t *raw, size_t len, const uint8_t spender_txid[GZ_HASH_LEN],
+                             uint32_t vin, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                             const uint8_t *prev, size_t prev_len);
 
 #ifdef __cplusplus
 }

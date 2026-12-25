@@ -117,6 +117,17 @@ typedef struct gz_ownnode_config {
   const char *cookie_path;
   const char *rpc_user;
   const char *rpc_password;
+  /* Optional, with cookie_path: reads the cookie under the caller's rules
+   * (the program's: gz_source_read_credential, its folders included), at
+   * connection and at every read again after a refusal; writes the line
+   * (no line end) to out[0..cap) and its length to *len, false if refused.
+   * The function and its context are kept: the context must outlive the
+   * backend. NULL: the backend's own checked read (opened with O_NOFOLLOW
+   * and O_CLOEXEC, a regular file of the user the program runs as, closed
+   * to others, at most 512 bytes, read from the descriptor checked; one
+   * printable line with a ':'). Never a read that follows a link. */
+  bool (*read_cookie)(void *ctx, char *out, size_t cap, size_t *len);
+  void *read_cookie_ctx;
   /* Optional: who runs the node, as gz_esplora_config.operator_id. NULL:
    * "this-machine" for a local node, else derived from the host. */
   const char *operator_id;

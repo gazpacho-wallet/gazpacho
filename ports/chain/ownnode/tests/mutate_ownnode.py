@@ -50,6 +50,10 @@ MUTANTS = [
     ("on-write-once", O, "      if (io != GZ_RPC_IO_CONNECT && kind == CALL_WRITE) break;\n", ""),
     ("on-backoff", O, "        backoff = backoff > 15000 ? 30000 : backoff * 2;\n", ""),
     ("on-cookie-colon", O, " && strchr(tmp, ':') != NULL;", ";"),
+    # fix round 2 of the chain sources wiring (review c M2): every read of the cookie checked
+    ("on-cookie-hook", O, "  if (b->cookie_path[0] != '\\0' && b->read_cookie != NULL) {", "  if (0) {"),
+    ("on-cookie-mode", O, " && sb.st_uid == geteuid() && (sb.st_mode & 077) == 0 &&", " && sb.st_uid == geteuid() &&"),
+    ("on-cookie-nofollow", O, "open(b->cookie_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC", "open(b->cookie_path, O_RDONLY | O_CLOEXEC"),
     ("on-create-remote", O, "(gz_host_is_loopback(b->host) || cfg->allow_remote);", "true;"),
     ("on-create-mainnet", O, "|| cfg->network == GZ_NET_MAINNET) return GZ_CHAIN_INVALID_ARG;", ") return GZ_CHAIN_INVALID_ARG;"),
     ("on-create-one-cred", O, "  if (ok) ok = cookie != pass;\n", ""),

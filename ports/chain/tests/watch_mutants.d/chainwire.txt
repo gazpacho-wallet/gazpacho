@@ -7,7 +7,7 @@ cw-name-16 ## chain.c ## case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "needs-other-s
 cw-absent-16 ## multi.c ## return r == GZ_CHAIN_UNREACHABLE || r == GZ_CHAIN_NEEDS_OTHER_SOURCE; ## return r == GZ_CHAIN_UNREACHABLE;
 cw-no-drop ## multi.c ## m->report.waiting = true;\n  return false; ## m->report.waiting = true;\n  return true;
 cw-answering-counts ## multi.c ## if (!answering[m->op[i]] && !absent(m, i)) return false; ## if (0) return false;
-cw-accept ## multi.c ## if (m->cfg.accepted != NULL && m->cfg.accepted(m->cfg.accept_ctx, m->n_ops)) { ## if (m->cfg.accepted != NULL) {
+cw-accept ## multi.c ## if (m->cfg.accepted != NULL && m->cfg.accepted(m->cfg.accept_ctx, answered, gone)) { ## if (m->cfg.accepted != NULL) {
 cw-lowered-mark ## multi.c ## m->report.quorum_lowered = true;\n    return true; ## return true;
 cw-alone-inclusion ## multi.c ## if (in[i] && m->cfg.alone[i] != GZ_MULTI_ALONE_INCLUSION) all = false; ## if (0) all = false;
 cw-alone-mark ## multi.c ## m->report.proved_alone = true;\n      return true; ## return true;
@@ -30,13 +30,32 @@ cw-c-format ## source_cred.c ## if (n != sizeof head - 1 + 64 || memcmp(b, head,
 cw-c-one-line ## source_cred.c ## if (b[i] < ' ' || b[i] > '~') return false; ## if (0) return false;
 cw-c-size ## source_cred.c ## if (st.st_size <= 0 || st.st_size > CRED_READ_MAX) { ## if (st.st_size <= 0) {
 cw-c-mode ## source_cred.c ## if (st.st_mode & 077) { ## if (st.st_mode & 07) {
-cw-c-root ## source_cred.c ## if (!realpath(path, real) || !under_a_root(real, roots, n_roots)) { ## if (!realpath(path, real)) {
+cw-c-root-first ## source_cred.c ## if (!realpath(path, real) || !under_a_root(real, roots, n_roots)) return refuse(why, why_cap, what, FOLDER_RULE); ## if (!realpath(path, real)) return refuse(why, why_cap, what, FOLDER_RULE);
 cw-c-nofollow ## source_cred.c ## O_RDONLY | O_NOFOLLOW | O_CLOEXEC ## O_RDONLY | O_CLOEXEC
 cw-c-remote-tls ## source_cred.c ## if (!s->tls)\n      return refuse( ## if (0)\n      return refuse(
+# Fix round 2 (reviews c/d at ddc7d553): the acceptance names its case (multi.c tells exactly who answered and who
+# was absent), self-proving evidence (a lone server's checked spender, multi.c; told by the watch, watch.c).
+cw-accept-masks ## multi.c ## if (in[i]) answered |= 1u << i; ## if (in[i]) answered |= 1u;
+cw-gone-mask ## multi.c ## if (absent(m, i)) gone |= 1u << i; ## ;
+cw-answered-cb ## multi.c ## if (m->cfg.answered != NULL) m->cfg.answered(m->cfg.accept_ctx, answered); ## ;
+cw-seen-hash ## multi.c ## if (!gz_txid_from_raw(raw, len, check) || !hash_eq(check, spender_txid)) return false; ## if (!gz_txid_from_raw(raw, len, check)) return false;
+cw-seen-input ## multi.c ## if (!hash_eq(sp.prev, txid) || sp.prev_vout != vout) return false; ## if (0) return false;
+cw-seen-authorise ## multi.c ## if (sp.n_wit == 0 && sp.script_sig_len == 0) return false; ## if (0) return false;
+cw-seen-p2wsh ## multi.c ## return hash_eq(h, spk + 2); ## return true;
+cw-seen-p2tr ## multi.c ## if (n == 1) return sp.wit_len[0] == 64 || sp.wit_len[0] == 65; ## if (n == 1) return true;
+cw-seen-p2wpkh ## multi.c ## return sp.n_wit == 2 && sp.script_sig_len == 0 && sp.wit_len[1] == 33; ## return true;
+cw-seen-spender ## multi.c ## seen_spender(m, txid, vout, out);\n  return v; ## return v;
+cw-seen-disagree ## multi.c ## if (v == GZ_CHAIN_OK && out->spent) return v; ## if (v != GZ_CHAIN_NO_QUORUM && v != GZ_CHAIN_NEEDS_OTHER_SOURCE) return v;
+cw-watch-seen ## watch.c ## tell_seen(e, w, r, &sp);\n  if (r != GZ_CHAIN_OK) return r; ## if (r != GZ_CHAIN_OK) return r;
+cw-watch-evidence ## watch.c ## evidence_pass(e);\n      if (stopped(e)) return GZ_CHAIN_OK; ## if (stopped(e)) return GZ_CHAIN_OK;
+cw-watch-seen-once ## watch.c ## (r == GZ_CHAIN_OK && sp->spent) || w->state != ST_NONE) return; ## (r == GZ_CHAIN_OK && sp->spent)) return;
 # not listed cw-nobody: if (have == 0) return false; dropped is the same: need is at least 1, so no usable reply is refused below
 # not listed cw-w-header-16: get_header's line naming 16 dropped, the next line (r != OK) returns the same 16; the static check
 #   (chain_results_handled: NOT_FOUND compared, 16 never named) fails on it
 # not listed cw-w-spender-16: the same for check_spender's raw_tx (chain_results_handled fails on it)
 # not listed cw-c-slash: under_a_root's "if (n == 1) continue;" dropped is the same: a real path never has "//" after
 #   the root "/", so "/" never matches below it either (test_credentials still checks "/" is refused)
+# not listed cw-c-root-fd: the folder rule again on the opened descriptor (/proc/self/fd) dropped: only a folder
+#   swapped between the path's check and the open reaches it, a race no single-threaded test can make; every
+#   path the tests give is refused by the check before the open (cw-c-root-first)
 # not listed cw-w-hash-16: the same for reorg_check's first block_hash: the next line returns 16 as it is

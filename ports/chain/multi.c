@@ -19,6 +19,7 @@ typedef struct multi {
   char op_name[GZ_MULTI_MAX_SERVERS][GZ_OPERATOR_MAX];
   int net[GZ_MULTI_MAX_SERVERS];
   gz_chain_output *scratch; /* n * cfg.max_outputs entries */
+  uint8_t *txbuf;           /* 2 * GZ_TX_CONSENSUS_MAX_BYTES, for a lone spender's checks; made on first use */
   gz_multi_report report;
   /* the period of lag now running, if any: since when it has been seen */
   bool lag_running;
@@ -99,13 +100,23 @@ enum { CLAIM_INCLUSION = 1, CLAIM_ABSENCE = 2 };
 static bool quorum_met(multi *m, const bool *in, int claim) {
   bool answering[GZ_MULTI_MAX_SERVERS] = {false};
   size_t have = operators_among(m, in);
-  if (have >= m->cfg.quorum) return true;
+  uint32_t answered = 0, gone = 0;
+  for (size_t i = 0; i < m->n; i++)
+    if (in[i]) answered |= 1u << i;
+  if (have >= m->cfg.quorum) {
+    if (m->cfg.answered != NULL) m->cfg.answered(m->cfg.accept_ctx, answered);
+    return true;
+  }
   if (have == 0) return false;
   for (size_t i = 0; i < m->n; i++)
     if (in[i]) answering[m->op[i]] = true;
-  for (size_t i = 0; i < m->n; i++)
+  for (size_t i = 0; i < m->n; i++) {
+    if (in[i]) continue;
     if (!answering[m->op[i]] && !absent(m, i)) return false; /* it answered otherwise: no quorum */
-  if (m->cfg.accepted != NULL && m->cfg.accepted(m->cfg.accept_ctx, m->n_ops)) {
+    if (absent(m, i)) gone |= 1u << i;
+  }
+  /* exactly which servers answered and which were absent: an acceptance holds for its own case only */
+  if (m->cfg.accepted != NULL && m->cfg.accepted(m->cfg.accept_ctx, answered, gone)) {
     m->report.quorum_lowered = true;
     return true;
   }
@@ -620,9 +631,24 @@ static bool same_confirmed_spend(const gz_outspend *x, const gz_outspend *y) {
   return same_spender(x, y) && x->height == y->height && hash_eq(x->block_hash, y->block_hash);
 }
 
+static gz_chain_result outspend_compare(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                                        gz_outspend *out);
+static void seen_spender(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, gz_outspend *out);
+
+/* A settled "spent" answer: agreed by a quorum (or the person's acceptance, or an own node's proof). Anything
+ * else, whatever its verdict, may still carry a lone server's checked spender (D-chainwire-17). */
 static gz_chain_result multi_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                                       gz_outspend *out) {
   multi *m = ctx;
+  gz_chain_result v = outspend_compare(m, txid, vout, out);
+  if (v == GZ_CHAIN_OK && out->spent) return v;
+  /* the checks ask single servers directly: the comparing report stays this call's */
+  seen_spender(m, txid, vout, out);
+  return v;
+}
+
+static gz_chain_result outspend_compare(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                                        gz_outspend *out) {
   gz_multi_answer *a = m->report.answers;
   bool in[GZ_MULTI_MAX_SERVERS] = {false};
   size_t n_ok = 0, n_confirmed = 0, n_pending = 0;
@@ -679,6 +705,165 @@ static gz_chain_result multi_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN]
   }
   *out = a[first_confirmed].u.outspend;
   return finish(m, GZ_CHAIN_OK);
+}
+
+/* ---- self-proving evidence: a lone server's spender (D-chainwire-17) ------ */
+
+static bool rd_var(const uint8_t *raw, size_t len, size_t *off, uint64_t *out) {
+  if (*off >= len) return false;
+  uint8_t first = raw[(*off)++];
+  unsigned width = first < 0xfd ? 0 : first == 0xfd ? 2 : first == 0xfe ? 4 : 8;
+  uint64_t v = first;
+  if (width != 0) {
+    if (len - *off < width) return false;
+    v = 0;
+    for (unsigned i = 0; i < width; i++) v |= (uint64_t)raw[*off + i] << (8 * i);
+    *off += width;
+  }
+  *out = v;
+  return true;
+}
+
+/* Skips `n` bytes; false if they are not there. */
+static bool skip(size_t len, size_t *off, uint64_t n) {
+  if (n > len - *off) return false;
+  *off += (size_t)n;
+  return true;
+}
+
+/* What the checks read from a transaction: input `vin`'s outpoint, scriptSig
+ * length and witness items (up to WIT_MAX, offsets into raw), and output
+ * `vout`'s script. Every read is bounds-checked. */
+#define WIT_MAX 16
+typedef struct {
+  uint8_t prev[GZ_HASH_LEN];
+  uint32_t prev_vout;
+  uint64_t script_sig_len;
+  size_t n_wit;          /* items in input vin's witness (may exceed WIT_MAX) */
+  size_t wit_off[WIT_MAX], wit_len[WIT_MAX];
+  bool have_out;
+  size_t out_off, out_len; /* output vout's scriptPubKey */
+} tx_view;
+
+static bool tx_read(const uint8_t *raw, size_t len, uint32_t vin, uint32_t vout, tx_view *v) {
+  size_t off = 4;
+  uint64_t n_in = 0, n_out = 0;
+  bool segwit = false;
+  memset(v, 0, sizeof *v);
+  if (raw == NULL || len < 10) return false;
+  if (raw[4] == 0x00 && raw[5] == 0x01) {
+    segwit = true;
+    off = 6;
+  }
+  if (!rd_var(raw, len, &off, &n_in) || n_in == 0 || n_in > len) return false;
+  for (uint64_t i = 0; i < n_in; i++) {
+    uint64_t sl = 0;
+    if (len - off < 36) return false;
+    if (i == vin) {
+      memcpy(v->prev, raw + off, GZ_HASH_LEN);
+      v->prev_vout = (uint32_t)raw[off + 32] | (uint32_t)raw[off + 33] << 8 | (uint32_t)raw[off + 34] << 16 |
+                     (uint32_t)raw[off + 35] << 24;
+    }
+    off += 36;
+    if (!rd_var(raw, len, &off, &sl) || !skip(len, &off, sl) || !skip(len, &off, 4)) return false;
+    if (i == vin) v->script_sig_len = sl;
+  }
+  if (vin >= n_in) return false;
+  if (!rd_var(raw, len, &off, &n_out) || n_out > len) return false;
+  for (uint64_t i = 0; i < n_out; i++) {
+    uint64_t sl = 0;
+    if (!skip(len, &off, 8) || !rd_var(raw, len, &off, &sl) || sl > len - off) return false;
+    if (i == vout) {
+      v->have_out = true;
+      v->out_off = off;
+      v->out_len = (size_t)sl;
+    }
+    off += (size_t)sl;
+  }
+  if (segwit) {
+    for (uint64_t i = 0; i < n_in; i++) {
+      uint64_t items = 0;
+      if (!rd_var(raw, len, &off, &items) || items > len) return false;
+      for (uint64_t k = 0; k < items; k++) {
+        uint64_t il = 0;
+        if (!rd_var(raw, len, &off, &il) || il > len - off) return false;
+        if (i == vin && k < WIT_MAX) {
+          v->wit_off[k] = off;
+          v->wit_len[k] = (size_t)il;
+        }
+        off += (size_t)il;
+      }
+      if (i == vin) v->n_wit = (size_t)items;
+    }
+  }
+  return skip(len, &off, 4) && off == len;
+}
+
+bool gz_multi_spender_checks(const uint8_t *raw, size_t len, const uint8_t spender_txid[GZ_HASH_LEN],
+                             uint32_t vin, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                             const uint8_t *prev, size_t prev_len) {
+  uint8_t check[GZ_HASH_LEN];
+  tx_view sp, pv;
+  if (raw == NULL || spender_txid == NULL || txid == NULL) return false;
+  if (!gz_txid_from_raw(raw, len, check) || !hash_eq(check, spender_txid)) return false;
+  if (!tx_read(raw, len, vin, UINT32_MAX, &sp)) return false;
+  if (!hash_eq(sp.prev, txid) || sp.prev_vout != vout) return false;
+  if (sp.n_wit == 0 && sp.script_sig_len == 0) return false; /* nothing that could authorise the spend */
+  if (prev == NULL) return true;
+  /* the spent transaction, if given, must be the one named and have that output */
+  if (!gz_txid_from_raw(prev, prev_len, check) || !hash_eq(check, txid)) return false;
+  if (!tx_read(prev, prev_len, 0, vout, &pv) || !pv.have_out) return false;
+  const uint8_t *spk = prev + pv.out_off;
+  if (pv.out_len == 34 && spk[0] == 0x00 && spk[1] == 0x20) { /* P2WSH: the witness script it commits to */
+    uint8_t h[GZ_HASH_LEN];
+    if (sp.n_wit < 1 || sp.n_wit > WIT_MAX || sp.script_sig_len != 0) return false;
+    gz_script_hash(raw + sp.wit_off[sp.n_wit - 1], sp.wit_len[sp.n_wit - 1], h);
+    return hash_eq(h, spk + 2);
+  }
+  if (pv.out_len == 34 && spk[0] == 0x51 && spk[1] == 0x20) { /* P2TR */
+    size_t n = sp.n_wit;
+    if (n == 0 || sp.script_sig_len != 0) return false;
+    if (n >= 2 && n <= WIT_MAX && sp.wit_len[n - 1] > 0 && raw[sp.wit_off[n - 1]] == 0x50) n--; /* the annex */
+    if (n == 1) return sp.wit_len[0] == 64 || sp.wit_len[0] == 65; /* a key-path signature */
+    if (n > WIT_MAX) return true;                                  /* too many items to read: shape not judged */
+    size_t cb = sp.wit_len[n - 1];
+    return cb >= 33 && cb <= 33 + 128 * 32 && (cb - 33) % 32 == 0 &&
+           (raw[sp.wit_off[n - 1]] & 0xfeu) == 0xc0u; /* a control block of tapscript leaves */
+  }
+  if (pv.out_len == 22 && spk[0] == 0x00 && spk[1] == 0x14) /* P2WPKH: a signature and a key */
+    return sp.n_wit == 2 && sp.script_sig_len == 0 && sp.wit_len[1] == 33;
+  return true;
+}
+
+/*
+ * The outspend gave no settled "spent" answer. If a server that answered
+ * named a spender, fetch its bytes (and the spent transaction's) from that
+ * same server and check them; the first that passes goes in out->seen_*.
+ */
+static void seen_spender(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, gz_outspend *out) {
+  for (size_t i = 0; i < m->n; i++) {
+    const gz_multi_answer *a = &m->report.answers[i];
+    size_t len = 0, prev_len = 0;
+    bool have_prev;
+    if (a->result != GZ_CHAIN_OK || !a->u.outspend.spent) continue;
+    if (m->txbuf == NULL && (m->txbuf = malloc(2u * GZ_TX_CONSENSUS_MAX_BYTES)) == NULL) return;
+    uint8_t *prev = m->txbuf + GZ_TX_CONSENSUS_MAX_BYTES;
+    if (gz_chain_raw_tx(&m->servers[i], a->u.outspend.spender_txid, m->txbuf, GZ_TX_CONSENSUS_MAX_BYTES, &len) !=
+            GZ_CHAIN_OK ||
+        len > GZ_TX_CONSENSUS_MAX_BYTES)
+      continue;
+    have_prev = gz_chain_raw_tx(&m->servers[i], txid, prev, GZ_TX_CONSENSUS_MAX_BYTES, &prev_len) == GZ_CHAIN_OK &&
+                prev_len <= GZ_TX_CONSENSUS_MAX_BYTES;
+    if (!gz_multi_spender_checks(m->txbuf, len, a->u.outspend.spender_txid, a->u.outspend.spender_vin, txid, vout,
+                                 have_prev ? prev : NULL, prev_len))
+      continue;
+    out->seen_spender = true;
+    memcpy(out->seen_txid, a->u.outspend.spender_txid, GZ_HASH_LEN);
+    out->seen_vin = a->u.outspend.spender_vin;
+    m->report.seen_spender = true;
+    m->report.seen_server = i;
+    return;
+  }
 }
 
 /* ---- raw transaction ----------------------------------------------------- */
@@ -954,6 +1139,7 @@ static void multi_destroy(void *ctx) {
   multi *m = ctx;
   if (m == NULL) return;
   free(m->scratch);
+  free(m->txbuf);
   free(m);
 }
 

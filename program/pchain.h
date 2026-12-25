@@ -92,7 +92,9 @@ typedef struct {
     size_t n_cred_roots;
     /* Set by gzp_chain_open_sources: the comparing backend asks it whether one source's word may stand
      * (gz_multi_config.accepted; D-chainwire-3, fix round 1). */
-    bool (*accepted)(void *ctx, size_t operators);
+    bool (*accepted)(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering, uint32_t absent);
+    /* Told the sources that answered on every call that met the full quorum (gz_multi_config.answered). */
+    void (*answered)(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering);
     void *accept_ctx;
     /* The limit of one operator accepted for these sources (the store's, or one source on the command line),
      * in force from the first tip read (D-chainwire-4). */
@@ -176,6 +178,21 @@ typedef struct {
      * operators or more was unreachable, that the other answer alone until it is back (not saved). */
     int accept_one;
     int accept_now;
+    /* Fix round 2 (High A): what the acceptance names, under accept_mu (the worker reads it in chain_accepted, the
+     * monitor and the API write it). The set it was given for (each source's identity, gzp_chain_source_id), the
+     * sources accepted to answer alone and the absent partner (bit i: source i), each source's key then (an
+     * Electrum server over TLS), and why the last one ended. */
+    pthread_mutex_t accept_mu;
+    int have_accept_mu;
+    struct {
+        size_t n;
+        char id[GZP_CHAIN_SERVERS][GZ_SOURCE_URL_MAX + 160];
+        uint32_t answering, absent;
+        int key_known[GZP_CHAIN_SERVERS];
+        uint8_t key[GZP_CHAIN_SERVERS][32];
+        char ended[48];
+        uint32_t ended_count;
+    } acc;
     /* After a swap of sources: the new set (main.c moves the wallet scan to it; rev415b M-1). */
     void (*on_swap)(void *ctx, const gz_source_spec *src, size_t n);
     void *on_swap_ctx;
@@ -190,6 +207,23 @@ uint8_t gzp_chain_alone_for(gz_source_kind kind);
  * its host by gz_operator_from_host (every name of this machine one operator); every source from the settings
  * has the operator `you` (20.3). */
 size_t gzp_chain_operators(const gz_source_spec *src, size_t n);
+/* A source's identity for an acceptance (fix round 2): its kind, address, operator and confirmed key. */
+void gzp_chain_source_id(const gz_source_spec *s, char *out, size_t cap);
+/* Records the person's acceptance (High A, fix round 2): over the set src[0..n), the sources `answering` answer
+ * alone while exactly the sources `absent` are absent; key_known/key: each source's key now (NULL: none). Sets
+ * accept_now. */
+void gzp_chain_accept_record(gzp_chain_t *c, const gz_source_spec *src, size_t n, uint32_t answering,
+                             uint32_t absent, const int *key_known, const uint8_t (*key)[32]);
+/* Ends the acceptance in force, with a reason for the log and the status. 1 if one was in force. */
+int gzp_chain_accept_end(gzp_chain_t *c, const char *why);
+/* Its lock, made once (gzp_chain_open; a test). 0 or -1. */
+int gzp_chain_accept_init(gzp_chain_t *c);
+/* The comparing backend's callbacks for chain c (ctx), told the client's sources: whether the sources `answering`
+ * may stand while `absent` are absent (the case recorded, or the one-operator limit); a mismatch in the recorded
+ * set ends the acceptance (another_source_alone). gzp_chain_accept_answered: a full quorum; the absent partner
+ * among `answering` ends it (back). */
+bool gzp_chain_accept_check(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering, uint32_t absent);
+void gzp_chain_accept_answered(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering);
 
 /* No chain (--no-chain): every action is written to the output and dropped. */
 void gzp_chain_none(gzp_chain_t *c, gz_network network);
