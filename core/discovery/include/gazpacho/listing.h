@@ -99,6 +99,22 @@ typedef enum {
     GZ_DISC_E_WITHDRAWN,       /* W3: a withdrawal for this lobby is held */
     GZ_DISC_E_SUPERSEDED,      /* L6: the version held has the smaller expiry (or digest) */
     GZ_DISC_E_FULL,            /* the reader's table is full (L8: a reader may drop more) */
+    GZ_DISC_E_OVER_CAP,        /* over its host's cap (A4) or its coin's allowance (A3), and not among the latest starts (A5) */
+    /* Piece 2: the queries (gazpacho/query.h). Each means "ignore". */
+    GZ_DISC_E_KIND,            /* not one of the design-C kinds 129 to 135 */
+    GZ_DISC_E_DIRECTION,       /* a kind sent the wrong way (6.3) */
+    GZ_DISC_E_SCOPE,           /* a nonzero scope (6.3) */
+    GZ_DISC_E_RESERVED,        /* index record 10 (draft 1's card): never sent (6.1, 15) */
+    GZ_DISC_E_ENTRIES,         /* index entries: not 49 bytes each, more than 4, or not strictly increasing */
+    GZ_DISC_E_AS_OF,           /* as_of_height more than 6 blocks from the asker's tip (Q1) */
+    GZ_DISC_E_UNASKED,         /* no request of this kind pending to that node (Q5) */
+    GZ_DISC_E_LATE,            /* the request is older than 30 s (Q5) */
+    GZ_DISC_E_WRONG_HOST,      /* signed by a key other than the node asked (Q1, Q4) */
+    GZ_DISC_E_NOT_ASKED,       /* a lobby other than the one asked (Q4) */
+    GZ_DISC_E_BUDGET,          /* over the source's budget (H2) */
+    GZ_DISC_E_RATE,            /* the asker may not ask that node now (DQ2, F3) */
+    GZ_DISC_E_NONE,            /* nothing to answer now */
+    GZ_DISC_E_ONE_OF,          /* a listing answer without exactly one of records 2, 4, 6, 8 (6.1) */
     GZ_DISC_E_SIG_IN,          /* a signature handed to a builder does not verify under the key it must be by */
     GZ_DISC_E_ARGUMENT         /* a NULL pointer, a buffer too small, a value a builder refuses */
 } gz_disc_err_t;
@@ -296,6 +312,7 @@ typedef struct {
     uint8_t host_key[33];
     uint8_t listing_id[32];
     uint32_t withdrawn_height;
+    uint8_t hid;                   /* 1: it has hidden a listing (kept before others when full) */
 } gz_disc_tomb_t;
 
 typedef struct {
@@ -309,8 +326,17 @@ typedef struct {
  * numbers, signet only); GZ_DISC_E_ARGUMENT without a crypto provider. */
 gz_disc_err_t gz_disc_reader_init(gz_disc_reader_t *r, const gz_disc_ctx_t *ctx);
 /* A listing as it arrives: L1 to L5, then W3 against the held withdrawals,
- * then L6 against the held version. GZ_DISC_OK if this version is held now
- * (also when the same bytes come again, by another carrier). */
+ * then L6 against the held version (a held version no longer live counts as
+ * absent). A new lobby is then held under the caps, applied at insert so
+ * that no host and no coin can take more places than it may show: at most 4
+ * live entries per host key (A4) and, for a listing seen on Nostr alone, at
+ * most its coin's allowance (A3), keeping the latest starts (A5); a newcomer
+ * that is not among them gets GZ_DISC_E_OVER_CAP, else it takes the place of
+ * the held one that no longer is. A full table refuses a newcomer
+ * (GZ_DISC_E_FULL) unless it came from a direct query: that one takes the
+ * place of an entry not seen directly, from the host holding the most, its
+ * last by A5. GZ_DISC_OK if this version is held now (also when the same
+ * bytes come again, by another carrier). */
 gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, size_t n, gz_disc_carrier_t carrier,
                                          uint32_t tip, uint64_t now);
 /* A withdrawal as it arrives: W1, then held (W2) and every held version of
