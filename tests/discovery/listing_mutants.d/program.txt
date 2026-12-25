@@ -61,3 +61,7 @@ disc-expiry	program/disc.c	if (!m->permanent && m->state == MH_IDLE && ms >= m->
 disc-expiry-edge	program/disc.c	if (!m->permanent && m->state == MH_IDLE && ms >= m->until_ms) {	if (!m->permanent && m->state == MH_IDLE && ms + 1 >= m->until_ms) {
 disc-expiry-permanent	program/disc.c	if (!m->permanent && m->state == MH_IDLE && ms >= m->until_ms) {	if (m->state == MH_IDLE && ms >= m->until_ms) {
 disc-expiry-renew	program/disc.c	    m->until_ms = gzp_mono_ms()	    if (!m->until_ms) m->until_ms = gzp_mono_ms()
+# The wall clock in whole seconds (review of #404, fix round): test_wall_clock_seconds.
+disc-now-scale	program/disc.c	return gzp_wall_ms() / 1000u;	return gzp_wall_ms() / 1000000u;
+disc-now-zero	program/disc.c	return gzp_wall_ms() / 1000u;	return 0;
+disc-now-ms	program/disc.c	return gzp_wall_ms() / 1000u;	return gzp_wall_ms();

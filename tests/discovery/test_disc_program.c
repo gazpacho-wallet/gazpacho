@@ -14,7 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 /* disc.c itself, so that a test can look into its desk (its mutants are applied to that file). */
 #include "../../program/disc.c"
@@ -48,7 +47,10 @@ void gzp_log(const char *fmt, ...)
     LOG[LOGN] = 0;
 }
 uint64_t gzp_mono_ms(void) { return NOW_MS; }
-uint64_t gzp_wall_ms(void) { return (uint64_t)time(NULL) * 1000u; }   /* the real wall clock: deadlines are set from it */
+/* The wall clock, set by the test: WALL_S seconds and WALL_SUB_MS ms past them. Deadlines are set from WALL_S. */
+static uint64_t WALL_S = 1900000000u;
+static uint64_t WALL_SUB_MS;
+uint64_t gzp_wall_ms(void) { return WALL_S * 1000u + WALL_SUB_MS; }
 void gzp_hex(const uint8_t *p, size_t n, char *out)
 {
     static const char d[] = "0123456789abcdef";
@@ -186,7 +188,7 @@ static size_t mk_listing(int i, int s, int c, uint32_t v, uint8_t *out, size_t c
     host_key(i, o.host_key);
     o.lobby_salt[0] = (uint8_t)s;
     o.lobby_salt[1] = (uint8_t)i;
-    o.deadline = (uint64_t)time(NULL) + 3600;
+    o.deadline = WALL_S + 3600;
     on = gz_terms_encode_outer(&o, outer, sizeof outer);
     memset(&in, 0, sizeof in);
     in.outer = outer;
@@ -231,7 +233,7 @@ static void send_index(gzp_disc_t *d, int i, const uint8_t ids[][32], size_t n)
     memset(h, 0, sizeof h);
     for (size_t k = 0; k < n; k++) {
         memcpy(h[k].outer_digest, ids[k], 32);
-        h[k].deadline = (uint64_t)time(NULL) + 3600;
+        h[k].deadline = WALL_S + 3600;
         h[k].profile = 2;
         h[k].channel_sat = 100000;
     }
@@ -470,6 +472,61 @@ static void test_refused_and_no_chain(void)
     CHECK(N_ASKED == 0);
     CHECK(count("disc-parked-dropped") == 1);             /* Kills disc-no-chain. */
     gzp_disc_free(d);
+}
+
+/* The wall clock reaches the core in whole Unix seconds: a listing is shown
+ * until the second before its signed deadline and gone at the deadline. */
+static void test_wall_clock_seconds(void)
+{
+    gzp_net_t net;
+    gzp_chain_t ch;
+    uint8_t l[GZ_DISC_LISTING_MAX], op[36], ids[1][32];
+    gz_disc_listing_t pl;
+    size_t n;
+    gzp_disc_t *d;
+    const uint64_t start = WALL_S, deadline = WALL_S + 3600;
+    memset(&net, 0, sizeof net);
+    memset(&ch, 0, sizeof ch);
+    ch.active = 1;
+    N_ASKED = 0;
+    LOGN = 0;
+    WALL_SUB_MS = 999;
+    CHECK(now_s() == start);                              /* ms to s, rounded down: Kills disc-now-scale, disc-now-zero. */
+    WALL_S = 1;
+    CHECK(now_s() == 1);
+    WALL_S = start;
+    d = member_with(&net, &ch, 1);
+    n = mk_listing(1, 7, 0xd1, 1, l, sizeof l, op);
+    if (gz_disc_listing_parse(l, n, &pl) != GZ_DISC_OK) abort();
+    memcpy(ids[0], pl.listing_id, 32);
+    connect_and_index(d, 1, ids, 1);
+    send_listing(1, l, n);
+    gzp_disc_turn(d, NULL, NULL, NULL);
+    CHECK(N_ASKED == 1);
+    if (N_ASKED == 1) coin_answer(&ch, ASKED[0].id, 1, 0);
+    gzp_disc_turn(d, NULL, NULL, NULL);
+    CHECK(shown_items(d) == 1);                           /* Kills disc-now-ms. */
+    WALL_S = deadline - 1;                                /* 1 ms before the deadline */
+    CHECK(shown_items(d) == 1);
+    WALL_S = deadline;
+    WALL_SUB_MS = 0;
+    CHECK(shown_items(d) == 0);                           /* Kills disc-now-scale, disc-now-zero. */
+    gzp_disc_free(d);
+    /* a listing arriving at its deadline is not taken */
+    N_ASKED = 0;
+    LOGN = 0;
+    d = member_with(&net, &ch, 1);
+    connect_and_index(d, 1, ids, 1);
+    WALL_S = deadline;
+    WALL_SUB_MS = 0;
+    send_listing(1, l, n);
+    gzp_disc_turn(d, NULL, NULL, NULL);
+    if (N_ASKED == 1) coin_answer(&ch, ASKED[0].id, 1, 0);
+    gzp_disc_turn(d, NULL, NULL, NULL);
+    WALL_S = deadline - 1;
+    CHECK(shown_items(d) == 0);                           /* Kills disc-now-scale, disc-now-zero. */
+    gzp_disc_free(d);
+    WALL_S = start;
 }
 
 /* A host the person queried is forgotten a day after the last query; one of
@@ -722,6 +779,7 @@ int main(void)
     test_coin_backoff_in_the_program();
     test_refused_and_no_chain();
     test_queried_host_expires();
+    test_wall_clock_seconds();
     printf("%s: %d checks, %d failed\n", FAILS ? "FAIL" : "PASS", CHECKS, FAILS);
     return FAILS ? 1 : 0;
 }
