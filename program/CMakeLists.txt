@@ -575,8 +575,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_storage_failure
     COMMAND ${GZP_PY} ${GZP_T}/storage_failure.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/storage_failure)
   # A flooding peer, an idle loop's timers, listening after the start, SIGPIPE (M1, M4, M5).
+  # Its discovery case (5) needs a chain source: a build without libcurl says so, and that case alone is not run.
+  set(GZP_LIVENESS_NO_CHAIN --no-chain-client)
+  if(TARGET gazpacho_chain_curl)
+    set(GZP_LIVENESS_NO_CHAIN)
+  endif()
   add_test(NAME program_loop_liveness
-    COMMAND ${GZP_PY} ${GZP_T}/liveness.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/liveness)
+    COMMAND ${GZP_PY} ${GZP_T}/liveness.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/liveness
+            ${GZP_LIVENESS_NO_CHAIN})
   # Review B of PR 27: its own tests, copied as written. The start queue under
   # load (4,100 x 200 bytes, the 64-byte overhead), a timer due during a held
   # start, and a restart's timers; an in-process restart with members connected

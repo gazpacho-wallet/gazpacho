@@ -2,7 +2,10 @@
 """program_loop_liveness: the one loop stays responsive (review of PR 27:
 M1, M4, M5, L6).
 
-    python3 -I liveness.py PATH_TO_GAZPACHO_TEST WORK_DIR
+    python3 -I liveness.py PATH_TO_GAZPACHO_TEST WORK_DIR [--no-chain-client]
+
+--no-chain-client: the program was built without libcurl, so it has no chain
+client; case 5 needs one and is not run. CMake gives it only to such a build.
 
   1. Flood: a member pings the host every millisecond (20,000 pings, so at least 20 s) while the
      host has a 100 ms test timer and its own pings every 50 ms. The host's
@@ -151,6 +154,9 @@ class Silent:
 
 def main():
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    if sys.argv[3:] not in ([], ["--no-chain-client"]):
+        sys.exit("usage: liveness.py PATH_TO_GAZPACHO_TEST WORK_DIR [--no-chain-client]")
+    no_chain = sys.argv[3:] == ["--no-chain-client"]
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
@@ -308,37 +314,41 @@ def main():
         check(alive and code == 0, "with its reader gone the host lives on and stops cleanly (exit %s)" % code)
 
         # 5. discovery polling stalled hosts ----------------------------------------
-        stub = signet_stub()
-        d1, d2, own = Silent(), Silent(), Silent()
-        try:
-            dm = Proc("disc-member", [exe, "--data-dir", os.path.join(work, "dm"), "--role", "member", "--name", "dm",
-                                      "--chain-url", "http://127.0.0.1:%d" % stub.server_address[1],
-                                      "--no-interface", "--reconnect-ms", "100", "--test-timer-ms", "100",
-                                      "--connect", "%s@127.0.0.1:%d" % (G1, own.port),
-                                      "--test-disc-builtin", "%s@127.0.0.1:%d" % (G1, d1.port),
-                                      "--test-disc-builtin", "%s@127.0.0.1:%d" % (G2, d2.port)], logs)
-            procs.append(dm)
-            ready = dm.wait_for(r"ready incarnation=1", timeout=60) is not None
-            told = dm.wait_for(r"chain-tip told height=329438", timeout=60) is not None
-            time.sleep(20.0)
-            t1 = time.time()
-            # from the `ready` line on: the built-in hosts are polled right after it
-            lines, times = list(dm.lines), list(dm.times)
-            at = [times[i] for i, l in enumerate(lines[:len(times)]) if "ready incarnation=1" in l][:1]
-            fires = at + [times[i] for i, l in enumerate(lines[:len(times)])
-                          if "test-timer fired" in l and at and at[0] <= times[i] <= t1]
-            gaps = [b - a for a, b in zip(fires, fires[1:])]
-            check(ready and told, "the member starts and its chain source tells it a tip")
-            check(len(d1.conns) >= 1 and len(d2.conns) >= 1,
-                  "discovery polls both hosts (%d and %d connections)" % (len(d1.conns), len(d2.conns)))
-            check(len(fires) >= 100 and (max(gaps) if gaps else 9) < 2.0,
-                  "polling stalled hosts never holds the loop: from its start the 100 ms timer fired %d times, largest "
-                  "gap %.2f s" % (len(fires) - 1, max(gaps) if gaps else -1))
-            dm.stop()
-        finally:
-            stub.shutdown()
-            for x in (d1, d2, own):
-                x.close()
+        if no_chain:
+            # a build without libcurl has no chain client (the program runs with --no-chain only)
+            print("skip 5: this build has no chain client (--no-chain-client)")
+        else:
+            stub = signet_stub()
+            d1, d2, own = Silent(), Silent(), Silent()
+            try:
+                dm = Proc("disc-member", [exe, "--data-dir", os.path.join(work, "dm"), "--role", "member", "--name", "dm",
+                                          "--chain-url", "http://127.0.0.1:%d" % stub.server_address[1],
+                                          "--no-interface", "--reconnect-ms", "100", "--test-timer-ms", "100",
+                                          "--connect", "%s@127.0.0.1:%d" % (G1, own.port),
+                                          "--test-disc-builtin", "%s@127.0.0.1:%d" % (G1, d1.port),
+                                          "--test-disc-builtin", "%s@127.0.0.1:%d" % (G2, d2.port)], logs)
+                procs.append(dm)
+                ready = dm.wait_for(r"ready incarnation=1", timeout=60) is not None
+                told = dm.wait_for(r"chain-tip told height=329438", timeout=60) is not None
+                time.sleep(20.0)
+                t1 = time.time()
+                # from the `ready` line on: the built-in hosts are polled right after it
+                lines, times = list(dm.lines), list(dm.times)
+                at = [times[i] for i, l in enumerate(lines[:len(times)]) if "ready incarnation=1" in l][:1]
+                fires = at + [times[i] for i, l in enumerate(lines[:len(times)])
+                              if "test-timer fired" in l and at and at[0] <= times[i] <= t1]
+                gaps = [b - a for a, b in zip(fires, fires[1:])]
+                check(ready and told, "the member starts and its chain source tells it a tip")
+                check(len(d1.conns) >= 1 and len(d2.conns) >= 1,
+                      "discovery polls both hosts (%d and %d connections)" % (len(d1.conns), len(d2.conns)))
+                check(len(fires) >= 100 and (max(gaps) if gaps else 9) < 2.0,
+                      "polling stalled hosts never holds the loop: from its start the 100 ms timer fired %d times, largest "
+                      "gap %.2f s" % (len(fires) - 1, max(gaps) if gaps else -1))
+                dm.stop()
+            finally:
+                stub.shutdown()
+                for x in (d1, d2, own):
+                    x.close()
     finally:
         kill_all(procs)
     return check.result("loop liveness", logs)
