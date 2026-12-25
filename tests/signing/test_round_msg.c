@@ -712,7 +712,31 @@ static void test_tx_reader_survivors(void)
             if (gz_sign_tx_parse(tx, cut, &t)) { printf("  a prefix of %zu of %zu bytes was parsed\n", cut, n); refused = 0; }
         for (size_t cut = 0; cut < ns; cut++)
             if (gz_sign_tx_parse(sw, cut, &t)) { printf("  a prefix of %zu of %zu bytes (witness) was parsed\n", cut, ns); refused = 0; }
-        CHECK(refused);   /* Kills core/signing/sign_tx.c:85 >=->> */ /* Kills core/signing/sign_tx.c:85 return 0;->return 1; */
+        CHECK(refused);
+    }
+
+    /* A cut exactly where a compact size begins, with the bytes after the cut crafted (in a proposal they are the
+     * next record, the host's to choose): ff, then 2^64 - 13. Read past the end, that length would carry the
+     * position round to 4 bytes before the end, so that the transaction looked whole. Refused: a compact size
+     * is never read at the end. For the readers of any input, at the last output's script length; for
+     * gz_sign_tx_parse, at the witness item's length. */
+    {
+        static const uint8_t wrap[9] = {0xff, 0xf3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+        size_t one[1] = {34}, cut;
+        n = tx_legacy(tx, 1, 3, 1, amt, one);
+        cut = 4 + 1 + 36 + 1 + 3 + 4 + 1 + 8;                        /* the output's script length */
+        CHECK(tx[cut] == 34 && gz_sign_tx_find_output(tx, n, 0, &a, &script, &sl) == 1);   /* the control */
+        memcpy(tx + cut, wrap, sizeof wrap);
+        CHECK(gz_sign_tx_find_output(tx, cut, 0, &a, &script, &sl) == 0);   /* Kills core/signing/sign_tx.c:85 >=->> */
+        CHECK(gz_sign_tx_inputs(tx, cut, ins, 4) == -1 && gz_sign_tx_n_inputs(tx, cut) == -1);
+        n = tx_legacy(tx + 2, 1, 0, 1, amt, one);
+        memmove(tx, tx + 2, 4); tx[4] = 0; tx[5] = 1;                 /* marker and flag */
+        n += 2;
+        cut = n - 4;                                                 /* the lock time's place: the witness */
+        tx[cut] = 1; tx[cut + 1] = 32; fill(tx + cut + 2, 32, 0x77); memset(tx + cut + 34, 0, 4);
+        CHECK(gz_sign_tx_parse(tx, cut + 38, &t) && t.witness_len == 32);   /* the control */
+        memcpy(tx + cut + 1, wrap, sizeof wrap);
+        CHECK(gz_sign_tx_parse(tx, cut + 1, &t) == 0);                /* Kills core/signing/sign_tx.c:85 >=->> */
     }
 }
 
