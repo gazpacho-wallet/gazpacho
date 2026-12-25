@@ -36,7 +36,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 
 ## Totals
 
-420 survivors on main; dead-code 2, equivalent 88, killed 154, memory-only 1, memory-tested 26, open 147, unreachable 2
+420 survivors on main; dead-code 2, equivalent 95, killed 171, memory-tested 28, open 122, unreachable 2
 
 ## Still to run
 
@@ -248,7 +248,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 196 | signing.c:2795 | `<` → `<=` | kept_message | 12-18,12-21,12-24 | open | proposed for the owner (see the PR body) |
 | 197 | signing.c:2799 | `<` → `<=` | kept_message | 12-18 | open |  |
 | 198 | signing.c:2805 | delete statement | kept_message | 12-18 | open |  |
-| 199 | signing.c:2807 | delete statement | kept_message | 12-18 | open |  |
+| 199 | signing.c:2807 | delete statement | kept_message | 12-18 | killed | test_signing_wb test_sv_walks_past_count: the kept_message control (one kept message listed, em.st GZ_OK) |
 | 200 | signing.c:2809 | delete statement | kept_message | 12-18,12-21,12-24 | equivalent | pending holds only a public copy of a kept round here and every user clears it before filling it (2787) |
 | 201 | signing.c:2826 | `\|\|` → `&&` | host_begin | 12-18,12-21,12-24 | open |  |
 | 202 | signing.c:2840 | delete statement | host_begin | 12-18 | open |  |
@@ -403,18 +403,18 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 351 | sign_tx.c:51 | `<` → `<=` | gz_sign_sha256_write | 12-18,12-21 | equivalent | at 64 - at == len both arms take len bytes |
 | 352 | sign_tx.c:63 | `<` → `<=` | gz_sign_sha256_done | 12-18,12-21 | memory-tested | test_round_msg (ASan+UBSan build): runtime error: shift exponent -8 is negative |
 | 353 | sign_tx.c:85 | `>=` → `>` | varint | here | killed | test_round_msg test_tx_reader_survivors: a cut at a compact size with crafted bytes after it is refused |
-| 354 | sign_tx.c:85 | `return 0;` → `return 1;` | varint | here | memory-only | at the end it answers 1 with the value unchanged and the position not moved; every caller's next step then needs bytes (a bound of 4, 8 or 36, a script length > 0, or the final len - at == 4), so the transaction is refused as before; the only difference is reading a stale (n_out: unset) value, visible to MSan only |
-| 355 | sign_tx.c:89 | `<` → `<=` | varint | 12-18 | open |  |
-| 356 | sign_tx.c:89 | `return 0;` → `return 1;` | varint | 12-18 | open |  |
+| 354 | sign_tx.c:85 | `return 0;` → `return 1;` | varint | here | memory-tested | test_round_msg under clang MSan (mutation build): use-of-uninitialized-value in tx_scan (sign_tx.c:233), the unset count read at a compact size that ends the buffer |
+| 355 | sign_tx.c:89 | `<` → `<=` | varint | 12-18 | equivalent | refuses only a compact size ending exactly at the end; every caller then needs at least the 4-byte lock time (the final len - at == 4, or 235, 241), so the original refuses too |
+| 356 | sign_tx.c:89 | `return 0;` → `return 1;` | varint | 12-18 | killed | test_round_msg test_tx_reader_survivors: the last script length opened as ff with only the lock time after it refused by parse, find_output and inputs |
 | 357 | sign_tx.c:101 | `<` → `<=` | gz_sign_tx_parse | 12-18,12-21,12-24 | equivalent | a 10-byte transaction cannot hold one input and one output: refused at line 108 either way |
-| 358 | sign_tx.c:108 | `<` → `<=` | gz_sign_tx_parse | 12-18 | open |  |
+| 358 | sign_tx.c:108 | `<` → `<=` | gz_sign_tx_parse | 12-18 | equivalent | refuses only exactly 41 bytes left after the input count = outpoint, empty script and sequence with no output count: the output count's varint refuses either way |
 | 359 | sign_tx.c:108 | `+ 1` → `- 1` | gz_sign_tx_parse | 12-18,12-21 | equivalent | the 36+1+4 bound is re-checked by varint (at < len) and the 4-byte sequence check at line 110: same refusals |
 | 360 | sign_tx.c:110 | `<` → `<=` | gz_sign_tx_parse | 12-18,12-21 | equivalent | exactly 4 bytes left = the sequence and nothing after: the output count's varint refuses at line 113 either way |
 | 361 | sign_tx.c:116 | `<` → `<=` | gz_sign_tx_parse | 12-18,12-21 | equivalent | exactly 8 bytes left = an amount and no script length: varint refuses at line 118 either way |
 | 362 | sign_tx.c:118 | `>` → `>=` | gz_sign_tx_parse | 12-18,12-21,12-24 | equivalent | a script taking every byte left leaves no lock time: refused at line 128 (or 116/123) either way |
 | 363 | sign_tx.c:123 | `\|\|` → `&&` | gz_sign_tx_parse | here | killed | test_round_msg test_tx_reader_survivors: a witness count other than 1 is refused |
-| 364 | sign_tx.c:124 | `>` → `>=` | gz_sign_tx_parse | 12-18 | open |  |
-| 365 | sign_tx.c:124 | `\|\|` → `&&` | gz_sign_tx_parse | 12-18 | open |  |
+| 364 | sign_tx.c:124 | `>` → `>=` | gz_sign_tx_parse | 12-18 | equivalent | refuses only a witness item taking every byte left, which leaves no lock time: refused by line 128 either way |
+| 365 | sign_tx.c:124 | `\|\|` → `&&` | gz_sign_tx_parse | 12-18 | killed | test_round_msg test_tx_reader_survivors: a non-minimal witness item length (fd 2000) refused |
 | 366 | sign_tx.c:159 | `<` → `<=` | gz_sign_tx_sighash | here | memory-tested | test_round_msg under ASan+UBSan: "shift exponent 64 is too large" at sign_tx.c:159 (every sighash computes it) |
 | 367 | sign_tx.c:196 | `\|\|` → `&&` | gz_sign_tx_verify | here | killed | test_round_msg test_signed_tx_survivors: a signed spend with a byte before its lock time is refused |
 | 368 | sign_tx.c:197 | `\|\|` → `&&` | gz_sign_tx_verify | 12-18 | killed | test_round_msg test_signed_tx_survivors: a spend signed over a digest committing to a script of another witness version or push length is not verified |
@@ -425,45 +425,45 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 373 | sign_tx.c:209 | `<` → `<=` | gz_sign_tx_output | 12-18,12-21 | memory-tested | test_round_msg (ASan+UBSan build): runtime error: shift exponent 64 is too large for 64-bit type 'long unsigned int' |
 | 374 | sign_tx.c:211 | `\|\|` → `&&` | gz_sign_tx_output | here | equivalent | every caller (signing.c check_def, signer/rebuild.c) passes gz_sign_tx_parse's own result: parse read these same compact sizes minimally and bounded each script by the end its loop stopped at (outputs_end), so neither check can fail here |
 | 375 | sign_tx.c:211 | `return 0;` → `return 1;` | gz_sign_tx_output | here | equivalent | as 211 `\|\|`: for gz_sign_tx_parse's own result (every caller's) the condition before it is never true |
-| 376 | sign_tx.c:227 | `<` → `<=` | tx_scan | 12-18 | open |  |
-| 377 | sign_tx.c:227 | `>` → `>=` | tx_scan | 12-18 | open |  |
+| 376 | sign_tx.c:227 | `<` → `<=` | tx_scan | 12-18 | equivalent | refuses only a transaction of exactly 10 bytes, and the smallest legacy transaction the reader can take is 60 (4 + 1 + 41 + 1 + 9 + 4) |
+| 377 | sign_tx.c:227 | `>` → `>=` | tx_scan | 12-18 | killed | test_round_msg: a legacy transaction of exactly 100,000 bytes is read (test_tx_reader_survivors, test_tx_scan_survivors) |
 | 378 | sign_tx.c:227 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: 100,001-byte transaction refused, 100,000 read |
 | 379 | sign_tx.c:227 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: a witness-serialised funding transaction is refused |
 | 380 | sign_tx.c:228 | `>` → `>=` | tx_scan | 12-18,12-21,12-24 | equivalent | n == len inputs cannot fit (each input is at least 41 bytes): refused at line 230 either way |
 | 381 | sign_tx.c:228 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal input count refused |
 | 382 | sign_tx.c:228 | `return 0;` → `return 1;` | tx_scan | here | killed | test_round_msg test_tx_reader_survivors: non-minimal input count refused |
-| 383 | sign_tx.c:230 | `<` → `<=` | tx_scan | here | open |  |
-| 384 | sign_tx.c:230 | `return 0;` → `return 1;` | tx_scan | here | open |  |
-| 385 | sign_tx.c:233 | `>` → `>=` | tx_scan | 12-18 | open |  |
-| 386 | sign_tx.c:233 | `\|\|` → `&&` | tx_scan | 12-18 | open |  |
-| 387 | sign_tx.c:233 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
+| 383 | sign_tx.c:230 | `<` → `<=` | tx_scan | here | equivalent | refuses only an input with exactly 36 bytes left; the original then reads the script length at the end, where varint refuses (85) |
+| 384 | sign_tx.c:230 | `return 0;` → `return 1;` | tx_scan | here | killed | test_round_msg test_tx_scan_survivors: every proper prefix refused by both legacy readers |
+| 385 | sign_tx.c:233 | `>` → `>=` | tx_scan | 12-18 | equivalent | refuses only an input script reaching exactly the end; the original then needs the 4-byte sequence (235) and refuses |
+| 386 | sign_tx.c:233 | `\|\|` → `&&` | tx_scan | 12-18 | killed | test_round_msg test_tx_scan_survivors: an input script length as a non-minimal compact size is refused |
+| 387 | sign_tx.c:233 | `return 0;` → `return 1;` | tx_scan | 12-18 | killed | test_round_msg test_tx_scan_survivors: every proper prefix refused |
 | 388 | sign_tx.c:234 | delete statement | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: an input with a script (legacy spend) read past whole |
 | 389 | sign_tx.c:235 | `<` → `<=` | tx_scan | 12-18,12-21,12-24 | equivalent | exactly 4 bytes left = the sequence and nothing after: refused at line 230 or 238 either way |
 | 390 | sign_tx.c:235 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: cut after an input's script refused |
-| 391 | sign_tx.c:241 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
-| 392 | sign_tx.c:242 | `<` → `<=` | tx_scan | 12-18 | open |  |
-| 393 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | open |  |
+| 391 | sign_tx.c:241 | `return 0;` → `return 1;` | tx_scan | 12-18 | killed | test_round_msg test_tx_scan_survivors: a cut inside an output's amount is refused |
+| 392 | sign_tx.c:242 | `<` → `<=` | tx_scan | 12-18 | memory-tested | test_round_msg under ASan+UBSan: "shift exponent 64 is too large" at sign_tx.c:242 |
+| 393 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | equivalent | refuses only a script taking every byte left, which leaves no lock time: the final len - at == 4 refuses either way |
 | 394 | sign_tx.c:244 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal script length refused |
 | 395 | sign_tx.c:244 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: non-minimal / overlong script length refused |
 | 396 | sign_tx.c:307 | `<` → `<=` | gz_sign_decode | 12-18,12-21 | memory-tested | test_round_msg, the 256-entry nonce list under ASan+UBSan: the decoder's entry table is not written past its 256 places |
 | 397 | sign_tx.c:311 | `==` → `!=` | gz_sign_decode | 12-18,12-21,12-24 | equivalent | gz_rmsg_partial_sigs_decode and gz_rmsg_tier_result_decode are the same function (list68, round_msg.c:411-412) |
 | 398 | round_msg.c:31 | `return 0;` → `return 1;` | gz_rmsg_header | 12-18,12-21 | killed | test_round_msg test_codec_survivors: header writer one byte short returns 0 |
-| 399 | round_msg.c:62 | `<=` → `<` | bigsize_read | 12-18 | open |  |
-| 400 | round_msg.c:73 | delete statement | bigsize_put | 12-18 | open |  |
-| 401 | round_msg.c:82 | `<=` → `<` | gz_rmsg_reserve | 12-18 | open |  |
+| 399 | round_msg.c:62 | `<=` → `<` | bigsize_read | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: 0xffff in the five-byte BigSize refused (E_BIGSIZE), 0x10001 read |
+| 400 | round_msg.c:73 | delete statement | bigsize_put | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: a type of 2^32 written as ff + eight bytes big-endian |
+| 401 | round_msg.c:82 | `<=` → `<` | gz_rmsg_reserve | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: the writer refuses a type equal to the last |
 | 402 | round_msg.c:85 | `<` → `<=` | gz_rmsg_reserve | 12-18,12-21 | killed | test_round_msg test_codec_survivors: empty record filling the room exactly fits |
-| 403 | round_msg.c:191 | `return 0;` → `return 1;` | distribution_ok | 12-18 | open |  |
+| 403 | round_msg.c:191 | `return 0;` → `return 1;` | distribution_ok | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: a distribution with 8 bytes after its one output refused by the encoder |
 | 404 | round_msg.c:197 | `>` → `>=` | distribution_ok | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: encoder refuses a distribution with no output |
 | 405 | round_msg.c:259 | delete statement | gz_rmsg_propose_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: decoded proposal carries the distribution (p.distribution) |
 | 406 | round_msg.c:260 | delete statement | gz_rmsg_propose_decode | 12-18,12-21 | equivalent | m (and so m->p) is zeroed at round_msg.c:205 before any field is set |
-| 407 | round_msg.c:293 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 408 | round_msg.c:293 | `return 0;` → `return 1;` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 407 | round_msg.c:293 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: encode(NULL) answers 0 (the mutant reads through NULL and crashes) |
+| 408 | round_msg.c:293 | `return 0;` → `return 1;` | gz_rmsg_propose_encode | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: each missing argument encodes nothing (0) |
 | 409 | round_msg.c:297 | `>` → `>=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: 1,000 close amounts encode, 1,001 do not |
 | 410 | round_msg.c:297 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: zero close amounts refused |
-| 411 | round_msg.c:298 | `>` → `>=` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 412 | round_msg.c:298 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 411 | round_msg.c:298 | `>` → `>=` | gz_rmsg_propose_encode | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: close answers of exactly 1,000,000 bytes encoded, 1,000,001 not |
+| 412 | round_msg.c:298 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: close answers length without bytes refused (the mutant copies from NULL and crashes) |
 | 413 | round_msg.c:301 | `>` → `>=` | gz_rmsg_propose_encode | 12-21,12-24 | equivalent | n_slot_kinds > 1000 is dominated by n_slot_kinds > GZ_RMSG_MAX_PARTICIPANTS - 1 = 64 on line 300 (a redundant clause) |
-| 414 | round_msg.c:322 | `<` → `<=` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 414 | round_msg.c:322 | `<` → `<=` | gz_rmsg_propose_encode | 12-18 | killed | test_round_msg test_rmsg_edge_survivors: with the room ending after the participants record, nothing is written past the room |
 | 415 | round_msg.c:327 | `<` → `<=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | memory-tested | test_round_msg (ASan+UBSan build): runtime error: index 8 out of bounds for type 'uint32_t [8]' |
 | 416 | round_msg.c:366 | delete statement | gz_rmsg_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: a refused round_nonces leaves an empty view |
 | 417 | round_msg.c:387 | `>` → `>=` | gz_rmsg_all_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: an item of 1,001 signers is read |
