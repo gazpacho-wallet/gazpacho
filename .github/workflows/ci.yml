@@ -149,7 +149,9 @@ jobs:
     # 14.4 minutes of tests each, 28.6 minutes a job on a slow runner with the
     # build, and the tests the pending pull requests add put them at 32.4 (65 %
     # of 50; alarm at 70 %). Three are 25.3 (26.1 with those). The shard
-    # "serial" (valgrind_signing alone, 33.5) is one test and stays.
+    # "serial" held valgrind_signing alone (33.5); since 2026-12-25 it holds
+    # its parts, valgrind_signing_<section> (CMakeLists.txt), which run four at
+    # a time.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -181,15 +183,16 @@ jobs:
         # Sharded by tools/ctest-shard.py by measured time
         # (tools/ctest-weights-gcc-off.json, refreshed with
         # tools/ctest-weights.py), a fixture's tests kept together (ctest adds
-        # a fixture's setup to any run that needs it), valgrind_signing alone
-        # (RUN_SERIAL, up to 17.6 min) in the shard "serial" of the build
-        # without sanitizers. --cost-data gives ctest the weights, so it starts
+        # a fixture's setup to any run that needs it), the parts of
+        # valgrind_signing (valgrind_signing_<section>, up to 17.6 min in one
+        # piece before 2026-12-25) in the shard "serial" of the build without
+        # sanitizers. --cost-data gives ctest the weights, so it starts
         # the longest tests first. The job "build shards cover every test
         # once" checks the lists.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 3 --serial '^valgrind_signing$' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 3 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-off.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
@@ -197,7 +200,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-gcc-off.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config gcc-off --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -356,7 +367,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 5 --serial '^valgrind_signing$' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 5 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-on.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
@@ -364,7 +375,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-gcc-on.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config gcc-on --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -476,7 +495,17 @@ jobs:
           echo "ctest -R '$TESTS' -E '^valgrind_' -LE slow:"
           ctest --test-dir build -N -LE slow -R "$TESTS" -E '^valgrind_' | sed -n 's/^ *Test *#[0-9]*: //p' | tr '\n' ' '; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" \
-            -R "$TESTS" -E '^valgrind_' --no-tests=error
+            -R "$TESTS" -E '^valgrind_' --no-tests=error --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-CONFIG.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        env:
+          CONFIG: ${{ matrix.config }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config "$CONFIG" --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -742,7 +771,7 @@ jobs:
   # merge-queue run 51446791675, tests 40.6 of it), plain up to 36.9 (pull
   # request) and 34.5 (queue). tools/ctest-shard.py --plan: about 15 minutes of
   # tests a shard for ASan+UBSan (22.5 planned for a slow runner, plus a build
-  # of up to 9.5) and 16 for plain (exit_mutants alone is 15.4; 24 planned,
+  # of up to 9.5) and 16 for plain (exit_mutants alone was 15.4, six parts since 2026-12-25; 24 planned,
   # plus up to 3.9 of build): about 32 and 28 minutes a job. Limit unchanged.
   clang-plain-shard:
     name: clang (plain, shard ${{ matrix.shard }})
@@ -782,7 +811,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-clang-plain.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config clang-plain --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: The journal's layout tags against the base branch
         # spec/journal.md 9.5 (JOURNAL-STEP1 D-jstep1-5): a struct the journal saves as bytes changed its tag only
         # with a decoder of the old layout, or with the layout-break label and a linked owner decision. Every
@@ -796,13 +833,14 @@ jobs:
           python3 -I tools/check-layout-tags.py --base-ref "origin/$BASE" --cc clang-18 \
             -I build/_deps/secp256k1-zkp-src/include
       - name: The exit mutation list ran here
-        # The MSan build no longer defines exit_mutants (core/exit/CMakeLists.txt);
+        # The MSan build no longer defines exit_mutants_* (core/exit/CMakeLists.txt);
         # this un-instrumented build, with "build (OFF)", is where it must run.
         # The shards' lists (checked in "clang (plain)") show it ran in one.
         if: matrix.shard == 1
         run: |
-          ctest --test-dir build -N -R '^exit_mutants$' | grep -q 'Total Tests: 1$' ||
-            { echo "::error::exit_mutants missing from the clang plain build"; exit 1; }
+          # six parts since 2026-12-25 (core/exit/CMakeLists.txt, GZ_EXIT_MUTANT_PARTS)
+          ctest --test-dir build -N -R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: 6$' ||
+            { echo "::error::exit_mutants_1 to _6 missing from the clang plain build"; exit 1; }
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -863,7 +901,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-clang-asan.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config clang-asan --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -302,26 +302,50 @@ add_executable(test_signing tests/signing/test_signing.c)
 target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # One CTest test per section, so they run in parallel and each stays inside
-# CI's per-test limit.
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2)
-  add_test(NAME signing_${section} COMMAND test_signing ${section})
+# CI's per-test limit; the two longest ("model" and "errors") as their two
+# halves (model-1 and model-2, errors-1 and errors-2: tests/signing/test_signing.c
+# runs the whole section for its own name, a half for these). In one piece,
+# signing_route_errors took 483 s and signing_route_model 390 s of their 600
+# in the gcc ASan+UBSan build (tools/ctest-weights-gcc-on.json), and
+# signing_port_errors 756 s of 900 under MemorySanitizer
+# (tools/msan-weights.json). The test name is the section's with "_" for "-"
+# (signing_errors_1). tests/tools/test_signing_sections.py checks this list
+# against the program's sections.
+# errors-2 is test_many_rounds alone: 1,000 rounds in one harness, one after
+# another (the identifiers it must keep refusing grow with every round), so
+# it cannot be split; it is nearly all of "errors" (128 of 133 s natively,
+# 2026-12-25). Its own limit, GZ_SIGNING_ERRORS_2_TIMEOUT, is set from the
+# measurement: "errors" in one piece took up to 483 s (gcc ASan+UBSan,
+# signing_route_errors) and 756 s (MemorySanitizer, signing_port_errors), so
+# at 1,500 s (ctest's own default) errors-2 stays under about 50 % of its
+# limit everywhere; errors-1 keeps the jobs' 600 s.
+set(GZ_SIGNING_SECTIONS blocks decoders golden model-1 model-2 faults honest t1 crashes restores errors-1 errors-2 g1 g2)
+set(GZ_SIGNING_ERRORS_2_TIMEOUT 1500)
+foreach(section ${GZ_SIGNING_SECTIONS})
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_${tname} COMMAND test_signing ${section})
 endforeach()
+set_tests_properties(signing_errors_2 PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
 # DG-2 (docs/notes/diag-explain.md 6.4, DG-T24 for the signing engine): the
 # same sections with explanations on. The golden digests and every assertion
 # must hold unchanged, and every step keeps the invariants of 6.3.
-foreach(section golden model faults honest t1 crashes restores errors g1 g2)
-  add_test(NAME signing_${section}_explained COMMAND test_signing ${section})
-  set_tests_properties(signing_${section}_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
+foreach(section golden model-1 model-2 faults honest t1 crashes restores errors-1 errors-2 g1 g2)
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_${tname}_explained COMMAND test_signing ${section})
+  set_tests_properties(signing_${tname}_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 endforeach()
+set_tests_properties(signing_errors_2_explained PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
 # The same engine tests on the engine's signer port (S1-A A1a part 2): every nonce and signature behind the
 # port, made by the signer's stand-in (gazpacho_signer_sign_standin), with no key hook at all.
 add_executable(test_signing_port tests/signing/test_signing.c)
 target_compile_definitions(test_signing_port PRIVATE W_SIGNER_PORT)
 target_link_libraries(test_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
-  add_test(NAME signing_port_${section} COMMAND test_signing_port ${section})
+foreach(section ${GZ_SIGNING_SECTIONS} port)
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_port_${tname} COMMAND test_signing_port ${section})
 endforeach()
+set_tests_properties(signing_port_errors_2 PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
 # Routing by purpose (close_on_keys, INTERIM until A1b, D-s1a1b-13; rebuilt_ack_on_keys, INTERIM until A4,
 # D-s1a1b-19): the port and the key hook both set, as the node sets them; every creation round signs through the
 # port, but for the ack of a round rebuilt after its partials, which goes to the key hook. Every section, as the
@@ -330,9 +354,11 @@ add_executable(test_signing_route tests/signing/test_signing.c)
 target_compile_definitions(test_signing_route PRIVATE W_SIGNER_PORT W_ROUTE)
 target_link_libraries(test_signing_route PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing_route PRIVATE ${GZ_NEW_CODE_WARNINGS})
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
-  add_test(NAME signing_route_${section} COMMAND test_signing_route ${section})
+foreach(section ${GZ_SIGNING_SECTIONS} port)
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_route_${tname} COMMAND test_signing_route ${section})
 endforeach()
+set_tests_properties(signing_route_errors_2 PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
 # The engine at 65 participants (Slice 2b piece 2: SIGNING-64.md 8.1, E-64's participants, E-65): 65 engines
 # of about 12 MB each in one process, so not under valgrind with test_signing's sections.
@@ -410,14 +436,26 @@ if(GZ_VALGRIND AND GZ_VALGRIND_TESTS AND NOT GZ_SANITIZE)
   endforeach()
   add_test(NAME valgrind_sim_seeds COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_sim_seeds> 20 300 1 0)
   add_test(NAME valgrind_sim_profile_3 COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_sim_seeds> 10 200 1 3)
-  add_test(NAME valgrind_signing COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signing> tiny)
-  # Alone: about 450 s on a CI runner by itself, and over its 600 s limit when
-  # ctest -j runs three other tests beside it (docs/notes/ci.md, tests in
-  # parallel). The other valgrind_ tests take under a minute each and run
-  # beside the rest.
-  # test_signing under valgrind took 411 s and then over 600 s on CI's runners (#66):
-  # its own limit, above the jobs' --timeout 600.
-  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE TIMEOUT 1200)
+  # test_signing's tiny sets, one test per section (and per half of the two
+  # long ones), as signing_<section>: in one piece (valgrind_signing, every
+  # section in one process, RUN_SERIAL with its own 1,200 s limit) it took up
+  # to 1,059 s, 88 % of that limit (tools/ctest-weights-gcc-off.json, the
+  # merge-queue runs to 2026-12-24), and reached 1,200 s on a builder's
+  # machine. The sections are independent (each is its own CTest test in every
+  # other build), so together the parts run exactly what it ran. By the
+  # sections' shares of their memcheck times in the valgrind shards
+  # (tools/valgrind-weights.json: errors 46 % of the whole, golden 17 %) and
+  # the native tiny runs (errors-1 8.9 s, errors-2 6.0 s, 2026-12-25), the
+  # longest parts are errors-1 (about 285 s by itself) and golden and errors-2
+  # (about 180 and 200 s): under about half the jobs' 600 s alone, more beside
+  # three others, so the two errors parts keep the 1,200 s limit the whole had
+  # (about 25 % and 17 %); every other part keeps the jobs' 600 s. ci.yml runs
+  # them, four at a time, in the gcc build's shard "serial".
+  foreach(section ${GZ_SIGNING_SECTIONS})
+    string(REPLACE "-" "_" tname "${section}")
+    add_test(NAME valgrind_signing_${tname} COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signing> ${section} tiny)
+  endforeach()
+  set_tests_properties(valgrind_signing_errors_1 valgrind_signing_errors_2 PROPERTIES TIMEOUT 1200)
   add_test(NAME valgrind_round_msg COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_round_msg>)
 endif()
 
@@ -645,6 +683,16 @@ if(Python3_FOUND)
   # within its greedy bound and spreading the program tests' port lock, each build's weights wired to ci.yml at
   # its matrix's shard count and within 70% of the job's limit; a stand-in ctest, nothing built
   add_test(NAME ctest_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ctest_shards.py)
+  # A test's time in a CI run against its own limit and its weight (tools/check-test-times.py, run by ci.yml
+  # after every sharded ctest run): over 80 % fails, over 60 % or twice the weight warns, the exception file is
+  # checked and empty; nothing built
+  add_test(NAME check_test_times COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_test_times.py)
+  # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _6): every mutant in exactly one part,
+  # by its name alone; nothing built
+  add_test(NAME exit_mutant_parts COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_exit_mutant_parts.py)
+  # GZ_SIGNING_SECTIONS against test_signing's sections and parts: every section registered once, whole or as
+  # its halves
+  add_test(NAME signing_sections COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signing_sections.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
