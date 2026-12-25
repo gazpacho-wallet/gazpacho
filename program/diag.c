@@ -116,7 +116,7 @@ gzd_state_t gzd_state(void) { return (gzd_state_t)atomic_load(&W.state); }
 const uint8_t *gzd_run_id(void) { return R.run; }
 
 /* ---- making entries ------------------------------------------------------------ */
-#ifndef GZP_DIAG_OUT
+#ifndef GZD_OFF_CONSTANT_
 int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
 {
     if (!atomic_load_explicit(&R.on, memory_order_acquire) || (unsigned)type >= GZD_T__COUNT)
@@ -1487,6 +1487,15 @@ static void *writer_main(void *arg)
     (void)arg;
     for (;;) {
         int stop = 0;
+        /* A test flush (gzd_test_flush) covers every entry made and every key
+         * given before it was asked: both are read here, before this pass's
+         * requests and take, and the flush is answered only once the take has
+         * passed the ring position read with it. Read after the take, a flush
+         * asked while this pass was between its take and that read was
+         * answered with the caller's entries still in the ring, and an export
+         * made next found none of them on disk. */
+        uint64_t fr = atomic_load(&W.flush_req);
+        uint64_t fr_pos = atomic_load(&R.enq) & POS_MASK;
         handle_requests(&stop);
         int took = 0;
         if (!atomic_load(&W.stall)) {
@@ -1513,8 +1522,7 @@ static void *writer_main(void *arg)
             W.unsynced = 0;
             W.last_sync = now;
         }
-        uint64_t fr = atomic_load(&W.flush_req);
-        if (!took && fr != atomic_load(&W.flush_done)) {
+        if (fr != atomic_load(&W.flush_done) && R.deq >= fr_pos) {
             frame_flush();
             if (W.seg_fd >= 0 && fdatasync(W.seg_fd))
                 writer_fail("sync");
@@ -1877,7 +1885,11 @@ int gzd_erase(const char *data_dir)
 #ifndef GZ_DIAG_DEFAULT_ON
 #error "GZ_DIAG_DEFAULT_ON must be set by the build (CMake option GZ_DIAG_DEFAULT_ON)"
 #endif
-int gzp_diag_build_default(void) { return GZ_DIAG_DEFAULT_ON ? 1 : 0; }
+int gzp_diag_build_default(void)
+{
+    GZD_HOOK_SCOPE(); /* the same compiled out */
+    return GZ_DIAG_DEFAULT_ON ? 1 : 0;
+}
 int gzp_diag_default_on(const char *network)
 {
     /* Never on mainnet, whatever the option (B-L8): only the test networks

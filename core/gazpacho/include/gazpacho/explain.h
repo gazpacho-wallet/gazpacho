@@ -145,9 +145,9 @@ void gz_x_removed(struct gz_action_list *out, size_t index, uint16_t drop_rule);
  *   1 a visited point of an explained area with no record of its own;
  *   2 an action with no `acted` record, or one added at a decision point of
  *     an explained area with GZ_RULE_NONE, the legacy label or an unknown rule;
- *   4 a gate's `passed` with `ran` not its registered count;
+ *   4 a gate's `passed` with `ran` not its registered count (any area);
  *   6 an `acted` row behind a gate with no `passed` of that gate (ran equal
- *     to registered) in the same step and scope.
+ *     to registered) in the same step and scope (any area).
  * Invariant 3 (state changes against the view) is the composite's. */
 int gz_x_check(const struct gz_action_list *out, size_t from, const uint16_t *explained, size_t n_explained);
 

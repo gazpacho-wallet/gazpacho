@@ -1,0 +1,108 @@
+# Discovery, piece 1 (core/discovery): deliberate faults, run by tools/mutate-discovery.py.
+# NAME <tab> FILE <tab> OLD <tab> NEW [<tab> N]; \n is a newline. Each names its killing
+# assertion in tests/discovery/test_listing.c ("Kills NAME") or is triaged below.
+disc-bigsize-minimal	core/discovery/listing.c	(w == 2 && x < 0xfd) ||	(w == 2 && x < 0x01) ||
+disc-trunc-len	core/discovery/listing.c	if (len > r->n - r->at) return GZ_DISC_E_TRUNCATED;	if (len > r->n - r->at + 1) return GZ_DISC_E_TRUNCATED;
+disc-order-listing	core/discovery/listing.c	if (!first && rec.type <= last) return GZ_DISC_E_ORDER;\n        if (seen & (1u << 7)) return GZ_DISC_E_AFTER_SIG;   /* 240	if (!first && rec.type < last) return GZ_DISC_E_ORDER;\n        if (seen & (1u << 7)) return GZ_DISC_E_AFTER_SIG;   /* 240
+disc-after-sig	core/discovery/listing.c	if (seen & (1u << 7)) return GZ_DISC_E_AFTER_SIG;   /* 240 must be the last record */	if (0) return GZ_DISC_E_AFTER_SIG;
+disc-after-sig-w	core/discovery/listing.c	        if (seen & (1u << 7)) return GZ_DISC_E_AFTER_SIG;\n	        if (0) return GZ_DISC_E_AFTER_SIG;\n
+disc-too-long	core/discovery/listing.c	if (n > GZ_DISC_LISTING_MAX) return GZ_DISC_E_TOO_LONG;	if (n > GZ_DISC_LISTING_MAX + 1) return GZ_DISC_E_TOO_LONG;
+disc-too-long-w	core/discovery/listing.c	if (n > GZ_DISC_WITHDRAWAL_MAX) return GZ_DISC_E_TOO_LONG;	if (n > GZ_DISC_WITHDRAWAL_MAX + 1) return GZ_DISC_E_TOO_LONG;
+disc-missing	core/discovery/listing.c	if ((seen & 0x9eu) != 0x9eu)	if ((seen & 0x1eu) != 0x1eu)
+disc-missing-w	core/discovery/listing.c	if ((seen & 0x8eu) != 0x8eu)	if ((seen & 0x0eu) != 0x0eu)
+disc-outer-len	core/discovery/listing.c	if (rec.len < 1 || rec.len > GZ_TERMS_OUTER_MAX) return GZ_DISC_E_LENGTH;	if (rec.len > GZ_TERMS_OUTER_MAX + 1) return GZ_DISC_E_LENGTH;
+disc-unknown-even	core/discovery/listing.c	            if (rec.type % 2 == 0) return GZ_DISC_E_UNKNOWN_EVEN;\n            out->n_unknown_odd++;\n        }\n    }\n    if ((seen & 0x9eu)	            out->n_unknown_odd++;\n        }\n    }\n    if ((seen & 0x9eu)
+disc-anchor-kind	core/discovery/listing.c	else if (seen == (1u << 1)) out->kind	else if (seen & (1u << 1)) out->kind
+disc-anchor-len0	core/discovery/listing.c	if (n == 0) return GZ_DISC_E_LENGTH;	if (0) return GZ_DISC_E_LENGTH;
+disc-anchor-max	core/discovery/listing.c	if (n > GZ_DISC_ANCHOR_MAX) return GZ_DISC_E_TOO_LONG;	if (n > GZ_DISC_ANCHOR_MAX + 1) return GZ_DISC_E_TOO_LONG;
+disc-wd-id-len	core/discovery/listing.c	            if (rec.len != 32) return GZ_DISC_E_LENGTH;	            if (rec.len < 32) return GZ_DISC_E_LENGTH;
+disc-digest-span	core/discovery/listing.c	tagged("gazpacho/listing", b, sig_at, out->listing_digest);	tagged("gazpacho/listing", b, n, out->listing_digest);
+disc-classify	core/discovery/listing.c	&& l.outer_len > 32) return GZ_DISC_REC_LISTING;	&& l.outer_len >= 32) return GZ_DISC_REC_LISTING;
+disc-allowance-quarter	core/discovery/listing.c	if (unit == 0 || value < unit / 4) return 0;	if (unit == 0 || value <= unit / 4) return 0;
+disc-allowance-cap	core/discovery/listing.c	return k > GZ_DISC_HOST_CAP ? GZ_DISC_HOST_CAP : (uint32_t)k;	return (uint32_t)k;
+disc-allowance-floor	core/discovery/listing.c	if (k < 1) k = 1;	if (k < 1) k = 0;
+disc-l2-outer	core/discovery/listing.c	if (gz_terms_decode_outer(l->outer, l->outer_len, &ctx->policy, &o) != GZ_TERMS_OK) return GZ_DISC_E_OUTER;	if (gz_terms_parse_outer(l->outer, l->outer_len, &o) != GZ_TERMS_OK) return GZ_DISC_E_OUTER;
+disc-l2-chain	core/discovery/listing.c	if (memcmp(o.chain, ctx->chain, 32) != 0) return GZ_DISC_E_CHAIN;	if (0) return GZ_DISC_E_CHAIN;
+disc-l2-point	core/discovery/listing.c	if (!point_ok(ctx->crypto, o.host_key)) return GZ_DISC_E_OUTER;	if (0) return GZ_DISC_E_OUTER;
+disc-l2-circle	core/discovery/listing.c	if (o.profile == 4) return GZ_DISC_E_CIRCLE;	if (o.profile == 5) return GZ_DISC_E_CIRCLE;
+disc-l3-hostkey	core/discovery/listing.c	if (memcmp(l->host_key, o.host_key, 33) != 0) return GZ_DISC_E_HOST_KEY;	if (0) return GZ_DISC_E_HOST_KEY;
+disc-l3-sig	core/discovery/listing.c	if (!verify(ctx->crypto, l->listing_digest, l->host_key, l->sig)) return GZ_DISC_E_SIG;	if (0) return GZ_DISC_E_SIG;
+disc-l4-ahead	core/discovery/listing.c	if (l->start_height > (uint64_t)tip + GZ_DISC_AHEAD) return GZ_DISC_E_AHEAD;	if (l->start_height > (uint64_t)tip + GZ_DISC_AHEAD + 1) return GZ_DISC_E_AHEAD;
+disc-l4-order	core/discovery/listing.c	if (l->expiry_height < l->start_height ||	if (0 ||
+disc-l4-lifetime	core/discovery/listing.c	l->expiry_height > (uint64_t)l->start_height + GZ_DISC_LIFETIME_MAX)	l->expiry_height > (uint64_t)l->start_height + GZ_DISC_LIFETIME_MAX + 1)
+disc-l4-expired	core/discovery/listing.c	if (tip >= l->expiry_height) return GZ_DISC_E_EXPIRED;	if (tip > l->expiry_height) return GZ_DISC_E_EXPIRED;
+disc-l4-deadline	core/discovery/listing.c	if (now >= o.deadline) return GZ_DISC_E_DEADLINE;	if (now > o.deadline) return GZ_DISC_E_DEADLINE;
+disc-l5-missing	core/discovery/listing.c	if (carrier == GZ_DISC_NOSTR) return GZ_DISC_E_ANCHOR_MISSING;	if (0) return GZ_DISC_E_ANCHOR_MISSING;
+disc-l5-channel	core/discovery/listing.c	if (carrier != GZ_DISC_DIRECT) return GZ_DISC_E_ANCHOR_KIND;	if (carrier == GZ_DISC_STORE) return GZ_DISC_E_ANCHOR_KIND;
+disc-l5-coin	core/discovery/listing.c	        if (e != GZ_DISC_OK) return e;\n    }	        (void)e;\n    }
+disc-a1-until	core/discovery/listing.c	if (a->valid_until < expiry || a->valid_until <= tip)	if (a->valid_until + 1 < expiry || a->valid_until <= tip)
+disc-a1-until-tip	core/discovery/listing.c	|| a->valid_until <= tip) return GZ_DISC_E_ANCHOR_UNTIL;	|| a->valid_until < tip) return GZ_DISC_E_ANCHOR_UNTIL;
+disc-a1-unknown	core/discovery/listing.c	ctx->chain_view->coin(ctx->chain_view->ctx, a->outpoint, &coin) != 1)	ctx->chain_view->coin(ctx->chain_view->ctx, a->outpoint, &coin) < 0)
+disc-a1-script	core/discovery/listing.c	if (coin.script_len != 34 || coin.script[0] != 0x51 || coin.script[1] != 0x20) return GZ_DISC_E_ANCHOR_SCRIPT;	if (coin.script_len != 34) return GZ_DISC_E_ANCHOR_SCRIPT;
+disc-a1-sig	core/discovery/listing.c	if (!verify(ctx->crypto, dg, q, a->coin_sig)) return GZ_DISC_E_ANCHOR_SIG;	if (0) return GZ_DISC_E_ANCHOR_SIG;
+disc-a1-statement	core/discovery/listing.c	gz_disc_anchor_digest(ctx->chain, host_key, a->outpoint, a->valid_until, dg);	gz_disc_anchor_digest(ctx->chain, host_key, a->outpoint, a->valid_until + 1, dg);
+disc-a1-spent	core/discovery/listing.c	if (coin.spent) return GZ_DISC_E_ANCHOR_SPENT;	if (0) return GZ_DISC_E_ANCHOR_SPENT;
+disc-a1-conf	core/discovery/listing.c	if (coin.confirmations < GZ_DISC_MIN_CONF) return GZ_DISC_E_ANCHOR_CONF;	if (coin.confirmations < GZ_DISC_MIN_CONF - 1) return GZ_DISC_E_ANCHOR_CONF;
+disc-w1-point	core/discovery/listing.c	if (!point_ok(ctx->crypto, out->host_key)) return GZ_DISC_E_HOST_KEY;	if (0) return GZ_DISC_E_HOST_KEY;
+disc-w1-sig	core/discovery/listing.c	if (!verify(ctx->crypto, out->digest, out->host_key, out->sig)) return GZ_DISC_E_SIG;	if (0) return GZ_DISC_E_SIG;
+disc-w1-ahead	core/discovery/listing.c	if (out->withdrawn_height > (uint64_t)tip + GZ_DISC_AHEAD) return GZ_DISC_E_AHEAD;	if (out->withdrawn_height > (uint64_t)tip + GZ_DISC_AHEAD + 1) return GZ_DISC_E_AHEAD;
+disc-build-verify	core/discovery/listing.c	if (!verify(crypto, l.listing_digest, l.host_key, sig)) return GZ_DISC_E_SIG_IN;	if (0) return GZ_DISC_E_SIG_IN;
+disc-build-verify-w	core/discovery/listing.c	if (!verify(crypto, w.digest, w.host_key, sig)) return GZ_DISC_E_SIG_IN;	if (0) return GZ_DISC_E_SIG_IN;
+disc-build-verify-anchor	core/discovery/listing.c	if (!verify(crypto, dg, key, coin_sig)) return GZ_DISC_E_SIG_IN;	if (0) return GZ_DISC_E_SIG_IN;
+disc-build-room	core/discovery/listing.c	if (!at || cap - at < 66 || at + 66 > GZ_DISC_LISTING_MAX) return GZ_DISC_E_ARGUMENT;	if (!at || cap - at < 65 || at + 66 > GZ_DISC_LISTING_MAX) return GZ_DISC_E_ARGUMENT;
+disc-build-lifetime	core/discovery/listing.c	in->expiry_height > (uint64_t)in->start_height + GZ_DISC_LIFETIME_MAX)	in->expiry_height > (uint64_t)in->start_height + GZ_DISC_LIFETIME_MAX + 1)
+disc-build-circle	core/discovery/listing.c	!= GZ_TERMS_OK || o.profile == 4) return GZ_DISC_E_ARGUMENT;	!= GZ_TERMS_OK) return GZ_DISC_E_ARGUMENT;
+disc-build-anchor	core/discovery/listing.c	if (in->anchor && (in->anchor_len > GZ_DISC_ANCHOR_MAX || gz_disc_anchor_parse(in->anchor, in->anchor_len, &a) != GZ_DISC_OK))	if (in->anchor && in->anchor_len > GZ_DISC_ANCHOR_MAX + 1)
+disc-build-wd-point	core/discovery/listing.c	if (!point_ok(crypto, host_key)) return GZ_DISC_E_ARGUMENT;	if (0) return GZ_DISC_E_ARGUMENT;
+disc-put-room	core/discovery/listing.c	if (len > 0xffff || cap < at || cap - at < hl + len) return 0;	if (len > 0xffff || cap < at || cap - at + 1 < hl + len) return 0;
+disc-init-signet	core/discovery/reader.c	if (memcmp(ctx->chain, gz_terms_signet(), 32) != 0) return GZ_DISC_E_CHAIN;	if (0) return GZ_DISC_E_CHAIN;
+disc-w2-forget	core/discovery/reader.c	if ((uint64_t)tip >= (uint64_t)r->tombs[i].withdrawn_height + GZ_DISC_WD_KEEP) drop_tomb(r, i);	if ((uint64_t)tip > (uint64_t)r->tombs[i].withdrawn_height + GZ_DISC_WD_KEEP) drop_tomb(r, i);
+disc-w2-keep	core/discovery/reader.c	if ((uint64_t)tip >= (uint64_t)r->tombs[i].withdrawn_height + GZ_DISC_WD_KEEP) drop_tomb(r, i);	if ((uint64_t)tip + 1 >= (uint64_t)r->tombs[i].withdrawn_height + GZ_DISC_WD_KEEP) drop_tomb(r, i);
+disc-w2-past	core/discovery/reader.c	if ((uint64_t)tip >= (uint64_t)w.withdrawn_height + GZ_DISC_WD_KEEP) return GZ_DISC_OK;	if ((uint64_t)tip + 1 >= (uint64_t)w.withdrawn_height + GZ_DISC_WD_KEEP) return GZ_DISC_OK;
+disc-w2-later	core/discovery/reader.c	if (w.withdrawn_height > t->withdrawn_height) t->withdrawn_height = w.withdrawn_height;	t->withdrawn_height = w.withdrawn_height;
+disc-w3-first	core/discovery/reader.c	if (withdrawn_hides(r, c.l.host_key, c.l.listing_id)) return GZ_DISC_E_WITHDRAWN;	if (0) return GZ_DISC_E_WITHDRAWN;
+disc-w3-drop	core/discovery/reader.c	if (same_lobby(r->listings[i].host_key, r->listings[i].listing_id, w.host_key, w.listing_id)) drop_listing(r, i);\n        else i++;	i++;
+disc-w3-shown	core/discovery/reader.c	if (withdrawn(r, e->host_key, e->listing_id)) keep[i] = 0;	(void)0;
+disc-live-deadline	core/discovery/reader.c	return tip < e->expiry_height && now < e->deadline;	return tip < e->expiry_height;
+disc-same-bytes	core/discovery/reader.c	            h->carriers |= e.carriers;	            h->carriers = e.carriers;
+disc-same-bytes-check	core/discovery/reader.c	                h->checked_height = tip;\n            }\n            return GZ_DISC_OK;	            }\n            return GZ_DISC_OK;
+disc-l6-expiry	core/discovery/reader.c	if (h->expiry_height < e.expiry_height ||	if (h->expiry_height > e.expiry_height ||
+disc-l6-tie	core/discovery/reader.c	memcmp(h->listing_digest, e.listing_digest, 32) < 0))	memcmp(h->listing_digest, e.listing_digest, 32) > 0))
+disc-full-listings	core/discovery/reader.c	    if (r->n_listings == GZ_DISC_READER_LISTINGS) return GZ_DISC_E_FULL;	    if (r->n_listings == GZ_DISC_READER_LISTINGS) r->n_listings--;
+disc-full-dead	core/discovery/reader.c	    if (r->n_listings == GZ_DISC_READER_LISTINGS) drop_dead(r, tip, now);\n	
+disc-full-orphan	core/discovery/reader.c	for (pass = 0; hides && pass < 2 &&	for (pass = 0; pass < 2 &&
+disc-full-hides	core/discovery/reader.c	if (r->tombs[i].hid != pass || host_has_listing(r, r->tombs[i].host_key)) continue;	if (r->tombs[i].hid != pass || !host_has_listing(r, r->tombs[i].host_key)) continue;
+disc-full-oldest	core/discovery/reader.c	r->tombs[i].withdrawn_height < r->tombs[victim].withdrawn_height)	r->tombs[i].withdrawn_height > r->tombs[victim].withdrawn_height)
+disc-a2-recheck	core/discovery/reader.c	if (e->coin && (uint64_t)tip > (uint64_t)e->checked_height + GZ_DISC_RECHECK && recheck(r, e, tip) == 0)	if (e->coin && (uint64_t)tip > (uint64_t)e->checked_height + GZ_DISC_RECHECK + 1 && recheck(r, e, tip) == 0)
+disc-a2-hide	core/discovery/reader.c	if (e->coin && (uint64_t)tip > (uint64_t)e->checked_height + GZ_DISC_RECHECK) keep[i] = 0;	(void)0;
+disc-a2-spent	core/discovery/reader.c	if (coin.spent || coin.confirmations < GZ_DISC_MIN_CONF) return 0;	if (coin.confirmations < GZ_DISC_MIN_CONF) return 0;
+disc-a2-conf	core/discovery/reader.c	if (coin.spent || coin.confirmations < GZ_DISC_MIN_CONF) return 0;	if (coin.spent) return 0;
+disc-a2-until	core/discovery/reader.c	if (e->valid_until <= tip) return 0;	if (e->valid_until < tip) return 0;
+disc-a2-script	core/discovery/reader.c	if (coin.script_len != 34 || coin.script[0] != 0x51 || coin.script[1] != 0x20) return 0;	(void)0;
+disc-a2-value	core/discovery/reader.c	    e->value = coin.value_sat;\n	
+disc-a6	core/discovery/reader.c	                keep[i] = keep[j] = 0;	                (void)0;
+disc-a3-coin	core/discovery/reader.c	cap_groups(r, keep, nostr_coin, same_coin, coin_cap);	(void)coin_cap;
+disc-a3-nostr-only	core/discovery/reader.c	return e->coin && e->carriers == GZ_DISC_NOSTR;	return e->coin && (e->carriers & GZ_DISC_NOSTR);
+disc-a3-min	core/discovery/reader.c	&& r->listings[i].value < v)	&& r->listings[i].value > v)
+disc-a3-zero	core/discovery/reader.c	return gz_disc_allowance(v, GZ_DISC_UNIT_SIGNET);	return gz_disc_allowance(v, GZ_DISC_UNIT_SIGNET) + 1;
+disc-a4-cap	core/discovery/reader.c	cap_groups(r, keep, any_entry, same_host, host_cap);	(void)host_cap;
+disc-a4-rank	core/discovery/reader.c	if (rank >= limit(r, &r->listings[i])) cut[i] = 1;	if (rank > limit(r, &r->listings[i])) cut[i] = 1;
+disc-a5-latest	core/discovery/reader.c	if (a->start_height != b->start_height) return a->start_height > b->start_height;	if (a->start_height != b->start_height) return a->start_height < b->start_height;
+disc-a5-tie	core/discovery/reader.c	    return memcmp(a->listing_id, b->listing_id, 32) < 0;\n}	    return memcmp(a->listing_id, b->listing_id, 32) > 0;\n}
+disc-out-order	core/discovery/reader.c	if (c != 0) return c < 0;	if (c != 0) return c > 0;
+disc-out-cap	core/discovery/reader.c	for (i = 0; i < n && i < cap; i++) out[i] = r->listings[order[i]];	for (i = 0; i < n; i++) out[i] = r->listings[order[i]];
+disc-ins-host	core/discovery/reader.c	if (cap_at_insert(r, &e, tip, now, same_host, 0, GZ_DISC_HOST_CAP, drop)) return GZ_DISC_E_OVER_CAP;	if (0) return GZ_DISC_E_OVER_CAP;
+disc-ins-coin	core/discovery/reader.c	if (nostr_coin(&e) && cap_at_insert(r, &e, tip, now, same_coin, 1, coin_cap(r, &e), drop))	if (0 && cap_at_insert(r, &e, tip, now, same_coin, 1, coin_cap(r, &e), drop))
+disc-ins-rank	core/discovery/reader.c	if (rank >= lim) return 1;	if (rank > lim) return 1;
+disc-ins-drop	core/discovery/reader.c	if (hr >= lim) mark[i] = 1;	if (hr > lim) mark[i] = 1;
+disc-ins-drop-apply	core/discovery/reader.c	            if (drop[i]) drop_listing(r, i);	            if (drop[i]) (void)0;
+disc-ins-live	core/discovery/reader.c	if (!live(h, tip, now) || !same(h, e) || (coin_group && !nostr_coin(h))) continue;\n        if (before(h, e)) rank++;	if (!same(h, e) || (coin_group && !nostr_coin(h))) continue;\n        if (before(h, e)) rank++;
+disc-ins-coin-group	core/discovery/reader.c	if (!live(h, tip, now) || !same(h, e) || (coin_group && !nostr_coin(h))) continue;\n        if (before(h, e)) rank++;	if (!live(h, tip, now) || !same(h, e)) continue;\n        if (before(h, e)) rank++;
+disc-ins-direct	core/discovery/reader.c	if (r->n_listings == GZ_DISC_READER_LISTINGS && carrier == GZ_DISC_DIRECT) {	if (r->n_listings == GZ_DISC_READER_LISTINGS && carrier == GZ_DISC_STORE) {
+disc-ins-victim	core/discovery/reader.c	hc > vc ||	hc < vc ||
+disc-ins-skip-direct	core/discovery/reader.c	if (r->listings[i].carriers & GZ_DISC_DIRECT) continue;	(void)0;
+disc-l6-dead	core/discovery/reader.c	if (!live(h, tip, now)) {\n            *h = e;	if (0) {\n            *h = e;
+disc-tomb-hid	core/discovery/reader.c	if (r->tombs[i].hid != pass ||	if (0 ||
+disc-tomb-hid-set	core/discovery/reader.c	r->tombs[r->n_tombs].hid = (uint8_t)hides;	r->tombs[r->n_tombs].hid = 0;
+disc-tomb-hid-refused	core/discovery/reader.c	            r->tombs[i].hid = 1;	            (void)0;
+# equivalent disc-a2-until: A1 accepts a coin only with valid_until at least the listing's expiry_height, and the reader drops a listing once the tip reaches its expiry (drop_dead, before any re-check), so a re-checked coin always has valid_until above the tip; the line stays as a guard
