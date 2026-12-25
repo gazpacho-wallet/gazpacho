@@ -17,6 +17,7 @@
  *                   each capacity + (budget - capacities) / n, remainder to
  *                   the first member, budget = funding - fee - anchor
  * Pure like the rest of the core: no allocation, no I/O. */
+#include "gazpacho/autospend.h"
 #include "gazpacho/tree.h"
 #include "internal.h"
 
@@ -187,6 +188,7 @@ static gz_payout_err_t solo_payouts(const gz_tree_t *t, gz_payouts_t *out)
         out->capacity[m] = n->out_amount[o];
     }
     p = next(out);
+    GZ_AX_LABEL(DISTRIBUTION);   /* spec/safety-rule.md 3b: the solo tree's distribution (S-A refuses to sign it) */
     p->kind = GZ_PAYOUT_DISTRIBUTION;
     spends(p, t, -1, 0);
     signers_key(p, t->funding_internal, NULL);
@@ -235,6 +237,7 @@ static gz_payout_err_t solo_payouts(const gz_tree_t *t, gz_payouts_t *out)
 
 gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate, gz_payouts_t *out)
 {
+    GZ_AX_LABEL(PAYOUT);   /* spec/safety-rule.md 3b: AX family PAYOUT, created here */
     uint32_t i, j, o, m;
     gz_payout_err_t e;
     gz_payout_t *p;
@@ -260,6 +263,7 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
         out->capacity[m] = s->out_amount[0];
     }
     /* The distribution transaction, on the funding output. */
+    GZ_AX_LABEL(DISTRIBUTION);   /* spec/safety-rule.md 3b and 3b.1: AX family DISTRIBUTION, created here */
     p = next(out);
     p->kind = GZ_PAYOUT_DISTRIBUTION;
     spends(p, t, -1, 0);

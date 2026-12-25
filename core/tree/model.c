@@ -37,6 +37,7 @@
  * import does not write: check_import rebuilds the import's bytes top-down
  * before comparing (gz_tree_import_compare, checks.c).
  */
+#include "gazpacho/autospend.h"
 #include "gazpacho/tree.h"
 #include "internal.h"
 
@@ -368,6 +369,7 @@ static void serialise(gz_tree_node_t *n)
 
 gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto_t *cr, gz_tree_t *t)
 {
+    GZ_AX_LABEL(TREE);   /* spec/safety-rule.md 3b: AX family TREE, created here */
     bld_t b;
     uint8_t depths[GZ_TREE_MAX_MEMBERS], D = 0, out_key[32];
     uint32_t i;

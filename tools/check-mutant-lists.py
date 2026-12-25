@@ -32,7 +32,12 @@ the check reads every line exactly as the runner will. Then:
      comments, or only in a test another runner runs, fails here.
 
 Also: a tracked *mutants*.txt file no runner reads fails (its mutants would
-never run). Exits 1 on any problem, with every problem printed as
+never run). And every object library core/exit/CMakeLists.txt names in
+exit_mutants.cfg is built by deep-checks.py's exit preparation (its target,
+or the test program of the same name without "_obj", is in TOOLS["exit"]
+["prep"]): an object left out is not built there, so every mutant linked
+with it ends "no-link" and fails the shard (the xso4-* group, test_exit_solo,
+left out when the solo tree's payout procedure was added). Exits 1 on any problem, with every problem printed as
 "PROBLEM <tool> <name>: <file:line>: <why>". Standard library only.
 
 What this cannot see: whether a mutant is really killed. Neither a new
@@ -85,7 +90,8 @@ NEAR = re.compile(r"^# (?:(?:equivalent|untested) [A-Za-z0-9][\w.+-]*(?:\s|$)|su
 # runner not named reads none. Checked against the runner on every run: the
 # names its loader returns as triaged must be exactly the names of the notes
 # of these forms, or the check stops (teach it the runner's new form).
-READS = {"node": ("equivalent", "untested"), "onion": ("equivalent", "untested"), "tree": ("equivalent",),
+READS = {"node": ("equivalent", "untested"), "onion": ("equivalent", "untested"),
+         "discovery": ("equivalent", "untested"), "tree": ("equivalent",),
          "signer": ("equivalent",), "exit": ("survivor",), "funding": ("survivor",), "lock": ("survivor",),
          "lock-program": ("survivor",), "storage": ("equivalent", "untested")}
 # A record of a mutant deliberately not listed (no runner reads it).
@@ -110,7 +116,7 @@ def run_load(tool, mod, src, lst):
     (name, file from SRC, old, new, nth); nth 0: OLD must occur once."""
     path = os.path.join(src, lst)
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        if tool in ("tree", "node", "signer", "onion", "keys"):
+        if tool in ("tree", "node", "signer", "onion", "discovery", "keys"):
             res = mod.load(path)
         elif tool in ("api", "net", "s5s6", "close"):
             res = mod.load(src)
@@ -168,7 +174,7 @@ def runner_apply(tool, mod, src, entry):
         return "OLD and NEW are the same: the mutant changes nothing"
     count = text.count(old)
     why = "OLD occurs %d times in %s%s" % (count, rel, ", occurrence %d wanted" % nth if nth else ", not once")
-    if tool in ("tree", "node", "onion"):
+    if tool in ("tree", "node", "onion", "discovery"):
         return None if mod.replaced(text, old, new, nth)[0] is not None else why
     if tool in ("signer", "lock-program", "tower-chan"):
         return None if mod.apply(text, old, new, nth) is not None else why
@@ -372,6 +378,7 @@ def check(src, base=None):
             tool, len(entries), len(notes), ", %d new" % len(new) if base else "", len(problems) - n0))
     # The named mutants the generating tools keep in their own code.
     problems += named_rules(src, dc, lines)
+    problems += exit_prep(src, dc, lines)
     # Every tracked list file belongs to a runner.
     for p in tracked:
         if is_list_file(p):
@@ -412,6 +419,27 @@ def named_rules(src, dc, lines):
             lines.append("%-14s named mutants: 1 problem" % "lobby")
         except Exception as e:
             out.append(("lobby", "-", "tools/lobby-mutate.py", "cannot read: %s: %s" % (type(e).__name__, e)))
+    return out
+
+
+def exit_prep(src, dc, lines):
+    """Every object library in exit_mutants.cfg is built by the exit shard's preparation."""
+    cml = os.path.join("core", "exit", "CMakeLists.txt")
+    t = dc.TOOLS.get("exit")
+    if not t or not os.path.exists(os.path.join(src, cml)):
+        return []
+    text = open(os.path.join(src, cml), encoding="utf-8").read()
+    m = re.search(r"exit_mutants\.cfg\s+CONTENT\s+\"(.*?)\"\)", text, re.S)
+    if not m:
+        return [("exit", "-", cml, "cannot find the exit_mutants.cfg block")]
+    objs = re.findall(r"\$<TARGET_OBJECTS:([\w.-]+)>", m.group(1))
+    prep = t.get("prep") if isinstance(t.get("prep"), list) else []
+    out = []
+    for o in objs:
+        if o not in prep and not (o.endswith("_obj") and o[:-4] in prep):
+            out.append(("exit", o, cml, "exit_mutants.cfg links %s, but tools/deep-checks.py's exit prep builds "
+                        "neither it nor %s: its mutants end no-link in the deep checks" % (o, o[:-4])))
+    lines.append("%-14s %4d test objects built first, %d problems" % ("exit prep", len(objs), len(out)))
     return out
 
 

@@ -4,6 +4,7 @@
  * built from public data only; the signer signs them
  * (gz_sg_ch_penalties). Built on tentative owner decisions (2026-12-07);
  * to be compared with the owner's final answers. */
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel.h"
 #include "gazpacho/channel_rules.h"
 
@@ -114,6 +115,7 @@ gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *s
                             size_t payout_len, gz_ch_penalty_t *out, uint32_t cap, uint32_t *n,
                             gz_ch_penalty_scratch_t *sc)
 {
+    GZ_AX_LABEL(PENALTY);   /* spec/safety-rule.md 3b: AX family PENALTY, created here */
     gz_ch_script_t delay;
     gz_ch_penalty_t t;
     uint8_t delay_hash[32];

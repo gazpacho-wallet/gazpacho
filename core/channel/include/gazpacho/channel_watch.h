@@ -57,7 +57,9 @@ typedef enum {
     GZ_CHW_OK = 0,
     GZ_CHW_E_ARG,     /* an entry that is not one commitment's penalties, target 0 first */
     GZ_CHW_E_FULL,    /* no room: the caller fails closed before it can happen (gz_chw_room) */
-    GZ_CHW_E_CONFLICT /* number n held already, with other penalties */
+    GZ_CHW_E_CONFLICT, /* number n held already, with other penalties */
+    GZ_CHW_E_FAMILY    /* spec/safety-rule.md 3b (AX-R1): the entry's automatic family is not the penalty
+                          family AX-1, or the register compiled in does not admit it; nothing held */
 } gz_chw_err_t;
 
 typedef struct {
@@ -96,6 +98,14 @@ int gz_chw_room(const gz_chw_file_t *f, uint32_t entries);
  * one commitment, whose txid the entry takes). The same n again with the
  * same penalties is a no-op (a batch loaded twice); with others, refused. */
 gz_chw_err_t gz_chw_add(gz_chw_file_t *f, uint64_t n, const gz_ch_penalty_signed_t *pen, uint32_t count);
+/* gz_chw_add with the entry's automatic family as its label says it
+ * (gazpacho/autospend.h; spec/safety-rule.md 3b): the watch engine holds,
+ * and so broadcasts, only penalties, family AX-1 (GZ_AX_PENALTY), and only
+ * while the register compiled in admits it. Any other label, unknown, 0 or a
+ * planned family, is refused before anything is read or held
+ * (GZ_CHW_E_FAMILY). gz_chw_add is this call with GZ_AX_PENALTY. */
+gz_chw_err_t gz_chw_add_family(gz_chw_file_t *f, uint32_t label, uint64_t n, const gz_ch_penalty_signed_t *pen,
+                               uint32_t count);
 /* The entry for the commitment `txid`, or NULL. */
 const gz_chw_entry_t *gz_chw_find(const gz_chw_file_t *f, const uint8_t txid[32]);
 /* Penalty i's signed bytes (f->pen[i].len of them), or NULL. */
