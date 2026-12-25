@@ -1,0 +1,72 @@
+# Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty wired into the
+# node (core/node/leave.c, the channel part's glue, the channel engine's hold and gz_che_closing). Format:
+# tests/node/mutants.txt. Built on tentative owner decisions (2026-12-07).
+#
+# core/node/leave.c: killed by tests/node/test_node_leave.c (ctest node_leave, hostile_leave).
+lv-dates-no-plan	core/node/leave.c	    if (!f || !f->have_plan || !f->end_height || !f->n_tree) return 0;	    if (!f || !f->end_height || !f->n_tree) return 0;
+lv-dates-plan-a	core/node/leave.c	    if (f->A) k->A = f->A;	    if (f->A) k->A = 6u;
+lv-dates-b	core/node/leave.c	    xk.B = f->B;	    xk.B = 3u;
+lv-dates-m-host	core/node/leave.c	    xk.M_host = f->M_host;	    xk.M_host = 8u;
+lv-give-back-stays-frozen	core/node/leave.c	    gz_xq_abandon(&lv->q);	    (void)lv;
+lv-stake-host-side	core/node/leave.c	    return f->own_sat > 0 || f->host_sat > 0 || f->own_htlcs > 0 || f->host_htlcs > 0;	    return f->own_sat > 0 || f->own_htlcs > 0 || f->host_htlcs > 0;
+lv-in-flight-pending	core/node/leave.c	    return n + (f->pending ? 1u : 0u);	    return n;
+lv-wait-clock-back	core/node/leave.c	    if (f->now_ms < lv->freeze_ms) return k->prefreeze_s;	    if (f->now_ms < lv->freeze_ms) return 0;
+lv-wait-unit	core/node/leave.c	    s = (f->now_ms - lv->freeze_ms) / 1000u;	    s = (f->now_ms - lv->freeze_ms) / 100u;
+lv-wait-restarts	core/node/leave.c	        if (!lv->freeze_on) {	        if (1) {
+lv-ask-no-tip	core/node/leave.c	    if (f->tip == 0) {	    if (0) {
+lv-ask-no-plan	core/node/leave.c	    if (no_plan) {	    if (0) {
+lv-frozen-never	core/node/leave.c	    return !lv || !gz_xq_may_update(&lv->q);	    return !lv;
+lv-send-every-event	core/node/leave.c	    if (lv->sent_on_link) return GZ_LV_SEND_NONE;	    (void)0;
+lv-send-not-live	core/node/leave.c	    r = gz_xq_send(&lv->q, &k, f->tip, f->live ? 1 : 0);	    r = gz_xq_send(&lv->q, &k, f->tip, 1);
+lv-send-no-tip	core/node/leave.c	    if (f->tip == 0) return GZ_LV_SEND_NONE;	    (void)0;
+lv-link-down-keeps	core/node/leave.c	    if (lv) lv->sent_on_link = 0;	    (void)lv;
+lv-reload-t-sent	core/node/leave.c	        lv->q.t_sent = saved->delivered ? saved->t_sent : 0;	        lv->q.t_sent = 0;
+lv-second-answer-wins	core/node/leave.c	        if (by != GZ_LV_SP_NONE && !same && conf == 0) return (gz_xq_end_t)lv->q.end;	        (void)same;
+lv-reorg-keeps-ended	core/node/leave.c	        if (by == GZ_LV_SP_NONE || conf == 0 || !same) lv_reopen(lv);	        if (0) lv_reopen(lv);
+lv-cosigned-never	core/node/leave.c	        s.cosigned = 1;	        s.cosigned = 0;
+lv-revoked-as-answer	core/node/leave.c	        s.secret_held = 1;	        s.cosigned = 1;
+lv-revoked-not-breach	core/node/leave.c	    case GZ_LV_SP_HOST_REVOKED: in->spend.kind = GZ_XD_SPEND_REVOKED; break;	    case GZ_LV_SP_HOST_REVOKED: in->spend.kind = GZ_XD_SPEND_CURRENT; break;
+lv-other-as-current	core/node/leave.c	    default: in->spend.kind = GZ_XD_SPEND_UNEXPLAINED; break;	    default: in->spend.kind = GZ_XD_SPEND_CURRENT; break;
+lv-depth-zero	core/node/leave.c	    in->spend.depth = lv->sp_conf;	    in->spend.depth = 0;
+lv-credit-not-pending	core/node/leave.c	    ch->pending = (uint8_t)(f->pending || crediting);	    ch->pending = (uint8_t)(f->pending);
+lv-own-balance-dropped	core/node/leave.c	    ch->own_msat = f->own_sat * 1000u;	    ch->own_msat = 0;
+lv-host-balance-dropped	core/node/leave.c	    ch->host_msat = f->host_sat * 1000u;	    ch->host_msat = 0;
+lv-own-htlcs-dropped	core/node/leave.c	    ch->own_htlcs = f->own_htlcs;	    ch->own_htlcs = 0;
+lv-host-htlcs-dropped	core/node/leave.c	    ch->host_htlcs = f->host_htlcs;	    ch->host_htlcs = 0;
+lv-restored-dropped	core/node/leave.c	    ch->restored = f->restored;	    ch->restored = 0;
+lv-towers-dropped	core/node/leave.c	    in->n_towers = f->n_towers;	    in->n_towers = 0;
+lv-n-pay-dropped	core/node/leave.c	        in->n_pay = f->n_pay;	        in->n_pay = 0;
+lv-payout-at-e-dropped	core/node/leave.c	    in->payout_at_e = f->wait_value;	    in->payout_at_e = 0;
+lv-factory-ended-credit	core/node/leave.c	    if (f->factory_ended) return GZ_XD_CREDIT_CLOSED;	    (void)0;
+lv-credit-unarmed	core/node/leave.c	    return gz_xd_credit(&ch, &in, f->armed ? 1 : 0);	    return gz_xd_credit(&ch, &in, 1);
+lv-hold-not-frozen	core/node/leave.c	    if (gz_lv_frozen(lv)) h |= GZ_LV_HOLD_NEW;	    (void)0;
+lv-hold-release-off	core/node/leave.c	    if (r != GZ_XD_CREDIT_YES) h |= GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE;	    if (r != GZ_XD_CREDIT_YES) h |= GZ_LV_HOLD_NEW;
+lv-offer-hidden-in-flight	core/node/leave.c	        pf.now_ms = (uint64_t)k.prefreeze_s * 1000u;	        pf.now_ms = 0;
+lv-inside-mempool	core/node/leave.c	    qv.inside = (uint8_t)((lv->sp == GZ_LV_SP_NONE || lv->sp_conf == 0) && !f->factory_ended);	    qv.inside = (uint8_t)(lv->sp == GZ_LV_SP_NONE && !f->factory_ended);
+lv-offer-host-balance	core/node/leave.c	    qv.balance = f->own_sat;	    qv.balance = f->host_sat;
+lv-offer-wait-value	core/node/leave.c	    qv.wait_value = f->wait_value;	    qv.wait_value = 0;
+#
+# core/channel/chan_engine.c: killed by tests/channel/test_channel_limits.c hold() (ctest channel_limits).
+ch-hold-new-off	core/channel/chan_engine.c	    if (e->env.hold & (GZ_CHE_HOLD_NEW | GZ_CHE_HOLD_RELEASE)) u->fail_back = 1;	    if (e->env.hold & GZ_CHE_HOLD_RELEASE) u->fail_back = 1;
+ch-hold-release-new	core/channel/chan_engine.c	    if (e->env.hold & (GZ_CHE_HOLD_NEW | GZ_CHE_HOLD_RELEASE)) u->fail_back = 1;	    if (e->env.hold & GZ_CHE_HOLD_NEW) u->fail_back = 1;
+ch-hold-release-off	core/channel/chan_engine.c	        if (e->env.hold & GZ_CHE_HOLD_RELEASE) a->fail_back = 1;	        if (0) a->fail_back = 1;
+ch-hold-new-blocks-release	core/channel/chan_engine.c	        if (e->env.hold & GZ_CHE_HOLD_RELEASE) a->fail_back = 1;	        if (e->env.hold) a->fail_back = 1;
+ch-closing-host	core/channel/chan_engine.c	    if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;	    if (!e) return GZ_CHE_E_STATE;
+ch-closing-not-stopped	core/channel/chan_engine.c	    e->p.stopped = 1;                                                            /* RULE-CH:CLOSING_STOPS */	    e->p.stopped = 0;
+ch-closing-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */	    (void)0;
+ch-close-waits-reest	core/channel/chan_engine.c	    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH && m->type != GZ_CHE_MSG_CLOSE) return GZ_CHE_E_STATE;	    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH) return GZ_CHE_E_STATE;
+
+# The channel part's glue (core/node/chanpart.c, closeslot.c): the rules are leave.c's and are killed above;
+# these lines carry them into the node and are reached by the program test, not by a node unit test.
+# untested lv-glue-pay-stop: the channel part's payment gate is driven by no node unit test (the rule itself: lv-frozen-* above, test_node_leave); program_close_request step 7 ("frozen: m1 issues no invoice", 409 not_live) is its outcome test. Not run as a mutant on this machine.
+lv-glue-pay-stop	core/node/chanpart.c	    if (gz_lv_frozen(&k->lv)) return "not_live";   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */	    (void)0;
+# untested lv-glue-load-stopped: a journal whose closing entries sit beside a running snapshot is written by no test yet (the writer refuses to write one: RULE-NODE:LV_SAVED_IS_STOPPED); left for the journal fuzzing on CI. Listed so the line is not silently unlisted.
+lv-glue-load-stopped	core/node/chanpart.c	            if (!k->snap.stopped) return GZ_ERR_CORRUPT;                                 /* RULE-NODE:LV_LOAD_STOPPED */	            (void)0;
+# untested lv-glue-entries-stay: a later record without the closing entries is written by no test yet (save_batch appends them to every record once saved); left for the journal fuzzing on CI.
+lv-glue-entries-stay	core/node/chanpart.c	            return GZ_ERR_CORRUPT;                                                       /* RULE-NODE:LV_ENTRIES_STAY */	            (void)0;
+# untested lv-glue-save-first: the carry-out is driven by no node unit test (the order itself: lv-send-* above); program_close_request steps 4 and 5 (the kill after request_saved and after the T_sent record: the restarted member's journal holds the entries, closing=1 with the same t_req) are its outcome tests. Not run as a mutant on this machine.
+lv-glue-save-first	core/node/chanpart.c	        st = save_batch(c, k, 0, &k->e.p, NULL, out);                                   /* RULE-NODE:LV_SAVE_FIRST */	        st = GZ_OK;
+# untested lv-glue-close-not-on-closing: no test yet runs a cooperative close of the factory over a member's closing channel (the factory close's member side is S3-6's wiring); the line only ever makes the member refuse more.
+lv-glue-close-not-on-closing	core/node/closeslot.c	    m->channel_quiet = b->host || !gz_chp_closing(c, b->scope);                      /* RULE-NODE:CLOSE_NOT_ON_CLOSING */	    m->channel_quiet = 1;
+# untested lv-glue-missing-not-spent: the channel part's table of the breach's outputs is driven by no node unit test (the rule itself, missing is not spent: the lv-credit and lv-view entries above), and program_close_request step 10 stops at the breach's first block (credit held back, breach=1); a breach followed output by output through the program is not yet tested.
+lv-glue-missing-not-spent	core/node/chanpart.c	            if (row < 0 && !lv_watched(k, q->prev_txid, q->prev_vout)) continue;        /* RULE-NODE:LV_MISSING_NOT_SPENT */	            if (row < 0) continue;

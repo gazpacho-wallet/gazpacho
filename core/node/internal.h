@@ -386,7 +386,7 @@ typedef struct {
     int gf_raised;                  /* CN-18: gate_failed raised, this run */
     int gf_queued;                  /* CN-18: the leave by the held path queued with the exit slot, this run */
     /* S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3; leave.h): the member's close request (its saved entries are
-     * channel_status field 24) and what the chain view said of the channel output; on a breach, what it said of
+     * channel_status field 26) and what the chain view said of the channel output; on a breach, what it said of
      * each output of the revoked commitment that a penalty of the file spends (kept past the watch's release, so
      * a buried penalty stays buried here) */
     gz_lv_t lv;

@@ -891,8 +891,8 @@ static void dump_money(const gz_record_t *r)
         for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
         printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u stopped=%u", flags, (unsigned long long)e.own_n,
                (unsigned long long)e.own_state.member_balance, (unsigned)e.failed, (unsigned)e.stopped);
-        /* S3-4: the member's closing entries (field 24; exit_request.h), when the record holds them */
-        if (gz_rec_find(r->bytes, 24, &v) == 1) {
+        /* S3-4: the member's closing entries (field 26; exit_request.h), when the record holds them */
+        if (gz_rec_find(r->bytes, 26, &v) == 1) {
             gz_xq_t q;
             if (gz_xq_decode(v.data, v.len, &q))
                 printf(" closing=1 origin=%u t_req=%u delivered=%u t_sent=%u", (unsigned)q.origin, (unsigned)q.t_req,

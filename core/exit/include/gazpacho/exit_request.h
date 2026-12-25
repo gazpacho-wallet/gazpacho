@@ -44,11 +44,12 @@
  * Every date comes from the saved request and the chain view, never from a
  * host message, so it stays right with the host stopped.
  *
- * [MILESTONE-ONLY] MT-82: this core is run only by the regtest driver; the
- * member program does not yet route the person's request, the resend or the
- * close_check answer through it, and the two closing entries are kept by
- * the driver, not in the journal's channel_status record. Real 1.0: the
- * member program's wiring of docs/SLICE-3-PLAN.md 7.2, with S3-4.
+ * [MILESTONE-ONLY] MT-82: since S3-4 the member program routes the person's
+ * request, the resend, the close_check answer and every spend of the channel
+ * output through this core, with the two closing entries in the journal's
+ * channel_status record (core/node/leave.c); a restored wallet's and a failed
+ * channel's own requests have no caller yet. Real 1.0: every origin wired
+ * (docs/SLICE-3-PLAN.md 7.2).
  *
  * Pure core: strict C11, no allocation, no I/O, no writable data. */
 #ifndef GZ_EXIT_REQUEST_H

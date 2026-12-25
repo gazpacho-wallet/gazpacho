@@ -729,8 +729,8 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-15 | owed | | before balances | the tower spec and code; P6u, P6v, P6w; the claim blob and seal (HH-15f) |
 | HH-16 | partial | `test_payment_extpay`, `test_payment_forward` | before balances | Slice 5's external payments through the program; P6x |
 | HH-18 | green | `hostile_hh18_auto_unregistered` | before balances | — (green from its first commit: the register and its refusals land with it) |
-| HH-19 | partial | `hostile_close_request` | before balances | HH-19c's penalty run (S3-T5, S3-7); the member program's wiring of the request (MT-82, S3-4) |
-| HH-20 | partial | `hostile_drain` | before balances | HH-20c's penalty run (S3-T10, S3-7); HH-20e to HH-20l on chain (S3-7); the member program's wiring of the watch duty, towers and spend classification (SLICE-3-PLAN 7.3, S3-4) |
+| HH-19 | partial | `hostile_close_request`, `hostile_leave` | before balances | HH-19c's penalty run (S3-T5, S3-7); through the member program (S3-4, with the program test of the close request and its hostile answers) the wiring is covered but for a restored wallet's and a failed channel's own requests (MT-82) and the host's side (MT-72) |
+| HH-20 | partial | `hostile_drain`, `hostile_leave` | before balances | HH-20c's penalty run (S3-T10, S3-7); HH-20e to HH-20l on chain (S3-7); through the member program (S3-4, with the program test of the close request) the watch duty, the credit hold and the spend classification are wired; the towers come from a test command until the node keeps a tower ledger (SL2-B7) |
 
 ## 6. The unknowns, as experiments
 

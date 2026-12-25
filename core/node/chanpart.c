@@ -1003,9 +1003,10 @@ enum {   /* a channel record's fields (0x00050006 .. 0x00050014) */
     CHF_S4 = 14,
     CHF_SPARSE = 16,     /* gz_che_persist_t, sparse (gazpacho/sparse.h) */
     CHF_SECRET = 22,     /* S3: the counterparty's per-commitment secret for n (W2-0, CH-19's entry) */
-    CHF_CLOSING = 24     /* the member's closing entries, request_saved and request_delivered (exit.md 6.1;
+    CHF_CLOSING = 26     /* the member's closing entries, request_saved and request_delivered (exit.md 6.1;
                           * exit_request.h's gz_xq_encode), in every record of the channel from the request's
-                          * save on (S3-4, docs/SLICE-3-PLAN.md 7.2 rule 1) */
+                          * save on (S3-4, docs/SLICE-3-PLAN.md 7.2 rule 1). 24 is left free: the tests of
+                          * "an even field no build knows" use it (journal_sparse.py, version_watch.py) */
 };
 enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
     PRF_FLAGS = 2,
@@ -2476,7 +2477,7 @@ static size_t cslen(const char *s)
  *
  * The close request and the watch duty of each member channel, from the
  * member's own records, its exit plan and its chain view, never from a host
- * message. The request's two entries are channel_status field 24, saved (the
+ * message. The request's two entries are channel_status field 26, saved (the
  * runner carries the action list out in order, and a failed save stops the
  * node) before the command is answered or close_request leaves. Nothing of
  * the duty is saved: it is derived again at every event. */
@@ -2486,8 +2487,8 @@ _Static_assert(CHP_LV_OUTS <= GZ_XD_MAX_OUTS && GZ_CH_MAX_HTLC <= GZ_XD_MAX_PAY,
 /* A member's channel past its opening: the only kind that asks, holds or shows anything here. */
 static int lv_wired(const chp_chan_t *k)
 {
-    return k->used && k->active && k->role == GZ_CH_SIDE_MEMBER && k->e.p.own_n != GZ_CHE_NONE &&
-           k->e.p.other_n != GZ_CHE_NONE;
+    if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER) return 0;
+    return !(k->e.p.own_n == GZ_CHE_NONE || k->e.p.other_n == GZ_CHE_NONE);
 }
 
 /* 7.3 rule 3: armed only when the penalty file holds every revocation the journal saved (it is rebuilt from the

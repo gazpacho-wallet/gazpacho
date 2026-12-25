@@ -66,20 +66,20 @@ static void leave_dates(void)
     facts(&f);
     CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == FORCE_BY && ab == ASK_BY);
     f.A = 7;   /* the plan's own allowance moves every date: 2000 - 2 - 35 - 8 */
-    CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == 1955u && ab == 1953u);
+    CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == 1955u && ab == 1953u);   /* Kills lv-dates-plan-a. */
     f.A = 6;
     f.n_tree = 3;   /* a shorter path: 2000 - 2 - 24 - 8 */
     CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == 1966u && ab == 1964u);
     f.n_tree = 4;
     f.M_host = 9;
-    CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == 1959u);
+    CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == 1959u);   /* Kills lv-dates-m-host. */
     f.M_host = 8;
     f.B = 4;
-    CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == 1959u);
+    CHECK(gz_lv_dates(&f, &fb, &ab) == 1 && fb == 1959u);   /* Kills lv-dates-b. */
     f.B = 3;
     fb = ab = 7;
     f.have_plan = 0;
-    CHECK(gz_lv_dates(&f, &fb, &ab) == 0 && fb == 7 && ab == 7);
+    CHECK(gz_lv_dates(&f, &fb, &ab) == 0 && fb == 7 && ab == 7);   /* Kills lv-dates-no-plan. */
     f.have_plan = 1;
     f.end_height = 0;
     CHECK(gz_lv_dates(&f, &fb, &ab) == 0);
@@ -103,7 +103,7 @@ static void leave_ask_saves(void)
     CHECK(!gz_lv_frozen(&lv));
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
     CHECK(lv.q.saved == 1 && lv.q.t_req == TIP && lv.q.origin == GZ_XQ_PERSON && !lv.q.delivered);
-    CHECK(gz_lv_frozen(&lv));
+    CHECK(gz_lv_frozen(&lv));   /* Kills lv-frozen-never. */
     CHECK(!gz_lv_waiting(&lv));
     f.tip = TIP + 50;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_HELD);
@@ -142,17 +142,17 @@ static void leave_ask_refused(void)
     f.own_sat = f.host_sat = 0;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_NO_STAKE && !lv.q.saved && !gz_lv_frozen(&lv));
     f.host_sat = 1;   /* a balance on either commitment is a stake */
-    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);   /* Kills lv-stake-host-side. */
     memset(&lv, 0, sizeof lv);
     facts(&f);
     f.close_held = 1;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_CLOSE_HELD && !lv.q.saved && !gz_lv_frozen(&lv));
     facts(&f);
     f.have_plan = 0;   /* no plan, no date: fail closed */
-    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_NO_PLAN && !lv.q.saved && !gz_lv_frozen(&lv));
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_NO_PLAN && !lv.q.saved && !gz_lv_frozen(&lv));   /* Kills lv-ask-no-plan. */
     facts(&f);
     f.tip = 0;
-    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_NO_TIP && !lv.q.saved && !gz_lv_frozen(&lv));
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_NO_TIP && !lv.q.saved && !gz_lv_frozen(&lv));   /* Kills lv-ask-no-tip. */
     CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE);
 }
 
@@ -169,17 +169,17 @@ static void leave_prefreeze(void)
     CHECK(gz_lv_frozen(&lv) && gz_lv_waiting(&lv) && !lv.q.saved);
     CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE);   /* nothing is sent before the save */
     f.now_ms = 5000 + 59999;
-    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_WAIT && !lv.q.saved);
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_WAIT && !lv.q.saved);   /* Kills lv-wait-unit. */
     f.now_ms = 5000 + 60000;
     f.tip = TIP + 2;
-    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);   /* Kills lv-wait-restarts. */
     CHECK(lv.q.saved && lv.q.t_req == TIP + 2 && !gz_lv_waiting(&lv) && gz_lv_frozen(&lv));
 
     /* the payments settle first: saved at once */
     memset(&lv, 0, sizeof lv);
     facts(&f);
     f.pending = 1;
-    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_WAIT);
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_WAIT);   /* Kills lv-in-flight-pending. */
     f.pending = 0;
     f.now_ms = 5000 + 1000;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT && lv.q.t_req == TIP);
@@ -190,7 +190,7 @@ static void leave_prefreeze(void)
     f.host_htlcs = 2;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_WAIT);
     f.now_ms = 4999;
-    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);   /* Kills lv-wait-clock-back. */
 
     /* the wait counts from the FIRST call, whatever the later calls */
     memset(&lv, 0, sizeof lv);
@@ -211,7 +211,7 @@ static void leave_prefreeze(void)
     f.tip = ASK_BY + 1;
     f.now_ms = 5000 + 30000;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_LATE);
-    CHECK(!gz_lv_frozen(&lv) && !gz_lv_waiting(&lv) && !lv.q.saved);
+    CHECK(!gz_lv_frozen(&lv) && !gz_lv_waiting(&lv) && !lv.q.saved);   /* Kills lv-give-back-stays-frozen. */
 }
 
 /* 7.2 rules 1 and 2: the send. Nothing on a connection that is not live;
@@ -226,20 +226,20 @@ static void leave_send(void)
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
     f.live = 0;
     f.tip = TIP + 3;
-    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE && !lv.q.delivered && lv.q.t_sent == 0);   /* S3-T4b */
+    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE && !lv.q.delivered && lv.q.t_sent == 0);   /* S3-T4b */   /* Kills lv-send-not-live. */
     f.live = 1;
     f.tip = 0;
-    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE && !lv.q.delivered);
+    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE && !lv.q.delivered);   /* Kills lv-send-no-tip. */
     f.tip = TIP + 5;
     CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_SAVE_FIRST);
     CHECK(lv.q.delivered == 1 && lv.q.t_sent == TIP + 5 && lv.q.t_req == TIP);
     f.tip = TIP + 6;
-    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE);   /* once per connection */
+    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE);   /* once per connection */   /* Kills lv-send-every-event. */
     gz_lv_link_down(&lv);
     f.live = 0;
     CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE);
     f.live = 1;
-    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NOW && lv.q.t_sent == TIP + 5);
+    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NOW && lv.q.t_sent == TIP + 5);   /* Kills lv-link-down-keeps. */
     CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE);
     gz_lv_link_down(NULL);
     CHECK(gz_lv_send(NULL, &f) == GZ_LV_SEND_NONE && gz_lv_send(&lv, NULL) == GZ_LV_SEND_NONE);
@@ -250,7 +250,7 @@ static void leave_reload(void)
 {
     gz_lv_t lv, back;
     gz_lv_facts_t f;
-    /* K-M1: killed after request_saved, before any send */
+    /* K-M2: killed after request_saved, before any send */
     memset(&lv, 0, sizeof lv);
     facts(&f);
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
@@ -261,14 +261,15 @@ static void leave_reload(void)
     f.tip = TIP + 9;
     CHECK(gz_lv_ask(&back, &f, GZ_XQ_PERSON) == GZ_LV_ASK_HELD && back.q.t_req == TIP);
     CHECK(gz_lv_send(&back, &f) == GZ_LV_SEND_SAVE_FIRST && back.q.t_sent == TIP + 9);
-    /* K-M2, K-M3: killed after request_delivered; sent again on the new connection, T_sent unchanged */
+    /* K-M3: killed after request_delivered; sent again on the new connection, T_sent unchanged */
     lv = back;
     memset(&back, 0, sizeof back);
     gz_lv_reload(&back, &lv.q);
     f.tip = TIP + 20;
-    CHECK(back.q.delivered && back.q.t_sent == TIP + 9 && back.q.t_req == TIP);
+    CHECK(back.q.delivered && back.q.t_sent == TIP + 9 && back.q.t_req == TIP);   /* Kills lv-reload-t-sent. */
     CHECK(gz_lv_send(&back, &f) == GZ_LV_SEND_NOW && back.q.t_sent == TIP + 9);
-    /* a pre-freeze is this run's only: nothing of it comes back */
+    /* K-M1: killed during the pre-freeze wait: it is this run's only, nothing of it comes back, the channel
+     * works again */
     memset(&lv, 0, sizeof lv);
     facts(&f);
     f.own_htlcs = 1;
@@ -285,7 +286,7 @@ static void leave_classify(void)
     gz_lv_facts_t f;
     /* the host commitment the member last co-signed, confirmed: the answer, with the co-signed amounts */
     sent(&lv, &f);
-    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 0, TX_A) == GZ_XQ_END_OPEN && !lv.q.ended);
+    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 0, TX_A) == GZ_XQ_END_OPEN && !lv.q.ended);   /* Kills lv-cosigned-never. */
     CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 1, TX_A) == GZ_XQ_END_ANSWERED);
     CHECK(lv.q.ended && lv.q.end == GZ_XQ_END_ANSWERED && lv.q.end_height == f.tip);
     CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_NONE);
@@ -294,7 +295,7 @@ static void leave_classify(void)
     CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_PREVIOUS, 2, TX_A) == GZ_XQ_END_ANSWERED);
     /* a revoked one: never an answer */
     sent(&lv, &f);
-    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 1, TX_A) == GZ_XQ_END_REVOKED);
+    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 1, TX_A) == GZ_XQ_END_REVOKED);   /* Kills lv-revoked-as-answer. */
     /* its own */
     sent(&lv, &f);
     CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_OWN, 1, TX_A) == GZ_XQ_END_OWN);
@@ -342,18 +343,18 @@ static void leave_unanswered(void)
     f.tip = TIP + 1 + ANSWER + 1;   /* one block later: raised, with both options and their amounts */
     gz_lv_view(&lv, &f, &v);
     CHECK(v.offer.raised == 1 && v.offer.leave_now == 1 && v.offer.wait == 1);
-    CHECK(v.offer.leave_value == BAL && v.offer.wait_value == WAIT_VALUE && v.offer.due == TIP + 1 + ANSWER);
+    CHECK(v.offer.leave_value == BAL && v.offer.wait_value == WAIT_VALUE && v.offer.due == TIP + 1 + ANSWER);   /* Kills lv-offer-wait-value. */
     /* the amounts are the member's own: its own commitment's balance, the payout that applies */
     f.own_sat = 777;
     f.wait_value = 555;
     gz_lv_view(&lv, &f, &v);
-    CHECK(v.offer.leave_value == 777 && v.offer.wait_value == 555);
+    CHECK(v.offer.leave_value == 777 && v.offer.wait_value == 555);   /* Kills lv-offer-host-balance. */
     /* an unconfirmed spend does not take the balance out of the factory; a confirmed one does */
     facts(&f);
     f.tip = TIP + 1 + ANSWER + 1;
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_OTHER, 0, TX_B);
     gz_lv_view(&lv, &f, &v);
-    CHECK(v.offer.raised == 1 && v.offer.leave_now == 1);
+    CHECK(v.offer.raised == 1 && v.offer.leave_now == 1);   /* Kills lv-inside-mempool. */
     /* the answer confirmed: ended, no trigger */
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 1, TX_A);
     gz_lv_view(&lv, &f, &v);
@@ -373,7 +374,7 @@ static void leave_offer(void)
     facts(&f);
     f.own_htlcs = 1;   /* payments in flight do not hide the offer: asking starts the wait */
     gz_lv_view(&lv, &f, &v);
-    CHECK(v.may_ask == 1);
+    CHECK(v.may_ask == 1);   /* Kills lv-offer-hidden-in-flight. */
     CHECK(!gz_lv_frozen(&lv) && !gz_lv_waiting(&lv));   /* looking changes nothing */
     f.tip = ASK_BY + 1;
     gz_lv_view(&lv, &f, &v);
@@ -404,7 +405,7 @@ static void leave_drained(void)
     facts(&f);
     gz_lv_view(&lv, &f, &v);
     CHECK(v.duty_known == 1 && v.duty.drained == 0 && v.duty.penalty_duty == 1);
-    CHECK(v.duty.watch_by == TIP + INTERVAL && v.duty.not_owed == 0 && v.duty.payout_at_e == WAIT_VALUE);
+    CHECK(v.duty.watch_by == TIP + INTERVAL && v.duty.not_owed == 0 && v.duty.payout_at_e == WAIT_VALUE);   /* Kills lv-payout-at-e-dropped. */
     f.own_sat = f.host_sat = 0;   /* paid out, both commitments, nothing on them, nothing under way */
     gz_lv_view(&lv, &f, &v);
     CHECK(v.duty.drained == 1 && v.duty.penalty_duty == 0 && v.duty.watch_by == 0 && v.duty.not_owed == 1);
@@ -412,19 +413,19 @@ static void leave_drained(void)
     /* each fact alone keeps the duty */
     f.own_sat = 1;
     gz_lv_view(&lv, &f, &v);
-    CHECK(!v.duty.drained && v.duty.watch_by == TIP + INTERVAL);
+    CHECK(!v.duty.drained && v.duty.watch_by == TIP + INTERVAL);   /* Kills lv-own-balance-dropped. */
     f.own_sat = 0;
     f.host_sat = 1;
     gz_lv_view(&lv, &f, &v);
-    CHECK(!v.duty.drained && v.duty.penalty_duty);
+    CHECK(!v.duty.drained && v.duty.penalty_duty);   /* Kills lv-host-balance-dropped. */
     f.host_sat = 0;
     f.own_htlcs = 1;
     gz_lv_view(&lv, &f, &v);
-    CHECK(!v.duty.drained);
+    CHECK(!v.duty.drained);   /* Kills lv-own-htlcs-dropped. */
     f.own_htlcs = 0;
     f.host_htlcs = 1;
     gz_lv_view(&lv, &f, &v);
-    CHECK(!v.duty.drained);
+    CHECK(!v.duty.drained);   /* Kills lv-host-htlcs-dropped. */
     f.host_htlcs = 0;
     f.pending = 1;
     gz_lv_view(&lv, &f, &v);
@@ -432,7 +433,7 @@ static void leave_drained(void)
     f.pending = 0;
     f.restored = 1;
     gz_lv_view(&lv, &f, &v);
-    CHECK(!v.duty.drained && v.duty.penalty_duty);
+    CHECK(!v.duty.drained && v.duty.penalty_duty);   /* Kills lv-restored-dropped. */
     f.restored = 0;
     f.interval = 0;   /* the core refuses its input: nothing is known, nothing is dropped */
     gz_lv_view(&lv, &f, &v);
@@ -451,10 +452,10 @@ static void leave_hold(void)
     facts(&f);
     f.own_sat = f.host_sat = 0;   /* drained: the payment offered is the update under way, so the duty is back */
     why = GZ_XD_CREDIT_ARGUMENT;
-    CHECK(gz_lv_hold(&lv, &f, &why) == 0 && why == GZ_XD_CREDIT_YES);
+    CHECK(gz_lv_hold(&lv, &f, &why) == 0 && why == GZ_XD_CREDIT_YES);   /* Kills lv-credit-not-pending. */
     CHECK(gz_lv_credit(&lv, &f) == GZ_XD_CREDIT_YES);
     f.armed = 0;
-    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_UNARMED);
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_UNARMED);   /* Kills lv-credit-unarmed. Kills lv-hold-release-off. */
     f.armed = 1;
     /* towers: needs one working tower of two; one that acknowledged every blob */
     memset(tw, 0, sizeof tw);
@@ -464,7 +465,7 @@ static void leave_hold(void)
     tw[0].retain_until = TIP + 1000;
     f.towers = tw;
     f.n_towers = 1;
-    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_NO_TOWER);
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_NO_TOWER);   /* Kills lv-towers-dropped. */
     tw[1].counts = 1;
     tw[1].blobs = 3;
     tw[1].acked = 3;
@@ -476,7 +477,7 @@ static void leave_hold(void)
     f.towers = NULL;
     f.n_towers = 0;
     f.factory_ended = 1;
-    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSED);
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSED);   /* Kills lv-factory-ended-credit. */
     f.factory_ended = 0;
     /* a spend of the channel output, buried or not: no credit */
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 0, TX_A);
@@ -487,7 +488,7 @@ static void leave_hold(void)
     facts(&f);
     f.own_htlcs = 1;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_WAIT);
-    CHECK(gz_lv_hold(&lv, &f, &why) == GZ_LV_HOLD_NEW && why == GZ_XD_CREDIT_YES);
+    CHECK(gz_lv_hold(&lv, &f, &why) == GZ_LV_HOLD_NEW && why == GZ_XD_CREDIT_YES);   /* Kills lv-hold-not-frozen. */
     f.own_htlcs = 0;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
     CHECK(gz_lv_hold(&lv, &f, NULL) == GZ_LV_HOLD_NEW);
@@ -510,7 +511,7 @@ static void leave_duty_ends(void)
     CHECK(v.duty.penalty_duty == 1 && v.duty.closed == 1 && v.duty.watch_by != 0);
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 6, TX_A);
     gz_lv_view(&lv, &f, &v);
-    CHECK(v.duty.penalty_duty == 0 && v.duty.watch_by == 0);
+    CHECK(v.duty.penalty_duty == 0 && v.duty.watch_by == 0);   /* Kills lv-depth-zero. */
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 2, TX_A);
     gz_lv_view(&lv, &f, &v);
     CHECK(v.duty.penalty_duty == 1);
@@ -523,7 +524,7 @@ static void leave_duty_ends(void)
     f.outs = outs;
     f.n_outs = 0;   /* none of its outputs in the chain view yet: missing, never spent */
     gz_lv_view(&lv, &f, &v);
-    CHECK(v.duty.breach == 1 && v.duty.penalty_duty == 1 && v.duty.missing == 2 && v.duty.owed == 2);
+    CHECK(v.duty.breach == 1 && v.duty.penalty_duty == 1 && v.duty.missing == 2 && v.duty.owed == 2);   /* Kills lv-revoked-not-breach. Kills lv-n-pay-dropped. */
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 50, TX_B);
     memset(outs, 0, sizeof outs);
     outs[0].role = GZ_XD_ROLE_TO_LOCAL;
@@ -544,7 +545,7 @@ static void leave_duty_ends(void)
     /* something else spent the channel output: escalate, every duty stays */
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_OTHER, 100, TX_A);
     gz_lv_view(&lv, &f, &v);
-    CHECK(v.duty.penalty_duty == 1 && v.duty.escalate == 1);
+    CHECK(v.duty.penalty_duty == 1 && v.duty.escalate == 1);   /* Kills lv-other-as-current. */
 }
 
 /* ---- the hostile cases (THREAT-MODEL-2 HH-19, HH-20, through the wiring) ---- */
@@ -603,7 +604,7 @@ static void hostile_answers_twice(void)
     gz_lv_facts_t f;
     sent(&lv, &f);
     CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 1, TX_A) == GZ_XQ_END_ANSWERED);
-    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 0, TX_B) == GZ_XQ_END_ANSWERED);
+    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 0, TX_B) == GZ_XQ_END_ANSWERED);   /* Kills lv-second-answer-wins. */
     CHECK(lv.q.end == GZ_XQ_END_ANSWERED && lv.sp == GZ_LV_SP_HOST_CURRENT && memcmp(lv.sp_txid, TX_A, 32) == 0);
     CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_OTHER, 0, TX_B) == GZ_XQ_END_ANSWERED);
     CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 3, TX_A) == GZ_XQ_END_ANSWERED && lv.sp_conf == 3);
@@ -631,7 +632,7 @@ static void hostile_reorg(void)
     gz_lv_view_t v;
     sent(&lv, &f);
     CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 2, TX_A) == GZ_XQ_END_ANSWERED);
-    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_NONE, 0, NULL) == GZ_XQ_END_OPEN);
+    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_NONE, 0, NULL) == GZ_XQ_END_OPEN);   /* Kills lv-reorg-keeps-ended. */
     CHECK(!lv.q.ended && lv.q.saved && lv.q.t_req == TIP && lv.q.t_sent == TIP + 1 && gz_lv_frozen(&lv));
     f.tip = TIP + 2 + ANSWER;
     gz_lv_view(&lv, &f, &v);

@@ -187,6 +187,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_leave": {
+   "command": [
+    "${BUILD}/test_node_leave",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_never_fund": {
    "command": [
     "${PYTHON}",

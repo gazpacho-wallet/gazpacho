@@ -19,15 +19,18 @@ view's fields, logged when they change) and from its journal.
      watch_interval.
   3. S3-T6: m3 asks at close_ask_by + 1: refused, nothing saved, nothing
      sent, its channel works again. At close_ask_by it would be offered.
-  4. S3-T4b, K-M1: the host is down. m1 asks: saved (T_req), not sent, no
+  4. S3-T4b, S3-T7 K-M2: the host is down. m1 asks: saved (T_req), not sent, no
      due date, no trigger however long. m1 is killed (SIGKILL) and started
      again: T_req as saved.
-  5. K-M2: the host is back. m1 is started to crash right after the record
-     holding T_sent, before the bytes leave: the host got nothing. Started
-     again: T_req and T_sent as saved, close_request resent.
-  6. K-M3: m1 exits right after a send of close_request; started again, it
-     sends again on the new connection: one send per connection, T_req and
-     T_sent unchanged. The host has stopped the channel.
+  5. S3-T7 K-M3: the host is back. m1 is started to crash right after the
+     record holding T_sent, before the bytes leave: the host got nothing.
+     Started again: T_req and T_sent as saved, close_request resent.
+  6. A kill right after the bytes left: m1 exits after a send of
+     close_request; started again, it sends again on the new connection: one
+     send per connection, T_req and T_sent unchanged.
+     (S3-T7's K-M1, a kill during the pre-freeze wait, needs a payment held
+     in flight: tests/node/test_node_leave.c leave_reload at the wiring's
+     level; through the programs it comes with S3-7's S3-T3.)
   7. Frozen: m1 issues no invoice and sends nothing; a payment to it fails.
   8. S3-T4: the host withholds its answer (its side is MT-72). At
      close_answer_due nothing; one block later close_unanswered with both
@@ -227,7 +230,7 @@ def run(f, rt):
             check(f.stop(p) == 0, "%s stops cleanly" % p.name)
         return
 
-    # 4. S3-T4b and K-M1: saved while the host is unreachable
+    # 4. S3-T4b and K-M2: saved while the host is unreachable
     m1 = f.members["m1"]
     r.set("m1", (20, H.u64(WAIT_SAT)))
     check(f.stop(f.host) == 0, "the host stops")
@@ -254,10 +257,10 @@ def run(f, rt):
     f.restart_member("m1", kill=True)
     f.check = check
     r.tips(1900, ["m1"])
-    r.shows("m1", "K-M1: killed after request_saved: T_req as saved, nothing sent", req=REQ_SAVED, t_req=1000,
+    r.shows("m1", "K-M2: killed after request_saved: T_req as saved, nothing sent", req=REQ_SAVED, t_req=1000,
             t_sent=0, stopped=1)
 
-    # 5. K-M2: the crash after the record that holds T_sent, before the bytes leave
+    # 5. K-M3: the crash after the record that holds T_sent, before the bytes leave
     check(f.stop(m1) == 0, "m1 stops")
     f.start(f.host)
     hm = f.host.proc.mark()
@@ -265,31 +268,31 @@ def run(f, rt):
     f.start(m1, ["--test-crash-after-record", "%s:1" % REC_STATUS])
     m1.proc.send("tip 2000")
     code = m1.proc.exit_code(30)
-    check(code not in (0, None), "K-M2: m1 crashes after the record holding T_sent (exit %s)" % code)
+    check(code not in (0, None), "K-M3: m1 crashes after the record holding T_sent (exit %s)" % code)
     check(r.closing("m1") == {"t_req": 1000, "t_sent": 2000, "delivered": 1, "stopped": 1, "origin": 0},
-          "K-M2: the journal holds T_req = 1000 and T_sent = 2000 (%s)" % r.closing("m1"))
+          "K-M3: the journal holds T_req = 1000 and T_sent = 2000 (%s)" % r.closing("m1"))
     st = f.status(f.host.proc, m1.chan)
     check(f.host.proc.find(r"chan-batch channel=%s .*stopped" % m1.chan, start=hm)[0] is None and
-          st.get("member_balance") == "300", "K-M2: the bytes did not leave: the host knows of no request")
+          st.get("member_balance") == "300", "K-M3: the bytes did not leave: the host knows of no request")
 
-    # 6. K-M3: killed right after a send; one send per connection; the dates never move
+    # 6. after-send: killed right after a send; one send per connection; the dates never move
     f.start(m1, ["--test-kill-after-send", "1052:1"])
     m1.proc.send("tip 2050")
     code = m1.proc.exit_code(30)
-    check(code not in (0, None), "K-M3: m1 exits right after its close_request left (exit %s)" % code)
+    check(code not in (0, None), "after-send: m1 exits right after its close_request left (exit %s)" % code)
     check(r.closing("m1").get("t_sent") == 2000 and r.closing("m1").get("t_req") == 1000,
-          "K-M3: T_req and T_sent unchanged in the journal (%s)" % r.closing("m1"))
+          "after-send: T_req and T_sent unchanged in the journal (%s)" % r.closing("m1"))
     f.start(m1)
     mark = m1.proc.mark()
     r.tips(2060)
-    r.shows("m1", "K-M3: started again: sent, T_req = 1000, T_sent = 2000, due = T_sent + 152",
+    r.shows("m1", "after-send: started again: sent, T_req = 1000, T_sent = 2000, due = T_sent + 152",
             req=REQ_SENT, t_req=1000, t_sent=2000, due=2000 + ANSWER, stopped=1)
     r.tips(2061)
     r.tips(2062)
     time.sleep(0.5)
     n = len([x for x in m1.proc.lines if "chan-leave-step channel=%s what=resent" % m1.chan in x])
     n_first = len([x for x in m1.proc.lines if "chan-leave-step channel=%s what=sent" % m1.chan in x])
-    check(n == 1 and n_first == 0, "K-M3: one send on the connection, a resend (resent %d, first sends %d)" % (n, n_first))
+    check(n == 1 and n_first == 0, "after-send: one send on the connection, a resend (resent %d, first sends %d)" % (n, n_first))
 
     # 7. frozen: nothing new on the channel
     _, res, why = f._call(m1.proc, C.PAY_INVOICE, (12, H.u64(100)), (14, H.u64(3600)))
@@ -342,8 +345,16 @@ def run(f, rt):
 
     # 11. the end
     f.no_errors("the end")
+    check(f.host.proc.count(r"chan-not-taken") == 0,
+          "the host took every message: the close_request sent again on a new connection too (no chan-not-taken line)")
     for p in f.parties():
         check(f.stop(p) == 0, "%s stops cleanly" % p.name)
+    last = None
+    for line in f.dump(f.host) or []:
+        if line.startswith("journal-chan ") and "channel=%s" % m1.chan[:16] in line:
+            last = C.fields(line)
+    check(last is not None and last.get("stopped") == "1",
+          "the host's journal holds m1's channel stopped: the request reached it (%s)" % (last and last.get("stopped")))
 
 
 if __name__ == "__main__":
