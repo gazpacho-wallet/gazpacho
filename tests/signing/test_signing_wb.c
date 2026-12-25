@@ -2215,6 +2215,7 @@ static void test_mem(void)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    test_wb_survivors();   /* first: seconds, so that a mutant they kill (under a sanitizer too) stops early */
     test_mem();
     test_masks();
     test_one_nonce();
@@ -2264,7 +2265,6 @@ int main(void)
     test_unheld_complete_stays_complete();
     test_partials_out_real_flow();
     test_partials_out_two_lobbies();
-    test_wb_survivors();
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

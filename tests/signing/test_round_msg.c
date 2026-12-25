@@ -503,6 +503,19 @@ static void test_kinds(void)
         gz_rmsg_wr_init(&w, g_buf, sizeof g_buf);
         gz_rmsg_put(&w, 2, id, 32); gz_rmsg_put(&w, 4, &tier, 1); gz_rmsg_put(&w, 6, many, 256 * 136);
         CHECK(gz_rmsg_wr_ok(&w) && gz_rmsg_all_nonces_decode(g_buf, w.n, &v.m) == GZ_RMSG_OK && v.m.n == 256 && v.m.item[255] != NULL);
+        {   /* the engine's view (gz_sign_decode) of that envelope: 256 entries, none past them (the lists hold
+             * 256; an overrun of item[] or entry[] at the bound is what UBSan's bounds check reports) */
+            static gz_sign_msg_t sm;
+            uint8_t scope[32];
+            fill(scope, 32, 0x31);
+            size_t h = gz_rmsg_header(g_buf2, sizeof g_buf2, GZ_SIGN_MSG_ALL_NONCES, scope);
+            CHECK(h == GZ_RMSG_HEADER && h + w.n <= sizeof g_buf2);
+            memcpy(g_buf2 + h, g_buf, w.n);
+            /* under ASan+UBSan: */
+            CHECK(gz_sign_decode(g_buf2, h + w.n, &sm) == 1);   /* Kills core/signing/sign_tx.c:307 (?<![<>=!-])<(?![<=])-><= */
+            CHECK(sm.kind == GZ_SIGN_MSG_ALL_NONCES && sm.n == 256 && sm.entry[0] == g_buf2 + h + (v.m.item[0] - g_buf) &&
+                  sm.entry[255] == g_buf2 + h + (v.m.item[255] - g_buf));
+        }
         gz_rmsg_wr_init(&w, g_buf, sizeof g_buf);
         gz_rmsg_put(&w, 2, id, 32); gz_rmsg_put(&w, 4, &tier, 1); gz_rmsg_put(&w, 6, many, 257 * 136);
         CHECK(gz_rmsg_wr_ok(&w) && w.n <= GZ_RMSG_MAX_RECORDS_ONE);
@@ -772,6 +785,22 @@ static void test_signed_tx_survivors(void)
     memcpy(bad, stx, m - 4); bad[m - 4] = 0; memcpy(bad + m - 3, stx + m - 4, 4);
     CHECK(gz_sign_tx_parse(bad, m + 1, &t) == 0);
     CHECK(gz_sign_tx_verify(ctx, bad, m + 1, spent, script) == 0);      /* Kills core/signing/sign_tx.c:196 \|\|->&& */
+    /* Only a taproot key-path spend (OP_1, a 32-byte push): a signature made by the key over the digest that
+     * commits to a script of witness version 2 (0x52, push 32, the same key), or to one whose push is not 32
+     * bytes, is refused, however valid for that digest. */
+    {
+        static const uint8_t lead[2][2] = {{0x52, 0x20}, {0x51, 0x21}};
+        for (int v = 0; v < 2; v++) {
+            uint8_t other[34];
+            memcpy(other, script, 34); other[0] = lead[v][0]; other[1] = lead[v][1];
+            CHECK(gz_sign_tx_parse(tx, n, &t));
+            gz_sign_tx_sighash(&t, spent, other, d);
+            CHECK(secp256k1_schnorrsig_sign32(ctx, sig, d, &kp, aux));
+            m = gz_sign_tx_attach(tx, n, sig, stx, sizeof stx);
+            CHECK(m == n + 2 + 2 + 64);
+            CHECK(gz_sign_tx_verify(ctx, stx, m, spent, other) == 0);   /* Kills core/signing/sign_tx.c:197 \|\|->&& ; :197 return 0;->return 1; */
+        }
+    }
     secp256k1_context_destroy(ctx);
 }
 
