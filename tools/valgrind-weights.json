@@ -175,6 +175,7 @@
   "program_diag_chain_early": 2,
   "program_diag_export": 4,
   "program_diag_tree": 2,
+  "program_diag_offon": 2,
   "program_diag_vsize": 1,
   "program_diag_wallet": 2,
   "program_exit_cost_json": 2,

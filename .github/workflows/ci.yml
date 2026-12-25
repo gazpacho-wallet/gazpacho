@@ -192,6 +192,20 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: DG-T6a's instruction counts, printed
+        # ctest shows a passing test's output only in its log: the merge gate's per cent and per-hook table
+        # (program_diag_off_icount, its dg-t6a lines) are copied here and into the job summary, whatever the
+        # outcome, from the shard that ran it (spec/diagnostics.md 10.4; D-offm1-2's ceilings are read here).
+        if: always()
+        run: |
+          for f in build/Testing/Temporary/LastTest*.log; do
+            [ -f "$f" ] || continue
+            awk '/^[0-9]+\/[0-9]+ Testing: program_diag_off_icount$/ {p=1; next} p && /^<end of output>/ {p=0}
+                 p && /^(dg-t6a|ok |FAIL |RESULT|    )/' "$f"
+          done | tee "$RUNNER_TEMP/dg-t6a.txt"
+          if [ -s "$RUNNER_TEMP/dg-t6a.txt" ]; then
+            { echo '### DG-T6a instruction counts'; echo '```'; cat "$RUNNER_TEMP/dg-t6a.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -772,6 +786,20 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: DG-T6a's instruction counts, printed
+        # ctest shows a passing test's output only in its log: the merge gate's per cent and per-hook table
+        # (program_diag_off_icount, its dg-t6a lines) are copied here and into the job summary, whatever the
+        # outcome, from the shard that ran it (spec/diagnostics.md 10.4; D-offm1-2's ceilings are read here).
+        if: always()
+        run: |
+          for f in build/Testing/Temporary/LastTest*.log; do
+            [ -f "$f" ] || continue
+            awk '/^[0-9]+\/[0-9]+ Testing: program_diag_off_icount$/ {p=1; next} p && /^<end of output>/ {p=0}
+                 p && /^(dg-t6a|ok |FAIL |RESULT|    )/' "$f"
+          done | tee "$RUNNER_TEMP/dg-t6a.txt"
+          if [ -s "$RUNNER_TEMP/dg-t6a.txt" ]; then
+            { echo '### DG-T6a instruction counts'; echo '```'; cat "$RUNNER_TEMP/dg-t6a.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: The journal's layout tags against the base branch
         # spec/journal.md 9.5 (JOURNAL-STEP1 D-jstep1-5): a struct the journal saves as bytes changed its tag only
         # with a decoder of the old layout, or with the layout-break label and a linked owner decision. Every
