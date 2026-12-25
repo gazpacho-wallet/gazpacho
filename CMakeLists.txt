@@ -610,6 +610,14 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME ax_register COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-ax-register.py
            ${CMAKE_CURRENT_SOURCE_DIR} --selftest)
+  # The same register on the linked programs (check 10; second-opinion audit of #382, M-1): no file of a test-only
+  # folder in a product program, every crypto-library symbol classified, no object needing a signing symbol its
+  # source does not name. It reads each target's link line and the objects (nm -u), so it runs after the build.
+  find_program(GZ_AX_NM nm)
+  if(GZ_AX_NM AND CMAKE_GENERATOR MATCHES "Makefiles")
+    add_test(NAME ax_register_linked COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-ax-register.py
+             ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_BINARY_DIR} ${GZ_AX_NM} --linked)
+  endif()
 endif()
 if(Python3_FOUND)
   # The independent model of the start rule, the choice of signers and the

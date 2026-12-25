@@ -362,6 +362,8 @@ signer/sweep.c	gz_sg_host_sweep	sg_sign32	1
 signer/tower.c	gz_sg_tw_sign	secp256k1_schnorrsig_sign32	1
 signer/tower_session.c	gz_sg_tw_session_sign	sg_sign32	1
 signer/vectors_aux.c	gz_sgv_sign_envelope_fixed	gz_sg_sign_envelope	1
+tools/gz-wallet-keys/main.c	cmd_verify_vectors	gzw_official_vectors_run	1
+tools/gz-wallet-keys/main.c	main	cmd_verify_vectors	1
 tools/gz-wallet-tx/main.c	build_and_print	gzt_funding_build	1
 tools/gz-wallet-tx/main.c	cmd_fund	build_and_print	1
 tools/gz-wallet-tx/main.c	cmd_fund	release_signed	1
@@ -378,3 +380,7 @@ wallet/tx/src/funding.c	gzt_funding_release	sign_all	1
 wallet/tx/src/funding.c	gzt_funding_spend_back	gzt_sign_keypath	1
 wallet/tx/src/funding.c	sign_all	gzt_sign_keypath	1
 wallet/tx/src/sighash.c	gzt_sign_keypath	secp256k1_schnorrsig_sign32	1
+wallet/vectors/official_vectors.c	gzw_official_vectors_run	one_bip340	1
+wallet/vectors/official_vectors.c	gzw_official_vectors_run	one_bip341_keypath	1
+wallet/vectors/official_vectors.c	one_bip340	secp256k1_schnorrsig_sign_custom	1
+wallet/vectors/official_vectors.c	one_bip341_keypath	secp256k1_schnorrsig_sign32	1

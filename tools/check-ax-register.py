@@ -2,6 +2,9 @@
 """ax_register: the register of automatic pre-signed spends cannot drift.
 
     python3 -I tools/check-ax-register.py [ROOT] [--selftest]
+    python3 -I tools/check-ax-register.py ROOT BUILD_DIR [NM] --linked     (check 10, after the build)
+    python3 -I tools/check-ax-register.py [ROOT] --probes                   (each probe and the finding that refuses it)
+    python3 -I tools/check-ax-register.py [ROOT] --write-reach              (rewrite tools/ax-signing-reach.txt)
 
 Owner ruling 9 (2026-12-21/22, DECIDED): automatic pre-signed spends are a
 labelled exception to owner decision 3, each family registered. Three sources
@@ -18,12 +21,12 @@ say which families there are, and this check fails unless they agree:
      own app (Ph): LW, T, H (the counterparty), helpers or broadcasters. This is
      3b's definition of "automatic" applied to the map, so no row the
      definition admits can be missing from the table (fix round 1, a M1, b M-1);
-  D. the code itself: every function of core/, signer/, program/, ports/ and
-     wallet/ (tests, vectors and the imported core/superscalar excluded) that
-     makes a signature, or calls the imported library's signing functions, is
-     found by scanning for the signing calls, and must be a row of 3b.1's
-     table of signing sites, which names its family or why it has none (b H-1:
-     the register must be true of the code, not only of the other sources).
+  D. the code itself: every function that references a signature primitive, or a
+     wrapper row, is found by the reach scan (check 9 below; until the
+     second-opinion audit of #382, M-1, by a list of call names in five folders)
+     and must be a row of 3b.1's table of signing sites, which names its family
+     or why it has none (b H-1: the register must be true of the code, not only
+     of the other sources).
 
 Checked:
   1. A and B hold the same families in the same order, with the same labels,
@@ -38,8 +41,20 @@ Checked:
   7. D's signing functions are exactly 3b.1's rows; a row that is automatic names
      at least one family, every family it names is signed today and labelled in
      its file (GZ_AX_LABEL(NAME)); a row that is not automatic names none.
+  9. the reach scan (see "9:" in the code): every name of the crypto library the
+     tree uses is classified in tools/ax-sign-primitives.txt (sign, nonce, other);
+     every function, macro and file-scope object from which a sign or nonce
+     primitive can be reached, through any chain of references, is pinned in
+     tools/ax-signing-reach.txt with the count of its references to each callee;
+     aliases of a primitive, its name in a string, its use at file scope and
+     token pasting that could spell a name of the closure are refused.
+ 10. the linked programs (--linked; ctest ax_register_linked; see "10:" in the
+     code): nothing of a test-only folder is in a product program, and no object
+     needs a signing symbol that check 9 did not see its source name.
+ (Number 8 is left for the journal sites of pull request #388, which adds it.)
 --selftest runs the check, then the same sources with one fault at a time, each of
-which must be refused. Exit 0 and "PASS", or 1 with every finding. Standard library only.
+which must be refused, the probes of the audit (PROBES) among them. Exit 0 and "PASS",
+or 1 with every finding. Standard library only (--linked also runs nm).
 """
 import os
 import re
@@ -177,8 +192,10 @@ def code_labels(root):
 #     in a string (an asm label, an alias attribute, a symbol lookup), a use at file scope, and token pasting that
 #     could spell a name of the closure.
 TEST_ONLY = ("tests/", "signer/tests/", "ports/chain/tests/", "ports/chain/electrum/tests/",
-             "ports/storage/crypto/tests/", "wallet/tests/", "wallet/tx/tests/", "wallet/vectors/",
-             "wallet/tx/vectors/", "sim/")
+             "ports/storage/crypto/tests/", "wallet/tests/", "wallet/tx/tests/", "sim/")
+# Files of a TEST_ONLY folder that a product program links (the test build of the program links the signer's
+# stand-in hold): read like any other file. Check 10 fails on a linked file of those folders that is not here.
+LINKED_TEST_FILES = ("signer/tests/standin_hold.c",)
 IMPORTED = ("core/superscalar/",)
 PRIMS = "tools/ax-sign-primitives.txt"
 REACH = "tools/ax-signing-reach.txt"
@@ -402,7 +419,7 @@ def tree_files(root):
         for f in sorted(fn):
             if f.endswith((".c", ".h", ".inc")):
                 out.append(rel + f)
-    return out
+    return sorted(out + [f for f in LINKED_TEST_FILES if os.path.isfile(os.path.join(root, f))])
 
 
 def scan_tree(root, overlay=None, base=None):
@@ -416,7 +433,7 @@ def scan_tree(root, overlay=None, base=None):
     for f, text in (overlay or {}).items():
         if text is None:
             out.pop(f, None)
-        elif not f.startswith(TEST_ONLY):
+        elif not f.startswith(TEST_ONLY) or f in LINKED_TEST_FILES:
             out[f] = c_scan(f, text)
     return out
 
@@ -829,6 +846,189 @@ def selftest(root):
     return faults
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# 10: the linked programs (ctest ax_register_linked; it reads the build, so it runs after it). Check 9 reads
+# source; this reads what the linker was given, as tools/check-diag-io.sh does (each target's link.txt, the
+# objects' undefined symbols by nm -u):
+#   - a program is a test program when one of its own objects is built from a TEST_ONLY folder; every other
+#     program is a product program, and no object in a product program's link (its own, or a member of a library
+#     it links) may be built from a TEST_ONLY folder. This is the proof behind check 9 leaving those folders out;
+#   - every secp256k1_* symbol a product program's objects need is classified in tools/ax-sign-primitives.txt;
+#   - an object's undefined symbols that are names of check 9's closure must be names check 9 saw its source file
+#     refer to. A build flag, generated code, or any spelling the token scan cannot read then shows as an object
+#     that needs a signing symbol its source does not name;
+#   - an object in a product program that is built from no scanned file (generated code) needs none of them.
+def run_nm(nm, objs):
+    """{object: set of undefined symbols}, or raises OSError."""
+    import subprocess
+    out = {}
+    objs = sorted(objs)
+    for i in range(0, len(objs), 200):
+        part = objs[i:i + 200]
+        p = subprocess.run([nm, "-A", "-u", "--"] + part, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True)
+        if p.returncode != 0:
+            raise OSError("nm failed: " + p.stderr.strip()[:300])
+        for o in part:
+            out[o] = set()
+        for line in p.stdout.splitlines():
+            head, _, rest = line.partition(": ")
+            sym = rest.split()[-1] if rest.split() else ""
+            if head in out and sym:
+                out[head].add(sym.split("@")[0])
+    return out
+
+
+def read_links(build):
+    """(programs, archives) from every link.txt: {output: (own objects, archives)}, {archive: members}."""
+    programs, archives = {}, {}
+    for dp, dn, fn in os.walk(build):
+        if "link.txt" not in fn or os.path.basename(os.path.dirname(dp)) != "CMakeFiles":
+            continue
+        base = os.path.dirname(os.path.dirname(dp))
+        with open(os.path.join(dp, "link.txt"), encoding="utf-8", errors="replace") as f:
+            first = f.readline().split()
+        if not first:
+            continue
+        path = lambda x: os.path.normpath(os.path.join(base, x))
+        objs = [path(x) for x in first if x.endswith((".o", ".obj"))]
+        if os.path.basename(first[0]).endswith("ar") and len(first) >= 3:
+            archives[path(first[2])] = objs
+        elif "-o" in first and first.index("-o") + 1 < len(first):
+            libs = [path(x) for x in first if x.endswith(".a")]
+            programs[path(first[first.index("-o") + 1])] = (objs, libs)
+    return programs, archives
+
+
+def gather_linked(root, build, nm="nm"):
+    """What the build links: (errors, {"product": {object: program}, "source": {object: file or None},
+    "undefined": {object: symbols}, "names": [product programs]}). Third-party objects (the build's _deps) left out."""
+    import json
+    cc = os.path.join(build, "compile_commands.json")
+    if not os.path.isfile(cc):
+        return ["%s: no compile_commands.json: not a configured build" % build], None
+    with open(cc, encoding="utf-8") as f:
+        entries = json.load(f)
+    source = {}
+    for e in entries:
+        rel = os.path.relpath(os.path.realpath(e["file"]), os.path.realpath(root)).replace(os.sep, "/")
+        rel = None if rel.startswith("../") else rel
+        # the object: "output" is given from the top of the build, the command's -o from the entry's directory
+        if e.get("output"):
+            source[os.path.normpath(os.path.join(build, e["output"]))] = rel
+        m = re.search(r"\s-o\s+(\S+)", e.get("command", ""))
+        if m:
+            source[os.path.normpath(os.path.join(e["directory"], m.group(1)))] = rel
+    programs, archives = read_links(build)
+    if not programs:
+        return ["%s: no link.txt of any program (the check reads the Makefile generator's link lines)" % build], None
+    deps = os.path.join(os.path.realpath(build), "_deps") + os.sep
+    third = lambda o: os.path.realpath(o).startswith(deps)
+    product = {}
+    names = []
+    for prog in sorted(programs):
+        own, libs = programs[prog]
+        if own and all(third(o) for o in own):
+            continue                    # a third-party library's own tool or test
+        if any(source.get(o) is not None and source[o].startswith(TEST_ONLY) for o in own):
+            continue                    # a test program: one of its own objects is built from a test-only folder
+        names.append(os.path.basename(prog))
+        for o in own:
+            product.setdefault(o, os.path.basename(prog))
+        for a in libs:
+            for o in archives.get(a, ()):
+                product.setdefault(o, os.path.basename(prog))
+    product = dict((o, p) for o, p in product.items() if not third(o))
+    missing = sorted(o for o in product if not os.path.isfile(o))
+    if missing:
+        return ["%s is on the link line of %s and is not built: build every target first"
+                % (os.path.relpath(o, build), product[o]) for o in missing[:5]], None
+    try:
+        undefined = run_nm(nm, product)
+    except OSError as e:
+        return ["nm cannot read the objects: %s" % e], None
+    return [], {"product": product, "source": dict((o, source.get(o)) for o in product), "undefined": undefined,
+                "names": names, "build": build}
+
+
+def judge_linked(data, src):
+    errs = []
+    if "gazpacho" not in data["names"]:
+        errs.append("the program gazpacho is not among the product programs found (%d): is the build complete?"
+                    % len(data["names"]))
+    r = reach_of(src, parse_sites(src["spec"], []), [])
+    prims = parse_prims(src["prims"], [])
+    scanned = src["scan"]
+    seen = set()
+    for o in sorted(data["product"]):
+        s = data["source"].get(o)
+        where = "%s (in %s)" % (s or os.path.relpath(o, data["build"]), data["product"][o])
+        if s is not None and s.startswith(TEST_ONLY) and s not in LINKED_TEST_FILES:
+            if s not in seen:
+                errs.append("%s: a file of a test-only folder is linked into a product program, and check 9 does "
+                            "not read those folders (move it, or name it in LINKED_TEST_FILES so that it is read)"
+                            % where)
+            seen.add(s)
+            continue
+        for sym in sorted(data["undefined"][o]):
+            if LIB_NAME.match(sym) and sym not in prims and (s, sym) not in seen:
+                errs.append("%s needs %s, which %s does not classify" % (where, sym, PRIMS))
+                seen.add((s, sym))
+            if sym not in r["names"] or (s is not None and s.startswith(IMPORTED)):
+                continue
+            if s is None or s not in scanned:
+                if (o, sym) not in seen:
+                    errs.append("%s needs %s, which reaches a signature, and is built from no file check 9 reads"
+                                % (where, sym))
+                seen.add((o, sym))
+            elif sym not in r["file_refs"].get(s, ()) and (s, sym) not in seen:
+                errs.append("%s needs %s, which reaches a signature, and its source names no such thing: a build "
+                            "flag, generated code or a spelling the scan cannot read" % (where, sym))
+                seen.add((s, sym))
+    return errs
+
+
+def check_linked(root, build, src, nm="nm"):
+    """10, then the same build's facts with one fault at a time, each of which must be refused."""
+    errs, data = gather_linked(root, build, nm)
+    if errs:
+        return errs
+    errs = judge_linked(data, src)
+    if errs:
+        return errs
+
+    def fault(name, expect, **change):
+        d = dict(data)
+        for k, v in change.items():
+            d[k] = dict(data[k])
+            d[k].update(v)
+        if not [e for e in judge_linked(d, src) if expect in e]:
+            errs.append("selftest: linked fault %s was not refused" % name)
+
+    obj = lambda f: next((o for o in sorted(data["product"]) if data["source"].get(o) == f), None)
+    lobby, signer = obj("core/tree/model.c"), obj("signer/chan_sign.c")
+    if not lobby or not signer:
+        return ["selftest: the objects of core/tree/model.c and signer/chan_sign.c are not in a product program"]
+    fault("test-folder-linked", "a file of a test-only folder is linked into a product program",
+          source={lobby: "signer/tests/ax_probe.c"})
+    fault("unclassified-symbol", "needs secp256k1_frost_partial_sign, which",
+          undefined={lobby: data["undefined"][lobby] | {"secp256k1_frost_partial_sign"}})
+    fault("unseen-signing-symbol", "needs gz_sg_ch_penalties, which reaches a signature, and its source names no such",
+          undefined={lobby: data["undefined"][lobby] | {"gz_sg_ch_penalties"}})
+    fault("unseen-primitive", "needs secp256k1_schnorrsig_sign32, which reaches a signature, and its source names no",
+          undefined={lobby: data["undefined"][lobby] | {"secp256k1_schnorrsig_sign32"}})
+    fault("generated-code-signs", "is built from no file check 9 reads",
+          source={signer: None})
+    d = dict(data)
+    d["names"] = [n for n in data["names"] if n != "gazpacho"]
+    if not judge_linked(d, src):
+        errs.append("selftest: a build without the program was not refused")
+    if not errs:
+        print("ax_register_linked: %d product programs, %d of their objects read; 6 faults refused"
+              % (len(data["names"]), len(data["product"])))
+    return errs
+
+
 # The probes of the second-opinion audit of #382 (M-1, its probe table), each a change to a copy of the tree that the
 # check before this one passed unseen, and further ways round a scan by name. Every one must be refused, and for the
 # reason given. (name, what is injected, {file: (anchor or None, text)}, a piece of the finding it must raise):
@@ -982,6 +1182,19 @@ def main():
         with open(os.path.join(root, REACH), "w", encoding="utf-8", newline="\n") as f:
             f.write(format_reach(r["pins"]))
         print("wrote %s: %d nodes" % (REACH, len(r["pins"])))
+        return 0
+    if "--linked" in sys.argv:
+        # check 10: ROOT BUILD_DIR [NM]
+        if len(args) < 2:
+            print("usage: check-ax-register.py ROOT BUILD_DIR [NM] --linked")
+            return 2
+        src = load(root)
+        errs = check(src, root) or check_linked(root, os.path.abspath(args[1]), src, args[2] if len(args) > 2 else "nm")
+        for e in errs:
+            print("FAIL " + e)
+        if errs:
+            return 1
+        print("PASS")
         return 0
     if "--probes" in sys.argv:
         # the table of the pull request: every probe and the finding that refuses it

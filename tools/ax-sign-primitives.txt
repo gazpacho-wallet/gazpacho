@@ -86,6 +86,7 @@ other secp256k1_preallocated
 other secp256k1_pubkey
 other secp256k1_recovery
 other secp256k1_schnorrsig
+other secp256k1_schnorrsig_extraparams
 other secp256k1_schnorrsig_verify
 other secp256k1_tagged_sha256
 other secp256k1_xonly_pubkey
