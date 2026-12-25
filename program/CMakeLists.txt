@@ -355,8 +355,10 @@ if(Python3_Interpreter_FOUND)
   # opened by this one byte for byte, another build's records stopping the start with version_mismatch and nothing
   # touched, a crash after every kind of save a payment makes, the journals mixing both forms.
   # One scenario whose six steps each start from the journals the step before left (tests/program/journal_sparse.py),
-  # so it cannot be split: its own limit from its measurement, up to 386 s in the gcc build's merge-queue runs and
-  # 307 s in clang plain (tools/ctest-weights-*.json, to 2026-12-24), 64 % of the 600 s it had; at 900 s, 43 %.
+  # so it cannot be split: its own limit from its measurement (tools/ctest-weights-*.json, tools/msan-weights.json,
+  # to 2026-12-24): 386 s gcc plain, 307 s clang plain, 288 s gcc ASan+UBSan, 292 s clang ASan+UBSan, 300 s
+  # MemorySanitizer. The slowest is a plain build (64 % of the 600 s it had), not a sanitizer's, so 900 s in every
+  # build: 43 % at most, 32 % under the sanitizers.
   add_test(NAME program_journal_sparse
     COMMAND ${GZP_PY} ${GZP_T}/journal_sparse.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/journal_sparse)
   set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 900)

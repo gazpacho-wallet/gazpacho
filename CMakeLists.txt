@@ -314,13 +314,20 @@ target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # errors-2 is test_many_rounds alone: 1,000 rounds in one harness, one after
 # another (the identifiers it must keep refusing grow with every round), so
 # it cannot be split; it is nearly all of "errors" (128 of 133 s natively,
-# 2026-12-25). Its own limit, GZ_SIGNING_ERRORS_2_TIMEOUT, is set from the
-# measurement: "errors" in one piece took up to 483 s (gcc ASan+UBSan,
-# signing_route_errors) and 756 s (MemorySanitizer, signing_port_errors), so
-# at 1,500 s (ctest's own default) errors-2 stays under about 50 % of its
-# limit everywhere; errors-1 keeps the jobs' 600 s.
+# 2026-12-25). Its own limit, GZ_SIGNING_ERRORS_2_TIMEOUT, is set per build
+# from its measured time (the largest of errors-2 and errors-2 explained in
+# tools/ctest-weights-*.json and tools/msan-weights.json): 113 s gcc plain,
+# 108 s clang plain, 461 s gcc ASan+UBSan, 203 s clang ASan+UBSan, 751 s
+# MemorySanitizer. 1,500 s under MemorySanitizer only (751 s is 83 % of 900,
+# 50 % of 1,500); 900 s in every other build (ASan+UBSan 51 %, plain 13 %;
+# the Debug build is not measured, so not below 900), so a hang there is
+# stopped in 15 minutes, not 25. errors-1 keeps the jobs' 600 s.
 set(GZ_SIGNING_SECTIONS blocks decoders golden model-1 model-2 faults honest t1 crashes restores errors-1 errors-2 g1 g2)
-set(GZ_SIGNING_ERRORS_2_TIMEOUT 1500)
+if(CMAKE_C_FLAGS MATCHES "-fsanitize=memory")
+  set(GZ_SIGNING_ERRORS_2_TIMEOUT 1500)
+else()
+  set(GZ_SIGNING_ERRORS_2_TIMEOUT 900)
+endif()
 foreach(section ${GZ_SIGNING_SECTIONS})
   string(REPLACE "-" "_" tname "${section}")
   add_test(NAME signing_${tname} COMMAND test_signing ${section})
