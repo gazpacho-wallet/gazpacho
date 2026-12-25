@@ -37,6 +37,7 @@ int gz_attempts_encode(const char *network, uint64_t counter, uint32_t wrong, ui
 int gz_attempts_decode(const char *network, const uint8_t in[85], uint64_t *counter, uint32_t *wrong,
                        uint64_t *last, uint64_t *until);
 int gz_api_route_info(int i, int *method, const char **pattern, const char **release);
+void gz_events_notify(gz_api_server *srv, const char *topic, const char *id);
 
 static _Atomic long long clock_off;
 static pthread_mutex_t log_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -2179,14 +2180,27 @@ static void test_review_streams(void)
     }
     send(fd, req, (size_t)n, MSG_NOSIGNAL);
     sleep_ms(300);
+    fx_counters(&x, &ctr);
+    CHECK(ctr.streams_open == 1);
+    /* The 4000 changes go to the loop's own notify step with the loop
+     * stopped, as its wake would hand them over: given through
+     * gz_api_notify in bursts, a loaded runner's loop fell behind its
+     * 64-entry queue, the rest collapsed into one "reset" and the bound was
+     * never reached in the time allowed. Each is emitted here, none merged
+     * (a new id each), none sent: past stream_unsent_max the stream is closed. */
+    fx_pause(&x);
     for (k = 0; k < 4000; k++) {
         char id[40];
         snprintf(id, sizeof id, "fac_%d", k);
-        gz_api_notify(x.srv, "factory", id);
-        if (k % 200 == 0) sleep_ms(20);
+        gz_events_notify(x.srv, "factory", id);
     }
-    sleep_ms(500);
-    fx_counters(&x, &ctr);
+    fx_resume(&x);
+    /* the loop frees a closed stream at its next turn (next_timeout: at once) */
+    for (k = 0; k < 200; k++) {
+        fx_counters(&x, &ctr);
+        if (ctr.streams_open == 0) break;
+        sleep_ms(10);
+    }
     CHECK(ctr.streams_open == 0);
     close(fd);
     fx_stop(&x);

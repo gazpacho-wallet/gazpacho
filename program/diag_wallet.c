@@ -22,9 +22,9 @@ typedef struct {
 static void entry(int op, const call_t *c, int64_t outcome, uint64_t t0)
 {
     gzd_entry_t e;
-    uint64_t us = gzpd_us() - t0;
     if (!gzd_begin(&e, GZD_T_WALLET_CALL, gzpd_current ? gzpd_current->step : (gzd_ref_t){0, 0}))
         return;
+    uint64_t us = t0 ? gzpd_us() - t0 : 0; /* 0: the call began with the mode off */
     gzd_u64(&e, (uint64_t)op);
     if (c->has_amount) gzd_u64(&e, c->amount); else gzd_skip(&e);
     if (c->has_feerate) gzd_u64(&e, c->feerate); else gzd_skip(&e);
@@ -43,8 +43,12 @@ static void entry(int op, const call_t *c, int64_t outcome, uint64_t t0)
 static int w_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t feerate, const gz_outpoint_t *must_spend,
                   uint8_t *tx, size_t cap, size_t *tx_len, gz_fund_prevout_t *prev, size_t max_prev, size_t *n_prev)
 {
-    uint64_t t0 = gzpd_us();
-    int r = inner.plan(ctx, amount, script, feerate, must_spend, tx, cap, tx_len, prev, max_prev, n_prev);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    int r;
+    GZD_INNER(r = inner.plan(ctx, amount, script, feerate, must_spend, tx, cap, tx_len, prev, max_prev, n_prev));
+    if (!gzd_on())
+        return r;
     call_t c = {0};
     c.has_amount = c.has_feerate = 1;
     c.amount = amount;
@@ -60,8 +64,12 @@ static int w_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t
 }
 static int w_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, size_t cap, size_t *out_len)
 {
-    uint64_t t0 = gzpd_us();
-    int r = inner.sign_plan(ctx, txid, out, cap, out_len);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    int r;
+    GZD_INNER(r = inner.sign_plan(ctx, txid, out, cap, out_len));
+    if (!gzd_on())
+        return r;
     call_t c = {0};
     c.has_txid = 1;
     c.txid = txid;
@@ -70,8 +78,12 @@ static int w_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, size_t c
 }
 static int w_adopt(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t script[34], uint64_t amount)
 {
-    uint64_t t0 = gzpd_us();
-    int r = inner.adopt(ctx, tx, tx_len, script, amount);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    int r;
+    GZD_INNER(r = inner.adopt(ctx, tx, tx_len, script, amount));
+    if (!gzd_on())
+        return r;
     call_t c = {0};
     c.has_amount = 1;
     c.amount = amount;
@@ -80,16 +92,23 @@ static int w_adopt(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t sc
 }
 static void w_release(void *ctx, const uint8_t *tx, size_t tx_len)
 {
-    uint64_t t0 = gzpd_us();
-    inner.release(ctx, tx, tx_len);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    GZD_INNER(inner.release(ctx, tx, tx_len));
+    if (!gzd_on())
+        return;
     call_t c = {0};
     entry(OP_RELEASE, &c, 0, t0);
 }
 static int w_spend_back(void *ctx, const uint8_t txid[32], uint32_t index, uint64_t fee, uint8_t *out, size_t cap,
                         size_t *out_len)
 {
-    uint64_t t0 = gzpd_us();
-    int r = inner.spend_back(ctx, txid, index, fee, out, cap, out_len);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    int r;
+    GZD_INNER(r = inner.spend_back(ctx, txid, index, fee, out, cap, out_len));
+    if (!gzd_on())
+        return r;
     call_t c = {0};
     c.has_txid = c.has_index = c.has_fee = 1;
     c.txid = txid;
@@ -100,8 +119,12 @@ static int w_spend_back(void *ctx, const uint8_t txid[32], uint32_t index, uint6
 }
 static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have_sat, size_t *n_coins)
 {
-    uint64_t t0 = gzpd_us();
-    int r = inner.can_plan(ctx, amount, feerate, have_sat, n_coins);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    int r;
+    GZD_INNER(r = inner.can_plan(ctx, amount, feerate, have_sat, n_coins));
+    if (!gzd_on())
+        return r;
     call_t c = {0};
     c.has_amount = c.has_feerate = 1;
     c.amount = amount;
@@ -119,16 +142,23 @@ static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *ha
 }
 static void w_note_tx(void *ctx, const uint8_t *tx, size_t tx_len)
 {
-    uint64_t t0 = gzpd_us();
-    inner.note_tx(ctx, tx, tx_len);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    GZD_INNER(inner.note_tx(ctx, tx, tx_len));
+    if (!gzd_on())
+        return;
     call_t c = {0};
     entry(OP_NOTE_TX, &c, 0, t0);
 }
 static int w_adopt_plan(void *ctx, const uint8_t *tx, size_t tx_len, const gz_fund_prevout_t *prev, size_t n_prev,
                         const uint8_t script[34], uint64_t amount, uint64_t feerate)
 {
-    uint64_t t0 = gzpd_us();
-    int r = inner.adopt_plan(ctx, tx, tx_len, prev, n_prev, script, amount, feerate);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    int r;
+    GZD_INNER(r = inner.adopt_plan(ctx, tx, tx_len, prev, n_prev, script, amount, feerate));
+    if (!gzd_on())
+        return r;
     call_t c = {0};
     c.has_amount = c.has_feerate = c.has_inputs = 1;
     c.amount = amount;
@@ -139,8 +169,11 @@ static int w_adopt_plan(void *ctx, const uint8_t *tx, size_t tx_len, const gz_fu
 }
 static void w_forget(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t *spent, size_t n_in)
 {
-    uint64_t t0 = gzpd_us();
-    inner.forget(ctx, tx, tx_len, spent, n_in);
+    GZD_HOOK_SCOPE();
+    uint64_t t0 = gzd_on() ? gzpd_us() : 0; /* no clock read with the mode off (DG-T6a) */
+    GZD_INNER(inner.forget(ctx, tx, tx_len, spent, n_in));
+    if (!gzd_on())
+        return;
     call_t c = {0};
     c.has_inputs = 1;
     c.inputs = n_in;

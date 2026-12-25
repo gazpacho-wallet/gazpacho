@@ -15,6 +15,7 @@ gzpd_exec_t *gzpd_current;
 
 uint64_t gzpd_us(void)
 {
+    GZD_HOOK_SCOPE(); /* the same compiled out: the journal append's time is read in both */
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
@@ -114,6 +115,7 @@ static unsigned chain_index(gz_chain_kind_t k)
 
 void gzpd_reset(gzpd_exec_t *d)
 {
+    GZD_HOOK_SCOPE();
     memset(d, 0, sizeof *d);
     gzpd_current = d;
 }
@@ -127,15 +129,20 @@ static tree_wrap_t tree_w;
 
 static int t_point_valid(void *ctx, const uint8_t pub[33])
 {
+    GZD_HOOK_SCOPE();
     tree_wrap_t *w = ctx;
+    int ok;
     w->d->tree_point++;
-    return w->inner.point_valid(w->inner.ctx, pub);
+    GZD_INNER(ok = w->inner.point_valid(w->inner.ctx, pub));
+    return ok;
 }
 
 static int t_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], const uint8_t sig[64])
 {
+    GZD_HOOK_SCOPE();
     tree_wrap_t *w = ctx;
-    int ok = w->inner.verify(w->inner.ctx, msg, pub, sig);
+    int ok;
+    GZD_INNER(ok = w->inner.verify(w->inner.ctx, msg, pub, sig));
     if (ok) w->d->tree_verify_ok++;
     else w->d->tree_verify_failed++;
     return ok;
@@ -144,8 +151,10 @@ static int t_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], con
 static int t_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)[33], size_t n_rest,
                        const uint8_t *merkle, uint8_t internal[32], uint8_t output[32])
 {
+    GZD_HOOK_SCOPE();
     tree_wrap_t *w = ctx;
-    int ok = w->inner.agg_tweak(w->inner.ctx, first, rest, n_rest, merkle, internal, output);
+    int ok;
+    GZD_INNER(ok = w->inner.agg_tweak(w->inner.ctx, first, rest, n_rest, merkle, internal, output));
     w->d->tree_agg++;
     if (!ok) w->d->tree_agg_failed++;
     return ok;
@@ -153,6 +162,7 @@ static int t_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)
 
 void gzpd_tree_wrap(gzpd_exec_t *d, const gz_tree_crypto_t *inner, gz_tree_crypto_t *out)
 {
+    GZD_HOOK_SCOPE();
 #ifdef GZP_DIAG_OUT
     (void)d;
     *out = *inner; /* compiled out: the core gets the provider itself */

@@ -84,7 +84,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"--test-entropy-hex", b"--test-passphrase-file", b"--test-kdf-floor",
                 b"--test-key-store", b"--test-stay-locked", b"lwatch-test-chain-spend",
                 b"--test-seed-check", b"--test-reveal-check", b"--test-check-forged",
-                b"--test-delay-boundary",
+                b"--test-delay-boundary", b"--test-manual-clock",
                 # journal step 1 (#315): another build's snapshots, and the whole-snapshot mode (test builds only)
                 b"--test-layout-skew", b"--test-whole-snapshots",
                 b"--test-sign-delay-ms", b"--test-sign-outcome", b"--test-sign-tick-ms",

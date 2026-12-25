@@ -119,7 +119,7 @@ check(len(CASES) >= 15, "%d tools with a list (the deep checks' table and close-
 
 
 def call(tool, mod, tmp, path):
-    if tool in ("tree", "node", "signer", "onion", "keys"):
+    if tool in ("tree", "node", "signer", "onion", "discovery", "keys"):
         return mod.load(path)
     if tool in ("api", "net", "s5s6", "close"):
         return mod.load(tmp)

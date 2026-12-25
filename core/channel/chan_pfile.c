@@ -2,6 +2,7 @@
  * (gazpacho/channel_pfile.h; SL2-D1). Built on tentative owner decisions
  * (2026-12-07); to be compared with the owner's final answers. */
 #include "gazpacho/channel_pfile.h"
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel_rules.h"
 
 #include <string.h>
@@ -170,7 +171,9 @@ gz_chpf_err_t gz_chpf_encode(const gz_chpf_entry_t *e, uint8_t *out, size_t cap,
     wr_t w;
     uint8_t *p;
     gz_chpf_err_t r;
+    GZ_AX_LABEL(PENALTY);   /* spec/safety-rule.md 3b (review a M2): AX-1 handed to the locked watcher's watch.gzp */
     if (len) *len = 0;
+    if (gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK) return GZ_CHPF_E_FAMILY;   /* first: nothing is written */
     if (!e || !out || !len) return GZ_CHPF_E_ARG;
     if ((r = gz_chpf_entry_check(e)) != GZ_CHPF_OK) return r;
     w.b = out;
@@ -217,6 +220,8 @@ gz_chpf_err_t gz_chpf_decode(const uint8_t *b, size_t len, gz_chpf_entry_t *e)
     uint32_t k = 0, count = 0;
     if (!e) return GZ_CHPF_E_ARG;
     memset(e, 0, sizeof *e);
+    /* the receiving side of watch.gzp (review a M2): nothing is read back unless the register admits AX-1 */
+    if (gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK) return GZ_CHPF_E_FAMILY;
     if (!b) return GZ_CHPF_E_ARG;
     while (at < len) {
         uint8_t type;

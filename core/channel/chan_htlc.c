@@ -4,6 +4,7 @@
  * decisions (2026-12-07); to be compared with the owner's final answers. */
 #include "gazpacho/channel.h"
 #include "gazpacho/channel_rules.h"
+#include "gazpacho/autospend.h"
 
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
@@ -21,6 +22,9 @@ uint32_t gz_ch_claim_delay(uint32_t claim_delay)
 gz_ch_err_t gz_ch_build_htlc_txs(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
                                  gz_ch_htlc_tx_t *out, uint32_t cap, uint32_t *n)
 {
+    /* spec/safety-rule.md 3b.1: on the host's commitment these are AX-17's, the host's copies the member signs
+     * (gz_sg_ch_sign_other admits the family); on the member's own, only the member holds them (not automatic) */
+    GZ_AX_LABEL(HOST_HTLC);
     const gz_ch_basepoints_t *X;
     gz_ch_script_t delay, other;
     uint8_t second[34], anchor[34], leaf[32], other_hash[32], root[32], rx[32];

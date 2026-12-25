@@ -191,6 +191,7 @@ void gzp_usage(void)
         "  --test-seed-check             seed() locked, unlocked and with a storage fault (results only)\n"
         "  --test-check-forged           CHECK against a key file forged with this wallet's ids\n"
         "  --test-delay-boundary         two wrong CHECKs under 1 s apart across a second boundary\n"
+        "  --test-manual-clock           --test-delay-boundary on an injected clock it moves itself\n"
         "  --test-plan-once SAT          host: one plan of SAT to the first address, printed, then stop\n"
         "  --test-cut-after-mark         a power cut once a change mark is kept\n"
         "  --test-no-block-poll          the wallet's coins re-read only when asked\n"
@@ -384,6 +385,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-seed-check")) { o->test_seed_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-check-forged")) { o->test_check_forged = 1; takes = 0; }
         else if (!strcmp(a, "--test-delay-boundary")) { o->test_delay_boundary = 1; takes = 0; }
+        else if (!strcmp(a, "--test-manual-clock")) { o->test_manual_clock = 1; takes = 0; }
         else if (!strcmp(a, "--test-cut-after-mark")) { o->test_cut_after_mark = 1; takes = 0; }
         else if (!strcmp(a, "--test-no-block-poll")) { o->test_no_block_poll = 1; takes = 0; }
         else if (!strcmp(a, "--test-start-as-restore")) { o->test_start_as_restore = 1; takes = 0; }

@@ -198,3 +198,4 @@ program/store_unlock.c	clock_gettime	B20
 program/store_unlock.c	fwrite	log
 program/store_unlock.c	gz_sc_os_posix	pending-6.3
 program/store_unlock.c	unlink	pending-6.3
+program/test_work.c	clock_gettime	test-only

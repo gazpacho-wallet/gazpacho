@@ -3,6 +3,7 @@
  * Built on tentative owner decisions (2026-12-07); to be compared with the
  * owner's final answers. */
 #include "gazpacho/close.h"
+#include "gazpacho/autospend.h"
 
 #include "gazpacho/round_msg.h"
 
@@ -455,6 +456,11 @@ uint16_t gz_close_member_check(const gz_close_member_t *m, const gz_close_propos
     gz_cc_t dummy;
     if (!cc) cc = &dummy;
 #define FAIL(c, r) do { *cc = (c); return (r); } while (0)
+    /* spec/safety-rule.md 3b and 3b.1 (reviews a M1, b M-1): the close the member signs here is held by the host,
+     * which can broadcast it without the member (AX-21); the member signs it only while the register admits that
+     * family, before anything is checked or built */
+    GZ_AX_LABEL(HELD_CLOSE);
+    if (gz_ax_admit(GZ_AX_HELD_CLOSE) != GZ_AX_OK) FAIL(GZ_CCL_AX, GZ_CLOSE_R_INVALID);
     if (!m || !q || !q->p || !built || !q->check_id) FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
     const gz_tree_proposal_t *p = q->p;
     size_t n_members = m->n_participants ? m->n_participants - 1 : 0;
