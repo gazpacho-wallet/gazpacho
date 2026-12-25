@@ -498,6 +498,15 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     check(status(mc).get("on_chain") == "0" and mc.count(r"node-log chan-spent ", start=mark) == 0 and
           mc.count(r"node-log chan-penalty channel=", start=mark) == 0,
           "14a: ... and nothing else: not on chain, no breach held, no spend recorded")
+    # fix round 4 (rev415g/h finding 2): the watch tells a verified spender again while it is still reported and
+    # not agreed (every ten minutes); each telling sends the penalty again, and still nothing is held
+    n_first = mc.count(r"node-log chan-penalty-one-source channel=%s" % chan, start=mark)
+    mark, what = spend_one(mc, revoked)
+    raw1b = mc.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+    check(what == "breach" and raw1b is not None and raw1b.group(1) == raw1.group(1) and n_first >= 1 and
+          mc.count(r"node-log chan-penalty-one-source channel=%s" % chan, start=mark) == n_first and
+          status(mc).get("on_chain") == "0" and mc.count(r"node-log chan-penalty channel=", start=mark) == 0,
+          "14a: told again: the same penalty broadcast again, still nothing held")
     # (no breach held: the agreed breach below is answered in full, as before)
 
     # 14. the member's watch ----------------------------------------------------
@@ -831,6 +840,14 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
           "15: one source, the revoked commitment: every rung's penalty sent at once")
     check(lk.count(r"lwatch-claim ", start=mark) == 0 and lk.count(r"lwatch-penalty target=", start=mark) == 0,
           "15: ... no claim written and nothing pended on one source's word")
+    # fix round 4: told again (the watch's ten-minute telling): every rung sent again, still nothing written
+    mark = lk.mark()
+    lk.send("chain-spend-one %s 0 %s" % (internal(funding), internal(revoked)))
+    lk.wait_for(r"lwatch-test-chain-spend-one vout=0", start=mark, timeout=10)
+    time.sleep(0.5)
+    check(lk.count(r"lwatch-penalty-one-source ", start=mark) == 4 and
+          lk.count(r"test-broadcast-raw", start=mark) == 4 and lk.count(r"lwatch-claim ", start=mark) == 0,
+          "15: one source, told again: every rung's penalty sent again, no claim")
     # (nothing pended: the agreed report below writes the claim and pends the penalty, as before)
     mark = spend(lk, funding, 0, revoked)
     pen = lk.wait_for(r"lwatch-penalty target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) out=(\d+) fee=(\d+) sent=(\d)",

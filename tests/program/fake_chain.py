@@ -243,7 +243,12 @@ class FakeNode:
                 else:
                     in_pool = any(t.txid == txid for t in c.mempool)
                     if not in_pool and (b is None or not self.txindex or self.pruned(b.height)):
-                        raise RpcError(-5, "No such mempool or blockchain transaction")
+                        # Bitcoin Core's wordings of -5 (rpc/rawtransaction.cpp): with and without -txindex
+                        raise RpcError(-5, "No such mempool or blockchain transaction. Use gettransaction for "
+                                           "wallet transactions." if self.txindex else
+                                       "No such mempool transaction. Use -txindex or provide a block hash to "
+                                       "enable blockchain transaction queries. Use gettransaction for wallet "
+                                       "transactions.")
                 t = c.find(txid)
                 if not verbose:
                     return t.raw.hex()

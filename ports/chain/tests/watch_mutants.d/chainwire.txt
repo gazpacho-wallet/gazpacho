@@ -55,8 +55,8 @@ cw-seen-amount ## multi.c ## for (unsigned b = 0; b < 8; b++) v->out_value |= (u
 cw-seen-dup ## multi.c ## if (k < out->n_seen) continue; /* kept already, from another server */ ## if (0) continue;
 cw-seen-first ## multi.c ## for (size_t i = 0; i < m->n && out->n_seen < GZ_OUTSPEND_SEEN_MAX; i++) { ## for (size_t i = 0; i < m->n && out->n_seen < 1; i++) {
 cw-seen-liar-first ## multi.c ## prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))\n      continue; ## prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))\n      return;
-cw-watch-seen-once ## watch.c ## if (told || w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue; ## if (w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue;
-cw-watch-forget ## watch.c ## if (still) memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN); ## memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN);
+cw-watch-seen-once ## watch.c ## if (now - w->lone_at[at] < GZ_CHAINW_ONE_SOURCE_AGAIN_MS) continue; /* told, and not yet due again */ ## ;
+cw-watch-forget ## watch.c ## if (still) {\n      keep_at[n_keep] = w->lone_at[i]; ## {\n      keep_at[n_keep] = w->lone_at[i];
 cw-watch-kind ## watch.c ## event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE); ## event_init(&ev, GZ_CHAINW_OUTPOINT_SPENT);
 # not listed cw-seen-withheld: seen_spender's skip when the spent transaction is not returned, dropped, is the same: its
 #   length stays 0, so the checks' hash of the spent transaction fails (cw-seen-prev-hash); the skip saves the work
@@ -78,3 +78,8 @@ cw-watch-kind ## watch.c ## event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE); ## even
 #   swapped between the path's check and the open reaches it, a race no single-threaded test can make; every
 #   path the tests give is refused by the check before the open (cw-c-root-first)
 # not listed cw-w-hash-16: the same for reorg_check's first block_hash: the next line returns 16 as it is
+# Fix round 4 (reviews g/h at cb1ea328, finding 2): a verified one-source spender still reported and not agreed is
+# told again every GZ_CHAINW_ONE_SOURCE_AGAIN_MS, exactly then.
+cw-watch-again ## watch.c ## if (now - w->lone_at[at] < GZ_CHAINW_ONE_SOURCE_AGAIN_MS) continue; /* told, and not yet due again */ ## continue;
+cw-watch-again-at ## watch.c ## w->lone_at[at] = now;\n ## ;\n
+cw-watch-again-own ## watch.c ## if (w->state != ST_NONE && hash_eq(w->subject, sp->seen[k].txid)) continue; /* the watch's own report */ ## ;

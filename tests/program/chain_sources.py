@@ -33,6 +33,12 @@ Electrum server over the same chain (plain TCP on this machine). gazpacho-test r
      server; both back, the spend and its depth told as ever;
   9. THE FLIP (fix round 2, High A), through the API: the person accepts server B alone while A is away; B goes
      away as A returns: A alone is not believed, the acceptance ends, the status waits on B.
+  10. THE OWN NODE COMES BACK WITHOUT ITS INDEX (fix round 4, rev415g/h finding 1): the person's node, with
+     -txindex, is the only source. It is started again without the index inside one poll gap (no request fails),
+     and a watched output is then spent in a block the wallet never saw in the mempool (a revoked commitment
+     confirmed while nobody looked). The spend is told, confirmed, to the engines (the penalty duty); and where
+     the node can no longer answer at all (it came back pruned as well), the watch is told pending "needs another
+     source": never a silent, final "not spent".
 
 The same with a real bitcoind (GZ_BITCOIN_BIN) runs on CI's runners (chain_ownnode_regtest and
 chain_electrum_live cover the backends there); nothing here needs one.
@@ -457,6 +463,51 @@ try:
     elB.come_back()
     check(ap.wait_line(r"chain-tip height=%d" % chain.tip().height, timeout=40), "9: both back: the block told")
     ap.stop()
+
+    # 10. THE OWN NODE COMES BACK WITHOUT ITS INDEX (fix round 4) --------------------------------------------------
+    # Bitcoin Core answers getrawtransaction with -5 both for "no such transaction" and for "confirmed, but I have
+    # no -txindex": a backend that remembered the index from its connection read the second as "nowhere" and
+    # answered "not spent" for good.
+    held, held2 = spend(chain, 9, b"r4-held"), spend(chain, 10, b"r4-held2")
+    chain.mine([held, held2])
+    inode = fc.FakeNode(chain, txindex=True)
+    os.makedirs(os.path.join(WORK, "lostindex"), mode=0o700, exist_ok=True)
+    ins = fc.NodeServer(inode, os.path.join(WORK, "lostindex"))
+    h10 = start("lostindex", "--chain-node", "localhost:%d,cookie=%s,operator=me" % (ins.port, ins.cookie))
+    check(h10.wait_for(r" ready incarnation=") is not None, "10: the program on its own node (with -txindex) alone")
+    mk = h10.mark()
+
+    def watch_out(t):
+        h10.send(cmd(TE_WATCH_OUTPOINT, area(A), (12, bytes.fromhex(t.txid)[::-1]), (14, struct.pack(">I", 0)),
+                     (16, struct.pack(">I", 1))))
+
+    watch_out(held)
+    time.sleep(2.0)                         # polled, unspent, through the index
+    check(inode.calls.count("getindexinfo") > 0 and h10.find(r"chain-spent outpoint=", start=mk)[0] is None,
+          "10: the output watched and unspent")
+    inode.txindex = False                   # the node started again without -txindex, between two polls
+    taker = fc.Tx([(held.txid, 0)], [(48 * 100_000_000, b"\x00\x14" + bytes(20))])
+    chain.mine([taker])                     # ... and the spend is in a block, never seen in the mempool
+    check(h10.wait_for(r"chain-spent outpoint=%s:0 by=%s vin=0 conf=1" % (held.txid, taker.txid), timeout=40,
+                       start=mk) is not None and saw(h10, KIND_SPENT, 1, start=mk, timeout=10),
+          "10: the spend confirmed after the node lost its index is told to the engines (the penalty duty)")
+    # the node comes back pruned as well, and a second output, spent meanwhile, is watched only now: the node can
+    # no longer say where it was made, so not whether it is spent (the index it had at connection would have
+    # said "no such transaction": the old, wrong "not spent")
+    mk = h10.mark()
+    taker2 = fc.Tx([(held2.txid, 0)], [(48 * 100_000_000, b"\x00\x14" + bytes(20))])
+    chain.mine([taker2])
+    inode.pruned_below = chain.tip().height
+    watch_out(held2)
+    check(h10.wait_for(r"chain-watch-pending outpoint=%s:0 result=needs-other-source" % held2.txid, timeout=40,
+                       start=mk) is not None,
+          "10: where the node cannot answer, the watch is pending 'needs another source' (told), not 'not spent'")
+    time.sleep(2.0)
+    check(h10.find(r"chain-unspent outpoint=%s:0" % held2.txid, start=mk)[0] is None and
+          h10.find(r"chain-spent outpoint=%s:0" % held2.txid, start=mk)[0] is None,
+          "10: ... and nothing told as unspent (nor a spend it cannot stand behind)")
+    no_trouble(h10, "10")
+    h10.stop()
 
     # 6. no secret in any line ----------------------------------------------------------------------------------
     secret = open(ns.cookie).read().split(":", 1)[1]

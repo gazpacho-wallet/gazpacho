@@ -74,6 +74,7 @@ typedef struct watch {
   /* The verified one-source spenders told (GZ_CHAINW_SPEND_ONE_SOURCE) and still reported; never stored */
   uint8_t n_lone;
   uint8_t lone[GZ_OUTSPEND_SEEN_MAX][GZ_HASH_LEN];
+  uint64_t lone_at[GZ_OUTSPEND_SEEN_MAX]; /* when each was last told */
 } watch;
 
 typedef struct bjob {
@@ -788,25 +789,43 @@ static gz_chain_result check_spender(gz_watch *e, const watch *w, const gz_outsp
  * not told yet is told once as GZ_CHAINW_SPEND_ONE_SOURCE, whatever the watch holds (a liar's spender, or one told
  * earlier, never hides another), and nothing the watch has told changes: no state, no depth, no "unspent". A spender
  * the sources agree on is never told this way (it is the watch's own report). One no longer reported is forgotten,
- * so that it is told again if it comes back. */
+ * so that it is told again if it comes back.
+ * Fix round 4 (rev415g/h finding 2): one still reported and still not agreed is told AGAIN every
+ * GZ_CHAINW_ONE_SOURCE_AGAIN_MS, so that its answer (a penalty) is sent again as it is at every tip once the
+ * sources agree: a first send that failed, or a rung whose lock had not passed, gets its turn while the other
+ * source stays away. It ends when the sources agree (the watch's own report takes over) or the spender is no
+ * longer reported. Bounded: one event per kept spender per interval, whatever the sources do. */
 static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspend *sp) {
   uint8_t keep[GZ_OUTSPEND_SEEN_MAX][GZ_HASH_LEN];
+  uint64_t keep_at[GZ_OUTSPEND_SEEN_MAX] = {0};
   uint8_t n_keep = 0;
+  uint64_t now = now_ms(e);
   for (uint8_t i = 0; i < w->n_lone; i++) {
     bool still = false;
     for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++)
       if (hash_eq(w->lone[i], sp->seen[k].txid)) still = true;
-    if (still) memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN);
+    if (still) {
+      keep_at[n_keep] = w->lone_at[i];
+      memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN);
+    }
   }
   memcpy(w->lone, keep, sizeof keep);
+  memcpy(w->lone_at, keep_at, sizeof keep_at);
   w->n_lone = n_keep;
   if (r == GZ_CHAIN_OK && sp->spent) return; /* settled: the watch's own report */
   for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++) {
     gz_chainw_event ev;
-    bool told = w->state != ST_NONE && hash_eq(w->subject, sp->seen[k].txid);
-    for (uint8_t i = 0; i < w->n_lone && !told; i++) told = hash_eq(w->lone[i], sp->seen[k].txid);
-    if (told || w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue;
-    memcpy(w->lone[w->n_lone++], sp->seen[k].txid, GZ_HASH_LEN);
+    uint8_t at = w->n_lone;
+    if (w->state != ST_NONE && hash_eq(w->subject, sp->seen[k].txid)) continue; /* the watch's own report */
+    for (uint8_t i = 0; i < w->n_lone && at == w->n_lone; i++)
+      if (hash_eq(w->lone[i], sp->seen[k].txid)) at = i;
+    if (at < w->n_lone) {
+      if (now - w->lone_at[at] < GZ_CHAINW_ONE_SOURCE_AGAIN_MS) continue; /* told, and not yet due again */
+    } else {
+      if (w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue;
+      memcpy(w->lone[w->n_lone++], sp->seen[k].txid, GZ_HASH_LEN);
+    }
+    w->lone_at[at] = now;
     event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE);
     memcpy(ev.outpoint_txid, w->txid, GZ_HASH_LEN);
     ev.outpoint_vout = w->vout;

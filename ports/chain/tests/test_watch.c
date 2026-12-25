@@ -1084,17 +1084,40 @@ static void test_lie_while_the_other_is_down(test_state *T) {
      * OUTPOINT_SPENT), once; never a depth, never a tip, a confirmation or "synced" (the headers fail: the
      * evidence pass asks). Kills cw-seen-spender, cw-watch-evidence, cw-watch-seen-once, cw-watch-kind. */
     {
-      int seen = 0;
+      int seen = 0, first = -1;
       bool other = false;
       for (int k = 0; k < 6; k++) {
         f.net.now += 60000;
         s = go(&f);
-        if (strstr(s, "spend-one T:0 by K")) seen++;
+        if (strstr(s, "spend-one T:0 by K")) {
+          seen++;
+          if (first < 0) first = k;
+        }
         if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "synced") || strstr(s, "unspent") ||
             strstr(s, " at a") || strstr(s, "spent T:0") || strstr(s, "spent P:0"))
           other = true;
       }
-      CHECK(seen == 1 && !other);
+      CHECK(seen == 1 && first == 0 && !other);
+      /* Fix round 4 (rev415g/h finding 2): still reported and still not agreed, it is told AGAIN every
+       * GZ_CHAINW_ONE_SOURCE_AGAIN_MS (ten minutes: the penalty is sent again, as at each agreed tip), exactly
+       * then and never in between, for as long as the other source stays away: minutes 6..22 after the first
+       * telling at minute 0 tell it at 10 and at 20 only. Still nothing else. Kills cw-watch-seen-once (every
+       * pass), cw-watch-again (never), cw-watch-again-at (the time not kept: every pass once due). */
+      {
+        int again = 0;
+        bool on_time = true;
+        for (int k = 6; k < 23; k++) {
+          f.net.now += 60000;
+          s = go(&f);
+          bool told = strstr(s, "spend-one T:0 by K") != NULL;
+          if (told) again++;
+          if (told != (k % 10 == 0)) on_time = false;
+          if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "synced") || strstr(s, "unspent") ||
+              strstr(s, " at a") || strstr(s, "spent T:0") || strstr(s, "spent P:0"))
+            other = true;
+        }
+        CHECK(GZ_CHAINW_ONE_SOURCE_AGAIN_MS == 600000u && again == 2 && on_time && !other);
+      }
       /* the server stops reporting it: forgotten (nothing told, nothing to take back: the core holds nothing on
        * it); reported again: told again, once. Kills cw-watch-forget. */
       f.net.view[1].hide[SIM_K] = true;
@@ -1105,12 +1128,18 @@ static void test_lie_while_the_other_is_down(test_state *T) {
       }
       f.net.view[1].hide[SIM_K] = false;
       seen = 0;
+      first = -1;
       for (int k = 0; k < 4; k++) {
         f.net.now += 60000;
         s = go(&f);
-        if (strstr(s, "spend-one T:0 by K")) seen++;
+        if (strstr(s, "spend-one T:0 by K")) {
+          seen++;
+          if (first < 0) first = k;
+        }
       }
-      CHECK(seen == 1 && !other);
+      /* at the first pass that reports it again (minute 26: not a tenth minute, so not the telling-again of one
+       * that was never forgotten) */
+      CHECK(seen == 1 && first == 0 && !other);
     }
     /* the other back, at the same tip: both agree, it is told */
     f.net.view[0].fault = 0;
@@ -1170,6 +1199,39 @@ static void test_hidden_breach_both_up(test_state *T) {
     CHECK(depth);
     fx_close(&f);
   }
+}
+
+/* A spender the watch itself reported (the sources agreed on it, unconfirmed) is never told as one source's as
+ * well when one server later hides it: the agreed report stands, and its answer is the engines' own. Kills
+ * cw-watch-again-own. */
+static void test_own_report_not_one_source(test_state *T) {
+  fx f;
+  const char *s;
+  fx_open(&f);
+  fx_start(&f);
+  CHECK(gz_watch_outpoint(f.e, TXID(&f, SIM_T), 0, 5, 0) == GZ_CHAINW_OK);
+  s = go(&f);
+  CHECK(strstr(s, "tip 1003") != NULL);
+  both(&f, SIM_A, SIM_H0 + 6); /* T confirmed (a5), so its bytes are served; K (a7) not yet */
+  f.net.view[0].mempool[SIM_K] = f.net.view[1].mempool[SIM_K] = true;
+  f.net.view[1].alt_witness[SIM_K] = true;
+  bool own = false, one = false;
+  for (int k = 0; k < 3; k++) {
+    f.net.now += 60000;
+    s = go(&f);
+    if (strstr(s, "spent T:0 by K n=0")) own = true;
+    if (strstr(s, "spend-one")) one = true;
+  }
+  CHECK(own && !one);
+  f.net.view[0].mempool[SIM_K] = false; /* one server no longer shows it */
+  f.net.view[0].hide[SIM_K] = true;
+  for (int k = 0; k < 12; k++) {
+    f.net.now += 60000;
+    s = go(&f);
+    if (strstr(s, "spend-one")) one = true;
+  }
+  CHECK(!one);
+  fx_close(&f);
 }
 
 static void test_config(test_state *T) {
@@ -2222,6 +2284,7 @@ int main(void) {
   RUN(test_needs_other_source);
   RUN(test_lie_while_the_other_is_down);
   RUN(test_hidden_breach_both_up);
+  RUN(test_own_report_not_one_source);
   RUN(test_witness_split);
   RUN(test_watch_deferred);
   RUN(test_link_step);
