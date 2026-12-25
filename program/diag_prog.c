@@ -119,6 +119,7 @@ static int writer_start(int why)
 int gzpd_program_start(int flag, const char *network, const char *data_dir, const uint8_t chain[32], int role,
                        uint64_t now_wall, uint64_t now_mono)
 {
+    GZD_HOOK_SCOPE();
     P.on = gzpd_mode_resolve(flag, network);
     P.source = flag >= 0 ? GZD_SRC_COMMAND_LINE : GZD_SRC_BUILD_DEFAULT;
     P.data_dir = data_dir;
@@ -147,6 +148,7 @@ int gzpd_program_start(int flag, const char *network, const char *data_dir, cons
 
 void gzpd_program_unlocked(const gz_sc_vault_t *v, int ok)
 {
+    GZD_HOOK_SCOPE();
     gzd_entry_t e;
     if (gzd_begin(&e, GZD_T_PROGRAM_UNLOCK, (gzd_ref_t){0, 0})) {
         gzd_u64(&e, ok ? 0 : 1);
@@ -175,6 +177,7 @@ void gzpd_program_unlocked(const gz_sc_vault_t *v, int ok)
 
 void gzpd_program_locked(void)
 {
+    GZD_HOOK_SCOPE();
     gzd_entry_t e;
     if (gzd_begin(&e, GZD_T_PROGRAM_LOCK, (gzd_ref_t){0, 0})) {
         gzd_u64(&e, 0);
@@ -191,6 +194,7 @@ static size_t chain_servers;
 static int interface_on;
 void gzpd_program_settings(size_t n_chain_servers, int interface)
 {
+    GZD_HOOK_SCOPE();
     chain_servers = n_chain_servers;
     interface_on = interface ? 1 : 0;
 }
@@ -235,6 +239,7 @@ int gzpd_manifest_common(char *out, size_t cap)
 
 int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall)
 {
+    GZD_HOOK_SCOPE();
     /* The time limit, fail toward off (3.1): at the earlier of the wall
      * clock's until and the chosen monotonic duration. */
     if (!P.on || !P.until_mono || (now_mono < P.until_mono && now_wall < P.until_wall))
@@ -249,6 +254,7 @@ int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall)
 
 int gzpd_program_set(int mode, uint64_t now_wall, uint64_t now_mono)
 {
+    GZD_HOOK_SCOPE();
     /* 20.5's PATCH: off and until_restart last until the next start; a
      * timed on until its until (not yet kept across a restart: reported). */
     if (mode == GZPD_SET_OFF) {
@@ -445,10 +451,15 @@ void gzpd_free_lines(char **lines, size_t n)
     free(lines);
 }
 
-int gzpd_program_timed(void) { return P.on && P.until_mono != 0; }
+int gzpd_program_timed(void)
+{
+    GZD_HOOK_SCOPE();
+    return P.on && P.until_mono != 0;
+}
 
 int gzpd_program_timed_wait(uint64_t now_mono)
 {
+    GZD_HOOK_SCOPE();
     uint64_t left = P.until_mono > now_mono ? P.until_mono - now_mono : 0;
     return left < 60000 ? (int)left : 60000;
 }
@@ -481,6 +492,7 @@ uint64_t gzpd_test_key_secret_total(void)
 
 void gzpd_program_stop(int why, uint64_t now_mono)
 {
+    GZD_HOOK_SCOPE();
     gzpd_export_wipe_all(); /* 12.4: a stop wipes every export */
     if (!P.on)
         return;

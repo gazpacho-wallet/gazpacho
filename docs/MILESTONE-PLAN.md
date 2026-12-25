@@ -6,7 +6,7 @@ Docs only, 2026-12-22 (job msplan; fix round 1 answers the two reviews rev375a a
 
 **Why this file exists.** The owner, 2026-12-22: "don't skip ahead, but make sure we have a solid plan to get from here to clearing all milestones", and: how far can we get on assumptions, and when are we blocked (answered in section 19). **1.0 is the whole of SuperScalar** (`docs/ROADMAP-1.0.md` 1); today's build is a milestone on the way, named by the owner **0.9 "Timeout tree"**. There is no release between 0.9 and 1.0 that carries a version name of its own; builds between them are signet test builds.
 
-**What it is built on.** `docs/ROADMAP-1.0.md` (the phases Payments, Safe exits, Renewal, Receiving room, Shared leaves and sales, Release; gates (a) to (d); the ten-step plan to Slice 2 on signet, P-1 to P-10; the owner's build order of 2026-12-17; 0.9's done-when in the roadmap's section on 0.9). **Refreshed against** `main` at `89e2fb8c` (2026-12-22, after #366 and #334 merged) and every open pull request of that day, each read on GitHub; sections 0, 2 and 3 again at `8961ccf3` (2026-12-23, after #354 and #361 merged), by M1's docs pull request under section 23 rule 7, and section 2 again at `f4f7377e` (2026-12-23, after #373 and #379 merged). **The owner's chat decisions of 2026-12-21/22** are not in the repository; this file records them where they are used (section 22 lists each, marked DECIDED or ASSUMED). Where a roadmap row and today's `main` disagree, this file follows `main` and says so.
+**What it is built on.** `docs/ROADMAP-1.0.md` (the phases Payments, Safe exits, Renewal, Receiving room, Shared leaves and sales, Release; gates (a) to (d); the ten-step plan to Slice 2 on signet, P-1 to P-10; the owner's build order of 2026-12-17; 0.9's done-when in the roadmap's section on 0.9). **Refreshed against** `main` at `89e2fb8c` (2026-12-22, after #366 and #334 merged) and every open pull request of that day, each read on GitHub; sections 0, 2 and 3 again at `8961ccf3` (2026-12-23, after #354 and #361 merged), by M1's docs pull request under section 23 rule 7, and section 2 again at `f4f7377e` (2026-12-23, after #373 and #379 merged). **Slice-audit pass, 2026-12-23** (job slicehomes, against `main` at `87e131e0`): section 27 gives every item of the old slices a home (a DONE-WHEN line and a work item, an AF row, or an owner ruling), and the sizes, totals and rulings below changed with it. **The owner's chat decisions of 2026-12-21/22** are not in the repository; this file records them where they are used (section 22 lists each, marked DECIDED or ASSUMED). Where a roadmap row and today's `main` disagree, this file follows `main` and says so.
 
 **Sizes.** One unit, defined once in section 0.1; every size says where it comes from. **This file gives no calendar date.** Section 20 gives calendar ranges in weeks from today and what they depend on.
 
@@ -38,7 +38,8 @@ Docs only, 2026-12-22 (job msplan; fix round 1 answers the two reviews rev375a a
 23. Rules for not skipping ahead
 24. The measurement plan
 25. Deferrals: `docs/AFTER-1.0.md`
-26. Decisions (D-msplan-n)
+26. Decisions (D-msplan-n; 26.1 D-m1close-n; 26.2 D-slicehomes-n)
+27. The slice audit's homes (2026-12-23)
 
 ## 0. In one screen
 
@@ -48,16 +49,16 @@ Sizes are builder-days as defined in 0.1 (build only; reviews and fix rounds are
 |---|---|---|---|---|---|
 | M1 | Claim safety merged (**merged, not closed**: section 3) | the code is in place so that the host cannot keep a payment by withholding the claim (balances stay at zero until M5) | took about 1 (planned 1.5 to 4); 1 to 2 owed (the routing harness) | — | T |
 | M2 | The release gates | be sure every payment released to them is laddered, tower-acknowledged and one at a time, with a way out of a stalled hold | 21.5 to 46.5 | M1 | T |
-| M2a | The rest of the balance gate (added) | hold a balance in a test build knowing every listed protection is in code | 45 to 90 | M1 for B0-17; M2's G3 for blob acknowledgements | T |
+| M2a | The rest of the balance gate (added) | hold a balance in a test build knowing every listed protection is in code | 61.5 to 121 | M1 for B0-17; M2's G3 for blob acknowledgements | T |
 | M3 | LH-1, the late-host rule | be paid even when the host publishes its state too late | 25 to 51 | M1 (CE-1); M2 (same files); **LH-1's rulings for the code** | spec A; **code stops until the rulings** |
 | M3a | The separate signer's creation slice S1-A (added) | know a hacked wallet program cannot get a bad factory signed | 27.5 to 38 (quoted) | — | A |
-| M4 | End-date design 2, the exit engine's part 2, payout posting, the join rule's R check | have a solo-tree factory pay them at its end date through the real program, a tower posting the payout if they are away | 34.5 to 69.5 | M3 for the late-host timing (one part); M2 (claim-gates) for the claim delay term | T |
-| M5 | Balances unlocked in test builds, full regtest run | hold and move balances in a regtest factory, with every hostile case due before balances green | 25 to 50, plus run time | M1 to M4 | T |
+| M4 | End-date design 2, the exit engine's part 2, payout posting, the join rule's R check | have a solo-tree factory pay them at its end date through the real program, a tower posting the payout if they are away | 37.5 to 75.5 | M3 for the late-host timing (one part); M2 (claim-gates) for the claim delay term | T |
+| M5 | Balances unlocked in test builds, full regtest run | hold and move balances in a regtest factory, with every hostile case due before balances green | 28.5 to 56.5, plus run time | M1 to M4 | T |
 | M6 | The owner's final OK (gate (d)) | join a design-2 factory from a release build | 1 to 3 | M5 | **H** (the owner's final OK) |
-| M7a | Slice 2 on signet (P-10) | pay, be paid, be killed mid-payment and leave without the host, on signet | 13 to 28, plus at least one factory term per run | M5 for the runs (test builds); M6 to close | runs A; close after M6 |
-| M7b | Safe exits, Slice 3 (added) | ask the host to close, or leave by force, and be paid exactly | 12 to 24 | M4 to build; M7a (SN-5) to close | T |
-| M7c | Bigger factories and the wider network (added) | join a factory of up to the proven size, pay across Lightning, swap out | 23 to 46 | M5 | T |
-| M7d | The public signet binary's tracks (added) | find a host, join a public lobby, use their own chain source, run a host, plan ahead with 9a's preview | 87.5 to 142 | — (beside everything from today) | build A; **H** for our public host |
+| M7a | Slice 2 on signet (P-10) | pay, be paid, be killed mid-payment and leave without the host, on signet; form a factory through the interface | 16 to 34, plus at least one factory term per run | M5 for the runs (test builds); M6 to close | runs A; close after M6 |
+| M7b | Safe exits, Slice 3 (added) | ask the host to close, or leave by force, and be paid exactly | 13 to 25 | M4 to build; M7a (SN-5) to close | T |
+| M7c | Bigger factories and the wider network (added) | join a factory of up to the proven size, pay across Lightning, swap out | 42.5 to 61.5 | M5 | T |
+| M7d | The public signet binary's tracks (added) | find a host, join a public lobby, use their own chain source, run a host, plan ahead with 9a's preview, see and speed up a stuck funding | 92.5 to 152 | — (beside everything from today) | build A; **H** for our public host |
 | M7e | The public signet build 0.9 | download 0.9.x and do everything in 0.9's done-when on signet | 5 to 10, plus signet time | M6, M7a to M7d | **H** (public) |
 | M7f | "S1 lands": the rest of the separate signer, S1-B (added) | have every key, confirmation and passphrase only in a signer the program cannot read | 42.5 to 60.5 (quoted) | M3a | A |
 | M8 | In-flight host cover, the setting, the join rule's cover term, the fee monitor and actionable alerts, the tower status line, the deadline calendar | receive a payment the host covers up to F, choose what happens without cover, see every deadline and alert | 29.5 to 63.5 | M2; M7a | T; **H** to publish the cover claim |
@@ -67,17 +68,17 @@ Sizes are builder-days as defined in 0.1 (build only; reviews and fix rounds are
 | M11 | Receiving room: JIT channels | receive more than their factory's room through an on-chain channel the host opens | 40 to 65 | M10 (4b); M7c (Slice 5) | T |
 | M12 | Shared leaves and liquidity sales | share a leaf and buy receiving room from the host's stock | 76 to 101 (140 to 181 with the timed layer) | M10; **M7f**; gate (c); gate (b) if the timed layer is in | T |
 | M13 | Many factories, 64 members, phone wake-up (host side), the screens, the usability test | hold factories with several hosts, rolling forward; join a 64-member factory; use finished screens | 74 to 121 | M10, M12, M7c | T |
-| M14 | Release | download a reproducible, signed, audited 1.0 for the main network | 102 to 122, plus the auditor's time | everything above | **H** (real money) |
+| M14 | Release | download a reproducible, signed, audited 1.0 for the main network | 103 to 124, plus the auditor's time | everything above | **H** (real money) |
 
 **M1 (2026-12-23):** #354 and #361 are merged, but M1 is **not closed**. The regtests and the decoder's lock-program mutants have since run green in CI on the merged head; one DONE-WHEN line is owed, no provisional merge left. Ruling 4 is OPEN (section 3).
 
-**Total:** about **856.5 to 1,389 builder-days** from today to 1.0 without the timed layer (the owner took it out tentatively, OD-4 of 2026-12-14; ruling 87), about **920.5 to 1,469** with it. **M1 to M5: 179.5 to 347.** (M1 counts only its 1 to 2 still owed, 0.5 and 2 below its planned 1.5 to 4; M4 carries #379's claim delay term, 2 to 4 more. The totals were 855 to 1,387, 919 to 1,467 and 178 to 345 on 2026-12-22, and 857 to 1,391, 921 to 1,471 and 180 to 349 after #379.) Review and fix rounds add about one to two job-days per SAFE builder-day (0.1), so the whole is roughly **1,700 to 4,200 job-days** of builders and reviewers together. `docs/full-scope/README.md` 1 quotes "about **365 builder-days** without the timed layer, about **425** with it" (quoted) for its files 01 to 11 only, excluding many factories (12), JIT (13), and the claim-safety, cover, LH-1, design-2 and signer work of 2026-12 that M1 to M8 and M7f carry; that work is the difference.
+**Total:** about **909 to 1,467 builder-days** from today to 1.0 without the timed layer (the owner took it out tentatively, OD-4 of 2026-12-14; ruling 87), about **973 to 1,547** with it. **M1 to M5: 202.5 to 390.5.** **The slice audit's homes (2026-12-23, section 27) changed them.** M2a +16.5 / +31 (45 to 90 → 61.5 to 121); M4 +3 / +6 (→ 37.5 to 75.5); M5 +3.5 / +6.5 (→ 28.5 to 56.5, with G14's 0.5); M7a +3 / +6 (→ 16 to 34); M7b +1 / +1 (→ 13 to 25: −1 / −2 since H-4's wiring moved to M4, +2 / +3 for S3-7, named in fix round 1); M7c +19.5 / +15.5 (→ 42.5 to 61.5, Signing-64 recounted, D-slicehomes-10); M7d +5 / +10 (→ 92.5 to 152, with the dedication's 0.5 to 1); M14 +1 / +2 (→ 103 to 124). That is +52.5 at the low end and +78 at the high end (+49.5 and +73.5 before fix round 1 added G14, S3-7 and the dedication, rev386). So 856.5 + 52.5 = 909 and 1,389 + 78 = 1,467; 920.5 + 52.5 = 973 and 1,469 + 78 = 1,547; M1 to M5 179.5 + 16.5 + 3 + 3.5 = 202.5 and 347 + 31 + 6 + 6.5 = 390.5. Before the slice audit the totals were 856.5 to 1,389, 920.5 to 1,469 and 179.5 to 347. Summed by rows, the table now gives 908.5 to 1,468, the same offset of 0.5 and 1 that D-m1close-11 records, carried forward. (Those earlier figures came about as follows: M1 counts only its 1 to 2 still owed, 0.5 and 2 below its planned 1.5 to 4; M4 carries #379's claim delay term, 2 to 4 more. The totals were 855 to 1,387, 919 to 1,467 and 178 to 345 on 2026-12-22, and 857 to 1,391, 921 to 1,471 and 180 to 349 after #379.) Review and fix rounds add about one to two job-days per SAFE builder-day (0.1), so the whole is roughly **1,800 to 4,400 job-days** of builders and reviewers together (909 × 2 and 1,467 × 3, rounded; 1,700 to 4,200 before the slice audit). `docs/full-scope/README.md` 1 quotes "about **365 builder-days** without the timed layer, about **425** with it" (quoted) for its files 01 to 11 only, excluding many factories (12), JIT (13), and the claim-safety, cover, LH-1, design-2 and signer work of 2026-12 that M1 to M8 and M7f carry; that work is the difference.
 
 **Critical path in one line** (section 21): **M1 → M2 → M3 → M4's late-host part → M5 → M7a's runs, with M6 → M7e (0.9) → M10 → M11 → M12 → M13 → M14**, with **M3a → M7f ("S1 lands") before M10 and M12**, and beside the path: M2a, M3a, M4's rest, M7b, M7c, M7d and M14's release track from today; M8, M8b and M9 after M7a. M2 and M3 rewrite the same files (the channel engine, the signer's purposes, the tower blob), so they are serial, not parallel.
 
-**Calendar** (section 20; ranges, not dates): **M5 closes about 6 to 23 weeks from today**; **the first signet run with balances (M7a, test builds) starts about 7 to 26 weeks from today**; owner waiting time is excluded from both. The reviewers' independent M1 to M5 estimates: rev375a 110 to 230 builder-days (fix rounds included), about 8 to 16 weeks; rev375b 205 to 415 (build only), about 6 to 20 weeks.
+**Calendar** (section 20; ranges, not dates): **M5 closes about 6 to 24 weeks from today**; **the first signet run with balances (M7a, test builds) starts about 7 to 27 weeks from today** (6 to 23 and 7 to 26 before the slice audit added 3 to 6 days to M5 on the spine); owner waiting time is excluded from both. The reviewers' independent M1 to M5 estimates: rev375a 110 to 230 builder-days (fix rounds included), about 8 to 16 weeks; rev375b 205 to 415 (build only), about 6 to 20 weeks.
 
-**Rulings** (section 22): **101 rows: 11 DECIDED, 19 ASSUMED, 71 OPEN.** **The first stop on the path** is M3's code: LH-1's ten rulings are assumed for the spec only. **The first hard stop** is M6, the owner's final OK (gate (d)). Rulings to ask first: section 22.1.
+**Rulings** (section 22): **123 rows: 11 DECIDED, 19 ASSUMED, 93 OPEN** (rows 102 to 122 added by the slice audit, 2026-12-23; row 123 by its fix round 1). **The first stop on the path** is M3's code: LH-1's ten rulings are assumed for the spec only. **The first hard stop** is M6, the owner's final OK (gate (d)). Rulings to ask first: section 22.1.
 
 ### 0.1 The size unit (defined once)
 
@@ -287,11 +288,35 @@ Added because the brief's list has no milestone for P-5's items other than claim
 
 **2. DONE-WHEN**
 - [ ] Every item B0-1 to B0-19 of `docs/SLICE-2-PLAN.md` 0.1 is **merged** (not "partly"), or withdrawn in writing by the coordinator (B0-12, B0-18, B0-19; owed item O-1). B0-7 and B0-11 read as recorded there (D-planfix-2). **B0-8** (the channel's terms and dates from the factory) is built in M4 as B9c and ticked here when B9c merges. **B0-14's member side** is replaced by #310's pieces and counted in M1 and M2 (D-cycle-3).
-- [ ] The gate's unnumbered conditions: the locked watcher (#319, merged), the restore gap scan (roadmap G5, if the owner places it here, ruling 14), SL2-F3's commitment cost, and the watchtower-readiness requirements (16h, "checked at B5").
+- [ ] **The gate's unnumbered conditions, all eleven** of `docs/SLICE-2-PLAN.md` 0.1's second table. Each closes where it is named here (slice audit E9, D-slicehomes-16; this line used to restate four of them):
+  1. Design 2 and the zero-balance gate on the held set, with row 178's watcher-or-tower check: M4 (B9b to B9d).
+  2. The member's on-chain responders, SL2-D1 to SL2-D3: here (below).
+  3. A tower or an off-device copy acknowledging before the cap lifts: here (blob sending), with M2's G3.
+  4. B9-3's signer conditions (MT-69, MT-70): M3a.
+  5. P-6's creation checks: M3a.
+  6. The signet cap: M7a (ruling 42).
+  7. MT-54 and MT-58 removed: M4.
+  8. MT-72, the host program's wiring of H-4: M4, before M5's lift (ruling 112, [CRITICAL] D-slicehomes-12).
+  9. G43: M4.
+  10. SL2-A6, BUG-10 and the restore rules' review: here (below).
+  11. The restore gap scan (roadmap G5): here, if ruling 14 places it here.
+
+  Beside them, as before: the locked watcher (#319, merged), SL2-F3's commitment cost, and the watchtower-readiness requirements (16h, "checked at B5").
+- [ ] **BUG-10 fixed** (register row 163, at Medium; `docs/design-2026-12/THREAT-MODEL-2.md` B-17). REORG and OUTPOINT_UNSPENT become core events instead of log lines, with a test in which a vanished spend reaches the watch engine and is acted on (ruling 109).
+- [ ] **The restore rules' independent review** (register row 165, "before Slice 2"): a review by a reviewer outside the builder's line of work, before any balance, with its findings written as failing tests first. Ruling 110 asks whether the outside audit may take its place ([OPTIONS][CRITICAL] D-slicehomes-2).
+- [ ] **SL2-B6d, the poisoned-host marker** (register row 114; GAP 27; `spec/exit.md` 6.1). It is set on a detected breach, kept across a restart and shown, and the wallet refuses to rejoin or reconnect to that host. Each of these has a test (ruling 111).
+- [ ] **CN-OP-14, the member's channel limits in the node** (`spec/channel.md` CN-OP-14; register row 264): `fee_ceiling` is not the absolute spend cap; `min_expiry_delta` comes from the held tree; the tip is the counted tip, failing closed. Each has a test.
+- [ ] **Slice 2's remaining track pieces, by name** (`docs/SLICE-2-PLAN.md` tracks A to E):
+  - SL2-B8 (restore: `close_request` only, and the merge of copies) and SL2-C3c (the host's restore guard, row 183), with SIM-CH-11, SIM-CH-12 and SIM-CH-23. Their regtest R2-13 is M5's.
+  - SL2-D1's watching past E; SL2-D2's folder copy, acknowledged like a tower blob; and SL2-D3a to SL2-D3c, with the test of two concurrent claims and one coin.
+  - SL2-E1a's channel cases in `tests/program/composite.py`, and SL2-E1b's chain watches, with the revoked-commitment test that fails once the watch is removed.
+  - SL2-A7's `ended_how` 16 `payment_on_chain`, coded.
+  - The spec passes SL2-A5b, A5c, A5d, A5f and A5g: each merged, or its owed part named in the closing pull request. A5a (`spec/payment.md`) and A5e (`spec/exit.md`, changes of 2026-12-08) are merged.
 - [ ] The wallet sends SL2-B7's blobs and handles acknowledgements, with V-CH-8 and V-CH-11.
-- [ ] Regtests R-B0-5 (the idle lock), the solo-tree payout under B0-1 (RD2-15d, RD2-15g, D-b012-11), `terms.md` 12 tests 26, 27, 30 to 39 (B0-3).
+- [ ] Regtests R-B0-5 (the idle lock), the solo-tree payout under B0-1 (RD2-15d, RD2-15g, D-b012-11), `terms.md` 12 tests 26, 27 and 30 to 32 (B0-3). Tests 33 to 39, the opt-in host reserve's, are M4's, on its host-reserve line (rev386 M-2).
 - [ ] HH-1, HH-2, HH-3, HH-5, HH-8 (payouts), HH-9, HH-11, HH-15 (and HH-15f) **green**; a case that cannot turn green here names the milestone that turns it (M5 at the latest for every case due before balances).
-- [ ] The journal beyond step 1 and the storage and transport hardening (`docs/PLAN.md` M5; roadmap 4.6, step 2) merged.
+- [ ] **Journal compaction** (`docs/design-2026-12/JOURNAL-COMPACTION.md`, proposed; step 1 merged in #315): the note's two SAFE reviews. Then pieces 3 and 4 of its build plan (W2a, W2b), 11 (W1h), 12 (WB), 5 (W3), 6 (W4) and 7 (W5) are merged, with T2.1 to T2.10, T1h.1 to T1h.3, T3.1, T4.1 to T4.3 and T5.1 to T5.3 green. Pieces 13, 14, 9 and 10 are M7c's (D-slicehomes-11).
+- [ ] The storage and transport hardening (`docs/PLAN.md` M5; roadmap 4.6, step 2) merged.
 - [ ] No provisional merge left.
 
 **3. Work items**
@@ -300,7 +325,7 @@ Added because the brief's list has no milestone for P-5's items other than claim
 |---|---|---|---|
 | B0-1 owed parts (solo-tree payout tests) | not started | SAFE | 2 to 4 (E) |
 | B0-3 owed tests | not started | SAFE | 2 to 4 (E) |
-| B0-4 R-B0-5 regtests; B0-13's B0-13b | not started | SAFE | 3 to 6 (E) |
+| B0-4 R-B0-5 regtests; B0-13's B0-13b, re-scoped or dropped first as D-presign-4 [CRITICAL] asks | not started | SAFE | 3 to 6 (E) |
 | B0-5 keys for one lobby only (reading (b), ruling 13) | #241 merged in part; rest not started | SAFE | 3 to 6 (E) |
 | B0-7 the rung comparison | not started | SAFE | 1 to 2 (E) |
 | B0-8 | counted in M4 (B9c) | SAFE | — |
@@ -314,10 +339,20 @@ Added because the brief's list has no milestone for P-5's items other than claim
 | The restore gap scan (roadmap G5) | not started | SAFE | 4 to 8 (E) |
 | SL2-F3, the commitment's cost and row 186's join check | not started | SAFE | 2 to 4 (E) |
 | HH cases owed before balances (P6h, P6i, P6l, P6p, P6u to P6w; HH-8's payout side, HH-9) | not started | SAFE | 6 to 12 (E) |
-| The journal beyond step 1; storage and transport hardening | not started | SAFE | 6 to 12 (E) |
-| **M2a** | | | **45 to 90** |
+| Journal compaction, pieces 3 to 7, 11 and 12 (the note gives no estimate) | not started (step 1, #315, merged) | SAFE (WB: FAST) | 4 to 8 (E) |
+| Storage and transport hardening | not started | SAFE | 2 to 4 (E) |
+| BUG-10: REORG and OUTPOINT_UNSPENT as core events | not started | SAFE | 1 to 2 (E) |
+| The restore rules' independent review (row 165) | not started | SAFE | — (a reviewer's pass, outside 0.1's unit) |
+| SL2-B6d, the poisoned-host marker | not started | SAFE | 2 to 4 (E) |
+| CN-OP-14, the member's channel limits in the node | not started | SAFE | 2 to 4 (E) |
+| SL2-B8 and SL2-C3c | not started | SAFE | 3 to 6 (E) |
+| SL2-D1's watching past E, SL2-D2, SL2-D3a to SL2-D3c (the folder copy shares SL2-B7's blob code) | partly (`program/lwatch.c`, `core/channel/chan_claim.c`) | SAFE | 3 to 6 (E) |
+| SL2-E1a's channel cases; SL2-E1b's chain watches | partly | FAST (E1a), SAFE (E1b) | 2 to 4 (E) |
+| SL2-A7's `ended_how` 16 | not started (its spec value merged) | SAFE | 1 to 2 (E) |
+| SL2-A5b, A5c, A5d, A5f, A5g ("each half a day", `SLICE-2-PLAN.md` SL2-A5) | not checked one by one | SAFE | 2.5 to 3 (Q) |
+| **M2a** | | | **61.5 to 121** |
 
-**4. Owner rulings:** 14 (the restore gap scan's place). Assumed: 13 (keys for one lobby only, reading (b), taken tentatively 2026-12-14). Coordinator, not owner: define or withdraw B0-12, B0-18, B0-19 (O-1), confirm B0-7's and B0-11's readings (O-2, O-3).
+**4. Owner rulings:** 14 (the restore gap scan's place); 109 (BUG-10 at Medium, fixed before balances); 110 (the restore review, or the outside audit); 111 (the marker's place). Assumed: 13 (keys for one lobby only, reading (b), taken tentatively 2026-12-14). Coordinator, not owner: define or withdraw B0-12, B0-18, B0-19 (O-1), confirm B0-7's and B0-11's readings (O-2, O-3).
 
 **5. Assumed today:** the 10,000-sat absolute fee cap (D-feecap-1, tentative); B0-17 as closed by the claim-safety pieces (D-msplan-8).
 
@@ -422,8 +457,10 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 - [ ] **The claim delay D as a signed channel term with a per-network floor** (D-354-9, D-fixaf-2): a `claim_delay` term in `spec/terms.md` (CLAIM-SAFETY 6.6, 9.2), signed by the host in the terms record and carried into the channel by B9c; CE-1's HTLC-timeout and the member's check (CN-14, and the signer's refusal of an HTLC-timeout whose nSequence is not D, CLAIM-SAFETY 6.6) take D from the term, not from a program setting (D-claim1-2 retired); a per-network floor (on signet 36, CLAIM-SAFETY 9.5, or ruling 1's 144, settled in the item's spec pass, D-fixaf-3; at least 144 on real factories, the main network's value set by ruling 2 at M14) and a cap (such as 1,008); each with a member refusal test (a term below the floor or above the cap refused at join and at signing, the reason shown) and new vectors.
 - [ ] **Payout posting by towers, ON by default** (ruling 36, decided): the member's pre-signed payouts go to its towers, which post them at E; a regtest with the member away at E paid to the satoshi through a tower; EXP-12's trigger set specified and tested.
 - [ ] **The join rule, first part** (ruling 37, decided): the wallet refuses to join a factory whose host does not cover exits up to the minimum R, with a refusal test that shows the reason on the join screen.
-- [ ] The host's design-2 recovery with a regtest that accounts for every satoshi (roadmap G4).
-- [ ] The owed `[MILESTONE-ONLY]` markers in `spec/exit.md` and `spec/safety-rule.md` and the payout-at-E label (roadmap 4.6) done in a reviewed spec pass.
+- [ ] The host's design-2 recovery with a regtest that accounts for every satoshi (roadmap G4). This is also where `spec/exit.md` open point 40's INTERIM host engine is deleted or re-decided, since its trigger, "the re-import of #508", is withdrawn (section 27, A2).
+- [ ] **The opt-in host reserve** (`docs/SLICES.md` "The spare"; `spec/terms.md` 4.2a, 9 and tests 33 to 39; `spec/messages.md` 6.3; `spec/exit.md` 5.10). It needs the member's `require_host_reserve` setting (off by default); `host_reserve` declared in `join` record 10 and refused by the host above ⌊`channel_sat` / 2⌋ before any seat exists (reason 20); and the join screen's C_leaf, C_factory, C_leave and receiving room, with and without the reserve. The channel engine's L2a check and `accept_channel` record 34 are merged. The program reports `host_reserve_sat` 0 because "the opt-in is not built" (`program/api_lobby.c`). Its size under the solo tree is ruling 122 (D-solospec-6) (D-slicehomes-3).
+- [ ] **MT-72 removed: the host program's wiring of H-4** (`docs/SLICE-3-PLAN.md` 7.1's four rules and its done-when: a request answered with S3-T1's amounts and txids; a request naming another member's channel refused with nothing saved; kills after the receipt and after the save resumed as K-H1 and K-H2). It must be done **before M5 lifts `UNPROTECTED_MAX` in test builds**, as MT-72's row says ("before any member balance above `UNPROTECTED_MAX`"). It is placed here tentatively, at the safer option, and taken out of M7b's S3-4 ([OPTIONS][CRITICAL] D-slicehomes-12, ruling 112). The member's request, save and resend are S3-3, which stays in M7b, so here the regtest driver plays the member: it sends `close_request`, and resends it at the reconnection for K-H1. M7b runs K-H1's resend assertion again with the member program (rev386 M-1, [OPTIONS] D-slicehomes-22).
+- [ ] The owed `[MILESTONE-ONLY]` markers in `spec/exit.md` and `spec/safety-rule.md` and the payout-at-E label (roadmap 4.6) done in a reviewed spec pass, which also closes or re-scopes `spec/exit.md` open point 42 (leaving alone with a balance; `docs/SLICES.md` "Verification") for both trees: the solo leaf's end-date payout for new trees, and #215's kickoff payout for saved leaf-pair factories (MT-78).
 - [ ] No provisional merge left.
 
 **3. Work items**
@@ -441,9 +478,11 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | The join rule's minimum-R check | not started | SAFE | 1 to 2 (E) |
 | Host's design-2 recovery | not started | SAFE | 3 to 6 (E) |
 | Spec markers and labels | not started | SAFE | 1 to 2 (E) |
-| **M4** | | | **34.5 to 69.5** |
+| The opt-in host reserve: the setting, `join` record 10, the host's refusal, the join screen | not started (L2a and record 34 merged) | SAFE | 2 to 4 (E) |
+| H-4's wiring in the host program (MT-72; `SLICE-3-PLAN.md` 7.1), after solo-4 part 2 settles `exit_force.c`'s placement | not started (S3-2, #266, merged) | SAFE | 1 to 2 (E; `SLICE-3-PLAN.md` 7 gives "+ 1") |
+| **M4** | | | **37.5 to 75.5** |
 
-**4. Owner rulings:** 29 ((b) against (b′), #363), 30 to 34 (#350's questions), 35 (no automatic outbidding of a hold, re-read under ruling 9's rule). Assumed: 28 (R at the recommended option). Decided: 36 (payout posting on), 37 (the join rule).
+**4. Owner rulings:** 29 ((b) against (b′), #363), 30 to 34 (#350's questions), 35 (no automatic outbidding of a hold, re-read under ruling 9's rule), 122 (the host reserve's size under the solo tree); 112 (MT-72's order) decides whether H-4's wiring stays here. Assumed: 28 (R at the recommended option). Decided: 36 (payout posting on), 37 (the join rule).
 
 **5. Assumed today:** R at #363's recommended option (D-rrec-1's default min(5, max(2, ⌈q90⌉)) and D-rrec-2's ceiling, option B at 10 until fee-paying towers exist); the Normal preset 10% / 10,000 (owner, 2026-12-21; the other presets tentative); end-date decisions of 2026-12-03 and 2026-12-17 ("fine i say yes").
 
@@ -460,16 +499,20 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 **2. DONE-WHEN**
 - [ ] M1, M2, M2a, M3 (or its withdrawal), M3a and M4 closed.
 - [ ] `UNPROTECTED_MAX` lifted **in test builds only**; release builds unchanged.
-- [ ] R2-1 to R2-16 and the kill matrix (`docs/SLICE-2-PLAN.md` 4.1 to 4.3) green; Slice 1.5's R1 to R8 run.
+- [ ] R2-1 to R2-16 and the kill matrix (`docs/SLICE-2-PLAN.md` 4.1 to 4.3) green. By name: R2-13 (the restored host: SL2-C3c and SL2-B8) and R2-14 (SL2-A4). SL2-E4's test switches exist in test builds only and are absent from the release build (`tests/program/release_build.py`).
+- [ ] **Slice 1.5's R1 to R8 run** (`docs/SLICE-1.5-PLAN.md` 2.14). Here "run" means: each is a regtest ctest in the deep checks' regtest job and asserts its "pass when" column. R4 also records how long a coinless step waits, and R8 records the table of what each Core version accepts. Each is green on two runs. It runs on a design-2 tree where its path exists there, and otherwise on a saved INTERIM or leaf-pair factory. A row whose path exists nowhere any more is withdrawn in writing in the closing pull request. R6 runs today (`regtest-mass-exit.yml`).
+- [ ] **R1 and R2 in the regtest suite's required set** (`SLICE-1.5-PLAN.md` 6.4, owner 2026-11-26), named in the set the owner makes required (ruling 38; AF-54 is 1.0 work, D-slicehomes-14).
+- [ ] **MT-72 already removed** (M4's line; ruling 112) when `UNPROTECTED_MAX` is lifted.
 - [ ] **Every HH case and every gap-table row whose earliest milestone is "before balances"** (#358's table: about 35 rows) green or registered red with its owning milestone; by name at least HH-1 penalties, HH-2, HH-3, HH-4 (its regtest form), HH-5 (its first-milestone form), HH-7, HH-8 (payouts), HH-9, HH-10, HH-11, HH-12, HH-13, HH-14, HH-15, HH-16; none left in `expected-red.txt` with "before balances".
 - [ ] The first **gap-hunt review** (checklist 40: balances), its findings written as cases, red until fixed.
 - [ ] The regtest suite green seven runs in a row, so the owner can make it a required check (rulings 38, 39; the CI change is the owner's).
 - [ ] The gate owner's call on whether the nightly onion differential is enough (B0-9).
+- [ ] **Roadmap G14:** `docs/TESTING.md`'s "No regtest" line and its Part 1 brought up to date with the regtest suite this milestone runs (ruling 105: a FAST docs pull request outside the order, so it may merge any time before M5 closes; rev386 L-1).
 - [ ] **No provisional merge left in the build that holds balances:** every SAFE merge of M1 to M4 has its second review, mutants of the changed lines and attacker runs recorded, findings fixed (failing test first).
 
-**3. Work items:** the scenarios R2-1 to R2-16 not yet scripted, the kill matrix's missing points, the owed HH switches and cases (about 35 gap-table rows), the gap-hunt review, the flaky-test fixes (#362). **25 to 50 builder-days (E)**, plus regtest run time on GitHub's runners (heavy runs stay off the build server).
+**3. Work items:** the scenarios R2-1 to R2-16 not yet scripted, with SL2-E4's switches; the kill matrix's missing points; the owed HH switches and cases (about 35 gap-table rows); the gap-hunt review; and the flaky-test fixes (#362). Together these are 25 to 50 (E). Slice 1.5's R1 to R5, R7 and R8 scripted (R6 exists): 3 to 6 (E), SAFE. G14's `docs/TESTING.md` pass: 0.5 (E), FAST. **28.5 to 56.5 builder-days (E)**, plus regtest run time on GitHub's runners (heavy runs stay off the build server).
 
-**4. Owner rulings:** 38 (the regtest suite as a required check), 39 (the code-owners setting, D-hostile2-14), 26 (if A1b may follow the first balances).
+**4. Owner rulings:** 38 (the regtest suite as a required check, R1 and R2 in it), 39 (the code-owners setting, D-hostile2-14), 26 (if A1b may follow the first balances), 112 (MT-72's order against this lift), 105 (G14, `docs/TESTING.md`).
 
 **5. Assumed today:** that test builds may hold balances on regtest once the gate's items are merged, before gate (d). Regtest holds no real money.
 
@@ -507,11 +550,13 @@ The brief's M7 is the signet run (P-10) and the public signet build 0.9. 0.9's d
 
 ### M7a Slice 2 on signet (P-10)
 
-**1. A person can:** on signet, through the screens, pay and be paid, be killed mid-payment and recover, leave a factory to its end date, and leave with the host gone, paid exactly what was owed.
+**1. A person can:** on signet, through the screens, form a factory, pay and be paid, be killed mid-payment and recover, leave a factory to its end date, and leave with the host gone, paid exactly what was owed.
 
 **2. DONE-WHEN**
-- [ ] Slice 1.5's signet set re-run on design 2 first (S1, S2, S3, S12 as their design-2 counterparts, S5, a full life), every txid published.
-- [ ] SN-1 to SN-5 (`docs/SLICE-2-PLAN.md` 4.4) through the interface (SL2-E2, SL2-E3), **twice**, at D = 144 (ruling 1). While the signet cap holds (ruling 42), SN-1's and SN-3's above-cap assertions are recorded as owed and P-10 as partly done (D-planfix-12).
+- [ ] **Slice 1's done-when, run as written** (`docs/SLICES.md` Slice 1; `docs/ROADMAP-1.0.md` section 1.1 item 1, corrected to "partly"; D-slicehomes-1). One host and at least three members, on separate processes, form a factory on signet from a clean start, **twice in a row**, by following the walkthrough **in the interface**. The automated run does the same **through the same local API**, with the release program `gazpacho` (`docs/notes/integration.md` 8, the owner's next milestone of 2026-12-01). A member whose conditions are not met **is seen to refuse, on the screen**. The walkthrough document is written and every txid published. The run holds no balance, so it may start as soon as a signet machine is named, before M5. Until it passes, 0.9's item 1 is not met.
+- [ ] Slice 1.5's signet set re-run on design 2 first (`SLICE-1.5-PLAN.md` 6.3: S1 in two runs, S2 at depths 2 and 3, S3, S12 as their design-2 counterparts, S5, and a full life whose host sweeps the spare liquidity after 144 blocks, with a ledger showing every output spent once), every txid published.
+- [ ] SN-1 to SN-5 (`docs/SLICE-2-PLAN.md` 4.4) through the interface (SL2-E2, SL2-E3, on interface concept H with the critique's fixes), **twice**, at D = 144 (ruling 1). While the signet cap holds (ruling 42), SN-1's and SN-3's above-cap assertions are recorded as owed and P-10 as partly done (D-planfix-12).
+- [ ] SN-5 asserts a payment claimed on chain as `ended_how` 16 `payment_on_chain` (SL2-A7, coded in M2a). SL2-E5's off-chain ledger check runs in every SN run: every channel's outputs sum to its funding output, and every payment's three balance changes agree (#343 in part).
 - [ ] B0-5 (keys for one lobby only) closed before the run.
 - [ ] Screens SC-18 (the watch interval at join) and the join screen's fixed receiving room (MT-43).
 - [ ] MP-8 (LH-1 on signet) measured; the live routing run (D-claim1-9).
@@ -524,11 +569,13 @@ The brief's M7 is the signet run (P-10) and the public signet build 0.9. 0.9's d
 
 | Item | PR | Lane | Size |
 |---|---|---|---|
-| SL2-E2 (the API) and SL2-E3 (the screens: pay, receive, the protection strip) | not started | FAST (SAFE where a screen states protection) | 8 to 16 (E) |
+| SL2-E2 (the API) and SL2-E3 (the screens: pay, receive, the protection strip), built from interface concept H with the 2026-11-12 critique's fixes and the owner's answers applied (`docs/PLAN.md` work list; `ROADMAP-1.0.md` "track L and SL2-E3"; rev386 M-5) | not started | FAST (SAFE where a screen states protection) | 8 to 16 (E) |
 | Signet drivers for SN-1 to SN-5, with retries and failover (checklist 33, 34) | not started | FAST | 2 to 4 (E) |
 | Fixes from what the runs find | — | SAFE | 3 to 8 (E) |
+| The Slice 1 run: a multi-process harness that opens, joins and readies through the local API and unlocks through its sign-in, with the release program; the walkthrough document; the screen check of a member's refusal | partly (`tests/web/multiprocess.spec.mjs` drives `gazpacho-test` to the ready check, with no chain) | FAST | 2 to 4 (E) |
+| SL2-E5's ledger check, the rest | partly (#343) | FAST | 1 to 2 (E) |
 | The runs themselves | — | — | at least one factory term per run, twice |
-| **M7a** | | | **13 to 28** |
+| **M7a** | | | **16 to 34** |
 
 **4. Owner rulings:** decided: 41 (a signet run on test builds on assumptions; the final OK is the owner's). Open: 42 (the signet cap condition, (i), (ii) or (iii)), 43 (more signet coins, OD-17), 27 (what S1-A means for signet balances, D-signerspec-10), 49 (the design freeze until Slice 2 is on signet). To close: 40 (M6).
 
@@ -544,11 +591,11 @@ The brief's M7 is the signet run (P-10) and the public signet build 0.9. 0.9's d
 
 **1. A person can:** ask the host to close and be paid exactly, or leave by force, with the right screens.
 
-**2. DONE-WHEN:** `docs/SLICE-3-PLAN.md` 10 (S3-T1 to S3-T13, S37, S38, the screens) plus SN-5; G19 (the test MuSig calls out of the signer allow list, S3-6); ruling 44 (OD-33) answered or its fail-closed default (b) confirmed; S3-5 (the watch duty's end); no provisional merge left.
+**2. DONE-WHEN:** `docs/SLICE-3-PLAN.md` 10 (S3-T1 to S3-T13, S37, S38, the screens) plus SN-5, with 7.1's wiring of H-4 (MT-72) already merged in M4 (D-slicehomes-12), and S3-T8's K-H1 and K-H2 run again with S3-3's member program sending and resending the request (M4 drove that side from the regtest driver, D-slicehomes-22); row 184 (the host publishes and pays a requested close, D-s3spec-12) confirmed by the owner (ruling 113); G19 (the test MuSig calls out of the signer allow list, S3-6); ruling 44 (OD-33) answered or its fail-closed default (b) confirmed; S3-5 (the watch duty's end); **S3-7** merged (below); no provisional merge left.
 
-**3. Work items:** S3-3, S3-4 (not started, SAFE, 8 to 16 (E)); S3-5 (not started, SAFE, 2 to 4 (E)); S3-6 / G19 (not started, SAFE, 1 to 2 (E)); the screens (FAST, 1 to 2 (E)). **12 to 24.**
+**3. Work items:** S3-3, and S3-4 without 7.1's wiring, which M4 now carries (not started, SAFE, 7 to 14 (E), the old 8 to 16 less M4's 1 to 2); S3-5 (not started, SAFE, 2 to 4 (E)); S3-6 / G19 (not started, SAFE, 1 to 2 (E)); the screens (FAST, 1 to 2 (E)); **S3-7** (not started, SAFE, 2 to 3 (Q), `SLICE-3-PLAN.md` 7): the regtests S3-T1 to S3-T14 and S3-T4b; first, on the simulator, `SLICE-3-PLAN.md` 6's "simulator first" set (S3-T7's and S3-T8's kill points; `close_ask_by` and `close_answer_due` at their edges, one block either side; the cooperative close against a request); S3-T15's mutant list, each mutant killed by a named test; the signet runs S37 and S38, logged in FUNDS.md with every coin recovered; G24 closed in the register (D-s3spec-7). **13 to 25** (11 + 2 and 22 + 3; rev386 L-2).
 
-**4. Owner rulings:** 44 (OD-33). The cooperative close needs A1b (M3a).
+**4. Owner rulings:** 44 (OD-33); 113 (row 184, D-s3spec-12). The cooperative close needs A1b (M3a).
 
 **5. Assumed today:** OD-33's default (b).
 
@@ -562,9 +609,32 @@ The brief's M7 is the signet run (P-10) and the public signet build 0.9. 0.9's d
 
 **1. A person can:** join a factory of up to the largest size proven on signet, pay and be paid across Lightning through the host's node, swap out through an outside service, then drain out and walk away.
 
-**2. DONE-WHEN:** Slice 2b's done-when (the member maximum held at the largest size proven on signet, MT-62; the node caps raised by 2b piece 5, D-bigfac-1); Slice 5's done-when (B7) with the LND adapter; HH-16 green through the program; roadmap G10, early leave to an outside swap service over B7 (OD-11, taken tentatively); no provisional merge left.
+**2. DONE-WHEN:** Slice 2b's done-when, piece by piece (`docs/design-2026-12/SIGNING-64.md` 12; pieces 1 to 3 merged):
+- [ ] piece 4: M2's limits and the channel reservation (M2-64, M2-CH);
+- [ ] piece 5: seats 32 to 80, connections 64 to 96, exit watches 191 to about 830, channels 4 to 64, and the node's list constants (MEM's budget asserts);
+- [ ] piece 6: the commitment-0 deadline `commit0_due_ms` and the blamed-key bar (E-C0, E-BAR);
+- [ ] piece 7: parking a failed attempt's channels (M2-CH at 64, M2-CH-M, CH-PARK, CH-SWAP, CH-FULL, CH-ABANDON);
+- [ ] piece 8: the release option `GZ_MAX_MEMBERS` (REL-CAP);
+- [ ] piece 9: the simulator's kill points and the 64-process regtest (SIZES);
+- [ ] piece 10: the spec edits of its section 9;
+- [ ] the member maximum held at the largest size proven on signet (MT-62; D-bigfac-1);
+- [ ] **journal compaction's later pieces** (`JOURNAL-COMPACTION.md` 11: 13 W2p, 14 WV, 9 W6, 10 W7), merged before the bigger factories whose host journal that note projects (its 13; D-slicehomes-11).
 
-**3. Work items:** 2b's rest, piece 5 included (not started, SAFE, 8 to 16 (E)); the LND adapter and its regtest (not started, SAFE, 12 to 24 (E); `06-wider-lightning.md` is "about 37" builder-days (quoted) for the whole, of which the engine side is merged); the swap-out over B7 (SAFE, 3 to 6 (E)). **23 to 46.**
+The rest of the DONE-WHEN: Slice 5's done-when (B7) with the LND adapter; **README Q11, the demo wallet** (ruling 47): no demo wallet is released before B7 merges here (Q11's recommendation, "after"); the demo wallet is `spec/discovery.md`'s design C, built in M7d's track D, and ships as M7e's public signet build, so it adds no work of its own (rev386 L-1, [OPTIONS] D-slicehomes-24); HH-16 green through the program; roadmap G10, early leave to an outside swap service over B7 (OD-11, taken tentatively); no provisional merge left.
+
+**3. Work items:** 2b's pieces 4 to 10 (not started, SAFE, **24.5 to 25.5 (Q)**, sized piece by piece below; the old row was "2b's rest, 8 to 16 (E)"); the LND adapter and its regtest (not started, SAFE, 12 to 24 (E); `06-wider-lightning.md` is "about 37" builder-days (quoted) for the whole, of which the engine side is merged); the swap-out over B7 (SAFE, 3 to 6 (E)); journal compaction's pieces 13, 14, 9 and 10 (SAFE, 3 to 6 (E)). **42.5 to 61.5** (24.5 + 12 + 3 + 3 and 25.5 + 24 + 6 + 6).
+
+**Slice 2b's pieces 4 to 10, sized from `SIGNING-64.md` 12's own figures** (D-slicehomes-10). That document estimates the whole of Slice 2b at "about 33-34 builder-days" [I]. It builds that figure from a base of 19.5 (`05-member-cap.md` 13's stage A, less 2 days of spec) plus additions it names. Each named addition is put here on the piece it names, and the base is split by `05-member-cap.md` 13's rows:
+- piece 4: 1.5 (05's M2 counting row) + 1 (the channel reservation) = **2.5**;
+- piece 5: 2 (05's seats, connections and exit watches row) + 1 (05's journal record bounds) + 2 to 3 (the role-sized channel table) + 1.5 (the node's uses re-keyed and the list constants, counted whole here, although merged piece 2 did part of it) = **6.5 to 7.5**;
+- piece 6: 1 (the commitment-0 deadline and the bar) + 0.5 (the bar's own list and the member's deadline) = **1.5**;
+- piece 7: **4.5** (parking and restoring a failed attempt's channels);
+- piece 8: **1.5** (the release build option and its check);
+- piece 9: 2 (05's regtest-as-processes row) + 1.5 (K4b, K6b and K6c) = **3.5**;
+- piece 10: **1.5**, the rest of the base (19.5 − 8.5 − 1.5 − 3 − 2 − 3);
+- the gates of pieces 4 to 10: **3** (05's reviews, mutants and fixes row, carried as quoted).
+
+Pieces 4 to 10 together: 2.5 + 6.5 + 1.5 + 4.5 + 1.5 + 3.5 + 1.5 + 3 = **24.5**, and **25.5** with piece 5's high end. Pieces 1 to 3, which are merged, took 05's signing-engine row (6) and its tests row (2.5), so 8.5. Then 8.5 + 24.5 = 33 and 8.5 + 25.5 = 34, which is the document's total. The old 8 to 16 was about a third to two thirds of this (slice audit E5).
 
 **4. Owner rulings:** 47 (README Q11, the demo wallet).
 
@@ -580,11 +650,11 @@ The brief's M7 is the signet run (P-10) and the public signet build 0.9. 0.9's d
 
 **1. A person can:** find a host without being given an address, join a public lobby safely, use their own chain source or Electrum, run a host with the local web interface, and see 9a's planner as a preview.
 
-**2. DONE-WHEN:** 0.9's done-when item 8: discovery (B9, track D, Nostr); lobby completeness (B11, track L: seat receipts, signing modes A to C, understudies, invitation-only lobbies, limits, many strangers at once, proof of control); chain sources S2a, S2b, S3 (B12); `PLAN.md` M6's host service, full local web interface, and our public host (D-planfix-8, ruling 46); release engineering's verification spec (#40) in place of track R's missing criteria (D-planfix-3); 9a's simulator and planner as a preview (roadmap 4.4 step 2); the diagnostic trace DG-2 (#188, #208, #211; owner 2026-12-08: "spec first, two reviews, then build"); proof of work against a Tor flood (README Q12, ruling 48).
+**2. DONE-WHEN:** 0.9's done-when item 8: discovery (B9, track D, Nostr); lobby completeness (B11, track L: signed seat receipts and removals, signing modes A to C, understudies, invitation-only lobbies, limits, many strangers at once, proof of control, and the four rule profiles Safety, Standard, Starter and Circle, of which `docs/LOBBY.md` "Profiles" says "All four ship in the first release"); chain sources S2a (Electrum-protocol servers), S2b (the person's own node over RPC, pruned included) and S3 (the one Tor setting) (B12; labels defined in `PLAN.md`'s order, D-slicehomes-9). For S2a, S2b **and the Esplora path** (today's two compared operators), a test shows that one server hiding a used address cannot make the host wallet miss its coin (the single-server scan gap, `docs/SLICES.md` "Chain sources"). On the Esplora path this means the host wallet's scan goes through the comparing backend over two operators, "the same fix the Esplora path needs before mainnet", placed here, before the public signet binary (rev386 M-3, [OPTIONS] D-slicehomes-25); `PLAN.md` M6's host service, full local web interface, and our public host (D-planfix-8, ruling 46); release engineering's verification spec (#40) in place of track R's missing criteria (D-planfix-3); 9a's simulator and planner as a preview (roadmap 4.4 step 2), with 9a's planner compiled out of the public binary as `12-many-factories.md` 9.6 says (D-p9adesign-12 (b)) and a build check that its entry points are absent, and OD-12a to OD-12g answered before 9a's spec is accepted (rulings 114 to 120); **the stuck-funding pieces** (`docs/SLICES.md` "A stuck funding"; `spec/local-api.md` 15.7): the host's "Speed up" call and its preview, by a child only and never a replacement (H16), the no-handle warning in the host's funding preview (today only a log line, `program/wport.c`), and the waiting status for the host (amber, red) and for members (no button), each with a test (D-slicehomes-6); **testnet4 refused** by `--network` in the public binary until a milestone plans and tests it (`program/options.c` accepts it today; D-slicehomes-4); the diagnostic trace DG-2 (#188, #208, #211; owner 2026-12-08: "spec first, two reviews, then build"); proof of work against a Tor flood (README Q12, ruling 48).
 
-**3. Work items:** track D (FAST, `07-discovery.md` "about 17.5" (Q): 17.5 to 22); track L (SAFE, 10 to 20 (E)); S2a, S2b, S3 (SAFE, 10 to 20 (E)); the host service and web interface (FAST, 10 to 20 (E)); #40 to merge (FAST, open, 3 to 6 (E)); 9a's preview (SAFE, "31–42" for the whole of 9a (Q), placed here; M10 carries only its live wiring); DG-2 (#188, #208, #211; FAST, 4 to 8 (E)); README Q12 (SAFE, 2 to 4 (E)). **87.5 to 142.**
+**3. Work items:** track D (FAST, `07-discovery.md` "about 17.5" (Q): 17.5 to 22); track L (SAFE, 10 to 20 (E)); S2a, S2b, S3 (SAFE, 10 to 20 (E)); the host service and web interface (FAST, 10 to 20 (E)); #40 to merge (FAST, open, 3 to 6 (E)); 9a's preview (SAFE, "31–42" for the whole of 9a (Q), placed here; M10 carries only its live wiring); DG-2 (#188, #208, #211; FAST, 4 to 8 (E)); README Q12 (SAFE, 2 to 4 (E)); the three rule profiles beyond Standard (SAFE, 1 to 2 (E)); the Speed up call and its child (SAFE, 2 to 4 (E)); the stuck-funding status lines and the warning (FAST, 1 to 2 (E)); testnet4 refused (FAST, 0.5 to 1 (E)); the dedication (`docs/PLAN.md` work list, owner decision 7: About > Dedication, Credits, Licences; one line on the last first-run screen; one line under `gazpacho --version`), built once the owner confirms decision 7 (FAST, 0.5 to 1 (E); rev386 M-5, [OPTIONS] D-slicehomes-26). **92.5 to 152** (87.5 + 1 + 2 + 1 + 0.5 + 0.5 and 142 + 2 + 4 + 2 + 1 + 1).
 
-**4. Owner rulings:** 46 (our public host: public, so a hard stop for that item); 45 (track R's criteria); 48 (Q12); D-planfix-7 if the owner wants Windows testers on signet (ruling 90).
+**4. Owner rulings:** 46 (our public host: public, so a hard stop for that item); 45 (track R's criteria); 48 (Q12); 114 to 120 (OD-12a to OD-12g); D-planfix-7 if the owner wants Windows testers on signet (ruling 90).
 
 **5. Assumed today:** these can run beside M1 to M7a, since they touch other files (roadmap 5), except the lobby's files during 2b.
 
@@ -598,7 +668,7 @@ The brief's M7 is the signet run (P-10) and the public signet build 0.9. 0.9's d
 
 **1. A person can:** download 0.9.x and, on signet, do everything 0.9's done-when lists.
 
-**2. DONE-WHEN:** all nine items of 0.9's done-when (`docs/ROADMAP-1.0.md`), on signet, through the interface (walkthrough) and the local API (automated); every walkthrough written (slice rule 5), S1 to S13 included; the main network still refused (`program/options.c`); M6 given; **no provisional merge in the public binary**; M7f too if ruling 25 is answered "before the public binary".
+**2. DONE-WHEN:** all nine items of 0.9's done-when (`docs/ROADMAP-1.0.md`), on signet (item 1 needs M7a's Slice 1 run), through the interface (walkthrough) and the local API (automated); every walkthrough written (slice rule 5), S1 to S13 included; the main network still refused (`program/options.c`); M6 given; **no provisional merge in the public binary**; M7f too if ruling 25 is answered "before the public binary".
 
 **3. Work items:** the walkthroughs and the done-when check (FAST, 5 to 10 (E)); the binary built and signed under #40's verification spec.
 
@@ -684,7 +754,7 @@ Added because the roadmap builds S1 in step 2 and ends that step with the gate "
 
 The CLAIM-FUTURE host-funded allowance (roadmap 4.6) is superseded by #369's cover F and is not sized (section 25).
 
-**4. Owner rulings:** assumed: 50 (F = 20,000 allowance first), 51 (B2 in 1.0). Decided: 37, 52, 53, 54. Open: 12 (Q-hold, shared with M2), 55 to 65 (OA-1 to OA-11).
+**4. Owner rulings:** assumed: 50 (F = 20,000 allowance first), 51 (B2 in 1.0). Decided: 37, 52, 53, 54. Open: 12 (Q-hold, shared with M2), 55 to 65 (OA-1 to OA-11), 107 (the PROPOSED claim allowance, superseded by F).
 
 **5. Assumed today:** S = 1, N_s = 0, k_c = 100 per 4,320 blocks (D-cover10-42); covered payments untrimmed (D-cover10-33); option (iv) without the delay.
 
@@ -704,7 +774,7 @@ The CLAIM-FUTURE host-funded allowance (roadmap 4.6) is superseded by #369's cov
 
 **3. Work items:** #348's spec pass (SAFE, 3 to 6 (E)); FT-0 to FT-9 (SAFE, 12 to 24 (E)). **15 to 30.**
 
-**4. Owner rulings:** 66 (fee-paying towers in 1.0: owner direction 4 of 2026-12-20, "day one, after the payments signet run", as #363 quotes it, against `docs/ROADMAP-1.0.md` 1's "watchtower services (mode D) after 1.0" and #371's AF-32); 67 to 71 (#348's D-towerfee-3, -7, -10, -19, -26); the withheld-release fund (A) only after D-wayout-3's regtest.
+**4. Owner rulings:** 66 (fee-paying towers in 1.0: owner direction 4 of 2026-12-20, "day one, after the payments signet run", as #363 quotes it, against `docs/ROADMAP-1.0.md` 1's "watchtower services (mode D) after 1.0" and #371's AF-32); 67 to 71 (#348's D-towerfee-3, -7, -10, -19, -26); the withheld-release fund (A) only after D-wayout-3's regtest (ruling 108, AF-3).
 
 **5. Assumed today:** fee-paying towers are in 1.0 (D-msplan-6).
 
@@ -756,7 +826,7 @@ The CLAIM-FUTURE host-funded allowance (roadmap 4.6) is superseded by #369's cov
 - [ ] 4a's spec accepted (LADDERING PR 1 to 4, `move.md`), written for K ≥ 1 (it may be written from step 2 on, beside M7, roadmap 4.4); and, if the owner takes D-roadmap-3 (ruling 81), `spec/sale.md`, `close.md` and LADDERING for K > 1, the (b′) release and the timed layer's spec (if in) reviewed first.
 - [ ] 4a: rotation at zero balance under its guard, with its regtest set.
 - [ ] **M7f closed ("S1 lands")** before 4b's carried balances merge (`signer-process.md`: "Slices 4b and 6a wait for it").
-- [ ] 4b: carried balances; early leave (b′) and (c2); the life-cycle notices (kinds 256 to 319) and `force_warning`; F9 fresh payout addresses (two factories' payouts go to two addresses); the move fee (F11, roadmap G9); the observed-hours record (roadmap G1, D-planfix-5).
+- [ ] 4b: carried balances; early leave (b′), re-scoped for the solo slot, and (c2). Under the solo tree the release spends the channel outpoint at b = 0 with nothing in flight (`docs/notes/solo-leaf.md`, the leaf-release row); `01-early-leave.md` 4.3's spend into the leaf kickoff holds only for saved leaf-pair factories (MT-78). (b′)'s spec is written for both (slice audit E4, D-slicehomes-15); the life-cycle notices (kinds 256 to 319) and `force_warning`; F9 fresh payout addresses (two factories' payouts go to two addresses); the move fee (F11, roadmap G9); the observed-hours record (roadmap G1, D-planfix-5).
 - [ ] 9a's planner live with renewal (its preview built in M7d).
 - [ ] 4b's signet set run; HH cases for renewal (stale tier 2, R5 of #373) written and green.
 - [ ] No provisional merge left.
@@ -790,11 +860,11 @@ The CLAIM-FUTURE host-funded allowance (roadmap 4.6) is superseded by #369's cov
 
 **1. A person can:** receive more than their factory's room through an on-chain channel the host opens on demand, credited once buried, folded into their next factory at renewal; the wallet shows it as a rare fallback.
 
-**2. DONE-WHEN:** its slice's regtest set (open, pay into it, fold at rotation, the end-date payout when not folded); every wallet and host supports it and the wallet shows it (owner, 2026-12-17); local multipath across one member's channels if placed here (roadmap G8, ruling 84); the channel engine, funding guard, exit engine and tower on a stand-alone channel; no provisional merge left.
+**2. DONE-WHEN:** its slice's regtest set (open, pay into it, fold at rotation, the end-date payout when not folded); every wallet and host supports it and the wallet shows it (owner, 2026-12-17); local multipath across one member's channels if placed here (roadmap G8, ruling 84). MT-71's own row still says "Slice 6a", which is late under the owner's order (JIT before shared leaves): JIT is the first point where a member holds two channels. Until ruling 84, this is the milestone where MT-71 must go (D-slicehomes-13); the channel engine, funding guard, exit engine and tower on a stand-alone channel; no provisional merge left.
 
 **3. Work items:** the F13 spec (SAFE, 5 to 10 (E)); the build ("about 30-45 builder-days [I]", quoted from `13-receiving-room.md`: 30 to 45 (Q)); local multipath (SAFE, 5 to 10 (E)). **40 to 65.**
 
-**4. Owner rulings:** 83 (the JIT price, D-liqplan-4); 84 (local multipath's place, D-roadmap-5).
+**4. Owner rulings:** 83 (the JIT price, D-liqplan-4); 84 (local multipath's place, D-roadmap-5); 106 (G15 removed as placed here).
 
 **5. Assumed today:** JIT after renewal, before shared leaves (owner, 2026-12-17; D-roadmap-11); splicing a JIT channel after 1.0 (proposed, D-liqplan-9).
 
@@ -815,11 +885,12 @@ The CLAIM-FUTURE host-funded allowance (roadmap 4.6) is superseded by #369's cov
 - [ ] 6b: sales; its done-when.
 - [ ] If the timed layer is in: gate (b) passed (REAL-PAYOUT question A, with C and D) before any timed leaf is signed; its own done-when.
 - [ ] Roadmap G3 (the burn) and G6 (per-member capacities) settled in 6a's spec.
+- [ ] **Cut-through and chaining: an OWNER decision, ruling 123** ([UNCLEAR] D-slicehomes-23), answered before 6a's and 6b's specs. The texts disagree: `SLICE-2-PLAN.md` 7.3 and `spec/channel.md` D22 say "never in 1.0.0"; `SLICE-2-PLAN.md` 7.5 says "later in 1.0". If the owner keeps 7.3, 7.5's line is corrected and the deferral is recorded where the register's rules put it; if the owner takes 7.5, the work is specified and sized here, beside the timed layer it needs (`02-liquidity-sales.md` C-11, feature 3). This plan decides neither (rev386 M-4).
 - [ ] No provisional merge left.
 
 **3. Work items:** the 6a and 6b specs (SAFE, 8 to 16 (E)); 6a and 6b ("about 68 builder-days for 02" (Q): 68 to 85); the timed layer if in ("about 64" (Q): 64 to 80). **76 to 101; 140 to 181 with the timed layer.**
 
-**4. Owner rulings:** 85, 86 (gate (c): OD-40, OD-41); 87 (the timed layer in or out; assumed out, OD-4 of 2026-12-14); 88 (gate (b), if in); 89 (the sale price, README Q9).
+**4. Owner rulings:** 85, 86 (gate (c): OD-40, OD-41); 87 (the timed layer in or out; assumed out, OD-4 of 2026-12-14); 88 (gate (b), if in); 89 (the sale price, README Q9); 123 (cut-through and chaining, D-slicehomes-23).
 
 **5. Assumed today:** one leaf slot holds either kind, fixed at creation (#309; D-roadmap-10); the timed layer out of 1.0 (OD-4, taken tentatively 2026-12-14), which the roadmap recommends in.
 
@@ -837,7 +908,7 @@ The CLAIM-FUTURE host-funded allowance (roadmap 4.6) is superseded by #369's cov
 
 **3. Work items:** 9b ("34-48" (Q); SAFE); 64 members (`05-member-cap.md` "about 21 (+5.5 for 127)" (quoted), of which some is merged in 2b; SAFE, 10 to 20 (E)); phone wake-up, host side ("about 10 (27 with a phone)" (Q): 10 to 12.5; FAST/SAFE); the screens (#8, #14; FAST, 15 to 30 (E)); the usability test (FAST, 5 to 10 (E)). **74 to 120.5.**
 
-**4. Owner rulings:** 82 (where 9b sits, D-planfix-4). Assumed: desktop first (OD-5, taken tentatively 2026-12-14).
+**4. Owner rulings:** 82 (where 9b sits, D-planfix-4); 103 (G11, a member moved to another host's factory, in 9b). Assumed: desktop first (OD-5, taken tentatively 2026-12-14).
 
 **5. Assumed today:** the 127-member stage and the phone client after 1.0.
 
@@ -853,19 +924,21 @@ The CLAIM-FUTURE host-funded allowance (roadmap 4.6) is superseded by #369's cov
 
 **2. DONE-WHEN**
 - [ ] **Gate (a):** M3a and M7f closed (S1-A, S1-B); audit phase A covering `signer/`.
-- [ ] `docs/full-scope/11-release.md` 5.3, RG1 to RG20: the outside audit (two phases), reproducible builds (pinned image, then Guix), signed builds (the OpenPGP quorum of #40), the update policy and the security-fix promise (ruling 95), the bug bounty, legal advice before anyone hosts on the main network, the watch-interval disclosure and a default tower, tower operations.
+- [ ] `docs/full-scope/11-release.md` 5.3, RG1 to RG20: the outside audit (two phases), reproducible builds (pinned image, then Guix), signed builds (the OpenPGP quorum of #40), the update policy and the security-fix promise (ruling 95), the bug bounty, legal advice before anyone hosts on the main network, the watch-interval disclosure (which also answers `SLICE-2-PLAN.md` 7.4's CONFLICT 25, superscalar.win's monthly liveness, rev386 L-8) and a default tower, tower operations.
 - [ ] D on the main network (ruling 2) and `C_EXT_MAX` (ruling 3) decided; the floor for terms other than 33 days (ruling 11).
 - [ ] The G17 soak; native Windows if placed here (ruling 90); MT-80 on other platforms.
-- [ ] Chain source S2c; the TLV number reserved for `channel_factory_identifier` (roadmap G13) under the compatibility rules.
+- [ ] Chain source S2c (compact block filters) as the default private light mode (`docs/SLICES.md` "Chain sources"); the TLV number for `channel_factory_identifier` (roadmap G13, which said "now") reserved in the next `spec/messages.md` pass and checked here under the compatibility rules (rev386 L-3, L-8).
+- [ ] **Version 3 (TRUC) funding reconsidered** (`docs/SLICES.md` "A stuck funding", "Version 3"; `spec/safety-rule.md` H16): a TRUC funding with a P2A, against today's host-keyed handle on a version-2 funding, decided and recorded (ruling 121). If it is taken: a SAFE spec pass and its build, with AF-29 (members bumping through a keyless anchor) read again (D-slicehomes-7).
+- [ ] **testnet4 decided** before the main network: planned and tested as a second test network, or kept refused, and recorded (D-slicehomes-4).
 - [ ] The diagnostic trace's default turned OFF for main-network release builds (the DG-2 launch note).
 - [ ] Every HH case and gap-table row due "before mainnet" (22 rows; HH-4 in full and HH-6's live estimates by name) or "before release" (8 rows) green.
 - [ ] The final gap-hunt reviews (mainnet; the end of 1.0).
 - [ ] **No provisional merge in the release build.**
 - [ ] The owner's switch to the main network (ruling 97). **Real money: a hard stop.**
 
-**3. Work items:** the release requirements ("about 92 to 102" (Q): 92 to 102; SAFE/FAST); native Windows (FAST, 10 to 20 (E)). **102 to 122.** The auditor's own time and the fixes it finds are in no figure. S1's rest moved to M7f.
+**3. Work items:** the release requirements ("about 92 to 102" (Q): 92 to 102; SAFE/FAST); native Windows (FAST, 10 to 20 (E)); TRUC funding reconsidered (SAFE, 1 to 2 (E); a build, if taken, is sized then). **103 to 124.** The auditor's own time and the fixes it finds are in no figure. S1's rest moved to M7f.
 
-**4. Owner rulings:** 2, 3, 11, 90 to 97: the main-network D and `C_EXT_MAX`; native Windows; the audit request and budget (OD-9) and its scope and dates (OD-34), which have a long lead time and should be asked early; the release manager and builders (OD-7); a second maintainer (OD-8); the security-fix promise (D-331-7); legal advice; the main-network switch. Confirmations: splicing inside a factory out (D-roadmap-6) and PTLCs after 1.0 (roadmap G12).
+**4. Owner rulings:** 2, 3, 11, 90 to 97: the main-network D and `C_EXT_MAX`; native Windows; the audit request and budget (OD-9) and its scope and dates (OD-34), which have a long lead time and should be asked early; the release manager and builders (OD-7); a second maintainer (OD-8); the security-fix promise (D-331-7); legal advice; the main-network switch. Confirmations, rows since 2026-12-23: splicing inside a factory out (D-roadmap-6, ruling 102) and PTLCs after 1.0 (roadmap G12, ruling 104); TRUC funding (ruling 121).
 
 **5. Assumed today:** an outside auditor is available when M13 ends (ruling 91 decides it).
 
@@ -888,26 +961,26 @@ Three states, per milestone:
 |---|---|---|---|
 | M1 | T | everything | closing: ruling 4 (I-2's patience) |
 | M2 | T | everything, on rulings 7, 8 (assumed), 9, 10 (decided), option (iv) | closing: rulings 5, 6 (A8/A9, needed for HH-12 green), 12 (Q-hold) |
-| M2a | T | everything, on ruling 13 (assumed) | closing: ruling 14; the coordinator's O-1 |
+| M2a | T | everything, on ruling 13 (assumed) | closing: rulings 14, 109 to 111; the coordinator's O-1 |
 | **M3** | spec A; **code stops** | #360 and #374 as a tentative spec | **building the code: rulings 15 to 24** (assumed for the spec only). Not one of the owner's three hard-stop kinds, but **the first stop on the path to M5**, so it is asked first |
 | M3a | A | everything | — (ruling 26 only moves A1b) |
-| M4 | T | everything, on ruling 28 (R, assumed), 36, 37 (decided) | closing: rulings 29 to 35 |
-| M5 | T | the full regtest run in test builds (regtest holds no real money) | closing: rulings 38, 39 (owner actions on CI settings) |
+| M4 | T | everything, on ruling 28 (R, assumed), 36, 37 (decided) | closing: rulings 29 to 35, 122 |
+| M5 | T | the full regtest run in test builds (regtest holds no real money) | closing: rulings 38, 39 (owner actions on CI settings), 105, 112 ([CRITICAL]: MT-72 before the lift) |
 | **M6** | **H** | the owner packet | **the owner's final OK (ruling 40): the first hard stop** |
 | M7a | runs A; close after M6 | the signet runs on test builds, on assumptions (ruling 41, decided) | starting: a signet machine (the coordinator) and coins (ruling 43); closing: M6, ruling 42 (the cap), 27, 49 |
-| M7b | T | everything, on OD-33's default | closing: ruling 44 |
+| M7b | T | everything, on OD-33's default | closing: rulings 44, 113 |
 | M7c | T | everything | closing: ruling 47 |
-| M7d | A; H for one item | every track | **our public host on signet (ruling 46): public** |
+| M7d | A; H for one item | every track | **our public host on signet (ruling 46): public**; closing: rulings 114 to 120 |
 | M7e | **H** | the walkthroughs and the binary's build | **publishing 0.9 (public): M6, rulings 25, 45, 72** |
 | M7f | A | everything (S1-B) | closing: ruling 25 only if S1-13 is deferred |
-| M8 | T; H for one item | everything, on rulings 50, 51 (assumed) | closing: rulings 12, 55 to 65; **publishing the cover claim of 0R.6 (public)** |
-| M8b | T | spec and build, on ruling 66 (direction 4) | closing: rulings 66 to 71 |
+| M8 | T; H for one item | everything, on rulings 50, 51 (assumed) | closing: rulings 12, 55 to 65, 107; **publishing the cover claim of 0R.6 (public)** |
+| M8b | T | spec and build, on ruling 66 (direction 4) | closing: rulings 66 to 71, 108 |
 | **M9** | **H** | the owner packet | **building griefing fixes: rulings 72 to 76, 78** |
 | M10 | T | specs now; code after M7e and M7f | closing: rulings 77, 79 to 81 |
-| M11 | T | everything | closing: rulings 83, 84 |
+| M11 | T | everything | closing: rulings 83, 84, 106 |
 | M12 | T | specs now; code after M10 and M7f | closing: rulings 85 to 89 (gate (c); gate (b) if the timed layer is in) |
-| M13 | T | everything | closing: ruling 82 |
-| **M14** | **H** | the release track from today | **the main network (real money): rulings 2, 3, 90 to 97, legal advice, the audit, the switch** |
+| M13 | T | everything | closing: rulings 82, 103 |
+| **M14** | **H** | the release track from today | **the main network (real money): rulings 2, 3, 90 to 97, 102, 104, 121, legal advice, the audit, the switch** |
 
 **In short:** on today's decided and assumed answers the work can be **built and merged** through M2, M2a, M3a, M4 and M5's regtest run, and the M7d tracks, M7f and the specs of M10 to M13 can run beside them. **The first stop on the path is M3's code**, which waits for LH-1's ten rulings (assumed for the spec only); because M3 sits before M5 (D-msplan-7), M5 cannot close without them. **The first hard stop is M6**, the owner's final OK; the first signet run does not wait for it (ruling 41), but M7a's close, the public build 0.9 (M7e) and everything after it do. Griefing fixes (M9) wait for the owner's choices whenever they are reached.
 
@@ -924,19 +997,19 @@ Three states, per milestone:
 
 **How builder-days become weeks.** One stream on the spine (one builder at a time on the same files, with its reviews and fix rounds) has delivered between about 1.5 and 3 builder-days of estimate per calendar day: A1a's 11 to 15.5 landed in about three to four calendar days (#316, #329), while #354, #360 and #369 needed 4 to 6 rounds over a week or more. Weeks = builder-days ÷ (1.5 to 3) × 7/5 for the weekly limit.
 
-**M5.** The spine to M5 is M1 → M2 → M3 → M4's late-host part → M5: about **77 to 160 builder-days** (M1 1.5 to 4; M2 21.5 to 46.5; M3 25 to 51; M4's part that needs M3 about 4 to 8; M5 25 to 50). That is about 5 to 21 weeks of spine time, plus one to two weeks for seven green nights after the last fix. M2a (45 to 90), M3a (27.5 to 38) and M4's rest run beside the spine on two more streams and fit inside it. **M5: about 6 to 23 weeks from today**, plus the owner's time to give LH-1's ten rulings for the code (M3 cannot start its code before them) and the rulings that close M1, M2 and M4.
+**M5.** The spine to M5 is M1 → M2 → M3 → M4's late-host part → M5: about **80 to 166 builder-days** (M1 1.5 to 4; M2 21.5 to 46.5; M3 25 to 51; M4's part that needs M3 about 4 to 8; M5 28 to 56, which was 25 to 50 before the slice audit added R1 to R8's scripts; G14's 0.5 is off the spine, outside the order under ruling 105). That is about 5 to 22 weeks of spine time (80 ÷ 3 × 7/5 = 37 days; 166 ÷ 1.5 × 7/5 = 155 days), plus one to two weeks for seven green nights after the last fix. M2a (61.5 to 121), M3a (27.5 to 38) and M4's rest (with the host reserve and H-4's wiring) run beside the spine on two more streams and fit inside it. **M5: about 6 to 24 weeks from today** (6 to 23 before the slice audit), plus the owner's time to give LH-1's ten rulings for the code (M3 cannot start its code before them) and the rulings that close M1, M2 and M4.
 
-**The first signet run with balances (M7a, test builds).** It needs: M5 closed (the build that held balances on regtest, on LH-1's commitment format); SL2-E2, SL2-E3 and the signet drivers (built beside M5); every provisional merge in the build fully reviewed (second reviews, mutants, attacker runs; one to two weeks, mostly beside M5); a signet machine named by the coordinator (none runs here); enough signet coins (ruling 43); D = 144 (decided). It does not need M6 (ruling 41). **First signet run: starts about 7 to 26 weeks from today**; M7a closes no sooner than two runs of at least one factory term each after that, and after M6. A zero-balance re-run of Slice 1.5's set on design 2 can start earlier, once M4 has merged.
+**The first signet run with balances (M7a, test builds).** It needs: M5 closed (the build that held balances on regtest, on LH-1's commitment format); SL2-E2, SL2-E3 and the signet drivers (built beside M5); every provisional merge in the build fully reviewed (second reviews, mutants, attacker runs; one to two weeks, mostly beside M5); a signet machine named by the coordinator (none runs here); enough signet coins (ruling 43); D = 144 (decided). It does not need M6 (ruling 41). **First signet run: starts about 7 to 27 weeks from today** (7 to 26 before the slice audit); M7a closes no sooner than two runs of at least one factory term each after that, and after M6. A zero-balance re-run of Slice 1.5's set on design 2 can start earlier, once M4 has merged.
 
 **Beside the reviewers' independent estimates:**
 
 | Span | This plan (build only) | rev375a | rev375b |
 |---|---|---|---|
-| M1 to M5, builder-days | **180 to 349** | 110 to 230 (fix rounds included) | 205 to 415 (build only) |
-| M1 to M5, calendar | **about 6 to 23 weeks** | about 8 to 16 weeks | about 6 to 20 weeks |
-| M1 to M7a, builder-days | **194 to 380** | 130 to 275 | 215 to 440 |
-| M1 to M7a, calendar | **first run starts about 7 to 26 weeks; M7a closes at least two factory terms later** | about 12 to 24 weeks | about 9 to 28 weeks |
-| To 1.0, builder-days | **857 to 1,391** (921 to 1,471 with the timed layer) | 780 to 1,375 plausible, plus S1-B and 9a | about 850 to 1,500 |
+| M1 to M5, builder-days | **203 to 392.5** (180 to 349 before the slice audit; + 23 / + 43.5 for M2a, M4 and M5, G14 included) | 110 to 230 (fix rounds included) | 205 to 415 (build only) |
+| M1 to M5, calendar | **about 6 to 24 weeks** | about 8 to 16 weeks | about 6 to 20 weeks |
+| M1 to M7a, builder-days | **220 to 429.5** (194 to 380; + 26 / + 49.5 with M7a's) | 130 to 275 | 215 to 440 |
+| M1 to M7a, calendar | **first run starts about 7 to 27 weeks; M7a closes at least two factory terms later** | about 12 to 24 weeks | about 9 to 28 weeks |
+| To 1.0, builder-days | **909.5 to 1,469** (973.5 to 1,549 with the timed layer; 857 to 1,391 and 921 to 1,471 before the slice audit's + 52.5 / + 78, fix round 1 included) | 780 to 1,375 plausible, plus S1-B and 9a | about 850 to 1,500 |
 | To 1.0, calendar | not estimated: the auditor's calendar is unknown | well over a year at 6 jobs | not estimated |
 
 The three M5 ranges overlap from 8 to 16 weeks; this plan's wider range comes from counting LH-1's code on the spine at its full size (rulings 18 and 19 can make it large) and from the slower fix-round pace of #354 and #369.
@@ -1049,7 +1122,7 @@ The three M5 ranges overlap from 8 to 16 weeks; this plan's wider range comes fr
 | 79 | The rotation cadence | README Q5 | OPEN | M10 |
 | 80 | Exit open point 11 | README Q6 | OPEN | M10 |
 | 81 | Specify the whole once, before 4a's spec | D-roadmap-3 | OPEN | M10 |
-| 82 | Where 9b sits | D-planfix-4 | OPEN | M13 |
+| 82 | Where 9b sits (also the slice audit's (B) and E6) | D-planfix-4 | OPEN | M13 |
 | 83 | The JIT price | D-liqplan-4 | OPEN | M11 |
 | 84 | Local multipath's place | D-roadmap-5 | OPEN | M11 |
 | 85 | Gate (c): OD-40 | `docs/ROADMAP-1.0.md` 6.3 | OPEN | M12 |
@@ -1057,7 +1130,7 @@ The three M5 ranges overlap from 8 to 16 weeks; this plan's wider range comes fr
 | 87 | The timed layer in or out of 1.0 | D-roadmap-4; OD-4 | **ASSUMED** out (taken tentatively 2026-12-14) | M12 (confirm) |
 | 88 | Gate (b), REAL-PAYOUT A, C, D (only if the timed layer is in) | `docs/ROADMAP-1.0.md` 6.2 | OPEN | M12 if in |
 | 89 | The sale price | README Q9 | OPEN | M12 |
-| 90 | Native Windows' place (and macOS, OD-18) | D-planfix-7; OD-18 | OPEN | M14 |
+| 90 | Native Windows' place (and macOS, OD-18) (also the slice audit's (B)) | D-planfix-7; OD-18 | OPEN | M14 |
 | 91 | The audit request and budget | OD-9 | OPEN | M14 (long lead: ask early) |
 | 92 | The audit's scope and dates | OD-34 | OPEN | M14 (long lead) |
 | 93 | The release manager and builders | OD-7 | OPEN | M14 |
@@ -1068,9 +1141,25 @@ The three M5 ranges overlap from 8 to 16 weeks; this plan's wider range comes fr
 | 98 | Everything deferred goes in `docs/AFTER-1.0.md` | owner, 2026-12-22 | **DECIDED** | — |
 | 99 | A measurement plan | owner, 2026-12-22 | **DECIDED** (section 24) | — |
 | 100 | Desktop first | Q16 (a); OD-5 | **ASSUMED** (taken tentatively 2026-12-14) | M13 (confirm) |
-| 101 | Swap-out through an outside service in 1.0 | OD-11; roadmap G10 | **ASSUMED** (taken tentatively 2026-12-14) | M7c (confirm) |
+| 101 | Swap-out through an outside service in 1.0 (roadmap G10; also the slice audit's (B)) | OD-11; roadmap G10 | **ASSUMED** (taken tentatively 2026-12-14) | M7c (confirm) |
+| 102 | Roadmap G2: splicing inside a factory out of 1.0 (AF-66; a confirmation, counted since 2026-12-23) | D-roadmap-6 | OPEN | M14 |
+| 103 | Roadmap G11: moving a member to another host's factory, placed in 9b | `docs/ROADMAP-1.0.md` 3 | OPEN | M13 |
+| 104 | Roadmap G12: PTLCs after 1.0 (AF-64; a confirmation, counted since 2026-12-23) | `docs/ROADMAP-1.0.md` 3 | OPEN | M14 |
+| 105 | Roadmap G14: `docs/TESTING.md` out of date ("No regtest", its Part 1), fixed by a FAST docs pull request outside the order | `docs/ROADMAP-1.0.md` 3; `SLICE-1.5-PLAN.md` 4 | OPEN | M5 |
+| 106 | Roadmap G15: other ways to get receiving room, removed from "placed nowhere" as placed by F13 (JIT) | `docs/ROADMAP-1.0.md` 3 | OPEN | M11 |
+| 107 | The PROPOSED host-funded claim allowance (roadmap 4.6): superseded by #369's capped cover F (rulings 50, 51) | `docs/ROADMAP-1.0.md` 4.6; D-claimfuture-5 to -9 | OPEN (confirm superseded) | M8 |
+| 108 | The PROPOSED withheld-release fund (A): after the fee-paying tower, not in 1.0 (AF-3) | `docs/ROADMAP-1.0.md` 4.6; D-claimfuture-2 to -4 | OPEN | M8b |
+| 109 | BUG-10 at Medium, fixed before balances | register row 163; `THREAT-MODEL-2.md` B-17 | OPEN (confirm) | M2a |
+| 110 | The restore rules' independent review before balances, or left to the outside audit ([CRITICAL] D-slicehomes-2) | register row 165 | OPEN | M2a |
+| 111 | The poisoned-host marker (SL2-B6d) built before balances, not "later (Slice 3)" | register row 114; D-slicehomes-2 | OPEN (confirm) | M2a |
+| 112 | MT-72's order: the host program's wiring of H-4 before M5 lifts `UNPROTECTED_MAX` in test builds, or the test-build lift exempt ([CRITICAL] D-slicehomes-12) | MT-72; `SLICE-3-PLAN.md` 7.1 | OPEN | M5 **B** |
+| 113 | Row 184: the host publishes and pays for a requested close | D-s3spec-12; `SLICE-3-PLAN.md` 8 | OPEN | M7b |
+| 114 to 120 | OD-12a to OD-12g (9a's open owner decisions: splicing and on-demand channels; stack limits; a rule's confirmation expiry; moves to another host by default; the spread rule's default; STK-1; the planner's last resort under design 2), one row each | `docs/full-scope/12-many-factories.md` 9 | OPEN (7 rows) | M7d (9a's spec) |
+| 121 | Version 3 (TRUC) funding with a P2A, or the host-keyed handle kept | `docs/SLICES.md` "A stuck funding"; `safety-rule.md` H16 | OPEN | M14 |
+| 122 | The opt-in host reserve's size under the solo tree: C_leaf or C_factory | D-solospec-6; D-sololeaf-5 | OPEN | M4 |
+| 123 | Cut-through and chaining: the two texts disagree. `SLICE-2-PLAN.md` 7.3 (with `spec/channel.md` D22, rows 116 and 124, owner decision 9): "kept for 1.0.0 — code: never in 1.0.0". `SLICE-2-PLAN.md` 7.5: "cut-through and chaining (later in 1.0)". Not decided here ([UNCLEAR] D-slicehomes-23) | `SLICE-2-PLAN.md` 7.3, 7.5; `channel.md` D22 | OPEN | M12 (before its specs) |
 
-**Count: 101 rows. 11 DECIDED** (1, 9, 10, 36, 37, 41, 52, 53, 54, 98, 99). **19 ASSUMED** (7, 8, 13, 15 to 24, 28, 50, 51, 87, 100, 101), of which LH-1's ten (15 to 24) are assumed for the spec only and still stop M3's code. **71 OPEN** (every other row). Decided parts inside open rows (the Normal preset in row 30) are not counted separately. Confirmations not counted: splicing out and PTLCs after 1.0 (M14); key handover at rotation (M10).
+**Count: 123 rows. 11 DECIDED** (1, 9, 10, 36, 37, 41, 52, 53, 54, 98, 99). **19 ASSUMED** (7, 8, 13, 15 to 24, 28, 50, 51, 87, 100, 101), of which LH-1's ten (15 to 24) are assumed for the spec only and still stop M3's code. **93 OPEN** (every other row; 71 before the slice audit added rows 102 to 122, all OPEN; row 123 added by fix round 1). Decided parts inside open rows (the Normal preset in row 30) are not counted separately. Confirmation not counted: key handover at rotation (M10). Splicing out and PTLCs after 1.0 are rows 102 and 104 since 2026-12-23, so that no item of the slice audit's (B) rests only on a roadmap proposal.
 
 ### 22.1 The rulings on the path to M5, to ask first
 
@@ -1082,6 +1171,7 @@ The three M5 ranges overlap from 8 to 16 weeks; this plan's wider range comes fr
 6. **Ruling 26**, whether the first balances may come before A1b.
 7. **Ruling 5**, P-4 confirmed as closed.
 8. **Rulings 38 and 39**, the owner's CI settings, needed for M5's required check.
+9. **Ruling 112** [CRITICAL], MT-72's order against M5's lift; then **rulings 109 to 111** (BUG-10, the restore review, the marker) and **122** (the host reserve's size), which close M2a and M4.
 
 Then, off the M5 path but with long leads: 43 (signet coins), 42 (the signet cap), 91 and 92 (the audit).
 
@@ -1094,6 +1184,7 @@ Then, off the M5 path but with long leads: 43 (signet coins), 42 (the signet cap
 5. **A failing hostile case is never loosened to pass.** An expected-red case turns green only in the pull request that lands its last feature (checklist 38).
 6. **Nothing is called done because it is on a branch.** Status is read from `main`.
 7. **Each milestone closes by a docs pull request** that ticks its DONE-WHEN with links to the merged pull requests and recorded reviews, clears or carries its "merged tentatively" list, replaces its sizes with what it actually took, and refreshes this file against `main` and the open pull requests. The coordinator merges it; a reviewer can check every tick.
+8. **The slice rules carry over** (`docs/SLICES.md`, rules 1 to 5; carried 2026-12-23 by the slice audit, so that the rules have a checkable home): a milestone a person can use ends in a run through the interface (rule 1: M7a, M7e); no milestone grows a parallel path, so a second way to do the same thing is refused in review (rule 2); tests are added in the pull request of the feature that needs them (rule 3, with checklist 38's hostile-first rule); a walkthrough is written for each milestone that ends in a run (rule 4: M7a's Slice 1 run, M7e's every walkthrough); limits stay listed in `docs/MILESTONE-TEMPORARY.md` (rule 5).
 
 ## 24. The measurement plan
 
@@ -1189,3 +1280,112 @@ The owner (2026-12-22): everything deferred goes in `docs/AFTER-1.0.md`. #371 cr
 - **D-m1close-11 [OPTIONS] The totals after merging #379.** Position: #379 added 2 to 4 to M4 and to section 0's and section 20's totals; this pull request took 0.5 and 2 off them for M1. Options: recompute both changes in section 0; also change section 20's table. Choice: section 0 carries both (855 + 2 − 0.5 = 856.5, 1,387 + 4 − 2 = 1,389; 919 + 2 − 0.5 = 920.5, 1,467 + 4 − 2 = 1,469; M1 to M5 178 + 2 − 0.5 = 179.5, 345 + 4 − 2 = 347); section 20 keeps #379's values, as it kept the old ones before (D-m1close-5), so it differs from section 0 by M1's 0.5 and 2. The totals are carried by difference; summed by rows the table gives 856 to 1,390 (920 to 1,470), an offset inherited from #375's totals, for the next full refresh. Revisit at the next full refresh.
 - **D-m1close-12 [UNCLEAR] Citing review records that are not on GitHub.** Position: the merge re-checks of #354 (rev354h-a, rev354h-b) and #361 (rev361h-b and its re-check of `d3b03f3d`) are in the reviewers' own records, not in any pull-request body; rule 7 asks for links to recorded reviews, and no server path may go in the repository. Options: name the review and its verdict, marked verified; copy the reviews in; leave them out. Choice: the name and verdict, with where each is kept said in words; the missing ones are marked as the coordinator's record. Revisit with D-m1close-2.
 - **D-m1close-13 [UNCLEAR] #361's ASan figure.** Position: the coordinator's record says gcc ASan+UBSan had "no reports" on `d3b03f3d`; #361's body gives 118 of 119 with 0 reports, the slow `test_payment_slots_1000` timing out at -O0 and passing in CI's shape, and gives the full ctest on `925a0fef`. Choice: the body's words, which are what can be checked. Revisit never.
+
+### 26.2 Decisions of the slice-audit pull request (D-slicehomes-n)
+
+- **D-slicehomes-1 [OPTIONS] Slice 1 is "partly met", and its missing run goes in M7a.** Position: `docs/ROADMAP-1.0.md` section 1.1 item 1 and B1 said "(met)". On `main` there are only the two command-line signet runs (`integration.md` 6 and 8) and a browser test that stops at the ready check with no chain. Options: (a) put the run in M7a, beside the first signet runs; (b) put it in M7e, with every walkthrough. Choice: (a). The run holds no balance and needs only a signet machine and the interface, both of which M7a already needs. `integration.md` 8 has named it the next milestone since 2026-12-01. Every later run forms a factory first, so the proof of forming one goes first, and in M7e it would be the last thing checked before a public binary. The claim is not softened: until the run passes, 0.9's item 1 is not met. Revisit when the coordinator names the signet machine.
+- **D-slicehomes-2 [OPTIONS][CRITICAL] BUG-10, the restore review and the poisoned-host marker go in M2a, before balances.** Position: register rows 163 and 165 say "before Slice 2" and are owner-to-confirm. Row 114 says "code: later (Slice 3)". The audit proposes M2a. Options: (a) all three in M2a, before M5's balances; (b) the restore review left to the outside audit in M14, which takes a safety review out from before balances, so the owner must decide it; (c) the marker in M7b, with Slice 3. Choice: (a), the earlier and safer option, awaiting the owner on rulings 109 to 111. A vanished spend only logged, unreviewed restore rules and a host that can be rejoined after a breach all matter as soon as a balance exists. Revisit at the owner's answers.
+- **D-slicehomes-3 [OPTIONS] The opt-in host reserve goes in M4, not M5.** Position: the audit proposes M5 because "it has no code". The channel engine's L2a check and record 34 are on `main`; the setting, `join` record 10, the host's refusal and the join screen are not. Options: M2a, with B0-3 as `SLICES.md` placed it; M4; M5. Choice: M4. Its size waits on the solo tree's D-solospec-6 (ruling 122), which M4's solo-tree work settles. It changes the join screen and join-time refusals, beside M4's minimum-R join rule. M4 closes before M5, so the first build that holds balances has it. M5 holds runs, not features. Revisit at ruling 122.
+- **D-slicehomes-4 [OPTIONS] testnet4: refused in the public binary, decided before mainnet.** Position: `--network testnet4` is accepted (`program/options.c`), and no milestone tests it. Options: (a) an AF row that refuses it until it is planned; (b) M7d refuses it in the public signet binary and M14 decides it; (c) leave it accepted. Choice: (b). A public binary should not accept a network nothing tests. Option (a) could not be written: AF-85 is held by the open #378, and the register allows no gap. Testnet4 is not a 1.0 feature, so this needs no owner row. Revisit if a milestone plans testnet4 runs.
+- **D-slicehomes-5 [OPTIONS] The re-import of #508 is withdrawn, and the compare already exists.** Position: the owner's rule of 2026-12-10 is that we never import or copy code from #508 or #512, and Gazpacho builds its own design-2 payouts (`DESIGN-2-BUILD.md` 2.4a). #508 is compiled only into test targets, as the oracle our payouts are checked against (`tests/oracle/`, #221), and M4's G43 uses it. Options: an M7a work item for a compare; a recorded withdrawal. Choice: a recorded withdrawal (`docs/AFTER-1.0.md` 8; M4's G4 line takes over `spec/exit.md` open point 40's dead trigger). The compare is the merged oracle. Revisit if #508 changes upstream; then the oracle is re-pinned.
+- **D-slicehomes-6 [OPTIONS] The stuck-funding pieces go in M7d, not M7e.** These are the Speed up call, the host's and members' status lines, and the no-handle warning, which today is only a log line. Options: M7a; M7d; M7e (the audit's proposal). Choice: M7d. They are host and web-interface features, the track that feeds M7e. M7e holds only the walkthroughs and the done-when check, and M7d runs from today, which is earlier. Revisit if the signet runs need them sooner.
+- **D-slicehomes-7 [OPTIONS] Version 3 (TRUC) funding is reconsidered as an M14 line** (ruling 121). Options: M14; an AF row. Choice: M14, because `SLICES.md` and `safety-rule.md` H16 both say "before mainnet". Revisit at the ruling.
+- **D-slicehomes-8 [UNCLEAR] The audit's (A10) is half wrong.** P5 is built (`program/api_recover.c`, ctest `program_recover_api`), and `SLICE-1.5-PLAN.md` 6.4 puts only R1 and R2 in the required set. Choice: R1 and R2 go in M5, and P5 is dropped from the item. Revisit never.
+- **D-slicehomes-9 [OPTIONS] Where S2a and S2b are defined.** Options: `PLAN.md` "Chain sources"; this plan (M7d) and the roadmap (B12). Choice: the latter. This pull request edits only the plan, the roadmap, the register and the stale lines the audit names. The labels follow `PLAN.md`'s order (S2a Electrum, S2b own node, S2c filters; S3 the Tor setting from "Privacy"). Revisit at `PLAN.md`'s next pass.
+- **D-slicehomes-10 [OPTIONS] Signing-64's pieces 4 to 10 recounted from its own figures.** Position: M7c gave "8 to 16" for "2b's rest", while `SIGNING-64.md` 12 gives about 33 to 34 for the whole. Options: carry 33 to 34 whole; subtract the merged pieces 1 to 3 by 05's rows. Choice: subtract, with each named figure put on its piece (M7c), giving 24.5 to 25.5 (Q) for pieces 4 to 10. Piece 5's "list constants" figure is counted whole, so the remainder is not undercounted. Section 0's total becomes 906 to 1,462.5, with the arithmetic there. Revisit when piece 4 merges and its time is known (rule 7).
+- **D-slicehomes-11 [OPTIONS] Journal compaction is split between M2a and M7c.** Options: all of it before balances; the first part before balances and the rest before the bigger factories. Choice: pieces 3 to 7, 11 and 12 go in M2a (compaction, start-up memory, the penalty file and the tower store, which every balance writes to). Pieces 13, 14, 9 and 10 go in M7c, because the note projects the 64-member host from them. M2a's old row of 6 to 12 is split 4 to 8 and 2 to 4, so the sum is unchanged, and M7c adds 3 to 6 (E). Revisit at the note's two reviews.
+- **D-slicehomes-12 [OPTIONS][CRITICAL] MT-72's order against M5's lift (E2).** Position: MT-72 must go "before any member balance above `UNPROTECTED_MAX`", but M5 lifts that value in test builds while S3-4's wiring sat in M7b, after M5. Options: (a) build 7.1's wiring of H-4 in M4, before M5; (b) the owner rules that the regtest test-build lift is exempt and MT-72 goes before M7a's signet balances; (c) amend MT-72's row. Option (c) changes a register condition, which this pull request does not do. Choice: (a), the safer and earlier option, awaiting the owner on ruling 112. It is 1 to 2 (E), moved out of M7b. It serializes after M4's solo-4 part 2 on `exit_force.c`, beside the spine, so the calendar does not move. Revisit at ruling 112.
+- **D-slicehomes-13 [OPTIONS] MT-71 (E1) is a real choice.** It is already ruling 84. MT-71's "Slice 6a" is late under the owner's order, so M11 is named as the point where MT-71 must go unless ruling 84 says otherwise. MT's own row is left for its next pass, since this pull request does not edit `docs/MILESTONE-TEMPORARY.md`. Revisit at ruling 84.
+- **D-slicehomes-14 [OPTIONS] AF-54 is 1.0 work, not a deferral (E8).** The audit's E8 is real only in that AF-54 sat in the register as if deferred, while M5 already holds it. Choice: AF-54 says so and retires when the check is required, as the register's rule says. Revisit never.
+- **D-slicehomes-15 [UNCLEAR] (b′) under the solo tree (E4).** M10's line follows `docs/notes/solo-leaf.md`, whose leaf-release row has the release spend the channel outpoint. `01-early-leave.md` 4.3 is the leaf-pair form (MT-78). (b′)'s spec, still to be written, settles it. Revisit at that spec.
+- **D-slicehomes-16 [OPTIONS] M2a now lists all eleven unnumbered gate conditions (E9),** each with the milestone that closes it, instead of four. Revisit never.
+- **D-slicehomes-17 [OPTIONS] The (B) items as rulings.** Options: one row per (B) item; rows only for the items with none. Choice: new rows 102 to 108. G10, D-planfix-4 and D-planfix-7 already had rows (101, 82, 90), which are annotated. Splicing out and PTLCs become counted rows. The allowance and the fund get a row each, because they are two questions. Revisit if the coordinator keeps the register differently.
+- **D-slicehomes-18 [UNCLEAR] Sizes for the slice items that had none** (BUG-10, the marker, CN-OP-14, SL2-B8 and SL2-C3c, the responders, SL2-E1a and SL2-E1b, SL2-A7, the host reserve, R1 to R8, the Slice 1 harness, the stuck-funding pieces, the profiles, testnet4, TRUC). Choice: this plan's (E) ranges, judged against the nearest sized piece (0.1). SL2-A5b to A5g use `SLICE-2-PLAN.md`'s "each half a day" (Q). The restore review is a reviewer's pass, outside the unit. Revisit at each milestone's close.
+- **D-slicehomes-19 [DEVIATION] Opened as a draft.** The brief says "ready for review", but the project's rules allow draft pull requests only. Choice: draft; the coordinator marks it ready. Revisit at the coordinator's word.
+- **D-slicehomes-20 [UNCLEAR] Section 20's totals are updated this time.** D-m1close-5 and -11 left section 20 behind section 0. The brief asks for every total the edits change, so section 20 carries the same deltas on its own base (it still differs from section 0 by M1's 0.5 and 2, as D-m1close-11 records). D-msplan-19's figures are left as the record of that decision. Revisit at the next full refresh.
+- **D-slicehomes-21 [UNCLEAR] The lane.** The brief calls this a FAST docs job and this file's header says "SAFE lane, docs only". Choice: FAST for this pull request, as briefed, since it changes no rule, amount, bound or check. The two [CRITICAL] placements are proposals for the owner, not rules. Revisit if the coordinator wants SAFE's two reviews. **Fix round 1 (rev386 L-9):** the review notes the two [CRITICAL] placements and this file's SAFE header, and the rule is "when unsure, the SAFE lane". The pull request now states SAFE (docs only) and asks for a second review; mutants, valgrind and the sanitizers have no code to run on.
+- **D-slicehomes-22 [OPTIONS] MT-72's test in M4 drives the member from the regtest driver (rev386 M-1).** Position: 7.1's done-when needs a member that sends and resends `close_request` (K-H1), which is S3-3, in M7b. Options: (a) move S3-3's send and resend into M4 and re-size both; (b) let the regtest driver play the member in M4, and run K-H1's resend again with the member program in M7b. Choice: (b). It keeps the host's wiring before M5's lift, which is what MT-72 needs, without pulling member-side SAFE work forward or changing sizes. Revisit if ruling 112 exempts the test-build lift.
+- **D-slicehomes-23 [UNCLEAR] Cut-through and chaining (rev386 M-4).** Position: `SLICE-2-PLAN.md` 7.3 and `spec/channel.md` D22 say "never in 1.0.0"; `SLICE-2-PLAN.md` 7.5 says "later in 1.0". Options: (a) never in 1.0.0, recorded as a deferral; (b) later in 1.0, specified and sized in M12. Choice: none. It is the owner's (ruling 123), homed in M12 before its specs, and 7.5's line carries a note pointing here. Nothing is added to `docs/AFTER-1.0.md`, whose text does not defer it today. Revisit at ruling 123.
+- **D-slicehomes-24 [OPTIONS] The demo wallet (README Q11) ships as M7e's build (rev386 L-1).** Options: (a) a separate signet release right after M7c's B7; (b) M7e's public signet build, which follows B7. Choice: (b). The demo wallet is `spec/discovery.md`'s design C, built in M7d's track D, and a second public binary would need the owner's final OK twice. Revisit at ruling 47.
+- **D-slicehomes-25 [OPTIONS] The Esplora path's scan-gap fix goes in M7d (rev386 M-3).** Options: M7d, with S2a's and S2b's test; M14, "before mainnet" as `SLICES.md` says. Choice: M7d. It is the same fix as S2a's comparing backend, so one test covers both, and the public signet binary should not carry a known gap that mainnet would not. It rides in S2a, S2b and S3's 10 to 20 (E). Revisit if it turns out to be separate work.
+- **D-slicehomes-26 [OPTIONS] The dedication goes in M7d (rev386 M-5).** Options: M7d (beside the host service and web interface); M7e (with the walkthroughs). Choice: M7d, at 0.5 to 1 (E), built only once the owner confirms decision 7 (it is "proposed, owner to confirm" in `docs/PLAN.md`). Revisit at decision 7.
+
+## 27. The slice audit's homes (2026-12-23)
+
+A read-only audit of `main` at `87e131e0` listed 250 items of the old slices (`docs/SLICES.md`, `SLICE-1.5-PLAN.md`, `SLICE-2-PLAN.md`, `SLICE-3-PLAN.md`, `design-2026-12/SIGNING-64.md`). Five lists came out of it: (A) items with no home, (B) items homed only in a proposal, (C) items carried by a vague reference, (D) items called done whose done-when was not met, and (E) contradictions. This section records what was verified and where each item now lives. The audit's text stays with the coordinator, not in the repository.
+
+### 27.1 What the audit got wrong, checked on `main`
+
+- **(D2) is wrong.** The audit said `spec/exit.md` 5.6 "still stands". In fact its body begins "**Withdrawn** (SL2-A5e, 2026-12-08; decision S2-D18)" (line 1097), as its changes rows (lines 492 and 501) say. Only the heading lacked the word, and the heading now carries "withdrawn" as a header note; no rule changed. (D) keeps one entry, D1.
+- **(E3) is not a contradiction.** `docs/LOBBY.md` "Profiles" ships four rule profiles (Safety, Standard, Starter, Circle) in the first release, which is the roadmap's track L. AF-44 places only the Merchant and Long-term profiles after 1.0 (`LOBBY-research.md`). What was missing is that M7d did not name the four, and now it does.
+- **(A2) is half wrong.** The compare with #508 exists: `tests/oracle/` compiles #508 at a pinned commit into test targets only (#221), and M4's G43 uses it. Only the re-import lacked a recorded end. That end is the owner's rule of 2026-12-10 (D-slicehomes-5).
+- **(A5)'s "no code" is wrong in part.** `host_reserve` is in the channel engine (L2a, `core/channel/chan_engine.c`) and carried in `accept_channel` record 34 (`core/node/chanpart.c`). The member's opt-in, `join` record 10, the host's refusal and the screen are not built (`program/api_lobby.c`: "the opt-in is not built"). It stays in (A).
+- **(A10) is half wrong.** P5 is built. Only R1 and R2 in the required set are owed (D-slicehomes-8).
+- **(C)'s "MT-54 and MT-58, and G43" were already checkable** in M4's lines (B9b's rest retires MT-54; B9d removes MT-58; the G43 line). Nothing was added.
+- **Missing from (A):** the audit's own table rows 44 (the host's stuck-funding warning, today only a log line) and 189 (CN-OP-14) also had no home. Both have one now (M7d, M2a).
+- **(B) in part:** G10 already had ruling 101 and a line in M7c, and G11 a line in M13. Both are now also listed among the rulings.
+- **Line numbers.** The audit's citations checked here are right: ROADMAP 76 and 102; `integration.md` 216, 261 and 285; `exit.md` 492, 501 and 1095; `options.c` 119 and 572.
+
+### 27.2 Every item and its home
+
+Kinds: **line**, a DONE-WHEN line with a work item, lane and size; **owner**, a row of section 22; **text**, a stale text corrected; **AF**, `docs/AFTER-1.0.md`.
+
+| Audit item | Home | Kind |
+|---|---|---|
+| D1 Slice 1 "(met)" | `ROADMAP-1.0.md` section 1.1 item 1 and B1 now say "partly", naming what was run and what was not; M7a's Slice 1 run (FAST, 2 to 4 (E)) | text, line |
+| D2 `exit.md` 5.6 | wrong (27.1); heading note "withdrawn", as its changes rows say | text |
+| A1 testnet4 | M7d: refused in the public binary (FAST, 0.5 to 1 (E)); M14: decided | line |
+| A2 #508 re-import and compare | withdrawn by the owner's rule of 2026-12-10 (`AFTER-1.0.md` 8); the compare is the merged oracle (#221) used by G43 (M4) | text |
+| A3 BUG-10; row 165's restore review | M2a lines (SAFE, 1 to 2 (E); a reviewer's pass); rulings 109, 110 [CRITICAL] | line, owner |
+| A4 SL2-B6d poisoned-host marker | M2a (SAFE, 2 to 4 (E)); ruling 111 | line, owner |
+| A5 the opt-in host reserve | M4 (SAFE, 2 to 4 (E)), with `terms.md` 12 tests 33 to 39 moved there from M2a (fix round 1); ruling 122; the audit proposed M5 (D-slicehomes-3) | line, owner |
+| A6 "Speed up" button and API | M7d (SAFE, 2 to 4 (E)); the audit proposed M7e (D-slicehomes-6) | line |
+| A7 host status, amber and red | M7d (FAST, 1 to 2 (E), with A8 and table row 44) | line |
+| A8 member status | M7d (as A7) | line |
+| A9 TRUC funding before mainnet | M14 (SAFE, 1 to 2 (E)); ruling 121 | line, owner |
+| A10 R1 and R2 in the required set (P5 is built) | M5 line; ruling 38 | line |
+| Table row 44, the host's warning | M7d (as A7) | line |
+| Table row 189, CN-OP-14 | M2a (SAFE, 2 to 4 (E)) | line |
+| B G2 splicing out | ruling 102 (AF-66) | owner |
+| B G10 swap-out | ruling 101 (existing) | owner |
+| B G11 moves across hosts | ruling 103 (M13's line exists) | owner |
+| B G12 PTLCs | ruling 104 (AF-64) | owner |
+| B G14 `TESTING.md` | ruling 105; M5 line (FAST, 0.5 (E); fix round 1) | owner, line |
+| B G15 other receiving room | ruling 106 | owner |
+| B D-planfix-4 (9b) | ruling 82 (existing) | owner |
+| B D-planfix-7 (native Windows) | ruling 90 (existing) | owner |
+| B the PROPOSED allowance and fund | rulings 107, 108 (AF-3) | owner |
+| C journal compaction | M2a (pieces 3 to 7, 11, 12) and M7c (13, 14, 9, 10) | line |
+| C Signing-64 pieces 4, 6 to 10 | M7c, by number, 24.5 to 25.5 (Q) with piece 5 | line |
+| C R1 to R8 "run" | M5, with "run" defined | line |
+| C SL2-C3c, SL2-B8 | M2a (build); M5 (R2-13 by name) | line |
+| C SL2-D1 to D3 | M2a | line |
+| C SL2-A7, SL2-E5 | M2a (A7 coded); M7a (SN-5 asserts it; E5 in every run) | line |
+| C SL2-E1a, E1b, E4 | M2a (E1a, E1b); M5 (E4's switches) | line |
+| C SL2-A5b to A5g | M2a (2.5 to 3 (Q)) | line |
+| C MT-72 and 7.1's done-when | M4 (moved from M7b; the regtest driver plays the member, D-slicehomes-22); M5 checks it; M7b re-runs K-H1 and K-H2 with the member program; ruling 112 | line, owner |
+| C row 184 / D-s3spec-12 | ruling 113; M7b's line | owner, line |
+| C open point 42 | M4's spec pass | line |
+| C the single-server scan gap | M7d's S2a, S2b and Esplora-path test (fix round 1: the Esplora path added, D-slicehomes-25) | line |
+| C S2a, S2b undefined | defined in M7d and `ROADMAP-1.0.md` B12 | text, line |
+| C 9a's compile-out | M7d | line |
+| C OD-12a to OD-12f (and g) | rulings 114 to 120; M7d's line | owner, line |
+| C MT-54, MT-58, G43 | M4 (already checkable; 27.1) | line |
+| E1 MT-71 | ruling 84 (existing); M11 named | owner, line |
+| E2 MT-72's order | [CRITICAL] ruling 112; M4 and M5 lines | owner, line |
+| E3 rule profiles | not a contradiction (27.1); M7d names the four | line |
+| E4 (b′) | M10's line re-scoped for the solo slot (the stale side) | text |
+| E5 Signing-64's effort | M7c recounted (the stale side) | text, line |
+| E6 9b's placement | ruling 82 (existing; a real choice) | owner |
+| E7 the speed-up handle | `SLICES.md`'s row marked superseded by `safety-rule.md` H16 (the stale side) | text |
+| E8 the regtest suite required | AF-54 now says 1.0 work at M5 (the stale side) | AF |
+| E9 the unnumbered gate conditions | M2a lists all eleven (the stale side) | line |
+| Stale status lines | `SLICE-1.5-PLAN.md`'s piece status refreshed; `SLICE-2-PLAN.md`'s WT-8 line marked done (B0-6) | text |
+| The slice rules 1 to 5 | section 23 rule 8 | text |
+| Fix round 1: cut-through and chaining ("never in 1.0.0" against "later in 1.0") | ruling 123, an OWNER decision; M12's line (D-slicehomes-23) | owner, line |
+| Fix round 1: interface concept H and the dedication | M7a's SL2-E3 line (concept H with the critique's fixes); M7d (the dedication, FAST, 0.5 to 1 (E), D-slicehomes-26) | line |
+| Fix round 1: README Q11, the demo wallet | M7c's line (after B7), shipped as M7e's build; ruling 47 (D-slicehomes-24) | line, owner |
+| Fix round 1: S3-7 and the "simulator first" set | M7b's S3-7 (SAFE, 2 to 3 (Q)), naming the set, S3-T4b, S3-T15's mutants, S37, S38 and G24 | line |
+| `SLICE-2-PLAN.md` Q1 to Q7 | settled or superseded: Q1 by M2's G3 and M2a's blob sending; Q2 answered 2026-12-17; Q3 taken in `exit.md`'s changes of 2026-12-08; Q4 and Q5 followed by M7a's runs (T1 at 100,000, fee 0 on signet); Q6 in M10; Q7 is D2B-1, built | text |
+
+**Count:** 33 audit items got a milestone line. 22 of them have a new work item with a lane and size; the other 11 rest on work items already sized. 21 owner rows were added (102 to 122), and 3 existing rows were annotated. One AF row changed (AF-54), and one item joins `AFTER-1.0.md` 8 as out for good (the #508 re-import). No AF row was added. Two audit entries were wrong (D2, E3), and three were half wrong (A2, A5, A10). **Fix round 1 (rev386)** added four rows above, gave G14 a line, three new work items (G14, S3-7, the dedication: +3 / +4.5 in total) and one owner row (123); still no AF row.

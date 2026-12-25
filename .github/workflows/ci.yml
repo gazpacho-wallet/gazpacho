@@ -172,15 +172,19 @@ jobs:
         # 1,000 seeds, nine extreme fault profiles); and, in the build without
         # sanitizers, the same tests again under valgrind. The wallet
         # break-checks (label slow) run in wallet-break-checks.yml.
-        # Sharded by tools/ctest-shard.py: by name, round robin, a fixture's
-        # tests kept together (ctest adds a fixture's setup to any run that
-        # needs it), valgrind_signing alone (RUN_SERIAL, about 7.5 min) in
-        # the shard "serial" of the build without sanitizers. The job
-        # "build shards cover every test once" checks the lists.
+        # Sharded by tools/ctest-shard.py by measured time
+        # (tools/ctest-weights-gcc-off.json, refreshed with
+        # tools/ctest-weights.py), a fixture's tests kept together (ctest adds
+        # a fixture's setup to any run that needs it), valgrind_signing alone
+        # (RUN_SERIAL, up to 17.6 min) in the shard "serial" of the build
+        # without sanitizers. --cost-data gives ctest the weights, so it starts
+        # the longest tests first. The job "build shards cover every test
+        # once" checks the lists.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --serial '^valgrind_signing$')
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --serial '^valgrind_signing$' \
+            --weights tools/ctest-weights-gcc-off.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
           ctest --test-dir build -N -LE slow | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/full.txt"
@@ -298,6 +302,12 @@ jobs:
     # cancelled at 30 with tests 124 of 212 done, all passing. The last green runs
     # took 14.8 to 17.9 minutes; runner speed and cache hits vary. Job budget only:
     # no test, label or per-test timeout changed.
+    # Four shards by measured time since 2026-12-23 (two by name before): in the
+    # 30 merge-queue runs to then the two shards took up to 44.4 minutes (89% of
+    # 50; tests up to 30.9 of it), and pull-request run 51426254593's shard 2 was
+    # cancelled at 50 with every test passed. tools/ctest-shard.py --plan puts
+    # about 11.3 minutes of tests in each of four (17 planned for a slow runner);
+    # with the build (up to 14.4 minutes in the queue) about 32 minutes a job.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -305,6 +315,8 @@ jobs:
         include:
           - shard: 1
           - shard: 2
+          - shard: 3
+          - shard: 4
     env:
       SANITIZE: "ON"
     steps:
@@ -324,15 +336,17 @@ jobs:
         # 1,000 seeds, nine extreme fault profiles); and, in the build without
         # sanitizers, the same tests again under valgrind. The wallet
         # break-checks (label slow) run in wallet-break-checks.yml.
-        # Sharded by tools/ctest-shard.py: by name, round robin, a fixture's
-        # tests kept together (ctest adds a fixture's setup to any run that
-        # needs it), valgrind_signing alone (RUN_SERIAL, about 7.5 min) in
-        # the shard "serial" of the build without sanitizers. The job
-        # "build shards cover every test once" checks the lists.
+        # Sharded by tools/ctest-shard.py by measured time
+        # (tools/ctest-weights-gcc-on.json, refreshed with
+        # tools/ctest-weights.py), a fixture's tests kept together (ctest adds
+        # a fixture's setup to any run that needs it). --cost-data gives ctest
+        # the weights, so it starts the longest tests first. The job "build
+        # shards cover every test once" checks the lists.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --serial '^valgrind_signing$')
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 4 --serial '^valgrind_signing$' \
+            --weights tools/ctest-weights-gcc-on.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
           ctest --test-dir build -N -LE slow | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/full.txt"
@@ -704,54 +718,65 @@ jobs:
             echo "::notice::docs/handbook.html is behind the documents; the nightly run on main checks it strictly. Do not commit it in this pull request (CONTRIBUTING.md)."
           fi
 
-  clang:
-    name: clang (${{ matrix.name }})
+  # clang 18, Release, without and with ASan+UBSan, each in two shards by
+  # measured time; the required checks "clang (plain)" and "clang (ASan+UBSan)"
+  # (the job "clang" below) pass only if their shards did and the shards' lists
+  # hold the build's every test exactly once.
+  # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66).
+  # Raised from 35 to 50 on 2026-12-12: ASan+UBSan took 27.5, 21.0 and
+  # 21.2 minutes on the last three green merge-queue runs (27.5 is 79% of
+  # 35), as the suite grows and runner speed varies. Plain took 15 to 17.
+  # Two shards each since 2026-12-23: in the 30 merge-queue runs to then
+  # ASan+UBSan took a median 41.3 minutes and up to 50.2 (cancelled at 50 in
+  # merge-queue run 51446791675, tests 40.6 of it), plain up to 36.9 (pull
+  # request) and 34.5 (queue). tools/ctest-shard.py --plan: about 15 minutes of
+  # tests a shard for ASan+UBSan (22.5 planned for a slow runner, plus a build
+  # of up to 9.5) and 16 for plain (exit_mutants alone is 15.4; 24 planned,
+  # plus up to 3.9 of build): about 32 and 28 minutes a job. Limit unchanged.
+  clang-plain-shard:
+    name: clang (plain, shard ${{ matrix.shard }})
     needs: changes
-    # Required checks from a matrix: a job skipped by its own if: reports one
-    # check with the name unexpanded ("clang (${{ matrix.name }})"), and the
-    # required "clang (plain)" would wait forever. So the job always runs, and
-    # on a docs or targeted pull request its steps skip and it passes in
-    # seconds. Skipped on a draft (its unexpanded name is no required check).
-    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
-    env:
-      SKIP: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted') }}
+    # As the build shards: skipped on a docs or targeted pull request only
+    # (where clang never ran). !cancelled(): runs even if "changes" failed.
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
-    # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66).
-    # Raised from 35 to 50 on 2026-12-12: ASan+UBSan took 27.5, 21.0 and
-    # 21.2 minutes on the last three green merge-queue runs (27.5 is 79% of
-    # 35), as the suite grows and runner speed varies. Plain took 15 to 17.
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: plain
-            config: clang-plain
-          - name: ASan+UBSan
-            config: clang-asan
+        shard: [1, 2]
     steps:
-      - name: Docs or targeted pull request
-        if: env.SKIP == 'true'
-        run: echo 'docs or targeted pull request, clang does not run'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.SKIP != 'true'
         with:
           persist-credentials: false
-      - name: Install, configure and build (clang 18, Release, GZ_SANITIZE OFF or ON)
-        # .github/actions/gz-build/configs.sh: clang-plain, clang-asan (CC=clang-18).
-        if: env.SKIP != 'true'
+      - name: Install, configure and build (clang 18, Release, GZ_SANITIZE OFF)
+        # .github/actions/gz-build/configs.sh: clang-plain (CC=clang-18).
         uses: ./.github/actions/gz-build
         with:
-          config: ${{ matrix.config }}
+          config: clang-plain
+          save-cache: ${{ matrix.shard == 1 }}
       - name: Test
-        # The slow wallet break-checks run in the gcc build only.
-        if: env.SKIP != 'true'
-        run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
+        # The slow wallet break-checks run in the gcc build only. Sharded by
+        # tools/ctest-shard.py by measured time (tools/ctest-weights-clang-plain.json),
+        # a fixture's tests kept together; --cost-data starts the longest
+        # first. "clang (plain)" checks that the shards' lists hold every
+        # test exactly once.
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --weights tools/ctest-weights-clang-plain.json --cost-data)
+          [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/lists"
+          ctest --test-dir build -N -LE slow | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/full.txt"
+          ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
+          echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
+          tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
       - name: The journal's layout tags against the base branch
         # spec/journal.md 9.5 (JOURNAL-STEP1 D-jstep1-5): a struct the journal saves as bytes changed its tag only
         # with a decoder of the old layout, or with the layout-break label and a linked owner decision. Every
-        # build's ctest (layout_tags_current) checks the committed header is the generated one.
-        if: env.SKIP != 'true' && matrix.name == 'plain' && github.event_name == 'pull_request'
+        # build's ctest (layout_tags_current) checks the committed header is the generated one. Once, in shard 1.
+        if: matrix.shard == 1 && github.event_name == 'pull_request'
         env:
           BASE: ${{ github.base_ref }}
           GZ_LAYOUT_BREAK: ${{ contains(github.event.pull_request.labels.*.name, 'layout-break') && '1' || '0' }}
@@ -762,20 +787,149 @@ jobs:
       - name: The exit mutation list ran here
         # The MSan build no longer defines exit_mutants (core/exit/CMakeLists.txt);
         # this un-instrumented build, with "build (OFF)", is where it must run.
-        if: env.SKIP != 'true' && matrix.name == 'plain'
+        # The shards' lists (checked in "clang (plain)") show it ran in one.
+        if: matrix.shard == 1
         run: |
           ctest --test-dir build -N -R '^exit_mutants$' | grep -q 'Total Tests: 1$' ||
             { echo "::error::exit_mutants missing from the clang plain build"; exit 1; }
+      - name: Keep this shard's test list
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ctest-list-clang-plain-${{ matrix.shard }}
+          path: ${{ runner.temp }}/lists
+          retention-days: 7
+          if-no-files-found: error
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
         # under build/program (gzp_harness.py); they stay on the runner otherwise.
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: program-logs-clang-${{ matrix.name }}
+          name: program-logs-clang-plain-${{ matrix.shard }}
           path: build/program/**/*.log
           retention-days: 7
           if-no-files-found: ignore
+
+  clang-asan-shard:
+    name: clang (ASan+UBSan, shard ${{ matrix.shard }})
+    needs: changes
+    # As the build shards: skipped on a docs or targeted pull request only
+    # (where clang never ran). !cancelled(): runs even if "changes" failed.
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, configure and build (clang 18, Release, GZ_SANITIZE ON)
+        # .github/actions/gz-build/configs.sh: clang-asan (CC=clang-18).
+        uses: ./.github/actions/gz-build
+        with:
+          config: clang-asan
+          save-cache: ${{ matrix.shard == 1 }}
+      - name: Test
+        # The slow wallet break-checks run in the gcc build only. Sharded by
+        # tools/ctest-shard.py by measured time (tools/ctest-weights-clang-asan.json),
+        # a fixture's tests kept together; --cost-data starts the longest
+        # first. "clang (ASan+UBSan)" checks that the shards' lists hold every
+        # test exactly once.
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --weights tools/ctest-weights-clang-asan.json --cost-data)
+          [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/lists"
+          ctest --test-dir build -N -LE slow | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/full.txt"
+          ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
+          echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
+          tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: Keep this shard's test list
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ctest-list-clang-asan-${{ matrix.shard }}
+          path: ${{ runner.temp }}/lists
+          retention-days: 7
+          if-no-files-found: error
+      - name: Keep the program tests' logs when a test fails
+        # Each process of a tests/program run writes NAME.log in its folder
+        # under build/program (gzp_harness.py); they stay on the runner otherwise.
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-logs-clang-ASan+UBSan-${{ matrix.shard }}
+          path: build/program/**/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The required checks "clang (plain)" and "clang (ASan+UBSan)". Named from a
+  # matrix on purpose, as before the shards: only a draft skips the job, and
+  # then the checks report under the unexpanded name, which no rule requires,
+  # so marking the draft ready waits for this run. On a docs or targeted pull
+  # request the shards skip and this passes (clang never ran there).
+  clang:
+    name: clang (${{ matrix.name }})
+    needs: [changes, clang-plain-shard, clang-asan-shard]
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: plain
+            config: clang-plain
+          - name: ASan+UBSan
+            config: clang-asan
+    steps:
+      - name: Every shard passed
+        id: shards
+        env:
+          RESULT: ${{ matrix.config == 'clang-plain' && needs.clang-plain-shard.result || needs.clang-asan-shard.result }}
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          MODE: ${{ needs.changes.outputs.mode }}
+          NAME: ${{ matrix.name }}
+        run: |
+          echo "clang ($NAME) shards: $RESULT; mode: $MODE"
+          # Only a pull request's docs or targeted mode skips the shards.
+          if [ "$EVENT" = pull_request ] && [ "$CHANGES" = success ] && [ "$RESULT" = skipped ] &&
+             { [ "$MODE" = docs ] || [ "$MODE" = targeted ]; }; then
+            echo "docs or targeted pull request, clang does not run"; echo "ran=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          [ "$RESULT" = success ] || { echo "::error::a clang ($NAME) shard failed or was cancelled ($RESULT)"; exit 1; }
+          echo "ran=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.shards.outputs.ran == 'true'
+        with:
+          pattern: ctest-list-${{ matrix.config }}-*
+          path: lists
+      - name: Together the shards ran every test once
+        if: steps.shards.outputs.ran == 'true'
+        env:
+          CONFIG: ${{ matrix.config }}
+        run: |
+          set -- lists/ctest-list-$CONFIG-*
+          [ "$#" -eq 2 ] && [ -e "$1" ] || { echo "::error::want the lists of 2 shards, have: $*"; exit 1; }
+          fail=0; full=$(mktemp); all=$(mktemp)
+          cp "$1/full.txt" "$full"
+          for d in "$@"; do cmp -s "$d/full.txt" "$full" || { echo "::error::$d: another full list"; fail=1; }; done
+          for d in "$@"; do cat "$d/shard.txt"; done | sort > "$all"
+          sort -u "$all" > "$all.u"
+          dup=$(uniq -d "$all"); missing=$(comm -23 "$full" "$all.u"); extra=$(comm -13 "$full" "$all.u")
+          echo "$CONFIG: $(wc -l < "$full") tests; shards: $(for d in "$@"; do printf '%s=%s ' "${d##*-}" "$(wc -l < "$d/shard.txt")"; done)"
+          [ -s "$full" ] || { echo "::error::$CONFIG: an empty full list"; fail=1; }
+          [ -z "$dup" ] || { echo "::error::$CONFIG: run twice: $dup"; fail=1; }
+          [ -z "$missing" ] || { echo "::error::$CONFIG: never run: $missing"; fail=1; }
+          [ -z "$extra" ] || { echo "::error::$CONFIG: not in the full list: $extra"; fail=1; }
+          exit $fail
 
   # Every test of the MemorySanitizer build (less label slow) in five shards,
   # split by measured time (tools/msan-shard.py --shard I/5: the seconds in
@@ -917,12 +1071,25 @@ jobs:
           [ "$#" = 5 ] && [ -e "$1" ] || { echo "::error::$# MemorySanitizer manifests, want 5"; exit 1; }
           python3 -I tools/msan-shard.py --check-manifests "$@"
 
-  # Every compiled test under memcheck, in six shards over the same list
-  # (tools/valgrind-tests.py --shard I/6: split by the measured times in
+  # Every compiled test under memcheck, in eight shards over the same list
+  # (tools/valgrind-tests.py --shard I/8: split by the measured times in
   # tools/valgrind-weights.json, longest first to the least loaded shard), so
   # each test runs under valgrind exactly once. The job "valgrind" below is the
-  # required check: it passes only if all six shards did and their manifests
+  # required check: it passes only if all eight shards did and their manifests
   # show every selected test run exactly once.
+  # Eight, not six (2026-12-24): the weights were stale. Over the 27
+  # merge-queue and nightly runs with six shards (2026-12-21 to 2026-12-24)
+  # the largest time of each test sums to about 684 minutes (the weights said
+  # 618); runners come in three speeds, and on the slowest
+  # signing_wide_items_slots takes 28 to 32 minutes every time. A shard took
+  # 14 to 37 minutes, and #211's group lost shard 4 at 60: its ten
+  # signing_*_explained tests ran the full signing sections (hours under
+  # memcheck) while each counted as the 180 s default. ci-valgrind.py now
+  # gives them the "tiny" sets and refuses a signing section without one.
+  # Re-weighed on those runs, eight shards are 22.6 minutes of tests each on
+  # the slowest runner; signing_wide_items_slots (32.1, one 2,048-slot round)
+  # bounds one shard whatever the count: with 8.7 minutes of setup (the most
+  # seen; 3.6 usually) that is 40.8, inside 70 % of the limit (42).
   # Six, not four (2026-12-21): after the signer split (#329) added about 30
   # tests (the signing sections on the signer port and with routing, about 73
   # minutes under memcheck), four shards took 41 to 65 minutes on slow runners
@@ -934,15 +1101,18 @@ jobs:
   # program_wport (up to 27 minutes), then test_payment_slots_1000 at 200
   # receipts (up to 26), each of which bounds one shard, so more shards would
   # buy little. tests/tools/test_memcheck_shards.py
-  # reads the shard count from this job and fails once a shard's weights pass
-  # 28 minutes of tests.
+  # reads the shard count and the limit from this job and fails once a shard's
+  # weights pass 28 minutes of tests, or once a shard's run by its weights (4
+  # at a time, longest first) plus 8.7 minutes of setup passes 70 % of the
+  # limit.
   valgrind-shard:
-    name: valgrind (shard ${{ matrix.shard }} of 6)
+    name: valgrind (shard ${{ matrix.shard }} of 8)
     runs-on: ubuntu-24.04
     # Raised from 35 to 60 on 2026-12-12, when name-order shards took up to
     # 34.9 minutes; by 2026-12-17 one took 51 to 60 (signing_wide_items, 46
     # minutes alone, now four entries). The limit stays a safety margin: the
-    # shards are balanced to under 30 minutes on a slow runner, not fitted to it.
+    # shards are balanced to under 30 minutes on a slow runner, not fitted to it
+    # (2026-12-24: the longest single test, 32 minutes there, bounds one shard).
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     needs: changes
@@ -956,7 +1126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -975,7 +1145,7 @@ jobs:
         # code at more memory); agent-run.yml uses the same list. The manifest
         # (the selection, this shard's tests and the ones that ran) goes to the
         # job "valgrind", which checks that the shards ran each test once.
-        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/6 --manifest valgrind-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/8 --manifest valgrind-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1057,7 +1227,7 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All six shards passed
+      - name: All eight shards passed
         env:
           RESULT: ${{ needs.valgrind-shard.result }}
         run: |
@@ -1076,13 +1246,13 @@ jobs:
           path: manifests
           merge-multiple: true
       - name: Every test ran under memcheck exactly once
-        # The shards' manifests: one selection, shards 0 to 5 once each, and
+        # The shards' manifests: one selection, shards 0 to 7 once each, and
         # between them each selected test run once (tools/valgrind-tests.py
         # --check-manifests). A shard missing, a test run twice or not at all,
         # or two shards that saw different selections fail the check.
         run: |
           set -- manifests/valgrind-manifest-*.json
-          [ "$#" = 6 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 6"; exit 1; }
+          [ "$#" = 8 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 8"; exit 1; }
           python3 -I tools/valgrind-tests.py --check-manifests "$@"
 
   fuzz:
@@ -1260,7 +1430,7 @@ jobs:
         run: python3 -I tools/signer-vectors.py --check signer/tests/vectors.txt
 
   # The composite node's mutants (tests/node/mutants.txt, tools/mutate-node.py),
-  # in twelve shards: each mutant must be killed by a node test, or triaged in the
+  # in twenty shards: each mutant must be killed by a node test, or triaged in the
   # list with a reason. Not required for merging; "node mutants" below is.
   # The shards are split by measured time (tools/node-mutant-weights.json,
   # longest first to the least loaded shard; tools/time_shards.py), not every
@@ -1271,8 +1441,17 @@ jobs:
   # were eight. With eight, the weights measured again (runs 50178184606 and
   # 50188082228) put 40 minutes in each shard and shards took up to 57, then
   # one passed 60 in the queue (2026-12-17): twelve, about 27 minutes each.
+  # By 2026-12-23 the weights were stale (they said 30.5 minutes a shard; the
+  # shards' mutants took 32 to 57) and two shards hit 60 in the queue. In the
+  # 21 runs to then a mutant's time is mostly its tests, not its rebuild: one
+  # killed by the first test takes about 6 s, a survivor (every test) about
+  # 68 s. Re-measured (8 runs, median): 503 minutes in all; the slowest runner
+  # took 1.42 times the weights, setup up to 4.5 minutes. Twenty shards put
+  # 25.2 minutes in each: about 40 at worst (two thirds of 60), 27 usually.
+  # The count is in four places (the name, the matrix, --shard and the
+  # manifest count below); the test node_mutant_shards checks they agree.
   node-mutants-shard:
-    name: node mutants (shard ${{ matrix.shard }} of 12)
+    name: node mutants (shard ${{ matrix.shard }} of 20)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1288,7 +1467,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1299,7 +1478,7 @@ jobs:
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "node mutants", which checks that the shards
         # ran each listed mutant once.
-        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/12 --manifest node-mutants-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/20 --manifest node-mutants-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1355,7 +1534,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The stable name for the twelve node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the twenty node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:
@@ -1419,13 +1598,13 @@ jobs:
       - name: Every listed node mutant ran exactly once
         if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
-        # list at this commit, shards 0 to 11 once each, and between them each
+        # list at this commit, shards 0 to 19 once each, and between them each
         # mutant run once (tools/mutate-node.py --check-manifests). A shard
         # missing, a mutant run twice or not at all, or a selection that is
         # not the list fail the check.
         run: |
           set -- manifests/node-mutants-manifest-*.json
-          [ "$#" = 12 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 12"; exit 1; }
+          [ "$#" = 20 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 20"; exit 1; }
           python3 -I tools/mutate-node.py --check-manifests . "$@"
 
   # The stable name for the three signer mutant shards: like "valgrind", it passes only if every one
