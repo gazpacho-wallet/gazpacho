@@ -25,8 +25,13 @@ result.json, which the summary job merges.
       Prepare and run one shard of one mutation tool. Exits 0 when the tool
       passes, 3 when its only complaint is surviving mutants, 1 otherwise (a
       failed preparation or baseline, a mutant that did not apply or build, a
-      crash, a timeout). A failed preparation or baseline is recorded with
-      status "broken" in result.json.
+      crash, a timeout). A failed preparation or baseline, a target the tool
+      needs that was not built (NOT BUILT), or a shard none of whose mutants
+      built is recorded with status "broken" in result.json (the summary
+      fails). A mutant that does not compile or link (the tools' NOT-COMPILED
+      and NOT-LINKED lines, counted as not_compiled and not_linked) is never
+      a kill: one fails the shard, unless its list marks it "# expected not
+      to compile NAME: why" (tools/mutant_lists.py).
   deep-checks.py tests BUILD SHARD OF [--compiled]
       The regular expression that selects this shard's CTest tests (empty if
       none). --compiled: only tests whose program is built in BUILD (the ones
@@ -49,7 +54,14 @@ result.json, which the summary job merges.
       a job that did not succeed counts in the headline, even if it wrote no
       result.json. A broken runner (a shard whose tool ran no mutant: its
       preparation or its unmutated baseline failed) is named first, as an
-      error annotation too, and makes the summary exit 1.
+      error annotation too, and makes the summary exit 1. So does each of
+      these, with its own headline and annotation: a shard that did not run
+      to its end (a timeout, or a shard of the plan's mutation matrix with
+      no result); a mutant that did not compile or link; an untriaged
+      surviving mutant (on a pull request, GITHUB_EVENT_NAME=pull_request,
+      only a notice, as the smoke set's shards pass with survivors); a shard
+      that failed for another reason; a job that did not succeed. A green
+      summary means none of these happened.
 
 A tool's list is its main file, then the *.txt files of the folder named
 after it (tests/exit/exit_mutants.txt, then tests/exit/exit_mutants.d/*.txt in
@@ -76,8 +88,13 @@ import time
 #   mutants); sep: the list's field separator; base: the folder FILE is
 #   relative to; esc: how OLD is written ("module": the tool's own unescape,
 #   "nl": only \n is a newline, "nt": \n and \t); shards: the default number
-#   of shards; prep: what the tool needs before it starts (None, "secp",
-#   "full", "configure", or a list of CMake targets); cmd: its arguments
+#   of shards; prep: what the tool needs before it starts (None: the tool
+#   configures and builds a copy of its own, "secp", "full", "configure",
+#   "signing", or "needs": a configured build, then the CMake targets the
+#   tool's own build_needs(FILE, reg) names for the entries of its list, read
+#   from that build's CMake registration (tools/mutant_build.py) and built
+#   first; never a hand-kept list here, which drifted from what the tools
+#   link: see build_targets); cmd: its arguments
 #   ({src}, {work}, {build}, {jobs} filled in; the shard's mutant names
 #   follow); survivor: the regular expression of an untriaged survivor in its
 #   output (group 1: the name; a triaged survivor never matches); generated:
@@ -97,10 +114,10 @@ TOOLS = {
     "api": dict(script="tools/mutate-api.py", list="tests/api/mutants.txt", sep="\t", base="", esc="module",
                 shards=3, prep=None, cmd=["{src}", "-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
     "chain-watch": dict(script="tools/mutate-chain-watch.py", list="ports/chain/tests/watch_mutants.txt", sep=" ## ",
-                        base="ports/chain", esc="nl", shards=2, prep=None, cmd=["-j", "{jobs}"],
+                        base="ports/chain", esc="nl", shards=2, prep="needs", cmd=["--build", "{build}", "-j", "{jobs}"],
                         survivor=r"^SURVIVED\s+(\S+)"),
     "net": dict(script="tools/mutate-net.py", list="tests/net/mutants.txt", sep="\t", base="", esc="module",
-                shards=8, prep="secp", cmd=["--first", "{src}", "{build}"], survivor=r"^SURVIVED\s+(\S+)"),
+                shards=8, prep="needs", cmd=["--first", "{src}", "{build}"], survivor=r"^SURVIVED\s+(\S+)"),
     "storage": dict(script="tools/mutate-storage.py", list="ports/storage/crypto/tests/mutants.txt", sep="\t",
                     base="ports/storage/crypto", esc="module", shards=4, prep="full", cmd=["{src}", "{build}"],
                     survivor=r"^SURVIVED\s+(\S+)"),
@@ -109,14 +126,14 @@ TOOLS = {
     "s5s6": dict(script="tools/mutate-s5s6.py", list="tools/mutants-s5s6.txt", sep="\t", base="", esc="nt",
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
                  survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
-    # exit: the engine's mutants link test_exit_engine's object, the forcing scheduler's (h2-*,
-    # exit_force.c) test_exit_force's, the host's climb (exit_cycle.c) test_exit_cycle's, test_exit_hostpath's and test_exit_engine's, the host's path (exit_hostpath.c) test_exit_hostpath's (cfg keys obj, force_obj, cycle_obj, hostpath_obj); all are built first.
+    # exit: each mutant links the objects of the tests tools/mutate-exit.py runs for its file
+    # (units()), as the exit_mutants.cfg template in core/exit/CMakeLists.txt names them.
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
-                 esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force", "test_exit_cycle", "test_exit_hostpath"],
+                 esc="nl", shards=2, prep="needs",
                  cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
-                    base="core/funding", esc="nl", shards=3, prep=None, cmd=["-j", "{jobs}"],
+                    base="core/funding", esc="nl", shards=3, prep="needs", cmd=["--build", "{build}", "-j", "{jobs}"],
                     survivor=r"^(\S+)\s+SURVIVED\b"),
     "lock": dict(script="tools/mutate-lock.py", list="tests/lock/lock_mutants.txt", sep=" ## ", base="core/lock",
                  esc="nl", shards=1, prep=None, cmd=["-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
@@ -126,13 +143,13 @@ TOOLS = {
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
     "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
-                  esc="nl", shards=2, prep=["test_tower_store", "test_tower_member"],
+                  esc="nl", shards=2, prep="needs",
                   cmd=["--build", "{build}", "-j", "{jobs}"],
                   survivor=r"^SURVIVED\s+(\S+)"),
     # tower-chan: a channel's blobs (core/tower/chan.c, SL2-B7); the mutated file is relinked into
     # test_channel_blob from the build's own link line.
     "tower-chan": dict(script="tools/mutate-tower-chan.py", list="tests/tower/tower_chan_mutants.txt", sep=" ## ",
-                       base="", esc="nl", shards=1, prep=["test_channel_blob"],
+                       base="", esc="nl", shards=1, prep="needs",
                        cmd=["--build", "{build}", "-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
 
     "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
@@ -177,8 +194,6 @@ TEST_FILES = {
 MAX_SHARDS = 16     # per tool; a matrix holds at most 256 jobs
 MAX_MATRIX = 256
 
-# Used only if the targets cannot be read from tools/signing-mutants.py.
-SIGNING_TARGETS = ["test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327", "test_c7_audit"]
 CONFIGURE = ["-DCMAKE_BUILD_TYPE=Release", "-DGZW_BREAK_CHECKS=OFF", "-DGZ_MUTATION_BUILD=ON"]
 SIGNING_FILE = "core/signing/signing.c"
 
@@ -264,6 +279,31 @@ def list_entries(src, tool):
                 out.append(dict(name=parts[0].strip(), path=os.path.join(t["base"], parts[1].strip()) if t["base"]
                                 else parts[1].strip(), old=un(parts[2]), nth=int(parts[4]) if len(parts) == 5 else 0,
                                 list=lst, line=no))
+    return out
+
+
+# A list entry whose mutant is refused at compile time on purpose (its very
+# point is that the compiler rejects it), on a line of its own:
+#     # expected not to compile NAME: why
+# (tools/mutant_lists.py expected_no_build, which the runners read; this file
+# cannot import it). The runners print such a mutant EXPECTED-NO-BUILD: it is
+# counted as "refused" and does not fail the shard. A mark that names no
+# mutant fails the lists check; a marked mutant that builds fails its shard.
+REFUSED_MARK = "# expected not to compile "
+
+
+def refusal_marks(src, tool):
+    """{name: (why, "list:line")} of the tool's list (and its folder)."""
+    t = TOOLS[tool]
+    out = {}
+    if not t.get("list") or not os.path.exists(os.path.join(src, t["list"])):
+        return out
+    for lst in list_files(src, t["list"]):
+        with open(os.path.join(src, lst), encoding="utf-8") as f:
+            for no, line in enumerate(f, 1):
+                if line.startswith(REFUSED_MARK):
+                    name, _, why = line[len(REFUSED_MARK):].rstrip("\n").partition(":")
+                    out[name.strip()] = (why.strip(), "%s:%d" % (lst, no))
     return out
 
 
@@ -590,7 +630,7 @@ def cmd_lists(args):
     src, out = os.path.abspath(args[0]), os.path.abspath(args[1])
     os.makedirs(out, exist_ok=True)
     start = time.time()
-    bad, checked, lines = [], 0, []
+    bad, checked, lines, marks = [], 0, [], []
     for tool, t in TOOLS.items():
         if not os.path.exists(os.path.join(src, t["script"])):
             lines.append("%-14s not on this ref" % tool)
@@ -615,6 +655,11 @@ def cmd_lists(args):
                     where = locate(src, e["path"], e["old"], e["nth"])
                     if not isinstance(where, tuple):
                         bad.append((tool, e["name"], "%s:%d: %s" % (e["list"], e["line"], where)))
+                for name, (why, at) in sorted(refusal_marks(src, tool).items()):
+                    if name not in seen:
+                        bad.append((tool, name, "%s: '# expected not to compile' names no mutant of the list" % at))
+                    else:   # every mark is shown, so that adding one is seen in review
+                        marks.append("refused at compile time: %s %s (%s): %s" % (tool, name, at, why))
                 lines.append("%-14s %d listed, %d do not apply" % (tool, len(entries), len(bad) - n0))
             elif tool == "signing-rules":
                 variants = signing_module(src).rule_variants(src)
@@ -640,6 +685,7 @@ def cmd_lists(args):
         except Exception as e:
             bad.append((tool, "-", "cannot read its mutants: %s: %s" % (type(e).__name__, e)))
             lines.append("%-14s cannot read its mutants" % tool)
+    lines += marks
     for b in bad:
         lines.append("NOT APPLIED %s %s: %s" % b)
     lines.append("%d listed mutants checked, %d do not apply" % (checked, len(bad)))
@@ -800,13 +846,53 @@ def cmd_run(args):
 
 # --- mutation shards --------------------------------------------------------------
 
-def prepare(src, work, kind, log, deadline, jobs):
+def build_helper(src):
+    """SRC's tools/mutant_build.py (the CMake registration reader)."""
+    return load_module(os.path.join(src, "tools", "mutant_build.py"), "mutant_build_src")
+
+
+def build_targets(src, tool, reg):
+    """The CMake targets the runner builds for TOOL (prep "needs"): the union,
+    in list order, of the tool's build_needs(FILE, REG) over every entry of
+    its list (FILE as the list writes it, under the tool's base folder; REG:
+    the configured build's registration, tools/mutant_build.py), so a target
+    a tool starts to link is built without a second table to keep. Until
+    2026-12-23 these were a hand-kept list here, which lacked test_exit_solo
+    (exit_solo.c's mutants all failed to link, run 51060939108). May be empty:
+    a tool that compiles every source itself needs a configured build only."""
+    t = TOOLS[tool]
+    if t.get("prep") != "needs":
+        return []
+    mod = load_module(os.path.join(src, t["script"]), "needs_" + tool.replace("-", "_"))
+    if not callable(getattr(mod, "build_needs", None)):
+        sys.exit("NOT BUILT: %s has no build_needs(FILE, reg): the runner cannot tell what to build" % t["script"])
+    out = []
+    for e in list_entries(src, tool):
+        if "error" in e:
+            continue
+        rel = os.path.relpath(e["path"], t["base"]) if t["base"] else e["path"]
+        for x in mod.build_needs(rel, reg):
+            if x not in out:
+                out.append(x)
+    return out
+
+
+def prepare(src, work, kind, log, deadline, jobs, tool=None):
     """Returns the build directory the tool needs (or None)."""
     if kind is None:
         return None
     build = os.path.join(work, "build")
+    mb = build_helper(src) if kind == "needs" else None
+    if mb:
+        mb.request(build)   # the code model build_needs reads
     if run_logged(["cmake", "-S", src, "-B", build] + CONFIGURE, log, deadline) != 0:
         sys.exit("configure failed")
+    if kind == "needs":
+        kind = build_targets(src, tool, mb.Registry(build))
+        log.write("building the targets %s's build_needs names: %s\n" % (tool, " ".join(kind) or "(none)"))
+        log.flush()
+        if not kind:
+            return build
     if kind == "secp":
         target = ["--target", "secp256k1"]
     elif kind == "full":
@@ -817,26 +903,33 @@ def prepare(src, work, kind, log, deadline, jobs):
         return build
     if run_logged(["cmake", "--build", build, "-j", str(jobs)] + target, log, deadline) != 0:
         sys.exit("the build the tool needs failed")
+    if mb:
+        gone = mb.missing(mb.Registry(build), kind)
+        if gone:
+            sys.exit("NOT BUILT: %s (the targets %s's build_needs names)" % (", ".join(gone[:5]), tool))
     return build
 
 
-def signing_runs(src):
-    """The targets tools/signing-mutants.py rebuilds for each variant, and the
-    programs it runs, as it names them."""
-    text = open(os.path.join(src, TOOLS["signing"]["script"]), encoding="utf-8").read()
-    m = re.search(r'"cmake", "--build", build, "--target",((?:\s*"[\w.-]+",?)+)\s*\]', text)
-    targets = re.findall(r'"([\w.-]+)"', m.group(1)) if m else []
-    m = re.search(r"for exe, a in \((.*?)\):", text, re.S)
-    exes = re.findall(r'\("([\w.-]+)",', m.group(1)) if m else []
-    return targets or SIGNING_TARGETS, exes or targets or SIGNING_TARGETS
+def signing_runs(src, build):
+    """The targets tools/signing-mutants.py rebuilds for each variant (its
+    build_needs over the configured BUILD's registration) and the programs it
+    runs (RUNS), as the tool itself names them. A tool that names neither
+    stops the shard as broken: there is no table here to fall back on."""
+    mod = load_module(os.path.join(src, TOOLS["signing"]["script"]), "signing_needs", argv=["signing-mutants.py"])
+    if not callable(getattr(mod, "build_needs", None)) or not getattr(mod, "RUNS", None):
+        sys.exit("FAIL: cannot read the targets of %s (no build_needs or RUNS)" % TOOLS["signing"]["script"])
+    targets = mod.build_needs(SIGNING_FILE, build_helper(src).Registry(build))
+    exes = list(dict.fromkeys(exe for exe, _ in mod.RUNS))
+    if not targets or not exes:
+        sys.exit("FAIL: cannot read the targets of %s" % TOOLS["signing"]["script"])
+    return targets, exes
 
 
 def prepare_signing(src, work, log, deadline, jobs):
     """One copy of SRC and one build per worker, as signing-mutants-run.sh
     makes them; then the unmutated tests must pass (otherwise every variant
     would count as killed)."""
-    targets, exes = signing_runs(src)
-    builds, secp = [], None
+    builds, secp, targets, exes = [], None, None, None
     for i in range(1, jobs + 1):
         w = os.path.join(work, "w%d" % i)
         wsrc, wbuild = os.path.join(w, "src"), os.path.join(w, "build")
@@ -844,10 +937,13 @@ def prepare_signing(src, work, log, deadline, jobs):
         cfg = ["cmake", "-S", wsrc, "-B", wbuild] + CONFIGURE
         if secp:
             cfg.append("-DFETCHCONTENT_SOURCE_DIR_SECP256K1-ZKP=" + secp)
+        build_helper(src).request(wbuild)
         if run_logged(cfg, log, deadline) != 0:
             sys.exit("configure failed")
         if not secp:
             secp = os.path.join(wbuild, "_deps", "secp256k1-zkp-src")
+        if targets is None:
+            targets, exes = signing_runs(src, wbuild)
         if run_logged(["cmake", "--build", wbuild, "-j", str(jobs), "--target"] + targets, log, deadline) != 0:
             sys.exit("the signing tests do not build")
         builds.append(wbuild)
@@ -967,7 +1063,7 @@ def mutate(src, tool, shard, of, out, o):
             cmd = py + [script, src, build, wdir, str(jobs)]
             survivors_file = None   # it prints its survivors; results.txt is kept below
         else:
-            build = prepare(src, work, t["prep"], log, deadline, jobs)
+            build = prepare(src, work, t["prep"], log, deadline, jobs, tool)
             fill = {"{src}": src, "{work}": os.path.join(work, "w"), "{build}": build or "", "{jobs}": str(jobs)}
             cmd = py + [script] + [a.replace("{build}", build or "") if "{build}/" in a else fill.get(a, a)
                                    for a in t["cmd"]]
@@ -1008,13 +1104,27 @@ def mutate(src, tool, shard, of, out, o):
     with open(os.path.join(out, "survivors.txt"), "w") as f:
         f.write("".join("%s\t%s\n" % (tool, s) for s in surv))
     problems = other_problems(log_text + "\n" + text, t.get("generated", False))
+    nc, nl = not_built(tool_output(log_text))
+    refused = REFUSED_LINE.findall(tool_output(log_text))
+    marked = refusal_marks(src, tool) if t.get("list") else {}
+    built_marked = [n for n in names if n in marked and n not in refused]
     # A tool that passes may still print untriaged survivors (one that only
     # reports them, such as signing-mutants.py or the journal's).
     broken = None
     if rc is not None and rc != 0 and not surv:
         broken = broken_runner(log_text + "\n" + text) or broken_runner(tool_output(log_text), names)
+    if not broken and rc is not None and names and nc + nl >= len(names):
+        broken = "no mutant of the shard was built (%d not compiled, %d not linked)" % (nc, nl)
     if broken:
         note = ("the runner ran no mutant: " + broken + ("; " + note if note else ""))
+    elif nc or nl:
+        problems = True
+        note = ("%d mutants not compiled, %d not linked: they test nothing (a mutant the list expects not to build "
+                "is marked '# expected not to compile NAME: why')" % (nc, nl) + ("; " + note if note else ""))
+    if not broken and rc is not None and built_marked:
+        problems = True
+        note = ("marked '# expected not to compile' but not refused by the compiler (drop or fix the mark): %s"
+                % ", ".join(built_marked) + ("; " + note if note else ""))
     if rc is None:
         status = "timeout"
     elif broken:
@@ -1027,8 +1137,23 @@ def mutate(src, tool, shard, of, out, o):
         status = "ok"
     write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard, of=of,
                  status=status, exit=rc, mutants=len(names), survivors=len(surv), seconds=round(time.time() - start),
-                 note=note)
+                 note=note, not_compiled=nc, not_linked=nl, refused=len(refused))
     return {"ok": 0, "survivors": SURVIVORS_ONLY}.get(status, 1)
+
+
+# The runners' line for a mutant that did not compile or link
+# (tools/mutant_lists.py not_built): never a kill; a shard with one fails.
+NOT_BUILT_LINE = re.compile(r"^\s*(NOT-COMPILED|NOT-LINKED)\s", re.M)
+
+
+# A mutant its list marks as refused at compile time, which did not build.
+REFUSED_LINE = re.compile(r"^\s*EXPECTED-NO-BUILD\s+(\S+)", re.M)
+
+
+def not_built(text):
+    """(mutants not compiled, mutants not linked) in a tool's output."""
+    kinds = NOT_BUILT_LINE.findall(text)
+    return kinds.count("NOT-COMPILED"), kinds.count("NOT-LINKED")
 
 
 # A mutation tool's lines that report something other than a survivor: a
@@ -1039,7 +1164,7 @@ def mutate(src, tool, shard, of, out, o):
 PROBLEMS = re.compile(
     r"^\s*(BAD\b|BROKEN\b|NOBUILD\b|NO BUILD\b|NO-COMPILE\b|BAD-LIST\b|INVALID\b|NOT APPLIED\b|not applicable:|"
     r"MISSING\b|BASELINE FAILS|baseline:|Traceback|FAIL:|configure failed|the unmutated|STOPPED:|invalid |"
-    r"ORPHAN\b|COMPILE\b|FAILED before)"
+    r"ORPHAN\b|COMPILE\b|FAILED before|NOT-COMPILED\b|NOT-LINKED\b|NOT BUILT\b)"
     r"|\b(BAD MUTANT|no build|BAD-MUTANT|does-not-compile|no-compile|marker-missing|bad-list|no-link|"
     r"does not apply|does not compile|fails before any mutant)\b|\b[1-9][0-9]* not applied\b",
     re.M)
@@ -1051,10 +1176,19 @@ GENERATED_OK = ("no-compile", "build-error", "invalid")
 # stopped linking on 2026-12-09 and its red shards went unseen for a week
 # among the nightly run's other failures, while the summary job stayed green).
 BROKEN = re.compile(
-    r"^\s*(?:FAILED before the run|FAIL: the unmutated|FAIL: cannot read|BASELINE FAILS|baseline build failed|"
+    r"^\s*(?:FAILED before the run|FAIL: the unmutated|FAIL: cannot read|BASELINE FAILS|baseline build failed|NOT BUILT:|"
+    r"mutate-tower(?:-chan)?: no build directory|"
     r"baseline: test .* fails without any mutant|baseline: .* does not (?:build|link|compile))"
     r"|\bthe unmutated (?:code|tests?|tree|build|journal) (?:does not|do not|fails?)\b"
     r"|\bfails on the unmutated\b", re.M)
+
+
+def match_line(text, m):
+    """The whole line of TEXT where match M's text begins (a leading ^ and spaces
+    may have taken blank lines before it)."""
+    at = m.start() + len(m.group(0)) - len(m.group(0).lstrip())
+    end = text.find("\n", at)
+    return text[text.rfind("\n", 0, at) + 1:end if end >= 0 else len(text)]
 
 
 def broken_runner(text, names=None):
@@ -1064,8 +1198,7 @@ def broken_runner(text, names=None):
     journal tool once died compiling its common objects."""
     m = BROKEN.search(text)
     if m:
-        end = text.find("\n", m.start())
-        return text[text.rfind("\n", 0, m.start()) + 1:end if end >= 0 else len(text)].strip()[:300]
+        return match_line(text, m).strip()[:300]
     if names and "Traceback (most recent call last)" in text and not any(n in text for n in names):
         last = [l.strip() for l in text.splitlines() if l.strip()]
         return ("crashed before any mutant: " + (last[-1] if last else "?"))[:300]
@@ -1085,7 +1218,7 @@ SURVIVORS_ONLY = 3
 
 def other_problems(text, generated=False):
     for m in PROBLEMS.finditer(text):
-        line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.start())]
+        line = match_line(text, m)
         if line.startswith("baseline: every test passes"):
             continue
         if generated and m.group(0).strip() in GENERATED_OK:
@@ -1182,8 +1315,9 @@ def cmd_summary(args):
             with open(os.path.join(root, "survivors.txt"), errors="replace") as f:
                 survivors.extend(l.rstrip("\n") for l in f if l.strip())
     unproven = [(r, m) for r, m in covered if m not in node_killed]
-    for r, m in unproven:
-        survivors.append("signing-rules\t%s (its node mutant %s was not killed in this run)" % (r, m))
+    unproven_lines = ["signing-rules\t%s (its node mutant %s was not killed in this run)" % (r, m)
+                      for r, m in unproven]
+    survivors.extend(unproven_lines)
     results.sort(key=lambda r: (r.get("kind", ""), r.get("tool", ""), r.get("name", "")))
     bad = [r for r in results if r.get("status") != "ok"]
     jobs_bad = sorted(k for k, v in needs.items() if v.get("result") not in ("success", "skipped"))
@@ -1198,6 +1332,19 @@ def cmd_summary(args):
         for t in tools:   # an annotation on the run's page, not only in the table
             first = next(r for r in broken if (r.get("tool") or r.get("name")) == t)
             print("::error title=broken mutation runner %s::%s" % (t, (first.get("note") or "")[:200]))
+    # The other causes of a red summary (fix round 2 of #380): a green summary
+    # means every planned shard ran to its end, no runner was broken (above),
+    # every mutant built, no untriaged survivor, no other failed shard, and
+    # every job succeeded. Each has its own headline and annotation.
+    causes = summary_causes(results, survivors, needs, broken,
+                            os.environ.get("GITHUB_EVENT_NAME") == "pull_request", unproven_lines)
+    for title, head, rows in causes:
+        lines += ["**%s** %s (the summary fails):" % (title.upper() + ":", head), ""]
+        lines += ["- " + r for r in rows] + [""]
+        print("::error title=%s::%s" % (title, "; ".join(rows)[:200]))
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and survivors:
+        print("::notice::%d surviving mutants on a pull request's smoke set (listed below; a nightly fails on them)"
+              % len(survivors))
     lines.append("%d shards: %d ok, %d with surviving mutants only, %d failed or stopped (%d of them broken "
                  "runners); %d surviving mutants." % (len(results), len(results) - len(bad), len(only),
                                                       len(bad) - len(only), len(broken), len(survivors)))
@@ -1206,11 +1353,15 @@ def cmd_summary(args):
         lines.append("**Not successful: %s.** A job that fails before it writes a result (in Configure or Build, "
                      "say) is counted here, not in the table." % ", ".join(
                          "%s (%s)" % (k, needs[k].get("result")) for k in jobs_bad))
-    lines += ["", "| Shard | Status | Exit | Mutants | Survivors | Minutes |", "|---|---|---|---|---|---|"]
+    lines += ["", "| Shard | Status | Exit | Mutants | Survivors | Not compiled / not linked / refused | Minutes |",
+              "|---|---|---|---|---|---|---|"]
     for r in results:
-        lines.append("| %s | %s | %s | %s | %s | %.0f |" % (
+        lines.append("| %s | %s | %s | %s | %s | %s | %.0f |" % (
             r.get("name"), r.get("status"), r.get("exit"), "" if r.get("mutants") is None else r.get("mutants"),
-            "" if r.get("kind") != "mutation" else r.get("survivors"), (r.get("seconds") or 0) / 60.0))
+            "" if r.get("kind") != "mutation" else r.get("survivors"),
+            "" if r.get("kind") != "mutation" else "%s / %s / %s" % (
+                r.get("not_compiled", "?"), r.get("not_linked", "?"), r.get("refused", "?")),
+            (r.get("seconds") or 0) / 60.0))
     notes = [r for r in results if r.get("note")]
     if notes:
         lines += ["", "## Notes", ""] + ["- %s: %s" % (r.get("name"), r.get("note")) for r in notes]
@@ -1234,7 +1385,71 @@ def cmd_summary(args):
         with open(step, "a") as f:
             f.write(text)
     print(text)
-    return 1 if unproven or broken else 0
+    return 1 if broken or causes else 0
+
+
+# The jobs of deep-checks.yml whose shards upload "deep-<job>[-...]" artifacts.
+def job_of(artifact, jobs):
+    """The job (of JOBS) whose artifact ARTIFACT (a path under the results) is,
+    or None: the longest job name J with a top folder deep-J or deep-J-..."""
+    top = artifact.replace(os.sep, "/").split("/")[0]
+    hits = [j for j in jobs if top == "deep-" + j or top.startswith("deep-" + j + "-")]
+    return max(hits, key=len) if hits else None
+
+
+def summary_causes(results, survivors, needs, broken, pull_request, unproven=()):
+    """[(title, headline, rows)]: every reason, other than a broken runner, why
+    the summary fails. RESULTS: the result.json contents (with "artifact");
+    SURVIVORS: the untriaged survivors; NEEDS: the jobs' results (with the
+    plan's mutation matrix); PULL_REQUEST: a pull request's smoke set, whose
+    shards pass with survivors only (deep-checks.yml), so they are a notice;
+    UNPROVEN: the signing rules whose node mutant this run did not kill (in
+    SURVIVORS too), which fail a pull request's summary as well."""
+    causes = []
+    # 1. every planned shard ran to its end
+    rows = ["%s: stopped by the time budget" % r.get("name") for r in results if r.get("status") == "timeout"]
+    try:
+        planned = json.loads(needs.get("plan", {}).get("outputs", {}).get("mutation") or "{}").get("include", [])
+    except ValueError:
+        planned = []
+        rows.append("the plan's mutation matrix cannot be read")
+    have = {(r.get("tool"), r.get("shard")) for r in results if r.get("kind") == "mutation"}
+    for m in planned:
+        if (m.get("tool"), m.get("shard")) not in have:
+            rows.append("%s %d/%d: planned, but no result (its job stopped before it wrote one)" % (
+                m.get("tool"), int(m.get("shard", 0)) + 1, int(m.get("of", 1))))
+    if rows:
+        causes.append(("shards that did not run to the end", "their mutants were not all tried", rows))
+    # 2. (broken runners: cmd_summary). 3. every mutant built
+    rows = ["%s: %d not compiled, %d not linked" % (r.get("name"), r.get("not_compiled") or 0,
+                                                    r.get("not_linked") or 0)
+            for r in results if r not in broken and ((r.get("not_compiled") or 0) + (r.get("not_linked") or 0))]
+    if rows:
+        causes.append(("mutants that did not build", "a mutant that does not compile or link tests nothing: repair "
+                       "its list entry (one refused at compile time on purpose is marked '# expected not to compile "
+                       "NAME: why')", rows))
+    # 4. no untriaged survivor
+    # (On a pull request only the signing rules whose node mutant this run did
+    # not kill: they failed the summary before fix round 2 too.)
+    count = list(unproven) if pull_request else survivors
+    if count:
+        causes.append(("untriaged surviving mutants", "%d mutants survived and are not triaged (listed below)"
+                       % len(count), sorted(count)[:20] + (["..."] if len(count) > 20 else [])))
+    # 5. no shard failed for another reason (a mutant that does not apply, a crash, an orphaned triage line)
+    counted = {id(r) for r in broken}
+    rows = ["%s: %s" % (r.get("name"), r.get("note") or "exit %s" % r.get("exit")) for r in results
+            if r.get("status") == "failed" and id(r) not in counted
+            and not ((r.get("not_compiled") or 0) + (r.get("not_linked") or 0))]
+    if rows:
+        causes.append(("failed shards", "these shards failed for another reason (see each log)", rows))
+    # 6. every job succeeded; a job whose own shards already explain it is not repeated
+    explained = {job_of(r["artifact"], needs) for r in results if r.get("status") != "ok" and r.get("artifact")}
+    rows = ["%s (%s)" % (k, v.get("result")) for k, v in sorted(needs.items())
+            if v.get("result") not in ("success", "skipped") and k not in explained]
+    if rows:
+        causes.append(("jobs not successful", "a job that stops before it writes a result (in Configure or Build, "
+                       "say) shows only here", rows))
+    return causes
 
 
 def main():

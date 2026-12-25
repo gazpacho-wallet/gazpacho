@@ -82,12 +82,14 @@ def main():
             print(out[-3000:])
             return 2
     results = []
+    expected = mutant_lists.expected_no_build(os.path.join(SRC, "tools/mutants-s5s6.txt"))
 
-    def save():
+    def save(echo=True):
         with open(os.path.join(WORK, "results.txt"), "w") as f:
             for n, r in results:
                 f.write("%s\t%s\n" % (n, r))
-        print(results[-1][0], results[-1][1], flush=True)
+        if echo:
+            print(results[-1][0], results[-1][1], flush=True)
 
     for name, path, old, new in mutants:
         target = os.path.join(src, path)
@@ -99,9 +101,10 @@ def main():
         open(target, "w").write(text.replace(old, new))
         try:
             code, out = run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
-            if code:
-                results.append((name, "does-not-compile"))
-                save()
+            if code:   # did not compile or link: never a kill (not_built prints the line)
+                kind = mutant_lists.not_built(name, out, expected)
+                results.append((name, kind if kind != "expected" else "expected not to compile"))
+                save(echo=False)
                 continue
             code, out = run(["nice", "-n", "15", "ctest", "-j2", "-R", TESTS, "--timeout", "900",
                              "--stop-on-failure"], bld, 7200)
@@ -117,7 +120,7 @@ def main():
     # Back to the unmutated build.
     run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
     surv = [n for n, r in results if r == "SURVIVED"]
-    bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r == "does-not-compile"]
+    bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r in ("not compiled", "not linked")]
     dead = [n for n, r in results if r.startswith("killed by")]
     surv, orphans = mutant_lists.triage_report([m[0] for m in load(SRC)], dead, surv, triaged, not ONLY)
     for n, r in results:
@@ -125,6 +128,8 @@ def main():
             print("TRIAGED %s harmless: %s" % (n, triaged[n]))
     # The survivors line names the untriaged survivors only (tools/deep-checks.py reads it).
     print("%d mutants, %d survived: %s" % (len(results), len(surv), " ".join(surv)))
+    print(mutant_lists.not_built_counts([r for _, r in results if r in ("not compiled", "not linked")] +
+                                        ["expected" for _, r in results if r == "expected not to compile"]))
     if orphans:
         return 1
     if bad:

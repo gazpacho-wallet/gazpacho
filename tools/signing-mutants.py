@@ -21,6 +21,26 @@ import os, re, subprocess, sys, threading, queue, time
 
 ENGINE = ["core/signing/signing.c", "core/signing/sign_tx.c", "core/signing/round_msg.c"]
 WRAP = os.environ.get("GZ_RUN_WRAP", "").split()
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_build.py, under python3 -I too
+import mutant_build  # noqa: E402
+
+# The programs each variant runs, in order, with their arguments (SUITE: the
+# run's own arguments, the whole suite): the standards' vectors and the
+# white-box guards first (seconds), the signer port's own section early, the
+# whole suite on the port last. What a variant rebuilds is build_needs: the
+# CMake targets that make these programs, read from the build's registration
+# (tools/deep-checks.py reads RUNS and build_needs too).
+SUITE = "SUITE"
+RUNS = (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []),
+        ("test_close_round", []), ("test_signing_port", ["port"]), ("test_close_round_route", []),
+        ("test_signing_route", ["port"]), ("test_signing", SUITE), ("test_c7_audit", []), ("test_signing_wide", []),
+        ("test_signing_port", SUITE), ("test_signing_route", SUITE))
+
+
+def build_needs(path, reg):
+    """The CMake targets a variant of PATH rebuilds: those that make the
+    programs of RUNS in the build REG (a tools/mutant_build.py Registry)."""
+    return reg.targets_of_paths([os.path.join(reg.build, exe) for exe, _ in RUNS], "signing-mutants")
 
 # rule -> (file, text on the marked line, replacement). The line is found by
 # its RULE marker; the text must occur in it.
@@ -380,26 +400,19 @@ def mutant_variants(src, only=None):
     return out
 
 
-def run_variant(build, rel, text, args, timeout):
+def run_variant(build, rel, text, args, timeout, targets):
     src = os.path.join(build, "..", "src")
     path = os.path.join(src, rel)
     orig = open(path).read()
     try:
         open(path, "w").write(text)
-        b = subprocess.run(WRAP + ["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327",
-                                   "test_c7_audit", "test_close_round", "test_signing_wide", "test_signing_port",
-                                   "test_signing_route", "test_close_round_route"],
-                           capture_output=True, timeout=3600)
+        b = subprocess.run(WRAP + ["cmake", "--build", build, "--target"] + targets, capture_output=True, timeout=3600)
         if b.returncode != 0:
             return "no-compile", ""
         try:
             env = dict(os.environ, GZ_STOP_ON_FAIL="1")
-            # the standards' vectors and the white-box guards first (seconds), then the whole suite
-            # the signer port's own section (seconds) early; the whole suite on the port last
-            for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_close_round", []),
-                           ("test_signing_port", ["port"]), ("test_close_round_route", []), ("test_signing_route", ["port"]),
-                           ("test_signing", args), ("test_c7_audit", []), ("test_signing_wide", []),
-                           ("test_signing_port", args), ("test_signing_route", args)):
+            for exe, a in RUNS:
+                a = args if a is SUITE else a
                 t = subprocess.run(WRAP + [os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
                 if t.returncode != 0:
                     fails = sorted(set(re.findall(r"FAIL \S+/(\w+\.[ch]:\d+)", t.stdout.decode(errors="replace"))))
@@ -433,13 +446,14 @@ def main():
     results, lock = [], threading.Lock()
 
     def worker(build):
+        targets = build_needs(None, mutant_build.Registry(build))
         while True:
             try: name, rel, text = q.get_nowait()
             except queue.Empty: return
             if rel is None:
                 r = ("marker-missing", "")
             else:
-                r = run_variant(build, rel, text, args, timeout)
+                r = run_variant(build, rel, text, args, timeout, targets)
             with lock:
                 results.append((name, r))
                 print("%-60s %s %s" % (name, r[0], r[1]), flush=True)

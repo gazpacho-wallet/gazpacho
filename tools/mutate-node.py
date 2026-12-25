@@ -16,6 +16,11 @@ in a line "# equivalent NAME: why" (the fault changes nothing a caller can
 see) or "# untested NAME: why" (a real fault these tests do not reach, with
 where it is covered or why not) has been triaged; the run exits 1 if any
 survivor is not triaged, or any mutant does not apply or compile.
+The targets rebuilt are build_needs(FILE, reg): the programs of TESTS, read
+from the scratch build's CMake registration (tools/mutant_build.py), never a
+hand-kept list. A mutant that does not compile or link is NOT-COMPILED /
+NOT-LINKED: never a kill, and it fails the run unless the list marks it
+"# expected not to compile NAME: why" (tools/mutant_lists.py).
 
 usage: tools/mutate-node.py SOURCE-DIR WORK-DIR [-j N] [--shard I/N] [--manifest FILE] [NAME...]
        tools/mutate-node.py --check-manifests SOURCE-DIR FILE...
@@ -66,11 +71,26 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/channel/channel_limits",   # claim safety I-2: L8a, the floor (chan_engine.c expiry_ok)
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
          "core/payment/payment_deadline"]   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
-TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 
 def test_exe(build, t):
     return os.path.join(build, os.path.dirname(t), "test_" + os.path.basename(t))
+
+
+def uses(path, reg):
+    """What a mutant of PATH runs: every program of TESTS, in order."""
+    return [("argv", [test_exe(reg.build, t)]) for t in TESTS]
+
+
+def build_needs(path, reg):
+    """The CMake targets a mutant of PATH needs rebuilt: those whose files
+    its tests run (REG: the build's registration)."""
+    out = []
+    for _, argv in uses(path, reg):
+        for t in reg.targets_of_argv(argv, "mutate-node"):
+            if t not in out:
+                out.append(t)
+    return out
 
 
 def unescape(text):
@@ -171,6 +191,9 @@ def main():
         del args[i:i + 2]
     if len(args) < 2:
         sys.exit(__doc__)
+    # Imported here, not at the top: CI's manifest check (--check-manifests) checks out this file
+    # without tools/mutant_build.py.
+    import mutant_build
     source, work, only = os.path.abspath(args[0]), os.path.abspath(args[1]), set(args[2:])
     src, build = os.path.join(work, "src"), os.path.join(work, "build")
     mutants, triaged = load(os.path.join(source, "tests/node/mutants.txt"))
@@ -203,21 +226,28 @@ def main():
             os.makedirs(os.path.dirname(os.path.join(src, rel)) or src, exist_ok=True)
             shutil.copy2(os.path.join(source, rel), os.path.join(src, rel))
     if not os.path.exists(os.path.join(build, "CMakeCache.txt")):
+        mutant_build.request(build)
         code, out = run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DGZ_VALGRIND_TESTS=OFF",
                          "-DGZ_MUTATION_BUILD=ON"])
         if code:
             sys.exit("configure failed:\n" + out[-3000:])
-    make = ["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS
+    reg = mutant_build.Registry(build)
+    targets = mutant_build.union(sys.modules[__name__], [m[1] for m in mutants] or ["core/node"], reg)
+    expected = mutant_lists.expected_no_build(os.path.join(source, "tests/node/mutants.txt"))
+    make = ["cmake", "--build", build, "-j", jobs, "--target"] + targets
     code, out = run(make, timeout=3600)
     if code:
         sys.exit("the unmutated tree does not build:\n" + out[-3000:])
-    for t in TESTS:
-        code, out = run([test_exe(build, t)])
+    gone = mutant_build.missing(reg, targets)
+    if gone:
+        sys.exit("NOT BUILT: %s (the targets build_needs names)" % ", ".join(gone[:5]))
+    for _, argv in uses(None, reg):
+        code, out = run(argv)
         if code:
-            sys.exit("the unmutated tree fails test %s:\n%s" % (t, out[-2000:]))
+            sys.exit("the unmutated tree fails test %s:\n%s" % (argv[0], out[-2000:]))
     # The line before the first mutant's: tools/node-mutant-weights.py times each mutant from the line before it.
     print("unmutated tree built and its tests pass", flush=True)
-    killed, survivors, broken = [], [], []
+    killed, survivors, broken, nobuild = [], [], [], []
     start = time.time()
     for name, rel, old, new, nth in mutants:
         path = os.path.join(src, rel)
@@ -232,16 +262,12 @@ def main():
             f.write(text)
         try:
             code, out = run(make, timeout=1800)
-            if code:
-                broken.append((name, "does not compile"))
-                errors = [line for line in out.splitlines() if "error" in line][:3]
-                print("NOBUILD  %s" % name, flush=True)
-                for line in errors:
-                    print("         " + line, flush=True)
+            if code:   # tests nothing: never a kill
+                nobuild.append((name, mutant_lists.not_built(name, out, expected)))
                 continue
             by = None
-            for t in TESTS:
-                code, out = run([test_exe(build, t)], timeout=300)
+            for t, (_, argv) in zip(TESTS, uses(rel, reg)):
+                code, out = run(argv, timeout=300)
                 if code:
                     by = t
                     break
@@ -258,15 +284,17 @@ def main():
                 f.write(original)
     run(make, timeout=1800)
     if manifest:
-        ran = [b[0] for b in broken] + [x[0] for x in killed] + survivors
+        ran = [b[0] for b in broken] + [b[0] for b in nobuild] + [x[0] for x in killed] + survivors
         time_shards.write_manifest(manifest, k, n, selection, mine, ran)
     untriaged = [s for s in survivors if s not in triaged]
     print("mutants %d: killed %d, survived %d (triaged %d), not applied or not compiled %d, %.0f s"
-          % (len(mutants), len(killed), len(survivors), len(survivors) - len(untriaged), len(broken),
+          % (len(mutants), len(killed), len(survivors), len(survivors) - len(untriaged), len(broken) + len(nobuild),
              time.time() - start))
+    print(mutant_lists.not_built_counts([v for _, v in nobuild]))
     if orphans and not only:
         print("%d orphaned triage lines" % len(orphans))
-    return 1 if untriaged or broken or (orphans and not only) else 0
+    failed = [n for n, v in nobuild if v != "expected"]
+    return 1 if untriaged or broken or failed or (orphans and not only) else 0
 
 
 if __name__ == "__main__":

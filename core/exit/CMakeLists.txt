@@ -139,10 +139,14 @@ set_tests_properties(exit_rules_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAI
 # and "clang (plain)" (173 to 315 s) on every merge-queue run, and sharded in
 # the nightly deep checks (tools/deep-checks.py, "exit"); exit_engine itself
 # still runs under MSan.
-if(GZ_PYTHON3 AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize="
-   AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  string(REPLACE " " ";" GZ_EXIT_MUT_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}}")
-  file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg CONTENT
+# The cfg itself is written in every configuration (only the test below is
+# limited to plain builds): it names the same targets' files in each, and
+# tests/tools/test_deep_checks_targets.py (ctest deep_checks_targets, run in
+# every CI build) reads it to check that the exit runner's build_needs is what
+# its mutants link. Until 2026-12-23 it was written only in plain builds, so
+# that test failed in the GZ_SANITIZE=ON build ("build (ON, shard 2)").
+string(REPLACE " " ";" GZ_EXIT_MUT_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}}")
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg CONTENT
 "cc=${CMAKE_C_COMPILER}
 flags=${GZ_EXIT_MUT_FLAGS}
 obj=$<JOIN:$<TARGET_OBJECTS:test_exit_engine_obj>,;>
@@ -152,6 +156,8 @@ hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
+if(GZ_PYTHON3 AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize="
+   AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   add_test(NAME exit_mutants
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg)
   set_tests_properties(exit_mutants PROPERTIES TIMEOUT 1200)

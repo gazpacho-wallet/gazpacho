@@ -18,7 +18,11 @@ libgazpacho_tower_chan.a and runs the test. A mutant the test does not
 notice is a survivor; one that does not compile is reported apart. Mutants
 compile with warnings off (-w).
 
-Build the target test_channel_blob in the build directory first.
+Build the targets build_needs names (the program of the registered test
+channel_blob) in the build directory first; the unmutated file must pass
+first ("FAIL: the unmutated ..."). A mutant that does not compile or link is
+NOT-COMPILED / NOT-LINKED, never a kill, and fails the run unless the list
+marks it "# expected not to compile NAME: why".
 
 usage: tools/mutate-tower-chan.py [--check] [--build DIR] [-j N] [NAME...]
 --check only confirms that every listed OLD still applies. Exits 1 if any
@@ -33,6 +37,7 @@ import sys
 import tempfile
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_build  # noqa: E402
 import mutant_lists  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -73,23 +78,63 @@ def apply(text, old, new, nth):
     return text[:at] + new + text[at + len(old):]
 
 
+# The registered test a mutant must be caught by (core/channel/CMakeLists.txt):
+# its program's link line, with the mutated object in place of the library.
+TEST = "channel_blob"
+LIBRARY = "gazpacho_tower_chan"
+
+
+def flags_file(reg):
+    """The compile flags CMake wrote for LIBRARY (toolchain reads them)."""
+    return os.path.join(os.path.dirname(reg.path(LIBRARY)), "CMakeFiles", LIBRARY + ".dir", "flags.make")
+
+
+def uses(path, reg):
+    """What a mutant of PATH runs and reads from the build: the registered
+    test TEST (its program's object and link line, every archive on it) and
+    LIBRARY's compile flags."""
+    return [("test", TEST), ("file", flags_file(reg))]
+
+
+def build_needs(path, reg):
+    """The CMake targets a mutant of PATH needs built first (tools/deep-checks.py
+    builds them): those that make what uses() names."""
+    return list(dict.fromkeys(reg.targets_of_tests([TEST]) + reg.targets_of_paths([flags_file(reg)], "flags")))
+
+
+def program(reg):
+    """The program TEST runs (a file in the build), from the registration."""
+    argv = reg.test(TEST)["argv"]
+    if not argv or reg.target_of(argv[0]) is None:
+        sys.exit("NOT BUILT: the test %s runs %r, which no CMake target makes" % (TEST, argv[:1]))
+    return argv[0]
+
+
 def build_dir(arg):
-    for b in (arg, os.environ.get("GZ_BUILD", ""), os.path.join(ROOT, "build-rel")):
-        if b and os.path.exists(os.path.join(b, "core", "channel", "test_channel_blob")):
-            return os.path.abspath(b)
-    sys.exit("mutate-tower-chan: no build directory with core/channel/test_channel_blob (set GZ_BUILD)")
+    """The build: --build DIR when given (never another one), else GZ_BUILD,
+    else build-rel in the repository; the program of TEST must be there."""
+    for b in ([arg] if arg else [os.environ.get("GZ_BUILD", ""), os.path.join(ROOT, "build-rel")]):
+        if b and os.path.isdir(b):
+            reg = mutant_build.Registry(b)
+            exe = program(reg)
+            if not os.path.exists(exe):
+                sys.exit("NOT BUILT: %s (build the targets build_needs names: %s)" % (
+                    exe, " ".join(build_needs(SRC, reg))))
+            return os.path.abspath(b), reg
+    sys.exit("mutate-tower-chan: no build directory with the program of %s (set GZ_BUILD)" % TEST)
 
 
-def toolchain(b):
+def toolchain(b, reg):
     """(compile flags for chan.c, the test's link inputs with the mutated
     object in place of libgazpacho_tower_chan.a)."""
-    with open(os.path.join(b, "core", "tower", "CMakeFiles", "gazpacho_tower_chan.dir", "flags.make")) as f:
+    with open(flags_file(reg)) as f:
         inc = []
         for line in f:
             if line.startswith("C_INCLUDES") or line.startswith("C_DEFINES"):
                 inc += shlex.split(line.split("=", 1)[1])
-    chdir = os.path.join(b, "core", "channel")
-    with open(os.path.join(chdir, "CMakeFiles", "test_channel_blob.dir", "link.txt")) as f:
+    exe = program(reg)
+    chdir = os.path.dirname(exe)
+    with open(os.path.join(chdir, "CMakeFiles", reg.target_of(exe) + ".dir", "link.txt")) as f:
         toks = shlex.split(f.read())
     inputs = []
     for t in toks:
@@ -97,13 +142,16 @@ def toolchain(b):
             p = t if (t.startswith("-l") or os.path.isabs(t)) else os.path.normpath(os.path.join(chdir, t))
             inputs.append(p)
     if not any(p.endswith("libgazpacho_tower_chan.a") for p in inputs):
-        sys.exit("mutate-tower-chan: the test's link line does not hold libgazpacho_tower_chan.a")
+        sys.exit("NOT BUILT: mutate-tower-chan: the test's link line does not hold libgazpacho_tower_chan.a")
     return inc, inputs
 
 
 def run_one(m, inc, inputs, text):
+    """(name, verdict): "killed", "SURVIVED", "stale", or ("not compiled" |
+    "not linked", the compiler's output). A mutant with OLD None is the
+    unmutated file."""
     name, _, old, new, nth = m
-    mutated = apply(text, old, new, nth)
+    mutated = text if old is None else apply(text, old, new, nth)
     if mutated is None:
         return name, "stale"
     with tempfile.TemporaryDirectory(prefix="gzmut-") as d:
@@ -112,13 +160,13 @@ def run_one(m, inc, inputs, text):
         exe = os.path.join(d, "t")
         with open(src, "w") as f:
             f.write(mutated)
-        if subprocess.run([CC, "-std=c11", "-O1", "-w", "-c", src, "-o", obj] + inc,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-            return name, "no-compile"
+        r = subprocess.run([CC, "-std=c11", "-O1", "-w", "-c", src, "-o", obj] + inc, capture_output=True, text=True)
+        if r.returncode:
+            return name, ("not compiled", r.stderr)
         link = [obj if p.endswith("libgazpacho_tower_chan.a") else p for p in inputs]
-        if subprocess.run([CC, "-o", exe] + link + ["-lpthread"],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-            return name, "no-compile"
+        r = subprocess.run([CC, "-o", exe] + link + ["-lpthread"], capture_output=True, text=True)
+        if r.returncode:
+            return name, ("not linked", r.stderr)
         try:
             r = subprocess.run([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TIMEOUT)
             return name, "killed" if r.returncode else "SURVIVED"
@@ -158,18 +206,36 @@ def main():
             print("stale", n)
         print("%d mutants, %d stale" % (len(muts), len(bad)))
         return 1 if bad else 0
-    b = build_dir(bdir)
-    inc, inputs = toolchain(b)
-    res = {}
+    b, reg = build_dir(bdir)
+    inc, inputs = toolchain(b, reg)
+    gone = [p for p in inputs if os.path.isabs(p) and not os.path.exists(p)]
+    if gone:
+        print("NOT BUILT: %s (build the targets build_needs names)" % ", ".join(gone[:5]))
+        return 1
+    # The unmutated file must compile, link and pass, or every verdict below
+    # is the runner's, not a mutant's.
+    _, how = run_one(("baseline", SRC, None, None, 0), inc, inputs, text)
+    if how != "SURVIVED":
+        print("FAIL: the unmutated %s does not pass %s: %s" % (
+            SRC, TEST, how if isinstance(how, str) else how[0] + ": " + mutant_lists.first_error(how[1])))
+        return 1
+    print("baseline: every test passes on the unmutated %s (%s)" % (SRC, TEST), flush=True)
+    expected = mutant_lists.expected_no_build(LIST)
+    res, nobuild = {}, []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
         for name, how in ex.map(lambda m: run_one(m, inc, inputs, text), muts):
+            if isinstance(how, tuple):   # did not compile or link: never a kill
+                how = mutant_lists.not_built(name, how[1], expected, kind=how[0])
+                nobuild.append(how)
+            else:
+                print("%-28s %s" % (name, how), flush=True)
             res[name] = how
-            print("%-28s %s" % (name, how), flush=True)
     counts = {}
     for how in res.values():
         counts[how] = counts.get(how, 0) + 1
     print("total %d: %s" % (len(res), ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
-    return 0 if set(res.values()) <= {"killed"} else 1
+    print(mutant_lists.not_built_counts(nobuild))
+    return 0 if set(res.values()) <= {"killed", "expected"} else 1
 
 
 if __name__ == "__main__":

@@ -1,103 +1,151 @@
 #!/usr/bin/env python3
-"""Mutation run for the tower's rules (core/tower and program/tower/twstore.c).
+"""Mutation run for the tower's rules (core/tower, program/tower and signer/tower.c).
 
 Each line of tests/tower/tower_mutants.txt is a deliberate small fault:
 
     NAME ## FILE ## OLD ## NEW [## N]
 
 OLD must occur exactly once in FILE (a path under the repository root), or N
-says which occurrence (1-based). "\\n" in OLD or NEW is a newline. Each mutant
-is applied to a scratch copy of the tower's sources (never to the source
-tree); the library, the store and the five unit tests are compiled there with
-the C compiler alone and run. A mutant no test notices is a survivor; one that
-does not compile is reported apart, since it tests nothing. Mutants are
-compiled with warnings off (-w): a mutant that leaves a parameter unused, for
-example, builds here although the project's GZ_WERROR build would refuse it.
+says which occurrence (1-based). "\\n" in OLD or NEW is a newline.
 
-The tower links libsecp256k1 and libsodium: point GZ_BUILD at a configured
-build directory (--build DIR, or GZ_BUILD; else build-rel next to the
-repository, or ./build) whose _deps and libsodium trees hold them; building
-the target test_tower_store there makes both.
+What is compiled and linked comes from the CMake registration of a configured
+build (tools/mutant_build.py), never from a table here. For each test the
+tool runs (TESTS: registered CTest names), its program P is the target the
+test runs; the libraries of this tree in P's closure that hold a FILE of the
+list (any entry) are compiled by hand, from a scratch copy (never the source
+tree), each source with its own target's include folders, definitions and
+C dialect, together with P's own sources; P is linked with those objects and
+the rest of its own link line as CMake wrote it (the other libraries,
+prebuilt in the build, and libsecp256k1, libsodium, OpenSSL), and run with
+its registered arguments. A mutant no test notices is a survivor. Mutants
+are compiled with warnings off (-w): a mutant that leaves a parameter
+unused, for example, builds here although the project's GZ_WERROR build
+would refuse it.
+
+The build is --build DIR (never another one when given), else GZ_BUILD,
+else build-rel in the repository; build the targets build_needs names there
+first (the tests' programs, whose link lines are read). A missing link input
+stops the run with NOT BUILT; the unmutated code must pass every test first
+("FAIL: the unmutated tower does not pass ..."). A mutant that does not
+compile or link is NOT-COMPILED / NOT-LINKED, never caught, and fails the
+run unless the list marks it "# expected not to compile NAME: why".
 
 usage: tools/mutate-tower.py [--check] [--build DIR] [-j N] [NAME...]
 --check only confirms that every listed OLD still applies. Prints one line
-per mutant and the counts; exits 1 if any survived, did not compile, or no
-longer applies. Standard library only.
+per mutant and the counts; exits 1 if any survived, did not compile or
+link, or no longer applies. Standard library only.
 """
 import concurrent.futures
-import glob
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_build  # noqa: E402
 import mutant_lists  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = os.path.join(ROOT, "tests", "tower", "tower_mutants.txt")
-# tests/program: keys_vectors.h, which the member's tests include (tw_member_sg.h).
-TREES = ["core/tower", "program/tower", "tests/tower", "ports/net", "signer", "tests/program"]
-LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c", "wire.c",
-                                   "serve.c")] + ["signer/tower.c", "signer/tests/tw_test_keys.c"]
-# The member's side signs through the wallet signer's session keys
-# (signer-process.md 5.9): its tests also compile member.c and link the
-# wallet signer and what it needs, prebuilt in the build directory (signer/
-# mutants are signer/tests/mutants.txt's, tools/mutate-signer.py).
-MEMBER = ["core/tower/member.c"]
-MEMBER_TESTS = ("member", "serve")
-DROP = ("libgazpacho_tower.a", "libgazpacho_tower_member.a", "libgazpacho_signer_tower.a",
-        "libgazpacho_signer_tower_test_keys.a", "libgazpacho_tower_link.a")
-TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
-         ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
-         ("rev2nd184", "tests/tower/test_rev2nd184.c", True), ("wire", "tests/tower/test_tower_wire.c", False),
-         ("vectors", "tests/tower/test_tower_vectors.c", False), ("member", "tests/tower/test_tower_member.c", False),
-         ("serve", "tests/tower/test_tower_serve.c", "link"), ("signer", "signer/tests/test_signer_tower.c", False)]
-# The listener's test also needs the BOLT 8 link and the transport (OpenSSL for its ChaCha20-Poly1305).
-LINK = ["program/tower/twlink.c", "program/tower/twserve.c"] + ["ports/net/" + f for f in (
-    "noise.c", "frame.c", "conn.c", "wipe.c", "envelope.c", "lnmsg.c", "peers.c")]
+# The tests a mutant runs against (the test plan; registered CTest names). What
+# each one compiles and links is read from the build's registration (plan()).
+TESTS = ["tower_lib", "tower_engine", "tower_sched", "tower_store", "rev2nd184", "tower_wire", "tower_vectors",
+         "tower_member", "tower_serve", "signer_tower"]
 LIMIT = 300
 CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"
 
 
-def deps(build):
-    cands = [build, os.environ.get("GZ_BUILD", ""), os.path.join(os.path.dirname(ROOT), "build-rel"),
-             os.path.join(ROOT, "build")]
-    for b in cands:
-        if not b:
-            continue
-        sec = glob.glob(os.path.join(b, "_deps", "secp256k1-zkp-build", "src", "libsecp256k1.a"))
-        sod = os.path.join(b, "libsodium", "lib", "libsodium.a")
-        if sec and os.path.exists(sod):
-            return (["-I" + os.path.join(b, "_deps", "secp256k1-zkp-src", "include"),
-                     "-I" + os.path.join(b, "libsodium", "include")], [sec[0], sod])
-    sys.exit("mutate-tower: no build directory with libsecp256k1.a and libsodium.a (set GZ_BUILD)")
+def registry(build):
+    """The registration of the build: BUILD when given, else GZ_BUILD, else
+    build-rel in the repository."""
+    for b in ([build] if build else [os.environ.get("GZ_BUILD", ""), os.path.join(ROOT, "build-rel")]):
+        if b and os.path.isdir(b):
+            return mutant_build.Registry(b)
+    sys.exit("NOT BUILT: mutate-tower: no configured build directory (--build DIR or GZ_BUILD)")
 
 
-def signer_libs(build):
-    """The libraries test_tower_member links beyond the tower's own sources,
-    read from CMake's link line in the build directory, as absolute paths."""
-    for b in (build, os.environ.get("GZ_BUILD", ""), os.path.join(os.path.dirname(ROOT), "build-rel"),
-              os.path.join(ROOT, "build")):
-        d = os.path.join(b, "tests", "tower") if b else ""
-        link = os.path.join(d, "CMakeFiles", "test_tower_member.dir", "link.txt") if d else ""
-        if link and os.path.exists(link):
-            with open(link) as f:
-                words = f.read().split()
-            # Shared libraries too: the wallet signer's archives need OpenSSL's libcrypto.
-            out = [w if w.startswith("-l") else os.path.normpath(os.path.join(d, w)) for w in words
-                   if (w.startswith("-l") or w.endswith((".a", ".so")) or ".so." in os.path.basename(w))
-                   and os.path.basename(w) not in DROP]
-            return ["-Wl,--start-group"] + out + ["-Wl,--end-group"]
-    sys.exit("mutate-tower: no build directory with test_tower_member's link line (build test_tower_member)")
+def listed_files():
+    """Every FILE the list mutates (all entries)."""
+    return sorted({m[1] for m in load()})
 
 
-def signer_incs():
-    """The wallet signer's public headers and those it includes (core and wallet)."""
-    dirs = sorted(glob.glob(os.path.join(ROOT, "core", "*", "include"))) + [
-        os.path.join(ROOT, "wallet", "include"), os.path.join(ROOT, "wallet", "tx", "include")]
-    return ["-I" + d for d in dirs if os.path.isdir(d)]
+def build_needs(path, reg):
+    """The CMake targets a mutant of PATH needs built first (tools/deep-checks.py
+    builds them): the programs of TESTS, whose link lines (and the archives on
+    them) the run reads."""
+    return reg.targets_of_tests(TESTS)
+
+
+def uses(path, reg):
+    """What a mutant of PATH runs: every test of TESTS (its program's link line)."""
+    return [("test", t) for t in TESTS]
+
+
+def _libraries(reg, prog):
+    """The static libraries of this tree in PROG's closure, in order."""
+    return [t for t in reg.closure(prog)[1:] if reg.targets[t].get("type") == "STATIC_LIBRARY"
+            and reg.sources(t, deps=False)]
+
+
+def plan(reg, files=None):
+    """{test: {"program", "hand" (libraries compiled by hand: those holding a
+    listed FILE), "prebuilt" (the other libraries of this tree, linked from the
+    build), "sources" [(source, owning target)], "link" (P's link line less
+    the hand libraries' archives), "args"}} for every test of TESTS."""
+    files = set(listed_files() if files is None else files)
+    out = {}
+    for t in TESTS:
+        prog = reg.program(t)
+        libs = _libraries(reg, prog)
+        hand = [lib for lib in libs if set(reg.sources(lib, deps=False)) & files]
+        drop = {reg.path(lib) for lib in hand}
+        srcs = [(x, prog) for x in reg.sources(prog, deps=False)]
+        srcs += [(x, lib) for lib in hand for x in reg.sources(lib, deps=False)]
+        out[t] = {"program": prog, "hand": hand, "prebuilt": [lib for lib in libs if lib not in hand],
+                  "sources": srcs, "link": [w for w in reg.link_inputs(prog) if w not in drop],
+                  "args": reg.test(t)["argv"][1:]}
+    return out
+
+
+def compiles(path, reg):
+    """[(test, [sources compiled by hand], [libraries of this tree linked prebuilt])]: what plan() gives."""
+    return [(t, [x for x, _ in p["sources"]], p["prebuilt"]) for t, p in plan(reg).items()]
+
+
+def flags(reg, owner, work):
+    """The flags a source of OWNER is compiled with: its C dialect, -O1 -w,
+    its include folders (those of the source tree in the scratch copy WORK)
+    and its definitions."""
+    std = "-std=c11"
+    for cg in reg.targets[owner].get("compileGroups", []):
+        for f in cg.get("compileCommandFragments", []):
+            for w in f["fragment"].split():
+                if w.startswith("-std="):
+                    std = w
+    out = [std, "-O1", "-w"]
+    for i in reg.includes(owner):
+        if i.startswith(reg.source + os.sep) and not reg.in_build(i):
+            i = os.path.join(work, os.path.relpath(i, reg.source))
+        out.append("-I" + i)
+    return out + ["-D" + d for d in reg.defines(owner)]
+
+
+def copy_roots(reg, pl):
+    """The folders of the source tree a run copies: those of every source
+    compiled and every include folder of the source tree, outermost only."""
+    dirs = set()
+    for p in pl.values():
+        for x, owner in p["sources"]:
+            dirs.add(os.path.dirname(x))
+            for i in reg.includes(owner):
+                if i.startswith(reg.source + os.sep) and not reg.in_build(i):
+                    dirs.add(os.path.relpath(i, reg.source))
+    roots = []
+    for d in sorted(dirs, key=lambda d: (d.count("/"), d)):
+        if not any(d == r or d.startswith(r + "/") for r in roots):
+            roots.append(d)
+    return roots
 
 
 def load():
@@ -125,46 +173,50 @@ def apply(text, old, new, which):
     return text[:at] + new + text[at + len(old):], count
 
 
-def first_error(stderr):
-    """The compiler's first error line (not an "In file included from" line)."""
-    lines = stderr.strip().splitlines() or [""]
-    return next((l for l in lines if "error" in l), lines[0]).strip()[:240]
-
-
-def run_one(mutant, inc, libs, slibs):
+def run_one(mutant, reg, pl, roots):
+    """(name, verdict, detail): "caught", "SURVIVED", "BAD-LIST", or "not
+    compiled" / "not linked" with the compiler's output as detail. A mutant
+    with no FILE (None) is the unmutated code."""
     name, path, old, new, which = mutant
     work = tempfile.mkdtemp(prefix="gz-twmut-")
     try:
-        for t in TREES:
-            shutil.copytree(os.path.join(ROOT, t), os.path.join(work, t))
-        if path is not None:                        # None: the baseline, the code as it is
+        for r in roots:
+            shutil.copytree(os.path.join(reg.source, r), os.path.join(work, r))
+        if path is not None:
             target = os.path.join(work, path)
+            if not os.path.exists(target):
+                return name, "BAD-LIST", "%s is compiled into no test" % path
             with open(target) as f:
                 text, count = apply(f.read(), old, new, which)
             if text is None:
                 return name, "BAD-LIST", "OLD occurs %d times in %s" % (count, path)
             with open(target, "w") as f:
                 f.write(text)
-        for test, source, store in TESTS:
+        objs = {}
+        for test, p in pl.items():
+            mine = []
+            for src, owner in p["sources"]:
+                key = (src, owner)
+                if key not in objs:
+                    obj = os.path.join(work, "o", owner, src + ".o")
+                    os.makedirs(os.path.dirname(obj), exist_ok=True)
+                    r = subprocess.run([CC] + flags(reg, owner, work) + ["-c", os.path.join(work, src), "-o", obj],
+                                       capture_output=True, text=True)
+                    if r.returncode != 0:
+                        return name, "not compiled", "%s: %s" % (test, r.stderr)
+                    objs[key] = obj
+                mine.append(objs[key])
             exe = os.path.join(work, "t_" + test)
-            cmd = [CC, "-std=c11", "-O1", "-w", "-I" + os.path.join(work, "core/tower/include"),
-                   "-I" + os.path.join(work, "signer/include"), "-I" + os.path.join(work, "signer/tests"),
-                   "-I" + os.path.join(work, "tests/program"),
-                   "-I" + os.path.join(work, "program/tower"), "-I" + os.path.join(work, "tests/tower")] + inc
-            cmd += [os.path.join(work, s) for s in LIB]
-            if test in MEMBER_TESTS:
-                cmd += [os.path.join(work, s) for s in MEMBER] + slibs["inc"]
-            if store is True:
-                cmd.append(os.path.join(work, "program/tower/twstore.c"))
-            if store == "link":
-                cmd += ["-I" + os.path.join(work, "ports/net"), "-D_GNU_SOURCE"] + [os.path.join(work, s) for s in LINK]
-            cmd += [os.path.join(work, source), "-o", exe] + (slibs["libs"] if test in MEMBER_TESTS else []) + libs + \
-                ["-lpthread"] + (["-lcrypto"] if store == "link" else [])
-            built = subprocess.run(cmd, capture_output=True, text=True)
-            if built.returncode != 0:
-                return name, "NO-COMPILE", "%s: %s" % (test, first_error(built.stderr))
+            libs = [w for w in p["link"] if not w.startswith("-")]
+            opts = [w for w in p["link"] if w.startswith("-")]
+            r = subprocess.run([CC, "-o", exe] + mine + ["-Wl,--start-group"] + libs + ["-Wl,--end-group"] + opts +
+                               ["-lpthread"], capture_output=True, text=True)
+            if r.returncode != 0:
+                return name, "not linked", "%s: %s" % (test, r.stderr)
+            cwd = os.path.join(work, "run_" + test)
+            os.makedirs(cwd)
             try:
-                ran = subprocess.run([exe], capture_output=True, timeout=LIMIT, cwd=work)
+                ran = subprocess.run([exe] + p["args"], capture_output=True, timeout=LIMIT, cwd=cwd)
                 if ran.returncode != 0:
                     return name, "caught", test
             except subprocess.TimeoutExpired:
@@ -198,25 +250,37 @@ def main():
                 print("BAD-LIST   %-34s OLD occurs %d times in %s" % (name, count, path))
         print("%d mutants: %d apply, %d do not" % (len(mutants), len(mutants) - bad, bad))
         return 1 if bad else 0
-    inc, libs = deps(build)
-    slibs = {"libs": signer_libs(build), "inc": signer_incs()}
+    reg = registry(build)
+    pl = plan(reg)
+    gone = sorted({w for p in pl.values() for w in p["link"] if os.path.isabs(w) and not os.path.exists(w)})
+    if gone:
+        print("NOT BUILT: %s (build the targets build_needs names: %s)" % (
+            ", ".join(gone[:5]), " ".join(build_needs(None, reg))), flush=True)
+        return 1
+    roots = copy_roots(reg, pl)
     # The unmutated code must build and pass every test, or every verdict
     # below is the runner's, not a mutant's (27 to 29 of 66 once "did not
     # compile" for a header the runner did not copy).
-    _, verdict, detail = run_one(("baseline", None, None, None, 0), inc, libs, slibs)
+    _, verdict, detail = run_one(("baseline", None, None, None, 0), reg, pl, roots)
     if verdict != "SURVIVED":
-        print("FAIL: the unmutated tower does not pass: %s %s" % (verdict, detail), flush=True)
+        print("FAIL: the unmutated tower does not pass: %s %s" % (verdict, mutant_lists.first_error(detail)), flush=True)
         return 1
     print("baseline: every test passes on the unmutated tower", flush=True)
-    counts = {}
+    expected = mutant_lists.expected_no_build(LIST)
+    counts, nobuild = {}, []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for name, verdict, detail in pool.map(lambda m: run_one(m, inc, libs, slibs), mutants):
+        for name, verdict, detail in pool.map(lambda m: run_one(m, reg, pl, roots), mutants):
+            if verdict in ("not compiled", "not linked"):   # tests nothing: never caught
+                verdict = mutant_lists.not_built(name, detail, expected, kind=verdict)
+                nobuild.append(verdict)
+            else:
+                print("%-10s %-34s %s" % (verdict, name, detail), flush=True)
             counts[verdict] = counts.get(verdict, 0) + 1
-            print("%-10s %-34s %s" % (verdict, name, detail), flush=True)
-    print("%d mutants: %d caught, %d survived, %d did not compile, %d bad list entries" % (
+    print("%d mutants: %d caught, %d survived, %d did not compile or link, %d bad list entries" % (
         len(mutants), counts.get("caught", 0), counts.get("SURVIVED", 0),
-        counts.get("NO-COMPILE", 0), counts.get("BAD-LIST", 0)))
-    return 0 if counts.get("caught", 0) == len(mutants) else 1
+        counts.get("not compiled", 0) + counts.get("not linked", 0), counts.get("BAD-LIST", 0)))
+    print(mutant_lists.not_built_counts(nobuild))
+    return 0 if counts.get("caught", 0) + counts.get("expected", 0) == len(mutants) else 1
 
 
 if __name__ == "__main__":

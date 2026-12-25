@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.14)
 project(gazpacho_import VERSION 0.0.1 LANGUAGES C)
+# CMake's file API code model (targets, their files, sources and link lines): the mutation runners read what to
+# build from it (tools/mutant_build.py), and so does tests/tools/test_deep_checks_targets.py. CMake 3.27 and later;
+# with an older CMake the reader asks for it and re-runs cmake on the build once.
+if(COMMAND cmake_file_api)
+  cmake_file_api(QUERY API_VERSION 1 CODEMODEL 2)
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -628,6 +634,11 @@ if(Python3_FOUND)
   # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
   # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
   add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
+  # Every runner with a mutant list builds what its tests need: its build_needs(FILE, reg), read from this build's
+  # registration (tools/mutant_build.py), checked against an oracle of its own over every entry, each target and each
+  # hand-compiled source removed in turn must be refused (fix round 1 of #380); nothing is built
+  add_test(NAME deep_checks_targets COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_targets.py
+           ${CMAKE_BINARY_DIR})
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)

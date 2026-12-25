@@ -19,7 +19,12 @@ A mutant neither notices is a survivor. A survivor the list names in a line
 "# equivalent NAME: why" or "# untested NAME: why" has been triaged. The run
 exits 1 if any survivor is not triaged, or any mutant does not apply or
 compile. It ends with the mutants only the differential kills: what the
-vector alone would have missed.
+vector alone would have missed. The targets rebuilt are build_needs(FILE,
+reg): those whose files the two checks run or take, read from the scratch
+build's CMake registration (tools/mutant_build.py), never a hand-kept list.
+A mutant that does not compile or link is NOT-COMPILED / NOT-LINKED: never
+a kill, and it fails the run unless the list marks it "# expected not to
+compile NAME: why" (tools/mutant_lists.py).
 
 usage: tools/mutate-onion.py SOURCE-DIR WORK-DIR [-j N] [NAME...]
 """
@@ -29,10 +34,10 @@ import subprocess
 import sys
 import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_build  # noqa: E402
 import mutant_lists  # noqa: E402
 
 LIST = "tests/onion/onion_mutants.txt"
-TARGETS = ["test_onion", "onion_diff_tool"]
 DIFF_ARGS = ["--seed", "247", "--cases", "24", "--tlv", "2000"]
 
 
@@ -95,6 +100,22 @@ def checks(src, build):
                             os.path.join(onion, "onion_diff_tool")] + DIFF_ARGS)]
 
 
+def uses(path, reg):
+    """What a mutant of PATH runs: both checks' commands (checks())."""
+    return [("argv", cmd) for _, cmd in checks(reg.source, reg.build)]
+
+
+def build_needs(path, reg):
+    """The CMake targets a mutant of PATH needs rebuilt: those whose files
+    the checks run or take (REG: the build's registration)."""
+    out = []
+    for _, argv in uses(path, reg):
+        for t in reg.targets_of_argv(argv, "mutate-onion"):
+            if t not in out:
+                out.append(t)
+    return out
+
+
 def main():
     args = sys.argv[1:]
     jobs = "2"
@@ -130,18 +151,25 @@ def main():
                "-DGZ_MUTATION_BUILD=ON"]
         if shutil.which("ccache"):
             cfg += ["-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"]
+        mutant_build.request(build)
         code, out = run(cfg, timeout=1800)
         if code:
             sys.exit("configure failed:\n" + out[-3000:])
-    make = ["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS
+    reg = mutant_build.Registry(build)
+    targets = mutant_build.union(sys.modules[__name__], [m[1] for m in mutants] or ["core/onion"], reg)
+    expected = mutant_lists.expected_no_build(os.path.join(source, LIST))
+    make = ["cmake", "--build", build, "-j", jobs, "--target"] + targets
     code, out = run(make, timeout=3600)
     if code:
         sys.exit("the unmutated tree does not build:\n" + out[-3000:])
+    gone = mutant_build.missing(reg, targets)
+    if gone:
+        sys.exit("NOT BUILT: %s (the targets build_needs names)" % ", ".join(gone[:5]))
     for name, cmd in checks(src, build):
         code, out = run(cmd)
         if code:
             sys.exit("the unmutated tree fails %s:\n%s" % (name, out[-2000:]))
-    killed, survivors, broken, diff_only = [], [], [], []
+    killed, survivors, broken, diff_only, nobuild = [], [], [], [], []
     start = time.time()
     for name, rel, old, new, nth in mutants:
         path = os.path.join(src, rel)
@@ -156,11 +184,8 @@ def main():
             f.write(text)
         try:
             code, out = run(make, timeout=1800)
-            if code:
-                broken.append(name)
-                print("NOBUILD  %s" % name, flush=True)
-                for line in [x for x in out.splitlines() if "error" in x][:3]:
-                    print("         " + line, flush=True)
+            if code:   # tests nothing: never a kill
+                nobuild.append(mutant_lists.not_built(name, out, expected))
                 continue
             by = []
             for check, cmd in checks(src, build):
@@ -185,13 +210,15 @@ def main():
     run(make, timeout=1800)
     untriaged = [s for s in survivors if s not in triaged]
     print("mutants %d: killed %d, survived %d (triaged %d), not applied or not compiled %d, %.0f s"
-          % (len(mutants), len(killed), len(survivors), len(survivors) - len(untriaged), len(broken),
+          % (len(mutants), len(killed), len(survivors), len(survivors) - len(untriaged), len(broken) + len(nobuild),
              time.time() - start))
+    print(mutant_lists.not_built_counts(nobuild))
     print("killed by the differential only (test_onion misses them): %d%s"
           % (len(diff_only), (": " + ", ".join(diff_only)) if diff_only else ""))
     if orphans and not only:
         print("%d orphaned triage lines" % len(orphans))
-    return 1 if untriaged or broken or (orphans and not only) else 0
+    failed = [v for v in nobuild if v != "expected"]
+    return 1 if untriaged or broken or failed or (orphans and not only) else 0
 
 
 if __name__ == "__main__":
