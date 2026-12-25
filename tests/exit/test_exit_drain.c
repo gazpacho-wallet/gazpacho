@@ -276,6 +276,20 @@ static void hostile(void)
     duty_on(c, in);
     printf("HH-20: settled-but-pending, in flight on one side, one-sided, an unarmed or lapsed return and a "
            "restored wallet: none ends or skips the duty\n");
+    /* Fix round 1 (reviews a and b of #399), red at 0d197d2e:
+     * rev399b M1: a channel closed by a revoked host commitment: never credit */
+    in = input(TIP, TIP + 60, DIST_SAT);
+    in.breach = 1;
+    c = chan(0, 0, 1, 1, 0);
+    CHECK(!gz_xd_may_credit(&c, &in, 1));
+    /* rev399a M-1: the output spent while a breach is open (the cheater's second stage, or any spend): the duty
+     * stays */
+    in.output_spent = 1;
+    CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_OK && d.penalty_duty && d.keep_copies);
+    /* rev399b M2: the only tower lapsed: gz_twm_watch_by over no counting tower gives 0, the documented encoding;
+     * the return must still be refused until the tower covers again */
+    in = input(TIP, 0, DIST_SAT);
+    CHECK(!gz_xd_may_credit(&c, &in, 1));
 }
 
 int main(int argc, char **argv)
