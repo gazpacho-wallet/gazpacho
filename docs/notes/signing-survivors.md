@@ -32,7 +32,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 
 ## Totals
 
-417 survivors on main; dead-code 2, equivalent 33, killed 68, memory-only 44, open 268, unreachable 2
+417 survivors on main; dead-code 2, equivalent 34, killed 68, memory-only 44, open 267, unreachable 2
 
 ## Still to run
 
@@ -420,7 +420,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 372 | sign_tx.c:207 | `\|\|` → `&&` | gz_sign_tx_output | 12-18,12-21,12-24 | equivalent | on a parsed transaction at only lands on output boundaries, the last being outputs_end, where both clauses hold |
 | 373 | sign_tx.c:209 | `<` → `<=` | gz_sign_tx_output | 12-18,12-21 | memory-only | adds byte 8 shifted by 64 (undefined; gcc folds it to 0); the exact-amount check in test_tx_reader_survivors stands; UBSan-only |
 | 374 | sign_tx.c:211 | `\|\|` → `&&` | gz_sign_tx_output | here | equivalent | every caller (signing.c check_def, signer/rebuild.c) passes gz_sign_tx_parse's own result: parse read these same compact sizes minimally and bounded each script by the end its loop stopped at (outputs_end), so neither check can fail here |
-| 375 | sign_tx.c:211 | `return 0;` → `return 1;` | gz_sign_tx_output | here | open |  |
+| 375 | sign_tx.c:211 | `return 0;` → `return 1;` | gz_sign_tx_output | here | equivalent | as 211 `\|\|`: for gz_sign_tx_parse's own result (every caller's) the condition before it is never true |
 | 376 | sign_tx.c:227 | `<` → `<=` | tx_scan | 12-18 | open |  |
 | 377 | sign_tx.c:227 | `>` → `>=` | tx_scan | 12-18 | open |  |
 | 378 | sign_tx.c:227 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: 100,001-byte transaction refused, 100,000 read |
