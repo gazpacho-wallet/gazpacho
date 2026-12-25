@@ -505,7 +505,7 @@ Beyond the 35 points, one fact was not verified (S2-D13); S2-D14 is closed.
 ### 7.5 What must change in code, and when
 
 - **Now (Slice 2):** DESIGN-2-BUILD's pieces (its 4.1), SL2-A4, SL2-A7, SL2-B1 to SL2-B9 (SL2-B6c only after Q2), SL2-C1 to SL2-C5, SL2-D1 to SL2-D3, SL2-E1 to SL2-E5, SL2-F3. Of this plan's pieces, none changes existing code's behaviour except the locked state of `local-api.md` 4.7 (SL2-D1); design 2's changes (row 119's flip among them) are DESIGN-2-BUILD's.
-- **Later:** track G (after the owner's answer), track H (before Slice 3's milestone, section 5), multipath (S2-D8), cut-through and chaining (later in 1.0).
+- **Later:** track G (after the owner's answer), track H (before Slice 3's milestone, section 5), multipath (S2-D8), cut-through and chaining (later in 1.0; this contradicts 7.3's "never in 1.0.0", and the owner decides it: ruling 123 of `docs/MILESTONE-PLAN.md` 22, [UNCLEAR] D-slicehomes-23).
 - **Not at all:** the LSP-timeout HTLC rule of superscalar.win (point 14), upstream's 18-block final delta (point 12), `exit.md` 5.6's pre-signed child ladder (S2-D18).
 
 ---
@@ -586,7 +586,7 @@ What remains open: Q2 (rows 209 and 218), Q1 and Q7 (owner's calls, both agreein
 
 An independent check of the full-scope feature list (`docs/reviews/verifyscope-2026-12-09.md`) has findings that bear on this plan:
 - **Q2, penalty fee levels** (gap G20): the review recommends option (a), the rungs, as this plan does: a key-less tower and a coinless, locked member can raise a penalty's fee only by pre-signed rungs. Elsewhere this question was called "Q1" (N4); in this plan it is Q2.
-- **The tower** (Q1, track H; M3): the member's tower key signs outside `signer/` on the tower branches. A signer path, or a written exemption showing the key is non-seed and scoped, is needed before any balance relies on the tower (`spec/watchtower.md` WT-8).
+- **The tower** (Q1, track H; M3): the member's tower key signs outside `signer/` on the tower branches. A signer path, or a written exemption showing the key is non-seed and scoped, is needed before any balance relies on the tower (`spec/watchtower.md` WT-8). [2026-12-23, slice audit: done. B0-6 moved the tower's signing into `signer/` (#196, #267; table 0.1 B0-6, merged).]
 - **The member's channel limits in the node** (register row 264; M5): `fee_ceiling` must not be the absolute spend cap; `min_expiry_delta` comes from the held tree; the tip is the counted tip, failing closed (`spec/channel.md` CN-OP-14).
 - **The watch interval** (point 25 above; M4): the release must disclose it (`spec/exit.md` open point 43).
 - **CI reds** (M6): `exit_mutants` failing on two pull-request branches, and the nightly node mutants and one valgrind shard failing on main (run 48331615352), were not in the register.
