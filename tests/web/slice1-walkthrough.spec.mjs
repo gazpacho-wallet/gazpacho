@@ -52,6 +52,13 @@ test.setTimeout(Number(process.env.GZ_S1_TIMEOUT_MS || '1800000'));
 test.use({ actionTimeout: 30000, navigationTimeout: 30000 });
 
 let shotNo = 0;
+// Known gaps (docs/notes/integration.md 11): each checked where it falls; while it stands the walkthrough
+// goes on and its summary lists it. One found working fails the walkthrough, so it is updated.
+const knownGaps = new Set();
+function knownGap(id, what) {
+  knownGaps.add(id);
+  log('EXPECTED RED ' + id + ': ' + what);
+}
 // Every screenshot masks the 24 words and the check's fields, and none is taken while the words
 // are on screen: a failure inside makeWallet leaves that page blank first (reviews of #139, A M6).
 const secretParts = (page) => [page.locator('ol.words, #sixwords, input[data-word], input[type=password]')];
@@ -157,15 +164,28 @@ async function makeWallet(page, p) {
   await page.getByRole('button', { name: 'I wrote them down: check them' }).click();
   const fields = page.locator('input[data-word]');
   await expect(fields).toHaveCount(3);
-  for (let i = 0; i < 3; i++) {
-    const pos = Number(await fields.nth(i).getAttribute('data-word'));
-    await fillSecret(fields.nth(i), words[pos - 1].replace(/^\s*\d+[.)]?\s*/, '').trim(), p.name + ': a word of the check');
+  // The one-a-second rule counts from the wallet's making: on a busy machine the check can land inside
+  // that second; the screen then says "Too many attempts. Wait and try again." and empties the fields. A
+  // person waits, types them again and presses Check; so does the walkthrough, at most three times (G6,
+  // docs/notes/integration.md 11). The words stay in memory only until the check passes.
+  const done = page.getByText('Your words are written down correctly.');
+  const tooMany = page.getByText('Too many attempts. Wait and try again.');
+  for (let attempt = 1; ; attempt++) {
+    for (let i = 0; i < 3; i++) {
+      const pos = Number(await fields.nth(i).getAttribute('data-word'));
+      await fillSecret(fields.nth(i), words[pos - 1].replace(/^\s*\d+[.)]?\s*/, '').trim(), p.name + ': a word of the check');
+    }
+    await fillSecret(page.getByLabel('Password', { exact: true }), six, p.name + ': the password at the check');
+    await page.waitForTimeout(1100);   // one password check a second (the encrypted storage)
+    await page.getByRole('button', { name: 'Check', exact: true }).click();
+    await expect(done.or(tooMany).first()).toBeVisible();
+    if (await done.isVisible()) break;
+    if (attempt >= 3) { words.length = 0; throw new Error(p.name + ': the backup check was refused as too many attempts three times'); }
+    log(p.name + ': the backup check said "Too many attempts. Wait and try again."; typing the words again');
+    await expect(page.getByRole('button', { name: 'Check', exact: true })).toBeEnabled({ timeout: 15000 });
   }
   words.length = 0;
-  await fillSecret(page.getByLabel('Password', { exact: true }), six, p.name + ': the password at the check');
-  await page.waitForTimeout(1100);   // one password check a second (the encrypted storage)
-  await page.getByRole('button', { name: 'Check', exact: true }).click();
-  await expect(page.getByText('Your words are written down correctly.')).toBeVisible();
+  await expect(done).toBeVisible();
   showingWords.delete(page);
   await expect(page.getByRole('button', { name: 'Use this preset' })).toBeVisible();
   const everyday = page.getByLabel('Everyday');
@@ -195,14 +215,19 @@ async function ctl(path, body) {
   return r.json();
 }
 
-async function findAndJoin(page, p, hostAddr, pass) {
+async function askHost(page, p, hostAddr) {
   await page.goto(p.url + '#/lobbies');
   await page.getByLabel('Add a host by its address').fill(hostAddr);
   await page.getByRole('button', { name: 'Ask this host' }).click();
   await expect(page.locator('#query-note')).toContainText('The host answered.', { timeout: 60000 });
-  await expect(page.locator('#lobbies-fit li a').first()).toBeVisible();
+}
+
+async function findAndJoin(page, p, hostAddr, pass, lobbyName = 'Slice 1 walkthrough') {
+  await askHost(page, p, hostAddr);
+  const link = page.locator('#lobbies-fit li a', { hasText: lobbyName });
+  await expect(link.first()).toBeVisible();
   await shot(page, p.name + ' lobbies that fit');
-  await page.locator('#lobbies-fit li a').first().click();
+  await link.first().click();
   await page.waitForTimeout(1100);
   await shot(page, p.name + ' review and join');
   await page.locator('#join').click();
@@ -352,7 +377,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
 
     // 2. The host writes terms and opens the lobby.
     await hp.goto(host.url + '#/host/new');
-    await hp.getByLabel('Lobby name').fill('Slice 1 walkthrough');
+    await hp.getByLabel('Lobby name').fill('Slice 1 walkthrough A');
     await hp.getByLabel(/^Target/).fill('3');
     await hp.getByLabel(/^Minimum/).fill('3');
     await hp.getByLabel('Channel size for each member').fill(String(CHANNEL_SAT));
@@ -375,7 +400,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     const ms = {};
     const pass = {};
     const pages = {};
-    for (const n of ['mr', 'm1', 'm2', 'm3']) {
+    for (const n of ['mj', 'mr', 'm1', 'm2', 'm3']) {
       ms[n] = await party(n, 'member', connect);
       parties.push(ms[n]);
       pages[n] = await newPage(browser, ms[n], watched);
@@ -383,9 +408,33 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
       own(pages[n], ms[n], pass[n]);
     }
 
+    // 3b. The member whose conditions are not met: its highest joining fee is below the terms'. It finds
+    // the lobby by the host's address; the lobby is listed apart, and its screen says why it cannot join.
+    const mj = pages.mj;
+    await mj.goto(ms.mj.url + '#/conditions');
+    await mj.getByLabel('Joining fee, at most').fill('200');
+    await mj.locator('#save-conditions').click();
+    await expect(mj.locator('#toasts')).toContainText('Saved');
+    await shot(mj, 'mj conditions: joining fee at most 200');
+    await askHost(mj, ms.mj, hostAddr);
+    await expect(mj.locator('#lobbies-fit li a', { hasText: 'Slice 1 walkthrough A' })).toHaveCount(0);
+    const mjLink = mj.locator('#lobbies-rest li a', { hasText: 'Slice 1 walkthrough A' });
+    await expect(mjLink.first()).toBeVisible();
+    await shot(mj, 'mj lobby listed as not fitting');
+    await mjLink.first().click();
+    const refuse = mj.locator('.notice.bad', { hasText: 'Join is off: this lobby does not fit your conditions.' });
+    await expect(refuse).toBeVisible({ timeout: 30000 });
+    const refuseText = (await refuse.innerText()).replace(/\s+/g, ' ').trim();
+    expect(refuseText).toMatch(/200/);
+    expect(refuseText).toMatch(/1\D?000/);
+    await expect(mj.locator('#join')).toBeDisabled();
+    await shot(mj, 'mj refusing on its screen: does not fit, with the reason');
+    summary.join_refusal = refuseText;
+    log('mj: its screen says: ' + refuseText);
+
     // 4. The refusing member: joins ready, then its conditions stop fitting; its own check refuses.
     const mr = pages.mr;
-    const mrLobby = await findAndJoin(mr, ms.mr, hostAddr, pass.mr);
+    const mrLobby = await findAndJoin(mr, ms.mr, hostAddr, pass.mr, 'Slice 1 walkthrough A');
     await expect(hp.locator('#host-counts')).toContainText('1 ready of 3', { timeout: 60000 });
     await mr.goto(ms.mr.url + '#/conditions');
     await mr.getByLabel('Fewest members').fill('4');
@@ -406,7 +455,7 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     log('mr: its tightened conditions made its app leave before signing anything; seen on its screen, and as a refused seat on the host\'s');
 
     // 5. Three members join ready: the lobby starts at its target.
-    for (const n of ['m1', 'm2', 'm3']) await findAndJoin(pages[n], ms[n], hostAddr, pass[n]);
+    for (const n of ['m1', 'm2', 'm3']) await findAndJoin(pages[n], ms[n], hostAddr, pass[n], 'Slice 1 walkthrough A');
     const st = await waitAttr(hp, '#host-lobby', 'data-stage', /ready_check|signing|funding|active/, 120000);
     log('host: the lobby started (' + st + ')');
     await shot(hp, 'host lobby started');
@@ -434,14 +483,73 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     await host.until(/fund-report scope=\S+ kind=1/, LIVE_MS);
     log('every seated party shows the factory Active, each Live by its own chain view');
 
-    // The refusing member: never seated, signed nothing, follows no funding.
+    // The confirmed factory on the Factories screen. Known gap G1 (LIFE-2, docs/notes/integration.md 11):
+    // the program lists no factory (GET /factories is empty), so the screen cannot show the tree or the
+    // confirmations; checked here, and the walkthrough fails once it starts working, so the test is updated.
+    for (const [n, pg, pt] of [['host', hp, host], ...['m1', 'm2', 'm3'].map((k) => [k, pages[k], ms[k]])]) {
+      await pg.goto(pt.url + '#/factories');
+      await expect(pg.locator('h1').first()).toBeVisible();
+      await pg.waitForTimeout(1500);
+      const live = await pg.locator('li[data-state="live"]').count();
+      await shot(pg, n + ' factories screen after factory 1');
+      if (live > 0) throw new Error(n + ': the Factories screen lists a live factory: LIFE-2 now works, update the walkthrough');
+      knownGap('LIFE-2', n + ': the Factories screen lists no factory (GET /factories is empty): no tree, no confirmations on screen');
+    }
+
+    // 6. Factory 2, straight after, with the same processes: the host's change shows after "Check again",
+    // a second lobby, the same three members; mr stays out (its conditions want four members).
+    await hp.goto(host.url + '#/host');
+    for (const end = Date.now() + FUND_MS; ;) {
+      await hp.locator('#check-again').click();
+      await hp.waitForTimeout(3000);
+      const free = Number(await hp.locator('#host-coins').getAttribute('data-free-sat'));
+      if (free >= 100000) { log('host: the Hosting screen shows ' + free + ' sat free, the change of factory 1'); break; }
+      if (Date.now() > end) throw new Error('the change of factory 1 did not show on the Hosting screen (free ' + free + ')');
+      await hp.waitForTimeout(5000);
+    }
+    await shot(hp, 'host change shown after factory 1');
+    await hp.goto(host.url + '#/host/new');
+    await hp.getByLabel('Lobby name').fill('Slice 1 walkthrough B');
+    await hp.getByLabel(/^Target/).fill('3');
+    await hp.getByLabel(/^Minimum/).fill('3');
+    await hp.getByLabel('Channel size for each member').fill(String(CHANNEL_SAT));
+    await hp.getByLabel('Factory life').fill(String(LIFETIME));
+    await hp.getByLabel('Wind-down after the life').fill(String(WINDDOWN));
+    await expect(hp.locator('#preview')).toContainText('These terms can be opened.', { timeout: 30000 });
+    await hp.waitForTimeout(1100);
+    await hp.locator('#open-lobby').click();
+    await fillSecret(hp.locator('dialog').getByLabel('Password', { exact: true }), hostPass, 'host: the password to open');
+    await hp.locator('dialog').getByRole('button', { name: 'Sign and open' }).click();
+    await expect(hp.locator('#host-lobby')).toHaveAttribute('data-stage', 'open', { timeout: 60000 });
+    await shot(hp, 'host second lobby open');
+    for (const n of ['m1', 'm2', 'm3']) await findAndJoin(pages[n], ms[n], hostAddr, pass[n], 'Slice 1 walkthrough B');
+    await waitAttr(hp, '#host-lobby', 'data-stage', /ready_check|signing|funding|active/, 120000);
+    await shot(hp, 'host second lobby started');
+    await waitAttr(hp, '#host-lobby', 'data-stage', /funding|active/, 900000);
+    for (const n of ['m1', 'm2', 'm3']) {
+      await waitAttr(pages[n], '#lobby', 'data-stage', /funding|active/, 300000);
+      await shot(pages[n], n + ' second factory signed');
+    }
+    await waitAttr(hp, '#host-lobby', 'data-stage', /^active$/, LIVE_MS);
+    await shot(hp, 'host second factory active');
+    for (const n of ['m1', 'm2', 'm3']) {
+      await waitAttr(pages[n], '#lobby', 'data-stage', /^active$/, LIVE_MS);
+      await shot(pages[n], n + ' second factory active');
+    }
+    const f2 = [...host.out.matchAll(/broadcast-queued id=\d+ txid=([0-9a-f]{64})/g)].map((m) => m[1]).filter((t) => t !== summary.funding_txid);
+    summary.funding_txid_2 = f2[0] || null;
+    expect((host.out.match(/sign-begin scope=\S+ .*members=3/g) || []).length).toBe(2);
+    log('factory 2: every seated party shows it Active; funding ' + summary.funding_txid_2);
+
+    // The refusing members: never seated, signed nothing, follow no funding.
+    expect(ms.mj.out).not.toMatch(/sign-begin|sign-outcome|fund-report/);
     expect(ms.mr.out).not.toMatch(/sign-begin|sign-outcome|fund-report/);
     await mr.goto(ms.mr.url);
     await expect(mr.locator('body[data-chrome="app"], h1:text-is("Sign in")').first()).toBeVisible({ timeout: 30000 });
     await signInAgain(mr);   // idle through the whole burial
     await expect(mr.locator('#doing')).not.toBeEmpty();
     if (IDLE_MS) {
-      for (const p of [host, ms.mr, ms.m1, ms.m2, ms.m3]) {
+      for (const p of [host, ms.mj, ms.mr, ms.m1, ms.m2, ms.m3]) {
         expect(p.signIns || 0, p.name + ': signed out while waiting, and signed in again').toBeGreaterThan(0);
       }
     }
@@ -464,7 +572,8 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
       expect(w.problems).toEqual([]);
     }
     summary.result = 'pass';
-    log('walkthrough passed');
+    summary.known_gaps = [...knownGaps];
+    log(knownGaps.size ? 'walkthrough passed except the known gaps: ' + [...knownGaps].join(', ') : 'walkthrough passed');
   } catch (err) {
     // No password in what is written or rethrown, whatever the error quotes (a fill's call log).
     const raw = String(err && err.message || err);
