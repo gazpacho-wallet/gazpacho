@@ -17,6 +17,14 @@ it must still mean what it says.
 3. Power: a 400 ns cost on a 4.5 us step (+8.9 %, as measured with the
    deliberate cost) is caught under the per-round spread measured on a busy
    server (3 %); a cost within the floor is not.
+4. The rare-step quantity (diag_off_cost.rare_state, as the nightly report
+   decides it: all its rounds pooled, one look; PR 417's statistic,
+   D-offm1-4): perm_upper against the binomial tail and brute force; with no
+   OFF cost, the long steps that used their CPU fall on either build alike
+   (Poisson per build per round, from none to 3 a round, the loaded
+   server's), and it fails at most at alpha; with 1 step in 1,000 (and 1 in
+   64) made 2.5 ms dearer on OFF (about 650 steps a build a round), it is
+   caught.
 """
 import math
 import os
@@ -24,7 +32,8 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from diag_bench import sign_bound, sign_rank  # noqa: E402
+from diag_bench import binom_upper, perm_upper, sign_bound, sign_rank  # noqa: E402
+from diag_off_cost import REPORT_ROUNDS, rare_add, rare_new, rare_state  # noqa: E402
 from gzp_harness import Checks  # noqa: E402
 
 check = Checks()
@@ -71,6 +80,61 @@ def main():
     within = rate(lambda r: math.log1p(0.005) + r.gauss(0, 0.03), 2000, rng)
     check(within <= 0.01, "a +0.5 %% excess (within the floor): failed in %.2f %% of runs" % (100 * within))
 
+    def poisson(r, mu):
+        k, p, t = 0, math.exp(-mu), r.random()
+        c = p
+        while t > c:
+            k += 1
+            p *= mu / k
+            c += p
+        return k
+
+    def rare_run(r, noise, extra, step_us=5000, heavy_us=2500):
+        """One report's rare-step outcome over REPORT_ROUNDS rounds: per round, compiled out's long CPU steps
+        Poisson(noise), OFF's Poisson(noise) plus Poisson(extra) of heavy_us; the noise steps' times drawn from
+        300 us to 3 ms (log-uniform: the machine's own long steps, as long as the injected ones at their top);
+        step_us, compiled out's step time per round (two processes)."""
+        st = rare_new()
+
+        def noise_steps():
+            return [int(300 * 10 ** r.random()) for _ in range(poisson(r, noise))]
+        for _ in range(REPORT_ROUNDS):
+            rare_add(st, noise_steps() + [heavy_us] * poisson(r, extra), noise_steps(), step_us)
+        return rare_state(st["a_steps"], st["b_steps"], st["out_us"], need_p=False)[0]
+
+    # perm_upper against the binomial it reduces to with equal values, and
+    # against brute force on small sets.
+    ok = all(abs(perm_upper([500] * a, [500] * b) - binom_upper(a, a + b)) < 1e-12
+             for a in range(0, 12) for b in range(0, 12))
+    for _ in range(300):
+        a = [rng.randint(1, 30) * 100 for _ in range(rng.randint(0, 6))]
+        b = [rng.randint(1, 30) * 100 for _ in range(rng.randint(0, 6))]
+        allv, s = a + b, sum(a)
+        brute = sum(sum(v for i, v in enumerate(allv) if m >> i & 1) >= s for m in range(2 ** len(allv)))
+        ok &= abs(perm_upper(a, b) - brute / 2 ** len(allv)) < 1e-12 if a else perm_upper(a, b) == 1.0
+    check(ok, "perm_upper: the binomial tail when every value is equal; the exact split count on 300 small sets")
+    # The simulations' short cut (rare_state need_p=False) decides as the exact bound does.
+    same = 0
+    for i in range(600):
+        na, nb = rng.randint(0, 60), rng.randint(0, 60)
+        a = [int(300 * 10 ** rng.random()) for _ in range(na)] + [2500] * rng.randint(0, 3 * (i % 7))
+        b = [int(300 * 10 ** rng.random()) for _ in range(nb)]
+        out_us = rng.choice((5000, 160000, 400000))
+        alpha = rng.choice((ALPHA, 0.01, 0.2))
+        same += rare_state(a, b, out_us, alpha)[0] == rare_state(a, b, out_us, alpha, need_p=False)[0]
+    check(same == 600, "rare steps: the simulations' short cut (symmetry, Hoeffding's bound) decides as the exact "
+          "bound does on %d of 600 random sets" % same)
+    for noise in (0.0, 0.1, 1.0, 3.0):
+        trials = 10000
+        f = sum(rare_run(rng, noise, 0.0) == "fail" for _ in range(trials)) / trials
+        check(f <= ALPHA + 3 * math.sqrt(ALPHA / trials) + 1.0 / trials, "rare steps, no OFF cost, %.1f long CPU "
+              "steps a build a round: %.4f %% failed, at most %.2f %%" % (noise, 100 * f, 100 * ALPHA))
+    for what, extra, noise, want in (("1 step in 1,000 made 2.5 ms dearer", 0.65, 0.1, 0.80),
+                                     ("1 step in 64 made 2.5 ms dearer", 10.0, 0.1, 0.999),
+                                     ("1 step in 64 made 2.5 ms dearer, loaded", 10.0, 3.0, 0.999)):
+        c = sum(rare_run(rng, noise, extra) == "fail" for _ in range(2000)) / 2000
+        check(c >= want, "rare steps, %s (%.1f long CPU steps a round besides): caught in %.1f %% of runs (at "
+              "least %.1f %%)" % (what, noise, 100 * c, 100 * want))
     return check.result("diag_off_cost_stats", "-")
 
 
