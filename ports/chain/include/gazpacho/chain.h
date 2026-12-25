@@ -139,6 +139,16 @@ typedef enum gz_chain_result {
   GZ_CHAIN_NO_MEMORY = 31
 } gz_chain_result;
 
+/* The source no longer has, or never kept, what the answer needs: a pruned
+ * node asked about a block below its prune height, or about history that
+ * would be there (ports/chain/ownnode). Not a "not found": ask another
+ * source. The comparing backend counts it as no reply, as it does every code
+ * but the first two. A constant outside the enum, so that the switches over
+ * gz_chain_result elsewhere keep compiling without a case for it (they take
+ * their fallback); the program's wiring of the own node adds it to the enum
+ * (ports/chain/ownnode/README.md, D-ownnode1-2). */
+#define GZ_CHAIN_NEEDS_OTHER_SOURCE ((gz_chain_result)16)
+
 /* Short fixed name of a result code, for logs. Never NULL. */
 const char *gz_chain_result_name(gz_chain_result r);
 
