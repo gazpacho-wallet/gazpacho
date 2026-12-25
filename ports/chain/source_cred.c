@@ -1,7 +1,7 @@
 /* The own node's credential files and where they may be sent (chain_source.h, gz_source_check_credentials): fix
  * round 1 of the chain sources wiring, H2. Nothing read here is ever written anywhere: not in a reason, not in a
  * log line. */
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700 /* realpath (XSI), with POSIX.1-2008 */
 #include "gazpacho/chain_source.h"
 
 #include <errno.h>
