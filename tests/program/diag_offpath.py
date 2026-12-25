@@ -165,7 +165,10 @@ OFF_EXCEPT = {
     # on later in the run attributes the actions still held. Bounded by
     # GZPD_LIST_MAX. gzpd_submit_begin and the file summary's hooks clear
     # nothing with the mode off since D-offm1-1: plain hooks, no exception.
-    "gzpd_submit_end": (135, 1, set()),  # gcc 15 51, clang 21 108 (D-offm1-1)
+    # main's bound, kept: gcc 13 50, clang 18 43, gcc 15 50, clang 21 48
+    # (main's code under main's check: gcc 13 56, clang 18 55). The FIFO
+    # keeps the kind as given (diag_exec.h), so no switch is on this path.
+    "gzpd_submit_end": (60, 1, set()),
     "gzpd_carry": (70, 1, set()),  # gcc 15 51, clang 21 53 (D-offm1-1)
     # Called only with an entry open or act[] set (gzpd_step_end), never on
     # the OFF path; act[]'s clear is sized by act_n, 0 with the mode off.

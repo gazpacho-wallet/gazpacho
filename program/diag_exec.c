@@ -73,6 +73,8 @@ static unsigned action_index(gz_action_kind_t k)
     }
     return 0;
 }
+/* The held-action FIFO keeps the kind as given, in a byte (diag_exec.h). */
+_Static_assert(GZ_ACTION_BROADCAST_PACKAGE <= 255, "an action kind fits fifo_kind's byte");
 
 static unsigned status_index(gz_status_t s)
 {
@@ -473,7 +475,7 @@ void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t s
             if (at >= GZPD_FIFO_MAX)
                 at -= GZPD_FIFO_MAX;
             d->fifo[at] = d->act[i];
-            d->fifo_kind[at] = (uint8_t)action_index(list->slots[i].kind);
+            d->fifo_kind[at] = (uint8_t)list->slots[i].kind; /* the kind as given, not action_index(): no switch here */
             d->fn++;
         }
     }
@@ -521,7 +523,7 @@ void gzpd_carry(gzpd_exec_t *d, const gz_action_list_t *list, const gz_action_t 
         /* Released later from gz_runner_confirm: the FIFO's head (4.3). */
         if (on) {
             act = d->fifo[d->fh];
-            mismatch = d->fifo_kind[d->fh] != action_index(a->kind);
+            mismatch = d->fifo_kind[d->fh] != (uint8_t)a->kind;
             after = d->confirm.seq;
         }
         if (++d->fh == GZPD_FIFO_MAX)

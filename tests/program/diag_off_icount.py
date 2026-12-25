@@ -99,22 +99,23 @@ HOOK = re.compile(r"^gzp[dcnfw]_\w+$")
 # fails, naming this table and printing its measured figures to extend it with. Each ceiling is the
 # compiler's measured figure, rounded up to the next whole instruction, plus 2 (D-offm1-2), on the final
 # code. Measured with gcc 13.4, gcc 15.2, clang 18.1.8 and clang 21.1.8; CI's gcc 13.3 and clang 18.1.3
-# printed the same figures for every group in their first run, before the last change to gzpd_submit_end
-# (one loop on gcc 13's OFF path, D-offm1-7), which moved only the submit group.
+# printed the same figures for every group in their first run, and in their second after the one-loop
+# gzpd_submit_end (D-offm1-7). The FIFO's kind kept as given (D-offm1-8) then lowered the submit group on
+# all four and clang's carry group; those rows were measured again and lowered with it.
 CEILINGS = {
-    # measured: submit 36.99, carry 34, confirm 5, timer 3, other 0, summary 10, batch 9, append 104
-    ("gcc", 13): {"submit": 39, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 12, "batch": 11,
+    # measured: submit 33.79, carry 34, confirm 5, timer 3, other 0, summary 10, batch 9, append 104
+    ("gcc", 13): {"submit": 36, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 12, "batch": 11,
                   "append": 106},
-    # measured: submit 35.39, carry 34, confirm 5, timer 3, other 0, summary 9, batch 9, append 44
-    ("gcc", 15): {"submit": 38, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 11, "batch": 11,
+    # measured: submit 32.79, carry 34, confirm 5, timer 3, other 0, summary 9, batch 9, append 44
+    ("gcc", 15): {"submit": 35, "carry": 36, "confirm": 7, "timer": 5, "other": 2, "summary": 11, "batch": 11,
                   "append": 46},
-    # measured: submit 38.99, carry 36, confirm 6, timer 4, other 0, summary 12, batch 10, append 148 (the
+    # measured: submit 36.39, carry 34, confirm 6, timer 4, other 0, summary 12, batch 10, append 148 (the
     # journal table's forwarders evaluate the descriptor's class, an argument, before gzpf_op tests the
     # mode: D-offcost-23)
-    ("clang", 18): {"submit": 41, "carry": 38, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
+    ("clang", 18): {"submit": 39, "carry": 36, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
                     "append": 150},
-    # measured: submit 40.39, carry 36, confirm 6, timer 4, other 0, summary 12, batch 10, append 148
-    ("clang", 21): {"submit": 43, "carry": 38, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
+    # measured: submit 37.79, carry 34, confirm 6, timer 4, other 0, summary 12, batch 10, append 148
+    ("clang", 21): {"submit": 40, "carry": 36, "confirm": 8, "timer": 6, "other": 2, "summary": 14, "batch": 12,
                     "append": 150},
 }
 

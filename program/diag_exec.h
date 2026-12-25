@@ -40,6 +40,10 @@ typedef struct gzpd_exec {
     uint8_t passed[GZPD_LIST_MAX];
     /* The held-action FIFO (4.3): engine.action refs in submission order. */
     gzd_ref_t fifo[GZPD_FIFO_MAX];
+    /* Each held action's kind (gz_action_kind_t, 1 to 14), as the list gave
+     * it, for gzpd_carry's mismatch test. Not action_index(): its switch,
+     * compiled with no jump tables (program_diag_offpath's objects), is a
+     * tree of compares on gzpd_submit_end's OFF path on clang. */
     uint8_t fifo_kind[GZPD_FIFO_MAX];
 } gzpd_exec_t;
 

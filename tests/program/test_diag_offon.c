@@ -27,7 +27,9 @@
  *     with the mode off and with it on (its entry held 0);
  *   - a failed step through deliver()'s step sites names its engine's
  *     error area;
- *   - the FIFO wraps in place, its kinds kept.
+ *   - the FIFO wraps in place, its kinds kept;
+ *   - an action released whose kind is not the FIFO head's is written as a
+ *     fifo_mismatch (the FIFO keeps each kind as the list gave it).
  * Run under valgrind and MemorySanitizer too (no read of a byte never
  * written). */
 #include "diag.h"
@@ -346,6 +348,22 @@ int main(void)
         CHECK(st == GZ_ERR_NO_SPACE && gz_node_error_area(h.n) == GZ_AREA_TEST2);
         h_free(&h);
     }
+
+    /* 8. Mode on: a step [SAVE, SEND], both held; then a SEND released first (the runner never does so):
+     * the FIFO's head is the SAVE, a fifo_mismatch; then a SEND again, the head now the SEND, ok. */
+    static const gz_action_kind_t k8[] = {GZ_ACTION_SAVE, GZ_ACTION_SEND};
+    step(2, k8);
+    gzpd_submit_begin(&d);
+    gzpd_submit_end(&d, &list, GZ_OK, 0);
+    CHECK(d.fn == 2);
+    for (int i = 0; i < 2; i++) {
+        gz_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = GZ_ACTION_SEND;
+        gzpd_carry(&d, &list, &a);
+        d.carry = (gzd_ref_t){0, 0};
+    }
+    CHECK(d.fn == 0);
     mode_off();
 
     static got_t g;
@@ -362,9 +380,11 @@ int main(void)
     CHECK(count_type(&g, GZD_T_FILE_OP) == 0);
     CHECK(count_type(&g, GZD_T_JOURNAL_BATCH) == 0);
     CHECK(count_type(&g, GZD_T_TIMER_SET) == 0);
-    /* Five submits: 1 (passed 1, held 1), 3 (passed 0, held 3), 6's (passed 0, held 3) and 7's two, refused
-     * and with storage broken (held 0). */
-    CHECK(count_type(&g, GZD_T_RUNNER_SUBMIT) == 5);
+    /* Six submits: 1 (passed 1, held 1), 3 (passed 0, held 3), 6's (passed 0, held 3), 7's two, refused
+     * and with storage broken (held 0), and 8's (passed 0, held 2). */
+    CHECK(count_type(&g, GZD_T_RUNNER_SUBMIT) == 6);
+    CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 5, NULL), "\"passed\":0") &&
+          has(nth(&g, GZD_T_RUNNER_SUBMIT, 5, NULL), "\"held\":2"));
     CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 3, NULL), "\"held\":0") &&
           has(nth(&g, GZD_T_RUNNER_SUBMIT, 4, NULL), "\"held\":0"));
     /* 7's failed step: one engine.error, with its engine's area. */
@@ -380,10 +400,14 @@ int main(void)
     CHECK(has(nth(&g, GZD_T_RUNNER_SUBMIT, 1, NULL), "\"passed\":0") &&
           has(nth(&g, GZD_T_RUNNER_SUBMIT, 1, NULL), "\"held\":3"));
     /* Carries: 1's SEND, then the three released by the confirmation, then 3's three, 5's timer and 6's
-     * three SAVEs; none a mismatch. */
-    CHECK(count_type(&g, GZD_T_RUNNER_CARRY) == 11);
+     * three SAVEs, none a mismatch; then 8's two SENDs, the first a mismatch (the head a SAVE), the second
+     * not. */
+    CHECK(count_type(&g, GZD_T_RUNNER_CARRY) == 13);
     for (int i = 0; i < count_type(&g, GZD_T_RUNNER_CARRY); i++)
-        CHECK(has(nth(&g, GZD_T_RUNNER_CARRY, i, NULL), "\"outcome\":\"ok\""));
+        CHECK(has(nth(&g, GZD_T_RUNNER_CARRY, i, NULL), i == 11 ? "\"outcome\":\"fifo_mismatch\""
+                                                                 : "\"outcome\":\"ok\""));
+    CHECK(has(nth(&g, GZD_T_RUNNER_CARRY, 11, NULL), "\"kind\":\"send\"") &&
+          has(nth(&g, GZD_T_RUNNER_CARRY, 12, NULL), "\"kind\":\"send\""));
     /* The first released is 1's SAVE: its engine.action (the second engine.action made). */
     int a_save = -1, c_conf = -1, at = -1;
     nth(&g, GZD_T_ENGINE_ACTION, 1, &a_save);
@@ -403,15 +427,15 @@ int main(void)
     CHECK(at >= 0 && has(g.line[at], "\"kind\":\"set_timer\""));
     CHECK(at >= 0 && c_conf >= 0 && g.cause[at] != g.seq[c_conf]);
     /* 6's three, through the FIFO's wrap: each a SAVE, caused by its own engine.action (6's three, in
-     * order, before 7's one), released after 6's confirmation. */
+     * order, before 7's one and 8's two), released after 6's confirmation. */
     int c6 = -1, na = count_type(&g, GZD_T_ENGINE_ACTION);
     nth(&g, GZD_T_JOURNAL_CONFIRM, 1, &c6);
-    CHECK(count_type(&g, GZD_T_JOURNAL_CONFIRM) == 2 && c6 >= 0 && na >= 4);
+    CHECK(count_type(&g, GZD_T_JOURNAL_CONFIRM) == 2 && c6 >= 0 && na >= 6);
     for (int k = 8; k <= 10; k++) {
         int ea = -1;
         char after[40];
         nth(&g, GZD_T_RUNNER_CARRY, k, &at);
-        nth(&g, GZD_T_ENGINE_ACTION, na - 4 + (k - 8), &ea);
+        nth(&g, GZD_T_ENGINE_ACTION, na - 6 + (k - 8), &ea);
         snprintf(after, sizeof after, "\"after\":%llu", c6 >= 0 ? (unsigned long long)g.seq[c6] : 0ULL);
         CHECK(at >= 0 && ea >= 0 && has(g.line[at], "\"kind\":\"save\"") && has(g.line[at], after) &&
               g.cause[at] == g.seq[ea]);
