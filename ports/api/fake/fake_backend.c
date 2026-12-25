@@ -2693,12 +2693,17 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
     }
     case GZ_API_C_CONNECTIONS_GET:
     case GZ_API_C_CONNECTIONS_PATCH:
-    case GZ_API_C_CHAIN_KEY_CONFIRM: {
-        /* the chain sources (fake_chain.c, local-api.md 20.3.1) */
+    case GZ_API_C_CHAIN_KEY_CONFIRM:
+    case GZ_API_C_CHAIN_ACCEPT_ONE:
+    case GZ_API_C_CHAIN_SWAP_NOW: {
+        /* the chain sources (fake_chain.c, local-api.md 20.3.1); every change kind A */
         const char *hosts = f->query_no ? "[{\"key\":\"" HOST_KEY "\",\"address\":\"tomato.example:9735\",\"source\":\"added\"}]" : "[]";
+        int chk = c->phase == GZ_API_PHASE_CHECK;
         if (c->id == GZ_API_C_CONNECTIONS_GET) gz_fake_connections_get(w, hosts);
-        else if (c->id == GZ_API_C_CONNECTIONS_PATCH) status = gz_fake_connections_patch(c->body, w, err, hosts);
-        else status = gz_fake_chain_key(c->body, w, err, hosts);
+        else if (c->id == GZ_API_C_CONNECTIONS_PATCH) status = gz_fake_connections_patch(c->body, w, err, hosts, chk);
+        else if (c->id == GZ_API_C_CHAIN_KEY_CONFIRM) status = gz_fake_chain_key(c->body, w, err, hosts, chk);
+        else if (c->id == GZ_API_C_CHAIN_ACCEPT_ONE) status = gz_fake_chain_accept(c->body, w, err, hosts, chk);
+        else status = gz_fake_chain_swap_now(c->body, w, err, hosts, chk);
         break;
     }
     case GZ_API_C_LOBBIES: {

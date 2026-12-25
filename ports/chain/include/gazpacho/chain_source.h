@@ -43,6 +43,7 @@ typedef enum gz_source_kind {
 #define GZ_SOURCE_PATH_MAX 256
 #define GZ_SOURCE_USER_MAX 64
 #define GZ_SOURCE_TEXT_MAX 1024 /* the longest text form */
+#define GZ_SOURCE_PASSWORD_MAX 200 /* the longest line a password file may hold */
 
 typedef struct gz_source_spec {
   gz_source_kind kind;
@@ -95,7 +96,33 @@ typedef struct gz_source_options {
   const char *proxy;
   /* Least time between two requests (Electrum); 0: the backend's default. */
   uint32_t min_interval_ms;
+  /* Own node: the folders its credential file may be in
+   * (gz_source_check_credentials). None: every credential file is refused. */
+  const char *const *cred_roots;
+  size_t n_cred_roots;
 } gz_source_options;
+
+/*
+ * The own node's credentials, checked before anything is sent (fix round 1,
+ * H2). Other kinds: GZ_CHAIN_OK. Refused, with GZ_CHAIN_INVALID_ARG and the
+ * rule in why[0..cap) (never anything read from the file):
+ *  - a node on another machine without remote=yes, or without tls=on: no
+ *    credential goes over plain HTTP to another machine;
+ *  - a credential file that is not an absolute path; whose last name is a
+ *    link; that is not a regular file; that does not belong to the user the
+ *    program runs as; that others may read, write or run (any of 077:
+ *    0600 or 0400, as Bitcoin Core writes its cookie); that is empty or
+ *    larger than a cookie or one password line; that, with every link of
+ *    the folders above it followed, is not inside one of `roots` (each also
+ *    with its links followed; "/" never counts);
+ *  - a cookie file whose content is not "__cookie__:" and 64 lowercase hex
+ *    digits (one line end allowed), or a password file that is not one
+ *    line of 1 to GZ_SOURCE_PASSWORD_MAX printable characters.
+ * The program's roots: --bitcoind-datadir, ~/.bitcoin and the wallet's
+ * chain-credentials folder (spec/local-api.md 20.3.1).
+ */
+gz_chain_result gz_source_check_credentials(const gz_source_spec *s, const char *const *roots, size_t n_roots,
+                                            char *why, size_t why_cap);
 
 /* One opened source's transport, owned. Zero it before the first use. */
 typedef struct gz_source_link {
@@ -109,9 +136,9 @@ typedef struct gz_source_link {
  * backend into *out (free the backend with gz_chain_destroy, then the link
  * with gz_source_close). An Esplora spec answers GZ_CHAIN_INVALID_ARG: the
  * caller makes those with its own pacing (gz_esplora_create). Mainnet is
- * refused for every kind. The own node's password file is read here, must be
- * closed to other users, and is wiped from memory once the backend has its
- * copy. Sends nothing. On failure writes why to why[0..why_cap), never with a
+ * refused for every kind. The own node's credentials are checked first
+ * (gz_source_check_credentials, with o->cred_roots); its password file is
+ * read here and wiped from memory once the backend has its copy. Sends nothing. On failure writes why to why[0..why_cap), never with a
  * secret in it. */
 gz_chain_result gz_source_open(const gz_source_spec *s, gz_network network, const gz_source_options *o,
                                gz_source_link *link, gz_chain *out, char *why, size_t why_cap);

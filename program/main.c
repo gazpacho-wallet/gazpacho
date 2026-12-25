@@ -117,8 +117,9 @@ static int chain_sources(const gzp_options_t *o, gz_network network)
         n_chain_src++;
     }
     if (n_chain_src) {
-        /* [DEVIATION] D-chainwire-4: one source on the command line stays allowed (tests, development); its
-         * limit is logged at the start and shown in the status */
+        /* [DEVIATION] D-chainwire-4: one source on the command line stays allowed (tests, development); its limit
+         * is logged at the start and shown in the status. Two or more of one operator are not taken as accepted:
+         * they never reach a quorum and the start refuses them (tests/program/chain_watch.py 7) */
         chain_src_accept_one = n_chain_src == 1;
         return 0;
     }
@@ -133,24 +134,38 @@ static int chain_sources(const gzp_options_t *o, gz_network network)
         fprintf(stderr, "gazpacho: the saved chain sources: %s\n", why);
         return GZP_EXIT_DATA;
     }
-    if (n_chain_src == 1 && !chain_src_accept_one) {
-        fprintf(stderr, "gazpacho: the saved chain sources have one source and its limit was not accepted\n");
+    if (gzp_chain_operators(chain_src, n_chain_src) == 1 && !chain_src_accept_one) {
+        /* every source from the settings has the operator `you` (20.3): one operator, its limit accepted or not used */
+        fprintf(stderr, "gazpacho: the saved chain sources are one operator's and the limit of one source was not "
+                        "accepted\n");
         return GZP_EXIT_DATA;
     }
     gzp_log("chain-sources from=settings count=%zu version=%u", n_chain_src, chain_src_version);
     return 0;
 }
 
-/* The wallet scan's source: the person's own node when there is one (it checks everything itself and closes the
- * one-server scan gap, docs/SLICES.md), else the first Esplora source, else the first. */
+/* The wallet scan's source (csrc.h, gzp_csrc_scan_source) in the sources this run opened. */
 static const gz_source_spec *scan_source(void)
 {
-    for (size_t i = 0; i < n_chain_src; i++)
-        if (chain_src[i].kind == GZ_SOURCE_OWN_NODE) return &chain_src[i];
-    for (size_t i = 0; i < n_chain_src; i++)
-        if (chain_src[i].kind == GZ_SOURCE_ESPLORA) return &chain_src[i];
-    return n_chain_src ? &chain_src[0] : NULL;
+    return gzp_csrc_scan_source(chain_src, n_chain_src);
 }
+
+/* The folders an own node's credential file may be in (H2): --bitcoind-datadir, ~/.bitcoin, the wallet's
+ * chain-credentials folder. */
+static char cred_home[GZP_PATH_MAX], cred_own[GZP_PATH_MAX];
+static const char *cred_roots[3];
+static size_t n_cred_roots;
+static void credential_roots(const gzp_options_t *o)
+{
+    const char *home = getenv("HOME");
+    n_cred_roots = 0;
+    if (o->bitcoind_datadir) cred_roots[n_cred_roots++] = o->bitcoind_datadir;
+    if (home && home[0] == '/' && (size_t)snprintf(cred_home, sizeof cred_home, "%s/.bitcoin", home) < sizeof cred_home)
+        cred_roots[n_cred_roots++] = cred_home;
+    if (o->data_dir && (size_t)snprintf(cred_own, sizeof cred_own, "%s/chain-credentials", o->data_dir) < sizeof cred_own)
+        cred_roots[n_cred_roots++] = cred_own;
+}
+
 #ifdef GZP_TEST_BUILD
 #define DUMPING (opt.test_dump_journal)
 #else
@@ -170,6 +185,14 @@ static int receive_mark_save(void *ctx, uint32_t mark) { return gzp_wallet_recei
 
 static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
 static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h); a test member's payout port */
+
+/* After a swap of chain sources: the wallet scan moves to the new set's source (rev415b M-1). */
+static gz_network run_network;
+static void scan_follows_swap(void *ctx, const gz_source_spec *src, size_t n)
+{
+    (void)ctx;
+    (void)gzp_wport_scan_move(&wport, gzp_csrc_scan_source(src, n), run_network);
+}
 
 #ifdef GZP_TEST_BUILD
 /* A member's payout wallet port (B9-1; exit.md 3.4, "one allocator"; d2-open.md 3.1 M-a), opened at its first
@@ -198,6 +221,7 @@ static gzp_wport_t *payout_wport_get(void *ctx)
             gzp_log("member-payout-wallet unavailable why=receive-mark");
             return NULL;
         }
+        gzp_wport_set_source_opts(&wport, &chain.opts);
         if (pw.src) gzp_wport_scan_start_source(&wport, pw.src, pw.net, 20);
         else gzp_wport_invent_receive(&wport);
         gzp_log("member-payout-wallet opened");
@@ -1094,15 +1118,20 @@ int main(int argc, char **argv)
         gzp_chain_opts_t copts;
         memset(&copts, 0, sizeof copts);
 #ifdef GZP_TEST_BUILD
-        copts.absent_ms = (uint32_t)opt.test_chain_absent_ms;
         copts.monitor_ms = (uint32_t)opt.test_chain_monitor_ms;
 #endif
+        credential_roots(&opt);
+        copts.cred_roots = cred_roots;
+        copts.n_cred_roots = n_cred_roots;
         if ((rc = chain_sources(&opt, network)) != 0) return rc;
+        copts.accept_one = chain_src_accept_one;
         if ((rc = gzp_chain_open_sources(&chain, chain_src, n_chain_src, network, opt.chain_poll_ms, &lim,
                                          &copts)) != 0)
             return rc;
         gzp_csrc_set_meta(&chain, chain_src_version, chain_src_accept_one, opt.n_chain_urls == 0);
-        if (n_chain_src == 1)
+        chain.on_swap = scan_follows_swap;
+        run_network = network;
+        if (gzp_chain_operators(chain_src, n_chain_src) == 1)
             gzp_log("chain-one-source accepted=%d limit=\"%s\"", chain_src_accept_one, GZP_ONE_SOURCE_LIMIT);
     }
 
@@ -1303,6 +1332,7 @@ int main(int argc, char **argv)
             wport.mempool_min = gzp_chain_mempool_min;
             wport.mempool_ctx = &chain;
         }
+        gzp_wport_set_source_opts(&wport, &chain.opts);
         if (chain.active) gzp_wport_scan_start_source(&wport, scan_source(), network, 20);
 #ifdef GZP_TEST_BUILD
         else gzp_wport_invent(&wport);

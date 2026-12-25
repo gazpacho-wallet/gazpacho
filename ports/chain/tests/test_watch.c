@@ -1036,6 +1036,54 @@ static void test_needs_other_source(test_state *T) {
   }
 }
 
+/* The lie while the other is down (D-chainwire-3, fix round 1, H1). One server unreachable; the other alone, far
+ * ahead on its own, claims the funding transaction T confirmed and the watched output P:0 spent (what an exit step,
+ * a payout or a tower's watch waits on). Nothing of it is told: no tip (the deadline clock stays at the agreed one),
+ * no confirmation, no spend, no "synced", however long; the sources say there is no quorum. When the other answers
+ * again, what both agree on is told. */
+static void test_lie_while_the_other_is_down(test_state *T) {
+  fx f;
+  const char *s;
+  for (int synced = 1; synced >= 0; synced--) {
+    fx_open(&f);
+    f.cfg.report_synced = synced;
+    fx_start(&f);
+    CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+    CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 5, 0) == GZ_CHAINW_OK);
+    s = go(&f);
+    CHECK(strstr(s, "tip 1003") != NULL);
+    f.net.view[0].fault = SIM_FAULT_DOWN;
+    f.net.view[1].branch = SIM_A;
+    f.net.view[1].tip = SIM_H0 + 9;
+    f.net.view[1].pin_t = true;
+    bool told_sources = false, told_any = false;
+    for (int k = 0; k < 40; k++) {
+      f.net.now += 60000; /* forty minutes in all: no automatic drop */
+      s = go(&f);
+      if (strstr(s, "sources no-quorum")) told_sources = true;
+      if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "spent P:0") || strstr(s, "synced") ||
+          strstr(s, "unspent"))
+        told_any = true;
+    }
+    /* Kills cw-no-drop (the lone server's word would be told), cw-waiting-16. */
+    CHECK(told_sources && !told_any);
+    /* the other back, at the same tip: both agree, it is told */
+    f.net.view[0].fault = 0;
+    f.net.view[0].branch = SIM_A;
+    f.net.view[0].tip = SIM_H0 + 9;
+    f.net.now += 60000;
+    bool tip = false, conf = false, spent = false;
+    for (int k = 0; k < 8; k++) {
+      s = go(&f);
+      tip = tip || strstr(s, "tip 1009") != NULL;
+      conf = conf || strstr(s, "confirmed T") != NULL;
+      spent = spent || strstr(s, "spent P:0 by S1") != NULL;
+    }
+    CHECK(tip && conf && spent);
+    fx_close(&f);
+  }
+}
+
 static void test_config(test_state *T) {
   fx f;
   fx_open(&f);
@@ -2084,6 +2132,7 @@ int main(void) {
   RUN(test_synced);
   RUN(test_watch_failed);
   RUN(test_needs_other_source);
+  RUN(test_lie_while_the_other_is_down);
   RUN(test_witness_split);
   RUN(test_watch_deferred);
   RUN(test_link_step);

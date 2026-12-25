@@ -55,6 +55,9 @@ typedef struct {
     const char *chain_operators[GZP_MAX_CHAIN_URLS]; /* --chain-operator, per source; NULL: from the host name */
     int n_chain_urls;
     uint32_t chain_poll_ms;
+    /* --bitcoind-datadir: the Bitcoin Core data folder an own node's cookie or password file may be in (with
+     * ~/.bitcoin and the wallet's chain-credentials folder; chain_source.h gz_source_check_credentials) */
+    const char *bitcoind_datadir;
     int check_chain;               /* --check-chain: the start-up chain check, read-only, then stop */
     /* transport (peers.h) */
     int handshake_ms, recv_ms, send_ms, ping_ms, pong_ms, reconnect_ms;
@@ -81,7 +84,6 @@ typedef struct {
     int test_chain_watches;        /* the chain worker's watch set, if not 0 (FULL tests) */
     int test_chain_backlog;        /* the chain backlog, if not 0 (full-backlog tests) */
     int test_chain_small;          /* small chain worker queues (BUSY tests) */
-    int test_chain_absent_ms;      /* a source that went away is left out after MS (D-chainwire-3), if not 0 */
     int test_chain_monitor_ms;     /* the chain sources' status is read every MS (csrc.h), if not 0 */
     int test_node_error_always;    /* ... in every incarnation (restart policy tests) */
     int test_node_error_on_command;/* a node error after the first incarnation handles this command code */

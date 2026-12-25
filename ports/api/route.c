@@ -126,11 +126,20 @@ static const field S_SETTINGS_APP[] = {
 
 /* The chain sources (20.3; D-chainwire-9): `chain` alone is built; the scope's other fields are accepted so that
  * the call answers them 501 not_in_this_release. Type 0: any. */
+/* The chain sources (20.3.1): kind A, the passphrase in the request, and the echo of every address shown
+ * (confirm_hosts), fix round 1 (rev415a H2, M1). */
 static const field S_CONNECTIONS[] = {{"based_on_version", T_INT, 1}, {"chain", T_OBJ, 0}, {"listings", 0, 0},
-                                      {"hosts", 0, 0}, {"privacy", 0, 0}, {NULL, 0, 0}};
-/* An Electrum server's key, confirmed by the person (D-chainwire-7): the key shown, repeated. */
+                                      {"hosts", 0, 0}, {"privacy", 0, 0}, {"passphrase", T_STR, 1},
+                                      {"confirm_hosts", T_ARR, 1}, {NULL, 0, 0}};
+/* An Electrum server's key, confirmed by the person (D-chainwire-7): the key shown, repeated; kind A. */
 static const field S_CHAIN_KEY[] = {{"address", T_STR, 1}, {"key", T_STR, 1}, {"confirm_key", T_STR, 1},
-                                    {NULL, 0, 0}};
+                                    {"accept_one_source", T_BOOL, 0}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* One source answering alone while the other is unreachable (D-chainwire-3): the unreachable source named. */
+static const field S_CHAIN_ACCEPT[] = {{"confirm", T_STR, 1}, {"confirm_unreachable", T_STR, 1},
+                                       {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* The pending sources put in use without the same-tip rule (D-chainwire-6): the settings' version seen. */
+static const field S_CHAIN_SWAP[] = {{"confirm", T_STR, 1}, {"confirm_version", T_INT, 1}, {"passphrase", T_STR, 1},
+                                     {NULL, 0, 0}};
 
 #define S1(m, p, h, call, fl, sc, q) {m, p, R_S1, h, call, fl, sc, q}
 #define RES(m, p, rel) {m, p, rel, H_RESERVED, 0, 0, NULL, NULL}
@@ -288,9 +297,14 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/settings/watching/towers/check", R_100),
     RES(M_PATCH, "/api/v1/settings/watching/towers/{x}", R_100),
     RES(M_DELETE, "/api/v1/settings/watching/towers/{x}", R_100),
-    S1(M_PATCH, "/api/v1/settings/connections", H_CALL, GZ_API_C_CONNECTIONS_PATCH, F_FRESH, S_CONNECTIONS, NULL),
-    S1(M_POST, "/api/v1/settings/connections/chain/key", H_CALL, GZ_API_C_CHAIN_KEY_CONFIRM, F_FRESH, S_CHAIN_KEY,
+    /* kind A (4.8): every other check, then the passphrase, then the change (H_HOST_OPEN's path) */
+    S1(M_PATCH, "/api/v1/settings/connections", H_HOST_OPEN, GZ_API_C_CONNECTIONS_PATCH, F_KINDA, S_CONNECTIONS, NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/key", H_HOST_OPEN, GZ_API_C_CHAIN_KEY_CONFIRM, F_KINDA, S_CHAIN_KEY,
        NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/accept-one-source", H_HOST_OPEN, GZ_API_C_CHAIN_ACCEPT_ONE, F_KINDA,
+       S_CHAIN_ACCEPT, NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/swap-now", H_HOST_OPEN, GZ_API_C_CHAIN_SWAP_NOW, F_KINDA,
+       S_CHAIN_SWAP, NULL),
     RES(M_POST, "/api/v1/settings/connections/servers", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/servers/{x}", R_100),
     RES(M_POST, "/api/v1/settings/connections/check", R_100),

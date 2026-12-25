@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
-/* Settings > Chain sources (spec/local-api.md 20.3.1, D-chainwire-4 to -9): the sources in use with what each
-   says now, a change waiting for its sources to catch up, an Electrum server's key to confirm, and the form that
-   changes the sources (an own node, an Electrum server, an Esplora server; one to four).
-   Calls: GET/PATCH /settings/connections, POST /settings/connections/chain/key. */
+/* Settings > Chain sources (spec/local-api.md 20.3.1, D-chainwire-3 to -9): the sources in use with what each
+   says now, a source unreachable (waiting, and the person's acceptance of the other alone), a change waiting for
+   its sources to catch up (and the person's "swap now"), an Electrum server's key to confirm, and the form that
+   changes the sources (an own node, an Electrum server, an Esplora server; one to four). Every change is kind A:
+   the password in the request, with every host shown and repeated.
+   Calls: GET/PATCH /settings/connections, POST /settings/connections/chain/key, .../chain/accept-one-source,
+   .../chain/swap-now. */
 (function () {
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, ui = gz.ui, api = gz.api;
@@ -22,6 +25,9 @@
   /* The form between live redraws: what the person typed is kept. */
   var draft = null;
 
+  /* What the program shows as a source's name: its settings up to the first comma (gz_source_address). */
+  function addressOf(settings) { return String(settings).split(",")[0].trim(); }
+
   function stateOf(s) { return Object.prototype.hasOwnProperty.call(STATE, s.state) ? STATE[s.state] : "Unknown"; }
 
   function keyCell(s, redraw) {
@@ -30,23 +36,20 @@
     if (typeof s.key !== "string") return h("span", { class: "mute" }, "No key shown yet");
     var msg = h("div", {});
     var btn = ui.button("Confirm this key", function () {
-      var b = this;
-      ui.confirm({
-        title: "Confirm the server's key?", yes: "Confirm the key",
-        body: h("div", {},
+      u.clear(msg);
+      ui.askPassphrase({
+        title: "Confirm the server's key?", button: "Confirm the key",
+        why: "Confirming a server's key changes where Gazpacho reads the chain. Type your password to confirm.",
+        extra: h("div", {},
           h("p", {}, s.state === "key_changed"
             ? h("b", {}, "This server now shows another key than the one you confirmed. ")
             : "Gazpacho uses an Electrum server over TLS only with a key you confirmed. ",
             "Check this key with the server's operator before you confirm it:"),
-          h("pre", { class: "addr", id: "key-to-confirm" }, s.key))
-      }).then(function (yes) {
-        if (!yes) return;
-        ui.run(b, msg, function () {
-          return api.act("POST", "/settings/connections/chain/key", { address: s.name, key: s.key, confirm_key: s.key },
-            { why: "Confirming a server's key changes where Gazpacho reads the chain, so it asks for your password." })
-            .then(function () { redraw(); });
-        });
-      });
+          h("pre", { class: "addr", id: "key-to-confirm" }, s.key)),
+        run: function (pass) {
+          return api.call("POST", "/settings/connections/chain/key", { address: s.name, key: s.key, confirm_key: s.key, passphrase: pass });
+        }
+      }).then(function () { redraw(); }, function (e) { if (e.code !== "cancelled") u.add(msg, ui.error(e)); });
     });
     btn.setAttribute("data-key-for", s.name);
     return h("div", {}, h("code", { class: "small" }, u.shortHex(s.key)), " ", btn, msg);
@@ -91,26 +94,30 @@
         list.appendChild(h("div", { class: "src-row" }, sel, f.wrap, rm));
       });
       add.disabled = draft.rows.length >= 4;
-      one.hidden = draft.rows.length !== 1;
     }
     var add = ui.button("Add a source", function () { draft.rows.push({ kind: "electrum", settings: "" }); rowsDraw(); });
     var acc = h("input", { type: "checkbox", id: "accept-one" });
     acc.checked = draft.accept;
     acc.addEventListener("change", function () { draft.accept = acc.checked; });
     var limit = (ch.one_source && ch.one_source.limit) || "One source can hide a transaction from you.";
+    /* every source set here has one operator, you, however many there are (20.3): the limit is always accepted */
     var one = h("div", { class: "cond-warn", id: "one-source-accept" }, h("label", { for: "accept-one" }, acc, " ",
-      h("b", {}, limit), " I accept this for one source."));
+      "Sources you set here count as one operator, you: they are not compared with another operator's. ",
+      h("b", {}, limit), " I accept this."));
     var save = ui.button("Save the sources", function () {
-      var btn = this;
-      ui.run(btn, msg, function () {
-        var body = { based_on_version: c.version, chain: { sources: draft.rows.map(function (r) {
-          return { kind: r.kind, settings: r.settings.trim() };
-        }) } };
-        if (draft.rows.length === 1) body.chain.accept_one_source = draft.accept;
-        return api.act("PATCH", "/settings/connections", body,
-          { why: "This changes where Gazpacho reads the chain, so it asks for your password." })
-          .then(function () { draft = null; ui.toast("Saved. The sources in use go on until the new ones have caught up."); redraw(); });
-      });
+      var sources = draft.rows.map(function (r) { return { kind: r.kind, settings: r.settings.trim() }; });
+      var hosts = sources.map(function (r) { return addressOf(r.settings); });
+      u.clear(msg);
+      ui.askPassphrase({
+        title: "Change the chain sources?", button: "Change the sources",
+        why: "Gazpacho will read the chain from these hosts only. Check every one of them, then type your password.",
+        extra: h("ul", { id: "hosts-to-confirm" }, hosts.map(function (a) { return h("li", {}, h("code", {}, a)); })),
+        run: function (pass) {
+          return api.call("PATCH", "/settings/connections", { based_on_version: c.version, confirm_hosts: hosts, passphrase: pass,
+            chain: { sources: sources, accept_one_source: draft.accept } });
+        }
+      }).then(function () { draft = null; ui.toast("Saved. The sources in use go on until the new ones have caught up."); redraw(); },
+        function (e) { if (e.code !== "cancelled") u.add(msg, ui.error(e)); });
     }, "primary");
     save.id = "save-sources";
     rowsDraw();
@@ -118,6 +125,50 @@
       h("p", { class: "small mute" }, "Two sources of different operators are compared; your own node checks every block itself. " +
         "Saved sources are used from the next start too. While factories are open, the sources in use keep watching until every new source has reached the same block."),
       list, one, ui.actions(add, save), msg);
+  }
+
+  /* One source of a compared set unreachable (D-chainwire-3): nothing rests on the other's word until it is back or
+     the person accepts, in words, with the password, that the other answers alone; the acceptance ends by itself. */
+  function waitingBox(c, redraw) {
+    var w = (c.chain || {}).waiting;
+    if (!w || !w.on) return null;
+    if (w.accepted) {
+      return h("div", { id: "chain-waiting" }, ui.notice("warn", "One chain source is unreachable: using the other alone, as you accepted.",
+        String(w.unreachable) + " is not answering. " + w.limit + ". This ends by itself when it is back."));
+    }
+    var msg = h("div", {});
+    var btn = ui.button("Use the other sources alone", function () {
+      u.clear(msg);
+      ui.askPassphrase({
+        title: "Use the other sources alone?", button: "Accept",
+        why: "Until " + w.unreachable + " is back, Gazpacho would believe the other sources alone. " + w.limit + ". Type your password to accept.",
+        run: function (pass) {
+          return api.call("POST", "/settings/connections/chain/accept-one-source",
+            { confirm: "accept_one_source", confirm_unreachable: w.unreachable, passphrase: pass });
+        }
+      }).then(function () { redraw(); }, function (e) { if (e.code !== "cancelled") u.add(msg, ui.error(e)); });
+    });
+    btn.id = "accept-one-now";
+    return h("div", { id: "chain-waiting" }, ui.notice("bad", "One chain source is unreachable: waiting.",
+      String(w.unreachable) + " is not answering. Gazpacho believes no block, confirmation or spend on the other's word alone; " +
+      "a transaction already signed to protect your funds is still sent."), btn, msg);
+  }
+
+  /* A change that cannot complete because the sources in use are gone or wrong (rev415a M2): the person may confirm it. */
+  function swapNow(c, redraw) {
+    var msg = h("div", {});
+    var btn = ui.button("Swap now", function () {
+      u.clear(msg);
+      ui.askPassphrase({
+        title: "Use the new sources now?", button: "Swap now",
+        why: "The new sources are put in use without waiting for them to show the block the wallet follows. Do this only if the sources in use are gone or wrong. Type your password to swap.",
+        run: function (pass) {
+          return api.call("POST", "/settings/connections/chain/swap-now", { confirm: "swap_now", confirm_version: c.version, passphrase: pass });
+        }
+      }).then(function () { redraw(); }, function (e) { if (e.code !== "cancelled") u.add(msg, ui.error(e)); });
+    });
+    btn.id = "swap-now";
+    return h("div", {}, btn, msg);
   }
 
   gz.screens.chainSources = {
@@ -129,6 +180,7 @@
           h("p", {}, h("a", { href: "#/settings" }, "Back to Settings")),
           ch.sources_disagree ? h("div", { id: "sources-disagree" }, ui.notice("bad", "The sources disagree.",
             "They show different blocks. Gazpacho acts on nothing they say until they agree again.")) : null,
+          waitingBox(c, redraw),
           ch.one_source && ch.one_source.on ? h("div", { id: "one-source" }, ui.notice("warn", "One source.", ch.one_source.limit)) : null,
           h("section", { class: "card", id: "sources" }, h("h2", {}, "In use"),
             (ch.servers || []).length ? table("Chain sources in use", ch.servers, redraw, "sources-table")
@@ -136,7 +188,7 @@
             ch.start_uses === "command_line" ? h("p", { class: "small mute" }, "This run was started with sources on its command line; those are used at the next start.") : null),
           p ? h("section", { class: "card", id: "pending" }, h("h2", {}, "Waiting to take over"),
             h("p", { id: "pending-state" }, (PENDING[p.state] || "Waiting") + (p.why ? ": " + p.why : ".")),
-            table("New sources", p.servers || [], redraw, "pending-table")) : null,
+            table("New sources", p.servers || [], redraw, "pending-table"), p.confirmed ? null : swapNow(c, redraw)) : null,
           formBox(c, redraw));
       });
     }

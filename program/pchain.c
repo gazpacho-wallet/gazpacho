@@ -794,7 +794,7 @@ static void client_fix_view(gzp_chain_client_t *k)
 #ifdef GZP_HAVE_CURL
 /* An Electrum server over TLS, its network checked: its key must be the one the person confirmed (pin=). With no
  * pin, the key it showed is named and the source refused, whatever a certificate authority says: the person checks
- * it and confirms it (D-chainwire-7, the safer choice of D-electrum2-3). 0, or GZP_EXIT_CHAIN after saying why. */
+ * it and confirms it (D-chainwire-7, the safer choice of D-electrum2-3). 0, or GZP_EXIT_CHAIN with why. */
 static int electrum_key_rule(const gz_chain *server, const gz_source_spec *s, gz_chain_result r, char *why, size_t cap)
 {
     gz_electrum_state st;
@@ -819,6 +819,64 @@ static int electrum_key_rule(const gz_chain *server, const gz_source_spec *s, gz
 }
 #endif
 
+/* gz_multi_config.accepted: a set of one operator stands on the person's acceptance of one source
+ * (D-chainwire-4); a set of two or more only while the person accepts, a source being unreachable, that the other
+ * answer alone (D-chainwire-3, fix round 1). Called on the worker's thread. */
+#ifdef GZP_HAVE_CURL
+static bool chain_accepted(void *ctx, size_t operators)
+{
+    gzp_chain_t *c = ctx;
+    return operators <= 1 ? __atomic_load_n(&c->accept_one, __ATOMIC_ACQUIRE) != 0
+                          : __atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE) != 0;
+}
+#endif
+
+uint8_t gzp_chain_alone_for(gz_source_kind kind)
+{
+    return kind == GZ_SOURCE_OWN_NODE ? GZ_MULTI_ALONE_INCLUSION : GZ_MULTI_ALONE_NOTHING;
+}
+
+/* The operator of a source as the comparing backend counts it: its name, or else its host by the chain port's
+ * rule (gz_operator_from_host: every name of this machine is one operator, a domain its last two labels). */
+static void operator_of(const gz_source_spec *s, char *out, size_t cap)
+{
+    char host[GZ_HOST_MAX], op[GZ_OPERATOR_MAX];
+    const char *h = s->host;
+    if (s->operator_id[0]) {
+        snprintf(out, cap, "op:%s", s->operator_id);
+        return;
+    }
+    if (s->unix_path[0]) {
+        snprintf(out, cap, "op:this-machine");
+        return;
+    }
+    if (s->kind == GZ_SOURCE_ESPLORA) {
+        const char *a = strstr(s->url, "://");
+        size_t len;
+        a = a ? a + 3 : s->url;
+        len = a[0] == '[' ? strcspn(a, "]") + 1 : strcspn(a, ":/");
+        if (len >= sizeof host) len = sizeof host - 1;
+        memcpy(host, a, len);
+        host[len] = 0;
+        h = host;
+    }
+    if (gz_operator_from_host(h, op)) snprintf(out, cap, "op:%s", op);
+    else snprintf(out, cap, "host:%s", h);
+}
+
+size_t gzp_chain_operators(const gz_source_spec *src, size_t n)
+{
+    char names[GZP_CHAIN_SERVERS][GZ_SOURCE_URL_MAX + 16];
+    size_t ops = 0;
+    for (size_t i = 0; i < n && i < GZP_CHAIN_SERVERS; i++) {
+        int seen = 0;
+        operator_of(&src[i], names[i], sizeof names[i]);
+        for (size_t j = 0; j < i; j++) seen = seen || strcmp(names[i], names[j]) == 0;
+        ops += !seen;
+    }
+    return ops;
+}
+
 int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size_t n, gz_network network, int check,
                           const gzp_chain_opts_t *opts, char *why, size_t cap)
 {
@@ -827,7 +885,7 @@ int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size
     gz_http_curl_config hc;
     gz_source_options so;
     gz_chain_result r;
-    size_t i, nu = 0;
+    size_t i, nu = 0, answered = 0;
     char addr[GZ_SOURCE_URL_MAX + 16];
     memset(k, 0, sizeof *k);
     if (n == 0 || n > GZP_CHAIN_SERVERS) {
@@ -849,10 +907,12 @@ int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size
     gzpc_http_set_servers(&k->net->trace, k->net->urls, nu); /* kept with the client */
     memset(&so, 0, sizeof so);
     so.history_floor = opts ? opts->history_floor : 0;
+    so.cred_roots = opts ? opts->cred_roots : NULL;
+    so.n_cred_roots = opts ? opts->n_cred_roots : 0;
     for (i = 0; i < n; i++) {
         const gz_source_spec *sp = &k->net->src[i];
         gz_network seen = GZ_NET_INVALID;
-        char w2[160];
+        char w2[300];
         gz_source_address(sp, addr, sizeof addr);
         if (sp->kind == GZ_SOURCE_ESPLORA) {
             gz_esplora_config_default(&cfg);
@@ -866,7 +926,15 @@ int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size
             r = gz_esplora_create(&cfg, &k->net->traced, &k->servers[i]);
             w2[0] = 0;
         } else {
-            r = gz_source_open(sp, network, &so, &k->links[i], &k->servers[i], w2, sizeof w2);
+            gz_source_spec use = *sp;
+            /* An Electrum server over TLS whose key the person has not confirmed is opened with a pin no key has:
+             * it answers nothing until confirmed (D-chainwire-7), and the key it shows is still read for the
+             * person (the monitor's probe names it). */
+            if (use.kind == GZ_SOURCE_ELECTRUM && use.tls && !use.pinned) {
+                use.pinned = true;
+                memset(use.pin, 0, sizeof use.pin);
+            }
+            r = gz_source_open(&use, network, &so, &k->links[i], &k->servers[i], w2, sizeof w2);
         }
         if (r != GZ_CHAIN_OK) {
             complain(why, cap, "chain source %s refused: %s%s%s", addr, gz_chain_result_name(r), w2[0] ? ": " : "",
@@ -876,30 +944,46 @@ int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size
         k->n_servers = i + 1;
         if (!check) continue;
         r = gz_chain_identify_network(&k->servers[i], &seen);
-        if (electrum_key_rule(&k->servers[i], sp, r, why, cap) != 0) return GZP_EXIT_CHAIN;
         if (r == GZ_CHAIN_OK && seen != network) r = GZ_CHAIN_WRONG_NETWORK;
-        if (r != GZ_CHAIN_OK) {
-            if (r == GZ_CHAIN_WRONG_NETWORK)
-                complain(why, cap, "the chain source %s is on %s, not %s: refused", addr,
-                         seen == GZ_NET_INVALID ? "an unknown network" : gz_network_name(seen),
-                         gz_network_name(network));
-            else
-                complain(why, cap, "cannot check the chain source %s: %s", addr, gz_chain_result_name(r));
+        if (r == GZ_CHAIN_WRONG_NETWORK) {
+            complain(why, cap, "the chain source %s is on %s, not %s: refused", addr,
+                     seen == GZ_NET_INVALID ? "an unknown network" : gz_network_name(seen), gz_network_name(network));
             return GZP_EXIT_CHAIN;
         }
+        {
+            /* A source that cannot be checked now (no answer, or an Electrum key not confirmed) does not stop the
+             * start while another answers: it is left to the comparing backend, which checks its block 0 on first
+             * use, and shown by the monitor; the start is "waiting" (rev415a M3). */
+            char kw[300] = "";
+            int key_bad = electrum_key_rule(&k->servers[i], sp, r, kw, sizeof kw) != 0;
+            if (key_bad || r != GZ_CHAIN_OK) {
+                gzp_log("chain-source-not-checked index=%zu address=%s why=%s", i, addr,
+                        key_bad ? kw : gz_chain_result_name(r));
+                if (!why) fprintf(stderr, "gazpacho: %s\n", key_bad ? kw : "a chain source did not answer");
+            } else {
+                answered++;
+            }
+        }
+    }
+    if (check && answered == 0) {
+        complain(why, cap, "no chain source could be checked: none answered with its block 0 (and a key confirmed)");
+        return GZP_EXIT_CHAIN;
     }
     if (n > 1) {
         gz_multi_config mc;
         gz_multi_config_default(&mc, network);
         mc.now_ms = k->net->http.now_ms;
         mc.clock_ctx = k->net->http.ctx;
-        /* a source that goes away, or that no longer has old blocks, leaves the others to answer
-         * (D-chainwire-3); a source that answers otherwise is still a disagreement */
-        mc.absent_lowers_quorum = true;
-        mc.absent_after_ms = opts && opts->absent_ms ? opts->absent_ms : GZP_CHAIN_ABSENT_MS;
+        /* No automatic drop (D-chainwire-3, fix round 1): one operator's word stands only when the person accepted
+         * it (an authenticated call), or for what the person's own node can stand behind. */
+        for (i = 0; i < n; i++) mc.alone[i] = gzp_chain_alone_for(src[i].kind);
+        if (opts) {
+            mc.accepted = opts->accepted;
+            mc.accept_ctx = opts->accept_ctx;
+        }
         if ((r = gz_multi_create(&mc, k->servers, n, &k->multi)) != GZ_CHAIN_OK) {
-            complain(why, cap, "the chain sources cannot be compared (%s): give sources of different operators, on "
-                               "different hosts", gz_chain_result_name(r));
+            complain(why, cap, "the chain sources cannot be compared (%s): give sources on different hosts",
+                     gz_chain_result_name(r));
             return GZP_EXIT_CHAIN;
         }
     }
@@ -1038,6 +1122,10 @@ int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, 
     memcpy(c->src, src, n * sizeof *src);
     c->n_src = n;
     if (opts) c->opts = *opts;
+    /* the comparing backend asks this chain whether one operator's word may stand (D-chainwire-3, fix round 1) */
+    c->opts.accepted = chain_accepted;
+    c->opts.accept_ctx = c;
+    __atomic_store_n(&c->accept_one, c->opts.accept_one ? 1 : 0, __ATOMIC_RELEASE);
     if (lim) c->lim = *lim;
     c->poll_ms = poll_ms;
     gzp_log("chain lookups-without-blocking=%d", gz_http_curl_async_dns() ? 1 : 0);
@@ -1050,12 +1138,23 @@ int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, 
         gzp_chain_close(c);
         return rc;
     }
-    if ((r = gz_chain_tip_get(c->worker.view, &c->tip)) != GZ_CHAIN_OK) {
+    if ((r = gz_chain_tip_get(c->worker.view, &c->tip)) != GZ_CHAIN_OK && n > 1 &&
+        gzp_chain_operators(c->src, n) < 2 && !c->opts.accept_one) {
+        /* one operator's sources, its limit not accepted: no tip can ever stand, so this is the settings' fault,
+         * not a source gone for now (two servers on this machine without names are one operator) */
         fprintf(stderr, "gazpacho: cannot read the chain tip: %s\n", gz_chain_result_name(r));
         gzp_chain_close(c);
         return GZP_EXIT_CHAIN;
     }
-    c->have_tip = 1;
+    if (r != GZ_CHAIN_OK) {
+        /* a source answered its block 0 but no tip stands (one source of two unreachable): the program starts
+         * waiting, and the node is told a tip only once one stands (rev415a M3) */
+        memset(&c->tip, 0, sizeof c->tip);
+        c->have_tip = 0;
+        gzp_log("chain-waiting why=%s", gz_chain_result_name(r));
+    } else {
+        c->have_tip = 1;
+    }
     c->backlog_cap = c->lim.backlog ? c->lim.backlog : GZP_CHAIN_BACKLOG;
     if (!(c->backlog = calloc(c->backlog_cap, sizeof *c->backlog)) ||
         !(c->watches = calloc(GZP_MAX_WATCHES, sizeof *c->watches))) {
@@ -1074,7 +1173,8 @@ int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, 
     }
     c->active = 1;
     gz_hash_to_hex(c->tip.hash, hex);
-    gzp_log("chain network=%s servers=%zu tip=%u hash=%s", gz_network_name(network), n, c->tip.height, hex);
+    gzp_log("chain network=%s servers=%zu tip=%u hash=%s", gz_network_name(network), n, c->tip.height,
+            c->have_tip ? hex : "-");
     for (size_t i = 0; i < n; i++) {
         char addr[GZ_SOURCE_URL_MAX + 16];
         gz_source_address(&c->src[i], addr, sizeof addr);
@@ -1138,6 +1238,14 @@ int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_
         return -1;
     }
     c->w = nw;
+    /* the new worker starts with its sources taken as OK and tells only a change from that: the old set's state
+     * (a disagreement, no quorum) is not the new set's, so it is reset here and shown */
+    if (c->dg_state != GZ_CHAIN_OK) {
+        c->dg_state = GZ_CHAIN_OK;
+        gzp_log("chain-sources ok by=swap");
+        gzpc_tip(c->tip.height, c->have_tip ? c->tip.hash : NULL, GZ_CHAIN_OK);
+        gzp_csrc_changed(c);
+    }
     /* every watch the node holds, with its tag, on the new worker (node.h rule 4's watches, without a restart) */
     for (i = 0; i < c->n_watches; i++) {
         const struct gzp_chain_watch *wt = &c->watches[i];
@@ -1157,6 +1265,7 @@ int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_
         }
     }
     gzp_log("chain-swap sources=%zu watches=%zu set=%zu held=%zu", n, c->n_watches, set, c->n_backlog);
+    if (c->on_swap) c->on_swap(c->on_swap_ctx, c->src, c->n_src);   /* the wallet scan moves too (rev415b M-1) */
     return 1;
 #else
     (void)c;

@@ -15,6 +15,17 @@
  * one started over the new sources, every watch the node holds set again on it with its tag. A new source that
  * cannot be reached, is on another network, or shows a key not yet confirmed holds the change back: the old
  * sources go on, and the status says why. Allowed while factories are open: no deadline is checked by nobody.
+ * The escape (rev415a M2): when the change cannot complete (the sources in use lying, gone or without a tip), the
+ * person may confirm it (gzp_csrc_swap_now, the passphrase in the request): once every new source answers, the
+ * swap is made at the next idle turn without the same-tip rule, and the new sources' view replaces the old one as
+ * a reorganisation would.
+ *
+ * Waiting (D-chainwire-3, fix round 1). With a set of two operators or more, when every source of one operator
+ * gives no answer and another operator's do, the program is "waiting": the comparing backend gives no answer that
+ * rests on one operator's word (pchain.c, chain_multi.h), the status says "one chain source is unreachable:
+ * waiting", and a `chain` event is sent. The person may accept that the others answer alone until it is back
+ * (gzp_csrc_accept_now, the passphrase in the request, the unreachable source named); the acceptance is logged,
+ * shown, never saved, and ends by itself as soon as every operator answers again.
  *
  * The settings store: `chain-sources` in the data folder, written whole and synced, closed to others; it holds no
  * secret (an own node's credential is a file path). Read at start when no source is given on the command line. */
@@ -68,6 +79,13 @@ typedef struct {
     uint32_t version;          /* the settings' version (local-api.md 20.3 `version`) */
     int accept_one;            /* the person accepted one source and its limit */
     int from_settings;         /* the active sources came from the settings (a session), not the command line */
+    size_t operators;          /* the active set's operators (gzp_chain_operators) */
+    int waiting;               /* an operator unreachable while another answers (set of two operators or more) */
+    uint64_t waiting_since;    /* wall seconds; 0 when not waiting */
+    char unreachable[200];     /* the unreachable sources' addresses, ", " between them */
+    int accept_now;            /* the person accepted that the others answer alone while it is unreachable */
+    uint64_t accepted_at;      /* wall seconds; 0 when not accepted */
+    int forced;                /* the person confirmed the pending set's swap without the same-tip rule */
     uint32_t gen;              /* rises with every change the status shows */
 } gzp_csrc_view_t;
 
@@ -94,6 +112,18 @@ int gzp_csrc_propose(gzp_chain_t *c, const gz_source_spec *src, size_t n);
  * or in the active set (whose copy with the new pin becomes the pending set). Writes the resulting set to
  * out[0..*n] for the store. 0; -1 no such source; -2 that source has not shown this key. */
 int gzp_csrc_confirm_key(gzp_chain_t *c, const char *address, const uint8_t key[32], gz_source_spec *out, size_t *n);
+
+/* While waiting (above): the person accepts that the other sources answer alone until the unreachable one is
+ * back. `confirm_unreachable` must name exactly what the status shows (`unreachable`). 0; -1 not waiting; -2 the
+ * echo does not match. */
+int gzp_csrc_accept_now(gzp_chain_t *c, const char *confirm_unreachable);
+/* The person confirms the pending set's swap without the same-tip rule (the escape above). `version`: the
+ * settings' version the person saw. 0; -1 nothing pending; -2 another version; -3 a pending source does not
+ * answer (nothing would be gained). */
+int gzp_csrc_swap_now(gzp_chain_t *c, uint32_t version);
+/* The wallet scan's source in a set: the person's own node when there is one (it checks everything itself and
+ * closes the one-server scan gap, docs/SLICES.md), else the first Esplora source, else the first. */
+const gz_source_spec *gzp_csrc_scan_source(const gz_source_spec *src, size_t n);
 
 /* ---- the settings store --------------------------------------------------- */
 

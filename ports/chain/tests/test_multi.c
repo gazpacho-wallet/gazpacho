@@ -1442,7 +1442,6 @@ static void test_one_down_of_two(test_state *T) {
   const gz_multi_report *rep = gz_multi_last_report(&x.multi);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK); /* both known to be on signet */
   x.fake[1].down = true;
-
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
   CHECK(tip.height == 0);
   CHECK(rep->answers[0].result == GZ_CHAIN_OK && rep->answers[0].u.tip.height == TIP_HEIGHT);
@@ -1540,9 +1539,18 @@ static const gz_chain_ops PF_OPS = {.tip = pf_tip, .block_hash = pf_hash, .block
                                     .merkle_proof = pf_proof, .broadcast = pf_bcast, .fee_estimates = pf_fees,
                                     .describe = pf_describe, .destroy = pf_destroy};
 
-/* Two servers, the second behind the pruned wrapper; the comparing backend
- * made with absent_lowers_quorum `lower` and absent_after_ms 60 s. */
-static void pfx_open(mfx *x, pruned_fx *pf, bool lower) {
+/* The person's acceptance of one source, as the program gives it (D-chainwire-3, fix round 1). */
+static bool accept_flag;
+static size_t accept_seen_ops;
+static bool accept_cb(void *ctx, size_t ops) {
+  (void)ctx;
+  accept_seen_ops = ops;
+  return accept_flag;
+}
+
+/* Two servers, the second behind the pruned wrapper; `alone0`/`alone1`: what each may be believed for alone;
+ * `with_accept`: the acceptance callback set. */
+static void pfx_open2(mfx *x, pruned_fx *pf, uint8_t alone0, uint8_t alone1, bool with_accept) {
   gz_multi_config mc;
   gz_chain both[2];
   mfx_open(x, 2);
@@ -1554,11 +1562,17 @@ static void pfx_open(mfx *x, pruned_fx *pf, bool lower) {
   both[1].ops = &PF_OPS;
   gz_multi_config_default(&mc, GZ_NET_SIGNET);
   mc.now_ms = test_clock;
-  mc.absent_lowers_quorum = lower;
-  mc.absent_after_ms = 60000;
+  mc.alone[0] = alone0;
+  mc.alone[1] = alone1;
+  if (with_accept) mc.accepted = accept_cb;
+  accept_flag = false;
+  accept_seen_ops = 0;
   if (gz_multi_create(&mc, both, 2, &x->multi) != GZ_CHAIN_OK) exit(2);
 }
+#define pfx_open(x, pf) pfx_open2((x), (pf), GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_NOTHING, true)
 
+/* No automatic drop: with one operator absent, the other's word alone is never an answer, however long it has
+ * been gone, whatever it says (a lie included); the call says "needs another source" (waiting). */
 static void test_absent_source(test_state *T) {
   mfx x;
   pruned_fx pf;
@@ -1567,76 +1581,175 @@ static void test_absent_source(test_state *T) {
   gz_tx_status st;
   gz_outspend o;
   gz_fee_estimates f;
-  uint8_t raw[1024];
+  gz_merkle_proof mp;
+  gz_chain_output outs[4];
+  uint8_t raw[1024], h[GZ_HASH_LEN];
   size_t n;
   ids_init(&k);
 
-  /* off (the default): a source that needs another source is no reply, as before: no quorum */
-  pfx_open(&x, &pf, false);
+  pfx_open(&x, &pf);
   const gz_multi_report *rep = gz_multi_last_report(&x.multi);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  /* "needs another source" (a pruned node): waiting, never the other's word. Kills cw-absent-16. */
   pf.pruned = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM); /* Kills cw-absent-off. */
-  CHECK(!rep->quorum_lowered && rep->answers[1].result == GZ_CHAIN_NEEDS_OTHER_SOURCE);
-  mfx_close(&x);
-
-  /* on: "needs another source" makes that server absent at once; the other answers, marked */
-  pfx_open(&x, &pf, true);
-  rep = gz_multi_last_report(&x.multi);
-  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
-  CHECK(!rep->quorum_lowered);
-  pf.pruned = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK); /* Kills cw-absent-16. */
-  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 329438 && rep->quorum_lowered); /* Kills cw-lowered-mark. */
-  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
-  CHECK(o.spent && rep->quorum_lowered);
-  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_OK);
-  /* fee estimates are opinions: the full quorum still. Kills cw-fee-full-quorum. */
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(st.state == GZ_TX_UNKNOWN && rep->waiting && !rep->quorum_lowered && !rep->proved_alone);
+  CHECK(rep->answers[1].result == GZ_CHAIN_NEEDS_OTHER_SOURCE && rep->answers[0].u.tx_status.state == GZ_TX_CONFIRMED);
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(!o.spent && rep->waiting);
+  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  /* fee estimates are opinions: the full quorum, no "waiting" either. Kills cw-fee-full-quorum. */
   CHECK_RESULT(gz_chain_fee_estimates(&x.multi, &f), GZ_CHAIN_NO_QUORUM);
-  /* the tip, which the pruned node has, is compared as ever: no lowering */
+  /* the tip, which the pruned node has, is compared as ever */
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
-  CHECK(!rep->quorum_lowered);
+  CHECK(!rep->waiting && !rep->quorum_lowered);
   /* a source that answers and contradicts is never absent: disagreement */
   pf.pruned = false;
   pf.lies_conf = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE); /* Kills cw-answering-counts. */
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE);
+  CHECK(st.state == GZ_TX_UNKNOWN && !rep->waiting);
+
+  /* THE LIE WHILE THE OTHER IS DOWN (fix round 1, H1): server one unreachable, server two lies alone. Its invented
+   * confirmation is not an answer, now or a day later: no automatic drop. Kills cw-no-drop, cw-waiting-16. */
+  x.fake[0].down = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(st.state == GZ_TX_UNKNOWN && rep->waiting && rep->answers[1].u.tx_status.state == GZ_TX_CONFIRMED);
+  clock_now_ms += 86400000u;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
   CHECK(st.state == GZ_TX_UNKNOWN && !rep->quorum_lowered);
   pf.lies_conf = false;
-
-  /* unreachable: not absent until it has been so for absent_after_ms */
-  x.fake[1].down = true;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM); /* Kills cw-absent-at-once. */
-  clock_now_ms += 59999;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
-  clock_now_ms += 1;
-  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK); /* Kills cw-absent-late. */
-  CHECK(st.state == GZ_TX_CONFIRMED && rep->quorum_lowered);
-  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK); /* the deadline checks' tip goes on */
-  CHECK(tip.height == TIP_HEIGHT && rep->quorum_lowered);
-  /* back: a usable reply clears the record; gone again, the wait starts again */
-  x.fake[1].down = false;
-  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
-  CHECK(!rep->quorum_lowered);
-  x.fake[1].down = true;
-  /* Kills cw-absent-clear (the old record would make it absent at once), cw-absent-restart. */
+  /* it hides a spend ("unspent"): not an answer (an exit step, a payout, a tower's watch) */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && rep->waiting && !rep->answers[1].u.outspend.spent);
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_A "/outspend/0", 200, "tx_a_outspend_0.json");
+  /* its true answers alone are no answer either: the tip (the deadline clock), a block, a spend, a list, a
+   * transaction's bytes, a proof, a "not found" */
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
-  clock_now_ms += 60000;
+  CHECK(tip.height == 0 && rep->waiting);
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329438, h), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent);
+  CHECK_RESULT(gz_chain_script_outputs(&x.multi, k.script, k.script_len, outs, 4, &n, NULL),
+               GZ_CHAIN_NO_QUORUM);
+  CHECK(n == 0);
+  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_merkle_proof(&x.multi, k.a, &mp), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329440, h), GZ_CHAIN_NO_QUORUM);
+
+  /* the person accepted one source (an authenticated call): its word stands, marked; the callback is told how
+   * many operators the set has. Kills cw-accept, cw-lowered-mark. */
+  accept_flag = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && rep->quorum_lowered && !rep->waiting && accept_seen_ops == 2);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
-  /* both absent: never an answer from nobody */
+  CHECK(tip.height == TIP_HEIGHT && rep->quorum_lowered);
+  CHECK_RESULT(gz_chain_fee_estimates(&x.multi, &f), GZ_CHAIN_NO_QUORUM); /* still the full quorum */
+  /* the acceptance withdrawn (the source back, the program clears it): waiting again */
+  accept_flag = false;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting);
+  /* back: compared as ever, nothing marked */
+  x.fake[0].down = false;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->quorum_lowered && !rep->waiting && !rep->proved_alone);
+  /* both absent: never an answer from nobody, accepted or not */
+  accept_flag = true;
   x.fake[0].down = true;
-  clock_now_ms += 60000;
+  x.fake[1].down = true;
   CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_UNREACHABLE);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(!rep->waiting && !rep->quorum_lowered);
   mfx_close(&x);
 
-  /* a malformed reply is not absence */
-  pfx_open(&x, &pf, true);
+  /* a malformed reply is not absence: no quorum, not "waiting", and an acceptance does not cover it.
+   * Kills cw-answering-counts. */
+  pfx_open(&x, &pf);
   rep = gz_multi_last_report(&x.multi);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  accept_flag = true;
   fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/status", 200, "{\"confirmed\":tru");
-  clock_now_ms += 600000;
   CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
-  CHECK(rep->answers[1].result == GZ_CHAIN_MALFORMED && !rep->quorum_lowered);
+  CHECK(rep->answers[1].result == GZ_CHAIN_MALFORMED && !rep->quorum_lowered && !rep->waiting);
+  mfx_close(&x);
+
+  /* no callback set: never accepted */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_NOTHING, false);
+  rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  accept_flag = true;
+  x.fake[0].down = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting && !rep->quorum_lowered);
+  mfx_close(&x);
+}
+
+/* A server that may be believed alone for an inclusion (the person's own node, chain_multi.h `alone`): with the
+ * other operator absent, what it can stand behind stands, and no absence does. An Esplora or Electrum server
+ * (GZ_MULTI_ALONE_NOTHING) alone is believed for nothing. */
+static void test_alone_inclusion(test_state *T) {
+  mfx x;
+  pruned_fx pf;
+  ids k;
+  gz_chain_tip tip;
+  gz_tx_status st;
+  gz_outspend o;
+  gz_chain_output outs[4];
+  uint8_t raw[1024], h[GZ_HASH_LEN];
+  size_t n;
+  ids_init(&k);
+
+  /* server two (the wrapper) is the own node; server one goes away */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_INCLUSION, true);
+  const gz_multi_report *rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->proved_alone);
+  x.fake[0].down = true;
+  /* inclusions: the tip and its blocks, a confirmation, a confirmed spend, a transaction's bytes.
+   * Kills cw-alone-inclusion, cw-alone-mark. */
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(tip.height == TIP_HEIGHT && rep->proved_alone && !rep->quorum_lowered && !rep->waiting);
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329438, h), GZ_CHAIN_OK);
+  CHECK(memcmp(h, k.h38, GZ_HASH_LEN) == 0 && rep->proved_alone);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 329438 && rep->proved_alone);
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
+  CHECK(o.spent && o.confirmed && rep->proved_alone);
+  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_OK);
+  /* absences: "not found", "unspent", "not confirmed", a list. Kills cw-alone-absence, cw-claim-tx, cw-claim-spend. */
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329440, h), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting && !rep->proved_alone);
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && rep->waiting);
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200,
+           "{\"spent\":true,\"txid\":\"" TX_SPENDER "\",\"vin\":0,\"status\":{\"confirmed\":false}}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM); /* unconfirmed */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/status", 200, "{\"confirmed\":false}");
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(st.state == GZ_TX_UNKNOWN && rep->waiting);
+  CHECK_RESULT(gz_chain_script_outputs(&x.multi, k.script, k.script_len, outs, 4, &n, NULL),
+               GZ_CHAIN_NO_QUORUM);
+  mfx_close(&x);
+
+  /* the other way round: the own node goes away, the Esplora server alone is believed for nothing */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_INCLUSION, true);
+  rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  pf.pruned = true; /* the node answers "needs another source" for old data */
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(rep->waiting && !rep->proved_alone);
+  x.fake[1].down = true;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting && !rep->proved_alone);
+  mfx_close(&x);
+
+  /* two answering, one of them not believed alone: compared as ever (both must agree) */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_INCLUSION, GZ_MULTI_ALONE_NOTHING, true);
+  rep = gz_multi_last_report(&x.multi);
+  pf.lies_conf = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE);
+  CHECK(!rep->proved_alone);
   mfx_close(&x);
 }
 
@@ -2175,6 +2288,7 @@ int main(void) {
   RUN(test_invented_tip_does_not_raise_confirmations);
   RUN(test_one_down_of_two);
   RUN(test_absent_source);
+  RUN(test_alone_inclusion);
   RUN(test_script_history_compared);
   RUN(test_one_down_of_three);
   RUN(test_three_servers_one_wrong);

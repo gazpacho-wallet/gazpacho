@@ -136,6 +136,7 @@ typedef struct {
     void *client_live;            /* or its chain client (an Electrum or own-node source) */
     gz_source_spec src;           /* the scan's source (gzp_wport_scan_start_source) */
     gz_network src_net;
+    gzp_chain_opts_t src_opts;    /* the chain's settings for an own node's credentials (gzp_wport_set_source_opts) */
     gzp_wport_coins_t coin_list;  /* the coin list's state, under mu */
     gzp_wport_marks_t marks;      /* where the change mark is kept, or none */
     uint32_t mark;                /* the change mark as last loaded or saved */
@@ -191,6 +192,12 @@ int gzp_wport_scan_start(gzp_wport_t *w, const char *url, uint32_t gap);
 /* The same through any chain source (chain_source.h): an Esplora one as above; an Electrum server or
  * the person's own node through a chain client of the scan's own (D-chainwire-2). 0, or -1. */
 int gzp_wport_scan_start_source(gzp_wport_t *w, const gz_source_spec *src, gz_network net, uint32_t gap);
+/* The chain's settings an Electrum or own-node scan source is opened with (the credential folders); before the
+ * scan starts. */
+void gzp_wport_set_source_opts(gzp_wport_t *w, const gzp_chain_opts_t *o);
+/* After a swap of chain sources (rev415b M-1): the scan running on the old set's source stops (its lookup in
+ * progress interrupted) and starts again on `src`, the new set's. Nothing when no scan was started. 0 or -1. */
+int gzp_wport_scan_move(gzp_wport_t *w, const gz_source_spec *src, gz_network net);
 /* Publishes a coin list (the scan's, or a test's), under the mutex: each
  * coin with the height of its block (0: in the mempool) and the tip it was
  * read at. The coin list `plan` and `can_plan` offer. 0, or -1. */

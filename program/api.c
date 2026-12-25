@@ -732,6 +732,8 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
     case GZ_API_C_CONNECTIONS_GET:
     case GZ_API_C_CONNECTIONS_PATCH:
     case GZ_API_C_CHAIN_KEY_CONFIRM:
+    case GZ_API_C_CHAIN_ACCEPT_ONE:
+    case GZ_API_C_CHAIN_SWAP_NOW:
         return gzp_api_chain_call(a, c, w, err);   /* the chain sources (api_chain.c) */
     case GZ_API_C_FACTORIES:
         /* Factories (P4.5) are not in the view yet. */

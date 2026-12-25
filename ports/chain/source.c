@@ -113,6 +113,14 @@ bool gz_source_parse(gz_source_kind kind, const char *text, gz_source_spec *o, c
       if (!copy_to(o->url, sizeof o->url, text, n)) return fail(why, why_cap, "the URL is longer than 200", NULL);
       if (strncmp(o->url, "https://", 8) != 0 && strncmp(o->url, "http://", 7) != 0)
         return fail(why, why_cap, "an Esplora source is an https:// address (http:// to this machine only)", NULL);
+      {
+        /* no name or password in the address, no query or fragment (a key there would be stored and shown) */
+        const char *auth = strstr(o->url, "://") + 3;
+        if (memchr(auth, '@', strcspn(auth, "/")) != NULL)
+          return fail(why, why_cap, "an Esplora address never carries a name or a password", NULL);
+        if (strpbrk(o->url, "?#") != NULL)
+          return fail(why, why_cap, "an Esplora address has no query or fragment (a key in it would be shown)", NULL);
+      }
       break;
     case GZ_SOURCE_ELECTRUM:
       if (!host_port(text, n, o)) return fail(why, why_cap, "an Electrum source is HOST:PORT", NULL);

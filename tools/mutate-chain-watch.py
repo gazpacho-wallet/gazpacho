@@ -34,7 +34,7 @@ import mutant_lists  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = os.path.join(ROOT, "ports", "chain")
 LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c",
-       "chainw.c", "source.c", "tests/test_support.c", "tests/sim.c"]
+       "chainw.c", "source.c", "source_cred.c", "tests/test_support.c", "tests/sim.c"]
 TESTS = [("watch", "tests/test_watch.c", 120), ("chainw", "tests/test_chainw.c", 300)]
 # A mutant of the Esplora backend or the interface's wrappers is run against
 # chain_test_esplora as well (the current minimum fee read, Slice 1.5 P9).
@@ -42,9 +42,10 @@ ESPLORA_TESTS = [("esplora", "tests/test_esplora.c", 300)]
 # The tests of the file mutated, run before the two above (they are the ones
 # that should notice): the comparing backend's quorum and its absent servers
 # (D-chainwire-3), the result names (D-chainwire-1), a source's settings
-# (D-chainwire-5).
+# (D-chainwire-5) and its credential files (rev415a H2).
 FIRST_TESTS = {"multi.c": [("multi", "tests/test_multi.c", 300)],
-               "source.c": [("source", "tests/test_source.c", 120)]}
+               "source.c": [("source", "tests/test_source.c", 120)],
+               "source_cred.c": [("source", "tests/test_source.c", 120)]}
 LATER_TESTS = {"esplora.c": ESPLORA_TESTS,
                "chain.c": ESPLORA_TESTS + [("results", "tests/test_results.c", 60)]}
 CC = os.environ.get("CC", "cc")

@@ -1373,7 +1373,7 @@ static void *scan_thread_source(void *arg)
     gzp_chain_client_t *k = calloc(1, sizeof *k);
     char why[200];
     if (!k) return NULL;
-    if (gzp_chain_client_open(k, &w->src, 1, w->src_net, 0, NULL, why, sizeof why) != 0) {
+    if (gzp_chain_client_open(k, &w->src, 1, w->src_net, 0, &w->src_opts, why, sizeof why) != 0) {
         gzp_log("wallet-coins source-refused why=%s", why);
         gzp_chain_client_close(k);
         free(k);
@@ -1392,10 +1392,47 @@ static void *scan_thread_source(void *arg)
 }
 #endif
 
+void gzp_wport_set_source_opts(gzp_wport_t *w, const gzp_chain_opts_t *o)
+{
+    if (o) w->src_opts = *o;
+    w->src_opts.accepted = NULL;   /* one source: no comparing backend */
+    w->src_opts.accept_ctx = NULL;
+}
+
+int gzp_wport_scan_move(gzp_wport_t *w, const gz_source_spec *src, gz_network net)
+{
+#ifdef GZP_HAVE_CURL
+    char addr[GZ_SOURCE_URL_MAX + 16];
+    gz_source_spec next;
+    if (!src || !w->have_master) return -1;
+    if (!w->th_on) return 0;   /* no scan started: nothing follows the chain sources */
+    next = *src;
+    /* the scan ends as at close: no further lookup, the one under way interrupted */
+    pthread_mutex_lock(&w->mu);
+    w->stop = 1;
+    if (w->http_live) gz_http_curl_interrupt((gz_http *)w->http_live, true);
+    if (w->client_live) gzp_chain_client_interrupt((gzp_chain_client_t *)w->client_live, 1);
+    pthread_mutex_unlock(&w->mu);
+    pthread_join(w->th, NULL);
+    w->th_on = 0;
+    gz_source_address(&next, addr, sizeof addr);
+    gzp_log("wallet-scan-moved kind=%s address=%s", gz_source_kind_name(next.kind), addr);
+    return gzp_wport_scan_start_source(w, &next, net, w->gap);
+#else
+    (void)w;
+    (void)src;
+    (void)net;
+    return -1;
+#endif
+}
+
 int gzp_wport_scan_start_source(gzp_wport_t *w, const gz_source_spec *src, gz_network net, uint32_t gap)
 {
 #ifdef GZP_HAVE_CURL
+    char addr[GZ_SOURCE_URL_MAX + 16];
     if (!src) return -1;
+    gz_source_address(src, addr, sizeof addr);
+    gzp_log("wallet-scan-source kind=%s address=%s", gz_source_kind_name(src->kind), addr);
     if (src->kind == GZ_SOURCE_ESPLORA) {
         w->src = *src;   /* kept: the url below points into it */
         return gzp_wport_scan_start(w, w->src.url, gap);

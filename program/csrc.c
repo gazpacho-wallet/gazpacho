@@ -55,6 +55,13 @@ struct gzp_csrc {
     int accept_one;
     int from_settings;
     uint32_t gen;
+    /* waiting (csrc.h), the person's acceptance of the others alone, a confirmed forced swap */
+    int waiting;
+    uint64_t waiting_since;
+    char unreachable[200];
+    uint64_t accepted_at;
+    uint32_t force_gen;    /* the pending set whose swap the person confirmed (pend_gen + 1: none) */
+    int forced;
 };
 
 const char *gzp_src_state_name(int s)
@@ -217,7 +224,8 @@ static int pending_ready(probe_t *p, const gzp_src_status_t *ps, size_t n, const
             return 0;
         }
         if (gz_chain_block_hash(p[i].k.view, told->height, h) != GZ_CHAIN_OK || memcmp(h, told->hash, 32) != 0) {
-            snprintf(why, cap, "%.80s: its block %u is not the one the wallet follows", addr, told->height);
+            snprintf(why, cap, "%.80s: its block %u is not the one the wallet follows (if the sources in use are wrong, "
+                           "you can confirm the change: swap now)", addr, told->height);
             return 0;
         }
     }
@@ -233,6 +241,37 @@ static int status_differs(const gzp_src_status_t *a, const gzp_src_status_t *b, 
         if (memcmp(&x, &y, sizeof x) != 0) return 1;
     }
     return 0;
+}
+
+static int answering(int state) { return state == GZP_SRC_OK || state == GZP_SRC_LAGGING; }
+
+/* Waiting: a set of two operators or more, every source of one operator not answering, a source of another
+ * answering. The addresses of those not answering into names[0..cap). */
+static int set_waiting(const gz_source_spec *src, const gzp_src_status_t *st, size_t n, char *names, size_t cap)
+{
+    int some = 0, gone = 0;
+    size_t used = 0;
+    names[0] = 0;
+    if (gzp_chain_operators(src, n) < 2) return 0;
+    for (size_t i = 0; i < n; i++) {
+        int op_answers = 0;
+        for (size_t j = 0; j < n; j++) {
+            gz_source_spec pair[2];
+            pair[0] = src[i];
+            pair[1] = src[j];
+            if (gzp_chain_operators(pair, 2) == 1 && answering(st[j].state)) op_answers = 1;
+        }
+        if (answering(st[i].state)) some = 1;
+        if (!op_answers) {
+            char addr[GZ_SOURCE_URL_MAX + 16];
+            int k;
+            gone = 1;
+            gz_source_address(&src[i], addr, sizeof addr);
+            k = snprintf(names + used, cap - used, "%s%s", used ? ", " : "", addr);
+            if (k > 0 && (size_t)k < cap - used) used += (size_t)k;
+        }
+    }
+    return some && gone;
 }
 
 static void wait_turn(struct gzp_csrc *cs)
@@ -289,10 +328,27 @@ static void *monitor(void *arg)
         dis = set_read(cs, pa, act, n, st);
         if (n_pend) {
             set_read(cs, pp, pend, n_pend, pst);
-            if (!gzp_chain_told_tip(cs->c, &told))
-                snprintf(why, sizeof why, "the wallet has no tip yet");
-            else
+            pthread_mutex_lock(&cs->mu);
+            int forced = cs->force_gen == pend_gen;
+            pthread_mutex_unlock(&cs->mu);
+            if (forced) {
+                /* the person confirmed the swap without the same-tip rule (rev415a M2): every new source answering */
+                ready = 1;
+                for (size_t i = 0; i < n_pend && ready; i++)
+                    if (!answering(pst[i].state)) {
+                        char addr[GZ_SOURCE_URL_MAX + 16];
+                        gz_source_address(&pend[i], addr, sizeof addr);
+                        snprintf(why, sizeof why, "%.80s: %.110s", addr,
+                                 pst[i].error[0] ? pst[i].error : gzp_src_state_name(pst[i].state));
+                        ready = 0;
+                    }
+                (void)gzp_chain_told_tip(cs->c, &told);
+            } else if (!gzp_chain_told_tip(cs->c, &told)) {
+                snprintf(why, sizeof why, "the wallet has no tip yet: if the sources in use are gone or wrong, you "
+                                          "can confirm the change (swap now)");
+            } else {
                 ready = pending_ready(pp, pst, n_pend, &told, why, sizeof why);
+            }
         }
 
         pthread_mutex_lock(&cs->mu);
@@ -305,6 +361,31 @@ static void *monitor(void *arg)
             memcpy(cs->st, st, n * sizeof *st);
             if (dis && !cs->tips_disagree) gzp_log("chain-sources-disagree by=monitor");
             cs->tips_disagree = dis;
+            {
+                char names[200];
+                int w = set_waiting(act, st, n, names, sizeof names);
+                if (w && (!cs->waiting || strcmp(names, cs->unreachable) != 0)) {
+                    if (!cs->waiting) cs->waiting_since = gzp_wall_ms() / 1000u;
+                    snprintf(cs->unreachable, sizeof cs->unreachable, "%s", names);
+                    gzp_log("chain-waiting on unreachable=\"%s\" accepted=%d", names,
+                            __atomic_load_n(&cs->c->accept_now, __ATOMIC_ACQUIRE));
+                    cs->waiting = 1;
+                    cs->gen++;
+                } else if (!w && cs->waiting) {
+                    gzp_log("chain-waiting off");
+                    cs->waiting = 0;
+                    cs->waiting_since = 0;
+                    cs->unreachable[0] = 0;
+                    cs->gen++;
+                }
+                /* the acceptance ends by itself once every operator answers again (D-chainwire-3, fix round 1) */
+                if (!w && __atomic_load_n(&cs->c->accept_now, __ATOMIC_ACQUIRE)) {
+                    __atomic_store_n(&cs->c->accept_now, 0, __ATOMIC_RELEASE);
+                    cs->accepted_at = 0;
+                    gzp_log("chain-one-source-ended why=back");
+                    cs->gen++;
+                }
+            }
         }
         if (n_pend && pend_gen == cs->pend_gen && set_gen == cs->set_gen) {
             int was = cs->pend_state;
@@ -430,8 +511,10 @@ void gzp_csrc_turn(gzp_chain_t *c)
         pthread_mutex_unlock(&cs->mu);
         return;
     }
-    /* the tip moved since the pending sources were read at it: read again first (the rule is the same tip) */
-    if (!gzp_chain_told_tip(c, &told) || !same_tip(&told, &cs->prepared_tip)) {
+    /* the tip moved since the pending sources were read at it: read again first (the rule is the same tip), unless
+     * the person confirmed the swap without it (rev415a M2) */
+    cs->forced = cs->force_gen == cs->pend_gen;
+    if (!cs->forced && (!gzp_chain_told_tip(c, &told) || !same_tip(&told, &cs->prepared_tip))) {
         cs->poke = 1;
         pthread_cond_broadcast(&cs->cv);
         pthread_mutex_unlock(&cs->mu);
@@ -450,6 +533,18 @@ void gzp_csrc_turn(gzp_chain_t *c)
     pthread_mutex_lock(&cs->mu);
     cs->busy = 0;
     if (rc == 1) {
+        if (cs->forced) gzp_log("chain-swap-forced sources=%zu (confirmed by the person)", n);
+        cs->forced = 0;
+        cs->force_gen = 0;
+        /* a new set: an acceptance of one source while another was unreachable does not carry over */
+        if (__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&c->accept_now, 0, __ATOMIC_RELEASE);
+            cs->accepted_at = 0;
+            gzp_log("chain-one-source-ended why=swap");
+        }
+        cs->waiting = 0;
+        cs->waiting_since = 0;
+        cs->unreachable[0] = 0;
         cs->n = n;
         memcpy(cs->act, src, sizeof src);
         memcpy(cs->st, cs->pst, sizeof cs->st);
@@ -514,6 +609,13 @@ void gzp_csrc_view(gzp_chain_t *c, gzp_csrc_view_t *out)
     out->version = cs->version;
     out->accept_one = cs->accept_one;
     out->from_settings = cs->from_settings;
+    out->operators = gzp_chain_operators(cs->act, cs->n);
+    out->waiting = cs->waiting;
+    out->waiting_since = cs->waiting_since;
+    snprintf(out->unreachable, sizeof out->unreachable, "%s", cs->unreachable);
+    out->accept_now = __atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE);
+    out->accepted_at = out->accept_now ? cs->accepted_at : 0;
+    out->forced = cs->n_pend && cs->force_gen == cs->pend_gen;
     out->gen = cs->gen + (uint32_t)c->dg_state;
     pthread_mutex_unlock(&cs->mu);
 }
@@ -527,7 +629,64 @@ void gzp_csrc_set_meta(gzp_chain_t *c, uint32_t version, int accept_one, int fro
     cs->version = version;
     cs->accept_one = !!accept_one;
     cs->from_settings = !!from_settings;
+    /* the comparing backend of a one-operator set reads it (pchain.c, chain_accepted) */
+    __atomic_store_n(&c->accept_one, cs->accept_one, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&cs->mu);
+}
+
+int gzp_csrc_accept_now(gzp_chain_t *c, const char *confirm_unreachable)
+{
+    struct gzp_csrc *cs = c->cs;
+    int rc = 0;
+    if (!cs) return -1;
+    pthread_mutex_lock(&cs->mu);
+    if (!cs->waiting) {
+        rc = -1;
+    } else if (!confirm_unreachable || strcmp(confirm_unreachable, cs->unreachable) != 0) {
+        rc = -2;
+    } else {
+        if (!__atomic_load_n(&c->accept_now, __ATOMIC_ACQUIRE)) cs->accepted_at = gzp_wall_ms() / 1000u;
+        __atomic_store_n(&c->accept_now, 1, __ATOMIC_RELEASE);
+        gzp_log("chain-one-source-accepted unreachable=\"%s\" limit=\"%s\"", cs->unreachable, GZP_ONE_SOURCE_LIMIT);
+        cs->gen++;
+    }
+    pthread_mutex_unlock(&cs->mu);
+    return rc;
+}
+
+int gzp_csrc_swap_now(gzp_chain_t *c, uint32_t version)
+{
+    struct gzp_csrc *cs = c->cs;
+    int rc = 0;
+    if (!cs) return -1;
+    pthread_mutex_lock(&cs->mu);
+    if (!cs->n_pend) {
+        rc = -1;
+    } else if (version != cs->version) {
+        rc = -2;
+    } else {
+        for (size_t i = 0; i < cs->n_pend && rc == 0; i++)
+            if (!answering(cs->pst[i].state)) rc = -3;
+        if (rc == 0) {
+            cs->force_gen = cs->pend_gen;
+            snprintf(cs->pend_why, sizeof cs->pend_why, "confirmed by you: put in use at the next turn");
+            gzp_log("chain-swap-confirmed sources=%zu", cs->n_pend);
+            cs->gen++;
+            cs->poke = 1;
+            pthread_cond_broadcast(&cs->cv);
+        }
+    }
+    pthread_mutex_unlock(&cs->mu);
+    return rc;
+}
+
+const gz_source_spec *gzp_csrc_scan_source(const gz_source_spec *src, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (src[i].kind == GZ_SOURCE_OWN_NODE) return &src[i];
+    for (size_t i = 0; i < n; i++)
+        if (src[i].kind == GZ_SOURCE_ESPLORA) return &src[i];
+    return n ? &src[0] : NULL;
 }
 
 static int same_set(const gz_source_spec *a, size_t na, const gz_source_spec *b, size_t nb)
@@ -553,6 +712,7 @@ int gzp_csrc_propose(gzp_chain_t *c, const gz_source_spec *src, size_t n)
         cs->prepared = 0;
     }
     cs->pend_gen++;
+    cs->force_gen = 0;   /* a confirmed swap was for the set it replaced */
     if (same_set(src, n, cs->act, cs->n)) {
         cs->n_pend = 0;   /* back to what runs: nothing to change */
         cs->pend_state = GZP_PEND_NONE;

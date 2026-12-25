@@ -133,6 +133,10 @@ extern "C" {
 #define GZ_MULTI_LAG_MAX_BLOCKS 3u
 #define GZ_MULTI_LAG_MAX_MS (30u * 60u * 1000u)
 
+/* What one server may be believed for alone (gz_multi_config.alone). */
+#define GZ_MULTI_ALONE_NOTHING 0u
+#define GZ_MULTI_ALONE_INCLUSION 1u
+
 typedef struct gz_multi_config {
   /* The network every server must be on. Required. */
   gz_network network;
@@ -153,22 +157,39 @@ typedef struct gz_multi_config {
   /* See fee_estimates above. Factor 1..100. */
   uint32_t fee_disagree_factor;
   uint64_t fee_disagree_slack_sat_per_kvb;
-  /* Off by default. When set, an operator ABSENT from a call counts as not
-   * configured for it: the quorum asked of the others is lowered by one for
-   * each absent operator, never below one operator (D-chainwire-3). A server
-   * is absent when it answered GZ_CHAIN_NEEDS_OTHER_SOURCE (it no longer has
-   * what the call needs: a pruned node's old block), or when it has given no
-   * usable reply, only GZ_CHAIN_UNREACHABLE, for absent_after_ms or longer by
-   * the clock above. Nothing else makes a server absent: a malformed reply, a
-   * bad proof, another network or a reply too large still leave the call
-   * without a quorum. Disagreement is never affected: usable replies that
-   * contradict each other are GZ_CHAIN_DISAGREE (or LAG) whatever is absent,
-   * so a source that goes away lets the others go on, and a source that lies
-   * is caught while the others answer. Fee estimates keep the full quorum.
-   * gz_multi_report.quorum_lowered says when an answer rested on fewer
-   * operators than the quorum. */
-  bool absent_lowers_quorum;
-  uint32_t absent_after_ms;
+  /* An operator is ABSENT from a call when every one of its servers
+   * answered GZ_CHAIN_UNREACHABLE or GZ_CHAIN_NEEDS_OTHER_SOURCE (a pruned
+   * node's old block). Nothing else makes it absent: a malformed reply, a bad
+   * proof, another network or a reply too large still leave the call without
+   * a quorum. The quorum is NEVER lowered by itself (fix round 1 of
+   * D-chainwire-3: no automatic drop). When the servers that answered come
+   * from fewer operators than the quorum and every other operator is absent,
+   * the call returns GZ_CHAIN_NEEDS_OTHER_SOURCE ("waiting": the report's
+   * `waiting` is set), never an answer, unless one of the two rules below
+   * lets it stand:
+   *
+   *  - `accepted`, when set and it returns true for the operator count, lets
+   *    the operators that answered stand for the quorum (report
+   *    `quorum_lowered`). The program sets it only after the person accepted
+   *    one source and its limit through an authenticated call, and clears it
+   *    when the absent source answers again (spec/local-api.md 20.3.1).
+   *  - `alone[i]` says what server i may be believed for ALONE. With
+   *    GZ_MULTI_ALONE_INCLUSION a positive claim it can stand behind (a tip
+   *    and its blocks, a block hash, header or summary, a confirmed
+   *    transaction, a confirmed spend, a transaction's bytes, a proof) stands
+   *    when every server that answered has that flag (report
+   *    `proved_alone`). An ABSENCE never does: "not found", "unconfirmed",
+   *    "in the mempool", "unspent" and every output or history list (a list
+   *    says nothing is missing) keep the full quorum. Default
+   *    GZ_MULTI_ALONE_NOTHING (0).
+   *
+   * Disagreement is never affected: usable replies that contradict each
+   * other are GZ_CHAIN_DISAGREE (or LAG) whatever is absent. Fee estimates
+   * keep the full quorum. Broadcasts go to every server, as ever: one that
+   * takes the transaction is enough. */
+  uint8_t alone[GZ_MULTI_MAX_SERVERS];
+  bool (*accepted)(void *accept_ctx, size_t operators);
+  void *accept_ctx;
 } gz_multi_config;
 
 /* quorum 2, tip_slack GZ_MULTI_LAG_MAX_BLOCKS, max_outputs 256, fee ceiling
@@ -234,9 +255,14 @@ typedef struct gz_multi_report {
   gz_multi_answer answers[GZ_MULTI_MAX_SERVERS]; /* in the order given at creation */
   /* The operator each server was counted under. */
   char operators[GZ_MULTI_MAX_SERVERS][GZ_OPERATOR_MAX];
-  /* The answer rested on fewer operators than the quorum because the others
-   * were absent (absent_lowers_quorum). Never set without it. */
+  /* The answer rested on fewer operators than the quorum, the others
+   * absent, because `accepted` said so. */
   bool quorum_lowered;
+  /* The answer rested on servers believed alone for an inclusion (`alone`). */
+  bool proved_alone;
+  /* No answer: too few operators answered and every other one was absent
+   * (the call returned GZ_CHAIN_NEEDS_OTHER_SOURCE). */
+  bool waiting;
 } gz_multi_report;
 
 /*

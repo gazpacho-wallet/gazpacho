@@ -1,16 +1,21 @@
-# Chain sources (D-chainwire-1 to -5): "needs another source" (16) in the watch engine, an absent source in the
-# comparing backend (multi.c, run against chain_test_multi first), and a source's settings (source.c, against
-# chain_test_source first). Each is named beside the assertion that kills it ("Kills NAME").
+# Chain sources (D-chainwire-1 to -5, fix round 1): "needs another source" (16) in the watch engine, the comparing
+# backend's quorum (multi.c, run against chain_test_multi first: no automatic drop, waiting, the person's acceptance,
+# what a source may be believed alone for), a source's settings (source.c) and its credential files
+# (source_cred.c), both against chain_test_source first. Each is named beside the assertion that kills it
+# ("Kills NAME").
 cw-name-16 ## chain.c ## case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "needs-other-source"; ## case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "unknown";
-cw-absent-16 ## multi.c ## if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return true; ## if (0) return true;
-cw-absent-at-once ## multi.c ## return r == GZ_CHAIN_UNREACHABLE && m->bad_seen[i] && now - m->bad_since_ms[i] >= m->cfg.absent_after_ms; ## return r == GZ_CHAIN_UNREACHABLE && m->bad_seen[i];
-cw-absent-late ## multi.c ## now - m->bad_since_ms[i] >= m->cfg.absent_after_ms; ## now - m->bad_since_ms[i] > m->cfg.absent_after_ms;
-cw-absent-off ## multi.c ## if (!m->cfg.absent_lowers_quorum) return have >= m->cfg.quorum; ## if (0) return have >= m->cfg.quorum;
-cw-absent-clear ## multi.c ## if (usable(r)) {\n      m->bad_seen[i] = false; ## if (usable(r)) {\n      ;
-cw-absent-restart ## multi.c ## } else if (r == GZ_CHAIN_UNREACHABLE && !m->bad_seen[i]) { ## } else if (r == GZ_CHAIN_UNREACHABLE) {
-cw-answering-counts ## multi.c ## if (in[i] || !absent(m, i, now)) not_absent[m->op[i]] = true; ## if (in[i]) not_absent[m->op[i]] = true;
-cw-lowered-mark ## multi.c ## m->report.quorum_lowered = true;\n  return true; ## return true;
-cw-fee-full-quorum ## multi.c ## if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));\n\n  /* Every target ## if (!quorum_met(m, in)) return finish(m, no_quorum(m));\n\n  /* Every target
+cw-absent-16 ## multi.c ## return r == GZ_CHAIN_UNREACHABLE || r == GZ_CHAIN_NEEDS_OTHER_SOURCE; ## return r == GZ_CHAIN_UNREACHABLE;
+cw-no-drop ## multi.c ## m->report.waiting = true;\n  return false; ## m->report.waiting = true;\n  return true;
+cw-answering-counts ## multi.c ## if (!answering[m->op[i]] && !absent(m, i)) return false; ## if (0) return false;
+cw-accept ## multi.c ## if (m->cfg.accepted != NULL && m->cfg.accepted(m->cfg.accept_ctx, m->n_ops)) { ## if (m->cfg.accepted != NULL) {
+cw-lowered-mark ## multi.c ## m->report.quorum_lowered = true;\n    return true; ## return true;
+cw-alone-inclusion ## multi.c ## if (in[i] && m->cfg.alone[i] != GZ_MULTI_ALONE_INCLUSION) all = false; ## if (0) all = false;
+cw-alone-mark ## multi.c ## m->report.proved_alone = true;\n      return true; ## return true;
+cw-alone-absence ## multi.c ## if (claim == CLAIM_INCLUSION) { ## if (claim) {
+cw-waiting-16 ## multi.c ## if (m->report.answers[i].result == GZ_CHAIN_NEEDS_OTHER_SOURCE) return GZ_CHAIN_NEEDS_OTHER_SOURCE;\n    return GZ_CHAIN_NO_QUORUM; ## ;\n    return GZ_CHAIN_NO_QUORUM;
+cw-claim-tx ## multi.c ## if (!quorum_met(m, in, n_confirmed != 0 && n_confirmed == n_ok ? CLAIM_INCLUSION : CLAIM_ABSENCE)) ## if (!quorum_met(m, in, CLAIM_INCLUSION)) ## 1
+cw-claim-spend ## multi.c ## if (!quorum_met(m, in, n_confirmed != 0 && n_confirmed == n_ok ? CLAIM_INCLUSION : CLAIM_ABSENCE)) ## if (!quorum_met(m, in, CLAIM_INCLUSION)) ## 2
+cw-fee-full-quorum ## multi.c ## if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m)); ## if (!quorum_met(m, in, CLAIM_INCLUSION)) return finish(m, no_quorum(m));
 cw-w-pending-sources ## watch.c ## ev.sources = GZ_CHAIN_NEEDS_OTHER_SOURCE; ## ev.sources = GZ_CHAIN_OK;
 cw-s-password ## source.c ## } else if (KEY("password") && kind == GZ_SOURCE_OWN_NODE) { ## } else if (0) {
 cw-s-plain ## source.c ## if (!plain(text, n)) return fail( ## if (0) return fail(
@@ -19,8 +24,19 @@ cw-s-user-needs-file ## source.c ## if (user != (o->password_file[0] != 0)) retu
 cw-s-pin-tls ## source.c ## if (kind == GZ_SOURCE_ELECTRUM && o->pinned && !o->tls) ## if (0)
 cw-s-remote-yes ## source.c ## if (vn != 3 || memcmp(v, "yes", 3)) return fail( ## if (0) return fail(
 cw-s-esplora-scheme ## source.c ## if (strncmp(o->url, "https://", 8) != 0 && strncmp(o->url, "http://", 7) != 0) ## if (0)
+cw-s-esplora-at ## source.c ## if (memchr(auth, '@', strcspn(auth, "/")) != NULL) ## if (0)
+cw-s-esplora-query ## source.c ## if (strpbrk(o->url, "?#") != NULL) ## if (0)
+cw-c-format ## source_cred.c ## if (n != sizeof head - 1 + 64 || memcmp(b, head, sizeof head - 1) != 0) return false; ## if (n == 0) return false;
+cw-c-one-line ## source_cred.c ## if (b[i] < ' ' || b[i] > '~') return false; ## if (0) return false;
+cw-c-size ## source_cred.c ## if (st.st_size <= 0 || st.st_size > CRED_READ_MAX) { ## if (st.st_size <= 0) {
+cw-c-mode ## source_cred.c ## if (st.st_mode & 077) { ## if (st.st_mode & 07) {
+cw-c-root ## source_cred.c ## if (!realpath(path, real) || !under_a_root(real, roots, n_roots)) { ## if (!realpath(path, real)) {
+cw-c-nofollow ## source_cred.c ## O_RDONLY | O_NOFOLLOW | O_CLOEXEC ## O_RDONLY | O_CLOEXEC
+cw-c-remote-tls ## source_cred.c ## if (!s->tls)\n      return refuse( ## if (0)\n      return refuse(
 # not listed cw-nobody: if (have == 0) return false; dropped is the same: need is at least 1, so no usable reply is refused below
 # not listed cw-w-header-16: get_header's line naming 16 dropped, the next line (r != OK) returns the same 16; the static check
 #   (chain_results_handled: NOT_FOUND compared, 16 never named) fails on it
 # not listed cw-w-spender-16: the same for check_spender's raw_tx (chain_results_handled fails on it)
+# not listed cw-c-slash: under_a_root's "if (n == 1) continue;" dropped is the same: a real path never has "//" after
+#   the root "/", so "/" never matches below it either (test_credentials still checks "/" is refused)
 # not listed cw-w-hash-16: the same for reorg_check's first block_hash: the next line returns 16 as it is

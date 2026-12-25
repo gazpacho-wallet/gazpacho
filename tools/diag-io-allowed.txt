@@ -79,6 +79,8 @@ ports/chain/ownnode/rpc_curl.c	curl_slist_append	pending-6.3
 ports/chain/ownnode/rpc_curl.c	curl_slist_free_all	pending-6.3
 ports/chain/source_open.c	open	pending-6.3
 ports/chain/source_open.c	read	pending-6.3
+ports/chain/source_cred.c	open	pending-6.3
+ports/chain/source_cred.c	read	pending-6.3
 ports/net/conn.c	accept4	B15b
 ports/net/conn.c	bind	B15b
 ports/net/conn.c	clock_gettime	B15b

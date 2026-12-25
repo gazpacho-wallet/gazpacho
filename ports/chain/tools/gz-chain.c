@@ -72,7 +72,7 @@ static void usage(FILE *to) {
           "                [--electrum HOST:PORT[,tls=on|off][,pin=HEX] [--operator NAME]]...\n"
           "                [--node HOST:PORT,cookie=PATH|user=NAME,password-file=PATH\n"
           "                        [--operator NAME]]...\n"
-          "                [--proxy socks5h://HOST:PORT] COMMAND\n"
+          "                [--bitcoind-datadir DIR] [--proxy socks5h://HOST:PORT] COMMAND\n"
           "\n"
           "commands:\n"
           "  tip                    best block height and hash\n"
@@ -111,7 +111,10 @@ static void usage(FILE *to) {
           "and give it as pin=HEX. A server showing another key than the pin is refused.\n"
           "--node asks your own Bitcoin Core node over its RPC: the cookie file, or a\n"
           "user and a file holding the password (closed to other users). A password is\n"
-          "never given on the command line. Electrum and nodes are refused on mainnet.\n"
+          "never given on the command line. The file must be yours, closed to others,\n"
+          "a cookie of Bitcoin Core's form or one password line, and inside\n"
+          "--bitcoind-datadir DIR or ~/.bitcoin; a node on another machine needs\n"
+          "remote=yes and tls=on. Electrum and nodes are refused on mainnet.\n"
           "Settings are the program's chain source settings (spec/local-api.md 20.3.1).\n"
           "\n"
           "What the verdict means: every server is first checked to be on the network\n"
@@ -128,6 +131,7 @@ typedef struct app {
   uint32_t want_confirmations;
   bool probe; /* package --probe */
   const char *proxy; /* NULL: none */
+  const char *datadir; /* --bitcoind-datadir; NULL: none */
   size_t n;
   const char *urls[GZ_MULTI_MAX_SERVERS];
   const char *operators[GZ_MULTI_MAX_SERVERS]; /* NULL: from the host name */
@@ -641,9 +645,18 @@ static bool electrum_key_ok(app *a, size_t i);
 static int open_source(app *a, size_t i) {
   gz_source_spec *s = &a->specs[i];
   gz_source_options so;
-  char why[200];
+  char why[300], home_btc[512];
+  const char *roots[2];
+  const char *home = getenv("HOME");
+  size_t nr = 0;
   memset(&so, 0, sizeof so);
   so.proxy = a->proxy;
+  /* where the node's cookie or password file may be (gz_source_check_credentials) */
+  if (a->datadir) roots[nr++] = a->datadir;
+  if (home && home[0] == '/' && (size_t)snprintf(home_btc, sizeof home_btc, "%s/.bitcoin", home) < sizeof home_btc)
+    roots[nr++] = home_btc;
+  so.cred_roots = roots;
+  so.n_cred_roots = nr;
   if (a->operators[i] != NULL && s->operator_id[0] == '\0')
     snprintf(s->operator_id, sizeof s->operator_id, "%s", a->operators[i]);
   memset(&a->links[i], 0, sizeof a->links[i]);
@@ -742,6 +755,12 @@ int main(int argc, char **argv) {
       if (a.specs[a.n].operator_id[0] != '\0') a.operators[a.n] = a.specs[a.n].operator_id;
       a.urls[a.n] = a.addrs[a.n];
       a.n++;
+    } else if (strcmp(argv[i], "--bitcoind-datadir") == 0) {
+      if (++i >= argc || argv[i][0] != '/' || a.datadir != NULL) {
+        fprintf(stderr, "gz-chain: --bitcoind-datadir takes an absolute folder, once\n");
+        return 2;
+      }
+      a.datadir = argv[i];
     } else if (strcmp(argv[i], "--proxy") == 0) {
       if (++i >= argc || a.proxy != NULL || argv[i][0] == '\0' ||
           !gz_http_proxy_valid(argv[i])) {

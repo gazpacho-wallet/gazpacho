@@ -23,10 +23,6 @@ typedef struct multi {
   /* the period of lag now running, if any: since when it has been seen */
   bool lag_running;
   uint64_t lag_since_ms;
-  /* absent_lowers_quorum: since when each server has given no usable reply,
-   * only "unreachable" (bad_seen false: it last gave a usable one) */
-  bool bad_seen[GZ_MULTI_MAX_SERVERS];
-  uint64_t bad_since_ms[GZ_MULTI_MAX_SERVERS];
 } multi;
 
 static bool usable(gz_chain_result r) { return r == GZ_CHAIN_OK || r == GZ_CHAIN_NOT_FOUND; }
@@ -84,48 +80,46 @@ static size_t operators_among(const multi *m, const bool *in) {
   return count;
 }
 
-/* absent_lowers_quorum: server i is absent from this call (chain_multi.h). */
-static bool absent(const multi *m, size_t i, uint64_t now) {
+/* Server i answered "unreachable" or "needs another source" (chain_multi.h). */
+static bool absent(const multi *m, size_t i) {
   gz_chain_result r = m->report.answers[i].result;
-  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return true;
-  return r == GZ_CHAIN_UNREACHABLE && m->bad_seen[i] && now - m->bad_since_ms[i] >= m->cfg.absent_after_ms;
+  return r == GZ_CHAIN_UNREACHABLE || r == GZ_CHAIN_NEEDS_OTHER_SOURCE;
 }
+
+/* What the usable replies of a call claim: something there, or something not there. */
+enum { CLAIM_INCLUSION = 1, CLAIM_ABSENCE = 2 };
 
 /*
  * Whether the usable replies marked in `in` come from enough operators: the
- * quorum, or with absent_lowers_quorum the quorum less one for each operator
- * all of whose servers are absent, and at least one (D-chainwire-3). Keeps
- * the record of how long each server has been unreachable.
+ * quorum; or, when every operator that did not answer is absent, the
+ * person's acceptance of one source, or (an inclusion only) servers that may
+ * be believed alone for it. Never lowered by itself (D-chainwire-3, fix round
+ * 1). Sets the report's quorum_lowered, proved_alone or waiting.
  */
-static bool quorum_met(multi *m, const bool *in) {
+static bool quorum_met(multi *m, const bool *in, int claim) {
+  bool answering[GZ_MULTI_MAX_SERVERS] = {false};
   size_t have = operators_among(m, in);
-  if (!m->cfg.absent_lowers_quorum) return have >= m->cfg.quorum;
-  uint64_t now = m->cfg.now_ms(m->cfg.clock_ctx);
-  for (size_t i = 0; i < m->n; i++) {
-    gz_chain_result r = m->report.answers[i].result;
-    if (usable(r)) {
-      m->bad_seen[i] = false;
-    } else if (r == GZ_CHAIN_UNREACHABLE && !m->bad_seen[i]) {
-      m->bad_seen[i] = true;
-      m->bad_since_ms[i] = now;
-    }
-  }
   if (have >= m->cfg.quorum) return true;
   if (have == 0) return false;
-  bool not_absent[GZ_MULTI_MAX_SERVERS] = {false}, seen[GZ_MULTI_MAX_SERVERS] = {false};
   for (size_t i = 0; i < m->n; i++)
-    if (in[i] || !absent(m, i, now)) not_absent[m->op[i]] = true;
-  size_t gone = 0;
-  for (size_t i = 0; i < m->n; i++) {
-    if (seen[m->op[i]]) continue;
-    seen[m->op[i]] = true;
-    if (!not_absent[m->op[i]]) gone++;
+    if (in[i]) answering[m->op[i]] = true;
+  for (size_t i = 0; i < m->n; i++)
+    if (!answering[m->op[i]] && !absent(m, i)) return false; /* it answered otherwise: no quorum */
+  if (m->cfg.accepted != NULL && m->cfg.accepted(m->cfg.accept_ctx, m->n_ops)) {
+    m->report.quorum_lowered = true;
+    return true;
   }
-  size_t need = m->cfg.quorum > gone ? m->cfg.quorum - gone : 1;
-  if (need < 1) need = 1;
-  if (have < need) return false;
-  m->report.quorum_lowered = true;
-  return true;
+  if (claim == CLAIM_INCLUSION) {
+    bool all = true;
+    for (size_t i = 0; i < m->n; i++)
+      if (in[i] && m->cfg.alone[i] != GZ_MULTI_ALONE_INCLUSION) all = false;
+    if (all) {
+      m->report.proved_alone = true;
+      return true;
+    }
+  }
+  m->report.waiting = true;
+  return false;
 }
 
 /*
@@ -135,6 +129,13 @@ static bool quorum_met(multi *m, const bool *in) {
  */
 static gz_chain_result no_quorum(const multi *m) {
   gz_chain_result first = m->report.answers[0].result;
+  /* the others absent, nobody's word enough: waiting. "Needs another source" when an absent server said so (a
+   * pruned node: the other watches may still be answered); no quorum when they are only unreachable, as ever */
+  if (m->report.waiting) {
+    for (size_t i = 0; i < m->n; i++)
+      if (m->report.answers[i].result == GZ_CHAIN_NEEDS_OTHER_SOURCE) return GZ_CHAIN_NEEDS_OTHER_SOURCE;
+    return GZ_CHAIN_NO_QUORUM;
+  }
   if (usable(first)) return GZ_CHAIN_NO_QUORUM;
   for (size_t i = 1; i < m->n; i++) {
     if (m->report.answers[i].result != first) return GZ_CHAIN_NO_QUORUM;
@@ -250,7 +251,7 @@ static gz_chain_result compare_all(multi *m, same_fn same, uint32_t height, heig
     if (height_of != NULL) height = height_of(&m->report.answers[first_ok]);
     return lagging(m, in, has, height) ? GZ_CHAIN_LAG : GZ_CHAIN_DISAGREE;
   }
-  if (!quorum_met(m, in)) return no_quorum(m);
+  if (!quorum_met(m, in, first_ok != m->n ? CLAIM_INCLUSION : CLAIM_ABSENCE)) return no_quorum(m);
   *which = first_ok != m->n ? first_ok : first_missing;
   return m->report.answers[*which].result;
 }
@@ -270,7 +271,7 @@ static gz_chain_result multi_tip(void *ctx, gz_chain_tip *out) {
     in[i] = true;
     if (lowest == m->n || a[i].u.tip.height < a[lowest].u.tip.height) lowest = i;
   }
-  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
+  if (!quorum_met(m, in, CLAIM_INCLUSION)) return finish(m, no_quorum(m));
 
   const gz_chain_tip *low = &a[lowest].u.tip;
   bool all_level = true;
@@ -295,7 +296,8 @@ static gz_chain_result multi_tip(void *ctx, gz_chain_tip *out) {
       in[i] = false; /* could not be compared: counts as no reply */
     }
   }
-  if (!quorum_met(m, in)) return finish(m, GZ_CHAIN_NO_QUORUM);
+  if (!quorum_met(m, in, CLAIM_INCLUSION))
+    return finish(m, m->report.waiting ? no_quorum(m) : GZ_CHAIN_NO_QUORUM);
   if (all_level) lag_over(m); /* every server at one tip: nobody is behind */
   *out = *low;
   return finish(m, GZ_CHAIN_OK);
@@ -391,7 +393,9 @@ static gz_chain_result multi_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN
     }
   }
   if (conflict) return finish(m, GZ_CHAIN_DISAGREE);
-  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
+  /* only "confirmed, the same, everywhere it answered" is an inclusion; unconfirmed or unknown is an absence */
+  if (!quorum_met(m, in, n_confirmed != 0 && n_confirmed == n_ok ? CLAIM_INCLUSION : CLAIM_ABSENCE))
+    return finish(m, no_quorum(m));
 
   if (n_confirmed == 0) {
     /* nothing confirmed anywhere: that much is agreed */
@@ -536,7 +540,8 @@ static gz_chain_result multi_script_outputs(void *ctx, const uint8_t *script, si
     in[i] = true;
     if (first == m->n) first = i;
   }
-  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
+  /* a list says nothing is missing from it: an absence */
+  if (!quorum_met(m, in, CLAIM_ABSENCE)) return finish(m, no_quorum(m));
 
   /* the confirmed outputs must be the same everywhere */
   for (size_t i = 0; i < m->n; i++) {
@@ -591,7 +596,7 @@ static gz_chain_result multi_script_history(void *ctx, const uint8_t *script, si
     in[i] = true;
     if (first == m->n) first = i;
   }
-  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
+  if (!quorum_met(m, in, CLAIM_ABSENCE)) return finish(m, no_quorum(m));
   for (size_t i = 0; i < m->n; i++) {
     if (!in[i]) continue;
     if (a[i].u.history.confirmed_txs != a[first].u.history.confirmed_txs) {
@@ -648,7 +653,9 @@ static gz_chain_result multi_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN]
     }
   }
   if (conflict) return finish(m, GZ_CHAIN_DISAGREE);
-  if (!quorum_met(m, in)) return finish(m, no_quorum(m));
+  /* only a confirmed spend, the same everywhere it answered, is an inclusion; "unspent" is an absence */
+  if (!quorum_met(m, in, n_confirmed != 0 && n_confirmed == n_ok ? CLAIM_INCLUSION : CLAIM_ABSENCE))
+    return finish(m, no_quorum(m));
 
   if (n_confirmed == 0) {
     /* no confirmed spend anywhere: that much is agreed */
@@ -907,7 +914,7 @@ static gz_chain_result multi_fee_estimates(void *ctx, gz_fee_estimates *out) {
     in[i] = true;
     for (size_t k = 0; k < a[i].u.fees.count; k++) targets[n_targets++] = a[i].u.fees.entries[k].target;
   }
-  /* opinions, not facts: the full quorum, absent servers or not (D-chainwire-3) */
+  /* opinions, not facts: the full quorum, absent servers or not, accepted or not (D-chainwire-3) */
   if (operators_among(m, in) < m->cfg.quorum) return finish(m, no_quorum(m));
 
   /* Every target any answering server lists, lowest first. For each, only

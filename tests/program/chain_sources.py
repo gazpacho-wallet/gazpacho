@@ -12,12 +12,19 @@ Electrum server over the same chain (plain TCP on this machine). gazpacho-test r
      holds unconfirmed): the sources disagree (the worker's state and the status monitor's), and the
      confirmation is never told; when it tells the truth again the transaction is confirmed only once the node
      has it too;
-  4. the Electrum server goes away: after the absent time the node alone answers, so the tip and a confirmation
-     are still told (the deadline checks go on); the monitor shows the server unreachable;
+  4. the Electrum server goes away: the person's own node may be believed alone for what it can stand behind
+     (D-chainwire-3, fix round 1: a full node checks every block itself), so the tip and a confirmation are
+     still told at once (the deadline checks go on); the monitor shows the server unreachable and the program
+     "waiting";
+  4b. THE LIE WHILE THE OTHER IS DOWN: the node goes away and the Electrum server, alone, serves a fork whose
+     block confirms a transaction: no automatic drop (H1 of rev415a/b): neither its tip nor its confirmation is
+     told, however long; the program says it is waiting on the node;
   5. a pruned node (no -txindex) asked about a transaction below its prune height answers "needs another
      source" (16): alone, the watch is pending, told so, never "not found" and never fatal; with the Electrum
-     server beside it, the Electrum server's answer is used;
-  6. the cookie's contents appear in no output line.
+     server beside it, still pending: the Electrum server alone is believed for nothing (D-chainwire-13);
+  6. the cookie's contents appear in no output line;
+  7. one source unreachable at the start does not stop the program (rev415a M3): it starts "waiting", tells no
+     tip until one stands, and goes on once the source is back.
 
 The same with a real bitcoind (GZ_BITCOIN_BIN) runs on CI's runners (chain_ownnode_regtest and
 chain_electrum_live cover the backends there); nothing here needs one.
@@ -44,7 +51,6 @@ procs = []
 A = 0x7e57
 TE_WATCH = 0x7e05
 KIND_CONFIRMED, KIND_TIP = 2, 3
-ABSENT_MS = 1500
 
 
 def spend(chain, height, tag):
@@ -60,7 +66,7 @@ def start(name, *sources):
     os.chmod(d, 0o700)
     args = [EXE, "--data-dir", d, "--role", "host", "--name", name, "--no-interface", "--test-regtest",
             "--listen", "127.0.0.1:0", "--chain-poll-ms", "200", "--test-engines", "1", "--test-commands",
-            "--test-chain-absent-ms", str(ABSENT_MS), "--test-chain-monitor-ms", "300"] + list(sources)
+            "--test-chain-monitor-ms", "300", "--bitcoind-datadir", WORK] + list(sources)
     p = Proc(name, args, LOGS, stdin=True)
     procs.append(p)
     return p
@@ -146,14 +152,47 @@ try:
     mk = h.mark()
     el.go_away()
     watch(h, late.txid)
-    time.sleep(ABSENT_MS / 1000.0 + 1.0)
+    time.sleep(1.0)
     chain.mine([late])                      # 124
-    check(saw(h, KIND_TIP, 0, 124, start=mk, timeout=40), "4: the new tip told by the node alone")
+    check(saw(h, KIND_TIP, 0, 124, start=mk, timeout=40), "4: the new tip told by the node alone (its own check)")
     check(saw(h, KIND_CONFIRMED, 1, 124, start=mk, timeout=40), "4: a confirmation told by the node alone")
     check(h.wait_for(r"chain-source-state index=1 state=unreachable", timeout=10, start=mk) is not None,
           "4: the status shows the Electrum server unreachable")
+    check(h.wait_for(r"chain-waiting on unreachable=\"127\.0\.0\.1:%d\"" % el.port, timeout=10, start=mk) is not None,
+          "4: the program says it is waiting on the Electrum server")
     no_trouble(h, "4")
     h.stop()
+
+    # 4b. the lie while the other is down -------------------------------------------------------------------------
+    el.come_back()
+    el_node.chain = chain
+    hb = start("lie", *(NODE + ELEC))
+    check(hb.wait_for(r" ready incarnation=") is not None, "4b: both sources again")
+    tip_before = chain.tip().height
+    lie2 = spend(chain, 6, b"lie2")
+    chain.mempool.append(lie2)
+    mk = hb.mark()
+    watch(hb, lie2.txid)
+    time.sleep(1.5)
+    ns.go_away()                            # the node unreachable
+    forked2 = chain.copy()
+    for k in range(3):
+        forked2.mine([lie2] if k == 0 else [], tag=b"lie2-%d" % k)   # the Electrum server's own three blocks
+    el_node.chain = forked2
+    el.set_mode(None)
+    check(hb.wait_for(r"chain-waiting on unreachable=\"localhost:%d\"" % ns.port, timeout=20, start=mk) is not None,
+          "4b: the program says it is waiting on the node")
+    time.sleep(6.0)
+    told_tip = hb.find(r"node-log test-chain area=0x7e57 kind=%d conf=\d+ height=(%s)" %
+                       (KIND_TIP, "|".join(str(tip_before + k) for k in range(1, 4))), start=mk)[0]
+    told_conf = hb.find(r"node-log test-chain area=0x7e57 kind=%d" % KIND_CONFIRMED, start=mk)[0]
+    check(told_tip is None, "4b: the lone server's tip is never told (the deadline clock stays on the agreed tip)")
+    check(told_conf is None, "4b: the lone server's confirmation is never told")
+    check(hb.count(r"chain-one-source-accepted") == 0, "4b: nothing accepted one source by itself")
+    no_trouble(hb, "4b")
+    hb.stop()
+    ns.come_back()
+    el_node.chain = chain
 
     # 5. a pruned node: "needs another source" (16) -------------------------------------------------------------
     pruned = fc.FakeNode(chain, pruned_below=115, txindex=False)
@@ -176,10 +215,29 @@ try:
     check(p2.wait_for(r" ready incarnation=") is not None, "5: a pruned node beside an Electrum server")
     mk = p2.mark()
     watch(p2, old.txid)
-    check(saw(p2, KIND_CONFIRMED, chain.tip().height - 111 + 1, 111, start=mk, timeout=40),
-          "5: with the Electrum server beside it, the old transaction confirmed, in 111")
+    check(p2.wait_for(r"chain-watch-pending tx=%s result=needs-other-source" % old.txid, timeout=30, start=mk)
+          is not None, "5: with the Electrum server beside it, still pending: the Electrum server alone is not enough")
+    time.sleep(2.0)
+    check(p2.find(r"node-log test-chain area=0x7e57 kind=%d" % KIND_CONFIRMED, start=mk)[0] is None,
+          "5: the Electrum server's word alone confirms nothing")
     no_trouble(p2, "5 both")
     p2.stop()
+
+    # 7. one source unreachable at the start -----------------------------------------------------------------------
+    ns.go_away()
+    p3 = start("late", *(NODE + ELEC))
+    check(p3.wait_for(r"chain-source-not-checked index=0 address=localhost:%d" % ns.port, timeout=30) is not None,
+          "7: the node not checked at the start, named")
+    check(p3.wait_for(r"chain-waiting why=") is not None and p3.wait_for(r" ready incarnation=") is not None,
+          "7: the program started anyway, waiting, no tip told")
+    check(p3.find(r"chain-tip height=")[0] is None, "7: no tip while one source of two is unreachable")
+    mk = p3.mark()
+    ns.come_back()
+    chain.mine()
+    check(p3.wait_for(r"chain-tip height=%d" % chain.tip().height, timeout=40, start=mk) is not None,
+          "7: the node back: the agreed tip told")
+    no_trouble(p3, "7")
+    p3.stop()
 
     # 6. no secret in any line ----------------------------------------------------------------------------------
     secret = open(ns.cookie).read().split(":", 1)[1]

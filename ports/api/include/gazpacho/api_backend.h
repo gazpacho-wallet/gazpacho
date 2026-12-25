@@ -247,8 +247,12 @@ enum gz_api_call_id {
     GZ_API_C_HOST_SETUP_PUT,       /* PUT /host/setup */
     GZ_API_C_SETTINGS_APP_GET,     /* GET /settings/application: wallet_lock_after_idle_s alone (4.10 IL-2) */
     GZ_API_C_SETTINGS_APP_PATCH,   /* PATCH /settings/application: the same field; longer is kind B */
-    GZ_API_C_CONNECTIONS_PATCH,    /* PATCH /settings/connections: the chain sources (20.3, D-chainwire-9); kind B */
-    GZ_API_C_CHAIN_KEY_CONFIRM,    /* POST /settings/connections/chain/key: an Electrum key confirmed (D-chainwire-7) */
+    GZ_API_C_CONNECTIONS_PATCH,    /* PATCH /settings/connections: the chain sources (20.3, D-chainwire-9); kind A */
+    GZ_API_C_CHAIN_KEY_CONFIRM,    /* POST /settings/connections/chain/key: an Electrum key confirmed (D-chainwire-7); kind A */
+    GZ_API_C_CHAIN_ACCEPT_ONE,     /* POST /settings/connections/chain/accept-one-source: the others alone while one
+                                    * source is unreachable (D-chainwire-3, fix round 1); kind A */
+    GZ_API_C_CHAIN_SWAP_NOW,       /* POST /settings/connections/chain/swap-now: the pending sources without the
+                                    * same-tip rule (D-chainwire-6, fix round 1); kind A */
     GZ_API_C_COUNT
 };
 

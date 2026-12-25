@@ -16,7 +16,7 @@
 #include "gazpacho/chain_electrum.h"
 #include "gazpacho/chain_ownnode.h"
 
-#define PASSWORD_MAX 256
+#define PASSWORD_MAX (GZ_SOURCE_PASSWORD_MAX + 3)
 
 static gz_chain_result say(char *why, size_t cap, gz_chain_result r, const char *msg) {
   if (why && cap) snprintf(why, cap, "%s", msg);
@@ -105,7 +105,11 @@ gz_chain_result gz_source_open(const gz_source_spec *s, gz_network network, cons
     gz_ownnode_config cfg;
     gz_rpc_curl_config rc;
     char password[PASSWORD_MAX];
-    gz_rpc_transport *t = calloc(1, sizeof *t);
+    gz_rpc_transport *t;
+    /* where the credentials go, and what the file is, before anything else (H2) */
+    r = gz_source_check_credentials(s, o->cred_roots, o->n_cred_roots, why, cap);
+    if (r != GZ_CHAIN_OK) return r;
+    t = calloc(1, sizeof *t);
     if (!t) return say(why, cap, GZ_CHAIN_NO_MEMORY, "out of memory");
     memset(&rc, 0, sizeof rc);
     if (!gz_rpc_curl_create(t, &rc)) {

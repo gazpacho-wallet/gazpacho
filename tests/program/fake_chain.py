@@ -317,6 +317,13 @@ class NodeServer:
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 outer.requests += 1
+                if outer.gone:                      # gone: the connection closed with no answer
+                    self.close_connection = True
+                    try:
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    return
                 if self.headers.get("Authorization") != want:
                     self.send_response(401)
                     self.send_header("Content-Length", "0")
@@ -348,6 +355,13 @@ class NodeServer:
     def stop(self):
         self.srv.shutdown()
         self.srv.server_close()
+
+    def go_away(self):
+        """Every request from now on is cut off unanswered: the node has gone (its port still open)."""
+        self.gone = True
+
+    def come_back(self):
+        self.gone = False
 
 
 class ElectrumServer(er.Server):

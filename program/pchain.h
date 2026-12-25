@@ -50,8 +50,6 @@
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
-/* D-chainwire-3: a source unreachable this long counts as absent (the comparing backend's absent_after_ms). */
-#define GZP_CHAIN_ABSENT_MS 120000u
 /* How soon the loop turns again while a swap of sources is ready and waits for the old worker to be idle. */
 #define GZP_CHAIN_SWAP_TURN_MS 200
 
@@ -88,9 +86,17 @@ typedef struct {
 
 /* The program's chain settings beyond the sources. */
 typedef struct {
-    /* The comparing backend's absent_after_ms (D-chainwire-3): a source unreachable this long counts as absent
-     * and the other sources answer alone; 0: the default, 120000. */
-    uint32_t absent_ms;
+    /* The folders an own node's credential file may be in (gz_source_check_credentials): --bitcoind-datadir,
+     * ~/.bitcoin, the wallet's chain-credentials folder (spec/local-api.md 20.3.1). */
+    const char *const *cred_roots;
+    size_t n_cred_roots;
+    /* Set by gzp_chain_open_sources: the comparing backend asks it whether one source's word may stand
+     * (gz_multi_config.accepted; D-chainwire-3, fix round 1). */
+    bool (*accepted)(void *ctx, size_t operators);
+    void *accept_ctx;
+    /* The limit of one operator accepted for these sources (the store's, or one source on the command line),
+     * in force from the first tip read (D-chainwire-4). */
+    int accept_one;
     /* How often the sources' status is read (the monitor); 0: the default, 15000. */
     uint32_t monitor_ms;
     /* The own node's history floor (the wallet's birthday height); 0: from block 0. */
@@ -164,7 +170,26 @@ typedef struct {
     pthread_mutex_t tip_mu;
     int have_tip_mu;
     gzp_csrc_t *cs;     /* the sources' status, the settings store, a swap (csrc.c); NULL without a chain */
+    /* D-chainwire-3, fix round 1: whether one operator's word may stand. Written by the loop and the monitor,
+     * read by the worker (atomics). accept_one: the person accepted one source for a set of one operator
+     * (D-chainwire-4, saved with the set); accept_now: the person accepted, while a source of a set of two
+     * operators or more was unreachable, that the other answer alone until it is back (not saved). */
+    int accept_one;
+    int accept_now;
+    /* After a swap of sources: the new set (main.c moves the wallet scan to it; rev415b M-1). */
+    void (*on_swap)(void *ctx, const gz_source_spec *src, size_t n);
+    void *on_swap_ctx;
 } gzp_chain_t;
+
+/* What a source of this kind may be believed for alone, the other operators absent (gz_multi_config.alone): the
+ * person's own node, a full node that checks every block itself, for what it can stand behind (an inclusion);
+ * an Esplora or an Electrum server for nothing (on signet and testnet a lone server can serve headers of its own
+ * making, so an Electrum proof against them proves nothing; D-chainwire-13). */
+uint8_t gzp_chain_alone_for(gz_source_kind kind);
+/* The number of operators of a set, as the comparing backend counts them: each source's operator name, or else
+ * its host by gz_operator_from_host (every name of this machine one operator); every source from the settings
+ * has the operator `you` (20.3). */
+size_t gzp_chain_operators(const gz_source_spec *src, size_t n);
 
 /* No chain (--no-chain): every action is written to the output and dropped. */
 void gzp_chain_none(gzp_chain_t *c, gz_network network);
@@ -177,10 +202,12 @@ void gzp_chain_none(gzp_chain_t *c, gz_network network);
 int gzp_chain_open(gzp_chain_t *c, const char *const *urls, const char *const *operators, size_t n,
                    gz_network network, uint32_t poll_ms, const gzp_chain_limits_t *lim);
 /* The same for sources of any kind (D-chainwire-5): Esplora servers, Electrum-protocol servers, the person's own
- * node; one, or two or more of different operators, compared (the comparing backend with absent_lowers_quorum,
- * D-chainwire-3). Each source's block 0 is checked against `network` and mainnet is refused for every kind; an
- * Electrum server over TLS must have a confirmed key (pin=, D-chainwire-7): one without is refused here with the
- * key it showed, for the person to check and confirm. Starts the sources' monitor (csrc.h). */
+ * node; one, or two or more compared (the comparing backend: never one operator's word alone unless the person
+ * accepted it, or the person's own node for an inclusion, D-chainwire-3). Each source's block 0 is checked against
+ * `network` and mainnet is refused for every kind. An Electrum server over TLS is used only with a confirmed key
+ * (pin=, D-chainwire-7): without one it is refused, its key named for the person to check. A source that cannot
+ * be reached or shows a key not confirmed does not stop the start while another one answers: the program starts
+ * "waiting" (rev415a M3); a source on another network does. Starts the sources' monitor (csrc.h). */
 int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, gz_network network, uint32_t poll_ms,
                            const gzp_chain_limits_t *lim, const gzp_chain_opts_t *opts);
 
