@@ -372,6 +372,53 @@ static void test_sv_evidence_once(void)
     h_free(&h);
 }
 
+/* excused_before (review A of PR 52, H1): participant j's reason 3 was excused already in another round of the
+ * same scope, held in full or kept compactly, under the same contribution key. Each case on its own, against
+ * the host's round r: another round (or kept entry) of the scope with j's key excused: 1; with j's key in it
+ * but another participant excused, or of another scope, or unused: 0. */
+static void test_sv_excused_before(void)
+{
+    harness_t h;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    gz_sign_t *e = h.p[0].e;
+    gz_sign_round_t *r = round_of(&h, 0), *o = NULL;
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++)
+        if (e->rounds[i].state == GZ_SIGN_ROUND_FREE) { o = &e->rounds[i]; break; }
+    CHECK(r && o && r->def.n_participants == 4 && gz_pset_empty(&r->excused));
+    int k = -1;
+    for (int i = 0; i < GZ_SIGN_MAX_KEPT; i++)
+        if (!e->kept[i].used) { k = i; break; }
+    CHECK(k >= 0);
+    if (r && o && k >= 0) {
+        gz_sign_kept_t *kp = &e->kept[k];
+        CHECK(excused_before(e, r, 1) == 0);
+        /* another round of the scope (Failed), participant 1 excused: 1; participant 2 excused instead: 0 */
+        o->def = r->def; o->state = GZ_SIGN_ROUND_FAILED; o->id[0] = (uint8_t)(r->id[0] ^ 1);
+        o->excused = gz_pset_one(1);
+        CHECK(excused_before(e, r, 1) == 1);                             /* Kills core/signing/signing.c:2654 return 1;->return 0; */
+        CHECK(excused_before(e, r, 2) == 0);                             /* Kills core/signing/signing.c:2654 &&->|| */
+        o->def.outer_digest[0] ^= 1;                                     /* another scope */
+        CHECK(excused_before(e, r, 1) == 0);                             /* Kills core/signing/signing.c:2652 \|\|->&& */
+        memset(o, 0, sizeof *o);
+        /* a kept entry of the scope, participant 1 excused: 1; participant 2 excused instead: 0 */
+        memset(kp, 0, sizeof *kp);
+        kp->used = 1; kp->n_participants = r->def.n_participants;
+        memcpy(kp->scope, r->def.outer_digest, 32);
+        for (int q = 0; q < r->def.n_participants; q++) memcpy(kp->ckeys[q], r->def.participants[q].contribution_key, 33);
+        kp->excused = gz_pset_one(1);
+        CHECK(excused_before(e, r, 1) == 1);                             /* Kills core/signing/signing.c:2658 !(?=[a-z(])-> */ /* Kills core/signing/signing.c:2660 return 1;->return 0; */
+        CHECK(excused_before(e, r, 2) == 0);                             /* Kills core/signing/signing.c:2660 &&->|| */
+        kp->scope[0] ^= 1;                                               /* another scope */
+        CHECK(excused_before(e, r, 1) == 0);                             /* Kills core/signing/signing.c:2658 \|\|->&& */
+        kp->scope[0] ^= 1;
+        kp->used = 0;                                                    /* unused */
+        CHECK(excused_before(e, r, 1) == 0);
+        memset(kp, 0, sizeof *kp);
+    }
+    h_free(&h);
+}
+
 /* An error leaves the action list exactly as it was: a member's start that must answer a round restarted in
  * its nonce step (an abort, RULE:RESTART_ANSWERS_ABORT) into a list with no room; the host's member_left
  * that fails the round into the same. */
@@ -518,6 +565,7 @@ static void test_wb_survivors(void)
     test_sv_build_inputs();
     test_sv_round_id_spent();
     test_sv_evidence_once();
+    test_sv_excused_before();
     test_sv_error_keeps_list();
     test_sv_definition();
     test_sv_needs_tick();
