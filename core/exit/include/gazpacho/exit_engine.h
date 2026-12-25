@@ -580,6 +580,7 @@ void gz_xe_set_fee_cap(gz_xe_t *x, uint64_t cap);
 #define GZ_XE_REFUSED_PROFILE   5   /* a host plan whose profile is not INTERIM (`payout_tree`) */
 #define GZ_XE_REFUSED_NOT_HELD  6   /* release: not started, ended, or an outpoint not held */
 #define GZ_XE_REFUSED_PAYOUTS   7   /* payouts: not the member plan's path, or already held; a new plan (set_plan, begin) not the held payouts' path */
+#define GZ_XE_REFUSED_FAMILY    8   /* payouts: the register this build compiled does not admit AX-9, the distribution the set holds (spec/safety-rule.md 3b) */
 
 /* Save the plan when the factory goes live, and again whenever it changes
  * before the exit starts (journal.md 9.1): appends the save of exit_plan;
@@ -719,7 +720,9 @@ typedef enum {
     GZ_XE_HELD_ARGUMENT,             /* NULL, or a member out of range */
     GZ_XE_HELD_PATH,                 /* not exactly the payouts of the member's path (or a buffer short) */
     GZ_XE_HELD_BAD_TX,               /* a payout's bytes are not the payout's (gz_payout_tx) */
-    GZ_XE_HELD_BAD_SIGNATURE         /* the verifier refused a payout or the leaf transaction */
+    GZ_XE_HELD_BAD_SIGNATURE,        /* the verifier refused a payout or the leaf transaction */
+    GZ_XE_HELD_FAMILY                /* spec/safety-rule.md 3b: the register this build compiled does not admit the
+                                      * distribution (AX-9); nothing is made */
 } gz_xe_held_err_t;
 
 /* Build the record's contents for member `own` of the design-2 tree `t`,
@@ -729,6 +732,13 @@ typedef enum {
  * ps's order, each with its final signature payout_sigs[j] (j its index in
  * ps) checked by `verify` against the output it spends; and its leaf
  * transaction with leaf_sig. Nothing else is accepted. */
+/* spec/safety-rule.md 3b and 3b.1 (review b H-1): 1 when the register this build compiled admits every family a
+ * held set carries: the payouts (AX-5), the distribution (AX-9) and the leaf transaction (AX-8). Each entry point
+ * of a held set asks it first: gz_xe_held_make (GZ_XE_HELD_FAMILY), gz_xe_set_payouts (GZ_XE_REFUSED_FAMILY),
+ * gz_xe_load of payouts_held (GZ_ERR_VERSION: another build's record, nothing of it acted on) and the locked
+ * watcher's bundle, gz_xb_entry (GZ_XB_FAMILY). */
+int gz_xe_held_admitted(void);
+
 gz_xe_held_err_t gz_xe_held_make(const uint8_t scope[32], const gz_tree_t *t, const gz_payouts_t *ps,
                                  const uint8_t (*scripts)[34], uint32_t own, const uint8_t (*payout_sigs)[64],
                                  const uint8_t leaf_sig[64],

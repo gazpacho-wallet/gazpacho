@@ -15,6 +15,7 @@
  * for byte. */
 #include "internal.h"
 #include "gazpacho/lobby.h"
+#include "gazpacho/autospend.h"
 
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
@@ -125,6 +126,7 @@ int sg_rebuild(gz_signer_t *sg, const sg_inputs_t *r, uint8_t profile)
 
 int sg_def_build(gz_signer_t *sg, const sg_inputs_t *r, int d2)
 {
+    GZ_AX_LABEL(DISTRIBUTION);   /* spec/safety-rule.md 3b.1: AX-9, an item of every design-2 round (round_open admits it) */
     const gz_tree_proposal_t *p = &r->m.p;
     const gz_tree_t *t = &sg->work;
     const gz_payouts_t *ps = d2 ? &sg->hold_pay : NULL;

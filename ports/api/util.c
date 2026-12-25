@@ -263,6 +263,8 @@ static const char *const ERRORS[][2] = {
         {"signing_now", "This cannot change during signing."},
         {"chain_in_doubt", "The chain view is in doubt."},
         {"wallet_restoring", "The wallet is waiting for current data after a restore."},
+        {"conditions_not_met", "This lobby does not fit your conditions."},
+        {"fits_only_now", "This lobby fits your conditions only at its current values."},
 };
 
 const char *gz_error_message(const char *code)
