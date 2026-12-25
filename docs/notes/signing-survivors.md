@@ -24,17 +24,19 @@ None of the nightly's `signing.c` survivors (the summary's 96, or all 129) lies 
 - **equivalent**: no input can tell the mutant from the original. A one-line proof is given.
 - **memory-only** (D-sigsurv-3): the mutant reads or writes one entry past a count (or past an array at its ceiling) and changes no outcome. The entry past the count is zero, because definitions and tables are cleared before use, and the loop body skips a zero entry. Only ASan or valgrind sees it, and the mutation build runs neither. These are not claimed equivalent.
 - **open**: not yet classified. Most are `delete` mutants of wipes and defence-in-depth checks, plus the 2026-12-18-only survivors (older code, to be rerun on main).
-- No survivor so far is dead code. No survivor so far shows a defect.
+- **unreachable**: the line checks a library result that fails only on arguments the engine never passes. Keep it: the checklist requires checking the library's results.
+- **dead code**: the mutated value is never read. A follow-up can delete it.
+- No survivor so far shows a defect.
 
 A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form for these names yet (D-sigsurv-1), so the proofs live here, and no runner reads this file.
 
 ## Totals
 
-412 survivors on main; equivalent 28, killed 48, memory-only 41, open 293, unreachable 2
+416 survivors on main; dead-code 2, equivalent 32, killed 67, memory-only 44, open 269, unreachable 2
 
 ## Still to run
 
-- 925 of the 955 mutants no night ran have not been run on main yet (this job ran 30).
+- 908 of the 955 mutants no night ran have not been run on main yet (this job ran 47).
 - 185 of the 185 survivors seen only on 2026-12-18 (older code) have not been rerun on main yet; until then they are listed above as survivors.
 - Both lists go to GitHub's runners with `tools/signing-mutants.py mutants --names FILE` (D-sigsurv-6).
 
@@ -55,7 +57,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 9 | signing.c:358 | `return 0;` → `return 1;` | signed_by | 12-18 | killed | test_signing_wb test_sv_signed_envelope: a message without record 240 is signed by no one |
 | 10 | signing.c:385 | `return 0;` → `return 1;` | sign_env | 12-21,12-24 | killed | test_signing_wb test_sv_signed_envelope: no key from the hook: no signature, nothing to send |
 | 11 | signing.c:401 | `return 0;` → `return 1;` | msg_end_signed | 12-18 | killed | test_signing_wb test_sv_signed_envelope: a message the writer could not hold: nothing to send |
-| 12 | signing.c:419 | `>=` → `>` | gz_sign_item_set_tx | 12-21,12-24 | open |  |
+| 12 | signing.c:419 | `>=` → `>` | gz_sign_item_set_tx | 12-21,12-24 | killed | test_signing_wb test_sv_round_id_spent: gz_sign_item_set_tx refuses an index past the items, nothing written |
 | 13 | signing.c:422 | delete statement | gz_sign_item_set_tx | 12-18 | open |  |
 | 14 | signing.c:423 | delete statement | gz_sign_item_set_tx | 12-18 | open |  |
 | 15 | signing.c:453 | `\|\|` → `&&` | check_def | 12-21,12-24 | killed | test_signing_wb test_sv_definition: 1 and 0 participants refused before the position is set |
@@ -68,12 +70,12 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 22 | signing.c:527 | `<` → `<=` | check_def | 12-18 | open |  |
 | 23 | signing.c:528 | `\|\|` → `&&` | check_def | 12-21 | equivalent | differs only for j == i with item i's own txid as what it spends, which is impossible (a txid hashes the outpoint it spends) |
 | 24 | signing.c:542 | `\|\|` → `&&` | check_def | 12-18 | open |  |
-| 25 | signing.c:567 | delete statement | hash_items | 12-21,12-24 | open |  |
+| 25 | signing.c:567 | delete statement | hash_items | 12-21,12-24 | killed | test_signing_wb test_sv_round_id_spent: an item that does not parse hashes the zero outpoint, not the item before it's |
 | 26 | signing.c:630 | `>` → `>=` | keep_clock | 12-18 | open |  |
 | 27 | signing.c:630 | `&&` → `\|\|` | keep_clock | 12-18 | open |  |
 | 28 | signing.c:632 | delete statement | keep_clock | 12-18 | open |  |
 | 29 | signing.c:633 | `>` → `>=` | keep_clock | 12-18 | open |  |
-| 30 | signing.c:650 | delete statement | filter_positions | 12-21,12-24 | open |  |
+| 30 | signing.c:650 | delete statement | filter_positions | 12-21,12-24 | equivalent | `(void)e;` only marks a parameter used: deleting it changes no code the compiler emits |
 | 31 | signing.c:652 | `<` → `<=` | filter_positions | 12-21,12-24 | memory-only | reads one filter position past the K computed (pos[K]); more bits only, never a false "unknown" |
 | 32 | signing.c:659 | `<` → `<=` | known_exactly | 12-18 | open |  |
 | 33 | signing.c:660 | `<` → `<=` | known_exactly | 12-18 | open |  |
@@ -82,8 +84,8 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 36 | signing.c:727 | `\|\|` → `&&` | port_open | 12-21,12-24 | open |  |
 | 37 | signing.c:743 | `<` → `<=` | keep_exposed_state | 12-18 | open |  |
 | 38 | signing.c:753 | `<` → `<=` | exposed_of | 12-18 | open |  |
-| 39 | signing.c:770 | delete statement | drop_exposure | 12-21,12-24 | open |  |
-| 40 | signing.c:771 | delete statement | drop_exposure | 12-18,12-21,12-24 | open |  |
+| 39 | signing.c:770 | delete statement | drop_exposure | 12-21,12-24 | equivalent | add_exposure rewrites every field of the record (funding txid, vout, tree digest) when it takes the emptied place; nothing reads past the count |
+| 40 | signing.c:771 | delete statement | drop_exposure | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_exposure_place: a new exposure entry carries no stale save-at-resume mark |
 | 41 | signing.c:777 | `<` → `<=` | evicted | 12-18,12-21,12-24 | memory-only | one entry past n_exposures: zeroed (drop_exposure, init) so skipped; past the array at the ceiling |
 | 42 | signing.c:778 | `&&` → `\|\|` | evicted | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_evicted: only a settled entry of another round is evicted |
 | 43 | signing.c:790 | `<` → `<=` | keep_round | 12-18 | open |  |
@@ -111,7 +113,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 65 | signing.c:943 | `<` → `<=` | unresolved | 12-18 | open |  |
 | 66 | signing.c:957 | `<` → `<=` | nonce_deadline | 12-21 | equivalent | t == 1 is set to 1 |
 | 67 | signing.c:959 | `>` → `>=` | nonce_deadline | 12-18,12-21,12-24 | equivalent | t == 0xffffffff is returned as 0xffffffff either way |
-| 68 | signing.c:965 | delete statement | link_to | 12-18,12-21,12-24 | open |  |
+| 68 | signing.c:965 | delete statement | link_to | 12-18,12-21,12-24 | memory-only | leaves the stack link's local key unset (an uninitialised read, MSan's to see); the slot holds this party's key from the previous send of the same frame, so every action matches |
 | 69 | signing.c:978 | `<` → `<=` | shares_input | 12-18 | open |  |
 | 70 | signing.c:979 | `<` → `<=` | shares_input | 12-18 | open |  |
 | 71 | signing.c:1025 | `<` → `<=` | h11_refuses | 12-18,12-21,12-24 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
@@ -120,15 +122,15 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 74 | signing.c:1070 | `<` → `<=` | lobby_abandoned | 12-21 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
 | 75 | signing.c:1075 | `<` → `<=` | lobby_abandoned | 12-18,12-21,12-24 | memory-only | one entry past n_exposures: zeroed, not Abandoned, skipped; past the array at the ceiling |
 | 76 | signing.c:1116 | delete statement | load_round | 12-18,12-21,12-24 | open |  |
-| 77 | signing.c:1155 | `==` → `!=` | load_round | 12-18,12-21,12-24 | open |  |
-| 78 | signing.c:1155 | delete statement | load_round | 12-18 | open |  |
-| 79 | signing.c:1156 | delete statement | load_round | 12-18 | open |  |
-| 80 | signing.c:1157 | delete statement | load_round | 12-18 | open |  |
+| 77 | signing.c:1155 | `==` → `!=` | load_round | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_build_inputs: the build hook gets this party's factory key at a proposal, none at a replay |
+| 78 | signing.c:1155 | delete statement | load_round | 12-18 | killed | test_signing_wb test_sv_build_inputs: the build hook gets this party's factory key at a proposal |
+| 79 | signing.c:1156 | delete statement | load_round | 12-18 | killed | test_signing_wb test_sv_build_inputs: the build hook gets every exposure record held |
+| 80 | signing.c:1157 | delete statement | load_round | 12-18 | killed | test_signing_wb test_sv_build_inputs: the build hook gets the unresolved rounds' outpoints |
 | 81 | signing.c:1158 | `&&` → `\|\|` | load_round | 12-18 | open |  |
 | 82 | signing.c:1162 | `<` → `<=` | load_round | 12-18 | open |  |
-| 83 | signing.c:1166 | `==` → `!=` | load_round | 12-21,12-24 | open |  |
-| 84 | signing.c:1166 | `&&` → `\|\|` | load_round | 12-18,12-21,12-24 | open |  |
-| 85 | signing.c:1166 | remove `!` | load_round | 12-18,12-21,12-24 | open |  |
+| 83 | signing.c:1166 | `==` → `!=` | load_round | 12-21,12-24 | killed | test_close_round test_prior_list_active: an Active attempt with partials out is handed to the builder |
+| 84 | signing.c:1166 | `&&` → `\|\|` | load_round | 12-18,12-21,12-24 | killed | test_close_round test_prior_list_active: an attempt in its nonce step is not handed over |
+| 85 | signing.c:1166 | remove `!` | load_round | 12-18,12-21,12-24 | killed | test_close_round test_prior_list_active: an Active attempt with partials out is handed to the builder |
 | 86 | signing.c:1169 | `<` → `<=` | load_round | 12-18 | open |  |
 | 87 | signing.c:1172 | `\|\|` → `&&` | load_round | 12-18 | open |  |
 | 88 | signing.c:1173 | `&&` → `\|\|` | load_round | 12-18 | open |  |
@@ -169,8 +171,8 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 123 | signing.c:1710 | delete statement | send_abort_for | 12-18 | open |  |
 | 124 | signing.c:1727 | delete statement | member_answer_known | 12-18,12-21,12-24 | open |  |
 | 125 | signing.c:1756 | `\|\|` → `&&` | member_propose | 12-21,12-24 | open |  |
-| 126 | signing.c:1757 | remove `!` | member_propose | 12-18,12-21,12-24 | open |  |
-| 127 | signing.c:1758 | delete statement | member_propose | 12-18,12-21 | open |  |
+| 126 | signing.c:1757 | remove `!` | member_propose | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_evidence_once: other proposal bytes under the host's signature are counted as evidence |
+| 127 | signing.c:1758 | delete statement | member_propose | 12-18,12-21 | killed | test_signing_wb test_sv_evidence_once: the evidence is counted once |
 | 128 | signing.c:1782 | delete statement | member_propose | 12-21 | open |  |
 | 129 | signing.c:1788 | delete statement | member_propose | 12-18,12-21 | open |  |
 | 130 | signing.c:1809 | `<` → `<=` | member_propose | 12-18 | open |  |
@@ -191,7 +193,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 145 | signing.c:2007 | `<` → `<=` | check_result | 12-18 | open |  |
 | 146 | signing.c:2032 | `>=` → `>` | save_signed | 12-18,12-21,12-24 | equivalent | a member's own items (r->me >= 1) are never at position 0; the host counts every item |
 | 147 | signing.c:2048 | `<` → `<=` | member_result | 12-18,12-21,12-24 | memory-only | tier_state[n_tiers] is 0 (not Done), so the branch is not taken; past the array at the ceiling |
-| 148 | signing.c:2048 | `>` → `>=` | member_result | 12-18,12-21,12-24 | open |  |
+| 148 | signing.c:2048 | `>` → `>=` | member_result | 12-18,12-21,12-24 | equivalent | r->tier == t would need tier_state[t] both DONE and NONCES |
 | 149 | signing.c:2049 | `&&` → `\|\|` | member_result | 12-18 | open |  |
 | 150 | signing.c:2058 | `>` → `>=` | member_result | 12-18 | open |  |
 | 151 | signing.c:2102 | delete statement | member_refuse_ack | 12-18,12-21 | open |  |
@@ -203,7 +205,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 157 | signing.c:2190 | `<` → `<=` | member_complete | 12-18,12-21 | open |  |
 | 158 | signing.c:2270 | `\|\|` → `&&` | member_message | 12-18,12-21,12-24 | open |  |
 | 159 | signing.c:2290 | `<=` → `<` | member_message | 12-18,12-21 | open |  |
-| 160 | signing.c:2292 | delete statement | member_message | 12-18,12-21,12-24 | open |  |
+| 160 | signing.c:2292 | delete statement | member_message | 12-18,12-21,12-24 | equivalent | the deleted break falls through into `default: break;`, which does nothing more |
 | 161 | signing.c:2308 | delete statement | host_begin_tier | 12-18 | open |  |
 | 162 | signing.c:2319 | `<` → `<=` | members_missing | 12-18 | open |  |
 | 163 | signing.c:2323 | `<` → `<=` | members_missing | 12-18,12-21 | memory-only | signers[n_signers] is 0 (the host), never counted; past the array at the ceiling |
@@ -216,18 +218,18 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 170 | signing.c:2512 | `<` → `<=` | exact_items | 12-18,12-21,12-24 | memory-only | one item past n_items: zero, pos_of refuses it; past the array at the ceiling |
 | 171 | signing.c:2513 | `<` → `<=` | exact_items | 12-18,12-21,12-24 | equivalent | exact_items is for member j >= 1, never at position 0 |
 | 172 | signing.c:2525 | `<` → `<=` | early_nonces | 12-18 | open |  |
-| 173 | signing.c:2564 | `return 0;` → `return 1;` | host_nonces_complete | 12-18,12-21 | open |  |
+| 173 | signing.c:2564 | `return 0;` → `return 1;` | host_nonces_complete | 12-18,12-21 | dead-code | host_nonces_complete's result is read by no one (both callers, 2482 and 2559, cast it to void); a follow-up can make it void |
 | 174 | signing.c:2569 | `<` → `<=` | host_nonces_complete | 12-18 | open |  |
-| 175 | signing.c:2570 | `return 1;` → `return 0;` | host_nonces_complete | 12-18 | open |  |
+| 175 | signing.c:2570 | `return 1;` → `return 0;` | host_nonces_complete | 12-18 | dead-code | as 2564: the result is never read |
 | 176 | signing.c:2635 | `<` → `<=` | holds_nonces_of | 12-18,12-21,12-24 | memory-only | one item past n_items: zero, skipped; past the array at the ceiling |
 | 177 | signing.c:2637 | `<` → `<=` | holds_nonces_of | 12-18 | open |  |
-| 178 | signing.c:2652 | `\|\|` → `&&` | excused_before | 12-18 | open |  |
-| 179 | signing.c:2653 | `<` → `<=` | excused_before | 12-18 | open |  |
-| 180 | signing.c:2654 | `&&` → `\|\|` | excused_before | 12-18,12-21 | open |  |
-| 181 | signing.c:2658 | `\|\|` → `&&` | excused_before | 12-18,12-21,12-24 | open |  |
-| 182 | signing.c:2658 | remove `!` | excused_before | 12-18,12-21,12-24 | open |  |
+| 178 | signing.c:2652 | `\|\|` → `&&` | excused_before | 12-18 | killed | test_signing_wb test_sv_excused_before: the round's own excusal is not one before |
+| 179 | signing.c:2653 | `<` → `<=` | excused_before | 12-18 | memory-only | one participant past the count of another round: its key is zero and its excused bit unset, so it never matches; past the array at the ceiling |
+| 180 | signing.c:2654 | `&&` → `\|\|` | excused_before | 12-18,12-21 | killed | test_signing_wb test_sv_excused_before: another participant excused in a round of the scope does not count |
+| 181 | signing.c:2658 | `\|\|` → `&&` | excused_before | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_excused_before: a kept entry of another scope does not count |
+| 182 | signing.c:2658 | remove `!` | excused_before | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_excused_before: a kept entry of the scope with the key excused counts |
 | 183 | signing.c:2659 | `<` → `<=` | excused_before | 12-18,12-21 | memory-only | one participant past the count: zero key, never excused; past the array at the ceiling |
-| 184 | signing.c:2660 | `&&` → `\|\|` | excused_before | 12-18 | open |  |
+| 184 | signing.c:2660 | `&&` → `\|\|` | excused_before | 12-18 | killed | test_signing_wb test_sv_excused_before: another participant excused in a kept entry of the scope does not count |
 | 185 | signing.c:2675 | `<` → `<=` | abort_blame | 12-18 | open |  |
 | 186 | signing.c:2683 | `&&` → `\|\|` | abort_blame | 12-18,12-21,12-24 | open |  |
 | 187 | signing.c:2720 | `\|\|` → `&&` | host_message | 12-18 | open |  |
@@ -247,7 +249,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 201 | signing.c:2826 | `\|\|` → `&&` | host_begin | 12-18,12-21,12-24 | open |  |
 | 202 | signing.c:2840 | delete statement | host_begin | 12-18 | open |  |
 | 203 | signing.c:2844 | `\|\|` → `&&` | host_begin | 12-18,12-21,12-24 | open |  |
-| 204 | signing.c:2846 | `<` → `<=` | host_begin | 12-18,12-21 | open |  |
+| 204 | signing.c:2846 | `<` → `<=` | host_begin | 12-18,12-21 | killed | test_signing_wb test_sv_nonces_due_one_tick: nonces due in exactly one tick begin |
 | 205 | signing.c:2869 | delete statement | host_begin | 12-18,12-21 | open |  |
 | 206 | signing.c:2877 | delete statement | host_begin | 12-18 | open |  |
 | 207 | signing.c:2881 | delete statement | host_begin | 12-18,12-21 | open |  |
@@ -406,53 +408,57 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 360 | sign_tx.c:110 | `<` → `<=` | gz_sign_tx_parse | 12-18,12-21 | equivalent | exactly 4 bytes left = the sequence and nothing after: the output count's varint refuses at line 113 either way |
 | 361 | sign_tx.c:116 | `<` → `<=` | gz_sign_tx_parse | 12-18,12-21 | equivalent | exactly 8 bytes left = an amount and no script length: varint refuses at line 118 either way |
 | 362 | sign_tx.c:118 | `>` → `>=` | gz_sign_tx_parse | 12-18,12-21,12-24 | equivalent | a script taking every byte left leaves no lock time: refused at line 128 (or 116/123) either way |
-| 363 | sign_tx.c:124 | `>` → `>=` | gz_sign_tx_parse | 12-18 | open |  |
-| 364 | sign_tx.c:124 | `\|\|` → `&&` | gz_sign_tx_parse | 12-18 | open |  |
-| 365 | sign_tx.c:197 | `\|\|` → `&&` | gz_sign_tx_verify | 12-18 | open |  |
-| 366 | sign_tx.c:197 | `return 0;` → `return 1;` | gz_sign_tx_verify | 12-18 | open |  |
-| 367 | sign_tx.c:207 | `>=` → `>` | gz_sign_tx_output | 12-18,12-21 | equivalent | at == outputs_end leaves 0 < 9 bytes: the second clause refuses the same calls |
-| 368 | sign_tx.c:207 | `<` → `<=` | gz_sign_tx_output | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: last output of an empty script (9 bytes) is read |
-| 369 | sign_tx.c:207 | `\|\|` → `&&` | gz_sign_tx_output | 12-18,12-21,12-24 | equivalent | on a parsed transaction at only lands on output boundaries, the last being outputs_end, where both clauses hold |
-| 370 | sign_tx.c:209 | `<` → `<=` | gz_sign_tx_output | 12-18,12-21 | memory-only | adds byte 8 shifted by 64 (undefined; gcc folds it to 0); the exact-amount check in test_tx_reader_survivors stands; UBSan-only |
-| 371 | sign_tx.c:227 | `<` → `<=` | tx_scan | 12-18 | open |  |
-| 372 | sign_tx.c:227 | `>` → `>=` | tx_scan | 12-18 | open |  |
-| 373 | sign_tx.c:227 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: 100,001-byte transaction refused, 100,000 read |
-| 374 | sign_tx.c:227 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: a witness-serialised funding transaction is refused |
-| 375 | sign_tx.c:228 | `>` → `>=` | tx_scan | 12-18,12-21,12-24 | equivalent | n == len inputs cannot fit (each input is at least 41 bytes): refused at line 230 either way |
-| 376 | sign_tx.c:228 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal input count refused |
-| 377 | sign_tx.c:233 | `>` → `>=` | tx_scan | 12-18 | open |  |
-| 378 | sign_tx.c:233 | `\|\|` → `&&` | tx_scan | 12-18 | open |  |
-| 379 | sign_tx.c:233 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
-| 380 | sign_tx.c:234 | delete statement | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: an input with a script (legacy spend) read past whole |
-| 381 | sign_tx.c:235 | `<` → `<=` | tx_scan | 12-18,12-21,12-24 | equivalent | exactly 4 bytes left = the sequence and nothing after: refused at line 230 or 238 either way |
-| 382 | sign_tx.c:235 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: cut after an input's script refused |
-| 383 | sign_tx.c:241 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
-| 384 | sign_tx.c:242 | `<` → `<=` | tx_scan | 12-18 | open |  |
-| 385 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | open |  |
-| 386 | sign_tx.c:244 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal script length refused |
-| 387 | sign_tx.c:244 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: non-minimal / overlong script length refused |
-| 388 | sign_tx.c:307 | `<` → `<=` | gz_sign_decode | 12-18,12-21 | memory-only | copies item[n] (NULL below 256; past the array at 256) into entry[n], which no reader reads (m->n bounds them) |
-| 389 | sign_tx.c:311 | `==` → `!=` | gz_sign_decode | 12-18,12-21,12-24 | equivalent | gz_rmsg_partial_sigs_decode and gz_rmsg_tier_result_decode are the same function (list68, round_msg.c:411-412) |
-| 390 | round_msg.c:31 | `return 0;` → `return 1;` | gz_rmsg_header | 12-18,12-21 | killed | test_round_msg test_codec_survivors: header writer one byte short returns 0 |
-| 391 | round_msg.c:62 | `<=` → `<` | bigsize_read | 12-18 | open |  |
-| 392 | round_msg.c:73 | delete statement | bigsize_put | 12-18 | open |  |
-| 393 | round_msg.c:82 | `<=` → `<` | gz_rmsg_reserve | 12-18 | open |  |
-| 394 | round_msg.c:85 | `<` → `<=` | gz_rmsg_reserve | 12-18,12-21 | killed | test_round_msg test_codec_survivors: empty record filling the room exactly fits |
-| 395 | round_msg.c:191 | `return 0;` → `return 1;` | distribution_ok | 12-18 | open |  |
-| 396 | round_msg.c:197 | `>` → `>=` | distribution_ok | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: encoder refuses a distribution with no output |
-| 397 | round_msg.c:259 | delete statement | gz_rmsg_propose_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: decoded proposal carries the distribution (p.distribution) |
-| 398 | round_msg.c:260 | delete statement | gz_rmsg_propose_decode | 12-18,12-21 | equivalent | m (and so m->p) is zeroed at round_msg.c:205 before any field is set |
-| 399 | round_msg.c:293 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 400 | round_msg.c:293 | `return 0;` → `return 1;` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 401 | round_msg.c:297 | `>` → `>=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: 1,000 close amounts encode, 1,001 do not |
-| 402 | round_msg.c:297 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: zero close amounts refused |
-| 403 | round_msg.c:298 | `>` → `>=` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 404 | round_msg.c:298 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 405 | round_msg.c:301 | `>` → `>=` | gz_rmsg_propose_encode | 12-21,12-24 | equivalent | n_slot_kinds > 1000 is dominated by n_slot_kinds > GZ_RMSG_MAX_PARTICIPANTS - 1 = 64 on line 300 (a redundant clause) |
-| 406 | round_msg.c:322 | `<` → `<=` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 407 | round_msg.c:327 | `<` → `<=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | memory-only | writes tiers[4n..4n+3] (past the array only at n = 8), never encoded (the record takes 4n bytes) |
-| 408 | round_msg.c:366 | delete statement | gz_rmsg_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: a refused round_nonces leaves an empty view |
-| 409 | round_msg.c:387 | `>` → `>=` | gz_rmsg_all_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: an item of 1,001 signers is read |
-| 410 | round_msg.c:387 | `\|\|` → `&&` | gz_rmsg_all_nonces_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: a last item of no signers is refused |
-| 411 | round_msg.c:434 | delete statement | gz_rmsg_ack_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: round_ack view keeps nothing of an earlier factory_funded |
-| 412 | round_msg.c:474 | `>` → `>=` | gz_rmsg_abort_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: '~' (0x7e) is printable, 0x7f is not |
+| 363 | sign_tx.c:123 | `\|\|` → `&&` | gz_sign_tx_parse | here | killed | test_round_msg test_tx_reader_survivors: a witness count other than 1 is refused |
+| 364 | sign_tx.c:124 | `>` → `>=` | gz_sign_tx_parse | 12-18 | open |  |
+| 365 | sign_tx.c:124 | `\|\|` → `&&` | gz_sign_tx_parse | 12-18 | open |  |
+| 366 | sign_tx.c:159 | `<` → `<=` | gz_sign_tx_sighash | here | memory-only | writes amt[8], one byte past the 8-byte amount (with a shift by 64, undefined); sha_amounts hashes amt's 8 bytes only, so no digest changes; visible to ASan/UBSan only |
+| 367 | sign_tx.c:196 | `\|\|` → `&&` | gz_sign_tx_verify | here | open |  |
+| 368 | sign_tx.c:197 | `\|\|` → `&&` | gz_sign_tx_verify | 12-18 | open |  |
+| 369 | sign_tx.c:197 | `return 0;` → `return 1;` | gz_sign_tx_verify | 12-18 | open |  |
+| 370 | sign_tx.c:207 | `>=` → `>` | gz_sign_tx_output | 12-18,12-21 | equivalent | at == outputs_end leaves 0 < 9 bytes: the second clause refuses the same calls |
+| 371 | sign_tx.c:207 | `<` → `<=` | gz_sign_tx_output | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: last output of an empty script (9 bytes) is read |
+| 372 | sign_tx.c:207 | `\|\|` → `&&` | gz_sign_tx_output | 12-18,12-21,12-24 | equivalent | on a parsed transaction at only lands on output boundaries, the last being outputs_end, where both clauses hold |
+| 373 | sign_tx.c:209 | `<` → `<=` | gz_sign_tx_output | 12-18,12-21 | memory-only | adds byte 8 shifted by 64 (undefined; gcc folds it to 0); the exact-amount check in test_tx_reader_survivors stands; UBSan-only |
+| 374 | sign_tx.c:211 | `\|\|` → `&&` | gz_sign_tx_output | here | open |  |
+| 375 | sign_tx.c:227 | `<` → `<=` | tx_scan | 12-18 | open |  |
+| 376 | sign_tx.c:227 | `>` → `>=` | tx_scan | 12-18 | open |  |
+| 377 | sign_tx.c:227 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: 100,001-byte transaction refused, 100,000 read |
+| 378 | sign_tx.c:227 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: a witness-serialised funding transaction is refused |
+| 379 | sign_tx.c:228 | `>` → `>=` | tx_scan | 12-18,12-21,12-24 | equivalent | n == len inputs cannot fit (each input is at least 41 bytes): refused at line 230 either way |
+| 380 | sign_tx.c:228 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal input count refused |
+| 381 | sign_tx.c:233 | `>` → `>=` | tx_scan | 12-18 | open |  |
+| 382 | sign_tx.c:233 | `\|\|` → `&&` | tx_scan | 12-18 | open |  |
+| 383 | sign_tx.c:233 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
+| 384 | sign_tx.c:234 | delete statement | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: an input with a script (legacy spend) read past whole |
+| 385 | sign_tx.c:235 | `<` → `<=` | tx_scan | 12-18,12-21,12-24 | equivalent | exactly 4 bytes left = the sequence and nothing after: refused at line 230 or 238 either way |
+| 386 | sign_tx.c:235 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: cut after an input's script refused |
+| 387 | sign_tx.c:241 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
+| 388 | sign_tx.c:242 | `<` → `<=` | tx_scan | 12-18 | open |  |
+| 389 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | open |  |
+| 390 | sign_tx.c:244 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal script length refused |
+| 391 | sign_tx.c:244 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: non-minimal / overlong script length refused |
+| 392 | sign_tx.c:307 | `<` → `<=` | gz_sign_decode | 12-18,12-21 | memory-only | copies item[n] (NULL below 256; past the array at 256) into entry[n], which no reader reads (m->n bounds them) |
+| 393 | sign_tx.c:311 | `==` → `!=` | gz_sign_decode | 12-18,12-21,12-24 | equivalent | gz_rmsg_partial_sigs_decode and gz_rmsg_tier_result_decode are the same function (list68, round_msg.c:411-412) |
+| 394 | round_msg.c:31 | `return 0;` → `return 1;` | gz_rmsg_header | 12-18,12-21 | killed | test_round_msg test_codec_survivors: header writer one byte short returns 0 |
+| 395 | round_msg.c:62 | `<=` → `<` | bigsize_read | 12-18 | open |  |
+| 396 | round_msg.c:73 | delete statement | bigsize_put | 12-18 | open |  |
+| 397 | round_msg.c:82 | `<=` → `<` | gz_rmsg_reserve | 12-18 | open |  |
+| 398 | round_msg.c:85 | `<` → `<=` | gz_rmsg_reserve | 12-18,12-21 | killed | test_round_msg test_codec_survivors: empty record filling the room exactly fits |
+| 399 | round_msg.c:191 | `return 0;` → `return 1;` | distribution_ok | 12-18 | open |  |
+| 400 | round_msg.c:197 | `>` → `>=` | distribution_ok | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: encoder refuses a distribution with no output |
+| 401 | round_msg.c:259 | delete statement | gz_rmsg_propose_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: decoded proposal carries the distribution (p.distribution) |
+| 402 | round_msg.c:260 | delete statement | gz_rmsg_propose_decode | 12-18,12-21 | equivalent | m (and so m->p) is zeroed at round_msg.c:205 before any field is set |
+| 403 | round_msg.c:293 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 404 | round_msg.c:293 | `return 0;` → `return 1;` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 405 | round_msg.c:297 | `>` → `>=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: 1,000 close amounts encode, 1,001 do not |
+| 406 | round_msg.c:297 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: zero close amounts refused |
+| 407 | round_msg.c:298 | `>` → `>=` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 408 | round_msg.c:298 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 409 | round_msg.c:301 | `>` → `>=` | gz_rmsg_propose_encode | 12-21,12-24 | equivalent | n_slot_kinds > 1000 is dominated by n_slot_kinds > GZ_RMSG_MAX_PARTICIPANTS - 1 = 64 on line 300 (a redundant clause) |
+| 410 | round_msg.c:322 | `<` → `<=` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 411 | round_msg.c:327 | `<` → `<=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | memory-only | writes tiers[4n..4n+3] (past the array only at n = 8), never encoded (the record takes 4n bytes) |
+| 412 | round_msg.c:366 | delete statement | gz_rmsg_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: a refused round_nonces leaves an empty view |
+| 413 | round_msg.c:387 | `>` → `>=` | gz_rmsg_all_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: an item of 1,001 signers is read |
+| 414 | round_msg.c:387 | `\|\|` → `&&` | gz_rmsg_all_nonces_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: a last item of no signers is refused |
+| 415 | round_msg.c:434 | delete statement | gz_rmsg_ack_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: round_ack view keeps nothing of an earlier factory_funded |
+| 416 | round_msg.c:474 | `>` → `>=` | gz_rmsg_abort_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: '~' (0x7e) is printable, 0x7f is not |
