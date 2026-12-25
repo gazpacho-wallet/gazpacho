@@ -396,6 +396,10 @@ typedef struct {
         uint32_t conf;
     } lv_out[CHP_LV_OUTS];
     uint32_t lv_n_out;
+    gz_lv_saved_t lv_saved;         /* what the journal holds of lv's durable part (chan_spend field 10) */
+    uint8_t lv_sync;                /* this run: the chain view has answered the channel output's watch (a spend
+                                     * report, or WATCH_SYNCED), and has not since put it off or failed it */
+    uint8_t lv_reported;            /* this run: it reported the channel output spent (before its WATCH_SYNCED) */
     uint64_t lv_line;               /* the last chan-leave line's hash: logged again only when it changes */
     /* test builds only (CHP_CMD_LEAVE): the towers the channel's blobs were given to (the tower ledger comes
      * with SL2-B7), the watch disarmed, the stand-in plan's E and the payout that applies */

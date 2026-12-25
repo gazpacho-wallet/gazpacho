@@ -702,6 +702,13 @@ static void hold(void)
             m->type = GZ_CHE_MSG_CLOSE;
             CHECK(gz_che_recv(S.host.e, m, o) == GZ_CHE_OK);                       /* Kills ch-close-waits-reest. */
             CHECK(S.host.e->p.stopped == 1 && S.host.e->p.reest == 0 && o->n >= 1 && o->act[0].kind == GZ_CHE_ACT_SAVE);
+            /* a member waiting for the host's channel_reestablish does not take the host's close_request ahead
+             * of it: the numbers are compared first (rev421b L-1). Kills ch-close-reest-member. */
+            sim_free(&S);
+            start(0, 0);
+            CHECK(gz_che_reconnect(S.member.e, o) == GZ_CHE_OK && S.member.e->p.reest == 1);
+            m->type = GZ_CHE_MSG_CLOSE;
+            CHECK(gz_che_recv(S.member.e, m, o) == GZ_CHE_E_STATE && !S.member.e->p.stopped && S.member.e->p.reest == 1);
         }
         free(o);
         free(m);

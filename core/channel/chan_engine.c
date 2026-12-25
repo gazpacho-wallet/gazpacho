@@ -1695,9 +1695,13 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
         return GZ_CHE_OK;
     }
     if (e->p.failed || e->p.stopped) return GZ_CHE_E_STATE;
-    /* between our channel_reestablish and theirs, only theirs; and close_request, which a wallet that stopped
-     * the channel (its own request, CH-21; a restore, D12) sends with no channel_reestablish */
-    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH && m->type != GZ_CHE_MSG_CLOSE) return GZ_CHE_E_STATE;   /* RULE-CH:CLOSE_WITHOUT_REEST */
+    /* between our channel_reestablish and theirs, only theirs; and, for a HOST, close_request, which a wallet
+     * that stopped the channel (its own request, CH-21; a restore, D12) sends with no channel_reestablish. A
+     * member still waits for the host's re-establishment first (rev421b L-1). The host that takes it has NOT
+     * compared its numbers with the member's: it stops, and before it publishes or forces on that request it
+     * MUST pass gz_pay_may_publish / gz_pay_may_force (safety-rule.md H22; rev421a M-5) */
+    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH &&
+        !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;   /* RULE-CH:CLOSE_WITHOUT_REEST */
     switch (m->type) {
     case GZ_CHE_MSG_OPEN: r = recv_open(e, m, out); break;
     case GZ_CHE_MSG_READY: r = recv_ready(e, m, out); break;

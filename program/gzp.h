@@ -152,6 +152,8 @@ typedef struct {
                                     * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
     int test_pay_live;             /* every channel a design-2 factory's past the gate: payments run (rev206b M-2) */
+    int test_watch_hand;           /* with it: a channel's funding watch is answered only by the test's chain lines */
+    unsigned test_crash_before_record; /* exit when a batch holding a record of this type is about to be saved */
     int test_whole_snapshots;      /* snapshots written whole, as before journal step 1 (T1.2, T1.4) */
     int test_layout_skew;          /* GZ_TEST_SKEW_*: write and expect snapshots as another build would (T1.6) */
     int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */

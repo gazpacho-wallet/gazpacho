@@ -675,6 +675,49 @@ static void test_member_refuses(void)
     free_all();
 }
 
+/* ---- 2b. CH-21, CCL-4 (docs/SLICE-3-PLAN.md 7.2): a member whose channel in the factory holds a saved
+ * close request answers the close check "not ready" (its channel is not quiet), approved or not; without
+ * the request the same member answers ready. Kills lv-glue-close-not-on-closing. ---------------------- */
+
+static void test_member_closing_refuses(void)
+{
+    for (int closing = 0; closing < 2; closing++) {
+        world();
+        for (uint32_t i = 0; i < NP; i++) party(i);
+        start_all();
+        for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+        {
+            /* member 2's channel part, with one member channel of this factory: its close request saved or not */
+            gz_node_t *n = H[2].n;
+            chp_t *p = &((sg_mem_t *)SIGN_MEM[2])->chan;
+            memset(p, 0, sizeof *p);
+            p->ch[0].used = 1;
+            p->ch[0].role = GZ_CH_SIDE_MEMBER;
+            memcpy(p->ch[0].scope, SCOPE, 32);
+            p->ch[0].lv.q.saved = (uint8_t)closing;
+            n->chp = p;
+            n->chp_on = 1;
+            CHECK(gz_chp_closing(n, SCOPE) == closing);
+        }
+        size_t m0 = h_mark(&H[0]);
+        CHECK(close_cmd() == GZ_OK);
+        pump();
+        H[2].n->chp_on = 0;
+        H[2].n->chp = NULL;
+        if (closing) {
+            CHECK(h_said(&H[0], m0, "close-not-ready scope=5c5c5c5c member=2"));
+            CHECK(h_said(&H[0], m0, "close-not-ready-reason scope=5c5c5c5c reason=1"));   /* the channel not quiet */
+            CHECK(h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=1"));
+            CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 0);
+            CHECK(NBC == 0);
+        } else {
+            CHECK(!h_said(&H[0], m0, "close-not-ready scope=5c5c5c5c member=2"));
+            CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 1);
+        }
+        free_all();
+    }
+}
+
 /* ---- 3. a 1-sat amount for member 1: every member refuses, nothing is signed ---------------------- */
 
 static void test_underpay_refused(void)
@@ -2005,6 +2048,7 @@ int main(void)
     Q = calloc(QMAX, sizeof *Q);
     test_all_sign();
     test_member_refuses();
+    test_member_closing_refuses();
     test_resend_to_unanswered_only();
     test_underpay_refused();
     test_host_refuses_own();

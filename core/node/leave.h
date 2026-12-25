@@ -71,10 +71,27 @@ typedef struct {
     uint8_t freeze_on;         /* a person's request is in its pre-freeze */
     uint64_t freeze_ms;        /* the monotonic clock when it began */
     uint8_t sent_on_link;      /* the request went out on the present connection */
+    /* What spent the channel output. sp, sp_txid, sp_height and breach_seen are DURABLE: the caller saves them
+     * (gz_lv_saved_t) in the step that first learns each change, before anything that step sends, and gives
+     * them back at a start (gz_lv_restore) before any payment can be offered or taken. */
     uint8_t sp;                /* gz_lv_spender_t */
-    uint32_t sp_conf;          /* its confirmations, 0 in a mempool */
+    uint32_t sp_conf;          /* its confirmations at the chain view's last report, 0 in a mempool (after a start:
+                                * 1 for a confirmed spender until the view reports again: never buried by a record) */
+    uint32_t sp_height;        /* the height of its block: the tip at the report less its confirmations plus 1;
+                                * 0 unconfirmed or unknown. The depth NOW is tip - sp_height + 1 (rev421a H-2) */
     uint8_t sp_txid[32];
+    uint8_t breach_seen;       /* a revoked host commitment was once reported as the spender, at any depth: no
+                                * credit on this channel again, whatever the chain view says later */
 } gz_lv_t;
+
+/* The durable part of gz_lv_t, as the journal holds it (chan_spend field 10). */
+#define GZ_LV_SAVED_LEN 38u
+typedef struct {
+    uint8_t sp;                /* gz_lv_spender_t */
+    uint8_t breach_seen;
+    uint32_t sp_height;
+    uint8_t sp_txid[32];
+} gz_lv_saved_t;
 
 /* The member's own facts about the channel, now. */
 typedef struct {
@@ -97,7 +114,11 @@ typedef struct {
     uint8_t close_held;        /* a cooperative close holds its partial signature */
     uint8_t live;              /* the connection to the host is established and authenticated */
     /* the watch */
-    uint8_t armed;             /* the penalty file durably holds the latest revocation and the watcher watches */
+    uint8_t armed;             /* the penalty file durably holds the latest revocation, the watcher watches the
+                                * channel output, AND the chain view has answered that watch in this run: a watch
+                                * asked for and not yet answered is not armed (rev421a H-1, rev421b H-1) */
+    uint8_t on_chain;          /* the journal's mark (chan_spend): the channel output was once reported spent by a
+                                * commitment of the channel. Never credited again (CLOSED) */
     uint32_t interval, bury;   /* watch_interval and B */
     uint32_t A;                /* the plan's confirmation allowance */
     uint32_t B, M_host;        /* and what host_force_by needs besides */
@@ -124,7 +145,10 @@ typedef enum {
 } gz_lv_ask_t;
 
 /* The person (origin GZ_XQ_PERSON), a restore or a failed channel asks. On
- * every answer but ACCEPT, WAIT and HELD the channel is given back. */
+ * every answer but ACCEPT, WAIT and HELD the channel is given back. The
+ * origin saved is never the person's for a restored wallet (GZ_XQ_RESTORED,
+ * whoever asks: CN-9, a stale commitment must not be offered as "leave
+ * now") nor for a failed channel (GZ_XQ_FAILED). */
 gz_lv_ask_t gz_lv_ask(gz_lv_t *lv, const gz_lv_facts_t *f, uint8_t origin);
 
 /* The pre-freeze is on and its request not yet saved: ask again
@@ -156,11 +180,30 @@ void gz_lv_link_down(gz_lv_t *lv);
 gz_xq_end_t gz_lv_spent(gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_spender_t by, uint32_t conf,
                         const uint8_t txid[32]);
 
+/* The durable part, for the journal: out (GZ_LV_SAVED_LEN bytes) as it
+ * stands now. The caller saves it whenever it differs from what the journal
+ * holds (gz_lv_saved_differs), in the same step, ahead of every send. */
+void gz_lv_saved(const gz_lv_t *lv, gz_lv_saved_t *s);
+int gz_lv_saved_differs(const gz_lv_t *lv, const gz_lv_saved_t *s);
+size_t gz_lv_saved_encode(const gz_lv_saved_t *s, uint8_t out[GZ_LV_SAVED_LEN]);
+int gz_lv_saved_decode(const uint8_t *b, size_t len, gz_lv_saved_t *s);
+
+/* At a start, from the journal, before the channel takes any message: what
+ * spent the channel output when the wallet last ran. A confirmed spender
+ * comes back as confirmed once (never buried by a record alone); the chain
+ * view's reports of this run then stand. The request's end is this run's and
+ * is classified again at the view's next report. */
+void gz_lv_restore(gz_lv_t *lv, const gz_lv_saved_t *s);
+
 /* ---- the watch duty and the credit ---- */
 
 /* May the member be credited on this channel now? gz_xd_credit's answer,
- * with the payment being offered counted as an update under way, and
- * GZ_XD_CREDIT_CLOSED once a close or move of the factory is confirmed. */
+ * with the payment being offered counted as an update under way;
+ * GZ_XD_CREDIT_BREACH for good once a revoked commitment was seen spending
+ * the channel output (breach_seen), GZ_XD_CREDIT_CLOSED once a close or
+ * move of the factory is confirmed or the journal's on-chain mark is set,
+ * GZ_XD_CREDIT_RESTORED for a restored wallet and GZ_XD_CREDIT_CLOSING with
+ * the request saved. */
 gz_xd_credit_t gz_lv_credit(const gz_lv_t *lv, const gz_lv_facts_t *f);
 
 /* What the channel engine is told to hold back now (its environment's
@@ -185,6 +228,7 @@ typedef struct {
     /* the request */
     uint8_t request;           /* GZ_LV_REQ_* */
     uint8_t ended_how;         /* a gz_xq_end_t once ended */
+    uint8_t origin;            /* the saved request's gz_xq_origin_t (a restored wallet's is never the person's) */
     uint32_t t_req, t_sent;
     uint32_t answer_due;       /* close_answer_due; 0 before the first send */
     gz_xq_offer_t offer;       /* close_unanswered: raised, leave_now, wait, the two amounts */

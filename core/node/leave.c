@@ -103,6 +103,11 @@ gz_lv_ask_t gz_lv_ask(gz_lv_t *lv, const gz_lv_facts_t *f, uint8_t origin)
     gz_lv_ask_t a;
     int no_plan;
     if (!lv || !f || origin > GZ_XQ_FAILED) return GZ_LV_ASK_BAD;
+    /* Whoever asks, a restored wallet's request is a restored one (waiting only, never "leave now": CN-9), and a
+     * failed channel's a failed one: the origin saved is never taken from the caller alone (rev421a M-1,
+     * rev421b M-3, audit fab-s3 #398 L4) */
+    if (f->restored) origin = GZ_XQ_RESTORED;                                           /* RULE-NODE:LV_ORIGIN_RESTORED */
+    else if (f->failed) origin = GZ_XQ_FAILED;                                          /* RULE-NODE:LV_ORIGIN_FAILED */
     lv_consts(f, &k);
     if (lv->q.ended) {
         lv_give_back(lv);
@@ -192,13 +197,6 @@ void gz_lv_link_down(gz_lv_t *lv)
 
 /* ---- the channel output's spend ---- */
 
-static void lv_reopen(gz_lv_t *lv)
-{
-    lv->q.ended = 0;
-    lv->q.end = 0;
-    lv->q.end_height = 0;
-}
-
 gz_xq_end_t gz_lv_spent(gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_spender_t by, uint32_t conf,
                         const uint8_t txid[32])
 {
@@ -212,10 +210,14 @@ gz_xq_end_t gz_lv_spent(gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_spender_t by,
          * output unspent again, the same spender back to no confirmation, or another spender confirmed in its
          * place (a reorganisation). */
         if (by != GZ_LV_SP_NONE && !same && conf == 0) return (gz_xq_end_t)lv->q.end;   /* RULE-NODE:LV_FIRST_ANSWER_STANDS */
-        if (by == GZ_LV_SP_NONE || conf == 0 || !same) lv_reopen(lv);                   /* RULE-NODE:LV_REORG_REOPENS */
+        if (by == GZ_LV_SP_NONE || conf == 0 || !same) gz_xq_reopen(&lv->q);                   /* RULE-NODE:LV_REORG_REOPENS */
     }
     lv->sp = (uint8_t)by;
     lv->sp_conf = by == GZ_LV_SP_NONE ? 0 : conf;
+    /* its block's height, kept so the depth can be told at every later tip: the view reports a spender only to
+     * the watch's depth and then says nothing more (rev421a H-2) */
+    lv->sp_height = (by == GZ_LV_SP_NONE || conf == 0 || f->tip == 0 || conf > f->tip) ? 0 : f->tip - conf + 1u;   /* RULE-NODE:LV_SPENDER_HEIGHT */
+    if (by == GZ_LV_SP_HOST_REVOKED) lv->breach_seen = 1;                               /* RULE-NODE:LV_BREACH_SEEN */
     if (by == GZ_LV_SP_NONE) {
         memset(lv->sp_txid, 0, 32);
         return lv->q.ended ? (gz_xq_end_t)lv->q.end : GZ_XQ_END_OPEN;
@@ -251,7 +253,75 @@ gz_xq_end_t gz_lv_spent(gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_spender_t by,
     return gz_xq_spent(&lv->q, &s, f->tip);
 }
 
+/* ---- what the journal keeps of it ---- */
+
+void gz_lv_saved(const gz_lv_t *lv, gz_lv_saved_t *s)
+{
+    if (!s) return;
+    memset(s, 0, sizeof *s);
+    if (!lv) return;
+    s->sp = lv->sp;
+    s->breach_seen = lv->breach_seen ? 1 : 0;
+    s->sp_height = lv->sp_height;
+    memcpy(s->sp_txid, lv->sp_txid, 32);
+}
+
+int gz_lv_saved_differs(const gz_lv_t *lv, const gz_lv_saved_t *s)
+{
+    gz_lv_saved_t now;
+    if (!lv || !s) return 1;
+    gz_lv_saved(lv, &now);
+    return now.sp != s->sp || now.breach_seen != s->breach_seen || now.sp_height != s->sp_height ||
+           memcmp(now.sp_txid, s->sp_txid, 32) != 0;                                    /* RULE-NODE:LV_SAVED_DIFFERS */
+}
+
+size_t gz_lv_saved_encode(const gz_lv_saved_t *s, uint8_t out[GZ_LV_SAVED_LEN])
+{
+    if (!s || !out) return 0;
+    out[0] = s->sp;
+    out[1] = s->breach_seen;
+    out[2] = (uint8_t)(s->sp_height >> 24); out[3] = (uint8_t)(s->sp_height >> 16);
+    out[4] = (uint8_t)(s->sp_height >> 8); out[5] = (uint8_t)s->sp_height;
+    memcpy(out + 6, s->sp_txid, 32);
+    return GZ_LV_SAVED_LEN;
+}
+
+int gz_lv_saved_decode(const uint8_t *b, size_t len, gz_lv_saved_t *s)
+{
+    static const uint8_t zero[32] = {0};
+    if (!b || !s || len != GZ_LV_SAVED_LEN) return 0;
+    if (b[0] > GZ_LV_SP_OTHER || b[1] > 1) return 0;
+    memset(s, 0, sizeof *s);
+    s->sp = b[0];
+    s->breach_seen = b[1];
+    s->sp_height = ((uint32_t)b[2] << 24) | ((uint32_t)b[3] << 16) | ((uint32_t)b[4] << 8) | b[5];
+    memcpy(s->sp_txid, b + 6, 32);
+    /* no spender: no txid and no height; a revoked spender is a breach seen */
+    if (s->sp == GZ_LV_SP_NONE && (s->sp_height || memcmp(s->sp_txid, zero, 32) != 0)) return 0;
+    if (s->sp == GZ_LV_SP_HOST_REVOKED && !s->breach_seen) return 0;                    /* RULE-NODE:LV_SAVED_REVOKED_IS_BREACH */
+    return 1;
+}
+
+void gz_lv_restore(gz_lv_t *lv, const gz_lv_saved_t *s)
+{
+    if (!lv || !s) return;
+    lv->sp = s->sp;
+    lv->sp_height = s->sp == GZ_LV_SP_NONE ? 0 : s->sp_height;
+    lv->sp_conf = lv->sp_height ? 1u : 0u;   /* confirmed when last seen; buried only by the chain view's word */
+    memcpy(lv->sp_txid, s->sp_txid, 32);
+    if (s->breach_seen || s->sp == GZ_LV_SP_HOST_REVOKED) lv->breach_seen = 1;          /* RULE-NODE:LV_RESTORE_BREACH */
+}
+
 /* ---- the duty ---- */
+
+/* The spender's depth now: from its block's height and the tip, never below the view's last report. */
+static uint32_t lv_depth_now(const gz_lv_t *lv, const gz_lv_facts_t *f)
+{
+    uint32_t d = lv->sp_conf;
+    if (lv->sp == GZ_LV_SP_NONE || !lv->sp_conf || !lv->sp_height || f->tip < lv->sp_height) return d;
+    if (f->tip - lv->sp_height + 1u > d) d = f->tip - lv->sp_height + 1u;               /* RULE-NODE:LV_DEPTH_NOW */
+    return d;
+}
 
 static void lv_duty_in(const gz_lv_t *lv, const gz_lv_facts_t *f, int crediting, gz_xd_chan_t *ch, gz_xd_in_t *in)
 {
@@ -263,21 +333,39 @@ static void lv_duty_in(const gz_lv_t *lv, const gz_lv_facts_t *f, int crediting,
     ch->host_htlcs = f->host_htlcs;
     ch->pending = (uint8_t)(f->pending || crediting);        /* the payment offered is an update under way */
     ch->restored = f->restored;
+    ch->closing = lv->q.saved;                               /* the request saved: the channel signs nothing more */
     in->tip = f->tip;
     in->interval = f->interval;
     in->bury = f->bury;
     in->towers = f->towers;
     in->n_towers = f->n_towers;
+    /* The depth: for what ends a duty when buried (a payout, a current commitment), the chain view's last
+     * report, so nothing is buried on a count of tips alone; for a breach or an unexplained spend, whose depth
+     * only brings the date forward, the depth now (rev421a H-2: the date must not slide with the tip). */
+    in->spend.depth = lv->sp_conf;
     switch ((gz_lv_spender_t)lv->sp) {
-    case GZ_LV_SP_NONE: in->spend.kind = GZ_XD_SPEND_NONE; break;
+    case GZ_LV_SP_NONE:
+        in->spend.kind = GZ_XD_SPEND_NONE;
+        if (f->factory_ended) {
+            /* the exit engine's saved end of the factory (a close, a move, the member's own exit): the channel
+             * output can no longer exist. Its end is final: buried (audit fab-s3, #399 L1) */
+            in->spend.kind = GZ_XD_SPEND_CLOSED;                                        /* RULE-NODE:LV_FACTORY_ENDED_CLOSED */
+            in->spend.depth = f->bury;
+        }
+        break;
     case GZ_LV_SP_PAYOUT: in->spend.kind = GZ_XD_SPEND_PAYOUT; break;
     case GZ_LV_SP_HOST_CURRENT:
     case GZ_LV_SP_HOST_PREVIOUS:
     case GZ_LV_SP_OWN: in->spend.kind = GZ_XD_SPEND_CURRENT; break;
-    case GZ_LV_SP_HOST_REVOKED: in->spend.kind = GZ_XD_SPEND_REVOKED; break;            /* RULE-NODE:LV_REVOKED_IS_BREACH */
-    default: in->spend.kind = GZ_XD_SPEND_UNEXPLAINED; break;
+    case GZ_LV_SP_HOST_REVOKED:
+        in->spend.kind = GZ_XD_SPEND_REVOKED;                                           /* RULE-NODE:LV_REVOKED_IS_BREACH */
+        in->spend.depth = lv_depth_now(lv, f);
+        break;
+    default:
+        in->spend.kind = GZ_XD_SPEND_UNEXPLAINED;
+        in->spend.depth = lv_depth_now(lv, f);
+        break;
     }
-    in->spend.depth = lv->sp_conf;                           /* the chain view's depth now: a reorg lowers it */
     if (in->spend.kind == GZ_XD_SPEND_REVOKED) {
         in->outs = f->outs;
         in->n_outs = f->n_outs;
@@ -290,10 +378,17 @@ gz_xd_credit_t gz_lv_credit(const gz_lv_t *lv, const gz_lv_facts_t *f)
 {
     gz_xd_chan_t ch;
     gz_xd_in_t in;
+    gz_xd_credit_t r;
     if (!lv || !f) return GZ_XD_CREDIT_ARGUMENT;
+    /* a revoked commitment once seen spending the channel output: never again, whatever the view says now (a
+     * reorganisation, a restart before the view reports, a view that says "unspent") */
+    if (lv->breach_seen) return GZ_XD_CREDIT_BREACH;                                    /* RULE-NODE:LV_BREACH_FOR_GOOD */
     if (f->factory_ended) return GZ_XD_CREDIT_CLOSED;                                  /* RULE-NODE:LV_FACTORY_ENDED_NO_CREDIT */
     lv_duty_in(lv, f, 1, &ch, &in);
-    return gz_xd_credit(&ch, &in, f->armed ? 1 : 0);                                    /* RULE-NODE:LV_CREDIT_ASKS_DUTY */
+    r = gz_xd_credit(&ch, &in, f->armed ? 1 : 0);                                       /* RULE-NODE:LV_CREDIT_ASKS_DUTY */
+    /* the journal's on-chain mark: a commitment of the channel was once reported spending its output */
+    if (f->on_chain && (r == GZ_XD_CREDIT_YES || r >= GZ_XD_CREDIT_NO_DUTY)) return GZ_XD_CREDIT_CLOSED;   /* RULE-NODE:LV_ON_CHAIN_NO_CREDIT */
+    return r;
 }
 
 unsigned gz_lv_hold(const gz_lv_t *lv, const gz_lv_facts_t *f, gz_xd_credit_t *why)
@@ -338,6 +433,7 @@ void gz_lv_view(const gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_view_t *v)
     else if (lv->q.saved) v->request = GZ_LV_REQ_SAVED;
     else if (lv->freeze_on) v->request = GZ_LV_REQ_FREEZING;
     v->ended_how = lv->q.ended ? lv->q.end : 0;
+    v->origin = lv->q.saved ? lv->q.origin : 0;
     if (lv->q.saved) v->t_req = lv->q.t_req;
     if (lv->q.delivered) v->t_sent = lv->q.t_sent;
     if (gz_xq_answer_due(&lv->q, &k, &due) == GZ_XQ_OK) v->answer_due = due;
@@ -350,6 +446,12 @@ void gz_lv_view(const gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_view_t *v)
     qv.balance = f->own_sat;
     qv.wait_value = f->wait_value;
     (void)gz_xq_unanswered(&lv->q, &k, &qv, &v->offer);
+    if (f->restored && v->offer.leave_now) {
+        /* a restored wallet is never offered "leave now", whatever origin its saved request carries (one saved
+         * as the person's before the restore, or by an older build): its commitment may be stale (CN-9) */
+        v->offer.leave_now = 0;                                                         /* RULE-NODE:LV_RESTORED_NO_LEAVE_NOW */
+        v->offer.leave_value = 0;
+    }
     lv_duty_in(lv, f, 0, &ch, &in);
     v->duty_known = (uint8_t)(gz_xd_duty(&ch, &in, &v->duty) == GZ_XD_OK);
     if (v->duty_known && f->factory_ended) v->duty.closed = 1;

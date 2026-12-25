@@ -211,7 +211,16 @@ static void leave_prefreeze(void)
     f.tip = ASK_BY + 1;
     f.now_ms = 5000 + 30000;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_LATE);
-    CHECK(!gz_lv_frozen(&lv) && !gz_lv_waiting(&lv) && !lv.q.saved);   /* Kills lv-give-back-stays-frozen. */
+    CHECK(!gz_lv_frozen(&lv) && !gz_lv_waiting(&lv) && !lv.q.saved);
+    /* the tip lost while it waited (the chain view gone): the wiring's own refusal, which the core never
+     * sees, gives the channel back too. Kills lv-give-back-stays-frozen. */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    f.own_htlcs = 1;
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_WAIT && gz_lv_frozen(&lv));
+    f.tip = 0;
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_NO_TIP);
+    CHECK(!gz_lv_frozen(&lv) && !gz_lv_waiting(&lv) && !lv.q.saved);
 }
 
 /* 7.2 rules 1 and 2: the send. Nothing on a connection that is not live;
@@ -477,8 +486,14 @@ static void leave_hold(void)
     f.towers = NULL;
     f.n_towers = 0;
     f.factory_ended = 1;
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSED);
+    /* the factory ended beside a spend the member's records do not explain: closed is the answer (the core
+     * alone would say "unexplained"; no credit either way) */
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_OTHER, 0, TX_A);
     CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSED);   /* Kills lv-factory-ended-credit. */
     f.factory_ended = 0;
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_UNEXPLAINED);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_NONE, 0, NULL);
     /* a spend of the channel output, buried or not: no credit */
     (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 0, TX_A);
     CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSED);
@@ -491,7 +506,23 @@ static void leave_hold(void)
     CHECK(gz_lv_hold(&lv, &f, &why) == GZ_LV_HOLD_NEW && why == GZ_XD_CREDIT_YES);   /* Kills lv-hold-not-frozen. */
     f.own_htlcs = 0;
     CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
-    CHECK(gz_lv_hold(&lv, &f, NULL) == GZ_LV_HOLD_NEW);
+    /* saved: the channel signs nothing more, so nothing is released either; the gate itself says so (audit
+     * fab-s3, #399 L3; before fix round 1 this was GZ_LV_HOLD_NEW alone, with the engine stopped beside it) */
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSING);   /* Kills lv-closing-credit. */
+    /* the journal's on-chain mark: closed, whatever else holds. Kills lv-on-chain-credit. */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    CHECK(gz_lv_hold(&lv, &f, &why) == 0 && why == GZ_XD_CREDIT_YES);
+    f.on_chain = 1;
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSED);
+    f.armed = 0;
+    CHECK(gz_lv_credit(&lv, &f) == GZ_XD_CREDIT_CLOSED);
+    f.on_chain = 0;
+    f.armed = 1;
+    /* a restored wallet: never credited, armed and covered or not. Kills lv-restored-dropped. */
+    f.restored = 1;
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_RESTORED);
+    f.restored = 0;
     CHECK(gz_lv_hold(NULL, &f, &why) != 0);
     CHECK(gz_lv_credit(NULL, &f) == GZ_XD_CREDIT_ARGUMENT && gz_lv_credit(&lv, NULL) == GZ_XD_CREDIT_ARGUMENT);
 }
@@ -548,7 +579,244 @@ static void leave_duty_ends(void)
     CHECK(v.duty.penalty_duty == 1 && v.duty.escalate == 1);   /* Kills lv-other-as-current. */
 }
 
+/* Audit fab-s3, #399 L1: the factory's end (a close, a move, the member's own exit, as the exit engine saved
+ * it) is a spend kind of its own: every duty of the channel ends, no date stays, and no credit. */
+static void leave_factory_closed(void)
+{
+    gz_lv_t lv;
+    gz_lv_facts_t f;
+    gz_lv_view_t v;
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty_known && v.duty.penalty_duty == 1 && v.duty.watch_by == TIP + INTERVAL && !v.duty.closed);
+    f.factory_ended = 1;
+    gz_lv_view(&lv, &f, &v);
+    /* Kills lv-factory-ended-kind. */
+    CHECK(v.duty_known && v.duty.closed == 1 && v.duty.penalty_duty == 0 && v.duty.watch_by == 0 &&
+          v.duty.payout_watch == 0 && v.duty.keep_copies == 0 && v.duty.escalate == 0);
+    CHECK(gz_lv_credit(&lv, &f) == GZ_XD_CREDIT_CLOSED);
+    /* a spender the chain view names still decides: a revoked commitment under an ended factory is a breach */
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 1, TX_B);
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 1 && v.duty.penalty_duty == 1);
+}
+
+/* Fix round 1 (rev421a M-1, rev421b M-3, audit fab-s3 #398 L4): the origin saved is never the person's for a
+ * restored wallet or a failed channel, whoever asks, and a restored wallet is never offered "leave now". */
+static void leave_origin(void)
+{
+    gz_lv_t lv;
+    gz_lv_facts_t f;
+    gz_lv_view_t v;
+    /* a restored wallet's person presses "close": saved as a restored request, at any height, with no wait */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    f.restored = 1;
+    f.tip = ASK_BY + 100;
+    f.own_htlcs = 2;
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT);
+    CHECK(lv.q.saved && lv.q.origin == GZ_XQ_RESTORED && lv.q.t_req == ASK_BY + 100);   /* Kills lv-origin-restored. */
+    f.own_htlcs = 0;
+    CHECK(gz_lv_send(&lv, &f) == GZ_LV_SEND_SAVE_FIRST);
+    f.tip = lv.q.t_sent + ANSWER + 1;
+    f.end_height = f.tip + 10000;   /* far from E: a person's request would be offered "leave now" here */
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.origin == GZ_XQ_RESTORED && v.offer.raised == 1 && v.offer.wait == 1);
+    CHECK(v.offer.leave_now == 0 && v.offer.leave_value == 0);
+    /* a request saved as the person's (before the restore, or by an older build), then the wallet restored: the
+     * record's origin is the person's, the offer is still waiting only */
+    sent(&lv, &f);
+    CHECK(lv.q.origin == GZ_XQ_PERSON);
+    f.tip = lv.q.t_sent + ANSWER + 1;
+    f.end_height = f.tip + 10000;
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.origin == GZ_XQ_PERSON && v.offer.raised == 1 && v.offer.leave_now == 1 && v.offer.leave_value == BAL);
+    f.restored = 1;
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.offer.raised == 1 && v.offer.wait == 1 && v.offer.leave_now == 0 && v.offer.leave_value == 0);   /* Kills lv-restored-leave-now. */
+    /* a failed channel: a failed request */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    f.failed = 1;
+    f.tip = ASK_BY + 1;
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_ACCEPT && lv.q.origin == GZ_XQ_FAILED);   /* Kills lv-origin-failed. */
+    /* neither: the person's, with its dates */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    f.tip = ASK_BY + 1;
+    CHECK(gz_lv_ask(&lv, &f, GZ_XQ_PERSON) == GZ_LV_ASK_LATE && !lv.q.saved);
+}
+
+/* Fix round 1: the durable part of the leaving state, to and from the journal's bytes. */
+static void leave_saved(void)
+{
+    gz_lv_t lv, back;
+    gz_lv_facts_t f;
+    gz_lv_saved_t s, s2;
+    uint8_t raw[GZ_LV_SAVED_LEN], bad[GZ_LV_SAVED_LEN];
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    gz_lv_saved(&lv, &s);
+    CHECK(!gz_lv_saved_differs(&lv, &s) && s.sp == GZ_LV_SP_NONE && !s.breach_seen);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 0, TX_A);
+    CHECK(gz_lv_saved_differs(&lv, &s));                        /* a spender in a mempool: saved */
+    gz_lv_saved(&lv, &s);
+    CHECK(s.sp == GZ_LV_SP_HOST_CURRENT && s.sp_height == 0 && memcmp(s.sp_txid, TX_A, 32) == 0);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 3, TX_A);
+    CHECK(gz_lv_saved_differs(&lv, &s));                        /* confirmed: its height */
+    gz_lv_saved(&lv, &s);
+    CHECK(s.sp_height == TIP - 2);                              /* Kills lv-spender-height. */
+    f.tip = TIP + 1;
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 4, TX_A);
+    CHECK(!gz_lv_saved_differs(&lv, &s));                       /* a block deeper, the same height: nothing to save */
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 1, TX_B);
+    CHECK(gz_lv_saved_differs(&lv, &s));
+    gz_lv_saved(&lv, &s);
+    CHECK(s.sp == GZ_LV_SP_HOST_REVOKED && s.breach_seen == 1 && s.sp_height == TIP + 1 && memcmp(s.sp_txid, TX_B, 32) == 0);
+    CHECK(gz_lv_saved_encode(&s, raw) == GZ_LV_SAVED_LEN && gz_lv_saved_decode(raw, sizeof raw, &s2));
+    CHECK(s2.sp == s.sp && s2.breach_seen == 1 && s2.sp_height == s.sp_height && memcmp(s2.sp_txid, TX_B, 32) == 0);
+    memset(&back, 0, sizeof back);
+    gz_lv_restore(&back, &s2);
+    CHECK(back.sp == GZ_LV_SP_HOST_REVOKED && back.breach_seen == 1 && back.sp_height == TIP + 1 && back.sp_conf == 1 &&
+          !gz_lv_saved_differs(&back, &s));
+    /* the unspent report after it: the spender goes, the breach seen stays, and that is saved */
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_NONE, 0, NULL);
+    CHECK(gz_lv_saved_differs(&lv, &s));
+    gz_lv_saved(&lv, &s);
+    CHECK(s.sp == GZ_LV_SP_NONE && s.breach_seen == 1 && s.sp_height == 0);
+    CHECK(gz_lv_saved_encode(&s, raw) == GZ_LV_SAVED_LEN && gz_lv_saved_decode(raw, sizeof raw, &s2) && s2.breach_seen == 1);
+    /* refusals: a length, a kind, a flag, a spender with no name, a revoked spender not marked as a breach */
+    CHECK(!gz_lv_saved_decode(raw, sizeof raw - 1, &s2) && !gz_lv_saved_decode(NULL, sizeof raw, &s2));
+    memcpy(bad, raw, sizeof bad); bad[0] = GZ_LV_SP_OTHER + 1;
+    CHECK(!gz_lv_saved_decode(bad, sizeof bad, &s2));
+    memcpy(bad, raw, sizeof bad); bad[1] = 2;
+    CHECK(!gz_lv_saved_decode(bad, sizeof bad, &s2));
+    memcpy(bad, raw, sizeof bad); bad[5] = 9;                   /* no spender, yet a height */
+    CHECK(!gz_lv_saved_decode(bad, sizeof bad, &s2));
+    memcpy(bad, raw, sizeof bad); bad[0] = GZ_LV_SP_HOST_REVOKED; bad[1] = 0;
+    CHECK(!gz_lv_saved_decode(bad, sizeof bad, &s2));           /* Kills lv-saved-revoked-unmarked. */
+    CHECK(gz_lv_saved_encode(NULL, raw) == 0);
+}
+
 /* ---- the hostile cases (THREAT-MODEL-2 HH-19, HH-20, through the wiring) ---- */
+
+/* HH-20m (fix round 1; rev421a H-1, rev421b H-1): a revoked close, the member restarts, and the host offers a
+ * payment before the member's chain view has reported the spend again. Never credited: with the breach
+ * journaled, the reason is BREACH from the first moment of the new run; killed before the journal held it, the
+ * watch is not armed until the view has answered, and then it is BREACH again. */
+static void hostile_breach_restart(void)
+{
+    gz_lv_t lv, run2;
+    gz_lv_facts_t f;
+    gz_lv_saved_t journal, s;
+    gz_xd_credit_t why;
+    uint8_t raw[GZ_LV_SAVED_LEN];
+    memset(&lv, 0, sizeof lv);
+    memset(&journal, 0, sizeof journal);
+    facts(&f);
+    CHECK(gz_lv_hold(&lv, &f, &why) == 0);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 1, TX_B);            /* seen */
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);
+    CHECK(gz_lv_saved_differs(&lv, &journal));                             /* the caller must save it now */
+    /* (a) killed before the save: the new run holds nothing of it. The chain view has not answered the watch
+     * yet, so the caller's `armed` is 0: no credit. The view then reports the spend: a breach. */
+    memset(&run2, 0, sizeof run2);
+    gz_lv_restore(&run2, &journal);
+    f.armed = 0;
+    CHECK(gz_lv_hold(&run2, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_UNARMED);
+    (void)gz_lv_spent(&run2, &f, GZ_LV_SP_HOST_REVOKED, 2, TX_B);
+    f.armed = 1;
+    CHECK(gz_lv_hold(&run2, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);
+    /* (b) killed after the save: restored before anything else; a breach at once, whatever `armed` says and
+     * before any report of this run */
+    gz_lv_saved(&lv, &s);
+    CHECK(gz_lv_saved_encode(&s, raw) == GZ_LV_SAVED_LEN && gz_lv_saved_decode(raw, sizeof raw, &journal));
+    for (int armed = 0; armed < 2; armed++) {
+        memset(&run2, 0, sizeof run2);
+        gz_lv_restore(&run2, &journal);
+        f.armed = (uint8_t)armed;
+        /* Kills lv-restore-forgets-breach lv-breach-not-for-good. */
+        CHECK(gz_lv_hold(&run2, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);
+    }
+    /* (c) the view, asked afresh, says the output is unspent (a reorganisation while away, or a view that
+     * lies): the duty is back, and there is still no credit on a channel a revoked commitment once closed */
+    f.armed = 1;
+    (void)gz_lv_spent(&run2, &f, GZ_LV_SP_NONE, 0, NULL);
+    CHECK(run2.sp == GZ_LV_SP_NONE && run2.breach_seen == 1);
+    CHECK(gz_lv_hold(&run2, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);   /* Kills lv-breach-seen-unset. */
+    /* (d) a current commitment journaled as the spender: closed after the restart, armed or not */
+    memset(&lv, 0, sizeof lv);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 1, TX_A);
+    gz_lv_saved(&lv, &journal);
+    memset(&run2, 0, sizeof run2);
+    gz_lv_restore(&run2, &journal);
+    CHECK(gz_lv_hold(&run2, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_CLOSED);
+    /* and a record alone never buries a spender: the duty stays until the view says how deep */
+    {
+        gz_lv_view_t v;
+        f.tip = TIP + 500;
+        gz_lv_view(&run2, &f, &v);
+        CHECK(v.duty.closed == 1 && v.duty.penalty_duty == 1 && v.duty.watch_by != 0);   /* Kills lv-restore-buries. */
+    }
+}
+
+/* HH-20n (fix round 1; rev421a H-2): during a breach the date shown must not slide forward with the tip. The
+ * chain view reports a spender at each depth up to the watch's (6) and then says nothing more; tips go on. */
+static void hostile_breach_date_slides(void)
+{
+    gz_lv_t lv;
+    gz_lv_facts_t f;
+    gz_lv_view_t v;
+    static const gz_lv_spender_t kinds[] = {GZ_LV_SP_HOST_REVOKED, GZ_LV_SP_OTHER};
+    for (size_t i = 0; i < 2; i++) {
+        memset(&lv, 0, sizeof lv);
+        facts(&f);                                   /* a revoked close confirmed in block TIP */
+        for (uint32_t d = 1; d <= 6; d++) {
+            f.tip = TIP + d - 1;
+            (void)gz_lv_spent(&lv, &f, kinds[i], d, TX_B);
+            gz_lv_view(&lv, &f, &v);
+            CHECK(v.duty.penalty_duty == 1 && v.duty.watch_by == TIP + INTERVAL);
+        }
+        /* tips only, far beyond depth 6: the date stays the block's height plus the watch interval, before
+         * the host's delay leaf (the block's height + W) */
+        static const uint32_t later[] = {10, 50, 100, 121, 200, 1000};
+        for (size_t j = 0; j < sizeof later / sizeof later[0]; j++) {
+            f.tip = TIP + later[j];
+            gz_lv_view(&lv, &f, &v);
+            /* Kills lv-depth-last-report lv-depth-now-off. */
+            CHECK(v.duty.penalty_duty == 1 && v.duty.watch_by == TIP + INTERVAL && v.duty.watch_by < TIP + 144u);
+        }
+        /* a reorganisation: reported again one block deep in a later block: the date follows that block */
+        f.tip = TIP + 1000;
+        (void)gz_lv_spent(&lv, &f, kinds[i], 1, TX_B);
+        gz_lv_view(&lv, &f, &v);
+        CHECK(v.duty.watch_by == TIP + 1000 + INTERVAL);
+        /* back to a mempool: no block, the plain date */
+        (void)gz_lv_spent(&lv, &f, kinds[i], 0, TX_B);
+        gz_lv_view(&lv, &f, &v);
+        CHECK(lv.sp_height == 0 && v.duty.watch_by == TIP + 1000 + INTERVAL);
+    }
+    /* what ends a duty when buried is buried only by the view's report, never by a count of tips */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 1, TX_A);
+    f.tip = TIP + 500;
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.penalty_duty == 1 && v.duty.closed == 1);   /* Kills lv-buried-by-tips. */
+    /* the payouts at E stay watched until the revoked commitment is buried (audit fab-s3, #399 L2) */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 0, TX_B);
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 1 && v.duty.payout_watch == 1);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 5, TX_B);
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 1 && v.duty.payout_watch == 1);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 6, TX_B);
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 1 && v.duty.payout_watch == 0);
+}
 
 /* The host answers with wrong amounts: a transaction that is not the one
  * the member co-signed. Unconfirmed it is refused and nothing changes;
@@ -689,6 +957,8 @@ int main(int argc, char **argv)
         RUN_COUNTED(hostile_other_channel);
         RUN_COUNTED(hostile_reorg);
         RUN_COUNTED(hostile_revoked_then_credit);
+        RUN_COUNTED(hostile_breach_restart);
+        RUN_COUNTED(hostile_breach_date_slides);
         return check_done();
     }
     RUN_COUNTED(leave_dates);
@@ -704,5 +974,8 @@ int main(int argc, char **argv)
     RUN_COUNTED(leave_drained);
     RUN_COUNTED(leave_hold);
     RUN_COUNTED(leave_duty_ends);
+    RUN_COUNTED(leave_factory_closed);
+    RUN_COUNTED(leave_origin);
+    RUN_COUNTED(leave_saved);
     return check_done();
 }

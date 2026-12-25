@@ -564,6 +564,17 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
     t0 = gzpd_us();
 #ifdef GZP_TEST_BUILD
     uint64_t ov_t0 = gzp_test_ns(); /* DG-T6: the append with its syncs and hooks */
+    /* Tests: stop before a batch that holds a record of one type is written: the step that made it was seen,
+     * nothing of it is durable and nothing of it was sent (S3-4, fix round 1: seen, not journaled). */
+    if (ex->number == 1 && ex->opt->test_crash_before_record) {
+        for (i = 0; i < a->u.save.n_records; i++)
+            if (a->u.save.records[i].type == ex->opt->test_crash_before_record) break;
+        if (i < a->u.save.n_records) {
+            gzp_log("test-crash before-record type=%08x", (unsigned)ex->opt->test_crash_before_record);
+            fflush(stdout);
+            _exit(GZP_EXIT_TEST);
+        }
+    }
 #endif
     gzpf_summary_begin(); /* the append's file calls: one file.summary (B18) */
     if (ex->store.ops->append(ex->store.ctx, a->u.save.batch, a->u.save.records, a->u.save.n_records) != 0) {
@@ -1379,6 +1390,18 @@ static void test_line(gzp_exec_t *ex, char *line)
         ev.u.chain.kind = GZ_CHAIN_OUTPOINT_UNSPENT;
         ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
         gzp_log("test-chain-unspend vout=%u", ev.u.chain.outpoint.vout);
+        deliver(ex, &ev);
+        drain(ex);
+    } else if (!strcmp(w, "chain-watch") && a1 && a2 && a3 && strlen(a2) == 64 &&
+               gzp_unhex(a2, 64, ev.u.chain.outpoint.txid, 32) &&
+               (!strcmp(a1, "synced") || !strcmp(a1, "pending") || !strcmp(a1, "failed"))) {
+        /* chain-watch synced|pending|failed OUTPOINT_TXID VOUT: the chain view's word on an outpoint watch
+         * (action.h, WATCHES): its first answer for this tip, an answer put off, or one it cannot give (S3-4) */
+        ev.u.chain.kind = !strcmp(a1, "synced") ? GZ_CHAIN_WATCH_SYNCED
+                        : !strcmp(a1, "pending") ? GZ_CHAIN_WATCH_PENDING : GZ_CHAIN_WATCH_FAILED;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a3, NULL, 10);
+        ev.u.chain.is_tx = 0;
+        gzp_log("test-chain-watch %s vout=%u", a1, ev.u.chain.outpoint.vout);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
@@ -2706,6 +2729,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.test_pay_live = (uint32_t)ex->opt->test_pay_live;   /* rev206b M-2 */
+    cfg.test_watch_hand = (uint32_t)ex->opt->test_watch_hand;   /* S3-4, fix round 1 */
     cfg.test_secret = port_secret_note;                      /* the secret scan (8.3) */
     cfg.test_whole_snapshots = (uint32_t)ex->opt->test_whole_snapshots;   /* journal step 1, T1.2 and T1.4 */
     cfg.test_layout_skew = (uint32_t)ex->opt->test_layout_skew;           /* journal step 1, T1.6 */

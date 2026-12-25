@@ -22,11 +22,11 @@ lv-send-no-tip	core/node/leave.c	    if (f->tip == 0) return GZ_LV_SEND_NONE;	  
 lv-link-down-keeps	core/node/leave.c	    if (lv) lv->sent_on_link = 0;	    (void)lv;
 lv-reload-t-sent	core/node/leave.c	        lv->q.t_sent = saved->delivered ? saved->t_sent : 0;	        lv->q.t_sent = 0;
 lv-second-answer-wins	core/node/leave.c	        if (by != GZ_LV_SP_NONE && !same && conf == 0) return (gz_xq_end_t)lv->q.end;	        (void)same;
-lv-reorg-keeps-ended	core/node/leave.c	        if (by == GZ_LV_SP_NONE || conf == 0 || !same) lv_reopen(lv);	        if (0) lv_reopen(lv);
+lv-reorg-keeps-ended	core/node/leave.c	        if (by == GZ_LV_SP_NONE || conf == 0 || !same) gz_xq_reopen(&lv->q);	        if (0) gz_xq_reopen(&lv->q);
 lv-cosigned-never	core/node/leave.c	        s.cosigned = 1;	        s.cosigned = 0;
 lv-revoked-as-answer	core/node/leave.c	        s.secret_held = 1;	        s.cosigned = 1;
-lv-revoked-not-breach	core/node/leave.c	    case GZ_LV_SP_HOST_REVOKED: in->spend.kind = GZ_XD_SPEND_REVOKED; break;	    case GZ_LV_SP_HOST_REVOKED: in->spend.kind = GZ_XD_SPEND_CURRENT; break;
-lv-other-as-current	core/node/leave.c	    default: in->spend.kind = GZ_XD_SPEND_UNEXPLAINED; break;	    default: in->spend.kind = GZ_XD_SPEND_CURRENT; break;
+lv-revoked-not-breach	core/node/leave.c	        in->spend.kind = GZ_XD_SPEND_REVOKED;	        in->spend.kind = GZ_XD_SPEND_CURRENT;
+lv-other-as-current	core/node/leave.c	        in->spend.kind = GZ_XD_SPEND_UNEXPLAINED;	        in->spend.kind = GZ_XD_SPEND_CURRENT;
 lv-depth-zero	core/node/leave.c	    in->spend.depth = lv->sp_conf;	    in->spend.depth = 0;
 lv-credit-not-pending	core/node/leave.c	    ch->pending = (uint8_t)(f->pending || crediting);	    ch->pending = (uint8_t)(f->pending);
 lv-own-balance-dropped	core/node/leave.c	    ch->own_msat = f->own_sat * 1000u;	    ch->own_msat = 0;
@@ -38,13 +38,29 @@ lv-towers-dropped	core/node/leave.c	    in->n_towers = f->n_towers;	    in->n_to
 lv-n-pay-dropped	core/node/leave.c	        in->n_pay = f->n_pay;	        in->n_pay = 0;
 lv-payout-at-e-dropped	core/node/leave.c	    in->payout_at_e = f->wait_value;	    in->payout_at_e = 0;
 lv-factory-ended-credit	core/node/leave.c	    if (f->factory_ended) return GZ_XD_CREDIT_CLOSED;	    (void)0;
-lv-credit-unarmed	core/node/leave.c	    return gz_xd_credit(&ch, &in, f->armed ? 1 : 0);	    return gz_xd_credit(&ch, &in, 1);
+lv-credit-unarmed	core/node/leave.c	    r = gz_xd_credit(&ch, &in, f->armed ? 1 : 0);	    r = gz_xd_credit(&ch, &in, 1);
 lv-hold-not-frozen	core/node/leave.c	    if (gz_lv_frozen(lv)) h |= GZ_LV_HOLD_NEW;	    (void)0;
 lv-hold-release-off	core/node/leave.c	    if (r != GZ_XD_CREDIT_YES) h |= GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE;	    if (r != GZ_XD_CREDIT_YES) h |= GZ_LV_HOLD_NEW;
 lv-offer-hidden-in-flight	core/node/leave.c	        pf.now_ms = (uint64_t)k.prefreeze_s * 1000u;	        pf.now_ms = 0;
 lv-inside-mempool	core/node/leave.c	    qv.inside = (uint8_t)((lv->sp == GZ_LV_SP_NONE || lv->sp_conf == 0) && !f->factory_ended);	    qv.inside = (uint8_t)(lv->sp == GZ_LV_SP_NONE && !f->factory_ended);
 lv-offer-host-balance	core/node/leave.c	    qv.balance = f->own_sat;	    qv.balance = f->host_sat;
 lv-offer-wait-value	core/node/leave.c	    qv.wait_value = f->wait_value;	    qv.wait_value = 0;
+# Fix round 1 (rev421a, rev421b, the audit): the durable spender, the depth from the height, the origin, closing.
+lv-closing-credit	core/node/leave.c	    ch->closing = lv->q.saved;	    ch->closing = 0;
+lv-on-chain-credit	core/node/leave.c	    if (f->on_chain && (r == GZ_XD_CREDIT_YES || r >= GZ_XD_CREDIT_NO_DUTY)) return GZ_XD_CREDIT_CLOSED;	    (void)0;
+lv-factory-ended-kind	core/node/leave.c	            in->spend.kind = GZ_XD_SPEND_CLOSED;	            in->spend.kind = GZ_XD_SPEND_NONE;
+lv-origin-restored	core/node/leave.c	    if (f->restored) origin = GZ_XQ_RESTORED;	    if (0) origin = GZ_XQ_RESTORED;
+lv-origin-failed	core/node/leave.c	    else if (f->failed) origin = GZ_XQ_FAILED;	    else if (0) origin = GZ_XQ_FAILED;
+lv-restored-leave-now	core/node/leave.c	        v->offer.leave_now = 0;	        (void)0;
+lv-spender-height	core/node/leave.c	? 0 : f->tip - conf + 1u;	? 0 : f->tip - conf;
+lv-breach-seen-unset	core/node/leave.c	    if (by == GZ_LV_SP_HOST_REVOKED) lv->breach_seen = 1;	    (void)0;
+lv-saved-revoked-unmarked	core/node/leave.c	    if (s->sp == GZ_LV_SP_HOST_REVOKED && !s->breach_seen) return 0;	    (void)0;
+lv-restore-forgets-breach	core/node/leave.c	    if (s->breach_seen || s->sp == GZ_LV_SP_HOST_REVOKED) lv->breach_seen = 1;	    (void)0;
+lv-restore-buries	core/node/leave.c	    lv->sp_conf = lv->sp_height ? 1u : 0u;	    lv->sp_conf = lv->sp_height ? 6u : 0u;
+lv-breach-not-for-good	core/node/leave.c	    if (lv->breach_seen) return GZ_XD_CREDIT_BREACH;	    (void)0;
+lv-depth-last-report	core/node/leave.c	        in->spend.kind = GZ_XD_SPEND_REVOKED;                                           /* RULE-NODE:LV_REVOKED_IS_BREACH */\n        in->spend.depth = lv_depth_now(lv, f);	        in->spend.kind = GZ_XD_SPEND_REVOKED;\n        in->spend.depth = lv->sp_conf;
+lv-depth-now-off	core/node/leave.c	d = f->tip - lv->sp_height + 1u;	d = f->tip - lv->sp_height;
+lv-buried-by-tips	core/node/leave.c	    in->spend.depth = lv->sp_conf;\n    switch	    in->spend.depth = lv_depth_now(lv, f);\n    switch
 #
 # core/channel/chan_engine.c: killed by tests/channel/test_channel_limits.c hold() (ctest channel_limits).
 ch-hold-new-off	core/channel/chan_engine.c	    if (e->env.hold & (GZ_CHE_HOLD_NEW | GZ_CHE_HOLD_RELEASE)) u->fail_back = 1;	    if (e->env.hold & GZ_CHE_HOLD_RELEASE) u->fail_back = 1;
@@ -54,19 +70,75 @@ ch-hold-new-blocks-release	core/channel/chan_engine.c	        if (e->env.hold & 
 ch-closing-host	core/channel/chan_engine.c	    if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;	    if (!e) return GZ_CHE_E_STATE;
 ch-closing-not-stopped	core/channel/chan_engine.c	    e->p.stopped = 1;                                                            /* RULE-CH:CLOSING_STOPS */	    e->p.stopped = 0;
 ch-closing-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */	    (void)0;
-ch-close-waits-reest	core/channel/chan_engine.c	    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH && m->type != GZ_CHE_MSG_CLOSE) return GZ_CHE_E_STATE;	    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH) return GZ_CHE_E_STATE;
+ch-close-waits-reest	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;	        1) return GZ_CHE_E_STATE;
+ch-close-reest-member	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;	        !(m->type == GZ_CHE_MSG_CLOSE)) return GZ_CHE_E_STATE;
 
 # The channel part's glue (core/node/chanpart.c, closeslot.c): the rules are leave.c's and are killed above;
 # these lines carry them into the node and are reached by the program test, not by a node unit test.
-# untested lv-glue-pay-stop: the channel part's payment gate is driven by no node unit test (the rule itself: lv-frozen-* above, test_node_leave); program_close_request step 7 ("frozen: m1 issues no invoice", 409 not_live) is its outcome test. Not run as a mutant on this machine.
+# untested lv-glue-pay-stop: the channel part's payment gate is driven by no node unit test (the rule itself: lv-frozen-* above); program_close_request step 3b (in the pre-freeze the member issues no invoice and sends no payment: not_live) and step 7 are its outcome tests. Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
 lv-glue-pay-stop	core/node/chanpart.c	    if (gz_lv_frozen(&k->lv)) return "not_live";   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */	    (void)0;
-# untested lv-glue-load-stopped: a journal whose closing entries sit beside a running snapshot is written by no test yet (the writer refuses to write one: RULE-NODE:LV_SAVED_IS_STOPPED); left for the journal fuzzing on CI. Listed so the line is not silently unlisted.
+# untested lv-glue-load-stopped: program_close_request step 12 (a journal whose closing entries sit beside a running snapshot: the start is refused as corrupt). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
 lv-glue-load-stopped	core/node/chanpart.c	            if (!k->snap.stopped) return GZ_ERR_CORRUPT;                                 /* RULE-NODE:LV_LOAD_STOPPED */	            (void)0;
-# untested lv-glue-entries-stay: a later record without the closing entries is written by no test yet (save_batch appends them to every record once saved); left for the journal fuzzing on CI.
+# untested lv-glue-entries-stay: program_close_request step 12 (a later channel record without the closing entries: the start is refused as corrupt). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
 lv-glue-entries-stay	core/node/chanpart.c	            return GZ_ERR_CORRUPT;                                                       /* RULE-NODE:LV_ENTRIES_STAY */	            (void)0;
-# untested lv-glue-save-first: the carry-out is driven by no node unit test (the order itself: lv-send-* above); program_close_request steps 4 and 5 (the kill after request_saved and after the T_sent record: the restarted member's journal holds the entries, closing=1 with the same t_req) are its outcome tests. Not run as a mutant on this machine.
+# untested lv-glue-save-first: the carry-out is driven by no node unit test (the order itself: lv-send-* above); program_close_request steps 4 and 5 (the kill after request_saved and after the T_sent record: the restarted member's journal holds the entries, closing=1 with the same t_req) are its outcome tests. Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
 lv-glue-save-first	core/node/chanpart.c	        st = save_batch(c, k, 0, &k->e.p, NULL, out);                                   /* RULE-NODE:LV_SAVE_FIRST */	        st = GZ_OK;
-# untested lv-glue-close-not-on-closing: no test yet runs a cooperative close of the factory over a member's closing channel (the factory close's member side is S3-6's wiring); the line only ever makes the member refuse more.
 lv-glue-close-not-on-closing	core/node/closeslot.c	    m->channel_quiet = b->host || !gz_chp_closing(c, b->scope);                      /* RULE-NODE:CLOSE_NOT_ON_CLOSING */	    m->channel_quiet = 1;
-# untested lv-glue-missing-not-spent: the channel part's table of the breach's outputs is driven by no node unit test (the rule itself, missing is not spent: the lv-credit and lv-view entries above), and program_close_request step 10 stops at the breach's first block (credit held back, breach=1); a breach followed output by output through the program is not yet tested.
-lv-glue-missing-not-spent	core/node/chanpart.c	            if (row < 0 && !lv_watched(k, q->prev_txid, q->prev_vout)) continue;        /* RULE-NODE:LV_MISSING_NOT_SPENT */	            if (row < 0) continue;
+# untested lv-glue-missing-not-spent: program_close_request step 3c, output by output (an output of the revoked commitment that no report has named keeps the duty open: nothing resolves until each is spent and buried). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-missing-not-spent	core/node/chanpart.c	            if (row < 0 && !lv_watched(k, q->prev_txid, q->prev_vout)) continue;        /* RULE-NODE:LV_MISSING_NOT_SPENT */	            if (row < 0 && ((void)lv_watched(k, q->prev_txid, q->prev_vout), 1)) continue;
+# untested lv-glue-hold-told: the engine is told the hold only inside the channel part; program_close_request step 3b (a payment offered to the member in its pre-freeze: failed back, nothing moved) and step 3c (a payment offered after a breach, before and after a restart: failed back) are its outcome tests. Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-hold-told	core/node/chanpart.c	    return (uint8_t)gz_lv_hold(&k->lv, &f, NULL);	    return 0;
+# untested lv-glue-armed-answered: program_close_request, the start check (a member whose chain view has not answered for the channel output shows armed=0 and credit UNARMED) and step 3c (i) (after a restart, before the view answers: a payment offered is refused). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-armed-answered	core/node/chanpart.c	    if (!lv_answered(c, k)) return 0;	    if (0 && !lv_answered(c, k)) return 0;
+# untested lv-glue-spender-saved: program_close_request step 3c (ii) (the journal dump shows sp=3 breach_seen=1 and the height; after the kill and restart the member refuses a payment with reason BREACH before any word from the chain view). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-spender-saved	core/node/chanpart.c	        st = gz_rec_put(b, CHP_REC_MAX, &at, 10, raw, gz_lv_saved_encode(&sv, raw));	        (void)gz_lv_saved_encode(&sv, raw);
+# untested lv-glue-spender-restored: program_close_request step 3c (ii) to (iv) (restart after the record: credit BREACH and the offered payment failed back before the chain view speaks). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-spender-restored	core/node/chanpart.c	            gz_lv_restore(&k->lv, &sv);	            (void)sv;
+# untested lv-glue-out-our-penalty: program_close_request step 3c, output by output (the member's own penalty on an output does not escalate; a stranger's spend does). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-out-our-penalty	core/node/chanpart.c	        if (memcmp(q->txid, ce->txid, 32) == 0) by = GZ_XD_BY_OUR_PENALTY;	        if (memcmp(q->txid, ce->txid, 32) == 0) by = GZ_XD_BY_UNKNOWN;
+# untested lv-glue-out-depth: program_close_request step 3c, output by output (the penalty at depths 1 to 5 keeps the duty; depth 6 resolves it). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-out-depth	core/node/chanpart.c	    k->lv_out[row].conf = spent ? ce->confirmations : 0;	    k->lv_out[row].conf = spent ? 6u : 0;
+# untested lv-glue-out-unspent: program_close_request step 3c, output by output (a reorganisation takes a stranger's spend back: the escalation clears). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-out-unspent	core/node/chanpart.c	    k->lv_out[row].by = spent ? by : GZ_XD_BY_NONE;	    k->lv_out[row].by = by;
+# untested lv-glue-put-off: program_close_request step 3c, last check (chain-watch pending for the channel output: armed=0). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-put-off	core/node/chanpart.c	            k->lv_sync = 0;	            (void)0;
+# untested lv-glue-t-req-stands: program_close_request step 12 (a journal whose later record moves t_req: the start is refused as corrupt). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-t-req-stands	core/node/chanpart.c	                return GZ_ERR_CORRUPT;                                                   /* RULE-NODE:LV_T_REQ_STANDS */	                (void)0;
+# untested lv-glue-t-sent-stands: program_close_request step 12 (a journal whose later record moves or drops T_sent: the start is refused as corrupt). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-t-sent-stands	core/node/chanpart.c	                return GZ_ERR_CORRUPT;                                                   /* RULE-NODE:LV_T_SENT_STANDS */	                (void)0;
+# untested lv-glue-breach-stays: program_close_request step 12 (a later chan_spend record that clears breach_seen: the start is refused as corrupt). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-breach-stays	core/node/chanpart.c	            if (k->lv_saved.breach_seen && !sv.breach_seen) return GZ_ERR_CORRUPT;	            (void)0;
+# untested lv-glue-spend-field-checked: program_close_request step 12 (field 10 one byte short, and of an unknown kind: the start is refused as corrupt). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-spend-field-checked	core/node/chanpart.c	            if (k->role != GZ_CH_SIDE_MEMBER || !gz_lv_saved_decode(v.data, v.len, &sv)) return GZ_ERR_CORRUPT;	            if (k->role != GZ_CH_SIDE_MEMBER) return GZ_ERR_CORRUPT;\n            if (!gz_lv_saved_decode(v.data, v.len, &sv)) return GZ_OK;
+# untested lv-glue-class-revoked: program_close_request step 3c (the revoked commitment is named sp=3 with breach_seen=1 in the journal, credit BREACH). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-class-revoked	core/node/chanpart.c	    if (what == GZ_CHW_BREACH) by = GZ_LV_SP_HOST_REVOKED;	    if (what == GZ_CHW_BREACH) by = GZ_LV_SP_OTHER;
+# untested lv-glue-class-current: program_close_request steps 8 and 9 (the host's current commitment answers the request). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-class-current	core/node/chanpart.c	        by = memcmp(ce->txid, k->e.p.other_txid, 32) == 0 ? GZ_LV_SP_HOST_CURRENT : GZ_LV_SP_HOST_PREVIOUS;	        by = memcmp(ce->txid, k->e.p.other_txid, 32) == 0 ? GZ_LV_SP_OTHER : GZ_LV_SP_HOST_PREVIOUS;
+# untested lv-glue-class-previous: SURVIVES program_close_request (run by hand): no test has the host publish the commitment before its latest while its revocation is still owed (a channel stopped in the middle of an update); the rule itself is leave.c's (lv-cosigned-never, lv-revoked-as-answer). Left for the penalty runs on regtest (S3-7).
+lv-glue-class-previous	core/node/chanpart.c	        by = memcmp(ce->txid, k->e.p.other_txid, 32) == 0 ? GZ_LV_SP_HOST_CURRENT : GZ_LV_SP_HOST_PREVIOUS;	        by = memcmp(ce->txid, k->e.p.other_txid, 32) == 0 ? GZ_LV_SP_HOST_CURRENT : GZ_LV_SP_OTHER;
+# untested lv-glue-class-own: program_close_request step 10 (the member's own commitment spending its channel output is named sp=4: no breach, nothing to tell). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-class-own	core/node/chanpart.c	    else if (what == GZ_CHW_CLOSE_OWN) by = GZ_LV_SP_OWN;	    else if (what == GZ_CHW_CLOSE_OWN) by = GZ_LV_SP_OTHER;
+# untested lv-glue-class-payout: SURVIVES program_close_request (run by hand): the program test's stand-in channel has no factory, so the exit engine holds no payout that spends its channel output; the duty's side of a payout is leave.c's (lv-depth-zero, lv-buried-by-tips). Left for the regtest of the close request (program_close_request_regtest, CI) and S3-7.
+lv-glue-class-payout	core/node/chanpart.c	                by = GZ_LV_SP_PAYOUT;	                by = GZ_LV_SP_OTHER;
+# untested lv-glue-live-link: program_close_request step 5 (a request saved with the host away is not sent, T_sent unset, until the connection is back). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-live-link	core/node/chanpart.c	    f->live = (uint8_t)(k->have_link ? 1 : 0);	    f->live = 1;
+# untested lv-glue-unspent-again: program_close_request step 9 (a reorganisation takes the answer back: the request is open again). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-unspent-again	core/node/chanpart.c	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_UNSPENT_AGAIN */	            (void)f;
+# untested lv-glue-unspent-names: program_close_request step 9 (an "unspent" naming another spender changes nothing). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-unspent-names	core/node/chanpart.c	            if (k->lv.sp == GZ_LV_SP_NONE || memcmp(ce->txid, k->lv.sp_txid, 32) != 0) continue;	            if (k->lv.sp == GZ_LV_SP_NONE) continue;
+# untested lv-glue-synced-unspent: program_close_request step 3c (iii) (the chain view's first answer of the run without the journaled spender: unspent again, saved; the breach mark stays). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-synced-unspent	core/node/chanpart.c	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_SYNCED_UNSPENT */	            (void)f;
+# untested lv-glue-synced-arms: program_close_request, the start check and every later step (a member whose view answered is armed). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-synced-arms	core/node/chanpart.c	        k->lv_sync = 1;                                                                 /* RULE-NODE:LV_SYNCED_ARMS */	        (void)0;
+# untested lv-glue-armed-watch: SURVIVES program_close_request (run by hand): no test reaches a member channel whose funding output is not in the watch set while its file is whole (the watch is asked for when the channel opens and kept). The answered half of armed is killed (lv-glue-armed-answered, lv-glue-put-off, lv-glue-synced-arms).
+lv-glue-armed-watch	core/node/chanpart.c	    return 0;                                                                           /* RULE-NODE:LV_ARMED_WATCH */	    return 1;
+# untested lv-glue-armed-file: SURVIVES program_close_request (run by hand): no program test fills a penalty file or loses an entry at load (the file's own states: channel_pfile); the tests disarm through the test command's switch. A journal holding more families than a file takes is left for the journal fuzzing on CI.
+lv-glue-armed-file	core/node/chanpart.c	    if (!k->file || k->full || k->lost || k->lv_t_unarmed) return 0;	    if (k->lv_t_unarmed) return 0;
+# untested lv-glue-rows-one-spender: program_close_request step 3c (a second spender of the channel output, not in the chain: the resolved rows of the first stand; rev421a L-1). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-rows-one-spender	core/node/chanpart.c	memcmp(k->lv.sp_txid, was, 32) != 0) k->lv_n_out = 0;	memcmp(k->lv.sp_txid, was, 32) != 0 || 1) k->lv_n_out = 0;
+# untested lv-glue-spender-save-first: program_close_request step 3c (iii) (the journal holds no spender and still the breach mark after the view's answer). Run by hand against that test (tools/mutate-node.py runs the unit tests only): killed.
+lv-glue-spender-save-first	core/node/chanpart.c	    return save_spend(c, k, NULL, 0, out);                                              /* RULE-NODE:LV_SPENDER_SAVE_FIRST */	    (void)out;\n    return GZ_OK;
+# untested lv-glue-out-host-htlc: SURVIVES program_close_request (run by hand): the revoked commitment of step 3c carries no payment output, so the host's second stage is not played through the program; the rule is the core's (HH-20f, s3d-* in tests/exit/exit_mutants.txt). Left for the penalty runs on regtest (S3-7).
+lv-glue-out-host-htlc	core/node/chanpart.c	                by = GZ_XD_BY_HOST_HTLC;	                by = GZ_XD_BY_UNKNOWN;
+# untested lv-glue-n-pay: SURVIVES program_close_request (run by hand): as lv-glue-out-host-htlc, no payment output on the revoked commitment of step 3c; the count's use is leave.c's (lv-n-pay-dropped). Left for S3-7.
+lv-glue-n-pay	core/node/chanpart.c	                    pay[n_pay++] = q->htlc;	                    (void)q;

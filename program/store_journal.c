@@ -901,6 +901,19 @@ static void dump_money(const gz_record_t *r)
         }
         printf("\n");
         OPENSSL_cleanse(&e, sizeof e);
+    } else if (r->type == 0x00050016u && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 32) {
+        /* chan_spend: the on-chain mark and, since S3-4's fix round 1, field 10: what spent the channel output
+         * (the kind, as the member's records name it, its block's height, "a revoked commitment was seen") */
+        const uint8_t *id = v.data;
+        printf("journal-chan-spend channel=");
+        for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
+        if (gz_rec_find(r->bytes, 6, &v) == 1 && v.len == 1) printf(" on_chain=%u", (unsigned)v.data[0]);
+        if (gz_rec_find(r->bytes, 10, &v) == 1 && v.len == 38) {
+            printf(" sp=%u breach_seen=%u sp_height=%u spender=", (unsigned)v.data[0], (unsigned)v.data[1],
+                   (unsigned)v.data[2] << 24 | (unsigned)v.data[3] << 16 | (unsigned)v.data[4] << 8 | v.data[5]);
+            for (size_t k = 0; k < 32; k++) printf("%02x", v.data[6 + k]);
+        }
+        printf("\n");
     } else if ((r->type >> 16) == 0x0006u) {
         gz_pay_persist_t *pp = malloc(sizeof *pp);
         if (!pp) return;

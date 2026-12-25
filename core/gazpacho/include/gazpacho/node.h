@@ -489,6 +489,11 @@ typedef struct {
                                         * factory's past the gate, with stop dates, the package and copy checks
                                         * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
                                         * field 28 gives the member an opening balance. Never in a release. */
+    uint32_t test_watch_hand;          /* test builds only (GZ_TEST_KINDS), with test_pay_live: the stand-in
+                                        * channel's funding watch is answered by the test's own chain lines, as
+                                        * a release build's is by the chain view; without it a stand-in channel
+                                        * (whose funding output is on no chain) counts as answered. Never in a
+                                        * release (S3-4, fix round 1). */
     uint32_t test_gate_failed;         /* test builds only (GZ_TEST_KINDS): every channel's factory fails the
                                         * zero-balance gate, as after a restore or a builder change (CN-18): a
                                         * member holding a balance freezes. Never in a release. */
