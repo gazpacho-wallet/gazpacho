@@ -225,6 +225,83 @@ static void test_sv_supersede_other_tree(void)
     h_free(&h2);
 }
 
+/* RULE:NONCES_DUE_ONE_TICK's bound: nonces due in exactly one tick are not "less than one tick" (test_signing's
+ * test_handoff_calls has 4 ms against a 5 ms tick, refused): the round begins, its proposal goes out, no outcome. */
+static void test_sv_nonces_due_one_tick(void)
+{
+    harness_t h;
+    h_init(&h, 3);
+    h.p[0].e->cfg.tick_ms = 5;
+    h.builder.nonces_due_ms = 5;
+    size_t outcomes = h.builder.n_outcomes;
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    CHECK(h.builder.n_outcomes == outcomes && q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE) >= 0);   /* Kills core/signing/signing.c:2846 (?<![<>=!-])<(?![<=])-><= */
+    const gz_sign_round_t *r = h_newest(&h, 0);
+    CHECK(r && r->state == GZ_SIGN_ROUND_ACTIVE);
+    h_free(&h);
+}
+
+/* What load_round gives the build hook (gz_sign_build_in_t, signing.h): this party's own keys under the scope
+ * (the factory key only when the key hook gave both: none at a replay), every exposure record held and the
+ * funding outpoints of its unresolved rounds (none at a replay). A recording hook in front of the world's. */
+static struct {
+    int calls, replay;
+    uint8_t fkey[33], ckey[33];
+    int has_fkey, has_ckey;
+    const gz_tree_exposure_t *exposures; size_t n_exposures, n_unresolved;
+    gz_tree_outpoint_t unresolved0;
+} sv_in;
+static uint16_t sv_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *out)
+{
+    sv_in.calls++;
+    sv_in.replay = in->replay;
+    sv_in.has_fkey = in->own_factory_key != NULL;
+    if (in->own_factory_key) memcpy(sv_in.fkey, in->own_factory_key, 33);
+    sv_in.has_ckey = in->own_contribution_key != NULL;
+    if (in->own_contribution_key) memcpy(sv_in.ckey, in->own_contribution_key, 33);
+    sv_in.exposures = in->exposures; sv_in.n_exposures = in->n_exposures; sv_in.n_unresolved = in->n_unresolved;
+    if (in->n_unresolved && in->unresolved) sv_in.unresolved0 = in->unresolved[0];
+    return w_build(ctx, in, out);
+}
+
+static void test_sv_build_inputs(void)
+{
+    harness_t h;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    flush_without(&h, 1, GZ_SIGN_MSG_RESULT, GZ_SIGN_MSG_COMPLETE);   /* round A: member 1's partials out, no result */
+    const gz_sign_round_t *a = h_newest(&h, 1);
+    gz_sign_t *e = h.p[1].e;
+    CHECK(a && a->ever_partial && e->n_exposures == 1);
+    uint8_t a_txid[32] = {0};
+    uint32_t a_vout = 0;
+    if (a) { memcpy(a_txid, a->def.funding_txid, 32); a_vout = a->def.funding_vout; }
+    /* round B on another outpoint, read by member 1 through the recording hook */
+    memset(&sv_in, 0, sizeof sv_in);
+    e->cfg.build = sv_build;
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    long pi = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
+    CHECK(pi >= 0);
+    if (pi >= 0) h_deliver(&h, (size_t)pi, 0);
+    const gz_sign_round_t *b = h_newest(&h, 1);
+    CHECK(sv_in.calls == 1 && !sv_in.replay && b && b != a && b->state == GZ_SIGN_ROUND_ACTIVE);
+    if (b) {
+        const gz_tree_participant_t *me = &b->def.participants[b->me];
+        CHECK(sv_in.has_fkey && memcmp(sv_in.fkey, me->factory_key, 33) == 0);   /* Kills core/signing/signing.c:1155 ==->!= */ /* Kills core/signing/signing.c:1155 delete */
+        CHECK(sv_in.has_ckey && memcmp(sv_in.ckey, me->contribution_key, 33) == 0);
+    }
+    CHECK(sv_in.exposures == e->exposures && sv_in.n_exposures == 1);   /* Kills core/signing/signing.c:1156 delete */
+    CHECK(sv_in.n_unresolved == 1 && memcmp(sv_in.unresolved0.txid, a_txid, 32) == 0 && sv_in.unresolved0.vout == a_vout);   /* Kills core/signing/signing.c:1157 delete */
+    /* a start: both rounds rebuilt through the hook, as replays, with no factory key and no unresolved list */
+    gz_sign_wipe(h.p[1].e);
+    h_build(&h, 1);
+    memset(&sv_in, 0, sizeof sv_in);
+    h.p[1].e->cfg.build = sv_build;
+    CHECK(h_start(&h, 1) == GZ_OK);
+    CHECK(sv_in.calls >= 2 && sv_in.replay && !sv_in.has_fkey && sv_in.has_ckey && sv_in.n_unresolved == 0);   /* Kills core/signing/signing.c:1155 ==->!= */
+    h_free(&h);
+}
+
 /* An error leaves the action list exactly as it was: a member's start that must answer a round restarted in
  * its nonce step (an abort, RULE:RESTART_ANSWERS_ABORT) into a list with no room; the host's member_left
  * that fails the round into the same. */
@@ -367,6 +444,8 @@ static void test_wb_survivors(void)
     test_sv_nonce_needs_keys();
     test_sv_signed_envelope();
     test_sv_supersede_other_tree();
+    test_sv_nonces_due_one_tick();
+    test_sv_build_inputs();
     test_sv_error_keeps_list();
     test_sv_definition();
     test_sv_needs_tick();
