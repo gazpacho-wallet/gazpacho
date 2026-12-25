@@ -747,6 +747,34 @@ static void test_tx_reader_survivors(void)
     }
 }
 
+/* gz_sign_tx_verify takes only a transaction that parses whole: a key-path spend signed correctly, then the same
+ * with one byte put before its lock time (the signature, the outputs and the lock time unchanged, so the digest
+ * read from the bytes would be the same): refused. */
+static void test_signed_tx_survivors(void)
+{
+    static uint8_t tx[400], stx[400], bad[401];
+    uint8_t sk[32], script[34] = {0x51, 0x20}, d[32], sig[64], aux[32] = {5};
+    uint64_t amt[1] = {50000}, spent = 100000;
+    size_t len[1] = {34}, n, m;
+    gz_sign_tx_t t;
+    secp256k1_keypair kp;
+    secp256k1_xonly_pubkey xk;
+    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    fill(sk, 32, 0x21);
+    CHECK(secp256k1_keypair_create(ctx, &kp, sk) && secp256k1_keypair_xonly_pub(ctx, &xk, NULL, &kp) &&
+          secp256k1_xonly_pubkey_serialize(ctx, script + 2, &xk));
+    n = tx_legacy(tx, 1, 0, 1, amt, len);
+    CHECK(gz_sign_tx_parse(tx, n, &t));
+    gz_sign_tx_sighash(&t, spent, script, d);
+    CHECK(secp256k1_schnorrsig_sign32(ctx, sig, d, &kp, aux));
+    m = gz_sign_tx_attach(tx, n, sig, stx, sizeof stx);
+    CHECK(m == n + 2 + 2 + 64 && gz_sign_tx_verify(ctx, stx, m, spent, script) == 1);   /* the control */
+    memcpy(bad, stx, m - 4); bad[m - 4] = 0; memcpy(bad + m - 3, stx + m - 4, 4);
+    CHECK(gz_sign_tx_parse(bad, m + 1, &t) == 0);
+    CHECK(gz_sign_tx_verify(ctx, bad, m + 1, spent, script) == 0);      /* Kills core/signing/sign_tx.c:196 \|\|->&& */
+    secp256k1_context_destroy(ctx);
+}
+
 static void test_codec_survivors(void)
 {
     uint8_t id[32], held[32], out[GZ_RMSG_HEADER + 4];
@@ -882,5 +910,6 @@ int main(int argc, char **argv)
     test_hashes();
     test_tx_reader_survivors();
     test_codec_survivors();
+    test_signed_tx_survivors();
     return check_done();
 }
