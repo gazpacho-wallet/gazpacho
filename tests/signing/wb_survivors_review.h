@@ -381,6 +381,10 @@ static void test_sv_hold_keys_held(void)
         drop_keys(e0);
         CHECK(hold_keys(e0, r, 1, &took) == 1 && took == 1 && sv_key_calls == 3);   /* the control: none held, taken */
         put_keys(e0, took);
+        /* the contribution key alone, none held: taken (no caller asks for it alone today; the call is still defined) */
+        CHECK(hold_keys(e0, r, 0, &took) == 1 && took == 1 && sv_key_calls == 4 &&
+              e0->keys_held == KEYS_CONTRIBUTION);                       /* Kills core/signing/signing.c:1527 &&->|| */
+        put_keys(e0, took);
         CHECK(sv_work_clear(e0));
         e0->cfg.keys = sv_keys_next;
     }
