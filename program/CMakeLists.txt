@@ -327,6 +327,9 @@ gz_add_test(program_diag_wallet ${CMAKE_SOURCE_DIR}/tests/program/test_diag_wall
 gz_add_test(program_diag_chain_early ${CMAKE_SOURCE_DIR}/tests/program/test_diag_chain_early.c gazpacho_program_test)
 gz_add_test(program_diag_vsize ${CMAKE_SOURCE_DIR}/tests/program/test_diag_vsize.c gazpacho_program_test)
 gz_add_test(program_diag_tree ${CMAKE_SOURCE_DIR}/tests/program/test_diag_tree.c gazpacho_program_test)
+# The hooks around a step with the mode turned off and on in one run (D-offm1-1): what they no longer
+# clear with the mode off is never read stale; the held actions are released in order.
+gz_add_test(program_diag_offon ${CMAKE_SOURCE_DIR}/tests/program/test_diag_offon.c gazpacho_program_test)
 gz_add_test(program_diag_export ${CMAKE_SOURCE_DIR}/tests/program/test_diag_export.c gazpacho_program_test)
 # DG-T11: every CI run prints the build default.
 add_executable(diag_default_report ${CMAKE_SOURCE_DIR}/tests/program/diag_default_report.c)

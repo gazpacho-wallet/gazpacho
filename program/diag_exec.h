@@ -18,7 +18,7 @@
 
 /* What every step touches, the mode OFF included, comes first, in a few
  * lines; the large arrays, read only for entries, last (DG-T6a). */
-typedef struct {
+typedef struct gzpd_exec {
     gzd_ref_t root;        /* the root that brought the next event (set by its source) */
     gzd_ref_t step;        /* the open engine.step_begin: the ports' cause; {0,0}: no entry this step */
     gzd_ref_t step_end;
