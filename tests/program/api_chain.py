@@ -287,7 +287,9 @@ def main():
         check(st == 200 and b["chain"]["waiting"]["accepted"] is True and
               isinstance(b["chain"]["waiting"]["accepted_at"], int), "W: accepted, shown", (st, b))
         check(p.wait_line(r"chain-one-source-accepted unreachable=\"%s\"" % re.escape(node_addr)) and
-              p.wait_line(r"chain-tip height=121"), "W: accepted (logged): the Electrum server's block told")
+              # the next pass waits out the unreachable node first: about 30 s under the sanitizers
+              p.wait_line(r"chain-tip height=121", timeout=60), "W: accepted (logged): the Electrum server's block told",
+              [l for l in p.lines[mk:] if "chain-" in l][-20:])
         el_addr = "127.0.0.1:%d" % el.port
         w = b["chain"]["waiting"]
         check(w.get("accepted_source") == el_addr and w.get("accepted_absent") == node_addr,

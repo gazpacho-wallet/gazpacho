@@ -1809,7 +1809,7 @@ static void test_lone_spender(test_state *T) {
   np = load_raw("tx_a_hex.txt", prev, sizeof prev);
 
   /* the direct checks: the real P2WPKH spend passes, with and without the spent transaction. Kills
-   * cw-seen-hash, cw-seen-input, cw-seen-authorise, cw-seen-p2wpkh. */
+   * cw-seen-hash, cw-seen-input, cw-seen-authorise. */
   CHECK(gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 0, prev, np));
   CHECK(gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 0, NULL, 0));
   CHECK(!gz_multi_spender_checks(raw, n, k.b, 0, k.a, 0, prev, np));      /* named another txid */
@@ -1850,6 +1850,26 @@ static void test_lone_spender(test_state *T) {
     sl = build_tx(spend, fid, 0, spk, sizeof spk, it, il, 2);
     CHECK(gz_txid_from_raw(spend, sl, sid));
     CHECK(!gz_multi_spender_checks(spend, sl, sid, 0, fid, 0, fund, fl));
+    /* P2WPKH, well formed (the edited length above is refused by the parser first): a signature and a 33-byte key.
+     * Kills cw-seen-p2wpkh. */
+    {
+      uint8_t wpkh[22] = {0x00, 0x14, 9, 8, 7};
+      static const uint8_t key[33] = {0x02, 1};
+      fl = build_tx(fund, k.none, 2, wpkh, sizeof wpkh, (const uint8_t *const[]){sig}, (size_t[]){71}, 1);
+      CHECK(gz_txid_from_raw(fund, fl, fid));
+      it[0] = sig; il[0] = sizeof sig; it[1] = key; il[1] = sizeof key;
+      sl = build_tx(spend, fid, 0, wpkh, sizeof wpkh, it, il, 2);
+      CHECK(gz_txid_from_raw(spend, sl, sid) && gz_multi_spender_checks(spend, sl, sid, 0, fid, 0, fund, fl));
+      il[1] = 32; /* the key item is not a key */
+      sl = build_tx(spend, fid, 0, wpkh, sizeof wpkh, it, il, 2);
+      CHECK(gz_txid_from_raw(spend, sl, sid) && !gz_multi_spender_checks(spend, sl, sid, 0, fid, 0, fund, fl));
+      sl = build_tx(spend, fid, 0, wpkh, sizeof wpkh, it, il, 1); /* a signature alone */
+      CHECK(gz_txid_from_raw(spend, sl, sid) && !gz_multi_spender_checks(spend, sl, sid, 0, fid, 0, fund, fl));
+      const uint8_t *it3[3] = {sig, key, key};
+      size_t il3[3] = {sizeof sig, sizeof key, sizeof key};
+      sl = build_tx(spend, fid, 0, wpkh, sizeof wpkh, it3, il3, 3); /* three items */
+      CHECK(gz_txid_from_raw(spend, sl, sid) && !gz_multi_spender_checks(spend, sl, sid, 0, fid, 0, fund, fl));
+    }
     /* P2TR: a key-path signature, or a control block's shape. Kills cw-seen-p2tr. */
     uint8_t tr[34] = {0x51, 0x20, 1, 2, 3};
     static uint8_t cb[65] = {0xc0};

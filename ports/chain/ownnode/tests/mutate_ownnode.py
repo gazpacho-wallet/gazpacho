@@ -25,7 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ON = os.path.dirname(HERE)
 PORT = os.path.dirname(ON)
 CC = os.environ.get("CC", "cc")
-LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c", "chainw.c"]
+LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c", "chainw.c",
+       "source.c", "source_cred.c"]  # source_cred.c: the checked credential read test_ownnode calls
 MAINS = ["ownnode/tests/test_ownnode.c", "ownnode/tests/test_ownnode_reorg.c"]
 OURS = ["ownnode/ownnode.c", "ownnode/ownnode_parse.c", "ownnode/tests/fake_node.c"] + MAINS
 INC = ["-I", "include", "-I", "ownnode/include"]
