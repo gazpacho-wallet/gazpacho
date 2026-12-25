@@ -296,6 +296,7 @@ static void test_sv_build_inputs(void)
     /* round B on another outpoint, read by member 1 through the recording hook */
     memset(&sv_in, 0, sizeof sv_in);
     e->cfg.build = sv_build;
+    memset(e->unresolved, 0xEE, sizeof e->unresolved);              /* stale bytes: each outpoint listed is written whole */
     CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
     long pi = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
     CHECK(pi >= 0);
@@ -308,7 +309,7 @@ static void test_sv_build_inputs(void)
         CHECK(sv_in.has_ckey && memcmp(sv_in.ckey, me->contribution_key, 33) == 0);
     }
     CHECK(sv_in.exposures == e->exposures && sv_in.n_exposures == 1);   /* Kills core/signing/signing.c:1156 delete */
-    CHECK(sv_in.n_unresolved == 1 && memcmp(sv_in.unresolved0.txid, a_txid, 32) == 0 && sv_in.unresolved0.vout == a_vout);   /* Kills core/signing/signing.c:1157 delete */
+    CHECK(sv_in.n_unresolved == 1 && memcmp(sv_in.unresolved0.txid, a_txid, 32) == 0 && sv_in.unresolved0.vout == a_vout);   /* Kills core/signing/signing.c:1157 delete */ /* Kills core/signing/signing.c:938 delete */
     /* a start: both rounds rebuilt through the hook, as replays, with no factory key and no unresolved list */
     gz_sign_wipe(h.p[1].e);
     h_build(&h, 1);
@@ -1215,6 +1216,21 @@ static void test_sv_loops_at_ceilings(void)
         /* under ASan+UBSan: */
         CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials + 1 && c->state == GZ_SIGN_ROUND_ACTIVE);   /* Kills core/signing/signing.c:1932 (?<![<>=!-])<(?![<=])-><= */
         CHECK(e->n_exposures == GZ_SIGN_MAX_EXPOSURES && !e->exposures_lost);
+        /* the table's other walks, full, for an identifier it does not hold: nothing found, nothing changed */
+        static gz_sign_round_t other;
+        uint8_t scope[32];
+        memset(&other, 0, sizeof other); memset(other.id, 0x5A, 32); memset(scope, 0x5B, 32);
+        other.state = GZ_SIGN_ROUND_COMPLETE; other.why = 7;
+        gz_sign_exposed_t last = e->exposed[GZ_SIGN_MAX_EXPOSURES - 1];
+        /* under ASan+UBSan: */
+        CHECK(exposed_of(e, other.id) == NULL);                    /* Kills core/signing/signing.c:753 (?<![<>=!-])<(?![<=])-><= */
+        /* under ASan+UBSan: */
+        keep_exposed_state(e, &other);
+        CHECK(memcmp(&e->exposed[GZ_SIGN_MAX_EXPOSURES - 1], &last, sizeof last) == 0);   /* Kills core/signing/signing.c:743 (?<![<>=!-])<(?![<=])-><= */
+        exposure_meta(e, other.id, scope, 1);
+        CHECK(memcmp(&e->exposed[GZ_SIGN_MAX_EXPOSURES - 1], &last, sizeof last) == 0);
+        /* under ASan+UBSan: */
+        CHECK(unresolved(e) == 1);                                 /* the round itself; Kills core/signing/signing.c:943 (?<![<>=!-])<(?![<=])-><= */
     }
     /* (c) round_all_nonces for the tier past the last of a round of GZ_SIGN_MAX_TIERS tiers: nothing is read,
      * nothing changes, nothing is counted */
@@ -1235,6 +1251,225 @@ static void test_sv_loops_at_ceilings(void)
         CHECK(memcmp(&q, &before, sizeof q) == 0 && e->counters[GZ_SIGN_COUNT_REJECTED] == rejected && em.st == GZ_OK);   /* Kills core/signing/signing.c:1876 >=->> */
     }
     e->n_exposures = 0;
+    h_free(&h);
+}
+
+/* gz_sign_handle's dispatch (contract v2 node rules 1, 6; C11):
+ * (a) a received message whose records are missing but given a length is refused (counted), never read;
+ * (b) the reconnect step resends only the rounds held on the link that came up: another link's connection
+ *     resends nothing, the host's resends the member's partials;
+ * (c) an event of another kind (a timer of another module) whose bytes read as a chain tip past the funding
+ *     deadline ends nothing; the real tip does, and the round's secrets go with it: its signer round is closed
+ *     and its secret nonces wiped;
+ * (d) an event of another kind (a timer of another module) whose bytes read as the host's link makes no
+ *     reconnect step and is not the engine's tick. */
+static void test_sv_handle_events(void)
+{
+    harness_t h;
+    gz_event_t ev;
+    h_init(&h, 1);
+    h.builder.tip = 1000;
+    gz_sign_t *e = h.p[1].e;
+    e->cfg.funding_deadline_blocks = 36;
+    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
+    /* (a) */
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
+    memcpy(ev.u.message.link.local.key, w_ckey(&h.builder, 1), 33);
+    memcpy(ev.u.message.link.remote.key, w_ckey(&h.builder, 0), 33);
+    ev.u.message.kind = GZ_SIGN_MSG_STATUS;
+    ev.u.message.records.data = NULL; ev.u.message.records.len = 5;
+    uint64_t rejected = e->counters[GZ_SIGN_COUNT_REJECTED];
+    CHECK(h_event(&h, 1, &ev) == GZ_OK && e->counters[GZ_SIGN_COUNT_REJECTED] == rejected + 1);   /* Kills core/signing/signing.c:3571 \|\|->&& */
+    /* (a') a message of exactly the largest size a received message may have (GZ_SIGN_MAX_MSG: a status padded
+     * with odd records) is read, not refused; one byte more is refused */
+    {
+        static uint8_t big[GZ_SIGN_MAX_MSG + 64], pad[60000];
+        uint8_t id[32];
+        size_t n = 0;
+        memset(id, 0x6C, 32);
+        for (int more = 0; more < 2; more++) {
+            size_t want = GZ_SIGN_MAX_MSG + (size_t)more;
+            size_t room = want - GZ_RMSG_HEADER - 34, full = 0;
+            while (room > sizeof pad + 16) { room -= sizeof pad + 4; full++; }   /* pad records of 60000 bytes; the rest in one */
+            for (size_t last = room > 16 ? room - 16 : 0; last <= room && n != want; last++) {
+                msg_t m;
+                msg_begin(&m, big, sizeof big, GZ_SIGN_MSG_STATUS, id);
+                gz_rmsg_put(&m.w, 2, id, 32);
+                for (size_t k = 0; k < full; k++) gz_rmsg_put(&m.w, 9 + 2 * k, pad, sizeof pad);
+                gz_rmsg_put(&m.w, 1001, pad, last);
+                n = msg_end(&m);
+            }
+            gz_sign_msg_t dm;
+            CHECK(n == want && gz_sign_decode(big, n, &dm) == 1 && dm.kind == GZ_SIGN_MSG_STATUS);
+            rejected = e->counters[GZ_SIGN_COUNT_REJECTED];
+            CHECK(h_inject(&h, 0, 1, big, n) == GZ_OK);
+            if (!more) CHECK(e->counters[GZ_SIGN_COUNT_REJECTED] == rejected);       /* Kills core/signing/signing.c:3571 (?<![<>=-])>(?![>=])->>= */
+            else CHECK(e->counters[GZ_SIGN_COUNT_REJECTED] == rejected + 1);
+        }
+    }
+    /* (b) and (d), with the member's partials out (a round in its nonce step has nothing to resend) */
+    deliver_until_sent(&h, 1, GZ_SIGN_MSG_PARTIALS);
+    size_t partials = h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS);
+    CHECK(partials == 1);
+    /* under ASan+UBSan: */
+    CHECK(h_connect(&h, 1, 100) == GZ_OK);                           /* a link no round is held on */
+    CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials);         /* Kills core/signing/signing.c:3601 &&->|| */
+    memset(&ev, 0, sizeof ev);
+    memcpy(ev.u.peer.link.local.key, w_ckey(&h.builder, 1), 33);
+    memcpy(ev.u.peer.link.remote.key, w_ckey(&h.builder, 0), 33);
+    ev.kind = GZ_EVENT_TIMER_FIRED;                                   /* not the engine's timer: its id is key bytes */
+    CHECK(ev.u.timer.timer_id != 0x5347u);
+    const gz_sign_round_t *held = h_newest(&h, 1);
+    uint32_t ticks = held ? held->ticks : 0;
+    CHECK(h_event(&h, 1, &ev) == GZ_OK);
+    CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials);
+    CHECK(held && held->ticks == ticks);                              /* not the engine's tick; Kills core/signing/signing.c:3593 &&->|| */
+    h_tick(&h, 1);
+    CHECK(held && held->ticks == ticks + 1);                          /* the control: its own timer */
+    CHECK(h_connect(&h, 1, 0) == GZ_OK);                             /* the control: the host's link */
+    CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials + 1);
+    /* (c) */
+    h_flush(&h, 100000);
+    const gz_sign_round_t *r = h_newest(&h, 1);
+    CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && r->ack_tip == 1000);
+    memset(&ev, 0, sizeof ev);
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP; ev.u.chain.height = 1100;
+    ev.kind = GZ_EVENT_TIMER_FIRED;
+    CHECK(ev.u.timer.timer_id != 0x5347u);
+    CHECK(h_event(&h, 1, &ev) == GZ_OK);
+    CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE);                   /* Kills core/signing/signing.c:3595 &&->|| */
+    /* the control: the same bytes as a tip. The Complete round still has a signer round open (here a stand-in
+     * signer's, with secret nonce bytes beside it): past the deadline both go (wipe_secrets) */
+    gz_sign_signer_t saved_signer = e->cfg.signer;
+    gz_sign_round_t *rw = r ? &e->rounds[r - e->rounds] : NULL;
+    if (rw) { rw->sg_handle = 0x77; memset(rw->secnonce, 0x5E, sizeof rw->secnonce); }
+    e->cfg.signer.open = sv_open; e->cfg.signer.close = sv_close;
+    sv_n_closed = 0;
+    ev.kind = GZ_EVENT_CHAIN;
+    CHECK(h_event(&h, 1, &ev) == GZ_OK);
+    CHECK(r && r->state == GZ_SIGN_ROUND_ABANDONED);
+    CHECK(sv_n_closed == 1 && sv_closed[0] == 0x77 && rw && rw->sg_handle == 0);   /* Kills core/signing/signing.c:3488 delete */
+    CHECK(rw && all_zero(rw->secnonce, sizeof rw->secnonce));
+    e->cfg.signer = saved_signer;
+    CHECK(h.errors == 0);
+    h_free(&h);
+}
+
+/* Two small rules, white-box:
+ * - the keep clock: the first reading takes the wall time only (the monotonic clock's value is a moment of
+ *   its own, never a time); after it, the monotonic progress counts while the wall clock lags;
+ * - H11's shared input: only the first n inputs of each side count, whatever lies past them. */
+static uint64_t sv_mono_v, sv_wall_v;
+static uint64_t sv_mono(void *ctx) { (void)ctx; return sv_mono_v; }
+static uint64_t sv_wall(void *ctx) { (void)ctx; return sv_wall_v; }
+static void test_sv_keep_clock_and_inputs(void)
+{
+    harness_t h;
+    h_init(&h, 1);
+    gz_sign_t *e = h.p[1].e;
+    gz_ports_t saved = e->ports;
+    e->ports.clock.mono_ms = sv_mono; e->ports.clock.now_ms = sv_wall;
+    e->keep_now = 0; e->keep_mono = 0; e->keep_mono_set = 0;
+    sv_mono_v = 5000000; sv_wall_v = 1000;
+    CHECK(keep_clock(e) == 1000);                                  /* Kills core/signing/signing.c:630 &&->|| */
+    sv_mono_v += 500;                                              /* the wall clock stands still */
+    CHECK(keep_clock(e) == 1500);                                  /* Kills core/signing/signing.c:632 delete */
+    sv_wall_v = 9000;
+    CHECK(keep_clock(e) == 9000);
+    e->ports = saved;
+    /* H11 */
+    static gz_sign_round_t r;
+    uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
+    memset(&r, 0, sizeof r); memset(fin, 0, sizeof fin);
+    memset(fin[0], 0x41, 36); memset(fin[1], 0x42, 36);           /* one input, and bytes past it */
+    r.n_fin = 1; memset(r.fin[0], 0x42, 36);
+    CHECK(shares_input((const uint8_t (*)[36])fin, 1, &r) == 0);   /* Kills core/signing/signing.c:978 (?<![<>=!-])<(?![<=])-><= */
+    memset(r.fin[0], 0x43, 36); memset(r.fin[1], 0x41, 36);       /* the round's one input, and bytes past it */
+    CHECK(shares_input((const uint8_t (*)[36])fin, 1, &r) == 0);   /* Kills core/signing/signing.c:979 (?<![<>=!-])<(?![<=])-><= */
+    memset(r.fin[0], 0x41, 36);
+    CHECK(shares_input((const uint8_t (*)[36])fin, 1, &r) == 1);   /* the control */
+    h_free(&h);
+}
+
+/* Loops over the round slots one slot too far read the bytes just past the slot array (the host's kept
+ * rounds, which a member never uses), not a slot: no sanitizer sees that read inside the engine. Those bytes
+ * are made here to read as a round, so that a walk one slot too far changes what it finds:
+ * - C10's unresolved outpoints list the held rounds only (933);
+ * - H11 (another funding transaction of the same lobby while one is unresolved) looks at the held rounds only
+ *   (1025), and at the exposure entries below the count only (1037: the place just past it, inside the array,
+ *   made to read as an entry);
+ * - a round's lobby and time are written to its exposure entries only (900). */
+static gz_sign_round_t *sv_past_rounds(gz_sign_t *e, int *ok)
+{
+    /* the fields set below must lie inside the kept area */
+    size_t base = offsetof(gz_sign_t, rounds) + sizeof e->rounds, end = offsetof(gz_sign_t, kept) + sizeof e->kept;
+    size_t d = offsetof(gz_sign_round_t, def), top = 0;
+    size_t ends[] = {offsetof(gz_sign_round_t, state) + 1, offsetof(gz_sign_round_t, ever_partial) + 1, offsetof(gz_sign_round_t, n_fin) + 1,
+                     d + offsetof(gz_sign_def_t, funding_txid) + 32, d + offsetof(gz_sign_def_t, funding_vout) + 4,
+                     d + offsetof(gz_sign_def_t, outer_digest) + 32, d + offsetof(gz_sign_def_t, purpose) + 1};
+    for (size_t k = 0; k < sizeof ends / sizeof ends[0]; k++) if (ends[k] > top) top = ends[k];
+    *ok = base == offsetof(gz_sign_t, kept) && base + top <= end && !e->cfg.host;
+    return (gz_sign_round_t *)((uint8_t *)e + base);
+}
+static void test_sv_slots_one_too_far(void)
+{
+    harness_t h;
+    int ok = 0;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    flush_without(&h, 1, GZ_SIGN_MSG_RESULT, GZ_SIGN_MSG_COMPLETE);   /* member 1's partials out: one unresolved round */
+    gz_sign_t *e = h.p[1].e;
+    const gz_sign_round_t *a = h_newest(&h, 1);
+    gz_sign_round_t *past = sv_past_rounds(e, &ok);
+    CHECK(ok && a && a->ever_partial);
+    if (ok && a) {
+        static uint8_t saved[sizeof e->kept];
+        memcpy(saved, e->kept, sizeof saved);
+        CHECK(unresolved(e) == 1);
+        /* the bytes past the slots read as a Complete round on another outpoint */
+        past->state = GZ_SIGN_ROUND_COMPLETE; past->ever_partial = 1;
+        memset(past->def.funding_txid, 0x9C, 32); past->def.funding_vout = 7;
+        CHECK(unresolved(e) == 1);                                     /* Kills core/signing/signing.c:933 (?<![<>=!-])<(?![<=])-><= */
+        /* ... and as a Complete round of a's lobby on another output of a's funding transaction, whose funding
+         * shares no input with a: H11 would refuse a */
+        memcpy(past->def.outer_digest, a->def.outer_digest, 32);
+        memcpy(past->def.funding_txid, a->def.funding_txid, 32); past->def.funding_vout = a->def.funding_vout + 1;
+        past->def.purpose = GZ_SIGN_PURPOSE_CREATION; past->n_fin = 0;
+        CHECK(h11_refuses(e, a) == 0);                                 /* Kills core/signing/signing.c:1025 (?<![<>=!-])<(?![<=])-><= */
+        {   /* the control: the same round in a slot is refused */
+            static gz_sign_round_t keep;
+            int k = (int)(a - e->rounds) == 0 ? 1 : 0;
+            keep = e->rounds[k];
+            e->rounds[k] = *past;
+            CHECK(h11_refuses(e, a) == 1);
+            e->rounds[k] = keep;
+        }
+        memcpy(e->kept, saved, sizeof saved);
+        /* the same for the exposure table: the place just past its count made to read as an entry of a's lobby on
+         * another output of a's funding transaction (only the first n_exposures places are entries) */
+        size_t n = e->n_exposures;
+        CHECK(n < GZ_SIGN_MAX_EXPOSURES && all_zero(&e->exposed[n], sizeof e->exposed[n]));
+        if (n < GZ_SIGN_MAX_EXPOSURES) {
+            gz_sign_exposed_t *x = &e->exposed[n];
+            x->state = GZ_SIGN_ROUND_COMPLETE; x->has_scope = 1; memcpy(x->scope, a->def.outer_digest, 32);
+            x->purpose = GZ_SIGN_PURPOSE_CREATION; memset(x->round_id, 0x9D, 32);
+            memcpy(e->exposures[n].funding.txid, a->def.funding_txid, 32); e->exposures[n].funding.vout = a->def.funding_vout + 1;
+            CHECK(h11_refuses(e, a) == 0);                             /* Kills core/signing/signing.c:1037 (?<![<>=!-])<(?![<=])-><= */
+            e->n_exposures = n + 1;                                    /* the control: counted, it is refused */
+            CHECK(h11_refuses(e, a) == 1);
+            e->n_exposures = n;
+            memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+            /* the round's lobby and first time are written to its entries only, not to a place past the count
+             * holding its identifier */
+            uint8_t scope[32];
+            memset(scope, 0x3C, 32);
+            memset(x->round_id, 0x9E, 32);
+            exposure_meta(e, x->round_id, scope, 5);
+            CHECK(x->has_scope == 0 && x->since_ms == 0 && all_zero(x->scope, 32));   /* Kills core/signing/signing.c:900 (?<![<>=!-])<(?![<=])-><= */
+            memset(x, 0, sizeof *x);
+        }
+    }
     h_free(&h);
 }
 
@@ -1269,4 +1504,7 @@ static void test_wb_survivors(void)
     test_sv_evidence_same_len();
     test_sv_gave_up_size();
     test_sv_loops_at_ceilings();
+    test_sv_handle_events();
+    test_sv_keep_clock_and_inputs();
+    test_sv_slots_one_too_far();
 }
