@@ -42,6 +42,9 @@ gz_xq_ask_t gz_xq_ask(gz_xq_t *q, const gz_xq_consts_t *k, const gz_xq_ask_in_t 
     if (q->saved) return GZ_XQ_ASK_HELD;                                                    /* RULE:S3_T_REQ_NEVER_MOVED */
     if (in->origin == GZ_XQ_PERSON) {
         /* S3-R3: offered only by close_ask_by, with something at stake, and no close holding its signature */
+        /* a refusal, also one that ends a pre-freeze already begun, gives the channel back: it is not left
+         * frozen with no request (audit fab-s3, #398 L1) */
+        q->freezing = 0;                                                                    /* RULE:S3_REFUSAL_UNFREEZES */
         if (in->tip > in->ask_by) return GZ_XQ_ASK_LATE;                                    /* RULE:S3_ASK_LATE_REFUSED */
         if (!in->stake) return GZ_XQ_ASK_NO_STAKE;                                          /* RULE:S3_ASK_NEEDS_STAKE */
         if (in->close_held) return GZ_XQ_ASK_CLOSE_HELD;                                    /* RULE:S3_ASK_CLOSE_HELD */
@@ -131,6 +134,14 @@ gz_xq_end_t gz_xq_spent(gz_xq_t *q, const gz_xq_spend_t *s, uint32_t height)
     q->end = (uint8_t)e;
     q->end_height = height;
     return e;
+}
+
+void gz_xq_reopen(gz_xq_t *q)
+{
+    if (!q) return;
+    q->ended = 0;                                                                           /* RULE:S3_REORG_REOPENS */
+    q->end = 0;
+    q->end_height = 0;
 }
 
 /* ---- unanswered ---- */

@@ -842,6 +842,8 @@ s3q-t-req-moved ## exit_request.c ## if (q->saved) return GZ_XQ_ASK_HELD; ## (vo
 s3q-prefreeze-unbounded ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## if (in->in_flight) return GZ_XQ_ASK_WAIT;
 s3q-prefreeze-off ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## (void)0;
 s3q-prefreeze-payments-go-on ## exit_request.c ## q->freezing = 1; ## q->freezing = 0;
+s3q-refusal-stays-frozen ## exit_request.c ## q->freezing = 0; ## (void)0;
+s3q-reopen-keeps-ended ## exit_request.c ## q->ended = 0; ## (void)0;
 s3q-accepted-before-save ## exit_request.c ## q->saved = 1;\n    q->t_req = in->tip; ## q->saved = 0;\n    q->t_req = in->tip;
 s3q-abandon-keeps ## exit_request.c ## memset(q, 0, sizeof *q); ## (void)q;
 s3q-signs-after-save ## exit_request.c ## return !q->saved && !q->freezing; ## return !q->freezing;
@@ -939,7 +941,14 @@ s3d-missing-to-local-uncounted ## exit_drain.c ## d->missing++; ## (void)0; ## 2
 s3d-input-acked-above ## exit_drain.c ## if (in->towers[i].acked > in->towers[i].blobs) return 0; ## (void)0;
 s3d-input-pay-index ## exit_drain.c ## && o->pay_index >= in->n_pay) ## && o->pay_index > in->n_pay)
 s3d-input-pay-stage ## exit_drain.c ## if ((o->role == GZ_XD_ROLE_PAYMENT || o->role == GZ_XD_ROLE_SECOND_STAGE) && o->pay_index >= in->n_pay) ## if (o->role == GZ_XD_ROLE_PAYMENT && o->pay_index >= in->n_pay)
-s3d-input-pay-bound ## exit_drain.c ## if (in->spend.kind > GZ_XD_SPEND_UNEXPLAINED || in->n_pay > GZ_XD_MAX_PAY) return 0; ## if (in->spend.kind > GZ_XD_SPEND_UNEXPLAINED) return 0;
+s3d-input-pay-bound ## exit_drain.c ## if (in->spend.kind > GZ_XD_SPEND_CLOSED || in->n_pay > GZ_XD_MAX_PAY) return 0; ## if (in->spend.kind > GZ_XD_SPEND_CLOSED) return 0;
+s3d-closed-kind-unburied ## exit_drain.c ## if (kind == GZ_XD_SPEND_CLOSED && buried) return GZ_XD_OK; ## if (kind == GZ_XD_SPEND_CLOSED) return GZ_XD_OK;
+s3d-closed-kind-never ## exit_drain.c ## if (kind == GZ_XD_SPEND_CLOSED && buried) return GZ_XD_OK; ## (void)0;
+s3d-breach-payout-watch-off ## exit_drain.c ## d->payout_watch = (uint8_t)(in->spend.depth < in->bury); ## d->payout_watch = 0;
+s3d-breach-payout-watch-on ## exit_drain.c ## d->payout_watch = (uint8_t)(in->spend.depth < in->bury); ## d->payout_watch = 1;
+s3d-breach-payout-watch-edge ## exit_drain.c ## d->payout_watch = (uint8_t)(in->spend.depth < in->bury); ## d->payout_watch = (uint8_t)(in->spend.depth <= in->bury);
+s3d-return-restored ## exit_drain.c ## if (ch->restored) return GZ_XD_CREDIT_RESTORED; ## (void)0;
+s3d-return-closing ## exit_drain.c ## if (ch->closing) return GZ_XD_CREDIT_CLOSING; ## (void)0;
 s3d-tower-no-blob-works ## exit_drain.c ## if (!t->acked || t->retain_until < in->tip) continue; ## if (t->retain_until < in->tip) continue;
 s3d-tower-holds-past ## exit_drain.c ## if (!t->acked || t->retain_until < in->tip) continue; ## if (!t->acked) continue;
 s3d-tower-holds-at-tip ## exit_drain.c ## if (!t->acked || t->retain_until < in->tip) continue; ## if (!t->acked || t->retain_until <= in->tip) continue;

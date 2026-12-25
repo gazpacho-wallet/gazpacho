@@ -133,6 +133,8 @@ typedef enum {
     GZ_XQ_ASK_WAIT,        /* a person's request with payments in flight: add and accept none, ask again (the wait
                             * never passes prefreeze_s) */
     GZ_XQ_ASK_HELD,        /* already saved: nothing changes, the first T_req stands */
+    /* The three refusals below (and any after a WAIT): nothing saved, nothing sent, and the pre-freeze, if one
+     * had begun, is over: gz_xq_may_update is 1 again without a call of gz_xq_abandon */
     GZ_XQ_ASK_LATE,        /* a person's request after close_ask_by(m): nothing saved, nothing sent */
     GZ_XQ_ASK_NO_STAKE,    /* a person's request with nothing at stake: not offered (D-s3spec-12) */
     GZ_XQ_ASK_CLOSE_HELD,  /* a cooperative close holds the member's partial signature: pushed through it first */
@@ -209,8 +211,18 @@ typedef enum {
  * counts as answered any confirmed host commitment it holds no secret for
  * (6.7's stated risk, restored_channel_at_risk: it cannot tell a commitment
  * revoked after its backup). Once a confirmed spend has ended it, q keeps
- * the first classification. */
+ * the first classification until gz_xq_reopen. */
 gz_xq_end_t gz_xq_spent(gz_xq_t *q, const gz_xq_spend_t *s, uint32_t height);
+
+/* The spend that ended the request is no longer in the chain (the chain view
+ * reports the channel output unspent again, the spender back to no
+ * confirmation, or another spender confirmed in its place: a
+ * reorganisation): the request is open again with T_req and T_sent as
+ * saved, it is resent, its offer can be raised, and the next confirmed
+ * spend is classified afresh. The caller MUST call it whenever its chain
+ * view says so, before it reports the new spend; the saved entries are
+ * untouched. */
+void gz_xq_reopen(gz_xq_t *q);
 
 /* ---- unanswered ---- */
 

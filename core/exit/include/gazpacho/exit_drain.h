@@ -156,6 +156,8 @@ typedef struct {
     uint32_t host_htlcs;           /* payments on the host's current commitment, trimmed or not */
     uint8_t pending;               /* an update under way: proposed, or signed and not yet revoked, either side */
     uint8_t restored;              /* the channel comes from a restore (exit.md 6.7) */
+    uint8_t closing;               /* the member's close request is saved for it (exit_request.h: the channel signs
+                                    * nothing more); only gz_xd_credit reads it */
 } gz_xd_chan_t;
 
 /* 1 when ch is drained (above), else 0 (NULL included). */
@@ -164,10 +166,15 @@ int gz_xd_drained(const gz_xd_chan_t *ch);
 /* What spent the channel output (the table above). */
 typedef enum {
     GZ_XD_SPEND_NONE = 0,          /* unspent */
-    GZ_XD_SPEND_PAYOUT,            /* a payout at E */
+    GZ_XD_SPEND_PAYOUT,            /* a payout at E that spends the channel output (the channel payout) */
     GZ_XD_SPEND_CURRENT,           /* the host's current commitment or the member's own latest */
     GZ_XD_SPEND_REVOKED,           /* a revoked host commitment: a breach */
-    GZ_XD_SPEND_UNEXPLAINED        /* anything else */
+    GZ_XD_SPEND_UNEXPLAINED,       /* anything else */
+    GZ_XD_SPEND_CLOSED             /* the channel output can no longer exist: a close or a move of the factory, the
+                                    * distribution transaction or a tree payout above the channel output is in
+                                    * the chain (depth: that transaction's). As PAYOUT: every duty of this core
+                                    * ends once it is buried to B, none before, and no credit at any depth. Never
+                                    * reported as UNEXPLAINED nor as unspent (audit fab-s3, #399 L1) */
 } gz_xd_spend_kind_t;
 
 typedef struct {
@@ -289,7 +296,9 @@ typedef enum {
     GZ_XD_CREDIT_NO_DUTY,          /* the channel looks drained: there is no payment on it to credit */
     GZ_XD_CREDIT_UNARMED,          /* the penalty watch is not armed for this channel */
     GZ_XD_CREDIT_NO_TOWER,         /* towers are set up and none works (lapsed, a blob unacknowledged, or not counting) */
-    GZ_XD_CREDIT_UNCOVERED         /* watch_by is not ahead of the tip */
+    GZ_XD_CREDIT_UNCOVERED,        /* watch_by is not ahead of the tip */
+    GZ_XD_CREDIT_RESTORED,         /* the channel comes from a restore: it signs and releases nothing (CN-9, 6.7) */
+    GZ_XD_CREDIT_CLOSING           /* the member's close request is saved: the channel signs nothing more */
 } gz_xd_credit_t;
 
 /* May the wallet release an incoming payment's secret, or sign a batch that

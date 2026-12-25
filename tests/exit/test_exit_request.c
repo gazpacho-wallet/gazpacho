@@ -164,6 +164,20 @@ static void test_prefreeze(void)
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_WAIT);
     in.in_flight = 0;
     CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_SAVE && q.t_req == 5000);
+    /* audit fab-s3, #398 L1: a pre-freeze that ends in a refusal gives the channel back: it is not left
+     * frozen with no request. Each of the three refusals, after a wait began. */
+    for (int why = 0; why < 3; why++) {
+        memset(&q, 0, sizeof q);
+        in = person(5000);
+        in.in_flight = 1; in.waited_s = 5;
+        CHECK(gz_xq_ask(&q, &K, &in) == GZ_XQ_ASK_WAIT && !gz_xq_may_update(&q));
+        if (why == 0) in.tip = ask_by_d2() + 1;              /* the tip passed close_ask_by during the wait */
+        if (why == 1) { in.stake = 0; in.in_flight = 0; }    /* the payment in flight took the balance to 0 */
+        if (why == 2) in.close_held = 1;                     /* a close came to hold the signature */
+        /* Kills s3q-refusal-stays-frozen */
+        CHECK(gz_xq_ask(&q, &K, &in) == (why == 0 ? GZ_XQ_ASK_LATE : why == 1 ? GZ_XQ_ASK_NO_STAKE : GZ_XQ_ASK_CLOSE_HELD));
+        CHECK(!q.saved && gz_xq_may_update(&q) && gz_xq_close_check(&q) == 0);   /* the channel works again */
+    }
     /* a failed channel and a restored wallet: no wait, at any height, with no known stake */
     for (uint8_t o = GZ_XQ_RESTORED; o <= GZ_XQ_FAILED; o++) {
         memset(&q, 0, sizeof q);
@@ -366,6 +380,24 @@ static void test_endings(void)
     s.member_value = 330; s.want_value = 330;
     CHECK(gz_xq_spent(&q, &s, 1100) == GZ_XQ_END_ANSWERED);
     CHECK(gz_xq_spent(NULL, &s, 1) == GZ_XQ_END_OPEN && gz_xq_spent(&q, NULL, 1) == GZ_XQ_END_OPEN);
+    /* audit fab-s3, #398 L2: an end at one confirmation does not survive a reorganisation. Answered at one
+     * confirmation; the block is reorganised out and the host stays silent: the request is open again with its
+     * dates, resent, and its offer is raised after the due date; a revoked commitment confirming in its place is
+     * classified afresh, never "answered". */
+    asked(&q, 1000, 1000);
+    s = answer(1);
+    CHECK(gz_xq_spent(&q, &s, 1100) == GZ_XQ_END_ANSWERED && q.ended);
+    v = view(1000 + 152 + 1);
+    CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 0 && gz_xq_send(&q, &K, 1101, 1) == GZ_XQ_SEND_NONE);
+    gz_xq_reopen(&q);
+    /* Kills s3q-reopen-keeps-ended */
+    CHECK(!q.ended && q.end == 0 && q.end_height == 0 && q.saved && q.t_req == 1000 && q.delivered && q.t_sent == 1000);
+    CHECK(gz_xq_send(&q, &K, 1101, 1) == GZ_XQ_SEND_NOW && q.t_sent == 1000);
+    CHECK(gz_xq_unanswered(&q, &K, &v, &o) == 1 && o.raised && o.leave_now && o.leave_value == BAL);
+    s = answer(1);
+    s.secret_held = 1;
+    CHECK(gz_xq_spent(&q, &s, 1160) == GZ_XQ_END_REVOKED && q.end_height == 1160);
+    gz_xq_reopen(NULL);
 }
 
 /* hostile: the host answers wrong; refused, and the member can still leave by force */
