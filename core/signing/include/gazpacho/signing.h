@@ -283,7 +283,7 @@ enum {
 
 /* Why a party refused or failed a round (internal; gz_sign_reason maps each
  * to its messages.md 7.9 code). */
-enum {
+typedef enum {
     GZ_SIGN_WHY_NONE = 0, GZ_SIGN_WHY_BUILD, GZ_SIGN_WHY_INVALID_ROUND, GZ_SIGN_WHY_ID_MISMATCH, GZ_SIGN_WHY_BAD_HOST_SIG,
     GZ_SIGN_WHY_KNOWN_ROUND, GZ_SIGN_WHY_BUSY, GZ_SIGN_WHY_BAD_NONCE, GZ_SIGN_WHY_OWN_NONCE_CHANGED, GZ_SIGN_WHY_RESTARTED,
     GZ_SIGN_WHY_DEADLINE, GZ_SIGN_WHY_HOST_ABORT, GZ_SIGN_WHY_BAD_PARTIAL, GZ_SIGN_WHY_EQUIVOCATION, GZ_SIGN_WHY_BAD_RESULT,
@@ -302,10 +302,13 @@ enum {
     GZ_SIGN_WHY_D2_NOT_HELD,        /* member, design 2 (G2): not every payout of its path, its distribution and its leaf
                                      * transaction held, journaled and in the bundle: no ack */
     GZ_SIGN_WHY_SIGNER              /* the signer port refused to open the round (its own checks): reason 1 */
-};
+} gz_sign_why_t;
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
 uint16_t gz_sign_reason(uint8_t why, uint16_t built);
+/* The rule registry's row for `why` (spec/rules.md; DG-2). gz_sign_reason is
+ * its Wire column, or the builder's reason for GZ_SIGN_WHY_BUILD. */
+uint16_t gz_rule_of_why(uint8_t why);
 
 /* A decoded round message other than round_propose: one view of the per-kind
  * decoders of round_msg.h, with pointers into the bytes. Entry layouts:

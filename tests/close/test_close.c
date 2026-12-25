@@ -1190,9 +1190,33 @@ static void test_shape_outputs(void)
     for (uint32_t me = 0; me <= NM; me++) CHECK(gz_close_shape(x.tx, x.len, &in3, me) == GZ_CCL_6);
 }
 
+#ifdef GZ_AX_TEST_DROP
+/* spec/safety-rule.md 3b and 3b.1 (reviews a M1, b M-1): the register compiled without AX-21, the withheld co-signed
+ * close (ctest ax_drop_close_21, a test build only). The honest close every member signs in the full build
+ * (test_honest_design2, test_honest_interim) is refused at C40 first, for the family, nothing built to sign. */
+static void test_ax_drop(void)
+{
+    prop_t x;
+    gz_close_member_t m;
+    gz_close_tx_t t;
+    gz_cc_t cc = GZ_CCL_NONE;
+    honest(&x, VCL1_B, VCL1_FUNDING);
+    for (uint32_t me = 1; me <= NM; me++) {
+        member(&m, me, VCL1_B[me - 1], 0, VCL1_FUNDING);
+        CHECK(run(&m, &x, &cc, &t) == GZ_CLOSE_R_INVALID && cc == GZ_CCL_AX);
+        CHECK(t.len == 0 || t.tx[0] == 0xee);              /* nothing built */
+    }
+    CHECK(gz_close_member_check(NULL, &x.q, &t, &cc) == GZ_CLOSE_R_INVALID && cc == GZ_CCL_AX);   /* first */
+}
+#endif
+
 int main(void)
 {
     setup();
+#ifdef GZ_AX_TEST_DROP
+    RUN_COUNTED(test_ax_drop);
+    return check_done();
+#endif
     RUN_COUNTED(test_vsize);
     RUN_COUNTED(test_vcl2);
     RUN_COUNTED(test_vcl1);
