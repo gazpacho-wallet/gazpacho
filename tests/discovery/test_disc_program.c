@@ -48,6 +48,7 @@ void gzp_log(const char *fmt, ...)
     LOG[LOGN] = 0;
 }
 uint64_t gzp_mono_ms(void) { return NOW_MS; }
+uint64_t gzp_wall_ms(void) { return (uint64_t)time(NULL) * 1000u; }   /* the real wall clock: deadlines are set from it */
 void gzp_hex(const uint8_t *p, size_t n, char *out)
 {
     static const char d[] = "0123456789abcdef";

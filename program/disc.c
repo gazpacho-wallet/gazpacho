@@ -4,7 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include <openssl/evp.h>
 
@@ -100,7 +99,9 @@ struct gzp_disc {
 #endif
 };
 
-static uint64_t now_s(void) { return (uint64_t)time(NULL); }
+/* The wall clock in seconds, through the program's clock helper (B20,
+ * spec/diagnostics.md 6.3): listings and their deadlines are in Unix seconds. */
+static uint64_t now_s(void) { return gzp_wall_ms() / 1000u; }
 
 static void hex_of(const uint8_t *p, size_t n, char *out) { gzp_hex(p, n, out); }
 
