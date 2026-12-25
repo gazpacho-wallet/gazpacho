@@ -1144,7 +1144,7 @@ static void axc_claim(void)
     CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
 }
 
-/* ---- spec/signer.md, the proposal "The payout script of penalties and claims" (audit of #382, M-4; decision
+/* ---- spec/channel.md 10.3b, the proposal that the signer derive this script (audit of #382, M-4; decision
  * D-axfix-5): TODAY'S BEHAVIOUR, written down so that the change the proposal asks for must change this test
  * knowingly. The signer takes the script its penalties and claims pay to from the caller at bind
  * (gz_sg_ch_bind_t.payout_script) and derives nothing: a channel bound with a script of a key that is not the

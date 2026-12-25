@@ -51,6 +51,12 @@ Checked:
  10. the linked programs (--linked; ctest ax_register_linked; see "10:" in the
      code): nothing of a test-only folder is in a product program, and no object
      needs a signing symbol that check 9 did not see its source name.
+ 11. 3b.2, what stands before each automatic signature (audit of #382, M-2): its
+     rows are the automatic (site, family) pairs of 3b.1; in each function a row
+     names, every content check named occurs before the target, the row's first
+     target being its function's first signing step; a row that says "admit"
+     names its admit and its family's constant; a row that says "none" has no
+     admit of its family in the functions it names (see check_guards).
  (Number 8 is left for the journal sites of pull request #388, which adds it.)
 --selftest runs the check, then the same sources with one fault at a time, each of
 which must be refused, the probes of the audit (PROBES) among them. Exit 0 and "PASS",
@@ -726,6 +732,106 @@ def check_sites(src, hdr, errs):
                 errs.append("%s: no GZ_AX_LABEL(%s), though 3b.1 says %s signs AX-%d" % (f, h[1], fn, lab))
 
 
+ORDER_ENTRY = re.compile(r"`([a-z][a-z0-9_/.-]*\.c)` `(\w+)`: ((?:`\w+`(?:, )?)+)(?: → `(\w+)`)?\Z")
+
+
+def parse_guards(text, errs):
+    """3b.2's rows: (label, file, function, admit, [(file, function, [names], target or None)])."""
+    sec = section(text, r"^### 3b\.2 ", errs, SPEC)
+    rows = []
+    for line in sec.splitlines():
+        if not line.startswith("| **AX-"):
+            continue
+        c = cells(line)
+        m = re.fullmatch(r"\*\*AX-(\d+)\*\* `([a-z][a-z0-9_/.-]*\.c)` `(\w+)`", c[0])
+        if len(c) != 5 or not m:
+            errs.append("%s 3b.2: row %s is not \"**AX-n** `file` `function`\" with 5 cells" % (SPEC, c[0]))
+            continue
+        if c[1].startswith("**admit**"):
+            admit = True
+        elif c[1].startswith("**none: always allowed by construction**"):
+            admit = False
+        else:
+            errs.append("%s 3b.2: row %s: the admit is neither **admit** nor **none: always allowed by "
+                        "construction**" % (SPEC, c[0]))
+            continue
+        chains = []
+        for part in c[3].split("; "):
+            e = ORDER_ENTRY.match(part)
+            if not e:
+                errs.append("%s 3b.2: row %s: \"%s\" is not \"`file` `function`: `name`, ... → `target`\""
+                            % (SPEC, c[0], part))
+                continue
+            chains.append((e.group(1), e.group(2), re.findall(r"`(\w+)`", e.group(3)), e.group(4)))
+        if not c[4] or c[4] == "—":
+            errs.append("%s 3b.2: row %s names no test" % (SPEC, c[0]))
+        rows.append((int(m.group(1)), m.group(2), m.group(3), admit, chains))
+    return rows
+
+
+def check_guards(src, hdr, errs):
+    """11: 3b.2 is true of the code. Its rows are the automatic (site, family) pairs of 3b.1, each once; in each
+    function a row names, every check named occurs before the first occurrence of the target; the first entry is
+    the row's own function and its target is that function's first signing step (the first reference check 9
+    pins); a row that says admit names an admit and its family's constant in one of its functions, in order; a row
+    that says none has no admit of its family in any function it names."""
+    sites = parse_sites(src["spec"], [])
+    rows = parse_guards(src["spec"], errs)
+    want = set((f, fn, lab) for f, fn, fams, auto, _ in sites if auto for lab in fams)
+    have = [(r[1], r[2], r[0]) for r in rows]
+    for f, fn, lab in sorted(want - set(have)):
+        errs.append("3b.2 has no row for AX-%d at %s %s, an automatic signing site of 3b.1" % (lab, f, fn))
+    for f, fn, lab in sorted(set(have) - want):
+        errs.append("3b.2 has a row for AX-%d at %s %s, which 3b.1 does not list as automatic with that family"
+                    % (lab, f, fn))
+    if len(set(have)) != len(have):
+        errs.append("%s 3b.2: a family at a site listed twice" % SPEC)
+    names = dict((h[0], h[1]) for h in hdr)
+    r = reach_of(src, sites, [])
+    seqs = {}
+    for f in src["scan"]:
+        for n in src["scan"][f][0]:
+            if n.kind == "func":
+                seqs.setdefault((f, n.name), []).extend(n.seq)
+    for lab, f, fn, admit, chains in rows:
+        what = "3b.2 AX-%d at %s %s" % (lab, f, fn)
+        const = "GZ_AX_%s" % names.get(lab, "?")
+        if not chains or (chains[0][0], chains[0][1]) != (f, fn) or not chains[0][3]:
+            errs.append("%s: the first entry of its order is not its own function with a target" % what)
+            continue
+        admitted = False
+        for cf, cfn, checks, target in chains:
+            seq = seqs.get((cf, cfn))
+            if seq is None:
+                errs.append("%s: %s has no function %s" % (what, cf, cfn))
+                continue
+            if target is not None and target not in seq:
+                errs.append("%s: %s does not refer to %s" % (what, cfn, target))
+                continue
+            end = seq.index(target) if target is not None else len(seq)
+            for name in checks:
+                if name not in seq[:end]:
+                    errs.append("%s: in %s, %s does not come before %s" % (what, cfn, name, target or "its end")
+                                if name in seq else "%s: %s does not refer to %s" % (what, cfn, name))
+            if const in checks and any(re.fullmatch(r"gz_(sg_)?ax_admit", x) for x in checks) and \
+                    const in seq[:end]:
+                admitted = True
+            if not admit and const in seq:
+                errs.append("%s: the row says no run-time admit, and %s refers to %s" % (what, cfn, const))
+        if admit and not admitted:
+            errs.append("%s: the row says admit, and no function of its order names an admit and %s before its "
+                        "target" % (what, const))
+        # the first target is the function's first signing step
+        pinned = r["pins"].get((f, fn), {})
+        seq = seqs.get((f, fn), [])
+        first = [v for v in seq if v in pinned][:1]
+        if first and chains[0][3] != first[0]:
+            errs.append("%s: its first signing step is %s, and the row's order ends at %s"
+                        % (what, first[0], chains[0][3]))
+        if not first:
+            errs.append("%s: the function reaches no signature" % what)
+
+
 def check(src, root):
     errs = []
     hdr = parse_header(src["header"])
@@ -771,8 +877,10 @@ def check(src, root):
     for path, name in src["uses"]:
         if name not in in_code:
             errs.append("%s: GZ_AX_LABEL(%s) is not a family signed today" % (path, name))
-    # 7
+    # 7, 9
     check_sites(src, hdr, errs)
+    # 11
+    check_guards(src, hdr, errs)
     return errs
 
 
@@ -839,6 +947,38 @@ def selftest(root):
     s["files"] = {k: v.replace("GZ_AX_LABEL(PENALTY)", "") for k, v in base["files"].items()}
     if not check(s, root):
         faults.append("selftest: a file without its label was not refused")
+    # 11: 3b.2 against the code
+    fault("guard-row-dropped", "spec", "| **AX-11** `signer/chan_sign.c` `gz_sg_ch_sign_other` |",
+          "| **AX-12** `signer/chan_sign.c` `gz_sg_ch_sign_other` |")
+    fault("guard-admit-claimed", "spec", "| **AX-11** `signer/chan_sign.c` `gz_sg_ch_sign_other` | **none: always allowed by construction** |",
+          "| **AX-11** `signer/chan_sign.c` `gz_sg_ch_sign_other` | **admit**, first |")
+    fault("guard-admit-denied", "spec", "| **AX-1** `signer/chan_sign.c` `gz_sg_ch_penalties` | **admit**, first |",
+          "| **AX-1** `signer/chan_sign.c` `gz_sg_ch_penalties` | **none: always allowed by construction** |")
+    fault("guard-check-absent", "spec", "`sg_ch_point_of`, `gz_ch_penalties` →", "`sg_ch_point_of`, `gz_ch_penalty_judge` →")
+    fault("guard-check-late", "spec", "`ch_state_ok`, `sg_ch_point_of`, `gz_ch_penalties` →",
+          "`ch_state_ok`, `sg_ch_point_of`, `gz_ch_penalty_finalize` →")
+    fault("guard-target-late", "spec", "`gz_ch_build_commitment`, `ch_msg` → `ch_nonce`",
+          "`gz_ch_build_commitment`, `ch_msg` → `secp256k1_musig_partial_sign`")
+    fault("guard-site-automatic", "spec", "| `signer/chan_sign.c` `gz_sg_ch_complete` | the member's own commitment, completed when it broadcasts it (row 8) | both, each its own | — | no:",
+          "| `signer/chan_sign.c` `gz_sg_ch_complete` | the member's own commitment, completed when it broadcasts it (row 8) | both, each its own | AX-11 | **yes**:")
+    # the code moved under the table: the admit after the first signature, a content check gone, a new admit
+    def code_fault(name, f, old, new):
+        text = base["sitefiles"].get(f)
+        if text is None or old not in text:
+            faults.append("selftest: fault %s cannot be made" % name)
+            return
+        s2 = dict(base)
+        s2["scan"] = scan_tree(root, {f: text.replace(old, new, 1)}, base["scan"])
+        if not [e for e in check(s2, root) if e.startswith("3b.2 ")]:
+            faults.append("selftest: fault %s was not refused by check 11" % name)
+
+    code_fault("guard-code-check-removed", "signer/chan_sign.c",
+               "    e = ch_state_ok(sg, ch, st);\n    if (e != GZ_SG_OK) return e;\n    other = ", "    other = ")
+    code_fault("guard-code-admit-removed", "signer/chan_sign.c",
+               "    if (gz_sg_ax_admit(GZ_AX_CLAIM) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;", "")
+    code_fault("guard-code-admit-added", "signer/chan_sign.c",
+               "    e = ch_msg(ch, st, c, msg);", "    e = gz_sg_ax_admit(GZ_AX_HOST_COMMIT);\n    e = ch_msg(ch, st, c, msg);")
+    code_fault("guard-code-open-unchecked", "signer/round.c", "!sg_def_same(sg, in->def) ||", "")
     # 9: the audit's probes and the further ways round a scan by name: each refused, for its own reason
     for name, what, ok, why in run_probes(root, base):
         if not ok:

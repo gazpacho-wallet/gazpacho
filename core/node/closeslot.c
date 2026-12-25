@@ -566,8 +566,9 @@ static uint32_t node_epoch(const gz_node_t *c) { return c->np.have_epoch ? c->np
 
 /* The balance this node records for itself in the factory of `scope`: the channel part's (the member's balance
  * and the payments it offered, gz_chp_member_held) and the channel state the leave gate reads
- * (gz_c_channel_state); the larger of the two, so that either source alone refuses. 0 on the host, whose own
- * record of each member is host_record's. The fail-closed gate before balances (second-opinion audit of #382,
+ * (gz_c_channel_state); the larger of the two, so that either source alone refuses. The member's checks read it
+ * (gz_close_ready, gz_close_member_check); the host's own check (gz_close_host_check) does not: its record of
+ * each member is host_record's. The fail-closed gate before balances (second-opinion audit of #382,
  * M-3; of the exit engine, F-cl-1): view_of fills b and channel_quiet with constants, so any balance here
  * stops the close before a signature. [MILESTONE-ONLY] MT-26: replaced when the close reads b and the quiet
  * state from the channel and is signed inside the signer (docs/MILESTONE-PLAN.md 3, M5's close gate). */
@@ -575,7 +576,6 @@ static uint64_t recorded_balance(gz_node_t *c, const cl_basis_t *b)
 {
     int has = 0;
     uint64_t state = 0, held;
-    if (b->host) return 0;
     held = gz_chp_member_held(c, b->scope);
     gz_c_channel_state(c, b->scope, &has, &state);
     return held > state ? held : state;                                               /* RULE-NODE:CLOSE_BALANCE_HELD */
