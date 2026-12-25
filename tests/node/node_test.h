@@ -16,6 +16,16 @@
 #include "gazpacho/test_engine.h"
 #include "gazpacho/view.h"
 
+/* Seams for a test that runs these steps through other code (the program's
+ * DG-T6a instruction count, tests/program/test_off_icount.c): the call that
+ * hands an event to the node, and the ports given to a new node. */
+#ifndef H_NODE_HANDLE
+#define H_NODE_HANDLE(h, ev, list) gz_node_handle((h)->n, (ev), (list))
+#endif
+#ifndef H_PORTS
+#define H_PORTS(h, ports) ((void)0)
+#endif
+
 #define H_MAX_BATCHES 4096
 #define H_MAX_LOG 8192
 
@@ -190,6 +200,7 @@ static inline void h_new_node(h_t *h)
     h->n_pending = 0;
     h->n_up = 0; /* a new node has seen no connection */
     if (!h->n) h->n = malloc(gz_node_size());
+    H_PORTS(h, &ports);
     CHECK(gz_node_init(h->n, &ports, &h->cfg, h->incarnation) == GZ_OK);
 }
 
@@ -339,7 +350,7 @@ static inline void h_confirm_all(h_t *h)
 static inline gz_status_t h_handle_raw(h_t *h, const gz_event_t *ev)
 {
     gz_action_list_reset(&h->list);
-    h->last = gz_node_handle(h->n, ev, &h->list);
+    h->last = H_NODE_HANDLE(h, ev, &h->list);
     if (h->last == GZ_OK) h_execute(h, &h->list);
     return h->last;
 }

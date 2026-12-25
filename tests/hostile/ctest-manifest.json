@@ -140,6 +140,22 @@
     "WORKING_DIRECTORY": "${BUILD}/core/payment"
    }
   },
+  "hostile_hh18_auto_unregistered": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_auto.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh18"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_never_fund": {
    "command": [
     "${PYTHON}",
