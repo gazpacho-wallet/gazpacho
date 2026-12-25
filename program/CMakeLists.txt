@@ -143,9 +143,9 @@ endif()
 # no change to the code (measured: 2.4 % between two placements of the same
 # compiled-out build), and the two builds' code sits at different places, so
 # a single pair carries a fixed placement bias of either sign that no number
-# of rounds removes. The test rotates through the four placements, the same
-# one for both builds in a round, so placement becomes noise of mean about
-# zero instead of a bias (diag_off_cost.py).
+# of rounds removes. Each round draws each build's placement independently,
+# balanced over the rounds, so placement becomes noise around the mean of
+# the pairs instead of one pair's bias (diag_off_cost.py, D-offcost-21).
 set(GZP_LAYOUT_TEST $<TARGET_FILE:gazpacho-test>)
 set(GZP_LAYOUT_DIAGOUT "")
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
