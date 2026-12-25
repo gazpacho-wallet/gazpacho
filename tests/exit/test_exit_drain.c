@@ -584,7 +584,7 @@ static void hostile_lapsed_tower(void)
  * second-stage output) while the member's penalty was missed. In the mempool, confirmed once, or at BURY - 1 the
  * member's top rung can still replace it or win after a reorg: the duty, the copies and the date stay, escalated,
  * until the host's spend is at depth B; a reorg below B brings them back. Kills s3d-fate-lost-unburied,
- * s3d-breach-losing-quiet, s3d-breach-losing-not-owed. */
+ * s3d-fate-lost-never, s3d-breach-losing-quiet, s3d-breach-losing-not-owed. */
 static void hostile_host_sweep_unburied(void)
 {
     static const uint8_t roles[] = {GZ_XD_ROLE_TO_LOCAL, GZ_XD_ROLE_SECOND_STAGE};
@@ -631,7 +631,7 @@ static void hostile_host_sweep_unburied(void)
  * towers hold for a channel whose output is unspent" (and WT-T22; a blob is held "until the tip passes
  * `retain_until`", WT-T10: still returned at retain_until - 1). So a counting tower caps while it holds any blob,
  * working or not: in its last 144 blocks, or with a blob not yet acknowledged. Kills s3d-tower-cap-working-only,
- * s3d-tower-holds-past, s3d-tower-holds-at-tip, s3d-tower-cap-not-counting, s3d-tower-covers-band. */
+ * s3d-tower-holds-past, s3d-tower-holds-at-tip, s3d-tower-not-counting, s3d-tower-lapsed-at-tip. */
 static void hostile_tower_cap(void)
 {
     gz_xd_chan_t c = chan(0, 0, 1, 1, 0);
@@ -680,8 +680,8 @@ static void hostile_tower_cap(void)
 
 /* HH-20j (rev399c 3): a tower lapsed while the member was drained, then acknowledged a new latest blob (or an
  * extend of it) only: it may have dropped the drained-period blobs, so it does not work, and a second working tower
- * is still needed; it works again once every blob is re-stored and acknowledged. Kills s3d-tower-latest-only,
- * s3d-tower-no-blob-works, s3d-input-acked-above. */
+ * is still needed; it works again once every blob is re-stored and acknowledged. Kills s3d-tower-unacked-counts,
+ * s3d-tower-one-short, s3d-tower-no-blob-works, s3d-input-acked-above. */
 static void hostile_tower_latest_only(void)
 {
     gz_xd_chan_t c = chan(0, 0, 1, 1, 0);
@@ -718,7 +718,8 @@ static void hostile_tower_latest_only(void)
 /* HH-20k (rev399c 4): the revoked state's payment output is left out of the chain view (the host hopes nobody
  * looks, then takes it through its second stage and the delay leaf). Missing is not spent: the duty holds for it,
  * the outputs that are listed are not cut short, and missing says how many to find. Kills s3d-pay-missing-ignored,
- * s3d-pay-listed-any-role, s3d-pay-listed-any-index, s3d-missing-uncounted, s3d-input-pay-index, s3d-input-pay-bound. */
+ * s3d-pay-listed-any-role, s3d-child-any-index, s3d-missing-uncounted, s3d-missing-child-uncounted,
+ * s3d-missing-to-local-uncounted, s3d-input-pay-index, s3d-input-pay-stage, s3d-input-pay-bound. */
 static void hostile_missing_payment(void)
 {
     gz_xd_chan_t c = chan(BAL_MSAT, BAL_MSAT, 0, 0, 0);
@@ -780,7 +781,7 @@ static void hostile_missing_payment(void)
 /* HH-20l (rev399d 2): a breach seen late (the revoked commitment already deep) must not show a date past the moment
  * the host's delay leaf can be spent (W after its confirmation): watch_by is at most its confirmation height plus
  * watch_interval (W - B - A - M), leaving B + A + M blocks for the penalty. Kills s3d-breach-date-ignored,
- * s3d-breach-date-off-by-one, s3d-breach-date-floor. */
+ * s3d-breach-date-off-by-one, s3d-breach-date-floor, s3d-breach-date-unexplained. */
 static void hostile_late_breach(void)
 {
     const uint32_t W = 144u;                              /* signet; INTERVAL = W - 3 - 6 - 14 */
@@ -796,7 +797,8 @@ static void hostile_late_breach(void)
             gz_xd_duty_t d = duty(c, in);
             uint64_t conf = depths[i] ? (uint64_t)TIP + 1 - depths[i] : (uint64_t)TIP + 1;  /* may be "negative" */
             uint64_t want = (uint64_t)TIP + INTERVAL;
-            if (depths[i] > 1) want = (uint64_t)TIP + 1 + INTERVAL > depths[i] ? (uint64_t)TIP + 1 + INTERVAL - depths[i] : 1;
+            uint64_t end = (uint64_t)TIP + 1 + INTERVAL;
+            if (depths[i] > 1) want = end > depths[i] ? end - depths[i] : 1;
             if (d.watch_by != want || !d.penalty_duty || d.watch_by == 0) ok = 0;
             /* the member runs by watch_by: B + A + M blocks are left before the host's delay leaf can be spent */
             if (depths[i] <= TIP && (uint64_t)d.watch_by + (W - INTERVAL) > conf + W) ok = 0;

@@ -59,7 +59,7 @@ gz_xd_fate_t gz_xd_fate(const gz_xd_out_t *o, uint32_t bury)
         break;
     case GZ_XD_ROLE_TO_LOCAL:
     case GZ_XD_ROLE_SECOND_STAGE:
-        if (o->by == GZ_XD_BY_HOST_DELAY) return GZ_XD_FATE_LOST;                          /* RULE:S3D_FATE_LOST */
+        if (o->by == GZ_XD_BY_HOST_DELAY) return buried ? GZ_XD_FATE_LOST : GZ_XD_FATE_LOSING; /* RULE:S3D_FATE_LOST */
         break;
     default:
         return GZ_XD_FATE_UNKNOWN;
@@ -69,8 +69,17 @@ gz_xd_fate_t gz_xd_fate(const gz_xd_out_t *o, uint32_t bury)
     return GZ_XD_FATE_UNKNOWN;                                                              /* RULE:S3D_FATE_UNKNOWN */
 }
 
-/* On a breach: d->owed, d->escalate; 1 when resolved: the to_local listed, every output DONE or LOST, and every
- * payment output the host's HTLC transaction spent has its second-stage output listed (and so resolved too). */
+/* 1 when outs lists an output of this role and pay_index */
+static int listed(const gz_xd_in_t *in, uint8_t role, uint32_t pay_index)
+{
+    for (size_t j = 0; j < in->n_outs; j++)
+        if (in->outs[j].role == role && in->outs[j].pay_index == pay_index) return 1;      /* RULE:S3D_LISTED */
+    return 0;
+}
+
+/* On a breach: d->owed, d->missing, d->escalate; 1 when resolved: the to_local and every payment output 0 to
+ * n_pay - 1 listed, every output DONE or LOST, and every payment output the host's HTLC transaction spent has its
+ * second-stage output listed (and so resolved too). An output not listed is missing: owed, never spent. */
 static int breach_resolved(const gz_xd_in_t *in, gz_xd_duty_t *d)
 {
     int to_local = 0;
@@ -78,19 +87,27 @@ static int breach_resolved(const gz_xd_in_t *in, gz_xd_duty_t *d)
         const gz_xd_out_t *o = &in->outs[i];
         gz_xd_fate_t f = gz_xd_fate(o, in->bury);
         if (o->role == GZ_XD_ROLE_TO_LOCAL) to_local = 1;                                  /* RULE:S3D_BREACH_TO_LOCAL */
-        if (f == GZ_XD_FATE_LOST || f == GZ_XD_FATE_UNKNOWN) d->escalate = 1;              /* RULE:S3D_BREACH_ESCALATE */
+        if (f == GZ_XD_FATE_LOST || f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING)
+            d->escalate = 1;                                                                /* RULE:S3D_BREACH_ESCALATE */
         if (f == GZ_XD_FATE_CHILD) {
             /* owed on its second stage (the same pay_index): that entry carries the duty once listed */
-            int listed = 0;
-            for (size_t j = 0; j < in->n_outs; j++)
-                if (in->outs[j].role == GZ_XD_ROLE_SECOND_STAGE && in->outs[j].pay_index == o->pay_index)
-                    listed = 1;                                                             /* RULE:S3D_CHILD_MATCH */
-            if (!listed) d->owed++;                                                         /* RULE:S3D_CHILD_OWED */
-        } else if (f == GZ_XD_FATE_WATCH || f == GZ_XD_FATE_UNKNOWN) {
+            if (!listed(in, GZ_XD_ROLE_SECOND_STAGE, o->pay_index)) {                     /* RULE:S3D_CHILD_MATCH */
+                d->owed++;                                                                  /* RULE:S3D_CHILD_OWED */
+                d->missing++;
+            }
+        } else if (f == GZ_XD_FATE_WATCH || f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING) {
             d->owed++;                                                                      /* RULE:S3D_BREACH_OWED */
         }
     }
-    if (!to_local) d->owed++;                                                               /* RULE:S3D_BREACH_NO_TO_LOCAL */
+    if (!to_local) {
+        d->owed++;                                                                          /* RULE:S3D_BREACH_NO_TO_LOCAL */
+        d->missing++;
+    }
+    for (uint32_t p = 0; p < in->n_pay; p++)
+        if (!listed(in, GZ_XD_ROLE_PAYMENT, p)) {                                           /* RULE:S3D_PAY_LISTED */
+            d->owed++;                                                                      /* RULE:S3D_PAY_MISSING */
+            d->missing++;
+        }
     return d->owed == 0;
 }
 
@@ -99,9 +116,15 @@ static int input_ok(const gz_xd_chan_t *ch, const gz_xd_in_t *in)
     if (!ch || !in || !in->interval || !in->bury) return 0;
     if (in->n_towers > GZ_XD_MAX_TOWERS || (in->n_towers && !in->towers)) return 0;
     if (in->n_outs > GZ_XD_MAX_OUTS || (in->n_outs && !in->outs)) return 0;
-    if (in->spend.kind > GZ_XD_SPEND_UNEXPLAINED) return 0;
-    for (size_t i = 0; i < in->n_outs; i++)
-        if (in->outs[i].role > GZ_XD_ROLE_ANCHOR || in->outs[i].by > GZ_XD_BY_UNKNOWN) return 0;
+    if (in->spend.kind > GZ_XD_SPEND_UNEXPLAINED || in->n_pay > GZ_XD_MAX_PAY) return 0;
+    for (size_t i = 0; i < in->n_towers; i++)
+        if (in->towers[i].acked > in->towers[i].blobs) return 0;                           /* RULE:S3D_INPUT_ACKED */
+    for (size_t i = 0; i < in->n_outs; i++) {
+        const gz_xd_out_t *o = &in->outs[i];
+        if (o->role > GZ_XD_ROLE_ANCHOR || o->by > GZ_XD_BY_UNKNOWN) return 0;
+        if ((o->role == GZ_XD_ROLE_PAYMENT || o->role == GZ_XD_ROLE_SECOND_STAGE) && o->pay_index >= in->n_pay)
+            return 0;                                                                       /* RULE:S3D_INPUT_PAY_INDEX */
+    }
     return 1;
 }
 
@@ -114,17 +137,27 @@ gz_xd_err_t gz_xd_duty(const gz_xd_chan_t *ch, const gz_xd_in_t *in, gz_xd_duty_
     int buried = in->spend.depth >= in->bury;
     d->closed = (uint8_t)(kind != GZ_XD_SPEND_NONE);                                        /* RULE:S3D_CLOSED */
     if ((kind == GZ_XD_SPEND_PAYOUT || kind == GZ_XD_SPEND_CURRENT) && buried) return GZ_XD_OK; /* RULE:S3D_SPENT_ENDS_ALL */
-    /* the towers that cover: counting, acknowledged, retention less 144 ahead of the tip */
     uint64_t by = (uint64_t)in->tip + in->interval;
+    /* a breach (or an unexplained spend) confirmed at depth d, at tip - d + 1: its penalty is due by that height
+     * plus the interval (watchtower.md 2.2's send_by_delta), before the host's delay leaf (W after it); in the
+     * mempool (d = 0) the bound, tip + 1 + interval, is above tip + interval and changes nothing */
+    if (kind == GZ_XD_SPEND_REVOKED || kind == GZ_XD_SPEND_UNEXPLAINED) {
+        uint64_t end = (uint64_t)in->tip + 1u + in->interval;
+        uint64_t lim = end > in->spend.depth ? end - in->spend.depth : 1u;                  /* RULE:S3D_BREACH_DATE */
+        if (lim < by) by = lim;
+    }
     if (by > UINT32_MAX) by = UINT32_MAX;
+    /* watchtower.md 2.5: every counting tower that still holds a blob of the channel (acknowledged, retain_until not
+     * past the tip) caps the date at its earliest retain_until less 144, working or not; it works (covers) only with
+     * every blob acknowledged and that cap ahead of the tip */
     for (size_t i = 0; i < in->n_towers; i++) {
         const gz_xd_tower_t *t = &in->towers[i];
-        if (!t->counts || !t->acked) continue;                                              /* RULE:S3D_TOWER_COUNTS */
-        if (t->retain_until <= GZ_XD_TOWER_MARGIN) continue;
-        uint32_t cap = t->retain_until - GZ_XD_TOWER_MARGIN;
-        if (cap <= in->tip) continue;                                                       /* RULE:S3D_TOWER_LAPSED */
-        d->towers_covering++;
+        if (!t->counts) continue;                                                           /* RULE:S3D_TOWER_COUNTS */
+        if (!t->acked || t->retain_until < in->tip) continue;                               /* RULE:S3D_TOWER_HOLDS */
+        /* a date already past, never 0 ("none"): RULE:S3D_TOWER_MARGIN */
+        uint32_t cap = t->retain_until > GZ_XD_TOWER_MARGIN ? t->retain_until - GZ_XD_TOWER_MARGIN : 1u;
         if (cap < by) by = cap;                                                             /* RULE:S3D_TOWER_CAP */
+        if (t->acked == t->blobs && cap > in->tip) d->towers_covering++;                    /* RULE:S3D_TOWER_WORKS */
     }
     d->drained = (uint8_t)gz_xd_drained(ch);
     d->payout_watch = 1;                                                                    /* RULE:S3D_PAYOUT_WATCH_STAYS */
