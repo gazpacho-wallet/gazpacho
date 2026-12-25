@@ -6,7 +6,8 @@
 
 Asks CTest for the registered tests (ctest --show-only=json-v1) and runs each
 one whose command is a program built in BUILD_DIR, with the same arguments and
-working directory, under
+working directory and environment (its ENVIRONMENT property, as CTest gives
+it), under
 
     valgrind --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite
              --track-origins=yes --quiet
@@ -90,16 +91,21 @@ def main():
         if not cmd or not os.path.abspath(cmd[0]).startswith(build + os.sep):
             skipped.append(name)
             continue
-        cwd, will_fail = build, False
+        cwd, will_fail, env = build, False, {}
         for p in t.get("properties", []):
             if p.get("name") == "WORKING_DIRECTORY":
                 cwd = p["value"]
+            if p.get("name") == "ENVIRONMENT":
+                # NAME=VALUE entries, as CTest sets them for the test (e.g. GZ_TEST_EXPLAIN=1)
+                for kv in p.get("value") or []:
+                    k, _, v = kv.partition("=")
+                    env[k] = v
             if p.get("name") == "WILL_FAIL":
                 will_fail = str(p.get("value")).upper() in ("1", "ON", "TRUE", "YES", "Y")
         if name in override:
             cmd = cmd[:1] + override.pop(name)
             changed.add(name)
-        jobs.append((name, cmd, cwd, will_fail))
+        jobs.append((name, cmd, cwd, will_fail, env))
     if override:
         print("FAIL: --args names no test: %s" % ", ".join(sorted(override)))
         return 1
@@ -123,15 +129,15 @@ def main():
         if unweighed:
             print("not in the weights file, counted as %ss each: %s" % (default, " ".join(unweighed)))
         print("shard %d of %d: %d tests: %s" % (i, n, len(jobs), " ".join(j[0] for j in jobs)))
-    for name, cmd, _, _ in jobs:
+    for name, cmd, _, _, _ in jobs:
         if name in changed:
             print("%s: run as %s" % (name, " ".join(os.path.basename(c) if i == 0 else c
                                                      for i, c in enumerate(cmd))))
 
     def run(job):
-        name, cmd, cwd, will_fail = job
+        name, cmd, cwd, will_fail, env = job
         start = time.time()
-        r = subprocess.run(VALGRIND + cmd, cwd=cwd, stdout=subprocess.PIPE,
+        r = subprocess.run(VALGRIND + cmd, cwd=cwd, stdout=subprocess.PIPE, env=dict(os.environ, **env),
                            stderr=subprocess.STDOUT, text=True, errors="replace")
         # A WILL_FAIL test passes when the program refuses (non-zero exit), as in CTest,
         # but never when valgrind itself reports an error (its own exit code, 99).
