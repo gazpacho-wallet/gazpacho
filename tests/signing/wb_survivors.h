@@ -422,6 +422,32 @@ static void test_sv_excused_before(void)
     h_free(&h);
 }
 
+/* A new exposure entry carries nothing of the one that held its place before: drop_exposure clears the place
+ * it empties. Entries A and B (B marked to save its round_ended at the resume, as gz_sign_drop_scope marks one);
+ * A is dropped, so B moves into A's place; C then takes B's old place, unmarked, with its own fields. */
+static void test_sv_exposure_place(void)
+{
+    harness_t h;
+    uint8_t txid[32], dig[32], a[32], b[32], c[32];
+    h_init(&h, 1);
+    gz_sign_t *e = h.p[1].e;
+    memset(txid, 0x31, 32); memset(dig, 0x32, 32); memset(a, 0xa1, 32); memset(b, 0xb2, 32); memset(c, 0xc3, 32);
+    size_t n0 = e->n_exposures;
+    CHECK(add_exposure(e, txid, 1, dig, a, NULL, 0, GZ_SIGN_PURPOSE_CREATION));
+    CHECK(add_exposure(e, txid, 2, dig, b, NULL, 0, GZ_SIGN_PURPOSE_CREATION) && e->n_exposures == n0 + 2);
+    gz_sign_exposed_t *xb = exposed_of(e, b);
+    CHECK(xb != NULL);
+    if (xb) { xb->save_abandoned = 1; xb->state = GZ_SIGN_ROUND_ABANDONED; }
+    drop_exposure(e, a);
+    xb = exposed_of(e, b);
+    CHECK(e->n_exposures == n0 + 1 && xb == &e->exposed[n0] && xb->save_abandoned == 1);
+    CHECK(add_exposure(e, txid, 3, dig, c, NULL, 0, GZ_SIGN_PURPOSE_CREATION) && e->n_exposures == n0 + 2);
+    gz_sign_exposed_t *xc = exposed_of(e, c);
+    CHECK(xc == &e->exposed[n0 + 1] && xc->save_abandoned == 0 && xc->state == GZ_SIGN_ROUND_FREE);   /* Kills core/signing/signing.c:771 delete */
+    CHECK(e->exposures[n0 + 1].funding.vout == 3 && memcmp(e->exposures[n0 + 1].tree_digest, dig, 32) == 0);
+    h_free(&h);
+}
+
 /* An error leaves the action list exactly as it was: a member's start that must answer a round restarted in
  * its nonce step (an abort, RULE:RESTART_ANSWERS_ABORT) into a list with no room; the host's member_left
  * that fails the round into the same. */
@@ -569,6 +595,7 @@ static void test_wb_survivors(void)
     test_sv_round_id_spent();
     test_sv_evidence_once();
     test_sv_excused_before();
+    test_sv_exposure_place();
     test_sv_error_keeps_list();
     test_sv_definition();
     test_sv_needs_tick();
