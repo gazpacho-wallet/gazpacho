@@ -621,9 +621,17 @@ def forged(exe, work, logs, procs, member_args):
             t = int(k[1:])
             if v is None:
                 g.pop(t, None)
+                if t == 10:
+                    # The family label (field 11) is written only beside field 10 (spec/journal.md 9.5).
+                    g.pop(11, None)
             else:
                 g[t] = v
         return g
+    # The control S3 holds penalties (field 10) and, beside them, field 11 = AX-1, the penalty family
+    # (spec/safety-rule.md 3b; spec/journal.md 9.5). Kills ax-j-no-label and ax-j-wrong-label.
+    if not check(10 in f and f.get(11) == b"\x00\x01",
+                 "8: the last S3 holds penalties (field 10) and field 11 = AX-1 (%s)" % (f.get(11),)):
+        return
     sec = f[22]
     flags = struct.unpack(">I", f[4])[0] & ~REC_S3
     not_s3 = with_(f4=struct.pack(">I", flags), f8=None, f10=None, f12=None, f22=None)
@@ -643,7 +651,19 @@ def forged(exe, work, logs, procs, member_args):
         ("not-s3-control", chan_rec_type(flags), not_s3, "start"),
         ("not-s3", chan_rec_type(flags), {**not_s3, 22: sec}, "corrupt"),
         ("odd", 0x0005000c, {**f, 23: b"\x01"}, "start"),
-        ("even", 0x0005000c, {**f, 24: b"\x01"}, "version"),
+        ("even", 0x0005000c, {**f, 24: b"\x01"}, "version24"),
+        # Field 11, the family of field 10's spends (spec/safety-rule.md 3b; journal.md 9.5). Absent alone: a record
+        # written before the register, read as AX-1 (D-lblexc-4); kills ax-j-absent-refused. An unknown or a planned
+        # family (AX-7): another version's record, field 11 named; kills ax-j-unknown-acted and ax-j-version-field.
+        # Another family in code (AX-2), a label of the wrong length, or a label with no field 10 beside it:
+        # corrupt; kills ax-j-corrupt-as-version, ax-j-len and ax-j-orphan.
+        ("label-absent", 0x0005000c, {k: v for k, v in f.items() if k != 11}, "start"),
+        ("label-unknown", 0x0005000c, {**f, 11: b"\x7e\x57"}, "version11"),
+        ("label-planned", 0x0005000c, {**f, 11: b"\x00\x07"}, "version11"),
+        ("label-other-family", 0x0005000c, {**f, 11: b"\x00\x02"}, "corrupt"),
+        ("label-long", 0x0005000c, {**f, 11: b"\x00\x01\x00"}, "corrupt"),
+        ("label-short", 0x0005000c, {**f, 11: b"\x01"}, "corrupt"),
+        ("label-orphan", 0x0005000c, {**with_(f10=None), 11: f[11]}, "corrupt"),
     ]
     for why, typ, rec, want in cases:
         folder = "payer-f-%s" % why
@@ -665,11 +685,13 @@ def forged(exe, work, logs, procs, member_args):
             check(p.find(r"ready incarnation|start-version-mismatch|chan-resumed")[0] is None,
                   "8 %s: not ready, not a version mismatch, nothing resumed" % why)
         else:
-            m = p.wait_for(r"start-version-mismatch record=0x0005000c field=24 ", timeout=30)
+            fld = int(want[len("version"):])
+            m = p.wait_for(r"start-version-mismatch record=0x0005000c field=%d " % fld, timeout=30)
             code = p.stop(30)
             # Kills jw-stop-not-version (this stop lands while the journal's penalties are read).
             check(m is not None and code == EXIT_VERSION,
-                  "8 %s: an unknown even field: version_mismatch naming field 24, exit %d (%s)" % (why, EXIT_VERSION, code))
+                  "8 %s: another version's record: version_mismatch naming field %d, exit %d (%s)"
+                  % (why, fld, EXIT_VERSION, code))
             check(files(dst) == before, "8 %s: nothing touched" % why)
         p.stop()
         shutil.rmtree(dst, ignore_errors=True)
