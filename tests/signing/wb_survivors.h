@@ -393,13 +393,16 @@ static void test_sv_excused_before(void)
     if (r && o && k >= 0) {
         gz_sign_kept_t *kp = &e->kept[k];
         CHECK(excused_before(e, r, 1) == 0);
+        r->excused = gz_pset_one(1);                                     /* the round's own excusal is not one before */
+        CHECK(excused_before(e, r, 1) == 0);                             /* Kills core/signing/signing.c:2652 \|\|->&& */
+        gz_pset_clear(&r->excused);
         /* another round of the scope (Failed), participant 1 excused: 1; participant 2 excused instead: 0 */
         o->def = r->def; o->state = GZ_SIGN_ROUND_FAILED; o->id[0] = (uint8_t)(r->id[0] ^ 1);
         o->excused = gz_pset_one(1);
         CHECK(excused_before(e, r, 1) == 1);                             /* Kills core/signing/signing.c:2654 return 1;->return 0; */
         CHECK(excused_before(e, r, 2) == 0);                             /* Kills core/signing/signing.c:2654 &&->|| */
         o->def.outer_digest[0] ^= 1;                                     /* another scope */
-        CHECK(excused_before(e, r, 1) == 0);                             /* Kills core/signing/signing.c:2652 \|\|->&& */
+        CHECK(excused_before(e, r, 1) == 0);
         memset(o, 0, sizeof *o);
         /* a kept entry of the scope, participant 1 excused: 1; participant 2 excused instead: 0 */
         memset(kp, 0, sizeof *kp);
