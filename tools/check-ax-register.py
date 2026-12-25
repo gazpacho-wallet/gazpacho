@@ -49,14 +49,6 @@ HEADER = "core/gazpacho/include/gazpacho/autospend.h"
 SPEC = "spec/safety-rule.md"
 MAP = "docs/design-2026-12/PRESIGN-MAP.md"
 CODE_DIRS = ("core", "signer", "program", "ports")
-SIGN_DIRS = ("core", "signer", "program", "ports", "wallet")
-SIGN_SKIP = ("tests", "vectors", "superscalar")
-# A signature is made by one of these calls (secp256k1-zkp's signing functions, the wallet's and the signer's
-# signing wrappers, the signing engine's message signer) or by the imported library's signing functions.
-SIGN_CALL = re.compile(r"\b(secp256k1_schnorrsig_sign32|secp256k1_schnorrsig_sign_custom|secp256k1_musig_partial_sign"
-                       r"|secp256k1_ecdsa_sign|gzt_sign_keypath|sg_sign32|sign32|sign_digest|musig_sign_all_local"
-                       r"|musig_sign_taproot|musig_create_partial_sig|factory_sign_\w+)\s*\(")
-FUNC_DEF = re.compile(r"^(?!(?:if|for|while|return|else|switch|do)\b)[A-Za-z_][\w \*]*?\b(\w+)\s*\([^;]*$")
 RULE = "An automatic pre-signed spend not in this table is refused."
 STATES = {"IN_CODE": "signed today", "PLANNED": "planned, not signed"}
 
@@ -164,26 +156,449 @@ def code_labels(root):
     return uses
 
 
-def code_signers(root):
-    """(file, function) of every function in SIGN_DIRS that makes a signature (D)."""
-    found = set()
-    for d in SIGN_DIRS:
-        for dp, dn, fn in os.walk(os.path.join(root, d)):
-            dn[:] = [x for x in dn if x not in SIGN_SKIP and not x.startswith(("build", "."))]
-            for f in fn:
-                if not f.endswith(".c"):
+# ---------------------------------------------------------------------------------------------------------------
+# 9: the reach scan (second-opinion audit of #382, M-1). Check 7 found signing functions by a fixed list of call
+# names, line by line, in five named folders; a second call in a listed function, another spelling of the library
+# call, a call on a comment-led line, a function pointer or macro alias, a new caller of a listed function and any
+# folder called tests or vectors all passed it. This scan has no list of call names and no folder names:
+#   - every .c, .h and .inc file of the tree is read, except the exact folders of TEST_ONLY (check 10 proves, on the
+#     linked programs, that nothing of those folders is in a product program);
+#   - comments are removed, lines spliced, and the text cut into tokens; every function body, macro body and
+#     file-scope object with an initialiser is a node; every identifier token in a node, however it is used (a call,
+#     an address taken, an initialiser, a macro's replacement), is a reference;
+#   - the signature primitives are not listed by this tool: tools/ax-sign-primitives.txt classifies EVERY name of the
+#     crypto library the tree uses (secp256k1_*) as sign, nonce or other, and a name it does not classify fails; the
+#     imported library's signing functions are derived (every function of IMPORTED that reaches a primitive);
+#   - a node that references a primitive, or a node that reaches one, reaches one: the closure is every caller,
+#     transitively. Every node of it must be pinned in tools/ax-signing-reach.txt with the exact count of its
+#     references to each callee, so a new call, a new caller or a new alias is a changed line of that file;
+#   - a node that references a primitive (or a wrapper row) directly is a signing site and must be a row of 3b.1;
+#     a macro or a file-scope object that names a primitive (an alias) is refused outright, as is a primitive's name
+#     in a string (an asm label, an alias attribute, a symbol lookup), a use at file scope, and token pasting that
+#     could spell a name of the closure.
+TEST_ONLY = ("tests/", "signer/tests/", "ports/chain/tests/", "ports/chain/electrum/tests/",
+             "ports/storage/crypto/tests/", "wallet/tests/", "wallet/tx/tests/", "wallet/vectors/",
+             "wallet/tx/vectors/", "sim/")
+IMPORTED = ("core/superscalar/",)
+PRIMS = "tools/ax-sign-primitives.txt"
+REACH = "tools/ax-signing-reach.txt"
+LIB_NAME = re.compile(r"secp256k1_\w+\Z")
+C_COMMENT = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
+C_TOKEN = re.compile(r'(?P<id>[A-Za-z_]\w*)|(?P<str>"(?:\\.|[^"\\\n])*")|(?P<chr>\'(?:\\.|[^\'\\\n])*\')'
+                     r'|(?P<num>\.?\d(?:[eEpP][+-]|[\w.])*)|(?P<op>->|\#\#|[^\s\w])')
+C_ATTR = re.compile(r"__attribute__|__asm__|asm|__declspec|[A-Z][A-Z0-9_]*\Z")
+C_KEYWORDS = frozenset("if for while switch return sizeof do else case default goto break continue".split())
+
+
+class CNode(object):
+    """A function body, a macro's replacement or a file-scope initialiser: where references are counted."""
+    __slots__ = ("file", "name", "kind", "static", "seq", "strs", "pastes")
+
+    def __init__(self, file, name, kind, static):
+        self.file, self.name, self.kind, self.static = file, name, kind, static
+        self.seq = []       # the identifiers referenced, in order (member names after . and -> left out)
+        self.strs = []      # the string literals
+        self.pastes = []    # macros: the fixed operands of ## ; None for a pasted parameter pair
+
+    def key(self):
+        return self.name if self.kind == "func" else "%s:%s" % (self.kind, self.name)
+
+    def add(self, toks):
+        prev = None
+        for k, v in toks:
+            if k == "id" and prev not in (".", "->"):
+                self.seq.append(v)
+            elif k == "str":
+                self.strs.append(v)
+            prev = v
+
+
+def c_lines(text):
+    """The file as logical lines of tokens: comments out, backslash-newlines spliced."""
+    text = text.replace("\\\r\n", "").replace("\\\n", "")
+    text = C_COMMENT.sub(lambda m: " " if m.group()[0] == "/" else m.group(), text)
+    out = []
+    for ln in text.split("\n"):
+        toks = [(m.lastgroup, m.group()) for m in C_TOKEN.finditer(ln)]
+        if toks:
+            out.append(toks)
+    return out
+
+
+def c_scan(path, text):
+    """(nodes, loose, errors) of one file. loose: the tokens of file-scope statements that are in no node
+    (prototypes, typedefs, declarations), as a node of kind "file"."""
+    nodes, errs = [], []
+    loose = CNode(path, "<file scope>", "file", False)
+    depth = 0
+    cur = None
+    stmt = []
+    prev = None
+    conds = []
+    for toks in c_lines(text):
+        if toks[0][1] == "#":
+            if len(toks) >= 3 and toks[1][1] == "define" and toks[2][0] == "id":
+                m = CNode(path, toks[2][1], "macro", False)
+                body = toks[3:]
+                params = set()
+                if body and body[0][1] == "(":
+                    # a function-like macro only when "(" follows the name at once; the tokens do not keep spacing,
+                    # so an object-like macro whose replacement begins with "(" loses nothing but a parameter guess
+                    j = 1
+                    while j < len(body) and body[j][1] != ")":
+                        if body[j][0] == "id":
+                            params.add(body[j][1])
+                        j += 1
+                m.add(body)
+                for j, (k, v) in enumerate(body):
+                    if v == "##":
+                        left = body[j - 1] if j >= 1 else ("op", "")
+                        right = body[j + 1] if j + 1 < len(body) else ("op", "")
+                        fixed = [t[1] for t in (left, right) if t[0] in ("id", "num") and t[1] not in params]
+                        m.pastes.append(fixed if fixed else None)
+                nodes.append(m)
+            elif len(toks) >= 2 and toks[1][1] in ("include", "include_next"):
+                loose.add(toks[2:])
+            elif len(toks) >= 2 and toks[1][1] in ("if", "ifdef", "ifndef"):
+                conds.append([(depth, cur, list(stmt)), None])
+            elif len(toks) >= 2 and toks[1][1] in ("else", "elif", "endif") and conds:
+                # every arm of a conditional is read (a call in any configuration counts); each arm starts from
+                # the braces as they stood at the #if, and the arms must leave them alike
+                if conds[-1][1] is None:
+                    conds[-1][1] = depth
+                elif conds[-1][1] != depth:
+                    errs.append("%s: the arms of a conditional leave different brace depths" % path)
+                if toks[1][1] == "endif":
+                    conds.pop()
+                else:
+                    depth, cur, stmt = conds[-1][0][0], conds[-1][0][1], list(conds[-1][0][2])
+            continue
+        for k, v in toks:
+            if cur is not None:
+                if v == "{":
+                    depth += 1
+                elif v == "}":
+                    depth -= 1
+                    if depth == 0 and cur.kind != "object":
+                        if cur.kind == "type":
+                            stmt.append(("op", "}"))
+                        else:
+                            stmt = []
+                        cur = None
+                        prev = v
+                        continue
+                elif v == ";" and depth == 0:
+                    cur = None           # the end of a braced initialiser
+                    stmt = []
+                    prev = v
                     continue
-                p = os.path.join(dp, f)
-                cur = None
-                with open(p, encoding="utf-8", errors="replace") as fh:
-                    for line in fh:
-                        m = FUNC_DEF.match(line)
-                        if m:
-                            cur = m.group(1)
-                        for c in SIGN_CALL.finditer(line):
-                            if c.group(1) != cur and not line.lstrip().startswith("/*"):
-                                found.add((os.path.relpath(p, root).replace(os.sep, "/"), cur))
-    return found
+                if cur.kind != "type":
+                    if k == "id":
+                        if prev not in (".", "->"):
+                            cur.seq.append(v)
+                    elif k == "str":
+                        cur.strs.append(v)
+                prev = v
+                continue
+            if v == "{":
+                words = [t[1] for t in stmt]
+                if len(words) >= 2 and words[0] == "extern" and stmt[-1][0] == "str":
+                    stmt = []            # extern "C" {  : its closing brace is skipped below
+                    prev = v
+                    continue
+                if "=" in words:
+                    j = words.index("=")
+                    name = next((t[1] for t in reversed(stmt[:j]) if t[0] == "id"), None)
+                    cur = CNode(path, name or "?", "object", "static" in words)
+                    cur.add(stmt[j:])
+                    nodes.append(cur)
+                elif words and words[-1] == ")":
+                    # a function definition: the name before the parameter list, attributes after it stepped over
+                    i = len(stmt) - 1
+                    name = None
+                    while i >= 0:
+                        d = 0
+                        while i >= 0:
+                            if words[i] == ")":
+                                d += 1
+                            elif words[i] == "(":
+                                d -= 1
+                                if d == 0:
+                                    break
+                            i -= 1
+                        if i >= 1 and stmt[i - 1][0] == "id" and not (C_ATTR.match(words[i - 1]) and i >= 2
+                                                                     and words[i - 2] == ")"):
+                            name = words[i - 1]
+                            break
+                        i -= 2
+                        if i < 0 or words[i] != ")":
+                            break
+                    if name is None or name in C_KEYWORDS:
+                        errs.append("%s: a \"{\" at file scope after \"%s\": no function name found"
+                                    % (path, " ".join(words[-6:])))
+                        name = "?"
+                    cur = CNode(path, name, "func", "static" in words[:i if i > 0 else 0])
+                    nodes.append(cur)
+                elif any(w in ("struct", "union", "enum") for w in words) and "(" not in words:
+                    cur = CNode(path, "<type>", "type", False)
+                else:
+                    errs.append("%s: a \"{\" at file scope after \"%s\" is neither a function, a type nor an "
+                                "initialiser" % (path, " ".join(words[-6:])))
+                    cur = CNode(path, "?", "func", False)
+                    nodes.append(cur)
+                depth = 1
+                prev = v
+                continue
+            if v == "}":
+                stmt = []                # the end of extern "C"
+            elif v == ";":
+                words = [t[1] for t in stmt]
+                if "=" in words and "typedef" not in words:
+                    j = words.index("=")
+                    name = next((t[1] for t in reversed(stmt[:j]) if t[0] == "id"), None)
+                    o = CNode(path, name or "?", "object", "static" in words)
+                    o.add(stmt[j:])
+                    nodes.append(o)
+                    loose.add(stmt[:j])
+                else:
+                    loose.add(stmt)
+                stmt = []
+            else:
+                stmt.append((k, v))
+            prev = v
+    if cur is not None or depth != 0:
+        errs.append("%s: the braces do not balance, so its functions cannot be told apart" % path)
+    loose.add(stmt)
+    return nodes, loose, errs
+
+
+def tree_files(root):
+    """Every .c, .h and .inc file under the root, outside build output, .git and the TEST_ONLY folders."""
+    out = []
+    for dp, dn, fn in os.walk(root):
+        rel = os.path.relpath(dp, root).replace(os.sep, "/")
+        rel = "" if rel == "." else rel + "/"
+        dn[:] = sorted(x for x in dn if not x.startswith((".", "build", "_deps", "node_modules"))
+                       and not (rel + x + "/").startswith(TEST_ONLY))
+        for f in sorted(fn):
+            if f.endswith((".c", ".h", ".inc")):
+                out.append(rel + f)
+    return out
+
+
+def scan_tree(root, overlay=None, base=None):
+    """{file: (nodes, loose, errors)}. overlay: {file: text or None} replaces, adds or removes files over `base`
+    (an earlier result), so a probe rescans only what it changed; a file of a TEST_ONLY folder is never scanned."""
+    out = dict(base) if base is not None else {}
+    if base is None:
+        for f in tree_files(root):
+            with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
+                out[f] = c_scan(f, fh.read())
+    for f, text in (overlay or {}).items():
+        if text is None:
+            out.pop(f, None)
+        elif not f.startswith(TEST_ONLY):
+            out[f] = c_scan(f, text)
+    return out
+
+
+def parse_prims(text, errs):
+    """tools/ax-sign-primitives.txt: {name: sign | nonce | other}."""
+    out = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.split("#", 1)[0].split()
+        if not line:
+            continue
+        if len(line) != 2 or line[0] not in ("sign", "nonce", "other") or not LIB_NAME.match(line[1]):
+            errs.append("%s:%d: not \"sign|nonce|other secp256k1_NAME\"" % (PRIMS, n))
+        elif line[1] in out:
+            errs.append("%s:%d: %s classified twice" % (PRIMS, n, line[1]))
+        else:
+            out[line[1]] = line[0]
+    return out
+
+
+def parse_reach(text, errs):
+    """tools/ax-signing-reach.txt: {(file, node): {callee: count}}."""
+    out = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        c = line.split("\t")
+        if len(c) != 4 or not c[3].isdigit() or int(c[3]) < 1:
+            errs.append("%s:%d: not FILE<TAB>NODE<TAB>CALLEE<TAB>COUNT" % (REACH, n))
+            continue
+        d = out.setdefault((c[0], c[1]), {})
+        if c[2] in d:
+            errs.append("%s:%d: %s %s -> %s pinned twice" % (REACH, n, c[0], c[1], c[2]))
+        d[c[2]] = int(c[3])
+    return out
+
+
+def format_reach(pins):
+    head = ("# Every function, macro and file-scope object from which a signature primitive can be reached, with the\n"
+            "# count of its references to each callee on the way (spec/safety-rule.md 3b.1; tools/check-ax-register.py,\n"
+            "# check 9). FILE<TAB>NODE<TAB>CALLEE<TAB>COUNT. Written by: python3 -I tools/check-ax-register.py --write-reach\n"
+            "# A changed line here is a new signature, a new caller of signing code or a new alias: review it as one.\n")
+    rows = []
+    for (f, node), callees in pins.items():
+        for callee, n in callees.items():
+            rows.append("%s\t%s\t%s\t%d\n" % (f, node, callee, n))
+    return head + "".join(sorted(rows))
+
+
+def reach(scan, prims, wrappers):
+    """The closure of everything that reaches a signature primitive. Returns a dict:
+    errs; pins {(file, node key): {callee: count}} for every node outside IMPORTED; sites, the (file, function)
+    that reference a primitive or a wrapper directly; funcs {(file, function): [identifiers in order]} for the
+    pinned functions; marks {(file, function): set of callees that sign}; file_refs {file: names of the closure
+    its nodes reference, macros and header functions followed}; names, every name of the closure."""
+    errs = []
+    nodes = []
+    looses = []
+    for f in sorted(scan):
+        n, loose, e = scan[f]
+        errs.extend(e)
+        nodes.extend(x for x in n if x.kind != "type")
+        looses.append(loose)
+    imported = [n.file.startswith(IMPORTED) for n in nodes]
+    # every name of the crypto library is classified: nothing new is "not a signature" by default
+    seen = {}
+    for n in nodes + looses:
+        for v in n.seq:
+            if v not in prims and v not in seen and LIB_NAME.match(v):
+                seen[v] = n.file
+    for v in sorted(seen):
+        errs.append("%s uses %s, which %s does not classify (sign, nonce or other): a new call of the crypto "
+                    "library must be classified before it builds" % (seen[v], v, PRIMS))
+    signs = set(k for k, v in prims.items() if v in ("sign", "nonce"))
+    byname = {}
+    refs = {}
+    counts = []
+    for i, n in enumerate(nodes):
+        byname.setdefault(n.name, []).append(i)
+        c = {}
+        for v in n.seq:
+            c[v] = c.get(v, 0) + 1
+        c.pop(n.name, None)
+        counts.append(c)
+        for v in c:
+            refs.setdefault(v, []).append(i)
+
+    def targets(i, name):
+        cand = byname.get(name, ())
+        same = [j for j in cand if nodes[j].file == nodes[i].file]
+        if same:
+            return same
+        return [j for j in cand if not nodes[j].file.endswith(".c") or (nodes[j].kind != "macro" and not nodes[j].static)]
+
+    tainted = set()
+    work = []
+    for name in signs:
+        for i in refs.get(name, ()):
+            if i not in tainted:
+                tainted.add(i)
+                work.append(i)
+    while work:
+        j = work.pop()
+        for i in refs.get(nodes[j].name, ()):
+            if i not in tainted and j in targets(i, nodes[j].name):
+                tainted.add(i)
+                work.append(i)
+    lib = set(signs)                       # what a product node may not alias: the primitives ...
+    for j in tainted:
+        if imported[j] and nodes[j].kind == "func":
+            lib.add(nodes[j].name)         # ... and the imported library's functions that reach them
+    out = {"errs": errs, "pins": {}, "sites": set(), "funcs": {}, "marks": {}, "file_refs": {}, "names": set(lib)}
+    edge = {}
+    for i in sorted(tainted):
+        n = nodes[i]
+        e = {}
+        direct = set()
+        for v, k in counts[i].items():
+            if v in signs:
+                e[v] = k
+                direct.add(v)
+                continue
+            t = [j for j in targets(i, v) if j in tainted]
+            if t:
+                e[v] = k
+                if any(imported[j] for j in t) or any((nodes[j].file, nodes[j].name) in wrappers for j in t):
+                    direct.add(v)
+        edge[i] = e
+        if imported[i]:
+            continue
+        out["names"].add(n.name)
+        key = (n.file, n.key())
+        if key in out["pins"]:
+            # two bodies of one name in a file (the arms of a conditional): one pinned node, the counts added
+            for v, k in e.items():
+                out["pins"][key][v] = out["pins"][key].get(v, 0) + k
+        else:
+            out["pins"][key] = dict(e)
+        if n.kind == "func":
+            out["funcs"].setdefault((n.file, n.name), []).extend(n.seq)
+            if direct:
+                out["sites"].add((n.file, n.name))
+                out["marks"].setdefault((n.file, n.name), set()).update(direct)
+        elif direct & lib:
+            errs.append("%s: the %s %s names %s: an alias of a signature primitive is refused (call it in a "
+                        "function, which is then a signing site of 3b.1)"
+                        % (n.file, n.kind, n.name, ", ".join(sorted(direct & lib))))
+    # what is refused outright in product files
+    closure = out["names"]
+    for i, n in enumerate(nodes):
+        if imported[i]:
+            continue
+        for s in n.strs:
+            for w in re.findall(r"[A-Za-z_]\w*", s):
+                if w in lib:
+                    errs.append("%s: %s holds the name %s in a string (an asm label, an alias attribute or a symbol "
+                                "lookup would reach it unseen)" % (n.file, n.key(), w))
+        for fixed in n.pastes:
+            if fixed is None:
+                errs.append("%s: the macro %s pastes two of its parameters (##): it can spell any name, a signing "
+                            "function's included" % (n.file, n.name))
+                continue
+            for frag in fixed:
+                hit = next((x for x in sorted(closure) if x != frag and (x.startswith(frag) or x.endswith(frag))), None)
+                if hit:
+                    errs.append("%s: the macro %s pastes \"%s\" (##), which can spell %s, a name that reaches a "
+                                "signature" % (n.file, n.name, frag, hit))
+    for loose in looses:
+        if loose.file.startswith(IMPORTED):
+            continue
+        for s in loose.strs:
+            for w in re.findall(r"[A-Za-z_]\w*", s):
+                if w in lib:
+                    errs.append("%s: file scope holds the name %s in a string (an asm label, an alias attribute or "
+                                "a symbol lookup would reach it unseen)" % (loose.file, w))
+        for v in sorted(set(loose.seq)):
+            if v in signs:
+                errs.append("%s: %s is named at file scope, outside any function (a declaration or an alias of a "
+                            "signature primitive)" % (loose.file, v))
+            elif any(j in tainted and nodes[j].kind == "macro" and
+                     (nodes[j].file == loose.file or not nodes[j].file.endswith(".c")) for j in byname.get(v, ())):
+                errs.append("%s: the macro %s, which reaches a signature, is used at file scope, outside any "
+                            "function" % (loose.file, v))
+    # per file: the names of the closure its code refers to, through macros and header functions (check 10)
+    memo = {}
+
+    def through(i, depth=0):
+        if i in memo:
+            return memo[i]
+        memo[i] = got = set()
+        for v in edge.get(i, {}):
+            got.add(v)
+            for j in targets(i, v):
+                if j in tainted and (nodes[j].kind == "macro" or not nodes[j].file.endswith(".c")) and depth < 40:
+                    got |= through(j, depth + 1)
+        return got
+
+    for i in sorted(tainted):
+        if not imported[i]:
+            out["file_refs"].setdefault(nodes[i].file, set()).update(through(i))
+    return out
 
 
 def parse_sites(text, errs):
@@ -207,10 +622,42 @@ def parse_sites(text, errs):
         auto = c[4].startswith("**yes**")
         if not auto and not c[4].startswith("no"):
             errs.append("%s 3b.1: row %s: automatic is neither **yes** nor no (...)" % (SPEC, c[0]))
-        sites.append((m.group(1), m.group(2), fams, auto))
+        # a wrapper row ("no: a wrapper", "no: a message wrapper"): each function that calls it is a row too
+        sites.append((m.group(1), m.group(2), fams, auto, bool(re.match(r"no: a (message )?wrapper\b", c[4]))))
     if not sites:
         errs.append("%s 3b.1: no signing sites" % SPEC)
     return sites
+
+
+def reach_of(src, sites, errs):
+    """Check 9's scan of src, with 3b.1's wrapper rows; remembered, so one scan serves every fault of the self-test."""
+    perrs = []
+    prims = parse_prims(src["prims"], perrs)
+    key = (id(src["scan"]), src["prims"], frozenset((s[0], s[1]) for s in sites if s[4]))
+    memo = src.setdefault("memo", {})
+    if key not in memo:
+        memo[key] = reach(src["scan"], prims, key[2])
+    errs.extend(perrs)
+    return memo[key]
+
+
+def check_reach(src, r, errs):
+    """9: the closure is exactly what tools/ax-signing-reach.txt pins, callee by callee, count by count."""
+    errs.extend(r["errs"])
+    pinned = parse_reach(src["reach"], errs)
+    for key in sorted(set(r["pins"]) | set(pinned)):
+        have, want = r["pins"].get(key, {}), pinned.get(key, {})
+        if not want:
+            errs.append("%s %s reaches a signature (through %s) and is not pinned in %s: a new signing path"
+                        % (key[0], key[1], ", ".join(sorted(have)), REACH))
+            continue
+        if not have:
+            errs.append("%s pins %s %s, which reaches no signature in the code: remove the line" % (REACH, key[0], key[1]))
+            continue
+        for callee in sorted(set(have) | set(want)):
+            if have.get(callee, 0) != want.get(callee, 0):
+                errs.append("%s %s references %s %d times, %s pins %d: a new or removed signing call"
+                            % (key[0], key[1], callee, have.get(callee, 0), REACH, want.get(callee, 0)))
 
 
 def check_sites(src, hdr, errs):
@@ -218,12 +665,16 @@ def check_sites(src, hdr, errs):
     listed = set((s[0], s[1]) for s in sites)
     if len(listed) != len(sites):
         errs.append("%s 3b.1: a site listed twice" % SPEC)
-    for f, fn in sorted(src["signers"] - listed):
-        errs.append("%s %s signs and is not a row of 3b.1's signing sites" % (f, fn))
-    for f, fn in sorted(listed - src["signers"]):
+    r = reach_of(src, sites, errs)
+    signers = src["signers"] if "signers" in src else r["sites"]
+    for f, fn in sorted(signers - listed):
+        errs.append("%s %s signs%s and is not a row of 3b.1's signing sites"
+                    % (f, fn, " (%s)" % ", ".join(sorted(r["marks"].get((f, fn), ()))) if (f, fn) in r["marks"] else ""))
+    for f, fn in sorted(listed - signers):
         errs.append("3b.1 lists %s %s, which makes no signature in the code" % (f, fn))
+    check_reach(src, r, errs)
     by_label = dict((h[0], h) for h in hdr)
-    for f, fn, fams, auto in sites:
+    for f, fn, fams, auto, _ in sites:
         if auto and not fams:
             errs.append("3b.1: %s %s is automatic and names no family: unregistered" % (f, fn))
         if not auto and fams:
@@ -294,9 +745,11 @@ def load(root):
         with open(os.path.join(root, p), encoding="utf-8") as f:
             return f.read()
     src = {"header": rd(HEADER), "spec": rd(SPEC), "map": rd(MAP), "uses": code_labels(root), "files": {},
-           "signers": code_signers(root), "sitefiles": {}}
-    for f, _ in src["signers"]:
-        src["sitefiles"][f] = rd(f)
+           "scan": scan_tree(root), "prims": rd(PRIMS), "reach": rd(REACH), "sitefiles": {}}
+    for line in src["spec"].splitlines():
+        m = re.match(r"\| `([a-z][a-z0-9_/.-]*\.c)` `\w+` \|", line)
+        if m and os.path.isfile(os.path.join(root, m.group(1))):
+            src["sitefiles"][m.group(1)] = rd(m.group(1))
     for line in src["spec"].splitlines():
         if line.startswith("| AX-"):
             for f in re.findall(r"`([a-z][a-z0-9_/.-]*\.[ch])`", line):
@@ -335,7 +788,7 @@ def selftest(root):
     fault("site-family-planned", "spec", "| `signer/round.c` `gz_sg_partial` |", "| `signer/round.c` `gz_sg_partial` | AX-7 |")
     fault("site-unregistered", "spec", "| AX-11, AX-17 |", "| — |")
     s = dict(base)
-    s["signers"] = base["signers"] | {("signer/new.c", "gz_sg_new_ladder")}
+    s["signers"] = reach_of(base, parse_sites(base["spec"], []), [])["sites"] | {("signer/new.c", "gz_sg_new_ladder")}
     if not check(s, root):
         faults.append("selftest: a new signing function outside 3b.1 was not refused")
     s = dict(base)
@@ -356,6 +809,17 @@ def selftest(root):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     root = os.path.abspath(args[0]) if args else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if "--write-reach" in sys.argv:
+        # for the person whose change adds or removes a signing path: write the pins, then review the diff
+        if not os.path.isfile(os.path.join(root, REACH)):
+            with open(os.path.join(root, REACH), "w", encoding="utf-8") as f:
+                f.write("")
+        src = load(root)
+        r = reach_of(src, parse_sites(src["spec"], []), [])
+        with open(os.path.join(root, REACH), "w", encoding="utf-8", newline="\n") as f:
+            f.write(format_reach(r["pins"]))
+        print("wrote %s: %d nodes" % (REACH, len(r["pins"])))
+        return 0
     errs = selftest(root) if "--selftest" in sys.argv else check(load(root), root)
     for e in errs:
         print("FAIL " + e)
