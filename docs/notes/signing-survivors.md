@@ -28,13 +28,15 @@ None of the nightly's `signing.c` survivors (the summary's 96, or all 129) lies 
 - **unreachable**: the line checks a library result that fails only on arguments the engine never passes. Keep it: the checklist requires checking the library's results.
 - **dead code**: the mutated value is never read. A follow-up can delete it.
 - No survivor so far shows a defect.
+- `gz_sign_handle`'s final key wipe (3605): every exit path wipes; the delete is killed by `test_sv_handle_wipes`, which puts real keys in the work area before each event and reads it back after the call.
+- Rows left **open** with "proposed for the owner" are listed with their reasons in the PR body; they are not triaged.
 - `gz_sign_holds_scope` (D-sigsurv-5): the code is right; its header comment is corrected and the behaviour pinned (`test_sv_holds_scope`).
 
 A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form for these names yet (D-sigsurv-1), so the proofs live here, and no runner reads this file.
 
 ## Totals
 
-420 survivors on main; dead-code 2, equivalent 78, killed 117, memory-only 27, memory-tested 25, open 169, unreachable 2
+420 survivors on main; dead-code 2, equivalent 88, killed 154, memory-only 1, memory-tested 26, open 147, unreachable 2
 
 ## Still to run
 
@@ -60,8 +62,8 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 10 | signing.c:385 | `return 0;` → `return 1;` | sign_env | 12-21,12-24 | killed | test_signing_wb test_sv_signed_envelope: no key from the hook: no signature, nothing to send |
 | 11 | signing.c:401 | `return 0;` → `return 1;` | msg_end_signed | 12-18 | killed | test_signing_wb test_sv_signed_envelope: a message the writer could not hold: nothing to send |
 | 12 | signing.c:419 | `>=` → `>` | gz_sign_item_set_tx | 12-21,12-24 | killed | test_signing_wb test_sv_round_id_spent: gz_sign_item_set_tx refuses an index past the items, nothing written |
-| 13 | signing.c:422 | delete statement | gz_sign_item_set_tx | 12-18 | open |  |
-| 14 | signing.c:423 | delete statement | gz_sign_item_set_tx | 12-18 | open |  |
+| 13 | signing.c:422 | delete statement | gz_sign_item_set_tx | 12-18 | killed | test_sv_set_tx_refused_empties |
+| 14 | signing.c:423 | delete statement | gz_sign_item_set_tx | 12-18 | killed | test_sv_set_tx_refused_empties |
 | 15 | signing.c:453 | `\|\|` → `&&` | check_def | 12-21,12-24 | killed | test_signing_wb test_sv_definition: 1 and 0 participants refused before the position is set |
 | 16 | signing.c:454 | `\|\|` → `&&` | check_def | 12-21,12-24 | killed | test_signing_wb test_sv_definition: 0 and MAX+1 tiers refused |
 | 17 | signing.c:465 | `+ 1` → `- 1` | check_def | 12-21 | killed | test_signing_wb test_sv_definition: a contribution key equal to the next participant's factory key refused |
@@ -69,7 +71,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 19 | signing.c:496 | `\|\|` → `&&` | check_def | 12-18 | memory-tested | test_signing_wb test_sv_definition under ASan+UBSan: an item of 66 signers is refused before its signer list is read past its array |
 | 20 | signing.c:498 | `>=` → `>` | check_def | 12-21 | memory-tested | test_signing_wb test_sv_signer_ceiling under ASan+UBSan: a signer index of 65 is refused before it indexes the participants |
 | 21 | signing.c:515 | `\|\|` → `&&` | check_def | 12-21,12-24 | killed | test_signing_wb test_sv_definition: a spent or funding script whose second byte is not 0x20 refused |
-| 22 | signing.c:527 | `<` → `<=` | check_def | 12-18 | open |  |
+| 22 | signing.c:527 | `<` → `<=` | check_def | 12-18 | killed | test_sv_parent_past_count (parent moved past the count, its id still cached) |
 | 23 | signing.c:528 | `\|\|` → `&&` | check_def | 12-21 | equivalent | differs only for j == i with item i's own txid as what it spends, which is impossible (a txid hashes the outpoint it spends) |
 | 24 | signing.c:542 | `\|\|` → `&&` | check_def | 12-18 | killed | test_signing_wb test_sv_definition: a definition with a tier holding no item is refused |
 | 25 | signing.c:567 | delete statement | hash_items | 12-21,12-24 | killed | test_signing_wb test_sv_round_id_spent: an item that does not parse hashes the zero outpoint, not the item before it's |
@@ -82,8 +84,8 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 32 | signing.c:659 | `<` → `<=` | known_exactly | 12-18 | equivalent | the two arms are equal when n_known == GZ_SIGN_MAX_KNOWN |
 | 33 | signing.c:660 | `<` → `<=` | known_exactly | 12-18 | killed | test_signing_wb test_sv_ceilings: with the exact list full, an identifier equal to the bytes just past the list is not known exactly (never a false yes) |
 | 34 | signing.c:681 | `<` → `<=` | add_known | 12-21,12-24 | memory-tested | test_close_round (ASan+UBSan build): runtime error: index 10 out of bounds for type 'uint32_t [10]' |
-| 35 | signing.c:688 | `\|\|` → `&&` | settled | 12-18 | open |  |
-| 36 | signing.c:727 | `\|\|` → `&&` | port_open | 12-21,12-24 | open |  |
+| 35 | signing.c:688 | `\|\|` → `&&` | settled | 12-18 | killed | test_sv_evict_settled_states |
+| 36 | signing.c:727 | `\|\|` → `&&` | port_open | 12-21,12-24 | killed | test_sv_port_open_answers |
 | 37 | signing.c:743 | `<` → `<=` | keep_exposed_state | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: keep_exposed_state with 4096 entries reads none past the table |
 | 38 | signing.c:753 | `<` → `<=` | exposed_of | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: exposed_of with 4096 entries reads none past the table |
 | 39 | signing.c:770 | delete statement | drop_exposure | 12-21,12-24 | equivalent | add_exposure rewrites every field of the record (funding txid, vout, tree digest) when it takes the emptied place; nothing reads past the count |
@@ -115,41 +117,41 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 65 | signing.c:943 | `<` → `<=` | unresolved | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: unresolved() with 4096 entries reads none past the table |
 | 66 | signing.c:957 | `<` → `<=` | nonce_deadline | 12-21 | equivalent | t == 1 is set to 1 |
 | 67 | signing.c:959 | `>` → `>=` | nonce_deadline | 12-18,12-21,12-24 | equivalent | t == 0xffffffff is returned as 0xffffffff either way |
-| 68 | signing.c:965 | delete statement | link_to | 12-18,12-21,12-24 | memory-only | leaves the stack link's local key unset (an uninitialised read, MSan's to see); the slot holds this party's key from the previous send of the same frame, so every action matches |
+| 68 | signing.c:965 | delete statement | link_to | 12-18,12-21,12-24 | killed | test_sv_link_to: a link filled before holds this party's key after link_to |
 | 69 | signing.c:978 | `<` → `<=` | shares_input | 12-18 | killed | test_signing_wb test_sv_keep_clock_and_inputs: H11's shared input counts only the first n inputs of the entry |
 | 70 | signing.c:979 | `<` → `<=` | shares_input | 12-18 | killed | test_signing_wb test_sv_keep_clock_and_inputs: H11's shared input counts only the round's first n_fin inputs |
 | 71 | signing.c:1025 | `<` → `<=` | h11_refuses | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_slots_one_too_far: the bytes past the slot array, made to read as a round of the same lobby on the same funding transaction, do not make H11 refuse (the same round in a slot does) |
 | 72 | signing.c:1037 | `<` → `<=` | h11_refuses | 12-21,12-24 | killed | test_signing_wb test_sv_slots_one_too_far: the place just past the exposure count, made to read as an entry of the same lobby on the same funding transaction, does not make H11 refuse (counted, it does) |
-| 73 | signing.c:1041 | `\|\|` → `&&` | h11_refuses | 12-18,12-21,12-24 | open |  |
-| 74 | signing.c:1070 | `<` → `<=` | lobby_abandoned | 12-21 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
-| 75 | signing.c:1075 | `<` → `<=` | lobby_abandoned | 12-18,12-21,12-24 | memory-only | one entry past n_exposures: zeroed, not Abandoned, skipped; past the array at the ceiling |
+| 73 | signing.c:1041 | `\|\|` → `&&` | h11_refuses | 12-18,12-21,12-24 | killed | test_sv_h11_dead_exposed |
+| 74 | signing.c:1070 | `<` → `<=` | lobby_abandoned | 12-21 | killed | test_sv_past_items_and_slots (a): an Abandoned round of the lobby just past the slots |
+| 75 | signing.c:1075 | `<` → `<=` | lobby_abandoned | 12-18,12-21,12-24 | killed | test_sv_past_items_and_slots (a): an Abandoned entry just past the count |
 | 76 | signing.c:1116 | delete statement | load_round | 12-18,12-21,12-24 | equivalent | pending is zero at every load_round call (each user zeroes it after: 846, 1782, 2809, 3150, host_begin's failure paths), except host_begin's own read-back, whose fields (def and check_def's outputs) load_round writes again from the same proposal |
 | 77 | signing.c:1155 | `==` → `!=` | load_round | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_build_inputs: the build hook gets this party's factory key at a proposal, none at a replay |
 | 78 | signing.c:1155 | delete statement | load_round | 12-18 | killed | test_signing_wb test_sv_build_inputs: the build hook gets this party's factory key at a proposal |
 | 79 | signing.c:1156 | delete statement | load_round | 12-18 | killed | test_signing_wb test_sv_build_inputs: the build hook gets every exposure record held |
 | 80 | signing.c:1157 | delete statement | load_round | 12-18 | killed | test_signing_wb test_sv_build_inputs: the build hook gets the unresolved rounds' outpoints |
-| 81 | signing.c:1158 | `&&` → `\|\|` | load_round | 12-18 | open |  |
-| 82 | signing.c:1162 | `<` → `<=` | load_round | 12-18 | open |  |
+| 81 | signing.c:1158 | `&&` → `\|\|` | load_round | 12-18 | killed | test_sv_prior_close_only |
+| 82 | signing.c:1162 | `<` → `<=` | load_round | 12-18 | killed | test_sv_close_prior_bounds (a) |
 | 83 | signing.c:1166 | `==` → `!=` | load_round | 12-21,12-24 | killed | test_close_round test_prior_list_active: an Active attempt with partials out is handed to the builder |
 | 84 | signing.c:1166 | `&&` → `\|\|` | load_round | 12-18,12-21,12-24 | killed | test_close_round test_prior_list_active: an attempt in its nonce step is not handed over |
 | 85 | signing.c:1166 | remove `!` | load_round | 12-18,12-21,12-24 | killed | test_close_round test_prior_list_active: an Active attempt with partials out is handed to the builder |
-| 86 | signing.c:1169 | `<` → `<=` | load_round | 12-18 | open |  |
+| 86 | signing.c:1169 | `<` → `<=` | load_round | 12-18 | killed | test_sv_close_prior_bounds (c) |
 | 87 | signing.c:1172 | `\|\|` → `&&` | load_round | 12-18 | open |  |
-| 88 | signing.c:1173 | `&&` → `\|\|` | load_round | 12-18 | open |  |
-| 89 | signing.c:1188 | `<` → `<=` | load_round | 12-18 | open |  |
-| 90 | signing.c:1205 | `<` → `<=` | load_round | 12-18 | open |  |
-| 91 | signing.c:1212 | `<` → `<=` | load_round | 12-21 | memory-only | one entry past n_exposures: zeroed, Free, skipped; past the array at the ceiling |
+| 88 | signing.c:1173 | `&&` → `\|\|` | load_round | 12-18 | killed | test_sv_close_prior_bounds (b) |
+| 89 | signing.c:1188 | `<` → `<=` | load_round | 12-18 | equivalent | the extra pass t = n_tiers compares tier_sizes[n_tiers] (0: the decoder clears the proposal, round_msg.c:205) with the items our own builder put in tier n_tiers, each refused by check_def (493): it refuses only definitions check_def refuses |
+| 90 | signing.c:1205 | `<` → `<=` | load_round | 12-18 | killed | test_sv_close_c10_slots |
+| 91 | signing.c:1212 | `<` → `<=` | load_round | 12-21 | killed | test_sv_close_c10_slots: a creation entry on the close outpoint just past the count |
 | 92 | signing.c:1214 | `\|\|` → `&&` | load_round | 12-18,12-21,12-24 | equivalent | the extra BUSY (a close exposure, unresolved, on this outpoint) is exactly CLOSE_PRIOR_UNHELD's condition, returned earlier in the same branch |
-| 93 | signing.c:1215 | `\|\|` → `&&` | load_round | 12-18,12-21,12-24 | open |  |
-| 94 | signing.c:1237 | `<` → `<=` | load_round | 12-18 | open |  |
-| 95 | signing.c:1239 | `\|\|` → `&&` | load_round | 12-18 | open |  |
+| 93 | signing.c:1215 | `\|\|` → `&&` | load_round | 12-18,12-21,12-24 | equivalent | the close entries it stops skipping are refused only when Unfinished, Complete or Active on this outpoint, which CLOSE_PRIOR_UNHELD (1173) refused busy already; other entries pass the same tests as before |
+| 94 | signing.c:1237 | `<` → `<=` | load_round | 12-18 | killed | test_sv_c7_nonce_step_rounds (b) |
+| 95 | signing.c:1239 | `\|\|` → `&&` | load_round | 12-18 | killed | test_sv_c7_nonce_step_rounds (a) |
 | 96 | signing.c:1243 | remove `!` | load_round | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_supersede_other_tree: a newer attempt with another tree supersedes a nonce-step round |
 | 97 | signing.c:1273 | `return 0;` → `return 1;` | make_nonce | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_nonce_needs_keys: no nonce without this party's keys |
 | 98 | signing.c:1312 | delete statement | make_nonce | 12-21 | equivalent | deletes GZ_SIGN_DECLASSIFY, a no-op outside the ctime build ((void) casts) |
 | 99 | signing.c:1317 | `return 0;` → `return 1;` | make_nonce | 12-18,12-21,12-24 | unreachable | keypair_sec, musig_nonce_gen and pubnonce_serialize fail only on arguments the engine never passes (a keypair take_keys checked with keypair_pub, the round's keyagg cache, a fresh pubnonce); keep: the checklist requires checking the library's results |
 | 100 | signing.c:1339 | `return 0;` → `return 1;` | make_session | 12-18,12-21,12-24 | unreachable | musig_nonce_agg and musig_nonce_process fail only on illegal arguments (every nonce parsed above, the round's keyagg cache); keep: the library's results are checked by rule |
 | 101 | signing.c:1389 | `<` → `<=` | held_digest | 12-18,12-21,12-24 | equivalent | held_digest is taken for members only (j >= 1), never at position 0 (signers[0] is the host, check_def) |
-| 102 | signing.c:1417 | `<` → `<=` | build_abort | 12-18,12-21,12-24 | memory-only | one item past n_items: zero (no signers), skipped; past the array at the ceiling |
+| 102 | signing.c:1417 | `<` → `<=` | build_abort | 12-18,12-21,12-24 | killed | test_sv_past_items_and_slots (b): the per-item abort list with the buffer ending where it ends (a write past the buffer; dies in Release too) |
 | 103 | signing.c:1418 | `>=` → `>` | build_abort | 12-18,12-21,12-24 | equivalent | build_abort counts this member's own items (r->me >= 1), never at position 0 |
 | 104 | signing.c:1429 | `<` → `<=` | build_all_nonces | 12-18 | killed | test_signing_wb test_sv_loops_at_ceilings (a): round_all_nonces of a 512-item round, the bytes past the item array looking like an item of the tier: the same bytes as for item 0 alone |
 | 105 | signing.c:1435 | `<` → `<=` | build_all_nonces | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (a) under ASan: the entry for the look-alike item past the array is written past the exactly sized message (heap-buffer-overflow) |
@@ -165,10 +167,10 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 115 | signing.c:1556 | delete statement | skip_empty_tiers | 12-18,12-21 | killed | test_signing_wb test_sv_skip_empty_tiers: the search moves past an empty tier |
 | 116 | signing.c:1578 | delete statement | started_record | 12-18 | open |  |
 | 117 | signing.c:1610 | delete statement | member_begin_tier | 12-18 | open |  |
-| 118 | signing.c:1626 | `<` → `<=` | member_begin_tier | 12-18,12-21 | memory-only | one item past n_items: zero, skipped; past the array at the ceiling |
+| 118 | signing.c:1626 | `<` → `<=` | member_begin_tier | 12-18,12-21 | killed | test_sv_past_items_and_slots (c): an own item just past the items gets no nonce |
 | 119 | signing.c:1628 | `<` → `<=` | member_begin_tier | 12-18,12-21,12-24 | equivalent | member_begin_tier is a member's (r->me >= 1), never at position 0 |
 | 120 | signing.c:1629 | delete statement | member_begin_tier | 12-21 | open |  |
-| 121 | signing.c:1639 | delete statement | member_begin_tier | 12-18 | open |  |
+| 121 | signing.c:1639 | delete statement | member_begin_tier | 12-18 | equivalent | member_begin_tier's callers: member_propose (1812) holds the keys already (took 0: put_keys does nothing); member_result (2083) returns to member_message, then gz_sign_handle's drop_keys (3605, tested) with only arm_timer between; gz_sign_resume (3400) always has output or an error after it, so it breaks to drop_keys (3412) or fail_engine |
 | 122 | signing.c:1698 | delete statement | member_fail | 12-18 | open |  |
 | 123 | signing.c:1710 | delete statement | send_abort_for | 12-18 | open |  |
 | 124 | signing.c:1727 | delete statement | member_answer_known | 12-18,12-21,12-24 | equivalent | no_key is 0 here: gz_sign_handle zeroes it (3586) and the known-round branch of member_propose (decode, hash, verify33) sets nothing; a stale 1 would change only how a zero length reads, and build_abort's length is 0 only when its signature fails, which sets no_key itself |
@@ -181,9 +183,9 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 131 | signing.c:1813 | delete statement | member_propose | 12-18,12-21,12-24 | equivalent | member_propose is reached only from gz_sign_handle (3592), whose drop_keys (3605) runs next with only arm_timer, which uses no key, between |
 | 132 | signing.c:1834 | `return 0;` → `return 1;` | exposure_record | 12-18 | equivalent | every item of a held round parsed in check_def (508 refuses one that does not), and the bytes do not change, so this parse never fails |
 | 133 | signing.c:1840 | `<` → `<=` | exposure_record | 12-18 | memory-tested | test_signing_wb under ASan+UBSan, any exposure record saved: the time is written into its 8 bytes only (UBSan: shift by -8) |
-| 134 | signing.c:1858 | delete statement | save_exposure | 12-21 | open |  |
+| 134 | signing.c:1858 | delete statement | save_exposure | 12-21 | killed | test_sv_release_and_exposure (an own item unreadable: no record, no entry) |
 | 135 | signing.c:1876 | `>=` → `>` | member_all_nonces | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (c) under ASan+UBSan: round_all_nonces for the tier past the last of a 4-tier round reads nothing |
-| 136 | signing.c:1898 | `>=` → `>` | member_all_nonces | 12-18 | open |  |
+| 136 | signing.c:1898 | `>=` → `>` | member_all_nonces | 12-18 | killed | test_sv_all_nonces_index_past (look-alike item past the count, nonces signed for its index) |
 | 137 | signing.c:1901 | `<` → `<=` | member_all_nonces | 12-18 | equivalent | check_def requires signers[0] = 0, the host (491); member_all_nonces runs for members only, so a member's position is >= 1 or -1, never 0 |
 | 138 | signing.c:1932 | `<` → `<=` | member_all_nonces | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: the C7 check before the partials with all 4096 exposure places used reads none past the table |
 | 139 | signing.c:1963 | `&&` → `\|\|` | member_all_nonces | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_reserve_design2_only: a round that is not design 2 signs and completes whatever the reserve hook says |
@@ -191,10 +193,10 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 141 | signing.c:1984 | delete statement | member_all_nonces | 12-18,12-21,12-24 | equivalent | no_key is 0 here: gz_sign_handle zeroes it, and nothing on the way (member_message, the checks, hold_keys, sign_item) sets it (only sign_env and sign_digest do); after it only `len` is read |
 | 142 | signing.c:1986 | delete statement | member_all_nonces | 12-18 | equivalent | member_all_nonces runs only from member_message under gz_sign_handle, whose drop_keys (3605) follows; nothing after it in the call takes or uses a key |
 | 143 | signing.c:2004 | `>=` → `>` | check_result | 12-18,12-21 | equivalent | a tier result holds 1 to 256 entries (record 6) and no item is in tier n_tiers, so the count check refuses tier == n_tiers |
-| 144 | signing.c:2007 | `>=` → `>` | check_result | 12-18,12-21 | memory-only | the item past the last is zero (no signers): pos_of refuses it; past the array at the ceiling |
+| 144 | signing.c:2007 | `>=` → `>` | check_result | 12-18,12-21 | killed | test_sv_result_index_past: a host-signed result naming index n_items for an own item's final signature |
 | 145 | signing.c:2007 | `<` → `<=` | check_result | 12-18 | equivalent | check_result runs on members only (2058, 3214); signers[0] is the host and the list rises, so a member's pos_of is never 0 |
 | 146 | signing.c:2032 | `>=` → `>` | save_signed | 12-18,12-21,12-24 | equivalent | a member's own items (r->me >= 1) are never at position 0; the host counts every item |
-| 147 | signing.c:2048 | `<` → `<=` | member_result | 12-18,12-21,12-24 | memory-only | tier_state[n_tiers] is 0 (not Done), so the branch is not taken; past the array at the ceiling |
+| 147 | signing.c:2048 | `<` → `<=` | member_result | 12-18,12-21,12-24 | equivalent | with t == n_tiers, r->tier > t is false (a tier index is below n_tiers), so the resend branch is not taken either way and the next line returns for t >= n_tiers; the one extra read of tier_state[n_tiers] stays inside the round and its value cannot matter |
 | 148 | signing.c:2048 | `>` → `>=` | member_result | 12-18,12-21,12-24 | equivalent | r->tier == t would need tier_state[t] both DONE and NONCES |
 | 149 | signing.c:2049 | `&&` → `\|\|` | member_result | 12-18 | killed | test_signing_wb test_sv_ack_checks (c): a result for the tier a member is collecting nonces in makes no nonce resend |
 | 150 | signing.c:2058 | `>` → `>=` | member_result | 12-18 | killed | test_signing_wb test_sv_result_size: a host-signed result of exactly GZ_SIGN_MAX_LIST68_MSG bytes is taken |
@@ -208,42 +210,42 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 158 | signing.c:2270 | `\|\|` → `&&` | member_message | 12-18,12-21,12-24 | equivalent | every message decoder requires record 2, so round_id is never NULL here, and FUNDED reaches no case below |
 | 159 | signing.c:2290 | `<=` → `<` | member_message | 12-18,12-21 | killed | test_signing_wb test_sv_gave_up_size: a host abort of exactly GZ_SIGN_MAX_SMALL_MSG bytes to a Complete member is taken |
 | 160 | signing.c:2292 | delete statement | member_message | 12-18,12-21,12-24 | equivalent | the deleted break falls through into `default: break;`, which does nothing more |
-| 161 | signing.c:2308 | delete statement | host_begin_tier | 12-18 | open |  |
+| 161 | signing.c:2308 | delete statement | host_begin_tier | 12-18 | equivalent | host_begin_tier's both callers hold the keys before it (host_begin 2867, host_combine 2502): took is 0 and put_keys does nothing |
 | 162 | signing.c:2319 | `<` → `<=` | members_missing | 12-18 | open |  |
-| 163 | signing.c:2323 | `<` → `<=` | members_missing | 12-18,12-21 | memory-only | signers[n_signers] is 0 (the host), never counted; past the array at the ceiling |
-| 164 | signing.c:2340 | `<` → `<=` | host_send_results | 12-18,12-21,12-24 | memory-only | one tier past n_tiers: no items there; past the array at the ceiling |
-| 165 | signing.c:2368 | `<` → `<=` | may_have_released | 12-18 | open |  |
+| 163 | signing.c:2323 | `<` → `<=` | members_missing | 12-18,12-21 | killed | test_sv_walks_past_count: members_missing with a member named just past an item's signers |
+| 164 | signing.c:2340 | `<` → `<=` | host_send_results | 12-18,12-21,12-24 | equivalent | the extra pass t = n_tiers sends only if count_items(r, j, n_tiers) > 0, i.e. some item of the round in tier n_tiers, which check_def refuses (493); a kept round rebuilt for an answer has the tiers keep_round copied |
+| 165 | signing.c:2368 | `<` → `<=` | may_have_released | 12-18 | killed | test_sv_release_and_exposure (a signed state past the last tier) |
 | 166 | signing.c:2378 | delete statement | host_aborts | 12-18,12-21,12-24 | equivalent | a stale no_key changes only how a zero length reads (emit_send); host_abort_for's length is 0 only when its signature fails, which sets no_key itself |
 | 167 | signing.c:2435 | `\|\|` → `&&` | host_combine_held | 12-18,12-21,12-24 | equivalent | the host's PSIG slots are empty at entry and the members' all filled, so slots_full(...) equals sign_item's result |
-| 168 | signing.c:2453 | delete statement | host_combine_held | 12-21 | open |  |
+| 168 | signing.c:2453 | delete statement | host_combine_held | 12-21 | equivalent | host_combine_held runs only under host_combine's hold_keys (2502), so sign_env has own == 0 (384) and never reads the message's purpose |
 | 169 | signing.c:2504 | delete statement | host_combine | 12-18,12-21,12-24 | equivalent | host_combine's callers drop at the end of the same call (gz_sign_handle 3605, gz_sign_commit0_stored 3710); in the tick only resends follow (one combine a tick), and a key the host still holds is its long-term contribution key, the same in every scope (check_def 455: host_key is participant 0's), so the bytes it signs are the same |
-| 170 | signing.c:2512 | `<` → `<=` | exact_items | 12-18,12-21,12-24 | memory-only | one item past n_items: zero, pos_of refuses it; past the array at the ceiling |
+| 170 | signing.c:2512 | `<` → `<=` | exact_items | 12-18,12-21,12-24 | killed | test_sv_walks_past_count: exact_items with an item of j just past the items |
 | 171 | signing.c:2513 | `<` → `<=` | exact_items | 12-18,12-21,12-24 | equivalent | exact_items is for member j >= 1, never at position 0 |
 | 172 | signing.c:2525 | `<` → `<=` | early_nonces | 12-18 | killed | test_signing_wb test_sv_early_nonces: a tier past the last is never early (its nonces are ignored, nothing fails) |
 | 173 | signing.c:2564 | `return 0;` → `return 1;` | host_nonces_complete | 12-18,12-21 | dead-code | host_nonces_complete's result is read by no one (both callers, 2482 and 2559, cast it to void); a follow-up can make it void |
 | 174 | signing.c:2569 | `<` → `<=` | host_nonces_complete | 12-18 | equivalent | participant n_participants is never a signer (check_def: every signer < n_participants), so host_distribute's count_items is 0 and it returns; nothing is indexed by q |
 | 175 | signing.c:2570 | `return 1;` → `return 0;` | host_nonces_complete | 12-18 | dead-code | as 2564: the result is never read |
-| 176 | signing.c:2635 | `<` → `<=` | holds_nonces_of | 12-18,12-21,12-24 | memory-only | one item past n_items: zero, skipped; past the array at the ceiling |
+| 176 | signing.c:2635 | `<` → `<=` | holds_nonces_of | 12-18,12-21,12-24 | killed | test_sv_walks_past_count: holds_nonces_of with an item of j without a nonce just past the items |
 | 177 | signing.c:2637 | `<` → `<=` | holds_nonces_of | 12-18 | equivalent | j is the sender's index, >= 1 (host_message returns on j == 0); signers[0] is the host and the list rises, so pos_of(j) is never 0 |
 | 178 | signing.c:2652 | `\|\|` → `&&` | excused_before | 12-18 | killed | test_signing_wb test_sv_excused_before: the round's own excusal is not one before |
-| 179 | signing.c:2653 | `<` → `<=` | excused_before | 12-18 | memory-only | one participant past the count of another round: its key is zero and its excused bit unset, so it never matches; past the array at the ceiling |
+| 179 | signing.c:2653 | `<` → `<=` | excused_before | 12-18 | killed | test_sv_walks_past_count: excused_before with the key excused just past a held round's participants |
 | 180 | signing.c:2654 | `&&` → `\|\|` | excused_before | 12-18,12-21 | killed | test_signing_wb test_sv_excused_before: another participant excused in a round of the scope does not count |
 | 181 | signing.c:2658 | `\|\|` → `&&` | excused_before | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_excused_before: a kept entry of another scope does not count |
 | 182 | signing.c:2658 | remove `!` | excused_before | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_excused_before: a kept entry of the scope with the key excused counts |
-| 183 | signing.c:2659 | `<` → `<=` | excused_before | 12-18,12-21 | memory-only | one participant past the count: zero key, never excused; past the array at the ceiling |
+| 183 | signing.c:2659 | `<` → `<=` | excused_before | 12-18,12-21 | killed | test_sv_walks_past_count: excused_before with the key excused just past a kept round's keys |
 | 184 | signing.c:2660 | `&&` → `\|\|` | excused_before | 12-18 | killed | test_signing_wb test_sv_excused_before: another participant excused in a kept entry of the scope does not count |
 | 185 | signing.c:2675 | `<` → `<=` | abort_blame | 12-18 | open |  |
 | 186 | signing.c:2683 | `&&` → `\|\|` | abort_blame | 12-18,12-21,12-24 | open |  |
 | 187 | signing.c:2720 | `\|\|` → `&&` | host_message | 12-18 | open |  |
 | 188 | signing.c:2725 | `&&` → `\|\|` | host_message | 12-18,12-21,12-24 | open |  |
-| 189 | signing.c:2729 | `<` → `<=` | host_message | 12-18,12-21 | memory-only | one participant past the count: zero key, never a link; past the array at the ceiling |
+| 189 | signing.c:2729 | `<` → `<=` | host_message | 12-18,12-21 | killed | test_sv_walks_past_count: a status from a party whose key lies just past the participants is unanswered (control: member 3 is answered) |
 | 190 | signing.c:2765 | `&&` → `\|\|` | host_message | 12-18 | open |  |
-| 191 | signing.c:2782 | `<` → `<=` | kept_message | 12-18,12-21 | memory-only | one participant past the count of a kept round: zero key; past the array at the ceiling |
+| 191 | signing.c:2782 | `<` → `<=` | kept_message | 12-18,12-21 | killed | test_sv_walks_past_count: kept_message does not answer a link whose key lies just past the kept round's keys |
 | 192 | signing.c:2787 | delete statement | kept_message | 12-18 | equivalent | pending is all zero outside an engine call (every user clears it on the way out, 2809), so the clear before the rebuild changes nothing |
-| 193 | signing.c:2791 | `<` → `<=` | kept_message | 12-18,12-21,12-24 | memory-only | copies one key past the count (zero); never read past it |
-| 194 | signing.c:2792 | `<` → `<=` | kept_message | 12-18,12-21,12-24 | memory-only | copies one item past the count (zero); never read past it |
+| 193 | signing.c:2791 | `<` → `<=` | kept_message | 12-18,12-21,12-24 | equivalent | the extra copy writes e->pending's participant n_participants: below the ceiling a participant past the count, which the answer never reads; at 65 it lands in pending's terms_digest and funding_txid (signing.h 352-354), which no answer reads; kept_message clears pending at its end (2809) |
+| 194 | signing.c:2792 | `<` → `<=` | kept_message | 12-18,12-21,12-24 | open | proposed for the owner (see the PR body) |
 | 195 | signing.c:2794 | delete statement | kept_message | 12-18,12-21,12-24 | open |  |
-| 196 | signing.c:2795 | `<` → `<=` | kept_message | 12-18,12-21,12-24 | memory-only | copies one key past the count (zero); never read past it |
+| 196 | signing.c:2795 | `<` → `<=` | kept_message | 12-18,12-21,12-24 | open | proposed for the owner (see the PR body) |
 | 197 | signing.c:2799 | `<` → `<=` | kept_message | 12-18 | open |  |
 | 198 | signing.c:2805 | delete statement | kept_message | 12-18 | open |  |
 | 199 | signing.c:2807 | delete statement | kept_message | 12-18 | open |  |
@@ -256,13 +258,13 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 206 | signing.c:2877 | delete statement | host_begin | 12-18 | open |  |
 | 207 | signing.c:2881 | delete statement | host_begin | 12-18,12-21 | open |  |
 | 208 | signing.c:2901 | delete statement | host_begin | 12-18,12-21,12-24 | open |  |
-| 209 | signing.c:2902 | delete statement | host_begin | 12-18,12-21,12-24 | open |  |
-| 210 | signing.c:2928 | `<` → `<=` | report_of | 12-18,12-21,12-24 | memory-only | one participant past the count: no outcome for it (zero key); past the array at the ceiling |
+| 209 | signing.c:2902 | delete statement | host_begin | 12-18,12-21,12-24 | equivalent | host_begin returns GZ_ERR_REFUSED to gz_sign_begin, whose drop_keys (3621) runs next |
+| 210 | signing.c:2928 | `<` → `<=` | report_of | 12-18,12-21,12-24 | killed | test_sv_walks_past_count: a Retry outcome blames none named just past the participants |
 | 211 | signing.c:2930 | delete statement | report_of | 12-18,12-21,12-24 | open |  |
 | 212 | signing.c:2963 | `return 0;` → `return 1;` | host_tick_due | 12-18,12-21,12-24 | open |  |
 | 213 | signing.c:2968 | `return 1;` → `return 0;` | host_tick_due | 12-18 | open |  |
 | 214 | signing.c:3016 | delete statement | host_tick_resend | 12-21 | open |  |
-| 215 | signing.c:3051 | `<` → `<=` | reset_rounds | 12-21 | memory-only | wipes rounds[GZ_SIGN_MAX_ROUNDS], past the array |
+| 215 | signing.c:3051 | `<` → `<=` | reset_rounds | 12-21 | killed | test_sv_walks_past_count: gz_sign_load_begin closes no signer round for the bytes just past the slots |
 | 216 | signing.c:3054 | delete statement | reset_rounds | 12-18 | killed | test_signing_wb test_sv_load_begin_resets: a load that begins forgets the life before (pending, known and filter, kept, sequence, attempts, saved proposal, resume point, keys) |
 | 217 | signing.c:3055 | delete statement | reset_rounds | 12-18 | killed | test_signing_wb test_sv_load_begin_resets: a load that begins forgets the life before (pending, known and filter, kept, sequence, attempts, saved proposal, resume point, keys) |
 | 218 | signing.c:3056 | delete statement | reset_rounds | 12-18 | killed | test_signing_wb test_sv_load_begin_resets: a load that begins forgets the life before (pending, known and filter, kept, sequence, attempts, saved proposal, resume point, keys) |
@@ -273,7 +275,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 223 | signing.c:3066 | delete statement | reset_rounds | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_load_begin_resets: a load that begins forgets the life before (pending, known and filter, kept, sequence, attempts, saved proposal, resume point, keys) |
 | 224 | signing.c:3067 | delete statement | reset_rounds | 12-18,12-21 | killed | test_signing_wb test_sv_load_begin_resets: a load that begins forgets the life before (pending, known and filter, kept, sequence, attempts, saved proposal, resume point, keys) |
 | 225 | signing.c:3068 | delete statement | reset_rounds | 12-18 | killed | test_signing_wb test_sv_load_begin_resets: a load that begins forgets the life before (pending, known and filter, kept, sequence, attempts, saved proposal, resume point, keys) |
-| 226 | signing.c:3078 | delete statement | fail_engine | 12-18 | open |  |
+| 226 | signing.c:3078 | delete statement | fail_engine | 12-18 | equivalent | reset_rounds runs only from gz_sign_load_begin (3337), at a call's start, when no key is held: every public call ends in drop_keys or fail_engine (checked after every call by the world's w_keys_wiped) |
 | 227 | signing.c:3116 | `\|\|` → `&&` | replay | 12-18 | open |  |
 | 228 | signing.c:3116 | `return 0;` → `return 1;` | replay | 12-18 | open |  |
 | 229 | signing.c:3137 | delete statement | replay | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_load_drops_keys: no key is left after a load call that refuses an earlier epoch's round |
@@ -336,7 +338,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 286 | signing.c:3488 | delete statement | funding_deadline | 12-21,12-24 | killed | test_signing_wb test_sv_handle_events (c): past the funding deadline a Complete round's signer round is closed and its secret nonces wiped (a secret wipe) |
 | 287 | signing.c:3491 | delete statement | funding_deadline | 12-18 | open |  |
 | 288 | signing.c:3499 | delete statement | funding_deadline | 12-18,12-21 | open |  |
-| 289 | signing.c:3510 | `<` → `<=` | tick | 12-18,12-21,12-24 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
+| 289 | signing.c:3510 | `<` → `<=` | tick | 12-18,12-21,12-24 | killed | test_sv_walks_past_count: the tick changes nothing just past the slots |
 | 290 | signing.c:3522 | `+ 1` → `- 1` | tick | 12-18 | open |  |
 | 291 | signing.c:3522 | delete statement | tick | 12-18,12-21 | open |  |
 | 292 | signing.c:3524 | `+ 1` → `- 1` | tick | 12-18,12-21,12-24 | open |  |
@@ -344,7 +346,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 294 | signing.c:3532 | delete statement | tick | 12-18 | open |  |
 | 295 | signing.c:3546 | `+ 1` → `- 1` | tick | 12-18 | open |  |
 | 296 | signing.c:3546 | delete statement | tick | 12-18 | open |  |
-| 297 | signing.c:3554 | `<` → `<=` | tick | 12-18,12-21 | memory-only | one entry past n_exposures: zeroed, not Unfinished; past the array at the ceiling |
+| 297 | signing.c:3554 | `<` → `<=` | tick | 12-18,12-21 | killed | test_sv_walks_past_count: an Unfinished entry just past the count is not ended by the tick (control: counted, it is) |
 | 298 | signing.c:3561 | delete statement | tick | 12-18,12-21 | open |  |
 | 299 | signing.c:3563 | delete statement | tick | 12-18,12-21,12-24 | open |  |
 | 300 | signing.c:3571 | `>` → `>=` | envelope_of | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_handle_events (a'): a status padded to exactly GZ_SIGN_MAX_MSG bytes is read, one byte more is refused |
@@ -355,13 +357,13 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 305 | signing.c:3595 | `&&` → `\|\|` | gz_sign_handle | 12-18 | killed | test_signing_wb test_sv_handle_events (c): an event of another kind whose bytes read as a chain tip past the funding deadline ends nothing |
 | 306 | signing.c:3600 | `<` → `<=` | gz_sign_handle | 12-18 | memory-tested | test_signing_wb test_sv_handle_events (b) under ASan+UBSan: the reconnect step reads no slot past the array |
 | 307 | signing.c:3601 | `&&` → `\|\|` | gz_sign_handle | 12-18 | killed | test_signing_wb test_sv_handle_events (b): a connection on a link no round is held on resends nothing; the host's link resends the partials |
-| 308 | signing.c:3605 | delete statement | gz_sign_handle | 12-18,12-21,12-24 | open |  |
+| 308 | signing.c:3605 | delete statement | gz_sign_handle | 12-18,12-21,12-24 | killed | test_sv_handle_wipes (keys planted before each event kind; every exit path checked) |
 | 309 | signing.c:3615 | `\|\|` → `&&` | gz_sign_begin | 12-18,12-21 | killed | test_signing_wb test_sv_arguments: gz_sign_begin with no list |
 | 310 | signing.c:3624 | delete statement | gz_sign_begin | 12-18 | open |  |
 | 311 | signing.c:3625 | delete statement | gz_sign_begin | 12-18 | open |  |
 | 312 | signing.c:3652 | delete statement | gz_sign_cancel | 12-18 | open |  |
 | 313 | signing.c:3654 | delete statement | gz_sign_cancel | 12-18 | open |  |
-| 314 | signing.c:3661 | `<` → `<=` | gz_sign_cancel | 12-18,12-21,12-24 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
+| 314 | signing.c:3661 | `<` → `<=` | gz_sign_cancel | 12-18,12-21,12-24 | killed | test_sv_walks_past_count: gz_sign_cancel closes no signer round for the bytes just past the slots |
 | 315 | signing.c:3662 | `&&` → `\|\|` | gz_sign_cancel | 12-18,12-21,12-24 | open |  |
 | 316 | signing.c:3664 | delete statement | gz_sign_cancel | 12-18 | open |  |
 | 317 | signing.c:3683 | `<` → `<=` | gz_sign_member_left | 12-18 | open |  |
@@ -385,7 +387,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 335 | signing.c:3822 | `\|\|` → `&&` | gz_sign_holds_scope | 12-18 | open |  |
 | 336 | signing.c:3822 | `return 0;` → `return 1;` | gz_sign_holds_scope | 12-18 | open |  |
 | 337 | signing.c:3822 | remove `!` | gz_sign_holds_scope | 12-18,12-21 | killed | test_signing_wb test_sv_holds_scope |
-| 338 | signing.c:3823 | `<` → `<=` | gz_sign_holds_scope | 12-18,12-21,12-24 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
+| 338 | signing.c:3823 | `<` → `<=` | gz_sign_holds_scope | 12-18,12-21,12-24 | killed | test_sv_holds_scope and test_sv_walks_past_count: an Active round of the scope just past the slots |
 | 339 | signing.c:3824 | `!=` → `==` | gz_sign_holds_scope | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_holds_scope |
 | 340 | signing.c:3824 | `&&` → `\|\|` | gz_sign_holds_scope | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_holds_scope: 0 for another scope |
 | 341 | signing.c:3824 | `return 1;` → `return 0;` | gz_sign_holds_scope | 12-18,12-21 | killed | test_signing_wb test_sv_holds_scope: 1 for a held round's scope |
@@ -413,7 +415,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 363 | sign_tx.c:123 | `\|\|` → `&&` | gz_sign_tx_parse | here | killed | test_round_msg test_tx_reader_survivors: a witness count other than 1 is refused |
 | 364 | sign_tx.c:124 | `>` → `>=` | gz_sign_tx_parse | 12-18 | open |  |
 | 365 | sign_tx.c:124 | `\|\|` → `&&` | gz_sign_tx_parse | 12-18 | open |  |
-| 366 | sign_tx.c:159 | `<` → `<=` | gz_sign_tx_sighash | here | memory-only | writes amt[8], one byte past the 8-byte amount (with a shift by 64, undefined); sha_amounts hashes amt's 8 bytes only, so no digest changes; visible to ASan/UBSan only |
+| 366 | sign_tx.c:159 | `<` → `<=` | gz_sign_tx_sighash | here | memory-tested | test_round_msg under ASan+UBSan: "shift exponent 64 is too large" at sign_tx.c:159 (every sighash computes it) |
 | 367 | sign_tx.c:196 | `\|\|` → `&&` | gz_sign_tx_verify | here | killed | test_round_msg test_signed_tx_survivors: a signed spend with a byte before its lock time is refused |
 | 368 | sign_tx.c:197 | `\|\|` → `&&` | gz_sign_tx_verify | 12-18 | killed | test_round_msg test_signed_tx_survivors: a spend signed over a digest committing to a script of another witness version or push length is not verified |
 | 369 | sign_tx.c:197 | `return 0;` → `return 1;` | gz_sign_tx_verify | 12-18 | killed | test_round_msg test_signed_tx_survivors: a spend signed over a digest committing to a script of another witness version or push length is not verified |
