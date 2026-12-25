@@ -191,7 +191,9 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          # --test-output-size-passed: a passing test's whole output kept in ctest's log (the step below).
+          ctest --test-dir build --output-on-failure --test-output-size-passed 1048576 --timeout 600 -LE slow \
+            -j "$(nproc)" -R "$re"
       - name: DG-T6a's instruction counts, printed
         # ctest shows a passing test's output only in its log: the merge gate's per cent and per-hook table
         # (program_diag_off_icount, its dg-t6a lines) are copied here and into the job summary, whatever the
@@ -785,7 +787,9 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          # --test-output-size-passed: a passing test's whole output kept in ctest's log (the step below).
+          ctest --test-dir build --output-on-failure --test-output-size-passed 1048576 --timeout 600 -LE slow \
+            -j "$(nproc)" -R "$re"
       - name: DG-T6a's instruction counts, printed
         # ctest shows a passing test's output only in its log: the merge gate's per cent and per-hook table
         # (program_diag_off_icount, its dg-t6a lines) are copied here and into the job summary, whatever the

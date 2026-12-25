@@ -96,11 +96,13 @@ __attribute__((noinline)) void off_icount_planted_helper(void *d)
     __asm__ volatile("" : : "r"(d) : "memory");
 }
 #endif
+static unsigned off_icount_begin_calls; /* the begin control's wrapper's calls (0 in every other build) */
 #ifdef OFFICOUNT_PLANT_BEGIN
 int __real_gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause);
 int __wrap_gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause);
 int __wrap_gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
 {
+    off_icount_begin_calls++;
     for (unsigned i = 0; i < off_icount_plant; i++) __asm__ volatile("" ::: "memory");
     return __real_gzd_begin(e, type, cause);
 }
@@ -392,6 +394,23 @@ int main(int argc, char **argv)
            (unsigned long long)(sides[0].events + sides[1].events), (unsigned long long)sides[0].events,
            (unsigned long long)sides[1].events, (unsigned long long)(sides[0].saves + sides[1].saves),
            (unsigned long long)(sides[0].sends + sides[1].sends));
+    /* The begin control's wrapper is live for the program library's own calls: a boundary hook that tests
+     * the mode with gzd_begin (gzpd_journal_start), called once outside the counted functions; diag_off_icount.py
+     * reads this line (the control counts the same as OFF only because no counted hook reaches gzd_begin). In
+     * every build, so the programs' data lie alike (a string function's count depends on its operands'
+     * alignment). */
+    {
+        unsigned before = off_icount_begin_calls;
+        gzpd_journal_start(&sides[0].dg, 1, 0, 0, 0);
+        printf("off_icount: gzd_begin's wrapper ran %u times in the workload, then %u for a boundary hook, its "
+               "loop %u iterations\n", before, off_icount_begin_calls - before,
+#if defined(OFFICOUNT_PLANT_COST) || defined(OFFICOUNT_PLANT_BEGIN)
+               off_icount_plant
+#else
+               0u
+#endif
+        );
+    }
     for (int k = 0; k < 2; k++) h_free(&sides[k].h);
     gz_journal_close(jr);
     memfs_free(&jfs);

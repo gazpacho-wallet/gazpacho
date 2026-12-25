@@ -233,6 +233,7 @@ def count(valgrind, exe, rounds, work, tag, env=None):
         res["workload"] = wl
         res[region] = {"total": total, "self": self_, "guard": guard, "product": total - guard, "hooks": hooks,
                        "calls": ncalls}
+        res["log"] = p.stdout
     return res
 
 
@@ -388,7 +389,8 @@ DRIVER_CALLS = ["gzp_exec_step_open", "gz_node_handle", "gzp_exec_step_close"]
 
 def c_body(text, head):
     """The body of the function whose definition starts with `head` (brace-matched), comments blanked and
-    each #ifdef GZP_TEST_BUILD ... #endif block left out (test-build code; nested #if blocks kept whole)."""
+    the test-build branch of each #ifdef GZP_TEST_BUILD block left out (up to its #else, #elif or #endif;
+    an #else or #elif branch is kept, being what the other builds run; nested #if blocks kept whole)."""
     i = text.find(head)
     if i < 0:
         return None
@@ -404,6 +406,9 @@ def c_body(text, head):
     for ln in body.split("\n"):
         t = ln.strip()
         if skip:
+            if skip == 1 and (t.startswith("#else") or t.startswith("#elif")):
+                skip = 0  # the other builds' branch: read
+                continue
             skip += 1 if t.startswith("#if") else -1 if t.startswith("#endif") else 0
             continue
         if t.startswith("#ifdef GZP_TEST_BUILD"):
@@ -629,6 +634,11 @@ def selftest():
          GOOD_DRIVER.replace("gzp_exec_step_close(dg, node, st, list, 0);", "gzpd_step_end(dg, st, list, 0, 0);")),
         ("the driver's clock note drifted", GOOD_EXECUTOR,
          GOOD_DRIVER.replace("if (!d->now_calls++) d->now_first = t;", "d->now_calls++;")),
+        ("deliver() with a trace call in the #else of a test-build block",
+         GOOD_EXECUTOR.replace("        gz_action_list_reset(&ex->list);\n    }\n#endif\n",
+                               "        gz_action_list_reset(&ex->list);\n    }\n#else\n    gzpd_random(gzpd_current, 0, 1);\n"
+                               "#endif\n"),
+         GOOD_DRIVER),
         ("executor.c's random note drifted",
          GOOD_EXECUTOR.replace("purpose == GZ_RANDOM_SECRET, len); /* B5 */", "1, len);"), GOOD_DRIVER),
     ]
@@ -713,9 +723,9 @@ def main():
         return 1
     T = lambda r: r["step"]["product"] + r["around"]["product"]  # noqa: E731
     if control == "cost":
-        # Calibrate: the loop's cost per iteration from one run with 64 iterations, then plant 1.5 % of a
-        # compiled-out step (one loop a step).
-        base = count(valgrind, off_exe, rounds, work, "off")
+        # Calibrate on the control's own program: the loop's cost per iteration from its runs with 0 and 64
+        # iterations, then plant 1.5 % of a compiled-out step (one loop a step).
+        base = count(valgrind, cexe, rounds, work, "probe0", {"GZP_ICOUNT_PLANT": "0"})
         probe = count(valgrind, cexe, rounds, work, "probe", {"GZP_ICOUNT_PLANT": "64"})
         if not base or not probe:
             print("RESULT: FAIL")
@@ -755,6 +765,18 @@ def main():
         line = ("%s counts exactly the same, function by function: step %d and %d, around %d and %d, append %d and %d" %
                 (what, a["step"]["total"], b["step"]["total"], a["around"]["total"], b["around"]["total"],
                  a["append"]["total"], b["append"]["total"]))
+        if control == "begin":
+            # Not vacuous: the wrapper is linked for the library's own calls and its loop is planted.
+            m = re.search(r"gzd_begin's wrapper ran (\d+) times in the workload, then (\d+) for a boundary hook, its "
+                          r"loop (\d+) iterations", b.get("log", ""))
+            live = ("the control's gzd_begin wrapper is live: %s" %
+                    (("%s calls in the workload, %s for a boundary hook, %s iterations" % m.groups()) if m else
+                     "no line from it"))
+            if m and int(m.group(2)) >= 1 and int(m.group(3)) == 20000:
+                ok(live)
+            else:
+                fail(live)
+                bad += 1
         if same(a, b):
             ok(line)
         else:

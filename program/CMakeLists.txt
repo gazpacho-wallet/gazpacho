@@ -555,7 +555,7 @@ if(Python3_Interpreter_FOUND)
       foreach(c begin pad)
         set_tests_properties(program_diag_off_icount_control_${c} PROPERTIES
           PASS_REGULAR_EXPRESSION "ok the OFF build [^\n]* counts exactly the same, function by function"
-          FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL the OFF build")
+          FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL the OFF build;FAIL the control's gzd_begin wrapper")
       endforeach()
     endif()
     # The guard over every hook (exact) and the placement check, on the eight placement pairs, the wall
