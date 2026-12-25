@@ -1473,6 +1473,747 @@ static void test_sv_slots_one_too_far(void)
     h_free(&h);
 }
 
+/* gz_sign_handle's last drop_keys (RULE:WIPE_KEYS: no key is held between calls), on every way out of it.
+ * The ways out: (1) a missing argument and (2) a failed engine return before the call takes anything, and
+ * no public call returns with a key held (the world's w_keys_wiped checks after every call), so nothing is
+ * there to wipe; every other way passes the final drop_keys, then returns GZ_OK (3) or fails the engine (4),
+ * fail_engine dropping the keys again. The inner operations drop their own keys too, so the final drop is
+ * seen only with key material in the work area when the call begins: the real keys of the round's scope,
+ * taken through the key hook as an operation takes them. Each event kind of (3): a message refused before
+ * decoding, a member's and the host's real messages, another timer and the engine's own, a chain tip, a
+ * chain event of another kind, a peer connected with no round on its link, an event kind the engine does
+ * not take. */
+static int sv_work_clear(const gz_sign_t *e)   /* sv_keys_clear, and the public halves and the port's mark */
+{
+    return sv_keys_clear(e) && !e->keys_port && all_zero(&e->work_fpk, sizeof e->work_fpk) && all_zero(e->work_fkey, 33) &&
+           all_zero(e->work_ckey, 33);
+}
+static int sv_plant_keys(gz_sign_t *e, const gz_sign_round_t *r)
+{
+    return take_keys(e, r->def.outer_digest, r->def.terms_digest, 1, r->def.purpose) && e->keys_held == KEYS_BOTH &&
+           !all_zero(&e->work_fkp, sizeof e->work_fkp) && !all_zero(&e->work_ckp, sizeof e->work_ckp) &&
+           !all_zero(e->work_fkey, 33) && !all_zero(e->work_ckey, 33);
+}
+static gz_status_t sv_handle_planted(gz_sign_t *e, const gz_sign_round_t *r, const gz_event_t *ev)
+{
+    gz_action_list_t list;
+    h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    CHECK(sv_plant_keys(e, r));
+    return gz_sign_handle(e, ev, &list);
+}
+static void test_sv_handle_wipes(void)
+{
+    harness_t h;
+    gz_event_t ev;
+    gz_action_list_t small;
+    gz_action_t slots[1];
+    uint8_t bytes[16];
+    h_init(&h, 1);
+    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
+    gz_sign_t *e0 = h.p[0].e, *e1 = h.p[1].e;
+    const gz_sign_round_t *r = h_newest(&h, 0);
+    CHECK(r != NULL && sv_work_clear(e0) && sv_work_clear(e1));
+    if (!r) { h_free(&h); return; }
+    /* (1) */
+    gz_action_list_init(&small, slots, 1, bytes, sizeof bytes);
+    CHECK(gz_sign_handle(e1, NULL, &small) == GZ_ERR_ARGUMENT && gz_sign_handle(NULL, &ev, &small) == GZ_ERR_ARGUMENT);
+    CHECK(sv_work_clear(e1));
+    /* (3) Kills core/signing/signing.c:3605 delete (each check below on its own) */
+    memset(&ev, 0, sizeof ev);                                    /* a message refused before decoding */
+    ev.kind = GZ_EVENT_MESSAGE_RECEIVED;
+    memcpy(ev.u.message.link.local.key, w_ckey(&h.builder, 1), 33);
+    memcpy(ev.u.message.link.remote.key, w_ckey(&h.builder, 0), 33);
+    ev.u.message.kind = GZ_SIGN_MSG_STATUS;
+    ev.u.message.records.data = NULL; ev.u.message.records.len = 5;
+    CHECK(sv_handle_planted(e1, r, &ev) == GZ_OK && sv_work_clear(e1));
+    memset(&ev, 0, sizeof ev);                                    /* another timer */
+    ev.kind = GZ_EVENT_TIMER_FIRED; ev.u.timer.timer_id = TIMER_ID + 1;
+    CHECK(sv_handle_planted(e1, r, &ev) == GZ_OK && sv_work_clear(e1));
+    CHECK(sv_handle_planted(e0, r, &ev) == GZ_OK && sv_work_clear(e0));
+    memset(&ev, 0, sizeof ev);                                    /* a chain tip; another chain event */
+    ev.kind = GZ_EVENT_CHAIN; ev.u.chain.kind = GZ_CHAIN_NEW_TIP; ev.u.chain.height = 900;
+    CHECK(sv_handle_planted(e1, r, &ev) == GZ_OK && sv_work_clear(e1));
+    CHECK(sv_handle_planted(e0, r, &ev) == GZ_OK && sv_work_clear(e0));
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    CHECK(sv_handle_planted(e1, r, &ev) == GZ_OK && sv_work_clear(e1));
+    memset(&ev, 0, sizeof ev);                                    /* a peer with no round on its link */
+    ev.kind = GZ_EVENT_PEER_CONNECTED;
+    memcpy(ev.u.peer.link.local.key, w_ckey(&h.builder, 1), 33);
+    memset(ev.u.peer.link.remote.key, 0x02, 33);
+    CHECK(sv_handle_planted(e1, r, &ev) == GZ_OK && sv_work_clear(e1));
+    memset(&ev, 0, sizeof ev);                                    /* a kind the engine does not take */
+    ev.kind = GZ_EVENT_STORAGE_CONFIRMED;
+    CHECK(sv_handle_planted(e1, r, &ev) == GZ_OK && sv_work_clear(e1));
+    ev.kind = GZ_EVENT_PEER_DISCONNECTED;
+    CHECK(sv_handle_planted(e0, r, &ev) == GZ_OK && sv_work_clear(e0));
+    /* the member's proposal, its round_start, the host's nonces and partials, then the engine's own timer:
+     * each real message through h_event (w_keys_wiped after each), and the keys planted before the next */
+    for (int step = 0; step < 64 && h.nq > 0; step++) {
+        CHECK(sv_plant_keys(h.p[h.q[0].to].e, r));
+        CHECK(h_deliver(&h, 0, 0) == GZ_OK);
+        CHECK(sv_work_clear(e0) && sv_work_clear(e1));
+    }
+    const gz_sign_round_t *m = h_newest(&h, 1);
+    CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && h.errors == 0);   /* the round still completes */
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_TIMER_FIRED; ev.u.timer.timer_id = TIMER_ID;
+    CHECK(sv_handle_planted(e1, r, &ev) == GZ_OK && sv_work_clear(e1));
+    CHECK(sv_handle_planted(e0, r, &ev) == GZ_OK && sv_work_clear(e0));
+    h_free(&h);
+    /* (4) the member's proposal, its actions not fitting: the engine fails, the keys are gone */
+    h_init(&h, 1);
+    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
+    e1 = h.p[1].e; r = h_newest(&h, 0);
+    long k = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
+    CHECK(r && k >= 0);
+    if (r && k >= 0) {
+        CHECK(w_msg_event(&h.builder, 0, 1, h.q[k].b, h.q[k].len, &ev));
+        gz_action_list_init(&small, slots, 1, bytes, sizeof bytes);
+        CHECK(sv_plant_keys(e1, r));
+        CHECK(gz_sign_handle(e1, &ev, &small) == GZ_ERR_NO_SPACE && e1->failed && sv_work_clear(e1));
+        /* (2) */
+        CHECK(gz_sign_handle(e1, &ev, &small) == GZ_ERR_FAILED && sv_work_clear(e1));
+    }
+    h_free(&h);
+}
+
+/* round_all_nonces names items by index: one at the item count is refused (reason: a bad message), however
+ * the place past the items reads. Here the place just past the definition's items is made to read as a copy
+ * of one of the member's items, with its slots, and the host's set names it there in place of the real item,
+ * every nonce signed by its own signer for that index: still a bad message, and no partial signature leaves
+ * (only the first n_items places are items; D-sigsurv-8). */
+static void test_sv_all_nonces_index_past(void)
+{
+    harness_t h;
+    gz_sign_msg_t dm;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    while (h.nq && q_find(&h, 0, 1, GZ_SIGN_MSG_ALL_NONCES) < 0) h_deliver(&h, 0, 0);
+    long k = q_find(&h, 0, 1, GZ_SIGN_MSG_ALL_NONCES);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_round_t *r = (gz_sign_round_t *)gz_sign_latest(e);
+    CHECK(k >= 0 && r && r->state == GZ_SIGN_ROUND_ACTIVE && r->def.n_items < GZ_SIGN_MAX_ITEMS);
+    if (k < 0 || !r || r->def.n_items >= GZ_SIGN_MAX_ITEMS) { h_free(&h); return; }
+    uint16_t n = r->def.n_items;
+    uint8_t t = r->tier, *b = h.q[k].b;
+    int j = -1, at = -1;
+    for (int i = 0; i < n && j < 0; i++) if (r->def.items[i].tier == t && pos_of(&r->def.items[i], r->me) >= 0) j = i;
+    CHECK(j >= 0 && gz_sign_decode(b, h.q[k].len, &dm) && dm.kind == GZ_SIGN_MSG_ALL_NONCES);
+    for (int x = 0; j >= 0 && x < (int)dm.n; x++) if (be32(dm.entry[x]) == (uint32_t)j) at = x;
+    CHECK(at >= 0);
+    if (at < 0) { h_free(&h); return; }
+    r->def.items[n] = r->def.items[j];
+    r->first_slot[n] = r->first_slot[j];
+    uint8_t *p = b + (dm.entry[at] - b);
+    const gz_sign_item_t *it = &r->def.items[j];
+    int signed_all = 1;
+    for (int s = 0; s < it->n_signers; s++) {
+        uint8_t nd[32], *nonce = p + 6 + 130 * s;
+        gz_sign_t *o = NULL;
+        for (uint32_t g = 0; g < h.n; g++)
+            if (same(w_ckey(&h.builder, g), r->def.participants[it->signers[s]].contribution_key, 33)) o = h.p[g].e;
+        signed_all &= o && take_keys(o, r->def.outer_digest, NULL, 0, r->def.purpose) && !o->keys_port;
+        gz_rmsg_nonce_hash(r->id, t, n, nonce, nd);
+        signed_all &= o && secp256k1_schnorrsig_sign32(w_ctx(), nonce + 66, nd, &o->work_ckp, NULL);
+        if (o) drop_keys(o);
+    }
+    CHECK(signed_all);
+    wr32(p, n);
+    size_t partials = h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS);
+    h_deliver(&h, (size_t)k, 0);
+    CHECK(r->why == GZ_SIGN_WHY_BAD_MESSAGE && r->state != GZ_SIGN_ROUND_ACTIVE && !r->ever_partial);   /* Kills core/signing/signing.c:1898 >=->> */
+    CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials);
+    h_free(&h);
+}
+
+/* check_def: an item's parent is searched among the definition's items only. The last item's parent (item p,
+ * which nothing else spends) is moved past the last item and the count made one smaller: the place past the
+ * count still holds p's bytes, and check_def's transaction id cache still holds p's id there from the check of
+ * the full definition just before. The child's parent is then not in the definition: refused. */
+static void test_sv_parent_past_count(void)
+{
+    harness_t h;
+    static gz_sign_def_t d;
+    static gz_sign_round_t scratch;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    gz_sign_round_t *r = round_of(&h, 0);
+    gz_sign_t *e = h.p[0].e;
+    CHECK(r && take_keys(e, r->def.outer_digest, r->def.terms_digest, 1, r->def.purpose));
+    if (!r) { h_free(&h); return; }
+    d = r->def;
+    memset(&scratch, 0, sizeof scratch);
+    CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE);
+    int n = d.n_items, last = n - 1, p = -1, others = 0;
+    gz_sign_tx_t tx;
+    uint8_t sp[36];
+    for (int i = 0; i < n; i++) {
+        if (!gz_sign_tx_parse(gz_sign_item_tx(&d, (uint16_t)i), d.items[i].tx_len, &tx)) continue;
+        spent_of(&tx, sp);
+        for (int j = 0; j < n; j++)
+            if (i == last && same(e->work_txid[j], sp, 32)) p = j;
+    }
+    for (int i = 0; i < last && p >= 0; i++) {   /* nothing but the last item spends p */
+        if (!gz_sign_tx_parse(gz_sign_item_tx(&d, (uint16_t)i), d.items[i].tx_len, &tx)) continue;
+        spent_of(&tx, sp);
+        others += same(e->work_txid[p], sp, 32);
+    }
+    CHECK(p > 0 && p < last && others == 0 && d.items[p].tier == d.items[last].tier);
+    if (p > 0 && p < last && others == 0) {
+        for (int i = p; i < last; i++) d.items[i] = r->def.items[i + 1];   /* p moved to the end, the order kept */
+        d.items[last] = r->def.items[p];
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE);            /* the control: counted, p is found */
+        CHECK(e->work_txok[last]);                                         /* p's id stays cached at its place */
+        d.n_items = (uint16_t)last;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);   /* Kills core/signing/signing.c:527 (?<![<>=!-])<(?![<=])-><= */
+    }
+    drop_keys(e);
+    wipe_secrets(e, &scratch);
+    h_free(&h);
+}
+
+/* Two checks on a member's round before its partial signatures:
+ * - may_have_released reads the round's tiers only: a state past the last tier saying "signed" is no
+ *   release (only the first n_tiers places are tiers; D-sigsurv-8);
+ * - save_exposure with an item of the member's own it cannot read back (its bytes gone): a fault, and
+ *   neither a record nor an exposure entry (the record would name no outpoint for that item). */
+static void test_sv_release_and_exposure(void)
+{
+    harness_t h;
+    gz_action_list_t list;
+    emit_t em;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    while (h.nq && q_find(&h, 0, 1, GZ_SIGN_MSG_ALL_NONCES) < 0) h_deliver(&h, 0, 0);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_round_t *r = (gz_sign_round_t *)gz_sign_latest(e);
+    CHECK(r && r->state == GZ_SIGN_ROUND_ACTIVE && !r->ever_partial && r->def.n_tiers < GZ_SIGN_MAX_TIERS &&
+          r->def.purpose == GZ_SIGN_PURPOSE_CREATION);
+    if (!r || r->def.n_tiers >= GZ_SIGN_MAX_TIERS) { h_free(&h); return; }
+    uint8_t keep = r->tier_state[r->def.n_tiers];
+    CHECK(may_have_released(r, GZ_SIGN_WHY_DEADLINE) == 0);
+    r->tier_state[r->def.n_tiers] = GZ_SIGN_TIER_SIGNED;
+    CHECK(may_have_released(r, GZ_SIGN_WHY_DEADLINE) == 0);   /* Kills core/signing/signing.c:2368 (?<![<>=!-])<(?![<=])-><= */
+    r->tier_state[r->def.n_tiers] = keep;
+    r->tier_state[r->def.n_tiers - 1] = GZ_SIGN_TIER_SIGNED;    /* the control: the last tier signed */
+    CHECK(may_have_released(r, GZ_SIGN_WHY_DEADLINE) == 1);
+    r->tier_state[r->def.n_tiers - 1] = GZ_SIGN_TIER_NONCES;
+    int j = -1;
+    for (int i = 0; i < r->def.n_items && j < 0; i++) if (r->def.items[i].tier == r->tier && pos_of(&r->def.items[i], r->me) >= 0) j = i;
+    CHECK(j >= 0);
+    if (j >= 0) {
+        size_t n0 = e->n_exposures;
+        uint32_t len = r->def.items[j].tx_len;
+        r->def.items[j].tx_len = 0;
+        h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        em.out = &list; em.st = GZ_OK; em.e = e;
+        save_exposure(e, r, r->tier, &em);
+        CHECK(em.st == GZ_ERR_ARGUMENT && list.count == 0 && e->n_exposures == n0);   /* Kills core/signing/signing.c:1858 delete */
+        r->def.items[j].tx_len = len;
+        h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);   /* the control */
+        em.out = &list; em.st = GZ_OK; em.e = e;
+        save_exposure(e, r, r->tier, &em);
+        CHECK(em.st == GZ_OK && list.count == 1 && e->n_exposures == n0 + 1);
+    }
+    h_free(&h);
+}
+
+/* gz_sign_item_set_tx refused (no room): the item is left empty, also an item that held bytes before (a
+ * builder setting it again), so that no item points at bytes the definition no longer accounts for. */
+static void test_sv_set_tx_refused_empties(void)
+{
+    static gz_sign_def_t d;
+    static uint8_t big[GZ_SIGN_MAX_TX + 1];
+    memset(&d, 0, sizeof d);
+    memset(big, 0x5a, sizeof big);
+    CHECK(gz_sign_item_set_tx(&d, 0, big, 10) == 1 && gz_sign_item_set_tx(&d, 1, big, 20) == 1);
+    CHECK(d.items[1].tx_off == 10 && d.items[1].tx_len == 20 && d.tx_used == 30);
+    CHECK(gz_sign_item_set_tx(&d, 1, big, GZ_SIGN_MAX_TX + 1u) == 0 && d.tx_used > GZ_SIGN_MAX_TX_BYTES);
+    CHECK(d.items[1].tx_off == 0);   /* Kills core/signing/signing.c:422 delete */
+    CHECK(d.items[1].tx_len == 0);   /* Kills core/signing/signing.c:423 delete */
+    CHECK(d.items[0].tx_off == 0 && d.items[0].tx_len == 10);
+}
+
+/* take_slot pushes out a settled round before an unsettled one, whatever their ages (RULE:EVICT_SETTLED_FIRST):
+ * for each settled state after the chain (Live, Dead, funded-not-live), a newer round in it goes before an
+ * older Unfinished one. */
+static void test_sv_evict_settled_states(void)
+{
+    static const uint8_t states[] = {GZ_SIGN_ROUND_LIVE, GZ_SIGN_ROUND_DEAD, GZ_SIGN_ROUND_NOT_LIVE};
+    harness_t h;
+    h_init(&h, 1);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_signer_t saved = e->cfg.signer;
+    e->cfg.signer.open = sv_open; e->cfg.signer.close = sv_close;
+    for (size_t k = 0; k < sizeof states; k++) {
+        sv_n_closed = 0;
+        sv_fill_running(e);
+        e->rounds[2].state = states[k];                    /* newer */
+        e->rounds[3].state = GZ_SIGN_ROUND_UNFINISHED;     /* older */
+        CHECK(e->rounds[2].seq > e->rounds[3].seq);
+        CHECK(take_slot(e, 0) == &e->rounds[2]);   /* Kills core/signing/signing.c:688 \|\|->&& */
+        for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) memset(&e->rounds[i], 0, sizeof e->rounds[i]);
+    }
+    e->cfg.signer = saved;
+    h_free(&h);
+}
+
+/* port_open (RULE:PORT_OPEN_REFUSES): the signer opens a round only by answering 1 with a handle that is not 0;
+ * a 1 without a handle, or a handle with a refusal, is a refusal, and the round holds no handle. */
+static int sv_open_ret, sv_open_handle;
+static int sv_open_as(void *ctx, const gz_sign_round_t *r, uint32_t *handle) { (void)ctx; (void)r; *handle = (uint32_t)sv_open_handle; return sv_open_ret; }
+static void test_sv_port_open_answers(void)
+{
+    static gz_sign_round_t r;
+    harness_t h;
+    h_init(&h, 1);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_signer_t saved = e->cfg.signer;
+    e->cfg.signer.open = sv_open_as; e->cfg.signer.close = sv_close;
+    memset(&r, 0, sizeof r);
+    r.def.purpose = GZ_SIGN_PURPOSE_CREATION;
+    CHECK(via_port(e, r.def.purpose));
+    sv_open_ret = 1; sv_open_handle = 0;
+    CHECK(port_open(e, &r) == 0 && r.sg_handle == 0);   /* Kills core/signing/signing.c:727 \|\|->&& */
+    sv_open_ret = 0; sv_open_handle = 5;
+    CHECK(port_open(e, &r) == 0 && r.sg_handle == 0);
+    sv_open_ret = 1; sv_open_handle = 7;                /* the control */
+    CHECK(port_open(e, &r) == 1 && r.sg_handle == 7);
+    r.sg_handle = 0;
+    e->cfg.signer = saved;
+    h_free(&h);
+}
+
+/* H11 over the exposure entries (RULE:H11_SETTLED_ABANDONED, RULE:H11_CREATION_ONLY_EXPOSED): an entry of the
+ * lobby on another output of the round's funding transaction refuses the round, unless it is Dead (its funding
+ * can never be buried). */
+static void test_sv_h11_dead_exposed(void)
+{
+    harness_t h;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    flush_without(&h, 1, GZ_SIGN_MSG_RESULT, GZ_SIGN_MSG_COMPLETE);
+    gz_sign_t *e = h.p[1].e;
+    const gz_sign_round_t *a = h_newest(&h, 1);
+    size_t n = e->n_exposures;
+    CHECK(a && a->ever_partial && n < GZ_SIGN_MAX_EXPOSURES);
+    if (a && n < GZ_SIGN_MAX_EXPOSURES) {
+        CHECK(h11_refuses(e, a) == 0);
+        gz_sign_exposed_t *x = &e->exposed[n];
+        memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+        x->state = GZ_SIGN_ROUND_DEAD; x->has_scope = 1; memcpy(x->scope, a->def.outer_digest, 32);
+        x->purpose = GZ_SIGN_PURPOSE_CREATION; memset(x->round_id, 0x9F, 32);
+        memcpy(e->exposures[n].funding.txid, a->def.funding_txid, 32); e->exposures[n].funding.vout = a->def.funding_vout + 1;
+        e->n_exposures = n + 1;
+        CHECK(h11_refuses(e, a) == 0);         /* Kills core/signing/signing.c:1041 \|\|->&& */
+        x->state = GZ_SIGN_ROUND_ABANDONED;    /* the control */
+        CHECK(h11_refuses(e, a) == 1);
+        e->n_exposures = n;
+        memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+    }
+    h_free(&h);
+}
+
+/* The earlier close attempts handed to the builder (gz_sign_build_in_t.prior_tx, CCL-12) are for a close only:
+ * a member holding an unresolved close round of the lobby, given a creation proposal of that lobby, hands its
+ * builder none. */
+static size_t sv_n_prior;
+static gz_sign_build_fn sv_build_orig;
+static uint16_t sv_build_rec(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *out)
+{
+    sv_n_prior = in->n_prior;
+    return sv_build_orig(ctx, in, out);
+}
+static void test_sv_prior_close_only(void)
+{
+    harness_t h;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    gz_sign_t *e = h.p[1].e;
+    const gz_sign_round_t *a = h_newest(&h, 1);
+    CHECK(a && a->state == GZ_SIGN_ROUND_COMPLETE);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    const gz_sign_round_t *b = h_newest(&h, 0);
+    int k = -1;
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS && k < 0; i++) if (e->rounds[i].state == GZ_SIGN_ROUND_FREE) k = i;
+    CHECK(b && k >= 0);
+    if (a && b && k >= 0) {
+        gz_sign_round_t *c = &e->rounds[k];   /* an unresolved close round of b's lobby, its partial signature out */
+        *c = *a;
+        c->def.purpose = GZ_SIGN_PURPOSE_CLOSE; c->state = GZ_SIGN_ROUND_COMPLETE; c->ever_partial = 1;
+        memcpy(c->def.outer_digest, b->def.outer_digest, 32);
+        memset(c->id, 0x6D, 32);
+        CHECK(c->def.n_items > 0);
+        sv_build_orig = e->cfg.build; e->cfg.build = sv_build_rec;
+        sv_n_prior = 99;
+        h_flush(&h, 100000);
+        CHECK(sv_n_prior == 0);   /* Kills core/signing/signing.c:1158 &&->|| */
+        const gz_sign_round_t *m = h_newest(&h, 1);
+        CHECK(m && m != c && m->def.purpose == GZ_SIGN_PURPOSE_CREATION && same(m->def.outer_digest, b->def.outer_digest, 32));
+        e->cfg.build = sv_build_orig;
+        memset(c, 0, sizeof *c);
+    }
+    h_free(&h);
+}
+
+/* C7 for the rounds still in their nonce step (RULE:C7_NONCE_STEP): only a round of the slots that is Active
+ * on the proposal's funding output with another tree refuses it.
+ * (a) an Aborted round there (its nonce step over, nothing released) does not: the proposal is taken;
+ * (b) the place just past the slots (the start of the host's compact area, which a member never uses) made to
+ *     read as an Active round there does not either; the control: the same round in a slot refuses it. */
+static void test_sv_c7_nonce_step_rounds(void)
+{
+    for (int k = 0; k < 3; k++) {
+        harness_t h;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        gz_sign_t *e = h.p[1].e;
+        const gz_sign_round_t *a = h_newest(&h, 1);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        const gz_sign_round_t *b = h_newest(&h, 0);
+        int s = -1, fits = offsetof(gz_sign_t, kept) == offsetof(gz_sign_t, rounds) + sizeof e->rounds &&
+                         sizeof e->kept >= sizeof(gz_sign_round_t);
+        for (int i = 0; i < GZ_SIGN_MAX_ROUNDS && s < 0; i++) if (e->rounds[i].state == GZ_SIGN_ROUND_FREE) s = i;
+        for (int i = 0; i < GZ_SIGN_MAX_KEPT; i++) CHECK(!e->kept[i].used);
+        CHECK(a && b && s >= 0 && fits && a->def.purpose == GZ_SIGN_PURPOSE_CREATION);
+        if (!a || !b || s < 0 || !fits) { h_free(&h); continue; }
+        gz_sign_round_t *o = k == 1 ? (gz_sign_round_t *)(void *)e->kept : &e->rounds[s];
+        memcpy(o, a, sizeof *o);
+        o->state = k == 0 ? GZ_SIGN_ROUND_ABORTED : GZ_SIGN_ROUND_ACTIVE;
+        o->ever_partial = 0; o->sg_handle = 0;
+        memset(o->id, 0x6E, 32); memset(o->check_id, 0x6F, 32);
+        memcpy(o->def.funding_txid, b->def.funding_txid, 32); o->def.funding_vout = b->def.funding_vout;
+        memcpy(o->def.tree_digest, b->def.tree_digest, 32); o->def.tree_digest[0] ^= 1;
+        uint64_t made = e->counters[GZ_SIGN_COUNT_NONCES_MADE];
+        size_t aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT);
+        h_flush(&h, 100000);
+        const gz_sign_round_t *m = h_newest(&h, 1);
+        const h_sent_t *ab = h_sent_kind(&h, 1, GZ_SIGN_MSG_ABORT, aborts);
+        gz_sign_msg_t am;
+        if (k < 2)   /* (a) Kills core/signing/signing.c:1239 \|\|->&& ; (b) Kills core/signing/signing.c:1237 (?<![<>=!-])<(?![<=])-><= */
+            CHECK(m && m != o && same(m->def.tree_digest, b->def.tree_digest, 32) && e->counters[GZ_SIGN_COUNT_NONCES_MADE] > made);
+        else         /* the control */
+            CHECK(e->counters[GZ_SIGN_COUNT_NONCES_MADE] == made && ab && gz_sign_decode(ab->b, ab->len, &am) &&
+                  am.reason == gz_sign_reason(GZ_SIGN_WHY_OTHER_TREE, 0));
+        memset(o, 0, sizeof *o);
+        h_free(&h);
+    }
+}
+
+/* Memory-only survivors that ASan does not see (D-sigsurv-8 (d)): one past the slots, the entries or the items.
+ * (a) gz_sign_lobby_abandoned reads the slots and the exposure entries only: an Abandoned round of the lobby just
+ *     past the slots, or an entry just past the count, is not one (controls: in a slot, counted);
+ * (b) a member's round_abort of one tier names its own items of the tier only: with the place past the items
+ *     reading as another own item of the tier, and the buffer ending exactly where the item list ends (no room
+ *     for the signature: nothing to send), nothing is written past the buffer (ASan);
+ * (c) a member's nonces for its next tier are made for its items only: with the place past the items reading
+ *     as an own item of that tier, exactly one nonce is made, and the tier's nonces go out. */
+static void test_sv_past_items_and_slots(void)
+{
+    harness_t h;
+    h_init(&h, 1);
+    gz_sign_t *e = h.p[1].e;
+    uint8_t scope[32];
+    memset(scope, 0x3A, 32);
+    int fits = offsetof(gz_sign_t, kept) == offsetof(gz_sign_t, rounds) + sizeof e->rounds && sizeof e->kept >= sizeof(gz_sign_round_t);
+    CHECK(fits && e->n_exposures == 0 && gz_sign_lobby_abandoned(e, scope) == 0);
+    if (fits) {
+        gz_sign_round_t *past = (gz_sign_round_t *)(void *)e->kept;
+        past->state = GZ_SIGN_ROUND_ABANDONED; memcpy(past->def.outer_digest, scope, 32); memset(past->id, 0x3B, 32);
+        CHECK(gz_sign_lobby_abandoned(e, scope) == 0);   /* Kills core/signing/signing.c:1070 (?<![<>=!-])<(?![<=])-><= */
+        memcpy(&e->rounds[0], past, sizeof e->rounds[0]);
+        CHECK(gz_sign_lobby_abandoned(e, scope) == 1);   /* the control */
+        memset(&e->rounds[0], 0, sizeof e->rounds[0]); memset(past, 0, sizeof *past);
+        gz_sign_exposed_t *x = &e->exposed[0];
+        x->state = GZ_SIGN_ROUND_ABANDONED; x->has_scope = 1; memcpy(x->scope, scope, 32); memset(x->round_id, 0x3C, 32);
+        CHECK(gz_sign_lobby_abandoned(e, scope) == 0);   /* Kills core/signing/signing.c:1075 (?<![<>=!-])<(?![<=])-><= */
+        e->n_exposures = 1;
+        CHECK(gz_sign_lobby_abandoned(e, scope) == 1);   /* the control */
+        e->n_exposures = 0; memset(x, 0, sizeof *x);
+    }
+    h_free(&h);
+    /* (b) and (c): a two-tier round */
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+    e = h.p[1].e;
+    while (h.nq && q_find(&h, 0, 1, GZ_SIGN_MSG_RESULT) < 0) h_deliver(&h, 0, 0);
+    gz_sign_round_t *r = round_of(&h, 1);
+    CHECK(r && r->def.n_tiers == 2 && r->tier == 0 && r->def.n_items < GZ_SIGN_MAX_ITEMS);
+    if (r && r->def.n_tiers == 2 && r->def.n_items < GZ_SIGN_MAX_ITEMS) {
+        int n = r->def.n_items, j = -1;
+        for (int i = 0; i < n && j < 0; i++) if (r->def.items[i].tier == 1 && pos_of(&r->def.items[i], r->me) >= 0) j = i;
+        CHECK(j >= 0 && count_items(r, r->me, 1) == 1 && (size_t)r->n_slots + r->def.items[j].n_signers <= GZ_SIGN_MAX_SLOTS);
+        if (j >= 0) {
+            r->def.items[n] = r->def.items[j];
+            r->first_slot[n] = r->n_slots;                     /* slots no item uses */
+            r->cache[n] = r->cache[j]; memcpy(r->digest[n], r->digest[j], 32); memcpy(r->tweak[n], r->tweak[j], 32);
+            /* (b) */
+            static uint8_t big[GZ_SIGN_MAX_SMALL_MSG];
+            size_t len = build_abort(e, r, r->id, r->def.outer_digest, 4, 1, 1, r->def.purpose, big, sizeof big);
+            CHECK(len > 66 && big[len - 66] == 240 && big[len - 65] == 64);   /* the signature record ends it */
+            if (len > 66) {
+                uint8_t *exact = malloc(len - 66);
+                CHECK(exact && build_abort(e, r, r->id, r->def.outer_digest, 4, 1, 1, r->def.purpose, exact, len - 66) == 0);   /* under ASan: Kills core/signing/signing.c:1417 (?<![<>=!-])<(?![<=])-><= */
+                free(exact);
+            }
+            /* (c) */
+            uint64_t made = e->counters[GZ_SIGN_COUNT_NONCES_MADE];
+            size_t nonces = h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES);
+            long k = q_find(&h, 0, 1, GZ_SIGN_MSG_RESULT);
+            if (k >= 0) h_deliver(&h, (size_t)k, 0);
+            CHECK(r->tier == 1 && e->counters[GZ_SIGN_COUNT_NONCES_MADE] == made + 1);   /* Kills core/signing/signing.c:1626 (?<![<>=!-])<(?![<=])-><= */
+            CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES) == nonces + 1 && h.errors == 0);
+        }
+    }
+    h_free(&h);
+}
+
+/* A tier result names the member's items by index: an index at the item count is a bad result, however the
+ * place past the items reads. That place made to read as a copy of one of the member's items, and the host's
+ * result (signed by the host again) naming it in place of the real item, whose final signature verifies for it:
+ * still a bad result; the round is Unfinished, never Complete (D-sigsurv-8 (d)). */
+static void test_sv_result_index_past(void)
+{
+    harness_t h;
+    gz_sign_msg_t dm;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    while (h.nq && q_find(&h, 0, 1, GZ_SIGN_MSG_RESULT) < 0) h_deliver(&h, 0, 0);
+    long k = q_find(&h, 0, 1, GZ_SIGN_MSG_RESULT);
+    gz_sign_round_t *r = round_of(&h, 1);
+    CHECK(k >= 0 && r && r->state == GZ_SIGN_ROUND_ACTIVE && r->def.n_items < GZ_SIGN_MAX_ITEMS);
+    if (k < 0 || !r || r->def.n_items >= GZ_SIGN_MAX_ITEMS) { h_free(&h); return; }
+    uint16_t n = r->def.n_items;
+    uint8_t *b = h.q[k].b;
+    int j = -1, at = -1;
+    for (int i = 0; i < n && j < 0; i++) if (pos_of(&r->def.items[i], r->me) >= 0) j = i;
+    CHECK(j >= 0 && gz_sign_decode(b, h.q[k].len, &dm) && dm.kind == GZ_SIGN_MSG_RESULT);
+    for (int x = 0; j >= 0 && x < (int)dm.n; x++) if (be32(dm.entry[x]) == (uint32_t)j) at = x;
+    CHECK(at >= 0);
+    if (at >= 0) {
+        r->def.items[n] = r->def.items[j];
+        wr32(b + (dm.entry[at] - b), n);
+        w_resign(b, h.q[k].len, 0);
+        h_deliver(&h, (size_t)k, 0);
+        CHECK(r->state == GZ_SIGN_ROUND_UNFINISHED && r->why == GZ_SIGN_WHY_BAD_RESULT && !r->have_final[n]);   /* Kills core/signing/signing.c:2007 >=->> */
+        memset(&r->def.items[n], 0, sizeof r->def.items[n]);
+    }
+    h_free(&h);
+}
+
+/* More walks that must stop at their count, where the place past it is still inside the engine (D-sigsurv-8 (d)):
+ * the bytes past the count made to read as a match, so that the wrong read changes the outcome; each with a
+ * control that counts the same bytes. A member's slots end where the host's compact area begins, which a member
+ * never uses; the round helpers are handed a round of one item of two signers (host and member 1). */
+static gz_sign_round_t *sv_past(gz_sign_t *e)
+{
+    CHECK(offsetof(gz_sign_t, kept) == offsetof(gz_sign_t, rounds) + sizeof e->rounds && sizeof e->kept >= sizeof(gz_sign_round_t));
+    for (int k = 0; k < GZ_SIGN_MAX_KEPT; k++) CHECK(!e->kept[k].used);
+    return (gz_sign_round_t *)(void *)e->kept;
+}
+static void sv_em(emit_t *em, gz_action_list_t *l, gz_sign_t *e)
+{
+    h_list_init(l, h_slots, 512, h_bytes, sizeof h_bytes);
+    em->out = l; em->st = GZ_OK; em->e = e;
+}
+static void sv_one_item(gz_sign_round_t *r)
+{
+    memset(r, 0, sizeof *r);
+    r->def.n_items = 1; r->def.n_tiers = 1; r->def.n_participants = 2;
+    r->def.items[0].n_signers = 2; r->def.items[0].signers[0] = 0; r->def.items[0].signers[1] = 1;
+    r->first_slot[0] = 0; r->n_slots = 2;
+    r->slot_have[0] = r->slot_have[1] = GZ_SIGN_SLOT_NONCE;
+}
+static void test_sv_walks_past_count(void)
+{
+    static gz_sign_round_t s;
+    harness_t h;
+    gz_action_list_t list;
+    emit_t em;
+    uint8_t scope[32], key[33];
+    memset(scope, 0x4A, 32); memset(key, 0x02, 33);
+    h_init(&h, 1);
+    gz_sign_t *e0 = h.p[0].e, *e1 = h.p[1].e;
+    gz_sign_round_t *past = sv_past(e1);
+    gz_sign_signer_t saved = e1->cfg.signer;
+    e1->cfg.signer.open = sv_open; e1->cfg.signer.close = sv_close;
+    /* gz_sign_holds_scope over the slots */
+    past->state = GZ_SIGN_ROUND_ACTIVE; memcpy(past->def.outer_digest, scope, 32);
+    CHECK(gz_sign_holds_scope(e1, scope) == 0);   /* Kills core/signing/signing.c:3823 (?<![<>=!-])<(?![<=])-><= */
+    /* gz_sign_cancel's wipe over the slots: no signer round closed for the bytes past them */
+    past->sg_handle = 0x98; sv_n_closed = 0;
+    sv_em(&em, &list, e1);
+    CHECK(gz_sign_cancel(e1, scope, &list) == GZ_OK && sv_n_closed == 0 && past->sg_handle == 0x98);   /* Kills core/signing/signing.c:3661 (?<![<>=!-])<(?![<=])-><= */
+    /* the tick's clock over the slots */
+    past->ticks = 5;
+    h_tick(&h, 1);
+    CHECK(past->ticks == 5);   /* Kills core/signing/signing.c:3510 (?<![<>=!-])<(?![<=])-><= */
+    /* the tick's unfinished deadline over the exposure entries: an entry past the count is not ended */
+    {
+        size_t n = e1->n_exposures;
+        gz_sign_exposed_t *x = &e1->exposed[n];
+        uint32_t keep = e1->cfg.unfinished_ticks;
+        e1->cfg.unfinished_ticks = 2;
+        x->state = GZ_SIGN_ROUND_UNFINISHED; x->purpose = GZ_SIGN_PURPOSE_CREATION; x->ticks = 1; memset(x->round_id, 0x4B, 32);
+        size_t recs = h.p[1].n_recs;
+        h_tick(&h, 1);
+        CHECK(x->state == GZ_SIGN_ROUND_UNFINISHED && x->ticks == 1 && h.p[1].n_recs == recs);   /* Kills core/signing/signing.c:3554 (?<![<>=!-])<(?![<=])-><= */
+        e1->n_exposures = n + 1;                                                                     /* the control */
+        h_tick(&h, 1);
+        CHECK(x->state == GZ_SIGN_ROUND_ABANDONED && h.p[1].n_recs > recs);
+        e1->n_exposures = n; memset(x, 0, sizeof *x);
+        e1->cfg.unfinished_ticks = keep;
+    }
+    /* gz_sign_load_begin's wipe over the slots (last: the engine then waits for its resume) */
+    past->state = GZ_SIGN_ROUND_ACTIVE; past->sg_handle = 0x97;
+    sv_n_closed = 0;
+    CHECK(gz_sign_load_begin(e1) == GZ_OK && sv_n_closed == 0);   /* Kills core/signing/signing.c:3051 (?<![<>=!-])<(?![<=])-><= */
+    memset(past, 0, sizeof *past);
+    e1->cfg.signer = saved;
+    /* the round helpers over items and signers */
+    sv_one_item(&s);
+    s.def.items[1] = s.def.items[0]; s.first_slot[1] = 2;   /* past the items: an item of member 1, no nonce */
+    CHECK(holds_nonces_of(&s, 1) == 1);   /* Kills core/signing/signing.c:2635 (?<![<>=!-])<(?![<=])-><= */
+    {
+        gz_sign_msg_t m;
+        uint8_t ent[4] = {0, 0, 0, 0};
+        memset(&m, 0, sizeof m);
+        m.tier = 0; m.n = 1; m.entry[0] = ent;
+        CHECK(exact_items(&s, 1, &m) == 1);   /* Kills core/signing/signing.c:2512 (?<![<>=!-])<(?![<=])-><= */
+    }
+    sv_one_item(&s);
+    s.def.items[0].signers[2] = 3;            /* past item 0's signers: member 3, its slot (2) empty */
+    gz_pset_t miss = members_missing(&s, 0);
+    CHECK(gz_pset_empty(&miss));               /* Kills core/signing/signing.c:2323 (?<![<>=!-])<(?![<=])-><= */
+    /* the host: excused_before over a held round's participants and a kept round's keys */
+    sv_one_item(&s);
+    memcpy(s.def.outer_digest, scope, 32); memcpy(s.def.participants[1].contribution_key, key, 33);
+    {
+        gz_sign_round_t *o = &e0->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+        CHECK(o->state == GZ_SIGN_ROUND_FREE);
+        sv_one_item(o);
+        o->state = GZ_SIGN_ROUND_FAILED; memcpy(o->def.outer_digest, scope, 32); memset(o->id, 0x4C, 32);
+        gz_pset_add(&o->excused, 2); memcpy(o->def.participants[2].contribution_key, key, 33);   /* past its 2 */
+        CHECK(excused_before(e0, &s, 1) == 0);   /* Kills core/signing/signing.c:2653 (?<![<>=!-])<(?![<=])-><= */
+        o->def.n_participants = 3;               /* the control */
+        CHECK(excused_before(e0, &s, 1) == 1);
+        memset(o, 0, sizeof *o);
+        gz_sign_kept_t *k = &e0->kept[GZ_SIGN_MAX_KEPT - 1];
+        CHECK(!k->used);
+        memset(k, 0, sizeof *k);
+        k->used = 1; memcpy(k->scope, scope, 32); k->n_participants = 2; memset(k->id, 0x4D, 32);
+        gz_pset_add(&k->excused, 2); memcpy(k->ckeys[2], key, 33);
+        CHECK(excused_before(e0, &s, 1) == 0);   /* Kills core/signing/signing.c:2659 (?<![<>=!-])<(?![<=])-><= */
+        k->n_participants = 3;                   /* the control */
+        CHECK(excused_before(e0, &s, 1) == 1);
+        /* kept_message: a status on a link whose remote key lies just past the kept round's keys is no
+         * participant's: unanswered */
+        gz_link_t link;
+        gz_sign_msg_t m;
+        k->n_participants = 2; k->state = GZ_SIGN_ROUND_FAILED; k->n_tiers = 1;
+        memcpy(k->ckeys[0], w_ckey(&h.builder, 0), 33); memcpy(k->ckeys[1], w_ckey(&h.builder, 1), 33);
+        memset(&link, 0, sizeof link);
+        memcpy(link.local.key, k->ckeys[0], 33); memcpy(link.remote.key, k->ckeys[2], 33);
+        memset(&m, 0, sizeof m);
+        m.kind = GZ_SIGN_MSG_STATUS; m.scope = k->scope; m.round_id = k->id;
+        sv_em(&em, &list, e0);
+        kept_message(e0, k, &link, &m, &em);
+        CHECK(em.st == GZ_OK && list.count == 0);   /* Kills core/signing/signing.c:2782 (?<![<>=!-])<(?![<=])-><= */
+        memcpy(link.remote.key, k->ckeys[1], 33);   /* the control: member 1 is answered */
+        sv_em(&em, &list, e0);
+        kept_message(e0, k, &link, &m, &em);
+        CHECK(em.st == GZ_OK && list.count == 1);
+        memset(k, 0, sizeof *k);
+        memset(&e0->pending, 0, sizeof e0->pending);
+    }
+    /* report_of: a host's Retry blames its round's participants only */
+    sv_one_item(&s);
+    gz_pset_add(&s.blamed, 2); memcpy(s.def.participants[2].contribution_key, key, 33);
+    {
+        size_t o0 = h.builder.n_outcomes;
+        sv_em(&em, &list, e0);
+        report_of(e0, GZ_SIGN_OUTCOME_RETRY, scope, scope, 1, &s, 0, &em);
+        CHECK(h.builder.n_outcomes == o0 + 1 && h.builder.outcome_blamed[o0] == 0);   /* Kills core/signing/signing.c:2928 (?<![<>=!-])<(?![<=])-><= */
+    }
+    h_free(&h);
+    /* host_message: a status from a party whose key lies just past the round's participants is no participant's */
+    h_init(&h, 4);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    gz_sign_round_t *r = round_of(&h, 0);
+    CHECK(r && r->def.n_participants == 4);
+    if (r && r->def.n_participants == 4) {
+        uint8_t buf[256];
+        msg_t m;
+        r->state = GZ_SIGN_ROUND_FAILED;
+        memcpy(r->def.participants[4].contribution_key, w_ckey(&h.builder, 4), 33);
+        msg_begin(&m, buf, sizeof buf, GZ_SIGN_MSG_STATUS, r->def.outer_digest);
+        gz_rmsg_put(&m.w, 2, r->id, 32);
+        size_t len = msg_end(&m), sent = h.n_sent;
+        CHECK(len > 0 && h_inject(&h, 4, 0, buf, len) == GZ_OK);
+        CHECK(h.n_sent == sent);   /* Kills core/signing/signing.c:2729 (?<![<>=!-])<(?![<=])-><= */
+        CHECK(h_inject(&h, 3, 0, buf, len) == GZ_OK && h.n_sent == sent + 1);   /* the control: member 3 is answered */
+        memset(r->def.participants[4].contribution_key, 0, 33);
+    }
+    h_free(&h);
+}
+
+/* link_to (composite-node.md 3): a round's link to participant j is (this party's key, j's key), whatever the
+ * link held before. */
+static void test_sv_link_to(void)
+{
+    static gz_sign_round_t s;
+    gz_link_t l;
+    sv_one_item(&s);
+    s.me = 1;
+    memset(s.def.participants[0].contribution_key, 0x02, 33);
+    memset(s.def.participants[1].contribution_key, 0x03, 33);
+    memset(&l, 0xEE, sizeof l);
+    link_to(&s, 0, &l);
+    CHECK(same(l.local.key, s.def.participants[1].contribution_key, 33));   /* Kills core/signing/signing.c:965 delete */
+    CHECK(same(l.remote.key, s.def.participants[0].contribution_key, 33) && is_link_of(&s, 0, &l));
+}
+
+/* kept_message at the participant ceiling: a host's compact round of GZ_SIGN_MAX_PARTICIPANTS participants,
+ * Failed, answers a member's status with its abort under the round's own scope (the round rebuilt for the
+ * answer copies exactly its participants' keys, nothing past them). */
+static void test_sv_kept_full_participants(void)
+{
+    harness_t h;
+    gz_action_list_t list;
+    emit_t em;
+    gz_link_t link;
+    gz_sign_msg_t m;
+    h_init(&h, 1);
+    gz_sign_t *e0 = h.p[0].e;
+    gz_sign_kept_t *k = &e0->kept[0];
+    CHECK(!k->used);
+    memset(k, 0, sizeof *k);
+    k->used = 1; memset(k->scope, 0x5B, 32); memset(k->id, 0x5C, 32);
+    k->n_participants = GZ_SIGN_MAX_PARTICIPANTS; k->state = GZ_SIGN_ROUND_FAILED; k->n_tiers = 1;
+    for (int q = 0; q < GZ_SIGN_MAX_PARTICIPANTS; q++) { memset(k->ckeys[q], 0x02, 33); k->ckeys[q][32] = (uint8_t)q; }
+    memcpy(k->ckeys[0], w_ckey(&h.builder, 0), 33); memcpy(k->ckeys[1], w_ckey(&h.builder, 1), 33);
+    memset(&link, 0, sizeof link);
+    memcpy(link.local.key, k->ckeys[0], 33); memcpy(link.remote.key, k->ckeys[1], 33);
+    memset(&m, 0, sizeof m);
+    m.kind = GZ_SIGN_MSG_STATUS; m.scope = k->scope; m.round_id = k->id;
+    sv_em(&em, &list, e0);
+    kept_message(e0, k, &link, &m, &em);
+    CHECK(em.st == GZ_OK && list.count == 1);
+    if (list.count == 1) {
+        const gz_action_t *a = &list.slots[0];
+        CHECK(a->kind == GZ_ACTION_SEND && a->u.send.kind == GZ_SIGN_MSG_ABORT);
+        CHECK(same(a->u.send.scope, k->scope, 32));   /* Kills core/signing/signing.c:2791 (?<![<>=!-])<(?![<=])-><= */
+        CHECK(same(a->u.send.link.remote.key, k->ckeys[1], 33) && same(a->u.send.link.local.key, k->ckeys[0], 33));
+    }
+    memset(k, 0, sizeof *k);
+    memset(&e0->pending, 0, sizeof e0->pending);
+    h_free(&h);
+}
+
 static void test_wb_survivors(void)
 {
     test_sv_holds_scope();
@@ -1507,4 +2248,19 @@ static void test_wb_survivors(void)
     test_sv_handle_events();
     test_sv_keep_clock_and_inputs();
     test_sv_slots_one_too_far();
+    test_sv_handle_wipes();
+    test_sv_all_nonces_index_past();
+    test_sv_parent_past_count();
+    test_sv_release_and_exposure();
+    test_sv_set_tx_refused_empties();
+    test_sv_evict_settled_states();
+    test_sv_port_open_answers();
+    test_sv_h11_dead_exposed();
+    test_sv_prior_close_only();
+    test_sv_c7_nonce_step_rounds();
+    test_sv_past_items_and_slots();
+    test_sv_result_index_past();
+    test_sv_walks_past_count();
+    test_sv_link_to();
+    test_sv_kept_full_participants();
 }

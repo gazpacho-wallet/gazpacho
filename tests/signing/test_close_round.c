@@ -911,6 +911,113 @@ static void test_unheld_prior_busy(void)
     h_free(&h);
 }
 
+/* A close's earlier attempts (CCL-12, RULE:CLOSE_PRIOR_LIST) and its unheld ones (RULE:CLOSE_PRIOR_UNHELD) are
+ * read from the engine's slots and exposure entries only:
+ * (a) member 1's first attempt, its partial signature out, copied to the place just past the slots (the
+ *     start of the host's compact area, which a member never uses) and its slot cleared: the second attempt
+ *     hands the builder no earlier attempt;
+ * (b) the attempt left memory with its exposure entry (as in test_unheld_prior_busy), the entry made to name
+ *     another funding output: it does not hold the second attempt back, which member 1 signs;
+ * (c) the same entry left in place just past the count of entries: the same. */
+static void sv_deliver_proposals(harness_t *h)
+{
+    for (size_t guard = 0; h->nq && guard < 100000; guard++) {
+        if (h->q[0].from == 0 && h_kind_of(h->q[0].b, h->q[0].len) == GZ_SIGN_MSG_PROPOSE) h_deliver(h, 0, 0);
+        else h_drop_msg(h, 0);
+    }
+}
+static void test_sv_close_prior_bounds(void)
+{
+    harness_t h;
+    uint64_t zero[CM] = {0};
+    c_world(zero, 0);
+    c_init(&h);
+    CHECK(c_begin(&h, 1) == GZ_OK);
+    flush_silent(&h, 3, GZ_SIGN_MSG_PARTIALS);
+    gz_sign_t *e = h.p[1].e;
+    gz_sign_round_t *r = c_round(&h, 1, 1);
+    int fits = offsetof(gz_sign_t, kept) == offsetof(gz_sign_t, rounds) + sizeof e->rounds && sizeof e->kept >= sizeof(gz_sign_round_t);
+    CHECK(r && r->ever_partial && fits);
+    for (int k = 0; k < GZ_SIGN_MAX_KEPT; k++) CHECK(!e->kept[k].used);
+    if (r && fits) {
+        gz_sign_round_t *past = (gz_sign_round_t *)(void *)e->kept;
+        memcpy(past, r, sizeof *r);
+        memset(r, 0, sizeof *r);
+        h_host_settle(&h);
+        V[1].last_n_prior = 99;
+        CHECK(c_begin(&h, 2) == GZ_OK);
+        sv_deliver_proposals(&h);
+        CHECK(V[1].last_n_prior == 0);   /* (a) Kills core/signing/signing.c:1162 (?<![<>=!-])<(?![<=])-><= */
+        memset(past, 0, sizeof *past);
+    }
+    h_free(&h);
+    for (int k = 0; k < 2; k++) {
+        c_world(zero, 0);
+        c_init(&h);
+        CHECK(c_begin(&h, 1) == GZ_OK);
+        flush_silent(&h, 3, GZ_SIGN_MSG_PARTIALS);
+        e = h.p[1].e;
+        r = c_round(&h, 1, 1);
+        CHECK(r != NULL);
+        if (r) { keep_exposed_state(e, r); memset(r, 0, sizeof *r); }
+        size_t n = e->n_exposures;
+        CHECK(n > 0 && e->exposed[n - 1].purpose == GZ_SIGN_PURPOSE_CLOSE && e->exposed[n - 1].state != GZ_SIGN_ROUND_FREE);
+        if (n > 0 && k == 0) e->exposures[n - 1].funding.vout ^= 1;   /* (b) */
+        if (n > 0 && k == 1) e->n_exposures = n - 1;                  /* (c) */
+        h_host_settle(&h);
+        CHECK(c_begin(&h, 2) == GZ_OK);
+        h_flush(&h, 100000);
+        /* (b) Kills core/signing/signing.c:1173 &&->|| ; (c) Kills core/signing/signing.c:1169 (?<![<>=!-])<(?![<=])-><= */
+        CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 2);
+        h_free(&h);
+    }
+}
+
+/* The close's C10 guards (RULE:CLOSE_C10, RULE:CLOSE_C10_EXPOSED) read the slots and the entries only: a
+ * creation round Unfinished on the close's funding output, put at the place just past the slots (the start of
+ * the host's compact area, which a member never uses), does not hold the close back, nor does such an exposure
+ * entry just past the count of entries; the control: the same round in a slot refuses it busy (6). */
+static void test_sv_close_c10_slots(void)
+{
+    for (int k = 0; k < 3; k++) {
+        harness_t h;
+        uint64_t zero[CM] = {0};
+        c_world(zero, 0);
+        c_init(&h);
+        CHECK(c_begin(&h, 1) == GZ_OK);
+        gz_sign_t *e = h.p[1].e;
+        const gz_sign_round_t *hr = c_round(&h, 0, 1);
+        if (k == 2) {
+            size_t n = e->n_exposures;
+            CHECK(hr && n < GZ_SIGN_MAX_EXPOSURES);
+            if (!hr || n >= GZ_SIGN_MAX_EXPOSURES) { h_free(&h); continue; }
+            gz_sign_exposed_t *x = &e->exposed[n];
+            memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+            x->state = GZ_SIGN_ROUND_UNFINISHED; x->purpose = GZ_SIGN_PURPOSE_CREATION; memset(x->round_id, 0x72, 32);
+            memcpy(e->exposures[n].funding.txid, hr->def.funding_txid, 32); e->exposures[n].funding.vout = hr->def.funding_vout;
+            h_flush(&h, 100000);
+            CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1212 (?<![<>=!-])<(?![<=])-><= */
+            memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
+            h_free(&h);
+            continue;
+        }
+        int fits = offsetof(gz_sign_t, kept) == offsetof(gz_sign_t, rounds) + sizeof e->rounds && sizeof e->kept >= sizeof(gz_sign_round_t);
+        CHECK(hr && fits && e->rounds[0].state == GZ_SIGN_ROUND_FREE);
+        for (int i = 0; i < GZ_SIGN_MAX_KEPT; i++) CHECK(!e->kept[i].used);
+        if (!hr || !fits) { h_free(&h); continue; }
+        gz_sign_round_t *o = k == 0 ? (gz_sign_round_t *)(void *)e->kept : &e->rounds[0];
+        memset(o, 0, sizeof *o);
+        o->state = GZ_SIGN_ROUND_UNFINISHED; o->def.purpose = GZ_SIGN_PURPOSE_CREATION;
+        memset(o->id, 0x71, 32);
+        memcpy(o->def.funding_txid, hr->def.funding_txid, 32); o->def.funding_vout = hr->def.funding_vout;
+        h_flush(&h, 100000);
+        if (k == 0) CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1205 (?<![<>=!-])<(?![<=])-><= */
+        else CHECK(last_abort(&h, 1) == 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+        memset(o, 0, sizeof *o);
+        h_free(&h);
+    }
+}
+
 /* Restarts at the journal points (close.md 6.4):
  * MJ1, after the nonce and before the partial signature: the secret nonce is memory only, so the
  *   restarted member never signs that round (reason 3) and the attempt fails; nothing is held.
@@ -1219,6 +1326,8 @@ int main(void)
     test_silent_then_identical_retry();
     test_prior_list_active();
     test_unheld_prior_busy();
+    test_sv_close_prior_bounds();
+    test_sv_close_c10_slots();
     test_restart_j1();
     test_restart_j2();
     test_host_restart_done();
