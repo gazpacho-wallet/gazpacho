@@ -757,12 +757,77 @@ static void test_tx_reader_survivors(void)
         CHECK(gz_sign_tx_parse(tx, cut + 38, &t) == 0);                 /* Kills core/signing/sign_tx.c:123 \|\|->&& */
         tx[cut] = 0;
         CHECK(gz_sign_tx_parse(tx, cut + 38, &t) == 0);
+        /* The witness item's length as a non-minimal compact size (fd 2000 for 32): refused. */
+        tx[cut] = 1; tx[cut + 1] = 0xfd; tx[cut + 2] = 32; tx[cut + 3] = 0;
+        fill(tx + cut + 4, 32, 0x77); memset(tx + cut + 36, 0, 4);
+        CHECK(gz_sign_tx_parse(tx, cut + 40, &t) == 0);                 /* Kills core/signing/sign_tx.c:124 \|\|->&& */
+    }
+
+    /* The last output's script length opened as an eight-byte compact size (ff) with only the 4 bytes of the
+     * lock time after it: refused by both readers (the length is not there). */
+    {
+        size_t none[1] = {0};
+        n = tx_legacy(tx, 1, 0, 1, amt, none);
+        CHECK(n == 60 && tx[55] == 0);
+        CHECK(gz_sign_tx_parse(tx, n, &t) && t.outputs_end == 56);     /* the control */
+        CHECK(gz_sign_tx_find_output(tx, n, 0, &a, &script, &sl) == 1 && sl == 0);
+        tx[55] = 0xff;
+        CHECK(gz_sign_tx_parse(tx, n, &t) == 0);                        /* Kills core/signing/sign_tx.c:89 return 0;->return 1; */
+        CHECK(gz_sign_tx_find_output(tx, n, 0, &a, &script, &sl) == 0);
+        CHECK(gz_sign_tx_inputs(tx, n, ins, 4) == -1);
     }
 }
 
 /* gz_sign_tx_verify takes only a transaction that parses whole: a key-path spend signed correctly, then the same
  * with one byte put before its lock time (the signature, the outputs and the lock time unchanged, so the digest
  * read from the bytes would be the same): refused. */
+/* The legacy reader (gz_sign_tx_find_output, gz_sign_tx_inputs) at its edges:
+ * - a transaction of exactly 100,000 bytes is read (one byte more is not);
+ * - every proper prefix of a transaction is refused by both, also one cut inside the first outpoint, inside an
+ *   input's script length or script, and inside an output's amount;
+ * - an input's script length as a non-minimal compact size (fd 0300 for 3) is refused. */
+static void test_tx_scan_survivors(void)
+{
+    static uint8_t tx[100200];
+    uint64_t amt[2] = {0x0102030405060708ull, 546}, a = 0;
+    size_t len[2] = {34, 0}, sl = 0, n;
+    const uint8_t *script = NULL;
+    uint8_t ins[4][36];
+    /* 4 + 1 + 41 (the input) + 1 + 8 + 5 (a length of fe xxxxxxxx) + L + 4 = 64 + L */
+    size_t big[1] = {100000 - 64};
+    n = tx_legacy(tx, 1, 0, 1, amt, big);
+    CHECK(n == 100000 && tx[4 + 1 + 41 + 1 + 8] == 0xfe);
+    CHECK(gz_sign_tx_find_output(tx, n, 0, &a, &script, &sl) == 1 && a == amt[0] && sl == big[0]);   /* Kills core/signing/sign_tx.c:227 (?<![<>=-])>(?![>=])->>= */
+    CHECK(gz_sign_tx_inputs(tx, n, ins, 4) == 1);
+    big[0]++;
+    n = tx_legacy(tx, 1, 0, 1, amt, big);
+    CHECK(n == 100001 && gz_sign_tx_find_output(tx, n, 0, &a, &script, &sl) == 0 && gz_sign_tx_inputs(tx, n, ins, 4) == -1);
+    /* every proper prefix, of a transaction with two inputs (scripts of 3 bytes) and two outputs, and of the big one */
+    n = tx_legacy(tx, 2, 3, 2, amt, len);
+    int refused = 1;
+    for (size_t cut = 0; cut < n; cut++)
+        refused &= gz_sign_tx_find_output(tx, cut, 0, &a, &script, &sl) == 0 && gz_sign_tx_find_output(tx, cut, 1, &a, &script, &sl) == 0 &&
+                   gz_sign_tx_inputs(tx, cut, ins, 4) == -1;
+    CHECK(refused);   /* Kills core/signing/sign_tx.c:230 return 0;->return 1; */ /* Kills core/signing/sign_tx.c:233 return 0;->return 1; */ /* Kills core/signing/sign_tx.c:241 return 0;->return 1; */
+    CHECK(gz_sign_tx_find_output(tx, n, 1, &a, &script, &sl) == 1 && a == 546 && gz_sign_tx_inputs(tx, n, ins, 4) == 2);   /* the control */
+    big[0] = 100000 - 64;
+    n = tx_legacy(tx, 1, 0, 1, amt, big);
+    refused = 1;
+    for (size_t cut = 4 + 1 + 41 + 1; cut < 4 + 1 + 41 + 1 + 8 + 5 + 8; cut++)   /* around the amount and the long length */
+        refused &= gz_sign_tx_find_output(tx, cut, 0, &a, &script, &sl) == 0 && gz_sign_tx_inputs(tx, cut, ins, 4) == -1;
+    CHECK(refused);
+    /* an input's script length as a non-minimal compact size */
+    {
+        uint8_t ok[200];
+        size_t m = tx_legacy(ok, 1, 3, 1, amt, len), o = 4 + 1 + 36;   /* the input's script length */
+        CHECK(ok[o] == 3);
+        memcpy(tx, ok, o); tx[o] = 0xfd; tx[o + 1] = 3; tx[o + 2] = 0; memcpy(tx + o + 3, ok + o + 1, m - o - 1);
+        CHECK(gz_sign_tx_inputs(ok, m, ins, 4) == 1 && gz_sign_tx_find_output(ok, m, 0, &a, &script, &sl) == 1);   /* the control */
+        CHECK(gz_sign_tx_inputs(tx, m + 2, ins, 4) == -1);   /* Kills core/signing/sign_tx.c:233 \|\|->&& */
+        CHECK(gz_sign_tx_find_output(tx, m + 2, 0, &a, &script, &sl) == 0);
+    }
+}
+
 static void test_signed_tx_survivors(void)
 {
     static uint8_t tx[400], stx[400], bad[401];
@@ -917,6 +982,118 @@ static void test_codec_survivors(void)
     }
 }
 
+/* The record writer and reader at their edges, and the proposal encoder's argument checks. */
+static void test_rmsg_edge_survivors(void)
+{
+    uint8_t id[32], out[16];
+    gz_rmsg_wr_t w;
+    gz_rmsg_small_t ms;
+    size_t n;
+    fill(id, 32, 1);
+
+    /* A type of 2^32 takes the nine-byte BigSize: 0xff, then eight bytes big-endian. */
+    memset(out, 0x5a, sizeof out);
+    gz_rmsg_wr_init(&w, out, sizeof out);
+    gz_rmsg_put(&w, (uint64_t)1 << 32, id, 0);
+    {
+        static const uint8_t want[10] = {0xff, 0, 0, 0, 1, 0, 0, 0, 0, 0};
+        CHECK(gz_rmsg_wr_ok(&w) && w.n == 10 && memcmp(out, want, 10) == 0);   /* Kills core/signing/round_msg.c:73 delete */
+        CHECK(out[10] == 0x5a);
+    }
+
+    /* The writer refuses a type equal to the last one, as well as a smaller one. */
+    gz_rmsg_wr_init(&w, out, sizeof out);
+    gz_rmsg_put(&w, 5, id, 1);
+    CHECK(gz_rmsg_wr_ok(&w));
+    gz_rmsg_put(&w, 5, id, 1);
+    CHECK(!gz_rmsg_wr_ok(&w) && w.n == 3);   /* Kills core/signing/round_msg.c:82 <=->< */
+
+    /* The reader refuses 0xffff in the five-byte BigSize (the three-byte one holds it); 0x10001 there is read. */
+    {
+        static const uint8_t wide[6] = {0xfe, 0, 0, 0xff, 0xff, 0}, wide_ok[6] = {0xfe, 0, 1, 0, 1, 0};
+        gz_rmsg_wr_init(&w, g_buf, sizeof g_buf);
+        gz_rmsg_put(&w, 2, id, 32);
+        memcpy(g_buf + w.n, wide, 6);
+        CHECK(gz_rmsg_funded_decode(g_buf, w.n + 6, &ms) == GZ_RMSG_E_BIGSIZE);   /* Kills core/signing/round_msg.c:62 <=->< */
+        memcpy(g_buf + w.n, wide_ok, 6);
+        CHECK(gz_rmsg_funded_decode(g_buf, w.n + 6, &ms) == GZ_RMSG_OK && ms.funding_txid == g_buf + 2);
+    }
+
+    static prop_t x;
+    /* Each argument the encoder needs, missing: nothing is encoded (and nothing read through it). */
+    prop_make(&x, 3);
+    CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) != 0);
+    CHECK(gz_rmsg_propose_encode(NULL, g_buf, sizeof g_buf) == 0);   /* Kills core/signing/round_msg.c:293 \|\|->&& */
+    x.in.p = NULL;
+    CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+    prop_make(&x, 3);
+    x.in.round_id = NULL;
+    CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);   /* Kills core/signing/round_msg.c:293 return 0;->return 1; */
+    prop_make(&x, 3);
+    x.in.check_id = NULL;
+    CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+    prop_make(&x, 3);
+    x.in.host_random = NULL;
+    CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+    prop_make(&x, 3);
+    CHECK(gz_rmsg_propose_encode(&x.in, NULL, sizeof g_buf) == 0);
+
+    /* A distribution whose last output is cut inside its amount and length (eight bytes after one whole
+     * output) is refused. */
+    {
+        uint8_t dist[4 + 9 + 8];
+        memset(dist, 0, sizeof dist);
+        prop_make(&x, 3);
+        x.in.distribution = dist; x.in.distribution_len = 13;
+        CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) != 0);
+        x.in.distribution_len = 21;
+        CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);   /* Kills core/signing/round_msg.c:191 return 0;->return 1; */
+    }
+
+    /* The close profile's answers (record 96): a length without the bytes is refused; 1,000,000 bytes are
+     * encoded and 1,000,001 are not. */
+    {
+        static uint8_t amounts[8 * 2], host_script[34];
+        size_t big = 1000001 + 4096;
+        uint8_t *answers = malloc(1000001), *o = malloc(big);
+        CHECK(answers && o);
+        if (answers && o) {
+            fill(amounts, sizeof amounts, 21); fill(host_script, 34, 22); fill(answers, 1000001, 23);
+            prop_make(&x, 3);
+            x.p.purpose = GZ_RMSG_PURPOSE_CLOSE; x.p.funding_tx = NULL; x.p.funding_tx_len = 0;
+            x.in.close_amounts = amounts; x.in.n_close_amounts = 2; x.in.close_host_script = host_script; x.in.close_feerate = 1000;
+            x.in.close_answers = NULL; x.in.close_answers_len = 5;
+            CHECK(gz_rmsg_propose_encode(&x.in, o, big) == 0);   /* Kills core/signing/round_msg.c:298 \|\|->&& */
+            x.in.close_answers = answers; x.in.close_answers_len = 1000000;
+            n = gz_rmsg_propose_encode(&x.in, o, big);
+            CHECK(n > 1000000 && n < big);   /* Kills core/signing/round_msg.c:298 (?<![<>=-])>(?![>=])->>= */
+            x.in.close_answers_len = 1000001;
+            CHECK(gz_rmsg_propose_encode(&x.in, o, big) == 0);
+        }
+        free(answers); free(o);
+    }
+
+    /* The participants record written in place: with the room ending right after it, the encoder stops
+     * (the tiers do not fit) and writes nothing past the room. */
+    {
+        size_t total = 0, hdr = 0, cap;
+        long at;
+        prop_make(&x, 3);
+        n = gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf);
+        at = n ? find_rec(g_buf, n, 20, &total, &hdr) : -1;
+        CHECK(at > 0 && total == hdr + 3 * 130);
+        if (at > 0) {
+            cap = (size_t)at + total;
+            memset(g_buf, 0x5a, sizeof g_buf);
+            CHECK(gz_rmsg_propose_encode(&x.in, g_buf, cap) == 0);
+            size_t i = cap;
+            while (i < cap + 130 && g_buf[i] == 0x5a) i++;
+            CHECK(i == cap + 130);   /* Kills core/signing/round_msg.c:322 (?<![<>=!-])<(?![<=])-><= */
+            CHECK(memcmp(g_buf + cap - 130, x.parts[2].factory_key, 33) == 0);   /* the last entry was written */
+        }
+    }
+}
+
 /* Write a valid round_propose (4 participants), selector byte first, as a
  * seed for the fuzz target: usage test_round_msg --seed FILE. */
 static int write_seed(const char *path)
@@ -938,7 +1115,9 @@ int main(int argc, char **argv)
     test_kinds();
     test_hashes();
     test_tx_reader_survivors();
+    test_tx_scan_survivors();
     test_codec_survivors();
+    test_rmsg_edge_survivors();
     test_signed_tx_survivors();
     return check_done();
 }

@@ -1515,6 +1515,7 @@ static void test_sv_handle_wipes(void)
     CHECK(r != NULL && sv_work_clear(e0) && sv_work_clear(e1));
     if (!r) { h_free(&h); return; }
     /* (1) */
+    memset(&ev, 0, sizeof ev);
     gz_action_list_init(&small, slots, 1, bytes, sizeof bytes);
     CHECK(gz_sign_handle(e1, NULL, &small) == GZ_ERR_ARGUMENT && gz_sign_handle(NULL, &ev, &small) == GZ_ERR_ARGUMENT);
     CHECK(sv_work_clear(e1));
