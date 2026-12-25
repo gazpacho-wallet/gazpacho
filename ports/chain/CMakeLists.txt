@@ -169,3 +169,6 @@ if(CURL_FOUND)
   endif()
 endif()
 endif() # GZ_CHAIN_TESTS
+
+# The Electrum-protocol backend (its own directory, its own tests).
+add_subdirectory(electrum)

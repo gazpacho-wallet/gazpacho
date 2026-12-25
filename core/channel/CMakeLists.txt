@@ -164,6 +164,18 @@ target_link_libraries(test_channel_blob PRIVATE gazpacho_tower_chan gazpacho_cha
 target_include_directories(test_channel_blob PRIVATE ${GZ_CH_TESTS} ${PROJECT_SOURCE_DIR}/tests/tower)
 target_compile_options(test_channel_blob PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_blob COMMAND test_channel_blob)
+# spec/safety-rule.md 3b (AX-R1; review a M2): the penalties handed to a tower and to the locked watcher's penalty
+# file ask the register first; with the full register (channel_ax_handoff) and with it compiled without AX-1
+# (GZ_AX_TEST_DROP, a test build only: ax_drop_handoff_1). The register's object comes before the libraries.
+add_executable(test_channel_ax_handoff ${GZ_CH_TESTS}/test_ax_handoff.c)
+target_link_libraries(test_channel_ax_handoff PRIVATE gazpacho_tower_chan gazpacho_channel)
+target_compile_options(test_channel_ax_handoff PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_ax_handoff COMMAND test_channel_ax_handoff)
+add_executable(test_channel_ax_handoff_drop1 ${GZ_CH_TESTS}/test_ax_handoff.c ${PROJECT_SOURCE_DIR}/core/gazpacho/autospend.c)
+target_link_libraries(test_channel_ax_handoff_drop1 PRIVATE gazpacho_tower_chan gazpacho_channel)
+target_compile_options(test_channel_ax_handoff_drop1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_channel_ax_handoff_drop1 PRIVATE GZ_AX_TEST_DROP=1)
+add_test(NAME ax_drop_handoff_1 COMMAND test_channel_ax_handoff_drop1)
 foreach(rule 22)
   add_executable(test_channel_penalty_off${rule} ${GZ_CH_TESTS}/test_channel_penalty.c ${GZ_CH_DIR}/chan_penalty.c)
   target_link_libraries(test_channel_penalty_off${rule} PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)

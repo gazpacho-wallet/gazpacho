@@ -107,7 +107,8 @@ set(GZ_CORE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/runner.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/explain.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/sparse.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/sparse.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/autospend.c)
 add_library(gazpacho_core STATIC ${GZ_CORE_SOURCES})
 set_target_properties(gazpacho_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/include)
@@ -138,6 +139,10 @@ gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
 gz_add_test(explain   tests/core/test_explain.c   gazpacho_core)
 gz_add_test(feecap    tests/core/test_feecap.c    gazpacho_core)   # B0-10, row 239
 gz_add_test(pset      tests/core/test_pset.c      gazpacho_core)   # SIGNING-64.md 7.1, E-SETS
+# spec/safety-rule.md 3b (owner ruling 9): the register of automatic pre-signed spends; ax_register checks it
+# against the spec's table and the pre-signing map's automatic set (tools/check-ax-register.py, with its self-test;
+# registered after find_package(Python3) below)
+gz_add_test(autospend tests/core/test_autospend.c gazpacho_core)
 # Sparse snapshots (spec/journal.md 9.5, JOURNAL-STEP1 T1.1 and T1.6's codec part): the codec's round trips, every
 # malformed input refused corrupt, another struct's refused version; with the two saved structs and their layout tags.
 gz_add_test(sparse    tests/core/test_sparse.c    gazpacho_core)
@@ -156,6 +161,18 @@ endforeach()
 gz_add_test(node_j1 tests/node/test_node_j1.c gazpacho_node_test)
 target_include_directories(test_node_j1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(test_node_j1 PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_j1 PRIVATE secp256k1)
+target_include_directories(test_node_j1 PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# spec/safety-rule.md 3b, AX-R4 (audit M-388-1): the same test with the register compiled without AX-2, the claim
+# ladder (GZ_AX_TEST_DROP, a test build only): the replay of a release_ladder answers version_mismatch first, in
+# the start's read-only pass and at the load. The register's object comes before the libraries.
+add_executable(test_node_j1_ax_drop2 tests/node/test_node_j1.c core/gazpacho/autospend.c)
+target_link_libraries(test_node_j1_ax_drop2 PRIVATE gazpacho_node_test secp256k1)
+target_include_directories(test_node_j1_ax_drop2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node
+                           ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_options(test_node_j1_ax_drop2 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_node_j1_ax_drop2 PRIVATE GZ_TEST_KINDS GZ_AX_TEST_DROP=2)
+add_test(NAME ax_drop_node_j1_2 COMMAND test_node_j1_ax_drop2)
 # The exit engines in the composite (P4, core half): a T1 tree built with the
 # test keys, so the import's crypto provider too.
 gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
@@ -310,6 +327,13 @@ target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # CI's per-test limit.
 foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
+endforeach()
+# DG-2 (docs/notes/diag-explain.md 6.4, DG-T24 for the signing engine): the
+# same sections with explanations on. The golden digests and every assertion
+# must hold unchanged, and every step keeps the invariants of 6.3.
+foreach(section golden model faults honest t1 crashes restores errors g1 g2)
+  add_test(NAME signing_${section}_explained COMMAND test_signing ${section})
+  set_tests_properties(signing_${section}_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 endforeach()
 # The same engine tests on the engine's signer port (S1-A A1a part 2): every nonce and signature behind the
 # port, made by the signer's stand-in (gazpacho_signer_sign_standin), with no key hook at all.
@@ -531,6 +555,10 @@ target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/cor
 target_link_libraries(gazpacho_lobby PUBLIC gazpacho_core gazpacho_tree)
 target_compile_options(gazpacho_lobby PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
+# --- Discovery (core/discovery): the lobby listing, its withdrawal and the ---
+# --- reader's rules (spec/discovery.md 5, 9). Uses the lobby's tree sources. ---
+add_subdirectory(core/discovery)
+
 # Tests use libsecp256k1 for the crypto port (BIP 340 with the test keys).
 function(gz_lobby_test name source)
   add_executable(${name} ${source})
@@ -547,11 +575,18 @@ gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
 gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
+# DG-2 (docs/notes/diag-explain.md 6.4): the same tests with explanations on.
+# Every assertion holds unchanged, and every unready and leave carries its
+# reason's registry row (spec/rules.md, section "lobby").
+add_test(NAME lobby_explained COMMAND test_lobby)
+set_tests_properties(lobby_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # Real stack frames, so a record byte left unwritten keeps the poison the test puts there.
 set_tests_properties(lobby PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
 # Contract v2: the largest record of every type, the signing gate, the
 # accepted record, a port that will not sign, the node part's helpers.
 add_test(NAME lobby_v2 COMMAND test_lobby_v2)
+add_test(NAME lobby_v2_explained COMMAND test_lobby_v2)
+set_tests_properties(lobby_v2_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # The engine rule under a hostile peer: 200,000 inputs to a host and as many
 # to a member, seed 1; every call GZ_OK, every restore and resume too.
 add_test(NAME lobby_hostile COMMAND test_lobby_hostile 200000 1)
@@ -589,6 +624,10 @@ target_link_libraries(fuzz_lobby_seq PRIVATE gazpacho_lobby gazpacho_sim secp256
 target_include_directories(fuzz_lobby_seq PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 target_compile_options(fuzz_lobby_seq PRIVATE ${GZ_NEW_CODE_WARNINGS})
 find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME ax_register COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-ax-register.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --selftest)
+endif()
 if(Python3_FOUND)
   # The independent model of the start rule, the choice of signers and the
   # conditions check, compared with the engine on random cases.

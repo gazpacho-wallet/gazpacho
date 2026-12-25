@@ -312,6 +312,8 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
 /* J-1 (journal.md 9.2a): a release_ladder record, its small fields and every rung with its length; only the
  * payment path releases (pay_payee.c), one ladder a call, so only CHP_PAY_STEP_BYTES counts it, once */
 #define CHP_J1_MAX (256u + GZ_CH_CLAIM_MAX_RUNGS * (2u + GZ_CHE_RUNG_RAW) + 48u + 64u * GZ_CH_RUNG_SIGS_MAX)
+/* save_batch writes the ladder into the channel-record scratch (chp_t.rec) before the channel record itself */
+_Static_assert(CHP_J1_MAX <= CHP_REC_MAX, "a release_ladder record must fit the channel-record scratch");
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
                             (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */

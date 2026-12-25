@@ -67,7 +67,8 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
          "core/payment/payment_deadline",   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
-         "core/channel/channel_ce2"]   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
+         "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
+         "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 
