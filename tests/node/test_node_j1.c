@@ -4,9 +4,20 @@
  * trip of a full ladder, and every malformed record refused, corrupt, or
  * version_mismatch for an unknown kind or even field. Its checks against the
  * channel's snapshot and the batch's order run in the program test
- * program_j1_release (tests/program/j1_release.py, step 4). */
+ * program_j1_release (tests/program/j1_release.py, step 4).
+ *
+ * replay_family (spec/safety-rule.md 3b, AX-R4; audit M-388-1): the record is
+ * the claim ladder's family, AX-2, and its replay asks the register first.
+ * Run with the full register (node_j1) and with the register compiled without
+ * AX-2 (ax_drop_node_j1_2, GZ_AX_TEST_DROP=2, a test build only): there the
+ * start's read-only pass and the load both answer version_mismatch before a
+ * byte of the record is read, and nothing is written. */
 #include "node_test.h"
 #include "internal.h"
+#include "gazpacho/autospend.h"
+#include "gazpacho/chan_port.h"
+
+#include <secp256k1.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -188,10 +199,103 @@ static void malformed(void)
 #undef REC
 }
 
+/* A channel port no load of these journals reaches: it only switches the channel part on (gz_chp_init). */
+static int rf_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
+                   gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34])
+{
+    (void)ctx, (void)scope, (void)epoch, (void)index, (void)c, (void)factory, (void)bp, (void)member_K, (void)payout;
+    return 1;
+}
+static int rf_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *signer, uint8_t funding_txid[32],
+                   uint64_t *amount)
+{
+    (void)ctx, (void)b, (void)signer, (void)funding_txid, (void)amount;
+    return 1;
+}
+static void rf_unbind(void *ctx, gz_che_signer_t *signer) { (void)ctx, (void)signer; }
+static int rf_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
+{
+    (void)ctx, (void)scope, (void)epoch, (void)index, (void)c;
+    return 1;
+}
+static const gz_chan_port_t RF_PORT = {.ctx = NULL, .keys = rf_keys, .bind = rf_bind, .unbind = rf_unbind,
+                                       .index = rf_index};
+
+/* A member's journal holding one batch, one record of type 0x00050020 with `bytes`: the start's read-only
+ * pass (*scan) and the start itself (the return), with what the pass noted (*type, *field; *noted 0: nothing)
+ * and the batches storage holds afterwards (*stored). */
+static gz_status_t rf_run(const uint8_t *bytes, size_t len, gz_status_t *scan, int *noted, uint32_t *type,
+                          uint64_t *field, size_t *stored)
+{
+    static secp256k1_context *ctx;
+    gz_storage_reader_t rd;
+    gz_status_t st;
+    void *mem = malloc(gz_node_sign_size());
+    h_t h;
+    if (!ctx) ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    h_init(&h, 0, 0);
+    h.cfg.secp = ctx;
+    h.cfg.sign_mem = mem;
+    h.cfg.sign_mem_size = gz_node_sign_size();
+    h.cfg.chan = &RF_PORT;
+    h_add_batch(&h, 1, 1, 0x00050020u, bytes, len);
+    h_new_node(&h);
+    memset(&rd, 0, sizeof rd);
+    rd.next = h_next;
+    rd.rewind = h_rewind;
+    rd.ctx = &h;
+    rd.incarnation = h.incarnation;
+    *scan = gz_node_version_scan(h.n, &rd);
+    *type = 0;
+    *field = 77;
+    *noted = gz_node_version_mismatch(h.n, type, field, NULL, NULL, NULL, NULL);
+    st = h_start(&h);
+    *stored = h.n_batches;
+    h_free(&h);
+    free(mem);
+    return st;
+}
+
+static void replay_family(void)
+{
+    static const uint8_t junk[3] = {0xff, 0xff, 0xff};
+    uint8_t want[256];
+    size_t wl = unhex(J7, want), stored = 0;
+    gz_status_t scan = GZ_OK, st;
+    uint32_t type = 0;
+    uint64_t field = 0;
+    int noted = 0;
+#ifdef GZ_AX_TEST_DROP
+    /* the register without AX-2: a well-formed ladder is another version's record, in the read-only pass
+     * (so the program writes nothing) and at the load; reported by its type, field 0 */
+    CHECK(GZ_AX_TEST_DROP == GZ_AX_CLAIM && gz_ax_admit(GZ_AX_CLAIM) == GZ_AX_E_UNREGISTERED);
+    st = rf_run(want, wl, &scan, &noted, &type, &field, &stored);
+    CHECK(scan == GZ_ERR_VERSION);   /* Kills j1-ax-scan */
+    CHECK(noted == 1 && type == 0x00050020u && field == 0);   /* Kills j1-ax-scan-field */
+    CHECK(st == GZ_ERR_VERSION);     /* Kills j1-ax-replay; with the line above, j1-ax-admit-any */
+    CHECK(stored == 1);              /* nothing written: the journal holds what it held */
+    /* first on the path: a record that does not even parse is never read, so it is not "corrupt" either */
+    st = rf_run(junk, sizeof junk, &scan, &noted, &type, &field, &stored);
+    CHECK(scan == GZ_ERR_VERSION && noted == 1 && type == 0x00050020u && field == 0);
+    CHECK(st == GZ_ERR_VERSION && stored == 1);
+#else
+    /* the full register: the same journal passes the family check and is judged by the record's own rules:
+     * no channel_open of its channel (rule 2), corrupt; the pass notes nothing */
+    CHECK(gz_ax_admit(GZ_AX_CLAIM) == GZ_AX_OK);
+    st = rf_run(want, wl, &scan, &noted, &type, &field, &stored);
+    CHECK(scan == GZ_OK && noted == 0);
+    CHECK(st == GZ_ERR_CORRUPT && stored == 1);
+    st = rf_run(junk, sizeof junk, &scan, &noted, &type, &field, &stored);
+    CHECK(scan == GZ_OK && noted == 0);
+    CHECK(st == GZ_ERR_CORRUPT && stored == 1);
+#endif
+}
+
 int main(void)
 {
     j7();
     full();
     malformed();
+    replay_family();
     return check_done();
 }

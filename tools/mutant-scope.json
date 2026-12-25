@@ -73,6 +73,7 @@
     "test_node_handoff",
     "test_node_hostile",
     "test_node_j1",
+    "test_node_j1_ax_drop2",
     "test_node_lobby",
     "test_node_release",
     "test_node_route",

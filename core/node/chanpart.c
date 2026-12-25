@@ -1269,6 +1269,15 @@ static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void 
     return GZ_OK;
 }
 
+/* The family of a release_ladder (safety-rule.md 3b, AX-R1, AX-R3, AX-R4): the member's claim ladder, AX-2. The
+ * record carries no label field: its type is the family, so the label is this constant and the register is
+ * asked wherever the record is written or read. 1 while the register admits AX-2. */
+static int j1_admitted(void)
+{
+    GZ_AX_LABEL(CLAIM);   /* spec/safety-rule.md 3b: AX family CLAIM, journaled (save_batch) and replayed (load_j1) here */
+    return gz_ax_admit(GZ_AX_CLAIM) == GZ_AX_OK;
+}
+
 /* The start's read-only pass (spec/journal.md 5 step 7): GZ_ERR_VERSION for
  * a channel or payment record another version wrote, else GZ_OK (anything
  * else is the load's to judge). Nothing is loaded or changed but the note
@@ -1282,11 +1291,16 @@ gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec)
         chp_t *p = P(c);
         uint8_t id[32];
         uint64_t field = 0;
-        if (gz_chp_j1_get(rec->bytes, id, J1_LOAD(p)) != GZ_ERR_VERSION) return GZ_OK;
+        int admitted;
+        GZ_AX_LABEL(CLAIM);
+        admitted = j1_admitted();   /* first: RULE-AX:J1_UNREGISTERED (safety-rule.md 3b, AX-R4) */
+        if (admitted && gz_chp_j1_get(rec->bytes, id, J1_LOAD(p)) != GZ_ERR_VERSION) return GZ_OK;
         if (!p->ver_have) {
             p->ver_have = 1;
             p->ver_type = rec->type;
-            p->ver_field = even_known(rec->bytes, J1F_KNOWN, sizeof J1F_KNOWN, &field) ? J1F_KIND : field;
+            /* field 0: the record itself is a family this build's register does not admit */
+            if (!admitted) p->ver_field = 0;
+            else p->ver_field = even_known(rec->bytes, J1F_KNOWN, sizeof J1F_KNOWN, &field) ? J1F_KIND : field;
             p->ver_found = p->ver_found_size = p->ver_want = p->ver_want_size = 0;
         }
         return GZ_ERR_VERSION;
@@ -1501,6 +1515,10 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
     if ((flags & GZ_CHE_REC_J1) && j1_old_writer(c)) flags &= ~GZ_CHE_REC_J1;
     if (flags & GZ_CHE_REC_J1) {
         size_t jl = 0;
+        GZ_AX_LABEL(CLAIM);
+        /* safety-rule.md 3b: journaled only while the register admits the family; first, so nothing of the
+         * ladder is checked, kept or handed over (as the S3's penalties below) */
+        if (!j1_admitted()) return gz_c_bug(c, ENG_CHAN);   /* RULE-AX:J1_SAVE_ADMITTED */
         if (!j1_check(c, k, o->j1, snap)) return gz_c_bug(c, ENG_CHAN);   /* RULE-J1:WRITER_CHECKS */
         j1_keep(&P(c)->ch[k - P(c)->ch], o->j1, P(c)->j1_rung.txid);
         /* the record in the record scratch: the list copies it (gz_action_list_add) before the channel
@@ -1565,6 +1583,10 @@ static gz_status_t load_j1(gz_node_t *c, const gz_record_t *rec)
     uint8_t id[32];
     const chp_chan_t *k;
     gz_status_t st;
+    GZ_AX_LABEL(CLAIM);
+    /* safety-rule.md 3b, AX-R4, the journal's replay: first. A ladder of a family this build's register does not
+     * admit is another version's record (version_mismatch): nothing of it is read, kept or acted on */
+    if (!j1_admitted()) return GZ_ERR_VERSION;   /* RULE-AX:J1_UNREGISTERED */
     if (p->j1_pend) return GZ_ERR_CORRUPT;   /* RULE-J1:ONE_PENDING */
     st = gz_chp_j1_get(rec->bytes, id, J1_LOAD(p));
     if (st != GZ_OK) return st;

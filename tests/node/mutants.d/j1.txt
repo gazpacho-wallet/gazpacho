@@ -67,3 +67,19 @@ j1-load-checks	core/node/chanpart.c	        if (pre_ce1 || !j1_check(c, k, J1_LO
 j1-rung-signed	core/node/chanpart.c	            return 0;   /* RULE-J1:RUNG_SIGNED */	            continue;   /* RULE-J1:RUNG_SIGNED */
 # untested j1-writer-drops: killed by program_j1_release step 1 (no ladder in the release batch; the next start corrupt)
 j1-writer-drops	core/node/chanpart.c	        if ((st = save_rec(out, CHP_REC_J1, b, jl)) != GZ_OK) return st;   /* RULE-J1:BEFORE_S4 */	        (void)jl;   /* RULE-J1:BEFORE_S4 */
+# --- the family's label and guard at the journal's sites (safety-rule.md 3b, AX-R3, AX-R4; second-opinion audit
+# M-388-1; job fixj1). Killed by test_node_j1_ax_drop2 replay_family (ctest ax_drop_node_j1_2: the register compiled
+# without AX-2).
+# j1-ax-replay: the load reads a ladder of a family the register does not admit (then corrupt, not version)
+j1-ax-replay	core/node/chanpart.c	    if (!j1_admitted()) return GZ_ERR_VERSION;   /* RULE-AX:J1_UNREGISTERED */	    if (0) return GZ_ERR_VERSION;   /* RULE-AX:J1_UNREGISTERED */
+# j1-ax-scan: the start's read-only pass does not ask, so the program would write before the load refuses
+j1-ax-scan	core/node/chanpart.c	        admitted = j1_admitted();   /* first: RULE-AX:J1_UNREGISTERED (safety-rule.md 3b, AX-R4) */	        admitted = 1;   /* first: RULE-AX:J1_UNREGISTERED (safety-rule.md 3b, AX-R4) */
+# j1-ax-scan-field: the refusal reported as an unknown kind (field 4), not as the record's family (field 0)
+j1-ax-scan-field	core/node/chanpart.c	            if (!admitted) p->ver_field = 0;\n            else p->ver_field	            p->ver_field
+# j1-ax-admit-any: the family admitted whatever the register says
+j1-ax-admit-any	core/node/chanpart.c	    return gz_ax_admit(GZ_AX_CLAIM) == GZ_AX_OK;	    return 1;
+# equivalent j1-ax-save-admit: unreachable in every build that can reach it, as lblexc's ax-j-save-admit for the
+# penalties: GZ_AX_LABEL(CLAIM) beside it asserts AX-2 in code at build time; the only build without AX-2 is
+# GZ_AX_TEST_DROP=2 (test_node_j1_ax_drop2, test_signer_ax_drop2), which holds no channel, and there the signer
+# refuses the family first (ax-gate-claims), so no ladder reaches save_batch. Kept as the second guard.
+j1-ax-save-admit	core/node/chanpart.c	        if (!j1_admitted()) return gz_c_bug(c, ENG_CHAN);   /* RULE-AX:J1_SAVE_ADMITTED */	        (void)0;   /* RULE-AX:J1_SAVE_ADMITTED */
