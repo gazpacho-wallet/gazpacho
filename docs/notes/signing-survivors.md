@@ -34,7 +34,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 
 ## Totals
 
-420 survivors on main; dead-code 2, equivalent 69, killed 102, memory-only 31, memory-tested 19, open 195, unreachable 2
+420 survivors on main; dead-code 2, equivalent 78, killed 117, memory-only 27, memory-tested 25, open 169, unreachable 2
 
 ## Still to run
 
@@ -73,10 +73,10 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 23 | signing.c:528 | `\|\|` → `&&` | check_def | 12-21 | equivalent | differs only for j == i with item i's own txid as what it spends, which is impossible (a txid hashes the outpoint it spends) |
 | 24 | signing.c:542 | `\|\|` → `&&` | check_def | 12-18 | killed | test_signing_wb test_sv_definition: a definition with a tier holding no item is refused |
 | 25 | signing.c:567 | delete statement | hash_items | 12-21,12-24 | killed | test_signing_wb test_sv_round_id_spent: an item that does not parse hashes the zero outpoint, not the item before it's |
-| 26 | signing.c:630 | `>` → `>=` | keep_clock | 12-18 | open |  |
-| 27 | signing.c:630 | `&&` → `\|\|` | keep_clock | 12-18 | open |  |
-| 28 | signing.c:632 | delete statement | keep_clock | 12-18 | open |  |
-| 29 | signing.c:633 | `>` → `>=` | keep_clock | 12-18 | open |  |
+| 26 | signing.c:630 | `>` → `>=` | keep_clock | 12-18 | equivalent | with m == keep_mono the sum adds 0 |
+| 27 | signing.c:630 | `&&` → `\|\|` | keep_clock | 12-18 | killed | test_signing_wb test_sv_keep_clock_and_inputs: the keep clock's first reading is the wall time, never the monotonic clock's value |
+| 28 | signing.c:632 | delete statement | keep_clock | 12-18 | killed | test_signing_wb test_sv_keep_clock_and_inputs: after the first reading the monotonic progress counts while the wall clock stands still |
+| 29 | signing.c:633 | `>` → `>=` | keep_clock | 12-18 | equivalent | with w == keep_now the assignment changes nothing |
 | 30 | signing.c:650 | delete statement | filter_positions | 12-21,12-24 | equivalent | `(void)e;` only marks a parameter used: deleting it changes no code the compiler emits |
 | 31 | signing.c:652 | `<` → `<=` | filter_positions | 12-21,12-24 | memory-tested | test_close_round (ASan+UBSan build): runtime error: index 32 out of bounds for type 'uint8_t [32]' |
 | 32 | signing.c:659 | `<` → `<=` | known_exactly | 12-18 | equivalent | the two arms are equal when n_known == GZ_SIGN_MAX_KNOWN |
@@ -84,8 +84,8 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 34 | signing.c:681 | `<` → `<=` | add_known | 12-21,12-24 | memory-tested | test_close_round (ASan+UBSan build): runtime error: index 10 out of bounds for type 'uint32_t [10]' |
 | 35 | signing.c:688 | `\|\|` → `&&` | settled | 12-18 | open |  |
 | 36 | signing.c:727 | `\|\|` → `&&` | port_open | 12-21,12-24 | open |  |
-| 37 | signing.c:743 | `<` → `<=` | keep_exposed_state | 12-18 | open |  |
-| 38 | signing.c:753 | `<` → `<=` | exposed_of | 12-18 | open |  |
+| 37 | signing.c:743 | `<` → `<=` | keep_exposed_state | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: keep_exposed_state with 4096 entries reads none past the table |
+| 38 | signing.c:753 | `<` → `<=` | exposed_of | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: exposed_of with 4096 entries reads none past the table |
 | 39 | signing.c:770 | delete statement | drop_exposure | 12-21,12-24 | equivalent | add_exposure rewrites every field of the record (funding txid, vout, tree digest) when it takes the emptied place; nothing reads past the count |
 | 40 | signing.c:771 | delete statement | drop_exposure | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_exposure_place: a new exposure entry carries no stale save-at-resume mark |
 | 41 | signing.c:777 | `<` → `<=` | evicted | 12-18,12-21,12-24 | memory-tested | test_signing_wb test_sv_ceilings under ASan+UBSan: evicted() with 4096 exposures reads none past the table |
@@ -104,22 +104,22 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 54 | signing.c:835 | `==` → `!=` | take_slot | 12-21,12-24 | killed | test_signing_wb test_sv_take_slot: a host keeps an evicted round only if Complete, Done or Failed, never a running one |
 | 55 | signing.c:837 | delete statement | take_slot | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_take_slot: the slot taken from an evicted round comes back cleared (Free); adopt overwrites it whole, so in the engine the memset is a defence only |
 | 56 | signing.c:846 | delete statement | adopt | 12-18,12-21,12-24 | equivalent | pending holds no secret when adopted (nonces are made in the slot afterwards) and each user of pending clears it first (load_round 1116, kept_message 2787, host_begin 2881) |
-| 57 | signing.c:889 | `>` → `>=` | add_exposure | 12-21 | open |  |
-| 58 | signing.c:891 | delete statement | add_exposure | 12-18,12-21,12-24 | open |  |
-| 59 | signing.c:892 | delete statement | add_exposure | 12-18,12-21,12-24 | open |  |
-| 60 | signing.c:900 | `<` → `<=` | exposure_meta | 12-18 | open |  |
-| 61 | signing.c:903 | `<` → `<=` | exposure_meta | 12-18 | open |  |
-| 62 | signing.c:923 | `<` → `<=` | exposure_room | 12-21 | memory-only | one entry past n_exposures: zeroed, its round id never a round's; past the array at the ceiling |
-| 63 | signing.c:933 | `<` → `<=` | unresolved | 12-18,12-21,12-24 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
-| 64 | signing.c:938 | delete statement | unresolved | 12-18 | open |  |
-| 65 | signing.c:943 | `<` → `<=` | unresolved | 12-18 | open |  |
+| 57 | signing.c:889 | `>` → `>=` | add_exposure | 12-21 | equivalent | the two arms are equal when n_fin == GZ_SIGN_FUND_INPUTS_KEPT |
+| 58 | signing.c:891 | delete statement | add_exposure | 12-18,12-21,12-24 | equivalent | a new place is all zero (reset_rounds and drop_exposure clear it; GZ_SIGN_ROUND_FREE is 0), and an entry is re-added only for its own held round's next exposure record, whose state is already Free |
+| 59 | signing.c:892 | delete statement | add_exposure | 12-18,12-21,12-24 | equivalent | a new place is all zero (reset_rounds, drop_exposure), and only a held round re-adds its entry: why and ticks change only for rounds out of memory (keep_exposed_state, the tick, drop_scope), which save no exposure record |
+| 60 | signing.c:900 | `<` → `<=` | exposure_meta | 12-18 | killed | test_signing_wb test_sv_slots_one_too_far: a round's lobby and time are not written to a place past the exposure count holding its identifier |
+| 61 | signing.c:903 | `<` → `<=` | exposure_meta | 12-18 | equivalent | with since_ms == x->since_ms the assignment changes nothing |
+| 62 | signing.c:923 | `<` → `<=` | exposure_room | 12-21 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: exposure_room with 4096 entries reads none past the table |
+| 63 | signing.c:933 | `<` → `<=` | unresolved | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_slots_one_too_far: the bytes past the slot array, made to read as a Complete round, are not listed unresolved |
+| 64 | signing.c:938 | delete statement | unresolved | 12-18 | killed | test_signing_wb test_sv_build_inputs: each unresolved outpoint is written whole (stale bytes in the list before the call) |
+| 65 | signing.c:943 | `<` → `<=` | unresolved | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (b) under ASan+UBSan: unresolved() with 4096 entries reads none past the table |
 | 66 | signing.c:957 | `<` → `<=` | nonce_deadline | 12-21 | equivalent | t == 1 is set to 1 |
 | 67 | signing.c:959 | `>` → `>=` | nonce_deadline | 12-18,12-21,12-24 | equivalent | t == 0xffffffff is returned as 0xffffffff either way |
 | 68 | signing.c:965 | delete statement | link_to | 12-18,12-21,12-24 | memory-only | leaves the stack link's local key unset (an uninitialised read, MSan's to see); the slot holds this party's key from the previous send of the same frame, so every action matches |
-| 69 | signing.c:978 | `<` → `<=` | shares_input | 12-18 | open |  |
-| 70 | signing.c:979 | `<` → `<=` | shares_input | 12-18 | open |  |
-| 71 | signing.c:1025 | `<` → `<=` | h11_refuses | 12-18,12-21,12-24 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
-| 72 | signing.c:1037 | `<` → `<=` | h11_refuses | 12-21,12-24 | memory-only | one entry past n_exposures: zeroed, state Free and settled, skipped; past the array at the ceiling |
+| 69 | signing.c:978 | `<` → `<=` | shares_input | 12-18 | killed | test_signing_wb test_sv_keep_clock_and_inputs: H11's shared input counts only the first n inputs of the entry |
+| 70 | signing.c:979 | `<` → `<=` | shares_input | 12-18 | killed | test_signing_wb test_sv_keep_clock_and_inputs: H11's shared input counts only the round's first n_fin inputs |
+| 71 | signing.c:1025 | `<` → `<=` | h11_refuses | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_slots_one_too_far: the bytes past the slot array, made to read as a round of the same lobby on the same funding transaction, do not make H11 refuse (the same round in a slot does) |
+| 72 | signing.c:1037 | `<` → `<=` | h11_refuses | 12-21,12-24 | killed | test_signing_wb test_sv_slots_one_too_far: the place just past the exposure count, made to read as an entry of the same lobby on the same funding transaction, does not make H11 refuse (counted, it does) |
 | 73 | signing.c:1041 | `\|\|` → `&&` | h11_refuses | 12-18,12-21,12-24 | open |  |
 | 74 | signing.c:1070 | `<` → `<=` | lobby_abandoned | 12-21 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
 | 75 | signing.c:1075 | `<` → `<=` | lobby_abandoned | 12-18,12-21,12-24 | memory-only | one entry past n_exposures: zeroed, not Abandoned, skipped; past the array at the ceiling |
@@ -179,8 +179,8 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 129 | signing.c:1788 | delete statement | member_propose | 12-18,12-21 | equivalent | the only caller (gz_sign_handle) drops the keys right after this return |
 | 130 | signing.c:1809 | `<` → `<=` | member_propose | 12-18 | memory-tested | test_signing_wb under ASan+UBSan, any round the white-box suite runs: rounds[8] is past the slot array |
 | 131 | signing.c:1813 | delete statement | member_propose | 12-18,12-21,12-24 | equivalent | member_propose is reached only from gz_sign_handle (3592), whose drop_keys (3605) runs next with only arm_timer, which uses no key, between |
-| 132 | signing.c:1834 | `return 0;` → `return 1;` | exposure_record | 12-18 | open |  |
-| 133 | signing.c:1840 | `<` → `<=` | exposure_record | 12-18 | open |  |
+| 132 | signing.c:1834 | `return 0;` → `return 1;` | exposure_record | 12-18 | equivalent | every item of a held round parsed in check_def (508 refuses one that does not), and the bytes do not change, so this parse never fails |
+| 133 | signing.c:1840 | `<` → `<=` | exposure_record | 12-18 | memory-tested | test_signing_wb under ASan+UBSan, any exposure record saved: the time is written into its 8 bytes only (UBSan: shift by -8) |
 | 134 | signing.c:1858 | delete statement | save_exposure | 12-21 | open |  |
 | 135 | signing.c:1876 | `>=` → `>` | member_all_nonces | 12-18 | memory-tested | test_signing_wb test_sv_loops_at_ceilings (c) under ASan+UBSan: round_all_nonces for the tier past the last of a 4-tier round reads nothing |
 | 136 | signing.c:1898 | `>=` → `>` | member_all_nonces | 12-18 | open |  |
@@ -333,7 +333,7 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 283 | signing.c:3468 | `&&` → `\|\|` | unfinished_due | 12-18 | open |  |
 | 284 | signing.c:3470 | `\|\|` → `&&` | unfinished_due | 12-18,12-21,12-24 | open |  |
 | 285 | signing.c:3472 | `>=` → `>` | unfinished_due | 12-18 | open |  |
-| 286 | signing.c:3488 | delete statement | funding_deadline | 12-21,12-24 | open |  |
+| 286 | signing.c:3488 | delete statement | funding_deadline | 12-21,12-24 | killed | test_signing_wb test_sv_handle_events (c): past the funding deadline a Complete round's signer round is closed and its secret nonces wiped (a secret wipe) |
 | 287 | signing.c:3491 | delete statement | funding_deadline | 12-18 | open |  |
 | 288 | signing.c:3499 | delete statement | funding_deadline | 12-18,12-21 | open |  |
 | 289 | signing.c:3510 | `<` → `<=` | tick | 12-18,12-21,12-24 | memory-only | reads rounds[GZ_SIGN_MAX_ROUNDS], past the array |
@@ -347,14 +347,14 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 297 | signing.c:3554 | `<` → `<=` | tick | 12-18,12-21 | memory-only | one entry past n_exposures: zeroed, not Unfinished; past the array at the ceiling |
 | 298 | signing.c:3561 | delete statement | tick | 12-18,12-21 | open |  |
 | 299 | signing.c:3563 | delete statement | tick | 12-18,12-21,12-24 | open |  |
-| 300 | signing.c:3571 | `>` → `>=` | envelope_of | 12-18,12-21,12-24 | open |  |
-| 301 | signing.c:3571 | `\|\|` → `&&` | envelope_of | 12-18,12-21,12-24 | open |  |
-| 302 | signing.c:3571 | `return 0;` → `return 1;` | envelope_of | 12-18,12-21 | open |  |
-| 303 | signing.c:3586 | delete statement | gz_sign_handle | 12-18 | open |  |
-| 304 | signing.c:3593 | `&&` → `\|\|` | gz_sign_handle | 12-18,12-21,12-24 | open |  |
-| 305 | signing.c:3595 | `&&` → `\|\|` | gz_sign_handle | 12-18 | open |  |
-| 306 | signing.c:3600 | `<` → `<=` | gz_sign_handle | 12-18 | open |  |
-| 307 | signing.c:3601 | `&&` → `\|\|` | gz_sign_handle | 12-18 | open |  |
+| 300 | signing.c:3571 | `>` → `>=` | envelope_of | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_handle_events (a'): a status padded to exactly GZ_SIGN_MAX_MSG bytes is read, one byte more is refused |
+| 301 | signing.c:3571 | `\|\|` → `&&` | envelope_of | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_handle_events (a): a received message with its records missing but a length given is refused and counted, never read |
+| 302 | signing.c:3571 | `return 0;` → `return 1;` | envelope_of | 12-18,12-21 | equivalent | a length of 1 is below the 38-byte header, so gz_sign_decode refuses it (gz_rmsg_open) and the message is counted rejected, exactly as for 0 |
+| 303 | signing.c:3586 | delete statement | gz_sign_handle | 12-18 | equivalent | no_key is 0 at every API entry: each failed signature that sets it is consumed and cleared within the same call (emit_send_r, 2185) |
+| 304 | signing.c:3593 | `&&` → `\|\|` | gz_sign_handle | 12-18,12-21,12-24 | killed | test_signing_wb test_sv_handle_events (d): a timer of another module (an id other than the engine's) is not the engine's tick |
+| 305 | signing.c:3595 | `&&` → `\|\|` | gz_sign_handle | 12-18 | killed | test_signing_wb test_sv_handle_events (c): an event of another kind whose bytes read as a chain tip past the funding deadline ends nothing |
+| 306 | signing.c:3600 | `<` → `<=` | gz_sign_handle | 12-18 | memory-tested | test_signing_wb test_sv_handle_events (b) under ASan+UBSan: the reconnect step reads no slot past the array |
+| 307 | signing.c:3601 | `&&` → `\|\|` | gz_sign_handle | 12-18 | killed | test_signing_wb test_sv_handle_events (b): a connection on a link no round is held on resends nothing; the host's link resends the partials |
 | 308 | signing.c:3605 | delete statement | gz_sign_handle | 12-18,12-21,12-24 | open |  |
 | 309 | signing.c:3615 | `\|\|` → `&&` | gz_sign_begin | 12-18,12-21 | killed | test_signing_wb test_sv_arguments: gz_sign_begin with no list |
 | 310 | signing.c:3624 | delete statement | gz_sign_begin | 12-18 | open |  |
