@@ -484,11 +484,12 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
     if (gzd_begin(&e, GZD_T_CHAIN_REPORT, (gzd_ref_t){0, 0})) {
         int k = (int)ev->kind;
         gzd_u64(&e, (uint64_t)k);
-        int outpoint = k == GZ_CHAIN_OUTPOINT_SPENT ||
+        int spent = k == GZ_CHAIN_OUTPOINT_SPENT || k == GZ_CHAIN_SPEND_ONE_SOURCE;
+        int outpoint = spent ||
                        ((k == GZ_CHAIN_WATCH_SYNCED || k == GZ_CHAIN_WATCH_FAILED || k == GZ_CHAIN_WATCH_PENDING) &&
                         !ev->is_tx);
         /* an outpoint's spender is spent_by, never txid */
-        if (k == GZ_CHAIN_NEW_TIP || k == GZ_CHAIN_TIP_SYNCED || k == GZ_CHAIN_OUTPOINT_SPENT || zero32(ev->txid))
+        if (k == GZ_CHAIN_NEW_TIP || k == GZ_CHAIN_TIP_SYNCED || spent || zero32(ev->txid))
             gzd_skip(&e);
         else
             gzd_hash(&e, ev->txid);
@@ -496,7 +497,7 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
             gzd_outpoint(&e, ev->outpoint.txid, ev->outpoint.vout);
         else
             gzd_skip(&e);
-        if (k == GZ_CHAIN_TX_CONFIRMED || k == GZ_CHAIN_OUTPOINT_SPENT)
+        if (k == GZ_CHAIN_TX_CONFIRMED || spent)
             gzd_u64(&e, ev->confirmations);
         else
             gzd_skip(&e);
@@ -516,7 +517,7 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
             gzd_u64(&e, (uint64_t)ev->outcome <= 3 ? (uint64_t)ev->outcome : 0);
         else
             gzd_skip(&e);
-        if (k == GZ_CHAIN_OUTPOINT_SPENT && !zero32(ev->txid))
+        if (spent && !zero32(ev->txid))
             gzd_hash(&e, ev->txid);
         else
             gzd_skip(&e);

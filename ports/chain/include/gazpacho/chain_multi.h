@@ -189,17 +189,28 @@ typedef struct gz_multi_config {
    *    says nothing is missing) keep the full quorum. Default
    *    GZ_MULTI_ALONE_NOTHING (0).
    *
-   * Self-proving evidence (fix round 2, D-chainwire-17). A spend of an
-   * outpoint is evidence the wallet can check by itself: the spender's bytes
-   * hash to its txid and its input spends that outpoint. So whenever
-   * outspend gives no settled "spent" answer (waiting, no quorum, a
-   * disagreement, lag, or servers that differ about an unconfirmed spend)
-   * but a server named a spender, the backend fetches that spender's bytes
-   * from THAT server, checks them (gz_multi_spender_checks) and, if they
-   * hold, reports them in gz_outspend.seen_*, whatever the verdict. That is
-   * never a belief: no depth, never "unspent", never "not found". The watch
-   * turns it into an unconfirmed spend (a protective duty starts); nothing
-   * stops watching, releases or credits on it.
+   * Verified spends from one source (fix round 3, D-chainwire-17, -18).
+   * Whenever outspend gives no settled "spent" answer (waiting, no quorum, a
+   * disagreement, lag, or servers that differ about an unconfirmed spend),
+   * each server that named a spender is asked for that spender's bytes and
+   * for the spent transaction's, and gz_multi_spender_checks judges them
+   * with `verify_spend`: the bytes hash to the named txid; the named input
+   * spends the watched outpoint; the spent transaction hashes to the
+   * outpoint's txid (so its output's amount and script are the real ones);
+   * and `verify_spend` accepts the spender's signature against that output.
+   * Without `verify_spend`, or when the server withholds either
+   * transaction, nothing is reported. Each distinct spender that passes goes
+   * in gz_outspend.seen[] (all servers are asked, so a liar's spender cannot
+   * hide an honest server's); one that fails never takes a place. That is
+   * never a belief: not "spent", no depth, never "unspent", never "not
+   * found". The watch tells it as GZ_CHAINW_SPEND_ONE_SOURCE, which only a
+   * protective answer (a penalty) takes.
+   *
+   * `verify_spend(verify_ctx, raw, len, vin, amount, script, script_len)`:
+   * true only if input `vin` of the transaction `raw` validly spends an
+   * output of `amount` satoshi locked by `script`. It must refuse what it
+   * cannot verify in full (another input's spent output unknown, a script
+   * path it does not execute). Called from the worker thread.
    *
    * Disagreement is never affected: usable replies that contradict each
    * other are GZ_CHAIN_DISAGREE (or LAG) whatever is absent. Fee estimates
@@ -209,6 +220,9 @@ typedef struct gz_multi_config {
   bool (*accepted)(void *accept_ctx, uint32_t answering, uint32_t absent);
   void (*answered)(void *accept_ctx, uint32_t answering);
   void *accept_ctx;
+  bool (*verify_spend)(void *verify_ctx, const uint8_t *raw, size_t len, uint32_t vin, uint64_t amount,
+                       const uint8_t *script, size_t script_len);
+  void *verify_ctx;
 } gz_multi_config;
 
 /* quorum 2, tip_slack GZ_MULTI_LAG_MAX_BLOCKS, max_outputs 256, fee ceiling
@@ -282,10 +296,11 @@ typedef struct gz_multi_report {
   /* No answer: too few operators answered and every other one was absent
    * (the call returned GZ_CHAIN_NEEDS_OTHER_SOURCE). */
   bool waiting;
-  /* outspend: a server's spender passed gz_multi_spender_checks and is in
-   * gz_outspend.seen_* (the index of that server in `seen_server`). */
-  bool seen_spender;
-  size_t seen_server;
+  /* outspend: the spenders that passed gz_multi_spender_checks
+   * (gz_outspend.seen[]), and for each the index of the server that named
+   * it. */
+  size_t n_seen;
+  size_t seen_server[GZ_OUTSPEND_SEEN_MAX];
 } gz_multi_report;
 
 /*
@@ -317,19 +332,19 @@ const gz_multi_report *gz_multi_last_report(const gz_chain *multi);
  * comparing backend. Below the quorum, nothing can ever be answered. */
 size_t gz_multi_operator_count(const gz_chain *multi);
 
+typedef bool (*gz_multi_verify_spend_fn)(void *verify_ctx, const uint8_t *raw, size_t len, uint32_t vin,
+                                         uint64_t amount, const uint8_t *script, size_t script_len);
+
 /* The checks a lone server's spender passes before it is reported in
- * gz_outspend.seen_* (D-chainwire-17): `raw` hashes to `spender_txid`; input
- * `vin` spends `txid`:`vout`; that input carries a witness or a scriptSig;
- * and, when `prev` (the bytes of the transaction `txid`, NULL if the server
- * did not give them) hashes to `txid`, its output `vout` exists and, for a
- * P2WSH output, the input's last witness item is the script it commits to,
- * for P2TR a key-path signature (64 or 65 bytes) or a script path whose
- * control block has a valid shape. Signatures are NOT checked: a false
- * report only makes the wallet send an already-signed protective
- * transaction the network refuses (D-chainwire-18). */
+ * gz_outspend.seen[] (fix round 3, D-chainwire-17): `raw` hashes to
+ * `spender_txid`; its input `vin` spends `txid`:`vout`; `prev` (the bytes of
+ * the transaction `txid`) is given, hashes to `txid` and has output `vout`;
+ * and `verify` (non-NULL) accepts input `vin` against that output's amount
+ * and script. A NULL `prev` (the server withheld it) or `verify` fails. */
 bool gz_multi_spender_checks(const uint8_t *raw, size_t len, const uint8_t spender_txid[GZ_HASH_LEN],
                              uint32_t vin, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
-                             const uint8_t *prev, size_t prev_len);
+                             const uint8_t *prev, size_t prev_len, gz_multi_verify_spend_fn verify,
+                             void *verify_ctx);
 
 #ifdef __cplusplus
 }

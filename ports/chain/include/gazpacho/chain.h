@@ -229,6 +229,9 @@ typedef struct gz_chain_output {
   uint8_t block_hash[GZ_HASH_LEN];
 } gz_chain_output;
 
+/* Distinct verified one-source spenders kept per outspend answer (fix round 3). */
+#define GZ_OUTSPEND_SEEN_MAX 4
+
 typedef struct gz_outspend {
   bool spent;
   /* Comparing backend only: no server reports a confirmed spend, and the
@@ -243,14 +246,19 @@ typedef struct gz_outspend {
   bool confirmed;       /* false: the spending transaction is in the mempool */
   uint32_t height;
   uint8_t block_hash[GZ_HASH_LEN];
-  /* Comparing backend only (chain_multi.h, "Self-proving evidence"): set
-   * whatever the result, when the answer does not settle the spend but one
-   * server named a spender whose bytes passed gz_multi_spender_checks. Never
-   * a depth, never "unspent": evidence that the outpoint is being spent, for
-   * a protective duty only. The caller zeroes the struct before the call. */
-  bool seen_spender;
-  uint8_t seen_txid[GZ_HASH_LEN];
-  uint32_t seen_vin;
+  /* Comparing backend only (chain_multi.h, "Verified spends from one
+   * source"): filled whatever the result, when the answer does not settle the
+   * spend, with each DISTINCT spender a server named whose bytes passed
+   * gz_multi_spender_checks, its signature verified (up to
+   * GZ_OUTSPEND_SEEN_MAX, in server order; a spender that fails never takes a
+   * place). Never a depth, never "unspent", never "spent": what one source
+   * says, for a protective answer only. The caller zeroes the struct before
+   * the call. */
+  uint8_t n_seen;
+  struct {
+    uint8_t txid[GZ_HASH_LEN];
+    uint32_t vin;
+  } seen[GZ_OUTSPEND_SEEN_MAX];
 } gz_outspend;
 
 typedef struct gz_merkle_proof {

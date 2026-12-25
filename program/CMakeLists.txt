@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
 
@@ -142,6 +142,8 @@ gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace
 gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpacho_program_test)
 # The chain sources' settings store (csrc.h, D-chainwire-5).
 gz_add_test(program_csrc ${CMAKE_SOURCE_DIR}/tests/program/test_csrc.c gazpacho_program_test)
+# The verifier of a spend one chain source reports alone (spendver.h; fix round 3, D-chainwire-17, -18).
+gz_add_test(program_spendver ${CMAKE_SOURCE_DIR}/tests/program/test_spendver.c gazpacho_program_test)
 # The host's exit port over the real signer: nine factories live and ended in one run, every one held
 # (an ended factory's tree given back; rev2nd181 M2).
 gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)

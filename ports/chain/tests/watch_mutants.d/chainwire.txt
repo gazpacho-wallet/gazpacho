@@ -40,15 +40,34 @@ cw-gone-mask ## multi.c ## if (absent(m, i)) gone |= 1u << i; ## ;
 cw-answered-cb ## multi.c ## if (m->cfg.answered != NULL) m->cfg.answered(m->cfg.accept_ctx, answered); ## ;
 cw-seen-hash ## multi.c ## if (!gz_txid_from_raw(raw, len, check) || !hash_eq(check, spender_txid)) return false; ## if (!gz_txid_from_raw(raw, len, check)) return false;
 cw-seen-input ## multi.c ## if (!hash_eq(sp.prev, txid) || sp.prev_vout != vout) return false; ## if (0) return false;
-cw-seen-authorise ## multi.c ## if (sp.n_wit == 0 && sp.script_sig_len == 0) return false; ## if (0) return false;
-cw-seen-p2wsh ## multi.c ## return hash_eq(h, spk + 2); ## return true;
-cw-seen-p2tr ## multi.c ## if (n == 1) return sp.wit_len[0] == 64 || sp.wit_len[0] == 65; ## if (n == 1) return true;
-cw-seen-p2wpkh ## multi.c ## return sp.n_wit == 2 && sp.script_sig_len == 0 && sp.wit_len[1] == 33; ## return true;
 cw-seen-spender ## multi.c ## seen_spender(m, txid, vout, out);\n  return v; ## return v;
 cw-seen-disagree ## multi.c ## if (v == GZ_CHAIN_OK && out->spent) return v; ## if (v != GZ_CHAIN_NO_QUORUM && v != GZ_CHAIN_NEEDS_OTHER_SOURCE) return v;
 cw-watch-seen ## watch.c ## tell_seen(e, w, r, &sp);\n  if (r != GZ_CHAIN_OK) return r; ## if (r != GZ_CHAIN_OK) return r;
 cw-watch-evidence ## watch.c ## evidence_pass(e);\n      if (stopped(e)) return GZ_CHAIN_OK; ## if (stopped(e)) return GZ_CHAIN_OK;
-cw-watch-seen-once ## watch.c ## (r == GZ_CHAIN_OK && sp->spent) || w->state != ST_NONE) return; ## (r == GZ_CHAIN_OK && sp->spent)) return;
+# Fix round 3 (reviews e/f at 9bc20bcf): a one-source spend needs its signature verified (the verifier hook, the
+# spent transaction required, its output's real amount and script); every distinct verified spender kept, a refused
+# one never in the way (the Medium); the watch tells each once as GZ_CHAINW_SPEND_ONE_SOURCE and forgets it when
+# no longer reported.
+cw-seen-prev-hash ## multi.c ## if (!gz_txid_from_raw(prev, prev_len, check) || !hash_eq(check, txid)) return false; ## if (!gz_txid_from_raw(prev, prev_len, check)) return false;
+cw-seen-verify ## multi.c ## return verify(verify_ctx, raw, len, vin, pv.out_value, prev + pv.out_off, pv.out_len); ## return true;
+cw-seen-null-verify ## multi.c ## || prev == NULL || verify == NULL) return false; ## || prev == NULL) return false;
+cw-seen-amount ## multi.c ## for (unsigned b = 0; b < 8; b++) v->out_value |= (uint64_t)raw[off + b] << (8 * b); ## ;
+cw-seen-dup ## multi.c ## if (k < out->n_seen) continue; /* kept already, from another server */ ## if (0) continue;
+cw-seen-first ## multi.c ## for (size_t i = 0; i < m->n && out->n_seen < GZ_OUTSPEND_SEEN_MAX; i++) { ## for (size_t i = 0; i < m->n && out->n_seen < 1; i++) {
+cw-seen-liar-first ## multi.c ## prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))\n      continue; ## prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))\n      return;
+cw-watch-seen-once ## watch.c ## if (told || w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue; ## if (w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue;
+cw-watch-forget ## watch.c ## if (still) memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN); ## memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN);
+cw-watch-kind ## watch.c ## event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE); ## event_init(&ev, GZ_CHAINW_OUTPOINT_SPENT);
+# not listed cw-seen-withheld: seen_spender's skip when the spent transaction is not returned, dropped, is the same: its
+#   length stays 0, so the checks' hash of the spent transaction fails (cw-seen-prev-hash); the skip saves the work
+# not listed cw-watch-evidence-settled: the evidence pass's skip of a watch whose spend the sources agreed confirmed
+#   saves requests while waiting; a one-source report about a settled output would be a deeper reorganisation,
+#   which the agreed view answers (no test tells the two apart)
+# not listed cw-seen-noverify: seen_spender's "if (m->cfg.verify_spend == NULL) return;" dropped is the same: the
+#   checks refuse a NULL verifier (cw-seen-null-verify), so nothing is reported either way
+# not listed cw-watch-agreed / cw-watch-settled: tell_seen's skip of the spender the watch already told as agreed, and
+#   its return on a settled answer: the comparing backend reports no seen[] beside a settled spend, so neither is
+#   reachable through it (defence in depth)
 # not listed cw-nobody: if (have == 0) return false; dropped is the same: need is at least 1, so no usable reply is refused below
 # not listed cw-w-header-16: get_header's line naming 16 dropped, the next line (r != OK) returns the same 16; the static check
 #   (chain_results_handled: NOT_FOUND compared, 16 never named) fails on it

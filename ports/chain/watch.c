@@ -71,6 +71,9 @@ typedef struct watch {
   uint32_t deferred; /* passes in a row with its answer put off */
   bool pending_told; /* told GZ_CHAINW_WATCH_PENDING since its last answer */
   uint32_t tag;      /* the tag of its latest setting (gz_chainw_watch_*_tagged); 0 none */
+  /* The verified one-source spenders told (GZ_CHAINW_SPEND_ONE_SOURCE) and still reported; never stored */
+  uint8_t n_lone;
+  uint8_t lone[GZ_OUTSPEND_SEEN_MAX][GZ_HASH_LEN];
 } watch;
 
 typedef struct bjob {
@@ -139,6 +142,7 @@ const char *gz_chainw_kind_name(gz_chainw_kind k) {
     case GZ_CHAINW_TIP_SYNCED: return "tip-synced";
     case GZ_CHAINW_WATCH_FAILED: return "watch-failed";
     case GZ_CHAINW_WATCH_PENDING: return "watch-pending";
+    case GZ_CHAINW_SPEND_ONE_SOURCE: return "spend-one-source";
   }
   return "unknown";
 }
@@ -779,31 +783,48 @@ static gz_chain_result check_spender(gz_watch *e, const watch *w, const gz_outsp
   return GZ_CHAIN_OK;
 }
 
-/* Self-proving evidence (chain_multi.h, D-chainwire-17): no settled answer, but one server named a spender whose
- * bytes the comparing backend checked. Told as an unconfirmed spend, marked `one_source`, so that the protective
- * duty starts at once; never a depth, never "unspent". Only while no spender has been told for this outpoint: a
- * lone report never replaces one already told (a quorum's, or an earlier lone one), so it can never make a
- * consumer drop a spender it holds. */
+/* Verified spends from one source (chain_multi.h, fix round 3, D-chainwire-17): the answer did not settle the
+ * spend, but servers named spenders whose signatures were verified against the watched output. Each distinct one
+ * not told yet is told once as GZ_CHAINW_SPEND_ONE_SOURCE, whatever the watch holds (a liar's spender, or one told
+ * earlier, never hides another), and nothing the watch has told changes: no state, no depth, no "unspent". A spender
+ * the sources agree on is never told this way (it is the watch's own report). One no longer reported is forgotten,
+ * so that it is told again if it comes back. */
 static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspend *sp) {
-  gz_chainw_event ev;
-  if (!sp->seen_spender || (r == GZ_CHAIN_OK && sp->spent) || w->state != ST_NONE) return;
-  set_none(w);
-  w->state = ST_MEMPOOL;
-  memcpy(w->subject, sp->seen_txid, GZ_HASH_LEN);
-  w->vin = sp->seen_vin;
-  watch_event(w, &ev, GZ_CHAINW_OUTPOINT_SPENT);
-  ev.one_source = true;
-  emit(e, &ev);
+  uint8_t keep[GZ_OUTSPEND_SEEN_MAX][GZ_HASH_LEN];
+  uint8_t n_keep = 0;
+  for (uint8_t i = 0; i < w->n_lone; i++) {
+    bool still = false;
+    for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++)
+      if (hash_eq(w->lone[i], sp->seen[k].txid)) still = true;
+    if (still) memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN);
+  }
+  memcpy(w->lone, keep, sizeof keep);
+  w->n_lone = n_keep;
+  if (r == GZ_CHAIN_OK && sp->spent) return; /* settled: the watch's own report */
+  for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++) {
+    gz_chainw_event ev;
+    bool told = w->state != ST_NONE && hash_eq(w->subject, sp->seen[k].txid);
+    for (uint8_t i = 0; i < w->n_lone && !told; i++) told = hash_eq(w->lone[i], sp->seen[k].txid);
+    if (told || w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue;
+    memcpy(w->lone[w->n_lone++], sp->seen[k].txid, GZ_HASH_LEN);
+    event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE);
+    memcpy(ev.outpoint_txid, w->txid, GZ_HASH_LEN);
+    ev.outpoint_vout = w->vout;
+    memcpy(ev.txid, sp->seen[k].txid, GZ_HASH_LEN);
+    ev.vin = sp->seen[k].vin;
+    emit(e, &ev);
+  }
 }
 
 /* The headers could not be read (no quorum, waiting, a disagreement): no depth and no tip can be told, but a spend
- * of a watched output is still asked about, so that self-proving evidence from one server is never held back by
+ * of a watched output is still asked about, so that a verified spend from one server is never held back by
  * the waiting state (fix round 2, High B). Watches held back (not before a broadcast) are never asked. */
 static void evidence_pass(gz_watch *e) {
   for (size_t i = 0; i < e->cfg.max_watches; i++) {
     watch *w = &e->w[i];
     gz_outspend sp;
-    if (!w->used || w->held || w->failed || w->kind == KIND_TX || w->state != ST_NONE) continue;
+    /* a spend the sources agreed confirmed is settled: nothing to ask one source about */
+    if (!w->used || w->held || w->failed || w->kind == KIND_TX || w->state == ST_CONFIRMED) continue;
     memset(&sp, 0, sizeof sp);
     gz_chain_result r = gz_chain_outspend(e->cfg.chain, w->txid, w->vout, &sp);
     if (stopped(e)) return;

@@ -403,11 +403,14 @@ try:
     check(o.count(r"node-log test-chain area=0x7e57 kind=2 ") == 0 and
           o.count(r"node-log test-chain area=0x7e57 kind=5 conf=[1-9]") == 0,
           "7: no confirmation and no spend depth reported while they disagree")
-    # fix round 2, High B (D-chainwire-17): the spend of the watched output the honest server shows is
-    # self-proving: told once, unconfirmed, one source, though the other hides it (main's compare told nothing)
-    check(o.count(r"chain-spent outpoint=%s:0 by=\w+ vin=0 conf=0 one_source" % TX_A) == 1 and
-          o.count(r"node-log test-chain area=0x7e57 kind=5 conf=0 ") == 1,
-          "7: the spend the liar hides is told once, unconfirmed, one source")
+    # fix round 3 (D-chainwire-17, -18): the spender the honest server alone shows spends a P2WPKH output, whose
+    # signature the wallet does not verify (only a one-input key-path spend of a P2TR output is): not told, and no
+    # engine sees a spend while they disagree (a verified one would reach the channel part only)
+    check(o.count(r"chain-spend-one-source outpoint=%s:0" % TX_A) == 0 and
+          o.count(r"chain-spent outpoint=%s:0" % TX_A) == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=5 ") == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=12 ") == 0,
+          "7: the spend one server alone shows, unverifiable, is told to nobody")
     check(requests_for(TX_A, before) > 0, "7: both were asked")
     mk = o.mark()
     liar.hide = False

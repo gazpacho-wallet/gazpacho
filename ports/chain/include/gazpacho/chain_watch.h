@@ -65,8 +65,9 @@ typedef enum gz_chainw_kind {
    * the spender is unconfirmed, else as for TX_CONFIRMED with `height`,
    * `block_hash` and `buried`. `replaced`: a different spender from the one
    * reported before. `reorg`: the spender reported before was confirmed and
-   * is no longer, or its count went down. `one_source`: seen by one server
-   * only, its spender checked (D-chainwire-17), confirmations 0. */
+   * is no longer, or its count went down. Always a spend the sources agree
+   * on (or an accepted or proving source's): a lone server's report is
+   * GZ_CHAINW_SPEND_ONE_SOURCE, never this. */
   GZ_CHAINW_OUTPOINT_SPENT = 4,
   /* The outcome of a broadcast: `broadcast`. */
   GZ_CHAINW_BROADCAST = 5,
@@ -114,7 +115,19 @@ typedef enum gz_chainw_kind {
    * asked at every pass, and its SYNCED follows its answer when it comes.
    * `outpoint_watch` says which watch, as for SYNCED. Step P4.5 (review B of
    * PR 56, third confirmation). */
-  GZ_CHAINW_WATCH_PENDING = 14
+  GZ_CHAINW_WATCH_PENDING = 14,
+  /* ONE server reports a spend of a watched outpoint that the sources do not
+   * settle (fix round 3, D-chainwire-17): `outpoint_txid`, `outpoint_vout`,
+   * `txid` the spender and `vin` its input, `confirmations` always 0. The
+   * comparing backend fetched the spender and the spent transaction from that
+   * server and the configured verifier checked the spender's signature
+   * against the watched output (gz_multi_config.verify_spend). It changes
+   * nothing the watch has told: no OUTPOINT_SPENT, no depth, no "unspent",
+   * and a spender the sources agree on later is told as ever. Each distinct
+   * verified spender is told once (several may come: double-spends of each
+   * other, of which one at most can confirm); one that stops being reported is
+   * forgotten, and told again if it comes back. Never stored. */
+  GZ_CHAINW_SPEND_ONE_SOURCE = 16 /* 15 is taken on #404 (GZ_CHAINW_COIN) */
 } gz_chainw_kind;
 
 /* Passes in a row with a watch's answer put off before it is told pending. */
@@ -187,10 +200,6 @@ typedef struct gz_chainw_event {
   bool replaced;
   bool in_mempool;
   bool outpoint_watch; /* SYNCED: an outpoint watch, else a transaction watch */
-  /* OUTPOINT_SPENT: self-proving evidence from one server (chain_multi.h, D-chainwire-17): the spender's bytes
-   * were checked to spend the outpoint, but no second source settles it. Always 0 confirmations; sent only while
-   * no spender was told for the outpoint; followed by OUTPOINT_UNSPENT only when the sources agree. */
-  bool one_source;
   /* SYNCED, WATCH_FAILED, WATCH_PENDING: the tag of the watch's latest
    * setting (gz_chainw_watch_tx_tagged, gz_chainw_watch_outpoint_tagged), 0
    * if none */

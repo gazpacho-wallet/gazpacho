@@ -25,10 +25,12 @@ Electrum server over the same chain (plain TCP on this machine). gazpacho-test r
   6. the cookie's contents appear in no output line;
   7. one source unreachable at the start does not stop the program (rev415a M3): it starts "waiting", tells no
      tip until one stands, and goes on once the source is back;
-  8. SELF-PROVING EVIDENCE (fix round 2, High B): two Electrum servers, one away; a breach (a revoked commitment
-     spending the funding output) on the live one is told at once, unconfirmed and one-source, so the penalty duty
-     starts; a "spend" carrying nothing that authorises it is refused; no tip and no depth from the lone server;
-     both back, the depth told;
+  8. VERIFIED SPENDS FROM ONE SOURCE (fix round 3, D-chainwire-17, -18): two Electrum servers, one away; a spend of
+     a watched P2TR output signed by its key (as a revoked commitment spends a channel's funding) appears on the
+     live one: its signature is verified and it is told at once as one source's spend (`chain-spend-one-source`),
+     which only the channel part's breach answer takes (the test engines are told no spend); the reviewers'
+     probe, a spend with 64 random bytes as its signature, is told to nobody; no tip and no depth from the lone
+     server; both back, the spend and its depth told as ever;
   9. THE FLIP (fix round 2, High A), through the API: the person accepts server B alone while A is away; B goes
      away as A returns: A alone is not believed, the acceptance ends, the status waits on B.
 
@@ -45,6 +47,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_chain as fc  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+import channel_ref as cr  # noqa: E402
 from gzp_harness import Checks, Proc, area, cmd, kill_all  # noqa: E402
 
 EXE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -359,13 +363,17 @@ try:
     no_trouble(p3, "7")
     p3.stop()
 
-    # 8. SELF-PROVING EVIDENCE (fix round 2, High B, D-chainwire-17) --------------------------------------------
-    # Two Electrum servers (no own node: neither may be believed alone for anything), one goes away. A revoked
-    # commitment (a breach) spending the channel's funding output appears on the live one: the spend is told at
-    # once (unconfirmed, one source), so the penalty duty starts (lwatch act_on / chanpart on_spent answer a
-    # revoked commitment at 0 confirmations); a "spend" whose bytes carry nothing that authorises it is refused;
-    # nothing else (tip, depth) is believed from the lone server.
-    chan, other = spend(chain, 7, b"chan"), spend(chain, 8, b"other")
+    # 8. VERIFIED SPENDS FROM ONE SOURCE (fix round 3, D-chainwire-17, -18) ------------------------------------
+    # Two Electrum servers (no own node: neither may be believed alone for anything), one goes away. Two watched
+    # P2TR outputs, each to a key of the test's. On the live server: a spend of the first signed by its key (BIP 340
+    # over BIP 341's default hash: what a revoked commitment is to a channel's funding), and a spend of the second
+    # whose "signature" is 64 random bytes (the reviewers' probe). The signed one is verified and told at once as
+    # one source's spend; it is GZ_CHAIN_SPEND_ONE_SOURCE, never an OUTPOINT_SPENT, so the test engines (not the
+    # channel part) are told nothing. The probe is told to nobody. Nothing else (tip, depth) from the lone server.
+    sk1, sk2 = 0x1d2c3b4a59687 * 7919, 0x51ab4c3d2e1f * 104729
+    tr1, tr2 = b"\x51\x20" + cr.xonly(cr.pub(sk1)), b"\x51\x20" + cr.xonly(cr.pub(sk2))
+    cb7, cb8 = chain.blocks[7].txs[0], chain.blocks[8].txs[0]
+    chan, other = fc.Tx([(cb7.txid, 0)], [(49 * 100_000_000, tr1)]), fc.Tx([(cb8.txid, 0)], [(49 * 100_000_000, tr2)])
     chain.mine([chan, other])
     elA, elB = fc.ElectrumServer(fc.FakeNode(chain)), fc.ElectrumServer(fc.FakeNode(chain))
     TWO_EL = ["--chain-electrum", "127.0.0.1:%d,tls=off,operator=ela" % elA.port,
@@ -382,29 +390,40 @@ try:
           is not None, "8: waiting on the server that went away")
     tip8 = chain.tip().height
     mk = h8.mark()
-    breach = fc.Tx([(chan.txid, 0)], [(48 * 100_000_000, b"\x00\x14" + bytes(20))],
-                   witness=[[b"\x30" * 71, b"chan"]])          # the witness script the funding output commits to
-    fake = fc.Tx([(other.txid, 0)], [(48 * 100_000_000, b"\x00\x14" + bytes(20))])   # nothing authorises it
-    chain.mempool += [breach, fake]
-    check(h8.wait_for(r"chain-spent outpoint=%s:0 by=%s vin=0 conf=0.* one_source" % (chan.txid, breach.txid),
+    pay = [(48 * 100_000_000, b"\x00\x14" + bytes(20))]
+
+    def keypath_spend(prev, prev_script, sk, junk=False):
+        t = {"version": 2, "ins": [(bytes.fromhex(prev.txid)[::-1], 0, 0xfffffffd, [])], "outs": pay, "locktime": 0}
+        sig = os.urandom(64) if junk else cr.schnorr_sign(cr.sighash(t, [(49 * 100_000_000, prev_script)], 0, 0), sk,
+                                                           bytes(32))
+        return fc.Tx([(prev.txid, 0)], pay, witness=[[sig]])
+
+    breach = keypath_spend(chan, tr1, sk1)
+    probe = keypath_spend(other, tr2, sk2, junk=True)
+    chain.mempool += [breach, probe]
+    check(h8.wait_for(r"chain-spend-one-source outpoint=%s:0 by=%s vin=0 verified=1" % (chan.txid, breach.txid),
                       timeout=40, start=mk) is not None,
-          "8: the breach seen by the live server alone is told at once (one source, unconfirmed)")
-    check(saw(h8, KIND_SPENT, 0, start=mk, timeout=10), "8: the engine is told the spend (its duty starts)")
+          "8: the signed spend seen by the live server alone is verified and told at once (one source)")
     time.sleep(4.0)
-    check(h8.find(r"chain-spent outpoint=%s:0" % other.txid, start=mk)[0] is None,
-          "8: a spend whose bytes carry nothing that authorises it is refused: nothing told")
+    check(h8.find(r"chain-spend-one-source outpoint=%s:0" % other.txid, start=mk)[0] is None and
+          h8.find(r"chain-spent outpoint=%s:0" % other.txid, start=mk)[0] is None,
+          "8: the probe (64 random bytes as its signature) is told to nobody")
+    check(h8.find(r"chain-spent outpoint=%s:0" % chan.txid, start=mk)[0] is None and
+          not saw(h8, KIND_SPENT, 0, start=mk, timeout=1),
+          "8: ... and the verified one is no OUTPOINT_SPENT: the test engines are told no spend")
     chain.mine([breach])
     time.sleep(4.0)
     check(h8.find(r"chain-tip height=%d" % (tip8 + 1), start=mk)[0] is None and
           h8.find(r"chain-spent outpoint=%s:0 by=%s vin=0 conf=1" % (chan.txid, breach.txid), start=mk)[0] is None,
-          "8: the lone server's block and the breach's depth are not believed")
+          "8: the lone server's block and the spend's depth are not believed")
     mk = h8.mark()
     elB.come_back()
     check(h8.wait_for(r"chain-spent outpoint=%s:0 by=%s vin=0 conf=1" % (chan.txid, breach.txid), timeout=40,
-                      start=mk) is not None, "8: both back: the depth told")
+                      start=mk) is not None and saw(h8, KIND_SPENT, 1, start=mk, timeout=10),
+          "8: both back: the spend and its depth told as ever")
     no_trouble(h8, "8")
     h8.stop()
-    chain.mempool = [t for t in chain.mempool if t.txid != fake.txid]
+    chain.mempool = [t for t in chain.mempool if t.txid != probe.txid]
 
     # 9. THE FLIP (fix round 2, High A), through the API ----------------------------------------------------------
     ap = ApiProg("flip", TWO_EL)

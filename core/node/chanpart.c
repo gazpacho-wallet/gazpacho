@@ -3614,6 +3614,68 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
     return st;
 }
 
+/* GZ_CHAIN_SPEND_ONE_SOURCE (event.h; fix round 3, D-chainwire-17): ONE chain source reports a spend of a
+ * watched outpoint, its key-path signature verified, the other sources not agreeing. Only a breach of a member's
+ * channel funding (the spender is a revoked commitment of this channel) is answered: each of its penalties is
+ * sent, as judged by the fee cap. A penalty spends the revoked commitment's outputs, so the network refuses it
+ * unless that commitment is really out. Nothing else moves on one source's word: no on_chain, no breach held
+ * (have_breach, so no drop of a breach already held and no retry list), no spend recorded, no watch set, no claim
+ * fact, no view. A spender that is not a revoked commitment (the current commitment, a cooperative close, a made-up
+ * one) is only logged: payments go on. The agreed report, when it comes, is an OUTPOINT_SPENT and does all the
+ * rest (on_spent). */
+static gz_status_t on_spent_one_source(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    uint64_t cap = gz_fc_cap(c->cfg.auto_fee_cap_sat);
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        gz_chw_live_t live[3];
+        gz_chw_out_t *w = &p->wout;
+        text_t t;
+        uint32_t n_live;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout))
+            continue;
+        n_live = live_of(c, k, live);
+        gz_chw_on_spend(k->file, live, n_live, ce->outpoint.txid, ce->outpoint.vout, ce->txid, w);
+        t_head(&t, w->what == GZ_CHW_BREACH ? "chan-breach-one-source" : "chan-spent-one-source", k);
+        t_str(&t, " what=");
+        t_str(&t, what_name(w->what));
+        t_str(&t, " spender=");
+        t_txid(&t, ce->txid);
+        if ((st = log_text(out, &t)) != GZ_OK) break;
+        if (w->what != GZ_CHW_BREACH) continue;
+        for (uint32_t j = 0; j < w->n_act && st == GZ_OK; j++) {
+            const gz_chw_pen_t *q;
+            gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
+            int verdict;
+            if (w->act[j].kind != GZ_CHW_ACT_BROADCAST) continue;
+            q = &k->file->pen[w->act[j].pen];
+            verdict = gz_fc_judge_penalty(q->fee, q->in_value, cap);
+            if (verdict == GZ_FC_ASK) {
+                st = log_line(out, "chan-penalty-asked", k, "why=fee_cap one_source");
+                continue;
+            }
+            b.u.broadcast.tx.data = gz_chw_raw(k->file, w->act[j].pen);
+            b.u.broadcast.tx.len = q->len;
+            if ((st = gz_action_list_add(out, &b)) != GZ_OK) break;
+            t_head(&t, "chan-penalty-one-source", k);
+            t_str(&t, " txid=");
+            t_txid(&t, q->txid);
+            t_str(&t, " spends=");
+            t_txid(&t, q->prev_txid);
+            t_str(&t, ":");
+            t_u64(&t, q->prev_vout);
+            t_str(&t, " fee=");
+            t_u64(&t, q->fee);
+            t_str(&t, " verdict=");
+            t_u64(&t, (uint64_t)verdict);
+            st = log_text(out, &t);
+        }
+    }
+    return st;
+}
+
 /* exit.md 5.4 (rev2nd200 H-1): every new tip, each penalty whose input is
  * not yet spent with a confirmation is sent again; a one-rung penalty
  * (channel.md 10.3a) has no higher rung to move to. */
@@ -4001,6 +4063,7 @@ static gz_status_t cmd_status(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     t_txid(&t, s->own_txid);
     t_str(&t, " other_txid=");
     t_txid(&t, s->other_txid);
+    t_str(&t, k->on_chain ? " on_chain=1" : " on_chain=0");   /* fix round 3: appended */
     if ((st = log_text(out, &t)) != GZ_OK) return st;
     return result(out, cmd, 200, NULL);
 }
@@ -4208,6 +4271,7 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
     case GZ_EVENT_PEER_DISCONNECTED: return on_peer(c, ev, out);
     case GZ_EVENT_CHAIN:
         if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return on_spent(c, &ev->u.chain, out);
+        if (ev->u.chain.kind == GZ_CHAIN_SPEND_ONE_SOURCE) return on_spent_one_source(c, &ev->u.chain, out);
         if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP && (st = on_tip(c, &ev->u.chain, out)) != GZ_OK) return st;
         if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP || ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED) return pay_tick(c, out);
         return GZ_OK;

@@ -1050,6 +1050,7 @@ static void test_lie_while_the_other_is_down(test_state *T) {
     fx_start(&f);
     CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
     CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 5, 0) == GZ_CHAINW_OK);
+    CHECK(gz_watch_outpoint(f.e, TXID(&f, SIM_T), 0, 5, 0) == GZ_CHAINW_OK);
     s = go(&f);
     CHECK(strstr(s, "tip 1003") != NULL);
     f.net.view[0].fault = SIM_FAULT_DOWN;
@@ -1062,28 +1063,52 @@ static void test_lie_while_the_other_is_down(test_state *T) {
       s = go(&f);
       if (strstr(s, "sources no-quorum")) told_sources = true;
       if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "spent P:0") || strstr(s, "synced") ||
-          strstr(s, "unspent"))
+          strstr(s, "unspent") || strstr(s, "spent T:0") || strstr(s, "spend-one"))
         told_any = true;
     }
-    /* Kills cw-no-drop (the lone server's word would be told), cw-waiting-16. Its spender S1 carries nothing
-     * that could authorise the spend (no witness, no scriptSig): a false spend report, refused (D-chainwire-17).
-     * Kills cw-seen-authorise. */
+    /* Kills cw-no-drop (the lone server's word would be told), cw-waiting-16. P's spender S1 cannot be verified
+     * (the spent transaction P is not served: withheld), and T:0's spender K is served unsigned (the sim's
+     * stand-in for a made-up signature): neither is told (fix round 3). Kills cw-seen-verify. */
     CHECK(told_sources && !told_any);
-    /* Fix round 2, High B: the same lone server now serves S1 with a witness. A spend of a watched output is
-     * self-proving: told at once, unconfirmed and marked one-source (the protective duty starts), once; never its
-     * depth, never a tip, a confirmation or "synced" (the headers fail: the evidence pass asks). Kills
-     * cw-seen-spender, cw-watch-evidence, cw-watch-seen-once. */
-    f.net.view[1].alt_witness[SIM_S1] = true;
+    /* Fix round 3: the same lone server now serves K with a witness, but the verifier refuses its signature (a
+     * forged one): still nothing. */
+    f.net.view[1].alt_witness[SIM_K] = true;
+    sim_verify_refuse = true;
+    for (int k = 0; k < 4; k++) {
+      f.net.now += 60000;
+      s = go(&f);
+      CHECK(strstr(s, "spend-one") == NULL && strstr(s, "spent T:0") == NULL);
+    }
+    sim_verify_refuse = false;
+    /* Its signature verified: told at once as one source's spend (GZ_CHAINW_SPEND_ONE_SOURCE, never an
+     * OUTPOINT_SPENT), once; never a depth, never a tip, a confirmation or "synced" (the headers fail: the
+     * evidence pass asks). Kills cw-seen-spender, cw-watch-evidence, cw-watch-seen-once, cw-watch-kind. */
     {
       int seen = 0;
       bool other = false;
       for (int k = 0; k < 6; k++) {
         f.net.now += 60000;
         s = go(&f);
-        if (strstr(s, "spent P:0 by S1 n=0 one-source")) seen++;
+        if (strstr(s, "spend-one T:0 by K")) seen++;
         if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "synced") || strstr(s, "unspent") ||
-            strstr(s, " at a"))
+            strstr(s, " at a") || strstr(s, "spent T:0") || strstr(s, "spent P:0"))
           other = true;
+      }
+      CHECK(seen == 1 && !other);
+      /* the server stops reporting it: forgotten (nothing told, nothing to take back: the core holds nothing on
+       * it); reported again: told again, once. Kills cw-watch-forget. */
+      f.net.view[1].hide[SIM_K] = true;
+      for (int k = 0; k < 3; k++) {
+        f.net.now += 60000;
+        s = go(&f);
+        if (strstr(s, "spend-one") || strstr(s, "unspent T:0")) other = true;
+      }
+      f.net.view[1].hide[SIM_K] = false;
+      seen = 0;
+      for (int k = 0; k < 4; k++) {
+        f.net.now += 60000;
+        s = go(&f);
+        if (strstr(s, "spend-one T:0 by K")) seen++;
       }
       CHECK(seen == 1 && !other);
     }
@@ -1092,53 +1117,59 @@ static void test_lie_while_the_other_is_down(test_state *T) {
     f.net.view[0].branch = SIM_A;
     f.net.view[0].tip = SIM_H0 + 9;
     f.net.now += 60000;
-    bool tip = false, conf = false, spent = false;
+    bool tip = false, conf = false, spent = false, spent_k = false;
     for (int k = 0; k < 8; k++) {
       s = go(&f);
       tip = tip || strstr(s, "tip 1009") != NULL;
       conf = conf || strstr(s, "confirmed T") != NULL;
       spent = spent || strstr(s, "spent P:0 by S1") != NULL;
+      spent_k = spent_k || strstr(s, "spent T:0 by K n=") != NULL; /* agreed: the watch's own report */
     }
-    CHECK(tip && conf && spent);
+    CHECK(tip && conf && spent && spent_k);
+    f.net.view[1].alt_witness[SIM_K] = false;
     fx_close(&f);
   }
 }
 
 /* Fix round 2, High B, and the same gap on main's two-source compare: both servers answer, one HIDES the breach
  * (it says the watched output is unspent), the other shows it confirmed. Before, that was a disagreement and
- * nothing was told: a penalty could be missed. Now the spend is self-proving: told at once, unconfirmed, marked
- * one-source; the disagreement is still reported, and no depth is told until both agree. Kills cw-seen-disagree,
+ * nothing was told: a penalty could be missed. Fix round 3: the spender's signature verified, it is told at once
+ * as one source's spend (never an OUTPOINT_SPENT); the disagreement is still reported, and no spend and no depth
+ * is told until both agree. Unverified (the hidden spender served unsigned), nothing. Kills cw-seen-disagree,
  * cw-watch-seen. */
 static void test_hidden_breach_both_up(test_state *T) {
   fx f;
   const char *s;
-  fx_open(&f);
-  fx_start(&f);
-  CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 5, 0) == GZ_CHAINW_OK);
-  s = go(&f);
-  CHECK(strstr(s, "tip 1003") != NULL);
-  both(&f, SIM_A, SIM_H0 + 7);
-  f.net.view[0].hide[SIM_S1] = true;
-  f.net.view[1].alt_witness[SIM_S1] = true;
-  int seen = 0;
-  bool depth = false, dis = false;
-  for (int k = 0; k < 6; k++) {
-    f.net.now += 60000;
+  for (int signed_ = 0; signed_ <= 1; signed_++) {
+    fx_open(&f);
+    fx_start(&f);
+    CHECK(gz_watch_outpoint(f.e, TXID(&f, SIM_T), 0, 5, 0) == GZ_CHAINW_OK);
     s = go(&f);
-    if (strstr(s, "spent P:0 by S1 n=0 one-source")) seen++;
-    if (strstr(s, "spent P:0 by S1 n=") && strstr(s, " at a")) depth = true;
-    if (strstr(s, "sources servers-disagree") || strstr(s, "sources ")) dis = true;
+    CHECK(strstr(s, "tip 1003") != NULL);
+    both(&f, SIM_A, SIM_H0 + 7);
+    f.net.view[0].hide[SIM_K] = true;
+    f.net.view[1].alt_witness[SIM_K] = signed_ != 0;
+    int seen = 0;
+    bool depth = false, dis = false, spent = false;
+    for (int k = 0; k < 6; k++) {
+      f.net.now += 60000;
+      s = go(&f);
+      if (strstr(s, "spend-one T:0 by K")) seen++;
+      if (strstr(s, "spent T:0")) spent = true;
+      if (strstr(s, "spent T:0 by K n=") && strstr(s, " at a")) depth = true;
+      if (strstr(s, "sources ")) dis = true;
+    }
+    CHECK(seen == (signed_ ? 1 : 0) && !spent && !depth && dis);
+    /* the hiding server shows it again: both agree, the spend and its depth are told */
+    f.net.view[0].hide[SIM_K] = false;
+    for (int k = 0; k < 6 && !depth; k++) {
+      f.net.now += 60000;
+      s = go(&f);
+      if (strstr(s, "spent T:0 by K n=") && strstr(s, " at a")) depth = true;
+    }
+    CHECK(depth);
+    fx_close(&f);
   }
-  CHECK(seen == 1 && !depth && dis);
-  /* the hiding server shows it again: both agree, the depth is told */
-  f.net.view[0].hide[SIM_S1] = false;
-  for (int k = 0; k < 6 && !depth; k++) {
-    f.net.now += 60000;
-    s = go(&f);
-    if (strstr(s, "spent P:0 by S1 n=") && strstr(s, " at a")) depth = true;
-  }
-  CHECK(depth);
-  fx_close(&f);
 }
 
 static void test_config(test_state *T) {

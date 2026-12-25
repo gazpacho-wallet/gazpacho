@@ -707,7 +707,7 @@ static gz_chain_result outspend_compare(multi *m, const uint8_t txid[GZ_HASH_LEN
   return finish(m, GZ_CHAIN_OK);
 }
 
-/* ---- self-proving evidence: a lone server's spender (D-chainwire-17) ------ */
+/* ---- verified spends from one source (D-chainwire-17, fix round 3) ------- */
 
 static bool rd_var(const uint8_t *raw, size_t len, size_t *off, uint64_t *out) {
   if (*off >= len) return false;
@@ -742,6 +742,7 @@ typedef struct {
   size_t n_wit;          /* items in input vin's witness (may exceed WIT_MAX) */
   size_t wit_off[WIT_MAX], wit_len[WIT_MAX];
   bool have_out;
+  uint64_t out_value;      /* output vout's amount */
   size_t out_off, out_len; /* output vout's scriptPubKey */
 } tx_view;
 
@@ -772,6 +773,8 @@ static bool tx_read(const uint8_t *raw, size_t len, uint32_t vin, uint32_t vout,
   if (!rd_var(raw, len, &off, &n_out) || n_out > len) return false;
   for (uint64_t i = 0; i < n_out; i++) {
     uint64_t sl = 0;
+    if (i == vout && len - off >= 8)
+      for (unsigned b = 0; b < 8; b++) v->out_value |= (uint64_t)raw[off + b] << (8 * b);
     if (!skip(len, &off, 8) || !rd_var(raw, len, &off, &sl) || sl > len - off) return false;
     if (i == vout) {
       v->have_out = true;
@@ -801,68 +804,55 @@ static bool tx_read(const uint8_t *raw, size_t len, uint32_t vin, uint32_t vout,
 
 bool gz_multi_spender_checks(const uint8_t *raw, size_t len, const uint8_t spender_txid[GZ_HASH_LEN],
                              uint32_t vin, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
-                             const uint8_t *prev, size_t prev_len) {
+                             const uint8_t *prev, size_t prev_len, gz_multi_verify_spend_fn verify,
+                             void *verify_ctx) {
   uint8_t check[GZ_HASH_LEN];
   tx_view sp, pv;
-  if (raw == NULL || spender_txid == NULL || txid == NULL) return false;
+  if (raw == NULL || spender_txid == NULL || txid == NULL || prev == NULL || verify == NULL) return false;
   if (!gz_txid_from_raw(raw, len, check) || !hash_eq(check, spender_txid)) return false;
   if (!tx_read(raw, len, vin, UINT32_MAX, &sp)) return false;
   if (!hash_eq(sp.prev, txid) || sp.prev_vout != vout) return false;
-  if (sp.n_wit == 0 && sp.script_sig_len == 0) return false; /* nothing that could authorise the spend */
-  if (prev == NULL) return true;
-  /* the spent transaction, if given, must be the one named and have that output */
+  /* the spent transaction: the one named (its txid covers its outputs), with that output */
   if (!gz_txid_from_raw(prev, prev_len, check) || !hash_eq(check, txid)) return false;
   if (!tx_read(prev, prev_len, 0, vout, &pv) || !pv.have_out) return false;
-  const uint8_t *spk = prev + pv.out_off;
-  if (pv.out_len == 34 && spk[0] == 0x00 && spk[1] == 0x20) { /* P2WSH: the witness script it commits to */
-    uint8_t h[GZ_HASH_LEN];
-    if (sp.n_wit < 1 || sp.n_wit > WIT_MAX || sp.script_sig_len != 0) return false;
-    gz_script_hash(raw + sp.wit_off[sp.n_wit - 1], sp.wit_len[sp.n_wit - 1], h);
-    return hash_eq(h, spk + 2);
-  }
-  if (pv.out_len == 34 && spk[0] == 0x51 && spk[1] == 0x20) { /* P2TR */
-    size_t n = sp.n_wit;
-    if (n == 0 || sp.script_sig_len != 0) return false;
-    if (n >= 2 && n <= WIT_MAX && sp.wit_len[n - 1] > 0 && raw[sp.wit_off[n - 1]] == 0x50) n--; /* the annex */
-    if (n == 1) return sp.wit_len[0] == 64 || sp.wit_len[0] == 65; /* a key-path signature */
-    if (n > WIT_MAX) return true;                                  /* too many items to read: shape not judged */
-    size_t cb = sp.wit_len[n - 1];
-    return cb >= 33 && cb <= 33 + 128 * 32 && (cb - 33) % 32 == 0 &&
-           (raw[sp.wit_off[n - 1]] & 0xfeu) == 0xc0u; /* a control block of tapscript leaves */
-  }
-  if (pv.out_len == 22 && spk[0] == 0x00 && spk[1] == 0x14) /* P2WPKH: a signature and a key */
-    return sp.n_wit == 2 && sp.script_sig_len == 0 && sp.wit_len[1] == 33;
-  return true;
+  return verify(verify_ctx, raw, len, vin, pv.out_value, prev + pv.out_off, pv.out_len);
 }
 
 /*
- * The outspend gave no settled "spent" answer. If a server that answered
- * named a spender, fetch its bytes (and the spent transaction's) from that
- * same server and check them; the first that passes goes in out->seen_*.
+ * The outpoint gave no settled "spent" answer. Every server that answered
+ * and named a spender not already kept is asked for the spender's bytes and
+ * the spent transaction's; each distinct spender that passes the checks goes
+ * in out->seen[] (a liar's spender, failing them, never takes a place, and
+ * never hides another server's: fix round 3, the Medium).
  */
 static void seen_spender(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, gz_outspend *out) {
-  for (size_t i = 0; i < m->n; i++) {
+  out->n_seen = 0;
+  m->report.n_seen = 0;
+  if (m->cfg.verify_spend == NULL) return;
+  for (size_t i = 0; i < m->n && out->n_seen < GZ_OUTSPEND_SEEN_MAX; i++) {
     const gz_multi_answer *a = &m->report.answers[i];
-    size_t len = 0, prev_len = 0;
-    bool have_prev;
+    size_t len = 0, prev_len = 0, k;
     if (a->result != GZ_CHAIN_OK || !a->u.outspend.spent) continue;
+    for (k = 0; k < out->n_seen && !hash_eq(out->seen[k].txid, a->u.outspend.spender_txid); k++)
+      ;
+    if (k < out->n_seen) continue; /* kept already, from another server */
     if (m->txbuf == NULL && (m->txbuf = malloc(2u * GZ_TX_CONSENSUS_MAX_BYTES)) == NULL) return;
     uint8_t *prev = m->txbuf + GZ_TX_CONSENSUS_MAX_BYTES;
     if (gz_chain_raw_tx(&m->servers[i], a->u.outspend.spender_txid, m->txbuf, GZ_TX_CONSENSUS_MAX_BYTES, &len) !=
             GZ_CHAIN_OK ||
         len > GZ_TX_CONSENSUS_MAX_BYTES)
       continue;
-    have_prev = gz_chain_raw_tx(&m->servers[i], txid, prev, GZ_TX_CONSENSUS_MAX_BYTES, &prev_len) == GZ_CHAIN_OK &&
-                prev_len <= GZ_TX_CONSENSUS_MAX_BYTES;
+    if (gz_chain_raw_tx(&m->servers[i], txid, prev, GZ_TX_CONSENSUS_MAX_BYTES, &prev_len) != GZ_CHAIN_OK ||
+        prev_len > GZ_TX_CONSENSUS_MAX_BYTES)
+      continue; /* the spent transaction withheld: nothing can be verified */
     if (!gz_multi_spender_checks(m->txbuf, len, a->u.outspend.spender_txid, a->u.outspend.spender_vin, txid, vout,
-                                 have_prev ? prev : NULL, prev_len))
+                                 prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))
       continue;
-    out->seen_spender = true;
-    memcpy(out->seen_txid, a->u.outspend.spender_txid, GZ_HASH_LEN);
-    out->seen_vin = a->u.outspend.spender_vin;
-    m->report.seen_spender = true;
-    m->report.seen_server = i;
-    return;
+    memcpy(out->seen[out->n_seen].txid, a->u.outspend.spender_txid, GZ_HASH_LEN);
+    out->seen[out->n_seen].vin = a->u.outspend.spender_vin;
+    m->report.seen_server[out->n_seen] = i;
+    out->n_seen++;
+    m->report.n_seen = out->n_seen;
   }
 }
 

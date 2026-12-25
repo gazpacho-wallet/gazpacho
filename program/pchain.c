@@ -20,6 +20,7 @@
 #include "diag_chain.h"
 #include "gzp.h"
 #include "pchain.h"
+#include "spendver.h"
 
 #ifdef GZP_HAVE_CURL
 struct gzp_chain_net {
@@ -604,14 +605,26 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             return 1;
         case GZ_CHAINW_OUTPOINT_SPENT:
             gz_hash_to_hex(w.outpoint_txid, hex2);
-            gzp_log("chain-spent outpoint=%s:%u by=%s vin=%u conf=%u%s%s", hex2, w.outpoint_vout, hex, w.vin,
-                    w.confirmations, w.replaced ? " replaced" : "", w.one_source ? " one_source" : "");
+            gzp_log("chain-spent outpoint=%s:%u by=%s vin=%u conf=%u%s", hex2, w.outpoint_vout, hex, w.vin,
+                    w.confirmations, w.replaced ? " replaced" : "");
             ev->u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
             memcpy(ev->u.chain.outpoint.txid, w.outpoint_txid, 32);
             ev->u.chain.outpoint.vout = w.outpoint_vout;
             memcpy(ev->u.chain.txid, w.txid, 32);
             ev->u.chain.confirmations = w.confirmations;
             ev->u.chain.height = w.confirmations ? w.height : 0;
+            return 1;
+        case GZ_CHAINW_SPEND_ONE_SOURCE:
+            /* one source's verified spend (fix round 3): its own core kind, never an OUTPOINT_SPENT, so that
+             * only the breach answer takes it (event.h) */
+            gz_hash_to_hex(w.outpoint_txid, hex2);
+            gzp_log("chain-spend-one-source outpoint=%s:%u by=%s vin=%u verified=1", hex2, w.outpoint_vout, hex, w.vin);
+            ev->u.chain.kind = GZ_CHAIN_SPEND_ONE_SOURCE;
+            memcpy(ev->u.chain.outpoint.txid, w.outpoint_txid, 32);
+            ev->u.chain.outpoint.vout = w.outpoint_vout;
+            memcpy(ev->u.chain.txid, w.txid, 32);
+            ev->u.chain.confirmations = 0;
+            ev->u.chain.height = 0;
             return 1;
         case GZ_CHAINW_BROADCAST:
             gzp_log("chain-broadcast id=%llu outcome=%s final=%d tries=%u", (unsigned long long)w.broadcast.id,
@@ -1096,6 +1109,9 @@ int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size
         mc.accepted = net_accepted;
         mc.answered = net_answered;
         mc.accept_ctx = k->net;
+        /* a spend one source reports alone counts only with its signature verified (fix round 3) */
+        mc.verify_spend = gzp_verify_spend;
+        mc.verify_ctx = NULL;
         if ((r = gz_multi_create(&mc, k->servers, n, &k->multi)) != GZ_CHAIN_OK) {
             complain(why, cap, "the chain sources cannot be compared (%s): give sources on different hosts",
                      gz_chain_result_name(r));

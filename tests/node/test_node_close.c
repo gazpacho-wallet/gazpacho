@@ -793,6 +793,27 @@ static void test_after_foreign_spend(void)
     free_all();
 }
 
+/* ---- 6b. fix round 3 (D-chainwire-17): ONE chain source's spend of the funding output (verified, the other
+ * sources not agreeing) is not a spend: the composite node gives it to the channel part only, so the close
+ * slot never sees it, no member answers "chain", and the cooperative close goes through ----------------- */
+
+static void test_one_source_spend_keeps_close(void)
+{
+    uint8_t other[32];
+    memset(other, 0xab, 32);
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    for (uint32_t j = 0; j <= NM; j++) chain(j, GZ_CHAIN_SPEND_ONE_SOURCE, other, 1, 0, 0);
+    size_t m1 = h_mark(&H[1]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(!h_said(&H[1], m1, "close-answer not-ready scope=5c5c5c5c reason=5"));
+    CHECK(NBC == NP);   /* every party broadcast the cooperative close */
+    free_all();
+}
+
 /* ---- 7. a restart after the close is held: the same bytes again, never another close --------------- */
 
 static void test_restart_held(void)
@@ -2010,6 +2031,7 @@ int main(void)
     test_host_refuses_own();
     test_no_approval();
     test_after_foreign_spend();
+    test_one_source_spend_keeps_close();
     test_restart_held();
     test_host_guards();
     test_forged_check();
