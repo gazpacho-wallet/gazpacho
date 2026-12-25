@@ -32,11 +32,11 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 
 ## Totals
 
-417 survivors on main; dead-code 2, equivalent 34, killed 68, memory-only 44, open 267, unreachable 2
+418 survivors on main; dead-code 2, equivalent 34, killed 69, memory-only 44, open 267, unreachable 2
 
 ## Still to run
 
-- 905 of the 955 mutants no night ran have not been run on main yet (this job ran 50).
+- 904 of the 955 mutants no night ran have not been run on main yet (this job ran 51).
 - 185 of the 185 survivors seen only on 2026-12-18 (older code) have not been rerun on main yet; until then they are listed above as survivors.
 - Both lists go to GitHub's runners with `tools/signing-mutants.py mutants --names FILE` (D-sigsurv-6).
 
@@ -427,39 +427,40 @@ A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form fo
 | 379 | sign_tx.c:227 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: a witness-serialised funding transaction is refused |
 | 380 | sign_tx.c:228 | `>` → `>=` | tx_scan | 12-18,12-21,12-24 | equivalent | n == len inputs cannot fit (each input is at least 41 bytes): refused at line 230 either way |
 | 381 | sign_tx.c:228 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal input count refused |
-| 382 | sign_tx.c:233 | `>` → `>=` | tx_scan | 12-18 | open |  |
-| 383 | sign_tx.c:233 | `\|\|` → `&&` | tx_scan | 12-18 | open |  |
-| 384 | sign_tx.c:233 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
-| 385 | sign_tx.c:234 | delete statement | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: an input with a script (legacy spend) read past whole |
-| 386 | sign_tx.c:235 | `<` → `<=` | tx_scan | 12-18,12-21,12-24 | equivalent | exactly 4 bytes left = the sequence and nothing after: refused at line 230 or 238 either way |
-| 387 | sign_tx.c:235 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: cut after an input's script refused |
-| 388 | sign_tx.c:241 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
-| 389 | sign_tx.c:242 | `<` → `<=` | tx_scan | 12-18 | open |  |
-| 390 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | open |  |
-| 391 | sign_tx.c:244 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal script length refused |
-| 392 | sign_tx.c:244 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: non-minimal / overlong script length refused |
-| 393 | sign_tx.c:307 | `<` → `<=` | gz_sign_decode | 12-18,12-21 | memory-only | copies item[n] (NULL below 256; past the array at 256) into entry[n], which no reader reads (m->n bounds them) |
-| 394 | sign_tx.c:311 | `==` → `!=` | gz_sign_decode | 12-18,12-21,12-24 | equivalent | gz_rmsg_partial_sigs_decode and gz_rmsg_tier_result_decode are the same function (list68, round_msg.c:411-412) |
-| 395 | round_msg.c:31 | `return 0;` → `return 1;` | gz_rmsg_header | 12-18,12-21 | killed | test_round_msg test_codec_survivors: header writer one byte short returns 0 |
-| 396 | round_msg.c:62 | `<=` → `<` | bigsize_read | 12-18 | open |  |
-| 397 | round_msg.c:73 | delete statement | bigsize_put | 12-18 | open |  |
-| 398 | round_msg.c:82 | `<=` → `<` | gz_rmsg_reserve | 12-18 | open |  |
-| 399 | round_msg.c:85 | `<` → `<=` | gz_rmsg_reserve | 12-18,12-21 | killed | test_round_msg test_codec_survivors: empty record filling the room exactly fits |
-| 400 | round_msg.c:191 | `return 0;` → `return 1;` | distribution_ok | 12-18 | open |  |
-| 401 | round_msg.c:197 | `>` → `>=` | distribution_ok | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: encoder refuses a distribution with no output |
-| 402 | round_msg.c:259 | delete statement | gz_rmsg_propose_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: decoded proposal carries the distribution (p.distribution) |
-| 403 | round_msg.c:260 | delete statement | gz_rmsg_propose_decode | 12-18,12-21 | equivalent | m (and so m->p) is zeroed at round_msg.c:205 before any field is set |
-| 404 | round_msg.c:293 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 405 | round_msg.c:293 | `return 0;` → `return 1;` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 406 | round_msg.c:297 | `>` → `>=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: 1,000 close amounts encode, 1,001 do not |
-| 407 | round_msg.c:297 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: zero close amounts refused |
-| 408 | round_msg.c:298 | `>` → `>=` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 409 | round_msg.c:298 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 410 | round_msg.c:301 | `>` → `>=` | gz_rmsg_propose_encode | 12-21,12-24 | equivalent | n_slot_kinds > 1000 is dominated by n_slot_kinds > GZ_RMSG_MAX_PARTICIPANTS - 1 = 64 on line 300 (a redundant clause) |
-| 411 | round_msg.c:322 | `<` → `<=` | gz_rmsg_propose_encode | 12-18 | open |  |
-| 412 | round_msg.c:327 | `<` → `<=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | memory-only | writes tiers[4n..4n+3] (past the array only at n = 8), never encoded (the record takes 4n bytes) |
-| 413 | round_msg.c:366 | delete statement | gz_rmsg_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: a refused round_nonces leaves an empty view |
-| 414 | round_msg.c:387 | `>` → `>=` | gz_rmsg_all_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: an item of 1,001 signers is read |
-| 415 | round_msg.c:387 | `\|\|` → `&&` | gz_rmsg_all_nonces_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: a last item of no signers is refused |
-| 416 | round_msg.c:434 | delete statement | gz_rmsg_ack_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: round_ack view keeps nothing of an earlier factory_funded |
-| 417 | round_msg.c:474 | `>` → `>=` | gz_rmsg_abort_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: '~' (0x7e) is printable, 0x7f is not |
+| 382 | sign_tx.c:228 | `return 0;` → `return 1;` | tx_scan | here | killed | test_round_msg test_tx_reader_survivors: non-minimal input count refused |
+| 383 | sign_tx.c:233 | `>` → `>=` | tx_scan | 12-18 | open |  |
+| 384 | sign_tx.c:233 | `\|\|` → `&&` | tx_scan | 12-18 | open |  |
+| 385 | sign_tx.c:233 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
+| 386 | sign_tx.c:234 | delete statement | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: an input with a script (legacy spend) read past whole |
+| 387 | sign_tx.c:235 | `<` → `<=` | tx_scan | 12-18,12-21,12-24 | equivalent | exactly 4 bytes left = the sequence and nothing after: refused at line 230 or 238 either way |
+| 388 | sign_tx.c:235 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: cut after an input's script refused |
+| 389 | sign_tx.c:241 | `return 0;` → `return 1;` | tx_scan | 12-18 | open |  |
+| 390 | sign_tx.c:242 | `<` → `<=` | tx_scan | 12-18 | open |  |
+| 391 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | open |  |
+| 392 | sign_tx.c:244 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal script length refused |
+| 393 | sign_tx.c:244 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: non-minimal / overlong script length refused |
+| 394 | sign_tx.c:307 | `<` → `<=` | gz_sign_decode | 12-18,12-21 | memory-only | copies item[n] (NULL below 256; past the array at 256) into entry[n], which no reader reads (m->n bounds them) |
+| 395 | sign_tx.c:311 | `==` → `!=` | gz_sign_decode | 12-18,12-21,12-24 | equivalent | gz_rmsg_partial_sigs_decode and gz_rmsg_tier_result_decode are the same function (list68, round_msg.c:411-412) |
+| 396 | round_msg.c:31 | `return 0;` → `return 1;` | gz_rmsg_header | 12-18,12-21 | killed | test_round_msg test_codec_survivors: header writer one byte short returns 0 |
+| 397 | round_msg.c:62 | `<=` → `<` | bigsize_read | 12-18 | open |  |
+| 398 | round_msg.c:73 | delete statement | bigsize_put | 12-18 | open |  |
+| 399 | round_msg.c:82 | `<=` → `<` | gz_rmsg_reserve | 12-18 | open |  |
+| 400 | round_msg.c:85 | `<` → `<=` | gz_rmsg_reserve | 12-18,12-21 | killed | test_round_msg test_codec_survivors: empty record filling the room exactly fits |
+| 401 | round_msg.c:191 | `return 0;` → `return 1;` | distribution_ok | 12-18 | open |  |
+| 402 | round_msg.c:197 | `>` → `>=` | distribution_ok | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: encoder refuses a distribution with no output |
+| 403 | round_msg.c:259 | delete statement | gz_rmsg_propose_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: decoded proposal carries the distribution (p.distribution) |
+| 404 | round_msg.c:260 | delete statement | gz_rmsg_propose_decode | 12-18,12-21 | equivalent | m (and so m->p) is zeroed at round_msg.c:205 before any field is set |
+| 405 | round_msg.c:293 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 406 | round_msg.c:293 | `return 0;` → `return 1;` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 407 | round_msg.c:297 | `>` → `>=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: 1,000 close amounts encode, 1,001 do not |
+| 408 | round_msg.c:297 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: zero close amounts refused |
+| 409 | round_msg.c:298 | `>` → `>=` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 410 | round_msg.c:298 | `\|\|` → `&&` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 411 | round_msg.c:301 | `>` → `>=` | gz_rmsg_propose_encode | 12-21,12-24 | equivalent | n_slot_kinds > 1000 is dominated by n_slot_kinds > GZ_RMSG_MAX_PARTICIPANTS - 1 = 64 on line 300 (a redundant clause) |
+| 412 | round_msg.c:322 | `<` → `<=` | gz_rmsg_propose_encode | 12-18 | open |  |
+| 413 | round_msg.c:327 | `<` → `<=` | gz_rmsg_propose_encode | 12-18,12-21,12-24 | memory-only | writes tiers[4n..4n+3] (past the array only at n = 8), never encoded (the record takes 4n bytes) |
+| 414 | round_msg.c:366 | delete statement | gz_rmsg_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: a refused round_nonces leaves an empty view |
+| 415 | round_msg.c:387 | `>` → `>=` | gz_rmsg_all_nonces_decode | 12-18,12-21 | killed | test_round_msg test_codec_survivors: an item of 1,001 signers is read |
+| 416 | round_msg.c:387 | `\|\|` → `&&` | gz_rmsg_all_nonces_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: a last item of no signers is refused |
+| 417 | round_msg.c:434 | delete statement | gz_rmsg_ack_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: round_ack view keeps nothing of an earlier factory_funded |
+| 418 | round_msg.c:474 | `>` → `>=` | gz_rmsg_abort_decode | 12-18,12-21,12-24 | killed | test_round_msg test_codec_survivors: '~' (0x7e) is printable, 0x7f is not |

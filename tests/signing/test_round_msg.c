@@ -641,7 +641,7 @@ static void test_tx_reader_survivors(void)
     memmove(tx, tx + 2, 4); tx[4] = 0xfd; tx[5] = 1; tx[6] = 0;
     n += 2;
     CHECK(tx[7] == 60);   /* the outpoint follows */
-    CHECK(gz_sign_tx_inputs(tx, n, ins, 4) == -1);   /* Kills core/signing/sign_tx.c:228 \|\|->&& */
+    CHECK(gz_sign_tx_inputs(tx, n, ins, 4) == -1);   /* Kills core/signing/sign_tx.c:228 \|\|->&& */ /* Kills core/signing/sign_tx.c:228 return 0;->return 1; */
     CHECK(gz_sign_tx_n_inputs(tx, n) == -1);
     CHECK(gz_sign_tx_find_output(tx, n, 0, &a, &script, &sl) == 0);
 
