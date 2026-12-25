@@ -4055,6 +4055,12 @@ _r = _sp.run([sys.executable, "-I", os.path.join(_ch, "channel-vectors.py"), "--
 print("  " + (_r.stdout.strip() or _r.stderr.strip()))
 assert _r.returncode == 0, "channel vectors"
 
+print("\n== discovery.md 20: tests/discovery/disc_sigs.h against tools/disc-vectors.py")
+_r = _sp.run([sys.executable, "-I", os.path.join(_ch, "disc-vectors.py"), "--check",
+              os.path.join(os.path.dirname(_ch), "tests", "discovery", "disc_sigs.h")], capture_output=True, text=True)
+print("  " + (_r.stdout.strip() or _r.stderr.strip()))
+assert _r.returncode == 0, "discovery test signatures"
+
 # ---------------------------------------------------- payment.md Part 2 (section PW) ---
 # The wider-network messages (messages.md 14.11) and the host's two signatures
 # (payment.md PW-3, PW-12). Fix round 1 of #264 (review rev264 M-2). The invoice

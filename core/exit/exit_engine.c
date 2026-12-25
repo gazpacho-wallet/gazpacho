@@ -1,4 +1,5 @@
 /* The exit engine, tree half. See gazpacho/exit_engine.h and spec/exit.md 6.8. */
+#include "gazpacho/autospend.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
@@ -93,6 +94,7 @@ int gz_xe_strip_witness(const uint8_t *tx, size_t len, uint8_t *out, size_t cap,
 
 void gz_xe_anchor_child(const uint8_t txid[32], uint32_t vout, uint8_t out[GZ_XE_CHILD_LEN])
 {
+    GZ_AX_LABEL(ANCHOR_CHILD);   /* spec/safety-rule.md 3b: AX family ANCHOR_CHILD, prebuilt here, no signature */
     size_t at = 0;
     out[at++] = 3; out[at++] = 0; out[at++] = 0; out[at++] = 0;          /* version 3 */
     out[at++] = 1;
@@ -2393,6 +2395,10 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
         return GZ_OK;
     }
     if (rec->type == GZ_XE_REC_PAYOUTS_HELD) {                   /* one per factory, never replaced (J1) */
+        GZ_AX_LABEL(PAYOUT);   /* spec/safety-rule.md 3b: AX family PAYOUT, journaled here */
+        GZ_AX_LABEL(DISTRIBUTION);   /* 3b.1: AX-9, the record's one distribution (review b H-1) */
+        /* a family this build's register does not admit: another build's record, nothing of it acted on */
+        if (!gz_xe_held_admitted()) return GZ_ERR_VERSION;
         if (x->have_held || x->started || !gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT;
         if (x->have_plan && !held_fits(x, &x->held)) return GZ_ERR_CORRUPT;
         x->have_held = 1;
@@ -2423,6 +2429,7 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
          * (a payout) the shared outpoint it spends the held one's. */
         if ((r = gz_rec_find(s, SP_KIND, &sp)) == 1 && sp.len == 1
             && (sp.data[0] == GZ_XE_KIND_PAYOUT || sp.data[0] == GZ_XE_KIND_DISTRIBUTION)) {
+            GZ_AX_LABEL(DISTRIBUTION);   /* spec/safety-rule.md 3b.1: step kind 5, the distribution sent at E */
             const gz_xe_held_payout_t *h;
             int dist = sp.data[0] == GZ_XE_KIND_DISTRIBUTION;
             gz_outpoint_t o2;
@@ -3014,6 +3021,12 @@ static int sign_in_place(uint8_t *buf, size_t ul, size_t cap, const uint8_t sig[
     return 1;
 }
 
+int gz_xe_held_admitted(void)
+{
+    return gz_ax_admit(GZ_AX_PAYOUT) == GZ_AX_OK && gz_ax_admit(GZ_AX_DISTRIBUTION) == GZ_AX_OK &&
+           gz_ax_admit(GZ_AX_TREE) == GZ_AX_OK;
+}
+
 gz_xe_held_err_t gz_xe_held_make(const uint8_t scope[32], const gz_tree_t *t, const gz_payouts_t *ps,
                                  const uint8_t (*scripts)[34], uint32_t own, const uint8_t (*payout_sigs)[64],
                                  const uint8_t leaf_sig[64],
@@ -3024,6 +3037,10 @@ gz_xe_held_err_t gz_xe_held_make(const uint8_t scope[32], const gz_tree_t *t, co
     const gz_tree_node_t *leaf;
     size_t len;
     uint8_t sh[32];
+    GZ_AX_LABEL(PAYOUT);         /* spec/safety-rule.md 3b and 3b.1: the held set, journaled as payouts_held: */
+    GZ_AX_LABEL(DISTRIBUTION);   /* its payouts, its one distribution */
+    GZ_AX_LABEL(TREE);           /* and the member's leaf transaction */
+    if (!gz_xe_held_admitted()) return GZ_XE_HELD_FAMILY;   /* first: nothing is made */
     if (!scope || !t || !ps || !scripts || !payout_sigs || !leaf_sig || !verify || !out || own >= t->n_members ||
         ps->n_members != t->n_members || ps->n > GZ_PAYOUT_MAX)
         return GZ_XE_HELD_ARGUMENT;
@@ -3977,6 +3994,8 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
     size_t n;
     if (!x || !h || !out || !refused) return GZ_ERR_ARGUMENT;
     *refused = 0;
+    /* safety-rule.md 3b.1: the held set's families admitted, before anything is checked, held or journaled */
+    if (!gz_xe_held_admitted()) { *refused = GZ_XE_REFUSED_FAMILY; return GZ_OK; }
     if (memcmp(h->scope, x->scope, 32) != 0) { *refused = GZ_XE_REFUSED_SCOPE; return GZ_OK; }
     /* after a start, as the load refuses it (rev2nd193 M2a) */
     if (x->started || x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
@@ -357,6 +358,9 @@ void gzp_lwatch_journal_record(const gz_record_t *r)
         why = "even_field";
     } else if ((got = gzp_lwatch_entry_of(r, &J_ENTRY)) == 0) {
         return;   /* no penalty field (the host's S3) */
+    } else if (got == -2) {
+        why = "family";   /* safety-rule.md 3b: a family the register does not admit as the penalties' */
+        unknown = 11;
     } else if (got < 0) {
         why = "unreadable";
     } else if (gz_chpf_entry_check(&J_ENTRY) != GZ_CHPF_OK) {
@@ -847,6 +851,15 @@ int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e)
     flags = gz_get_u32(v.data);
     if (!(flags & GZ_CHE_REC_S3)) return -1;
     if (gz_rec_find(r->bytes, 10, &v) != 1) return 0;   /* the host's S3: no penalties */
+    {   /* field 11, the family of field 10's spends (spec/safety-rule.md 3b, AX-R1): absent (a record written before
+         * the register: penalties), or AX-1 admitted by the register; any other label is never acted on */
+        gz_bytes_t ax = {NULL, 0};
+        int has_ax = gz_rec_find(r->bytes, 11, &ax);
+        GZ_AX_LABEL(PENALTY);
+        if (has_ax < 0 || (has_ax && ax.len != 2)) return -1;
+        if (has_ax && (((uint32_t)ax.data[0] << 8) | ax.data[1]) != GZ_AX_PENALTY) return -2;
+        if (gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK) return -2;
+    }
     if (v.len == 0 || v.len % sizeof e->pen[0] != 0 || (cnt = v.len / sizeof e->pen[0]) > GZ_CH_MAX_PENALTY) return -1;
     memset(e, 0, sizeof *e);
     memcpy(e->pen, v.data, v.len);
