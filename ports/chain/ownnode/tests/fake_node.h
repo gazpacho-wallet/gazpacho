@@ -110,6 +110,10 @@ typedef struct fake_node {
   uint32_t prune_height;
   bool txindex;
   bool txindex_building; /* with txindex: the index is there but not synced yet */
+  /* with txindex: a node loaded from a UTXO snapshot, its background validation still running. The index says
+   * "synced" with best_block_height txindex_best, and knows no transaction confirmed above that height. */
+  bool txindex_snapshot;
+  uint32_t txindex_best;
   char rawtx_words[128]; /* not "": the words of getrawtransaction's -5 (a wording this backend does not know) */
   bool package; /* offers submitpackage */
   char auth[256]; /* the Authorization the node takes */

@@ -205,7 +205,9 @@ typedef struct gz_ownnode_state {
   uint32_t node_version;  /* e.g. 290200 */
   bool pruned;
   uint32_t prune_height;  /* the lowest height whose block the node still has */
-  bool txindex;           /* the node has a synced -txindex */
+  bool txindex;           /* at the last call: the node had -txindex, synced and holding every block up to
+                           * that call's tip. Read again at each call (false while the index is built, on a
+                           * node loaded from a UTXO snapshot, or after a miss the index did not answer). */
   uint32_t tip_height;    /* the tip seen last */
   uint32_t reorgs;        /* times the tip seen last was found off the active chain */
   uint32_t requests;      /* requests sent */

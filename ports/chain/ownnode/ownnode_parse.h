@@ -66,8 +66,9 @@ gz_chain_result gz_on_parse_chaininfo(const char *s, size_t len, gz_on_chaininfo
 /* getnetworkinfo: its "version". */
 gz_chain_result gz_on_parse_netinfo(const char *s, size_t len, uint32_t *version);
 
-/* getindexinfo: whether "txindex" is there and synced. */
-gz_chain_result gz_on_parse_indexinfo(const char *s, size_t len, bool *txindex);
+/* getindexinfo: whether "txindex" is there and synced, and the height of the
+ * last block it holds ("best_block_height"; 0 when the index is not there). */
+gz_chain_result gz_on_parse_indexinfo(const char *s, size_t len, bool *txindex, uint32_t *best_height);
 
 /* getblockheader HASH true: the height, and whether the block is on the
  * active chain (confirmations not -1). The hash must be `hash`. */

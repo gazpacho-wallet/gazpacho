@@ -508,7 +508,9 @@ static void handle(fake_node *f, const req *r, wb *w) {
     wb_str(w, "\"");
   } else if (strcmp(m, "getindexinfo") == 0) {
     if (f->txindex && f->txindex_building) wb_str(w, "{\"txindex\":{\"synced\":false,\"best_block_height\":0}}");
-    else if (f->txindex) wb_fmt(w, "{\"txindex\":{\"synced\":true,\"best_block_height\":%llu}}", f->tip);
+    else if (f->txindex)
+      wb_fmt(w, "{\"txindex\":{\"synced\":true,\"best_block_height\":%llu}}",
+             f->txindex_snapshot ? (unsigned long long)f->txindex_best : (unsigned long long)f->tip);
     else wb_str(w, "{}");
   } else if (strcmp(m, "getmempoolentry") == 0) {
     uint8_t h[32];
@@ -530,7 +532,8 @@ static void handle(fake_node *f, const req *r, wb *w) {
     } else {
       bool mp = ti >= 0 && in_mempool_idx(f, ti, NULL);
       bool index = f->txindex && !f->txindex_building;
-      bool chain = ti >= 0 && index && confirmed_at(f, ti) >= 0;
+      bool chain = ti >= 0 && index && confirmed_at(f, ti) >= 0 &&
+                   (!f->txindex_snapshot || confirmed_at(f, ti) <= (long)f->txindex_best);
       /* Bitcoin Core's three wordings of -5 (rpc/rawtransaction.cpp, 28 to 30) */
       if (!mp && !chain)
         return err(w, r, -5,

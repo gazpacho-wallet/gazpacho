@@ -69,7 +69,8 @@ static void one_result(unsigned which, const char *s, size_t n) {
       uint32_t v = 0;
       gz_on_parse_netinfo(s, n, &v);
       bool t = false;
-      gz_on_parse_indexinfo(s, n, &t);
+      uint32_t best = 0;
+      if (gz_on_parse_indexinfo(s, n, &t, &best) == GZ_CHAIN_OK) must(best <= GZ_MAX_HEIGHT);
       break;
     }
     case 4: {

@@ -98,6 +98,11 @@ MUTANTS = [
     ("on-birthday-floor", O, "    if (!b->st.txindex && b->cfg.history_floor > 0) {", "    if (!b->st.txindex) {"),
     # the wiring's fix round 4 (rev415g/h finding 1): the index is confirmed for each answer
     ("on-index-stale", O, "  if (r == GZ_CHAIN_OK) r = read_txindex(b);", "  if (r == GZ_CHAIN_OK && !b->st.txindex) r = read_txindex(b);"),
+    # rev415j finding 1: a snapshot-loaded node's index is below the tip
+    ("on-index-height", O, "  b->st.txindex = txi && best >= tip;", "  b->st.txindex = txi;"),
+    ("on-index-height-edge", O, "  b->st.txindex = txi && best >= tip;", "  b->st.txindex = txi && best + 1u >= tip;"),
+    ("on-index-height-above", O, "  b->st.txindex = txi && best >= tip;", "  b->st.txindex = txi && best > tip;"),
+    ("pa-index-height", P, "  if (!tok_u32(&j, member(&j, v, \"best_block_height\"), GZ_MAX_HEIGHT, &best)) return GZ_CHAIN_MALFORMED;\n", "  best = GZ_MAX_HEIGHT;\n"),
     ("on-index-words", O, "      if (index_said_nowhere(&rep)) return GZ_CHAIN_OK;", "      if (1) return GZ_CHAIN_OK;"),
     ("on-index-words-prefix", O, "  return strncmp(rep->err_msg, said, sizeof said - 1) == 0;", "  return strncmp(rep->err_msg, said, 16) == 0;"),
     ("on-index-fallback-flag", O, "      b->st.txindex = false;\n      by_index = false;", "      by_index = false;"),

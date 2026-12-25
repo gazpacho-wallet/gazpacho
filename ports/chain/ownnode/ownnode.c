@@ -381,8 +381,21 @@ static gz_chain_result connect_node(on_backend *b) {
  * is not running and "synced" false while it is being built: both are "no
  * index" for this call. A node that does not allow getindexinfo is taken to
  * have none. (locate() also checks each "nowhere" the index gives.)
+ *
+ * "synced" alone is not enough. The one answer taken from the index on its
+ * word is "this transaction is nowhere" ("unknown", "not found", "no such
+ * output": a find is proved by the block read whole), and that holds only
+ * when the index has every block up to the tip this call answers from. A
+ * node loaded from a UTXO snapshot (loadtxoutset) builds its index along the
+ * background chain: it says "synced" true with "best_block_height" below the
+ * tip, and answers getrawtransaction in the "index answered" words for a
+ * transaction confirmed above that height (Bitcoin Core 28 to 30,
+ * index/base.cpp, validation.cpp). So the index counts for this call only
+ * with best_block_height at or above `tip`, the height getblockchaininfo
+ * gave just before; else the blocks are searched, as without an index. An
+ * index one block behind for a moment costs one searched call.
  */
-static gz_chain_result read_txindex(on_backend *b) {
+static gz_chain_result read_txindex(on_backend *b, uint32_t tip) {
   gz_on_reply rep;
   b->st.txindex = false;
   gz_chain_result r = rpc(b, "getindexinfo", "[\"txindex\"]", 4096, b->cfg.timeout_ms, CALL_READ, NULL, &rep);
@@ -390,9 +403,10 @@ static gz_chain_result read_txindex(on_backend *b) {
   if (r != GZ_CHAIN_OK) return r;
   if (rep.is_error) return GZ_CHAIN_OK;
   bool txi = false;
-  r = gz_on_parse_indexinfo(rep.result, rep.result_len, &txi);
+  uint32_t best = 0;
+  r = gz_on_parse_indexinfo(rep.result, rep.result_len, &txi, &best);
   if (r != GZ_CHAIN_OK) return r;
-  b->st.txindex = txi;
+  b->st.txindex = txi && best >= tip;
   return GZ_CHAIN_OK;
 }
 
@@ -426,7 +440,7 @@ static gz_chain_result ready(on_backend *b) {
   gz_on_chaininfo ci;
   r = get_chaininfo(b, &ci);
   if (r == GZ_CHAIN_OK) r = check_chain(b, &ci);
-  if (r == GZ_CHAIN_OK) r = read_txindex(b);
+  if (r == GZ_CHAIN_OK) r = read_txindex(b, ci.blocks);
   if (r != GZ_CHAIN_OK) {
     b->connected = b->st.connected = false;
     return r;

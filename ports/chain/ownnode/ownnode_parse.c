@@ -258,19 +258,21 @@ gz_chain_result gz_on_parse_netinfo(const char *s, size_t len, uint32_t *version
   return GZ_CHAIN_OK;
 }
 
-gz_chain_result gz_on_parse_indexinfo(const char *s, size_t len, bool *txindex) {
+gz_chain_result gz_on_parse_indexinfo(const char *s, size_t len, bool *txindex, uint32_t *best_height) {
   gz_json_tok t[64];
   obj j;
   if (tokenize(s, len, t, 64, false, &j) != GZ_CHAIN_OK) return GZ_CHAIN_MALFORMED;
   size_t v = member(&j, 0, "txindex");
-  if (v == 0) {
-    *txindex = false;
-    return GZ_CHAIN_OK;
-  }
+  *txindex = false;
+  *best_height = 0;
+  if (v == 0) return GZ_CHAIN_OK;
   if (t[v].type != GZ_JSON_OBJECT) return GZ_CHAIN_MALFORMED;
   bool synced;
+  uint32_t best;
   if (!tok_bool(&j, member(&j, v, "synced"), &synced)) return GZ_CHAIN_MALFORMED;
+  if (!tok_u32(&j, member(&j, v, "best_block_height"), GZ_MAX_HEIGHT, &best)) return GZ_CHAIN_MALFORMED;
   *txindex = synced;
+  *best_height = best;
   return GZ_CHAIN_OK;
 }
 

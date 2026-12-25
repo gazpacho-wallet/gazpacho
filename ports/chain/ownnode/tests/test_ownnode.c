@@ -1298,6 +1298,48 @@ static void test_index_lost(tstate *T) {
   gz_chain_destroy(&ch);
   c.history_floor = 0;
 
+  /* A NODE LOADED FROM A UTXO SNAPSHOT (rev415j finding 1). Its index follows the background chain: getindexinfo
+   * says "synced" true with best_block_height below the tip, and getrawtransaction answers in the index's own
+   * "nowhere" words for a transaction confirmed above that height. The index counts for a call only when it
+   * holds every block up to the call's tip: here F (made at 7, spent at 9 by G) is above the index (6). */
+  f->txindex = true;
+  f->txindex_snapshot = true;
+  f->txindex_best = 6;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_OK); /* the blocks answer, not the index */
+  CHECK(os.spent && os.confirmed && os.height == 9 && memcmp(os.spender_txid, f->tx[G].txid, 32) == 0);
+  CHECK(gz_ownnode_get_state(&ch, &st) && !st.txindex);
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[w.F].txid, &s), GZ_CHAIN_OK);
+  CHECK(s.state == GZ_TX_CONFIRMED && s.height == 7); /* a confirmed transaction is not "unknown" */
+  gz_chain_destroy(&ch);
+  /* where the blocks cannot reach: 16, never "not spent" and never "unknown" */
+  c.max_scan_blocks = 2;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_outspend(&ch, f->tx[w.F].txid, 0, &os), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(zero(&os, sizeof os) && why_of(&ch) == GZ_OWNNODE_WHY_SCAN_LIMIT);
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[w.F].txid, &s), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(s.state == GZ_TX_UNKNOWN);
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  gz_chain_destroy(&ch);
+  c.max_scan_blocks = 4320;
+  /* one block below the tip is below the tip (kills on-index-height-edge): G, in the tip block, is found by
+   * the search; at the tip the index is used again ("unknown" final, no block read) */
+  f->txindex_best = 8;
+  ch = make(f, &c, &t);
+  CHECK_R(gz_chain_tx_status(&ch, f->tx[G].txid, &s), GZ_CHAIN_OK);
+  CHECK(s.state == GZ_TX_CONFIRMED && s.height == 9 && gz_ownnode_get_state(&ch, &st) && !st.txindex);
+  f->txindex_best = 9;
+  gb = fn_calls(f, "getblock");
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_OK);
+  CHECK(s.state == GZ_TX_UNKNOWN && fn_calls(f, "getblock") == gb && gz_ownnode_get_state(&ch, &st) && st.txindex);
+  gz_chain_destroy(&ch);
+  f->txindex_snapshot = false;
+  /* getindexinfo without the index's height is not an answer */
+  ch = make(f, &c, &t);
+  fn_on(f, "getindexinfo", FN_RESULT, "{\"txindex\":{\"synced\":true}}", 0, 1);
+  CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_MALFORMED);
+  gz_chain_destroy(&ch);
+
   /* A node seen starting (503, or -28 "warming up") on any request is a new node at the next call: checked from
    * the start again (kills on-503-reconnect, on-warmup-reconnect). */
   f->txindex = false;
