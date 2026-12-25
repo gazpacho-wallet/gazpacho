@@ -707,6 +707,10 @@ if(Python3_FOUND)
   # after every sharded ctest run): over 80 % fails, over 60 % or twice the weight warns, the exception file is
   # checked and empty; nothing built
   add_test(NAME check_test_times COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_test_times.py)
+  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by hand on a run id,
+  # docs/notes/ci.md): over 80 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
+  # stand-in gh, nothing built
+  add_test(NAME ci_job_headroom COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_job_headroom.py)
   # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _6): every mutant in exactly one part,
   # by its name alone; nothing built
   add_test(NAME exit_mutant_parts COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_exit_mutant_parts.py)
@@ -734,8 +738,9 @@ if(Python3_FOUND)
   # pull request and merge group events against a stand-in GitHub API, and its step in ci.yml; nothing built
   add_test(NAME ci_change_label COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_ci_change_label.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
-  # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
-  # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)
+  # listed mutant in exactly one shard, the shard count written once (the matrix of signer-mutants-shard), the
+  # committed weights' worst shard within 70% of the job's 45 minutes, --plan, the manifests check, the tool run on
+  # the check-tags.py mutants (no build)
   add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
