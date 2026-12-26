@@ -11834,6 +11834,50 @@ static void test_breach_kept(void)
     bk_spent(&h, R1, 0, t, 1);    /* and the real thing: R1's to_local by its own last rung */
     CHECK(bk_tip(&h, 1006) == BK_RUNGS + 1);
     ix_free(&h);
+
+    /* 10. a penalty in the resend set with NO breach recorded. A claim of the locked watcher on R1's payment
+     * rung keeps that output watched from a start (C486), so the host's HTLC transaction can be reported there
+     * before R1 is reported for the channel output. The second-stage ladder is sent at that report, as before
+     * this change; with no breach recorded nothing is sent again at a tip and the idle lock holds nothing for
+     * it. Once R1 is named for the channel output, all of it goes out at every tip */
+    {
+        gz_il_holds_t il;
+        gz_chpf_claim_t cl;
+        uint8_t A[32], b[256], enc[GZ_CHPF_CLAIM_LEN], no = 0;
+        size_t at = 0;
+        memset(A, 0x41, 32);
+        memset(&cl, 0, sizeof cl);
+        ix_node(&h, 0, 16);
+        ix_open(&h, 1, 0x31, 6, A, NULL, id);
+        bk_s3(&h, 2, id, 0, 0);
+        bk_s3(&h, 3, id, 1, 1);
+        cl.kind = GZ_CHPF_CLAIM_BREACH;
+        memcpy(cl.funding_txid, id, 32);
+        cl.n = 1;
+        memcpy(cl.spender, R1, 32);
+        bk_pen_txid(R1, 2, 1, 0, cl.penalty_txid);
+        cl.written_while_locked = 1;
+        gz_chpf_claim_encode(&cl, enc);
+        gz_rec_put(b, sizeof b, &at, 2, id, 32);
+        gz_rec_put(b, sizeof b, &at, 4, enc, sizeof enc);
+        gz_rec_put(b, sizeof b, &at, 6, &no, 1);
+        h_add_batch(&h, 1, 4, 0x00050018u, b, at);
+        CHECK(ix_start(&h) == GZ_OK);
+        k = &h.n->chp->ch[0];
+        m = bk_spent(&h, R1, 2, H1, 1);
+        CHECK(h_said(&h, m, "what=second-stage") && h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS);
+        CHECK(k->n_breach == 0 && k->n_retry == BK_RUNGS);
+        CHECK(bk_tip(&h, 1001) == 0);   /* Kills fixspent-tip-gate */
+        memset(&il, 0, sizeof il);
+        gz_chp_il_holds(h.n, &il);
+        CHECK(il.n_items == 0);         /* Kills fixspent-il-gate */
+        bk_spent(&h, id, 0, R1, 0);
+        CHECK(k->n_breach == 1 && bk_tip(&h, 1002) == 2 * BK_RUNGS + 1);
+        memset(&il, 0, sizeof il);
+        gz_chp_il_holds(h.n, &il);
+        CHECK(il.n_items == 1 && il.items[0].kind == GZ_IL_K_FEE_SHORT);
+        ix_free(&h);
+    }
 }
 
 int main(int argc, char **argv)

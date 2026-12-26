@@ -68,7 +68,8 @@ fixspent-watched-txid	core/node/chanpart.c	        if (k->watch_used[i] && gz_ge
 fixspent-watched-stale	core/node/chanpart.c	        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == vout && memcmp(k->watched[i], txid, 32) == 0) return 1;	        if (gz_get_u32(k->watched[i] + 32) == vout && memcmp(k->watched[i], txid, 32) == 0) return 1;
 # untested fixspent-resume-ask: unreachable today: the fee cap asks about a penalty only when its fee is not below its input's value (gz_fc_judge_penalty, FC-3), and the penalty file admits no rung above half its input (gz_ch_ladders_ok); kept as on_spent keeps it, so a start never queues what a report would refuse
 fixspent-resume-ask	core/node/chanpart.c	                if (gz_fc_judge_penalty(q->fee, q->in_value, cap) == GZ_FC_ASK) continue;   /* asked, never sent */	                ;
-# equivalent fixspent-tip-gate: a penalty is in the resend set only for a breach recorded (queued at its report or at a start, removed when it is dropped), so with no breach the set is empty and the loop sends nothing
+# --- the gates on a breach recorded. First judged equivalent; a reviewer's probe killed both: a penalty can be in the
+# resend set with no breach recorded (a second stage reported on an output a locked-watcher claim keeps watched,
+# before its commitment is reported for the channel output). Killed by test_breach_kept, part 10
 fixspent-tip-gate	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach) continue;	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
-# equivalent fixspent-il-gate: as fixspent-tip-gate: no breach recorded means an empty resend set, which the same line already tests
 fixspent-il-gate	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach || !k->n_retry) continue;	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_retry) continue;
