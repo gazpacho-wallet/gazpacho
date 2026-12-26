@@ -3,22 +3,34 @@
 
     python3 -I tests/tools/test_node_mutant_shards.py
 
-0. CI's shard count, read from .github/workflows/ci.yml: the job's name
-   ("of N"), its matrix (0 to N-1), its --shard I/N, the manifest count the
-   job "node mutants" wants, and agent-run.yml's heavy suite all say the same N.
+0. CI's shard count is written once: the matrix of ci.yml's job
+   node-mutants-shard (0 to N-1). The job's name and --shard take it from
+   strategy.job-total, "node mutants" writes no count (tools/mutate-node.py
+   --check-manifests reads the matrix, with ci.yml in its checkout), and
+   agent-run.yml's heavy suite reads the matrix of the commit under test (its
+   code, run here on ci.yml, gives N). No other place names a count.
 1. pick(): for the real list (tests/node/mutants.txt and its folder) and the
    committed weights, at 1 to N shards, every mutant is in exactly one shard,
    each shard keeps list order, and the split is the same whatever order the
    list comes in.
 2. The committed weights at CI's N shards: the fullest shard on the slowest
-   runner seen (SLOW times its weights) plus the setup (SETUP minutes) stays
-   under 70 % of the job's timeout-minutes. When this fails, refresh the
-   weights (tools/node-mutant-weights.py) or add shards (docs/notes/ci.md).
+   runner seen (tools/mutate-node.py SLOW times its weights) plus the setup
+   (SETUP minutes) stays within ALARM (70 %) of the job's timeout-minutes.
+   When it does not, the failure names the command that proposes a shard
+   count and says it is a CI gating change needing a CI-change review.
+2a. New mutants need no edit of the weights file: default_s is "p95", the
+   95th percentile of the measured weights, computed when the file is read
+   (tools/time_shards.py; a bad percentile or a bad weight is refused);
+   the list plus 120 mutants the file does not know still splits into N
+   shards holding each mutant once, the new ones counted at that default.
+   --plan prints the split, the worst case and the smallest shard count
+   within TARGET (50 %) of the limit, and that count is right.
 3. --check-manifests, the CLI CI's "node mutants" runs, on the real list:
    N good manifests pass; it fails, naming the fault, when a shard is
    missing or doubled, a mutant ran twice or not at all, a shard ran other
    mutants than it was given, or the selection is not the list (a mutant
-   left out of every shard).
+   left out of every shard), or the run has another shard count than ci.yml's
+   matrix.
 4. tools/node-mutant-weights.py on made-up job logs: each mutant's time is
    from the line before its result line, the first from the "unmutated tree
    built" line; in an older log (no such line) the first is not timed; the
@@ -44,12 +56,6 @@ TOOL = os.path.join(ROOT, "tools", "mutate-node.py")
 WTOOL = os.path.join(ROOT, "tools", "node-mutant-weights.py")
 CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 AGENT = os.path.join(ROOT, ".github", "workflows", "agent-run.yml")
-# Measured 2026-12-23 over 21 merge-queue and nightly runs (docs/notes/ci.md, "node mutants"): a shard's
-# mutants took up to 1.42 times their weights on the slowest runner, and a job's checkout, install and
-# first build took up to 4.5 minutes.
-SLOW = 1.42
-SETUP = 4.5
-BUDGET = 0.70   # of the job's time limit
 failures = []
 
 
@@ -65,28 +71,56 @@ spec.loader.exec_module(mn)
 ts = mn.time_shards
 MUTANTS, _ = mn.load(os.path.join(ROOT, "tests/node/mutants.txt"))
 NAMES = [m[0] for m in MUTANTS]
+SLOW, SETUP, BUDGET = mn.SLOW, mn.SETUP, mn.ALARM
+
+
+def job_block(text, job):
+    block = text[text.index("\n  %s:\n" % job) + 1:]
+    end = re.search(r"\n  [A-Za-z0-9_-]+:\n", block)
+    return block[:end.start()] if end else block
+
+
+def agent_count(agent, ci):
+    """Run agent-run.yml's code that reads the node mutant shard count, on ci.yml; its N."""
+    lines = agent.split("\n")
+    start = next(i for i, x in enumerate(lines) if "# The node mutant shard count" in x)
+    end = next(i for i in range(start, len(lines)) if lines[i].strip().startswith("jobs += [job(\"node-mutants-"))
+    code = "\n".join(x[14:] for x in lines[start:end])
+
+    class Done:
+        stdout = ci
+
+    def err(msg):
+        raise AssertionError(msg)
+    env = {"re": re, "sha": "HEAD", "err": err,
+           "subprocess": type("S", (), {"run": staticmethod(lambda *a, **k: Done)})}
+    exec(code, env)
+    return env["nn"], "\n".join(lines[start:end + 1])
 
 
 def shard_count():
-    """N and the job's time limit from ci.yml, after checking the places that name N agree."""
+    """N and the job's time limit from ci.yml, after checking that only its matrix names N."""
     with open(CI) as f:
         ci = f.read()
     with open(AGENT) as f:
         agent = f.read()
-    job = ci[ci.index("\n  node-mutants-shard:\n"):]
-    job = job[:job.index("\n\n")]
-    n = int(re.search(r"name: node mutants \(shard \$\{\{ matrix.shard \}\} of (\d+)\)", job).group(1))
-    limit = int(re.search(r"timeout-minutes: (\d+)", job).group(1))
-    matrix = [int(x) for x in re.search(r"shard: \[([0-9, ]+)\]", job).group(1).split(",")]
-    check(matrix == list(range(n)), "ci.yml: the matrix is shards 0 to %d" % (n - 1))
-    check(re.findall(r"--shard \$\{\{ matrix.shard \}\}/(\d+)", job) == [str(n)], "ci.yml: --shard I/%d" % n)
-    agg = ci[ci.index("\n  node-mutants:\n"):]
-    agg = agg[:agg.index("\n\n")]
-    check(re.findall(r'\[ "\$#" = (\d+) \]', agg) == [str(n)] and "want %d\"" % n in agg,
-          "ci.yml: the job \"node mutants\" wants %d manifests" % n)
-    check(re.search(r'"node mutants \(shard %d of (\d+)\)" % i, "node-mutants", shard="%d/(\d+)" % i\) '
-                    r'for i in range\((\d+)\)', agent).groups() == (str(n),) * 3,
-          "agent-run.yml: the heavy suite runs %d node mutant shards" % n)
+    n, limit = mn.ci_shards(CI)
+    job = job_block(ci, "node-mutants-shard")
+    check("name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})" in job,
+          "ci.yml: the shards' name takes N from strategy.job-total")
+    check(job.count("--shard ") == 1 and "--shard ${{ matrix.shard }}/${{ strategy.job-total }} " in job,
+          "ci.yml: --shard takes N from strategy.job-total")
+    check(len(re.findall(r"shard: \[", job)) == 1, "ci.yml: one matrix line, shards 0 to %d" % (n - 1))
+    agg = job_block(ci, "node-mutants")
+    check(not re.search(r'"\$#" *(=|-eq) *\d', agg) and not re.search(r"want \d+", agg)
+          and ".github/workflows/ci.yml" in agg and "tools/mutate-node.py --check-manifests . " in agg,
+          "ci.yml: \"node mutants\" writes no count; --check-manifests reads the matrix (ci.yml checked out)")
+    node_lines = [x for x in agent.split("\n") if "node-mutants" in x or "node mutants" in x]
+    check(not any(re.search(r"of \d|/\d+\b|range\(\d", x) for x in node_lines),
+          "agent-run.yml: no node mutant shard count written")
+    got, code = agent_count(agent, ci)
+    check(got == n and "node-mutants-shard" in code and "range(nn)" in code,
+          "agent-run.yml: the heavy suite reads %d node mutant shards from ci.yml's matrix (%s)" % (n, got))
     return n, limit
 
 
@@ -121,8 +155,67 @@ def test_committed_weights():
         N, " ".join("%.1f" % (t / 60) for t in load), len(unweighed), default))
     worst = max(load) / 60 * SLOW + SETUP
     print("     the fullest shard on the slowest runner seen: %.1f minutes, limit %d" % (worst, LIMIT))
-    check(worst <= BUDGET * LIMIT, "the committed weights: no shard of %d above %d%% of its %d minutes (%.1f)" % (
+    ok = worst <= BUDGET * LIMIT
+    check(ok, "the committed weights: no shard of %d above %d%% of its %d minutes (%.1f)" % (
         N, BUDGET * 100, LIMIT, worst))
+    if not ok:
+        _, need, _ = mn.plan(MUTANTS, N, LIMIT, weights, default)
+        print("     TO FIX: run `python3 -I tools/mutate-node.py --plan`; it names the shard count to set (%d now).\n"
+              "     Set it in the matrix of node-mutants-shard in .github/workflows/ci.yml (shard: [0, ..., %d]),\n"
+              "     the one place the count is written. Or, if the mutants' measured times changed, refresh the\n"
+              "     weights from a green merge-queue run: python3 -I tools/node-mutant-weights.py --run RUN_ID --prune.\n"
+              "     Either is a CI gating change: say so in the pull request and ask for a CI-change review." % (
+                  need, need - 1))
+
+
+def test_new_mutants():
+    with open(mn.WEIGHTS) as f:
+        raw = json.load(f)
+    weights, default = ts.load_weights(mn.WEIGHTS)
+    v = sorted(weights.values())
+    check(raw["default_s"] == "p95" and default == ts.percentile(v, 95)
+          and sum(1 for x in v if x <= default) >= 0.95 * len(v) and sum(1 for x in v if x < default) < 0.95 * len(v),
+          "default_s \"p95\": a new mutant counts as %ss, the 95th percentile of %d weights" % (default, len(v)))
+    check(ts.percentile([5, 1, 3, 2, 4], 50) == 3 and ts.percentile([5, 1, 3, 2, 4], 100) == 5
+          and ts.percentile([5, 1, 3, 2, 4], 1) == 1, "percentile by nearest rank")
+    with tempfile.TemporaryDirectory() as tmp:
+        for bad in ("p0", "p101", "95", "p9x", True, 0, -1):
+            path = os.path.join(tmp, "w.json")
+            with open(path, "w") as f:
+                json.dump({"default_s": bad, "tests": {"a": 1}}, f)
+            try:
+                ts.load_weights(path)
+                check(False, "default_s %r is refused" % (bad,))
+            except ValueError:
+                check(True, "default_s %r is refused" % (bad,))
+        with open(path, "w") as f:
+            json.dump({"default_s": "p95", "tests": {}}, f)
+        try:
+            ts.load_weights(path)
+            check(False, "a percentile of no weights is refused")
+        except ValueError:
+            check(True, "a percentile of no weights is refused")
+    added = [("new-%03d" % i, "core/node/route.c", "x", "y", 0) for i in range(120)]
+    more = MUTANTS + added
+    parts = [mn.pick(more, k, N, weights, default)[0] for k in range(N)]
+    flat = [m[0] for p in parts for m in p]
+    check(sorted(flat) == sorted(m[0] for m in more) and len(flat) == len(set(flat)),
+          "%d shards: the list and 120 unweighed mutants, each in exactly one shard" % N)
+    _, load = mn.pick(more, 0, N, weights, default)
+    _, base = mn.pick(MUTANTS, 0, N, weights, default)
+    check(abs(sum(load) - sum(base) - 120 * default) < 1e-6,
+          "the 120 new mutants count %ss each (%.1f more minutes)" % (default, (sum(load) - sum(base)) / 60))
+    text, need, worst = mn.plan(MUTANTS, N, LIMIT, weights, default)
+    fits = [mn.worst_minutes(ts.split(NAMES, k, weights, default)[1]) <= mn.TARGET * LIMIT for k in (need - 1, need)]
+    check(fits == [need == 1, True], "plan(): %d is the smallest shard count within %d%% of %d minutes" % (
+        need, mn.TARGET * 100, LIMIT))
+    # Not a gate (the alarm is test 2's): how far CI's count is from the target.
+    print("     CI's %d shards: the worst shard %.1f minutes, %.0f%% of %d (target %d%%, alarm %d%%)" % (
+        N, worst, 100 * worst / LIMIT, LIMIT, mn.TARGET * 100, mn.ALARM * 100))
+    r = subprocess.run([sys.executable, "-I", TOOL, "--plan"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       text=True)
+    check(r.returncode == 0 and "the smallest shard count within 50 %% of the limit: %d" % need in r.stdout
+          and "CI runs %d " % N in r.stdout, "--plan prints the split and the count to set:\n" + r.stdout.strip())
 
 
 def manifests(tmp, parts, selection, n=None):
@@ -155,6 +248,13 @@ def test_manifests():
             check(code == 1 and want in out, what + " fails (%s)" % want)
 
         fails(good[:N - 1], NAMES, "want 0 to %d once each" % (N - 1), "a shard missing")
+        # a run of N-1 shards that agree with each other: CI's matrix says N
+        fewer = [{"assigned": [m[0] for m in mn.pick(MUTANTS, k, N - 1, weights, default)[0]]} for k in range(N - 1)]
+        for f in fewer:
+            f["ran"] = f["assigned"]
+        code, out = check_cli(manifests(tmp, fewer, NAMES, N - 1))
+        check(code == 1 and "want %d (ci.yml's matrix)" % N in out, "a run of %d shards, not ci.yml's %d, fails" % (
+            N - 1, N))
         fails(good + [good[0]], NAMES, "want 0 to %d once each" % (N - 1), "a shard doubled")
         x = shards[1][0]
         twice = [dict(g) for g in good]
@@ -266,6 +366,7 @@ def test_weights_from_run():
 if __name__ == "__main__":
     test_pick()
     test_committed_weights()
+    test_new_mutants()
     test_manifests()
     test_weights_tool()
     test_weights_from_run()

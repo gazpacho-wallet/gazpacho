@@ -3,7 +3,10 @@
 Used by tools/valgrind-tests.py (CI's valgrind shards, items are tests) and
 tools/mutate-node.py (CI's node mutant shards, items are mutants). A weights
 file holds {"default_s": S, "tests": {NAME: seconds}}: each item's measured
-time in CI; an item it does not list counts as default_s.
+time in CI; an item it does not list counts as default_s, a number of
+seconds or "pNN": the NNth percentile (nearest rank) of the file's measured
+weights, computed when the file is read, so a new item is counted
+conservatively without editing the file.
 
 split() deals the items longest first, each to the shard with the least time
 so far (ties: the lower shard, then name order), and raises unless the shards
@@ -12,9 +15,21 @@ same selection. Each job writes a manifest (write_manifest: the selection, its
 shard, the items it was given and the items it ran); check_manifests() passes
 only if one run's manifests have one selection, are shards 0 to N-1 once
 each, each ran what it was given, and between them every selected item ran
-exactly once. Standard library only.
+exactly once. ci_matrix_count() reads a job's shard count from its matrix in
+ci.yml, the one place the count is written. Standard library only.
 """
 import json
+import math
+import re
+
+
+def percentile(values, q):
+    """The qth percentile (0 < q <= 100) of values by nearest rank: the smallest value with at least q % of the
+    values at or below it."""
+    v = sorted(values)
+    if not v or not 0 < q <= 100:
+        raise ValueError("a percentile wants values and 0 < q <= 100")
+    return v[max(0, math.ceil(q / 100.0 * len(v)) - 1)]
 
 
 def load_weights(path):
@@ -22,10 +37,33 @@ def load_weights(path):
         data = json.load(f)
     default = data["default_s"]
     tests = data["tests"]
-    if not isinstance(default, (int, float)) or default <= 0 or not all(
-            isinstance(v, (int, float)) and v >= 0 for v in tests.values()):
-        raise ValueError("%s: default_s must be > 0 and every weight >= 0" % path)
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in tests.values()):
+        raise ValueError("%s: every weight must be >= 0" % path)
+    if isinstance(default, str):
+        m = re.fullmatch(r"p(\d{1,3})", default)
+        if not m or not 0 < int(m.group(1)) <= 100 or not tests:
+            raise ValueError("%s: default_s must be seconds or \"pNN\" (a percentile of the weights)" % path)
+        default = percentile(tests.values(), int(m.group(1)))
+    if isinstance(default, bool) or not isinstance(default, (int, float)) or default <= 0:
+        raise ValueError("%s: default_s must be > 0" % path)
     return tests, default
+
+
+def ci_matrix_count(ci_text, job):
+    """The shard count of ci.yml's job JOB: the length of its matrix "shard: [0, 1, ..., N-1]", the one place
+    the count is written (the job's name and --shard take it from strategy.job-total)."""
+    m = re.search(r"\n  %s:\n" % re.escape(job), ci_text)
+    if not m:
+        raise ValueError("ci.yml has no job %s" % job)
+    end = re.search(r"\n  [A-Za-z0-9_-]+:\n", ci_text[m.end():])
+    block = ci_text[m.end():m.end() + end.start()] if end else ci_text[m.end():]
+    found = re.findall(r"\n        shard: \[([0-9, ]*)\]", block)
+    if len(found) != 1:
+        raise ValueError("ci.yml job %s: want one matrix line \"shard: [0, ..., N-1]\", found %d" % (job, len(found)))
+    shards = [int(x) for x in found[0].split(",") if x.strip()]
+    if not shards or shards != list(range(len(shards))):
+        raise ValueError("ci.yml job %s: the matrix %s is not 0 to N-1" % (job, shards))
+    return len(shards)
 
 
 def split(names, n, weights, default):
@@ -52,9 +90,10 @@ def write_manifest(path, shard, n, selection, assigned, ran):
                    "ran": sorted(ran)}, f, indent=1)
 
 
-def check_manifests(paths, what="the valgrind shards", item="test", expect=None):
+def check_manifests(paths, what="the valgrind shards", item="test", expect=None, shards=None):
     """CI's proof across the shard jobs: one run's manifests cover the selection exactly once.
-    expect: if given, the selection must be exactly these names (the full list, read apart)."""
+    expect: if given, the selection must be exactly these names (the full list, read apart).
+    shards: if given, the run must have exactly this many shards (CI's count, read apart)."""
     ms = []
     for path in paths:
         with open(path) as f:
@@ -64,6 +103,8 @@ def check_manifests(paths, what="the valgrind shards", item="test", expect=None)
         return 1
     n, selection = ms[0]["n"], ms[0]["selection"]
     errors = []
+    if shards is not None and (n != shards or len(ms) != shards):
+        errors.append("%d manifests of %d shards, want %d (ci.yml's matrix)" % (len(ms), n, shards))
     if sorted(m["shard"] for m in ms) != list(range(n)):
         errors.append("shards %s, want 0 to %d once each" % (sorted(m["shard"] for m in ms), n - 1))
     for m in ms:

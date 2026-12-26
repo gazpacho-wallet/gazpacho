@@ -55,6 +55,19 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_electrum_servers": {
+   "command": [
+    "${BUILD}/ports/chain/electrum/chain_test_electrum",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 300.0,
+    "WORKING_DIRECTORY": "${BUILD}/ports/chain/electrum"
+   }
+  },
   "hostile_feemarket": {
    "command": [
     "${PYTHON}",
