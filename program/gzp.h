@@ -58,6 +58,12 @@ typedef struct {
     /* --bitcoind-datadir: the Bitcoin Core data folder an own node's cookie or password file may be in (with
      * ~/.bitcoin and the wallet's chain-credentials folder; chain_source.h gz_source_check_credentials) */
     const char *bitcoind_datadir;
+    /* discovery (disc.h): hosts a member polls, "<key>@<address>:<port>";
+     * chosen: given with --disc-host (the person's), 0: the test build's
+     * stand-in for the built-in list (--test-disc-builtin) */
+    const char *disc_hosts[16];
+    uint8_t disc_chosen[16];
+    int n_disc_hosts;
     int check_chain;               /* --check-chain: the start-up chain check, read-only, then stop */
     /* transport (peers.h) */
     int handshake_ms, recv_ms, send_ms, ping_ms, pong_ms, reconnect_ms;

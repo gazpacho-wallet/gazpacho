@@ -901,9 +901,12 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32]);
  * keeps the tick running, for good). */
 void gz_sign_forget_kept_unless(gz_sign_t *e, int (*keep)(void *ctx, const uint8_t scope[32]), void *ctx);
 
-/* 1 if this engine holds any round under `scope` (in full or compactly, or
- * an exposure entry's round): round kinds under it route here
- * (composite-node.md section 4). */
+/* 1 if this engine holds a round under `scope` in a slot (any state but Free)
+ * or a host's kept round of it: round kinds under it route here
+ * (composite-node.md section 4). An exposure entry alone does not count:
+ * the engine answers only rounds it holds (member_message finds the round
+ * in a slot, host_message a slot or a kept round), so a message for a round
+ * that left memory would be dropped by the engine anyway. */
 int gz_sign_holds_scope(const gz_sign_t *e, const uint8_t scope[32]);
 
 /* Whether a partial signature of this party may be out for a round of lobby

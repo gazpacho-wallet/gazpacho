@@ -1,0 +1,4 @@
+{
+ "about": "Tests allowed above 80 % of their own limit in one CI run (tools/check-test-times.py). Each entry: {\"test\": NAME, \"configs\": [\"gcc-off\", ...] or [\"*\"], \"reason\": why it cannot be split or its limit raised with a measurement, \"date\": \"YYYY-MM-DD\" granted, \"max_share\": the most of its limit it may take (above 0.80, at most 1.0)}. An excepted test is still reported in every run. Added only in a reviewed pull request; empty since the check began (2026-12-25).",
+ "exceptions": []
+}

@@ -143,6 +143,7 @@ const char *gz_chainw_kind_name(gz_chainw_kind k) {
     case GZ_CHAINW_TIP_SYNCED: return "tip-synced";
     case GZ_CHAINW_WATCH_FAILED: return "watch-failed";
     case GZ_CHAINW_WATCH_PENDING: return "watch-pending";
+    case GZ_CHAINW_COIN: return "coin";
     case GZ_CHAINW_SPEND_ONE_SOURCE: return "spend-one-source";
   }
   return "unknown";

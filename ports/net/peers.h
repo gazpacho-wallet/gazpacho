@@ -60,6 +60,19 @@ typedef struct {
      * transport's own sites (the five sending sites and on_message's cases)
      * and for a factory message received and not delivered. Never the
      * message bytes: its type, size and msg_digest only. */
+    /* Discovery (spec/discovery.md 3 and 6.3), both off by default:
+     * init_features is the feature field our init sends (big-endian, at most
+     * GZ_LN_FEATURES_MAX bytes; length 0 sends none), so the program can set
+     * bit 449. With disc_kinds on, the design-C kinds are delivered: 129 and
+     * 133 on accepted connections, 131 and 135 on ours, and only from a peer
+     * whose init set bit 449. Every other kind from 128 to 159, and these
+     * kinds from a peer without the bit or sent the wrong way, stay ignored
+     * as before (messages.md 4.1). A delivered discovery message is counted
+     * with the ignored ones (max_ignored), so a flood still closes the
+     * connection; its scope and records are the program's to check. */
+    uint8_t init_features[64];
+    size_t init_features_len;
+    int disc_kinds;
     void (*on_wire)(void *ctx, const struct gz_peer_frame *f);
     void (*on_own)(void *ctx, const struct gz_peer_frame *f);
     void *frame_ctx;
@@ -135,6 +148,12 @@ typedef struct {
     int outbound;             /* 1: we connected (we are the member); 0: we accepted (the host) */
     int have_node_id;         /* the handshake proved the peer's key (always, for outbound: the pin) */
     uint8_t node_id[33];
+    /* CONNECTED and MESSAGE: the peer's init set bit 449 (discovery); and,
+     * for an accepted connection, its address group (gz_peers_address_group:
+     * 4 or 8 bytes, 0 for another family) */
+    int peer_disc;
+    uint8_t group[16];
+    size_t group_len;
     /* GZ_PEER_EV_MESSAGE */
     uint16_t kind;
     uint8_t scope[32];

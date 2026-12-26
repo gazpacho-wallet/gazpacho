@@ -196,6 +196,10 @@ typedef struct {
     /* After a swap of sources: the new set (main.c moves the wallet scan to it; rev415b M-1). */
     void (*on_swap)(void *ctx, const gz_source_spec *src, size_t n);
     void *on_swap_ctx;
+    /* Discovery's coin answers (gzp_chain_coin): called from gzp_chain_take
+     * on the loop's thread; NULL: dropped. */
+    void (*coin_answer)(void *ctx, const gz_chainw_event *ev);
+    void *coin_ctx;
 } gzp_chain_t;
 
 /* What a source of this kind may be believed for alone, the other operators absent (gz_multi_config.alone): the
@@ -311,6 +315,13 @@ uint8_t gzp_refusal_class(const char *why);
  * failed" whenever a transaction fails, the reason only in each one's own
  * error. Both of the package's results carry this class. */
 uint8_t gzp_package_class(const char *parent, const char *child, const char *msg);
+
+/* A one-shot coin lookup for discovery (review of #404): handed to the
+ * worker (gz_chainw_coin), never asked on the loop. Its answer comes back
+ * through gzp_chain_take, which passes it to c->coin_answer (and never to the
+ * node). 0: asked; -1: not asked (no chain, or GZ_CHAINW_MAX_COINS lookups
+ * waiting), ask again later. */
+int gzp_chain_coin(gzp_chain_t *c, uint64_t id, const uint8_t txid[32], uint32_t vout);
 
 /* Read-only: the unspent outputs paying `script`, written to the output
  * (--check-chain). Through the lookup client, so it may run while the worker

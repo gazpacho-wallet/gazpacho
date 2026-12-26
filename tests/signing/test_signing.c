@@ -2,7 +2,10 @@
  *
  * usage: test_signing [SECTION] [quick|tiny]
  *   SECTION   run one section only (blocks, decoders, golden, model, faults,
- *             honest, t1, crashes, restores); CTest registers each on its own
+ *             honest, t1, crashes, restores, errors, g1, g2; port with the
+ *             signer port), or one half of a long one (model-1, model-2,
+ *             errors-1, errors-2); CTest registers each on its own, the long
+ *             ones as their two halves
  *   quick     a smaller set (for mutants)
  *   tiny      smaller still, every section's paths kept (for valgrind)
  *
@@ -1131,17 +1134,25 @@ static void test_golden(int print)
 
 /* ---- 8. the independent model on random sequences ---- */
 
-static void test_model(int runs)
+/* The model's runs `from` to `to` - 1 (seeds from + 1 to to), every check of a whole run made over those runs
+ * alone: the sections "model-1" and "model-2" (the first and the second half, one CTest entry each, as
+ * "errors") each hold them, so the halves together are at least as strict as "model" in one piece. */
+static void test_model_range(int from, int to)
 {
     model_stats_t st;
     memset(&st, 0, sizeof st);
-    for (int k = 0; k < runs; k++) CHECK(model_run((uint64_t)k + 1, &st));
+    for (int k = from; k < to; k++) CHECK(model_run((uint64_t)k + 1, &st));
     printf("  model: %llu runs, %llu events, %llu restarts, %llu replays, %llu duplicates, %llu drops; %llu completed, %llu ran out of attempts; %llu checks, %llu violations\n",
            (unsigned long long)st.runs, (unsigned long long)st.events, (unsigned long long)st.restarts, (unsigned long long)st.replays,
            (unsigned long long)st.dups, (unsigned long long)st.drops, (unsigned long long)st.done, (unsigned long long)st.exhausted,
            (unsigned long long)st.checks, (unsigned long long)st.violations);
     CHECK(st.violations == 0 && st.restarts > 0 && st.replays > 0 && st.dups > 0 && st.drops > 0);
     CHECK(st.done >= st.runs * 9 / 10);
+}
+
+static void test_model(int runs)
+{
+    test_model_range(0, runs);
 }
 
 /* ---- seeds for fuzz_signing_replay: real journals, in its input form ---- */
@@ -4095,6 +4106,38 @@ static void test_g2_not_held(void)
     h_free(&h);
 }
 
+/* The held hook may add up to GZ_SIGN_MAX_HELD_RECS records to the ack's batch (RULE:D2_ACK_HELD): member 2's
+ * hook fills it exactly (its payouts_held and bundle_written, then records of a test area as padding), and
+ * member 2 acks as the others do, every record in round_completed's batch. */
+#define G2_PAD_TYPE 0x00ff0001u
+static uint8_t g2_pad[2];
+static size_t g2_held_full(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap)
+{
+    size_t n = d2w_held(b, g, r, recs, cap);
+    if (g != 2 || n == 0) return n;
+    for (; n < cap; n++) { recs[n].type = G2_PAD_TYPE; recs[n].bytes.data = g2_pad; recs[n].bytes.len = sizeof g2_pad; }
+    return n;
+}
+static void test_g2_held_full(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    uint64_t b_done = 0, b_pad = 0;
+    d2w_init(&h, 4);
+    g2_reset();
+    h.watch = g2_watch;
+    h.builder.held_hook = g2_held_full;
+    CHECK(h_begin(&h, 1, 4, 0) == GZ_OK);
+    const gz_sign_round_t *hr = h_newest(&h, 0);
+    if (!hr) { CHECK(0); h_free(&h); return; }
+    memcpy(id, hr->id, 32);
+    h_flush(&h, 100000);
+    for (uint32_t g = 1; g <= 4; g++) g2_check_acked(&h, g, id);    /* the bound is inclusive: GZ_SIGN_MAX_HELD_RECS records are taken */
+    CHECK(g2_count(&h, 2, G2_PAD_TYPE, &b_pad) == GZ_SIGN_MAX_HELD_RECS - 2);
+    CHECK(g2_count(&h, 2, GZ_SIGN_REC_ROUND_COMPLETED, &b_done) == 1 && b_pad == b_done);
+    h_free(&h);
+}
+
 /* The host's release order: with member 2's commitment 0 not stored, the host holds every partial signature
  * and releases nothing (no tier result, no round_complete; no member holds a final signature). Stored
  * (gz_sign_commit0_stored, or found at the next tick), the tier is released and every member acks. Never
@@ -4368,6 +4411,59 @@ static void test_port_faults(void)
 }
 #endif
 
+/* The errors section in two parts, one CTest entry each (signing_errors_1, signing_errors_2): every test but
+ * the last, then test_many_rounds alone, which is nearly all of the section's time (128 of 133 s natively,
+ * 2026-12-25) and one sequential run of 1,000 rounds in one harness, so it cannot be split further; CMake
+ * gives it its own limit beside its measurement. "errors" (and no argument) runs both, in this order. */
+static void errors_1(void)
+{
+    test_reason_registry();
+    test_errors();
+    test_eviction_order();
+    test_restart_keeps_unfinished();
+    test_handoff_calls();
+    test_key_gone_mid_round();
+    test_abort_blame();
+    test_result_foreign_item();
+    test_proposal_scope();
+    test_blame_across_attempts();
+    test_deadline_abort();
+    test_proposal_too_long();
+    test_ack_signature();
+    test_acked_attempt_abandoned();
+    test_h11_member();
+    test_h11_unfinished();
+    test_h11_unparsable_inputs();
+    test_other_tree_on_unresolved();
+    test_released();
+    test_host_abort_after_partials();
+    test_message_scope();
+    test_early_partials();
+    test_bad_ack_rate();
+    test_revived_round_funding();
+    test_revived_ack_route();
+    test_rebuilt_then_signed_ack();
+    test_h11_same_tx();
+    test_h11_same_tx_unresolved();
+    test_h11_at_signing();
+    test_ack_depth_saved();
+    test_h11_shared_input_settled();
+    test_archive_past_max();
+    test_h11_archived();
+    test_drop_scope_keeps_state();
+    test_funding_inputs_cap();
+    test_no_attempt_after_abandoned();
+    test_watch_budget_place();
+    test_ack_depth_field();
+    test_partials_missing();
+    test_sets_saved();
+}
+
+static void errors_2(void)
+{
+    test_many_rounds(g_quick ? 60 : 1000);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
@@ -4382,12 +4478,18 @@ int main(int argc, char **argv)
     int stop = getenv("GZ_STOP_ON_FAIL") != NULL;          /* for mutation runs: stop at the first failing section */
 #define SECTION(name, call) \
     do { if (!*only || !strcmp(only, name)) call; if ((g_quick || stop) && check_failures) return check_done(); } while (0)
+    /* a part of a section, run only when named ("model-1"): the section's own name and no argument run it whole */
+#define PART(name, call) \
+    do { if (!strcmp(only, name)) call; if ((g_quick || stop) && check_failures) return check_done(); } while (0)
     if (!strcmp(only, "known")) { test_definitions(1); return 0; }
     if (!strcmp(only, "golden-print")) { test_golden(1); return check_done(); }
     SECTION("blocks", (test_blocks(), test_import_agrees(), test_definitions(0)));
     SECTION("decoders", (test_sha256(), test_tx_reader(), test_decoder()));
     SECTION("golden", test_golden(0));
-    SECTION("model", test_model(g_quick > 1 ? 4 : g_quick ? 20 : 120));
+    int model_runs = g_quick > 1 ? 4 : g_quick ? 20 : 120;
+    SECTION("model", test_model(model_runs));
+    PART("model-1", test_model_range(0, model_runs / 2));
+    PART("model-2", test_model_range(model_runs / 2, model_runs));
     SECTION("faults", test_faults());
     unsigned long hook0 = W_KEY_HOOK_CALLS;
     SECTION("honest", test_honest());
@@ -4398,16 +4500,16 @@ int main(int argc, char **argv)
     unsigned long hook_crashes = W_KEY_HOOK_CALLS - hook0, hook_port = 0;
     SECTION("restores", test_restores());
     SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused(), test_g1_reserve_refused()));
-    SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_host_release_order(),
+    SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_held_full(), test_g2_host_release_order(),
                    test_g2_member_release_order()));
 #ifdef W_SIGNER_PORT
     hook0 = W_KEY_HOOK_CALLS;
     SECTION("port", (test_port_init(), test_port_honest(), test_port_refused(), test_port_faults(), test_port_own_key()));
     hook_port = W_KEY_HOOK_CALLS - hook0;
 #endif
-    SECTION("errors", (test_reason_registry(), test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
-                       test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_revived_ack_route(), test_rebuilt_then_signed_ack(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_sets_saved(), test_many_rounds(g_quick ? 60 : 1000)));
+    SECTION("errors", (errors_1(), errors_2()));
+    PART("errors-1", errors_1());
+    PART("errors-2", errors_2());
 #ifdef W_ROUTE
     /* Routing by purpose: every round of these sections is a creation round, so with the key hook set
      * beside the port it signs through the port (signing.h, close_on_keys). The one exception is the ack of
@@ -4436,7 +4538,9 @@ int main(int argc, char **argv)
         CHECK(h_x_passed[0] == h_x_release[0] && h_x_passed[1] == h_x_release[1]);
         if (!strcmp(only, "honest") || !strcmp(only, "t1") || !strcmp(only, "golden"))
             CHECK(h_x_release[0] > 0 && h_x_release[1] > 0);
-        if (!strcmp(only, "errors")) CHECK(h_x_refused > 0 && h_x_resend > 0);
+        /* the halves of "errors": its resends are all in the first (2026-12-25: 213 refusals and 22 resends
+         * there; test_many_rounds, the second, refuses one known round and resends nothing) */
+        if (!strcmp(only, "errors") || !strcmp(only, "errors-1")) CHECK(h_x_refused > 0 && h_x_resend > 0);
     }
     if (g_ctx) secp256k1_context_destroy(g_ctx);
     return check_done();

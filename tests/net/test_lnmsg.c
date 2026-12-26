@@ -31,7 +31,7 @@ int main(void)
     CHECK(unhex("6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000", other, 32) == 32 &&
           memcmp(other, GZ_LN_CHAIN_MAINNET, 32) == 0);
     CHECK(gz_ln_init_write(GZ_LN_CHAIN_SIGNET, out, sizeof out, &n) == 0 && n == 40);
-    CHECK(unhex(INIT_HEX, m, sizeof m) == 40 && memcmp(out, m, 40) == 0);
+    CHECK(unhex(INIT_HEX, m, sizeof m) == 40 && memcmp(out, m, 40) == 0);   /* Kills ln-init-tlv-networks-type. */
     CHECK(gz_ln_init_write(GZ_LN_CHAIN_SIGNET, out, 39, &n) != 0);
     CHECK(gz_ln_init_check(out, 40, GZ_LN_CHAIN_SIGNET) == GZ_LN_OK);
     /* Another chain; two chains; none; networks missing. */

@@ -51,7 +51,8 @@ def commands(build):
 
 
 # The signing sections with a "tiny" set, and the programs that run them (tests/signing/test_signing.c).
-TINY_SECTIONS = ("blocks", "decoders", "golden", "model", "faults", "honest", "t1", "crashes", "restores", "errors")
+TINY_SECTIONS = ("blocks", "decoders", "golden", "model", "model-1", "model-2", "faults", "honest", "t1", "crashes",
+                 "restores", "errors", "errors-1", "errors-2")
 SIGNING_PROGRAMS = ("test_signing", "test_signing_port", "test_signing_route")
 
 
@@ -79,17 +80,18 @@ ARGS = [
     "chain_fuzz_parse=20000", "chain_fuzz_watch=1500",
     "journal_fuzz_sealed=300", "storage_fuzz_sc_counter=2000",
     "signing_blocks=blocks tiny", "signing_decoders=decoders tiny",
-    "signing_golden=golden tiny", "signing_model=model tiny",
+    "signing_golden=golden tiny", "signing_model_1=model-1 tiny", "signing_model_2=model-2 tiny",
     "signing_faults=faults tiny", "signing_honest=honest tiny",
     "signing_t1=t1 tiny", "signing_crashes=crashes tiny",
-    "signing_restores=restores tiny", "signing_errors=errors tiny",
+    "signing_restores=restores tiny", "signing_errors_1=errors-1 tiny", "signing_errors_2=errors-2 tiny",
     "signing_fuzz=1000 2",
     "signing_fuzz_replay=1000",
 ] + [
     # The same sections and fuzzer on the engine's signer port and with routing by purpose (test_signing_port,
     # test_signing_route, fuzz_signing_port): the same shorter cases as the key hook's runs above.
-    "signing_%s_%s=%s tiny" % (build, s, s) for build in ("port", "route")
-    for s in ("blocks", "decoders", "golden", "model", "faults", "honest", "t1", "crashes", "restores", "errors")
+    "signing_%s_%s=%s tiny" % (build, s.replace("-", "_"), s) for build in ("port", "route")
+    for s in ("blocks", "decoders", "golden", "model-1", "model-2", "faults", "honest", "t1", "crashes", "restores",
+              "errors-1", "errors-2")
 ] + [
     "signing_fuzz_port=1000 2",
 ] + [

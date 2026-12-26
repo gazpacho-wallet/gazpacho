@@ -33,9 +33,20 @@ typedef enum {
     GZ_LN_NETWORK           /* init: networks missing, or not exactly our chain */
 } gz_ln_err_t;
 
+/* The longest feature field an init of ours carries. */
+#define GZ_LN_FEATURES_MAX 64u
+
 /* init with no feature bits set (a build without discovery sets none,
  * messages.md section 2) and networks = [chain]. */
 int gz_ln_init_write(const uint8_t chain[32], uint8_t *out, size_t out_cap, size_t *out_len);
+/* The same with `features` (big-endian, flen bytes, at most
+ * GZ_LN_FEATURES_MAX) in its features field: discovery's bit 449
+ * (spec/discovery.md 3). 1 if it does not fit. */
+int gz_ln_init_write_features(const uint8_t chain[32], const uint8_t *features, size_t flen, uint8_t *out,
+                              size_t out_cap, size_t *out_len);
+/* 1 if an init (type included) sets `bit` in either of its feature fields;
+ * 0 otherwise or if it does not parse. Read after gz_ln_init_check. */
+int gz_ln_init_has_bit(const uint8_t *msg, size_t len, unsigned bit);
 /* A received init (type included): features must hold no even bit (this
  * program knows no feature), and networks must be exactly [chain]. */
 gz_ln_err_t gz_ln_init_check(const uint8_t *msg, size_t len, const uint8_t chain[32]);

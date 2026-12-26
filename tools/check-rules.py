@@ -65,12 +65,24 @@ def ctest_names(root):
             names.update(re.findall(r"gz_add_[a-z_]*test\(\s*([A-Za-z0-9_\-]+)", t))
             # per-module wrappers: gz_tree_test(checks) registers tree_checks
             names.update(a + "_" + b for a, b in re.findall(r"\bgz_([a-z]+)_test\(\s*([A-Za-z0-9_]+)", t))
-            # foreach(v a b c) ... add_test(NAME x_${v}_y ...) ... endforeach()
+            # set(LIST a b c), read by foreach(v ${LIST})
+            lists = {k: v.split() for k, v in re.findall(r"\bset\(\s*([A-Za-z_][A-Za-z0-9_]*)\s+([^)$\"]*)\)", t)}
+            # foreach(v a b c) ... add_test(NAME x_${v}_y ...) ... endforeach(), and a name made from v by
+            # string(REPLACE "-" "_" tname "${v}") in the loop (CMakeLists.txt's signing sections)
             for var, items, body in re.findall(r"\bforeach\(\s*([A-Za-z_][A-Za-z0-9_]*)\s+([^)]*)\)(.*?)\bendforeach\(",
                                                t, re.S):
-                for tmpl in re.findall(r"add_test\(\s*NAME\s+([A-Za-z0-9_\-]*\$\{%s\}[A-Za-z0-9_\-]*)" % var, body):
-                    names.update(tmpl.replace("${%s}" % var, it) for it in items.split()
-                                 if re.fullmatch(r"[A-Za-z0-9_\-]+", it))
+                its = []
+                for it in items.split():
+                    lm = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", it)
+                    its += lists.get(lm.group(1), []) if lm else [it]
+                its = [it for it in its if re.fullmatch(r"[A-Za-z0-9_\-]+", it)]
+                forms = {var: lambda s: s}
+                for a, b, dv in re.findall(r"string\(\s*REPLACE\s+\"([^\"]*)\"\s+\"([^\"]*)\"\s+([A-Za-z_][A-Za-z0-9_]*)"
+                                           r"\s+\"\$\{%s\}\"\s*\)" % var, body):
+                    forms[dv] = (lambda a, b: lambda s: s.replace(a, b))(a, b)
+                for v, fn in forms.items():
+                    for tmpl in re.findall(r"add_test\(\s*NAME\s+([A-Za-z0-9_\-]*\$\{%s\}[A-Za-z0-9_\-]*)" % v, body):
+                        names.update(tmpl.replace("${%s}" % v, fn(it)) for it in its)
     return names
 
 
@@ -287,6 +299,17 @@ def self_test():
         with open(os.path.join(d, "spec", SCRATCH), "w") as f:
             f.write("# A\n")
         expect("reach naming no test", run(d, None, False, True), "not a ctest name")
+        # names a loop makes from a set() list and string(REPLACE) (the signing sections' halves)
+        cml = ('set(SECS a-1 b)\nforeach(s ${SECS} c)\n  string(REPLACE "-" "_" tn "${s}")\n'
+               '  add_test(NAME u_${tn}_x COMMAND t ${s})\nendforeach()\n')
+        sub = os.path.join(d, "sub")
+        os.makedirs(sub, exist_ok=True)
+        with open(os.path.join(sub, "CMakeLists.txt"), "w") as f:
+            f.write(cml)
+        got = ctest_names(d)
+        if not {"u_a_1_x", "u_b_x", "u_c_x"} <= got or "u_a-1_x" in got:
+            failures += 1
+            print("self-test FAIL: loop names from set() and string(REPLACE): %r" % sorted(got))
     print("check-rules self-test: %s" % ("FAIL" if failures else "PASS"))
     return 1 if failures else 0
 
