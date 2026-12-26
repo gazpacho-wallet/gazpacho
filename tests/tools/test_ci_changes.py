@@ -163,7 +163,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, v, log = run(repo, EVENT="merge_group", BASE=mixed, HEAD_SHA=signer_c)
     check(rc == 0 and v.get("signer_mutants") == "true" and v.get("node_mutants") == "true" and "signer/signer.c" in
           v.get("signer_mutants_why", ""), "command: a signer file runs the signer suites (and the node suite, which links it)")
-    other = commit(repo, {"ports/net/n.c": "int n;\n", "docs/notes/o.md": "o\n"}, "unrelated code")
+    other = commit(repo, {"core/discovery/n.c": "int n;\n", "docs/notes/o.md": "o\n"}, "unrelated code")
     rc, v, log = run(repo, EVENT="merge_group", BASE=signer_c, HEAD_SHA=other)
     check(rc == 0 and v.get("heavy") == "true" and v.get("node_mutants") == "false" and v.get("signer_mutants") == "false"
           and "scope" in v.get("signer_mutants_why", ""), "command: an unrelated code change skips both suites, saying why")
@@ -374,7 +374,13 @@ for p in sorted(cc.TEST_INPUTS):
     o = cc.classify_group([p])
     check(o["heavy"] == "true" and suites([p]) == ("false", "false"),
           f"scope: {p} (read by a ctest, by no mutation tool) runs the heavy tier but no mutation suite")
-for p in ("ports/net/noise.c", "wallet/cli/main.c", "ports/chain/x.c", "ports/storage/journal.c", "tests/web/flows.spec.js",
+# The ports: compiled into gazpacho-test, which the node tool builds for the program test of its lv-glue-*
+# mutants (tools/mutate-node.py PROGRAM; S3-4 fix round 2): since then a change there runs the node suites.
+check(suites(["tests/program/close_request.py"])[0] == "true", "scope: the program test's script runs the node suites")
+for p in ("ports/net/noise.c", "ports/chain/x.c", "ports/storage/journal.c"):
+    check(suites([p, "docs/notes/ci.md"]) == ("true", "false"),
+          f"scope: {p} (in the program the node tool's program test runs) runs the node suites, not the signer's")
+for p in ("core/discovery/x.c", "wallet/cli/main.c", "ports/chain/tests/x.c", "ports/chain/electrum/x.c", "tests/web/flows.spec.js",
           "fuzz/corpus/x", "sim/sim.c", "docs/notes/s2b-measure/model.py"):
     check(suites([p, "docs/notes/ci.md"]) == ("false", "false"), f"scope: unrelated {p} skips both suites")
     check("not in" not in cc.classify_group([p])["signer_mutants_why"]
