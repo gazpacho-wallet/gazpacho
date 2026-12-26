@@ -25,7 +25,10 @@ design. This check makes the marker's form mechanical:
      (docs/notes/d2-open.md 10, revbsb L-4): the member balance stays off
      while core/node/chanpart.c keeps both `cc->design2 = 0` (switch S-B)
      and the channel engine's stand-in stop (switch S-C); B9d removes them
-     and MT-58 in one change. Only live code counts (rev286a L-3): comments
+     and MT-58 in one change. MT-26 (spec/close.md 0; audit of #382, M-3):
+     the cooperative close refuses while the node records a member balance,
+     in core/close/close.c and core/node/closeslot.c, until the close reads
+     the channel and MT-26 goes. Only live code counts (rev286a L-3): comments
      and lines under `#if 0` (or the `#else` of `#if 1`) are not code, and a
      marker moved to another file than its lock names is a finding (move the
      lock with it).
@@ -51,6 +54,16 @@ REF = re.compile(r"`([^`]+)`(?: (\d+(?:\.\d+)*))?")
 LOCKS = [
     ("MT-58", "docs/notes/d2-open.md", "core/node/chanpart.c",
      ("cc->design2 = 0;", "cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;")),
+    # The fail-closed gate before balances (second-opinion audit of #382, M-3; exit audit F-cl-1): while the
+    # Slice 1.5 form of the close (MT-26: b and the quiet state are constants, the close signed outside the
+    # signer) is marked in spec/close.md, the member's two refusals on a recorded balance and the line that
+    # reads the record stay. They go only in the change that removes MT-26 (docs/MILESTONE-PLAN.md 9, the
+    # close gate before balances).
+    ("MT-26", "spec/close.md", "core/close/close.c",
+     ("if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;",
+      "if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);")),
+    ("MT-26", "spec/close.md", "core/node/closeslot.c",
+     ("m->recorded_balance = recorded_balance(c, b);", "return held > state ? held : state;")),
 ]
 
 

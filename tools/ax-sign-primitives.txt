@@ -1,0 +1,243 @@
+# Every name of the crypto libraries (secp256k1-zkp, secp256k1_*; OpenSSL's libcrypto; libsodium) that the tree's
+# own code and the imported library use outside the test-only folders, and every symbol of those libraries that a
+# product object needs, classified (spec/safety-rule.md 3b.1; tools/check-ax-register.py,
+# checks 9 and 10; second-opinion audit of #382, M-1). One per line: `KIND NAME`.
+#   sign   makes a signature, a pre-signature or a partial signature, or turns one into another
+#   nonce  generates a signing nonce: the step that commits the key to a signature
+#   secret arithmetic on a secret key, from which a signature can be made by hand (s = k + e*d): every reference
+#          is pinned by count in tools/ax-signing-reach.txt, in whatever function makes it; it needs no row
+#   other  anything else (types, parsing, verification, public-key arithmetic, hashing, ciphers, random bytes)
+# The check fails on a name of those libraries that is not here, in the source and in the linked objects, so a new call
+# of the library cannot be "not a signature" by default: whoever adds the call classifies it, and a reviewer of
+# this file sees it. A function that references a sign or nonce name is a signing site (3b.1); every caller of
+# one, transitively, is pinned in tools/ax-signing-reach.txt. Names under sign and nonce that nothing uses today
+# are listed so that their first use is a signing site at once.
+
+# signatures
+sign secp256k1_schnorrsig_sign32
+sign secp256k1_schnorrsig_sign_custom
+sign secp256k1_schnorrsig_sign
+sign secp256k1_ecdsa_sign
+sign secp256k1_ecdsa_sign_recoverable
+sign secp256k1_musig_partial_sign
+sign secp256k1_musig_adapt
+sign secp256k1_ecdsa_adaptor_encrypt
+sign secp256k1_ecdsa_adaptor_decrypt
+sign secp256k1_ecdsa_s2c_sign
+sign secp256k1_anti_exfil_sign
+sign secp256k1_schnorr_adaptor_presign
+sign secp256k1_schnorr_adaptor_adapt
+
+# signing nonces
+nonce secp256k1_musig_nonce_gen
+nonce secp256k1_musig_nonce_gen_counter
+
+# everything else the tree uses
+other secp256k1_context
+other secp256k1_context_create
+other secp256k1_context_destroy
+other secp256k1_context_preallocated_create
+other secp256k1_context_preallocated_size
+other secp256k1_context_randomize
+other secp256k1_context_set_illegal_callback
+other secp256k1_context_static
+other secp256k1_ec_pubkey_combine
+other secp256k1_ec_pubkey_create
+other secp256k1_ec_pubkey_parse
+other secp256k1_ec_pubkey_serialize
+other secp256k1_ec_pubkey_tweak_add
+other secp256k1_ec_pubkey_tweak_mul
+secret secp256k1_ec_seckey_tweak_add
+secret secp256k1_ec_seckey_tweak_mul
+other secp256k1_ec_seckey_verify
+secret secp256k1_ecdh
+other secp256k1_ecdsa_recover
+other secp256k1_ecdsa_recoverable_signature
+other secp256k1_ecdsa_recoverable_signature_convert
+other secp256k1_ecdsa_recoverable_signature_parse_compact
+other secp256k1_ecdsa_recoverable_signature_serialize_compact
+other secp256k1_ecdsa_signature
+other secp256k1_ecdsa_verify
+other secp256k1_extrakeys
+other secp256k1_keypair
+other secp256k1_keypair_create
+other secp256k1_keypair_pub
+secret secp256k1_keypair_sec
+other secp256k1_keypair_xonly_pub
+secret secp256k1_keypair_xonly_tweak_add
+other secp256k1_musig
+other secp256k1_musig_aggnonce
+other secp256k1_musig_extract_adaptor
+other secp256k1_musig_keyagg_cache
+other secp256k1_musig_nonce_agg
+other secp256k1_musig_nonce_parity
+other secp256k1_musig_nonce_process
+other secp256k1_musig_partial_sig
+other secp256k1_musig_partial_sig_agg
+other secp256k1_musig_partial_sig_parse
+other secp256k1_musig_partial_sig_serialize
+other secp256k1_musig_partial_sig_verify
+other secp256k1_musig_pubkey_agg
+other secp256k1_musig_pubkey_get
+other secp256k1_musig_pubkey_xonly_tweak_add
+other secp256k1_musig_pubnonce
+other secp256k1_musig_pubnonce_parse
+other secp256k1_musig_pubnonce_serialize
+other secp256k1_musig_session
+other secp256k1_preallocated
+other secp256k1_pubkey
+other secp256k1_recovery
+other secp256k1_schnorrsig
+other secp256k1_schnorrsig_extraparams
+other secp256k1_schnorrsig_verify
+other secp256k1_tagged_sha256
+other secp256k1_xonly_pubkey
+other secp256k1_xonly_pubkey_from_pubkey
+other secp256k1_xonly_pubkey_parse
+other secp256k1_xonly_pubkey_serialize
+other secp256k1_xonly_pubkey_tweak_add
+other secp256k1_xonly_pubkey_tweak_add_check
+
+# secret-key arithmetic nothing uses today: its first use is pinned at once
+secret secp256k1_ec_seckey_negate
+secret secp256k1_ec_privkey_negate
+secret secp256k1_ec_privkey_tweak_add
+secret secp256k1_ec_privkey_tweak_mul
+# the secret nonce's type: a function that names it can keep, copy or reuse one
+secret secp256k1_musig_secnonce
+
+# OpenSSL's libcrypto (fix round 1 of #422, M-3). The tree links libcrypto only (not libssl: it makes no TLS
+# connection, so no handshake signature exists in any program); it uses digests, HMAC, PBKDF2, the ChaCha20-Poly1305
+# cipher and random bytes. Signing names nothing uses today are listed so that a first use is a signing site.
+sign ECDSA_do_sign
+sign ECDSA_do_sign_ex
+sign ECDSA_sign
+sign ECDSA_sign_ex
+sign ED25519_sign
+sign EVP_DigestSign
+sign EVP_DigestSignFinal
+sign EVP_DigestSignInit
+sign EVP_DigestSignInit_ex
+sign EVP_DigestSignUpdate
+sign EVP_PKEY_sign
+sign EVP_PKEY_sign_init
+sign EVP_PKEY_sign_init_ex
+sign EVP_SignFinal
+sign EVP_SignFinal_ex
+sign RSA_sign
+sign DSA_sign
+sign DSA_do_sign
+secret EC_POINT_mul
+secret EC_KEY_set_private_key
+secret BN_mod_mul
+secret BN_mod_add
+other EVP_CIPHER_CTX
+other EVP_CIPHER_CTX_ctrl
+other EVP_CIPHER_CTX_free
+other EVP_CIPHER_CTX_new
+other EVP_CTRL_AEAD_GET_TAG
+other EVP_CTRL_AEAD_SET_IVLEN
+other EVP_CTRL_AEAD_SET_TAG
+other EVP_CipherFinal_ex
+other EVP_CipherInit_ex
+other EVP_CipherUpdate
+other EVP_DecryptFinal_ex
+other EVP_DecryptInit_ex
+other EVP_DecryptUpdate
+other EVP_Digest
+other EVP_DigestFinal_ex
+other EVP_DigestInit_ex
+other EVP_DigestUpdate
+other EVP_EncryptFinal_ex
+other EVP_EncryptInit_ex
+other EVP_EncryptUpdate
+other EVP_MAX_MD_SIZE
+other EVP_MD_CTX
+other EVP_MD_CTX_free
+other EVP_MD_CTX_new
+other EVP_chacha20_poly1305
+other EVP_ripemd160
+other EVP_sha256
+other EVP_sha512
+other HMAC
+other PKCS5_PBKDF2_HMAC
+other RAND_bytes
+other SHA256
+other SHA256_DIGEST_LENGTH
+
+# not of any crypto library: an HTTP parser's error names that share a prefix
+other SSL_CERTIFICATE_ERROR
+other SSL_CERTIFICATE_REQUIRED
+other SSL_HANDSHAKE_FAILED
+
+# libsodium (storage encryption, the tower's blobs): ciphers, hashes, key derivation, X25519 for a diagnostic,
+# memory helpers. Its signing names (Ed25519) are listed though nothing uses them.
+sign crypto_sign
+sign crypto_sign_detached
+sign crypto_sign_ed25519
+sign crypto_sign_ed25519_detached
+sign crypto_sign_final_create
+other crypto_aead_chacha20poly1305_ietf_NPUBBYTES
+other crypto_aead_chacha20poly1305_ietf_decrypt
+other crypto_aead_chacha20poly1305_ietf_encrypt
+other crypto_aead_xchacha20poly1305_ietf_NPUBBYTES
+other crypto_aead_xchacha20poly1305_ietf_decrypt
+other crypto_aead_xchacha20poly1305_ietf_encrypt
+other crypto_auth_hmacsha256
+other crypto_auth_hmacsha256_BYTES
+other crypto_auth_hmacsha256_final
+other crypto_auth_hmacsha256_init
+other crypto_auth_hmacsha256_state
+other crypto_auth_hmacsha256_update
+other crypto_hash_sha256
+other crypto_hash_sha256_BYTES
+other crypto_hash_sha256_final
+other crypto_hash_sha256_init
+other crypto_hash_sha256_state
+other crypto_hash_sha256_update
+other crypto_kdf_hkdf_sha256_KEYBYTES
+other crypto_kdf_hkdf_sha256_expand
+other crypto_kdf_hkdf_sha256_extract
+other crypto_pwhash
+other crypto_pwhash_ALG_ARGON2ID13
+other crypto_pwhash_memlimit_max
+other crypto_scalarmult
+other crypto_scalarmult_base
+other randombytes_buf
+other sodium_base64_VARIANT_ORIGINAL
+other sodium_bin2base64
+other sodium_bin2hex
+other sodium_free
+other sodium_init
+other sodium_malloc
+other sodium_memcmp
+other sodium_memzero
+other sodium_mprotect_noaccess
+other sodium_mprotect_readonly
+other sodium_mprotect_readwrite
+other sodium_version_string
+other EVP_CIPHER
+other EVP_MD
+other CRYPTO_memcmp
+other OPENSSL_cleanse
+
+# OpenSSL names of the Electrum chain source (ports/chain/electrum): big-number arithmetic on block headers'
+# work and targets (public numbers, no key), base64 for a request header, and reading the public key of a server's
+# certificate to pin it (the SERVER's key; the tree holds no TLS key of its own)
+other BN_CTX
+other BN_CTX_free
+other BN_CTX_new
+other BN_add
+other BN_add_word
+other BN_bin2bn
+other BN_cmp
+other BN_div
+other BN_free
+other BN_new
+other BN_set_bit
+other EVP_EncodeBlock
+other OPENSSL_free
+other PEM_read_bio_X509
+other X509_free
+other X509_get_X509_PUBKEY
+other i2d_X509_PUBKEY

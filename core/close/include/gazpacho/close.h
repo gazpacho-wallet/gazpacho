@@ -72,6 +72,8 @@
 #define GZ_CLOSE_A_LATE        6u
 #define GZ_CLOSE_A_BUSY        7u
 #define GZ_CLOSE_A_GATE_FAILED 8u
+#define GZ_CLOSE_A_BALANCE_HELD 9u    /* the member's node records a balance and this build's close does not read it:
+                                         nothing is signed (the fail-closed gate before balances; recorded_balance) */
 
 /* close_cancel's reasons (6.6). */
 #define GZ_CLOSE_C_NOT_READY   1u
@@ -83,7 +85,9 @@
 typedef enum {
     GZ_CCL_NONE = 0, GZ_CCL_1, GZ_CCL_2, GZ_CCL_3, GZ_CCL_4, GZ_CCL_5, GZ_CCL_6, GZ_CCL_7, GZ_CCL_8, GZ_CCL_9,
     GZ_CCL_10, GZ_CCL_11, GZ_CCL_12, GZ_CCL_13, GZ_CCL_14,
-    GZ_CCL_AX   /* spec/safety-rule.md 3b: the register this build compiled does not admit AX-21, the held close */
+    GZ_CCL_AX,  /* spec/safety-rule.md 3b: the register this build compiled does not admit AX-21, the held close */
+    GZ_CCL_BALANCE   /* the fail-closed gate before balances: the node records a balance for this member
+                        (gz_close_member_t.recorded_balance), which the close's constants do not read */
 } gz_cc_t;
 
 /* ---- the transaction (section 3) ---- */
@@ -261,6 +265,16 @@ typedef struct {
     int gate_open;                     /* its signing gate or this factory's close gate */
     /* CCL-7, design 2: the factory failed the zero-balance gate while holding a balance (B-L1) */
     int gate_failed_with_balance;
+    /* The fail-closed gate before balances (second-opinion audit of #382, M-3; of the exit engine, F-cl-1).
+     * The node fills `b`, `channel_quiet`, `interim` and `profile_ok` above with constants (INTERIM, MT-26) and
+     * the close is signed outside the signer, so the balance the node records for this member in this factory is
+     * carried here beside them (with every payment in flight on its channels there, and UINT64_MAX when a saved
+     * channel's record cannot be read), and ANY non-zero value refuses: gz_close_ready answers not ready
+     * (GZ_CLOSE_A_BALANCE_HELD) and gz_close_member_check refuses first (GZ_CCL_BALANCE), also when the close
+     * would pay exactly that amount. Read by the member's checks only. [MILESTONE-ONLY] MT-26: in the real 1.0 the close reads b
+     * and the quiet state from the channel and is signed inside the signer (A1b) with b as guarded data; this
+     * field and its two refusals go only with that change (docs/MILESTONE-PLAN.md 9, M5's close gate). */
+    uint64_t recorded_balance;
     gz_close_verify_fn verify;
     void *verify_ctx;
 } gz_close_member_t;

@@ -1493,6 +1493,13 @@ int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
+/* What stands against a cooperative close of factory `scope` in this member's channels (chanpart.c): in *sat the
+ * amount (0: nothing stands against it), and returned, which of the close's lines says it, the gravest last.
+ * Read by the close's gate before balances (closeslot.c). */
+#define GZ_CHP_CLOSE_BALANCE 0       /* a member balance (or nothing: *sat is 0) */
+#define GZ_CHP_CLOSE_IN_FLIGHT 1     /* a payment on either state or an update outstanding: not quiet */
+#define GZ_CHP_CLOSE_UNREADABLE 2    /* a saved channel whose record cannot be read */
+int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat);
 /* Design 2 (G2), the signing engine's commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, SL2-B9 B9-5): has
  * commitment 0 been stored for round r's channels? Member: its own channel, the one its channel_index
  * reservation of r names, opened at it (state 2) and its commitment 0 complete. Host: every member's (by the
