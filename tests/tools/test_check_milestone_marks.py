@@ -195,25 +195,37 @@ CLOSE26 = "# Close\n\n## 0. Form\n\n" + MARK26 + "\n"
 ROW26 = "| MT-26 | `spec/close.md` section 0 | the Slice 1.5 form |"
 LIB26 = ("    if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;   /* RULE */\n"
          "    if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);\n")
-NODE26 = ("    return held > state ? held : state;\n"
+NODE26 = ("    int why = gz_chp_close_held(c, b->scope, &held);\n"
+          "    return held > state ? held : state;\n"
           "    m->recorded_balance = recorded_balance(c, b);   /* a constant b never meets a real balance */\n")
+PART26 = "        if (!k->active && !k->have_snap) {   /* RULE */\n"
 run("MT-26: the gate before balances held",
-    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26, "core/node/closeslot.c": NODE26},
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26, "core/node/closeslot.c": NODE26,
+     "core/node/chanpart.c": PART26},
     [ROW26], 0, want=("1 marker(s), 0 finding(s)",))
+# review b of #424, L-1: the lock also holds the call that reads the channels and its fail-closed line
+run("MT-26: the channels no longer read",
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26, "core/node/chanpart.c": PART26,
+     "core/node/closeslot.c": NODE26.replace("gz_chp_close_held(c, b->scope, &held);", "0;")},
+    [ROW26], 1, want=("which no longer has 'int why = gz_chp_close_held(c, b->scope, &held);'",))
+run("MT-26: an unreadable channel no longer refuses",
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26, "core/node/closeslot.c": NODE26,
+     "core/node/chanpart.c": PART26.replace("!k->active && !k->have_snap", "0")},
+    [ROW26], 1, want=("MT-26 locks core/node/chanpart.c, which no longer has 'if (!k->active && !k->have_snap) {'",))
 run("MT-26: the refusal at signing removed",
-    {"spec/close.md": CLOSE26, "core/node/closeslot.c": NODE26,
+    {"spec/close.md": CLOSE26, "core/node/closeslot.c": NODE26, "core/node/chanpart.c": PART26,
      "core/close/close.c": LIB26.replace("if (m->recorded_balance != 0) FAIL(", "if (0) FAIL(")},
     [ROW26], 1, want=("MT-26 locks core/close/close.c, which no longer has 'if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE",))
 run("MT-26: the not-ready answer removed",
-    {"spec/close.md": CLOSE26, "core/node/closeslot.c": NODE26,
+    {"spec/close.md": CLOSE26, "core/node/closeslot.c": NODE26, "core/node/chanpart.c": PART26,
      "core/close/close.c": LIB26.replace("    if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;   /* RULE */\n", "")},
     [ROW26], 1, want=("which no longer has 'if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;'",))
 run("MT-26: the view no longer reads the recorded balance",
-    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26,
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26, "core/node/chanpart.c": PART26,
      "core/node/closeslot.c": NODE26.replace("recorded_balance(c, b);", "0;")},
     [ROW26], 1, want=("MT-26 locks core/node/closeslot.c, which no longer has 'm->recorded_balance = recorded_balance(c, b);'",))
 run("MT-26: only one source of the record read",
-    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26,
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26, "core/node/chanpart.c": PART26,
      "core/node/closeslot.c": NODE26.replace("return held > state ? held : state;", "return state;")},
     [ROW26], 1, want=("which no longer has 'return held > state ? held : state;'",))
 run("MT-26: marker and gate removed together",

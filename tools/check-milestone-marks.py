@@ -63,7 +63,11 @@ LOCKS = [
      ("if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;",
       "if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);")),
     ("MT-26", "spec/close.md", "core/node/closeslot.c",
-     ("m->recorded_balance = recorded_balance(c, b);", "return held > state ? held : state;")),
+     ("m->recorded_balance = recorded_balance(c, b);", "return held > state ? held : state;",
+      "int why = gz_chp_close_held(c, b->scope, &held);")),
+    # review b of #424, L-1: the call that reads the channels (in a product build the record's only source) and
+    # the line that fails closed on a channel that cannot be read
+    ("MT-26", "spec/close.md", "core/node/chanpart.c", ("if (!k->active && !k->have_snap) {",)),
 ]
 
 
