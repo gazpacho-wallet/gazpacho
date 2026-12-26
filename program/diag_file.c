@@ -12,6 +12,8 @@
 uint64_t gzpf_us(void)
 {
     GZD_HOOK_OUT(0); /* the forwarders' t0: no clock read when compiled out */
+    if (!gzd_on())
+        return 0; /* nor with the mode off (DG-T6a); gzpf_op reports 0 for a call begun off */
     return gzpd_us(); /* the trace's one clock (diag_exec.c) */
 }
 
@@ -41,10 +43,15 @@ static const struct {
 
 static _Thread_local int next_open = -1;
 
-void gzpf_next_open_class(int cls) { next_open = cls; }
+void gzpf_next_open_class(int cls)
+{
+    GZD_HOOK_SCOPE();
+    next_open = cls;
+}
 
 int gzpf_class_of(const char *path)
 {
+    GZD_HOOK_SCOPE();
     const char *base, *s;
     size_t n;
     if (!path) return GZPF_OTHER;
@@ -83,6 +90,7 @@ void gzpf_fd_set(int fd, int cls)
 }
 int gzpf_fd_class(int fd)
 {
+    GZD_HOOK_SCOPE();
     int v = fd >= 0 && fd < FD_MAX ? atomic_load_explicit(&fd_class[fd], memory_order_relaxed) : 0;
     return v ? v - 1 : GZPF_OTHER;
 }
@@ -151,7 +159,7 @@ void gzpf_op(int table, int call, int cls, long long bytes, int ok, int err, uin
     GZD_HOOK_OUT();
     uint64_t us;
     if (!gzd_on()) return;
-    us = gzpf_us() - t0;
+    us = t0 ? gzpf_us() - t0 : 0; /* 0: the call began with the mode off */
     if (sum.on && ok && table == GZPF_TABLE_JOURNAL && call >= 0 && call < GZPF__CALLS) {
         sum.count[call]++;
         sum.us[call] += us;

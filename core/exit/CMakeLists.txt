@@ -10,7 +10,8 @@
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
-                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c)
+                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
+                     ${GZ_EXIT_DIR}/exit_rules.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -43,6 +44,21 @@ target_link_libraries(test_exit_bundle_off1 PRIVATE gazpacho_exit gazpacho_tree_
 target_compile_definitions(test_exit_bundle_off1 PRIVATE GZ_XB_RULE_OFF=1)
 target_compile_options(test_exit_bundle_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME exit_bundle_off1 COMMAND test_exit_bundle_off1)
+# spec/safety-rule.md 3b and 3b.1 (review b H-1): the distribution (AX-9) at the exit engine's entry points, with
+# the full register (exit_ax) and with the register compiled without AX-5, AX-8 or AX-9, the held set's families
+# (GZ_AX_TEST_DROP, test builds only: ax_drop_exit_5, _8, _9). The register's object comes before the libraries, so gz_ax_admit is the reduced register's.
+add_executable(test_exit_ax ${PROJECT_SOURCE_DIR}/tests/exit/test_ax_exit.c)
+target_link_libraries(test_exit_ax PRIVATE gazpacho_exit)
+target_compile_options(test_exit_ax PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME exit_ax COMMAND test_exit_ax)
+foreach(drop 5 8 9)
+  add_executable(test_exit_ax_drop${drop} ${PROJECT_SOURCE_DIR}/tests/exit/test_ax_exit.c
+                 ${PROJECT_SOURCE_DIR}/core/gazpacho/autospend.c)
+  target_link_libraries(test_exit_ax_drop${drop} PRIVATE gazpacho_exit)
+  target_compile_options(test_exit_ax_drop${drop} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  target_compile_definitions(test_exit_ax_drop${drop} PRIVATE GZ_AX_TEST_DROP=${drop})
+  add_test(NAME ax_drop_exit_${drop} COMMAND test_exit_ax_drop${drop})
+endforeach()
 
 # The host's forcing scheduler (design 2, piece H2): H6's dates, the schedule,
 # force_plan and end_loss.
@@ -114,6 +130,15 @@ if(GZ_PYTHON3)
   set_tests_properties(exit_answer_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
 
+# DG-2 (docs/notes/diag-explain.md 5.6, 6.4): the plan and preview errors'
+# registry rows, with explanations off and on.
+add_executable(test_exit_rules ${GZ_EXIT_TESTS}/test_exit_rules.c)
+target_link_libraries(test_exit_rules PRIVATE gazpacho_exit)
+target_compile_options(test_exit_rules PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME exit_rules COMMAND test_exit_rules)
+add_test(NAME exit_rules_explained COMMAND test_exit_rules)
+set_tests_properties(exit_rules_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
+
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each
 # compiled into the engine alone and linked with what the build made; every
 # one must be killed by exit_engine. Plain builds on Linux only: a sanitizer
@@ -142,9 +167,24 @@ hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
-  add_test(NAME exit_mutants
-    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg)
-  set_tests_properties(exit_mutants PROPERTIES TIMEOUT 1200)
+  # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the
+  # mutants whose name falls in its part (tools/mutate-exit.py --part K/N: the
+  # name's SHA-256 modulo N, so a mutant keeps its part as the list grows), side
+  # by side. In one piece, exit_mutants took up to 922 s of its 1,200 s limit
+  # in clang plain (77 %) and 731 s in gcc (tools/ctest-weights-*.json), and
+  # then timed out at 1,200 s in "clang (plain, shard 1)" (#414's run). With
+  # 736 mutants the largest of six parts holds 142 (19 %); at two compile jobs
+  # each (PROCESSORS 2, so ctest -j 4 runs at most two parts at once) that is
+  # about 2 x 0.19 x 922 = 356 s, 30 % of the limit. The limit is unchanged.
+  # tests/tools/test_exit_mutant_parts.py checks that the parts hold every
+  # mutant exactly once.
+  set(GZ_EXIT_MUTANT_PARTS 6)
+  foreach(k RANGE 1 ${GZ_EXIT_MUTANT_PARTS})
+    add_test(NAME exit_mutants_${k}
+      COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg
+              -j 2 --part ${k}/${GZ_EXIT_MUTANT_PARTS})
+    set_tests_properties(exit_mutants_${k} PROPERTIES TIMEOUT 1200 PROCESSORS 2)
+  endforeach()
 endif()
 
 # The member's exit engine on its design-2 payouts against a real Bitcoin Core

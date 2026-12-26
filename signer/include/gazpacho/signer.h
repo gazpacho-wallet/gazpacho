@@ -94,6 +94,9 @@ typedef enum {
                                one recorded for another scope; nothing of c is derived */
     GZ_SG_E_CLAIM,          /* CLAIM-SAFETY SG-1, SG-2: a host HTLC-timeout of a payment to the member whose
                                nSequence is not this signer's D, or a claim rung outside its checks */
+    GZ_SG_E_AX_FAMILY,      /* RULE-SG:AX_REGISTERED (spec/safety-rule.md 3b, AX-R1): an automatic pre-signed
+                               spend whose family is not in the register compiled in (gazpacho/autospend.h)
+                               with code behind it; nothing signed */
     GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
 } gz_sg_err_t;
 

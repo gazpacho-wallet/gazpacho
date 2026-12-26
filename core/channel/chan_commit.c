@@ -1,6 +1,7 @@
 /* The commitment transactions (spec/channel.md 4.1 to 4.6) and the member's
  * anchor-only child (4.4). Built on tentative owner decisions (2026-12-07);
  * to be compared with the owner's final answers. */
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel.h"
 #include "gazpacho/channel_rules.h"
 
@@ -100,6 +101,7 @@ static int state_ok(const gz_ch_state_t *st, uint64_t *sum_htlc)
 gz_ch_err_t gz_ch_build_commitment(const secp256k1_context *ctx, const gz_ch_state_t *st, gz_ch_side_t side,
                                    gz_ch_commit_t *c)
 {
+    GZ_AX_LABEL(HOST_COMMIT);   /* spec/safety-rule.md 3b: AX family HOST_COMMIT, created here (either side; the host's is AX-11) */
     const gz_ch_basepoints_t *X, *Y;
     const uint8_t *pcp;
     pay_t pay[GZ_CH_MAX_HTLC], t;

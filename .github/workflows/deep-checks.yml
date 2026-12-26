@@ -1166,6 +1166,61 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+  # DG-T6a's wall clock (spec/diagnostics.md 10.4 rule 1; D-chat-38): the mode
+  # OFF against the trace compiled out, the two builds at the same time per
+  # round, through eight placement pairs (the offset between their shared code
+  # moved through seven values, the larger pad on each side alike). Not a
+  # merge gate since 2026-12-25: three versions of it failed on code placement,
+  # a bias of several per cent larger than the 1 % it tested; the merge gate is
+  # the exact instruction count (program_diag_off_icount) with the guard and
+  # the machine-code check. This is its report: per placement pair and
+  # quantity the median excess, the spread across pairs, the median and the
+  # sign test's bound, as the job summary and the artifact diag-off-wallclock.
+  # The job fails only on a gross effect: both step quantities above +5 % at
+  # every placement pair (a slowdown no placement explains, such as a cache or
+  # branch effect that adds no instructions).
+  diag-off-wallclock:
+    name: diag OFF wall clock (DG-T6a, report)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && needs.plan.outputs.suite == 'all')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Is the report on this ref?
+        id: has
+        run: |
+          if grep -q -- 'timing=report' tests/program/diag_off_cost.py 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::DG-T6a's wall-clock report is not on this ref; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Install dependencies
+        if: steps.has.outputs.run == 'true'
+        run: >
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+      - name: Build (Release, gcc, the two test programs at their placements)
+        if: steps.has.outputs.run == 'true'
+        timeout-minutes: 45
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGZ_DIAG_COMPILED_OUT_VARIANT=ON
+          cmake --build build -j
+      - name: The wall clock (report; fails only on a gross effect)
+        if: steps.has.outputs.run == 'true'
+        run: ctest --test-dir build -R '^program_diag_off_cost_wallclock$' --output-on-failure --no-tests=error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.has.outputs.run == 'true'
+        with:
+          name: diag-off-wallclock
+          path: |
+            build/program/diag_off_cost_wallclock/diag_off_cost_report.json
+            build/program/diag_off_cost_wallclock/diag_off_cost_report.md
+            build/program/diag_off_cost_wallclock/logs
+          retention-days: 90
+          if-no-files-found: warn
+
   summary:
     name: summary
     needs: [plan, fuzz-build, fuzz, onion-diff, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest]
