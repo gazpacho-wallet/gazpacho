@@ -438,6 +438,7 @@ int gz_journal_type_known(uint32_t type)
         0x00050016, /* chan_spend (row 234, SL2-E2b): an automatic spend, recorded before it is made */
         0x00050018, /* locked_claim (rev2nd203 M-6) */
         0x0005001c, /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4): c reserved before any key of it */
+        0x00050020, /* release_ladder (journal.md 9.2a; CLAIM-SAFETY 9.7 J-1): the ladder, in the release's batch */
         /* Payment (journal.md 9.2, area 0x0006; SL2-E2b): invoice (P1), payment_out (P2), payment_in, forward
          * (P3), forward_preimage (P4), forward_resolved (P7), payment_result (P6), and payment_state (a
          * payment-engine batch with none of these) */
@@ -495,7 +496,8 @@ int gz_journal_type_anchored(uint32_t type)
             * anchored too, which only costs a sync) */
            (type >= 0x00060014u && type <= 0x0006001cu && (type & 1u) == 0) ||
            type == 0x00050018u /* locked_claim: the log is reset once it is durable */ ||
-           type == 0x0005001cu /* channel_index (journal.md 9.2, B9-4): c reserved before any key of it */;
+           type == 0x0005001cu /* channel_index (journal.md 9.2, B9-4): c reserved before any key of it */ ||
+           type == 0x00050020u /* release_ladder (journal.md 9.2a, J-1): with the release's S4 */;
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,

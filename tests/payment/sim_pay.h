@@ -119,6 +119,9 @@ typedef struct {
     /* a crash of `crash_rec_nd` before its first SAVE carrying a record of `crash_rec` */
     uint32_t crash_rec;
     sp_node_t *crash_rec_nd;
+    /* J-1: calls whose actions held two claim ladders (GZ_CHE_REC_J1); the payment engine holds one a call
+     * (journal.md 9.2a, pay_payee.c) */
+    uint32_t j1_twice;
 } sp_t;
 
 /* ---- the onion stand-in ---- */
@@ -293,6 +296,7 @@ static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_
     c->signer.rollback = simp_rollback;
     c->signer.drop_nonces = simp_drop;
     c->signer.penalties = simp_penalties;
+    c->signer.claims = simp_claims;
     c->tree_rate = 100;
     c->host_stop_credit = SP_HSC;
     c->min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M);   /* L8b, the own route */
@@ -553,7 +557,12 @@ static inline void sp_logit(sp_node_t *nd, const gz_pay_act_t *a)
 
 static inline void sp_run(sp_t *S, sp_node_t *nd)
 {
-    uint32_t i, k;
+    uint32_t i, k, j1 = 0;
+    for (i = 0; i < S->out->n; i++) {
+        const gz_pay_act_t *a = &S->out->act[i];
+        if (a->kind != GZ_PAY_ACT_SAVE || !(a->records & GZ_CHE_REC_J1)) continue;
+        if (j1++) S->j1_twice++;
+    }
     for (i = 0; i < S->out->n; i++) {
         const gz_pay_act_t *a = &S->out->act[i];
         if (nd->crash_at >= 0 && nd->acts == nd->crash_at) {

@@ -156,6 +156,23 @@ foreach(name node node_route node_conns node_timers node_handoff node_sizing nod
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
 endforeach()
+# J-1 (spec/journal.md 9.2a): the node's release_ladder record, written and read (vector J7, every malformed
+# record refused).
+gz_add_test(node_j1 tests/node/test_node_j1.c gazpacho_node_test)
+target_include_directories(test_node_j1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_definitions(test_node_j1 PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_j1 PRIVATE secp256k1)
+target_include_directories(test_node_j1 PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# spec/safety-rule.md 3b, AX-R4 (audit M-388-1): the same test with the register compiled without AX-2, the claim
+# ladder (GZ_AX_TEST_DROP, a test build only): the replay of a release_ladder answers version_mismatch first, in
+# the start's read-only pass and at the load. The register's object comes before the libraries.
+add_executable(test_node_j1_ax_drop2 tests/node/test_node_j1.c core/gazpacho/autospend.c)
+target_link_libraries(test_node_j1_ax_drop2 PRIVATE gazpacho_node_test secp256k1)
+target_include_directories(test_node_j1_ax_drop2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node
+                           ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_options(test_node_j1_ax_drop2 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_node_j1_ax_drop2 PRIVATE GZ_TEST_KINDS GZ_AX_TEST_DROP=2)
+add_test(NAME ax_drop_node_j1_2 COMMAND test_node_j1_ax_drop2)
 # The exit engines in the composite (P4, core half): a T1 tree built with the
 # test keys, so the import's crypto provider too.
 gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
