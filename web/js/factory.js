@@ -4,7 +4,7 @@
    published funding is not live (spec/local-api.md 22). Slice 1.5 adds the
    host's recovery (15.6) and the member's leaving alone (16.3) as cards here;
    their previews are gz.screens.recover and gz.screens.leave (exits.js).
-   Calls: GET /factories, GET /factories/{id}, GET /factories/{id}/dates.
+   Calls: GET /factories (and ?show=watched, every page), GET /factories/{id}, GET /factories/{id}/dates.
    A member's live factory shows its exit cost (OD-16 (b); exit_cost).
    The screen redraws on every factory and chain event (10.2), so the
    confirmations count up without "Check again"; the lobby it came from is
@@ -168,13 +168,16 @@
   gz.screens.factories = {
     title: "Factories", nav: "factories", topics: ["factory", "status", "chain"],
     render: function () {
-      return api.get("/factories").then(function (page) {
+      return api.factories().then(function (page) {
         var now = h("ul", { class: "log", id: "factories-now" }), past = h("ul", { class: "log", id: "factories-past" });
         (page.items || []).forEach(function (f) { (ACTIVE.indexOf(f.state) >= 0 ? now : past).appendChild(row(f)); });
         return h("div", {}, h("h1", {}, "Factories"),
           h("p", { class: "lead" }, "Every factory you are in or host, with its next date first."),
-          h("section", { class: "card" }, h("h2", {}, "Live and starting"), now.firstChild ? now : h("p", { class: "mute" }, "You are in no factory and host none now.")),
-          h("section", { class: "card" }, h("h2", {}, "Ended or never funded"), past.firstChild ? past : h("p", { class: "mute" }, "None.")));
+          page.incomplete ? ui.factoriesIncomplete() : null,
+          h("section", { class: "card" }, h("h2", {}, "Live and starting"), now.firstChild ? now
+            : h("p", { class: "mute" }, page.incomplete ? "None listed." : "You are in no factory and host none now.")),
+          h("section", { class: "card" }, h("h2", {}, "Ended or never funded"), past.firstChild ? past : h("p", { class: "mute" }, "None."),
+            page.more ? h("p", { class: "mute", id: "factories-older" }, "Only the newest are shown here. Older ones are kept in Gazpacho's records.") : null));
       });
     }
   };

@@ -21,6 +21,44 @@ export async function start15(page, info, lines = []) {
   return fake;
 }
 
+// The review of #400 (HH-23): the screen asks for the watched factories on their own, every page, so a live
+// factory is listed however many past ones are newer; and a list the program could not hold whole says so.
+// The program's two listings are stood in for here from the fake's rows: `?show=watched` gives only the
+// watched ones (marked incomplete), the plain list only past ones, with more to come.
+test('a live factory is listed from the watched list; an incomplete list and older past ones are said', async ({ page }, info) => {
+  await start15(page, info);
+  const ACTIVE = ['awaiting_funding', 'live', 'exiting', 'funding_reorganised'];
+  const asked = [];
+  await page.route(/\/api\/v1\/factories(\?.*)?$/, async (r) => {
+    const url = new URL(r.request().url());
+    const watched = url.searchParams.get('show') === 'watched';
+    asked.push(url.search);
+    const res = await r.fetch();
+    const body = await res.json();
+    body.items = body.items.filter((f) => (ACTIVE.indexOf(f.state) >= 0) === watched);
+    if (watched) body.incomplete = true;
+    else body.next_cursor = body.items[body.items.length - 1].id;
+    await r.fulfill({ response: res, json: body });
+  });
+  await page.goto(fake.url + '#/factories');
+  await expect(page.locator('#factories-now li')).toHaveCount(2);
+  await expect(page.locator('#factories-now li[data-id="fac_m015"]')).toBeVisible();
+  await expect(page.locator('#factories-past li')).toHaveCount(4);
+  await expect(page.locator('#factories-incomplete')).toContainText('This list may be missing a factory.');
+  await expect(page.locator('#factories-incomplete')).toContainText('Restart Gazpacho');
+  await expect(page.locator('#factories-older')).toContainText('Only the newest are shown here.');
+  expect(asked.some((q) => /show=watched/.test(q))).toBe(true);
+  expect(asked.some((q) => q === '')).toBe(true);
+});
+
+test('with the list whole, no warning and no "older" line', async ({ page }, info) => {
+  await start15(page, info);
+  await page.goto(fake.url + '#/factories');
+  await expect(page.locator('#factories-now li')).toHaveCount(2);
+  await expect(page.locator('#factories-incomplete')).toHaveCount(0);
+  await expect(page.locator('#factories-older')).toHaveCount(0);
+});
+
 test('the list: live and starting first, each with its next date first; ended and never-funded apart', async ({ page }, info) => {
   await start15(page, info);
   await page.goto(fake.url + '#/factories');

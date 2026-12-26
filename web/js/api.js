@@ -389,6 +389,29 @@
   api.call = call;
   api.act = act;
   api.get = function (path, opts) { return call("GET", path, null, opts); };
+  /* The factories a screen shows (16.1): every watched one (each page of ?show=watched), then the newest page
+     of the whole list for the past ones, each factory once. So a live factory is on the screen however many
+     past ones are newer. `incomplete`: the program could not hold every factory; `more`: older past ones
+     are not in `items`. */
+  api.factories = function () {
+    var out = { items: [], incomplete: false, more: false }, seen = {};
+    function take(p) {
+      (p.items || []).forEach(function (f) { if (!seen[f.id]) { seen[f.id] = true; out.items.push(f); } });
+      if (p.incomplete === true) out.incomplete = true;
+    }
+    function watched(cursor, n) {
+      return api.get("/factories?show=watched&limit=200" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "")).then(function (p) {
+        take(p);
+        if (p.next_cursor && n >= 50) out.incomplete = true;   /* never expected: said, not hidden */
+        return p.next_cursor && n < 50 ? watched(p.next_cursor, n + 1) : null;
+      });
+    }
+    return watched(null, 0).then(function () { return api.get("/factories"); }).then(function (p) {
+      take(p);
+      out.more = !!p.next_cursor;
+      return out;
+    });
+  };
   api.download = download;
   api.refreshSession = refreshSession;
   api.adopt = adopt;

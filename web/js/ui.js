@@ -10,6 +10,11 @@
     return h("div", { class: "notice" + (kind ? " " + kind : "") }, strong ? h("b", {}, strong) : null, text ? h("span", {}, " ", text) : null);
   }
 
+  /* The program could not hold every factory (local-api.md 16.1 `incomplete`): said wherever factories are listed. */
+  function factoriesIncomplete() {
+    return h("div", { class: "notice warn", role: "alert", id: "factories-incomplete" }, h("b", {}, "This list may be missing a factory."),
+      h("span", {}, " Gazpacho could not hold all of your factories in memory. Restart Gazpacho to build the list again."));
+  }
   function error(e) {
     if (e && e.code === "cancelled") return null;
     return h("div", { class: "notice bad", role: "alert", "data-code": e && e.code ? e.code : "error" }, W.errorText(e));
@@ -262,7 +267,7 @@
   function pill(text, colour) { return h("span", { class: "pill " + (colour || "grey") }, text); }
 
   gz.ui = {
-    notice: notice, error: error, toast: toast, actions: actions, button: button, run: run, holdOff: holdOff,
+    notice: notice, factoriesIncomplete: factoriesIncomplete, error: error, toast: toast, actions: actions, button: button, run: run, holdOff: holdOff,
     field: field, passField: passField, askPassphrase: askPassphrase, dropDialogs: dropDialogs, confirm: confirm, facts: facts, value: value,
     fitTable: fitTable, terms: terms, dates: dates, pill: pill
   };
