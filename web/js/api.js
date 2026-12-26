@@ -391,13 +391,19 @@
   api.get = function (path, opts) { return call("GET", path, null, opts); };
   /* The factories a screen shows (16.1): every watched one (each page of ?show=watched), then the newest page
      of the whole list for the past ones, each factory once. So a live factory is on the screen however many
-     past ones are newer. `incomplete`: the program could not hold every factory; `more`: older past ones
-     are not in `items`. */
+     past ones are newer. `incomplete`: the list does not show every factory, with the program's `cause`
+     (no_memory, unread_record, watched_bound) and, for the bound, how many watched ones are `left_out` of
+     `watched`; `more`: older past ones are not in `items`. */
   api.factories = function () {
-    var out = { items: [], incomplete: false, more: false }, seen = {};
+    var out = { items: [], incomplete: false, cause: null, left_out: 0, watched: 0, more: false }, seen = {};
     function take(p) {
       (p.items || []).forEach(function (f) { if (!seen[f.id]) { seen[f.id] = true; out.items.push(f); } });
-      if (p.incomplete === true) out.incomplete = true;
+      if (p.incomplete === true) {
+        out.incomplete = true;
+        if (typeof p.incomplete_cause === "string") out.cause = p.incomplete_cause;
+        if (typeof p.left_out === "number") out.left_out = p.left_out;
+        if (typeof p.watched === "number") out.watched = p.watched;
+      }
     }
     function watched(cursor, n) {
       return api.get("/factories?show=watched&limit=200" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "")).then(function (p) {

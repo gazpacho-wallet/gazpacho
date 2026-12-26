@@ -72,7 +72,7 @@
         h("div", { class: "t" }, (f.next_date ? W.when(f.next_date) + " · " + W.known(W.dateKinds, f.next_date.kind) + ". " : "") + "Factory with " + u.count(f.members, "member", "members") + ".")));
     });
     return h("section", { class: "card" }, h("h2", {}, "My lobbies and factories"),
-      factories.incomplete ? ui.factoriesIncomplete() : null,
+      factories.incomplete ? ui.factoriesIncomplete(factories) : null,
       n ? ul : h("p", { class: "mute" }, factories.incomplete ? "None listed." : "You are in no lobby and no factory."),
       ui.actions(h("a", { class: "btn primary", href: "#/lobbies" }, "Find a lobby"), h("a", { class: "btn", href: "#/host" }, "Host a lobby"),
         h("a", { class: "btn", href: "#/factories" }, "All factories")));

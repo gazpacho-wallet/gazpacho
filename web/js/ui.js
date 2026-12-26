@@ -10,10 +10,21 @@
     return h("div", { class: "notice" + (kind ? " " + kind : "") }, strong ? h("b", {}, strong) : null, text ? h("span", {}, " ", text) : null);
   }
 
-  /* The program could not hold every factory (local-api.md 16.1 `incomplete`): said wherever factories are listed. */
-  function factoriesIncomplete() {
-    return h("div", { class: "notice warn", role: "alert", id: "factories-incomplete" }, h("b", {}, "This list may be missing a factory."),
-      h("span", {}, " Gazpacho could not hold all of your factories in memory. Restart Gazpacho to build the list again."));
+  /* The list of factories does not show every one (local-api.md 16.1 `incomplete`): said wherever factories are
+     listed, by its cause. What Gazpacho watches never depends on this list. */
+  function factoriesIncomplete(page) {
+    var cause = page && page.cause, strong = "This list may be missing a factory.", text;
+    if (cause === "watched_bound") {
+      strong = "This list does not show every factory.";
+      text = " Gazpacho is watching " + (page.watched ? String(page.watched) + " factories" : "more factories than this list holds") +
+        " and lists the ones with the nearest dates. " + (page.left_out ? String(page.left_out) : "Some") +
+        " with later dates are left out here. Gazpacho still watches every one of them, and they come back to this list as others end.";
+    } else if (cause === "unread_record") {
+      text = " One of Gazpacho's saved records about a factory could not be read. What Gazpacho watches does not depend on this list; only the list may be short.";
+    } else {
+      text = " Gazpacho ran short of memory while building it. What Gazpacho watches does not depend on this list; only the list may be short. Restarting Gazpacho builds the list again.";
+    }
+    return h("div", { class: "notice warn", role: "alert", id: "factories-incomplete", "data-cause": cause || "" }, h("b", {}, strong), h("span", {}, text));
   }
   function error(e) {
     if (e && e.code === "cancelled") return null;

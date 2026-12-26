@@ -173,7 +173,7 @@
         (page.items || []).forEach(function (f) { (ACTIVE.indexOf(f.state) >= 0 ? now : past).appendChild(row(f)); });
         return h("div", {}, h("h1", {}, "Factories"),
           h("p", { class: "lead" }, "Every factory you are in or host, with its next date first."),
-          page.incomplete ? ui.factoriesIncomplete() : null,
+          page.incomplete ? ui.factoriesIncomplete(page) : null,
           h("section", { class: "card" }, h("h2", {}, "Live and starting"), now.firstChild ? now
             : h("p", { class: "mute" }, page.incomplete ? "None listed." : "You are in no factory and host none now.")),
           h("section", { class: "card" }, h("h2", {}, "Ended or never funded"), past.firstChild ? past : h("p", { class: "mute" }, "None."),

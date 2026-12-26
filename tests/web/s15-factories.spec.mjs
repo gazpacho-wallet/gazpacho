@@ -36,7 +36,7 @@ test('a live factory is listed from the watched list; an incomplete list and old
     const res = await r.fetch();
     const body = await res.json();
     body.items = body.items.filter((f) => (ACTIVE.indexOf(f.state) >= 0) === watched);
-    if (watched) body.incomplete = true;
+    if (watched) { body.incomplete = true; body.incomplete_cause = 'no_memory'; }
     else body.next_cursor = body.items[body.items.length - 1].id;
     await r.fulfill({ response: res, json: body });
   });
@@ -45,10 +45,53 @@ test('a live factory is listed from the watched list; an incomplete list and old
   await expect(page.locator('#factories-now li[data-id="fac_m015"]')).toBeVisible();
   await expect(page.locator('#factories-past li')).toHaveCount(4);
   await expect(page.locator('#factories-incomplete')).toContainText('This list may be missing a factory.');
-  await expect(page.locator('#factories-incomplete')).toContainText('Restart Gazpacho');
+  await expect(page.locator('#factories-incomplete')).toContainText('Restarting Gazpacho builds the list again');
+  await expect(page.locator('#factories-incomplete')).toContainText('What Gazpacho watches does not depend on this list');
   await expect(page.locator('#factories-older')).toContainText('Only the newest are shown here.');
   expect(asked.some((q) => /show=watched/.test(q))).toBe(true);
   expect(asked.some((q) => q === '')).toBe(true);
+});
+
+// The fix round of #426: the list says WHY it is short. At the bound on the watched listing it says how many
+// are watched and how many are left out, that they are still watched, and never asks for a restart (which
+// would not help); an unreadable record is said as that.
+for (const [cause, extra, words, never] of [
+  ['watched_bound', { left_out: 6, watched: 1030 }, ['This list does not show every factory.', 'watching 1030 factories', '6 with later dates are left out here', 'still watches every one of them'], 'Restart'],
+  ['unread_record', {}, ['This list may be missing a factory.', 'could not be read', 'What Gazpacho watches does not depend on this list'], 'Restart'],
+]) {
+  test('an incomplete list says its cause: ' + cause, async ({ page }, info) => {
+    await start15(page, info);
+    await page.route(/\/api\/v1\/factories(\?.*)?$/, async (r) => {
+      const res = await r.fetch();
+      const body = await res.json();
+      Object.assign(body, { incomplete: true, incomplete_cause: cause }, extra);
+      await r.fulfill({ response: res, json: body });
+    });
+    await page.goto(fake.url + '#/factories');
+    const box = page.locator('#factories-incomplete');
+    await expect(box).toHaveAttribute('data-cause', cause);
+    for (const w of words) await expect(box).toContainText(w);
+    await expect(box).not.toContainText(never);
+    await expect(page.locator('#factories-now li')).toHaveCount(2);
+    await page.goto(fake.url + '#/');
+    await expect(page.locator('#factories-incomplete')).toHaveAttribute('data-cause', cause);
+  });
+}
+
+// The real router, not a stand-in: the two listings the screens ask for are answered 200 by the server (the
+// second review of #426, High: `?show=watched` was refused with 400 and no factory was listed in any wallet).
+test('the server answers both listings the screens ask for', async ({ page }, info) => {
+  await start15(page, info);
+  const answers = [];
+  page.on('response', (res) => {
+    const u = new URL(res.url());
+    if (u.pathname === '/api/v1/factories') answers.push([u.search, res.status()]);
+  });
+  await page.goto(fake.url + '#/factories');
+  await expect(page.locator('#factories-now li')).toHaveCount(2);
+  expect(answers.some(([q, st]) => /show=watched/.test(q) && st === 200)).toBe(true);
+  expect(answers.some(([q, st]) => q === '' && st === 200)).toBe(true);
+  expect(answers.every(([, st]) => st === 200)).toBe(true);
 });
 
 test('with the list whole, no warning and no "older" line', async ({ page }, info) => {
