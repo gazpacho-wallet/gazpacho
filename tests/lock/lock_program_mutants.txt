@@ -20,8 +20,8 @@ il-b10-memory-ignored	program/executor.c	n = gz_xb_dl_merge(BDL, BDL_N, cur, nc,
 il-held-engine-gone	core/node/chanpart.c	} else if (p->pay_on && (p->pay_held || p->have_psnap) && p->have_psnap &&	} else if (0 && p->pay_on && (p->pay_held || p->have_psnap) && p->have_psnap &&
 # --- (c): a breach with its penalty not buried holds the lock (revlbb N1)
 # tests: ^program_composite$
-il-node-h3c-gone	core/node/chanpart.c	if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->have_breach || !k->n_retry) continue;	continue;
-il-node-h3c-after-burial	core/node/chanpart.c	if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->have_breach || !k->n_retry) continue;	if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->have_breach) continue;
+il-node-h3c-gone	core/node/chanpart.c	if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach || !k->n_retry) continue;	continue;
+il-node-h3c-after-burial	core/node/chanpart.c	if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach || !k->n_retry) continue;	if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach) continue;
 # --- (a) ends at h (IL-10 mutant 3; revlbb M3)
 # tests: ^test_payment_lock$
 il-pay-ends-at-h	core/payment/pay_state.c	if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;\n        c = &p->cfg.ch[r->ch];	if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;\n        if (p->tip >= r->cltv) continue;\n        c = &p->cfg.ch[r->ch];

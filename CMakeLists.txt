@@ -21,6 +21,11 @@ endif()
 # for 60 seconds. See docs/notes/ci.md.
 option(GZ_LIBFUZZER "Link fuzz_* targets against clang's libFuzzer instead of the plain driver" OFF)
 
+# The tower's benchmarks (T-7 measurements, docs/design-2026-12/TOWER-MEASUREMENTS.md):
+# OFF by default, so no CI job builds or runs them; nothing in them is a test or
+# is linked into a product. tests/tower/bench/run.sh builds and runs them.
+option(GZ_TOWER_BENCH "Build the tower's check and send benchmarks (never run by CTest)" OFF)
+
 # --- secp256k1-zkp at the exact commit SuperScalar pins, same modules ---------
 # Mirrors SuperScalar CMakeLists.txt lines 80-95. tools/update-import.sh checks this tag
 # against the pinned SuperScalar commit's CMakeLists.txt.
@@ -921,7 +926,10 @@ target_include_directories(test_signing_wb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/c
                            ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
 target_link_libraries(test_signing_wb PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_signing_wb PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
-add_test(NAME signing_wb COMMAND test_signing_wb)
+# Two entries, so that neither nears its time limit (under valgrind the whole program was projected at about 1,470 s):
+# the checks of the surviving mutants (tests/signing/wb_survivors*.h), and the rest.
+add_test(NAME signing_wb COMMAND test_signing_wb main)
+add_test(NAME signing_wb_survivors COMMAND test_signing_wb survivors)
 
 # The cooperative close's round (purpose 4, spec/close.md 6.3 to 6.6) through the engine, white-box as
 # above, with the close library's member checks (core/close) as the builder and the at-signing hook.
@@ -1084,3 +1092,8 @@ endif()
 
 # --- The test oracle in no library but its own, no program but its driver (DESIGN-2-BUILD.md 2.4 (c)).
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle/oracle_guard.cmake)
+
+# The tower's benchmarks (GZ_TOWER_BENCH, declared at the top): built only when asked.
+if(GZ_TOWER_BENCH)
+  add_subdirectory(tests/tower/bench)
+endif()
