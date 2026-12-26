@@ -160,3 +160,8 @@ fix-run-keeps-stop	ports/api/server.c	while (!atomic_exchange_explicit(&srv->sto
 # hold every factory, and only then. Killed by test_status.c's test_factories_incomplete.
 fact256-incomplete-always	ports/api/status.c	    if (f->factories_incomplete) gz_jw_kbool(w, "factories_incomplete", 1);	    gz_jw_kbool(w, "factories_incomplete", 1);
 fact256-incomplete-never	ports/api/status.c	    if (f->factories_incomplete) gz_jw_kbool(w, "factories_incomplete", 1);	    if (0) gz_jw_kbool(w, "factories_incomplete", 1);
+# Fix round of #426 (the second review's High): the factories' `show` has its own values. With the line gone the
+# router refuses `?show=watched` (the lobbies' table) and the screens list no factory; with any value allowed a
+# wrong one reaches the backend. Killed by api_server's list of every query the screens send.
+fact256-route-show-lobbies	ports/api/route.c	            if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";\n	
+fact256-route-show-any	ports/api/route.c	if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";	if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched,fits,live,payments";

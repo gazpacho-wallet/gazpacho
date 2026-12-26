@@ -3072,7 +3072,8 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         break;
     case GZ_API_C_FACTORIES:
         /* every scene holds a few factories on one page; `show` (16.1) is taken and not applied: the screens
-         * list each factory once whatever the two listings share */
+         * list each factory once whatever the two listings share. The router lets only `all` and `watched`
+         * reach here (route.c; tests/api/test_server.c sends every query the screens send) */
         gz_jw_obj(w);
         gz_jw_key(w, "items");
         gz_jw_arr(w);

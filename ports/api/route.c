@@ -589,6 +589,8 @@ static int check_query(gz_api_server *srv, gz_conn *c)
             size_t k, vl = strlen(v);
             int found = 0;
             if (r->route->call == GZ_API_C_ACTIVITY && strcmp(n, "show") == 0) list = "all,payments,by_app,refusals";
+            /* the factories' own values (16.1): the table's `show` below is the lobbies' */
+            if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";
             for (k = 0; !list && k < sizeof ENUMS / sizeof ENUMS[0]; k++)
                 if (strcmp(ENUMS[k][0], n) == 0) list = ENUMS[k][1];
             while (list && *list) {

@@ -138,6 +138,26 @@ def program_words():
     return bad
 
 
+def queries_tested(listed):
+    """Every query the screens send with a fixed `show` value is sent through the real router by
+    tests/api/test_server.c (its `sent` list). A value the router refuses fails the screen in every wallet, and
+    only a browser test would see it (the second review of #426, High)."""
+    bad = []
+    server = open(os.path.join(ROOT, "tests", "api", "test_server.c"), encoding="utf-8").read()
+    m = re.search(r"static const char \*const sent\[\] = \{(.*?)\};", server, re.S)
+    sent = set(re.findall(r'"/api/v1(/[^"]+)"', m.group(1))) if m else set()
+    if not sent:
+        return ["tests/api/test_server.c: the list `sent` of the screens' queries is not found"]
+    for rel in listed:
+        if not rel.endswith(".js"):
+            continue
+        text = code_only(open(os.path.join(WEB, rel), encoding="utf-8").read())
+        for q in re.findall(r'"(/[a-z/_-]+\?[a-z_]+=[a-z0-9_=&]+)"', text):
+            if "show=" in q and q not in sent:
+                bad.append("%s: the query %s is not in the router test's list (tests/api/test_server.c, `sent`)" % (rel, q))
+    return bad
+
+
 def main():
     bad = []
     listed = files()
@@ -193,6 +213,7 @@ def main():
         if ref.startswith("//") or not (ref.startswith("/") or ref.startswith("#")):
             bad.append("index.html: %s is not a path on this origin" % ref)
     bad += program_words()
+    bad += queries_tested(listed)
     rc = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "gen-interface-wordlists.py"), "--check"],
                         capture_output=True, text=True)
     if rc.returncode != 0:
