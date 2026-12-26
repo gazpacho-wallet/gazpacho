@@ -220,6 +220,22 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_hh22_spender_lie": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_spender.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh22"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_never_fund": {
    "command": [
     "${PYTHON}",

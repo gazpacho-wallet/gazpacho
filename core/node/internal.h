@@ -280,8 +280,8 @@ _Static_assert(GZ_NODE_MAX_TREE >= 1 && GZ_NODE_MAX_TREE <= GZ_SIGN_MAX_TREE, "t
  * input of every penalty it is sending: the to_local, each payment output
  * of the revoked commitment and each HTLC transaction's output 0, from the
  * most payments a revoked state carries (GZ_CH_MAX_PENDING); the rungs of
- * one ladder share their input's watch (10.3a). A breach by another commitment frees the slots of the
- * one before it; a buried input frees its own. Plus one slot for each of
+ * one ladder share their input's watch (10.3a). Another spender of the funding output CHP_BURY deep frees
+ * the slots of every breach but its own (10.3b); a buried input frees its own. Plus one slot for each of
  * the locked watcher's claims (CHP_LWC_MAX; C486 keeps a claim's outpoint
  * watched until the claim is checked, and a claim whose breach was replaced
  * may never be): those slots are counted apart, so claims never take a slot
@@ -290,13 +290,21 @@ _Static_assert(GZ_NODE_MAX_TREE >= 1 && GZ_NODE_MAX_TREE <= GZ_SIGN_MAX_TREE, "t
 #define CHP_CH_WATCHES (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX)
 #define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * CHP_CH_WATCHES)
 _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watch budget is the one node.h counts");
-/* A penalty is sent again at every tip until its input is spent with a
- * confirmation, and forgotten once that spend is CHP_BURY deep (exit.md 5.4;
+/* A penalty is sent again at every tip until its input is spent by one of the
+ * member's own rungs with a confirmation, and forgotten once any spend of it
+ * is CHP_BURY deep; the same depth ends a breach (channel.md 10.3b; exit.md 5.4;
  * rev2nd200 H-1). Decision C486 (3), tentative: the locked watcher's
  * LW_BURIAL (3, program/lwatch.c) and this stay apart for now; the one that
  * releases a watch is the larger: this one, which also frees the outpoints
  * the locked watcher's claims wait on (unwatch(), chanpart.c). */
 #define CHP_BURY 6u
+/* The revoked commitments a channel answers at once (channel.md 10.3b): a breach recorded is never given up
+ * for another spender that is not final, so while none is final several can be named (a replacement in the
+ * mempools, a reorganisation, a source that lies). They share the channel's watch slots and its resend set,
+ * which are sized for one revoked commitment's worst case: the earliest recorded is served first, and what
+ * does not fit is said (chan-watch-cap, chan-retry-full, chan-breach-full), sent once, and never taken from
+ * one recorded before it. */
+#define CHP_BREACHES 4u
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
  * line per action; a spend's unwatches, broadcasts, lines and watches; a
@@ -348,15 +356,17 @@ typedef struct {
     uint64_t dropped;               /* messages not taken */
     uint8_t watched[CHP_CH_WATCHES][36];   /* the outpoints it watches (7.2): txid, vout */
     uint8_t watch_used[CHP_CH_WATCHES];
-    /* The breach being answered (rev2nd200 H-1): the funding output's
-     * spender, and the penalties sent at every tip until their inputs are
-     * spent with a confirmation. */
-    int have_breach;
-    uint8_t breach_txid[32];
+    /* The breaches being answered (rev2nd200 H-1; channel.md 10.3b): every revoked commitment reported as the
+     * funding output's spender and not given up, oldest first, and their penalties sent at every tip until
+     * their inputs are spent by the member's own penalty with a confirmation. One is given up only when
+     * ANOTHER spender of the funding output is CHP_BURY deep; saved in every chan_spend (field 11) and armed
+     * again at a start. */
+    uint32_t n_breach;
+    uint8_t breach[CHP_BREACHES][32];
     uint32_t n_retry;
     struct {
         uint32_t pen;               /* the penalty's index in the file */
-        uint32_t conf;              /* its input's spend: confirmations, 0 none or unconfirmed */
+        uint32_t conf;              /* its input's spend by one of the member's own rungs: confirmations, else 0 */
     } retry[GZ_CH_MAX_PENALTY];
     int lost;                       /* a revocation's penalties did not fit at load (rev2nd200 L-1) */
     /* Row 234 (SL2-E2b): the automatic spends of this channel (its penalties

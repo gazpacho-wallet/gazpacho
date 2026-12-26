@@ -961,6 +961,13 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_auto.py $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh18)
   set_tests_properties(hostile_hh18_auto_unregistered PROPERTIES TIMEOUT 600 LABELS "hostile")
+  # HH-22 (spec/channel.md 10.3b; reviews rev421c M-1, rev421d finding 1): a second spender of the channel output
+  # named to cancel a penalty (a lying chain source, a made-up spender): nothing less than CHP_BURY deep drops a
+  # breach's penalty watches, and the breach survives a start (tests/hostile/hh_spender.py). No chain node needed.
+  add_test(NAME hostile_hh22_spender_lie
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_spender.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh22)
+  set_tests_properties(hostile_hh22_spender_lie PROPERTIES TIMEOUT 900 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
