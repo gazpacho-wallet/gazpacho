@@ -223,26 +223,36 @@ Locally: `python -I tools/spec-vectors.py`
 
 ### handbook up to date
 
-Guards: `tools/build-handbook.py` builds the page from the documents on every pull request and in the merge queue, a change to the documents cannot merge without the page rebuilt from them, and `docs/handbook.html` on `main` is caught when it falls behind them. The job installs the pinned Markdown renderer, runs the classifier's tests (`tests/tools/test_build_handbook.py`), rebuilds the page with the build date the committed page carries (`tools/build-handbook.py --as-committed`; a failed build fails the check on every event) and compares it with `git diff`, byte for byte: a page built yesterday from the same Markdown matches, and any other difference, in the date lines too, does not.
+Guards: `tools/build-handbook.py` builds the page from the documents on every pull request, in the merge queue and on the nightly run; and `docs/handbook.html` changes only through the generator. The check's name is historical (branch protection requires it): it does **not** compare the committed page with the generator's output.
 
-From 2026-12-15 (pull request ci-flow) to 2026-12-24 the comparison was strict only on the nightly run on `main` and on a dispatch, and pull requests did not commit the page (23 of the merges of `main` into branches from 2026-12-08 to 12-15 had resolved `docs/handbook.html` by hand). Regenerating was left to the coordinator after a red nightly run, which nobody was told about: fourteen merged pull requests from #324 (2026-12-18) to #365 (2026-12-21) changed the documents without the page, one regeneration (#366) caught up all but the last, and the nightly check failed every night from 2026-12-19 to 12-23 while every pull request passed.
+The job installs the pinned Markdown renderer, runs `tests/tools/test_build_handbook.py`, then `tools/check-handbook.py`:
 
-Since 2026-12-24 the comparison is strict wherever a change can make the page stale:
+1. On every event it builds the page from the tree into a file of its own and uploads it (artifact `handbook`). The check fails only if generation fails: a chapter that cannot be read, has no `# ` title or no text, or leaves a code fence open, or a link in the built page that leads nowhere (an anchor that is not in the page; a relative link, resolved from `docs/`, to a file that is not in the repository). A committed page behind its documents is a notice.
+2. On a pull request (and its label runs) that changes `docs/handbook.html`: the page must be the only file changed, and it must be byte for byte what the pull request's own generator builds from the pull request's own tree (its head, not its merge with `main`), with the build date the page carries. So a hand edit fails, and so does a page committed together with its documents. The changed files are the merge commit against its first parent; if they cannot be listed, the check fails (fail closed). A merge group is not judged by this rule: each of its pull requests already was.
 
-- on a pull request (and its label runs) or a merge group whose changed files include one of the handbook's inputs (every chapter in `CHAPTERS`, `tools/build-handbook.py` with the page's CSS and JS, and `tools/handbook-requirements.txt`, as `python tools/build-handbook.py --inputs` lists them) or `docs/handbook.html` itself, so a hand edit of the page, or a conflict in it resolved by hand, fails. A pull request's changed files are its merge commit against its first parent (`HEAD^1 HEAD`, as `which checks?` lists them); a merge group's are `base_sha..head_sha`, so a group whose earlier entry changed a document checks the page of the later one too;
-- on the nightly run on `main` and on a dispatch, always.
+Why no comparison: with one, the committed page is right only for the tree it was built from. Two queued pull requests that change handbook inputs fail each other in the merge group, because the group holds both changes and each page holds one (#405, queued behind #423, on 2026-12-26); and every docs pull request carries, and conflicts on, the generated page (23 hand-resolved merges from 2026-12-08 to 12-15). Without one and without a refresh, the page went stale: from 2026-12-15 (ci-flow) the comparison was strict on the nightly run only, nobody was told about that run, and fourteen merged pull requests (#324 to #365) changed the documents without the page. The refresh below closes that.
 
-The decision is `python tools/build-handbook.py --classify FILE` (FILE: the changed files, one per line), run twice: by the change's own generator and by the base's copy (`git show BASE:tools/build-handbook.py`), and lenient only if both print `lenient:`, so a change cannot loosen the rule that judges it. A pull request or merge group that changes none of the triggers only proves that the page builds, and says in a notice if it is behind (it is then `main` that is behind, and the nightly run says so). If the changed files cannot be listed (no merge commit, a merge group whose head is not the commit checked out, a failed `git diff`, an empty list) or either classifier fails, the comparison is strict: fail closed. The check keeps its name, which branch protection requires.
+Locally, in a virtual environment with the renderer: `python -I tools/check-handbook.py` and `python -I tests/tools/test_build_handbook.py` (the test builds pages in throwaway repositories: two changes to different inputs pass together as a merge group; each way generation breaks fails; the page rule; the refresh against a bare remote).
 
 ### The handbook
 
-A pull request that changes one of the handbook's inputs regenerates the page and commits it in the same pull request; never edit the page by hand. Run it in a virtual environment (`python3 -m venv` one, then its `python`), as CI does, so the pinned renderer does not replace another version:
+Pull requests do not commit `docs/handbook.html`. The workflow **Handbook refresh** (`handbook-refresh.yml`; nightly at 03:53 UTC, and on a dispatch: `gh workflow run handbook-refresh.yml`) is the only thing that refreshes it. On `main` it runs `tools/refresh-handbook.sh`:
+
+- the committed page is the generator's output: nothing happens;
+- otherwise it puts one commit that changes only the page on the branch `handbook-regenerated`, on top of `main`, and opens one draft pull request, "Handbook: regenerated", if none is open. If the branch already holds the page `main`'s documents build, nothing is pushed. If the branch exists and is behind, the new commit takes it in as a second parent with `main`'s tree kept, so the push is a fast-forward (nothing is forced) and the pull request still changes only the page.
+
+The pull request goes through the normal checks and the merge queue; the workflow merges nothing. If a docs pull request lands first, the page it merges is behind again and the next night's run opens the next pull request: the page on `main` follows the documents by a day at most once the pull request is merged, and nothing is ever blocked by it.
+
+Two things a person does, because of how GitHub treats a workflow's own token:
+
+- **Mark the draft ready.** A workflow's pushes and pull requests start no other workflow, so the required checks start only when a person marks the draft ready (`ci.yml` runs on `ready_for_review`). After a later push by the refresh, convert it to a draft and mark it ready again.
+- **Open the pull request by hand while the repository does not let Actions create pull requests** (the setting "Allow GitHub Actions to create and approve pull requests", off on 2026-12-26). The run then pushes the branch and fails with the command: `gh pr create --draft --base main --head handbook-regenerated --title "Handbook: regenerated"`.
+
+By hand, the same result (in a virtual environment, so the pinned renderer replaces no other version), in a pull request that changes nothing else:
 
     python -m pip install --require-hashes -r tools/handbook-requirements.txt && python tools/build-handbook.py && git add docs/handbook.html
 
-When merging `main` into the branch conflicts in `docs/handbook.html`, do not resolve it by hand: take either side (`git checkout --theirs docs/handbook.html`), finish the merge of the documents, then run the command above and commit the page. The same applies when the merge queue rejects the pull request because an earlier entry changed a document.
-
-The coordinator regenerates the page in a pull request of its own when the nightly run says it is behind (or before a release).
+Never resolve a merge conflict in the page by hand: take `main`'s side (`git checkout origin/main -- docs/handbook.html`).
 
 ### clang (plain) and clang (ASan+UBSan)
 

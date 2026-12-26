@@ -6,17 +6,24 @@ complete text of the project's documents. Nothing is typed into the page by hand
 it is generated from the Markdown files, so it cannot drift from them.
 
     python tools/build-handbook.py
-    python tools/build-handbook.py --inputs   # the files the page is built from
+    python tools/build-handbook.py --inputs          # the files the page is built from
+    python tools/build-handbook.py --as-committed    # rebuild with the committed page's build date
+    python tools/build-handbook.py [--as-committed] --out FILE   # write FILE, leave the page alone
 
 Building requires the "markdown" package (tools/handbook-requirements.txt);
---inputs and --classify do not. The output needs no server; open it from disk.
+--inputs does not. The output needs no server; open it from disk.
 
-CI's "handbook up to date" uses two more modes (docs/notes/ci.md, "handbook up to date"):
+The build fails, naming the file, when a chapter cannot be read, has no title or
+no text, or leaves a code fence open, and when a link in the built page leads
+nowhere (an anchor that is not in the page, a file that is not in the repository).
 
-    python tools/build-handbook.py --as-committed     # rebuild with the committed page's build date
-    python tools/build-handbook.py --classify FILE    # FILE: the change's file list; prints strict or lenient
+Who runs it: pull requests do not commit the page. CI builds it on every pull
+request and merge group (tools/check-handbook.py), and the "Handbook refresh"
+workflow commits it in a pull request of its own (tools/refresh-handbook.sh).
+docs/notes/ci.md, "The handbook".
 """
 import io, json, os, re, sys, html, datetime
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "handbook.html")
@@ -69,11 +76,17 @@ SOURCES = [
  ("Core Lightning releases", "https://github.com/ElementsProject/lightning/releases"),
 ]
 
+class Broken(Exception):
+    """The page cannot be built from these documents; the message names the file."""
+
 def read(rel):
-    return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    try:
+        return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Broken("%s: cannot be read (%s)" % (rel, e.__class__.__name__))
 
 def render(md):
-    import markdown  # here, not at the top: --inputs and --classify run without it
+    import markdown  # here, not at the top: --inputs runs without it
     h = markdown.markdown(md, extensions=["tables", "fenced_code"])
     h = re.sub(r"<(/?)h[1-3]>", r"<\1h4>", h)
     return h.replace("<table>", '<div class="tw"><table>').replace("</table>", "</table></div>")
@@ -162,11 +175,43 @@ q.addEventListener('input',function(){
 });
 """
 
-def main(built=None):
+def open_fence(md):
+    """True if the document ends inside a ``` code fence (every heading after it is swallowed)."""
+    return sum(1 for ln in md.split("\n") if ln.startswith("```")) % 2 == 1
+
+def dead_links(page):
+    """The links of the built page that lead nowhere: an anchor that is not in the
+    page, or a relative link (resolved from docs/, where the page lives) to a file
+    that is not in the repository. Links with a scheme (https:, mailto:) are not fetched."""
+    ids = set(html.unescape(i) for i in re.findall(r'<[a-z][^<>]*\sid="([^"]*)"', page))
+    dead = []
+    for href in sorted(set(re.findall(r'<a\s[^<>]*href="([^"]*)"', page))):
+        target = html.unescape(href)
+        if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", target):
+            continue
+        path, _, frag = target.partition("#")
+        path = urllib.parse.unquote(path.partition("?")[0])
+        if not path:
+            if urllib.parse.unquote(frag) not in ids:
+                dead.append(href)
+        else:
+            full = os.path.normpath(os.path.join(ROOT, "docs", path))
+            if not (full == ROOT or full.startswith(ROOT + os.sep)) or not os.path.exists(full):
+                dead.append(href)
+    return dead
+
+def main(built, out_path=None):
     nav, body, total = [], [], 0
     background_started = False
     for i, (name, rel, desc) in enumerate(CHAPTERS, 1):
-        title, intro, secs = split(read(rel))
+        md = read(rel)
+        title, intro, secs = split(md)
+        if not title:
+            raise Broken("%s: its first line is not a '# ' title" % rel)
+        if open_fence(md):
+            raise Broken("%s: a ``` code fence is never closed" % rel)
+        if not intro and not secs:
+            raise Broken("%s: no text and no '## ' section" % rel)
         cid = "c%d" % i
         if desc.startswith("Background") and not background_started:
             nav.append('<div class="group">Background</div>'); background_started = True
@@ -218,44 +263,18 @@ def main(built=None):
 </html>
 """ % (CSS, "\n".join(nav), built, "\n".join(body),
        json.dumps(ctx, ensure_ascii=False, indent=1).replace("</", "<\\/"), JS)
-    io.open(OUT, "w", encoding="utf-8", newline="\n").write(page)
+    dead = dead_links(page)
+    if dead:
+        raise Broken("%d link(s) in the page lead nowhere (anchors must be in the page; files are resolved from docs/): %s"
+                     % (len(dead), " ".join(dead)))
+    with io.open(out_path or OUT, "w", encoding="utf-8", newline="\n") as f:
+        f.write(page)
     print("handbook.html built: %d chapters, %d sections, %d KB" % (len(CHAPTERS), total, len(page) // 1024))
 
 def inputs():
     """Every file the page is built from: each chapter, this script and its pinned renderer.
     The CSS and JS (the page's templates) are literals in this script."""
     return [rel for _, rel, _ in CHAPTERS] + ["tools/build-handbook.py", "tools/handbook-requirements.txt"]
-
-# The generated page itself. A change to it is judged like a change to an input:
-# a hand edit must not pass (review of #405, M1).
-OUTPUT = "docs/handbook.html"
-
-def triggers():
-    """The files whose change makes CI compare the page strictly: the inputs and the output."""
-    return inputs() + [OUTPUT]
-
-def classify(changed):
-    """(strict, reason) for a change whose changed files are `changed` (a list of
-    repository paths), or None when they could not be listed. Strict unless the list
-    was read, is not empty, and names no trigger: fail closed."""
-    if changed is None:
-        return True, "its changed files could not be listed (fail closed)"
-    changed = [f for f in changed if f]
-    if not changed:
-        return True, "its list of changed files is empty (fail closed)"
-    t = set(triggers())
-    touched = [f for f in changed if f in t]
-    if touched:
-        return True, "the change touches the handbook's inputs or the page: " + " ".join(touched)
-    return False, "the change touches neither the handbook's inputs nor the page"
-
-def read_list(path):
-    """The lines of a changed-files list, or None if it cannot be read."""
-    try:
-        with io.open(path, encoding="utf-8") as f:
-            return f.read().split("\n")
-    except (OSError, UnicodeDecodeError):
-        return None
 
 def committed_date():
     """The build date the committed page carries, or today's if it carries none."""
@@ -265,18 +284,18 @@ def committed_date():
     except (OSError, UnicodeDecodeError, AttributeError, ValueError):
         return datetime.date.today().isoformat()
 
-USAGE = "usage: build-handbook.py [--inputs | --as-committed | --classify FILE]"
+USAGE = "usage: build-handbook.py [--inputs] | [--as-committed] [--out FILE]"
 
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a == ["--inputs"]:
         print("\n".join(inputs()))
-    elif len(a) == 2 and a[0] == "--classify":
-        strict, why = classify(read_list(a[1]))
-        print("%s: %s" % ("strict" if strict else "lenient", why))
-    elif a == ["--as-committed"]:
-        main(committed_date())
-    elif a:
+        sys.exit(0)
+    as_committed = a[:1] == ["--as-committed"]
+    a = a[1:] if as_committed else a
+    if a and not (len(a) == 2 and a[0] == "--out" and a[1]):
         sys.exit(USAGE)
-    else:
-        main(datetime.date.today().isoformat())
+    try:
+        main(committed_date() if as_committed else datetime.date.today().isoformat(), a[1] if a else None)
+    except Broken as e:
+        sys.exit("build-handbook: " + str(e))

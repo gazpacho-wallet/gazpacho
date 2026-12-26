@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # Scripts that read documents but run only in jobs every merge group still
 # runs (handbook, no addresses, signer boundary), never under ctest.
-CHEAP_ONLY = {"tools/build-handbook.py", "tools/check-milestone-marks.py", "tools/check-tags.py"}
+CHEAP_ONLY = {"tools/build-handbook.py", "tools/check-handbook.py", "tools/check-milestone-marks.py", "tools/check-tags.py"}
 # afterlist --docs walks docs/design-2026-12/ and spec/ (the scan cannot see
 # a walk) and runs as a step of "no addresses or local paths", never under
 # ctest: no ctest may run it on the tree, else every document there is read
