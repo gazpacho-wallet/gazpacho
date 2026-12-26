@@ -30,7 +30,8 @@ typedef enum req_kind {
   REQ_DROP_TX,
   REQ_DROP_OUTPOINT,
   REQ_RELEASE,
-  REQ_BROADCAST
+  REQ_BROADCAST,
+  REQ_COIN /* a one-shot lookup (gz_chainw_coin): kept in `coin_q` until the worker runs it */
 } req_kind;
 
 typedef struct request {
@@ -67,12 +68,22 @@ struct gz_chainw {
   mirror *set;
   size_t set_count;
   size_t broadcasts; /* accepted and without a final event queued yet */
+  size_t coins;      /* coin lookups accepted and without their answer queued yet */
   uint64_t generation;
   bool reset_pending; /* the engine still holds the previous generation */
   bool stop;
   uint64_t passes, n_events, waits, diverged;
   /* worker thread only */
   gz_watch *engine;
+  request coin_q[GZ_CHAINW_MAX_COINS]; /* lookups handed over, oldest first */
+  size_t n_coin_q;
+  uint8_t *coin_raw; /* GZ_TX_MAX_BYTES, for a lookup's raw transaction */
+  /* the oldest lookup's progress: one chain call per step (coin_step) */
+  int coin_stage; /* the next call: 0 status, 1 tip, 2 raw transaction, 3 outspend */
+  gz_tx_status coin_st;
+  gz_chain_tip coin_tip;
+  gz_chainw_event coin_ev;
+  bool coin_owed; /* an engine pass ran since the last lookup step */
 };
 
 static uint64_t monotonic_ms(void *ctx) {
@@ -162,6 +173,7 @@ static void engine_emit(void *ctx, const gz_chainw_event *ev) {
     gz_chainw_event *last =
         w->ev_count > 0 ? &w->events[(w->ev_head + w->ev_count - 1) % w->cfg.max_results] : NULL;
     if (ev->kind == GZ_CHAINW_BROADCAST && ev->broadcast.final && w->broadcasts > 0) w->broadcasts--;
+    if (ev->kind == GZ_CHAINW_COIN && w->coins > 0) w->coins--;
     if (last != NULL && (ev->kind == GZ_CHAINW_TIP || ev->kind == GZ_CHAINW_SOURCES) &&
         last->kind == ev->kind) {
       *last = *ev;
@@ -203,6 +215,11 @@ static void apply_requests(gz_chainw *w) {
         rc = gz_watch_broadcast(w->engine, r->id, r->parent, r->parent_len, r->tx, r->len);
         r->parent = r->tx = NULL;
         break;
+      case REQ_COIN:
+        /* the loop side counts lookups against GZ_CHAINW_MAX_COINS, as the queue here */
+        if (w->n_coin_q < GZ_CHAINW_MAX_COINS) w->coin_q[w->n_coin_q++] = *r;
+        else rc = GZ_CHAINW_FULL;
+        break;
     }
     /* the loop side checked the same limits: a refusal here means the two
      * counts went apart, which the tests require never to happen */
@@ -221,6 +238,56 @@ static void engine_between(void *ctx) {
   pthread_mutex_unlock(&w->mu);
 }
 
+/* Called without mu, from the worker: the next chain call of the oldest
+ * lookup (gz_chainw_coin), `q`, kept in w->coin_*. One call per step, so the
+ * engine waits for at most one lookup call. Returns true when the answer is
+ * complete in w->coin_ev (known, or not known with the reason). */
+static bool coin_step(gz_chainw *w, const request *q) {
+  gz_chain *c = w->cfg.chain;
+  gz_chainw_event *ev = &w->coin_ev;
+  gz_chainw_coin_info *a = &ev->coin;
+  gz_outspend sp;
+  size_t len = 0;
+  switch (w->coin_stage) {
+    case 0:
+      memset(ev, 0, sizeof *ev);
+      ev->kind = GZ_CHAINW_COIN;
+      memcpy(ev->txid, q->txid, GZ_HASH_LEN);
+      memcpy(ev->outpoint_txid, q->txid, GZ_HASH_LEN);
+      ev->outpoint_vout = q->vout;
+      a->id = q->id;
+      a->result = gz_chain_tx_status(c, q->txid, &w->coin_st);
+      if (a->result != GZ_CHAIN_OK || w->coin_st.state != GZ_TX_CONFIRMED) return true;
+      w->coin_stage = 1;
+      return false;
+    case 1:
+      a->result = gz_chain_tip_get(c, &w->coin_tip);
+      if (a->result != GZ_CHAIN_OK || w->coin_tip.height < w->coin_st.height) return true;
+      w->coin_stage = 2;
+      return false;
+    case 2:
+      if ((a->result = gz_chain_raw_tx(c, q->txid, w->coin_raw, GZ_TX_MAX_BYTES, &len)) != GZ_CHAIN_OK) return true;
+      if (!gz_raw_tx_output(w->coin_raw, len, q->vout, &a->value, a->script, sizeof a->script, &a->script_len)) {
+        a->value = 0;
+        a->script_len = 0;
+        return true;
+      }
+      w->coin_stage = 3;
+      return false;
+    default:
+      if ((a->result = gz_chain_outspend(c, q->txid, q->vout, &sp)) != GZ_CHAIN_OK || sp.unconfirmed_differs) {
+        a->value = 0;
+        a->script_len = 0;
+        memset(a->script, 0, sizeof a->script);
+        return true;
+      }
+      a->known = true;
+      a->spent = sp.spent;
+      a->confirmations = w->coin_tip.height - w->coin_st.height + 1;
+      return true;
+  }
+}
+
 static void *worker_main(void *arg) {
   gz_chainw *w = arg;
   pthread_mutex_lock(&w->mu);
@@ -229,11 +296,35 @@ static void *worker_main(void *arg) {
     if (w->reset_pending) {
       /* the loop has already purged both queues; now the engine forgets */
       gz_watch_clear(w->engine);
+      w->n_coin_q = 0; /* the old generation's lookups: their answers belong to nobody */
+      w->coin_stage = 0;
       w->reset_pending = false;
       if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, false);
     }
     apply_requests(w);
     uint32_t wait = gz_watch_wait_ms(w->engine);
+    /* A lookup step when the engine has nothing due, and after every engine
+     * pass even when it has: a server slower than tip_poll_ms leaves the
+     * engine due at the end of each pass, and lookups would never run. */
+    if (w->n_coin_q > 0 && (wait > 0 || w->coin_owed)) {
+      request q = w->coin_q[0];
+      w->coin_owed = false;
+      pthread_mutex_unlock(&w->mu);
+      bool done = coin_step(w, &q);
+      pthread_mutex_lock(&w->mu);
+      if (done) {
+        w->coin_stage = 0;
+        if (!w->stop && !w->reset_pending && w->n_coin_q > 0) {
+          gz_chainw_event ev = w->coin_ev;
+          memmove(&w->coin_q[0], &w->coin_q[1], (w->n_coin_q - 1) * sizeof w->coin_q[0]);
+          w->n_coin_q--;
+          pthread_mutex_unlock(&w->mu);
+          engine_emit(w, &ev);
+          pthread_mutex_lock(&w->mu);
+        }
+      }
+      continue;
+    }
     if (wait > 0) {
       struct timespec until;
       clock_gettime(CLOCK_MONOTONIC, &until);
@@ -248,9 +339,10 @@ static void *worker_main(void *arg) {
       continue;
     }
     pthread_mutex_unlock(&w->mu);
-    (void)gz_watch_step(w->engine); /* the only place that waits on the network */
+    (void)gz_watch_step(w->engine); /* with coin_step, the only places that wait on the network */
     pthread_mutex_lock(&w->mu);
     w->passes++;
+    w->coin_owed = true;
   }
   pthread_mutex_unlock(&w->mu);
   return NULL;
@@ -307,8 +399,9 @@ gz_chainw *gz_chainw_new(const gz_chainw_config *cfg) {
   w->reqs = calloc(cfg->max_requests, sizeof *w->reqs);
   w->events = calloc(cfg->max_results, sizeof *w->events);
   w->set = w->engine != NULL ? calloc(cfg->max_watches, sizeof *w->set) : NULL;
+  w->coin_raw = malloc(GZ_TX_MAX_BYTES);
   int fds[2] = {-1, -1};
-  bool ok = w->engine != NULL && w->reqs != NULL && w->events != NULL && w->set != NULL;
+  bool ok = w->engine != NULL && w->reqs != NULL && w->events != NULL && w->set != NULL && w->coin_raw != NULL;
   ok = ok && pipe(fds) == 0;
   if (ok) {
     w->wake_r = fds[0];
@@ -340,6 +433,7 @@ gz_chainw *gz_chainw_new(const gz_chainw_config *cfg) {
     free(w->reqs);
     free(w->events);
     free(w->set);
+    free(w->coin_raw);
     free(w);
     return NULL;
   }
@@ -497,6 +591,21 @@ int gz_chainw_broadcast(gz_chainw *w, uint64_t id, const uint8_t *raw, size_t le
   return gz_chainw_broadcast_package(w, id, NULL, 0, raw, len);
 }
 
+int gz_chainw_coin(gz_chainw *w, uint64_t id, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
+  if (w == NULL || txid == NULL) return GZ_CHAINW_INVALID;
+  request r;
+  memset(&r, 0, sizeof r);
+  r.kind = REQ_COIN;
+  memcpy(r.txid, txid, GZ_HASH_LEN);
+  r.vout = vout;
+  r.id = id;
+  pthread_mutex_lock(&w->mu);
+  int rc = w->coins == GZ_CHAINW_MAX_COINS ? GZ_CHAINW_FULL : enqueue(w, &r);
+  if (rc == GZ_CHAINW_OK) w->coins++;
+  pthread_mutex_unlock(&w->mu);
+  return rc;
+}
+
 int gz_chainw_take(gz_chainw *w, gz_chainw_event *out) {
   if (w == NULL || out == NULL) return 0;
   int got = 0;
@@ -525,6 +634,7 @@ uint64_t gz_chainw_reset(gz_chainw *w) {
   wake_clear(w);
   w->set_count = 0;
   w->broadcasts = 0;
+  w->coins = 0;
   w->generation++;
   w->reset_pending = true;
   uint64_t g = w->generation;
@@ -547,6 +657,7 @@ void gz_chainw_stats_get(gz_chainw *w, gz_chainw_stats *out) {
   out->diverged = w->diverged;
   out->watches = w->set_count;
   out->broadcasts = w->broadcasts;
+  out->coins = w->coins;
   out->queued_events = w->ev_count;
   out->queued_requests = w->req_count;
   pthread_mutex_unlock(&w->mu);
@@ -577,5 +688,6 @@ void gz_chainw_free(gz_chainw *w) {
   free(w->reqs);
   free(w->events);
   free(w->set);
+  free(w->coin_raw);
   free(w);
 }

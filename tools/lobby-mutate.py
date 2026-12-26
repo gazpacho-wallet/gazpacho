@@ -23,6 +23,9 @@ timeout (item 29).
 
 usage: lobby-mutate.py REPO SECP_SRC SECP_LIB OUTDIR [WORKERS] [FILE,FILE...]
        FILE may be `named`: only the named mutants (alone, or with files).
+       MUT_LINES=FILE (environment): only the line mutants of the lines it lists, one `name.c:N` a line (for
+       example the lines a change added), and of the named mutants only those whose description starts with
+       "invite".
 """
 import os, re, shutil, signal, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -48,6 +51,8 @@ def tree_sources():
 
 TESTS = [  # fastest first; a mutant is killed by the first that fails
     ["{q}/test_lobby_vectors"],
+    ["{q}/test_lobby_invite"],
+    ["{q}/test_lobby_invite", "hostile", "4000", "7"],
     ["{q}/test_lobby_v2"],
     ["{q}/test_lobby_d2"],
     ["{q}/test_lobby"],
@@ -197,6 +202,34 @@ NAMED = [
     ("member.c", "a Retry does not spend an answer without a start",
      "return start_role_of(m, check, NULL) != 0 || (m->has_answered && memcmp(m->answered_check, check, 32) == 0);",
      "return start_role_of(m, check, NULL) != 0;"),
+    # invitation-only lobbies (messages.md 6.3, 6.11; test_lobby_invite)
+    ("host.c", "invite: an open lobby's setting from the config at restore",
+     "h->invite_only = f.v[6] != NULL;",
+     "h->invite_only = h->cfg.invitation_only != 0;"),
+    ("host.c", "invite: the seat's invitation not saved",
+     "if (s->has_invite) gz_lr_put(&w, 24, s->invite_id, GZ_LOBBY_INVITE_ID);",
+     ""),
+    ("host.c", "invite: the spent check skipped",
+     "if (&h->seats[i] != s && h->seats[i].has_invite && memcmp(h->seats[i].invite_id, v, GZ_LOBBY_INVITE_ID) == 0)\n            return GZ_LOBBY_R_INVITE_USED;",
+     "if (0)\n            return GZ_LOBBY_R_INVITE_USED;"),
+    ("host.c", "invite: no signature check",
+     "if (h->crypto.verify(h->crypto.ctx, h->terms.host_key, msg, v + GZ_LOBBY_INVITE_ID + 8) != 1)\n        return GZ_LOBBY_R_INVITE_FORGED;",
+     "(void)msg;"),
+    ("host.c", "invite: refusals not counted towards the close",
+     "if (++c->bad_joins >= GZ_LOBBY_BAD_JOINS) {                                    /* RULE-LOBBY:INVITE_TRIES */",
+     "if (c->bad_joins >= GZ_LOBBY_BAD_JOINS) {"),
+    ("host.c", "invite: issued without a save",
+     "TRY(gz_lr_save(out, GZ_REC_INVITE_ISSUED, &w));    /* saved before anyone can be given it */",
+     ""),
+    ("host.c", "invite: no bound",
+     "h->n_invites >= GZ_LOBBY_MAX_INVITES || expires_at <= now_ms(h) / 1000)",
+     "expires_at <= now_ms(h) / 1000)"),
+    ("host.c", "invite: a seat's invitation not restored",
+     "            memcpy(s->invite_id, x, GZ_LOBBY_INVITE_ID);\n            s->has_invite = 1;",
+     "            memcpy(s->invite_id, x, GZ_LOBBY_INVITE_ID);"),
+    ("member.c", "invite: the member's join without it",
+     "if (m->has_invitation) gz_lobby_enc_record(&e, 9, m->invitation, GZ_LOBBY_INVITE_LEN);",
+     ""),
     # the budget: the lobby's timer only with no round in flight
     ("host.c", "budget timer: set at the first start",
      "    h->started = 1;\n    /* No budget timer here:",
@@ -405,7 +438,7 @@ INC = ["-I", f"{REPO}/core/gazpacho/include", "-I", f"{REPO}/core/lobby/include"
        "-I", f"{REPO}/sim",
        "-I", f"{SECP_SRC}/include"]
 CC = ["gcc", "-std=gnu11", "-O1", "-w", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
-MAINS = ["test_lobby_vectors", "test_lobby", "test_lobby_v2", "test_lobby_d2", "test_lobby_hostile", "test_lobby_sim", "fuzz_lobby",
+MAINS = ["test_lobby_vectors", "test_lobby", "test_lobby_v2", "test_lobby_d2", "test_lobby_invite", "test_lobby_hostile", "test_lobby_sim", "fuzz_lobby",
          "fuzz_lobby_main", "fuzz_lobby_seq", "fuzz_lobby_seq_main", "model_driver"]
 OBJ = f"{OUT}/obj"
 FAST = ["gcc", "-std=gnu11", "-O2", "-w"]           # the simulator runs long: built without the checkers
@@ -416,6 +449,7 @@ def prebuild():
     os.makedirs(OBJ, exist_ok=True)
     srcs = {f"lobby_{f[:-2]}": f"{REPO}/core/lobby/{f}" for f in FILES}
     srcs.update({"action": f"{REPO}/core/gazpacho/action.c", "runner": f"{REPO}/core/gazpacho/runner.c",
+                 "explain": f"{REPO}/core/gazpacho/explain.c",   # action.c's activity entries (DG-2 X0)
                  "rng": f"{REPO}/sim/rng.c"})
     srcs.update({f"tree_{t}": f"{REPO}/core/tree/{t}.c" for t in tree_sources()})
     srcs.update({m: f"{REPO}/tests/lobby/{m}.c" for m in MAINS})
@@ -446,7 +480,7 @@ def link(work, name, binary):
     fast = binary.endswith("_fast")
     sfx = ".fast.o" if fast else ".o"
     objs = [f"{work}/mut{sfx}" if f == name else f"{OBJ}/lobby_{f[:-2]}{sfx}" for f in FILES]
-    objs += [f"{OBJ}/action{sfx}", f"{OBJ}/runner{sfx}", f"{OBJ}/rng{sfx}"]
+    objs += [f"{OBJ}/action{sfx}", f"{OBJ}/runner{sfx}", f"{OBJ}/explain{sfx}", f"{OBJ}/rng{sfx}"]
     objs += [f"{OBJ}/tree_{t}{sfx}" for t in tree_sources()]
     main_obj = {"lobby_model_driver": "model_driver", "test_lobby_sim_fast": "test_lobby_sim"}.get(binary, binary)
     mains = [main_obj] + ({"fuzz_lobby": ["fuzz_lobby_main"], "fuzz_lobby_seq": ["fuzz_lobby_seq_main"]}.get(binary, []))
@@ -509,6 +543,10 @@ def main():
             continue
         for m in mutants(f, open(f"{REPO}/core/lobby/{f}").read()):
             jobs.append(m)
+    lines_file = os.environ.get("MUT_LINES")        # only these lines' mutants (and the invitation's named ones)
+    if lines_file:
+        want = {ln.strip() for ln in open(lines_file) if ln.strip()}
+        jobs = [j for j in jobs if (j[1] < 0 and j[2].startswith("named: invite")) or f"{j[0]}:{j[1] + 1}" in want]
     again = os.environ.get("MUT_AGAIN")             # a results file: run only its survivors again
     if again:
         keep = set()

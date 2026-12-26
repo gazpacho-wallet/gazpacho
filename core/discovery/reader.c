@@ -96,7 +96,7 @@ static int cap_at_insert(const gz_disc_reader_t *r, const gz_disc_entry_t *e, ui
                          int (*same)(const gz_disc_entry_t *, const gz_disc_entry_t *), int coin_group,
                          uint32_t lim, uint8_t *drop)
 {
-    uint8_t mark[GZ_DISC_READER_LISTINGS];
+    uint8_t mark[GZ_DISC_READER_ALL];
     uint32_t rank = 0;
     size_t i, j;
     memset(mark, 0, sizeof mark);
@@ -121,24 +121,86 @@ static int cap_at_insert(const gz_disc_reader_t *r, const gz_disc_entry_t *e, ui
     return 0;
 }
 
-/* A full table and a listing from a direct query (a host the user chose):
- * the place of an entry not seen directly, from the host holding the most
- * places, its last by A5. GZ_DISC_READER_LISTINGS if every entry was seen
- * directly. */
+/* M-2 (review of #396): coin-backed and coinless entries have their own
+ * places, GZ_DISC_READER_LISTINGS and GZ_DISC_READER_COINLESS, so a
+ * listing without a coin never takes a coin-backed entry's place. */
+static size_t count_kind(const gz_disc_reader_t *r, int coin)
+{
+    size_t i, n = 0;
+    for (i = 0; i < r->n_listings; i++)
+        if (r->listings[i].coin == coin) n++;
+    return n;
+}
+
+/* Entries of e's host of the same kind (coin-backed or not). */
+static size_t host_kind(const gz_disc_reader_t *r, const gz_disc_entry_t *e)
+{
+    size_t i, n = 0;
+    for (i = 0; i < r->n_listings; i++)
+        if (r->listings[i].coin == e->coin && same_host(&r->listings[i], e)) n++;
+    return n;
+}
+
+/* A full coin-backed table and a coin-backed listing from a direct query:
+ * the place of a coin-backed entry not seen directly, from the host holding
+ * the most places, its last by A5. GZ_DISC_READER_ALL if there is none. */
 static size_t direct_victim(const gz_disc_reader_t *r)
 {
-    size_t i, j, v = GZ_DISC_READER_LISTINGS, vc = 0;
+    size_t i, j, v = GZ_DISC_READER_ALL, vc = 0;
     for (i = 0; i < r->n_listings; i++) {
         size_t hc = 0;
-        if (r->listings[i].carriers & GZ_DISC_DIRECT) continue;
+        if ((r->listings[i].carriers & GZ_DISC_DIRECT) || !r->listings[i].coin) continue;
         for (j = 0; j < r->n_listings; j++)
             if (same_host(&r->listings[i], &r->listings[j])) hc++;
-        if (v == GZ_DISC_READER_LISTINGS || hc > vc || (hc == vc && before(&r->listings[v], &r->listings[i]))) {
+        if (v == GZ_DISC_READER_ALL || hc > vc || (hc == vc && before(&r->listings[v], &r->listings[i]))) {
             v = i;
             vc = hc;
         }
     }
     return v;
+}
+
+/* M-2: the coinless places are full and `e` (coinless) arrives. A listing
+ * from a host the user chose (GZ_DISC_CHOSEN: added by hand) may take the
+ * place of a coinless entry from a host not chosen; any coinless newcomer
+ * may take the place of one from a host holding at least two more coinless
+ * places than its own host does. Among those: an entry not chosen first,
+ * then the host holding the most, its last by A5. GZ_DISC_READER_ALL: none. */
+static size_t coinless_victim(const gz_disc_reader_t *r, const gz_disc_entry_t *e)
+{
+    size_t i, v = GZ_DISC_READER_ALL, vc = 0, mine = host_kind(r, e);
+    int mine_chosen = (e->carriers & GZ_DISC_CHOSEN) != 0, vch = 0;
+    for (i = 0; i < r->n_listings; i++) {
+        const gz_disc_entry_t *h = &r->listings[i];
+        size_t hc;
+        int ch;
+        if (h->coin) continue;
+        hc = host_kind(r, h);
+        ch = (h->carriers & GZ_DISC_CHOSEN) != 0;
+        if (!((mine_chosen && !ch) || hc >= mine + 2)) continue;
+        if (v == GZ_DISC_READER_ALL || ch < vch || (ch == vch && (hc > vc || (hc == vc && before(&r->listings[v], h))))) {
+            v = i;
+            vc = hc;
+            vch = ch;
+        }
+    }
+    return v;
+}
+
+/* A new lobby, past L6 and the caps: into its own kind's places (M-2). */
+static gz_disc_err_t insert(gz_disc_reader_t *r, const gz_disc_entry_t *e, gz_disc_carrier_t carrier, uint32_t tip,
+                            uint64_t now)
+{
+    size_t cap = e->coin ? GZ_DISC_READER_LISTINGS : GZ_DISC_READER_COINLESS, v;
+    if (count_kind(r, e->coin) >= cap) drop_dead(r, tip, now);
+    if (count_kind(r, e->coin) >= cap) {
+        if (!e->coin) v = coinless_victim(r, e);
+        else v = (carrier & GZ_DISC_DIRECT) ? direct_victim(r) : GZ_DISC_READER_ALL;
+        if (v == GZ_DISC_READER_ALL) return GZ_DISC_E_FULL;
+        drop_listing(r, v);
+    }
+    r->listings[r->n_listings++] = *e;
+    return GZ_DISC_OK;
 }
 
 gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, size_t n, gz_disc_carrier_t carrier,
@@ -149,8 +211,12 @@ gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, 
     gz_disc_err_t err;
     size_t i;
     if (!r || !b) return GZ_DISC_E_ARGUMENT;
-    if (carrier != GZ_DISC_DIRECT && carrier != GZ_DISC_NOSTR && carrier != GZ_DISC_STORE) return GZ_DISC_E_ARGUMENT;
-    if ((err = gz_disc_listing_check(b, n, &r->ctx, carrier, tip, now, &c)) != GZ_DISC_OK) return err;
+    if (carrier != GZ_DISC_DIRECT && carrier != (GZ_DISC_DIRECT | GZ_DISC_CHOSEN) && carrier != GZ_DISC_NOSTR &&
+        carrier != GZ_DISC_STORE)
+        return GZ_DISC_E_ARGUMENT;
+    if ((err = gz_disc_listing_check(b, n, &r->ctx, (gz_disc_carrier_t)(carrier & ~GZ_DISC_CHOSEN), tip, now, &c)) !=
+        GZ_DISC_OK)
+        return err;
     forget_tombs(r, tip);
     /* W3, whichever came first. */
     if (withdrawn_hides(r, c.l.host_key, c.l.listing_id)) return GZ_DISC_E_WITHDRAWN;
@@ -187,19 +253,21 @@ gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, 
         }
         /* L6 compares two valid listings: a held version that is no longer
          * live is as good as absent (review of #389, L-2). */
-        if (!live(h, tip, now)) {
+        if (live(h, tip, now) &&
+            (h->expiry_height < e.expiry_height ||
+             (h->expiry_height == e.expiry_height && memcmp(h->listing_digest, e.listing_digest, 32) < 0)))
+            return GZ_DISC_E_SUPERSEDED;
+        if (h->coin == e.coin) {
             *h = e;
             return GZ_DISC_OK;
         }
-        if (h->expiry_height < e.expiry_height ||
-            (h->expiry_height == e.expiry_height && memcmp(h->listing_digest, e.listing_digest, 32) < 0))
-            return GZ_DISC_E_SUPERSEDED;
-        *h = e;
-        return GZ_DISC_OK;
+        /* M-2: the new version is of the other kind; it takes a place of its own kind below. */
+        drop_listing(r, i);
+        break;
     }
     /* A4 and A3 at insert, then the places they free. */
     {
-        uint8_t drop[GZ_DISC_READER_LISTINGS];
+        uint8_t drop[GZ_DISC_READER_ALL];
         memset(drop, 0, sizeof drop);
         if (cap_at_insert(r, &e, tip, now, same_host, 0, GZ_DISC_HOST_CAP, drop)) return GZ_DISC_E_OVER_CAP;
         if (nostr_coin(&e) && cap_at_insert(r, &e, tip, now, same_coin, 1, coin_cap(r, &e), drop))
@@ -207,14 +275,7 @@ gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, 
         for (i = r->n_listings; i-- > 0;)
             if (drop[i]) drop_listing(r, i);
     }
-    if (r->n_listings == GZ_DISC_READER_LISTINGS) drop_dead(r, tip, now);
-    if (r->n_listings == GZ_DISC_READER_LISTINGS && carrier == GZ_DISC_DIRECT) {
-        size_t v = direct_victim(r);
-        if (v != GZ_DISC_READER_LISTINGS) drop_listing(r, v);
-    }
-    if (r->n_listings == GZ_DISC_READER_LISTINGS) return GZ_DISC_E_FULL;
-    r->listings[r->n_listings++] = e;
-    return GZ_DISC_OK;
+    return insert(r, &e, carrier, tip, now);
 }
 
 static int host_has_listing(const gz_disc_reader_t *r, const uint8_t hk[33])
@@ -322,7 +383,7 @@ static void cap_groups(const gz_disc_reader_t *r, uint8_t *keep, int (*in_group)
                        int (*same)(const gz_disc_entry_t *, const gz_disc_entry_t *),
                        uint32_t (*limit)(const gz_disc_reader_t *, const gz_disc_entry_t *))
 {
-    uint8_t cut[GZ_DISC_READER_LISTINGS];
+    uint8_t cut[GZ_DISC_READER_ALL];
     size_t i, j;
     memset(cut, 0, sizeof cut);
     for (i = 0; i < r->n_listings; i++) {
@@ -360,7 +421,7 @@ static uint32_t coin_cap(const gz_disc_reader_t *r, const gz_disc_entry_t *e)
 size_t gz_disc_reader_shown(gz_disc_reader_t *r, uint32_t tip, uint64_t now, gz_disc_entry_t *out, size_t cap,
                             size_t *total)
 {
-    uint8_t keep[GZ_DISC_READER_LISTINGS], order[GZ_DISC_READER_LISTINGS];
+    uint8_t keep[GZ_DISC_READER_ALL], order[GZ_DISC_READER_ALL];
     size_t i, j, n = 0;
     if (total) *total = 0;
     if (!r) return 0;

@@ -65,9 +65,9 @@ def main():
         return 1
     gaps = summary.get("known_gaps") or []
     if gaps:
-        print("EXPECTED-RED WALKTHROUGH: every step passed except the known gaps: %s" % ", ".join(gaps))
-    else:
-        print("PASS: the walkthrough in the interface")
+        print("FAILED: the walkthrough passed except the known gaps: %s" % ", ".join(gaps))
+        return 1
+    print("PASS: the walkthrough in the interface")
     return 0
 
 

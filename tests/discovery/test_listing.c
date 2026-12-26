@@ -1300,7 +1300,7 @@ static void test_bounds(void)
 {
     static tkey_t keys[40];
     gz_disc_entry_t out[8];
-    uint8_t ob[600], id[32];
+    uint8_t ob[600], id[32], a[200], opc[36];
     buf_t o;
     lst_t L;
     outer_opts_t op;
@@ -1314,8 +1314,12 @@ static void test_bounds(void)
         snprintf(label, sizeof label, "bounds %d", i);
         keys[i] = test_key(label);
     }
-    /* 32 hosts x 4 lobbies fill the listing table. */
-    for (i = 0; i < 32; i++)
+    /* 32 hosts x 4 lobbies, each host on its own coin, fill the coin-backed
+     * places (M-2: coinless listings have places of their own). */
+    for (i = 0; i < 32; i++) {
+        outpoint("bounds coin", (uint32_t)i, opc);
+        put_coin(opc, COIN.x, 100000, 10, 0);
+        L.anchor = a; L.anchor_len = mk_anchor(keys[i].pub, opc, VALID_UNTIL, &COIN, a);
         for (j = 0; j < 4; j++) {
             memset(&op, 0, sizeof op); op.host = keys[i].pub; op.salt = 1 + i * 4 + j;
             n = mk_outer(&op, ob, sizeof ob);
@@ -1324,9 +1328,13 @@ static void test_bounds(void)
             mk_listing(&L, &o);
             CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
         }
+    }
     CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
     memset(&op, 0, sizeof op); op.host = keys[32].pub; op.salt = 999;
     n = mk_outer(&op, ob, sizeof ob);
+    outpoint("bounds coin", 32, opc);
+    put_coin(opc, COIN.x, 100000, 10, 0);
+    L.anchor = a; L.anchor_len = mk_anchor(keys[32].pub, opc, VALID_UNTIL, &COIN, a);
     L.signer = &keys[32]; L.outer = ob; L.outer_len = n; L.start = TIP; L.expiry = TIP + 500;
     mk_listing(&L, &o);
     CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_E_FULL);   /* Kills disc-full-listings. */
@@ -1704,8 +1712,8 @@ static void test_m1_direct_room(void)
     L.anchor_len = mk_anchor(keys[32].pub, opc, VALID_UNTIL, &COIN, a);
     mk_listing(&L, &o);
     CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_E_FULL);
-    /* The same host asked directly (no anchor): held, in place of a Nostr one. */
-    L.anchor = NULL; L.anchor_len = 0;
+    /* The same host asked directly, on its coin: held, in place of a Nostr
+     * one (a coin-backed direct answer; M-2 keeps coinless ones apart). */
     mk_listing(&L, &o);
     CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);   /* Kills disc-ins-direct. */
     CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
@@ -1735,12 +1743,183 @@ static void test_m1_direct_room(void)
         CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
     }
     memset(&op, 0, sizeof op); op.host = OTHER.pub; op.salt = 1010;
+    outpoint("m1 coin", 100, opc);
+    put_coin(opc, COIN.x, 100000, 10, 0);
+    L.anchor_len = mk_anchor(OTHER.pub, opc, VALID_UNTIL, &COIN, a);
     L.signer = &OTHER; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
     mk_listing(&L, &o);
     CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
     direct = 0;
     for (i = 0; i < (int)RD.n_listings; i++) if (RD.listings[i].carriers & GZ_DISC_DIRECT) direct++;
     CHECK(direct == 5 && RD.n_listings == GZ_DISC_READER_LISTINGS);   /* Kills disc-ins-skip-direct. */
+    /* M-2: a coinless direct answer goes into the coinless places; every
+     * coin-backed entry stays. */
+    memset(&op, 0, sizeof op); op.host = OTHER.pub; op.salt = 1011;
+    L.anchor = NULL; L.anchor_len = 0;
+    L.signer = &OTHER; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_OK);
+    CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS + 1);
+    {
+        int coins = 0;
+        for (i = 0; i < (int)RD.n_listings; i++) if (RD.listings[i].coin) coins++;
+        CHECK(coins == (int)GZ_DISC_READER_LISTINGS);   /* Kills disc-m2-kind. */
+    }
+}
+
+/* M-2 (review of #396), hostile first: listings without a coin (a direct
+ * answer needs none) cannot push coin-backed ones out. 128 coin-backed
+ * entries, then 33 coinless hosts polled (not chosen by the user): 32 are
+ * held in the coinless places, the 33rd is refused, and every coin-backed
+ * entry stays. A host the user added (DIRECT | CHOSEN) still gets a coinless
+ * place, from a host it did not choose, and keeps it. */
+static void test_m2_coinless(void)
+{
+    static tkey_t keys[40], polled[34], chosen;
+    uint8_t ob[600], a[200], opc[36];
+    buf_t o;
+    lst_t L;
+    outer_opts_t op;
+    int i, j, coins, coinless, has_chosen;
+    size_t an, total = 0;
+    char label[32];
+
+    reader();
+    memset(&L, 0, sizeof L);
+    for (i = 0; i < 32; i++) {
+        snprintf(label, sizeof label, "bounds %d", i);
+        keys[i] = test_key(label);
+    }
+    for (i = 0; i < 32; i++) {   /* the same 128 listings as test_m1_direct_room */
+        outpoint("m1 coin", (uint32_t)i, opc);
+        put_coin(opc, COIN.x, 100000, 10, 0);
+        an = mk_anchor(keys[i].pub, opc, VALID_UNTIL, &COIN, a);
+        for (j = 0; j < 4; j++) {
+            memset(&op, 0, sizeof op); op.host = keys[i].pub; op.salt = 1 + i * 4 + j;
+            L.signer = &keys[i]; L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
+            L.start = TIP; L.expiry = TIP + 500; L.anchor = a; L.anchor_len = an;
+            mk_listing(&L, &o);
+            CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_NOSTR, TIP, NOW) == GZ_DISC_OK);
+        }
+    }
+    CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
+    L.anchor = NULL; L.anchor_len = 0;
+    for (i = 0; i < 33; i++) {
+        snprintf(label, sizeof label, "m2 polled %d", i);
+        polled[i] = test_key(label);
+        memset(&op, 0, sizeof op); op.host = polled[i].pub; op.salt = 3000 + i;
+        L.signer = &polled[i]; L.outer_len = mk_outer(&op, ob, sizeof ob);
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) ==
+              (i < 32 ? GZ_DISC_OK : GZ_DISC_E_FULL));   /* Kills disc-m2-two. */   /* Kills disc-m2-cap. */
+    }
+    coins = coinless = 0;
+    for (i = 0; i < (int)RD.n_listings; i++) {
+        if (RD.listings[i].coin) coins++;
+        else coinless++;
+    }
+    CHECK(coins == (int)GZ_DISC_READER_LISTINGS && coinless == (int)GZ_DISC_READER_COINLESS);   /* Kills disc-m2-kind. */
+    gz_disc_reader_shown(&RD, TIP, NOW, NULL, 0, &total);
+    CHECK(total == GZ_DISC_READER_ALL);
+    /* a host the user added */
+    chosen = test_key("m2 chosen");
+    memset(&op, 0, sizeof op); op.host = chosen.pub; op.salt = 3100;
+    L.signer = &chosen; L.outer_len = mk_outer(&op, ob, sizeof ob);
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, (gz_disc_carrier_t)(GZ_DISC_DIRECT | GZ_DISC_CHOSEN), TIP, NOW) ==
+          GZ_DISC_OK);   /* Kills disc-m2-chosen. */
+    /* the 33rd polled host again: still refused, and the chosen entry stays */
+    memset(&op, 0, sizeof op); op.host = polled[32].pub; op.salt = 3000 + 32;
+    L.signer = &polled[32]; L.outer_len = mk_outer(&op, ob, sizeof ob);
+    mk_listing(&L, &o);
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP, NOW) == GZ_DISC_E_FULL);
+    coins = coinless = has_chosen = 0;
+    for (i = 0; i < (int)RD.n_listings; i++) {
+        if (RD.listings[i].coin) coins++;
+        else coinless++;
+        if (memcmp(RD.listings[i].host_key, chosen.pub, 33) == 0) has_chosen = 1;
+    }
+    CHECK(coins == (int)GZ_DISC_READER_LISTINGS && coinless == (int)GZ_DISC_READER_COINLESS && has_chosen);   /* Kills disc-m2-skip-coin. */
+    /* a carrier the reader does not take */
+    CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, (gz_disc_carrier_t)(GZ_DISC_NOSTR | GZ_DISC_CHOSEN), TIP, NOW) ==
+          GZ_DISC_E_ARGUMENT);   /* Kills disc-m2-carrier. */
+
+    /* Which coinless entry goes. Polled host P0 holds 3, P1 to P25 one each,
+     * chosen host CA 4: full. A second chosen host CB takes P0's last place:
+     * a host not chosen before a chosen one, then the host holding the most. */
+    {
+        static tkey_t pb[26], ca, cb, hx;
+        int per0 = 0, perca = 0, ones = 0;
+        reader();
+        memset(&L, 0, sizeof L);
+        L.outer = ob; L.start = TIP; L.expiry = TIP + 500;
+        for (i = 0; i < 26; i++) {
+            snprintf(label, sizeof label, "m2b polled %d", i);
+            pb[i] = test_key(label);
+            for (j = 0; j < (i == 0 ? 3 : 1); j++) {
+                memset(&op, 0, sizeof op); op.host = pb[i].pub; op.salt = 3200 + i * 4 + j;
+                L.signer = &pb[i]; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP + (uint32_t)j;
+                mk_listing(&L, &o);
+                CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 3, NOW) == GZ_DISC_OK);
+            }
+        }
+        ca = test_key("m2b chosen a");
+        for (j = 0; j < 4; j++) {
+            memset(&op, 0, sizeof op); op.host = ca.pub; op.salt = 3400 + j;
+            L.signer = &ca; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
+            mk_listing(&L, &o);
+            CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, (gz_disc_carrier_t)(GZ_DISC_DIRECT | GZ_DISC_CHOSEN), TIP + 3,
+                                             NOW) == GZ_DISC_OK);
+        }
+        CHECK(RD.n_listings == GZ_DISC_READER_COINLESS);
+        cb = test_key("m2b chosen b");
+        memset(&op, 0, sizeof op); op.host = cb.pub; op.salt = 3500;
+        L.signer = &cb; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, (gz_disc_carrier_t)(GZ_DISC_DIRECT | GZ_DISC_CHOSEN), TIP + 3,
+                                         NOW) == GZ_DISC_OK);
+        for (i = 0; i < (int)RD.n_listings; i++) {
+            if (memcmp(RD.listings[i].host_key, pb[0].pub, 33) == 0) per0++;
+            if (memcmp(RD.listings[i].host_key, ca.pub, 33) == 0) perca++;
+            for (j = 1; j < 26; j++) if (memcmp(RD.listings[i].host_key, pb[j].pub, 33) == 0) ones++;
+        }
+        CHECK(perca == 4);   /* Kills disc-m2-prefer. */
+        CHECK(per0 == 2 && ones == 25);   /* Kills disc-m2-victim. */
+        /* A lobby held coin-backed, then a coinless version that replaces it
+         * (L6: the smaller expiry): it moves to the coinless places, which
+         * stay at 32. */
+        hx = test_key("m2b coin host");
+        outpoint("m2b coin", 0, opc);
+        put_coin(opc, COIN.x, 100000, 10, 0);
+        memset(&op, 0, sizeof op); op.host = hx.pub; op.salt = 3600;
+        L.signer = &hx; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
+        L.anchor = a; L.anchor_len = mk_anchor(hx.pub, opc, VALID_UNTIL, &COIN, a);
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 3, NOW) == GZ_DISC_OK);
+        L.anchor = NULL; L.anchor_len = 0; L.expiry = TIP + 400;
+        mk_listing(&L, &o);
+        CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 3, NOW) == GZ_DISC_OK);
+        coins = coinless = 0;
+        for (i = 0; i < (int)RD.n_listings; i++) {
+            if (RD.listings[i].coin) coins++;
+            else coinless++;
+        }
+        CHECK(coins == 0 && coinless == (int)GZ_DISC_READER_COINLESS);   /* Kills disc-m2-other-kind. */
+        /* A host holding 3 coin-backed entries and no coinless one: its
+         * coinless listing counts only its coinless places (none), so it may
+         * take a place of CA, which holds 4. */
+        hx = test_key("m2b mixed host");
+        outpoint("m2b coin", 1, opc);
+        put_coin(opc, COIN.x, 100000, 10, 0);
+        L.anchor = a; L.anchor_len = mk_anchor(hx.pub, opc, VALID_UNTIL, &COIN, a); L.expiry = TIP + 500;
+        for (j = 0; j < 4; j++) {
+            if (j == 3) { L.anchor = NULL; L.anchor_len = 0; }
+            memset(&op, 0, sizeof op); op.host = hx.pub; op.salt = 3700 + j;
+            L.signer = &hx; L.outer_len = mk_outer(&op, ob, sizeof ob); L.start = TIP;
+            mk_listing(&L, &o);
+            CHECK(gz_disc_reader_add_listing(&RD, o.b, o.n, GZ_DISC_DIRECT, TIP + 3, NOW) == GZ_DISC_OK);   /* Kills disc-m2-host-kind. */
+        }
+    }
 }
 
 /* M-1, the two choices inside the caps. (a) The direct query's place comes
@@ -1780,6 +1959,9 @@ static void test_m1_cap_choices(void)
     CHECK(RD.n_listings == GZ_DISC_READER_LISTINGS);
     memset(&op, 0, sizeof op); op.host = OTHER.pub; op.salt = 1500;
     memset(&L, 0, sizeof L);
+    outpoint("m1 coin", 101, opc);
+    put_coin(opc, COIN.x, 100000, 10, 0);
+    L.anchor = a; L.anchor_len = mk_anchor(OTHER.pub, opc, VALID_UNTIL, &COIN, a);   /* coin-backed (M-2) */
     L.signer = &OTHER; L.outer = ob; L.outer_len = mk_outer(&op, ob, sizeof ob);
     L.start = TIP; L.expiry = TIP + 500;
     mk_listing(&L, &o);
@@ -1917,6 +2099,7 @@ int main(void)
     RUN_COUNTED(test_m1_host_cap_at_insert);
     RUN_COUNTED(test_m1_direct_room);
     RUN_COUNTED(test_m1_cap_choices);
+    RUN_COUNTED(test_m2_coinless);
     RUN_COUNTED(test_l1_hiding_tomb_kept);
     RUN_COUNTED(test_l2_dead_held_and_n3);
     secp256k1_context_destroy(CTX);

@@ -208,6 +208,16 @@ int gz_tree_requirement(const uint8_t *levels, size_t n_levels, uint32_t n_membe
 size_t gz_tree_member_path(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint32_t member,
                            uint8_t *depth, uint8_t outs[GZ_TREE_MAX_DEPTH + 2]);
 
+/* local-api.md 16.1 `tree.path`, read only: the member's place at each level of
+ * the same split as gz_tree_member_path, root first. For level k (0-based)
+ * `index[k]` is which child the member's branch is (0-based), `of[k]` how many
+ * children that node has, and `below[k]` how many members that child holds.
+ * Returns the member's leaf depth d (the entries written), or 0 for an invalid
+ * split or a member out of range. */
+size_t gz_tree_member_place(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint32_t member,
+                            uint8_t index[GZ_TREE_MAX_DEPTH], uint8_t of[GZ_TREE_MAX_DEPTH],
+                            uint32_t below[GZ_TREE_MAX_DEPTH]);
+
 /* ---------------------------------------------------- exit arithmetic */
 
 /* exit.md 4.3: the member's constants. Heights are signed 64-bit, so an end
