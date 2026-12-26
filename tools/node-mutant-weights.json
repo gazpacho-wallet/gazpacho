@@ -1,6 +1,6 @@
 {
- "about": "Seconds each node mutant takes in CI's node mutant shards (rebuild and tests; the median seen), from merge-queue and nightly runs 51195547347, 51233707684, 51256870602, 51291487581, 51373144292, 51379532240, 51446791675 and 51456756856 (2026-12-22 to 2026-12-23). Refresh: python3 -I tools/node-mutant-weights.py --run RUN_ID [--run RUN_ID ...] --prune. A mutant missing here counts as default_s, about the 90th percentile.",
- "default_s": 54,
+ "about": "Seconds each node mutant takes in CI's node mutant shards (rebuild and tests; the median seen), from merge-queue and nightly runs 51195547347, 51233707684, 51256870602, 51291487581, 51373144292, 51379532240, 51446791675 and 51456756856 (2026-12-22 to 2026-12-23). Refresh: python3 -I tools/node-mutant-weights.py --run RUN_ID [--run RUN_ID ...] --prune. A mutant missing here (a new one) counts as default_s, \"p95\": the 95th percentile of these weights, computed when the file is read (tools/time_shards.py), so adding a mutant needs no edit here.",
+ "default_s": "p95",
  "tests": {
   "a-fence-later-unchecked": 4.4,
   "a-fence-load-unchecked": 6.3,

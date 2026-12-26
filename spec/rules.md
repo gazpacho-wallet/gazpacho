@@ -152,41 +152,41 @@ The signing engine's refusals and failures, one row per `GZ_SIGN_WHY_*` value (X
 
 | No. | Name | Side | Spec | Verdicts | Wire | Args | Gate | Code | Reach | Since | Retired |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 701 | `signing.build` | both | `signing-round.md` 4.1 (the builder: the safe-to-sign checks; the tree row names the check) | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_BUILD` | unit `signing_errors_explained` | 0.1 | — |
-| 702 | `signing.invalid_round` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_INVALID_ROUND` | unit `signing_errors_explained` | 0.1 | — |
-| 703 | `signing.id_mismatch` | both | `messages.md` 7.2 | refused | `round_abort 2` | — | — | `why:GZ_SIGN_WHY_ID_MISMATCH` | unit `signing_errors_explained` | 0.1 | — |
-| 704 | `signing.bad_host_sig` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_HOST_SIG` | unit `signing_errors_explained` | 0.1 | — |
-| 705 | `signing.known_round` | both | `messages.md` 7.2 (the round_id table) | refused | `round_abort 3` | — | — | `why:GZ_SIGN_WHY_KNOWN_ROUND` | unit `signing_errors_explained` | 0.1 | — |
-| 706 | `signing.busy` | both | `messages.md` 7.2; `safety-rule.md` C10 (one round per output) | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_BUSY` | unit `signing_errors_explained` | 0.1 | — |
-| 707 | `signing.bad_nonce` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_NONCE` | unit `signing_errors_explained` | 0.1 | — |
-| 708 | `signing.own_nonce_changed` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_OWN_NONCE_CHANGED` | unit `signing_errors_explained` | 0.1 | — |
-| 709 | `signing.restarted` | both | `messages.md` 7.2 (never contribute again to a saved round_id) | refused | `round_abort 3` | — | — | `why:GZ_SIGN_WHY_RESTARTED` | unit `signing_errors_explained` | 0.1 | — |
-| 710 | `signing.deadline` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_DEADLINE` | unit `signing_errors_explained` | 0.1 | — |
-| 711 | `signing.host_abort` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_HOST_ABORT` | unit `signing_errors_explained` | 0.1 | — |
-| 712 | `signing.bad_partial` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_PARTIAL` | unit `signing_errors_explained` | 0.1 | — |
-| 713 | `signing.equivocation` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_EQUIVOCATION` | unit `signing_errors_explained` | 0.1 | — |
-| 714 | `signing.bad_result` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_RESULT` | unit `signing_errors_explained` | 0.1 | — |
-| 715 | `signing.host_restart` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_HOST_RESTART` | unit `signing_errors_explained` | 0.1 | — |
-| 716 | `signing.member_abort` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_MEMBER_ABORT` | unit `signing_errors_explained` | 0.1 | — |
-| 717 | `signing.bad_message` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_MESSAGE` | unit `signing_errors_explained` | 0.1 | — |
-| 718 | `signing.superseded` | both | `signing-round.md` 6 (a newer attempt of the check) | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_SUPERSEDED` | unit `signing_errors_explained` | 0.1 | — |
-| 719 | `signing.not_my_key` | both | `safety-rule.md` C7; `messages.md` 7.9 reason 12 | refused | `round_abort 12` | — | — | `why:GZ_SIGN_WHY_NOT_MY_KEY` | unit `signing_errors_explained` | 0.1 | — |
-| 720 | `signing.capacity` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 9` | — | — | `why:GZ_SIGN_WHY_CAPACITY` | unit `signing_errors_explained` | 0.1 | — |
-| 721 | `signing.other_tree` | both | `safety-rule.md` C7 | refused | `round_abort 11` | — | — | `why:GZ_SIGN_WHY_OTHER_TREE` | unit `signing_errors_explained` | 0.1 | — |
-| 722 | `signing.ack_refused` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | — | — | — | `why:GZ_SIGN_WHY_ACK_REFUSED` | unit `signing_errors_explained` | 0.1 | — |
-| 723 | `signing.ignore` | member | `signing-round.md` 13 (only what the lobby accepted) | ignored | — | — | — | `why:GZ_SIGN_WHY_IGNORE` | unit `signing_errors_explained` | 0.1 | — |
-| 724 | `signing.budget` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_BUDGET` | unit `signing_errors_explained` | 0.1 | — |
-| 725 | `signing.cancelled` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_CANCELLED` | unit `signing_errors_explained` | 0.1 | — |
-| 726 | `signing.member_left` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_MEMBER_LEFT` | unit `signing_errors_explained` | 0.1 | — |
-| 727 | `signing.h11` | member | `safety-rule.md` H11 | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_H11` | unit `signing_errors_explained` | 0.1 | — |
-| 728 | `signing.watch_budget` | member | `safety-rule.md` C7 (the watch budget) | refused | `round_abort 129` | — | — | `why:GZ_SIGN_WHY_WATCH_BUDGET` | unit `signing_errors_explained` | 0.1 | — |
-| 729 | `signing.stale_epoch` | member | `safety-rule.md` BD2 | refused | `round_abort 12` | — | — | `why:GZ_SIGN_WHY_STALE_EPOCH` | unit `signing_errors_explained` | 0.1 | — |
+| 701 | `signing.build` | both | `signing-round.md` 4.1 (the builder: the safe-to-sign checks; the tree row names the check) | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_BUILD` | unit `signing_errors_1_explained` | 0.1 | — |
+| 702 | `signing.invalid_round` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_INVALID_ROUND` | unit `signing_errors_1_explained` | 0.1 | — |
+| 703 | `signing.id_mismatch` | both | `messages.md` 7.2 | refused | `round_abort 2` | — | — | `why:GZ_SIGN_WHY_ID_MISMATCH` | unit `signing_errors_1_explained` | 0.1 | — |
+| 704 | `signing.bad_host_sig` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_HOST_SIG` | unit `signing_errors_1_explained` | 0.1 | — |
+| 705 | `signing.known_round` | both | `messages.md` 7.2 (the round_id table) | refused | `round_abort 3` | — | — | `why:GZ_SIGN_WHY_KNOWN_ROUND` | unit `signing_errors_1_explained` | 0.1 | — |
+| 706 | `signing.busy` | both | `messages.md` 7.2; `safety-rule.md` C10 (one round per output) | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_BUSY` | unit `signing_errors_1_explained` | 0.1 | — |
+| 707 | `signing.bad_nonce` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_NONCE` | unit `signing_errors_1_explained` | 0.1 | — |
+| 708 | `signing.own_nonce_changed` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_OWN_NONCE_CHANGED` | unit `signing_errors_1_explained` | 0.1 | — |
+| 709 | `signing.restarted` | both | `messages.md` 7.2 (never contribute again to a saved round_id) | refused | `round_abort 3` | — | — | `why:GZ_SIGN_WHY_RESTARTED` | unit `signing_errors_1_explained` | 0.1 | — |
+| 710 | `signing.deadline` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_DEADLINE` | unit `signing_errors_1_explained` | 0.1 | — |
+| 711 | `signing.host_abort` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_HOST_ABORT` | unit `signing_errors_1_explained` | 0.1 | — |
+| 712 | `signing.bad_partial` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_PARTIAL` | unit `signing_errors_1_explained` | 0.1 | — |
+| 713 | `signing.equivocation` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_EQUIVOCATION` | unit `signing_errors_1_explained` | 0.1 | — |
+| 714 | `signing.bad_result` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_RESULT` | unit `signing_errors_1_explained` | 0.1 | — |
+| 715 | `signing.host_restart` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_HOST_RESTART` | unit `signing_errors_1_explained` | 0.1 | — |
+| 716 | `signing.member_abort` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_MEMBER_ABORT` | unit `signing_errors_1_explained` | 0.1 | — |
+| 717 | `signing.bad_message` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_BAD_MESSAGE` | unit `signing_errors_1_explained` | 0.1 | — |
+| 718 | `signing.superseded` | both | `signing-round.md` 6 (a newer attempt of the check) | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_SUPERSEDED` | unit `signing_errors_1_explained` | 0.1 | — |
+| 719 | `signing.not_my_key` | both | `safety-rule.md` C7; `messages.md` 7.9 reason 12 | refused | `round_abort 12` | — | — | `why:GZ_SIGN_WHY_NOT_MY_KEY` | unit `signing_errors_1_explained` | 0.1 | — |
+| 720 | `signing.capacity` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 9` | — | — | `why:GZ_SIGN_WHY_CAPACITY` | unit `signing_errors_1_explained` | 0.1 | — |
+| 721 | `signing.other_tree` | both | `safety-rule.md` C7 | refused | `round_abort 11` | — | — | `why:GZ_SIGN_WHY_OTHER_TREE` | unit `signing_errors_1_explained` | 0.1 | — |
+| 722 | `signing.ack_refused` | both | `messages.md` 7.9; `signing-round.md` 6 | refused | — | — | — | `why:GZ_SIGN_WHY_ACK_REFUSED` | unit `signing_errors_1_explained` | 0.1 | — |
+| 723 | `signing.ignore` | member | `signing-round.md` 13 (only what the lobby accepted) | ignored | — | — | — | `why:GZ_SIGN_WHY_IGNORE` | unit `signing_errors_1_explained` | 0.1 | — |
+| 724 | `signing.budget` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_BUDGET` | unit `signing_errors_1_explained` | 0.1 | — |
+| 725 | `signing.cancelled` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_CANCELLED` | unit `signing_errors_1_explained` | 0.1 | — |
+| 726 | `signing.member_left` | host | `messages.md` 7.9; `signing-round.md` 6 | refused | `round_abort 4` | — | — | `why:GZ_SIGN_WHY_MEMBER_LEFT` | unit `signing_errors_1_explained` | 0.1 | — |
+| 727 | `signing.h11` | member | `safety-rule.md` H11 | refused | `round_abort 6` | — | — | `why:GZ_SIGN_WHY_H11` | unit `signing_errors_1_explained` | 0.1 | — |
+| 728 | `signing.watch_budget` | member | `safety-rule.md` C7 (the watch budget) | refused | `round_abort 129` | — | — | `why:GZ_SIGN_WHY_WATCH_BUDGET` | unit `signing_errors_1_explained` | 0.1 | — |
+| 729 | `signing.stale_epoch` | member | `safety-rule.md` BD2 | refused | `round_abort 12` | — | — | `why:GZ_SIGN_WHY_STALE_EPOCH` | unit `signing_errors_1_explained` | 0.1 | — |
 | 730 | `signing.d2_order` | member | `exit.md` 3.3; `docs/design-2026-12/DESIGN-2-BUILD.md` 4.1 G2 (final signatures before the member's commitment 0 was stored) | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_D2_ORDER` | unit `signing_g2` | 0.1 | — |
 | 731 | `signing.d2_not_held` | member | `exit.md` 3.3; `docs/design-2026-12/DESIGN-2-BUILD.md` 4.1 G2 (not every payout of its path, its distribution and its leaf transaction held) | refused | `round_abort 5` | — | — | `why:GZ_SIGN_WHY_D2_NOT_HELD` | unit `signing_g2` | 0.1 | — |
 | 732 | `signing.signer` | member | `docs/notes/signer-process.md` 5.10 P-1 (the signer port checks the round itself before any nonce, and may refuse it, its nonce or its partial; main's #329) | refused | `round_abort 1` | — | — | `why:GZ_SIGN_WHY_SIGNER` | unit `signing_port_port` | 0.1 | — |
 | 780 | `signing.release_nonces` | member | `signing-round.md` 6 step 2; `safety-rule.md` 3 | acted | — | — | `safety.gate_nonce` | — | unit `signing_honest_explained`; regtest `slice1` | 0.1 | — |
 | 781 | `signing.release_partials` | member | `signing-round.md` 6 step 5; `safety-rule.md` 3 and C7 | acted | — | — | `safety.gate_partial` | — | unit `signing_honest_explained`; regtest `slice1` | 0.1 | — |
-| 782 | `signing.resend_saved` | member | `messages.md` 7.2 (S3: the saved bytes again, never new ones) | acted | — | — | — | — | unit `signing_errors_explained` | 0.1 | — |
+| 782 | `signing.resend_saved` | member | `messages.md` 7.2 (S3: the saved bytes again, never new ones) | acted | — | — | — | — | unit `signing_errors_1_explained` | 0.1 | — |
 
 ## 7. safety
 

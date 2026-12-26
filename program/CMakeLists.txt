@@ -701,9 +701,14 @@ if(Python3_Interpreter_FOUND)
   # Journal step 1 (spec/journal.md 5 and 9.5; JOURNAL-STEP1 T1.2, T1.4, T1.6): whole journals of an older build
   # opened by this one byte for byte, another build's records stopping the start with version_mismatch and nothing
   # touched, a crash after every kind of save a payment makes, the journals mixing both forms.
+  # One scenario whose six steps each start from the journals the step before left (tests/program/journal_sparse.py),
+  # so it cannot be split: its own limit from its measurement (tools/ctest-weights-*.json, tools/msan-weights.json,
+  # to 2026-12-24): 386 s gcc plain, 307 s clang plain, 288 s gcc ASan+UBSan, 292 s clang ASan+UBSan, 300 s
+  # MemorySanitizer. The slowest is a plain build (64 % of the 600 s it had), not a sanitizer's, so 900 s in every
+  # build: 43 % at most, 32 % under the sanitizers.
   add_test(NAME program_journal_sparse
     COMMAND ${GZP_PY} ${GZP_T}/journal_sparse.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/journal_sparse)
-  set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 600)
+  set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 900)
   # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
   # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
   # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after
@@ -820,6 +825,29 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice1.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_nopackage)
   set_tests_properties(program_slice1_nopackage PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77
     ENVIRONMENT "GZ_ESPLORA_NO_PACKAGE=1")
+  # Slice 1's done-when, the automated half (docs/SLICES.md; docs/notes/integration.md 11): a host and four
+  # members from clean folders, every step through the local API only (wallets, the backup check, conditions,
+  # the lobby found by address, join, sign, fund, live), two factories in a row on the same processes, a member
+  # refused with the API's reason, then every process restarted. EXPECTED RED while its known gaps stand
+  # (KNOWN_GAPS in the script): it passes only on its "EXPECTED-RED LIFE: " line, printed when every other step
+  # passed; a gap found working fails it. Label known-gap, not the hostile suite's expected-red (that label puts a
+  # ctest under tests/hostile/ctest-manifest.json). The rule for a known-gap ctest: exactly one pass expression, its
+  # own EXPECTED-RED line, so a crash, a skipped step or the plain PASS of a run with no gap left fails it; the
+  # pull request that fixes the last gap removes the label and the pass expression in the same change.
+  add_test(NAME program_slice1_life
+    COMMAND ${GZP_PY} ${GZP_T}/slice1_life.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_life)
+  set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS "known-gap"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED LIFE: ")
+  # The other half: the same walkthrough clicked in the interface in Chromium (tests/web/slice1-walkthrough.spec.mjs
+  # through tools/slice1-run.py), a screenshot of each stage kept in its folder. Skipped without bitcoind or
+  # without Playwright (npm ci in tests/web). Known-gap on the same rule.
+  add_test(NAME program_slice1_walkthrough
+    COMMAND ${GZP_PY} ${GZP_T}/slice1_walkthrough.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_walkthrough)
+  set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "known-gap;slow"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED WALKTHROUGH: ")
+  # Both pick their ports by binding port 0 and letting go, as the tests above do: one such test at a time,
+  # or another test's client can reach a party on a port it picked first (a wallet made on a fresh folder).
+  set_tests_properties(program_slice1_life program_slice1_walkthrough PROPERTIES RESOURCE_LOCK gzp_free_port)
   # The host's timeout sweep of a Live factory (exit.md 3.2, H15; the signet run's recovery), on regtest.
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)
@@ -903,6 +931,12 @@ if(Python3_Interpreter_FOUND)
   # formulas alone, checked against the numbers PR #354 publishes. No node.
   add_test(NAME hostile_claim_oracle COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py oracle)
   set_tests_properties(hostile_claim_oracle PROPERTIES TIMEOUT 120 LABELS "hostile")
+  # HH-18 (spec/safety-rule.md 3b; owner ruling 9): a restored journal asking for an automatic spend of a family the
+  # register does not admit (an unknown label, a planned one): never acted on (tests/hostile/hh_auto.py).
+  add_test(NAME hostile_hh18_auto_unregistered
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_auto.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh18)
+  set_tests_properties(hostile_hh18_auto_unregistered PROPERTIES TIMEOUT 600 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
