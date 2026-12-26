@@ -114,7 +114,8 @@ permissions:
   contents: read
 
 # One deep-checks run at a time, in the order they were made, none cancelled
-# (since 2026-12-15, ci-flow). Before, three groups (nightly, dispatch, smoke)
+# but a pull request's superseded smoke set (since 2026-12-15, ci-flow; the
+# exception since 2026-12-24, below). Before, three groups (nightly, dispatch, smoke)
 # could run side by side, up to 6 runners, while the merge queue waited for
 # runners; and GitHub keeps only one waiting run per concurrency group, so a
 # dispatch made while another waited replaced it (13 of 53 dispatches from
@@ -138,7 +139,13 @@ concurrency:
   group: >-
     deep-checks-${{ github.event_name == 'pull_request'
     && format('smoke-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: false
+  # A newer push to the same pull request cancels its smoke set in progress
+  # (5 of the 40 smoke sets to 2026-12-24 ran to the end after a newer push:
+  # 963 runner-minutes). Only a pull request's own group: a nightly or
+  # dispatched run has a group of its own (its run id) and is never
+  # cancelled, and this workflow has no merge_group trigger. ci.yml already
+  # cancels a superseded pull_request run the same way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every third-party action is pinned to a full commit SHA; the comment names
 # the release. Update both together (docs/notes/ci.md).

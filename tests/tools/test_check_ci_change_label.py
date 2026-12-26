@@ -11,12 +11,15 @@ does, for a pull request (an approval on an older commit, a fast-forward
 after the approval, a force-push back to the parent and forth again, a run
 of a commit that is no longer the head) and a merge group (a group of two,
 a guarded file no approved pull request accounts for, a truncated list, a
-failed lookup); and the check's own workflow step. Nothing built, no network.
-Standard library only.
+failed lookup); the check's own workflow step; and the guarded list against
+the workflows (every tools/ or data file they or a guarded tool run or read
+is guarded or listed in DECIDES_NOTHING, with the scan itself tried on a
+stand-in tree). Nothing built, no network. Standard library only.
 """
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -65,8 +68,41 @@ GUARDED = [
     "tools/check-hostile-cases.py",
     "tools/check-ci-change-label.py",
     "tests/tools/test_check_ci_change_label.py",
+    "tools/ci-changes.py",
+    "tools/mutant-scope.json",
+    "tools/mutant_lists.py",
+    "tools/ci-mutant-scope.py",
+    "tools/nightly-alarm.py",
+    "tests/tools/test_ci_changes.py",
+    "tests/tools/test_ci_cancel_alarm.py",
+    "tools/ctest-shard.py",
+    "tools/time_shards.py",
+    "tools/ctest-weights-gcc-off.json",
+    "tools/ctest-weights-clang-asan.json",
+    "tools/msan-shard.py",
+    "tools/msan-weights.json",
+    "tools/ci-valgrind.py",
+    "tools/valgrind-tests.py",
+    "tools/valgrind-weights.json",
+    "tools/deep-checks.py",
+    "tools/mutate-node.py",
+    "tools/mutate-signer.py",
+    "tools/node-mutant-weights.json",
+    "tools/signer-mutant-weights.json",
+    "tools/run-fuzz.sh",
+    "tools/core-floor.py",
+    "tests/tools/test_ctest_shards.py",
+    "tests/tools/test_msan_shards.py",
+    "tests/tools/test_memcheck_shards.py",
+    "tests/tools/test_node_mutant_shards.py",
+    "tests/tools/test_signer_mutant_shards.py",
+    "tests/tools/test_deep_checks_queue.py",
+    "tests/tools/test_core_floor.py",
 ]
-PLAIN = ["core/tree/payout.c", "docs/TESTING.md", "tests/hostile/hh.py", "tools/ci-changes.py",
+PLAIN = ["core/tree/payout.c", "docs/TESTING.md", "tests/hostile/hh.py", "tools/ci-summary.py",
+         "tools/ctest-shard.py.orig", "tools/old/deep-checks.py", "tools/mutate-exit.py", "tools/ctest-weights.py",
+         "tools/run-fuzz.sh.bak", "tests/tools/test_core_floor_old.py", "src/tools/core-floor.py",
+         "tools/ci-changes.py.orig", "tools/old/ci-changes.py", "tests/tools/test_ci_changes_extra.py",
          "docs/github/notes.md", "tests/hostile/expected-red.txt.orig/x"]
 for p in GUARDED:
     rc, out = cli(["core/x.c", p], "--head", H)
@@ -337,6 +373,191 @@ step = job.split("tools/check-ci-change-label.py --github")[0].rsplit("- name:",
 expect("the step has no if:", "if:" not in step, step)
 expect("the job may read commit statuses", "      statuses: read\n" in job.split("steps:")[0], job.split("steps:")[0])
 expect("the step's test runs in the same job", "tests/tools/test_check_ci_change_label.py" in job, "")
+
+# 6. The guarded list is derived from the workflows, and cannot rot (rev402d and rev402e of #402, M1).
+#    Every file under tools/, and every .json or .txt data file, that a file under .github/ names outside
+#    a comment, and every file under tools/ that a guarded tool imports or names, is either guarded or
+#    listed here with the reason it decides nothing about which jobs or tests run, how they are split or
+#    with what limits. A new workflow step, a new import or a new weight file that is neither fails here
+#    until it is guarded or listed; a listed file the scan no longer finds, or one now guarded, fails too.
+#    This file is guarded, so adding a line here is a CI change as well.
+CHECK_ITSELF = "a check: it is itself one of the tests the job runs; it chooses nothing else that runs"
+TEST_CONTENT = "a test, or a test's data: what is tested, not which tests run or how they are split"
+NAMED_PATH = "a path the classifier maps to its checks (named, never run or read by it)"
+MUTATION_SUITE = ("a mutation suite: the test itself; deep-checks.py (guarded) reads its mutant table and "
+                  "splits its shards, and check-mutant-lists.py keeps its list")
+CMAKE = "the build, named in a message or a path filter; every shard split is checked against ctest -N"
+WEIGHTS_WRITER = "writes a guarded weight file by hand, offline; no workflow runs it"
+DECIDES_NOTHING = {
+    "tools/afterlist/check.py": CHECK_ITSELF,
+    "tools/build-handbook.py": "builds the handbook; the job checks the committed copy is up to date",
+    "tools/handbook-requirements.txt": "the handbook builder's pinned packages",
+    "tools/chain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
+    "tools/pchain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
+    "tools/check-ax-register.py": CHECK_ITSELF,
+    "tools/check-explain.py": CHECK_ITSELF,
+    "tools/check-import.sh": CHECK_ITSELF,
+    "tools/check-layout-tags.py": CHECK_ITSELF,
+    "tools/check-milestone-marks.py": CHECK_ITSELF,
+    "tools/check-mutant-lists.py": CHECK_ITSELF,
+    "tools/check-no-addresses.py": CHECK_ITSELF,
+    "tools/check-rules.py": CHECK_ITSELF,
+    "tools/check-signer-boundary.sh": CHECK_ITSELF + " (code-owned)",
+    "tools/check-test-times.py": CHECK_ITSELF + ": it fails a run in which a test neared its own limit",
+    "tools/check-tags.py": CHECK_ITSELF + " (code-owned)",
+    "tools/check-zero-balance-gate.py": CHECK_ITSELF,
+    "tools/signer-boundary-allowed.txt": "the boundary check's data; ci.yml compares it with main's copy (code-owned)",
+    "tools/signer-only-symbols.txt": "the boundary check's data; ci.yml compares it with main's copy (code-owned)",
+    "tools/ci-summary.py": "writes a summary of a dispatched agent run; decides nothing",
+    "tools/electrs_format.py": TEST_CONTENT,
+    "tools/esplora-regtest.py": TEST_CONTENT,
+    "tools/regtest-mass-exit.py": TEST_CONTENT,
+    "tools/regtest-tree.py": TEST_CONTENT,
+    "tools/signer-vectors.py": TEST_CONTENT + " (code-owned)",
+    "tools/spec-vectors.py": TEST_CONTENT,
+    "tools/keys-vectors.py": TEST_CONTENT,
+    "tools/keys_ref.py": TEST_CONTENT,
+    "tools/mutants-s5s6.txt": TEST_CONTENT,
+    "tools/gz-journal.c": TEST_CONTENT + "; deep-checks.py (guarded) picks the journal suite when it changes",
+    "signer/tests/mutants.txt": TEST_CONTENT + " (code-owned)",
+    "signer/tests/vectors.txt": TEST_CONTENT + " (code-owned)",
+    "tests/node/mutants.txt": TEST_CONTENT,
+    "tests/web/package-lock.json": "the web tests' pinned packages",
+    "core/exit/CMakeLists.txt": CMAKE,
+    "ports/chain/CMakeLists.txt": CMAKE,
+    "ports/storage/crypto/CMakeLists.txt": CMAKE,
+    "tools/gen-rules.py": NAMED_PATH,
+    "tools/ctest-weights.py": WEIGHTS_WRITER,
+    "tools/node-mutant-weights.py": WEIGHTS_WRITER,
+    "tools/lobby-mutate.py": MUTATION_SUITE,
+    "tools/signing-mutants.py": MUTATION_SUITE,
+    "tools/signing-mutants-run.sh": MUTATION_SUITE,
+}
+for _t in ("api", "chain-watch", "discovery", "exit", "funding", "keys", "lock-program", "lock", "net", "onion", "s5s6",
+           "storage", "tower-chan", "tower", "tree"):
+    DECIDES_NOTHING["tools/mutate-%s.py" % _t] = MUTATION_SUITE
+
+PATH_TOKEN = re.compile(r"[\w.${}*-]*/[\w.${}*/-]+")
+NAME_TOKEN = re.compile(r"(?<![\w.-])([\w-]+(?:\.[\w-]+)*\.(?:py|json|txt|sh))(?![\w-])")
+IMPORT = re.compile(r"^\s*(?:import|from)\s+(\w+)", re.M)
+
+
+def repo_files(root):
+    out = set()
+    for dp, dns, fs in os.walk(root):
+        dns[:] = [d for d in dns if d not in (".git", "build")]
+        out.update(os.path.relpath(os.path.join(dp, f), root).replace(os.sep, "/") for f in fs)
+    return out
+
+
+def resolve(token, files):
+    """The repository files a path token names: its longest suffix (at a / boundary) that is a file, with
+    shell variables and * read as wildcards."""
+    parts = token.strip("/.").split("/")
+    for i in range(len(parts)):
+        cand = "/".join(parts[i:])
+        if not cand or "${{" in cand:
+            continue
+        pat = re.sub(r"\$\{[^}]*\}|\$\w+", "*", cand)
+        if "*" in pat:
+            rx = re.compile("^" + re.escape(pat).replace(r"\*", "[^/]*") + "$")
+            hit = {f for f in files if rx.match(f)}
+            if hit and len(pat.replace("*", "")) > len(pat.split("/")[0]) + 1:
+                return hit
+        elif cand in files:
+            return {cand}
+    return set()
+
+
+def wanted(path):
+    return path.startswith("tools/") or path.endswith((".json", ".txt"))
+
+
+def coverage(root, table, guard):
+    """(uncovered, stale): files CI runs or reads that are neither guarded nor in TABLE, each with what
+    names it; and TABLE entries that are missing, guarded or no longer named."""
+    files = repo_files(root)
+    found = {}
+    for f in sorted(files):
+        if not f.startswith(".github/") or f == ".github/CODEOWNERS":
+            continue
+        for line in open(os.path.join(root, f), encoding="utf-8", errors="replace"):
+            if line.lstrip().startswith("#"):
+                continue
+            for tok in PATH_TOKEN.findall(line):
+                if "**" in tok:     # a paths: filter (what wakes a workflow; the filter is under .github/)
+                    continue
+                for p in resolve(tok, files):
+                    if wanted(p) and not p.startswith(".github/"):
+                        found.setdefault(p, set()).add(f)
+    todo = sorted(f for f in files if f.startswith("tools/") and guard(f))
+    done = set()
+    while todo:
+        t = todo.pop()
+        if t in done or not t.endswith((".py", ".sh")):
+            continue
+        done.add(t)
+        txt = open(os.path.join(root, t), encoding="utf-8", errors="replace").read()
+        names = {"tools/" + n for n in NAME_TOKEN.findall(txt)} | {"tools/%s.py" % m for m in IMPORT.findall(txt)}
+        for tok in PATH_TOKEN.findall(txt):
+            names |= {p for p in resolve(tok, files) if p.startswith("tools/")}
+        for p in names:
+            if p in files and p != t:
+                found.setdefault(p, set()).add(t)
+                if guard(p):
+                    todo.append(p)
+    uncovered = {p: sorted(w) for p, w in found.items() if not guard(p) and p not in table}
+    stale = sorted(p for p in table if p not in files or guard(p) or p not in found)
+    return uncovered, stale
+
+
+unc, stale = coverage(ROOT, DECIDES_NOTHING, ccl.guarded)
+expect("every tools/ or data file a workflow or a guarded tool runs or reads is guarded or listed",
+       not unc, "; ".join("%s (named by %s)" % (p, ", ".join(w)) for p, w in sorted(unc.items())))
+expect("every listed file exists, is not guarded and is still named by a workflow or a guarded tool",
+       not stale, ", ".join(stale))
+for p in ("tools/ctest-shard.py", "tools/time_shards.py", "tools/ctest-weights-gcc-on.json", "tools/msan-shard.py",
+          "tools/msan-weights.json", "tools/ci-valgrind.py", "tools/valgrind-tests.py", "tools/valgrind-weights.json",
+          "tools/deep-checks.py", "tools/mutate-node.py", "tools/mutate-signer.py", "tools/node-mutant-weights.json",
+          "tools/signer-mutant-weights.json", "tools/run-fuzz.sh", "tools/core-floor.py"):
+    expect("M1: %s is guarded and exists" % p, ccl.guarded(p) is not None and os.path.isfile(os.path.join(ROOT, p)),
+           str(ccl.guarded(p)))
+
+# The scan itself, on a stand-in tree: it must find what a workflow runs or reads, not what a comment names.
+with tempfile.TemporaryDirectory() as tmp:
+    def put(rel, text):
+        os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+        with open(os.path.join(tmp, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+    put(".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      # tools/in-a-comment.py\n"
+        "      - run: python3 -I tools/ctest-shard.py b 0 2 --weights tools/ctest-weights-gcc-on.json\n"
+        "      - run: python3 -I \"$GITHUB_WORKSPACE/ci/tools/new-split.py\" && cat data/limits.json\n"
+        "      - run: python3 -I tools/mutate-$SUITE.py\n")
+    put("tools/in-a-comment.py", "")
+    put("tools/ctest-shard.py", "from time_shards import load\nW = 'new-weights.json'\n")
+    put("tools/time_shards.py", "")
+    put("tools/ctest-weights-gcc-on.json", "{}")
+    put("tools/new-weights.json", "{}")
+    put("tools/new-split.py", "")
+    put("tools/mutate-foo.py", "")
+    put("data/limits.json", "{}")
+    put(".github/CODEOWNERS", "/tools/codeowners-only.py @x\n")
+    put("tools/codeowners-only.py", "")
+    unc, stale = coverage(tmp, {"tools/gone.py": "x"}, ccl.guarded)
+    expect("scan: an unguarded tool a workflow runs is found (through $GITHUB_WORKSPACE/ci/)",
+           "tools/new-split.py" in unc, str(unc))
+    expect("scan: a data file a workflow reads is found", "data/limits.json" in unc, str(unc))
+    expect("scan: a file a guarded tool names is found", "tools/new-weights.json" in unc, str(unc))
+    expect("scan: a tool named through a shell variable is found", "tools/mutate-foo.py" in unc, str(unc))
+    expect("scan: a comment or CODEOWNERS is not a use",
+           "tools/in-a-comment.py" not in unc and "tools/codeowners-only.py" not in unc, str(unc))
+    expect("scan: guarded files are covered", not any(p in unc for p in
+           ("tools/ctest-shard.py", "tools/time_shards.py", "tools/ctest-weights-gcc-on.json")), str(unc))
+    expect("scan: a listed file that does not exist is stale", stale == ["tools/gone.py"], str(stale))
+    unc, stale = coverage(tmp, {p: "x" for p in ("tools/new-split.py", "data/limits.json", "tools/new-weights.json",
+                                                  "tools/mutate-foo.py", "tools/ctest-shard.py")}, ccl.guarded)
+    expect("scan: listed files are covered", not unc, str(unc))
+    expect("scan: a listed file that is guarded is stale", stale == ["tools/ctest-shard.py"], str(stale))
 
 print("%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)
