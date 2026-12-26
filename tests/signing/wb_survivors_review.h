@@ -31,7 +31,7 @@ static void test_sv_replay_other_started_same_batch(void)
         l[k] = h.p[1].recs[ms0]; l[k].b = sv_rb[0]; l[k].len = n; k++;   /* the other round's, in the same batch */
         for (size_t i = (size_t)ms0; i < h.p[1].n_recs; i++) l[k++] = h.p[1].recs[i];
         CHECK(sv_restart_with(&h, 1, h.p[1].recs, h.p[1].n_recs) == GZ_OK && h_find(&h, 1, id));   /* the control */
-        CHECK(sv_restart_with(&h, 1, l, k) == GZ_ERR_CORRUPT);   /* Kills core/signing/signing.c:3146 return 0;->return 1; */
+        CHECK(sv_restart_with(&h, 1, l, k) == GZ_ERR_CORRUPT);   /* Kills core/signing/signing.c:3154 return 0;->return 1; */
         CHECK(h_find(&h, 1, id) == NULL);
         /* a builder that no longer rebuilds the saved round (refused, never resumed), the journal ending at the
          * other round's round_started: that record is still refused as not fitting its proposal */
@@ -71,7 +71,7 @@ static void test_sv_definition_tier_first(void)
         for (int i = r->def.n_items; i < GZ_SIGN_MAX_ITEMS; i++) { d.items[i] = d.items[0]; d.items[i].tier = d.n_tiers; }
         d.n_items = GZ_SIGN_MAX_ITEMS;
         memset(&scratch, 0, sizeof scratch);
-        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);   /* Kills core/signing/signing.c:493 >=->> */
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);   /* Kills core/signing/signing.c:494 >=->> */
         /* the same copies in the last real tier: refused for room, the pool's own reason */
         for (int i = r->def.n_items; i < GZ_SIGN_MAX_ITEMS; i++) d.items[i].tier = (uint8_t)(d.n_tiers - 1);
         memset(&scratch, 0, sizeof scratch);
@@ -117,7 +117,7 @@ static void test_sv_host_build_inputs(void)
     memset(&e->prop, 0xEE, sizeof e->prop);                            /* stale bytes, as after a member's read */
     CHECK(h_begin(&h, 1, 2, 0) == GZ_OK && h_newest(&h, 0) != NULL);
     CHECK(sv_hin.calls == 1);
-    CHECK(sv_hin.clean == sv_hin.calls);   /* Kills core/signing/signing.c:2869 delete ; :2877 delete (MSan) */
+    CHECK(sv_hin.clean == sv_hin.calls);   /* Kills core/signing/signing.c:2877 delete ; :2885 delete (MSan) */
     h_flush(&h, 100000);
     CHECK(h_newest(&h, 1) && h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);   /* the round runs as ever */
     h_free(&h);
@@ -148,13 +148,13 @@ static void test_sv_fail_engine_wipes(void)
     CHECK(sv_plant_keys(e0, &copy));
     rec.type = 0x7FFF0001u; rec.bytes.data = junk; rec.bytes.len = sizeof junk;
     CHECK(gz_sign_load(e0, &rec, at) == GZ_ERR_CORRUPT && e0->failed);
-    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:3078 delete */
+    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:3086 delete */
     /* (2) a damaged round_started (too short) */
     CHECK(gz_sign_load_begin(e0) == GZ_OK);
     CHECK(sv_plant_keys(e0, &copy));
     rec.type = GZ_SIGN_REC_ROUND_STARTED;
     CHECK(gz_sign_load(e0, &rec, at) == GZ_ERR_CORRUPT && e0->failed);
-    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:3078 delete */
+    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:3086 delete */
     /* (3) a resume whose first action (the host failing its running round, H13) does not fit */
     CHECK(gz_sign_load_begin(e0) == GZ_OK);
     for (size_t i = 0; i < h.p[0].n_recs; i++) {
@@ -167,7 +167,7 @@ static void test_sv_fail_engine_wipes(void)
     gz_action_list_init(&small, slots, 1, bytes, sizeof bytes);
     CHECK(sv_plant_keys(e0, &copy));
     CHECK(gz_sign_resume(e0, &small, &more) == GZ_ERR_NO_SPACE && e0->failed && small.count == 0 && more == 0);
-    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:3078 delete */
+    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:3086 delete */
     wipe_secrets(e0, &copy);
     CHECK(h_restart(&h, 0) == GZ_OK);
     h_free(&h);
@@ -207,7 +207,7 @@ static void test_sv_kept_at_ceilings(void)
     memset(&m, 0, sizeof m);
     m.kind = GZ_SIGN_MSG_STATUS; m.scope = k->scope; m.round_id = k->id;
     sv_em(&em, &list, e0);
-    kept_message(e0, k, &link, &m, &em);   /* Kills core/signing/signing.c:2340 (?<![<>=!-])<(?![<=])-><= ; :2791 ; :2792 (UBSan) */
+    kept_message(e0, k, &link, &m, &em);   /* Kills core/signing/signing.c:2348 (?<![<>=!-])<(?![<=])-><= ; :2799 ; :2800 (UBSan) */
     CHECK(em.st == GZ_OK && list.count == GZ_SIGN_MAX_TIERS);
     for (size_t a = 0; a < list.count && a < GZ_SIGN_MAX_TIERS; a++) {
         const gz_action_t *x = &list.slots[a];
@@ -253,7 +253,7 @@ static void test_sv_member_result_tier_past(void)
     memset(&m, 0, sizeof m);
     m.kind = GZ_SIGN_MSG_RESULT; m.tier = GZ_SIGN_MAX_TIERS;
     sv_em(&em, &list, e1);
-    member_result(e1, &r, &m, NULL, 0, &em);   /* Kills core/signing/signing.c:2048 (?<![<>=!-])<(?![<=])-><= (UBSan) */
+    member_result(e1, &r, &m, NULL, 0, &em);   /* Kills core/signing/signing.c:2056 (?<![<>=!-])<(?![<=])-><= (UBSan) */
     CHECK(em.st == GZ_OK && list.count == 0 && memcmp(&r, &before, sizeof r) == 0 && memcmp(counters, e1->counters, sizeof counters) == 0);
     h_free(&h);
 }
@@ -283,7 +283,7 @@ static void test_sv_replay_signed_index_past(void)
     gz_rmsg_put(&w, 2, r->id, 32); gz_rmsg_put(&w, 4, &t0, 1); gz_rmsg_put(&w, 6, lst, sizeof lst);
     CHECK(gz_rmsg_wr_ok(&w));
     rec.type = GZ_SIGN_REC_ROUND_SIGNED; rec.bytes.data = sv_rb[1]; rec.bytes.len = w.n;
-    CHECK(replay(e0, &rec, &pp, &pl) == 0);   /* Kills core/signing/signing.c:3222 >=->> (UBSan) */
+    CHECK(replay(e0, &rec, &pp, &pl) == 0);   /* Kills core/signing/signing.c:3230 >=->> (UBSan) */
     CHECK(r->tier_state[0] == 0 && all_zero(r->have_final, sizeof r->have_final));
     memset(r, 0, sizeof *r);
     h_free(&h);
@@ -326,7 +326,7 @@ static void test_sv_load_counts_named_tiers(void)
     h_flush(&h, 100000);
     sv_extra_tier_item = 0;
     CHECK(h_newest(&h, 1) == NULL || h_newest(&h, 1)->state != GZ_SIGN_ROUND_ACTIVE);
-    CHECK(sv_last_abort(&h, 1) == (int)gz_sign_reason(GZ_SIGN_WHY_CAPACITY, 0));   /* Kills core/signing/signing.c:1188 (?<![<>=!-])<(?![<=])-><= */
+    CHECK(sv_last_abort(&h, 1) == (int)gz_sign_reason(GZ_SIGN_WHY_CAPACITY, 0));   /* Kills core/signing/signing.c:1189 (?<![<>=!-])<(?![<=])-><= */
     h_free(&h);
 }
 
@@ -345,7 +345,7 @@ static void test_sv_take_keys_fresh(void)
         CHECK(sv_plant_keys(e0, r));
         e0->keys_port = 1;
         CHECK(take_keys(e0, r->def.outer_digest, NULL, 0, r->def.purpose) == 1 && e0->keys_held == KEYS_CONTRIBUTION);
-        CHECK(e0->keys_port == 0);                                      /* Kills core/signing/signing.c:309 delete */
+        CHECK(e0->keys_port == 0);                                      /* Kills core/signing/signing.c:310 delete */
         CHECK(all_zero(&e0->work_fkp, sizeof e0->work_fkp) && all_zero(e0->work_fkey, 33) && all_zero(&e0->work_fpk, sizeof e0->work_fpk));
         CHECK(same(e0->work_ckey, r->def.participants[0].contribution_key, 33));
         drop_keys(e0);
@@ -374,7 +374,7 @@ static void test_sv_hold_keys_held(void)
     if (r) {
         sv_keys_next = e0->cfg.keys; e0->cfg.keys = sv_keys_count; sv_key_calls = 0;
         CHECK(sv_plant_keys(e0, r) && sv_key_calls == 1);
-        CHECK(hold_keys(e0, r, 1, &took) == 1 && took == 0);           /* Kills core/signing/signing.c:1527 \|\|->&& */
+        CHECK(hold_keys(e0, r, 1, &took) == 1 && took == 0);           /* Kills core/signing/signing.c:1535 \|\|->&& */
         CHECK(sv_key_calls == 1 && e0->keys_held == KEYS_BOTH);
         CHECK(take_keys(e0, r->def.outer_digest, NULL, 0, r->def.purpose) && sv_key_calls == 2);
         CHECK(hold_keys(e0, r, 0, &took) == 1 && took == 0 && sv_key_calls == 2 && e0->keys_held == KEYS_CONTRIBUTION);
@@ -383,7 +383,7 @@ static void test_sv_hold_keys_held(void)
         put_keys(e0, took);
         /* the contribution key alone, none held: taken (no caller asks for it alone today; the call is still defined) */
         CHECK(hold_keys(e0, r, 0, &took) == 1 && took == 1 && sv_key_calls == 4 &&
-              e0->keys_held == KEYS_CONTRIBUTION);                       /* Kills core/signing/signing.c:1527 &&->|| */
+              e0->keys_held == KEYS_CONTRIBUTION);                       /* Kills core/signing/signing.c:1535 &&->|| */
         put_keys(e0, took);
         CHECK(sv_work_clear(e0));
         e0->cfg.keys = sv_keys_next;
@@ -413,7 +413,7 @@ static void test_sv_combine_drops_keys(void)
         sv_em(&em, &list, e0);
         host_combine(e0, hr, &em);
         CHECK(em.st == GZ_OK && hr->tier_state[hr->tier] == GZ_SIGN_TIER_DONE);
-        CHECK(sv_work_clear(e0));                                      /* Kills core/signing/signing.c:2504 delete */
+        CHECK(sv_work_clear(e0));                                      /* Kills core/signing/signing.c:2512 delete */
     }
     h_free(&h);
 }
@@ -434,7 +434,7 @@ static void test_sv_host_begin_readback_refused(void)
     h.builder.refuse = 5;
     sv_em(&em, &list, e0);
     CHECK(host_begin(e0, &wb.b, &em) == GZ_ERR_REFUSED && em.st == GZ_OK && list.count == 0);
-    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:2902 delete */
+    CHECK(sv_work_clear(e0));                                          /* Kills core/signing/signing.c:2910 delete */
     CHECK(gz_sign_latest(e0) == NULL && all_zero(&e0->pending, sizeof e0->pending));
     h.builder.refuse = 0;
     sv_em(&em, &list, e0);
@@ -485,7 +485,7 @@ static void test_sv_replay_zero_id(void)
             l[mp].b = prop; l[mp].len = n1;
             l[ms0].b = st; l[ms0].len = n2;
             CHECK(sv_restart_with(&h, 1, h.p[1].recs, (size_t)ms0 + 1) == GZ_OK && h_find(&h, 1, id));   /* the control */
-            CHECK(sv_restart_with(&h, 1, l, (size_t)ms0 + 1) == GZ_ERR_CORRUPT);   /* Kills core/signing/signing.c:3149 \|\|->&& */
+            CHECK(sv_restart_with(&h, 1, l, (size_t)ms0 + 1) == GZ_ERR_CORRUPT);   /* Kills core/signing/signing.c:3157 \|\|->&& */
             CHECK(h_find(&h, 1, zero) == NULL && gz_sign_latest(h.p[1].e) == NULL);
         }
         free(l);
@@ -518,7 +518,7 @@ static void test_sv_replay_signed_after_complete(void)
         CHECK(sv_restart_with(&h, 1, h.p[1].recs, h.p[1].n_recs) == GZ_OK && h_find(&h, 1, id) &&
               h_find(&h, 1, id)->state == GZ_SIGN_ROUND_COMPLETE);                   /* the control */
         CHECK(sv_restart_with(&h, 1, l, k) == GZ_OK && h_find(&h, 1, id));
-        CHECK(h_find(&h, 1, id) && h_find(&h, 1, id)->state == GZ_SIGN_ROUND_COMPLETE);   /* Kills core/signing/signing.c:3232 &&->|| */
+        CHECK(h_find(&h, 1, id) && h_find(&h, 1, id)->state == GZ_SIGN_ROUND_COMPLETE);   /* Kills core/signing/signing.c:3240 &&->|| */
     }
     free(l);
     CHECK(h_restart(&h, 1) == GZ_OK);
@@ -539,8 +539,8 @@ static void test_sv_exposure_again_resets(void)
     CHECK(add_exposure(e, txid, 3, dig, id, NULL, 0, GZ_SIGN_PURPOSE_CREATION) == 1 && e->n_exposures == 1);
     e->exposed[0].state = GZ_SIGN_ROUND_ABANDONED; e->exposed[0].why = GZ_SIGN_WHY_SUPERSEDED; e->exposed[0].ticks = 7;
     CHECK(add_exposure(e, txid, 3, dig, id, NULL, 0, GZ_SIGN_PURPOSE_CREATION) == 1 && e->n_exposures == 1);
-    CHECK(e->exposed[0].state == GZ_SIGN_ROUND_FREE);                  /* Kills core/signing/signing.c:891 delete */
-    CHECK(e->exposed[0].why == 0 && e->exposed[0].ticks == 0);         /* Kills core/signing/signing.c:892 delete */
+    CHECK(e->exposed[0].state == GZ_SIGN_ROUND_FREE);                  /* Kills core/signing/signing.c:892 delete */
+    CHECK(e->exposed[0].why == 0 && e->exposed[0].ticks == 0);         /* Kills core/signing/signing.c:893 delete */
     memset(e->exposed, 0, sizeof e->exposed[0]); memset(e->exposures, 0, sizeof e->exposures[0]);
     e->n_exposures = 0;
     h_free(&h);
@@ -568,7 +568,7 @@ static void test_sv_drop_scope_close_only(void)
     memcpy(e->exposed[1].round_id, cid, 32); e->exposed[1].state = GZ_SIGN_ROUND_FREE; e->exposed[1].purpose = GZ_SIGN_PURPOSE_CLOSE;
     gz_sign_drop_scope(e, scope);
     CHECK(c->state == GZ_SIGN_ROUND_FREE && e->exposed[1].state == GZ_SIGN_ROUND_UNFINISHED);
-    CHECK(e->exposed[0].state == GZ_SIGN_ROUND_UNFINISHED);            /* Kills core/signing/signing.c:3748 delete */
+    CHECK(e->exposed[0].state == GZ_SIGN_ROUND_UNFINISHED);            /* Kills core/signing/signing.c:3756 delete */
     memset(e->exposed, 0, 2 * sizeof e->exposed[0]); memset(e->exposures, 0, 2 * sizeof e->exposures[0]);
     e->n_exposures = 0;
     h_free(&h);

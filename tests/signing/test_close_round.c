@@ -867,9 +867,9 @@ static void test_prior_list_active(void)
             gz_sign_round_t *r1 = c_round(&h, g, 1);
             if (k == 0) {
                 CHECK(V[g].last_n_prior == 1 && r1 && V[g].prior0_len == r1->def.items[0].tx_len &&
-                      memcmp(V[g].prior0, gz_sign_item_tx(&r1->def, 0), V[g].prior0_len) == 0);   /* Kills core/signing/signing.c:1166 ==->!= */ /* Kills core/signing/signing.c:1166 !(?=[a-z(])-> */
+                      memcmp(V[g].prior0, gz_sign_item_tx(&r1->def, 0), V[g].prior0_len) == 0);   /* Kills core/signing/signing.c:1167 ==->!= */ /* Kills core/signing/signing.c:1167 !(?=[a-z(])-> */
             } else {
-                CHECK(V[g].last_n_prior == 0);                           /* Kills core/signing/signing.c:1166 &&->|| */
+                CHECK(V[g].last_n_prior == 0);                           /* Kills core/signing/signing.c:1167 &&->|| */
             }
             CHECK(c_round(&h, g, 2) != NULL);
             if (V[g].last_n_prior != (k == 0 ? 1u : 0u)) printf("  %s: member %u handed %zu earlier attempts\n", how[k], (unsigned)g, V[g].last_n_prior);
@@ -947,7 +947,7 @@ static void test_sv_close_prior_bounds(void)
         V[1].last_n_prior = 99;
         CHECK(c_begin(&h, 2) == GZ_OK);
         sv_deliver_proposals(&h);
-        CHECK(V[1].last_n_prior == 0);   /* (a) Kills core/signing/signing.c:1162 (?<![<>=!-])<(?![<=])-><= */
+        CHECK(V[1].last_n_prior == 0);   /* (a) Kills core/signing/signing.c:1163 (?<![<>=!-])<(?![<=])-><= */
         memset(past, 0, sizeof *past);
     }
     h_free(&h);
@@ -967,7 +967,7 @@ static void test_sv_close_prior_bounds(void)
         h_host_settle(&h);
         CHECK(c_begin(&h, 2) == GZ_OK);
         h_flush(&h, 100000);
-        /* (b) Kills core/signing/signing.c:1173 &&->|| ; (c) Kills core/signing/signing.c:1169 (?<![<>=!-])<(?![<=])-><= */
+        /* (b) Kills core/signing/signing.c:1174 &&->|| ; (c) Kills core/signing/signing.c:1170 (?<![<>=!-])<(?![<=])-><= */
         CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 2);
         h_free(&h);
     }
@@ -996,7 +996,7 @@ static void test_sv_close_c10_slots(void)
             x->state = GZ_SIGN_ROUND_UNFINISHED; x->purpose = GZ_SIGN_PURPOSE_CREATION; memset(x->round_id, 0x72, 32);
             memcpy(e->exposures[n].funding.txid, hr->def.funding_txid, 32); e->exposures[n].funding.vout = hr->def.funding_vout;
             h_flush(&h, 100000);
-            CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1212 (?<![<>=!-])<(?![<=])-><= */
+            CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1213 (?<![<>=!-])<(?![<=])-><= */
             memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
             h_free(&h);
             continue;
@@ -1011,7 +1011,7 @@ static void test_sv_close_c10_slots(void)
         memset(o->id, 0x71, 32);
         memcpy(o->def.funding_txid, hr->def.funding_txid, 32); o->def.funding_vout = hr->def.funding_vout;
         h_flush(&h, 100000);
-        if (k == 0) CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1205 (?<![<>=!-])<(?![<=])-><= */
+        if (k == 0) CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1206 (?<![<>=!-])<(?![<=])-><= */
         else CHECK(last_abort(&h, 1) == 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
         memset(o, 0, sizeof *o);
         h_free(&h);
@@ -1042,7 +1042,7 @@ static void test_sv_close_c10_outpoint_whole(void)
         if (k == 1) e->exposures[n].funding.vout ^= 1;                  /* the same transaction, another output */
         e->n_exposures = n + 1;
         h_flush(&h, 100000);
-        if (k < 2) CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1215 \|\|->&& */
+        if (k < 2) CHECK(last_abort(&h, 1) != 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 1);   /* Kills core/signing/signing.c:1216 \|\|->&& */
         else CHECK(last_abort(&h, 1) == 6 && e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
         memset(x, 0, sizeof *x); memset(&e->exposures[n], 0, sizeof e->exposures[n]);
         e->n_exposures = n;
