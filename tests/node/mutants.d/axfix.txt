@@ -1,0 +1,41 @@
+# The fail-closed gate before balances (second-opinion audit of #382, M-3; exit audit F-cl-1; job fix382m2): the
+# member's close view carries the balance the node records (the channel part's, the leave gate's channel state), and
+# the close library refuses on any (tests/close/close_mutants.d/axfix.txt). Each line drops one source,
+# the view's field or the line that says why. Format: tests/node/mutants.txt. Killed by test_node_close
+# (test_balance_held_not_ready, _before_signing, _channel_part, test_balance_zero_signs).
+close-balance-view-zero	core/node/closeslot.c	    m->recorded_balance = recorded_balance(c, b);	    m->recorded_balance = 0;
+close-balance-ignores-state	core/node/closeslot.c	    return held > state ? held : state;	    return held;
+close-balance-ignores-chanpart	core/node/closeslot.c	    return held > state ? held : state;	    return state;
+close-balance-smaller-source	core/node/closeslot.c	    return held > state ? held : state;	    return held < state ? held : state;
+close-balance-reason-unsaid	core/node/closeslot.c	    if (!ans.ready && ans.reason == GZ_CLOSE_A_BALANCE_HELD)	    if (0)
+# Fix round 1 (reviews of #422: b M-1, M-2, L-3; a M-3, L-4): the channel part's record read in every saved state,
+# "not quiet" refused like a balance, an unreadable channel refused (core/node/chanpart.c gz_chp_close_held).
+# Killed by test_node_close (test_close_held_states, test_close_held_before_signing_channel_part,
+# test_balance_held_channel_part).
+close-held-reads-old-source	core/node/closeslot.c	    int why = gz_chp_close_held(c, b->scope, &held);	    int why = 0;\n    held = gz_chp_member_held(c, b->scope);
+close-held-why-unsaid	core/node/closeslot.c	    c->cl->view_why = why;	    c->cl->view_why = 0 * why;
+close-held-unreadable-unsaid	core/node/closeslot.c	        st = c->cl->view_why == GZ_CHP_CLOSE_UNREADABLE	        st = 0
+close-held-flight-unsaid	core/node/closeslot.c	c->cl->view_why == GZ_CHP_CLOSE_IN_FLIGHT ? "close-refused-payment-in-flight"	0 ? "close-refused-payment-in-flight"
+close-held-inactive-skipped	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {	        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {
+close-held-unused-counted	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {	        if (k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {
+close-held-host-side-counted	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {	        if (!k->used || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {
+close-held-other-factory-counted	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;\n        if (!k->active && !k->have_snap) {
+close-held-unreadable-passes	core/node/chanpart.c	        if (!k->active && !k->have_snap) {	        if (0) {
+close-held-unreadable-zero	core/node/chanpart.c	            sum = UINT64_MAX;\n            continue;	            continue;
+close-held-unreadable-unnamed	core/node/chanpart.c	            why = GZ_CHP_CLOSE_UNREADABLE;	            why = GZ_CHP_CLOSE_IN_FLIGHT;
+close-held-inactive-reads-engine	core/node/chanpart.c	        s = k->active ? &k->e.p : &k->snap;	        s = &k->e.p;
+close-held-active-reads-snapshot	core/node/chanpart.c	        s = k->active ? &k->e.p : &k->snap;	        s = &k->snap;
+close-held-balance-dropped	core/node/chanpart.c	        sum = sat_add(sum, s->own_state.member_balance);	        sum = sat_add(sum, 0);
+close-held-flight-dropped	core/node/chanpart.c	        sum = sat_add(sum, own > other ? own : other);	        sum = sat_add(sum, 0);
+close-held-flight-own-only	core/node/chanpart.c	        sum = sat_add(sum, own > other ? own : other);	        sum = sat_add(sum, own);
+close-held-flight-other-only	core/node/chanpart.c	        sum = sat_add(sum, own > other ? own : other);	        sum = sat_add(sum, other);
+close-held-own-htlc-quiet	core/node/chanpart.c	        if (s->own_state.n_htlcs != 0 || s->other_state.n_htlcs != 0 || s->n_upd != 0) {	        if (s->other_state.n_htlcs != 0 || s->n_upd != 0) {
+close-held-other-htlc-quiet	core/node/chanpart.c	        if (s->own_state.n_htlcs != 0 || s->other_state.n_htlcs != 0 || s->n_upd != 0) {	        if (s->own_state.n_htlcs != 0 || s->n_upd != 0) {
+close-held-update-quiet	core/node/chanpart.c	        if (s->own_state.n_htlcs != 0 || s->other_state.n_htlcs != 0 || s->n_upd != 0) {	        if (s->own_state.n_htlcs != 0 || s->other_state.n_htlcs != 0) {
+close-held-flight-unnamed	core/node/chanpart.c	            if (why < GZ_CHP_CLOSE_IN_FLIGHT) why = GZ_CHP_CLOSE_IN_FLIGHT;	            ;
+close-held-flight-hides-unreadable	core/node/chanpart.c	            if (why < GZ_CHP_CLOSE_IN_FLIGHT) why = GZ_CHP_CLOSE_IN_FLIGHT;	            why = GZ_CHP_CLOSE_IN_FLIGHT;
+close-held-update-zero	core/node/chanpart.c	            if (sum == 0) sum = 1;	            ;
+close-held-member-offered-only	core/node/chanpart.c	    for (uint32_t j = 0; j < s->n_htlcs && j < GZ_CH_MAX_HTLC; j++) sum = sat_add(sum, s->htlcs[j].amount);	    for (uint32_t j = 0; j < s->n_htlcs && j < GZ_CH_MAX_HTLC; j++) if (!s->htlcs[j].offered_by_host) sum = sat_add(sum, s->htlcs[j].amount);
+close-held-first-payment-only	core/node/chanpart.c	    for (uint32_t j = 0; j < s->n_htlcs && j < GZ_CH_MAX_HTLC; j++) sum = sat_add(sum, s->htlcs[j].amount);	    for (uint32_t j = 0; j < s->n_htlcs && j < 1; j++) sum = sat_add(sum, s->htlcs[j].amount);
+close-held-sum-wraps	core/node/chanpart.c	static uint64_t sat_add(uint64_t a, uint64_t b) { return a + b < a ? UINT64_MAX : a + b; }	static uint64_t sat_add(uint64_t a, uint64_t b) { return a + b; }
+close-held-last-channel-only	core/node/chanpart.c	        sum = sat_add(sum, s->own_state.member_balance);	        sum = s->own_state.member_balance;

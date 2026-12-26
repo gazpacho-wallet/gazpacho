@@ -187,6 +187,39 @@ run("marker moved to another file",
 run("lock file missing",
     {"docs/notes/d2-open.md": LOCK_NOTE},
     [ROW58], 1, want=("MT-58 locks core/node/chanpart.c, which is missing",))
+# The same rule for MT-26 (audit of #382, M-3): while spec/close.md marks the Slice 1.5 form of the close, the
+# close library keeps both refusals on a recorded balance and the node keeps the line that reads the record.
+MARK26 = (M + " MT-26, The zero-balance gate's INTERIM parts. Here: the Slice 1.5 form. Real 1.0: the INTERIM "
+          "branch retired. Designed: `spec/close.md` 0.")
+CLOSE26 = "# Close\n\n## 0. Form\n\n" + MARK26 + "\n"
+ROW26 = "| MT-26 | `spec/close.md` section 0 | the Slice 1.5 form |"
+LIB26 = ("    if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;   /* RULE */\n"
+         "    if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);\n")
+NODE26 = ("    return held > state ? held : state;\n"
+          "    m->recorded_balance = recorded_balance(c, b);   /* a constant b never meets a real balance */\n")
+run("MT-26: the gate before balances held",
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26, "core/node/closeslot.c": NODE26},
+    [ROW26], 0, want=("1 marker(s), 0 finding(s)",))
+run("MT-26: the refusal at signing removed",
+    {"spec/close.md": CLOSE26, "core/node/closeslot.c": NODE26,
+     "core/close/close.c": LIB26.replace("if (m->recorded_balance != 0) FAIL(", "if (0) FAIL(")},
+    [ROW26], 1, want=("MT-26 locks core/close/close.c, which no longer has 'if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE",))
+run("MT-26: the not-ready answer removed",
+    {"spec/close.md": CLOSE26, "core/node/closeslot.c": NODE26,
+     "core/close/close.c": LIB26.replace("    if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;   /* RULE */\n", "")},
+    [ROW26], 1, want=("which no longer has 'if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;'",))
+run("MT-26: the view no longer reads the recorded balance",
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26,
+     "core/node/closeslot.c": NODE26.replace("recorded_balance(c, b);", "0;")},
+    [ROW26], 1, want=("MT-26 locks core/node/closeslot.c, which no longer has 'm->recorded_balance = recorded_balance(c, b);'",))
+run("MT-26: only one source of the record read",
+    {"spec/close.md": CLOSE26, "core/close/close.c": LIB26,
+     "core/node/closeslot.c": NODE26.replace("return held > state ? held : state;", "return state;")},
+    [ROW26], 1, want=("which no longer has 'return held > state ? held : state;'",))
+run("MT-26: marker and gate removed together",
+    {"spec/close.md": "# Close\n\n## 0. Form\n", "core/close/close.c": "    /* reads b */\n",
+     "core/node/closeslot.c": "    m->b = chan_b;\n"},
+    [], 0, want=("0 marker(s), 0 finding(s)",))
 run("marker and locks removed together",
     {"docs/notes/d2-open.md": "# Open\n\n## 8. Terms\n", "core/node/chanpart.c": "    cc->design2 = derived;\n"},
     [], 0, want=("0 marker(s), 0 finding(s)",))

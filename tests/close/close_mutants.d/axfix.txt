@@ -1,0 +1,13 @@
+# The fail-closed gate before balances (second-opinion audit of #382, M-3; exit audit F-cl-1; job fix382m2): a member
+# whose node records any balance answers not ready (reason 9) and refuses the proposal first (GZ_CCL_BALANCE). Each
+# line switches the gate off, lets one satoshi through, lets a balance equal to b through, or puts it behind CCL-7.
+# Format: tests/close/close_mutants.txt. Killed by test_close (test_ready, test_balance_held_at_proposal).
+READY_BALANCE_HELD ## close.c ## if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD; ## if (0) return GZ_CLOSE_A_BALANCE_HELD;
+READY_BALANCE_HELD/one ## close.c ## if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD; ## if (m->recorded_balance > 1) return GZ_CLOSE_A_BALANCE_HELD;
+READY_BALANCE_HELD/equal ## close.c ## if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD; ## if (m->recorded_balance != m->b) return GZ_CLOSE_A_BALANCE_HELD;
+READY_BALANCE_HELD/late ## close.c ## if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD; ## if (m->recorded_balance != 0 && m->tip < m->end_height) return GZ_CLOSE_A_BALANCE_HELD;
+CCL_BALANCE_HELD ## close.c ## if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE); ## if (0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);
+CCL_BALANCE_HELD/one ## close.c ## if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE); ## if (m->recorded_balance > 1) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);
+CCL_BALANCE_HELD/equal ## close.c ## if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE); ## if (m->recorded_balance != m->b) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);
+CCL_BALANCE_HELD/interim ## close.c ## if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE); ## if (m->recorded_balance != 0 && !m->interim) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);
+CCL_BALANCE_HELD/behind-ccl7 ## close.c ## if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE); ## if (m->recorded_balance != 0 && gz_close_amount(&q->cp, m->me - 1) == m->b) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);
