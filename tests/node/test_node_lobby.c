@@ -11880,6 +11880,431 @@ static void test_breach_kept(void)
     }
 }
 
+/* ---- a penalty reorganised out is sent again; a confirmed breach is never starved of resends (chanpart.c
+ * on_unspent, retry_room, watch_room; spec/channel.md 10.3b rules 6 and 7; the reviews of #423, M-2 and M-1;
+ * THREAT-MODEL-2 HH-24b, HH-25b) --------------------------------------------------------------------------
+ * As test_breach_kept: a member's channel from its journal, the test speaking for the chain. Asserted: WHICH
+ * transactions are broadcast at each tip (by the outpoint each spends), the watches set and freed, the lines. */
+typedef struct {
+    uint8_t prev[32];
+    uint32_t vout;
+} rs_tx_t;
+static rs_tx_t RS_TX[16384];
+static size_t RS_N;
+
+/* Every broadcast, as the outpoint it spends (bk_rung's bytes). */
+static void rs_on_action(void *hv, const gz_action_t *a)
+{
+    (void)hv;
+    if (a->kind != GZ_ACTION_BROADCAST || a->u.broadcast.tx.len < 40 || RS_N == sizeof RS_TX / sizeof RS_TX[0]) return;
+    memcpy(RS_TX[RS_N].prev, a->u.broadcast.tx.data + 7, 32);
+    RS_TX[RS_N++].vout = a->u.broadcast.tx.data[39];
+}
+
+/* The broadcasts since `from` (an RS_N) that spend output vout of prev. */
+static size_t rs_sent(size_t from, const uint8_t prev[32], uint32_t vout)
+{
+    size_t n = 0;
+    for (size_t i = from; i < RS_N; i++)
+        if (RS_TX[i].vout == vout && memcmp(RS_TX[i].prev, prev, 32) == 0) n++;
+    return n;
+}
+
+/* The outpoint reported unspent again: its spender `was` left the chain and every mempool. */
+static size_t rs_unspent(h_t *h, const uint8_t op[32], uint32_t vout, const uint8_t was[32])
+{
+    gz_event_t ev;
+    size_t m = h_mark(h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_UNSPENT;
+    memcpy(ev.u.chain.outpoint.txid, op, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, was, 32);
+    CHECK(h_event(h, &ev) == GZ_OK);
+    return m;
+}
+
+/* The HTLC transaction of payment hh of revoked commitment n (bk_s3). */
+static void rs_htx(uint64_t n, uint32_t hh, uint8_t htx[32])
+{
+    uint8_t c[32];
+    bk_commit(n, c, htx);
+    htx[2] = (uint8_t)hh;
+}
+
+static void test_breach_resend(void)
+{
+    static h_t h;
+    const uint32_t P = GZ_CH_MAX_PENDING, first = BK_RUNGS + GZ_CH_MAX_PENDING;
+    uint8_t id[32], R[CHP_BREACHES + 1][32], H1[32], X[32], S[32], own[32], t[32], rec[4 * 32];
+    const chp_chan_t *k;
+    size_t m, s;
+    for (uint32_t n = 0; n <= CHP_BREACHES; n++) bk_commit(n, R[n], NULL);
+    rs_htx(1, 0, H1);
+    memset(X, 0x7b, 32);
+    memset(S, 0xcd, 32);
+
+    /* ---- M-2: a penalty that rested on its own confirmation, reorganised out ---- */
+    /* 1. the reviewers' case: the penalty one deep, then its input reported unspent again */
+    bk_node(&h, 2, 0, id);
+    h.on_action = rs_on_action;
+    k = &h.n->chp->ch[0];
+    bk_spent(&h, id, 0, R[0], 1);
+    bk_pen_txid(R[0], 0, 0, 0, own);
+    bk_spent(&h, R[0], 0, own, 1);
+    CHECK(bk_tip(&h, 1001) == 0);                 /* it rests on its own confirmation */
+    m = rs_unspent(&h, R[0], 0, own);
+    CHECK(h_said(&h, m, "chan-penalty-unspent") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0);   /* Kills resend-unspent-quiet */
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0);   /* nothing is sent by the report itself: at the next tip */
+    s = RS_N;
+    /* Kills resend-unspent-off and resend-unspent-keep */
+    CHECK(bk_tip(&h, 1002) == BK_RUNGS && rs_sent(s, R[0], 0) == BK_RUNGS);
+    CHECK(bk_tip(&h, 1003) == BK_RUNGS);          /* ... and at every tip after it */
+    /* every depth below the burial: rested, taken back, sent again */
+    for (uint32_t d = 1; d < CHP_BURY; d++) {
+        bk_spent(&h, R[0], 0, own, d);
+        CHECK(bk_tip(&h, 1010 + 2 * d) == 0);
+        rs_unspent(&h, R[0], 0, own);
+        CHECK(bk_tip(&h, 1011 + 2 * d) == BK_RUNGS);
+    }
+    /* a report that names another transaction as the one that left still returns the penalty to the tips
+     * (D-resend-2: sending more is the safe side) */
+    bk_spent(&h, R[0], 0, own, 2);
+    rs_unspent(&h, R[0], 0, S);
+    CHECK(bk_tip(&h, 1030) == BK_RUNGS);
+    /* the confirmation withdrawn by a spend report at 0 (as before this change) */
+    bk_spent(&h, R[0], 0, own, 2);
+    bk_spent(&h, R[0], 0, own, 0);
+    CHECK(bk_tip(&h, 1031) == BK_RUNGS);
+    /* final at the burial depth: over, its watch freed; a later "unspent" finds nothing to send */
+    m = bk_spent(&h, R[0], 0, own, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-penalty-done") && h_said(&h, m, "by=penalty") && bk_acts(&h, m, GZ_ACTION_UNWATCH, R[0], 0) == 1);
+    m = rs_unspent(&h, R[0], 0, own);
+    CHECK(!h_said(&h, m, "chan-penalty-unspent") && bk_tip(&h, 1032) == 0 && k->n_breach == 1);
+    ix_free(&h);
+
+    /* 2. only the outpoint named: two breaches' to_local penalties rest, one is reorganised out; then a second
+     * stage. R1 carries a payment: its output 2, taken by the host's HTLC transaction H1 */
+    bk_node(&h, 2, 0, id);
+    h.on_action = rs_on_action;
+    k = &h.n->chp->ch[0];
+    bk_spent(&h, id, 0, R[0], 0);
+    bk_spent(&h, id, 0, R[1], 1);
+    bk_spent(&h, R[0], 0, own, 1);
+    bk_pen_txid(R[1], 0, 0, 1, t);
+    bk_spent(&h, R[1], 0, t, 1);
+    s = RS_N;
+    CHECK(bk_tip(&h, 1001) == 1 && rs_sent(s, R[1], 2) == 1);   /* R1's payment rung alone */
+    m = rs_unspent(&h, R[1], 0, t);
+    s = RS_N;
+    /* Kills resend-unspent-any-txid (R0's still rests) */
+    CHECK(bk_tip(&h, 1002) == BK_RUNGS + 1 && rs_sent(s, R[1], 0) == BK_RUNGS && rs_sent(s, R[0], 0) == 0);
+    bk_spent(&h, R[1], 0, t, 1);
+    /* another WATCHED output of the same transaction reported unspent (R1's payment output; the node passes
+     * on no report for an outpoint nobody watches): not the to_local penalty's input, which stays at rest */
+    rs_unspent(&h, R[1], 2, t);
+    CHECK(bk_tip(&h, 1003) == 1);     /* Kills resend-unspent-any-vout */
+    /* the channel output itself reported unspent (the revoked commitment left the chain and the mempools): the
+     * breach stays recorded, nothing is unwatched, what did not rest is still sent */
+    m = rs_unspent(&h, id, 0, R[1]);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && k->n_breach == 2);
+    CHECK(!h_said(&h, m, "chan-penalty-unspent"));   /* no penalty spends that outpoint. Kills resend-unspent-always */
+    CHECK(bk_tip(&h, 1004) == 1);
+    /* the second stage: its ladder rests on its own rung, the HTLC output reported unspent: sent again */
+    bk_spent(&h, R[1], 2, H1, 1);
+    s = RS_N;
+    CHECK(bk_tip(&h, 1005) == BK_RUNGS + 1 && rs_sent(s, H1, 0) == BK_RUNGS);
+    bk_pen_txid(H1, 0, 2, 0, t);
+    bk_spent(&h, H1, 0, t, 3);
+    CHECK(bk_tip(&h, 1006) == 1);
+    rs_unspent(&h, H1, 0, t);
+    s = RS_N;
+    CHECK(bk_tip(&h, 1007) == BK_RUNGS + 1 && rs_sent(s, H1, 0) == BK_RUNGS);
+    /* a start while a penalty rests: the confirmations are not kept, everything is sent at the next tip */
+    CHECK(bk_again(&h) == GZ_OK);
+    h.on_action = rs_on_action;
+    CHECK(bk_tip(&h, 1008) == 2 * BK_RUNGS + 1);
+    ix_free(&h);
+
+    /* 3. a host's channel, and a member's with no breach, take the report and do nothing */
+    {
+        uint8_t A[32];
+        memset(A, 0x41, 32);
+        ix_node(&h, 1, 16);
+        ix_open(&h, 1, 0x31, 6, A, NULL, id);
+        CHECK(ix_start(&h) == GZ_OK);
+        m = rs_unspent(&h, id, 0, X);
+        CHECK(!h_said(&h, m, "chan-penalty-unspent") && h_count(&h, m, GZ_ACTION_BROADCAST) == 0);
+        ix_free(&h);
+        bk_node(&h, 2, 0, id);
+        m = rs_unspent(&h, R[0], 0, X);
+        CHECK(!h_said(&h, m, "chan-penalty-unspent") && bk_tip(&h, 1001) == 0);
+        ix_free(&h);
+    }
+
+    /* ---- M-1: unconfirmed revoked commitments fill the shared room, then one CONFIRMS ---- */
+    /* 4. the resend set (GZ_CH_MAX_PENALTY) and the watch slots filled by unconfirmed revoked commitments, each
+     * with the most payments: R0, R2, R1 in that order (so the order recorded is not the penalty file's), a
+     * second stage of R0, then R3, of which only the to_local ladder finds a place. R3 CONFIRMS: all of its
+     * penalties are sent at every tip and all of its outputs watched; what gives way is the LATEST recorded
+     * unconfirmed breach's (R1), its payment rungs before its to_local ladder */
+    {
+        uint8_t H00[32];
+        rs_htx(0, 0, H00);
+        bk_node(&h, CHP_BREACHES, P, id);
+        h.on_action = rs_on_action;
+        k = &h.n->chp->ch[0];
+        bk_spent(&h, id, 0, R[0], 0);
+        bk_spent(&h, id, 0, R[2], 0);
+        bk_spent(&h, id, 0, R[1], 0);
+        bk_spent(&h, R[0], 2, H00, 1);
+        m = bk_spent(&h, id, 0, R[3], 0);
+        CHECK(h_said(&h, m, "chan-retry-full") && h_said(&h, m, "chan-watch-cap") && !h_said(&h, m, "chan-unconfirmed-evicted"));
+        s = RS_N;
+        CHECK(bk_tip(&h, 1001) == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 0) == BK_RUNGS && rs_sent(s, R[3], 2) == 0);
+        m = bk_spent(&h, id, 0, R[3], 1);
+        CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == first);
+        /* Kills resend-lead-never, resend-lead-depth, resend-room-off and resend-wroom-off */
+        CHECK(!h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap"));
+        /* Kills resend-evict-said, resend-evict-count and resend-wroom-count */
+        CHECK(h_said(&h, m, "chan-unconfirmed-evicted") && h_said(&h, m, "resends=8 watches=4"));
+        s = RS_N;
+        CHECK(bk_tip(&h, 1002) == GZ_CH_MAX_PENALTY);
+        CHECK(rs_sent(s, R[3], 0) == BK_RUNGS);                      /* Kills resend-victim-lead */
+        for (uint32_t hh = 0; hh < P; hh++) {
+            CHECK(rs_sent(s, R[3], 2 + hh) == 1);                    /* the confirmed breach: every payment rung */
+            /* the earlier ones are untouched (R2 is later in the penalty file than R1, and earlier recorded).
+             * Kills resend-victim-rank and resend-rank-pen-none */
+            CHECK(rs_sent(s, R[0], 2 + hh) == 1 && rs_sent(s, R[2], 2 + hh) == 1);
+            CHECK(rs_sent(s, R[1], 2 + hh) == 0);                    /* R1's payment rungs went ... */
+            CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[3], 2 + hh) >= 1);
+        }
+        /* ... and its to_local ladder stays. Kills resend-victim-pen */
+        CHECK(rs_sent(s, R[0], 0) == BK_RUNGS && rs_sent(s, R[1], 0) == BK_RUNGS && rs_sent(s, R[2], 0) == BK_RUNGS);
+        CHECK(rs_sent(s, H00, 0) == BK_RUNGS);
+        /* the watches: R3's payment outputs 4 to 7 take the slots of R1's 7 to 4 (the latest unconfirmed breach's,
+         * the last taken first); never the channel output's, an earlier breach's (R0's second stage holds the
+         * latest slot of all) or its own.
+         * Kills resend-wroom-at, resend-wroom-unwatch, resend-wvictim-funding, resend-wvictim-own,
+         * resend-wvictim-rank, resend-wvictim-first and resend-rank-watch-none */
+        CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == 4);
+        for (uint32_t hh = 4; hh < P; hh++) CHECK(bk_acts(&h, m, GZ_ACTION_UNWATCH, R[1], 2 + hh) == 1);
+        CHECK(k->n_breach == CHP_BREACHES && bk_recorded(&h, rec) == (int)(CHP_BREACHES * 32));   /* none dropped */
+        /* an UNCONFIRMED one named again finds no room and takes none, also while another is confirmed.
+         * Kills resend-room-any and resend-wroom-not-lead */
+        m = bk_spent(&h, id, 0, R[1], 0);
+        CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == first && h_said(&h, m, "chan-retry-full") &&
+              h_said(&h, m, "chan-watch-cap") && !h_said(&h, m, "chan-unconfirmed-evicted") &&
+              h_count(&h, m, GZ_ACTION_UNWATCH) == 0);
+        s = RS_N;
+        CHECK(bk_tip(&h, 1003) == GZ_CH_MAX_PENALTY && rs_sent(s, R[1], 2 + 7) == 0 && rs_sent(s, R[3], 2 + 7) == 1);
+        /* a made-up spender two deep is no revoked commitment: the confirmed breach keeps its room.
+         * Kills resend-lead-any-spender */
+        bk_spent(&h, id, 0, X, 2);
+        /* the host's HTLC transactions take every payment output of R3: the second-stage ladders, 32 more rungs.
+         * The confirmed breach now needs the WHOLE set and 17 watch slots, and has them (the bound: one revoked
+         * commitment's worst case is exactly GZ_CH_MAX_PENALTY) */
+        for (uint32_t hh = 0; hh < P; hh++) {
+            rs_htx(3, hh, t);
+            m = bk_spent(&h, R[3], 2 + hh, t, 1);
+            CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && !h_said(&h, m, "chan-retry-full") &&
+                  !h_said(&h, m, "chan-watch-cap") && bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, t, 0) >= 1);
+            CHECK(h_said(&h, m, "resends=4 watches=1"));   /* each report's own count. Kills resend-evict-reset */
+            CHECK(bk_acts(&h, m, GZ_ACTION_UNWATCH, id, 0) == 0 && bk_acts(&h, m, GZ_ACTION_UNWATCH, R[3], 0) == 0);
+        }
+        s = RS_N;
+        CHECK(bk_tip(&h, 1004) == GZ_CH_MAX_PENALTY && k->n_retry == GZ_CH_MAX_PENALTY);
+        CHECK(rs_sent(s, R[3], 0) == BK_RUNGS);
+        for (uint32_t hh = 0; hh < P; hh++) {
+            rs_htx(3, hh, t);
+            CHECK(rs_sent(s, R[3], 2 + hh) == 1 && rs_sent(s, t, 0) == BK_RUNGS);
+        }
+        /* an unconfirmed one reported again takes nothing from the confirmed breach: sent at its report, said */
+        m = bk_spent(&h, id, 0, R[0], 0);
+        CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == first && h_said(&h, m, "chan-retry-full"));
+        CHECK(!h_said(&h, m, "chan-unconfirmed-evicted"));
+        s = RS_N;
+        CHECK(bk_tip(&h, 1005) == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 0) == BK_RUNGS && rs_sent(s, R[0], 0) == 0);
+        /* the confirmed breach back at 0 confirmations, the channel output reported unspent, an unconfirmed one
+         * again: weaker reports, nothing moves. Kills resend-lead-unconfirmed */
+        bk_spent(&h, id, 0, R[3], 0);
+        rs_unspent(&h, id, 0, R[3]);
+        bk_spent(&h, id, 0, R[0], 0);
+        s = RS_N;
+        CHECK(bk_tip(&h, 1006) == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 0) == BK_RUNGS && rs_sent(s, R[0], 0) == 0);
+        /* a reorganisation: R1 is now the one confirmed. Its twelve are sent at every tip, its outputs watched */
+        m = bk_spent(&h, id, 0, R[1], 1);
+        CHECK(!h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap"));
+        s = RS_N;
+        CHECK(bk_tip(&h, 1007) == GZ_CH_MAX_PENALTY && rs_sent(s, R[1], 0) == BK_RUNGS);
+        for (uint32_t hh = 0; hh < P; hh++) CHECK(rs_sent(s, R[1], 2 + hh) == 1);
+        /* a start: the breaches come back earliest first, and the chain's first answer on the channel output
+         * (R3 again, two deep) gives the confirmed one its room again: nothing is kept in the journal for it */
+        CHECK(bk_again(&h) == GZ_OK);
+        h.on_action = rs_on_action;
+        k = &h.n->chp->ch[0];
+        s = RS_N;
+        CHECK(bk_tip(&h, 1008) == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 2 + 4) == 0);
+        m = bk_spent(&h, id, 0, R[3], 2);
+        CHECK(!h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap"));
+        s = RS_N;
+        CHECK(bk_tip(&h, 1009) == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 0) == BK_RUNGS);
+        for (uint32_t hh = 0; hh < P; hh++) CHECK(rs_sent(s, R[3], 2 + hh) == 1);
+        /* another spender final: every breach goes, and the one that was confirmed holds nothing over from
+         * it: named again, unconfirmed, behind the others, it waits as any other. Kills resend-lead-final-keeps
+         * and resend-lead-stale */
+        m = bk_spent(&h, id, 0, X, CHP_BURY);
+        CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 0 && k->n_retry == 0);
+        bk_spent(&h, id, 0, R[0], 0);
+        bk_spent(&h, id, 0, R[2], 0);
+        bk_spent(&h, id, 0, R[1], 0);
+        m = bk_spent(&h, id, 0, R[3], 0);
+        CHECK(h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-unconfirmed-evicted"));
+        s = RS_N;
+        CHECK(bk_tip(&h, 1010) == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 2 + 4) == 0 && rs_sent(s, R[1], 2 + 7) == 1);
+        /* ... and final itself it is the one kept, with room for all of its own (as before) */
+        m = bk_spent(&h, id, 0, R[3], CHP_BURY);
+        CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1 && k->n_retry == first && bk_tip(&h, 1011) == first);
+        ix_free(&h);
+    }
+
+    /* 5. more revoked commitments than the channel records (CHP_BREACHES), the one over CONFIRMED: R0 to R3
+     * unconfirmed take every place, then R4 one deep. It takes no place from one recorded (said, as before)
+     * and is answered in full all the same: sent at every tip, its outputs watched, its second stage too */
+    bk_node(&h, CHP_BREACHES + 1, 0, id);
+    h.on_action = rs_on_action;
+    k = &h.n->chp->ch[0];
+    for (uint32_t n = 0; n < CHP_BREACHES; n++) bk_spent(&h, id, 0, R[n], 0);
+    CHECK(bk_tip(&h, 1001) == CHP_BREACHES * BK_RUNGS + 1);
+    m = bk_spent(&h, id, 0, R[CHP_BREACHES], 1);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS + 1 && h_said(&h, m, "chan-breach-full"));
+    CHECK(k->n_breach == CHP_BREACHES && bk_recorded(&h, rec) == (int)(CHP_BREACHES * 32) &&
+          memcmp(rec, R, CHP_BREACHES * 32) == 0);
+    /* Kills resend-lead-untracked */
+    CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES], 0) >= 1 &&
+          bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES], 2) >= 1);
+    CHECK(!h_said(&h, m, "chan-unconfirmed-evicted"));   /* room for all: nothing gives way. Kills resend-evict-always */
+    s = RS_N;
+    /* Kills resend-room-not-full (with room in the set nothing gives way) */
+    CHECK(bk_tip(&h, 1002) == (CHP_BREACHES + 1) * BK_RUNGS + 2);
+    CHECK(rs_sent(s, R[CHP_BREACHES], 0) == BK_RUNGS && rs_sent(s, R[CHP_BREACHES], 2) == 1);
+    rs_htx(CHP_BREACHES, 0, t);
+    m = bk_spent(&h, R[CHP_BREACHES], 2, t, 1);
+    s = RS_N;
+    CHECK(bk_tip(&h, 1003) == (CHP_BREACHES + 2) * BK_RUNGS + 2 && rs_sent(s, t, 0) == BK_RUNGS);
+    /* its confirmation withdrawn (back in the mempools): still answered at every tip */
+    bk_spent(&h, id, 0, R[CHP_BREACHES], 0);
+    CHECK(bk_tip(&h, 1004) == (CHP_BREACHES + 2) * BK_RUNGS + 2);
+    /* a start: the journal names the four recorded; the chain's answer on the channel output brings R4 back */
+    CHECK(bk_again(&h) == GZ_OK);
+    h.on_action = rs_on_action;
+    k = &h.n->chp->ch[0];
+    CHECK(bk_tip(&h, 1005) == CHP_BREACHES * BK_RUNGS + 1);
+    bk_spent(&h, id, 0, R[CHP_BREACHES], 2);
+    s = RS_N;
+    CHECK(bk_tip(&h, 1006) == (CHP_BREACHES + 1) * BK_RUNGS + 2 && rs_sent(s, R[CHP_BREACHES], 0) == BK_RUNGS);
+    /* another spender final: everything goes, the confirmed one too, and it holds no priority afterwards:
+     * named again unconfirmed behind four others it is the one over, as any other.
+     * Kills resend-lead-final-keeps and resend-lead-tracked-stale */
+    m = bk_spent(&h, id, 0, X, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 0 && k->n_retry == 0 && bk_tip(&h, 1007) == 0);
+    for (uint32_t n = 0; n < CHP_BREACHES; n++) bk_spent(&h, id, 0, R[n], 0);
+    m = bk_spent(&h, id, 0, R[CHP_BREACHES], 0);
+    CHECK(h_said(&h, m, "chan-breach-full") && bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES], 0) == 0);
+    s = RS_N;
+    CHECK(bk_tip(&h, 1008) == CHP_BREACHES * BK_RUNGS + 1 && rs_sent(s, R[CHP_BREACHES], 0) == 0);
+    /* ... and final itself it is the one recorded (as before) */
+    m = bk_spent(&h, id, 0, R[CHP_BREACHES], CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1 && memcmp(k->breach[0], R[CHP_BREACHES], 32) == 0);
+    CHECK(bk_tip(&h, 1009) == BK_RUNGS + 1);
+    ix_free(&h);
+    /* ... the one over UNCONFIRMED, while another breach is the confirmed one: answered once and said, as
+     * before. Kills resend-lead-tracked-any */
+    bk_node(&h, CHP_BREACHES + 1, 0, id);
+    h.on_action = rs_on_action;
+    bk_spent(&h, id, 0, R[0], 1);
+    for (uint32_t n = 1; n < CHP_BREACHES; n++) bk_spent(&h, id, 0, R[n], 0);
+    m = bk_spent(&h, id, 0, R[CHP_BREACHES], 0);
+    CHECK(h_said(&h, m, "chan-breach-full") && bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES], 0) == 0);
+    s = RS_N;
+    CHECK(bk_tip(&h, 1001) == CHP_BREACHES * BK_RUNGS + 1 && rs_sent(s, R[CHP_BREACHES], 0) == 0);
+    ix_free(&h);
+
+    /* 6. at the bounds with a locked-watcher claim and a breach the penalty file lost. The journal names a
+     * breach the file does not hold (it keeps its place: chan-breach-lost), and a claim of the locked watcher
+     * waits on R1's last payment output. R0, R2, R1 unconfirmed take the other places, so R3 is the one over;
+     * R3 CONFIRMS and then shows every second stage. It has the whole resend set and its 17 watch slots; the
+     * slot the claim waits on is never the one that gives way (C486) */
+    {
+        gz_chpf_claim_t cl;
+        uint8_t A[32], b[512], enc[GZ_CHPF_CLAIM_LEN], u[4], no = 0, on = 1, lost[32];
+        size_t at = 0, m0;
+        memset(A, 0x41, 32);
+        memset(lost, 0x99, 32);
+        memset(&cl, 0, sizeof cl);
+        ix_node(&h, 0, 16);
+        ix_open(&h, 1, 0x31, 6, A, NULL, id);
+        for (uint32_t n = 0; n < CHP_BREACHES; n++) bk_s3(&h, 2 + n, id, n, P);
+        cl.kind = GZ_CHPF_CLAIM_BREACH;
+        memcpy(cl.funding_txid, id, 32);
+        cl.n = 1;
+        memcpy(cl.spender, R[1], 32);
+        bk_pen_txid(R[1], 2 + 7, 1, 0, cl.penalty_txid);
+        cl.written_while_locked = 1;
+        gz_chpf_claim_encode(&cl, enc);
+        gz_rec_put(b, sizeof b, &at, 2, id, 32);
+        gz_rec_put(b, sizeof b, &at, 4, enc, sizeof enc);
+        gz_rec_put(b, sizeof b, &at, 6, &no, 1);
+        h_add_batch(&h, 1, 10, 0x00050018u, b, at);
+        at = 0;
+        gz_put_u32(u, 0);
+        gz_rec_put(b, sizeof b, &at, 2, id, 32);
+        gz_rec_put(b, sizeof b, &at, 4, u, 4);
+        gz_rec_put(b, sizeof b, &at, 6, &on, 1);
+        gz_rec_put(b, sizeof b, &at, 11, lost, 32);
+        h_add_batch(&h, 1, 11, BK_SPEND, b, at);
+        m = h_mark(&h);
+        CHECK(ix_start(&h) == GZ_OK);
+        h.on_action = rs_on_action;
+        k = &h.n->chp->ch[0];
+        CHECK(h_said(&h, m, "chan-breach-lost") && k->n_breach == 1 && k->n_lwc == 1);
+        bk_spent(&h, id, 0, R[0], 0);
+        bk_spent(&h, id, 0, R[2], 0);
+        bk_spent(&h, id, 0, R[1], 0);
+        m = bk_spent(&h, id, 0, R[3], 0);
+        CHECK(k->n_breach == CHP_BREACHES && h_said(&h, m, "chan-breach-full"));
+        CHECK(bk_tip(&h, 1001) == 3 * first);
+        m0 = m = bk_spent(&h, id, 0, R[3], 1);
+        /* Kills resend-rank-pen-guard and resend-rank-watch-guard (the lost breach has no entry to look into) */
+        CHECK(!h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap") && h_said(&h, m, "resends=4 watches=3"));
+        s = RS_N;
+        CHECK(bk_tip(&h, 1002) == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 0) == BK_RUNGS);
+        for (uint32_t hh = 0; hh < P; hh++)
+            CHECK(rs_sent(s, R[3], 2 + hh) == 1 && rs_sent(s, R[1], 2 + hh) == (hh < 4 ? 1u : 0u) && rs_sent(s, R[2], 2 + hh) == 1);
+        for (uint32_t hh = 0; hh < P; hh++) {
+            rs_htx(3, hh, t);
+            m = bk_spent(&h, R[3], 2 + hh, t, 1);
+            CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && !h_said(&h, m, "chan-retry-full") &&
+                  !h_said(&h, m, "chan-watch-cap"));
+        }
+        s = RS_N;
+        CHECK(bk_tip(&h, 1003) == GZ_CH_MAX_PENALTY && k->n_retry == GZ_CH_MAX_PENALTY && rs_sent(s, R[3], 0) == BK_RUNGS);
+        for (uint32_t hh = 0; hh < P; hh++) {
+            rs_htx(3, hh, t);
+            CHECK(rs_sent(s, R[3], 2 + hh) == 1 && rs_sent(s, t, 0) == BK_RUNGS);
+        }
+        /* eleven watches gave way: R1's other eight and R2's last three; the claim's never.
+         * Kills resend-wvictim-claim */
+        CHECK(h_count(&h, m0, GZ_ACTION_UNWATCH) == 11 && bk_acts(&h, m0, GZ_ACTION_UNWATCH, R[1], 2 + 7) == 0);
+        CHECK(bk_acts(&h, m0, GZ_ACTION_UNWATCH, R[1], 0) == 1 && bk_acts(&h, m0, GZ_ACTION_UNWATCH, R[2], 2 + 7) == 1 &&
+              bk_acts(&h, m0, GZ_ACTION_UNWATCH, R[2], 2 + 5) == 1 && bk_acts(&h, m0, GZ_ACTION_UNWATCH, R[2], 2 + 4) == 0 &&
+              bk_acts(&h, m0, GZ_ACTION_UNWATCH, id, 0) == 0);
+        CHECK(k->n_breach == CHP_BREACHES);   /* the recorded stay recorded, the lost one too */
+        ix_free(&h);
+    }
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -11972,6 +12397,7 @@ int main(int argc, char **argv)
     test_unsure_pay_node();
     test_chan_index_journal();
     test_breach_kept();
+    test_breach_resend();
     test_chan_open_terms();
     test_chan_commit0_hook();
     test_chan_open_reserved();

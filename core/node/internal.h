@@ -303,7 +303,11 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * mempools, a reorganisation, a source that lies). They share the channel's watch slots and its resend set,
  * which are sized for one revoked commitment's worst case: the earliest recorded is served first, and what
  * does not fit is said (chan-watch-cap, chan-retry-full, chan-breach-full), sent once, and never taken from
- * one recorded before it. */
+ * one recorded before it; except that the one CONFIRMED breach (chp_chan_t.lead; 10.3b rule 7) always has its
+ * room, taken from the unconfirmed, the latest recorded first. The bound: one revoked commitment's penalties
+ * are at most GZ_CH_MAX_PENALTY (the penalty file refuses a longer entry), the size of the resend set, and
+ * their inputs at most 1 + 2 * GZ_CH_MAX_PENDING, the slots CHP_CH_WATCHES counts beside the channel output's
+ * and the claims'. */
 #define CHP_BREACHES 4u
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
@@ -363,6 +367,15 @@ typedef struct {
      * again at a start. */
     uint32_t n_breach;
     uint8_t breach[CHP_BREACHES][32];
+    /* The CONFIRMED breach (channel.md 10.3b rule 7): the revoked commitment last reported as the funding
+     * output's spender with a confirmation. One at most, since two spenders of one output are never both in
+     * the chain. Its penalties and the watches they need always have room in the shared resend set and watch
+     * slots: they take the place of an unconfirmed breach's when there is none free, and it is served in
+     * full also when the breach table has no place for it. It stands until another revoked commitment is so
+     * reported or another spender is final; not saved: the chain view's first answer after a start names it. */
+    int have_lead;
+    uint8_t lead[32];
+    uint32_t ev_retry, ev_watch;    /* scratch of one report: the resends and watches that gave way, for its line */
     uint32_t n_retry;
     struct {
         uint32_t pen;               /* the penalty's index in the file */

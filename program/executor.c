@@ -1379,6 +1379,15 @@ static void test_line(gzp_exec_t *ex, char *line)
         gzp_log("test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout, ev.u.chain.confirmations);
         deliver(ex, &ev);
         drain(ex);
+    } else if (!strcmp(w, "chain-unspent") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* chain-unspent OUTPOINT_TXID VOUT WAS_TXID: a watched outpoint reported spent by WAS is spent no
+         * longer: that spender left the chain and every mempool (a reorganisation; channel.md 10.3b rule 6) */
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_UNSPENT;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        gzp_log("test-chain-unspent vout=%u", ev.u.chain.outpoint.vout);
+        deliver(ex, &ev);
+        drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
         ev.u.chain.height = (uint32_t)strtoul(a1, NULL, 10);

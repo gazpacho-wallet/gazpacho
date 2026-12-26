@@ -1,0 +1,55 @@
+# Job resend2 (spec/channel.md 10.3b rules 6 and 7; the reviews of #423, M-2 and M-1): a penalty reorganised out is
+# sent again; a confirmed breach is never starved of resends. Every new branch of core/node/chanpart.c, each killed by
+# test_node_lobby's test_breach_resend, which names the mutant beside the assertion that kills it ("Kills NAME").
+# --- on_unspent: a penalty that rested on a confirmation the chain took back (rule 6)
+resend-unspent-off	core/node/chanpart.c	        if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT) return on_unspent(c, &ev->u.chain, out);	        ;
+resend-unspent-keep	core/node/chanpart.c	            k->retry[j].conf = 0;\n            back++;	            back++;
+resend-unspent-any-txid	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (q->prev_vout != ce->outpoint.vout) continue;
+resend-unspent-any-vout	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;
+resend-unspent-quiet	core/node/chanpart.c	        if (!back) continue;	        continue;
+resend-unspent-always	core/node/chanpart.c	        if (!back) continue;	        if (0) continue;
+# equivalent resend-unspent-role: a slot not used and a host's channel hold no penalty in the resend set (n_retry is 0: only a member's on_spent and resume_breaches add one), so the loop does nothing and nothing is said; the guard is kept as every handler of the part has it
+resend-unspent-role	core/node/chanpart.c	        uint32_t back = 0;\n        text_t t;\n        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;	        uint32_t back = 0;\n        text_t t;\n        if (0) continue;
+# --- the confirmed breach (rule 7): who it is
+resend-lead-never	core/node/chanpart.c	            k->have_lead = 1;	            k->have_lead = 0;
+resend-lead-unconfirmed	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && funding) {
+resend-lead-depth	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 1) {
+resend-lead-any-spender	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (funding && ce->confirmations > 0) {
+# equivalent resend-lead-not-funding: gz_chw_on_spend names a breach only for a spend of the channel output (chan_watch.c: the funding outpoint's branch), so what == GZ_CHW_BREACH implies funding; written as the line below it is
+resend-lead-not-funding	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && ce->confirmations > 0) {
+resend-lead-untracked	core/node/chanpart.c	        if (!tracked && k->have_lead && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;	        ;
+resend-lead-tracked-any	core/node/chanpart.c	        if (!tracked && k->have_lead && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;	        if (!tracked && k->have_lead) tracked = 1;
+resend-lead-tracked-stale	core/node/chanpart.c	        if (!tracked && k->have_lead && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;	        if (!tracked && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;
+resend-lead-final-keeps	core/node/chanpart.c	    k->have_lead = 0;   /* the chain has chosen	    ;   /* the chain has chosen
+resend-lead-stale	core/node/chanpart.c	    return k->have_lead ? gz_chw_find(k->file, k->lead) : NULL;	    return gz_chw_find(k->file, k->lead);
+# --- retry_room: its penalties always have room in the resend set
+resend-room-off	core/node/chanpart.c	    retry_room(k, pen);	    ;
+resend-room-not-full	core/node/chanpart.c	    if (k->n_retry < GZ_CH_MAX_PENALTY || !lead || !entry_has_pen(lead, pen)) return;	    if (!lead || !entry_has_pen(lead, pen)) return;
+resend-room-any	core/node/chanpart.c	    if (k->n_retry < GZ_CH_MAX_PENALTY || !lead || !entry_has_pen(lead, pen)) return;	    if (k->n_retry < GZ_CH_MAX_PENALTY || !lead) return;
+resend-victim-lead	core/node/chanpart.c	        if (entry_has_pen(lead, k->retry[i].pen)) continue;	        ;
+resend-victim-rank	core/node/chanpart.c	r > worst || (r == worst &&	r < worst || (r == worst &&
+resend-victim-pen	core/node/chanpart.c	k->retry[i].pen > k->retry[victim].pen)) {	k->retry[i].pen < k->retry[victim].pen)) {
+# untested resend-victim-none: unreachable: with the set full and `pen` one of the confirmed breach's not in it, at most count - 1 of the set's GZ_CH_MAX_PENALTY places are the confirmed breach's (an entry holds at most GZ_CH_MAX_PENALTY: gz_chw_add), so a victim exists; the guard keeps an index out of the array if that bound is ever broken
+resend-victim-none	core/node/chanpart.c	    if (victim == GZ_CH_MAX_PENALTY) return;	    ;
+resend-evict-count	core/node/chanpart.c	    k->ev_retry++;	    ;
+resend-rank-pen-none	core/node/chanpart.c	        if (e && entry_has_pen(e, pen)) return i;	        if (0) return i;
+resend-rank-pen-guard	core/node/chanpart.c	        if (e && entry_has_pen(e, pen)) return i;	        if (entry_has_pen(e, pen)) return i;
+# --- watch_room: the inputs of its penalties are always watched
+resend-wroom-off	core/node/chanpart.c	        if (free_at == CHP_CH_WATCHES && (st = watch_room(k, out, txid, vout, &free_at)) != GZ_OK) return st;	        (void)st;
+resend-wroom-not-lead	core/node/chanpart.c	    if (!lead || !entry_needs(k->file, lead, txid, vout)) return GZ_OK;	    if (!lead) return GZ_OK;
+resend-wvictim-funding	core/node/chanpart.c	        if (is_funding(k, w, wv) || claim_waits(k, w, wv) || entry_needs(k->file, lead, w, wv)) continue;	        if (claim_waits(k, w, wv) || entry_needs(k->file, lead, w, wv)) continue;
+resend-wvictim-claim	core/node/chanpart.c	        if (is_funding(k, w, wv) || claim_waits(k, w, wv) || entry_needs(k->file, lead, w, wv)) continue;	        if (is_funding(k, w, wv) || entry_needs(k->file, lead, w, wv)) continue;
+resend-wvictim-own	core/node/chanpart.c	        if (is_funding(k, w, wv) || claim_waits(k, w, wv) || entry_needs(k->file, lead, w, wv)) continue;	        if (is_funding(k, w, wv) || claim_waits(k, w, wv)) continue;
+resend-wvictim-rank	core/node/chanpart.c	        if (victim == CHP_CH_WATCHES || r >= worst) {	        if (victim == CHP_CH_WATCHES || r <= worst) {
+resend-wvictim-first	core/node/chanpart.c	        if (victim == CHP_CH_WATCHES || r >= worst) {	        if (victim == CHP_CH_WATCHES || r > worst) {
+# untested resend-wvictim-none: unreachable: a channel's CHP_CH_WATCHES slots are the channel output's, CHP_LWC_MAX for the claims and 1 + 2 * GZ_CH_MAX_PENDING, the most inputs one revoked commitment's penalties have, so with every slot taken and an input of the confirmed breach unwatched, a slot that is none of those three kinds exists; the guard keeps an index out of the array if that bound is ever broken
+resend-wvictim-none	core/node/chanpart.c	    if (victim == CHP_CH_WATCHES) return GZ_OK;\n    memcpy(a.u.unwatch	    memcpy(a.u.unwatch
+resend-wroom-count	core/node/chanpart.c	    k->ev_watch++;   /* the caller	    ;   /* the caller
+resend-wroom-at	core/node/chanpart.c	    *at = victim;\n    return gz_action_list_add(out, &a);	    return gz_action_list_add(out, &a);
+resend-wroom-unwatch	core/node/chanpart.c	    *at = victim;\n    return gz_action_list_add(out, &a);	    *at = victim;\n    return GZ_OK;
+resend-rank-watch-none	core/node/chanpart.c	        if (e && entry_needs(k->file, e, txid, vout)) return i;	        if (0) return i;
+resend-rank-watch-guard	core/node/chanpart.c	        if (e && entry_needs(k->file, e, txid, vout)) return i;	        if (entry_needs(k->file, e, txid, vout)) return i;
+# --- what gave way is said, each report's own count
+resend-evict-said	core/node/chanpart.c	        if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {	        if (0) {
+resend-evict-always	core/node/chanpart.c	        if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {	        if (st == GZ_OK) {
+resend-evict-reset	core/node/chanpart.c	        k->ev_retry = k->ev_watch = 0;	        ;

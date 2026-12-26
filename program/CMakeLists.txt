@@ -968,6 +968,18 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_spender.py $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh22)
   set_tests_properties(hostile_hh22_spender_lie PROPERTIES TIMEOUT 900 LABELS "hostile")
+  # HH-24 and HH-25 (spec/channel.md 10.3b rules 6 and 7; the reviews of #423, M-2 and M-1): reorganisations fed to
+  # strip a penalty that rested on its own confirmation (it is sent again at the next tip), and unconfirmed revoked
+  # commitments flooded so that the one that confirms finds no place (it is answered at every tip all the same)
+  # (tests/hostile/hh_resend.py). No chain node needed.
+  add_test(NAME hostile_hh24_penalty_reorg
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_resend.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh24 reorg)
+  set_tests_properties(hostile_hh24_penalty_reorg PROPERTIES TIMEOUT 900 LABELS "hostile")
+  add_test(NAME hostile_hh25_breach_flood
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_resend.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh25 flood)
+  set_tests_properties(hostile_hh25_breach_flood PROPERTIES TIMEOUT 900 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
