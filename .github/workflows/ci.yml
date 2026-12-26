@@ -716,14 +716,24 @@ jobs:
           python3 -I tools/spec-vectors.py
 
   # The handbook (docs/handbook.html) is generated from the Markdown files and
-  # committed. Since 2026-12-15 (ci-flow) a pull request does not commit it:
-  # every docs pull request that did conflicted with the next one on this one
-  # file. So on a pull request and in the merge queue this required check
-  # (its name kept: branch protection requires it) proves only that the
-  # generator still builds the page, and says in a notice whether the
-  # committed page is behind. The strict comparison runs on main's nightly
-  # run and on a dispatch, and fails there until the coordinator regenerates
-  # it with the one command in docs/notes/ci.md, "The handbook".
+  # committed. From 2026-12-15 (ci-flow) to 2026-12-24 the comparison was
+  # strict only on the nightly run and a dispatch, and a pull request did not
+  # commit the page: the documents changed in fourteen merged pull requests (#324
+  # to #365) without it, and the nightly run failed from 2026-12-19 with no
+  # pull request ever failing. Now the comparison is strict wherever a change
+  # can make the page stale or edit it: on a pull request (and its label runs)
+  # or a merge group whose changed files include one of the handbook's inputs
+  # (tools/build-handbook.py --inputs: every chapter, the generator with its
+  # CSS and JS, and its pinned renderer) or the page itself (a hand edit), and
+  # on the nightly run and a dispatch. Strict means the committed page must be
+  # byte for byte what the generator builds from the tree with the page's own
+  # build date. The classifier is tools/build-handbook.py --classify (tests:
+  # tests/tools/test_build_handbook.py); the base's copy judges too, so a change
+  # cannot loosen the rule that judges it. A change that touches no trigger
+  # only proves that the page still builds, and says in a notice if it is
+  # behind. If the changed files cannot be listed, or either classifier fails,
+  # the comparison is strict (fail closed). The required check's name is kept
+  # (branch protection requires it). docs/notes/ci.md, "The handbook".
   handbook:
     name: handbook up to date
     if: github.event.pull_request.draft != true
@@ -733,29 +743,79 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # a pull request: its merge commit and its first parent, the base;
+          # a merge group: its head, and the base is fetched below
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - name: Fetch the merge group's base
+        # A failure here fails the check (it would otherwise be strict anyway).
+        if: github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE"
       - name: Install the pinned Markdown renderer
         run: |
           python3 -m venv "$RUNNER_TEMP/hb"
           "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
-      - name: Rebuild docs/handbook.html and compare (strict on the nightly run and a dispatch only)
-        # The two lines that carry the build date are the only ones allowed to
-        # differ; everything else must match the committed page. A failed
-        # build fails the check on every event.
+      - name: The trigger classifier itself
+        run: python3 -I tests/tools/test_build_handbook.py
+      - name: Rebuild docs/handbook.html and compare (strict when the change touches its inputs or the page)
+        # The page is rebuilt with the build date it carries, so a strict
+        # comparison is byte for byte, the date lines included. A failed build
+        # fails the check on every event.
         env:
-          STRICT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
-          "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py
-          if git diff --quiet \
-            -I '^<p class="lead">Every project document in one file\.' \
-            -I '^ "built": "[0-9-]*",$' \
-            -- docs/handbook.html; then
-            echo "docs/handbook.html matches the documents"
-          elif [ "$STRICT" = true ]; then
+          py="$RUNNER_TEMP/hb/bin/python"
+          strict=true
+          case "$EVENT" in
+            schedule|workflow_dispatch) why="the nightly run or a dispatch" ;;
+            *)
+              why="its changed files could not be listed (fail closed)"
+              base="" head=""
+              if [ "$EVENT" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+                base=$(git rev-parse HEAD^1) head=$(git rev-parse HEAD)
+              elif [ "$EVENT" = merge_group ] && [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] &&
+                   [ "$(git rev-parse --verify 'HEAD^{commit}')" = "$HEAD_SHA" ]; then
+                base=$BASE head=$HEAD_SHA
+              fi
+              # The list stays absent unless git diff succeeds; the classifier
+              # reads an absent or empty list as strict.
+              list="$RUNNER_TEMP/hb-changed.txt"
+              rm -f "$list" "$list.part"
+              if [ -n "$base" ] && git diff --no-renames --name-only "$base" "$head" >"$list.part"; then
+                mv "$list.part" "$list"
+              fi
+              # Lenient only if both the head's and the base's classifier print
+              # "lenient: ..."; any other output or failure is strict.
+              if [ -n "$base" ] && git show "$base:tools/build-handbook.py" >"$RUNNER_TEMP/hb-base.py"; then
+                b_out=$("$py" -I "$RUNNER_TEMP/hb-base.py" --classify "$list") || b_out=""
+              else
+                b_out=""
+              fi
+              h_out=$("$py" -I tools/build-handbook.py --classify "$list") || h_out=""
+              if [[ "$h_out" == "lenient: "* && "$b_out" == "lenient: "* ]]; then
+                strict=false
+                why=${h_out#lenient: }
+              elif [[ "$h_out" == "strict: "* ]]; then
+                why=${h_out#strict: }
+              elif [[ "$b_out" == "strict: "* ]]; then
+                why="${b_out#strict: } (the base's classifier)"
+              else
+                why="a classifier failed (fail closed)"
+              fi ;;
+          esac
+          echo "comparison strict: $strict ($why)"
+          "$py" -I tools/build-handbook.py --as-committed
+          if git diff --quiet -- docs/handbook.html; then
+            echo "docs/handbook.html is the generator's output"
+          elif [ "$strict" = true ]; then
             git diff --stat -- docs/handbook.html
-            echo "::error::docs/handbook.html is behind the documents: regenerate it (docs/notes/ci.md, \"The handbook\")."
+            echo "::error::docs/handbook.html is not the generator's output ($why). Run: python -m pip install --require-hashes -r tools/handbook-requirements.txt && python tools/build-handbook.py ; then commit docs/handbook.html (docs/notes/ci.md, \"The handbook\")."
             exit 1
           else
-            echo "::notice::docs/handbook.html is behind the documents; the nightly run on main checks it strictly. Do not commit it in this pull request (CONTRIBUTING.md)."
+            echo "::notice::docs/handbook.html is behind the documents; this change touches neither its inputs nor the page, so it need not regenerate it (docs/notes/ci.md, \"The handbook\")."
           fi
 
   # clang 18, Release, without and with ASan+UBSan, each in two shards by

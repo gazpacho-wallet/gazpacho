@@ -326,14 +326,14 @@ jobs:
               st=0
               check() { local n=$1; shift; if "$@"; then echo "$n  ok"; else echo "$n  FAILED"; st=1; fi; }
               handbook() {
-                # As ci.yml's "handbook up to date" on a pull request: the page must build; a page
-                # behind its documents is a notice (branches do not commit it; the nightly run on
-                # main checks it strictly; docs/notes/ci.md, "The handbook").
+                # The page must build; a page behind its documents is a notice here (this run gates
+                # nothing). ci.yml's "handbook up to date" fails a pull request that changes one of
+                # the page's inputs and leaves it behind (docs/notes/ci.md, "The handbook").
                 python3 -m venv "$RUNNER_TEMP/hb" &&
                   "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt &&
                   "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py || return 1
                 git diff --quiet -I '^<p class="lead">Every project document in one file\.' -I '^ "built": "[0-9-]*",$' -- docs/handbook.html ||
-                  echo "::notice::docs/handbook.html is behind the documents (not committed on branches; checked nightly on main)"
+                  echo "::notice::docs/handbook.html is behind the documents (a pull request that changes its inputs must regenerate it)"
                 git checkout -q -- docs/handbook.html
               }
               signer_tools() {

@@ -37,7 +37,7 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 
 ### Documents
 
-- **Do not commit `docs/handbook.html`** in a pull request: it is generated from the documents, and every docs pull request that rebuilt it conflicted with the next. CI builds it on every pull request and reports a page behind its documents as a notice; the nightly run on `main` checks it strictly, and the coordinator regenerates it in a pull request of its own (`docs/notes/ci.md`, "The handbook").
+- **Regenerate `docs/handbook.html` in the pull request that changes its documents.** It is generated from the files `python tools/build-handbook.py --inputs` lists; CI's `handbook up to date` fails a pull request that changes one of them, or the page itself, unless the page is byte for byte the generator's output: `python -m pip install --require-hashes -r tools/handbook-requirements.txt && python tools/build-handbook.py` (in a virtual environment), then commit it. Never edit the page by hand. On a merge conflict in the page, take either side and regenerate it; never resolve it by hand (`docs/notes/ci.md`, "The handbook").
 
 ## Conduct
 
