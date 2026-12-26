@@ -36,6 +36,7 @@
 #include "gazpacho/tower.h"
 #include "gazpacho/tower_chan.h"
 #include "gazpacho/tower_member.h"
+#include "gazpacho/tower_verify.h"
 #include "gazpacho/tree_import.h"
 #include "../tree/tree_test.h"
 #include "sim_channel.h"
@@ -324,6 +325,47 @@ static long e2e_find(const gz_chpf_entry_t *e, const gz_tw_send *s, uint32_t *l0
     return -1;
 }
 
+/* The T-1 shadow (tower piece T-1, gazpacho/tower_verify.h): every rung the
+ * tower sends is valid for its target's class by the rung verifier, against
+ * the spent output as the chain holds it (T's output, or output 0 of the
+ * host's HTLC transaction), with the delay, fee and txid the member signed.
+ * Assert-only: the tower's send path does not call the verifier. */
+static size_t SHADOW_VALID;
+static void e2e_shadow(const gz_chpf_entry_t *e, long r, const gz_tw_send *s, const gz_ch_commit_t *cn,
+                       const gz_ch_htlc_tx_t *ht, uint32_t nh)
+{
+    const gz_ch_penalty_signed_t *p = &e->pen[r];
+    const gz_ch_out_t *o = NULL;
+    gz_twv_input in;
+    gz_twv_facts f;
+    gz_tw_tx t;
+    uint32_t x;
+    if (p->target == 2) {
+        for (x = 0; x < nh; x++)
+            if (memcmp(ht[x].txid, p->prev_txid, 32) == 0) o = &ht[x].tx.out[0];
+    } else if (memcmp(p->prev_txid, cn->txid, 32) == 0 && p->prev_vout < cn->tx.n_out) {
+        o = &cn->tx.out[p->prev_vout];
+    }
+    CHECK(o != NULL);
+    if (!o) return;
+    memset(&in, 0, sizeof in);
+    in.rung = s->tx;
+    in.rung_len = s->tx_len;
+    in.cls = s->target;   /* targets 0, 1, 2 are the verifier's classes 0, 1, 2 */
+    memcpy(in.prev_txid, p->prev_txid, 32);
+    in.prev_vout = p->prev_vout;
+    in.prev_amount = o->value;
+    in.prev_spk = o->script;
+    in.prev_spk_len = o->len;
+    CHECK(gz_twv_verify(ctx, &in, &f, NULL) == GZ_TWV_VALID);
+    CHECK(f.fee == p->fee && f.out_total == p->out_value && f.vsize == p->vsize && memcmp(f.txid, p->txid, 32) == 0);
+    CHECK(f.path == (s->target == 0 ? GZ_TWV_PATH_REVOKE_LEAF : GZ_TWV_PATH_KEY));
+    CHECK(gz_tw_tx_parse(s->tx, s->tx_len, &t) == 0);
+    if (t.n_in == 1) CHECK((long)f.delay == gz_tw_seq_blocks(t.in[0].sequence, t.version));
+    gz_tw_tx_free(&t);
+    SHADOW_VALID++;
+}
+
 /* The rung the ladder starting at l0 is due at tip (trigger at trig): the
  * highest whose own lock has passed, read from the member's signed bytes. */
 static uint32_t e2e_due(const gz_chpf_entry_t *e, uint32_t l0, uint32_t trig, uint32_t tip)
@@ -439,6 +481,7 @@ static void tower_acts(void)
             CHECK(r >= 0);
             if (r < 0) continue;
             sent[r] = 1;
+            e2e_shadow(e, r, &sends[x], &cn, ht, nh);
             CHECK(sends[x].target == e->pen[r].target && e->pen[r].target != 2);
             CHECK(sends[x].rung == (uint32_t)r - l0 && sends[x].rung == e2e_due(e, l0, c, tip));
             CHECK(lock >= 0 && (uint64_t)c + (uint64_t)lock <= (uint64_t)tip + 1u);   /* never before its lock */
@@ -461,6 +504,7 @@ static void tower_acts(void)
             CHECK(r >= 0);
             if (r < 0) continue;
             sent[r] = 1;
+            e2e_shadow(e, r, &sends[x], &cn, ht, nh);
             CHECK(e->pen[r].target != 1);
             trig = e->pen[r].target == 2 ? h2 : c;
             CHECK(sends[x].target == e->pen[r].target && sends[x].rung == (uint32_t)r - l0 &&
@@ -470,6 +514,8 @@ static void tower_acts(void)
     }
     /* every rung the member signed went out, and nothing else did */
     for (i = 0; i < e->n_pen; i++) CHECK(sent[i]);
+    printf("T-1 shadow: %u sends, each valid by the rung verifier\n", (unsigned)SHADOW_VALID);
+    CHECK(SHADOW_VALID > e->n_pen);
     for (x = 0; x < gz_tw_sched_count(sch); x++) {
         gz_tw_ladder_state st;
         CHECK(gz_tw_sched_get(sch, x, &st) == 0);
