@@ -256,9 +256,7 @@ static int status(void *be, gz_api_status_facts *f)
     f->as_of_height = f->chain_height;
     /* 11.2 watching: every factory not ended or dead is watched (an abandoned one while still watched), from the
      * same view the factory calls answer (factories.h) */
-    if (w == GZ_API_WALLET_UNLOCKED) {
-        gzp_facs_status(&a->facs, f);
-    }
+    gzp_api_watching_facts(a, w, f);
     /* 11.4: the core's attention items (kind 7), with their lobby's role */
     if (w == GZ_API_WALLET_UNLOCKED) {
         gzp_view_attention(&a->view, &a->attention);
@@ -770,32 +768,8 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_jw_end_obj(w);
         return 200;
     }
-    case GZ_API_C_FACTORIES: {
-        /* 16.1: every factory this wallet is in or hosts, from the journal's records and the funding engine's
-         * memory (factories.h); nothing is kept that could drift from them */
-        const char *cursor = NULL, *bad = NULL, *show = NULL;
-        int64_t limit = 0;
-        gzp_fac_ctx_t x;
-        int code;
-        for (int i = 0; i < c->nquery; i++) {
-            const char *k = c->query_name[i], *v = c->query_value[i] ? c->query_value[i] : "";
-            if (strcmp(k, "cursor") == 0) cursor = v;
-            else if (strcmp(k, "show") == 0) show = v;
-            else if (strcmp(k, "limit") == 0) {
-                char *end = NULL;
-                long long n = strtoll(v, &end, 10);
-                limit = (!*v || !end || *end || n < 1) ? -1 : n;
-            }
-        }
-        gzp_api_fac_ctx(a, &x);
-        code = gzp_facs_page(&a->facs, &x, w, cursor, limit, show, &bad);
-        if (code != 200) {
-            gz_api_err_set(err, bad && !strcmp(bad, "cursor") ? "cursor_expired" : "bad_value",
-                           bad && !strcmp(bad, "cursor") ? "?cursor" : bad && !strcmp(bad, "show") ? "?show" : "?limit",
-                           NULL);
-        }
-        return code;
-    }
+    case GZ_API_C_FACTORIES:
+        return gzp_api_factories_call(a, c, w, err);
     case GZ_API_C_ACTIVITY: {
         /* The ledger as the journal holds it (activity.h; local-api.md 19, 9). */
         const char *show = NULL, *cursor = NULL, *bad = NULL;
@@ -1281,6 +1255,42 @@ void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
     x->planning_feerate = gzp_api_planning_feerate(a);
 }
 
+/* 11.2's watching facts from the factories (factories.h): only an unlocked wallet's, since a locked one is
+ * judged from the bundle (4.7). */
+void gzp_api_watching_facts(gzp_api_t *a, int wallet, gz_api_status_facts *f)
+{
+    if (wallet == GZ_API_WALLET_UNLOCKED) gzp_facs_status(&a->facs, f);
+}
+
+/* GET /api/v1/factories (16.1): the query's cursor, limit and show, as the router let them through. */
+int gzp_api_factories_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err)
+{
+    /* 16.1: every factory this wallet is in or hosts, from the journal's records and the funding engine's
+     * memory (factories.h); nothing is kept that could drift from them */
+    const char *cursor = NULL, *bad = NULL, *show = NULL;
+    int64_t limit = 0;
+    gzp_fac_ctx_t x;
+    int code;
+    for (int i = 0; i < c->nquery; i++) {
+        const char *k = c->query_name[i], *v = c->query_value[i] ? c->query_value[i] : "";
+        if (strcmp(k, "cursor") == 0) cursor = v;
+        else if (strcmp(k, "show") == 0) show = v;
+        else if (strcmp(k, "limit") == 0) {
+            char *end = NULL;
+            long long n = strtoll(v, &end, 10);
+            limit = (!*v || !end || *end || n < 1) ? -1 : n;
+        }
+    }
+    gzp_api_fac_ctx(a, &x);
+    code = gzp_facs_page(&a->facs, &x, w, cursor, limit, show, &bad);
+    if (code != 200) {
+        gz_api_err_set(err, bad && !strcmp(bad, "cursor") ? "cursor_expired" : "bad_value",
+                       bad && !strcmp(bad, "cursor") ? "?cursor" : bad && !strcmp(bad, "show") ? "?show" : "?limit",
+                       NULL);
+    }
+    return code;
+}
+
 void gzp_api_journal_reset(gzp_api_t *a)
 {
     gzp_facs_clear(&a->facs);
@@ -1307,16 +1317,21 @@ void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live)
     }
 }
 
+/* At each new tip: the watched factories only, and at most GZP_FAC_WATCHED_MAX of them, the most urgent
+ * (factories.h). A past factory's row no longer moves with the chain, so the pass does not grow with the
+ * wallet's history (both reviews of #426). */
 void gzp_api_factories_tip(gzp_api_t *a)
 {
     gzp_fac_ctx_t x;
+    gzp_fac_cut_t cut;
     char id[GZ_LOCAL_ID_MAX + 8];
     if (!a->srv) return;
     gzp_api_fac_ctx(a, &x);
-    for (size_t i = 0; i < a->facs.n; i++) {
-        gzp_fac_t *f = &a->facs.f[i];
+    gzp_facs_cut(&a->facs, &cut);
+    for (size_t i = 0; i < a->facs.watched; i++) {
+        gzp_fac_t *f = &a->facs.f[a->facs.wl[i]];
         uint64_t sig;
-        if (!f->used || !f->seq) continue;
+        if (!gzp_fac_listed(f, &cut)) continue;
         /* what a screen shows of it that the chain moves: its state, confirmations and the tip */
         sig = gzp_fac_chain_sig(&x, f);
         if (sig == f->shown_sig) continue;

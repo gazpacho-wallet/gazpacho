@@ -166,6 +166,10 @@ void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live);
 void gzp_api_factories_tip(gzp_api_t *a);
 /* What a factory call reads beside the ledger (factories.h), read only. */
 void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x);
+/* The two places the factories reach the API: 11.2's watching facts of the status call (an unlocked wallet's
+ * only), and GET /api/v1/factories with its query (16.1). Apart, so a test reaches them without a node. */
+void gzp_api_watching_facts(gzp_api_t *a, int wallet, gz_api_status_facts *f);
+int gzp_api_factories_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns
