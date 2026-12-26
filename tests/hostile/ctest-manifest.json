@@ -36,6 +36,25 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_close_request": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/regtest/request_regtest.py",
+    "${BUILD}/core/exit/force_regtest",
+    "${BUILD}/core/exit/hostile_close_request_work",
+    "unanswered",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_crash": {
    "command": [
     "${PYTHON}",
