@@ -4106,6 +4106,38 @@ static void test_g2_not_held(void)
     h_free(&h);
 }
 
+/* The held hook may add up to GZ_SIGN_MAX_HELD_RECS records to the ack's batch (RULE:D2_ACK_HELD): member 2's
+ * hook fills it exactly (its payouts_held and bundle_written, then records of a test area as padding), and
+ * member 2 acks as the others do, every record in round_completed's batch. */
+#define G2_PAD_TYPE 0x00ff0001u
+static uint8_t g2_pad[2];
+static size_t g2_held_full(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap)
+{
+    size_t n = d2w_held(b, g, r, recs, cap);
+    if (g != 2 || n == 0) return n;
+    for (; n < cap; n++) { recs[n].type = G2_PAD_TYPE; recs[n].bytes.data = g2_pad; recs[n].bytes.len = sizeof g2_pad; }
+    return n;
+}
+static void test_g2_held_full(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    uint64_t b_done = 0, b_pad = 0;
+    d2w_init(&h, 4);
+    g2_reset();
+    h.watch = g2_watch;
+    h.builder.held_hook = g2_held_full;
+    CHECK(h_begin(&h, 1, 4, 0) == GZ_OK);
+    const gz_sign_round_t *hr = h_newest(&h, 0);
+    if (!hr) { CHECK(0); h_free(&h); return; }
+    memcpy(id, hr->id, 32);
+    h_flush(&h, 100000);
+    for (uint32_t g = 1; g <= 4; g++) g2_check_acked(&h, g, id);    /* the bound is inclusive: GZ_SIGN_MAX_HELD_RECS records are taken */
+    CHECK(g2_count(&h, 2, G2_PAD_TYPE, &b_pad) == GZ_SIGN_MAX_HELD_RECS - 2);
+    CHECK(g2_count(&h, 2, GZ_SIGN_REC_ROUND_COMPLETED, &b_done) == 1 && b_pad == b_done);
+    h_free(&h);
+}
+
 /* The host's release order: with member 2's commitment 0 not stored, the host holds every partial signature
  * and releases nothing (no tier result, no round_complete; no member holds a final signature). Stored
  * (gz_sign_commit0_stored, or found at the next tick), the tier is released and every member acks. Never
@@ -4468,7 +4500,7 @@ int main(int argc, char **argv)
     unsigned long hook_crashes = W_KEY_HOOK_CALLS - hook0, hook_port = 0;
     SECTION("restores", test_restores());
     SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused(), test_g1_reserve_refused()));
-    SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_host_release_order(),
+    SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_held_full(), test_g2_host_release_order(),
                    test_g2_member_release_order()));
 #ifdef W_SIGNER_PORT
     hook0 = W_KEY_HOOK_CALLS;
