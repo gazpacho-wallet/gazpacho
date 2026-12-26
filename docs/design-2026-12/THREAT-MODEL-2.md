@@ -6,6 +6,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-10** (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of `spec/exit.md` 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (`docs/THREAT-MODEL.md` 2.9).
 
+**Changes, 2026-12-26** (job fact256): new case HH-23, a host that fills a member's list of factories with past ones to push a live one out of view, green with the list of `program/factories.c` no longer bounded over the wallet's life; its row in 5.5. No rule changes.
+
 **Changes, 2026-12-26** (job fixspent): new case HH-22, a second spender named to cancel a penalty, green with the rule of `spec/channel.md` 10.3b; its row in 5.5. HH-19 to HH-21 are taken by open pull requests (#398, #421, #410), so this one is 22.
 
 **Changes, 2026-12-23** (piece invite1): new case HH-17, a stranger takes a seat in an invitation-only lobby (the lobby engine's half, green in `hostile_hh17_invite_seat`). No rule changes.
@@ -543,6 +545,13 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **Limit, one chain server (not closed by this change; D-fixspent-7).** A wallet that uses a single chain server can still be made to drop a recorded breach: that server presents a different spender of the channel output as six blocks deep (`CHP_BURY`). That takes six fabricated headers, which is cheap on the test networks (`docs/THREAT-MODEL.md` 2.4, "Fake depth"). With two or more compared servers this is refused: a depth counts only when the servers compared agree on it. What this change closes for a single server is the drop on a claim that is unconfirmed or fewer than six deep.
 - Both directions: with the rule off (the mutants `fixspent-final-any` and `fixspent-final-depth` of `tests/node/mutants.d/fixspent.txt`, which give main's behaviour of before this change) the breach is dropped by the first report and the node test fails; on `main` at `50371e32` HH-22a fails 23 of its checks.
 
+**HH-23. A live factory pushed out of view by past ones.** Slice 1.5 (`spec/local-api.md` 11.2, 16.1; added 2026-12-26, job fact256; the review of #400, Medium). The host opens lobby after lobby, signs each creation with the member, and never funds it. Each leaves a scope with a `funding_status` in the member's journal: acked, abandoned at its deadline, then dropped under the watch budget (`safety-rule.md` C7). The program's list of factories held 256 scopes for the wallet's whole life, past ones included, so after 256 of them the member's next factory, a real and live one, found no room: `GET /factories` did not list it and `GET /status` answered `nothing_to_watch` and `factories_watched: 0`. The screens ask for the newest 50 only, so on the screen 50 newer past factories were enough.
+- **Reachable before this change, and what it cost the host**: no coin and no fee (nothing is ever broadcast); 256 signing rounds, each needing the person to join a lobby (auto-join is off in Slice 1) and a funding deadline to pass, with at most 16 creations followed at once. The same state is reached with no attacker at all by a wallet that hosts or joins more than 256 creations over its life. What it took from the member: the display and the status word only. The engines never read this list, so the factory was still followed, and payments and exits were not changed; but the person was told nothing needed watching, and the lock warning of `spec/local-api.md` 4.7 keys on that word.
+- **HH-23a** (ctest `program_factories`, `test_over_256`): 300 such past factories, then the member's factory acked and live, then 40 more past ones. Assert: it is found, listed exactly once in the whole list (341 rows over every page), alone in `?show=watched`, `factories_watched` is 1 and the status has something to watch; when it ends dead, and only then, nothing is watched.
+- **HH-23b** (`test_bounds`): past factories never take a watched place (2,003 held with the watched bound full); one watched factory more than the bound is not held and that is said (`incomplete`, `factories_incomplete`), with the status never `nothing_to_watch` while it is, even with every held factory dead; lobbies that never became a factory take no factory's place.
+- **HH-23c** (`test_many_past`): 5,000 past and 3 live: the status decision is a count read and the watched list does not decode the past; the times are printed.
+- Both directions: on `main` at `bf29e982` the same records leave `gzp_facs_find` empty for the live factory and 256 rows in the list (the reproduction in the pull request); the faults listed in the pull request (each new branch of `program/factories.c` turned off or shifted by one) each fail `program_factories`, and the mutants `fact256-incomplete-always` and `fact256-incomplete-never` of `tests/api/mutants.txt` fail `api_status`.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -730,6 +739,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-18 | green | `hostile_hh18_auto_unregistered` | before balances | — (green from its first commit: the register and its refusals land with it) |
 | HH-19 | partial | `hostile_close_request` | before balances | HH-19c's penalty run (S3-T5, S3-7); the member program's wiring of the request (MT-82, S3-4) |
 | HH-22 | green | `hostile_hh22_spender_lie` | before balances | — (green from its first commit: the rule of `spec/channel.md` 10.3b lands with it) |
+| HH-23 | green | `program_factories` | Slice 1.5 | — (green from its first commit: the list of `program/factories.c` holds every factory) |
 
 ## 6. The unknowns, as experiments
 

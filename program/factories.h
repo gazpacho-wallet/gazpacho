@@ -26,10 +26,22 @@
 #include <stdint.h>
 
 #include "gazpacho/action.h"
+#include "gazpacho/api_backend.h"
 #include "gazpacho/api_json.h"
 #include "gazpacho/node.h"
 
-#define GZP_FAC_MAX 256            /* scopes held: every lobby with terms, and every factory */
+/* What the ledger holds. Every factory the journal knows is held, live and past, for as long as memory gives:
+ * the list grows with them (D-fact256-1). Two bounds remain, and neither lets a factory go unseen:
+ *   - GZP_FAC_LOBBIES_MAX: the lobbies that are not factories yet (their terms alone, or a host's plan). When
+ *     these are full the least recently touched one gives its place; it was never listed.
+ *   - GZP_FAC_WATCHED_MAX: the factories the watch decision counts at once (gzp_fac_watched). The funding engine
+ *     follows 16 creations at once (GZ_FUND_MAX_FACTORIES), so this is far above any real use. Past factories
+ *     (dead, failed, dropped, funded not live, a host's abandoned) never count toward it.
+ * A factory that finds no room (this bound, or no memory) is never dropped in silence: the ledger is marked
+ * incomplete until it is rebuilt from the journal, the list and the status say so, and the status never
+ * answers "nothing_to_watch" while it is (local-api.md 11.2, 16.1; HH-23). */
+#define GZP_FAC_LOBBIES_MAX 256
+#define GZP_FAC_WATCHED_MAX 1024
 #define GZP_FAC_PAGE 50
 #define GZP_FAC_PAGE_MAX 200
 #define GZP_FAC_REC_CLOSE_BASIS 0x0007002au   /* journal.md 9.1 close_basis (core/node's GZ_CL_REC_BASIS) */
@@ -56,12 +68,19 @@ typedef struct {
     /* close_basis */
     int have_basis;
     uint32_t n_parts, me;
+    uint64_t shown_sig;            /* the program's: what its last factory event showed (gzp_api_factories_tip) */
 } gzp_fac_t;
 
 typedef struct {
-    gzp_fac_t f[GZP_FAC_MAX];
+    gzp_fac_t *f;                  /* the scopes, [0, n): a place is kept for good once it holds a factory */
+    size_t n, cap;
+    uint32_t *order;               /* the factories' places in the order each became one, [0, n_order) */
+    size_t n_order;
+    size_t lobbies;                /* places that hold no factory yet (at most GZP_FAC_LOBBIES_MAX) */
+    size_t watched;                /* factories the watch decision counts now (gzp_fac_watched) */
     uint64_t seq, touch;
-    uint64_t dropped;              /* records that did not read, or found no room */
+    uint64_t dropped;              /* records that did not read */
+    uint64_t missed;               /* records of a factory that found no room: the ledger is incomplete */
 } gzp_facs_t;
 
 void gzp_facs_clear(gzp_facs_t *l);
@@ -71,6 +90,18 @@ int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r);
 /* The factory of a scope, or NULL (a scope that is not a factory yet). */
 const gzp_fac_t *gzp_facs_find(const gzp_facs_t *l, const uint8_t scope[32]);
 size_t gzp_facs_count(const gzp_facs_t *l);
+/* 11.2's watch decision for one factory, from its newest funding_status alone: every factory not dead and not
+ * given up is watched, a member's abandoned one while its funding engine still follows it. The same rule as
+ * 16.1's `state` (awaiting_funding, live, funding_reorganised, abandoned with still_watched). */
+int gzp_fac_watched(const gzp_fac_t *f);
+/* How many factories are watched now. Kept as the records come, so the status call does not walk the past. */
+size_t gzp_facs_watched(const gzp_facs_t *l);
+/* 1 when a factory's record found no room since the last rebuild: the list may lack a factory, and nothing
+ * may be said to need no watching. */
+int gzp_facs_incomplete(const gzp_facs_t *l);
+/* 11.2's watching facts of an unlocked wallet, as the status call gives them: the count, whether the ledger
+ * is incomplete, and has_something_to_watch raised (never lowered) when either says so. */
+void gzp_facs_status(const gzp_facs_t *l, gz_api_status_facts *f);
 
 /* What a call reads beside the ledger, all of it read only. */
 typedef struct {
@@ -91,9 +122,10 @@ void gzp_fac_id(const gzp_fac_ctx_t *x, const gzp_fac_t *f, char *out, size_t ca
  * close calls have used so far. NULL when none. */
 const gzp_fac_t *gzp_facs_by_id(const gzp_facs_t *l, const gzp_fac_ctx_t *x, const char *id);
 
-/* GET /api/v1/factories: 200, or 400 with *bad naming the query field (cursor, limit). */
+/* GET /api/v1/factories: 200, or 400 with *bad naming the query field (cursor, limit, show). `show`: NULL or
+ * "all" (every factory), "watched" (only those gzp_fac_watched counts). */
 int gzp_facs_page(const gzp_facs_t *l, const gzp_fac_ctx_t *x, gz_jw *w, const char *cursor, int64_t limit,
-                  const char **bad);
+                  const char *show, const char **bad);
 /* GET /api/v1/factories/{id} (16.1) and GET /api/v1/factories/{id}/dates (16.2): 1 and the object, 0 if no
  * factory has this id. */
 int gzp_facs_one(const gzp_facs_t *l, const gzp_fac_ctx_t *x, gz_jw *w, const char *id);

@@ -156,3 +156,7 @@ fix-run-keeps-stop	ports/api/server.c	while (!atomic_exchange_explicit(&srv->sto
 # mutation runners are not root. own_orphan (test_peer.c) now kills all three from the test's
 # own account: an orphaned connection is a TIME-WAIT socket (uid 0, no inode), and the swapped
 # needle finds the server's own accepted socket, owned by this account.
+# Job fact256 (local-api.md 11.2; HH-23): `watching.factories_incomplete` is said when the program could not
+# hold every factory, and only then. Killed by test_status.c's test_factories_incomplete.
+fact256-incomplete-always	ports/api/status.c	    if (f->factories_incomplete) gz_jw_kbool(w, "factories_incomplete", 1);	    gz_jw_kbool(w, "factories_incomplete", 1);
+fact256-incomplete-never	ports/api/status.c	    if (f->factories_incomplete) gz_jw_kbool(w, "factories_incomplete", 1);	    if (0) gz_jw_kbool(w, "factories_incomplete", 1);

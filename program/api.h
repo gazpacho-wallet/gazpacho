@@ -50,7 +50,6 @@ typedef struct gzp_api {
     gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
     gzp_facs_t facs;                  /* the factories (factories.h): rebuilt from the journal at each start */
     uint64_t words_checked_at;        /* 12.5: the newest words_checked record's seconds, 0 none (journal) */
-    uint64_t facs_sig[GZP_FAC_MAX];   /* what the last factory event showed of each (gzp_api_factories_tip) */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     const char *stopped_reason;       /* why the node is stopped, when not rebuilding (version_mismatch), or NULL */

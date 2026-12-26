@@ -257,20 +257,7 @@ static int status(void *be, gz_api_status_facts *f)
     /* 11.2 watching: every factory not ended or dead is watched (an abandoned one while still watched), from the
      * same view the factory calls answer (factories.h) */
     if (w == GZ_API_WALLET_UNLOCKED) {
-        gzp_fac_ctx_t x;
-        int n = 0;
-        gzp_api_fac_ctx(a, &x);
-        for (size_t i = 0; i < GZP_FAC_MAX; i++) {
-            const gzp_fac_t *fa = &a->facs.f[i];
-            const char *st;
-            if (!fa->used || !fa->seq) continue;
-            st = gzp_fac_state(&x, fa);
-            if (!strcmp(st, "awaiting_funding") || !strcmp(st, "live") || !strcmp(st, "funding_reorganised") ||
-                (!strcmp(st, "abandoned") && gzp_fac_still_watched(fa)))
-                n++;
-        }
-        f->factories_watched = n;
-        if (n) f->has_something_to_watch = 1;
+        gzp_facs_status(&a->facs, f);
     }
     /* 11.4: the core's attention items (kind 7), with their lobby's role */
     if (w == GZ_API_WALLET_UNLOCKED) {
@@ -786,13 +773,14 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
     case GZ_API_C_FACTORIES: {
         /* 16.1: every factory this wallet is in or hosts, from the journal's records and the funding engine's
          * memory (factories.h); nothing is kept that could drift from them */
-        const char *cursor = NULL, *bad = NULL;
+        const char *cursor = NULL, *bad = NULL, *show = NULL;
         int64_t limit = 0;
         gzp_fac_ctx_t x;
         int code;
         for (int i = 0; i < c->nquery; i++) {
             const char *k = c->query_name[i], *v = c->query_value[i] ? c->query_value[i] : "";
             if (strcmp(k, "cursor") == 0) cursor = v;
+            else if (strcmp(k, "show") == 0) show = v;
             else if (strcmp(k, "limit") == 0) {
                 char *end = NULL;
                 long long n = strtoll(v, &end, 10);
@@ -800,10 +788,11 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             }
         }
         gzp_api_fac_ctx(a, &x);
-        code = gzp_facs_page(&a->facs, &x, w, cursor, limit, &bad);
+        code = gzp_facs_page(&a->facs, &x, w, cursor, limit, show, &bad);
         if (code != 200) {
             gz_api_err_set(err, bad && !strcmp(bad, "cursor") ? "cursor_expired" : "bad_value",
-                           bad && !strcmp(bad, "cursor") ? "?cursor" : "?limit", NULL);
+                           bad && !strcmp(bad, "cursor") ? "?cursor" : bad && !strcmp(bad, "show") ? "?show" : "?limit",
+                           NULL);
         }
         return code;
     }
@@ -1295,7 +1284,6 @@ void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
 void gzp_api_journal_reset(gzp_api_t *a)
 {
     gzp_facs_clear(&a->facs);
-    memset(a->facs_sig, 0, sizeof a->facs_sig);
     a->words_checked_at = 0;
 }
 
@@ -1325,14 +1313,14 @@ void gzp_api_factories_tip(gzp_api_t *a)
     char id[GZ_LOCAL_ID_MAX + 8];
     if (!a->srv) return;
     gzp_api_fac_ctx(a, &x);
-    for (size_t i = 0; i < GZP_FAC_MAX; i++) {
-        const gzp_fac_t *f = &a->facs.f[i];
+    for (size_t i = 0; i < a->facs.n; i++) {
+        gzp_fac_t *f = &a->facs.f[i];
         uint64_t sig;
         if (!f->used || !f->seq) continue;
         /* what a screen shows of it that the chain moves: its state, confirmations and the tip */
         sig = gzp_fac_chain_sig(&x, f);
-        if (sig == a->facs_sig[i]) continue;
-        a->facs_sig[i] = sig;
+        if (sig == f->shown_sig) continue;
+        f->shown_sig = sig;
         gzp_fac_id(&x, f, id, sizeof id);
         gz_api_notify(a->srv, "factory", id);
     }

@@ -194,7 +194,7 @@ static const gz_route ROUTES[] = {
     S1(M_DELETE, "/api/v1/host/lobbies/{lob}/seats/{seat}", H_CALL, GZ_API_C_HOST_SEAT_REMOVE, F_RID | F_FRESH | F_ACT,
        S_SEAT, NULL),
     /* factories (16) */
-    S1(M_GET, "/api/v1/factories", H_CALL, GZ_API_C_FACTORIES, 0, NULL, "cursor,limit"),
+    S1(M_GET, "/api/v1/factories", H_CALL, GZ_API_C_FACTORIES, 0, NULL, "cursor,limit,show"),
     S1(M_GET, "/api/v1/factories/{fac}", H_CALL, GZ_API_C_FACTORY, 0, NULL, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/dates", H_CALL, GZ_API_C_FACTORY_DATES, 0, NULL, NULL),
     /* the host's recovery (15.6; S1.5, INTERIM): {fac} is the hosted lobby's id until factories have their own */
