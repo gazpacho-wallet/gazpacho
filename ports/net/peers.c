@@ -48,6 +48,7 @@ typedef struct {
     int fd, outbound, phase;
     int init_got;           /* the peer's init has been accepted (CONNECTED given) */
     int peer_init;          /* the peer's init arrived and was valid: a warning may be sent */
+    int peer_disc;          /* the peer's init set bit 449 (discovery, spec/discovery.md 3) */
     struct sockaddr_storage addr; /* accepted connections: the peer's address */
     socklen_t addrlen;
     unsigned warnings;      /* WARNING events given for this connection */
@@ -149,6 +150,8 @@ static evnode_t *push_event(gz_peers_t *p, const conn_t *c, gz_peer_ev_type_t ty
     n->ev.have_node_id = c->have_id;
     if (c->have_id) memcpy(n->ev.node_id, c->node_id, 33);
     n->ev.was_connected = c->init_got;
+    n->ev.peer_disc = c->peer_disc;
+    if (!c->outbound && c->addrlen) n->ev.group_len = gz_peers_address_group(&c->addr, n->ev.group);
     if (p->tail) p->tail->next = n;
     else p->head = n;
     p->tail = n;
@@ -334,7 +337,9 @@ static int start_open(gz_peers_t *p, conn_t *c)
     c->rx_need = GZ_NOISE_HDR_LEN;
     c->rx_have = 0;
     c->rx_body = 0;
-    if (gz_ln_init_write(p->cfg.chain, p->out, sizeof p->out, &n) || !q_own(p, c, p->out, n, GZ_PEER_WHY_NONE)) {
+    if (gz_ln_init_write_features(p->cfg.chain, p->cfg.init_features, p->cfg.init_features_len, p->out, sizeof p->out,
+                                  &n) ||
+        !q_own(p, c, p->out, n, GZ_PEER_WHY_NONE)) {
         fail(p, c, GZ_PEER_WHY_SOCKET, ENOMEM, "cannot queue init");
         return 0;
     }
@@ -419,6 +424,17 @@ static int count_ignored(gz_peers_t *p, conn_t *c)
     return 1;
 }
 
+/* Discovery (spec/discovery.md 6.3): a design-C kind goes up only when the
+ * program asked for them and the peer's init set bit 449, and only the way
+ * it may travel: 129 and 133 to the host (an accepted connection), 131 and
+ * 135 to the asker (ours). The scope and the records are checked above. */
+static int disc_deliver(const gz_peers_t *p, const conn_t *c, uint16_t kind)
+{
+    if (!p->cfg.disc_kinds || !c->peer_disc) return 0;
+    if (c->outbound) return kind == 131u || kind == 135u;
+    return kind == 129u || kind == 133u;
+}
+
 static void on_envelope(gz_peers_t *p, conn_t *c, const uint8_t *m, size_t len)
 {
     gz_env_side_t at = c->outbound ? GZ_ENV_AT_MEMBER : GZ_ENV_AT_HOST;
@@ -445,6 +461,12 @@ static void on_envelope(gz_peers_t *p, conn_t *c, const uint8_t *m, size_t len)
         if (c->n_part_dg < GZ_PEER_DIGESTS_MAX) memcpy(c->part_dg[c->n_part_dg++], c->rx_dg, GZ_PEER_DIGEST_LEN);
         break;
     case GZ_ENV_IGNORE:
+        if (!part && disc_deliver(p, c, env.kind)) {
+            /* counted like an ignored message, so a flood still closes the connection */
+            if (count_ignored(p, c)) deliver(p, c, &env, 0);
+            else own_emit(p, &f, GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_NONE);
+            break;
+        }
         own_emit(p, &f, count_ignored(p, c) ? GZ_PEER_OWN_IGNORED : GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_NONE);
         break;
     case GZ_ENV_IGNORE_WARN:
@@ -501,6 +523,7 @@ static void on_message(gz_peers_t *p, conn_t *c, const uint8_t *m, size_t len)
             return;
         }
         c->peer_init = 1;
+        c->peer_disc = gz_ln_init_has_bit(m, len, 449u);
         if (!c->outbound) {
             replace_older(p, c);
             if (!admit(p, c)) {
@@ -990,7 +1013,7 @@ gz_peers_t *gz_peers_new(const gz_peers_config_t *config)
     if (!config || !config->secp || !config->random.fill || !config->is_member || config->max_conns == 0 ||
         config->max_handshakes == 0 || config->max_ignored == 0 ||
         config->handshake_ms <= 0 || config->ping_ms <= 0 || config->pong_ms <= 0 || config->recv_ms <= 0 ||
-        config->send_ms <= 0 || config->max_pings == 0)
+        config->send_ms <= 0 || config->max_pings == 0 || config->init_features_len > GZ_LN_FEATURES_MAX)
         return NULL;
     p = calloc(1, sizeof *p);
     if (!p) return NULL;

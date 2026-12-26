@@ -25,7 +25,7 @@ CHECK = os.path.join(ROOT, "tools", "check-zero-balance-gate.py")
 FILES = ["core/tree/CMakeLists.txt", "tests/tree/test_tree_gate.c", "tests/tree/test_tree_checks.c",
          "tests/node/test_node_lobby.c", "core/node/zbgate.c", "core/tree/gate.c",
          "core/superscalar/include/superscalar/channel.h", "core/superscalar/src/fee.c",
-         "core/exit/exit_engine.c", "ports/net/lnmsg.c"]
+         "core/exit/exit_engine.c", "ports/net/lnmsg.c", "ports/net/lnmsg.h"]
 failures = []
 
 
@@ -168,6 +168,32 @@ expect("a pinned import file changed", d, 1, "core/superscalar/src/fee.c")
 d = fresh()
 edit(d, "core/exit/exit_engine.c", "#include", "int gz_xe_owed_credit(int a)\n{\n    return a;\n}\n#include")
 expect("a new owed function beside a reviewed one", d, 1, "gz_xe_owed_credit")
+
+# ---- the BOLT 1 init feature helpers (ports/net/lnmsg.c, lnmsg.h): reviewed by exact file and name only ----
+LN_C = "int gz_ln_init_has_bit(const uint8_t *msg, size_t len, unsigned bit)\n{\n"
+for fn in ("gz_ln_init_write_features", "gz_ln_init_has_bit"):
+    for rel in ("ports/net/lnmsg.c", "ports/net/lnmsg.h"):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+            if fn + "(" not in f.read():
+                failures.append("fixture: %s is not in %s (drop its reviewed line from the check)" % (fn, rel))
+
+d = fresh()       # the same name in another file is channel code
+write(d, "ports/net/lnfeat.c", CHAN % ("gz_ln_init_has_bit", "return split > 0;"))
+expect("a reviewed init helper's name in another file", d, 1, "ports/net/lnfeat.c (gz_ln_init_has_bit())")
+
+d = fresh()
+write(d, "core/channel/open.c", CHAN % ("gz_ln_init_write_features", "return split > 0;"))
+expect("a reviewed init helper's name in channel code", d, 1, "core/channel/open.c")
+
+for fn in ("gz_ln_init_has_bits", "gz_ln_init_write_features2", "gz_ln_init_features", "gz_ln_init_write_credit",
+           "gz_ln_has_bit", "gz_ln_update_add", "gz_ln_open_write"):
+    d = fresh()   # a near name, or a channel message, beside the reviewed helpers: not covered by them
+    edit(d, "ports/net/lnmsg.c", LN_C, CHAN % (fn, "return split > 0;") + LN_C)
+    expect("beside the init helpers: " + fn, d, 1, "ports/net/lnmsg.c (%s())" % fn)
+
+d = fresh()       # a credit in the same file: caught by its own name, the helpers hide nothing
+edit(d, "ports/net/lnmsg.c", LN_C, CHAN % ("gz_ln_init_balance_set", "return split > 0;") + LN_C)
+expect("a balance function beside the init helpers", d, 1, "gz_ln_init_balance_set")
 
 d = fresh()       # the reviewer's case 3
 write(d, "core/channel/open.c", CHAN % ("gz_chan_open", "if (0) gz_c_zb_credit(c, 0, 0, 0, split, 0);\n    return 1;"))

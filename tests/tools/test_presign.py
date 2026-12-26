@@ -86,7 +86,8 @@ for fig in ("10,272 bytes per channel update", "20,544 bytes", "0.31, 3.1 and 30
             "**the old 1 sat/vB is an observation, never a floor**", "Core 29.1's 0.1 sat/vB", "0.69 sat/vB"):
     check(fig in text, f"the document quotes {fig}")
 
-# The inventory's counts (rev373b N2): rows 1 to 30 in order; 24 pre-signed or prebuilt; 8 built.
+# The inventory's counts (rev373b N2): rows 1 to 30 in order; 24 pre-signed or prebuilt; 11 built (rows 2, 10 and
+# 29 found signed on main by the enumeration of every signing site, spec/safety-rule.md 3b.1).
 inv = doc_rows("### 1.1 ") or []
 nums_inv = [int(m.group(1)) for m in (re.match(r"\| (\d+) \|", ln) for ln in inv) if m]
 check(nums_inv == list(range(1, 31)), "the inventory has rows 1 to 30, in order")
@@ -95,8 +96,8 @@ check(len(set(nums_inv) - NOT_PRESIGNED) == 24, "24 pre-signed or prebuilt class
 check("There are 30 rows in the inventory. 24 of them" in text, "section 0 states 30 rows and 24 classes")
 built = [n for n, ln in zip(nums_inv, [ln for ln in inv if re.match(r"\| \d+ \|", ln)])
          if n not in NOT_PRESIGNED and re.search(r"\| built", ln)]
-check(built == [1, 3, 5, 6, 7, 8, 9, 12], f"8 built pre-signed classes (got {built})")
-check("8 are built on main" in text, "section 0 states 8 built")
+check(built == [1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 29], f"11 built pre-signed classes (got {built})")
+check("11 are built on main" in text, "section 0 states 11 built")
 
 # The tower rule (fix rounds 2 and 3): TR-1 to TR-8 each defined once in 4.6; no fee reading moves a
 # late or penalty rung, and none lifts a rung above its height schedule.

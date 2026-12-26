@@ -67,6 +67,7 @@ typedef struct {
     gzp_chain_t *chain;
     gzp_notify_sink_t notify;
     gzp_api_t *api;              /* the local API server (P5); outlives incarnations */
+    struct gzp_disc *disc;       /* discovery (disc.h), or NULL; outlives incarnations */
     gzp_testping_t *tp;
     int stop_fd;                 /* read end of the self-pipe the signal handler writes */
     volatile sig_atomic_t *stop;
@@ -114,7 +115,7 @@ typedef struct {
     int number;              /* 1 for the first incarnation of this process */
     uint64_t saves;          /* batches made durable this incarnation (tests: --test-crash-after-save) */
 #ifdef GZP_TEST_BUILD
-    uint64_t ov_steps, ov_step_us, ov_saves, ov_save_us; /* DG-T6: steps and appends, timed with their hooks */
+    uint64_t ov_steps, ov_step_ns, ov_saves, ov_save_ns; /* DG-T6: steps and appends, timed with their hooks */
 #endif
     uint64_t confirms;       /* confirmations taken this incarnation (tests: --test-crash-before-confirm) */
     char in[GZP_STDIN_MAX];  /* tests: --test-commands, a partial line from standard input */

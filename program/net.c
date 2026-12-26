@@ -410,6 +410,119 @@ void gzp_net_test_bypass(gzp_net_t *n, uint16_t kind)
 }
 #endif
 
+/* ---- discovery (net.h; program/disc.h) ------------------------------------ */
+
+int gzp_net_disc_enable(gzp_net_t *n, const gzp_net_disc_t *hooks, const uint8_t *features, size_t flen)
+{
+    if (!hooks || flen > sizeof n->cfg.init_features || n->open || !n->peers) return -1;
+    memcpy(n->cfg.init_features, features, flen);
+    n->cfg.init_features_len = flen;
+    n->cfg.disc_kinds = 1;
+    gz_peers_free(n->peers); /* nothing is open yet: a transport with the new init */
+    n->peers = gz_peers_new(&n->cfg);
+    if (!n->peers) return -1;
+    n->disc = *hooks;
+    n->disc_on = 1;
+    return 0;
+}
+
+static gzp_disc_conn_t *dconn_by_key(gzp_net_t *n, const uint8_t key[33])
+{
+    for (int i = 0; i < GZP_DISC_CONNS; i++)
+        if (n->dconns[i].used && !memcmp(n->dconns[i].key, key, 33)) return &n->dconns[i];
+    return NULL;
+}
+
+static gzp_disc_conn_t *dconn_by_conn(gzp_net_t *n, uint64_t conn)
+{
+    for (int i = 0; i < GZP_DISC_CONNS; i++)
+        if (n->dconns[i].used && n->dconns[i].conn == conn) return &n->dconns[i];
+    return NULL;
+}
+
+int gzp_net_disc_connect(gzp_net_t *n, const uint8_t key[33], const char *address)
+{
+    char buf[80], *colon, *end, *host = buf;
+    uint8_t fresh[32];
+    gzp_disc_conn_t *d = NULL;
+    long port;
+    gz_peers_err_t e;
+    if (!n->disc_on || !n->peers || !address || strlen(address) >= sizeof buf || dconn_by_key(n, key)) return 1;
+    for (int i = 0; i < GZP_DISC_CONNS && !d; i++)
+        if (!n->dconns[i].used) d = &n->dconns[i];
+    if (!d) return 1;
+    snprintf(buf, sizeof buf, "%s", address);
+    colon = strrchr(buf, ':');
+    if (!colon || colon == buf) return 1;
+    *colon = 0;
+    port = strtol(colon + 1, &end, 10);
+    if (end == colon + 1 || *end || port <= 0 || port > 65535) return 1;
+    if (host[0] == '[' && colon - buf > 2 && colon[-1] == ']') {
+        colon[-1] = 0;
+        host++;
+    }
+    /* A fresh key for every asker's connection (messages.md 2), so no host
+     * can tie two of them together; the transport checks it is a key. */
+    n->cfg.random.fill(n->cfg.random.ctx, fresh, sizeof fresh);
+    e = gz_peers_connect(n->peers, host, (uint16_t)port, key, fresh, &d->conn);
+    OPENSSL_cleanse(fresh, sizeof fresh);
+    if (e) return 1;
+    d->used = 1;
+    d->up = 0;
+    memcpy(d->key, key, 33);
+    return 0;
+}
+
+int gzp_net_disc_send(gzp_net_t *n, const uint8_t key[33], int outbound, uint16_t kind, const uint8_t *records,
+                      size_t len)
+{
+    static const uint8_t zero[32];
+    uint64_t conn;
+    if (!n->disc_on || !n->peers) return 1;
+    if (outbound) {
+        gzp_disc_conn_t *d = dconn_by_key(n, key);
+        if (!d || !d->up) return 1;
+        conn = d->conn;
+    } else {
+        gzp_conn_t *c = by_key(n, key);
+        if (!c || c->outbound || c->closing) return 1;
+        conn = c->conn;
+    }
+    return gz_peers_send(n->peers, conn, kind, zero, records, len) == GZ_PEERS_OK ? 0 : 1;
+}
+
+void gzp_net_disc_close(gzp_net_t *n, const uint8_t key[33])
+{
+    gzp_disc_conn_t *d = dconn_by_key(n, key);
+    if (d && n->peers) gz_peers_close_after_send(n->peers, d->conn);
+}
+
+/* A transport event on an asker's connection: 1 if it was one. */
+static int disc_event(gzp_net_t *n, const gz_peer_event_t *ev)
+{
+    gzp_disc_conn_t *d = dconn_by_conn(n, ev->conn);
+    uint8_t key[33];
+    if (!d) return 0;
+    switch (ev->type) {
+    case GZ_PEER_EV_CONNECTED:
+        d->up = 1;
+        if (n->disc.up) n->disc.up(n->disc.ctx, d->key);
+        break;
+    case GZ_PEER_EV_MESSAGE:
+        if (d->up && n->disc.message)
+            n->disc.message(n->disc.ctx, d->key, 1, NULL, 0, ev->kind, ev->scope, ev->records, ev->records_len);
+        break;
+    case GZ_PEER_EV_CLOSED:
+        memcpy(key, d->key, 33);
+        memset(d, 0, sizeof *d);
+        if (n->disc.down) n->disc.down(n->disc.ctx, key, 1);
+        break;
+    default:
+        break;
+    }
+    return 1;
+}
+
 /* ---- events --------------------------------------------------------------- */
 
 static void enqueue(gzp_net_t *n, int type, uint64_t conn, uint16_t kind, const uint8_t *scope,
@@ -511,6 +624,18 @@ static void report_connected(gzp_net_t *n, const gzp_conn_t *c)
 static void handle(gzp_net_t *n, const gz_peer_event_t *ev, uint64_t now)
 {
     gzp_conn_t *c = by_conn(n, ev->conn);
+    if (n->disc_on && disc_event(n, ev)) return;
+    /* A discovery message on an accepted connection (the transport delivers
+     * no other design-C kind, and none from a peer without bit 449): to the
+     * host's discovery, never to the node. */
+    if (n->disc_on && ev->type == GZ_PEER_EV_MESSAGE && ev->kind >= 129u && ev->kind <= 135u) {
+        if (c && !c->outbound && !c->closing && n->disc.message)
+            n->disc.message(n->disc.ctx, c->key, 0, ev->group, ev->group_len, ev->kind, ev->scope, ev->records,
+                            ev->records_len);
+        return;
+    }
+    if (n->disc_on && ev->type == GZ_PEER_EV_CLOSED && c && !c->outbound && n->disc.down)
+        n->disc.down(n->disc.ctx, c->key, 0);
     switch (ev->type) {
     case GZ_PEER_EV_CONNECTED: {
         int i;
@@ -756,6 +881,7 @@ int gzp_net_reset(gzp_net_t *n)
     n->nq = n->capq = 0;
     n->queueing = 0;
     memset(n->conns, 0, sizeof n->conns);
+    memset(n->dconns, 0, sizeof n->dconns);
     OPENSSL_cleanse(n->targets, sizeof n->targets);
     n->listening = 0;
     n->open = 0;

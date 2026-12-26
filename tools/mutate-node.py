@@ -19,11 +19,13 @@ survivor is not triaged, or any mutant does not apply or compile.
 
 usage: tools/mutate-node.py SOURCE-DIR WORK-DIR [-j N] [--shard I/N] [--manifest FILE] [NAME...]
        tools/mutate-node.py --check-manifests SOURCE-DIR FILE...
+       tools/mutate-node.py --plan [N]
 
 --shard I/N (I from 0) runs only the Ith of N shards of the selected mutants,
 split by measured time (tools/time_shards.py): tools/node-mutant-weights.json
 gives each mutant's seconds in CI (a mutant it does not list counts as its
-default_s), and the mutants are dealt longest first, each to the shard with
+default_s, "p95": the 95th percentile of the measured weights, so a new
+mutant needs no edit of the file), and the mutants are dealt longest first, each to the shard with
 the least time so far. Within a shard they run in list order (neighbours in
 the list mostly change the same file, which rebuilds less). Every shard
 computes the same split and checks, before running, that the N shards hold
@@ -31,10 +33,21 @@ each selected mutant exactly once. --manifest FILE writes the selection, the
 shard, its mutants and the mutants it ran (each with a result line) to FILE.
 --check-manifests passes only if one run's N manifests have one selection,
 which is every mutant of SOURCE-DIR's list, are shards 0 to N-1 once each, and
-between them ran each mutant exactly once: CI's required job "node mutants"
-runs it. tools/node-mutant-weights.py refreshes the weights from a CI run.
+between them ran each mutant exactly once, and N is CI's shard count: CI's
+required job "node mutants" runs it. tools/node-mutant-weights.py refreshes
+the weights from a CI run.
+
+CI's shard count is written in one place: the matrix of the job
+node-mutants-shard in .github/workflows/ci.yml ("shard: [0, ..., N-1]"); the
+job's name and --shard take N from strategy.job-total, "node mutants" and
+agent-run.yml read it from the matrix. --plan [N] (nothing is built) prints
+the split of the current list at N shards (default: CI's) with each shard's
+worst case (WORST below) and the smallest shard count that keeps the worst
+shard within TARGET of the job's timeout-minutes; the test node_mutant_shards
+fails once the worst shard passes ALARM of it.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +57,15 @@ import mutant_lists  # noqa: E402
 import time_shards  # noqa: E402
 
 WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node-mutant-weights.json")
+CI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "workflows", "ci.yml")
+CI_JOB = "node-mutants-shard"
+# A shard's worst case in minutes: its weights times SLOW, plus SETUP. Measured 2026-12-23 over 21 merge-queue
+# and nightly runs (docs/notes/ci.md, "node mutants"): a shard's mutants took up to 1.42 times their weights on
+# the slowest runner, and a job's checkout, install and first build took up to 4.5 minutes.
+SLOW = 1.42
+SETUP = 4.5
+ALARM = 0.70    # of the job's timeout-minutes: the test node_mutant_shards fails above it
+TARGET = 0.50   # of it: the shard count --plan proposes, so that added mutants do not reach ALARM at once
 
 # A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants; the
 # payee's, CN-18's kept release in the payment engine).
@@ -130,6 +152,39 @@ def pick(mutants, k, n, weights, default):
     return [m for m in mutants if m[0] in mine], load_s
 
 
+def worst_minutes(load_s):
+    """The fullest shard's worst case in minutes (on the slowest runner seen, with setup)."""
+    return max(load_s) / 60 * SLOW + SETUP
+
+
+def ci_shards(ci=CI):
+    """CI's node mutant shard count (the matrix of node-mutants-shard) and the job's timeout-minutes."""
+    with open(ci) as f:
+        text = f.read()
+    n = time_shards.ci_matrix_count(text, CI_JOB)
+    block = text[text.index("\n  %s:\n" % CI_JOB):]
+    block = block[:block.index("\n\n")]
+    return n, int(re.search(r"\n    timeout-minutes: (\d+)\n", block).group(1))
+
+
+def plan(mutants, n, limit, weights, default):
+    """The text of --plan, the smallest shard count within TARGET of limit, and the worst case at n."""
+    names = [m[0] for m in mutants]
+    _, load_s = time_shards.split(names, n, weights, default)
+    worst = worst_minutes(load_s)
+    need = 1
+    while worst_minutes(time_shards.split(names, need, weights, default)[1]) > TARGET * limit:
+        need += 1
+    unweighed = [x for x in names if x not in weights]
+    out = ["%d node mutants, %.0f minutes by the weights (%d not in %s, counted as %ss each)" % (
+               len(names), sum(load_s) / 60, len(unweighed), os.path.basename(WEIGHTS), default),
+           "%d shards, minutes of mutant time: %s" % (n, " ".join("%.1f" % (t / 60) for t in load_s)),
+           "the fullest shard's worst case (x%.2f + %.1f): %.1f minutes, %.0f %% of the %d-minute limit "
+           "(alarm at %.0f %%)" % (SLOW, SETUP, worst, 100 * worst / limit, limit, 100 * ALARM),
+           "the smallest shard count within %.0f %% of the limit: %d" % (100 * TARGET, need)]
+    return "\n".join(out), need, worst
+
+
 def run(cmd, cwd=None, timeout=600):
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
@@ -143,9 +198,27 @@ def main():
     if args[:1] == ["--check-manifests"]:
         if len(args) < 3:
             sys.exit(__doc__)
-        mutants, _ = load(os.path.join(os.path.abspath(args[1]), "tests/node/mutants.txt"))
+        root = os.path.abspath(args[1])
+        mutants, _ = load(os.path.join(root, "tests/node/mutants.txt"))
+        n, _ = ci_shards(os.path.join(root, ".github", "workflows", "ci.yml"))
         return time_shards.check_manifests(args[2:], "the node mutant shards", "mutant",
-                                           expect=[m[0] for m in mutants])
+                                           expect=[m[0] for m in mutants], shards=n)
+    if args[:1] == ["--plan"]:
+        ci_n, limit = ci_shards()
+        try:
+            n = int(args[1]) if len(args) > 1 else ci_n
+        except ValueError:
+            sys.exit("--plan wants a shard count")
+        if n < 1:
+            sys.exit("--plan wants a shard count of at least 1")
+        weights, default = time_shards.load_weights(WEIGHTS)
+        mutants, _ = load(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                       "tests/node/mutants.txt"))
+        text, need, _ = plan(mutants, n, limit, weights, default)
+        print(text)
+        print("CI runs %d (the matrix of %s in .github/workflows/ci.yml, the one place the count is written)" % (
+            ci_n, CI_JOB))
+        return 0
     jobs = "4"
     if "-j" in args:
         i = args.index("-j")

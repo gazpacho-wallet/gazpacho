@@ -43,6 +43,8 @@
 #include "api.h"
 #include "pchain.h"
 #include "store_unlock.h"
+#include "api_lobby.h"
+#include "disc.h"
 #include "lwatch.h"
 #include "pfile.h"
 #include "testping.h"
@@ -76,6 +78,7 @@ static void on_signal(int sig)
 
 static gzp_exec_t ex;          /* large: kept off the stack */
 static gzp_net_t net;
+static gzp_disc_t *disc; /* discovery (disc.h), both roles */
 static gzp_chain_t chain;
 #ifdef GZP_TEST_BUILD
 #define DUMPING (opt.test_dump_journal)
@@ -343,9 +346,12 @@ static int transport_key(const gzp_options_t *o, uint8_t priv[32])
 }
 
 #ifdef GZP_TEST_BUILD
+/* The wall clock the test steps read: the wallet's injected one under
+ * --test-manual-clock, otherwise the real one. */
 static int64_t wall_ms(void)
 {
     struct timespec ts;
+    if (wallet && gzp_wallet_test_clock(wallet) > 0) return gzp_wallet_test_clock(wallet);
     clock_gettime(CLOCK_REALTIME, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
@@ -362,6 +368,10 @@ static void wait_gate(void)
         memset(&g, 0, sizeof g);
         gzp_wallet_attempts(wallet, wall_ms(), &g);
         if (g.status != GZP_UNLOCK_BUSY) return;
+        if (gzp_wallet_test_clock(wallet) > 0) { /* the injected clock: moved, not waited for */
+            gzp_wallet_test_clock_set(wallet, gzp_wallet_test_clock(wallet) + (int64_t)g.retry_after_s * 1000 + 50);
+            continue;
+        }
         struct timespec d = {(time_t)g.retry_after_s, 50000000L};
         nanosleep(&d, NULL);
     }
@@ -487,10 +497,15 @@ static void check_forged(const gzp_options_t *o)
 #endif
 
 #ifdef GZP_TEST_BUILD
+/* n ms later: on the injected clock (--test-manual-clock) it is moved by n,
+ * so a round's timing is exactly the one asked for, however loaded the
+ * server; otherwise a real sleep. */
 static void sleep_ms(int64_t n)
 {
     struct timespec d = {(time_t)(n / 1000), (long)(n % 1000) * 1000000L};
-    if (n > 0) nanosleep(&d, NULL);
+    if (n <= 0) return;
+    if (gzp_wallet_test_clock(wallet) > 0) gzp_wallet_test_clock_set(wallet, gzp_wallet_test_clock(wallet) + n);
+    else nanosleep(&d, NULL);
 }
 
 /* --test-delay-boundary (storage 12.3, found in PR 262): a wrong CHECK begun
@@ -772,8 +787,13 @@ static int wait_unlocked(const gzp_options_t *o)
         if (o->test_reveal_check) reveal_check(o);
         if (o->test_seed_check) seed_check(1);
         if (o->test_delay_boundary) {
+            /* --test-manual-clock: both run on the injected clock, started at
+             * the real one (the attempts file holds real seconds) and moved
+             * only by them, so no round is spoilt by a loaded server. */
+            if (o->test_manual_clock) gzp_wallet_test_clock_set(wallet, wall_ms());
             delay_boundary();
             delay_rearm();
+            gzp_wallet_test_clock_set(wallet, 0);
         }
         if (o->test_check_forged) {
             /* review A's L3: right after check_forged's last wrong CHECK, begin
@@ -1296,6 +1316,27 @@ int main(int argc, char **argv)
             gzp_log("member transport-key=process host-peer=%016llx", (unsigned long long)gzp_peer_id(opt.connect_key));
     }
 
+    /* Discovery (disc.h): bit 449 in our init and kinds 129 to 135, both
+     * roles; the hosts a member polls. */
+    disc = gzp_disc_new(opt.role == GZP_ROLE_HOST, &net, chain.active ? &chain : NULL, net.pub);
+    if (!disc) {
+        fprintf(stderr, "gazpacho: discovery could not start\n");
+        rc = GZP_EXIT_DATA;
+        goto out;
+    }
+    for (i = 0; i < opt.n_disc_hosts; i++) {
+        uint8_t dk[33];
+        char da[80];
+        if (!gzp_api_parse_host(opt.disc_hosts[i], dk, da, sizeof da) ||
+            gzp_disc_add_host(disc, dk, da, opt.disc_chosen[i], 1) != 0) {
+            fprintf(stderr, "gazpacho: --disc-host %s: not a host key and address\n", opt.disc_hosts[i]);
+            rc = GZP_EXIT_USAGE;
+            goto out;
+        }
+    }
+    ex.disc = disc;
+    api.disc = disc;
+
     if (opt.role == GZP_ROLE_HOST) api.wport = &wport;   /* status.coins (local-api.md 11.2); the API is open from before the unlock (#54, B3) */
 
 #ifdef GZP_TEST_BUILD
@@ -1490,6 +1531,8 @@ out:
     gzp_chain_close(&chain); /* the worker joined: no event after this */
     chain_open = 0;
     if (stopped) gzp_log("shutdown chain-closed api=%d chain=%d", have_api, chain_open);
+    gzp_disc_free(disc);
+    disc = NULL;
     if (have_net) gzp_net_free(&net);
     if (stopped) gzp_log("shutdown connections-closed transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);

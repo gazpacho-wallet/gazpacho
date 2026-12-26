@@ -1,0 +1,85 @@
+# Discovery, piece 2 (core/discovery/query.c): the direct queries. Same format as
+# ../listing_mutants.txt. Each names its killing assertion in tests/discovery/test_query.c
+# ("Kills NAME").
+disc-bit-pos	core/discovery/query.c	(uint8_t)(1u << (GZ_DISC_FEATURE_BIT % 8));	(uint8_t)(1u << (GZ_DISC_FEATURE_BIT % 8 - 1));
+disc-bit-cap	core/discovery/query.c	if (len > cap) return GZ_DISC_E_ARGUMENT;	if (len > cap + 1) return GZ_DISC_E_ARGUMENT;
+disc-bit-even	core/discovery/query.c	 || bit_set(f, n, GZ_DISC_FEATURE_BIT - 1);	;
+disc-bit-short	core/discovery/query.c	return n > b / 8 &&	return n >= b / 8 &&
+disc-table-dir	core/discovery/query.c	if (at != to) return GZ_DISC_E_DIRECTION;	if (0) return GZ_DISC_E_DIRECTION;
+disc-table-scope	core/discovery/query.c	if (!all_zero(scope, 32)) return GZ_DISC_E_SCOPE;	if (!all_zero(scope, 31)) return GZ_DISC_E_SCOPE;
+disc-req-profiles	core/discovery/query.c	if (len != 1 || (v[0] & 0xf8u)) return GZ_DISC_E_LENGTH;	if (len != 1 || (v[0] & 0xf0u)) return GZ_DISC_E_LENGTH;
+disc-req-max	core/discovery/query.c	if (n > GZ_DISC_INDEX_REQ_MAX) return GZ_DISC_E_TOO_LONG;	if (0) return GZ_DISC_E_TOO_LONG;
+disc-index-four	core/discovery/query.c	len / GZ_DISC_ENTRY_LEN > GZ_DISC_ENTRIES_MAX) return GZ_DISC_E_ENTRIES;	len / GZ_DISC_ENTRY_LEN > GZ_DISC_ENTRIES_MAX + 1) return GZ_DISC_E_ENTRIES;
+disc-index-49	core/discovery/query.c	if (len % GZ_DISC_ENTRY_LEN != 0 ||	if (0 ||
+disc-index-sorted	core/discovery/query.c	h->outer_digest, 32) >= 0) return GZ_DISC_E_ENTRIES;	h->outer_digest, 32) == 0) return GZ_DISC_E_ENTRIES;
+disc-index-distinct	core/discovery/query.c	h->outer_digest, 32) >= 0) return GZ_DISC_E_ENTRIES;	h->outer_digest, 32) > 0) return GZ_DISC_E_ENTRIES;
+disc-index-reserved	core/discovery/query.c	        case 10:\n            return GZ_DISC_E_RESERVED;\n	
+disc-index-after-sig	core/discovery/query.c	            w.after_sig = 1;\n	
+disc-index-missing	core/discovery/query.c	if ((seen & 0x8eu) != 0x8eu) return GZ_DISC_E_MISSING;	if ((seen & 0x8au) != 0x8au) return GZ_DISC_E_MISSING;
+disc-index-max	core/discovery/query.c	if (n > GZ_DISC_INDEX_MAX) return GZ_DISC_E_TOO_LONG;	if (n > GZ_DISC_INDEX_MAX + 1) return GZ_DISC_E_TOO_LONG;
+disc-lreq-both	core/discovery/query.c	return seen == 3u ? GZ_DISC_OK : GZ_DISC_E_MISSING;	return seen ? GZ_DISC_OK : GZ_DISC_E_MISSING;
+disc-answer-one	core/discovery/query.c	if (count != 1) {	if (count < 1) {
+disc-answer-wd-max	core/discovery/query.c	return len >= 1 && len <= GZ_DISC_WITHDRAWAL_MAX;	return len >= 1;
+disc-answer-max	core/discovery/query.c	if (n > GZ_DISC_ANSWER_MAX) return GZ_DISC_E_TOO_LONG;	if (n > GZ_DISC_ANSWER_MAX + 1) return GZ_DISC_E_TOO_LONG;
+disc-q5-unasked	core/discovery/query.c	if (!x || !x->idx_pending) return GZ_DISC_E_UNASKED;	if (!x) return GZ_DISC_E_UNASKED;
+disc-q1-sig	core/discovery/query.c	if (!gz_disc_verify(a->ctx.crypto, ix.digest, ix.host_key, ix.sig)) return GZ_DISC_E_SIG;	if (0) return GZ_DISC_E_SIG;
+disc-q1-host	core/discovery/query.c	if (memcmp(ix.host_key, node, 33) != 0) return GZ_DISC_E_WRONG_HOST;	if (0) return GZ_DISC_E_WRONG_HOST;
+disc-q1-chain	core/discovery/query.c	if (memcmp(ix.chain, x->idx_chain, 32) != 0) return GZ_DISC_E_CHAIN;	if (0) return GZ_DISC_E_CHAIN;
+disc-q1-as-of-low	core/discovery/query.c	(uint64_t)ix.as_of_height + GZ_DISC_AS_OF_SLACK < tip	(uint64_t)ix.as_of_height + GZ_DISC_AS_OF_SLACK + 1 < tip
+disc-q1-as-of-high	core/discovery/query.c	ix.as_of_height > (uint64_t)tip + GZ_DISC_AS_OF_SLACK)	ix.as_of_height > (uint64_t)tip + GZ_DISC_AS_OF_SLACK + 1)
+disc-q5-late	core/discovery/query.c	if (now_ms - x->idx_at_ms >= GZ_DISC_ANSWER_WAIT_MS) {	if (now_ms - x->idx_at_ms > GZ_DISC_ANSWER_WAIT_MS) {
+disc-q4-digest	core/discovery/query.c	if (k == x->n_lst) return GZ_DISC_E_NOT_ASKED;	if (k == x->n_lst) k = 0;
+disc-q4-host	core/discovery/query.c	if (hk && memcmp(hk, node, 33) != 0) return GZ_DISC_E_WRONG_HOST;	if (0) return GZ_DISC_E_WRONG_HOST;
+disc-q4-late	core/discovery/query.c	if (now_ms - at >= GZ_DISC_ANSWER_WAIT_MS) return GZ_DISC_E_LATE;	if (now_ms - at > GZ_DISC_ANSWER_WAIT_MS) return GZ_DISC_E_LATE;
+disc-host-circle	core/discovery/query.c	if (o.profile == 4) return GZ_DISC_E_CIRCLE;	if (0) return GZ_DISC_E_CIRCLE;
+disc-host-own	core/discovery/query.c	if (memcmp(l.host_key, h->host_key, 33) != 0) return GZ_DISC_E_WRONG_HOST;	if (0) return GZ_DISC_E_WRONG_HOST;
+disc-host-outer-key	core/discovery/query.c	if (memcmp(o.host_key, h->host_key, 33) != 0) return GZ_DISC_E_HOST_KEY;	if (0) return GZ_DISC_E_HOST_KEY;
+disc-host-sig	core/discovery/query.c	if (!gz_disc_verify(h->ctx.crypto, l.listing_digest, l.host_key, l.sig)) return GZ_DISC_E_SIG;	if (0) return GZ_DISC_E_SIG;
+disc-host-four	core/discovery/query.c	if (rank < GZ_DISC_ENTRIES_MAX) e[n++]	if (rank < GZ_DISC_ENTRIES_MAX + 1) e[n++]
+disc-host-latest	core/discovery/query.c	return a->start_height > b->start_height;	return a->start_height < b->start_height;
+disc-host-w4	core/discovery/query.c	if (host_wd_find(h, l.listing_id) >= 0) return GZ_DISC_E_WITHDRAWN;	if (0) return GZ_DISC_E_WITHDRAWN;
+disc-host-wd-first	core/discovery/query.c	if (w >= 0) e = gz_disc_answer_build(GZ_DISC_ANS_WITHDRAWN	if (w < -1) e = gz_disc_answer_build(GZ_DISC_ANS_WITHDRAWN
+disc-host-live	core/discovery/query.c	else if (l >= 0 && lobby_live(&h->lobbies[l], tip, now))	else if (l >= 0)
+disc-host-h6-index	core/discovery/query.c	if (memcmp(q.chain, h->ctx.chain, 32) != 0) return GZ_DISC_E_CHAIN;	if (0) return GZ_DISC_E_CHAIN;	1
+disc-host-h6	core/discovery/query.c	if (memcmp(q.chain, h->ctx.chain, 32) != 0) return GZ_DISC_E_CHAIN;	if (0) return GZ_DISC_E_CHAIN;	2
+disc-host-fresh	core/discovery/query.c	index_ok = h->index_len > 0 && (uint64_t)tip <= (uint64_t)h->index_as_of + GZ_DISC_AS_OF_SLACK &&	index_ok = h->index_len > 0 &&
+disc-host-seal-own	core/discovery/query.c	if (gz_disc_index_parse(buf, *len, &x) != GZ_DISC_OK || memcmp(x.host_key, h->host_key, 33) != 0 ||	if (gz_disc_index_parse(buf, *len, &x) != GZ_DISC_OK ||
+disc-host-w2	core/discovery/query.c	(uint64_t)h->wd[i].withdrawn_height + GZ_DISC_WD_KEEP) host_wd_drop(h, i);	(uint64_t)h->wd[i].withdrawn_height + GZ_DISC_WD_KEEP + 1) host_wd_drop(h, i);
+disc-h2-src	core/discovery/query.c	if (c->idx_pending || !used || *used + src_waiting(h, &c->src, 0) >= GZ_DISC_SRC_INDEX) return GZ_DISC_E_BUDGET;	if (c->idx_pending || !used) return GZ_DISC_E_BUDGET;
+disc-h2-src-serve	core/discovery/query.c	if (used && *used < GZ_DISC_SRC_INDEX && (!c->src.tor	if (used && (!c->src.tor
+disc-h2-group	core/discovery/query.c	    if (c->src.tor) {\n        if (c->window != window) {	    if (1) {\n        if (c->window != window) {
+disc-h2-tor-conn	core/discovery/query.c	    if (c->src.tor) {\n        if (c->window != window) {	    if (0) {\n        if (c->window != window) {
+disc-h2-group-slots	core/discovery/query.c	if (!src->resource && !src->tor && mine >= GZ_DISC_GROUP_PLACES) return NULL;	if (!src->resource && !src->tor && mine >= GZ_DISC_GROUP_PLACES + 1) return NULL;
+disc-h2-second	core/discovery/query.c	if (h->second_used >= GZ_DISC_PER_SECOND) return GZ_DISC_E_NONE;	if (h->second_used >= GZ_DISC_PER_SECOND + 1) return GZ_DISC_E_NONE;
+disc-h2-lst	core/discovery/query.c	*used + src_waiting(h, &c->src, 1) >= GZ_DISC_SRC_LISTING)	*used + src_waiting(h, &c->src, 1) > GZ_DISC_SRC_LISTING)
+disc-h2-lst-serve	core/discovery/query.c	if (used && *used < GZ_DISC_SRC_LISTING && (!c->src.tor	if (used && (!c->src.tor
+disc-h2-dup	core/discovery/query.c	if (memcmp(c->lst[i].outer_digest, q.outer_digest, 32) == 0) return GZ_DISC_E_BUDGET;	if (0) return GZ_DISC_E_BUDGET;
+disc-h2-stale	core/discovery/query.c	if (c->idx_pending && now_ms - c->idx_at_ms >= GZ_DISC_ANSWER_WAIT_MS) c->idx_pending = 0;	if (c->idx_pending && now_ms - c->idx_at_ms > GZ_DISC_ANSWER_WAIT_MS) c->idx_pending = 0;
+disc-h2-stale-lst	core/discovery/query.c	if (now_ms - c->lst[k].at_ms >= GZ_DISC_ANSWER_WAIT_MS) drop_lst(c, k);	if (now_ms - c->lst[k].at_ms > GZ_DISC_ANSWER_WAIT_MS) drop_lst(c, k);
+disc-h2-tor-total	core/discovery/query.c	h->tor_idx_used < GZ_DISC_TOR_INDEX)	h->tor_idx_used < GZ_DISC_TOR_INDEX + 2)
+disc-h2-turn	core/discovery/query.c	    if (a->served_ever != b->served_ever) return a->served_ever < b->served_ever;\n	
+disc-h2-resource	core/discovery/query.c	    if (a->src.resource != b->src.resource) return a->src.resource > b->src.resource;\n	
+disc-h2-tor-slots	core/discovery/query.c	if (!src->resource && src->tor && mine >= GZ_DISC_HOST_CONNS / 2) return NULL;	if (!src->resource && src->tor && mine >= GZ_DISC_HOST_CONNS / 2 + 1) return NULL;
+disc-h2-resource-room	core/discovery/query.c	    if (!v && src->resource) {	    if (0) {
+disc-dq2-node	core/discovery/query.c	(x->asked_ever && now_ms - x->last_asked_ms < GZ_DISC_POLL_NODE_MS)))	(0)))
+disc-dq2-nodes	core/discovery/query.c	if (in_hour >= GZ_DISC_POLL_NODES) return GZ_DISC_E_RATE;	if (in_hour >= GZ_DISC_POLL_NODES + 1) return GZ_DISC_E_RATE;
+disc-f3	core/discovery/query.c	if (x && (x->quiet_until_ms > now_ms || x->n_lst == GZ_DISC_ASK_PENDING)) return GZ_DISC_E_RATE;	if (x && (x->n_lst == GZ_DISC_ASK_PENDING)) return GZ_DISC_E_RATE;
+disc-f3-from	core/discovery/query.c	uint64_t q = x->lst[k].at_ms + GZ_DISC_ANSWER_WAIT_MS + GZ_DISC_GIVE_UP_MS;	uint64_t q = now_ms + GZ_DISC_GIVE_UP_MS;
+disc-f3-index	core/discovery/query.c	quiet = x->idx_at_ms + GZ_DISC_ANSWER_WAIT_MS + GZ_DISC_GIVE_UP_MS;	quiet = 0;
+disc-ask-four	core/discovery/query.c	x->n_lst == GZ_DISC_ASK_PENDING)) return GZ_DISC_E_RATE;	x->n_lst == GZ_DISC_ASK_PENDING + 1)) return GZ_DISC_E_RATE;
+disc-ask-node-busy	core/discovery/query.c	if (x->idx_pending || x->n_lst || x->quiet_until_ms > now_ms) continue;	if (x->idx_pending) continue;
+disc-m1-evict	core/discovery/query.c	        if (most < mine + 2) v = NULL;	        v = NULL;
+disc-m1-two	core/discovery/query.c	if (most < mine + 2) v = NULL;	if (most < mine + 1) v = NULL;
+disc-m1-most	core/discovery/query.c	if (k > most || (k == most && v && h->conns[i].seen_ms > v->seen_ms)) {	if (k < most || (k == most && v && h->conns[i].seen_ms > v->seen_ms)) {
+disc-m1-src-waiting	core/discovery/query.c	n += listing ? c->n_lst : c->idx_pending;	n += listing ? 0 : c->idx_pending;
+disc-m1-src-index	core/discovery/query.c	n += listing ? c->n_lst : c->idx_pending;	n += listing ? c->n_lst : 0;
+disc-m1-tor-conn	core/discovery/query.c	if (src->tor && !src->resource && memcmp(c->src.conn, src->conn, 33) != 0) continue; /* Tor: per connection */	(void)0;
+disc-m1-same-tor	core/discovery/query.c	if (a->tor || b->tor) return a->tor && b->tor;	if (a->tor || b->tor) return 0;
+# The person's query (gz_disc_ask_index_now; discovery piece 3), test_person_query.
+disc-now-pending	core/discovery/query.c	if (x && (x->idx_pending || x->quiet_until_ms > now_ms ||\n              (x->person_ever	if (x && (x->quiet_until_ms > now_ms ||\n              (x->person_ever
+disc-now-f3	core/discovery/query.c	x->quiet_until_ms > now_ms ||\n              (x->person_ever	0 ||\n              (x->person_ever
+disc-now-10s	core/discovery/query.c	(x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))	(0 && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))
+disc-now-10s-edge	core/discovery/query.c	now_ms - x->person_ms < GZ_DISC_PERSON_MS)))	now_ms - x->person_ms <= GZ_DISC_PERSON_MS)))
+disc-now-hour	core/discovery/query.c	(x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))	(x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS) ||\n              (x->asked_ever && now_ms - x->last_asked_ms < GZ_DISC_POLL_NODE_MS)))
+disc-now-stamp	core/discovery/query.c	    x->person_ms = now_ms;\n	    x->person_ms = 0;\n
+disc-now-ever	core/discovery/query.c	    x->person_ever = 1;\n	

@@ -74,6 +74,23 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_disc_wiring": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/program/disc_wiring_regtest.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/disc_wiring"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_drain": {
    "command": [
     "${BUILD}/core/exit/test_exit_drain",
@@ -84,6 +101,19 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_electrum_servers": {
+   "command": [
+    "${BUILD}/ports/chain/electrum/chain_test_electrum",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 300.0,
+    "WORKING_DIRECTORY": "${BUILD}/ports/chain/electrum"
    }
   },
   "hostile_feemarket": {
@@ -169,6 +199,37 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/core/payment"
+   }
+  },
+  "hostile_hh17_invite_seat": {
+   "command": [
+    "${BUILD}/test_lobby_invite",
+    "hostile",
+    "20000",
+    "1"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_hh18_auto_unregistered": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_auto.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh18"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
   "hostile_never_fund": {

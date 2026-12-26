@@ -15,6 +15,7 @@ gzpd_exec_t *gzpd_current;
 
 uint64_t gzpd_us(void)
 {
+    GZD_HOOK_SCOPE(); /* the same compiled out: the journal append's time is read in both */
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
@@ -72,6 +73,8 @@ static unsigned action_index(gz_action_kind_t k)
     }
     return 0;
 }
+/* The held-action FIFO keeps the kind as given, in a byte (diag_exec.h). */
+_Static_assert(GZ_ACTION_BROADCAST_PACKAGE <= 255, "an action kind fits fifo_kind's byte");
 
 static unsigned status_index(gz_status_t s)
 {
@@ -113,6 +116,7 @@ static unsigned chain_index(gz_chain_kind_t k)
 
 void gzpd_reset(gzpd_exec_t *d)
 {
+    GZD_HOOK_SCOPE();
     memset(d, 0, sizeof *d);
     gzpd_current = d;
 }
@@ -126,15 +130,20 @@ static tree_wrap_t tree_w;
 
 static int t_point_valid(void *ctx, const uint8_t pub[33])
 {
+    GZD_HOOK_SCOPE();
     tree_wrap_t *w = ctx;
+    int ok;
     w->d->tree_point++;
-    return w->inner.point_valid(w->inner.ctx, pub);
+    GZD_INNER(ok = w->inner.point_valid(w->inner.ctx, pub));
+    return ok;
 }
 
 static int t_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], const uint8_t sig[64])
 {
+    GZD_HOOK_SCOPE();
     tree_wrap_t *w = ctx;
-    int ok = w->inner.verify(w->inner.ctx, msg, pub, sig);
+    int ok;
+    GZD_INNER(ok = w->inner.verify(w->inner.ctx, msg, pub, sig));
     if (ok) w->d->tree_verify_ok++;
     else w->d->tree_verify_failed++;
     return ok;
@@ -143,8 +152,10 @@ static int t_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], con
 static int t_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)[33], size_t n_rest,
                        const uint8_t *merkle, uint8_t internal[32], uint8_t output[32])
 {
+    GZD_HOOK_SCOPE();
     tree_wrap_t *w = ctx;
-    int ok = w->inner.agg_tweak(w->inner.ctx, first, rest, n_rest, merkle, internal, output);
+    int ok;
+    GZD_INNER(ok = w->inner.agg_tweak(w->inner.ctx, first, rest, n_rest, merkle, internal, output));
     w->d->tree_agg++;
     if (!ok) w->d->tree_agg_failed++;
     return ok;
@@ -152,6 +163,7 @@ static int t_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)
 
 void gzpd_tree_wrap(gzpd_exec_t *d, const gz_tree_crypto_t *inner, gz_tree_crypto_t *out)
 {
+    GZD_HOOK_SCOPE();
 #ifdef GZP_DIAG_OUT
     (void)d;
     *out = *inner; /* compiled out: the core gets the provider itself */
@@ -392,37 +404,13 @@ void gzpd_step_end_on(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *li
 }
 
 /* ---- submission and carrying out ------------------------------------------------------ */
-void gzpd_submit_begin(gzpd_exec_t *d)
+/* The entries of the hooks around a step are made out of line: a hook's own frame stays small (no entry
+ * buffer, no stack guard), so its OFF path is its bookkeeping and one test of the mode (D-offm1-1). */
+__attribute__((noinline)) static void submit_entry(gzpd_exec_t *d, gz_status_t st, int storage_broken,
+                                                   unsigned held)
 {
-    GZD_HOOK_OUT();
-    memset(d->passed, 0, sizeof d->passed);
-    d->in_submit = 1;
-    d->last_idx = (size_t)-1;
-    d->n_passed = 0;
-}
-
-void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t st, int storage_broken)
-{
-    GZD_HOOK_OUT();
-    d->in_submit = 0;
-    unsigned held = 0;
-    if (st == GZ_OK && !storage_broken) {
-        /* Every action not handed over at once is held: into the FIFO in
-         * list order, as the runner releases them (runner.h). */
-        for (size_t i = 0; i < list->count && i < GZPD_LIST_MAX; i++) {
-            if (d->passed[i])
-                continue;
-            held++;
-            if (d->fn < GZPD_FIFO_MAX) {
-                size_t at = (d->fh + d->fn) % GZPD_FIFO_MAX;
-                d->fifo[at] = d->act[i];
-                d->fifo_kind[at] = (uint8_t)action_index(list->slots[i].kind);
-                d->fn++;
-            }
-        }
-    }
     gzd_entry_t e;
-    if (!d->step.seq || !gzd_begin(&e, GZD_T_RUNNER_SUBMIT, d->step))
+    if (!gzd_begin(&e, GZD_T_RUNNER_SUBMIT, d->step))
         return;
     gzd_u64(&e, d->step.seq);
     gzd_u64(&e, storage_broken          ? GZD_SUBMIT_STORAGE_BROKEN
@@ -434,9 +422,82 @@ void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t s
     gzd_end(&e);
 }
 
+__attribute__((noinline)) static void carry_entry(gzpd_exec_t *d, const gz_action_t *a, gzd_ref_t act,
+                                                  uint64_t after, int mismatch)
+{
+    gzd_entry_t e;
+    if (!gzd_begin(&e, GZD_T_RUNNER_CARRY, act.seq ? act : d->confirm))
+        return;
+    gzd_u64(&e, act.seq);
+    gzd_u64(&e, action_index(a->kind));
+    if (after)
+        gzd_u64(&e, after);
+    else
+        gzd_skip(&e);
+    gzd_u64(&e, mismatch ? GZD_CARRY_FIFO_MISMATCH : GZD_CARRY_OK);
+    d->carry = gzd_end(&e);
+}
+
+void gzpd_submit_begin(gzpd_exec_t *d)
+{
+    GZD_HOOK_OUT();
+#ifdef GZPD_TEST_SUBMIT_BEGIN_WORK
+    GZPD_TEST_SUBMIT_BEGIN_WORK; /* DG-T6a's instruction-count control only (diag_off_icount.py --control=submit) */
+#endif
+    /* The held-action FIFO's bookkeeping, kept whatever the mode, so that a
+     * mode turned on later in the run attributes the actions still held
+     * (D-offcost-10): three stores. passed[] is all zero here, never cleared
+     * whole: gzpd_submit_end clears each slot it reads (D-offm1-1). */
+    d->in_submit = 1;
+    d->last_idx = (size_t)-1;
+    d->n_passed = 0;
+}
+
+void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t st, int storage_broken)
+{
+    GZD_HOOK_OUT();
+    d->in_submit = 0;
+    unsigned held = 0;
+    size_t fn0 = d->fn;
+    /* Every action not handed over at once is held: into the FIFO in list
+     * order, as the runner releases them (runner.h), whatever the mode
+     * (D-offcost-10). Each slot of passed[] read is cleared here, so it is
+     * all zero at the next gzpd_submit_begin: gzpd_carry sets only slots
+     * below list->count, and the list is the same until this call. */
+    for (size_t i = 0; i < list->count && i < GZPD_LIST_MAX; i++) {
+        if (d->passed[i]) {
+            d->passed[i] = 0;
+            continue;
+        }
+        held++;
+        if (d->fn < GZPD_FIFO_MAX) {
+            size_t at = d->fh + d->fn; /* fh < GZPD_FIFO_MAX and fn < GZPD_FIFO_MAX: one wrap at most */
+            if (at >= GZPD_FIFO_MAX)
+                at -= GZPD_FIFO_MAX;
+            d->fifo[at] = d->act[i];
+            d->fifo_kind[at] = (uint8_t)list->slots[i].kind; /* the kind as given, not action_index(): no switch here */
+            d->fn++;
+        }
+    }
+    /* A refused list, or storage broken, holds nothing: the slots written
+     * above lie past the FIFO's end again (never read), and none is
+     * counted. After the loop, not a test in it (one loop latch, what
+     * program_diag_offpath reads, on every compiler). */
+    if (st != GZ_OK || storage_broken) {
+        d->fn = fn0;
+        held = 0;
+    }
+    if (d->step.seq && gzd_on())
+        submit_entry(d, st, storage_broken, held);
+}
+
 void gzpd_carry(gzpd_exec_t *d, const gz_action_list_t *list, const gz_action_t *a)
 {
     GZD_HOOK_OUT();
+    /* With the mode off only the held-action FIFO's bookkeeping runs (D-offcost-10): which slot was handed
+     * over at once, or the FIFO's head taken; what an entry would say is read only with the mode on
+     * (D-offm1-1). */
+    int on = gzd_on();
     gzd_ref_t act = {0, 0};
     uint64_t after = 0;
     int mismatch = 0;
@@ -455,34 +516,28 @@ void gzpd_carry(gzpd_exec_t *d, const gz_action_list_t *list, const gz_action_t 
             d->passed[i] = 1;
             d->last_idx = i;
             d->n_passed++;
-            act = d->act[i];
+            if (on)
+                act = d->act[i];
         }
     } else if (d->fn) {
         /* Released later from gz_runner_confirm: the FIFO's head (4.3). */
-        act = d->fifo[d->fh];
-        mismatch = d->fifo_kind[d->fh] != action_index(a->kind);
-        d->fh = (d->fh + 1) % GZPD_FIFO_MAX;
+        if (on) {
+            act = d->fifo[d->fh];
+            mismatch = d->fifo_kind[d->fh] != (uint8_t)a->kind;
+            after = d->confirm.seq;
+        }
+        if (++d->fh == GZPD_FIFO_MAX)
+            d->fh = 0;
         d->fn--;
-        after = d->confirm.seq;
     } else {
         mismatch = 1;
     }
-    gzd_entry_t e;
-    if (!gzd_begin(&e, GZD_T_RUNNER_CARRY, act.seq ? act : d->confirm))
-        return;
-    gzd_u64(&e, act.seq);
-    gzd_u64(&e, action_index(a->kind));
-    if (after)
-        gzd_u64(&e, after);
-    else
-        gzd_skip(&e);
-    gzd_u64(&e, mismatch ? GZD_CARRY_FIFO_MISMATCH : GZD_CARRY_OK);
-    d->carry = gzd_end(&e);
+    if (on)
+        carry_entry(d, a, act, after, mismatch);
 }
 
-void gzpd_drop(gzpd_exec_t *d, const gz_action_t *a, int why)
+__attribute__((noinline)) static void drop_entry(gzpd_exec_t *d, const gz_action_t *a, int why)
 {
-    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_RUNNER_DROP, d->carry))
         return;
@@ -492,9 +547,16 @@ void gzpd_drop(gzpd_exec_t *d, const gz_action_t *a, int why)
     gzd_end(&e);
 }
 
-gzd_ref_t gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t append_us)
+void gzpd_drop(gzpd_exec_t *d, const gz_action_t *a, int why)
 {
-    GZD_HOOK_OUT((gzd_ref_t){0, 0});
+    GZD_HOOK_OUT();
+    if (gzd_on())
+        drop_entry(d, a, why);
+}
+
+__attribute__((noinline)) static gzd_ref_t batch_entry(gzpd_exec_t *d, const gz_action_t *save, int stored,
+                                                      uint64_t append_us)
+{
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_JOURNAL_BATCH, d->carry))
         return (gzd_ref_t){0, 0};
@@ -511,11 +573,17 @@ gzd_ref_t gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64
     return gzd_end(&e);
 }
 
-void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before)
+gzd_ref_t gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t append_us)
 {
-    GZD_HOOK_OUT();
+    GZD_HOOK_OUT((gzd_ref_t){0, 0});
+    if (!gzd_on())
+        return (gzd_ref_t){0, 0}; /* one test of the mode per append (D-offm1-1) */
+    return batch_entry(d, save, stored, append_us);
+}
+
+__attribute__((noinline)) static void confirm_entry(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before)
+{
     gzd_entry_t e;
-    d->confirm = (gzd_ref_t){0, 0};
     if (!gzd_begin(&e, GZD_T_JOURNAL_CONFIRM, (gzd_ref_t){0, 0}))
         return;
     gzd_u64(&e, id.incarnation);
@@ -525,10 +593,17 @@ void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before)
     d->root = d->confirm; /* the STORAGE_CONFIRMED step it delivers */
 }
 
-void gzpd_timer(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms, uint64_t due_mono, uint64_t late_ms,
-                int replaced)
+void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before)
 {
     GZD_HOOK_OUT();
+    d->confirm = (gzd_ref_t){0, 0}; /* whatever the mode: never a stale cause after the mode is turned on */
+    if (gzd_on())
+        confirm_entry(d, id, held_before);
+}
+
+__attribute__((noinline)) static void timer_entry(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms,
+                                                  uint64_t due_mono, uint64_t late_ms, int replaced)
+{
     gzd_entry_t e;
     gzd_type_t t = what == 0 ? GZD_T_TIMER_SET : what == 1 ? GZD_T_TIMER_CANCEL : GZD_T_TIMER_FIRE;
     if (!gzd_begin(&e, t, what == 2 ? (gzd_ref_t){0, 0} : d->carry))
@@ -553,6 +628,14 @@ void gzpd_timer(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms, uint64
     gzd_ref_t r = gzd_end(&e);
     if (what == 2)
         d->root = r; /* the TIMER_FIRED step it delivers */
+}
+
+void gzpd_timer(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms, uint64_t due_mono, uint64_t late_ms,
+                int replaced)
+{
+    GZD_HOOK_OUT();
+    if (gzd_on())
+        timer_entry(d, what, id, delay_ms, due_mono, late_ms, replaced);
 }
 
 void gzpd_journal_start(gzpd_exec_t *d, uint64_t incarnation, uint64_t cut_bytes, int restored, int rule)

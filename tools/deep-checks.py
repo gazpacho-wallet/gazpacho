@@ -110,10 +110,12 @@ TOOLS = {
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
                  survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
     # exit: the engine's mutants link test_exit_engine's object, the forcing scheduler's (h2-*,
-    # exit_force.c) test_exit_force's, the host's climb (exit_cycle.c) test_exit_cycle's, test_exit_hostpath's and test_exit_engine's, the host's path (exit_hostpath.c) test_exit_hostpath's (cfg keys obj, force_obj, cycle_obj, hostpath_obj); all are built first.
+    # exit_force.c) test_exit_force's, the host's climb (exit_cycle.c) test_exit_cycle's, test_exit_hostpath's and test_exit_engine's, the host's path (exit_hostpath.c) test_exit_hostpath's, the solo tree's payout procedure (xso4-*, exit_solo.c) test_exit_solo's (cfg keys obj,
+    # force_obj, cycle_obj, hostpath_obj, solo_obj); all are built first. A cfg key whose target is missing here
+    # leaves its object unbuilt and every mutant of it "no-link" (tools/check-mutant-lists.py checks the match).
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
                  esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force", "test_exit_cycle", "test_exit_hostpath",
-                                                         "test_exit_solo", "test_exit_request", "test_exit_drain"],
+                                           "test_exit_solo", "test_exit_request", "test_exit_drain"],
                  cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
@@ -138,6 +140,10 @@ TOOLS = {
 
     "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
                   shards=2, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$"),
+    # discovery: the listing module (core/discovery, spec/discovery.md 5 and 9).
+    "discovery": dict(script="tools/mutate-discovery.py", list="tests/discovery/listing_mutants.txt", sep="\t", base="",
+                      esc="module", shards=1, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"],
+                      survivor=r"^SURVIVED (\S+)\s*$"),
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
                   generated=True),
     "journal": dict(script="tests/journal/mutate.py", list=None, shards=1, prep="full", whole=True,
@@ -164,7 +170,7 @@ TEST_FILES = {
     "funding": ["tests/funding/*"],
     "lock": ["tests/lock/*"],
     "lock-program": ["tests/lock/*", "tests/program/b10_restart.py", "tests/program/idle_lock.py", "tests/program/idle_memory.py",
-                     "tests/program/journal_sparse.py", "tests/program/version_watch.py",
+                     "tests/program/journal_sparse.py", "tests/program/version_watch.py", "tests/hostile/hh_auto.py",
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
     "tower": ["tests/tower/test_tower_*"],
@@ -172,6 +178,7 @@ TEST_FILES = {
                    "tests/tower/tw_sg.h"],
 
     "onion": ["tests/onion/*", "tests/onion/electrum/*"],
+    "discovery": ["tests/discovery/*"],
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],
 }

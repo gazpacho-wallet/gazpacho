@@ -116,7 +116,7 @@ gzd_state_t gzd_state(void) { return (gzd_state_t)atomic_load(&W.state); }
 const uint8_t *gzd_run_id(void) { return R.run; }
 
 /* ---- making entries ------------------------------------------------------------ */
-#ifndef GZP_DIAG_OUT
+#ifndef GZD_OFF_CONSTANT_
 int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
 {
     if (!atomic_load_explicit(&R.on, memory_order_acquire) || (unsigned)type >= GZD_T__COUNT)
@@ -1885,7 +1885,11 @@ int gzd_erase(const char *data_dir)
 #ifndef GZ_DIAG_DEFAULT_ON
 #error "GZ_DIAG_DEFAULT_ON must be set by the build (CMake option GZ_DIAG_DEFAULT_ON)"
 #endif
-int gzp_diag_build_default(void) { return GZ_DIAG_DEFAULT_ON ? 1 : 0; }
+int gzp_diag_build_default(void)
+{
+    GZD_HOOK_SCOPE(); /* the same compiled out */
+    return GZ_DIAG_DEFAULT_ON ? 1 : 0;
+}
 int gzp_diag_default_on(const char *network)
 {
     /* Never on mainnet, whatever the option (B-L8): only the test networks

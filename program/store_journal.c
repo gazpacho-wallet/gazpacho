@@ -34,6 +34,7 @@
 #include "gzp.h"
 #include "store.h"
 #include "store_unlock.h"
+#include "test_work.h"
 
 /* ---- the calls every store answers ------------------------------------------- */
 
@@ -317,17 +318,11 @@ static long o_pwrite(void *c, int fd, const void *b, size_t n, uint64_t off)
 /* DG-T6a and DG-T6b: the journal table's syncs (file and folder) and their
  * time, the quantity journal.batch.sync_us reports; a clock of its own, as
  * the trace's (gzpf_us) is not read when compiled out. */
-static uint64_t ov_syncs, ov_sync_us;
-static uint64_t ov_us(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-}
+static uint64_t ov_syncs, ov_sync_ns;
 void gzp_store_test_sync_time(uint64_t *syncs, uint64_t *us)
 {
     *syncs = ov_syncs;
-    *us = ov_sync_us;
+    *us = ov_sync_ns / 1000;
 }
 #endif
 static int o_sync(void *c, int fd)
@@ -347,12 +342,16 @@ static int o_sync(void *c, int fd)
         return -1;
     }
 #ifdef GZP_TEST_BUILD
-    uint64_t ov0 = ov_us();
+    uint64_t ov0 = gzp_test_ns();
 #endif
     r = POSIX->sync(POSIX->ctx, fd);
 #ifdef GZP_TEST_BUILD
-    ov_sync_us += ov_us() - ov0;
-    ov_syncs++;
+    {
+        uint64_t dt = gzp_test_ns() - ov0;
+        ov_sync_ns += dt;
+        ov_syncs++;
+        gzp_test_dur_add(GZP_TD_SYNC, dt);
+    }
     if (r == 0) gzp_pc_synced(fd);
 #endif
     TRACE(GZPF_SYNC, gzpf_fd_class(fd), -1, r == 0);
@@ -367,12 +366,16 @@ static int o_sync_dir(void *c, const char *d)
 #endif
     uint64_t t0 = gzpf_us();
 #ifdef GZP_TEST_BUILD
-    uint64_t ov0 = ov_us();
+    uint64_t ov0 = gzp_test_ns();
 #endif
     r = POSIX->sync_dir(POSIX->ctx, d);
 #ifdef GZP_TEST_BUILD
-    ov_sync_us += ov_us() - ov0;
-    ov_syncs++;
+    {
+        uint64_t dt = gzp_test_ns() - ov0;
+        ov_sync_ns += dt;
+        ov_syncs++;
+        gzp_test_dur_add(GZP_TD_SYNC, dt);
+    }
     if (r == 0) gzp_pc_dir_synced(d);
 #endif
     TRACE(GZPF_SYNC_DIR, GZPF_FOLDER, -1, r == 0);
@@ -490,6 +493,15 @@ static void os_table(gz_journal_os_t *t, os_ctx_t *c)
     t->random = o_random;
     t->ctx = c;
 }
+
+#ifdef GZP_TEST_BUILD
+void gzp_store_test_traced_os(gz_journal_os_t *traced, const gz_journal_os_t *inner)
+{
+    static os_ctx_t c;
+    os_table(traced, &c);
+    POSIX = inner;
+}
+#endif
 
 /* ---- the store ---------------------------------------------------------------- */
 

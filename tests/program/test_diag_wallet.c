@@ -3,8 +3,12 @@
  * wallet port is exactly one entry, in call order, with its op, its outcome
  * as the inner port returned it, and the amounts it was given; the inner
  * port's answers reach the caller unchanged; no transaction bytes are
- * recorded; and a port is never wrapped twice. */
+ * recorded; and a port is never wrapped twice. A call begun with the mode
+ * off and ended with it on records 0 us (its start was never read: DG-T6a);
+ * the same for the file forwarders (diag_file.c: gzpf_us is 0 with the mode
+ * off, and gzpf_op reports 0 for a call begun then). */
 #include "diag.h"
+#include "diag_file.h"
 #include "diag_wallet.h"
 #include "gz_storage_crypto.h"
 #include "gzp.h"
@@ -69,10 +73,16 @@ static int f_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *ha
     *n_coins = 4;
     return 0;
 }
+static gzd_config_t *start_inside; /* set: the next note_tx starts the writer inside the call */
 static void f_note_tx(void *ctx, const uint8_t *tx, size_t tx_len)
 {
     (void)ctx, (void)tx, (void)tx_len;
     ran[6]++;
+    if (start_inside) {
+        CHECK(!gzd_on() && gzd_start(start_inside, NULL) == 0 && gzd_on());
+        gzd_set_key(VID, DPK);
+        start_inside = NULL;
+    }
 }
 static int f_adopt_plan(void *ctx, const uint8_t *tx, size_t tx_len, const gz_fund_prevout_t *prev, size_t n_prev,
                         const uint8_t script[34], uint64_t amount, uint64_t feerate)
@@ -92,10 +102,16 @@ typedef struct {
     char lines[16][GZD_ENTRY_MAX + 1];
 } got_t;
 
+static got_t file_ops;
+
 static int collect(void *ctx, const gzd_entry_t *e)
 {
     got_t *g = ctx;
-    if (e->type != GZD_T_WALLET_CALL || g->n >= 16)
+    if (e->type == GZD_T_FILE_OP)
+        g = &file_ops;
+    else if (e->type != GZD_T_WALLET_CALL)
+        return 0;
+    if (g->n >= 16)
         return 0;
     size_t n = gzd_format(e, NULL, g->lines[g->n], GZD_ENTRY_MAX);
     g->lines[g->n][n] = 0;
@@ -139,8 +155,6 @@ int main(void)
     c.data_dir = ROOT;
     memcpy(c.chain, CHAIN, 32);
     c.flush_ms = 20;
-    CHECK(gzd_start(&c, NULL) == 0);
-    gzd_set_key(VID, DPK);
 
     gz_wallet_port_t inner = {.plan = f_plan, .sign_plan = f_sign_plan, .adopt = f_adopt, .release = f_release,
                               .spend_back = f_spend_back, .can_plan = f_can_plan, .note_tx = f_note_tx,
@@ -148,6 +162,16 @@ int main(void)
     const gz_wallet_port_t *w = gzpd_wallet_wrap(&inner);
     CHECK(w != &inner);
     CHECK(gzpd_wallet_wrap(w) == w); /* never wrapped twice */
+
+    /* Begun with the mode off (no clock read), ended with it on: one entry,
+     * 0 us, never the clock's whole reading. */
+    uint64_t file_t0 = gzpf_us(); /* a file call begun with the mode off */
+    CHECK(file_t0 == 0);
+    start_inside = &c;
+    w->note_tx(w->ctx, TX, sizeof TX);
+    CHECK(gzd_on() && !start_inside);
+    ran[6] = 0;
+    gzpf_op(GZPF_TABLE_STORAGE, GZPF_WRITE, GZPF_OTHER, 12, 1, 0, file_t0); /* and ended with it on */
 
     uint8_t script[34] = {0}, buf[64], txb[64];
     size_t len = 0, np = 0, coins = 0;
@@ -172,10 +196,25 @@ int main(void)
         CHECK(ran[i] == 1);
 
     gzd_stop();
-    static got_t g;
+    static got_t all;
     gzd_read_stats_t st;
-    CHECK(gzd_read(ROOT, CHAIN, VID, DSK, collect, &g, &st) == 0);
-    CHECK(g.n == 9);
+    CHECK(gzd_read(ROOT, CHAIN, VID, DSK, collect, &all, &st) == 0);
+    CHECK(all.n == 10);
+    if (all.n >= 1) {
+        const char *u = strstr(all.lines[0], "\"us\":");
+        CHECK(has(all.lines[0], "\"op\":\"note_tx\"") && u && u[5] == '0' && (u[6] == ',' || u[6] == '}'));
+        if (!u || u[5] != '0') printf("the late call's time: %s\n", all.lines[0]);
+    }
+    CHECK(file_ops.n == 1);
+    if (file_ops.n == 1) {
+        const char *u = strstr(file_ops.lines[0], "\"us\":");
+        CHECK(u && u[5] == '0' && (u[6] == ',' || u[6] == '}'));
+        if (!u || u[5] != '0') printf("the late file call's time: %s\n", file_ops.lines[0]);
+    }
+    static got_t g;
+    g.n = all.n > 0 ? all.n - 1 : 0;
+    for (int i = 0; i < g.n; i++)
+        memcpy(g.lines[i], all.lines[i + 1], sizeof g.lines[i]);
     if (g.n == 9) {
         CHECK(has(g.lines[0], "\"op\":\"plan\"") && has(g.lines[0], "\"amount_sat\":150000") &&
               has(g.lines[0], "\"feerate_sat_per_kvb\":100") && has(g.lines[0], "\"n_inputs\":3") &&

@@ -24,6 +24,7 @@
  * Every call into another engine from here is nested as in signslot.c: the
  * callee's actions are its own, and no engine is entered from its own hook. */
 #include "internal.h"
+#include "gazpacho/node_read.h"
 #ifdef GZ_TEST_KINDS
 #include "gazpacho/test_engine.h"
 #endif
@@ -1211,4 +1212,42 @@ gz_status_t gz_fd_init(gz_node_t *c)
     gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
     c->fd_void_scan = 1;  /* each start: fd_void_rescan */
     return GZ_OK;
+}
+
+/* ---- the local API's read of a funding (node_read.h; local-api.md 16.1) -------------------------------------- */
+
+int gz_node_funding_read(const gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32], gz_node_funding_t *out)
+{
+    const gz_fund_t *f;
+    int found = 0;
+    memset(out, 0, sizeof *out);
+    if (!c || !c->fund_on || !(f = c->fund) || !scope || !txid) return 0;
+    out->tip = f->tip_known ? f->tip : 0;
+    out->needed = f->cfg.burial;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &f->fac[i];
+        if (!x->used || memcmp(x->scope, scope, 32) != 0 || memcmp(x->funding.txid, txid, 32) != 0) continue;
+        found = 1;
+        if (!c->cfg.host && x->exit.B > out->needed) out->needed = x->exit.B;
+        if (x->conf) {                          /* a confirmation reported this run */
+            out->seen = 1;
+            out->conf_height = x->conf_height;
+        } else if (x->reported & 1u) {          /* answered: not confirmed */
+            out->seen = 1;
+        }
+        break;
+    }
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        const gz_fund_guard_t *g = &f->guard[i];
+        if (!g->used || memcmp(g->scope, scope, 32) != 0 || memcmp(g->funding.txid, txid, 32) != 0) continue;
+        found = 1;
+        out->guard = g->state;
+        if (g->depth) out->needed = g->depth;
+        if (g->conf_known) {
+            out->seen = 1;
+            out->conf_height = g->conf ? g->conf_height : 0;
+        }
+        break;
+    }
+    return found;
 }

@@ -42,8 +42,10 @@
 #include "executor.h"
 #include "diag_chain.h"
 #include "diag_exec.h"
+#include "executor_step.h"
 #include "diag_file.h"
 #include "diag_wallet.h"
+#include "test_work.h"
 #include "diag_prog.h"
 #include "gazpacho/exit_bundle.h"
 #include "gazpacho/node_lock.h"
@@ -57,6 +59,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "faults.h"
 #endif
 #include "chanport.h"
+#include "disc.h"
 
 
 /* ---- ports -------------------------------------------------------------- */
@@ -561,6 +564,9 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         return;
     }
     t0 = gzpd_us();
+#ifdef GZP_TEST_BUILD
+    uint64_t ov_t0 = gzp_test_ns(); /* DG-T6: the append with its syncs and hooks */
+#endif
     gzpf_summary_begin(); /* the append's file calls: one file.summary (B18) */
     if (ex->store.ops->append(ex->store.ctx, a->u.save.batch, a->u.save.records, a->u.save.n_records) != 0) {
         gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(&ex->dg, a, 0, gzpd_us() - t0));
@@ -589,8 +595,12 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
     }
     gzpf_summary_end(GZPF_WITHIN_BATCH, gzpd_batch(&ex->dg, a, 1, gzpd_us() - t0)); /* B14 */
 #ifdef GZP_TEST_BUILD
-    ex->ov_saves++;
-    ex->ov_save_us += gzpd_us() - t0; /* DG-T6: the append, its sync and its hooks */
+    {
+        uint64_t dt = gzp_test_ns() - ov_t0;
+        ex->ov_saves++;
+        ex->ov_save_ns += dt;
+        gzp_test_dur_add(GZP_TD_SAVE, dt);
+    }
 #endif
     ex->saves++;
     /* The member's penalty file (SL2-D1, storage 8.7.4 rule 1): each S3
@@ -620,6 +630,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
             continue;
         }
         keys_note_record(ex, r, 1);
+        if (ex->api) gzp_api_journal_record(ex->api, r, 1);   /* factories and the words check (factories.h) */
         if (r->type == GZ_RECORD_ACTIVITY) {   /* durable with its act: listed from now (activity.h) */
             activity_note(ex, r, a->u.save.batch.sequence, 1);
             continue;
@@ -1018,9 +1029,9 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
         gate = keys_command_gate(ex, ev->u.user.bytes.data, ev->u.user.bytes.len, gscope);
     gz_action_list_reset(&ex->list);
 #ifdef GZP_TEST_BUILD
-    uint64_t ov_t0 = gzpd_us(); /* DG-T6: the step with its hooks */
+    uint64_t ov_t0 = gzp_test_ns(); /* DG-T6: the step with its hooks */
 #endif
-    gzpd_step_begin(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
+    gzp_exec_step_open(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
     st = gz_node_handle(ex->node, ev, &ex->list);
     ex->delivered++;
 #ifdef GZP_TEST_BUILD
@@ -1042,10 +1053,14 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
         }
     }
 #endif
-    gzpd_step_end(&ex->dg, st, &ex->list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(ex->node) : 0));
+    gzp_exec_step_close(&ex->dg, ex->node, st, &ex->list, gate);
 #ifdef GZP_TEST_BUILD
-    ex->ov_steps++;
-    ex->ov_step_us += gzpd_us() - ov_t0;
+    {
+        uint64_t dt = gzp_test_ns() - ov_t0;
+        ex->ov_steps++;
+        ex->ov_step_ns += dt;
+        gzp_test_dur_add(GZP_TD_STEP, dt);
+    }
 #endif
     ex->dg.root = (gzd_ref_t){0, 0};
     if (ev->kind == GZ_EVENT_USER_COMMAND) gzpc_note_command_step(ex->dg.step); /* B19: its api.request's cause */
@@ -1334,6 +1349,10 @@ static void test_line(gzp_exec_t *ex, char *line)
         return;
     }
     a3 = strtok(NULL, " ");
+    if (!strncmp(w, "disc-", 5)) {   /* discovery's test hook (disc.h) */
+        gzp_disc_test_line(ex->disc, w, a1, a2);
+        return;
+    }
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
@@ -1494,10 +1513,12 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
     ex->store.ops->rewind(ex->store.ctx);
     /* The activity list is rebuilt from the journal, as the node rebuilds its keys (activity.h). */
     if (ex->api) gzp_api_activity_reset(ex->api);
+    if (ex->api) gzp_api_journal_reset(ex->api);
     while (ex->store.ops->next(ex->store.ctx, &sb))
         for (i = 0; i < sb.n_records; i++) {
             gz_bytes_t v;
             if (sb.records[i].type == GZ_RECORD_ACTIVITY) activity_note(ex, &sb.records[i], sb.id.sequence, 0);
+            if (ex->api) gzp_api_journal_record(ex->api, &sb.records[i], 0);
             keys_note_record(ex, &sb.records[i], 0);
             if (sb.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(sb.records[i].bytes, 2, &v) == 1 &&
                 v.len == 4) {
@@ -2102,6 +2123,7 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
     if (n_api || t >= 0) timeout = min_timeout(timeout, t);
     nfds += n_api;
     if (ex->api) timeout = min_timeout(timeout, gzp_il_timeout(ex->api));
+    if (ex->disc) timeout = min_timeout(timeout, gzp_disc_timeout(ex->disc));
     if (until_ms) {
         timeout = min_timeout(timeout, until_ms > now ? (int)(until_ms - now) : 0);
     } else {
@@ -2121,6 +2143,10 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
     now = gzp_mono_ms();
     gzp_net_dispatch(ex->net, fds + 2, n_net, now);
     if (ex->api) gzp_api_dispatch(ex->api, fds + api_at, n_api);
+    if (ex->disc && !until_ms) {   /* discovery (disc.h): the tip, then its turn */
+        if (ex->chain->active && ex->chain->have_tip) gzp_disc_tip(ex->disc, ex->chain->tip.height);
+        gzp_disc_turn(ex->disc, ex->api ? &ex->api->view : NULL, gzp_disc_api_changed, ex->api);
+    }
     /* A lock stops the node (unlock.h; local-api.md 4.7): this incarnation ends. */
     if (ex->api && gzp_api_lock_pending(ex->api)) return GZP_RUN_LOCKED;
     /* The idle lock (local-api.md 4.10): its check, in this turn, with no
@@ -2186,6 +2212,8 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
         if (!ex->fatal) gzp_fault_chain(ex->chain, ex->opt, &ev);   /* a new tip may send a held funding */
 #endif
     }
+    /* What the chain told the node may move a factory's confirmations: its event, when it changed (10.2) */
+    if (i && !ex->fatal && ex->api) gzp_api_factories_tip(ex->api);
     return ex->fatal ? GZP_RUN_RESTART : -1;
 }
 
@@ -2425,9 +2453,44 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     uint64_t syncs, sync_us;
     gzp_store_test_sync_time(&syncs, &sync_us);
     gzp_log("diag-overhead steps=%llu step_us=%llu saves=%llu save_us=%llu syncs=%llu sync_us=%llu entries=%llu",
-            (unsigned long long)ex->ov_steps, (unsigned long long)ex->ov_step_us, (unsigned long long)ex->ov_saves,
-            (unsigned long long)ex->ov_save_us, (unsigned long long)syncs, (unsigned long long)sync_us,
-            (unsigned long long)gzd_test_made());
+            (unsigned long long)ex->ov_steps, (unsigned long long)(ex->ov_step_ns / 1000),
+            (unsigned long long)ex->ov_saves, (unsigned long long)(ex->ov_save_ns / 1000), (unsigned long long)syncs,
+            (unsigned long long)sync_us, (unsigned long long)gzd_test_made());
+    /* DG-T6a: per-process quantiles (ns) of each duration, robust to the
+     * scheduler's preemptions, and the deterministic guard's counts: hook
+     * scopes entered, and the work counted inside them with the mode off. */
+    {
+        /* The steps' total cost a rare expensive step cannot hide from: the
+         * mean of every step under 40 times the median (a step preempted for
+         * a scheduler slice, milliseconds, is left out; a step a hook made
+         * twenty times dearer counts in full), and the process's CPU time
+         * (user and system, every thread) from its first step. */
+        uint64_t q50 = gzp_test_dur_quantile(GZP_TD_STEP, 0.5), over = 0;
+        uint64_t cm = gzp_test_dur_mean_below(GZP_TD_STEP, 40 * q50, &over);
+        gzp_log("diag-quantiles step_n=%llu step_q50=%llu step_cm40=%llu step_over40=%llu cpu_us=%llu save_n=%llu "
+                "save_q50=%llu sync_n=%llu sync_q50=%llu",
+                (unsigned long long)gzp_test_dur_count(GZP_TD_STEP), (unsigned long long)q50, (unsigned long long)cm,
+                (unsigned long long)over, (unsigned long long)(gzp_test_cpu_ns() / 1000),
+                (unsigned long long)gzp_test_dur_count(GZP_TD_SAVE),
+                (unsigned long long)gzp_test_dur_quantile(GZP_TD_SAVE, 0.5),
+                (unsigned long long)gzp_test_dur_count(GZP_TD_SYNC),
+                (unsigned long long)gzp_test_dur_quantile(GZP_TD_SYNC, 0.5));
+        /* DG-T6a times nothing under a sanitizer or valgrind: the build says
+         * which it is (compile-time macros, and valgrind's client request). */
+        gzp_log("diag-build checker=%s", gzp_test_checker());
+        /* DG-T6a's code placements: where the code both builds share sits
+         * in its page (the node's entry point; the load address is page
+         * aligned), so the test can check that the offset between the two
+         * builds' shared code moves from placement to placement. */
+        gzp_log("diag-layout node=%llu", (unsigned long long)((uintptr_t)&gz_node_handle % 4096u));
+    }
+    gzp_log("diag-off-work scopes=%llu log=%llu hash=%llu alloc=%llu syscall=%llu both_log=%llu both_hash=%llu "
+            "both_alloc=%llu both_syscall=%llu first=%s first_both=%s",
+            (unsigned long long)gzp_test_scopes(), (unsigned long long)gzp_test_off_work(GZP_TW_LOG),
+            (unsigned long long)gzp_test_off_work(GZP_TW_HASH), (unsigned long long)gzp_test_off_work(GZP_TW_ALLOC),
+            (unsigned long long)gzp_test_off_work(GZP_TW_SYSCALL), (unsigned long long)gzp_test_both_work(GZP_TW_LOG),
+            (unsigned long long)gzp_test_both_work(GZP_TW_HASH), (unsigned long long)gzp_test_both_work(GZP_TW_ALLOC),
+            (unsigned long long)gzp_test_both_work(GZP_TW_SYSCALL), gzp_test_off_first(), gzp_test_both_first());
 #endif
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;

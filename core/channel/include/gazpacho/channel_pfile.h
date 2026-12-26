@@ -36,7 +36,8 @@ typedef enum {
     GZ_CHPF_OK = 0,
     GZ_CHPF_E_ARG,     /* bad arguments, or an entry that is not one commitment's penalties */
     GZ_CHPF_E_SPACE,   /* the output buffer is too small */
-    GZ_CHPF_E_FORMAT   /* not a well-formed entry, or a penalty whose bytes are not the one it names */
+    GZ_CHPF_E_FORMAT,  /* not a well-formed entry, or a penalty whose bytes are not the one it names */
+    GZ_CHPF_E_FAMILY   /* spec/safety-rule.md 3b: the register this build compiled does not admit AX-1, the penalties */
 } gz_chpf_err_t;
 
 typedef struct {

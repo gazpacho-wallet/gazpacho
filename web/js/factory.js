@@ -5,7 +5,10 @@
    host's recovery (15.6) and the member's leaving alone (16.3) as cards here;
    their previews are gz.screens.recover and gz.screens.leave (exits.js).
    Calls: GET /factories, GET /factories/{id}, GET /factories/{id}/dates.
-   A member's live factory shows its exit cost (OD-16 (b); exit_cost). */
+   A member's live factory shows its exit cost (OD-16 (b); exit_cost).
+   The screen redraws on every factory and chain event (10.2), so the
+   confirmations count up without "Check again"; the lobby it came from is
+   linked (lobby_id). */
 (function () {
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
@@ -19,8 +22,17 @@
       list.appendChild(h("li", {}, "Your place at level " + u.number(p.level) + ": branch " + u.number(p.index + 1) + " of " + u.number(p.of) + ", with " + u.count(p.members_below, "member", "members") + " below it."));
     });
     if (hv) list.appendChild(h("li", {}, "The whole tree has " + u.count(hv.leaves, "leaf", "leaves") + " for " + u.count(hv.members, "member", "members") + "."));
-    return h("section", { class: "card" }, h("h2", {}, "The tree"),
-      h("p", {}, "The factory's coins are shared through a tree of transactions that every member signed. Depth " + u.number(t.depth) + "; " + (t.leaf === "one_member" ? "one member at each leaf." : String(t.leaf) + ".")),
+    var depth = typeof t.depth === "number" ? t.depth : hv ? hv.depth : null;
+    if (!(t.levels || []).length && hv) {
+      (hv.levels || []).forEach(function (lv, i) {
+        list.appendChild(h("li", {}, "Level " + (i + 1) + ": each branch splits in " + u.number(lv.width) + "."));
+      });
+    }
+    if (f.role !== "host" && f.tree && !(t.path || []).length) list.appendChild(h("li", { class: "mute" }, "Your place in it is not known yet."));
+    if (!f.tree && !hv) return h("section", { class: "card", id: "factory-tree" }, h("h2", {}, "The tree"),
+      h("p", { class: "mute" }, "The tree's shape shows once the factory's records are complete."));
+    return h("section", { class: "card", id: "factory-tree", "data-depth": depth, "data-path": (t.path || []).length }, h("h2", {}, "The tree"),
+      h("p", {}, "The factory's coins are shared through a tree of transactions that every member signed. Depth " + u.number(depth) + "; " + ((t.leaf || (hv && hv.leaf)) === "one_member" ? "one member at each leaf." : String(t.leaf) + ".")),
       list);
   }
 
@@ -92,8 +104,15 @@
     return out;
   }
 
+  /* The lobby that became this factory (16.1 lobby_id). */
+  function lobbyLine(f) {
+    if (!f.lobby_id) return null;
+    return h("p", { id: "factory-lobby" }, "From the lobby ", h("a", { href: (f.role === "host" ? "#/host/lobby/" : "#/lobby/") + f.lobby_id }, u.quoted(f.name)),
+      f.role === "host" ? ", which you hosted." : ", which you joined.");
+  }
+
   gz.screens.factory = {
-    title: "Factory", nav: "factories", topics: ["factory", "status", "activity"],
+    title: "Factory", nav: "factories", topics: ["factory", "status", "activity", "chain"],
     render: function (params) {
       var id = params[0];
       return Promise.all([api.get("/factories/" + id), api.get("/factories/" + id + "/dates")]).then(function (r) {
@@ -103,7 +122,8 @@
           h("p", { class: "crumb" }, h("a", { href: "#/" }, "Home"), " › ", h("a", { href: "#/factories" }, "Factories")),
           h("h1", {}, u.quoted(f.name)),
           h("p", {}, ui.pill(W.known(W.factoryStates, f.state), live ? "green" : "gold"), " ", f.role === "host" ? ui.pill("You host", "gold") : ui.pill("Member", "grey"),
-            " ", u.count(f.members, "member", "members")),
+            typeof f.members === "number" ? " " + u.count(f.members, "member", "members") : ""),
+          lobbyLine(f),
           headline(f), trouble(f),
           f.role === "host" ? gz.exits.recoveryCard(f) : null,
           f.exit_progress ? gz.exits.leaveCard(f.id, f.exit_progress) : null,
@@ -111,16 +131,18 @@
           exitCostCard(f),
           h("section", { class: "card", id: "factory-dates" }, h("h2", {}, "Dates"), dates.length ? ui.dates(dates) : h("p", { class: "mute" }, "No dates."),
             doubt ? h("p", { class: "small" }, "Dates are worked out from the clock while the servers disagree, so they may come early, never late.") : null),
-          h("section", { class: "card", id: "factory-funding" }, h("h2", {}, "Funding"), ui.facts([
+          h("section", { class: "card", id: "factory-funding", "data-confirmations": typeof fu.confirmations === "number" ? fu.confirmations : "", "data-needed": typeof fu.needed === "number" ? fu.needed : "" },
+            h("h2", {}, "Funding"), ui.facts([
             ["Amount", u.sats(fu.amount_sat), f.role === "host" ? "Your coins: you funded this factory." : "The host's coins. Members bring none."],
             ["State", W.known(W.funding, fu.state)],
-            ["Confirmations", u.number(fu.confirmations) + " of " + u.number(fu.needed)],
+            ["Confirmations", typeof fu.confirmations === "number" ? u.number(fu.confirmations) + " of " + u.number(fu.needed) + (fu.confirmations >= fu.needed ? " needed" : "")
+              : "not seen yet since the app started; the chain servers are asked again"],
             ["Transaction", u.shortHex(fu.txid)]
           ])),
           tree(f),
           h("section", { class: "card" }, h("h2", {}, "Host"), ui.facts([
             ["Host", u.quoted(f.host && f.host.alias)],
-            ["Link", f.host && f.host.link === "connected" ? "Connected" : f.host ? String(f.host.link) : "unknown"]
+            ["Link", f.host && f.host.link === "connected" ? "Connected" : f.host && f.host.link ? String(f.host.link) : "not followed here yet"]
           ])),
           ui.terms(f.terms, "Terms of this factory"),
           f.saved_copy_activity_id ? h("p", {}, h("a", { href: "#/activity/" + f.saved_copy_activity_id }, "The terms as they were when you joined (a saved copy that never changes)")) : null);
@@ -139,11 +161,12 @@
       h("div", { class: "t" }, d ? W.when(d) + " · " + W.known(W.dateKinds, d.kind) + ". " : "",
         f.state === "ended" && typeof f.ended_at === "number" ? "Ended " + u.day(f.ended_at, true) + ". " : "",
         f.state === "abandoned" ? (f.still_watched ? "Never funded; still watched. " : "Never funded; no longer watched. ") : "",
-        u.count(f.members, "member", "members") + "."));
+        typeof f.members === "number" ? u.count(f.members, "member", "members") + ". " : "",
+        f.funding && typeof f.funding.confirmations === "number" ? u.count(f.funding.confirmations, "confirmation", "confirmations") + "." : ""));
   }
 
   gz.screens.factories = {
-    title: "Factories", nav: "factories", topics: ["factory", "status"],
+    title: "Factories", nav: "factories", topics: ["factory", "status", "chain"],
     render: function () {
       return api.get("/factories").then(function (page) {
         var now = h("ul", { class: "log", id: "factories-now" }), past = h("ul", { class: "log", id: "factories-past" });

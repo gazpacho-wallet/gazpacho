@@ -264,6 +264,7 @@ def test_tiny_specs():
         "signing_golden": [b + "test_signing", "golden"],                     # named in ARGS: its own args
         "signing_golden_explained": [b + "test_signing", "golden"],           # not named: the tiny set
         "signing_port_errors_explained": [b + "test_signing_port", "errors"],
+        "signing_route_model_2_explained": [b + "test_signing_route", "model-2"],
         "signing_route_crashes_x": [b + "test_signing_route", "crashes"],
         "signing_g1_explained": [b + "test_signing", "g1"],                   # no tiny set: as registered
         "signing_wb": [b + "test_signing_wb"],
@@ -273,10 +274,18 @@ def test_tiny_specs():
     named = {s.partition("=")[0] for s in cv.ARGS}
     got = cv.tiny_specs(cmds, named)
     check(got == ["signing_golden_explained=golden tiny", "signing_port_errors_explained=errors tiny",
-                  "signing_route_crashes_x=crashes tiny"],
+                  "signing_route_crashes_x=crashes tiny", "signing_route_model_2_explained=model-2 tiny"],
           "ci-valgrind gives a full signing section its tiny set, and only those (%s)" % got)
-    check(all(("signing_%s=%s tiny" % (s, s)) in cv.ARGS for s in cv.TINY_SECTIONS),
+    # a section registered as its two halves (model, errors: CMakeLists.txt) has its halves' tiny sets instead
+    halves = {s.rsplit("-", 1)[0] for s in cv.TINY_SECTIONS if s.endswith(("-1", "-2"))}
+    check(all(("signing_%s=%s tiny" % (s.replace("-", "_"), s)) in cv.ARGS for s in cv.TINY_SECTIONS
+              if s not in halves),
           "every section of TINY_SECTIONS has a tiny set in ARGS for test_signing itself")
+    check(halves == {"model", "errors"} and all(("signing_%s_%s=%s-%s tiny" % (h, k, h, k)) in cv.ARGS
+                                                 for h in halves for k in "12"),
+          "the two split sections have a tiny set for each half (%s)" % sorted(halves))
+    check(not any(a.startswith(("signing_model=", "signing_errors=")) for a in cv.ARGS),
+          "no ARGS entry names a whole section that is registered as halves")
 
 
 def main():

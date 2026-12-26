@@ -110,6 +110,16 @@ typedef struct gz_el_hist {
 gz_el_list_result gz_el_parse_history(const char *s, const gz_json_tok *toks, size_t at,
                                       gz_el_hist *out, size_t cap, size_t *count);
 
+/* Most headers one blockchain.block.headers reply may hold (the protocol's
+ * chunk is 2016). */
+#define GZ_EL_HEADERS_MAX 2016u
+
+/* blockchain.block.headers: {"count":N,"max":M,"hex":"..."} (protocol 1.4,
+ * the N headers one after another) or {"count":N,"max":M,"headers":[...]}
+ * (protocol 1.6). Exactly those keys. TOO_MANY if N > cap. */
+gz_el_list_result gz_el_parse_headers(const char *s, const gz_json_tok *toks, size_t at,
+                                      uint8_t (*out)[GZ_HEADER_LEN], size_t cap, size_t *count);
+
 /* The script status the protocol defines for a history: SHA-256 of the
  * concatenated "txid:height:" of every entry, in order. */
 void gz_el_history_status(const gz_el_hist *h, size_t n, uint8_t out[GZ_HASH_LEN]);
