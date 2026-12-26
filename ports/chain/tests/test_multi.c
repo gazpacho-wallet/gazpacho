@@ -1442,7 +1442,6 @@ static void test_one_down_of_two(test_state *T) {
   const gz_multi_report *rep = gz_multi_last_report(&x.multi);
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK); /* both known to be on signet */
   x.fake[1].down = true;
-
   CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
   CHECK(tip.height == 0);
   CHECK(rep->answers[0].result == GZ_CHAIN_OK && rep->answers[0].u.tip.height == TIP_HEIGHT);
@@ -1478,6 +1477,600 @@ static void test_one_down_of_two(test_state *T) {
   x.fake[1].down = true;
   CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
   CHECK(gz_multi_last_report(&x.multi)->answers[1].result == GZ_CHAIN_UNREACHABLE);
+  mfx_close(&x);
+}
+
+/* ---- an absent source (D-chainwire-3) ---- */
+
+/* A server that forwards to a real backend but, while `pruned`, answers
+ * GZ_CHAIN_NEEDS_OTHER_SOURCE to everything about old data (as a pruned own
+ * node does below its prune height), and while `lies_conf`, reports TX_A
+ * confirmed in another block. */
+typedef struct pruned_fx {
+  gz_chain inner;
+  bool pruned, lies_conf;
+} pruned_fx;
+static gz_chain_result pf_tip(void *c, gz_chain_tip *o) { return gz_chain_tip_get(&((pruned_fx *)c)->inner, o); }
+static gz_chain_result pf_hash(void *c, uint32_t h, uint8_t o[GZ_HASH_LEN]) {
+  return gz_chain_block_hash(&((pruned_fx *)c)->inner, h, o);
+}
+static gz_chain_result pf_header(void *c, uint32_t h, uint8_t o[GZ_HEADER_LEN]) {
+  return gz_chain_block_header(&((pruned_fx *)c)->inner, h, o);
+}
+static gz_chain_result pf_summary(void *c, uint32_t h, gz_block_summary *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_block_summary(&f->inner, h, o);
+}
+static gz_chain_result pf_status(void *c, const uint8_t t[GZ_HASH_LEN], gz_tx_status *o) {
+  pruned_fx *f = c;
+  if (f->pruned) return GZ_CHAIN_NEEDS_OTHER_SOURCE;
+  gz_chain_result r = gz_chain_tx_status(&f->inner, t, o);
+  if (r == GZ_CHAIN_OK && f->lies_conf && o->state == GZ_TX_CONFIRMED) o->block_hash[0] ^= 1;
+  return r;
+}
+static gz_chain_result pf_outputs(void *c, const uint8_t *s, size_t l, gz_chain_output *o, size_t cap, size_t *n,
+                                  bool *d) {
+  return gz_chain_script_outputs(&((pruned_fx *)c)->inner, s, l, o, cap, n, d);
+}
+static gz_chain_result pf_outspend(void *c, const uint8_t t[GZ_HASH_LEN], uint32_t v, gz_outspend *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_outspend(&f->inner, t, v, o);
+}
+static gz_chain_result pf_raw(void *c, const uint8_t t[GZ_HASH_LEN], uint8_t *b, size_t cap, size_t *len) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_raw_tx(&f->inner, t, b, cap, len);
+}
+static gz_chain_result pf_proof(void *c, const uint8_t t[GZ_HASH_LEN], gz_merkle_proof *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_merkle_proof(&f->inner, t, o);
+}
+static gz_chain_result pf_bcast(void *c, const uint8_t *r, size_t l, gz_broadcast_result *o) {
+  return gz_chain_broadcast(&((pruned_fx *)c)->inner, r, l, o);
+}
+static gz_chain_result pf_fees(void *c, gz_fee_estimates *o) {
+  pruned_fx *f = c;
+  return f->pruned ? GZ_CHAIN_NEEDS_OTHER_SOURCE : gz_chain_fee_estimates(&f->inner, o);
+}
+static bool pf_describe(void *c, gz_chain_info *o) { return gz_chain_describe(&((pruned_fx *)c)->inner, o); }
+static void pf_destroy(void *c) { (void)c; }
+static const gz_chain_ops PF_OPS = {.tip = pf_tip, .block_hash = pf_hash, .block_header = pf_header,
+                                    .block_summary = pf_summary, .tx_status = pf_status,
+                                    .script_outputs = pf_outputs, .outspend = pf_outspend, .raw_tx = pf_raw,
+                                    .merkle_proof = pf_proof, .broadcast = pf_bcast, .fee_estimates = pf_fees,
+                                    .describe = pf_describe, .destroy = pf_destroy};
+
+/* The person's acceptance of one source, as the program gives it (D-chainwire-3, fix round 1). */
+static bool accept_flag;
+static size_t accept_seen_ops; /* calls of the callback */
+static uint32_t accept_seen_answering, accept_seen_absent, answered_seen;
+/* fix round 2: the acceptance names its case; 0 for either: any case (the earlier tests' flag) */
+static uint32_t accept_want_answering, accept_want_absent;
+static bool accept_cb(void *ctx, uint32_t answering, uint32_t absent) {
+  (void)ctx;
+  accept_seen_ops++;
+  accept_seen_answering = answering;
+  accept_seen_absent = absent;
+  if (accept_want_answering && (answering != accept_want_answering || absent != accept_want_absent)) return false;
+  return accept_flag;
+}
+static void answered_cb(void *ctx, uint32_t answering) {
+  (void)ctx;
+  answered_seen = answering;
+}
+
+/* The verifier, as the program gives it (fix round 3; the program's real one, a BIP 340 check, is tested in
+ * program_spendver): records what it was given; refuses the spender `verify_reject` (all zero: none) and
+ * everything when `verify_no`. */
+static size_t verify_calls;
+static bool verify_no;
+static uint8_t verify_reject[GZ_HASH_LEN];
+static uint64_t verify_seen_amount;
+static uint32_t verify_seen_vin;
+static uint8_t verify_seen_script[64];
+static size_t verify_seen_script_len;
+static bool verify_cb(void *ctx, const uint8_t *raw, size_t len, uint32_t vin, uint64_t amount, const uint8_t *script,
+                      size_t script_len) {
+  uint8_t id[GZ_HASH_LEN];
+  (void)ctx;
+  verify_calls++;
+  verify_seen_amount = amount;
+  verify_seen_vin = vin;
+  verify_seen_script_len = script_len < sizeof verify_seen_script ? script_len : sizeof verify_seen_script;
+  memcpy(verify_seen_script, script, verify_seen_script_len);
+  if (verify_no) return false;
+  return !(gz_txid_from_raw(raw, len, id) && memcmp(id, verify_reject, GZ_HASH_LEN) == 0);
+}
+static void verify_reset(void) {
+  verify_calls = 0;
+  verify_no = false;
+  memset(verify_reject, 0, sizeof verify_reject);
+  verify_seen_amount = 0;
+  verify_seen_script_len = 0;
+}
+
+/* Two servers, the second behind the pruned wrapper; `alone0`/`alone1`: what each may be believed for alone;
+ * `with_accept`: the acceptance callback set. */
+static void pfx_open2(mfx *x, pruned_fx *pf, uint8_t alone0, uint8_t alone1, bool with_accept) {
+  gz_multi_config mc;
+  gz_chain both[2];
+  mfx_open(x, 2);
+  gz_chain_destroy(&x->multi);
+  memset(pf, 0, sizeof *pf);
+  pf->inner = x->server[1];
+  both[0] = x->server[0];
+  both[1].ctx = pf;
+  both[1].ops = &PF_OPS;
+  gz_multi_config_default(&mc, GZ_NET_SIGNET);
+  mc.now_ms = test_clock;
+  mc.alone[0] = alone0;
+  mc.alone[1] = alone1;
+  if (with_accept) {
+    mc.accepted = accept_cb;
+    mc.answered = answered_cb;
+  }
+  mc.verify_spend = verify_cb;
+  verify_reset();
+  accept_flag = false;
+  accept_seen_ops = 0;
+  accept_seen_answering = accept_seen_absent = answered_seen = 0;
+  accept_want_answering = accept_want_absent = 0;
+  if (gz_multi_create(&mc, both, 2, &x->multi) != GZ_CHAIN_OK) exit(2);
+}
+#define pfx_open(x, pf) pfx_open2((x), (pf), GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_NOTHING, true)
+
+/* No automatic drop: with one operator absent, the other's word alone is never an answer, however long it has
+ * been gone, whatever it says (a lie included); the call says "needs another source" (waiting). */
+static void test_absent_source(test_state *T) {
+  mfx x;
+  pruned_fx pf;
+  ids k;
+  gz_chain_tip tip;
+  gz_tx_status st;
+  gz_outspend o;
+  gz_fee_estimates f;
+  gz_merkle_proof mp;
+  gz_chain_output outs[4];
+  uint8_t raw[1024], h[GZ_HASH_LEN];
+  size_t n;
+  ids_init(&k);
+
+  pfx_open(&x, &pf);
+  const gz_multi_report *rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  /* "needs another source" (a pruned node): waiting, never the other's word. Kills cw-absent-16. */
+  pf.pruned = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(st.state == GZ_TX_UNKNOWN && rep->waiting && !rep->quorum_lowered && !rep->proved_alone);
+  CHECK(rep->answers[1].result == GZ_CHAIN_NEEDS_OTHER_SOURCE && rep->answers[0].u.tx_status.state == GZ_TX_CONFIRMED);
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(!o.spent && rep->waiting);
+  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  /* fee estimates are opinions: the full quorum, no "waiting" either. Kills cw-fee-full-quorum. */
+  CHECK_RESULT(gz_chain_fee_estimates(&x.multi, &f), GZ_CHAIN_NO_QUORUM);
+  /* the tip, which the pruned node has, is compared as ever */
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->waiting && !rep->quorum_lowered);
+  /* a source that answers and contradicts is never absent: disagreement */
+  pf.pruned = false;
+  pf.lies_conf = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE);
+  CHECK(st.state == GZ_TX_UNKNOWN && !rep->waiting);
+
+  /* THE LIE WHILE THE OTHER IS DOWN (fix round 1, H1): server one unreachable, server two lies alone. Its invented
+   * confirmation is not an answer, now or a day later: no automatic drop. Kills cw-no-drop, cw-waiting-16. */
+  x.fake[0].down = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(st.state == GZ_TX_UNKNOWN && rep->waiting && rep->answers[1].u.tx_status.state == GZ_TX_CONFIRMED);
+  clock_now_ms += 86400000u;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(st.state == GZ_TX_UNKNOWN && !rep->quorum_lowered);
+  pf.lies_conf = false;
+  /* it hides a spend ("unspent"): not an answer (an exit step, a payout, a tower's watch) */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && rep->waiting && !rep->answers[1].u.outspend.spent);
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_A "/outspend/0", 200, "tx_a_outspend_0.json");
+  /* its true answers alone are no answer either: the tip (the deadline clock), a block, a spend, a list, a
+   * transaction's bytes, a proof, a "not found" */
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
+  CHECK(tip.height == 0 && rep->waiting);
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329438, h), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent);
+  CHECK_RESULT(gz_chain_script_outputs(&x.multi, k.script, k.script_len, outs, 4, &n, NULL),
+               GZ_CHAIN_NO_QUORUM);
+  CHECK(n == 0);
+  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_merkle_proof(&x.multi, k.a, &mp), GZ_CHAIN_NO_QUORUM);
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329440, h), GZ_CHAIN_NO_QUORUM);
+
+  /* the person accepted one source (an authenticated call): its word stands, marked; the callback is told how
+   * many operators the set has. Kills cw-accept, cw-lowered-mark. */
+  accept_flag = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && rep->quorum_lowered && !rep->waiting && accept_seen_ops != 0);
+  /* told exactly who answered (server two) and who was absent (server one). Kills cw-accept-masks, cw-gone-mask. */
+  CHECK(accept_seen_answering == 2u && accept_seen_absent == 1u);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(tip.height == TIP_HEIGHT && rep->quorum_lowered);
+  CHECK_RESULT(gz_chain_fee_estimates(&x.multi, &f), GZ_CHAIN_NO_QUORUM); /* still the full quorum */
+  /* the acceptance withdrawn (the source back, the program clears it): waiting again */
+  accept_flag = false;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting);
+  /* back: compared as ever, nothing marked */
+  x.fake[0].down = false;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->quorum_lowered && !rep->waiting && !rep->proved_alone);
+  /* a full quorum tells who answered (the program ends an acceptance when the partner returns). Kills
+   * cw-answered-cb. */
+  CHECK(answered_seen == 3u);
+  /* both absent: never an answer from nobody, accepted or not */
+  accept_flag = true;
+  x.fake[0].down = true;
+  x.fake[1].down = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_UNREACHABLE);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(!rep->waiting && !rep->quorum_lowered);
+  mfx_close(&x);
+
+  /* a malformed reply is not absence: no quorum, not "waiting", and an acceptance does not cover it.
+   * Kills cw-answering-counts. */
+  pfx_open(&x, &pf);
+  rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  accept_flag = true;
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/status", 200, "{\"confirmed\":tru");
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->answers[1].result == GZ_CHAIN_MALFORMED && !rep->quorum_lowered && !rep->waiting);
+  mfx_close(&x);
+
+  /* no callback set: never accepted */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_NOTHING, false);
+  rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  accept_flag = true;
+  x.fake[0].down = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting && !rep->quorum_lowered);
+  mfx_close(&x);
+}
+
+/* Fix round 2, High A: an acceptance names ONE source and ONE absent partner. Server one (A) goes away; the
+ * person accepts server two (B) alone. Then B goes down as A returns: the callback is told the opposite case, the
+ * program's record refuses it, and A alone is never believed (absences and confirmations included). Both up: the
+ * full quorum, and `answered` names the partner (the program ends the acceptance). */
+static void test_acceptance_bound(test_state *T) {
+  mfx x;
+  pruned_fx pf;
+  ids k;
+  gz_chain_tip tip;
+  gz_tx_status st;
+  gz_outspend o;
+  ids_init(&k);
+  pfx_open(&x, &pf);
+  const gz_multi_report *rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  /* A down, B alone accepted (B answering = bit 1, A absent = bit 0) */
+  x.fake[0].down = true;
+  accept_flag = true;
+  accept_want_answering = 2u;
+  accept_want_absent = 1u;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && rep->quorum_lowered);
+  /* B down, A back, A lies (a confirmation, then "unspent"): told the opposite case, refused, waiting */
+  x.fake[0].down = false;
+  x.fake[1].down = true;
+  fake_set(&x.fake[0], false, B0 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && rep->waiting && !rep->quorum_lowered);
+  CHECK(accept_seen_answering == 1u && accept_seen_absent == 2u);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
+  CHECK(tip.height == 0 && rep->waiting);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(st.state == GZ_TX_UNKNOWN && rep->waiting);
+  /* both up: the full quorum; `answered` names both (the partner is back) */
+  x.fake[1].down = false;
+  answered_seen = 0;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(answered_seen == 3u && !rep->quorum_lowered);
+  mfx_close(&x);
+}
+
+static void to_hex(const uint8_t *b, size_t n, char *out) {
+  static const char d[] = "0123456789abcdef";
+  for (size_t i = 0; i < n; i++) {
+    out[2 * i] = d[b[i] >> 4];
+    out[2 * i + 1] = d[b[i] & 15];
+  }
+  out[2 * n] = 0;
+}
+
+/* The witness-less form of a segwit transaction (the same txid, nothing that authorises its inputs). */
+static size_t strip_witness(const uint8_t *raw, size_t len, uint8_t *out) {
+  /* one input, an empty scriptSig, three outputs: copy all but the marker, the flag and the witness */
+  size_t off = 6, start;
+  memcpy(out, raw, 4);
+  start = off;
+  off += 1 + 36 + 1 + 4; /* count, outpoint, empty scriptSig, sequence */
+  size_t n_out = raw[off++];
+  for (size_t i = 0; i < n_out; i++) off += 8 + 1 + raw[off + 8];
+  memcpy(out + 4, raw + start, off - start);
+  memcpy(out + 4 + (off - start), raw + len - 4, 4);
+  return 4 + (off - start) + 4;
+}
+
+/* A minimal segwit transaction: one input prev:vout with `items` witness items, one output paying `spk`. */
+static size_t build_tx(uint8_t *o, const uint8_t prev[GZ_HASH_LEN], uint32_t vout, const uint8_t *spk,
+                       size_t spk_len, const uint8_t *const *items, const size_t *item_len, size_t items_n) {
+  size_t p = 0;
+  o[p++] = 2; o[p++] = 0; o[p++] = 0; o[p++] = 0;
+  o[p++] = 0; o[p++] = 1; /* marker, flag */
+  o[p++] = 1;
+  memcpy(o + p, prev, GZ_HASH_LEN); p += GZ_HASH_LEN;
+  o[p++] = (uint8_t)vout; o[p++] = (uint8_t)(vout >> 8); o[p++] = 0; o[p++] = 0;
+  o[p++] = 0;                             /* empty scriptSig */
+  o[p++] = 0xff; o[p++] = 0xff; o[p++] = 0xff; o[p++] = 0xff;
+  o[p++] = 1;
+  memset(o + p, 0, 8); o[p] = 0x10; p += 8;
+  o[p++] = (uint8_t)spk_len;
+  memcpy(o + p, spk, spk_len); p += spk_len;
+  o[p++] = (uint8_t)items_n;
+  for (size_t i = 0; i < items_n; i++) {
+    o[p++] = (uint8_t)item_len[i];
+    memcpy(o + p, items[i], item_len[i]); p += item_len[i];
+  }
+  memset(o + p, 0, 4); p += 4;
+  return p;
+}
+
+/* Display order (reversed) hex of a txid, for the fake server's paths. */
+static void txid_hex(const uint8_t id[GZ_HASH_LEN], char out[2 * GZ_HASH_LEN + 1]) {
+  uint8_t r[GZ_HASH_LEN];
+  for (size_t i = 0; i < GZ_HASH_LEN; i++) r[i] = id[GZ_HASH_LEN - 1 - i];
+  to_hex(r, GZ_HASH_LEN, out);
+}
+
+/* Fix round 3 (High, Medium; D-chainwire-17, -18): a spend ONE source reports is reported in seen[] only once
+ * its bytes and the spent transaction's (both fetched from that source) are the ones named and the verifier
+ * accepts its signature against the spent output's real amount and script; never as `spent`. A source that
+ * withholds either transaction, or a spender the verifier refuses, gives nothing; with no verifier nothing is
+ * ever reported. Every distinct verified spender is kept: a liar's refused spender never takes the place of an
+ * honest server's. */
+static void test_lone_spender(test_state *T) {
+  mfx x;
+  pruned_fx pf;
+  ids k;
+  gz_outspend o;
+  uint8_t raw[1024], bare[1024], prev[1024];
+  char hex[2100], fhex[2 * GZ_HASH_LEN + 1];
+  size_t n, nb, np;
+  ids_init(&k);
+  n = load_raw("tx_spender_hex.txt", raw, sizeof raw);
+  np = load_raw("tx_a_hex.txt", prev, sizeof prev);
+  verify_reset();
+
+  /* the direct checks. Kills cw-seen-hash, cw-seen-input, cw-seen-prev-hash, cw-seen-null-verify, cw-seen-verify. */
+  CHECK(gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 0, prev, np, verify_cb, NULL));
+  CHECK(verify_calls == 1 && verify_seen_vin == 0 && verify_seen_script_len == 22 && verify_seen_script[0] == 0x00 &&
+        verify_seen_script[1] == 0x14 && verify_seen_amount != 0); /* TX_A's output 0, a P2WPKH */
+  verify_calls = 0;
+  CHECK(!gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 0, NULL, 0, verify_cb, NULL)); /* prev withheld */
+  CHECK(!gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 0, prev, np, NULL, NULL));     /* no verifier */
+  CHECK(!gz_multi_spender_checks(raw, n, k.b, 0, k.a, 0, prev, np, verify_cb, NULL));      /* named another txid */
+  CHECK(!gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 1, prev, np, verify_cb, NULL)); /* another output */
+  CHECK(!gz_multi_spender_checks(raw, n, k.spender, 0, k.b, 0, prev, np, verify_cb, NULL)); /* another tx's output */
+  CHECK(!gz_multi_spender_checks(raw, n, k.spender, 1, k.a, 0, prev, np, verify_cb, NULL)); /* no input 1 */
+  CHECK(!gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 0, raw, n, verify_cb, NULL));   /* "spent tx" not TX_A */
+  CHECK(verify_calls == 0); /* none of those reached the verifier */
+  verify_no = true;          /* the verifier refuses the signature: nothing */
+  CHECK(!gz_multi_spender_checks(raw, n, k.spender, 0, k.a, 0, prev, np, verify_cb, NULL));
+  CHECK(verify_calls == 1);
+  verify_reset();
+  nb = strip_witness(raw, n, bare);
+  {
+    uint8_t id[GZ_HASH_LEN];
+    CHECK(gz_txid_from_raw(bare, nb, id) && memcmp(id, k.spender, GZ_HASH_LEN) == 0); /* the same txid */
+  }
+  {
+    /* the amount and script given are the spent output's own, read from the spent transaction. Kills
+     * cw-seen-amount. */
+    uint8_t tr[34] = {0x51, 0x20, 1, 2, 3}, fund[256], spend[256], fid[GZ_HASH_LEN], sid[GZ_HASH_LEN];
+    static const uint8_t sig[64] = {7};
+    size_t fl = build_tx(fund, k.none, 1, tr, sizeof tr, (const uint8_t *const[]){sig}, (size_t[]){64}, 1);
+    CHECK(gz_txid_from_raw(fund, fl, fid));
+    size_t sl = build_tx(spend, fid, 0, tr, sizeof tr, (const uint8_t *const[]){sig}, (size_t[]){64}, 1);
+    CHECK(gz_txid_from_raw(spend, sl, sid));
+    CHECK(gz_multi_spender_checks(spend, sl, sid, 0, fid, 0, fund, fl, verify_cb, NULL));
+    CHECK(verify_seen_amount == 0x10 && verify_seen_script_len == 34 && memcmp(verify_seen_script, tr, 34) == 0);
+    verify_reset();
+  }
+
+  /* through the comparing backend: server one down, server two shows TX_A:0 spent by TX_SPENDER */
+  pfx_open(&x, &pf);
+  const gz_multi_report *rep = gz_multi_last_report(&x.multi);
+  x.fake[0].down = true;
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_SPENDER "/hex", 200, "tx_spender_hex.txt");
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_A "/hex", 200, "tx_a_hex.txt");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && o.n_seen == 1 && memcmp(o.seen[0].txid, k.spender, GZ_HASH_LEN) == 0 && o.seen[0].vin == 0);
+  CHECK(rep->waiting && rep->n_seen == 1 && rep->seen_server[0] == 1);
+  /* the source withholds the spent transaction: nothing can be verified, nothing reported (the reviewers' bypass:
+   * the shape checks of round 2 were skipped then). */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/hex", 404, "Transaction not found");
+  verify_calls = 0;
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && o.n_seen == 0 && rep->n_seen == 0 && verify_calls == 0);
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_A "/hex", 200, "tx_a_hex.txt");
+  /* ... or the spender's own bytes */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_SPENDER "/hex", 404, "Transaction not found");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(o.n_seen == 0 && verify_calls == 0);
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_SPENDER "/hex", 200, "tx_spender_hex.txt");
+  /* the verifier refuses the signature (a made-up one): nothing */
+  verify_no = true;
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && o.n_seen == 0 && rep->n_seen == 0 && verify_calls == 1);
+  verify_reset();
+  /* a false report: the spender's bytes are another transaction's */
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_SPENDER "/hex", 200, "tx_b_hex.txt");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && o.n_seen == 0);
+  /* a false report: the same txid without a witness: the verifier is given it, refuses it in the real program
+   * (program_spendver); here the point is only that it is asked */
+  to_hex(bare, nb, hex);
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_SPENDER "/hex", 200, hex);
+  verify_no = true;
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(o.n_seen == 0);
+  verify_reset();
+  /* a false report: it names a spender that does not spend this output */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200,
+           "{\"spent\":true,\"txid\":\"" TX_B "\",\"vin\":0,\"status\":{\"confirmed\":false}}");
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_B "/hex", 200, "tx_b_hex.txt");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(o.n_seen == 0 && verify_calls == 0);
+  /* the lone server's spender in its mempool only: reported the same way (unconfirmed) */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200,
+           "{\"spent\":true,\"txid\":\"" TX_SPENDER "\",\"vin\":0,\"status\":{\"confirmed\":false}}");
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_SPENDER "/hex", 200, "tx_spender_hex.txt");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && o.n_seen == 1);
+  /* both up, server one says "unspent" (it hides the spend), server two shows it confirmed: a disagreement, as
+   * ever, and the verified spender beside it. Kills cw-seen-disagree. */
+  x.fake[0].down = false;
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_A "/outspend/0", 200, "tx_a_outspend_0.json");
+  fake_set(&x.fake[0], false, B0 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  gz_chain_result r = gz_chain_outspend(&x.multi, k.a, 0, &o);
+  CHECK(r == GZ_CHAIN_DISAGREE || r == GZ_CHAIN_LAG);
+  CHECK(!o.spent && o.n_seen == 1 && rep->seen_server[0] == 1);
+  /* THE MEDIUM: both up; server one (first in order) lies with a made-up spender F of TX_A:0 in its mempool, server
+   * two shows the real spender. F is refused by the verifier and takes no place: the real one is reported. With
+   * both verified (two signed double-spends) both are reported, each once. Kills cw-seen-liar-first, cw-seen-first,
+   * cw-seen-dup. */
+  {
+    uint8_t f[256], fid[GZ_HASH_LEN];
+    static const uint8_t junk[64] = {0x5a, 0x5a};
+    char url[200];
+    size_t fl = build_tx(f, k.a, 0, (const uint8_t[34]){0x51, 0x20, 1}, 34, (const uint8_t *const[]){junk},
+                         (size_t[]){64}, 1);
+    CHECK(gz_txid_from_raw(f, fl, fid));
+    txid_hex(fid, fhex);
+    to_hex(f, fl, hex);
+    snprintf(url, sizeof url, B0 "/tx/%s/hex", fhex);
+    fake_set(&x.fake[0], false, url, 200, hex);
+    fake_set_file(&x.fake[0], B0 "/tx/" TX_A "/hex", 200, "tx_a_hex.txt");
+    snprintf(url, sizeof url, "{\"spent\":true,\"txid\":\"%s\",\"vin\":0,\"status\":{\"confirmed\":false}}", fhex);
+    fake_set(&x.fake[0], false, B0 "/tx/" TX_A "/outspend/0", 200, url);
+    memcpy(verify_reject, fid, GZ_HASH_LEN);
+    verify_calls = 0;
+    r = gz_chain_outspend(&x.multi, k.a, 0, &o);
+    CHECK(r == GZ_CHAIN_DISAGREE || r == GZ_CHAIN_LAG);
+    CHECK(!o.spent && o.n_seen == 1 && memcmp(o.seen[0].txid, k.spender, GZ_HASH_LEN) == 0);
+    CHECK(rep->n_seen == 1 && rep->seen_server[0] == 1 && verify_calls == 2);
+    memset(verify_reject, 0, sizeof verify_reject);
+    r = gz_chain_outspend(&x.multi, k.a, 0, &o);
+    CHECK(!o.spent && o.n_seen == 2 && memcmp(o.seen[0].txid, fid, GZ_HASH_LEN) == 0 &&
+          memcmp(o.seen[1].txid, k.spender, GZ_HASH_LEN) == 0 && rep->seen_server[0] == 0 && rep->seen_server[1] == 1);
+    /* both servers name the same unconfirmed spender while differing otherwise: kept once */
+    fake_set(&x.fake[0], false, B0 "/tx/" TX_A "/outspend/0", 200,
+             "{\"spent\":true,\"txid\":\"" TX_SPENDER "\",\"vin\":0,\"status\":{\"confirmed\":false}}");
+    fake_set_file(&x.fake[0], B0 "/tx/" TX_SPENDER "/hex", 200, "tx_spender_hex.txt");
+    r = gz_chain_outspend(&x.multi, k.a, 0, &o);
+    CHECK(!o.spent && o.n_seen == 1 && memcmp(o.seen[0].txid, k.spender, GZ_HASH_LEN) == 0);
+  }
+  /* both agree it is unspent: nothing */
+  fake_set(&x.fake[0], false, B0 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
+  CHECK(!o.spent && o.n_seen == 0 && rep->n_seen == 0);
+  /* both agree on the spend: a settled answer, nothing beside it */
+  fake_set_file(&x.fake[0], B0 "/tx/" TX_A "/outspend/0", 200, "tx_a_outspend_0.json");
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_A "/outspend/0", 200, "tx_a_outspend_0.json");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
+  CHECK(o.spent && o.n_seen == 0);
+  mfx_close(&x);
+
+  /* no verifier configured (mfx_open sets none): a lone spender is never reported (cw-seen-noverify, not listed:
+   * the checks refuse a NULL verifier). */
+  mfx_open(&x, 2);
+  rep = gz_multi_last_report(&x.multi);
+  fake_set(&x.fake[0], false, B0 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200,
+           "{\"spent\":true,\"txid\":\"" TX_SPENDER "\",\"vin\":0,\"status\":{\"confirmed\":false}}");
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_SPENDER "/hex", 200, "tx_spender_hex.txt");
+  fake_set_file(&x.fake[1], B1 "/tx/" TX_A "/hex", 200, "tx_a_hex.txt");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
+  CHECK(!o.spent && o.unconfirmed_differs && o.n_seen == 0 && rep->n_seen == 0);
+  mfx_close(&x);
+}
+
+/* A server that may be believed alone for an inclusion (the person's own node, chain_multi.h `alone`): with the
+ * other operator absent, what it can stand behind stands, and no absence does. An Esplora or Electrum server
+ * (GZ_MULTI_ALONE_NOTHING) alone is believed for nothing. */
+static void test_alone_inclusion(test_state *T) {
+  mfx x;
+  pruned_fx pf;
+  ids k;
+  gz_chain_tip tip;
+  gz_tx_status st;
+  gz_outspend o;
+  gz_chain_output outs[4];
+  uint8_t raw[1024], h[GZ_HASH_LEN];
+  size_t n;
+  ids_init(&k);
+
+  /* server two (the wrapper) is the own node; server one goes away */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_INCLUSION, true);
+  const gz_multi_report *rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(!rep->proved_alone);
+  x.fake[0].down = true;
+  /* inclusions: the tip and its blocks, a confirmation, a confirmed spend, a transaction's bytes.
+   * Kills cw-alone-inclusion, cw-alone-mark. */
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  CHECK(tip.height == TIP_HEIGHT && rep->proved_alone && !rep->quorum_lowered && !rep->waiting);
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329438, h), GZ_CHAIN_OK);
+  CHECK(memcmp(h, k.h38, GZ_HASH_LEN) == 0 && rep->proved_alone);
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_OK);
+  CHECK(st.state == GZ_TX_CONFIRMED && st.height == 329438 && rep->proved_alone);
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_OK);
+  CHECK(o.spent && o.confirmed && rep->proved_alone);
+  CHECK_RESULT(gz_chain_raw_tx(&x.multi, k.a, raw, sizeof raw, &n), GZ_CHAIN_OK);
+  /* absences: "not found", "unspent", "not confirmed", a list. Kills cw-alone-absence, cw-claim-tx, cw-claim-spend. */
+  CHECK_RESULT(gz_chain_block_hash(&x.multi, 329440, h), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting && !rep->proved_alone);
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200, "{\"spent\":false}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM);
+  CHECK(!o.spent && rep->waiting);
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/outspend/0", 200,
+           "{\"spent\":true,\"txid\":\"" TX_SPENDER "\",\"vin\":0,\"status\":{\"confirmed\":false}}");
+  CHECK_RESULT(gz_chain_outspend(&x.multi, k.a, 0, &o), GZ_CHAIN_NO_QUORUM); /* unconfirmed */
+  fake_set(&x.fake[1], false, B1 "/tx/" TX_A "/status", 200, "{\"confirmed\":false}");
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NO_QUORUM);
+  CHECK(st.state == GZ_TX_UNKNOWN && rep->waiting);
+  CHECK_RESULT(gz_chain_script_outputs(&x.multi, k.script, k.script_len, outs, 4, &n, NULL),
+               GZ_CHAIN_NO_QUORUM);
+  mfx_close(&x);
+
+  /* the other way round: the own node goes away, the Esplora server alone is believed for nothing */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_NOTHING, GZ_MULTI_ALONE_INCLUSION, true);
+  rep = gz_multi_last_report(&x.multi);
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_OK);
+  pf.pruned = true; /* the node answers "needs another source" for old data */
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_NEEDS_OTHER_SOURCE);
+  CHECK(rep->waiting && !rep->proved_alone);
+  x.fake[1].down = true;
+  CHECK_RESULT(gz_chain_tip_get(&x.multi, &tip), GZ_CHAIN_NO_QUORUM);
+  CHECK(rep->waiting && !rep->proved_alone);
+  mfx_close(&x);
+
+  /* two answering, one of them not believed alone: compared as ever (both must agree) */
+  pfx_open2(&x, &pf, GZ_MULTI_ALONE_INCLUSION, GZ_MULTI_ALONE_NOTHING, true);
+  rep = gz_multi_last_report(&x.multi);
+  pf.lies_conf = true;
+  CHECK_RESULT(gz_chain_tx_status(&x.multi, k.a, &st), GZ_CHAIN_DISAGREE);
+  CHECK(!rep->proved_alone);
   mfx_close(&x);
 }
 
@@ -2015,6 +2608,10 @@ int main(void) {
   RUN(test_lying_server_invents_a_confirmation);
   RUN(test_invented_tip_does_not_raise_confirmations);
   RUN(test_one_down_of_two);
+  RUN(test_absent_source);
+  RUN(test_acceptance_bound);
+  RUN(test_lone_spender);
+  RUN(test_alone_inclusion);
   RUN(test_script_history_compared);
   RUN(test_one_down_of_three);
   RUN(test_three_servers_one_wrong);

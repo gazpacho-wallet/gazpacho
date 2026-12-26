@@ -1464,6 +1464,54 @@ static void test_wide_history_refused(void)
     gzp_wport_close(&w);
 }
 
+/* D-chainwire-2: a source that no longer has the data (a pruned node's GZ_CHAIN_NEEDS_OTHER_SOURCE) is no answer,
+ * never "never used" or "no coins": for a receive address's history, a change address's history in a wide read,
+ * and an address's outputs, nothing is published, the error says needs_other_source (never not_found), and the
+ * list is published once a source answers. Asked a hundred times, it is never settled by the refusal count that
+ * a REJECTED reaches after three. */
+static void test_needs_other_source(void)
+{
+    for (int k = 0; k < 3; k++) {
+        static gzp_wport_t w;
+        mark_store ms;
+        fake_chain f;
+        gz_chain view;
+        gzt_coin c, b;
+        gzp_wport_coins_t cl;
+        memset(&ms, 0, sizeof ms);
+        ms.wide = k == 1;
+        open_marked(&w, &ms);
+        w.gap = 1;
+        memset(&f, 0, sizeof f);
+        f.tip_before = f.tip_later = 110;
+        c = coin(&w, 0, 0, 500000, 0xd1);
+        fk_add(&f, &c, 100);
+        b = k == 1 ? coin(&w, 1, 0, 1, 0) : c;
+        if (k == 2) {
+            f.outputs_fails = 100;
+            f.fail_as = GZ_CHAIN_NEEDS_OTHER_SOURCE;
+        } else {
+            memcpy(f.hist_script, b.script, 34);
+            f.hist_as = GZ_CHAIN_NEEDS_OTHER_SOURCE;
+            f.hist_left = 100;
+        }
+        view.ctx = &f;
+        view.ops = &fk_ops;
+        for (int i = 0; i < 100; i++) CHECK(gzp_wport_scan_view(&w, &view) == 0);
+        CHECK(w.published == 0 && w.n_coins == 0);
+        gzp_wport_coins(&w, &cl);
+        CHECK(cl.state == GZP_COINS_SCANNING && cl.error && !strcmp(cl.error, "needs_other_source"));
+        CHECK(coins_json_has(&w, "\"error\":\"needs_other_source\"") && !coins_json_has(&w, "not_found"));
+        CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.n_coins == 1);   /* a source that answers: published */
+        gzp_wport_close(&w);
+    }
+    /* the coin list's words for every code: 16 has its own, and none but NOT_FOUND says not_found */
+#define GZT_NAME(code) CHECK(strcmp(gzp_wport_result_name(code), "not_found") != 0 || (code) == GZ_CHAIN_NOT_FOUND);
+    GZ_CHAIN_RESULT_LIST(GZT_NAME)
+#undef GZT_NAME
+    CHECK(!strcmp(gzp_wport_result_name(GZ_CHAIN_NEEDS_OTHER_SOURCE), "needs_other_source"));
+}
+
 /* H-1: the servers disagree about an address's history: nothing is published,
  * the wide read stays pending, and no plan is made even from coins known. */
 static void test_wide_history_disagree(void)
@@ -2907,6 +2955,7 @@ int main(void)
     test_stop_is_atomic();
     test_unused_addresses_are_no_coins();
     test_lookup_failures_retried();
+    test_needs_other_source();
     test_dust_33();
     test_dust_too_many();
     test_refusal_repeated();

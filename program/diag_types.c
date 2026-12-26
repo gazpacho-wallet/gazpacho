@@ -24,7 +24,7 @@ const char *const GZD_E_STATUS[] = {"ok", "argument", "no_space", "refused", "fa
                                     "unknown_batch", "out_of_order", "corrupt", "waiting", "bug", "version", NULL};
 const char *const GZD_E_CHAIN_KIND[] = {"none", "script_spent", "tx_confirmed", "new_tip", "tx_unconfirmed",
                                         "outpoint_spent", "broadcast_result", "watch_synced", "tip_synced",
-                                        "watch_failed", "watch_pending", "outpoint_unspent", NULL};
+                                        "watch_failed", "watch_pending", "outpoint_unspent", "spend_one_source", NULL};
 const char *const GZD_E_SUBMIT[] = {"ok", "refused", "failed", "storage_broken", NULL};
 const char *const GZD_E_CARRY[] = {"ok", "failed", "backlog_full", "fifo_mismatch", NULL};
 const char *const GZD_E_DROP[] = {"storage_broken", "fatal", "unknown_action", "start_resend_counted",
@@ -221,7 +221,7 @@ const char *const GZD_E_REQ_OUTCOME[] = {"queued", "no_chain", "refused", "faile
 const char *const GZD_E_CHAIN_STATE[] = {"ok", "not_found", "rejected", "unreachable", "malformed", "too_large",
                                          "bad_proof", "wrong_network", "unsupported", "servers_disagree",
                                          "no_quorum", "server_lagging", "invalid_argument", "no_memory",
-                                         "unknown", NULL};
+                                         "unknown", "needs_other_source", NULL};
 static const char *const E_BROADCAST_OUTCOME[] = {"none", "accepted", "refused", "unreachable", NULL};
 static const char *const E_HTTP_METHOD[] = {"other", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", NULL};
 static const char *const E_VIA[] = {"http", "socket", NULL};

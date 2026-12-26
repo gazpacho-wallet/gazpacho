@@ -108,6 +108,7 @@ static unsigned chain_index(gz_chain_kind_t k)
     case GZ_CHAIN_WATCH_FAILED: return 9;
     case GZ_CHAIN_WATCH_PENDING: return 10;
     case GZ_CHAIN_OUTPOINT_UNSPENT: return 11;
+    case GZ_CHAIN_SPEND_ONE_SOURCE: return 12;
     }
     return 0;
 }

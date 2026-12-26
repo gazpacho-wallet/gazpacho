@@ -7,6 +7,7 @@
  *   mempool T                              evicted T
  *   confirmed T n=1 at a5 [buried] [reorg] unconfirmed T [mempool]
  *   spent P:0 by S1 n=0 [replaced] [reorg]
+ *   spend-one T:0 by K                      (one source's verified spend)
  *   spent P:0 by S2#1 n=1 at b7 [buried] [replaced] [reorg]   (#1: its input 1)
  *   unspent P:0 was S1 [reorg]
  *   reorg from 1004 gone 2
@@ -80,6 +81,11 @@ static inline void st_format(const sim_world *w, const gz_chainw_event *ev, char
         snprintf(out + n, cap - n, "%s%s%s", ev->buried ? " buried" : "",
                  ev->replaced ? " replaced" : "", ev->reorg ? " reorg" : "");
       break;
+    case GZ_CHAINW_SPEND_ONE_SOURCE:
+      n = (size_t)snprintf(out, cap, "spend-one %s:%u by %s", st_tx_name(w, ev->outpoint_txid), ev->outpoint_vout,
+                           st_tx_name(w, ev->txid));
+      if (ev->vin != 0 && n < cap) snprintf(out + n, cap - n, "#%u", ev->vin);
+      break;
     case GZ_CHAINW_OUTPOINT_UNSPENT:
       snprintf(out, cap, "unspent %s:%u was %s%s", st_tx_name(w, ev->outpoint_txid),
                ev->outpoint_vout, st_tx_name(w, ev->txid), ev->reorg ? " reorg" : "");
@@ -106,6 +112,10 @@ static inline void st_format(const sim_world *w, const gz_chainw_event *ev, char
         snprintf(out, cap, "pending %s:%u", st_tx_name(w, ev->outpoint_txid), ev->outpoint_vout);
       else
         snprintf(out, cap, "pending %s", st_tx_name(w, ev->txid));
+      if (ev->sources == GZ_CHAIN_NEEDS_OTHER_SOURCE) { /* D-chainwire-2: said beside it */
+        size_t used = strlen(out);
+        snprintf(out + used, cap > used ? cap - used : 0, " needs-other-source");
+      }
       break;
     case GZ_CHAINW_WATCH_FAILED:
       if (ev->outpoint_watch)

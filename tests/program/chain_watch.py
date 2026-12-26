@@ -400,8 +400,17 @@ try:
     check(o.wait_for(r"chain-sources servers-disagree", timeout=30) is not None,
           "7: the worker reports that the servers disagree")
     time.sleep(3.0)
-    check(o.count(r"node-log test-chain area=0x7e57 kind=(2|5) ") == 0,
-          "7: nothing about the hidden transaction reported while they disagree")
+    check(o.count(r"node-log test-chain area=0x7e57 kind=2 ") == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=5 conf=[1-9]") == 0,
+          "7: no confirmation and no spend depth reported while they disagree")
+    # fix round 3 (D-chainwire-17, -18): the spender the honest server alone shows spends a P2WPKH output, whose
+    # signature the wallet does not verify (only a one-input key-path spend of a P2TR output is): not told, and no
+    # engine sees a spend while they disagree (a verified one would reach the channel part only)
+    check(o.count(r"chain-spend-one-source outpoint=%s:0" % TX_A) == 0 and
+          o.count(r"chain-spent outpoint=%s:0" % TX_A) == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=5 ") == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=12 ") == 0,
+          "7: the spend one server alone shows, unverifiable, is told to nobody")
     check(requests_for(TX_A, before) > 0, "7: both were asked")
     mk = o.mark()
     liar.hide = False

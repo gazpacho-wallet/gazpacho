@@ -65,6 +65,8 @@ int gzpc_http_op(const char *url, int post)
 }
 
 /* One chain.http's fields. */
+static uint64_t CALLS[2];   /* the call number last given, by kind of client (atomic) */
+
 typedef struct {
     int client, op, result, have_status, have_size, have_server;
     uint64_t status, latency, size, server, call;
@@ -180,9 +182,10 @@ static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *
     gz_http_result r;
     if (!gzd_on() && atomic_load_explicit(&early_sealed, memory_order_relaxed)) {
         /* The mode decided off: the request and its call number (every request has
-         * one, so a later record's stays right), no clock read, no record (DG-T6a). */
+         * one, in its kind of client's run-wide numbering below, so a later record's
+         * stays right), no clock read, no record (DG-T6a). */
         GZD_INNER(r = t->inner.request(t->inner.ctx, req, buf, cap, resp));
-        (void)__atomic_add_fetch(&t->calls, 1, __ATOMIC_RELAXED);
+        (void)__atomic_add_fetch(t->calls, 1, __ATOMIC_RELAXED);
         return r;
     }
     uint64_t t0, t1;
@@ -198,7 +201,10 @@ static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *
     h.latency = t1 >= t0 ? t1 - t0 : 0;
     h.have_size = r == GZ_HTTP_OK && resp;
     h.size = h.have_size ? resp->len : 0;
-    h.call = __atomic_add_fetch(&t->calls, 1, __ATOMIC_RELAXED);
+    /* one numbering per kind of client for the whole run: the chain's clients are several (the worker's, the
+     * loop's, the sources' status probes, and new ones after a change of sources, csrc.h), and no two requests
+     * of one kind share a number */
+    h.call = __atomic_add_fetch(t->calls, 1, __ATOMIC_RELAXED);
     for (size_t i = 0; req->url && i < t->n_bases; i++) {
         const char *b = t->bases[i];
         size_t bl = b ? strlen(b) : 0;
@@ -284,7 +290,7 @@ void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *o
     t->client = client;
     t->bases = NULL;
     t->n_bases = 0;
-    t->calls = 0;
+    t->calls = &CALLS[client == GZPC_CLIENT_WALLET];
 #ifdef GZP_DIAG_OUT
     *out = *inner; /* compiled out: the caller gets its own client */
     return;
@@ -314,6 +320,8 @@ int gzpc_state_index(gz_chain_result r)
     case GZ_CHAIN_LAG: return 11;
     case GZ_CHAIN_INVALID_ARG: return 12;
     case GZ_CHAIN_NO_MEMORY: return 13;
+    /* after "unknown" (14), so the numbers already written keep their words (D-chainwire-1) */
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: return 15;
     }
     return 14;
 }
@@ -503,11 +511,12 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
     if (gzd_begin(&e, GZD_T_CHAIN_REPORT, (gzd_ref_t){0, 0})) {
         int k = (int)ev->kind;
         gzd_u64(&e, (uint64_t)k);
-        int outpoint = k == GZ_CHAIN_OUTPOINT_SPENT ||
+        int spent = k == GZ_CHAIN_OUTPOINT_SPENT || k == GZ_CHAIN_SPEND_ONE_SOURCE;
+        int outpoint = spent ||
                        ((k == GZ_CHAIN_WATCH_SYNCED || k == GZ_CHAIN_WATCH_FAILED || k == GZ_CHAIN_WATCH_PENDING) &&
                         !ev->is_tx);
         /* an outpoint's spender is spent_by, never txid */
-        if (k == GZ_CHAIN_NEW_TIP || k == GZ_CHAIN_TIP_SYNCED || k == GZ_CHAIN_OUTPOINT_SPENT || zero32(ev->txid))
+        if (k == GZ_CHAIN_NEW_TIP || k == GZ_CHAIN_TIP_SYNCED || spent || zero32(ev->txid))
             gzd_skip(&e);
         else
             gzd_hash(&e, ev->txid);
@@ -515,7 +524,7 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
             gzd_outpoint(&e, ev->outpoint.txid, ev->outpoint.vout);
         else
             gzd_skip(&e);
-        if (k == GZ_CHAIN_TX_CONFIRMED || k == GZ_CHAIN_OUTPOINT_SPENT)
+        if (k == GZ_CHAIN_TX_CONFIRMED || spent)
             gzd_u64(&e, ev->confirmations);
         else
             gzd_skip(&e);
@@ -535,7 +544,7 @@ gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
             gzd_u64(&e, (uint64_t)ev->outcome <= 3 ? (uint64_t)ev->outcome : 0);
         else
             gzd_skip(&e);
-        if (k == GZ_CHAIN_OUTPOINT_SPENT && !zero32(ev->txid))
+        if (spent && !zero32(ev->txid))
             gzd_hash(&e, ev->txid);
         else
             gzd_skip(&e);

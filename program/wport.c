@@ -825,7 +825,8 @@ int gzp_wport_log_attempt(unsigned n)
     return n == 1 || n % 10 == 0;
 }
 
-static const char *result_name(gz_chain_result r)
+/* The words of a failed lookup, for the coin list's `error` (every code named: tools/check-chain-results.py). */
+const char *gzp_wport_result_name(gz_chain_result r)
 {
     switch (r) {
     case GZ_CHAIN_UNREACHABLE: return "unreachable";
@@ -833,9 +834,21 @@ static const char *result_name(gz_chain_result r)
     case GZ_CHAIN_TOO_LARGE: return "too_large";
     case GZ_CHAIN_REJECTED: return "rejected";
     case GZ_CHAIN_NOT_FOUND: return "not_found";
-    default: return "failed";
+    /* a pruned node's "I no longer have it": no answer, never "not found" (D-chainwire-2) */
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: return "needs_other_source";
+    case GZ_CHAIN_OK:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_UNSUPPORTED:
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY: return "failed";
     }
+    return "failed";
 }
+#define result_name gzp_wport_result_name
 
 static void set_coins(gzp_wport_t *w, int state, const char *reason, int chain, int index, const char *error)
 {
@@ -865,6 +878,7 @@ static int history_agrees(const gz_chain *view, const gzw_bip86_output *o, int *
     gz_chain_result r = gz_chain_script_history(view, o->script_pubkey, sizeof o->script_pubkey, &hs);
     *res = r;
     if (r == GZ_CHAIN_INVALID_ARG || r == GZ_CHAIN_UNSUPPORTED) *no_history = 1;
+    /* GZ_CHAIN_NEEDS_OTHER_SOURCE too: not asked, never "never used" (D-chainwire-2) */
     if (r != GZ_CHAIN_OK) return -1;   /* not asked: a failure, not a disagreement (L1, review A of PR 97) */
     return hs.confirmed_txs != 0 || hs.mempool_txs != 0;
 }
@@ -938,6 +952,16 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                 hr = gz_chain_script_history(view, o.script_pubkey, sizeof o.script_pubkey, &hr_s);
                 if (hr == GZ_CHAIN_OK) {
                     rhist = hr_s.confirmed_txs > 0 || hr_s.mempool_txs > 0;
+                } else if (hr == GZ_CHAIN_NEEDS_OTHER_SOURCE) {
+                    /* the source no longer has this history (a pruned node): no answer, never "never used";
+                     * the read is not published and is asked again, as for a server that cannot be reached
+                     * (D-chainwire-2) */
+                    set_coins(w, GZP_COINS_SCANNING, "lookup", 0, (int)j, result_name(hr));
+                    if (gzp_wport_log_attempt(attempt))
+                        gzp_log("wallet-coins incomplete why=history chain=0 index=%u error=%s attempt=%u", (unsigned)j,
+                                result_name(hr), attempt);
+                    OPENSSL_cleanse(found, sizeof found);
+                    return w->stop ? -1 : 0;
                 } else if (hr == GZ_CHAIN_REJECTED || hr == GZ_CHAIN_NOT_FOUND) {
                     rhist = 1;          /* counted as used, its use not known */
                     recv_left = 1;
@@ -963,7 +987,15 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                  * outputs too, not only what it holds now (H-1, review B of PR 93) */
                 gz_script_history hs;
                 gz_chain_result hr = gz_chain_script_history(view, o.script_pubkey, sizeof o.script_pubkey, &hs);
-                if (hr == GZ_CHAIN_OK) {
+                if (hr == GZ_CHAIN_NEEDS_OTHER_SOURCE) {
+                    /* as above: no answer, the wide read not settled and asked again (D-chainwire-2) */
+                    set_coins(w, GZP_COINS_SCANNING, "lookup", 1, (int)j, result_name(hr));
+                    if (gzp_wport_log_attempt(attempt))
+                        gzp_log("wallet-coins incomplete why=history chain=1 index=%u error=%s attempt=%u", (unsigned)j,
+                                result_name(hr), attempt);
+                    OPENSSL_cleanse(found, sizeof found);
+                    return w->stop ? -1 : 0;
+                } else if (hr == GZ_CHAIN_OK) {
                     w->hist_refusals[j] = 0;
                     known = 1;
                     if (hs.confirmed_txs == 0 && hs.mempool_txs == 0) {
@@ -1007,7 +1039,16 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                 r = gz_chain_script_outputs(view, o.script_pubkey, sizeof o.script_pubkey, outs, GZP_WPORT_ADDR_MAX,
                                             &n, NULL);
             uint8_t *refused = j < GZP_WPORT_CHANGE_MAX ? &w->refusals[change][j] : NULL;
-            if (r == GZ_CHAIN_OK) {
+            if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) {
+                /* a source that no longer has the outputs: no answer, never "no coins"; nothing published, asked
+                 * again (D-chainwire-2) */
+                set_coins(w, GZP_COINS_SCANNING, "lookup", (int)change, (int)j, result_name(r));
+                if (gzp_wport_log_attempt(attempt))
+                    gzp_log("wallet-coins incomplete why=lookup chain=%u index=%u error=%s attempt=%u",
+                            (unsigned)change, (unsigned)j, result_name(r), attempt);
+                OPENSSL_cleanse(found, sizeof found);
+                return w->stop ? -1 : 0;
+            } else if (r == GZ_CHAIN_OK) {
                 if (refused) *refused = 0;
                 if (never && n == 0) {
                     unused++;
@@ -1248,30 +1289,10 @@ int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
 }
 
 #ifdef GZP_HAVE_CURL
-/* The scan, in a thread of its own (it may wait on a slow server; the loop never does). */
-static void *scan_thread(void *arg)
+/* The scan over `view`, then again at each new block and when asked, until stopped. */
+static void scan_loop(gzp_wport_t *w, gz_chain *view_p)
 {
-    gzp_wport_t *w = arg;
-    gz_http http, traced;
-    gzpc_http_t trace;
-    gz_http_curl_config hc;
-    gz_esplora_config cfg;
-    gz_chain view;
-    memset(&hc, 0, sizeof hc);
-    if (!gz_http_curl_create(&http, &hc)) return NULL;
-    gz_esplora_config_default(&cfg);
-    cfg.base_url = w->url;
-    cfg.pacer = gzp_chain_pacer(w->url, w->wnet == GZW_NET_REGTEST);   /* the server's pace, with the chain adapter's */
-    cfg.throttle_waits = 6;   /* a 429 waited out, as the chain adapter's clients do (B22, F22) */
-    gzpc_http_wrap(&trace, &http, GZPC_CLIENT_WALLET, &traced);   /* chain.http (B16); http stays ours */
-    gzpc_http_set_servers(&trace, &w->url, 1);
-    if (gz_esplora_create(&cfg, &traced, &view) != GZ_CHAIN_OK) {
-        gz_http_curl_destroy(&http);
-        return NULL;
-    }
-    pthread_mutex_lock(&w->mu);
-    w->http_live = &http;
-    pthread_mutex_unlock(&w->mu);
+#define view (*view_p)
     if (gzp_wport_scan_until(w, &view, GZP_WPORT_TIP_RETRY_MS) == 1) {
         /* Then again at each new block, and when asked (POST /wallet/refresh), so a
          * coin received after the start is seen without one. Not while a funding plan
@@ -1308,6 +1329,34 @@ static void *scan_thread(void *arg)
             if (gzp_wport_scan_until(w, &view, GZP_WPORT_TIP_RETRY_MS) < 0) break;
         }
     }
+#undef view
+}
+
+/* The scan, in a thread of its own (it may wait on a slow server; the loop never does): an Esplora server. */
+static void *scan_thread(void *arg)
+{
+    gzp_wport_t *w = arg;
+    gz_http http, traced;
+    gzpc_http_t trace;
+    gz_http_curl_config hc;
+    gz_esplora_config cfg;
+    gz_chain view;
+    memset(&hc, 0, sizeof hc);
+    if (!gz_http_curl_create(&http, &hc)) return NULL;
+    gz_esplora_config_default(&cfg);
+    cfg.base_url = w->url;
+    cfg.pacer = gzp_chain_pacer(w->url, w->wnet == GZW_NET_REGTEST);   /* the server's pace, with the chain adapter's */
+    cfg.throttle_waits = 6;   /* a 429 waited out, as the chain adapter's clients do (B22, F22) */
+    gzpc_http_wrap(&trace, &http, GZPC_CLIENT_WALLET, &traced);   /* chain.http (B16); http stays ours */
+    gzpc_http_set_servers(&trace, &w->url, 1);
+    if (gz_esplora_create(&cfg, &traced, &view) != GZ_CHAIN_OK) {
+        gz_http_curl_destroy(&http);
+        return NULL;
+    }
+    pthread_mutex_lock(&w->mu);
+    w->http_live = &http;
+    pthread_mutex_unlock(&w->mu);
+    scan_loop(w, &view);
     pthread_mutex_lock(&w->mu);
     w->http_live = NULL;
     pthread_mutex_unlock(&w->mu);
@@ -1315,7 +1364,95 @@ static void *scan_thread(void *arg)
     gz_http_curl_destroy(&http);
     return NULL;
 }
+
+/* The same over an Electrum server or the person's own node (D-chainwire-2: a pruned node's
+ * "needs another source" leaves the scan incomplete, asked again). */
+static void *scan_thread_source(void *arg)
+{
+    gzp_wport_t *w = arg;
+    gzp_chain_client_t *k = calloc(1, sizeof *k);
+    char why[200];
+    if (!k) return NULL;
+    if (gzp_chain_client_open(k, &w->src, 1, w->src_net, 0, &w->src_opts, why, sizeof why) != 0) {
+        gzp_log("wallet-coins source-refused why=%s", why);
+        gzp_chain_client_close(k);
+        free(k);
+        return NULL;
+    }
+    pthread_mutex_lock(&w->mu);
+    w->client_live = k;
+    pthread_mutex_unlock(&w->mu);
+    scan_loop(w, k->view);
+    pthread_mutex_lock(&w->mu);
+    w->client_live = NULL;
+    pthread_mutex_unlock(&w->mu);
+    gzp_chain_client_close(k);
+    free(k);
+    return NULL;
+}
 #endif
+
+void gzp_wport_set_source_opts(gzp_wport_t *w, const gzp_chain_opts_t *o)
+{
+    if (o) w->src_opts = *o;
+    w->src_opts.accepted = NULL;   /* one source: no comparing backend */
+    w->src_opts.accept_ctx = NULL;
+}
+
+int gzp_wport_scan_move(gzp_wport_t *w, const gz_source_spec *src, gz_network net)
+{
+#ifdef GZP_HAVE_CURL
+    char addr[GZ_SOURCE_URL_MAX + 16];
+    gz_source_spec next;
+    if (!src || !w->have_master) return -1;
+    if (!w->th_on) return 0;   /* no scan started: nothing follows the chain sources */
+    next = *src;
+    /* the scan ends as at close: no further lookup, the one under way interrupted */
+    pthread_mutex_lock(&w->mu);
+    w->stop = 1;
+    if (w->http_live) gz_http_curl_interrupt((gz_http *)w->http_live, true);
+    if (w->client_live) gzp_chain_client_interrupt((gzp_chain_client_t *)w->client_live, 1);
+    pthread_mutex_unlock(&w->mu);
+    pthread_join(w->th, NULL);
+    w->th_on = 0;
+    gz_source_address(&next, addr, sizeof addr);
+    gzp_log("wallet-scan-moved kind=%s address=%s", gz_source_kind_name(next.kind), addr);
+    return gzp_wport_scan_start_source(w, &next, net, w->gap);
+#else
+    (void)w;
+    (void)src;
+    (void)net;
+    return -1;
+#endif
+}
+
+int gzp_wport_scan_start_source(gzp_wport_t *w, const gz_source_spec *src, gz_network net, uint32_t gap)
+{
+#ifdef GZP_HAVE_CURL
+    char addr[GZ_SOURCE_URL_MAX + 16];
+    if (!src) return -1;
+    gz_source_address(src, addr, sizeof addr);
+    gzp_log("wallet-scan-source kind=%s address=%s", gz_source_kind_name(src->kind), addr);
+    if (src->kind == GZ_SOURCE_ESPLORA) {
+        w->src = *src;   /* kept: the url below points into it */
+        return gzp_wport_scan_start(w, w->src.url, gap);
+    }
+    if (!w->have_master || w->th_on) return -1;
+    w->src = *src;
+    w->src_net = net;
+    w->gap = gap;
+    w->stop = 0;
+    if (pthread_create(&w->th, NULL, scan_thread_source, w) != 0) return -1;
+    w->th_on = 1;
+    return 0;
+#else
+    (void)w;
+    (void)src;
+    (void)net;
+    (void)gap;
+    return -1;
+#endif
+}
 
 int gzp_wport_scan_start(gzp_wport_t *w, const char *url, uint32_t gap)
 {
@@ -1615,6 +1752,7 @@ void gzp_wport_close(gzp_wport_t *w)
         w->stop = 1;
 #ifdef GZP_HAVE_CURL
         if (w->http_live) gz_http_curl_interrupt((gz_http *)w->http_live, true);
+        if (w->client_live) gzp_chain_client_interrupt((gzp_chain_client_t *)w->client_live, 1);
 #endif
         pthread_mutex_unlock(&w->mu);
         pthread_join(w->th, NULL);

@@ -16,6 +16,7 @@
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "api.h"
+#include "api_chain.h"
 #include "api_lobby.h"
 #include "gazpacho/view.h"
 #include "unlock_impl.h"
@@ -184,14 +185,10 @@ static int status(void *be, gz_api_status_facts *f)
               : !a->node_running ? GZ_API_STW_NODE_STOPPED
               : a->setup_done ? GZ_API_STW_READY : GZ_API_STW_CREATED_NOT_FINISHED;
     if (f->wallet == GZ_API_STW_NODE_STOPPED) f->wallet_reason = a->stopped_reason ? a->stopped_reason : "rebuilding";
-    /* The chain view, honestly: the program asks one server, so a known tip is
-     * one source, never "agree" (11.2's table). */
-    if (!a->chain || !a->chain->active) f->chain_state = GZ_API_CHAIN_UNREACHABLE;
-    else if (!a->chain->have_tip) f->chain_state = GZ_API_CHAIN_CATCHING_UP;
-    else f->chain_state = GZ_API_CHAIN_ONE_SOURCE;
+    /* The chain view, honestly, from the sources' status (api_chain.c; 11.2's table): never "agree" without a
+     * built-in server (D-chainwire-8). */
+    gzp_api_chain_strip(a, &f->chain_state, &f->servers_agreeing, &f->operators);
     f->chain_height = a->chain && a->chain->have_tip ? (int64_t)a->chain->tip.height : 0;
-    f->servers_agreeing = a->chain && a->chain->have_tip ? 1 : 0;
-    f->operators = f->servers_agreeing;
     {
         /* The diagnostic mode's banner field (diagnostics.md 3.4). */
         uint64_t until = 0;
@@ -732,24 +729,12 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gzpd_free_lines(lines, n);
         return 200;
     }
-    case GZ_API_C_CONNECTIONS_GET: {
-        int tip = a->chain && a->chain->have_tip;
-        char srv[300];
-        snprintf(srv, sizeof srv,
-                 "{\"mode\":\"public\",\"servers\":[{\"id\":\"s1\",\"name\":\"configured server\",\"operator\":\"unknown\","
-                 "\"protocol\":\"https\",\"state\":\"%s\",\"height\":%lld,\"checked_at\":null}],\"own_server\":null,\"own_node\":null}",
-                 !a->chain || !a->chain->active ? "unreachable" : tip ? "ok" : "catching_up",
-                 tip ? (long long)a->chain->tip.height : 0LL);
-        gz_jw_obj(w);
-        gz_jw_kint(w, "version", 1);
-        gz_jw_kraw(w, "chain", a->chain && a->chain->active ? srv
-                   : "{\"mode\":\"public\",\"servers\":[],\"own_server\":null,\"own_node\":null}");
-        gz_jw_kraw(w, "listings", "{\"nostr\":{\"on\":false},\"relays\":[]}");
-        gz_jw_kraw(w, "hosts", "[]");
-        gz_jw_kraw(w, "privacy", "{\"route\":\"direct\"}");
-        gz_jw_end_obj(w);
-        return 200;
-    }
+    case GZ_API_C_CONNECTIONS_GET:
+    case GZ_API_C_CONNECTIONS_PATCH:
+    case GZ_API_C_CHAIN_KEY_CONFIRM:
+    case GZ_API_C_CHAIN_ACCEPT_ONE:
+    case GZ_API_C_CHAIN_SWAP_NOW:
+        return gzp_api_chain_call(a, c, w, err);   /* the chain sources (api_chain.c) */
     case GZ_API_C_FACTORIES:
         /* Factories (P4.5) are not in the view yet. */
         empty_page(w, a);
@@ -1155,6 +1140,7 @@ int gzp_api_open(gzp_api_t *a, const gzp_options_t *opt, gzp_datadir_t *dir, con
     a->opt = opt;
     a->chain = chain;
     a->network = network;
+    a->data_dir = dir->dir;
     gzp_unlock_impl(&a->unlock, dir);
     a->setup_done = a->unlock.state(a->unlock.ctx) != GZP_WALLET_NONE;
     if (opt->no_interface) {
@@ -1270,6 +1256,7 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             a->held[i].waiting = 0;
             held_done(a, i, 503, NULL, &e);
         }
+    gzp_api_chain_turn(a);   /* the sources' status changed: told on "chain" and "status" */
     if (a->srv && gz_api_server_dispatch(a->srv, fds, n) != 0) {
         gzp_log("interface failed: closed");
         gz_api_server_free(a->srv);

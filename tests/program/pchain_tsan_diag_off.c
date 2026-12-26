@@ -68,3 +68,50 @@ const char *gz_api_error_code(int i)
     (void)i;
     return NULL;
 }
+
+/* What the chain adapter and its sources' monitor (program/csrc.c, the real one, built in) call of the program
+ * that this build does not compile: options.c (the two clocks, the hex helper) and spendver.c (the verifier of
+ * a spend one source reports alone, which needs libsecp256k1 and the signing library). The clocks and the
+ * helper do what the real ones do. No server of this test reports a spend alone, so the verifier is never
+ * reached: a call aborts, as above. */
+#include <stdbool.h>
+#include <stddef.h>
+#include <time.h>
+
+uint64_t gzp_mono_ms(void);
+uint64_t gzp_wall_ms(void);
+void gzp_hex(const uint8_t *p, size_t n, char *out);
+bool gzp_verify_spend(void *ctx, const uint8_t *raw, size_t len, uint32_t vin, uint64_t amount,
+                      const uint8_t *script, size_t script_len);
+
+static uint64_t clock_ms(clockid_t id)
+{
+    struct timespec ts;
+    if (clock_gettime(id, &ts) != 0) abort();
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+uint64_t gzp_mono_ms(void) { return clock_ms(CLOCK_MONOTONIC); }
+uint64_t gzp_wall_ms(void) { return clock_ms(CLOCK_REALTIME); }
+
+void gzp_hex(const uint8_t *p, size_t n, char *out)
+{
+    static const char d[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        out[2 * i] = d[p[i] >> 4];
+        out[2 * i + 1] = d[p[i] & 15];
+    }
+    out[2 * n] = 0;
+}
+
+bool gzp_verify_spend(void *ctx, const uint8_t *raw, size_t len, uint32_t vin, uint64_t amount,
+                      const uint8_t *script, size_t script_len)
+{
+    (void)ctx;
+    (void)raw;
+    (void)len;
+    (void)vin;
+    (void)amount;
+    (void)script;
+    (void)script_len;
+    abort();
+}

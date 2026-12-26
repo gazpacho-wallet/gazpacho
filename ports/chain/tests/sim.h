@@ -201,6 +201,8 @@ typedef struct sim_stack {
 bool sim_stack_open(sim_stack *s, sim_net *n);
 /* The time limit sim_stack_open gives each request; 2000 unless a test changes it. */
 extern uint32_t sim_request_timeout_ms;
+/* The sim's verifier (sim_stack_open) refuses every spender while set. */
+extern bool sim_verify_refuse;
 void sim_stack_close(sim_stack *s);
 
 void sim_hex(const uint8_t hash[GZ_HASH_LEN], char out[2 * GZ_HASH_LEN + 1]);

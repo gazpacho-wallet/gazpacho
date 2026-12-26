@@ -133,6 +133,10 @@ extern "C" {
 #define GZ_MULTI_LAG_MAX_BLOCKS 3u
 #define GZ_MULTI_LAG_MAX_MS (30u * 60u * 1000u)
 
+/* What one server may be believed for alone (gz_multi_config.alone). */
+#define GZ_MULTI_ALONE_NOTHING 0u
+#define GZ_MULTI_ALONE_INCLUSION 1u
+
 typedef struct gz_multi_config {
   /* The network every server must be on. Required. */
   gz_network network;
@@ -153,6 +157,72 @@ typedef struct gz_multi_config {
   /* See fee_estimates above. Factor 1..100. */
   uint32_t fee_disagree_factor;
   uint64_t fee_disagree_slack_sat_per_kvb;
+  /* An operator is ABSENT from a call when every one of its servers
+   * answered GZ_CHAIN_UNREACHABLE or GZ_CHAIN_NEEDS_OTHER_SOURCE (a pruned
+   * node's old block). Nothing else makes it absent: a malformed reply, a bad
+   * proof, another network or a reply too large still leave the call without
+   * a quorum. The quorum is NEVER lowered by itself (fix round 1 of
+   * D-chainwire-3: no automatic drop). When the servers that answered come
+   * from fewer operators than the quorum and every other operator is absent,
+   * the call returns GZ_CHAIN_NEEDS_OTHER_SOURCE ("waiting": the report's
+   * `waiting` is set), never an answer, unless one of the two rules below
+   * lets it stand:
+   *
+   *  - `accepted`, when set and it returns true, lets the servers that
+   *    answered stand for the quorum (report `quorum_lowered`). It is told
+   *    EXACTLY which servers answered and which were absent (bit i: server
+   *    i), so that an acceptance names one source and one absent partner and
+   *    holds for that case only (fix round 2, D-chainwire-3): the program
+   *    returns true only after the person accepted, through an authenticated
+   *    call, that exactly these servers answer alone while exactly those are
+   *    absent (spec/local-api.md 20.3.1). `answered`, when set, is told the
+   *    servers that gave a usable reply on every call that met the full
+   *    quorum, so that an absent partner's return ends the acceptance at
+   *    once, between two reads of the program's monitor.
+   *  - `alone[i]` says what server i may be believed for ALONE. With
+   *    GZ_MULTI_ALONE_INCLUSION a positive claim it can stand behind (a tip
+   *    and its blocks, a block hash, header or summary, a confirmed
+   *    transaction, a confirmed spend, a transaction's bytes, a proof) stands
+   *    when every server that answered has that flag (report
+   *    `proved_alone`). An ABSENCE never does: "not found", "unconfirmed",
+   *    "in the mempool", "unspent" and every output or history list (a list
+   *    says nothing is missing) keep the full quorum. Default
+   *    GZ_MULTI_ALONE_NOTHING (0).
+   *
+   * Verified spends from one source (fix round 3, D-chainwire-17, -18).
+   * Whenever outspend gives no settled "spent" answer (waiting, no quorum, a
+   * disagreement, lag, or servers that differ about an unconfirmed spend),
+   * each server that named a spender is asked for that spender's bytes and
+   * for the spent transaction's, and gz_multi_spender_checks judges them
+   * with `verify_spend`: the bytes hash to the named txid; the named input
+   * spends the watched outpoint; the spent transaction hashes to the
+   * outpoint's txid (so its output's amount and script are the real ones);
+   * and `verify_spend` accepts the spender's signature against that output.
+   * Without `verify_spend`, or when the server withholds either
+   * transaction, nothing is reported. Each distinct spender that passes goes
+   * in gz_outspend.seen[] (all servers are asked, so a liar's spender cannot
+   * hide an honest server's); one that fails never takes a place. That is
+   * never a belief: not "spent", no depth, never "unspent", never "not
+   * found". The watch tells it as GZ_CHAINW_SPEND_ONE_SOURCE, which only a
+   * protective answer (a penalty) takes.
+   *
+   * `verify_spend(verify_ctx, raw, len, vin, amount, script, script_len)`:
+   * true only if input `vin` of the transaction `raw` validly spends an
+   * output of `amount` satoshi locked by `script`. It must refuse what it
+   * cannot verify in full (another input's spent output unknown, a script
+   * path it does not execute). Called from the worker thread.
+   *
+   * Disagreement is never affected: usable replies that contradict each
+   * other are GZ_CHAIN_DISAGREE (or LAG) whatever is absent. Fee estimates
+   * keep the full quorum. Broadcasts go to every server, as ever: one that
+   * takes the transaction is enough. */
+  uint8_t alone[GZ_MULTI_MAX_SERVERS];
+  bool (*accepted)(void *accept_ctx, uint32_t answering, uint32_t absent);
+  void (*answered)(void *accept_ctx, uint32_t answering);
+  void *accept_ctx;
+  bool (*verify_spend)(void *verify_ctx, const uint8_t *raw, size_t len, uint32_t vin, uint64_t amount,
+                       const uint8_t *script, size_t script_len);
+  void *verify_ctx;
 } gz_multi_config;
 
 /* quorum 2, tip_slack GZ_MULTI_LAG_MAX_BLOCKS, max_outputs 256, fee ceiling
@@ -218,6 +288,19 @@ typedef struct gz_multi_report {
   gz_multi_answer answers[GZ_MULTI_MAX_SERVERS]; /* in the order given at creation */
   /* The operator each server was counted under. */
   char operators[GZ_MULTI_MAX_SERVERS][GZ_OPERATOR_MAX];
+  /* The answer rested on fewer operators than the quorum, the others
+   * absent, because `accepted` said so. */
+  bool quorum_lowered;
+  /* The answer rested on servers believed alone for an inclusion (`alone`). */
+  bool proved_alone;
+  /* No answer: too few operators answered and every other one was absent
+   * (the call returned GZ_CHAIN_NEEDS_OTHER_SOURCE). */
+  bool waiting;
+  /* outspend: the spenders that passed gz_multi_spender_checks
+   * (gz_outspend.seen[]), and for each the index of the server that named
+   * it. */
+  size_t n_seen;
+  size_t seen_server[GZ_OUTSPEND_SEEN_MAX];
 } gz_multi_report;
 
 /*
@@ -248,6 +331,20 @@ const gz_multi_report *gz_multi_last_report(const gz_chain *multi);
 /* Number of distinct operators among the servers; 0 if `multi` is not a
  * comparing backend. Below the quorum, nothing can ever be answered. */
 size_t gz_multi_operator_count(const gz_chain *multi);
+
+typedef bool (*gz_multi_verify_spend_fn)(void *verify_ctx, const uint8_t *raw, size_t len, uint32_t vin,
+                                         uint64_t amount, const uint8_t *script, size_t script_len);
+
+/* The checks a lone server's spender passes before it is reported in
+ * gz_outspend.seen[] (fix round 3, D-chainwire-17): `raw` hashes to
+ * `spender_txid`; its input `vin` spends `txid`:`vout`; `prev` (the bytes of
+ * the transaction `txid`) is given, hashes to `txid` and has output `vout`;
+ * and `verify` (non-NULL) accepts input `vin` against that output's amount
+ * and script. A NULL `prev` (the server withheld it) or `verify` fails. */
+bool gz_multi_spender_checks(const uint8_t *raw, size_t len, const uint8_t spender_txid[GZ_HASH_LEN],
+                             uint32_t vin, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                             const uint8_t *prev, size_t prev_len, gz_multi_verify_spend_fn verify,
+                             void *verify_ctx);
 
 #ifdef __cplusplus
 }

@@ -467,6 +467,48 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
         time.sleep(0.3)
         return mark, (m.group(1) if m else None)
 
+    # 14a. fix round 3 (D-chainwire-17): one chain source's verified spend (GZ_CHAIN_SPEND_ONE_SOURCE) -------------
+    # Only a breach is answered (its penalties sent: refused by the network unless the revoked commitment is out);
+    # the channel is never marked on chain, no breach is held, nothing is recorded: payments go on.
+    def spend_one(p, spender):
+        mark = p.mark()
+        p.send("chain-spend-one %s 0 %s" % (internal(funding), internal(spender)))
+        m = p.wait_for(r"node-log chan-(?:breach|spent)-one-source channel=%s what=(\S+)" % chan, start=mark,
+                       timeout=10)
+        time.sleep(0.3)
+        return mark, (m.group(1) if m else None)
+
+    mark, what = spend_one(mc, "ab" * 32)
+    st1 = status(mc)
+    check(what == "unknown" and st1.get("on_chain") == "0" and mc.count(r"chan-penalty", start=mark) == 0 and
+          mc.count(r"node-log chan-spent ", start=mark) == 0 and mc.count(r"test-broadcast-raw", start=mark) == 0,
+          "14a: a made-up spender from one source: logged only, nothing sent, the channel not on chain (%s %s)" %
+          (what, st1.get("on_chain")))
+    mark, what = spend_one(mc, latest)
+    check(what == "close-host" and status(mc).get("on_chain") == "0" and mc.count(r"chan-penalty", start=mark) == 0 and
+          mc.count(r"test-broadcast-raw", start=mark) == 0,
+          "14a: the host's latest commitment from one source: logged only, the channel not on chain (%s)" % what)
+    mark, what = spend_one(mc, revoked)
+    pen1 = mc.wait_for(r"node-log chan-penalty-one-source channel=%s txid=(\w+) spends=(\w+):(\d+)" % chan,
+                       start=mark, timeout=10)
+    raw1 = mc.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+    check(what == "breach" and pen1 is not None and raw1 is not None and pen1.group(2) == revoked and
+          parse_tx(bytes.fromhex(raw1.group(1)))[0] == pen1.group(1),
+          "14a: a revoked commitment from one source: its penalty broadcast at once (%s)" % what)
+    check(status(mc).get("on_chain") == "0" and mc.count(r"node-log chan-spent ", start=mark) == 0 and
+          mc.count(r"node-log chan-penalty channel=", start=mark) == 0,
+          "14a: ... and nothing else: not on chain, no breach held, no spend recorded")
+    # fix round 4 (rev415g/h finding 2): the watch tells a verified spender again while it is still reported and
+    # not agreed (every ten minutes); each telling sends the penalty again, and still nothing is held
+    n_first = mc.count(r"node-log chan-penalty-one-source channel=%s" % chan, start=mark)
+    mark, what = spend_one(mc, revoked)
+    raw1b = mc.wait_for(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)", start=mark, timeout=10)
+    check(what == "breach" and raw1b is not None and raw1b.group(1) == raw1.group(1) and n_first >= 1 and
+          mc.count(r"node-log chan-penalty-one-source channel=%s" % chan, start=mark) == n_first and
+          status(mc).get("on_chain") == "0" and mc.count(r"node-log chan-penalty channel=", start=mark) == 0,
+          "14a: told again: the same penalty broadcast again, still nothing held")
+    # (no breach held: the agreed breach below is answered in full, as before)
+
     # 14. the member's watch ----------------------------------------------------
     mark, what = spend(mc, latest, "close-host")
     check(what == "close-host" and mc.count(r"chan-penalty", start=mark) == 0 and
@@ -780,6 +822,33 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
     mark = spend(lk, funding, 0, latest)
     check(lk.count(r"lwatch-penalty", start=mark) == 0 and lk.count(r"test-broadcast-raw", start=mark) == 0,
           "15: the host's latest commitment (not revoked): no penalty while locked")
+    # fix round 3: one chain source's verified spend: a made-up spender, nothing; the revoked commitment, its
+    # penalties sent and nothing written or pended (no claim, no rebroadcast at the next tip)
+    mark = lk.mark()
+    lk.send("chain-spend-one %s 0 %s" % (internal(funding), internal("cd" * 32)))
+    lk.wait_for(r"lwatch-test-chain-spend-one vout=0", start=mark, timeout=10)
+    time.sleep(0.3)
+    check(lk.count(r"lwatch-penalty", start=mark) == 0 and lk.count(r"test-broadcast-raw", start=mark) == 0,
+          "15: one source, a made-up spender: no penalty")
+    mark = lk.mark()
+    lk.send("chain-spend-one %s 0 %s" % (internal(funding), internal(revoked)))
+    lk.wait_for(r"lwatch-test-chain-spend-one vout=0", start=mark, timeout=10)
+    po = lk.wait_for(r"lwatch-penalty-one-source txid=(\w+) sent=(\d)", start=mark, timeout=10)
+    time.sleep(0.3)
+    check(po is not None and lk.count(r"lwatch-penalty-one-source ", start=mark) == 4 and
+          lk.count(r"test-broadcast-raw", start=mark) == 4,
+          "15: one source, the revoked commitment: every rung's penalty sent at once")
+    check(lk.count(r"lwatch-claim ", start=mark) == 0 and lk.count(r"lwatch-penalty target=", start=mark) == 0,
+          "15: ... no claim written and nothing pended on one source's word")
+    # fix round 4: told again (the watch's ten-minute telling): every rung sent again, still nothing written
+    mark = lk.mark()
+    lk.send("chain-spend-one %s 0 %s" % (internal(funding), internal(revoked)))
+    lk.wait_for(r"lwatch-test-chain-spend-one vout=0", start=mark, timeout=10)
+    time.sleep(0.5)
+    check(lk.count(r"lwatch-penalty-one-source ", start=mark) == 4 and
+          lk.count(r"test-broadcast-raw", start=mark) == 4 and lk.count(r"lwatch-claim ", start=mark) == 0,
+          "15: one source, told again: every rung's penalty sent again, no claim")
+    # (nothing pended: the agreed report below writes the claim and pends the penalty, as before)
     mark = spend(lk, funding, 0, revoked)
     pen = lk.wait_for(r"lwatch-penalty target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) out=(\d+) fee=(\d+) sent=(\d)",
                       start=mark, timeout=10)

@@ -71,6 +71,10 @@ typedef struct watch {
   uint32_t deferred; /* passes in a row with its answer put off */
   bool pending_told; /* told GZ_CHAINW_WATCH_PENDING since its last answer */
   uint32_t tag;      /* the tag of its latest setting (gz_chainw_watch_*_tagged); 0 none */
+  /* The verified one-source spenders told (GZ_CHAINW_SPEND_ONE_SOURCE) and still reported; never stored */
+  uint8_t n_lone;
+  uint8_t lone[GZ_OUTSPEND_SEEN_MAX][GZ_HASH_LEN];
+  uint64_t lone_at[GZ_OUTSPEND_SEEN_MAX]; /* when each was last told */
 } watch;
 
 typedef struct bjob {
@@ -139,6 +143,7 @@ const char *gz_chainw_kind_name(gz_chainw_kind k) {
     case GZ_CHAINW_TIP_SYNCED: return "tip-synced";
     case GZ_CHAINW_WATCH_FAILED: return "watch-failed";
     case GZ_CHAINW_WATCH_PENDING: return "watch-pending";
+    case GZ_CHAINW_SPEND_ONE_SOURCE: return "spend-one-source";
   }
   return "unknown";
 }
@@ -162,6 +167,8 @@ static bool stopped(const gz_watch *e) {
   return e->cfg.stop != NULL && e->cfg.stop(e->cfg.stop_ctx);
 }
 static void emit(gz_watch *e, const gz_chainw_event *ev) { e->cfg.emit(e->cfg.emit_ctx, ev); }
+static void between(gz_watch *e);
+static void run_due(gz_watch *e);
 static uint32_t top_height(const gz_watch *e) { return e->hbase + e->hn - 1; }
 static const uint8_t *hash_at(const gz_watch *e, uint32_t height) {
   return e->hash[height - e->hbase];
@@ -408,6 +415,8 @@ static void recheck_above(gz_watch *e, uint32_t height, bool all) {
 /* A header the servers say exists, checked for its proof of work. */
 static gz_chain_result get_header(gz_watch *e, uint32_t height, uint8_t out[GZ_HEADER_LEN]) {
   gz_chain_result r = gz_chain_block_header(e->cfg.chain, height, out);
+  /* the source no longer has it: no answer, never the chain moving (D-chainwire-2) */
+  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r;
   /* a block that was there a moment ago: the chain moved, ask again */
   if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_LAG;
   if (r != GZ_CHAIN_OK) return r;
@@ -510,6 +519,7 @@ static gz_chain_result sync_headers(gz_watch *e) {
     memcpy(id, tip.hash, GZ_HASH_LEN);
   } else {
     r = gz_chain_block_hash(e->cfg.chain, common, id);
+    if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r; /* no answer, never "moved" (D-chainwire-2) */
     if (r != GZ_CHAIN_OK) return r == GZ_CHAIN_NOT_FOUND ? GZ_CHAIN_LAG : r;
   }
   while (!hash_eq(id, hash_at(e, common))) {
@@ -518,6 +528,7 @@ static gz_chain_result sync_headers(gz_watch *e) {
     if (common == e->hbase) return chain_start(e, &tip, e->hbase, e->hn);
     common--;
     r = gz_chain_block_hash(e->cfg.chain, common, id);
+    if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r;
     if (r != GZ_CHAIN_OK) return r == GZ_CHAIN_NOT_FOUND ? GZ_CHAIN_LAG : r;
   }
   if (common == tip.height) return GZ_CHAIN_OK; /* their tip is a block we already hold */
@@ -763,12 +774,84 @@ static gz_chain_result check_spender(gz_watch *e, const watch *w, const gz_outsp
     if (e->txbuf == NULL) return GZ_CHAIN_NO_MEMORY;
   }
   gz_chain_result r = gz_chain_raw_tx(e->cfg.chain, sp->spender_txid, e->txbuf, GZ_TX_CONSENSUS_MAX_BYTES, &len);
+  /* the source no longer has the spender's bytes: no answer, never "already gone" (D-chainwire-2) */
+  if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r;
   if (r == GZ_CHAIN_NOT_FOUND) return R_LATER; /* named and already gone */
   if (r != GZ_CHAIN_OK) return r;
   if (!gz_watch_tx_input(e->txbuf, len, sp->spender_vin, prev, &vout) ||
       !hash_eq(prev, w->txid) || vout != w->vout)
     return GZ_CHAIN_BAD_PROOF;
   return GZ_CHAIN_OK;
+}
+
+/* Verified spends from one source (chain_multi.h, fix round 3, D-chainwire-17): the answer did not settle the
+ * spend, but servers named spenders whose signatures were verified against the watched output. Each distinct one
+ * not told yet is told once as GZ_CHAINW_SPEND_ONE_SOURCE, whatever the watch holds (a liar's spender, or one told
+ * earlier, never hides another), and nothing the watch has told changes: no state, no depth, no "unspent". A spender
+ * the sources agree on is never told this way (it is the watch's own report). One no longer reported is forgotten,
+ * so that it is told again if it comes back.
+ * Fix round 4 (rev415g/h finding 2): one still reported and still not agreed is told AGAIN every
+ * GZ_CHAINW_ONE_SOURCE_AGAIN_MS, so that its answer (a penalty) is sent again as it is at every tip once the
+ * sources agree: a first send that failed, or a rung whose lock had not passed, gets its turn while the other
+ * source stays away. It ends when the sources agree (the watch's own report takes over) or the spender is no
+ * longer reported. Bounded: one event per kept spender per interval, whatever the sources do. */
+static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspend *sp) {
+  uint8_t keep[GZ_OUTSPEND_SEEN_MAX][GZ_HASH_LEN];
+  uint64_t keep_at[GZ_OUTSPEND_SEEN_MAX] = {0};
+  uint8_t n_keep = 0;
+  uint64_t now = now_ms(e);
+  for (uint8_t i = 0; i < w->n_lone; i++) {
+    bool still = false;
+    for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++)
+      if (hash_eq(w->lone[i], sp->seen[k].txid)) still = true;
+    if (still) {
+      keep_at[n_keep] = w->lone_at[i];
+      memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN);
+    }
+  }
+  memcpy(w->lone, keep, sizeof keep);
+  memcpy(w->lone_at, keep_at, sizeof keep_at);
+  w->n_lone = n_keep;
+  if (r == GZ_CHAIN_OK && sp->spent) return; /* settled: the watch's own report */
+  for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++) {
+    gz_chainw_event ev;
+    uint8_t at = w->n_lone;
+    if (w->state != ST_NONE && hash_eq(w->subject, sp->seen[k].txid)) continue; /* the watch's own report */
+    for (uint8_t i = 0; i < w->n_lone && at == w->n_lone; i++)
+      if (hash_eq(w->lone[i], sp->seen[k].txid)) at = i;
+    if (at < w->n_lone) {
+      if (now - w->lone_at[at] < GZ_CHAINW_ONE_SOURCE_AGAIN_MS) continue; /* told, and not yet due again */
+    } else {
+      if (w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue;
+      memcpy(w->lone[w->n_lone++], sp->seen[k].txid, GZ_HASH_LEN);
+    }
+    w->lone_at[at] = now;
+    event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE);
+    memcpy(ev.outpoint_txid, w->txid, GZ_HASH_LEN);
+    ev.outpoint_vout = w->vout;
+    memcpy(ev.txid, sp->seen[k].txid, GZ_HASH_LEN);
+    ev.vin = sp->seen[k].vin;
+    emit(e, &ev);
+  }
+}
+
+/* The headers could not be read (no quorum, waiting, a disagreement): no depth and no tip can be told, but a spend
+ * of a watched output is still asked about, so that a verified spend from one server is never held back by
+ * the waiting state (fix round 2, High B). Watches held back (not before a broadcast) are never asked. */
+static void evidence_pass(gz_watch *e) {
+  for (size_t i = 0; i < e->cfg.max_watches; i++) {
+    watch *w = &e->w[i];
+    gz_outspend sp;
+    /* a spend the sources agreed confirmed is settled: nothing to ask one source about */
+    if (!w->used || w->held || w->failed || w->kind == KIND_TX || w->state == ST_CONFIRMED) continue;
+    memset(&sp, 0, sizeof sp);
+    gz_chain_result r = gz_chain_outspend(e->cfg.chain, w->txid, w->vout, &sp);
+    if (stopped(e)) return;
+    tell_seen(e, w, r, &sp);
+    between(e);
+    run_due(e);
+    if (stopped(e)) return;
+  }
 }
 
 static gz_chain_result poll_outpoint(gz_watch *e, watch *w, bool ask) {
@@ -778,7 +861,9 @@ static gz_chain_result poll_outpoint(gz_watch *e, watch *w, bool ask) {
     return GZ_CHAIN_OK;
   }
   gz_outspend sp;
+  memset(&sp, 0, sizeof sp);
   gz_chain_result r = gz_chain_outspend(e->cfg.chain, w->txid, w->vout, &sp);
+  tell_seen(e, w, r, &sp);
   if (r != GZ_CHAIN_OK) return r;
   if (!sp.spent) {
     /* servers that differ about an unconfirmed spend settle nothing, unless
@@ -871,8 +956,21 @@ static gz_chainw_outcome outcome_of(gz_chain_result r, bool already_known) {
     case GZ_CHAIN_REJECTED:
     case GZ_CHAIN_INVALID_ARG: return GZ_CHAINW_REJECTED;
     case GZ_CHAIN_UNSUPPORTED: return GZ_CHAINW_NO_PACKAGE_RELAY;
-    default: return GZ_CHAINW_UNREACHABLE;
+    /* not sent, or not known to be: tried again as for a server not reached; a source that "needs another
+     * source" for a broadcast was not given it (D-chainwire-2) */
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE:
+    case GZ_CHAIN_NOT_FOUND:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_NO_MEMORY: return GZ_CHAINW_UNREACHABLE;
   }
+  return GZ_CHAINW_UNREACHABLE;
 }
 
 static void copy_reason(char out[GZ_CHAINW_REASON_MAX], const char *in) {
@@ -1020,6 +1118,10 @@ gz_chain_result gz_watch_step(gz_watch *e) {
     between(e);
     run_due(e);
     if (stopped(e)) return GZ_CHAIN_OK;
+    if (worst != GZ_CHAIN_OK && worst != GZ_CHAIN_WRONG_NETWORK) {
+      evidence_pass(e);
+      if (stopped(e)) return GZ_CHAIN_OK;
+    }
   }
   if (worst == GZ_CHAIN_OK && e->hn != 0) {
     if (e->tell_tip) emit_tip(e);
@@ -1093,6 +1195,20 @@ gz_chain_result gz_watch_step(gz_watch *e) {
         if (!w->pending_told) later = true;
       } else if (r == R_LATER) {
         later = true;
+      } else if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE && e->cfg.report_synced) {
+        /* No source asked has what this watch needs (a pruned node asked about a block below its prune
+         * height, and no other source answered it): no answer, never "unknown" or "not spent". Told
+         * pending at once, with the result, and asked again at every tip; it holds back TIP_SYNCED only
+         * for its own factory, as a confirmation still being linked does, so one old watch does not stop
+         * the deadline checks of every other (D-chainwire-2). */
+        if (!w->pending_told) {
+          gz_chainw_event ev;
+          watch_event(w, &ev, GZ_CHAINW_WATCH_PENDING);
+          ev.outpoint_watch = w->kind != KIND_TX;
+          ev.sources = GZ_CHAIN_NEEDS_OTHER_SOURCE;
+          w->pending_told = true;
+          emit(e, &ev);
+        }
       } else if (worst == GZ_CHAIN_OK) {
         worst = r;
       }

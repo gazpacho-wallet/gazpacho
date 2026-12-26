@@ -29,8 +29,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <pthread.h>
+
 #include "gazpacho/chain.h"
 #include "gazpacho/chain_esplora.h"
+#include "gazpacho/chain_source.h"
 #include "gazpacho/chain_watch.h"
 #include "gazpacho/event.h"
 #ifdef GZP_HAVE_CURL
@@ -47,27 +50,60 @@
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
+/* How soon the loop turns again while a swap of sources is ready and waits for the old worker to be idle. */
+#define GZP_CHAIN_SWAP_TURN_MS 200
+
 /* Headers fetched down in one watcher pass to link older confirmations (gz_chainw_config.link_step). */
 #define GZP_CHAIN_LINK_STEP 8u
 
 typedef struct gzp_chain_req gzp_chain_req_t;
 
-/* One chain client: the backends of every server and the comparing one,
- * over one transport. A client is used by one thread only: neither the
- * backends (their buffers, their pacing) nor the transport (one libcurl
- * handle) may be called from two threads at once. */
+/* Sizes for tests (a test build's options); 0: the default. */
+typedef struct {
+    int small;          /* small queues: 16 watches, 32 requests */
+    uint32_t watches;   /* the worker's watch set (fewer than the node may ask: FULL) */
+    size_t backlog;     /* requests held after BUSY */
+} gzp_chain_limits_t;
+
+/* A client's HTTP transport, its trace and its sources' specs, on the heap, so that a client made on one thread
+ * can be handed to another by copying it (a source swap, D-chainwire-6). */
+typedef struct gzp_chain_net gzp_chain_net_t;
+typedef struct gzp_csrc gzp_csrc_t;   /* the sources' status and a swap in progress (csrc.h) */
+
+/* One chain client: the backends of every source and the comparing one,
+ * over their transports. A client is used by one thread only: neither the
+ * backends (their buffers, their pacing) nor the transports (libcurl
+ * handles) may be called from two threads at once. Esplora sources share
+ * the HTTP transport; an Electrum or own-node source has its own (links). */
 typedef struct {
     gz_chain servers[GZP_CHAIN_SERVERS];
+    gz_source_link links[GZP_CHAIN_SERVERS];
     size_t n_servers;
-    gz_chain multi;     /* the comparing backend, with two servers or more */
-    gz_chain *view;     /* what is asked: multi, or the one server */
-#ifdef GZP_HAVE_CURL
-    int have_http;
-    gz_http http;
-    gzpc_http_t trace;  /* chain.http (spec/diagnostics.md B16) over http */
-    gz_http traced;     /* what the servers are given */
-#endif
+    gz_chain multi;     /* the comparing backend, with two sources or more */
+    gz_chain *view;     /* what is asked: multi, or the one source */
+    gzp_chain_net_t *net;
 } gzp_chain_client_t;
+
+/* The program's chain settings beyond the sources. */
+typedef struct {
+    /* The folders an own node's credential file may be in (gz_source_check_credentials): --bitcoind-datadir,
+     * ~/.bitcoin, the wallet's chain-credentials folder (spec/local-api.md 20.3.1). */
+    const char *const *cred_roots;
+    size_t n_cred_roots;
+    /* Set by gzp_chain_open_sources: the comparing backend asks it whether one source's word may stand
+     * (gz_multi_config.accepted; D-chainwire-3, fix round 1). */
+    bool (*accepted)(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering, uint32_t absent);
+    /* Told the sources that answered on every call that met the full quorum (gz_multi_config.answered). */
+    void (*answered)(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering);
+    void *accept_ctx;
+    /* The limit of one operator accepted for these sources (the store's, or one source on the command line),
+     * in force from the first tip read (D-chainwire-4). */
+    int accept_one;
+    /* How often the sources' status is read (the monitor); 0: the default, 15000. */
+    uint32_t monitor_ms;
+    /* The own node's history floor (the wallet's birthday height); 0: from block 0. */
+    uint32_t history_floor;
+} gzp_chain_opts_t;
 
 typedef struct {
     int active;
@@ -120,17 +156,77 @@ typedef struct {
     int dg_reorg;
     uint32_t dg_from_height, dg_low;
     uint8_t dg_from_hash[32];
+    /* The sources (D-chainwire-5), as opened; and the settings. */
+    gz_source_spec src[GZP_CHAIN_SERVERS];
+    size_t n_src;
+    gzp_chain_opts_t opts;
+    uint32_t poll_ms;
+    gzp_chain_limits_t lim;
+    /* Every watch the node holds, so that a swap of sources sets them again on the new worker with their tags
+     * (D-chainwire-6). */
+    struct gzp_chain_watch *watches;
+    size_t n_watches;
+    /* Broadcasts handed to the worker whose final result has not come: a swap waits for none. */
+    uint32_t inflight;
+    /* Guards `tip` and `have_tip` for the monitor thread (the loop writes them). */
+    pthread_mutex_t tip_mu;
+    int have_tip_mu;
+    gzp_csrc_t *cs;     /* the sources' status, the settings store, a swap (csrc.c); NULL without a chain */
+    /* D-chainwire-3, fix round 1: whether one operator's word may stand. Written by the loop and the monitor,
+     * read by the worker (atomics). accept_one: the person accepted one source for a set of one operator
+     * (D-chainwire-4, saved with the set); accept_now: the person accepted, while a source of a set of two
+     * operators or more was unreachable, that the other answer alone until it is back (not saved). */
+    int accept_one;
+    int accept_now;
+    /* Fix round 2 (High A): what the acceptance names, under accept_mu (the worker reads it in chain_accepted, the
+     * monitor and the API write it). The set it was given for (each source's identity, gzp_chain_source_id), the
+     * sources accepted to answer alone and the absent partner (bit i: source i), each source's key then (an
+     * Electrum server over TLS), and why the last one ended. */
+    pthread_mutex_t accept_mu;
+    int have_accept_mu;
+    struct {
+        size_t n;
+        char id[GZP_CHAIN_SERVERS][GZ_SOURCE_URL_MAX + 160];
+        uint32_t answering, absent;
+        int key_known[GZP_CHAIN_SERVERS];
+        uint8_t key[GZP_CHAIN_SERVERS][32];
+        char ended[48];
+        uint32_t ended_count;
+    } acc;
+    /* After a swap of sources: the new set (main.c moves the wallet scan to it; rev415b M-1). */
+    void (*on_swap)(void *ctx, const gz_source_spec *src, size_t n);
+    void *on_swap_ctx;
 } gzp_chain_t;
+
+/* What a source of this kind may be believed for alone, the other operators absent (gz_multi_config.alone): the
+ * person's own node, a full node that checks every block itself, for what it can stand behind (an inclusion);
+ * an Esplora or an Electrum server for nothing (on signet and testnet a lone server can serve headers of its own
+ * making, so an Electrum proof against them proves nothing; D-chainwire-13). */
+uint8_t gzp_chain_alone_for(gz_source_kind kind);
+/* The number of operators of a set, as the comparing backend counts them: each source's operator name, or else
+ * its host by gz_operator_from_host (every name of this machine one operator); every source from the settings
+ * has the operator `you` (20.3). */
+size_t gzp_chain_operators(const gz_source_spec *src, size_t n);
+/* A source's identity for an acceptance (fix round 2): its kind, address, operator and confirmed key. */
+void gzp_chain_source_id(const gz_source_spec *s, char *out, size_t cap);
+/* Records the person's acceptance (High A, fix round 2): over the set src[0..n), the sources `answering` answer
+ * alone while exactly the sources `absent` are absent; key_known/key: each source's key now (NULL: none). Sets
+ * accept_now. */
+void gzp_chain_accept_record(gzp_chain_t *c, const gz_source_spec *src, size_t n, uint32_t answering,
+                             uint32_t absent, const int *key_known, const uint8_t (*key)[32]);
+/* Ends the acceptance in force, with a reason for the log and the status. 1 if one was in force. */
+int gzp_chain_accept_end(gzp_chain_t *c, const char *why);
+/* Its lock, made once (gzp_chain_open; a test). 0 or -1. */
+int gzp_chain_accept_init(gzp_chain_t *c);
+/* The comparing backend's callbacks for chain c (ctx), told the client's sources: whether the sources `answering`
+ * may stand while `absent` are absent (the case recorded, or the one-operator limit); a mismatch in the recorded
+ * set ends the acceptance (another_source_alone). gzp_chain_accept_answered: a full quorum; the absent partner
+ * among `answering` ends it (back). */
+bool gzp_chain_accept_check(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering, uint32_t absent);
+void gzp_chain_accept_answered(void *ctx, const gz_source_spec *src, size_t n, uint32_t answering);
 
 /* No chain (--no-chain): every action is written to the output and dropped. */
 void gzp_chain_none(gzp_chain_t *c, gz_network network);
-
-/* Sizes for tests (a test build's options); 0: the default. */
-typedef struct {
-    int small;          /* small queues: 16 watches, 32 requests */
-    uint32_t watches;   /* the worker's watch set (fewer than the node may ask: FULL) */
-    size_t backlog;     /* requests held after BUSY */
-} gzp_chain_limits_t;
 
 /* Connect to the Esplora servers at urls[0..n) (one, or two or more of
  * different operators, compared), check each one's block 0 against
@@ -139,6 +235,32 @@ typedef struct {
  * test sizes. Returns 0, or a GZP_EXIT_* status after printing why. */
 int gzp_chain_open(gzp_chain_t *c, const char *const *urls, const char *const *operators, size_t n,
                    gz_network network, uint32_t poll_ms, const gzp_chain_limits_t *lim);
+/* The same for sources of any kind (D-chainwire-5): Esplora servers, Electrum-protocol servers, the person's own
+ * node; one, or two or more compared (the comparing backend: never one operator's word alone unless the person
+ * accepted it, or the person's own node for an inclusion, D-chainwire-3). Each source's block 0 is checked against
+ * `network` and mainnet is refused for every kind. An Electrum server over TLS is used only with a confirmed key
+ * (pin=, D-chainwire-7): without one it is refused, its key named for the person to check. A source that cannot
+ * be reached or shows a key not confirmed does not stop the start while another one answers: the program starts
+ * "waiting" (rev415a M3); a source on another network does. Starts the sources' monitor (csrc.h). */
+int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, gz_network network, uint32_t poll_ms,
+                           const gzp_chain_limits_t *lim, const gzp_chain_opts_t *opts);
+
+/* For csrc.c. Makes one client for src[0..n): 0, or a GZP_EXIT_* status with why in why[0..cap) (or printed to
+ * standard error when why is NULL). check: each source's network (and an Electrum server's key) is checked, which
+ * asks each source; done for a worker's client. */
+int gzp_chain_client_open(gzp_chain_client_t *k, const gz_source_spec *src, size_t n, gz_network network, int check,
+                          const gzp_chain_opts_t *opts, char *why, size_t cap);
+void gzp_chain_client_close(gzp_chain_client_t *k);
+/* Interrupts (on) every transport of k, for a thread that waits on it to stop; off lets it ask again. */
+void gzp_chain_client_interrupt(gzp_chain_client_t *k, int on);
+/* From the loop thread: the worker and the lookup client are replaced by `worker` and `lookup` (made by
+ * gzp_chain_client_open for src[0..n)), and every watch the node holds is set again on the new worker. Only when
+ * nothing waits on the old one (no broadcast without its final result, no backlog): 1 done, 0 not now (asked
+ * again at the next turn), -1 the new worker could not start (the old one keeps serving). */
+int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_t *lookup, const gz_source_spec *src,
+                   size_t n);
+/* The tip told to the node last, for the monitor thread: 1 and *out, or 0 before the first. */
+int gzp_chain_told_tip(gzp_chain_t *c, gz_chain_tip *out);
 
 /* The descriptor that is readable while the worker has events; -1 without
  * a chain. */

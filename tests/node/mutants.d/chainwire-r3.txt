@@ -1,0 +1,16 @@
+# Chain sources, fix round 3 (D-chainwire-17): one chain source's verified spend (GZ_CHAIN_SPEND_ONE_SOURCE) reaches
+# the channel part only (composite.c, watches.c), which answers only a breach of a member's channel funding, by
+# broadcasting its penalties and nothing else (chanpart.c on_spent_one_source). These unit tests open no channel:
+# program_composite (case 14a) kills them, run by hand for the PR (each named there).
+cw3-route-chan	core/node/composite.c	if (!c->chp_on || !(mask & (1u << ENG_CHAN))) break;\n        return gz_c_bracket(c, ENG_CHAN, ev, out);	(void)mask;\n        break;
+cw3-watch-key	core/node/watches.c	 ||\n               ev->kind == GZ_CHAIN_SPEND_ONE_SOURCE) {	) {
+cw3-chp-dispatch	core/node/chanpart.c	return on_spent_one_source(c, &ev->u.chain, out);	return (void)on_spent_one_source, on_spent(c, &ev->u.chain, out);
+cw3-chp-broadcast	core/node/chanpart.c	            if ((st = gz_action_list_add(out, &b)) != GZ_OK) break;\n            t_head(&t, \"chan-penalty-one-source\", k);	            (void)b;\n            t_head(&t, \"chan-penalty-one-source\", k);
+cw3-chp-funding-only	core/node/chanpart.c	if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout))\n            continue;	if (!k->used || k->role != GZ_CH_SIDE_MEMBER)\n            continue;
+cw3-chp-breach-only	core/node/chanpart.c	        if (w->what != GZ_CHW_BREACH) continue;\n	        \n
+# untested cw3-route-chan: killed by program_composite (14a: the revoked commitment from one source sends no penalty), not run by this tool. The close slot's refusal of the kind is test_node_close (one_source_spend_keeps_close)
+# untested cw3-watch-key: killed by program_composite (14a: no watch found, so no engine gets it: no penalty), not run by this tool
+# untested cw3-chp-dispatch: killed by program_composite (14a: a made-up spender from one source marks the channel on chain, on_chain=1), not run by this tool
+# untested cw3-chp-broadcast: killed by program_composite (14a: the penalty logged but never broadcast), not run by this tool
+# equivalent cw3-chp-funding-only: gz_chw_on_spend names a breach only when the outpoint is the channel's funding output (chan_watch.c), so another outpoint's report gives no broadcast either way; a second guard
+# equivalent cw3-chp-breach-only: on a channel's funding output gz_chw_on_spend gives broadcast actions for a breach only (a close or an unknown spender has none), so the loop below sends nothing either way; kept as a second guard

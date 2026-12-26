@@ -662,6 +662,10 @@ if(Python3_FOUND)
   add_test(NAME lobby_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py
            check $<TARGET_FILE:lobby_model_driver> 30000 1)
   add_test(NAME lobby_model_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py selftest)
+  # Every caller names every chain result code, GZ_CHAIN_NEEDS_OTHER_SOURCE included, and never takes it for
+  # "not found" (D-chainwire-1): the static check over the tree, after its own planted cases
+  add_test(NAME chain_results_handled COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-chain-results.py
+           --selftest)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)

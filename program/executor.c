@@ -1372,6 +1372,15 @@ static void test_line(gzp_exec_t *ex, char *line)
         gzp_log("test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout, ev.u.chain.confirmations);
         deliver(ex, &ev);
         drain(ex);
+    } else if (!strcmp(w, "chain-spend-one") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* chain-spend-one OUTPOINT_TXID VOUT SPENDER_TXID: one chain source's verified spend (event.h
+         * GZ_CHAIN_SPEND_ONE_SOURCE; fix round 3), as pchain.c gives it */
+        ev.u.chain.kind = GZ_CHAIN_SPEND_ONE_SOURCE;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        gzp_log("test-chain-spend-one vout=%u", ev.u.chain.outpoint.vout);
+        deliver(ex, &ev);
+        drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
         ev.u.chain.height = (uint32_t)strtoul(a1, NULL, 10);

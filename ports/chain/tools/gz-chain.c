@@ -2,7 +2,8 @@
  * gz-chain: ask chain servers by hand and see each server's answer next to
  * the combined verdict. For manual use and for the walkthroughs.
  *
- *   gz-chain [--network NET] [--server URL]... [--confirmations N] [--proxy URL] COMMAND [ARGS]
+ *   gz-chain [--network NET] [--server URL | --electrum SETTINGS | --node SETTINGS]...
+ *            [--confirmations N] [--proxy URL] COMMAND [ARGS]
  *
  * Exit status: 0 the command produced an answer that servers of at least two
  * operators gave alike (for `proof`: and the transaction is confirmed and
@@ -24,6 +25,8 @@
 #include "gazpacho/chain_esplora.h"
 #include "gazpacho/chain_http.h"
 #include "gazpacho/chain_multi.h"
+#include "gazpacho/chain_source.h"
+#include "gazpacho/chain_electrum.h"
 
 #define MAX_OUTPUTS 256
 
@@ -66,7 +69,10 @@ static void usage(FILE *to) {
   fprintf(to,
           "usage: gz-chain [--network signet|testnet4|testnet|mainnet]\n"
           "                [--server URL [--operator NAME]]... [--confirmations N]\n"
-          "                [--proxy socks5h://HOST:PORT] COMMAND\n"
+          "                [--electrum HOST:PORT[,tls=on|off][,pin=HEX] [--operator NAME]]...\n"
+          "                [--node HOST:PORT,cookie=PATH|user=NAME,password-file=PATH\n"
+          "                        [--operator NAME]]...\n"
+          "                [--bitcoind-datadir DIR] [--proxy socks5h://HOST:PORT] COMMAND\n"
           "\n"
           "commands:\n"
           "  tip                    best block height and hash\n"
@@ -99,6 +105,17 @@ static void usage(FILE *to) {
           "proxy that resolves names itself (Tor: socks5h://127.0.0.1:9050); only\n"
           "socks5h is accepted. Without it no proxy is used: the proxy environment\n"
           "variables (http_proxy, https_proxy, ALL_PROXY) are ignored.\n"
+          "--electrum asks an Electrum server, over TLS unless tls=off (plain TCP only\n"
+          "on this machine). Its key is asked for every time: without pin= the key it\n"
+          "shows is printed and the server is refused; check the key with its operator\n"
+          "and give it as pin=HEX. A server showing another key than the pin is refused.\n"
+          "--node asks your own Bitcoin Core node over its RPC: the cookie file, or a\n"
+          "user and a file holding the password (closed to other users). A password is\n"
+          "never given on the command line. The file must be yours, closed to others,\n"
+          "a cookie of Bitcoin Core's form or one password line, and inside\n"
+          "--bitcoind-datadir DIR or ~/.bitcoin; a node on another machine needs\n"
+          "remote=yes and tls=on. Electrum and nodes are refused on mainnet.\n"
+          "Settings are the program's chain source settings (spec/local-api.md 20.3.1).\n"
           "\n"
           "What the verdict means: every server is first checked to be on the network\n"
           "named. For tip, tx, script, outspend and proof, an answer is given only when\n"
@@ -114,9 +131,15 @@ typedef struct app {
   uint32_t want_confirmations;
   bool probe; /* package --probe */
   const char *proxy; /* NULL: none */
+  const char *datadir; /* --bitcoind-datadir; NULL: none */
   size_t n;
   const char *urls[GZ_MULTI_MAX_SERVERS];
   const char *operators[GZ_MULTI_MAX_SERVERS]; /* NULL: from the host name */
+  /* --electrum and --node: the parsed settings (kind GZ_SOURCE_NONE for a
+   * --server), their address for the report, and their transports */
+  gz_source_spec specs[GZ_MULTI_MAX_SERVERS];
+  char addrs[GZ_MULTI_MAX_SERVERS][GZ_SOURCE_URL_MAX + 16];
+  gz_source_link links[GZ_MULTI_MAX_SERVERS];
   gz_chain servers[GZ_MULTI_MAX_SERVERS];
   gz_chain multi;
   gz_http http;
@@ -147,8 +170,22 @@ static int verdict_line(const app *a, gz_chain_result r) {
     case GZ_CHAIN_NO_QUORUM:
       printf(" (fewer than two operators answered: cannot confirm)\n");
       return 1;
-    default: printf("\n"); return 1;
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE:
+      printf(" (no source asked has this any more, a pruned node's old block: ask another source; NOT \"not "
+             "found\")\n");
+      return 1;
+    case GZ_CHAIN_REJECTED:
+    case GZ_CHAIN_UNSUPPORTED:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY: printf("\n"); return 1;
   }
+  printf("\n");
+  return 1;
 }
 
 static void print_tx_status(const gz_tx_status *s) {
@@ -227,7 +264,18 @@ static void print_package(const gz_package_result *p) {
       printf("; ");
       print_package_side("child", &p->child);
       return;
-    default:
+    case GZ_CHAIN_NOT_FOUND:
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: /* not taken: its name says why (D-chainwire-1) */
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY:
       printf("%s (HTTP %ld)%s%s", gz_chain_result_name(p->result), p->server_status,
              p->reason[0] ? ": " : "", p->reason);
       return;
@@ -515,8 +563,20 @@ static int cmd_package(app *a, const char *arg_parent, const char *arg_child) {
     case GZ_CHAIN_UNSUPPORTED:
       printf("package: no server here has a package endpoint; nothing was sent as a package\n");
       return 1;
-    default: return 1;
+    case GZ_CHAIN_NOT_FOUND:
+    case GZ_CHAIN_NEEDS_OTHER_SOURCE: /* not taken by anyone (D-chainwire-1) */
+    case GZ_CHAIN_DISAGREE:
+    case GZ_CHAIN_NO_QUORUM:
+    case GZ_CHAIN_LAG:
+    case GZ_CHAIN_UNREACHABLE:
+    case GZ_CHAIN_MALFORMED:
+    case GZ_CHAIN_TOO_LARGE:
+    case GZ_CHAIN_BAD_PROOF:
+    case GZ_CHAIN_WRONG_NETWORK:
+    case GZ_CHAIN_INVALID_ARG:
+    case GZ_CHAIN_NO_MEMORY: return 1;
   }
+  return 1;
 }
 
 /* Plan S12 step 1: per server, is there a package endpoint? Each server on
@@ -576,6 +636,70 @@ static int cmd_broadcast(app *a, const char *arg) {
   return 1;
 }
 
+static bool electrum_key_ok(app *a, size_t i);
+
+/* Opens the --electrum or --node source `i` and, for Electrum over TLS,
+ * applies the key rule (D-chainwire-7) before any command: the key is asked
+ * for every time, so a server whose key is not pinned is refused with the key
+ * it showed, and one showing another key than the pin is refused. */
+static int open_source(app *a, size_t i) {
+  gz_source_spec *s = &a->specs[i];
+  gz_source_options so;
+  char why[300], home_btc[512];
+  const char *roots[2];
+  const char *home = getenv("HOME");
+  size_t nr = 0;
+  memset(&so, 0, sizeof so);
+  so.proxy = a->proxy;
+  /* where the node's cookie or password file may be (gz_source_check_credentials) */
+  if (a->datadir) roots[nr++] = a->datadir;
+  if (home && home[0] == '/' && (size_t)snprintf(home_btc, sizeof home_btc, "%s/.bitcoin", home) < sizeof home_btc)
+    roots[nr++] = home_btc;
+  so.cred_roots = roots;
+  so.n_cred_roots = nr;
+  if (a->operators[i] != NULL && s->operator_id[0] == '\0')
+    snprintf(s->operator_id, sizeof s->operator_id, "%s", a->operators[i]);
+  memset(&a->links[i], 0, sizeof a->links[i]);
+  if (gz_source_open(s, a->network, &so, &a->links[i], &a->servers[i], why, sizeof why) != GZ_CHAIN_OK) {
+    fprintf(stderr, "gz-chain: %s: %s\n", a->urls[i], why);
+    return -1;
+  }
+  if (s->kind != GZ_SOURCE_ELECTRUM || !s->tls) return 0;
+  if (!electrum_key_ok(a, i)) {
+    gz_chain_destroy(&a->servers[i]);
+    gz_source_close(&a->links[i]);
+    return -1;
+  }
+  return 0;
+}
+
+/* The key rule for the opened Electrum source `i`: false (and why, printed) to refuse it. */
+static bool electrum_key_ok(app *a, size_t i) {
+  const gz_source_spec *s = &a->specs[i];
+  gz_network seen = GZ_NET_INVALID;
+  gz_chain_result r = gz_chain_identify_network(&a->servers[i], &seen);
+  gz_electrum_state st;
+  char hex[2 * GZ_HASH_LEN + 1];
+  if (!gz_electrum_get_state(&a->servers[i], &st)) return true;
+  /* in byte order, as pin= takes it (not reversed as a txid is shown) */
+  for (size_t k = 0; k < GZ_HASH_LEN; k++) snprintf(hex + 2 * k, 3, "%02x", st.cert_seen[k]);
+  if (st.cert_refused && st.cert_seen_known && s->pinned) {
+    fprintf(stderr, "gz-chain: the Electrum server %s showed another key, %s: refused until you\n"
+                    "          check it with its operator and give it as pin=\n", a->urls[i], hex);
+    return false;
+  }
+  if (!s->pinned && st.cert_seen_known) {
+    fprintf(stderr, "gz-chain: the Electrum server %s showed the key %s\n"
+                    "          check it with its operator, then give it as pin=%s\n", a->urls[i], hex, hex);
+    return false;
+  }
+  if (!s->pinned && r == GZ_CHAIN_OK) {
+    fprintf(stderr, "gz-chain: the Electrum server %s showed no key to confirm: refused\n", a->urls[i]);
+    return false;
+  }
+  return true;
+}
+
 int main(int argc, char **argv) {
   app a;
   const char *args[4];
@@ -612,6 +736,31 @@ int main(int argc, char **argv) {
         return 2;
       }
       a.urls[a.n++] = argv[i];
+    } else if (strcmp(argv[i], "--electrum") == 0 || strcmp(argv[i], "--node") == 0) {
+      gz_source_kind k = argv[i][2] == 'e' ? GZ_SOURCE_ELECTRUM : GZ_SOURCE_OWN_NODE;
+      char why[200];
+      if (++i >= argc) {
+        fprintf(stderr, "gz-chain: %s takes its settings\n", argv[i - 1]);
+        return 2;
+      }
+      if (a.n >= GZ_MULTI_MAX_SERVERS) {
+        fprintf(stderr, "gz-chain: at most %d servers\n", GZ_MULTI_MAX_SERVERS);
+        return 2;
+      }
+      if (!gz_source_parse(k, argv[i], &a.specs[a.n], why, sizeof why)) {
+        fprintf(stderr, "gz-chain: %s: %s\n", argv[i - 1], why);
+        return 2;
+      }
+      gz_source_address(&a.specs[a.n], a.addrs[a.n], sizeof a.addrs[a.n]);
+      if (a.specs[a.n].operator_id[0] != '\0') a.operators[a.n] = a.specs[a.n].operator_id;
+      a.urls[a.n] = a.addrs[a.n];
+      a.n++;
+    } else if (strcmp(argv[i], "--bitcoind-datadir") == 0) {
+      if (++i >= argc || argv[i][0] != '/' || a.datadir != NULL) {
+        fprintf(stderr, "gz-chain: --bitcoind-datadir takes an absolute folder, once\n");
+        return 2;
+      }
+      a.datadir = argv[i];
     } else if (strcmp(argv[i], "--proxy") == 0) {
       if (++i >= argc || a.proxy != NULL || argv[i][0] == '\0' ||
           !gz_http_proxy_valid(argv[i])) {
@@ -690,6 +839,13 @@ int main(int argc, char **argv) {
   int rc = 1;
   size_t made = 0;
   for (; made < a.n; made++) {
+    if (a.specs[made].kind != GZ_SOURCE_NONE) {
+      if (open_source(&a, made) != 0) {
+        rc = 2;
+        goto out;
+      }
+      continue;
+    }
     gz_esplora_config cfg;
     gz_esplora_config_default(&cfg);
     cfg.base_url = a.urls[made];
@@ -733,7 +889,10 @@ int main(int argc, char **argv) {
 
 out:
   gz_chain_destroy(&a.multi);
-  for (size_t i = 0; i < made; i++) gz_chain_destroy(&a.servers[i]);
+  for (size_t i = 0; i < made; i++) {
+    gz_chain_destroy(&a.servers[i]);
+    gz_source_close(&a.links[i]);
+  }
   gz_http_curl_destroy(&a.http);
   return rc;
 }

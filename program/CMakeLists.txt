@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
 
@@ -82,7 +82,7 @@ foreach(variant ${GZP_VARIANTS})
   # MemorySanitizer job builds without curl) the program still builds and
   # runs with --no-chain only.
   if(TARGET gazpacho_chain_curl)
-    target_link_libraries(${lib} PUBLIC gazpacho_chain_curl)
+    target_link_libraries(${lib} PUBLIC gazpacho_chain_curl gazpacho_chain_source)
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
 endforeach()
@@ -340,6 +340,10 @@ gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace
 # The funding engine's wallet port (wport.c): holds across a publish, change
 # only once buried, can_plan as plan does (review of PR 80, N-1).
 gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpacho_program_test)
+# The chain sources' settings store (csrc.h, D-chainwire-5).
+gz_add_test(program_csrc ${CMAKE_SOURCE_DIR}/tests/program/test_csrc.c gazpacho_program_test)
+# The verifier of a spend one chain source reports alone (spendver.h; fix round 3, D-chainwire-17, -18).
+gz_add_test(program_spendver ${CMAKE_SOURCE_DIR}/tests/program/test_spendver.c gazpacho_program_test)
 # The host's exit port over the real signer: nine factories live and ended in one run, every one held
 # (an ended factory's tree given back; rev2nd181 M2).
 gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
@@ -569,6 +573,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_restart_slots
     COMMAND ${GZP_PY} ${GZP_T}/restart_slots.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/restart_slots)
   set_tests_properties(program_start_queue program_restart_slots PROPERTIES TIMEOUT 300)
+  # D-chainwire-2, -3, -6: an own node and an Electrum server compared (a made-up regtest chain, no bitcoind):
+  # one lies about a confirmation, goes away, or is pruned. In the hostile suite, whose manifest
+  # (tests/hostile/ctest-manifest.json) wants each of its ctests registered the same way in every build: so not
+  # behind the libcurl test below. A program built without libcurl opens no chain source at all; the case then
+  # skips (77, the suite's one skip code) on the program's own refusal and nothing else (D-chainwire-23).
+  add_test(NAME hostile_chain_sources
+    COMMAND ${GZP_PY} ${GZP_T}/chain_sources.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_sources)
+  set_tests_properties(hostile_chain_sources PROPERTIES TIMEOUT 300 LABELS "hostile" SKIP_RETURN_CODE 77)
   if(TARGET gazpacho_chain_curl)
     add_test(NAME program_chain_stub
       COMMAND ${GZP_PY} ${GZP_T}/chain_stub.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_stub)
@@ -579,6 +591,19 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # The chain source calls of the API (20.3.1) on the program over the same fakes: refusals naming their field,
+    # the key call, a change pending and then in use, the store.
+    add_test(NAME program_api_chain
+      COMMAND ${GZP_PY} ${GZP_T}/api_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/api_chain)
+    set_tests_properties(program_api_chain PROPERTIES TIMEOUT 600)
+    # gz-chain --node and --electrum over the same fakes: compared answers, a password refused, mainnet refused,
+    # and the Electrum key asked for (D-chainwire-7). Skipped without the openssl command.
+    if(TARGET gz-chain-test)
+      add_test(NAME chain_tool_sources
+        COMMAND ${GZP_PY} ${GZP_T}/chain_tool_sources.py $<TARGET_FILE:gz-chain-test>
+                ${CMAKE_CURRENT_BINARY_DIR}/chain_tool_sources)
+      set_tests_properties(chain_tool_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
     # B16, B17: the chain hooks against the same stub, checked against what it served.
     add_test(NAME program_diag_chain
       COMMAND ${GZP_PY} ${GZP_T}/diag_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain)
