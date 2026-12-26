@@ -550,6 +550,13 @@ void gz_script_hash(const uint8_t *script, size_t len, uint8_t out[GZ_HASH_LEN])
  */
 bool gz_txid_from_raw(const uint8_t *raw, size_t len, uint8_t txid[GZ_HASH_LEN]);
 
+/* Output `vout` of `raw` (which must already have passed gz_txid_from_raw):
+ * true and its value and script (copied into script[0..cap), length in
+ * *script_len) when the output exists and its script fits in `cap`; false
+ * otherwise. */
+bool gz_raw_tx_output(const uint8_t *raw, size_t len, uint32_t vout, uint64_t *value, uint8_t *script, size_t cap,
+                  size_t *script_len);
+
 /* True if `raw` (which must already have passed gz_txid_from_raw) is a
  * coinbase: one input, spending the all-zero txid at index 0xffffffff. */
 bool gz_tx_is_coinbase(const uint8_t *raw, size_t len);

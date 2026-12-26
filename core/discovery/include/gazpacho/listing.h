@@ -188,7 +188,10 @@ typedef struct {
 
 /* The chain view (the wallet's own, DESIGN.md 10). `coin` returns 1 and
  * fills `out` when it knows the output; 0 when it cannot answer (no server,
- * no such output). The reader fails closed on 0. */
+ * no such output). The reader fails closed on 0. It is called on the
+ * program's loop, so it must answer from memory and never wait on a server
+ * (the program's coin desk, program/disc_coins.h, asks the chain worker
+ * and answers 0 until the answer is in). */
 typedef struct gz_disc_chain {
     void *ctx;
     int (*coin)(void *ctx, const uint8_t outpoint[36], gz_disc_coin_t *out);
@@ -198,7 +201,9 @@ typedef struct gz_disc_chain {
 typedef enum {
     GZ_DISC_DIRECT = 1,            /* a listing answer from the host the member asked: anchor optional */
     GZ_DISC_NOSTR  = 2,            /* anchor required (coin only, 14.1) */
-    GZ_DISC_STORE  = 4             /* a store node (design D): anchor optional */
+    GZ_DISC_STORE  = 4,            /* a store node (design D): anchor optional */
+    GZ_DISC_CHOSEN = 8             /* with DIRECT only: from a host the user added by hand (M-2 of the review of
+                                      #396: its coinless listings go before those of hosts it did not choose) */
 } gz_disc_carrier_t;
 
 /* What a reader brings to a check. */
@@ -289,7 +294,9 @@ gz_disc_err_t gz_disc_coin_anchor_build(const uint8_t chain[32], const uint8_t h
 /* Bounds of one reader. A reader keeps no listing bytes: each entry names
  * its version by listing_digest, and the caller keeps the bytes it wants to
  * show under that name. */
-#define GZ_DISC_READER_LISTINGS    128u
+#define GZ_DISC_READER_LISTINGS    128u   /* places for listings backed by a checked coin */
+#define GZ_DISC_READER_COINLESS    32u    /* places for listings without one (direct answers, M-2) */
+#define GZ_DISC_READER_ALL         (GZ_DISC_READER_LISTINGS + GZ_DISC_READER_COINLESS)
 #define GZ_DISC_READER_WITHDRAWALS 256u
 
 typedef struct {
@@ -318,7 +325,7 @@ typedef struct {
 typedef struct {
     gz_disc_ctx_t ctx;
     uint16_t n_listings, n_tombs;
-    gz_disc_entry_t listings[GZ_DISC_READER_LISTINGS];
+    gz_disc_entry_t listings[GZ_DISC_READER_ALL];
     gz_disc_tomb_t tombs[GZ_DISC_READER_WITHDRAWALS];
 } gz_disc_reader_t;
 
@@ -332,11 +339,18 @@ gz_disc_err_t gz_disc_reader_init(gz_disc_reader_t *r, const gz_disc_ctx_t *ctx)
  * live entries per host key (A4) and, for a listing seen on Nostr alone, at
  * most its coin's allowance (A3), keeping the latest starts (A5); a newcomer
  * that is not among them gets GZ_DISC_E_OVER_CAP, else it takes the place of
- * the held one that no longer is. A full table refuses a newcomer
- * (GZ_DISC_E_FULL) unless it came from a direct query: that one takes the
- * place of an entry not seen directly, from the host holding the most, its
- * last by A5. GZ_DISC_OK if this version is held now (also when the same
- * bytes come again, by another carrier). */
+ * the held one that no longer is. Listings backed by a checked coin and
+ * listings without one have separate places (M-2 of the review of #396):
+ * 128 and 32, so a coinless listing never takes a coin-backed one's place.
+ * Full coin-backed places refuse a newcomer (GZ_DISC_E_FULL) unless it came
+ * from a direct query: that one takes the place of a coin-backed entry not
+ * seen directly, from the host holding the most, its last by A5. Full
+ * coinless places take a newcomer only in place of an entry from a host not
+ * chosen (when the newcomer's host was: carrier DIRECT | CHOSEN) or from a
+ * host holding at least two more coinless places than the newcomer's host;
+ * an entry not chosen goes first, then the host holding the most, its last
+ * by A5; otherwise GZ_DISC_E_FULL. GZ_DISC_OK if this version is held now
+ * (also when the same bytes come again, by another carrier). */
 gz_disc_err_t gz_disc_reader_add_listing(gz_disc_reader_t *r, const uint8_t *b, size_t n, gz_disc_carrier_t carrier,
                                          uint32_t tip, uint64_t now);
 /* A withdrawal as it arrives: W1, then held (W2) and every held version of

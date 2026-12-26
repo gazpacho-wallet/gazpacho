@@ -1070,6 +1070,188 @@ static void test_broadcast_handed_over_mid_pass(test_state *T) {
   wx_close(&x);
 }
 
+
+/* ---- coin lookups (gz_chainw_coin; review of #404) ------------------------- */
+
+/* Takes events until the coin answer `id` (true, in *out) or `limit_ms` pass. */
+static bool take_coin(wx *x, uint64_t id, gz_chainw_event *out, unsigned limit_ms) {
+  uint64_t end = ms_now() + limit_ms;
+  while (ms_now() < end) {
+    gz_chainw_event ev;
+    while (gz_chainw_take(x->w, &ev)) {
+      if (ev.kind == GZ_CHAINW_COIN && ev.coin.id == id) {
+        *out = ev;
+        return true;
+      }
+    }
+    nap(5);
+  }
+  return false;
+}
+
+/* gz_raw_tx_output on a transaction of two outputs (P2TR, then P2WPKH). */
+static void test_tx_output(test_state *T) {
+  static const uint8_t raw[] = {
+      0x02, 0, 0, 0,                                     /* version */
+      0x01,                                              /* one input */
+      0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+      0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+      0x03, 0, 0, 0,                                     /* vout 3 */
+      0x00,                                              /* empty script */
+      0xff, 0xff, 0xff, 0xfd,                            /* sequence */
+      0x02,                                              /* two outputs */
+      0x40, 0x42, 0x0f, 0, 0, 0, 0, 0,                   /* 1,000,000 sat */
+      0x22, 0x51, 0x20,                                  /* OP_1 PUSH32 */
+      0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+      0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+      0x39, 0x30, 0, 0, 0, 0, 0, 0,                      /* 12,345 sat */
+      0x16, 0x00, 0x14,                                  /* OP_0 PUSH20 */
+      0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33,
+      0x33, 0x33, 0x33, 0x33,
+      0, 0, 0, 0};                                       /* locktime */
+  uint8_t id[GZ_HASH_LEN], script[40];
+  uint64_t value = 0;
+  size_t sl = 0;
+  CHECK(gz_txid_from_raw(raw, sizeof raw, id));
+  CHECK(gz_raw_tx_output(raw, sizeof raw, 0, &value, script, sizeof script, &sl));
+  CHECK(value == 1000000u && sl == 34 && script[0] == 0x51 && script[1] == 0x20 && script[33] == 0x22);
+  CHECK(gz_raw_tx_output(raw, sizeof raw, 1, &value, script, sizeof script, &sl)); /* Kills c-txout-first. */
+  CHECK(value == 12345u && sl == 22 && script[0] == 0x00 && script[21] == 0x33); /* Kills c-txout-value. */
+  CHECK(!gz_raw_tx_output(raw, sizeof raw, 2, &value, script, sizeof script, &sl)); /* no output 2 */
+  CHECK(!gz_raw_tx_output(raw, sizeof raw, 0, &value, script, 33, &sl));            /* Kills c-txout-room. */
+  CHECK(gz_raw_tx_output(raw, sizeof raw, 0, &value, script, 34, &sl) && sl == 34); /* Kills c-txout-room-edge. */
+  CHECK(!gz_raw_tx_output(raw, sizeof raw - 30, 1, &value, script, sizeof script, &sl)); /* output 1's value cut */
+  /* output 1's value and length whole, 12 of its 22 script bytes left (the
+   * locktime and 10 script bytes cut off) */
+  CHECK(!gz_raw_tx_output(raw, sizeof raw - 14, 1, &value, script, sizeof script, &sl)); /* Kills c-txout-cut. */
+}
+
+static void test_coin_lookups(test_state *T) {
+  wx x;
+  gz_chainw_event ev;
+  uint64_t value = 0;
+  uint8_t script[64];
+  size_t sl = 0;
+  gz_chainw_stats st;
+  const sim_tx *t;
+  wx_open(&x);
+  t = &x.net.world.tx[SIM_T];
+  CHECK(gz_raw_tx_output(t->raw, t->len, 0, &value, script, sizeof script, &sl));
+  wx_start(&x);
+  CHECK(gz_chainw_coin(NULL, 1, t->id, 0) == GZ_CHAINW_INVALID);
+  CHECK(gz_chainw_coin(x.w, 1, NULL, 0) == GZ_CHAINW_INVALID);
+  /* T in a5, its output 0 unspent at 1006: two confirmations */
+  views(&x, SIM_A, SIM_H0 + 6);
+  CHECK(await(&x, "tip 1006", LONG_MS));
+  CHECK(gz_chainw_coin(x.w, 77, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 77, &ev, LONG_MS));                 /* Kills c-coin-emit, c-coin-next. */
+  CHECK(ev.coin.known && ev.coin.result == GZ_CHAIN_OK);   /* Kills c-coin-known. */
+  CHECK(!ev.coin.spent);
+  CHECK(ev.coin.confirmations == 2);                        /* Kills c-coin-conf. */
+  CHECK(ev.coin.value == value && ev.coin.script_len == sl && memcmp(ev.coin.script, script, sl) == 0);
+  CHECK(memcmp(ev.txid, t->id, GZ_HASH_LEN) == 0 && ev.outpoint_vout == 0);
+  /* K spends T:0 in a7: at 1008 spent, four confirmations */
+  views(&x, SIM_A, SIM_H0 + 8);
+  CHECK(await(&x, "tip 1008", LONG_MS));
+  CHECK(gz_chainw_coin(x.w, 78, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 78, &ev, LONG_MS));
+  CHECK(ev.coin.known && ev.coin.spent);                    /* Kills c-coin-spent. */
+  CHECK(ev.coin.confirmations == 4);
+  /* no such output: not known, and nothing of it carried */
+  CHECK(gz_chainw_coin(x.w, 79, t->id, 9) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 79, &ev, LONG_MS));
+  CHECK(!ev.coin.known && ev.coin.result == GZ_CHAIN_OK && ev.coin.value == 0 && ev.coin.script_len == 0);
+  /* no such transaction: the server answers (state GZ_TX_UNKNOWN), not known */
+  CHECK(gz_chainw_coin(x.w, 80, x.net.world.q, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 80, &ev, LONG_MS));
+  CHECK(!ev.coin.known && ev.coin.result == GZ_CHAIN_OK && ev.coin.value == 0 && ev.coin.script_len == 0);
+  /* more lookups than GZ_CHAINW_MAX_COINS, each answered before the next: never refused */
+  for (uint64_t i = 0; i < GZ_CHAINW_MAX_COINS + 2; i++) {
+    CHECK(gz_chainw_coin(x.w, 100 + i, t->id, 0) == GZ_CHAINW_OK); /* Kills c-coin-answered. */
+    CHECK(take_coin(&x, 100 + i, &ev, LONG_MS) && ev.coin.known); /* Kills c-coin-done-stage. */
+  }
+  gz_chainw_stats_get(x.w, &st);
+  CHECK(st.coins == 0);
+  /* the servers stall: the calls still return at once, and one too many is refused */
+  stall(&x, true);
+  for (uint64_t i = 0; i < GZ_CHAINW_MAX_COINS; i++) TIMED(CHECK(gz_chainw_coin(x.w, 200 + i, t->id, 0) == GZ_CHAINW_OK), AT_ONCE_MS);
+  CHECK(gz_chainw_coin(x.w, 300, t->id, 0) == GZ_CHAINW_FULL); /* Kills c-coin-full, c-coin-count. */
+  gz_chainw_stats_get(x.w, &st);
+  CHECK(st.coins == GZ_CHAINW_MAX_COINS);
+  /* a reset forgets them: no answer of the old generation, and room again */
+  (void)gz_chainw_reset(x.w);
+  stall(&x, false);
+  gz_chainw_stats_get(x.w, &st);
+  CHECK(st.coins == 0);
+  CHECK(!take_coin(&x, 200, &ev, 1500));
+  CHECK(gz_chainw_coin(x.w, 301, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 301, &ev, LONG_MS) && ev.coin.known);
+  /* a lookup the worker has already taken in, held at the server's status
+   * question: a reset drops it too, and it is never answered */
+  sim_lock(&x.net);
+  x.net.stall_path = "/status";
+  x.net.stall = true;
+  sim_unlock(&x.net);
+  CHECK(gz_chainw_coin(x.w, 400, t->id, 0) == GZ_CHAINW_OK);
+  wait_stalled(&x);
+  sim_lock(&x.net);
+  CHECK(x.net.stalled == 1);
+  sim_unlock(&x.net);
+  (void)gz_chainw_reset(x.w);
+  stall(&x, false);
+  sim_lock(&x.net);
+  x.net.stall_path = NULL;
+  sim_unlock(&x.net);
+  CHECK(!take_coin(&x, 400, &ev, 1500)); /* Kills c-coin-reset. */
+  CHECK(gz_chainw_coin(x.w, 401, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 401, &ev, LONG_MS) && ev.coin.known);
+  wx_close(&x);
+  /* T only in the mempool (tip 1004): not confirmed, so not known */
+  wx_open(&x);
+  t = &x.net.world.tx[SIM_T];
+  for (int i = 0; i < 2; i++) x.net.view[i].mempool[SIM_T] = true;
+  views(&x, SIM_A, SIM_H0 + 4);
+  wx_start(&x);
+  CHECK(await(&x, "tip 1004", LONG_MS));
+  CHECK(gz_chainw_coin(x.w, 5, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 5, &ev, LONG_MS));
+  CHECK(!ev.coin.known && ev.coin.result == GZ_CHAIN_OK);   /* Kills c-coin-confirmed. */
+  wx_close(&x);
+}
+
+/* A lookup is never starved by an engine that is always due. When a look at
+ * the tip takes longer than tip_poll_ms (a slow server, a short poll), the
+ * engine is due again the moment its pass ends; a lookup that waited for an
+ * idle engine never ran (fix round 1 of #404, seen in the program's regtest).
+ * The worker runs one call of the oldest lookup after every pass. */
+static void test_coin_busy_engine(test_state *T) {
+  wx x;
+  gz_chainw_event ev;
+  const sim_tx *t;
+  wx_open(&x);
+  t = &x.net.world.tx[SIM_T];
+  wx_start(&x);
+  views(&x, SIM_A, SIM_H0 + 6);
+  CHECK(await(&x, "tip 1006", LONG_MS));
+  sim_lock(&x.net);
+  x.net.delay_view = -1;
+  x.net.delay_path = "/blocks/tip";
+  x.net.delay_ms = 3 * x.cfg.tip_poll_ms; /* every pass ends with the engine due */
+  sim_unlock(&x.net);
+  nap(500);
+  CHECK(gz_chainw_coin(x.w, 90, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 90, &ev, 10000));                      /* Kills c-coin-owed. */
+  CHECK(ev.coin.known && ev.coin.confirmations == 2 && !ev.coin.spent);
+  /* and the next one too: the turn is owed again after each pass */
+  CHECK(gz_chainw_coin(x.w, 91, t->id, 0) == GZ_CHAINW_OK);
+  CHECK(take_coin(&x, 91, &ev, 10000));
+  CHECK(ev.coin.known);
+  sim_lock(&x.net);
+  x.net.delay_ms = 0;
+  sim_unlock(&x.net);
+  wx_close(&x);
+}
+
 int main(void) {
   test_state state = {0, 0, 0}, *T = &state;
   RUN(test_limits);
@@ -1090,5 +1272,8 @@ int main(void) {
   RUN(test_retries_keep_their_place);
   RUN(test_reset_ends_the_request_in_flight);
   RUN(test_everything_races);
+  RUN(test_tx_output);
+  RUN(test_coin_lookups);
+  RUN(test_coin_busy_engine);
   TEST_MAIN_END("chain_chainw");
 }

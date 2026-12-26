@@ -347,6 +347,36 @@ bool gz_txid_from_raw(const uint8_t *raw, size_t len, uint8_t txid[GZ_HASH_LEN])
   return true;
 }
 
+bool gz_raw_tx_output(const uint8_t *raw, size_t len, uint32_t vout, uint64_t *value, uint8_t *script, size_t cap,
+                  size_t *script_len) {
+  if (raw == NULL || value == NULL || script == NULL || script_len == NULL || len < 10) return false;
+  reader r = {raw, len, 0};
+  uint64_t n_in, n_out, n;
+  if (!rd_skip(&r, 4)) return false; /* version */
+  if (len - r.pos >= 2 && raw[r.pos] == 0x00 && raw[r.pos + 1] == 0x01) r.pos += 2;
+  if (!rd_varint(&r, &n_in) || n_in == 0) return false;
+  for (uint64_t i = 0; i < n_in; i++) {
+    if (!rd_skip(&r, 36) || !rd_varint(&r, &n) || !rd_skip(&r, n) || !rd_skip(&r, 4)) return false;
+  }
+  if (!rd_varint(&r, &n_out) || vout >= n_out) return false;
+  for (uint64_t i = 0; i < n_out; i++) {
+    uint64_t v = 0;
+    if (r.len - r.pos < 8) return false;
+    for (unsigned k = 0; k < 8; k++) v |= (uint64_t)r.p[r.pos + k] << (8 * k);
+    r.pos += 8;
+    if (!rd_varint(&r, &n) || n > r.len - r.pos) return false;
+    if (i == vout) {
+      if (n > cap) return false;
+      memcpy(script, r.p + r.pos, (size_t)n);
+      *script_len = (size_t)n;
+      *value = v;
+      return true;
+    }
+    r.pos += (size_t)n;
+  }
+  return false;
+}
+
 bool gz_tx_is_coinbase(const uint8_t *raw, size_t len) {
   static const uint8_t null_outpoint[36] = {
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

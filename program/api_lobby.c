@@ -23,6 +23,7 @@
 #include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "disc.h"
 #include "gazpacho/tree.h"
 
 /* ---- reading a view object -------------------------------------------------- */
@@ -662,6 +663,8 @@ void gzp_api_host_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, in
     }
     lobby_name(w, &t);
     gz_jw_kstr(w, "stage", stage_name(stage));
+    /* discovery (disc.h; local-api.md 21): its listing's state, or null */
+    if (field(o, GZ_VHL_FINGERPRINT, &v) && v.len == 32) gz_jw_kstr(w, "listing", gzp_disc_listed_state(a->disc, v.data));
     if (t.ok) {
         gz_jw_key(w, "terms");
         terms_json(w, &t);
