@@ -66,9 +66,21 @@ static int recv_all(int fd, void *p, size_t n)
 }
 
 /* ---- the parent's deadline (review A, L3) ------------------------------------ */
+#ifdef GZ_SC_TEST_ENTRY
+static int64_t (*test_clock)(void);
+void gz_sc_test_set_kdf_clock(int64_t (*now)(void))
+{
+    test_clock = now;
+}
+#endif
+
 static int64_t now_ms(void)
 {
     struct timespec ts;
+#ifdef GZ_SC_TEST_ENTRY
+    if (test_clock)
+        return test_clock();
+#endif
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
@@ -94,6 +106,13 @@ static int64_t helper_timeout_ms(const gz_sc_kdf_params_t *p)
 #endif
     return 30000 + (int64_t)((uint64_t)p->t * p->m_kib / 64u);
 }
+
+#ifdef GZ_SC_TEST_ENTRY
+int64_t gz_sc_test_helper_timeout_ms(const gz_sc_kdf_params_t *p)
+{
+    return helper_timeout_ms(p);
+}
+#endif
 
 #ifdef GZ_SC_TEST_ENTRY
 /* Hold the passphrase back until the helper has closed its end (or the
