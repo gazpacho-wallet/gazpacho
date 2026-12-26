@@ -573,6 +573,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_restart_slots
     COMMAND ${GZP_PY} ${GZP_T}/restart_slots.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/restart_slots)
   set_tests_properties(program_start_queue program_restart_slots PROPERTIES TIMEOUT 300)
+  # D-chainwire-2, -3, -6: an own node and an Electrum server compared (a made-up regtest chain, no bitcoind):
+  # one lies about a confirmation, goes away, or is pruned. In the hostile suite, whose manifest
+  # (tests/hostile/ctest-manifest.json) wants each of its ctests registered the same way in every build: so not
+  # behind the libcurl test below. A program built without libcurl opens no chain source at all; the case then
+  # skips (77, the suite's one skip code) on the program's own refusal and nothing else (D-chainwire-23).
+  add_test(NAME hostile_chain_sources
+    COMMAND ${GZP_PY} ${GZP_T}/chain_sources.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_sources)
+  set_tests_properties(hostile_chain_sources PROPERTIES TIMEOUT 300 LABELS "hostile" SKIP_RETURN_CODE 77)
   if(TARGET gazpacho_chain_curl)
     add_test(NAME program_chain_stub
       COMMAND ${GZP_PY} ${GZP_T}/chain_stub.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_stub)
@@ -583,11 +591,6 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
-    # D-chainwire-2, -3, -6: an own node and an Electrum server compared (a made-up regtest chain, no bitcoind):
-    # one lies about a confirmation, goes away, or is pruned. In the hostile suite (tests/hostile/ctest-manifest.json).
-    add_test(NAME hostile_chain_sources
-      COMMAND ${GZP_PY} ${GZP_T}/chain_sources.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_sources)
-    set_tests_properties(hostile_chain_sources PROPERTIES TIMEOUT 300 LABELS "hostile")
     # The chain source calls of the API (20.3.1) on the program over the same fakes: refusals naming their field,
     # the key call, a change pending and then in use, the store.
     add_test(NAME program_api_chain

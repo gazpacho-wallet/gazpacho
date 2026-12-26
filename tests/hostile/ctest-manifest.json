@@ -33,6 +33,7 @@
     "LABELS": [
      "hostile"
     ],
+    "SKIP_RETURN_CODE": 77,
     "TIMEOUT": 300.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
    }

@@ -40,6 +40,8 @@ Electrum server over the same chain (plain TCP on this machine). gazpacho-test r
      the node can no longer answer at all (it came back pruned as well), the watch is told pending "needs another
      source": never a silent, final "not spent".
 
+A program built without libcurl opens no chain source: the case says so and skips (exit 77).
+
 The same with a real bitcoind (GZ_BITCOIN_BIN) runs on CI's runners (chain_ownnode_regtest and
 chain_electrum_live cover the backends there); nothing here needs one.
 
@@ -237,6 +239,17 @@ try:
 
     # 1. sync ------------------------------------------------------------------------------------------------
     h = start("both", *(NODE + ELEC))
+    # A program built without libcurl opens no chain source of any kind: it refuses them at its start, in these
+    # words, with its usage exit code. Nothing below can be asked of it: the case skips (77; the hostile suite's
+    # manifest registers this case in every build). Only that refusal skips: any other early exit fails below.
+    for _ in range(100):
+        if h.p.poll() is not None or h.find(r"chain network=")[0] is not None:
+            break
+        time.sleep(0.1)
+    if h.p.poll() == 2 and h.wait_for(r"^gazpacho: built without libcurl: only --no-chain is available$",
+                                      timeout=5) is not None:
+        print("SKIP: this program was built without libcurl: it opens no chain source")
+        sys.exit(77)                        # the finally below stops what was started
     check(h.wait_for(r"chain network=regtest servers=2 tip=120 ") is not None,
           "1: both sources opened and compared, the tip read (120)")
     check(h.wait_for(r"chain-source index=0 kind=own-node address=localhost:%d" % ns.port) is not None and
