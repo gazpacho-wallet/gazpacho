@@ -16,8 +16,12 @@ static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_H
 
 static void out_reset(gz_che_out_t *out)
 {
+    gz_che_ladder_t *j1 = out->j1;   /* the caller's storage, kept (J-1) */
+    const gz_ch_rung_sigs_t *cover = out->cover;   /* and CE-2's */
     memset(out, 0, sizeof *out);
     out->revoked_high = GZ_CHE_NONE;
+    out->j1 = j1;
+    out->cover = cover;
 }
 
 static void out_save(gz_che_out_t *out, uint32_t records)
@@ -1169,15 +1173,81 @@ static gz_che_err_t keep_release(gz_che_t *e, uint64_t id, const uint8_t preimag
     u->id = id;
     memcpy(u->preimage, preimage, 32);
     a->released = 1;
-    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */
+    out_save(out, GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT);   /* RULE-CH:CN18_KEEP */
     out->s4_id = id;
     memcpy(out->s4_preimage, preimage, 32);
     out_done(e, out);
     return GZ_CHE_OK;
 }
 
+/* J-1 (CLAIM-SAFETY 6.1 step 3, 9.7; journal.md 9.2a): the claim ladder of
+ * payment `a` on the host's latest commitment, signed at its release and
+ * journaled in the release batch before the fulfil leaves. CH-12 has already
+ * asked that no earlier host commitment be unrevoked, so other_n is the only
+ * one that carries it. 0: no ladder applies (a state before CE-1, whose
+ * HTLC-timeouts carry no D; the payment trimmed there, counted under
+ * UNPROTECTED_MAX as before); 1: out->j1 holds it; -1: the signer refused,
+ * or its answer is refused: the payment is not released. CE-2: for a
+ * covered payment (cfg.covered), 2: no host rung signatures for n kept
+ * (out->cover), it waits; -2: they do not verify against the member's own
+ * rungs (refused, nothing signed); 1 with them in out->j1. */
+static int release_ladder(gz_che_t *e, const gz_che_upd_t *a, const uint8_t preimage[32], gz_che_out_t *out)
+{
+    const gz_che_persist_t *p = &e->p;
+    const gz_ch_state_t *st = &p->other_state;
+    gz_che_ladder_t *l = out->j1;
+    const gz_ch_rung_sigs_t *cov = NULL;
+    uint8_t key[32];
+    uint32_t k, i, n = 0;
+    if (p->other_n == GZ_CHE_NONE) return -1;
+    if (gz_ch_claim_delay(st->claim_delay) == 0) return 0;   /* RULE-J1:LEGACY_NONE */
+    for (k = 0; k < st->n_htlcs && k < GZ_CH_MAX_HTLC; k++) {
+        const gz_ch_htlc_t *h = &st->htlcs[k];
+        if (h->offered_by_host && h->amount == a->amount && h->cltv_expiry == a->cltv &&
+            memcmp(h->payment_hash, a->hash, 32) == 0)
+            break;
+    }
+    if (k >= st->n_htlcs || k >= GZ_CH_MAX_HTLC) return -1;
+    if (gz_ch_build_commitment(e->cfg.ctx, st, GZ_CH_SIDE_HOST, &e->commit) != GZ_CH_OK ||
+        memcmp(e->commit.txid, p->other_txid, 32) != 0)
+        return -1;
+    if (e->commit.trimmed[k]) return 0;   /* RULE-J1:TRIMMED_NONE */
+    if (!l) return -1;
+    /* CE-2 (RG-11 step 2): a covered payment's host rung signatures for this n, checked against the member's
+     * own rungs before anything is signed; none yet (or for another n): it waits */
+    if (e->cfg.covered && e->cfg.covered(e->cfg.cover_ctx, a->id, a->amount, key) != 0) {
+        const gz_ch_rung_sigs_t *m = out->cover;
+        gz_ch_claim_rung_t r;
+        if (!m || m->id != a->id || m->n != p->other_n || memcmp(m->txid, p->other_txid, 32) != 0)
+            return 2;   /* RULE-CE2:COVER_WAIT */
+        if (!gz_ch_rung_sigs_ok(e->cfg.ctx, st, &e->commit, k, e->cfg.payout_script, e->cfg.payout_len, key, m, &r))
+            return -2;   /* RULE-CE2:COVER_CHECKED */
+        cov = m;
+    }
+    if (!e->cfg.signer.claims || e->cfg.signer.claims(e->cfg.signer.ctx, st, p->other_n, k, preimage, l->rung, &n) != 0)
+        return -1;
+    if (n == 0 || n > GZ_CH_CLAIM_MAX_RUNGS) return -1;
+    for (i = 0; i < n; i++)
+        if (l->rung[i].len == 0 || l->rung[i].len > GZ_CHE_RUNG_RAW) return -1;
+    l->n_host = 0;
+    if (cov) {
+        if (cov->count != n) return -1;   /* RULE-CE2:COVER_SAME_LADDER: the signer's ladder is the checked one */
+        l->n_host = n;
+        memcpy(l->host_key, key, 32);
+        memcpy(l->host_sig, cov->sig, (size_t)n * 64u);
+    }
+    l->id = a->id;
+    l->n = p->other_n;
+    l->htlc = k;
+    memcpy(l->hash, a->hash, 32);
+    memcpy(l->txid, p->other_txid, 32);
+    l->count = n;
+    return 1;
+}
+
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out)
 {
+    int j1 = 0;
     gz_che_upd_t *a, *u;
     gz_che_msg_t *m;
     int ok;
@@ -1221,6 +1291,18 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
             (e->env.copy_through == GZ_CHE_NONE || e->p.other_revoked == GZ_CHE_NONE ||
              e->env.copy_through < e->p.other_revoked))
             return GZ_CHE_E_WAIT;
+        if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
+        /* J-1: the ladder signed before anything is saved or sent; none, no release */
+        j1 = release_ladder(e, a, preimage, out);
+        scratch_clear(e);
+        if (j1 == 2 || j1 == -2) {   /* CE-2: no host rung signatures for n yet; or they do not verify */
+            out_reset(out);
+            return j1 == 2 ? GZ_CHE_E_WAIT : GZ_CHE_E_REFUSED;
+        }
+        if (j1 < 0) {
+            out_reset(out);
+            return GZ_CHE_E_SIGNER;   /* RULE-J1:NO_LADDER_NO_RELEASE */
+        }
     }
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     u = &e->p.upd[e->p.n_upd++];
@@ -1230,13 +1312,74 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
     u->id = id;
     memcpy(u->preimage, preimage, 32);
     a->released = 1;   /* with S4: final from here (rev2nd197 H-1) */
-    out_save(out, GZ_CHE_REC_S4);   /* the release record before the secret leaves (CH-10) */
+    /* the release record before the secret leaves (CH-10), with its ladder (J-1) */
+    out_save(out, GZ_CHE_REC_S4 | (j1 > 0 ? GZ_CHE_REC_J1 : 0u));
     out->s4_id = id;
     memcpy(out->s4_preimage, preimage, 32);
     m = out_send(out, GZ_CHE_MSG_FULFILL);
     m->id = id;
     memcpy(m->preimage, preimage, 32);
     out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* CE-2 (#376 messages.md 14.12, channel.md RG-11 step 2): the host's claim_rung_sigs, read by the member against
+ * its own state; nothing in the engine changes (the caller keeps what is accepted). */
+static int rs_same(const gz_ch_rung_sigs_t *a, const gz_ch_rung_sigs_t *b)
+{
+    return a->id == b->id && a->n == b->n && a->count == b->count && a->count <= GZ_CH_RUNG_SIGS_MAX &&
+           memcmp(a->channel_id, b->channel_id, 32) == 0 && memcmp(a->txid, b->txid, 32) == 0 &&
+           memcmp(a->sig, b->sig, (size_t)a->count * 64u) == 0;
+}
+
+gz_che_err_t gz_che_rung_sigs(const gz_che_t *e, const gz_ch_rung_sigs_t *m, gz_ch_rung_sigs_t *kept)
+{
+    const gz_che_persist_t *p;
+    const gz_che_upd_t *a = NULL;
+    const gz_ch_state_t *st;
+    gz_ch_commit_t c;
+    gz_ch_claim_rung_t r;
+    uint8_t key[32];
+    uint64_t next = UINT64_MAX;
+    uint32_t i, k;
+    if (!e || !m || !kept) return GZ_CHE_E_ARG;
+    p = &e->p;
+    if (me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_DIRECTION: host -> member only */
+    for (i = 0; i < p->n_upd && i < GZ_CHE_MAX_UPD; i++) {
+        const gz_che_upd_t *u = &p->upd[i];
+        if (u->kind != GZ_CHE_ADD || u->from != (uint8_t)GZ_CH_SIDE_HOST) continue;
+        if (u->id == m->id) a = u;
+        /* the next to release (D-gatespec-20): the lowest id pending, irrevocably committed and unreleased */
+        if (!released(u) && !u->refused && !u->fail_back && committed(u) && !find_removal(e, u) && u->id < next)
+            next = u->id;
+    }
+    /* a payment being failed back is no longer pending either (messages.md 14.12; audit L-409-3) */
+    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+    if (!e->cfg.covered || e->cfg.covered(e->cfg.cover_ctx, a->id, a->amount, key) == 0)
+        return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_UNCOVERED */
+    /* after the two above (audit L-409-3): a copy of a kept message for a payment no longer pending or not
+     * covered is refused like any other, not ignored */
+    if (kept->count && kept->id == m->id && kept->n == m->n)   /* RULE-CE2:RS_DUPLICATE: the first is kept */
+        return rs_same(kept, m) ? GZ_CHE_E_WAIT : GZ_CHE_E_REFUSED;
+    /* stale, not quiet, or not its turn: ignored, the host sends a fresh one when the turn comes */
+    if (p->other_n == GZ_CHE_NONE || m->n != p->other_n) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_STALE */
+    if (p->waiting_revoke || !committed(a) || a->id != next) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_TURN */
+    if (memcmp(m->txid, p->other_txid, 32) != 0) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_OUTPOINT */
+    st = &p->other_state;
+    for (k = 0; k < st->n_htlcs && k < GZ_CH_MAX_HTLC; k++) {
+        const gz_ch_htlc_t *h = &st->htlcs[k];
+        if (h->offered_by_host && h->amount == a->amount && h->cltv_expiry == a->cltv &&
+            memcmp(h->payment_hash, a->hash, 32) == 0)
+            break;
+    }
+    if (k >= st->n_htlcs || k >= GZ_CH_MAX_HTLC) return GZ_CHE_E_REFUSED;
+    if (gz_ch_build_commitment(e->cfg.ctx, st, GZ_CH_SIDE_HOST, &c) != GZ_CH_OK || memcmp(c.txid, p->other_txid, 32) != 0)
+        return GZ_CHE_E_REFUSED;
+    if (c.trimmed[k]) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_UNTRIMMED: a trimmed payment has no ladder */
+    /* RULE-CE2:RS_EACH_RUNG: one signature per rung of the member's own ladder, each by the cover key */
+    if (!gz_ch_rung_sigs_ok(e->cfg.ctx, st, &c, k, e->cfg.payout_script, e->cfg.payout_len, key, m, &r))
+        return GZ_CHE_E_REFUSED;
+    *kept = *m;
     return GZ_CHE_OK;
 }
 

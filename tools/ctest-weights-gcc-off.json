@@ -328,6 +328,7 @@
   "program_host_funds": 1,
   "program_idle_lock": 26,
   "program_idle_memory": 4,
+  "program_j1_release": 460,
   "program_journal_kill": 420,
   "program_journal_powercut": 211,
   "program_journal_restore": 56,

@@ -37,7 +37,14 @@ Checked:
   6. 3b states the rule "An automatic pre-signed spend not in this table is refused.";
   7. D's signing functions are exactly 3b.1's rows; a row that is automatic names
      at least one family, every family it names is signed today and labelled in
-     its file (GZ_AX_LABEL(NAME)); a row that is not automatic names none.
+     its file (GZ_AX_LABEL(NAME)); a row that is not automatic names none;
+  8. E, the journal sites of a family whose record carries no label field (second-opinion
+     audit of J-1, M-388-1: the claim ladder was journaled and replayed with no label and
+     this check passed): every function of core/, signer/, program/ and ports/ that calls
+     a family's journal codec (JOURNAL_CALLS: the release_ladder record's gz_chp_j1_put
+     and gz_chp_j1_get, AX-2) carries GZ_AX_LABEL(NAME) in its own body, the family is
+     signed today, and 3b's row of the family names the file. A new record of a family
+     adds its codec to JOURNAL_CALLS with its code.
 --selftest runs the check, then the same sources with one fault at a time, each of
 which must be refused. Exit 0 and "PASS", or 1 with every finding. Standard library only.
 """
@@ -56,6 +63,9 @@ SIGN_SKIP = ("tests", "vectors", "superscalar")
 SIGN_CALL = re.compile(r"\b(secp256k1_schnorrsig_sign32|secp256k1_schnorrsig_sign_custom|secp256k1_musig_partial_sign"
                        r"|secp256k1_ecdsa_sign|gzt_sign_keypath|sg_sign32|sign32|sign_digest|musig_sign_all_local"
                        r"|musig_sign_taproot|musig_create_partial_sig|factory_sign_\w+)\s*\(")
+# E: the journal codecs of a family whose record carries no label field, and the family each belongs to.
+JOURNAL_CALLS = {"gz_chp_j1_put": "CLAIM", "gz_chp_j1_get": "CLAIM"}
+JOURNAL_CALL = re.compile(r"\b(%s)\s*\(" % "|".join(sorted(JOURNAL_CALLS)))
 FUNC_DEF = re.compile(r"^(?!(?:if|for|while|return|else|switch|do)\b)[A-Za-z_][\w \*]*?\b(\w+)\s*\([^;]*$")
 RULE = "An automatic pre-signed spend not in this table is refused."
 STATES = {"IN_CODE": "signed today", "PLANNED": "planned, not signed"}
@@ -186,6 +196,59 @@ def code_signers(root):
     return found
 
 
+def journal_sites_of(text, rel):
+    """(file, function, NAME, labelled) for every function of `text` that calls a family's journal codec (E)."""
+    calls = {}    # function -> set of NAME
+    bodies = {}   # function -> its lines
+    cur = None
+    for line in text.splitlines():
+        m = FUNC_DEF.match(line)
+        if m:
+            cur = m.group(1)
+        bodies.setdefault(cur, []).append(line)
+        if line.lstrip().startswith(("/*", "*", "//")):
+            continue
+        for c in JOURNAL_CALL.finditer(line):
+            if c.group(1) != cur:
+                calls.setdefault(cur, set()).add(JOURNAL_CALLS[c.group(1)])
+    out = set()
+    for fn, names in calls.items():
+        body = "\n".join(bodies[fn])
+        for name in names:
+            out.add((rel, fn, name, bool(re.search(r"GZ_AX_LABEL\(\s*%s\s*\)" % name, body))))
+    return out
+
+
+def code_journal_sites(root):
+    found = set()
+    for d in CODE_DIRS:
+        for dp, dn, fn in os.walk(os.path.join(root, d)):
+            dn[:] = [x for x in dn if x not in SIGN_SKIP and not x.startswith(("build", "."))]
+            for f in fn:
+                if not f.endswith(".c"):
+                    continue
+                p = os.path.join(dp, f)
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    found |= journal_sites_of(fh.read(), os.path.relpath(p, root).replace(os.sep, "/"))
+    return found
+
+
+def check_journal(src, hdr, spec, errs):
+    state = dict((h[1], h[2]) for h in hdr)
+    rowfiles = dict((s[1], s[4]) for s in spec)
+    if not src["journal"]:
+        errs.append("no journal site of any family found (JOURNAL_CALLS): the release_ladder record's writer and "
+                    "replay are expected in core/node/chanpart.c")
+    for f, fn, name, labelled in sorted(src["journal"], key=lambda x: (x[0], str(x[1]), x[2])):
+        if state.get(name) != "IN_CODE":
+            errs.append("%s %s journals %s, which the register does not hold as signed today" % (f, fn, name))
+        if not labelled:
+            errs.append("%s %s journals or replays family %s and carries no GZ_AX_LABEL(%s)" % (f, fn, name, name))
+        if f not in rowfiles.get(name, []):
+            errs.append("%s %s journals or replays family %s, and 3b's row of GZ_AX_%s does not name %s"
+                        % (f, fn, name, name, f))
+
+
 def parse_sites(text, errs):
     """3b.1's rows: (file, function, families, automatic)."""
     sec = section(text, r"^### 3b\.1 ", errs, SPEC)
@@ -286,6 +349,8 @@ def check(src, root):
             errs.append("%s: GZ_AX_LABEL(%s) is not a family signed today" % (path, name))
     # 7
     check_sites(src, hdr, errs)
+    # 8
+    check_journal(src, hdr, spec, errs)
     return errs
 
 
@@ -294,7 +359,7 @@ def load(root):
         with open(os.path.join(root, p), encoding="utf-8") as f:
             return f.read()
     src = {"header": rd(HEADER), "spec": rd(SPEC), "map": rd(MAP), "uses": code_labels(root), "files": {},
-           "signers": code_signers(root), "sitefiles": {}}
+           "signers": code_signers(root), "sitefiles": {}, "journal": code_journal_sites(root)}
     for f, _ in src["signers"]:
         src["sitefiles"][f] = rd(f)
     for line in src["spec"].splitlines():
@@ -350,6 +415,38 @@ def selftest(root):
     s["files"] = {k: v.replace("GZ_AX_LABEL(PENALTY)", "") for k, v in base["files"].items()}
     if not check(s, root):
         faults.append("selftest: a file without its label was not refused")
+    # 8, the journal sites (audit M-388-1). First that the scan sees the real sites, each labelled:
+    J = "core/node/chanpart.c"
+    want = {(J, "save_batch", "CLAIM", True), (J, "load_j1", "CLAIM", True), (J, "gz_chp_version_scan", "CLAIM", True)}
+    if not want <= base["journal"]:
+        faults.append("selftest: the scan does not find the release_ladder's labelled writer, replay and "
+                      "read-only pass: missing %s" % sorted(want - base["journal"]))
+    # then the scan itself on the real file with one site's label taken out (the state before the fix)
+    text = base["files"].get(J, "")
+    for fn, head in (("save_batch", "static gz_status_t save_batch("), ("load_j1", "static gz_status_t load_j1("),
+                     ("gz_chp_version_scan", "gz_status_t gz_chp_version_scan(")):
+        at = text.find(head)
+        lab = text.find("GZ_AX_LABEL(CLAIM);", at)
+        if at < 0 or lab < 0:
+            faults.append("selftest: fault journal-label-%s cannot be made" % fn)
+            continue
+        cut = text[:lab] + text[lab + len("GZ_AX_LABEL(CLAIM);"):]
+        if (J, fn, "CLAIM", False) not in journal_sites_of(cut, J):
+            faults.append("selftest: the scan did not see %s without its label" % fn)
+        s = dict(base)
+        s["journal"] = (base["journal"] - {(J, fn, "CLAIM", True)}) | journal_sites_of(cut, J)
+        if not check(s, root):
+            faults.append("selftest: fault journal-label-%s was not refused" % fn)
+    fault("journal-row-file", "spec", "`signer/chan_sign.c`, `core/node/chanpart.c` |", "`signer/chan_sign.c` |")
+    fault("journal-family-planned", "header", 'X(2, CLAIM, GZ_AX_ST_IN_CODE, "14")', 'X(2, CLAIM, GZ_AX_ST_PLANNED, "14")')
+    s = dict(base)
+    s["journal"] = base["journal"] | {("core/x.c", "new_writer", "CLAIM", True)}
+    if not check(s, root):
+        faults.append("selftest: a journal site in a file 3b's row does not name was not refused")
+    s = dict(base)
+    s["journal"] = set()
+    if not check(s, root):
+        faults.append("selftest: a tree with no journal site found was not refused")
     return faults
 
 

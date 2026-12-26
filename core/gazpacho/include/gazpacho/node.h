@@ -615,6 +615,14 @@ gz_status_t gz_node_version_scan(gz_node_t *node, const gz_storage_reader_t *sto
 int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *field, uint64_t *found_tag,
                              uint64_t *found_size, uint64_t *want_tag, uint64_t *want_size);
 
+/* With gz_node_version_mismatch's 1: 1 when that record is a channel record
+ * that releases a received payment with no claim ladder before it and without
+ * flag bit 0x40 (spec/journal.md 9.2a rule 5): the journal was written by a
+ * build of Gazpacho from before the release was journaled with its ladder
+ * (J-1). The field reported is 4, the record's flags. Not corruption, and no
+ * restore mends it: the build that wrote the journal still opens it. */
+int gz_node_version_older(const gz_node_t *node);
+
 /* Whether a channel record (0x0005xxxx) is this build's to read field by
  * field, reading only: 1 when its stream is well formed and every even field
  * in it is one this build knows ("it's OK to be odd", spec/journal.md 9.5;

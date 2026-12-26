@@ -1,0 +1,53 @@
+# Mutants for tools/mutate-node.py (format: tests/node/mutants.txt). CE-2, the ladder signed at release and the
+# rung message (docs/MILESTONE-PLAN.md 4, G2; COVER-1.0.md 0W.6; #376's messages.md 14.12; job ce2), and M-1 of
+# J-1's read (journal.md 9.2a rule 5): each rule off, and the test that must fail. Built on tentative owner
+# decisions (2026-12-07); to be compared with the owner's final answers.
+# ce2-rs-even: test_channel_ce2 ce2_codec: an unknown even record (12) read as known-odd
+ce2-rs-even	core/channel/chan_cover.c	            if ((type & 1u) == 0) goto bad;   /* RULE-CE2:RS_EVEN_UNKNOWN */	            if (0) goto bad;   /* RULE-CE2:RS_EVEN_UNKNOWN */
+# ce2-rs-order: test_channel_ce2 ce2_codec: records out of order, or one twice, read
+ce2-rs-order	core/channel/chan_cover.c	        if (!first && type <= last) goto bad;   /* RULE-CE2:RS_ASCENDING */	        if (0) goto bad;   /* RULE-CE2:RS_ASCENDING */
+# ce2-rs-required: test_channel_ce2 ce2_codec: a message missing a record read
+ce2-rs-required	core/channel/chan_cover.c	    if (seen != ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5))) goto bad;	    if (0) goto bad;
+# ce2-rs-whole: test_channel_ce2 ce2_codec: 63 bytes of signatures read
+ce2-rs-whole	core/channel/chan_cover.c	            if (n == 0 || n % 64u || n / 64u > GZ_CH_RUNG_SIGS_MAX) goto bad;	            if (n == 0 || n / 64u > GZ_CH_RUNG_SIGS_MAX) goto bad;
+# ce2-rs-max: test_channel_ce2 ce2_codec: 41 signatures read
+ce2-rs-max	core/channel/chan_cover.c	            if (n == 0 || n % 64u || n / 64u > GZ_CH_RUNG_SIGS_MAX) goto bad;	            if (n == 0 || n % 64u || n / 64u > GZ_CH_RUNG_SIGS_MAX + 1u) goto bad;
+# ce2-rs-sig: test_channel_ce2 ce2_read: signatures over another amount's rungs taken
+ce2-rs-sig	core/channel/chan_claim.c	        if (!secp256k1_schnorrsig_verify(ctx, m->sig[j], scratch->sighash, 32, &x)) return 0;   /* RULE-CE2:RS_SIG */	        if (0) return 0;   /* RULE-CE2:RS_SIG */
+# ce2-claim-outpoint: test_channel_ce2 ce2_read: the check passes another commitment's txid
+ce2-claim-outpoint	core/channel/chan_claim.c	    if (c->side != GZ_CH_SIDE_HOST || memcmp(c->txid, m->txid, 32) != 0) return 0;   /* RULE-CE2:RS_OUTPOINT */	    if (c->side != GZ_CH_SIDE_HOST) return 0;   /* RULE-CE2:RS_OUTPOINT */
+# ce2-rs-count: test_channel_ce2 ce2_read: one signature short taken
+ce2-rs-count	core/channel/chan_claim.c	        if (n != m->count) return 0;   /* RULE-CE2:RS_ONE_PER_RUNG */	        if (0) return 0;   /* RULE-CE2:RS_ONE_PER_RUNG */
+# ce2-rs-direction: test_channel_ce2 ce2_read: the host's engine reads a 1062
+ce2-rs-direction	core/channel/chan_engine.c	    if (me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_DIRECTION: host -> member only */	    if (0) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_DIRECTION: host -> member only */
+# ce2-rs-dup: test_channel_ce2 ce2_read: the same bytes again accepted, not ignored
+ce2-rs-dup	core/channel/chan_engine.c	    if (kept->count && kept->id == m->id && kept->n == m->n)   /* RULE-CE2:RS_DUPLICATE: the first is kept */	    if (0)   /* RULE-CE2:RS_DUPLICATE: the first is kept */
+# ce2-rs-pending: test_channel_ce2 ce2_release: a 1062 for a released payment not refused
+ce2-rs-pending	core/channel/chan_engine.c	    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */	    if (!a) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+# --- second-opinion audit L-409-3 (job fixj1): the duplicate rule after the pending and covered checks; a payment being failed back is not pending
+# ce2-rs-failback: test_channel_ce2 ce2_read: a 1062 for a payment being failed back ignored, not refused
+ce2-rs-failback	core/channel/chan_engine.c	    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */	    if (!a || released(a) || a->refused || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+# ce2-rs-dup-first: test_channel_ce2 ce2_release: the duplicate rule before the pending check again: a copy of the kept message for a released payment ignored
+ce2-rs-dup-first	core/channel/chan_engine.c	    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */	    if (kept->count && kept->id == m->id && kept->n == m->n && rs_same(kept, m)) return GZ_CHE_E_WAIT;\n    if (!a || released(a) || a->refused || a->fail_back || find_removal(e, a)) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_PENDING */
+# ce2-rs-uncovered: test_channel_ce2 ce2_read: a 1062 for an uncovered payment accepted
+ce2-rs-uncovered	core/channel/chan_engine.c	    if (!e->cfg.covered || e->cfg.covered(e->cfg.cover_ctx, a->id, a->amount, key) == 0)\n        return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_UNCOVERED */	    if (!e->cfg.covered)\n        return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_UNCOVERED */
+# ce2-rs-stale: test_channel_ce2 ce2_read: a stale commitment number accepted
+ce2-rs-stale	core/channel/chan_engine.c	    if (p->other_n == GZ_CHE_NONE || m->n != p->other_n) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_STALE */	    if (p->other_n == GZ_CHE_NONE) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_STALE */
+# ce2-rs-turn: test_channel_ce2 ce2_read: a payment not next to release accepted
+ce2-rs-turn	core/channel/chan_engine.c	    if (p->waiting_revoke || !committed(a) || a->id != next) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_TURN */	    if (p->waiting_revoke || !committed(a)) return GZ_CHE_E_WAIT;   /* RULE-CE2:RS_TURN */
+# equivalent ce2-rs-outpoint: a second guard; gz_ch_rung_sigs_ok refuses a txid other than n's (RULE-CE2:RS_OUTPOINT in chan_claim.c, its own mutant ce2-claim-outpoint), so the engine's answer stays GZ_CHE_E_REFUSED
+ce2-rs-outpoint	core/channel/chan_engine.c	    if (memcmp(m->txid, p->other_txid, 32) != 0) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_OUTPOINT */	    if (0) return GZ_CHE_E_REFUSED;   /* RULE-CE2:RS_OUTPOINT */
+# ce2-cover-match: test_channel_ce2 ce2_release: a kept 1062 for another commitment taken
+ce2-cover-match	core/channel/chan_engine.c	        if (!m || m->id != a->id || m->n != p->other_n || memcmp(m->txid, p->other_txid, 32) != 0)\n            return 2;   /* RULE-CE2:COVER_WAIT */	        if (!m)\n            return 2;   /* RULE-CE2:COVER_WAIT */
+# ce2-cover-wait: test_channel_ce2 ce2_release, ce2_crash: no host signatures answered as a signer failure, not a wait
+ce2-cover-wait	core/channel/chan_engine.c	            return 2;   /* RULE-CE2:COVER_WAIT */	            return -1;   /* RULE-CE2:COVER_WAIT */
+# ce2-cover-checked: test_channel_ce2 ce2_release: a kept 1062 that no longer verifies released
+ce2-cover-checked	core/channel/chan_engine.c	        if (!gz_ch_rung_sigs_ok(e->cfg.ctx, st, &e->commit, k, e->cfg.payout_script, e->cfg.payout_len, key, m, &r))\n            return -2;   /* RULE-CE2:COVER_CHECKED */	        if (0)\n            return -2;   /* RULE-CE2:COVER_CHECKED */
+# ce2-host-sigs-dropped: test_channel_ce2 ce2_release: the host's signatures left out of the journaled ladder
+ce2-host-sigs-dropped	core/channel/chan_engine.c	        l->n_host = n;	        l->n_host = 0;
+# ce2-j1-host-unwritten: test_node_j1 host_sigs: field 18 not written
+ce2-j1-host-unwritten	core/node/chanpart.c	    if (l->n_host) {   /* CE-2: the host's rung signatures, one per rung (RULE-CE2:J1_HOST_EACH) */	    if (0) {   /* CE-2: the host's rung signatures, one per rung (RULE-CE2:J1_HOST_EACH) */
+# ce2-j1-host-count: test_node_j1 host_sigs: a host count other than the ladder's read
+ce2-j1-host-count	core/node/chanpart.c	            if (v.len < 33u || v.data[32] == 0 || v.data[32] > GZ_CH_RUNG_SIGS_MAX || v.data[32] != l->count ||	            if (v.len < 33u || v.data[32] == 0 || v.data[32] > GZ_CH_RUNG_SIGS_MAX ||
+# untested ce2-j1-host-signed: no build writes field 18 yet (no covered payment reaches the program until the cover terms and the covered leaf, D-ce2-1); the check is the one gz_ch_rung_sigs_ok makes, whose own mutants test_channel_ce2 kills
+ce2-j1-host-signed	core/node/chanpart.c	        p->j1_rung = top;\n        if (!ok) return 0;	        p->j1_rung = top;\n        if (0) return 0;

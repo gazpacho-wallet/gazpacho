@@ -135,3 +135,71 @@ fail:
     memset(out, 0, sizeof *out);
     return r;
 }
+
+/* J-1 (journal.md 9.2a): a signed rung against the rung built from public
+ * data. The rung serialised twice with every byte but its signature as it
+ * must be (the signature all 0x00, then all 0xff) gives where the signature
+ * sits; every other byte of `raw` must be those, and the signature must
+ * verify (gz_ch_claim_finalize checks it and the hash lock). */
+static void claim_witness(gz_ch_claim_rung_t *x, const uint8_t sig[64], const uint8_t secret[32])
+{
+    gz_ch_in_t *in = &x->tx.in[0];
+    in->n_wit = 4;
+    in->wit[0].len = 64;
+    memcpy(in->wit[0].b, sig, 64);
+    in->wit[1].len = 32;
+    memcpy(in->wit[1].b, secret, 32);
+    in->wit[2].len = x->leaf.len;
+    memcpy(in->wit[2].b, x->leaf.b, x->leaf.len);
+    in->wit[3].len = 65;
+    memcpy(in->wit[3].b, x->control, 65);
+}
+
+int gz_ch_claim_raw_ok(const secp256k1_context *ctx, const gz_ch_claim_rung_t *r, const uint8_t secret[32],
+                       const uint8_t *raw, size_t len)
+{
+    uint8_t lo[64], hi[64];
+    gz_ch_claim_rung_t x;
+    uint8_t a[GZ_CH_MAX_TX_BYTES], b[GZ_CH_MAX_TX_BYTES];
+    size_t la = 0, lb = 0, off;
+    int ok = 0;
+    if (!ctx || !r || !secret || !raw || len == 0 || len > GZ_CH_MAX_TX_BYTES || r->leaf.len > GZ_CH_MAX_ITEM) return 0;
+    memset(lo, 0, sizeof lo);
+    memset(hi, 0xff, sizeof hi);
+    x = *r;
+    claim_witness(&x, lo, secret);
+    if (gz_ch_tx_serialize(&x.tx, 1, a, sizeof a, &la) != GZ_CH_OK) goto done;
+    claim_witness(&x, hi, secret);
+    if (gz_ch_tx_serialize(&x.tx, 1, b, sizeof b, &lb) != GZ_CH_OK || la != lb || la != len) goto done;
+    for (off = 0; off < la && a[off] == b[off]; off++) {}
+    if (off + 64 > la || memcmp(raw, a, off) != 0 || memcmp(raw + off + 64, a + off + 64, la - off - 64) != 0)
+        goto done;
+    x = *r;
+    if (gz_ch_claim_finalize(ctx, &x, raw + off, secret) != GZ_CH_OK ||
+        gz_ch_tx_serialize(&x.tx, 1, a, sizeof a, &la) != GZ_CH_OK || la != len || memcmp(a, raw, len) != 0)
+        goto done;
+    ok = 1;
+done:
+    memset(&x, 0, sizeof x);
+    return ok;
+}
+
+/* CE-2 (COVER-1.0.md 0W.6; #376 messages.md 14.12): the host's rung signatures against the member's own rungs,
+ * built from public data one at a time (gz_ch_claim_rung). */
+int gz_ch_rung_sigs_ok(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c, uint32_t htlc,
+                       const uint8_t *payout, size_t payout_len, const uint8_t key[32], const gz_ch_rung_sigs_t *m,
+                       gz_ch_claim_rung_t *scratch)
+{
+    secp256k1_xonly_pubkey x;
+    uint32_t j, n = 0;
+    if (!ctx || !st || !c || !payout || !key || !m || !scratch) return 0;
+    if (c->side != GZ_CH_SIDE_HOST || memcmp(c->txid, m->txid, 32) != 0) return 0;   /* RULE-CE2:RS_OUTPOINT */
+    if (m->count == 0 || m->count > GZ_CH_RUNG_SIGS_MAX) return 0;
+    if (!secp256k1_xonly_pubkey_parse(ctx, &x, key)) return 0;
+    for (j = 0; j < m->count; j++) {
+        if (gz_ch_claim_rung(ctx, st, c, htlc, payout, payout_len, j, scratch, &n) != GZ_CH_OK) return 0;
+        if (n != m->count) return 0;   /* RULE-CE2:RS_ONE_PER_RUNG */
+        if (!secp256k1_schnorrsig_verify(ctx, m->sig[j], scratch->sighash, 32, &x)) return 0;   /* RULE-CE2:RS_SIG */
+    }
+    return 1;
+}
