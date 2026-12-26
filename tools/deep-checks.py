@@ -129,7 +129,7 @@ TOOLS = {
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
     "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
-                  esc="nl", shards=2, prep=["test_tower_store", "test_tower_member"],
+                  esc="nl", shards=2, prep=["test_tower_store", "test_tower_member", "test_tower_verify"],
                   cmd=["--build", "{build}", "-j", "{jobs}"],
                   survivor=r"^SURVIVED\s+(\S+)"),
     # tower-chan: a channel's blobs (core/tower/chan.c, SL2-B7); the mutated file is relinked into
