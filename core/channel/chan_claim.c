@@ -135,3 +135,51 @@ fail:
     memset(out, 0, sizeof *out);
     return r;
 }
+
+/* J-1 (journal.md 9.2a): a signed rung against the rung built from public
+ * data. The rung serialised twice with every byte but its signature as it
+ * must be (the signature all 0x00, then all 0xff) gives where the signature
+ * sits; every other byte of `raw` must be those, and the signature must
+ * verify (gz_ch_claim_finalize checks it and the hash lock). */
+static void claim_witness(gz_ch_claim_rung_t *x, const uint8_t sig[64], const uint8_t secret[32])
+{
+    gz_ch_in_t *in = &x->tx.in[0];
+    in->n_wit = 4;
+    in->wit[0].len = 64;
+    memcpy(in->wit[0].b, sig, 64);
+    in->wit[1].len = 32;
+    memcpy(in->wit[1].b, secret, 32);
+    in->wit[2].len = x->leaf.len;
+    memcpy(in->wit[2].b, x->leaf.b, x->leaf.len);
+    in->wit[3].len = 65;
+    memcpy(in->wit[3].b, x->control, 65);
+}
+
+int gz_ch_claim_raw_ok(const secp256k1_context *ctx, const gz_ch_claim_rung_t *r, const uint8_t secret[32],
+                       const uint8_t *raw, size_t len)
+{
+    uint8_t lo[64], hi[64];
+    gz_ch_claim_rung_t x;
+    uint8_t a[GZ_CH_MAX_TX_BYTES], b[GZ_CH_MAX_TX_BYTES];
+    size_t la = 0, lb = 0, off;
+    int ok = 0;
+    if (!ctx || !r || !secret || !raw || len == 0 || len > GZ_CH_MAX_TX_BYTES || r->leaf.len > GZ_CH_MAX_ITEM) return 0;
+    memset(lo, 0, sizeof lo);
+    memset(hi, 0xff, sizeof hi);
+    x = *r;
+    claim_witness(&x, lo, secret);
+    if (gz_ch_tx_serialize(&x.tx, 1, a, sizeof a, &la) != GZ_CH_OK) goto done;
+    claim_witness(&x, hi, secret);
+    if (gz_ch_tx_serialize(&x.tx, 1, b, sizeof b, &lb) != GZ_CH_OK || la != lb || la != len) goto done;
+    for (off = 0; off < la && a[off] == b[off]; off++) {}
+    if (off + 64 > la || memcmp(raw, a, off) != 0 || memcmp(raw + off + 64, a + off + 64, la - off - 64) != 0)
+        goto done;
+    x = *r;
+    if (gz_ch_claim_finalize(ctx, &x, raw + off, secret) != GZ_CH_OK ||
+        gz_ch_tx_serialize(&x.tx, 1, a, sizeof a, &la) != GZ_CH_OK || la != len || memcmp(a, raw, len) != 0)
+        goto done;
+    ok = 1;
+done:
+    memset(&x, 0, sizeof x);
+    return ok;
+}
