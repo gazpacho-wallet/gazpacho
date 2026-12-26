@@ -19,6 +19,9 @@ gz_config() {
     CMAKE_ARGS=(-DGZ_SANITIZE=$s -DGZ_WERROR=ON -DGZ_INTEROP_PY=ON) ;;
   clang-plain|clang-asan)
     PKGS="cmake clang-18 libclang-rt-18-dev libssl-dev"
+    # valgrind: DG-T6a's merge gate counts instructions under callgrind
+    # (program_diag_off_icount); the sanitizer build skips the count.
+    [ "$1" = clang-plain ] && PKGS="$PKGS valgrind"
     COMPILER=clang-18; BUILD_TYPE=Release
     if [ "$1" = clang-asan ]; then SANITIZER=asan; s=ON; else SANITIZER=none; s=OFF; fi
     CMAKE_ARGS=(-DGZ_SANITIZE=$s -DGZW_BREAK_CHECKS=OFF) ;;

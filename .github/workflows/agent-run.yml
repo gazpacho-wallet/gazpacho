@@ -131,11 +131,26 @@ jobs:
                        job("break-checks", "wallet break-checks", "ctest", "wallet", fixed_regex="^wallet_break_checks$", timeout="1500")]
           elif suite == "heavy":
               jobs.append(job("msan", "clang MemorySanitizer", "ctest", "msan", noslow=True, timeout="900"))
-              jobs += [job("valgrind-%d" % i, "valgrind (shard %d of 6)" % i, "valgrind", "valgrind", shard="%d/6" % i) for i in range(6)]
+              jobs += [job("valgrind-%d" % i, "valgrind (shard %d of 10)" % i, "valgrind", "valgrind", shard="%d/10" % i) for i in range(10)]
               jobs.append(job("ctime-debug", "constant time (Debug build)", "ctime", "debug"))
               jobs.append(job("fuzz", "libFuzzer, 60 s per target", "fuzz", "fuzz"))
-              jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of 12)" % i, "node-mutants", shard="%d/12" % i) for i in range(12)]
-              jobs += [job("signer-mutants-%d" % i, "signer mutants (shard %d of 3)" % i, "signer-mutants", shard="%d/3" % i) for i in range(3)]
+              # The node mutant shard count as CI runs it at the commit under test: the matrix of ci.yml's job
+              # node-mutants-shard, the one place it is written (tools/time_shards.py ci_matrix_count).
+              ci = subprocess.run(["git", "show", sha + ":.github/workflows/ci.yml"], check=True,
+                                  capture_output=True, text=True).stdout
+              blk = ci[ci.index("\n  node-mutants-shard:\n") + 1:]
+              blk = blk[:re.search(r"\n  [A-Za-z0-9_-]+:\n", blk).start()]
+              nm = [int(x) for x in re.findall(r"\n        shard: \[([0-9, ]*)\]", blk)[0].split(",")]
+              if nm != list(range(len(nm))): err("ci.yml: the node mutant shards' matrix is not 0 to N-1")
+              nn = len(nm)
+              jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of %d)" % (i, nn), "node-mutants", shard="%d/%d" % (i, nn)) for i in range(nn)]
+              # The signer mutant shard count, read the same way from the matrix of signer-mutants-shard.
+              blk = ci[ci.index("\n  signer-mutants-shard:\n") + 1:]
+              blk = blk[:re.search(r"\n  [A-Za-z0-9_-]+:\n", blk).start()]
+              sm = [int(x) for x in re.findall(r"\n        shard: \[([0-9, ]*)\]", blk)[0].split(",")]
+              if sm != list(range(len(sm))): err("ci.yml: the signer mutant shards' matrix is not 0 to N-1")
+              sn = len(sm)
+              jobs += [job("signer-mutants-%d" % i, "signer mutants (shard %d of %d)" % (i, sn), "signer-mutants", shard="%d/%d" % (i, sn)) for i in range(sn)]
           elif suite == "mutants":
               if not names: err("suite mutants needs mutant names (suite heavy runs them all)")
               def listed(path):
@@ -274,7 +289,7 @@ jobs:
               [ -n "$EXCLUDE" ] && a+=(--exclude "$EXCLUDE")
               st=0
               python3 -I "$vg" "${a[@]}" || st=$?
-              if [ "$SHARD" = 0/6 ] && [ -z "$REGEX" ]; then
+              if [ "$SHARD" = 0/10 ] && [ -z "$REGEX" ]; then
                 ctest --test-dir build -R '^(storage|signing|signer)_ctime$' --output-on-failure --no-tests=error || st=1
               fi
               return $st ;;

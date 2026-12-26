@@ -4,14 +4,17 @@
     python3 -I tests/tools/test_memcheck_shards.py
 
 1. split(): for the committed weights file, with tests it does not list, and
-   for 1 to 7 shards, every test is in exactly one shard, the split is the
+   for 1 to 9 shards, every test is in exactly one shard, the split is the
    same each time, and no shard is above the even share by more than the
    longest test (the longest-first bound). A name given twice is refused.
 2. The committed weights at CI's shard count (read from ci.yml's job
    valgrind-shard: its name "of N", its matrix 0 to N-1, its --shard I/N, the
    aggregator's N manifests, and agent-run.yml's N shards, all the same N):
    every shard is at most 28 minutes of test time on a 4-core runner (about
-   32 with setup and the build), and no single test is above 28 minutes; when
+   32 with setup and the build); and, against the job's timeout-minutes (read
+   from ci.yml), each shard's run by its weights (4 at a time, longest first,
+   as valgrind-tests.py runs them) and the longest single test, each plus
+   8.7 minutes of setup (the most seen), stay within 70 % of the limit. When
    this fails, refresh the weights, split the test or add a shard
    (docs/notes/ci.md).
 3. --check-manifests passes one run's good manifests and fails, naming the
@@ -20,7 +23,12 @@
    selections.
 4. End to end, with stand-in ctest and valgrind on PATH in a throwaway build
    folder: three shards run each test once (each program writes a mark), their
-   manifests pass the check, and the tests run longest first.
+   manifests pass the check, the tests run longest first, and a test's
+   ENVIRONMENT property reaches its program (and no other test's).
+5. tools/ci-valgrind.py gives a test that runs a signing section with a tiny
+   set in full (a name ARGS does not list, such as signing_golden_explained)
+   that section's tiny set, and leaves alone the tests ARGS names, sections
+   without a tiny set, other programs and commands with more arguments.
 Standard library only; nothing is built.
 """
 import importlib.util
@@ -39,6 +47,9 @@ WEIGHTS = os.path.join(ROOT, "tools", "valgrind-weights.json")
 CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 AGENT_RUN = os.path.join(ROOT, ".github", "workflows", "agent-run.yml")
 SHARD_MINUTES = 28   # of tests, 4 at a time; with about 4 minutes of setup and build, well inside the 60-minute limit
+SETUP_MINUTES = 8.7  # checkout, install and build before the tests: the most seen in 161 shard logs (3.6 usually)
+LIMIT_SHARE = 0.7    # of the job's timeout-minutes: the worst shard's worst case stays under it
+CI_VALGRIND = os.path.join(ROOT, "tools", "ci-valgrind.py")
 failures = []
 
 
@@ -56,7 +67,7 @@ spec.loader.exec_module(vt)
 def test_split():
     weights, default = vt.load_weights(WEIGHTS)
     names = sorted(weights) + ["new_test_a", "new_test_b"]
-    for n in range(1, 8):
+    for n in range(1, 10):
         shards, load = vt.split(names, n, weights, default)
         flat = [x for sh in shards for x in sh]
         check(sorted(flat) == sorted(names) and len(flat) == len(set(flat)),
@@ -109,8 +120,39 @@ def test_committed_balance():
     worst = max(load) / 4 / 60
     check(worst <= SHARD_MINUTES, "%d shards: the heaviest is %.1f minutes of tests on 4 cores, at most %d" % (
         n, worst, SHARD_MINUTES))
-    check(max(weights.values()) / 60 <= SHARD_MINUTES, "no single test above %d minutes (%.1f)" % (
-        SHARD_MINUTES, max(weights.values()) / 60))
+    limit = ci_limit()
+    if limit is None:
+        return
+    shards, _ = vt.split(sorted(weights), n, weights, default)
+    run = max(makespan(sh, weights, default) for sh in shards) / 60
+    check(run + SETUP_MINUTES <= LIMIT_SHARE * limit,
+          "%d shards: the longest shard's run by its weights, 4 at a time, is %.1f minutes; with %.1f of setup, "
+          "at most %d %% of the %d-minute limit (%.1f)" % (n, run, SETUP_MINUTES, LIMIT_SHARE * 100, limit,
+                                                          LIMIT_SHARE * limit))
+    longest = max(weights.values()) / 60
+    check(longest + SETUP_MINUTES <= LIMIT_SHARE * limit,
+          "the longest single test (%.1f minutes) with %.1f of setup is at most %d %% of the %d-minute limit" % (
+              longest, SETUP_MINUTES, LIMIT_SHARE * 100, limit))
+
+
+def ci_limit():
+    """The valgrind shard job's timeout-minutes in ci.yml, or None."""
+    with open(CI) as f:
+        ci = f.read()
+    job = ci[ci.index("\n  valgrind-shard:\n"):]
+    job = job[:job.index("\n  # ", 1)]
+    found = re.findall(r"\n    timeout-minutes: (\d+)\n", job)
+    check(len(found) == 1, "the valgrind shard job has one timeout-minutes (%s)" % found)
+    return int(found[0]) if len(found) == 1 else None
+
+
+def makespan(tests, weights, default, workers=4):
+    """A shard's run by its weights: longest first, each test to the first worker free (valgrind-tests.py)."""
+    free = [0.0] * workers
+    for t in sorted(tests, key=lambda x: (-weights.get(x, default), x)):
+        k = free.index(min(free))
+        free[k] += weights.get(t, default)
+    return max(free)
 
 
 def manifests(folder, sel, shards, ran=None, n=None):
@@ -177,8 +219,9 @@ def test_end_to_end():
         with open(wfile, "w") as f:
             json.dump({"default_s": 60, "tests": weights}, f)
         prog = os.path.join(build, "prog")
-        write_exe(prog, "#!/bin/sh\necho \"$1\" >> \"%s\"\nexit 0\n" % os.path.join(d, "marks"))
+        write_exe(prog, "#!/bin/sh\necho \"$1 ${GZ_E2E_ENV:-unset}\" >> \"%s\"\nexit 0\n" % os.path.join(d, "marks"))
         tests = [{"name": n, "command": [prog, n], "properties": []} for n in names]
+        tests[3]["properties"] = [{"name": "ENVIRONMENT", "value": ["GZ_E2E_ENV=from-ctest"]}]
         tests.append({"name": "script_test", "command": ["/bin/sh", "x"], "properties": []})
         with open(os.path.join(d, "tests.json"), "w") as f:
             json.dump({"tests": tests}, f)
@@ -196,8 +239,12 @@ def test_end_to_end():
             outs.append(r.stdout)
             paths.append(p)
         with open(os.path.join(d, "marks")) as f:
-            marks = f.read().split()
+            lines = [l.split() for l in f.read().splitlines()]
+        marks = [l[0] for l in lines]
         check(sorted(marks) == names, "the three shards ran each of the 11 tests exactly once (%d runs)" % len(marks))
+        envs = {l[0]: l[1] for l in lines}
+        check(envs.get("t_03") == "from-ctest" and all(envs.get(x) == "unset" for x in names if x != "t_03"),
+              "a test's ENVIRONMENT reaches its program under valgrind, and only its own (%s)" % envs.get("t_03"))
         code, out = run_check(paths)
         check(code == 0 and "each of the 11 selected tests exactly once" in out, "their manifests pass the check")
         with open(paths[0]) as f:
@@ -208,11 +255,45 @@ def test_end_to_end():
         check("script_test" in outs[0] and "script_test" not in m["selection"], "script tests stay out of the selection")
 
 
+def test_tiny_specs():
+    spec_ = importlib.util.spec_from_file_location("ci_valgrind", CI_VALGRIND)
+    cv = importlib.util.module_from_spec(spec_)
+    spec_.loader.exec_module(cv)
+    b = "/b/"
+    cmds = {
+        "signing_golden": [b + "test_signing", "golden"],                     # named in ARGS: its own args
+        "signing_golden_explained": [b + "test_signing", "golden"],           # not named: the tiny set
+        "signing_port_errors_explained": [b + "test_signing_port", "errors"],
+        "signing_route_model_2_explained": [b + "test_signing_route", "model-2"],
+        "signing_route_crashes_x": [b + "test_signing_route", "crashes"],
+        "signing_g1_explained": [b + "test_signing", "g1"],                   # no tiny set: as registered
+        "signing_wb": [b + "test_signing_wb"],
+        "other_golden": [b + "test_other", "golden"],                         # another program
+        "signing_golden_quick": [b + "test_signing", "golden", "quick"],      # its own size already
+    }
+    named = {s.partition("=")[0] for s in cv.ARGS}
+    got = cv.tiny_specs(cmds, named)
+    check(got == ["signing_golden_explained=golden tiny", "signing_port_errors_explained=errors tiny",
+                  "signing_route_crashes_x=crashes tiny", "signing_route_model_2_explained=model-2 tiny"],
+          "ci-valgrind gives a full signing section its tiny set, and only those (%s)" % got)
+    # a section registered as its two halves (model, errors: CMakeLists.txt) has its halves' tiny sets instead
+    halves = {s.rsplit("-", 1)[0] for s in cv.TINY_SECTIONS if s.endswith(("-1", "-2"))}
+    check(all(("signing_%s=%s tiny" % (s.replace("-", "_"), s)) in cv.ARGS for s in cv.TINY_SECTIONS
+              if s not in halves),
+          "every section of TINY_SECTIONS has a tiny set in ARGS for test_signing itself")
+    check(halves == {"model", "errors"} and all(("signing_%s_%s=%s-%s tiny" % (h, k, h, k)) in cv.ARGS
+                                                 for h in halves for k in "12"),
+          "the two split sections have a tiny set for each half (%s)" % sorted(halves))
+    check(not any(a.startswith(("signing_model=", "signing_errors=")) for a in cv.ARGS),
+          "no ARGS entry names a whole section that is registered as halves")
+
+
 def main():
     test_split()
     test_committed_balance()
     test_manifests()
     test_end_to_end()
+    test_tiny_specs()
     if failures:
         print("FAIL: %d checks failed" % len(failures))
         return 1

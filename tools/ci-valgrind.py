@@ -13,7 +13,13 @@ took 47 minutes by itself: 200 receipts here, all 1,000 in the gcc build's shard
 "serial" and in the deep checks. storage_vector_e2r (Argon2id at 256 MiB)
 is E2's code at more memory and is always left out. The signing sections run
 their "tiny" sets (every path, fewer seeds) and the engine fuzzer a short run:
-the full sets take hours here.
+the full sets take hours here. That holds for every test that runs one of
+those sections (TINY_SECTIONS) of test_signing, test_signing_port or
+test_signing_route, whatever its name: one that ARGS does not name (such as a
+section run again with explanations on, signing_golden_explained) is given its
+section's tiny set too, and the run says so. Its time is not in the weights
+until measured, and in full it would hold its shard to the job's limit (#211's
+group, 2026-12-24).
 
 Without --include or --exclude every --args below is passed, and
 valgrind-tests.py fails if one of them names no test, as in CI. With them
@@ -24,6 +30,7 @@ tests that BUILD_DIR registers are passed; every registered test still runs
 under memcheck, and CI never passes it. Standard library only.
 """
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -34,6 +41,30 @@ def registered(build):
     """The test names BUILD_DIR's ctest lists."""
     out = subprocess.run(["ctest", "--test-dir", build, "-N"], stdout=subprocess.PIPE, check=True).stdout.decode()
     return {m.group(1) for m in re.finditer(r"Test +#\d+: (\S+)", out)}
+
+
+def commands(build):
+    """Each registered test's command (a list), from ctest --show-only=json-v1."""
+    info = json.loads(subprocess.run(["ctest", "--test-dir", build, "--show-only=json-v1"],
+                                     stdout=subprocess.PIPE, check=True).stdout.decode())
+    return {t["name"]: t.get("command") or [] for t in info.get("tests", [])}
+
+
+# The signing sections with a "tiny" set, and the programs that run them (tests/signing/test_signing.c).
+TINY_SECTIONS = ("blocks", "decoders", "golden", "model", "model-1", "model-2", "faults", "honest", "t1", "crashes",
+                 "restores", "errors", "errors-1", "errors-2")
+SIGNING_PROGRAMS = ("test_signing", "test_signing_port", "test_signing_route")
+
+
+def tiny_specs(cmds, named):
+    """--args for each test that runs a section of TINY_SECTIONS in full and that `named` (ARGS) does not name."""
+    out = []
+    for name, cmd in sorted(cmds.items()):
+        if (name not in named and len(cmd) == 2 and os.path.basename(cmd[0]) in SIGNING_PROGRAMS and
+                cmd[1] in TINY_SECTIONS):
+            out.append("%s=%s tiny" % (name, cmd[1]))
+    return out
+
 
 ALWAYS_EXCLUDED = r"^storage_vector_e2r$"
 
@@ -49,17 +80,18 @@ ARGS = [
     "chain_fuzz_parse=20000", "chain_fuzz_watch=1500",
     "journal_fuzz_sealed=300", "storage_fuzz_sc_counter=2000",
     "signing_blocks=blocks tiny", "signing_decoders=decoders tiny",
-    "signing_golden=golden tiny", "signing_model=model tiny",
+    "signing_golden=golden tiny", "signing_model_1=model-1 tiny", "signing_model_2=model-2 tiny",
     "signing_faults=faults tiny", "signing_honest=honest tiny",
     "signing_t1=t1 tiny", "signing_crashes=crashes tiny",
-    "signing_restores=restores tiny", "signing_errors=errors tiny",
+    "signing_restores=restores tiny", "signing_errors_1=errors-1 tiny", "signing_errors_2=errors-2 tiny",
     "signing_fuzz=1000 2",
     "signing_fuzz_replay=1000",
 ] + [
     # The same sections and fuzzer on the engine's signer port and with routing by purpose (test_signing_port,
     # test_signing_route, fuzz_signing_port): the same shorter cases as the key hook's runs above.
-    "signing_%s_%s=%s tiny" % (build, s, s) for build in ("port", "route")
-    for s in ("blocks", "decoders", "golden", "model", "faults", "honest", "t1", "crashes", "restores", "errors")
+    "signing_%s_%s=%s tiny" % (build, s.replace("-", "_"), s) for build in ("port", "route")
+    for s in ("blocks", "decoders", "golden", "model-1", "model-2", "faults", "honest", "t1", "crashes", "restores",
+              "errors-1", "errors-2")
 ] + [
     "signing_fuzz_port=1000 2",
 ] + [
@@ -87,7 +119,11 @@ def main():
         cmd += ["--shard", a.shard]
     if a.manifest:
         cmd += ["--manifest", a.manifest]
-    for spec in ARGS:
+    named = {spec.partition("=")[0] for spec in ARGS}
+    derived = tiny_specs(commands(a.build), named)
+    for spec in derived:
+        print("ci-valgrind: %s runs a signing section in full: given its tiny set (%s)" % tuple(spec.split("=", 1)), flush=True)
+    for spec in ARGS + derived:
         name = spec.partition("=")[0]
         if a.include and not re.search(a.include, name):
             continue

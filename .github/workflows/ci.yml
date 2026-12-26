@@ -145,6 +145,13 @@ jobs:
     # cancelled at 30 with tests 124 of 212 done, all passing. The last green runs
     # took 14.8 to 17.9 minutes; runner speed and cache hits vary. Job budget only:
     # no test, label or per-test timeout changed.
+    # Three timed shards and "serial" since 2026-12-24 (two before): two held
+    # 14.4 minutes of tests each, 28.6 minutes a job on a slow runner with the
+    # build, and the tests the pending pull requests add put them at 32.4 (65 %
+    # of 50; alarm at 70 %). Three are 25.3 (26.1 with those). The shard
+    # "serial" held valgrind_signing alone (33.5); since 2026-12-25 it holds
+    # its parts, valgrind_signing_<section> (CMakeLists.txt), which run four at
+    # a time.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -152,6 +159,7 @@ jobs:
         include:
           - shard: 1
           - shard: 2
+          - shard: 3
           - shard: serial
     env:
       SANITIZE: "OFF"
@@ -175,15 +183,16 @@ jobs:
         # Sharded by tools/ctest-shard.py by measured time
         # (tools/ctest-weights-gcc-off.json, refreshed with
         # tools/ctest-weights.py), a fixture's tests kept together (ctest adds
-        # a fixture's setup to any run that needs it), valgrind_signing alone
-        # (RUN_SERIAL, up to 17.6 min) in the shard "serial" of the build
-        # without sanitizers. --cost-data gives ctest the weights, so it starts
+        # a fixture's setup to any run that needs it), the parts of
+        # valgrind_signing (valgrind_signing_<section>, up to 17.6 min in one
+        # piece before 2026-12-25) in the shard "serial" of the build without
+        # sanitizers. --cost-data gives ctest the weights, so it starts
         # the longest tests first. The job "build shards cover every test
         # once" checks the lists.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --serial '^valgrind_signing$' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 3 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-off.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
@@ -191,7 +200,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-gcc-off.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config gcc-off --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -308,6 +325,10 @@ jobs:
     # cancelled at 50 with every test passed. tools/ctest-shard.py --plan puts
     # about 11.3 minutes of tests in each of four (17 planned for a slow runner);
     # with the build (up to 14.4 minutes in the queue) about 32 minutes a job.
+    # Five since 2026-12-24: four were 31.3 minutes a job by the committed
+    # weights (x1.5, with a 15.1-minute build), 33.5 (67 % of 50; alarm at
+    # 70 %) with the tests the pending pull requests add. Five are 28.1 (about
+    # 30 with those).
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -317,6 +338,7 @@ jobs:
           - shard: 2
           - shard: 3
           - shard: 4
+          - shard: 5
     env:
       SANITIZE: "ON"
     steps:
@@ -345,7 +367,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 4 --serial '^valgrind_signing$' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 5 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-on.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
@@ -353,7 +375,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-gcc-on.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config gcc-on --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -465,7 +495,17 @@ jobs:
           echo "ctest -R '$TESTS' -E '^valgrind_' -LE slow:"
           ctest --test-dir build -N -LE slow -R "$TESTS" -E '^valgrind_' | sed -n 's/^ *Test *#[0-9]*: //p' | tr '\n' ' '; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" \
-            -R "$TESTS" -E '^valgrind_' --no-tests=error
+            -R "$TESTS" -E '^valgrind_' --no-tests=error --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-CONFIG.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        env:
+          CONFIG: ${{ matrix.config }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config "$CONFIG" --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Python for the hostile check, by absolute path (not PATH)
         id: hostile-py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -791,7 +831,7 @@ jobs:
   # merge-queue run 51446791675, tests 40.6 of it), plain up to 36.9 (pull
   # request) and 34.5 (queue). tools/ctest-shard.py --plan: about 15 minutes of
   # tests a shard for ASan+UBSan (22.5 planned for a slow runner, plus a build
-  # of up to 9.5) and 16 for plain (exit_mutants alone is 15.4; 24 planned,
+  # of up to 9.5) and 16 for plain (exit_mutants alone was 15.4, six parts since 2026-12-25; 24 planned,
   # plus up to 3.9 of build): about 32 and 28 minutes a job. Limit unchanged.
   clang-plain-shard:
     name: clang (plain, shard ${{ matrix.shard }})
@@ -831,7 +871,15 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-clang-plain.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config clang-plain --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: The journal's layout tags against the base branch
         # spec/journal.md 9.5 (JOURNAL-STEP1 D-jstep1-5): a struct the journal saves as bytes changed its tag only
         # with a decoder of the old layout, or with the layout-break label and a linked owner decision. Every
@@ -845,13 +893,14 @@ jobs:
           python3 -I tools/check-layout-tags.py --base-ref "origin/$BASE" --cc clang-18 \
             -I build/_deps/secp256k1-zkp-src/include
       - name: The exit mutation list ran here
-        # The MSan build no longer defines exit_mutants (core/exit/CMakeLists.txt);
+        # The MSan build no longer defines exit_mutants_* (core/exit/CMakeLists.txt);
         # this un-instrumented build, with "build (OFF)", is where it must run.
         # The shards' lists (checked in "clang (plain)") show it ran in one.
         if: matrix.shard == 1
         run: |
-          ctest --test-dir build -N -R '^exit_mutants$' | grep -q 'Total Tests: 1$' ||
-            { echo "::error::exit_mutants missing from the clang plain build"; exit 1; }
+          # six parts since 2026-12-25 (core/exit/CMakeLists.txt, GZ_EXIT_MUTANT_PARTS)
+          ctest --test-dir build -N -R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: 6$' ||
+            { echo "::error::exit_mutants_1 to _6 missing from the clang plain build"; exit 1; }
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -878,11 +927,14 @@ jobs:
     # (where clang never ran). !cancelled(): runs even if "changes" failed.
     if: ${{ !cancelled() && github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
+    # Three since 2026-12-24: two were 31.1 minutes a job by the committed
+    # weights (x1.5, with the build), 34.8 (70 % of 50, the alarm) with the
+    # tests the pending pull requests add. Three are 23.9 (about 27 with those).
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -902,14 +954,22 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --weights tools/ctest-weights-clang-asan.json --cost-data)
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 3 --weights tools/ctest-weights-clang-asan.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
           ctest --test-dir build -N -LE slow | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/full.txt"
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: Test times against their limits (tools/check-test-times.py)
+        # Fails if a test of this run took over 80 % of its own limit (its
+        # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
+        # its weight in tools/ctest-weights-clang-asan.json (then prints the
+        # refresh command). This run's times only; exceptions only in the
+        # reviewed tools/test-time-exceptions.json. In the job summary too.
+        if: ${{ success() || failure() }}
+        run: python3 -I tools/check-test-times.py --junit "$RUNNER_TEMP/junit.xml" --build build --config clang-asan --default-timeout 600 --summary "$GITHUB_STEP_SUMMARY"
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -946,8 +1006,10 @@ jobs:
         include:
           - name: plain
             config: clang-plain
+            shards: 2
           - name: ASan+UBSan
             config: clang-asan
+            shards: 3
     steps:
       - name: Every shard passed
         id: shards
@@ -975,9 +1037,10 @@ jobs:
         if: steps.shards.outputs.ran == 'true'
         env:
           CONFIG: ${{ matrix.config }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           set -- lists/ctest-list-$CONFIG-*
-          [ "$#" -eq 2 ] && [ -e "$1" ] || { echo "::error::want the lists of 2 shards, have: $*"; exit 1; }
+          [ "$#" -eq "$SHARDS" ] && [ -e "$1" ] || { echo "::error::want the lists of $SHARDS shards, have: $*"; exit 1; }
           fail=0; full=$(mktemp); all=$(mktemp)
           cp "$1/full.txt" "$full"
           for d in "$@"; do cmp -s "$d/full.txt" "$full" || { echo "::error::$d: another full list"; fail=1; }; done
@@ -1047,7 +1110,7 @@ jobs:
         with:
           config: msan
       - name: This shard's tests
-        # exit_mutants is not defined in this build (core/exit/CMakeLists.txt):
+        # exit_mutants (its parts exit_mutants_1 to _6) is not defined in this build (core/exit/CMakeLists.txt):
         # under MSan it took 939, 943 and 649 s on the last three green
         # merge-queue runs and timed out at its 1200 s limit in run
         # 49192855795. It runs un-instrumented in "build (OFF)" and
@@ -1069,7 +1132,7 @@ jobs:
       - name: No mutation list runs under MSan
         if: matrix.shard == 0
         run: |
-          if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?$'; then
+          if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?(_[0-9]+)?$'; then
             echo "::error::a mutation list is defined in the MSan build; exclude it (core/exit/CMakeLists.txt)"; exit 1
           fi
       - name: Keep the program tests' logs when a test fails
@@ -1131,12 +1194,32 @@ jobs:
           [ "$#" = 5 ] && [ -e "$1" ] || { echo "::error::$# MemorySanitizer manifests, want 5"; exit 1; }
           python3 -I tools/msan-shard.py --check-manifests "$@"
 
-  # Every compiled test under memcheck, in six shards over the same list
-  # (tools/valgrind-tests.py --shard I/6: split by the measured times in
+  # Every compiled test under memcheck, in ten shards over the same list
+  # (tools/valgrind-tests.py --shard I/10: split by the measured times in
   # tools/valgrind-weights.json, longest first to the least loaded shard), so
   # each test runs under valgrind exactly once. The job "valgrind" below is the
-  # required check: it passes only if all six shards did and their manifests
+  # required check: it passes only if all ten shards did and their manifests
   # show every selected test run exactly once.
+  # Ten, not eight (2026-12-24): eight left 22.6 of the 28 minutes of tests a
+  # shard may hold, and the compiled tests the pending pull requests add
+  # (about 35, at the 180 s default) put the fullest at 25.9. Ten are 18.1
+  # minutes each (20.7 with those). The run's worst case stays 40.8 minutes
+  # (68 % of 60; alarm at 70 %) whatever the count: signing_wide_items_slots
+  # alone takes 32.1 on the slowest runner. Only splitting that test buys
+  # room there (D-cinode2-4).
+  # Eight, not six (2026-12-24): the weights were stale. Over the 27
+  # merge-queue and nightly runs with six shards (2026-12-21 to 2026-12-24)
+  # the largest time of each test sums to about 684 minutes (the weights said
+  # 618); runners come in three speeds, and on the slowest
+  # signing_wide_items_slots takes 28 to 32 minutes every time. A shard took
+  # 14 to 37 minutes, and #211's group lost shard 4 at 60: its ten
+  # signing_*_explained tests ran the full signing sections (hours under
+  # memcheck) while each counted as the 180 s default. ci-valgrind.py now
+  # gives them the "tiny" sets and refuses a signing section without one.
+  # Re-weighed on those runs, eight shards are 22.6 minutes of tests each on
+  # the slowest runner; signing_wide_items_slots (32.1, one 2,048-slot round)
+  # bounds one shard whatever the count: with 8.7 minutes of setup (the most
+  # seen; 3.6 usually) that is 40.8, inside 70 % of the limit (42).
   # Six, not four (2026-12-21): after the signer split (#329) added about 30
   # tests (the signing sections on the signer port and with routing, about 73
   # minutes under memcheck), four shards took 41 to 65 minutes on slow runners
@@ -1148,15 +1231,18 @@ jobs:
   # program_wport (up to 27 minutes), then test_payment_slots_1000 at 200
   # receipts (up to 26), each of which bounds one shard, so more shards would
   # buy little. tests/tools/test_memcheck_shards.py
-  # reads the shard count from this job and fails once a shard's weights pass
-  # 28 minutes of tests.
+  # reads the shard count and the limit from this job and fails once a shard's
+  # weights pass 28 minutes of tests, or once a shard's run by its weights (4
+  # at a time, longest first) plus 8.7 minutes of setup passes 70 % of the
+  # limit.
   valgrind-shard:
-    name: valgrind (shard ${{ matrix.shard }} of 6)
+    name: valgrind (shard ${{ matrix.shard }} of 10)
     runs-on: ubuntu-24.04
     # Raised from 35 to 60 on 2026-12-12, when name-order shards took up to
     # 34.9 minutes; by 2026-12-17 one took 51 to 60 (signing_wide_items, 46
     # minutes alone, now four entries). The limit stays a safety margin: the
-    # shards are balanced to under 30 minutes on a slow runner, not fitted to it.
+    # shards are balanced to under 30 minutes on a slow runner, not fitted to it
+    # (2026-12-24: the longest single test, 32 minutes there, bounds one shard).
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     needs: changes
@@ -1170,7 +1256,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1189,7 +1275,7 @@ jobs:
         # code at more memory); agent-run.yml uses the same list. The manifest
         # (the selection, this shard's tests and the ones that ran) goes to the
         # job "valgrind", which checks that the shards ran each test once.
-        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/6 --manifest valgrind-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/10 --manifest valgrind-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1271,7 +1357,7 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All six shards passed
+      - name: All ten shards passed
         env:
           RESULT: ${{ needs.valgrind-shard.result }}
         run: |
@@ -1290,13 +1376,13 @@ jobs:
           path: manifests
           merge-multiple: true
       - name: Every test ran under memcheck exactly once
-        # The shards' manifests: one selection, shards 0 to 5 once each, and
+        # The shards' manifests: one selection, shards 0 to 7 once each, and
         # between them each selected test run once (tools/valgrind-tests.py
         # --check-manifests). A shard missing, a test run twice or not at all,
         # or two shards that saw different selections fail the check.
         run: |
           set -- manifests/valgrind-manifest-*.json
-          [ "$#" = 6 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 6"; exit 1; }
+          [ "$#" = 10 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 10"; exit 1; }
           python3 -I tools/valgrind-tests.py --check-manifests "$@"
 
   fuzz:
@@ -1474,7 +1560,7 @@ jobs:
         run: python3 -I tools/signer-vectors.py --check signer/tests/vectors.txt
 
   # The composite node's mutants (tests/node/mutants.txt, tools/mutate-node.py),
-  # in twelve shards: each mutant must be killed by a node test, or triaged in the
+  # in twenty shards: each mutant must be killed by a node test, or triaged in the
   # list with a reason. Not required for merging; "node mutants" below is.
   # The shards are split by measured time (tools/node-mutant-weights.json,
   # longest first to the least loaded shard; tools/time_shards.py), not every
@@ -1485,8 +1571,24 @@ jobs:
   # were eight. With eight, the weights measured again (runs 50178184606 and
   # 50188082228) put 40 minutes in each shard and shards took up to 57, then
   # one passed 60 in the queue (2026-12-17): twelve, about 27 minutes each.
+  # By 2026-12-23 the weights were stale (they said 30.5 minutes a shard; the
+  # shards' mutants took 32 to 57) and two shards hit 60 in the queue. In the
+  # 21 runs to then a mutant's time is mostly its tests, not its rebuild: one
+  # killed by the first test takes about 6 s, a survivor (every test) about
+  # 68 s. Re-measured (8 runs, median): 503 minutes in all; the slowest runner
+  # took 1.42 times the weights, setup up to 4.5 minutes. Twenty shards put
+  # 25.2 minutes in each: about 40 at worst (two thirds of 60), 27 usually.
+  # That left no room: a pull request adding 28 mutants (#388) put the worst
+  # shard at 42.1 minutes, over the 70 % alarm, so on 2026-12-24 there were
+  # 32 shards: 15.7 minutes each, about 27 at worst (45 %), and 29 (48 %)
+  # with the eight pending pull requests' mutants. A mutant with no weight
+  # counts as the 95th percentile of the weights (tools/node-mutant-weights.json
+  # default_s "p95"). The count is written once, in the matrix below: the name
+  # and --shard take it from strategy.job-total, the job "node mutants" and
+  # agent-run.yml read it from the matrix. To change it, edit the matrix only;
+  # `python3 -I tools/mutate-node.py --plan` names the count to set.
   node-mutants-shard:
-    name: node mutants (shard ${{ matrix.shard }} of 12)
+    name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1502,7 +1604,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1513,7 +1615,7 @@ jobs:
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "node mutants", which checks that the shards
         # ran each listed mutant once.
-        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/12 --manifest node-mutants-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/${{ strategy.job-total }} --manifest node-mutants-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1524,15 +1626,26 @@ jobs:
           if-no-files-found: ignore
 
   # The signer's mutants (signer/tests/mutants.txt and its folder,
-  # tools/mutate-signer.py), in three shards split by measured time
+  # tools/mutate-signer.py), in six shards split by measured time
   # (tools/signer-mutant-weights.json, tools/time_shards.py), exactly as the
   # node mutants above. Not required for merging; "signer mutants" below is.
   # One job of 45 minutes held them until #316 added 77 mutants (333 in all):
   # in its merge-queue run (2026-12-18) the one job had run 232 of them after
-  # 33 minutes and was cancelled at 45. The list then holds about 46 minutes of
+  # 33 minutes and was cancelled at 45. The list then held about 46 minutes of
   # mutants (docs/notes/ci.md, "signer mutants"): three shards of about 16.
+  # By 2026-12-25 it held 480 mutants and 97 minutes: in six green merge-queue
+  # runs the three shards took 22 to 41 minutes (91 % of 45 at worst) and one
+  # was cancelled at 45 in the queue. Measured in those runs (per mutant, from
+  # the logs' time stamps): the slowest runner took 1.25 times the weights,
+  # setup up to 1.9 minutes. Six shards put 16.1 minutes in each: about 22 at
+  # worst (49 %). A mutant with no weight counts as the 95th percentile of the
+  # weights (default_s "p95"). The count is written once, in the matrix below:
+  # the job's name and its shard argument take it from strategy.job-total, the
+  # job "signer mutants" and agent-run.yml read it from the matrix. To change it, edit the
+  # matrix only; `python3 -I tools/mutate-signer.py --plan` names the count to
+  # set. The limit stays 45 minutes.
   signer-mutants-shard:
-    name: signer mutants (shard ${{ matrix.shard }} of 3)
+    name: signer mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1548,7 +1661,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1559,7 +1672,7 @@ jobs:
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "signer mutants", which checks that the shards
         # ran each listed mutant once.
-        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/3 --manifest signer-mutants-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/${{ strategy.job-total }} --manifest signer-mutants-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1569,7 +1682,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The stable name for the twelve node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the twenty node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:
@@ -1618,6 +1731,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            .github/workflows/ci.yml
             tools/mutate-node.py
             tools/mutant_lists.py
             tools/time_shards.py
@@ -1633,16 +1747,17 @@ jobs:
       - name: Every listed node mutant ran exactly once
         if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
-        # list at this commit, shards 0 to 11 once each, and between them each
-        # mutant run once (tools/mutate-node.py --check-manifests). A shard
-        # missing, a mutant run twice or not at all, or a selection that is
-        # not the list fail the check.
+        # list at this commit, as many manifests as the matrix of
+        # node-mutants-shard has shards, shards 0 to N-1 once each, and between
+        # them each mutant run once (tools/mutate-node.py --check-manifests). A
+        # shard missing, a mutant run twice or not at all, or a selection that
+        # is not the list fail the check.
         run: |
           set -- manifests/node-mutants-manifest-*.json
-          [ "$#" = 12 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 12"; exit 1; }
+          [ -e "$1" ] || { echo "::error::no node mutant manifests"; exit 1; }
           python3 -I tools/mutate-node.py --check-manifests . "$@"
 
-  # The stable name for the three signer mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the signer mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   signer-mutants:
@@ -1691,6 +1806,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            .github/workflows/ci.yml
             tools/mutate-signer.py
             tools/mutant_lists.py
             tools/time_shards.py
@@ -1706,11 +1822,12 @@ jobs:
       - name: Every listed signer mutant ran exactly once
         if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
-        # list at this commit, shards 0 to 2 once each, and between them each
-        # mutant run once (tools/mutate-signer.py --check-manifests). A shard
-        # missing, a mutant run twice or not at all, or a selection that is
-        # not the list fail the check.
+        # list at this commit, as many manifests as the matrix of
+        # signer-mutants-shard has shards, shards 0 to N-1 once each, and
+        # between them each mutant run once (tools/mutate-signer.py
+        # --check-manifests). A shard missing, a mutant run twice or not at
+        # all, or a selection that is not the list fail the check.
         run: |
           set -- manifests/signer-mutants-manifest-*.json
-          [ "$#" = 3 ] && [ -e "$1" ] || { echo "::error::$# signer mutant manifests, want 3"; exit 1; }
+          [ -e "$1" ] || { echo "::error::no signer mutant manifests"; exit 1; }
           python3 -I tools/mutate-signer.py --check-manifests . "$@"
