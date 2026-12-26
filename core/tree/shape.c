@@ -389,3 +389,26 @@ size_t gz_tree_member_path(const uint8_t *levels, size_t n_levels, uint32_t n_me
     *depth = (uint8_t)(n - 2);
     return n;
 }
+
+size_t gz_tree_member_place(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint32_t member,
+                            uint8_t index[GZ_TREE_MAX_DEPTH], uint8_t of[GZ_TREE_MAX_DEPTH],
+                            uint32_t below[GZ_TREE_MAX_DEPTH])
+{
+    uint32_t m = n_members, off = 0, d = 0;
+    if (!levels_ok(levels, n_levels) || !index || !of || !below || member >= n_members) return 0;
+    while (!(tr_level(levels, n_levels, d) == GZ_TERMS_LEAF_PS && m == 1)) {
+        uint32_t sizes[16], k, i;
+        if (d >= GZ_TREE_MAX_DEPTH || (k = tr_children(levels, n_levels, m, d, sizes)) == 0) return 0;
+        for (i = 0; i < k; i++) {
+            if (member < off + sizes[i]) break;
+            off += sizes[i];
+        }
+        if (i == k) return 0;
+        index[d] = (uint8_t)i;
+        of[d] = (uint8_t)k;
+        below[d] = sizes[i];
+        m = sizes[i];
+        d++;
+    }
+    return d;
+}

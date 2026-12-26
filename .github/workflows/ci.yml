@@ -200,7 +200,22 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+          # --test-output-size-passed: a passing test's whole output kept in ctest's log (the step below).
+          ctest --test-dir build --output-on-failure --test-output-size-passed 1048576 --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: DG-T6a's instruction counts, printed
+        # ctest shows a passing test's output only in its log: the merge gate's per cent and per-hook table
+        # (program_diag_off_icount, its dg-t6a lines) are copied here and into the job summary, whatever the
+        # outcome, from the shard that ran it (spec/diagnostics.md 10.4; D-offm1-2's ceilings are read here).
+        if: always()
+        run: |
+          for f in build/Testing/Temporary/LastTest*.log; do
+            [ -f "$f" ] || continue
+            awk '/^[0-9]+\/[0-9]+ Testing: program_diag_off_icount$/ {p=1; next} p && /^<end of output>/ {p=0}
+                 p && /^(dg-t6a|ok |FAIL |RESULT|    )/' "$f"
+          done | tee "$RUNNER_TEMP/dg-t6a.txt"
+          if [ -s "$RUNNER_TEMP/dg-t6a.txt" ]; then
+            { echo '### DG-T6a instruction counts'; echo '```'; cat "$RUNNER_TEMP/dg-t6a.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Test times against their limits (tools/check-test-times.py)
         # Fails if a test of this run took over 80 % of its own limit (its
         # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice
@@ -811,7 +826,22 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$re" | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/shard.txt"
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
-          ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+          # --test-output-size-passed: a passing test's whole output kept in ctest's log (the step below).
+          ctest --test-dir build --output-on-failure --test-output-size-passed 1048576 --timeout 600 -LE slow -j "$(nproc)" -R "$re" --output-junit "$RUNNER_TEMP/junit.xml"
+      - name: DG-T6a's instruction counts, printed
+        # ctest shows a passing test's output only in its log: the merge gate's per cent and per-hook table
+        # (program_diag_off_icount, its dg-t6a lines) are copied here and into the job summary, whatever the
+        # outcome, from the shard that ran it (spec/diagnostics.md 10.4; D-offm1-2's ceilings are read here).
+        if: always()
+        run: |
+          for f in build/Testing/Temporary/LastTest*.log; do
+            [ -f "$f" ] || continue
+            awk '/^[0-9]+\/[0-9]+ Testing: program_diag_off_icount$/ {p=1; next} p && /^<end of output>/ {p=0}
+                 p && /^(dg-t6a|ok |FAIL |RESULT|    )/' "$f"
+          done | tee "$RUNNER_TEMP/dg-t6a.txt"
+          if [ -s "$RUNNER_TEMP/dg-t6a.txt" ]; then
+            { echo '### DG-T6a instruction counts'; echo '```'; cat "$RUNNER_TEMP/dg-t6a.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Test times against their limits (tools/check-test-times.py)
         # Fails if a test of this run took over 80 % of its own limit (its
         # TIMEOUT, else ctest's --timeout 600); warns above 60 % or above twice

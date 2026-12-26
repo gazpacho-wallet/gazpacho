@@ -30,8 +30,16 @@ a session from the first-run link, the passphrase in each kind A request):
      ready first, then tightens them (fewest members 4): its app leaves, and
      both mr's lobby (you.outcome left / conditions_tightened) and the host's
      seats (state refused) say so. The other three form the factory.
-  8. Every process is stopped and started again on its folder and signed in
-     with its passphrase: both factories are still live with the same tree.
+  8. Every process is stopped and started again on its folder. Locked, each
+     answers 423 wallet_locked for its factories and its backup state. Signed
+     in with its passphrase: both factories are listed again with the same ids,
+     still live with the same tree, and GET /backup still shows the words
+     checked at the same time.
+
+What every seated process shows of each factory (local-api.md 16.1): live,
+the same fingerprint, funding outpoint and amount, its confirmations at least
+those needed, the same tree shape (a member's with its own path down to its
+leaf, the host's in host_view), three members, and the same end date.
 
 Command-line switches given to every process are start-up only, none skips a
 step a person does: --test-regtest (the release program has no regtest; the
@@ -63,17 +71,9 @@ LIFETIME, WINDDOWN = 144, 1
 HOST_JOINING_FEE = 1000           # the terms' joining fee now (min 500, max 1500)
 MR_MAX_JOINING_FEE = 200          # mr's highest: below anything the terms allow
 STEP_S = 300                      # every wait on regtest
-# Known gaps (EXPECTED RED, as tests/hostile/expected-red.txt does it): each is checked where it
-# falls; while it is still there the run goes on and, if nothing else fails, ends with one
-# "EXPECTED-RED LIFE: ..." line naming them (ctest passes only on that line). A gap found working
-# fails the run: the pull request that fixes it removes it here.
-KNOWN_GAPS = {
-    "LIFE-2": "GET /factories lists nothing and GET /factories/{id} answers 404 (program/api.c: factories are not "
-              "in the core's view yet, P4.5); the lobby objects' round, funding and factory_id are always null: no "
-              "process shows the live factory, its funding confirmations or its tree through the local API",
-    "LIFE-1": "GET /backup answers words.checked_at null after a passing backup check: the words_checked "
-              "record (local-api.md 7.5, 0x000d0004) is never saved (program/api.c, GZ_API_C_BACKUP_GET)",
-}
+# Known gaps: none. LIFE-1 (the words check never saved) and LIFE-2 (no factory through the API) were
+# closed by the factories view (program/factories.c) and the words_checked record (local-api.md 7.5).
+KNOWN_GAPS = {}
 
 
 def load_tool():
@@ -102,6 +102,7 @@ class Life:
         self.chain = tool.RegtestChain(bindir, os.path.join(work, "chain"), self.log)
         self.parties, self.pw = {}, {}
         self.facts = []          # (lobby id at the host, funding txid) per factory
+        self.ids = {}            # (factory, party) -> the factory's local id, the same across the restart
         self.gaps_seen = set()
 
     # ------------------------------------------------------------ helpers
@@ -140,6 +141,9 @@ class Life:
             if s == 429 and (j or {}).get("code") == "rate_limited":
                 time.sleep(((j.get("params") or {}).get("retry_after_s") or 1) + 0.2)
                 continue
+            if s == 503 and (j or {}).get("code") == "node_stopped":   # the node is still starting: try again
+                time.sleep(1.2)
+                continue
             if s not in codes:
                 raise Failed("%s: %s %s answered %d %s" % (p.name, method, path, s, json.dumps(j)[:400]))
             return j
@@ -172,8 +176,10 @@ class Life:
         p.note_session()
         p.passphrase = pw
         b = p.ok("GET", "/backup")
-        self.gap("LIFE-1", isinstance((b.get("words") or {}).get("checked_at"), int),
-                 "%s: GET /backup shows the words checked (it answered %s)" % (p.name, json.dumps(b.get("words"))))
+        p.checked_at = r["checked_at"]
+        self.expect((b.get("words") or {}).get("checked_at") == r["checked_at"],
+                    "%s: GET /backup shows the words checked at %d, the check's own time (words_checked, 7.5)"
+                    % (p.name, r["checked_at"]))
 
     def set_conditions(self, p, **change):
         c = p.ok("GET", "/conditions")
@@ -303,26 +309,58 @@ class Life:
         """Every seated process shows the factory, and the same one. `paths`: each party's lobby
         path (the host's GET /host/lobbies/{id}, a member's GET /lobbies/{id})."""
         names = list(paths)
-        # (a) The factories calls (16.1): live, and the same fingerprint, funding and tree.
-        facs = {k: self.factory_of(self.parties[k], txid) for k in names}
-        if all(facs.values()):
-            seen = {}
-            for k, f in facs.items():
-                tree = f.get("tree") or {}
-                hv = (f.get("host_view") or {}).get("tree") or {}
-                seen[k] = {"state": f.get("state"), "fingerprint": f.get("fingerprint"),
-                           "funding": [f["funding"].get("txid"), f["funding"].get("vout"), f["funding"].get("amount_sat")],
-                           "depth": tree.get("depth", hv.get("depth")), "levels": tree.get("levels", hv.get("levels"))}
-                self.log("  %s: GET /factories/%s: %s" % (k, f.get("id"), json.dumps(seen[k])))
-            first = json.dumps(seen[names[0]], sort_keys=True)
-            self.expect(seen[names[0]]["state"] == "live" and all(json.dumps(v, sort_keys=True) == first for v in seen.values()),
-                        "the %s factory: GET /factories/{id} on every process: live, same fingerprint, funding and tree" % label)
-            self.gap("LIFE-2", True, "GET /factories shows the factory")
-        elif not any(facs.values()):
-            self.gap("LIFE-2", False, "the %s factory: GET /factories lists nothing and GET /factories/{id} answers 404 on "
-                     "every process (%s), so no process shows the live factory, its funding or its tree" % (label, ", ".join(names)))
-        else:
-            raise Failed("the %s factory: GET /factories shows it on %s only" % (label, [k for k, f in facs.items() if f]))
+        # (a) The factories calls (16.1): live, and the same fingerprint, funding, tree and end date everywhere.
+        # The confirmations are the funding engine's memory: after a start they are null until the chain has
+        # answered its watches in this run (D-factview-2), so they are waited for, never assumed.
+        def known():
+            fs = {k: self.factory_of(self.parties[k], txid) for k in names}
+            return fs if all(isinstance(((f or {}).get("funding") or {}).get("confirmations"), int) for f in fs.values()) else None
+        facs = self.wait(known, "the %s factory: every process lists it with its confirmations" % label)
+        missing = [k for k, f in facs.items() if not f]
+        if missing:
+            raise Failed("the %s factory: GET /factories does not list it on %s" % (label, missing))
+        seen = {}
+        for k, f in facs.items():
+            fu, tree, hv = f.get("funding") or {}, f.get("tree") or {}, (f.get("host_view") or {}).get("tree") or {}
+            ends = [d.get("due_height") for d in f.get("dates") or [] if d.get("kind") == "factory_ends"]
+            self.log("  %s: GET /factories/%s: %s" % (k, f.get("id"), json.dumps({
+                "state": f.get("state"), "role": f.get("role"), "members": f.get("members"), "funding": fu,
+                "tree": tree or None, "host_view.tree": hv or None, "factory_ends": ends})))
+            self.expect(f.get("state") == "live" and fu.get("state") == "buried",
+                        "%s: the %s factory is live, its funding buried" % (k, label))
+            self.expect(isinstance(fu.get("confirmations"), int) and isinstance(fu.get("needed"), int)
+                        and fu["needed"] >= 1 and fu["confirmations"] >= fu["needed"]
+                        and fu["confirmations"] <= (self.chain.node.confirmations(txid) or 0) + 1,
+                        "%s: %s of %s confirmations, as the chain has them" % (k, fu.get("confirmations"), fu.get("needed")))
+            self.expect(f.get("members") == 3, "%s: three members" % k)
+            if k == "host":
+                self.expect(f.get("role") == "host" and f.get("tree") is None and hv.get("members") == 3
+                            and isinstance(hv.get("depth"), int) and hv.get("levels"),
+                            "host: role host, the whole tree's shape in host_view, no path of its own")
+                shape = [hv.get("depth"), hv.get("levels")]
+            else:
+                path = tree.get("path") or []
+                self.expect(f.get("role") == "member" and isinstance(tree.get("depth"), int) and tree.get("levels")
+                            and path and path[-1].get("members_below") == 1 and tree.get("leaf") == "one_member"
+                            and all(0 <= x["index"] < x["of"] for x in path) and len(path) <= tree["depth"],
+                            "%s: role member, the tree with its own path to its leaf (%s)" % (
+                                k, " / ".join("%d of %d" % (x["index"] + 1, x["of"]) for x in path)))
+                self.expect(f.get("host_view") is None and f.get("channel") is None,
+                            "%s: no host view, no channel (Slice 1)" % k)
+                shape = [tree.get("depth"), tree.get("levels")]
+            seen[k] = {"fingerprint": f.get("fingerprint"), "lobby": f.get("lobby_id"),
+                       "funding": [fu.get("txid"), fu.get("vout"), fu.get("amount_sat")], "shape": shape, "ends": ends}
+            self.ids.setdefault((label.split(" ")[0], k), f.get("id"))
+            self.expect(self.ids[(label.split(" ")[0], k)] == f.get("id"),
+                        "%s: the %s factory keeps its id %s" % (k, label, f.get("id")))
+            self.expect(paths[k].endswith("/" + (f.get("lobby_id") or "-")),
+                        "%s: the factory names the lobby it came from (%s)" % (k, f.get("lobby_id")))
+        first = json.dumps({k2: v for k2, v in seen[names[0]].items() if k2 != "lobby"}, sort_keys=True)
+        self.expect(all(json.dumps({k2: v for k2, v in x.items() if k2 != "lobby"}, sort_keys=True) == first
+                        for x in seen.values()),
+                    "the %s factory: GET /factories/{id} on every process: the same fingerprint, funding, tree and end" % label)
+        paths_seen = [json.dumps(facs[k]["tree"]["path"]) for k in names if k != "host"]
+        self.log("  the members' paths: %s" % "; ".join(paths_seen))
         # (b) What the API shows today: every lobby Active, with the same fingerprint.
         fps = {}
         for k in names:
@@ -478,9 +516,26 @@ class Life:
         for p in self.parties.values():
             p.start()
             time.sleep(1.1)
+            # Locked after the start: the factories and the backup state answer 423 wallet_locked (4.7)
+            locked = ["/factories", "/backup"]
+            if ("first", p.name) in self.ids:
+                locked.append("/factories/" + self.ids[("first", p.name)])
+            for path in locked:
+                st, j = p.call("GET", path)
+                self.expect(st == 423 and (j or {}).get("code") == "wallet_locked",
+                            "%s: locked, GET %s answers 423 wallet_locked" % (p.name, path))
             p.sign_in(self.pw[p.name])
         for label, tx, paths in (("first", tx1, paths1), ("second", tx2, paths2)):
             self.same_tree(paths, tx, label + " (after the restart)")
+        for k in ("host", "m1", "m2", "m3"):
+            items = self.parties[k].ok("GET", "/factories").get("items") or []
+            self.expect(len(items) == 2 and [it["id"] for it in items] == [self.ids[("second", k)], self.ids[("first", k)]],
+                        "%s: after the restart GET /factories lists both factories, newest first, with their ids" % k)
+        self.expect(not (ms["mr"].ok("GET", "/factories").get("items") or []), "mr: after the restart it lists no factory")
+        for p in self.parties.values():
+            b = p.ok("GET", "/backup")
+            self.expect((b.get("words") or {}).get("checked_at") == p.checked_at,
+                        "%s: after the restart GET /backup still shows the words checked at %d" % (p.name, p.checked_at))
 
         self.step("no error line, no passphrase in any output")
         for p in self.parties.values():

@@ -43,6 +43,8 @@
 #include "api.h"
 #include "pchain.h"
 #include "store_unlock.h"
+#include "api_lobby.h"
+#include "disc.h"
 #include "lwatch.h"
 #include "pfile.h"
 #include "testping.h"
@@ -76,6 +78,7 @@ static void on_signal(int sig)
 
 static gzp_exec_t ex;          /* large: kept off the stack */
 static gzp_net_t net;
+static gzp_disc_t *disc; /* discovery (disc.h), both roles */
 static gzp_chain_t chain;
 #ifdef GZP_TEST_BUILD
 #define DUMPING (opt.test_dump_journal)
@@ -1313,6 +1316,27 @@ int main(int argc, char **argv)
             gzp_log("member transport-key=process host-peer=%016llx", (unsigned long long)gzp_peer_id(opt.connect_key));
     }
 
+    /* Discovery (disc.h): bit 449 in our init and kinds 129 to 135, both
+     * roles; the hosts a member polls. */
+    disc = gzp_disc_new(opt.role == GZP_ROLE_HOST, &net, chain.active ? &chain : NULL, net.pub);
+    if (!disc) {
+        fprintf(stderr, "gazpacho: discovery could not start\n");
+        rc = GZP_EXIT_DATA;
+        goto out;
+    }
+    for (i = 0; i < opt.n_disc_hosts; i++) {
+        uint8_t dk[33];
+        char da[80];
+        if (!gzp_api_parse_host(opt.disc_hosts[i], dk, da, sizeof da) ||
+            gzp_disc_add_host(disc, dk, da, opt.disc_chosen[i], 1) != 0) {
+            fprintf(stderr, "gazpacho: --disc-host %s: not a host key and address\n", opt.disc_hosts[i]);
+            rc = GZP_EXIT_USAGE;
+            goto out;
+        }
+    }
+    ex.disc = disc;
+    api.disc = disc;
+
     if (opt.role == GZP_ROLE_HOST) api.wport = &wport;   /* status.coins (local-api.md 11.2); the API is open from before the unlock (#54, B3) */
 
 #ifdef GZP_TEST_BUILD
@@ -1507,6 +1531,8 @@ out:
     gzp_chain_close(&chain); /* the worker joined: no event after this */
     chain_open = 0;
     if (stopped) gzp_log("shutdown chain-closed api=%d chain=%d", have_api, chain_open);
+    gzp_disc_free(disc);
+    disc = NULL;
     if (have_net) gzp_net_free(&net);
     if (stopped) gzp_log("shutdown connections-closed transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);

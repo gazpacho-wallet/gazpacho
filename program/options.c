@@ -125,6 +125,7 @@ void gzp_usage(void)
         "                                compared with each other (servers of different operators)\n"
         "  --chain-operator NAME         who runs the --chain-url just before (default: from its host name)\n"
         "  --chain-poll-ms MS            how often to ask for the chain tip (default 60000)\n"
+        "  --disc-host KEY@ADDR:PORT     member: a host whose listed lobbies to find (discovery; up to 16)\n"
         "  --name LABEL                  label for output lines (default: the role)\n"
         "  --check-chain                 check the chain server (read-only) and stop\n"
         "  --handshake-ms, --recv-ms, --send-ms, --ping-ms, --pong-ms MS   transport timers\n"
@@ -198,6 +199,7 @@ void gzp_usage(void)
         "  --test-lock-after-drop        lock once after the first dropped message, then unlock again\n"
         "  --test-lock-after-command N   lock once after the N-th command answered 200, then unlock again\n"
         "  --test-commands               read test commands from standard input\n"
+        "  --test-disc-builtin KEY@ADDR  a member polls this host as if on the built-in list (discovery)\n"
         "  --test-big-reply BYTES        pad every test reply with BYTES\n"
         "  --test-crash-after-save K     exit once the K-th batch is durable\n"
         "  --test-crash-after-record T[:N] exit once the N-th batch (default 1) with a record of type T (hex) is durable\n"
@@ -370,6 +372,10 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         }
         else if (!strcmp(a, "--test-kdf-floor")) { o->test_kdf_floor = 1; takes = 0; }
         else if (!strcmp(a, "--test-stay-locked")) { o->test_stay_locked = 1; takes = 0; }
+        else if (!strcmp(a, "--test-disc-builtin")) {
+            ok = o->n_disc_hosts < 16 && strchr(val, '@') != NULL;
+            if (ok) o->disc_hosts[o->n_disc_hosts++] = val;
+        }
         else if (!strcmp(a, "--test-regtest")) { o->test_regtest = 1; o->network = "regtest"; takes = 0; }
         else if (!strcmp(a, "--test-standin-store")) { o->test_standin_store = 1; takes = 0; }
         else if (!strcmp(a, "--test-reveal-check")) { o->test_reveal_check = 1; takes = 0; }
@@ -414,6 +420,13 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
              * comparing backend: servers of one operator count once. */
             ok = o->n_chain_urls > 0 && !o->chain_operators[o->n_chain_urls - 1];
             if (ok) o->chain_operators[o->n_chain_urls - 1] = val;
+        }
+        else if (!strcmp(a, "--disc-host")) {
+            ok = o->n_disc_hosts < 16 && strchr(val, '@') != NULL;
+            if (ok) {
+                o->disc_chosen[o->n_disc_hosts] = 1;
+                o->disc_hosts[o->n_disc_hosts++] = val;
+            }
         }
         else if (!strcmp(a, "--chain-poll-ms")) { ok = num(val, 100, 86400000, &v); o->chain_poll_ms = (uint32_t)v; }
         else if (!strcmp(a, "--handshake-ms")) { ok = num(val, 10, 600000, &v); o->handshake_ms = (int)v; }
