@@ -57,11 +57,14 @@ function whose opening the token scan recognises, it pins the number of calls of
 any other written use of a listed name, in .h and .inc files and in wallet/vectors too.
 A ROW COVERS ITS OWN CALLS AND NO MORE (re-check d of head 0e34bfd6, H-1): the line scan files a call under the
 last heading it recognised, so a call in a function whose heading it does not recognise is filed under the
-function before it, and a row there would cover it. For every row the line scan files calls under, their
-number (line_counts: code_signers' walk and rule, counting) must equal the number of calls of SIGN_CALL's names
-the token scan finds inside that function, which the pin file holds. One more call anywhere in the lines after
-a row's heading fails, for main's rows as for new ones. Inside a row's lines a name followed by "(" in a string
-or after "//" therefore fails too (fails closed).
+function before it, and a row there would cover it. For every row in a file the line scan reads, a row under
+which it files nothing included (re-check e of head e7b72ba2, H-1), the number of calls it files under the row
+(line_counts: code_signers' walk and rule, counting) must equal the number of calls of SIGN_CALL's names the
+token scan finds inside that function (check 9 holds that number to the pin file). One more call anywhere in
+the lines after a row's heading fails, for main's rows as for new ones, unless it calls the row's own name (the
+line scan does not count a name equal to the heading it files under: final re-check f, M-1); a row whose own
+call leaves the line scan's sight fails, as on main. Inside a row's lines a name followed by "(" in a string or
+after "//" therefore fails too (fails closed).
 It is not complete and does not claim to be: what a scan of names cannot see, and what a complete check would
 cost, is docs/notes/signing-site-scanner-design.md; the limits are listed in spec/safety-rule.md 3b.1 and the
 self-test holds each as a case named "limit-..." that passes.
@@ -363,15 +366,20 @@ def line_walks_differ(found, count):
 def floor_overfull(src, listed):
     """A row does not cover more than its own calls (re-check d of head 0e34bfd6, H-1). The line scan files a call
     under the last heading it recognised, so a call in a function whose heading it does not recognise is counted
-    under the function before it. For every row the line scan files calls under, their number must be the
-    number of calls of the floor's names that the token scan finds inside that function (which the pin file
-    holds): [(file, function, filed by the line scan, found inside by the token scan)] where they differ."""
+    under the function before it. For every row in a file the line scan reads (a .c file outside the folders it
+    skips), the number of calls it files under the row must be the number of calls of the floor's names that the
+    token scan finds inside that function, zero included; a row in a file the line scan does not read
+    (wallet/vectors) is compared only if the line scan files a call under it:
+    [(file, function, filed by the line scan, found inside by the token scan)] where they differ."""
     out = []
     for f, fn in sorted(listed):
         n = src["linen"].get((f, fn), 0)
         node = src["scan"].get(f, ({}, []))[0].get(fn, {"call": {}})
         inside = sum(c for name, c in node["call"].items() if SIGN_CALL.match(name + "("))
-        if n and n != inside:
+        # every row in a file the line scan reads, a row under which it files nothing included (re-check e of
+        # head e7b72ba2, H-1): a row whose own call has left the line scan's sight is refused, as main refuses it
+        reads = f.endswith(".c") and not any(x in SIGN_SKIP or x.startswith(("build", ".")) for x in f.split("/")[:-1])
+        if n != inside and (n or reads):
             out.append((f, fn, n, inside))
     return out
 
@@ -395,7 +403,9 @@ def check_sites(src, hdr, errs):
     for f, fn, n, inside in floor_overfull(src, listed):
         errs.append("%s %s: the line scan files %d signing calls under this row and the token scan finds %d inside "
                     "the function: a call that is not the row's own stands in the lines after its heading (in a "
-                    "function neither scan can name, or on lines one scan does not read)" % (f, fn, n, inside))
+                    "function neither scan can name, or on lines one scan does not read)%s" % (f, fn, n, inside,
+                    "" if n >= inside else "; or the row's own call is out of the line scan's sight (its line begins "
+                    "with a comment, or its name and \"(\" stand on two lines)"))
     for f, fn in sorted(src["signers"] - listed - src["line"]):
         errs.append("%s %s signs and is not a row of 3b.1's signing sites" % (f, fn))
     for f, fn in sorted(listed - src["signers"] - src["line"]):
@@ -1080,6 +1090,59 @@ def scan_faults(base, root, faults, fault, run):
     # lines in the same change): the row's count is again equal. main passes it too (two edits, both in the diff).
     two = behind(T, "gz_sg_tw_sign", BEGIN_END)
     probe("limit-row-count-two-edits", (two or "").replace(CALL, CALL.replace("sign32(", "sign32\n        (")), None)
+    # Re-check e of head e7b72ba2, H-1: a row whose own call leaves the line scan's sight. main refuses each
+    # ("3b.1 lists ..., which makes no signature in the code"); the row's count refuses each here, zero included.
+    S1 = text.replace(CALL, CALL.replace("sign32(", "sign32\n        ("))
+    probe("e-H1-S1-row-call-on-two-lines", S1, OVER % (T, "gz_sg_tw_sign", 0, 1))
+    probe("e-H1-S2-row-call-line-begins-with-a-comment", text.replace(CALL, "/**/" + CALL), OVER % (T, "gz_sg_tw_sign", 0, 1))
+    RND = "signer/round.c"
+    PART = "secp256k1_musig_partial_sign("
+    if text_of(RND).count(PART) != 1:
+        faults.append("selftest: probe e-H1-S3 cannot be made (%s is not once in %s)" % (PART, RND))
+    else:
+        probe("e-H1-S3-row-call-on-two-lines-round", text_of(RND).replace(PART, PART[:-1] + "\n            ("),
+              OVER % (RND, "gz_sg_partial", 0, 1), f=RND)
+    # S8: S1, and after the row a function neither scan can name whose call's line begins with a comment
+    HID = BEGIN_END.replace(RET, "/**/ " + RET.strip() + "\n")
+    s8 = behind(T, "gz_sg_tw_sign", HID)
+    probe("e-H1-S8-row-call-on-two-lines-and-hidden-call-after", (s8 or "").replace(CALL, CALL.replace("sign32(", "sign32\n        (")),
+          OVER % (T, "gz_sg_tw_sign", 0, 1))
+    # e's controls. S9: S8's added function alone is seen by neither scan (main passes it too; a stated limit).
+    probe("limit-e-S9-braces-from-macros-and-comment-line-after-a-row", s8 or "", None)
+    # S4: one of a row's three calls out of the line scan's sight (main passes it; the count refuses it)
+    C3 = "signer/chan_sign.c"
+    own = behind(C3, "gz_sg_ch_sign_own", "")
+    m = re.search(r"\bgz_sg_ch_sign_own\(", own or "")
+    at = (own or "").find("secp256k1_schnorrsig_sign32(", m.start()) if m else -1
+    if at < 0:
+        faults.append("selftest: probe e-S4 cannot be made")
+    else:
+        probe("e-S4-one-of-three-calls-on-two-lines", own[:at] + "secp256k1_schnorrsig_sign32\n        (" + own[at + 28:],
+              OVER % (C3, "gz_sg_ch_sign_own", 2, 3), f=C3)
+    # S7: the row's call written (name)(...): an address use to the token scan, no call to the line scan
+    probe("e-S7-row-call-parenthesised", text.replace(CALL, CALL.replace("secp256k1_schnorrsig_sign32(", "(secp256k1_schnorrsig_sign32)(")),
+          OTHER)
+    # Final re-check f of head e7b72ba2. M-1: the line scan does not count a name equal to the heading it files
+    # under, so a function neither scan can name, placed directly after a row named by a floor name (sign32,
+    # sg_sign32, sign_digest, gzt_sign_keypath) and calling that name, is seen by neither. main passes it too.
+    for f, fn, args in (("signer/signer.c", "sign32", "c, s, kp"), ("signer/signer.c", "sg_sign32", "c, s, kp"),
+                        ("core/signing/signing.c", "sign_digest", "c, s, s, 0, 0"),
+                        ("wallet/tx/src/sighash.c", "gzt_sign_keypath", "c, kp, 0, s, 0")):
+        probe_behind("limit-f-M1-row-own-name-after-row-%s" % fn, f, fn, BEGIN_END.replace(
+            RET, "    return %s(%s);\n" % (fn, args)), None)
+    # f's M3 (L-1): a floor name called inside a new row (the line scan files nothing under it today) is refused
+    # by the pin (both scans read the call as inside the row, so the row's count agrees); with a pin line for
+    # it added in the same change it passes. The register's own door, as a new row is on main: held by review of every pin line.
+    M3 = behind(C3, "ch_nonce", "")
+    m = re.search(r"^[A-Za-z_][^\n;]*\bch_nonce\(", M3 or "", re.M)
+    at = (M3 or "").find("\n}\n", m.start()) if m else -1
+    if at < 0:
+        faults.append("selftest: probe f-M3 cannot be made")
+    else:
+        M3 = M3[:at] + "\n    (void)secp256k1_schnorrsig_sign32(sg->cfg.secp, 0, msg, 0, 0);" + M3[at:]
+        probe("f-M3-floor-name-inside-a-new-row", M3, "signer/chan_sign.c ch_nonce calls secp256k1_schnorrsig_sign32 1 times", f=C3)
+        probe("limit-f-M3-floor-name-inside-a-new-row-with-its-pin-line", M3, None, f=C3,
+              pins=base["pins"] + "signer/chan_sign.c\tch_nonce\tcall\tsecp256k1_schnorrsig_sign32\t1\n")
     # the pins
     fault("pin-count", "pins", "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t3",
           "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t2")
