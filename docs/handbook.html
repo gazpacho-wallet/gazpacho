@@ -109,6 +109,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c4-17-not-designed-yet" title="17. Not designed yet">17. Not designed yet</a>
 <a class="sec" href="#c4-18-independent-verification-2026-12-09" title="18. Independent verification, 2026-12-09">18. Independent verification, 2026-12-09</a>
 <a class="ch" href="#c5">Safe-to-sign rule</a>
+<a class="sec" href="#c5-changes-2026-12-23-automatic-pre-signed-" title="Changes, 2026-12-23: automatic pre-signed spends, fix round 1 (job fix382; reviews rev382a and rev382b)">Changes, 2026-12-23: automatic pre-signed spends, fix round 1 (job fix382; reviews rev382a and rev382b)</a>
+<a class="sec" href="#c5-changes-2026-12-23-automatic-pre-signed-" title="Changes, 2026-12-23: automatic pre-signed spends, the labelled exceptions (job lblexc; ruling 9)">Changes, 2026-12-23: automatic pre-signed spends, the labelled exceptions (job lblexc; ruling 9)</a>
 <a class="sec" href="#c5-changes-2026-12-17-the-solo-tree-job-sol" title="Changes, 2026-12-17: the solo tree (job solospec; owner question 1)">Changes, 2026-12-17: the solo tree (job solospec; owner question 1)</a>
 <a class="sec" href="#c5-changes-2026-12-13-the-kickoff-payout-de" title="Changes, 2026-12-13: the kickoff payout decided (OD-1 (a)) and restated under spare rule 1">Changes, 2026-12-13: the kickoff payout decided (OD-1 (a)) and restated under spare rule 1</a>
 <a class="sec" href="#c5-changes-2026-12-12-the-opening-inside-th" title="Changes, 2026-12-12: the opening inside the creation round (SL2-B9 spec pass)">Changes, 2026-12-12: the opening inside the creation round (SL2-B9 spec pass)</a>
@@ -135,6 +137,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c5-2-terms" title="2. Terms">2. Terms</a>
 <a class="sec" href="#c5-3-the-checks" title="3. The checks">3. The checks</a>
 <a class="sec" href="#c5-3a-the-checks-for-the-solo-tree-every-ne" title="3a. The checks for the solo tree (every new design-2 factory; 2026-12-17)">3a. The checks for the solo tree (every new design-2 factory; 2026-12-17)</a>
+<a class="sec" href="#c5-3b-automatic-pre-signed-spends-the-label" title="3b. Automatic pre-signed spends: the labelled exceptions (AX; ruling 9; 2026-12-23)">3b. Automatic pre-signed spends: the labelled exceptions (AX; ruling 9; 2026-12-23)</a>
 <a class="sec" href="#c5-4-tree-changes-and-the-channel" title="4. Tree changes and the channel">4. Tree changes and the channel</a>
 <a class="sec" href="#c5-5-what-the-member-is-owed" title="5. What the member is owed">5. What the member is owed</a>
 <a class="sec" href="#c5-6-exit-value" title="6. Exit value">6. Exit value</a>
@@ -458,7 +461,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c33-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
 <a class="sec" href="#c33-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-24 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-26 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12; sections 9 and 10 added 2026-12-17; section 9a added 2026-12-21. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -1667,7 +1670,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Today's build</strong> is a milestone on the way. This file proposes one name for it (section 1).</li>
 </ul>
 <p><strong>Sources.</strong> The designer's posts are the authority: delvingbitcoin.org topic 1143 posts 1, 16 and 26, and topic 1242 post 1, read first-hand for this file (cited as <code>1143/n</code>, <code>1242/1</code>). Then our own specifications and design notes: <code>docs/full-scope/</code> (all files), <code>docs/MILESTONE-TEMPORARY.md</code>, <code>docs/SLICES.md</code>, <code>docs/PLAN.md</code>, <code>docs/DESIGN.md</code> 7 and 16, <code>docs/MULTI-FACTORY.md</code>, <code>docs/SLICE-2-PLAN.md</code>, <code>docs/SLICE-3-PLAN.md</code>, <code>docs/LIFECYCLE.md</code>, <code>docs/design-2026-12/SPARE-LIQUIDITY.md</code>, <code>INVERSION-PLACEMENT.md</code>, <code>REAL-PAYOUT.md</code> and <code>docs/notes/signer-process.md</code>. superscalar.win and upstream are evidence only.</p>
-<p><strong>Status is read from the code</strong> on <code>main</code> at <code>e0c39c5e</code> (2026-12-17), re-checked at <code>4bcea43b</code> (the same day, after #283 merged). <strong>Refreshed 2026-12-18</strong> against <code>main</code> at <code>c70275c8</code> (after #324 merged) and the open pull requests of that day: status lines only, plus the owner's milestone name and build order. It is not taken from the documents. <strong>Refreshed 2026-12-21</strong> against <code>main</code> at <code>8e787166</code> (after #221 merged), with every pull request's state checked on GitHub. That pass covers the status lines, the balance gate's list (now <code>docs/SLICE-2-PLAN.md</code> 0.1), SN-5, 0.9's done-when (1.1), the placement of every open item (3 and 4.6) and the status by phase (4.0). It acts on the 2026-12-21 plan audit (decisions D-planfix-1 to D-planfix-13, section 8). <strong>Owner decisions of 2026-12-17</strong> (the build order, solo leaves as the first stage of shared leaves, and the ten-step plan to Slice 2 on signet) are in section 4. Section 2.3 lists what rests on pull requests not yet merged. Slice names after Slice 3 (2b, 4a, 4b, 5, 6a, 6b, 7, 9a, 9b) come from the re-slicing proposal, plan draft 5. That proposal is <strong>not in force</strong> past Slice 3 (<code>docs/SLICES.md</code>, "The spare"); the names are used because the specifications already use them.</p>
+<p><strong>Status is read from the code</strong> on <code>main</code> at <code>e0c39c5e</code> (2026-12-17), re-checked at <code>4bcea43b</code> (the same day, after #283 merged). <strong>Refreshed 2026-12-18</strong> against <code>main</code> at <code>c70275c8</code> (after #324 merged) and the open pull requests of that day: status lines only, plus the owner's milestone name and build order. It is not taken from the documents. <strong>Refreshed 2026-12-21</strong> against <code>main</code> at <code>8e787166</code> (after #221 merged), with every pull request's state checked on GitHub. That pass covers the status lines, the balance gate's list (now <code>docs/SLICE-2-PLAN.md</code> 0.1), SN-5, 0.9's done-when (1.1), the placement of every open item (3 and 4.6) and the status by phase (4.0). It acts on the 2026-12-21 plan audit (decisions D-planfix-1 to D-planfix-13, section 8). <strong>Owner decisions of 2026-12-17</strong> (the build order, solo leaves as the first stage of shared leaves, and the ten-step plan to Slice 2 on signet) are in section 4. Section 2.3 lists what rests on pull requests not yet merged. Slice names after Slice 3 (2b, 4a, 4b, 5, 6a, 6b, 7, 9a, 9b) come from the re-slicing proposal, plan draft 5. That proposal is <strong>not in force</strong> past Slice 3 (<code>docs/SLICES.md</code>, "The spare"); the names are used because the specifications already use them. <strong>Slice-audit pass, 2026-12-23</strong> (job slicehomes, against <code>main</code> at <code>87e131e0</code>; <code>docs/MILESTONE-PLAN.md</code> 27): Slice 1's "(met)" is corrected to "partly" (section 1.1 item 1, B1), and S2a, S2b, S2c and S3 are defined (B12). The two PROPOSED rows of 4.6 are OPEN rulings 107 and 108 of the milestone plan.</p>
 <p><strong>Time.</strong> This file adds no estimate. Builder-day figures are quoted from <code>docs/full-scope/README.md</code> 1, and are marked as quotes. The one date quoted is the "S1 lands" checkpoint of <code>docs/notes/signer-process.md</code>.</p></div>
 <details id="c3-contents"><summary>Contents</summary><div class="body"><ol>
 <li>In one screen</li>
@@ -1737,7 +1740,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <h4>1.1 0.9's done-when (written 2026-12-21)</h4>
 <p>0.9 had no done-when (C6 of the audit). It is written here from the 0.9 row above and the slices it contains. It adds no rule; each line points to a done-when or gate already written. <strong>0.9 is done when all of these hold, on signet, through the interface (walkthrough) and through the local API (automated):</strong></p>
 <ol>
-<li><strong>Form a factory and the idle lock:</strong> Slice 1's done-when (met) and the idle lock's (<code>docs/SLICES.md</code>).</li>
+<li><strong>Form a factory and the idle lock:</strong> Slice 1's done-when and the idle lock's (<code>docs/SLICES.md</code>). <strong>Slice 1's done-when is partly met, not met</strong> (corrected 2026-12-23 by the slice audit, D-slicehomes-1; brought up to date with <code>docs/notes/integration.md</code> 11, 2026-12-23; G1 and G3 closed 2026-12-24). What was run: two signet runs that formed a factory with one host and three members, on 2026-11-25 and 2026-12-01 (<code>docs/notes/integration.md</code> 6 and 8). Both drove <code>gazpacho-test</code> through <code>--test-commands</code> on standard input. In the second, a member whose conditions failed refused and was never seated, and this was seen in the logs. In CI, a browser test drives four <code>gazpacho-test</code> processes through their own interfaces as far as the ready check, with no chain, and the host is seen to show a member's refusal (<code>tests/web/multiprocess.spec.mjs</code>). Then, on regtest (<code>docs/notes/integration.md</code> 11): through the local API alone, a host and three members form two factories in a row on the same processes and a fourth member is refused with the API's reason (<code>program_slice1_life</code>), and every process shows each live factory, its funding confirmations and its tree through the API, before and after a restart (<code>GET /factories</code>, 16.1; G1 and G3 closed 2026-12-24). The same walkthrough clicked in the interface on regtest forms both factories, shows both refusals on screen, and every seated party's screen shows the lobby, the tree and the confirmation, also after a restart (<code>program_slice1_walkthrough</code>). What was not run: a factory formed on signet <strong>by following the walkthrough in the interface</strong>, twice in a row; the <strong>automated run of the same steps through the local API</strong> on signet; and a member's refusal <strong>seen on the screen</strong> in such a run on signet. Signet runs through the API or the interface are still to do; the earlier signet runs used test commands. No walkthrough document exists either. <code>integration.md</code> 8 names the run through the local API as the next milestone (owner decision, 2026-12-01); <code>integration.md</code> 11 records it on regtest only. The missing run is a DONE-WHEN line of <code>docs/MILESTONE-PLAN.md</code> M7a.</li>
 <li><strong>Every way a factory ends, on design 2:</strong> Slice 1.5's signet milestone set re-run on design-2 trees (S1, S2, S3 and S12 as their design-2 counterparts, plus S5 and a full life; <code>docs/SLICE-1.5-PLAN.md</code> 6.3), with every txid published (B2's gate).</li>
 <li><strong>Payments:</strong> Slice 2's done-when, the signet set SN-1 to SN-5 (<code>docs/SLICE-2-PLAN.md</code> 4.4), at P-10.</li>
 <li><strong>Safe exits:</strong> Slice 3's done-when (<code>docs/SLICE-3-PLAN.md</code> 10: S3-T1 to S3-T13, S37, S38, the screens), relying on SN-5 for the exit with the host gone.</li>
@@ -1772,8 +1775,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>Form a factory</strong>: a host opens a lobby, members join, everyone signs, the host funds last</td>
 <td><strong>merged</strong>: <code>core/lobby/</code>, <code>core/signing/signing.c</code>, <code>core/funding/funding.c</code>, wired by <code>core/node/</code> (lobbyslot, signslot, fundslot); program tests <code>tests/program/</code></td>
 <td>—</td>
-<td>Slice 1's done-when (met)</td>
-<td>done</td>
+<td>Slice 1's done-when: <strong>partly met</strong>. Two signet runs used the command line (<code>--test-commands</code>). Formed through the local API on regtest, twice, with a refusal, and every process shows each factory, its funding and its tree, also after a restart (<code>program_slice1_life</code>); through the interface on regtest with both refusals on screen and the factory on every seated party's screen (<code>program_slice1_walkthrough</code>); G1 and G3 closed 2026-12-24 (<code>docs/notes/integration.md</code> 11). The walkthrough in the interface, the automated run through the local API, both twice, and a refusal seen on the screen were not run on signet (0.9's done-when, item 1; D-slicehomes-1)</td>
+<td>the run: <code>docs/MILESTONE-PLAN.md</code> M7a</td>
 </tr>
 <tr>
 <td>B2</td>
@@ -1860,7 +1863,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>Chain sources and privacy</strong>: Electrum servers, one's own node, compact block filters; one Tor setting</td>
 <td><strong>partly</strong>: two Esplora servers compared (today)</td>
 <td>tracks S2 and S3</td>
-<td>S2a, S2b and S3 before the public signet binary; S2c before the main network (<code>PLAN.md</code>, "Chain sources")</td>
+<td>S2a, S2b and S3 before the public signet binary; S2c before the main network (<code>PLAN.md</code>, "Chain sources"). The labels, defined 2026-12-23 (D-slicehomes-9) in <code>PLAN.md</code>'s order, are: <strong>S2a</strong>, Electrum-protocol servers; <strong>S2b</strong>, the person's own node over RPC, pruned included; <strong>S2c</strong>, compact block filters; <strong>S3</strong>, the one Tor setting (<code>PLAN.md</code>, "Privacy")</td>
 <td>2</td>
 </tr>
 <tr>
@@ -2576,14 +2579,14 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><code>docs/design-2026-12/CLAIM-FUTURE.md</code> 3, D-claimfuture-5 to -9, -11, -12</td>
 <td>With the claim-safety pieces (#310 9.7, part 1 in #354; B0-17 under P-5): a SAFE spec pass after CE-2. Built before P-9 if the signet run should carry it, else later as a term for new factories</td>
 <td>payments</td>
-<td><strong>proposal, owner to decide</strong></td>
+<td><strong>proposal, owner to decide</strong>: OPEN ruling 107 of <code>docs/MILESTONE-PLAN.md</code> 22 (2026-12-23)</td>
 </tr>
 <tr>
 <td><strong>PROPOSED: a withheld-release enforcement fund</strong> (A: a fee-paying tower pool that pays a claim's fee through the hooked top-rung twin only when a released payment is on a confirmed, unrevoked host commitment; its trigger cannot prove fraud; a deterrent, never counted toward p_min)</td>
 <td><code>docs/design-2026-12/CLAIM-FUTURE.md</code> 2, D-claimfuture-2 to -4</td>
 <td>With the fee-paying tower's pieces (<code>TOWER-FEE.md</code> 13, after P-10, safe exits), and only after D-wayout-3's regtest</td>
 <td>safe exits</td>
-<td><strong>proposal, owner to decide</strong></td>
+<td><strong>proposal, owner to decide</strong>: OPEN ruling 108 of <code>docs/MILESTONE-PLAN.md</code> 22 (2026-12-23)</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -3054,6 +3057,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <div class="intro"><p>Specification draft 5, 2026-12-03. <strong>Draft 5 applies the signing checks (section "Changes in draft 5") and is not itself reviewed.</strong> Draft 4, 2026-11-12, amended 2026-11-17 (BD, C7 and C12; the amendment is not itself reviewed). Status of draft 4: draft 3 brought in line with the four companion specifications after a third, joint review (<code>docs/reviews/spec-review-3.md</code>, findings F1 to F28), which judged draft 3 "ready after listed changes" and found that no finding needs a different cryptographic design. Draft 4 has not itself been reviewed. Nothing here has been reviewed outside this project. Values marked <strong>proposed, owner to confirm</strong> are Slice 1 choices the owner has not objected to and has not yet confirmed.</p>
 <p>This document defines the check a member's software runs before it contributes to any signature, the matching rules for the host, and what the rule cannot protect against. The code that implements it is one module, the only place where "is this safe to sign?" is decided.</p>
 <p>Companion documents: <code>signing-round.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), all brought in line with this draft; <code>exit.md</code> (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), <code>storage-encryption.md</code> (draft 3) and <code>local-api.md</code> (draft 6), which the alignment section below uses; <code>THREAT-MODEL.md</code> (<code>docs/</code>).</p></div>
+<details id="c5-changes-2026-12-23-automatic-pre-signed-"><summary>Changes, 2026-12-23: automatic pre-signed spends, fix round 1 (job fix382; reviews rev382a and rev382b)</summary><div class="body"><p>SAFE lane; not itself reviewed. <strong>3b.1</strong> (new): every function that makes a signature, enumerated from the code and checked against it by <code>ax_register</code>. Three automatic families were outside the register: the distribution (AX-9, signed in the design-2 creation round but registered planned), the host's HTLC second stages (rows 9 and 10) and the withheld co-signed close (row 29). The definition of automatic and the map's 1.2a now agree (the counterparty counts), so the table holds 21 families: 9 signed today (AX-9, AX-17 and AX-21 added), 12 planned. AX-R4 adds the hand-offs (the tower's state blob, <code>watch.gzp</code>, the held payouts and <code>watch.gzw</code>) and the tower store's replay. No lock is loosened and no family's bounds change. Decisions D-lblexc-9 to D-lblexc-12; D-lblexc-6 resolved.</p></div></details>
+<details id="c5-changes-2026-12-23-automatic-pre-signed-"><summary>Changes, 2026-12-23: automatic pre-signed spends, the labelled exceptions (job lblexc; ruling 9)</summary><div class="body"><p><strong>Built on the owner's ruling 9 (DECIDED) and on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong> SAFE lane; not itself reviewed. New section <strong>3b</strong>: one row per automatic family of <code>docs/design-2026-12/PRESIGN-MAP.md</code> 1.2a (16 families: 6 signed today, 10 planned and refused), the rule "an automatic pre-signed spend not in this table is refused", the register compiled from it (<code>gazpacho/autospend.h</code>, checked against this table by ctest <code>ax_register</code>), the label in code, and the refusals at the signer, the watch engine, the journal's replay and the tower. No lock is loosened and no family's bounds change. <code>journal.md</code> 9.2 gains the S3 record's field 11.</p></div></details>
 <details id="c5-changes-2026-12-17-the-solo-tree-job-sol"><summary>Changes, 2026-12-17: the solo tree (job solospec; owner question 1)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong> SAFE lane; not itself reviewed; the code is not yet built (<code>docs/design-2026-12/SOLO-TREE.md</code> 6). New section <strong>3a</strong>: C1 to C11 for a solo-tree factory (<code>terms.md</code> 4.2b), and the zero-balance gate's condition for it. Section 3's rows for the leaf kickoff, the leaf transaction, the spare, the kickoff payout and spare rule 1 stay for INTERIM and for design-2 factories saved under spare rule 0 or 1 (MT-78, <code>terms.md</code> 4.2b). Decisions D-solospec-2, -3, -8.</p></div></details>
 <details id="c5-changes-2026-12-13-the-kickoff-payout-de"><summary>Changes, 2026-12-13: the kickoff payout decided (OD-1 (a)) and restated under spare rule 1</summary><div class="body"><p><strong>The owner adopted option (a) on 2026-12-12 (OD-1).</strong> SAFE lane. The KP rows below are decided; main merged into #215 after #234.</p>
 <div class="tw"><table>
@@ -4292,6 +4297,523 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>C11. Live only when the funding is buried,</strong> and the member holds, fully signed, every tree transaction of its path, the distribution, every tree payout of its path and its channel payout.</li>
 </ul>
 <p><strong>The zero-balance gate (12) for a solo-tree factory.</strong> It credits a member only when the member holds, fully signed and verified, every tree transaction of its path, the distribution, every tree payout on its path and its channel payout (C11; <code>payouts_held</code>; revssb L3), and the held tree passes the checks above when re-run from the saved proposal. There is no kickoff-payout condition (B0-3's condition is for leaf-pair factories). It reads the tree form from the saved records and from the held bytes (<code>gz_tree_profile</code>'s SOLO profile), never from a software flag; the two must agree, else it credits nothing (revssb M5).</p></div></details>
+<details id="c5-3b-automatic-pre-signed-spends-the-label"><summary>3b. Automatic pre-signed spends: the labelled exceptions (AX; ruling 9; 2026-12-23)</summary><div class="body"><p><strong>Built on the owner's ruling 9 (2026-12-21/22, DECIDED: automatic pre-signed spends are a labelled exception to owner decision 3, each family registered; <code>docs/MILESTONE-PLAN.md</code> 22) and on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. SAFE lane; not itself reviewed.</strong> Sources: <code>docs/design-2026-12/PRESIGN-MAP.md</code> 1.1, 1.2, 1.2a, 2.3 and 2.4 (the map's inventory and its automatic set); the owner's approval of 2026-12-22 (A16, register row D-chat-24). The ids AX-1 to AX-7 and the labels <code>GZ_AX_*</code> are the ones the release-gates spec pass (#376, a draft) gives the same families; this section does not depend on its text. Decisions D-lblexc-1 to D-lblexc-12 (end of this section; D-lblexc-9 to -12 from fix round 1).</p>
+<p><strong>What is automatic.</strong> An <strong>automatic pre-signed spend</strong> is a pre-signed transaction, a series of them at rising fees, or a transaction prebuilt with no signature, that someone other than the person's own app (a tower, the locked watcher, the wallet without a click, a helper or broadcaster, or the counterparty) can broadcast <strong>without the person's action at that moment</strong>. Applied to the map (<code>PRESIGN-MAP.md</code> 1.2a): every row of its inventory whose Holds column names a holder other than the person's own app. <strong>The counterparty counts even when it acts for itself</strong> (the host's HTLC second stages, its withheld co-signed close): the member's signature is what lets it broadcast, so the member's software registers what it signs for it (fix round 1, reviews a M1 and b M-1; D-lblexc-9). Where both sides keep a copy of a row (row 9), the family is the copy the other holder keeps. Every automatic spend belongs to exactly one <strong>family</strong> of the table below, and every place in the code that makes a signature is a row of 3b.1.</p>
+<p><strong>The rule.</strong>
+- <strong>AX-R1. Registered or refused. An automatic pre-signed spend not in this table is refused.</strong> A family whose state is <strong>planned, not signed</strong> is refused in the same way until a change of this table, made with its code and its test, moves it to <strong>signed today</strong>. Neither the member's signer signs, nor the wallet journals, hands to a tower or the watcher, or acts on, a spend of a family that is not registered and signed today.
+- <strong>AX-R2. One register, compiled in.</strong> The table is compiled into the code as one register, <code>core/gazpacho/include/gazpacho/autospend.h</code> (<code>GZ_AX_FAMILIES</code>), and ctest <code>ax_register</code> fails when the register, this table and <code>PRESIGN-MAP.md</code> 1.2a differ in any family, label, map row or state, or when a family signed today lacks its label in a file its row names.
+- <strong>AX-R3. The label in code.</strong> Every place that creates, signs or journals a family signed today carries its label: <code>GZ_AX_LABEL(NAME)</code>, a compile-time assertion that NAME is a registered family signed today (a planned or unknown name does not build).
+- <strong>AX-R4. The checks where a label arrives.</strong> Each refuses a label the register does not admit (unknown, 0, or planned) with its own error, before anything is signed, held or acted on:
+  - <strong>the signer</strong> (<code>RULE-SG:AX_REGISTERED</code>): <code>gz_sg_ax_admit</code>, and first in <code>gz_sg_ch_penalties</code> (AX-1) and <code>gz_sg_ch_claims</code> (AX-2): <code>GZ_SG_E_AX_FAMILY</code>, outputs zeroed;
+  - <strong>the watch engine</strong> (<code>core/channel</code> <code>gz_chw_add_family</code>): it holds, and so broadcasts, only AX-1, only while the register admits it: <code>GZ_CHW_E_FAMILY</code>, nothing held;
+  - <strong>the journal's replay</strong> (<code>journal.md</code> 9.2, the S3 record's field 11, the label of field 10's spends): a label the register does not admit makes the record another version's (<code>GZ_ERR_VERSION</code>, <code>version_mismatch</code>), so nothing of it is acted on and the start writes nothing; the locked watcher refuses that S3 and counts it missed (per record <code>reason=family</code>, status <code>penalty_file_short</code>); a family in code other than AX-1 in field 11, or field 11 without field 10, is corruption (<code>GZ_ERR_CORRUPT</code>). A record without field 11 was written before this register, when field 10 held only penalties, and is read as AX-1;
+  - <strong>the tower</strong>: it stores only blob kinds 1 (state, AX-1) and 2 (backup: encrypted, it carries the held payouts and the distribution, and the tower broadcasts nothing of it) and refuses any other kind (<code>watchtower.md</code> 2.2), the late blob (kind 3, AX-7) included. This refusal is by blob kind, the tower's own behaviour from before the register; it does not read the register, so a family moved to signed today still needs its blob kind added (review a L4). The store's replay refuses the same kinds when it reads its file back (<code>gz_tw_engine_replay</code>; review b M-2);
+  - <strong>the hand-offs</strong> (review a M2): each place that hands a family on asks the register first and refuses with its own error, before anything is built or written: the state blob sealed for a tower (<code>gz_twc_state_build</code>, AX-1: -2), the locked watcher's penalty file <code>watch.gzp</code> (<code>gz_chpf_encode</code> writing, <code>gz_chpf_decode</code> reading back, AX-1: <code>GZ_CHPF_E_FAMILY</code>), and the held payouts (AX-5, AX-9 and the leaf transaction, AX-8: <code>gz_xe_held_admitted</code>) where they are made and journaled (<code>gz_xe_held_make</code>: <code>GZ_XE_HELD_FAMILY</code>; <code>gz_xe_set_payouts</code>: <code>GZ_XE_REFUSED_FAMILY</code>), replayed (<code>gz_xe_load</code>: <code>GZ_ERR_VERSION</code>) and written to the locked watcher's bundle <code>watch.gzw</code> (<code>gz_xb_entry</code>: <code>GZ_XB_FAMILY</code>), which the watcher loads through <code>gz_xe_load</code> again;
+  - <strong>the signer's other families</strong> (3b.1): the design-2 creation round opens only while AX-9 is admitted (<code>gz_sg_round_open</code>: <code>GZ_SG_E_AX_FAMILY</code>); the member's signature on the host's HTLC second stages only while AX-17 is (<code>gz_sg_ch_sign_other</code>); the cooperative close only while AX-21 is (C40, <code>gz_close_member_check</code>: <code>GZ_CCL_AX</code>, reason 9). AX-11 (the host's commitment) and AX-8 and AX-5 at the round carry the compile-time label only (D-lblexc-3).
+  - <strong>Constant labels</strong> (review b N-3): at every place but the journal's field 11 and the tower's blob kind, the family is a constant of the code, so these checks cannot fail in a product build, whose register holds every family signed today; the tests compile the register without one family (<code>GZ_AX_TEST_DROP</code>) to show each refusal. No peer message carries a family today.
+- <strong>AX-R5. No lock loosened.</strong> This section adds refusals only. The signer's purpose table (P-1) and its refusals, S-A, <code>cc-&gt;design2 = 0</code>, <code>UNPROTECTED_MAX</code>, S-B and S-C are unchanged, and no family's bounds change. The register's AX-2 entry does not wire the claim ladder to the engine; that is G2 and CE-2's (<code>docs/MILESTONE-PLAN.md</code> 4).
+- <strong>AX-R6. Ruling 9's four conditions</strong> (PRESIGN-MAP 2.4): confirmed once at join; only to win the member's own claim or payout; within the member's caps (the bounds below are the caps; D-presign-24 open); every spend logged and shown from the chain. They bind AX-2 to AX-4 where ruling 9 is the rule that allows them; their screens, logs and act numbers (PSM-1) are owed with each family's code (<code>docs/AFTER-1.0.md</code> is not where they go: they are 1.0 work, M2 and M8).</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Id</th>
+<th>Family</th>
+<th>Map rows</th>
+<th>Label in code</th>
+<th>What it spends</th>
+<th>Who can broadcast it</th>
+<th>When</th>
+<th>What bounds it (amount, fee ceiling, earliest time)</th>
+<th>Which rule allows it</th>
+<th>State</th>
+<th>Labelled in code at</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AX-1</td>
+<td>Penalty ladders (<code>channel.md</code> 10.3a)</td>
+<td>12</td>
+<td><code>GZ_AX_PENALTY</code></td>
+<td>the outputs of a revoked host commitment and of its HTLC transactions: the cheating host's forfeit</td>
+<td>the wallet, the locked watcher (<code>watch.gzp</code>), counting towers (state blobs)</td>
+<td>from the first proven confirmation of the revoked commitment; every matured rung, every block</td>
+<td>the profile 10, 20, 50, 200 sat/vB (target 1: one rung at 10); no rung pays more than half the swept value or leaves less than 330 sat; BIP 68 lock of rung k ⌊k·L/(kept − 1)⌋, L = W − 26, kept the rungs the half-value cut keeps (⌊k·(W−26)/3⌋ when all four are kept; <code>chan_penalty.c</code>); pays only the bound <code>payout_script</code></td>
+<td>the owner's exception for penalties (2026-12-17, <code>channel.md</code> 10.3a); ruling 9 lists it</td>
+<td><strong>signed today</strong></td>
+<td><code>core/channel/chan_penalty.c</code>, <code>signer/chan_sign.c</code>, <code>core/channel/chan_watch.c</code>, <code>core/node/chanpart.c</code>, <code>program/lwatch.c</code></td>
+</tr>
+<tr>
+<td>AX-2</td>
+<td>Claim ladder (<code>channel.md</code> 5.5, CLAIM-SAFETY 5.1)</td>
+<td>14</td>
+<td><code>GZ_AX_CLAIM</code></td>
+<td>a payment output the host offered the member on the host's commitment, with its preimage: the member's own incoming payment</td>
+<td>the wallet; counting towers and the locked watcher once CE-3 and T-1 to T-3 hand it to them</td>
+<td>signed at release; rung j from c + 1 + 2j after the host's commitment confirms (c), climbing one rung per block</td>
+<td>×1.5 from 0.11 sat/vB, top rung p − 330; nSequence 1 + 2j, compressed to 1 + ⌊j·(D/2 − 1)/(n − 1)⌋ when the ladder's n rungs are more than D/2 (<code>gz_ch_claim_lock</code>, D-claim1-6); pays only the bound <code>payout_script</code>; only on the host commitment last signed</td>
+<td>ruling 9 (A16, D-chat-24)</td>
+<td><strong>signed today</strong> (<code>gz_sg_ch_claims</code>; the engine does not ask for it yet, so no rung is broadcast)</td>
+<td><code>core/channel/chan_rungs.c</code>, <code>signer/chan_sign.c</code></td>
+</tr>
+<tr>
+<td>AX-3</td>
+<td>Backed rungs (#347 4.3, #359)</td>
+<td>15</td>
+<td><code>GZ_AX_BACKED</code></td>
+<td>the member's <code>to_remote</code> as a second input beside the payment output</td>
+<td>counting towers, never a host-run one (G-5); the locked watcher</td>
+<td>only on the confirmed tip, after this holder's coinless top is placed and 2 confirmed blocks go unmined (G-2); never first</td>
+<td>X − 330 more, X = min(p, 50,000, ½ of the balance)</td>
+<td>ruling 9</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-4</td>
+<td>Coin rungs (#347 D-wayout-2)</td>
+<td>16</td>
+<td><code>GZ_AX_COIN</code></td>
+<td>a named wallet coin as an input</td>
+<td>as AX-3</td>
+<td>as AX-3</td>
+<td>the coin part, at most min(coin, 4p); opt-in naming the coin</td>
+<td>ruling 9</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-5</td>
+<td>End-date payouts: tree payouts, the channel payout, and row 3's kickoff payout and spare payout of K = 1 leaf pairs (MT-78) (<code>exit.md</code> 3.1, 3.4); row 3's leaf transaction is AX-8's</td>
+<td>3 5</td>
+<td><code>GZ_AX_PAYOUT</code></td>
+<td>the tree's shared outputs and the channel output, at E, to each member's payout script</td>
+<td>the wallet, the locked watcher (<code>watch.gzw</code>), a key-less tower holding its encrypted copy (<code>watchtower.md</code> 2.6; ruling 36)</td>
+<td>from E: lock time E, so first valid in block E + 1, never before</td>
+<td>one rate R and a 240-sat P2A, fee ⌈R × size⌉; no second rate; above R only a live child under the presets</td>
+<td>owner decision 3 (one rate); ruling 36 (posting by towers, on by default); ruling 9 lists it</td>
+<td><strong>signed today</strong> (in the creation round of a design-2 leaf-pair factory, behind <code>cc-&gt;design2 = 0</code> and the zero-balance gate)</td>
+<td><code>core/tree/payout.c</code>, <code>signer/round.c</code>, <code>core/exit/exit_engine.c</code></td>
+</tr>
+<tr>
+<td>AX-6</td>
+<td>Cover rungs (#369 0W.6)</td>
+<td>18</td>
+<td><code>GZ_AX_COVER</code></td>
+<td>the payment output and a host-funded allowance F</td>
+<td>counting towers</td>
+<td>as AX-2</td>
+<td>p − 330 + F, F ≤ 20,000 of host money</td>
+<td>ruling 50 (ASSUMED); D-cover10-6 [CRITICAL] open; host-signed, so outside A16</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-7</td>
+<td>LH-1 late ladders (#374 LHR-4)</td>
+<td>20</td>
+<td><code>GZ_AX_LATE</code></td>
+<td>a late host commitment's <code>to_local</code> and host-offered outputs</td>
+<td>counting towers (late blob, kind 3)</td>
+<td>from L + 1, one rung per 12 blocks; the last rung only in the final 12 blocks before the host's path opens, on the confirmed tip</td>
+<td>10·2^j sat/vB × 146 vB, cut at ⌊V/2⌋, last rung V − 330</td>
+<td>rulings 17 and 18 (LH-1 rulings 3 and 4), assumed for the spec only</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-8</td>
+<td>Tree transactions on the exit path (root, kickoffs, leaf kickoff, leaf transaction)</td>
+<td>1</td>
+<td><code>GZ_AX_TREE</code></td>
+<td>the funding output and the tree's outputs, down the member's path</td>
+<td>the wallet and the locked watcher (the member's exit), the host (forcing a silent member out, act A16)</td>
+<td>any time after funding; each step after its parent (nSequence 1)</td>
+<td>one rate R and a 240-sat P2A, version 3, nSequence 1 (C8); above R a TRUC child</td>
+<td>owner decision 3 (one rate)</td>
+<td><strong>signed today</strong> (INTERIM and design-2 leaf-pair trees; the solo tree refused by S-A)</td>
+<td><code>core/tree/model.c</code>, <code>signer/round.c</code></td>
+</tr>
+<tr>
+<td>AX-9</td>
+<td>Distribution transaction (<code>exit.md</code> 3.1, 3.1a, 6.6; C8 distribution row)</td>
+<td>2</td>
+<td><code>GZ_AX_DISTRIBUTION</code></td>
+<td>the funding output (the whole factory), one output per member to its payout script and a 240-sat P2A; no host output</td>
+<td>the wallet (exit engine, step kind 5) and the locked watcher (<code>watch.gzw</code>), from its <code>payouts_held</code>; the host, which co-signs it in the same round; a counting tower holds it only encrypted (kind 2) and publishes nothing</td>
+<td>at E: first valid in block E + 1 (lock time E), only while the funding output is unspent</td>
+<td>amounts: each member its payout capacity (its channel output) plus an equal share of the rest, the remainder of the division to the first member (the capacity branch); no member below its payout capacity; fee exactly ⌈R × size⌉ at the tree rate R, no second rate; lock time exactly E; nSequence 0xFFFFFFFE (C8 exempts it from nSequence 1: it spends the funding output); version 3; at most 230 members</td>
+<td>owner decision 1 (design 2: at the end date, payouts signed at setup pay the members, the host nothing; 2026-12-03); owner decision 3 (one rate); C8 distribution row; ruling 9 lists the payout act (A9)</td>
+<td><strong>signed today</strong> (in the creation round of a design-2 leaf-pair factory, behind <code>cc-&gt;design2 = 0</code> and the zero-balance gate, as AX-5; it was registered planned until fix round 1, review b H-1)</td>
+<td><code>core/tree/payout.c</code>, <code>signer/round.c</code>, <code>signer/rebuild.c</code>, <code>core/exit/exit_engine.c</code>, <code>core/exit/exit_bundle.c</code>, <code>core/signing/signing.c</code></td>
+</tr>
+<tr>
+<td>AX-10</td>
+<td>Anchor-only child (<code>exit.md</code> 5.2)</td>
+<td>6</td>
+<td><code>GZ_AX_ANCHOR_CHILD</code></td>
+<td>a parent's 240-sat P2A only</td>
+<td>anyone; the wallet and the locked watcher send it with its parent</td>
+<td>with its parent</td>
+<td>the anchor's 240 sat; no other input</td>
+<td>no signature, one fee: decision 3 does not reach it</td>
+<td><strong>signed today</strong> (prebuilt; it carries no signature)</td>
+<td><code>core/exit/exit_engine.c</code></td>
+</tr>
+<tr>
+<td>AX-11</td>
+<td>The host's commitment (the member's co-signature)</td>
+<td>7</td>
+<td><code>GZ_AX_HOST_COMMIT</code></td>
+<td>the channel output</td>
+<td>the host (to force a silent member out, act A16)</td>
+<td>any time; its outputs at their delays</td>
+<td><code>commit_feerate</code> ≥ R (CN-15), the host's P2A; above it the host's own child</td>
+<td>owner decision 3 (one rate)</td>
+<td><strong>signed today</strong> (the member's signature at every update)</td>
+<td><code>core/channel/chan_commit.c</code>, <code>signer/chan_sign.c</code></td>
+</tr>
+<tr>
+<td>AX-12</td>
+<td>Hooked TRUC twin of the top claim rung (#347)</td>
+<td>17</td>
+<td><code>GZ_AX_HOOKED_TWIN</code></td>
+<td>a payment output, with a P2A</td>
+<td>named helpers</td>
+<td>beside the top rung</td>
+<td>p − 570</td>
+<td>none: not registered (D-wayout-3, AF-9); pinnable once a helper stops</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-13</td>
+<td>A tower's pre-signed P2A children (#348 (c))</td>
+<td>23</td>
+<td><code>GZ_AX_TOWER_CHILD</code></td>
+<td>the tower's own coins</td>
+<td>the tower's broadcaster</td>
+<td>at arming</td>
+<td>the tower's caps per incident, per member, per day</td>
+<td>the tower's own money (TOWER-FEE 5.5); fee-paying towers are ruling 66</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-14</td>
+<td>Liquidity-sale step (full scope 02)</td>
+<td>27</td>
+<td><code>GZ_AX_SALE_STEP</code></td>
+<td>the stock S_k</td>
+<td>the wallet, the locked watcher, counting towers</td>
+<td>after its sale</td>
+<td>one rate R and a P2A, version 3, nSequence 1</td>
+<td>owner decision 3 (one rate)</td>
+<td><strong>planned, not signed</strong> (after K &gt; 1 sales)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-15</td>
+<td>Timed-layer poisons (full scope 03)</td>
+<td>28</td>
+<td><code>GZ_AX_POISON</code></td>
+<td>the outputs of a replaced timed-layer version</td>
+<td>counting towers</td>
+<td>only if a replaced version confirmed</td>
+<td>one rate R and a P2A</td>
+<td>owner decision 3 (one rate)</td>
+<td><strong>planned, not signed</strong> (the timed layer is assumed out, ruling 87)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-16</td>
+<td>The host's pre-signed sweep ladder (#374 LHR-9, ruling 5 (c), only if chosen)</td>
+<td>30</td>
+<td><code>GZ_AX_HOST_SWEEP</code></td>
+<td>the host's outputs</td>
+<td>the host's key-less broadcasters</td>
+<td>as #374</td>
+<td>a host ladder with set-aside coins</td>
+<td>none: it needs its own exception to decision 3 (ruling 19, LH-1 ruling 5)</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-17</td>
+<td>The host's HTLC second stages: the member's signature on the host's copies (HTLC-success and HTLC-timeout on the host's commitment; the timeout at nSequence D, CE-1) (<code>channel.md</code> 5, CN-12; CLAIM-SAFETY 1.4)</td>
+<td>9 10</td>
+<td><code>GZ_AX_HOST_HTLC</code></td>
+<td>one payment output of the host's commitment, to the host's second-stage script (its delay, with the member's revocation key inside)</td>
+<td>the host</td>
+<td>HTLC-success: once the host's commitment is confirmed and the host holds the preimage; HTLC-timeout: from the payment's CLTV expiry (lock time) and D blocks after the host's commitment confirms (nSequence D)</td>
+<td>the payment amount p to the second-stage script and the host's 330-sat keyed anchor: fee 0, version 3, the host's own child; SIGHASH_ALL, a fixed txid; the timeout's nSequence exactly the signer's own D (SG-1), never the request's; a revoked one is swept by AX-1's penalties</td>
+<td><code>channel.md</code> 5 (two-stage payment outputs, owner's tentative yes of 2026-12-07, row 10); CLAIM-SAFETY 1.4 (SG-1); the host acting for itself, outside ruling 9</td>
+<td><strong>signed today</strong> (the member's signature at every update with a payment on the host's commitment; registered from fix round 1, reviews a M1 and b M-1)</td>
+<td><code>core/channel/chan_htlc.c</code>, <code>signer/chan_sign.c</code></td>
+</tr>
+<tr>
+<td>AX-18</td>
+<td>Timed-leaf state versions (F7, the real 1.0's replaceable leaf)</td>
+<td>4</td>
+<td><code>GZ_AX_TIMED_VERSION</code></td>
+<td>the leaf's outputs</td>
+<td>the host</td>
+<td>each newer version first, by its shorter delay</td>
+<td>one pre-signed rate per version, each newer one strictly higher; nSequence 432/288/144/0</td>
+<td>owner decision 3 reaches it (one rate per version, not a ladder; REAL-PAYOUT)</td>
+<td><strong>planned, not signed</strong> (after K &gt; 1 sales)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-19</td>
+<td>Renewal combined close-and-fund transaction (F1, LADDERING-DESIGN 5.3)</td>
+<td>21</td>
+<td><code>GZ_AX_RENEWAL</code></td>
+<td>the old factory's funding output, to the departing members and the next factory</td>
+<td>the host</td>
+<td>after tier 1 is held</td>
+<td>one rate R and a P2A, version 3, nSequence 1</td>
+<td>owner decision 3 (one rate)</td>
+<td><strong>planned, not signed</strong> (renewal is designed, not built)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-20</td>
+<td>Destroying HTLC-timeout (N, COVER-1.0)</td>
+<td>22</td>
+<td><code>GZ_AX_DESTROY_TIMEOUT</code></td>
+<td>a payment output, to an OP_RETURN and a keyed anchor</td>
+<td>the host</td>
+<td>at its delay</td>
+<td>fee 0 and a keyed anchor</td>
+<td>none yet (after 1.0, AF-5)</td>
+<td><strong>planned, not signed</strong></td>
+<td>—</td>
+</tr>
+<tr>
+<td>AX-21</td>
+<td>The withheld co-signed cooperative close (<code>close.md</code>, E-1; rotation tier 2, E-3, once built)</td>
+<td>29</td>
+<td><code>GZ_AX_HELD_CLOSE</code></td>
+<td>the funding output: each member exactly its balance b to its payout script (0 under INTERIM, CCL-9), the host the rest, a 240-sat P2A</td>
+<td>the host, which completes it; anyone it gives it to</td>
+<td>any time while the funding output is unspent: lock time 0, so also after E, against the payouts (the map's R5 residual, 2.3 row 29; #374 4.4b.4)</td>
+<td>each member's amount exactly its b (CCL-7, CCL-14); the rate between the member's floor (its exit rate, 100 sat/kvB, the tree rate) and its own ceiling (CCL-10); nSequence 1 (C8); signed only before E, the funding output buried and unspent, the channel quiet, the person's approval before E_life and the gate open (CCL-1 to CCL-14)</td>
+<td><code>close.md</code> E-1 (the person's own way out, owner recommendation 4 of 2026-12-03); the host acting on it, outside ruling 9</td>
+<td><strong>signed today</strong> (the cooperative close, through the key hook until A1b; registered from fix round 1, reviews a M1 and b M-1)</td>
+<td><code>core/close/close.c</code>, <code>core/signing/signing.c</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Not in the table, by the map</strong> (<code>PRESIGN-MAP.md</code> 1.2a): the member's own commitment and its anchor-only child (row 8) and the member's own copies of the HTLC second stages (row 9's other copy): only the person's own app holds them (W2), and the member completes them at broadcast. Rows 11, 13, 19, 24 (sweeps, A17's spare sweeps among them), 25 and 26 are not pre-signed. Until fix round 1 (job fix382) this paragraph also left out rows 4, 9, 10, 21, 22 and 29 as "a step the host takes for itself", which the definition above admits through the counterparty: they are AX-17 to AX-21 now (D-lblexc-9). A change that gives any row an automatic holder adds its family here first.</p>
+<p><strong>Tests</strong> (<code>docs/TESTING.md</code>; hostile case HH-18, <code>docs/design-2026-12/THREAT-MODEL-2.md</code> 5.2): <code>ax_register</code> (the three sources equal; the labels in their files); <code>autospend</code> (the register's own checks); <code>test_signer_chan_sign</code> (an unregistered, a zero and every planned label refused by <code>gz_sg_ax_admit</code>; penalties and claims of a registered family signed as before); <code>ax_drop_signer_1</code> and <code>ax_drop_signer_2</code> (the register compiled without AX-1, then AX-2: the signer refuses <code>gz_sg_ch_penalties</code>, then <code>gz_sg_ch_claims</code>, first, nothing signed, on a request the full build signs; the watch engine holds nothing without AX-1, and nothing under another family's label); <code>tower_member</code> (the late blob kind refused); <code>hostile_hh18_auto_unregistered</code> (a restored journal whose S3 carries an unknown or planned label: the start stops as another version's record and holds nothing, the locked watcher counts it missed, the watch engine holds nothing, a tower refuses the late blob kind). From fix round 1: <code>ax_register</code> also scans the code for every signing function against 3b.1; <code>ax_drop_signer_9</code> (without AX-9 every party refuses a design-2 round, which signs the distribution, and an INTERIM round still signs); <code>ax_drop_signer_17</code> (without AX-17 the member refuses to sign the host's commitment with a payment on it, nothing signed, and signs it without one); <code>exit_ax</code> and <code>ax_drop_exit_5</code>, <code>_8</code>, <code>_9</code> (the held payouts refused at <code>gz_xe_held_make</code>, <code>gz_xe_set_payouts</code>, <code>gz_xe_load</code> and <code>gz_xb_entry</code> without any one of their families); <code>channel_ax_handoff</code> and <code>ax_drop_handoff_1</code> (the tower's state blob and <code>watch.gzp</code> refused without AX-1); <code>ax_drop_close_21</code> (the honest close refused at C40 without AX-21); <code>tower_store</code> (a replayed store entry of kind 0, 3, 4, 0x7e or 0xff refused, kinds 1 and 2 kept).</p>
+<p><strong>Rationale.</strong> The owner approved automatic spends as an exception, not as a default. A register makes each exception visible and bounded, and a refusal of anything unregistered means a new automatic spend cannot appear in a build by accident: the code does not compile with an unknown label, and a journal, a peer or a tower that names one is not acted on. The cost is one table, one header and one check per entry point.</p>
+<p><strong>Decisions of this section.</strong>
+- <strong>D-lblexc-1</strong> <code>[OPTIONS] What "automatic" covers — ruling 9 and PRESIGN-MAP 1.2 name the acts that run without a click; #376's draft AX rule reads "spends, or pays fees from, value the member would otherwise receive" — options: (a) #376's reading (penalties, claim family, payouts, cover, late: 7 rows); (b) every row of the map with a holder that broadcasts without the person (towers, the locked watcher, helpers, broadcasters, and the host's own A16 act), 16 families — choice (b): the brief asks for every automatic family of the map, and a wider register refuses more; (a)'s seven keep their ids — revisit when #376 merges (one table, its ids kept).</code>
+- <strong>D-lblexc-2</strong> <code>[OPTIONS] Planned families: registered or left out — options: (a) list them with state "planned, not signed" and refuse them like unknown labels; (b) leave them out until built — choice (a), as the brief asks: their labels are reserved, their refusal is tested, and #376's "registered" backed and coin rows do not become signable by a table edit alone (the code path is the state) — revisit as each family is built.</code>
+- <strong>D-lblexc-3</strong> <code>[OPTIONS] How the label is carried where a family is created — options: (a) a runtime check at every creation site, each with a new error value in its library; (b) a compile-time label (GZ_AX_LABEL) at every creation, signing and journaling site, and runtime checks where a label arrives as data or a ladder is signed (signer, watch engine, journal replay, tower) — choice (b): a constant label checked at run time cannot fail and adds error values to eight libraries; the compile-time form refuses a planned or unknown family at build, and ax_register checks the sites — revisit if a creation site ever takes a family from data.</code>
+- <strong>D-lblexc-4</strong> <code>[DEVIATION] An S3 without field 11 is read as AX-1 — position: field 10 has held only penalties since it exists; refusing old journals would stop every restore of a journal written before this change — options: (a) read as AX-1; (b) refuse — choice (a); field 11 is odd, so a reader that predates it passes over it and a downgrade still reads the journal — revisit never: every record written from now on carries it.</code>
+- <strong>D-lblexc-5</strong> <code>[OPTIONS] An unknown label in the journal: corruption or another version — options: (a) GZ_ERR_CORRUPT (a restore offered); (b) GZ_ERR_VERSION (version_mismatch: nothing written, nothing acted on, the locked watcher runs from what it can read) — choice (b): an unknown label is most likely a later build's registered family, and a restore would cost a new epoch and every channel on the path (journal.md 5 step 7); a known family in code that does not match field 10 stays (a) — revisit with the journal's next layout pass.</code>
+- <strong>D-lblexc-6</strong> <code>[UNCLEAR] The distribution transaction's state — RESOLVED in fix round 1 (review b H-1): the first choice, planned, was wrong: every design-2 leaf-pair tree's payouts begin with the distribution (gz_tree_payouts), and the creation round signs every payout (sg_def_build), so it is signed today, behind cc-&gt;design2 = 0 and the zero-balance gate as AX-5 is — choice signed today, labelled at its sites and admitted at the round and the held set's entry points; the inventory is now derived from the code (3b.1) so a family cannot be mis-stated this way again — revisit never.</code>
+- <strong>D-lblexc-9</strong> <code>[OPTIONS] The counterparty in the definition (reviews a M1, b M-1) — position: 3b's definition counts spends the counterparty can broadcast without the person; the first table left out the rows the host holds for its own steps (4, 9, 10, 21, 22, 29), so the definition admitted rows the table did not hold — options: (a) register them as families; (b) narrow the definition to exclude the host acting for itself, with that reason — choice (a): the member's signature is what lets the host broadcast them, the host's HTLC-timeout races the member's claim (CLAIM-SAFETY 1.4) and the withheld close races the payouts after E, so the member's software should know and refuse what it signs for the host; a wider register refuses more; AX-17 (rows 9, 10) and AX-21 (row 29) are signed today, AX-18 to AX-20 planned; the map's 1.2a now derives the set from the Holds column alone — revisit with #376's AX table (one table) and if the owner prefers (b).</code>
+- <strong>D-lblexc-10</strong> <code>[UNCLEAR] The withheld close's residual — AX-21's bounds as coded: lock time 0, so a close the host withholds can be published at any time while the funding output is unspent, also after E against the payouts (PRESIGN-MAP 2.3 row 29, R5 ✗; #374 4.4b.4 lists it as a residual) — options: register it as it is (no behaviour change); give the close a lock-time or expiry rule (a change of close.md, not this PR's) — choice register it as it is and name the residual; this round changes no bound — revisit with LH-1 (#374) and A1b.</code>
+- <strong>D-lblexc-11</strong> <code>[OPTIONS] Hand-offs (review a M2) — options: (a) carry the label and admit on the sending side and on the receiving side; (b) state why a hand-off needs none — choice (a) for every hand-off of a family: the tower's state blob, watch.gzp both ways, the held payouts at make, set, load and the watcher's bundle; the receiving tower answers by blob kind (AX-R4); the receiving watcher by its own load (gz_chpf_decode, gz_xe_load) — revisit when the program wires the tower hand-off (program/tower/client.c is a test tool today).</code>
+- <strong>D-lblexc-12</strong> <code>[UNCLEAR] The distribution's nSequence — AX-9 as coded carries nSequence 0xFFFFFFFE, as C8's distribution row and exit.md 3.1 require; owner decision 3 (2026-12-03, recommendation 3) asks nSequence 1 on tree transactions, and C8 exempts the distribution by name because it spends the funding output — options: as coded; nSequence 1 — choice as coded: the code is not looser than any spec rule, so nothing changes here; noted for the owner because recommendation 3's text does not name the distribution — revisit if the owner reads recommendation 3 as covering it.</code>
+- <strong>D-lblexc-7</strong> <code>[UNCLEAR] The claim ladder signed but not broadcast — gz_sg_ch_claims exists on main, but no engine asks for it and no holder sends a rung — options: signed today; planned — choice signed today with the note: the signer signs it, so its check and label are live; the broadcast is G2's and T-1 to T-3's — revisit when CE-2 wires it.</code>
+- <strong>D-lblexc-8</strong> <code>[CRITICAL] The cover rungs and the late ladder stay refused — AX-6 rests on ruling 50 (ASSUMED) and D-cover10-6 [CRITICAL]; AX-7 on rulings 17 and 18 (assumed for the spec only); #376's draft registers AX-6 "tentatively" — options: (a) planned, not signed: refused in code until built and ruled; (b) registered tentatively — choice (a): no code signs either today, and the brief forbids growing the signer's allow list here — revisit with ruling 50 (M8) and LH-1's rulings (M3).</code></p>
+<h4>3b.1 Every signing site in code (fix round 1, 2026-12-23, job fix382; review b H-1)</h4>
+<p>The register must be true of the code, not only of the map: review b found the distribution transaction (AX-9) registered "planned, not signed" while the design-2 creation round signs it. So this table is derived from the code, not from the map. It lists every function on <code>main</code> that makes a signature: every call of secp256k1-zkp's signing functions (<code>secp256k1_schnorrsig_sign32</code>, <code>secp256k1_schnorrsig_sign_custom</code>, <code>secp256k1_musig_partial_sign</code>, <code>secp256k1_ecdsa_sign</code>), of the signing wrappers (<code>gzt_sign_keypath</code>, the signer's <code>sign32</code> and <code>sg_sign32</code>, the signing engine's <code>sign_digest</code>) and of the imported library's signing functions, in <code>core/</code>, <code>signer/</code>, <code>program/</code>, <code>ports/</code> and <code>wallet/</code> (tests, test vectors and the imported <code>core/superscalar</code> itself excluded; only tests call its signing functions). For each: what it signs, its family, whether it is automatic by the definition above, and whether it was registered before this round. ctest <code>ax_register</code> scans the code for those calls and fails when a function that signs is not a row here, when a row no longer signs, when an automatic row names no family, or when a family it names is not signed today or lacks its <code>GZ_AX_LABEL</code> in that file. The signer's role: the member's rule is this section's; a host-role signature is the host's own (noted where a function serves both).</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Code site</th>
+<th>What it signs</th>
+<th>Role</th>
+<th>Family</th>
+<th>Automatic (3b)</th>
+<th>Before fix round 1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>signer/chan_sign.c</code> <code>gz_sg_ch_sign_other</code></td>
+<td>the member's MuSig2 partial signature on the host's commitment (row 7) and its signature on each HTLC second stage of that commitment (rows 9 and 10: the host's HTLC-success and its HTLC-timeout at D)</td>
+<td>member (host role: the same on the member's commitment, the host's own)</td>
+<td>AX-11, AX-17</td>
+<td><strong>yes</strong>: the host broadcasts them</td>
+<td>AX-11 registered; AX-17 <strong>not registered</strong> (rows 9 and 10 left out, a M1, b M-1)</td>
+</tr>
+<tr>
+<td><code>signer/chan_sign.c</code> <code>gz_sg_ch_complete</code></td>
+<td>the member's own commitment, completed when it broadcasts it (row 8)</td>
+<td>both, each its own</td>
+<td>—</td>
+<td>no: only the person's own app holds it (W2)</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/chan_sign.c</code> <code>gz_sg_ch_penalties</code></td>
+<td>the penalty ladders (row 12)</td>
+<td>member</td>
+<td>AX-1</td>
+<td><strong>yes</strong>: the wallet, the locked watcher, towers</td>
+<td>registered</td>
+</tr>
+<tr>
+<td><code>signer/chan_sign.c</code> <code>gz_sg_ch_claims</code></td>
+<td>the claim ladder (row 14)</td>
+<td>member</td>
+<td>AX-2</td>
+<td><strong>yes</strong>: the wallet (CE-2 wires it)</td>
+<td>registered</td>
+</tr>
+<tr>
+<td><code>signer/chan_sign.c</code> <code>gz_sg_ch_sign_own</code></td>
+<td>the anchor-only child of the member's own commitment, the member's signature on its own HTLC second stages and their children (row 8, row 9's own copy)</td>
+<td>both, each its own</td>
+<td>—</td>
+<td>no: only the person's own app holds them (W2)</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/round.c</code> <code>gz_sg_partial</code></td>
+<td>the creation round's items: the tree transactions (row 1, and row 3's leaf transaction), the end-date payouts (rows 3 and 5: tree, channel, kickoff and spare payouts) and the distribution (row 2)</td>
+<td>both</td>
+<td>AX-8, AX-5, AX-9</td>
+<td><strong>yes</strong>: the wallet, the locked watcher, the host</td>
+<td>AX-8 and AX-5 registered; AX-9 <strong>registered planned</strong> while signed (b H-1)</td>
+</tr>
+<tr>
+<td><code>signer/round.c</code> <code>gz_sg_nonce</code></td>
+<td>the round's attestation, a message (no transaction)</td>
+<td>both</td>
+<td>—</td>
+<td>no: a message</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/signer.c</code> <code>gz_sg_sign_envelope</code></td>
+<td>protocol envelopes, messages</td>
+<td>both</td>
+<td>—</td>
+<td>no: a message</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/signer.c</code> <code>sign32</code></td>
+<td>the signer's BIP 340 wrapper; each caller is a row here</td>
+<td>both</td>
+<td>—</td>
+<td>no: a wrapper</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/signer.c</code> <code>sg_sign32</code></td>
+<td>the same wrapper for the signer's other files</td>
+<td>both</td>
+<td>—</td>
+<td>no: a wrapper</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/sweep.c</code> <code>gz_sg_host_sweep</code></td>
+<td>the host's INTERIM sweep (row 24), signed and sent at once</td>
+<td>host only</td>
+<td>—</td>
+<td>no: not pre-signed; the host's own</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/tower.c</code> <code>gz_sg_tw_sign</code></td>
+<td>tower protocol messages</td>
+<td>both</td>
+<td>—</td>
+<td>no: a message</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>signer/tower_session.c</code> <code>gz_sg_tw_session_sign</code></td>
+<td>the member's tower session messages</td>
+<td>member</td>
+<td>—</td>
+<td>no: a message</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>core/signing/signing.c</code> <code>sign_digest</code></td>
+<td>the signing engine's message signer; each caller is a row here</td>
+<td>both</td>
+<td>—</td>
+<td>no: a message wrapper</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>core/signing/signing.c</code> <code>sign_env</code></td>
+<td>round messages</td>
+<td>both</td>
+<td>—</td>
+<td>no: a message</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>core/signing/signing.c</code> <code>make_nonce</code></td>
+<td>the nonce message</td>
+<td>both</td>
+<td>—</td>
+<td>no: a message</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>core/signing/signing.c</code> <code>sign_item</code></td>
+<td>MuSig2 partial signatures made with the key hook's keys: in the product only the cooperative close (row 29; <code>close_on_keys</code>, INTERIM until A1b moves it to the signer); in a node without a round signer (tests, the simulator) every creation item <code>gz_sg_partial</code> signs</td>
+<td>both</td>
+<td>AX-21, AX-8, AX-5, AX-9</td>
+<td><strong>yes</strong>: the host holds the close</td>
+<td>AX-21 <strong>not registered</strong> (row 29 left out, a M1); AX-9 as above</td>
+</tr>
+<tr>
+<td><code>program/net.c</code> <code>gzp_net_sign</code></td>
+<td>the transport's identity messages</td>
+<td>both</td>
+<td>—</td>
+<td>no: a message</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>program/sweep.c</code> <code>gzp_spend_make</code></td>
+<td>a spend of the wallet's own coin by the test command, printed at once, never held</td>
+<td>the person</td>
+<td>—</td>
+<td>no: not pre-signed</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>wallet/tx/src/funding.c</code> <code>sign_all</code></td>
+<td>the funding transaction, the funder's own coins (<code>gz_sg_fund_sign</code>), broadcast by the funder at once</td>
+<td>funder</td>
+<td>—</td>
+<td>no: not pre-signed</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>wallet/tx/src/funding.c</code> <code>gzt_funding_spend_back</code></td>
+<td>a spend-back of one funding input (row 24), at the funder's request, at once</td>
+<td>funder</td>
+<td>—</td>
+<td>no: not pre-signed</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>wallet/tx/src/sighash.c</code> <code>gzt_sign_keypath</code></td>
+<td>the wallet's key-path signing wrapper; each caller is a row here</td>
+<td>both</td>
+<td>—</td>
+<td>no: a wrapper</td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>What the enumeration found.</strong> 22 functions sign; 3 kinds of automatic spend they sign were outside the register: the distribution (AX-9, in <code>gz_sg_partial</code>), the host's HTLC second stages (AX-17, in <code>gz_sg_ch_sign_other</code>) and the withheld co-signed close (AX-21, in <code>sign_item</code>). The rest of the 22 sign registered families, the person's own transactions, live spends or messages.</p></div></details>
 <details id="c5-4-tree-changes-and-the-channel"><summary>4. Tree changes and the channel</summary><div class="body"><p>A channel is funded by an output of a leaf transaction. When the tree under a channel changes, that output changes. In the first milestone trees are advanceless (owner decision 9, 2026-11-12: fixed levels only), so it happens only through rotation, which creates a new factory and a new funding output. From the receiving-room phase of 1.0, <strong>a state update in a timed layer</strong> also changes it: it rebuilds every transaction below it, so every channel below gains a new anchor. Leaf changes belong to the receiving-room phase of 1.0 (section 4.2).</p>
 <p>[MILESTONE-ONLY] MT-15, Advanceless tree. Here: "in 1.0.0 trees are advanceless": a channel's funding output moves only by rotation. Real 1.0: shared leaves (K &gt; 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4.</p>
 <h4>4.1 Rules for the channel engine</h4>
@@ -6559,7 +7081,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Speed-up output</td>
-<td>When no change is possible, the funding preview says so plainly and offers a <strong>host-keyed speed-up anchor</strong>: a small P2TR output to a host key, which only the host can spend, so that nobody can pin it. It is not a keyless P2A: A keyless P2A on a version-2 funding would let anyone pin it with a large, low-fee child, griefing the host's bump and its deadline spend-back (review B of #108, M-1). A TRUC (version 3) funding with a P2A is the alternative, to consider before mainnet. <strong>A host setting only</strong>, "Speed-up output on fundings": <strong>Auto</strong> (the default: on when the chosen rate is near the relay floor, 0.1 to 1 sat/vB, off otherwise), <strong>Always</strong> or <strong>Never</strong>. It is not in the lobby terms and is not sent to members, and members cannot object to it: how the host funds is the host's business. <strong>Never</strong> is fully allowed: a funding with no change and no anchor is a valid choice</td>
+<td>[2026-12-23, slice audit: superseded in part. <code>spec/safety-rule.md</code> H16, as built by P9 (#156), makes the change the handle on a version-2 funding: a separate host-keyed output could be no smaller than the change's dust floor, so it fits exactly when change does. No separate anchor is built, and the spec governs. <code>docs/MILESTONE-PLAN.md</code> 27, E7.] When no change is possible, the funding preview says so plainly and offers a <strong>host-keyed speed-up anchor</strong>: a small P2TR output to a host key, which only the host can spend, so that nobody can pin it. It is not a keyless P2A: A keyless P2A on a version-2 funding would let anyone pin it with a large, low-fee child, griefing the host's bump and its deadline spend-back (review B of #108, M-1). A TRUC (version 3) funding with a P2A is the alternative, to consider before mainnet. <strong>A host setting only</strong>, "Speed-up output on fundings": <strong>Auto</strong> (the default: on when the chosen rate is near the relay floor, 0.1 to 1 sat/vB, off otherwise), <strong>Always</strong> or <strong>Never</strong>. It is not in the lobby terms and is not sent to members, and members cannot object to it: how the host funds is the host's business. <strong>Never</strong> is fully allowed: a funding with no change and no anchor is a valid choice</td>
 </tr>
 <tr>
 <td>Warning (host)</td>
@@ -9602,6 +10124,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <div class="intro"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong></p>
 <p>Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.</p>
 <p><strong>Changes, 2026-12-10</strong> (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of <code>spec/exit.md</code> 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (<code>docs/THREAT-MODEL.md</code> 2.9).</p>
+<p><strong>Changes, 2026-12-23</strong> (piece invite1): new case HH-17, a stranger takes a seat in an invitation-only lobby (the lobby engine's half, green in <code>hostile_hh17_invite_seat</code>). No rule changes.</p>
 <p><strong>Changes, 2026-12-21</strong> (job hostile-2): section 5 extended to the attacks found this month (claim safety #310 and #354, the floor #355, CLAIM-FUTURE #356, the payout hold rules #350, fee-paying towers and LH-1 #348, the design-2 holds #349): new cases HH-12 to HH-16, HH-2c and HH-4 updated for the TRUC claim ladder and P2A, the regtest fee-market driver, the expected-red mechanism, a gap table (5.4) and the test map (5.5) that the threat-coverage check reads. Matrix rows B-14, B-25, B-28, CS-5, T-1 to T-7 and LN-1 to LN-4 point at the new cases. No rule changes.</p>
 <p><strong>Changes, 2026-12-21, round 1</strong> (reviews of #358): HH-12 follows the owner's decision of 2026-12-21, "no refusals of incoming payments" (design #359): payments are accepted, the exposure is one released payment per channel, backing is on by default; HH-12o asserts CN-R1's order and fails on the attack; every case states a real mutant or switch for its other direction, or marks it owed; the gap table (5.4) is completed from the sources and checked by the coverage check.</p>
 <p><strong>What this adds to <code>docs/THREAT-MODEL.md</code>.</strong> The first threat model (TM) lists attackers and the rule meant to stop each one, as the specifications say. This one adds, for every threat: who gains what, whether the defence is in code and tested on <code>main</code>, the date by which it must be closed, and the test that shows it. It then designs one systematic test suite, the hostile host, and turns each unknown into an experiment with a pass criterion. TM stays in force; where the two differ, this document says why.</p>
@@ -11905,6 +12428,11 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 - <strong>HH-16b, never a too-short delta</strong> (#354 PM-6, PM-7, PM-10): an outside payer sends with an incoming expiry h_in; the host forwards toward the member only if h_in − h_out ≥ (n + 2)A + (B − 1) + M_host + D, else fails it back <code>incorrect_cltv_expiry</code>. Assert both edges to the block: at the bound the HTLC is offered; one block short it is refused, no HTLC added, both balances unchanged to the sat. A refused D (for example 35) gives a delta of 0, which fails closed. Defence off: #354's <code>pay-fwd-delta-d</code> and <code>pay-in-delta-d</code> (the delta without D) each forward one block short.
 - <strong>HH-16c, the late payer</strong> (LN-2): a payment still pending at <code>host_stop_credit(m)</code> is never offered to m; assert the payer is failed back and the member's balance is unchanged. Defence off: <code>pay-ext-host-stop</code> (<code>main</code>) offers it.
 - Today: the engine half of HH-16a and HH-16b runs on <code>main</code> in <code>test_payment_extpay</code> (c_ext = 289 refused with zero records; 288 taken) and <code>test_payment_forward</code>; the program half is owed.</p>
+<p><strong>HH-17. A stranger takes a seat in an invitation-only lobby.</strong> Before balances (HO-3, HO-5: free seats stay safe when the host chooses who sits; <code>messages.md</code> 6.3, 6.11; piece invite1, 2026-12-23). No switch: the attacker is an outsider with free fresh keys, the host honest. Strangers join without an invitation, with random bytes, with a member's stolen and already spent invitation, with one altered by a bit, with one the host issued for another of its lobbies, with an expired one, truncated or padded, on fresh and reused connections, among invited members, and the host restarts from its journal now and then. Assert after every input: no stranger holds a seat; every seat holds a distinct invitation the lobby issued; a refused join made no seat and saved nothing; each kind of attempt got its own reason (16, 21, 18, 21, 22, 17, 23, 23) or its connection was closed (the third invalid join). Code: <code>tests/lobby/test_lobby_invite.c</code> (ctest <code>hostile_hh17_invite_seat</code>, 20,000 inputs, seed 1; the unit cases, the race of two joins and the restart, in ctest <code>lobby_invite</code>). The program half (an invitation through the local API and the signer's purpose, <code>[CRITICAL] D-invite1-1</code>) is owed.</p>
+<p><strong>HH-18. An automatic spend of an unregistered family.</strong> M2 (ruling 9's register, <code>spec/safety-rule.md</code> 3b; added 2026-12-23, job lblexc). A restored or forged journal, a peer or a tower asks the member to sign, hold or act on an automatic pre-signed spend whose family the register compiled into the build does not admit: an unknown label, or a registered family still planned (AX-7, the LH-1 late ladder).
+- <strong>HH-18a, the restored journal</strong> (<code>tests/hostile/hh_auto.py</code>): the member's journal holds two S3 records with their penalties, each carrying field 11 = AX-1; one S3 is appended whose sound penalties carry an unknown label (0x7e57), and on another copy one carrying AX-7. Assert, for each: the start stops as another version's record (<code>version_mismatch</code>, the S3, field 11); the keys drop; the locked watcher holds the two sound entries and counts the appended one missed, refused for its family (<code>reason=family field=11</code>); no file but the journal changes and the journal gains no batch. Defence off: without the check the record reads as the same entry loaded again (missed 0) and the start does not stop.
+- <strong>HH-18b, the signer and the watch engine</strong> (ctests <code>test_signer_chan_sign</code>, <code>ax_drop_signer_1</code> and <code>ax_drop_signer_2</code>): every unknown, zero or planned label is refused by <code>gz_sg_ax_admit</code>; with the register compiled without AX-1 (then AX-2) the signer refuses that family's ladder first on a request it signs in the full build, nothing signed and its outputs zeroed, and the watch engine holds nothing under any label but AX-1. A peer: no message today carries a family, and the signer's admission is what any later one passes through.
+- <strong>HH-18c, the tower</strong> (<code>tower_member</code>): a store of blob kind 3 (the late blob, AX-7) is refused <code>bad_request</code>, as any kind other than 1 and 2.</p>
 <h4>5.3 Harness</h4>
 <ul>
 <li>One Python module (<code>tests/hostile/hh.py</code>) on top of <code>regtest_kit.py</code>: starts the host with its hostile switches, the members honest, the pin script, and the oracle.</li>
@@ -13183,6 +13711,20 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <td><code>test_payment_extpay</code>, <code>test_payment_forward</code></td>
 <td>before balances</td>
 <td>Slice 5's external payments through the program; P6x</td>
+</tr>
+<tr>
+<td>HH-17</td>
+<td>partial</td>
+<td><code>hostile_hh17_invite_seat</code></td>
+<td>before balances</td>
+<td>the program half: invitations through the local API, the signer's purpose for <code>gazpacho/invite</code> (D-invite1-1), terms type 38 (D-invite1-2)</td>
+</tr>
+<tr>
+<td>HH-18</td>
+<td>green</td>
+<td><code>hostile_hh18_auto_unregistered</code></td>
+<td>before balances</td>
+<td>— (green from its first commit: the register and its refusals land with it)</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -19146,7 +19688,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-24",
+ "built": "2026-12-26",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [
