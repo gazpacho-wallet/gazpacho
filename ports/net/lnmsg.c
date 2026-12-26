@@ -31,16 +31,42 @@ static uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 
 int gz_ln_init_write(const uint8_t chain[32], uint8_t *out, size_t out_cap, size_t *out_len)
 {
-    /* type, gflen 0, flen 0, TLV 1 (networks) of 32 bytes */
-    if (out_cap < 2 + 2 + 2 + 2 + 32) return 1;
+    return gz_ln_init_write_features(chain, NULL, 0, out, out_cap, out_len);
+}
+
+int gz_ln_init_write_features(const uint8_t chain[32], const uint8_t *features, size_t flen, uint8_t *out,
+                              size_t out_cap, size_t *out_len)
+{
+    /* type, gflen 0, flen and the features, TLV 1 (networks) of 32 bytes */
+    if (flen > GZ_LN_FEATURES_MAX || (flen && !features) || out_cap < 2 + 2 + 2 + flen + 2 + 32) return 1;
     put16(out, GZ_LN_INIT);
     put16(out + 2, 0);
-    put16(out + 4, 0);
-    out[6] = 1;
-    out[7] = 32;
-    memcpy(out + 8, chain, 32);
-    *out_len = 40;
+    put16(out + 4, (uint16_t)flen);
+    if (flen) memcpy(out + 6, features, flen);
+    out[6 + flen] = 1;
+    out[7 + flen] = 32;
+    memcpy(out + 8 + flen, chain, 32);
+    *out_len = 40 + flen;
     return 0;
+}
+
+/* 1 if bit `bit` is set in a big-endian feature field of n bytes. */
+static int field_bit(const uint8_t *f, size_t n, unsigned bit)
+{
+    size_t byte = bit / 8;
+    return byte < n && (f[n - 1 - byte] >> (bit % 8) & 1) != 0;
+}
+
+int gz_ln_init_has_bit(const uint8_t *msg, size_t len, unsigned bit)
+{
+    size_t gl, fl;
+    if (len < 4 || get16(msg) != GZ_LN_INIT) return 0;
+    gl = get16(msg + 2);
+    if (len - 4 < gl + 2) return 0;
+    fl = get16(msg + 4 + gl);
+    if (len - 6 - gl < fl) return 0;
+    /* BOLT 1: the union of both fields */
+    return field_bit(msg + 4, gl, bit) || field_bit(msg + 6 + gl, fl, bit);
 }
 
 /* 1 if any even bit is set in a big-endian feature field. Bit 0 is the

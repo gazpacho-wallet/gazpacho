@@ -494,6 +494,15 @@ static void os_table(gz_journal_os_t *t, os_ctx_t *c)
     t->ctx = c;
 }
 
+#ifdef GZP_TEST_BUILD
+void gzp_store_test_traced_os(gz_journal_os_t *traced, const gz_journal_os_t *inner)
+{
+    static os_ctx_t c;
+    os_table(traced, &c);
+    POSIX = inner;
+}
+#endif
+
 /* ---- the store ---------------------------------------------------------------- */
 
 typedef struct {
