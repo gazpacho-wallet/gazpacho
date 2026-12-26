@@ -2194,6 +2194,9 @@ static void test_partials_out_two_lobbies(void)
 #define MEM_SIGN_MAX  15830000u
 #define MEM_ROUND_MAX 1040000u
 #define MEM_DEF_MAX   350000u
+#include "wb_survivors.h"
+#include "wb_survivors_review.h"
+
 static void test_mem(void)
 {
     printf("  gz_sign_t %zu, gz_sign_round_t %zu, gz_sign_def_t %zu, gz_sign_kept_t %zu\n", sizeof(gz_sign_t),
@@ -2210,9 +2213,25 @@ static void test_mem(void)
     CHECK(GZ_SIGN_REC_STARTED_MAX == 2169 && GZ_SIGN_REC_SIGNED_MAX == 37206 && GZ_SIGN_WORK_RECORDS == GZ_SIGN_REC_SIGNED_MAX);
 }
 
-int main(void)
+/* Sections: "survivors" (the checks of the surviving mutants, wb_survivors*.h), "main" (the rest); none: both,
+ * the survivors first (seconds, so that a mutant they kill, under a sanitizer too, stops early). Each is its own
+ * ctest entry, so that no one entry nears its time limit. */
+static void test_wb_main(void);
+int main(int argc, char **argv)
 {
+    int surv = argc < 2 || strcmp(argv[1], "survivors") == 0, rest = argc < 2 || strcmp(argv[1], "main") == 0;
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (!surv && !rest) { fprintf(stderr, "usage: %s [survivors|main]\n", argv[0]); return 2; }
+    if (surv) { test_wb_survivors(); test_wb_survivors_review(); }
+    if (rest) test_wb_main();
+    printf("  illegal-argument callbacks: %d\n", g_illegal);
+    CHECK(g_illegal == 0);
+    if (g_ctx) secp256k1_context_destroy(g_ctx);
+    return check_done();
+}
+
+static void test_wb_main(void)
+{
     test_mem();
     test_masks();
     test_one_nonce();
@@ -2262,8 +2281,4 @@ int main(void)
     test_unheld_complete_stays_complete();
     test_partials_out_real_flow();
     test_partials_out_two_lobbies();
-    printf("  illegal-argument callbacks: %d\n", g_illegal);
-    CHECK(g_illegal == 0);
-    if (g_ctx) secp256k1_context_destroy(g_ctx);
-    return check_done();
 }

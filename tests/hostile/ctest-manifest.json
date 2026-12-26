@@ -36,6 +36,25 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_close_request": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/regtest/request_regtest.py",
+    "${BUILD}/core/exit/force_regtest",
+    "${BUILD}/core/exit/hostile_close_request_work",
+    "unanswered",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_crash": {
    "command": [
     "${PYTHON}",
@@ -52,6 +71,23 @@
     ],
     "SKIP_RETURN_CODE": 77,
     "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_disc_wiring": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/program/disc_wiring_regtest.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/disc_wiring"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 900.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
@@ -153,6 +189,21 @@
     "WORKING_DIRECTORY": "${BUILD}/core/payment"
    }
   },
+  "hostile_hh17_invite_seat": {
+   "command": [
+    "${BUILD}/test_lobby_invite",
+    "hostile",
+    "20000",
+    "1"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_hh18_auto_unregistered": {
    "command": [
     "${PYTHON}",
@@ -166,6 +217,22 @@
      "hostile"
     ],
     "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh22_spender_lie": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_spender.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh22"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },

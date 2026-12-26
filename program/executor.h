@@ -67,6 +67,7 @@ typedef struct {
     gzp_chain_t *chain;
     gzp_notify_sink_t notify;
     gzp_api_t *api;              /* the local API server (P5); outlives incarnations */
+    struct gzp_disc *disc;       /* discovery (disc.h), or NULL; outlives incarnations */
     gzp_testping_t *tp;
     int stop_fd;                 /* read end of the self-pipe the signal handler writes */
     volatile sig_atomic_t *stop;

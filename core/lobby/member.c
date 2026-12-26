@@ -453,6 +453,7 @@ static gz_status_t evaluate(gz_lobby_member_t *m, gz_action_list_t *out)
         /* K1: a join names no factory key and carries no signature (the link proves the contribution
          * key); the factory key and its binding come with the first ready. */
         gz_lobby_enc_start(&e, msg, sizeof msg, GZ_KIND_JOIN, m->scope);
+        if (m->has_invitation) gz_lobby_enc_record(&e, 9, m->invitation, GZ_LOBBY_INVITE_LEN);   /* messages.md 6.3 */
         len = gz_lobby_enc_done(&e);
         terms_record(m, &wt, tr, sizeof tr);
         gz_lr_start(&wj, jr, sizeof jr, m->scope);
@@ -924,6 +925,8 @@ gz_status_t gz_lobby_member_init(gz_lobby_member_t *m, const gz_ports_t *ports, 
     m->key_index = cfg->key_index;
     m->max_tree_nodes = cfg->max_tree_nodes;
     m->accept_tree_design = cfg->accept_tree_design;
+    m->has_invitation = cfg->has_invitation != 0;
+    if (m->has_invitation) memcpy(m->invitation, cfg->invitation, GZ_LOBBY_INVITE_LEN);
     memcpy(m->link.local.key, cfg->ckey, 33);
     memcpy(m->link.remote.key, cfg->host_key, 33);
     m->auto_join = cfg->auto_join;

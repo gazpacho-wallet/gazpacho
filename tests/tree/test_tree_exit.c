@@ -74,6 +74,29 @@ static void x2(void)
     k = gz_tree_member_path(L43, 2, 5, 4, &d, outs);
     CHECK(k == 3 && d == 1 && outs[0] == 4);
     CHECK(gz_tree_member_path(L43, 2, 5, 5, &d, outs) == 0);   /* no such member */
+    /* local-api.md 16.1 tree.path (gz_tree_member_place): the same split, read as places. (5, member 0) under
+     * [4, PS]: branch 0 of 4 holding 2, then branch 0 of 2 holding 1; member 4: branch 3 of 4, alone. */
+    {
+        uint8_t ix[GZ_TREE_MAX_DEPTH], of[GZ_TREE_MAX_DEPTH], dd[GZ_TREE_MAX_MEMBERS];
+        uint32_t below[GZ_TREE_MAX_DEPTH];
+        CHECK(gz_tree_member_place(L43, 2, 5, 0, ix, of, below) == 2 && ix[0] == 0 && of[0] == 4 && below[0] == 2 &&
+              ix[1] == 0 && of[1] == 2 && below[1] == 1);
+        CHECK(gz_tree_member_place(L43, 2, 5, 4, ix, of, below) == 1 && ix[0] == 3 && of[0] == 4 && below[0] == 1);
+        CHECK(gz_tree_member_place(L3, 1, 3, 2, ix, of, below) == 2 && ix[0] == 1 && of[0] == 2 && below[0] == 2 &&
+              ix[1] == 1 && of[1] == 2 && below[1] == 1);
+        CHECK(gz_tree_member_place(L43, 2, 5, 5, ix, of, below) == 0);   /* no such member */
+        /* every member of every count from 5 (the first [4, PS] can split) to 64: the depth is the split's, the widths the path's, each place
+         * inside its node, and the members below shrink to 1 at the leaf */
+        for (n = 5; n <= 64; n++) {
+            CHECK(gz_tree_split(L43, 2, n, dd));
+            for (i = 0; i < n; i++) {
+                size_t pd = gz_tree_member_place(L43, 2, n, i, ix, of, below), q;
+                k = gz_tree_member_path(L43, 2, n, i, &d, outs);
+                CHECK(pd == dd[i] && pd == d && k == pd + 2 && below[pd - 1] == 1);
+                for (q = 0; q < pd; q++) CHECK(of[q] == outs[q] && ix[q] < of[q] && (q == 0 || below[q] < below[q - 1]));
+            }
+        }
+    }
     /* vsizes: 167 for two outputs, 253 for four, 124 for the leaf's kickoff. */
     CHECK(gz_tree_vsize(2) == 167 && gz_tree_vsize(4) == 253 && gz_tree_vsize(1) == 124);
 }
