@@ -33,7 +33,8 @@
  *     (AX-1, AX-2, AX-9, AX-17, AX-21), which have none and are always allowed
  *     by construction (AX-11, and AX-8 and AX-5 at the round), and the content
  *     checks that in fact stand before each signature, are the table of
- *     safety-rule.md 3b.2, held against the code by ax_register (check 11).
+ *     safety-rule.md 3b.2 (specification text with a test per family; no
+ *     tool checks its order).
  *     Whether these should become run-time policy is the owner's (D-axfix-3).
  *
  * Built on tentative owner decisions (2026-12-07) and ruling 9; to be

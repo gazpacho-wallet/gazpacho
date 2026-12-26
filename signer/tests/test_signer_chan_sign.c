@@ -982,8 +982,8 @@ static void ax_register(void)
 /* ---- spec/safety-rule.md 3b.2 (audit of #382, M-2): what stands before each automatic signature of the signer's
  * channel operations. The register's run-time admit is a constant in a product build, so for each family this
  * shows the content checks 3b.2 names: a request that fails one of them is refused with its own error, its output
- * zeroed, no signing nonce made and no number taken; the same request without the fault is signed. ctest
- * ax_register (check 11) holds the order of those checks before the first signing call in the source. ---- */
+ * zeroed, no signing nonce made and no number taken; the same request without the fault is signed. No tool
+ * checks the order of those checks in the source: these tests are what holds it. ---- */
 static const sg_ch_t *axc_chan(void)
 {
     for (size_t i = 0; i < GZ_SG_CH_MAX; i++)
