@@ -582,16 +582,27 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
         input_spent(mc, first, 0)
         n2 = tips(mc, (206, 207))
         check(n2 == 2 * 4, "fix round: taken back by a reorganisation, its four rungs are sent at every tip again (%d)" % n2)
-        # The funding output's spender replaced by the host's latest commitment (M-1): the breach is over,
-        # its input watch freed, nothing sent at the tips.
+        # A second spender of the funding output (channel.md 10.3b; reviews rev421c M-1, rev421d finding 1). The
+        # host's latest commitment named unconfirmed, then five deep: the breach is NOT over: nothing is dropped,
+        # the penalty input stays watched and its four rungs go out at every tip.
+        unw = r"unwatch txid=%s vout=%d tx=0" % (internal(revoked), t0_vout)
+        for conf, h in ((0, 208), (5, 209)):
+            mark = mc.mark()
+            mc.send("chain-spend %s 0 %s %d" % (internal(funding), internal(latest), conf))
+            kept = mc.wait_for(r"node-log chan-breach-kept channel=%s .* conf=%d" % (chan, conf), start=mark, timeout=10)
+            n3 = tips(mc, (h,))
+            check(kept is not None and mc.count(r"node-log chan-breach-dropped", start=mark) == 0 and
+                  mc.count(unw, start=mark) == 0 and n3 == 4,
+                  "10.3b: another funding spender at %d confirmations drops nothing: the breach's four rungs go out "
+                  "at the next tip, its input still watched (%d)" % (conf, n3))
+        # Six deep (CHP_BURY) the chain has chosen it: the breach is over, its input watch freed, nothing sent.
         mark = mc.mark()
-        mc.send("chain-spend %s 0 %s 0" % (internal(funding), internal(latest)))
+        mc.send("chain-spend %s 0 %s 6" % (internal(funding), internal(latest)))
         check(mc.wait_for(r"node-log chan-breach-dropped channel=%s" % chan, start=mark, timeout=10) is not None and
-              mc.wait_for(r"unwatch txid=%s vout=%d tx=0" % (internal(revoked), t0_vout), start=mark, timeout=10)
-              is not None,
-              "fix round M-1: a replaced funding spender drops the breach and frees the penalty input's watch")
-        n3 = tips(mc, (208, 209))
-        check(n3 == 0, "fix round M-1: ... and nothing of it is sent at the tips (%d)" % n3)
+              mc.wait_for(unw, start=mark, timeout=10) is not None,
+              "10.3b: another funding spender six deep is final: the breach is dropped and the penalty input's watch freed")
+        n3 = tips(mc, (2090, 2091))
+        check(n3 == 0, "10.3b: ... and nothing of it is sent at the tips (%d)" % n3)
         # The revoked commitment back (a reorganisation): answered again, then buried.
         again1 = breach(mc, "after the replacement", entry=False)
         check(again1 is not None and again1[0] == first, "fix round: the same penalty when the breach comes back")

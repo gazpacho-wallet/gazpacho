@@ -6,6 +6,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-10** (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of `spec/exit.md` 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (`docs/THREAT-MODEL.md` 2.9).
 
+**Changes, 2026-12-26** (job fixspent): new case HH-22, a second spender named to cancel a penalty, green with the rule of `spec/channel.md` 10.3b; its row in 5.5. HH-19 to HH-21 are taken by open pull requests (#398, #421, #410), so this one is 22.
+
 **Changes, 2026-12-21** (job hostile-2): section 5 extended to the attacks found this month (claim safety #310 and #354, the floor #355, CLAIM-FUTURE #356, the payout hold rules #350, fee-paying towers and LH-1 #348, the design-2 holds #349): new cases HH-12 to HH-16, HH-2c and HH-4 updated for the TRUC claim ladder and P2A, the regtest fee-market driver, the expected-red mechanism, a gap table (5.4) and the test map (5.5) that the threat-coverage check reads. Matrix rows B-14, B-25, B-28, CS-5, T-1 to T-7 and LN-1 to LN-4 point at the new cases. No rule changes.
 
 **Changes, 2026-12-21, round 1** (reviews of #358): HH-12 follows the owner's decision of 2026-12-21, "no refusals of incoming payments" (design #359): payments are accepted, the exposure is one released payment per channel, backing is on by default; HH-12o asserts CN-R1's order and fails on the attack; every case states a real mutant or switch for its other direction, or marks it owed; the gap table (5.4) is completed from the sources and checked by the coverage check.
@@ -525,6 +527,11 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-18b, the signer and the watch engine** (ctests `test_signer_chan_sign`, `ax_drop_signer_1` and `ax_drop_signer_2`): every unknown, zero or planned label is refused by `gz_sg_ax_admit`; with the register compiled without AX-1 (then AX-2) the signer refuses that family's ladder first on a request it signs in the full build, nothing signed and its outputs zeroed, and the watch engine holds nothing under any label but AX-1. A peer: no message today carries a family, and the signer's admission is what any later one passes through.
 - **HH-18c, the tower** (`tower_member`): a store of blob kind 3 (the late blob, AX-7) is refused `bad_request`, as any kind other than 1 and 2.
 
+**HH-22. A second spender named to cancel a penalty.** Before balances (`spec/channel.md` 10.3b; added 2026-12-26, job fixspent; reviews rev421c M-1 and rev421d finding 1). The host has published a revoked commitment and the member answers it. A chain source that lies (the wallet's only one, or every one compared), a reorganisation race or a double spend that lost then names ANOTHER spender of the channel output, made up or real, so that the member gives the breach up: its penalties no longer sent, the revoked `to_local` no longer watched, and the host's delay path takes the output at W. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
+- **HH-22a, the programs** (`tests/hostile/hh_spender.py`, ctest `hostile_hh22_spender_lie`; no chain node: the test speaks for the chain): a member with two revoked host commitments. Assert: the revoked commitment three deep, then a made-up spender at 0 confirmations: nothing dropped, the penalty's rungs sent at every tip through 1200, the `to_local` watched to its burial; the second spender at depth 1 to 5: nothing dropped; at depth 6 (`CHP_BURY`): dropped, and still dropped after a start; the revoked commitment back: answered again; the second spender before the breach confirms: nothing dropped; three spenders (two revoked commitments and the latest): both breaches answered at every tip until one spender is six deep, then only that one's watches stay; a stop and a start with a silent chain: the breach back from the journal (`chan_spend` field 11), its outputs watched and its rungs sent at the next tip.
+- **HH-22b, the node** (`test_node_lobby`, `test_breach_kept`): the same from the node's actions, with a payment output and its second stage, more revoked commitments than `CHP_BREACHES`, and field 11's checks at a load.
+- Both directions: with the rule off (the mutants `fixspent-final-any` and `fixspent-final-depth` of `tests/node/mutants.d/fixspent.txt`, which give main's behaviour of before this change) the breach is dropped by the first report and the node test fails; on `main` at `50371e32` HH-22a fails 23 of its checks.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -709,6 +716,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-15 | owed | | before balances | the tower spec and code; P6u, P6v, P6w; the claim blob and seal (HH-15f) |
 | HH-16 | partial | `test_payment_extpay`, `test_payment_forward` | before balances | Slice 5's external payments through the program; P6x |
 | HH-18 | green | `hostile_hh18_auto_unregistered` | before balances | — (green from its first commit: the register and its refusals land with it) |
+| HH-22 | green | `hostile_hh22_spender_lie` | before balances | — (green from its first commit: the rule of `spec/channel.md` 10.3b lands with it) |
 
 ## 6. The unknowns, as experiments
 
