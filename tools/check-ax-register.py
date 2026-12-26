@@ -1445,6 +1445,15 @@ def run_nm(nm, objs):
     return out
 
 
+def archive_fault(ar, archive, members):
+    """Why an archive is not what its ar line made (ar t names another count of members), or None."""
+    listed = run_tool([ar, "t", archive]).split()
+    if len(listed) != len(members):
+        return ("holds %d members and its ar line names %d: the archive is not what this build's link line made"
+                % (len(listed), len(members)))
+    return None
+
+
 def shell_words(text, where, depth=0):
     """The words of one command line as a shell cuts it; @file is replaced by the words of that file."""
     import shlex
@@ -1731,10 +1740,9 @@ def gather_linked(root, build, src, nm="nm", workdir=None):
                 base = os.path.basename(a)
                 if a in archives and not third(a):
                     members, ar = archives[a]
-                    listed = run_tool([ar, "t", a]).split()
-                    if len(listed) != len(members):
-                        errs.append("%s holds %d members and its ar line names %d: the archive is not what this "
-                                    "build's link line made" % (os.path.relpath(a, build), len(listed), len(members)))
+                    bad = archive_fault(ar, a, members)
+                    if bad:
+                        errs.append("%s %s" % (os.path.relpath(a, build), bad))
                     data["members"].update(members)
                     objs.extend(members)
                 elif CRYPTO_LIBS.match(base):
@@ -2238,6 +2246,30 @@ def link_line_faults():
         g = got(["/usr/bin/ar qc libx.a a.o", "/usr/bin/ar q libx.a b.o", "/usr/bin/ranlib libx.a"])
         if isinstance(g, OSError) or len(g[2]) != 2:
             bad.append("an archive made by two ar lines is not read whole")
+        # rev b M-6: tools that say nothing, and an archive that holds more than its ar line names
+        def script(name, body):
+            p = os.path.join(tmp, name)
+            with open(p, "w") as f:
+                f.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(p, 0o755)
+            return p
+        try:
+            run_nm(script("nm-silent", "exit 0"), [os.path.join(tmp, "a.o"), os.path.join(tmp, "b.o")])
+            bad.append("an nm that prints nothing was not refused")
+        except OSError:
+            pass
+        try:
+            run_nm(script("nm-fails", "exit 1"), [os.path.join(tmp, "a.o")])
+            bad.append("an nm that fails was not refused")
+        except OSError:
+            pass
+        try:
+            if archive_fault(script("ar-three", "echo a.o; echo b.o; echo hidden.o"), "libx.a", ["a.o", "b.o"]) is None:
+                bad.append("an archive with a member its ar line does not name was not refused")
+            if archive_fault(script("ar-two", "echo a.o; echo b.o"), "libx.a", ["a.o", "b.o"]) is not None:
+                bad.append("an archive that is what its ar line names was refused")
+        except OSError as e:
+            bad.append("the archive check cannot run: %s" % e)
     return bad
 
 
@@ -2323,7 +2355,7 @@ def check_linked(root, build, src, nm="nm"):
         d.update(change)
         if not [e for e in judge_linked(d, src)[0] if expect in e]:
             errs.append("selftest: linked fault %s was not refused" % name)
-    n_faults = 20 + 6
+    n_faults = 20 + 10
     probes = run_linked_probes(root, data, src)
     for name, what, ok, why in probes:
         if not ok:
