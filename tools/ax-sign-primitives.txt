@@ -220,3 +220,24 @@ other EVP_CIPHER
 other EVP_MD
 other CRYPTO_memcmp
 other OPENSSL_cleanse
+
+# OpenSSL names of the Electrum chain source (ports/chain/electrum): big-number arithmetic on block headers'
+# work and targets (public numbers, no key), base64 for a request header, and reading the public key of a server's
+# certificate to pin it (the SERVER's key; the tree holds no TLS key of its own)
+other BN_CTX
+other BN_CTX_free
+other BN_CTX_new
+other BN_add
+other BN_add_word
+other BN_bin2bn
+other BN_cmp
+other BN_div
+other BN_free
+other BN_new
+other BN_set_bit
+other EVP_EncodeBlock
+other OPENSSL_free
+other PEM_read_bio_X509
+other X509_free
+other X509_get_X509_PUBKEY
+other i2d_X509_PUBKEY

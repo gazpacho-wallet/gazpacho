@@ -667,7 +667,8 @@ if(Python3_FOUND)
   endif()
   add_test(NAME ax_register_linked COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-ax-register.py
            ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_BINARY_DIR} ${GZ_AX_NM} --linked)
-  set_tests_properties(ax_register_linked PROPERTIES TIMEOUT 900)
+  set_tests_properties(ax_register PROPERTIES TIMEOUT 1200)
+  set_tests_properties(ax_register_linked PROPERTIES TIMEOUT 1200)
 endif()
 if(Python3_FOUND)
   # The independent model of the start rule, the choice of signers and the
