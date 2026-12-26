@@ -52,7 +52,9 @@
  * WHAT IT DOES NOT DO
  *   - Build the tree (fee per transaction, funding amount): that is core/tree.
  *     It takes the shape, the levels and D from gz_tree_params.
- *   - Discovery, invitations as messages, names, chat: none in Slice 1. */
+ *   - Discovery, names, chat: none in Slice 1. Invitations (messages.md 6.3, 6.11): the host's half and the
+ *     member's join record are here (INVITATIONS below); join_answer (36), approval (seat state 8) and the
+ *     signer's tag for issuing them are not yet. */
 #ifndef GAZPACHO_LOBBY_H
 #define GAZPACHO_LOBBY_H
 
@@ -79,6 +81,9 @@
 #define GZ_LOBBY_PAYOUT_SCRIPT 34u      /* record 64 of ready (messages.md 6.4): OP_1 0x20 <32 bytes> */
 #define GZ_LOBBY_STATUS_MAX    64       /* a lobby_status envelope: 38 + 3 + 3 + 6 + 4 + 4 + 4 */
 #define GZ_LOBBY_MAX_ADDRESS   64       /* a host address, "host:port" (GZ_CONNECT_MAX_ADDRESS) */
+#define GZ_LOBBY_INVITE_LEN    88u      /* join record 9 (messages.md 6.3, 6.11): invite_id 16, expires_at 8, sig 64 */
+#define GZ_LOBBY_INVITE_ID     16u
+#define GZ_LOBBY_MAX_INVITES   64       /* invitations one lobby ever issues (D-invite1-5) */
 
 /* THE LARGEST RECORD OF EACH TYPE. One table: every buffer a record is built
  * in, and every reader's bound, comes from these, with static assertions in
@@ -88,12 +93,12 @@
 #define GZ_LOBBY_FIELD(n)             ((n) + 4u)
 #define GZ_LOBBY_REC_SCOPE            GZ_LOBBY_FIELD(32u)
 #define GZ_LOBBY_REC_MAX_OPENED       (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(GZ_TERMS_OUTER_MAX) + GZ_LOBBY_FIELD(64u) + \
-                                       GZ_LOBBY_FIELD(GZ_TERMS_CURRENT_MAX) + GZ_LOBBY_FIELD(64u))
+                                       GZ_LOBBY_FIELD(GZ_TERMS_CURRENT_MAX) + GZ_LOBBY_FIELD(64u) + GZ_LOBBY_FIELD(1u))
 #define GZ_LOBBY_REC_MAX_VERSION      (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(GZ_TERMS_CURRENT_MAX) + GZ_LOBBY_FIELD(64u))
 #define GZ_LOBBY_REC_MAX_SEAT         (GZ_LOBBY_REC_SCOPE + 2u * GZ_LOBBY_FIELD(33u) + GZ_LOBBY_FIELD(64u) + \
                                        GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(2u) + GZ_LOBBY_FIELD(4u) + \
                                        GZ_LOBBY_FIELD(8u) + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG) + \
-                                       GZ_LOBBY_FIELD(GZ_LOBBY_PAYOUT_SCRIPT))
+                                       GZ_LOBBY_FIELD(GZ_LOBBY_PAYOUT_SCRIPT) + GZ_LOBBY_FIELD(GZ_LOBBY_INVITE_ID))
 #define GZ_LOBBY_REC_MAX_FREEZE       (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(32u) + GZ_LOBBY_FIELD(4u) + \
                                        GZ_LOBBY_FIELD(32u) + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG))
 #define GZ_LOBBY_REC_MAX_ENDED        (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(2u) + \
@@ -112,6 +117,8 @@
 #define GZ_LOBBY_REC_MAX_WATCH_DROPPED (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(33u) + GZ_LOBBY_FIELD(8u))
 #define GZ_LOBBY_REC_MAX_PAYOUT_INDEX (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(4u) + GZ_LOBBY_FIELD(GZ_LOBBY_PAYOUT_SCRIPT) + \
                                        GZ_LOBBY_FIELD(4u))
+#define GZ_LOBBY_REC_MAX_INVITE       (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(GZ_LOBBY_INVITE_ID) + GZ_LOBBY_FIELD(8u) + \
+                                       GZ_LOBBY_FIELD(64u))
 #define GZ_LOBBY_REC_MAX              GZ_LOBBY_REC_MAX_START_SENT   /* the largest of all (asserted) */
 /* The table itself, for readers and tests: `*n` rows of (type, largest size). */
 typedef struct { uint32_t type; uint32_t max; const char *name; } gz_lobby_rec_max_t;
@@ -243,6 +250,9 @@ typedef struct {
     size_t outer_len, current_len;
     /* join */
     const uint8_t *factory_key, *bind_by_contribution, *display_name;   /* ready's records 12, 14 (K1) */
+    const uint8_t *invitation;       /* join record 9 (messages.md 6.3); NULL: absent. Any length: the host of an
+                                      * invitation-only lobby refuses one that is not 88 bytes (reason 23) */
+    size_t invitation_len;
     const uint8_t *payout_script;    /* ready's record 64 (messages.md 6.4), 34 bytes; NULL: absent */
     size_t display_name_len;
     /* ready, ready_check, start */
@@ -337,6 +347,9 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
                                                (u32), 6 script (34), 8 the index it replaces (u32; after reason 130) */
 #define GZ_REC_WATCH_DROPPED  0x00010020u   /* member: the lobby no longer followed under the watch budget, and left
                                                (journal.md; safety-rule.md C7): 4 host key, 6 time (u64 ms) */
+#define GZ_REC_INVITE_ISSUED  0x00010022u   /* host: an invitation it issued for this lobby (messages.md 6.11), saved
+                                               before anyone is given it: 4 invite_id (16), 6 expires_at (u64, Unix
+                                               seconds), 8 the host's signature (64) */
 
 /* Notification codes (GZ_ACTION_NOTIFY). Bytes: see each. 0x4c01 (close)
  * and 0x4c08 (seated) are gone: DISCONNECT and SET_SEATED replace them. */
@@ -360,6 +373,8 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
 /* Member: its signing gate is closed (composite-node.md 12.2), so it is not
  * ready: "unlock to take part". No bytes. Given once per closing. */
 #define GZ_NOTE_LOCKED     0x4c0bu
+/* Host: an invitation was issued and saved (gz_lobby_host_invite): its 88 bytes, after the save. */
+#define GZ_NOTE_INVITE     0x4c0cu
 #define GZ_CMD_SET_VALUES   1
 #define GZ_CMD_REMOVE       2
 #define GZ_CMD_CANCEL       3
@@ -369,6 +384,15 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
 #define GZ_CMD_READY        7
 #define GZ_CMD_START        8   /* host: the person's early start */
 #define GZ_CMD_CONDITIONS   9   /* member: the person's conditions changed (the copying rule) */
+#define GZ_CMD_INVITE      10   /* host: issue an invitation (not invitation-only, not open, at the bound, expired) */
+
+/* lobby_status reasons of a join refused in an invitation-only lobby (messages.md 6.3, section 10's table). */
+#define GZ_LOBBY_R_INVITE_NEEDED    16   /* the join carried no invitation */
+#define GZ_LOBBY_R_INVITE_EXPIRED   17   /* expires_at is not after the host's clock */
+#define GZ_LOBBY_R_INVITE_USED      18   /* another seat of this lobby was seated with it */
+#define GZ_LOBBY_R_INVITE_FORGED    21   /* not an invitation this lobby issued: unknown, altered, or its signature fails */
+#define GZ_LOBBY_R_INVITE_ELSEWHERE 22   /* issued by this host for another of its lobbies */
+#define GZ_LOBBY_R_INVITE_MALFORMED 23   /* record 9 is not 88 bytes */
 
 /* Host faults a member records (journal.md host_fault). */
 #define GZ_FAULT_TWO_VALUES   1      /* two current records under one version */
@@ -442,6 +466,10 @@ typedef struct {
     /* (and until the lobby's next ready check: decision K21) */
     uint16_t refused;
     uint8_t refused_stage;
+    /* Invitation-only lobby: the invitation the seat was first seated with (seat record field 24), fixed for the
+     * lobby's life, so it is spent also after the seat leaves (messages.md 6.3). */
+    uint8_t invite_id[GZ_LOBBY_INVITE_ID];
+    int has_invite;
 } gz_lobby_seat_t;
 
 typedef struct {
@@ -484,6 +512,19 @@ typedef struct {
      * deadline (review B of #55, M-2; messages.md 6.10). NULL: always. With seat_ctx. */
     int (*funds_ok)(void *ctx);
     void *seat_ctx;
+    /* INVITATIONS (messages.md 6.3, 6.11). `invitation_only` 1: every join must carry a valid, unexpired,
+     * unspent invitation this lobby issued; read at gz_lobby_host_open and saved in lobby_opened (field 12), so
+     * a restart keeps it whatever the config then says. [DEVIATION] D-invite1-2: terms.md type 38 is the
+     * specified carrier; until core/tree decodes it the host's config says it.
+     * `invite_elsewhere` (seat_ctx): 1 if another lobby of this host issued these 88 bytes
+     * (gz_lobby_host_invite_known on each); NULL: never, and such a join gets reason 21.
+     * `invite_sign` (invite_ctx): the host key's BIP 340 signature of TH("gazpacho/invite", ...)
+     * (gz_lobby_invite_hash); 1 signed. NULL: no invitation can be issued (GZ_NOTE_NO_KEY). [CRITICAL]
+     * D-invite1-1: the signer has no purpose for this tag yet; the program sets it once the owner adds one. */
+    int invitation_only;
+    int (*invite_elsewhere)(void *ctx, const uint8_t inv[GZ_LOBBY_INVITE_LEN]);
+    int (*invite_sign)(void *ctx, const uint8_t msg[32], uint8_t sig[64]);
+    void *invite_ctx;
     /* The most tree transactions its signer signs (0: no limit): terms whose target needs more do not
      * open (terms.md 7, gz_terms_policy_t.max_tree_nodes). */
     /* The name is historical: an ITEM cap since B0-2, the most group-signature items the signer
@@ -527,6 +568,10 @@ typedef struct {
     uint64_t zero_hello_window; uint32_t zero_hello_count;
     uint16_t end_reason;
     uint8_t cancel_msg[GZ_LOBBY_MAX_SAVED_MSG]; size_t cancel_len;
+    /* Invitations: whether this lobby is invitation-only (as saved), and the invitations it issued. */
+    int invite_only;
+    struct { uint8_t id[GZ_LOBBY_INVITE_ID]; uint64_t expires_at; uint8_t sig[64]; } invites[GZ_LOBBY_MAX_INVITES];
+    uint16_t n_invites;
 } gz_lobby_host_t;
 
 /* Prepare a host. Nothing is saved until gz_lobby_host_open. */
@@ -590,6 +635,27 @@ uint32_t gz_lobby_host_ready_count(const gz_lobby_host_t *h);
 gz_status_t gz_lobby_host_round_result(gz_lobby_host_t *h, int outcome, const uint8_t *failed_ckeys,
                                        size_t n_failed, gz_action_list_t *out);
 
+/* INVITATIONS (messages.md 6.11).
+ * gz_lobby_invite_hash   TH("gazpacho/invite", scope || invite_id || u64(expires_at)), what the host signs.
+ * gz_lobby_host_invite   issue one: only in an invitation-only lobby that is Open (or, with standby seats, in a
+ *                        check or Signing), below GZ_LOBBY_MAX_INVITES, with `expires_at` (Unix seconds) after
+ *                        the host's clock; otherwise GZ_NOTE_COMMAND_REFUSED (GZ_CMD_INVITE) and nothing else.
+ *                        A fresh random invite_id, signed through cfg.invite_sign (none, or it refuses:
+ *                        GZ_NOTE_NO_KEY, nothing saved), saved as invite_issued, then GZ_NOTE_INVITE with the
+ *                        88 bytes, also copied to `inv` once saved is listed (the caller shows it only after the
+ *                        save is confirmed, the runner's rule).
+ * gz_lobby_host_invite_known  1 if this lobby issued exactly these 88 bytes (id, expiry and signature).
+ * A join in an invitation-only lobby is refused, with no seat made and lobby_status seat state 7 and one of the
+ * GZ_LOBBY_R_INVITE_* reasons, unless it carries an invitation this lobby issued, unexpired, whose signature
+ * verifies under the lobby's host key, and that no other seat was seated with; such a refusal counts as an
+ * invalid join (GZ_LOBBY_BAD_JOINS on one connection closes it). An admitted invitation is saved in the batch
+ * of the seat it seats (seat field 24), before the seat is announced. An open lobby ignores record 9. */
+void gz_lobby_invite_hash(const uint8_t scope[32], const uint8_t id[GZ_LOBBY_INVITE_ID], uint64_t expires_at,
+                          uint8_t out[32]);
+gz_status_t gz_lobby_host_invite(gz_lobby_host_t *h, uint64_t expires_at, uint8_t inv[GZ_LOBBY_INVITE_LEN],
+                                 gz_action_list_t *out);
+int gz_lobby_host_invite_known(const gz_lobby_host_t *h, const uint8_t inv[GZ_LOBBY_INVITE_LEN]);
+
 /* Exposed for the model test: the choice of signers (messages.md 6.9) and
  * the start rule. `chosen` receives indices into `mins`; returns the count,
  * or -1 if fewer than `minimum` remain. */
@@ -635,6 +701,10 @@ typedef struct {
     /* Switch S-A (docs/notes/d2-open.md 10): 1, terms carrying type 40 (tree_design) are taken; 0, they are
      * refused on receipt exactly as an unknown even record. The node sets it in test builds only until B9b. */
     int accept_tree_design;
+    /* The invitation the person was given for this lobby (messages.md 6.3 record 9): sent in the join when
+     * `has_invitation`. The member does not check it: the host is the judge, and its refusal names the reason. */
+    uint8_t invitation[GZ_LOBBY_INVITE_LEN];
+    int has_invitation;
 } gz_lobby_member_config_t;
 
 typedef struct {
@@ -699,6 +769,7 @@ typedef struct {
     int heard_here;                  /* the host sent this lobby a message on this connection */
     int hello_tries;                 /* hellos asked again on this connection, unanswered */
     int retry_join;                  /* the retry timer is for a join refused for a limit */
+    uint8_t invitation[GZ_LOBBY_INVITE_LEN]; int has_invitation;   /* the config's: join record 9 */
 } gz_lobby_member_t;
 
 /* The crypto port signs with the contribution and factory keys `cfg` names.
