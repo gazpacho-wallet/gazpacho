@@ -55,6 +55,13 @@ EITHER reading reports a signing function that is not a row:
 THE GUARANTEE: this check is never weaker than the line scan of main at 67e5bf6c; additionally, in every
 function whose opening the token scan recognises, it pins the number of calls of each listed name and refuses
 any other written use of a listed name, in .h and .inc files and in wallet/vectors too.
+A ROW COVERS ITS OWN CALLS AND NO MORE (re-check d of head 0e34bfd6, H-1): the line scan files a call under the
+last heading it recognised, so a call in a function whose heading it does not recognise is filed under the
+function before it, and a row there would cover it. For every row the line scan files calls under, their
+number (line_counts: code_signers' walk and rule, counting) must equal the number of calls of SIGN_CALL's names
+the token scan finds inside that function, which the pin file holds. One more call anywhere in the lines after
+a row's heading fails, for main's rows as for new ones. Inside a row's lines a name followed by "(" in a string
+or after "//" therefore fails too (fails closed).
 It is not complete and does not claim to be: what a scan of names cannot see, and what a complete check would
 cost, is docs/notes/signing-site-scanner-design.md; the limits are listed in spec/safety-rule.md 3b.1 and the
 self-test holds each as a case named "limit-..." that passes.
@@ -74,11 +81,15 @@ self-test holds each as a case named "limit-..." that passes.
      (read as its declaration). The pin file holds, for every signing function, the number of calls of each
      signing name, so a second call in a registered function is a changed pin. Written by --write-sites; a
      changed line is a new signature: review it as one.
-     What the token scan does not recognise as a function's opening (an old-style definition, a macro or an
-     attribute between the parameter list and the body, braces that come from macros, a body whose braces are
-     split over the arms of a conditional): there it reads a call as a declaration and reports nothing. Such
-     a call is refused by the floor, where the floor reads: .c files, the names of SIGN_CALL, outside folders
-     named vectors. In a header, or for a name only SIGN_NAMES holds, it is not seen (a stated limit).
+     A brace block the token scan cannot name is refused (c_block_kind): a "{" at file scope must open a
+     function it can name, a struct, union or enum, an initialiser or extern "C". An old-style definition, a
+     macro or an attribute between the parameter list and the body, a definition passed whole to a macro: each
+     fails, with or without a signing name inside, in every file the scan cuts into tokens. No file of the tree
+     holds one. Two openings show the scan no brace and are not refused by this: braces that come from macros,
+     and a body whose braces are split over the arms of a conditional. There it reads a call as a declaration
+     and reports nothing; only the line scan can report such a call, and it reads .c files, the names of
+     SIGN_CALL, outside folders named vectors, a line that does not begin with "/*", a name and its "(" on one
+     line. Outside that (a header, wallet/vectors, a name only SIGN_NAMES holds) it is not seen: a stated limit.
      Number 8 is left to the journal-site check of pull request #388; 10 is not used.
  11. 3b.2's table of what stands before each automatic signature is true of the code:
      its rows are the automatic (site, family) pairs of 3b.1; in each function a row
@@ -150,6 +161,8 @@ C_TRIGRAPH = re.compile(r"\?\?[=/'()!<>-]")
 # self-test holds its text to this hash. MAIN_CASES are the 16 cases of main's own self-test at that commit.
 FLOOR_OF = "67e5bf6c"
 FLOOR_SHA256 = "d081640a95a7ef69adc58151f3664555a22cd11ed66f6b269bfc4963e9181088"
+# the token scan's list of names, held the same way: a name taken out is a changed hash (re-check d, L-2)
+NAMES_SHA256 = "507d7dfe0754684e4bf1672fa3e192ca7041a90dba081a9605ff2db55407fb06"
 MAIN_CASES = ("header-state", "header-row-dropped", "header-map-row", "spec-state", "spec-label", "spec-rule",
               "map-row-added", "map-row-missing", "map-holder-host", "site-row-dropped", "site-family-planned",
               "site-unregistered", "main-new-signing-function", "main-site-label-missing", "main-label-planned",
@@ -312,6 +325,57 @@ def floor_unlisted(src, listed):
     return sorted(src["line"] - listed, key=lambda x: (x[0], x[1] or ""))
 
 
+def line_counts(root):
+    """{(file, function): n}: how many signing calls the line scan files under each function. The same walk, the
+    same two patterns and the same rule for a line as code_signers, which stays as main wrote it (the floor is
+    not edited); this one counts where that one notes. Its keys are code_signers' result, and the check fails
+    if they ever differ (line_walks_differ)."""
+    count = {}
+    for d in SIGN_DIRS:
+        for dp, dn, fn in os.walk(os.path.join(root, d)):
+            dn[:] = [x for x in dn if x not in SIGN_SKIP and not x.startswith(("build", "."))]
+            for f in fn:
+                if not f.endswith(".c"):
+                    continue
+                p = os.path.join(dp, f)
+                cur = None
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        m = FUNC_DEF.match(line)
+                        if m:
+                            cur = m.group(1)
+                        for c in SIGN_CALL.finditer(line):
+                            if c.group(1) != cur and not line.lstrip().startswith("/*"):
+                                key = (os.path.relpath(p, root).replace(os.sep, "/"), cur)
+                                count[key] = count.get(key, 0) + 1
+    return count
+
+
+def line_walks_differ(found, count):
+    """The finding when line_counts and code_signers, run on the same folder, do not name the same functions."""
+    if set(count) != set(found):
+        return ["the count of the line scan (line_counts) and the line scan (code_signers) differ on %s: they are "
+                "one walk and one rule, written twice" % ", ".join("%s %s" % x for x in sorted(
+                    set(count) ^ set(found), key=lambda x: (x[0], x[1] or "")))]
+    return []
+
+
+def floor_overfull(src, listed):
+    """A row does not cover more than its own calls (re-check d of head 0e34bfd6, H-1). The line scan files a call
+    under the last heading it recognised, so a call in a function whose heading it does not recognise is counted
+    under the function before it. For every row the line scan files calls under, their number must be the
+    number of calls of the floor's names that the token scan finds inside that function (which the pin file
+    holds): [(file, function, filed by the line scan, found inside by the token scan)] where they differ."""
+    out = []
+    for f, fn in sorted(listed):
+        n = src["linen"].get((f, fn), 0)
+        node = src["scan"].get(f, ({}, []))[0].get(fn, {"call": {}})
+        inside = sum(c for name, c in node["call"].items() if SIGN_CALL.match(name + "("))
+        if n and n != inside:
+            out.append((f, fn, n, inside))
+    return out
+
+
 def floor_source():
     """The text of the line scan: its folders, its two patterns and code_signers, as they stand in this file."""
     return "\n".join([repr(SIGN_DIRS), repr(SIGN_SKIP), SIGN_CALL.pattern, FUNC_DEF.pattern,
@@ -327,6 +391,11 @@ def check_sites(src, hdr, errs):
     # the line scan of main (code_signers, the floor: src["line"]) and the token scan of check 9 (src["signers"])
     for f, fn in floor_unlisted(src, listed):
         errs.append("%s %s signs and is not a row of 3b.1's signing sites" % (f, fn))
+    errs.extend(src["linediff"])
+    for f, fn, n, inside in floor_overfull(src, listed):
+        errs.append("%s %s: the line scan files %d signing calls under this row and the token scan finds %d inside "
+                    "the function: a call that is not the row's own stands in the lines after its heading (in a "
+                    "function neither scan can name, or on lines one scan does not read)" % (f, fn, n, inside))
     for f, fn in sorted(src["signers"] - listed - src["line"]):
         errs.append("%s %s signs and is not a row of 3b.1's signing sites" % (f, fn))
     for f, fn in sorted(listed - src["signers"] - src["line"]):
@@ -382,6 +451,25 @@ def c_func_name(stmt):
         if v in ("(", "["):
             d += 1
         elif v in (")", "]"):
+            d -= 1
+    return None
+
+
+def c_block_kind(stmt):
+    """What a "{" at file scope opens when it is not a function's body (c_func_name) and not `extern "C"`, from
+    the file-scope tokens `stmt` before it: "type" (the tokens end in struct, union or enum, or in one of them
+    and a tag), "init" (an "=" stands outside every bracket and brace: an initialiser), or None: a block the
+    scan cannot name, which is refused."""
+    if stmt and (stmt[-1][1] in ("struct", "union", "enum") or
+                 (len(stmt) > 1 and stmt[-1][0] == "id" and stmt[-2][1] in ("struct", "union", "enum"))):
+        return "type"
+    d = 0
+    for k, v in stmt:
+        if v == "=" and d == 0:
+            return "init"
+        if v in ("(", "[", "{"):
+            d += 1
+        elif v in (")", "]", "}"):
             d -= 1
     return None
 
@@ -476,6 +564,11 @@ def scan_file(path, text):
                         depth += 1
                         stmt = []
                         continue
+                    if c_block_kind(stmt) is None:
+                        errs.append("%s: a brace block at file scope after \"%s\" is not a function the scan can "
+                                    "name, a struct, union or enum, an initialiser or extern \"C\": refused, "
+                                    "because a signing call inside it would not be read as one"
+                                    % (path, " ".join(x[1] for x in stmt[-6:])))
                 depth += 1
             elif v == "}":
                 depth -= 1
@@ -678,6 +771,8 @@ def check_guards(src, hdr, sites, errs):
 def load_scan(src, root, rd):
     """Check 9's reading of the code, beside the scan of lines (code_signers, src["line"]) for D."""
     src["line"] = src["signers"]         # the floor: main's scan of lines, as load made it (code_signers(root))
+    src["linen"] = line_counts(root)     # the same lines, counted per function
+    src["linediff"] = line_walks_differ(src["line"], src["linen"])
     src["scan"] = scan_tree(root, guard_files(src["spec"]))
     src["signers"] = scan_signers(src["scan"])
     src["pins"] = rd(PINS) if os.path.isfile(os.path.join(root, PINS)) else ""
@@ -699,7 +794,11 @@ def with_files(base, files):
         s = dict(base)
         s["scan"] = dict((k, v) for k, v in base["scan"].items() if k not in files)
         s["scan"].update(scan_tree(tmp, guard_files(base["spec"])))
-        s["line"] = set(x for x in base["line"] if x[0] not in files) | code_signers(tmp)
+        found = code_signers(tmp)
+        s["line"] = set(x for x in base["line"] if x[0] not in files) | found
+        s["linen"] = dict((k, v) for k, v in base["linen"].items() if k[0] not in files)
+        s["linen"].update(line_counts(tmp))
+        s["linediff"] = base["linediff"] + line_walks_differ(found, line_counts(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     s["signers"] = scan_signers(s["scan"])
@@ -736,9 +835,11 @@ def scan_faults(base, root, faults, fault, run):
                               % ("the stated limit" if name.startswith("limit-") else "control", name, errs[0])
                               + ("; the scan is stricter than 3b.1's list of what it does not show: correct the "
                                  "list and this case" if name.startswith("limit-") else ""))
-        elif not [e for e in errs if want in e]:
-            faults.append("selftest: probe %s was not refused for its reason (\"%s\"): %s"
-                          % (name, want, errs[0] if errs else "it passed"))
+        else:
+            for w in (want,) if isinstance(want, str) else want:
+                if not [e for e in errs if w in e]:
+                    faults.append("selftest: probe %s was not refused for its reason (\"%s\"): %s"
+                                  % (name, w, errs[0] if errs else "it passed"))
 
     def after(more):
         return text.replace(CALL, CALL + "\n" + more, 1)
@@ -773,8 +874,12 @@ def scan_faults(base, root, faults, fault, run):
                                        "    }\n    return 0;\n}\n"), "the arms of a conditional")
     probe("brace-unclosed", func("{\n    return 0;\n"), "do not close")
     # controls: a name in a string, in a comment or after . or -> is no call; the tree as it is passes
-    probe("control-string-comment", after("    (void)\"secp256k1_schnorrsig_sign32(\"; /* secp256k1_schnorrsig_sign32( */"
-                                          " // sign32(\n    (void)k->sign32; (void)'\"';"), None)
+    probe("control-string-comment", after("    (void)\"secp256k1_schnorrsig_sign32\"; (void)\"sign32\"; // sign32\n"
+                                          "    /* secp256k1_schnorrsig_sign32( */\n    (void)k->sign32; (void)'\"';"), None)
+    # ... but inside a row's lines a name followed by "(" in a string or after "//" is a call to the line scan,
+    # and the row's count no longer agrees (re-check d, H-1's rule; fails closed; D-axsplit-14)
+    probe("row-name-in-string-or-comment", after("    (void)\"secp256k1_schnorrsig_sign32(\"; // sign32(\n    // sign32("),
+          "signer/tower.c gz_sg_tw_sign: the line scan files 4 signing calls under this row and the token scan finds 1")
     # any use of a signing name other than a direct call
     probe("addr-assigned", func("{\n    int (*f)(void) = (int (*)(void))secp256k1_schnorrsig_sign32;\n    return f();\n}\n"), OTHER)
     probe("addr-parenthesised", func("{\n    return (secp256k1_schnorrsig_sign32)(c, s, s, kp, 0);\n}\n"), OTHER)
@@ -876,10 +981,105 @@ def scan_faults(base, root, faults, fault, run):
           more={NEW: "int ax_probe(void *k, const unsigned char *d, unsigned char *sig)\n{\n"
                      "    return gz_sg_tw_sign(k, d, sig);\n}\n"})
     probe("limit-a-L2-K16-loop-round-the-pinned-call", text.replace(CALL, "    for (int ax_i = 0; ax_i < 2; ax_i++)\n    " + CALL, 1), None)
-    # H-1's forms where main's scan of lines does not read either (a header): not weaker than main, and not seen
-    probe("limit-H1-unread-body-in-a-header", text, None,
+    # Re-checks c and d of head 0e34bfd6. d's H-1: a row must not cover a call that is not its own. The
+    # reviewer's probe (a function neither scan can name) directly after the body of each of the five new rows'
+    # functions and of two rows main already had. In the .c files the line scan reads, the row's count refuses
+    # it ("OVER"), and so does the brace rule ("BLOCK"); wallet/vectors is not read by the line scan (as on
+    # main), so there the brace rule alone refuses it.
+    OVER = "%s %s: the line scan files %d signing calls under this row and the token scan finds %d inside"
+    BLOCK = "%s: a brace block at file scope after"
+    D12 = "\n#define AX_NOTE\nstatic int\nax_n12(void *c, unsigned char *s, void *kp) AX_NOTE\n{\n" + RET + "}\n"
+    D13 = ("\nint\nax_n13(c, s, kp)\n    void *c; unsigned char *s; void *kp;\n"
+           "{ return secp256k1_schnorrsig_sign32(c, s, s, kp, 0); }\n")
+    BEGIN_END = ("\n#define AX_BEGIN {\n#define AX_END }\nstatic int\nax_n12(void *c, unsigned char *s, void *kp)\n"
+                 "AX_BEGIN\n" + RET + "AX_END\n")
+
+    def text_of(f):
+        if f in base["sitefiles"]:
+            return base["sitefiles"][f]
+        with open(os.path.join(root, f), encoding="utf-8") as fh:
+            return fh.read()
+
+    def behind(f, fn, more):
+        """f's text with `more` placed directly after the body of fn (None when fn's heading or end is not found)."""
+        t = text_of(f)
+        m = re.search(r"^[A-Za-z_][^\n;]*\b%s\(" % fn, t, re.M)
+        end = t.find("\n}\n", m.start()) if m else -1
+        return None if end < 0 else t[:end + 3] + more + t[end + 3:]
+
+    def probe_behind(name, f, fn, more, want):
+        new_text = behind(f, fn, more)
+        if new_text is None:
+            faults.append("selftest: probe %s cannot be made (%s %s not found)" % (name, f, fn))
+        else:
+            probe(name, new_text, want, f=f)
+
+    for f, fn, n, new in (("signer/chan_sign.c", "ch_nonce", 0, True), ("signer/chan_pay.c", "gz_sg_ch_invoice", 0, True),
+                          ("program/sweep.c", "sweep_round", 0, True), ("signer/tower.c", "gz_sg_tw_sign", 1, False),
+                          ("signer/round.c", "gz_sg_partial", 1, False)):
+        tag = "d-H1-%s-row-%s" % ("new" if new else "old", fn)
+        probe_behind(tag + "-macro-after-declarator", f, fn, D12, (OVER % (f, fn, n + 1, n), BLOCK % f))
+        probe_behind(tag + "-old-style", f, fn, D13, (OVER % (f, fn, n + 1, n), BLOCK % f))
+        # the same where the brace rule sees no brace (the braces come from macros): the row's count alone
+        probe_behind(tag + "-braces-from-macros", f, fn, BEGIN_END, OVER % (f, fn, n + 1, n))
+    V = "wallet/vectors/official_vectors.c"
+    for fn in ("one_bip340", "one_bip341_keypath"):
+        probe_behind("d-H1-new-row-%s-macro-after-declarator" % fn, V, fn, D12, BLOCK % V)
+        probe_behind("d-H1-new-row-%s-old-style" % fn, V, fn, D13, BLOCK % V)
+        # no line scan there and no brace to see: not refused, with the row or without it (main passes it too)
+        probe_behind("limit-vectors-row-%s-braces-from-macros" % fn, V, fn, BEGIN_END, None)
+    # d's controls: a plain new function after ch_nonce is no row; a second primitive call inside it is a pin
+    probe_behind("d-H1-control-plain-function-after-row", "signer/chan_sign.c", "ch_nonce",
+                 "\nstatic int ax_probe(void *c, unsigned char *s, void *kp)\n{\n" + RET + "}\n",
+                 "signer/chan_sign.c ax_probe signs and is not a row")
+    # c's list (N2, N3b, N7b, N8, N9, N10, N13): an unread opening after a row, in a new file, with the call on a
+    # line that begins with a comment, with the name and its "(" on two lines, with only an address use inside
+    probe_behind("c-N2-old-style-declarations-on-the-heading-line", T, "gz_sg_tw_sign",
+                 "\nint ax_n2(c, s, kp) void *c; unsigned char *s; void *kp;\n{\n" + RET + "}\n",
+                 (OVER % (T, "gz_sg_tw_sign", 2, 1), BLOCK % T))
+    probe_behind("c-N3b-definition-inside-a-macro-call", T, "gz_sg_tw_sign",
+                 "\n#define AX_TRY(head, body) head body\nAX_TRY(int ax_n3(void *c, unsigned char *s, void *kp),\n{\n"
+                 + RET + "})\n", (OVER % (T, "gz_sg_tw_sign", 2, 1), BLOCK % T))
+    probe_behind("c-N7b-address-use-in-an-unread-body-before-a-function", T, "gz_sg_tw_sign",
+                 "\n#define AX_NOTE\nint ax_n7(void *c, unsigned char *s, void *kp) AX_NOTE\n{\n    return _Generic((s), "
+                 "default: secp256k1_schnorrsig_sign32)(c, s, s, kp, 0);\n}\n", BLOCK % T)
+    probe_behind("c-N8-indented-heading-and-macro", T, "gz_sg_tw_sign",
+                 "\n#define AX_NOTE\n int ax_n8(void *c, unsigned char *s, void *kp) AX_NOTE\n{\n" + RET + "}\n",
+                 (OVER % (T, "gz_sg_tw_sign", 2, 1), BLOCK % T))
+    probe("c-N9-call-on-a-line-that-begins-with-a-comment", INC + "\n#define AX_NOTE\nint ax_n9(void *c, unsigned char *s, "
+          "void *kp) AX_NOTE\n{\n/**/ return secp256k1_schnorrsig_sign32(c, s, s, kp, 0);\n}\n", BLOCK % NEW, f=NEW)
+    probe("c-N10-name-and-parenthesis-on-two-lines", INC + "\n#define AX_NOTE\nint ax_n10(void *c, unsigned char *s, "
+          "void *kp) AX_NOTE\n{\n    return secp256k1_schnorrsig_sign32\n        (c, s, s, kp, 0);\n}\n", BLOCK % NEW, f=NEW)
+    # The brace rule itself (D-axsplit-15): a "{" at file scope that opens no function the scan can name, no
+    # struct, union or enum, no initialiser and no extern "C" is refused, with or without a signing name inside
+    probe("brace-unread-body-in-a-header", text, BLOCK % "signer/ax_probe.h",
           more={"signer/ax_probe.h": INC + "\n#define AX_NOTE\nstatic inline int ax_probe(void *c, unsigned char *s, "
                                      "void *kp) AX_NOTE\n{\n" + RET + "}\n"})
+    probe("brace-unread-body-without-a-signing-name", text + "\n#define AX_NOTE\nint ax_first(void *c) AX_NOTE\n{\n"
+          "    return c != 0;\n}\n", BLOCK % T)
+    probe("brace-function-after-an-enum-with-values", text + "\nenum { AX_A = 1 } ax_first(void *c)\n{\n"
+          "    return c != 0;\n}\n", BLOCK % T)
+    probe("brace-bare-block", text + "\n{\n    int ax_x;\n}\n", BLOCK % T)
+    probe("brace-attribute-after-declarator", text + "\nint ax_first(void *c) [[]]\n{\n    return c != 0;\n}\n", BLOCK % T)
+    probe("control-brace-types-and-initialisers", text + "\nstruct ax_s { int a; };\ntypedef union { int a; char b; } ax_u;\n"
+          "enum ax_e { AX_A = 1, AX_B };\ntypedef enum { AX_C, AX_D } ax_f;\n"
+          "static const struct { int a; int b[2]; } ax_tab[] = { { 1, { 2, 3 } }, { 4, { 5, 6 } } };\n"
+          "static const int ax_arr[2] = { 1, 2 };\nstatic struct ax_s ax_v = { .a = 1 };\n"
+          "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint ax_decl(void);\n#ifdef __cplusplus\n}\n#endif\n"
+          "static int (*ax_ptr(void))(void)\n{\n    return 0;\n}\n", None)
+    # What stays a limit, held as it is. Where the brace rule sees no brace (braces that come from macros, a
+    # body split over the arms of a conditional) only the line scan can refuse the call: not in a header ...
+    probe("limit-braces-from-macros-in-a-header", text, None,
+          more={"signer/ax_probe.h": INC + "\n#define AX_BEGIN {\n#define AX_END }\nstatic inline int ax_probe(void *c, "
+                                     "unsigned char *s, void *kp)\nAX_BEGIN\n" + RET + "AX_END\n"})
+    # ... and not in any file when, besides, the call's line begins with a comment (the line scan does not read
+    # such a line; the token scan reads the call as the name's declaration). main passes it too.
+    probe("limit-braces-from-macros-and-comment-line", "#define AX_BEGIN {\n#define AX_END }\n" + INC + HEAD
+          + "AX_BEGIN\n/**/ " + RET.strip() + "\nAX_END\n", None, f=NEW)
+    # ... and not after a row whose own call the line scan has stopped counting (its name and "(" moved onto two
+    # lines in the same change): the row's count is again equal. main passes it too (two edits, both in the diff).
+    two = behind(T, "gz_sg_tw_sign", BEGIN_END)
+    probe("limit-row-count-two-edits", (two or "").replace(CALL, CALL.replace("sign32(", "sign32\n        (")), None)
     # the pins
     fault("pin-count", "pins", "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t3",
           "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t2")
@@ -1063,6 +1263,17 @@ def selftest(root):
     if hashlib.sha256(floor_source().encode("utf-8")).hexdigest() != FLOOR_SHA256:
         faults.append("selftest: the line scan (code_signers, SIGN_CALL, FUNC_DEF, SIGN_DIRS, SIGN_SKIP) is not main's "
                       "at %s: it is the floor and is not edited" % FLOOR_OF)
+    if (SIGN_CALL.flags, FUNC_DEF.flags) != (re.compile("x").flags, re.compile("x").flags):
+        faults.append("selftest: SIGN_CALL or FUNC_DEF is compiled with a flag: the line scan is main's and has none")
+    if hashlib.sha256(" ".join(sorted(SIGN_NAMES)).encode("utf-8")).hexdigest() != NAMES_SHA256:
+        faults.append("selftest: SIGN_NAMES is not the list NAMES_SHA256 holds: a name was added or taken out; a "
+                      "name taken out is a signing function no longer looked for")
+    s = dict(base)
+    s["linediff"] = ["the count of the line scan (line_counts) and the line scan (code_signers) differ on x y"]
+    if s["linediff"][0] not in run("line-walks-differ", s):
+        faults.append("selftest: a difference between line_counts and code_signers was not reported")
+    if base["linediff"] or set(base["linen"]) != base["line"]:
+        faults.append("selftest: line_counts and code_signers do not name the same functions on this tree")
     if not base["line"] or not base["line"] <= base["signers"]:
         faults.append("selftest: main's line scan finds %d signing functions, not all found by the token scan"
                       % len(base["line"]))
@@ -1079,6 +1290,19 @@ def selftest(root):
     fault("site-row-dropped", "spec", "| `signer/round.c` `gz_sg_partial` |", "| `signer/round.c` `gz_sg_partial_x` |")
     fault("site-family-planned", "spec", "| `signer/round.c` `gz_sg_partial` |", "| `signer/round.c` `gz_sg_partial` | AX-7 |")
     fault("site-unregistered", "spec", "| AX-11, AX-17 |", "| — |")
+    # a row that makes no signature is refused for that reason (re-checks of 0e34bfd6, c L-3, d L-3)
+    row = "| `signer/round.c` `gz_sg_partial` |"
+    s = dict(base)
+    s["spec"] = base["spec"].replace(row, "| `signer/round.c` `gz_sg_round_free` | nothing | both | — | no: nothing | — |\n" + row, 1)
+    if "3b.1 lists signer/round.c gz_sg_round_free, which makes no signature in the code" not in run("site-row-signs-nothing", s):
+        faults.append("selftest: a row for a function that makes no signature was not refused for that reason")
+    # every listed name, one by one: a plain new function that calls it is a signing function (d L-2)
+    names = sorted(SIGN_NAMES) + ["factory_sign_ax"]
+    errs = run("every-listed-name", with_file(base, "core/node/ax_new.c", "".join(
+        "int ax_name_%d(void *c)\n{\n    return %s(c);\n}\n" % (i, n) for i, n in enumerate(names))))
+    for i, n in enumerate(names):
+        if "core/node/ax_new.c ax_name_%d signs and is not a row of 3b.1's signing sites" % i not in errs:
+            faults.append("selftest: a new function that calls %s was not reported" % n)
     scan_faults(base, root, faults, fault, run)    # checks 9 and 11, and the floor
     meta_main_cases(base, faults, run, ran)
     s = dict(base)
