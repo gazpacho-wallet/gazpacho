@@ -1023,6 +1023,10 @@ def read_links(build):
     """(programs, archives) from every link.txt: {output: (own objects, archives)}, {archive: members}."""
     programs, archives = {}, {}
     for dp, dn, fn in os.walk(build):
+        # a folder below the build with its own CMakeCache.txt is another build, made by a test while it runs
+        # (the oracle's bypass check builds one from copied sources): its programs are not this build's, and
+        # reading them would make the result depend on which tests ran before this one
+        dn[:] = [d for d in dn if not os.path.isfile(os.path.join(dp, d, "CMakeCache.txt"))]
         if "link.txt" not in fn or os.path.basename(os.path.dirname(dp)) != "CMakeFiles":
             continue
         base = os.path.dirname(os.path.dirname(dp))
