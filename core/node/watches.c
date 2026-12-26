@@ -126,7 +126,8 @@ uint16_t gz_watch_mask(const gz_node_t *c, const gz_chain_event_t *ev)
     if (ev->kind == GZ_CHAIN_TX_CONFIRMED || ev->kind == GZ_CHAIN_TX_UNCONFIRMED) {
         memcpy(key, ev->txid, 32);
         i = find(c, 1, key);
-    } else if (ev->kind == GZ_CHAIN_OUTPOINT_SPENT || ev->kind == GZ_CHAIN_OUTPOINT_UNSPENT) {
+    } else if (ev->kind == GZ_CHAIN_OUTPOINT_SPENT || ev->kind == GZ_CHAIN_OUTPOINT_UNSPENT ||
+               ev->kind == GZ_CHAIN_SPEND_ONE_SOURCE) {
         memcpy(key, ev->outpoint.txid, 32);
         gz_put_u32(key + 32, ev->outpoint.vout);
         i = find(c, 0, key);
