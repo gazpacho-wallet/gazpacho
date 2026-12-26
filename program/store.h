@@ -64,6 +64,9 @@
 #include <stdint.h>
 
 #include "gazpacho/action.h"
+#ifdef GZP_TEST_BUILD
+#include "journal.h"
+#endif
 
 typedef struct {
     gz_batch_id_t id;
@@ -163,6 +166,12 @@ void gzp_store_test_kill_at(unsigned n);
 void gzp_store_test_tick(const char *what);
 /* DG-T6a, DG-T6b: the journal table's syncs so far and their time (us). */
 void gzp_store_test_sync_time(uint64_t *syncs, uint64_t *us);
+/* DG-T6a's instruction count (tests/program/test_off_icount.c): `traced` becomes the journal's traced
+ * table (the forwarders every journal call of the program goes through, B18) over `inner` in place of the
+ * operating system's (the journal tests' file system in memory): the counted append runs the program's own
+ * forwarders and hooks, with no system call. One process, one table: the program's own store is not
+ * opened in that test. */
+void gzp_store_test_traced_os(gz_journal_os_t *traced, const gz_journal_os_t *inner);
 /* --test-power-cut-at K (program/store_powercut.c): the kill at K first puts
  * the folder back to what a disk keeps: each file's data as of its last
  * fsync, the folder's names as of its last folder sync. The hooks are called

@@ -42,6 +42,7 @@
 #include "executor.h"
 #include "diag_chain.h"
 #include "diag_exec.h"
+#include "executor_step.h"
 #include "diag_file.h"
 #include "diag_wallet.h"
 #include "test_work.h"
@@ -1030,7 +1031,7 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
 #ifdef GZP_TEST_BUILD
     uint64_t ov_t0 = gzp_test_ns(); /* DG-T6: the step with its hooks */
 #endif
-    gzpd_step_begin(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
+    gzp_exec_step_open(&ex->dg, ev); /* B1: the one caller of gz_node_handle */
     st = gz_node_handle(ex->node, ev, &ex->list);
     ex->delivered++;
 #ifdef GZP_TEST_BUILD
@@ -1052,7 +1053,7 @@ static void deliver(gzp_exec_t *ex, const gz_event_t *ev)
         }
     }
 #endif
-    gzpd_step_end(&ex->dg, st, &ex->list, gate, (unsigned)(st != GZ_OK ? gz_node_error_area(ex->node) : 0));
+    gzp_exec_step_close(&ex->dg, ex->node, st, &ex->list, gate);
 #ifdef GZP_TEST_BUILD
     {
         uint64_t dt = gzp_test_ns() - ov_t0;

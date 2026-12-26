@@ -167,7 +167,10 @@ endif()
 # +-2080, +-3120 and 0, twice) and the larger pad falls on each build in three
 # pairings of eight: an effect that tracks the pad's size cancels instead of
 # landing on one side (rev416a M2). Every process logs where its shared code
-# sits (diag-layout), and the test checks the rotation.
+# sits (diag-layout), and the test checks the rotation. The report draws one
+# of the eight pairs a round, each pair once in every eight rounds, in an
+# order drawn from a seed it prints (D-offcost-21 merged with D-offreg-8:
+# D-offm1-5).
 set(GZP_LAYOUT_TEST "")
 set(GZP_LAYOUT_DIAGOUT "")
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
@@ -240,9 +243,13 @@ endforeach()
 # single-process run of the ping workload (test_off_icount.c), the test build
 # against the build with every hook compiled out. Its controls, OFF side only:
 # a loop in the step hook's OFF path (cost), a helper called before its test
-# of the mode (helper), a loop at gzd_begin's entry (begin, a link-time
-# wrapper), and the same OFF driver with 1040 bytes of code linked before the
-# rest (pad: must count exactly the same).
+# of the mode (helper, on one step in 64), a loop at gzd_begin's entry
+# (begin, a link-time wrapper), the hooks around the step's per-hook ceilings
+# (submit: the driver linked with its own copy of diag_exec.c, where
+# gzpd_submit_begin clears passed[] with the mode off again; the archive's
+# diag_exec.o is then never pulled in), and the same OFF driver with 1040
+# bytes of code linked before the rest (pad: must count exactly the same). The journal append is counted on
+# the journal tests' file system in memory (gazpacho_journal_testfs).
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
   set(GZP_ICOUNT_SRC ${CMAKE_SOURCE_DIR}/tests/program/test_off_icount.c)
   set(GZP_PAD 1040)
@@ -261,8 +268,13 @@ if(GZ_DIAG_COMPILED_OUT_VARIANT)
   target_compile_definitions(test_program_off_icount_helper PRIVATE OFFICOUNT_PLANT_HELPER=1)
   target_compile_definitions(test_program_off_icount_begin PRIVATE OFFICOUNT_PLANT_BEGIN=1)
   target_link_options(test_program_off_icount_begin PRIVATE -Wl,--wrap=gzd_begin)
-  foreach(t off_icount off_icount_diagout off_icount_pad off_icount_cost off_icount_helper off_icount_begin)
+  add_executable(test_program_off_icount_submit ${GZP_ICOUNT_SRC} ${CMAKE_SOURCE_DIR}/tests/program/off_icount_submit.c)
+  target_link_libraries(test_program_off_icount_submit PRIVATE gazpacho_program_test)
+  foreach(t off_icount off_icount_diagout off_icount_pad off_icount_cost off_icount_helper off_icount_begin
+          off_icount_submit)
     target_compile_options(test_program_${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+    target_link_libraries(test_program_${t} PRIVATE gazpacho_journal_testfs)
+    target_include_directories(test_program_${t} PRIVATE ${CMAKE_SOURCE_DIR}/tests/journal)
   endforeach()
 endif()
 
@@ -273,31 +285,67 @@ endif()
 # the build type, with no sanitizer, coverage or stack-protector code and the
 # frame pointer omitted (the sanitizer builds keep it, and with it gcc lays a
 # loop out with more back edges), so what is read is the code a release build
-# runs, in every CI job alike.
+# runs, in every CI job alike. No jump tables: a switch becomes compares the
+# check can follow (never cheaper than the table a release build has).
 set(GZP_OFFPATH_FLAGS -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs -fno-test-coverage
-    -U_FORTIFY_SOURCE -fcf-protection=none -fomit-frame-pointer -g0 -w)
-add_library(gazpacho_offpath OBJECT diag_exec.c diag_wallet.c diag_chain.c diag_net.c diag_file.c diag_prog.c diag.c
-            ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
-target_include_directories(gazpacho_offpath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(gazpacho_offpath PRIVATE gazpacho_node gazpacho_net gazpacho_wallet_keys gazpacho_chain
-                      gazpacho_journal gazpacho_storage_crypto gazpacho_api gazpacho_tree_import gazpacho_wallet_tx
-                      gazpacho_funding gazpacho_signer OpenSSL::Crypto)
+    -U_FORTIFY_SOURCE -fcf-protection=none -fomit-frame-pointer -fno-jump-tables -g0 -w)
+set(GZP_OFFPATH_DEPS gazpacho_node gazpacho_net gazpacho_wallet_keys gazpacho_chain gazpacho_journal
+    gazpacho_storage_crypto gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer
+    OpenSSL::Crypto)
 if(TARGET gazpacho_chain_curl)
-  target_link_libraries(gazpacho_offpath PRIVATE gazpacho_chain_curl)
+  list(APPEND GZP_OFFPATH_DEPS gazpacho_chain_curl)
 endif()
-add_dependencies(gazpacho_offpath gzp_build_commit)
-target_compile_definitions(gazpacho_offpath PRIVATE GZP_DIAG_OFFPATH=1 GZ_DIAG_DEFAULT_ON=1)
-target_compile_options(gazpacho_offpath PRIVATE ${GZP_OFFPATH_FLAGS})
+set(GZP_OFFPATH_SOURCES diag_exec.c diag_wallet.c diag_chain.c diag_net.c diag_file.c diag_prog.c diag.c)
+# gzp_offpath_lib(NAME DEFINITIONS SOURCES...): one set of the check's objects.
+function(gzp_offpath_lib name defs)
+  add_library(${name} OBJECT ${ARGN})
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}
+                             ${CMAKE_SOURCE_DIR}/tests/program)
+  target_link_libraries(${name} PRIVATE ${GZP_OFFPATH_DEPS})
+  add_dependencies(${name} gzp_build_commit)
+  target_compile_definitions(${name} PRIVATE ${defs} GZ_DIAG_DEFAULT_ON=1)
+  target_compile_options(${name} PRIVATE ${GZP_OFFPATH_FLAGS})
+endfunction()
+# The model: the mode OFF a constant, every inline hook a function of its own.
+gzp_offpath_lib(gazpacho_offpath GZP_DIAG_OFFPATH=1 ${GZP_OFFPATH_SOURCES}
+                ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
+# The real mode check: diag.c's gzd_begin and diag.h's gzd_on as every build
+# compiles them (the model replaces both), read by the check whole.
+gzp_offpath_lib(gazpacho_offpath_real "" diag.c ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+# The reference: the same sources compiled out (GZP_DIAG_OUT), for the hooks
+# that run in both builds (GZD_HOOK_SCOPE): what OFF adds is measured.
+gzp_offpath_lib(gazpacho_offpath_out GZP_DIAG_OUT=1 ${GZP_OFFPATH_SOURCES}
+                ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
 # Its negative test: the probe again with work placed in gzpd_step_end (the
 # reviewer's CPU loop on one step in 64; straight-line work on every step; a
-# clock read on every step).
-foreach(neg loop line clock)
-  add_library(gazpacho_offpath_${neg} OBJECT ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_${neg}.c)
-  target_include_directories(gazpacho_offpath_${neg} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/program)
-  target_link_libraries(gazpacho_offpath_${neg} PRIVATE gazpacho_node gazpacho_net gazpacho_chain gazpacho_api
-                        gazpacho_funding gazpacho_storage_crypto gazpacho_signer OpenSSL::Crypto)
-  target_compile_definitions(gazpacho_offpath_${neg} PRIVATE GZP_DIAG_OFFPATH=1)
-  target_compile_options(gazpacho_offpath_${neg} PRIVATE ${GZP_OFFPATH_FLAGS})
+# clock read on every step; a call to an unlisted function; a loop in an
+# out-of-line helper), and the real mode check with work planted in it (the
+# reviewers' loop in gzd_begin, a system call in gzd_begin, a loop in gzd_on;
+# offpath_plant.cmake, from copies of the real sources).
+foreach(neg loop line clock call helper)
+  gzp_offpath_lib(gazpacho_offpath_${neg} GZP_DIAG_OFFPATH=1 ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_${neg}.c)
+endforeach()
+foreach(plant begin_loop begin_syscall on_loop)
+  set(dir ${CMAKE_CURRENT_BINARY_DIR}/offpath_plant/${plant})
+  if(plant STREQUAL "on_loop")
+    set(in ${CMAKE_CURRENT_SOURCE_DIR}/diag.h)
+    set(planted ${dir}/diag.h)
+    set(srcs diag.c ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+  else()
+    set(in ${CMAKE_CURRENT_SOURCE_DIR}/diag.c)
+    set(planted ${dir}/diag.c)
+    set(srcs ${planted} ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+  endif()
+  add_custom_command(OUTPUT ${planted}
+    COMMAND ${CMAKE_COMMAND} -DIN=${in} -DOUT=${planted} -DWHAT=${plant}
+            -P ${CMAKE_SOURCE_DIR}/tests/program/offpath_plant.cmake
+    DEPENDS ${in} ${CMAKE_SOURCE_DIR}/tests/program/offpath_plant.cmake VERBATIM)
+  gzp_offpath_lib(gazpacho_offpath_${plant} "" ${srcs})
+  target_include_directories(gazpacho_offpath_${plant} BEFORE PRIVATE ${dir})
+  if(plant STREQUAL "on_loop")
+    target_sources(gazpacho_offpath_${plant} PRIVATE ${planted})
+    set_source_files_properties(${planted} PROPERTIES HEADER_FILE_ONLY TRUE)
+  endif()
 endforeach()
 # main.c's own calls into the hook surface (the symbol table's boundary).
 add_library(gazpacho_main_obj OBJECT main.c)
@@ -345,6 +393,9 @@ gz_add_test(program_diag_wallet ${CMAKE_SOURCE_DIR}/tests/program/test_diag_wall
 gz_add_test(program_diag_chain_early ${CMAKE_SOURCE_DIR}/tests/program/test_diag_chain_early.c gazpacho_program_test)
 gz_add_test(program_diag_vsize ${CMAKE_SOURCE_DIR}/tests/program/test_diag_vsize.c gazpacho_program_test)
 gz_add_test(program_diag_tree ${CMAKE_SOURCE_DIR}/tests/program/test_diag_tree.c gazpacho_program_test)
+# The hooks around a step with the mode turned off and on in one run (D-offm1-1): what they no longer
+# clear with the mode off is never read stale; the held actions are released in order.
+gz_add_test(program_diag_offon ${CMAKE_SOURCE_DIR}/tests/program/test_diag_offon.c gazpacho_program_test)
 gz_add_test(program_diag_export ${CMAKE_SOURCE_DIR}/tests/program/test_diag_export.c gazpacho_program_test)
 # DG-T11: every CI run prints the build default.
 add_executable(diag_default_report ${CMAKE_SOURCE_DIR}/tests/program/diag_default_report.c)
@@ -481,22 +532,25 @@ if(Python3_Interpreter_FOUND)
   # machine-code check (program_diag_offpath, below). The wall clock runs nightly as a report
   # (program_diag_off_cost_wallclock, labels slow and nightly: deep-checks.yml).
   if(GZ_DIAG_COMPILED_OUT_VARIANT)
-    set(GZP_ICOUNT_ARGS --count=${GZP_OFF_ICOUNT})
+    # The compiler keys the per-hook ceilings (D-offm1-2); the sources give the L1 check (D-offm1-3).
+    set(GZP_ICOUNT_ARGS --count=${GZP_OFF_ICOUNT} --compiler=${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION})
     if(GZ_VALGRIND)
       list(APPEND GZP_ICOUNT_ARGS --valgrind=${GZ_VALGRIND})
     endif()
     set(GZP_ICOUNT_EXES $<TARGET_FILE:test_program_off_icount> $<TARGET_FILE:test_program_off_icount_diagout>)
     add_test(NAME program_diag_off_icount
-      COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} ${GZP_ICOUNT_EXES}
-              ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount)
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} --source=${CMAKE_SOURCE_DIR}
+              ${GZP_ICOUNT_EXES} ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount)
     set_tests_properties(program_diag_off_icount PROPERTIES TIMEOUT 300)
     # Its rules on their own (the 1 % exactly, nothing new, the parser), in every build.
     add_test(NAME program_diag_off_icount_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py --selftest)
     if(GZP_OFF_ICOUNT STREQUAL "required")
-      # Its controls (ENGINEERING-CHECKLIST 6), each failing the gate for its own reason and no other;
-      # and a change of code placement alone that must count exactly the same.
+      # Its controls (ENGINEERING-CHECKLIST 6), each failing the gate for its own reason and no other
+      # (cost, helper, submit); and two that must count exactly the same as the OFF build: a change of
+      # code placement alone (pad), and a loop at gzd_begin's entry, which no counted hook reaches with
+      # the mode off (begin, D-offm1-1).
       set(GZP_ICOUNT_OTHER "FAIL the same workload;: the counted run of;FAIL exact;the callgrind output read")
-      foreach(c cost helper begin pad)
+      foreach(c cost helper submit begin pad)
         add_test(NAME program_diag_off_icount_control_${c}
           COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} --control=${c}
                   --control-exe=$<TARGET_FILE:test_program_off_icount_${c}> ${GZP_ICOUNT_EXES}
@@ -508,10 +562,17 @@ if(Python3_Interpreter_FOUND)
         FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL nothing runs")
       set_tests_properties(program_diag_off_icount_control_helper PROPERTIES
         PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(helper\\)'s steps that compiled out's steps never run: off_icount_planted_helper"
-        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;hooks around the step that compiled out never runs there, but what they call with the mode off today \\([^)]*\\): ")
-      set_tests_properties(program_diag_off_icount_control_begin PROPERTIES
-        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(begin\\)'s hooks around the step that compiled out never runs there, but what they call with the mode off today \\([^)]*\\): __wrap_gzd_begin"
-        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(begin\\)'s steps")
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(helper\\)'s hooks around;FAIL nothing runs in the control \\(helper\\)'s journal append")
+      # A memset of passed[] planted back in gzpd_submit_begin's OFF path: a function compiled out never
+      # runs there, and over the submit group's ceiling.
+      set_tests_properties(program_diag_off_icount_control_submit PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(submit\\)'s hooks around the step that compiled out never runs there: [^\n]*off_icount_submit_clear.*FAIL the hooks around the step, group submit: the control \\(submit\\) over compiled out \\+[0-9.]+ instructions a unit"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(submit\\)'s steps;FAIL nothing runs in the control \\(submit\\)'s journal append;FAIL instructions per journal append;FAIL the hooks around the step, group (carry|confirm|timer|other|summary|batch|append): ;no ceiling for this group;an unknown compiler")
+      foreach(c begin pad)
+        set_tests_properties(program_diag_off_icount_control_${c} PROPERTIES
+          PASS_REGULAR_EXPRESSION "ok the OFF build [^\n]* counts exactly the same, function by function"
+          FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL the OFF build;FAIL the control's gzd_begin wrapper")
+      endforeach()
     endif()
     # The guard over every hook (exact) and the placement check, on the eight placement pairs, the wall
     # clock skipped (nightly) or, under a sanitizer, meaningless.
@@ -553,11 +614,21 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_diag_hooks COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py coverage ${GZP_HOOK_ARGS})
   add_test(NAME program_diag_hooks_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py selftest ${GZP_HOOK_ARGS})
   set(GZP_SYMTAB ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:gazpacho_program_test> $<TARGET_OBJECTS:gazpacho_main_obj>)
-  add_test(NAME program_diag_offpath COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath ${GZP_SYMTAB} --
-           $<TARGET_OBJECTS:gazpacho_offpath>)
-  add_test(NAME program_diag_offpath_neg COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath-neg ${GZP_SYMTAB} --
-           $<TARGET_OBJECTS:gazpacho_offpath_loop> -- $<TARGET_OBJECTS:gazpacho_offpath_line> --
-           $<TARGET_OBJECTS:gazpacho_offpath_clock>)
+  # The compiled-out program's symbol table: which hooks it runs (GZD_HOOK_SCOPE).
+  if(GZ_DIAG_COMPILED_OUT_VARIANT)
+    set(GZP_OUT_LIB $<TARGET_FILE:gazpacho_program_test_diagout>)
+  else()
+    set(GZP_OUT_LIB $<TARGET_FILE:gazpacho_program>)
+  endif()
+  set(GZP_OFFPATH_ARGS ${GZP_SYMTAB} --out-lib ${GZP_OUT_LIB} -- $<TARGET_OBJECTS:gazpacho_offpath>
+      -- $<TARGET_OBJECTS:gazpacho_offpath_real> -- $<TARGET_OBJECTS:gazpacho_offpath_out>)
+  add_test(NAME program_diag_offpath COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath ${GZP_OFFPATH_ARGS})
+  set(GZP_OFFPATH_NEG "")
+  foreach(neg loop line clock call helper begin_loop begin_syscall on_loop)
+    list(APPEND GZP_OFFPATH_NEG -- ${neg} $<TARGET_OBJECTS:gazpacho_offpath_${neg}>)
+  endforeach()
+  add_test(NAME program_diag_offpath_neg COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath-neg ${GZP_OFFPATH_ARGS}
+           ${GZP_OFFPATH_NEG})
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>
