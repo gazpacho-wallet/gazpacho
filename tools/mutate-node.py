@@ -65,7 +65,8 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "sparse",   # journal step 1: the sparse snapshot codec (core/gazpacho/sparse.c, T1.1, T1.6)
          "core/channel/channel_limits",   # claim safety I-2: L8a, the floor (chan_engine.c expiry_ok)
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
-         "core/payment/payment_deadline"]   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
+         "core/payment/payment_deadline",   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
+         "node_leave"]   # Slice 3, piece S3-4: the member's close request and watch duty wired (core/node/leave.c)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 

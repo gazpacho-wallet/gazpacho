@@ -644,6 +644,16 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2_regtest
             --regtest)
   set_tests_properties(program_slice2_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty through the
+  # programs: S3-T9 and S3-T10 in-host, S3-T6, S3-T4b, S3-T7's kill points K-M1 to K-M3, S3-T4's two branches, and
+  # the host's hostile answers. The regtest form (CI only: skipped without bitcoind) runs the first three on a chain.
+  add_test(NAME program_close_request
+    COMMAND ${GZP_PY} ${GZP_T}/close_request.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/close_request)
+  set_tests_properties(program_close_request PROPERTIES TIMEOUT 600)
+  add_test(NAME program_close_request_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/close_request.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/close_request_regtest
+            --regtest)
+  set_tests_properties(program_close_request_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Job invslots (#300's LP-2; payment.md PM-3a): a member receives more payments than its invoice table holds,
   # each new invoice taking the oldest paid one's slot and withdrawing its object, across the payee's and the
   # host's restarts; a late duplicate of a taken invoice is not credited.

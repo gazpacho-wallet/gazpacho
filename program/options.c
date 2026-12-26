@@ -221,6 +221,10 @@ void gzp_usage(void)
         "                                is dropped (tier), or round_complete only (complete)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-pay-live               every channel taken as a design-2 factory's past the gate (payments)\n"
+        "  --test-watch-by-hand          with --test-pay-live: a channel's funding watch is answered only by the\n"
+        "                                test's chain-watch lines (synced, pending, failed), never taken as answered\n"
+        "  --test-crash-before-record T  exit when a batch holding a record of type T (hex) is about to be saved:\n"
+        "                                nothing of it is durable\n"
         "  --test-gate-failed            every channel's factory fails the gate (CN-18: a held balance freezes)\n"
 
         "  --test-pay-refuse             the payment engine's start refuses its saved record (a held engine)\n"
@@ -542,6 +546,12 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-funding-rate")) { ok = num(val, 1, 100000000, &v); o->test_funding_rate = (int)v; }
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
         else if (!strcmp(a, "--test-pay-live")) { o->test_pay_live = 1; takes = 0; }
+        else if (!strcmp(a, "--test-watch-by-hand")) { o->test_watch_hand = 1; takes = 0; }
+        else if (!strcmp(a, "--test-crash-before-record")) {
+            char *end = NULL;
+            o->test_crash_before_record = (unsigned)strtoul(val, &end, 16);
+            ok = o->test_crash_before_record != 0 && end && !*end;
+        }
         else if (!strcmp(a, "--test-whole-snapshots")) { o->test_whole_snapshots = 1; takes = 0; }
         else if (!strcmp(a, "--test-layout-skew")) {
             o->test_layout_skew = !val ? 0 : !strcmp(val, "tag") ? 1 : !strcmp(val, "smaller") ? 2

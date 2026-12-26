@@ -11,7 +11,7 @@ set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
                      ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
-                     ${GZ_EXIT_DIR}/exit_rules.c)
+                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_rules.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -68,6 +68,28 @@ target_compile_options(test_exit_force_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_force $<TARGET_OBJECTS:test_exit_force_obj>)
 target_link_libraries(test_exit_force PRIVATE gazpacho_exit)
 add_test(NAME exit_force COMMAND test_exit_force)
+
+# The member's close request (Slice 3, piece S3-3; exit.md CH-21, 4.4, 6.1, U-4): the pre-freeze, the two
+# saves (T_req, T_sent) and the resend, close_answer_due, close_unanswered and its offer, what ends a request,
+# and the host's wrong answers refused (S3-T4, S3-T4b, S3-T5, S3-T7, S3-T13 at the core).
+add_library(test_exit_request_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_request.c)
+target_link_libraries(test_exit_request_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_request_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_request $<TARGET_OBJECTS:test_exit_request_obj>)
+target_link_libraries(test_exit_request PRIVATE gazpacho_exit)
+add_test(NAME exit_request COMMAND test_exit_request)
+
+# The in-host drain (Slice 3, piece S3-5; exit.md 6.1, 6.4; SLICE-3-PLAN S3-R6): "pay out everything", the drained
+# state, the watch duty's end and its return before a secret is released (S3-T9, S3-T10 at the core). Its hostile
+# half alone is the hostile suite's HH-20 (docs/design-2026-12/THREAT-MODEL-2.md 5.2; tests/hostile/ctest-manifest.json).
+add_library(test_exit_drain_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_drain.c)
+target_link_libraries(test_exit_drain_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_drain_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_drain $<TARGET_OBJECTS:test_exit_drain_obj>)
+target_link_libraries(test_exit_drain PRIVATE gazpacho_exit)
+add_test(NAME exit_drain COMMAND test_exit_drain)
+add_test(NAME hostile_drain COMMAND test_exit_drain hostile)
+set_tests_properties(hostile_drain PROPERTIES LABELS hostile)
 
 # Replacement cycling (exit.md 5.4; B0-14, B0-15), the host's own defence
 # (REPLACEMENT-CYCLING.md 7.3): schedule C's climb under the operator's
@@ -128,6 +150,30 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/answer_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/answer_regtest_work)
   set_tests_properties(exit_answer_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-3 (CH-21, U-4): the member's close request; close_unanswered exactly past T_sent + 152, an
+  # offer only; the host's wrong answers refused and the member leaving by force with exactly its balance; T_sent
+  # from the first live send (S3-T4b); kill points K-M1 to K-M3 (tests/regtest/request_regtest.py, same driver)
+  add_test(NAME exit_request_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/request_regtest_work unreachable nearend kills)
+  set_tests_properties(exit_request_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-5 (SLICE-3-PLAN S3-R6, S3-T9): member 1 drained: no watch_by, the payouts watched, the payout
+  # at E shown not owed with the amount that applies at each tip; paid exactly that at E with the host stopped (before
+  # and after its path is published); nothing when the host forces it at host_spare_by (tests/regtest/drain_regtest.py)
+  add_test(NAME exit_drain_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/drain_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/drain_regtest_work stopped leaf forced)
+  set_tests_properties(exit_drain_regtest PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)
+endif()
+# The hostile suite's HH-19 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): a host silent after a close request,
+# and a host answering it wrong; the same script's two hostile scenarios (tests/hostile/ctest-manifest.json).
+# A hostile ctest runs on the configured Python (Python3_EXECUTABLE, as every other hostile ctest), the
+# interpreter the manifest's ${PYTHON} stands for; a python3 found on PATH can be another file.
+if(Python3_Interpreter_FOUND)
+  add_test(NAME hostile_close_request
+    COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tests/regtest/request_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_close_request_work unanswered hostile)
+  set_tests_properties(hostile_close_request PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77 LABELS hostile)
 endif()
 
 # DG-2 (docs/notes/diag-explain.md 5.6, 6.4): the plan and preview errors'
@@ -165,6 +211,8 @@ force_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_force_obj>,;>
 cycle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_cycle_obj>,;>
 hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
+request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
+drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants

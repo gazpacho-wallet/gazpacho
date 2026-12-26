@@ -597,7 +597,8 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
     m->approved = e->cm.approval == GZ_CA_APPROVED;
     m->declined = e->cm.approval == GZ_CA_DECLINED;
     m->answered_check = gz_cm_answered(&e->cm);
-    m->channel_quiet = 1;
+    /* CH-21, CCL-4 (docs/SLICE-3-PLAN.md 7.2): a member's channel with a saved close request is not quiet */
+    m->channel_quiet = b->host || !gz_chp_closing(c, b->scope);                      /* RULE-NODE:CLOSE_NOT_ON_CLOSING */
     /* CCL-7 (B-L1; channel.md CN-18): a member's channel frozen because the factory failed the gate with a balance
      * held: no close is signed, the member leaves alone */
     m->gate_failed_with_balance = !b->host && gz_chp_gate_failed(c, b->scope);       /* RULE-NODE:CN18_CLOSE */

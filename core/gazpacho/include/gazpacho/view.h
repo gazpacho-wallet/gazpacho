@@ -290,6 +290,29 @@
 #define GZ_VCH_SPENDS              18  /* u32: its automatic spends recorded */
 #define GZ_VCH_LIVE                20  /* u8 1: past L1 (a design-2 factory past the gate): it can pay */
 #define GZ_VCH_HOST_RESTORE        22  /* u8 1: H22, the host's records not proved current */
+/* S3-4 (docs/SLICE-3-PLAN.md S3-R3, S3-R6, S3-R7; 7.2, 7.3): a member's channel, from its own records, its
+ * exit plan and its chain view; never from a host message. Heights are block heights; a date absent is "none". */
+#define GZ_VCH_CLOSE_MAY_ASK       24  /* u8 1: "ask the host to close this channel" is offered */
+#define GZ_VCH_CLOSE_ASK_WHY       26  /* u8, when not offered: 3 too late, 4 nothing to close, 5 a close is being
+                                        * signed, 6 the channel output is spent, 7 no exit plan, 8 no tip, 2 asked */
+#define GZ_VCH_CLOSE_ASK_BY        28  /* u32: close_ask_by, the last tip a request is accepted at */
+#define GZ_VCH_CLOSE_REQUEST       30  /* u8: 0 none, 1 waiting for payments in flight, 2 saved, 3 sent, 4 ended */
+#define GZ_VCH_CLOSE_T_REQ         32  /* u32: the tip the request was saved at */
+#define GZ_VCH_CLOSE_T_SENT        34  /* u32: the tip of its first send */
+#define GZ_VCH_CLOSE_DUE           36  /* u32: close_answer_due */
+#define GZ_VCH_CLOSE_ENDED_HOW     38  /* u8: exit_request.h's gz_xq_end_t */
+#define GZ_VCH_CLOSE_UNANSWERED    40  /* u8 1: close_unanswered is raised */
+#define GZ_VCH_CLOSE_LEAVE_NOW_SAT 42  /* u64: leaving now is offered, with this amount before the fees */
+#define GZ_VCH_CLOSE_WAIT_SAT      44  /* u64: waiting for E is offered, with the payout that applies */
+#define GZ_VCH_CLOSE_MAY_ANSWER    46  /* u8 1: the host may still be answering */
+#define GZ_VCH_END_HEIGHT          48  /* u32: E */
+#define GZ_VCH_DRAINED             50  /* u8 1: nothing of the member's is on the channel */
+#define GZ_VCH_WATCH_BY            52  /* u32: the wallet or a watcher must run by this height; absent: none */
+#define GZ_VCH_NOT_OWED            54  /* u8 1: the payout at E is shown as not owed */
+#define GZ_VCH_PAYOUT_AT_E         56  /* u64 sat: the payout that applies now */
+#define GZ_VCH_BREACH              58  /* u8 1: a revoked host commitment spent the channel output, not resolved */
+#define GZ_VCH_ESCALATE            60  /* u8 1: tell the person (an output the host took, a spend not explained) */
+#define GZ_VCH_MISSING             62  /* u32: outputs of the breach not found in the chain view */
 
 /* The payment commands (range 0x06, the channel part; arguments from type
  * 12). A refusal is 409 "refused" with params {"reason": local-api.md 17's}. */
@@ -301,6 +324,12 @@
                                             * 202, object the payment's view id */
 #define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 12, 14 as above. 200 with
                                             * params {"can_pay":true,"total_sat":N}, or a refusal; nothing saved */
+#define GZ_CMD_CHAN_CLOSE_REQUEST   0x0604  /* POST /channels/{id}/close-request (S3-R2; SLICE-3-PLAN 7.2): 12 the
+                                            * channel id. 200 the request is saved (again: nothing changes); 202
+                                            * waiting for the payments in flight (at most PREFREEZE_S; the wallet
+                                            * saves it then by itself, see GZ_VCH_CLOSE_REQUEST); 409 with the
+                                            * reason, nothing saved, nothing sent, the channel works again; 503
+                                            * no tip or no exit plan yet */
 /* The decoded invoice the program hands over (BOLT 11 checked by the
  * program's codec, PM-4): hash 32, secret 32, has_secret 1, amount_msat 8,
  * c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,

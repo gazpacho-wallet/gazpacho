@@ -341,7 +341,17 @@ typedef struct {
     int pkg_ok;                      /* L7 (b): a counted server accepted a package within PKG_CHECK */
     int copy_any;                    /* L5: a counting copy has acknowledged a write for this channel */
     uint64_t copy_through;           /* L9: the highest revoked number whose record entries a copy holds; GZ_CHE_NONE none */
+    /* The member's (exit.md 6.1, 6.4; docs/SLICE-3-PLAN.md S3-R2 step 1, S3-R6; 7.2 rule 3, 7.3 rule 3), GZ_CHE_HOLD_*:
+     * what the wallet holds back now. 0: nothing. */
+    uint8_t hold;
 } gz_che_env_t;
+/* Take in no new incoming payment: one offered is committed and failed back, as L8's (the pre-freeze of the
+ * person's close request; payments already in flight still settle). */
+#define GZ_CHE_HOLD_NEW     1u
+/* Release no incoming payment's secret that is not released yet: the payment is failed back (the penalty watch is
+ * not back for the channel, or its output is spent). A secret already released is still sent again. Never the
+ * exit engine's on-chain claims. */
+#define GZ_CHE_HOLD_RELEASE 2u
 
 typedef struct {
     gz_che_config_t cfg;
@@ -430,6 +440,16 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
  * nothing of a host's restore (safety-rule.md H22): a host MUST ask
  * gz_pay_may_publish / gz_pay_may_force (gazpacho/payment.h) instead. */
 int gz_che_may_close(const gz_che_t *e);
+/* The member's own close request (exit.md CH-21; docs/SLICE-3-PLAN.md S3-R2,
+ * 7.2 rule 3): from the moment its caller saves the request, the channel is
+ * stopped as after 12.2's close_request: nothing more is added, accepted,
+ * signed, released or re-established on it. The engine saves and sends
+ * nothing here: the caller MUST save the engine's state (gz_che_persist_t,
+ * now stopped) in the same batch as its request, before it answers or sends,
+ * and sends close_request itself. A member's channel past its opening only
+ * (GZ_CHE_E_STATE otherwise, nothing changed); calling it again changes
+ * nothing. */
+gz_che_err_t gz_che_closing(gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's
  * terms; its entries are the S3 batches' (n, secret), appended in order. */
