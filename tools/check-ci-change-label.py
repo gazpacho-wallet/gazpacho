@@ -38,7 +38,32 @@ The guarded paths (PROTECTED below):
     the coverage check (tests/hostile/ctest-manifest.json,
     tests/hostile/expected-red.txt, tests/hostile/hh_claim.py,
     tools/check-hostile-cases.py);
+  - what decides which checks a run needs: tools/ci-changes.py, the scope
+    file tools/mutant-scope.json, tools/mutant_lists.py (which it reads),
+    tools/ci-mutant-scope.py (the scope file's check) and
+    tests/tools/test_ci_changes.py; and the red-nightly alarm
+    (tools/nightly-alarm.py, tests/tools/test_ci_cancel_alarm.py);
+  - how CI splits its tests and mutants into shards and checks that each
+    ran once: tools/ctest-shard.py, tools/time_shards.py, the weight files
+    tools/ctest-weights-*.json, tools/msan-shard.py, tools/msan-weights.json,
+    tools/ci-valgrind.py, tools/valgrind-tests.py,
+    tools/valgrind-weights.json, tools/mutate-node.py,
+    tools/node-mutant-weights.json, tools/mutate-signer.py,
+    tools/signer-mutant-weights.json; which deep checks and mutants a run
+    picks: tools/deep-checks.py; how long and on what the fuzzers run:
+    tools/run-fuzz.sh; the node version every regtest run needs:
+    tools/core-floor.py; and the tests of these tools (test_ctest_shards,
+    test_msan_shards, test_memcheck_shards, test_node_mutant_shards,
+    test_signer_mutant_shards, test_deep_checks_*, test_core_floor);
   - this check and its test.
+The list is derived from the workflows, and its test keeps it so: every
+file under tools/, and every .json or .txt data file, that a file under
+.github/ names outside a comment, and every file under tools/ that a
+guarded tool imports or names, must be guarded or be listed in the test's
+DECIDES_NOTHING table with the reason it decides nothing about which jobs
+or tests run, how they are split, or with what limits (a check that is
+itself the test, a test's data, a report). The table lives in the guarded
+test, so adding to it is a CI change too.
 A rename counts by its old path and by its new one.
 
 In CI (job "no addresses or local paths" of ci.yml, a required check):
@@ -85,6 +110,25 @@ PROTECTED = (
     (re.compile(r"^tests/hostile/(ctest-manifest\.json|expected-red\.txt|hh_claim\.py)$"),
      "the hostile suite's manifest, expected reds or claim oracle"),
     (re.compile(r"^tools/check-hostile-cases\.py$"), "the hostile coverage check"),
+    # What decides which checks a run needs (job "which checks?" of ci.yml runs the head's own copy), the
+    # scope file and the code it reads, the check of that file, and the red-nightly alarm (review C of
+    # #402, M2): a change to them is a change to CI.
+    (re.compile(r"^(tools/(ci-changes\.py|mutant-scope\.json|mutant_lists\.py|ci-mutant-scope\.py"
+                r"|nightly-alarm\.py)|tests/tools/(test_ci_changes|test_ci_cancel_alarm)\.py)$"),
+     "what decides which checks run (tools/ci-changes.py, its scope file and their tests) or the nightly alarm"),
+    # How CI splits its tests and mutants into shards (and checks that every shard ran once), what it reads
+    # to do so, which deep checks and mutants a run picks, how long the fuzzers run, and the node version
+    # every regtest run needs; each with its test (rev402d and rev402e of #402, M1). The list is derived
+    # from the workflows: tests/tools/test_check_ci_change_label.py fails when a workflow, or a tool
+    # guarded here, runs or reads a file under tools/ (or a .json or .txt data file) that is neither
+    # guarded nor named there as one that decides nothing about what runs.
+    (re.compile(r"^(tools/(ctest-shard\.py|time_shards\.py|ctest-weights-[\w-]+\.json|msan-shard\.py"
+                r"|msan-weights\.json|ci-valgrind\.py|valgrind-tests\.py|valgrind-weights\.json|deep-checks\.py"
+                r"|mutate-node\.py|mutate-signer\.py|node-mutant-weights\.json|signer-mutant-weights\.json"
+                r"|run-fuzz\.sh|core-floor\.py)"
+                r"|tests/tools/(test_ctest_shards|test_msan_shards|test_memcheck_shards|test_node_mutant_shards"
+                r"|test_signer_mutant_shards|test_deep_checks_[a-z_]+|test_core_floor)\.py)$"),
+     "how CI shards its tests and mutants, picks deep checks, bounds the fuzzers or the node version"),
     (re.compile(r"^(tools/check-ci-change-label\.py|tests/tools/test_check_ci_change_label\.py)$"),
      "this check"),
 )
