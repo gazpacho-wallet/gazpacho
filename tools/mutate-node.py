@@ -95,6 +95,17 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
          "core/payment/payment_deadline"]   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
+# A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
+# holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
+# some of leave.c's mutants are killed only there.
+MODES = {"node_leave": [[], ["hostile"]]}
+
+
+def test_runs(build):
+    """Every run of the unit tests, in order: (its name for the result line, the command)."""
+    for t in TESTS:
+        for extra in MODES.get(t, [[]]):
+            yield " ".join([t] + extra), [test_exe(build, t)] + extra
 
 # Mutants no node unit test can reach are run against a program test as well, once the unit tests have let them
 # through: {name prefix: (the ctest's name, the build target, the script)}. The script is run as
@@ -313,8 +324,8 @@ def main():
     code, out = run(make, timeout=3600)
     if code:
         sys.exit("the unmutated tree does not build:\n" + out[-3000:])
-    for t in TESTS:
-        code, out = run([test_exe(build, t)])
+    for t, cmd in test_runs(build):
+        code, out = run(cmd)
         if code:
             sys.exit("the unmutated tree fails test %s:\n%s" % (t, out[-2000:]))
     # The line before the first mutant's: tools/node-mutant-weights.py times each mutant from the line before it.
@@ -370,8 +381,8 @@ def main():
                     print("         " + line, flush=True)
                 continue
             by = None
-            for t in TESTS:
-                code, out = run([test_exe(build, t)], timeout=300)
+            for t, cmd in test_runs(build):
+                code, out = run(cmd, timeout=300)
                 if code:
                     by = t
                     break
