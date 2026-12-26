@@ -459,7 +459,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c33-2-every-marked-item" title="2. Every marked item">2. Every marked item</a>
 <a class="sec" href="#c33-3-not-marked-here-places-an-open-pull-re" title="3. Not marked here: places an open pull request rewrites">3. Not marked here: places an open pull request rewrites</a>
 <a class="sec" href="#c33-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
-<a class="sec" href="#c33-5-decisions" title="5. Decisions">5. Decisions</a></nav>
+<a class="sec" href="#c33-5-decisions" title="5. Decisions">5. Decisions</a>
+<a class="sec" href="#c33-6-must-be-cleared-before-tor-is-enabled" title="6. Must be cleared before Tor is enabled">6. Must be cleared before Tor is enabled</a></nav>
 <main>
 <p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-26 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
@@ -12433,6 +12434,11 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 - <strong>HH-18a, the restored journal</strong> (<code>tests/hostile/hh_auto.py</code>): the member's journal holds two S3 records with their penalties, each carrying field 11 = AX-1; one S3 is appended whose sound penalties carry an unknown label (0x7e57), and on another copy one carrying AX-7. Assert, for each: the start stops as another version's record (<code>version_mismatch</code>, the S3, field 11); the keys drop; the locked watcher holds the two sound entries and counts the appended one missed, refused for its family (<code>reason=family field=11</code>); no file but the journal changes and the journal gains no batch. Defence off: without the check the record reads as the same entry loaded again (missed 0) and the start does not stop.
 - <strong>HH-18b, the signer and the watch engine</strong> (ctests <code>test_signer_chan_sign</code>, <code>ax_drop_signer_1</code> and <code>ax_drop_signer_2</code>): every unknown, zero or planned label is refused by <code>gz_sg_ax_admit</code>; with the register compiled without AX-1 (then AX-2) the signer refuses that family's ladder first on a request it signs in the full build, nothing signed and its outputs zeroed, and the watch engine holds nothing under any label but AX-1. A peer: no message today carries a family, and the signer's admission is what any later one passes through.
 - <strong>HH-18c, the tower</strong> (<code>tower_member</code>): a store of blob kind 3 (the late blob, AX-7) is refused <code>bad_request</code>, as any kind other than 1 and 2.</p>
+<p><strong>HH-19. A host that does not answer a close request, or answers it wrong.</strong> Before balances (Slice 3, piece S3-3; <code>spec/exit.md</code> CH-21, 4.4, 6.1 <code>close_unanswered</code>, U-4; <code>docs/SLICE-3-PLAN.md</code> S3-R4, S3-T4). No switch: what the host does on chain (publishing the held path, broadcasting a commitment) is done by the regtest script with the test keys (rule 2's spirit), and the member runs its request core (<code>core/exit/exit_request.c</code>) at every tip with its closing entries in a file (<code>tests/regtest/request_regtest.py</code> on <code>force_regtest</code>).
+- <strong>HH-19a, silent after the receipt</strong> (S3-T4 (b)): the host saves the request (H-4) and stops. Assert: <code>close_unanswered</code> is not raised at T_sent + 144 + M_lag + M_safe and is raised one block later, naming b = 1,000 (leave now) and the distribution transaction's held amount for the member (wait); nothing is published before the person's choice; the person waits, and at tip E the distribution transaction confirms with its held txid in block E + 1, paying the member exactly its held amount at its payout script. Defence off: <code>s3q-due-cab-minus-1</code>, <code>s3q-due-from-t-req</code>, <code>s3q-trigger-at-due</code> (<code>tests/exit/exit_mutants.txt</code>) each raise it early, and <code>s3q-trigger-not-inside</code> raises it with the balance gone.
+- <strong>HH-19b, a wrong answer</strong> (S3-T4 (a)): the host publishes the member's held path, then answers with a commitment one sat short, one paying another key, and one at another fee, none co-signed by the member. Assert: no node takes any (<code>script-verify</code> refusal); the member's core refuses each as an answer (<code>refused</code>) and the channel output stays unspent; at the due date + 1 the offer names 1,000 and the channel payout's held amount; the person leaves now and its own commitment confirms with <code>to_local</code> exactly 1,000. Defence off: <code>s3q-answer-not-cosigned</code>, <code>s3q-answer-amount</code>, <code>s3q-answer-amount-short</code>, <code>s3q-answer-script</code>, <code>s3q-answer-fee</code>, <code>s3q-wrong-answer-open</code> each count a wrong answer.
+- <strong>HH-19c, a stale answer</strong>: the host answers with a commitment the member has revoked. The core classifies it revoked, never answered, with no trigger (<code>test_exit_request</code>; defence off: <code>s3q-revoked-answered</code>); the chain half (the penalty taking it by <code>penalty_send_by</code>, S3-T5) is <strong>owed</strong> with Slice 3's regtests (S3-7).
+- Residual: a request first sent on a connection that is lost, and received only at a later resend, can give the host a later due date than the member's; the offer then says the host may still be answering (<code>exit.md</code> 4.4). Only an offer: no money moves by it.</p>
 <h4>5.3 Harness</h4>
 <ul>
 <li>One Python module (<code>tests/hostile/hh.py</code>) on top of <code>regtest_kit.py</code>: starts the host with its hostile switches, the members honest, the pin script, and the oracle.</li>
@@ -13725,6 +13731,13 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <td><code>hostile_hh18_auto_unregistered</code></td>
 <td>before balances</td>
 <td>— (green from its first commit: the register and its refusals land with it)</td>
+</tr>
+<tr>
+<td>HH-19</td>
+<td>partial</td>
+<td><code>hostile_close_request</code></td>
+<td>before balances</td>
+<td>HH-19c's penalty run (S3-T5, S3-7); the member program's wiring of the request (MT-82, S3-4)</td>
 </tr>
 </tbody>
 </table></div></div></details>
@@ -18528,7 +18541,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1; confirmed 2026-12-17: 1.0 is the whole of SuperScalar, nothing is called 1.1, and the rest of 1.0 is built in the owner's order, <code>PLAN.md</code> "What 1.0 is, and the build order"). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in older text means the first milestone. There is no 1.1 (owner, 2026-12-09 and 2026-12-17): the features once put there are in 1.0 and are placed by the build order (payments, safe exits, renewal, then the receiving-room phase: JIT channels first, then shared leaves and sales). Where an old release name is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14). Reviews and history files that say "1.1" are kept as written, with a note that it is superseded.</p></div>
-<details id="c33-1-the-measures"><summary>1. The measures</summary><div class="body"><p>33 measures, 81 markers. (2026-12-21: the measure rows of MT-63, MT-64, MT-72 and MT-74/MT-75 added, and MT-72's row moved to section 2, C9 of the plan audit.)</p>
+<details id="c33-1-the-measures"><summary>1. The measures</summary><div class="body"><p>34 measures, 82 markers. (2026-12-21: the measure rows of MT-63, MT-64, MT-72 and MT-74/MT-75 added, and MT-72's row moved to section 2, C9 of the plan audit. 2026-12-24: MT-82, the member's close request not yet run by the member program, S3-3.)</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -18784,6 +18797,15 @@ docs/      plan, assessment, user guides
 <td>S3-4's wiring (7.1's done-when), before any member balance above <code>UNPROTECTED_MAX</code></td>
 <td>rev266a M-2</td>
 <td>MT-72</td>
+</tr>
+<tr>
+<td>The member's close request not yet run by the member program</td>
+<td>Slice 3 builds the request's core and its outcomes first (S3-3); the program wiring carries rules of its own (7.2) and comes with S3-4</td>
+<td>the member program routes the person's request, every send and every <code>close_check</code> answer through <code>gz_xq_ask</code>, <code>gz_xq_send</code> and <code>gz_xq_close_check</code>, saves the two closing entries in <code>channel_status</code> before it answers or sends, raises <code>close_unanswered</code> from the saved entries and the chain view, and classifies every spend of the channel output through <code>gz_xq_spent</code></td>
+<td><code>docs/SLICE-3-PLAN.md</code> 7.2; <code>spec/exit.md</code> 6.1</td>
+<td>S3-4's wiring (7.2's done-when), before any member balance above <code>UNPROTECTED_MAX</code></td>
+<td>S3-3</td>
+<td>MT-82</td>
 </tr>
 <tr>
 <td>Spare rule 0 kept for saved design-2 factories</td>
@@ -19589,6 +19611,7 @@ docs/      plan, assessment, user guides
 | MT-75 | <code>docs/guides/get-unstuck.md</code> section "Way 2: ask a helper to pay the fee" | the guide's promise that shared transactions "can never go out of date" | Only never-replaced transactions are shareable (the guide's promise) | The advanceless tree with one member per leaf and no sales has one version of every tree transaction, and payouts are never revoked | the guide says what sharing holds back (the shared state held as published) | <code>docs/notes/get-unstuck.md</code> 5.7 | with sales or the timed leaf | rev290a M2 |
 | MT-71 | <code>spec/payment.md</code> section 22 | PW-17 and PW-18, the per-payment limit of one channel | One channel per wider payment; no local multipath | No sales and K = 1 give a member one channel per factory, so a payment that one channel cannot carry has nowhere else to go | local multipath across one member's channels once sales give it several: every part or none, released only when every part is committed and passes L1 to L10 | <code>docs/full-scope/06-wider-lightning.md</code> 5.3 | Slice 6a | plan draft 5, Slice 5 |
 | MT-72 | <code>docs/SLICE-3-PLAN.md</code> section 7.1 | H-4 built as a pure core (<code>exit_force.c</code>), run only by the regtest driver; the host program does not yet route <code>close_request</code> into it | The host's answer to a close request not yet run by the host program | Slice 3 builds the answer's core and its outcomes first (S3-2, #266); the program wiring carries four safety rules of its own (7.1) and comes with S3-4 | the host program routes every authenticated <code>close_request</code> into <code>gz_xf_request</code> (bound to the sender's own channel), saves <code>force_plan</code> before forcing, carries it over every rebuild, fills <code>zero_stake</code> from its own records and runs H-4 on H-1's engine | <code>docs/SLICE-3-PLAN.md</code> 7.1; <code>spec/exit.md</code> 7.4 | S3-4's wiring (7.1's done-when), before any member balance above <code>UNPROTECTED_MAX</code> | rev266a M-2 |
+| MT-82 | <code>docs/SLICE-3-PLAN.md</code> section 7.2 | the member's request built as a pure core (<code>exit_request.c</code>), run only by the regtest driver; the member program does not yet route the request through it, and the two closing entries are kept by the driver | The member's close request not yet run by the member program | Slice 3 builds the request's core and its outcomes first (S3-3); the program wiring carries rules of its own (7.2) and comes with S3-4 | the member program routes the person's request, every send and every <code>close_check</code> answer through the core, saves the two closing entries in <code>channel_status</code> before it answers or sends, raises <code>close_unanswered</code> from the saved entries and the chain view, and classifies every spend of the channel output through <code>gz_xq_spent</code> | <code>docs/SLICE-3-PLAN.md</code> 7.2; <code>spec/exit.md</code> 6.1 | S3-4's wiring (7.2's done-when), before any member balance above <code>UNPROTECTED_MAX</code> | S3-3 |
 | MT-81 | <code>docs/design-2026-12/REPLACEMENT-CYCLING.md</code> section 8 | D-cycle-3: no member cycling budget (#260's 25% / 90% dropped for members, once #310's pieces are built) | Advanceless tree | With fixed levels and no states, claim safety (#310) leaves no member transaction with both a deadline and a handle another party can spend, except the own route below p_min inside <code>UNPROTECTED_MAX</code> | shared leaves and sales (chained pseudo-Spilman steps, no replaced state) keep it, subject to full-scope 02's check of steps near E; the optional timed layer, whose old-state poison and newer state's keyless anchor can be cycled, takes whatever the timed-layer study (D-cycle-8) decides for members | not yet designed | before the timed layer is specified (03 TLV-1) | D-cycle-3, D-cycle-8 |</p></div></details>
 <details id="c33-3-not-marked-here-places-an-open-pull-re"><summary>3. Not marked here: places an open pull request rewrites</summary><div class="body"><p><strong>2026-12-21:</strong> #215 merged on 2026-12-13, and these markers were never placed. They are now placed at <code>docs/ROADMAP-1.0.md</code> 4.6: the next reviewed pass of these sections, at the latest within P-7 (finish design 2), before P-9. Under the solo tree, P-1, P-3, P-4 and P-8 concern the leaf kickoff's output, which new design-2 trees no longer have, so they mark saved leaf-pair factories (MT-78). The text below is kept as written. Pull request #215 (the leaf-kickoff payout, proposed, draft) rewrites <code>spec/exit.md</code> 3.1, 3.3, 6.4 and 6.5 and <code>spec/safety-rule.md</code> C5 to C8. Markers there would collide with it, so these are listed in #215's body instead, to be marked when it merges (by #215 or the next pull request touching those sections), and numbered then:</p>
 <div class="tw"><table>
@@ -19681,6 +19704,31 @@ docs/      plan, assessment, user guides
 <li>D-tempmark-4 [UNCLEAR] One tree version per funding output (<code>spec/exit.md</code> O-3, X-I7) — it holds for the levels above the leaf, but the timed layer of 03 would supersede leaf states — options: mark; leave — choice: left unmarked, its milestone-only consequence (no old leaf state) marked through MT-05, MT-24, MT-50, MT-51 — revisit when 03's timed layer is specified.</li>
 <li>D-tempmark-5 [OPTIONS] Where the check lives — the job: extend <code>tools/check-tags</code> or the spec checks — options: a mode of <code>check-tags.py</code> (which CI runs report-only); a tool of its own run by CI's document job — choice: a tool of its own (<code>tools/check-milestone-marks.py</code>, with its test), run in CI's <code>no-addresses</code> job so it blocks — revisit if the document checks are merged into one tool.</li>
 </ul></div></details>
+<details id="c33-6-must-be-cleared-before-tor-is-enabled"><summary>6. Must be cleared before Tor is enabled</summary><div class="body"><p>Program wiring of discovery (#404, fix round 1). Not a <code>[MILESTONE-ONLY]</code> measure: these are known faults in the answerer's Tor budgets (<code>core/discovery/query.c</code>, <code>spec/discovery.md</code> 6.4 H2), dormant today because the program has no Tor transport and counts every asker as a clearnet stranger by its address group (<code>program/disc.c</code>, D-disc3-5). <strong>No change may set <code>gz_disc_source_t.tor</code> from the program, or accept Tor connections for discovery, while a row below is open.</strong> Clearing a row needs its fix, a test that fails without the fix, and the row deleted in the same change.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Fault</th>
+<th>Where</th>
+<th>What clears it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TOR-1</td>
+<td>One Tor stranger can lock every Tor asker out of a host's listings: free Tor connections are one source for places (<code>same_source</code>), so a stranger holding the 32 free-Tor places refuses every other free Tor asker (<code>conn_new</code>)</td>
+<td><code>core/discovery/query.c</code> <code>same_source</code>, <code>conn_new</code></td>
+<td>a place rule under which one Tor connection, or a set of free Tor keys from one stranger, cannot refuse another Tor asker for more than one turn, with a test of 32 stranger connections and one honest Tor asker</td>
+</tr>
+<tr>
+<td>TOR-2</td>
+<td>Every Tor asker of an onion host shares one budget: the Tor totals (8 index, 32 listing requests per 10 s) are counted per host, not per asker, so a fast Tor client spends them before an honest one is served</td>
+<td><code>core/discovery/query.c</code> <code>tor_idx_used</code>, <code>tor_lst_used</code>; <code>spec/discovery.md</code> 6.4 H2, open point 17</td>
+<td>per-connection turns that hold under a flood (vector D27 run by the program, not only the reference reader), or the owner's acceptance of a shared total, written into the spec</td>
+</tr>
+</tbody>
+</table></div></div></details>
 </section>
 </main>
 </div>
