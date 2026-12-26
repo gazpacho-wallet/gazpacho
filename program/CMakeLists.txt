@@ -12,6 +12,8 @@
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
                 pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
+                disc.c        # discovery's glue (disc.h), both roles
+                disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
                 diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
 
 # The commit the program is built from, for the export manifest (12.3). The script is not named build*:
@@ -65,6 +67,7 @@ foreach(variant ${GZP_VARIANTS})
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   add_dependencies(${lib} gzp_build_commit)
+  target_link_libraries(${lib} PUBLIC gazpacho_discovery)
   target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   if(NOT variant STREQUAL "release")
@@ -72,6 +75,11 @@ foreach(variant ${GZP_VARIANTS})
   endif()
   if(variant STREQUAL "diagout")
     target_compile_definitions(${lib} PUBLIC GZP_DIAG_OUT=1)
+  endif()
+  # Discovery's signature hook (disc.h): the test program only, never the
+  # release program, until the signer has a purpose for listings (D-disc1-1).
+  if(variant STREQUAL "test")
+    target_compile_definitions(${lib} PRIVATE GZP_DISC_SIG_INPUT=1)
   endif()
   if(GZ_DIAG_DEFAULT_ON)
     target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=1)
@@ -86,6 +94,16 @@ foreach(variant ${GZP_VARIANTS})
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
 endforeach()
+
+# Discovery in the program and its coin desk (program/disc.c, disc_coins.c; review of #404): disc.c over
+# stand-ins for the transport, the chain adapter and the clock. Its mutants: tools/mutate-discovery.py.
+add_executable(test_disc_program ${CMAKE_SOURCE_DIR}/tests/discovery/test_disc_program.c disc_coins.c)   # disc.c: included by the test
+target_link_libraries(test_disc_program PRIVATE gazpacho_program_test)
+target_compile_options(test_disc_program PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME disc_program COMMAND test_disc_program)
+if(GZ_MEMCHECK)
+  add_test(NAME valgrind_disc_program COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_disc_program>)
+endif()
 
 add_executable(gazpacho main.c)
 target_link_libraries(gazpacho PRIVATE gazpacho_program)
@@ -559,8 +577,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_storage_failure
     COMMAND ${GZP_PY} ${GZP_T}/storage_failure.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/storage_failure)
   # A flooding peer, an idle loop's timers, listening after the start, SIGPIPE (M1, M4, M5).
+  # Its discovery case (5) needs a chain source: a build without libcurl says so, and that case alone is not run.
+  set(GZP_LIVENESS_NO_CHAIN --no-chain-client)
+  if(TARGET gazpacho_chain_curl)
+    set(GZP_LIVENESS_NO_CHAIN)
+  endif()
   add_test(NAME program_loop_liveness
-    COMMAND ${GZP_PY} ${GZP_T}/liveness.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/liveness)
+    COMMAND ${GZP_PY} ${GZP_T}/liveness.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/liveness
+            ${GZP_LIVENESS_NO_CHAIN})
   # Review B of PR 27: its own tests, copied as written. The start queue under
   # load (4,100 x 200 bytes, the 64-byte overhead), a timer due during a held
   # start, and a restart's timers; an in-process restart with members connected
@@ -913,6 +937,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_ready_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
   set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
+  # and two members over the real transport on the local test chain; the host's signatures through the
+  # test program's hook only (D-disc1-1).
+  # A hostile case (tests/hostile/ctest-manifest.json; THREAT-MODEL-2 DS-2).
+  add_test(NAME hostile_disc_wiring
+    COMMAND ${GZP_PY} ${GZP_T}/disc_wiring_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/disc_wiring)
+  set_tests_properties(hostile_disc_wiring PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "hostile")
   # B22, F22: a chain server that throttles (429, as public servers do) still gives the host its coins.
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)

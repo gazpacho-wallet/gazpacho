@@ -91,6 +91,7 @@ typedef struct gzp_api {
     /* While a held call's answer is written: the core said it is a replay,
      * so the object carries "replayed": true (7.4; review of #79, L1). */
     int answer_replayed;
+    struct gzp_disc *disc;           /* discovery (disc.h): GET /lobbies's found lobbies, a host's listing state */
     /* While PUT /conditions' answer is written: the core's left_lobbies array (13.2), or NULL. */
     const char *cond_left_raw;
     /* The executor's way to give the node a USER_COMMAND (its TLV stream);

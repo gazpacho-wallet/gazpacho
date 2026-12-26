@@ -1,0 +1,67 @@
+# Discovery in the program (review of #404): program/disc_coins.c (the coin desk) and program/disc.c (the
+# glue: coin checks through the chain worker, never on the loop; parked listings; a queried host's expiry).
+# NAME, FILE, OLD, NEW [, N], tab-separated; \n is a newline. Killed by test_disc_program
+# (tests/discovery/test_disc_program.c, "Kills NAME" beside each assertion).
+coins-busy-want	program/disc_coins.c	if (k->c[i].state == GZP_COIN_WANT || k->c[i].state == GZP_COIN_ASKED) return 1;	if (k->c[i].state == GZP_COIN_ASKED) return 1;
+coins-busy-asked	program/disc_coins.c	if (k->c[i].state == GZP_COIN_WANT || k->c[i].state == GZP_COIN_ASKED) return 1;	if (k->c[i].state == GZP_COIN_WANT) return 1;
+coins-busy-parked	program/disc_coins.c	if (k->p[i].used) return 1;	if (0) return 1;
+coins-answer-id	program/disc_coins.c	if (c->state != GZP_COIN_ASKED || c->id != id) continue;	if (c->state != GZP_COIN_ASKED) continue;
+coins-answer-asked	program/disc_coins.c	if (c->state != GZP_COIN_ASKED || c->id != id) continue;	if (c->id != id) continue;
+coins-get-known	program/disc_coins.c	*out = c->coin;\n                return 1;	return 1;
+coins-fresh-up	program/disc_coins.c	return (uint64_t)c->tip + 1 >= tip && (uint64_t)tip + 1 >= c->tip;	return (uint64_t)c->tip >= tip && (uint64_t)tip + 1 >= c->tip;
+coins-fresh-down	program/disc_coins.c	return (uint64_t)c->tip + 1 >= tip && (uint64_t)tip + 1 >= c->tip;	return (uint64_t)c->tip + 1 >= tip && (uint64_t)tip >= c->tip;
+coins-fresh-up-edge	program/disc_coins.c	return (uint64_t)c->tip + 1 >= tip && (uint64_t)tip + 1 >= c->tip;	return (uint64_t)c->tip + 2 >= tip && (uint64_t)tip + 1 >= c->tip;
+coins-fresh-down-edge	program/disc_coins.c	return (uint64_t)c->tip + 1 >= tip && (uint64_t)tip + 1 >= c->tip;	return (uint64_t)c->tip + 1 >= tip && (uint64_t)tip + 2 >= c->tip;
+coins-stale-want	program/disc_coins.c	c->state = GZP_COIN_WANT;   /* read at another tip: asked again */	(void)0;
+coins-tries	program/disc_coins.c	if (c->tries >= GZP_DISC_COIN_TRIES) {	if (c->tries >= 1) {
+coins-backoff	program/disc_coins.c	c->next_ms = now_ms + backoff(GZP_DISC_COIN_BACKOFF_MS, c->tries - 1, GZP_DISC_COIN_BACKOFF_MAX_MS);	c->next_ms = now_ms;
+coins-backoff-double	program/disc_coins.c	while (n-- > 0 && v < max) v *= 2;	while (0 && v < max) v *= 2;
+coins-backoff-edge	program/disc_coins.c	if (c->state != GZP_COIN_WANT || c->next_ms > now_ms) continue;	if (c->state != GZP_COIN_WANT || c->next_ms >= now_ms) continue;
+coins-dead	program/disc_coins.c	c->state = GZP_COIN_DEAD;\n        c->next_ms = now_ms + GZP_DISC_COIN_DEAD_MS;	c->state = GZP_COIN_WANT;\n        c->next_ms = now_ms + GZP_DISC_COIN_DEAD_MS;
+coins-dead-until	program/disc_coins.c	return now_ms < k->c[i].next_ms;	return 1;
+coins-dead-again	program/disc_coins.c	} else if (c->state == GZP_COIN_DEAD && now_ms >= c->next_ms) {	} else if (0) {
+coins-wait	program/disc_coins.c	GZP_DISC_COIN_WAIT_MS) fail(k, &k->c[i], now_ms);	GZP_DISC_COIN_WAIT_MS) (void)0;
+coins-wait-edge	program/disc_coins.c	now_ms - k->c[i].asked_ms >= GZP_DISC_COIN_WAIT_MS)	now_ms - k->c[i].asked_ms >= GZP_DISC_COIN_WAIT_MS - 1)
+coins-refused	program/disc_coins.c	    c->state = GZP_COIN_WANT;\n    c->next_ms = now_ms + GZP_DISC_COIN_REFUSED_MS;	    c->tries++;\n    c->state = GZP_COIN_WANT;\n    c->next_ms = now_ms + GZP_DISC_COIN_REFUSED_MS;
+coins-refused-wait	program/disc_coins.c	c->next_ms = now_ms + GZP_DISC_COIN_REFUSED_MS;	c->next_ms = now_ms;
+coins-due-max	program/disc_coins.c	while (n < max && flying(k, NULL) < GZP_DISC_COIN_FLIGHT) {	while (flying(k, NULL) < GZP_DISC_COIN_FLIGHT) {
+coins-flight	program/disc_coins.c	while (n < max && flying(k, NULL) < GZP_DISC_COIN_FLIGHT) {	while (n < max && flying(k, NULL) < GZP_DISC_COIN_FLIGHT + 2) {
+coins-host-flight	program/disc_coins.c	if ((h && h->next_ms > now_ms) || flying(k, c->host) > 0) continue;	if ((h && h->next_ms > now_ms)) continue;
+coins-host-wait	program/disc_coins.c	if ((h && h->next_ms > now_ms) || flying(k, c->host) > 0) continue;	if (flying(k, c->host) > 0) continue;
+coins-host-two	program/disc_coins.c	if (h->fails >= 2) h->next_ms	if (h->fails >= 1) h->next_ms
+coins-prefer	program/disc_coins.c	if (!best || f < best_fails || (f == best_fails && c->next_ms < best->next_ms)) {	if (!best || (f == best_fails && c->next_ms < best->next_ms)) {
+coins-host-reset	program/disc_coins.c	h->fails = 0;\n            h->next_ms = 0;	(void)h;
+coins-host-quarter	program/disc_coins.c	if (host_coins(k, host) >= GZP_DISC_COINS / 4 || !(c = place(k))) return 0;	if (!(c = place(k))) return 0;
+coins-park-wanted	program/disc_coins.c	if (n > sizeof k->p[0].b || gzp_coins_dead(k, outpoint, now_ms) || !find(k, outpoint)) return -1;	if (n > sizeof k->p[0].b || gzp_coins_dead(k, outpoint, now_ms)) return -1;
+coins-park-dead	program/disc_coins.c	if (n > sizeof k->p[0].b || gzp_coins_dead(k, outpoint, now_ms) || !find(k, outpoint)) return -1;	if (n > sizeof k->p[0].b || !find(k, outpoint)) return -1;
+coins-park-host	program/disc_coins.c	if (mine >= GZP_DISC_PARKED_HOST || !v) return -1;	if (!v) return -1;
+coins-ready-known	program/disc_coins.c	if (c->state == GZP_COIN_KNOWN && fresh(c, tip)) {\n            *drop = 0;	if (0) {\n            *drop = 0;
+coins-ready-fresh	program/disc_coins.c	if (c->state == GZP_COIN_KNOWN && fresh(c, tip)) {	if (c->state == GZP_COIN_KNOWN) {
+coins-park-age	program/disc_coins.c	if (now_ms - p->at_ms >= GZP_DISC_PARKED_MS || !c || c->state == GZP_COIN_DEAD) {	if (!c || c->state == GZP_COIN_DEAD) {
+coins-ready-dead	program/disc_coins.c	if (now_ms - p->at_ms >= GZP_DISC_PARKED_MS || !c || c->state == GZP_COIN_DEAD) {	if (now_ms - p->at_ms >= GZP_DISC_PARKED_MS || !c) {
+coins-unpark	program/disc_coins.c	if (p) memset(p, 0, sizeof *p);	(void)p;
+disc-hook	program/disc.c	chain->coin_answer = on_coin;	chain->coin_answer = NULL;
+disc-free-hook	program/disc.c	d->chain->coin_answer = NULL;\n        d->chain->coin_ctx = NULL;	(void)0;
+disc-park	program/disc.c	} else if (e == GZ_DISC_E_ANCHOR_UNKNOWN && gz_disc_listing_parse(	} else if (0 && gz_disc_listing_parse(
+disc-coin-turn	program/disc.c	if (d->have_tip) coin_turn(d);	(void)0;
+disc-coin-txid	program/disc.c	gzp_chain_coin(d->chain, c->id, c->outpoint, vout)	gzp_chain_coin(d->chain, c->id, c->outpoint + 4, vout)
+disc-coin-vout	program/disc.c	(uint32_t)c->outpoint[34] << 8 | c->outpoint[35];	(uint32_t)c->outpoint[34] << 8;
+disc-timeout-coins	program/disc.c	return d->busy || gzp_coins_busy(d->coins) ? 1000 : 10000;	return d->busy ? 1000 : 10000;
+disc-answer-known	program/disc.c	taken = gzp_coins_answer(d->coins, ev->coin.id, &coin, d->tip, gzp_mono_ms());	taken = gzp_coins_answer(d->coins, ev->coin.id, NULL, d->tip, gzp_mono_ms());
+disc-answer-unknown	program/disc.c	taken = gzp_coins_answer(d->coins, ev->coin.id, NULL, d->tip, gzp_mono_ms());	taken = 0;
+disc-answer-spent	program/disc.c	coin.spent = ev->coin.spent ? 1 : 0;	coin.spent = 0;
+disc-reoffer	program/disc.c	e = gz_disc_reader_add_listing(d->rd, p->b, p->n, (gz_disc_carrier_t)p->carrier, d->tip, now_s());	e = GZ_DISC_E_ARGUMENT;
+disc-reoffer-keep	program/disc.c	if (e == GZ_DISC_OK) keep_listing(d, p->b, p->n);	(void)0;
+disc-holder	program/disc.c	d->cur_host ? d->cur_host : holder(d, outpoint)	d->cur_host ? d->cur_host : NULL
+disc-no-chain	program/disc.c	        if (!d->chain) {   /* no chain source: every coin fails closed */\n            (void)gzp_coins_answer(d->coins, c->id, NULL, d->tip, ms);\n            continue;\n        }\n	        (void)0;\n
+disc-refused	program/disc.c	            gzp_coins_refused(d->coins, c, ms);\n	            (void)c;\n
+disc-drop	program/disc.c	        if (drop) {\n            gzp_log("disc-parked-dropped	        if (0) {\n            gzp_log("disc-parked-dropped
+disc-unpark	program/disc.c	        gzp_coins_unpark(p);\n	        (void)p;\n
+disc-expiry	program/disc.c	if (!m->permanent && m->state == MH_IDLE && ms >= m->until_ms) {	if (0) {
+disc-expiry-edge	program/disc.c	if (!m->permanent && m->state == MH_IDLE && ms >= m->until_ms) {	if (!m->permanent && m->state == MH_IDLE && ms + 1 >= m->until_ms) {
+disc-expiry-permanent	program/disc.c	if (!m->permanent && m->state == MH_IDLE && ms >= m->until_ms) {	if (m->state == MH_IDLE && ms >= m->until_ms) {
+disc-expiry-renew	program/disc.c	    m->until_ms = gzp_mono_ms()	    if (!m->until_ms) m->until_ms = gzp_mono_ms()
+# The wall clock in whole seconds (review of #404, fix round): test_wall_clock_seconds.
+disc-now-scale	program/disc.c	return gzp_wall_ms() / 1000u;	return gzp_wall_ms() / 1000000u;
+disc-now-zero	program/disc.c	return gzp_wall_ms() / 1000u;	return 0;
+disc-now-ms	program/disc.c	return gzp_wall_ms() / 1000u;	return gzp_wall_ms();

@@ -1638,6 +1638,118 @@ static void test_networks(void)
     free_sides();
 }
 
+/* ------------------------------------------------ discovery (spec/discovery.md 3, 6.3) */
+
+/* Bit 449 in a 57-byte BOLT 9 field: byte 0 (big-endian), bit 1. */
+static void bit449(gz_peers_config_t *c)
+{
+    memset(c->init_features, 0, sizeof c->init_features);
+    c->init_features[0] = 0x02;
+    c->init_features_len = 57;
+}
+static void disc_on(gz_peers_config_t *c) { bit449(c); c->disc_kinds = 1; }
+static void disc_kinds_only(gz_peers_config_t *c) { c->disc_kinds = 1; }
+static void disc_flood(gz_peers_config_t *c) { disc_on(c); c->max_ignored = 5; }
+
+/* A host and a member with their own tweaks; the host's connection id. */
+static uint64_t pair2(void (*th)(gz_peers_config_t *), void (*tm)(gz_peers_config_t *), uint64_t *mconn,
+                      int *host_disc, int *mem_disc, size_t *group_len)
+{
+    uint16_t port;
+    gz_peer_event_t *e;
+    S[0].p = mk(HOST_KEY, 20000, 30000, NULL, th);
+    S[1].p = mk(MEM_KEY, 20000, 30000, NULL, tm);
+    CHECK(S[0].p && S[1].p);
+    CHECK(gz_peers_listen(S[0].p, "127.0.0.1", 0, &port) == GZ_PEERS_OK);
+    CHECK(gz_peers_connect(S[1].p, "127.0.0.1", port, HOST_PUB, NULL, mconn) == GZ_PEERS_OK);
+    e = expect(1, GZ_PEER_EV_CONNECTED, 5000);
+    CHECK(e != NULL);
+    if (e) *mem_disc = e->peer_disc;
+    e = expect(0, GZ_PEER_EV_CONNECTED, 5000);
+    CHECK(e != NULL);
+    if (e) {
+        *host_disc = e->peer_disc;
+        *group_len = e->group_len;
+    }
+    return e ? e->conn : 0;
+}
+
+static gz_peer_event_t *message_of(int side, uint16_t kind, int wait_ms)
+{
+    gz_peer_event_t *e;
+    while ((e = expect(side, GZ_PEER_EV_MESSAGE, wait_ms)) != NULL)
+        if (e->kind == kind) return e;
+    return NULL;
+}
+
+static void test_discovery_kinds(void)
+{
+    static const uint8_t zero[32];
+    uint8_t m[200];
+    size_t n, gl = 0;
+    uint64_t hc, mc;
+    int hd = -1, md = -1;
+    gz_peer_event_t *e;
+    /* init: the field we send, and the bit read back */
+    {
+        gz_peers_config_t c;
+        memset(&c, 0, sizeof c);
+        bit449(&c);
+        CHECK(gz_ln_init_write_features(GZ_LN_CHAIN_SIGNET, c.init_features, 57, m, sizeof m, &n) == 0 && n == 97);
+        CHECK(gz_ln_init_check(m, n, GZ_LN_CHAIN_SIGNET) == GZ_LN_OK);
+        CHECK(gz_ln_init_has_bit(m, n, 449) == 1);   /* Kills net-disc-bit-read. */
+        CHECK(gz_ln_init_has_bit(m, n, 448) == 0 && gz_ln_init_has_bit(m, n, 457) == 0);
+        CHECK(gz_ln_init_write(GZ_LN_CHAIN_SIGNET, m, sizeof m, &n) == 0 && n == 40);
+        CHECK(gz_ln_init_has_bit(m, n, 449) == 0);
+        CHECK(gz_ln_init_write_features(GZ_LN_CHAIN_SIGNET, c.init_features, 65, m, sizeof m, &n) == 1);
+        gz_peers_default_config(&c);
+        c.secp = secp; c.random = RNG; c.is_member = gz_conn_any_member; c.init_features_len = 65;
+        CHECK(gz_peers_new(&c) == NULL);   /* Kills net-disc-cfg-len. */
+    }
+    /* both sides speak discovery: 129 and 133 reach the host, 131 and 135
+     * the member; each sent the wrong way, and any other kind from 128 to
+     * 159, is ignored */
+    hc = pair2(disc_on, disc_on, &mc, &hd, &md, &gl);
+    CHECK(hd == 1 && md == 1);   /* Kills net-disc-peer-bit. */
+    CHECK(gl == 4);   /* 127.0.0.1: the IPv4 address */   /* Kills net-disc-group. */
+    CHECK(gz_peers_send(S[1].p, mc, 129, zero, (const uint8_t *)"\x02\x20", 2) == GZ_PEERS_OK);
+    e = message_of(0, 129, 3000);
+    CHECK(e && e->conn == hc && e->records_len == 2 && e->peer_disc == 1);   /* Kills net-disc-deliver. */
+    CHECK(gz_peers_send(S[1].p, mc, 133, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(message_of(0, 133, 3000) != NULL);
+    CHECK(gz_peers_send(S[1].p, mc, 131, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(gz_peers_send(S[1].p, mc, 130, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(quiet(0, GZ_PEER_EV_MESSAGE, 600));   /* Kills net-disc-host-kinds. */
+    CHECK(gz_peers_send(S[0].p, hc, 131, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(message_of(1, 131, 3000) != NULL);
+    CHECK(gz_peers_send(S[0].p, hc, 135, zero, (const uint8_t *)"\x04\x00", 2) == GZ_PEERS_OK);
+    CHECK(message_of(1, 135, 3000) != NULL);
+    CHECK(gz_peers_send(S[0].p, hc, 129, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(gz_peers_send(S[0].p, hc, 133, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(quiet(1, GZ_PEER_EV_MESSAGE, 600));   /* Kills net-disc-member-kinds. */
+    CHECK(quiet(0, GZ_PEER_EV_CLOSED, 100) && quiet(1, GZ_PEER_EV_CLOSED, 100));
+    free_sides();
+    /* a member without the bit: its 129 is ignored, as before */
+    hc = pair2(disc_on, disc_kinds_only, &mc, &hd, &md, &gl);
+    CHECK(hd == 0 && md == 1);
+    CHECK(gz_peers_send(S[1].p, mc, 129, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(quiet(0, GZ_PEER_EV_MESSAGE, 600));   /* Kills net-disc-need-bit. */
+    free_sides();
+    /* a host that did not ask for the kinds: ignored, as before */
+    hc = pair2(bit449, disc_on, &mc, &hd, &md, &gl);
+    CHECK(hd == 1);
+    CHECK(gz_peers_send(S[1].p, mc, 129, zero, NULL, 0) == GZ_PEERS_OK);
+    CHECK(quiet(0, GZ_PEER_EV_MESSAGE, 600));   /* Kills net-disc-need-on. */
+    free_sides();
+    /* a flood: delivered messages count with the ignored ones */
+    hc = pair2(disc_flood, disc_on, &mc, &hd, &md, &gl);
+    for (n = 0; n < 8; n++) (void)gz_peers_send(S[1].p, mc, 129, zero, NULL, 0);
+    e = expect(0, GZ_PEER_EV_CLOSED, 3000);
+    CHECK(e && e->why == GZ_PEER_WHY_PROTOCOL);   /* Kills net-disc-count. */
+    free_sides();
+    (void)hc;
+}
+
 int main(void)
 {
     secp = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -1688,6 +1800,9 @@ int main(void)
     puts("== fairness");
     fflush(stdout);
     test_fairness();
+    puts("== discovery");
+    fflush(stdout);
+    test_discovery_kinds();
     secp256k1_context_destroy(secp);
     return check_done();
 }

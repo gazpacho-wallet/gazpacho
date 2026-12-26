@@ -58,6 +58,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "faults.h"
 #endif
 #include "chanport.h"
+#include "disc.h"
 
 
 /* ---- ports -------------------------------------------------------------- */
@@ -1347,6 +1348,10 @@ static void test_line(gzp_exec_t *ex, char *line)
         return;
     }
     a3 = strtok(NULL, " ");
+    if (!strncmp(w, "disc-", 5)) {   /* discovery's test hook (disc.h) */
+        gzp_disc_test_line(ex->disc, w, a1, a2);
+        return;
+    }
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
@@ -2117,6 +2122,7 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
     if (n_api || t >= 0) timeout = min_timeout(timeout, t);
     nfds += n_api;
     if (ex->api) timeout = min_timeout(timeout, gzp_il_timeout(ex->api));
+    if (ex->disc) timeout = min_timeout(timeout, gzp_disc_timeout(ex->disc));
     if (until_ms) {
         timeout = min_timeout(timeout, until_ms > now ? (int)(until_ms - now) : 0);
     } else {
@@ -2136,6 +2142,10 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
     now = gzp_mono_ms();
     gzp_net_dispatch(ex->net, fds + 2, n_net, now);
     if (ex->api) gzp_api_dispatch(ex->api, fds + api_at, n_api);
+    if (ex->disc && !until_ms) {   /* discovery (disc.h): the tip, then its turn */
+        if (ex->chain->active && ex->chain->have_tip) gzp_disc_tip(ex->disc, ex->chain->tip.height);
+        gzp_disc_turn(ex->disc, ex->api ? &ex->api->view : NULL, gzp_disc_api_changed, ex->api);
+    }
     /* A lock stops the node (unlock.h; local-api.md 4.7): this incarnation ends. */
     if (ex->api && gzp_api_lock_pending(ex->api)) return GZP_RUN_LOCKED;
     /* The idle lock (local-api.md 4.10): its check, in this turn, with no
