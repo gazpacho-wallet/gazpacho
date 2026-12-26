@@ -394,6 +394,7 @@ DECIDES_NOTHING = {
     "tools/handbook-requirements.txt": "the handbook builder's pinned packages",
     "tools/chain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
     "tools/pchain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
+    "tools/check-ax-register.py": CHECK_ITSELF,
     "tools/check-explain.py": CHECK_ITSELF,
     "tools/check-import.sh": CHECK_ITSELF,
     "tools/check-layout-tags.py": CHECK_ITSELF,
@@ -402,6 +403,7 @@ DECIDES_NOTHING = {
     "tools/check-no-addresses.py": CHECK_ITSELF,
     "tools/check-rules.py": CHECK_ITSELF,
     "tools/check-signer-boundary.sh": CHECK_ITSELF + " (code-owned)",
+    "tools/check-test-times.py": CHECK_ITSELF + ": it fails a run in which a test neared its own limit",
     "tools/check-tags.py": CHECK_ITSELF + " (code-owned)",
     "tools/check-zero-balance-gate.py": CHECK_ITSELF,
     "tools/signer-boundary-allowed.txt": "the boundary check's data; ci.yml compares it with main's copy (code-owned)",
@@ -431,7 +433,7 @@ DECIDES_NOTHING = {
     "tools/signing-mutants.py": MUTATION_SUITE,
     "tools/signing-mutants-run.sh": MUTATION_SUITE,
 }
-for _t in ("api", "chain-watch", "exit", "funding", "keys", "lock-program", "lock", "net", "onion", "s5s6",
+for _t in ("api", "chain-watch", "discovery", "exit", "funding", "keys", "lock-program", "lock", "net", "onion", "s5s6",
            "storage", "tower-chan", "tower", "tree"):
     DECIDES_NOTHING["tools/mutate-%s.py" % _t] = MUTATION_SUITE
 
