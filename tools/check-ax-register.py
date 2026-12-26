@@ -40,6 +40,34 @@ Checked:
      its file (GZ_AX_LABEL(NAME)); a row that is not automatic names none.
 --selftest runs the check, then the same sources with one fault at a time, each of
 which must be refused. Exit 0 and "PASS", or 1 with every finding. Standard library only.
+
+How D reads the code (2026-12-26; the second-opinion audit of #382, M-1, and the reviews
+of draft #422). D is a scan by NAME: it knows the signing names listed below (SIGN_NAMES)
+and nothing else. It is not complete and does not claim to be: what a scan of names cannot
+see, and what a complete check would cost, is docs/notes/signing-site-scanner-design.md.
+Within that limit it reads the source as the compiler does:
+  9. each .c, .h and .inc file of core/, signer/, program/, ports/ and wallet/ (folders
+     named tests and the imported core/superscalar excluded) that holds a signing name is
+     cut into C's tokens: backslash-newlines spliced, comments removed, strings and
+     character constants kept as one token each, punctuators by the longest match,
+     digraphs read as what they stand for; a trigraph is refused. Each token belongs to
+     the function whose body holds it, to a #define, or to the file's scope. A signing
+     name followed by "(" inside a function body is a call, and that function is a signing
+     function (D). Any other use of a signing name (assigned, passed, returned, cast,
+     stored in a table, in parentheses, in a macro's replacement, in a directive) is a use
+     of its address: refused unless it is registered as an "addr" line of
+     tools/ax-signing-sites.txt. That file pins, for every signing function, the number of
+     calls of each signing name, so a second call in a registered function is a changed
+     pin. Written by --write-sites; a changed line is a new signature: review it as one.
+     Number 8 is left to the journal-site check of pull request #388; 10 is not used.
+ 11. 3b.2's table of what stands before each automatic signature is true of the code:
+     its rows are the automatic (site, family) pairs of 3b.1; in each function a row
+     names, every check named occurs before the first occurrence of the target; the
+     first entry is the row's own function, and its target is that function's first
+     signing step (its first signing name, or a row of 3b.1 in the same file that comes
+     before it); a row that says "admit" names an admit and its family's constant before
+     the target; a row that says "none" names functions that hold no reference to its
+     family's constant. An order of names, not a proof that the check's result is used.
 """
 import os
 import re
@@ -62,6 +90,38 @@ STATES = {"IN_CODE": "signed today", "PLANNED": "planned, not signed"}
 
 ROW_X = re.compile(r'X\((\d+),\s*([A-Z0-9_]+),\s*GZ_AX_ST_(IN_CODE|PLANNED),\s*"([0-9 ]+)"\)')
 LABEL_USE = re.compile(r"GZ_AX_LABEL\(\s*([A-Za-z0-9_]+)\s*\)")
+
+# Check 9. The signing names: SIGN_CALL's (above), and with them the nonce generation that commits a key to a
+# MuSig2 signature, every signing function of secp256k1-zkp, of OpenSSL's libcrypto and of libsodium (used or
+# not: a first use is a signing function at once), and the two functions of the imported library that sign
+# inside (bolt11_encode, factory_build_timeout_spend_tx). A name is all this scan knows.
+PINS = "tools/ax-signing-sites.txt"
+SCAN_SKIP = ("tests", "superscalar")
+SIGN_NAMES = frozenset("""
+    secp256k1_schnorrsig_sign32 secp256k1_schnorrsig_sign_custom secp256k1_schnorrsig_sign secp256k1_ecdsa_sign
+    secp256k1_ecdsa_sign_recoverable secp256k1_musig_partial_sign secp256k1_musig_adapt
+    secp256k1_ecdsa_adaptor_encrypt secp256k1_ecdsa_adaptor_decrypt secp256k1_ecdsa_s2c_sign
+    secp256k1_anti_exfil_sign secp256k1_schnorr_adaptor_presign secp256k1_schnorr_adaptor_adapt
+    secp256k1_musig_nonce_gen secp256k1_musig_nonce_gen_counter
+    ECDSA_do_sign ECDSA_do_sign_ex ECDSA_sign ECDSA_sign_ex ED25519_sign EVP_DigestSign EVP_DigestSignFinal
+    EVP_DigestSignInit EVP_DigestSignInit_ex EVP_DigestSignUpdate EVP_PKEY_sign EVP_PKEY_sign_init
+    EVP_PKEY_sign_init_ex EVP_SignFinal EVP_SignFinal_ex RSA_sign DSA_sign DSA_do_sign
+    crypto_sign crypto_sign_detached crypto_sign_ed25519 crypto_sign_ed25519_detached crypto_sign_final_create
+    gzt_sign_keypath sg_sign32 sign32 sign_digest
+    musig_sign_all_local musig_sign_taproot musig_create_partial_sig bolt11_encode factory_build_timeout_spend_tx
+    """.split())
+SIGN_NAME_MORE = re.compile(r"factory_sign_\w+\Z")
+SIGN_HINT = re.compile("|".join(sorted(SIGN_NAMES)) + r"|factory_sign_")
+C_SPLICE = re.compile(r"\\[ \t]*\r?\n")
+C_SKIP = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
+# C's punctuators, the longest first (maximal munch), digraphs among them
+C_TOKEN = re.compile(r'(?P<id>[A-Za-z_]\w*)|(?P<str>"(?:\\.|[^"\\\n])*")|(?P<chr>\'(?:\\.|[^\'\\\n])*\')'
+                     r'|(?P<num>\.?\d(?:[eEpP][+-]|[\w.])*)'
+                     r'|(?P<op>%:%:|\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|\#\#|<:|:>|<%|%>|%:'
+                     r'|[^\s\w])')
+C_DIGRAPH = {"<%": "{", "%>": "}", "<:": "[", ":>": "]", "%:": "#", "%:%:": "##"}
+C_TRIGRAPH = re.compile(r"\?\?[=/'()!<>-]")
+ORDER_ENTRY = re.compile(r"`([a-z][a-z0-9_/.-]*\.c)` `(\w+)`: ((?:`\w+`(?:, )?)+)(?: → `(\w+)`)?\Z")
 
 
 def rows_of(text):
@@ -237,6 +297,478 @@ def check_sites(src, hdr, errs):
                             % (f, fn, lab, h[1]))
             elif "GZ_AX_LABEL(%s)" % h[1] not in src["sitefiles"].get(f, ""):
                 errs.append("%s: no GZ_AX_LABEL(%s), though 3b.1 says %s signs AX-%d" % (f, h[1], fn, lab))
+    check_scan(src, errs)                    # 9
+    check_guards(src, hdr, sites, errs)      # 11
+
+
+def is_sign(name):
+    return name in SIGN_NAMES or bool(SIGN_NAME_MORE.match(name))
+
+
+def c_lines(text):
+    """The file as logical lines of tokens (kind, text): backslash-newlines spliced, comments out, a string or a
+    character constant one token, punctuators by the longest match, digraphs as what they stand for."""
+    text = C_SPLICE.sub("", text)
+    text = C_SKIP.sub(lambda m: " " if m.group()[0] == "/" else m.group(), text)
+    out = []
+    for ln in text.split("\n"):
+        toks = [(m.lastgroup, C_DIGRAPH.get(m.group(), m.group()) if m.lastgroup == "op" else m.group())
+                for m in C_TOKEN.finditer(ln)]
+        if toks:
+            out.append(toks)
+    return out
+
+
+def c_func_name(stmt):
+    """The name of the function whose body opens after the file-scope tokens `stmt`, or None (a type, an
+    initialiser, anything else): the identifier before the first "(" outside brackets, when the tokens end ")"."""
+    if not stmt or stmt[-1][1] != ")":
+        return None
+    d = 0
+    for i, (k, v) in enumerate(stmt):
+        if v == "=" and d == 0:
+            return None
+        if v == "(" and d == 0 and i and stmt[i - 1][0] == "id":
+            return stmt[i - 1][1]
+        if v in ("(", "["):
+            d += 1
+        elif v in (")", "]"):
+            d -= 1
+    return None
+
+
+def scan_file(path, text):
+    """(nodes, errors). nodes: {where: {"seq": [identifiers in order, members after . and -> left out],
+    "call": {signing name: count}, "addr": {signing name: count}}}; where is a function's name, "#define NAME",
+    or "-" for the file's scope (declarations, initialisers, other directives)."""
+    nodes, errs = {}, []
+
+    def node(name):
+        return nodes.setdefault(name, {"seq": [], "call": {}, "addr": {}})
+
+    def add(n, kind, v):
+        n[kind][v] = n[kind].get(v, 0) + 1
+
+    def body_of(name, toks):
+        n = node(name)
+        for i, (k, v) in enumerate(toks):
+            if k != "id" or (i and toks[i - 1][1] in (".", "->")):
+                continue
+            n["seq"].append(v)
+            if is_sign(v):
+                add(n, "call" if i + 1 < len(toks) and toks[i + 1][1] == "(" else "addr", v)
+
+    def scope_of(stmt, braces):
+        # a file-scope statement: a signing name directly followed by "(" outside braces and before any "="
+        # is being declared; any other mention uses its address
+        n = node("-")
+        seen_eq = False
+        for i, (k, v) in enumerate(stmt):
+            if v == "=":
+                seen_eq = True
+            if k != "id" or not is_sign(v) or (i and stmt[i - 1][1] in (".", "->")):
+                continue
+            if not (i + 1 < len(stmt) and stmt[i + 1][1] == "(" and not seen_eq and not braces):
+                add(n, "addr", v)
+
+    if C_TRIGRAPH.search(text):
+        errs.append("%s: a trigraph (??x): the scan does not read them; write the character" % path)
+    depth = 0          # braces open
+    plain = 0          # of those, `extern "C" {` (C++ guards of headers): not a scope of C
+    cur, body, stmt = None, [], []
+    conds = []         # per open #if: [depth at the #if, depth after its first arm or None]
+    for toks in c_lines(text):
+        if toks[0][1] == "#":
+            w = toks[1][1] if len(toks) > 1 else ""
+            # a conditional's arms are all read; the braces counted are the first arm's (the arms of
+            # `#ifdef X  if (a) {  #else  if (b) {  #endif` open one brace, not two)
+            if w in ("if", "ifdef", "ifndef"):
+                conds.append([depth, None])
+            elif w in ("else", "elif") and conds:
+                if conds[-1][1] is None:
+                    conds[-1][1] = depth
+                elif conds[-1][1] != depth:
+                    errs.append("%s: the arms of a conditional do not open the same number of braces: the scan "
+                                "cannot tell which function its lines belong to" % path)
+                depth = conds[-1][0]
+            elif w == "endif" and conds:
+                c = conds.pop()
+                if c[1] is not None:
+                    if c[1] != depth:
+                        errs.append("%s: the arms of a conditional do not open the same number of braces: the "
+                                    "scan cannot tell which function its lines belong to" % path)
+                    depth = c[1]
+            n = node("#define " + toks[2][1]) if w == "define" and len(toks) > 2 else node("-")
+            for k, v in toks[3 if w == "define" else 1:]:
+                if k == "id" and is_sign(v):
+                    add(n, "addr", v)       # in a macro or a directive a name is never a registered call
+            continue
+        for k, v in toks:
+            if cur is not None:
+                if v == "{":
+                    depth += 1
+                elif v == "}":
+                    depth -= 1
+                    if depth <= plain:
+                        body_of(cur, body)
+                        cur, body, stmt = None, [], []
+                        continue
+                body.append((k, v))
+                continue
+            if v == "{":
+                if depth == plain:
+                    name = c_func_name(stmt)
+                    if name:
+                        cur, body = name, []
+                        depth += 1
+                        continue
+                    if [t[1] for t in stmt] == ["extern", '"C"']:
+                        plain += 1
+                        depth += 1
+                        stmt = []
+                        continue
+                depth += 1
+            elif v == "}":
+                depth -= 1
+                if depth < plain:
+                    plain = depth
+                    stmt = []
+                    continue
+            stmt.append((k, v))
+            if v == ";" and depth == plain:
+                scope_of(stmt, False)
+                stmt = []
+    if stmt:
+        scope_of(stmt, depth != plain)
+    if cur is not None or depth != 0 or conds:
+        errs.append("%s: its braces or conditionals do not close: the scan cannot tell which function its lines "
+                    "belong to" % path)
+    return nodes, errs
+
+
+def scan_tree(root, need=()):
+    """{file: (nodes, errors)} for every file of SIGN_DIRS that holds a signing name, and for the files in `need`."""
+    out = {}
+    for d in SIGN_DIRS:
+        for dp, dn, fn in os.walk(os.path.join(root, d)):
+            dn[:] = sorted(x for x in dn if x not in SCAN_SKIP and not x.startswith(("build", ".")))
+            for f in sorted(fn):
+                if not f.endswith((".c", ".h", ".inc")):
+                    continue
+                p = os.path.join(dp, f)
+                rel = os.path.relpath(p, root).replace(os.sep, "/")
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+                if rel in need or SIGN_HINT.search(C_SPLICE.sub("", text)):
+                    out[rel] = scan_file(rel, text)
+    return out
+
+
+def scan_lines(scan):
+    """The scan as the pin file's lines: (file, where, "call" or "addr", name) -> count."""
+    out = {}
+    for f in scan:
+        for where, n in scan[f][0].items():
+            for kind in ("call", "addr"):
+                for name, count in n[kind].items():
+                    out[(f, where, kind, name)] = count
+    return out
+
+
+def scan_signers(scan):
+    """D: (file, function) of every function that calls a signing name."""
+    return set((f, w) for (f, w, kind, _) in scan_lines(scan) if kind == "call")
+
+
+def parse_pins(text, errs):
+    out = {}
+    for ln in text.splitlines():
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        c = ln.split("\t")
+        if len(c) != 5 or c[2] not in ("call", "addr") or not c[4].isdigit() or int(c[4]) < 1 or tuple(c[:4]) in out:
+            errs.append("%s: \"%s\" is not FILE<TAB>WHERE<TAB>call|addr<TAB>NAME<TAB>COUNT, once" % (PINS, ln))
+            continue
+        out[tuple(c[:4])] = int(c[4])
+    return out
+
+
+def format_pins(scan):
+    head = ("# Every call of a signing name in the product folders, per function, with its count, and every other use\n"
+            "# of a signing name (\"addr\": its address taken, stored, passed, or named in a macro), which is refused\n"
+            "# unless it is a line here (spec/safety-rule.md 3b.1; tools/check-ax-register.py, check 9).\n"
+            "# FILE<TAB>WHERE<TAB>call|addr<TAB>NAME<TAB>COUNT; WHERE is a function, \"#define NAME\" or \"-\" (file scope).\n"
+            "# Written by: python3 -I tools/check-ax-register.py --write-sites\n"
+            "# A changed line here is a new signature or a new way to reach one: review it as one.\n")
+    return head + "".join("%s\t%s\t%s\t%s\t%d\n" % (k + (v,)) for k, v in sorted(scan_lines(scan).items()))
+
+
+def check_scan(src, errs):
+    """9: the scan reads every file it opened; its calls and address uses are exactly the pins."""
+    for f in sorted(src["scan"]):
+        errs.extend(src["scan"][f][1])
+    pins = parse_pins(src["pins"], errs)
+    have = scan_lines(src["scan"])
+    for key in sorted(set(pins) | set(have)):
+        f, where, kind, name = key
+        at = "%s %s" % (f, "at file scope" if where == "-" else where)
+        a, b = have.get(key, 0), pins.get(key, 0)
+        if a == b:
+            continue
+        if kind == "call":
+            errs.append("%s calls %s %d times, and %s pins %d" % (at, name, a, PINS, b))
+        elif not b:
+            errs.append("%s uses %s other than as a direct call (its address taken, stored, passed or named in a "
+                        "macro), %d times: refused unless registered as an addr line of %s" % (at, name, a, PINS))
+        else:
+            errs.append("%s uses the address of %s %d times, and %s pins %d" % (at, name, a, PINS, b))
+
+
+def parse_guards(text, errs):
+    """3b.2's rows: (label, file, function, admit, [(file, function, [names], target or None)])."""
+    sec = section(text, r"^### 3b\.2 ", errs, SPEC)
+    rows = []
+    for line in sec.splitlines():
+        if not line.startswith("| **AX-"):
+            continue
+        c = cells(line)
+        m = re.fullmatch(r"\*\*AX-(\d+)\*\* `([a-z][a-z0-9_/.-]*\.c)` `(\w+)`", c[0])
+        if len(c) != 5 or not m:
+            errs.append("%s 3b.2: row %s is not \"**AX-n** `file` `function`\" with 5 cells" % (SPEC, c[0]))
+            continue
+        if c[1].startswith("**admit**"):
+            admit = True
+        elif c[1].startswith("**none: always allowed by construction**"):
+            admit = False
+        else:
+            errs.append("%s 3b.2: row %s: the admit is neither **admit** nor **none: always allowed by "
+                        "construction**" % (SPEC, c[0]))
+            continue
+        chains = []
+        for part in c[3].split("; "):
+            e = ORDER_ENTRY.match(part)
+            if not e:
+                errs.append("%s 3b.2: row %s: \"%s\" is not \"`file` `function`: `name`, ... → `target`\""
+                            % (SPEC, c[0], part))
+                continue
+            chains.append((e.group(1), e.group(2), re.findall(r"`(\w+)`", e.group(3)), e.group(4)))
+        if not c[4] or c[4] == "—":
+            errs.append("%s 3b.2: row %s names no test" % (SPEC, c[0]))
+        rows.append((int(m.group(1)), m.group(2), m.group(3), admit, chains))
+    return rows
+
+
+def guard_files(spec_text):
+    """The files 3b.2's order entries name: the scan reads them whether or not they hold a signing name."""
+    return set(f for r in parse_guards(spec_text, []) for f, _, _, _ in r[4])
+
+
+def check_guards(src, hdr, sites, errs):
+    """11: 3b.2 is true of the code (see the top of this file)."""
+    rows = parse_guards(src["spec"], errs)
+    want = set((s[0], s[1], lab) for s in sites if s[3] for lab in s[2])
+    have = [(r[1], r[2], r[0]) for r in rows]
+    for f, fn, lab in sorted(want - set(have)):
+        errs.append("3b.2 has no row for AX-%d at %s %s, an automatic signing site of 3b.1" % (lab, f, fn))
+    for f, fn, lab in sorted(set(have) - want):
+        errs.append("3b.2 has a row for AX-%d at %s %s, which 3b.1 does not list as automatic with that family"
+                    % (lab, f, fn))
+    if len(set(have)) != len(have):
+        errs.append("%s 3b.2: a family at a site listed twice" % SPEC)
+    names = dict((h[0], h[1]) for h in hdr)
+    listed = set((s[0], s[1]) for s in sites)
+
+    def seq_of(f, fn):
+        n = src["scan"].get(f, ({}, []))[0].get(fn)
+        return n["seq"] if n else None
+
+    for lab, f, fn, admit, chains in rows:
+        what = "3b.2 AX-%d at %s %s" % (lab, f, fn)
+        const = "GZ_AX_%s" % names.get(lab, "?")
+        if not chains or (chains[0][0], chains[0][1]) != (f, fn) or not chains[0][3]:
+            errs.append("%s: the first entry of its order is not its own function with a target" % what)
+            continue
+        admitted = False
+        for cf, cfn, checks, target in chains:
+            seq = seq_of(cf, cfn)
+            if seq is None:
+                errs.append("%s: %s has no function %s" % (what, cf, cfn))
+                continue
+            if target is not None and target not in seq:
+                errs.append("%s: %s does not refer to %s" % (what, cfn, target))
+                continue
+            end = seq.index(target) if target is not None else len(seq)
+            for name in checks:
+                if name not in seq[:end]:
+                    errs.append("%s: in %s, %s does not come before %s" % (what, cfn, name, target or "its end")
+                                if name in seq else "%s: %s does not refer to %s" % (what, cfn, name))
+            if const in checks and any(re.fullmatch(r"gz_(sg_)?ax_admit", x) for x in checks) and \
+                    const in seq[:end]:
+                admitted = True
+            if not admit and const in seq:
+                errs.append("%s: the row says no run-time admit, and %s refers to %s" % (what, cfn, const))
+        if admit and not admitted:
+            errs.append("%s: the row says admit, and no function of its order names an admit and %s before its "
+                        "target" % (what, const))
+        # the first target is the function's first signing step
+        seq = seq_of(f, fn) or []
+        first = next((i for i, v in enumerate(seq) if is_sign(v)), None)
+        target = chains[0][3]
+        if first is None:
+            errs.append("%s: the function calls no signing name" % what)
+        elif target in seq and seq.index(target) > first:
+            errs.append("%s: its first signing step is %s, and the row's order ends later, at %s"
+                        % (what, seq[first], target))
+        elif target in seq and seq.index(target) < first and (f, target) not in listed:
+            errs.append("%s: the row's order ends at %s, which is neither the function's first signing name (%s) "
+                        "nor a row of 3b.1 in %s" % (what, target, seq[first], f))
+
+
+def load_scan(src, root, rd):
+    """Check 9's reading of the code, in place of the scan of lines (code_signers) for D."""
+    src["scan"] = scan_tree(root, guard_files(src["spec"]))
+    src["signers"] = scan_signers(src["scan"])
+    src["pins"] = rd(PINS) if os.path.isfile(os.path.join(root, PINS)) else ""
+    for f, _ in src["signers"]:
+        src["sitefiles"][f] = rd(f)
+
+
+def with_file(base, f, text):
+    """The sources with one file's text replaced (or added), scanned again."""
+    s = dict(base)
+    s["scan"] = dict(base["scan"])
+    s["scan"][f] = scan_file(f, text)
+    s["signers"] = scan_signers(s["scan"])
+    s["sitefiles"] = dict(base["sitefiles"])
+    s["sitefiles"][f] = text
+    return s
+
+
+def scan_faults(base, root, faults, fault):
+    """The negative tests of checks 9 and 11: each change must be refused, and for its own reason."""
+    T = "signer/tower.c"
+    CALL = "    ok = secp256k1_schnorrsig_sign32(k->ctx, sig, digest, &k->kp, aux);"
+    HEAD = "\nint ax_probe(void *c, unsigned char *s, void *kp)\n"
+    text = base["sitefiles"].get(T, "")
+    if CALL not in text:
+        faults.append("selftest: the probes' line is not in %s" % T)
+        return
+
+    def probe(name, new_text, want, f=T, pins=None):
+        s = with_file(base, f, new_text)
+        if pins is not None:
+            s["pins"] = pins
+        errs = check(s, root)
+        if want is None:
+            if errs:
+                faults.append("selftest: control %s was refused: %s" % (name, errs[0]))
+        elif not [e for e in errs if want in e]:
+            faults.append("selftest: probe %s was not refused for its reason (\"%s\"): %s"
+                          % (name, want, errs[0] if errs else "it passed"))
+
+    def after(more):
+        return text.replace(CALL, CALL + "\n" + more, 1)
+
+    def func(body):
+        return text + HEAD + body
+
+    NOT_A_ROW = "signer/tower.c ax_probe signs and is not a row"
+    TWICE = "signer/tower.c gz_sg_tw_sign calls secp256k1_schnorrsig_sign32 2 times"
+    OTHER = "uses secp256k1_schnorrsig_sign32 other than as a direct call"
+    # tokens: what a scan of lines or of words reads wrongly
+    probe("second-call", after(CALL), TWICE)
+    probe("munch-arrow", after("    ok = ax_n-->secp256k1_schnorrsig_sign32(k->ctx, sig, digest, &k->kp, aux);"), TWICE)
+    probe("comment-before-call", func("{\n    /* quiet */ return secp256k1_schnorrsig_sign32(c, s, s, kp, 0);\n}\n"), NOT_A_ROW)
+    probe("comment-inside-call", func("{\n    return secp256k1_schnorrsig_sign32 /* ( */\n        (c, s, s, kp, 0);\n}\n"), NOT_A_ROW)
+    probe("spliced-name", func("{\n    return secp256k1_schnorrsig_si\\\ngn32(c, s, s, kp, 0);\n}\n"), NOT_A_ROW)
+    probe("spliced-name-space", func("{\n    return secp256k1_schnorrsig_si\\ \ngn32(c, s, s, kp, 0);\n}\n"), NOT_A_ROW)
+    probe("digraph-body", func("<%\n    return secp256k1_schnorrsig_sign32(c, s, s, kp, 0);\n%>\n"), NOT_A_ROW)
+    probe("one-line-function", text + "\nint ax_probe(void *c, unsigned char *s, void *kp) { return "
+          "secp256k1_schnorrsig_sign32(c, s, s, kp, 0); }\n", NOT_A_ROW)
+    probe("after-string-with-brace", func("{\n    const char *b = \"}\"; char q = '}';\n    (void)b; (void)q;\n"
+                                          "    return secp256k1_schnorrsig_sign32(c, s, s, kp, 0);\n}\n"), NOT_A_ROW)
+    probe("nonce", func("{\n    return secp256k1_musig_nonce_gen(c, s, s, 0, kp, 0, 0, 0, 0);\n}\n"), NOT_A_ROW)
+    probe("library-name-unused-today", func("{\n    return ECDSA_do_sign(s, 32, kp) != 0;\n}\n"), NOT_A_ROW)
+    probe("header-inline", "static inline int ax_probe(void *c, unsigned char *s, void *kp)\n{\n    return "
+          "secp256k1_schnorrsig_sign32(c, s, s, kp, 0);\n}\n", "signer/ax_probe.h ax_probe signs and is not a row",
+          f="signer/ax_probe.h")
+    probe("trigraph", text + "\nstatic const char ax_t[] = \"??=\";\n", "a trigraph")
+    probe("arms-unbalanced", func("{\n#ifdef AX\n    if (c) {\n#else\n    if (s) {{\n#endif\n    }\n    return 0;\n}\n"),
+          "the arms of a conditional")
+    probe("arms-unbalanced-elif", func("{\n#if AX\n    if (c) {\n#elif AY\n    if (s) {{\n#else\n    if (s) {\n#endif\n"
+                                       "    }\n    return 0;\n}\n"), "the arms of a conditional")
+    probe("brace-unclosed", func("{\n    return 0;\n"), "do not close")
+    # controls: a name in a string, in a comment or after . or -> is no call; the tree as it is passes
+    probe("control-string-comment", after("    (void)\"secp256k1_schnorrsig_sign32(\"; /* secp256k1_schnorrsig_sign32( */"
+                                          " // sign32(\n    (void)k->sign32; (void)'\"';"), None)
+    # any use of a signing name other than a direct call
+    probe("addr-assigned", func("{\n    int (*f)(void) = (int (*)(void))secp256k1_schnorrsig_sign32;\n    return f();\n}\n"), OTHER)
+    probe("addr-parenthesised", func("{\n    return (secp256k1_schnorrsig_sign32)(c, s, s, kp, 0);\n}\n"), OTHER)
+    probe("addr-passed", func("{\n    return ax_call(secp256k1_schnorrsig_sign32, c, s, kp);\n}\n"), OTHER)
+    probe("addr-returned", text + "\nvoid *ax_probe(void)\n{\n    return secp256k1_schnorrsig_sign32;\n}\n", OTHER)
+    probe("addr-wrapper", func("{\n    return ax_call(sign32, c, s, kp);\n}\n"), "uses sign32 other than as a direct call",
+          f="signer/signer.c")
+    TABLE = text + "\nstatic void *const ax_tab[] = { (void *)secp256k1_schnorrsig_sign32 };\n"
+    probe("addr-table", TABLE, "signer/tower.c at file scope " + OTHER)
+    probe("addr-designated", text + "\nstatic const struct ax_ops ax_o = { .sign = secp256k1_schnorrsig_sign32 };\n",
+          "signer/tower.c at file scope " + OTHER)
+    probe("macro-alias", text + "\n#define AX_S secp256k1_schnorrsig_sign32\n", "signer/tower.c #define AX_S " + OTHER)
+    probe("macro-alias-digraph", text + "\n%:define AX_S secp256k1_schnorrsig_sign32\n", "signer/tower.c #define AX_S " + OTHER)
+    probe("macro-call", text + "\n#define AX_S(c, s, k) secp256k1_schnorrsig_sign32(c, s, s, k, 0)\n",
+          "signer/tower.c #define AX_S " + OTHER)
+    # registered: the same table passes with its addr line, and fails with another count
+    LINE = "signer/tower.c\t-\taddr\tsecp256k1_schnorrsig_sign32\t%d\n"
+    probe("control-addr-registered", TABLE, None, pins=base["pins"] + LINE % 1)
+    probe("addr-registered-count", TABLE, "uses the address of secp256k1_schnorrsig_sign32 1 times", pins=base["pins"] + LINE % 2)
+    # the pins
+    fault("pin-count", "pins", "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t3",
+          "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t2")
+    fault("pin-dropped", "pins", "signer/round.c\tgz_sg_partial\tcall\tsecp256k1_musig_partial_sign\t1\n", "")
+    fault("pin-form", "pins", "signer/round.c\tgz_sg_partial\tcall\t", "signer/round.c gz_sg_partial call\t")
+    fault("pin-stale", "pins", "signer/round.c\tgz_sg_partial\tcall\t", "signer/round.c\tgz_sg_gone\tcall\t")
+    # the five rows of 2026-12-26: each is found by the scan
+    for row in ("| `signer/chan_sign.c` `ch_nonce` |", "| `signer/chan_pay.c` `gz_sg_ch_invoice` |",
+                "| `program/sweep.c` `sweep_round` |", "| `wallet/vectors/official_vectors.c` `one_bip340` |",
+                "| `wallet/vectors/official_vectors.c` `one_bip341_keypath` |"):
+        fault("site-row-dropped " + row, "spec", row, row.replace("` |", "_x` |"))
+    # 11: 3b.2 against the code
+    fault("guard-row-dropped", "spec", "| **AX-11** `signer/chan_sign.c` `gz_sg_ch_sign_other` |",
+          "| **AX-12** `signer/chan_sign.c` `gz_sg_ch_sign_other` |")
+    fault("guard-admit-claimed", "spec", "| **AX-11** `signer/chan_sign.c` `gz_sg_ch_sign_other` | **none: always allowed by construction** |",
+          "| **AX-11** `signer/chan_sign.c` `gz_sg_ch_sign_other` | **admit**, first |")
+    fault("guard-admit-denied", "spec", "| **AX-1** `signer/chan_sign.c` `gz_sg_ch_penalties` | **admit**, first |",
+          "| **AX-1** `signer/chan_sign.c` `gz_sg_ch_penalties` | **none: always allowed by construction** |")
+    fault("guard-check-absent", "spec", "`sg_ch_point_of`, `gz_ch_penalties` →", "`sg_ch_point_of`, `gz_ch_penalty_judge` →")
+    fault("guard-check-late", "spec", "`ch_state_ok`, `sg_ch_point_of`, `gz_ch_penalties` →",
+          "`ch_state_ok`, `sg_ch_point_of`, `gz_ch_penalty_finalize` →")
+    fault("guard-target-late", "spec", "`gz_ch_build_commitment`, `ch_msg` → `ch_nonce`",
+          "`gz_ch_build_commitment`, `ch_msg` → `secp256k1_schnorrsig_sign32`")
+    fault("guard-target-early", "spec", "`gz_ch_build_commitment`, `ch_msg` → `ch_nonce`",
+          "`gz_ch_build_commitment` → `ch_msg`")
+    fault("guard-site-automatic", "spec", "| `signer/chan_sign.c` `gz_sg_ch_complete` | the member's own commitment, completed when it broadcasts it (row 8) | both, each its own | — | no:",
+          "| `signer/chan_sign.c` `gz_sg_ch_complete` | the member's own commitment, completed when it broadcasts it (row 8) | both, each its own | AX-11 | **yes**:")
+
+    # the code moved under the table: a content check gone, the admit gone, a new admit, the round opened unchecked
+    def code_fault(name, f, old, new):
+        t = base["sitefiles"].get(f)
+        if t is None:
+            with open(os.path.join(root, f), encoding="utf-8") as fh:
+                t = fh.read()
+        if old not in t:
+            faults.append("selftest: fault %s cannot be made" % name)
+            return
+        if not [e for e in check(with_file(base, f, t.replace(old, new, 1)), root) if e.startswith("3b.2 ")]:
+            faults.append("selftest: fault %s was not refused by check 11" % name)
+
+    code_fault("guard-code-check-removed", "signer/chan_sign.c",
+               "    e = ch_state_ok(sg, ch, st);\n    if (e != GZ_SG_OK) return e;\n    other = ", "    other = ")
+    code_fault("guard-code-admit-removed", "signer/chan_sign.c",
+               "    if (gz_sg_ax_admit(GZ_AX_CLAIM) != GZ_SG_OK) return GZ_SG_E_AX_FAMILY;", "")
+    code_fault("guard-code-admit-added", "signer/chan_sign.c",
+               "    e = ch_msg(ch, st, c, msg);", "    e = gz_sg_ax_admit(GZ_AX_HOST_COMMIT);\n    e = ch_msg(ch, st, c, msg);")
+    code_fault("guard-code-open-unchecked", "signer/round.c", "!sg_def_same(sg, in->def) ||", "")
+    code_fault("guard-code-close-ungated", "core/close/close.c",
+               "    if (gz_ax_admit(GZ_AX_HELD_CLOSE) != GZ_AX_OK) FAIL(GZ_CCL_AX, GZ_CLOSE_R_INVALID);", "")
 
 
 def check(src, root):
@@ -297,6 +829,7 @@ def load(root):
            "signers": code_signers(root), "sitefiles": {}}
     for f, _ in src["signers"]:
         src["sitefiles"][f] = rd(f)
+    load_scan(src, root, rd)
     for line in src["spec"].splitlines():
         if line.startswith("| AX-"):
             for f in re.findall(r"`([a-z][a-z0-9_/.-]*\.[ch])`", line):
@@ -334,6 +867,7 @@ def selftest(root):
     fault("site-row-dropped", "spec", "| `signer/round.c` `gz_sg_partial` |", "| `signer/round.c` `gz_sg_partial_x` |")
     fault("site-family-planned", "spec", "| `signer/round.c` `gz_sg_partial` |", "| `signer/round.c` `gz_sg_partial` | AX-7 |")
     fault("site-unregistered", "spec", "| AX-11, AX-17 |", "| — |")
+    scan_faults(base, root, faults, fault)    # checks 9 and 11
     s = dict(base)
     s["signers"] = base["signers"] | {("signer/new.c", "gz_sg_new_ladder")}
     if not check(s, root):
@@ -356,6 +890,10 @@ def selftest(root):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     root = os.path.abspath(args[0]) if args else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if "--write-sites" in sys.argv:
+        with open(os.path.join(root, PINS), "w", encoding="utf-8") as f:
+            f.write(format_pins(load(root)["scan"]))
+        return 0
     errs = selftest(root) if "--selftest" in sys.argv else check(load(root), root)
     for e in errs:
         print("FAIL " + e)
