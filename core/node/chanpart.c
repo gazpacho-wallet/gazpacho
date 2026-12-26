@@ -2774,6 +2774,59 @@ uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32])
     return sum;
 }
 
+static uint64_t sat_add(uint64_t a, uint64_t b) { return a + b < a ? UINT64_MAX : a + b; }
+
+/* The payments on one commitment state, either way, sat. */
+static uint64_t state_flight(const gz_ch_state_t *s)
+{
+    uint64_t sum = 0;
+    for (uint32_t j = 0; j < s->n_htlcs && j < GZ_CH_MAX_HTLC; j++) sum = sat_add(sum, s->htlcs[j].amount);
+    return sum;
+}
+
+/* What stands against a cooperative close of factory `scope` in this member's channels (the close's fail-closed
+ * gate before balances, closeslot.c recorded_balance; fix round 1 of the audit of #382: review b M-1, M-2, review
+ * a M-3, L-4). Unlike gz_chp_member_held (the guard's amount lost, which reads active channels only), every used
+ * member channel of the scope is read in whatever state it is saved in: an active one from its engine, an
+ * inactive one (the signer refused its index or its bind at the start) from its snapshot; one that is inactive
+ * with no snapshot cannot be read and counts as held. "Not quiet" counts like a balance: a payment on either
+ * side's latest state, whoever offered it, or an update not yet pruned. In *sat: the member balances and the
+ * payments in flight, at least 1 while any channel is not quiet, UINT64_MAX when a record cannot be read; 0 only
+ * when every channel of the scope is at balance 0 and quiet, or there is none. Returns which line says it
+ * (GZ_CHP_CLOSE_*, the gravest of the channels'). A node with no channel part loads no channel record
+ * (composite.c), so it has none to read. */
+int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat)
+{
+    chp_t *p;
+    int why = GZ_CHP_CLOSE_BALANCE;
+    uint64_t sum = 0;
+    *sat = 0;
+    if (!c->chp_on) return why;
+    p = P(c);
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &p->ch[i];
+        const gz_che_persist_t *s;
+        uint64_t own, other;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;
+        if (!k->active && !k->have_snap) {                                           /* RULE-NODE:CLOSE_HELD_UNREADABLE */
+            why = GZ_CHP_CLOSE_UNREADABLE;
+            sum = UINT64_MAX;
+            continue;
+        }
+        s = k->active ? &k->e.p : &k->snap;
+        own = state_flight(&s->own_state);
+        other = state_flight(&s->other_state);
+        sum = sat_add(sum, s->own_state.member_balance);
+        sum = sat_add(sum, own > other ? own : other);
+        if (s->own_state.n_htlcs != 0 || s->other_state.n_htlcs != 0 || s->n_upd != 0) {   /* RULE-NODE:CLOSE_HELD_IN_FLIGHT */
+            if (why < GZ_CHP_CLOSE_IN_FLIGHT) why = GZ_CHP_CLOSE_IN_FLIGHT;
+            if (sum == 0) sum = 1;
+        }
+    }
+    *sat = sum;
+    return why;
+}
+
 /* The member's channel payments go over: the first bound one. */
 static chp_chan_t *pay_channel(chp_t *p)
 {

@@ -268,11 +268,12 @@ typedef struct {
     /* The fail-closed gate before balances (second-opinion audit of #382, M-3; of the exit engine, F-cl-1).
      * The node fills `b`, `channel_quiet`, `interim` and `profile_ok` above with constants (INTERIM, MT-26) and
      * the close is signed outside the signer, so the balance the node records for this member in this factory is
-     * carried here beside them, and ANY non-zero value refuses: gz_close_ready answers not ready
+     * carried here beside them (with every payment in flight on its channels there, and UINT64_MAX when a saved
+     * channel's record cannot be read), and ANY non-zero value refuses: gz_close_ready answers not ready
      * (GZ_CLOSE_A_BALANCE_HELD) and gz_close_member_check refuses first (GZ_CCL_BALANCE), also when the close
      * would pay exactly that amount. Read by the member's checks only. [MILESTONE-ONLY] MT-26: in the real 1.0 the close reads b
      * and the quiet state from the channel and is signed inside the signer (A1b) with b as guarded data; this
-     * field and its two refusals go only with that change (docs/MILESTONE-PLAN.md 3, M5's close gate). */
+     * field and its two refusals go only with that change (docs/MILESTONE-PLAN.md 9, M5's close gate). */
     uint64_t recorded_balance;
     gz_close_verify_fn verify;
     void *verify_ctx;

@@ -118,6 +118,7 @@ struct cl_mem {
     gz_close_tx_t tx_view;                /* the local API's reads (gz_node_close_view, _preview) */
     uint8_t signed_tx[GZ_CM_MAX_SIGNED];
     gz_close_member_t view;
+    int view_why;                         /* why view.recorded_balance is not 0: GZ_CHP_CLOSE_* (view_of) */
     gz_close_prior_t prior[GZ_SIGN_MAX_ROUNDS + 1];   /* the rounds held, and one for any that left memory */
     gz_sign_msg_t sm_prior;               /* an earlier attempt's proposal, read for CCL-12 */
     gz_rmsg_propose_t pr_prior;
@@ -564,20 +565,24 @@ static int other_round(const gz_node_t *c, const uint8_t scope[32])
 
 static uint32_t node_epoch(const gz_node_t *c) { return c->np.have_epoch ? c->np.epoch : 0; }
 
-/* The balance this node records for itself in the factory of `scope`: the channel part's (the member's balance
- * and the payments it offered, gz_chp_member_held) and the channel state the leave gate reads
- * (gz_c_channel_state); the larger of the two, so that either source alone refuses. The member's checks read it
+/* The balance this node records for itself in the factory of `scope`: the channel part's (every member channel
+ * of the scope in whatever state it is saved in, its balance and the payments in flight on it either way; a
+ * channel whose record cannot be read counts as held: gz_chp_close_held) and the channel state the leave gate
+ * reads (gz_c_channel_state, a constant 0 in a product build, where the channel part is the one source); the
+ * larger of the two, so that either source alone refuses. The member's checks read it
  * (gz_close_ready, gz_close_member_check); the host's own check (gz_close_host_check) does not: its record of
  * each member is host_record's. The fail-closed gate before balances (second-opinion audit of #382,
- * M-3; of the exit engine, F-cl-1): view_of fills b and channel_quiet with constants, so any balance here
- * stops the close before a signature. [MILESTONE-ONLY] MT-26: replaced when the close reads b and the quiet
- * state from the channel and is signed inside the signer (docs/MILESTONE-PLAN.md 3, M5's close gate). */
+ * M-3; of the exit engine, F-cl-1): view_of fills b and channel_quiet with constants, so any balance here, any
+ * payment in flight or any unreadable channel stops the close before a signature.
+ * [MILESTONE-ONLY] MT-26: replaced when the close reads b and the quiet
+ * state from the channel and is signed inside the signer (docs/MILESTONE-PLAN.md 9, M5's close gate). */
 static uint64_t recorded_balance(gz_node_t *c, const cl_basis_t *b)
 {
     int has = 0;
-    uint64_t state = 0, held;
-    held = gz_chp_member_held(c, b->scope);
+    uint64_t state = 0, held = 0;
+    int why = gz_chp_close_held(c, b->scope, &held);
     gz_c_channel_state(c, b->scope, &has, &state);
+    c->cl->view_why = why;               /* which line says it (close_check's answer) */
     return held > state ? held : state;                                               /* RULE-NODE:CLOSE_BALANCE_HELD */
 }
 
@@ -741,7 +746,11 @@ static gz_status_t member_check(gz_node_t *c, const gz_event_t *ev, gz_action_li
     gz_status_t st = GZ_OK;
     /* the gate before balances, in words: why this member will sign no close of this factory */
     if (!ans.ready && ans.reason == GZ_CLOSE_A_BALANCE_HELD)
-        st = cl_line(c, out, "close-refused-balance-held", b->scope, " recorded_sat=", c->cl->view.recorded_balance);
+        st = c->cl->view_why == GZ_CHP_CLOSE_UNREADABLE
+                 ? cl_line(c, out, "close-refused-channel-unreadable", b->scope, NULL, 0)
+                 : cl_line(c, out, c->cl->view_why == GZ_CHP_CLOSE_IN_FLIGHT ? "close-refused-payment-in-flight"
+                                                                             : "close-refused-balance-held",
+                           b->scope, " recorded_sat=", c->cl->view.recorded_balance);
     if (st == GZ_OK)
         st = cl_line(c, out, ans.ready ? "close-answer ready" : "close-answer not-ready", b->scope, " reason=", ans.reason);
     if (st != GZ_OK) return st;
