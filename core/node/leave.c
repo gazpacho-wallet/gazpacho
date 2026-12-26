@@ -197,6 +197,16 @@ void gz_lv_link_down(gz_lv_t *lv)
 
 /* ---- the channel output's spend ---- */
 
+void gz_lv_breach(gz_lv_t *lv, const uint8_t txid[32])
+{
+    if (!lv || !txid) return;
+    lv->sp = GZ_LV_SP_HOST_REVOKED;                                                     /* RULE-NODE:LV_BREACH_ADOPTED */
+    lv->sp_conf = 0;       /* not known: the chain view's next report of it says how deep, and in which block */
+    lv->sp_height = 0;
+    memcpy(lv->sp_txid, txid, 32);
+    lv->breach_seen = 1;                                                                /* RULE-NODE:LV_BREACH_ADOPTED_SEEN */
+}
+
 gz_xq_end_t gz_lv_spent(gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_spender_t by, uint32_t conf,
                         const uint8_t txid[32])
 {
@@ -204,6 +214,12 @@ gz_xq_end_t gz_lv_spent(gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_spender_t by,
     int same;
     if (!lv || !f || (by != GZ_LV_SP_NONE && !txid)) return GZ_XQ_END_OPEN;
     same = by != GZ_LV_SP_NONE && lv->sp != GZ_LV_SP_NONE && memcmp(lv->sp_txid, txid, 32) == 0;
+    /* channel.md 10.3b: a breach the channel part is answering is given up only when the chain has chosen
+     * another spender of the channel output (buried), and the channel part says when: breach_held falls. Until
+     * then the revoked spender held, its height and so the date stand against "unspent", against the view's
+     * first answer of a run that does not name it, and against another spender, confirmed or not */
+    if (lv->sp == GZ_LV_SP_HOST_REVOKED && f->breach_held && !same)                     /* RULE-NODE:LV_BREACH_HELD_STANDS */
+        return lv->q.ended ? (gz_xq_end_t)lv->q.end : GZ_XQ_END_OPEN;
     if (lv->q.ended && lv->sp != GZ_LV_SP_NONE && lv->sp_conf > 0) {
         /* A confirmed spend ended the request. It stands against a second "answer" that is not in the chain
          * (another transaction, unconfirmed): nothing changes. It falls only when the chain view says so: the

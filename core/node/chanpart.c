@@ -2613,6 +2613,27 @@ static void lv_breach_outs(chp_t *p, const chp_chan_t *k, gz_lv_facts_t *f)
     f->n_pay = n_pay;
 }
 
+static int breach_at(const chp_chan_t *k, const uint8_t txid[32]);
+
+/* The spender held is a revoked commitment the channel still answers (channel.md 10.3b): one of its breaches
+ * recorded, given up only when another spender of the channel output is CHP_BURY deep (breach_final). */
+static int lv_breach_held(const chp_chan_t *k)
+{
+    return k->lv.sp == GZ_LV_SP_HOST_REVOKED && breach_at(k, k->lv.sp_txid) >= 0;
+}
+
+/* The breaches answered and the spender held say the same (channel.md 10.3b): while the channel answers a
+ * breach, the spender held is one of them. It is not after a start from a journal whose latest chan_spend names
+ * breaches (field 11) and no such spender (written before field 10 existed), and when a revoked commitment was
+ * named, unconfirmed, while an earlier confirmed spender stood (gz_lv_spent: the first answer stands). Then the
+ * oldest breach answered is the spender held, and a revoked commitment was seen: no credit from that moment. */
+static void lv_follow_breach(chp_chan_t *k)
+{
+    if (k->role != GZ_CH_SIDE_MEMBER || !k->n_breach || lv_breach_held(k)) return;      /* RULE-NODE:LV_FOLLOWS_BREACH */
+    gz_lv_breach(&k->lv, k->breach[0]);
+    k->lv_n_out = 0;
+}
+
 /* The member's own facts about channel k, now (7.2 rule 4, 7.3 rule 1). */
 static void lv_facts(gz_node_t *c, chp_chan_t *k, gz_lv_facts_t *f)
 {
@@ -2671,6 +2692,7 @@ static void lv_facts(gz_node_t *c, chp_chan_t *k, gz_lv_facts_t *f)
     f->armed = (uint8_t)lv_armed(c, k);
     f->on_chain = (uint8_t)(k->on_chain ? 1 : 0);
     f->bury = CHP_BURY;   /* the depth the channel part's watches are kept to: never below B */
+    f->breach_held = (uint8_t)lv_breach_held(k);                                        /* RULE-NODE:LV_BREACH_HELD */
     if (k->lv.sp == GZ_LV_SP_HOST_REVOKED) lv_breach_outs(P(c), k, f);
 }
 
@@ -2750,7 +2772,9 @@ static void lv_out_spent(chp_chan_t *k, const gz_chain_event_t *ce, int spent)
     k->lv_out[row].conf = spent ? ce->confirmations : 0;                                /* RULE-NODE:LV_OUT_DEPTH_NOW */
 }
 
-/* A spender left the chain and the mempools (a reorganisation): the output is unspent again. */
+/* A spender left the chain and the mempools (a reorganisation): the output is unspent again. Not so for a
+ * revoked spender the channel still answers: its penalties go on, and so do the breach and its date (channel.md
+ * 10.3b; gz_lv_spent). */
 static gz_status_t lv_unspent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -2764,7 +2788,7 @@ static gz_status_t lv_unspent(gz_node_t *c, const gz_chain_event_t *ce, gz_actio
             if (k->lv.sp == GZ_LV_SP_NONE || memcmp(ce->txid, k->lv.sp_txid, 32) != 0) continue;   /* RULE-NODE:LV_UNSPENT_NAMES_SPENDER */
             lv_facts(c, k, &f);
             (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_UNSPENT_AGAIN */
-            k->lv_n_out = 0;
+            if (k->lv.sp == GZ_LV_SP_NONE) k->lv_n_out = 0;   /* a breach still answered stands, its rows with it */
             st = lv_save_if_changed(c, k, out);
         } else {
             lv_out_spent(k, ce, 0);
@@ -2777,7 +2801,9 @@ static gz_status_t lv_unspent(gz_node_t *c, const gz_chain_event_t *ce, gz_actio
  * first answer of this run (what it found was reported just before); WATCH_PENDING and WATCH_FAILED say it has
  * none. Until the answer, and while there is none, the watch is not armed: no credit (7.3 rule 3). A spender
  * the journal held that the view, asked afresh, did not report is no longer one (a reorganisation while the
- * wallet was away): the duty is back; a breach once seen still holds every credit (leave.h). */
+ * wallet was away): the duty is back; a breach once seen still holds every credit (leave.h). A revoked spender
+ * the channel still answers (resume_breaches armed it from the journal before the view spoke) is not cleared by
+ * that silence: only another spender CHP_BURY deep gives a breach up (channel.md 10.3b). */
 static gz_status_t lv_watch_word(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -2794,7 +2820,7 @@ static gz_status_t lv_watch_word(gz_node_t *c, const gz_chain_event_t *ce, gz_ac
         if (!k->lv_reported && k->lv.sp != GZ_LV_SP_NONE) {
             lv_facts(c, k, &f);
             (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_SYNCED_UNSPENT */
-            k->lv_n_out = 0;
+            if (k->lv.sp == GZ_LV_SP_NONE) k->lv_n_out = 0;   /* a breach still answered stands, its rows with it */
             st = lv_save_if_changed(c, k, out);
         }
         k->lv_sync = 1;                                                                 /* RULE-NODE:LV_SYNCED_ARMS */
@@ -4148,6 +4174,8 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 if ((st = log_line(out, "chan-breach-full", k, NULL)) != GZ_OK) break;
             }
         }
+        /* the spender held follows the breaches answered, before the record of this step is written */
+        if (funding) lv_follow_breach(k);
         /* Row 234: the spends recorded before they are made, and the channel
          * on chain once its funding output is spent; no balance is shown
          * until then (balance_shown). */
@@ -4960,6 +4988,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         if (!k->used) continue;
         if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) break;
         if ((st = resume_breaches(c, k, out)) != GZ_OK) break;   /* a member's, from its latest chan_spend */
+        lv_follow_breach(k);   /* a journal with field 11 and no revoked spender in field 10 */
         for (uint32_t j = 0; j < k->n_lwc && st == GZ_OK; j++) {   /* rule 4: the claims not yet checked */
             if (k->lwc[j].checked) continue;
             if ((st = watch_outpoint(k, out, k->lwc[j].prev_txid, k->lwc[j].prev_vout, CHP_BURY)) == GZ_OK)

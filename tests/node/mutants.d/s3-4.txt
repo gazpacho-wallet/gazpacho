@@ -61,6 +61,16 @@ lv-breach-not-for-good	core/node/leave.c	    if (lv->breach_seen) return GZ_XD_C
 lv-depth-last-report	core/node/leave.c	        in->spend.kind = GZ_XD_SPEND_REVOKED;                                           /* RULE-NODE:LV_REVOKED_IS_BREACH */\n        in->spend.depth = lv_depth_now(lv, f);	        in->spend.kind = GZ_XD_SPEND_REVOKED;\n        in->spend.depth = lv->sp_conf;
 lv-depth-now-off	core/node/leave.c	d = f->tip - lv->sp_height + 1u;	d = f->tip - lv->sp_height;
 lv-buried-by-tips	core/node/leave.c	    in->spend.depth = lv->sp_conf;\n    switch	    in->spend.depth = lv_depth_now(lv, f);\n    switch
+# The merge after #423 (channel.md 10.3b; rev421c M-3, rev421d M-2): a breach the channel part still answers stands
+# against every word but a report of itself; a breach it answers that the spender held does not name is adopted.
+# Killed by test_node_leave hostile (hostile_breach_second_spender, hostile_breach_adopted).
+lv-breach-held-off	core/node/leave.c	    if (lv->sp == GZ_LV_SP_HOST_REVOKED && f->breach_held && !same)	    if (0)
+lv-breach-held-any-kind	core/node/leave.c	    if (lv->sp == GZ_LV_SP_HOST_REVOKED && f->breach_held && !same)	    if (f->breach_held && !same)
+lv-breach-held-same	core/node/leave.c	    if (lv->sp == GZ_LV_SP_HOST_REVOKED && f->breach_held && !same)	    if (lv->sp == GZ_LV_SP_HOST_REVOKED && f->breach_held)
+lv-breach-held-untold	core/node/leave.c	    if (lv->sp == GZ_LV_SP_HOST_REVOKED && f->breach_held && !same)	    if (lv->sp == GZ_LV_SP_HOST_REVOKED && !same)
+lv-breach-adopted-kind	core/node/leave.c	    lv->sp = GZ_LV_SP_HOST_REVOKED;	    lv->sp = GZ_LV_SP_OTHER;
+lv-breach-adopted-unseen	core/node/leave.c	    lv->breach_seen = 1;                                                                /* RULE-NODE:LV_BREACH_ADOPTED_SEEN */	    lv->breach_seen = 0;
+lv-breach-adopted-txid	core/node/leave.c	    memcpy(lv->sp_txid, txid, 32);\n    lv->breach_seen = 1;	    lv->breach_seen = 1;
 #
 # core/channel/chan_engine.c: killed by tests/channel/test_channel_limits.c hold() (ctest channel_limits).
 ch-hold-new-off	core/channel/chan_engine.c	    if (e->env.hold & (GZ_CHE_HOLD_NEW | GZ_CHE_HOLD_RELEASE)) u->fail_back = 1;	    if (e->env.hold & GZ_CHE_HOLD_RELEASE) u->fail_back = 1;
@@ -124,13 +134,26 @@ lv-glue-class-previous	core/node/chanpart.c	        by = memcmp(ce->txid, k->e.p
 lv-glue-class-own	core/node/chanpart.c	    else if (what == GZ_CHW_CLOSE_OWN) by = GZ_LV_SP_OWN;	    else if (what == GZ_CHW_CLOSE_OWN) by = GZ_LV_SP_OTHER;
 # untested lv-glue-class-payout: OPEN, SURVIVES program_close_request (tools/mutate-node.py runs it): the program test's stand-in channel has no factory, so the exit engine holds no payout that spends its channel output; needs a factory on regtest with a held payout confirmed (the close request's regtest form runs steps 1 to 3 only, and S3-7's runs are not written). The duty's side of a payout is leave.c's (lv-depth-zero, lv-buried-by-tips).
 lv-glue-class-payout	core/node/chanpart.c	                by = GZ_LV_SP_PAYOUT;	                by = GZ_LV_SP_OTHER;
+# The merge after #423: the glue of the breach rule (channel.md 10.3b) and chan_spend's field order. Killed by node_lobby,
+# test_breach_view steps 1 to 6 (a member's channel from its journal, the test speaking for the chain).
+lv-glue-breach-held	core/node/chanpart.c	    f->breach_held = (uint8_t)lv_breach_held(k);	    f->breach_held = 0;
+lv-glue-breach-held-any	core/node/chanpart.c	    return k->lv.sp == GZ_LV_SP_HOST_REVOKED && breach_at(k, k->lv.sp_txid) >= 0;	    return k->lv.sp == GZ_LV_SP_HOST_REVOKED;
+lv-glue-follow-off	core/node/chanpart.c	    if (k->role != GZ_CH_SIDE_MEMBER || !k->n_breach || lv_breach_held(k)) return;	    if (1) return;
+lv-glue-follow-always	core/node/chanpart.c	    if (k->role != GZ_CH_SIDE_MEMBER || !k->n_breach || lv_breach_held(k)) return;	    if (k->role != GZ_CH_SIDE_MEMBER || !k->n_breach) return;
+lv-glue-follow-newest	core/node/chanpart.c	    gz_lv_breach(&k->lv, k->breach[0]);	    gz_lv_breach(&k->lv, k->breach[k->n_breach - 1u]);
+lv-glue-follow-start	core/node/chanpart.c	        lv_follow_breach(k);   /* a journal with field 11 and no revoked spender in field 10 */	        (void)0;
+lv-glue-follow-spent	core/node/chanpart.c	        if (funding) lv_follow_breach(k);	        (void)0;
+lv-glue-unspent-rows	core/node/chanpart.c	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_UNSPENT_AGAIN */\n            if (k->lv.sp == GZ_LV_SP_NONE) k->lv_n_out = 0;	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_UNSPENT_AGAIN */\n            k->lv_n_out = 0;
+lv-glue-synced-rows	core/node/chanpart.c	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_SYNCED_UNSPENT */\n            if (k->lv.sp == GZ_LV_SP_NONE) k->lv_n_out = 0;	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_SYNCED_UNSPENT */\n            k->lv_n_out = 0;
+# lv-glue-field-order: field 11 written ahead of field 10 (and again in its place).
+lv-glue-field-order	core/node/chanpart.c	    if (st == GZ_OK && ni) st = gz_rec_put(b, CHP_REC_MAX, &at, 9, it, ni);	    if (st == GZ_OK && ni) st = gz_rec_put(b, CHP_REC_MAX, &at, 9, it, ni);\n    if (st == GZ_OK && k->n_breach) st = gz_rec_put(b, CHP_REC_MAX, &at, CHP_SPEND_BREACHES, &k->breach[0][0], (size_t)k->n_breach * 32u);
 # lv-glue-live-link, killed by program_close_request: program_close_request step 5 (a request saved with the host away is not sent, T_sent unset, until the connection is back).
 lv-glue-live-link	core/node/chanpart.c	    f->live = (uint8_t)(k->have_link ? 1 : 0);	    f->live = 1;
 # lv-glue-unspent-again, killed by program_close_request: program_close_request step 9 (a reorganisation takes the answer back: the request is open again).
 lv-glue-unspent-again	core/node/chanpart.c	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_UNSPENT_AGAIN */	            (void)f;
 # lv-glue-unspent-names, killed by program_close_request: program_close_request step 9 (an "unspent" naming another spender changes nothing).
 lv-glue-unspent-names	core/node/chanpart.c	            if (k->lv.sp == GZ_LV_SP_NONE || memcmp(ce->txid, k->lv.sp_txid, 32) != 0) continue;	            if (k->lv.sp == GZ_LV_SP_NONE) continue;
-# lv-glue-synced-unspent, killed by program_close_request: program_close_request step 3c (iii) (the chain view's first answer of the run without the journaled spender: unspent again, saved; the breach mark stays).
+# lv-glue-synced-unspent: killed by node_lobby, test_breach_view step 6 (a journaled spender that is no breach answered and that the chain view's first answer of the run does not name: unspent again; the breach mark stays). Until the merge after #423 this was program_close_request step 3c (iii), which now shows a breach answered standing against that answer (channel.md 10.3b).
 lv-glue-synced-unspent	core/node/chanpart.c	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_SYNCED_UNSPENT */	            (void)f;
 # lv-glue-synced-arms, killed by program_close_request: program_close_request, the start check and every later step (a member whose view answered is armed).
 lv-glue-synced-arms	core/node/chanpart.c	        k->lv_sync = 1;                                                                 /* RULE-NODE:LV_SYNCED_ARMS */	        (void)0;
@@ -140,7 +163,7 @@ lv-glue-armed-watch	core/node/chanpart.c	    return 0;                          
 lv-glue-armed-file	core/node/chanpart.c	    if (!k->file || k->full || k->lost || k->lv_t_unarmed) return 0;	    if (k->lv_t_unarmed) return 0;
 # lv-glue-rows-one-spender, killed by program_close_request: program_close_request step 3c (a second spender of the channel output, not in the chain: the resolved rows of the first stand; rev421a L-1).
 lv-glue-rows-one-spender	core/node/chanpart.c	memcmp(k->lv.sp_txid, was, 32) != 0) k->lv_n_out = 0;	memcmp(k->lv.sp_txid, was, 32) != 0 || 1) k->lv_n_out = 0;
-# lv-glue-spender-save-first, killed by program_close_request: program_close_request step 3c (iii) (the journal holds no spender and still the breach mark after the view's answer).
+# lv-glue-spender-save-first: killed by node_lobby, test_breach_view step 6 (the record of that step holds no spender and still the breach mark).
 lv-glue-spender-save-first	core/node/chanpart.c	    return save_spend(c, k, NULL, 0, out);                                              /* RULE-NODE:LV_SPENDER_SAVE_FIRST */	    (void)out;\n    return GZ_OK;
 # lv-glue-out-host-htlc, killed by program_close_request: program_close_request step 3d (d) (the host's HTLC transaction spends the revoked commitment's payment output: explained, nothing to tell; a stranger's spend of the same output is told, and the HTLC transaction reported again clears it).
 lv-glue-out-host-htlc	core/node/chanpart.c	                by = GZ_XD_BY_HOST_HTLC;	                by = GZ_XD_BY_UNKNOWN;

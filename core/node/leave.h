@@ -119,6 +119,9 @@ typedef struct {
                                 * asked for and not yet answered is not armed (rev421a H-1, rev421b H-1) */
     uint8_t on_chain;          /* the journal's mark (chan_spend): the channel output was once reported spent by a
                                 * commitment of the channel. Never credited again (CLOSED) */
+    uint8_t breach_held;       /* the spender held is a revoked commitment the channel part is still answering
+                                * (channel.md 10.3b: given up only when another spender of the channel output is
+                                * buried). While set, nothing but a report of that same spender changes it */
     uint32_t interval, bury;   /* watch_interval and B */
     uint32_t A;                /* the plan's confirmation allowance */
     uint32_t B, M_host;        /* and what host_force_by needs besides */
@@ -176,9 +179,21 @@ void gz_lv_link_down(gz_lv_t *lv);
 /* The chain view's word on the channel output: who spent it and how deep
  * (GZ_LV_SP_NONE: unspent again). The request ends by the first CONFIRMED
  * spend, classified; a spend that leaves the chain (a reorg) opens it
- * again, and the next one is classified afresh. */
+ * again, and the next one is classified afresh. A revoked spender the
+ * channel part is still answering (f->breach_held) stands against every
+ * word but a report of itself: "unspent", and any other spender at any
+ * depth, change nothing (channel.md 10.3b). */
 gz_xq_end_t gz_lv_spent(gz_lv_t *lv, const gz_lv_facts_t *f, gz_lv_spender_t by, uint32_t conf,
                         const uint8_t txid[32]);
+
+/* The channel part answers a breach by `txid` (channel.md 10.3b) and the
+ * spender held is not one it answers (a journal written before the spender
+ * was kept; a revoked commitment named while an earlier, confirmed spender
+ * stood): the breach is the spender held from now on, its depth and block
+ * not known until the chain view reports it again, and a revoked commitment
+ * was seen. The request's state is not touched: the view's next report of
+ * the spender classifies it. */
+void gz_lv_breach(gz_lv_t *lv, const uint8_t txid[32]);
 
 /* The durable part, for the journal: out (GZ_LV_SAVED_LEN bytes) as it
  * stands now. The caller saves it whenever it differs from what the journal

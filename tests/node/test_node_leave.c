@@ -948,6 +948,125 @@ static void hostile_revoked_then_credit(void)
     CHECK(gz_lv_hold(&lv, &f, &why) & GZ_LV_HOLD_RELEASE);
 }
 
+/* HH-22 as the wiring sees it (the merge after #423; rev421c M-3, rev421d M-2; channel.md 10.3b): a breach the
+ * channel part is answering is given up only when another spender of the channel output is buried, and the
+ * channel part says when (the fact breach_held falls). Until then the spender held, its block and so the date
+ * shown stand against another spender in a mempool or one to five blocks deep, against "unspent", and against
+ * the chain view's first word of a new run; the member is shown a breach for as long as its penalties go out. */
+static void hostile_breach_second_spender(void)
+{
+    gz_lv_t lv, run2;
+    gz_lv_facts_t f;
+    gz_lv_view_t v;
+    gz_lv_saved_t journal;
+    gz_xd_credit_t why;
+    static const gz_lv_spender_t other[] = {GZ_LV_SP_OTHER, GZ_LV_SP_HOST_CURRENT, GZ_LV_SP_PAYOUT, GZ_LV_SP_HOST_REVOKED};
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 1, TX_B);          /* the revoked commitment, in block TIP */
+    f.breach_held = 1;                                                    /* the channel part answers it */
+    gz_lv_saved(&lv, &journal);
+    for (size_t i = 0; i < sizeof other / sizeof other[0]; i++)
+        for (uint32_t d = 0; d < 6; d++) {
+            f.tip = TIP + d + (uint32_t)i;
+            (void)gz_lv_spent(&lv, &f, other[i], d, TX_A);
+            /* Kills lv-breach-held-off. */
+            CHECK(lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(lv.sp_txid, TX_B, 32) == 0 && lv.sp_height == TIP);
+            CHECK(!gz_lv_saved_differs(&lv, &journal));                   /* nothing new for the journal */
+            gz_lv_view(&lv, &f, &v);
+            CHECK(v.duty.breach == 1 && v.duty.penalty_duty == 1 && v.duty.watch_by == TIP + INTERVAL);
+            CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);
+        }
+    /* "unspent": the breach, its block and its date stand */
+    f.tip = TIP + 9;
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_NONE, 0, NULL);
+    CHECK(lv.sp == GZ_LV_SP_HOST_REVOKED && lv.sp_height == TIP && !gz_lv_saved_differs(&lv, &journal));
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 1 && v.duty.watch_by == TIP + INTERVAL);
+    /* the revoked spender's own reports still count: deeper, and in another block after a reorganisation */
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 4, TX_B);
+    CHECK(lv.sp_conf == 4 && lv.sp_height == TIP + 6);                    /* Kills lv-breach-held-same. */
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 1 && v.duty.watch_by == TIP + 6 + INTERVAL);
+    /* the chain has chosen another spender (six deep): the channel part gives the breach up, and only then is
+     * the spender held displaced; a revoked commitment was still seen: no credit, ever */
+    f.breach_held = 0;
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_OTHER, 6, TX_A);
+    CHECK(lv.sp == GZ_LV_SP_OTHER && memcmp(lv.sp_txid, TX_A, 32) == 0 && lv.breach_seen == 1);   /* Kills lv-breach-held-untold. */
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 0);
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);
+    /* a start: the journal's spender back, the breaches armed again from the journal before the view speaks
+     * (breach_held); the view's first word is "unspent", then another spender in a mempool (rev421d B2, B4) */
+    memset(&run2, 0, sizeof run2);
+    gz_lv_restore(&run2, &journal);
+    facts(&f);
+    f.breach_held = 1;
+    f.tip = TIP + 50;
+    (void)gz_lv_spent(&run2, &f, GZ_LV_SP_NONE, 0, NULL);
+    CHECK(run2.sp == GZ_LV_SP_HOST_REVOKED && run2.sp_height == TIP);
+    (void)gz_lv_spent(&run2, &f, GZ_LV_SP_OTHER, 0, TX_A);
+    CHECK(run2.sp == GZ_LV_SP_HOST_REVOKED && run2.sp_height == TIP && memcmp(run2.sp_txid, TX_B, 32) == 0);
+    static const uint32_t later[] = {51, 120, 121, 143, 144, 200};
+    for (size_t j = 0; j < sizeof later / sizeof later[0]; j++) {
+        f.tip = TIP + later[j];
+        (void)gz_lv_spent(&run2, &f, GZ_LV_SP_OTHER, 1 + (uint32_t)(j % 5), TX_A);
+        gz_lv_view(&run2, &f, &v);
+        CHECK(v.duty.breach == 1 && v.duty.watch_by == TIP + INTERVAL && v.duty.watch_by < TIP + 144u);
+    }
+    /* the fact covers a revoked spender only: a current commitment held is cleared by "unspent" as before */
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 1, TX_A);
+    f.breach_held = 1;
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_NONE, 0, NULL);
+    CHECK(lv.sp == GZ_LV_SP_NONE);                                        /* Kills lv-breach-held-any-kind. */
+}
+
+/* The channel part answers a breach the spender held does not name (a journal with field 11 and no field 10, as
+ * written before this piece; a revoked commitment named while an earlier confirmed spender stood): it is the
+ * spender held from then on, a revoked commitment was seen, and the request's own state is not touched. */
+static void hostile_breach_adopted(void)
+{
+    gz_lv_t lv;
+    gz_lv_facts_t f;
+    gz_lv_view_t v;
+    gz_lv_saved_t s;
+    gz_xd_credit_t why;
+    memset(&lv, 0, sizeof lv);
+    facts(&f);
+    CHECK(gz_lv_hold(&lv, &f, &why) == 0);
+    gz_lv_breach(&lv, TX_B);
+    CHECK(lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(lv.sp_txid, TX_B, 32) == 0);   /* Kills lv-breach-adopted-kind. */
+    CHECK(lv.sp_conf == 0 && lv.sp_height == 0 && lv.breach_seen == 1 && !lv.q.ended);
+    gz_lv_view(&lv, &f, &v);
+    CHECK(v.duty.breach == 1 && v.duty.penalty_duty == 1);
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);
+    gz_lv_saved(&lv, &s);
+    CHECK(s.sp == GZ_LV_SP_HOST_REVOKED && s.breach_seen == 1 && s.sp_height == 0);
+    /* the view then reports it: its block, and the date from that block */
+    f.breach_held = 1;
+    f.tip = TIP + 3;
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 2, TX_B);
+    gz_lv_view(&lv, &f, &v);
+    CHECK(lv.sp_height == TIP + 2 && v.duty.breach == 1 && v.duty.watch_by == TIP + 2 + INTERVAL);
+    /* over an earlier, confirmed spender that ended a request: the request's end stands, the breach is held;
+     * and the mark alone holds every credit once the spender is displaced (the view says "unspent") */
+    sent(&lv, &f);
+    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_CURRENT, 2, TX_A) == GZ_XQ_END_ANSWERED);
+    CHECK(gz_lv_spent(&lv, &f, GZ_LV_SP_HOST_REVOKED, 0, TX_B) == GZ_XQ_END_ANSWERED && lv.sp == GZ_LV_SP_HOST_CURRENT);
+    gz_lv_breach(&lv, TX_B);
+    CHECK(lv.sp == GZ_LV_SP_HOST_REVOKED && lv.sp_conf == 0 && lv.sp_height == 0 && memcmp(lv.sp_txid, TX_B, 32) == 0);
+    CHECK(lv.q.ended && lv.q.end == GZ_XQ_END_ANSWERED && lv.q.saved);
+    f.breach_held = 0;
+    (void)gz_lv_spent(&lv, &f, GZ_LV_SP_NONE, 0, NULL);
+    CHECK(lv.sp == GZ_LV_SP_NONE);
+    CHECK(gz_lv_hold(&lv, &f, &why) == (GZ_LV_HOLD_NEW | GZ_LV_HOLD_RELEASE) && why == GZ_XD_CREDIT_BREACH);   /* Kills lv-breach-adopted-unseen. */
+    gz_lv_breach(NULL, TX_B);
+    gz_lv_breach(&lv, NULL);
+    CHECK(lv.sp == GZ_LV_SP_NONE);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "hostile") == 0) {
@@ -959,6 +1078,8 @@ int main(int argc, char **argv)
         RUN_COUNTED(hostile_revoked_then_credit);
         RUN_COUNTED(hostile_breach_restart);
         RUN_COUNTED(hostile_breach_date_slides);
+        RUN_COUNTED(hostile_breach_second_spender);
+        RUN_COUNTED(hostile_breach_adopted);
         return check_done();
     }
     RUN_COUNTED(leave_dates);

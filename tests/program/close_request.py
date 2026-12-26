@@ -40,7 +40,9 @@ view's fields, logged when they change) and from its journal.
      watch is not armed). (ii) m2 is stopped once the record holding the
      breach is durable and before anything else: started again, before its
      chain view says anything, a payment offered is failed back, reason
-     BREACH. (iii) Its chain view then answers "unspent": still BREACH.
+     BREACH. (iii) Its chain view then answers "unspent": still BREACH, and
+     the breach is still shown (it is given up only when another spender is
+     six deep: channel.md 10.3b).
      (iv) The spend is reported again; killed after everything and started
      again: BREACH. Every time m2's and the payer's balances are unchanged.
      Then the breach is followed block by block and output by output: the
@@ -348,15 +350,20 @@ def breach(f, r, old2):
     r.offered("m1", "m2", invs[1], 100, "3c (ii): started again, before the chain view says anything",
               sp=SP_REVOKED, breach=1, armed=0, hold=HOLD_BOTH, credit=CREDIT_BREACH)
 
-    # (iii) the chain view answers "unspent" (a reorganisation while away, or a view that lies): the duty is
-    # back, and still no credit on a channel a revoked commitment once closed
+    # (iii) the chain view answers "unspent" (a reorganisation while away, or a view that lies). The breach was
+    # armed again from the journal at the start (chan_spend field 11) and its penalties go on, so it is still
+    # shown, with its block and its date: a breach answered is given up only when another spender of the
+    # channel output is six deep (channel.md 10.3b; the merge after #423, rev421c M-3, rev421d M-2). No credit.
+    # (That a spender which is no breach is cleared by this answer, and that saved: node_lobby, test_breach_view
+    # step 6, which kills lv-glue-synced-unspent and lv-glue-spender-save-first.)
     r.sync("m2")
-    # Kills lv-glue-synced-unspent; the journal check below kills lv-glue-spender-save-first.
-    r.offered("m1", "m2", invs[2], 100, "3c (iii): the chain view says unspent",
-              sp=SP_NONE, breach=0, armed=1, duty=1, watch_by=T + INTERVAL, hold=HOLD_BOTH, credit=CREDIT_BREACH)
+    # Kills lv-glue-breach-held through the programs.
+    r.offered("m1", "m2", invs[2], 100, "3c (iii): the chain view says unspent: the breach answered stands",
+              sp=SP_REVOKED, breach=1, armed=1, duty=1, watch_by=T + INTERVAL, sp_height=T, hold=HOLD_BOTH,
+              credit=CREDIT_BREACH)
     got = r.spend_rec("m2")
-    check(got.get("sp") == SP_NONE and got.get("breach_seen") == 1,
-          "3c (iii): the journal holds no spender and still 'a revoked commitment was seen' (%s)" % got)
+    check(got.get("sp") == SP_REVOKED and got.get("breach_seen") == 1 and got.get("sp_height") == T,
+          "3c (iii): the journal still holds the revoked spender, its block and 'a revoked commitment was seen' (%s)" % got)
 
     # (iv) reported again; then killed after everything and started again
     mark = m2.proc.mark()
