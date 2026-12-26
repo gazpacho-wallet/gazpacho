@@ -33,7 +33,7 @@ RULES = {
     "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_NONCE)) return 0;", "if (s < 0) return 0;"),
     "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_PSIG)) return 0;", "if (s < 0) return 0;"),
     "S2_PARTIAL_NEEDS_SECRET": ("if (s < 0 || !r->secnonce_serial[i] ||", "if (s < 0 ||"),   # review B, L5
-    "S3_RESEND_SAVED": ("send_host(em, r, r->nonces_msg, r->nonces_len);", "{}"),
+    "S3_RESEND_SAVED": ("send_host_r(em, r, r->nonces_msg, r->nonces_len, GZ_RULE_SIGNING_RESEND_SAVED);", "{}"),
     "S4_FRESH_ID": ("gz_sign_sha256_write(&s, host_random, 32);", "(void)host_random;"),
     "HOST_RANDOM_MIX": ("hw.n = 32; put64(&hw, e->incarnation); put64(&hw, e->attempt_counter++);", "hw.n = 32;"),
     "RESTART_ANSWERS_ABORT": ("member_fail(e, r, GZ_SIGN_WHY_RESTARTED, &em);", "member_begin_tier(e, r, r->tier, &em);"),
@@ -148,7 +148,8 @@ RULES = {
     # review of #133: a round given up (Retry told) and then acked still tells its lobby Funding
     "REVIVED_REPORTS_FUNDING": ("if (r->retry_told)", "if (0)"),
     # S1-A A1a part 2 (D-s1a1b-7): the engine on the signer port (test_signing_port)
-    "SIGNER_REFUSED_IS_1": ("case GZ_SIGN_WHY_SIGNER: return 1;", "case GZ_SIGN_WHY_SIGNER: return 4;"),
+    # the reason a signer refusal sends: the registry row's 1 (signing.signer, 732), through its helper (DG-2 X5)
+    "SIGNER_REFUSED_IS_1": ("gz_x_signing_signer(em->out, m->scope, 0)", "4"),
     "PORT_PUBLIC_ONLY": ("if (via_port(e, purpose)) {", "if ((void)purpose, 0) {"),
     "PORT_SAME_CONTRIBUTION": ("ok = (!expect || same(e->work_ckey, expect, 33)) &&", "ok = (!expect || 1) &&"),
     "PORT_CLOSE_ON_WIPE": ("if (PORT(e)) e->cfg.signer.close(e->cfg.signer.ctx, r->sg_handle);", "(void)e;"),

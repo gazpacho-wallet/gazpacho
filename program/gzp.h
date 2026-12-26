@@ -52,6 +52,12 @@ typedef struct {
     const char *chain_operators[GZP_MAX_CHAIN_URLS]; /* --chain-operator, per URL; NULL: from the host name */
     int n_chain_urls;
     uint32_t chain_poll_ms;
+    /* discovery (disc.h): hosts a member polls, "<key>@<address>:<port>";
+     * chosen: given with --disc-host (the person's), 0: the test build's
+     * stand-in for the built-in list (--test-disc-builtin) */
+    const char *disc_hosts[16];
+    uint8_t disc_chosen[16];
+    int n_disc_hosts;
     int check_chain;               /* --check-chain: the start-up chain check, read-only, then stop */
     /* transport (peers.h) */
     int handshake_ms, recv_ms, send_ms, ping_ms, pong_ms, reconnect_ms;
@@ -133,6 +139,7 @@ typedef struct {
     int test_cut_after_derive;     /* a power cut when the derivation says wrong (the attempt count) */
     int test_check_forged;         /* CHECK against a key file forged with this wallet's ids: statuses only */
     int test_delay_boundary;       /* two wrong CHECKs less than 1 s apart across a second boundary (12.3) */
+    int test_manual_clock;         /* the delay-boundary checks on an injected clock the test moves */
     int test_seed_check;           /* seed() locked, unlocked and with a storage fault: results only */
     int test_reveal_check;         /* after the unlock: reveal and words check, statuses only */              /* SIGKILL before the K-th storage write, sync or rename (store.h) */
     unsigned test_crash_after_record; /* exit once a batch holding a record of this type is durable */

@@ -1970,12 +1970,43 @@ static void interim_round(void)
     prop_free(&PI);
 }
 
+#ifdef GZ_AX_TEST_DROP
+/* spec/safety-rule.md 3b and 3b.1 (review b H-1): the register compiled without AX-9, the distribution (ctest
+ * ax_drop_signer_9, a test build only). The honest design-2 round every party opens in the full build
+ * (honest_outcome) holds the distribution as an item, so every party refuses to open it, for the family, and holds
+ * no round; an INTERIM round, which has no distribution, still opens and signs (interim_round). */
+static void ax_drop9(void)
+{
+    gz_sg_round_in_t in = rin(&TA, &PA, DA, TIP);
+    CHECK(DA->design2 && DA->n_items > PA.tree->n_nodes);
+    for (uint32_t i = 0; i < NM; i++) CHECK(ready_sign(&M[i], &TA, 1, TA.cd, PSCR[i]) == GZ_SG_OK);
+    for (uint8_t k = 0; k <= NM; k++) {
+        /* the design-2 round refused for AX-9. Kills ax-gate-distribution and ax-gate-distribution-profile
+         * (signer/tests/mutants.d/lblexc.txt). */
+        REFUSED(party_at(k), &in, GZ_SG_E_AX_FAMILY);
+        for (size_t r = 0; r < GZ_SG_ROUNDS; r++) CHECK(!party_at(k)->sg->rounds[r].used);
+    }
+}
+#endif
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tree_secp_crypto(ctx, &CR);
     world();
+#ifdef GZ_AX_TEST_DROP
+    RUN_COUNTED(ax_drop9);
+    RUN_COUNTED(interim_round);
+    for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);
+    party_free(&H);
+    prop_free(&PA);
+    prop_free(&PX);
+    free(DA);
+    free(DX);
+    secp256k1_context_destroy(ctx);
+    return check_done();
+#endif
     RUN_COUNTED(honest_outcome);
     RUN_COUNTED(round_ack);
     RUN_COUNTED(replay);

@@ -95,6 +95,12 @@ REVIEWED_FUNCS = {
     ("core/funding/funding.c", "commit_signed"): "saves the funding transaction's signed state; no member amount",
     ("core/node/exitslot.c", "gz_c_channel_state"): "the member's exit plan reads whether it has a channel or balance (none before a channel engine); credits nothing",
     ("core/node/exitslot.c", "gz_c_test_channel"): "test builds only (GZ_TEST_KINDS): sets what gz_c_channel_state answers; credits nothing",
+    # BOLT 1 init feature bits (PR #404; discovery's transport offers and reads bit 449, ports/net/peers.c). These
+    # two names in these two files only, each exactly: no pattern. A feature field carries no amount.
+    ("ports/net/lnmsg.c", "gz_ln_init_write_features"): "writes BOLT 1 init with a feature field (bits only); no amount, credits nothing",
+    ("ports/net/lnmsg.h", "gz_ln_init_write_features"): "as in lnmsg.c (its prototype)",
+    ("ports/net/lnmsg.c", "gz_ln_init_has_bit"): "reads one feature bit of a received BOLT 1 init; no amount, credits nothing",
+    ("ports/net/lnmsg.h", "gz_ln_init_has_bit"): "as in lnmsg.c (its prototype)",
 }
 # BOLT 1 setup messages (init, ping, pong, alert): carry no amount
 LN_SETUP = re.compile(r"^gz_ln_(init|ping|pong|alert)_(read|write|check)$")

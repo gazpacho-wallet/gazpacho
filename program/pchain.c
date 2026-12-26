@@ -481,6 +481,12 @@ static int fallback_parent(const gzp_chain_t *c, uint64_t id)
     return 0;
 }
 
+int gzp_chain_coin(gzp_chain_t *c, uint64_t id, const uint8_t txid[32], uint32_t vout)
+{
+    if (!c || !c->active || !c->w) return -1;
+    return gz_chainw_coin(c->w, id, txid, vout) == GZ_CHAINW_OK ? 0 : -1;
+}
+
 int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
 {
     gz_chainw_event w;
@@ -640,6 +646,11 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             } else if (w.height < c->dg_low) {
                 c->dg_low = w.height;
             }
+            continue;
+        case GZ_CHAINW_COIN:   /* discovery's lookup (gzp_chain_coin): to its hook, never to the node */
+            gzp_log("chain-coin id=%llu known=%d result=%s", (unsigned long long)w.coin.id, w.coin.known ? 1 : 0,
+                    gz_chain_result_name(w.coin.result));
+            if (c->coin_answer) c->coin_answer(c->coin_ctx, &w);
             continue;
         case GZ_CHAINW_TX_MEMPOOL:
             gzp_log("chain-tx-mempool txid=%s", hex);

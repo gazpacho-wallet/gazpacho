@@ -36,6 +36,10 @@ extern "C" {
 #define GZ_CHAINW_WATCHES_LIMIT 1024
 /* Most broadcasts waiting for their final result at one time. */
 #define GZ_CHAINW_MAX_BROADCASTS 16
+/* Coin lookups (gz_chainw_coin) accepted and not yet answered, at most. */
+#define GZ_CHAINW_MAX_COINS 8
+/* The longest output script a coin answer carries (P2TR: 34 bytes). */
+#define GZ_CHAINW_COIN_SCRIPT_MAX 34
 /* Longest refusal text kept in an event, including the terminating zero. */
 #define GZ_CHAINW_REASON_MAX 128
 /* The deepest burial a watch can ask for (the most headers a confirmation
@@ -113,7 +117,12 @@ typedef enum gz_chainw_kind {
    * asked at every pass, and its SYNCED follows its answer when it comes.
    * `outpoint_watch` says which watch, as for SYNCED. Step P4.5 (review B of
    * PR 56, third confirmation). */
-  GZ_CHAINW_WATCH_PENDING = 14
+  GZ_CHAINW_WATCH_PENDING = 14,
+  /* The answer to one gz_chainw_coin: `coin` (review of #404: discovery's
+   * coin checks, asked of the worker instead of on the loop). Exactly one
+   * follows each accepted call, unless gz_chainw_reset or gz_chainw_free
+   * comes first. */
+  GZ_CHAINW_COIN = 15
 } gz_chainw_kind;
 
 /* Passes in a row with a watch's answer put off before it is told pending. */
@@ -169,6 +178,25 @@ typedef struct gz_chainw_broadcast_info {
   } servers[GZ_MULTI_MAX_SERVERS];
 } gz_chainw_broadcast_info;
 
+/* What one coin lookup found (GZ_CHAINW_COIN). `known`: the output's
+ * transaction is confirmed at `height`, the tip read with it is at or above
+ * that height, the transaction parsed and has output `vout` with a script of
+ * at most GZ_CHAINW_COIN_SCRIPT_MAX bytes, and the outspend answer did not
+ * differ between servers; then `spent`, `confirmations` (tip - height + 1),
+ * `value` and the script are set. Otherwise only `result` says why: the
+ * first chain call that failed, or GZ_CHAIN_OK when the transaction is not
+ * confirmed or its output does not qualify. */
+typedef struct gz_chainw_coin_info {
+  uint64_t id;
+  bool known;
+  bool spent;
+  uint32_t confirmations;
+  uint64_t value;
+  uint8_t script[GZ_CHAINW_COIN_SCRIPT_MAX];
+  size_t script_len;
+  gz_chain_result result;
+} gz_chainw_coin_info;
+
 typedef struct gz_chainw_event {
   gz_chainw_kind kind;
   uint64_t generation; /* of the gz_chainw_reset this event belongs to */
@@ -192,6 +220,8 @@ typedef struct gz_chainw_event {
   uint32_t tag;
   gz_chain_result sources;
   gz_chainw_broadcast_info broadcast;
+  /* GZ_CHAINW_COIN: the answer; `txid` and `outpoint_vout` name the output */
+  gz_chainw_coin_info coin;
 } gz_chainw_event;
 
 /* A fixed short name for an event kind or a broadcast outcome, for logs. */
@@ -374,6 +404,21 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_broadcast(gz_chainw *w, uint64_t id, const ui
 GZ_CHAINW_MUST_CHECK int gz_chainw_broadcast_package(gz_chainw *w, uint64_t id, const uint8_t *parent,
                                 size_t parent_len, const uint8_t *child, size_t child_len);
 
+/*
+ * Look up output `vout` of `txid` once (review of #404): the worker asks its
+ * chain for the transaction's status, the tip, the raw transaction and the
+ * output's spend, in that order, and answers with one GZ_CHAINW_COIN event
+ * carrying `id`. The loop never waits for it. Lookups run one at a time,
+ * oldest first, one chain call per step: a step whenever the watch engine
+ * has nothing due, and one after every engine pass even when it has (a
+ * server slower than tip_poll_ms leaves the engine always due). So a lookup
+ * holds back the watches by at most one chain call, and an always-busy
+ * engine never starves a lookup. GZ_CHAINW_FULL: GZ_CHAINW_MAX_COINS lookups are
+ * waiting for their answer; nothing was queued. Unlike a watch, a refused
+ * lookup may simply be asked again later.
+ */
+GZ_CHAINW_MUST_CHECK int gz_chainw_coin(gz_chainw *w, uint64_t id, const uint8_t txid[GZ_HASH_LEN], uint32_t vout);
+
 /* 1 and *out (an event of the current generation), or 0 when none waits.
  * Makes room for a worker that is waiting to add one. */
 int gz_chainw_take(gz_chainw *w, gz_chainw_event *out);
@@ -395,6 +440,7 @@ typedef struct gz_chainw_stats {
   uint64_t diverged;
   size_t watches;       /* watches set */
   size_t broadcasts;    /* broadcasts without a final event yet */
+  size_t coins;         /* coin lookups without an answer yet */
   size_t queued_events; /* waiting for gz_chainw_take */
   size_t queued_requests;
 } gz_chainw_stats;

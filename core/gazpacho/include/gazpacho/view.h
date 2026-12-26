@@ -326,6 +326,10 @@
 #define GZ_CMD_API_LOCK_NOTE       0x0d05  /* 12 who_decided (u8, GZ_WHO_YOU or GZ_WHO_THE_APP), 14 rule (u8,
                                               GZ_RULE_IDLE_LOCK or 0): the activity entry wallet_locked, saved
                                               (with the settings record) before the keys drop (4.10 IL-1) */
+/* The backup check of the 24 words (local-api.md 12.3, 7.5): the program's own, sent when a check of the
+ * words passed and before its answer says so. 0x0d06 is diag-build's GZ_CMD_API_DIAG_MODE (numbers rule). */
+#define GZ_CMD_API_WORDS_CHECKED   0x0d07  /* 12 checked_at (u64, seconds since 1970, UTC). Saved in the
+                                              words_checked record before the answer (7.5) */
 
 /* What a conditions change loosens (local-api.md 13.2 `loosens`): the
  * terms.md type of the term it compares, or one of these two. */
@@ -346,6 +350,8 @@
 #define GZ_RECORD_SETTINGS         0x000d001au /* settings (journal.md 9.1): 2 wallet_lock_after_idle_s (u32; 0
                                                   null; the record or the field absent: 900; local-api.md 4.10 IL-2,
                                                   field 2 taken 2026-12-12 by the numbers rule) */
+#define GZ_RECORD_WORDS_CHECKED    0x000d0004u /* words_checked (journal.md 9.1, local-api.md 7.5): 2 checked_at
+                                                  (u64, seconds since 1970, UTC); the newest record is in force */
 #define GZ_RECORD_SIGNING_SETTING  0x000d0024u /* 2 member_signing (u8), 4 host_funding (u8), 6 version (u32) */
 #define GZ_RECORD_CONDITIONS       0x000d0008u /* 2 the conditions (GZ_CMD_API_SET_CONDITIONS's 12; may be
                                                   empty), 4 version (u32), 6 preset (ASCII; absent: custom),

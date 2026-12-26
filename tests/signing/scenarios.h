@@ -931,7 +931,7 @@ static uint64_t sc_proposals(void)
     h_free(&h);
     uint8_t q[W_PARAMS];
     gz_action_list_t list;
-    gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
     w_params(q, 1, 1, w_mask(2), 0);               /* members 1 and 2 only */
     CHECK(w_begin_params(h2.p[0].e, &h2.builder, q, W_PARAMS, &list) == GZ_OK);
     h_apply(&h2, 0, &list);
@@ -981,7 +981,7 @@ static uint64_t sc_journal(void)
                 gz_action_list_t list;
                 int more = 1;
                 gz_storage_reader_t rd = {h_next, h_rewind, p, 1, 0, {NULL, 0}};
-                gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+                h_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
                 gz_status_t st = gz_sign_start(p->e, &rd, &list, &more);
                 /* every damage is refused, except in the two records that carry no signature */
                 /* Every damage is refused, except where the bytes carry no signature and nothing to

@@ -5,7 +5,7 @@
 # Signing with the tower key or a member's session key is signer/'s
 # (gazpacho_signer_tower, spec/watchtower.md WT-8): this library holds no
 # secret key.
-add_library(gazpacho_tower STATIC crypto.c tx.c blob.c engine.c sched.c fbackup.c wire.c serve.c)
+add_library(gazpacho_tower STATIC crypto.c tx.c blob.c engine.c sched.c fbackup.c wire.c serve.c verify.c)
 set_target_properties(gazpacho_tower PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_tower PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gazpacho_tower PUBLIC gazpacho_signer_tower secp256k1 gz_sodium)

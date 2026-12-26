@@ -1,5 +1,6 @@
 gz_action_list_add
 gz_action_list_save_append
+gz_ax_admit
 gz_get_u32
 gz_get_u64
 gz_put_u32

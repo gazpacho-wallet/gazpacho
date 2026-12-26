@@ -82,7 +82,8 @@
 /* Which check failed (for tests and the program's line; never sent). */
 typedef enum {
     GZ_CCL_NONE = 0, GZ_CCL_1, GZ_CCL_2, GZ_CCL_3, GZ_CCL_4, GZ_CCL_5, GZ_CCL_6, GZ_CCL_7, GZ_CCL_8, GZ_CCL_9,
-    GZ_CCL_10, GZ_CCL_11, GZ_CCL_12, GZ_CCL_13, GZ_CCL_14
+    GZ_CCL_10, GZ_CCL_11, GZ_CCL_12, GZ_CCL_13, GZ_CCL_14,
+    GZ_CCL_AX   /* spec/safety-rule.md 3b: the register this build compiled does not admit AX-21, the held close */
 } gz_cc_t;
 
 /* ---- the transaction (section 3) ---- */

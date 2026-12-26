@@ -1,6 +1,8 @@
 /* The bundle's design-2 contents and the locked watcher's engine (see
  * gazpacho/exit_bundle.h). */
 #include "gazpacho/exit_bundle.h"
+#include "gazpacho/autospend.h"
+#include "gazpacho/exit_engine.h"
 
 #include <string.h>
 
@@ -68,6 +70,13 @@ gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t
     size_t at = 0;
     uint8_t local[32];
     int r;
+    GZ_AX_LABEL(PAYOUT);         /* spec/safety-rule.md 3b (review a M2): the held set handed to the locked */
+    GZ_AX_LABEL(DISTRIBUTION);   /* watcher's bundle, watch.gzw: its payouts, its distribution and the leaf */
+    GZ_AX_LABEL(TREE);           /* transaction; the watcher's load asks the register again (gz_xe_load) */
+    if (!gz_xe_held_admitted()) {   /* first: nothing is written */
+        if (len) *len = 0;
+        return GZ_XB_FAMILY;
+    }
     if (!scope || !plan_rec.data || !held_rec.data || !out || !len) return GZ_XB_ARGUMENT;
     /* storage-encryption.md 8.7.2: never a lobby id; the scope gives way to the local number (B3) */
     if (!gz_xb_local_id(plan_rec, local)) return GZ_XB_CORRUPT;

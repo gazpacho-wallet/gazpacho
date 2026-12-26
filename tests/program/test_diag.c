@@ -6,6 +6,9 @@
  *              never created
  *   held       DG-T9 (part): before a trusted key nothing reaches diag/; after
  *              it the held entries are written with their original seq
+ *   flush      the test flush answers only once every entry made before it
+ *              is on disk: never while the writer is stalled with them in
+ *              the ring (a flush answered early left an export empty)
  *   blocks     DG-T7: with the writer stalled, making entries never waits, and
  *              diag.dropped counts exactly the refused records
  *   failure    DG-T8: a failing write stops tracing for the run, state failed,
@@ -28,7 +31,9 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -319,6 +324,46 @@ static void test_held(void)
     gzd_test_flush();
     t = read_all(dir2, &st);
     CHECK(t.n == 1);
+    gzd_stop();
+}
+
+/* ---- flush ------------------------------------------------------------------------- */
+static atomic_int flushed;
+static void *flush_thread(void *arg)
+{
+    (void)arg;
+    gzd_test_flush();
+    atomic_store(&flushed, 1);
+    return NULL;
+}
+
+static void test_flush(void)
+{
+    char dir[512];
+    mkfolder(dir, sizeof dir, "flush");
+    gzd_config_t c = config(dir);
+    CHECK(gzd_start(&c, NULL) == 0);
+    gzd_set_key(VID, DPK);
+    gzd_test_flush();
+    uint64_t before = read_all(dir, NULL).n;
+    /* The entries stay in the ring while the writer is stalled: a flush asked
+     * now cannot be answered until they are taken and written. */
+    gzd_test_stall(1);
+    for (int i = 0; i < 17; i++)
+        emit(500 + (uint64_t)i);
+    atomic_store(&flushed, 0);
+    pthread_t th;
+    int made = pthread_create(&th, NULL, flush_thread, NULL) == 0;
+    CHECK(made);
+    struct timespec nap = {0, 300 * 1000 * 1000};
+    nanosleep(&nap, NULL);
+    CHECK(!atomic_load(&flushed)); /* never answered with the entries still in the ring */
+    gzd_test_stall(0);
+    if (made)
+        pthread_join(th, NULL);
+    CHECK(atomic_load(&flushed));
+    tally_t t = read_all(dir, NULL);
+    CHECK(t.n == before + 17 && t.seq_rising && t.values_ok);
     gzd_stop();
 }
 
@@ -728,6 +773,7 @@ int main(void)
     test_off();
     test_kinds();
     test_held();
+    test_flush();
     test_blocks();
     test_cut();
     test_forged();

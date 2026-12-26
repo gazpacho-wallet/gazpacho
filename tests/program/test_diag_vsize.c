@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: MIT */
-/* chain.broadcast's vsize (spec/diagnostics.md B17): gzpc_vsize against
+/* chain.broadcast's vsize (spec/diagnostics.md B17): gzpc_tx_vsize against
  * Bitcoin Core's own answer (bitcoin-tx -json) for recorded signet
  * transactions, with and without witness data, and 0 for bytes that are not
- * one transaction (cut short, a byte too many, a count past the end). */
+ * one transaction (cut short, a byte too many, a count past the end); the
+ * hook gzpc_vsize answers 0 with the mode off (DG-T6a) and the parse with
+ * it on. */
 #include "diag_chain.h"
 
 #include "../check.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,29 +56,37 @@ int main(void)
     size_t n;
 
     n = unhex(TX_A, b, sizeof b);
-    CHECK(n == 244 && gzpc_vsize(b, n) == 163);
+    CHECK(n == 244 && gzpc_tx_vsize(b, n) == 163);
     n = unhex(TX_A_LEGACY, b, sizeof b);
-    CHECK(n == 135 && gzpc_vsize(b, n) == 135);
+    CHECK(n == 135 && gzpc_tx_vsize(b, n) == 135);
     n = unhex(TX_CB, b, sizeof b);
-    CHECK(n == 261 && gzpc_vsize(b, n) == 234);
+    CHECK(n == 261 && gzpc_tx_vsize(b, n) == 234);
 
     /* not one transaction: every cut is 0, a byte too many is 0 */
     n = unhex(TX_A, b, sizeof b);
     for (size_t cut = 0; cut < n; cut++)
-        CHECK(gzpc_vsize(b, cut) == 0);
+        CHECK(gzpc_tx_vsize(b, cut) == 0);
     memcpy(c, b, n);
     c[n] = 0;
-    CHECK(gzpc_vsize(c, n + 1) == 0);
+    CHECK(gzpc_tx_vsize(c, n + 1) == 0);
     /* an input count far past the end (0xff and eight bytes) */
     memcpy(c, b, n);
     c[6] = 0xff;
     memset(c + 7, 0xff, 8);
-    CHECK(gzpc_vsize(c, n) == 0);
+    CHECK(gzpc_tx_vsize(c, n) == 0);
     /* a script length past the end */
     n = unhex(TX_A_LEGACY, b, sizeof b);
     memcpy(c, b, n);
     c[4 + 1 + 36] = 0xfe;
-    CHECK(gzpc_vsize(c, n) == 0);
-    CHECK(gzpc_vsize(NULL, 10) == 0);
+    CHECK(gzpc_tx_vsize(c, n) == 0);
+    CHECK(gzpc_tx_vsize(NULL, 10) == 0);
+
+    /* The hook the broadcast calls: no parse with the mode off (DG-T6a). */
+    n = unhex(TX_A, b, sizeof b);
+    CHECK(!gzd_on() && gzpc_vsize(b, n) == 0);
+    /* With the mode on (its flag alone: no writer needed for a parse), the parse. */
+    atomic_store(&gzd_live, 1);
+    CHECK(gzd_on() && gzpc_vsize(b, n) == 163);
+    atomic_store(&gzd_live, 0);
     return check_done();
 }

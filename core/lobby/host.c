@@ -3,19 +3,21 @@
  * Records (journal.md section 9): TLV streams, field 2 the scope in every
  * one (composite-node.md 7.3); integers big-endian; a saved message is an
  * envelope (tag, kind, scope, records):
- *   LOBBY_OPENED   4 outer, 6 outer_sig (64), 8 current, 10 current_sig (64)
+ *   LOBBY_OPENED   4 outer, 6 outer_sig (64), 8 current, 10 current_sig (64), 12 invitation-only (u8 1; absent: open)
  *   TERMS_VERSION  4 current, 6 current_sig (64)
  *   SEAT           4 ckey (33), 6 fkey (33), 10 bind_c (64) (6 and 10 from the seat's first ready, K1),
  *                  12 state (u8), 14 min_members (u16), 16 ready_version (u32),
  *                  18 join_seq (u64), 20 the seat's latest ready (absent: none),
- *                  22 the payout script (34; a design-2 lobby's, from the seat's first accepted ready; B9-1)
+ *                  22 the payout script (34; a design-2 lobby's, from the seat's first accepted ready; B9-1),
+ *                  24 the invite_id the seat was first seated with (16; an invitation-only lobby's)
  *   FREEZE         4 check_id (32), 6 version (u32), 8 digest (32), 10 the ready_check
  *   START_SENT     4 check_id (32), 6 budget (u64, Unix ms the signing budget
  *                  began), 8 one or more of (ckey 33, u16 len, start)
  *   LOBBY_STATE    4 state (u8: Open after a retry, Funding, Active; Funding
  *                  or Active may follow LOBBY_ENDED: a creation the signing
  *                  engine completed stands)
- *   LOBBY_ENDED    4 state (u8), 6 reason (u16), 8 the cancel (absent: none) */
+ *   LOBBY_ENDED    4 state (u8), 6 reason (u16), 8 the cancel (absent: none)
+ *   INVITE_ISSUED  4 invite_id (16), 6 expires_at (u64, Unix seconds), 8 the host's signature (64) */
 #include "lobby_internal.h"
 #include <string.h>
 
@@ -169,6 +171,7 @@ static gz_status_t save_seat(const gz_lobby_host_t *h, const gz_lobby_seat_t *s,
     gz_lr_int(&w, 18, s->join_seq, 8);
     if (s->ready_len) gz_lr_put(&w, 20, s->ready_msg, s->ready_len);
     if (has_pscript(s)) gz_lr_put(&w, 22, s->pscript, 34);          /* B9-1: fixed at the first accepted ready */
+    if (s->has_invite) gz_lr_put(&w, 24, s->invite_id, GZ_LOBBY_INVITE_ID);   /* spent with the seat's save */
     return gz_lr_save(out, GZ_REC_SEAT, &w);
 }
 
@@ -652,6 +655,106 @@ static gz_status_t ready_refused(gz_lobby_host_t *h, gz_lobby_conn_t *c, gz_lobb
     return send_status(h, c, s->state, 1, 5, h->state, out);
 }
 
+/* ---------------------------------------------------------- invitations */
+
+void gz_lobby_invite_hash(const uint8_t scope[32], const uint8_t id[GZ_LOBBY_INVITE_ID], uint64_t expires_at,
+                          uint8_t out[32])
+{
+    uint8_t d[32 + GZ_LOBBY_INVITE_ID + 8];
+    memcpy(d, scope, 32);
+    memcpy(d + 32, id, GZ_LOBBY_INVITE_ID);
+    gz_lw_put(d + 32 + GZ_LOBBY_INVITE_ID, expires_at, 8);
+    gz_la_tagged("gazpacho/invite", d, sizeof d, out);
+}
+
+/* The issued invitation with this invite_id, or -1. */
+static int invite_find(const gz_lobby_host_t *h, const uint8_t id[GZ_LOBBY_INVITE_ID])
+{
+    for (int k = 0; k < h->n_invites; k++)
+        if (memcmp(h->invites[k].id, id, GZ_LOBBY_INVITE_ID) == 0) return k;
+    return -1;
+}
+
+int gz_lobby_host_invite_known(const gz_lobby_host_t *h, const uint8_t inv[GZ_LOBBY_INVITE_LEN])
+{
+    int k;
+    if (!h || !inv || (k = invite_find(h, inv)) < 0) return 0;
+    return gz_lw_get(inv + GZ_LOBBY_INVITE_ID, 8) == h->invites[k].expires_at &&
+           memcmp(inv + GZ_LOBBY_INVITE_ID + 8, h->invites[k].sig, 64) == 0;
+}
+
+/* The invitation of a join in an invitation-only lobby (messages.md 6.3): 0 if it seats `key` (seat `s`, NULL
+ * for a new one), else the lobby_status reason. Cheapest first, so a stranger's guess costs a table lookup and
+ * never a signature check: only an invitation that would seat someone is verified. */
+static uint16_t invite_check(const gz_lobby_host_t *h, const gz_lobby_seat_t *s, const gz_lobby_msg_t *m)
+{
+    const uint8_t *v = m->invitation;
+    uint8_t msg[32];
+    uint64_t exp;
+    int k;
+    if (!v) return GZ_LOBBY_R_INVITE_NEEDED;                                       /* RULE-LOBBY:INVITE_NEEDED */
+    if (m->invitation_len != GZ_LOBBY_INVITE_LEN) return GZ_LOBBY_R_INVITE_MALFORMED;   /* RULE-LOBBY:INVITE_FORM */
+    if ((k = invite_find(h, v)) < 0)                                               /* RULE-LOBBY:INVITE_ISSUED */
+        return h->cfg.invite_elsewhere && h->cfg.invite_elsewhere(h->cfg.seat_ctx, v) == 1 ? GZ_LOBBY_R_INVITE_ELSEWHERE
+                                                                                         : GZ_LOBBY_R_INVITE_FORGED;
+    exp = gz_lw_get(v + GZ_LOBBY_INVITE_ID, 8);
+    if (exp != h->invites[k].expires_at || memcmp(v + GZ_LOBBY_INVITE_ID + 8, h->invites[k].sig, 64) != 0)
+        return GZ_LOBBY_R_INVITE_FORGED;                                           /* RULE-LOBBY:INVITE_ALTERED */
+    /* A seat keeps the invitation it was first seated with: it comes back only on that one (D-invite1-6). */
+    if (s && s->has_invite && memcmp(s->invite_id, v, GZ_LOBBY_INVITE_ID) != 0) return GZ_LOBBY_R_INVITE_FORGED;
+    for (uint16_t i = 0; i < h->n_seats; i++)                                     /* RULE-LOBBY:INVITE_SPENT */
+        if (&h->seats[i] != s && h->seats[i].has_invite && memcmp(h->seats[i].invite_id, v, GZ_LOBBY_INVITE_ID) == 0)
+            return GZ_LOBBY_R_INVITE_USED;
+    if (now_ms(h) / 1000 >= exp) return GZ_LOBBY_R_INVITE_EXPIRED;                 /* RULE-LOBBY:INVITE_EXPIRY */
+    gz_lobby_invite_hash(h->scope, v, exp, msg);
+    if (h->crypto.verify(h->crypto.ctx, h->terms.host_key, msg, v + GZ_LOBBY_INVITE_ID + 8) != 1)
+        return GZ_LOBBY_R_INVITE_FORGED;                                           /* RULE-LOBBY:INVITE_SIG */
+    return 0;
+}
+
+/* A join refused for its invitation: seat state 7 and the reason; counted as an invalid join, so the
+ * connection's GZ_LOBBY_BAD_JOINS-th closes it (a stranger cannot make the host check without end). */
+static gz_status_t invite_refused(gz_lobby_host_t *h, gz_lobby_conn_t *c, uint16_t why, gz_action_list_t *out)
+{
+    if (++c->bad_joins >= GZ_LOBBY_BAD_JOINS) {                                    /* RULE-LOBBY:INVITE_TRIES */
+        c->closed = 1;
+        return gz_la_refuse(out, &c->link);
+    }
+    return send_status(h, c, GZ_SEAT_REFUSED, 1, why, h->state, out);
+}
+
+gz_status_t gz_lobby_host_invite(gz_lobby_host_t *h, uint64_t expires_at, uint8_t inv[GZ_LOBBY_INVITE_LEN],
+                                 gz_action_list_t *out)
+{
+    uint8_t id[GZ_LOBBY_INVITE_ID], msg[32], sig[64], r[GZ_LOBBY_REC_MAX_INVITE], v[GZ_LOBBY_INVITE_LEN];
+    gz_lr_t w;
+    if (!h || !inv || !out) return GZ_ERR_ARGUMENT;
+    if (!h->invite_only || h->state < GZ_LOBBY_OPEN || h->state > GZ_LOBBY_SIGNING ||
+        h->n_invites >= GZ_LOBBY_MAX_INVITES || expires_at <= now_ms(h) / 1000)    /* RULE-LOBBY:INVITE_BOUND */
+        return gz_la_cmd_refused(out, GZ_CMD_INVITE, h->state);
+    h->ports.random.fill(h->ports.random.ctx, GZ_RANDOM_ORDINARY, id, sizeof id);
+    if (invite_find(h, id) >= 0) return gz_la_cmd_refused(out, GZ_CMD_INVITE, h->state);   /* a repeated draw */
+    gz_lobby_invite_hash(h->scope, id, expires_at, msg);
+    /* Signed by the lobby's own host key, or not at all: checked as a member would check it. */
+    if (!h->cfg.invite_sign || h->cfg.invite_sign(h->cfg.invite_ctx, msg, sig) != 1 ||
+        h->crypto.verify(h->crypto.ctx, h->terms.host_key, msg, sig) != 1)
+        return gz_la_no_key(out, GZ_LOBBY_KEY_HOST);
+    gz_lr_start(&w, r, sizeof r, h->scope);
+    gz_lr_put(&w, 4, id, sizeof id);
+    gz_lr_int(&w, 6, expires_at, 8);
+    gz_lr_put(&w, 8, sig, 64);
+    TRY(gz_lr_save(out, GZ_REC_INVITE_ISSUED, &w));    /* saved before anyone can be given it */
+    memcpy(h->invites[h->n_invites].id, id, sizeof id);
+    h->invites[h->n_invites].expires_at = expires_at;
+    memcpy(h->invites[h->n_invites].sig, sig, 64);
+    h->n_invites++;
+    memcpy(v, id, sizeof id);
+    gz_lw_put(v + GZ_LOBBY_INVITE_ID, expires_at, 8);
+    memcpy(v + GZ_LOBBY_INVITE_ID + 8, sig, 64);
+    memcpy(inv, v, sizeof v);
+    return gz_la_notify(out, GZ_NOTE_INVITE, v, sizeof v);
+}
+
 static gz_status_t on_join(gz_lobby_host_t *h, gz_lobby_conn_t *c, const gz_lobby_msg_t *m,
                            gz_action_list_t *out)
 {
@@ -660,7 +763,7 @@ static gz_status_t on_join(gz_lobby_host_t *h, gz_lobby_conn_t *c, const gz_lobb
     uint64_t now = now_ms(h);
     gz_status_t st = GZ_OK;
     int bad;
-    (void)m;
+    uint16_t why;
     if (s && is_in(s)) return status(h, c, out);      /* a duplicate */
     if (s && s->state == GZ_SEAT_REMOVED) return status(h, c, out);
     /* A seat chosen in the running attempt keeps the keys it was chosen with
@@ -683,10 +786,17 @@ static gz_status_t on_join(gz_lobby_host_t *h, gz_lobby_conn_t *c, const gz_lobb
     for (i = 0; i < h->n_seats && !bad; i++)
         if (memcmp(h->seats[i].fkey, c->key, 33) == 0) bad = 1;
     if (bad) return join_refused(h, c, 1, out);
+    /* Invitation-only (messages.md 6.3): no seat is made for a join without a good invitation. An open lobby
+     * never reads record 9. */
+    if (h->invite_only && (why = invite_check(h, s, m)) != 0) return invite_refused(h, c, why, out);
     if (!s) {
         s = &h->seats[h->n_seats++];
         memset(s, 0, sizeof *s);
         memcpy(s->ckey, c->key, 33);
+    }
+    if (h->invite_only && !s->has_invite) {           /* spent in the batch that saves the seat (seat_change) */
+        memcpy(s->invite_id, m->invitation, GZ_LOBBY_INVITE_ID);
+        s->has_invite = 1;
     }
     /* The factory key, once a first ready fixed it, stays the seat's in this lobby (K1, BD1). */
     s->ready_len = 0;
@@ -971,6 +1081,8 @@ gz_status_t gz_lobby_host_open(gz_lobby_host_t *h, const uint8_t *outer, size_t 
     gz_lr_put(&w, 6, h->outer_sig, 64);
     gz_lr_put(&w, 8, h->current, h->current_len);
     gz_lr_put(&w, 10, h->current_sig, 64);
+    h->invite_only = h->cfg.invitation_only != 0;     /* fixed for the lobby's life: saved, never the config again */
+    if (h->invite_only) gz_lr_int(&w, 12, 1, 1);
     h->state = GZ_LOBBY_OPEN;
     TRY(gz_lr_save(out, GZ_REC_LOBBY_OPENED, &w));
     return deadline_timer(h, out);
@@ -1003,6 +1115,8 @@ gz_status_t gz_lobby_host_restore(gz_lobby_host_t *h, const gz_record_t *rec)
             return GZ_ERR_CORRUPT;
         gz_terms_outer_digest(a, an, od);
         if (memcmp(od, f.v[1], 32) != 0 || !adopt(h, a, an, b, bn, 0)) return GZ_ERR_CORRUPT;
+        if (f.v[6] && (!(x = gz_lf_fixed(&f, 12, 1)) || x[0] != 1)) return GZ_ERR_CORRUPT;
+        h->invite_only = f.v[6] != NULL;
         memcpy(h->outer_sig, gz_lf_fixed(&f, 6, 64), 64);
         memcpy(h->current_sig, gz_lf_fixed(&f, 10, 64), 64);
         h->state = GZ_LOBBY_OPEN;
@@ -1064,6 +1178,21 @@ gz_status_t gz_lobby_host_restore(gz_lobby_host_t *h, const gz_record_t *rec)
             !has_pscript(s))
             return GZ_ERR_CORRUPT;
         if (f.v[11]) memcpy(s->pscript, f.v[11], 34);
+        /* The seat's invitation: only in an invitation-only lobby, one it issued, fixed once, and no other
+         * seat's (a spent invitation seats one key). */
+        if (f.v[12]) {
+            if (!h->invite_only || !(x = gz_lf_fixed(&f, 24, GZ_LOBBY_INVITE_ID)) || invite_find(h, x) < 0 ||
+                (s->has_invite && memcmp(s->invite_id, x, GZ_LOBBY_INVITE_ID) != 0))
+                return GZ_ERR_CORRUPT;
+            for (i = 0; i < h->n_seats; i++)
+                if (&h->seats[i] != s && h->seats[i].has_invite &&
+                    memcmp(h->seats[i].invite_id, x, GZ_LOBBY_INVITE_ID) == 0)
+                    return GZ_ERR_CORRUPT;
+            memcpy(s->invite_id, x, GZ_LOBBY_INVITE_ID);
+            s->has_invite = 1;
+        } else if (s->has_invite) {
+            return GZ_ERR_CORRUPT;                    /* a spent invitation is never unspent */
+        }
         return GZ_OK;
     case GZ_REC_FREEZE:
         if (!gz_la_freeze_ok(&f) || gz_lw_get(f.v[3], 4) != h->values.version ||
@@ -1114,6 +1243,15 @@ gz_status_t gz_lobby_host_restore(gz_lobby_host_t *h, const gz_record_t *rec)
         h->end_reason = (uint16_t)gz_lw_get(f.v[3], 2);
         if (an) memcpy(h->cancel_msg, a, an);
         h->cancel_len = an;
+        return GZ_OK;
+    case GZ_REC_INVITE_ISSUED:
+        if (!h->invite_only || h->n_invites >= GZ_LOBBY_MAX_INVITES || !(a = gz_lf_fixed(&f, 4, GZ_LOBBY_INVITE_ID)) ||
+            !gz_lf_fixed(&f, 6, 8) || !(x = gz_lf_fixed(&f, 8, 64)) || invite_find(h, a) >= 0)
+            return GZ_ERR_CORRUPT;
+        memcpy(h->invites[h->n_invites].id, a, GZ_LOBBY_INVITE_ID);
+        h->invites[h->n_invites].expires_at = gz_lw_get(f.v[3], 8);
+        memcpy(h->invites[h->n_invites].sig, x, 64);
+        h->n_invites++;
         return GZ_OK;
     default:
         return GZ_ERR_CORRUPT;                        /* a member's record in a host's lobby */

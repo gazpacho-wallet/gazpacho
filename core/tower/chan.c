@@ -2,6 +2,7 @@
  * (SL2-B7). Built on tentative owner decisions (2026-12-07); to be compared
  * with the owner's final answers. */
 #include "gazpacho/tower_chan.h"
+#include "gazpacho/autospend.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -121,6 +122,8 @@ int gz_twc_state_build(const gz_chpf_entry_t *e, uint32_t W, uint8_t *pt)
     size_t nr = 0;
     uint32_t i = 0;
     int rc = -1;
+    GZ_AX_LABEL(PENALTY);   /* spec/safety-rule.md 3b (AX-R1; review a M2): AX-1 handed to a tower, sealed here */
+    if (gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK) return -2;   /* first: no blob is built */
     /* the profile's shape (gz_ch_ladders_ok refuses none, or more than GZ_CH_MAX_PENALTY) */
     if (!e || !pt || gz_twc_header(W, &h) != 0 || !gz_ch_ladders_ok(e->pen, e->n_pen)) return -1;
     if (!(recs = calloc(max_recs, sizeof *recs))) return -1;

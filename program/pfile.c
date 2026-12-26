@@ -15,6 +15,7 @@
 
 #include "gz_storage_crypto.h"
 #include "gz_storage_files.h"
+#include "gazpacho/autospend.h"
 
 #define HDR_LEN 57u
 #define MARK_LEN (GZ_SC_FRAME_OVERHEAD + 8u)
@@ -440,6 +441,7 @@ static int append_to(gzp_pfile_t *pf, const char *path, const gz_chpf_entry_t *e
 {
     size_t len, n, m;
     uint8_t pl[8];
+    GZ_AX_LABEL(PENALTY);   /* spec/safety-rule.md 3b (review a M2): AX-1 to watch.gzp; gz_chpf_encode admits it */
     if (gz_chpf_encode(e, ENC, sizeof ENC, &len) != GZ_CHPF_OK) return -1;
     if (gz_sc_frame_seal(pf->kwp, pf->end, 2, 0, pf->count + 1, ENC, len, FRAME, sizeof FRAME, &n) != GZ_SC_OK)
         return -1;

@@ -22,6 +22,11 @@ m15-backup-read-state-blob ## core/tower/engine.c ## if (b->kind != GZ_TW_BLOB_B
 m16-check-no-session-sig ## core/tower/engine.c ## gz_tw_digest_query(e->tower_key, session, challenge, locator, d);\n    if (sess_verify(e, session, d, sig)) return GZ_TW_R_BAD_SIGNATURE; ## gz_tw_digest_query(e->tower_key, session, challenge, locator, d);
 m16b-check-stored-hash ## core/tower/engine.c ## crypto_hash_sha256_update(&st, challenge, 32); ## (void)challenge;
 m16c-store-no-session-sig ## core/tower/engine.c ## gz_tw_digest_store(locator, kind, retain_until, h, d);\n    if (sess_verify(e, session, d, sig)) return GZ_TW_R_BAD_SIGNATURE; ## gz_tw_digest_store(locator, kind, retain_until, h, d);
+# replay of the store (2.2; spec/safety-rule.md 3b AX-R4, review b M-2 of #382): kinds 1 and 2 only
+m16d-replay-any-kind ## core/tower/engine.c ## if (r->blob_kind != GZ_TW_BLOB_STATE && r->blob_kind != GZ_TW_BLOB_BACKUP) return -1; ## (void)0;
+m16e-replay-kind-or ## core/tower/engine.c ## if (r->blob_kind != GZ_TW_BLOB_STATE && r->blob_kind != GZ_TW_BLOB_BACKUP) return -1; ## if (r->blob_kind != GZ_TW_BLOB_STATE || r->blob_kind != GZ_TW_BLOB_BACKUP) return -1;
+m16f-replay-no-backup ## core/tower/engine.c ## if (r->blob_kind != GZ_TW_BLOB_STATE && r->blob_kind != GZ_TW_BLOB_BACKUP) return -1; ## if (r->blob_kind != GZ_TW_BLOB_STATE) return -1;
+m16g-replay-no-state ## core/tower/engine.c ## if (r->blob_kind != GZ_TW_BLOB_STATE && r->blob_kind != GZ_TW_BLOB_BACKUP) return -1; ## if (r->blob_kind != GZ_TW_BLOB_BACKUP) return -1;
 m17-match-backup-blob ## core/tower/engine.c ## if (b->kind != GZ_TW_BLOB_STATE || !live(e, b)) continue; ## if (!live(e, b)) continue;
 m18-map-sentinel ## core/tower/engine.c ## #define EMPTY INT64_MIN ## #define EMPTY (-1)
 m19-mainnet ## core/tower/engine.c ## terms->network < 1 || ## terms->network < 0 ||
