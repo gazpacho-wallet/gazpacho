@@ -1037,7 +1037,7 @@ static void hostile_breach_adopted(void)
     facts(&f);
     CHECK(gz_lv_hold(&lv, &f, &why) == 0);
     gz_lv_breach(&lv, TX_B);
-    CHECK(lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(lv.sp_txid, TX_B, 32) == 0);   /* Kills lv-breach-adopted-kind. */
+    CHECK(lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(lv.sp_txid, TX_B, 32) == 0);   /* Kills lv-breach-adopted-kind and lv-breach-adopted-txid. */
     CHECK(lv.sp_conf == 0 && lv.sp_height == 0 && lv.breach_seen == 1 && !lv.q.ended);
     gz_lv_view(&lv, &f, &v);
     CHECK(v.duty.breach == 1 && v.duty.penalty_duty == 1);
