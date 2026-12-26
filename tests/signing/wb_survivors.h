@@ -1609,14 +1609,14 @@ static void test_sv_all_nonces_index_past(void)
     const gz_sign_item_t *it = &r->def.items[j];
     int signed_all = 1;
     for (int s = 0; s < it->n_signers; s++) {
-        uint8_t nd[32], *nonce = p + 6 + 130 * s;
-        gz_sign_t *o = NULL;
-        for (uint32_t g = 0; g < h.n; g++)
-            if (same(w_ckey(&h.builder, g), r->def.participants[it->signers[s]].contribution_key, 33)) o = h.p[g].e;
-        signed_all &= o && take_keys(o, r->def.outer_digest, NULL, 0, r->def.purpose) && !o->keys_port;
-        gz_rmsg_nonce_hash(r->id, t, n, nonce, nd);
-        signed_all &= o && secp256k1_schnorrsig_sign32(w_ctx(), nonce + 66, nd, &o->work_ckp, NULL);
-        if (o) drop_keys(o);
+        uint8_t entry[4 + 66 + 64], *nonce = p + 6 + 130 * s;
+        int g = -1;
+        for (uint32_t x = 0; x < h.n; x++)
+            if (same(w_ckey(&h.builder, x), r->def.participants[it->signers[s]].contribution_key, 33)) g = (int)x;
+        if (g < 0) { signed_all = 0; continue; }
+        wr32(entry, n); memcpy(entry + 4, nonce, 66);
+        w_sign_nonce(entry, r->id, t, (uint32_t)g);     /* the nonce signed for index n by its signer, as the world's parties sign */
+        memcpy(nonce + 66, entry + 70, 64);
     }
     CHECK(signed_all);
     wr32(p, n);
