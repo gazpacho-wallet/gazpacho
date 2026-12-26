@@ -532,7 +532,7 @@ Numbered after cross-spec review 1, under the same rules: `u32`, the high 16 bit
 | Type | Record | `local-api.md` 7.5 row | Release |
 |---|---|---|---|
 | `0x000d0002` | `setup_state` | Setup state | S1 |
-| `0x000d0004` | `words_checked` | Words checked | S1 |
+| `0x000d0004` | `words_checked` | Words checked: field 2 `checked_at` (`u64`, seconds since 1970, UTC), written by the node's API engine on command `0x0d07` before the check's answer says it passed; the newest record is in force (2026-12-24, D-factview-7) | S1 |
 | `0x000d0006` | `words_check_attempts` | Words-check attempts | S1 |
 | `0x000d0008` | `conditions` | Conditions | S1 |
 | `0x000d000a` | `conditions_copy` | Conditions copied at joining (same batch as `joined`). Reserved, not written in S1: the copy is `slot_opened` fields 20 and 24, in the slot's first batch | S1 |

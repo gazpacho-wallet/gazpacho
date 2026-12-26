@@ -628,6 +628,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
             continue;
         }
         keys_note_record(ex, r, 1);
+        if (ex->api) gzp_api_journal_record(ex->api, r, 1);   /* factories and the words check (factories.h) */
         if (r->type == GZ_RECORD_ACTIVITY) {   /* durable with its act: listed from now (activity.h) */
             activity_note(ex, r, a->u.save.batch.sequence, 1);
             continue;
@@ -1506,10 +1507,12 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
     ex->store.ops->rewind(ex->store.ctx);
     /* The activity list is rebuilt from the journal, as the node rebuilds its keys (activity.h). */
     if (ex->api) gzp_api_activity_reset(ex->api);
+    if (ex->api) gzp_api_journal_reset(ex->api);
     while (ex->store.ops->next(ex->store.ctx, &sb))
         for (i = 0; i < sb.n_records; i++) {
             gz_bytes_t v;
             if (sb.records[i].type == GZ_RECORD_ACTIVITY) activity_note(ex, &sb.records[i], sb.id.sequence, 0);
+            if (ex->api) gzp_api_journal_record(ex->api, &sb.records[i], 0);
             keys_note_record(ex, &sb.records[i], 0);
             if (sb.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(sb.records[i].bytes, 2, &v) == 1 &&
                 v.len == 4) {
@@ -2198,6 +2201,8 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
         if (!ex->fatal) gzp_fault_chain(ex->chain, ex->opt, &ev);   /* a new tip may send a held funding */
 #endif
     }
+    /* What the chain told the node may move a factory's confirmations: its event, when it changed (10.2) */
+    if (i && !ex->fatal && ex->api) gzp_api_factories_tip(ex->api);
     return ex->fatal ? GZP_RUN_RESTART : -1;
 }
 
