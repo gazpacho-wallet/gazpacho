@@ -18,12 +18,13 @@ say which families there are, and this check fails unless they agree:
      own app (Ph): LW, T, H (the counterparty), helpers or broadcasters. This is
      3b's definition of "automatic" applied to the map, so no row the
      definition admits can be missing from the table (fix round 1, a M1, b M-1);
-  D. the code itself: every function of core/, signer/, program/, ports/ and
-     wallet/ (tests, vectors and the imported core/superscalar excluded) that
-     makes a signature, or calls the imported library's signing functions, is
-     found by scanning for the signing calls, and must be a row of 3b.1's
-     table of signing sites, which names its family or why it has none (b H-1:
-     the register must be true of the code, not only of the other sources).
+  D. the code itself: the functions of core/, signer/, program/, ports/ and
+     wallet/ (tests and the imported core/superscalar excluded) that two scans
+     by name find calling a signing function ("How D reads the code" below: a
+     scan by name, with stated limits, not every way to make a signature); each
+     must be a row of 3b.1's table of signing sites, which names its family or
+     why it has none (b H-1: the register must be true of the code, not only of
+     the other sources).
 
 Checked:
   1. A and B hold the same families in the same order, with the same labels,
@@ -40,25 +41,44 @@ Checked:
      its file (GZ_AX_LABEL(NAME)); a row that is not automatic names none.
 --selftest runs the check, then the same sources with one fault at a time, each of
 which must be refused. Exit 0 and "PASS", or 1 with every finding. Standard library only.
+The self-test's probes of the code are written to a folder of their own and read through the same two walks
+as the tree. Its meta-test: in every case, whatever main's line scan reports alone the check reports too;
+each of the 16 cases of main's own self-test (MAIN_CASES) runs here and is refused here, as on main; and
+every probe of the reviews of 4513c8bc that passed there and failed on main is a case that fails here.
 
-How D reads the code (2026-12-26; the second-opinion audit of #382, M-1, and the reviews
-of draft #422). D is a scan by NAME: it knows the signing names listed below (SIGN_NAMES)
-and nothing else. It is not complete and does not claim to be: what a scan of names cannot
-see, and what a complete check would cost, is docs/notes/signing-site-scanner-design.md.
-Within that limit it reads the source as the compiler does:
-  9. each .c, .h and .inc file of core/, signer/, program/, ports/ and wallet/ (folders
-     named tests and the imported core/superscalar excluded) that holds a signing name is
-     cut into C's tokens: backslash-newlines spliced, comments removed, strings and
-     character constants kept as one token each, punctuators by the longest match,
-     digraphs read as what they stand for; a trigraph is refused. Each token belongs to
-     the function whose body holds it, to a #define, or to the file's scope. A signing
-     name followed by "(" inside a function body is a call, and that function is a signing
-     function (D). Any other use of a signing name (assigned, passed, returned, cast,
-     stored in a table, in parentheses, in a macro's replacement, in a directive) is a use
-     of its address: refused unless it is registered as an "addr" line of
-     tools/ax-signing-sites.txt. That file pins, for every signing function, the number of
-     calls of each signing name, so a second call in a registered function is a changed
-     pin. Written by --write-sites; a changed line is a new signature: review it as one.
+How D reads the code (2026-12-26; the second-opinion audit of #382, M-1; the reviews of draft #422 and of
+pull request #424's head 4513c8bc, H-1 and M-1). D is a scan by NAME, and it is read TWICE; the check fails when
+EITHER reading reports a signing function that is not a row:
+  - the floor: main's scan of lines (code_signers below, with SIGN_CALL, FUNC_DEF, SIGN_DIRS and SIGN_SKIP),
+    kept exactly as on main at 67e5bf6c; the self-test holds its text to a hash (FLOOR_SHA256);
+  - the token scan of check 9.
+THE GUARANTEE: this check is never weaker than the line scan of main at 67e5bf6c; additionally, in every
+function whose opening the token scan recognises, it pins the number of calls of each listed name and refuses
+any other written use of a listed name, in .h and .inc files and in wallet/vectors too.
+It is not complete and does not claim to be: what a scan of names cannot see, and what a complete check would
+cost, is docs/notes/signing-site-scanner-design.md; the limits are listed in spec/safety-rule.md 3b.1 and the
+self-test holds each as a case named "limit-..." that passes.
+  9. the token scan. The walk opens the .c, .h and .inc files of core/, signer/, program/, ports/ and wallet/
+     (no file of another name; no folder named tests or superscalar at any depth, and none whose name starts
+     with "build" or a dot). A file that holds a trigraph is refused, whatever else it holds. A file that
+     holds a signing name of SIGN_NAMES (a list chosen by hand, not every signing function of the libraries)
+     is cut into C's tokens: backslash-newlines spliced, comments removed, strings and character constants
+     kept as one token each (so a name inside a string is not seen), punctuators by the longest match,
+     digraphs read as what they stand for. A "{" at file scope whose tokens before it end in ")" opens a
+     function, and the tokens of its body are that function's; other tokens are a #define's or the file's
+     scope. A signing name followed by "(" inside a function's body is a call, and that function is a signing
+     function (D). Any other use of a signing name (assigned, passed, returned, cast, stored in a table, in
+     parentheses, in a macro's replacement, in a directive) is a use of its address: refused unless it is
+     registered as an "addr" line of tools/ax-signing-sites.txt. Two uses are neither: a name after "." or
+     "->" (a member of that name), and at file scope a name followed by "(" outside braces and before any "="
+     (read as its declaration). The pin file holds, for every signing function, the number of calls of each
+     signing name, so a second call in a registered function is a changed pin. Written by --write-sites; a
+     changed line is a new signature: review it as one.
+     What the token scan does not recognise as a function's opening (an old-style definition, a macro or an
+     attribute between the parameter list and the body, braces that come from macros, a body whose braces are
+     split over the arms of a conditional): there it reads a call as a declaration and reports nothing. Such
+     a call is refused by the floor, where the floor reads: .c files, the names of SIGN_CALL, outside folders
+     named vectors. In a header, or for a name only SIGN_NAMES holds, it is not seen (a stated limit).
      Number 8 is left to the journal-site check of pull request #388; 10 is not used.
  11. 3b.2's table of what stands before each automatic signature is true of the code:
      its rows are the automatic (site, family) pairs of 3b.1; in each function a row
@@ -69,9 +89,13 @@ Within that limit it reads the source as the compiler does:
      the target; a row that says "none" names functions that hold no reference to its
      family's constant. An order of names, not a proof that the check's result is used.
 """
+import hashlib
+import inspect
 import os
 import re
+import shutil
 import sys
+import tempfile
 
 HEADER = "core/gazpacho/include/gazpacho/autospend.h"
 SPEC = "spec/safety-rule.md"
@@ -121,6 +145,15 @@ C_TOKEN = re.compile(r'(?P<id>[A-Za-z_]\w*)|(?P<str>"(?:\\.|[^"\\\n])*")|(?P<chr
                      r'|[^\s\w])')
 C_DIGRAPH = {"<%": "{", "%>": "}", "<:": "[", ":>": "]", "%:": "#", "%:%:": "##"}
 C_TRIGRAPH = re.compile(r"\?\?[=/'()!<>-]")
+# The floor (reviews of head 4513c8bc, H-1): main's scan of lines, code_signers with SIGN_CALL, FUNC_DEF, SIGN_DIRS
+# and SIGN_SKIP, stands in this file exactly as on main at FLOOR_OF (the tool's last change there), and the
+# self-test holds its text to this hash. MAIN_CASES are the 16 cases of main's own self-test at that commit.
+FLOOR_OF = "67e5bf6c"
+FLOOR_SHA256 = "d081640a95a7ef69adc58151f3664555a22cd11ed66f6b269bfc4963e9181088"
+MAIN_CASES = ("header-state", "header-row-dropped", "header-map-row", "spec-state", "spec-label", "spec-rule",
+              "map-row-added", "map-row-missing", "map-holder-host", "site-row-dropped", "site-family-planned",
+              "site-unregistered", "main-new-signing-function", "main-site-label-missing", "main-label-planned",
+              "main-file-label-missing")
 ORDER_ENTRY = re.compile(r"`([a-z][a-z0-9_/.-]*\.c)` `(\w+)`: ((?:`\w+`(?:, )?)+)(?: → `(\w+)`)?\Z")
 
 
@@ -273,14 +306,30 @@ def parse_sites(text, errs):
     return sites
 
 
+def floor_unlisted(src, listed):
+    """The floor's own verdict: what main's line scan (code_signers) finds signing that is not a row of 3b.1,
+    as main's check 7 reports it. Not empty: the check fails, whatever the token scan says."""
+    return sorted(src["line"] - listed, key=lambda x: (x[0], x[1] or ""))
+
+
+def floor_source():
+    """The text of the line scan: its folders, its two patterns and code_signers, as they stand in this file."""
+    return "\n".join([repr(SIGN_DIRS), repr(SIGN_SKIP), SIGN_CALL.pattern, FUNC_DEF.pattern,
+                      inspect.getsource(code_signers)])
+
+
 def check_sites(src, hdr, errs):
     sites = parse_sites(src["spec"], errs)
     listed = set((s[0], s[1]) for s in sites)
     if len(listed) != len(sites):
         errs.append("%s 3b.1: a site listed twice" % SPEC)
-    for f, fn in sorted(src["signers"] - listed):
+    # D is read twice, and the check fails when EITHER reading reports a signing function that is not a row:
+    # the line scan of main (code_signers, the floor: src["line"]) and the token scan of check 9 (src["signers"])
+    for f, fn in floor_unlisted(src, listed):
         errs.append("%s %s signs and is not a row of 3b.1's signing sites" % (f, fn))
-    for f, fn in sorted(listed - src["signers"]):
+    for f, fn in sorted(src["signers"] - listed - src["line"]):
+        errs.append("%s %s signs and is not a row of 3b.1's signing sites" % (f, fn))
+    for f, fn in sorted(listed - src["signers"] - src["line"]):
         errs.append("3b.1 lists %s %s, which makes no signature in the code" % (f, fn))
     by_label = dict((h[0], h) for h in hdr)
     for f, fn, fams, auto in sites:
@@ -447,7 +496,9 @@ def scan_file(path, text):
 
 
 def scan_tree(root, need=()):
-    """{file: (nodes, errors)} for every file of SIGN_DIRS that holds a signing name, and for the files in `need`."""
+    """{file: (nodes, errors)} for every .c, .h and .inc file of SIGN_DIRS that holds a signing name or a trigraph
+    (a trigraph can spell part of a name: such a file is refused whatever else it holds), and for the files in
+    `need`. Folders named tests or superscalar, or whose name starts with "build" or a dot, are not entered."""
     out = {}
     for d in SIGN_DIRS:
         for dp, dn, fn in os.walk(os.path.join(root, d)):
@@ -459,7 +510,7 @@ def scan_tree(root, need=()):
                 rel = os.path.relpath(p, root).replace(os.sep, "/")
                 with open(p, encoding="utf-8", errors="replace") as fh:
                     text = fh.read()
-                if rel in need or SIGN_HINT.search(C_SPLICE.sub("", text)):
+                if rel in need or SIGN_HINT.search(C_SPLICE.sub("", text)) or C_TRIGRAPH.search(text):
                     out[rel] = scan_file(rel, text)
     return out
 
@@ -625,7 +676,8 @@ def check_guards(src, hdr, sites, errs):
 
 
 def load_scan(src, root, rd):
-    """Check 9's reading of the code, in place of the scan of lines (code_signers) for D."""
+    """Check 9's reading of the code, beside the scan of lines (code_signers, src["line"]) for D."""
+    src["line"] = src["signers"]         # the floor: main's scan of lines, as load made it (code_signers(root))
     src["scan"] = scan_tree(root, guard_files(src["spec"]))
     src["signers"] = scan_signers(src["scan"])
     src["pins"] = rd(PINS) if os.path.isfile(os.path.join(root, PINS)) else ""
@@ -633,18 +685,35 @@ def load_scan(src, root, rd):
         src["sitefiles"][f] = rd(f)
 
 
-def with_file(base, f, text):
-    """The sources with one file's text replaced (or added), scanned again."""
-    s = dict(base)
-    s["scan"] = dict(base["scan"])
-    s["scan"][f] = scan_file(f, text)
+def with_files(base, files):
+    """The sources with some files' text replaced or added ({path: text}), read again as a tree is read: the
+    files are written to a folder of their own and both scans walk it (code_signers and scan_tree, the same
+    calls as load's), so the walk's rules (folders, file names, which files are opened) apply to a probe too."""
+    tmp = tempfile.mkdtemp(prefix="ax-register-")
+    try:
+        for f, text in files.items():
+            p = os.path.join(tmp, *f.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        s = dict(base)
+        s["scan"] = dict((k, v) for k, v in base["scan"].items() if k not in files)
+        s["scan"].update(scan_tree(tmp, guard_files(base["spec"])))
+        s["line"] = set(x for x in base["line"] if x[0] not in files) | code_signers(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     s["signers"] = scan_signers(s["scan"])
     s["sitefiles"] = dict(base["sitefiles"])
-    s["sitefiles"][f] = text
+    s["sitefiles"].update(files)
     return s
 
 
-def scan_faults(base, root, faults, fault):
+def with_file(base, f, text):
+    """The sources with one file's text replaced (or added), scanned again."""
+    return with_files(base, {f: text})
+
+
+def scan_faults(base, root, faults, fault, run):
     """The negative tests of checks 9 and 11: each change must be refused, and for its own reason."""
     T = "signer/tower.c"
     CALL = "    ok = secp256k1_schnorrsig_sign32(k->ctx, sig, digest, &k->kp, aux);"
@@ -654,14 +723,19 @@ def scan_faults(base, root, faults, fault):
         faults.append("selftest: the probes' line is not in %s" % T)
         return
 
-    def probe(name, new_text, want, f=T, pins=None):
-        s = with_file(base, f, new_text)
+    def probe(name, new_text, want, f=T, pins=None, more=None, floor=None):
+        files = {f: new_text}
+        files.update(more or {})
+        s = with_files(base, files)
         if pins is not None:
             s["pins"] = pins
-        errs = check(s, root)
+        errs = run(name, s, floor)
         if want is None:
             if errs:
-                faults.append("selftest: control %s was refused: %s" % (name, errs[0]))
+                faults.append("selftest: %s %s was refused: %s"
+                              % ("the stated limit" if name.startswith("limit-") else "control", name, errs[0])
+                              + ("; the scan is stricter than 3b.1's list of what it does not show: correct the "
+                                 "list and this case" if name.startswith("limit-") else ""))
         elif not [e for e in errs if want in e]:
             faults.append("selftest: probe %s was not refused for its reason (\"%s\"): %s"
                           % (name, want, errs[0] if errs else "it passed"))
@@ -720,6 +794,92 @@ def scan_faults(base, root, faults, fault):
     LINE = "signer/tower.c\t-\taddr\tsecp256k1_schnorrsig_sign32\t%d\n"
     probe("control-addr-registered", TABLE, None, pins=base["pins"] + LINE % 1)
     probe("addr-registered-count", TABLE, "uses the address of secp256k1_schnorrsig_sign32 1 times", pins=base["pins"] + LINE % 2)
+    # The reviews of head 4513c8bc. H-1 (both reviewers): a direct call in a function whose opening the token
+    # scan does not recognise. The token scan alone passes each; main's line scan refuses each, and so does the
+    # check (floor=True: the case fails unless the line scan itself reports ax_px or ax_probe).
+    N = "core/node/chanpart.c"
+    R = "core/node/route.c"
+    NEW = "core/node/ax_new.c"
+    INC = "#include <secp256k1_schnorrsig.h>\n"
+    PX = "\nint ax_px(void *c, unsigned char *s, void *kp)"
+    RET = "    return secp256k1_schnorrsig_sign32(c, s, s, kp, 0);\n"
+    OLD_PX = "\nint ax_px(c, s, kp)\n    void *c; unsigned char *s; void *kp;\n{ return secp256k1_schnorrsig_sign32(c, s, s, kp, 0); }\n"
+    P4 = "\n#define AX_NOTE\nint ax_probe(void *c, unsigned char *s, void *kp) AX_NOTE\n{\n" + RET + "}\n"
+    P5 = ("\nint ax_probe(c, s, kp)\n    void *c; unsigned char *s; void *kp;\n"
+          "{ return secp256k1_schnorrsig_sign32(c, s, s, kp, 0); }\n")
+    node_text = base["sitefiles"].get(N)
+    if node_text is None:
+        with open(os.path.join(root, N), encoding="utf-8") as fh:
+            node_text = fh.read()
+    with open(os.path.join(root, R), encoding="utf-8") as fh:
+        route_text = fh.read()
+    PX_ROW = "core/node/chanpart.c ax_px signs and is not a row"
+    probe("a-H1-K1-old-style-definition", node_text + OLD_PX, PX_ROW, f=N, floor=True)
+    probe("a-H1-K2-macro-after-declarator", node_text + "\n#define AX_NOTE" + PX + " AX_NOTE\n{\n" + RET + "}\n",
+          PX_ROW, f=N, floor=True)
+    probe("a-H1-K3-braces-from-macros", node_text + "\n#define AX_BEGIN {\n#define AX_END }" + PX + "\nAX_BEGIN\n"
+          + RET + "AX_END\n", PX_ROW, f=N, floor=True)
+    probe("a-H1-K4-attribute-after-declarator", node_text + PX + " [[]]\n{\n" + RET + "}\n", PX_ROW, f=N, floor=True)
+    probe("a-H1-K9-old-style-definition-signer", text + OLD_PX, "signer/tower.c ax_px signs and is not a row",
+          floor=True)
+    probe("a-H1-K10-body-over-conditional-arms", node_text + PX + "\n{\n#if 0\n}\n#else\n" + RET + "}\n#endif\n",
+          PX_ROW, f=N, floor=True)
+    probe("a-H1-K20-dead-brace-in-body", node_text + PX + "\n{\n#if 0\n}\n#endif\n" + RET + "#if 0\n{\n#endif\n}\n",
+          PX_ROW, f=N, floor=True)
+    probe("b-H1-P4-new-file", INC + P4, "core/node/ax_new.c ax_probe signs and is not a row", f=NEW, floor=True)
+    probe("b-H1-P4-signer", text + P4, NOT_A_ROW, floor=True)
+    probe("b-H1-P5-new-file", INC + P5, "core/node/ax_new.c ax_probe signs and is not a row", f=NEW, floor=True)
+    probe("b-H1-P5-signer", text + P5, NOT_A_ROW, floor=True)
+    probe("b-H1-P5-node", route_text + P5, "core/node/route.c ax_probe signs and is not a row", f=R, floor=True)
+    # b H-1: the function after such a body was filed under a wrong name; the line scan names it rightly
+    probe("b-H1-function-after-unread-body", text + "\n#define AX_NOTE\nint ax_first(void *c) AX_NOTE\n{\n"
+          "    return c != 0;\n}\n" + HEAD + "{\n" + RET + "}\n", NOT_A_ROW, floor=True)
+    # b H-1, further facts: a primitive declared again at file scope (refused on main, by its scan of lines)
+    probe("b-H1-redeclared-at-file-scope", "int ax_first(void *c)\n{\n    return c != 0;\n}\n"
+          "int secp256k1_schnorrsig_sign32(void *c, unsigned char *s, const unsigned char *m, void *k, void *a);\n",
+          "core/node/ax_new.c ax_first signs and is not a row", f=NEW, floor=True)
+    # a L-1, b N-1: a call through a member named as a signing name is a call to the line scan, as on main
+    probe("a-L1-member-call-in-new-function", func("{\n    struct ax_o *o = c;\n    return o->sign32(s, kp);\n}\n"),
+          NOT_A_ROW, floor=True)
+    # a, item 1: a name followed by "(" in a string is a call to the line scan (main's false alarm; it fails closed)
+    probe("a-item1-string-in-new-function", func("{\n    return ax_log(c, \"secp256k1_schnorrsig_sign32(\");\n}\n"),
+          NOT_A_ROW, floor=True)
+    # controls of the H-1 probes: the plain forms were refused by both scans before, and still are
+    probe("b-H1-control-plain-new-file", INC + HEAD + "{\n" + RET + "}\n",
+          "core/node/ax_new.c ax_probe signs and is not a row", f=NEW, floor=True)
+    probe("b-H1-control-renamed-wrapper", func("{\n    return sign32(c, s, kp);\n}\n"), NOT_A_ROW, floor=True)
+    # M-1 (both reviewers): the walk. A probe is read through the walk (with_files), so these test which files
+    # are opened: a file whose only signing name is spliced, and a trigraph in a file that holds no signing name
+    probe("b-M1-walk-spliced-name-only", INC + HEAD + "{\n    return secp256k1_schnorrsig_si\\\ngn32(c, s, s, kp, 0);\n}\n",
+          "core/node/ax_new.c ax_probe signs and is not a row", f=NEW)
+    probe("a-M1-T9-trigraph-splices-the-name", INC + HEAD + "{\n    return secp256k1_schnorrsig_si??/\ngn32(c, s, s, kp, 0);\n}\n",
+          "core/node/ax_new.c: a trigraph", f=NEW)
+    probe("a-M1-K14-trigraph-no-signing-name", "static const char ax_t[] = \"??=\";\n", "core/node/ax_new.c: a trigraph",
+          f=NEW)
+    probe("b-M1-walk-header", INC + "static inline int ax_probe(void *c, unsigned char *s, void *kp)\n{\n" + RET + "}\n",
+          "ports/ax_new/ax_new.h ax_probe signs and is not a row", f="ports/ax_new/ax_new.h")
+    # The limits 3b.1 states, held as they are: each of these PASSES, here and on main (the reviewers' probes
+    # K11 to K13, K15, K16, b M-1's four folders and its "##"). A case that starts to fail means the scan has
+    # become stricter than the spec says: correct 3b.1's list with it. docs/notes/signing-site-scanner-design.md
+    PLAIN = INC + HEAD + "{\n" + RET + "}\n"
+    probe("limit-a-M1-K11-other-file-suffix", text, None, more={"core/node/ax_px.def": PLAIN})
+    probe("limit-a-M1-K12-folder-named-build", text, None, more={"core/buildtx/ax_px.c": PLAIN})
+    probe("limit-b-M1-folder-buildhelp", text, None, more={"signer/buildhelp/ax.c": PLAIN})
+    probe("limit-b-M1-dot-folder", text, None, more={"signer/.gen/ax.c": PLAIN})
+    probe("limit-b-M1-folder-superscalar", text, None, more={"core/superscalar/ax.c": PLAIN})
+    probe("limit-folder-tests", text, None, more={"signer/tests/ax.c": PLAIN})
+    probe("limit-a-M1-K13-name-in-asm-label", text + "\nint ax_raw(void *c, unsigned char *s, void *kp) "
+          "__asm__(\"secp256k1_schnorrsig_sign32\");" + HEAD + "{\n    return ax_raw(c, s, kp);\n}\n", None)
+    probe("limit-b-M1-token-pasting", text + "\n#define AX_P(a, b) a##b" + HEAD
+          + "{\n    return AX_P(secp256k1_schnorrsig_si, gn32)(c, s, s, kp, 0);\n}\n", None)
+    probe("limit-a-L2-K15-new-caller-of-a-row", text, None,
+          more={NEW: "int ax_probe(void *k, const unsigned char *d, unsigned char *sig)\n{\n"
+                     "    return gz_sg_tw_sign(k, d, sig);\n}\n"})
+    probe("limit-a-L2-K16-loop-round-the-pinned-call", text.replace(CALL, "    for (int ax_i = 0; ax_i < 2; ax_i++)\n    " + CALL, 1), None)
+    # H-1's forms where main's scan of lines does not read either (a header): not weaker than main, and not seen
+    probe("limit-H1-unread-body-in-a-header", text, None,
+          more={"signer/ax_probe.h": INC + "\n#define AX_NOTE\nstatic inline int ax_probe(void *c, unsigned char *s, "
+                                     "void *kp) AX_NOTE\n{\n" + RET + "}\n"})
     # the pins
     fault("pin-count", "pins", "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t3",
           "signer/chan_sign.c\tgz_sg_ch_sign_own\tcall\tsecp256k1_schnorrsig_sign32\t2")
@@ -757,7 +917,7 @@ def scan_faults(base, root, faults, fault):
         if old not in t:
             faults.append("selftest: fault %s cannot be made" % name)
             return
-        if not [e for e in check(with_file(base, f, t.replace(old, new, 1)), root) if e.startswith("3b.2 ")]:
+        if not [e for e in run(name, with_file(base, f, t.replace(old, new, 1))) if e.startswith("3b.2 ")]:
             faults.append("selftest: fault %s was not refused by check 11" % name)
 
     code_fault("guard-code-check-removed", "signer/chan_sign.c",
@@ -839,12 +999,56 @@ def load(root):
     return src
 
 
+def meta_main_cases(base, faults, run, ran):
+    """The meta-test's second half: the four cases main's self-test makes by hand (they also stand, as main wrote
+    them, at the end of selftest) run here under their names, and then each of the 16 cases of main's own
+    self-test, which main refuses, must have run here and been refused here."""
+    s = dict(base)
+    s["line"] = base["line"] | {("signer/new.c", "gz_sg_new_ladder")}      # main's scan reports one more
+    run("main-new-signing-function", s, True)
+    s = dict(base)
+    s["signers"] = base["signers"] | {("signer/new.c", "gz_sg_new_ladder")}
+    if not run("token-scan-alone-refuses", s):
+        faults.append("selftest: a new signing function found by the token scan alone was not refused")
+    s = dict(base)
+    s["sitefiles"] = {k: v.replace("GZ_AX_LABEL(DISTRIBUTION)", "") for k, v in base["sitefiles"].items()}
+    run("main-site-label-missing", s)
+    s = dict(base)
+    s["uses"] = base["uses"] + [("core/x.c", "LATE")]
+    run("main-label-planned", s)
+    s = dict(base)
+    s["files"] = {k: v.replace("GZ_AX_LABEL(PENALTY)", "") for k, v in base["files"].items()}
+    run("main-file-label-missing", s)
+    for name in MAIN_CASES:
+        if not ran.get(name):
+            faults.append("selftest: meta: main's case %s %s" % (name, "passes here" if name in ran else "did not run"))
+
+
 def selftest(root):
     base = load(root)
     errs = check(base, root)
     if errs:
         return errs
     faults = []
+    ran = {}           # case -> refused or not
+
+    def run(name, s, floor=None):
+        """One case: the check's findings. The meta-test of the floor, for EVERY case: whatever main's line scan
+        reports alone (floor_unlisted), the check reports in the same words, so no verdict is weaker than the
+        line scan's. floor=True: the case is one the line scan itself must refuse (H-1's probes)."""
+        errs = check(s, root)
+        if name in ran:
+            faults.append("selftest: two cases named %s" % name)
+        ran[name] = bool(errs)
+        listed = set((x[0], x[1]) for x in parse_sites(s["spec"], []))
+        low = floor_unlisted(s, listed)
+        for f, fn in low:
+            if "%s %s signs and is not a row of 3b.1's signing sites" % (f, fn) not in errs:
+                faults.append("selftest: meta: in case %s main's line scan reports %s %s and the check does not"
+                              % (name, f, fn))
+        if floor and not [x for x in low if x[1] in ("ax_px", "ax_probe", "ax_first", "gz_sg_new_ladder")]:
+            faults.append("selftest: meta: case %s is not refused by main's line scan itself" % name)
+        return errs
 
     def fault(name, key, old, new, count=1):
         if old not in base[key]:
@@ -852,8 +1056,16 @@ def selftest(root):
             return
         s = dict(base)
         s[key] = base[key].replace(old, new, count)
-        if not check(s, root):
+        if not run(name, s):
             faults.append("selftest: fault %s was not refused" % name)
+
+    # the floor is main's scan, unchanged, and it finds no signing function on this tree that is not a row
+    if hashlib.sha256(floor_source().encode("utf-8")).hexdigest() != FLOOR_SHA256:
+        faults.append("selftest: the line scan (code_signers, SIGN_CALL, FUNC_DEF, SIGN_DIRS, SIGN_SKIP) is not main's "
+                      "at %s: it is the floor and is not edited" % FLOOR_OF)
+    if not base["line"] or not base["line"] <= base["signers"]:
+        faults.append("selftest: main's line scan finds %d signing functions, not all found by the token scan"
+                      % len(base["line"]))
 
     fault("header-state", "header", 'X(7, LATE, GZ_AX_ST_PLANNED', 'X(7, LATE, GZ_AX_ST_IN_CODE')
     fault("header-row-dropped", "header", '    X(16, HOST_SWEEP, GZ_AX_ST_PLANNED, "30")', "")
@@ -867,7 +1079,8 @@ def selftest(root):
     fault("site-row-dropped", "spec", "| `signer/round.c` `gz_sg_partial` |", "| `signer/round.c` `gz_sg_partial_x` |")
     fault("site-family-planned", "spec", "| `signer/round.c` `gz_sg_partial` |", "| `signer/round.c` `gz_sg_partial` | AX-7 |")
     fault("site-unregistered", "spec", "| AX-11, AX-17 |", "| — |")
-    scan_faults(base, root, faults, fault)    # checks 9 and 11
+    scan_faults(base, root, faults, fault, run)    # checks 9 and 11, and the floor
+    meta_main_cases(base, faults, run, ran)
     s = dict(base)
     s["signers"] = base["signers"] | {("signer/new.c", "gz_sg_new_ladder")}
     if not check(s, root):
