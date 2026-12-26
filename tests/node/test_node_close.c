@@ -1372,7 +1372,9 @@ static void test_withdrawn_before_signing(void)
 /* The member's node records a balance for the factory (here through the test channel state the M5 gate reads;
  * in a product build through the channel part): its close view still carries the constants b = 0 and "quiet",
  * so it answers not ready with reason 9 and says why; the host cancels, proposes nothing, and nobody holds a
- * signature of a close. The other member, which records nothing, answered ready: the refusal is m1's own. */
+ * signature of a close. The other member, which records nothing, answered ready: the refusal is m1's own.
+ * Kills close-balance-view-zero, close-balance-ignores-state and close-balance-smaller-source (reason 9), and
+ * close-balance-reason-unsaid (the log line). */
 static void test_balance_held_not_ready(void)
 {
     world();
@@ -1422,7 +1424,10 @@ static void test_balance_held_before_signing(void)
 /* The same refusal from the channel part's record (what a product build reads): a member channel of this
  * factory with a balance of 700 sat, planted in the channel part's table. With the channel part's record alone
  * (the test channel state says nothing) the member answers not ready, reason 9; a channel of another factory,
- * the host's side of a channel, or an unused entry is not its balance in this factory and does not refuse. */
+ * the host's side of a channel, or an unused entry is not its balance in this factory and does not refuse.
+ * Kills close-balance-ignores-chanpart, close-held-active-reads-snapshot and close-held-balance-dropped (form 0),
+ * close-held-other-factory-counted (form 1), close-held-host-side-counted (form 2) and close-held-unused-counted
+ * (form 3). */
 static void test_balance_held_channel_part(void)
 {
     for (int form = 0; form < 4; form++) {
@@ -1476,7 +1481,14 @@ static void test_balance_held_channel_part(void)
  *   9  two channels: one unreadable, then one with a payment in flight: refused, and the line says unreadable;
  *  10  two payments on the member's state, 300 sat from the host and 200 sat from the member: 500 sat in flight;
  *  11  two channels with balances of 2^64 - 1 and 2 sat: the amount does not wrap;
- *  12  two channels with balances of 700 and 5 sat: 705 sat. */
+ *  12  two channels with balances of 700 and 5 sat: 705 sat.
+ * Kills, by form: 0 close-held-inactive-skipped, close-held-inactive-reads-engine; 1 close-held-reads-old-source,
+ * close-held-unreadable-passes, close-held-unreadable-zero, close-held-unreadable-unnamed,
+ * close-held-unreadable-unsaid; 2 close-held-why-unsaid, close-held-flight-unsaid, close-held-flight-dropped,
+ * close-held-flight-other-only, close-held-own-htlc-quiet, close-held-flight-unnamed,
+ * close-held-member-offered-only; 3 close-held-flight-own-only, close-held-other-htlc-quiet;
+ * 4 close-held-update-quiet, close-held-update-zero; 9 close-held-flight-hides-unreadable;
+ * 10 close-held-first-payment-only; 11 close-held-sum-wraps; 12 close-held-last-channel-only. */
 static void test_close_held_states(void)
 {
     for (int form = 0; form < 13; form++) {

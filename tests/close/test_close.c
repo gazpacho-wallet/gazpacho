@@ -778,7 +778,9 @@ static void test_ready(void)
     m.epoch_current = 0; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_RESTORED); m.epoch_current = 1;
     m.gate_failed_with_balance = 1; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_GATE_FAILED); m.gate_failed_with_balance = 0;
     /* the fail-closed gate before balances (audit of #382, M-3): any balance the node records, 1 sat included,
-     * answers not ready with its own reason, whatever b the view carries; before the chain and approval reasons */
+     * answers not ready with its own reason, whatever b the view carries; before the chain and approval reasons.
+     * Kills READY_BALANCE_HELD and READY_BALANCE_HELD/one (1 sat), READY_BALANCE_HELD/equal (b = 1) and
+     * READY_BALANCE_HELD/late (the tip at the end height). */
     m.recorded_balance = 1; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_BALANCE_HELD);
     m.b = 1; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_BALANCE_HELD); m.b = 30000;
     m.tip = m.end_height; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_BALANCE_HELD); m.tip = 500;
@@ -947,7 +949,9 @@ static void test_gate_failed_at_proposal(void)
  * fills b and "channel quiet" with constants until the close reads the channel (closeslot.c view_of), so a member
  * for which the node records any balance signs no close: C40 refuses first, with its own check GZ_CCL_BALANCE and
  * abort 137, and builds nothing. It refuses even a close that pays the recorded balance exactly (the constants
- * prove nothing about it), and an INTERIM close that pays the member 0, the case that would lose the balance. */
+ * prove nothing about it), and an INTERIM close that pays the member 0, the case that would lose the balance.
+ * Kills CCL_BALANCE_HELD and CCL_BALANCE_HELD/equal (the amount the close pays), CCL_BALANCE_HELD/one (1 sat),
+ * CCL_BALANCE_HELD/interim (the INTERIM view) and CCL_BALANCE_HELD/behind-ccl7 (the last check). */
 static void test_balance_held_at_proposal(void)
 {
     prop_t x;
