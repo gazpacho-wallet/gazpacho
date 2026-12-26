@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """program_close_request (docs/SLICE-3-PLAN.md 7.2, 7.3; piece S3-4): the
 member's close request and its watch duty through the programs: a host and
-three members, each its own gazpacho-test process (payments_harness.py).
+four members (three in the regtest form), each its own gazpacho-test process
+(payments_harness.py).
 Built on tentative owner decisions (2026-12-07); to be compared with the
 owner's final answers.
 
-Every member opens with 1,000 sat (at or below UNPROTECTED_MAX). What the
+m1 to m3 open with 1,000 sat, m4 with 9,000 (at or below UNPROTECTED_MAX). What the
 screen is given is read from the member's `chan-leave` line (the channel
 view's fields, logged when they change) and from its journal.
 
@@ -46,6 +47,20 @@ view's fields, logged when they change) and from its journal.
      date shown stays the revoked commitment's block plus the watch
      interval however far the tip moves; the penalty buried resolves the
      breach, a reorganisation brings it back, a stranger's spend escalates.
+  3d. m4 (9,000 sat; fix round 2, rev421c M-2, rev421d 3). (a) Its penalty file
+     counts as full (the channel's mark, set by the test command): not
+     armed, every credit held back. (b) A payment of m4's large enough to
+     have an output is held in flight (its payee stopped): the host's
+     commitment of that moment is noted; it settles and is paid back. (c)
+     The host is stopped and m4 offers a payment: m4 has signed a further
+     host commitment while the one before it is not revoked; that one
+     spending the channel output is named the host's (no breach); a
+     reorganisation takes it back. (d) The noted commitment, revoked, closes
+     the channel: its to_local and its payment output are listed and owed;
+     the host's HTLC transaction taking the payment output is explained and
+     the second-stage penalty goes out against it, a stranger's spend of
+     the same output is not; with every penalty buried the breach is
+     resolved and the duty ends. m4 then stops and leaves the test's books.
   4. S3-T4b, S3-T7 K-M2: the host is down. m1 asks: saved (T_req), not sent, no
      due date, no trigger however long. m1 is killed (SIGKILL) and started
      again: T_req as saved.
@@ -108,6 +123,8 @@ ASK_BY = 500004                 # the stand-in plan's close_ask_by: host_force_b
 E_STANDIN = 500082              # its E: 500,006 + (B - 1) + (n_tree + 1) * A + M_host = 500,006 + 2 + 66 + 8
 INTERVAL = 121                  # watch_interval = W - B - A - M = 144 - 3 - 6 - 14
 ANSWER = 152                    # CLOSE_ANSWER_BLOCKS + M_lag + M_safe
+M4_OPEN, PAID = 9000, 5000      # sat, step 3d: m4's opening balance and its payment held in flight (at or
+                                # above htlc_min, so it has an output on the commitments: channel.md 10.3a)
 WAIT_SAT = 640                  # the payout that applies, as the test gives it (CHP_CMD_LEAVE 20)
 REQ_NONE, REQ_FREEZING, REQ_SAVED, REQ_SENT, REQ_ENDED = range(5)
 END_ANSWERED, END_UNEXPLAINED = 1, 6          # gz_xq_end_t
@@ -320,6 +337,7 @@ def breach(f, r, old2):
     check(code not in (0, None) and m2.proc.find(r"test-crash after-record type=%s" % REC_SPEND)[0] is not None,
           "3c (ii): m2 stops once the record holding the breach is durable (exit %s)" % code)
     got = r.spend_rec("m2")
+    # Kills lv-glue-class-revoked.
     check(got == {"on_chain": 1, "sp": SP_REVOKED, "breach_seen": 1, "sp_height": T},
           "3c (ii): the journal holds the revoked spender, its block and 'a revoked commitment was seen' (%s)" % got)
     f.start(m2, HAND)
@@ -333,6 +351,7 @@ def breach(f, r, old2):
     # (iii) the chain view answers "unspent" (a reorganisation while away, or a view that lies): the duty is
     # back, and still no credit on a channel a revoked commitment once closed
     r.sync("m2")
+    # Kills lv-glue-synced-unspent; the journal check below kills lv-glue-spender-save-first.
     r.offered("m1", "m2", invs[2], 100, "3c (iii): the chain view says unspent",
               sp=SP_NONE, breach=0, armed=1, duty=1, watch_by=T + INTERVAL, hold=HOLD_BOTH, credit=CREDIT_BREACH)
     got = r.spend_rec("m2")
@@ -401,6 +420,141 @@ def breach(f, r, old2):
     m2.proc.send("chain-watch pending %s 0" % m2.chan_full)
     r.shows("m2", "3c: the view puts the channel output's watch off: not armed", armed=0)   # Kills lv-glue-put-off.
     f.no_errors("the revoked close")
+
+
+def pens(f, name, revoked):
+    """The signed penalties m's journal holds for the revoked commitment `revoked` (internal order), as one
+    record holds them: [(target, payment, txid, spent txid, spent vout)]; a second stage (target 2) spends
+    the commitment's HTLC transaction."""
+    m = f.members[name]
+    groups, cur = [], None
+    for line in f.dump(m) or []:
+        if line.startswith("journal-chan-pen ") and "channel=%s" % m.chan[:16] in line:
+            k = C.fields(line)
+            tx, vout = k["spends"].split(":")
+            if cur is None:
+                cur = []
+                groups.append(cur)
+            cur.append((int(k["target"]), int(k["htlc"]), k["txid"], tx, int(vout)))
+        elif line.startswith("journal-"):
+            cur = None   # the penalty lines of one record follow its journal-chan line, unbroken
+    for g in groups:
+        if g[0][0] == 0 and g[0][3] == revoked:
+            return g
+    return []
+
+
+def paid_breach(f, r):
+    """3d. m4: a full penalty file; the host's commitment before its latest, not revoked; a revoked close
+    whose commitment carries a payment output (fix round 2, rev421c M-2, rev421d 3)."""
+    m1, m4 = f.members["m1"], f.members["m4"]
+    T = r.tip
+    inv_a, inv_b = f.invoice("m1", PAID), f.invoice("m1", 100)
+    if not check(inv_a is not None and inv_b is not None, "3d: the invoices issued before"):
+        return
+    r.shows("m4", "3d: before: armed, credited", armed=1, hold=0, credit=0, sp=SP_NONE, own_sat=M4_OPEN, host_sat=M4_OPEN)
+
+    # (a) the penalty file full (no room for two more revocations; the mark is set by the test command, a
+    # file of 4,094 revocations is not played): the watch is not armed and every credit is held back. (No
+    # payment is offered here: with a full file the member signs nothing more, so one would stay pending.)
+    # Kills lv-glue-armed-file.
+    r.set("m4", (22, b"\x01"))
+    r.shows("m4", "3d (a): the penalty file full: not armed, every credit held back",
+            armed=0, hold=HOLD_BOTH, credit=CREDIT_UNARMED)
+    r.set("m4", (22, b"\x00"))
+    r.shows("m4", "3d (a): room again: armed, credited", armed=1, hold=0, credit=0)
+
+    # (b) a payment of m4's held in flight (its payee m1 stopped): the host's commitment that carries it
+    os.kill(m1.proc.p.pid, signal.SIGSTOP)
+    try:
+        res, why = f.send("m4", inv_a, PAID)
+        check(res is not None and res[0] == 202, "3d (b): m4 sends %d sat to m1, which is stopped (%s, %s)" % (PAID, res, why))
+        got = r.leave("m4", own_sat=M4_OPEN - PAID, host_sat=M4_OPEN - PAID)
+        check(got.get("in_flight", 0) >= 1 and got.get("host_sat") == M4_OPEN - PAID,
+              "3d (b): the payment is in flight on both commitments (%s)" % {k: got.get(k) for k in ("in_flight", "own_sat", "host_sat")})
+        paid = internal(f.status(m4.proc, m4.chan).get("other_txid", ""))
+    finally:
+        os.kill(m1.proc.p.pid, signal.SIGCONT)
+    state = f.pay_state("m4", inv_a, "done")
+    check(state == "done", "3d (b): it settles once its payee runs again (%s)" % state)
+    f.ledger["m4"] -= PAID
+    f.ledger["m1"] += PAID
+    f.check_money("3d: the payment")
+    f.pay("m1", "m4", PAID)   # and back, so that m1 holds what the steps below expect
+    latest = internal(f.status(m4.proc, m4.chan).get("other_txid", ""))
+    fam = pens(f, "m4", paid)
+    to_local = [x for x in fam if x[0] == 0]
+    pay = [x for x in fam if x[0] == 1]
+    second = [x for x in fam if x[0] == 2]
+    if not check(len(paid) == 64 and paid != latest and to_local and pay and second and
+                 len(set(x[1] for x in pay)) == 1 and len(set((x[3], x[4]) for x in second)) == 1,
+                 "3d (b): that commitment is revoked; m4's journal holds its to_local, payment and second-stage "
+                 "penalties (%d, %d, %d)" % (len(to_local), len(pay), len(second))):
+        return
+    pay_vout, htlc_tx, htlc_vout = pay[0][4], second[0][3], second[0][4]
+    local_vout = to_local[0][4]
+
+    # (c) the host's commitment before its latest, its revocation still owed (the host is stopped before it
+    # takes m4's commitment_signed): that one closing the channel is named the host's, co-signed and not
+    # revoked: no breach, nothing to tell. Kills lv-glue-class-previous.
+    os.kill(f.host.proc.p.pid, signal.SIGSTOP)
+    try:
+        res, why = f.send("m4", inv_b, 100)
+        check(res is not None and res[0] == 202, "3d (c): m4 offers 100 sat to a host that is stopped (%s, %s)" % (res, why))
+        r.leave("m4", host_sat=M4_OPEN - 100)
+        newest = internal(f.status(m4.proc, m4.chan).get("other_txid", ""))
+        check(newest != latest, "3d (c): m4 signed a further host commitment; the one before it is not revoked")
+        m4.proc.send("chain-spend %s 0 %s 1" % (m4.chan_full, latest))
+        r.shows("m4", "3d (c): the host's commitment before its latest spends the channel output: named the host's, "
+                "no breach, nothing to tell", sp=2, breach=0, escalate=0, hold=HOLD_BOTH)
+        m4.proc.send("chain-unspend %s 0 %s" % (m4.chan_full, latest))
+        r.shows("m4", "3d (c): a reorganisation takes it back: no spender", sp=SP_NONE, breach=0, escalate=0)
+
+        # (d) the revoked commitment that carries the payment closes the channel: its to_local and its payment
+        # output are both listed and owed, by the penalty record's count of payments. Kills lv-glue-n-pay.
+        mark = m4.proc.mark()
+        m4.proc.send("tip %d" % T)
+        m4.proc.send("chain-spend %s 0 %s 1" % (m4.chan_full, paid))
+        r.shows("m4", "3d (d): a revoked commitment with a payment output: both outputs listed and owed, none missing",
+                sp=SP_REVOKED, breach=1, known=1, duty=1, owed=2, missing=0, escalate=0, watch_by=T + INTERVAL,
+                hold=HOLD_BOTH, credit=CREDIT_BREACH)
+        sent = [m4.proc.wait_for(r"node-log chan-penalty channel=%s target=%d txid=(\w+) spends=(\w+):(\d+) " % (m4.chan, t),
+                                 start=mark, timeout=10) for t in (0, 1)]
+        check(all(x is not None for x in sent) and int(sent[1].group(3)) == pay_vout and
+              internal(sent[1].group(2)) == paid, "3d (d): the penalties for the to_local and the payment output go out")
+        # the host's HTLC transaction takes the payment output: explained (the second stage follows), not a
+        # stranger's spend: nothing to tell, and its output is owed in its place. Kills lv-glue-out-host-htlc.
+        mark = m4.proc.mark()
+        m4.proc.send("chain-spend %s %d %s 1" % (paid, pay_vout, htlc_tx))
+        pen2 = m4.proc.wait_for(r"node-log chan-penalty channel=%s target=2 txid=(\w+) spends=(\w+):(\d+) " % m4.chan,
+                                start=mark, timeout=10)
+        r.shows("m4", "3d (d): the host's HTLC transaction spends the payment output: explained, its output owed",
+                breach=1, duty=1, escalate=0, owed=2, missing=0)
+        check(pen2 is not None and internal(pen2.group(2)) == htlc_tx and int(pen2.group(3)) == htlc_vout,
+              "3d (d): the second-stage penalty goes out against the HTLC transaction's output")
+        # a stranger's spend of the payment output instead would not be explained
+        m4.proc.send("chain-spend %s %d %s 1" % (paid, pay_vout, "6c" * 32))
+        r.shows("m4", "3d (d): a stranger's spend of the payment output: not explained, the person is told",
+                breach=1, duty=1, escalate=1)
+        m4.proc.send("chain-spend %s %d %s 1" % (paid, pay_vout, htlc_tx))
+        r.shows("m4", "3d (d): the HTLC transaction again: explained", breach=1, duty=1, escalate=0, owed=2)
+        # both penalties buried: the breach is resolved, the duty ends; never credit again
+        if pen2 is not None and all(x is not None for x in sent):
+            m4.proc.send("chain-spend %s %d %s 6" % (paid, pay_vout, htlc_tx))
+            m4.proc.send("chain-spend %s %d %s 6" % (htlc_tx, htlc_vout, internal(pen2.group(1))))
+            r.shows("m4", "3d (d): the second-stage penalty buried, the to_local still open: the breach holds",
+                    breach=1, duty=1, owed=1, escalate=0)
+            m4.proc.send("chain-spend %s %d %s 6" % (paid, local_vout, internal(sent[0].group(1))))
+            r.shows("m4", "3d (d): every penalty buried: the breach is resolved, the duty and its date end; no credit",
+                    breach=0, duty=0, watch_by=0, owed=0, missing=0, escalate=0, hold=HOLD_BOTH, credit=CREDIT_BREACH)
+        check(m4.proc.count(r"node-error") == 0, "3d: m4 printed no node-error line")
+        check(f.stop(m4) == 0, "3d: m4 stops cleanly")
+    finally:
+        os.kill(f.host.proc.p.pid, signal.SIGCONT)
+    # m4's channel is closed on chain and its last payment was never taken by the host: it leaves the test's
+    # books here (the steps below count m1 to m3)
+    f.total -= f.ledger.pop("m4")
+    del f.members["m4"]
 
 
 def tlv(b):
@@ -517,7 +671,9 @@ def main():
         os.makedirs(work, exist_ok=True)
         rt = H.Regtest(bindir, os.path.join(work, "chain"))
         work = os.path.join(work, "run")
-    f = H.Factory(exe, work, check, [("m1", OPEN), ("m2", OPEN), ("m3", OPEN)], regtest=rt)
+    # m4 is step 3d's, which the regtest form does not run
+    f = H.Factory(exe, work, check, [("m1", OPEN), ("m2", OPEN), ("m3", OPEN)] + ([] if rt else [("m4", M4_OPEN)]),
+                  regtest=rt)
     try:
         run(f, rt)
     finally:
@@ -542,6 +698,7 @@ def run(f, rt):
                 armed=0, hold=HOLD_BOTH, credit=CREDIT_UNARMED)
         for n in f.members:
             r.sync(n)
+        # Kills lv-glue-synced-arms.
         r.shows("m1", "the chain view answered: armed", armed=1, hold=0, credit=0)
     if rt:
         r.tip = int(rt.node.cli("getblockcount"))
@@ -601,6 +758,7 @@ def run(f, rt):
 
     prefreeze(f, r)
     breach(f, r, old2)
+    paid_breach(f, r)
 
     # 4. S3-T4b and K-M2: saved while the host is unreachable
     m1 = f.members["m1"]
@@ -616,6 +774,7 @@ def run(f, rt):
     saved = m1.proc.index_of(r"node-log chan-leave-step channel=%s what=saved n=1000" % m1.chan, start=mark, timeout=5)
     answer = m1.proc.index_of(r"command-result .*status=200", start=mark, timeout=5)
     check(saved is not None and answer is not None and saved < answer, "7.2 rule 1: saved before the answer")
+    # Kills lv-glue-live-link (not sent while the host is away).
     r.shows("m1", "S3-T4b: saved at T_req = 1000, not sent, no due date; the channel is stopped",
             req=REQ_SAVED, t_req=1000, t_sent=0, due=0, unanswered=0, stopped=1, hold=HOLD_BOTH, credit=CREDIT_CLOSING,
             origin=0)
@@ -630,6 +789,7 @@ def run(f, rt):
     f.restart_member("m1", kill=True, extra=HAND)
     f.check = check
     r.tips(1900, ["m1"])
+    # Kills lv-glue-save-first (with K-M3 below: the entries are in the journal before anything else happens).
     r.shows("m1", "K-M2: killed after request_saved: T_req as saved, nothing sent", req=REQ_SAVED, t_req=1000,
             t_sent=0, stopped=1)
 
@@ -698,12 +858,15 @@ def run(f, rt):
     # rev421b L-2: an "unspent" that names another spender than the one held changes nothing
     m1.proc.send("chain-unspend %s 0 %s" % (m1.chan_full, own_host))
     time.sleep(0.5)
+    # Kills lv-glue-unspent-names.
     r.shows("m1", "an unspent report naming another spender: the confirmed one stands",
             req=REQ_ENDED, how=END_UNEXPLAINED, escalate=1)
     m1.proc.send("chain-unspend %s 0 %s" % (m1.chan_full, other))
+    # Kills lv-glue-unspent-again.
     r.shows("m1", "a reorganisation under the close: the request is open again, its dates unchanged",
             req=REQ_SENT, how=0, t_req=1000, t_sent=2000, due=2000 + ANSWER, unanswered=1, escalate=0)
     m1.proc.send("chain-spend %s 0 %s 1" % (m1.chan_full, own_host))
+    # Kills lv-glue-class-current.
     r.shows("m1", "the commitment m1 co-signed confirms: answered, with the co-signed 300 sat",
             req=REQ_ENDED, how=END_ANSWERED, host_sat=300, unanswered=0, escalate=0)
     m1.proc.send("chain-spend %s 0 %s 0" % (m1.chan_full, other))

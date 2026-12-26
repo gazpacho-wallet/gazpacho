@@ -900,6 +900,21 @@ static void dump_money(const gz_record_t *r)
             else printf(" closing=bad");
         }
         printf("\n");
+        /* the signed penalties an S3 record holds (field 10, as the penalty file keeps them): one line each,
+         * with what it spends (the revoked commitment, or for target 2 its HTLC transaction) */
+        if (gz_rec_find(r->bytes, 10, &v) == 1 && v.len && v.len % sizeof(gz_ch_penalty_signed_t) == 0) {
+            for (size_t at = 0; at < v.len; at += sizeof(gz_ch_penalty_signed_t)) {
+                gz_ch_penalty_signed_t q;
+                memcpy(&q, v.data + at, sizeof q);
+                printf("journal-chan-pen channel=");
+                for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
+                printf(" target=%u htlc=%u txid=", (unsigned)q.target, (unsigned)q.htlc);
+                for (size_t k = 0; k < 32; k++) printf("%02x", q.txid[k]);
+                printf(" spends=");
+                for (size_t k = 0; k < 32; k++) printf("%02x", q.prev_txid[k]);
+                printf(":%u\n", (unsigned)q.prev_vout);
+            }
+        }
         OPENSSL_cleanse(&e, sizeof e);
     } else if (r->type == 0x00050016u && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 32) {
         /* chan_spend: the on-chain mark and, since S3-4's fix round 1, field 10: what spent the channel output

@@ -10,6 +10,9 @@ In OLD and NEW, \\n is a newline and \\\\ a backslash.
 The repository's tracked files are copied to WORK/src once and configured in
 WORK/build (Release). For each mutant the one file is changed, the node's
 unit tests are rebuilt incrementally and run, and the file is restored. A
+mutant the unit tests let through whose name has a prefix of PROGRAM (the
+glue no unit test reaches) is then run against that program test too: the
+program is rebuilt with the mutated file and the test's script run. A
 mutant that no test notices is a survivor; one that does not compile is
 reported apart. The source tree is never written. A survivor the list names
 in a line "# equivalent NAME: why" (the fault changes nothing a caller can
@@ -90,6 +93,28 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/payment/payment_deadline",   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
          "node_leave"]   # Slice 3, piece S3-4: the member's close request and watch duty wired (core/node/leave.c)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
+
+# Mutants no node unit test can reach are run against a program test as well, once the unit tests have let them
+# through: {name prefix: (the ctest's name, the build target, the script)}. The script is run as
+# `SCRIPT <the target's program> <a work folder>` and fails with a non-zero exit. The program is built, and the
+# script run once on the unmutated tree (it must pass), only in a run that holds such a mutant, just before the
+# first of them: that time is counted to that mutant (tools/node-mutant-weights.py times a mutant from the
+# result line before it).
+#   lv-glue-: Slice 3, piece S3-4: the channel part's glue for the member's close request and watch duty
+#   (core/node/chanpart.c, closeslot.c), whose rules are reached through the programs only.
+PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py")}
+PROGRAM_TIMEOUT = 900   # seconds, one run of a program test (about 2.5 minutes when it passes)
+
+
+def program_of(name):
+    for prefix, entry in PROGRAM.items():
+        if name.startswith(prefix):
+            return entry
+    return None
+
+
+def program_exe(build, target):
+    return os.path.join(build, "program", target)
 
 
 def test_exe(build, t):
@@ -293,8 +318,27 @@ def main():
     print("unmutated tree built and its tests pass", flush=True)
     killed, survivors, broken = [], [], []
     start = time.time()
+    ready = set()   # the program tests built and seen passing on the unmutated tree
+
+    def program_run(entry):
+        """Build the program and run its test; (0, text) when it passes."""
+        code, out = run(["cmake", "--build", build, "-j", jobs, "--target", entry[1]], timeout=3600)
+        if code:
+            return -1, out
+        scratch = os.path.join(work, "program-" + entry[0])
+        shutil.rmtree(scratch, ignore_errors=True)
+        return run([sys.executable, os.path.join(src, entry[2]), program_exe(build, entry[1]), scratch],
+                   timeout=PROGRAM_TIMEOUT)
+
     for name, rel, old, new, nth in mutants:
         path = os.path.join(src, rel)
+        prog = program_of(name)
+        if prog and prog[0] not in ready:
+            code, out = program_run(prog)
+            if code:
+                sys.exit("the unmutated tree %s %s:\n%s" % ("does not build" if code == -1 else "fails test",
+                                                            prog[1] if code == -1 else prog[0], out[-3000:]))
+            ready.add(prog[0])
         with open(path, encoding="utf-8") as f:
             original = f.read()
         text, why = replaced(original, old, new, nth)
@@ -319,6 +363,17 @@ def main():
                 if code:
                     by = t
                     break
+            if not by and prog:
+                code, out = program_run(prog)
+                if code == -1:
+                    broken.append((name, "does not compile"))
+                    errors = [line for line in out.splitlines() if "error" in line][:3]
+                    print("NOBUILD  %s" % name, flush=True)
+                    for line in errors:
+                        print("         " + line, flush=True)
+                    continue
+                if code:
+                    by = prog[0]
             if by:
                 killed.append((name, by))
                 print("killed   %s (by %s)" % (name, by), flush=True)

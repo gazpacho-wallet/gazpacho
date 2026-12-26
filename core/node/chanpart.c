@@ -4648,7 +4648,10 @@ int gz_chp_closing(const gz_node_t *c, const uint8_t scope[32])
 #ifdef GZ_TEST_KINDS
 /* CHP_CMD_LEAVE {12 channel id[, 14 one byte: the watch disarmed][, 16 the towers: 13 bytes each (counts,
  * blobs, acked, retain_until), at most 2; empty: none][, 18 the stand-in plan's E (u32)][, 20 the payout
- * that applies (u64)]}: what the node cannot know yet (the tower ledger, SL2-B7) or has no factory for. */
+ * that applies (u64)][, 22 one byte: the penalty file counts as full]}: what the node cannot know yet (the
+ * tower ledger, SL2-B7) or has no factory for; and field 22, the channel's own `full` mark set as room() sets
+ * it when the file has no room for two more revocations (4,094 held: no program test makes that many), so
+ * that what follows from a full file can be seen through the programs. */
 static gz_status_t cmd_leave(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
     chp_chan_t *k = find_cmd(P(c), cmd);
@@ -4668,6 +4671,7 @@ static gz_status_t cmd_leave(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out
     }
     if (gz_rec_find(cmd, 18, &v) == 1 && v.len == 4) k->lv_t_end = gz_get_u32(v.data);
     if (gz_rec_find(cmd, 20, &v) == 1 && v.len == 8) k->lv_t_wait = gz_get_u64(v.data);
+    if (gz_rec_find(cmd, 22, &v) == 1 && v.len == 1) k->full = v.data[0] ? 1 : 0;
     return result(out, cmd, 200, NULL);
 }
 #endif
