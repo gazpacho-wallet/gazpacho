@@ -1,0 +1,74 @@
+# Job fixspent (spec/channel.md 10.3b; reviews rev421c M-1, rev421d finding 1): a second spender report never drops a
+# breach's penalty watches. Every changed line of core/node/chanpart.c, each killed by test_node_lobby's
+# test_breach_kept, which names the mutant beside the assertion that kills it ("Kills NAME").
+# --- on_spent: only another spender CHP_BURY deep ends a breach
+fixspent-final-any	core/node/chanpart.c	        if (funding && ce->confirmations >= CHP_BURY) {	        if (funding) {
+fixspent-final-depth	core/node/chanpart.c	        if (funding && ce->confirmations >= CHP_BURY) {	        if (funding && ce->confirmations >= CHP_BURY - 1u) {
+fixspent-final-late	core/node/chanpart.c	        if (funding && ce->confirmations >= CHP_BURY) {	        if (funding && ce->confirmations > CHP_BURY) {
+fixspent-final-not-funding	core/node/chanpart.c	        if (funding && ce->confirmations >= CHP_BURY) {	        if (ce->confirmations >= CHP_BURY) {
+fixspent-kept-said	core/node/chanpart.c	        } else if (funding && k->n_breach && breach_at(k, ce->txid) < 0) {	        } else if (0) {
+fixspent-kept-own	core/node/chanpart.c	        } else if (funding && k->n_breach && breach_at(k, ce->txid) < 0) {	        } else if (funding && k->n_breach) {
+fixspent-kept-none	core/node/chanpart.c	        } else if (funding && k->n_breach && breach_at(k, ce->txid) < 0) {	        } else if (funding && breach_at(k, ce->txid) < 0) {
+fixspent-kept-not-funding	core/node/chanpart.c	        } else if (funding && k->n_breach && breach_at(k, ce->txid) < 0) {	        } else if (k->n_breach && breach_at(k, ce->txid) < 0) {
+# --- the breaches recorded (CHP_BREACHES at once)
+fixspent-at-never	core/node/chanpart.c	        if (memcmp(k->breach[i], txid, 32) == 0) return (int)i;	        if (0) return (int)i;
+fixspent-record-twice	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && breach_at(k, ce->txid) < 0) {	        if (w->what == GZ_CHW_BREACH && funding) {
+fixspent-table-bound	core/node/chanpart.c	            if (k->n_breach < CHP_BREACHES) {	            if (k->n_breach <= CHP_BREACHES) {
+fixspent-full-tracked	core/node/chanpart.c	                tracked = 0;	                tracked = 1;
+fixspent-full-said	core/node/chanpart.c	                if ((st = log_line(out, "chan-breach-full", k, NULL)) != GZ_OK) break;	                ;
+fixspent-full-queued	core/node/chanpart.c	gz_fc_cap(c->cfg.auto_fee_cap_sat), v, tracked);	gz_fc_cap(c->cfg.auto_fee_cap_sat), v, 1);
+fixspent-full-watch	core/node/chanpart.c	                if (tracked) st = watch_outpoint(k, out, a->txid, a->vout, CHP_BURY);	                st = watch_outpoint(k, out, a->txid, a->vout, CHP_BURY);
+# --- breach_final: what goes and what stays when another spender is final
+fixspent-final-keeps-others	core/node/chanpart.c	        if (memcmp(k->breach[i], spender, 32) == 0) memmove(k->breach[n++], k->breach[i], 32);	        if (memcmp(k->breach[i], spender, 32) != 0) memmove(k->breach[n++], k->breach[i], 32);
+fixspent-final-same	core/node/chanpart.c	    if (n == k->n_breach) return GZ_OK;   /* no breach	    if (0) return GZ_OK;   /* no breach
+fixspent-final-count	core/node/chanpart.c	    k->n_breach = n;\n    for (uint32_t i = 0; i < k->n_retry;) {	    for (uint32_t i = 0; i < k->n_retry;) {
+fixspent-final-retry-all	core/node/chanpart.c	        if (keep && entry_has_pen(keep, k->retry[i].pen)) i++;	        if (keep) i++;
+fixspent-final-retry-none	core/node/chanpart.c	        if (keep && entry_has_pen(keep, k->retry[i].pen)) i++;	        if (0) i++;
+fixspent-final-funding	core/node/chanpart.c	        if (is_funding(k, txid, vout)) continue;\n        if (keep && entry_needs	        if (keep && entry_needs
+fixspent-final-unwatch-own	core/node/chanpart.c	        if (keep && entry_needs(k->file, keep, txid, vout)) continue;	        if (0) continue;
+fixspent-final-unwatch-none	core/node/chanpart.c	        if (keep && entry_needs(k->file, keep, txid, vout)) continue;	        if (keep) continue;
+fixspent-entry-pen-end	core/node/chanpart.c	    return (uint32_t)(pen - e->first) < e->count;	    return (uint32_t)(pen - e->first) <= e->count;
+fixspent-needs-txid	core/node/chanpart.c	        if (q->prev_vout == vout && memcmp(q->prev_txid, txid, 32) == 0) return 1;	        if (q->prev_vout == vout) return 1;	2
+# equivalent fixspent-needs-vout: every outpoint a channel watches beside the channel output is the input of a penalty (send_penalty, the claims' outpoints, the payment outputs, each a first-stage rung's input), so no watched outpoint shares a kept entry's input txid without being such an input
+fixspent-needs-vout	core/node/chanpart.c	        if (q->prev_vout == vout && memcmp(q->prev_txid, txid, 32) == 0) return 1;	        if (memcmp(q->prev_txid, txid, 32) == 0) return 1;	2
+# --- the resend set shared by the breaches
+fixspent-queue-twice	core/node/chanpart.c	        if (k->retry[i].pen == pen) return 1;	        if (0) return 1;
+fixspent-retry-bound	core/node/chanpart.c	    if (k->n_retry >= GZ_CH_MAX_PENALTY) return 0;	    if (k->n_retry > GZ_CH_MAX_PENALTY) return 0;
+fixspent-retry-full-said	core/node/chanpart.c	        if (!queue_penalty(k, pen) && (st = log_line(out, "chan-retry-full", k, NULL)) != GZ_OK) return st;	        (void)queue_penalty(k, pen);
+# --- note_input: a penalty rests only on one of the member's own rungs
+fixspent-input-any	core/node/chanpart.c	        k->retry[i].conf = own_spender(k->file, k->retry[i].pen, ce->txid) ? ce->confirmations : 0;	        k->retry[i].conf = ce->confirmations;
+fixspent-input-never	core/node/chanpart.c	        k->retry[i].conf = own_spender(k->file, k->retry[i].pen, ce->txid) ? ce->confirmations : 0;	        k->retry[i].conf = 0;
+fixspent-own-any	core/node/chanpart.c	        if (memcmp(f->pen[j].txid, spender, 32) == 0) return 1;	        if (1) return 1;
+fixspent-own-below	core/node/chanpart.c	    while (a > 0 && f->pen[a - 1].prev_vout == q->prev_vout && memcmp(f->pen[a - 1].prev_txid, q->prev_txid, 32) == 0) a--;	    ;
+fixspent-own-below-txid	core/node/chanpart.c	    while (a > 0 && f->pen[a - 1].prev_vout == q->prev_vout && memcmp(f->pen[a - 1].prev_txid, q->prev_txid, 32) == 0) a--;	    while (a > 0 && f->pen[a - 1].prev_vout == q->prev_vout) a--;
+fixspent-own-below-vout	core/node/chanpart.c	    while (a > 0 && f->pen[a - 1].prev_vout == q->prev_vout && memcmp(f->pen[a - 1].prev_txid, q->prev_txid, 32) == 0) a--;	    while (a > 0 && memcmp(f->pen[a - 1].prev_txid, q->prev_txid, 32) == 0) a--;
+fixspent-own-above	core/node/chanpart.c	    while (b + 1 < f->n_pen && f->pen[b + 1].prev_vout == q->prev_vout && memcmp(f->pen[b + 1].prev_txid, q->prev_txid, 32) == 0) b++;	    ;
+fixspent-own-above-txid	core/node/chanpart.c	    while (b + 1 < f->n_pen && f->pen[b + 1].prev_vout == q->prev_vout && memcmp(f->pen[b + 1].prev_txid, q->prev_txid, 32) == 0) b++;	    while (b + 1 < f->n_pen && f->pen[b + 1].prev_vout == q->prev_vout) b++;
+fixspent-own-above-vout	core/node/chanpart.c	    while (b + 1 < f->n_pen && f->pen[b + 1].prev_vout == q->prev_vout && memcmp(f->pen[b + 1].prev_txid, q->prev_txid, 32) == 0) b++;	    while (b + 1 < f->n_pen && memcmp(f->pen[b + 1].prev_txid, q->prev_txid, 32) == 0) b++;
+# --- chan_spend field 11 and the start
+fixspent-save-none	core/node/chanpart.c	    if (st == GZ_OK && k->n_breach) st = gz_rec_put(b, CHP_REC_MAX, &at, CHP_SPEND_BREACHES, &k->breach[0][0], (size_t)k->n_breach * 32u);	    ;
+fixspent-save-one	core/node/chanpart.c	    if (st == GZ_OK && k->n_breach) st = gz_rec_put(b, CHP_REC_MAX, &at, CHP_SPEND_BREACHES, &k->breach[0][0], (size_t)k->n_breach * 32u);	    if (st == GZ_OK && k->n_breach) st = gz_rec_put(b, CHP_REC_MAX, &at, CHP_SPEND_BREACHES, &k->breach[0][0], 32u);
+fixspent-load-keeps	core/node/chanpart.c	    k->n_breach = 0;\n    if (gz_rec_find(rec->bytes, CHP_SPEND_BREACHES, &v) == 1) {	    if (gz_rec_find(rec->bytes, CHP_SPEND_BREACHES, &v) == 1) {
+fixspent-load-none	core/node/chanpart.c	        k->n_breach = (uint32_t)(v.len / 32u);	        k->n_breach = 0;
+fixspent-load-host	core/node/chanpart.c	        if (k->role != GZ_CH_SIDE_MEMBER || v.len == 0 || v.len % 32u != 0 || v.len > CHP_BREACHES * 32u)	        if (v.len == 0 || v.len % 32u != 0 || v.len > CHP_BREACHES * 32u)
+fixspent-load-empty	core/node/chanpart.c	        if (k->role != GZ_CH_SIDE_MEMBER || v.len == 0 || v.len % 32u != 0 || v.len > CHP_BREACHES * 32u)	        if (k->role != GZ_CH_SIDE_MEMBER || v.len % 32u != 0 || v.len > CHP_BREACHES * 32u)
+fixspent-load-partial	core/node/chanpart.c	        if (k->role != GZ_CH_SIDE_MEMBER || v.len == 0 || v.len % 32u != 0 || v.len > CHP_BREACHES * 32u)	        if (k->role != GZ_CH_SIDE_MEMBER || v.len == 0 || v.len > CHP_BREACHES * 32u)
+fixspent-load-many	core/node/chanpart.c	        if (k->role != GZ_CH_SIDE_MEMBER || v.len == 0 || v.len % 32u != 0 || v.len > CHP_BREACHES * 32u)	        if (k->role != GZ_CH_SIDE_MEMBER || v.len == 0 || v.len % 32u != 0)
+fixspent-resume-off	core/node/chanpart.c	        if ((st = resume_breaches(c, k, out)) != GZ_OK) break;   /* a member's	        if (0) break;   /* a member's
+fixspent-resume-watch-again	core/node/chanpart.c	                if (!is_watched(k, q->prev_txid, q->prev_vout)) st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY);	                st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY);
+fixspent-resume-no-watch	core/node/chanpart.c	                if (!is_watched(k, q->prev_txid, q->prev_vout)) st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY);	                ;
+fixspent-resume-pay-again	core/node/chanpart.c	            } else if (a->kind == GZ_CHW_ACT_WATCH && !is_watched(k, a->txid, a->vout)) {	            } else if (a->kind == GZ_CHW_ACT_WATCH) {
+fixspent-resume-pay-watch	core/node/chanpart.c	            } else if (a->kind == GZ_CHW_ACT_WATCH && !is_watched(k, a->txid, a->vout)) {	            } else if (0) {
+fixspent-resume-full-said	core/node/chanpart.c	        if (full && (st = log_line(out, "chan-retry-full", k, NULL)) != GZ_OK) break;	        (void)full;
+fixspent-resume-full-count	core/node/chanpart.c	                if (!queue_penalty(k, a->pen)) {\n                    full = 1;\n                    continue;\n                }	                (void)queue_penalty(k, a->pen);
+fixspent-resume-lost	core/node/chanpart.c	        t_head(&t, w->what == GZ_CHW_BREACH ? "chan-breach-resumed" : "chan-breach-lost", k);	        t_head(&t, "chan-breach-resumed", k);
+fixspent-watched-vout	core/node/chanpart.c	        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == vout && memcmp(k->watched[i], txid, 32) == 0) return 1;	        if (k->watch_used[i] && memcmp(k->watched[i], txid, 32) == 0) return 1;
+fixspent-watched-txid	core/node/chanpart.c	        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == vout && memcmp(k->watched[i], txid, 32) == 0) return 1;	        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == vout) return 1;
+# equivalent fixspent-watched-stale: is_watched is asked only at a start (resume_breaches), before any slot of the new node was ever freed, and a slot never used is all zero, which is no transaction's txid
+fixspent-watched-stale	core/node/chanpart.c	        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == vout && memcmp(k->watched[i], txid, 32) == 0) return 1;	        if (gz_get_u32(k->watched[i] + 32) == vout && memcmp(k->watched[i], txid, 32) == 0) return 1;
+# untested fixspent-resume-ask: unreachable today: the fee cap asks about a penalty only when its fee is not below its input's value (gz_fc_judge_penalty, FC-3), and the penalty file admits no rung above half its input (gz_ch_ladders_ok); kept as on_spent keeps it, so a start never queues what a report would refuse
+fixspent-resume-ask	core/node/chanpart.c	                if (gz_fc_judge_penalty(q->fee, q->in_value, cap) == GZ_FC_ASK) continue;   /* asked, never sent */	                ;
+# equivalent fixspent-tip-gate: a penalty is in the resend set only for a breach recorded (queued at its report or at a start, removed when it is dropped), so with no breach the set is empty and the loop sends nothing
+fixspent-tip-gate	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach) continue;	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
+# equivalent fixspent-il-gate: as fixspent-tip-gate: no breach recorded means an empty resend set, which the same line already tests
+fixspent-il-gate	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach || !k->n_retry) continue;	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_retry) continue;
