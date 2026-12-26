@@ -1,0 +1,678 @@
+// SPDX-License-Identifier: MIT
+/* The factories as the program serves them (factories.h; local-api.md 16.1). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <openssl/sha.h>
+
+#include "gazpacho/funding.h"
+#include "gazpacho/lobby.h"
+#include "gazpacho/node_read.h"
+#include "gazpacho/terms.h"
+#include "gazpacho/tree.h"
+#include "gazpacho/view.h"
+#include "api_lobby.h"
+#include "activity.h"
+#include "factories.h"
+
+/* ---- the ledger ---------------------------------------------------------------------------------------------- */
+
+static void fac_free(gzp_fac_t *f)
+{
+    free(f->outer);
+    free(f->current);
+    memset(f, 0, sizeof *f);
+}
+
+void gzp_facs_clear(gzp_facs_t *l)
+{
+    for (size_t i = 0; i < GZP_FAC_MAX; i++) fac_free(&l->f[i]);
+    l->seq = l->touch = l->dropped = 0;
+}
+
+static gzp_fac_t *find(gzp_facs_t *l, const uint8_t scope[32])
+{
+    for (size_t i = 0; i < GZP_FAC_MAX; i++)
+        if (l->f[i].used && memcmp(l->f[i].scope, scope, 32) == 0) return &l->f[i];
+    return NULL;
+}
+
+/* The scope's entry, made when there is none: a free place, else the least recently touched lobby that never
+ * became a factory (its terms alone). A factory is never let go. NULL when every place holds a factory. */
+static gzp_fac_t *take(gzp_facs_t *l, const uint8_t scope[32])
+{
+    gzp_fac_t *f = find(l, scope), *old = NULL;
+    if (f) return f;
+    for (size_t i = 0; i < GZP_FAC_MAX && !f; i++)
+        if (!l->f[i].used) f = &l->f[i];
+    for (size_t i = 0; i < GZP_FAC_MAX && !f; i++)
+        if (!l->f[i].seq && (!old || l->f[i].touched < old->touched)) old = &l->f[i];
+    if (!f && old) {
+        fac_free(old);
+        f = old;
+    }
+    if (!f) return NULL;
+    f->used = 1;
+    f->role = -1;
+    memcpy(f->scope, scope, 32);
+    return f;
+}
+
+static int fld(gz_bytes_t b, uint64_t t, size_t len, gz_bytes_t *v)
+{
+    return gz_rec_find(b, t, v) == 1 && (len == 0 || v->len == len);
+}
+
+static int keep(uint8_t **p, size_t *n, gz_bytes_t v)
+{
+    uint8_t *c;
+    if (!v.len || v.len > 65536 || !(c = malloc(v.len))) return 0;
+    memcpy(c, v.data, v.len);
+    free(*p);
+    *p = c;
+    *n = v.len;
+    return 1;
+}
+
+/* The scope is a factory from now (it was signed): its place in the list. */
+static void listed(gzp_facs_t *l, gzp_fac_t *f)
+{
+    if (!f->seq) f->seq = ++l->seq;
+}
+
+int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r)
+{
+    gz_bytes_t b = r->bytes, s, v;
+    gzp_fac_t *f;
+    uint32_t t = r->type;
+    int is_terms = t == GZ_REC_LOBBY_OPENED || t == GZ_REC_TERMS_VERSION || t == GZ_REC_TERMS_RECEIVED;
+    int is_fund = t == GZ_FUND_REC_PLAN || t == GZ_FUND_REC_SIGNED || t == GZ_FUND_REC_STATUS;
+    if (!is_terms && !is_fund && t != GZP_FAC_REC_CLOSE_BASIS) return -1;
+    /* close_basis names its scope in field 0, every other record here in field 2 */
+    if (!gz_rec_valid(b) || !fld(b, t == GZP_FAC_REC_CLOSE_BASIS ? 0 : 2, 32, &s)) {
+        l->dropped++;
+        return -1;
+    }
+    if (is_terms && !(f = find(l, s.data)) && !(f = take(l, s.data))) {
+        l->dropped++;
+        return -1;
+    }
+    if (!is_terms && !(f = take(l, s.data))) {
+        l->dropped++;
+        return -1;
+    }
+    f->touched = ++l->touch;
+    if (is_terms) {
+        /* the outer record and the newest current values the journal holds (terms.md 7: one outer record) */
+        if (t != GZ_REC_TERMS_VERSION && fld(b, 4, 0, &v)) keep(&f->outer, &f->outer_len, v);
+        if (fld(b, t == GZ_REC_TERMS_VERSION ? 4 : 8, 0, &v)) keep(&f->current, &f->current_len, v);
+        if (f->role < 0) f->role = t == GZ_REC_TERMS_RECEIVED ? 0 : 1;
+        return f->seq ? (int)(f - l->f) : -1;
+    }
+    if (t == GZ_FUND_REC_PLAN) {
+        /* the host's plan: the factory output's index; the plan alone is not signed yet */
+        f->role = 1;
+        if (fld(b, 16, 4, &v)) {
+            f->vout = gz_get_u32(v.data);
+            f->have_vout = 1;
+        }
+        return f->seq ? (int)(f - l->f) : -1;
+    }
+    if (t == GZ_FUND_REC_SIGNED) {
+        f->role = 1;
+        if (fld(b, 4, 32, &v)) {
+            memcpy(f->txid, v.data, 32);
+            f->have_txid = 1;
+        }
+    } else if (t == GZ_FUND_REC_STATUS) {
+        if (!fld(b, 4, 32, &v)) {
+            l->dropped++;
+            return -1;
+        }
+        memcpy(f->txid, v.data, 32);
+        f->have_txid = 1;
+        if (fld(b, 6, 1, &v)) f->fs_state = v.data[0];
+        if (fld(b, 8, 4, &v)) f->fs_tip = gz_get_u32(v.data);
+        if (fld(b, 10, 4, &v)) f->fs_deadline = gz_get_u32(v.data);
+        /* the member's first status (docs/notes/funding.md 3): 14 vout, 16 amount, 20 ack tip, 22 E, 24 own
+         * depth, 30 the funding deadline in blocks */
+        if (fld(b, 20, 4, &v)) {
+            f->role = 0;
+            f->ack_tip = gz_get_u32(v.data);
+        }
+        if (fld(b, 14, 4, &v)) {
+            f->vout = gz_get_u32(v.data);
+            f->have_vout = 1;
+        }
+        if (fld(b, 16, 8, &v)) f->amount = gz_get_u64(v.data);
+        if (fld(b, 22, 4, &v)) f->end_height = gz_get_u32(v.data);
+        if (fld(b, 24, 1, &v)) f->own_depth = v.data[0];
+        if (fld(b, 30, 4, &v)) f->deadline_blocks = gz_get_u32(v.data);
+    } else {
+        /* close_basis: 2 role, 4 outpoint, 6 amount, 10 participants (130 each), 12 index, 14 E */
+        if (!fld(b, 2, 1, &v) || v.data[0] > 1) {
+            l->dropped++;
+            return -1;
+        }
+        f->role = v.data[0];
+        if (fld(b, 4, 36, &v)) {
+            memcpy(f->txid, v.data, 32);
+            f->have_txid = 1;
+            f->vout = gz_get_u32(v.data + 32);
+            f->have_vout = 1;
+        }
+        if (fld(b, 6, 8, &v)) f->amount = gz_get_u64(v.data);
+        if (fld(b, 10, 0, &v) && v.len % 130 == 0 && v.len >= 260) f->n_parts = (uint32_t)(v.len / 130);
+        if (fld(b, 12, 4, &v)) f->me = gz_get_u32(v.data);
+        if (fld(b, 14, 4, &v)) f->end_height = gz_get_u32(v.data);
+        f->have_basis = f->n_parts > 0 && f->me < f->n_parts && (f->role == 1) == (f->me == 0);
+    }
+    listed(l, f);
+    return (int)(f - l->f);
+}
+
+const gzp_fac_t *gzp_facs_find(const gzp_facs_t *l, const uint8_t scope[32])
+{
+    for (size_t i = 0; i < GZP_FAC_MAX; i++)
+        if (l->f[i].used && l->f[i].seq && memcmp(l->f[i].scope, scope, 32) == 0) return &l->f[i];
+    return NULL;
+}
+
+size_t gzp_facs_count(const gzp_facs_t *l)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < GZP_FAC_MAX; i++) n += l->f[i].used && l->f[i].seq;
+    return n;
+}
+
+/* ---- ids ----------------------------------------------------------------------------------------------------- */
+
+static const char HX[] = "0123456789abcdef";
+
+static void hexs(const uint8_t *b, size_t n, char *out)
+{
+    for (size_t i = 0; i < n; i++) {
+        out[2 * i] = HX[b[i] >> 4];
+        out[2 * i + 1] = HX[b[i] & 15];
+    }
+    out[2 * n] = 0;
+}
+
+static void txid_hex(const uint8_t t[32], char out[65])
+{
+    uint8_t d[32];
+    for (int k = 0; k < 32; k++) d[k] = t[31 - k];   /* display order (reversed) */
+    hexs(d, 32, out);
+}
+
+void gzp_fac_id(const gzp_fac_ctx_t *x, const gzp_fac_t *f, char *out, size_t cap)
+{
+    const char *lid = x && x->lobby_id ? x->lobby_id(x->lobby_ctx, f->scope) : NULL;
+    if (lid && !strncmp(lid, "lob_", 4) && strlen(lid) <= GZ_LOCAL_ID_MAX) {
+        snprintf(out, cap, "fac_%s", lid + 4);
+        return;
+    }
+    /* No saved lobby id: a name of the scope that does not encode it (7.3, review F16) */
+    {
+        static const char label[] = "gazpacho local factory id";
+        uint8_t in[sizeof label + 32], d[32];
+        char h[33];
+        memcpy(in, label, sizeof label);
+        memcpy(in + sizeof label, f->scope, 32);
+        SHA256(in, sizeof in, d);
+        hexs(d, 8, h);
+        snprintf(out, cap, "fac_%s", h);
+    }
+}
+
+const gzp_fac_t *gzp_facs_by_id(const gzp_facs_t *l, const gzp_fac_ctx_t *x, const char *id)
+{
+    char mine[GZ_LOCAL_ID_MAX + 8];
+    if (!id) return NULL;
+    for (size_t i = 0; i < GZP_FAC_MAX; i++) {
+        const gzp_fac_t *f = &l->f[i];
+        if (!f->used || !f->seq) continue;
+        gzp_fac_id(x, f, mine, sizeof mine);
+        if (!strcmp(mine, id)) return f;
+        if (!strncmp(id, "lob_", 4) && x && x->lobby_id) {
+            const char *lid = x->lobby_id(x->lobby_ctx, f->scope);
+            if (lid && !strcmp(lid, id)) return f;
+        }
+    }
+    return NULL;
+}
+
+/* ---- what a call shows ----------------------------------------------------------------------------------------- */
+
+typedef struct {
+    int have_terms;
+    gz_terms_outer_t o;
+    gz_node_funding_t fund;
+    int fund_known;
+    uint32_t tip;                  /* the funding engine's, else the chain view's; 0 unknown */
+    uint32_t members;              /* 0 unknown */
+    uint32_t E;
+} facts_t;
+
+static void facts(const gzp_fac_ctx_t *x, const gzp_fac_t *f, facts_t *a)
+{
+    memset(a, 0, sizeof *a);
+    if (f->outer_len && gz_terms_decode_outer(f->outer, f->outer_len, gz_lobby_policy(), &a->o) == GZ_TERMS_OK)
+        a->have_terms = 1;
+    if (x && x->node && f->have_txid) a->fund_known = gz_node_funding_read(x->node, f->scope, f->txid, &a->fund);
+    a->tip = a->fund_known && a->fund.tip ? a->fund.tip : x ? x->tip : 0;
+    a->members = f->have_basis ? f->n_parts - 1 : 0;
+    a->E = f->end_height;
+}
+
+static int is_live(int s) { return s == GZ_FUND_ST_LIVE || s == GZ_FUND_ST_LIVE_LATE; }
+
+static const char *state_of(const gzp_fac_t *f, const facts_t *a)
+{
+    if (is_live(f->fs_state)) return a->fund_known && a->fund.guard == GZ_FUND_G_REORGED ? "funding_reorganised" : "live";
+    if (f->fs_state == GZ_FUND_ST_DEAD) return "dead";
+    if (f->fs_state == GZ_FUND_ST_ABANDONED || f->fs_state == GZ_FUND_ST_FAILED || f->fs_state == GZ_FUND_ST_DROPPED ||
+        f->fs_state == GZ_FUND_ST_NOT_LIVE)
+        return "abandoned";
+    return "awaiting_funding";   /* signed; acked, awaiting the person, broadcast, or the host's plan signed */
+}
+
+int gzp_fac_still_watched(const gzp_fac_t *f) { return f->role == 0 && f->fs_state == GZ_FUND_ST_ABANDONED; }
+
+const char *gzp_fac_state(const gzp_fac_ctx_t *x, const gzp_fac_t *f)
+{
+    facts_t a;
+    facts(x, f, &a);
+    return state_of(f, &a);
+}
+
+static int64_t confirmations(const facts_t *a);
+
+uint64_t gzp_fac_chain_sig(const gzp_fac_ctx_t *x, const gzp_fac_t *f)
+{
+    facts_t a;
+    const char *st;
+    uint64_t h = 1469598103934665603ull;
+    facts(x, f, &a);
+    st = state_of(f, &a);
+    for (const char *p = st; *p; p++) h = (h ^ (uint8_t)*p) * 1099511628211ull;
+    h = (h ^ (uint64_t)(confirmations(&a) + 2)) * 1099511628211ull;
+    h = (h ^ a.tip) * 1099511628211ull;
+    return h | 1u;   /* never 0, the value of "nothing shown yet" */
+}
+
+static int64_t confirmations(const facts_t *a)
+{
+    if (!a->fund_known || !a->fund.seen) return -1;            /* not reported yet this run */
+    if (!a->fund.conf_height || !a->tip || a->tip < a->fund.conf_height) return 0;
+    return (int64_t)a->tip - a->fund.conf_height + 1;
+}
+
+static const char *funding_state(const gzp_fac_t *f, const facts_t *a, int64_t conf)
+{
+    if (is_live(f->fs_state))
+        return a->fund_known && a->fund.guard == GZ_FUND_G_REORGED ? "reorganised_away" : "buried";
+    if (f->fs_state == GZ_FUND_ST_DEAD) return "input_spent_elsewhere";
+    if (conf > 0) return "confirming";
+    if (f->role == 1 && f->fs_state == GZ_FUND_ST_BROADCAST) return "broadcast";
+    return "not_broadcast";   /* the host's not sent yet, or nothing a member has seen of it */
+}
+
+static void funding_json(gz_jw *w, const gzp_fac_t *f, const facts_t *a)
+{
+    char hx[65];
+    int64_t conf = confirmations(a);
+    gz_jw_key(w, "funding");
+    gz_jw_obj(w);
+    if (f->have_txid) {
+        txid_hex(f->txid, hx);
+        gz_jw_kstr(w, "txid", hx);
+    } else {
+        gz_jw_knull(w, "txid");
+    }
+    if (f->have_vout) gz_jw_kint(w, "vout", f->vout);
+    else gz_jw_knull(w, "vout");
+    if (f->amount) gz_jw_kint(w, "amount_sat", (int64_t)f->amount);
+    else gz_jw_knull(w, "amount_sat");
+    gz_jw_kstr(w, "state", funding_state(f, a, conf));
+    if (conf >= 0) gz_jw_kint(w, "confirmations", conf);
+    else gz_jw_knull(w, "confirmations");
+    if (a->fund_known && a->fund.needed) gz_jw_kint(w, "needed", a->fund.needed);
+    else gz_jw_knull(w, "needed");
+    if (a->fund_known && a->fund.conf_height) gz_jw_kint(w, "height", a->fund.conf_height);
+    else gz_jw_knull(w, "height");
+    gz_jw_end_obj(w);
+}
+
+/* The tree's shape (16.1 `tree`): the terms' entry for the factory's member count. 0 when it is not known (no
+ * terms, no close basis yet, or a count the terms cannot build). */
+static int shape(const facts_t *a, gz_tree_params_t *p)
+{
+    if (!a->have_terms || a->members < 3) return 0;
+    return gz_tree_params(&a->o, a->members, p) == GZ_TREE_P_OK;
+}
+
+static void levels_json(gz_jw *w, const gz_tree_params_t *p)
+{
+    gz_jw_key(w, "levels");
+    gz_jw_arr(w);
+    for (uint32_t d = 0; d < p->D; d++) {
+        uint8_t lv = d < p->n_levels ? p->levels[d] : p->levels[p->n_levels - 1];
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "kind", "fixed");   /* 1.0.0: advanceless (decision 9) */
+        gz_jw_kint(w, "width", lv == GZ_TERMS_LEAF_PS ? 2 : lv);
+        gz_jw_end_obj(w);
+    }
+    gz_jw_end_arr(w);
+}
+
+/* A member's tree, with its own path (its index is its place after the host's in the close basis). */
+static void tree_json(gz_jw *w, const gzp_fac_t *f, const facts_t *a)
+{
+    gz_tree_params_t p;
+    uint8_t idx[GZ_TREE_MAX_DEPTH], of[GZ_TREE_MAX_DEPTH];
+    uint32_t below[GZ_TREE_MAX_DEPTH];
+    size_t d;
+    if (f->role != 0 || !shape(a, &p)) {
+        gz_jw_knull(w, "tree");
+        return;
+    }
+    gz_jw_key(w, "tree");
+    gz_jw_obj(w);
+    gz_jw_kint(w, "depth", p.D);
+    levels_json(w, &p);
+    d = gz_tree_member_place(p.levels, p.n_levels, a->members, f->me - 1, idx, of, below);
+    /* the path as acked (funding_status 24) must be the same depth: otherwise none is shown */
+    if (!d || (f->own_depth && d != f->own_depth)) {
+        gz_jw_knull(w, "path");
+    } else {
+        gz_jw_key(w, "path");
+        gz_jw_arr(w);
+        for (size_t k = 0; k < d; k++) {
+            gz_jw_obj(w);
+            gz_jw_kint(w, "level", (int64_t)k + 1);
+            gz_jw_kint(w, "index", idx[k]);
+            gz_jw_kint(w, "of", of[k]);
+            gz_jw_kint(w, "members_below", below[k]);
+            gz_jw_end_obj(w);
+        }
+        gz_jw_end_arr(w);
+    }
+    gz_jw_kstr(w, "leaf", "one_member");
+    gz_jw_end_obj(w);
+}
+
+/* 7.2 dates: factory_ends from the signed E; funding_deadline while awaiting the funding. */
+static const char *date_state(uint32_t due, uint32_t tip)
+{
+    if (!tip) return "not_yet";
+    return tip >= due ? "passed" : "ok";
+}
+
+static void date_json(gz_jw *w, const facts_t *a, const gzp_fac_ctx_t *x, const char *kind, uint32_t due,
+                      const char *at_zero, const char *source, const char *prov, const char *k1, uint32_t v1,
+                      const char *k2, uint32_t v2)
+{
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "kind", kind);
+    gz_jw_kint(w, "due_height", due);
+    if (a->tip) {
+        int64_t left = (int64_t)due - a->tip;
+        gz_jw_kint(w, "blocks_left", left > 0 ? left : 0);
+        gz_jw_kint(w, "due_at_estimate", (x ? x->now_s : 0) + (left > 0 ? left : 0) * 600);
+    } else {
+        gz_jw_knull(w, "blocks_left");
+        gz_jw_knull(w, "due_at_estimate");
+    }
+    gz_jw_key(w, "at_zero");
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "code", at_zero);
+    gz_jw_kraw(w, "needs", "[]");
+    gz_jw_end_obj(w);
+    gz_jw_kstr(w, "source", source);
+    gz_jw_key(w, "provenance");
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "code", prov);
+    gz_jw_key(w, "inputs");
+    gz_jw_obj(w);
+    if (k1) gz_jw_kint(w, k1, v1);
+    if (k2) gz_jw_kint(w, k2, v2);
+    gz_jw_end_obj(w);
+    gz_jw_end_obj(w);
+    gz_jw_kstr(w, "state", date_state(due, a->tip));
+    gz_jw_end_obj(w);
+}
+
+static size_t dates_json(gz_jw *w, const gzp_fac_t *f, const facts_t *a, const gzp_fac_ctx_t *x, const char *st)
+{
+    size_t n = 0;
+    gz_jw_arr(w);
+    if (a->E) {
+        date_json(w, a, x, "factory_ends", a->E, "factory_end_rule_applies", "signed_term", "term_start_plus_life",
+                  "end_height", a->E, NULL, 0);
+        n++;
+    }
+    if (!strcmp(st, "awaiting_funding") && f->fs_deadline) {
+        if (f->role == 0)
+            date_json(w, a, x, "funding_deadline", f->fs_deadline, "round_abandoned", "worked_out",
+                      "ack_height_plus_deadline", "ack_height", f->ack_tip, "deadline_blocks", f->deadline_blocks);
+        else
+            date_json(w, a, x, "funding_deadline", f->fs_deadline, "round_abandoned", "worked_out",
+                      "ack_height_plus_deadline", "planned_height", f->fs_tip, NULL, 0);
+        n++;
+    }
+    gz_jw_end_arr(w);
+    return n;
+}
+
+static void name_json(gz_jw *w, const facts_t *a)
+{
+    char d[300];
+    size_t n = a->have_terms ? a->o.description_len : 0;
+    if (n >= sizeof d) n = sizeof d - 1;
+    if (n) memcpy(d, a->o.description, n);
+    d[n] = 0;
+    for (size_t i = 0; i < n; i++)
+        if (d[i] == '\n') { d[i] = 0; break; }   /* the host's name for it: its description's first line */
+    gz_jw_text(w, "name", n ? d : "A factory", "host", 120);
+}
+
+static void host_json(gz_jw *w, const facts_t *a)
+{
+    char hk[67], al[40];
+    gz_jw_key(w, "host");
+    gz_jw_obj(w);
+    if (a->have_terms) {
+        hexs(a->o.host_key, 33, hk);
+        gz_jw_kstr(w, "key", hk);
+    } else {
+        gz_jw_knull(w, "key");
+    }
+    if (a->have_terms && a->o.alias_len && a->o.alias_len < sizeof al) {
+        memcpy(al, a->o.alias, a->o.alias_len);
+        al[a->o.alias_len] = 0;
+        gz_jw_text(w, "alias", al, "host", 64);
+    } else {
+        gz_jw_knull(w, "alias");
+    }
+    gz_jw_knull(w, "link");            /* D-factview-3: not followed per factory yet */
+    gz_jw_knull(w, "last_heard_at");
+    gz_jw_end_obj(w);
+}
+
+static void host_view_json(gz_jw *w, const gzp_fac_t *f, const facts_t *a)
+{
+    gz_tree_params_t p;
+    gz_jw_key(w, "host_view");
+    gz_jw_obj(w);
+    if (f->amount) gz_jw_kint(w, "funded_sat", (int64_t)f->amount);
+    else gz_jw_knull(w, "funded_sat");
+    gz_jw_knull(w, "members_online");
+    gz_jw_kint(w, "members_moved", 0);
+    gz_jw_knull(w, "fee_funds_ready_sat");
+    gz_jw_kraw(w, "deadlines", "[]");
+    if (shape(a, &p)) {
+        gz_jw_key(w, "tree");
+        gz_jw_obj(w);
+        gz_jw_kint(w, "depth", p.D);
+        levels_json(w, &p);
+        gz_jw_kint(w, "leaves", a->members);   /* one member at each leaf */
+        gz_jw_kstr(w, "leaf", "one_member");
+        gz_jw_kint(w, "members", a->members);
+        gz_jw_end_obj(w);
+    } else {
+        gz_jw_knull(w, "tree");
+    }
+    gz_jw_knull(w, "recovery");
+    gz_jw_end_obj(w);
+}
+
+static void the_dates_first(gz_jw *w, const gzp_fac_t *f, const facts_t *a, const gzp_fac_ctx_t *x, const char *st)
+{
+    /* the list's next date (the web's row): the most urgent of the dates, here the nearest not passed */
+    uint32_t due = 0;
+    const char *kind = NULL;
+    if (!strcmp(st, "awaiting_funding") && f->fs_deadline) due = f->fs_deadline, kind = "funding_deadline";
+    else if (a->E) due = a->E, kind = "factory_ends";
+    if (!kind) {
+        gz_jw_knull(w, "next_date");
+        return;
+    }
+    gz_jw_key(w, "next_date");
+    if (!strcmp(kind, "factory_ends"))
+        date_json(w, a, x, kind, due, "factory_end_rule_applies", "signed_term", "term_start_plus_life", "end_height",
+                  due, NULL, 0);
+    else
+        date_json(w, a, x, kind, due, "round_abandoned", "worked_out", "ack_height_plus_deadline",
+                  f->role == 0 ? "ack_height" : "planned_height", f->role == 0 ? f->ack_tip : f->fs_tip,
+                  f->role == 0 ? "deadline_blocks" : NULL, f->deadline_blocks);
+}
+
+static void fac_json(const gzp_fac_t *f, const gzp_fac_ctx_t *x, gz_jw *w, int row)
+{
+    facts_t a;
+    char id[GZ_LOCAL_ID_MAX + 8], fp[65];
+    const char *st, *lid;
+    facts(x, f, &a);
+    st = state_of(f, &a);
+    gzp_fac_id(x, f, id, sizeof id);
+    hexs(f->scope, 32, fp);
+    lid = x && x->lobby_id ? x->lobby_id(x->lobby_ctx, f->scope) : NULL;
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "id", id);
+    gz_jw_kstr(w, "fingerprint", fp);
+    gz_jw_kstr(w, "lobby_id", lid);
+    name_json(w, &a);
+    gz_jw_kstr(w, "role", f->role == 1 ? "host" : "member");
+    gz_jw_kstr(w, "state", st);
+    if (!strcmp(st, "abandoned")) gz_jw_kbool(w, "still_watched", gzp_fac_still_watched(f));
+    host_json(w, &a);
+    if (a.members) gz_jw_kint(w, "members", a.members);
+    else gz_jw_knull(w, "members");
+    if (row) {
+        funding_json(w, f, &a);
+        the_dates_first(w, f, &a, x, st);
+        gz_jw_end_obj(w);
+        return;
+    }
+    if (a.have_terms && f->current_len) {
+        gz_jw_key(w, "terms");
+        gzp_api_terms_bytes_json(w, f->outer, f->outer_len, f->current, f->current_len);
+    } else {
+        gz_jw_knull(w, "terms");
+    }
+    gz_jw_knull(w, "saved_copy_activity_id");
+    funding_json(w, f, &a);
+    tree_json(w, f, &a);
+    gz_jw_knull(w, "channel");          /* Slice 1: no channels (16.1, review gap G5) */
+    gz_jw_knull(w, "channels");
+    gz_jw_key(w, "dates");
+    dates_json(w, f, &a, x, st);
+    gz_jw_knull(w, "exit");
+    if (f->role == 0 && !strcmp(st, "live") && a.have_terms)
+        gzp_api_exit_cost_json(w, gz_tree_member_profile(&a.o) == GZ_TREE_PROFILE_D2 ? &a.o : NULL,
+                               x ? x->planning_feerate : 0, a.members, GZ_TREE_LEAF_FORM_PAIR, 1);
+    else
+        gz_jw_knull(w, "exit_cost");
+    gz_jw_knull(w, "exit_progress");
+    gz_jw_knull(w, "move");
+    gz_jw_knull(w, "unfinished_round");
+    gz_jw_kraw(w, "trouble", "[]");
+    if (f->role == 1) host_view_json(w, f, &a);
+    else gz_jw_knull(w, "host_view");
+    gz_jw_end_obj(w);
+}
+
+int gzp_facs_page(const gzp_facs_t *l, const gzp_fac_ctx_t *x, gz_jw *w, const char *cursor, int64_t limit,
+                  const char **bad)
+{
+    const gzp_fac_t *order[GZP_FAC_MAX];
+    size_t n = 0, from = 0, shown = 0;
+    char id[GZ_LOCAL_ID_MAX + 8];
+    if (limit < 0 || limit > GZP_FAC_PAGE_MAX) {
+        *bad = "limit";
+        return 400;
+    }
+    if (!limit) limit = GZP_FAC_PAGE;
+    for (size_t i = 0; i < GZP_FAC_MAX; i++)
+        if (l->f[i].used && l->f[i].seq) order[n++] = &l->f[i];
+    /* newest first (9): the order each became a factory, which the journal's walk gives again at a start */
+    for (size_t i = 1; i < n; i++)
+        for (size_t j = i; j > 0 && order[j]->seq > order[j - 1]->seq; j--) {
+            const gzp_fac_t *t = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = t;
+        }
+    if (cursor && *cursor) {
+        size_t i;
+        for (i = 0; i < n; i++) {
+            gzp_fac_id(x, order[i], id, sizeof id);
+            if (!strcmp(id, cursor)) break;
+        }
+        if (i == n) {
+            *bad = "cursor";
+            return 400;
+        }
+        from = i + 1;
+    }
+    gz_jw_obj(w);
+    gz_jw_key(w, "items");
+    gz_jw_arr(w);
+    for (size_t i = from; i < n && shown < (size_t)limit; i++, shown++) fac_json(order[i], x, w, 1);
+    gz_jw_end_arr(w);
+    if (from + shown < n) {
+        gzp_fac_id(x, order[from + shown - 1], id, sizeof id);
+        gz_jw_kstr(w, "next_cursor", id);
+    } else {
+        gz_jw_knull(w, "next_cursor");
+    }
+    gz_jw_key(w, "as_of");
+    gz_jw_obj(w);
+    gz_jw_kint(w, "height", x ? x->tip : 0);
+    gz_jw_kint(w, "at", x ? x->now_s : 0);
+    gz_jw_end_obj(w);
+    gz_jw_end_obj(w);
+    return 200;
+}
+
+int gzp_facs_one(const gzp_facs_t *l, const gzp_fac_ctx_t *x, gz_jw *w, const char *id)
+{
+    const gzp_fac_t *f = gzp_facs_by_id(l, x, id);
+    if (!f) return 0;
+    fac_json(f, x, w, 0);
+    return 1;
+}
+
+int gzp_facs_dates(const gzp_facs_t *l, const gzp_fac_ctx_t *x, gz_jw *w, const char *id)
+{
+    const gzp_fac_t *f = gzp_facs_by_id(l, x, id);
+    facts_t a;
+    if (!f) return 0;
+    facts(x, f, &a);
+    gz_jw_obj(w);
+    gz_jw_key(w, "dates");
+    dates_json(w, f, &a, x, state_of(f, &a));
+    gz_jw_end_obj(w);
+    return 1;
+}

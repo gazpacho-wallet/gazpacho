@@ -75,7 +75,7 @@ gz_status_t gz_lr_save(gz_action_list_t *o, uint32_t type, const gz_lr_t *w);
 
 /* A record read back: its even fields 2 to GZ_LF_MAX by type / 2. A field
  * that is absent has v NULL. */
-#define GZ_LF_MAX 22
+#define GZ_LF_MAX 24
 typedef struct { const uint8_t *v[GZ_LF_MAX / 2 + 1]; size_t n[GZ_LF_MAX / 2 + 1]; } gz_lf_t;
 /* 1 if `p` is a well-formed record whose scope is `scope` (any scope if
  * NULL), with no even field above GZ_LF_MAX; odd fields are skipped. */
