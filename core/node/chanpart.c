@@ -2561,8 +2561,10 @@ static int lv_out_row(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout
 
 static int lv_watched(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
 {
-    for (uint32_t i = 0; i < CHP_CH_WATCHES; i++)
-        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == vout && memcmp(k->watched[i], txid, 32) == 0) return 1;
+    for (uint32_t i = 0; i < CHP_CH_WATCHES; i++) {
+        if (!k->watch_used[i] || gz_get_u32(k->watched[i] + 32) != vout) continue;
+        if (memcmp(k->watched[i], txid, 32) == 0) return 1;
+    }
     return 0;
 }
 
