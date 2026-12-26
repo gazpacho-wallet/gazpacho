@@ -630,9 +630,14 @@ if(Python3_Interpreter_FOUND)
   # Journal step 1 (spec/journal.md 5 and 9.5; JOURNAL-STEP1 T1.2, T1.4, T1.6): whole journals of an older build
   # opened by this one byte for byte, another build's records stopping the start with version_mismatch and nothing
   # touched, a crash after every kind of save a payment makes, the journals mixing both forms.
+  # One scenario whose six steps each start from the journals the step before left (tests/program/journal_sparse.py),
+  # so it cannot be split: its own limit from its measurement (tools/ctest-weights-*.json, tools/msan-weights.json,
+  # to 2026-12-24): 386 s gcc plain, 307 s clang plain, 288 s gcc ASan+UBSan, 292 s clang ASan+UBSan, 300 s
+  # MemorySanitizer. The slowest is a plain build (64 % of the 600 s it had), not a sanitizer's, so 900 s in every
+  # build: 43 % at most, 32 % under the sanitizers.
   add_test(NAME program_journal_sparse
     COMMAND ${GZP_PY} ${GZP_T}/journal_sparse.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/journal_sparse)
-  set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 600)
+  set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 900)
   # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
   # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
   # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after

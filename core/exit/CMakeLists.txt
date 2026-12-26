@@ -215,9 +215,24 @@ request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
-  add_test(NAME exit_mutants
-    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg)
-  set_tests_properties(exit_mutants PROPERTIES TIMEOUT 1200)
+  # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the
+  # mutants whose name falls in its part (tools/mutate-exit.py --part K/N: the
+  # name's SHA-256 modulo N, so a mutant keeps its part as the list grows), side
+  # by side. In one piece, exit_mutants took up to 922 s of its 1,200 s limit
+  # in clang plain (77 %) and 731 s in gcc (tools/ctest-weights-*.json), and
+  # then timed out at 1,200 s in "clang (plain, shard 1)" (#414's run). With
+  # 736 mutants the largest of six parts holds 142 (19 %); at two compile jobs
+  # each (PROCESSORS 2, so ctest -j 4 runs at most two parts at once) that is
+  # about 2 x 0.19 x 922 = 356 s, 30 % of the limit. The limit is unchanged.
+  # tests/tools/test_exit_mutant_parts.py checks that the parts hold every
+  # mutant exactly once.
+  set(GZ_EXIT_MUTANT_PARTS 6)
+  foreach(k RANGE 1 ${GZ_EXIT_MUTANT_PARTS})
+    add_test(NAME exit_mutants_${k}
+      COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg
+              -j 2 --part ${k}/${GZ_EXIT_MUTANT_PARTS})
+    set_tests_properties(exit_mutants_${k} PROPERTIES TIMEOUT 1200 PROCESSORS 2)
+  endforeach()
 endif()
 
 # The member's exit engine on its design-2 payouts against a real Bitcoin Core
