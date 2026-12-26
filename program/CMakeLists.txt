@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
 
@@ -388,6 +388,8 @@ if(GZ_MEMCHECK)
 endif()
 gz_add_test(program_view ${CMAKE_SOURCE_DIR}/tests/program/test_view.c gazpacho_program_test)
 gz_add_test(program_activity ${CMAKE_SOURCE_DIR}/tests/program/test_activity.c gazpacho_program_test)
+# The factories (local-api.md 16.1): from the journal's records, the same after a rebuild, nothing secret
+gz_add_test(program_factories ${CMAKE_SOURCE_DIR}/tests/program/test_factories.c gazpacho_program_test)
 gz_add_test(program_leave_kind_a ${CMAKE_SOURCE_DIR}/tests/program/test_leave_kind_a.c gazpacho_program_test)
 # OD-16 (b): the exit-cost display in the lobby's exit_cost object (local-api.md 14.1)
 gz_add_test(program_exit_cost_json ${CMAKE_SOURCE_DIR}/tests/program/test_exit_cost_json.c gazpacho_program_test)
@@ -757,23 +759,21 @@ if(Python3_Interpreter_FOUND)
   # Slice 1's done-when, the automated half (docs/SLICES.md; docs/notes/integration.md 11): a host and four
   # members from clean folders, every step through the local API only (wallets, the backup check, conditions,
   # the lobby found by address, join, sign, fund, live), two factories in a row on the same processes, a member
-  # refused with the API's reason, then every process restarted. EXPECTED RED while its known gaps stand
-  # (KNOWN_GAPS in the script): it passes only on its "EXPECTED-RED LIFE: " line, printed when every other step
-  # passed; a gap found working fails it. Label known-gap, not the hostile suite's expected-red (that label puts a
-  # ctest under tests/hostile/ctest-manifest.json). The rule for a known-gap ctest: exactly one pass expression, its
-  # own EXPECTED-RED line, so a crash, a skipped step or the plain PASS of a run with no gap left fails it; the
-  # pull request that fixes the last gap removes the label and the pass expression in the same change.
+  # refused with the API's reason, then every process restarted (locked, then signed in). Every factory is seen
+  # through GET /factories (16.1) on every process, live, with its tree and confirmations, before and after the
+  # restart, and the words check through GET /backup. It passes only on its plain PASS line.
   add_test(NAME program_slice1_life
     COMMAND ${GZP_PY} ${GZP_T}/slice1_life.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_life)
-  set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 LABELS "known-gap"
-                       PASS_REGULAR_EXPRESSION "EXPECTED-RED LIFE: ")
+  set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77
+                       PASS_REGULAR_EXPRESSION "PASS: the life run through the local API")
   # The other half: the same walkthrough clicked in the interface in Chromium (tests/web/slice1-walkthrough.spec.mjs
   # through tools/slice1-run.py), a screenshot of each stage kept in its folder. Skipped without bitcoind or
-  # without Playwright (npm ci in tests/web). Known-gap on the same rule.
+  # without Playwright (npm ci in tests/web). The Factories screen and each factory's screen show the lobby that
+  # became a factory, the tree with this member's path and the confirmations, before and after a restart.
   add_test(NAME program_slice1_walkthrough
     COMMAND ${GZP_PY} ${GZP_T}/slice1_walkthrough.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_walkthrough)
-  set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "known-gap;slow"
-                       PASS_REGULAR_EXPRESSION "EXPECTED-RED WALKTHROUGH: ")
+  set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow"
+                       PASS_REGULAR_EXPRESSION "PASS: the walkthrough in the interface")
   # Both pick their ports by binding port 0 and letting go, as the tests above do: one such test at a time,
   # or another test's client can reach a party on a port it picked first (a wallet made on a fresh folder).
   set_tests_properties(program_slice1_life program_slice1_walkthrough PROPERTIES RESOURCE_LOCK gzp_free_port)

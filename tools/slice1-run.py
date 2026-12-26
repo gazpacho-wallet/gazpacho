@@ -39,6 +39,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -197,7 +198,8 @@ class SignetChain:
 
 
 class Control:
-    """The walkthrough's control server: POST /fund {address}; GET /fund/ID. It pays only
+    """The walkthrough's control server: POST /fund {address}; GET /fund/ID; on regtest POST /mine
+    {blocks} (1 to 6). It pays only
     the run's own amount (--fund-sat), at most once per interface or API run, and only
     to a request that carries the run's token, as JSON, with no Origin header (no web
     page can make it pay). On signet it pays only through --fund-cmd."""
@@ -231,6 +233,15 @@ class Control:
                     body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 4096)) or b"{}")
                 except ValueError:
                     return self._send(400, {"error": "bad request"})
+                if self.path == "/mine":
+                    # regtest only: blocks on demand, so a screen can be seen counting confirmations up by itself
+                    n = body.get("blocks", 1)
+                    if not hasattr(outer.chain, "mine") or not isinstance(n, int) or not 1 <= n <= 6:
+                        return self._send(400, {"error": "regtest only, 1 to 6 blocks"})
+                    with outer.chain.lock:
+                        outer.chain.mine(n)
+                    outer.log("control: %d block(s) mined on request" % n)
+                    return self._send(200, {"mined": n})
                 if self.path != "/fund" or not re.fullmatch(r"(tb1|bcrt1)[a-z0-9]{20,90}", str(body.get("address", ""))):
                     return self._send(400, {"error": "bad request"})
                 if "sat" in body and body["sat"] != outer.sat:
@@ -283,12 +294,33 @@ class Control:
         self.server.shutdown()
 
 
+# The local API's socket is <data folder>/interface.sock, and a Unix socket's path has room for 107 bytes. A deep
+# --out (a ctest build folder on a CI runner) leaves too little room for <work>/<party>-XXXXXX/d/interface.sock: the
+# program then refuses its interface port. Such a run's wallet folders go in a short private folder of the system's
+# temporary area, and PRIVATE/<run> is a link to it, so the layout written in the log stays the same.
+SOCKET_ROOM = 107
+PARTY_TAIL = len("/members-3-XXXXXX/d/interface.sock")
+
+
+def private_work(args, run):
+    """The folder for one run's wallet folders: PRIVATE/<run> under --out, or a link from it to a short folder."""
+    os.makedirs(os.path.join(args.out, "PRIVATE"), exist_ok=True)
+    work = os.path.join(args.out, "PRIVATE", run)
+    if len(os.path.abspath(work)) + PARTY_TAIL <= SOCKET_ROOM:
+        os.makedirs(work, exist_ok=True)
+        return work
+    short = tempfile.mkdtemp(prefix="gzs1-")          # mode 0700
+    if os.path.islink(work):
+        os.unlink(work)
+    os.symlink(short, work)
+    return short
+
+
 # ---------------------------------------------------------------- the interface runs
 
 def ui_run(args, chain, ctl, n, log):
     out = os.path.join(args.out, "ui-run-%d" % n)
-    work = os.path.join(args.out, "PRIVATE", "ui-run-%d" % n)
-    os.makedirs(work, exist_ok=True)
+    work = private_work(args, "ui-run-%d" % n)
     os.makedirs(out, exist_ok=True)
     env = dict(os.environ)
     env.update(GZ_PROGRAM=args.program, GZ_S1_CTL=ctl.url, GZ_S1_CTL_TOKEN=ctl.token, GZ_S1_OUT=out, GZ_S1_WORK=work, GZ_S1_CHAIN=args.chain,
@@ -491,8 +523,7 @@ def rid():
 
 def api_run(args, chain, ctl, n, log):
     out = os.path.join(args.out, "api-run-%d" % n)
-    work = os.path.join(args.out, "PRIVATE", "api-run-%d" % n)
-    os.makedirs(work, exist_ok=True)
+    work = private_work(args, "api-run-%d" % n)
     os.makedirs(out, exist_ok=True)
     summary = {"chain": args.chain, "started": now()}
     parties = []
@@ -685,7 +716,7 @@ def api_run(args, chain, ctl, n, log):
 def host_folders(out):
     """Every run's host data folder under --out (the ones with a passphrase.recovery beside them)."""
     found = []
-    for root, dirs, files in os.walk(out):
+    for root, dirs, files in os.walk(out, followlinks=True):
         if "passphrase.recovery" in files and os.path.isdir(os.path.join(root, "d")):
             found.append(os.path.join(root, "d"))
     return sorted(found)

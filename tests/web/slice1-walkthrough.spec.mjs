@@ -15,7 +15,12 @@
 //      conditions (fewest members 4): its own check refuses; both screens show it.
 //   5. Three members add the host and join ready: the lobby starts at its
 //      target, the round is signed, the host funds it by itself, the funding is
-//      buried, and every screen shows the factory Active.
+//      buried, and every screen shows the factory Active; the Factories screen
+//      lists it, and its screen shows the lobby, the tree and the confirmations,
+//      which count up by themselves when a block comes.
+//   6. A second factory straight after; both on every seated party's screens.
+//   7. Every party stopped and started again, signed in: both factories listed
+//      with the same ids, live, with the tree and the confirmations.
 //
 // Opt in: run by tools/slice1-run.py, which starts the chain (regtest node or
 // signet servers), pays the host and records the run. It needs GZ_PROGRAM and
@@ -91,16 +96,16 @@ async function party(name, role, extra) {
   const data = join(dir, 'd');
   mkdirSync(data, { mode: 0o700 });
   const port = await freePort();
-  const p = { name, role, dir, data, port, url: `http://127.0.0.1:${port}/`, origin: `http://127.0.0.1:${port}`, out: '', runs: 0, proc: null };
+  const p = { name, role, dir, data, port, url: `http://127.0.0.1:${port}/`, origin: `http://127.0.0.1:${port}`, out: '', all: '', runs: 0, proc: null };
   p.start = async () => {
     p.runs += 1;
-    p.out = '';
+    p.out = '';   // this run's output, for until(); p.all keeps every run's, for the checks at the end
     const args = ['--data-dir', data, '--role', role, '--name', name, '--interface-port', String(port),
       '--test-engines', '0', ...CHAIN, ...EXTRA, ...extra];
     const logFile = join(OUT, `${name}-${p.runs}.log`);
     writeFileSync(logFile, 'args: ' + args.join(' ') + '\n');
     p.proc = spawn(EXE, args, { env: { ...process.env, XDG_RUNTIME_DIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const take = (b) => { p.out += b; appendFileSync(logFile, b); };
+    const take = (b) => { p.out += b; p.all += b; appendFileSync(logFile, b); };
     p.proc.stdout.on('data', take);
     p.proc.stderr.on('data', take);
     p.exited = new Promise((r) => p.proc.on('exit', r));
@@ -314,6 +319,54 @@ async function waitAttr(page, sel, attr, re, ms) {
   }
 }
 
+// The Factories screen and the newest factory's own screen (local-api.md 16.1; docs/SLICES.md "the screen
+// shows the lobby, the tree and the confirmation"): `count` factories live, never "You are in no factory";
+// the newest names its lobby, shows the tree with this party's place and its confirmations, at least those
+// needed. The ids are kept: after a restart (`again`) each factory has the same id.
+async function factoryScreens(pg, pt, n, count, lobbyName, ids, again = false) {
+  await signInAgain(pg);
+  await pg.goto(pt.url + '#/factories');
+  const live = pg.locator('#factories-now li[data-state="live"]');
+  await expect(live).toHaveCount(count, { timeout: 120000 });
+  await expect(pg.getByText('You are in no factory')).toHaveCount(0);
+  const listed = await live.evaluateAll((els) => els.map((e) => e.getAttribute('data-id')));
+  if (again) expect(listed, n + ': the same factories, the same ids, after the restart').toEqual(ids[n]);
+  else ids[n] = listed;
+  await shot(pg, n + ' factories screen: ' + count + ' live' + (again ? ' after the restart' : ''));
+  await live.first().locator('a').click();
+  await expect(pg.locator('#factory')).toHaveAttribute('data-state', 'live', { timeout: 30000 });
+  await expect(pg.locator('#factory-lobby')).toContainText(lobbyName);
+  const tree = pg.locator('#factory-tree');
+  if (n === 'host') await expect(tree).toContainText('The whole tree has');
+  else await expect(tree).toContainText('Your place at level');
+  await expect(tree).toContainText('Level 1: each branch splits in');
+  const fu = pg.locator('#factory-funding');
+  await expect(fu).not.toHaveAttribute('data-confirmations', '', { timeout: 60000 });
+  const conf = Number(await fu.getAttribute('data-confirmations'));
+  const need = Number(await fu.getAttribute('data-needed'));
+  expect(need, n + ': confirmations needed').toBeGreaterThanOrEqual(1);
+  expect(conf, n + ': confirmations at least those needed').toBeGreaterThanOrEqual(need);
+  await expect(fu).toContainText(' of ' + need);
+  await shot(pg, n + ' factory ' + count + ': its lobby, the tree and ' + conf + ' confirmations' + (again ? ' after the restart' : ''));
+  log(`${n}: factory ${listed[0]} live from "${lobbyName}", ${conf} of ${need} confirmations; ` +
+    ((await tree.locator('li').allInnerTexts()).join(' / ')));
+}
+
+// The confirmations count up on an open factory screen as blocks come, with no click and no reload.
+async function liveCount(pgs, names) {
+  const before = [];
+  for (const pg of pgs) before.push(Number(await pg.locator('#factory-funding').getAttribute('data-confirmations')));
+  const marks = [];
+  for (const pg of pgs) marks.push(await pg.evaluate(() => { window.__gzMark = Math.random(); return window.__gzMark; }));
+  await ctl('/mine', { blocks: 1 });
+  for (let i = 0; i < pgs.length; i++) {
+    await expect.poll(async () => Number(await pgs[i].locator('#factory-funding').getAttribute('data-confirmations')),
+      { timeout: 60000, message: names[i] + ': the confirmations rise on the open screen' }).toBeGreaterThan(before[i]);
+    expect(await pgs[i].evaluate(() => window.__gzMark), names[i] + ': the same page, not reloaded').toBe(marks[i]);
+    log(`${names[i]}: the open factory screen went from ${before[i]} confirmations up, by itself`);
+  }
+}
+
 test('Slice 1 through the interface: a host and three members form a factory; a fourth refuses on screen', async ({ browser }) => {
   mkdirSync(OUT, { recursive: true });
   const parties = [];
@@ -483,18 +536,16 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     await host.until(/fund-report scope=\S+ kind=1/, LIVE_MS);
     log('every seated party shows the factory Active, each Live by its own chain view');
 
-    // The confirmed factory on the Factories screen. Known gap G1 (LIFE-2, docs/notes/integration.md 11):
-    // the program lists no factory (GET /factories is empty), so the screen cannot show the tree or the
-    // confirmations; checked here, and the walkthrough fails once it starts working, so the test is updated.
-    for (const [n, pg, pt] of [['host', hp, host], ...['m1', 'm2', 'm3'].map((k) => [k, pages[k], ms[k]])]) {
-      await pg.goto(pt.url + '#/factories');
-      await expect(pg.locator('h1').first()).toBeVisible();
-      await pg.waitForTimeout(1500);
-      const live = await pg.locator('li[data-state="live"]').count();
-      await shot(pg, n + ' factories screen after factory 1');
-      if (live > 0) throw new Error(n + ': the Factories screen lists a live factory: LIFE-2 now works, update the walkthrough');
-      knownGap('LIFE-2', n + ': the Factories screen lists no factory (GET /factories is empty): no tree, no confirmations on screen');
+    // The confirmed factory on every seated party's screens (G1 closed, docs/notes/integration.md 11): the
+    // Factories screen lists it live, never "You are in no factory"; its own screen names the lobby that became
+    // the factory, shows the tree with this party's place (the host: the whole tree) and the confirmations.
+    const seated = () => [['host', hp, host], ...['m1', 'm2', 'm3'].map((k) => [k, pages[k], ms[k]])];
+    const factoryIds = {};
+    for (const [n, pg, pt] of seated()) {
+      await factoryScreens(pg, pt, n, 1, 'Slice 1 walkthrough A', factoryIds);
     }
+    // Live: one block while m1's and the host's factory screens are open; each count rises, nothing clicked.
+    await liveCount([pages.m1, hp], ['m1', 'host']);
 
     // 6. Factory 2, straight after, with the same processes: the host's change shows after "Check again",
     // a second lobby, the same three members; mr stays out (its conditions want four members).
@@ -541,9 +592,41 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     expect((host.out.match(/sign-begin scope=\S+ .*members=3/g) || []).length).toBe(2);
     log('factory 2: every seated party shows it Active; funding ' + summary.funding_txid_2);
 
+    // Both factories on the screens of every seated party; the refusing members are in none, and say so.
+    for (const [n, pg, pt] of seated()) {
+      await factoryScreens(pg, pt, n, 2, 'Slice 1 walkthrough B', factoryIds);
+    }
+    for (const n of ['mj', 'mr']) {
+      await signInAgain(pages[n]);
+      await pages[n].goto(ms[n].url + '#/factories');
+      await expect(pages[n].locator('h1').first()).toHaveText('Factories');
+      await expect(pages[n].locator('#factories-now li')).toHaveCount(0);
+      await expect(pages[n].getByText('You are in no factory and host none now.')).toBeVisible();
+      await shot(pages[n], n + ' in no factory, and its screen says so');
+    }
+    summary.factory_ids = factoryIds;
+
+    // 7. Every party stopped and started again on its folder, signed in through its screen: both factories
+    // listed again with the same ids, live, with their trees and confirmations.
+    for (const p of parties) await p.stop();
+    for (const p of parties) await p.start();
+    await signIn(hp, host, hostPass);
+    own(hp, host, hostPass);
+    for (const n of ['mj', 'mr', 'm1', 'm2', 'm3']) {
+      await signIn(pages[n], ms[n], pass[n]);
+      own(pages[n], ms[n], pass[n]);
+    }
+    log('every party started again and signed in through its screen');
+    for (const [n, pg, pt] of seated()) {
+      await factoryScreens(pg, pt, n, 2, 'Slice 1 walkthrough B', factoryIds, true);
+    }
+    await liveCount([pages.m2, hp], ['m2', 'host']);
+    await pages.mr.goto(ms.mr.url + '#/factories');
+    await expect(pages.mr.getByText('You are in no factory and host none now.')).toBeVisible();
+
     // The refusing members: never seated, signed nothing, follow no funding.
-    expect(ms.mj.out).not.toMatch(/sign-begin|sign-outcome|fund-report/);
-    expect(ms.mr.out).not.toMatch(/sign-begin|sign-outcome|fund-report/);
+    expect(ms.mj.all).not.toMatch(/sign-begin|sign-outcome|fund-report/);
+    expect(ms.mr.all).not.toMatch(/sign-begin|sign-outcome|fund-report/);
     await mr.goto(ms.mr.url);
     await expect(mr.locator('body[data-chrome="app"], h1:text-is("Sign in")').first()).toBeVisible({ timeout: 30000 });
     await signInAgain(mr);   // idle through the whole burial
@@ -554,12 +637,12 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
       }
     }
     await shot(mr, 'mr not in the factory');
-    expect(host.out).toMatch(/sign-begin scope=\S+ .*members=3/);
-    expect(host.out).not.toMatch(/sign-begin scope=\S+ .*members=4/);
+    expect(host.all).toMatch(/sign-begin scope=\S+ .*members=3/);
+    expect(host.all).not.toMatch(/sign-begin scope=\S+ .*members=4/);
     for (const p of parties) {
-      expect(p.out, p.name + ': no node error, repair or fatal line').not.toMatch(/node-error|repair|fatal/i);
+      expect(p.all, p.name + ': no node error, repair or fatal line').not.toMatch(/node-error|repair|fatal/i);
       // a boolean, so a failure never prints the password it found (A L8)
-      for (const s of [hostPass, ...Object.values(pass)]) expect(p.out.includes(s), p.name + ': a password in its output').toBe(false);
+      for (const s of [hostPass, ...Object.values(pass)]) expect(p.all.includes(s), p.name + ': a password in its output').toBe(false);
     }
     for (const w of watched) {
       for (const u of w.requests) {

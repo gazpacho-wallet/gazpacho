@@ -21,6 +21,7 @@ static const gz_lobby_rec_max_t REC_MAX[] = {
     {GZ_REC_SEAT_KEY, GZ_LOBBY_REC_MAX_SEAT_KEY, "seat_key"},
     {GZ_REC_WATCH_DROPPED, GZ_LOBBY_REC_MAX_WATCH_DROPPED, "watch_dropped"},
     {GZ_REC_PAYOUT_INDEX, GZ_LOBBY_REC_MAX_PAYOUT_INDEX, "payout_index"},
+    {GZ_REC_INVITE_ISSUED, GZ_LOBBY_REC_MAX_INVITE, "invite_issued"},
 };
 #define N_REC_MAX (sizeof REC_MAX / sizeof REC_MAX[0])
 
@@ -31,7 +32,7 @@ _Static_assert(GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_OPENED && GZ_LOBBY_REC_MAX >
                GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_ENDED && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_JOINED &&
                GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_READY_SENT && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_HOST_FAULT &&
                GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_START_RECEIVED && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_STATE &&
-               GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_PAYOUT_INDEX,
+               GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_PAYOUT_INDEX && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_INVITE,
                "GZ_LOBBY_REC_MAX is the largest record");
 _Static_assert(GZ_LOBBY_MAX_SEATS * GZ_LOBBY_START_ITEM <= 0xffffu, "a start_sent list fits a 16-bit length");
 /* journal.md 3: a batch is one journal entry of at most 8 MiB of payload. A lobby step saves no more than a
@@ -46,10 +47,10 @@ _Static_assert(GZ_LOBBY_MAX_ENV <= GZ_SEND_MAX_RECORDS, "an envelope's records f
  * t / 2 for field t. The layouts are at the top of host.c and member.c. */
 #define FLD(t) ((uint32_t)1 << ((t) / 2))
 static const struct { uint32_t type, fields; } REC_FIELDS[] = {
-    {GZ_REC_LOBBY_OPENED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
+    {GZ_REC_LOBBY_OPENED, FLD(4) | FLD(6) | FLD(8) | FLD(10) | FLD(12)},   /* 12 invitation-only (u8 1) */
     {GZ_REC_TERMS_VERSION, FLD(4) | FLD(6)},
-    {GZ_REC_SEAT, FLD(4) | FLD(6) | FLD(10) | FLD(12) | FLD(14) | FLD(16) | FLD(18) | FLD(20) | FLD(22)},   /* 8 gone (K1);
-                                                                         22 the payout script (B9-1) */
+    {GZ_REC_SEAT, FLD(4) | FLD(6) | FLD(10) | FLD(12) | FLD(14) | FLD(16) | FLD(18) | FLD(20) | FLD(22) | FLD(24)},
+                                     /* 8 gone (K1); 22 the payout script (B9-1); 24 the seat's invitation (16) */
     {GZ_REC_FREEZE, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_LOBBY_ENDED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_TERMS_RECEIVED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
@@ -62,6 +63,7 @@ static const struct { uint32_t type, fields; } REC_FIELDS[] = {
     {GZ_REC_SEAT_KEY, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_WATCH_DROPPED, FLD(4) | FLD(6)},
     {GZ_REC_PAYOUT_INDEX, FLD(4) | FLD(6) | FLD(8)},
+    {GZ_REC_INVITE_ISSUED, FLD(4) | FLD(6) | FLD(8)},
 };
 _Static_assert(sizeof REC_FIELDS / sizeof REC_FIELDS[0] == N_REC_MAX, "one row of fields for each record type");
 
