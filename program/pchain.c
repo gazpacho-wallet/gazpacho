@@ -804,12 +804,12 @@ static void complain(char *why, size_t cap, const char *fmt, ...)
     va_end(ap);
 }
 
+#ifdef GZP_HAVE_CURL
 static void client_fix_view(gzp_chain_client_t *k)
 {
     k->view = k->multi.ops ? &k->multi : k->n_servers ? &k->servers[0] : NULL;
 }
 
-#ifdef GZP_HAVE_CURL
 /* An Electrum server over TLS, its network checked: its key must be the one the person confirmed (pin=). With no
  * pin, the key it showed is named and the source refused, whatever a certificate authority says: the person checks
  * it and confirms it (D-chainwire-7, the safer choice of D-electrum2-3). 0, or GZP_EXIT_CHAIN with why. */
