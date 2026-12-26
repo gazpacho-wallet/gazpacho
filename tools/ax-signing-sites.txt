@@ -1,0 +1,36 @@
+# Every call of a signing name in the product folders, per function, with its count, and every other use
+# of a signing name ("addr": its address taken, stored, passed, or named in a macro), which is refused
+# unless it is a line here (spec/safety-rule.md 3b.1; tools/check-ax-register.py, check 9).
+# FILE<TAB>WHERE<TAB>call|addr<TAB>NAME<TAB>COUNT; WHERE is a function, "#define NAME" or "-" (file scope).
+# Written by: python3 -I tools/check-ax-register.py --write-sites
+# A changed line here is a new signature or a new way to reach one: review it as one.
+core/signing/signing.c	make_nonce	call	secp256k1_musig_nonce_gen	1
+core/signing/signing.c	make_nonce	call	sign_digest	1
+core/signing/signing.c	sign_digest	call	secp256k1_schnorrsig_sign32	1
+core/signing/signing.c	sign_env	call	sign_digest	1
+core/signing/signing.c	sign_item	call	secp256k1_musig_partial_sign	1
+program/net.c	gzp_net_sign	call	secp256k1_schnorrsig_sign32	1
+program/sweep.c	gzp_spend_make	call	gzt_sign_keypath	1
+program/sweep.c	sweep_round	call	factory_build_timeout_spend_tx	1
+signer/chan_pay.c	gz_sg_ch_invoice	call	bolt11_encode	1
+signer/chan_sign.c	ch_nonce	call	secp256k1_musig_nonce_gen	1
+signer/chan_sign.c	gz_sg_ch_claims	call	secp256k1_schnorrsig_sign32	1
+signer/chan_sign.c	gz_sg_ch_complete	call	secp256k1_musig_partial_sign	1
+signer/chan_sign.c	gz_sg_ch_penalties	call	secp256k1_schnorrsig_sign32	1
+signer/chan_sign.c	gz_sg_ch_sign_other	call	secp256k1_musig_partial_sign	1
+signer/chan_sign.c	gz_sg_ch_sign_other	call	secp256k1_schnorrsig_sign32	1
+signer/chan_sign.c	gz_sg_ch_sign_own	call	secp256k1_schnorrsig_sign32	3
+signer/round.c	gz_sg_nonce	call	secp256k1_musig_nonce_gen	1
+signer/round.c	gz_sg_nonce	call	sg_sign32	2
+signer/round.c	gz_sg_partial	call	secp256k1_musig_partial_sign	1
+signer/signer.c	gz_sg_sign_envelope	call	sign32	2
+signer/signer.c	sg_sign32	call	sign32	1
+signer/signer.c	sign32	call	secp256k1_schnorrsig_sign32	1
+signer/sweep.c	gz_sg_host_sweep	call	sg_sign32	1
+signer/tower.c	gz_sg_tw_sign	call	secp256k1_schnorrsig_sign32	1
+signer/tower_session.c	gz_sg_tw_session_sign	call	sg_sign32	1
+wallet/tx/src/funding.c	gzt_funding_spend_back	call	gzt_sign_keypath	1
+wallet/tx/src/funding.c	sign_all	call	gzt_sign_keypath	1
+wallet/tx/src/sighash.c	gzt_sign_keypath	call	secp256k1_schnorrsig_sign32	1
+wallet/vectors/official_vectors.c	one_bip340	call	secp256k1_schnorrsig_sign_custom	1
+wallet/vectors/official_vectors.c	one_bip341_keypath	call	secp256k1_schnorrsig_sign32	1

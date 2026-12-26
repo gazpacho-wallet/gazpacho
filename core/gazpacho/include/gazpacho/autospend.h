@@ -27,6 +27,14 @@
  *     engine, the journal's replay): GZ_AX_OK only for a registered family in
  *     code; GZ_AX_E_UNREGISTERED for a label the register does not hold;
  *     GZ_AX_E_PLANNED for one it holds with no code path.
+ *     At a signing site the family is a constant of the code and this table is
+ *     compiled in, so in a product build no admit there can refuse: it is not a
+ *     run-time policy. Which families have an admit before their signature
+ *     (AX-1, AX-2, AX-9, AX-17, AX-21), which have none and are always allowed
+ *     by construction (AX-11, and AX-8 and AX-5 at the round), and the content
+ *     checks that in fact stand before each signature, are the table of
+ *     safety-rule.md 3b.2, held against the code by ax_register (check 11).
+ *     Whether these should become run-time policy is the owner's (D-axfix-3).
  *
  * Built on tentative owner decisions (2026-12-07) and ruling 9; to be
  * compared with the owner's final answers. Pure data and lookups: no state,
