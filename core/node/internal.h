@@ -622,6 +622,7 @@ typedef struct {
      * IL-2), 0 null; 900 until a record says otherwise */
     uint32_t lock_after_s;
     int have_lock_after;            /* a settings record was loaded or saved */
+    uint64_t words_checked_at;      /* the newest words_checked record (0x000d0004): seconds, 0 none */
     int il_frozen;                  /* the lock is due (4.10 IL-5 step 1): memory only, off at a start */
     uint8_t lock_note_who, lock_note_rule;   /* GZ_CMD_API_LOCK_NOTE's, for the activity entry */
     uint32_t signing_version;

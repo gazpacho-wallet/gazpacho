@@ -17,6 +17,7 @@
  *     gz_lobby_rec_ended, gz_lobby_rec_scope, the round_ok pair. */
 #include "../check.h"
 #include "lobby_test.h"
+#include "x_lobby.h"
 #include <stdlib.h>
 
 /* ------------------------------------------------------------ helpers */
@@ -25,7 +26,12 @@ typedef struct { gz_action_list_t l; gz_action_t s[256]; uint8_t b[1 << 19]; } a
 static acts_t A;
 static unsigned long OVERSIZE;
 
-static void acts_reset(void) { gz_action_list_init(&A.l, A.s, 256, A.b, sizeof A.b); }
+static void acts_reset(void)
+{
+    x_scan_list(&A.l);
+    gz_action_list_init(&A.l, A.s, 256, A.b, sizeof A.b);
+    x_attach_n(&A.l, 0);
+}
 
 static int kind_of(const gz_action_t *a)
 {
@@ -575,7 +581,7 @@ static void test_helpers(void)
         size_t nt = 0, i, k;
         const gz_lobby_rec_max_t *t = gz_lobby_rec_table(&nt);
         uint32_t top = 0;
-        CHECK(t != NULL && nt == 15 && gz_lobby_rec_table(NULL) == t);   /* round 4 of #137 adds watch_dropped, B9-1 payout_index */
+        CHECK(t != NULL && nt == 16 && gz_lobby_rec_table(NULL) == t);   /* round 4 of #137 adds watch_dropped, B9-1 payout_index, invite1 invite_issued */
         for (i = 0; i < nt; i++) {
             CHECK(t[i].max >= GZ_LOBBY_REC_SCOPE && t[i].name && t[i].name[0] && gz_lobby_rec_max(t[i].type) == t[i].max);
             for (k = 0; k < i; k++) CHECK(t[k].type != t[i].type);
@@ -592,13 +598,15 @@ static void test_helpers(void)
                 {GZ_REC_HOST_FAULT, GZ_LOBBY_REC_MAX_HOST_FAULT}, {GZ_REC_START_SENT, GZ_LOBBY_REC_MAX_START_SENT},
                 {GZ_REC_START_RECEIVED, GZ_LOBBY_REC_MAX_START_RECEIVED}, {GZ_REC_LOBBY_STATE, GZ_LOBBY_REC_MAX_STATE},
                 {GZ_REC_SEAT_KEY, GZ_LOBBY_REC_MAX_SEAT_KEY}, {GZ_REC_WATCH_DROPPED, GZ_LOBBY_REC_MAX_WATCH_DROPPED},
-                {GZ_REC_PAYOUT_INDEX, GZ_LOBBY_REC_MAX_PAYOUT_INDEX},
+                {GZ_REC_PAYOUT_INDEX, GZ_LOBBY_REC_MAX_PAYOUT_INDEX}, {GZ_REC_INVITE_ISSUED, GZ_LOBBY_REC_MAX_INVITE},
             };
             for (i = 0; i < sizeof want / sizeof want[0]; i++) CHECK(gz_lobby_rec_max(want[i].type) == want[i].max);
             CHECK(sizeof want / sizeof want[0] == nt);
             /* K1: a saved message is up to 384 bytes (was 256), the seat has no factory binding (64 bytes fewer),
              * and seat_key is new: 36 scope + 37 key + 8 + 8 + 68 for the first bind_by_contribution (review H1) */
-            CHECK(GZ_LOBBY_REC_MAX_OPENED == 5300 && GZ_LOBBY_REC_MAX_VERSION == 1132 && GZ_LOBBY_REC_MAX_SEAT == 597 + 38 &&
+            /* invite1: lobby_opened field 12 (u8), seat field 24 (the invite_id, 16) */
+            CHECK(GZ_LOBBY_REC_MAX_OPENED == 5300 + 5 && GZ_LOBBY_REC_MAX_VERSION == 1132 &&
+                  GZ_LOBBY_REC_MAX_SEAT == 597 + 38 + 20 &&
                   GZ_LOBBY_REC_MAX_FREEZE == 504 && GZ_LOBBY_REC_MAX_ENDED == 440 && GZ_LOBBY_REC_MAX_JOINED == 424 &&
                   GZ_LOBBY_REC_MAX_READY_SENT == 424 && GZ_LOBBY_REC_MAX_HOST_FAULT == 2225 &&
                   GZ_LOBBY_REC_MAX_START_SENT == 13496 && GZ_LOBBY_REC_MAX_START_RECEIVED == 424 && GZ_LOBBY_REC_MAX_STATE == 77 &&
@@ -606,6 +614,8 @@ static void test_helpers(void)
             CHECK(GZ_LOBBY_REC_MAX_WATCH_DROPPED == 36 + 37 + 12);          /* scope, host key, time (u64) */
             /* B9-1: the seat's payout script (field 22, 34 bytes); payout_index: scope, index, script, replaced index */
             CHECK(GZ_LOBBY_REC_MAX_PAYOUT_INDEX == 36 + 8 + 38 + 8);
+            /* invite1: invite_issued: scope, invite_id, expires_at, signature */
+            CHECK(GZ_LOBBY_REC_MAX_INVITE == 36 + 20 + 12 + 68);
         }
     }
 }
@@ -1045,6 +1055,9 @@ static void test_largest(void)
      * same way by tests/lobby/test_lobby_d2.c (test_damaged_records: the largest written, padded to the row, one
      * byte over refused) */
     for (i = 0; i < nt; i++) if (tab[i].type == GZ_REC_PAYOUT_INDEX) COVERED[i]++;
+    /* invite_issued only in an invitation-only lobby: tests/lobby/test_lobby_invite.c (test_damaged: every one the
+     * engine writes is the row's size; one byte over refused) */
+    for (i = 0; i < nt; i++) if (tab[i].type == GZ_REC_INVITE_ISSUED) COVERED[i]++;
     for (i = 0; i < nt; i++) {
         CHECK(COVERED[i] >= 1);
         if (!COVERED[i]) printf("  no largest record for row %s\n", tab[i].name);
@@ -1196,7 +1209,7 @@ static void test_largest(void)
      * cannot read (an odd one is skipped: the padding above), on each side */
     {
         static const struct { int host; uint32_t type; unsigned field; } extra[] = {
-            {1, GZ_REC_LOBBY_OPENED, 12}, {1, GZ_REC_TERMS_VERSION, 8}, {1, GZ_REC_FREEZE, 12}, {1, GZ_REC_START_SENT, 10},
+            {1, GZ_REC_LOBBY_OPENED, 14}, {1, GZ_REC_TERMS_VERSION, 8}, {1, GZ_REC_FREEZE, 12}, {1, GZ_REC_START_SENT, 10},
             {1, GZ_REC_LOBBY_STATE, 8}, {1, GZ_REC_LOBBY_ENDED, 10}, {0, GZ_REC_TERMS_RECEIVED, 12}, {0, GZ_REC_JOINED, 6},
             {0, GZ_REC_READY_SENT, 8}, {0, GZ_REC_FREEZE, 12}, {0, GZ_REC_START_RECEIVED, 6}, {0, GZ_REC_LOBBY_STATE, 8},
             {0, GZ_REC_LOBBY_ENDED, 10},
@@ -2051,5 +2064,7 @@ int main(void)
     test_hello_again();
     test_budget();
     CHECK(OVERSIZE == 0);
+    acts_reset();
+    x_report(0x18u, 0);   /* unready 3 (locked) and 4 (watch budget) */
     return check_done();
 }

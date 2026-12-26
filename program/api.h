@@ -29,6 +29,7 @@
 #include "gazpacho/api_backend.h"
 #include "gazpacho/idle_lock.h"
 #include "activity.h"
+#include "factories.h"
 #include "datadir.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -47,6 +48,9 @@ typedef struct gzp_api {
     gzp_view_t view;
     gzp_attention_t attention;        /* GET /status's attention list, rebuilt from the view at each call */
     gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
+    gzp_facs_t facs;                  /* the factories (factories.h): rebuilt from the journal at each start */
+    uint64_t words_checked_at;        /* 12.5: the newest words_checked record's seconds, 0 none (journal) */
+    uint64_t facs_sig[GZP_FAC_MAX];   /* what the last factory event showed of each (gzp_api_factories_tip) */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     const char *stopped_reason;       /* why the node is stopped, when not rebuilding (version_mismatch), or NULL */
@@ -87,6 +91,8 @@ typedef struct gzp_api {
     /* While a held call's answer is written: the core said it is a replay,
      * so the object carries "replayed": true (7.4; review of #79, L1). */
     int answer_replayed;
+    /* While PUT /conditions' answer is written: the core's left_lobbies array (13.2), or NULL. */
+    const char *cond_left_raw;
     /* The executor's way to give the node a USER_COMMAND (its TLV stream);
      * 0 delivered, -1 the node is not running. */
     int (*command)(void *ctx, const uint8_t *tlv, size_t len);
@@ -151,6 +157,15 @@ void gzp_api_node_started(gzp_api_t *a);
  * entry noted after the start is told on the event stream (topic "activity"). */
 void gzp_api_activity_reset(gzp_api_t *a);
 void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live);
+/* The factories (factories.h) and the words check (12.5, record words_checked) as the journal holds them: reset
+ * before the start's walk; each record of the walk (live 0) or of a batch just made durable (live 1), which
+ * sends the factory event (10.2) when a factory changed. */
+void gzp_api_journal_reset(gzp_api_t *a);
+void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live);
+/* After chain events reached the node: each factory whose state, confirmations or dates moved; its event (10.2). */
+void gzp_api_factories_tip(gzp_api_t *a);
+/* What a factory call reads beside the ledger (factories.h), read only. */
+void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns

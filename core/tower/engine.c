@@ -739,6 +739,9 @@ int gz_tw_engine_replay(gz_tw_engine *e, const gz_tw_persist_rec *r)
         if (r->used) e->s[find_sess(e, r->session)].used = 1;
         return 0;
     case GZ_TW_P_STORE:
+        /* only the kinds the live store takes (2.2; spec/safety-rule.md 3b AX-R4, review b M-2): a store
+         * entry of any other kind read back is refused, as every bad entry is */
+        if (r->blob_kind != GZ_TW_BLOB_STATE && r->blob_kind != GZ_TW_BLOB_BACKUP) return -1;
         si = find_sess(e, r->session);
         if (si < 0 || find_blob(e, (uint32_t)si, r->locator) >= 0) return -1;
         return add_blob(e, (uint32_t)si, r->blob_kind, r->locator, r->retain_until, r->start_height, r->blob,

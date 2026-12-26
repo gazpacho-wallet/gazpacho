@@ -1,5 +1,6 @@
 gz_action_list_add
 gz_action_list_save_append
+gz_ax_admit
 gz_bigsize_get
 gz_bigsize_put
 gz_exit_step_due
@@ -19,3 +20,4 @@ gz_tx_input
 gz_tx_output
 gz_tx_parse
 gz_tx_txid
+gz_x_record
