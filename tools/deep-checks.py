@@ -115,7 +115,7 @@ TOOLS = {
     # leaves its object unbuilt and every mutant of it "no-link" (tools/check-mutant-lists.py checks the match).
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
                  esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force", "test_exit_cycle", "test_exit_hostpath",
-                                           "test_exit_solo"],
+                                           "test_exit_solo", "test_exit_request"],
                  cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",

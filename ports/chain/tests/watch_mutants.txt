@@ -69,7 +69,7 @@ c-broadcast-room ## chainw.c ## if (ev->kind == GZ_CHAINW_BROADCAST && ev->broad
 c-reset-events ## chainw.c ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);\n  w->set_count = 0; ## wake_clear(w);\n  w->set_count = 0;
 c-reset-wake ## chainw.c ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);\n  w->set_count = 0; ## w->ev_head = w->ev_count = 0;\n  w->set_count = 0;
 c-reset-watches ## chainw.c ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);\n  w->set_count = 0; ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);
-c-reset-engine ## chainw.c ## gz_watch_clear(w->engine);\n      w->reset_pending = false; ## w->reset_pending = false;
+c-reset-engine ## chainw.c ## gz_watch_clear(w->engine);\n      w->n_coin_q = 0; ## w->n_coin_q = 0;
 c-free-interrupt ## chainw.c ## w->stop = true;\n  if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, true); ## w->stop = true;
 c-interrupt-lifted ## chainw.c ## w->reset_pending = false;\n      if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, false); ## w->reset_pending = false;
 c-stop-on-reset ## chainw.c ## bool stop = w->stop || w->reset_pending; ## bool stop = w->stop;
@@ -107,7 +107,7 @@ h2-hold-from-start ## watch.c ## e->hold_until = end + wait; ## e->hold_until = 
 h2-no-rotation ## watch.c ## e->next_watch = (i + 1) % e->cfg.max_watches; ## e->next_watch = 0;
 h2-no-between ## watch.c ## if (e->cfg.between != NULL) e->cfg.between(e->cfg.between_ctx); ## ;
 h2-due-only-first ## watch.c ## if (ask) {\n        between(e);\n        run_due(e); ## if (ask) {\n        between(e);
-h2-between-ignored ## chainw.c ## if (!w->stop && !w->reset_pending) apply_requests(w);\n  pthread_mutex_unlock(&w->mu);\n}\n\nstatic void *worker_main ## pthread_mutex_unlock(&w->mu);\n}\n\nstatic void *worker_main
+h2-between-ignored ## chainw.c ## if (!w->stop && !w->reset_pending) apply_requests(w);\n  pthread_mutex_unlock(&w->mu);\n}\n\n/* Called without mu, from the worker: the next chain call ## pthread_mutex_unlock(&w->mu);\n}\n\n/* Called without mu, from the worker: the next chain call
 k-emit-during-reset ## chainw.c ## if (!w->stop && !w->reset_pending) {\n    gz_chainw_event *last = ## if (!w->stop) {\n    gz_chainw_event *last =
 k-coalesce-any ## chainw.c ## (ev->kind == GZ_CHAINW_TIP || ev->kind == GZ_CHAINW_SOURCES) &&\n        last->kind == ev->kind) { ## (ev->kind == GZ_CHAINW_TIP || ev->kind == GZ_CHAINW_SOURCES)) {
 k-reset-room ## chainw.c ## pthread_cond_broadcast(&w->work);\n  pthread_cond_broadcast(&w->room);\n  pthread_mutex_unlock(&w->mu);\n  return g; ## pthread_cond_broadcast(&w->work);\n  pthread_mutex_unlock(&w->mu);\n  return g;

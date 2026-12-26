@@ -579,22 +579,44 @@ static int conn_waiting(const gz_disc_host_conn_t *c)
     return c->idx_pending || c->n_lst;
 }
 
-/* Room for a new connection. At most 32 Tor connections without a resource
- * and 4 per clearnet group hold a place, so neither a flood of free Tor keys
- * nor one address range can take the table. A free place, or one with
- * nothing waiting; a resource connection may take the place of one without. */
+/* M-1 (review of #396): who a place counts against. Every free Tor
+ * connection (no resource) is one source together, since Tor keys cost
+ * nothing; a clearnet connection counts against its address group; a
+ * connection that proved a resource is its own source. */
+static int same_source(const gz_disc_source_t *a, const gz_disc_source_t *b)
+{
+    if (a->resource || b->resource) return a->resource && b->resource && memcmp(a->conn, b->conn, 33) == 0;
+    if (a->tor || b->tor) return a->tor && b->tor;
+    return memcmp(a->group, b->group, 16) == 0;
+}
+
+/* Places with requests waiting held by the source of `src`. */
+static size_t places_of(const gz_disc_host_t *h, const gz_disc_source_t *src)
+{
+    size_t i, n = 0;
+    for (i = 0; i < GZ_DISC_HOST_CONNS; i++)
+        if (h->conns[i].used && conn_waiting(&h->conns[i]) && same_source(&h->conns[i].src, src)) n++;
+    return n;
+}
+
+/* Room for a new connection (M-1, review of #396). Caps: free Tor
+ * connections hold at most 32 places together, a clearnet address group at
+ * most 4. A newcomer takes, in order: a free place; the place of a
+ * connection with nothing waiting (seen longest ago); for a resource
+ * connection, the place of one without a resource; else the place of the
+ * newest connection of the source holding the most places, if that source
+ * holds at least two more places than the newcomer's source does now.
+ * Bound: a newcomer whose source holds no place is refused only while the
+ * 64 places are held by 64 different sources, one each, and free Tor keys
+ * are one source; so a stranger without a resource needs 64 address groups
+ * (IPv4 /16, IPv6 /32) to refuse a newcomer of a group not yet in the
+ * table, and free Tor keys alone can never refuse a clearnet newcomer. */
 static gz_disc_host_conn_t *conn_new(gz_disc_host_t *h, const gz_disc_source_t *src)
 {
-    size_t i, tor = 0, group = 0;
+    size_t i, k, mine = places_of(h, src), most = 0;
     gz_disc_host_conn_t *v = NULL;
-    for (i = 0; i < GZ_DISC_HOST_CONNS; i++) {
-        const gz_disc_host_conn_t *c = &h->conns[i];
-        if (!c->used || !conn_waiting(c)) continue;
-        if (c->src.tor && !c->src.resource) tor++;
-        if (!c->src.tor && !src->tor && memcmp(c->src.group, src->group, 16) == 0) group++;
-    }
-    if (!src->resource && src->tor && tor >= GZ_DISC_HOST_CONNS / 2) return NULL;
-    if (!src->resource && !src->tor && group >= 4) return NULL;
+    if (!src->resource && src->tor && mine >= GZ_DISC_HOST_CONNS / 2) return NULL;
+    if (!src->resource && !src->tor && mine >= GZ_DISC_GROUP_PLACES) return NULL;
     for (i = 0; i < GZ_DISC_HOST_CONNS && !v; i++)
         if (!h->conns[i].used) v = &h->conns[i];
     if (!v) {
@@ -605,11 +627,38 @@ static gz_disc_host_conn_t *conn_new(gz_disc_host_t *h, const gz_disc_source_t *
         for (i = 0; i < GZ_DISC_HOST_CONNS; i++)
             if (!h->conns[i].src.resource && (!v || h->conns[i].seen_ms < v->seen_ms)) v = &h->conns[i];
     }
+    if (!v) {
+        /* the source holding the most places; among its connections the newest */
+        for (i = 0; i < GZ_DISC_HOST_CONNS; i++) {
+            k = places_of(h, &h->conns[i].src);
+            if (k > most || (k == most && v && h->conns[i].seen_ms > v->seen_ms)) {
+                most = k;
+                v = &h->conns[i];
+            }
+        }
+        if (most < mine + 2) v = NULL;
+    }
     if (!v) return NULL;
     memset(v, 0, sizeof *v);
     v->used = 1;
     v->src = *src;
     return v;
+}
+
+/* M-1: what a source has waiting, over all its connections: index requests
+ * (listing 0) or listing requests (listing 1). A source's budget counts
+ * these with what it has used, so four connections of one group cannot
+ * queue four budgets. */
+static size_t src_waiting(const gz_disc_host_t *h, const gz_disc_source_t *src, int listing)
+{
+    size_t i, n = 0;
+    for (i = 0; i < GZ_DISC_HOST_CONNS; i++) {
+        const gz_disc_host_conn_t *c = &h->conns[i];
+        if (!c->used || !same_source(&c->src, src)) continue;
+        if (src->tor && !src->resource && memcmp(c->src.conn, src->conn, 33) != 0) continue; /* Tor: per connection */
+        n += listing ? c->n_lst : c->idx_pending;
+    }
+    return n;
 }
 
 static gz_disc_host_group_t *group_get(gz_disc_host_t *h, const uint8_t g[16], uint64_t window, int make)
@@ -673,7 +722,7 @@ gz_disc_err_t gz_disc_host_receive(gz_disc_host_t *h, const gz_disc_source_t *sr
         memcpy(c->src.group, src->group, 16);
         c->seen_ms = now_ms;
         used = used_of(h, c, window, 0, 1);
-        if (c->idx_pending || !used || *used >= GZ_DISC_SRC_INDEX) return GZ_DISC_E_BUDGET;
+        if (c->idx_pending || !used || *used + src_waiting(h, &c->src, 0) >= GZ_DISC_SRC_INDEX) return GZ_DISC_E_BUDGET;
         c->idx_pending = 1;
         c->idx_at_ms = now_ms;
         return GZ_DISC_OK;
@@ -687,7 +736,8 @@ gz_disc_err_t gz_disc_host_receive(gz_disc_host_t *h, const gz_disc_source_t *sr
         memcpy(c->src.group, src->group, 16);
         c->seen_ms = now_ms;
         used = used_of(h, c, window, 1, 1);
-        if (c->n_lst == GZ_DISC_PEND_LISTING || !used || *used + c->n_lst >= GZ_DISC_SRC_LISTING) return GZ_DISC_E_BUDGET;
+        if (c->n_lst == GZ_DISC_PEND_LISTING || !used || *used + src_waiting(h, &c->src, 1) >= GZ_DISC_SRC_LISTING)
+            return GZ_DISC_E_BUDGET;
         for (i = 0; i < c->n_lst; i++)
             if (memcmp(c->lst[i].outer_digest, q.outer_digest, 32) == 0) return GZ_DISC_E_BUDGET;
         memcpy(c->lst[c->n_lst].outer_digest, q.outer_digest, 32);
@@ -846,6 +896,12 @@ static gz_disc_ask_node_t *node_new(gz_disc_asker_t *a, const uint8_t key[33], u
     return v;
 }
 
+void gz_disc_asker_choose(gz_disc_asker_t *a, const uint8_t node[33])
+{
+    gz_disc_ask_node_t *x;
+    if (a && node && (x = node_find(a, node)) != NULL) x->chosen = 1;
+}
+
 void gz_disc_asker_tick(gz_disc_asker_t *a, uint64_t now_ms)
 {
     size_t i, k;
@@ -911,6 +967,37 @@ gz_disc_err_t gz_disc_ask_index(gz_disc_asker_t *a, const uint8_t node[33], uint
     memcpy(x->idx_chain, a->ctx.chain, 32);
     x->last_asked_ms = now_ms;
     x->asked_ever = 1;
+    return GZ_DISC_OK;
+}
+
+gz_disc_err_t gz_disc_ask_index_now(gz_disc_asker_t *a, const uint8_t node[33], uint8_t profiles, uint64_t now_ms,
+                                    uint8_t *out, size_t cap, size_t *len)
+{
+    gz_disc_ask_node_t *x;
+    gz_disc_index_req_t q;
+    gz_disc_err_t e;
+    if (!a || !node || !out || !len) return GZ_DISC_E_ARGUMENT;
+    *len = 0;
+    if (profiles & 0xf8u) return GZ_DISC_E_ARGUMENT;
+    gz_disc_asker_tick(a, now_ms);
+    x = node_find(a, node);
+    if (x && (x->idx_pending || x->quiet_until_ms > now_ms ||
+              (x->person_ever && now_ms - x->person_ms < GZ_DISC_PERSON_MS)))
+        return GZ_DISC_E_RATE;
+    memset(&q, 0, sizeof q);
+    memcpy(q.chain, a->ctx.chain, 32);
+    q.profiles = profiles;
+    q.has_profiles = profiles != 0;
+    if ((e = gz_disc_index_req_build(&q, out, cap, len)) != GZ_DISC_OK) return e;
+    if (!x && !(x = node_new(a, node, now_ms))) {
+        *len = 0;
+        return GZ_DISC_E_RATE;
+    }
+    x->idx_pending = 1;
+    x->idx_at_ms = now_ms;
+    memcpy(x->idx_chain, a->ctx.chain, 32);
+    x->person_ms = now_ms;
+    x->person_ever = 1;
     return GZ_DISC_OK;
 }
 
@@ -1016,7 +1103,9 @@ gz_disc_err_t gz_disc_on_listing(gz_disc_asker_t *a, gz_disc_reader_t *reader, c
     }
     if (hk && memcmp(hk, node, 33) != 0) return GZ_DISC_E_WRONG_HOST;
     if (ans.kind == GZ_DISC_ANS_LISTING)
-        return gz_disc_reader_add_listing(reader, ans.rec, ans.rec_len, GZ_DISC_DIRECT, tip, now);
+        return gz_disc_reader_add_listing(reader, ans.rec, ans.rec_len,
+                                          x->chosen ? (gz_disc_carrier_t)(GZ_DISC_DIRECT | GZ_DISC_CHOSEN) : GZ_DISC_DIRECT,
+                                          tip, now);
     if (ans.kind == GZ_DISC_ANS_WITHDRAWN) return gz_disc_reader_add_withdrawal(reader, ans.rec, ans.rec_len, tip);
     return GZ_DISC_OK;
 }

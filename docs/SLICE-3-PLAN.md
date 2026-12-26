@@ -293,6 +293,20 @@ Done when a program test (a host program and a member program on regtest) shows 
 
 [MILESTONE-ONLY] MT-72, The host's answer to a close request is a pure core not yet run by the host program. Here: H-4 is built in `core/exit/exit_force.c` and driven only by the regtest driver; the host program stops the channel on `close_request` but neither saves the request nor forces, so the member is paid by its own exit or the payouts at E; allowed only while the zero-balance gate keeps every member at or below `UNPROTECTED_MAX`. Real 1.0: the host program routes every authenticated `close_request` into `gz_xf_request`, saves `force_plan` before forcing, carries it over every rebuild, and runs H-4 on H-1's engine (section 7.1's four rules), and with the cooperative answer (c1) beside it. Designed: `docs/SLICE-3-PLAN.md` 7.1; `spec/exit.md` 7.4.
 
+### 7.2 The member program's wiring of the request (added by S3-3)
+
+S3-3 built the member's request as the pure core `core/exit/exit_request.c` (`gz_xq_ask`, `gz_xq_send`, `gz_xq_answer_due`, `gz_xq_unanswered`, `gz_xq_spent`, the two closing entries `gz_xq_encode`), driven only by the regtest driver `tests/regtest/force_regtest.c` (`member`) and `tests/regtest/request_regtest.py`. Today the member program sends no `close_request` through it. The wiring, built with S3-4 and SAFE, MUST:
+
+1. **Save before answering or sending.** On `GZ_XQ_ASK_SAVE`, write `request_saved` in `channel_status` and check that the save succeeded before the local API answers "accepted"; on a failed save, `gz_xq_abandon` and report a failure (the channel works again). On `GZ_XQ_SEND_SAVE_FIRST`, write `request_delivered` and check it before the bytes leave; on a failed save, reload the last saved entries and send nothing.
+2. **Live means established and authenticated.** Pass `live` = 1 only for a connection to the host that is established and authenticated (its transport handshake done), so T_sent is never saved for a send that could not reach the host.
+3. **Freeze from the first call.** While `gz_xq_may_update` is 0 the channel adds and accepts no payment and signs nothing; while `GZ_XQ_ASK_WAIT` lasts, call again with the seconds waited, never more than `PREFREEZE_S` in all.
+4. **Every date from the saved entries and the chain view.** `close_ask_by` from the member's own `host_force_by(m)` (design 2, `gz_xf_dates` with its exit_plan's constants), `close_answer_due` and the offer from the saved entries, `inside` and the payout that applies from the chain view and `payouts_held`, never from a host message.
+5. **Classify every spend through the core.** `secret_held` from the member's own penalty record, `cosigned` only for the txid of a host commitment it co-signed and has not revoked, and the want amounts from the co-signed bytes.
+
+Done when a program test (a host program and a member program on regtest) shows S3-T4's two branches, S3-T4b and S3-T7's kill points through the local API, with the amounts of `tests/regtest/request_regtest.py`.
+
+[MILESTONE-ONLY] MT-82, The member's close request not yet run by the member program. Here: the request is built in `core/exit/exit_request.c` and driven only by the regtest driver; the member program sends no `close_request` through it and keeps no closing entries in `channel_status`; allowed only while the zero-balance gate keeps every member at or below `UNPROTECTED_MAX`. Real 1.0: the member program routes the person's request, every send, every `close_check` answer and every spend of the channel output through the core and saves the two closing entries before it answers or sends (section 7.2's five rules). Designed: `docs/SLICE-3-PLAN.md` 7.2; `spec/exit.md` 6.1.
+
 ## 8. Owner decisions
 
 ### OD-33 (register row 159): the held set after an old host-kept backup
