@@ -28,7 +28,7 @@ typedef struct {
     /* the servers' base URLs, by index (the server field); kept by the caller */
     const char *const *bases;
     size_t n_bases;
-    uint64_t calls; /* the call number this transport last gave (atomic); numbered per kind of client, run-wide */
+    uint64_t *calls; /* its kind of client's call counter (atomic): one numbering per kind for the whole run */
 } gzpc_http_t;
 void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *out);
 /* The servers this transport is used for: a request's server is the index

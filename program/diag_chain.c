@@ -182,9 +182,10 @@ static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *
     gz_http_result r;
     if (!gzd_on() && atomic_load_explicit(&early_sealed, memory_order_relaxed)) {
         /* The mode decided off: the request and its call number (every request has
-         * one, so a later record's stays right), no clock read, no record (DG-T6a). */
+         * one, in its kind of client's run-wide numbering below, so a later record's
+         * stays right), no clock read, no record (DG-T6a). */
         GZD_INNER(r = t->inner.request(t->inner.ctx, req, buf, cap, resp));
-        (void)__atomic_add_fetch(&t->calls, 1, __ATOMIC_RELAXED);
+        (void)__atomic_add_fetch(t->calls, 1, __ATOMIC_RELAXED);
         return r;
     }
     uint64_t t0, t1;
@@ -203,8 +204,7 @@ static gz_http_result t_request(void *ctx, const gz_http_request *req, uint8_t *
     /* one numbering per kind of client for the whole run: the chain's clients are several (the worker's, the
      * loop's, the sources' status probes, and new ones after a change of sources, csrc.h), and no two requests
      * of one kind share a number */
-    h.call = __atomic_add_fetch(&CALLS[t->client == GZPC_CLIENT_WALLET], 1, __ATOMIC_RELAXED);
-    __atomic_store_n(&t->calls, h.call, __ATOMIC_RELAXED);
+    h.call = __atomic_add_fetch(t->calls, 1, __ATOMIC_RELAXED);
     for (size_t i = 0; req->url && i < t->n_bases; i++) {
         const char *b = t->bases[i];
         size_t bl = b ? strlen(b) : 0;
@@ -290,7 +290,7 @@ void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *o
     t->client = client;
     t->bases = NULL;
     t->n_bases = 0;
-    t->calls = 0;
+    t->calls = &CALLS[client == GZPC_CLIENT_WALLET];
 #ifdef GZP_DIAG_OUT
     *out = *inner; /* compiled out: the caller gets its own client */
     return;
