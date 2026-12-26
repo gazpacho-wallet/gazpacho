@@ -87,8 +87,10 @@ ch-close-reest-member	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG
 # these lines carry them into the node and are reached through the programs, not by a node unit test. Since fix
 # round 2 tools/mutate-node.py runs each lv-glue-* mutant the unit tests let through against the program test
 # program_close_request (tests/program/close_request.py; its PROGRAM table), so CI's node mutant shards run
-# them: 32 are killed (31 by that test, lv-glue-close-not-on-closing by node_close); two are open, each with
-# its reason in an "untested" line.
+# them. Since the merge after #423 a node unit test reaches part of the glue as well (test_node_lobby,
+# test_breach_view: a member's channel from its journal, the test speaking for the chain). Of the 48 glue mutants
+# 47 are killed (29 by the program test, 17 by node_lobby, lv-glue-close-not-on-closing by node_close) and one
+# cannot be reached (lv-glue-armed-watch: an "equivalent" line with the proof). None is open.
 # lv-glue-pay-stop, killed by program_close_request: program_close_request step 3b (in the pre-freeze the member issues no invoice and sends no payment: not_live) and step 7 are its outcome tests.
 lv-glue-pay-stop	core/node/chanpart.c	    if (gz_lv_frozen(&k->lv)) return "not_live";   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */	    (void)0;
 # lv-glue-load-stopped, killed by program_close_request: program_close_request step 12 (a journal whose closing entries sit beside a running snapshot: the start is refused as corrupt).
@@ -132,8 +134,16 @@ lv-glue-class-current	core/node/chanpart.c	        by = memcmp(ce->txid, k->e.p.
 lv-glue-class-previous	core/node/chanpart.c	        by = memcmp(ce->txid, k->e.p.other_txid, 32) == 0 ? GZ_LV_SP_HOST_CURRENT : GZ_LV_SP_HOST_PREVIOUS;	        by = memcmp(ce->txid, k->e.p.other_txid, 32) == 0 ? GZ_LV_SP_HOST_CURRENT : GZ_LV_SP_OTHER;
 # lv-glue-class-own, killed by program_close_request: program_close_request step 10 (the member's own commitment spending its channel output is named sp=4: no breach, nothing to tell).
 lv-glue-class-own	core/node/chanpart.c	    else if (what == GZ_CHW_CLOSE_OWN) by = GZ_LV_SP_OWN;	    else if (what == GZ_CHW_CLOSE_OWN) by = GZ_LV_SP_OTHER;
-# untested lv-glue-class-payout: OPEN, SURVIVES program_close_request (tools/mutate-node.py runs it): the program test's stand-in channel has no factory, so the exit engine holds no payout that spends its channel output; needs a factory on regtest with a held payout confirmed (the close request's regtest form runs steps 1 to 3 only, and S3-7's runs are not written). The duty's side of a payout is leave.c's (lv-depth-zero, lv-buried-by-tips).
+# lv-glue-class-payout and its fail-open side (rev421c M-2, rev421d M-3): killed by node_lobby, test_breach_view step 7 (a
+# member's channel from its journal, a held payout planted into the exit memory, the test speaking for the chain: the
+# payout held that spends the channel output is named a payout, nothing told, the duty ended at its burial; another
+# transaction, a held payout of another output or of output 1, or nothing held, is unexplained: the person is told
+# and the duty never ends).
 lv-glue-class-payout	core/node/chanpart.c	                by = GZ_LV_SP_PAYOUT;	                by = GZ_LV_SP_OTHER;
+lv-glue-payout-any-txid	core/node/chanpart.c	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&\n                memcmp(x->held.p[j].txid, ce->txid, 32) == 0)	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0)
+lv-glue-payout-any-output	core/node/chanpart.c	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&	            if (x->held.p[j].spent.vout == 0 &&
+lv-glue-payout-any-vout	core/node/chanpart.c	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&	            if (memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&
+lv-glue-payout-not-held	core/node/chanpart.c	    else if (x && x->have_held)\n        for (size_t j = 0; j < x->held.n && j < GZ_XE_MAX_HELD; j++)\n            if (x->held.p[j].spent.vout == 0	    else if (x)\n        for (size_t j = 0; j < x->held.n && j < GZ_XE_MAX_HELD; j++)\n            if (x->held.p[j].spent.vout == 0
 # The merge after #423: the glue of the breach rule (channel.md 10.3b) and chan_spend's field order. Killed by node_lobby,
 # test_breach_view steps 1 to 6 (a member's channel from its journal, the test speaking for the chain).
 lv-glue-breach-held	core/node/chanpart.c	    f->breach_held = (uint8_t)lv_breach_held(k);	    f->breach_held = 0;
@@ -157,7 +167,7 @@ lv-glue-unspent-names	core/node/chanpart.c	            if (k->lv.sp == GZ_LV_SP_
 lv-glue-synced-unspent	core/node/chanpart.c	            (void)gz_lv_spent(&k->lv, &f, GZ_LV_SP_NONE, 0, NULL);                      /* RULE-NODE:LV_SYNCED_UNSPENT */	            (void)f;
 # lv-glue-synced-arms, killed by program_close_request: program_close_request, the start check and every later step (a member whose view answered is armed).
 lv-glue-synced-arms	core/node/chanpart.c	        k->lv_sync = 1;                                                                 /* RULE-NODE:LV_SYNCED_ARMS */	        (void)0;
-# untested lv-glue-armed-watch: OPEN, SURVIVES program_close_request (tools/mutate-node.py runs it): reached only by a member channel whose view answered while its channel output is not in the channel's watch set; the watch is asked for at the opening and at every start and never dropped, so no test (unit, program or regtest) gets there without a fault put into the watch set itself. The answered half of armed is killed (lv-glue-armed-answered, lv-glue-put-off, lv-glue-synced-arms), the file's half by lv-glue-armed-file.
+# equivalent lv-glue-armed-watch: the line is not reachable (rev421c L-1, rev421d L-1, proved from the callers): a member's channel always holds the watch on its channel output once the view has answered. It is the first watch asked at the opening (into an empty set) and at every start (the first of the channel's watches, so the slot cap cannot refuse it), and a slot is freed only by unwatch, which never names the channel output: breach_final skips it, and the other two callers pass the input of one of the penalty file's own penalties (an output of a revoked commitment or of its HTLC transaction). The answered half of armed is killed (lv-glue-armed-answered, lv-glue-put-off, lv-glue-synced-arms), the file's half by lv-glue-armed-file.
 lv-glue-armed-watch	core/node/chanpart.c	    return 0;                                                                           /* RULE-NODE:LV_ARMED_WATCH */	    return 1;
 # lv-glue-armed-file, killed by program_close_request: program_close_request step 3d (a) (the channel's full mark set: armed=0, every credit held back). The mark is set by the test command (CHP_CMD_LEAVE field 22); a file really holding 4,094 revocations is not played through the programs (the file's own states: channel_pfile).
 lv-glue-armed-file	core/node/chanpart.c	    if (!k->file || k->full || k->lost || k->lv_t_unarmed) return 0;	    if (k->lv_t_unarmed) return 0;

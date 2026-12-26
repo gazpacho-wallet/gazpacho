@@ -11881,7 +11881,8 @@ static void test_breach_kept(void)
 }
 
 /* ---- the member's view of a breach follows the breaches answered (the merge of S3-4 with channel.md 10.3b;
- * rev421c M-3, rev421d M-2), and chan_spend's field 10 before field 11. Planted state, no chain node. ---------- */
+ * rev421c M-3, rev421d M-2), chan_spend's field 10 before field 11, and what spent the channel output named a
+ * payout only when it is the payout held (rev421c M-2, rev421d M-3). Planted state, no chain node. ---------- */
 
 static void bv_word(h_t *h, int kind, const uint8_t op[32], const uint8_t *spender)
 {
@@ -12149,6 +12150,73 @@ static void test_breach_view(void)
     /* Kills lv-glue-spender-save-first */
     CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 0 && raw[0] == GZ_LV_SP_NONE && raw[1] == 1 && gz_get_u32(raw + 2) == 0);
     ix_free(&h);
+
+    /* 7. what spent the channel output is a payout only when the exit engine holds a payout that spends this
+     * channel's output and has that txid (7.2 rule 5). The held payout is planted into the exit memory. */
+    {
+        static const struct { int held, vout, other_out, other_txid, payout; const char *kills; } c6[] = {
+            {1, 0, 0, 0, 1, "lv-glue-class-payout"},
+            {1, 0, 0, 1, 0, "lv-glue-payout-any-txid"},      /* another transaction than the payout held */
+            {1, 0, 1, 0, 0, "lv-glue-payout-any-output"},    /* a payout held that spends another output */
+            {1, 1, 0, 0, 0, "lv-glue-payout-any-vout"},      /* ... or output 1 of the channel's transaction */
+            {0, 0, 0, 0, 0, "lv-glue-payout-not-held"},      /* nothing held (the entry's bytes are there) */
+        };
+        for (size_t i = 0; i < sizeof c6 / sizeof c6[0]; i++) {
+            uint8_t A[32], T[32], T2[32], O[32];
+            void *xm = malloc(gz_node_exit_size());
+            gz_xe_t *x;
+            memset(A, 0x41, 32);
+            memset(T, 0x70, 32);
+            memset(T2, 0x71, 32);
+            memset(O, 0x0e, 32);
+            ix_node(&h, 0, 16);
+            h.cfg.exit_mem = xm;
+            h.cfg.exit_mem_size = gz_node_exit_size();
+            ix_open(&h, 1, 0x31, 6, A, NULL, id);
+            bk_s3(&h, 2, id, 0, 0);
+            CHECK(ix_start(&h) == GZ_OK);
+            k = &h.n->chp->ch[0];
+            CHECK(gz_xs_on(h.n) && gz_xs_find(h.n, A) == NULL);
+            h.n->xs_used[0] = 1;
+            x = (gz_xe_t *)h.n->xs_mem;
+            memset(x, 0, sizeof *x);
+            memcpy(x->scope, A, 32);
+            CHECK(gz_xs_find(h.n, A) == x);
+            x->have_held = c6[i].held;
+            x->held.n = 2;
+            memcpy(x->held.p[0].spent.txid, O, 32);          /* a tree payout: not this channel's */
+            memcpy(x->held.p[0].txid, T2, 32);
+            memcpy(x->held.p[1].spent.txid, c6[i].other_out ? O : id, 32);
+            x->held.p[1].spent.vout = (uint32_t)c6[i].vout;
+            memcpy(x->held.p[1].txid, T, 32);
+            CHECK(bk_tip(&h, 1000) == 0);
+            m = bk_spent(&h, id, 0, c6[i].other_txid ? T2 : T, 1);
+            CHECK(!h_said(&h, m, "what=breach") && k->n_breach == 0);   /* not a revoked commitment: nothing answered */
+            bv_view(k, 1000, &v);
+            if (c6[i].payout) {
+                CHECK(k->lv.sp == GZ_LV_SP_PAYOUT);           /* Kills lv-glue-class-payout */
+                CHECK(v.duty_known && v.duty.escalate == 0 && v.duty.breach == 0 && v.duty.penalty_duty == 1);
+                CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 0 && raw[0] == GZ_LV_SP_PAYOUT && memcmp(raw + 6, T, 32) == 0);
+                bk_tip(&h, 1005);
+                bk_spent(&h, id, 0, T, CHP_BURY);
+                bv_view(k, 1005, &v);
+                CHECK(k->lv.sp == GZ_LV_SP_PAYOUT && v.duty_known && v.duty.escalate == 0 && v.duty.penalty_duty == 0);
+            } else {
+                /* Kills lv-glue-payout-any-txid, -any-output, -any-vout, -not-held (c6[i].kills): the person
+                 * is told, and the duty and its date never end, however deep */
+                CHECK(k->lv.sp == GZ_LV_SP_OTHER);
+                if (k->lv.sp != GZ_LV_SP_OTHER) printf("  breach_view: payout case %zu named sp=%u (%s)\n", i, k->lv.sp, c6[i].kills);
+                CHECK(v.duty_known && v.duty.escalate == 1 && v.duty.penalty_duty == 1);
+                bk_tip(&h, 1005);
+                bk_spent(&h, id, 0, c6[i].other_txid ? T2 : T, CHP_BURY);
+                bv_view(k, 1005, &v);
+                CHECK(k->lv.sp == GZ_LV_SP_OTHER && v.duty.escalate == 1 && v.duty.penalty_duty == 1 && v.duty.watch_by != 0);
+            }
+            h.n->xs_used[0] = 0;
+            ix_free(&h);
+            free(xm);
+        }
+    }
 }
 
 int main(int argc, char **argv)
