@@ -282,6 +282,41 @@ static void anchor_refusals(void)
     rm_dir(d);
 }
 
+/* The KDF helper's deadline clock, controlled by the test: the call's first
+ * reading (the one its deadline is computed from) is 0, and every later
+ * reading is kdf_clock_after, so the call waits on a clock that stands just
+ * inside or just past the deadline, however slow the derivation. Only if a
+ * real helper has not answered after 10 minutes of real time does the clock
+ * jump far past any deadline, so a hung helper fails the test instead of
+ * hanging it. */
+static int64_t kdf_clock_after, kdf_clock_real0;
+static int kdf_clock_reads;
+
+static int64_t real_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int64_t stepped_clock(void)
+{
+    if (kdf_clock_reads++ == 0) {
+        kdf_clock_real0 = real_ms();
+        return 0;
+    }
+    if (real_ms() - kdf_clock_real0 > 600000)
+        return kdf_clock_after + 1000000000;
+    return kdf_clock_after;
+}
+
+static void kdf_clock_at(int64_t after)
+{
+    kdf_clock_after = after;
+    kdf_clock_reads = 0;
+    gz_sc_test_set_kdf_clock(stepped_clock);
+}
+
 /* The helper's answer against the passphrase's send (the flaky-test audit:
  * test_files.c's "parameters refused" check read "could not be checked" in CI
  * run 50623651111). A helper that refuses the parameters answers after the
@@ -547,8 +582,29 @@ static void flow(void)
     uint8_t salt[16] = {0}, pk[32];
     gz_sc_kdf_params_t real = {1, 3, 65536, 1};
     int locked = -1;
+    /* The deadline the helper call computes, at its exact value
+     * (docs/notes/storage-crypto.md, 18: 30 s plus 1 ms per 64 KiB pass):
+     * 33,072 ms at the real 64 MiB x 3, and the key file's 256 MiB x 3 and
+     * the 4 GiB x 16 ceiling.
+     * Kills helper_deadline_short and helper_deadline_long. */
+    const int64_t want = 30000 + 3 * 65536 / 64;
+    gz_sc_kdf_params_t keyfile_p = {1, 3, 262144, 1}, top = {1, 16, 4194304, 1};
+    CHECK(gz_sc_test_helper_timeout_ms(&real) == want);
+    CHECK(gz_sc_test_helper_timeout_ms(&keyfile_p) == 30000 + 3 * 262144 / 64);
+    CHECK(gz_sc_test_helper_timeout_ms(&top) == 30000 + (int64_t)16 * 4194304 / 64);
+    /* And the call keeps it, at the boundary, on the controlled clock (not a
+     * loaded runner's pace): with the clock at the deadline the helper is
+     * cut off and the answer is "could not be checked"; 1 ms inside it, the
+     * real derivation's answer is taken however long it really took.
+     * Kills helper_deadline_long (just past) and helper_deadline_short and
+     * helper_deadline_not_used (just inside). */
+    kdf_clock_at(want);
+    CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_HELPER, PWB(PW), salt, &real, pk, &locked), GZ_SC_HELPER_FAILED);
+    CHECK(kdf_clock_reads >= 2); /* the deadline was computed, then read */
+    kdf_clock_at(want - 1);
     /* Kills race_key_without_pw (an "ok" taken without the passphrase sent). */
     CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_HELPER, PWB(PW), salt, &real, pk, &locked), GZ_SC_OK);
+    gz_sc_test_set_kdf_clock(NULL);
     CHECK(locked == 0 || locked == 1);
     uint8_t pk_in[32];
     CHECK_ERR(gz_sc_test_kdf_inprocess(NULL, PWB(PW), salt, &real, pk_in, NULL), GZ_SC_OK);

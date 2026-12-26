@@ -4,6 +4,8 @@
 
 #include "gazpacho/lobby.h"
 #include "gazpacho/tree.h"
+#include "gazpacho/explain.h"
+#include "gazpacho/rules.h"
 #include "../tree/internal.h"   /* core/tree's SHA-256: one copy in the core */
 
 /* A BOLT 1 TLV stream being read: types strictly increasing, BigSize
@@ -27,6 +29,10 @@ void gz_la_tagged(const char *tag, const uint8_t *d, size_t len, uint8_t out[32]
  * carries the kind, the scope and the records (action.h). An envelope
  * shorter than its header is a bug. */
 gz_status_t gz_la_send(gz_action_list_t *o, const gz_link_t *link, const uint8_t *env, size_t n);
+/* The registry row of an `unready` or `leave` reason (member.c), 0 for none. */
+uint16_t gz_lobby_rule_of_reason(uint16_t kind, uint16_t reason);
+/* gz_la_send, naming the registry row that lets the message out (spec/rules.md). */
+gz_status_t gz_la_send_r(gz_action_list_t *o, const gz_link_t *link, const uint8_t *env, size_t n, uint16_t rule);
 gz_status_t gz_la_save(gz_action_list_t *o, const gz_record_t *r, size_t n);
 /* `r` may be a stack record: gz_action_list_add copies the record and its
  * bytes into the list (action.h). */
@@ -69,7 +75,7 @@ gz_status_t gz_lr_save(gz_action_list_t *o, uint32_t type, const gz_lr_t *w);
 
 /* A record read back: its even fields 2 to GZ_LF_MAX by type / 2. A field
  * that is absent has v NULL. */
-#define GZ_LF_MAX 22
+#define GZ_LF_MAX 24
 typedef struct { const uint8_t *v[GZ_LF_MAX / 2 + 1]; size_t n[GZ_LF_MAX / 2 + 1]; } gz_lf_t;
 /* 1 if `p` is a well-formed record whose scope is `scope` (any scope if
  * NULL), with no even field above GZ_LF_MAX; odd fields are skipped. */

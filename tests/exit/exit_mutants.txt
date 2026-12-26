@@ -819,3 +819,48 @@ xso4-occ-agree-one ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (!c-
 xso4-occ-agree-never ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (0) {
 xso4-occ-not-first ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (n_occ >= need) {
 xso4-single-agreed ## exit_solo.c ## if (!reports(s) || ours(st, s->txid) || (c->have && (c->servers & (1u << i)))) continue; ## if (!reports(s) || ours(st, s->txid)) continue;
+# Slice 3, piece S3-3: the member's close request (exit_request.c; exit.md CH-21, 4.4, 6.1, U-4;
+# docs/SLICE-3-PLAN.md S3-R2, S3-R4, S3-T15), killed by test_exit_request.
+s3q-due-cab-minus-1 ## exit_request.c ## uint64_t d = (uint64_t)q->t_sent + k->answer + k->M_lag + k->M_safe; ## uint64_t d = (uint64_t)q->t_sent + k->answer - 1 + k->M_lag + k->M_safe;
+s3q-due-from-t-req ## exit_request.c ## uint64_t d = (uint64_t)q->t_sent + k->answer + k->M_lag + k->M_safe; ## uint64_t d = (uint64_t)q->t_req + k->answer + k->M_lag + k->M_safe;
+s3q-due-no-margin ## exit_request.c ## uint64_t d = (uint64_t)q->t_sent + k->answer + k->M_lag + k->M_safe; ## uint64_t d = (uint64_t)q->t_sent + k->answer;
+s3q-due-before-send ## exit_request.c ## if (!q->saved || !q->delivered) return GZ_XQ_NO_DATE; ## if (!q->saved) return GZ_XQ_NO_DATE;
+s3q-trigger-at-due ## exit_request.c ## if (v->tip <= due) return 0; ## if (v->tip < due) return 0;
+s3q-trigger-not-inside ## exit_request.c ## if (q->ended || !v->inside) return 0; ## if (q->ended) return 0;
+s3q-trigger-after-end ## exit_request.c ## if (q->ended || !v->inside) return 0; ## if (!v->inside) return 0;
+s3q-wait-only-never ## exit_request.c ## int near_e = done >= v->end_height; ## int near_e = 0;
+s3q-wait-only-edge ## exit_request.c ## int near_e = done >= v->end_height; ## int near_e = done > v->end_height;
+s3q-restored-leaves ## exit_request.c ## int restored = q->origin == GZ_XQ_RESTORED; ## int restored = 0;
+s3q-leave-value ## exit_request.c ## o->leave_value = v->balance; ## o->leave_value = v->wait_value;
+s3q-may-answer-lost ## exit_request.c ## o->may_answer = q->resent_late; ## o->may_answer = 0;
+s3q-ask-by-no-lag ## exit_request.c ## *ask_by = host_force_by - k->M_lag; ## *ask_by = host_force_by;
+s3q-ask-late-at-edge ## exit_request.c ## if (in->tip > in->ask_by) return GZ_XQ_ASK_LATE; ## if (in->tip >= in->ask_by) return GZ_XQ_ASK_LATE;
+s3q-ask-late-never ## exit_request.c ## if (in->tip > in->ask_by) return GZ_XQ_ASK_LATE; ## (void)0;
+s3q-ask-no-stake ## exit_request.c ## if (!in->stake) return GZ_XQ_ASK_NO_STAKE; ## (void)0;
+s3q-ask-close-held ## exit_request.c ## if (in->close_held) return GZ_XQ_ASK_CLOSE_HELD; ## (void)0;
+s3q-t-req-moved ## exit_request.c ## if (q->saved) return GZ_XQ_ASK_HELD; ## (void)0;
+s3q-prefreeze-unbounded ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## if (in->in_flight) return GZ_XQ_ASK_WAIT;
+s3q-prefreeze-off ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## (void)0;
+s3q-prefreeze-payments-go-on ## exit_request.c ## q->freezing = 1; ## q->freezing = 0;
+s3q-accepted-before-save ## exit_request.c ## q->saved = 1;\n    q->t_req = in->tip; ## q->saved = 0;\n    q->t_req = in->tip;
+s3q-abandon-keeps ## exit_request.c ## memset(q, 0, sizeof *q); ## (void)q;
+s3q-signs-after-save ## exit_request.c ## return !q->saved && !q->freezing; ## return !q->freezing;
+s3q-close-check-ready ## exit_request.c ## return q && q->saved ? GZ_XQ_CLOSE_NOT_READY : 0u; ## return 0u;
+s3q-t-sent-resaved ## exit_request.c ## if (!q->delivered) {\n        q->delivered = 1; ## if (1) {\n        q->delivered = 1;
+s3q-t-sent-not-live ## exit_request.c ## if (!live) return GZ_XQ_SEND_NOT_LIVE; ## (void)live;
+s3q-resend-after-end ## exit_request.c ## if (!q || !consts_ok(k) || !q->saved || q->ended) return GZ_XQ_SEND_NONE; ## if (!q || !consts_ok(k) || !q->saved) return GZ_XQ_SEND_NONE;
+s3q-late-resend-edge ## exit_request.c ## if ((uint64_t)tip > (uint64_t)q->t_sent + k->M_lag + k->M_safe) q->resent_late = 1; ## if ((uint64_t)tip >= (uint64_t)q->t_sent + k->M_lag + k->M_safe) q->resent_late = 1;
+s3q-answer-not-cosigned ## exit_request.c ## if (!s->cosigned) return 0; ## (void)0;
+s3q-answer-amount ## exit_request.c ## if (s->member_value != s->want_value) return 0; ## (void)0;
+s3q-answer-amount-short ## exit_request.c ## if (s->member_value != s->want_value) return 0; ## if (s->member_value < s->want_value) return 0;
+s3q-answer-script ## exit_request.c ## if (s->want_value && !s->member_script) return 0; ## (void)0;
+s3q-answer-fee ## exit_request.c ## return s->fee == s->want_fee; ## return 1;
+s3q-revoked-answered ## exit_request.c ## if (s->secret_held) return GZ_XQ_END_REVOKED; ## (void)0;
+s3q-restored-strict ## exit_request.c ## if (q->origin == GZ_XQ_RESTORED) return GZ_XQ_END_ANSWERED; ## (void)0;
+s3q-unconfirmed-ends ## exit_request.c ## if (s->confs < 1) { ## if (0) {
+s3q-wrong-answer-open ## exit_request.c ## return GZ_XQ_END_REFUSED; ## return GZ_XQ_END_OPEN;
+s3q-first-not-kept ## exit_request.c ## if (q->ended) return (gz_xq_end_t)q->end; ## (void)0;
+s3q-other-answered ## exit_request.c ## default: return GZ_XQ_END_UNEXPLAINED; ## default: return GZ_XQ_END_ANSWERED;
+s3q-decode-delivered-alone ## exit_request.c ## if (gz_rec_find(s, 2, &v) != 1 || v.len != 6 || v.data[0] != GZ_XQ_REASON_SAVED || v.data[1] > GZ_XQ_FAILED)\n        return 0; ## if (gz_rec_find(s, 2, &v) != 1 || v.len != 6 || v.data[0] != GZ_XQ_REASON_SAVED || v.data[1] > GZ_XQ_FAILED)\n        return gz_rec_find(s, 4, &v) == 1;
+s3q-decode-reason ## exit_request.c ## if (v.len != 5 || v.data[0] != GZ_XQ_REASON_DELIVERED) return 0; ## if (v.len != 5) return 0;
+s3q-decode-even-field ## exit_request.c ## if (type != 2 && type != 4 && !(type & 1u)) return 0; ## (void)0;

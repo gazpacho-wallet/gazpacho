@@ -114,7 +114,8 @@ permissions:
   contents: read
 
 # One deep-checks run at a time, in the order they were made, none cancelled
-# (since 2026-12-15, ci-flow). Before, three groups (nightly, dispatch, smoke)
+# but a pull request's superseded smoke set (since 2026-12-15, ci-flow; the
+# exception since 2026-12-24, below). Before, three groups (nightly, dispatch, smoke)
 # could run side by side, up to 6 runners, while the merge queue waited for
 # runners; and GitHub keeps only one waiting run per concurrency group, so a
 # dispatch made while another waited replaced it (13 of 53 dispatches from
@@ -138,7 +139,13 @@ concurrency:
   group: >-
     deep-checks-${{ github.event_name == 'pull_request'
     && format('smoke-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: false
+  # A newer push to the same pull request cancels its smoke set in progress
+  # (5 of the 40 smoke sets to 2026-12-24 ran to the end after a newer push:
+  # 963 runner-minutes). Only a pull request's own group: a nightly or
+  # dispatched run has a group of its own (its run id) and is never
+  # cancelled, and this workflow has no merge_group trigger. ci.yml already
+  # cancels a superseded pull_request run the same way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every third-party action is pinned to a full commit SHA; the comment names
 # the release. Update both together (docs/notes/ci.md).
@@ -1156,6 +1163,61 @@ jobs:
         with:
           name: diag-overhead
           path: report
+          retention-days: 90
+          if-no-files-found: warn
+
+  # DG-T6a's wall clock (spec/diagnostics.md 10.4 rule 1; D-chat-38): the mode
+  # OFF against the trace compiled out, the two builds at the same time per
+  # round, through eight placement pairs (the offset between their shared code
+  # moved through seven values, the larger pad on each side alike). Not a
+  # merge gate since 2026-12-25: three versions of it failed on code placement,
+  # a bias of several per cent larger than the 1 % it tested; the merge gate is
+  # the exact instruction count (program_diag_off_icount) with the guard and
+  # the machine-code check. This is its report: per placement pair and
+  # quantity the median excess, the spread across pairs, the median and the
+  # sign test's bound, as the job summary and the artifact diag-off-wallclock.
+  # The job fails only on a gross effect: both step quantities above +5 % at
+  # every placement pair (a slowdown no placement explains, such as a cache or
+  # branch effect that adds no instructions).
+  diag-off-wallclock:
+    name: diag OFF wall clock (DG-T6a, report)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && needs.plan.outputs.suite == 'all')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Is the report on this ref?
+        id: has
+        run: |
+          if grep -q -- 'timing=report' tests/program/diag_off_cost.py 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::DG-T6a's wall-clock report is not on this ref; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Install dependencies
+        if: steps.has.outputs.run == 'true'
+        run: >
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+      - name: Build (Release, gcc, the two test programs at their placements)
+        if: steps.has.outputs.run == 'true'
+        timeout-minutes: 45
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGZ_DIAG_COMPILED_OUT_VARIANT=ON
+          cmake --build build -j
+      - name: The wall clock (report; fails only on a gross effect)
+        if: steps.has.outputs.run == 'true'
+        run: ctest --test-dir build -R '^program_diag_off_cost_wallclock$' --output-on-failure --no-tests=error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.has.outputs.run == 'true'
+        with:
+          name: diag-off-wallclock
+          path: |
+            build/program/diag_off_cost_wallclock/diag_off_cost_report.json
+            build/program/diag_off_cost_wallclock/diag_off_cost_report.md
+            build/program/diag_off_cost_wallclock/logs
           retention-days: 90
           if-no-files-found: warn
 

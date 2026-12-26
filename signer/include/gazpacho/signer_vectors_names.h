@@ -61,5 +61,6 @@
 #define gz_sg_ch_rollback gz_sgv_ch_rollback
 #define gz_sg_ch_penalties gz_sgv_ch_penalties
 #define gz_sg_ch_claims gz_sgv_ch_claims
+#define gz_sg_ax_admit gz_sgv_ax_admit
 #define gz_sg_ch_sign_own gz_sgv_ch_sign_own
 #endif

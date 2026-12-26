@@ -201,6 +201,56 @@ bool gz_el_parse_header_note(const char *s, const gz_json_tok *toks, size_t at, 
   return has_h && has_hex;
 }
 
+gz_el_list_result gz_el_parse_headers(const char *s, const gz_json_tok *toks, size_t at,
+                                      uint8_t (*out)[GZ_HEADER_LEN], size_t cap, size_t *count) {
+  const gz_json_tok *o = &toks[at];
+  if (!tok_is(o, GZ_JSON_OBJECT)) return GZ_EL_LIST_MALFORMED;
+  bool has_count = false, has_max = false;
+  size_t i = at + 1, hex = 0, list = 0;
+  uint32_t n = 0, max = 0;
+  for (uint32_t m = 0; m < o->size; m++) {
+    const gz_json_tok *key = &toks[i], *val = &toks[i + 1];
+    if (gz_json_str_eq(s, key, "count") && !has_count) {
+      if (!tok_u32(s, val, GZ_EL_HEADERS_MAX, &n)) return GZ_EL_LIST_MALFORMED;
+      has_count = true;
+    } else if (gz_json_str_eq(s, key, "max") && !has_max) {
+      if (!tok_u32(s, val, GZ_EL_HEADERS_MAX, &max)) return GZ_EL_LIST_MALFORMED;
+      has_max = true;
+    } else if (gz_json_str_eq(s, key, "hex") && hex == 0 && list == 0) {
+      if (!tok_is(val, GZ_JSON_STRING)) return GZ_EL_LIST_MALFORMED;
+      hex = i + 1;
+    } else if (gz_json_str_eq(s, key, "headers") && hex == 0 && list == 0) {
+      if (!tok_is(val, GZ_JSON_ARRAY)) return GZ_EL_LIST_MALFORMED;
+      list = i + 1;
+    } else {
+      return GZ_EL_LIST_MALFORMED;
+    }
+    i = val->next;
+  }
+  if (!has_count || !has_max || (hex == 0 && list == 0)) return GZ_EL_LIST_MALFORMED;
+  if (n > cap) return GZ_EL_LIST_TOO_MANY;
+  if (hex != 0) {
+    /* protocol 1.4: the headers one after another in one string */
+    const gz_json_tok *t = &toks[hex];
+    size_t got;
+    if (tok_len(t) != (size_t)n * 2 * GZ_HEADER_LEN) return GZ_EL_LIST_MALFORMED;
+    if (n > 0 && (!gz_hex_decode(s + t->start, tok_len(t), (uint8_t *)out, (size_t)n * GZ_HEADER_LEN, &got) ||
+                  got != (size_t)n * GZ_HEADER_LEN))
+      return GZ_EL_LIST_MALFORMED;
+  } else {
+    /* protocol 1.6: a list of headers */
+    const gz_json_tok *a = &toks[list];
+    if (a->size != n) return GZ_EL_LIST_MALFORMED;
+    size_t j = list + 1;
+    for (uint32_t k = 0; k < n; k++) {
+      if (!gz_el_parse_header_hex(s, &toks[j], out[k])) return GZ_EL_LIST_MALFORMED;
+      j = toks[j].next;
+    }
+  }
+  *count = n;
+  return GZ_EL_LIST_OK;
+}
+
 bool gz_el_parse_header_params(const char *s, const gz_json_tok *toks, size_t at, uint32_t *height,
                                uint8_t header[GZ_HEADER_LEN]) {
   if (!tok_is(&toks[at], GZ_JSON_ARRAY) || toks[at].size != 1) return false;

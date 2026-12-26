@@ -52,8 +52,12 @@ void gzpc_watch(int op, const uint8_t txid[32], int is_outpoint, uint32_t vout, 
  * together); 0 when they are not a transaction. */
 void gzpc_broadcast(const uint8_t *txid, const uint8_t *child_txid, size_t size, uint64_t vsize, int outcome);
 /* The virtual size of a serialized transaction, with or without witness
- * data, or 0 if the bytes do not parse; every read is bounds-checked. */
+ * data, or 0 if the bytes do not parse; every read is bounds-checked. 0 with
+ * the mode off: the broadcast's caller computes it for the hook. */
 uint64_t gzpc_vsize(const uint8_t *tx, size_t len);
+/* The parse itself, whatever the mode (gzpc_vsize answers 0 with the mode
+ * off, DG-T6a). */
+uint64_t gzpc_tx_vsize(const uint8_t *tx, size_t len);
 /* chain.tip: the best block the chain view holds and what its servers are
  * worth (state); written at the start, at each new tip and at each change of
  * state. chain.reorg: blocks left the best chain; from the tip held before

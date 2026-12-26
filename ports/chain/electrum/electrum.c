@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <openssl/bn.h>
+
 #include "../esplora_parse.h" /* gz_es_reason_is_already_known: the same phrases */
 #include "../watch.h"         /* gz_watch_tx_input */
 #include "electrum_parse.h"
@@ -28,6 +30,8 @@
 #define EL_VCACHE 128u        /* confirmations whose Merkle branch was checked */
 #define EL_HCACHE 16u         /* headers kept within one call */
 #define EL_PARAMS_MAX 256u
+#define EL_DCACHE 16u         /* blocks whose tree depth the coinbase pinned */
+#define EL_HEADER_HEX (2u * GZ_HEADER_LEN)
 /* The JSON-RPC code for "no such method". */
 #define EL_METHOD_NOT_FOUND (-32601)
 
@@ -43,6 +47,27 @@ typedef struct el_hc {
   uint8_t header[GZ_HEADER_LEN];
   uint8_t hash[GZ_HASH_LEN];
 } el_hc;
+
+/* A block whose tree depth was pinned by its coinbase: a real coinbase
+ * transaction at position 0 whose branch reaches the block's root. Every
+ * transaction of a block sits at that depth, so a branch of another depth
+ * is refused: a shorter one could only start from an inner node. */
+typedef struct el_dc {
+  uint8_t block[GZ_HASH_LEN];
+  uint8_t coinbase[GZ_HASH_LEN];
+  uint32_t depth;
+  bool used;
+} el_dc;
+
+/* The held header chain: the hash and the bits of each height from `base`,
+ * linked from the checkpoint at `anchor` (never replaced) through headers
+ * that each met their proof of work. */
+typedef struct el_chain {
+  uint32_t base, anchor;
+  size_t n, cap;
+  uint8_t (*hash)[GZ_HASH_LEN];
+  uint32_t *bits;
+} el_chain;
 
 typedef struct el_vc {
   uint8_t txid[GZ_HASH_LEN];
@@ -69,10 +94,18 @@ typedef struct electrum {
   bool maybe_acted; /* the last request's bytes may have reached the server */
   el_sub *subs;
   size_t nsubs;
-  el_sub spare; /* a script answered while the table is full: not kept */
+  uint64_t polled; /* asks answered by polling: the table was full */
   uint32_t notified_height;
   el_vc vc[EL_VCACHE];
   size_t vc_next;
+  el_dc dc[EL_DCACHE];
+  size_t dc_next;
+  el_chain chain;
+  bool in_connect; /* the handshake's requests: no retries, no nested connect */
+  uint8_t (*hbuf)[GZ_HEADER_LEN]; /* one blockchain.block.headers reply */
+  size_t hchunk;                  /* headers asked for at once */
+  bool cert_refused, cert_seen_known;
+  uint8_t cert_seen[GZ_HASH_LEN];
   /* within one call */
   bool has_tip;
   gz_chain_tip tip;
@@ -246,15 +279,43 @@ static gz_chain_result el_roundtrip(electrum *el, const char *method, const char
 }
 
 static gz_chain_result el_subscribe_one(electrum *el, el_sub *s);
+static gz_chain_result el_chain_sync(electrum *el, uint32_t height, const uint8_t tip[GZ_HEADER_LEN]);
+static gz_chain_result el_genesis_check(electrum *el);
 
-/* Connects, negotiates the version and renews the subscriptions. */
-static gz_chain_result el_connect(electrum *el) {
+/*
+ * Connects, negotiates the version, holds the server to the network's
+ * genesis block and its tip to the held header chain, and only then renews
+ * the subscriptions: no script of the wallet is sent to a server before its
+ * chain checks out.
+ */
+static gz_chain_result el_connect_steps(electrum *el) {
   gz_el_msg m;
   const char *line;
   void *conn = NULL;
-  gz_stream_result sr =
-      el->net.open(el->net.ctx, el->host, el->cfg.port, el->cfg.tls, el->cfg.timeout_ms, &conn);
+  gz_stream_target to;
+  memset(&to, 0, sizeof to);
+  to.host = el->host;
+  to.port = el->cfg.port;
+  to.tls = el->cfg.tls;
+  to.pinned = el->cfg.cert_pinned;
+  memcpy(to.pin, el->cfg.cert_pin, GZ_HASH_LEN);
+  uint8_t seen[GZ_HASH_LEN];
+  bool seen_ok = false;
+  memset(seen, 0, sizeof seen);
+  gz_stream_result sr = el->net.open(el->net.ctx, &to, el->cfg.timeout_ms, &conn, seen, &seen_ok);
+  if (sr == GZ_STREAM_E_CERT) {
+    /* refused before anything was sent; retrying cannot change it */
+    el->cert_refused = true;
+    el->cert_seen_known = seen_ok;
+    memcpy(el->cert_seen, seen, GZ_HASH_LEN);
+    return GZ_CHAIN_BAD_PROOF;
+  }
   if (sr != GZ_STREAM_OK) return GZ_CHAIN_UNREACHABLE;
+  /* the key of an accepted TLS server is kept too, for the person to pin
+   * on first use (D-electrum2-3) */
+  el->cert_refused = false;
+  el->cert_seen_known = to.tls && seen_ok; /* Kills el2-cert-seen-ok. */
+  memcpy(el->cert_seen, seen, GZ_HASH_LEN);
   el->conn = conn;
   el->rx_len = 0;
   el->consumed = 0;
@@ -271,6 +332,8 @@ static gz_chain_result el_connect(electrum *el) {
     return m.kind == GZ_EL_ERROR ? GZ_CHAIN_REJECTED : GZ_CHAIN_MALFORMED;
   }
   el->minor = minor;
+  r = el_genesis_check(el);
+  if (r != GZ_CHAIN_OK) return r;
   /* the tip subscription: its notifications are hints, read on the way */
   r = el_roundtrip(el, "blockchain.headers.subscribe", "[]", 2, EL_CAP_SMALL, &m, &line);
   if (r != GZ_CHAIN_OK) return r;
@@ -281,11 +344,22 @@ static gz_chain_result el_connect(electrum *el) {
     return GZ_CHAIN_MALFORMED;
   }
   el->notified_height = h;
+  if (gz_header_check_pow(header, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;
+  r = el_chain_sync(el, h, header);
+  if (r != GZ_CHAIN_OK) return r;
   for (size_t i = 0; i < el->nsubs; i++) {
     r = el_subscribe_one(el, &el->subs[i]);
     if (r != GZ_CHAIN_OK) return r;
   }
   return GZ_CHAIN_OK;
+}
+
+static gz_chain_result el_connect(electrum *el) {
+  el->in_connect = true;
+  gz_chain_result r = el_connect_steps(el);
+  el->in_connect = false;
+  if (r != GZ_CHAIN_OK) el_drop(el);
+  return r;
 }
 
 /*
@@ -298,6 +372,7 @@ static gz_chain_result el_call(electrum *el, const char *method, const char *par
                                size_t params_len, size_t cap, bool repeatable, gz_el_msg *m,
                                const char **line) {
   gz_chain_result r = GZ_CHAIN_UNREACHABLE;
+  if (el->in_connect) return el_roundtrip(el, method, params, params_len, cap, m, line);
   for (uint32_t attempt = 0; attempt < el->cfg.max_attempts; attempt++) {
     if (attempt > 0) {
       uint64_t wait = (uint64_t)el->cfg.backoff_ms << (attempt - 1 > 16 ? 16 : attempt - 1);
@@ -346,7 +421,10 @@ static gz_chain_result el_subscribe_one(electrum *el, el_sub *s) {
 }
 
 /* Subscribes to a script the port watches (once; renewed on reconnection),
- * then asks for its status again, so *sub holds the server's status now. */
+ * then asks for its status again, so *sub holds the server's status now.
+ * With the table full, a script not in it is not subscribed at all (*sub is
+ * NULL): the caller polls it, and the server never sends a notification for
+ * it. */
 static gz_chain_result el_watch(electrum *el, const uint8_t sh[GZ_HASH_LEN], el_sub **sub) {
   char params[EL_PARAMS_MAX];
   gz_el_msg m;
@@ -354,13 +432,8 @@ static gz_chain_result el_watch(electrum *el, const uint8_t sh[GZ_HASH_LEN], el_
   uint8_t status[GZ_HASH_LEN];
   bool has;
   el_sub *s = find_sub(el, sh);
-  bool fresh = s == NULL;
-  el_sub scratch;
-  if (fresh) {
-    memset(&scratch, 0, sizeof scratch);
-    memcpy(scratch.sh, sh, GZ_HASH_LEN);
-    s = &scratch;
-  }
+  *sub = NULL;
+  if (s == NULL && el->nsubs >= el->cfg.max_subscriptions) return GZ_CHAIN_OK;
   params_hash(params, sizeof params, sh);
   gz_chain_result r = el_call(el, "blockchain.scripthash.subscribe", params, strlen(params),
                               EL_CAP_SMALL, true, &m, &line);
@@ -369,19 +442,14 @@ static gz_chain_result el_watch(electrum *el, const uint8_t sh[GZ_HASH_LEN], el_
     el_drop(el);
     return m.kind == GZ_EL_ERROR ? GZ_CHAIN_REJECTED : GZ_CHAIN_MALFORMED;
   }
-  if (fresh) {
-    if (el->nsubs < el->cfg.max_subscriptions) {
-      s = &el->subs[el->nsubs++];
-      *s = scratch;
-      s->has_status = has;
-      memcpy(s->status, status, GZ_HASH_LEN);
-    } else {
-      /* the table is full: this one is answered but not kept */
-      scratch.has_status = has;
-      memcpy(scratch.status, status, GZ_HASH_LEN);
-      el->spare = scratch;
-      s = &el->spare;
-    }
+  if (s == NULL) {
+    /* kept from now on; a reconnection in the call above renewed only the
+     * others, and this one was just subscribed on the new connection */
+    s = &el->subs[el->nsubs++];
+    memset(s, 0, sizeof *s);
+    memcpy(s->sh, sh, GZ_HASH_LEN);
+    s->has_status = has;
+    memcpy(s->status, status, GZ_HASH_LEN);
   } else {
     sub_status(s, has, status);
   }
@@ -389,13 +457,281 @@ static gz_chain_result el_watch(electrum *el, const uint8_t sh[GZ_HASH_LEN], el_
   return GZ_CHAIN_OK;
 }
 
-/* A header by height, checked: 80 bytes of lowercase hex, proof of work
- * within the network's limit and meeting its own target. */
-static gz_chain_result el_header(electrum *el, uint32_t height, uint8_t header[GZ_HEADER_LEN],
-                                 uint8_t hash[GZ_HASH_LEN]) {
+/* ---- the held header chain ------------------------------------------------- */
+
+static uint32_t chain_top(const el_chain *c) { return c->base + (uint32_t)c->n - 1u; }
+
+static bool chain_reserve(el_chain *c, size_t n) {
+  if (n <= c->cap) return true;
+  if (n > GZ_ELECTRUM_MAX_HELD_HEADERS) return false;
+  size_t cap = c->cap < 64 ? 64 : c->cap;
+  while (cap < n) cap *= 2;
+  if (cap > GZ_ELECTRUM_MAX_HELD_HEADERS) cap = GZ_ELECTRUM_MAX_HELD_HEADERS;
+  uint8_t(*h)[GZ_HASH_LEN] = realloc(c->hash, cap * sizeof *c->hash);
+  if (h == NULL) return false;
+  c->hash = h;
+  uint32_t *b = realloc(c->bits, cap * sizeof *c->bits);
+  if (b == NULL) return false;
+  c->bits = b;
+  c->cap = cap;
+  return true;
+}
+
+static uint32_t header_bits(const uint8_t header[GZ_HEADER_LEN]) {
+  return (uint32_t)header[72] | (uint32_t)header[73] << 8 | (uint32_t)header[74] << 16 |
+         (uint32_t)header[75] << 24;
+}
+
+/* sum += the work of a header with these bits: 2^256 / (target + 1). */
+static bool add_work(BIGNUM *sum, uint32_t bits, BN_CTX *bc) {
+  uint8_t t[GZ_HASH_LEN];
+  if (!gz_bits_to_target(bits, t)) return false;
+  BIGNUM *target = BN_bin2bn(t, GZ_HASH_LEN, NULL), *num = BN_new(), *w = BN_new();
+  bool ok = target != NULL && num != NULL && w != NULL && BN_add_word(target, 1) == 1 &&
+            BN_set_bit(num, 256) == 1 && BN_div(w, NULL, num, target, bc) == 1 &&
+            BN_add(sum, sum, w) == 1;
+  BN_free(target);
+  BN_free(num);
+  BN_free(w);
+  return ok;
+}
+
+/*
+ * Up to `count` headers from `start` (blockchain.block.headers) into
+ * el->hbuf, each meeting its proof of work. *got may be below count only
+ * where the server's chain ends; a reply longer than asked is malformed.
+ */
+static gz_chain_result el_fetch_headers(electrum *el, uint32_t start, uint32_t count, size_t *got) {
   char params[EL_PARAMS_MAX];
   gz_el_msg m;
   const char *line;
+  if (count == 0 || count > el->hchunk) return GZ_CHAIN_INVALID_ARG;
+  snprintf(params, sizeof params, "[%lu,%lu]", (unsigned long)start, (unsigned long)count);
+  gz_chain_result r = el_call(el, "blockchain.block.headers", params, strlen(params),
+                              (size_t)count * (EL_HEADER_HEX + 3u) + EL_CAP_SMALL, true, &m, &line);
+  if (r != GZ_CHAIN_OK) return r;
+  if (m.kind == GZ_EL_ERROR) return GZ_CHAIN_NOT_FOUND;
+  switch (gz_el_parse_headers(line, el->toks, m.value, el->hbuf, count, got)) {
+    case GZ_EL_LIST_OK: break;
+    case GZ_EL_LIST_TOO_MANY:
+    case GZ_EL_LIST_MALFORMED: el_drop(el); return GZ_CHAIN_MALFORMED;
+  }
+  for (size_t i = 0; i < *got; i++)
+    if (gz_header_check_pow(el->hbuf[i], el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;
+  return GZ_CHAIN_OK;
+}
+
+/* One header by height (blockchain.block.header), 80 bytes of hex, its
+ * proof of work checked. Not yet held to the chain. */
+static gz_chain_result el_fetch_header(electrum *el, uint32_t height, uint8_t out[GZ_HEADER_LEN]) {
+  char params[EL_PARAMS_MAX];
+  gz_el_msg m;
+  const char *line;
+  snprintf(params, sizeof params, "[%lu]", (unsigned long)height);
+  gz_chain_result r =
+      el_call(el, "blockchain.block.header", params, strlen(params), EL_CAP_SMALL, true, &m, &line);
+  if (r != GZ_CHAIN_OK) return r;
+  if (m.kind == GZ_EL_ERROR) return GZ_CHAIN_NOT_FOUND;
+  if (!gz_el_parse_header_hex(line, &el->toks[m.value], out)) {
+    el_drop(el);
+    return GZ_CHAIN_MALFORMED;
+  }
+  if (gz_header_check_pow(out, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;
+  return GZ_CHAIN_OK;
+}
+
+/* The server's block 0 must be the network's genesis block; nothing else it
+ * says is used otherwise. */
+static gz_chain_result el_genesis_check(electrum *el) {
+  uint8_t header[GZ_HEADER_LEN], hash[GZ_HASH_LEN], want[GZ_HASH_LEN];
+  gz_chain_result r = el_fetch_header(el, 0, header);
+  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* every chain has a block 0 */
+  if (r == GZ_CHAIN_BAD_PROOF) return GZ_CHAIN_WRONG_NETWORK; /* too easy for this network */
+  if (r != GZ_CHAIN_OK) return r;
+  gz_header_hash(header, hash);
+  if (!gz_network_genesis(el->cfg.network, want) || memcmp(hash, want, GZ_HASH_LEN) != 0)
+    return GZ_CHAIN_WRONG_NETWORK;
+  return GZ_CHAIN_OK;
+}
+
+/*
+ * The server's headers from+1 .. to, fetched in chunks into fresh arrays;
+ * the first must link to `prev` (the hash held at `from`), each to the one
+ * before, each meeting its proof of work, and the last must be `tip_hash`.
+ */
+static gz_chain_result el_fetch_branch(electrum *el, uint32_t from, uint32_t to,
+                                       const uint8_t prev[GZ_HASH_LEN],
+                                       const uint8_t tip_hash[GZ_HASH_LEN],
+                                       uint8_t (**hash_out)[GZ_HASH_LEN], uint32_t **bits_out) {
+  size_t n = to - from;
+  uint8_t(*hash)[GZ_HASH_LEN] = malloc(n * sizeof *hash);
+  uint32_t *bits = malloc(n * sizeof *bits);
+  gz_chain_result r = GZ_CHAIN_OK;
+  if (hash == NULL || bits == NULL) r = GZ_CHAIN_NO_MEMORY;
+  uint8_t last[GZ_HASH_LEN];
+  memcpy(last, prev, GZ_HASH_LEN);
+  for (size_t done = 0; r == GZ_CHAIN_OK && done < n;) {
+    size_t want = n - done < el->hchunk ? n - done : el->hchunk, got = 0;
+    r = el_fetch_headers(el, from + 1u + (uint32_t)done, (uint32_t)want, &got);
+    if (r == GZ_CHAIN_NOT_FOUND || (r == GZ_CHAIN_OK && got != want)) r = GZ_CHAIN_MALFORMED;
+    for (size_t i = 0; r == GZ_CHAIN_OK && i < got; i++) {
+      if (memcmp(el->hbuf[i] + 4, last, GZ_HASH_LEN) != 0) {
+        r = GZ_CHAIN_BAD_PROOF; /* does not link */
+        break;
+      }
+      gz_header_hash(el->hbuf[i], last);
+      memcpy(hash[done + i], last, GZ_HASH_LEN);
+      bits[done + i] = header_bits(el->hbuf[i]);
+    }
+    done += got;
+  }
+  if (r == GZ_CHAIN_OK && memcmp(last, tip_hash, GZ_HASH_LEN) != 0) r = GZ_CHAIN_BAD_PROOF;
+  if (r != GZ_CHAIN_OK) {
+    free(hash);
+    free(bits);
+    return r;
+  }
+  *hash_out = hash;
+  *bits_out = bits;
+  return GZ_CHAIN_OK;
+}
+
+/* The highest height in [anchor, top] where the server's header is the one
+ * held, searched downwards a chunk at a time. */
+static gz_chain_result el_find_fork(electrum *el, uint32_t top, uint32_t *fork) {
+  el_chain *c = &el->chain;
+  uint32_t hi = top;
+  for (;;) {
+    uint32_t lo = hi - c->anchor + 1u > el->hchunk ? hi - (uint32_t)el->hchunk + 1u : c->anchor;
+    size_t got = 0;
+    gz_chain_result r = el_fetch_headers(el, lo, hi - lo + 1u, &got);
+    if (r == GZ_CHAIN_NOT_FOUND || (r == GZ_CHAIN_OK && got != hi - lo + 1u)) return GZ_CHAIN_MALFORMED;
+    if (r != GZ_CHAIN_OK) return r;
+    for (size_t i = got; i-- > 0;) {
+      uint8_t h[GZ_HASH_LEN];
+      gz_header_hash(el->hbuf[i], h);
+      if (memcmp(h, c->hash[lo + i - c->base], GZ_HASH_LEN) == 0) {
+        *fork = lo + (uint32_t)i;
+        return GZ_CHAIN_OK;
+      }
+    }
+    if (lo == c->anchor) return GZ_CHAIN_BAD_PROOF; /* not even the checkpoint: another chain */
+    hi = lo - 1u;
+  }
+}
+
+/*
+ * Holds the server's tip (height, header with its proof of work already
+ * checked) to the held chain. On the held chain at or below its top: fine
+ * (a server behind). Above: the headers in between must link it to the
+ * held top. On another branch: the branch from the fork point must link and
+ * carry more work than the held one above that point, and then replaces it;
+ * with no more work, or forking below the checkpoint, nothing the server
+ * says is believed (GZ_CHAIN_BAD_PROOF) and the held chain stays.
+ */
+static gz_chain_result el_chain_sync(electrum *el, uint32_t height, const uint8_t tip[GZ_HEADER_LEN]) {
+  el_chain *c = &el->chain;
+  uint8_t tip_hash[GZ_HASH_LEN];
+  gz_header_hash(tip, tip_hash);
+  if (height < c->anchor) return GZ_CHAIN_BAD_PROOF; /* its chain leaves out the checkpoint */
+  if (height == c->anchor && memcmp(c->hash[height - c->base], tip_hash, GZ_HASH_LEN) != 0)
+    return GZ_CHAIN_BAD_PROOF; /* another block at the checkpoint */
+  if ((uint64_t)height - c->base + 1u > GZ_ELECTRUM_MAX_HELD_HEADERS) return GZ_CHAIN_TOO_LARGE;
+  uint32_t top = chain_top(c);
+  if (height <= top && memcmp(c->hash[height - c->base], tip_hash, GZ_HASH_LEN) == 0)
+    return GZ_CHAIN_OK;
+  uint32_t fork = top;
+  bool extends = height > top;
+  uint8_t(*hash)[GZ_HASH_LEN] = NULL;
+  uint32_t *bits = NULL;
+  gz_chain_result r = GZ_CHAIN_OK;
+  if (extends) {
+    r = el_fetch_branch(el, top, height, c->hash[top - c->base], tip_hash, &hash, &bits);
+    if (r == GZ_CHAIN_BAD_PROOF) extends = false; /* perhaps another branch: look for the fork */
+    else if (r != GZ_CHAIN_OK) return r;
+  }
+  if (!extends) {
+    if (top == c->anchor) return GZ_CHAIN_BAD_PROOF; /* nothing above the checkpoint to replace */
+    r = el_find_fork(el, height - 1u < top ? height - 1u : top, &fork);
+    if (r != GZ_CHAIN_OK) return r;
+    r = el_fetch_branch(el, fork, height, c->hash[fork - c->base], tip_hash, &hash, &bits);
+    if (r != GZ_CHAIN_OK) return r;
+    if (fork < top) {
+      /* a branch replacing held headers must carry more work than they do */
+      BN_CTX *bc = BN_CTX_new();
+      BIGNUM *mine = BN_new(), *theirs = BN_new();
+      bool ok = bc != NULL && mine != NULL && theirs != NULL;
+      for (uint32_t h = fork + 1u; ok && h <= top; h++) ok = add_work(mine, c->bits[h - c->base], bc);
+      for (uint32_t h = fork + 1u; ok && h <= height; h++) ok = add_work(theirs, bits[h - fork - 1u], bc);
+      bool more = ok && BN_cmp(theirs, mine) > 0;
+      BN_free(mine);
+      BN_free(theirs);
+      BN_CTX_free(bc);
+      if (!ok) r = GZ_CHAIN_NO_MEMORY;
+      else if (!more) r = GZ_CHAIN_BAD_PROOF; /* a branch with no more work: cannot know */
+    }
+  }
+  size_t n = (size_t)(height - c->base) + 1u;
+  if (r == GZ_CHAIN_OK && !chain_reserve(c, n)) r = GZ_CHAIN_NO_MEMORY;
+  if (r == GZ_CHAIN_OK) {
+    size_t at = (size_t)(fork - c->base) + 1u;
+    memcpy(c->hash + at, hash, (n - at) * sizeof *hash);
+    memcpy(c->bits + at, bits, (n - at) * sizeof *bits);
+    c->n = n;
+  }
+  free(hash);
+  free(bits);
+  return r;
+}
+
+/* Extends the held chain down to `height` (below the checkpoint): each
+ * header must be the one the header above it names. */
+static gz_chain_result el_chain_down(electrum *el, uint32_t height) {
+  el_chain *c = &el->chain;
+  if ((uint64_t)chain_top(c) - height + 1u > GZ_ELECTRUM_MAX_HELD_HEADERS) return GZ_CHAIN_TOO_LARGE;
+  uint8_t header[GZ_HEADER_LEN], h[GZ_HASH_LEN];
+  gz_chain_result r = el_fetch_header(el, c->base, header);
+  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED;
+  if (r != GZ_CHAIN_OK) return r;
+  gz_header_hash(header, h);
+  if (memcmp(h, c->hash[0], GZ_HASH_LEN) != 0) return GZ_CHAIN_BAD_PROOF;
+  uint8_t want[GZ_HASH_LEN];
+  memcpy(want, header + 4, GZ_HASH_LEN); /* the hash of the block below */
+  while (c->base > height) {
+    uint32_t lo = c->base - height > el->hchunk ? c->base - (uint32_t)el->hchunk : height;
+    uint32_t count = c->base - lo;
+    size_t got = 0;
+    r = el_fetch_headers(el, lo, count, &got);
+    if (r == GZ_CHAIN_NOT_FOUND || (r == GZ_CHAIN_OK && got != count)) return GZ_CHAIN_MALFORMED;
+    if (r != GZ_CHAIN_OK) return r;
+    for (size_t i = got; i-- > 0;) {
+      gz_header_hash(el->hbuf[i], h);
+      if (memcmp(h, want, GZ_HASH_LEN) != 0) return GZ_CHAIN_BAD_PROOF;
+      memcpy(want, el->hbuf[i] + 4, GZ_HASH_LEN);
+    }
+    if (!chain_reserve(c, c->n + count)) return GZ_CHAIN_NO_MEMORY;
+    memmove(c->hash + count, c->hash, c->n * sizeof *c->hash);
+    memmove(c->bits + count, c->bits, c->n * sizeof *c->bits);
+    for (size_t i = 0; i < got; i++) {
+      gz_header_hash(el->hbuf[i], c->hash[i]);
+      c->bits[i] = header_bits(el->hbuf[i]);
+    }
+    c->n += count;
+    c->base = lo;
+  }
+  return GZ_CHAIN_OK;
+}
+
+static gz_chain_result el_tip_get(electrum *el, gz_chain_tip *out);
+
+/*
+ * A header by height, believed only if it is on the held chain: within the
+ * held heights its hash must be the one held (the server's tip is read and
+ * held first when the height is above them); below them the chain is first
+ * extended down. Block 0 must be the network's genesis block.
+ */
+static gz_chain_result el_header(electrum *el, uint32_t height, uint8_t header[GZ_HEADER_LEN],
+                                 uint8_t hash[GZ_HASH_LEN]) {
   for (size_t i = 0; i < el->nhc; i++) {
     if (el->hc[i].height == height) {
       memcpy(header, el->hc[i].header, GZ_HEADER_LEN);
@@ -403,31 +739,41 @@ static gz_chain_result el_header(electrum *el, uint32_t height, uint8_t header[G
       return GZ_CHAIN_OK;
     }
   }
-  snprintf(params, sizeof params, "[%lu]", (unsigned long)height);
-  gz_chain_result r =
-      el_call(el, "blockchain.block.header", params, strlen(params), EL_CAP_SMALL, true, &m, &line);
+  el_chain *c = &el->chain;
+  gz_chain_tip tip;
+  gz_chain_result r = el_tip_get(el, &tip);
   if (r != GZ_CHAIN_OK) return r;
-  if (m.kind == GZ_EL_ERROR) return GZ_CHAIN_NOT_FOUND;
+  if (height > tip.height) return GZ_CHAIN_NOT_FOUND; /* above the server's own tip */
+  if (height < c->base && height > 0) {
+    r = el_chain_down(el, height);
+    if (r != GZ_CHAIN_OK) return r;
+  }
   /* read into a buffer of our own: nothing reaches the caller unless it passes */
   uint8_t got[GZ_HEADER_LEN], got_hash[GZ_HASH_LEN];
-  if (!gz_el_parse_header_hex(line, &el->toks[m.value], got)) {
-    el_drop(el);
-    return GZ_CHAIN_MALFORMED;
-  }
-  if (gz_header_check_pow(got, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;
+  r = el_fetch_header(el, height, got);
+  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* below its tip, yet no block */
+  if (r != GZ_CHAIN_OK) return r;
   gz_header_hash(got, got_hash);
+  if (height < c->base) {
+    uint8_t want[GZ_HASH_LEN];
+    if (!gz_network_genesis(el->cfg.network, want) || memcmp(got_hash, want, GZ_HASH_LEN) != 0)
+      return GZ_CHAIN_WRONG_NETWORK;
+  } else if (memcmp(got_hash, c->hash[height - c->base], GZ_HASH_LEN) != 0) {
+    return GZ_CHAIN_BAD_PROOF; /* not the block the held chain has there */
+  }
   memcpy(header, got, GZ_HEADER_LEN);
   memcpy(hash, got_hash, GZ_HASH_LEN);
   if (el->nhc < EL_HCACHE) {
-    el_hc *c = &el->hc[el->nhc++];
-    c->height = height;
-    memcpy(c->header, got, GZ_HEADER_LEN);
-    memcpy(c->hash, got_hash, GZ_HASH_LEN);
+    el_hc *hc = &el->hc[el->nhc++];
+    hc->height = height;
+    memcpy(hc->header, got, GZ_HEADER_LEN);
+    memcpy(hc->hash, got_hash, GZ_HASH_LEN);
   }
   return GZ_CHAIN_OK;
 }
 
-/* The tip, from blockchain.headers.subscribe, its header checked the same way. */
+/* The tip, from blockchain.headers.subscribe: its header's proof of work
+ * checked, and held to the held chain (el_chain_sync) before it is used. */
 static gz_chain_result el_tip_get(electrum *el, gz_chain_tip *out) {
   gz_el_msg m;
   const char *line;
@@ -446,6 +792,8 @@ static gz_chain_result el_tip_get(electrum *el, gz_chain_tip *out) {
   }
   if (gz_header_check_pow(header, el->cfg.network) != GZ_POW_OK) return GZ_CHAIN_BAD_PROOF;
   el->notified_height = h;
+  r = el_chain_sync(el, h, header);
+  if (r != GZ_CHAIN_OK) return r;
   out->height = h;
   gz_header_hash(header, out->hash);
   el->tip = *out;
@@ -535,6 +883,27 @@ static gz_chain_result el_fetch_tx_large(electrum *el, const uint8_t txid[GZ_HAS
   return r;
 }
 
+/* A transaction of any size up to the consensus limit: into el->tx if it
+ * fits, else into a buffer of its own (*owned: free it). */
+static gz_chain_result el_fetch_tx_any(electrum *el, const uint8_t txid[GZ_HASH_LEN], uint8_t **raw,
+                                       size_t *len, bool *owned) {
+  *raw = el->tx;
+  *owned = false;
+  *len = 0;
+  gz_chain_result r = el_fetch_tx(el, txid, el->tx, el->tx_cap, len);
+  if (r != GZ_CHAIN_TOO_LARGE) return r;
+  uint8_t *big = malloc(GZ_TX_CONSENSUS_MAX_BYTES);
+  if (big == NULL) return GZ_CHAIN_NO_MEMORY;
+  r = el_fetch_tx_large(el, txid, big, GZ_TX_CONSENSUS_MAX_BYTES, len);
+  if (r != GZ_CHAIN_OK) {
+    free(big);
+    return r;
+  }
+  *raw = big;
+  *owned = true;
+  return GZ_CHAIN_OK;
+}
+
 /* A script's history (into el->hist), refused above GZ_ELECTRUM_MAX_ITEMS. */
 static gz_chain_result el_history(electrum *el, const uint8_t sh[GZ_HASH_LEN], size_t *count) {
   char params[EL_PARAMS_MAX];
@@ -568,6 +937,12 @@ static gz_chain_result el_watched_history(electrum *el, const uint8_t sh[GZ_HASH
     uint8_t mine[GZ_HASH_LEN];
     r = el_watch(el, sh, &s);
     if (r != GZ_CHAIN_OK) return r;
+    if (s == NULL) {
+      /* the table is full: polled, with no status to hold the history to
+       * (each coin is still checked against its transaction and block) */
+      el->polled++;
+      return el_history(el, sh, count);
+    }
     bool has = s->has_status;
     uint8_t status[GZ_HASH_LEN];
     memcpy(status, s->status, GZ_HASH_LEN);
@@ -622,19 +997,76 @@ static gz_chain_result el_get_merkle(electrum *el, const uint8_t txid[GZ_HASH_LE
   return GZ_CHAIN_OK;
 }
 
+static gz_chain_result el_id_from_pos(electrum *el, uint32_t height, uint32_t pos, bool merkle,
+                                      uint8_t txid[GZ_HASH_LEN], gz_merkle_proof *proof);
+
+/*
+ * The depth of the block's Merkle tree, pinned by its coinbase: the
+ * transaction at position 0 (id_from_pos with its branch) must reach the
+ * header's root, and its bytes, fetched, must hash to that id and be a
+ * coinbase (so it is no 64-byte "transaction" made of two inner nodes).
+ * Every transaction of the block sits at that depth.
+ */
+static gz_chain_result el_block_depth(electrum *el, uint32_t height, const uint8_t header[GZ_HEADER_LEN],
+                                      const uint8_t block[GZ_HASH_LEN], uint32_t *depth,
+                                      uint8_t coinbase[GZ_HASH_LEN]) {
+  for (size_t i = 0; i < EL_DCACHE; i++) {
+    const el_dc *d = &el->dc[i];
+    if (d->used && memcmp(d->block, block, GZ_HASH_LEN) == 0) {
+      *depth = d->depth;
+      memcpy(coinbase, d->coinbase, GZ_HASH_LEN);
+      return GZ_CHAIN_OK;
+    }
+  }
+  gz_merkle_proof proof;
+  uint8_t cb[GZ_HASH_LEN];
+  memset(&proof, 0, sizeof proof);
+  gz_chain_result r = el_id_from_pos(el, height, 0, true, cb, &proof);
+  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* a block with no coinbase */
+  if (r != GZ_CHAIN_OK) return r;
+  proof.block_height = height;
+  proof.pos = 0;
+  if (!gz_merkle_verify(cb, &proof, header)) return GZ_CHAIN_BAD_PROOF;
+  uint8_t *raw;
+  size_t len;
+  bool owned;
+  r = el_fetch_tx_any(el, cb, &raw, &len, &owned);
+  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* in the block, yet withheld */
+  if (r != GZ_CHAIN_OK) return r;
+  bool is_cb = gz_tx_is_coinbase(raw, len);
+  if (owned) free(raw);
+  if (!is_cb) return GZ_CHAIN_BAD_PROOF; /* Kills el2-depth-coinbase. */
+  el_dc *d = &el->dc[el->dc_next];
+  el->dc_next = (el->dc_next + 1) % EL_DCACHE;
+  d->used = true;
+  d->depth = proof.depth;
+  memcpy(d->block, block, GZ_HASH_LEN);
+  memcpy(d->coinbase, cb, GZ_HASH_LEN);
+  *depth = proof.depth;
+  memcpy(coinbase, cb, GZ_HASH_LEN);
+  return GZ_CHAIN_OK;
+}
+
 /*
  * A confirmation claimed by the server at `height`, checked before it is
- * believed: the height is not above the server's own tip, the header there
- * passes its proof-of-work checks, and the Merkle branch the server gives
- * leads from the txid to that header's root. Writes the block hash.
- * GZ_CHAIN_BAD_PROOF if the branch does not reach the root.
+ * believed: the height is not above the server's own tip; the header there
+ * is on the held chain (linked to the checkpoint through headers that met
+ * their proof of work); the Merkle branch the server gives leads from the
+ * txid to that header's root; and the branch has the depth the block's
+ * coinbase pinned, with the transaction at position 0 exactly when it is
+ * that coinbase. `txid` must come from bytes fetched and hashed by the
+ * caller (`is_coinbase` says what they were), so it is a real transaction,
+ * never an inner node of the tree. Writes the block hash. GZ_CHAIN_BAD_PROOF
+ * if a check fails.
  */
 static gz_chain_result el_check_confirmed(electrum *el, const uint8_t txid[GZ_HASH_LEN],
-                                          uint32_t height, uint8_t block[GZ_HASH_LEN],
-                                          uint32_t *tip_height, gz_merkle_proof *proof_out) {
+                                          bool is_coinbase, uint32_t height,
+                                          uint8_t block[GZ_HASH_LEN], uint32_t *tip_height,
+                                          gz_merkle_proof *proof_out) {
   gz_chain_tip tip;
-  uint8_t header[GZ_HEADER_LEN];
+  uint8_t header[GZ_HEADER_LEN], cb[GZ_HASH_LEN];
   gz_merkle_proof proof;
+  uint32_t depth = 0;
   gz_chain_result r = el_tip_get(el, &tip);
   if (r != GZ_CHAIN_OK) return r;
   if (height == 0 || height > tip.height) return GZ_CHAIN_MALFORMED; /* above its own tip */
@@ -647,6 +1079,11 @@ static gz_chain_result el_check_confirmed(electrum *el, const uint8_t txid[GZ_HA
   if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* confirmed, yet no branch */
   if (r != GZ_CHAIN_OK) return r;
   if (!gz_merkle_verify(txid, &proof, header)) return GZ_CHAIN_BAD_PROOF;
+  r = el_block_depth(el, height, header, block, &depth, cb);
+  if (r != GZ_CHAIN_OK) return r;
+  if (proof.depth != depth) return GZ_CHAIN_BAD_PROOF; /* Kills el2-depth-pinned. */
+  if (proof.pos == 0 ? memcmp(txid, cb, GZ_HASH_LEN) != 0 : is_coinbase)
+    return GZ_CHAIN_BAD_PROOF; /* Kills el2-coinbase-pos. */
   vc_add(el, txid, height, block);
   if (proof_out != NULL) *proof_out = proof;
   return GZ_CHAIN_OK;
@@ -661,27 +1098,17 @@ typedef enum { EL_TX_UNKNOWN = 0, EL_TX_MEMPOOL = 1, EL_TX_CONFIRMED = 2 } el_tx
  * the script of one of its outputs, which lists it.
  */
 static gz_chain_result el_locate(electrum *el, const uint8_t txid[GZ_HASH_LEN], el_tx_where *where,
-                                 uint32_t *height) {
+                                 uint32_t *height, bool *is_coinbase) {
   size_t len = 0;
-  uint8_t *raw = el->tx;
+  uint8_t *raw = NULL;
   bool owned = false;
   *where = EL_TX_UNKNOWN;
   *height = 0;
-  gz_chain_result r = el_fetch_tx(el, txid, raw, el->tx_cap, &len);
-  if (r == GZ_CHAIN_TOO_LARGE) {
-    raw = malloc(GZ_TX_CONSENSUS_MAX_BYTES);
-    if (raw == NULL) return GZ_CHAIN_NO_MEMORY;
-    owned = true;
-    r = el_fetch_tx_large(el, txid, raw, GZ_TX_CONSENSUS_MAX_BYTES, &len);
-  }
-  if (r == GZ_CHAIN_NOT_FOUND) {
-    if (owned) free(raw);
-    return GZ_CHAIN_OK; /* unknown to the server */
-  }
-  if (r != GZ_CHAIN_OK) {
-    if (owned) free(raw);
-    return r;
-  }
+  *is_coinbase = false;
+  gz_chain_result r = el_fetch_tx_any(el, txid, &raw, &len, &owned);
+  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_OK; /* unknown to the server */
+  if (r != GZ_CHAIN_OK) return r;
+  *is_coinbase = gz_tx_is_coinbase(raw, len);
   /* the scripts to ask about, copied out: the buffer is reused below */
   uint8_t sh[GZ_ELECTRUM_MAX_OUTPUTS_TRIED][GZ_HASH_LEN];
   size_t nsh = 0;
@@ -724,8 +1151,9 @@ static gz_chain_result el_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN], 
   electrum *el = ctx;
   el_tx_where where;
   uint32_t height, tip_height = 0;
+  bool is_cb;
   el_begin(el);
-  gz_chain_result r = el_locate(el, txid, &where, &height);
+  gz_chain_result r = el_locate(el, txid, &where, &height, &is_cb);
   if (r != GZ_CHAIN_OK) return r;
   if (where == EL_TX_UNKNOWN) {
     out->state = GZ_TX_UNKNOWN;
@@ -735,7 +1163,7 @@ static gz_chain_result el_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN], 
     out->state = GZ_TX_MEMPOOL;
     return GZ_CHAIN_OK;
   }
-  r = el_check_confirmed(el, txid, height, out->block_hash, &tip_height, NULL);
+  r = el_check_confirmed(el, txid, is_cb, height, out->block_hash, &tip_height, NULL);
   if (r != GZ_CHAIN_OK) {
     memset(out->block_hash, 0, GZ_HASH_LEN);
     return r;
@@ -753,11 +1181,12 @@ static gz_chain_result el_merkle_proof(void *ctx, const uint8_t txid[GZ_HASH_LEN
   el_tx_where where;
   uint32_t height;
   uint8_t block[GZ_HASH_LEN];
+  bool is_cb;
   el_begin(el);
-  gz_chain_result r = el_locate(el, txid, &where, &height);
+  gz_chain_result r = el_locate(el, txid, &where, &height, &is_cb);
   if (r != GZ_CHAIN_OK) return r;
   if (where != EL_TX_CONFIRMED) return GZ_CHAIN_NOT_FOUND;
-  return el_check_confirmed(el, txid, height, block, NULL, out);
+  return el_check_confirmed(el, txid, is_cb, height, block, NULL, out);
 }
 
 static gz_chain_result el_raw_tx(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint8_t *buf,
@@ -801,6 +1230,33 @@ static gz_chain_result el_listunspent(electrum *el, const uint8_t sh[GZ_HASH_LEN
   return GZ_CHAIN_MALFORMED;
 }
 
+/*
+ * A coin as the server lists it, held to its transaction: the bytes are
+ * fetched and must hash to the txid (gz_txid_from_raw, which also refuses a
+ * 64-byte transaction), and output `vout` must exist, pay exactly this
+ * script and exactly the value listed. A transaction the server lists but
+ * withholds is no answer (GZ_CHAIN_MALFORMED); a coin that does not match
+ * its transaction is GZ_CHAIN_BAD_PROOF.
+ */
+static gz_chain_result el_check_coin(electrum *el, const gz_el_utxo *u, const uint8_t *script,
+                                     size_t script_len, bool *is_coinbase) {
+  uint8_t *raw;
+  size_t len;
+  bool owned;
+  gz_chain_result r = el_fetch_tx_any(el, u->txid, &raw, &len, &owned);
+  if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* Kills el2-coin-withheld. */
+  if (r != GZ_CHAIN_OK) return r;
+  const uint8_t *s;
+  size_t slen;
+  uint64_t value;
+  bool ok = gz_el_tx_output(raw, len, u->vout, &s, &slen, &value) && /* Kills el2-coin-vout. */
+            value == u->value &&                                    /* Kills el2-coin-value. */
+            slen == script_len && memcmp(s, script, slen) == 0;     /* Kills el2-coin-script. */
+  *is_coinbase = gz_tx_is_coinbase(raw, len);
+  if (owned) free(raw);
+  return ok ? GZ_CHAIN_OK : GZ_CHAIN_BAD_PROOF;
+}
+
 static gz_chain_result el_script_outputs(void *ctx, const uint8_t *script, size_t script_len,
                                          gz_chain_output *out, size_t cap, size_t *count,
                                          bool *unconfirmed_differs) {
@@ -827,7 +1283,8 @@ static gz_chain_result el_script_outputs(void *ctx, const uint8_t *script, size_
     }
     if (!listed) return GZ_CHAIN_MALFORMED;
   }
-  /* every confirmation checked against its header before it is believed */
+  /* every coin held to its transaction, and every confirmation to its
+   * block on the held chain, before it is believed */
   for (size_t i = 0; i < nu; i++) {
     const gz_el_utxo *u = &el->utxos[i];
     gz_chain_output *o = &out[i];
@@ -835,12 +1292,15 @@ static gz_chain_result el_script_outputs(void *ctx, const uint8_t *script, size_
     memcpy(o->txid, u->txid, GZ_HASH_LEN);
     o->vout = u->vout;
     o->value = u->value;
-    if (u->height == 0) continue;
-    r = el_check_confirmed(el, u->txid, u->height, o->block_hash, NULL, NULL);
+    bool is_cb = false;
+    r = el_check_coin(el, u, script, script_len, &is_cb);
+    if (r == GZ_CHAIN_OK && u->height != 0)
+      r = el_check_confirmed(el, u->txid, is_cb, u->height, o->block_hash, NULL, NULL);
     if (r != GZ_CHAIN_OK) {
       memset(out, 0, nu * sizeof *out);
       return r;
     }
+    if (u->height == 0) continue;
     o->confirmed = true;
     o->height = u->height;
   }
@@ -913,7 +1373,8 @@ static gz_chain_result el_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], u
       memcpy(o.spender_txid, h.txid, GZ_HASH_LEN);
       o.spender_vin = vin;
       if (h.height > 0) {
-        r = el_check_confirmed(el, h.txid, (uint32_t)h.height, o.block_hash, NULL, NULL);
+        /* it spends an output, so it is no coinbase */
+        r = el_check_confirmed(el, h.txid, false, (uint32_t)h.height, o.block_hash, NULL, NULL);
         if (r != GZ_CHAIN_OK) return r;
         o.confirmed = true;
         o.height = (uint32_t)h.height;
@@ -1213,6 +1674,9 @@ static void el_destroy(void *ctx) {
   free(el->hist);
   free(el->utxos);
   free(el->tx);
+  free(el->hbuf);
+  free(el->chain.hash);
+  free(el->chain.bits);
   free(el);
 }
 
@@ -1261,7 +1725,9 @@ gz_chain_result gz_electrum_create(const gz_electrum_config *cfg, const gz_strea
       cfg->max_attempts == 0 || cfg->max_attempts > 10 ||
       cfg->max_response_bytes < 4 * EL_CAP_MERKLE ||
       cfg->max_response_bytes > GZ_ELECTRUM_MAX_REPLY_BYTES || cfg->max_subscriptions == 0 ||
-      cfg->max_subscriptions > GZ_ELECTRUM_MAX_SUBSCRIPTIONS)
+      cfg->max_subscriptions > GZ_ELECTRUM_MAX_SUBSCRIPTIONS ||
+      (cfg->has_checkpoint && cfg->checkpoint_height > GZ_MAX_HEIGHT) ||
+      (cfg->cert_pinned && !cfg->tls))
     return GZ_CHAIN_INVALID_ARG;
   char host[GZ_HOST_MAX];
   if (!gz_host_normalise(cfg->host, strlen(cfg->host), host)) return GZ_CHAIN_INVALID_ARG;
@@ -1294,8 +1760,22 @@ gz_chain_result gz_electrum_create(const gz_electrum_config *cfg, const gz_strea
   el->hist = malloc(GZ_ELECTRUM_MAX_ITEMS * sizeof *el->hist);
   el->utxos = malloc(GZ_ELECTRUM_MAX_ITEMS * sizeof *el->utxos);
   el->tx = malloc(el->tx_cap);
+  el->hchunk = (el->rx_cap - EL_CAP_SMALL - 1u) / (EL_HEADER_HEX + 3u);
+  if (el->hchunk > GZ_EL_HEADERS_MAX) el->hchunk = GZ_EL_HEADERS_MAX;
+  el->hbuf = malloc(el->hchunk * sizeof *el->hbuf);
+  /* the held chain starts as the checkpoint alone (the genesis block if none) */
+  el->chain.base = el->chain.anchor = cfg->has_checkpoint ? cfg->checkpoint_height : 0;
+  el->chain.n = 1;
+  bool chain_ok = chain_reserve(&el->chain, 1);
+  if (chain_ok) {
+    el->chain.bits[0] = 0; /* never compared: the checkpoint is never replaced */
+    if (cfg->has_checkpoint)
+      memcpy(el->chain.hash[0], cfg->checkpoint_hash, GZ_HASH_LEN);
+    else
+      chain_ok = gz_network_genesis(cfg->network, el->chain.hash[0]);
+  }
   if (el->rx == NULL || el->toks == NULL || el->subs == NULL || el->hist == NULL ||
-      el->utxos == NULL || el->tx == NULL) {
+      el->utxos == NULL || el->tx == NULL || el->hbuf == NULL || !chain_ok) {
     el_destroy(el);
     return GZ_CHAIN_NO_MEMORY;
   }
@@ -1317,6 +1797,12 @@ bool gz_electrum_get_state(const gz_chain *c, gz_electrum_state *out) {
   for (size_t i = 0; i < el->nsubs; i++)
     if (el->subs[i].changed) out->changed++;
   out->notified_height = el->notified_height;
+  out->polled = el->polled;
+  out->held_base = el->chain.base;
+  out->held_top = chain_top(&el->chain);
+  out->cert_refused = el->cert_refused;
+  out->cert_seen_known = el->cert_seen_known;
+  memcpy(out->cert_seen, el->cert_seen, GZ_HASH_LEN);
   return true;
 }
 

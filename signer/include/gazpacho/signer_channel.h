@@ -304,6 +304,8 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
  * their rates and locks fixed in code, no fee above half the swept value,
  * paying only the bound payout_script) and checks every signature before it
  * returns. Member only (GZ_SG_E_KIND). Refused:
+ *   - first, the family AX-1 (GZ_AX_PENALTY) not admitted by the register
+ *     compiled in (safety-rule.md 3b, RULE-SG:AX_REGISTERED)  GZ_SG_E_AX_FAMILY
  *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
  *   - `secret` not the secret of st->pcp_host (CH-23)       GZ_SG_E_SECRET
  *   - no payout_script bound, a state that does not build,
@@ -336,6 +338,8 @@ typedef struct {
  * it signs only spends of a payment output this member may already spend
  * alone with the secret, to its own payout script. Member only
  * (GZ_SG_E_KIND). Refused, nothing signed:
+ *   - first, the family AX-2 (GZ_AX_CLAIM) not admitted by the register
+ *     compiled in (safety-rule.md 3b, RULE-SG:AX_REGISTERED)  GZ_SG_E_AX_FAMILY
  *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
  *   - no payout_script bound                                GZ_SG_E_ARG
  *   - SG-2: st->claim_delay other than this signer's D (SG-1); `n` and the
@@ -346,6 +350,17 @@ typedef struct {
  * `out` holds GZ_CH_CLAIM_MAX_RUNGS entries; `count` receives the rungs. */
 gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n, uint32_t htlc,
                             const uint8_t secret[32], gz_sg_ch_claim_t *out, uint32_t *count);
+
+/* RULE-SG:AX_REGISTERED (spec/safety-rule.md 3b, AX-R1; owner ruling 9): the
+ * signer's admission of an automatic pre-signed spend family, by its label
+ * (gazpacho/autospend.h). GZ_SG_OK only for a family the register compiled
+ * into this signer holds with code behind it (GZ_AX_ST_IN_CODE);
+ * GZ_SG_E_AX_FAMILY for any other label: unknown, 0, or a planned family
+ * (backed, coin, cover, late, ...). gz_sg_ch_penalties and gz_sg_ch_claims
+ * make this check first, with their own family; a caller handing a family on
+ * (to a tower, the watcher, the journal) asks it first. It signs nothing and
+ * adds no purpose: the purpose table (P-1) and its refusals are unchanged. */
+gz_sg_err_t gz_sg_ax_admit(uint32_t label);
 
 /* SL2-D3a, SL2-D3b (exit.md 6.1, 6.3, P-1; channel.md 4.4, 5.1): what the
  * member needs to leave alone on its own latest commitment. */

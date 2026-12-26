@@ -788,6 +788,10 @@ static void test_serve_refusals(void)
     gz_twm_req_store(ctx, &s, 7, loc, 150, blob, sizeof blob, &q);
     a = rt(e, &q);
     CHECK(a->kind == GZ_TWW_K_REJECT && a->reason == GZ_TW_R_BAD_REQUEST);
+    /* HH-18c (spec/safety-rule.md 3b, AX-R4): the late blob, kind 3, of the planned family AX-7: bad_request */
+    gz_twm_req_store(ctx, &s, 3, loc, 150, blob, sizeof blob, &q);
+    a = rt(e, &q);
+    CHECK(a->kind == GZ_TWW_K_REJECT && a->reason == GZ_TW_R_BAD_REQUEST);
     gz_twm_session_wipe(&s);
     gz_twm_session_wipe(&stranger);
     tws_engine_free(e);

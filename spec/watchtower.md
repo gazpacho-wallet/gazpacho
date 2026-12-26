@@ -19,6 +19,10 @@ Companion documents: `exit.md` (O-1, 4.4, 5.4, 6.6, 6.7, CH-5, CH-17 to CH-21, C
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The member" is the client wallet that hires a tower: a member, or a host using a tower for its own penalties (section 7.3). "The tower" is the service. Each section ends with its **rationale**.
 
+## Changes, 2026-12-24: the rung verifier, T-1 (job towert1)
+
+A marked, dated addition, as 2026-12-08's below: new section 4.4, the rung verifier of tower piece T-1 (`docs/design-2026-12/TOWER-SCHEDULING.md`, draft PR #406), its classes, rules in order and verdicts. It changes no rule of 4.1 to 4.3 or 11 and nothing the tower does: the verifier is wired into no send path. The scheduling it serves (T-2 to T-7) is defined in that design and is not settled. The section is here because no `spec/tower.md` exists (D-towert1-1).
+
 ## Changes, 2026-12-08: payouts under design 2 (DESIGN-2-BUILD S4)
 
 **A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether design 2's edits go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19), and this pass follows the note's recommendation to edit `spec/` and carry each edit into the new set. Built on tentative owner decisions (2026-12-07). Not itself reviewed.
@@ -364,6 +368,37 @@ For each ladder in flight, the tower MUST rebroadcast the current rung every blo
 **Requirements.** A tower MUST NOT broadcast any rung before its trigger is seen. It MUST NOT disclose the decrypted contents of a blob to anyone other than by broadcasting them as section 4 says. It SHOULD keep, until `retain_until`, a record of what it published and when, as evidence for the member (5).
 
 **Rationale.** Arming on the mempool costs nothing and gains the time between the revoked state being seen and confirmed. Publishing at once on confirmation leaves the whole delay for the ladder to climb (`exit.md` 5.4). The relative locks make the schedule a consensus rule rather than a promise, so a careless or hostile holder of the ladder cannot burn the swept value in fees. Under TRUC a commitment admits one unconfirmed child, so an early penalty may not be accepted; the MAY leaves it to the node, and the MUST at confirmation is what the safety argument relies on. The same tower and the member's own watcher may broadcast the same rung; identical transactions do not conflict.
+
+### 4.4 The rung verifier (T-1). Scheduling is defined elsewhere and is not yet settled
+
+(Tower piece T-1 of `docs/design-2026-12/TOWER-SCHEDULING.md` (PR #406, a draft), section 14, and its R2 items 2, 3 and 6. Built on tentative owner decisions (2026-12-07). Code: `core/tower/verify.c`, `gazpacho/tower_verify.h`. **What the tower admits, schedules, queues and sends, and in what order, is not defined here:** pieces T-2 to T-7 of that design, whose rules go to the owner and are not settled. Until they are, 4.1 to 4.3 and 11 stand as written, and the verifier is called by no send path: only by the tests, as a cross-check of every rung the tower's tests send, and by the benchmark.)
+
+The verifier decides whether one stored rung is a valid spend of one outpoint, for the **class** the tower files it under, from four inputs only: the rung's bytes, the class, the outpoint with its amount and scriptPubKey **as the tower's own node reports them**, and the tower's tip height. It reads every fact it reports from those bytes and that amount, never from a member's or an uploader's claim. It is pure (no input or output, no allocation, no clock, no randomness, no global state), deterministic, and bounded: a rung longer than its class allows is refused unread, nothing is sized by a count in the rung, and one call does at most 20 hash computations over at most 2,048 bytes and at most 4 elliptic-curve operations. Everything it reads is public, so no behaviour depends on a secret.
+
+**The classes** (one row of the pre-signing map each, `PRESIGN-MAP.md` section 1; 0 to 2 are 2.2's ladder targets):
+
+| Class | Row | Spends | Path (the only one) | Witness | Max weight |
+|---|---|---|---|---|---|
+| 0 `pen_to_local` | 12, target 0 | a revoked host commitment's `to_local` | the revoke leaf (`channel.md` 4.3), internal key `NUMS`, a two-leaf tree | signature (64), leaf (68), control block (65) | 579 (145 vB) |
+| 1 `pen_payment` | 12, target 1 | a payment output of it | key path | signature (64) | 444 (111 vB) |
+| 2 `pen_second` | 12, target 2 | output 0 of the host's HTLC transaction | key path | signature (64) | 444 (111 vB) |
+| 3 `claim` | 14 | a host-offered payment output (`channel.md` 5.5) | the offered-success leaf, a two-leaf tree | signature (64), secret (32), leaf (63), control block (65) | 607 (152 vB) |
+| 4 `payout`, 5 `backed`, 6 `late` | 5, 15, 20 | reserved | refused `class_unsupported` until their rows are on main and built here (2.6 is proposed; #359; #374) | | |
+
+Every implemented class is version 3, exactly one input and one output, lock time 0, an empty scriptSig, a 64-byte BIP 340 signature under `SIGHASH_DEFAULT`, and input 0's nSequence either 0xFFFFFFFF (no relative lock) or a block lock of at most 0xFFFF with no flag. **No implemented class takes an anchor or fee input**; the reserved `backed` class is the only one that will. The output pays P2TR, P2WSH, P2WPKH, P2PKH or P2SH, at or above Bitcoin Core's dust threshold for that script (330, 330, 294, 546, 540 sat). The maximum weight is the template's with a 34-byte output script; with one input, an empty scriptSig, one such output and an exact witness the weight cannot exceed it once the length is within the class's bound (297, 162, 162 and 325 bytes), so no separate weight check is made.
+
+**The rules, in order** (the first that fails gives the verdict; cheapest first, so that garbage costs the least):
+
+1. **The call:** a known class, implemented; the node's outpoint a 34-byte P2TR (D-towersched-7) with an amount at most 21,000,000 BTC.
+2. **Structure, before any hashing:** the length within the class's bound; exactly one transaction (minimal counts, no trailing byte, a canonical segwit form); the version; the number of inputs and outputs; input 0 is the outpoint given; no scriptSig; the nSequence set above; the lock time; standard output scripts; the witness's item count and each item's exact length (so no annex, no 65-byte signature).
+3. **The spending path, against the outpoint's key, with no signature:** the leaf is its class's template byte for byte apart from its keys and hash (an unknown leaf is refused); the control block has leaf version 0xc0 and, for `to_local`, the internal key `NUMS`; the relative delay d0 is read from nSequence (0 when disabled) and must be at least what the leaf's `OP_CHECKSEQUENCEVERIFY` forces (1 for the offered-success leaf); the secret hashes (SHA-256, then RIPEMD-160) to the leaf's hash lock; and the leaf with the control block commits to the outpoint's key (BIP 341: the leaf hash, the two-leaf branch, the tweak, checked against the output key and its parity).
+4. **Amounts:** each output at most 21,000,000 BTC and their total at most the node's amount; the fee and the feerate (floor(fee × 1,000 / vsize) sat/kvB) computed here; no output below dust. A fee below the relay floor (ceil(floor × vsize / 1,000), the floor 0.1 sat/vB unless the caller gives its node's) is not a refusal: it gives `valid_below_floor` once the signature has passed.
+5. **Only then the signature:** the BIP 341 signature hash (`SIGHASH_DEFAULT`, key path or the leaf's script path, no annex) and BIP 340 verification, against the output key (key path) or the leaf's key (script path). Every signature the leaf needs must be present and valid for a `valid` verdict.
+
+**The verdicts** (a closed list): `valid`, `valid_below_floor`; `r_arg`, `r_class_unknown`, `r_class_unsupported`, `r_prevout`; `r_size`, `r_parse`, `r_version`, `r_shape`, `r_outpoint`, `r_scriptsig`, `r_sequence`, `r_locktime`, `r_output_script`, `r_witness`; `r_leaf`, `r_control`, `r_delay`, `r_hashlock`, `r_commitment`; `r_amount`, `r_dust`; `r_signature`. With `valid` and `valid_below_floor` it reports the class, the path and leaf hash, d0 and the leaf's least delay, the lock time and whether it is final in the next block, the weight and vsize, the node's amount, the outputs' total, the fee, the feerate, the txid and the wtxid.
+
+**What it is not.** It is stricter than consensus on purpose: it accepts only the shapes the member's builders make, so a rung that consensus would accept in another shape is refused here (D-towert1-3). It does not check the ladder as a whole: the locks present and not decreasing and the fees rising stay 4.2's checks (`gz_tw_check_ladder`), unchanged. It does not consult the node's mempool or policy beyond the floor and dust above; the node remains the last word at send time (T-2's R5).
+
 
 ## 5. Acknowledgements
 

@@ -127,6 +127,12 @@ void gzp_wallet_test_cut_after_derive(gzp_wallet_t *w);
 /* Tests: each passphrase derivation answers ms later (0: at once), so its
  * answer can land in a later second than its begin (12.3's rearm). */
 void gzp_wallet_test_derive_delay(gzp_wallet_t *w, int ms);
+/* Tests (--test-manual-clock): the wall clock begin, precount and the
+ * derivation's answer read, in ms, set by the test and moved only by it (a
+ * held derivation moves it by its delay instead of sleeping); 0 gives back
+ * the real clock. gzp_wallet_test_clock() reads it (0: not injected). */
+void gzp_wallet_test_clock_set(gzp_wallet_t *w, int64_t ms);
+int64_t gzp_wallet_test_clock(const gzp_wallet_t *w);
 /* gazpacho-test: keys.gzk forged with this wallet's ids over passphrase pw. */
 int gzp_wallet_test_forge_keyfile(gzp_wallet_t *w, const uint8_t *pw, size_t len);
 #endif

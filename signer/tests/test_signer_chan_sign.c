@@ -11,7 +11,9 @@
  * the last with the channel's sources compiled in too), where it runs
  * that rule's scenario only and asserts the loss the rule prevents. */
 #include "internal.h"
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel_rules.h"
+#include "gazpacho/channel_watch.h"
 #include "check.h"
 #include "ch_world.h"
 
@@ -891,6 +893,385 @@ static void sg2_claims(void)
     }
 }
 
+/* ---- spec/safety-rule.md 3b (AX-R1, AX-R4; owner ruling 9): the register of automatic families ---- */
+static gz_ch_penalty_signed_t ax_pen[GZ_CH_MAX_PENALTY];
+
+static int ax_pen_zero(void)
+{
+    static const gz_ch_penalty_signed_t z;
+    uint32_t i;
+    for (i = 0; i < GZ_CH_MAX_PENALTY; i++)
+        if (memcmp(&ax_pen[i], &z, sizeof z) != 0) return 0;
+    return 1;
+}
+
+/* A state with one payment to the member (the claim's) and the host's commitment 0 signed by the member, so both
+ * automatic ladders of the signer, AX-1's penalties (with the host's secret 0) and AX-2's claims, can be asked for. */
+static void ax_state(gz_ch_state_t *st, uint8_t pre[32])
+{
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66];
+    memset(pre, 7, 32);
+    fresh_world();
+    chw_state(&W, st, 200000);
+    st->n_htlcs = 1;
+    st->htlcs[0].amount = 50000;
+    st->htlcs[0].cltv_expiry = 800;
+    st->htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st->htlcs[0].payment_hash);
+    points(st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, st, 0, vn, &s) == GZ_SG_OK);
+}
+
+#ifndef GZ_AX_TEST_DROP
+/* RULE-SG:AX_REGISTERED: every family signed today admitted; an unknown label, 0, and every planned family
+ * (backed, coin, cover, late, ...) refused, as a peer, a tower or a restored journal would name them. The signer's
+ * two ladders of registered families sign exactly as before (no behaviour change for a registered family). */
+static void ax_register(void)
+{
+    static const uint32_t in_code[] = {GZ_AX_PENALTY, GZ_AX_CLAIM, GZ_AX_PAYOUT, GZ_AX_TREE, GZ_AX_DISTRIBUTION,
+                                       GZ_AX_ANCHOR_CHILD, GZ_AX_HOST_COMMIT, GZ_AX_HOST_HTLC, GZ_AX_HELD_CLOSE};
+    static const uint32_t refused[] = {GZ_AX_NONE, GZ_AX_BACKED, GZ_AX_COIN, GZ_AX_COVER, GZ_AX_LATE,
+                                       GZ_AX_HOOKED_TWIN, GZ_AX_TOWER_CHILD, GZ_AX_SALE_STEP, GZ_AX_POISON,
+                                       GZ_AX_HOST_SWEEP, GZ_AX_TIMED_VERSION, GZ_AX_RENEWAL, GZ_AX_DESTROY_TIMEOUT,
+                                       GZ_AX_END_, 0x7e57u, 0xffffu, 0x10001u};
+    gz_ch_state_t st;
+    uint8_t pre[32];
+    uint32_t i, np = 99, k = 99;
+    size_t nf = 0;
+    static gz_chw_file_t wf;
+    /* Kills ax-gate-admit-any, ax-reg-planned, ax-reg-unknown and ax-reg-match. */
+    for (i = 0; i < sizeof in_code / sizeof in_code[0]; i++) CHECK(gz_sg_ax_admit(in_code[i]) == GZ_SG_OK);
+    for (i = 0; i < sizeof refused / sizeof refused[0]; i++) CHECK(gz_sg_ax_admit(refused[i]) == GZ_SG_E_AX_FAMILY);
+    /* every family of the table, labels 1 to 21, one row each. Kills ax-reg-count. */
+    CHECK(gz_ax_families(&nf) != NULL && nf == (size_t)(GZ_AX_END_ - 1));
+    ax_state(&st, pre);
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
+    /* the watch engine holds the penalties under AX-1 only: under AX-2's label (a family the register admits, but
+     * not the penalties'), a planned one or an unknown one, nothing is held. Kills ax-watch-label. */
+    gz_chw_init(&wf, W.funding_txid, 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_CLAIM, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_LATE, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, 0x7e57u, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_PENALTY, 0, ax_pen, np) == GZ_CHW_OK && wf.n_entries == 1);
+    /* the check comes first: a malformed request is still refused as before, by its own error */
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, NULL, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0 &&
+          ax_pen_zero());
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, NULL, 0, 0, pre, claims, &k) == GZ_SG_E_ARG && k == 0);
+    /* no signer at all: refused as malformed, the signer's memory never reached (under UBSan, a member access
+     * through the null signer before the check failed here) */
+    {
+        static const uint8_t vn0[66];
+        gz_sg_ch_signed_t so;
+        CHECK(gz_sg_ch_penalties(NULL, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0);
+        CHECK(gz_sg_ch_claims(NULL, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_E_ARG && k == 0);
+        CHECK(gz_sg_ch_sign_other(NULL, W.member.h, &st, 0, vn0, &so) == GZ_SG_E_ARG);
+        /* the same for the member's own commitment (review b L-3): refused before the signer's memory is reached */
+        {
+            static const uint8_t psig0[GZ_SG_CH_PSIG_LEN];
+            static gz_sg_ch_own_t own;
+            uint8_t sig[64], txid[32];
+            CHECK(gz_sg_ch_complete(NULL, W.member.h, &st, 0, psig0, sig, txid) == GZ_SG_E_ARG);
+            CHECK(gz_sg_ch_sign_own(NULL, W.member.h, &st, 0, NULL, 0, &own) == GZ_SG_E_ARG);
+        }
+    }
+}
+
+/* ---- spec/safety-rule.md 3b.2 (audit of #382, M-2): what stands before each automatic signature of the signer's
+ * channel operations. The register's run-time admit is a constant in a product build, so for each family this
+ * shows the content checks 3b.2 names: a request that fails one of them is refused with its own error, its output
+ * zeroed, no signing nonce made and no number taken; the same request without the fault is signed. No tool
+ * checks the order of those checks in the source: these tests are what holds it. ---- */
+static const sg_ch_t *axc_chan(void)
+{
+    for (size_t i = 0; i < GZ_SG_CH_MAX; i++)
+        if (W.member.sg->chans[i].used && W.member.sg->chans[i].c == CHW_C) return &W.member.sg->chans[i];
+    return NULL;
+}
+
+/* The member's signature on the host's commitment 0 of `bad`, refused: the error, the output zeroed, no signing
+ * nonce made (the signer's nonce counter) and no number taken. */
+static void axc_other_refused(const gz_ch_state_t *bad, const uint8_t vn[66], gz_sg_err_t want, int line)
+{
+    static const gz_sg_ch_signed_t zero;
+    gz_sg_ch_signed_t s;
+    const sg_ch_t *ch = axc_chan();
+    uint64_t counter = W.member.sg->ch_counter, other_n = ch ? ch->other_n : 0;
+    gz_sg_err_t e;
+    memset(&s, 0xAA, sizeof s);
+    e = gz_sg_ch_sign_other(W.member.sg, W.member.h, bad, 0, vn, &s);
+    if (e != want) printf("  axc_other_refused at line %d: got %d want %d\n", line, (int)e, (int)want);
+    CHECK(e == want && memcmp(&s, &zero, sizeof s) == 0);
+    CHECK(ch && W.member.sg->ch_counter == counter && ch->other_n == other_n);
+}
+#define AXC_OTHER_REFUSED(bad, vn, want) axc_other_refused((bad), (vn), (want), __LINE__)
+
+/* The faults of the state's binding to the bound channel (ch_state_ok), common to the four operations. */
+static void axc_bind_fault(const gz_ch_state_t *st, int which, gz_ch_state_t *bad, gz_sg_err_t *want)
+{
+    *bad = *st;
+    *want = which < 3 ? GZ_SG_E_OUTPOINT : GZ_SG_E_KIND;
+    if (which == 0) bad->funding_txid[0] ^= 1;                              /* another outpoint */
+    if (which == 1) bad->funding_vout ^= 1;
+    if (which == 2) bad->funding_amount += 1;                               /* another amount */
+    if (which == 3) memcpy(bad->member.delayed, st->host.delayed, 33);      /* a key that is not this signer's */
+    if (which == 4) memcpy(bad->member.revocation, st->host.revocation, 33);
+    if (which == 5) memcpy(bad->member.htlc, st->host.htlc, 33);
+}
+#define AXC_BIND_FAULTS 6
+
+/* AX-11, the host's commitment: no run-time admit; the state's binding, the claim delay and the signer's own build
+ * of the commitment stand before the nonce and the partial signature. */
+static void axc_host_commit(void)
+{
+    gz_ch_state_t st, bad;
+    gz_sg_ch_signed_t s;
+    gz_sg_err_t want;
+    uint8_t vn[66];
+    uint64_t counter;
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        AXC_OTHER_REFUSED(&bad, vn, want);
+    }
+    bad = st;
+    bad.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;         /* SG-1: not this signer's D */
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_CLAIM);
+    bad = st;
+    memset(bad.pcp_host, 0, 33);                        /* no commitment can be built of it */
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_ARG);
+    /* the same state without a fault: one nonce, one signature, the number taken */
+    counter = W.member.sg->ch_counter;
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 0);
+    CHECK(W.member.sg->ch_counter == counter + 1 && axc_chan() && axc_chan()->other_n == 0);
+}
+
+/* AX-17, the host's HTLC second stages: the run-time admit (a constant; ax_drop_signer_17 shows its refusal), and
+ * the same content checks as AX-11 before the first signature, with the built timeouts' nSequence D. */
+static void axc_host_htlc(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t ht[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st, bad;
+    gz_sg_ch_signed_t s;
+    gz_sg_err_t want;
+    uint8_t vn[66];
+    uint32_t nh = 0;
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 2;
+    st.htlcs[0].amount = 50000;   /* to the member: the host's HTLC-timeout */
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    st.htlcs[0].payment_hash[0] = 1;
+    st.htlcs[1].amount = 30000;   /* from the member: the host's HTLC-success */
+    st.htlcs[1].cltv_expiry = 900;
+    st.htlcs[1].payment_hash[0] = 2;
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        AXC_OTHER_REFUSED(&bad, vn, want);
+    }
+    bad = st;
+    bad.claim_delay = (uint16_t)(GZ_CH_CLAIM_DELAY_MIN - 1);
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_CLAIM);
+    bad = st;
+    bad.n_htlcs = GZ_CH_MAX_HTLC + 1;                   /* more payments than a commitment holds: nothing built */
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 2);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2);
+    CHECK(gz_ch_check_htlc_sigs(ctx, &c, ht, nh, (const uint8_t(*)[64])s.htlc_sig, s.n_htlc) == GZ_CH_OK);
+}
+
+/* AX-1, the penalty ladders: the run-time admit first (a constant; ax_drop_signer_1), then the state's binding,
+ * the revoked commitment's secret and the signer's own build of the penalties, before the first signature. */
+static void axc_penalty(void)
+{
+    gz_ch_state_t st, bad;
+    gz_sg_err_t want;
+    uint8_t pre[32];
+    uint32_t np = 99;
+    ax_state(&st, pre);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        np = 99;
+        CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &bad, host_secret[0], ax_pen, &np) == want && np == 0 &&
+              ax_pen_zero());
+    }
+    np = 99;                                            /* CH-23: another commitment's secret */
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[1], ax_pen, &np) == GZ_SG_E_SECRET && np == 0 &&
+          ax_pen_zero());
+    np = 99;                                            /* the host's signer signs no penalty of the member's */
+    CHECK(gz_sg_ch_penalties(W.host.sg, W.host.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_E_KIND && np == 0 &&
+          ax_pen_zero());
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
+}
+
+/* AX-2, the claim ladder: the run-time admit first (a constant; ax_drop_signer_2), then the state's binding, the
+ * signer's own D, the payment's secret, the host commitment this signer last signed, and the ladder judged whole,
+ * before the first signature. */
+static void axc_claim(void)
+{
+    gz_ch_state_t st, bad;
+    gz_sg_err_t want;
+    uint8_t pre[32], other[32];
+    uint32_t k = 99;
+    ax_state(&st, pre);
+    memset(other, 8, 32);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        CHECK(claim_refused(&bad, 0, 0, pre, want));
+    }
+    bad = st;
+    bad.claim_delay = (uint16_t)(GZ_CH_CLAIM_DELAY_MIN - 1);   /* SG-1: not this signer's D */
+    CHECK(claim_refused(&bad, 0, 0, pre, GZ_SG_E_CLAIM));
+    CHECK(claim_refused(&st, 0, 0, other, GZ_SG_E_CLAIM));    /* not the payment's secret */
+    CHECK(claim_refused(&st, 0, 1, pre, GZ_SG_E_CLAIM));      /* no such payment */
+    CHECK(claim_refused(&st, 1, 0, pre, GZ_SG_E_CLAIM));      /* a commitment this signer has not signed */
+    bad = st;
+    bad.commit_feerate = 200;                                  /* another commitment for the number it signed */
+    CHECK(claim_refused(&bad, 0, 0, pre, GZ_SG_E_CLAIM));
+    bad = st;
+    bad.htlcs[0].offered_by_host = 0;                          /* a payment from the member: nothing to claim */
+    CHECK(claim_refused(&bad, 0, 0, pre, GZ_SG_E_CLAIM));
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
+}
+
+/* ---- spec/channel.md 10.3c, the proposal that the signer derive this script (audit of #382, M-4; decision
+ * D-axfix-5): TODAY'S BEHAVIOUR, written down so that the change the proposal asks for must change this test
+ * knowingly. The signer takes the script its penalties and claims pay to from the caller at bind
+ * (gz_sg_ch_bind_t.payout_script) and derives nothing: a channel bound with a script of a key that is not the
+ * wallet's (here the host's factory key) is accepted, and both ladders are signed paying that script. When the
+ * signer derives the script from the wallet's own keys, this bind is refused and this test turns into that
+ * refusal. ---- */
+static int axc_holds(const uint8_t *raw, size_t len, const uint8_t script[34])
+{
+    for (size_t at = 0; at + 34 <= len; at++)
+        if (memcmp(raw + at, script, 34) == 0) return 1;
+    return 0;
+}
+
+static void payout_script_as_bound_today(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], pre[32], own[34], foreign[34];
+    uint32_t np = 0, k = 0, i;
+    memset(pre, 7, 32);
+    fresh_world();
+    memcpy(own, W.payout, 34);
+    CHECK(gz_ch_bip86_script(ctx, W.host.factory, foreign) == GZ_CH_OK && memcmp(foreign, own, 34) != 0);
+    /* the member's channel bound again, the caller naming the host's key as the member's payout script */
+    gz_sg_ch_unbind(W.member.sg, W.member.h);
+    memcpy(W.payout, foreign, 34);
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);   /* accepted today */
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 1;
+    st.htlcs[0].amount = 50000;
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
+    for (i = 0; i < np; i++)
+        CHECK(axc_holds(ax_pen[i].raw, ax_pen[i].len, foreign) && !axc_holds(ax_pen[i].raw, ax_pen[i].len, own));
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k > 0);
+    for (i = 0; i < k; i++)
+        CHECK(axc_holds(claims[i].raw, claims[i].len, foreign) && !axc_holds(claims[i].raw, claims[i].len, own));
+    memcpy(W.payout, own, 34);
+}
+#else
+/* The register compiled without one family (GZ_AX_TEST_DROP, ctests ax_drop_signer_1 and _2): the signer refuses
+ * that family's ladder first, on a request it signs in the full build, with nothing signed and its outputs zeroed;
+ * the other family still signs. The watch engine refuses the penalties when AX-1 is the family dropped. Kills
+ * ax-gate-penalties, ax-gate-claims, ax-watch-family, ax-watch-label (drop 2: AX-2's label), ax-watch-add-label
+ * (drop 2: the penalties held under AX-1) and ax-watch-admit
+ * (drop 1) (signer/tests/mutants.d/lblexc.txt). */
+#ifdef GZ_AX_TEST_DROP
+/* The register compiled without AX-17, the host's HTLC second stages (ctest ax_drop_signer_17; reviews a M1, b M-1):
+ * the member's signature on the host's commitment with a payment on it is refused first, for the family, nothing
+ * signed and its output zeroed; the same commitment without a payment, which carries no HTLC transaction, is
+ * signed (AX-11 is registered); the host's signer signs the member's copies, the host's own. */
+static void ax_drop17(void)
+{
+    gz_ch_state_t st, none;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], pre[32];
+    CHECK(gz_sg_ax_admit(GZ_AX_HOST_HTLC) == GZ_SG_E_AX_FAMILY);
+    CHECK(gz_sg_ax_admit(GZ_AX_HOST_COMMIT) == GZ_SG_OK);
+    memset(pre, 7, 32);
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 1;
+    st.htlcs[0].amount = 50000;
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    memset(&s, 0xaa, sizeof s);
+    /* the host's commitment with one payment refused for AX-17. Kills ax-gate-host-htlc, ax-gate-host-htlc-side
+     * and ax-gate-host-htlc-none (signer/tests/mutants.d/lblexc.txt). */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_AX_FAMILY);
+    {
+        static const gz_sg_ch_signed_t zero;
+        CHECK(memcmp(&s, &zero, sizeof s) == 0);
+    }
+    none = st;
+    none.n_htlcs = 0;
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &none, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 1);
+}
+#endif
+
+static void ax_drop(void)
+{
+    static gz_chw_file_t f;
+    gz_ch_state_t st;
+    uint8_t pre[32];
+    uint32_t np = 99, k = 99;
+    gz_sg_err_t ep, ec;
+    if (GZ_AX_TEST_DROP == GZ_AX_HOST_HTLC) {
+        ax_drop17();
+        return;
+    }
+    CHECK(gz_sg_ax_admit(GZ_AX_TEST_DROP) == GZ_SG_E_AX_FAMILY);
+    /* the dropped row is left with label 0, which names no family. Kills ax-reg-none. */
+    CHECK(gz_sg_ax_admit(GZ_AX_NONE) == GZ_SG_E_AX_FAMILY);
+    ax_state(&st, pre);
+    memset(ax_pen, 0xaa, sizeof ax_pen);
+    memset(claims, 0xaa, sizeof claims);
+    ep = gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np);
+    ec = gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k);
+    gz_chw_init(&f, W.funding_txid, 0);
+#if GZ_AX_TEST_DROP == 1
+    CHECK(ep == GZ_SG_E_AX_FAMILY && np == 0 && ax_pen_zero());
+    CHECK(ec == GZ_SG_OK && k == 21);
+    /* a malformed request: the family's refusal comes before every other check */
+    CHECK(gz_sg_ch_penalties(NULL, 0, NULL, NULL, ax_pen, &np) == GZ_SG_E_AX_FAMILY);
+    CHECK(gz_chw_add(&f, 0, ax_pen, 1) == GZ_CHW_E_FAMILY && f.n_entries == 0);
+#else
+    CHECK(ec == GZ_SG_E_AX_FAMILY && k == 0 && claims_zero());
+    CHECK(ep == GZ_SG_OK && np > 0 && !ax_pen_zero());
+    CHECK(gz_sg_ch_claims(NULL, 0, NULL, 0, 0, NULL, claims, &k) == GZ_SG_E_AX_FAMILY);
+    /* the watch engine holds the penalties AX-1 signed, and nothing under another family's label */
+    CHECK(gz_chw_add_family(&f, GZ_AX_CLAIM, 0, ax_pen, np) == GZ_CHW_E_FAMILY && f.n_entries == 0);
+    CHECK(gz_chw_add(&f, 0, ax_pen, np) == GZ_CHW_OK && f.n_entries == 1);
+#endif
+}
+#endif
+
 /* ---- refusals: frozen, wrong role, foreign basepoints ---- */
 static void refusals(void)
 {
@@ -1176,7 +1557,21 @@ static void rule_reveal_point(void)
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+#ifdef GZ_AX_TEST_DROP
+    ax_drop();
+    chw_free(&W);
+    secp256k1_context_destroy(ctx);
+    return check_done();
+#endif
 #if GZ_CH_RULE_OFF == 0
+#ifndef GZ_AX_TEST_DROP
+    ax_register();
+    axc_host_commit();
+    axc_host_htlc();
+    axc_penalty();
+    axc_claim();
+    payout_script_as_bound_today();
+#endif
     commit_zero();
     failed_check();
     one_per_number();
