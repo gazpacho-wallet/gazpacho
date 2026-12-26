@@ -25,6 +25,15 @@
   /* The form between live redraws: what the person typed is kept. */
   var draft = null;
 
+  /* A refused change of the sources: the general words for the code, then the program's own reason for this
+     source (params.reason, spec/local-api.md 20.3.1: its words, never the text that was sent). */
+  function refusal(e) {
+    var box = ui.error(e);
+    if (box && e && e.params && typeof e.params.reason === "string" && e.params.reason)
+      u.add(box, h("span", { class: "src-why" }, " " + e.params.reason + "."));
+    return box;
+  }
+
   /* What the program shows as a source's name: its settings up to the first comma (gz_source_address). */
   function addressOf(settings) { return String(settings).split(",")[0].trim(); }
 
@@ -117,7 +126,7 @@
             chain: { sources: sources, accept_one_source: draft.accept } });
         }
       }).then(function () { draft = null; ui.toast("Saved. The sources in use go on until the new ones have caught up."); redraw(); },
-        function (e) { if (e.code !== "cancelled") u.add(msg, ui.error(e)); });
+        function (e) { if (e.code !== "cancelled") u.add(msg, refusal(e)); });
     }, "primary");
     save.id = "save-sources";
     rowsDraw();
