@@ -648,8 +648,9 @@ typedef struct {
     gz_tree_t tree;
     gz_tree_import_t imp;
     gz_sign_t sign;
-    /* Keeps chan past 0xa00000 without moving sign's fields (and their offsets) around. */
-    uint8_t chan_pad[0x30000];
+    /* Keeps chan past 0xa00000 without moving sign's fields (and their offsets) around. 16 KiB smaller than it
+     * was (0x30000): the room the channels' resend sets and watch slots took (channel.md 10.3b rule 8) */
+    uint8_t chan_pad[0x2c000];
     chp_t chan;                     /* the channel part (chanpart.c) */
     sg_d2_t d2;                     /* B9-2: the design-2 round's work space (signslot.c, zbgate.c) */
     gz_rmsg_propose_t open_prop;    /* the round signer's open: a round's proposal, read again (signslot.c) */
