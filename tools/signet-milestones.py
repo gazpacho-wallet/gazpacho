@@ -387,11 +387,12 @@ def stop_started(rec):
 
 
 # A program's start refused because no chain server answered its first question (program/pchain.c,
-# gzp_chain_client_open; one gone of several does not refuse it: it starts waiting, local-api.md 20.3.1), or because its servers' first tip read gave a passing verdict (gzp_chain_open: the
-# servers' tips a block apart as one arrives, "servers-disagree"; too few answered, "no-quorum"; one
-# behind, "server-lagging"; none reached, "unreachable"): nothing of the program ran, so it is started
-# again (bounded by the backend's patience). Any other refusal (another network, a malformed answer) is
-# not retried.
+# gzp_chain_client_open; one gone of several does not refuse it: it starts waiting, local-api.md
+# 20.3.1), or because its servers' first tip read gave a passing verdict (gzp_chain_open_sources: the
+# servers contradict each other for a moment, "servers-disagree", as when their tips are blocks apart;
+# "no-quorum" and "unreachable" for servers that count as one operator): nothing of the program ran, so
+# it is started again (bounded by the backend's patience). Any other refusal (another network, a
+# malformed answer) is not retried.
 REFUSED_START = (r"gazpacho: (?:no chain source could be checked: |cannot read the chain tip: "
                  r"(?:servers-disagree|no-quorum|server-lagging|unreachable)\b)")
 COINS_UNKNOWN = r"command-result id=\S+ status=409 error=coins_unknown"
@@ -1618,10 +1619,29 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
             # coin is committed, the run is recovered as runbook 6 says.
             raise RuntimeError("a member did not start (%s): nothing was joined, signed or sent" % ", ".join(
                 k for k in names if ms[k].p.poll() is not None or ms[k].find(r"ready incarnation=")[0] is None))
+        # The host reads its coins again at each new tip of the one server it lists them from. A server that showed
+        # an older tip for a while (--test-behind, or a lagging public server) makes that list short for a while; a
+        # lobby that fills then waits, Open, for the next tip (local-api.md 11.4), which no one mines here.
+        if not coin_listed(h, fund_sat, ctx.slow(60, 900)):
+            rec.log("driver", "the host's newest coin listing does not hold its coin: the lobby starts at the first "
+                    "tip after it does")
         for k in names:
             w.join(ms[k], t)
         rec.finish("joined", tag=t.tag, scope=t.scope.hex(), E_life=life[0] + life[1])
     return w, h, ms, t
+
+
+def coin_listed(h, fund_sat, timeout):
+    """True once the host's newest coin listing is its one coin of fund_sat."""
+    end = time.time() + timeout
+    while True:
+        with h.cv:
+            newest = next((ln for ln in reversed(h.lines) if re.search(r"wallet-coins count=\d", ln)), "")
+        if re.search(r"wallet-coins count=1 total_sat=%d\b" % fund_sat, newest):
+            return True
+        if time.time() > end or h.p.poll() is not None:
+            return False
+        time.sleep(0.5)
 
 
 def open_lobby(ctx, w, h, t, coins):
