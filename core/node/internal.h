@@ -304,11 +304,14 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * which are sized for one revoked commitment's worst case: the earliest recorded is served first, and what
  * does not fit is said (chan-watch-cap, chan-retry-full, chan-breach-full), sent once, and never taken from
  * one recorded before it; except that the one CONFIRMED breach (chp_chan_t.lead; 10.3b rule 7) always has its
- * room, taken from the unconfirmed, the latest recorded first. The bound: one revoked commitment's penalties
+ * room, taken from every breach that is not the confirmed one (also one that was confirmed before), the latest
+ * recorded first; what a recorded breach gave up is owed to it (chp_chan_t.owed) and is back the moment it is
+ * the confirmed one. The bound: one revoked commitment's penalties
  * are at most GZ_CH_MAX_PENALTY (the penalty file refuses a longer entry), the size of the resend set, and
  * their inputs at most 1 + 2 * GZ_CH_MAX_PENDING, the slots CHP_CH_WATCHES counts beside the channel output's
  * and the claims'. */
 #define CHP_BREACHES 4u
+_Static_assert(GZ_CH_MAX_PENALTY <= 64, "chp_chan_t.owed holds one bit a penalty of one revoked commitment");
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
  * line per action; a spend's unwatches, broadcasts, lines and watches; a
@@ -376,6 +379,10 @@ typedef struct {
     int have_lead;
     uint8_t lead[32];
     uint32_t ev_retry, ev_watch;    /* scratch of one report: the resends and watches that gave way, for its line */
+    /* The places owed (rule 7): owed[i] bit j: penalty j of the entry of breach[i] gave way to the confirmed
+     * breach's or found the set full; it is in the resend set again the moment breach[i] is the confirmed one.
+     * Memory only: after a start every recorded penalty is armed anew. */
+    uint64_t owed[CHP_BREACHES];
     uint32_t n_retry;
     struct {
         uint32_t pen;               /* the penalty's index in the file */

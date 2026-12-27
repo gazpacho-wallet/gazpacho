@@ -17,8 +17,9 @@ What is asserted is which transactions the member sends at which tip.
               mempools (the outpoint reported unspent): it is sent again at the next tip and at every tip after.
               The host does it again at every depth below the burial: sent again each time. A confirmation
               withdrawn by a report at 0 confirmations does the same.
-    commit    the revoked commitment itself reorganised out (the channel output unspent again): the breach
-              stays recorded and watched, and is answered when the commitment is back.
+    commit    the revoked commitment itself reorganised out (ONE report: the channel output unspent again):
+              the breach stays recorded and watched, the penalty that rested is sent at every tip, and is
+              answered when the commitment is back; a watch asked again voids what was told before it.
     restart   a stop and a start while the penalty rests, the chain silent: sent at the next tip.
     buried    six deep the penalty is final: a later "unspent" sends nothing.
   flood (HH-25a)
@@ -157,20 +158,32 @@ def case_reorg(w):
     h += 1
     check(sent == [rungs], "strip: a confirmation withdrawn by a report at 0 confirmations: sent again (%s)" % sent)
     # the revoked commitment itself reorganised out, then back
+    # (the chain view may never report the penalty's own input for a transaction it no longer knows: the ONE
+    # report, the channel output unspent, must be enough; review of #427, b-1)
     w.out_spent(p, r0, vout, own, 1)
     mark = unspent(w, p, w.funding, 0, C.internal(r0))
-    unspent(w, p, r0, vout, own)
-    sent = w.tips(p, [h + 1])
-    h += 1
-    check(w.dropped(p, mark) == 0 and w.unwatched(p, r0, vout, mark) == 0 and sent == [rungs] and
-          breaches_recorded(w, path) == [r0],
-          "commit: the revoked commitment and the penalty reorganised out: the breach stays recorded and watched, "
-          "the penalty is sent at the next tip (%s)" % sent)
+    sent = w.tips(p, [h + 1, h + 2])
+    h += 2
+    check(w.dropped(p, mark) == 0 and w.unwatched(p, r0, vout, mark) == 0 and sent == [rungs, rungs] and
+          breaches_recorded(w, path) == [r0] and
+          p.count(r"node-log chan-penalty-unspent channel=%s" % w.chan, start=mark) == 1,
+          "commit: the revoked commitment reorganised out, the channel output reported unspent and nothing else: "
+          "the breach stays recorded and watched, the penalty that rested is sent at every tip (%s)" % sent)
     again = w.breach(p, r0, 1, "commit, the commitment back")
     sent = w.tips(p, [h + 1])
     h += 1
     check(again is not None and again[0] == txid and sent == [rungs],
           "commit: the commitment back one deep: the same penalty, sent at the next tip (%s)" % sent)
+    # ... and a later depth report of the commitment asks the penalty's watch again: what the chain view told
+    # before that request is void, the penalty is sent until its confirmation is told again (b-2)
+    w.out_spent(p, r0, vout, own, 1)
+    rest = w.tips(p, [h + 1])
+    w.breach(p, r0, 2, "commit, two deep")
+    sent = w.tips(p, [h + 2])
+    h += 2
+    check(rest == [0] and sent == [rungs],
+          "commit: the penalty rests (%s); the commitment two deep, its watch asked again: sent until the chain "
+          "view tells its confirmation again (%s)" % (rest, sent))
     # a stop and a start while the penalty rests
     w.out_spent(p, r0, vout, own, 3)
     rest = w.tips(p, [h + 1])

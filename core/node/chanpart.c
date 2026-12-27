@@ -3372,6 +3372,12 @@ static gz_status_t breach_final(chp_chan_t *k, const uint8_t spender[32], gz_act
     gz_status_t st = GZ_OK;
     uint32_t n = 0;
     k->have_lead = 0;   /* the chain has chosen: a final revoked commitment is named the confirmed one again (on_spent) */
+    {   /* the places owed follow the table: the final spender's own stay owed (place 0 below), the others go */
+        int at = breach_at(k, spender);
+        uint64_t own = at >= 0 ? k->owed[at] : 0;
+        memset(k->owed, 0, sizeof k->owed);
+        k->owed[0] = own;
+    }
     for (uint32_t i = 0; i < k->n_breach; i++)
         if (memcmp(k->breach[i], spender, 32) == 0) memmove(k->breach[n++], k->breach[i], 32);
     if (n == k->n_breach) return GZ_OK;   /* no breach but the final spender's own: nothing is given up */
@@ -3417,6 +3423,17 @@ static int spend_verdict(const chp_t *p, uint32_t pen)
     return GZ_FC_ASK;
 }
 
+/* A PLACE OWED (channel.md 10.3b rule 7): penalty `pen` of a breach RECORDED has no place in the resend set (it
+ * gave way to the confirmed breach's, or found the set full). It is remembered beside its breach's place in the
+ * table, one bit a penalty of its entry, and has its place again the moment that breach is the confirmed one
+ * (owed_back). A penalty of a commitment with no place in the table is not remembered (without the
+ * confirmed mark it has no place in the set at all). Memory only, as the confirmations. */
+static void owe(chp_chan_t *k, uint32_t pen)
+{
+    uint32_t r = pen_rank(k, pen);
+    if (r < CHP_BREACHES) k->owed[r] |= (uint64_t)1 << (pen - gz_chw_find(k->file, k->breach[r])->first);
+}
+
 /* ROOM FOR THE CONFIRMED BREACH'S PENALTY (channel.md 10.3b rule 7): the resend set is full and `pen` is one
  * of the confirmed breach's. One penalty that is not the confirmed breach's gives way: the latest recorded
  * breach's, its last in the file first (the payment rungs before the to_local's ladder). It is not forgotten
@@ -3439,6 +3456,7 @@ static void retry_room(chp_chan_t *k, uint32_t pen)
         }
     }
     if (victim == GZ_CH_MAX_PENALTY) return;
+    owe(k, k->retry[victim].pen);
     k->retry[victim] = k->retry[--k->n_retry];
     k->ev_retry++;
 }
@@ -3466,6 +3484,56 @@ static int is_watched(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout
     return 0;
 }
 
+/* THE WATCH ON A KEPT PENALTY'S INPUT WAS ASKED AGAIN (review of #427, b-2): the chain view starts that outpoint
+ * from nothing and tells what it finds, so an "unspent" for a confirmation it told before the request never
+ * comes. The penalty therefore rests on nothing told before the request: it is sent at the tips until the answer
+ * names one of the member's own rungs with a confirmation again (note_input). One with no place in the set is
+ * owed one (owe). */
+static void asked_again(chp_chan_t *k, uint32_t pen)
+{
+    for (uint32_t i = 0; i < k->n_retry; i++)
+        if (k->retry[i].pen == pen) {
+            k->retry[i].conf = 0;
+            return;
+        }
+    owe(k, pen);
+}
+
+/* THE CONFIRMED BREACH HAS ITS PLACES BACK (channel.md 10.3b rule 7; review of #427, a-1): every penalty of the
+ * confirmed breach that is owed a place (it was in the resend set, or due there, before another commitment was
+ * the confirmed one) is in the set again at the report that names it, without waiting for the chain view to
+ * report its input again: sent from the next tip, as if it had never left, with no confirmation believed. Its
+ * input is watched again, one request an outpoint (the rungs of a ladder lie together), and that answer brings
+ * the confirmations back. Room is certain (the bound of retry_room and watch_room). */
+static gz_status_t owed_back(chp_chan_t *k, gz_action_list_t *out)
+{
+    int at = k->have_lead ? breach_at(k, k->lead) : -1;
+    const gz_chw_entry_t *e;
+    const gz_chw_pen_t *last = NULL;
+    gz_status_t st = GZ_OK;
+    uint64_t bits;
+    uint32_t back = 0;
+    text_t t;
+    if (at < 0 || !k->owed[at]) return GZ_OK;
+    e = gz_chw_find(k->file, k->breach[at]);   /* there: owe() found it */
+    bits = k->owed[at];
+    k->owed[at] = 0;
+    for (uint32_t j = 0; j < e->count && st == GZ_OK; j++) {
+        const gz_chw_pen_t *q = &k->file->pen[e->first + j];
+        if (!(bits >> j & 1)) continue;
+        (void)queue_penalty(k, e->first + j);
+        back++;
+        if (!last || last->prev_vout != q->prev_vout || memcmp(last->prev_txid, q->prev_txid, 32) != 0)
+            st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY);
+        last = q;
+    }
+    if (st != GZ_OK) return st;
+    t_head(&t, "chan-resend-back", k);
+    t_str(&t, " owed=");
+    t_u64(&t, back);
+    return log_text(out, &t);
+}
+
 /* Penalty `pen` is sent now and, with `keep`, kept to be sent at every tip (H-1), with a watch on its input to
  * the burial depth. Without `keep` (a revoked commitment over CHP_BREACHES) it is sent this once and takes no
  * slot. */
@@ -3478,6 +3546,7 @@ static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t p
     if (keep) {
         if (!queue_penalty(k, pen) && (st = log_line(out, "chan-retry-full", k, NULL)) != GZ_OK) return st;
         if ((st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY)) != GZ_OK) return st;
+        asked_again(k, pen);
     }
     b.u.broadcast.tx.data = gz_chw_raw(k->file, pen);
     b.u.broadcast.tx.len = q->len;
@@ -3926,6 +3995,8 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 st = log_text(out, &t);
             }
         }
+        /* what the confirmed breach is owed is back in the set at once (rule 7): at the report that names it */
+        if (st == GZ_OK) st = owed_back(k, out);
         if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {   /* what gave way to the confirmed breach, said */
             t_head(&t, "chan-unconfirmed-evicted", k);
             t_str(&t, " resends=");
@@ -3951,8 +4022,11 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
  * there rests no longer: it is sent again from the next tip, until a spend of its input is CHP_BURY deep
  * (note_input; a buried one is not in the set and nothing brings it back). Whichever transaction the report
  * names as the one that left: sending a penalty once more costs a refused broadcast, resting one that has no
- * confirmation costs the money. Nothing else changes: no breach is given up and no watch freed, also when
- * the outpoint is the channel output and the revoked commitment itself is what left (rule 3). */
+ * confirmation costs the money. THE CHANNEL OUTPUT unspent (review of #427, b-1): no commitment is in the chain,
+ * so no penalty of the channel can have a confirmation, and the chain view may never say so for an output of a
+ * transaction it no longer knows: every penalty of the set that rested is sent again from the next tip.
+ * Nothing else changes: no breach is given up and no watch freed, also when the outpoint is the channel
+ * output and the revoked commitment itself is what left (rule 3). */
 static gz_status_t on_unspent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -3962,6 +4036,13 @@ static gz_status_t on_unspent(gz_node_t *c, const gz_chain_event_t *ce, gz_actio
         uint32_t back = 0;
         text_t t;
         if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
+        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {
+            for (uint32_t j = 0; j < k->n_retry; j++) {
+                if (k->retry[j].conf == 0) continue;
+                k->retry[j].conf = 0;
+                back++;
+            }
+        }
         for (uint32_t j = 0; j < k->n_retry; j++) {
             const gz_chw_pen_t *q = &k->file->pen[k->retry[j].pen];
             if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;
