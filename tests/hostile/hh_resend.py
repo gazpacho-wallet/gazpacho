@@ -236,6 +236,10 @@ def case_flood(w):
           "fifth: the confirmed one takes no place from the %d recorded (said), none is dropped" % PLACES)
     check(p.count(r"watch-outpoint txid=%s vout=%d depth=%d" % (C.internal(r4), p4[1], BURY), start=mark) >= 1,
           "fifth: ... and its to_local is watched to the burial depth")
+    check(p.count(r"node-log chan-unconfirmed-evicted", start=mark) == 0 and
+          p.count(r"chan-retry-full|chan-watch-cap", start=mark) == 0 and
+          all(w.unwatched(p, w.revoked[n], pens[n][1], mark) == 0 for n in range(PLACES)),
+          "fifth: ... it has its room without taking any: nothing of the %d recorded gives way" % PLACES)
     heights = list(range(1002, 1009)) + [1050, 1143, 1144, 1200]
     sent = w.tips(p, heights)
     check(sent == [(PLACES + 1) * rungs] * len(heights),

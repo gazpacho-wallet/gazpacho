@@ -667,9 +667,11 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
  * nothing; its budget is 0): four channels, each its funding output, the 17
  * inputs of a revoked state's penalties (the to_local, 8 payment outputs, 8
  * second-stage outputs; a ladder's rungs share one; SL2-E1b, rev2nd200 M-1,
- * SL2-B6c) and the outpoints of up to 16 locked-watcher claims (C486,
- * qrstack M-1); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
-#define GZ_NODE_CHAN_WATCHES 136
+ * SL2-B6c) for each of the five revoked commitments answered in full at once
+ * (the four recorded and the confirmed one over them; channel.md 10.3b rule 8)
+ * and the outpoints of up to 16 locked-watcher claims (C486, qrstack M-1):
+ * 4 x (1 + 5 x 17 + 16); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
+#define GZ_NODE_CHAN_WATCHES 408
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

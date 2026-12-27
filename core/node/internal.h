@@ -276,18 +276,35 @@ _Static_assert(GZ_NODE_MAX_TREE >= 1 && GZ_NODE_MAX_TREE <= GZ_SIGN_MAX_TREE, "t
  * signer binds GZ_SG_CH_MAX (16); this table is smaller until the opening
  * (SL2-B9) and the penalty file's storage (SL2-B7) set the real number. */
 #define GZ_NODE_MAX_CHANNELS 4
+/* The revoked commitments a channel answers at once (channel.md 10.3b): a breach recorded is never given up
+ * for another spender that is not final, so while none is final several can be named (a replacement in the
+ * mempools, a reorganisation, a source that lies). CHP_BREACHES are recorded (the table, saved in chan_spend's
+ * field 11); one over the table is answered at its reports and said (chan-breach-full), and in full when it is
+ * the CONFIRMED one (chp_chan_t.lead; 10.3b rule 8).
+ * ROOM FOR ALL OF THEM AT ONCE (rule 8): the resend set and the watch slots hold the worst case of every
+ * recorded breach AND of one commitment more, the confirmed one over the table: CHP_ROOM commitments, each
+ * GZ_CH_MAX_PENALTY penalties (the penalty file refuses a longer entry) on CHP_BREACH_WATCHES inputs. So
+ * nothing of a RECORDED breach ever gives way to anything, and the confirmed one over the table has its room
+ * without taking any. The only places that can give way are those of a commitment that is neither recorded
+ * nor the confirmed one (it was the confirmed one over the table, and another has been reported confirmed
+ * since), and only when a recorded or the confirmed commitment finds no place free (retry_room, watch_room). */
+#define CHP_BREACHES 4u
+#define CHP_ROOM (CHP_BREACHES + 1u)
+#define CHP_BREACH_WATCHES (1u + 2u * GZ_CH_MAX_PENDING)   /* one revoked commitment's penalty inputs, at most */
+#define CHP_RESENDS (CHP_ROOM * GZ_CH_MAX_PENALTY)         /* the resend set of one channel */
 /* Each channel's watches (7.2; rev2nd200 M-1): its funding output, and the
  * input of every penalty it is sending: the to_local, each payment output
  * of the revoked commitment and each HTLC transaction's output 0, from the
- * most payments a revoked state carries (GZ_CH_MAX_PENDING); the rungs of
- * one ladder share their input's watch (10.3a). Another spender of the funding output CHP_BURY deep frees
+ * most payments a revoked state carries (GZ_CH_MAX_PENDING; CHP_BREACH_WATCHES
+ * a revoked commitment), for each of the CHP_ROOM commitments answered in full
+ * at once; the rungs of one ladder share their input's watch (10.3a). Another spender of the funding output CHP_BURY deep frees
  * the slots of every breach but its own (10.3b); a buried input frees its own. Plus one slot for each of
  * the locked watcher's claims (CHP_LWC_MAX; C486 keeps a claim's outpoint
  * watched until the claim is checked, and a claim whose breach was replaced
  * may never be): those slots are counted apart, so claims never take a slot
  * a live penalty needs (qrstack M-1). */
 #define CHP_LWC_MAX 16u             /* locked-watcher claims kept per channel */
-#define CHP_CH_WATCHES (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX)
+#define CHP_CH_WATCHES (1u + CHP_ROOM * CHP_BREACH_WATCHES + CHP_LWC_MAX)
 #define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * CHP_CH_WATCHES)
 _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watch budget is the one node.h counts");
 /* A penalty is sent again at every tip until its input is spent by one of the
@@ -298,27 +315,14 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * releases a watch is the larger: this one, which also frees the outpoints
  * the locked watcher's claims wait on (unwatch(), chanpart.c). */
 #define CHP_BURY 6u
-/* The revoked commitments a channel answers at once (channel.md 10.3b): a breach recorded is never given up
- * for another spender that is not final, so while none is final several can be named (a replacement in the
- * mempools, a reorganisation, a source that lies). They share the channel's watch slots and its resend set,
- * which are sized for one revoked commitment's worst case: the earliest recorded is served first, and what
- * does not fit is said (chan-watch-cap, chan-retry-full, chan-breach-full), sent once, and never taken from
- * one recorded before it; except that the one CONFIRMED breach (chp_chan_t.lead; 10.3b rule 8) always has its
- * room, taken from every breach that is not the confirmed one (also one that was confirmed before), the latest
- * recorded first; what a recorded breach gave up is owed to it (chp_chan_t.owed) and is back the moment it is
- * the confirmed one. The bound: one revoked commitment's penalties
- * are at most GZ_CH_MAX_PENALTY (the penalty file refuses a longer entry), the size of the resend set, and
- * their inputs at most 1 + 2 * GZ_CH_MAX_PENDING, the slots CHP_CH_WATCHES counts beside the channel output's
- * and the claims'. */
-#define CHP_BREACHES 4u
-_Static_assert(GZ_CH_MAX_PENALTY <= 64, "chp_chan_t.owed holds one bit a penalty of one revoked commitment");
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
- * line per action; a spend's unwatches, broadcasts, lines and watches; a
- * tip's rebroadcasts on every channel. The bytes: a snapshot and a
+ * line per action; a spend's broadcasts, lines and watches, and the unwatches
+ * of a final spender (every slot of the channel at most); a tip's rebroadcasts
+ * on every channel (its whole resend set). The bytes: a snapshot and a
  * penalty-file entry per save, the messages, the broadcasts. */
-#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + \
-                              GZ_NODE_MAX_CHANNELS * (GZ_CH_MAX_PENALTY + 1u) + 16u)
+#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + CHP_CH_WATCHES + \
+                              GZ_NODE_MAX_CHANNELS * (CHP_RESENDS + 1u) + 16u)
 /* A channel record: the snapshot (sparse, or whole in an older journal; spec/journal.md 9.5: at most
  * GZ_SPARSE_MAX of it, which also holds a test build's skewed whole field), the penalty-file entry, the small
  * fields. */
@@ -330,7 +334,7 @@ _Static_assert(GZ_CH_MAX_PENALTY <= 64, "chp_chan_t.owed holds one bit a penalty
 /* save_batch writes the ladder into the channel-record scratch (chp_t.rec) before the channel record itself */
 _Static_assert(CHP_J1_MAX <= CHP_REC_MAX, "a release_ladder record must fit the channel-record scratch");
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
-                            (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
+                            (GZ_NODE_MAX_CHANNELS * CHP_RESENDS + GZ_CH_MAX_PENALTY) * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
 
 typedef struct {
@@ -377,22 +381,18 @@ typedef struct {
     uint8_t breach[CHP_BREACHES][32];
     /* The CONFIRMED breach (channel.md 10.3b rule 8): the revoked commitment last reported as the funding
      * output's spender with a confirmation. One at most, since two spenders of one output are never both in
-     * the chain. Its penalties and the watches they need always have room in the shared resend set and watch
-     * slots: they take the place of an unconfirmed breach's when there is none free, and it is served in
-     * full also when the breach table has no place for it. It stands until another revoked commitment is so
-     * reported or another spender is final; not saved: the chain view's first answer after a start names it. */
+     * the chain. It is answered in full also when the breach table has no place for it: the resend set and
+     * the watch slots hold one commitment more than the table (CHP_ROOM), so it takes nothing from a breach
+     * recorded. It stands until another revoked commitment is so reported or another spender is final; not
+     * saved: the chain view's first answer after a start names it. */
     int have_lead;
     uint8_t lead[32];
     uint32_t ev_retry, ev_watch;    /* scratch of one report: the resends and watches that gave way, for its line */
-    /* The places owed (rule 8): owed[i] bit j: penalty j of the entry of breach[i] gave way to the confirmed
-     * breach's or found the set full; it is in the resend set again the moment breach[i] is the confirmed one.
-     * Memory only: after a start every recorded penalty is armed anew. */
-    uint64_t owed[CHP_BREACHES];
     uint32_t n_retry;
     struct {
         uint32_t pen;               /* the penalty's index in the file */
         uint32_t conf;              /* its input's spend by one of the member's own rungs: confirmations, else 0 */
-    } retry[GZ_CH_MAX_PENALTY];
+    } retry[CHP_RESENDS];
     int lost;                       /* a revocation's penalties did not fit at load (rev2nd200 L-1) */
     /* Row 234 (SL2-E2b): the automatic spends of this channel (its penalties
      * broadcast, its claims due), each recorded (chan_spend) before it is
