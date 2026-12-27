@@ -41,10 +41,10 @@ name: Deep checks
 # The nightly run is due at 05:17 UTC (00:17 in New York in winter), but
 # GitHub often starts scheduled runs hours late. It runs one share of the
 # suites, chosen by the day it was due (days since 1970-01-01 of the start
-# time less 05:17, modulo 3), whenever it starts:
+# time less 05:17, modulo 4), whenever it starts:
 #   0: mutation, the signing tool (its 16 long shards);
-#   1: mutation, every other tool (signing-rules, node, net, ...);
-#   2: sanitizers and tsan, valgrind, msan, fuzz, the onion differential and
+#   2: mutation, every other tool (signing-rules, node, net, ...);
+#   1 and 3: sanitizers and tsan, valgrind, msan, fuzz, the onion differential and
 #      regtest, in the two lanes above. In one lane, in series, they outgrew
 #      the deadline: on 2026-12-17 the memory checks ended 5 h 22 min after
 #      the plan and 21 of 27 fuzz targets, the onion differential and regtest were
@@ -53,7 +53,7 @@ name: Deep checks
 # Every job of it stops 6 h 30 min after the plan: a job with under 30
 # minutes left fails at once, saying so, and a running check's time budget
 # ends there (its result says timeout). The mutation shards' order turns by
-# one place every three nights, so no shard is always the one cut short.
+# one place every four nights, so no shard is always the one cut short.
 on:
   workflow_dispatch:
     inputs:
@@ -238,15 +238,15 @@ jobs:
             made=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt --jq .createdAt 2>/dev/null) \
               && made=$(date -u -d "$made" +%s 2>/dev/null) && [ "$made" -le "$now" ] || made=$now
             due=$(( made - (5 * 3600 + 17 * 60) ))
-            night=$(( due / 86400 % 3 ))
+            night=$(( due / 86400 % 4 ))
             DEADLINE=$(( now + 390 * 60 ))
             case $night in
               0) SUITE=mutation; TOOLS=signing ;;
-              1) SUITE=mutation; TOOLS=except-signing ;;   # the helper's table less signing; see Mutation shards
-              *) SUITE=checks; TOOLS=all ;;
+              2) SUITE=mutation; TOOLS=except-signing ;;   # the helper's table less signing; see Mutation shards
+              *) SUITE=checks; TOOLS=all ;;   # nights 1 and 3: every second night, regtest included
             esac
-            echo "NIGHT=$night" >> "$GITHUB_ENV"; echo "CYCLE=$(( due / 86400 / 3 ))" >> "$GITHUB_ENV"
-            echo "Nightly run due $(date -u -d "@$due" +%F), started $(date -u +%H:%M) UTC: night $night of 3, suite $SUITE, tools $TOOLS; every job stops at $(date -u -d "@$DEADLINE" +%H:%M) UTC" >> "$GITHUB_STEP_SUMMARY"
+            echo "NIGHT=$night" >> "$GITHUB_ENV"; echo "CYCLE=$(( due / 86400 / 4 ))" >> "$GITHUB_ENV"
+            echo "Nightly run due $(date -u -d "@$due" +%F), started $(date -u +%H:%M) UTC: night $night of 0 to 3, suite $SUITE, tools $TOOLS; every job stops at $(date -u -d "@$DEADLINE" +%H:%M) UTC" >> "$GITHUB_STEP_SUMMARY"
           else PAR=2; fi
           echo "$REF" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad ref: $REF"; exit 1; }
           echo "$SUITE" | grep -Eqx 'all|smoke|checks|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
@@ -339,7 +339,7 @@ jobs:
             fi
             if [ "$SELECT" = names ]; then a+=(--names "$NAMES"); fi
             if [ -n "${CYCLE:-}" ]; then
-              # Nightly: the matrix order turns by one place per cycle of three
+              # Nightly: the matrix order turns by one place per cycle of four
               # nights, so the shards that run last (with the least time left) are
               # not always the same ones. The list check stays first.
               GITHUB_OUTPUT="$RUNNER_TEMP/plan-out" python3 -I ci/tools/deep-checks.py plan src "${a[@]}"

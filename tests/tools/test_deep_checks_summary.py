@@ -17,6 +17,8 @@ and its summary job passed (D-380-13).
    jobs list that could not be read; a job not due does not.
 3. The workflow: the summary waits for every other job, and SUMMARY_JOBS names
    each as the workflow does.
+4. The nightly run's share by day: regtest at least every second night, and
+   both mutation shares in each cycle.
 Standard library only; nothing is built and GitHub is not called.
 """
 import copy
@@ -176,6 +178,19 @@ reg = body[body.index("\n  regtest:\n"):body.index("\n  diag-overhead:\n")]
 check(0 < reg.find("npx playwright install --with-deps chromium") < reg.find("none may skip"),
       "the regtest job installs the browser before the tests that may not skip")
 check(reg.count('grep -q "\\*\\*\\*Skipped"') == 2, "both of its skip checks stand")
+
+# --- 4. the nightly share ---------------------------------------------------------------
+m = re.search(r"night=\$\(\( due / 86400 % (\d+) \)\)\n(?:.*\n)*?( +case \$night in\n(?:.*\n)*? +esac\n)", wf)
+cycle = int(m.group(1))
+script = "for night in $(seq 0 %d); do\n%s echo $SUITE $TOOLS\ndone" % (cycle - 1, m.group(2))
+nights = [tuple(l.split()) for l in subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                                   check=True).stdout.splitlines()]
+check(len(nights) == cycle and "CYCLE=$(( due / 86400 / %d ))" % cycle in wf, "a cycle of %d nights: %s" % (cycle, nights))
+check(all("checks" in (nights[i][0], nights[(i + 1) % cycle][0]) for i in range(cycle)),
+      "the checks share, regtest included, is due at least every second night")
+check(all("mutation" in (nights[i][0], nights[(i + 1) % cycle][0]) for i in range(cycle)),
+      "a mutation share is due at least every second night")
+check({("mutation", "signing"), ("mutation", "except-signing")} <= set(nights), "both mutation shares are in the cycle")
 
 print("%d failed" % len(failures) if failures else "PASS: deep-checks summary")
 sys.exit(1 if failures else 0)
