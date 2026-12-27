@@ -54,7 +54,6 @@ signer         fee-max-eq                   0829ff6dd6c87d35  grandfathered 2026
 signer         hold-refusal-wipes           93d3882e485367c5  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         old-fee-cap-ceiling          9d2c876d3664fc05  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         pair-epoch                   bf7b62b0c59d5dcc  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
-signer         sg-c7-exposures              72d2c31895e36c0d  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         sg-c8a-skip                  70b2ec003c2061ba  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         sg-cond-widen                b3c9431bfc876892  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         sg-keys-distinct             01f4898c01fd6045  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
