@@ -189,6 +189,12 @@ if(GZ_SC_TESTS)
   endif()
   target_link_libraries(fuzz_journal_sealed PRIVATE gazpacho_storage_crypto_test gazpacho_journal)
   target_compile_options(fuzz_journal_sealed PRIVATE ${GZ_SC_WARNINGS})
+  # The sealed open with its side files: forked folders mixed (behind), guard.gzg brought up to the journal, a
+  # marked restore restarting the mark file (tools/mutants-s5s6.txt: view_inc, settle_newer, mark_restart).
+  add_executable(test_journal_sealed ${CMAKE_SOURCE_DIR}/tests/journal/test_journal_sealed.c)
+  target_link_libraries(test_journal_sealed PRIVATE gazpacho_storage_crypto_test gazpacho_journal_testfs)
+  target_compile_options(test_journal_sealed PRIVATE ${GZ_SC_WARNINGS})
+  add_test(NAME journal_sealed COMMAND test_journal_sealed)
 
   # Constant time where secrets meet branches (valgrind, as libsecp256k1's
   # ctime tests): a library copy with SC_DECLASSIFY, run under memcheck with

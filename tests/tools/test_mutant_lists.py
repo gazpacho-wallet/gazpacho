@@ -23,6 +23,14 @@ throwaway trees:
      the keys, net and s5s6 runners): read from the list and its folder, a
      malformed or repeated one stops the tool, and only a listed survivor is
      left out of the untriaged ones; an orphan counts in a whole run only.
+  5. guarded triage (tools/mutant_lists.py GUARDED; review A of #383, H1
+     and M1), on a throwaway tree with its own allow list: a survivor with
+     no triage line fails; a bare one ("equivalent") is REFUSED and fails; a
+     reasoned one with no allow-list row, or a row for another text of the
+     mutant, is REFUSED and fails; a reasoned one with its row passes; a
+     killed mutant still triaged fails (STALE); a tool not guarded keeps the
+     old form. The signing runner's own triage_of() reads the folder alone
+     (L2) and applies the guard.
 Standard library only; nothing is built.
 """
 import contextlib
@@ -250,11 +258,95 @@ check(dc.survivors_of("s5s6", "TRIAGED view_kept harmless: x\n17 mutants, 1 surv
       "deep-checks: s5s6's survivors line names only the untriaged")
 check(not dc.other_problems("TRIAGED view_kept harmless: x\nNOTE        m is killed but still triaged harmless\n", False),
       "deep-checks: TRIAGED and NOTE lines are not problems")
+check(dc.survivors_of("signing-rules", "TRIAGED HOST_PROPOSE_SIGNED harmless: x\nSURVIVOR PORT_WIPE_MADE\n")
+      == ["PORT_WIPE_MADE"], "deep-checks: signing-rules' TRIAGED line is not a survivor")
+# The signing tool's rules are a dict in the tool, not a list file: its triage names rules of RULES.
+_sm_spec = importlib.util.spec_from_file_location("signing_mutants", os.path.join(ROOT, "tools", "signing-mutants.py"))
+_sm = importlib.util.module_from_spec(_sm_spec)
+_sm_spec.loader.exec_module(_sm)
+_sm_tri = ml.harmless(os.path.join(ROOT, "tools", "signing-mutants.py"), folder_only=True)
+check(_sm_tri and set(_sm_tri) <= set(_sm.RULES), "tools/signing-mutants.d: every harmless line names a rule")
 for lst in ("tests/program/keys_mutants.txt", "tests/net/mutants.txt", "tools/mutants-s5s6.txt"):
     listed = {l.split("\t")[0] for _, l in ml.lines(os.path.join(ROOT, lst), encoding=None)
               if l.strip() and not l.startswith("#")}
     tri = ml.harmless(os.path.join(ROOT, lst))
     check(tri and set(tri) <= listed, "%s: every harmless line names a listed mutant" % lst)
+
+# --- 5. guarded triage --------------------------------------------------------------
+
+REASON = "equivalent; the value written is public, so no test can tell the two programs apart"
+with tempfile.TemporaryDirectory() as tmp:
+    ids = {"m-a": ml.identity("core/x.c", "a < b", "a <= b"), "m-b": ml.identity("core/x.c", "x = 1", "x = 2", 2)}
+    check(ids["m-a"] != ml.identity("core/x.c", "a < b", "a <= b", 2) and ids["m-a"] != ml.identity("core/y.c", "a < b", "a <= b")
+          and ids["m-a"] == ml.identity(" core/x.c ", "a < b", "a <= b", None), "identity(): file, text and occurrence count")
+
+    def allow(rows):
+        write(os.path.join(tmp, ml.ALLOWED), "# comment\n\n" + "".join("%s %s %s %s\n" % r for r in rows))
+
+    def run(tool, triaged, killed, survivors, listed=("m-a", "m-b"), whole=True):
+        """The runner's two calls: honoured(), then triage_report(); (untriaged survivors, failing lines, log)."""
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            kept = ml.honoured(tool, tmp, triaged, ids)
+            untriaged, fails = ml.triage_report(list(listed), killed, survivors, kept, whole, tool)
+        return untriaged, fails, log.getvalue()
+
+    allow([("signing-rules", "m-a", ids["m-a"], "review A and B of #999")])
+    u, f, log = run("signing-rules", {}, [], ["m-a"])
+    check(u == ["m-a"] and f == [], "guarded: a survivor with no triage line fails (untriaged)")
+    u, f, log = run("signing-rules", {"m-a": "equivalent"}, [], ["m-a"])
+    check(u == ["m-a"] and "REFUSED     m-a triage: a bare triage" in log,
+          "guarded: a bare triage line ('equivalent') is REFUSED and its survivor fails, though the row is there")
+    u, f, log = run("signing-rules", {"m-a": "harmless; trust me"}, [], ["m-a"])
+    check(u == ["m-a"] and "a bare triage" in log, "guarded: a one-phrase triage line is REFUSED")
+    u, f, log = run("signing-rules", {"m-a": REASON}, [], ["m-a"])
+    check(u == [] and f == [] and "REFUSED" not in log, "guarded: a reasoned triage line with its allow-list row passes")
+    u, f, log = run("signing-rules", {"m-b": REASON}, [], ["m-b"])
+    check(u == ["m-b"] and "no row in the guarded allow list" in log and ids["m-b"] in log,
+          "guarded: a reasoned triage line with no row is REFUSED (the message gives its hash)")
+    u, f, log = run("keys", {"m-a": REASON}, [], ["m-a"])
+    check(u == ["m-a"] and "no row" in log, "guarded: a row of another tool does not count")
+    allow([("signing-rules", "m-a", ml.identity("core/x.c", "a < b", "a > b"), "review A and B of #999")])
+    u, f, log = run("signing-rules", {"m-a": REASON}, [], ["m-a"])
+    check(u == ["m-a"] and "is for another text of this mutant" in log,
+          "guarded: a row for another text of the mutant (the rule changed since its review) is REFUSED")
+    allow([("signing-rules", "m-a", ids["m-a"], "review A and B of #999")])
+    u, f, log = run("signing-rules", {"m-a": REASON}, ["m-a"], [])
+    check(f == ["m-a"] and "STALE       m-a is killed but still triaged" in log,
+          "guarded: a killed mutant still triaged fails the run (stale triage)")
+    u, f, log = run("signing-rules", {"m-a": REASON}, ["m-a"], [], whole=False)
+    check(f == ["m-a"], "guarded: stale counts in a selection too")
+    with contextlib.redirect_stdout(io.StringIO()) as log2:
+        u, f = ml.triage_report(["m-a"], ["m-a"], [], {"m-a": "x"}, False, "net")
+    check(f == [] and "NOTE" in log2.getvalue(), "not guarded (net): a killed mutant still triaged is only noted")
+    check(ml.honoured("net", tmp, {"m-a": "x"}, ids) == {"m-a": "x"}, "not guarded (net): honoured() keeps every line")
+    for bad in ("signing-rules m-a %s\n" % ids["m-a"], "close m-a %s who\n" % ids["m-a"], "keys m-a 12zz who\n",
+                "keys m-a %s who\nkeys m-a %s who\n" % (ids["m-a"], ids["m-a"])):
+        write(os.path.join(tmp, ml.ALLOWED), bad)
+        try:
+            ml.allowed(tmp)
+            stopped = False
+        except SystemExit:
+            stopped = True
+        check(stopped, "allowed(): %r stops the tool" % bad.strip())
+
+# The signing runner itself: triage from tools/signing-mutants.d/ alone, under the guard.
+with tempfile.TemporaryDirectory() as tmp:
+    tool_tree(tmp, "tools/signing-mutants.py", "tools/signing-mutants.py")
+    sm = load(os.path.join(tmp, "tools", "signing-mutants.py"), "signing_mutants_t5")
+    rid = sm.rule_ids()
+    rule = "HOST_SIG" if "HOST_SIG" in sm.RULES else sorted(sm.RULES)[0]
+    with open(os.path.join(tmp, "tools", "signing-mutants.py"), "a", encoding="utf-8") as f:
+        f.write("# harmless S1_SAVE_FIRST: %s\n" % REASON)          # in the source: never read
+    write(os.path.join(tmp, "tools", "signing-mutants.d", "harmless.txt"),
+          "# harmless %s: equivalent; trust me\n# harmless S4_FRESH_ID: %s\n" % (rule, REASON))
+    write(os.path.join(tmp, ml.ALLOWED), "signing-rules %s %s who\nsigning-rules S4_FRESH_ID %s who\n"
+          % (rule, rid[rule], rid["S4_FRESH_ID"]))
+    with contextlib.redirect_stdout(io.StringIO()) as log:
+        got = sm.triage_of(tmp)
+    check(got == {"S4_FRESH_ID": REASON}, "signing runner: only the reasoned, allow-listed folder line is honoured: %r" % got)
+    check(("REFUSED     %s triage: a bare triage" % rule) in log.getvalue(),
+          "signing runner: review A's bogus '%s: equivalent; trust me' line is REFUSED" % rule)
+    check("S1_SAVE_FIRST" not in got, "signing runner: a '# harmless' line in its own source is not read (L2)")
 
 if failures:
     print("%d FAILED" % len(failures))
