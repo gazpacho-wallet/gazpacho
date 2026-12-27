@@ -1290,6 +1290,13 @@ int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, 
         gzp_chain_close(c);
         return GZP_EXIT_CHAIN;
     }
+    if (r != GZ_CHAIN_OK && r != GZ_CHAIN_NO_QUORUM && r != GZ_CHAIN_UNREACHABLE && r != GZ_CHAIN_NEEDS_OTHER_SOURCE) {
+        /* the sources answered and contradict each other (servers-disagree), or what they gave does not hold
+         * (malformed, wrong network): not a source gone for now, so nothing starts on it (local-api.md 20.3.1) */
+        fprintf(stderr, "gazpacho: cannot read the chain tip: %s\n", gz_chain_result_name(r));
+        gzp_chain_close(c);
+        return GZP_EXIT_CHAIN;
+    }
     if (r != GZ_CHAIN_OK) {
         /* a source answered its block 0 but no tip stands (one source of two unreachable): the program starts
          * waiting, and the node is told a tip only once one stands (rev415a M3) */
@@ -1437,6 +1444,12 @@ int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len)
     for (i = 0; i < n; i++) total += outs[i].value;
     gzp_log("wallet-outputs count=%zu total_sat=%llu", n, (unsigned long long)total);
     return 0;
+}
+
+int gzp_chain_tip_known(void *ctx)
+{
+    const gzp_chain_t *c = ctx;
+    return c && c->active && c->have_tip;
 }
 
 int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb)

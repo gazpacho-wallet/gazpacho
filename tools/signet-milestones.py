@@ -386,13 +386,13 @@ def stop_started(rec):
     return len(left)
 
 
-# A program's start refused because a chain server did not answer its first question (program/pchain.c,
-# client_open), or because its servers' first tip read gave a passing verdict (gzp_chain_open: the
+# A program's start refused because no chain server answered its first question (program/pchain.c,
+# gzp_chain_client_open; one gone of several does not refuse it: it starts waiting, local-api.md 20.3.1), or because its servers' first tip read gave a passing verdict (gzp_chain_open: the
 # servers' tips a block apart as one arrives, "servers-disagree"; too few answered, "no-quorum"; one
 # behind, "server-lagging"; none reached, "unreachable"): nothing of the program ran, so it is started
 # again (bounded by the backend's patience). Any other refusal (another network, a malformed answer) is
 # not retried.
-REFUSED_START = (r"gazpacho: (?:cannot check the chain server |cannot read the chain tip: "
+REFUSED_START = (r"gazpacho: (?:no chain source could be checked: |cannot read the chain tip: "
                  r"(?:servers-disagree|no-quorum|server-lagging|unreachable)\b)")
 COINS_UNKNOWN = r"command-result id=\S+ status=409 error=coins_unknown"
 OPEN_REFUSED = r"command-result id=\S+ status=4\d\d error=\S+"
@@ -1429,8 +1429,8 @@ class World(lobby.World):
         return p
 
     def _refused_again(self, who, line, start, n):
-        """A program's start refused for a server that did not answer (the program's own rule, kept: it
-        checks every server it is given before it does anything): logged, and the pause before the next
+        """A program's start refused for its servers (none answered, or they contradict each other; the
+        program's own rule, checked before it does anything): logged, and the pause before the next
         try (capped backoff); NetworkDown past the patience."""
         chain = self.chain
         chain.rec.state["values"].setdefault("start_refusals", []).append(
@@ -1445,10 +1445,12 @@ class World(lobby.World):
         time.sleep(pause)
 
     def _start(self, who, role, extra):
-        # A program refuses to start while one of its servers does not answer ("cannot check the chain
-        # server"): it is started once the servers answer (the driver waits, up to its patience). A server
-        # can still go between that check and the program's own: the refused start is then tried again,
-        # with a growing pause, up to the patience (D-signetrun-19; nothing of the program ran).
+        # A program refuses to start while none of its servers answers ("no chain source could be checked") or
+        # while they contradict each other ("cannot read the chain tip: servers-disagree"): it is started once
+        # the servers answer (the driver waits, up to its patience). A server can still change between that
+        # check and the program's own: the refused start is then tried again, with a growing pause, up to the
+        # patience (D-signetrun-19; nothing of the program ran). With one server of several gone the program
+        # starts waiting, and opens no lobby until a tip stands (open_lobby sends the open again).
         if self.chain is None:
             return self._spawn(who, role, extra)
         start, n = time.time(), 0
