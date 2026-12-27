@@ -1802,4 +1802,26 @@ gz_status_t gz_ss_timer(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_ss_resume(gz_node_t *c, gz_action_list_t *out, int *more);
 #endif
 
+/* The worst list one event fills: the node part's worst step, both test
+ * engines (a peer event reaches both), every slot's engine (a message reaches
+ * one slot's lobby, R3, a listing at most NP_MAX_LISTED, but a chain report
+ * reaches every engine in a watch's set, which can be all the slots), the
+ * composite's cancels of a freed slot's timers, and the record array of a
+ * bracket's merge. */
+#define LIST_ACTIONS_NEEDED (NP_MAX_STEP_ACTIONS + GZ_NODE_N_TEST * TE_MAX_STEP_ACTIONS + \
+                             GZ_NODE_MAX_SLOTS * TS_MAX_STEP_ACTIONS + SLOT_MAX_TIMERS + LS_MAX_STEP_ACTIONS + \
+                             GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + \
+                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + XS_ENGINE_STEP_ACTIONS + CHP_PART_STEP_ACTIONS)
+/* With the signing engine's worst step: an event reaches it and at most one
+ * lobby (a message, a tick, an outcome; or a lobby's start and its begin). */
+#define LIST_BYTES_NEEDED (NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + \
+                           GZ_NODE_MAX_SLOTS * TS_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + \
+                           LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + \
+                           GZ_NODE_FD_STEP_BYTES + GZ_NODE_FD_ARCH * (GZ_SIGN_REC_ARCHIVED_MAX + 64u) + \
+                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + XS_ENGINE_STEP_BYTES + CHP_PART_STEP_BYTES)
+/* The room the node's list keeps free beyond its worst event, asked for by ctest node_sizing (in hundredths
+ * of GZ_NODE_LIST_BYTES): a piece that adds to a worst step sees there how much is left before it must raise
+ * the constant. */
+#define LIST_BYTES_HEADROOM_PCT 5u
+
 #endif
