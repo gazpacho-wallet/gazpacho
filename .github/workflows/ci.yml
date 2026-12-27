@@ -1557,13 +1557,16 @@ jobs:
   # and --shard take it from strategy.job-total, the job "node mutants" and
   # agent-run.yml read it from the matrix. To change it, edit the matrix only;
   # `python3 -I tools/mutate-node.py --plan` names the count to set.
-  # 49 shards since 2026-12-26: the 100 mutants of Slice 3's piece S3-4 (their
-  # weights measured on the build server, about 2.6 times CI's for the unit
-  # mutants) met the 60 unmeasured mutants of #423 and 21 new ones: 1,499
-  # mutants, 872 minutes by the weights, 43.2 minutes at worst in 32 shards
-  # (72 %, over the alarm). --plan named 49: 17.8 minutes each, 29.8 at worst
-  # (50 %). A refresh of the weights from a green run of main will lower the
-  # total; --plan then names the count again.
+  # 49 shards from 2026-12-26 (the merge of Slice 3's piece S3-4 with #423:
+  # 181 mutants unmeasured or measured on the build server put 43.2 minutes
+  # at worst in 32 shards, 72 %). 36 shards since 2026-12-27: the weights
+  # were refreshed from seven merge-queue runs of main (the file holds 1,549
+  # of the 1,570 mutants; the 100 of S3-4 keep their build-server weights,
+  # which are high, since no CI run has held them yet): 884 minutes
+  # by the weights, 24.6 minutes in each of 36 shards, 39.4 at worst (66 %,
+  # by `tools/mutate-node.py --plan 36`). That is 2.6 minutes under the
+  # alarm: about 60 more minutes of mutants reach it, and --plan then names
+  # the count again (50 keeps the worst case within half the limit).
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1581,7 +1584,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
