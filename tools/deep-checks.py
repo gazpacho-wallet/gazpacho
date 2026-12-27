@@ -115,7 +115,7 @@ TOOLS = {
     # leaves its object unbuilt and every mutant of it "no-link" (tools/check-mutant-lists.py checks the match).
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
                  esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force", "test_exit_cycle", "test_exit_hostpath",
-                                           "test_exit_solo", "test_exit_request"],
+                                           "test_exit_solo", "test_exit_request", "test_exit_drain"],
                  cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
@@ -1047,7 +1047,7 @@ def mutate(src, tool, shard, of, out, o):
 PROBLEMS = re.compile(
     r"^\s*(BAD\b|BROKEN\b|NOBUILD\b|NO BUILD\b|NO-COMPILE\b|BAD-LIST\b|INVALID\b|NOT APPLIED\b|not applicable:|"
     r"MISSING\b|BASELINE FAILS|baseline:|Traceback|FAIL:|configure failed|the unmutated|STOPPED:|invalid |"
-    r"ORPHAN\b|COMPILE\b|FAILED before)"
+    r"ORPHAN\b|STALE\b|COMPILE\b|FAILED before)"
     r"|\b(BAD MUTANT|no build|BAD-MUTANT|does-not-compile|no-compile|marker-missing|bad-list|no-link|"
     r"does not apply|does not compile|fails before any mutant)\b|\b[1-9][0-9]* not applied\b",
     re.M)

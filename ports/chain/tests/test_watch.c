@@ -947,6 +947,293 @@ static void test_watch_failed(test_state *T) {
   fx_close(&f);
 }
 
+/* D-chainwire-2: GZ_CHAIN_NEEDS_OTHER_SOURCE for one watch (a pruned node asked about an old transaction, and
+ * nobody else answered it) is no answer: never "unknown", "unconfirmed" or "not spent". The watch is told pending
+ * at once with the result, TIP_SYNCED does not wait for it, the other watches are told as ever, the sources stay
+ * ok, and it is asked again at every pass: once a source answers, the answer and its SYNCED are told. */
+typedef struct nos_fx {
+  const gz_chain *inner;
+  const uint8_t *txid; /* tx_status of this one answers GZ_CHAIN_NEEDS_OTHER_SOURCE while `on` */
+  bool on;
+} nos_fx;
+static gz_chain_result nos_tip(void *c, gz_chain_tip *o) { return gz_chain_tip_get(((nos_fx *)c)->inner, o); }
+static gz_chain_result nos_hash(void *c, uint32_t h, uint8_t o[GZ_HASH_LEN]) {
+  return gz_chain_block_hash(((nos_fx *)c)->inner, h, o);
+}
+static gz_chain_result nos_header(void *c, uint32_t h, uint8_t o[GZ_HEADER_LEN]) {
+  return gz_chain_block_header(((nos_fx *)c)->inner, h, o);
+}
+static gz_chain_result nos_summary(void *c, uint32_t h, gz_block_summary *o) {
+  return gz_chain_block_summary(((nos_fx *)c)->inner, h, o);
+}
+static gz_chain_result nos_status(void *c, const uint8_t t[GZ_HASH_LEN], gz_tx_status *o) {
+  nos_fx *f = c;
+  if (f->on && memcmp(t, f->txid, GZ_HASH_LEN) == 0) return GZ_CHAIN_NEEDS_OTHER_SOURCE;
+  return gz_chain_tx_status(f->inner, t, o);
+}
+static gz_chain_result nos_outputs(void *c, const uint8_t *s, size_t l, gz_chain_output *o, size_t cap, size_t *n,
+                                   bool *d) {
+  return gz_chain_script_outputs(((nos_fx *)c)->inner, s, l, o, cap, n, d);
+}
+static gz_chain_result nos_outspend(void *c, const uint8_t t[GZ_HASH_LEN], uint32_t v, gz_outspend *o) {
+  return gz_chain_outspend(((nos_fx *)c)->inner, t, v, o);
+}
+static gz_chain_result nos_raw(void *c, const uint8_t t[GZ_HASH_LEN], uint8_t *b, size_t cap, size_t *len) {
+  return gz_chain_raw_tx(((nos_fx *)c)->inner, t, b, cap, len);
+}
+static gz_chain_result nos_proof(void *c, const uint8_t t[GZ_HASH_LEN], gz_merkle_proof *o) {
+  return gz_chain_merkle_proof(((nos_fx *)c)->inner, t, o);
+}
+static gz_chain_result nos_bcast(void *c, const uint8_t *r, size_t l, gz_broadcast_result *o) {
+  return gz_chain_broadcast(((nos_fx *)c)->inner, r, l, o);
+}
+static gz_chain_result nos_fees(void *c, gz_fee_estimates *o) { return gz_chain_fee_estimates(((nos_fx *)c)->inner, o); }
+static bool nos_describe(void *c, gz_chain_info *o) { return gz_chain_describe(((nos_fx *)c)->inner, o); }
+static void nos_destroy(void *c) { (void)c; }
+static const gz_chain_ops NOS_OPS = {.tip = nos_tip, .block_hash = nos_hash, .block_header = nos_header,
+                                     .block_summary = nos_summary, .tx_status = nos_status,
+                                     .script_outputs = nos_outputs, .outspend = nos_outspend, .raw_tx = nos_raw,
+                                     .merkle_proof = nos_proof, .broadcast = nos_bcast, .fee_estimates = nos_fees,
+                                     .describe = nos_describe, .destroy = nos_destroy};
+
+static void test_needs_other_source(test_state *T) {
+  fx f;
+  nos_fx n;
+  gz_chain wrapped;
+  const char *s;
+  for (int synced = 1; synced >= 0; synced--) {
+    fx_open(&f);
+    n.inner = &f.stack.multi;
+    n.txid = TXID(&f, SIM_T);
+    n.on = true;
+    wrapped.ctx = &n;
+    wrapped.ops = &NOS_OPS;
+    f.cfg.chain = &wrapped;
+    f.cfg.report_synced = synced;
+    fx_start(&f);
+    CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+    CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 5, 0) == GZ_CHAINW_OK);
+    both(&f, SIM_A, SIM_H0 + 9);
+    s = go(&f);
+    if (synced) {
+      /* Kills cw-name-16 (the event names the result), cw-w-pending-sources. */
+      CHECK(strstr(s, "pending T needs-other-source") != NULL && strstr(s, "spent P:0 by S1 n=4 at a6") != NULL &&
+            strstr(s, "synced P:0") != NULL && strstr(s, "tip-synced 1009") != NULL && strstr(s, "sources") == NULL);
+    } else {
+      CHECK(strstr(s, "sources needs-other-source") != NULL && strstr(s, "pending") == NULL);
+    }
+    CHECK(strstr(s, "unconfirmed T") == NULL && strstr(s, "confirmed T") == NULL && strstr(s, "failed") == NULL);
+    both(&f, SIM_A, SIM_H0 + 10);
+    s = go(&f);
+    if (synced) CHECK(strstr(s, "tip-synced 1010") != NULL && strstr(s, "pending") == NULL); /* told once */
+    CHECK(strstr(s, "confirmed T") == NULL);
+    n.on = false; /* a source that has it answers */
+    s = go(&f);
+    for (int k = 0; k < 4 && strstr(s, "confirmed T") == NULL; k++) s = go(&f);
+    CHECK(strstr(s, "confirmed T n=6 at a5") != NULL);
+    if (synced) CHECK(strstr(s, "synced T") != NULL);
+    fx_close(&f);
+  }
+}
+
+/* The lie while the other is down (D-chainwire-3, fix round 1, H1). One server unreachable; the other alone, far
+ * ahead on its own, claims the funding transaction T confirmed and the watched output P:0 spent (what an exit step,
+ * a payout or a tower's watch waits on). Nothing of it is told: no tip (the deadline clock stays at the agreed one),
+ * no confirmation, no spend, no "synced", however long; the sources say there is no quorum. When the other answers
+ * again, what both agree on is told. */
+static void test_lie_while_the_other_is_down(test_state *T) {
+  fx f;
+  const char *s;
+  for (int synced = 1; synced >= 0; synced--) {
+    fx_open(&f);
+    f.cfg.report_synced = synced;
+    fx_start(&f);
+    CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+    CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 5, 0) == GZ_CHAINW_OK);
+    CHECK(gz_watch_outpoint(f.e, TXID(&f, SIM_T), 0, 5, 0) == GZ_CHAINW_OK);
+    s = go(&f);
+    CHECK(strstr(s, "tip 1003") != NULL);
+    f.net.view[0].fault = SIM_FAULT_DOWN;
+    f.net.view[1].branch = SIM_A;
+    f.net.view[1].tip = SIM_H0 + 9;
+    f.net.view[1].pin_t = true;
+    bool told_sources = false, told_any = false;
+    for (int k = 0; k < 40; k++) {
+      f.net.now += 60000; /* forty minutes in all: no automatic drop */
+      s = go(&f);
+      if (strstr(s, "sources no-quorum")) told_sources = true;
+      if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "spent P:0") || strstr(s, "synced") ||
+          strstr(s, "unspent") || strstr(s, "spent T:0") || strstr(s, "spend-one"))
+        told_any = true;
+    }
+    /* Kills cw-no-drop (the lone server's word would be told), cw-waiting-16. P's spender S1 cannot be verified
+     * (the spent transaction P is not served: withheld), and T:0's spender K is served unsigned (the sim's
+     * stand-in for a made-up signature): neither is told (fix round 3). Kills cw-seen-verify. */
+    CHECK(told_sources && !told_any);
+    /* Fix round 3: the same lone server now serves K with a witness, but the verifier refuses its signature (a
+     * forged one): still nothing. */
+    f.net.view[1].alt_witness[SIM_K] = true;
+    sim_verify_refuse = true;
+    for (int k = 0; k < 4; k++) {
+      f.net.now += 60000;
+      s = go(&f);
+      CHECK(strstr(s, "spend-one") == NULL && strstr(s, "spent T:0") == NULL);
+    }
+    sim_verify_refuse = false;
+    /* Its signature verified: told at once as one source's spend (GZ_CHAINW_SPEND_ONE_SOURCE, never an
+     * OUTPOINT_SPENT), once; never a depth, never a tip, a confirmation or "synced" (the headers fail: the
+     * evidence pass asks). Kills cw-seen-spender, cw-watch-evidence, cw-watch-seen-once, cw-watch-kind. */
+    {
+      int seen = 0, first = -1;
+      bool other = false;
+      for (int k = 0; k < 6; k++) {
+        f.net.now += 60000;
+        s = go(&f);
+        if (strstr(s, "spend-one T:0 by K")) {
+          seen++;
+          if (first < 0) first = k;
+        }
+        if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "synced") || strstr(s, "unspent") ||
+            strstr(s, " at a") || strstr(s, "spent T:0") || strstr(s, "spent P:0"))
+          other = true;
+      }
+      CHECK(seen == 1 && first == 0 && !other);
+      /* Fix round 4 (rev415g/h finding 2): still reported and still not agreed, it is told AGAIN every
+       * GZ_CHAINW_ONE_SOURCE_AGAIN_MS (ten minutes: the penalty is sent again, as at each agreed tip), exactly
+       * then and never in between, for as long as the other source stays away: minutes 6..22 after the first
+       * telling at minute 0 tell it at 10 and at 20 only. Still nothing else. Kills cw-watch-seen-once (every
+       * pass), cw-watch-again (never), cw-watch-again-at (the time not kept: every pass once due). */
+      {
+        int again = 0;
+        bool on_time = true;
+        for (int k = 6; k < 23; k++) {
+          f.net.now += 60000;
+          s = go(&f);
+          bool told = strstr(s, "spend-one T:0 by K") != NULL;
+          if (told) again++;
+          if (told != (k % 10 == 0)) on_time = false;
+          if (strstr(s, "tip 10") || strstr(s, "confirmed T") || strstr(s, "synced") || strstr(s, "unspent") ||
+              strstr(s, " at a") || strstr(s, "spent T:0") || strstr(s, "spent P:0"))
+            other = true;
+        }
+        CHECK(GZ_CHAINW_ONE_SOURCE_AGAIN_MS == 600000u && again == 2 && on_time && !other);
+      }
+      /* the server stops reporting it: forgotten (nothing told, nothing to take back: the core holds nothing on
+       * it); reported again: told again, once. Kills cw-watch-forget. */
+      f.net.view[1].hide[SIM_K] = true;
+      for (int k = 0; k < 3; k++) {
+        f.net.now += 60000;
+        s = go(&f);
+        if (strstr(s, "spend-one") || strstr(s, "unspent T:0")) other = true;
+      }
+      f.net.view[1].hide[SIM_K] = false;
+      seen = 0;
+      first = -1;
+      for (int k = 0; k < 4; k++) {
+        f.net.now += 60000;
+        s = go(&f);
+        if (strstr(s, "spend-one T:0 by K")) {
+          seen++;
+          if (first < 0) first = k;
+        }
+      }
+      /* at the first pass that reports it again (minute 26: not a tenth minute, so not the telling-again of one
+       * that was never forgotten) */
+      CHECK(seen == 1 && first == 0 && !other);
+    }
+    /* the other back, at the same tip: both agree, it is told */
+    f.net.view[0].fault = 0;
+    f.net.view[0].branch = SIM_A;
+    f.net.view[0].tip = SIM_H0 + 9;
+    f.net.now += 60000;
+    bool tip = false, conf = false, spent = false, spent_k = false;
+    for (int k = 0; k < 8; k++) {
+      s = go(&f);
+      tip = tip || strstr(s, "tip 1009") != NULL;
+      conf = conf || strstr(s, "confirmed T") != NULL;
+      spent = spent || strstr(s, "spent P:0 by S1") != NULL;
+      spent_k = spent_k || strstr(s, "spent T:0 by K n=") != NULL; /* agreed: the watch's own report */
+    }
+    CHECK(tip && conf && spent && spent_k);
+    f.net.view[1].alt_witness[SIM_K] = false;
+    fx_close(&f);
+  }
+}
+
+/* Fix round 2, High B, and the same gap on main's two-source compare: both servers answer, one HIDES the breach
+ * (it says the watched output is unspent), the other shows it confirmed. Before, that was a disagreement and
+ * nothing was told: a penalty could be missed. Fix round 3: the spender's signature verified, it is told at once
+ * as one source's spend (never an OUTPOINT_SPENT); the disagreement is still reported, and no spend and no depth
+ * is told until both agree. Unverified (the hidden spender served unsigned), nothing. Kills cw-seen-disagree,
+ * cw-watch-seen. */
+static void test_hidden_breach_both_up(test_state *T) {
+  fx f;
+  const char *s;
+  for (int signed_ = 0; signed_ <= 1; signed_++) {
+    fx_open(&f);
+    fx_start(&f);
+    CHECK(gz_watch_outpoint(f.e, TXID(&f, SIM_T), 0, 5, 0) == GZ_CHAINW_OK);
+    s = go(&f);
+    CHECK(strstr(s, "tip 1003") != NULL);
+    both(&f, SIM_A, SIM_H0 + 7);
+    f.net.view[0].hide[SIM_K] = true;
+    f.net.view[1].alt_witness[SIM_K] = signed_ != 0;
+    int seen = 0;
+    bool depth = false, dis = false, spent = false;
+    for (int k = 0; k < 6; k++) {
+      f.net.now += 60000;
+      s = go(&f);
+      if (strstr(s, "spend-one T:0 by K")) seen++;
+      if (strstr(s, "spent T:0")) spent = true;
+      if (strstr(s, "spent T:0 by K n=") && strstr(s, " at a")) depth = true;
+      if (strstr(s, "sources ")) dis = true;
+    }
+    CHECK(seen == (signed_ ? 1 : 0) && !spent && !depth && dis);
+    /* the hiding server shows it again: both agree, the spend and its depth are told */
+    f.net.view[0].hide[SIM_K] = false;
+    for (int k = 0; k < 6 && !depth; k++) {
+      f.net.now += 60000;
+      s = go(&f);
+      if (strstr(s, "spent T:0 by K n=") && strstr(s, " at a")) depth = true;
+    }
+    CHECK(depth);
+    fx_close(&f);
+  }
+}
+
+/* A spender the watch itself reported (the sources agreed on it, unconfirmed) is never told as one source's as
+ * well when one server later hides it: the agreed report stands, and its answer is the engines' own. Kills
+ * cw-watch-again-own. */
+static void test_own_report_not_one_source(test_state *T) {
+  fx f;
+  const char *s;
+  fx_open(&f);
+  fx_start(&f);
+  CHECK(gz_watch_outpoint(f.e, TXID(&f, SIM_T), 0, 5, 0) == GZ_CHAINW_OK);
+  s = go(&f);
+  CHECK(strstr(s, "tip 1003") != NULL);
+  both(&f, SIM_A, SIM_H0 + 6); /* T confirmed (a5), so its bytes are served; K (a7) not yet */
+  f.net.view[0].mempool[SIM_K] = f.net.view[1].mempool[SIM_K] = true;
+  f.net.view[1].alt_witness[SIM_K] = true;
+  bool own = false, one = false;
+  for (int k = 0; k < 3; k++) {
+    f.net.now += 60000;
+    s = go(&f);
+    if (strstr(s, "spent T:0 by K n=0")) own = true;
+    if (strstr(s, "spend-one")) one = true;
+  }
+  CHECK(own && !one);
+  f.net.view[0].mempool[SIM_K] = false; /* one server no longer shows it */
+  f.net.view[0].hide[SIM_K] = true;
+  for (int k = 0; k < 12; k++) {
+    f.net.now += 60000;
+    s = go(&f);
+    if (strstr(s, "spend-one")) one = true;
+  }
+  CHECK(!one);
+  fx_close(&f);
+}
+
 static void test_config(test_state *T) {
   fx f;
   fx_open(&f);
@@ -1994,6 +2281,10 @@ int main(void) {
   RUN(test_watch_set);
   RUN(test_synced);
   RUN(test_watch_failed);
+  RUN(test_needs_other_source);
+  RUN(test_lie_while_the_other_is_down);
+  RUN(test_hidden_breach_both_up);
+  RUN(test_own_report_not_one_source);
   RUN(test_witness_split);
   RUN(test_watch_deferred);
   RUN(test_link_step);

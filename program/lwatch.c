@@ -674,10 +674,39 @@ static void act_on(gzp_lwatch_t *w, uint32_t fi, const gz_chain_event_t *ce)
     }
 }
 
+/* GZ_CHAIN_SPEND_ONE_SOURCE (event.h; fix round 3, D-chainwire-17): one chain source's spend, its key-path
+ * signature verified, the others not agreeing. A revoked commitment's penalties are sent (the network refuses
+ * them unless the commitment is really out); nothing is written, pended or watched: no claim, no pending penalty,
+ * no new watch. The agreed report, when it comes, is an OUTPOINT_SPENT and act_on does all of it. */
+static void act_one_source(gzp_lwatch_t *w, uint32_t fi, const gz_chain_event_t *ce)
+{
+    gz_chw_file_t *f = &FILES[fi];
+    static gz_chw_out_t o;
+    char a[65], b[65];
+    gz_chw_on_spend(f, NULL, 0, ce->outpoint.txid, ce->outpoint.vout, ce->txid, &o);
+    if (o.what == GZ_CHW_NONE) return;
+    hex_rev(ce->outpoint.txid, a);
+    hex_rev(ce->txid, b);
+    gzp_log("lwatch-spent-one-source what=%u outpoint=%s:%u spender=%s", (unsigned)o.what, a,
+            (unsigned)ce->outpoint.vout, b);
+    if (o.what != GZ_CHW_BREACH) return;
+    for (uint32_t j = 0; j < o.n_act; j++) {
+        if (o.act[j].kind != GZ_CHW_ACT_BROADCAST) continue;
+        hex_rev(f->pen[o.act[j].pen].txid, a);
+        gzp_log("lwatch-penalty-one-source txid=%s sent=%d", a, send_pen(w, f, o.act[j].pen));
+    }
+}
+
 static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
 {
     uint32_t i;
     if (ev->kind != GZ_EVENT_CHAIN) return;
+    if (ev->u.chain.kind == GZ_CHAIN_SPEND_ONE_SOURCE) {
+        /* one source's verified spend (fix round 3): a breach's penalties sent, nothing else; the payout
+         * engines and the pending penalties see agreed reports only */
+        for (i = 0; i < w->n_ch; i++) act_one_source(w, i, &ev->u.chain);
+        return;
+    }
     x_event(ev);   /* design 2: the payout engines see every chain report */
     if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {
         int newer = ev->u.chain.height > w->tip;
@@ -751,6 +780,13 @@ static void test_line(gzp_lwatch_t *w, char *line)
         ev.u.chain.confirmations = a4 ? (uint32_t)strtoul(a4, NULL, 10) : 1;
         gzp_log("lwatch-test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout,
                 ev.u.chain.confirmations);
+        on_event(w, &ev);
+    } else if (word && !strcmp(word, "chain-spend-one") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* "chain-spend-one OUTPOINT_TXID VOUT SPENDER_TXID": one chain source's verified spend (fix round 3) */
+        ev.u.chain.kind = GZ_CHAIN_SPEND_ONE_SOURCE;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        gzp_log("lwatch-test-chain-spend-one vout=%u", ev.u.chain.outpoint.vout);
         on_event(w, &ev);
     } else if (word && !strcmp(word, "tip") && a1) {
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;

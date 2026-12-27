@@ -27,7 +27,9 @@ CMake's own target graph from each suite's test targets: every target they
 link, every source of those, every header those sources include (quoted or
 angled, resolved against the file's folder and the target's include
 folders, followed to the end), plus the files the tools hand their tests
-(RUNTIME_INPUTS) and the tools' own Python tests. It prints the scope, or
+(RUNTIME_INPUTS), the tools' own Python tests, and the scripts of the program
+tests the node tool runs for some mutants (its PROGRAM table: the program is
+one of the suite's targets, the script's folder is in scope). It prints the scope, or
 with --write stores it in tools/mutant-scope.json. --deps DIR is a build's
 FetchContent folder (its _deps): the dependencies' sources are taken from
 there, so nothing is downloaded.
@@ -98,8 +100,20 @@ def suite_targets(src, suite):
         spec = importlib.util.spec_from_file_location("mutate_node", os.path.join(src, SUITES[suite]["tool"]))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return sorted(set(mod.TARGETS))
+        # ... and the programs it builds for its program tests (PROGRAM: {prefix: (ctest, target, script)})
+        return sorted(set(mod.TARGETS) | set(e[1] for e in getattr(mod, "PROGRAM", {}).values()))
     return sorted(set(re.findall(r'"--target",\s*"([^"]+)"', text)))
+
+
+def tool_program_tests(src, suite):
+    """The scripts of the program tests the tool runs for some of its mutants (the node tool's PROGRAM). A
+    script's folder is in scope, and with it the harness modules beside it that it imports."""
+    if suite != "node":
+        return []
+    spec = importlib.util.spec_from_file_location("mutate_node", os.path.join(src, SUITES[suite]["tool"]))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return sorted(set(e[2] for e in getattr(mod, "PROGRAM", {}).values()))
 
 
 def tool_python_tests(src, suite):
@@ -221,6 +235,7 @@ def derive(src, deps=None):
             rels = repo_paths(files, src, deps)
             rels.update(SUITES[suite]["runtime"])
             rels.update(tool_python_tests(src, suite))
+            rels.update(tool_program_tests(src, suite))
             out[suite] = sorted({folder(r) for r in rels} | generated)
         return out
     finally:
@@ -288,6 +303,9 @@ def check(src, deps):
         for p in tool_runtime_inputs(src, suite):
             if folder(p) not in folders[suite]:
                 bad.append("%s: the tool hands its tests %s, outside the scope" % (suite, p))
+        for p in tool_program_tests(src, suite):
+            if folder(p) not in folders[suite]:
+                bad.append("%s: the tool runs the program test %s, outside the scope" % (suite, p))
     got = derive(src, deps)
     for suite in SUITES:
         for f in got[suite]:

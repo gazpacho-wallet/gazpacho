@@ -474,6 +474,10 @@ typedef struct {
     uint8_t ext_fresh[GZ_PAY_MAX_EXT], ext_mine[GZ_PAY_MAX_EXT], ext_called[GZ_PAY_MAX_EXT];
     uint8_t xh_fresh[GZ_PAY_MAX_XHOLD];
     gz_che_out_t scratch;            /* one channel call's actions */
+    /* J-1 (journal.md 9.2a): the claim ladder of the call's one release that
+     * needs one (scratch.j1 points here at each release); the node reads it
+     * through the batch port before the call returns */
+    gz_che_ladder_t ladder;
 } gz_pay_t;
 
 gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg);

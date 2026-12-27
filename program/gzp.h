@@ -48,10 +48,16 @@ typedef struct {
     uint16_t interface_port;       /* 0: the default for the network */
     /* chain */
     int no_chain;
-    const char *chain_urls[GZP_MAX_CHAIN_URLS];
-    const char *chain_operators[GZP_MAX_CHAIN_URLS]; /* --chain-operator, per URL; NULL: from the host name */
+    /* the chain sources given on the command line, in order (D-chainwire-5): --chain-url (Esplora),
+     * --chain-electrum, --chain-node; none: the settings store's (csrc.h) */
+    const char *chain_urls[GZP_MAX_CHAIN_URLS];      /* each source's text (chain_source.h's form) */
+    int chain_kinds[GZP_MAX_CHAIN_URLS];             /* gz_source_kind */
+    const char *chain_operators[GZP_MAX_CHAIN_URLS]; /* --chain-operator, per source; NULL: from the host name */
     int n_chain_urls;
     uint32_t chain_poll_ms;
+    /* --bitcoind-datadir: the Bitcoin Core data folder an own node's cookie or password file may be in (with
+     * ~/.bitcoin and the wallet's chain-credentials folder; chain_source.h gz_source_check_credentials) */
+    const char *bitcoind_datadir;
     /* discovery (disc.h): hosts a member polls, "<key>@<address>:<port>";
      * chosen: given with --disc-host (the person's), 0: the test build's
      * stand-in for the built-in list (--test-disc-builtin) */
@@ -84,6 +90,7 @@ typedef struct {
     int test_chain_watches;        /* the chain worker's watch set, if not 0 (FULL tests) */
     int test_chain_backlog;        /* the chain backlog, if not 0 (full-backlog tests) */
     int test_chain_small;          /* small chain worker queues (BUSY tests) */
+    int test_chain_monitor_ms;     /* the chain sources' status is read every MS (csrc.h), if not 0 */
     int test_node_error_always;    /* ... in every incarnation (restart policy tests) */
     int test_node_error_on_command;/* a node error after the first incarnation handles this command code */
     int test_stop_at_restart;      /* SIGTERM to itself as an incarnation ends (a stop during a restart) */
@@ -159,6 +166,8 @@ typedef struct {
                                     * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
     int test_pay_live;             /* every channel a design-2 factory's past the gate: payments run (rev206b M-2) */
+    int test_watch_hand;           /* with it: a channel's funding watch is answered only by the test's chain lines */
+    unsigned test_crash_before_record; /* exit when a batch holding a record of this type is about to be saved */
     int test_whole_snapshots;      /* snapshots written whole, as before journal step 1 (T1.2, T1.4) */
     int test_layout_skew;          /* GZ_TEST_SKEW_*: write and expect snapshots as another build would (T1.6) */
     int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */

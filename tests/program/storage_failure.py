@@ -23,6 +23,13 @@ A host and one member at a time:
      incarnation saves nothing after its fatal line (the journal holds no batch
      of it above the "issued" it logged).
   4. A send too big for the transport (--test-oversize-send): fatal.
+  5. The journal store (the sealed journal, not the stand-in): the third
+     batch's sync fails (--test-sync-fail-at 3). Its save reports the failure
+     at once, before anything of the batch is acted on (store.h: durable
+     before append returns): "save-failed seq=3", the incarnation ends as a
+     storage failure, and the program starts again in process
+     (tools/mutants-s5s6.txt: append_no_flush, under which the batch counted
+     as saved and the failure showed only at the confirm).
 """
 import os
 import shutil
@@ -161,6 +168,21 @@ def main():
         check(m4.wait_for(r"fatal why=message-too-big") is not None, "a member message over 65,495 bytes is fatal")
         m4.p.kill()
         time.sleep(0.1)
+
+        # 5. the journal store: a failed sync refused at the save -------------------
+        d5 = os.path.join(work, "m5")
+        m5 = Proc("m5", [exe, "--data-dir", d5, "--role", "member", "--name", "m5", "--test-sync-fail-at", "3"]
+                  + connect + [a for a in common if a != "--test-standin-store"], logs)
+        procs.append(m5)
+        r5 = m5.wait_for(r"ready incarnation=2", timeout=60)
+        m5.stop()
+        failed = [l for l in m5.lines if "save-failed" in l]
+        fatal = [l for l in m5.lines if " fatal why=" in l]
+        check(len(failed) == 1 and "save-failed seq=3 " in failed[0],
+              "the journal store: the batch whose sync fails is the one refused at its save (%s)" % failed)
+        check(len(fatal) == 1 and "fatal why=storage-failed incarnation=1 issued=3" in fatal[0] and
+              m5.find(r"restart-from-storage after=storage-failed")[0] is not None and r5 is not None,
+              "the journal store: a storage failure, then a start again in process (%s)" % fatal)
     finally:
         kill_all(procs)
     return check.result("storage failure", logs)

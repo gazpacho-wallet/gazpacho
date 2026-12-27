@@ -161,6 +161,23 @@ foreach(name node node_route node_conns node_timers node_handoff node_sizing nod
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
 endforeach()
+# J-1 (spec/journal.md 9.2a): the node's release_ladder record, written and read (vector J7, every malformed
+# record refused).
+gz_add_test(node_j1 tests/node/test_node_j1.c gazpacho_node_test)
+target_include_directories(test_node_j1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_definitions(test_node_j1 PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_j1 PRIVATE secp256k1)
+target_include_directories(test_node_j1 PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# spec/safety-rule.md 3b, AX-R4 (audit M-388-1): the same test with the register compiled without AX-2, the claim
+# ladder (GZ_AX_TEST_DROP, a test build only): the replay of a release_ladder answers version_mismatch first, in
+# the start's read-only pass and at the load. The register's object comes before the libraries.
+add_executable(test_node_j1_ax_drop2 tests/node/test_node_j1.c core/gazpacho/autospend.c)
+target_link_libraries(test_node_j1_ax_drop2 PRIVATE gazpacho_node_test secp256k1)
+target_include_directories(test_node_j1_ax_drop2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node
+                           ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_options(test_node_j1_ax_drop2 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_node_j1_ax_drop2 PRIVATE GZ_TEST_KINDS GZ_AX_TEST_DROP=2)
+add_test(NAME ax_drop_node_j1_2 COMMAND test_node_j1_ax_drop2)
 # The exit engines in the composite (P4, core half): a T1 tree built with the
 # test keys, so the import's crypto provider too.
 gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
@@ -190,6 +207,12 @@ gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)
 target_compile_definitions(test_node_close PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_close PRIVATE secp256k1)
 target_include_directories(test_node_close PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty as the node asks
+# the two cores (core/node/leave.c); and the host's hostile moves through the same wiring (HH-19, HH-20).
+gz_add_test(node_leave tests/node/test_node_leave.c gazpacho_node_test)
+target_include_directories(test_node_leave PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+add_test(NAME hostile_leave COMMAND test_node_leave hostile)
+set_tests_properties(hostile_leave PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -675,6 +698,10 @@ if(Python3_FOUND)
   add_test(NAME lobby_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py
            check $<TARGET_FILE:lobby_model_driver> 30000 1)
   add_test(NAME lobby_model_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py selftest)
+  # Every caller names every chain result code, GZ_CHAIN_NEEDS_OTHER_SOURCE included, and never takes it for
+  # "not found" (D-chainwire-1): the static check over the tree, after its own planted cases
+  add_test(NAME chain_results_handled COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-chain-results.py
+           --selftest)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
@@ -750,6 +777,11 @@ if(Python3_FOUND)
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),
   # pull request and merge group events against a stand-in GitHub API, and its step in ci.yml; nothing built
   add_test(NAME ci_change_label COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_ci_change_label.py)
+  # Cancelling superseded pull-request runs (ci.yml, deep-checks.yml: pull_request only, one pull request's group)
+  # and the red-nightly alarm (nightly-alarm.yml, tools/nightly-alarm.py): ci.yml asks for nothing beyond what
+  # ci-label.yml grants, the issue job runs only when NIGHTLY_ALARM_ISSUE is 'true', and the tool against a stand-in
+  # gh; nothing built
+  add_test(NAME ci_cancel_alarm COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_cancel_alarm.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
   # listed mutant in exactly one shard, the shard count written once (the matrix of signer-mutants-shard), the
   # committed weights' worst shard within 70% of the job's 45 minutes, --plan, the manifests check, the tool run on

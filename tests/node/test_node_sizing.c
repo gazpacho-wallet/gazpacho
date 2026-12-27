@@ -33,6 +33,24 @@ _Static_assert((unsigned long long)GZ_SIGN_MAX_PARTICIPANTS * sizeof(sg_mem_t) <
                "a factory at the program's ceiling within 2.9 GB of signing memory");
 _Static_assert(128ull * sizeof(sg_mem_t) <= 5600000000ull, "a 127-member factory within 5.6 GB of signing memory");
 
+/* The worst event's list, printed (in a test build: both test engines counted, as composite.c asserts), and
+ * the room left: at least LIST_BYTES_HEADROOM_PCT hundredths of GZ_NODE_LIST_BYTES stay free, so that the next
+ * piece that adds to a worst step reads here how much is left, and raises the constant (node.h, a change for
+ * the embedder, who allocates the list) before the static assertion stops the build. Never met by shrinking
+ * an engine's declared worst step. */
+static void test_headroom(void)
+{
+    size_t need = LIST_BYTES_NEEDED, limit = GZ_NODE_LIST_BYTES, acts = LIST_ACTIONS_NEEDED;
+    CHECK(need <= limit && acts <= GZ_NODE_LIST_ACTIONS);
+    printf("node list bytes: worst event %zu, limit %zu, free %zu (%zu.%02zu %%; at least %u %% asked)\n", need, limit,
+           limit - need, (limit - need) * 100u / limit, (limit - need) * 10000u / limit % 100u, LIST_BYTES_HEADROOM_PCT);
+    printf("node list bytes, the channel part: %zu (its channel step %zu, its payment step %zu, a member's leaving %zu)\n",
+           (size_t)CHP_PART_STEP_BYTES, (size_t)CHP_MAX_STEP_BYTES, (size_t)CHP_PAY_STEP_BYTES, (size_t)CHP_LV_STEP_BYTES);
+    printf("node list actions: worst event %zu, limit %u, free %zu\n", acts, (unsigned)GZ_NODE_LIST_ACTIONS,
+           (size_t)GZ_NODE_LIST_ACTIONS - acts);
+    CHECK((limit - need) * 100u >= (size_t)LIST_BYTES_HEADROOM_PCT * limit);
+}
+
 static void test_room(void)
 {
     h_t h;
@@ -129,6 +147,7 @@ static void test_funding_room(void)
 
 int main(void)
 {
+    test_headroom();
     test_room();
     test_funding_room();
     test_worst_steps();

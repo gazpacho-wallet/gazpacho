@@ -9,6 +9,7 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -23,6 +24,12 @@ class Checks:
         print(("ok   " if cond else "FAIL ") + what, flush=True)
         if not cond:
             self.failures.append(what)
+            # A mutation run (tools/mutate-node.py PROGRAM) needs only to know that the test fails: with
+            # GZP_STOP_AT_FIRST_FAIL=1 the first failed check ends the run (exit 1; the caller's finally stops
+            # the processes), which spares the rest of the test for every mutant it kills.
+            if os.environ.get("GZP_STOP_AT_FIRST_FAIL") == "1":
+                print("FAIL: stopped at the first failed check (GZP_STOP_AT_FIRST_FAIL)", flush=True)
+                sys.exit(1)
         return cond
 
     def result(self, name, logs):
