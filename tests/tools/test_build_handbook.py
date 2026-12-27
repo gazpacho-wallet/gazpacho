@@ -9,7 +9,11 @@ inputs. No network. It runs as a step of ci.yml's job "handbook", not under ctes
 
 1. tools/build-handbook.py: its inputs, the committed build date, --out, and
    every way generation fails (a missing chapter, no title, no text, an open
-   code fence, a dead anchor, a dead file link).
+   code fence, a dead anchor, a dead file link). The links GitHub accepts are
+   accepted and work in the page (both reviews of #405, M1): a relative link
+   from a chapter outside docs/ or in a subfolder, an anchor to the file's own
+   heading, a link to a repository file that is no chapter; with a dead link
+   of each form.
 2. tools/check-handbook.py, the merge-queue case that dequeued #405: two
    changes to different handbook inputs pass, each as a pull request and both
    together as a merge group, with the committed page behind; a change that
@@ -100,6 +104,9 @@ except ImportError:
 
 # --- 1. the generator -----------------------------------------------------------------
 CH1, CH2 = "docs/PLAN.md", "docs/TESTING.md"
+# Chapters in a subfolder of docs/ and outside docs/, two of each (M1's links).
+SUB, SUB2 = "docs/handoff/README.md", "docs/handoff/2026-11-11-to-superscalar.md"
+OUTSIDE, OUTSIDE2 = "spec/safety-rule.md", "spec/signing-round.md"
 expect("inputs: two different chapters, the generator and its pin",
        {CH1, CH2, "tools/build-handbook.py", "tools/handbook-requirements.txt"} <= set(hb.inputs()))
 expect("inputs: the page is not one", PAGE not in hb.inputs())
@@ -124,6 +131,11 @@ expect("links: an anchor in the page and a file in docs/ are alive; others are d
                      '<a href="no-such-file.md">4</a><a href="https://example.invalid/">5</a>'
                      '<a href="../../outside">6</a><code>&lt;a href=&quot;#c&quot;&gt;</code>')
        == ["#b", "../../outside", "no-such-file.md"])
+expect("anchors: a file's headings as GitHub names them, each with the part of the page that holds it",
+       hb.own_anchors("# The Title\n\n### Before, any section\n\n## One `code` & more\n\n### Twice\n\n```\n## not a heading\n"
+                      "```\n\n## Two\n\n### Twice\n", "c7", ["c7-one", "c7-two"])
+       == {"the-title": "c7", "before-any-section": "c7", "one-code--more": "c7-one", "twice": "c7-one",
+           "two": "c7-two", "twice-1": "c7-two"})
 
 top = tempfile.mkdtemp(prefix="hb-test-")
 try:
@@ -152,8 +164,10 @@ try:
         ("a chapter loses its title", CH1, no_title, "title"),
         ("a chapter has no text", CH2, lambda t: "# A title and nothing else\n", "no text"),
         ("a code fence is left open", CH1, lambda t: t + "\n```\nnever closed\n", "code fence"),
-        ("a link to an anchor that is not in the page", CH2, lambda t: t + "\n[there](#no-such-anchor)\n", "#no-such-anchor"),
-        ("a link to a file that is not in the repository", CH2, lambda t: t + "\n[there](no-such-file.md)\n", "no-such-file.md"),
+        ("a link to an anchor that is not in the page", CH2, lambda t: t + "\n[there](#no-such-anchor)\n",
+         CH2 + ": #no-such-anchor"),
+        ("a link to a file that is not in the repository", CH2, lambda t: t + "\n[there](no-such-file.md)\n",
+         CH2 + ": no-such-file.md"),
     ]
     for n, (what, rel, edit, _) in enumerate(BREAKS):
         git(repo, "checkout", "-q", "-B", "break%d" % n, "main")
@@ -166,6 +180,57 @@ try:
         git(repo, "checkout", "-q", "--detach", "break%d" % n)
         rc, out = build(repo, "--out", os.path.join(top, "broken.html"))
         expect("build fails: %s (and names it)" % what, rc != 0 and word in out and "Traceback" not in out, out)
+
+    # The links GitHub accepts (M1): each is read from the chapter's own file and directory, and the page
+    # gets a link that works from docs/. One commit with all three forms builds; then one dead link of each.
+    cid = {rel: "c%d" % i for i, (_, rel, _) in enumerate(hb.CHAPTERS, 1)}
+    change(repo, "links", "main", {
+        "NOTES.txt": "a repository file that is no chapter\n",
+        SUB: "\n## Links from a subfolder\n\n[plan](../PLAN.md) [sibling](%s) [root](/docs/PLAN.md#x)\n" % os.path.basename(SUB2),
+        OUTSIDE: "\n## Links from outside docs\n\n[testing](../docs/TESTING.md) [beside](%s)\n" % os.path.basename(OUTSIDE2),
+        CH2: "\n## Links to itself\n\n### A sub heading, `here`\n\n[sub](#a-sub-heading-here) [section](#links-to-itself) "
+             "[named](TESTING.md#links-to-itself) [itself](TESTING.md) [page](#%s)\n" % cid[CH1],
+        CH1: "\n## Links to other files\n\n[notes](../NOTES.txt) [folder](../tools/) [tool](../tools/build-handbook.py?plain=1#L1)\n",
+    }, "links GitHub accepts")
+    git(repo, "branch", "-f", "linkbase", "HEAD")
+    rc, out = build(repo, "--out", os.path.join(top, "links.html"))
+    page = open(os.path.join(top, "links.html"), encoding="utf-8").read() if rc == 0 else ""
+
+    def link(text):
+        m = re.search(r'<a href="([^"]*)">%s</a>' % text, page)
+        return m.group(1) if m else None
+    expect("links: the three forms GitHub accepts build", rc == 0, out)
+    expect("links: from a chapter in a subfolder, read from its own directory and rewritten for the page",
+           (link("plan"), link("sibling"), link("root")) == ("PLAN.md", SUB2[len("docs/"):], "PLAN.md#x"),
+           (link("plan"), link("sibling"), link("root")))
+    expect("links: from a chapter outside docs/, read from its own directory and rewritten for the page",
+           link("testing") == "TESTING.md" and '<a href="../%s">beside</a>' % OUTSIDE2 in page, link("testing"))
+    sid = cid[CH2] + "-links-to-itself"
+    expect("links: an anchor to the file's own heading leads to the part of the page that holds it",
+           (link("sub"), link("section"), link("named"), link("itself"), link("page"))
+           == ("#" + sid, "#" + sid, "#" + sid, "TESTING.md", "#" + cid[CH1]) and '<details id="%s">' % sid in page,
+           (link("sub"), link("section"), link("named"), link("itself"), link("page")))
+    expect("links: a repository file that is no chapter, a directory and a query are accepted",
+           (link("notes"), link("folder"), link("tool"))
+           == ("../NOTES.txt", "../tools", "../tools/build-handbook.py?plain=1#L1"),
+           (link("notes"), link("folder"), link("tool")))
+    # (what, file, the dead link: it names something that exists, but not from where GitHub reads it)
+    DEAD = [
+        ("a subfolder's link that only resolves from docs/", SUB, "PLAN.md"),
+        ("a link from outside docs/ that only resolves from docs/", OUTSIDE, "TESTING.md"),
+        ("an anchor that is a heading of another file only", CH1, "#links-to-itself"),
+        ("the file's own name with an anchor it does not have", CH2, "TESTING.md#links-to-other-files"),
+        ("a link to a file that is in no directory of the repository", CH1, "../NO-SUCH-NOTES.txt"),
+        ("a link that leaves the repository", CH1, "../../NOTES.txt"),
+    ]
+    for what, rel, href in DEAD:
+        git(repo, "checkout", "-q", "--detach", "linkbase")
+        write(repo, rel, "\n[dead](%s)\n" % href, "a")
+        rc, out = build(repo, "--out", os.path.join(top, "broken.html"))
+        expect("build fails: %s (and names the file and the link)" % what,
+               rc != 0 and "%s: %s" % (rel, href) in out and "1 link(s)" in out and "Traceback" not in out, out)
+        git(repo, "checkout", "-q", "--", rel)
+    git(repo, "checkout", "-q", "--detach", "main")
 
     # --- 2. the merge-queue case --------------------------------------------------------
     change(repo, "pr-a", "main", {CH1: "\n## Added by A\n\nText from A.\n"}, "A changes one document")
