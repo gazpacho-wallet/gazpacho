@@ -173,7 +173,7 @@ for jid, name in names.items():
         check(dc.job_id(shown) == jid, "%r is the job %s (%s)" % (shown, jid, dc.job_id(shown)))
 outs = set(re.findall(r"^      (\w+): \$\{\{ steps\.", body[:body.index("    steps:")], re.M))
 check({k for _, _, k in dc.SUMMARY_JOBS if k and k != "report"} <= outs, "every output the table reads is the plan's")
-check("needs.plan.result != 'skipped'" in block, "the summary runs after a failed plan too")
+check("if: always() && github.event.pull_request.draft != true\n" in block, "the summary runs after a failed plan too")
 reg = body[body.index("\n  regtest:\n"):body.index("\n  diag-overhead:\n")]
 check(0 < reg.find("npx playwright install --with-deps chromium") < reg.find("none may skip"),
       "the regtest job installs the browser before the tests that may not skip")

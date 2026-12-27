@@ -1235,7 +1235,7 @@ jobs:
     needs: [plan, fuzz-build, fuzz, onion-diff, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest, diag-overhead, diag-off-wallclock]
     # Red when any job that was due failed, was cancelled, timed out or did not
     # start, a failed plan too (tools/deep-checks.py summary). A draft has no plan.
-    if: always() && needs.plan.result != 'skipped'
+    if: always() && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # actions: read, to name the shards that failed (needs holds one result per matrix)
