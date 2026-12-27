@@ -1051,6 +1051,14 @@ jobs:
         run: |
           cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DGZW_BREAK_CHECKS=OFF
           cmake --build build -j
+      # program_slice1_walkthrough clicks through the interface in Chromium; without this it skips, and a
+      # skip fails the job (as it did from 2026-12-26). The same install as ci.yml's "interface in a browser".
+      - name: Install Playwright (pinned by tests/web/package-lock.json) and Chromium
+        if: steps.has.outputs.run == 'true' && hashFiles('src/tests/web/package-lock.json') != ''
+        working-directory: src/tests/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
       - name: A T1 tree on regtest (tools/regtest-tree.py)
         if: steps.has.outputs.run == 'true'
         run: |

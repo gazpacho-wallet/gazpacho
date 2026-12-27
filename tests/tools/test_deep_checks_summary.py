@@ -172,6 +172,10 @@ for jid, name in names.items():
 outs = set(re.findall(r"^      (\w+): \$\{\{ steps\.", body[:body.index("    steps:")], re.M))
 check({k for _, _, k in dc.SUMMARY_JOBS if k and k != "report"} <= outs, "every output the table reads is the plan's")
 check("needs.plan.result != 'skipped'" in block, "the summary runs after a failed plan too")
+reg = body[body.index("\n  regtest:\n"):body.index("\n  diag-overhead:\n")]
+check(0 < reg.find("npx playwright install --with-deps chromium") < reg.find("none may skip"),
+      "the regtest job installs the browser before the tests that may not skip")
+check(reg.count('grep -q "\\*\\*\\*Skipped"') == 2, "both of its skip checks stand")
 
 print("%d failed" % len(failures) if failures else "PASS: deep-checks summary")
 sys.exit(1 if failures else 0)
