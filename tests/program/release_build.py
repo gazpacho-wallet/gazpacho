@@ -53,6 +53,10 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 # journal dump's money lines (test builds only)
                 b"--test-final-cltv-short", b"--test-kill-after-send", b"test-kill after-send kind=",
                 b"test-kill exit kind=", b"journal-chan type=", b"journal-pay-out hash=",
+                # S3-4 fix round 1: the funding watch answered by hand, the kill before a record, the chain view's
+                # word on a watch, the journal dump's spender line (test builds only)
+                b"--test-watch-by-hand", b"--test-crash-before-record", b"test-crash before-record type=",
+                b"test-chain-watch %s vout=", b"journal-chan-spend channel=", b"journal-chan-pen channel=",
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
@@ -70,7 +74,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"test-abort-after-partials retry", b"in0=%s:%u must=%s txid=%s",
                 b"--test-abort-reuse-outpoint",
                 # SL2-E1a, E1b: the channel port, the test channel commands and the chain-spend line
-                b"test-broadcast-raw len=", b"test-chain-spend vout=", b"test-chain-unspent vout=", b"chan-keys role=",
+                b"test-broadcast-raw len=", b"test-chain-spend vout=", b"test-chain-unspend vout=", b"chan-keys role=",
                 b"chan-opened",
                 b"chan-status",
                 # Slice 1.5 P0: every other --test-* name the test build knows (program/options.c)

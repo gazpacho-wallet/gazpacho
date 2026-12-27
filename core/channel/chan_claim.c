@@ -183,3 +183,23 @@ done:
     memset(&x, 0, sizeof x);
     return ok;
 }
+
+/* CE-2 (COVER-1.0.md 0W.6; #376 messages.md 14.12): the host's rung signatures against the member's own rungs,
+ * built from public data one at a time (gz_ch_claim_rung). */
+int gz_ch_rung_sigs_ok(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c, uint32_t htlc,
+                       const uint8_t *payout, size_t payout_len, const uint8_t key[32], const gz_ch_rung_sigs_t *m,
+                       gz_ch_claim_rung_t *scratch)
+{
+    secp256k1_xonly_pubkey x;
+    uint32_t j, n = 0;
+    if (!ctx || !st || !c || !payout || !key || !m || !scratch) return 0;
+    if (c->side != GZ_CH_SIDE_HOST || memcmp(c->txid, m->txid, 32) != 0) return 0;   /* RULE-CE2:RS_OUTPOINT */
+    if (m->count == 0 || m->count > GZ_CH_RUNG_SIGS_MAX) return 0;
+    if (!secp256k1_xonly_pubkey_parse(ctx, &x, key)) return 0;
+    for (j = 0; j < m->count; j++) {
+        if (gz_ch_claim_rung(ctx, st, c, htlc, payout, payout_len, j, scratch, &n) != GZ_CH_OK) return 0;
+        if (n != m->count) return 0;   /* RULE-CE2:RS_ONE_PER_RUNG */
+        if (!secp256k1_schnorrsig_verify(ctx, m->sig[j], scratch->sighash, 32, &x)) return 0;   /* RULE-CE2:RS_SIG */
+    }
+    return 1;
+}

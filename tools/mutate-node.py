@@ -10,6 +10,9 @@ In OLD and NEW, \\n is a newline and \\\\ a backslash.
 The repository's tracked files are copied to WORK/src once and configured in
 WORK/build (Release). For each mutant the one file is changed, the node's
 unit tests are rebuilt incrementally and run, and the file is restored. A
+mutant the unit tests let through whose name has a prefix of PROGRAM (the
+glue no unit test reaches) is then run against that program test too: the
+program is rebuilt with the mutated file and the test's script run. A
 mutant that no test notices is a survivor; one that does not compile is
 reported apart. The source tree is never written. A survivor the list names
 in a line "# equivalent NAME: why" (the fault changes nothing a caller can
@@ -69,7 +72,10 @@ TARGET = 0.50   # of it: the shard count --plan proposes, so that added mutants 
 
 # A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants; the
 # payee's, CN-18's kept release in the payment engine).
-TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
+TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and watch duty wired (core/node/leave.c).
+         # First: it is pure logic (well under a second), and the tests run in order to the first that fails,
+         # so its own mutants (about 60) end here instead of after every other test.
+         "node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
          "node_lobby", "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
          "core/payment/payment_slots",   # job invslots: the invoice slots (pay_payee.c inv_slot, payment.md PM-3a)
@@ -89,8 +95,43 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
          "core/payment/payment_deadline",   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
+         "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
+# A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
+# holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
+# some of leave.c's mutants are killed only there.
+MODES = {"node_leave": [[], ["hostile"]]}
+
+
+def test_runs(build):
+    """Every run of the unit tests, in order: (its name for the result line, the command)."""
+    for t in TESTS:
+        for extra in MODES.get(t, [[]]):
+            yield " ".join([t] + extra), [test_exe(build, t)] + extra
+
+# Mutants no node unit test can reach are run against a program test as well, once the unit tests have let them
+# through: {name prefix: (the ctest's name, the build target, the script)}. The script is run as
+# `SCRIPT <the target's program> <a work folder>` and fails with a non-zero exit; for a mutant it is told to stop
+# at its first failed check (GZP_STOP_AT_FIRST_FAIL=1, tests/program/gzp_harness.py Checks). The program is built, and the
+# script run once on the unmutated tree (it must pass), only in a run that holds such a mutant, just before the
+# first of them: that time is counted to that mutant (tools/node-mutant-weights.py times a mutant from the
+# result line before it).
+#   lv-glue-: Slice 3, piece S3-4: the channel part's glue for the member's close request and watch duty
+#   (core/node/chanpart.c, closeslot.c), whose rules are reached through the programs only.
+PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py")}
+PROGRAM_TIMEOUT = 900   # seconds, one run of a program test (about 2.5 minutes when it passes)
+
+
+def program_of(name):
+    for prefix, entry in PROGRAM.items():
+        if name.startswith(prefix):
+            return entry
+    return None
+
+
+def program_exe(build, target):
+    return os.path.join(build, "program", target)
 
 
 def test_exe(build, t):
@@ -286,16 +327,44 @@ def main():
     code, out = run(make, timeout=3600)
     if code:
         sys.exit("the unmutated tree does not build:\n" + out[-3000:])
-    for t in TESTS:
-        code, out = run([test_exe(build, t)])
+    for t, cmd in test_runs(build):
+        code, out = run(cmd)
         if code:
             sys.exit("the unmutated tree fails test %s:\n%s" % (t, out[-2000:]))
     # The line before the first mutant's: tools/node-mutant-weights.py times each mutant from the line before it.
     print("unmutated tree built and its tests pass", flush=True)
     killed, survivors, broken = [], [], []
     start = time.time()
+    ready = set()   # the program tests built and seen passing on the unmutated tree
+
+    def program_run(entry, stop_early=False):
+        """Build the program and run its test; (0, text) when it passes. stop_early: the test stops at its
+        first failed check (a mutant's run: only whether it fails is wanted)."""
+        code, out = run(["cmake", "--build", build, "-j", jobs, "--target", entry[1]], timeout=3600)
+        if code:
+            return -1, out
+        scratch = os.path.join(work, "program-" + entry[0])
+        shutil.rmtree(scratch, ignore_errors=True)
+        env = dict(os.environ)
+        env.pop("GZP_STOP_AT_FIRST_FAIL", None)
+        if stop_early:
+            env["GZP_STOP_AT_FIRST_FAIL"] = "1"
+        try:
+            r = subprocess.run([sys.executable, os.path.join(src, entry[2]), program_exe(build, entry[1]), scratch],
+                               capture_output=True, text=True, timeout=PROGRAM_TIMEOUT, env=env)
+            return r.returncode, r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            return 124, "timeout"
+
     for name, rel, old, new, nth in mutants:
         path = os.path.join(src, rel)
+        prog = program_of(name)
+        if prog and prog[0] not in ready:
+            code, out = program_run(prog)
+            if code:
+                sys.exit("the unmutated tree %s %s:\n%s" % ("does not build" if code == -1 else "fails test",
+                                                            prog[1] if code == -1 else prog[0], out[-3000:]))
+            ready.add(prog[0])
         with open(path, encoding="utf-8") as f:
             original = f.read()
         text, why = replaced(original, old, new, nth)
@@ -315,11 +384,22 @@ def main():
                     print("         " + line, flush=True)
                 continue
             by = None
-            for t in TESTS:
-                code, out = run([test_exe(build, t)], timeout=300)
+            for t, cmd in test_runs(build):
+                code, out = run(cmd, timeout=300)
                 if code:
                     by = t
                     break
+            if not by and prog:
+                code, out = program_run(prog, stop_early=True)
+                if code == -1:
+                    broken.append((name, "does not compile"))
+                    errors = [line for line in out.splitlines() if "error" in line][:3]
+                    print("NOBUILD  %s" % name, flush=True)
+                    for line in errors:
+                        print("         " + line, flush=True)
+                    continue
+                if code:
+                    by = prog[0]
             if by:
                 killed.append((name, by))
                 print("killed   %s (by %s)" % (name, by), flush=True)

@@ -2,7 +2,8 @@
 # sent again; a confirmed breach is never starved of resends. Every new branch of core/node/chanpart.c, each killed by
 # test_node_lobby's test_breach_resend, which names the mutant beside the assertion that kills it ("Kills NAME").
 # --- on_unspent: a penalty that rested on a confirmation the chain took back (rule 7)
-resend-unspent-off	core/node/chanpart.c	        if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT) return on_unspent(c, &ev->u.chain, out);	        ;
+resend-unspent-off	core/node/chanpart.c	            if ((st = on_unspent(c, &ev->u.chain, out)) != GZ_OK) return st;	            ;
+resend-unspent-view-off	core/node/chanpart.c	            return lv_unspent(c, &ev->u.chain, out);	            return GZ_OK;
 resend-unspent-keep	core/node/chanpart.c	            k->retry[j].conf = 0;\n            back++;	            back++;
 resend-unspent-any-txid	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (q->prev_vout != ce->outpoint.vout) continue;
 resend-unspent-any-vout	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;

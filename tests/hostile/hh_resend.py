@@ -8,7 +8,7 @@ answers.
 
 The folder is made as hh_spender.py makes it (a host and a member with no key store, --no-chain, test commands:
 the test speaks for the chain with "tip H", "chain-spend OUTPOINT VOUT SPENDER CONFIRMATIONS" and
-"chain-unspent OUTPOINT VOUT WAS"), with five update_fee rounds: the host's commitments 0 to 4 are revoked (R0 to
+"chain-unspend OUTPOINT VOUT WAS"), with five update_fee rounds: the host's commitments 0 to 4 are revoked (R0 to
 R4), its commitment 5 is the latest. Each case runs on its own copy of the member's folder, the host stopped.
 What is asserted is which transactions the member sends at which tip.
 
@@ -119,7 +119,7 @@ def setup(w):
 def unspent(w, p, txid, vout, was):
     """The outpoint (txid in display order) reported unspent again: `was` (internal order) left."""
     mark = p.mark()
-    p.send("chain-unspent %s %d %s" % (C.internal(txid), vout, was))
+    p.send("chain-unspend %s %d %s" % (C.internal(txid), vout, was))
     w.sync(p)
     return mark
 

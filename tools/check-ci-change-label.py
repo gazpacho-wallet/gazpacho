@@ -34,6 +34,17 @@ approval.
 The guarded paths (PROTECTED below):
   - everything under .github/ (workflows, the build action, CODEOWNERS);
   - any CTestCustom file, anywhere;
+  - the triage of mutants in signing and key-handling code, and what reads
+    and honours it (review A of #383, H1: one unreviewed "# harmless" line
+    turned a signing survivor green): the guarded allow list
+    tools/mutant-triage-allowed.txt, the triage files
+    tools/signing-mutants.d/, tools/mutants-s5s6.d/harmless.txt and
+    tests/program/keys_mutants.d/harmless.txt, tools/mutant_lists.py,
+    tools/check-mutant-lists.py, the runners tools/signing-mutants.py,
+    tools/mutate-signer.py, tools/mutate-keys.py and tools/mutate-s5s6.py,
+    tools/deep-checks.py (which counts their survivors), and the tests of
+    the triage code (tests/tools/test_mutant_lists.py,
+    tests/tools/test_check_mutant_lists.py);
   - the hostile manifest, the list of expected reds, the claim oracle and
     the coverage check (tests/hostile/ctest-manifest.json,
     tests/hostile/expected-red.txt, tests/hostile/hh_claim.py,
@@ -43,6 +54,11 @@ The guarded paths (PROTECTED below):
     tools/ci-mutant-scope.py (the scope file's check) and
     tests/tools/test_ci_changes.py; and the red-nightly alarm
     (tools/nightly-alarm.py, tests/tools/test_ci_cancel_alarm.py);
+  - the handbook's gate and its refresh: tools/check-handbook.py (what the
+    required job "handbook up to date" fails on, by event, and who may
+    change the committed page), tools/refresh-handbook.sh (the one script a
+    workflow runs with a token that may push a branch) and their test,
+    tests/tools/test_build_handbook.py;
   - how CI splits its tests and mutants into shards and checks that each
     ran once: tools/ctest-shard.py, tools/time_shards.py, the weight files
     tools/ctest-weights-*.json, tools/msan-shard.py, tools/msan-weights.json,
@@ -116,6 +132,12 @@ PROTECTED = (
     (re.compile(r"^(tools/(ci-changes\.py|mutant-scope\.json|mutant_lists\.py|ci-mutant-scope\.py"
                 r"|nightly-alarm\.py)|tests/tools/(test_ci_changes|test_ci_cancel_alarm)\.py)$"),
      "what decides which checks run (tools/ci-changes.py, its scope file and their tests) or the nightly alarm"),
+    # The handbook's gate and its refresh (#405): the check decides, by event, what the required job
+    # "handbook up to date" fails on and who may change the committed page; the refresh script is what the
+    # one workflow job with a token that may push runs. The generator they both run
+    # (tools/build-handbook.py) is what is tested, and is listed in the test's table.
+    (re.compile(r"^(tools/(check-handbook\.py|refresh-handbook\.sh)|tests/tools/test_build_handbook\.py)$"),
+     "the handbook's gate (tools/check-handbook.py), its refresh (tools/refresh-handbook.sh) or their test"),
     # How CI splits its tests and mutants into shards (and checks that every shard ran once), what it reads
     # to do so, which deep checks and mutants a run picks, how long the fuzzers run, and the node version
     # every regtest run needs; each with its test (rev402d and rev402e of #402, M1). The list is derived
@@ -131,6 +153,17 @@ PROTECTED = (
      "how CI shards its tests and mutants, picks deep checks, bounds the fuzzers or the node version"),
     (re.compile(r"^(tools/check-ci-change-label\.py|tests/tools/test_check_ci_change_label\.py)$"),
      "this check"),
+    # The triage of mutants in signing and key-handling code, and what reads and honours it (review A of #383,
+    # H1): a survivor of these runners is triaged only by a reasoned line with a row in the guarded allow list
+    # (tools/mutant_lists.py, GUARDED), so the list, the triage files, the code that applies them and its tests
+    # change only under this review.
+    (re.compile(r"^(tools/(mutant-triage-allowed\.txt|mutant_lists\.py|check-mutant-lists\.py|signing-mutants\.py"
+                r"|signing-mutants\.d/[^/]+|mutants-s5s6\.d/harmless\.txt|mutate-signer\.py|mutate-keys\.py"
+                r"|mutate-s5s6\.py|deep-checks\.py)"
+                r"|tests/program/keys_mutants\.d/harmless\.txt"
+                r"|tests/tools/(test_mutant_lists|test_check_mutant_lists)\.py)$"),
+     "the triage of signing and key-handling mutants (the guarded allow list, its triage files, or the code that "
+     "reads and honours them)"),
 )
 API = "https://api.github.com"
 SHOWN = 20

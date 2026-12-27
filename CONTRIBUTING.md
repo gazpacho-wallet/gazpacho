@@ -29,6 +29,7 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 
 - **New mutants go in a new file under the list's `.d/` folder,** not at the end of the list: for `tests/exit/exit_mutants.txt`, a file such as `tests/exit/exit_mutants.d/my-feature.txt`; for `tests/node/mutants.txt`, `tests/node/mutants.d/my-feature.txt`. The file has the list's own format (and, in `tests/lock/lock_program_mutants.d/`, its own `# tests:` line). The tools read the list, then the folder's `*.txt` files in sorted order (`tools/mutant_lists.py`). Do not move existing entries. A mutant name must be unique across the list and its folder; the folder may hold only `*.txt` files.
 - **Every new mutant names its killing test, or is triaged.** Put its name beside the assertion that kills it, in a test its runner runs (`/* Kills NAME. */`), or triage it with a note its runner reads (`# equivalent NAME: why`, `# untested NAME: why`, or `# survivor: NAME why`, as the list's runner takes). A note for a mutant deliberately not listed is written `# not listed NAME: why`. CI's `mutant lists apply` checks this, and that every entry still applies, in seconds: `python3 -I tools/check-mutant-lists.py . --base origin/main` (`docs/notes/ci.md`).
+- **A survivor in signing or key-handling code is triaged only with a reviewed row** (signing rules, signer, keys, s5s6: `tools/mutant_lists.py`, `GUARDED`). Its triage line gives a written reason (a bare `equivalent` is refused), and the guarded allow list `tools/mutant-triage-allowed.txt` holds a row with the mutant's present hash (`check-mutant-lists.py` prints it) and who reviewed it. The list and the triage files are CI-change files: the coordinator sets `ci-change-reviewed` only after both reviewers have checked each new reason. Without its row a triage is `REFUSED` and the survivor fails the run; a killed mutant still triaged fails it too (`STALE`). Prefer a test that kills it.
 
 ### CI changes
 
@@ -37,7 +38,7 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 
 ### Documents
 
-- **Do not commit `docs/handbook.html`** in a pull request: it is generated from the documents, and every docs pull request that rebuilt it conflicted with the next. CI builds it on every pull request and reports a page behind its documents as a notice; the nightly run on `main` checks it strictly, and the coordinator regenerates it in a pull request of its own (`docs/notes/ci.md`, "The handbook").
+- **Do not commit `docs/handbook.html`** in a pull request, and never edit it by hand: it is generated from the documents (`python tools/build-handbook.py --inputs` lists them), and every docs pull request that rebuilt it conflicted with the next. CI's `handbook up to date` builds it on every pull request and merge group and fails only if it cannot be built (a chapter missing, untitled or empty, an open code fence, a link that leads nowhere); a page behind its documents is a notice. The `Handbook refresh` workflow commits the page, nightly, in a pull request of its own, and a pull request that changes the page together with anything else, or by hand, fails (`docs/notes/ci.md`, "The handbook").
 
 ## Conduct
 

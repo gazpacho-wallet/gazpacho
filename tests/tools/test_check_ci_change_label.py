@@ -75,6 +75,9 @@ GUARDED = [
     "tools/nightly-alarm.py",
     "tests/tools/test_ci_changes.py",
     "tests/tools/test_ci_cancel_alarm.py",
+    "tools/check-handbook.py",
+    "tools/refresh-handbook.sh",
+    "tests/tools/test_build_handbook.py",
     "tools/ctest-shard.py",
     "tools/time_shards.py",
     "tools/ctest-weights-gcc-off.json",
@@ -113,6 +116,25 @@ for p in PLAIN:
     expect("%s is not guarded" % p, ccl.guarded(p) is None, str(ccl.guarded(p)))
 rc, out = cli(PLAIN)
 expect("a change of unguarded files passes without an approval", rc == 0, "rc %d: %s" % (rc, out))
+# The triage of signing and key-handling mutants and what honours it (review A of #383, H1): guarded; a new
+# feature file of mutants beside a triage file, or the main lists, are not (check-mutant-lists.py refuses a
+# triage line there, and the allow list is required anyway).
+TRIAGE_GUARDED = ["tools/mutant-triage-allowed.txt", "tools/signing-mutants.d/harmless.txt",
+                  "tools/signing-mutants.d/new.txt", "tools/mutants-s5s6.d/harmless.txt",
+                  "tests/program/keys_mutants.d/harmless.txt", "tools/mutant_lists.py", "tools/check-mutant-lists.py",
+                  "tools/signing-mutants.py", "tools/mutate-signer.py", "tools/mutate-keys.py", "tools/mutate-s5s6.py",
+                  "tools/deep-checks.py", "tests/tools/test_mutant_lists.py", "tests/tools/test_check_mutant_lists.py"]
+TRIAGE_PLAIN = ["tools/mutants-s5s6.txt", "tools/mutants-s5s6.d/j9.txt", "tests/program/keys_mutants.txt",
+                "tests/program/keys_mutants.d/k2.txt", "tools/mutant-triage-allowed.txt.orig",
+                "tools/signing-mutants.d/sub/x.txt", "tools/mutate-net.py", "signer/tests/mutants.txt"]
+for p in TRIAGE_GUARDED:
+    rc, out = cli(["core/x.c", p], "--head", H)
+    expect("triage guard: without an approval, %s is refused" % p, rc == 1 and p in out, "rc %d: %s" % (rc, out))
+    rc, out = cli(["core/x.c", p], "--head", H, "--reviewed", H)
+    expect("triage guard: with the head approved, %s is allowed" % p, rc == 0, "rc %d: %s" % (rc, out))
+for p in TRIAGE_PLAIN:
+    expect("triage guard: %s is not guarded here" % p,
+           ccl.guarded(p) is None or not ccl.guarded(p).startswith("the triage"), str(ccl.guarded(p)))
 rc, out = cli(["core/x.c", ".github/workflows/ci.yml"], "--head", H, "--reviewed", OLD)
 expect("command line: an approval of an older commit does not count", rc == 1 and H in out, "rc %d: %s" % (rc, out))
 rc, out = cli(["core/x.c", ".github/workflows/ci.yml"], "--reviewed", H)
@@ -390,7 +412,8 @@ CMAKE = "the build, named in a message or a path filter; every shard split is ch
 WEIGHTS_WRITER = "writes a guarded weight file by hand, offline; no workflow runs it"
 DECIDES_NOTHING = {
     "tools/afterlist/check.py": CHECK_ITSELF,
-    "tools/build-handbook.py": "builds the handbook; the job checks the committed copy is up to date",
+    "tools/build-handbook.py": ("builds the handbook: what check-handbook.py and refresh-handbook.sh (both guarded) "
+                                "run, not what decides when the job fails or what is pushed"),
     "tools/handbook-requirements.txt": "the handbook builder's pinned packages",
     "tools/chain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
     "tools/pchain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
@@ -399,7 +422,6 @@ DECIDES_NOTHING = {
     "tools/check-import.sh": CHECK_ITSELF,
     "tools/check-layout-tags.py": CHECK_ITSELF,
     "tools/check-milestone-marks.py": CHECK_ITSELF,
-    "tools/check-mutant-lists.py": CHECK_ITSELF,
     "tools/check-no-addresses.py": CHECK_ITSELF,
     "tools/check-rules.py": CHECK_ITSELF,
     "tools/check-signer-boundary.sh": CHECK_ITSELF + " (code-owned)",
@@ -430,11 +452,11 @@ DECIDES_NOTHING = {
     "tools/ctest-weights.py": WEIGHTS_WRITER,
     "tools/node-mutant-weights.py": WEIGHTS_WRITER,
     "tools/lobby-mutate.py": MUTATION_SUITE,
-    "tools/signing-mutants.py": MUTATION_SUITE,
+    "tools/close-rules.py": MUTATION_SUITE,
     "tools/signing-mutants-run.sh": MUTATION_SUITE,
 }
-for _t in ("api", "chain-watch", "discovery", "exit", "funding", "keys", "lock-program", "lock", "net", "onion", "s5s6",
-           "storage", "tower-chan", "tower", "tree"):
+for _t in ("api", "chain-watch", "discovery", "exit", "funding", "lock-program", "lock", "net", "onion", "storage",
+           "tower-chan", "tower", "tree"):
     DECIDES_NOTHING["tools/mutate-%s.py" % _t] = MUTATION_SUITE
 
 PATH_TOKEN = re.compile(r"[\w.${}*-]*/[\w.${}*/-]+")
@@ -519,7 +541,8 @@ expect("every listed file exists, is not guarded and is still named by a workflo
 for p in ("tools/ctest-shard.py", "tools/time_shards.py", "tools/ctest-weights-gcc-on.json", "tools/msan-shard.py",
           "tools/msan-weights.json", "tools/ci-valgrind.py", "tools/valgrind-tests.py", "tools/valgrind-weights.json",
           "tools/deep-checks.py", "tools/mutate-node.py", "tools/mutate-signer.py", "tools/node-mutant-weights.json",
-          "tools/signer-mutant-weights.json", "tools/run-fuzz.sh", "tools/core-floor.py"):
+          "tools/signer-mutant-weights.json", "tools/run-fuzz.sh", "tools/core-floor.py",
+          "tools/check-handbook.py", "tools/refresh-handbook.sh", "tests/tools/test_build_handbook.py"):
     expect("M1: %s is guarded and exists" % p, ccl.guarded(p) is not None and os.path.isfile(os.path.join(ROOT, p)),
            str(ccl.guarded(p)))
 

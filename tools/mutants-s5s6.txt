@@ -46,25 +46,35 @@ right_not_counted	program/store_unlock.c	        (void)count_attempt(w, 0, now_m
 # after review A of PR 54 (H1): the set-up marker setup.gzp changes only what
 # is told; the start is still 6.3 step 0's restore. setup_no_counter is
 # killed by program_journal_kill's check (no start says the counter is
-# missing). The earlier finish_with_counter mutant went with
+# missing), and since 2026-12-23 in the default set by storage_files
+# (setup_writes_counter: set-up leaves starts.gzs at 0). mark_restart (a
+# table with no start rule, restore.gzr set: the mark file starts again with
+# the restore marker, and its failure fails the open) is killed since
+# 2026-12-23 by journal_sealed. The earlier finish_with_counter mutant went with
 # gz_sc_setup_finish; its "harmless" triage was wrong (review A, L5).
 # Kept, with the reason; none weakens what a test asserts:
-#   append_no_flush     complete() flushes before it reports any batch, and the
-#                       executor confirms only through complete(), so nothing
-#                       acts on a batch that is not durable. What the mutant
-#                       changes: a failed sync is reported at complete() and
-#                       not at append(). Follow-up: the sync-failure cases of
-#                       program_storage_failure on the journal store (they run
-#                       on the stand-in).
-#   settle_newer        a guard record newer than guard.gzg (a kill between
-#                       the batch's sync and the guard write) no longer
-#                       replaces the file; the next anchored batch writes it.
-#                       Follow-up: a readout of guard.gzg's counter in the
-#                       dump, compared with the journal's after each kill.
-#   view_inc            the start rule's mark lookup ignores the incarnation:
-#                       only another history of the same wallet with a mark at
-#                       the same offset differs (two copies of one folder run
-#                       apart). Follow-up test with forked folders.
+#   append_no_flush     (killed since 2026-12-23 by program_storage_failure
+#                       case 5, now in the default set: the journal store's
+#                       third batch's sync fails; its save must report it,
+#                       "save-failed seq=3", and the incarnation end as a
+#                       storage failure. Under the mutant the batch counts as
+#                       saved and the failure shows only at the confirm, as
+#                       an unconfirmed batch.) Was: complete() flushes before
+#                       it reports any batch, and the executor confirms only
+#                       through complete(), so nothing acts on a batch that is
+#                       not durable; a failed sync is reported at complete()
+#                       and not at append().
+#   settle_newer        (killed since 2026-12-23 by journal_sealed, now in the
+#                       default set: guard.gzg left at counter 3 under a kept
+#                       guard record of 7 is brought up to 7 at the open.) A
+#                       guard record newer than guard.gzg (a kill between the
+#                       batch's sync and the guard write) no longer replaces
+#                       the file; the next anchored batch writes it.
+#   view_inc            (killed since 2026-12-23 by journal_sealed: two copies
+#                       of one folder run apart, one copy's mark file with the
+#                       other's journal, a mark at the same offset under
+#                       another incarnation: behind, nothing written.) The
+#                       start rule's mark lookup ignores the incarnation.
 #   view_kept           frame_mark_candidate and entry_at check the length
 #                       again: the removed bound is redundant (no difference
 #                       in behaviour; ASan would show a read past the end).

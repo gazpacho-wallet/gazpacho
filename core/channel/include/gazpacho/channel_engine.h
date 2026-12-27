@@ -199,6 +199,11 @@ typedef struct {
  * ladder covers. The batch holds 0x00050020 release_ladder (out->j1) before
  * its channel record, whose flags carry this bit */
 #define GZ_CHE_REC_J1       0x40u
+/* M-1 of J-1's read (journal.md 9.2a rule 5): with S4, a CN-18 keep (the
+ * fulfil kept in the member's own log, never sent): no ladder covers it, the
+ * claim is from the member's own commitment (gz_chcl_package). Every other
+ * release a ladder must cover loads only with that ladder */
+#define GZ_CHE_REC_KEPT     0x80u
 
 /* ---- the state that is saved ---- */
 
@@ -290,6 +295,12 @@ typedef struct {
     uint8_t txid[32];                /* n's txid */
     uint32_t count;                  /* rungs, 1 to GZ_CH_CLAIM_MAX_RUNGS */
     gz_che_rung_t rung[GZ_CH_CLAIM_MAX_RUNGS];
+    /* CE-2: a covered payment's host rung signatures (claim_rung_sigs for
+     * this id and n, checked), one per rung, and the key they verify by;
+     * n_host 0 for an uncovered payment */
+    uint32_t n_host;
+    uint8_t host_key[32];
+    uint8_t host_sig[GZ_CH_RUNG_SIGS_MAX][64];
 } gz_che_ladder_t;
 
 /* ---- what to do, in order ---- */
@@ -321,6 +332,11 @@ typedef struct {
      * one buffer serves a payment engine's calls, not one per output). NULL:
      * no storage, so no release a ladder must cover (GZ_CHE_E_SIGNER) */
     gz_che_ladder_t *j1;
+    /* CE-2: the host's claim_rung_sigs the caller kept for a covered
+     * payment (gz_che_rung_sigs accepted it), in the caller's storage; every
+     * call keeps the pointer. A covered release takes it only for its own
+     * id, n and txid; otherwise the release waits (GZ_CHE_E_WAIT) */
+    const gz_ch_rung_sigs_t *cover;
 } gz_che_out_t;
 
 /* ---- the engine ---- */
@@ -368,6 +384,16 @@ typedef struct {
      * (core/node/chanpart.c) gives the live gate, a test its own. */
     int (*gate)(void *gate_ctx, uint64_t owed_held, uint64_t owed_new);
     void *gate_ctx;
+    /* CE-2 (COVER-1.0.md 0W.6, 0W.7; #376 channel.md RG-11 step 2), the
+     * member's: 1 when the seat's cover terms say the host's payment `id` of
+     * `amount` sat is covered, with the host's x-only key in its covered
+     * success leaf in `key`; 0 uncovered. A covered payment is released only
+     * with the host's rung signatures for the commitment that carries it
+     * (gz_che_rung_sigs, out->cover), checked before anything is signed and
+     * journaled with the ladder. NULL: nothing is covered (no build has
+     * cover terms or the covered leaf yet, D-ce2-1). */
+    int (*covered)(void *cover_ctx, uint64_t id, uint64_t amount, uint8_t key[32]);
+    void *cover_ctx;
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
 } gz_che_config_t;
@@ -381,7 +407,17 @@ typedef struct {
     int pkg_ok;                      /* L7 (b): a counted server accepted a package within PKG_CHECK */
     int copy_any;                    /* L5: a counting copy has acknowledged a write for this channel */
     uint64_t copy_through;           /* L9: the highest revoked number whose record entries a copy holds; GZ_CHE_NONE none */
+    /* The member's (exit.md 6.1, 6.4; docs/SLICE-3-PLAN.md S3-R2 step 1, S3-R6; 7.2 rule 3, 7.3 rule 3), GZ_CHE_HOLD_*:
+     * what the wallet holds back now. 0: nothing. */
+    uint8_t hold;
 } gz_che_env_t;
+/* Take in no new incoming payment: one offered is committed and failed back, as L8's (the pre-freeze of the
+ * person's close request; payments already in flight still settle). */
+#define GZ_CHE_HOLD_NEW     1u
+/* Release no incoming payment's secret that is not released yet: the payment is failed back (the penalty watch is
+ * not back for the channel, or its output is spent). A secret already released is still sent again. Never the
+ * exit engine's on-chain claims. */
+#define GZ_CHE_HOLD_RELEASE 2u
 
 typedef struct {
     gz_che_config_t cfg;
@@ -454,6 +490,23 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
  * 7.4). No ladder for a state before CE-1, a payment trimmed there, CN-18's
  * keep, or a fulfil sent again. */
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out);
+/* CE-2 (#376 messages.md 14.12, channel.md RG-11 step 2): the member's
+ * reading of the host's claim_rung_sigs `m`, with nothing in the engine
+ * changed; `kept` is the one the caller holds (count 0: none), replaced by
+ * `m` only on GZ_CHE_OK.
+ * - GZ_CHE_OK: accepted; the caller keeps it for the release (out->cover).
+ * - GZ_CHE_E_WAIT: ignored, no state change: for a commitment other than
+ *   the host's latest (stale), while an earlier host commitment is
+ *   unrevoked (not quiet), for a payment not yet irrevocably committed or
+ *   not the next to release (the lowest pending id), or the same bytes as
+ *   `kept` again.
+ * - GZ_CHE_E_REFUSED: refused, `kept` unchanged: on a host's engine, for an
+ *   id that is no pending payment of the host's, an uncovered or trimmed
+ *   payment, n's txid not the one the member co-signed, a count other than
+ *   the ladder's, a signature that does not verify by the cover key over its
+ *   own rung, or other bytes for the (id, n) of `kept`.
+ * GZ_CHE_E_ARG for NULL arguments. */
+gz_che_err_t gz_che_rung_sigs(const gz_che_t *e, const gz_ch_rung_sigs_t *m, gz_ch_rung_sigs_t *kept);
 gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out);
 /* update_fail_htlc for the other side's payment `id`: once it is
  * irrevocably committed (BOLT 2); it releases nothing, and nothing is saved
@@ -480,6 +533,16 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
  * nothing of a host's restore (safety-rule.md H22): a host MUST ask
  * gz_pay_may_publish / gz_pay_may_force (gazpacho/payment.h) instead. */
 int gz_che_may_close(const gz_che_t *e);
+/* The member's own close request (exit.md CH-21; docs/SLICE-3-PLAN.md S3-R2,
+ * 7.2 rule 3): from the moment its caller saves the request, the channel is
+ * stopped as after 12.2's close_request: nothing more is added, accepted,
+ * signed, released or re-established on it. The engine saves and sends
+ * nothing here: the caller MUST save the engine's state (gz_che_persist_t,
+ * now stopped) in the same batch as its request, before it answers or sends,
+ * and sends close_request itself. A member's channel past its opening only
+ * (GZ_CHE_E_STATE otherwise, nothing changed); calling it again changes
+ * nothing. */
+gz_che_err_t gz_che_closing(gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's
  * terms; its entries are the S3 batches' (n, secret), appended in order. */
