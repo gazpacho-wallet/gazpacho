@@ -1105,8 +1105,9 @@ jobs:
   # (signing.py), mode off and on, interleaved; the ping workload's per-step
   # overhead and ns per entry as trends. Flags (warnings) an overhead above
   # about 5 % and a growth above about 10 % over the last nightly report on
-  # main (its artifact). Never a failure for a figure, never required, not in
-  # the summary's verdict. DG-T6a (OFF costs nothing) is the required test.
+  # main (its artifact). Never a failure for a figure, never required; a job
+  # that breaks (a failed build, say) is named by the summary like any other.
+  # DG-T6a (OFF costs nothing) is the required test.
   diag-overhead:
     name: diag overhead (DG-T6b, report)
     needs: plan
@@ -1223,10 +1224,16 @@ jobs:
 
   summary:
     name: summary
-    needs: [plan, fuzz-build, fuzz, onion-diff, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest]
-    if: always() && needs.plan.result == 'success'
+    needs: [plan, fuzz-build, fuzz, onion-diff, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest, diag-overhead, diag-off-wallclock]
+    # Red when any job that was due failed, was cancelled, timed out or did not
+    # start, a failed plan too (tools/deep-checks.py summary). A draft has no plan.
+    if: always() && needs.plan.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # actions: read, to name the shards that failed (needs holds one result per matrix)
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1242,11 +1249,20 @@ jobs:
       - name: Merge
         env:
           JOBS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
         run: |
           mkdir -p results
           echo "$JOBS" > "$RUNNER_TEMP/needs.json"
-          python3 -I tools/deep-checks.py summary results summary --needs "$RUNNER_TEMP/needs.json"
+          # Without the list the verdict is the same; a matrix is then named as one job.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | {name, conclusion, failed: [.steps[]? | select(.conclusion == "failure") | .name]} | select(.name != "summary")' \
+            > "$RUNNER_TEMP/jobs.jsonl" || { echo "::warning::could not list the run's jobs"; : > "$RUNNER_TEMP/jobs.jsonl"; }
+          python3 -I tools/deep-checks.py summary results summary --needs "$RUNNER_TEMP/needs.json" \
+            --jobs "$RUNNER_TEMP/jobs.jsonl" --event "$EVENT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: summary
           path: summary
