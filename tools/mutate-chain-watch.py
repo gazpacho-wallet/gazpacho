@@ -11,7 +11,10 @@ applied to a scratch copy of ports/chain (never to the source tree), the
 library and two test programs are compiled there with the C compiler alone,
 and the tests are run: chain_test_watch (the engine, exact event sequences)
 and then chain_test_chainw (the worker thread); a mutant of esplora.c or
-chain.c is run against chain_test_esplora too. A mutant none notices is
+chain.c is run against chain_test_esplora too, one of chain.c against
+chain_test_results, one of multi.c (the comparing backend) against
+chain_test_multi first, and one of source.c (a chain source's settings)
+against chain_test_source first. A mutant none notices is
 a survivor. A mutant that does not compile is reported apart: it tests
 nothing.
 
@@ -31,11 +34,20 @@ import mutant_lists  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = os.path.join(ROOT, "ports", "chain")
 LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c",
-       "chainw.c", "tests/test_support.c", "tests/sim.c"]
+       "chainw.c", "source.c", "source_cred.c", "tests/test_support.c", "tests/sim.c"]
 TESTS = [("watch", "tests/test_watch.c", 120), ("chainw", "tests/test_chainw.c", 300)]
 # A mutant of the Esplora backend or the interface's wrappers is run against
 # chain_test_esplora as well (the current minimum fee read, Slice 1.5 P9).
 ESPLORA_TESTS = [("esplora", "tests/test_esplora.c", 300)]
+# The tests of the file mutated, run before the two above (they are the ones
+# that should notice): the comparing backend's quorum and its absent servers
+# (D-chainwire-3), the result names (D-chainwire-1), a source's settings
+# (D-chainwire-5) and its credential files (rev415a H2).
+FIRST_TESTS = {"multi.c": [("multi", "tests/test_multi.c", 300)],
+               "source.c": [("source", "tests/test_source.c", 120)],
+               "source_cred.c": [("source", "tests/test_source.c", 120)]}
+LATER_TESTS = {"esplora.c": ESPLORA_TESTS,
+               "chain.c": ESPLORA_TESTS + [("results", "tests/test_results.c", 60)]}
 CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"  # how a newline is written in the list
 
@@ -72,7 +84,7 @@ def run_one(mutant):
             at = text.index(old, at + 1)
         with open(target, "w") as f:
             f.write(text[:at] + new + text[at + len(old):])
-        tests = TESTS + (ESPLORA_TESTS if path in ("esplora.c", "chain.c") else [])
+        tests = FIRST_TESTS.get(path, []) + TESTS + LATER_TESTS.get(path, [])
         for test, source, limit in tests:
             exe = os.path.join(work, test)
             cmd = [CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-I" + os.path.join(src, "include"),

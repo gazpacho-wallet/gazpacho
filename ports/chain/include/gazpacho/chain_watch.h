@@ -36,6 +36,10 @@ extern "C" {
 #define GZ_CHAINW_WATCHES_LIMIT 1024
 /* Most broadcasts waiting for their final result at one time. */
 #define GZ_CHAINW_MAX_BROADCASTS 16
+/* A verified spend from one source (GZ_CHAINW_SPEND_ONE_SOURCE) that is still reported and still not agreed is
+ * told again this often (ten minutes: about one block, the pace at which an agreed breach's penalties are sent
+ * again, at each tip), never more often. */
+#define GZ_CHAINW_ONE_SOURCE_AGAIN_MS 600000u
 /* Coin lookups (gz_chainw_coin) accepted and not yet answered, at most. */
 #define GZ_CHAINW_MAX_COINS 8
 /* The longest output script a coin answer carries (P2TR: 34 bytes). */
@@ -69,7 +73,9 @@ typedef enum gz_chainw_kind {
    * the spender is unconfirmed, else as for TX_CONFIRMED with `height`,
    * `block_hash` and `buried`. `replaced`: a different spender from the one
    * reported before. `reorg`: the spender reported before was confirmed and
-   * is no longer, or its count went down. */
+   * is no longer, or its count went down. Always a spend the sources agree
+   * on (or an accepted or proving source's): a lone server's report is
+   * GZ_CHAINW_SPEND_ONE_SOURCE, never this. */
   GZ_CHAINW_OUTPOINT_SPENT = 4,
   /* The outcome of a broadcast: `broadcast`. */
   GZ_CHAINW_BROADCAST = 5,
@@ -122,7 +128,22 @@ typedef enum gz_chainw_kind {
    * coin checks, asked of the worker instead of on the loop). Exactly one
    * follows each accepted call, unless gz_chainw_reset or gz_chainw_free
    * comes first. */
-  GZ_CHAINW_COIN = 15
+  GZ_CHAINW_COIN = 15,
+  /* ONE server reports a spend of a watched outpoint that the sources do not
+   * settle (fix round 3, D-chainwire-17): `outpoint_txid`, `outpoint_vout`,
+   * `txid` the spender and `vin` its input, `confirmations` always 0. The
+   * comparing backend fetched the spender and the spent transaction from that
+   * server and the configured verifier checked the spender's signature
+   * against the watched output (gz_multi_config.verify_spend). It changes
+   * nothing the watch has told: no OUTPOINT_SPENT, no depth, no "unspent",
+   * and a spender the sources agree on later is told as ever. Each distinct
+   * verified spender is told when first seen (several may come: double-spends
+   * of each other, of which one at most can confirm) and, while it is still
+   * reported and the sources still do not agree, again every
+   * GZ_CHAINW_ONE_SOURCE_AGAIN_MS (so that its answer is sent again); one
+   * that stops being reported is forgotten, and told again if it comes back.
+   * Never stored. */
+  GZ_CHAINW_SPEND_ONE_SOURCE = 16
 } gz_chainw_kind;
 
 /* Passes in a row with a watch's answer put off before it is told pending. */

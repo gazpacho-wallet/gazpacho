@@ -117,6 +117,15 @@ typedef enum gz_chain_result {
    * endpoint). Nothing was sent that it could have acted on. From the
    * comparing backend: no server that could be asked offers it. */
   GZ_CHAIN_UNSUPPORTED = 15,
+  /* The source no longer has, or never kept, what the answer needs: a pruned
+   * node asked about a block below its prune height, or about history that
+   * would be there, or a search longer than its limit (ports/chain/ownnode).
+   * NEVER a "not found", an "unknown" or a "not spent": no answer was
+   * obtained, ask another source. The comparing backend counts it as no
+   * reply, as it does every code but the first two. Joined the enum with the
+   * program's wiring of the chain sources (D-chainwire-1, which closes
+   * D-ownnode1-2); every caller names it (tools/check-chain-results.py). */
+  GZ_CHAIN_NEEDS_OTHER_SOURCE = 16,
 
   /* Comparing backend only: servers gave answers that contradict each other
    * about confirmed data. Treat as not confirmed. gz_multi_last_report holds
@@ -138,6 +147,17 @@ typedef enum gz_chain_result {
   /* Out of memory inside the backend. */
   GZ_CHAIN_NO_MEMORY = 31
 } gz_chain_result;
+
+/* Every result code, once, in the enum's order. A table-driven test walks it
+ * (ports/chain/tests/test_results.c): each code has its own name, and the
+ * list is exactly the enum. A new code is added here too, and
+ * tools/check-chain-results.py then fails until every caller's switch names
+ * it. */
+#define GZ_CHAIN_RESULT_LIST(X)                                                                      \
+  X(GZ_CHAIN_OK) X(GZ_CHAIN_NOT_FOUND) X(GZ_CHAIN_REJECTED) X(GZ_CHAIN_UNREACHABLE)                 \
+  X(GZ_CHAIN_MALFORMED) X(GZ_CHAIN_TOO_LARGE) X(GZ_CHAIN_BAD_PROOF) X(GZ_CHAIN_WRONG_NETWORK)       \
+  X(GZ_CHAIN_UNSUPPORTED) X(GZ_CHAIN_NEEDS_OTHER_SOURCE) X(GZ_CHAIN_DISAGREE) X(GZ_CHAIN_NO_QUORUM) \
+  X(GZ_CHAIN_LAG) X(GZ_CHAIN_INVALID_ARG) X(GZ_CHAIN_NO_MEMORY)
 
 /* Short fixed name of a result code, for logs. Never NULL. */
 const char *gz_chain_result_name(gz_chain_result r);
@@ -209,6 +229,9 @@ typedef struct gz_chain_output {
   uint8_t block_hash[GZ_HASH_LEN];
 } gz_chain_output;
 
+/* Distinct verified one-source spenders kept per outspend answer (fix round 3). */
+#define GZ_OUTSPEND_SEEN_MAX 4
+
 typedef struct gz_outspend {
   bool spent;
   /* Comparing backend only: no server reports a confirmed spend, and the
@@ -223,6 +246,19 @@ typedef struct gz_outspend {
   bool confirmed;       /* false: the spending transaction is in the mempool */
   uint32_t height;
   uint8_t block_hash[GZ_HASH_LEN];
+  /* Comparing backend only (chain_multi.h, "Verified spends from one
+   * source"): filled whatever the result, when the answer does not settle the
+   * spend, with each DISTINCT spender a server named whose bytes passed
+   * gz_multi_spender_checks, its signature verified (up to
+   * GZ_OUTSPEND_SEEN_MAX, in server order; a spender that fails never takes a
+   * place). Never a depth, never "unspent", never "spent": what one source
+   * says, for a protective answer only. The caller zeroes the struct before
+   * the call. */
+  uint8_t n_seen;
+  struct {
+    uint8_t txid[GZ_HASH_LEN];
+    uint32_t vin;
+  } seen[GZ_OUTSPEND_SEEN_MAX];
 } gz_outspend;
 
 typedef struct gz_merkle_proof {
