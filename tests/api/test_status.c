@@ -422,6 +422,32 @@ static void test_password_messages(void)
     }
 }
 
+/* 11.2, the ledger that could not hold a factory (HH-23): the unlocked status says `factories_incomplete`, only
+ * then, and is not "nothing_to_watch" (the backend raises has_something_to_watch with it). */
+static void test_factories_incomplete(void)
+{
+    gz_api_server *s = mk();
+    gz_json_doc d;
+    const gz_json *w, *v;
+    base();
+    g_facts.has_something_to_watch = 0;
+    CHECK(write_status(s, 0, 1, &d) == 0);
+    w = gz_json_get(d.root, "watching");
+    CHECK(strcmp(path_str(w, "state", NULL), "nothing_to_watch") == 0);
+    /* Kills fact256-incomplete-always */
+    CHECK(gz_json_get(w, "factories_watched") != NULL && gz_json_get(w, "factories_incomplete") == NULL);
+    gz_json_free(&d);
+    base();
+    g_facts.factories_incomplete = 1;
+    CHECK(write_status(s, 0, 1, &d) == 0);
+    w = gz_json_get(d.root, "watching");
+    v = gz_json_get(w, "factories_incomplete");
+    CHECK(v && v->type == GZ_JSON_BOOL && v->i == 1);   /* Kills fact256-incomplete-never */
+    CHECK(strcmp(path_str(w, "state", NULL), "this_app") == 0);
+    gz_json_free(&d);
+    free(s);
+}
+
 int main(void)
 {
     test_rebuilding();
@@ -430,6 +456,7 @@ int main(void)
     test_attention();
     test_headlines();
     test_locked_shape();
+    test_factories_incomplete();
     test_password_messages();
     return check_done();
 }

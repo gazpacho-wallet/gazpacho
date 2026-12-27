@@ -521,6 +521,24 @@ def main():
         st, s = p.call("GET", "/status")
         check(st == 200 and s.get("wallet") == "ready", "status: ready", s.get("wallet"))
 
+        # 3b. the factories of a wallet that has none, through the real program and its router (both reviews
+        # of #426): the status counts none and does not call the list incomplete; both listings the screens
+        # ask for are answered; a value of another list, or none of any, is refused with its pointer
+        st, s = p.call("GET", "/status")
+        wt = (s or {}).get("watching") or {}
+        check(st == 200 and wt.get("factories_watched") == 0 and "factories_incomplete" not in wt and
+              wt.get("state") == "nothing_to_watch", "status: no factory watched, the list whole, nothing to watch", wt)
+        for q in ("", "?show=watched", "?show=all", "?show=watched&limit=200", "?limit=50"):
+            st, l = p.call("GET", "/factories" + q)
+            check(st == 200 and l and l.get("items") == [] and l.get("next_cursor") is None and "incomplete" not in l and
+                  "left_out" not in l, "GET /factories%s: 200, empty and whole" % q, (st, l))
+        for q in ("?show=fits", "?show=x", "?show=", "?show=payments"):
+            st, e = p.call("GET", "/factories" + q)
+            check(st == 400 and e and e.get("code") == "bad_value" and e.get("field") == "?show",
+                  "GET /factories%s: 400 bad_value at ?show" % q, (st, e))
+        st, e = p.call("GET", "/factories?cursor=fac_nothere")
+        check(st == 400 and e and e.get("code") == "cursor_expired", "an unknown cursor: 400 cursor_expired", (st, e))
+
         # 4. the core's view and its command results (W12): no lobby yet, a lobby
         # the view does not hold is 404; a refusal the core gives arrives as the
         # call's error (a query is a member's call: on this host, 409

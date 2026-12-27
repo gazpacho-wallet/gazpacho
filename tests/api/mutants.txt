@@ -156,3 +156,12 @@ fix-run-keeps-stop	ports/api/server.c	while (!atomic_exchange_explicit(&srv->sto
 # mutation runners are not root. own_orphan (test_peer.c) now kills all three from the test's
 # own account: an orphaned connection is a TIME-WAIT socket (uid 0, no inode), and the swapped
 # needle finds the server's own accepted socket, owned by this account.
+# Job fact256 (local-api.md 11.2; HH-23): `watching.factories_incomplete` is said when the program could not
+# hold every factory, and only then. Killed by test_status.c's test_factories_incomplete.
+fact256-incomplete-always	ports/api/status.c	    if (f->factories_incomplete) gz_jw_kbool(w, "factories_incomplete", 1);	    gz_jw_kbool(w, "factories_incomplete", 1);
+fact256-incomplete-never	ports/api/status.c	    if (f->factories_incomplete) gz_jw_kbool(w, "factories_incomplete", 1);	    if (0) gz_jw_kbool(w, "factories_incomplete", 1);
+# Fix round of #426 (the second review's High): the factories' `show` has its own values. With the line gone the
+# router refuses `?show=watched` (the lobbies' table) and the screens list no factory; with any value allowed a
+# wrong one reaches the backend. Killed by api_server's list of every query the screens send.
+fact256-route-show-lobbies	ports/api/route.c	            if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";\n	
+fact256-route-show-any	ports/api/route.c	if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";	if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched,fits,live,payments";

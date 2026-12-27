@@ -13,6 +13,7 @@
 #include "gazpacho/tree_import.h"
 #include "gazpacho/view.h"
 #include "gazpacho/node_lock.h"
+#include "gazpacho/node_read.h"
 #include "gazpacho/round_msg.h"
 #include "gazpacho/signing.h"
 
@@ -434,6 +435,14 @@ static uint32_t il_exit_items(h_t *h, uint32_t *doubt)
     for (uint32_t i = 0; i < il.n_items && i < GZ_IL_MAX_ITEMS; i++) {
         if (il.items[i].kind == GZ_IL_K_EXIT_STEP) n++;
         if (il.items[i].kind == GZ_IL_K_CHAIN_IN_DOUBT) *doubt += 1;
+    }
+    {   /* node_read.h: an exit under way is a watch duty of its factory, named by its scope; none when none is */
+        gz_node_duty_t d[GZ_NODE_DUTIES_MAX];
+        int unknown = 0;
+        uint32_t nd = gz_node_duties(h->n, d, GZ_NODE_DUTIES_MAX, &unknown);
+        /* Kills duty-exit-unnamed, duty-exit-as-claim */
+        CHECK(!unknown && nd == (n ? 1u : 0u));
+        if (nd) CHECK(d[0].why == GZ_NODE_DUTY_EXIT && memcmp(d[0].scope, SCOPE, 32) == 0);
     }
     return n;
 }
