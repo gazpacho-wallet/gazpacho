@@ -1561,12 +1561,15 @@ jobs:
   # 181 mutants unmeasured or measured on the build server put 43.2 minutes
   # at worst in 32 shards, 72 %). 36 shards since 2026-12-27: the weights
   # were refreshed from seven merge-queue runs of main (the file holds 1,549
-  # of the 1,570 mutants; the 100 of S3-4 keep their build-server weights,
-  # which are high, since no CI run has held them yet): 884 minutes
-  # by the weights, 24.6 minutes in each of 36 shards, 39.4 at worst (66 %,
-  # by `tools/mutate-node.py --plan 36`). That is 2.6 minutes under the
-  # alarm: about 60 more minutes of mutants reach it, and --plan then names
-  # the count again (50 keeps the worst case within half the limit).
+  # mutants; the 100 of S3-4 keep their build-server weights, which are
+  # high, since no CI run has held them yet). With #409's mutants the list
+  # is 1,609 (60 unmeasured, at the default): 932 minutes by the weights,
+  # 25.9 minutes in each of 36 shards, 41.4 at worst (69 %, by
+  # `tools/mutate-node.py --plan 36`). That is 0.6 minutes under the alarm:
+  # the next mutants added reach it unless the weights are refreshed first
+  # (the 160 unmeasured or server-measured ones are counted high); --plan
+  # then names the count again (53 keeps the worst case within half the
+  # limit).
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
