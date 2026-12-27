@@ -11520,6 +11520,19 @@ static int bk_recorded(const h_t *h, uint8_t v[4 * 32])
     return len;
 }
 
+/* node_read.h: the watch duties the node names now. The channel's factory is the only one here: its `why`, 0
+ * when the node names none. The program's list of factories asks exactly this (factories.h). */
+static unsigned bk_duty(const h_t *h)
+{
+    gz_node_duty_t d[GZ_NODE_DUTIES_MAX];
+    int unknown = 0;
+    uint32_t n = gz_node_duties(h->n, d, GZ_NODE_DUTIES_MAX, &unknown);
+    CHECK(!unknown && n <= 1);
+    if (!n) return 0;
+    CHECK(memcmp(d[0].scope, h->n->chp->ch[0].scope, 32) == 0);
+    return d[0].why;
+}
+
 static void test_breach_kept(void)
 {
     static h_t h;
@@ -11537,7 +11550,11 @@ static void test_breach_kept(void)
     k = &h.n->chp->ch[0];
     CHECK(k->used && k->role == GZ_CH_SIDE_MEMBER && k->file && k->file->n_entries == 2);
     CHECK(bk_tip(&h, 1000) == 0);
+    CHECK(bk_duty(&h) == 0);   /* a channel with nothing on chain: no duty named. Kills duty-breach-always */
     m = bk_spent(&h, id, 0, R0, 1);
+    /* the breach recorded: the factory is named, by the table and by the hold. Kills duty-breach-never,
+     * duty-scope-none, duty-penalty-unnamed, duty-merge-not */
+    CHECK(bk_duty(&h) == (GZ_NODE_DUTY_BREACH | GZ_NODE_DUTY_PENALTY));
     CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && h_said(&h, m, "chan-spent") && h_said(&h, m, "what=breach"));
     CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R0, 0) == BK_RUNGS);   /* asked with each rung, one slot */
     CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
@@ -11555,6 +11572,9 @@ static void test_breach_kept(void)
     CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0);
     CHECK(h_said(&h, m, "chan-breach-kept") && h_said(&h, m, "conf=0"));   /* Kills fixspent-kept-said */
     CHECK(k->n_breach == 1 && k->n_retry == BK_RUNGS);
+    /* the revoked commitment three deep (where the exit engine saves exit_ended), another spender named:
+     * the duty stands */
+    CHECK(bk_duty(&h) == (GZ_NODE_DUTY_BREACH | GZ_NODE_DUTY_PENALTY));
     CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);   /* the record after the lie still names it */
     for (uint32_t tip = 1003; tip <= 1200; tip += (tip < 1012 ? 1 : 47)) CHECK(bk_tip(&h, tip) == BK_RUNGS);
     CHECK(h_said(&h, h_mark(&h) - 1, "chan-penalty-again") && h_said(&h, h_mark(&h) - 1, "sent=4"));
@@ -11583,6 +11603,16 @@ static void test_breach_kept(void)
     /* Kills fixspent-final-not-funding (a burial on another outpoint is no verdict on the channel output) */
     CHECK(!h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1);
     CHECK(bk_tip(&h, 1207) == 0 && k->n_retry == 0);
+    /* every penalty is over and the breach is still in the table (no OTHER spender is final): named still,
+     * by the table alone. Kills duty-table-needs-retry */
+    CHECK(bk_duty(&h) == GZ_NODE_DUTY_BREACH);
+    {
+        gz_node_duty_t d[2];
+        int unknown = 0;
+        /* no room for the answer is said, never a quiet "none". Kills duty-cap-silent */
+        CHECK(gz_node_duties(h.n, d, 0, &unknown) == 0 && unknown == 1);
+        CHECK(gz_node_duties(NULL, d, 2, &unknown) == 0 && unknown == 0);
+    }
     ix_free(&h);
 
     /* 2. every depth: below CHP_BURY nothing is dropped; at CHP_BURY the chain has chosen the other; then the
@@ -11595,6 +11625,7 @@ static void test_breach_kept(void)
         /* d = CHP_BURY - 1 kills fixspent-final-depth */
         CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && k->n_breach == 1);
         CHECK(h_said(&h, m, "chan-breach-kept"));
+        CHECK(bk_duty(&h) == (GZ_NODE_DUTY_BREACH | GZ_NODE_DUTY_PENALTY));   /* another spender d deep, 3 too: the duty stands */
         CHECK(bk_tip(&h, 1000 + d) == BK_RUNGS);
     }
     m = bk_spent(&h, id, 0, X, 0);   /* a reorganisation takes the other spender back to a mempool */
@@ -11608,6 +11639,7 @@ static void test_breach_kept(void)
     CHECK(h_said(&h, m, "chan-breach-dropped") && bk_acts(&h, m, GZ_ACTION_UNWATCH, R0, 0) == 1);
     CHECK(bk_acts(&h, m, GZ_ACTION_UNWATCH, id, 0) == 0);   /* the channel output stays watched. Kills fixspent-final-funding */
     CHECK(k->n_breach == 0 && k->n_retry == 0 && bk_tip(&h, 1011) == 0);   /* Kills fixspent-final-count */
+    CHECK(bk_duty(&h) == 0);   /* the other spender is final: the duty is over, by the node's own rule */
     CHECK(bk_recorded(&h, rec) == 0);   /* the record of that step names no breach */
     m = bk_spent(&h, id, 0, X, CHP_BURY + 1);
     CHECK(!h_said(&h, m, "chan-breach-dropped") && !h_said(&h, m, "chan-breach-kept"));   /* nothing held: nothing said */
@@ -11689,6 +11721,7 @@ static void test_breach_kept(void)
     k = &h.n->chp->ch[0];
     /* Kills fixspent-resume-off and fixspent-load-none */
     CHECK(h_said(&h, m, "chan-breach-resumed") && k->n_breach == 2 && k->n_retry == 2 * BK_RUNGS + 1);
+    CHECK(bk_duty(&h) == (GZ_NODE_DUTY_BREACH | GZ_NODE_DUTY_PENALTY));   /* after a start, before the chain says a word */
     CHECK(h_said(&h, m, "queued=4") && h_said(&h, m, "queued=5") && !h_said(&h, m, "chan-breach-lost"));
     CHECK(memcmp(k->breach[0], R0, 32) == 0 && memcmp(k->breach[1], R1, 32) == 0);
     CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0);   /* the start itself sends nothing */

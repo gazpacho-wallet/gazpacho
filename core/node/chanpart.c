@@ -4963,6 +4963,21 @@ void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
     }
 }
 
+int gz_chp_slot_scope(const gz_node_t *c, uint32_t ch, uint8_t scope[32])
+{
+    const chp_t *p = c ? c->chp : NULL;
+    if (!p || ch >= GZ_NODE_MAX_CHANNELS || !p->ch[ch].used) return 0;
+    memcpy(scope, p->ch[ch].scope, 32);
+    return 1;
+}
+
+uint32_t gz_chp_slot_breaches(const gz_node_t *c, uint32_t ch)
+{
+    const chp_t *p = c ? c->chp : NULL;
+    if (!p || ch >= GZ_NODE_MAX_CHANNELS || !p->ch[ch].used || p->ch[ch].role != GZ_CH_SIDE_MEMBER) return 0;
+    return p->ch[ch].n_breach;
+}
+
 int gz_chp_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h)
 {
     const chp_t *p = c ? c->chp : NULL;

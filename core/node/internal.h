@@ -18,6 +18,7 @@
 #include "gazpacho/sparse.h"
 #include "gazpacho/node.h"
 #include "gazpacho/node_lock.h"
+#include "gazpacho/node_read.h"
 #include "gazpacho/view.h"
 #include "engine.h"
 #include "gazpacho/lobby.h"
@@ -1604,6 +1605,10 @@ int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32]);
  * H3 (a) (chanpart.c), into `h` (gazpacho/idle_lock.h). */
 void gz_ls_il_holds(const gz_node_t *c, gz_il_holds_t *h);
 void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h);
+/* node_read.h's duties: channel slot `ch`'s factory (1 with `scope` filled, 0 when the slot holds no channel),
+ * and how many breaches its table names (a member's; 0 otherwise). */
+int gz_chp_slot_scope(const gz_node_t *c, uint32_t ch, uint8_t scope[32]);
+uint32_t gz_chp_slot_breaches(const gz_node_t *c, uint32_t ch);
 /* An item of `kind` appended (zeroed), NULL when full (the lock still
  * holds: n_items > 0). */
 gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind);

@@ -28,6 +28,29 @@ typedef struct {
 int gz_node_funding_read(const gz_node_t *node, const uint8_t scope[32], const uint8_t txid[32],
                          gz_node_funding_t *out);
 
+/* THE WATCH DUTIES THE NODE HOLDS NOW, BY FACTORY (local-api.md 11.2, 16.1 "When a factory stops being
+ * watched"). The program's list of factories asks this and works out no rule of its own: a factory named here
+ * is watched, whatever its exit_ended says. Each answer is the node's own, from the state it acts on:
+ *   - GZ_NODE_DUTY_BREACH: a member's channel of the factory has a breach in its table (channel.md 10.3b): a
+ *     revoked commitment took the channel output and no OTHER spender is final. The table is the one the
+ *     penalties are sent from at every tip and a start arms again;
+ *   - GZ_NODE_DUTY_CLAIM, GZ_NODE_DUTY_EXIT, GZ_NODE_DUTY_PENALTY: the holds of gz_node_il_holds (node_lock.h)
+ *     named for the factory: a released incoming payment whose claim is owed, an exit started and not ended,
+ *     a breach whose penalties are not all buried.
+ * `*unknown` is 1 when a duty could not be named or did not fit (the holds were full, `cap` too small, a hold
+ * on a channel the node no longer has): then no factory may be taken as having none. */
+#define GZ_NODE_DUTY_BREACH  1u
+#define GZ_NODE_DUTY_CLAIM   2u
+#define GZ_NODE_DUTY_EXIT    4u
+#define GZ_NODE_DUTY_PENALTY 8u
+#define GZ_NODE_DUTIES_MAX 40u      /* GZ_IL_MAX_ITEMS and a channel table each: every duty at once fits */
+typedef struct {
+    uint8_t scope[32];
+    uint8_t why;                /* GZ_NODE_DUTY_* */
+} gz_node_duty_t;
+/* How many of `out` are filled, one per factory. A NULL node holds none. */
+uint32_t gz_node_duties(const gz_node_t *node, gz_node_duty_t *out, uint32_t cap, int *unknown);
+
 #ifdef __cplusplus
 }
 #endif

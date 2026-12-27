@@ -1,0 +1,13 @@
+# Job fact256, fix round 2 of #426 (spec/local-api.md 16.1 "When a factory stops being watched"): the watch duties the
+# node names by factory (gz_node_duties, node_read.h), which the program's list of factories asks instead of a rule
+# of its own. Killed by test_node_lobby's test_breach_kept (a real revoked commitment; "Kills NAME" beside the
+# assertion) and test_node_exit (an exit under way).
+duty-breach-never	core/node/api.c	        if (gz_chp_slot_breaches(c, ch) && gz_chp_slot_scope(c, ch, scope)) duty_add(	        if (0 && gz_chp_slot_breaches(c, ch) && gz_chp_slot_scope(c, ch, scope)) duty_add(
+duty-breach-always	core/node/chanpart.c	    return p->ch[ch].n_breach;\n}	    return 1;\n}
+duty-table-needs-retry	core/node/chanpart.c	    return p->ch[ch].n_breach;\n}	    return p->ch[ch].n_retry ? p->ch[ch].n_breach : 0;\n}
+duty-scope-none	core/node/chanpart.c	    memcpy(scope, p->ch[ch].scope, 32);\n    return 1;	    memset(scope, 0, 32);\n    return 1;
+duty-penalty-unnamed	core/node/api.c	            if (gz_chp_slot_scope(c, it->ch, scope)) duty_add(out, &n, cap, scope, why, unknown);	            if (0 && gz_chp_slot_scope(c, it->ch, scope)) duty_add(out, &n, cap, scope, why, unknown);
+duty-merge-not	core/node/api.c	            out[i].why |= why;	            out[i].why = why;
+duty-cap-silent	core/node/api.c	        *unknown = 1;              /* it does not fit: said, never dropped */	        *unknown = *unknown;              /* it does not fit: said, never dropped */
+duty-exit-unnamed	core/node/api.c	            duty_add(out, &n, cap, it->hash, GZ_NODE_DUTY_EXIT, unknown);   /* its hash names the factory */	            ;
+duty-exit-as-claim	core/node/api.c	        if (it->kind == GZ_IL_K_EXIT_STEP) {\n            duty_add(	        if (0) {\n            duty_add(

@@ -1167,6 +1167,49 @@ void gz_node_il_holds(const gz_node_t *c, gz_il_holds_t *h)
     gz_ls_il_holds(c, h);
 }
 
+/* ---- the watch duties by factory (node_read.h) ---- */
+
+static void duty_add(gz_node_duty_t *out, uint32_t *n, uint32_t cap, const uint8_t scope[32], uint8_t why, int *unknown)
+{
+    for (uint32_t i = 0; i < *n; i++)
+        if (memcmp(out[i].scope, scope, 32) == 0) {
+            out[i].why |= why;
+            return;
+        }
+    if (*n >= cap) {
+        *unknown = 1;              /* it does not fit: said, never dropped */
+        return;
+    }
+    memcpy(out[*n].scope, scope, 32);
+    out[(*n)++].why = why;
+}
+
+uint32_t gz_node_duties(const gz_node_t *c, gz_node_duty_t *out, uint32_t cap, int *unknown)
+{
+    gz_il_holds_t h;
+    uint8_t scope[32];
+    uint32_t n = 0;
+    *unknown = 0;
+    if (!c) return 0;
+    /* the breaches recorded, channel by channel: the table itself, whether or not a penalty is still unburied */
+    for (uint32_t ch = 0; ch < GZ_NODE_MAX_CHANNELS; ch++)
+        if (gz_chp_slot_breaches(c, ch) && gz_chp_slot_scope(c, ch, scope)) duty_add(out, &n, cap, scope, GZ_NODE_DUTY_BREACH, unknown);
+    /* the holds, from the function the lock asks */
+    gz_node_il_holds(c, &h);
+    if (h.n_items >= GZ_IL_MAX_ITEMS) *unknown = 1;   /* full: one more may not have been listed */
+    for (uint32_t i = 0; i < h.n_items && i < GZ_IL_MAX_ITEMS; i++) {
+        const gz_il_item_t *it = &h.items[i];
+        if (it->kind == GZ_IL_K_EXIT_STEP) {
+            duty_add(out, &n, cap, it->hash, GZ_NODE_DUTY_EXIT, unknown);   /* its hash names the factory */
+        } else if (it->kind == GZ_IL_K_PAYMENT_CLAIM || it->kind == GZ_IL_K_FEE_SHORT) {
+            uint8_t why = it->kind == GZ_IL_K_PAYMENT_CLAIM ? GZ_NODE_DUTY_CLAIM : GZ_NODE_DUTY_PENALTY;
+            if (gz_chp_slot_scope(c, it->ch, scope)) duty_add(out, &n, cap, scope, why, unknown);
+            else *unknown = 1;     /* a hold on a channel that is not there: a duty with no name */
+        }
+    }
+    return n;
+}
+
 int gz_node_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h)
 {
     return gz_chp_il_claims_rec(c, rec, h);
