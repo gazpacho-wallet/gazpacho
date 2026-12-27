@@ -169,7 +169,7 @@ TEST_FILES = {
     "exit": ["tests/exit/*"],
     "funding": ["tests/funding/*"],
     "lock": ["tests/lock/*"],
-    "lock-program": ["tests/lock/*", "tests/program/test_factories.c", "tests/program/b10_restart.py", "tests/program/idle_lock.py", "tests/program/idle_memory.py",
+    "lock-program": ["tests/lock/*", "tests/program/test_factories.c", "tests/program/test_factories_api.c", "tests/program/b10_restart.py", "tests/program/idle_lock.py", "tests/program/idle_memory.py",
                      "tests/program/journal_sparse.py", "tests/program/version_watch.py", "tests/hostile/hh_auto.py",
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],

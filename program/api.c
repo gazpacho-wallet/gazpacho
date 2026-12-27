@@ -19,6 +19,7 @@
 #include "api_lobby.h"
 #include "gazpacho/view.h"
 #include "gazpacho/node_lock.h"
+#include "gazpacho/node_read.h"
 #include "unlock_impl.h"
 #include "wport.h"
 
@@ -1244,7 +1245,7 @@ static const char *fac_lobby_id(void *ctx, const uint8_t scope[32])
     return a->node && *a->node && a->node_running ? gz_node_lobby_id(*a->node, scope) : NULL;
 }
 
-void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
+static void fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
 {
     memset(x, 0, sizeof *x);
     x->node = a->node && a->node_running ? *a->node : NULL;
@@ -1255,11 +1256,45 @@ void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
     x->planning_feerate = gzp_api_planning_feerate(a);
 }
 
+/* WHEN A FACTORY STOPS BEING WATCHED is the node's word (factories.h): before anything reads the list, the
+ * duties the node holds now are handed to it (gz_node_duties: the breaches its channels answer, the claims
+ * owed, the exits under way). A factory whose watch changed by it gets its event (10.2). With no node running
+ * there is none to ask, and what it last said stands. */
+static void fac_duties(gzp_api_t *a)
+{
+    gz_node_duty_t d[GZ_NODE_DUTIES_MAX];
+    uint8_t sc[GZ_NODE_DUTIES_MAX][32];
+    int changed[2 * GZP_FAC_DUTIES_MAX], unknown = 0;
+    uint32_t n;
+    size_t nc;
+    if (!a->node || !*a->node || !a->node_running) return;
+    n = gz_node_duties(*a->node, d, GZ_NODE_DUTIES_MAX, &unknown);
+    for (uint32_t i = 0; i < n; i++) memcpy(sc[i], d[i].scope, 32);
+    nc = gzp_facs_duties(&a->facs, (const uint8_t (*)[32])sc, n, unknown, changed, sizeof changed / sizeof changed[0]);
+    if (nc && a->srv) {
+        gzp_fac_ctx_t x;
+        char id[GZ_LOCAL_ID_MAX + 8];
+        fac_ctx(a, &x);
+        for (size_t i = 0; i < nc && i < sizeof changed / sizeof changed[0]; i++) {
+            gzp_fac_id(&x, &a->facs.f[changed[i]], id, sizeof id);
+            gz_api_notify(a->srv, "factory", id);
+        }
+    }
+}
+
+void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
+{
+    fac_duties(a);                 /* every reader of the list comes through here */
+    fac_ctx(a, x);
+}
+
 /* 11.2's watching facts from the factories (factories.h): only an unlocked wallet's, since a locked one is
  * judged from the bundle (4.7). */
 void gzp_api_watching_facts(gzp_api_t *a, int wallet, gz_api_status_facts *f)
 {
-    if (wallet == GZ_API_WALLET_UNLOCKED) gzp_facs_status(&a->facs, f);
+    if (wallet != GZ_API_WALLET_UNLOCKED) return;
+    fac_duties(a);
+    gzp_facs_status(&a->facs, f);
 }
 
 /* GET /api/v1/factories (16.1): the query's cursor, limit and show, as the router let them through. */

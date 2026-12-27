@@ -34,17 +34,29 @@
  * the list grows with them (D-fact256-1), and a scope is found through an index, so a start costs the same for
  * each record however long the past is.
  *
- * WHEN A FACTORY STOPS BEING WATCHED. One notion, the engines' own, never a second one: a factory's watch ends
- * when its `exit_ended` is saved (journal.md 9.1; exit.md 6.8). That record is written only when what spent the
- * factory's outputs is known and buried: the close every signer signed, buried (`all_signed_close`, close.md 8,
- * "the watches end"); an exit with every claim buried (`left_alone`, `tree_path_done`, the host's sweeps); the
- * end date with every payout buried (`paid_at_end_date`, `distribution_paid`, ...). It is the record at which
- * the program takes the factory out of the bundle its locked watcher works from (executor.c), which exit.md
- * 10.3 calls `ended`, and the rule the channel's watch duty states (exit_drain.h, S3-5): a duty ends only by
- * what spent the output and how deep; a spend that is not explained ends nothing. So `unexplained_spend`, and a
- * value this build does not know, do not end the watch here. Before that record, the funding engine's newest
- * `funding_status` decides, as before (dead, failed, dropped, funded not live, a host's abandoned: past).
- * A later funding record of the same scope with ANOTHER funding txid (a new attempt) is watched again.
+ * WHEN A FACTORY STOPS BEING WATCHED: only when the watch duty really ends, and the node, not this list, says
+ * when that is. Two things must both hold (the two re-checks of #426's fix round):
+ *   (1) NO DUTY OF THE NODE. While the node holds a duty for the factory it is watched, whatever its records
+ *       say: a breach recorded in a channel's table of breaches (channel.md 10.3b: penalties are sent until
+ *       another spender of the channel output is final, or go on over the revoked outputs), a released incoming
+ *       payment whose claim is still owed, an exit under way. These are the node's own answers
+ *       (gz_node_duties, node_read.h: the holds of gz_node_il_holds and the channels' tables), handed here at
+ *       every call that reads the list (gzp_facs_duties); nothing of them is worked out a second time here.
+ *   (2) ITS `exit_ended` IS SAVED WITH A VALUE THAT ENDS EVERY WATCH (journal.md 9.1; exit.md 6.8): the close
+ *       every signer signed, buried (6 `all_signed_close`); the funding void (14); the end date with every
+ *       payout buried (10 `paid_at_end_date`, 11 `distribution_paid`); the member's path done or the host's
+ *       timeout (1, 2); the host's own ends (4, 5).
+ * `exit_ended` ALONE IS NOT THE END OF A WATCH. The exit engine writes 9 `forced_by_host`,
+ * 12 `host_commitment_after_end` and 15 `mixed` for ANY transaction that took the channel output and is B deep
+ * (3): it is told a txid, so a REVOKED commitment ends the factory there too, while the channel still answers
+ * the breach to another depth (6). Those three, and 13 `penalty_taken`, 7 `moved`, 8 `left_alone` (written by
+ * no engine yet), keep the factory watched, as 3 `unexplained_spend` and a value this build does not know do:
+ * later, never sooner. TODO(S3-5, pull request #399): with that duty (gz_xd_duty, exit_drain.h) on main and
+ * wired by S3-4 these end by the channel's own duty; until then they hold a watched line for good
+ * (D-fact256-11), and a breach whose own penalties are final stays in the table, so watched, likewise.
+ * Before any `exit_ended`, the funding engine's newest `funding_status` decides, as before (dead, failed,
+ * dropped, funded not live, a host's abandoned: past). A later funding record of the same scope with ANOTHER
+ * funding txid (a new attempt) is watched again.
  *
  * Two bounds remain, and neither lets a factory go unseen:
  *   - GZP_FAC_LOBBIES_MAX: the lobbies that are not factories yet (their terms alone, or a host's plan). When
@@ -62,6 +74,7 @@
  * "nothing_to_watch" (local-api.md 11.2, 16.1; HH-23). */
 #define GZP_FAC_LOBBIES_MAX 256
 #define GZP_FAC_WATCHED_MAX 1024
+#define GZP_FAC_DUTIES_MAX 64      /* the node's duties followed at once (it names at most GZ_NODE_DUTIES_MAX) */
 #define GZP_FAC_PAGE 50
 #define GZP_FAC_PAGE_MAX 200
 #define GZP_FAC_REC_CLOSE_BASIS 0x0007002au   /* journal.md 9.1 close_basis (core/node's GZ_CL_REC_BASIS) */
@@ -88,6 +101,7 @@ typedef struct {
     int have_basis;
     uint32_t n_parts, me;
     uint8_t ended;                 /* exit_ended's ended_how that ended the watch (0: not ended) */
+    uint8_t duty;                  /* the node holds a duty for it now (gzp_facs_duties): watched whatever else */
     /* the ledger's own links, each a place plus one (0: none) */
     uint32_t hnext;                /* the next place of this scope's bucket */
     uint32_t lprev, lnext;         /* a lobby's neighbours, least recently touched first */
@@ -109,6 +123,11 @@ typedef struct {
     size_t lobbies;                /* how many of them (at most GZP_FAC_LOBBIES_MAX) */
     uint64_t seq;
     uint64_t probes;               /* scopes compared by the index, in all: what finding costs, read by the test */
+    uint64_t reindexed;            /* times a chain of the index did not end and the index was made again: 0 */
+    uint32_t duty_at[GZP_FAC_DUTIES_MAX];   /* the places of the factories the node holds a duty for */
+    size_t n_duty;
+    size_t duty_unlisted;          /* duties the node named for a scope that is no factory of this list */
+    int duty_unknown;              /* the node could not name every duty: none may be taken as ended */
     uint64_t dropped;              /* records that did not read and could make no factory */
     uint64_t unread;               /* records of a factory-making type that did not read: incomplete */
     uint64_t missed;               /* records of a factory that found no memory: incomplete until a start */
@@ -129,7 +148,16 @@ int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r);
 /* The factory of a scope, or NULL (a scope that is not a factory yet). */
 const gzp_fac_t *gzp_facs_find(const gzp_facs_t *l, const uint8_t scope[32]);
 size_t gzp_facs_count(const gzp_facs_t *l);
-/* 11.2's watch decision for one factory: not watched once its exit_ended is saved (above); before that, from
+/* 1 when every place is in the chain of its own scope's bucket exactly once and every chain ends (the tests). */
+int gzp_facs_index_ok(const gzp_facs_t *l);
+/* The node's duties now, by scope (gz_node_duties): each factory named is watched from this call until a call
+ * that no longer names it; `unknown` when the node could not name them all. A scope that is no factory here is
+ * counted (duty_unlisted). Returns how many factories this call made watched or no longer watched; `changed`
+ * (may be NULL) takes their places, the first `cap` of them. The caller makes this call before it reads the
+ * list (program/api.c). */
+size_t gzp_facs_duties(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int unknown, int *changed, size_t cap);
+/* 11.2's watch decision for one factory: watched while the node holds a duty for it; else not watched once its
+ * exit_ended is saved with a value that ends the watch (above); before that, from
  * its newest funding_status: every factory not dead and not given up is watched, a member's abandoned one while
  * its funding engine still follows it. The same rule as 16.1's `state` (awaiting_funding, live,
  * funding_reorganised, abandoned with still_watched; never ended or dead). */
@@ -153,7 +181,7 @@ void gzp_facs_cut(const gzp_facs_t *l, gzp_fac_cut_t *c);
 int gzp_fac_listed(const gzp_fac_t *f, const gzp_fac_cut_t *c);
 /* 11.2's watching facts of an unlocked wallet, as the status call gives them: the count (every watched factory,
  * those left out of the listing too), whether the ledger is incomplete, and has_something_to_watch raised
- * (never lowered) when either says so. */
+ * (never lowered) when either says so, or when the node holds a duty this list has no factory for. */
 void gzp_facs_status(const gzp_facs_t *l, gz_api_status_facts *f);
 
 /* What a call reads beside the ledger, all of it read only. */

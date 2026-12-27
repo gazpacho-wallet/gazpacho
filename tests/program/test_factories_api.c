@@ -13,10 +13,53 @@
 #include "gazpacho/envelope.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/funding.h"
+#include "gazpacho/node_read.h"
 #include "api.h"
+#include "../exit/xe_ended_foreign.h"   /* the exit engine's own exit_ended for a foreign spender of the channel output */
+
+/* ports/api/status.c: 11.2's `watching.state` from the facts, as GET /api/v1/status answers it */
+const char *gz_watching_state(const gz_api_status_facts *f, int locked);
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+/* THE NODE'S WORD. The program asks the node which factories it holds a watch duty for (gz_node_duties) before
+ * anything reads the list. There is no node in this test: the linker hands these three calls of the program to
+ * the functions below (--wrap), so the program's own code runs as built, and the test says what the node
+ * answers. What the node really answers for a breach is tests/node/test_node_lobby.c (test_breach_kept). */
+static gz_node_duty_t DUTY[GZ_NODE_DUTIES_MAX];
+static uint32_t N_DUTY;
+static int DUTY_UNKNOWN;
+static unsigned DUTY_ASKED;
+static char NODE_MEM[8];
+static struct gz_node *NODE = (struct gz_node *)(void *)NODE_MEM;   /* never looked into */
+
+uint32_t __wrap_gz_node_duties(const gz_node_t *node, gz_node_duty_t *out, uint32_t cap, int *unknown);
+uint32_t __wrap_gz_node_duties(const gz_node_t *node, gz_node_duty_t *out, uint32_t cap, int *unknown)
+{
+    uint32_t n = N_DUTY < cap ? N_DUTY : cap;
+    DUTY_ASKED++;
+    if (node != NODE) failures++;
+    memcpy(out, DUTY, n * sizeof DUTY[0]);
+    *unknown = DUTY_UNKNOWN;
+    return n;
+}
+
+int __wrap_gz_node_funding_read(const gz_node_t *node, const uint8_t scope[32], const uint8_t txid[32], gz_node_funding_t *out);
+int __wrap_gz_node_funding_read(const gz_node_t *node, const uint8_t scope[32], const uint8_t txid[32], gz_node_funding_t *out)
+{
+    (void)node; (void)scope; (void)txid;
+    memset(out, 0, sizeof *out);
+    return 0;
+}
+
+const char *__wrap_gz_node_lobby_id(gz_node_t *node, const uint8_t scope[32]);
+const char *__wrap_gz_node_lobby_id(gz_node_t *node, const uint8_t scope[32])
+{
+    (void)node; (void)scope;
+    return NULL;
+}
+
 
 static gzp_api_t A;
 
@@ -41,11 +84,19 @@ static void give(const rec_t *r, int live)
     gzp_api_journal_record(&A, &g, live);
 }
 
+static void status_of(const uint8_t sc[32], const uint8_t tx[32], uint8_t state, int first, int live);
+
 static void status(uint8_t i, uint8_t state, int first, int live)
 {
-    rec_t r = {0};
-    uint8_t sc[32], tx[32], u32[4], u64[8];
+    uint8_t sc[32], tx[32];
     scope_of(i, sc, tx);
+    status_of(sc, tx, state, first, live);
+}
+
+static void status_of(const uint8_t sc[32], const uint8_t tx[32], uint8_t state, int first, int live)
+{
+    rec_t r = {0};
+    uint8_t u32[4], u64[8];
     r.type = GZ_FUND_REC_STATUS;
     put(&r, 2, sc, 32);
     put(&r, 4, tx, 32);
@@ -119,6 +170,104 @@ static gz_api_status_facts facts(int wallet)
     return f;
 }
 
+/* 11.2's `watching.state` of the unlocked wallet, from the program's facts (one chain source, as a test has). */
+static const char *word(void)
+{
+    gz_api_status_facts f = facts(GZ_API_WALLET_UNLOCKED);
+    f.chain_state = GZ_API_CHAIN_ONE_SOURCE;
+    return gz_watching_state(&f, 0);
+}
+
+/* The money direction through the program's own code (the re-checks of #426, High): GET /factories and the
+ * status never say a factory needs no watching while the node holds a watch duty for it. */
+static void duty_cases(void)
+{
+    static const uint8_t TX[32] = {0x44, 0x01};
+    gz_api_error err;
+    gz_api_status_facts f;
+    rec_t e = {0};
+    unsigned asked;
+    gzp_api_journal_reset(&A);
+    A.node = &NODE;
+    A.node_running = 1;
+    N_DUTY = 0;
+    DUTY_UNKNOWN = 0;
+    /* a live factory, the wallet's only one */
+    status_of(XE_ENDED_FOREIGN_SCOPE, TX, GZ_FUND_ST_ACKED, 1, 1);
+    status_of(XE_ENDED_FOREIGN_SCOPE, TX, GZ_FUND_ST_LIVE, 0, 1);
+    CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 1 && !strcmp(word(), "nobody_chain_in_doubt"));
+    /* (1) a revoked commitment took the channel output and is 3 deep: the exit engine's own record of that
+     * (ended_how 15), while the channel's penalties still go out (the node names the factory). Watched; the
+     * row says `live`; never "nothing_to_watch". */
+    memcpy(DUTY[0].scope, XE_ENDED_FOREIGN_SCOPE, 32);
+    DUTY[0].why = GZ_NODE_DUTY_BREACH | GZ_NODE_DUTY_PENALTY;
+    N_DUTY = 1;
+    e.type = GZ_XE_REC_ENDED;
+    memcpy(e.b, XE_ENDED_FOREIGN, sizeof XE_ENDED_FOREIGN);
+    e.n = sizeof XE_ENDED_FOREIGN;
+    give(&e, 1);
+    asked = DUTY_ASKED;
+    f = facts(GZ_API_WALLET_UNLOCKED);
+    /* Kills fact256-api-status-duty-unasked */
+    CHECK(DUTY_ASKED == asked + 1);
+    CHECK(f.factories_watched == 1 && f.has_something_to_watch == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    asked = DUTY_ASKED;
+    CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    /* Kills fact256-api-list-duty-unasked */
+    CHECK(DUTY_ASKED > asked);
+    /* ... and with the record alone, the node saying nothing: still watched (the record ends no watch) */
+    N_DUTY = 0;
+    CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    /* (2) whatever exit_ended says: the engines' record that everything was paid at the end date (10 ends a
+     * watch by itself), and a breach in the node's table for a channel of the factory: watched */
+    N_DUTY = 1;
+    DUTY[0].why = GZ_NODE_DUTY_BREACH;
+    e.b[XE_ENDED_FOREIGN_HOW_AT] = GZ_XE_END_PAID_AT_END_DATE;
+    give(&e, 1);
+    f = facts(GZ_API_WALLET_UNLOCKED);
+    /* Kills fact256-api-duty-node-off */
+    CHECK(f.factories_watched == 1 && f.has_something_to_watch == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    /* (3) the member's own commitment on chain, its claims pending (the node's hold): watched */
+    DUTY[0].why = GZ_NODE_DUTY_CLAIM;
+    CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    /* (4) everything final by the duty's own rule: the node names the factory no more. Ended, in the status
+     * (the first call after it) and in both listings. */
+    N_DUTY = 0;
+    f = facts(GZ_API_WALLET_UNLOCKED);
+    CHECK(f.factories_watched == 0 && !f.has_something_to_watch && !strcmp(word(), "nothing_to_watch"));
+    CHECK(list("show", "watched", &err) == 200 && rows() == 0);
+    CHECK(list("show", "all", &err) == 200 && rows() == 1 && !strcmp(row_state(), "ended"));
+    /* ... and named again (a reorganisation brings the revoked commitment back): watched again, at the list
+     * call itself */
+    N_DUTY = 1;
+    CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    CHECK(strcmp(word(), "nothing_to_watch") != 0);
+    /* (5) a node that cannot name every duty: never "nothing_to_watch" */
+    N_DUTY = 0;
+    DUTY_UNKNOWN = 1;
+    f = facts(GZ_API_WALLET_UNLOCKED);
+    /* Kills fact256-api-duty-unknown-unsaid */
+    CHECK(f.factories_watched == 0 && f.has_something_to_watch == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    DUTY_UNKNOWN = 0;
+    CHECK(!strcmp(word(), "nothing_to_watch"));
+    /* a locked wallet is judged from the bundle: the node is not asked */
+    asked = DUTY_ASKED;
+    f = facts(GZ_API_WALLET_LOCKED);
+    CHECK(DUTY_ASKED == asked && f.factories_watched == 0);
+    /* no node running: none is asked, and what it last said stands */
+    N_DUTY = 1;
+    CHECK(strcmp(word(), "nothing_to_watch") != 0);
+    A.node_running = 0;
+    N_DUTY = 0;
+    asked = DUTY_ASKED;
+    CHECK(strcmp(word(), "nothing_to_watch") != 0 && DUTY_ASKED == asked);
+    A.node = NULL;
+    gzp_api_journal_reset(&A);
+}
+
 int main(void)
 {
     gz_api_error err;
@@ -161,7 +310,7 @@ int main(void)
     CHECK(list("cursor", "fac_nothere", &err) == 400 && err.code && !strcmp(err.code, "cursor_expired") && err.field &&
           !strcmp(err.field, "?cursor"));
     /* a batch made durable while running: the live one's watch ends, and the status follows at once */
-    ended(2, GZ_XE_END_LEFT_ALONE, 1);
+    ended(2, GZ_XE_END_PAID_AT_END_DATE, 1);
     f = facts(GZ_API_WALLET_UNLOCKED);
     CHECK(f.factories_watched == 0 && !f.has_something_to_watch);
     CHECK(list("show", "watched", &err) == 200 && rows() == 0);
@@ -183,6 +332,7 @@ int main(void)
     f = facts(GZ_API_WALLET_UNLOCKED);
     CHECK(f.factories_watched == 0 && !f.has_something_to_watch && !f.factories_incomplete);
     CHECK(list(NULL, NULL, &err) == 200 && rows() == 0);
+    duty_cases();
     gz_json_free(&DOC);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
