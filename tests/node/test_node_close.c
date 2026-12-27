@@ -687,13 +687,17 @@ static void test_member_closing_refuses(void)
         start_all();
         for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
         {
-            /* member 2's channel part, with one member channel of this factory: its close request saved or not */
+            /* member 2's channel part, with one member channel of this factory: its close request saved or not.
+             * The channel is inactive with a readable snapshot at balance 0 and nothing in flight, so the close's
+             * gate before balances (gz_chp_close_held, which counts an inactive channel without a snapshot as
+             * held) reads nothing held, and the answer is the close request's alone */
             gz_node_t *n = H[2].n;
             chp_t *p = &((sg_mem_t *)SIGN_MEM[2])->chan;
             memset(p, 0, sizeof *p);
             p->ch[0].used = 1;
             p->ch[0].role = GZ_CH_SIDE_MEMBER;
             memcpy(p->ch[0].scope, SCOPE, 32);
+            p->ch[0].have_snap = 1;
             p->ch[0].lv.q.saved = (uint8_t)closing;
             n->chp = p;
             n->chp_on = 1;
@@ -704,6 +708,7 @@ static void test_member_closing_refuses(void)
         pump();
         H[2].n->chp_on = 0;
         H[2].n->chp = NULL;
+        CHECK(!h_said(&H[2], 0, "close-refused-channel-unreadable") && !h_said(&H[2], 0, "close-refused-balance-held"));
         if (closing) {
             CHECK(h_said(&H[0], m0, "close-not-ready scope=5c5c5c5c member=2"));
             CHECK(h_said(&H[0], m0, "close-not-ready-reason scope=5c5c5c5c reason=1"));   /* the channel not quiet */
