@@ -6,11 +6,28 @@ complete text of the project's documents. Nothing is typed into the page by hand
 it is generated from the Markdown files, so it cannot drift from them.
 
     python tools/build-handbook.py
+    python tools/build-handbook.py --inputs          # the files the page is built from
+    python tools/build-handbook.py --as-committed    # rebuild with the committed page's build date
+    python tools/build-handbook.py [--as-committed] --out FILE   # write FILE, leave the page alone
 
-Requires the "markdown" package. The output needs no server; open it from disk.
+Building requires the "markdown" package (tools/handbook-requirements.txt);
+--inputs does not. The output needs no server; open it from disk.
+
+The build fails, naming the file, when a chapter cannot be read, has no title or
+no text, or leaves a code fence open, and when a link in the built page leads
+nowhere. Links are read as GitHub reads them in the chapter's own file: an
+anchor must be one of that file's headings (or an id of the page), and a
+relative link is resolved from the chapter's own directory and must name a file
+in the repository, a handbook chapter or not; the page gets the link rewritten
+so that it works from docs/.
+
+Who runs it: pull requests do not commit the page. CI builds it on every pull
+request and merge group (tools/check-handbook.py), and the "Handbook refresh"
+workflow commits it in a pull request of its own (tools/refresh-handbook.sh).
+docs/notes/ci.md, "The handbook".
 """
 import io, json, os, re, sys, html, datetime
-import markdown
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "handbook.html")
@@ -63,10 +80,17 @@ SOURCES = [
  ("Core Lightning releases", "https://github.com/ElementsProject/lightning/releases"),
 ]
 
+class Broken(Exception):
+    """The page cannot be built from these documents; the message names the file."""
+
 def read(rel):
-    return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    try:
+        return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Broken("%s: cannot be read (%s)" % (rel, e.__class__.__name__))
 
 def render(md):
+    import markdown  # here, not at the top: --inputs runs without it
     h = markdown.markdown(md, extensions=["tables", "fenced_code"])
     h = re.sub(r"<(/?)h[1-3]>", r"<\1h4>", h)
     return h.replace("<table>", '<div class="tw"><table>').replace("</table>", "</table></div>")
@@ -155,11 +179,113 @@ q.addEventListener('input',function(){
 });
 """
 
-def main():
-    nav, body, total = [], [], 0
+def open_fence(md):
+    """True if the document ends inside a ``` code fence (every heading after it is swallowed)."""
+    return sum(1 for ln in md.split("\n") if ln.startswith("```")) % 2 == 1
+
+def heading_slug(text):
+    """The anchor GitHub gives a heading: its rendered text in lower case, without
+    punctuation, each space a hyphen."""
+    import markdown
+    plain = html.unescape(re.sub(r"<[^<>]*>", "", markdown.markdown(text))).strip().lower()
+    return re.sub(r"[^\w\- ]", "", plain).replace(" ", "-")
+
+def own_anchors(md, cid, sids):
+    """The anchors a chapter's own headings have on GitHub, each with the id of the
+    part of the page that holds the heading: the chapter (CID) for the title and
+    the text before the first '## ', else that section's id (SIDS, in order). A
+    repeated heading gets -1, -2, ... as on GitHub."""
+    anchors, seen, where, n, fence = {}, {}, cid, 0, False
+    for ln in md.split("\n"):
+        if ln.startswith("```"): fence = not fence
+        m = None if fence else re.match(r"#{1,6}\s+(.*?)\s*#*\s*$", ln)
+        if not m:
+            continue
+        if ln.startswith("## "):
+            where = sids[n]; n += 1
+        s = heading_slug(m.group(1))
+        k = seen.get(s, 0); seen[s] = k + 1
+        anchors.setdefault(s if k == 0 else "%s-%d" % (s, k), where)
+    return anchors
+
+def chapter_links(rel, fragment, anchors, dead, later):
+    """A chapter's rendered text with its links as the page needs them, read the
+    way GitHub reads them in the chapter's own file. An anchor to one of the
+    file's own headings (alone, or after the file's own name) becomes the id of
+    the part of the page that holds the heading. A relative link is resolved from
+    the chapter's own directory, must name a file or directory in the repository,
+    and is rewritten relative to docs/, where the page lives. A link that leads
+    nowhere is added to DEAD as "file: link". Any other anchor must be an id of
+    the page, which is known only when the page is whole: it is added to LATER as
+    (file, link, anchor). Links with a scheme are left alone."""
+    base = os.path.dirname(os.path.join(ROOT, rel))
+    def fix(m):
+        href = m.group(2)
+        target = html.unescape(href)
+        if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", target) or target.startswith("//"):
+            return m.group(0)
+        path, sep, frag = target.partition("#")
+        path, q, query = path.partition("?")
+        new = None
+        if path:
+            if path.startswith("/"):  # GitHub reads it from the repository's root
+                full = os.path.normpath(os.path.join(ROOT, urllib.parse.unquote(path).lstrip("/")))
+            else:
+                full = os.path.normpath(os.path.join(base, urllib.parse.unquote(path)))
+            if not (full == ROOT or full.startswith(ROOT + os.sep)) or not os.path.exists(full):
+                dead.append("%s: %s" % (rel, href))
+                return m.group(0)
+            if full != os.path.join(ROOT, rel) or not frag:
+                new = urllib.parse.quote(os.path.relpath(full, os.path.join(ROOT, "docs")).replace(os.sep, "/")) + q + query + sep + frag
+        if new is None and frag:
+            own = anchors.get(urllib.parse.unquote(frag).lower())
+            if own:
+                new = "#" + own
+            elif path:  # the file's own name with an anchor none of its headings has
+                dead.append("%s: %s" % (rel, href))
+                return m.group(0)
+        if new is None:
+            if frag:
+                later.append((rel, href, urllib.parse.unquote(frag)))
+            return m.group(0)
+        return m.group(1) + html.escape(new, quote=True) + m.group(3)
+    return re.sub(r'(<a\s[^<>]*href=")([^"]*)(")', fix, fragment)
+
+def dead_links(page):
+    """The links of the built page that lead nowhere: an anchor that is not in the
+    page, or a relative link (resolved from docs/, where the page lives) to a file
+    that is not in the repository. Links with a scheme (https:, mailto:) are not fetched.
+    A chapter's links reach the page through chapter_links(), which reads them from
+    the chapter's own file and directory; this is the last check of the whole page."""
+    ids = set(html.unescape(i) for i in re.findall(r'<[a-z][^<>]*\sid="([^"]*)"', page))
+    dead = []
+    for href in sorted(set(re.findall(r'<a\s[^<>]*href="([^"]*)"', page))):
+        target = html.unescape(href)
+        if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", target):
+            continue
+        path, _, frag = target.partition("#")
+        path = urllib.parse.unquote(path.partition("?")[0])
+        if not path:
+            if urllib.parse.unquote(frag) not in ids:
+                dead.append(href)
+        else:
+            full = os.path.normpath(os.path.join(ROOT, "docs", path))
+            if not (full == ROOT or full.startswith(ROOT + os.sep)) or not os.path.exists(full):
+                dead.append(href)
+    return dead
+
+def main(built, out_path=None):
+    nav, body, total, dead, later = [], [], 0, [], []
     background_started = False
     for i, (name, rel, desc) in enumerate(CHAPTERS, 1):
-        title, intro, secs = split(read(rel))
+        md = read(rel)
+        title, intro, secs = split(md)
+        if not title:
+            raise Broken("%s: its first line is not a '# ' title" % rel)
+        if open_fence(md):
+            raise Broken("%s: a ``` code fence is never closed" % rel)
+        if not intro and not secs:
+            raise Broken("%s: no text and no '## ' section" % rel)
         cid = "c%d" % i
         if desc.startswith("Background") and not background_started:
             nav.append('<div class="group">Background</div>'); background_started = True
@@ -168,18 +294,21 @@ def main():
         nav.append('<a class="ch" href="#%s">%s</a>' % (cid, html.escape(name)))
         out = ['<section class="chapter" id="%s"><h2>%s</h2><p class="desc">%s</p><p class="file">%s · <code>%s</code></p>'
                % (cid, html.escape(name), html.escape(desc), html.escape(title), rel)]
+        sids = ["%s-%s" % (cid, slug(h)[:40] or str(j)) for j, (h, b) in enumerate(secs, 1)]
+        anchors = own_anchors(md, cid, sids)
+        def linked(text):
+            return chapter_links(rel, render(text), anchors, dead, later)
         if intro:
-            out.append('<div class="intro">%s</div>' % render(intro))
-        for j, (h, b) in enumerate(secs, 1):
-            sid = "%s-%s" % (cid, slug(h)[:40] or str(j))
+            out.append('<div class="intro">%s</div>' % linked(intro))
+        for (h, b), sid in zip(secs, sids):
             nav.append('<a class="sec" href="#%s" title="%s">%s</a>' % (sid, html.escape(h), html.escape(h)))
-            out.append('<details id="%s"><summary>%s</summary><div class="body">%s</div></details>' % (sid, html.escape(h), render(b)))
+            out.append('<details id="%s"><summary>%s</summary><div class="body">%s</div></details>' % (sid, html.escape(h), linked(b)))
             total += 1
         out.append("</section>")
         body.append("\n".join(out))
     ctx = {"about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
            "repository": "https://github.com/gazpacho-wallet/gazpacho",
-           "built": datetime.date.today().isoformat(),
+           "built": built,
            "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
            "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
            "chapters": [{"name": n, "file": f, "summary": d} for n, f, d in CHAPTERS],
@@ -209,10 +338,45 @@ def main():
 <script>%s</script>
 </body>
 </html>
-""" % (CSS, "\n".join(nav), datetime.date.today().isoformat(), "\n".join(body),
+""" % (CSS, "\n".join(nav), built, "\n".join(body),
        json.dumps(ctx, ensure_ascii=False, indent=1).replace("</", "<\\/"), JS)
-    io.open(OUT, "w", encoding="utf-8", newline="\n").write(page)
+    ids = set(html.unescape(i) for i in re.findall(r'<[a-z][^<>]*\sid="([^"]*)"', page))
+    dead += ["%s: %s" % (rel, href) for rel, href, frag in later if frag not in ids]
+    named = set(d.split(": ", 1)[1] for d in dead)
+    dead += [href for href in dead_links(page) if href not in named]
+    if dead:
+        raise Broken("%d link(s) lead nowhere (an anchor must be a heading of its own file or an id of the page; a "
+                     "relative link is read from its chapter's own directory and must name a file in the "
+                     "repository): %s" % (len(dead), "; ".join(dead)))
+    with io.open(out_path or OUT, "w", encoding="utf-8", newline="\n") as f:
+        f.write(page)
     print("handbook.html built: %d chapters, %d sections, %d KB" % (len(CHAPTERS), total, len(page) // 1024))
 
+def inputs():
+    """Every file the page is built from: each chapter, this script and its pinned renderer.
+    The CSS and JS (the page's templates) are literals in this script."""
+    return [rel for _, rel, _ in CHAPTERS] + ["tools/build-handbook.py", "tools/handbook-requirements.txt"]
+
+def committed_date():
+    """The build date the committed page carries, or today's if it carries none."""
+    try:
+        m = re.search(r'^ "built": "(\d{4}-\d{2}-\d{2})",$', io.open(OUT, encoding="utf-8").read(), re.M)
+        return datetime.date.fromisoformat(m.group(1)).isoformat()
+    except (OSError, UnicodeDecodeError, AttributeError, ValueError):
+        return datetime.date.today().isoformat()
+
+USAGE = "usage: build-handbook.py [--inputs] | [--as-committed] [--out FILE]"
+
 if __name__ == "__main__":
-    main()
+    a = sys.argv[1:]
+    if a == ["--inputs"]:
+        print("\n".join(inputs()))
+        sys.exit(0)
+    as_committed = a[:1] == ["--as-committed"]
+    a = a[1:] if as_committed else a
+    if a and not (len(a) == 2 and a[0] == "--out" and a[1]):
+        sys.exit(USAGE)
+    try:
+        main(committed_date() if as_committed else datetime.date.today().isoformat(), a[1] if a else None)
+    except Broken as e:
+        sys.exit("build-handbook: " + str(e))

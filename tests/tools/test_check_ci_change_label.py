@@ -75,6 +75,9 @@ GUARDED = [
     "tools/nightly-alarm.py",
     "tests/tools/test_ci_changes.py",
     "tests/tools/test_ci_cancel_alarm.py",
+    "tools/check-handbook.py",
+    "tools/refresh-handbook.sh",
+    "tests/tools/test_build_handbook.py",
     "tools/ctest-shard.py",
     "tools/time_shards.py",
     "tools/ctest-weights-gcc-off.json",
@@ -390,7 +393,8 @@ CMAKE = "the build, named in a message or a path filter; every shard split is ch
 WEIGHTS_WRITER = "writes a guarded weight file by hand, offline; no workflow runs it"
 DECIDES_NOTHING = {
     "tools/afterlist/check.py": CHECK_ITSELF,
-    "tools/build-handbook.py": "builds the handbook; the job checks the committed copy is up to date",
+    "tools/build-handbook.py": ("builds the handbook: what check-handbook.py and refresh-handbook.sh (both guarded) "
+                                "run, not what decides when the job fails or what is pushed"),
     "tools/handbook-requirements.txt": "the handbook builder's pinned packages",
     "tools/chain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
     "tools/pchain-tsan.sh": "builds and runs its one ThreadSanitizer test, like an add_test",
@@ -519,7 +523,8 @@ expect("every listed file exists, is not guarded and is still named by a workflo
 for p in ("tools/ctest-shard.py", "tools/time_shards.py", "tools/ctest-weights-gcc-on.json", "tools/msan-shard.py",
           "tools/msan-weights.json", "tools/ci-valgrind.py", "tools/valgrind-tests.py", "tools/valgrind-weights.json",
           "tools/deep-checks.py", "tools/mutate-node.py", "tools/mutate-signer.py", "tools/node-mutant-weights.json",
-          "tools/signer-mutant-weights.json", "tools/run-fuzz.sh", "tools/core-floor.py"):
+          "tools/signer-mutant-weights.json", "tools/run-fuzz.sh", "tools/core-floor.py",
+          "tools/check-handbook.py", "tools/refresh-handbook.sh", "tests/tools/test_build_handbook.py"):
     expect("M1: %s is guarded and exists" % p, ccl.guarded(p) is not None and os.path.isfile(os.path.join(ROOT, p)),
            str(ccl.guarded(p)))
 
