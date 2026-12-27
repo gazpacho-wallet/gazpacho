@@ -1689,6 +1689,65 @@ void *__wrap_realloc(void *p, size_t n) { return alloc_fails() ? NULL : __real_r
 void *__wrap_calloc(size_t a, size_t b);
 void *__wrap_calloc(size_t a, size_t b) { return alloc_fails() ? NULL : __real_calloc(a, b); }
 
+/* ---- the salt through the program's own draw (diagnostics.md 6.3; the first CI run of #426) ----------------
+ * The list read the system's randomness itself, and the clock when there was none: neither is this file's to
+ * read. The draw is the program's (gzp_os_random, B20), stood in for here at link time (--wrap): the test
+ * counts it and can give its bytes. tools/check-diag-io.sh (diag_check_io) holds the other half: the object
+ * names no getrandom and no clock_gettime. */
+void __real_gzp_os_random(uint8_t *out, size_t len);
+static int draws;                  /* calls of the draw */
+static size_t draw_bytes;          /* bytes asked in all */
+static const uint8_t *draw_gives;  /* not NULL: the bytes the draw answers with */
+
+void __wrap_gzp_os_random(uint8_t *out, size_t len);
+void __wrap_gzp_os_random(uint8_t *out, size_t len)
+{
+    draws++;
+    draw_bytes += len;
+    if (draw_gives) memcpy(out, draw_gives, len);
+    else __real_gzp_os_random(out, len);
+}
+
+static void test_salt(void)
+{
+    static gzp_facs_t l;
+    static const uint8_t given[16] = {2, 0, 0, 0, 0, 0, 0, 0, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x99};
+    static const uint8_t zero[16];
+    uint64_t want[2];
+
+    /* one draw of the salt's size when the index is first made, and what was drawn is the salt */
+    draws = 0, draw_bytes = 0, draw_gives = given;
+    past_factory(&l, 0);
+    memcpy(want, given, sizeof want);
+    /* Kills fact256-salt-not-drawn, fact256-salt-drawn-short */
+    CHECK(draws == 1 && draw_bytes == sizeof l.salt);
+    CHECK(l.salt[0] == (want[0] | 1) && l.salt[1] == want[1]);
+    /* the index grows many times: never another draw, the salt stays */
+    for (uint32_t i = 1; i < 3000; i++) past_factory(&l, i);
+    /* Kills fact256-salt-drawn-again */
+    CHECK(draws == 1 && l.salt[0] == (want[0] | 1) && l.salt[1] == want[1]);
+    for (uint32_t i = 0; i < 3000; i += 97) CHECK(fac_i(&l, i) != NULL);
+    CHECK(gzp_facs_count(&l) == 3000);
+    /* a list made again draws again */
+    gzp_facs_clear(&l);
+    past_factory(&l, 0);
+    CHECK(draws == 2 && draw_bytes == 2 * sizeof l.salt);
+    gzp_facs_clear(&l);
+    /* a draw of zeroes is still a salt, and is not asked for twice */
+    draws = 0, draw_gives = zero;
+    for (uint32_t i = 0; i < 600; i++) past_factory(&l, i);
+    CHECK(draws == 1 && l.salt[0] == 1 && l.salt[1] == 0 && gzp_facs_count(&l) == 600 && fac_i(&l, 599) != NULL);
+    gzp_facs_clear(&l);
+    /* the real draw, when the test gives none: two lists, two salts */
+    draw_gives = NULL;
+    past_factory(&l, 0);
+    want[0] = l.salt[0], want[1] = l.salt[1];
+    gzp_facs_clear(&l);
+    past_factory(&l, 0);
+    CHECK(l.salt[0] != want[0] || l.salt[1] != want[1]);
+    gzp_facs_clear(&l);
+}
+
 static void test_no_memory(void)
 {
     static gzp_facs_t l;
@@ -1898,6 +1957,7 @@ int main(int argc, char **argv)
     test_bound();
     test_lobbies();
     test_index();
+    test_salt();
     test_unread();
     test_no_memory();
     test_many_past();

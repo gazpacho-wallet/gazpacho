@@ -467,7 +467,8 @@ gz_add_test(program_factories ${CMAKE_SOURCE_DIR}/tests/program/test_factories.c
 # the real program code, with no node (both reviews of #426)
 gz_add_test(program_factories_api ${CMAKE_SOURCE_DIR}/tests/program/test_factories_api.c gazpacho_program_test)
 # its allocator can be made to fail (the list with no memory, both reviews of #426)
-target_link_options(test_program_factories PRIVATE -Wl,--wrap=realloc -Wl,--wrap=calloc)
+# and its draw of randomness is counted (the index's salt comes through the program's own draw: diagnostics.md 6.3)
+target_link_options(test_program_factories PRIVATE -Wl,--wrap=realloc -Wl,--wrap=calloc -Wl,--wrap=gzp_os_random)
 # the node's answers are the test's (the watch duties by factory: the program's own code asks, the test answers)
 target_link_options(test_program_factories_api PRIVATE -Wl,--wrap=gz_node_duties -Wl,--wrap=gz_node_funding_read
                     -Wl,--wrap=gz_node_lobby_id)

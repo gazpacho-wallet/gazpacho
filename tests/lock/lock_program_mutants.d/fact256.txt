@@ -15,6 +15,12 @@ fact256-find-never	program/factories.c	        if (memcmp(l->f[i - 1].scope, sco
 fact256-index-one-bucket	program/factories.c	    uint32_t *b = &l->bucket[scope_hash(l, f->scope) & (l->n_bucket - 1)];\n    f->hnext = *b;	    uint32_t *b = &l->bucket[0];\n    f->hnext = *b;
 # fact256-index-unsalted-constant: the hash a constant: one bucket
 fact256-index-unsalted-constant	program/factories.c	    return mix(h);\n}	    (void)h;\n    return 7;\n}
+# fact256-salt-not-drawn: the salt never drawn: every run's index the same, a host can aim its scopes at one bucket
+fact256-salt-not-drawn	program/factories.c	    gzp_os_random((uint8_t *)l->salt, sizeof l->salt);\n    l->salt[0] |= 1;	    l->salt[0] |= 1;
+# fact256-salt-drawn-short: half the salt drawn
+fact256-salt-drawn-short	program/factories.c	    gzp_os_random((uint8_t *)l->salt, sizeof l->salt);	    gzp_os_random((uint8_t *)l->salt, sizeof l->salt[0]);
+# fact256-salt-drawn-again: a new salt each time the index grows
+fact256-salt-drawn-again	program/factories.c	    if (l->salt[0] || l->salt[1]) return;\n    gzp_os_random	    gzp_os_random
 # fact256-index-del-skipped: an evicted lobby stays in its old chain: chains run into each other or into themselves
 #   (the fourth review of #426: it hung the list and was excused as equivalent; test_index kills it)
 fact256-index-del-skipped	program/factories.c	        lru_del(l, f);\n        index_del(l, f);\n        fac_free(f);	        lru_del(l, f);\n        if (0) index_del(l, f);\n        fac_free(f);

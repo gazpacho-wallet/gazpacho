@@ -4,9 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-#include <sys/random.h>
-#include <sys/types.h>
 
 #include <openssl/sha.h>
 
@@ -64,16 +61,12 @@ static uint64_t scope_hash(const gzp_facs_t *l, const uint8_t scope[32])
     return mix(h);
 }
 
+/* The salt is the program's own draw, made where the program makes every draw (gzp_os_random, B20 of
+ * spec/diagnostics.md): this file reads no system randomness and no clock itself (6.3). */
 static void salt(gzp_facs_t *l)
 {
     if (l->salt[0] || l->salt[1]) return;
-    if (getrandom(l->salt, sizeof l->salt, GRND_NONBLOCK) != (ssize_t)sizeof l->salt) {
-        /* no system randomness: still not a constant (the list's own address and the clock) */
-        struct timespec t;
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        l->salt[0] = mix((uint64_t)(uintptr_t)l ^ (uint64_t)t.tv_nsec);
-        l->salt[1] = mix((uint64_t)t.tv_sec + l->salt[0]);
-    }
+    gzp_os_random((uint8_t *)l->salt, sizeof l->salt);
     l->salt[0] |= 1;
 }
 
