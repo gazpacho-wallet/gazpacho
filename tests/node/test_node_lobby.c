@@ -12297,6 +12297,71 @@ static void test_breach_kept_one_source(void)
     ix_free(&h);
 }
 
+/* ---- the watch duty of a recorded breach, with the drained-state core's end of the duty (exit.md 6.4) and the
+ * one-source report (GZ_CHAIN_SPEND_ONE_SOURCE) both in the tree. The duty, the breach and its date stand until
+ * ANOTHER spender of the channel output is CHP_BURY deep by an agreed report (channel.md 10.3b); a one-source
+ * report is no part of what the member is shown. The duty is read as test_breach_view reads it: the view the
+ * leaving core gives (gz_lv_view, so gz_xd_duty) for the node's own state of the channel, "the breach is still
+ * answered" taken as the channel part takes it (bv_view); this planted channel has no commitments, so the
+ * node writes no chan-leave line for it. Fails if the duty, the breach or its date end early. ---------- */
+
+/* 1 when the view at `tip` shows the duty, with the breach and its date as given. */
+static int bd_duty(const chp_chan_t *k, uint32_t tip, int breach, uint32_t watch_by)
+{
+    gz_lv_view_t v;
+    bv_view(k, tip, &v);
+    return v.duty_known && v.duty.penalty_duty == 1 && v.duty.breach == breach && (!breach || v.duty.watch_by == watch_by);
+}
+
+static void test_breach_duty_held(void)
+{
+    static h_t h;
+    uint8_t id[32], R0[32], X[32], raw[GZ_LV_SAVED_LEN];
+    const chp_chan_t *k;
+    size_t m, f11 = 0;
+    uint8_t sync;
+    bk_commit(0, R0, NULL);
+    memset(X, 0x7b, 32);
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    CHECK(bk_tip(&h, 1000) == 0);
+    /* one source names a revoked commitment: its penalties go out (main's rule), and the member is shown
+     * nothing of it: no spender held, no "a revoked commitment was seen", no chan_spend (so no field 10), the
+     * watch's answer not taken as given, a duty without a breach in the view */
+    sync = k->lv_sync;
+    m = bk_one_source(&h, id, 0, R0, 0);
+    CHECK(h_said(&h, m, "chan-breach-one-source") && k->n_breach == 0);
+    CHECK(k->lv.sp == GZ_LV_SP_NONE && k->lv.breach_seen == 0 && k->lv.sp_height == 0 && k->lv_n_out == 0 && k->lv_sync == sync);
+    CHECK(bv_recorded(&h, raw, &f11) == -1);
+    CHECK(bd_duty(k, 1000, 0, 0));
+    /* the agreed report: the breach recorded, the duty and its date shown */
+    bk_spent(&h, id, 0, R0, 1);
+    CHECK(k->n_breach == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED);
+    CHECK(bd_duty(k, 1000, 1, 1000 + 121));
+    /* another spender, agreed, unconfirmed and one to CHP_BURY - 1 deep, and one source claiming it deeper
+     * than CHP_BURY: the duty has not ended, the breach and its date are the same */
+    for (uint32_t d = 0; d < CHP_BURY; d++) {
+        bk_tip(&h, 1001 + d);
+        bk_spent(&h, id, 0, X, d);
+        bk_one_source(&h, id, 0, X, CHP_BURY + 1);
+        CHECK(k->n_breach == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(k->lv.sp_txid, R0, 32) == 0);
+        /* Kills lv-glue-breach-held */
+        CHECK(bd_duty(k, 1001 + d, 1, 1000 + 121));
+        CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 32 && raw[0] == GZ_LV_SP_HOST_REVOKED && memcmp(raw + 6, R0, 32) == 0);
+    }
+    /* a stop and a start, then the same again */
+    CHECK(bk_again(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    bk_tip(&h, 1010);
+    bk_one_source(&h, id, 0, X, CHP_BURY + 1);
+    bk_spent(&h, id, 0, X, CHP_BURY - 1);
+    CHECK(k->n_breach == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED && bd_duty(k, 1010, 1, 1000 + 121));
+    /* the other spender CHP_BURY deep, agreed: only now is the breach no longer shown */
+    m = bk_spent(&h, id, 0, X, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 0 && !bd_duty(k, 1010, 1, 1000 + 121));
+    ix_free(&h);
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -12391,6 +12456,7 @@ int main(int argc, char **argv)
     test_breach_kept();
     test_breach_view();
     test_breach_kept_one_source();
+    test_breach_duty_held();
     test_chan_open_terms();
     test_chan_commit0_hook();
     test_chan_open_reserved();
