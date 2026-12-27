@@ -211,6 +211,11 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
             gz_status_t st = load_record(c, &batch.records[i], batch.id);
             if (st != GZ_OK) return st;
         }
+        /* J-1 (journal.md 9.2a): a release_ladder and its channel record are one batch */
+        {
+            gz_status_t st = gz_chp_batch_end(c);
+            if (st != GZ_OK) return st;
+        }
     }
     {
         gz_status_t st = gz_api_loaded(c);
@@ -463,6 +468,13 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
         if (c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
         if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
         return st;
+    case GZ_CHAIN_SPEND_ONE_SOURCE:
+        /* One chain source's verified spend (event.h; fix round 3): to the channel part only, and only when
+         * it watches that outpoint, for its breach answer. No other engine sees it: a close, an exit, the
+         * funding engine and the slots act on agreed reports only. */
+        mask = gz_watch_mask(c, &ev->u.chain);
+        if (!c->chp_on || !(mask & (1u << ENG_CHAN))) break;
+        return gz_c_bracket(c, ENG_CHAN, ev, out);
     case GZ_CHAIN_SCRIPT_SPENT:     /* retired */
         break;
     }

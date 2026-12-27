@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 disc.c        # discovery's glue (disc.h), both roles
                 disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
@@ -90,7 +90,7 @@ foreach(variant ${GZP_VARIANTS})
   # MemorySanitizer job builds without curl) the program still builds and
   # runs with --no-chain only.
   if(TARGET gazpacho_chain_curl)
-    target_link_libraries(${lib} PUBLIC gazpacho_chain_curl)
+    target_link_libraries(${lib} PUBLIC gazpacho_chain_curl gazpacho_chain_source)
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
 endforeach()
@@ -409,6 +409,10 @@ gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace
 # The funding engine's wallet port (wport.c): holds across a publish, change
 # only once buried, can_plan as plan does (review of PR 80, N-1).
 gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpacho_program_test)
+# The chain sources' settings store (csrc.h, D-chainwire-5).
+gz_add_test(program_csrc ${CMAKE_SOURCE_DIR}/tests/program/test_csrc.c gazpacho_program_test)
+# The verifier of a spend one chain source reports alone (spendver.h; fix round 3, D-chainwire-17, -18).
+gz_add_test(program_spendver ${CMAKE_SOURCE_DIR}/tests/program/test_spendver.c gazpacho_program_test)
 # The host's exit port over the real signer: nine factories live and ended in one run, every one held
 # (an ended factory's tree given back; rev2nd181 M2).
 gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
@@ -666,6 +670,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_restart_slots
     COMMAND ${GZP_PY} ${GZP_T}/restart_slots.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/restart_slots)
   set_tests_properties(program_start_queue program_restart_slots PROPERTIES TIMEOUT 300)
+  # D-chainwire-2, -3, -6: an own node and an Electrum server compared (a made-up regtest chain, no bitcoind):
+  # one lies about a confirmation, goes away, or is pruned. In the hostile suite, whose manifest
+  # (tests/hostile/ctest-manifest.json) wants each of its ctests registered the same way in every build: so not
+  # behind the libcurl test below. A program built without libcurl opens no chain source at all; the case then
+  # skips (77, the suite's one skip code) on the program's own refusal and nothing else (D-chainwire-23).
+  add_test(NAME hostile_chain_sources
+    COMMAND ${GZP_PY} ${GZP_T}/chain_sources.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_sources)
+  set_tests_properties(hostile_chain_sources PROPERTIES TIMEOUT 300 LABELS "hostile" SKIP_RETURN_CODE 77)
   if(TARGET gazpacho_chain_curl)
     add_test(NAME program_chain_stub
       COMMAND ${GZP_PY} ${GZP_T}/chain_stub.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_stub)
@@ -676,6 +688,19 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # The chain source calls of the API (20.3.1) on the program over the same fakes: refusals naming their field,
+    # the key call, a change pending and then in use, the store.
+    add_test(NAME program_api_chain
+      COMMAND ${GZP_PY} ${GZP_T}/api_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/api_chain)
+    set_tests_properties(program_api_chain PROPERTIES TIMEOUT 600)
+    # gz-chain --node and --electrum over the same fakes: compared answers, a password refused, mainnet refused,
+    # and the Electrum key asked for (D-chainwire-7). Skipped without the openssl command.
+    if(TARGET gz-chain-test)
+      add_test(NAME chain_tool_sources
+        COMMAND ${GZP_PY} ${GZP_T}/chain_tool_sources.py $<TARGET_FILE:gz-chain-test>
+                ${CMAKE_CURRENT_BINARY_DIR}/chain_tool_sources)
+      set_tests_properties(chain_tool_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
     # B16, B17: the chain hooks against the same stub, checked against what it served.
     add_test(NAME program_diag_chain
       COMMAND ${GZP_PY} ${GZP_T}/diag_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain)
@@ -735,6 +760,18 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_journal_sparse
     COMMAND ${GZP_PY} ${GZP_T}/journal_sparse.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/journal_sparse)
   set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 900)
+  # J-1, the release journaled (CLAIM-SAFETY 9.7; spec/journal.md 9.2a): the payee's release batch holds its
+  # claim ladder; the payee stopped at every save point of the release (a crash once the ladder is durable, a
+  # kill after the fulfil, SIGKILL and a power cut before every storage call, a failing append and sync), then
+  # started again: never a release without its ladder, the payment arriving exactly; damaged, duplicated and
+  # reordered ladders replayed, refused. In CI the kill and power-cut sweeps take every fifth save point past
+  # the start (about 10 minutes on the build server); every one on the build server (slow, about 30 minutes).
+  add_test(NAME program_j1_release
+    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release 5 16)
+  add_test(NAME program_j1_release_full
+    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release_full)
+  set_tests_properties(program_j1_release PROPERTIES TIMEOUT 2400)
+  set_tests_properties(program_j1_release_full PROPERTIES TIMEOUT 3600 LABELS "slow")
   # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
   # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
   # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after
@@ -968,7 +1005,7 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_spender.py $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh22)
   set_tests_properties(hostile_hh22_spender_lie PROPERTIES TIMEOUT 900 LABELS "hostile")
-  # HH-24 and HH-25 (spec/channel.md 10.3b rules 6 and 7; the reviews of #423, M-2 and M-1): reorganisations fed to
+  # HH-24 and HH-25 (spec/channel.md 10.3b rules 7 and 8; the reviews of #423, M-2 and M-1): reorganisations fed to
   # strip a penalty that rested on its own confirmation (it is sent again at the next tip), and unconfirmed revoked
   # commitments flooded so that the one that confirms finds no place (it is answered at every tip all the same)
   # (tests/hostile/hh_resend.py). No chain node needed.

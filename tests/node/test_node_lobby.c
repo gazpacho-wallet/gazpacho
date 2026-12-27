@@ -11880,8 +11880,86 @@ static void test_breach_kept(void)
     }
 }
 
+/* One chain source's report of a spend of the channel output (GZ_CHAIN_SPEND_ONE_SOURCE: its signature verified,
+ * the other sources not agreeing; always told with 0 confirmations, any depth it carries here is a lie). */
+static size_t bk_one_source(h_t *h, const uint8_t op[32], uint32_t vout, const uint8_t spender[32], uint32_t conf)
+{
+    gz_event_t ev;
+    size_t m = h_mark(h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_SPEND_ONE_SOURCE;
+    memcpy(ev.u.chain.outpoint.txid, op, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = conf;
+    ev.u.chain.height = conf ? 1000 : 0;
+    CHECK(h_event(h, &ev) == GZ_OK);
+    return m;
+}
+
+/* The second-spender rule (channel.md 10.3b) with the one-source path: a breach recorded by an agreed report
+ * survives every one-source report (another spender, at any depth it claims; another revoked commitment; the
+ * breach's own), which records nothing, takes no place and frees no watch; only an agreed report of another
+ * spender CHP_BURY deep drops it, as before. */
+static void test_breach_kept_one_source(void)
+{
+    static h_t h;
+    uint8_t id[32], R0[32], R1[32], H1[32], X[32], rec[4 * 32];
+    const chp_chan_t *k;
+    size_t m, batches;
+    bk_commit(0, R0, NULL);
+    bk_commit(1, R1, H1);
+    memset(X, 0x7b, 32);   /* a made-up spender */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    /* before any breach: one source names a revoked commitment: its penalties sent, nothing recorded or watched */
+    m = bk_one_source(&h, id, 0, R0, 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && h_said(&h, m, "chan-breach-one-source"));
+    CHECK(k->n_breach == 0 && k->n_retry == 0 && !k->on_chain && bk_recorded(&h, rec) == -1);
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) == 0 && bk_tip(&h, 1000) == 0);
+    /* the breach, agreed, three deep: recorded */
+    bk_spent(&h, id, 0, R0, 3);
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
+    CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);
+    batches = h.n_batches;
+    /* one source names another spender: unconfirmed, then claiming every depth up to and past CHP_BURY */
+    for (uint32_t d = 0; d <= CHP_BURY + 1; d++) {
+        m = bk_one_source(&h, id, 0, X, d);
+        CHECK(h_said(&h, m, "chan-spent-one-source") && !h_said(&h, m, "chan-breach-dropped"));
+        CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST) == 0);
+        CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
+        CHECK(bk_tip(&h, 1001 + d) == BK_RUNGS);
+    }
+    /* one source names another revoked commitment (with a payment): answered at once, and no more: no place
+     * among the breaches recorded, no rung kept for the tips, no watch, R0's untouched */
+    m = bk_one_source(&h, id, 0, R1, CHP_BURY);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS + 1 && h_said(&h, m, "chan-penalty-one-source"));
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && !h_said(&h, m, "chan-breach-full"));
+    CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) == 0);
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
+    CHECK(bk_tip(&h, 1010) == BK_RUNGS);
+    /* one source names the recorded breach itself: its penalties once more, recorded once as before */
+    m = bk_one_source(&h, id, 0, R0, 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && k->n_breach == 1 && k->n_retry == BK_RUNGS);
+    /* none of it reached the journal: the record still names R0 alone, and a start resumes it */
+    CHECK(h.n_batches == batches && bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);
+    CHECK(bk_again(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && bk_tip(&h, 1011) == BK_RUNGS);
+    /* the rule decides, on agreed reports alone: CHP_BURY - 1 deep keeps it, CHP_BURY deep drops it */
+    m = bk_spent(&h, id, 0, X, CHP_BURY - 1);
+    CHECK(h_said(&h, m, "chan-breach-kept") && !h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1);
+    m = bk_one_source(&h, id, 0, X, CHP_BURY);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1 && bk_tip(&h, 1012) == BK_RUNGS);
+    m = bk_spent(&h, id, 0, X, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && bk_acts(&h, m, GZ_ACTION_UNWATCH, R0, 0) == 1);
+    CHECK(k->n_breach == 0 && k->n_retry == 0 && bk_tip(&h, 1013) == 0);
+    ix_free(&h);
+}
+
 /* ---- a penalty reorganised out is sent again; a confirmed breach is never starved of resends (chanpart.c
- * on_unspent, retry_room, watch_room; spec/channel.md 10.3b rules 6 and 7; the reviews of #423, M-2 and M-1;
+ * on_unspent, retry_room, watch_room; spec/channel.md 10.3b rules 7 and 8; the reviews of #423, M-2 and M-1;
  * THREAT-MODEL-2 HH-24b, HH-25b) --------------------------------------------------------------------------
  * As test_breach_kept: a member's channel from its journal, the test speaking for the chain. Asserted: WHICH
  * transactions are broadcast at each tip (by the outpoint each spends), the watches set and freed, the lines. */
@@ -12630,6 +12708,7 @@ int main(int argc, char **argv)
     test_unsure_pay_node();
     test_chan_index_journal();
     test_breach_kept();
+    test_breach_kept_one_source();
     test_breach_resend();
     test_chan_open_terms();
     test_chan_commit0_hook();

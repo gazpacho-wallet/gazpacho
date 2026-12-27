@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """HH-24, reorganisations fed to strip a penalty, and HH-25, unconfirmed revoked commitments flooded to starve
-a confirmed breach (docs/design-2026-12/THREAT-MODEL-2.md 5.2; spec/channel.md 10.3b rules 6 and 7; the reviews
+a confirmed breach (docs/design-2026-12/THREAT-MODEL-2.md 5.2; spec/channel.md 10.3b rules 7 and 8; the reviews
 of #423, M-2 and M-1). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final
 answers.
 

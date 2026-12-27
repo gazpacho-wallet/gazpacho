@@ -1,7 +1,7 @@
-# Job resend2 (spec/channel.md 10.3b rules 6 and 7; the reviews of #423, M-2 and M-1): a penalty reorganised out is
+# Job resend2 (spec/channel.md 10.3b rules 7 and 8; the reviews of #423, M-2 and M-1): a penalty reorganised out is
 # sent again; a confirmed breach is never starved of resends. Every new branch of core/node/chanpart.c, each killed by
 # test_node_lobby's test_breach_resend, which names the mutant beside the assertion that kills it ("Kills NAME").
-# --- on_unspent: a penalty that rested on a confirmation the chain took back (rule 6)
+# --- on_unspent: a penalty that rested on a confirmation the chain took back (rule 7)
 resend-unspent-off	core/node/chanpart.c	        if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT) return on_unspent(c, &ev->u.chain, out);	        ;
 resend-unspent-keep	core/node/chanpart.c	            k->retry[j].conf = 0;\n            back++;	            back++;
 resend-unspent-any-txid	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (q->prev_vout != ce->outpoint.vout) continue;
@@ -10,7 +10,7 @@ resend-unspent-quiet	core/node/chanpart.c	        if (!back) continue;	        c
 resend-unspent-always	core/node/chanpart.c	        if (!back) continue;	        if (0) continue;
 # equivalent resend-unspent-role: a slot not used and a host's channel hold no penalty in the resend set (n_retry is 0: only a member's on_spent and resume_breaches add one), so the loop does nothing and nothing is said; the guard is kept as every handler of the part has it
 resend-unspent-role	core/node/chanpart.c	        uint32_t back = 0;\n        text_t t;\n        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;	        uint32_t back = 0;\n        text_t t;\n        if (0) continue;
-# --- the confirmed breach (rule 7): who it is
+# --- the confirmed breach (rule 8): who it is
 resend-lead-never	core/node/chanpart.c	            k->have_lead = 1;	            k->have_lead = 0;
 resend-lead-unconfirmed	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && funding) {
 resend-lead-depth	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 1) {
@@ -53,15 +53,15 @@ resend-rank-watch-guard	core/node/chanpart.c	        if (e && entry_needs(k->fil
 resend-evict-said	core/node/chanpart.c	        if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {	        if (0) {
 resend-evict-always	core/node/chanpart.c	        if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {	        if (st == GZ_OK) {
 resend-evict-reset	core/node/chanpart.c	        k->ev_retry = k->ev_watch = 0;	        ;
-# --- the review round of #427. on_unspent on the CHANNEL OUTPUT: every penalty that rested is sent again (rule 6; b-1)
+# --- the review round of #427. on_unspent on the CHANNEL OUTPUT: every penalty that rested is sent again (rule 7; b-1)
 resend-unspent-funding-off	core/node/chanpart.c	        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;	        if (0) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;
 resend-unspent-funding-any	core/node/chanpart.c	        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;	        if (1) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;
 resend-unspent-funding-keep	core/node/chanpart.c	                k->retry[j].conf = 0;\n                back++;	                back++;
 resend-unspent-funding-all	core/node/chanpart.c	                if (k->retry[j].conf == 0) continue;	                ;
-# --- a watch asked again voids the confirmation told before it (rule 6; b-2)
+# --- a watch asked again voids the confirmation told before it (rule 7; b-2)
 resend-asked-off	core/node/chanpart.c	        asked_again(k, pen);\n    }\n    b.u.broadcast.tx.data	    }\n    b.u.broadcast.tx.data
 resend-asked-rest	core/node/chanpart.c	            k->retry[i].conf = 0;\n            return;\n        }\n    owe(k, pen);	            return;\n        }\n    owe(k, pen);
-# --- what a recorded breach is owed, and its return when it is the confirmed one (rule 7; a-1)
+# --- what a recorded breach is owed, and its return when it is the confirmed one (rule 8; a-1)
 resend-owe-evicted	core/node/chanpart.c	    owe(k, k->retry[victim].pen);\n	    ;\n
 resend-owe-full	core/node/chanpart.c	            return;\n        }\n    owe(k, pen);	            return;\n        }\n    ;
 resend-owe-first-place	core/node/chanpart.c	    if (r < CHP_BREACHES) k->owed[r] |=	    if (r == 0) k->owed[r] |=
