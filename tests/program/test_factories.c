@@ -12,6 +12,7 @@
 #include <time.h>
 
 #include "gazpacho/api_json.h"
+#include "gazpacho/exit_drain.h"
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/lobby.h"
@@ -603,11 +604,15 @@ static const gz_json *page_of(const gzp_facs_t *l, const gzp_fac_ctx_t *x, const
     return parse(w);
 }
 
-/* exit_ended's values that end a watch, said here a second time on purpose (factories.h): the eight written
- * when nothing of the factory is left that a channel's duty could be about. */
+/* What each exit_ended value says of the watch, said here a second time on purpose (factories.h): 1 for the
+ * eight written when nothing of the factory is left that a channel's duty could be about (the record ends the
+ * watch); 2 for the six that say the channel output was taken (the watch ends by the channels' own duty,
+ * gz_xd_duty, and not by the record); 0 for the rest. */
 static int how_ends(uint32_t how)
 {
-    return how == 1 || how == 2 || how == 4 || how == 5 || how == 6 || how == 10 || how == 11 || how == 14;
+    if (how == 1 || how == 2 || how == 4 || how == 5 || how == 6 || how == 10 || how == 11 || how == 14) return 1;
+    if (how == 7 || how == 8 || how == 9 || how == 12 || how == 13 || how == 15) return 2;
+    return 0;
 }
 
 /* When a factory stops being watched (factories.h): when its exit_ended is saved with a value that ends every
@@ -632,15 +637,36 @@ static void test_watch_end(void)
         int rc = note_ended_i(&l, how, (int)how);
         if (!how_ends(how)) {
             uint64_t d = l.dropped;
-            /* a spend that is not explained ends no duty; nor does a host commitment the engine cannot tell
-             * from a revoked one (9, 12, 15), nor an end no engine writes yet (7, 8, 13) */
-            /* Kills fact256-ended-unexplained-ends, fact256-ended-unread-uncounted, fact256-ended-moved-ends,
-             * fact256-ended-left-alone-ends, fact256-ended-forced-ends, fact256-ended-after-end-ends,
-             * fact256-ended-penalty-ends, fact256-ended-mixed-ends */
+            /* a spend that is not explained ends no duty */
+            /* Kills fact256-ended-unexplained-ends, fact256-ended-unread-uncounted */
             CHECK(rc == -1 && gzp_facs_watched(&l) == before && gzp_fac_watched(fac_i(&l, how)));
             CHECK(!strcmp(gzp_fac_state(&x, fac_i(&l, how)), "live") && fac_i(&l, how)->ended == 0);
             note_ended_i(&l, how, (int)how);            /* said again: still nothing */
             CHECK(l.dropped == d + 1 && gzp_facs_watched(&l) == before);
+            continue;
+        }
+        if (how_ends(how) == 2) {
+            uint8_t sc[1][32], tx[32];
+            int changed[2] = {-1, -1};
+            sc_of(how, sc[0], tx);
+            /* the channel output was taken, says the record: a host commitment the engine cannot tell from a
+             * revoked one (9, 12, 15), an end no engine writes yet (7, 8, 13). The record is kept and ends
+             * nothing by itself ... */
+            /* Kills fact256-ended-moved-ends, fact256-ended-left-alone-ends, fact256-ended-forced-ends,
+             * fact256-ended-after-end-ends, fact256-ended-penalty-ends, fact256-ended-mixed-ends */
+            CHECK(rc >= 0 && gzp_facs_watched(&l) == before && gzp_fac_watched(fac_i(&l, how)));
+            CHECK(!strcmp(gzp_fac_state(&x, fac_i(&l, how)), "live") && fac_i(&l, how)->ended == how);
+            /* ... the watch ends when gz_xd_duty has ended the duty of every channel (the node's word) ... */
+            /* Kills fact256-chan-ended-not-set, fact256-chan-ended-ignored and, for each of the six,
+             * fact256-ended-moved-never, fact256-ended-left-alone-never, fact256-ended-forced-never,
+             * fact256-ended-after-end-never, fact256-ended-penalty-never, fact256-ended-mixed-never */
+            CHECK(gzp_facs_chan_ended(&l, (const uint8_t (*)[32])sc, 1, changed, 2) == 1 && changed[0] == (int)(fac_i(&l, how) - l.f));
+            CHECK(gzp_facs_watched(&l) == before - 1 && !gzp_fac_watched(fac_i(&l, how)));
+            CHECK(!strcmp(gzp_fac_state(&x, fac_i(&l, how)), "ended"));
+            /* ... and comes back when the word is no longer given (a reorganisation). Kills
+             * fact256-chan-ended-never-lifted */
+            CHECK(gzp_facs_chan_ended(&l, NULL, 0, changed, 2) == 1 && gzp_facs_watched(&l) == before);
+            CHECK(gzp_fac_watched(fac_i(&l, how)) && !strcmp(gzp_fac_state(&x, fac_i(&l, how)), "live") && l.n_ended == 0);
             continue;
         }
         /* Kills fact256-ended-not-recounted, fact256-ended-record-ignored, and for each value that ends a watch:
@@ -894,7 +920,7 @@ static void test_duty_rule(void)
         CHECK(gz_rec_valid(b) && gz_rec_find(b, 2, &v) == 1 && v.len == 1 && v.data[0] == GZ_XE_END_MIXED);
     }
     /* Kills fact256-ended-mixed-ends */
-    CHECK(note(&l, &e) == -1 && gzp_facs_watched(&l) == 1 && gzp_fac_watched(g));
+    CHECK(note(&l, &e) >= 0 && gzp_facs_watched(&l) == 1 && gzp_fac_watched(g));
     CHECK(row_watched(&l, &x, g) == 1 && !strcmp(state_by_id(&l, &x, g, &how), "live") && !how);
     f = status_of(&l);
     CHECK(f.factories_watched == 1 && f.has_something_to_watch == 1);
@@ -906,7 +932,7 @@ static void test_duty_rule(void)
         e.b[XE_ENDED_FOREIGN_HOW_AT] = v ? GZ_XE_END_HOST_AFTER_END : GZ_XE_END_FORCED_BY_HOST;
         g = gzp_facs_find(&l, XE_ENDED_FOREIGN_SCOPE);
         /* Kills fact256-ended-forced-ends, fact256-ended-after-end-ends */
-        CHECK(note(&l, &e) == -1 && gzp_facs_watched(&l) == 1 && row_watched(&l, &x, g) == 1);
+        CHECK(note(&l, &e) >= 0 && gzp_facs_watched(&l) == 1 && row_watched(&l, &x, g) == 1);
         CHECK(!strcmp(state_by_id(&l, &x, g, &how), "live") && strcmp(word_of(&l), "nothing_to_watch") != 0);
     }
 
@@ -1009,24 +1035,173 @@ static void test_duty_rule(void)
     gzp_facs_clear(&l);
 }
 
-/* TODO(S3-5, pull request #399). The rule above keeps 7, 8, 9, 12, 13 and 15 watched for good, because main has
- * no function yet that says when a channel's duty over a spent channel output ends. #399 adds it
- * (core/exit/include/gazpacho/exit_drain.h, gz_xd_duty). THIS TEST FAILS FROM THE MERGE THAT BRINGS THAT
- * FILE: then end those values by that function (program/factories.c ends_watch and its TODO), and delete
- * this test with the TODO. */
-#if defined(__has_include)
-#if __has_include("gazpacho/exit_drain.h")
-#define DUTY_END_ON_MAIN 1
-#endif
-#endif
-#ifndef DUTY_END_ON_MAIN
-#define DUTY_END_ON_MAIN 0
-#endif
-static void test_duty_todo(void)
+/* ---- the watch ends by the duty's own function (gz_xd_duty, #399) ------------------------------------------ */
+
+/* What the node says of a member's channel whose output is spent (core/node/chanpart.c gz_chp_slot_xd, said
+ * here a second time on purpose): the exit core's gz_xd_duty is asked with what took the output and how deep,
+ * and the channel holds a duty unless every duty it names has ended. Burial is the channel part's (6). */
+#define XD_BURY 6u
+static int xd_holds(uint8_t kind, uint32_t depth, const gz_xd_out_t *outs, size_t n_outs)
 {
-    if (DUTY_END_ON_MAIN)
-        fprintf(stderr, "exit_drain.h is on main: the watch must now end by gz_xd_duty (program/factories.c, TODO(S3-5))\n");
-    CHECK(!DUTY_END_ON_MAIN);
+    gz_xd_chan_t ch;
+    gz_xd_in_t in;
+    gz_xd_duty_t d;
+    memset(&ch, 0, sizeof ch);
+    memset(&in, 0, sizeof in);
+    ch.own_msat = ch.host_msat = 40000000;
+    in.tip = 290000;
+    in.interval = 121;
+    in.bury = XD_BURY;
+    in.spend.kind = kind;
+    in.spend.depth = depth;
+    in.outs = outs;
+    in.n_outs = n_outs;
+    if (gz_xd_duty(&ch, &in, &d) != GZ_XD_OK) return 1;
+    return d.penalty_duty || d.payout_watch || d.breach || d.escalate || d.owed;
+}
+
+/* The node's answer for the factory's one channel, handed to the list as program/api.c hands it: named as a
+ * duty when the channel's table holds a breach, a hold is owed, or gz_xd_duty holds a duty (`xd` 1); named as
+ * ended when none of these and gz_xd_duty has ended it (`xd` 0); not named when its output is not reported
+ * spent (`xd` -1). How many factories changed. */
+static size_t node_says(gzp_facs_t *l, const uint8_t sc[32], int breach_in_table, int hold, int xd)
+{
+    int duty = breach_in_table || hold || xd == 1;
+    size_t n = gzp_facs_duties(l, duty ? (const uint8_t (*)[32])sc : NULL, duty ? 1 : 0, 0, NULL, 0);
+    return n + gzp_facs_chan_ended(l, !duty && xd == 0 ? (const uint8_t (*)[32])sc : NULL, !duty && xd == 0 ? 1 : 0, NULL, 0);
+}
+
+/* A member's live factory of scope `sc` whose funding is `txb` (32 times that byte). */
+static void live_scope_tx(gzp_facs_t *l, const uint8_t sc[32], uint8_t txb)
+{
+    rec_t r = {0};
+    uint8_t tx[32];
+    memset(tx, txb, 32);
+    r.type = GZ_FUND_REC_STATUS;
+    put(&r, 2, sc, 32);
+    put(&r, 4, tx, 32);
+    put8(&r, 6, GZ_FUND_ST_LIVE);
+    put32(&r, 8, 504);
+    CHECK(note(l, &r) >= 0);
+}
+
+/* The money direction through the duty's own function, with the exit engine's real record (ended_how 15, the
+ * one it saves for ANY transaction that took the channel output and is 3 deep; tests/exit/xe_ended_foreign.h).
+ * A factory stops being watched only when gz_xd_duty says the duty has ended for every channel of it; a breach
+ * in the channel's table always means watched. Asserted on what the API answers: the row in `?show=watched`,
+ * the object's `state`, 11.2's word. What the node itself answers from a channel's records is
+ * tests/node/test_node_lobby.c (test_breach_kept, part 6). */
+static void test_duty_end(void)
+{
+    static gzp_facs_t l;
+    gzp_fac_ctx_t x = ctx();
+    const gzp_fac_t *g;
+    const uint8_t *sc = XE_ENDED_FOREIGN_SCOPE;
+    gz_xd_out_t out[2];
+    rec_t e = {0};
+    int how;
+    e.type = GZ_XE_REC_ENDED;
+    memcpy(e.b, XE_ENDED_FOREIGN, sizeof XE_ENDED_FOREIGN);
+    e.n = sizeof XE_ENDED_FOREIGN;
+    memset(out, 0, sizeof out);
+
+    /* 1. A REVOKED commitment took the channel output and is 3 deep; the penalties still go out. */
+    gzp_facs_clear(&l);
+    live_scope(&l, sc, 290180);
+    g = gzp_facs_find(&l, sc);
+    CHECK(note(&l, &e) >= 0 && g->ended == GZ_XE_END_MIXED);
+    out[0].role = GZ_XD_ROLE_TO_LOCAL;          /* the host's main output, not yet spent */
+    CHECK(xd_holds(GZ_XD_SPEND_REVOKED, 3, out, 1) == 1 && xd_holds(GZ_XD_SPEND_REVOKED, 3, NULL, 0) == 1);
+    CHECK(node_says(&l, sc, 1, 1, xd_holds(GZ_XD_SPEND_REVOKED, 3, out, 1)) == 0);   /* watched before, watched now */
+    CHECK(gzp_fac_watched(g) && gzp_facs_watched(&l) == 1 && row_watched(&l, &x, g) == 1);
+    CHECK(!strcmp(state_by_id(&l, &x, g, &how), "live") && !how && strcmp(word_of(&l), "nothing_to_watch") != 0);
+    /* the penalty has a confirmation, the commitment is 100 deep: still owed by the duty's rule */
+    out[0].by = GZ_XD_BY_OUR_PENALTY;
+    out[0].depth = 1;
+    CHECK(xd_holds(GZ_XD_SPEND_REVOKED, 100, out, 1) == 1);
+    CHECK(node_says(&l, sc, 1, 1, 1) == 0 && gzp_facs_watched(&l) == 1 && strcmp(word_of(&l), "nothing_to_watch") != 0);
+    /* the penalty buried: gz_xd_duty has resolved the breach, and it is still in the channel's table (no other
+     * spender of the channel output is final). A breach in the table always means watched. */
+    out[0].depth = XD_BURY;
+    CHECK(xd_holds(GZ_XD_SPEND_REVOKED, 100, out, 1) == 0);
+    /* Kills fact256-duty-state-ended (never `ended` while a duty stands) */
+    CHECK(node_says(&l, sc, 1, 0, 0) == 0 && gzp_fac_watched(g) && gzp_facs_watched(&l) == 1 && row_watched(&l, &x, g) == 1);
+    CHECK(!strcmp(state_by_id(&l, &x, g, &how), "live") && strcmp(word_of(&l), "nothing_to_watch") != 0);
+    /* the duty named and the word given at once (no node does): the duty wins */
+    CHECK(gzp_facs_chan_ended(&l, (const uint8_t (*)[32])sc, 1, NULL, 0) == 0 && gzp_fac_watched(g) && gzp_facs_watched(&l) == 1);
+    CHECK(strcmp(word_of(&l), "nothing_to_watch") != 0);
+
+    /* 2. The member's OWN commitment took it; the same record. 3 deep (where the engine saved the record) it
+     * is not buried: a duty. Buried, with a claim still pending (the node's hold): watched. */
+    gzp_facs_clear(&l);
+    live_scope(&l, sc, 290180);
+    g = gzp_facs_find(&l, sc);
+    CHECK(note(&l, &e) >= 0);
+    CHECK(xd_holds(GZ_XD_SPEND_CURRENT, 3, NULL, 0) == 1 && xd_holds(GZ_XD_SPEND_CURRENT, XD_BURY - 1, NULL, 0) == 1);
+    CHECK(node_says(&l, sc, 0, 1, xd_holds(GZ_XD_SPEND_CURRENT, 3, NULL, 0)) == 0 && gzp_facs_watched(&l) == 1);
+    CHECK(xd_holds(GZ_XD_SPEND_CURRENT, XD_BURY, NULL, 0) == 0);
+    CHECK(node_says(&l, sc, 0, 1, xd_holds(GZ_XD_SPEND_CURRENT, XD_BURY, NULL, 0)) == 0);
+    CHECK(gzp_fac_watched(g) && gzp_facs_watched(&l) == 1 && row_watched(&l, &x, g) == 1 && strcmp(word_of(&l), "nothing_to_watch") != 0);
+    CHECK(!strcmp(state_by_id(&l, &x, g, &how), "live") && !how);
+
+    /* 3. Everything final by the duty's rule: the commitment buried, no claim owed, no breach. Ended, and the
+     * row says how. */
+    CHECK(node_says(&l, sc, 0, 0, xd_holds(GZ_XD_SPEND_CURRENT, XD_BURY, NULL, 0)) == 1);
+    CHECK(!gzp_fac_watched(g) && gzp_facs_watched(&l) == 0 && row_watched(&l, &x, g) == 0);
+    CHECK(!strcmp(state_by_id(&l, &x, g, &how), "ended") && how && !strcmp(word_of(&l), "nothing_to_watch"));
+    /* a reorganisation takes it back below the burial depth: every depth is read afresh, and the watch is back */
+    CHECK(node_says(&l, sc, 0, 0, xd_holds(GZ_XD_SPEND_CURRENT, XD_BURY - 1, NULL, 0)) == 1);
+    CHECK(gzp_fac_watched(g) && gzp_facs_watched(&l) == 1 && !strcmp(state_by_id(&l, &x, g, &how), "live"));
+    CHECK(strcmp(word_of(&l), "nothing_to_watch") != 0);
+    CHECK(node_says(&l, sc, 0, 0, xd_holds(GZ_XD_SPEND_CURRENT, XD_BURY, NULL, 0)) == 1 && gzp_facs_watched(&l) == 0);
+    /* the node has not heard of the spend (a start, a channel it does not have): no word, watched */
+    CHECK(node_says(&l, sc, 0, 0, -1) == 1 && gzp_fac_watched(g) && strcmp(word_of(&l), "nothing_to_watch") != 0);
+    /* a spend nothing explains, however deep, holds every duty */
+    CHECK(xd_holds(GZ_XD_SPEND_UNEXPLAINED, 1000, NULL, 0) == 1 && xd_holds(GZ_XD_SPEND_NONE, 0, NULL, 0) == 1);
+    CHECK(node_says(&l, sc, 0, 0, 1) == 0 && gzp_facs_watched(&l) == 1);
+    /* a new attempt of the scope (another funding): the old end is not its own. Kills fact256-ended-new-attempt-stays */
+    CHECK(node_says(&l, sc, 0, 0, 0) == 1 && gzp_facs_watched(&l) == 0);
+    live_scope_tx(&l, sc, 0x34);
+    CHECK(g->ended == 0 && gzp_fac_watched(g) && gzp_facs_watched(&l) == 1 && !strcmp(state_by_id(&l, &x, g, &how), "live"));
+
+    /* 4. The word ends nothing by itself. No exit_ended saved: live. The spend the engine could not explain
+     * (3): watched for good. A value that needs no word (10): ended without it. */
+    gzp_facs_clear(&l);
+    live_scope(&l, sc, 290180);
+    g = gzp_facs_find(&l, sc);
+    /* Kills fact256-chan-ended-without-record */
+    CHECK(node_says(&l, sc, 0, 0, 0) == 0 && gzp_fac_watched(g) && gzp_facs_watched(&l) == 1 && g->chan_ended == 1);
+    CHECK(!strcmp(state_by_id(&l, &x, g, &how), "live") && !how && strcmp(word_of(&l), "nothing_to_watch") != 0);
+    CHECK(note_ended(&l, sc, GZ_XE_END_UNEXPLAINED) == -1 && gzp_fac_watched(g) && gzp_facs_watched(&l) == 1);
+    /* the record comes while the word stands: ended at that record */
+    CHECK(note(&l, &e) >= 0 && !gzp_fac_watched(g) && gzp_facs_watched(&l) == 0 && !strcmp(state_by_id(&l, &x, g, &how), "ended"));
+    CHECK(node_says(&l, sc, 0, 0, -1) == 1 && gzp_facs_watched(&l) == 1);
+    CHECK(note_ended(&l, sc, GZ_XE_END_PAID_AT_END_DATE) >= 0 && !gzp_fac_watched(g) && gzp_facs_watched(&l) == 0);
+
+    /* 5. More "ended" words than the list follows at once: those that fit end, the rest stay watched. */
+    {
+        static uint8_t many[GZP_FAC_DUTIES_MAX + 3][32];
+        gzp_facs_clear(&l);
+        for (uint32_t i = 0; i < GZP_FAC_DUTIES_MAX + 3; i++) {
+            uint8_t tx[32];
+            sc_of(700 + i, many[i], tx);
+            live_factory(&l, 700 + i, 530, 3000 + i, 1);
+            CHECK(note_ended_i(&l, 700 + i, GZ_XE_END_FORCED_BY_HOST) >= 0);
+        }
+        CHECK(gzp_facs_watched(&l) == GZP_FAC_DUTIES_MAX + 3);
+        /* Kills fact256-chan-ended-over-max */
+        CHECK(gzp_facs_chan_ended(&l, (const uint8_t (*)[32])many, GZP_FAC_DUTIES_MAX + 3, NULL, 0) == GZP_FAC_DUTIES_MAX);
+        CHECK(gzp_facs_watched(&l) == 3 && l.n_ended == GZP_FAC_DUTIES_MAX && gzp_fac_watched(fac_i(&l, 700 + GZP_FAC_DUTIES_MAX)));
+        for (size_t k = 0; k < l.watched; k++) CHECK(gzp_fac_watched(&l.f[l.wl[k]]) && l.f[l.wl[k]].wpos == k + 1);
+        /* a scope that is no factory of the list takes no place and ends nothing */
+        {
+            uint8_t none[1][32];
+            memset(none, 0x99, 32);
+            CHECK(gzp_facs_chan_ended(&l, (const uint8_t (*)[32])none, 1, NULL, 0) == GZP_FAC_DUTIES_MAX);
+            CHECK(l.n_ended == 0 && gzp_facs_watched(&l) == GZP_FAC_DUTIES_MAX + 3);
+        }
+    }
+    gzp_facs_clear(&l);
 }
 
 /* ---- every walk of the index ends (the fourth review of #426, Medium) ----------------------------------- */
@@ -1138,8 +1313,13 @@ static void test_index(void)
             l.bucket[b] = q;
             l.f[q - 1].hnext = q;
             CHECK(!gzp_facs_index_ok(&l));
-            for (uint32_t i = 0; i < 3 * GZP_FAC_LOBBIES_MAX; i++) CHECK(note_terms(&l, 5000000 + i) == -1);
+            /* the first new lobby gives up exactly that place: the delete itself must mend the index, at once.
+             * (Asserted here and not after many more lobbies: a later walk that happens on the same bucket
+             * mends it too, which let fact256-del-open-not-mended live in about one run of six.) */
+            CHECK(note_terms(&l, 5000000) == -1);
             /* Kills fact256-del-walk-unbounded (the time limit), fact256-del-open-not-mended */
+            CHECK(l.reindexed > before && gzp_facs_index_ok(&l) && l.lobbies == GZP_FAC_LOBBIES_MAX);
+            for (uint32_t i = 1; i < 3 * GZP_FAC_LOBBIES_MAX; i++) CHECK(note_terms(&l, 5000000 + i) == -1);
             CHECK(l.reindexed > before && gzp_facs_index_ok(&l) && l.lobbies == GZP_FAC_LOBBIES_MAX);
             CHECK(gzp_facs_count(&l) == ROUNDS * FACS && gzp_facs_watched(&l) == ROUNDS * FACS);
             for (uint32_t i = 0; i < ROUNDS * FACS; i++) {
@@ -1714,7 +1894,7 @@ int main(int argc, char **argv)
     test_watch_rule();
     test_watch_end();
     test_duty_rule();
-    test_duty_todo();
+    test_duty_end();
     test_bound();
     test_lobbies();
     test_index();

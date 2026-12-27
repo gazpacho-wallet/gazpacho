@@ -219,6 +219,37 @@ static void duty_cases(void)
     N_DUTY = 0;
     CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 1 && strcmp(word(), "nothing_to_watch") != 0);
     CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    /* (1b) the watch ends by the duty's own function (gz_xd_duty, which the node asks for each channel): the
+     * node says it holds a duty on the channel (the spend is not buried): watched ... */
+    N_DUTY = 1;
+    DUTY[0].why = GZ_NODE_DUTY_CHANNEL;
+    DUTY[0].ended = 0;
+    CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    /* ... a breach in the channel's table beside an "ended" (no node says both): the duty wins ... */
+    DUTY[0].why = GZ_NODE_DUTY_BREACH;
+    DUTY[0].ended = 1;
+    /* Kills fact256-api-ended-over-duty */
+    CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    /* ... and the duty ended for every channel of the factory, nothing else named: ended, in the status (the
+     * first call after it) and in both listings, with the engine's own ended_how */
+    DUTY[0].why = 0;
+    DUTY[0].ended = 1;
+    f = facts(GZ_API_WALLET_UNLOCKED);
+    /* Kills fact256-api-ended-unhanded */
+    CHECK(f.factories_watched == 0 && !f.has_something_to_watch && !strcmp(word(), "nothing_to_watch"));
+    CHECK(list("show", "watched", &err) == 200 && rows() == 0);
+    CHECK(list("show", "all", &err) == 200 && rows() == 1 && !strcmp(row_state(), "ended"));
+    /* an entry that names neither a duty nor an end says nothing: watched again. Kills fact256-api-ended-any */
+    DUTY[0].ended = 0;
+    CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 1 && strcmp(word(), "nothing_to_watch") != 0);
+    /* the word no longer given (a reorganisation, a start): watched again, at the list call itself */
+    DUTY[0].ended = 1;
+    CHECK(facts(GZ_API_WALLET_UNLOCKED).factories_watched == 0);
+    N_DUTY = 0;
+    CHECK(list("show", "watched", &err) == 200 && rows() == 1 && !strcmp(row_state(), "live"));
+    CHECK(strcmp(word(), "nothing_to_watch") != 0);
+    DUTY[0].ended = 0;
     /* (2) whatever exit_ended says: the engines' record that everything was paid at the end date (10 ends a
      * watch by itself), and a breach in the node's table for a channel of the factory: watched */
     N_DUTY = 1;

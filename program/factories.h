@@ -42,18 +42,25 @@
  *       payment whose claim is still owed, an exit under way. These are the node's own answers
  *       (gz_node_duties, node_read.h: the holds of gz_node_il_holds and the channels' tables), handed here at
  *       every call that reads the list (gzp_facs_duties); nothing of them is worked out a second time here.
- *   (2) ITS `exit_ended` IS SAVED WITH A VALUE THAT ENDS EVERY WATCH (journal.md 9.1; exit.md 6.8): the close
- *       every signer signed, buried (6 `all_signed_close`); the funding void (14); the end date with every
- *       payout buried (10 `paid_at_end_date`, 11 `distribution_paid`); the member's path done or the host's
- *       timeout (1, 2); the host's own ends (4, 5).
- * `exit_ended` ALONE IS NOT THE END OF A WATCH. The exit engine writes 9 `forced_by_host`,
- * 12 `host_commitment_after_end` and 15 `mixed` for ANY transaction that took the channel output and is B deep
- * (3): it is told a txid, so a REVOKED commitment ends the factory there too, while the channel still answers
- * the breach to another depth (6). Those three, and 13 `penalty_taken`, 7 `moved`, 8 `left_alone` (written by
- * no engine yet), keep the factory watched, as 3 `unexplained_spend` and a value this build does not know do:
- * later, never sooner. TODO(S3-5, pull request #399): with that duty (gz_xd_duty, exit_drain.h) on main and
- * wired by S3-4 these end by the channel's own duty; until then they hold a watched line for good
- * (D-fact256-11), and a breach whose own penalties are final stays in the table, so watched, likewise.
+ *       It also names a channel whose output is spent while the exit core's own rule holds a duty on it
+ *       (gz_xd_duty, exit_drain.h: a spend not buried, a revoked commitment, a spend not explained).
+ *   (2) ITS `exit_ended` IS SAVED (journal.md 9.1; exit.md 6.8), AND:
+ *       - with a value written when nothing of the factory is left that a channel's duty could be about, the
+ *         record is enough: the close every signer signed, buried (6 `all_signed_close`); the funding void
+ *         (14); the end date with every payout buried (10 `paid_at_end_date`, 11 `distribution_paid`); the
+ *         member's path done or the host's timeout (1, 2); the host's own ends (4, 5);
+ *       - with a value that says the CHANNEL OUTPUT WAS TAKEN (9 `forced_by_host`,
+ *         12 `host_commitment_after_end`, 15 `mixed`, 13 `penalty_taken`, 7 `moved`, 8 `left_alone`), the
+ *         record is NOT enough: the exit engine writes 9, 12 and 15 for ANY transaction that took the channel
+ *         output and is B deep (3); it is told a txid, so a REVOKED commitment ends the factory there too.
+ *         The watch then ends ONLY when the watch duty's own function, gz_xd_duty (#399), says the duty has
+ *         ended for EVERY channel of the factory: the node asks it for each of the member's channels, with
+ *         what the member's own penalty file and commitments say took the output and how deep, and hands the
+ *         answer here (gzp_facs_chan_ended). Without that word (no channel, no node, the chain not yet heard
+ *         this run) the factory stays watched;
+ *       - 3 `unexplained_spend` and a value this build does not know never end a watch.
+ * A breach recorded in a channel's table always means watched, its own penalties final or not: it leaves the
+ * table only when another spender of the channel output is final (D-fact256-11).
  * Before any `exit_ended`, the funding engine's newest `funding_status` decides, as before (dead, failed,
  * dropped, funded not live, a host's abandoned: past). A later funding record of the same scope with ANOTHER
  * funding txid (a new attempt) is watched again.
@@ -100,8 +107,9 @@ typedef struct {
     /* close_basis */
     int have_basis;
     uint32_t n_parts, me;
-    uint8_t ended;                 /* exit_ended's ended_how that ended the watch (0: not ended) */
+    uint8_t ended;                 /* exit_ended's ended_how, one a watch can end by (0: none saved) */
     uint8_t duty;                  /* the node holds a duty for it now (gzp_facs_duties): watched whatever else */
+    uint8_t chan_ended;            /* gz_xd_duty has ended the duty of every channel of it (gzp_facs_chan_ended) */
     /* the ledger's own links, each a place plus one (0: none) */
     uint32_t hnext;                /* the next place of this scope's bucket */
     uint32_t lprev, lnext;         /* a lobby's neighbours, least recently touched first */
@@ -126,6 +134,8 @@ typedef struct {
     uint64_t reindexed;            /* times a chain of the index did not end and the index was made again: 0 */
     uint32_t duty_at[GZP_FAC_DUTIES_MAX];   /* the places of the factories the node holds a duty for */
     size_t n_duty;
+    uint32_t ended_at[GZP_FAC_DUTIES_MAX];  /* the places of those whose channels' duty has ended (gz_xd_duty) */
+    size_t n_ended;
     size_t duty_unlisted;          /* duties the node named for a scope that is no factory of this list */
     int duty_unknown;              /* the node could not name every duty: none may be taken as ended */
     uint64_t dropped;              /* records that did not read and could make no factory */
@@ -156,8 +166,14 @@ int gzp_facs_index_ok(const gzp_facs_t *l);
  * (may be NULL) takes their places, the first `cap` of them. The caller makes this call before it reads the
  * list (program/api.c). */
 size_t gzp_facs_duties(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int unknown, int *changed, size_t cap);
+/* The factories for which the node says gz_xd_duty has ended the watch duty of every channel (gz_node_duties'
+ * `ended`), by scope: the word holds from this call until a call that no longer gives it. It ends the watch
+ * only of a factory whose exit_ended says the channel output was taken and for which no duty is named. Returns
+ * and fills `changed` as gzp_facs_duties does. */
+size_t gzp_facs_chan_ended(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int *changed, size_t cap);
 /* 11.2's watch decision for one factory: watched while the node holds a duty for it; else not watched once its
- * exit_ended is saved with a value that ends the watch (above); before that, from
+ * exit_ended is saved and, where it says the channel output was taken, gz_xd_duty has ended the duty of every
+ * channel (above); before that, from
  * its newest funding_status: every factory not dead and not given up is watched, a member's abandoned one while
  * its funding engine still follows it. The same rule as 16.1's `state` (awaiting_funding, live,
  * funding_reorganised, abandoned with still_watched; never ended or dead). */

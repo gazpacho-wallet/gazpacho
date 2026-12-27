@@ -260,14 +260,16 @@ static void listed(gzp_facs_t *l, gzp_fac_t *f)
     lru_del(l, f);
 }
 
-/* exit_ended's values that end the watch (factories.h): only those written when nothing of the factory is left
- * that a channel's duty could still be about. Every other one keeps the factory watched, as the spend that is
- * not explained does, and as a value this build does not know does:
- *   9 forced_by_host, 12 host_commitment_after_end, 15 mixed: the exit engine writes them for ANY transaction
- *     that spent the channel output and is B deep, a revoked commitment too (it is told a txid, no more);
- *   13 penalty_taken, 7 moved, 8 left_alone: no engine writes them yet.
- * TODO(S3-5, pull request #399): end these by the channel's own duty (gz_xd_duty, core/exit/exit_drain.c) once
- * main has it; test_duty_todo (tests/program/test_factories.c) fails from the day that file is there. */
+/* What an exit_ended says of the watch, by its ended_how (factories.h):
+ *   ENDS_BY_RECORD: written when nothing of the factory is left that a channel's duty could be about;
+ *   ENDS_BY_CHANNEL: the channel output was taken (9 forced_by_host, 12 host_commitment_after_end, 15 mixed:
+ *     the exit engine writes them for ANY transaction that spent it and is B deep, a revoked commitment too;
+ *     13 penalty_taken, 7 moved, 8 left_alone: no engine writes them yet). The watch then ends only by the
+ *     channel's own duty: when the node says gz_xd_duty (core/exit/exit_drain.c) has ended it for every channel
+ *     of the factory (gzp_facs_chan_ended);
+ *   0: the spend that is not explained, and a value this build does not know: the factory stays watched. */
+#define ENDS_BY_RECORD 1
+#define ENDS_BY_CHANNEL 2
 static int ends_watch(unsigned how)
 {
     switch (how) {
@@ -279,10 +281,25 @@ static int ends_watch(unsigned how)
     case GZ_XE_END_PAID_AT_END_DATE:
     case GZ_XE_END_DISTRIBUTION:
     case GZ_XE_END_VOID_FUNDING:
-        return 1;
+        return ENDS_BY_RECORD;
+    case GZ_XE_END_MOVED:
+    case GZ_XE_END_LEFT_ALONE:
+    case GZ_XE_END_FORCED_BY_HOST:
+    case GZ_XE_END_HOST_AFTER_END:
+    case GZ_XE_END_PENALTY_TAKEN:
+    case GZ_XE_END_MIXED:
+        return ENDS_BY_CHANNEL;
     default:
         return 0;
     }
+}
+
+/* The factory's watch has ended: the node holds no duty for it, its exit_ended is saved, and where that
+ * record says the channel output was taken, gz_xd_duty has ended the duty of every channel (the node's word). */
+static int over(const gzp_fac_t *f)
+{
+    if (f->duty || !f->ended) return 0;
+    return ends_watch(f->ended) == ENDS_BY_RECORD || f->chan_ended;
 }
 
 static void recount(gzp_facs_t *l, gzp_fac_t *f);
@@ -290,7 +307,7 @@ static void recount(gzp_facs_t *l, gzp_fac_t *f);
 int gzp_fac_watched(const gzp_fac_t *f)
 {
     if (f->duty) return 1;         /* the node holds a duty for it (gzp_facs_duties): whatever its records say */
-    if (f->ended) return 0;        /* its exit_ended is saved with a value that ends every watch (ends_watch) */
+    if (over(f)) return 0;         /* ended by its record, or by the channels' own duty (gz_xd_duty) */
     switch (f->fs_state) {
     case GZ_FUND_ST_DEAD:
     case GZ_FUND_ST_FAILED:
@@ -338,43 +355,60 @@ void gzp_facs_status(const gzp_facs_t *l, gz_api_status_facts *f)
 
 /* ---- the node's duties (factories.h) ---------------------------------------------------------------------------- */
 
-/* One factory's duty set or lifted; counted (and its place given) when that changed whether it is watched. */
-static void duty_set(gzp_facs_t *l, uint32_t place, uint8_t on, int *changed, size_t *n_changed, size_t cap)
+/* One factory's duty (which 0) or its channels' "ended" word (which 1) set or lifted; counted (and its place
+ * given) when that changed whether it is watched. */
+static void duty_set(gzp_facs_t *l, uint32_t place, int which, uint8_t on, int *changed, size_t *n_changed, size_t cap)
 {
     gzp_fac_t *f = &l->f[place];
     int was = gzp_fac_watched(f);
-    f->duty = on;
+    if (which) f->chan_ended = on;
+    else f->duty = on;
     recount(l, f);
     if (gzp_fac_watched(f) == was) return;
     if (changed && *n_changed < cap) changed[*n_changed] = (int)place;
     (*n_changed)++;
 }
 
-size_t gzp_facs_duties(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int unknown, int *changed, size_t cap)
+/* The factories named now take the mark, those named at the call before and no longer lose it. First the new
+ * ones, then the old ones: a factory named both times never changes in between. Returns the ones not listed. */
+static size_t named(gzp_facs_t *l, int which, const uint8_t (*scopes)[32], size_t n, uint32_t *at, size_t *n_at,
+                    int *changed, size_t *n_changed, size_t cap)
 {
     uint32_t now[GZP_FAC_DUTIES_MAX];
-    size_t n_now = 0, n_changed = 0, unlisted = 0;
-    if (n > GZP_FAC_DUTIES_MAX) {  /* more than this list follows: none is dropped, the rest is "not named" */
-        n = GZP_FAC_DUTIES_MAX;
-        unknown = 1;
-    }
+    size_t n_now = 0, unlisted = 0;
     for (size_t i = 0; i < n; i++) {
         const gzp_fac_t *f = find(l, scopes[i]);
         if (f && f->seq) now[n_now++] = (uint32_t)(f - l->f);
         else unlisted++;
     }
-    /* first the new ones, then the old ones that are no longer named: a factory named both times never
-     * leaves the count in between */
-    for (size_t i = 0; i < n_now; i++) duty_set(l, now[i], 1, changed, &n_changed, cap);
-    for (size_t i = 0; i < l->n_duty; i++) {
+    for (size_t i = 0; i < n_now; i++) duty_set(l, now[i], which, 1, changed, n_changed, cap);
+    for (size_t i = 0; i < *n_at; i++) {
         size_t k = 0;
-        while (k < n_now && now[k] != l->duty_at[i]) k++;
-        if (k == n_now) duty_set(l, l->duty_at[i], 0, changed, &n_changed, cap);
+        while (k < n_now && now[k] != at[i]) k++;
+        if (k == n_now) duty_set(l, at[i], which, 0, changed, n_changed, cap);
     }
-    memcpy(l->duty_at, now, n_now * sizeof now[0]);
-    l->n_duty = n_now;
-    l->duty_unlisted = unlisted;
+    memcpy(at, now, n_now * sizeof now[0]);
+    *n_at = n_now;
+    return unlisted;
+}
+
+size_t gzp_facs_duties(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int unknown, int *changed, size_t cap)
+{
+    size_t n_changed = 0;
+    if (n > GZP_FAC_DUTIES_MAX) {  /* more than this list follows: none is dropped, the rest is "not named" */
+        n = GZP_FAC_DUTIES_MAX;
+        unknown = 1;
+    }
+    l->duty_unlisted = named(l, 0, scopes, n, l->duty_at, &l->n_duty, changed, &n_changed, cap);
     l->duty_unknown = unknown != 0;
+    return n_changed;
+}
+
+size_t gzp_facs_chan_ended(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int *changed, size_t cap)
+{
+    size_t n_changed = 0;
+    if (n > GZP_FAC_DUTIES_MAX) n = GZP_FAC_DUTIES_MAX;   /* the rest go without the word: watched, the safe side */
+    (void)named(l, 1, scopes, n, l->ended_at, &l->n_ended, changed, &n_changed, cap);
     return n_changed;
 }
 
@@ -382,7 +416,7 @@ size_t gzp_facs_duties(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int
 
 static int awaiting(const gzp_fac_t *f)
 {
-    return !f->ended && f->fs_state != GZ_FUND_ST_LIVE && f->fs_state != GZ_FUND_ST_LIVE_LATE &&
+    return !over(f) && f->fs_state != GZ_FUND_ST_LIVE && f->fs_state != GZ_FUND_ST_LIVE_LATE &&
            f->fs_state != GZ_FUND_ST_ABANDONED && gzp_fac_watched(f);
 }
 
@@ -524,8 +558,9 @@ static void recount(gzp_facs_t *l, gzp_fac_t *f)
     }
 }
 
-/* exit_ended (0 scope, 2 ended_how): the factory's watch ends when the value is one that ends it (ends_watch;
- * factories.h); with a duty the node holds the factory stays watched all the same (gzp_fac_watched). */
+/* exit_ended (0 scope, 2 ended_how): kept when the value is one a watch can end by (ends_watch; factories.h):
+ * by the record itself, or, where it says the channel output was taken, once the channels' own duty has ended
+ * (gzp_facs_chan_ended). With a duty the node holds the factory stays watched all the same (gzp_fac_watched). */
 static int note_ended(gzp_facs_t *l, gz_bytes_t b)
 {
     gz_bytes_t s, h;
@@ -672,8 +707,9 @@ static int is_live(int s) { return s == GZ_FUND_ST_LIVE || s == GZ_FUND_ST_LIVE_
 
 static const char *state_of(const gzp_fac_t *f, const facts_t *a)
 {
-    /* its exit_ended is saved with a value that ends the watch, and the node holds no duty for it (16.1) */
-    if (f->ended && !f->duty && f->fs_state != GZ_FUND_ST_DEAD) return "ended";
+    /* its exit_ended is saved, the node holds no duty for it, and the channels' duty has ended where the record
+     * needs that (16.1) */
+    if (over(f) && f->fs_state != GZ_FUND_ST_DEAD) return "ended";
     if (is_live(f->fs_state)) return a->fund_known && a->fund.guard == GZ_FUND_G_REORGED ? "funding_reorganised" : "live";
     if (f->fs_state == GZ_FUND_ST_DEAD) return "dead";
     if (f->fs_state == GZ_FUND_ST_ABANDONED || f->fs_state == GZ_FUND_ST_FAILED || f->fs_state == GZ_FUND_ST_DROPPED ||
@@ -684,7 +720,7 @@ static const char *state_of(const gzp_fac_t *f, const facts_t *a)
 
 int gzp_fac_still_watched(const gzp_fac_t *f)
 {
-    return (f->duty || !f->ended) && f->role == 0 && f->fs_state == GZ_FUND_ST_ABANDONED;
+    return !over(f) && f->role == 0 && f->fs_state == GZ_FUND_ST_ABANDONED;
 }
 
 const char *gzp_fac_state(const gzp_fac_ctx_t *x, const gzp_fac_t *f)

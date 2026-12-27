@@ -1244,24 +1244,30 @@ static void fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
 
 /* WHEN A FACTORY STOPS BEING WATCHED is the node's word (factories.h): before anything reads the list, the
  * duties the node holds now are handed to it (gz_node_duties: the breaches its channels answer, the claims
- * owed, the exits under way). A factory whose watch changed by it gets its event (10.2). With no node running
- * there is none to ask, and what it last said stands. */
+ * owed, the exits under way, the channels the exit core's gz_xd_duty holds a duty on), and with them the
+ * factories for which gz_xd_duty has ended the duty of every channel. A factory whose watch changed by it gets
+ * its event (10.2). With no node running there is none to ask, and what it last said stands. */
 static void fac_duties(gzp_api_t *a)
 {
     gz_node_duty_t d[GZ_NODE_DUTIES_MAX];
-    uint8_t sc[GZ_NODE_DUTIES_MAX][32];
-    int changed[2 * GZP_FAC_DUTIES_MAX], unknown = 0;
-    uint32_t n;
+    uint8_t sc[GZ_NODE_DUTIES_MAX][32], en[GZ_NODE_DUTIES_MAX][32];
+    int changed[4 * GZP_FAC_DUTIES_MAX], unknown = 0;
+    const size_t cap = sizeof changed / sizeof changed[0];
+    uint32_t n, n_sc = 0, n_en = 0;
     size_t nc;
     if (!a->node || !*a->node || !a->node_running) return;
     n = gz_node_duties(*a->node, d, GZ_NODE_DUTIES_MAX, &unknown);
-    for (uint32_t i = 0; i < n; i++) memcpy(sc[i], d[i].scope, 32);
-    nc = gzp_facs_duties(&a->facs, (const uint8_t (*)[32])sc, n, unknown, changed, sizeof changed / sizeof changed[0]);
+    for (uint32_t i = 0; i < n; i++) {
+        if (d[i].why) memcpy(sc[n_sc++], d[i].scope, 32);
+        else if (d[i].ended) memcpy(en[n_en++], d[i].scope, 32);
+    }
+    nc = gzp_facs_duties(&a->facs, (const uint8_t (*)[32])sc, n_sc, unknown, changed, cap);
+    nc += gzp_facs_chan_ended(&a->facs, (const uint8_t (*)[32])en, n_en, changed + nc, cap - nc);
     if (nc && a->srv) {
         gzp_fac_ctx_t x;
         char id[GZ_LOCAL_ID_MAX + 8];
         fac_ctx(a, &x);
-        for (size_t i = 0; i < nc && i < sizeof changed / sizeof changed[0]; i++) {
+        for (size_t i = 0; i < nc && i < cap; i++) {
             gzp_fac_id(&x, &a->facs.f[changed[i]], id, sizeof id);
             gz_api_notify(a->srv, "factory", id);
         }
