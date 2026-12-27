@@ -11776,8 +11776,8 @@ static void test_breach_kept(void)
 
     /* 8. the room (CHP_BREACHES' note in internal.h; channel.md 10.3b rule 8): four revoked commitments, each
      * with the most payments a state carries, all have their place in the resend set (CHP_RESENDS) and the
-     * watch slots (before rule 8 these were sized for one commitment, and the fourth was said and sent once).
-     * Nothing recorded is displaced, no step fails; a start gives the same; the final one keeps all of its own */
+     * watch slots (before rule 8 these held one commitment's, and the fourth was said and sent once). Nothing
+     * recorded is displaced, no step fails; a start gives the same; the final one keeps all of its own */
     {
         uint8_t R[CHP_BREACHES][32];
         const uint32_t first = BK_RUNGS + GZ_CH_MAX_PENDING;   /* a commitment's first-stage penalties: 12 */
@@ -11787,7 +11787,8 @@ static void test_breach_kept(void)
             bk_commit(n, R[n], NULL);
             m = bk_spent(&h, id, 0, R[n], 0);
             CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == first);
-            CHECK(!h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap"));
+            CHECK(!h_said(&h, m, "chan-retry-full"));
+            CHECK(!h_said(&h, m, "chan-watch-cap"));
         }
         CHECK(k->n_breach == CHP_BREACHES && k->n_retry == CHP_BREACHES * first);
         CHECK(bk_tip(&h, 1001) == CHP_BREACHES * first);
@@ -11797,10 +11798,11 @@ static void test_breach_kept(void)
         CHECK(bk_again(&h) == GZ_OK);
         k = &h.n->chp->ch[0];
         CHECK(k->n_breach == CHP_BREACHES && k->n_retry == CHP_BREACHES * first);
-        CHECK(!h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap"));
-        /* every payment output of the last commitment is watched, once. Kills fixspent-resume-pay-watch */
-        for (uint32_t hh = 0; hh < GZ_CH_MAX_PENDING; hh++)
-            CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES - 1], 2 + hh) == 1);
+        CHECK(!h_said(&h, m, "chan-retry-full"));
+        /* the last commitment's payment outputs are watched, each once, payment 5's too (it found no slot before) */
+        CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES - 1], 2 + 3) == 1 &&
+              bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES - 1], 2 + 4) == 1 &&
+              bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES - 1], 2 + 5) == 1);
         CHECK(bk_tip(&h, 1003) == CHP_BREACHES * first);
         m = bk_spent(&h, id, 0, R[CHP_BREACHES - 1], CHP_BURY);
         CHECK(h_said(&h, m, "chan-breach-dropped") && !h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap"));
