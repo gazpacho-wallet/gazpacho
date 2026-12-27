@@ -116,7 +116,7 @@ static int input_ok(const gz_xd_chan_t *ch, const gz_xd_in_t *in)
     if (!ch || !in || !in->interval || !in->bury) return 0;
     if (in->n_towers > GZ_XD_MAX_TOWERS || (in->n_towers && !in->towers)) return 0;
     if (in->n_outs > GZ_XD_MAX_OUTS || (in->n_outs && !in->outs)) return 0;
-    if (in->spend.kind > GZ_XD_SPEND_UNEXPLAINED || in->n_pay > GZ_XD_MAX_PAY) return 0;
+    if (in->spend.kind > GZ_XD_SPEND_CLOSED || in->n_pay > GZ_XD_MAX_PAY) return 0;
     for (size_t i = 0; i < in->n_towers; i++)
         if (in->towers[i].acked > in->towers[i].blobs) return 0;                           /* RULE:S3D_INPUT_ACKED */
     for (size_t i = 0; i < in->n_outs; i++) {
@@ -137,6 +137,7 @@ gz_xd_err_t gz_xd_duty(const gz_xd_chan_t *ch, const gz_xd_in_t *in, gz_xd_duty_
     int buried = in->spend.depth >= in->bury;
     d->closed = (uint8_t)(kind != GZ_XD_SPEND_NONE);                                        /* RULE:S3D_CLOSED */
     if ((kind == GZ_XD_SPEND_PAYOUT || kind == GZ_XD_SPEND_CURRENT) && buried) return GZ_XD_OK; /* RULE:S3D_SPENT_ENDS_ALL */
+    if (kind == GZ_XD_SPEND_CLOSED && buried) return GZ_XD_OK;                              /* RULE:S3D_CLOSED_ENDS_ALL */
     uint64_t by = (uint64_t)in->tip + in->interval;
     /* a breach (or an unexplained spend) confirmed at depth d, at tip - d + 1: its penalty is due by that height
      * plus the interval (watchtower.md 2.2's send_by_delta), before the host's delay leaf (W after it); in the
@@ -173,7 +174,10 @@ gz_xd_err_t gz_xd_duty(const gz_xd_chan_t *ch, const gz_xd_in_t *in, gz_xd_duty_
             d->escalate = esc;
             return GZ_XD_OK;
         }
-        d->payout_watch = 0;               /* the payouts at E spend the channel output, now gone */
+        /* the payouts at E spend the channel output: gone only once the revoked commitment is buried. In a
+         * mempool or below B it can still leave the chain, and the payout at E is then the member's again
+         * (audit fab-s3, #399 L2) */
+        d->payout_watch = (uint8_t)(in->spend.depth < in->bury);                            /* RULE:S3D_BREACH_PAYOUT_WATCH */
         d->penalty_duty = 1;
     } else if (kind == GZ_XD_SPEND_UNEXPLAINED) {
         d->escalate = 1;                                                                    /* RULE:S3D_UNEXPLAINED */
@@ -195,6 +199,10 @@ gz_xd_credit_t gz_xd_credit(const gz_xd_chan_t *ch, const gz_xd_in_t *in, int ar
     if (in->spend.kind == GZ_XD_SPEND_REVOKED) return GZ_XD_CREDIT_BREACH;                 /* RULE:S3D_RETURN_BREACH */
     if (in->spend.kind == GZ_XD_SPEND_UNEXPLAINED) return GZ_XD_CREDIT_UNEXPLAINED;        /* RULE:S3D_RETURN_UNEXPLAINED */
     if (d.closed) return GZ_XD_CREDIT_CLOSED;                                               /* RULE:S3D_RETURN_CLOSED */
+    /* a restored channel and one with a saved close request sign and release nothing: asked here too, so a
+     * caller that asks only this gate is answered no (audit fab-s3, #399 L3) */
+    if (ch->restored) return GZ_XD_CREDIT_RESTORED;                                         /* RULE:S3D_RETURN_RESTORED */
+    if (ch->closing) return GZ_XD_CREDIT_CLOSING;                                           /* RULE:S3D_RETURN_CLOSING */
     if (!d.penalty_duty) return GZ_XD_CREDIT_NO_DUTY;                                       /* RULE:S3D_RETURN_DUTY */
     if (!armed) return GZ_XD_CREDIT_UNARMED;                                                /* RULE:S3D_RETURN_ARMED */
     if (in->n_towers && !d.towers_covering) return GZ_XD_CREDIT_NO_TOWER;                   /* RULE:S3D_RETURN_TOWER */

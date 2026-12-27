@@ -352,13 +352,22 @@ static void spends_table(void)
         {GZ_XD_SPEND_CURRENT, BURY + 100, 0, 1, 0, 0, 0, 0, 0},
         {GZ_XD_SPEND_CURRENT, BURY - 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
         {GZ_XD_SPEND_CURRENT, 0, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
-        {GZ_XD_SPEND_REVOKED, 0, 1, 1, 1, 0, 0, 1, TIP + INTERVAL},            /* no outputs listed: to_local owed */
-        {GZ_XD_SPEND_REVOKED, 1, 1, 1, 1, 0, 0, 1, TIP + INTERVAL},
-        {GZ_XD_SPEND_REVOKED, BURY - 1, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY - 2)},
+        /* a breach: the payouts at E stay watched until the revoked commitment is buried (it can still leave the
+         * chain: audit fab-s3, #399 L2; the column was 0 at every depth before) */
+        {GZ_XD_SPEND_REVOKED, 0, 1, 1, 1, 0, 1, 1, TIP + INTERVAL},            /* no outputs listed: to_local owed */
+        {GZ_XD_SPEND_REVOKED, 1, 1, 1, 1, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_REVOKED, BURY - 1, 1, 1, 1, 0, 1, 1, TIP + INTERVAL - (BURY - 2)},
         {GZ_XD_SPEND_REVOKED, BURY, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY - 1)},
         {GZ_XD_SPEND_REVOKED, BURY + 10, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY + 9)}, /* buried: no end */
-        {GZ_XD_SPEND_REVOKED, BURY - 1, 1, 1, 1, 0, 0, 1, TIP + INTERVAL - (BURY - 2)},
-        {GZ_XD_SPEND_REVOKED, 0, 1, 1, 1, 0, 0, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_REVOKED, BURY - 1, 1, 1, 1, 0, 1, 1, TIP + INTERVAL - (BURY - 2)},
+        {GZ_XD_SPEND_REVOKED, 0, 1, 1, 1, 0, 1, 1, TIP + INTERVAL},
+        /* a close or a move of the factory (or a payout above the channel output): as a payout (#399 L1) */
+        {GZ_XD_SPEND_CLOSED, 0, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CLOSED, 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CLOSED, BURY - 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},
+        {GZ_XD_SPEND_CLOSED, BURY, 0, 1, 0, 0, 0, 0, 0},
+        {GZ_XD_SPEND_CLOSED, BURY + 100, 0, 1, 0, 0, 0, 0, 0},
+        {GZ_XD_SPEND_CLOSED, BURY - 1, 1, 1, 0, 0, 1, 1, TIP + INTERVAL},      /* reorg below B: back */
         {GZ_XD_SPEND_UNEXPLAINED, 0, 1, 1, 0, 1, 1, 1, TIP + INTERVAL},
         {GZ_XD_SPEND_UNEXPLAINED, 1, 1, 1, 0, 1, 1, 1, TIP + INTERVAL},
         {GZ_XD_SPEND_UNEXPLAINED, BURY - 1, 1, 1, 0, 1, 1, 1, TIP + INTERVAL - (BURY - 2)},
@@ -380,7 +389,9 @@ static void spends_table(void)
         }
     }
     CHECK(ok);   /* Kills s3d-closed-never, s3d-spent-unburied, s3d-spent-payout-only, s3d-unexplained-quiet,
-                  * s3d-unexplained-unwatched, s3d-breach-date-ignored. */
+                  * s3d-unexplained-unwatched, s3d-breach-date-ignored, s3d-closed-kind-unburied,
+                  * s3d-closed-kind-never, s3d-breach-payout-watch-off, s3d-breach-payout-watch-edge,
+                  * s3d-breach-payout-watch-on. */
     /* refusals of the input */
     gz_xd_chan_t c = chan(BAL_MSAT, BAL_MSAT, 0, 0, 0);
     gz_xd_duty_t d;
@@ -397,7 +408,7 @@ static void spends_table(void)
     CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT);                 /* Kills s3d-input-tower-bound. */
     in.n_towers = GZ_XD_MAX_TOWERS;
     CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_OK);
-    in = input(TIP, 0, DIST_SAT); in.spend.kind = GZ_XD_SPEND_UNEXPLAINED + 1;
+    in = input(TIP, 0, DIST_SAT); in.spend.kind = GZ_XD_SPEND_CLOSED + 1;
     CHECK(gz_xd_duty(&c, &in, &d) == GZ_XD_ARGUMENT);
     gz_xd_out_t bad[2] = {out(GZ_XD_ROLE_ANCHOR + 1, 0, 0, 0), out(0, GZ_XD_BY_UNKNOWN + 1, 0, 0)};
     in = input(TIP, 0, DIST_SAT); in.spend.kind = GZ_XD_SPEND_REVOKED; in.outs = &bad[0]; in.n_outs = 1;
@@ -435,8 +446,8 @@ static void hostile_breach_credit(void)
     CHECK(!d.breach && !d.penalty_duty && !d.escalate && !d.keep_copies && d.closed);
     CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_BREACH);
     /* a payout or a current commitment, not yet buried (the duty still runs) or buried: closed */
-    static const uint8_t kinds[] = {GZ_XD_SPEND_PAYOUT, GZ_XD_SPEND_CURRENT};
-    for (size_t i = 0; i < 2; i++) {
+    static const uint8_t kinds[] = {GZ_XD_SPEND_PAYOUT, GZ_XD_SPEND_CURRENT, GZ_XD_SPEND_CLOSED};
+    for (size_t i = 0; i < 3; i++) {
         in = input(TIP, TIP + 60, DIST_SAT);
         in.spend.kind = kinds[i]; in.spend.depth = 1;
         CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_CLOSED);
@@ -448,6 +459,20 @@ static void hostile_breach_credit(void)
     CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_UNEXPLAINED);
     d = duty(c, in);
     CHECK(d.escalate && d.penalty_duty && d.payout_watch && d.keep_copies);
+    /* audit fab-s3, #399 L3: a restored channel, and one whose close request is saved, are never credited, armed
+     * and covered or not: the gate itself says no, with its own reason. Kills s3d-return-restored,
+     * s3d-return-closing. */
+    in = input(TIP, TIP + 60, DIST_SAT);
+    CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_YES);
+    c.restored = 1;
+    CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_RESTORED && !gz_xd_may_credit(&c, &in, 1));
+    c.restored = 0; c.closing = 1;
+    CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_CLOSING && !gz_xd_may_credit(&c, &in, 1));
+    d = duty(c, in);
+    CHECK(d.penalty_duty && d.watch_by == TIP + 60);                  /* the duty itself is untouched by it */
+    in.spend.kind = GZ_XD_SPEND_REVOKED;                              /* a breach is still said first */
+    CHECK(gz_xd_credit(&c, &in, 1) == GZ_XD_CREDIT_BREACH);
+    c.closing = 0;
     printf("HH-20e: a channel closed by a revoked host commitment is never credited (breach, at every depth, also "
            "once resolved); closed by a payout or a current commitment, buried or not: closed\n");
 }

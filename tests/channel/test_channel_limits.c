@@ -630,6 +630,92 @@ static void sim_ch_18(void)
 #endif
 }
 
+/* ---- Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2 rule 3, 7.3 rule 3; exit.md
+ * 6.1, 6.4): what the member's wallet holds back (the environment's hold), and
+ * the channel stopped by its own close request (gz_che_closing). */
+static void hold(void)
+{
+    uint64_t id;
+    uint8_t pre[32], hs[32];
+    start(0, 0);
+    pay(30000);   /* nothing held back: paid */
+    CHECK(S.member.e->p.own_state.member_balance == 30000);
+    /* the pre-freeze: a new incoming payment is committed and failed back, never credited */
+    env()->hold = GZ_CHE_HOLD_NEW;
+    CHECK(offer(30000, 900, &id) == 0 && gz_che_must_fail_back(S.member.e, id));   /* Kills ch-hold-new-off. */
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_REFUSED);
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 30000 && S.member.e->p.own_state.n_htlcs == 0);
+    /* ... while one in flight before it still settles */
+    env()->hold = 0;
+    CHECK(offer(20000, 900, &id) == 0 && !gz_che_must_fail_back(S.member.e, id));
+    env()->hold = GZ_CHE_HOLD_NEW;
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);                  /* Kills ch-hold-new-blocks-release. */
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 50000);
+    /* the watch is not back: one in flight is not released, it fails back; nothing is credited */
+    env()->hold = 0;
+    CHECK(offer(10000, 900, &id) == 0 && !gz_che_must_fail_back(S.member.e, id));
+    env()->hold = GZ_CHE_HOLD_RELEASE;
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_REFUSED && gz_che_must_fail_back(S.member.e, id));   /* Kills ch-hold-release-off. */
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 50000 && S.member.e->p.own_state.n_htlcs == 0);
+    /* ... and none is taken in */
+    CHECK(offer(10000, 900, &id) == 0 && gz_che_must_fail_back(S.member.e, id));   /* Kills ch-hold-release-new. */
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 50000 && S.host.e->p.own_state.member_balance == 50000);
+    /* its own close request: the member's channel only, stopped for good */
+    env()->hold = 0;
+    CHECK(gz_che_closing(NULL) == GZ_CHE_E_STATE);
+    CHECK(gz_che_closing(S.host.e) == GZ_CHE_E_STATE && !S.host.e->p.stopped);     /* Kills ch-closing-host. */
+    CHECK(gz_che_closing(S.member.e) == GZ_CHE_OK && S.member.e->p.stopped == 1);  /* Kills ch-closing-not-stopped. */
+    CHECK(gz_che_closing(S.member.e) == GZ_CHE_OK && S.member.e->p.stopped == 1);
+    hash_of(pre, hs, ++seq);
+    CHECK(sim_call_add(&S, &S.member, 1000, hs, 900) == GZ_CHE_E_STATE);          /* nothing more is added ... */
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_STATE);             /* ... or released */
+    CHECK(S.member.e->p.own_state.member_balance == 50000);
+    sim_free(&S);
+    /* not during the opening */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(gz_che_closing(S.member.e) == GZ_CHE_E_STATE && !S.member.e->p.stopped);   /* Kills ch-closing-opening. */
+    sim_free(&S);
+    /* the member's close_request comes on a new connection with no channel_reestablish (it stopped the
+     * channel: CH-21, D12): the host, waiting for one, takes it and stops */
+    {
+        gz_che_out_t *o = malloc(sizeof *o);
+        gz_che_msg_t *m = calloc(1, sizeof *m);
+        CHECK(o && m);
+        start(0, 0);
+        if (o && m) {
+            CHECK(gz_che_reconnect(S.host.e, o) == GZ_CHE_OK && S.host.e->p.reest == 1);
+            m->type = GZ_CHE_MSG_ADD;
+            CHECK(gz_che_recv(S.host.e, m, o) == GZ_CHE_E_STATE && !S.host.e->p.stopped);
+            m->type = GZ_CHE_MSG_CLOSE;
+            CHECK(gz_che_recv(S.host.e, m, o) == GZ_CHE_OK);                       /* Kills ch-close-waits-reest. */
+            CHECK(S.host.e->p.stopped == 1 && S.host.e->p.reest == 0 && o->n >= 1 && o->act[0].kind == GZ_CHE_ACT_SAVE);
+            /* a member waiting for the host's channel_reestablish does not take the host's close_request ahead
+             * of it: the numbers are compared first (rev421b L-1). Kills ch-close-reest-member. */
+            sim_free(&S);
+            start(0, 0);
+            CHECK(gz_che_reconnect(S.member.e, o) == GZ_CHE_OK && S.member.e->p.reest == 1);
+            m->type = GZ_CHE_MSG_CLOSE;
+            CHECK(gz_che_recv(S.member.e, m, o) == GZ_CHE_E_STATE && !S.member.e->p.stopped && S.member.e->p.reest == 1);
+        }
+        free(o);
+        free(m);
+        sim_free(&S);
+    }
+}
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -643,8 +729,10 @@ int main(void)
     sim_ch_8();
     release_counts();
     sim_ch_18();
+    hold();
 #else
     (void)i2_floor;
+    (void)hold;
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_CAPS: caps(); break;
     case GZ_CH_RULE_BUDGET: budget(); break;

@@ -731,47 +731,54 @@ jobs:
           python3 -I tools/spec-vectors.py
 
   # The handbook (docs/handbook.html) is generated from the Markdown files and
-  # committed. Since 2026-12-15 (ci-flow) a pull request does not commit it:
-  # every docs pull request that did conflicted with the next one on this one
-  # file. So on a pull request and in the merge queue this required check
-  # (its name kept: branch protection requires it) proves only that the
-  # generator still builds the page, and says in a notice whether the
-  # committed page is behind. The strict comparison runs on main's nightly
-  # run and on a dispatch, and fails there until the coordinator regenerates
-  # it with the one command in docs/notes/ci.md, "The handbook".
+  # committed. This required check (its name kept: branch protection requires
+  # it) does NOT compare the committed page with the generator's output. It
+  # builds the page from the tree (tools/check-handbook.py), fails only if
+  # generation fails (a chapter missing, untitled, empty or with an open code
+  # fence; a link in the page that leads nowhere), says in a notice if the
+  # committed page is behind, and uploads the built page. A comparison here
+  # made any two queued pull requests that change handbook inputs fail each
+  # other in the merge group (#405 behind #423, 2026-12-26), and made every
+  # docs pull request carry, and conflict on, the generated page.
+  # The committed page is refreshed only by the "Handbook refresh" workflow
+  # (handbook-refresh.yml: nightly and on a dispatch), in one pull request of
+  # its own. So on a pull request that changes the page, the page must be the
+  # only file changed and must be what the generator builds from that pull
+  # request's own tree: a hand edit, or a page committed with its documents,
+  # fails. Tests: tests/tools/test_build_handbook.py (the queue case
+  # included), run here. docs/notes/ci.md, "handbook up to date".
   handbook:
     name: handbook up to date
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # a pull request: its merge commit with both parents (the page rule
+          # lists its files against the first and rebuilds the second)
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Install the pinned Markdown renderer
         run: |
           python3 -m venv "$RUNNER_TEMP/hb"
           "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
-      - name: Rebuild docs/handbook.html and compare (strict on the nightly run and a dispatch only)
-        # The two lines that carry the build date are the only ones allowed to
-        # differ; everything else must match the committed page. A failed
-        # build fails the check on every event.
-        env:
-          STRICT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      - name: The generator, the check and the refresh, tested (the merge-queue case included)
         run: |
-          "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py
-          if git diff --quiet \
-            -I '^<p class="lead">Every project document in one file\.' \
-            -I '^ "built": "[0-9-]*",$' \
-            -- docs/handbook.html; then
-            echo "docs/handbook.html matches the documents"
-          elif [ "$STRICT" = true ]; then
-            git diff --stat -- docs/handbook.html
-            echo "::error::docs/handbook.html is behind the documents: regenerate it (docs/notes/ci.md, \"The handbook\")."
-            exit 1
-          else
-            echo "::notice::docs/handbook.html is behind the documents; the nightly run on main checks it strictly. Do not commit it in this pull request (CONTRIBUTING.md)."
-          fi
+          "$RUNNER_TEMP/hb/bin/python" -I tests/tools/test_build_handbook.py
+      - name: Build the page (fails only if generation fails, or if a pull request edits the page)
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          "$RUNNER_TEMP/hb/bin/python" -I tools/check-handbook.py --event "$EVENT" --out "$RUNNER_TEMP/handbook.html"
+      - name: Upload the built page
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: handbook
+          path: ${{ runner.temp }}/handbook.html
+          if-no-files-found: ignore
+          retention-days: 7
 
   # clang 18, Release, without and with ASan+UBSan, each in two shards by
   # measured time; the required checks "clang (plain)" and "clang (ASan+UBSan)"
@@ -1557,6 +1564,25 @@ jobs:
   # and --shard take it from strategy.job-total, the job "node mutants" and
   # agent-run.yml read it from the matrix. To change it, edit the matrix only;
   # `python3 -I tools/mutate-node.py --plan` names the count to set.
+  # 49 shards from 2026-12-26 (the merge of Slice 3's piece S3-4 with #423:
+  # 181 mutants unmeasured or measured on the build server put 43.2 minutes
+  # at worst in 32 shards, 72 %). 36 shards since 2026-12-27: the weights
+  # were refreshed from seven merge-queue runs of main (the file holds 1,549
+  # mutants; the 100 of S3-4 keep their build-server weights, which are
+  # high, since no CI run has held them yet). With #409's mutants the list
+  # is 1,609 (60 unmeasured, at the default): 932 minutes by the weights,
+  # 25.9 minutes in each of 36 shards, 41.4 at worst (69 %, by
+  # `tools/mutate-node.py --plan 36`). That is 0.6 minutes under the alarm:
+  # the next mutants added reach it unless the weights are refreshed first
+  # (the 160 unmeasured or server-measured ones are counted high); --plan
+  # then names the count again (53 keeps the worst case within half the
+  # limit).
+  # 54 shards since 2026-12-27 (2): the 22 mutants of the factory list's
+  # watch duty (tests/node/mutants.d/fact256.txt, unmeasured, at the default)
+  # make the list 1,631 and 958 minutes by the weights: 42.3 minutes at worst
+  # in 36 shards, 71 %, over the alarm. 54 is the count --plan names (the
+  # smallest within half the limit): 17.7 to 17.8 minutes in each shard,
+  # 29.8 at worst (50 %). No weight, factor, alarm or limit is changed.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1574,7 +1600,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
