@@ -777,6 +777,14 @@ static void test_ready(void)
     CHECK(gz_close_ready(&m) == 0);
     m.epoch_current = 0; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_RESTORED); m.epoch_current = 1;
     m.gate_failed_with_balance = 1; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_GATE_FAILED); m.gate_failed_with_balance = 0;
+    /* the fail-closed gate before balances (audit of #382, M-3): any balance the node records, 1 sat included,
+     * answers not ready with its own reason, whatever b the view carries; before the chain and approval reasons.
+     * Kills READY_BALANCE_HELD and READY_BALANCE_HELD/one (1 sat), READY_BALANCE_HELD/equal (b = 1) and
+     * READY_BALANCE_HELD/late (the tip at the end height). */
+    m.recorded_balance = 1; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_BALANCE_HELD);
+    m.b = 1; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_BALANCE_HELD); m.b = 30000;
+    m.tip = m.end_height; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_BALANCE_HELD); m.tip = 500;
+    m.recorded_balance = 0; CHECK(gz_close_ready(&m) == 0);
     m.tip = m.end_height; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_LATE); m.tip = 500;
     m.tree_tx_seen = 1; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_CHAIN); m.tree_tx_seen = 0;
     m.channel_quiet = 0; CHECK(gz_close_ready(&m) == GZ_CLOSE_A_INFLIGHT); m.channel_quiet = 1;
@@ -935,6 +943,42 @@ static void test_gate_failed_at_proposal(void)
     CHECK(run(&m, &x, &cc, &t) == 0 && out_amount(&t, 1, s) == 12345 && memcmp(s, PAYOUT[1], 34) == 0);
     m.gate_failed_with_balance = 1;
     CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_7 && untouched(&t));
+}
+
+/* The fail-closed gate before balances (second-opinion audit of #382, M-3; of the exit engine, F-cl-1). The node
+ * fills b and "channel quiet" with constants until the close reads the channel (closeslot.c view_of), so a member
+ * for which the node records any balance signs no close: C40 refuses first, with its own check GZ_CCL_BALANCE and
+ * abort 137, and builds nothing. It refuses even a close that pays the recorded balance exactly (the constants
+ * prove nothing about it), and an INTERIM close that pays the member 0, the case that would lose the balance.
+ * Kills CCL_BALANCE_HELD and CCL_BALANCE_HELD/equal (the amount the close pays), CCL_BALANCE_HELD/one (1 sat),
+ * CCL_BALANCE_HELD/interim (the INTERIM view) and CCL_BALANCE_HELD/behind-ccl7 (the last check). */
+static void test_balance_held_at_proposal(void)
+{
+    prop_t x;
+    gz_close_member_t m;
+    gz_close_tx_t t;
+    gz_cc_t cc;
+    uint8_t s[34];
+    uint64_t z[NM] = {0, 0, 0, 0};
+    honest(&x, VCL1_B, VCL1_FUNDING);
+    member(&m, 2, 12345, 0, VCL1_FUNDING);
+    CHECK(m.recorded_balance == 0);
+    CHECK(run(&m, &x, &cc, &t) == 0 && out_amount(&t, 1, s) == 12345 && memcmp(s, PAYOUT[1], 34) == 0);
+    m.recorded_balance = 12345;                      /* even the amount the close pays */
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_BALANCE && untouched(&t));
+    m.recorded_balance = 1;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_BALANCE && untouched(&t));
+    m.recorded_balance = UINT64_MAX;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_BALANCE && untouched(&t));
+    /* the latent loss itself: an INTERIM view (b = 0, every amount 0) of a member that holds 5,000 sat */
+    honest(&x, z, 82811);
+    member(&m, 2, 0, 1, 82811);
+    CHECK(run(&m, &x, &cc, &t) == 0);                /* with nothing recorded the close paying it 0 is signed */
+    m.recorded_balance = 5000;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_BALANCE && untouched(&t));
+    /* it is the first content refusal: a proposal that also fails CCL-7 is refused for the balance */
+    m.b = 7;
+    CHECK(run(&m, &x, &cc, &t) == 137 && cc == GZ_CCL_BALANCE && untouched(&t));
 }
 
 /* CCL-8 with b = 0: the host's script equal to the member's own payout script is refused (137) even when the host's
@@ -1236,6 +1280,7 @@ int main(void)
     RUN_COUNTED(test_cc2_terms);
     RUN_COUNTED(test_dust_329);
     RUN_COUNTED(test_gate_failed_at_proposal);
+    RUN_COUNTED(test_balance_held_at_proposal);
     RUN_COUNTED(test_cc8_host_own_b0);
     RUN_COUNTED(test_cc8_two_outputs);
     RUN_COUNTED(test_cc10_floor);

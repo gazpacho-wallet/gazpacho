@@ -16,8 +16,10 @@ static gz_ch_side_t them(const gz_che_t *e) { return e->cfg.role == GZ_CH_SIDE_H
 
 static void out_reset(gz_che_out_t *out)
 {
+    gz_che_ladder_t *j1 = out->j1;   /* the caller's storage, kept (J-1) */
     memset(out, 0, sizeof *out);
     out->revoked_high = GZ_CHE_NONE;
+    out->j1 = j1;
 }
 
 static void out_save(gz_che_out_t *out, uint32_t records)
@@ -1176,8 +1178,51 @@ static gz_che_err_t keep_release(gz_che_t *e, uint64_t id, const uint8_t preimag
     return GZ_CHE_OK;
 }
 
+/* J-1 (CLAIM-SAFETY 6.1 step 3, 9.7; journal.md 9.2a): the claim ladder of
+ * payment `a` on the host's latest commitment, signed at its release and
+ * journaled in the release batch before the fulfil leaves. CH-12 has already
+ * asked that no earlier host commitment be unrevoked, so other_n is the only
+ * one that carries it. 0: no ladder applies (a state before CE-1, whose
+ * HTLC-timeouts carry no D; the payment trimmed there, counted under
+ * UNPROTECTED_MAX as before); 1: out->j1 holds it; -1: the signer refused,
+ * or its answer is refused: the payment is not released. */
+static int release_ladder(gz_che_t *e, const gz_che_upd_t *a, const uint8_t preimage[32], gz_che_out_t *out)
+{
+    const gz_che_persist_t *p = &e->p;
+    const gz_ch_state_t *st = &p->other_state;
+    gz_che_ladder_t *l = out->j1;
+    uint32_t k, i, n = 0;
+    if (p->other_n == GZ_CHE_NONE) return -1;
+    if (gz_ch_claim_delay(st->claim_delay) == 0) return 0;   /* RULE-J1:LEGACY_NONE */
+    for (k = 0; k < st->n_htlcs && k < GZ_CH_MAX_HTLC; k++) {
+        const gz_ch_htlc_t *h = &st->htlcs[k];
+        if (h->offered_by_host && h->amount == a->amount && h->cltv_expiry == a->cltv &&
+            memcmp(h->payment_hash, a->hash, 32) == 0)
+            break;
+    }
+    if (k >= st->n_htlcs || k >= GZ_CH_MAX_HTLC) return -1;
+    if (gz_ch_build_commitment(e->cfg.ctx, st, GZ_CH_SIDE_HOST, &e->commit) != GZ_CH_OK ||
+        memcmp(e->commit.txid, p->other_txid, 32) != 0)
+        return -1;
+    if (e->commit.trimmed[k]) return 0;   /* RULE-J1:TRIMMED_NONE */
+    if (!l || !e->cfg.signer.claims ||
+        e->cfg.signer.claims(e->cfg.signer.ctx, st, p->other_n, k, preimage, l->rung, &n) != 0)
+        return -1;
+    if (n == 0 || n > GZ_CH_CLAIM_MAX_RUNGS) return -1;
+    for (i = 0; i < n; i++)
+        if (l->rung[i].len == 0 || l->rung[i].len > GZ_CHE_RUNG_RAW) return -1;
+    l->id = a->id;
+    l->n = p->other_n;
+    l->htlc = k;
+    memcpy(l->hash, a->hash, 32);
+    memcpy(l->txid, p->other_txid, 32);
+    l->count = n;
+    return 1;
+}
+
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out)
 {
+    int j1 = 0;
     gz_che_upd_t *a, *u;
     gz_che_msg_t *m;
     int ok;
@@ -1221,6 +1266,14 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
             (e->env.copy_through == GZ_CHE_NONE || e->p.other_revoked == GZ_CHE_NONE ||
              e->env.copy_through < e->p.other_revoked))
             return GZ_CHE_E_WAIT;
+        if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
+        /* J-1: the ladder signed before anything is saved or sent; none, no release */
+        j1 = release_ladder(e, a, preimage, out);
+        scratch_clear(e);
+        if (j1 < 0) {
+            out_reset(out);
+            return GZ_CHE_E_SIGNER;   /* RULE-J1:NO_LADDER_NO_RELEASE */
+        }
     }
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     u = &e->p.upd[e->p.n_upd++];
@@ -1230,7 +1283,8 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
     u->id = id;
     memcpy(u->preimage, preimage, 32);
     a->released = 1;   /* with S4: final from here (rev2nd197 H-1) */
-    out_save(out, GZ_CHE_REC_S4);   /* the release record before the secret leaves (CH-10) */
+    /* the release record before the secret leaves (CH-10), with its ladder (J-1) */
+    out_save(out, GZ_CHE_REC_S4 | (j1 > 0 ? GZ_CHE_REC_J1 : 0u));
     out->s4_id = id;
     memcpy(out->s4_preimage, preimage, 32);
     m = out_send(out, GZ_CHE_MSG_FULFILL);
