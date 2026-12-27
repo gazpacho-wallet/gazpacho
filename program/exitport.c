@@ -5,16 +5,20 @@
 #include <openssl/crypto.h>
 
 #include "gazpacho/funding.h"
+#include "diag_exec.h"
 #include "exitport.h"
 #include "gzp.h"
 
 #define EP_MAX_TX 8192u
 
+/* As the executor's port_random: the operating system at the call, nothing kept; the draw counted for the
+ * trace (B5, never the bytes) and each secret draw given to the secret scan (8.3, test build). */
 static void ep_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {
     (void)ctx;
-    (void)purpose;
     gzp_os_random(out, len);
+    if (gzpd_current) gzpd_random(gzpd_current, purpose == GZ_RANDOM_SECRET, len);
+    if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("exit_random_secret", out, len);
 }
 
 static void ep_slot(gz_sg_slot_t *s, const gz_node_exit_key_t *k)

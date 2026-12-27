@@ -23,10 +23,11 @@ set(GZ_NODE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/view.c ${CMAKE_CURRENT_SOURCE_DIR}/api.c ${CMAKE_CURRENT_SOURCE_DIR}/activity.c
   ${CMAKE_CURRENT_SOURCE_DIR}/zbgate.c
   ${CMAKE_CURRENT_SOURCE_DIR}/chanpart.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/leave.c
   PARENT_SCOPE)
 set(GZ_NODE_SOURCES_HERE
   composite.c handoff.c route.c timers.c watches.c nodepart.c test_engine.c test_slot.c lobbyslot.c signslot.c fundslot.c view.c
-  api.c discovery.c exitslot.c closeslot.c activity.c zbgate.c chanpart.c)
+  api.c discovery.c exitslot.c closeslot.c activity.c zbgate.c chanpart.c leave.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -64,7 +65,8 @@ foreach(variant release test)
   set(lib gazpacho_node_isolation_${variant})
   add_library(${lib} STATIC ${GZ_NODE_SOURCES_HERE}
               ${CMAKE_SOURCE_DIR}/core/gazpacho/action.c ${CMAKE_SOURCE_DIR}/core/gazpacho/runner.c
-              ${CMAKE_SOURCE_DIR}/core/gazpacho/envelope.c ${CMAKE_SOURCE_DIR}/core/gazpacho/sparse.c
+              ${CMAKE_SOURCE_DIR}/core/gazpacho/envelope.c ${CMAKE_SOURCE_DIR}/core/gazpacho/explain.c
+              ${CMAKE_SOURCE_DIR}/core/gazpacho/sparse.c ${CMAKE_SOURCE_DIR}/core/gazpacho/autospend.c
               ${CMAKE_SOURCE_DIR}/core/lobby/act.c ${CMAKE_SOURCE_DIR}/core/lobby/fit.c
               ${CMAKE_SOURCE_DIR}/core/lobby/host.c ${CMAKE_SOURCE_DIR}/core/lobby/member.c
               ${CMAKE_SOURCE_DIR}/core/lobby/wire.c
@@ -78,11 +80,14 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/signing/signing.c ${CMAKE_SOURCE_DIR}/core/signing/sign_tx.c
               ${CMAKE_SOURCE_DIR}/core/signing/round_msg.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_engine.c ${CMAKE_SOURCE_DIR}/core/exit/exit_cycle.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_request.c ${CMAKE_SOURCE_DIR}/core/exit/exit_drain.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_force.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_tx.c ${CMAKE_SOURCE_DIR}/core/channel/chan_script.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_commit.c ${CMAKE_SOURCE_DIR}/core/channel/chan_htlc.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_engine.c ${CMAKE_SOURCE_DIR}/core/channel/chan_watch.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_penalty.c ${CMAKE_SOURCE_DIR}/core/channel/chan_pfile.c
+              ${CMAKE_SOURCE_DIR}/core/channel/chan_rungs.c ${CMAKE_SOURCE_DIR}/core/channel/chan_claim.c
               ${CMAKE_SOURCE_DIR}/core/close/close.c ${CMAKE_SOURCE_DIR}/core/close/close_member.c
 
               ${CMAKE_SOURCE_DIR}/core/payment/pay_engine.c ${CMAKE_SOURCE_DIR}/core/payment/pay_payee.c

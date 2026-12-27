@@ -1092,7 +1092,7 @@ Mitigations for the free pin, in order: (1) **nSequence = 1** on every tree tran
 
 Mitigations: the member's commitment is TRUC with a **member-keyed anchor** whose child is pre-signed at update time (CH-2), so nobody else can attach a child to it; a payout can be bumped from its own output (5.3), which only the member can spend; the strip names a held-back step.
 
-### 5.6 The pre-signed ladder (locked watcher only)
+### 5.6 The pre-signed ladder (locked watcher only): withdrawn
 
 **Withdrawn (SL2-A5e, 2026-12-08; decision S2-D18).** This section specified a pre-signed ladder of CPFP children for tree steps (rung 0 the anchor-only child, then 2 to 200 sat/vB, each spending a set-aside fee coin), and the same ladder for payouts under design 2. That is several pre-signed fee rates per transaction, which owner decision 3 (2026-12-03) forbids, and which the owner restated on 2026-12-07 with register row 193 ("No multiple pre-signed rates"; `docs/design-2026-12/EXIT-FEES.md` D1 and D2 rejected both ladders). Nothing builds it. What it was for is covered by row 193's principle: above R, whoever wants the coins out bumps through the P2A anchor with a live child (5.3), the host before E and the payee from its own payout from E. A locked watcher sends only the anchor-only child (5.2). The penalty ladders of CH-5 are a separate matter: the owner's question Q2 (`docs/SLICE-2-PLAN.md`; `channel.md` 10.3a).
 

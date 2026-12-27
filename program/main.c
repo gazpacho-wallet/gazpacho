@@ -33,6 +33,8 @@
 #include "api_close.h"
 #include "api_recover.h"
 #include "executor.h"
+#include "diag_prog.h"
+#include "diag_chain.h"
 #include "gzp.h"
 #include "sweep.h"
 #include "keys.h"
@@ -40,7 +42,10 @@
 #include "notify.h"
 #include "api.h"
 #include "pchain.h"
+#include "csrc.h"
 #include "store_unlock.h"
+#include "api_lobby.h"
+#include "disc.h"
 #include "lwatch.h"
 #include "pfile.h"
 #include "testping.h"
@@ -74,7 +79,96 @@ static void on_signal(int sig)
 
 static gzp_exec_t ex;          /* large: kept off the stack */
 static gzp_net_t net;
+static gzp_disc_t *disc; /* discovery (disc.h), both roles */
 static gzp_chain_t chain;
+/* The chain sources this run opens (D-chainwire-5): the command line's, or the settings store's. */
+static gz_source_spec chain_src[GZP_CHAIN_SERVERS];
+static size_t n_chain_src;
+static uint32_t chain_src_version;
+static int chain_src_accept_one;
+
+/* The sources: each given one parsed (its kind's form, chain_source.h), with its --chain-operator; none given: the
+ * settings store's (csrc.h), read only (the data folder is not locked yet: nothing is written). 0, or an exit
+ * status after saying why. */
+static int chain_sources(const gzp_options_t *o, gz_network network)
+{
+    char why[300];
+    int rc;
+    (void)network;
+    n_chain_src = 0;
+    if (o->n_chain_urls > GZP_CHAIN_SERVERS) {
+        fprintf(stderr, "gazpacho: from one to %d chain sources\n", GZP_CHAIN_SERVERS);
+        return GZP_EXIT_USAGE;
+    }
+    for (int i = 0; i < o->n_chain_urls; i++) {
+        gz_source_spec *s = &chain_src[i];
+        if (!gz_source_parse((gz_source_kind)o->chain_kinds[i], o->chain_urls[i], s, why, sizeof why)) {
+            /* the text is not repeated: a mistyped option could hold what should never be printed */
+            fprintf(stderr, "gazpacho: chain source %d (%s): %s\n", i + 1,
+                    gz_source_kind_name((gz_source_kind)o->chain_kinds[i]), why);
+            return GZP_EXIT_USAGE;
+        }
+        if (o->chain_operators[i]) {
+            if (s->operator_id[0] || !gz_operator_name_valid(o->chain_operators[i]) ||
+                strlen(o->chain_operators[i]) >= sizeof s->operator_id) {
+                fprintf(stderr, "gazpacho: --chain-operator %s: lowercase letters, digits, '.' and '-', once\n",
+                        o->chain_operators[i]);
+                return GZP_EXIT_USAGE;
+            }
+            snprintf(s->operator_id, sizeof s->operator_id, "%s", o->chain_operators[i]);
+        }
+        n_chain_src++;
+    }
+    if (n_chain_src) {
+        /* [DEVIATION] D-chainwire-4: one source on the command line stays allowed (tests, development); its limit
+         * is logged at the start and shown in the status. Two or more of one operator are not taken as accepted:
+         * they never reach a quorum and the start refuses them (tests/program/chain_watch.py 7) */
+        chain_src_accept_one = n_chain_src == 1;
+        return 0;
+    }
+    rc = gzp_csrc_load(o->data_dir, o->network, chain_src, &n_chain_src, &chain_src_accept_one, &chain_src_version,
+                       why, sizeof why);
+    if (rc == 1) {
+        fprintf(stderr, "gazpacho: give a chain source (--chain-url, an Esplora server for %s; --chain-electrum; "
+                        "--chain-node) or --no-chain; none is saved in the settings\n", o->network);
+        return GZP_EXIT_USAGE;
+    }
+    if (rc != 0) {
+        fprintf(stderr, "gazpacho: the saved chain sources: %s\n", why);
+        return GZP_EXIT_DATA;
+    }
+    if (gzp_chain_operators(chain_src, n_chain_src) == 1 && !chain_src_accept_one) {
+        /* every source from the settings has the operator `you` (20.3): one operator, its limit accepted or not used */
+        fprintf(stderr, "gazpacho: the saved chain sources are one operator's and the limit of one source was not "
+                        "accepted\n");
+        return GZP_EXIT_DATA;
+    }
+    gzp_log("chain-sources from=settings count=%zu version=%u", n_chain_src, chain_src_version);
+    return 0;
+}
+
+/* The wallet scan's source (csrc.h, gzp_csrc_scan_source) in the sources this run opened. */
+static const gz_source_spec *scan_source(void)
+{
+    return gzp_csrc_scan_source(chain_src, n_chain_src);
+}
+
+/* The folders an own node's credential file may be in (H2): --bitcoind-datadir, ~/.bitcoin, the wallet's
+ * chain-credentials folder. */
+static char cred_home[GZP_PATH_MAX], cred_own[GZP_PATH_MAX];
+static const char *cred_roots[3];
+static size_t n_cred_roots;
+static void credential_roots(const gzp_options_t *o)
+{
+    const char *home = getenv("HOME");
+    n_cred_roots = 0;
+    if (o->bitcoind_datadir) cred_roots[n_cred_roots++] = o->bitcoind_datadir;
+    if (home && home[0] == '/' && (size_t)snprintf(cred_home, sizeof cred_home, "%s/.bitcoin", home) < sizeof cred_home)
+        cred_roots[n_cred_roots++] = cred_home;
+    if (o->data_dir && (size_t)snprintf(cred_own, sizeof cred_own, "%s/chain-credentials", o->data_dir) < sizeof cred_own)
+        cred_roots[n_cred_roots++] = cred_own;
+}
+
 #ifdef GZP_TEST_BUILD
 #define DUMPING (opt.test_dump_journal)
 #else
@@ -95,6 +189,14 @@ static int receive_mark_save(void *ctx, uint32_t mark) { return gzp_wallet_recei
 static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
 static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h); a test member's payout port */
 
+/* After a swap of chain sources: the wallet scan moves to the new set's source (rev415b M-1). */
+static gz_network run_network;
+static void scan_follows_swap(void *ctx, const gz_source_spec *src, size_t n)
+{
+    (void)ctx;
+    (void)gzp_wport_scan_move(&wport, gzp_csrc_scan_source(src, n), run_network);
+}
+
 #ifdef GZP_TEST_BUILD
 /* A member's payout wallet port (B9-1; exit.md 3.4, "one allocator"; d2-open.md 3.1 M-a), opened at its first
  * payout take, on the node's thread, never before: an INTERIM member and a release build open no wallet port and
@@ -104,7 +206,8 @@ static struct {
     const secp256k1_context *secp;
     gzw_network wnet;
     uint32_t burial;
-    const char *url;   /* the chain server the scan reads; NULL with no chain (the receive chain invented) */
+    const gz_source_spec *src;   /* the chain source the scan reads; NULL with no chain (the receive chain invented) */
+    gz_network net;
     int state;         /* 0 not opened yet, 1 open, -1 refused */
 } pw;
 static gzp_wport_t *payout_wport_get(void *ctx)
@@ -121,7 +224,8 @@ static gzp_wport_t *payout_wport_get(void *ctx)
             gzp_log("member-payout-wallet unavailable why=receive-mark");
             return NULL;
         }
-        if (pw.url) gzp_wport_scan_start(&wport, pw.url, 20);
+        gzp_wport_set_source_opts(&wport, &chain.opts);
+        if (pw.src) gzp_wport_scan_start_source(&wport, pw.src, pw.net, 20);
         else gzp_wport_invent_receive(&wport);
         gzp_log("member-payout-wallet opened");
         pw.state = 1;
@@ -341,9 +445,12 @@ static int transport_key(const gzp_options_t *o, uint8_t priv[32])
 }
 
 #ifdef GZP_TEST_BUILD
+/* The wall clock the test steps read: the wallet's injected one under
+ * --test-manual-clock, otherwise the real one. */
 static int64_t wall_ms(void)
 {
     struct timespec ts;
+    if (wallet && gzp_wallet_test_clock(wallet) > 0) return gzp_wallet_test_clock(wallet);
     clock_gettime(CLOCK_REALTIME, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
@@ -360,6 +467,10 @@ static void wait_gate(void)
         memset(&g, 0, sizeof g);
         gzp_wallet_attempts(wallet, wall_ms(), &g);
         if (g.status != GZP_UNLOCK_BUSY) return;
+        if (gzp_wallet_test_clock(wallet) > 0) { /* the injected clock: moved, not waited for */
+            gzp_wallet_test_clock_set(wallet, gzp_wallet_test_clock(wallet) + (int64_t)g.retry_after_s * 1000 + 50);
+            continue;
+        }
         struct timespec d = {(time_t)g.retry_after_s, 50000000L};
         nanosleep(&d, NULL);
     }
@@ -392,6 +503,7 @@ static void reveal_check(const gzp_options_t *o)
     }
     n = (size_t)r;
     if (n && pw[n - 1] == 10) n--;
+    GZP_SECRET("passphrase", pw, n);
     memset(&job, 0, sizeof job);
     job.op = GZP_UNLOCK_OP_REVEAL;
     job.passphrase = pw;
@@ -450,6 +562,7 @@ static void check_forged(const gzp_options_t *o)
         size_t n = r > 0 ? (size_t)r : 0;
         if (fd >= 0) close(fd);
         if (n && pw[n - 1] == 10) n--;
+        GZP_SECRET("passphrase", pw, n);
         memset(&job, 0, sizeof job);
         job.op = GZP_UNLOCK_OP_CHECK;
         job.passphrase = pw;
@@ -483,10 +596,15 @@ static void check_forged(const gzp_options_t *o)
 #endif
 
 #ifdef GZP_TEST_BUILD
+/* n ms later: on the injected clock (--test-manual-clock) it is moved by n,
+ * so a round's timing is exactly the one asked for, however loaded the
+ * server; otherwise a real sleep. */
 static void sleep_ms(int64_t n)
 {
     struct timespec d = {(time_t)(n / 1000), (long)(n % 1000) * 1000000L};
-    if (n > 0) nanosleep(&d, NULL);
+    if (n <= 0) return;
+    if (gzp_wallet_test_clock(wallet) > 0) gzp_wallet_test_clock_set(wallet, gzp_wallet_test_clock(wallet) + n);
+    else nanosleep(&d, NULL);
 }
 
 /* --test-delay-boundary (storage 12.3, found in PR 262): a wrong CHECK begun
@@ -672,6 +790,19 @@ static void seed_check(int unlocked)
 }
 #endif
 
+
+/* The diagnostic mode's time limit while the wallet waits locked: checked
+ * now, and again within 60 s while a timed on runs (diagnostics 3.1). */
+static void locked_diag_tick(int *timeout)
+{
+    uint64_t now = gzp_mono_ms();
+    gzpd_program_tick(now, gzp_wall_ms());
+    if (gzpd_program_timed()) {
+        int w = gzpd_program_timed_wait(now);
+        if (*timeout < 0 || w < *timeout) *timeout = w;
+    }
+}
+
 static int wait_unlocked(const gzp_options_t *o)
 {
     gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
@@ -695,6 +826,7 @@ static int wait_unlocked(const gzp_options_t *o)
         }
         n = (size_t)r;
         if (n && pw[n - 1] == 10) n--;
+        GZP_SECRET("passphrase", pw, n);
         memset(&job, 0, sizeof job);
         job.op = gzp_wallet_state(wallet) == GZP_WALLET_NONE ? GZP_UNLOCK_OP_CREATE : GZP_UNLOCK_OP_UNLOCK;
         job.passphrase = pw;
@@ -729,6 +861,16 @@ static int wait_unlocked(const gzp_options_t *o)
             (void)run_job(&job);
         }
         gz_sc_sfree(pw);
+#ifdef GZP_TEST_BUILD
+        if (job.words[0][0]) { /* the words of a set-up: one line, space-separated (8.3) */
+            char all[GZP_UNLOCK_WORDS * (GZP_UNLOCK_WORD_MAX + 1) + 1];
+            size_t at = 0;
+            for (int i = 0; i < GZP_UNLOCK_WORDS && job.words[i][0]; i++)
+                at += (size_t)snprintf(all + at, sizeof all - at, "%s%s", i ? " " : "", job.words[i]);
+            GZP_SECRET_STR("words", all);
+            OPENSSL_cleanse(all, sizeof all);
+        }
+#endif
         OPENSSL_cleanse(job.words, sizeof job.words);
         gzp_log("unlock op=%s status=%s wrong_in_row=%u attempts_left=%u retry_after_s=%u reason=%s",
                 job.op == GZP_UNLOCK_OP_CREATE              ? "create"
@@ -740,11 +882,17 @@ static int wait_unlocked(const gzp_options_t *o)
         locked_watch_end();
         if (job.result.status != GZP_UNLOCK_OK) return GZP_EXIT_LOCKED_OUT;
         gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
+        if (api.srv) gz_api_unlocked(api.srv); /* the socket token, as at any unlock (storage 12.2) */
         if (o->test_reveal_check) reveal_check(o);
         if (o->test_seed_check) seed_check(1);
         if (o->test_delay_boundary) {
+            /* --test-manual-clock: both run on the injected clock, started at
+             * the real one (the attempts file holds real seconds) and moved
+             * only by them, so no round is spoilt by a loaded server. */
+            if (o->test_manual_clock) gzp_wallet_test_clock_set(wallet, wall_ms());
             delay_boundary();
             delay_rearm();
+            gzp_wallet_test_clock_set(wallet, 0);
         }
         if (o->test_check_forged) {
             /* review A's L3: right after check_forged's last wrong CHECK, begin
@@ -763,6 +911,7 @@ static int wait_unlocked(const gzp_options_t *o)
                 size_t n = r > 0 ? (size_t)r : 0;
                 if (fd >= 0) close(fd);
                 if (n && pw[n - 1] == 10) n--;
+                GZP_SECRET("passphrase", pw, n);
                 nanosleep(&d1, NULL);
                 wait_gate();
                 memset(&bj, 0, sizeof bj);
@@ -840,6 +989,7 @@ static int wait_unlocked(const gzp_options_t *o)
             fds[0].revents = 0;
             n = gzp_api_pollfds(&api, fds + 1, cap - 1 - 2, &t);
             m = gzp_lwatch_pollfds(&lwatch, fds + 1 + n, 2, &t);
+            locked_diag_tick(&t); /* the time limit holds while locked too (diagnostics 3.1) */
             if (poll(fds, (nfds_t)(1 + n + m), t) < 0 && errno != EINTR) break;
             if (fds[0].revents) break;
             gzp_api_dispatch(&api, fds + 1, n);
@@ -857,6 +1007,7 @@ static int wait_unlocked(const gzp_options_t *o)
         pf[0].events = POLLIN;
         pf[0].revents = 0;
         m = gzp_lwatch_pollfds(&lwatch, pf + 1, 2, &t);
+        locked_diag_tick(&t); /* the time limit holds while locked too (diagnostics 3.1) */
         if (poll(pf, (nfds_t)(1 + m), t) < 0 && errno != EINTR) break;
         if (pf[0].revents) break;
         gzp_lwatch_dispatch(&lwatch, pf + 1, m);
@@ -912,7 +1063,19 @@ int main(int argc, char **argv)
         gzp_usage();
         return 0;
     }
+    if (argc >= 2 && !strcmp(argv[1], "diag"))
+        return gzp_diag_cli(argc, argv); /* the command line of diagnostics 3.3: a client of the local socket */
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        /* diagnostics.md 3.2: the build default is said here; never on
+         * mainnet whatever it is (gzp_diag_default_on). */
+        printf("gazpacho 0.1.0 diagnostics_default=%s\n", gzp_diag_build_default() ? "on" : "off");
+        return 0;
+    }
     if ((rc = gzp_options_parse(&opt, argc, argv)) != 0) return rc;
+#ifdef GZP_TEST_BUILD
+    gzp_secrets_open(opt.test_secrets_fd); /* checked a pipe on regtest by the parse (8.3) */
+    gzp_secrets_leak(opt.test_diag_leak);  /* only with the pipe, so regtest only (8.3's planted leak) */
+#endif
     gzp_log_set_name(opt.name);
 #ifdef GZP_TEST_BUILD
     {
@@ -972,10 +1135,24 @@ int main(int argc, char **argv)
         lim.watches = (uint32_t)opt.test_chain_watches;
         lim.backlog = (size_t)opt.test_chain_backlog;
 #endif
-        if ((rc = gzp_chain_open(&chain, (const char *const *)opt.chain_urls,
-                                 (const char *const *)opt.chain_operators, (size_t)opt.n_chain_urls, network,
-                                 opt.chain_poll_ms, &lim)) != 0)
+        gzp_chain_opts_t copts;
+        memset(&copts, 0, sizeof copts);
+#ifdef GZP_TEST_BUILD
+        copts.monitor_ms = (uint32_t)opt.test_chain_monitor_ms;
+#endif
+        credential_roots(&opt);
+        copts.cred_roots = cred_roots;
+        copts.n_cred_roots = n_cred_roots;
+        if ((rc = chain_sources(&opt, network)) != 0) return rc;
+        copts.accept_one = chain_src_accept_one;
+        if ((rc = gzp_chain_open_sources(&chain, chain_src, n_chain_src, network, opt.chain_poll_ms, &lim,
+                                         &copts)) != 0)
             return rc;
+        gzp_csrc_set_meta(&chain, chain_src_version, chain_src_accept_one, opt.n_chain_urls == 0);
+        chain.on_swap = scan_follows_swap;
+        run_network = network;
+        if (gzp_chain_operators(chain_src, n_chain_src) == 1)
+            gzp_log("chain-one-source accepted=%d limit=\"%s\"", chain_src_accept_one, GZP_ONE_SOURCE_LIMIT);
     }
 
 #ifdef GZP_TEST_BUILD
@@ -989,6 +1166,27 @@ int main(int argc, char **argv)
         return rc;
     }
     have_dir = 1;
+    /* The diagnostic trace (spec/diagnostics.md 3): its mode is decided now,
+     * the writer started if on; it never stops the program. Not for the
+     * read-only dumps. */
+#ifdef GZP_TEST_BUILD
+    if (opt.test_diag_limit_ms) gzpd_test_limit_ms((uint64_t)opt.test_diag_limit_ms);
+#endif
+    if (!opt.test_dump_journal && !opt.test_diag_dump)
+        (void)gzpd_program_start(opt.diagnostics, opt.network, dir.dir, chain_hash, opt.role, gzp_wall_ms(),
+                                 gzp_mono_ms());
+    {
+        /* The chain open's requests, made before the writer could start. */
+        uint64_t lost = gzpc_early_end();
+        if (lost) gzp_log("diag chain-open requests-not-kept=%llu", (unsigned long long)lost);
+        /* The tip the chain open read, the first chain.tip. */
+        if (chain.active && chain.have_tip) gzpc_tip(chain.tip.height, chain.tip.hash, GZ_CHAIN_OK);
+        /* The export manifest's settings summary (12.3): counts and modes only. */
+        gzpd_program_settings(chain.active ? n_chain_src : 0, !opt.no_interface);
+    }
+#ifdef GZP_TEST_BUILD
+    if (opt.test_diag_plant && !opt.test_dump_journal && !opt.test_diag_dump) gzpd_test_plant();
+#endif
 
     /* The folder lock is held; come up locked (storage 8.1). Nothing of the
      * journal is read, and nothing listens or connects, before the unlock. */
@@ -1043,6 +1241,11 @@ int main(int argc, char **argv)
 #ifdef GZP_TEST_BUILD
     if (opt.test_dump_journal) {
         rc = dump_journal(&dir, &opt);
+        goto out;
+    }
+    if (opt.test_diag_dump) {
+        gz_sc_unlocked_t *u = gzp_wallet_sc_unlocked(wallet);
+        rc = u && gzpd_test_dump(u->vault, dir.dir) == 0 ? 0 : GZP_EXIT_DATA;
         goto out;
     }
     if (opt.test_append_batch) {
@@ -1149,7 +1352,8 @@ int main(int argc, char **argv)
             wport.mempool_min = gzp_chain_mempool_min;
             wport.mempool_ctx = &chain;
         }
-        if (chain.active) gzp_wport_scan_start(&wport, opt.chain_urls[0], 20);
+        gzp_wport_set_source_opts(&wport, &chain.opts);
+        if (chain.active) gzp_wport_scan_start_source(&wport, scan_source(), network, 20);
 #ifdef GZP_TEST_BUILD
         else gzp_wport_invent(&wport);
 #endif
@@ -1163,7 +1367,8 @@ int main(int argc, char **argv)
         pw.secp = secp;
         pw.wnet = wnet;
         pw.burial = ex.funding_burial;
-        pw.url = chain.active ? opt.chain_urls[0] : NULL;
+        pw.src = chain.active ? scan_source() : NULL;
+        pw.net = network;
         ex.payout_wport_get = payout_wport_get;
         ex.payout_wport_ctx = &pw;
     }
@@ -1196,6 +1401,9 @@ int main(int argc, char **argv)
     lim.max_per_address = opt.max_per_address;
     lim.max_queue = opt.max_queue;
     lim.max_conns = (unsigned)opt.test_max_conns;
+#ifdef GZP_TEST_BUILD
+    lim.frame_log = opt.test_frame_log;
+#endif
     rnd.fill = net_random;
     rnd.ctx = NULL;
     memset(&nev, 0, sizeof nev); /* the executor sets the events */
@@ -1222,6 +1430,27 @@ int main(int argc, char **argv)
             /* A member's process key is never on the wire: not shown (crypto review of #53, L1). */
             gzp_log("member transport-key=process host-peer=%016llx", (unsigned long long)gzp_peer_id(opt.connect_key));
     }
+
+    /* Discovery (disc.h): bit 449 in our init and kinds 129 to 135, both
+     * roles; the hosts a member polls. */
+    disc = gzp_disc_new(opt.role == GZP_ROLE_HOST, &net, chain.active ? &chain : NULL, net.pub);
+    if (!disc) {
+        fprintf(stderr, "gazpacho: discovery could not start\n");
+        rc = GZP_EXIT_DATA;
+        goto out;
+    }
+    for (i = 0; i < opt.n_disc_hosts; i++) {
+        uint8_t dk[33];
+        char da[80];
+        if (!gzp_api_parse_host(opt.disc_hosts[i], dk, da, sizeof da) ||
+            gzp_disc_add_host(disc, dk, da, opt.disc_chosen[i], 1) != 0) {
+            fprintf(stderr, "gazpacho: --disc-host %s: not a host key and address\n", opt.disc_hosts[i]);
+            rc = GZP_EXIT_USAGE;
+            goto out;
+        }
+    }
+    ex.disc = disc;
+    api.disc = disc;
 
     if (opt.role == GZP_ROLE_HOST) api.wport = &wport;   /* status.coins (local-api.md 11.2); the API is open from before the unlock (#54, B3) */
 
@@ -1417,6 +1646,8 @@ out:
     gzp_chain_close(&chain); /* the worker joined: no event after this */
     chain_open = 0;
     if (stopped) gzp_log("shutdown chain-closed api=%d chain=%d", have_api, chain_open);
+    gzp_disc_free(disc);
+    disc = NULL;
     if (have_net) gzp_net_free(&net);
     if (stopped) gzp_log("shutdown connections-closed transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);
@@ -1428,6 +1659,7 @@ out:
                          ex.store_open, dir.lock_fd >= 0);
     gzp_wport_close(&wport);
     if (secp) secp256k1_context_destroy(secp);
+    gzpd_program_stop(rc == GZP_EXIT_STORAGE ? 2 : rc ? 1 : 0, gzp_mono_ms());
     if (have_dir) gzp_datadir_close(&dir);
     if (stopped) gzp_log("shutdown lock-released transport=%d storage=%d lock=%d", net.peers != NULL,
                          ex.store_open, dir.lock_fd >= 0);

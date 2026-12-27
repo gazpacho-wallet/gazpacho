@@ -101,14 +101,12 @@ def main():
         print(out[-3000:])
         return 2
     results = []
-    expected = mutant_lists.expected_no_build(os.path.join(SRC, LIST))
 
-    def save(echo=True):
+    def save():
         with open(os.path.join(WORK, "results.txt"), "w") as f:
             for n, r in results:
                 f.write("%s\t%s\n" % (n, r))
-        if echo:
-            print(results[-1][0], results[-1][1], flush=True)
+        print(results[-1][0], results[-1][1], flush=True)
 
     for name, path, old, new, nth, tests in mutants:
         target = os.path.join(src, path)
@@ -121,10 +119,9 @@ def main():
         open(target, "w").write(mutated)
         try:
             code, out = run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
-            if code:   # did not compile or link: never a kill (not_built prints the line)
-                kind = mutant_lists.not_built(name, out, expected)
-                results.append((name, kind if kind != "expected" else "expected not to compile"))
-                save(echo=False)
+            if code:
+                results.append((name, "does-not-compile"))
+                save()
                 continue
             code, out = run(["nice", "-n", "15", "ctest", "-j2", "-R", tests, "-LE", "slow", "--timeout", "900",
                              "--stop-on-failure"], bld, 7200)
@@ -143,10 +140,8 @@ def main():
         save()
     run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
     surv = [n for n, r in results if r == "SURVIVED" and n not in triaged]
-    bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r in ("not compiled", "not linked")]
+    bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r == "does-not-compile"]
     print("%d mutants, %d survived: %s" % (len(results), len(surv), " ".join(surv)))
-    print(mutant_lists.not_built_counts([r for _, r in results if r in ("not compiled", "not linked")] +
-                                        ["expected" for _, r in results if r == "expected not to compile"]))
     if bad:
         print("%d did not apply or compile: %s" % (len(bad), " ".join(bad)))
         return 1

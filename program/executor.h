@@ -32,6 +32,7 @@
 #include "pchain.h"
 #include "store.h"
 #include "testping.h"
+#include "diag_exec.h"
 
 #define GZP_RUN_STOP    0
 #define GZP_RUN_RESTART 1
@@ -66,6 +67,7 @@ typedef struct {
     gzp_chain_t *chain;
     gzp_notify_sink_t notify;
     gzp_api_t *api;              /* the local API server (P5); outlives incarnations */
+    struct gzp_disc *disc;       /* discovery (disc.h), or NULL; outlives incarnations */
     gzp_testping_t *tp;
     int stop_fd;                 /* read end of the self-pipe the signal handler writes */
     volatile sig_atomic_t *stop;
@@ -112,6 +114,9 @@ typedef struct {
     uint64_t delivered;      /* events given to the node (tests: --test-node-error-at) */
     int number;              /* 1 for the first incarnation of this process */
     uint64_t saves;          /* batches made durable this incarnation (tests: --test-crash-after-save) */
+#ifdef GZP_TEST_BUILD
+    uint64_t ov_steps, ov_step_ns, ov_saves, ov_save_ns; /* DG-T6: steps and appends, timed with their hooks */
+#endif
     uint64_t confirms;       /* confirmations taken this incarnation (tests: --test-crash-before-confirm) */
     char in[GZP_STDIN_MAX];  /* tests: --test-commands, a partial line from standard input */
     size_t in_len;
@@ -122,6 +127,7 @@ typedef struct {
      * (local-api.md 14.3). The key routing follows it (AT_JOIN: scoped only;
      * docs/notes/view-objects.md section 6). -1 before the walk. */
     int member_signing;
+    gzpd_exec_t dg;          /* the diagnostic trace at this boundary (diag_exec.h) */
 } gzp_exec_t;
 
 int gzp_exec_incarnation(gzp_exec_t *ex, int number);

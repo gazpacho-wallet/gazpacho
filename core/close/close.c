@@ -3,6 +3,7 @@
  * Built on tentative owner decisions (2026-12-07); to be compared with the
  * owner's final answers. */
 #include "gazpacho/close.h"
+#include "gazpacho/autospend.h"
 
 #include "gazpacho/round_msg.h"
 
@@ -438,6 +439,7 @@ uint16_t gz_close_ready(const gz_close_member_t *m)
     if (!m) return GZ_CLOSE_A_RESTORED;
     if (!m->epoch_current) return GZ_CLOSE_A_RESTORED;                         /* C12: no current-epoch key */   /* RULE-CLOSE:READY_RESTORED */
     if (m->gate_failed_with_balance) return GZ_CLOSE_A_GATE_FAILED;           /* B-L1: it leaves alone */   /* RULE-CLOSE:READY_GATE_FAILED */
+    if (m->recorded_balance != 0) return GZ_CLOSE_A_BALANCE_HELD;             /* the gate before balances */   /* RULE-CLOSE:READY_BALANCE_HELD */
     if (!m->live || !m->profile_ok) return GZ_CLOSE_A_CHAIN;
     if (!m->have_tip || m->tip >= m->end_height) return GZ_CLOSE_A_LATE;   /* RULE-CLOSE:READY_LATE */
     if (!m->funding_buried_unspent || m->foreign_spend_seen || m->tree_tx_seen) return GZ_CLOSE_A_CHAIN;
@@ -455,7 +457,16 @@ uint16_t gz_close_member_check(const gz_close_member_t *m, const gz_close_propos
     gz_cc_t dummy;
     if (!cc) cc = &dummy;
 #define FAIL(c, r) do { *cc = (c); return (r); } while (0)
+    /* spec/safety-rule.md 3b and 3b.1 (reviews a M1, b M-1): the close the member signs here is held by the host,
+     * which can broadcast it without the member (AX-21); the member signs it only while the register admits that
+     * family, before anything is checked or built */
+    GZ_AX_LABEL(HELD_CLOSE);
+    if (gz_ax_admit(GZ_AX_HELD_CLOSE) != GZ_AX_OK) FAIL(GZ_CCL_AX, GZ_CLOSE_R_INVALID);
     if (!m || !q || !q->p || !built || !q->check_id) FAIL(GZ_CCL_2, GZ_CLOSE_R_INVALID);
+    /* The fail-closed gate before balances (audit of #382, M-3; [MILESTONE-ONLY] MT-26, see recorded_balance):
+     * a member whose node records any balance signs no close while b and the quiet state are constants; before
+     * any other content check, so that no reading of the proposal can make it pass */
+    if (m->recorded_balance != 0) FAIL(GZ_CCL_BALANCE, GZ_CLOSE_R_SHAPE);                                /* RULE-CLOSE:CCL_BALANCE_HELD */
     const gz_tree_proposal_t *p = q->p;
     size_t n_members = m->n_participants ? m->n_participants - 1 : 0;
     /* CCL-1 */

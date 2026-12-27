@@ -13,6 +13,7 @@
 #include <openssl/sha.h>
 
 #include "fake_backend.h"
+#include "fake_chain.h"
 #include "gazpacho/api_exit.h"
 
 #define LOBBY_ID "lob_7k2q"
@@ -2637,23 +2638,74 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_end_obj(w);
         break;
     }
-    case GZ_API_C_CONNECTIONS_GET:
+    case GZ_API_C_DIAG_EXPORT:
+        /* the fake keeps no trace */
+        gz_api_err_set(err, "diagnostics_empty", NULL, NULL);
+        return 409;
+    case GZ_API_C_DIAG_EXPORT_GET:
+    case GZ_API_C_DIAG_CHAIN:
+        gz_api_err_set(err, "not_found", NULL, NULL);
+        return 404;
+    case GZ_API_C_DIAG_ERASE:
         gz_jw_obj(w);
-        gz_jw_kint(w, "version", 3);
-        gz_jw_kraw(w, "chain", "{\"mode\":\"public\",\"servers\":["
-                               "{\"id\":\"s1\",\"name\":\"signet-a.example\",\"operator\":\"Operator A\",\"protocol\":\"http\","
-                               "\"state\":\"ok\",\"height\":330437,\"checked_at\":1794434280},"
-                               "{\"id\":\"s2\",\"name\":\"signet-b.example\",\"operator\":\"Operator B\",\"protocol\":\"http\","
-                               "\"state\":\"ok\",\"height\":330437,\"checked_at\":1794434280}],"
-                               "\"own_server\":null,\"own_node\":null}");
-        gz_jw_kraw(w, "listings", "{\"nostr\":{\"on\":false},\"relays\":[]}");
-        gz_jw_key(w, "hosts");
-        gz_jw_arr(w);
-        if (f->query_no) gz_jw_raw(w, "{\"key\":\"" HOST_KEY "\",\"address\":\"tomato.example:9735\",\"source\":\"added\"}");
-        gz_jw_end_arr(w);
-        gz_jw_kraw(w, "privacy", "{\"route\":\"direct\"}");
+        gz_jw_kint(w, "segments_deleted", 0);
+        gz_jw_kint(w, "bytes_freed", 0);
         gz_jw_end_obj(w);
         break;
+    case GZ_API_C_DIAG_ENTRIES:
+        /* the fake keeps no trace */
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "level", "redacted");
+        gz_jw_kraw(w, "entries", "[]");
+        gz_jw_knull(w, "next_cursor");
+        gz_jw_kint(w, "entries_invalid", 0);
+        gz_jw_kint(w, "segments_unreadable", 0);
+        gz_jw_end_obj(w);
+        break;
+    case GZ_API_C_DIAG_SETTINGS_GET:
+    case GZ_API_C_DIAG_SETTINGS_PATCH: {
+        /* 20.5: the fake keeps the mode only; until restart, never timed. */
+        static int diag_on;
+        if (c->id == GZ_API_C_DIAG_SETTINGS_PATCH) {
+            const gz_json *m = c->body ? gz_json_get(c->body, "mode") : NULL;
+            const char *mv = m && m->type == GZ_JSON_STR ? m->s : NULL;
+            if (mv && strcmp(mv, "off") && strcmp(mv, "until_restart") && strcmp(mv, "1h") && strcmp(mv, "24h")) {
+                gz_api_err_set(err, "bad_value", "/mode", NULL);
+                return 400;
+            }
+            if (mv) diag_on = strcmp(mv, "off") != 0;
+        }
+        gz_jw_obj(w);
+        gz_jw_kint(w, "version", 1);
+        gz_jw_kbool(w, "on", diag_on);
+        if (diag_on) gz_jw_kstr(w, "source", "person");
+        else gz_jw_knull(w, "source");
+        gz_jw_knull(w, "until");
+        gz_jw_kstr(w, "build_default", "off");
+        gz_jw_kstr(w, "state", diag_on ? "writing" : "off");
+        gz_jw_kint(w, "cap_bytes", 524288000);
+        gz_jw_kint(w, "keep_days", 30);
+        gz_jw_kint(w, "used_bytes", 0);
+        gz_jw_knull(w, "oldest_at");
+        gz_jw_kint(w, "dropped_this_run", 0);
+        gz_jw_end_obj(w);
+        break;
+    }
+    case GZ_API_C_CONNECTIONS_GET:
+    case GZ_API_C_CONNECTIONS_PATCH:
+    case GZ_API_C_CHAIN_KEY_CONFIRM:
+    case GZ_API_C_CHAIN_ACCEPT_ONE:
+    case GZ_API_C_CHAIN_SWAP_NOW: {
+        /* the chain sources (fake_chain.c, local-api.md 20.3.1); every change kind A */
+        const char *hosts = f->query_no ? "[{\"key\":\"" HOST_KEY "\",\"address\":\"tomato.example:9735\",\"source\":\"added\"}]" : "[]";
+        int chk = c->phase == GZ_API_PHASE_CHECK;
+        if (c->id == GZ_API_C_CONNECTIONS_GET) gz_fake_connections_get(w, hosts);
+        else if (c->id == GZ_API_C_CONNECTIONS_PATCH) status = gz_fake_connections_patch(c->body, w, err, hosts, chk);
+        else if (c->id == GZ_API_C_CHAIN_KEY_CONFIRM) status = gz_fake_chain_key(c->body, w, err, hosts, chk);
+        else if (c->id == GZ_API_C_CHAIN_ACCEPT_ONE) status = gz_fake_chain_accept(c->body, w, err, hosts, chk);
+        else status = gz_fake_chain_swap_now(c->body, w, err, hosts, chk);
+        break;
+    }
     case GZ_API_C_LOBBIES: {
         int only_fits = 0;
         for (i = 0; i < c->nquery; i++)
@@ -3714,5 +3766,5 @@ static int status(void *be, gz_api_status_facts *s)
 }
 
 const gz_api_backend gz_fake_backend = {
-    "0.1.0-fake", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, NULL,
+    "0.1.0-fake", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, NULL, NULL,
 };

@@ -7,7 +7,8 @@ Each line of tools/mutants-s5s6.txt is one small fault in the new code:
 newline). Each mutant is applied to a scratch copy of SOURCE-DIR, built in a
 scratch build tree (configured like BUILD-DIR), and the tests that cover the
 new code run: the sealed journal fuzzer, the start counter fuzzer, the
-journal and storage tests, and the program's storage tests. A mutant that no
+journal and storage tests (the sealed open with its side files among them),
+and the program's storage tests (the journal store's failed sync among them). A mutant that no
 test notices survived; one that does not compile is reported apart. A
 survivor the list triages as harmless ("# harmless NAME: why",
 tools/mutant_lists.py) is reported as TRIAGED and left out of the survivors
@@ -26,8 +27,8 @@ import mutant_lists  # noqa: E402
 
 SRC, BUILD, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
 ONLY = set(sys.argv[4:])
-TESTS = ("journal_fuzz_sealed|storage_fuzz_sc_counter|^journal$|^journal_restore$|storage_files|"
-         "program_unlock|program_storage_damage|program_journal_restore")
+TESTS = ("journal_fuzz_sealed|storage_fuzz_sc_counter|^journal$|^journal_restore$|^journal_sealed$|storage_files|"
+         "program_unlock|program_storage_damage|program_journal_restore|^program_storage_failure$")
 # A wider set for a rerun of the survivors (program_journal_kill, minutes per
 # mutant), e.g. GZP_MUT_TESTS="$DEFAULT|^program_journal_kill$".
 TESTS = os.environ.get("GZP_MUT_TESTS", TESTS)
@@ -59,7 +60,9 @@ def load(src):
 
 def main():
     mutants = [m for m in load(SRC) if not ONLY or m[0] in ONLY]
-    triaged = mutant_lists.harmless(os.path.join(SRC, "tools/mutants-s5s6.txt"))
+    # Guarded triage (tools/mutant_lists.py, GUARDED): a reason and a row of the guarded allow list, or REFUSED.
+    triaged = mutant_lists.honoured("s5s6", SRC, mutant_lists.harmless(os.path.join(SRC, "tools/mutants-s5s6.txt")),
+                                    {m[0]: mutant_lists.identity(m[1], m[2], m[3]) for m in load(SRC)})
     os.makedirs(WORK, exist_ok=True)
     src = os.path.join(WORK, "src")
     bld = os.path.join(WORK, "build")
@@ -82,14 +85,12 @@ def main():
             print(out[-3000:])
             return 2
     results = []
-    expected = mutant_lists.expected_no_build(os.path.join(SRC, "tools/mutants-s5s6.txt"))
 
-    def save(echo=True):
+    def save():
         with open(os.path.join(WORK, "results.txt"), "w") as f:
             for n, r in results:
                 f.write("%s\t%s\n" % (n, r))
-        if echo:
-            print(results[-1][0], results[-1][1], flush=True)
+        print(results[-1][0], results[-1][1], flush=True)
 
     for name, path, old, new in mutants:
         target = os.path.join(src, path)
@@ -101,10 +102,9 @@ def main():
         open(target, "w").write(text.replace(old, new))
         try:
             code, out = run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
-            if code:   # did not compile or link: never a kill (not_built prints the line)
-                kind = mutant_lists.not_built(name, out, expected)
-                results.append((name, kind if kind != "expected" else "expected not to compile"))
-                save(echo=False)
+            if code:
+                results.append((name, "does-not-compile"))
+                save()
                 continue
             code, out = run(["nice", "-n", "15", "ctest", "-j2", "-R", TESTS, "--timeout", "900",
                              "--stop-on-failure"], bld, 7200)
@@ -120,16 +120,14 @@ def main():
     # Back to the unmutated build.
     run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
     surv = [n for n, r in results if r == "SURVIVED"]
-    bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r in ("not compiled", "not linked")]
+    bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r == "does-not-compile"]
     dead = [n for n, r in results if r.startswith("killed by")]
-    surv, orphans = mutant_lists.triage_report([m[0] for m in load(SRC)], dead, surv, triaged, not ONLY)
+    surv, orphans = mutant_lists.triage_report([m[0] for m in load(SRC)], dead, surv, triaged, not ONLY, "s5s6")
     for n, r in results:
         if r == "SURVIVED" and n in triaged:
             print("TRIAGED %s harmless: %s" % (n, triaged[n]))
     # The survivors line names the untriaged survivors only (tools/deep-checks.py reads it).
     print("%d mutants, %d survived: %s" % (len(results), len(surv), " ".join(surv)))
-    print(mutant_lists.not_built_counts([r for _, r in results if r in ("not compiled", "not linked")] +
-                                        ["expected" for _, r in results if r == "expected not to compile"]))
     if orphans:
         return 1
     if bad:

@@ -127,7 +127,10 @@ void gzp_lwatch_stop(gzp_lwatch_t *w);
 
 /* The penalty-file entry an S3 record of the channel part carries (area
  * 0x0005, the member's), into *e: 1, 0 when the record holds none, -1 when
- * it does not read. */
+ * it does not read, -2 when its field 11 names an automatic family other
+ * than the penalties, AX-1, or the register compiled in does not admit AX-1
+ * (spec/safety-rule.md 3b: never acted on; the locked watcher counts it
+ * missed with reason "family"). */
 int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e);
 
 /* At unlock: every claim of the watcher's log is read and reported

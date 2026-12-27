@@ -45,6 +45,14 @@ typedef struct {
     uint8_t contribution[33], factory[33];
 } gzp_rsigner_slot_t;
 
+/* An open round's slot, by the node's handle: which keys its nonces and partial signatures use, for the trace
+ * (B7). handle 0: free. */
+typedef struct {
+    uint32_t handle;
+    uint32_t epoch, key_index;
+    uint8_t scope[32];
+} gzp_rsigner_round_t;
+
 typedef struct {
     const secp256k1_context *secp;
     gzp_keys_t *keys;
@@ -58,6 +66,8 @@ typedef struct {
     uint32_t gen;             /* how many times the signer was made this incarnation: the high byte of every
                                  handle given out, so that a handle of a signer made before is refused, never
                                  taken for a round of the new one (review A of #329, L2) */
+    gzp_rsigner_round_t rounds[GZ_SG_ROUNDS];   /* the rounds opened and not closed, the signer's own bound */
+    unsigned rounds_next;     /* the entry taken when none is free (a round the signer ended on its own) */
 } gzp_rsigner_t;
 
 /* A new incarnation: nothing is made until the first use. `clock` is the program's wall clock. */

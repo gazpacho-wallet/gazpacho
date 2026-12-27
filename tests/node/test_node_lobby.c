@@ -14,6 +14,7 @@
 #include "internal.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
+#include "gazpacho/layout_tags.h"   /* test_breach_kept: an S3 record's sparse snapshot */
 #include "../../signer/tests/d2_sign.h"   /* real MuSig2 finals of a held design-2 round: test signing lives under signer/ */
 #include "../../program/view.h"   /* the program's view: GET /status's attention list from the node's notices */
 #include <secp256k1.h>
@@ -11338,6 +11339,1029 @@ static void test_ledger_funding(void)
     w_free(0);
 }
 
+/* ---- a second spender report never drops a breach's penalty watches (chanpart.c on_spent; spec/channel.md
+ * 10.3b; reviews rev421c M-1 and rev421d finding 1) -------------------------------------------------------
+ * A member's channel comes back from its journal with revoked host commitments in its penalty file (S3
+ * records). The test speaks for the chain: reports on the channel output and on the revoked commitments'
+ * outputs, and tips. Asserted from the node's actions: the broadcasts at each tip, the watches set and freed,
+ * the lines, and the chan_spend records (field 11). */
+#define BK_S3 0x0005000cu
+#define BK_SPEND 0x00050016u
+#define BK_RUNGS GZ_CH_LADDER_RUNGS
+
+/* The txid bk_rung gives the penalty: target, rung k, on output vout of prev. */
+static void bk_pen_txid(const uint8_t prev[32], uint32_t vout, uint8_t target, uint32_t k, uint8_t txid[32])
+{
+    memcpy(txid, prev, 32);
+    txid[29] = (uint8_t)(0x10u + vout);
+    txid[30] = (uint8_t)(0x20u + target);
+    txid[31] = (uint8_t)(0x30u + k);
+}
+
+/* One rung of a ladder as the penalty file's shape check reads it (tests/channel/test_rev2nd200.c), with a
+ * txid of its own. */
+static void bk_rung(gz_ch_penalty_signed_t *q, uint8_t target, uint8_t htlc, const uint8_t prev[32], uint32_t vout,
+                    uint32_t k, uint16_t len)
+{
+    uint32_t seq = k == 0 ? 0xFFFFFFFFu : 39u * k;
+    memset(q, 0, sizeof *q);
+    q->target = target;
+    q->htlc = htlc;
+    q->len = len;
+    memcpy(q->prev_txid, prev, 32);
+    q->prev_vout = vout;
+    q->in_value = 100000;
+    q->vsize = 150;
+    q->fee = 1500u << k;
+    q->out_value = q->in_value - q->fee;
+    bk_pen_txid(prev, vout, target, k, q->txid);
+    q->raw[0] = 3;
+    q->raw[5] = 1;
+    q->raw[6] = 1;
+    memcpy(q->raw + 7, prev, 32);
+    q->raw[39] = (uint8_t)vout;
+    q->raw[44] = (uint8_t)seq;
+    q->raw[45] = (uint8_t)(seq >> 8);
+    q->raw[46] = (uint8_t)(seq >> 16);
+    q->raw[47] = (uint8_t)(seq >> 24);
+    q->raw[48] = (uint8_t)k;
+}
+
+/* The revoked host commitment number n of the test: its txid, and the HTLC transaction of its first payment
+ * (payment h's has htx[2] = h). */
+static void bk_commit(uint64_t n, uint8_t commit[32], uint8_t htx[32])
+{
+    memset(commit, 0xb0, 32);
+    commit[0] = (uint8_t)n;
+    if (htx) {
+        memcpy(htx, commit, 32);
+        htx[1] = 0x77;
+        htx[2] = 0;
+    }
+}
+
+/* An S3 record of channel `id`: host commitment n revoked, its to_local ladder and, for each of `payments`
+ * payments h, a payment output (vout 2 + h) with its first-stage rung and its second-stage ladder. */
+static void bk_s3(h_t *h, uint64_t seq, const uint8_t id[32], uint64_t n, uint32_t payments)
+{
+    static gz_ch_penalty_signed_t p[GZ_CH_MAX_PENALTY];
+    static gz_che_persist_t s;
+    static uint8_t b[CHP_REC_MAX], enc[GZ_SPARSE_MAX(sizeof(gz_che_persist_t))];
+    uint8_t u[8], zero[32], commit[32], htx[32];
+    size_t at = 0, len = 0;
+    uint32_t cnt = 0, k;
+    memset(zero, 0, sizeof zero);
+    memset(&s, 0, sizeof s);
+    s.role = GZ_CH_SIDE_MEMBER;
+    s.own_n = GZ_CHE_NONE;
+    s.other_n = GZ_CHE_NONE;
+    s.other_revoked = n;
+    CHECK(gz_sparse_encode(GZ_LAYOUT_CHE, (const uint8_t *)&s, sizeof s, enc, sizeof enc, &len) == GZ_OK);
+    bk_commit(n, commit, htx);
+    for (k = 0; k < BK_RUNGS; k++) bk_rung(&p[cnt++], 0, 0, commit, 0, k, 297);
+    for (uint32_t hh = 0; hh < payments; hh++) {
+        htx[2] = (uint8_t)hh;
+        bk_rung(&p[cnt++], 1, (uint8_t)hh, commit, 2 + hh, 0, 166);
+        for (k = 0; k < BK_RUNGS; k++) bk_rung(&p[cnt++], 2, (uint8_t)hh, htx, 0, k, 166);
+    }
+    CHECK(gz_rec_put(b, sizeof b, &at, 2, id, 32) == GZ_OK);
+    gz_put_u32(u, GZ_CHE_REC_S3);
+    CHECK(gz_rec_put(b, sizeof b, &at, 4, u, 4) == GZ_OK);
+    gz_put_u64(u, n);
+    CHECK(gz_rec_put(b, sizeof b, &at, 8, u, 8) == GZ_OK);
+    CHECK(gz_rec_put(b, sizeof b, &at, 10, (const uint8_t *)p, cnt * sizeof p[0]) == GZ_OK);
+    CHECK(gz_rec_put(b, sizeof b, &at, 12, u, 8) == GZ_OK);
+    CHECK(gz_rec_put(b, sizeof b, &at, 16, enc, len) == GZ_OK);
+    CHECK(gz_rec_put(b, sizeof b, &at, 22, zero, 32) == GZ_OK);
+    h_add_batch(h, 1, seq, BK_S3, b, at);
+}
+
+/* A member with one channel and `revoked` revoked host commitments, started. With `payments` each carries that
+ * many payments; with 0, number 1 and number CHP_BREACHES carry one and the others none. */
+static void bk_node(h_t *h, uint32_t revoked, uint32_t payments, uint8_t id[32])
+{
+    uint8_t A[32];
+    memset(A, 0x41, 32);
+    ix_node(h, 0, 16);
+    ix_open(h, 1, 0x31, 6, A, NULL, id);
+    for (uint32_t n = 0; n < revoked; n++) bk_s3(h, 2 + n, id, n, payments ? payments : (n == 1 || n == CHP_BREACHES));
+    CHECK(ix_start(h) == GZ_OK);
+}
+
+static gz_status_t bk_again(h_t *h)
+{
+    h_new_node(h);
+    h->n->api.have_cond = 1;
+    memset(&h->n->api.cond, 0, sizeof h->n->api.cond);
+    h->n->api.cond.max_channel_feerate = 5000;
+    return h_start(h);
+}
+
+static size_t bk_spent(h_t *h, const uint8_t op[32], uint32_t vout, const uint8_t spender[32], uint32_t conf)
+{
+    gz_event_t ev;
+    size_t m = h_mark(h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, op, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = conf;
+    ev.u.chain.height = conf ? 1000 : 0;
+    CHECK(h_event(h, &ev) == GZ_OK);
+    return m;
+}
+
+/* The transactions broadcast at a new tip. */
+static size_t bk_tip(h_t *h, uint32_t height)
+{
+    gz_event_t ev;
+    size_t m = h_mark(h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = height;
+    CHECK(h_event(h, &ev) == GZ_OK);
+    return h_count(h, m, GZ_ACTION_BROADCAST);
+}
+
+/* How often the outpoint was watched (kind WATCH_OUTPOINT) or unwatched (UNWATCH) since `from`. */
+static size_t bk_acts(const h_t *h, size_t from, gz_action_kind_t kind, const uint8_t txid[32], uint32_t vout)
+{
+    size_t n = 0;
+    for (size_t i = from; i < h->n_log; i++) {
+        const gz_action_t *a = &h->log[i].a;
+        if (a->kind != kind) continue;
+        if (kind == GZ_ACTION_UNWATCH && !a->u.unwatch.is_tx && a->u.unwatch.what.vout == vout &&
+            memcmp(a->u.unwatch.what.txid, txid, 32) == 0)
+            n++;
+        if (kind == GZ_ACTION_WATCH_OUTPOINT && a->u.watch_outpoint.outpoint.vout == vout &&
+            memcmp(a->u.watch_outpoint.outpoint.txid, txid, 32) == 0)
+            n++;
+    }
+    return n;
+}
+
+/* The latest chan_spend's field 11 (the breaches answered): its length, -1 with no chan_spend; its bytes in v. */
+static int bk_recorded(const h_t *h, uint8_t v[4 * 32])
+{
+    int len = -1;
+    for (size_t i = 0; i < h->n_batches; i++)
+        for (size_t k = 0; k < h->batches[i].n; k++) {
+            gz_bytes_t f = {NULL, 0};
+            if (h->batches[i].recs[k].type != BK_SPEND) continue;
+            len = 0;
+            if (gz_rec_find(h->batches[i].recs[k].bytes, 11, &f) == 1 && f.len <= 4 * 32) {
+                len = (int)f.len;
+                memcpy(v, f.data, f.len);
+            }
+        }
+    return len;
+}
+
+static void test_breach_kept(void)
+{
+    static h_t h;
+    uint8_t id[32], R0[32], R1[32], H1[32], X[32], L[32], S[32], own[32], t[32], rec[4 * 32];
+    const chp_chan_t *k;
+    size_t m;
+    bk_commit(0, R0, NULL);
+    bk_commit(1, R1, H1);
+    memset(X, 0x7b, 32);   /* a made-up spender */
+    memset(L, 0x4c, 32);   /* another one: the third */
+    memset(S, 0xcd, 32);   /* a stranger spending a revoked output */
+
+    /* 1. the reviewers' case: the breach three deep, then ONE unconfirmed report of another spender */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    CHECK(k->used && k->role == GZ_CH_SIDE_MEMBER && k->file && k->file->n_entries == 2);
+    CHECK(bk_tip(&h, 1000) == 0);
+    m = bk_spent(&h, id, 0, R0, 1);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && h_said(&h, m, "chan-spent") && h_said(&h, m, "what=breach"));
+    CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R0, 0) == BK_RUNGS);   /* asked with each rung, one slot */
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
+    CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);   /* Kills fixspent-save-none */
+    CHECK(bk_tip(&h, 1001) == BK_RUNGS);
+    bk_spent(&h, id, 0, R0, 2);
+    CHECK(bk_tip(&h, 1002) == BK_RUNGS);
+    m = bk_spent(&h, id, 0, R0, 3);
+    /* the same breach reported again is recorded once. Kills fixspent-at-never and fixspent-record-twice */
+    CHECK(k->n_breach == 1);
+    CHECK(k->n_retry == BK_RUNGS);      /* ... and its rungs kept once. Kills fixspent-queue-twice */
+    CHECK(!h_said(&h, m, "chan-breach-kept"));   /* its own report is no second spender. Kills fixspent-kept-own */
+    m = bk_spent(&h, id, 0, X, 0);
+    /* Kills fixspent-final-any (main's rule of before: any other spender drops the breach) */
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0);
+    CHECK(h_said(&h, m, "chan-breach-kept") && h_said(&h, m, "conf=0"));   /* Kills fixspent-kept-said */
+    CHECK(k->n_breach == 1 && k->n_retry == BK_RUNGS);
+    CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);   /* the record after the lie still names it */
+    for (uint32_t tip = 1003; tip <= 1200; tip += (tip < 1012 ? 1 : 47)) CHECK(bk_tip(&h, tip) == BK_RUNGS);
+    CHECK(h_said(&h, h_mark(&h) - 1, "chan-penalty-again") && h_said(&h, h_mark(&h) - 1, "sent=4"));
+    /* the to_local is still watched. A stranger's spend of it one deep ends nothing (it is not final) ... */
+    m = bk_spent(&h, R0, 0, S, 1);
+    CHECK(!h_said(&h, m, "chan-breach-kept"));   /* not a report on the channel output. Kills fixspent-kept-not-funding */
+    /* Kills fixspent-input-any and fixspent-own-any (before: any spender's confirmation rested the penalty) */
+    CHECK(bk_tip(&h, 1201) == BK_RUNGS);
+    /* ... the member's own rung with a confirmation rests the resends, back at 0 they go on (as before) ... */
+    bk_pen_txid(R0, 0, 0, 0, own);
+    bk_spent(&h, R0, 0, own, 1);
+    CHECK(bk_tip(&h, 1202) == 0);          /* Kills fixspent-input-never and fixspent-own-below (rung 0 confirmed) */
+    bk_spent(&h, R0, 0, own, 0);
+    CHECK(bk_tip(&h, 1203) == BK_RUNGS);
+    bk_pen_txid(R0, 0, 0, BK_RUNGS - 1, own);
+    bk_spent(&h, R0, 0, own, 2);
+    CHECK(bk_tip(&h, 1204) == 0);          /* Kills fixspent-own-above (the last rung confirmed) */
+    /* ... a stranger's unconfirmed spend after the own rung's confirmation: sent again as well */
+    bk_spent(&h, R0, 0, S, 0);
+    CHECK(bk_tip(&h, 1205) == BK_RUNGS);
+    /* ... and buried by the stranger, the penalty is over: said, its watch freed; the breach stays recorded */
+    m = bk_spent(&h, R0, 0, S, CHP_BURY - 1);
+    CHECK(!h_said(&h, m, "chan-penalty-done") && bk_tip(&h, 1206) == BK_RUNGS);
+    m = bk_spent(&h, R0, 0, S, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-penalty-done") && h_said(&h, m, "by=other") && bk_acts(&h, m, GZ_ACTION_UNWATCH, R0, 0) == 1);
+    /* Kills fixspent-final-not-funding (a burial on another outpoint is no verdict on the channel output) */
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1);
+    CHECK(bk_tip(&h, 1207) == 0 && k->n_retry == 0);
+    ix_free(&h);
+
+    /* 2. every depth: below CHP_BURY nothing is dropped; at CHP_BURY the chain has chosen the other; then the
+     * revoked commitment back */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    bk_spent(&h, id, 0, R0, 3);
+    for (uint32_t d = 1; d < CHP_BURY; d++) {
+        m = bk_spent(&h, id, 0, X, d);
+        /* d = CHP_BURY - 1 kills fixspent-final-depth */
+        CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && k->n_breach == 1);
+        CHECK(h_said(&h, m, "chan-breach-kept"));
+        CHECK(bk_tip(&h, 1000 + d) == BK_RUNGS);
+    }
+    m = bk_spent(&h, id, 0, X, 0);   /* a reorganisation takes the other spender back to a mempool */
+    bk_spent(&h, id, 0, R0, 4);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0);
+    CHECK(bk_tip(&h, 1010) == BK_RUNGS);
+    m = bk_spent(&h, id, 0, R0, CHP_BURY);   /* the breach itself buried: nothing to give up. Kills fixspent-final-same */
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && k->n_breach == 1);
+    m = bk_spent(&h, id, 0, X, CHP_BURY);
+    /* Kills fixspent-final-late (exactly CHP_BURY deep is final) */
+    CHECK(h_said(&h, m, "chan-breach-dropped") && bk_acts(&h, m, GZ_ACTION_UNWATCH, R0, 0) == 1);
+    CHECK(bk_acts(&h, m, GZ_ACTION_UNWATCH, id, 0) == 0);   /* the channel output stays watched. Kills fixspent-final-funding */
+    CHECK(k->n_breach == 0 && k->n_retry == 0 && bk_tip(&h, 1011) == 0);   /* Kills fixspent-final-count */
+    CHECK(bk_recorded(&h, rec) == 0);   /* the record of that step names no breach */
+    m = bk_spent(&h, id, 0, X, CHP_BURY + 1);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && !h_said(&h, m, "chan-breach-kept"));   /* nothing held: nothing said */
+    m = bk_spent(&h, id, 0, L, 1);
+    CHECK(!h_said(&h, m, "chan-breach-kept"));   /* Kills fixspent-kept-none */
+    m = h_mark(&h);
+    CHECK(bk_again(&h) == GZ_OK);   /* a start: the dropped breach stays dropped. Kills fixspent-load-keeps */
+    k = &h.n->chp->ch[0];
+    CHECK(k->n_breach == 0 && !h_said(&h, m, "chan-breach-resumed") && bk_tip(&h, 1012) == 0);
+    m = bk_spent(&h, id, 0, R0, 1);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && k->n_breach == 1 && bk_tip(&h, 1013) == BK_RUNGS);
+    ix_free(&h);
+
+    /* 3. the second spender named before the breach has a confirmation */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    bk_spent(&h, id, 0, R0, 0);
+    m = bk_spent(&h, id, 0, X, 0);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && k->n_breach == 1);
+    CHECK(bk_tip(&h, 1001) == BK_RUNGS);
+    m = bk_spent(&h, id, 0, X, 1);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && bk_tip(&h, 1002) == BK_RUNGS);
+    ix_free(&h);
+
+    /* 4. three spenders: R0, then R1 (revoked as well, with a payment), then another. Both breaches are
+     * answered in full; R1 buried drops R0's watches and keeps its own, its second stage included */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    bk_spent(&h, id, 0, R0, 2);
+    m = bk_spent(&h, id, 0, R1, 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS + 1 && !h_said(&h, m, "chan-breach-dropped"));
+    CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R1, 2) >= 1);
+    CHECK(k->n_breach == 2 && memcmp(k->breach[0], R0, 32) == 0 && memcmp(k->breach[1], R1, 32) == 0);
+    /* Kills fixspent-save-one */
+    CHECK(bk_recorded(&h, rec) == 64 && memcmp(rec, R0, 32) == 0 && memcmp(rec + 32, R1, 32) == 0);
+    CHECK(bk_tip(&h, 1001) == 2 * BK_RUNGS + 1);
+    m = bk_spent(&h, id, 0, L, 1);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && k->n_breach == 2);
+    CHECK(bk_tip(&h, 1002) == 2 * BK_RUNGS + 1);
+    m = bk_spent(&h, R1, 2, H1, 1);   /* the host's HTLC transaction takes R1's payment output: the second stage */
+    CHECK(h_said(&h, m, "what=second-stage") && h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS);
+    CHECK(bk_tip(&h, 1003) == 3 * BK_RUNGS + 1);   /* the first-stage rung too: its input's spender is not final */
+    m = bk_spent(&h, id, 0, R1, CHP_BURY);
+    /* Kills fixspent-final-unwatch-none and fixspent-needs-txid (R0's to_local is let go) */
+    CHECK(h_said(&h, m, "chan-breach-dropped") && bk_acts(&h, m, GZ_ACTION_UNWATCH, R0, 0) == 1);
+    /* Kills fixspent-final-unwatch-own (what R1's answer needs stays: its to_local, its payment output, the HTLC
+     * transaction's output) */
+    CHECK(bk_acts(&h, m, GZ_ACTION_UNWATCH, R1, 0) == 0 && bk_acts(&h, m, GZ_ACTION_UNWATCH, R1, 2) == 0 &&
+          bk_acts(&h, m, GZ_ACTION_UNWATCH, H1, 0) == 0 && bk_acts(&h, m, GZ_ACTION_UNWATCH, id, 0) == 0);
+    CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == 1);
+    /* Kills fixspent-final-keeps-others (R1 is the one that stays) */
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R1, 32) == 0);
+    /* Kills fixspent-final-retry-all and fixspent-final-retry-none (R1's nine rungs stay, R0's four go) */
+    CHECK(k->n_retry == 2 * BK_RUNGS + 1);
+    CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R1, 32) == 0);
+    CHECK(bk_tip(&h, 1004) == 2 * BK_RUNGS + 1);
+    CHECK(!h_said(&h, 0, "chan-watch-cap") && !h_said(&h, 0, "chan-breach-full") && !h_said(&h, 0, "chan-retry-full"));
+    ix_free(&h);
+    /* ... and the other way round: R0 buried keeps exactly its own rungs (the file's next entry is R1's) */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    bk_spent(&h, id, 0, R0, 2);
+    bk_spent(&h, id, 0, R1, 0);
+    m = bk_spent(&h, id, 0, R0, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0);
+    CHECK(k->n_retry == BK_RUNGS && bk_tip(&h, 1005) == BK_RUNGS);   /* Kills fixspent-entry-pen-end */
+    CHECK(bk_acts(&h, m, GZ_ACTION_UNWATCH, R1, 0) == 1 && bk_acts(&h, m, GZ_ACTION_UNWATCH, R1, 2) == 1 &&
+          bk_acts(&h, m, GZ_ACTION_UNWATCH, R0, 0) == 0);
+    ix_free(&h);
+
+    /* 5. a stop and a start in the middle: the breaches come back from the journal before the chain says a
+     * word, and a liar that is the only voice afterwards drops nothing */
+    bk_node(&h, 2, 0, id);
+    bk_spent(&h, id, 0, R0, 3);
+    bk_spent(&h, id, 0, R1, 0);
+    bk_spent(&h, id, 0, X, 0);
+    m = h_mark(&h);
+    CHECK(bk_again(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    /* Kills fixspent-resume-off and fixspent-load-none */
+    CHECK(h_said(&h, m, "chan-breach-resumed") && k->n_breach == 2 && k->n_retry == 2 * BK_RUNGS + 1);
+    CHECK(h_said(&h, m, "queued=4") && h_said(&h, m, "queued=5") && !h_said(&h, m, "chan-breach-lost"));
+    CHECK(memcmp(k->breach[0], R0, 32) == 0 && memcmp(k->breach[1], R1, 32) == 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0);   /* the start itself sends nothing */
+    /* one request an outpoint. Kills fixspent-resume-watch-again, fixspent-resume-no-watch,
+     * fixspent-resume-pay-again, fixspent-watched-vout and fixspent-watched-txid */
+    CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R0, 0) == 1 && bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R1, 0) == 1 &&
+          bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R1, 2) == 1);
+    CHECK(bk_tip(&h, 1300) == 2 * BK_RUNGS + 1);
+    m = bk_spent(&h, id, 0, X, 0);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && h_said(&h, m, "chan-breach-kept") && bk_tip(&h, 1301) == 2 * BK_RUNGS + 1);
+    m = bk_spent(&h, R0, 0, S, CHP_BURY);   /* still watched: the report arrives */
+    CHECK(h_said(&h, m, "chan-penalty-done") && bk_tip(&h, 1302) == BK_RUNGS + 1);
+    ix_free(&h);
+
+    /* 6. more revoked commitments named than the channel follows (CHP_BREACHES): the one over is answered
+     * once and said, never at the cost of one recorded; when it is final it is the one kept */
+    {
+        uint8_t R[CHP_BREACHES + 1][32];
+        bk_node(&h, CHP_BREACHES + 1, 0, id);
+        k = &h.n->chp->ch[0];
+        for (uint32_t n = 0; n <= CHP_BREACHES; n++) {
+            bk_commit(n, R[n], NULL);
+            m = bk_spent(&h, id, 0, R[n], 0);
+            CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS + (n == 1 || n == CHP_BREACHES));
+            CHECK(h_said(&h, m, "chan-breach-full") == (n == CHP_BREACHES));
+        }
+        CHECK(k->n_breach == CHP_BREACHES);   /* Kills fixspent-table-bound; the line above, fixspent-full-said */
+        /* it takes no slot. Kills fixspent-full-tracked and fixspent-full-watch */
+        CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES], 0) == 0 &&
+              bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES], 2) == 0);
+        CHECK(k->n_retry == CHP_BREACHES * BK_RUNGS + 1);   /* Kills fixspent-full-queued */
+        CHECK(bk_tip(&h, 1001) == CHP_BREACHES * BK_RUNGS + 1);
+        m = bk_spent(&h, id, 0, R[CHP_BREACHES], CHP_BURY);
+        CHECK(h_said(&h, m, "chan-breach-dropped") && !h_said(&h, m, "chan-breach-full"));
+        CHECK(k->n_breach == 1 && memcmp(k->breach[0], R[CHP_BREACHES], 32) == 0 && k->n_retry == BK_RUNGS + 1);
+        CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == CHP_BREACHES + 1);   /* each one's to_local, and R1's payment output */
+        CHECK(bk_tip(&h, 1002) == BK_RUNGS + 1);
+        ix_free(&h);
+    }
+
+    /* 7. the record's field 11 at a load: whole txids, at most CHP_BREACHES of them, a member's channel; a
+     * txid the penalty file does not hold is kept and said */
+    {
+        static const struct { size_t len; int host, unknown; gz_status_t want; const char *kills; } f11[] = {
+            {32, 0, 0, GZ_OK, ""}, {CHP_BREACHES * 32, 0, 0, GZ_OK, ""},
+            {31, 0, 0, GZ_ERR_CORRUPT, "fixspent-load-partial"}, {0, 0, 0, GZ_ERR_CORRUPT, "fixspent-load-empty"},
+            {(CHP_BREACHES + 1) * 32, 0, 0, GZ_ERR_CORRUPT, "fixspent-load-many"},
+            {0, 1, 0, GZ_OK, ""}, {32, 1, 0, GZ_ERR_CORRUPT, "fixspent-load-host"},
+            {32, 0, 1, GZ_OK, "fixspent-resume-lost"},
+        };
+        for (size_t i = 0; i < sizeof f11 / sizeof f11[0]; i++) {
+            uint8_t b[512], u[4], on = 1, A[32], v[(CHP_BREACHES + 1) * 32];
+            size_t at = 0;
+            gz_status_t st;
+            memset(A, 0x41, 32);
+            ix_node(&h, f11[i].host, 16);
+            ix_open(&h, 1, 0x31, 6, A, NULL, id);
+            for (uint32_t n = 0; n <= CHP_BREACHES; n++) {
+                if (!f11[i].host) bk_s3(&h, 2 + n, id, n, 0);
+                bk_commit(n, v + 32 * n, NULL);
+            }
+            if (f11[i].unknown) memset(v, 0x99, 32);
+            gz_put_u32(u, 0);
+            gz_rec_put(b, sizeof b, &at, 2, id, 32);
+            gz_rec_put(b, sizeof b, &at, 4, u, 4);
+            gz_rec_put(b, sizeof b, &at, 6, &on, 1);
+            if (f11[i].len || !f11[i].host) gz_rec_put(b, sizeof b, &at, 11, v, f11[i].len);
+            h_add_batch(&h, 1, 20, BK_SPEND, b, at);
+            m = h_mark(&h);
+            st = ix_start(&h);
+            CHECK(st == f11[i].want);   /* Kills fixspent-load-partial, -empty, -many, -host (f11[i].kills) */
+            if (st != f11[i].want) printf("  breach_kept: field 11 case %zu gave %d (%s)\n", i, (int)st, f11[i].kills);
+            if (st == GZ_OK && !f11[i].host) {
+                k = &h.n->chp->ch[0];
+                CHECK(k->n_breach == f11[i].len / 32);
+                if (f11[i].unknown) {   /* Kills fixspent-resume-lost */
+                    CHECK(h_said(&h, m, "chan-breach-lost") && !h_said(&h, m, "chan-breach-resumed") && k->n_retry == 0);
+                } else {
+                    CHECK(k->n_retry == k->n_breach * BK_RUNGS && bk_tip(&h, 1000) == k->n_breach * BK_RUNGS);
+                }
+            }
+            ix_free(&h);
+        }
+    }
+
+    /* 8. the shared room (CHP_BREACHES' note in internal.h): four revoked commitments, each with the most
+     * payments a state carries, are more than the resend set (GZ_CH_MAX_PENALTY) and the watch slots hold.
+     * The earliest recorded are served first, what does not fit is said and sent once, nothing recorded is
+     * displaced, no step fails; a start gives the same; the final one then has room for all of its own */
+    {
+        uint8_t R[CHP_BREACHES][32];
+        const uint32_t first = BK_RUNGS + GZ_CH_MAX_PENDING;   /* a commitment's first-stage penalties: 12 */
+        bk_node(&h, CHP_BREACHES, GZ_CH_MAX_PENDING, id);
+        k = &h.n->chp->ch[0];
+        for (uint32_t n = 0; n < CHP_BREACHES; n++) {
+            bk_commit(n, R[n], NULL);
+            m = bk_spent(&h, id, 0, R[n], 0);
+            CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == first);
+            CHECK(h_said(&h, m, "chan-retry-full") == (n == CHP_BREACHES - 1));
+            CHECK(h_said(&h, m, "chan-watch-cap") == (n == CHP_BREACHES - 1));
+        }
+        /* Kills fixspent-retry-bound; the said lines above, fixspent-retry-full-said */
+        CHECK(k->n_breach == CHP_BREACHES && k->n_retry == GZ_CH_MAX_PENALTY);
+        CHECK(bk_tip(&h, 1001) == GZ_CH_MAX_PENALTY);
+        m = bk_spent(&h, id, 0, X, 0);
+        CHECK(!h_said(&h, m, "chan-breach-dropped") && bk_tip(&h, 1002) == GZ_CH_MAX_PENALTY);
+        m = h_mark(&h);
+        CHECK(bk_again(&h) == GZ_OK);
+        k = &h.n->chp->ch[0];
+        CHECK(k->n_breach == CHP_BREACHES && k->n_retry == GZ_CH_MAX_PENALTY);
+        CHECK(h_said(&h, m, "chan-retry-full"));   /* Kills fixspent-resume-full-said and fixspent-resume-full-count */
+        /* the last commitment's payments 0 to 3 are in the set; payment 4's rung is not, and its output is
+         * watched all the same, in the last free slot. Kills fixspent-resume-pay-watch */
+        CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES - 1], 2 + 3) == 1 &&
+              bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES - 1], 2 + 4) == 1 &&
+              bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[CHP_BREACHES - 1], 2 + 5) == 0);
+        CHECK(bk_tip(&h, 1003) == GZ_CH_MAX_PENALTY);
+        m = bk_spent(&h, id, 0, R[CHP_BREACHES - 1], CHP_BURY);
+        CHECK(h_said(&h, m, "chan-breach-dropped") && !h_said(&h, m, "chan-retry-full") && !h_said(&h, m, "chan-watch-cap"));
+        CHECK(k->n_breach == 1 && k->n_retry == first && bk_tip(&h, 1004) == first);
+        CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == (CHP_BREACHES - 1) * (1 + GZ_CH_MAX_PENDING));
+        ix_free(&h);
+    }
+
+    /* 9. "one of the member's own rungs" is exact: only a rung of the SAME ladder (the same input) rests a
+     * penalty. R0's ladder is pens 0 to 3 of the file, R1's to_local 4 to 7, R1's payment rung 8 */
+    bk_node(&h, 2, 0, id);
+    bk_spent(&h, id, 0, R0, 1);
+    bk_spent(&h, id, 0, R1, 1);
+    CHECK(bk_tip(&h, 1001) == 2 * BK_RUNGS + 1);
+    bk_pen_txid(R1, 0, 0, 0, t);
+    bk_spent(&h, R0, 0, t, 1);    /* R0's to_local "spent" by a rung of R1's ladder: not its own */
+    CHECK(bk_tip(&h, 1002) == 2 * BK_RUNGS + 1);   /* Kills fixspent-own-above-txid */
+    bk_pen_txid(R0, 0, 0, BK_RUNGS - 1, t);
+    bk_spent(&h, R1, 0, t, 1);    /* R1's to_local by a rung of R0's ladder */
+    CHECK(bk_tip(&h, 1003) == 2 * BK_RUNGS + 1);   /* Kills fixspent-own-below-txid */
+    bk_pen_txid(R1, 2, 1, 0, t);
+    bk_spent(&h, R1, 0, t, 1);    /* R1's to_local by R1's payment rung (another output of R1) */
+    CHECK(bk_tip(&h, 1004) == 2 * BK_RUNGS + 1);   /* Kills fixspent-own-above-vout */
+    bk_pen_txid(R1, 0, 0, BK_RUNGS - 1, t);
+    bk_spent(&h, R1, 2, t, 1);    /* R1's payment output by a rung of R1's to_local ladder */
+    CHECK(bk_tip(&h, 1005) == 2 * BK_RUNGS + 1);   /* Kills fixspent-own-below-vout */
+    bk_spent(&h, R1, 0, t, 1);    /* and the real thing: R1's to_local by its own last rung */
+    CHECK(bk_tip(&h, 1006) == BK_RUNGS + 1);
+    ix_free(&h);
+
+    /* 10. a penalty in the resend set with NO breach recorded. A claim of the locked watcher on R1's payment
+     * rung keeps that output watched from a start (C486), so the host's HTLC transaction can be reported there
+     * before R1 is reported for the channel output. The second-stage ladder is sent at that report, as before
+     * this change; with no breach recorded nothing is sent again at a tip and the idle lock holds nothing for
+     * it. Once R1 is named for the channel output, all of it goes out at every tip */
+    {
+        gz_il_holds_t il;
+        gz_chpf_claim_t cl;
+        uint8_t A[32], b[256], enc[GZ_CHPF_CLAIM_LEN], no = 0;
+        size_t at = 0;
+        memset(A, 0x41, 32);
+        memset(&cl, 0, sizeof cl);
+        ix_node(&h, 0, 16);
+        ix_open(&h, 1, 0x31, 6, A, NULL, id);
+        bk_s3(&h, 2, id, 0, 0);
+        bk_s3(&h, 3, id, 1, 1);
+        cl.kind = GZ_CHPF_CLAIM_BREACH;
+        memcpy(cl.funding_txid, id, 32);
+        cl.n = 1;
+        memcpy(cl.spender, R1, 32);
+        bk_pen_txid(R1, 2, 1, 0, cl.penalty_txid);
+        cl.written_while_locked = 1;
+        gz_chpf_claim_encode(&cl, enc);
+        gz_rec_put(b, sizeof b, &at, 2, id, 32);
+        gz_rec_put(b, sizeof b, &at, 4, enc, sizeof enc);
+        gz_rec_put(b, sizeof b, &at, 6, &no, 1);
+        h_add_batch(&h, 1, 4, 0x00050018u, b, at);
+        CHECK(ix_start(&h) == GZ_OK);
+        k = &h.n->chp->ch[0];
+        m = bk_spent(&h, R1, 2, H1, 1);
+        CHECK(h_said(&h, m, "what=second-stage") && h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS);
+        CHECK(k->n_breach == 0 && k->n_retry == BK_RUNGS);
+        CHECK(bk_tip(&h, 1001) == 0);   /* Kills fixspent-tip-gate */
+        memset(&il, 0, sizeof il);
+        gz_chp_il_holds(h.n, &il);
+        CHECK(il.n_items == 0);         /* Kills fixspent-il-gate */
+        bk_spent(&h, id, 0, R1, 0);
+        CHECK(k->n_breach == 1 && bk_tip(&h, 1002) == 2 * BK_RUNGS + 1);
+        memset(&il, 0, sizeof il);
+        gz_chp_il_holds(h.n, &il);
+        CHECK(il.n_items == 1 && il.items[0].kind == GZ_IL_K_FEE_SHORT);
+        ix_free(&h);
+    }
+}
+
+/* ---- the member's view of a breach follows the breaches answered (the merge of S3-4 with channel.md 10.3b;
+ * rev421c M-3, rev421d M-2), chan_spend's field 10 before field 11, and what spent the channel output named a
+ * payout only when it is the payout held (rev421c M-2, rev421d M-3). Planted state, no chain node. ---------- */
+
+static void bv_word(h_t *h, int kind, const uint8_t op[32], const uint8_t *spender)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = kind;
+    memcpy(ev.u.chain.outpoint.txid, op, 32);
+    if (spender) memcpy(ev.u.chain.txid, spender, 32);
+    CHECK(h_event(h, &ev) == GZ_OK);
+}
+
+/* The latest chan_spend: 1 when it holds field 10 (its 38 bytes in v) and, if it holds field 11 too, field 10
+ * comes first; 0 without field 10; -1 no chan_spend, or one whose fields the reader refuses. f11: field 11's
+ * length (0: absent). */
+static int bv_recorded(const h_t *h, uint8_t v[GZ_LV_SAVED_LEN], size_t *f11)
+{
+    int got = -1;
+    for (size_t i = 0; i < h->n_batches; i++)
+        for (size_t k = 0; k < h->batches[i].n; k++) {
+            gz_bytes_t a = {NULL, 0}, b = {NULL, 0};
+            int ra, rb;
+            if (h->batches[i].recs[k].type != BK_SPEND) continue;
+            ra = gz_rec_find(h->batches[i].recs[k].bytes, 10, &a);
+            rb = gz_rec_find(h->batches[i].recs[k].bytes, 11, &b);
+            *f11 = rb == 1 ? b.len : 0;
+            if (ra < 0 || rb < 0 || (ra == 1 && a.len != GZ_LV_SAVED_LEN) || (ra == 1 && rb == 1 && b.data < a.data)) {
+                got = -1;
+                continue;
+            }
+            got = ra;
+            if (ra == 1) memcpy(v, a.data, GZ_LV_SAVED_LEN);
+        }
+    return got;
+}
+
+/* A member's journal as bk_node's, not started: one channel, `revoked` revoked host commitments without
+ * payments. */
+static void bv_journal(h_t *h, uint32_t revoked, uint8_t id[32])
+{
+    uint8_t A[32];
+    memset(A, 0x41, 32);
+    ix_node(h, 0, 16);
+    ix_open(h, 1, 0x31, 6, A, NULL, id);
+    for (uint32_t n = 0; n < revoked; n++) bk_s3(h, 2 + n, id, n, 0);
+}
+
+/* A chan_spend put into the journal: field 10 when `f10` (a spender saved), field 11 when n11 txids. */
+static void bv_spend(h_t *h, uint64_t seq, const uint8_t id[32], const gz_lv_saved_t *f10, const uint8_t *f11, uint32_t n11)
+{
+    uint8_t b[512], u[4], on = 1, raw[GZ_LV_SAVED_LEN];
+    size_t at = 0;
+    gz_put_u32(u, 0);
+    gz_rec_put(b, sizeof b, &at, 2, id, 32);
+    gz_rec_put(b, sizeof b, &at, 4, u, 4);
+    gz_rec_put(b, sizeof b, &at, 6, &on, 1);
+    if (f10) gz_rec_put(b, sizeof b, &at, 10, raw, gz_lv_saved_encode(f10, raw));
+    if (n11) gz_rec_put(b, sizeof b, &at, 11, f11, n11 * 32u);
+    h_add_batch(h, 1, seq, BK_SPEND, b, at);
+}
+
+/* The duty the screen would be given for channel k at `tip` (the watch interval of the tests: 121). */
+static void bv_view(const chp_chan_t *k, uint32_t tip, gz_lv_view_t *v)
+{
+    gz_lv_facts_t f;
+    memset(&f, 0, sizeof f);
+    f.tip = tip;
+    f.armed = 1;
+    f.own_sat = f.host_sat = 1000;   /* a balance: not drained, so a duty stands until something ends it */
+    f.interval = 121;
+    f.bury = CHP_BURY;
+    f.A = 6;
+    f.B = 3;
+    f.M_host = 8;
+    f.breach_held = (uint8_t)(k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->n_breach > 0);
+    gz_lv_view(&k->lv, &f, v);
+}
+
+static void test_breach_view(void)
+{
+    static h_t h;
+    uint8_t id[32], R0[32], R1[32], X[32], own[32], raw[GZ_LV_SAVED_LEN], two[64];
+    const chp_chan_t *k;
+    gz_lv_view_t v;
+    gz_lv_saved_t sv;
+    size_t m, f11 = 0;
+    bk_commit(0, R0, NULL);
+    bk_commit(1, R1, NULL);
+    memset(X, 0x7b, 32);
+    memcpy(two, R0, 32);
+    memcpy(two + 32, R1, 32);
+
+    /* 1. the record: field 10 (the spender, "a revoked commitment was seen", its block, its txid) BEFORE field
+     * 11 (the breaches answered), in the step that first sees the breach */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    CHECK(bk_tip(&h, 1000) == 0);
+    bk_spent(&h, id, 0, R0, 1);
+    CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->lv.breach_seen == 1 && k->lv.sp_height == 1000 && memcmp(k->lv.sp_txid, R0, 32) == 0);
+    /* Kills lv-glue-field-order */
+    CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 32);
+    CHECK(raw[0] == GZ_LV_SP_HOST_REVOKED && raw[1] == 1 && gz_get_u32(raw + 2) == 1000 && memcmp(raw + 6, R0, 32) == 0);
+    /* its to_local taken by the member's own penalty: a row of the duty */
+    bk_pen_txid(R0, 0, 0, 0, own);
+    bk_spent(&h, R0, 0, own, 1);
+    CHECK(k->lv_n_out == 1);
+    bv_view(k, 1000, &v);
+    CHECK(v.duty_known && v.duty.breach == 1 && v.duty.penalty_duty == 1 && v.duty.watch_by == 1000 + 121);
+
+    /* 2. another spender, in a mempool and one to five blocks deep: the breach, its block, its rows and its
+     * date stand, as the penalties go on (10.3b); nothing new is written */
+    for (uint32_t d = 0; d < CHP_BURY; d++) {
+        CHECK(bk_tip(&h, 1001 + d) == 0);   /* the own rung has a confirmation: nothing to send again */
+        m = bk_spent(&h, id, 0, X, d);
+        CHECK(h_said(&h, m, "chan-breach-kept") && k->n_breach == 1);
+        /* Kills lv-glue-breach-held */
+        CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->lv.sp_height == 1000 && memcmp(k->lv.sp_txid, R0, 32) == 0);
+        CHECK(k->lv_n_out == 1);
+        CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 32 && raw[0] == GZ_LV_SP_HOST_REVOKED && memcmp(raw + 6, R0, 32) == 0);
+        bv_view(k, 1001 + d, &v);
+        CHECK(v.duty.breach == 1 && v.duty.watch_by == 1000 + 121);
+    }
+    /* "unspent" for the revoked commitment (a reorganisation, or a source that lies): the same */
+    bv_word(&h, GZ_CHAIN_OUTPOINT_UNSPENT, id, R0);
+    CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->lv.sp_height == 1000 && k->n_breach == 1);
+    CHECK(k->lv_n_out == 1);   /* Kills lv-glue-unspent-rows */
+    CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 32 && raw[0] == GZ_LV_SP_HOST_REVOKED);
+
+    /* 3. a stop and a start: the breach is back from the journal before the chain view says a word; the
+     * view's first answer names no spender; then the other spender again: the breach is still shown */
+    m = h_mark(&h);
+    CHECK(bk_again(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    CHECK(h_said(&h, m, "chan-breach-resumed") && k->n_breach == 1);
+    CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->lv.breach_seen == 1 && k->lv.sp_height == 1000 && memcmp(k->lv.sp_txid, R0, 32) == 0);
+    bk_tip(&h, 1010);
+    bk_spent(&h, R0, 0, own, 3);
+    CHECK(k->lv_n_out == 1);
+    bv_word(&h, GZ_CHAIN_WATCH_SYNCED, id, NULL);
+    CHECK(k->lv_sync == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->lv.sp_height == 1000 && memcmp(k->lv.sp_txid, R0, 32) == 0);
+    CHECK(k->lv_n_out == 1);   /* Kills lv-glue-synced-rows */
+    m = bk_spent(&h, id, 0, X, 0);
+    CHECK(h_said(&h, m, "chan-breach-kept") && k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->lv.sp_height == 1000);
+    bk_spent(&h, id, 0, X, CHP_BURY - 1);
+    CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->lv.sp_height == 1000 && k->n_breach == 1);
+    for (uint32_t tip = 1011; tip <= 1200; tip += 63) {
+        bk_tip(&h, tip);
+        bv_view(k, tip, &v);
+        CHECK(v.duty.breach == 1 && v.duty.watch_by == 1000 + 121);   /* never past the host's delay (1144) */
+    }
+    /* the other spender CHP_BURY deep: the chain has chosen it. The breach is given up, and only now is the
+     * spender held displaced; the record of that step says both; no credit ever again (the mark stays) */
+    m = bk_spent(&h, id, 0, X, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 0);
+    /* Kills lv-glue-breach-held-any */
+    CHECK(k->lv.sp == GZ_LV_SP_OTHER && memcmp(k->lv.sp_txid, X, 32) == 0 && k->lv.breach_seen == 1 && k->lv_n_out == 0);
+    CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 0 && raw[0] == GZ_LV_SP_OTHER && raw[1] == 1 && memcmp(raw + 6, X, 32) == 0);
+    bv_view(k, 1200, &v);
+    CHECK(v.duty.breach == 0);
+    m = h_mark(&h);
+    CHECK(bk_again(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    CHECK(!h_said(&h, m, "chan-breach-resumed") && k->n_breach == 0 && k->lv.sp == GZ_LV_SP_OTHER && k->lv.breach_seen == 1);
+    ix_free(&h);
+
+    /* 4. a journal as main writes it today: field 11 and no field 10. It loads; the oldest breach answered is
+     * the spender held, a revoked commitment was seen, its block not known until the view reports it */
+    bv_journal(&h, 2, id);
+    bv_spend(&h, 20, id, NULL, two, 2);
+    m = h_mark(&h);
+    CHECK(ix_start(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    CHECK(h_said(&h, m, "chan-breach-resumed") && k->n_breach == 2);
+    /* Kills lv-glue-follow-off, lv-glue-follow-start and lv-glue-follow-newest */
+    CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(k->lv.sp_txid, R0, 32) == 0 && k->lv.breach_seen == 1 && k->lv.sp_height == 0);
+    CHECK(bk_tip(&h, 1000) == 2 * BK_RUNGS);
+    bv_word(&h, GZ_CHAIN_WATCH_SYNCED, id, NULL);
+    CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(k->lv.sp_txid, R0, 32) == 0);
+    bv_view(k, 1000, &v);
+    CHECK(v.duty.breach == 1 && v.duty.penalty_duty == 1);
+    bk_spent(&h, id, 0, R0, 2);
+    CHECK(k->lv.sp_height == 999);
+    CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 64 && raw[0] == GZ_LV_SP_HOST_REVOKED && raw[1] == 1 && gz_get_u32(raw + 2) == 999);
+    ix_free(&h);
+    /* ... with a field 10 that names another spender (unknown to the member, no breach seen) beside field 11:
+     * the breach answered is the spender held */
+    memset(&sv, 0, sizeof sv);
+    sv.sp = GZ_LV_SP_OTHER;
+    sv.sp_height = 990;
+    memcpy(sv.sp_txid, X, 32);
+    bv_journal(&h, 2, id);
+    bv_spend(&h, 20, id, &sv, R1, 1);
+    CHECK(ix_start(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    CHECK(k->n_breach == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(k->lv.sp_txid, R1, 32) == 0 && k->lv.breach_seen == 1);
+    ix_free(&h);
+    /* ... and with both naming the same revoked commitment: field 10's block is kept */
+    sv.sp = GZ_LV_SP_HOST_REVOKED;
+    sv.breach_seen = 1;
+    memcpy(sv.sp_txid, R1, 32);
+    bv_journal(&h, 2, id);
+    bv_spend(&h, 20, id, &sv, two, 2);
+    CHECK(ix_start(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    /* Kills lv-glue-follow-always */
+    CHECK(k->n_breach == 2 && k->lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(k->lv.sp_txid, R1, 32) == 0 && k->lv.sp_height == 990);
+    /* a journal with field 11 ahead of field 10 is refused (journal.md: fields ascend) */
+    ix_free(&h);
+    {
+        uint8_t b[512], u[4], on = 1;
+        size_t at = 0;
+        bv_journal(&h, 2, id);
+        gz_put_u32(u, 0);
+        gz_rec_put(b, sizeof b, &at, 2, id, 32);
+        gz_rec_put(b, sizeof b, &at, 4, u, 4);
+        gz_rec_put(b, sizeof b, &at, 6, &on, 1);
+        gz_rec_put(b, sizeof b, &at, 11, R1, 32);
+        b[at++] = 10;
+        b[at++] = (uint8_t)GZ_LV_SAVED_LEN;
+        at += gz_lv_saved_encode(&sv, b + at);
+        h_add_batch(&h, 1, 20, BK_SPEND, b, at);
+        CHECK(ix_start(&h) == GZ_ERR_CORRUPT);
+        ix_free(&h);
+    }
+
+    /* 5. a revoked commitment named, unconfirmed, while an earlier confirmed spender stands and has ended a
+     * saved request: the channel answers the breach, so it is the spender held, saved in that step */
+    bk_node(&h, 2, 0, id);
+    {
+        chp_chan_t *kw = &h.n->chp->ch[0];
+        k = kw;
+        CHECK(bk_tip(&h, 1000) == 0);
+        kw->lv.q.saved = 1;
+        kw->lv.q.t_req = 990;
+        bk_spent(&h, id, 0, X, 2);
+        CHECK(k->lv.sp == GZ_LV_SP_OTHER && k->lv.q.ended && k->n_breach == 0);
+        bk_spent(&h, id, 0, R0, 0);
+        CHECK(k->n_breach == 1);
+        /* Kills lv-glue-follow-spent */
+        CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(k->lv.sp_txid, R0, 32) == 0 && k->lv.breach_seen == 1);
+        CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 32 && raw[0] == GZ_LV_SP_HOST_REVOKED && raw[1] == 1 && memcmp(raw + 6, R0, 32) == 0);
+        bk_spent(&h, id, 0, X, 3);
+        CHECK(k->lv.sp == GZ_LV_SP_HOST_REVOKED && k->n_breach == 1);
+        bk_spent(&h, id, 0, X, CHP_BURY);
+        CHECK(k->lv.sp == GZ_LV_SP_OTHER && k->n_breach == 0 && k->lv.breach_seen == 1);
+    }
+    ix_free(&h);
+
+    /* 6. the rule of a breach answered does not reach a spender that is none: a journaled spender the member
+     * does not know, which the view's first answer of a new run does not name, is unspent again, and that is
+     * saved in the same step (a chan_spend with no spend in it); "a revoked commitment was seen" stays */
+    memset(&sv, 0, sizeof sv);
+    sv.sp = GZ_LV_SP_OTHER;
+    sv.breach_seen = 1;
+    sv.sp_height = 990;
+    memcpy(sv.sp_txid, X, 32);
+    bv_journal(&h, 2, id);
+    bv_spend(&h, 20, id, &sv, NULL, 0);
+    CHECK(ix_start(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    CHECK(k->n_breach == 0 && k->lv.sp == GZ_LV_SP_OTHER && k->lv.breach_seen == 1 && k->lv_sync == 0);
+    bk_tip(&h, 1000);
+    bv_word(&h, GZ_CHAIN_WATCH_SYNCED, id, NULL);
+    CHECK(k->lv_sync == 1 && k->lv.sp == GZ_LV_SP_NONE && k->lv.breach_seen == 1);   /* Kills lv-glue-synced-unspent */
+    /* Kills lv-glue-spender-save-first */
+    CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 0 && raw[0] == GZ_LV_SP_NONE && raw[1] == 1 && gz_get_u32(raw + 2) == 0);
+    ix_free(&h);
+
+    /* 7. what spent the channel output is a payout only when the exit engine holds a payout that spends this
+     * channel's output and has that txid (7.2 rule 5). The held payout is planted into the exit memory. */
+    {
+        static const struct { int held, vout, other_out, other_txid, payout; const char *kills; } c6[] = {
+            {1, 0, 0, 0, 1, "lv-glue-class-payout"},
+            {1, 0, 0, 1, 0, "lv-glue-payout-any-txid"},      /* another transaction than the payout held */
+            {1, 0, 1, 0, 0, "lv-glue-payout-any-output"},    /* a payout held that spends another output */
+            {1, 1, 0, 0, 0, "lv-glue-payout-any-vout"},      /* ... or output 1 of the channel's transaction */
+            {0, 0, 0, 0, 0, "lv-glue-payout-not-held"},      /* nothing held (the entry's bytes are there) */
+        };
+        for (size_t i = 0; i < sizeof c6 / sizeof c6[0]; i++) {
+            uint8_t A[32], T[32], T2[32], O[32];
+            void *xm = malloc(gz_node_exit_size());
+            gz_xe_t *x;
+            memset(A, 0x41, 32);
+            memset(T, 0x70, 32);
+            memset(T2, 0x71, 32);
+            memset(O, 0x0e, 32);
+            ix_node(&h, 0, 16);
+            h.cfg.exit_mem = xm;
+            h.cfg.exit_mem_size = gz_node_exit_size();
+            ix_open(&h, 1, 0x31, 6, A, NULL, id);
+            bk_s3(&h, 2, id, 0, 0);
+            CHECK(ix_start(&h) == GZ_OK);
+            k = &h.n->chp->ch[0];
+            CHECK(gz_xs_on(h.n) && gz_xs_find(h.n, A) == NULL);
+            h.n->xs_used[0] = 1;
+            x = (gz_xe_t *)h.n->xs_mem;
+            memset(x, 0, sizeof *x);
+            memcpy(x->scope, A, 32);
+            CHECK(gz_xs_find(h.n, A) == x);
+            x->have_held = c6[i].held;
+            x->held.n = 2;
+            memcpy(x->held.p[0].spent.txid, O, 32);          /* a tree payout: not this channel's */
+            memcpy(x->held.p[0].txid, T2, 32);
+            memcpy(x->held.p[1].spent.txid, c6[i].other_out ? O : id, 32);
+            x->held.p[1].spent.vout = (uint32_t)c6[i].vout;
+            memcpy(x->held.p[1].txid, T, 32);
+            CHECK(bk_tip(&h, 1000) == 0);
+            m = bk_spent(&h, id, 0, c6[i].other_txid ? T2 : T, 1);
+            CHECK(!h_said(&h, m, "what=breach") && k->n_breach == 0);   /* not a revoked commitment: nothing answered */
+            bv_view(k, 1000, &v);
+            if (c6[i].payout) {
+                CHECK(k->lv.sp == GZ_LV_SP_PAYOUT);           /* Kills lv-glue-class-payout */
+                CHECK(v.duty_known && v.duty.escalate == 0 && v.duty.breach == 0 && v.duty.penalty_duty == 1);
+                CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 0 && raw[0] == GZ_LV_SP_PAYOUT && memcmp(raw + 6, T, 32) == 0);
+                bk_tip(&h, 1005);
+                bk_spent(&h, id, 0, T, CHP_BURY);
+                bv_view(k, 1005, &v);
+                CHECK(k->lv.sp == GZ_LV_SP_PAYOUT && v.duty_known && v.duty.escalate == 0 && v.duty.penalty_duty == 0);
+            } else {
+                /* Kills lv-glue-payout-any-txid, -any-output, -any-vout, -not-held (c6[i].kills): the person
+                 * is told, and the duty and its date never end, however deep */
+                CHECK(k->lv.sp == GZ_LV_SP_OTHER);
+                if (k->lv.sp != GZ_LV_SP_OTHER) printf("  breach_view: payout case %zu named sp=%u (%s)\n", i, k->lv.sp, c6[i].kills);
+                CHECK(v.duty_known && v.duty.escalate == 1 && v.duty.penalty_duty == 1);
+                bk_tip(&h, 1005);
+                bk_spent(&h, id, 0, c6[i].other_txid ? T2 : T, CHP_BURY);
+                bv_view(k, 1005, &v);
+                CHECK(k->lv.sp == GZ_LV_SP_OTHER && v.duty.escalate == 1 && v.duty.penalty_duty == 1 && v.duty.watch_by != 0);
+            }
+            h.n->xs_used[0] = 0;
+            ix_free(&h);
+            free(xm);
+        }
+    }
+}
+
+/* One chain source's report of a spend of the channel output (GZ_CHAIN_SPEND_ONE_SOURCE: its signature verified,
+ * the other sources not agreeing; always told with 0 confirmations, any depth it carries here is a lie). */
+static size_t bk_one_source(h_t *h, const uint8_t op[32], uint32_t vout, const uint8_t spender[32], uint32_t conf)
+{
+    gz_event_t ev;
+    size_t m = h_mark(h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_SPEND_ONE_SOURCE;
+    memcpy(ev.u.chain.outpoint.txid, op, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = conf;
+    ev.u.chain.height = conf ? 1000 : 0;
+    CHECK(h_event(h, &ev) == GZ_OK);
+    return m;
+}
+
+/* The second-spender rule (channel.md 10.3b) with the one-source path: a breach recorded by an agreed report
+ * survives every one-source report (another spender, at any depth it claims; another revoked commitment; the
+ * breach's own), which records nothing, takes no place and frees no watch; only an agreed report of another
+ * spender CHP_BURY deep drops it, as before. */
+static void test_breach_kept_one_source(void)
+{
+    static h_t h;
+    uint8_t id[32], R0[32], R1[32], H1[32], X[32], rec[4 * 32];
+    const chp_chan_t *k;
+    size_t m, batches;
+    bk_commit(0, R0, NULL);
+    bk_commit(1, R1, H1);
+    memset(X, 0x7b, 32);   /* a made-up spender */
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    /* before any breach: one source names a revoked commitment: its penalties sent, nothing recorded or watched */
+    m = bk_one_source(&h, id, 0, R0, 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && h_said(&h, m, "chan-breach-one-source"));
+    CHECK(k->n_breach == 0 && k->n_retry == 0 && !k->on_chain && bk_recorded(&h, rec) == -1);
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) == 0 && bk_tip(&h, 1000) == 0);
+    /* the breach, agreed, three deep: recorded */
+    bk_spent(&h, id, 0, R0, 3);
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
+    CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);
+    batches = h.n_batches;
+    /* one source names another spender: unconfirmed, then claiming every depth up to and past CHP_BURY */
+    for (uint32_t d = 0; d <= CHP_BURY + 1; d++) {
+        m = bk_one_source(&h, id, 0, X, d);
+        CHECK(h_said(&h, m, "chan-spent-one-source") && !h_said(&h, m, "chan-breach-dropped"));
+        CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST) == 0);
+        CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
+        CHECK(bk_tip(&h, 1001 + d) == BK_RUNGS);
+    }
+    /* one source names another revoked commitment (with a payment): answered at once, and no more: no place
+     * among the breaches recorded, no rung kept for the tips, no watch, R0's untouched */
+    m = bk_one_source(&h, id, 0, R1, CHP_BURY);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS + 1 && h_said(&h, m, "chan-penalty-one-source"));
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && !h_said(&h, m, "chan-breach-full"));
+    CHECK(h_count(&h, m, GZ_ACTION_UNWATCH) == 0 && h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) == 0);
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
+    CHECK(bk_tip(&h, 1010) == BK_RUNGS);
+    /* one source names the recorded breach itself: its penalties once more, recorded once as before */
+    m = bk_one_source(&h, id, 0, R0, 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && k->n_breach == 1 && k->n_retry == BK_RUNGS);
+    /* none of it reached the journal: the record still names R0 alone, and a start resumes it */
+    CHECK(h.n_batches == batches && bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);
+    CHECK(bk_again(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && bk_tip(&h, 1011) == BK_RUNGS);
+    /* the rule decides, on agreed reports alone: CHP_BURY - 1 deep keeps it, CHP_BURY deep drops it */
+    m = bk_spent(&h, id, 0, X, CHP_BURY - 1);
+    CHECK(h_said(&h, m, "chan-breach-kept") && !h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1);
+    m = bk_one_source(&h, id, 0, X, CHP_BURY);
+    CHECK(!h_said(&h, m, "chan-breach-dropped") && k->n_breach == 1 && bk_tip(&h, 1012) == BK_RUNGS);
+    m = bk_spent(&h, id, 0, X, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && bk_acts(&h, m, GZ_ACTION_UNWATCH, R0, 0) == 1);
+    CHECK(k->n_breach == 0 && k->n_retry == 0 && bk_tip(&h, 1013) == 0);
+    ix_free(&h);
+}
+
+/* ---- the watch duty of a recorded breach, with the drained-state core's end of the duty (exit.md 6.4) and the
+ * one-source report (GZ_CHAIN_SPEND_ONE_SOURCE) both in the tree. The duty, the breach and its date stand until
+ * ANOTHER spender of the channel output is CHP_BURY deep by an agreed report (channel.md 10.3b); a one-source
+ * report is no part of what the member is shown. The duty is read as test_breach_view reads it: the view the
+ * leaving core gives (gz_lv_view, so gz_xd_duty) for the node's own state of the channel, "the breach is still
+ * answered" taken as the channel part takes it (bv_view); this planted channel has no commitments, so the
+ * node writes no chan-leave line for it. Fails if the duty, the breach or its date end early. ---------- */
+
+/* 1 when the view at `tip` shows the duty, with the breach and its date as given. */
+static int bd_duty(const chp_chan_t *k, uint32_t tip, int breach, uint32_t watch_by)
+{
+    gz_lv_view_t v;
+    bv_view(k, tip, &v);
+    return v.duty_known && v.duty.penalty_duty == 1 && v.duty.breach == breach && (!breach || v.duty.watch_by == watch_by);
+}
+
+static void test_breach_duty_held(void)
+{
+    static h_t h;
+    uint8_t id[32], R0[32], X[32], raw[GZ_LV_SAVED_LEN];
+    const chp_chan_t *k;
+    size_t m, f11 = 0;
+    uint8_t sync;
+    bk_commit(0, R0, NULL);
+    memset(X, 0x7b, 32);
+    bk_node(&h, 2, 0, id);
+    k = &h.n->chp->ch[0];
+    CHECK(bk_tip(&h, 1000) == 0);
+    /* one source names a revoked commitment: its penalties go out (main's rule), and the member is shown
+     * nothing of it: no spender held, no "a revoked commitment was seen", no chan_spend (so no field 10), the
+     * watch's answer not taken as given, a duty without a breach in the view */
+    sync = k->lv_sync;
+    m = bk_one_source(&h, id, 0, R0, 0);
+    CHECK(h_said(&h, m, "chan-breach-one-source") && k->n_breach == 0);
+    CHECK(k->lv.sp == GZ_LV_SP_NONE && k->lv.breach_seen == 0 && k->lv.sp_height == 0 && k->lv_n_out == 0 && k->lv_sync == sync);
+    CHECK(bv_recorded(&h, raw, &f11) == -1);
+    CHECK(bd_duty(k, 1000, 0, 0));
+    /* the agreed report: the breach recorded, the duty and its date shown */
+    bk_spent(&h, id, 0, R0, 1);
+    CHECK(k->n_breach == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED);
+    CHECK(bd_duty(k, 1000, 1, 1000 + 121));
+    /* another spender, agreed, unconfirmed and one to CHP_BURY - 1 deep, and one source claiming it deeper
+     * than CHP_BURY: the duty has not ended, the breach and its date are the same */
+    for (uint32_t d = 0; d < CHP_BURY; d++) {
+        bk_tip(&h, 1001 + d);
+        bk_spent(&h, id, 0, X, d);
+        bk_one_source(&h, id, 0, X, CHP_BURY + 1);
+        CHECK(k->n_breach == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED && memcmp(k->lv.sp_txid, R0, 32) == 0);
+        /* Kills lv-glue-breach-held */
+        CHECK(bd_duty(k, 1001 + d, 1, 1000 + 121));
+        CHECK(bv_recorded(&h, raw, &f11) == 1 && f11 == 32 && raw[0] == GZ_LV_SP_HOST_REVOKED && memcmp(raw + 6, R0, 32) == 0);
+    }
+    /* a stop and a start, then the same again */
+    CHECK(bk_again(&h) == GZ_OK);
+    k = &h.n->chp->ch[0];
+    bk_tip(&h, 1010);
+    bk_one_source(&h, id, 0, X, CHP_BURY + 1);
+    bk_spent(&h, id, 0, X, CHP_BURY - 1);
+    CHECK(k->n_breach == 1 && k->lv.sp == GZ_LV_SP_HOST_REVOKED && bd_duty(k, 1010, 1, 1000 + 121));
+    /* the other spender CHP_BURY deep, agreed: only now is the breach no longer shown */
+    m = bk_spent(&h, id, 0, X, CHP_BURY);
+    CHECK(h_said(&h, m, "chan-breach-dropped") && k->n_breach == 0 && !bd_duty(k, 1010, 1, 1000 + 121));
+    ix_free(&h);
+}
+
 int main(int argc, char **argv)
 {
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
@@ -11429,6 +12453,10 @@ int main(int argc, char **argv)
     test_reorg_buried_node();
     test_unsure_pay_node();
     test_chan_index_journal();
+    test_breach_kept();
+    test_breach_view();
+    test_breach_kept_one_source();
+    test_breach_duty_held();
     test_chan_open_terms();
     test_chan_commit0_hook();
     test_chan_open_reserved();

@@ -110,9 +110,9 @@ join-window	program/keys.c	        index - 1 <= k->highest_index + 1 + 2u * (GZP
 join-window-wide	program/keys.c	index - 1 <= k->highest_index + 1 + 2u * (GZP_KEYS_JOIN_TRIES - 1) &&	index - 1 <= k->highest_index + 1 + 2u * GZP_KEYS_JOIN_TRIES &&
 net-static-connect-allowed	program/net.c	    if (key_index >= 0x80000000u) return connect_failed(n, host_key, "no-key");\n	
 net-static-key	program/net.c	if (n->single_key || index == GZP_NET_KEY_STATIC) {	if (n->single_key) {
-exec-sign-range	program/executor.c	    if (!host && index >= 0x80000000u) return 0;\n	
+exec-sign-range	program/executor.c	    if (!host && index >= 0x80000000u) ok = 0;\n    else if (host)	    if (host)
 exec-secret-range	program/executor.c	    if (index >= 0x80000000u) { /* a lobby index only (L2) */	    if (0) { /* a lobby index only (L2) */
-exec-pub-range	program/executor.c	    if (index >= 0x80000000u) {\n        memset(pub33, 0, 33);\n        return 0;\n    }\n	
+exec-pub-range	program/executor.c	    if (index >= 0x80000000u)\n        memset(pub33, 0, 33);\n    else\n        ok =	    ok =
 #
 # Triage, 2026-11-25, after the review of PR 53 (114 mutants):
 #   equivalent: raw-no-zero-fail, host-no-zero-fail (the outputs are zeroed on

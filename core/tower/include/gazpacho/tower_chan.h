@@ -85,11 +85,12 @@ int gz_twc_header(uint32_t W, gz_tw_header *h);
  * 0 and 1 rung spends the entry's trigger, and every rung's BIP 68 lock is
  * the one the header gives its place (gz_tw_lock): the tower checks only
  * that locks rise, so a header that does not match the rungs is never
- * sent. */
+ * sent. -2, first, when the register this build compiled does not admit
+ * AX-1, the penalties (spec/safety-rule.md 3b, AX-R1). */
 int gz_twc_state_build(const gz_chpf_entry_t *e, uint32_t W, uint8_t *pt);
 
 /* The sealed state blob: locator = T[0..16] and gz_ch_state_blob_size() +
- * 16 bytes in blob (*len), T the entry's trigger. -1 as gz_twc_state_build. */
+ * 16 bytes in blob (*len), T the entry's trigger. Refused (non-zero) as gz_twc_state_build. */
 int gz_twc_state_seal(const gz_chpf_entry_t *e, uint32_t W, uint8_t loc[GZ_TW_LOCATOR_LEN], uint8_t *blob,
                       size_t *len);
 

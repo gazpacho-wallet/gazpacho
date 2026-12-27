@@ -222,6 +222,31 @@ static gz_pay_err_t init_fresh(gz_pay_t *p, const gz_pay_config_t *cfg)
     return GZ_PAY_OK;
 }
 
+/* The secret scan (diagnostics 8.3), test builds: every preimage and
+ * payment_secret the records just loaded hold */
+static void note_restored(const gz_pay_t *p)
+{
+    uint32_t i;
+    if (!p->cfg.note.told) return;
+    for (i = 0; i < GZ_PAY_MAX_INV; i++)
+        if (p->p.inv[i].used) {
+            pay_note(p, "preimage_restored", p->p.inv[i].preimage, 32);
+            pay_note(p, "payment_secret", p->p.inv[i].secret, 32);
+        }
+    for (i = 0; i < GZ_PAY_MAX_OUTP; i++)
+        if (p->p.outp[i].used && p->p.outp[i].has_preimage)
+            pay_note(p, "preimage_restored", p->p.outp[i].preimage, 32);
+    for (i = 0; i < GZ_PAY_MAX_FWD; i++)
+        if (p->p.fwd[i].used && p->p.fwd[i].has_preimage)
+            pay_note(p, "preimage_restored", p->p.fwd[i].preimage, 32);
+    for (i = 0; i < GZ_PAY_MAX_EXT; i++)
+        if (p->p.ext[i].used && p->p.ext[i].state == GZ_PAY_EXT_DONE && p->p.ext[i].result == GZ_HN_PAY_SUCCEEDED)
+            pay_note(p, "preimage_restored", p->p.ext[i].preimage, 32);
+    for (i = 0; i < GZ_PAY_MAX_XHOLD; i++)
+        if (p->p.xhold[i].used && p->p.xhold[i].has_preimage)
+            pay_note(p, "preimage_restored", p->p.xhold[i].preimage, 32);
+}
+
 gz_pay_err_t gz_pay_init(gz_pay_t *p, const gz_pay_config_t *cfg)
 {
     uint32_t k;
@@ -243,6 +268,7 @@ gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pa
     r = init_cfg(p, cfg);
     if (r != GZ_PAY_OK) return r;
     p->p = *saved;
+    note_restored(p);
     /* H22 fails closed (rev2nd202 M-2): a restored host is blocked until
      * gz_pay_restored is shown its guard, whatever it was restored from */
     if (cfg->role == GZ_CH_SIDE_HOST && GZ_PAY_RULE(GZ_PAY_RULE_H22))
@@ -261,6 +287,7 @@ gz_pay_err_t gz_pay_reload(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay
     /* the records as saved, H22's block and what a guard proved behind
      * included: nothing is re-armed and nothing lifted */
     p->p = *saved;
+    note_restored(p);
     return GZ_PAY_OK;
 }
 
@@ -356,6 +383,7 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     switch (w->m.type) {
     case GZ_CHE_MSG_ADD: on_add(p, ch, w); break;
     case GZ_CHE_MSG_FULFILL:
+        pay_note(p, "preimage_received", w->m.preimage, 32);   /* diagnostics 8.3, test builds */
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fulfill(p, ch, w);
         else if (!pay_ext_on_fulfill(p, ch, w, out)) pay_back_on_fulfill(p, ch, w, out);   /* P12, or P4 */
         break;

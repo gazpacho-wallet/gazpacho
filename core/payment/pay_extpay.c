@@ -355,6 +355,7 @@ static void ext_final(gz_pay_t *p, gz_pay_ext_t *x, const gz_hn_pay_res_t *res, 
     x->result = res->state;
     if (res->state == GZ_HN_PAY_SUCCEEDED) {
         memcpy(x->preimage, res->preimage, 32);
+        pay_note(p, "preimage_external", res->preimage, 32);   /* diagnostics 8.3, test builds */
         x->route_fee_msat = res->route_fee_msat;
         x->fee_over = res->fee_over_limit;
     } else {

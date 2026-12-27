@@ -29,6 +29,7 @@
 #include "gazpacho/api_backend.h"
 #include "gazpacho/idle_lock.h"
 #include "activity.h"
+#include "factories.h"
 #include "datadir.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -47,6 +48,9 @@ typedef struct gzp_api {
     gzp_view_t view;
     gzp_attention_t attention;        /* GET /status's attention list, rebuilt from the view at each call */
     gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
+    gzp_facs_t facs;                  /* the factories (factories.h): rebuilt from the journal at each start */
+    uint64_t words_checked_at;        /* 12.5: the newest words_checked record's seconds, 0 none (journal) */
+    uint64_t facs_sig[GZP_FAC_MAX];   /* what the last factory event showed of each (gzp_api_factories_tip) */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     const char *stopped_reason;       /* why the node is stopped, when not rebuilding (version_mismatch), or NULL */
@@ -74,6 +78,8 @@ typedef struct gzp_api {
         int hold;                     /* test build, --test-hold-request: its view wait starts at a retry's 409 */
         uint64_t waiting_since;       /* the monotonic clock, ms */
         uint64_t held_since;          /* ... when it was held: no held call outlives GZP_API_HELD_MS */
+        uint64_t step_seq, step_corr; /* the trace's engine.step its command brought (B19); 0: none */
+        int sending;                  /* its command is being delivered (answered within it, maybe) */
         char object[GZ_LOCAL_ID_MAX + 1], params[700];
     } held[GZP_API_HELD];
     /* What the program knows of the node for the calls (W12): the member
@@ -85,6 +91,9 @@ typedef struct gzp_api {
     /* While a held call's answer is written: the core said it is a replay,
      * so the object carries "replayed": true (7.4; review of #79, L1). */
     int answer_replayed;
+    struct gzp_disc *disc;           /* discovery (disc.h): GET /lobbies's found lobbies, a host's listing state */
+    /* While PUT /conditions' answer is written: the core's left_lobbies array (13.2), or NULL. */
+    const char *cond_left_raw;
     /* The executor's way to give the node a USER_COMMAND (its TLV stream);
      * 0 delivered, -1 the node is not running. */
     int (*command)(void *ctx, const uint8_t *tlv, size_t len);
@@ -107,6 +116,9 @@ typedef struct gzp_api {
     int64_t locked_since_at;
     char il_json[8192], il_kinds_json[1024], il_params[8192];
     char il_not_done[8192];          /* lock_not_done's params, "" while none */
+    /* the chain sources (api_chain.c) */
+    const char *data_dir;            /* where the settings store is written */
+    uint32_t chain_gen_seen;         /* the sources' status generation last told */
 } gzp_api_t;
 
 #define GZP_IL_WAKE_LEAD 36u         /* blocks (proposed, local-api.md 4.10 IL-8, IL-D8) */
@@ -149,6 +161,15 @@ void gzp_api_node_started(gzp_api_t *a);
  * entry noted after the start is told on the event stream (topic "activity"). */
 void gzp_api_activity_reset(gzp_api_t *a);
 void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live);
+/* The factories (factories.h) and the words check (12.5, record words_checked) as the journal holds them: reset
+ * before the start's walk; each record of the walk (live 0) or of a batch just made durable (live 1), which
+ * sends the factory event (10.2) when a factory changed. */
+void gzp_api_journal_reset(gzp_api_t *a);
+void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live);
+/* After chain events reached the node: each factory whose state, confirmations or dates moved; its event (10.2). */
+void gzp_api_factories_tip(gzp_api_t *a);
+/* What a factory call reads beside the ledger (factories.h), read only. */
+void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns

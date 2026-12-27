@@ -55,7 +55,7 @@ int main(void)
     secp256k1_context *secp = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     uint8_t priv[32], scope[32] = {0}, chain[32];
     gz_net_random_t rnd = {fill, NULL};
-    gzp_net_limits_t lim = {1000, 1000, 1000, 1000, 1000, -1, 0, 0};
+    gzp_net_limits_t lim = {1000, 1000, 1000, 1000, 1000, -1, 0, 0, 0};
     gzp_net_events_t ev;
     gz_link_t l;
     memset(&ev, 0, sizeof ev);

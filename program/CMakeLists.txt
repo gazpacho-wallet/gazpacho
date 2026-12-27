@@ -10,10 +10,25 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
-                chan_port.c)   # the production channel port (SL2-B9 B9-4), release and test builds
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
+                chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
+                disc.c        # discovery's glue (disc.h), both roles
+                disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
+                diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c secrets_test.c diag_cli.c diag_export.c diag_rules.c)
 
-foreach(variant release test off28)
+# The commit the program is built from, for the export manifest (12.3). The script is not named build*:
+# the mutation runners copy the tree without build* (their build folders).
+add_custom_target(gzp_build_commit
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/gzp_commit.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
+  COMMENT "" VERBATIM)
+
+set(GZP_VARIANTS release test off28)
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  list(APPEND GZP_VARIANTS diagout)
+endif()
+foreach(variant ${GZP_VARIANTS})
   if(variant STREQUAL "release")
     set(lib gazpacho_program)
     set(net gazpacho_net)
@@ -23,6 +38,12 @@ foreach(variant release test off28)
     set(lib gazpacho_program_test_off28)
     set(net gazpacho_net_testkinds)
     set(node gazpacho_node_test_off28)
+  elseif(variant STREQUAL "diagout")
+    # The test build with every trace hook compiled out (GZP_DIAG_OUT,
+    # diag.h): DG-T6a's reference, the same sources and node as the test build.
+    set(lib gazpacho_program_test_diagout)
+    set(net gazpacho_net_testkinds)
+    set(node gazpacho_node_test)
   else()
     set(lib gazpacho_program_test)
     set(net gazpacho_net_testkinds)
@@ -40,23 +61,49 @@ foreach(variant release test off28)
     # The stand-ins of the test build's channel command (CHP_CMD_OPEN) over the
     # production port: K, the payout script and the stand-in hold (MT-54),
     # until the opening runs inside the creation round (SL2-B9 B9-5).
-    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c)
+    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c)
     target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+  add_dependencies(${lib} gzp_build_commit)
+  target_link_libraries(${lib} PUBLIC gazpacho_discovery)
   target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   if(NOT variant STREQUAL "release")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
   endif()
+  if(variant STREQUAL "diagout")
+    target_compile_definitions(${lib} PUBLIC GZP_DIAG_OUT=1)
+  endif()
+  # Discovery's signature hook (disc.h): the test program only, never the
+  # release program, until the signer has a purpose for listings (D-disc1-1).
+  if(variant STREQUAL "test")
+    target_compile_definitions(${lib} PRIVATE GZP_DISC_SIG_INPUT=1)
+  endif()
+  if(GZ_DIAG_DEFAULT_ON)
+    target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=1)
+  else()
+    target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=0)
+  endif()
   # The chain servers are reached over HTTPS through libcurl. Without it (the
   # MemorySanitizer job builds without curl) the program still builds and
   # runs with --no-chain only.
   if(TARGET gazpacho_chain_curl)
-    target_link_libraries(${lib} PUBLIC gazpacho_chain_curl)
+    target_link_libraries(${lib} PUBLIC gazpacho_chain_curl gazpacho_chain_source)
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
 endforeach()
+
+# Discovery in the program and its coin desk (program/disc.c, disc_coins.c; review of #404): disc.c over
+# stand-ins for the transport, the chain adapter and the clock. Its mutants: tools/mutate-discovery.py.
+add_executable(test_disc_program ${CMAKE_SOURCE_DIR}/tests/discovery/test_disc_program.c disc_coins.c)   # disc.c: included by the test
+target_link_libraries(test_disc_program PRIVATE gazpacho_program_test)
+target_compile_options(test_disc_program PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME disc_program COMMAND test_disc_program)
+if(GZ_MEMCHECK)
+  add_test(NAME valgrind_disc_program COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_disc_program>)
+endif()
 
 add_executable(gazpacho main.c)
 target_link_libraries(gazpacho PRIVATE gazpacho_program)
@@ -70,13 +117,290 @@ add_executable(gazpacho-test-off28 main.c)
 target_link_libraries(gazpacho-test-off28 PRIVATE gazpacho_program_test_off28)
 target_compile_options(gazpacho-test-off28 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  add_executable(gazpacho-test-diagout main.c)
+  target_link_libraries(gazpacho-test-diagout PRIVATE gazpacho_program_test_diagout)
+  target_compile_options(gazpacho-test-diagout PRIVATE ${GZ_NEW_CODE_WARNINGS})
+endif()
+
+# DG-T6a's deterministic guard (test_work.h): the two executables it compares
+# count, per thread, the log and format calls, hashes, heap allocations and
+# system calls their own code makes, through link-time wrappers
+# (tests/program/test_wrap.c), the same in both. Test executables only.
+set(GZP_WRAPPED vprintf vfprintf vsnprintf putchar puts fputc fputs fwrite fflush __vprintf_chk __vfprintf_chk
+    __vsnprintf_chk printf fprintf snprintf __printf_chk __fprintf_chk __snprintf_chk
+    SHA256 EVP_Digest EVP_DigestInit_ex EVP_DigestUpdate EVP_DigestFinal_ex HMAC PKCS5_PBKDF2_HMAC
+    EVP_CipherInit_ex EVP_CipherUpdate EVP_CipherFinal_ex RAND_bytes
+    malloc calloc realloc aligned_alloc posix_memalign strdup mmap
+    read write pread pwrite __read_chk __pread_chk __poll_chk poll recv send sendto connect accept4 socket close
+    fsync fdatasync fstat stat lstat lseek ftruncate rename unlink mkdir access fopen fclose fread opendir readdir
+    getrandom nanosleep usleep open
+    sigaction signal __sysv_signal) # handlers through trampolines: their work is not the interrupted hook's
+set(GZP_WRAP_FLAGS "")
+foreach(w ${GZP_WRAPPED})
+  list(APPEND GZP_WRAP_FLAGS "-Wl,--wrap=${w}")
+endforeach()
+foreach(exe gazpacho-test gazpacho-test-diagout)
+  if(TARGET ${exe})
+    target_sources(${exe} PRIVATE ${CMAKE_SOURCE_DIR}/tests/program/test_wrap.c)
+    target_link_options(${exe} PRIVATE ${GZP_WRAP_FLAGS})
+  endif()
+endforeach()
+
+# DG-T6a's catch table (never in CI): a CPU loop in the OFF path of the step
+# hook, set at run time by GZP_INJECT=PERIOD:ITERS (test_work.c).
+option(GZ_DIAG_OFF_COST_INJECT "DG-T6a's deliberate OFF cost, for its catch table" OFF)
+if(GZ_DIAG_OFF_COST_INJECT)
+  target_compile_definitions(gazpacho_program_test PUBLIC GZP_TEST_INJECT)
+endif()
+
+# DG-T6a's code placement variants, for its wall-clock report (nightly; not a
+# merge gate since D-chat-38: diag_off_cost.py --timing=report): the two
+# executables it compares, each again three times with all code after main.c
+# moved by 1040, 2080 and 3120 bytes (layout_pad.c.in: a quarter page apart,
+# and 16, 32 and 48 bytes into a cache line). Where code sits moves a step's
+# time by a few per cent with no change to the code, and the two builds share
+# every library but the program's own, so what a round compares is the shared
+# code at two offsets. The report pairs the placements in eight ways, OFF's
+# pad against compiled out's: (0,0) (1,0) (2,0) (3,0) (1,1) (0,1) (0,2) (0,3),
+# so the offset between the two builds' shared code takes seven values (+-1040,
+# +-2080, +-3120 and 0, twice) and the larger pad falls on each build in three
+# pairings of eight: an effect that tracks the pad's size cancels instead of
+# landing on one side (rev416a M2). Every process logs where its shared code
+# sits (diag-layout), and the test checks the rotation. The report draws one
+# of the eight pairs a round, each pair once in every eight rounds, in an
+# order drawn from a seed it prints (D-offcost-21 merged with D-offreg-8:
+# D-offm1-5).
+set(GZP_LAYOUT_TEST "")
+set(GZP_LAYOUT_DIAGOUT "")
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  set(GZP_LAYOUT_EXE_TEST0 $<TARGET_FILE:gazpacho-test>)
+  set(GZP_LAYOUT_EXE_DIAGOUT0 $<TARGET_FILE:gazpacho-test-diagout>)
+  foreach(i 1 2 3)
+    math(EXPR GZP_PAD "${i} * 1040")
+    configure_file(layout_pad.c.in ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_${i}.c @ONLY)
+    foreach(base gazpacho-test gazpacho-test-diagout)
+      if(base STREQUAL "gazpacho-test")
+        set(lib gazpacho_program_test)
+      else()
+        set(lib gazpacho_program_test_diagout)
+      endif()
+      add_executable(${base}-layout${i} main.c ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_${i}.c
+                     ${CMAKE_SOURCE_DIR}/tests/program/test_wrap.c)
+      target_link_libraries(${base}-layout${i} PRIVATE ${lib})
+      target_compile_options(${base}-layout${i} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+      target_link_options(${base}-layout${i} PRIVATE ${GZP_WRAP_FLAGS})
+    endforeach()
+    set(GZP_LAYOUT_EXE_TEST${i} $<TARGET_FILE:gazpacho-test-layout${i}>)
+    set(GZP_LAYOUT_EXE_DIAGOUT${i} $<TARGET_FILE:gazpacho-test-diagout-layout${i}>)
+  endforeach()
+  set(GZP_PAIRS "0:0" "1:0" "2:0" "3:0" "1:1" "0:1" "0:2" "0:3")
+  set(sep "")
+  foreach(pair ${GZP_PAIRS})
+    string(REPLACE ":" ";" pq ${pair})
+    list(GET pq 0 po)
+    list(GET pq 1 pd)
+    string(APPEND GZP_LAYOUT_TEST "${sep}${GZP_LAYOUT_EXE_TEST${po}}")
+    string(APPEND GZP_LAYOUT_DIAGOUT "${sep}${GZP_LAYOUT_EXE_DIAGOUT${pd}}")
+    set(sep ",")
+  endforeach()
+  # The placement check's negative test pairs the OFF build with itself at the same pads.
+  set(GZP_LAYOUT_SAME "")
+  set(sep "")
+  foreach(i 0 1 2 3 0 1 2 3)
+    string(APPEND GZP_LAYOUT_SAME "${sep}${GZP_LAYOUT_EXE_TEST${i}}")
+    set(sep ",")
+  endforeach()
+endif()
+
+# DG-T6a's deterministic guard, its negative test (ENGINEERING-CHECKLIST 6):
+# wrong hooks in the test itself, each doing one kind of counted work with
+# the mode off, are counted in the test build and never run compiled out.
+gz_add_test(program_off_work ${CMAKE_SOURCE_DIR}/tests/program/test_off_work.c gazpacho_program_test)
+set(GZP_OFF_WORK_TESTS program_off_work)
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  gz_add_test(program_off_work_diagout ${CMAKE_SOURCE_DIR}/tests/program/test_off_work.c
+              gazpacho_program_test_diagout)
+  list(APPEND GZP_OFF_WORK_TESTS program_off_work_diagout)
+endif()
+# The reviewer's case (review of PR 407): a log call and a system call placed
+# in the inline step hook gzpd_step_end are counted and named; nothing
+# compiled out.
+gz_add_test(program_off_work_step ${CMAKE_SOURCE_DIR}/tests/program/test_off_work_step.c gazpacho_program_test)
+list(APPEND GZP_OFF_WORK_TESTS program_off_work_step)
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  gz_add_test(program_off_work_step_diagout ${CMAKE_SOURCE_DIR}/tests/program/test_off_work_step.c
+              gazpacho_program_test_diagout)
+  list(APPEND GZP_OFF_WORK_TESTS program_off_work_step_diagout)
+endif()
+foreach(t ${GZP_OFF_WORK_TESTS})
+  target_sources(test_${t} PRIVATE ${CMAKE_SOURCE_DIR}/tests/program/test_wrap.c)
+  target_link_options(test_${t} PRIVATE ${GZP_WRAP_FLAGS})
+endforeach()
+
+# DG-T6a's merge gate (tests/program/diag_off_icount.py): the instructions an
+# event takes with the mode off, counted (callgrind) in one deterministic
+# single-process run of the ping workload (test_off_icount.c), the test build
+# against the build with every hook compiled out. Its controls, OFF side only:
+# a loop in the step hook's OFF path (cost), a helper called before its test
+# of the mode (helper, on one step in 64), a loop at gzd_begin's entry
+# (begin, a link-time wrapper), the hooks around the step's per-hook ceilings
+# (submit: the driver linked with its own copy of diag_exec.c, where
+# gzpd_submit_begin clears passed[] with the mode off again; the archive's
+# diag_exec.o is then never pulled in), and the same OFF driver with 1040
+# bytes of code linked before the rest (pad: must count exactly the same). The journal append is counted on
+# the journal tests' file system in memory (gazpacho_journal_testfs).
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  set(GZP_ICOUNT_SRC ${CMAKE_SOURCE_DIR}/tests/program/test_off_icount.c)
+  set(GZP_PAD 1040)
+  configure_file(layout_pad.c.in ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_icount.c @ONLY)
+  add_executable(test_program_off_icount ${GZP_ICOUNT_SRC})
+  target_link_libraries(test_program_off_icount PRIVATE gazpacho_program_test)
+  add_executable(test_program_off_icount_diagout ${GZP_ICOUNT_SRC})
+  target_link_libraries(test_program_off_icount_diagout PRIVATE gazpacho_program_test_diagout)
+  add_executable(test_program_off_icount_pad ${CMAKE_CURRENT_BINARY_DIR}/layout_pad_icount.c ${GZP_ICOUNT_SRC})
+  target_link_libraries(test_program_off_icount_pad PRIVATE gazpacho_program_test)
+  foreach(c cost helper begin)
+    add_executable(test_program_off_icount_${c} ${GZP_ICOUNT_SRC})
+    target_link_libraries(test_program_off_icount_${c} PRIVATE gazpacho_program_test)
+  endforeach()
+  target_compile_definitions(test_program_off_icount_cost PRIVATE OFFICOUNT_PLANT_COST=1)
+  target_compile_definitions(test_program_off_icount_helper PRIVATE OFFICOUNT_PLANT_HELPER=1)
+  target_compile_definitions(test_program_off_icount_begin PRIVATE OFFICOUNT_PLANT_BEGIN=1)
+  target_link_options(test_program_off_icount_begin PRIVATE -Wl,--wrap=gzd_begin)
+  add_executable(test_program_off_icount_submit ${GZP_ICOUNT_SRC} ${CMAKE_SOURCE_DIR}/tests/program/off_icount_submit.c)
+  target_link_libraries(test_program_off_icount_submit PRIVATE gazpacho_program_test)
+  foreach(t off_icount off_icount_diagout off_icount_pad off_icount_cost off_icount_helper off_icount_begin
+          off_icount_submit)
+    target_compile_options(test_program_${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+    target_link_libraries(test_program_${t} PRIVATE gazpacho_journal_testfs)
+    target_include_directories(test_program_${t} PRIVATE ${CMAKE_SOURCE_DIR}/tests/journal)
+  endforeach()
+endif()
+
+# DG-T6a's OFF-path check (tests/program/diag_hooks.py offpath): the hook
+# sources compiled with the mode OFF a constant (GZP_DIAG_OFFPATH, diag.h) and
+# a probe that makes each inline hook a function of its own, as objects that
+# are never linked; what is left of each hook is its OFF path. At -O2 whatever
+# the build type, with no sanitizer, coverage or stack-protector code and the
+# frame pointer omitted (the sanitizer builds keep it, and with it gcc lays a
+# loop out with more back edges), so what is read is the code a release build
+# runs, in every CI job alike. No jump tables: a switch becomes compares the
+# check can follow (never cheaper than the table a release build has).
+set(GZP_OFFPATH_FLAGS -O2 -fno-sanitize=all -fno-stack-protector -fno-profile-arcs -fno-test-coverage
+    -U_FORTIFY_SOURCE -fcf-protection=none -fomit-frame-pointer -fno-jump-tables -g0 -w)
+set(GZP_OFFPATH_DEPS gazpacho_node gazpacho_net gazpacho_wallet_keys gazpacho_chain gazpacho_journal
+    gazpacho_storage_crypto gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer
+    OpenSSL::Crypto)
+if(TARGET gazpacho_chain_curl)
+  list(APPEND GZP_OFFPATH_DEPS gazpacho_chain_curl)
+endif()
+set(GZP_OFFPATH_SOURCES diag_exec.c diag_wallet.c diag_chain.c diag_net.c diag_file.c diag_prog.c diag.c)
+# gzp_offpath_lib(NAME DEFINITIONS SOURCES...): one set of the check's objects.
+function(gzp_offpath_lib name defs)
+  add_library(${name} OBJECT ${ARGN})
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}
+                             ${CMAKE_SOURCE_DIR}/tests/program)
+  target_link_libraries(${name} PRIVATE ${GZP_OFFPATH_DEPS})
+  add_dependencies(${name} gzp_build_commit)
+  target_compile_definitions(${name} PRIVATE ${defs} GZ_DIAG_DEFAULT_ON=1)
+  target_compile_options(${name} PRIVATE ${GZP_OFFPATH_FLAGS})
+endfunction()
+# The model: the mode OFF a constant, every inline hook a function of its own.
+gzp_offpath_lib(gazpacho_offpath GZP_DIAG_OFFPATH=1 ${GZP_OFFPATH_SOURCES}
+                ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
+# The real mode check: diag.c's gzd_begin and diag.h's gzd_on as every build
+# compiles them (the model replaces both), read by the check whole.
+gzp_offpath_lib(gazpacho_offpath_real "" diag.c ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+# The reference: the same sources compiled out (GZP_DIAG_OUT), for the hooks
+# that run in both builds (GZD_HOOK_SCOPE): what OFF adds is measured.
+gzp_offpath_lib(gazpacho_offpath_out GZP_DIAG_OUT=1 ${GZP_OFFPATH_SOURCES}
+                ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe.c)
+# Its negative test: the probe again with work placed in gzpd_step_end (the
+# reviewer's CPU loop on one step in 64; straight-line work on every step; a
+# clock read on every step; a call to an unlisted function; a loop in an
+# out-of-line helper), and the real mode check with work planted in it (the
+# reviewers' loop in gzd_begin, a system call in gzd_begin, a loop in gzd_on;
+# offpath_plant.cmake, from copies of the real sources).
+foreach(neg loop line clock call helper)
+  gzp_offpath_lib(gazpacho_offpath_${neg} GZP_DIAG_OFFPATH=1 ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_${neg}.c)
+endforeach()
+foreach(plant begin_loop begin_syscall on_loop)
+  set(dir ${CMAKE_CURRENT_BINARY_DIR}/offpath_plant/${plant})
+  if(plant STREQUAL "on_loop")
+    set(in ${CMAKE_CURRENT_SOURCE_DIR}/diag.h)
+    set(planted ${dir}/diag.h)
+    set(srcs diag.c ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+  else()
+    set(in ${CMAKE_CURRENT_SOURCE_DIR}/diag.c)
+    set(planted ${dir}/diag.c)
+    set(srcs ${planted} ${CMAKE_SOURCE_DIR}/tests/program/offpath_probe_real.c)
+  endif()
+  add_custom_command(OUTPUT ${planted}
+    COMMAND ${CMAKE_COMMAND} -DIN=${in} -DOUT=${planted} -DWHAT=${plant}
+            -P ${CMAKE_SOURCE_DIR}/tests/program/offpath_plant.cmake
+    DEPENDS ${in} ${CMAKE_SOURCE_DIR}/tests/program/offpath_plant.cmake VERBATIM)
+  gzp_offpath_lib(gazpacho_offpath_${plant} "" ${srcs})
+  target_include_directories(gazpacho_offpath_${plant} BEFORE PRIVATE ${dir})
+  if(plant STREQUAL "on_loop")
+    target_sources(gazpacho_offpath_${plant} PRIVATE ${planted})
+    set_source_files_properties(${planted} PROPERTIES HEADER_FILE_ONLY TRUE)
+  endif()
+endforeach()
+# main.c's own calls into the hook surface (the symbol table's boundary).
+add_library(gazpacho_main_obj OBJECT main.c)
+target_link_libraries(gazpacho_main_obj PRIVATE gazpacho_program_test)
+
+# DG-T6a's measurements mean nothing under a sanitizer: the instruction count
+# (the merge gate, diag_off_icount.py --count) would count the sanitizer's
+# instrumentation, and the wall-clock report (nightly) its time. Both are
+# skipped there, decided by the build's own flags, never by the environment;
+# everywhere else the count is required (and needs valgrind), and the guard
+# and the placement check run (diag_off_cost.py --timing=skip:nightly), the
+# wall clock in the nightly report only (--timing=report).
+if(GZ_SANITIZE OR CMAKE_C_FLAGS MATCHES "-fsanitize")
+  set(GZP_OFF_COST_TIMING "skip:sanitizer")
+  set(GZP_OFF_ICOUNT "skip:sanitizer")
+  foreach(lib gazpacho_program_test gazpacho_program_test_diagout)
+    if(TARGET ${lib})
+      target_compile_definitions(${lib} PRIVATE GZP_TEST_SANITIZED=1)
+    endif()
+  endforeach()
+else()
+  set(GZP_OFF_COST_TIMING "skip:nightly")
+  set(GZP_OFF_ICOUNT "required")
+endif()
+
 # A BOLT 8 client that completes the handshake and then never sends init
 # (T6). Uses conn.h, which the program itself never does.
 add_executable(gzp_silent_peer ${CMAKE_SOURCE_DIR}/tests/program/silent_peer.c)
 target_link_libraries(gzp_silent_peer PRIVATE gazpacho_net)
 target_compile_options(gzp_silent_peer PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+# The trace's mapping of the core's enumerations: every switch lists every
+# value, so a new event, action, chain kind or status fails the build until
+# it is mapped (spec/diagnostics.md 6.4, DG-R13).
+set_source_files_properties(diag.c diag_types.c diag_exec.c diag_prog.c diag_file.c diag_wallet.c diag_net.c diag_chain.c
+                            diag_cli.c diag_export.c PROPERTIES COMPILE_OPTIONS "-Wswitch-enum;-Werror=switch-enum")
+
 # --- tests ---------------------------------------------------------------------
+# The diagnostic trace's writer and reader (spec/diagnostics.md DG-1): crash
+# safety, never blocking, writer failure, held entries, forged segments,
+# rotation, the build default.
+gz_add_test(program_diag ${CMAKE_SOURCE_DIR}/tests/program/test_diag.c gazpacho_program_test)
+gz_add_test(program_net_close ${CMAKE_SOURCE_DIR}/tests/program/test_net_close.c gazpacho_program_test)
+gz_add_test(program_diag_wallet ${CMAKE_SOURCE_DIR}/tests/program/test_diag_wallet.c gazpacho_program_test)
+gz_add_test(program_diag_chain_early ${CMAKE_SOURCE_DIR}/tests/program/test_diag_chain_early.c gazpacho_program_test)
+gz_add_test(program_diag_vsize ${CMAKE_SOURCE_DIR}/tests/program/test_diag_vsize.c gazpacho_program_test)
+gz_add_test(program_diag_tree ${CMAKE_SOURCE_DIR}/tests/program/test_diag_tree.c gazpacho_program_test)
+# The hooks around a step with the mode turned off and on in one run (D-offm1-1): what they no longer
+# clear with the mode off is never read stale; the held actions are released in order.
+gz_add_test(program_diag_offon ${CMAKE_SOURCE_DIR}/tests/program/test_diag_offon.c gazpacho_program_test)
+gz_add_test(program_diag_export ${CMAKE_SOURCE_DIR}/tests/program/test_diag_export.c gazpacho_program_test)
+# DG-T11: every CI run prints the build default.
+add_executable(diag_default_report ${CMAKE_SOURCE_DIR}/tests/program/diag_default_report.c)
+target_link_libraries(diag_default_report PRIVATE gazpacho_program)
+add_test(NAME diag_default_report COMMAND diag_default_report)
 gz_add_test(program_store ${CMAKE_SOURCE_DIR}/tests/program/test_store.c gazpacho_program_test)
 gz_add_test(program_options ${CMAKE_SOURCE_DIR}/tests/program/test_options.c gazpacho_program_test)
 gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_program_test)
@@ -85,12 +409,21 @@ gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace
 # The funding engine's wallet port (wport.c): holds across a publish, change
 # only once buried, can_plan as plan does (review of PR 80, N-1).
 gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpacho_program_test)
+# The chain sources' settings store (csrc.h, D-chainwire-5).
+gz_add_test(program_csrc ${CMAKE_SOURCE_DIR}/tests/program/test_csrc.c gazpacho_program_test)
+# The verifier of a spend one chain source reports alone (spendver.h; fix round 3, D-chainwire-17, -18).
+gz_add_test(program_spendver ${CMAKE_SOURCE_DIR}/tests/program/test_spendver.c gazpacho_program_test)
 # The host's exit port over the real signer: nine factories live and ended in one run, every one held
 # (an ended factory's tree given back; rev2nd181 M2).
 gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
+# The channel port's node-key ECDH and its secret-scan record (8.3; rev211m M1).
+gz_add_test(program_chan_port ${CMAKE_SOURCE_DIR}/tests/program/test_chan_port.c gazpacho_program_test)
 # The round signer (S1-A A1a part 2, piece 3): a member's ready by the signer only; the signer made again at a
 # new epoch or freeze, its slots registered at a lobby's first ready and dropped with the lobby.
 gz_add_test(program_rsigner ${CMAKE_SOURCE_DIR}/tests/program/test_rsigner.c gazpacho_program_test)
+# The round signer's key uses in the trace (signer.key, B7) and the secret scan (8.3), with the key port's count
+# (DG-T1 (6), DG-T2): the same entries the key port made before S1-A A1a moved the creation round's keys.
+gz_add_test(program_rsigner_diag ${CMAKE_SOURCE_DIR}/tests/program/test_rsigner_diag.c gazpacho_program_test)
 # P8, the key port (docs/notes/keys.md 10): vectors, policy, the scoped table;
 # BIP 32's rare cases forced and the wipes recorded (HMAC and gzw_wipe
 # wrapped at link time); a randomized run of the interface; under valgrind;
@@ -128,6 +461,8 @@ if(GZ_MEMCHECK)
 endif()
 gz_add_test(program_view ${CMAKE_SOURCE_DIR}/tests/program/test_view.c gazpacho_program_test)
 gz_add_test(program_activity ${CMAKE_SOURCE_DIR}/tests/program/test_activity.c gazpacho_program_test)
+# The factories (local-api.md 16.1): from the journal's records, the same after a rebuild, nothing secret
+gz_add_test(program_factories ${CMAKE_SOURCE_DIR}/tests/program/test_factories.c gazpacho_program_test)
 gz_add_test(program_leave_kind_a ${CMAKE_SOURCE_DIR}/tests/program/test_leave_kind_a.c gazpacho_program_test)
 # OD-16 (b): the exit-cost display in the lobby's exit_cost object (local-api.md 14.1)
 gz_add_test(program_exit_cost_json ${CMAKE_SOURCE_DIR}/tests/program/test_exit_cost_json.c gazpacho_program_test)
@@ -158,8 +493,146 @@ if(Python3_Interpreter_FOUND)
   # use, the locked shape, the setting and its restart, the manual lock.
   add_test(NAME program_idle_lock
     COMMAND ${GZP_PY} ${GZP_T}/idle_lock.py ${CMAKE_BINARY_DIR})
+  # The idle lock's holds (local-api.md 4.10 IL-4 to IL-6; B0-4, B0-13): it waits while a
+  # signing round has partial signatures out (H1) and while a released payment is unsettled
+  # (H3 a), and locks within the bound of the hold's end. No chain.
+  add_test(NAME program_idle_lock_holds
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_holds.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_holds)
+  set_tests_properties(program_idle_lock_holds PROPERTIES TIMEOUT 300)
+  # Finding D-idlereg-1, red until fixed: a released payment that settles leaves its B10 entry in the
+  # bundle, and the idle lock drops with it (IL-8, IL-5 step 4). Passes only on its EXPECTED-RED line;
+  # it fails once the entry is removed. The fix removes the pass expression and asserts it in H3.
+  add_test(NAME program_idle_lock_b10_settled
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_holds.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_b10 b10)
+  set_tests_properties(program_idle_lock_b10_settled PROPERTIES TIMEOUT 300
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED D-idlereg-1: ")
   add_test(NAME program_two_process
     COMMAND ${GZP_PY} ${GZP_T}/two_process.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/two_process)
+  # The diagnostic trace on a multi-process run (spec/diagnostics.md DG-T1
+  # and DG-T2 in part): every journal batch, carried action, held action and
+  # step against the journal file; no key, passphrase or payload in it.
+  add_test(NAME program_diag_trace
+    COMMAND ${GZP_PY} ${GZP_T}/diag_trace.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_trace)
+  # The secret scan (spec/diagnostics.md 8.3, DG-T2) and the secrets flag's
+  # guards (DG-T18): every secret a regtest host and member handled, in every
+  # encoding and 8-byte window, in no trace, output or raw folder; both
+  # planted controls found. Its channel leg (chan_port.c's secrets) always runs; its exit leg (the exit
+  # signer's draws) runs with GZ_BITCOIN_BIN, as the nightly regtest job gives it.
+  add_test(NAME program_diag_secrets
+    COMMAND ${GZP_PY} ${GZP_T}/diag_secrets.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_secrets)
+  set_tests_properties(program_diag_secrets PROPERTIES TIMEOUT 1200)
+  # DG-T6b's trend recorder (spec/diagnostics.md 10.4): the ping workload's
+  # per-step overhead, sync time and ns per entry with the mode on; it passes
+  # whenever it measures (no figure is pass or fail). Slow. The end-to-end
+  # report runs nightly in deep-checks.yml (diag_overhead.py --e2e).
+  add_test(NAME program_diag_overhead
+    COMMAND ${GZP_PY} ${GZP_T}/diag_overhead.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_overhead)
+  set_tests_properties(program_diag_overhead PROPERTIES TIMEOUT 1800 LABELS "slow")
+  # DG-T6a, OFF COSTS NOTHING (spec/diagnostics.md 10.4 rule 1; owner, 2026-12-20; D-chat-38). The
+  # merge gate is deterministic: the instructions of the engine step with the mode OFF against the
+  # trace compiled out, counted exactly (callgrind) in one single-process run of the ping workload,
+  # at most 1 % more, and nothing new run (program_diag_off_icount), with its controls; the guard
+  # over every hook and the placement check (program_diag_off_cost, the wall clock skipped); and the
+  # machine-code check (program_diag_offpath, below). The wall clock runs nightly as a report
+  # (program_diag_off_cost_wallclock, labels slow and nightly: deep-checks.yml).
+  if(GZ_DIAG_COMPILED_OUT_VARIANT)
+    # The compiler keys the per-hook ceilings (D-offm1-2); the sources give the L1 check (D-offm1-3).
+    set(GZP_ICOUNT_ARGS --count=${GZP_OFF_ICOUNT} --compiler=${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION})
+    if(GZ_VALGRIND)
+      list(APPEND GZP_ICOUNT_ARGS --valgrind=${GZ_VALGRIND})
+    endif()
+    set(GZP_ICOUNT_EXES $<TARGET_FILE:test_program_off_icount> $<TARGET_FILE:test_program_off_icount_diagout>)
+    add_test(NAME program_diag_off_icount
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} --source=${CMAKE_SOURCE_DIR}
+              ${GZP_ICOUNT_EXES} ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount)
+    set_tests_properties(program_diag_off_icount PROPERTIES TIMEOUT 300)
+    # Its rules on their own (the 1 % exactly, nothing new, the parser), in every build.
+    add_test(NAME program_diag_off_icount_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py --selftest)
+    if(GZP_OFF_ICOUNT STREQUAL "required")
+      # Its controls (ENGINEERING-CHECKLIST 6), each failing the gate for its own reason and no other
+      # (cost, helper, submit); and two that must count exactly the same as the OFF build: a change of
+      # code placement alone (pad), and a loop at gzd_begin's entry, which no counted hook reaches with
+      # the mode off (begin, D-offm1-1).
+      set(GZP_ICOUNT_OTHER "FAIL the same workload;: the counted run of;FAIL exact;the callgrind output read")
+      foreach(c cost helper submit begin pad)
+        add_test(NAME program_diag_off_icount_control_${c}
+          COMMAND ${GZP_PY} ${GZP_T}/diag_off_icount.py ${GZP_ICOUNT_ARGS} --control=${c}
+                  --control-exe=$<TARGET_FILE:test_program_off_icount_${c}> ${GZP_ICOUNT_EXES}
+                  ${CMAKE_CURRENT_BINARY_DIR}/diag_off_icount_${c})
+        set_tests_properties(program_diag_off_icount_control_${c} PROPERTIES TIMEOUT 300)
+      endforeach()
+      set_tests_properties(program_diag_off_icount_control_cost PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL instructions per step \\(B1\\), the control \\(cost\\) over compiled out: \\+[1-9]"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL nothing runs")
+      set_tests_properties(program_diag_off_icount_control_helper PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(helper\\)'s steps that compiled out's steps never run: off_icount_planted_helper"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(helper\\)'s hooks around;FAIL nothing runs in the control \\(helper\\)'s journal append")
+      # A memset of passed[] planted back in gzpd_submit_begin's OFF path: a function compiled out never
+      # runs there, and over the submit group's ceiling.
+      set_tests_properties(program_diag_off_icount_control_submit PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL nothing runs in the control \\(submit\\)'s hooks around the step that compiled out never runs there: [^\n]*off_icount_submit_clear.*FAIL the hooks around the step, group submit: the control \\(submit\\) over compiled out \\+[0-9.]+ instructions a unit"
+        FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL instructions per step;FAIL nothing runs in the control \\(submit\\)'s steps;FAIL nothing runs in the control \\(submit\\)'s journal append;FAIL instructions per journal append;FAIL the hooks around the step, group (carry|confirm|timer|other|summary|batch|append): ;no ceiling for this group;an unknown compiler")
+      foreach(c begin pad)
+        set_tests_properties(program_diag_off_icount_control_${c} PROPERTIES
+          PASS_REGULAR_EXPRESSION "ok the OFF build [^\n]* counts exactly the same, function by function"
+          FAIL_REGULAR_EXPRESSION "${GZP_ICOUNT_OTHER};FAIL the OFF build;FAIL the control's gzd_begin wrapper")
+      endforeach()
+    endif()
+    # The guard over every hook (exact) and the placement check, on the eight placement pairs, the wall
+    # clock skipped (nightly) or, under a sanitizer, meaningless.
+    add_test(NAME program_diag_off_cost
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=${GZP_OFF_COST_TIMING} ${GZP_LAYOUT_TEST}
+              ${GZP_LAYOUT_DIAGOUT} ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost)
+    set_tests_properties(program_diag_off_cost PROPERTIES TIMEOUT 300)
+    # The wall clock, as a report (nightly, deep-checks.yml; never a merge gate): per placement pair and
+    # quantity, the median excess and the spread across placements, written to diag_off_cost_report.json
+    # and .md; it fails only on a gross effect (diag_off_cost.py: every placement's median above +5 % for
+    # both step quantities).
+    if(GZP_OFF_COST_TIMING STREQUAL "skip:nightly")
+      add_test(NAME program_diag_off_cost_wallclock
+        COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=report ${GZP_LAYOUT_TEST} ${GZP_LAYOUT_DIAGOUT}
+                ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost_wallclock)
+      set_tests_properties(program_diag_off_cost_wallclock PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE
+                           LABELS "slow;nightly")
+    endif()
+    # Its placement check's negative test (ENGINEERING-CHECKLIST 6): both lists the OFF build's
+    # placements, so the two sides move together and the offset between them stays 0, as when both
+    # builds took the same pads at every pairing; the test must report it (the guard's rounds only).
+    add_test(NAME program_diag_off_cost_fixed_placement
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py --timing=skip:negative-test ${GZP_LAYOUT_SAME} ${GZP_LAYOUT_SAME}
+              ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost_fixed)
+    set_tests_properties(program_diag_off_cost_fixed_placement PROPERTIES TIMEOUT 300
+      PASS_REGULAR_EXPRESSION "FAIL the code placements rotate the offset between the two builds' shared code: 0, 0, 0, 0, 0, 0, 0, 0 bytes \\(in a page\\) at placements 0 to 7, 1 of them different")
+    # Its decision rule on its own: the sign test's bound, the stated false-failure rate and the power,
+    # by simulation; no program run (the nightly report's statistic).
+    add_test(NAME program_diag_off_cost_stats COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost_stats.py)
+    set_tests_properties(program_diag_off_cost_stats PROPERTIES TIMEOUT 300)
+  endif()
+  # DG-T6a's hook surface (diag_hooks.py): enumerated from the symbol table,
+  # the hook headers and the diagnostics sources; every hook opens the guard's
+  # scope (coverage), the checker names each planted omission (selftest), and
+  # each hook's OFF path is straight-line, calls only hooks and is a few
+  # instructions (offpath). Under every build type and sanitizer.
+  set(GZP_HOOK_ARGS ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:gazpacho_program_test> $<TARGET_OBJECTS:gazpacho_main_obj>
+      --release $<TARGET_FILE:gazpacho_program>)
+  add_test(NAME program_diag_hooks COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py coverage ${GZP_HOOK_ARGS})
+  add_test(NAME program_diag_hooks_selftest COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py selftest ${GZP_HOOK_ARGS})
+  set(GZP_SYMTAB ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:gazpacho_program_test> $<TARGET_OBJECTS:gazpacho_main_obj>)
+  # The compiled-out program's symbol table: which hooks it runs (GZD_HOOK_SCOPE).
+  if(GZ_DIAG_COMPILED_OUT_VARIANT)
+    set(GZP_OUT_LIB $<TARGET_FILE:gazpacho_program_test_diagout>)
+  else()
+    set(GZP_OUT_LIB $<TARGET_FILE:gazpacho_program>)
+  endif()
+  set(GZP_OFFPATH_ARGS ${GZP_SYMTAB} --out-lib ${GZP_OUT_LIB} -- $<TARGET_OBJECTS:gazpacho_offpath>
+      -- $<TARGET_OBJECTS:gazpacho_offpath_real> -- $<TARGET_OBJECTS:gazpacho_offpath_out>)
+  add_test(NAME program_diag_offpath COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath ${GZP_OFFPATH_ARGS})
+  set(GZP_OFFPATH_NEG "")
+  foreach(neg loop line clock call helper begin_loop begin_syscall on_loop)
+    list(APPEND GZP_OFFPATH_NEG -- ${neg} $<TARGET_OBJECTS:gazpacho_offpath_${neg}>)
+  endforeach()
+  add_test(NAME program_diag_offpath_neg COMMAND ${GZP_PY} ${GZP_T}/diag_hooks.py offpath-neg ${GZP_OFFPATH_ARGS}
+           ${GZP_OFFPATH_NEG})
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>
@@ -179,8 +652,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_storage_failure
     COMMAND ${GZP_PY} ${GZP_T}/storage_failure.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/storage_failure)
   # A flooding peer, an idle loop's timers, listening after the start, SIGPIPE (M1, M4, M5).
+  # Its discovery case (5) needs a chain source: a build without libcurl says so, and that case alone is not run.
+  set(GZP_LIVENESS_NO_CHAIN --no-chain-client)
+  if(TARGET gazpacho_chain_curl)
+    set(GZP_LIVENESS_NO_CHAIN)
+  endif()
   add_test(NAME program_loop_liveness
-    COMMAND ${GZP_PY} ${GZP_T}/liveness.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/liveness)
+    COMMAND ${GZP_PY} ${GZP_T}/liveness.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/liveness
+            ${GZP_LIVENESS_NO_CHAIN})
   # Review B of PR 27: its own tests, copied as written. The start queue under
   # load (4,100 x 200 bytes, the 64-byte overhead), a timer due during a held
   # start, and a restart's timers; an in-process restart with members connected
@@ -191,6 +670,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_restart_slots
     COMMAND ${GZP_PY} ${GZP_T}/restart_slots.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/restart_slots)
   set_tests_properties(program_start_queue program_restart_slots PROPERTIES TIMEOUT 300)
+  # D-chainwire-2, -3, -6: an own node and an Electrum server compared (a made-up regtest chain, no bitcoind):
+  # one lies about a confirmation, goes away, or is pruned. In the hostile suite, whose manifest
+  # (tests/hostile/ctest-manifest.json) wants each of its ctests registered the same way in every build: so not
+  # behind the libcurl test below. A program built without libcurl opens no chain source at all; the case then
+  # skips (77, the suite's one skip code) on the program's own refusal and nothing else (D-chainwire-23).
+  add_test(NAME hostile_chain_sources
+    COMMAND ${GZP_PY} ${GZP_T}/chain_sources.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_sources)
+  set_tests_properties(hostile_chain_sources PROPERTIES TIMEOUT 300 LABELS "hostile" SKIP_RETURN_CODE 77)
   if(TARGET gazpacho_chain_curl)
     add_test(NAME program_chain_stub
       COMMAND ${GZP_PY} ${GZP_T}/chain_stub.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_stub)
@@ -201,6 +688,23 @@ if(Python3_Interpreter_FOUND)
     # RUN_SERIAL: its step that waits for the worker's BUSY answer flaked under
     # load (review of PR 58, L1); running it alone keeps the wait as it is.
     set_tests_properties(program_chain_watch PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    # The chain source calls of the API (20.3.1) on the program over the same fakes: refusals naming their field,
+    # the key call, a change pending and then in use, the store.
+    add_test(NAME program_api_chain
+      COMMAND ${GZP_PY} ${GZP_T}/api_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/api_chain)
+    set_tests_properties(program_api_chain PROPERTIES TIMEOUT 600)
+    # gz-chain --node and --electrum over the same fakes: compared answers, a password refused, mainnet refused,
+    # and the Electrum key asked for (D-chainwire-7). Skipped without the openssl command.
+    if(TARGET gz-chain-test)
+      add_test(NAME chain_tool_sources
+        COMMAND ${GZP_PY} ${GZP_T}/chain_tool_sources.py $<TARGET_FILE:gz-chain-test>
+                ${CMAKE_CURRENT_BINARY_DIR}/chain_tool_sources)
+      set_tests_properties(chain_tool_sources PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
+    # B16, B17: the chain hooks against the same stub, checked against what it served.
+    add_test(NAME program_diag_chain
+      COMMAND ${GZP_PY} ${GZP_T}/diag_chain.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain)
+    set_tests_properties(program_diag_chain PROPERTIES TIMEOUT 300)
     # BROADCAST_PACKAGE through the adapter: a package, the fallback to two
     # broadcasts, a refused package (action.h, PACKAGES; review of #104, M6).
     add_executable(test_pchain_package ${CMAKE_SOURCE_DIR}/tests/program/test_pchain_package.c)
@@ -248,9 +752,26 @@ if(Python3_Interpreter_FOUND)
   # Journal step 1 (spec/journal.md 5 and 9.5; JOURNAL-STEP1 T1.2, T1.4, T1.6): whole journals of an older build
   # opened by this one byte for byte, another build's records stopping the start with version_mismatch and nothing
   # touched, a crash after every kind of save a payment makes, the journals mixing both forms.
+  # One scenario whose six steps each start from the journals the step before left (tests/program/journal_sparse.py),
+  # so it cannot be split: its own limit from its measurement (tools/ctest-weights-*.json, tools/msan-weights.json,
+  # to 2026-12-24): 386 s gcc plain, 307 s clang plain, 288 s gcc ASan+UBSan, 292 s clang ASan+UBSan, 300 s
+  # MemorySanitizer. The slowest is a plain build (64 % of the 600 s it had), not a sanitizer's, so 900 s in every
+  # build: 43 % at most, 32 % under the sanitizers.
   add_test(NAME program_journal_sparse
     COMMAND ${GZP_PY} ${GZP_T}/journal_sparse.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/journal_sparse)
-  set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 600)
+  set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 900)
+  # J-1, the release journaled (CLAIM-SAFETY 9.7; spec/journal.md 9.2a): the payee's release batch holds its
+  # claim ladder; the payee stopped at every save point of the release (a crash once the ladder is durable, a
+  # kill after the fulfil, SIGKILL and a power cut before every storage call, a failing append and sync), then
+  # started again: never a release without its ladder, the payment arriving exactly; damaged, duplicated and
+  # reordered ladders replayed, refused. In CI the kill and power-cut sweeps take every fifth save point past
+  # the start (about 10 minutes on the build server); every one on the build server (slow, about 30 minutes).
+  add_test(NAME program_j1_release
+    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release 5 16)
+  add_test(NAME program_j1_release_full
+    COMMAND ${GZP_PY} ${GZP_T}/j1_release.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/j1_release_full)
+  set_tests_properties(program_j1_release PROPERTIES TIMEOUT 2400)
+  set_tests_properties(program_j1_release_full PROPERTIES TIMEOUT 3600 LABELS "slow")
   # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
   # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
   # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after
@@ -262,6 +783,16 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2_regtest
             --regtest)
   set_tests_properties(program_slice2_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty through the
+  # programs: S3-T9 and S3-T10 in-host, S3-T6, S3-T4b, S3-T7's kill points K-M1 to K-M3, S3-T4's two branches, and
+  # the host's hostile answers. The regtest form (CI only: skipped without bitcoind) runs the first three on a chain.
+  add_test(NAME program_close_request
+    COMMAND ${GZP_PY} ${GZP_T}/close_request.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/close_request)
+  set_tests_properties(program_close_request PROPERTIES TIMEOUT 600)
+  add_test(NAME program_close_request_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/close_request.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/close_request_regtest
+            --regtest)
+  set_tests_properties(program_close_request_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Job invslots (#300's LP-2; payment.md PM-3a): a member receives more payments than its invoice table holds,
   # each new invoice taking the oldest paid one's slot and withdrawing its object, across the payee's and the
   # host's restarts; a late duplicate of a taken invoice is not credited.
@@ -367,6 +898,27 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice1.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_nopackage)
   set_tests_properties(program_slice1_nopackage PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77
     ENVIRONMENT "GZ_ESPLORA_NO_PACKAGE=1")
+  # Slice 1's done-when, the automated half (docs/SLICES.md; docs/notes/integration.md 11): a host and four
+  # members from clean folders, every step through the local API only (wallets, the backup check, conditions,
+  # the lobby found by address, join, sign, fund, live), two factories in a row on the same processes, a member
+  # refused with the API's reason, then every process restarted (locked, then signed in). Every factory is seen
+  # through GET /factories (16.1) on every process, live, with its tree and confirmations, before and after the
+  # restart, and the words check through GET /backup. It passes only on its plain PASS line.
+  add_test(NAME program_slice1_life
+    COMMAND ${GZP_PY} ${GZP_T}/slice1_life.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_life)
+  set_tests_properties(program_slice1_life PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77
+                       PASS_REGULAR_EXPRESSION "PASS: the life run through the local API")
+  # The other half: the same walkthrough clicked in the interface in Chromium (tests/web/slice1-walkthrough.spec.mjs
+  # through tools/slice1-run.py), a screenshot of each stage kept in its folder. Skipped without bitcoind or
+  # without Playwright (npm ci in tests/web). The Factories screen and each factory's screen show the lobby that
+  # became a factory, the tree with this member's path and the confirmations, before and after a restart.
+  add_test(NAME program_slice1_walkthrough
+    COMMAND ${GZP_PY} ${GZP_T}/slice1_walkthrough.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice1_walkthrough)
+  set_tests_properties(program_slice1_walkthrough PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow"
+                       PASS_REGULAR_EXPRESSION "PASS: the walkthrough in the interface")
+  # Both pick their ports by binding port 0 and letting go, as the tests above do: one such test at a time,
+  # or another test's client can reach a party on a port it picked first (a wallet made on a fresh folder).
+  set_tests_properties(program_slice1_life program_slice1_walkthrough PROPERTIES RESOURCE_LOCK gzp_free_port)
   # The host's timeout sweep of a Live factory (exit.md 3.2, H15; the signet run's recovery), on regtest.
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)
@@ -450,6 +1002,19 @@ if(Python3_Interpreter_FOUND)
   # formulas alone, checked against the numbers PR #354 publishes. No node.
   add_test(NAME hostile_claim_oracle COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py oracle)
   set_tests_properties(hostile_claim_oracle PROPERTIES TIMEOUT 120 LABELS "hostile")
+  # HH-18 (spec/safety-rule.md 3b; owner ruling 9): a restored journal asking for an automatic spend of a family the
+  # register does not admit (an unknown label, a planned one): never acted on (tests/hostile/hh_auto.py).
+  add_test(NAME hostile_hh18_auto_unregistered
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_auto.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh18)
+  set_tests_properties(hostile_hh18_auto_unregistered PROPERTIES TIMEOUT 600 LABELS "hostile")
+  # HH-22 (spec/channel.md 10.3b; reviews rev421c M-1, rev421d finding 1): a second spender of the channel output
+  # named to cancel a penalty (a lying chain source, a made-up spender): nothing less than CHP_BURY deep drops a
+  # breach's penalty watches, and the breach survives a start (tests/hostile/hh_spender.py). No chain node needed.
+  add_test(NAME hostile_hh22_spender_lie
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_spender.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh22)
+  set_tests_properties(hostile_hh22_spender_lie PROPERTIES TIMEOUT 900 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
@@ -490,6 +1055,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_ready_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
   set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
+  # and two members over the real transport on the local test chain; the host's signatures through the
+  # test program's hook only (D-disc1-1).
+  # A hostile case (tests/hostile/ctest-manifest.json; THREAT-MODEL-2 DS-2).
+  add_test(NAME hostile_disc_wiring
+    COMMAND ${GZP_PY} ${GZP_T}/disc_wiring_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/disc_wiring)
+  set_tests_properties(hostile_disc_wiring PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 LABELS "hostile")
   # B22, F22: a chain server that throttles (429, as public servers do) still gives the host its coins.
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)
@@ -507,6 +1079,21 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_locked_regtest
     COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest)
   set_tests_properties(program_locked_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The idle lock on regtest (local-api.md 4.10, 4.7; B0-4's R-B0-5 cases the program can run):
+  # a member whose channel is on the chain; a request just before N restarts the timer; engine
+  # work (an update_fee, blocks) is not use; locked and wiped; locked, its watcher answers the
+  # breach to the sat while its node, signing and calls stop; the setting survives a restart.
+  add_test(NAME program_idle_lock_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_regtest)
+  set_tests_properties(program_idle_lock_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Finding D-idlereg-2, red until fixed: right after an unlock, a breach whose penalty was buried while
+  # locked still holds the idle lock (fee_short) until the node has followed B more blocks (IL-4 (c) ends
+  # at the burial). Passes only on its EXPECTED-RED line; it fails once nothing holds at the unlock.
+  add_test(NAME program_idle_lock_after_breach
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_lock_breach
+            breach)
+  set_tests_properties(program_idle_lock_after_breach PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED D-idlereg-2: ")
   # SL2-B6c, the ladder profile: the same breach against a market (blocks take nothing below it),
   # member locked: the rung the market lets through is mined exactly at its lock, never before,
   # the member paid that rung's swept value less its fee; "40late": a watcher started 100 blocks late.
@@ -622,6 +1209,25 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_wallet_address
     COMMAND ${GZP_PY} ${GZP_T}/wallet_address.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/wallet_address)
   set_tests_properties(program_wallet_address PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # B17: chain.reorg and chain.tip on a real reorganisation (spec/diagnostics.md), on regtest.
+  add_test(NAME program_diag_chain_reorg
+    COMMAND ${GZP_PY} ${GZP_T}/diag_chain_reorg.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_chain_reorg)
+  set_tests_properties(program_diag_chain_reorg PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+  # DG-T1's planted-bypass mutants: a message below gzp_net_send and a batch without do_save
+  # must each fail exactly the check that exists to find it.
+  # DG-T14: diag/ left, deleted, cut or replaced between two runs gives the same journal records,
+  # factory messages and engine actions.
+  add_test(NAME program_diag_not_input
+    COMMAND ${GZP_PY} ${GZP_T}/diag_not_input.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_not_input)
+  set_tests_properties(program_diag_not_input PROPERTIES TIMEOUT 300)
+  add_test(NAME program_diag_bypass
+    COMMAND ${GZP_PY} ${GZP_T}/diag_bypass.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_bypass)
+  set_tests_properties(program_diag_bypass PROPERTIES TIMEOUT 300)
+  # DG-T1 on a multi-process regtest run (slice 1: lobby, signing, funding, burial): the trace
+  # against the journal files, bitcoind and the frame logs, with the cause chains and the key port.
+  add_test(NAME program_diag_complete
+    COMMAND ${GZP_PY} ${GZP_T}/diag_complete.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_complete)
+  set_tests_properties(program_diag_complete PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Slice 1 on signet, against public servers: opt in (GZ_LIVE_TESTS=1 and GZ_SIGNET_DIR, a folder
   # kept between runs); skipped otherwise, and when the host's address holds no coin.
   add_test(NAME program_slice1_signet

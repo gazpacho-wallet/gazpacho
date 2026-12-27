@@ -127,6 +127,7 @@
       h("p", { class: "small mute" }, "Gazpacho trusts its view of the chain only while two servers from two different operators agree."),
       h("div", { class: "tablewrap" }, h("table", {}, h("caption", {}, "Chain servers"),
         h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Server"), h("th", { scope: "col" }, "Operator"), h("th", { scope: "col" }, "State"), h("th", { scope: "col" }, "Block"))), rows)),
+      ui.actions(h("a", { class: "btn", href: "#/settings/chain", id: "chain-sources-link" }, "Choose chain sources")),
       h("h3", {}, "Hosts the app knows"), (c.hosts || []).length ? hosts : h("p", { class: "mute" }, "None yet. Add one on Lobbies."));
   }
 
@@ -212,6 +213,9 @@
             h("p", { id: "words-state" }, b.checked_at ? "Checked on " + u.dateTime(b.checked_at) + "." : "Not checked yet. Without them written down correctly, a lost computer is a lost wallet."),
             ui.actions(h("a", { class: "btn", href: "#/settings/words" }, "Show or check the words"))),
           chainCoins(r[1]),
+          h("section", { class: "card", id: "diag-link" }, h("h2", {}, "Diagnostics"),
+            h("p", { class: "small mute" }, "A record of what Gazpacho did, kept on this computer, for finding a problem."),
+            ui.actions(h("a", { class: "btn", href: "#/settings/diagnostics" }, "Open diagnostics"))),
           h("section", { class: "card", id: "watching" }, h("h2", {}, "Watching"),
             h("p", {}, h("b", {}, "Who watches: "), W.known(W.watching, wt.state) + "."),
             h("p", { class: "small mute" }, "Watching runs only while the app runs, unlocked. In this build nothing of yours is inside a factory, so there is nothing to take out."),

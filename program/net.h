@@ -97,6 +97,7 @@ typedef struct {
     int max_per_address; /* -1: the transport's default */
     unsigned max_queue;  /* 0: the transport's default */
     unsigned max_conns;  /* tests: 0, or fewer than GZP_MAX_CONNS */
+    int frame_log;       /* the test build's frame log (--test-frame-log; diagnostics 6.5); ignored otherwise */
 } gzp_net_limits_t;
 
 typedef struct {
@@ -127,7 +128,33 @@ typedef struct {
     uint8_t scope[32];
     uint8_t *bytes;
     size_t len;
+    int have_key;     /* the sender's key, for its net.recv if it is never delivered */
+    uint8_t key[33];
+    size_t n_digests; /* the msg_digests it came in (diag_net.h) */
+    uint8_t digests[GZ_PEER_DIGESTS_MAX][GZ_PEER_DIGEST_LEN];
 } gzp_qev_t;
+
+/* Discovery (program/disc.h; spec/discovery.md 3, 6.3). With the hooks set
+ * (gzp_net_disc_enable, before gzp_net_open) our init carries bit 449, and
+ * the design-C kinds the transport delivers (129 and 133 on accepted
+ * connections, 131 and 135 on ours, only from a peer whose init set the bit)
+ * go to `message`, never to the node. An asker's own connections
+ * (gzp_net_disc_connect) are kept apart from the node's: each has a fresh
+ * random key, none is ever a link, and the node never hears of them. */
+#define GZP_DISC_CONNS 4
+typedef struct {
+    void (*up)(void *ctx, const uint8_t key[33]);                  /* an asker's connection is ready */
+    void (*down)(void *ctx, const uint8_t key[33], int outbound);  /* closed (outbound: an asker's) */
+    void (*message)(void *ctx, const uint8_t key[33], int outbound, const uint8_t *group, size_t group_len,
+                    uint16_t kind, const uint8_t scope[32], const uint8_t *records, size_t len);
+    void *ctx;
+} gzp_net_disc_t;
+
+typedef struct {
+    int used, up;
+    uint64_t conn;
+    uint8_t key[33];
+} gzp_disc_conn_t;
 
 typedef struct {
     gz_peers_config_t cfg;
@@ -164,6 +191,10 @@ typedef struct {
     uint64_t dropped_unconnected, closed_while_starting;
     uint64_t connect_failed;   /* CONNECTs and connection attempts that could not be carried out */
     uint64_t dropped_closing;  /* messages dropped after the node asked for their connection to close */
+    /* discovery (above): its hooks, and an asker's own connections */
+    gzp_net_disc_t disc;
+    int disc_on;
+    gzp_disc_conn_t dconns[GZP_DISC_CONNS];
 } gzp_net_t;
 
 uint64_t gzp_peer_id(const uint8_t key[33]);
@@ -218,6 +249,19 @@ int gzp_net_sign(const gzp_net_t *n, uint32_t epoch, uint32_t index, const uint8
 int gzp_net_verify(const gzp_net_t *n, const uint8_t pub[33], const uint8_t msg[32], const uint8_t sig[64]);
 int gzp_net_point_ok(const gzp_net_t *n, const uint8_t pub[33]);
 
+/* Discovery (above). enable: before gzp_net_open; `features` is our init's
+ * feature field (big-endian, at most GZ_LN_FEATURES_MAX bytes). 0, or -1.
+ * connect: an asker's connection to `key` at "host:port", with a fresh
+ * random key; 0, or 1 if it cannot be made (no room, a bad address, already
+ * connecting to that key). send: a discovery message (scope zero) to `key`,
+ * on an asker's connection (outbound) or on an accepted one; 0, or 1 if
+ * dropped. close: an asker's connection, after what is queued. */
+int gzp_net_disc_enable(gzp_net_t *n, const gzp_net_disc_t *hooks, const uint8_t *features, size_t flen);
+int gzp_net_disc_connect(gzp_net_t *n, const uint8_t key[33], const char *address);
+int gzp_net_disc_send(gzp_net_t *n, const uint8_t key[33], int outbound, uint16_t kind, const uint8_t *records,
+                      size_t len);
+void gzp_net_disc_close(gzp_net_t *n, const uint8_t key[33]);
+
 /* The poll loop. */
 size_t gzp_net_max_fds(const gzp_net_t *n);
 size_t gzp_net_pollfds(gzp_net_t *n, struct pollfd *fds, size_t cap, int *timeout_ms, uint64_t now_ms);
@@ -240,6 +284,14 @@ void gzp_net_free(gzp_net_t *n);
 /* Tests: send a raw factory message of any kind on every live connection
  * (unknown kinds, for the transport's refusals). */
 void gzp_net_test_raw(gzp_net_t *n, uint16_t kind, int zero_scope);
+/* Tests (DG-T1's planted bypass): the same message queued straight to the
+ * transport with no net.send entry. */
+void gzp_net_test_bypass(gzp_net_t *n, uint16_t kind);
+/* Tests: the transport again with `on_wire` as its frame log (0, or -1). */
+int gzp_net_test_wire(gzp_net_t *n, void (*on_wire)(void *ctx, const gz_peer_frame_t *f));
+/* Tests: one turn of the transport's I/O alone, waiting at most `ms`: what it
+ * reads stays queued, never taken (a close with messages read, B15). */
+void gzp_net_test_io(gzp_net_t *n, int ms);
 #endif
 
 #endif

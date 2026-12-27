@@ -104,7 +104,11 @@ def main():
             check(f in files, "1: set-up made " + f)
         for f in ("transport.key", "wallet-seed.standin", "journal.standin", "starts.standin"):
             check(f not in files, "1: no stand-in file " + f)
-        leaked = [f for f in files if TEST_PASSPHRASE.encode() in open(os.path.join(folder, f), "rb").read()]
+        # Every file under the folder, the diagnostic trace's diag/ included.
+        every = [os.path.relpath(os.path.join(d, n), folder) for d, _, ns in os.walk(folder) for n in ns]
+        check(any(f.startswith("diag" + os.sep) for f in every) or not os.path.isdir(os.path.join(folder, "diag")),
+              "1: the scan reaches the files of diag/ when it exists")
+        leaked = [f for f in every if TEST_PASSPHRASE.encode() in open(os.path.join(folder, f), "rb").read()]
         check(not leaked, "1: the passphrase is in no file of the folder %s" % leaked)
         out = "".join(open(os.path.join(logs, n)).read() for n in os.listdir(logs))
         check(TEST_PASSPHRASE not in out, "1: the passphrase is in no output line")
@@ -233,7 +237,11 @@ def main():
         # 12. Two wrong answers never under the stated delay apart, across a second boundary.
         # A fresh wallet: case 9 left this folder's key file forged.
         shutil.rmtree(folder)
-        p, _ = start("--test-passphrase-file", _pass_file(), "--test-kdf-floor", "--test-delay-boundary")
+        # On the injected clock (--test-manual-clock, test build only): each
+        # round's moments are exactly the ones it asks for, so a loaded runner
+        # can no longer spoil all of them; the derivation itself is real.
+        p, _ = start("--test-passphrase-file", _pass_file(), "--test-kdf-floor", "--test-delay-boundary",
+                     "--test-manual-clock")
         db = p.wait_for(r"test-delay-boundary (untimed|first=(\S+) n=(\d+) gate=(\S+) begin=(\S+) after=(\d+) "
                         r"apart_ms=(\d+) crossed=(\d))", timeout=90)
         check(db is not None and db.group(1) != "untimed" and db.group(2) == "wrong" and int(db.group(3)) >= 1

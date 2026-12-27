@@ -46,7 +46,6 @@ sg-cond-exit-m	signer/round.c	    c->exit.M = max32(c->exit.M, req->exit.M);\n
 sg-cond-exit-mhost	signer/round.c	    c->exit.M_host = max32(c->exit.M_host, req->exit.M_host);\n	
 sg-cond-channel	signer/round.c	max64(c->min_own_channel_sat, req->min_own_channel_sat)	c->min_own_channel_sat
 sg-c7-exposures	signer/round.c	    mi.exposures = n ? sg->round_exp : NULL;	    mi.exposures = NULL;
-# equivalent sg-c7-exposures: the signer's own C10 (sg_rec_other, before the member check's verdict counts) refuses every other round_id on a recorded outpoint, which is stricter than C7's other-tree rule; C7 stays for when records hold more than one round per outpoint (A4)
 sg-no-import-flag	signer/round.c	    mi.flags = GZ_TREE_CHECK_NO_IMPORT;	    mi.flags = 0;
 # sg-member-check-ignored: most refusals stop core/tree before the signer's own build is complete, so a later step refuses too; record 44 one byte off is refused by core/tree's verdict alone
 sg-member-check-ignored	signer/round.c	    return v.check == GZ_CHK_OK;	    return 1;

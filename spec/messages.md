@@ -2,6 +2,32 @@
 
 Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-12-23: invitation-only lobbies, the host's checks (M7d track L, piece invite1)
+
+SAFE lane (who may take a seat). Not itself reviewed. Builds the invitation of 6.11 as specified there (a host-signed, single-use, expiring token for one lobby, carried in `join` record 9) and settles what 6.3 and 6.11 left to the host. Code: `core/lobby` (`gz_lobby_host_invite`, the join checks), tests `tests/lobby/test_lobby_invite.c` and the hostile case HH-17 (`THREAT-MODEL-2.md` 5.2).
+
+| Change | Where |
+|---|---|
+| A join in an invitation-only lobby is checked in a fixed order, and each failure has its own reason: 16 none, 23 not 88 bytes, 22 issued by this host for another lobby, 21 not an invitation this lobby issued (unknown, altered, or its signature fails), 18 spent by another seat, 17 expired. The host takes only invitations it issued **and saved**; a guess costs a table lookup, never a signature check | 6.3, section 10's reason table |
+| The host saves each invitation it issues before anyone is given it (journal record `invite_issued`, `0x00010022`), at most 64 a lobby; the spent `invite_id` is field 24 of the seat record, in the batch that creates the seat | 6.11; `journal.md` 9.1; `docs/notes/lobby.md` |
+| A seat keeps the invitation it was first seated with: after a `leave` it comes back on that one only | 6.3 |
+| An invitation refusal counts as an invalid join: the third on a connection closes it | 6.3 |
+| Expiry: valid while the host's clock is before `expires_at` | 6.11 |
+| Not yet built: `join_answer` (36) and admission by approval (seat state 8): a join without a good invitation is refused, as for a host that takes no join requests | 6.3, 6.11 |
+
+Reasons 21, 22 and 23, seat field 24, `lobby_opened` field 12 and record `0x00010022` were free on main and on every open branch on 2026-12-23.
+
+- `[OPTIONS] D-invite1-3 Distinct reasons for a bad invitation — 6.3 named 16, 17 and 18 only; a forged, foreign or truncated invitation had no reason of its own — options: (a) reason 5 "invalid" for all three; (b) three new reasons 21 to 23 — (b): the member's side shows what went wrong (a link for another lobby is a person's mistake, a forged one is not), at no cost to the host — revisit with join_answer's build.`
+- `[OPTIONS] D-invite1-4 Only invitations the lobby issued and saved — 6.11 says valid when the signature verifies — options: (a) the signature alone; (b) the signature and the lobby's saved list — (b): a stranger's guess costs a lookup and never a signature check, the list gives the bound and later revocation (AF-85), and an invitation the host signed but never saved (a crash before the save) was never given to anyone — revisit if invitations must outlive the host's journal.`
+- `[OPTIONS] D-invite1-5 At most 64 invitations a lobby, for its life — options: (a) 64; (b) a multiple of target plus standbys; (c) a bound on unexpired ones only — (a): twice the largest seat count (32), a fixed table, and enough to invite again after no-shows — revisit when lobbies grow past 32 seats.`
+- `[OPTIONS] D-invite1-6 A seat's invitation is fixed — a member that left may join again with the same key — options: (a) it comes back on its own invitation only; (b) on any valid one, spending each (a list per seat); (c) no return in an invitation-only lobby — (a): one spent invitation per seat key, as the spec's "not used by another seat" asks, with no list to bound — revisit with approval (state 8).`
+- `[OPTIONS] D-invite1-7 Spent before expired; the refusal counts against the invalid-join limit — options: order spent/expired either way; a limit of its own — the spent reason first (spent is final, expired is not news), and the existing limit of 3 invalid joins a connection — revisit with measurements of the limits (13 point 11).`
+- `[DEVIATION] D-invite1-8 join_answer (36) and approval (state 8) are not built yet — 6.3 answers every join of an invitation-only lobby with join_answer as well — the refusal travels in lobby_status record 13, which the member saves in lobby_ended and shows; join_answer is the next piece — revisit in that piece.`
+
+## Changes, 2026-12-24: `claim_rung_sigs` (1062), the host's rung signatures at release (CE-2; TENTATIVE)
+
+**Tentative: follows the release-gates draft (#376); the owner's rulings may change it (D-ce2-8 [UNCLEAR]).** SAFE lane; not itself reviewed. New **14.12**: kind 1062, host → member, the host's signature on every rung of a covered payment's claim ladder, read by the member before it releases the payment (`channel.md` 5.5a, CE-2). The text restates #376's 14.12 (at `65fa6a3a`), brought in with the code that reads it; 1062 is the number #376 gives it, in the reserved 1053 to 1151, and was unused on `main` and on every other open branch on 2026-12-24.
+
 ## Changes, 2026-12-13: the opt-in host reserve declared at join (OD-16 (b); fix round 1 of #249)
 
 SAFE lane. Not itself reviewed. From `terms.md` 4.2a "The opt-in host reserve" (owner decision OD-16 (b), 2026-12-13; the spare and the decision in full: `docs/design-2026-12/SPARE-LIQUIDITY.md`).
@@ -459,7 +485,7 @@ The writer (member):
 The reader (host):
 - MUST refuse a `join` (seat state 7) whose contribution key (the connection's BOLT 8 key) is the host's long-term key, or is a factory key or contribution key of **any seat this lobby has ever had**, other than a seat with this same contribution key (rule BD1 in 6.4).
 - MUST accept a `join` only when the lobby is Open, or, for a host that keeps **standby seats**, in a ready check or Signing; only when seats taken are fewer than the target plus the host's standby seats; and not for a seat chosen in the running attempt (a chosen seat keeps the keys it was chosen with until the round is resolved, also after its `leave`). A standby seat joined during a check or an attempt can fill a gap in the next attempt (owner decision 10, `LOBBY.md` "standbys"); without standby seats a join is accepted only while Open. From Funding on, no join is accepted.
-- **In an invitation-only lobby** (terms type 38 = 1, `terms.md` 3; Slice 2, SL2-A5b): MUST accept a `join` into state Joined only with a valid `invitation` record (6.11) that is unexpired at the host's clock and not used by another seat of this lobby, and MUST then save the `invite_id` as used in the seat's batch. A `join` without one, or with one that fails, is put in state 8 (waiting for approval) if the host takes join requests for this lobby (`local-api.md` 15, `requests`), otherwise refused (state 7, reason 16 "invitation needed"). Every such `join` is answered with `join_answer` as well as `lobby_status`. A seat in state 8 has no seat in the lobby's counts, is never asked to be ready, and moves to Joined (approved) or 7 (refused) only by the host's decision, each sent as a new `join_answer`.
+- **In an invitation-only lobby** (terms type 38 = 1, `terms.md` 3; Slice 2, SL2-A5b): MUST accept a `join` into state Joined only with a valid `invitation` record (6.11) that is unexpired at the host's clock and not used by another seat of this lobby, and MUST then save the `invite_id` as used in the seat's batch. The host checks, in this order, and refuses at the first failure with seat state 7 and the reason given, creating no seat and saving nothing (piece invite1, 2026-12-23): record 9 absent, 16; not exactly 88 bytes, 23; an `invite_id` this lobby never issued and saved (6.11), 22 if another lobby of this host issued these 88 bytes, otherwise 21; `expires_at` or the signature other than the saved ones, 21; for a seat that was already seated with another invitation, 21 (a seat keeps its first invitation for the lobby's life, also after a `leave`); spent by another seat, 18; the host's clock at or after `expires_at`, 17; the signature does not verify under the lobby's host key, 21. Only the last step verifies a signature. Each such refusal counts as an invalid join (the third on one connection closes it). A `join` in a lobby that is not invitation-only never reads record 9, whatever its length. A `join` without one, or with one that fails, is put in state 8 (waiting for approval) if the host takes join requests for this lobby (`local-api.md` 15, `requests`), otherwise refused (state 7, reason 16 "invitation needed"). Every such `join` is answered with `join_answer` as well as `lobby_status`. A seat in state 8 has no seat in the lobby's counts, is never asked to be ready, and moves to Joined (approved) or 7 (refused) only by the host's decision, each sent as a new `join_answer`.
 - MUST refuse a `join` whose record 10 is above ⌊`channel_sat` / 2⌋ (seat state 7, reason 20), creating no seat; MUST otherwise accept a `join` on that record's ground, save its value with the seat, and route that member by it (`terms.md` 4.2a). It MUST NOT refuse, remove or deprioritise a seat for a value within the bound.
 - MUST create the seat in state Joined with **no factory key**, save it before it answers (within the limits of "Seats and reconnects"), and send `lobby_status`. If the join is invalid it sends `lobby_status` with seat state 7 and a reason, and keeps the connection.
 
@@ -619,6 +645,8 @@ A `cancel` does not undo partial signatures already sent. A member with an unres
 | 240 | `sig` | 64 | Yes. The host's long-term key (4.3) |
 
 **The invitation** carried in `join` record 9 is made by the host when it issues an invitation (`local-api.md` 15, `POST /host/lobbies/{id}/invitations`): `invite_id`, 16 random bytes; `expires_at`; and the host's BIP 340 signature with its long-term key over `TH("gazpacho/invite", scope ‖ invite_id ‖ u64(expires_at))`. The link or QR text carries the lobby's address and identifier (`discovery.md` 12, "Invitation or QR") and these 88 bytes; its exact text is `local-api.md`'s **(open)**. The tag is new and is registered in `PROTOCOL.md` 8.2 with the code.
+
+The host issues an invitation only for an invitation-only lobby it has open (Open, a ready check or Signing), with `expires_at` after its clock, and at most 64 for one lobby's life; it saves the invitation (journal record `invite_issued`: `invite_id`, `expires_at`, the signature) before anyone is given it, and takes in a `join` only invitations it saved (6.3). An invitation is valid while the host's clock is before `expires_at`. Seated with it, a seat spends it for the lobby's life. Which key signs it is the signer's to allow: the signer has no purpose for this tag yet (`[CRITICAL] D-invite1-1`, `docs/notes/lobby.md`), so no build issues one until the owner adds it.
 
 Valid when: `seat_key` is the connection's BOLT 8 key, the signature verifies under the pinned host key, and `answer` and `reason` agree.
 
@@ -884,6 +912,9 @@ Reasons:
 | 17 | The invitation has expired |
 | 18 | The invitation was used by another seat |
 | 19 | The host refused the join request |
+| 21 | Invitation-only lobby: not an invitation this lobby issued and saved: unknown, altered, failing its signature under the host key, or other than the one this seat was first seated with (6.3; piece invite1) |
+| 22 | Invitation-only lobby: an invitation this host issued for another of its lobbies (6.3) |
+| 23 | Invitation-only lobby: record 9 is not 88 bytes (6.3) |
 | 20 | The `join`'s declared host reserve (record 10) is above ⌊`channel_sat` / 2⌋ (6.3; `terms.md` 4.2a) |
 | 128 | The payout script carried for this member differs from the one it sent in `ready` |
 | 129 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
@@ -1101,6 +1132,16 @@ f040 82dd1591760bcd62361b9608ac5e7cd35901f41ba229b2efb4890409d1856c7bd2
      1470570b9fcdd2aa050d1c79b1d253971d3d9371581f6009aa705d395aaf38
 ```
 
+**M5. The host's invitation to T1's lobby** (6.11; join record 9; piece invite1, 2026-12-23): `invite_id` the bytes 1 to 16, `expires_at` 1,794,441,600 (T1's deadline), signed by the host's test key, auxiliary randomness 32 zero bytes. `tests/lobby/test_lobby_invite.c` checks the engine's hash and a signature it accepts against these bytes; 88 bytes:
+
+```
+signed hash = TH("gazpacho/invite", scope || invite_id || u64(expires_at))
+            = 09556ce827a06fe7e9f6c106b403faddcca1e76a83ae19aed8a7db6c080bf9a6
+0102030405060708090a0b0c0d0e0f10 000000006af50180
+35383e979afc0f4d8822541cedb005978f03f7717ffb639d841d8f8370c0313b
+aa43642571b970f436fdf021ee364b5982d7aafa83c0bec5fc991ee3568b9e8b
+```
+
 ## 12. Tests
 
 Decoders are generated from the tables in this document (`DESIGN.md` section 8), and every decoder is fuzzed.
@@ -1213,7 +1254,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 
 ### 14.1 Carrier, scope and the rules every channel message follows
 
-- **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1054 to 1060, even, are the wider-network messages (14.11, Slice 5); 1053 and 1061 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
+- **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1054 to 1060, even, are the wider-network messages (14.11, Slice 5); 1062 is `claim_rung_sigs` (14.12, release gates, TENTATIVE: D-ce2-8); 1053, 1061 and 1063 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
 - **`scope`** is the lobby identifier of the factory the channel is in. Record 2 of every channel message is `channel_id`. In 1.0.0 that is the leaf transaction's txid, since BOLT 2's "funding txid XOR output index" with index 0 is the txid itself (`channel.md` CN-1, CN-6). A receiver refuses a channel message whose `channel_id` is not a channel of that scope.
 - **Unsigned as messages** (no record 240): the BOLT 8 link authenticates the sender, as in BOLT 2. The signatures inside (`partial_signature_with_nonce`, `htlc_signatures`, the revocation secret) are what the channel relies on.
 - **Never split** (5): the largest, `update_add_htlc` with its 1,366-byte onion and `commitment_signed` with 24 HTLC signatures, are below 2 KB.
@@ -1432,6 +1473,27 @@ Nothing else, by design: CH-21 forbids any commitment or revocation number in it
 **Vectors** (fix round 1 of #264, review rev264 M-2): `tools/spec-vectors.py` section PW prints PW-V3 (1054), PW-V4 (1056) and PW-V4r (1056 with `refusal` 1), PW-V5 (1058) and PW-V6 (1060) as whole messages on the native carrier, and PW-V1 and PW-V2, the two signed byte strings (165 bytes; 115 bytes plus the invoice string), their tagged hashes and the signatures by the host's test key, each with a refused variant (one field changed under the same signature). The invoice strings in them are ASCII stand-ins, not valid BOLT 11.
 
 Tests owed (with the code): each refused with no state change for a wrong direction, an unknown even record, `refusal` together with any of the figures, and a `quote_sig` or `invoice_sig` over other bytes.
+
+### 14.12 `claim_rung_sigs` (1062), host → member (release gates; TENTATIVE)
+
+**Tentative: follows the release-gates draft (#376); the owner's rulings may change it (D-ce2-8 [UNCLEAR]).** Brought in with CE-2 (2026-12-24) so that the code that reads this message does not reach `main` without its text; it restates #376's 14.12 (at `65fa6a3a`) and adds nothing to it but the "As built" paragraph. If #376 merges with other text, the two are reconciled then. (`channel.md` 5.5a; #376's `channel.md` 7.6, RG-11 step 2; `docs/design-2026-12/COVER-1.0.md` 0W.6 and 0W.7, D-cover10-41, ruling 50 assumed. Sent only for a payment the seat's cover terms say is covered. It follows 14.1's rules: type 52791 on the member's per-lobby connection, `scope` the lobby, record 2 `channel_id`, unsigned as a message; records ascending, each once; an unknown even record refused, an unknown odd one skipped.)
+
+| Type | Field | Size | Required |
+|---|---|---|---|
+| 2 | `channel_id` | 32 | Yes |
+| 4 | `id` | `u64` | Yes. The HTLC id of the payment the host offered (14.4) |
+| 6 | `commitment_number` | `u64` | Yes. The number n of the host commitment that carries the payment at release: the only unrevoked host commitment once L9 holds |
+| 8 | `commitment_txid` | 32 | Yes. Its txid, internal byte order; equal to the member's own computation (CN-13's record S1) |
+| 10 | `rung_signatures` | 64 each, 1 to 40 | Yes. One BIP 340 signature by **the host's key in the covered payment's 2-of-2 success leaf on n** (`COVER-1.0.md` 0W.6; its key fixed with that leaf when M8 builds it), per rung of the claim ladder of that payment on n, lowest rung first, under SIGHASH_DEFAULT, over each rung as the member builds it (`channel.md` 5.5, with the covered leaf once M8 builds it). A length of 0 or not a multiple of 64, or more than 40 signatures, is refused |
+
+- **When.** There is no request message. **The host sends it when it proposes the payment's release step:** for a covered payment that is irrevocably committed, on a quiet channel (n the only unrevoked host commitment), with no other released payment unsettled on the channel (G1), and that is the next to release (the lowest HTLC id among the pending, irrevocably committed, unreleased payments; D-gatespec-20). It sends one for that (payment, n), and again only if the payment's commitment changes to a new number before its release. A covered payment waiting its turn under G1 is waiting, never cover denied: the member's T_cov (60 s, #376) runs only from the moment the payment's turn comes at the member, and the member withholds the fulfil until a valid 1062 arrives.
+- **The member's checks** (G2, extended; `channel.md` CE2-3). Refused, with no state change: a 1062 received by the host's side (wrong direction); an `id` that is no pending payment the host offered; a payment the seat's terms do not cover, or one trimmed on n; a `commitment_txid` other than n's as the member co-signed it; a count other than the number of rungs of the ladder the member builds itself; any signature that does not verify against its own rung by the cover key. A refused 1062 does not cover the payment.
+- **Duplicates and stale copies.** A second 1062 for the same (`channel_id`, `id`, `commitment_number`) with the same bytes is ignored; with other bytes it is refused, and the first is kept. One for a pending payment on a number other than the current host commitment's (stale), while an earlier host commitment is unrevoked, or for a payment not yet irrevocably committed or not next to release, is **ignored** with no state change: it neither covers the payment nor ends T_cov (the host sends a fresh one when the turn comes on the current number).
+- **The release** (`channel.md` CE2-2). For a payment marked covered, the member releases only after every rung signature of a 1062 for the current n verifies; without one the release waits.
+- **Saved** in the release's `release_ladder` record (`journal.md` 9.2a field 18) in the release batch, before the fulfil (D-ce2-3: a 1062 read but not yet used is not journaled). #376 also seals it into the claim blob (`host_sigs`, its `watchtower.md` 2.8); that is not brought in here.
+- **As built (CE-2, #409).** `core/channel/chan_cover.c` encodes and decodes the records above; `gz_che_rung_sigs` applies the checks and the duplicate and stale rules; `gz_che_fulfill` applies the release rule. The pending and covered checks come before the duplicate rule, and a payment being failed back is not pending (2026-12-25, second-opinion audit L-409-3): a copy of a kept message for a payment no longer pending is refused, as the text above says. The engine still does not compare record 2, `channel_id`, with its own channel: it holds no channel id, and 14.1 leaves that to the node's routing of kind 1062, which must compare it when it is built (a replay from another channel fails the signatures meanwhile). Not built: the host's sending (a signer purpose that does not exist, D-ce2-2), the cover terms and the covered leaf (M8, D-ce2-1: until then the cover key comes from an engine hook no build sets), T_cov and the person's "payment without host cover" setting, the attention code for a refused 1062, and the node's routing of kind 1062.
+- **Vector** RG-V1 is #376's (`tools/spec-vectors.py` section RG) and comes with it; no vector is added here.
+- **Tests owed** (with the code): as #376's 14.12. Built in `tests/channel/test_channel_ce2.c`: wrong direction, unknown even record, a count off by one, a signature over another rung, an uncovered payment, a wrong outpoint, a duplicate with other bytes; a stale `commitment_number` and a 1062 before the payment's turn ignored.
 
 ## 15. Factory life cycle after creation (kinds 256 to 319)
 

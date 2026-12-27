@@ -3,16 +3,23 @@
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <stdint.h>
 #include <string.h>
 
 #include <openssl/crypto.h>
 
+#include "diag_chain.h"
+#include "diag_prog.h"
+#include "store_unlock.h"
 #include "gazpacho/api_json.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "api.h"
+#include "api_chain.h"
 #include "api_lobby.h"
 #include "gazpacho/view.h"
+#include "gazpacho/node_lock.h"
 #include "unlock_impl.h"
 #include "wport.h"
 
@@ -116,6 +123,32 @@ static void wipe_job(gzp_unlock_job_t *u)
     free(u);
 }
 
+/* 12.3, 7.5: a check of the words that passed is saved (words_checked) before the answer says so: the node's
+ * API engine saves it in its own batch, durable when the command returns (the executor delivers and drains).
+ * The answer then carries the saved time (job->a). A node that is not running answers 503: nothing is saved and
+ * the check's id stays usable. */
+static void words_checked(gzp_api_t *a, gz_api_pp_job *job)
+{
+    uint8_t buf[64], c2[2], t[8];
+    size_t at = 0;
+    uint64_t now_s = gzp_wall_ms() / 1000u;
+    int rc = -1;
+    gz_put_u16(c2, GZ_CMD_API_WORDS_CHECKED);
+    gz_put_u64(t, now_s);
+    if (a->node_running && a->command &&
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)"wc-note", 7) == GZ_OK &&
+        gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_COMMAND, c2, 2) == GZ_OK &&
+        gz_rec_put(buf, sizeof buf, &at, 12, t, 8) == GZ_OK)
+        rc = a->command(a->command_ctx, buf, at);
+    if (rc != 0) {
+        gzp_log("words-check not-saved: the node is not running");
+        job->result = GZ_API_PPR_NODE_STOPPED;
+        job->reason = "rebuilding";
+        return;
+    }
+    job->a = (int64_t)now_s;
+}
+
 /* Loop thread: install, then hand the words out where the call returns them. */
 static void pp_done(void *be, gz_api_pp_job *job)
 {
@@ -133,6 +166,7 @@ static void pp_done(void *be, gz_api_pp_job *job)
         job->nwords = GZ_API_WORDS;
     }
     if (job->result == GZ_API_PPR_OK && u->op == GZP_UNLOCK_OP_RESTORE) a->setup_done = 0;
+    if (job->result == GZ_API_PPR_OK && u->op == GZP_UNLOCK_OP_WORDS_CHECK) words_checked(a, job);
     wipe_job(u);
 }
 
@@ -158,6 +192,12 @@ static int words_checks_left(void *be, int64_t now, int64_t *retry)
     return 3;
 }
 
+static const char *jstr0(const gz_json *b, const char *k)
+{
+    const gz_json *v = b ? gz_json_get(b, k) : NULL;
+    return v && v->type == GZ_JSON_STR ? v->s : NULL;
+}
+
 /* ---- status (local-api.md 11) --------------------------------------------- */
 
 static int status(void *be, gz_api_status_facts *f)
@@ -173,14 +213,16 @@ static int status(void *be, gz_api_status_facts *f)
               : !a->node_running ? GZ_API_STW_NODE_STOPPED
               : a->setup_done ? GZ_API_STW_READY : GZ_API_STW_CREATED_NOT_FINISHED;
     if (f->wallet == GZ_API_STW_NODE_STOPPED) f->wallet_reason = a->stopped_reason ? a->stopped_reason : "rebuilding";
-    /* The chain view, honestly: the program asks one server, so a known tip is
-     * one source, never "agree" (11.2's table). */
-    if (!a->chain || !a->chain->active) f->chain_state = GZ_API_CHAIN_UNREACHABLE;
-    else if (!a->chain->have_tip) f->chain_state = GZ_API_CHAIN_CATCHING_UP;
-    else f->chain_state = GZ_API_CHAIN_ONE_SOURCE;
+    /* The chain view, honestly, from the sources' status (api_chain.c; 11.2's table): never "agree" without a
+     * built-in server (D-chainwire-8). */
+    gzp_api_chain_strip(a, &f->chain_state, &f->servers_agreeing, &f->operators);
     f->chain_height = a->chain && a->chain->have_tip ? (int64_t)a->chain->tip.height : 0;
-    f->servers_agreeing = a->chain && a->chain->have_tip ? 1 : 0;
-    f->operators = f->servers_agreeing;
+    {
+        /* The diagnostic mode's banner field (diagnostics.md 3.4). */
+        uint64_t until = 0;
+        f->diag_show = gzpd_status(&f->diag_on, &f->diag_source, &until, &f->diag_state);
+        f->diag_until_at = (int64_t)until;
+    }
     f->version = 1;
     f->pause_state = "off";
     f->memory_locked = 0;
@@ -209,6 +251,24 @@ static int status(void *be, gz_api_status_facts *f)
      * the only thing that says to unlock before go_on_chain_by(h) */
     if (a->lw_payment_secret && a->lw_unlock_by) f->locked_flags |= GZ_API_LF_PAYMENT_SECRET;   /* RULE-IL:HEADLINE */
     f->as_of_height = f->chain_height;
+    /* 11.2 watching: every factory not ended or dead is watched (an abandoned one while still watched), from the
+     * same view the factory calls answer (factories.h) */
+    if (w == GZ_API_WALLET_UNLOCKED) {
+        gzp_fac_ctx_t x;
+        int n = 0;
+        gzp_api_fac_ctx(a, &x);
+        for (size_t i = 0; i < GZP_FAC_MAX; i++) {
+            const gzp_fac_t *fa = &a->facs.f[i];
+            const char *st;
+            if (!fa->used || !fa->seq) continue;
+            st = gzp_fac_state(&x, fa);
+            if (!strcmp(st, "awaiting_funding") || !strcmp(st, "live") || !strcmp(st, "funding_reorganised") ||
+                (!strcmp(st, "abandoned") && gzp_fac_still_watched(fa)))
+                n++;
+        }
+        f->factories_watched = n;
+        if (n) f->has_something_to_watch = 1;
+    }
     /* 11.4: the core's attention items (kind 7), with their lobby's role */
     if (w == GZ_API_WALLET_UNLOCKED) {
         gzp_view_attention(&a->view, &a->attention);
@@ -304,21 +364,6 @@ static int not_yet(gz_api_error *err, const char *needs)
     return 501;
 }
 
-static void empty_page(gz_jw *w, const gzp_api_t *a)
-{
-    gz_jw_obj(w);
-    gz_jw_key(w, "items");
-    gz_jw_arr(w);
-    gz_jw_end_arr(w);
-    gz_jw_knull(w, "next_cursor");
-    gz_jw_key(w, "as_of");
-    gz_jw_obj(w);
-    gz_jw_kint(w, "height", a->chain && a->chain->have_tip ? (int64_t)a->chain->tip.height : 0);
-    gz_jw_kint(w, "at", (int64_t)(gzp_wall_ms() / 1000));
-    gz_jw_end_obj(w);
-    gz_jw_end_obj(w);
-}
-
 static const char *jstr(const gz_json *b, const char *k)
 {
     const gz_json *v = b ? gz_json_get(b, k) : NULL;
@@ -393,33 +438,360 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_jw_obj(w);
         gz_jw_key(w, "words");
         gz_jw_obj(w);
-        gz_jw_knull(w, "checked_at");          /* saved by the API engine (P6a, 7.5) */
+        /* the newest words_checked record (7.5), as the journal holds it */
+        if (a->words_checked_at) gz_jw_kint(w, "checked_at", (int64_t)a->words_checked_at);
+        else gz_jw_knull(w, "checked_at");
         gz_jw_kint(w, "checks_left_today", 3);
         gz_jw_end_obj(w);
         gz_jw_end_obj(w);
         return 200;
-    case GZ_API_C_CONNECTIONS_GET: {
-        int tip = a->chain && a->chain->have_tip;
-        char srv[300];
-        snprintf(srv, sizeof srv,
-                 "{\"mode\":\"public\",\"servers\":[{\"id\":\"s1\",\"name\":\"configured server\",\"operator\":\"unknown\","
-                 "\"protocol\":\"https\",\"state\":\"%s\",\"height\":%lld,\"checked_at\":null}],\"own_server\":null,\"own_node\":null}",
-                 !a->chain || !a->chain->active ? "unreachable" : tip ? "ok" : "catching_up",
-                 tip ? (long long)a->chain->tip.height : 0LL);
+    case GZ_API_C_DIAG_SETTINGS_PATCH: {
+        /* 20.5: the mode now; cap_bytes and keep_days are checked, not yet
+         * kept (the defaults hold). */
+        const gz_json *m = c->body ? gz_json_get(c->body, "mode") : NULL;
+        const gz_json *cap = c->body ? gz_json_get(c->body, "cap_bytes") : NULL;
+        const gz_json *kd = c->body ? gz_json_get(c->body, "keep_days") : NULL;
+        int mode = -1;
+        if (m) {
+            const char *mv = m->type == GZ_JSON_STR ? m->s : "";
+            mode = !strcmp(mv, "off") ? GZPD_SET_OFF : !strcmp(mv, "until_restart") ? GZPD_SET_RESTART
+                 : !strcmp(mv, "1h") ? GZPD_SET_1H : !strcmp(mv, "24h") ? GZPD_SET_24H : -2;
+            if (mode == -2) {
+                gz_api_err_set(err, "bad_value", "/mode", NULL);
+                return 400;
+            }
+        }
+        if (cap && (cap->type != GZ_JSON_INT || cap->i < 67108864LL || cap->i > 4294967296LL)) {
+            gz_api_err_set(err, "bad_value", "/cap_bytes", NULL);
+            return 400;
+        }
+        if (kd && (kd->type != GZ_JSON_INT || kd->i < 1 || kd->i > 365)) {
+            gz_api_err_set(err, "bad_value", "/keep_days", NULL);
+            return 400;
+        }
+        if (mode >= 0 && gzpd_program_set(mode, gzp_wall_ms(), gzp_mono_ms()) != 0) {
+            gz_api_err_set(err, "diagnostics_failed", NULL, NULL);
+            return 500;
+        }
+    }
+    /* the answer is the settings as they are now */
+        __attribute__((fallthrough));
+    case GZ_API_C_DIAG_SETTINGS_GET: {
+        gzpd_settings_t d;
+        gzpd_settings(&d);
         gz_jw_obj(w);
         gz_jw_kint(w, "version", 1);
-        gz_jw_kraw(w, "chain", a->chain && a->chain->active ? srv
-                   : "{\"mode\":\"public\",\"servers\":[],\"own_server\":null,\"own_node\":null}");
-        gz_jw_kraw(w, "listings", "{\"nostr\":{\"on\":false},\"relays\":[]}");
-        gz_jw_kraw(w, "hosts", "[]");
-        gz_jw_kraw(w, "privacy", "{\"route\":\"direct\"}");
+        gz_jw_kbool(w, "on", d.on);
+        if (d.source)
+            gz_jw_kstr(w, "source", d.source);
+        else
+            gz_jw_knull(w, "source");
+        if (d.until_wall)
+            gz_jw_kint(w, "until", (int64_t)(d.until_wall / 1000));
+        else
+            gz_jw_knull(w, "until");
+        gz_jw_kstr(w, "build_default", d.build_default ? "on" : "off");
+        gz_jw_kstr(w, "state", d.state);
+        gz_jw_kint(w, "cap_bytes", 524288000);
+        gz_jw_kint(w, "keep_days", 30);
+        gz_jw_kint(w, "used_bytes", (int64_t)d.used_bytes);
+        gz_jw_knull(w, "oldest_at");
+        gz_jw_kint(w, "dropped_this_run", (int64_t)d.dropped);
         gz_jw_end_obj(w);
         return 200;
     }
-    case GZ_API_C_FACTORIES:
-        /* Factories (P4.5) are not in the view yet. */
-        empty_page(w, a);
+    case GZ_API_C_DIAG_EXPORT: {
+        /* 20.5: redacted with an ordinary session; full with a fresh
+         * sign-in and confirm_level "full". Built now, in memory (12.4). */
+        const char *level = jstr0(c->body, "level"), *cl = jstr0(c->body, "confirm_level");
+        const gz_json *flt = c->body ? gz_json_get(c->body, "filters") : NULL;
+        const char *comp = flt && flt->type == GZ_JSON_OBJ ? jstr0(flt, "component") : NULL;
+        const gz_json *fr = c->body ? gz_json_get(c->body, "from") : NULL, *to = c->body ? gz_json_get(c->body, "to") : NULL;
+        int full;
+        if (!level || (strcmp(level, "redacted") && strcmp(level, "full"))) {
+            gz_api_err_set(err, "bad_value", "/level", NULL);
+            return 400;
+        }
+        full = !strcmp(level, "full");
+        if (full && !c->fresh) {
+            gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
+            return 403;
+        }
+        if (full && (!cl || strcmp(cl, "full"))) {
+            gz_api_err_set(err, "confirm_mismatch", "/confirm_level", "{\"expected\":\"full\"}");
+            return 409;
+        }
+        const gz_sc_vault_t *v = gzp_wallet_vault_now();
+        if (!v) {
+            gz_api_err_set(err, "wallet_locked", NULL, NULL);
+            return 423;
+        }
+        /* from and to are seconds (20.5) */
+        gzpd_filter_t ef;
+        gzpd_filter_any(&ef);
+        ef.component = comp;
+        ef.from_ms = fr && fr->type == GZ_JSON_INT && fr->i > 0 ? (uint64_t)fr->i * 1000u : 0;
+        ef.to_ms = to && to->type == GZ_JSON_INT && to->i > 0 ? (uint64_t)to->i * 1000u + 999u : 0;
+        if (ef.from_ms && ef.to_ms && ef.from_ms > ef.to_ms) {
+            gz_api_err_set(err, "bad_value", "/to", NULL);
+            return 400;
+        }
+        /* filters.factory, .lobby, .channel: the trace's local number, as a number or as
+         * text (alone or after its own prefix), as for the entries */
+        static const char *const IDN[3] = {"factory", "lobby", "channel"};
+        static const char *const IDF[3] = {"/filters/factory", "/filters/lobby", "/filters/channel"};
+        int64_t *idp[3] = {&ef.factory, &ef.lobby, &ef.channel};
+        for (int k = 0; flt && flt->type == GZ_JSON_OBJ && k < 3; k++) {
+            const gz_json *x = gz_json_get(flt, IDN[k]);
+            if (!x || x->type == GZ_JSON_NULL) continue;
+            int ok = 0;
+            if (x->type == GZ_JSON_INT && x->i >= 0) {
+                *idp[k] = x->i;
+                ok = 1;
+            } else if (x->type == GZ_JSON_STR) {
+                const char *p = x->s;
+                if ((k == 0 && !strncmp(p, "fac_", 4)) || (k == 1 && !strncmp(p, "lob_", 4))) p += 4;
+                char *end;
+                errno = 0;
+                unsigned long long n = strtoull(p, &end, 10);
+                if (*p >= '0' && *p <= '9' && !*end && !errno && n <= INT64_MAX) {
+                    *idp[k] = (int64_t)n;
+                    ok = 1;
+                }
+            }
+            if (!ok) {
+                gz_api_err_set(err, "bad_value", IDF[k], NULL);
+                return 400;
+            }
+        }
+        char id[24];
+        int rc = gzpd_export_make(v, full, &ef, gzp_mono_ms(), id);
+        if (rc == GZPD_EXPORT_BUSY) {
+            gz_api_err_set(err, "export_busy", NULL, NULL);
+            return 429;
+        }
+        if (rc == GZPD_EXPORT_TOO_LARGE) {
+            gz_api_err_set(err, "export_too_large", NULL, NULL);
+            return 413;
+        }
+        if (rc == GZPD_EXPORT_EMPTY) {
+            gz_api_err_set(err, "diagnostics_empty", NULL, NULL);
+            return 409;
+        }
+        if (rc != GZPD_EXPORT_OK) {
+            gz_api_err_set(err, "diagnostics_unreadable", NULL, NULL);
+            return 500;
+        }
+        if (a->srv) gz_api_notify(a->srv, "diagnostics", id);
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "export_id", id);
+        gz_jw_kstr(w, "state", "ready");
+        gz_jw_end_obj(w);
+        return 202;
+    }
+    case GZ_API_C_DIAG_EXPORT_GET: {
+        int full = 0;
+        uint64_t entries = 0, bytes = 0;
+        if (!c->path_id || gzpd_export_info(c->path_id, gzp_mono_ms(), &full, &entries, &bytes) != 0) {
+            gz_api_err_set(err, "not_found", NULL, NULL);
+            return 404;
+        }
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "export_id", c->path_id);
+        gz_jw_kstr(w, "state", "ready");
+        gz_jw_kstr(w, "level", full ? "full" : "redacted");
+        gz_jw_kint(w, "entries", (int64_t)entries);
+        gz_jw_kint(w, "bytes", (int64_t)bytes);
+        gz_jw_end_obj(w);
         return 200;
+    }
+    case GZ_API_C_DIAG_CHAIN: {
+        const char *level = "redacted", *run = NULL;
+        char *end;
+        for (int i = 0; i < c->nquery; i++) {
+            if (!strcmp(c->query_name[i], "level")) level = c->query_value[i];
+            else if (!strcmp(c->query_name[i], "run")) run = c->query_value[i];
+        }
+        unsigned long long corr = c->path_id ? strtoull(c->path_id, &end, 10) : 0;
+        if (!c->path_id || *end || !corr) {
+            gz_api_err_set(err, "not_found", NULL, NULL);
+            return 404;
+        }
+        int full = !strcmp(level, "full");
+        if (full && !c->fresh) {
+            gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
+            return 403;
+        }
+        const gz_sc_vault_t *v = gzp_wallet_vault_now();
+        if (!v) {
+            gz_api_err_set(err, "wallet_locked", NULL, NULL);
+            return 423;
+        }
+        char **lines = NULL, run_out[33];
+        size_t n = 0;
+        int truncated = 0;
+        if (gzpd_read_chain(v, (uint64_t)corr, run, full, 5000, &lines, &n, &truncated, run_out) != 0) {
+            gz_api_err_set(err, "diagnostics_unreadable", NULL, NULL);
+            return 500;
+        }
+        if (!n) {
+            gzpd_free_lines(lines, n);
+            gz_api_err_set(err, "not_found", NULL, NULL);
+            return 404;
+        }
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "run", run_out);
+        gz_jw_kint(w, "corr", (int64_t)corr);
+        gz_jw_kstr(w, "level", full ? "full" : "redacted");
+        gz_jw_key(w, "entries");
+        gz_jw_arr(w);
+        for (size_t i = 0; i < n; i++) gz_jw_raw(w, lines[i]);
+        gz_jw_end_arr(w);
+        if (truncated) gz_jw_kbool(w, "truncated", 1);
+        gz_jw_end_obj(w);
+        gzpd_free_lines(lines, n);
+        return 200;
+    }
+    case GZ_API_C_DIAG_ERASE: {
+        /* 20.5: a fresh sign-in (the server checked it) and the echo. */
+        const gz_json *cf = c->body ? gz_json_get(c->body, "confirm") : NULL;
+        if (!cf || cf->type != GZ_JSON_STR || strcmp(cf->s, "erase_diagnostics") != 0) {
+            gz_api_err_set(err, "confirm_mismatch", "/confirm", "{\"expected\":\"erase_diagnostics\"}");
+            return 409;
+        }
+        uint64_t segs = 0, bytes = 0;
+        if (gzpd_erase(&segs, &bytes) != 0) {
+            gz_api_err_set(err, "diagnostics_erase_failed", NULL, NULL);
+            return 500;
+        }
+        gz_jw_obj(w);
+        gz_jw_kint(w, "segments_deleted", (int64_t)segs);
+        gz_jw_kint(w, "bytes_freed", (int64_t)bytes);
+        gz_jw_end_obj(w);
+        return 200;
+    }
+    case GZ_API_C_DIAG_ENTRIES: {
+#define qfield(qn) (!strcmp(qn, "factory") ? "?factory" : !strcmp(qn, "lobby") ? "?lobby" : \
+                    !strcmp(qn, "channel") ? "?channel" : !strcmp(qn, "from") ? "?from" : "?to")
+        /* 20.5: unlocked only (the server answers 423 while locked); redacted
+         * unless level=full, which needs a fresh sign-in. The cursor is how
+         * many newer entries to skip. */
+        const char *level = "redacted";
+        size_t skip = 0, limit = 50;
+        gzpd_filter_t flt;
+        gzpd_filter_any(&flt);
+        for (int i = 0; i < c->nquery; i++) {
+            const char *qn = c->query_name[i], *qv = c->query_value[i];
+            if (!strcmp(qn, "level")) level = qv;
+            else if (!strcmp(qn, "component")) flt.component = qv;
+            else if (!strcmp(qn, "type")) flt.type = qv;
+            else if (!strcmp(qn, "factory") || !strcmp(qn, "lobby") || !strcmp(qn, "channel")) {
+                /* the trace's local number, alone or after its own prefix (fac_, lob_) */
+                const char *p = qv;
+                if ((qn[0] == 'f' && !strncmp(p, "fac_", 4)) || (qn[0] == 'l' && !strncmp(p, "lob_", 4))) p += 4;
+                char *end;
+                errno = 0;
+                unsigned long long k = strtoull(p, &end, 10);
+                if (!*p || *end || errno || k > INT64_MAX || *p < '0' || *p > '9') {
+                    gz_api_err_set(err, "bad_value", qfield(qn), NULL);
+                    return 400;
+                }
+                *(qn[0] == 'f' ? &flt.factory : qn[0] == 'l' ? &flt.lobby : &flt.channel) = (int64_t)k;
+            } else if (!strcmp(qn, "from") || !strcmp(qn, "to")) {
+                /* seconds since 1970 (UTC); to includes its whole second, as for exports */
+                char *end;
+                errno = 0;
+                unsigned long long s = strtoull(qv, &end, 10);
+                if (!*qv || *end || errno || *qv < '0' || *qv > '9' || s > 4102444800ull) {
+                    gz_api_err_set(err, "bad_value", qfield(qn), NULL);
+                    return 400;
+                }
+                if (qn[0] == 'f') flt.from_ms = s * 1000u;
+                else flt.to_ms = s * 1000u + 999u;
+            }
+            else if (!strcmp(qn, "limit")) limit = (size_t)strtoul(qv, NULL, 10);
+            else if (!strcmp(qn, "cursor")) {
+                char *end;
+                unsigned long k = strtoul(qv, &end, 10);
+                if (*end || k > 10000) {
+                    gz_api_err_set(err, "bad_value", "?cursor", NULL);
+                    return 400;
+                }
+                skip = (size_t)k;
+            }
+        }
+        int full = !strcmp(level, "full");
+        if (full && !c->fresh) {
+            gz_api_err_set(err, "fresh_sign_in_needed", NULL, NULL);
+            return 403;
+        }
+        const gz_sc_vault_t *v = gzp_wallet_vault_now();
+        if (!v) {
+            gz_api_err_set(err, "wallet_locked", NULL, NULL);
+            return 423;
+        }
+        char **lines = NULL;
+        size_t n = 0;
+        int more = 0;
+        gzd_read_stats_t st;
+        memset(&st, 0, sizeof st);
+        if (flt.from_ms && flt.to_ms && flt.from_ms > flt.to_ms) {
+            gz_api_err_set(err, "bad_value", "?to", NULL);
+            return 400;
+        }
+        if (gzpd_read_lines(v, full, &flt, skip, limit, &lines, &n, &more, &st) != 0) {
+            gz_api_err_set(err, "diagnostics_unreadable", NULL, NULL);
+            return 500;
+        }
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "level", full ? "full" : "redacted");
+        gz_jw_key(w, "entries");
+        gz_jw_arr(w);
+        for (size_t i = 0; i < n; i++) gz_jw_raw(w, lines[i]);
+        gz_jw_end_arr(w);
+        if (more) {
+            char cur[24];
+            snprintf(cur, sizeof cur, "%zu", skip + n);
+            gz_jw_kstr(w, "next_cursor", cur);
+        } else {
+            gz_jw_knull(w, "next_cursor");
+        }
+        gz_jw_kint(w, "entries_invalid", (int64_t)st.entries_invalid);
+        gz_jw_kint(w, "segments_unreadable", (int64_t)st.segments_unreadable);
+        gz_jw_end_obj(w);
+        gzpd_free_lines(lines, n);
+        return 200;
+    }
+    case GZ_API_C_CONNECTIONS_GET:
+    case GZ_API_C_CONNECTIONS_PATCH:
+    case GZ_API_C_CHAIN_KEY_CONFIRM:
+    case GZ_API_C_CHAIN_ACCEPT_ONE:
+    case GZ_API_C_CHAIN_SWAP_NOW:
+        return gzp_api_chain_call(a, c, w, err);   /* the chain sources (api_chain.c) */
+    case GZ_API_C_FACTORIES: {
+        /* 16.1: every factory this wallet is in or hosts, from the journal's records and the funding engine's
+         * memory (factories.h); nothing is kept that could drift from them */
+        const char *cursor = NULL, *bad = NULL;
+        int64_t limit = 0;
+        gzp_fac_ctx_t x;
+        int code;
+        for (int i = 0; i < c->nquery; i++) {
+            const char *k = c->query_name[i], *v = c->query_value[i] ? c->query_value[i] : "";
+            if (strcmp(k, "cursor") == 0) cursor = v;
+            else if (strcmp(k, "limit") == 0) {
+                char *end = NULL;
+                long long n = strtoll(v, &end, 10);
+                limit = (!*v || !end || *end || n < 1) ? -1 : n;
+            }
+        }
+        gzp_api_fac_ctx(a, &x);
+        code = gzp_facs_page(&a->facs, &x, w, cursor, limit, &bad);
+        if (code != 200) {
+            gz_api_err_set(err, bad && !strcmp(bad, "cursor") ? "cursor_expired" : "bad_value",
+                           bad && !strcmp(bad, "cursor") ? "?cursor" : "?limit", NULL);
+        }
+        return code;
+    }
     case GZ_API_C_ACTIVITY: {
         /* The ledger as the journal holds it (activity.h; local-api.md 19, 9). */
         const char *show = NULL, *cursor = NULL, *bad = NULL;
@@ -456,9 +828,15 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         gz_api_err_set(err, "no_such_factory", NULL, NULL);
         return 404;
     case GZ_API_C_FACTORY:
-    case GZ_API_C_FACTORY_DATES:
+    case GZ_API_C_FACTORY_DATES: {
+        gzp_fac_ctx_t x;
+        gzp_api_fac_ctx(a, &x);
+        if (c->id == GZ_API_C_FACTORY ? gzp_facs_one(&a->facs, &x, w, c->path_id)
+                                      : gzp_facs_dates(&a->facs, &x, w, c->path_id))
+            return 200;
         gz_api_err_set(err, "not_found", NULL, NULL);
         return 404;
+    }
     case GZ_API_C_WALLET:
         if (a->wport) return wallet_json(a, w);
         gz_jw_obj(w);
@@ -537,8 +915,15 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
 }
 
 /* One backend per process; its network is set when the server is made. */
+static int export_file(void *be, const char *id,
+                       void (*emit)(void *ctx, const uint8_t *data, size_t len, const char *name), void *ctx)
+{
+    (void)be;
+    return gzpd_export_take(id, gzp_mono_ms(), emit, ctx);
+}
+
 static gz_api_backend gzp_backend = {
-    "0.1.0", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, pp_discard,
+    "0.1.0", "signet", wallet_state, pp_op, pp_done, status, call, NULL, words_checks_left, pp_discard, export_file,
 };
 
 /* ---- held calls and the node's notices ---------------------------------------- */
@@ -605,6 +990,8 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
     a->held[slot].call = c->id;
     a->held[slot].waiting = 0;
     a->held[slot].held_since = gzp_mono_ms();
+    a->held[slot].step_seq = a->held[slot].step_corr = 0;
+    (void)gzpc_take_command_step();
     a->held[slot].hold = 0;
 #ifdef GZP_TEST_BUILD
     /* --test-hold-request: a retry must land while this call waits for its
@@ -612,16 +999,34 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
     if (a->opt && a->opt->test_hold_request && !a->test_hold_done && !strcmp(c->request_id, a->opt->test_hold_request))
         a->held[slot].hold = 1;
 #endif
-    if (!rc || a->command(a->command_ctx, buf, at) != 0) {
+    a->held[slot].sending = 1;
+    rc = rc && a->command(a->command_ctx, buf, at) == 0;
+    a->held[slot].sending = 0;
+    if (!rc) {
         a->held[slot].used = 0;
         a->held[slot].hold = 0;
         free(buf);
         gz_api_err_set(err, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
         return 503;
     }
+    {
+        gzd_ref_t s = gzpc_take_command_step(); /* the step the command brought (B19) */
+        a->held[slot].step_seq = s.seq;
+        a->held[slot].step_corr = s.corr;
+    }
     if (a->held[slot].hold) a->test_hold_done = 1;   /* sent: the hook is spent */
     free(buf);
     return GZ_API_HELD;
+}
+
+/* A held call's answer; its api.request entry is caused by the step its
+ * command brought (spec/diagnostics.md B19). */
+static void held_done(gzp_api_t *a, int i, int status, const char *body, const gz_api_error *err)
+{
+    gzd_ref_t s = {a->held[i].step_seq, a->held[i].step_corr};
+    if (a->held[i].sending) s = gzpc_peek_command_step(); /* answered within its own delivery */
+    gzpc_api_step(a->held[i].handle, s);
+    gz_api_call_done(a->srv, a->held[i].handle, status, body, err);
 }
 
 /* A held call's 2xx answer: the object it acted on, as the view holds it now. */
@@ -639,7 +1044,7 @@ static void finish_held(gzp_api_t *a, int i)
     if (!body) abort();
     if (w.len) memcpy(body, w.buf, w.len);
     body[w.len] = 0;
-    gz_api_call_done(a->srv, a->held[i].handle, a->held[i].status, w.err ? "{}" : body, NULL);
+    held_done(a, i, a->held[i].status, w.err ? "{}" : body, NULL);
     free(body);
     gz_jw_free(&w);
 }
@@ -702,7 +1107,7 @@ static void command_result(gzp_api_t *a, const uint8_t *bytes, size_t len)
                 gz_api_err_set(&e, code[0] ? code : "internal", strcmp(code, "missing_field") ? NULL : "/passphrase", "%s",
                                params[0] == '{' ? params : "{}");
                 e.code = code[0] ? code : "internal";
-                gz_api_call_done(a->srv, a->held[i].handle, st, NULL, &e);
+                held_done(a, i, st, NULL, &e);
             }
         }
         return;
@@ -768,6 +1173,12 @@ void gzp_api_node_started(gzp_api_t *a)
 
 /* ---- the server ------------------------------------------------------------------ */
 
+static void api_response(void *ctx, const gz_api_response_info *r)
+{
+    (void)ctx;
+    gzpc_api_response(r);
+}
+
 static void server_log(void *ctx, const char *line)
 {
     (void)ctx;
@@ -788,6 +1199,7 @@ int gzp_api_open(gzp_api_t *a, const gzp_options_t *opt, gzp_datadir_t *dir, con
     a->opt = opt;
     a->chain = chain;
     a->network = network;
+    a->data_dir = dir->dir;
     gzp_unlock_impl(&a->unlock, dir);
     a->setup_done = a->unlock.state(a->unlock.ctx) != GZP_WALLET_NONE;
     if (opt->no_interface) {
@@ -802,6 +1214,7 @@ int gzp_api_open(gzp_api_t *a, const gzp_options_t *opt, gzp_datadir_t *dir, con
     cfg.backend_attempts = 1;   /* the wallet keeps attempts.gza (storage 12.3): one writer */
     cfg.backend_ctx = a;
     cfg.log = server_log;
+    cfg.on_response = api_response; /* api.request (spec/diagnostics.md B19) */
     cfg.on_first_run_file = first_run_file;
 #ifdef GZP_TEST_BUILD
     /* gazpacho-test only: a short idle sign-out for the Slice 1 rehearsal (tools/slice1-run.py
@@ -841,9 +1254,75 @@ void gzp_api_close(gzp_api_t *a)
     }
     gzp_view_clear(&a->view);
     gzp_activity_clear(&a->activity);
+    gzp_facs_clear(&a->facs);
 }
 
 void gzp_api_activity_reset(gzp_api_t *a) { gzp_activity_clear(&a->activity); }
+
+/* ---- the factories and the words check, as the journal holds them (factories.h) ---------------------------- */
+
+static const char *fac_lobby_id(void *ctx, const uint8_t scope[32])
+{
+    gzp_api_t *a = ctx;
+    return a->node && *a->node && a->node_running ? gz_node_lobby_id(*a->node, scope) : NULL;
+}
+
+void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
+{
+    memset(x, 0, sizeof *x);
+    x->node = a->node && a->node_running ? *a->node : NULL;
+    x->lobby_id = fac_lobby_id;
+    x->lobby_ctx = a;
+    x->tip = a->chain && a->chain->have_tip ? a->chain->tip.height : 0;
+    x->now_s = (int64_t)(gzp_wall_ms() / 1000);
+    x->planning_feerate = gzp_api_planning_feerate(a);
+}
+
+void gzp_api_journal_reset(gzp_api_t *a)
+{
+    gzp_facs_clear(&a->facs);
+    memset(a->facs_sig, 0, sizeof a->facs_sig);
+    a->words_checked_at = 0;
+}
+
+void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live)
+{
+    int i;
+    if (r->type == GZ_RECORD_WORDS_CHECKED) {
+        gz_bytes_t v;
+        if (gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data)) {
+            a->words_checked_at = gz_get_u64(v.data);
+            if (live && a->srv) gz_api_notify(a->srv, "settings", NULL);   /* backup times (10.2) */
+        }
+        return;
+    }
+    if ((i = gzp_facs_note(&a->facs, r)) >= 0 && live && a->srv) {
+        gzp_fac_ctx_t x;
+        char id[GZ_LOCAL_ID_MAX + 8];
+        gzp_api_fac_ctx(a, &x);
+        gzp_fac_id(&x, &a->facs.f[i], id, sizeof id);
+        gz_api_notify(a->srv, "factory", id);
+    }
+}
+
+void gzp_api_factories_tip(gzp_api_t *a)
+{
+    gzp_fac_ctx_t x;
+    char id[GZ_LOCAL_ID_MAX + 8];
+    if (!a->srv) return;
+    gzp_api_fac_ctx(a, &x);
+    for (size_t i = 0; i < GZP_FAC_MAX; i++) {
+        const gzp_fac_t *f = &a->facs.f[i];
+        uint64_t sig;
+        if (!f->used || !f->seq) continue;
+        /* what a screen shows of it that the chain moves: its state, confirmations and the tip */
+        sig = gzp_fac_chain_sig(&x, f);
+        if (sig == a->facs_sig[i]) continue;
+        a->facs_sig[i] = sig;
+        gzp_fac_id(&x, f, id, sizeof id);
+        gz_api_notify(a->srv, "factory", id);
+    }
+}
 
 void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live)
 {
@@ -890,7 +1369,7 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             gz_api_err_set(&e, "node_busy", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);
             e.code = "node_busy";
             a->held[i].used = 0;
-            gz_api_call_done(a->srv, a->held[i].handle, 503, NULL, &e);
+            held_done(a, i, 503, NULL, &e);
         }
     for (int i = 0; a->srv && i < GZP_API_HELD; i++)
         if (a->held[i].used && a->held[i].waiting && gzp_mono_ms() - a->held[i].waiting_since >= view_wait_ms(a, i)) {
@@ -900,8 +1379,9 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             e.code = "view_pending";
             a->held[i].used = 0;
             a->held[i].waiting = 0;
-            gz_api_call_done(a->srv, a->held[i].handle, 503, NULL, &e);
+            held_done(a, i, 503, NULL, &e);
         }
+    gzp_api_chain_turn(a);   /* the sources' status changed: told on "chain" and "status" */
     if (a->srv && gz_api_server_dispatch(a->srv, fds, n) != 0) {
         gzp_log("interface failed: closed");
         gz_api_server_free(a->srv);

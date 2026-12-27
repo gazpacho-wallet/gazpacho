@@ -139,6 +139,8 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
         memset(&n, 0, sizeof n);
         return GZ_PAY_E_STATE;
     }
+    pay_note(p, "preimage", n.preimage, 32);         /* the secret scan (diagnostics 8.3), test builds */
+    pay_note(p, "payment_secret", n.secret, 32);
     gz_ch_sha256(n.preimage, 32, n.hash);
     n.used = 1;
     n.state = GZ_PAY_INV_OPEN;
@@ -237,6 +239,10 @@ static void in_free(gz_pay_in_t *r) { memset(r, 0, sizeof *r); }
 void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
 {
     uint32_t i;
+    /* J-1 (journal.md 9.2a): one release a claim ladder covers per call (one
+     * buffer, p->ladder, which the node reads before the call returns);
+     * another release waits for the next call */
+    int laddered = 0;
     for (i = 0; i < GZ_PAY_MAX_IN; i++) {
         gz_pay_in_t *r = &p->p.in[i];
         gz_pay_inv_t *inv;
@@ -307,6 +313,8 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
         }
         code = final_checks(p, r, &inv, 0);
         if (!code) {
+            if (laddered) continue;   /* RULE-J1:ONE_LADDER_A_CALL */
+            p->scratch.j1 = &p->ladder;
             ce = gz_che_fulfill(e, r->id, inv->preimage, &p->scratch);
             if (ce == GZ_CHE_OK) {
                 inv->state = GZ_PAY_INV_HELD;
@@ -316,6 +324,9 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
                  * action, before update_fulfill_htlc; it carries the invoice */
                 if (p->scratch.n && p->scratch.act[0].kind == GZ_CHE_ACT_SAVE)
                     p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;
+                if (p->scratch.n && p->scratch.act[0].kind == GZ_CHE_ACT_SAVE &&
+                    (p->scratch.act[0].records & GZ_CHE_REC_J1))
+                    laddered = 1;
                 pay_take(p, r->ch, 0, out);
                 continue;
             }

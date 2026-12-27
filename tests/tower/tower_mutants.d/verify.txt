@@ -1,0 +1,84 @@
+# Mutants of the rung verifier (tower piece T-1; core/tower/verify.c), in
+# tests/tower/tower_mutants.txt's format: NAME ## FILE ## OLD ## NEW [## N].
+# Each is killed by tests/tower/test_tower_verify.c ("Kills NAME" beside the
+# assertion); tools/mutate-tower.py runs that test for this file's mutants.
+#
+# the call
+v01-arg-no-ctx ## core/tower/verify.c ## if (!ctx || !in || ## if (!in ||
+v02-arg-spk-null ## core/tower/verify.c ## || (!in->prev_spk && in->prev_spk_len)) return GZ_TWV_R_ARG; ## ) return GZ_TWV_R_ARG;
+v03-class-unknown-edge ## core/tower/verify.c ## if (in->cls >= GZ_TWV_N_CLASSES) return GZ_TWV_R_CLASS_UNKNOWN; ## if (in->cls > GZ_TWV_N_CLASSES) return GZ_TWV_R_CLASS_UNKNOWN;
+v04-reserved-verified ## core/tower/verify.c ## if (!rule->implemented) return GZ_TWV_R_CLASS_UNSUPPORTED; ## if (0) return GZ_TWV_R_CLASS_UNSUPPORTED;
+v05-prevout-len ## core/tower/verify.c ## if (in->prev_spk_len != 34 || ## if (in->prev_spk_len < 34 ||
+v06-prevout-not-v1 ## core/tower/verify.c ## in->prev_spk[0] != 0x51 || ## 0 ||
+v07-prevout-push ## core/tower/verify.c ## in->prev_spk[1] != 0x20 || ## 0 ||
+v08-prevout-money ## core/tower/verify.c ## in->prev_amount > GZ_TWV_MAX_MONEY) ## in->prev_amount >= GZ_TWV_MAX_MONEY)
+v08b-prevout-money-off ## core/tower/verify.c ## in->prev_amount > GZ_TWV_MAX_MONEY) ## in->prev_amount > GZ_TWV_MAX_MONEY + 1)
+# stage 1: structure
+v09-size-min ## core/tower/verify.c ## in->rung_len < GZ_TWV_MIN_RUNG || ## in->rung_len < 1 ||
+v10-size-max ## core/tower/verify.c ## in->rung_len > rule->max_bytes) return GZ_TWV_R_SIZE; ## in->rung_len > rule->max_bytes + 1) return GZ_TWV_R_SIZE;
+v10b-class-bytes ## core/tower/verify.c ## 579, 297}, ## 579, 298},
+v10c-claim-bytes ## core/tower/verify.c ## 607, 325}, ## 607, 326},
+v11-version ## core/tower/verify.c ## if (t.version != 3) return GZ_TWV_R_VERSION; ## if (t.version < 2) return GZ_TWV_R_VERSION;
+v12-shape-inputs ## core/tower/verify.c ## if (t.n_in != 1 || t.n_out != 1) ## if (t.n_out != 1)
+v13-shape-outputs ## core/tower/verify.c ## if (t.n_in != 1 || t.n_out != 1) ## if (t.n_in != 1)
+v14-outpoint-txid ## core/tower/verify.c ## memcmp(i0->prev, in->prev_txid, 32) != 0 || ## memcmp(i0->prev, in->prev_txid, 31) != 0 ||
+v15-outpoint-vout ## core/tower/verify.c ## || i0->vout != in->prev_vout) return GZ_TWV_R_OUTPOINT; ## ) return GZ_TWV_R_OUTPOINT;
+v16-scriptsig ## core/tower/verify.c ## if (i0->ss_len != 0) return GZ_TWV_R_SCRIPTSIG; ## if (0) return GZ_TWV_R_SCRIPTSIG;
+v17-sequence-bits ## core/tower/verify.c ## i0->seq > 0xFFFFu) return GZ_TWV_R_SEQUENCE; ## i0->seq > 0xFFFFFFu) return GZ_TWV_R_SEQUENCE;
+v18-sequence-final ## core/tower/verify.c ## if (i0->seq != 0xFFFFFFFFu && i0->seq > 0xFFFFu) ## if (i0->seq > 0xFFFFu)
+v19-delay-fact ## core/tower/verify.c ## f->delay = i0->seq == 0xFFFFFFFFu ? 0u : i0->seq; ## f->delay = i0->seq & 0xFFFFu;
+v20-locktime ## core/tower/verify.c ## if (t.locktime != 0) return GZ_TWV_R_LOCKTIME; ## if (t.locktime >= 500000000u) return GZ_TWV_R_LOCKTIME;
+v21-abs-final ## core/tower/verify.c ## f->abs_final = 1; ## f->abs_final = 0;
+v22-output-script ## core/tower/verify.c ## if (!dust_of(t.out[k].spk, t.out[k].spk_len)) return GZ_TWV_R_OUTPUT_SCRIPT; ## if (0) return GZ_TWV_R_OUTPUT_SCRIPT;
+v23-p2tr-dust ## core/tower/verify.c ## s[0] == 0x51 && s[1] == 0x20) return 330; ## s[0] == 0x51 && s[1] == 0x20) return 329;
+v24-p2wpkh-dust ## core/tower/verify.c ## s[1] == 0x14) return 294; ## s[1] == 0x14) return 293;
+v25-p2pkh-end ## core/tower/verify.c ## s[23] == 0x88 && s[24] == 0xac) return 546; ## s[23] == 0x88) return 546;
+v26-p2sh-end ## core/tower/verify.c ## s[22] == 0x87) return 540; ## 1) return 540;
+v27-p2wsh-push ## core/tower/verify.c ## if (n == 34 && s[0] == 0x00 && s[1] == 0x20) return 330; ## if (n == 34 && s[0] == 0x00) return 330;
+v28-witness-count ## core/tower/verify.c ## if (i0->n_wit != rule->n_wit) return GZ_TWV_R_WITNESS; ## if (i0->n_wit < rule->n_wit) return GZ_TWV_R_WITNESS;
+v29-witness-lengths ## core/tower/verify.c ## if (i0->wit_len[k] != rule->wit_len[k]) return GZ_TWV_R_WITNESS; ## if (0) return GZ_TWV_R_WITNESS;
+v30-parse-flag ## core/tower/verify.c ## if (raw[r.off + 1] != 0x01) return GZ_TWV_R_PARSE; ## if (0) return GZ_TWV_R_PARSE;
+v31-parse-minimal ## core/tower/verify.c ## return *v < 0xfd ? -1 : 0; ## return 0;
+v32-parse-trailing ## core/tower/verify.c ## if (r.off != len) return GZ_TWV_R_PARSE; ## if (r.off > len) return GZ_TWV_R_PARSE;
+v33-parse-empty-witness ## core/tower/verify.c ## if (!any) return GZ_TWV_R_PARSE; ## if (0) return GZ_TWV_R_PARSE;
+v34-weight-scale ## core/tower/verify.c ## t->weight = ((uint64_t)len - wit_bytes) * 4u + wit_bytes; ## t->weight = ((uint64_t)len - wit_bytes) * 3u + wit_bytes;
+v35-weight-marker ## core/tower/verify.c ## t->segwit ? 2u + (t->lock_off - wit_start) : 0u; ## t->segwit ? (t->lock_off - wit_start) : 0u;
+# stage 2: the spending path
+v36-leaf-revoke-drop ## core/tower/verify.c ## l[33] == 0x75 && ## 1 &&
+v37-leaf-revoke-end ## core/tower/verify.c ## && l[67] == 0xac; ## ;
+v38-leaf-success-head ## core/tower/verify.c ## return memcmp(l, head, 6) == 0 && ## return memcmp(l, head, 5) == 0 &&
+v39-leaf-success-tail ## core/tower/verify.c ## memcmp(l + 60, tail, 3) == 0; ## memcmp(l + 60, tail, 2) == 0;
+v40-revoke-key-offset ## core/tower/verify.c ## sig_key = leaf + 35; ## sig_key = leaf + 1;
+v41-success-key-offset ## core/tower/verify.c ## sig_key = leaf + 28; ## sig_key = leaf + 27;
+v42-leaf-version ## core/tower/verify.c ## if ((cb[0] & 0xfeu) != LEAF_VERSION) return GZ_TWV_R_CONTROL; ## if (0) return GZ_TWV_R_CONTROL;
+v43-nums ## core/tower/verify.c ## if (rule->path == GZ_TWV_PATH_REVOKE_LEAF && memcmp(cb + 1, NUMS, 32) != 0) ## if (0)
+v44-leaf-csv ## core/tower/verify.c ## f->leaf_csv = 1; ## f->leaf_csv = 0;
+v45-delay ## core/tower/verify.c ## if (f->delay < f->leaf_csv) return GZ_TWV_R_DELAY; ## if (f->delay + 1 < f->leaf_csv) return GZ_TWV_R_DELAY;
+v46-hashlock ## core/tower/verify.c ## if (memcmp(h2, leaf + 6, 20) != 0) return GZ_TWV_R_HASHLOCK; ## if (0) return GZ_TWV_R_HASHLOCK;
+v47-ripemd-length ## core/tower/verify.c ## X[14] = 256u; ## X[14] = 255u;
+v48-branch-order ## core/tower/verify.c ## if (memcmp(lh, cb + 33, 32) < 0) { ## if (memcmp(lh, cb + 33, 32) > 0) {
+v49-tweak-parity ## core/tower/verify.c ## cb[0] & 1, &internal, tw)) ## 0, &internal, tw))
+v50-commitment-off ## core/tower/verify.c ## return GZ_TWV_R_COMMITMENT; ## (void)0;
+# stage 3: amounts
+v51-amount-total ## core/tower/verify.c ## if (total > in->prev_amount) return GZ_TWV_R_AMOUNT; ## if (total > in->prev_amount + 1) return GZ_TWV_R_AMOUNT;
+v52-fee ## core/tower/verify.c ## f->fee = in->prev_amount - total; ## f->fee = in->prev_amount - total - 1;
+v53-feerate ## core/tower/verify.c ## f->feerate = f->fee * 1000u / f->vsize; ## f->feerate = f->fee * 1000u / f->weight;
+v54-dust-edge ## core/tower/verify.c ## if (t.out[k].value < dust_of(t.out[k].spk, t.out[k].spk_len)) return GZ_TWV_R_DUST; ## if (t.out[k].value <= dust_of(t.out[k].spk, t.out[k].spk_len)) return GZ_TWV_R_DUST;
+v55-floor-default ## core/tower/verify.c ## floor_rate = in->relay_floor ? in->relay_floor : GZ_TWV_RELAY_FLOOR; ## floor_rate = in->relay_floor;
+v56-floor-round ## core/tower/verify.c ## (floor_rate * f->vsize + 999u) / 1000u; ## floor_rate * f->vsize / 1000u;
+v57-floor-edge ## core/tower/verify.c ## below = f->fee < min_fee; ## below = f->fee <= min_fee;
+v58-floor-overflow ## core/tower/verify.c ## min_fee = floor_rate > (UINT64_MAX - 999u) / f->vsize ? UINT64_MAX : ## min_fee = 0 ? UINT64_MAX :
+v59-below-verdict ## core/tower/verify.c ## return below ? GZ_TWV_VALID_BELOW_FLOOR : GZ_TWV_VALID; ## return GZ_TWV_VALID;
+# stage 4: the signature
+v60-sig-ignored ## core/tower/verify.c ## if (!secp256k1_schnorrsig_verify(ctx, i0->wit[0], msg, 32, &pk)) return GZ_TWV_R_SIGNATURE; ## (void)secp256k1_schnorrsig_verify(ctx, i0->wit[0], msg, 32, &pk);
+v61-sighash-index ## core/tower/verify.c ## put_le32(b, 0);                            /* input index */ ## put_le32(b, 1);
+v62-sighash-codesep ## core/tower/verify.c ## {0x00, 0xff, 0xff, 0xff, 0xff}; ## {0x00, 0xff, 0xff, 0xff, 0xfe};
+v63-sighash-spk-length ## core/tower/verify.c ## b[0] = (uint8_t)in->prev_spk_len; ## b[0] = 0;
+v64-sighash-spend-type ## core/tower/verify.c ## spend_type = leaf ? 2 : 0; ## spend_type = leaf ? 3 : 0;
+v65-script-path-as-key ## core/tower/verify.c ## rule->path == GZ_TWV_PATH_KEY ? NULL : f->leaf_hash ## NULL
+# the facts
+v66-txid-locktime ## core/tower/verify.c ## sha_put(&s, w, raw + t->lock_off, 4); ## sha_put(&s, w, raw + t->lock_off, 3);
+v67-wtxid ## core/tower/verify.c ## sha(w, raw, len, h); ## sha(w, raw, len - 1, h);
+v68-leaf-hash-fact ## core/tower/verify.c ## memcpy(f->leaf_hash, lh, 32); ## memcpy(f->leaf_hash, lh, 31);
+v69-path-fact ## core/tower/verify.c ## f->path = rule->path; ## f->path = GZ_TWV_PATH_KEY;
+v70-below-fact ## core/tower/verify.c ## f->below_floor = (uint8_t)below; ## f->below_floor = 0;

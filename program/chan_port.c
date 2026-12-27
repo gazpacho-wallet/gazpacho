@@ -24,6 +24,7 @@
  * factory key, the stand-in hold) are installed over this port by the
  * executor, in test builds only. */
 #include "chanport.h"
+#include "gzp.h"
 
 #include "gazpacho/signer_channel.h"
 
@@ -54,6 +55,7 @@ struct gzp_chan {
     gzp_chan_slot_t slots[GZP_CHAN_MAX_SLOTS];
     gzp_chan_bnd_t b[GZP_CHAN_MAX_BINDINGS];
     gz_sg_ch_signed_t s;         /* sign_other's, copied out and wiped */
+    gz_sg_ch_claim_t claims[GZ_CH_CLAIM_MAX_RUNGS];   /* claims' (J-1), copied out and wiped */
 #ifdef GZP_TEST_BUILD
     const gzp_chan_standin_t *standin;   /* test builds only: CHP_CMD_OPEN's stand-ins (chan_signer.c) */
 #endif
@@ -222,6 +224,7 @@ static int s_complete(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_
 static int s_check(void *c, const uint8_t pt[33], const uint8_t sec[32])
 {
     gzp_chan_bnd_t *b = c;
+    GZP_SECRET("channel_secret_received", sec, 32); /* the peer's revealed per-commitment secret (8.3), test build */
     return (int)gz_sg_ch_check_secret(b->owner->sg, pt, sec);
 }
 
@@ -234,13 +237,17 @@ static int s_point(void *c, uint64_t n, uint8_t pt[33])
 static int s_msecret(void *c, uint64_t n, uint8_t s[32])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_member_secret(b->owner->sg, b->h, n, s);
+    int r = (int)gz_sg_ch_member_secret(b->owner->sg, b->h, n, s);
+    if (r == 0) GZP_SECRET("channel_secret_member", s, 32); /* a per-commitment secret (8.3), test build */
+    return r;
 }
 
 static int s_hsecret(void *c, uint8_t s[32], uint8_t pt[33])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_host_secret(b->owner->sg, s, pt);
+    int r = (int)gz_sg_ch_host_secret(b->owner->sg, s, pt);
+    if (r == 0) GZP_SECRET("channel_secret_host", s, 32); /* a per-commitment secret (8.3), test build */
+    return r;
 }
 
 static int s_rollback(void *c, uint64_t n, const uint8_t prev[32])
@@ -253,7 +260,31 @@ static int s_penalties(void *c, const gz_ch_state_t *st, const uint8_t secret[32
                        uint32_t *n)
 {
     gzp_chan_bnd_t *b = c;
+    GZP_SECRET("channel_secret_penalty", secret, 32); /* the revealed secret a penalty is made with (8.3), test build */
     return (int)gz_sg_ch_penalties(b->owner->sg, b->h, st, secret, out, n);
+}
+
+/* J-1 (journal.md 9.2a): the claim ladder signed at a release (CE-4, SG-2), for the release batch */
+static int s_claims(void *c, const gz_ch_state_t *st, uint64_t n, uint32_t htlc, const uint8_t secret[32],
+                    gz_che_rung_t *out, uint32_t *count)
+{
+    gzp_chan_bnd_t *b = c;
+    gz_sg_ch_claim_t *cl = b->owner->claims;
+    uint32_t k = 0, i;
+    int r = (int)gz_sg_ch_claims(b->owner->sg, b->h, st, n, htlc, secret, cl, &k);
+    *count = 0;
+    if (r == 0 && (k == 0 || k > GZ_CH_CLAIM_MAX_RUNGS)) r = -1;
+    for (i = 0; r == 0 && i < k; i++) {
+        if (cl[i].len == 0 || cl[i].len > GZ_CHE_RUNG_RAW) {
+            r = -1;
+            break;
+        }
+        out[i].len = cl[i].len;
+        memcpy(out[i].raw, cl[i].raw, cl[i].len);
+    }
+    if (r == 0) *count = k;
+    OPENSSL_cleanse(cl, sizeof b->owner->claims);
+    return r;
 }
 
 static int s_drop(void *c)
@@ -313,6 +344,7 @@ static int p_bind(void *ctx, const gz_chan_bind_t *in, gz_che_signer_t *signer, 
     signer->rollback = s_rollback;
     signer->drop_nonces = s_drop;
     signer->penalties = s_penalties;
+    signer->claims = s_claims;
     return 0;
 }
 
@@ -345,7 +377,9 @@ static int p_onion_ecdh(void *ctx, const uint8_t scope[32], uint32_t c, const ui
     gzp_chan_t *ch = ctx;
     memset(ss, 0, 32);
     if (!ready(ch)) return -1;
-    return gz_sg_ch_onion_ecdh(ch->sg, scope, c, point, ss) == GZ_SG_OK ? 0 : -1;
+    if (gz_sg_ch_onion_ecdh(ch->sg, scope, c, point, ss) != GZ_SG_OK) return -1;
+    GZP_SECRET("onion_shared_secret", ss, 32); /* the node key's ECDH (8.3), test build */
+    return 0;
 }
 
 /* The wallet's own BOLT 11 network code (payment.md PM-2, PM-D6). */
@@ -384,6 +418,7 @@ static int p_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pa
     memcpy(b->payment_hash, inv->hash, 32);
     memcpy(b->payment_secret, inv->secret, 32);
     b->has_payment_secret = inv->has_secret ? 1 : 0;
+    if (inv->has_secret) GZP_SECRET("payment_secret", inv->secret, 32); /* 8.3, test build */
     b->features = (uint16_t)((1u << BOLT11_FEATURE_VAR_ONION) | (1u << BOLT11_FEATURE_PAYMENT_SECRET));
     b->min_final_cltv_expiry = (int)inv->c;
     memcpy(b->payee_pubkey, inv->payee_id, 33);

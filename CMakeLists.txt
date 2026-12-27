@@ -1,11 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
 project(gazpacho_import VERSION 0.0.1 LANGUAGES C)
-# CMake's file API code model (targets, their files, sources and link lines): the mutation runners read what to
-# build from it (tools/mutant_build.py), and so does tests/tools/test_deep_checks_targets.py. CMake 3.27 and later;
-# with an older CMake the reader asks for it and re-runs cmake on the build once.
-if(COMMAND cmake_file_api)
-  cmake_file_api(QUERY API_VERSION 1 CODEMODEL 2)
-endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -26,6 +20,11 @@ endif()
 # driver that runs it as a CTest test; CI's fuzz job then runs each fuzz_*
 # for 60 seconds. See docs/notes/ci.md.
 option(GZ_LIBFUZZER "Link fuzz_* targets against clang's libFuzzer instead of the plain driver" OFF)
+
+# The tower's benchmarks (T-7 measurements, docs/design-2026-12/TOWER-MEASUREMENTS.md):
+# OFF by default, so no CI job builds or runs them; nothing in them is a test or
+# is linked into a product. tests/tower/bench/run.sh builds and runs them.
+option(GZ_TOWER_BENCH "Build the tower's check and send benchmarks (never run by CTest)" OFF)
 
 # --- secp256k1-zkp at the exact commit SuperScalar pins, same modules ---------
 # Mirrors SuperScalar CMakeLists.txt lines 80-95. tools/update-import.sh checks this tag
@@ -82,6 +81,16 @@ target_compile_options(tree_shapes PRIVATE -Wall -Wextra -Werror)
 set(GZ_NEW_CODE_WARNINGS -Wall -Wextra -Werror)
 # A mutation run (tools/mutate-node.py) builds deliberate faults: a variable
 # a fault leaves unused must not stop the build.
+# The diagnostic trace's build default (spec/diagnostics.md 3.2, DG-O2).
+# LAUNCH NOTE: ON during development, in every build type and on every
+# network, so every run is fully traced. At launch this flips to OFF for
+# mainnet release builds. Mainnet is never on by default whatever this says
+# (gzp_diag_default_on; DG-T20). The diag_default_report test prints it.
+option(GZ_DIAG_DEFAULT_ON "Diagnostic mode on by default (development; LAUNCH NOTE: off for mainnet release)" ON)
+message(STATUS "GZ_DIAG_DEFAULT_ON=${GZ_DIAG_DEFAULT_ON}")
+# DG-T6a (spec/diagnostics.md 10.2): the reference build, every trace hook
+# compiled out (gazpacho-test-diagout), that the mode OFF is compared with.
+option(GZ_DIAG_COMPILED_OUT_VARIANT "Also build gazpacho-test-diagout, the test program with the trace compiled out (DG-T6a)" ON)
 option(GZ_MUTATION_BUILD "Warnings do not stop the build (mutation runs only)" OFF)
 if(GZ_MUTATION_BUILD)
   list(APPEND GZ_NEW_CODE_WARNINGS -Wno-error)
@@ -102,7 +111,9 @@ set(GZ_CORE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/action.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/runner.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/sparse.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/explain.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/sparse.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/autospend.c)
 add_library(gazpacho_core STATIC ${GZ_CORE_SOURCES})
 set_target_properties(gazpacho_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/include)
@@ -129,8 +140,14 @@ endfunction()
 
 gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
+# DG-2 (docs/notes/diag-explain.md): the side list, the helpers, the invariants.
+gz_add_test(explain   tests/core/test_explain.c   gazpacho_core)
 gz_add_test(feecap    tests/core/test_feecap.c    gazpacho_core)   # B0-10, row 239
 gz_add_test(pset      tests/core/test_pset.c      gazpacho_core)   # SIGNING-64.md 7.1, E-SETS
+# spec/safety-rule.md 3b (owner ruling 9): the register of automatic pre-signed spends; ax_register checks it
+# against the spec's table and the pre-signing map's automatic set (tools/check-ax-register.py, with its self-test;
+# registered after find_package(Python3) below)
+gz_add_test(autospend tests/core/test_autospend.c gazpacho_core)
 # Sparse snapshots (spec/journal.md 9.5, JOURNAL-STEP1 T1.1 and T1.6's codec part): the codec's round trips, every
 # malformed input refused corrupt, another struct's refused version; with the two saved structs and their layout tags.
 gz_add_test(sparse    tests/core/test_sparse.c    gazpacho_core)
@@ -144,6 +161,23 @@ foreach(name node node_route node_conns node_timers node_handoff node_sizing nod
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
 endforeach()
+# J-1 (spec/journal.md 9.2a): the node's release_ladder record, written and read (vector J7, every malformed
+# record refused).
+gz_add_test(node_j1 tests/node/test_node_j1.c gazpacho_node_test)
+target_include_directories(test_node_j1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_definitions(test_node_j1 PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_j1 PRIVATE secp256k1)
+target_include_directories(test_node_j1 PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# spec/safety-rule.md 3b, AX-R4 (audit M-388-1): the same test with the register compiled without AX-2, the claim
+# ladder (GZ_AX_TEST_DROP, a test build only): the replay of a release_ladder answers version_mismatch first, in
+# the start's read-only pass and at the load. The register's object comes before the libraries.
+add_executable(test_node_j1_ax_drop2 tests/node/test_node_j1.c core/gazpacho/autospend.c)
+target_link_libraries(test_node_j1_ax_drop2 PRIVATE gazpacho_node_test secp256k1)
+target_include_directories(test_node_j1_ax_drop2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node
+                           ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_options(test_node_j1_ax_drop2 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_node_j1_ax_drop2 PRIVATE GZ_TEST_KINDS GZ_AX_TEST_DROP=2)
+add_test(NAME ax_drop_node_j1_2 COMMAND test_node_j1_ax_drop2)
 # The exit engines in the composite (P4, core half): a T1 tree built with the
 # test keys, so the import's crypto provider too.
 gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
@@ -173,6 +207,12 @@ gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)
 target_compile_definitions(test_node_close PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_close PRIVATE secp256k1)
 target_include_directories(test_node_close PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty as the node asks
+# the two cores (core/node/leave.c); and the host's hostile moves through the same wiring (HH-19, HH-20).
+gz_add_test(node_leave tests/node/test_node_leave.c gazpacho_node_test)
+target_include_directories(test_node_leave PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+add_test(NAME hostile_leave COMMAND test_node_leave hostile)
+set_tests_properties(hostile_leave PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -295,19 +335,57 @@ add_executable(test_signing tests/signing/test_signing.c)
 target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # One CTest test per section, so they run in parallel and each stays inside
-# CI's per-test limit.
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2)
-  add_test(NAME signing_${section} COMMAND test_signing ${section})
+# CI's per-test limit; the two longest ("model" and "errors") as their two
+# halves (model-1 and model-2, errors-1 and errors-2: tests/signing/test_signing.c
+# runs the whole section for its own name, a half for these). In one piece,
+# signing_route_errors took 483 s and signing_route_model 390 s of their 600
+# in the gcc ASan+UBSan build (tools/ctest-weights-gcc-on.json), and
+# signing_port_errors 756 s of 900 under MemorySanitizer
+# (tools/msan-weights.json). The test name is the section's with "_" for "-"
+# (signing_errors_1). tests/tools/test_signing_sections.py checks this list
+# against the program's sections.
+# errors-2 is test_many_rounds alone: 1,000 rounds in one harness, one after
+# another (the identifiers it must keep refusing grow with every round), so
+# it cannot be split; it is nearly all of "errors" (128 of 133 s natively,
+# 2026-12-25). Its own limit, GZ_SIGNING_ERRORS_2_TIMEOUT, is set per build
+# from its measured time (the largest of errors-2 and errors-2 explained in
+# tools/ctest-weights-*.json and tools/msan-weights.json): 113 s gcc plain,
+# 108 s clang plain, 461 s gcc ASan+UBSan, 203 s clang ASan+UBSan, 751 s
+# MemorySanitizer. 1,500 s under MemorySanitizer only (751 s is 83 % of 900,
+# 50 % of 1,500); 900 s in every other build (ASan+UBSan 51 %, plain 13 %;
+# the Debug build is not measured, so not below 900), so a hang there is
+# stopped in 15 minutes, not 25. errors-1 keeps the jobs' 600 s.
+set(GZ_SIGNING_SECTIONS blocks decoders golden model-1 model-2 faults honest t1 crashes restores errors-1 errors-2 g1 g2)
+if(CMAKE_C_FLAGS MATCHES "-fsanitize=memory")
+  set(GZ_SIGNING_ERRORS_2_TIMEOUT 1500)
+else()
+  set(GZ_SIGNING_ERRORS_2_TIMEOUT 900)
+endif()
+foreach(section ${GZ_SIGNING_SECTIONS})
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_${tname} COMMAND test_signing ${section})
 endforeach()
+set_tests_properties(signing_errors_2 PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
+# DG-2 (docs/notes/diag-explain.md 6.4, DG-T24 for the signing engine): the
+# same sections with explanations on. The golden digests and every assertion
+# must hold unchanged, and every step keeps the invariants of 6.3.
+foreach(section golden model-1 model-2 faults honest t1 crashes restores errors-1 errors-2 g1 g2)
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_${tname}_explained COMMAND test_signing ${section})
+  set_tests_properties(signing_${tname}_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
+endforeach()
+set_tests_properties(signing_errors_2_explained PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
 # The same engine tests on the engine's signer port (S1-A A1a part 2): every nonce and signature behind the
 # port, made by the signer's stand-in (gazpacho_signer_sign_standin), with no key hook at all.
 add_executable(test_signing_port tests/signing/test_signing.c)
 target_compile_definitions(test_signing_port PRIVATE W_SIGNER_PORT)
 target_link_libraries(test_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
-  add_test(NAME signing_port_${section} COMMAND test_signing_port ${section})
+foreach(section ${GZ_SIGNING_SECTIONS} port)
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_port_${tname} COMMAND test_signing_port ${section})
 endforeach()
+set_tests_properties(signing_port_errors_2 PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
 # Routing by purpose (close_on_keys, INTERIM until A1b, D-s1a1b-13; rebuilt_ack_on_keys, INTERIM until A4,
 # D-s1a1b-19): the port and the key hook both set, as the node sets them; every creation round signs through the
 # port, but for the ack of a round rebuilt after its partials, which goes to the key hook. Every section, as the
@@ -316,9 +394,11 @@ add_executable(test_signing_route tests/signing/test_signing.c)
 target_compile_definitions(test_signing_route PRIVATE W_SIGNER_PORT W_ROUTE)
 target_link_libraries(test_signing_route PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing_route PRIVATE ${GZ_NEW_CODE_WARNINGS})
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
-  add_test(NAME signing_route_${section} COMMAND test_signing_route ${section})
+foreach(section ${GZ_SIGNING_SECTIONS} port)
+  string(REPLACE "-" "_" tname "${section}")
+  add_test(NAME signing_route_${tname} COMMAND test_signing_route ${section})
 endforeach()
+set_tests_properties(signing_route_errors_2 PROPERTIES TIMEOUT ${GZ_SIGNING_ERRORS_2_TIMEOUT})
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
 # The engine at 65 participants (Slice 2b piece 2: SIGNING-64.md 8.1, E-64's participants, E-65): 65 engines
 # of about 12 MB each in one process, so not under valgrind with test_signing's sections.
@@ -396,14 +476,26 @@ if(GZ_VALGRIND AND GZ_VALGRIND_TESTS AND NOT GZ_SANITIZE)
   endforeach()
   add_test(NAME valgrind_sim_seeds COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_sim_seeds> 20 300 1 0)
   add_test(NAME valgrind_sim_profile_3 COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_sim_seeds> 10 200 1 3)
-  add_test(NAME valgrind_signing COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signing> tiny)
-  # Alone: about 450 s on a CI runner by itself, and over its 600 s limit when
-  # ctest -j runs three other tests beside it (docs/notes/ci.md, tests in
-  # parallel). The other valgrind_ tests take under a minute each and run
-  # beside the rest.
-  # test_signing under valgrind took 411 s and then over 600 s on CI's runners (#66):
-  # its own limit, above the jobs' --timeout 600.
-  set_tests_properties(valgrind_signing PROPERTIES RUN_SERIAL TRUE TIMEOUT 1200)
+  # test_signing's tiny sets, one test per section (and per half of the two
+  # long ones), as signing_<section>: in one piece (valgrind_signing, every
+  # section in one process, RUN_SERIAL with its own 1,200 s limit) it took up
+  # to 1,059 s, 88 % of that limit (tools/ctest-weights-gcc-off.json, the
+  # merge-queue runs to 2026-12-24), and reached 1,200 s on a builder's
+  # machine. The sections are independent (each is its own CTest test in every
+  # other build), so together the parts run exactly what it ran. By the
+  # sections' shares of their memcheck times in the valgrind shards
+  # (tools/valgrind-weights.json: errors 46 % of the whole, golden 17 %) and
+  # the native tiny runs (errors-1 8.9 s, errors-2 6.0 s, 2026-12-25), the
+  # longest parts are errors-1 (about 285 s by itself) and golden and errors-2
+  # (about 180 and 200 s): under about half the jobs' 600 s alone, more beside
+  # three others, so the two errors parts keep the 1,200 s limit the whole had
+  # (about 25 % and 17 %); every other part keeps the jobs' 600 s. ci.yml runs
+  # them, four at a time, in the gcc build's shard "serial".
+  foreach(section ${GZ_SIGNING_SECTIONS})
+    string(REPLACE "-" "_" tname "${section}")
+    add_test(NAME valgrind_signing_${tname} COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signing> ${section} tiny)
+  endforeach()
+  set_tests_properties(valgrind_signing_errors_1 valgrind_signing_errors_2 PROPERTIES TIMEOUT 1200)
   add_test(NAME valgrind_round_msg COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_round_msg>)
 endif()
 
@@ -519,6 +611,10 @@ target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/cor
 target_link_libraries(gazpacho_lobby PUBLIC gazpacho_core gazpacho_tree)
 target_compile_options(gazpacho_lobby PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
+# --- Discovery (core/discovery): the lobby listing, its withdrawal and the ---
+# --- reader's rules (spec/discovery.md 5, 9). Uses the lobby's tree sources. ---
+add_subdirectory(core/discovery)
+
 # Tests use libsecp256k1 for the crypto port (BIP 340 with the test keys).
 function(gz_lobby_test name source)
   add_executable(${name} ${source})
@@ -533,19 +629,34 @@ gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
 gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
 gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
+gz_lobby_test(test_lobby_invite  tests/lobby/test_lobby_invite.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
+# DG-2 (docs/notes/diag-explain.md 6.4): the same tests with explanations on.
+# Every assertion holds unchanged, and every unready and leave carries its
+# reason's registry row (spec/rules.md, section "lobby").
+add_test(NAME lobby_explained COMMAND test_lobby)
+set_tests_properties(lobby_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # Real stack frames, so a record byte left unwritten keeps the poison the test puts there.
 set_tests_properties(lobby PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
 # Contract v2: the largest record of every type, the signing gate, the
 # accepted record, a port that will not sign, the node part's helpers.
 add_test(NAME lobby_v2 COMMAND test_lobby_v2)
+add_test(NAME lobby_v2_explained COMMAND test_lobby_v2)
+set_tests_properties(lobby_v2_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 # The engine rule under a hostile peer: 200,000 inputs to a host and as many
 # to a member, seed 1; every call GZ_OK, every restore and resume too.
 add_test(NAME lobby_hostile COMMAND test_lobby_hostile 200000 1)
 # B9-1 (docs/notes/d2-open.md 3.1): a design-2 seat's payout index and ready record 64, the host's rules
 # (reasons 5 and 130), the retirements, switch S-A, restarts and damaged records.
 add_test(NAME lobby_d2 COMMAND test_lobby_d2)
+# Invitation-only lobbies (messages.md 6.3, 6.11): each refusal with its reason, a valid invitation seats as an
+# open join does, spent once (two joins back to back, restarts), the limits, an open lobby unchanged, damaged records.
+add_test(NAME lobby_invite COMMAND test_lobby_invite)
+# HH-17 (THREAT-MODEL-2 5.2): strangers without an invitation, or with a stolen spent, altered, foreign or expired
+# one, among invited members and restarts; no stranger takes a seat. Pinned in tests/hostile/ctest-manifest.json.
+add_test(NAME hostile_hh17_invite_seat COMMAND test_lobby_invite hostile 20000 1)
+set_tests_properties(hostile_hh17_invite_seat PROPERTIES LABELS "hostile" TIMEOUT 600)
 # One host and 3 to 8 members: mixed faults, crashes only, network only, none.
 # 25 seeds per profile here (about two minutes under the sanitizers); the
 # reports quote runs of 100 seeds per profile, made by hand.
@@ -578,11 +689,19 @@ target_include_directories(fuzz_lobby_seq PRIVATE ${secp256k1-zkp_SOURCE_DIR}/in
 target_compile_options(fuzz_lobby_seq PRIVATE ${GZ_NEW_CODE_WARNINGS})
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
+  add_test(NAME ax_register COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-ax-register.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --selftest)
+endif()
+if(Python3_FOUND)
   # The independent model of the start rule, the choice of signers and the
   # conditions check, compared with the engine on random cases.
   add_test(NAME lobby_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py
            check $<TARGET_FILE:lobby_model_driver> 30000 1)
   add_test(NAME lobby_model_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/lobby/lobby_model.py selftest)
+  # Every caller names every chain result code, GZ_CHAIN_NEEDS_OTHER_SOURCE included, and never takes it for
+  # "not found" (D-chainwire-1): the static check over the tree, after its own planted cases
+  add_test(NAME chain_results_handled COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-chain-results.py
+           --selftest)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
@@ -607,11 +726,6 @@ if(Python3_FOUND)
   # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
   # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
   add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
-  # Every runner with a mutant list builds what its tests need: its build_needs(FILE, reg), read from this build's
-  # registration (tools/mutant_build.py), checked against an oracle of its own over every entry, each target and each
-  # hand-compiled source removed in turn must be refused (fix round 1 of #380); nothing is built
-  add_test(NAME deep_checks_targets COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_targets.py
-           ${CMAKE_BINARY_DIR})
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
@@ -624,6 +738,32 @@ if(Python3_FOUND)
   # of tests a shard at ci.yml's shard count, the required "clang MemorySanitizer" aggregating them; a stand-in
   # ctest, nothing built
   add_test(NAME msan_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_msan_shards.py)
+  # CI's gcc and clang ctest shards (tools/ctest-shard.py, tools/ctest-weights-*.json): each test in exactly one
+  # shard, a fixture's tests together, the old name-order split unchanged without weights, the split by time
+  # within its greedy bound and spreading the program tests' port lock, each build's weights wired to ci.yml at
+  # its matrix's shard count and within 70% of the job's limit; a stand-in ctest, nothing built
+  add_test(NAME ctest_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ctest_shards.py)
+  # A test's time in a CI run against its own limit and its weight (tools/check-test-times.py, run by ci.yml
+  # after every sharded ctest run): over 80 % fails, over 60 % or twice the weight warns, the exception file is
+  # checked and empty; nothing built
+  add_test(NAME check_test_times COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_test_times.py)
+  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by hand on a run id,
+  # docs/notes/ci.md): over 80 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
+  # stand-in gh, nothing built
+  add_test(NAME ci_job_headroom COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_job_headroom.py)
+  # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _6): every mutant in exactly one part,
+  # by its name alone; nothing built
+  add_test(NAME exit_mutant_parts COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_exit_mutant_parts.py)
+  # GZ_SIGNING_SECTIONS against test_signing's sections and parts: every section registered once, whole or as
+  # its halves
+  add_test(NAME signing_sections COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signing_sections.py)
+  # Every mutation tool's build inputs on this configured build (tools/check-mutant-lists.py --build): each
+  # mutant's C file is compiled into a target its tool builds and runs, or into its scratch build; what a tool
+  # links from a build is built by its deep-checks.py preparation; the exit configuration's targets exist
+  add_test(NAME mutant_inputs COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-mutant-lists.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
+  # That check's own tests, on throwaway trees and builds; nothing built
+  add_test(NAME mutant_inputs_check COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_inputs.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
@@ -637,9 +777,15 @@ if(Python3_FOUND)
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),
   # pull request and merge group events against a stand-in GitHub API, and its step in ci.yml; nothing built
   add_test(NAME ci_change_label COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_ci_change_label.py)
+  # Cancelling superseded pull-request runs (ci.yml, deep-checks.yml: pull_request only, one pull request's group)
+  # and the red-nightly alarm (nightly-alarm.yml, tools/nightly-alarm.py): ci.yml asks for nothing beyond what
+  # ci-label.yml grants, the issue job runs only when NIGHTLY_ALARM_ISSUE is 'true', and the tool against a stand-in
+  # gh; nothing built
+  add_test(NAME ci_cancel_alarm COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_cancel_alarm.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
-  # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
-  # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)
+  # listed mutant in exactly one shard, the shard count written once (the matrix of signer-mutants-shard), the
+  # committed weights' worst shard within 70% of the job's 45 minutes, --plan, the manifests check, the tool run on
+  # the check-tags.py mutants (no build)
   add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
@@ -690,6 +836,7 @@ if(GZ_VALGRIND AND NOT GZ_SANITIZE)
   add_test(NAME valgrind_lobby COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby>)
   add_test(NAME valgrind_lobby_v2 COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_v2>)
   add_test(NAME valgrind_lobby_hostile COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_hostile> 3000 2)
+  add_test(NAME valgrind_lobby_invite COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_invite>)
   if(NOT GZ_LIBFUZZER)
     add_test(NAME valgrind_lobby_fuzz COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby> 3000 2)
     add_test(NAME valgrind_lobby_fuzz_seq COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby_seq> 300 2)
@@ -811,7 +958,10 @@ target_include_directories(test_signing_wb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/c
                            ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
 target_link_libraries(test_signing_wb PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_signing_wb PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
-add_test(NAME signing_wb COMMAND test_signing_wb)
+# Two entries, so that neither nears its time limit (under valgrind the whole program was projected at about 1,470 s):
+# the checks of the surviving mutants (tests/signing/wb_survivors*.h), and the rest.
+add_test(NAME signing_wb COMMAND test_signing_wb main)
+add_test(NAME signing_wb_survivors COMMAND test_signing_wb survivors)
 
 # The cooperative close's round (purpose 4, spec/close.md 6.3 to 6.6) through the engine, white-box as
 # above, with the close library's member checks (core/close) as the builder and the at-signing hook.
@@ -938,5 +1088,44 @@ endforeach()
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
 include(${CMAKE_CURRENT_SOURCE_DIR}/signer/vectors_guard.cmake)
+
+# --- diagnostics DG-6 (spec/diagnostics.md 6.2-6.4): one place per boundary,
+# no raw I/O outside a boundary (on the program's objects, so it runs after the
+# build), no silent new types; each with its self-test (DG-T15, DG-T16).
+find_package(Python3 COMPONENTS Interpreter)
+find_program(GZ_DIAG_NM nm)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME diag_check_coverage
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR})
+  add_test(NAME diag_check_coverage_selftest
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-diag-coverage.py ${CMAKE_SOURCE_DIR} --self-test)
+  # DG-T10 at the level of types: the spec's field tables and the code's table agree both ways,
+  # but for the listed types not built yet (a list that may only shrink).
+  add_test(NAME diag_check_schema
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/program/diag_schema.py ${CMAKE_SOURCE_DIR})
+  add_test(NAME diag_check_hooks COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR})
+  # DG-2 (docs/notes/diag-explain.md 6.2, 6.5, 6.7; DG-T27): the rule registry
+  # and its generated files agree, every row has a reach, and no reason, verdict
+  # or missing label lives outside a helper. The comparison with main's registry
+  # (2.5) needs the history: CI runs check-rules.py --base origin/main itself.
+  add_test(NAME rules_check
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-rules.py --base none --tags-report)
+  add_test(NAME rules_check_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-rules.py --self-test)
+  add_test(NAME rules_explain_check COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-explain.py)
+  add_test(NAME rules_explain_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-explain.py --self-test)
+  add_test(NAME diag_check_hooks_selftest
+    COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-hooks.sh ${CMAKE_SOURCE_DIR} --self-test)
+endif()
+if(GZ_DIAG_NM)
+  add_test(NAME diag_check_io COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+  add_test(NAME diag_check_io_selftest COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} --self-test)
+  set_tests_properties(diag_check_io_selftest PROPERTIES ENVIRONMENT "CC=${CMAKE_C_COMPILER}")
+endif()
+
 # --- The test oracle in no library but its own, no program but its driver (DESIGN-2-BUILD.md 2.4 (c)).
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle/oracle_guard.cmake)
+
+# The tower's benchmarks (GZ_TOWER_BENCH, declared at the top): built only when asked.
+if(GZ_TOWER_BENCH)
+  add_subdirectory(tests/tower/bench)
+endif()

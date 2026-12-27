@@ -10,25 +10,25 @@ In OLD and NEW, \\n is a newline and \\\\ a backslash.
 The repository's tracked files are copied to WORK/src once and configured in
 WORK/build (Release). For each mutant the one file is changed, the node's
 unit tests are rebuilt incrementally and run, and the file is restored. A
+mutant the unit tests let through whose name has a prefix of PROGRAM (the
+glue no unit test reaches) is then run against that program test too: the
+program is rebuilt with the mutated file and the test's script run. A
 mutant that no test notices is a survivor; one that does not compile is
 reported apart. The source tree is never written. A survivor the list names
 in a line "# equivalent NAME: why" (the fault changes nothing a caller can
 see) or "# untested NAME: why" (a real fault these tests do not reach, with
 where it is covered or why not) has been triaged; the run exits 1 if any
 survivor is not triaged, or any mutant does not apply or compile.
-The targets rebuilt are build_needs(FILE, reg): the programs of TESTS, read
-from the scratch build's CMake registration (tools/mutant_build.py), never a
-hand-kept list. A mutant that does not compile or link is NOT-COMPILED /
-NOT-LINKED: never a kill, and it fails the run unless the list marks it
-"# expected not to compile NAME: why" (tools/mutant_lists.py).
 
 usage: tools/mutate-node.py SOURCE-DIR WORK-DIR [-j N] [--shard I/N] [--manifest FILE] [NAME...]
        tools/mutate-node.py --check-manifests SOURCE-DIR FILE...
+       tools/mutate-node.py --plan [N]
 
 --shard I/N (I from 0) runs only the Ith of N shards of the selected mutants,
 split by measured time (tools/time_shards.py): tools/node-mutant-weights.json
 gives each mutant's seconds in CI (a mutant it does not list counts as its
-default_s), and the mutants are dealt longest first, each to the shard with
+default_s, "p95": the 95th percentile of the measured weights, so a new
+mutant needs no edit of the file), and the mutants are dealt longest first, each to the shard with
 the least time so far. Within a shard they run in list order (neighbours in
 the list mostly change the same file, which rebuilds less). Every shard
 computes the same split and checks, before running, that the N shards hold
@@ -36,10 +36,21 @@ each selected mutant exactly once. --manifest FILE writes the selection, the
 shard, its mutants and the mutants it ran (each with a result line) to FILE.
 --check-manifests passes only if one run's N manifests have one selection,
 which is every mutant of SOURCE-DIR's list, are shards 0 to N-1 once each, and
-between them ran each mutant exactly once: CI's required job "node mutants"
-runs it. tools/node-mutant-weights.py refreshes the weights from a CI run.
+between them ran each mutant exactly once, and N is CI's shard count: CI's
+required job "node mutants" runs it. tools/node-mutant-weights.py refreshes
+the weights from a CI run.
+
+CI's shard count is written in one place: the matrix of the job
+node-mutants-shard in .github/workflows/ci.yml ("shard: [0, ..., N-1]"); the
+job's name and --shard take N from strategy.job-total, "node mutants" and
+agent-run.yml read it from the matrix. --plan [N] (nothing is built) prints
+the split of the current list at N shards (default: CI's) with each shard's
+worst case (WORST below) and the smallest shard count that keeps the worst
+shard within TARGET of the job's timeout-minutes; the test node_mutant_shards
+fails once the worst shard passes ALARM of it.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -49,10 +60,22 @@ import mutant_lists  # noqa: E402
 import time_shards  # noqa: E402
 
 WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node-mutant-weights.json")
+CI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "workflows", "ci.yml")
+CI_JOB = "node-mutants-shard"
+# A shard's worst case in minutes: its weights times SLOW, plus SETUP. Measured 2026-12-23 over 21 merge-queue
+# and nightly runs (docs/notes/ci.md, "node mutants"): a shard's mutants took up to 1.42 times their weights on
+# the slowest runner, and a job's checkout, install and first build took up to 4.5 minutes.
+SLOW = 1.42
+SETUP = 4.5
+ALARM = 0.70    # of the job's timeout-minutes: the test node_mutant_shards fails above it
+TARGET = 0.50   # of it: the shard count --plan proposes, so that added mutants do not reach ALARM at once
 
 # A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants; the
 # payee's, CN-18's kept release in the payment engine).
-TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
+TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and watch duty wired (core/node/leave.c).
+         # First: it is pure logic (well under a second), and the tests run in order to the first that fails,
+         # so its own mutants (about 60) end here instead of after every other test.
+         "node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
          "node_lobby", "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
          "core/payment/payment_slots",   # job invslots: the invoice slots (pay_payee.c inv_slot, payment.md PM-3a)
@@ -70,27 +93,49 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "sparse",   # journal step 1: the sparse snapshot codec (core/gazpacho/sparse.c, T1.1, T1.6)
          "core/channel/channel_limits",   # claim safety I-2: L8a, the floor (chan_engine.c expiry_ok)
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
-         "core/payment/payment_deadline"]   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
+         "core/payment/payment_deadline",   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
+         "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
+         "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
+         "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
+# A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
+# holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
+# some of leave.c's mutants are killed only there.
+MODES = {"node_leave": [[], ["hostile"]]}
+
+
+def test_runs(build):
+    """Every run of the unit tests, in order: (its name for the result line, the command)."""
+    for t in TESTS:
+        for extra in MODES.get(t, [[]]):
+            yield " ".join([t] + extra), [test_exe(build, t)] + extra
+
+# Mutants no node unit test can reach are run against a program test as well, once the unit tests have let them
+# through: {name prefix: (the ctest's name, the build target, the script)}. The script is run as
+# `SCRIPT <the target's program> <a work folder>` and fails with a non-zero exit; for a mutant it is told to stop
+# at its first failed check (GZP_STOP_AT_FIRST_FAIL=1, tests/program/gzp_harness.py Checks). The program is built, and the
+# script run once on the unmutated tree (it must pass), only in a run that holds such a mutant, just before the
+# first of them: that time is counted to that mutant (tools/node-mutant-weights.py times a mutant from the
+# result line before it).
+#   lv-glue-: Slice 3, piece S3-4: the channel part's glue for the member's close request and watch duty
+#   (core/node/chanpart.c, closeslot.c), whose rules are reached through the programs only.
+PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py")}
+PROGRAM_TIMEOUT = 900   # seconds, one run of a program test (about 2.5 minutes when it passes)
+
+
+def program_of(name):
+    for prefix, entry in PROGRAM.items():
+        if name.startswith(prefix):
+            return entry
+    return None
+
+
+def program_exe(build, target):
+    return os.path.join(build, "program", target)
 
 
 def test_exe(build, t):
     return os.path.join(build, os.path.dirname(t), "test_" + os.path.basename(t))
-
-
-def uses(path, reg):
-    """What a mutant of PATH runs: every program of TESTS, in order."""
-    return [("argv", [test_exe(reg.build, t)]) for t in TESTS]
-
-
-def build_needs(path, reg):
-    """The CMake targets a mutant of PATH needs rebuilt: those whose files
-    its tests run (REG: the build's registration)."""
-    out = []
-    for _, argv in uses(path, reg):
-        for t in reg.targets_of_argv(argv, "mutate-node"):
-            if t not in out:
-                out.append(t)
-    return out
 
 
 def unescape(text):
@@ -150,6 +195,39 @@ def pick(mutants, k, n, weights, default):
     return [m for m in mutants if m[0] in mine], load_s
 
 
+def worst_minutes(load_s):
+    """The fullest shard's worst case in minutes (on the slowest runner seen, with setup)."""
+    return max(load_s) / 60 * SLOW + SETUP
+
+
+def ci_shards(ci=CI):
+    """CI's node mutant shard count (the matrix of node-mutants-shard) and the job's timeout-minutes."""
+    with open(ci) as f:
+        text = f.read()
+    n = time_shards.ci_matrix_count(text, CI_JOB)
+    block = text[text.index("\n  %s:\n" % CI_JOB):]
+    block = block[:block.index("\n\n")]
+    return n, int(re.search(r"\n    timeout-minutes: (\d+)\n", block).group(1))
+
+
+def plan(mutants, n, limit, weights, default):
+    """The text of --plan, the smallest shard count within TARGET of limit, and the worst case at n."""
+    names = [m[0] for m in mutants]
+    _, load_s = time_shards.split(names, n, weights, default)
+    worst = worst_minutes(load_s)
+    need = 1
+    while worst_minutes(time_shards.split(names, need, weights, default)[1]) > TARGET * limit:
+        need += 1
+    unweighed = [x for x in names if x not in weights]
+    out = ["%d node mutants, %.0f minutes by the weights (%d not in %s, counted as %ss each)" % (
+               len(names), sum(load_s) / 60, len(unweighed), os.path.basename(WEIGHTS), default),
+           "%d shards, minutes of mutant time: %s" % (n, " ".join("%.1f" % (t / 60) for t in load_s)),
+           "the fullest shard's worst case (x%.2f + %.1f): %.1f minutes, %.0f %% of the %d-minute limit "
+           "(alarm at %.0f %%)" % (SLOW, SETUP, worst, 100 * worst / limit, limit, 100 * ALARM),
+           "the smallest shard count within %.0f %% of the limit: %d" % (100 * TARGET, need)]
+    return "\n".join(out), need, worst
+
+
 def run(cmd, cwd=None, timeout=600):
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
@@ -163,9 +241,27 @@ def main():
     if args[:1] == ["--check-manifests"]:
         if len(args) < 3:
             sys.exit(__doc__)
-        mutants, _ = load(os.path.join(os.path.abspath(args[1]), "tests/node/mutants.txt"))
+        root = os.path.abspath(args[1])
+        mutants, _ = load(os.path.join(root, "tests/node/mutants.txt"))
+        n, _ = ci_shards(os.path.join(root, ".github", "workflows", "ci.yml"))
         return time_shards.check_manifests(args[2:], "the node mutant shards", "mutant",
-                                           expect=[m[0] for m in mutants])
+                                           expect=[m[0] for m in mutants], shards=n)
+    if args[:1] == ["--plan"]:
+        ci_n, limit = ci_shards()
+        try:
+            n = int(args[1]) if len(args) > 1 else ci_n
+        except ValueError:
+            sys.exit("--plan wants a shard count")
+        if n < 1:
+            sys.exit("--plan wants a shard count of at least 1")
+        weights, default = time_shards.load_weights(WEIGHTS)
+        mutants, _ = load(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                       "tests/node/mutants.txt"))
+        text, need, _ = plan(mutants, n, limit, weights, default)
+        print(text)
+        print("CI runs %d (the matrix of %s in .github/workflows/ci.yml, the one place the count is written)" % (
+            ci_n, CI_JOB))
+        return 0
     jobs = "4"
     if "-j" in args:
         i = args.index("-j")
@@ -191,9 +287,6 @@ def main():
         del args[i:i + 2]
     if len(args) < 2:
         sys.exit(__doc__)
-    # Imported here, not at the top: CI's manifest check (--check-manifests) checks out this file
-    # without tools/mutant_build.py.
-    import mutant_build
     source, work, only = os.path.abspath(args[0]), os.path.abspath(args[1]), set(args[2:])
     src, build = os.path.join(work, "src"), os.path.join(work, "build")
     mutants, triaged = load(os.path.join(source, "tests/node/mutants.txt"))
@@ -226,31 +319,52 @@ def main():
             os.makedirs(os.path.dirname(os.path.join(src, rel)) or src, exist_ok=True)
             shutil.copy2(os.path.join(source, rel), os.path.join(src, rel))
     if not os.path.exists(os.path.join(build, "CMakeCache.txt")):
-        mutant_build.request(build)
         code, out = run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DGZ_VALGRIND_TESTS=OFF",
                          "-DGZ_MUTATION_BUILD=ON"])
         if code:
             sys.exit("configure failed:\n" + out[-3000:])
-    reg = mutant_build.Registry(build)
-    targets = mutant_build.union(sys.modules[__name__], [m[1] for m in mutants] or ["core/node"], reg)
-    expected = mutant_lists.expected_no_build(os.path.join(source, "tests/node/mutants.txt"))
-    make = ["cmake", "--build", build, "-j", jobs, "--target"] + targets
+    make = ["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS
     code, out = run(make, timeout=3600)
     if code:
         sys.exit("the unmutated tree does not build:\n" + out[-3000:])
-    gone = mutant_build.missing(reg, targets)
-    if gone:
-        sys.exit("NOT BUILT: %s (the targets build_needs names)" % ", ".join(gone[:5]))
-    for _, argv in uses(None, reg):
-        code, out = run(argv)
+    for t, cmd in test_runs(build):
+        code, out = run(cmd)
         if code:
-            sys.exit("the unmutated tree fails test %s:\n%s" % (argv[0], out[-2000:]))
+            sys.exit("the unmutated tree fails test %s:\n%s" % (t, out[-2000:]))
     # The line before the first mutant's: tools/node-mutant-weights.py times each mutant from the line before it.
     print("unmutated tree built and its tests pass", flush=True)
-    killed, survivors, broken, nobuild = [], [], [], []
+    killed, survivors, broken = [], [], []
     start = time.time()
+    ready = set()   # the program tests built and seen passing on the unmutated tree
+
+    def program_run(entry, stop_early=False):
+        """Build the program and run its test; (0, text) when it passes. stop_early: the test stops at its
+        first failed check (a mutant's run: only whether it fails is wanted)."""
+        code, out = run(["cmake", "--build", build, "-j", jobs, "--target", entry[1]], timeout=3600)
+        if code:
+            return -1, out
+        scratch = os.path.join(work, "program-" + entry[0])
+        shutil.rmtree(scratch, ignore_errors=True)
+        env = dict(os.environ)
+        env.pop("GZP_STOP_AT_FIRST_FAIL", None)
+        if stop_early:
+            env["GZP_STOP_AT_FIRST_FAIL"] = "1"
+        try:
+            r = subprocess.run([sys.executable, os.path.join(src, entry[2]), program_exe(build, entry[1]), scratch],
+                               capture_output=True, text=True, timeout=PROGRAM_TIMEOUT, env=env)
+            return r.returncode, r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            return 124, "timeout"
+
     for name, rel, old, new, nth in mutants:
         path = os.path.join(src, rel)
+        prog = program_of(name)
+        if prog and prog[0] not in ready:
+            code, out = program_run(prog)
+            if code:
+                sys.exit("the unmutated tree %s %s:\n%s" % ("does not build" if code == -1 else "fails test",
+                                                            prog[1] if code == -1 else prog[0], out[-3000:]))
+            ready.add(prog[0])
         with open(path, encoding="utf-8") as f:
             original = f.read()
         text, why = replaced(original, old, new, nth)
@@ -262,15 +376,30 @@ def main():
             f.write(text)
         try:
             code, out = run(make, timeout=1800)
-            if code:   # tests nothing: never a kill
-                nobuild.append((name, mutant_lists.not_built(name, out, expected)))
+            if code:
+                broken.append((name, "does not compile"))
+                errors = [line for line in out.splitlines() if "error" in line][:3]
+                print("NOBUILD  %s" % name, flush=True)
+                for line in errors:
+                    print("         " + line, flush=True)
                 continue
             by = None
-            for t, (_, argv) in zip(TESTS, uses(rel, reg)):
-                code, out = run(argv, timeout=300)
+            for t, cmd in test_runs(build):
+                code, out = run(cmd, timeout=300)
                 if code:
                     by = t
                     break
+            if not by and prog:
+                code, out = program_run(prog, stop_early=True)
+                if code == -1:
+                    broken.append((name, "does not compile"))
+                    errors = [line for line in out.splitlines() if "error" in line][:3]
+                    print("NOBUILD  %s" % name, flush=True)
+                    for line in errors:
+                        print("         " + line, flush=True)
+                    continue
+                if code:
+                    by = prog[0]
             if by:
                 killed.append((name, by))
                 print("killed   %s (by %s)" % (name, by), flush=True)
@@ -284,17 +413,15 @@ def main():
                 f.write(original)
     run(make, timeout=1800)
     if manifest:
-        ran = [b[0] for b in broken] + [b[0] for b in nobuild] + [x[0] for x in killed] + survivors
+        ran = [b[0] for b in broken] + [x[0] for x in killed] + survivors
         time_shards.write_manifest(manifest, k, n, selection, mine, ran)
     untriaged = [s for s in survivors if s not in triaged]
     print("mutants %d: killed %d, survived %d (triaged %d), not applied or not compiled %d, %.0f s"
-          % (len(mutants), len(killed), len(survivors), len(survivors) - len(untriaged), len(broken) + len(nobuild),
+          % (len(mutants), len(killed), len(survivors), len(survivors) - len(untriaged), len(broken),
              time.time() - start))
-    print(mutant_lists.not_built_counts([v for _, v in nobuild]))
     if orphans and not only:
         print("%d orphaned triage lines" % len(orphans))
-    failed = [n for n, v in nobuild if v != "expected"]
-    return 1 if untriaged or broken or failed or (orphans and not only) else 0
+    return 1 if untriaged or broken or (orphans and not only) else 0
 
 
 if __name__ == "__main__":

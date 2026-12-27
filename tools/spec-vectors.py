@@ -421,6 +421,21 @@ print("\n== messages.md: vector M4, the host's 'cancel' of T1's lobby, reason 5"
 print("signed hash =", cancel_hash.hex())
 show("Lightning message, native (52791, tag, kind, scope, records 2, 240)", u16(custom_type) + cancel_env)
 
+# --------------------------------------------- an invitation ------------------
+# messages.md 6.11 and vector M5 (piece invite1, 2026-12-23): the host's invitation to T1's lobby, carried in
+# join record 9: invite_id (16), expires_at (u64), the host's signature over
+# TH("gazpacho/invite", scope || invite_id || u64(expires_at)).
+invite_id = bytes(range(1, 17))
+invite_expires = 1794441600   # T1's deadline
+invite_hash = tagged_hash("gazpacho/invite", outer_digest + invite_id + u64(invite_expires))
+invite_sig = schnorr_sign(invite_hash, host_sk, AUX)
+assert schnorr_verify(invite_hash, xonly(host_sk), invite_sig)
+invitation = invite_id + u64(invite_expires) + invite_sig
+assert len(invitation) == 88
+print("\n== messages.md: vector M5, the host's invitation to T1's lobby (join record 9)")
+print("signed hash = tagged_hash('gazpacho/invite', scope||invite_id||u64(expires_at)) =", invite_hash.hex())
+show("invitation (88 bytes: invite_id, expires_at, signature)", invitation)
+
 # --------------------------------------------- a part --------------------------
 inner = bytes(range(256)) * 300   # 76,800 bytes of test data as an inner body
 INNER_KIND = 68
@@ -546,6 +561,15 @@ h1 = hdr + hdr_check + inc_entry + mark1 + h1_batch[:-10]
 state, v = read_journal(h1)
 assert state == "torn" and v == off_j3
 print(f"== H1 check: a peer's mark inside a torn batch (no salt) is cut as a torn tail at {v}")
+
+# journal.md 9.2a, J-1: the release_ladder record (0x00050020), an encoding vector
+j7_raw = bytes.fromhex("deadbeef")
+j7 = tlv([(2, b"\x11" * 32), (4, u8(1)), (6, u64(3)), (8, b"\x33" * 32), (10, u64(5)), (12, b"\x44" * 32),
+          (14, u8(0)), (16, u8(1) + len(j7_raw).to_bytes(2, "big") + j7_raw)])
+assert j7.hex() == ("0220" + "11" * 32 + "040101" + "06080000000000000003" + "0820" + "33" * 32 +
+                    "0a080000000000000005" + "0c20" + "44" * 32 + "0e0100" + "1007010004deadbeef")
+assert len(j7) == 137
+print(f"== journal.md: vector J7, a release_ladder record (J-1), {len(j7)} bytes\n{j7.hex()}")
 
 # ===================================================== discovery.md ==========
 # Draft 4.1 (after docs/reviews/review-discovery-d4-confirm.md): the reader's pending
@@ -4054,6 +4078,12 @@ _r = _sp.run([sys.executable, "-I", os.path.join(_ch, "channel-vectors.py"), "--
               os.path.join(os.path.dirname(_ch), "tests", "channel", "vectors.txt")], capture_output=True, text=True)
 print("  " + (_r.stdout.strip() or _r.stderr.strip()))
 assert _r.returncode == 0, "channel vectors"
+
+print("\n== discovery.md 20: tests/discovery/disc_sigs.h against tools/disc-vectors.py")
+_r = _sp.run([sys.executable, "-I", os.path.join(_ch, "disc-vectors.py"), "--check",
+              os.path.join(os.path.dirname(_ch), "tests", "discovery", "disc_sigs.h")], capture_output=True, text=True)
+print("  " + (_r.stdout.strip() or _r.stderr.strip()))
+assert _r.returncode == 0, "discovery test signatures"
 
 # ---------------------------------------------------- payment.md Part 2 (section PW) ---
 # The wider-network messages (messages.md 14.11) and the host's two signatures

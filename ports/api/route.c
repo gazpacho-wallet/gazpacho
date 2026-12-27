@@ -18,7 +18,7 @@ enum { R_S1 = 0, R_100, R_110, R_LATER };
 enum {
     H_CALL = 0, H_VERSION, H_SESSION_GET, H_SESSION_POST, H_SESSION_START, H_SESSION_FRESH, H_SESSION_DELETE,
     H_REVOKE_ALL, H_START_AS_RESTORE, H_UNLOCK, H_FIRST_RUN_CODES, H_EVENTS, H_STATUS, H_CREATE, H_RESTORE,
-    H_REVEAL, H_CHECK_START, H_CHECK, H_HOST_OPEN, H_PAUSE, H_LOCK, H_KINDA_OPT, H_SIGNING_PUT, H_RESERVED
+    H_REVEAL, H_CHECK_START, H_CHECK, H_HOST_OPEN, H_PAUSE, H_LOCK, H_KINDA_OPT, H_SIGNING_PUT, H_DIAG_FILE, H_RESERVED
 };
 #define F_NOSESS 0x01   /* no session needed (4.4) */
 #define F_SOCKET 0x02   /* local socket only */
@@ -61,6 +61,12 @@ static const field S_CHECK[] = {{"check_id", T_STR, 1}, {"passphrase", T_STR, 1}
                                 {NULL, 0, 0}};
 static const field S_RESTORE[] = {{"words", T_ARR, 1}, {"passphrase", T_STR, 1}, {"confirm_passphrase", T_STR, 1},
                                   {NULL, 0, 0}};
+static const field S_DIAG_PATCH[] = {{"mode", T_STR, 0}, {"cap_bytes", T_INT, 0}, {"keep_days", T_INT, 0},
+                                    {"based_on_version", T_INT, 0}, {NULL, 0, 0}};
+static const field S_DIAG_EXPORT[] = {{"request_id", T_STR, 0}, {"level", T_STR, 1}, {"from", T_INT, 0},
+                                     {"to", T_INT, 0}, {"filters", T_OBJ, 0}, {"confirm_level", T_STR, 0},
+                                     {NULL, 0, 0}};
+static const field S_DIAG_ERASE[] = {{"request_id", T_STR, 0}, {"confirm", T_STR, 1}, {NULL, 0, 0}};
 static const field S_FINISH[] = {{"preset", T_STR, 1}, {"find", T_STR, 1}, {NULL, 0, 0}};
 static const field S_COND_PREVIEW[] = {{"conditions", T_OBJ, 1}, {NULL, 0, 0}};
 static const field S_COND_PUT[] = {{"conditions", T_OBJ, 1}, {"based_on_version", T_INT, 1}, {"preset", T_STR, 0},
@@ -118,6 +124,23 @@ static const field S_SETTINGS_APP[] = {
     {"units", 0, 0}, {"fiat", 0, 0}, {"theme", 0, 0}, {"language", 0, 0}, {"sign_out_after_idle_s", 0, 0},
     {"interface", 0, 0}, {"hosting_place_on_phones", 0, 0}, {NULL, 0, 0}};
 
+/* The chain sources (20.3; D-chainwire-9): `chain` alone is built; the scope's other fields are accepted so that
+ * the call answers them 501 not_in_this_release. Type 0: any. */
+/* The chain sources (20.3.1): kind A, the passphrase in the request, and the echo of every address shown
+ * (confirm_hosts), fix round 1 (rev415a H2, M1). */
+static const field S_CONNECTIONS[] = {{"based_on_version", T_INT, 1}, {"chain", T_OBJ, 0}, {"listings", 0, 0},
+                                      {"hosts", 0, 0}, {"privacy", 0, 0}, {"passphrase", T_STR, 1},
+                                      {"confirm_hosts", T_ARR, 1}, {NULL, 0, 0}};
+/* An Electrum server's key, confirmed by the person (D-chainwire-7): the key shown, repeated; kind A. */
+static const field S_CHAIN_KEY[] = {{"address", T_STR, 1}, {"key", T_STR, 1}, {"confirm_key", T_STR, 1},
+                                    {"accept_one_source", T_BOOL, 0}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* One source answering alone while the other is unreachable (D-chainwire-3): the unreachable source named. */
+static const field S_CHAIN_ACCEPT[] = {{"confirm", T_STR, 1}, {"confirm_unreachable", T_STR, 1},
+                                       {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* The pending sources put in use without the same-tip rule (D-chainwire-6): the settings' version seen. */
+static const field S_CHAIN_SWAP[] = {{"confirm", T_STR, 1}, {"confirm_version", T_INT, 1}, {"passphrase", T_STR, 1},
+                                     {NULL, 0, 0}};
+
 #define S1(m, p, h, call, fl, sc, q) {m, p, R_S1, h, call, fl, sc, q}
 #define RES(m, p, rel) {m, p, rel, H_RESERVED, 0, 0, NULL, NULL}
 
@@ -156,6 +179,16 @@ static const gz_route ROUTES[] = {
     S1(M_POST, "/api/v1/discovery/query", H_CALL, GZ_API_C_DISCOVERY_QUERY, F_ACT, S_QUERY, NULL), /* held: the core makes the query (W12) */
     S1(M_GET, "/api/v1/discovery/queries/{q}", H_CALL, GZ_API_C_DISCOVERY_QUERY_GET, 0, NULL, NULL),
     S1(M_GET, "/api/v1/settings/connections", H_CALL, GZ_API_C_CONNECTIONS_GET, 0, NULL, NULL),
+    /* diagnostics (20.5): an ordinary session, no fresh sign-in; nothing leaves the device */
+    S1(M_GET, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_GET, 0, NULL, NULL),
+    S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, 0, S_DIAG_PATCH, NULL),
+    /* reading (unlocked only): redacted unless level=full with a fresh sign-in */
+    S1(M_GET, "/api/v1/diagnostics/entries", H_CALL, GZ_API_C_DIAG_ENTRIES, 0, NULL, "level,factory,lobby,channel,component,type,from,to,cursor,limit"),
+    S1(M_POST, "/api/v1/diagnostics/erase", H_CALL, GZ_API_C_DIAG_ERASE, F_FRESH, S_DIAG_ERASE, NULL),
+    S1(M_GET, "/api/v1/diagnostics/chains/{x}", H_CALL, GZ_API_C_DIAG_CHAIN, 0, NULL, "run,level"),
+    S1(M_POST, "/api/v1/diagnostics/exports", H_CALL, GZ_API_C_DIAG_EXPORT, 0, S_DIAG_EXPORT, NULL),
+    S1(M_GET, "/api/v1/diagnostics/exports/{x}", H_CALL, GZ_API_C_DIAG_EXPORT_GET, 0, NULL, NULL),
+    S1(M_GET, "/api/v1/diagnostics/exports/{x}/file", H_DIAG_FILE, 0, 0, NULL, NULL),
     /* lobbies (14) */
     S1(M_GET, "/api/v1/lobbies", H_CALL, GZ_API_C_LOBBIES, 0, NULL, "show,sort,cursor,limit"),
     S1(M_POST, "/api/v1/lobbies/ready", H_KINDA_OPT, GZ_API_C_LOBBIES_READY, F_RID | F_ACT, S_LOBBIES_READY, NULL),
@@ -264,7 +297,14 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/settings/watching/towers/check", R_100),
     RES(M_PATCH, "/api/v1/settings/watching/towers/{x}", R_100),
     RES(M_DELETE, "/api/v1/settings/watching/towers/{x}", R_100),
-    RES(M_PATCH, "/api/v1/settings/connections", R_100),
+    /* kind A (4.8): every other check, then the passphrase, then the change (H_HOST_OPEN's path) */
+    S1(M_PATCH, "/api/v1/settings/connections", H_HOST_OPEN, GZ_API_C_CONNECTIONS_PATCH, F_KINDA, S_CONNECTIONS, NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/key", H_HOST_OPEN, GZ_API_C_CHAIN_KEY_CONFIRM, F_KINDA, S_CHAIN_KEY,
+       NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/accept-one-source", H_HOST_OPEN, GZ_API_C_CHAIN_ACCEPT_ONE, F_KINDA,
+       S_CHAIN_ACCEPT, NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/swap-now", H_HOST_OPEN, GZ_API_C_CHAIN_SWAP_NOW, F_KINDA,
+       S_CHAIN_SWAP, NULL),
     RES(M_POST, "/api/v1/settings/connections/servers", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/servers/{x}", R_100),
     RES(M_POST, "/api/v1/settings/connections/check", R_100),
@@ -543,10 +583,32 @@ static int check_query(gz_api_server *srv, gz_conn *c)
             if (!*v || *end || v2 < 1 || v2 > 200) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
         } else if (strcmp(n, "cursor") == 0) {
             if (!gz_valid_id(v, 1, 128)) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
+        } else if (strcmp(n, "run") == 0) {
+            size_t k, vl = strlen(v);
+            int okc = vl == 32;
+            for (k = 0; okc && k < vl; k++) okc = (v[k] >= '0' && v[k] <= '9') || (v[k] >= 'a' && v[k] <= 'f');
+            if (!okc) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
+        } else if (strcmp(n, "factory") == 0 || strcmp(n, "lobby") == 0 || strcmp(n, "channel") == 0) {
+            /* a local id; its form is the handler's to check (20.5) */
+            if (!gz_valid_id(v, 1, 64)) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
+        } else if (strcmp(n, "from") == 0 || strcmp(n, "to") == 0) {
+            /* seconds since 1970: digits only; the range is the handler's to check (20.5) */
+            size_t k, vl = strlen(v);
+            int okc = vl >= 1 && vl <= 12;
+            for (k = 0; okc && k < vl; k++) okc = v[k] >= '0' && v[k] <= '9';
+            if (!okc) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
+        } else if (strcmp(n, "type") == 0) {
+            /* a diagnostic entry type: lowercase, digits, '.' and '_' (spec/diagnostics.md 8.2) */
+            size_t k, vl = strlen(v);
+            int okc = vl >= 1 && vl <= 40;
+            for (k = 0; okc && k < vl; k++)
+                okc = (v[k] >= 'a' && v[k] <= 'z') || (v[k] >= '0' && v[k] <= '9') || v[k] == '.' || v[k] == '_';
+            if (!okc) { gz_respond_error(srv, c, 400, "bad_value", fieldname, NULL); return 1; }
         } else {
             static const char *const ENUMS[][2] = {
                 {"show", "fits,all"}, {"sort", "fit,start,joining_fee,channel"},
-                {"state", "open,funding,running,ended"}};
+                {"state", "open,funding,running,ended"}, {"level", "redacted,full"},
+                {"component", "engine,runner,port,signer,wallet,chain,net,journal,file,timer,program,api,watcher,diag"}};
             const char *list = NULL;
             size_t k, vl = strlen(v);
             int found = 0;
@@ -1300,12 +1362,15 @@ void gz_job_finished(gz_api_server *srv, gz_job *j)
                 gz_jw_init(&w);
                 gz_jw_obj(&w);
                 gz_jw_kbool(&w, "ok", ok);
-                if (ok) gz_jw_kint(&w, "checked_at", now_s);
+                if (ok) gz_jw_kint(&w, "checked_at", pp->a > 0 ? pp->a : now_s);   /* the time the backend saved */
                 gz_jw_end_obj(&w);
                 gz_respond_json(srv, c, 200, &w, NULL);
                 gz_jw_free(&w);
             }
             if (!ok && s) gz_session_end(srv, s);        /* a failed check ends the session (4.9) */
+        } else if (c && pp->result == GZ_API_PPR_NODE_STOPPED) {
+            /* passed, but the backend could not save it (7.5): not said to have passed; the id stays usable */
+            gz_respond_error(srv, c, 503, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
         } else if (c) {
             gz_respond_error(srv, c, 500, "internal", NULL, "{\"ref\":\"check\"}");
         }
@@ -1408,6 +1473,7 @@ static void call_backend(gz_api_server *srv, gz_conn *c, int phase_check, int *a
 void gz_held_answer(gz_api_server *srv, gz_conn *c, int status, const char *body, const char *code,
                     const char *field, const char *params)
 {
+    c->answering = c->held;
     c->held = 0;
     if (status >= 400) {
         gz_respond_error(srv, c, status, code && code[0] ? code : "internal", field, params && params[0] ? params : NULL);
@@ -1419,6 +1485,7 @@ void gz_held_answer(gz_api_server *srv, gz_conn *c, int status, const char *body
     } else {
         gz_respond_error(srv, c, 500, "internal", NULL, "{\"ref\":\"backend_status\"}");
     }
+    c->answering = 0;
 }
 
 /* ---- commands from other threads ----------------------------------------------------------------- */
@@ -1525,6 +1592,7 @@ void gz_api_locked_reason(gz_api_server *srv, const char *reason)
     gz_events_notify(srv, "status", NULL);
 }
 
+void gz_api_unlocked(gz_api_server *srv) { unlocked_now(srv); }
 void gz_api_end_sessions(gz_api_server *srv, const char *reason)
 {
     gz_sessions_end_reason(srv, reason, 0);              /* the socket token is kept (4.10 IL-5 step 5) */
@@ -1608,6 +1676,25 @@ void gz_route_dispatch(gz_api_server *srv, gz_conn *c)
     handle(srv, c);
 done:
     return;
+}
+
+/* GET /diagnostics/exports/{id}/file (20.5): the backend's bytes, once. */
+typedef struct {
+    gz_api_server *srv;
+    gz_conn *c;
+    int sent;
+} diag_file_t;
+
+static void diag_file_emit(void *ctx, const uint8_t *data, size_t len, const char *name)
+{
+    diag_file_t *f = ctx;
+    char h[256];
+    int n = snprintf(h, sizeof h,
+                     "Content-Type: application/gzip\r\nContent-Disposition: attachment; filename=\"%s\"\r\n",
+                     name);
+    if (n <= 0 || (size_t)n >= sizeof h) return;
+    gz_respond(f->srv, f->c, 200, BK_STATIC, h, (const char *)data, len);
+    f->sent = 1;
 }
 
 static void handle(gz_api_server *srv, gz_conn *c)
@@ -1878,6 +1965,12 @@ static void handle(gz_api_server *srv, gz_conn *c)
     case H_CALL:
         call_backend(srv, c, 0, &answered);
         break;
+    case H_DIAG_FILE: {
+        diag_file_t f = {srv, c, 0};
+        if (!srv->be->export_file || srv->be->export_file(srv->bectx, r->id1, diag_file_emit, &f) != 0 || !f.sent)
+            gz_respond_error(srv, c, 404, "not_found", NULL, NULL);
+        break;
+    }
     default:
         gz_respond_error(srv, c, 500, "internal", NULL, "{\"ref\":\"handler\"}");
     }
