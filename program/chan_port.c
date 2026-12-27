@@ -55,6 +55,7 @@ struct gzp_chan {
     gzp_chan_slot_t slots[GZP_CHAN_MAX_SLOTS];
     gzp_chan_bnd_t b[GZP_CHAN_MAX_BINDINGS];
     gz_sg_ch_signed_t s;         /* sign_other's, copied out and wiped */
+    gz_sg_ch_claim_t claims[GZ_CH_CLAIM_MAX_RUNGS];   /* claims' (J-1), copied out and wiped */
 #ifdef GZP_TEST_BUILD
     const gzp_chan_standin_t *standin;   /* test builds only: CHP_CMD_OPEN's stand-ins (chan_signer.c) */
 #endif
@@ -263,6 +264,29 @@ static int s_penalties(void *c, const gz_ch_state_t *st, const uint8_t secret[32
     return (int)gz_sg_ch_penalties(b->owner->sg, b->h, st, secret, out, n);
 }
 
+/* J-1 (journal.md 9.2a): the claim ladder signed at a release (CE-4, SG-2), for the release batch */
+static int s_claims(void *c, const gz_ch_state_t *st, uint64_t n, uint32_t htlc, const uint8_t secret[32],
+                    gz_che_rung_t *out, uint32_t *count)
+{
+    gzp_chan_bnd_t *b = c;
+    gz_sg_ch_claim_t *cl = b->owner->claims;
+    uint32_t k = 0, i;
+    int r = (int)gz_sg_ch_claims(b->owner->sg, b->h, st, n, htlc, secret, cl, &k);
+    *count = 0;
+    if (r == 0 && (k == 0 || k > GZ_CH_CLAIM_MAX_RUNGS)) r = -1;
+    for (i = 0; r == 0 && i < k; i++) {
+        if (cl[i].len == 0 || cl[i].len > GZ_CHE_RUNG_RAW) {
+            r = -1;
+            break;
+        }
+        out[i].len = cl[i].len;
+        memcpy(out[i].raw, cl[i].raw, cl[i].len);
+    }
+    if (r == 0) *count = k;
+    OPENSSL_cleanse(cl, sizeof b->owner->claims);
+    return r;
+}
+
 static int s_drop(void *c)
 {
     gzp_chan_bnd_t *b = c;
@@ -320,6 +344,7 @@ static int p_bind(void *ctx, const gz_chan_bind_t *in, gz_che_signer_t *signer, 
     signer->rollback = s_rollback;
     signer->drop_nonces = s_drop;
     signer->penalties = s_penalties;
+    signer->claims = s_claims;
     return 0;
 }
 
