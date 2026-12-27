@@ -300,3 +300,12 @@ if(GZ_PYTHON3)
             ${CMAKE_CURRENT_BINARY_DIR}/solo_regtest_work)
   set_tests_properties(channel_solo_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
+
+# J-1, the release journaled (CLAIM-SAFETY 9.7, spec/journal.md 9.2a): the
+# release saves the signed claim ladder before the fulfil leaves; a refusal
+# releases nothing; a crash at each action of the release.
+add_executable(test_channel_j1 ${GZ_CH_TESTS}/test_channel_j1.c)
+target_link_libraries(test_channel_j1 PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_j1 PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_j1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_j1 COMMAND test_channel_j1)

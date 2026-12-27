@@ -1326,8 +1326,8 @@ static void test_reserved(void)
      * (the UX plan's Home card and hosting setting), which were reserved before;
      * the idle lock routed GET and PATCH /settings/application (4.10 IL-2).
      * The tower list's five calls (20.2.1, the tower build's TB-M6) are reserved
-     * for 1.0.0: 79 - 2 + 5. */
-    CHECK(seen == 82);
+     * for 1.0.0: 79 - 2 + 5. The chain sources routed PATCH /settings/connections (D-chainwire-9): 82 - 1. */
+    CHECK(seen == 81);
     {
         gz_api_counters c;
         fx_counters(&x, &c);

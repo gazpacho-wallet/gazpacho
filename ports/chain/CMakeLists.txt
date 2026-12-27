@@ -18,7 +18,7 @@ endif()
 # watch.c is the watch engine; chainw.c runs it on the chain worker thread
 # (POSIX threads and a pipe).
 find_package(Threads REQUIRED)
-add_library(gazpacho_chain STATIC chain.c headers.c verify.c json.c esplora.c multi.c watch.c chainw.c)
+add_library(gazpacho_chain STATIC chain.c headers.c verify.c json.c esplora.c multi.c watch.c chainw.c source.c source_cred.c)
 target_include_directories(gazpacho_chain PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gazpacho_chain PUBLIC OpenSSL::Crypto Threads::Threads)
 target_compile_options(gazpacho_chain PRIVATE ${GZ_CHAIN_WARNINGS})
@@ -33,7 +33,7 @@ if(CURL_FOUND)
   target_compile_options(gazpacho_chain_curl PRIVATE ${GZ_CHAIN_WARNINGS})
 
   add_executable(gz-chain tools/gz-chain.c)
-  target_link_libraries(gz-chain PRIVATE gazpacho_chain_curl)
+  target_link_libraries(gz-chain PRIVATE gazpacho_chain_source gazpacho_chain_curl)
   target_compile_options(gz-chain PRIVATE ${GZ_CHAIN_WARNINGS})
 else()
   message(WARNING "libcurl development files not found: the HTTPS transport and gz-chain are not built "
@@ -52,7 +52,7 @@ target_compile_options(gazpacho_chain_test_support PRIVATE ${GZ_CHAIN_WARNINGS})
 target_compile_definitions(gazpacho_chain_test_support PRIVATE
   GZ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
-foreach(t json headers esplora multi confirm model fuzz)
+foreach(t json headers esplora multi confirm model fuzz results)
   add_executable(chain_test_${t} tests/test_${t}.c)
   target_link_libraries(chain_test_${t} PRIVATE gazpacho_chain_test_support)
   target_compile_options(chain_test_${t} PRIVATE ${GZ_CHAIN_WARNINGS})
@@ -114,7 +114,7 @@ if(CURL_FOUND)
   # gz-chain-test: the same tool with --test-regtest (the local test chain, for
   # the regtest half of plan S12: program_packages). Tests only, never installed.
   add_executable(gz-chain-test tools/gz-chain.c)
-  target_link_libraries(gz-chain-test PRIVATE gazpacho_chain_curl)
+  target_link_libraries(gz-chain-test PRIVATE gazpacho_chain_source gazpacho_chain_curl)
   target_compile_options(gz-chain-test PRIVATE ${GZ_CHAIN_WARNINGS})
   target_compile_definitions(gz-chain-test PRIVATE GZ_CHAIN_TOOL_TEST)
   add_test(NAME chain_tool_regtest_needs_server
@@ -172,3 +172,20 @@ endif() # GZ_CHAIN_TESTS
 
 # The Electrum-protocol backend (its own directory, its own tests).
 add_subdirectory(electrum)
+# The own-node backend: Bitcoin Core over JSON-RPC (its own directory, its own tests).
+add_subdirectory(ownnode)
+
+# A chain source opened from its settings (chain_source.h): the program's one way to open an Electrum or own-node
+# source. The parsing (source.c) is in gazpacho_chain and needs no libcurl.
+if(CURL_FOUND)
+  add_library(gazpacho_chain_source STATIC source_open.c)
+  target_link_libraries(gazpacho_chain_source PUBLIC gazpacho_chain_electrum_curl gazpacho_chain_ownnode_curl
+                        gazpacho_chain_curl)
+  target_compile_options(gazpacho_chain_source PRIVATE ${GZ_CHAIN_WARNINGS})
+endif()
+if(GZ_CHAIN_TESTS)
+  add_executable(chain_test_source tests/test_source.c)
+  target_link_libraries(chain_test_source PRIVATE gazpacho_chain_test_support)
+  target_compile_options(chain_test_source PRIVATE ${GZ_CHAIN_WARNINGS})
+  add_test(NAME chain_source COMMAND chain_test_source)
+endif()

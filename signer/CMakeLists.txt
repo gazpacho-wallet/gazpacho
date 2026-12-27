@@ -44,6 +44,14 @@ set_target_properties(gazpacho_signer_tower_test_keys PROPERTIES C_STANDARD 11 C
 target_include_directories(gazpacho_signer_tower_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
 target_link_libraries(gazpacho_signer_tower_test_keys PUBLIC gazpacho_signer_tower)
 target_compile_options(gazpacho_signer_tower_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# Test-only: BIP 340 signatures by fixed test secrets for the tower's
+# benchmarks (tests/tower/bench), built only with -DGZ_TOWER_BENCH=ON. Never shipped.
+if(GZ_TOWER_BENCH)
+  add_library(gazpacho_signer_bench_keys STATIC tests/bench_keys.c)
+  target_include_directories(gazpacho_signer_bench_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+  target_link_libraries(gazpacho_signer_bench_keys PUBLIC secp256k1 gz_sodium)
+  target_compile_options(gazpacho_signer_bench_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+endif()
 # A member's session keys and the backup root on the wallet's signer
 # (signer-process.md 5.9, SP-8), against the key vectors of keys_ref.py.
 add_executable(test_signer_tower_session tests/test_signer_tower_session.c)
