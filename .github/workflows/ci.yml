@@ -731,47 +731,54 @@ jobs:
           python3 -I tools/spec-vectors.py
 
   # The handbook (docs/handbook.html) is generated from the Markdown files and
-  # committed. Since 2026-12-15 (ci-flow) a pull request does not commit it:
-  # every docs pull request that did conflicted with the next one on this one
-  # file. So on a pull request and in the merge queue this required check
-  # (its name kept: branch protection requires it) proves only that the
-  # generator still builds the page, and says in a notice whether the
-  # committed page is behind. The strict comparison runs on main's nightly
-  # run and on a dispatch, and fails there until the coordinator regenerates
-  # it with the one command in docs/notes/ci.md, "The handbook".
+  # committed. This required check (its name kept: branch protection requires
+  # it) does NOT compare the committed page with the generator's output. It
+  # builds the page from the tree (tools/check-handbook.py), fails only if
+  # generation fails (a chapter missing, untitled, empty or with an open code
+  # fence; a link in the page that leads nowhere), says in a notice if the
+  # committed page is behind, and uploads the built page. A comparison here
+  # made any two queued pull requests that change handbook inputs fail each
+  # other in the merge group (#405 behind #423, 2026-12-26), and made every
+  # docs pull request carry, and conflict on, the generated page.
+  # The committed page is refreshed only by the "Handbook refresh" workflow
+  # (handbook-refresh.yml: nightly and on a dispatch), in one pull request of
+  # its own. So on a pull request that changes the page, the page must be the
+  # only file changed and must be what the generator builds from that pull
+  # request's own tree: a hand edit, or a page committed with its documents,
+  # fails. Tests: tests/tools/test_build_handbook.py (the queue case
+  # included), run here. docs/notes/ci.md, "handbook up to date".
   handbook:
     name: handbook up to date
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # a pull request: its merge commit with both parents (the page rule
+          # lists its files against the first and rebuilds the second)
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Install the pinned Markdown renderer
         run: |
           python3 -m venv "$RUNNER_TEMP/hb"
           "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
-      - name: Rebuild docs/handbook.html and compare (strict on the nightly run and a dispatch only)
-        # The two lines that carry the build date are the only ones allowed to
-        # differ; everything else must match the committed page. A failed
-        # build fails the check on every event.
-        env:
-          STRICT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      - name: The generator, the check and the refresh, tested (the merge-queue case included)
         run: |
-          "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py
-          if git diff --quiet \
-            -I '^<p class="lead">Every project document in one file\.' \
-            -I '^ "built": "[0-9-]*",$' \
-            -- docs/handbook.html; then
-            echo "docs/handbook.html matches the documents"
-          elif [ "$STRICT" = true ]; then
-            git diff --stat -- docs/handbook.html
-            echo "::error::docs/handbook.html is behind the documents: regenerate it (docs/notes/ci.md, \"The handbook\")."
-            exit 1
-          else
-            echo "::notice::docs/handbook.html is behind the documents; the nightly run on main checks it strictly. Do not commit it in this pull request (CONTRIBUTING.md)."
-          fi
+          "$RUNNER_TEMP/hb/bin/python" -I tests/tools/test_build_handbook.py
+      - name: Build the page (fails only if generation fails, or if a pull request edits the page)
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          "$RUNNER_TEMP/hb/bin/python" -I tools/check-handbook.py --event "$EVENT" --out "$RUNNER_TEMP/handbook.html"
+      - name: Upload the built page
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: handbook
+          path: ${{ runner.temp }}/handbook.html
+          if-no-files-found: ignore
+          retention-days: 7
 
   # clang 18, Release, without and with ASan+UBSan, each in two shards by
   # measured time; the required checks "clang (plain)" and "clang (ASan+UBSan)"

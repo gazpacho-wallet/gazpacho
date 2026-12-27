@@ -899,6 +899,20 @@ gz_http sim_transport(sim_net *n) {
 }
 
 uint32_t sim_request_timeout_ms = 2000;
+bool sim_verify_refuse;
+
+/* The made-up world's verifier (gz_multi_config.verify_spend; fix round 3): nothing here is signed, so a spender
+ * served with a witness (alt_witness) stands for one whose signature verifies, and one without for a made-up
+ * one; sim_verify_refuse refuses all. The program's real verifier is tested in program_spendver. */
+static bool sim_verify(void *ctx, const uint8_t *raw, size_t len, uint32_t vin, uint64_t amount,
+                       const uint8_t *script, size_t script_len) {
+  (void)ctx;
+  (void)vin;
+  (void)amount;
+  (void)script;
+  (void)script_len;
+  return !sim_verify_refuse && len > 6 && raw[4] == 0 && raw[5] == 1;
+}
 
 bool sim_stack_open(sim_stack *s, sim_net *n) {
   static const char *const base[2] = {SIM_BASE_A, SIM_BASE_B};
@@ -920,6 +934,7 @@ bool sim_stack_open(sim_stack *s, sim_net *n) {
   gz_multi_config_default(&mc, GZ_NET_SIGNET);
   mc.now_ms = sim_clock;
   mc.clock_ctx = n;
+  mc.verify_spend = sim_verify;
   return gz_multi_create(&mc, s->server, 2, &s->multi) == GZ_CHAIN_OK;
 }
 

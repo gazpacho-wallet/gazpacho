@@ -38,7 +38,7 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 
 ### Documents
 
-- **Do not commit `docs/handbook.html`** in a pull request: it is generated from the documents, and every docs pull request that rebuilt it conflicted with the next. CI builds it on every pull request and reports a page behind its documents as a notice; the nightly run on `main` checks it strictly, and the coordinator regenerates it in a pull request of its own (`docs/notes/ci.md`, "The handbook").
+- **Do not commit `docs/handbook.html`** in a pull request, and never edit it by hand: it is generated from the documents (`python tools/build-handbook.py --inputs` lists them), and every docs pull request that rebuilt it conflicted with the next. CI's `handbook up to date` builds it on every pull request and merge group and fails only if it cannot be built (a chapter missing, untitled or empty, an open code fence, a link that leads nowhere); a page behind its documents is a notice. The `Handbook refresh` workflow commits the page, nightly, in a pull request of its own, and a pull request that changes the page together with anything else, or by hand, fails (`docs/notes/ci.md`, "The handbook").
 
 ## Conduct
 

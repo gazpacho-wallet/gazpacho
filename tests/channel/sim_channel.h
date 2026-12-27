@@ -69,6 +69,7 @@ typedef struct {
     chw_t w;
     sim_node_t host, member;
     gz_che_out_t out;                /* the current call's actions */
+    gz_che_ladder_t j1;              /* J-1: out.j1's storage, the claim ladder of a release */
     /* the member's counting copy acknowledges every record entry at once
      * (L5, L9); a test of those limits turns it off and sets the engine's
      * environment itself */
@@ -138,6 +139,24 @@ static inline int simp_penalties(void *c, const gz_ch_state_t *st, const uint8_t
     return (int)gz_sg_ch_penalties(p->sg, p->h, st, secret, out, n);
 }
 
+/* J-1: the claim ladder (gz_sg_ch_claims), each rung copied out */
+static inline int simp_claims(void *c, const gz_ch_state_t *st, uint64_t n, uint32_t htlc, const uint8_t secret[32],
+                              gz_che_rung_t *out, uint32_t *count)
+{
+    static gz_sg_ch_claim_t cl[GZ_CH_CLAIM_MAX_RUNGS];
+    chw_party_t *p = c;
+    uint32_t k = 0, i;
+    int r = (int)gz_sg_ch_claims(p->sg, p->h, st, n, htlc, secret, cl, &k);
+    *count = 0;
+    for (i = 0; r == 0 && i < k; i++) {
+        if (cl[i].len > GZ_CHE_RUNG_RAW) return -1;
+        out[i].len = cl[i].len;
+        memcpy(out[i].raw, cl[i].raw, cl[i].len);
+    }
+    if (r == 0) *count = k;
+    return r;
+}
+
 static inline int simp_drop(void *c)
 {
     chw_party_t *p = c;
@@ -174,6 +193,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.rollback = simp_rollback;
     nd->cfg.signer.drop_nonces = simp_drop;
     nd->cfg.signer.penalties = simp_penalties;
+    nd->cfg.signer.claims = simp_claims;
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
     nd->cfg.host_stop_credit = 1000000;   /* L8: far off; the tip stays 0 */
     nd->cfg.min_expiry_delta = 40;
@@ -192,6 +212,7 @@ static inline int sim_init(sim_t *s, const secp256k1_context *ctx, int gate_host
     s->host.peer = &s->member;
     s->member.peer = &s->host;
     s->host.crash_at = s->member.crash_at = -1;
+    s->out.j1 = &s->j1;
     s->host.guard = s->member.guard = GZ_CHE_NONE;
     s->host.e = calloc(1, sizeof(gz_che_t));
     s->member.e = calloc(1, sizeof(gz_che_t));

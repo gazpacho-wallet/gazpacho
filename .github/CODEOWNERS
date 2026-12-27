@@ -33,6 +33,9 @@ CTestCustom*                          @8144225309
 /tools/nightly-alarm.py               @8144225309
 /tests/tools/test_ci_changes.py       @8144225309
 /tests/tools/test_ci_cancel_alarm.py  @8144225309
+/tools/check-handbook.py              @8144225309
+/tools/refresh-handbook.sh            @8144225309
+/tests/tools/test_build_handbook.py   @8144225309
 /tools/ctest-shard.py                 @8144225309
 /tools/time_shards.py                 @8144225309
 /tools/ctest-weights-*.json           @8144225309

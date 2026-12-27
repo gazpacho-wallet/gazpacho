@@ -48,10 +48,22 @@ typedef enum {
                                    fetch): TIP_SYNCED no longer waits for it; its own
                                    factory waits until its WATCH_SYNCED (action.h, WATCHES,
                                    SYNCED). Step P4.5 */
-    GZ_CHAIN_OUTPOINT_UNSPENT   /* a watched outpoint reported spent, by `txid`, is no longer
+    GZ_CHAIN_OUTPOINT_UNSPENT,  /* a watched outpoint reported spent, by `txid`, is no longer
                                    spent anywhere the view sees (its spender left the chain
                                    and every mempool, as after a reorganisation that left it
                                    not final; action.h, WATCHES). Review rev2nd191 F1 */
+    GZ_CHAIN_SPEND_ONE_SOURCE   /* a watched outpoint reported spent by `txid` by ONE chain source
+                                   only, the other sources not agreeing (none answering, or one
+                                   saying unspent or naming another spender). The spender's bytes
+                                   were fetched and its key-path signature verified against the
+                                   watched output (spec/local-api.md 20.3.1, D-chainwire-17,
+                                   -18), but whether it is in any mempool rests on that one
+                                   source. Always 0 confirmations. NOT an OUTPOINT_SPENT: only
+                                   the channel part's breach answer takes it (a penalty, which
+                                   the network refuses unless the spend is real); every other
+                                   engine never sees it, and nothing is saved, stopped or
+                                   finished on it. The agreed report, if it comes, is an
+                                   ordinary OUTPOINT_SPENT. Fix round 3 */
 } gz_chain_kind_t;
 
 /* Outcome of a broadcast (GZ_CHAIN_BROADCAST_RESULT). Advice only: never

@@ -127,6 +127,7 @@
       h("p", { class: "small mute" }, "Gazpacho trusts its view of the chain only while two servers from two different operators agree."),
       h("div", { class: "tablewrap" }, h("table", {}, h("caption", {}, "Chain servers"),
         h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Server"), h("th", { scope: "col" }, "Operator"), h("th", { scope: "col" }, "State"), h("th", { scope: "col" }, "Block"))), rows)),
+      ui.actions(h("a", { class: "btn", href: "#/settings/chain", id: "chain-sources-link" }, "Choose chain sources")),
       h("h3", {}, "Hosts the app knows"), (c.hosts || []).length ? hosts : h("p", { class: "mute" }, "None yet. Add one on Lobbies."));
   }
 
