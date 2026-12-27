@@ -423,6 +423,40 @@ gz_ch_err_t gz_ch_claim_finalize(const secp256k1_context *ctx, gz_ch_claim_rung_
 int gz_ch_claim_raw_ok(const secp256k1_context *ctx, const gz_ch_claim_rung_t *r, const uint8_t secret[32],
                        const uint8_t *raw, size_t len);
 
+/* CE-2, the rung message (COVER-1.0.md 0W.6; the release-gates spec pass
+ * #376, messages.md 14.12, channel.md RG-11 step 2): `claim_rung_sigs`,
+ * kind 1062, host -> member: the host's BIP 340 signature on every rung of a
+ * covered payment's claim on the one host commitment n that carries it.
+ * Records 2 channel_id, 4 id, 6 commitment_number, 8 commitment_txid, 10
+ * rung_signatures (64 each, 1 to 40, lowest rung first). */
+#define GZ_CH_RUNG_SIGS_KIND 1062u
+#define GZ_CH_RUNG_SIGS_MAX 40u
+typedef struct {
+    uint8_t channel_id[32];
+    uint64_t id;                     /* the HTLC id of the payment the host offered */
+    uint64_t n;                      /* the host commitment that carries it */
+    uint8_t txid[32];                /* n's txid */
+    uint32_t count;                  /* 1 to GZ_CH_RUNG_SIGS_MAX */
+    uint8_t sig[GZ_CH_RUNG_SIGS_MAX][64];
+} gz_ch_rung_sigs_t;
+
+/* The message's records (14.12; 14.1's rules), ascending. GZ_CH_E_ARG for a
+ * count outside 1 to 40 or no room; `*len` 0 then. */
+gz_ch_err_t gz_ch_rung_sigs_encode(const gz_ch_rung_sigs_t *m, uint8_t *b, size_t cap, size_t *len);
+/* Their reading: GZ_CH_E_ARG (and `m` zeroed) for a record out of order or
+ * twice, a wrong size, a count outside 1 to 40 or not whole signatures, an
+ * unknown even record, a missing record, or a malformed bigsize; an unknown
+ * odd record is skipped. */
+gz_ch_err_t gz_ch_rung_sigs_decode(const uint8_t *b, size_t len, gz_ch_rung_sigs_t *m);
+/* The member's check (G2 extended): 1 when `m` is for commitment `c` (the
+ * host's, built from `st`: its txid), carries one signature per rung of the
+ * ladder gz_ch_claim_rung builds for payment `htlc` to `payout`, and each
+ * verifies (BIP 340, SIGHASH_DEFAULT) by the x-only `key` over that rung's
+ * sighash. `scratch` holds one rung. 0 otherwise. */
+int gz_ch_rung_sigs_ok(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c, uint32_t htlc,
+                       const uint8_t *payout, size_t payout_len, const uint8_t key[32], const gz_ch_rung_sigs_t *m,
+                       gz_ch_claim_rung_t *scratch);
+
 /* CN-12: 1 signature over `h` by `pubkey` (33 bytes) under SIGHASH_ALL only.
  * `len` 64 is the wire form (0x01 implied, as simple taproot channels do);
  * `len` 65 must end in 0x01. Any other type, a signature that does not

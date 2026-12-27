@@ -70,6 +70,7 @@
    "targets": [
     "gazpacho-test",
     "test_action",
+    "test_channel_ce2",
     "test_channel_engine",
     "test_channel_interim",
     "test_channel_j1",
