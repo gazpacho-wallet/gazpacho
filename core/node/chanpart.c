@@ -72,6 +72,7 @@
 #include "gazpacho/autospend.h"
 #include "gazpacho/channel_rules.h"
 #include "gazpacho/channel_standin.h"
+#include "gazpacho/exit_drain.h"
 #include "gazpacho/feecap.h"
 #include "gazpacho/layout_tags.h"
 #include <string.h>
@@ -4033,6 +4034,15 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
         if (!funding && (st = note_input(k, ce, out)) != GZ_OK) break;
         n_live = live_of(c, k, live);
         gz_chw_on_spend(k->file, live, n_live, ce->outpoint.txid, ce->outpoint.vout, ce->txid, w);
+        if (funding) {
+            /* what took the channel output, by the member's own file, and how deep, as this report has it: the
+             * watch duty is worked out from the newest one (gz_chp_slot_xd) */
+            k->fund_seen = 1;
+            k->fund_kind = (uint8_t)(w->what == GZ_CHW_BREACH ? GZ_XD_SPEND_REVOKED :
+                                     w->what == GZ_CHW_CLOSE_HOST || w->what == GZ_CHW_CLOSE_OWN ? GZ_XD_SPEND_CURRENT :
+                                     GZ_XD_SPEND_UNEXPLAINED);
+            k->fund_conf = ce->confirmations;
+        }
         if (w->what == GZ_CHW_NONE) continue;
         t_head(&t, "chan-spent", k);
         t_str(&t, " what=");
@@ -5046,6 +5056,51 @@ uint32_t gz_chp_slot_breaches(const gz_node_t *c, uint32_t ch)
     const chp_t *p = c ? c->chp : NULL;
     if (!p || ch >= GZ_NODE_MAX_CHANNELS || !p->ch[ch].used || p->ch[ch].role != GZ_CH_SIDE_MEMBER) return 0;
     return p->ch[ch].n_breach;
+}
+
+/* The stand-in exit plan's watch interval, W - B - A - M (exit.md 4.4), for the duty's date; the verdict read
+ * here does not depend on it. */
+#define CHP_XD_INTERVAL (CHP_DELAY - PAY_B - PAY_A - PAY_M)
+
+static uint64_t xd_msat(uint64_t sat) { return sat > UINT64_MAX / 1000u ? UINT64_MAX : sat * 1000u; }
+
+int gz_chp_slot_xd(const gz_node_t *c, uint32_t ch)
+{
+    const chp_t *p = c ? c->chp : NULL;
+    const chp_chan_t *k;
+    gz_xd_chan_t x;
+    gz_xd_in_t in;
+    gz_xd_duty_t d;
+    if (!p || ch >= GZ_NODE_MAX_CHANNELS || !p->ch[ch].used || p->ch[ch].role != GZ_CH_SIDE_MEMBER) return GZ_CHP_XD_NONE;
+    k = &p->ch[ch];
+    if (!k->on_chain && !k->fund_seen) return GZ_CHP_XD_OPEN;
+    /* the channel as the member's own records hold it; one not bound again, or from a restore, is never
+     * taken as drained (exit.md 6.7), and any update in the log counts as under way */
+    memset(&x, 0, sizeof x);
+    x.restored = (uint8_t)(c->restored || !k->active);
+    if (k->active) {
+        const gz_che_persist_t *s = &k->e.p;
+        x.own_msat = xd_msat(s->own_state.member_balance);
+        x.host_msat = xd_msat(s->other_state.member_balance);
+        x.own_htlcs = s->own_state.n_htlcs;
+        x.host_htlcs = s->other_state.n_htlcs;
+        x.pending = (uint8_t)(s->waiting_revoke || s->n_upd != 0);
+    }
+    memset(&in, 0, sizeof in);
+    in.tip = c->tip;
+    in.interval = CHP_XD_INTERVAL;
+    in.bury = CHP_BURY;
+    /* spent by the record alone (a start, before the chain answered): not explained, at no depth. A revoked
+     * commitment's outputs are not listed here (the member program's wiring, SLICE-3-PLAN 7.3): by the
+     * duty's rule each is then missing and owed, so a breach holds the duty.
+     * [MILESTONE-ONLY] MT-48 (payouts only on the creation round's outputs): no payout at E spends a channel
+     * output, so none is told apart here and one would read as a spend not explained (the duty held, the safe
+     * side). Real 1.0: the wiring of SLICE-3-PLAN 7.3 rule 4 names it GZ_XD_SPEND_PAYOUT from the payouts held. */
+    in.spend.kind = k->fund_seen ? k->fund_kind : (uint8_t)GZ_XD_SPEND_UNEXPLAINED;
+    in.spend.depth = k->fund_seen ? k->fund_conf : 0;
+    if (gz_xd_duty(&x, &in, &d) != GZ_XD_OK) return GZ_CHP_XD_DUTY;
+    if (d.penalty_duty || d.payout_watch || d.breach || d.escalate || d.owed) return GZ_CHP_XD_DUTY;
+    return GZ_CHP_XD_ENDED;
 }
 
 int gz_chp_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h)

@@ -11,3 +11,22 @@ duty-merge-not	core/node/api.c	            out[i].why |= why;	            out[i]
 duty-cap-silent	core/node/api.c	        *unknown = 1;              /* it does not fit: said, never dropped */	        *unknown = *unknown;              /* it does not fit: said, never dropped */
 duty-exit-unnamed	core/node/api.c	            duty_add(out, &n, cap, it->hash, GZ_NODE_DUTY_EXIT, unknown);   /* its hash names the factory */	            ;
 duty-exit-as-claim	core/node/api.c	        if (it->kind == GZ_IL_K_EXIT_STEP) {\n            duty_add(	        if (0) {\n            duty_add(
+# The watch duty's end (#399's gz_xd_duty, asked by gz_chp_slot_xd for each member's channel whose output is spent):
+# the channel duty the node names (GZ_NODE_DUTY_CHANNEL) and the "ended" it says of a factory. Killed by
+# test_node_lobby's test_breach_kept, part 6 (the host's current commitment, the member's own, a revoked one and a
+# spender nothing explains, at every depth to the burial; a start). Not here: "every channel of the factory" with
+# two channels of one factory (the harness opens one), and an "ended" channel beside a hold of the same factory
+# (the program's list lets a duty win over an "ended": fact256-api-ended-over-duty, lock_program_mutants.d).
+duty-xd-open-ended	core/node/chanpart.c	    if (!k->on_chain && !k->fund_seen) return GZ_CHP_XD_OPEN;	    if (!k->on_chain && !k->fund_seen) return GZ_CHP_XD_ENDED;
+duty-xd-open-duty	core/node/chanpart.c	    if (!k->on_chain && !k->fund_seen) return GZ_CHP_XD_OPEN;	    if (!k->on_chain && !k->fund_seen) return GZ_CHP_XD_DUTY;
+duty-xd-record-open	core/node/chanpart.c	    if (!k->on_chain && !k->fund_seen) return GZ_CHP_XD_OPEN;	    if (!k->fund_seen) return GZ_CHP_XD_OPEN;
+duty-xd-unburied-ends	core/node/chanpart.c	    in.spend.depth = k->fund_seen ? k->fund_conf : 0;	    in.spend.depth = k->fund_seen ? CHP_BURY : 0;
+duty-xd-bury-below	core/node/chanpart.c	    in.bury = CHP_BURY;	    in.bury = CHP_BURY - 1;
+duty-xd-never-ends	core/node/chanpart.c	    return GZ_CHP_XD_ENDED;\n}	    return GZ_CHP_XD_DUTY;\n}
+duty-xd-verdict-ignored	core/node/chanpart.c	    if (d.penalty_duty || d.payout_watch || d.breach || d.escalate || d.owed) return GZ_CHP_XD_DUTY;\n	
+duty-xd-unexplained-ends	core/node/chanpart.c	                                     GZ_XD_SPEND_UNEXPLAINED);\n            k->fund_conf	                                     GZ_XD_SPEND_CURRENT);\n            k->fund_conf
+duty-xd-current-unexplained	core/node/chanpart.c	w->what == GZ_CHW_CLOSE_HOST || w->what == GZ_CHW_CLOSE_OWN ? GZ_XD_SPEND_CURRENT :	0 ? GZ_XD_SPEND_CURRENT :
+duty-xd-revoked-ends	core/node/chanpart.c	(uint8_t)(w->what == GZ_CHW_BREACH ? GZ_XD_SPEND_REVOKED :	(uint8_t)(w->what == GZ_CHW_BREACH ? GZ_XD_SPEND_CURRENT :
+duty-xd-depth-kept	core/node/chanpart.c	            k->fund_conf = ce->confirmations;	            if (ce->confirmations > k->fund_conf) k->fund_conf = ce->confirmations;
+duty-xd-channel-unnamed	core/node/api.c	            duty_add(out, &n, cap, scope, GZ_NODE_DUTY_CHANNEL, unknown);	            (void)0;
+duty-xd-ended-unsaid	core/node/api.c	        out[n++].ended = 1;	        out[n++].ended = 0;
