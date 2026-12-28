@@ -2329,6 +2329,7 @@ static void test_partials_out_two_lobbies(void)
 #define MEM_DEF_MAX   350000u
 #include "wb_survivors.h"
 #include "wb_survivors_review.h"
+#include "wb_safety.h"
 
 static void test_mem(void)
 {
@@ -2352,10 +2353,12 @@ static void test_mem(void)
 static void test_wb_main(void);
 int main(int argc, char **argv)
 {
-    int surv = argc < 2 || strcmp(argv[1], "survivors") == 0, rest = argc < 2 || strcmp(argv[1], "main") == 0;
+    int surv = argc < 2 || strcmp(argv[1], "survivors") == 0, safe = argc < 2 || strcmp(argv[1], "safety") == 0,
+        rest = argc < 2 || strcmp(argv[1], "main") == 0;
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (!surv && !rest) { fprintf(stderr, "usage: %s [survivors|main]\n", argv[0]); return 2; }
+    if (!surv && !safe && !rest) { fprintf(stderr, "usage: %s [survivors|safety|main]\n", argv[0]); return 2; }
     if (surv) { test_wb_survivors(); test_wb_survivors_review(); }
+    if (safe) test_wb_safety();
     if (rest) test_wb_main();
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
