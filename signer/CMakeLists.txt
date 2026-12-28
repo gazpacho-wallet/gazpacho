@@ -237,7 +237,7 @@ foreach(rule 0 8 9 10 35)
 endforeach()
 
 # The member's balance in the signer (S1-A piece A5; signer-process.md P-5: SP-14, the cap, the bind after a
-# restart), white box, with the two channel engines over it; its hostile half alone is the hostile suite's HH-27
+# restart), white box, with the two channel engines over it; its hostile half alone is the hostile suite's HH-28
 # (docs/design-2026-12/THREAT-MODEL-2.md 5.2). Rule 37 SG_BALANCE built off shows the loss it prevents.
 foreach(rule 0 37)
   if(rule EQUAL 0)

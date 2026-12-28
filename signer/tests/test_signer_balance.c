@@ -7,7 +7,7 @@
  * where a test says so. Built on tentative owner decisions (2026-12-07).
  *
  * With "kill host" or "kill member": that side alone, killed at each action
- * of the run in turn (slow). With "hostile": HH-27 alone (THREAT-MODEL-2
+ * of the run in turn (slow). With "hostile": HH-28 alone (THREAT-MODEL-2
  * 5.2), a wallet program that reports a wrong balance, replays an old state
  * or asks out of order. Built again as test_signer_balance_off37 with the rule off
  * (gazpacho/channel_rules.h), where it asserts the loss the rule prevents. */
@@ -159,7 +159,7 @@ static uint64_t funded(gz_ch_state_t *st, uint64_t bal)
     return 3;
 }
 
-/* ---- HH-27a, SP-14: a balance other than the derived one ---- */
+/* ---- HH-28a, SP-14: a balance other than the derived one ---- */
 static void wrong_balance(void)
 {
     gz_ch_state_t st, bad;
@@ -446,7 +446,7 @@ static uint64_t signed_run(gz_ch_state_t st[5], uint8_t sig[2][5][64])
     return 5;
 }
 
-/* ---- HH-27b: an old or a made-up state at the bind ---- */
+/* ---- HH-28b: an old or a made-up state at the bind ---- */
 static void replay(void)
 {
     static gz_ch_state_t st[5];
@@ -629,7 +629,7 @@ static void opening_bind(void)
     CHECK(rebind(&W.member, &j) == GZ_SG_E_KIND);
 }
 
-/* ---- HH-27c: out of order ---- */
+/* ---- HH-28c: out of order ---- */
 static void order(void)
 {
     gz_ch_state_t st, at;
@@ -887,7 +887,7 @@ static void twins(void)
 }
 
 /* An engine whose own balance is wrong (a hacked program): nothing is signed
- * on it, and the channel stops at the last true one. HH-27a on the engine. */
+ * on it, and the channel stops at the last true one. HH-28a on the engine. */
 static void hacked_engine(void)
 {
     int side;

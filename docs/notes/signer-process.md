@@ -1880,7 +1880,7 @@ Each line is in the register's form. IDs are D-s1design-n. Lines changed in fix 
 
 ## 13. Changes
 
-- **2026-12-28, A5 built** (tentative): P-5 "As built", MT-85, D-a5-1 to D-a5-10; the field `paid` of 0x0609 and 0x060A. SP-14, the cap, the restart and the rollback are `test_signer_balance`; the kill at every action is `signer_balance_kill_host` and `signer_balance_kill_member`; the hacked program is HH-27 (`docs/design-2026-12/THREAT-MODEL-2.md` 5.2).
+- **2026-12-28, A5 built** (tentative): P-5 "As built", MT-85, D-a5-1 to D-a5-10; the field `paid` of 0x0609 and 0x060A. SP-14, the cap, the restart and the rollback are `test_signer_balance`; the kill at every action is `signer_balance_kill_host` and `signer_balance_kill_member`; the hacked program is HH-28 (`docs/design-2026-12/THREAT-MODEL-2.md` 5.2).
 - **Changes after #309 (2026-12-18)**, merging main's solo tree (#309) and #295:
   - 5.10 step 4: the rebuild takes the tree form from the records (`SOLO-TREE.md` 2); a new proposal needs record 54 = 1 with records 52 and 56 absent from solo-6; the leaf-pair checks stay for saved factories (MT-78).
   - 5.11: SP-10b's record case, and C5's and C8's shape words, follow the solo tree.
