@@ -125,3 +125,4 @@ xc-hook-gone	core/tree/checks.c	        if (!check_cross(in, p, &ro, keys, own, 
 xc-hook-ignored	core/tree/checks.c	        if (!check_cross(in, p, &ro, keys, own, v)) return;\n	        (void)check_cross(in, p, &ro, keys, own, v);\n
 xc-hook-verdict	core/tree/checks.c	in->payouts_out->n, &at)) != GZ_CHK_OK) return fail(v, c, at);	in->payouts_out->n, &at)) != GZ_CHK_OK) return 0;
 xc-hook-not-counted	core/tree/checks.c	    RAN(v, GZ_CHK_C2_PAYOUT_CROSS_CHECK);\n	
+xc-hook-not-in-signer	core/tree/checks.c	        if (!check_cross(in, p, &ro, keys, own, v)) return;\n	        if (!no_import && !check_cross(in, p, &ro, keys, own, v)) return;\n

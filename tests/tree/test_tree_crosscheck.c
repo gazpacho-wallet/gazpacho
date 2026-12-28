@@ -12,6 +12,9 @@
  *               a message that matches its change, is refused at that payout
  *   arguments   every input out of its bounds
  *
+ * "Kills NAME" stands at the assertion that a mutant of tests/tree/mutants.d/
+ * g43.txt fails, or crashes in; it may fail others as well.
+ *
  * Usage: test_tree_crosscheck [hostile | short | agree N SEED]. The merged oracle's
  * payouts against the same computation: tests/oracle/test_oracle_payout.c.
  *
@@ -191,6 +194,16 @@ static void agree(uint32_t cases, uint64_t seed)
         if (!build(n, form, delay, (uint32_t)below(3) * 200u, cr)) continue;
         inputs((uint32_t)below(n), cr, &x);
         c = gz_tree_payout_cross_check(&x, item, NULL, N_HELD, &at);
+        /* Kills xc-fee-floor, xc-fee-base, xc-fee-output, xc-toll-no-anchor, xc-anchor-239, xc-spare-545,
+         * xc-reserve-floor, xc-reserve-over, xc-reserve-no-anchor, xc-channel-no-reserve, xc-spare-no-reserve,
+         * xc-leaf-no-spare, xc-leaf-no-kickoff, xc-leaf-no-leaf-fee, xc-solo-pays-leaf, xc-node-no-fee,
+         * xc-node-child-dropped, xc-pot-no-fee, xc-odd-gone, xc-odd-everywhere, xc-odd-last, xc-odd-below,
+         * xc-shape-last, xc-shape-above, xc-width-depth, xc-split-first, xc-split-one-more, xc-half-order,
+         * xc-widest-14, xc-key-first, xc-key-count, xc-key-no-leaf, xc-delay-op16, xc-delay-op17, xc-delay-len1,
+         * xc-delay-len1-127, xc-delay-len2, xc-delay-len2-max, xc-leaf-host-parity, xc-tree-lock, xc-tree-seq,
+         * xc-tree-version, xc-tree-vout, xc-own-always, xc-seq-dist, xc-seq-tree, xc-no-next, xc-walk-no-payout,
+         * xc-walk-no-child, xc-walk-no-leaf, xc-solo-leaf-pair, xc-kickoff-no-payout, xc-spare-no-payout,
+         * xc-no-distribution. */
         CHECK(c == GZ_CHK_OK && at == -1);
         if (c != GZ_CHK_OK)
             printf("  case %u: n %u form %u rate %u channel %llu delay %u: %s at %d\n", tried, n, form, TERMS.tree_feerate,
@@ -293,20 +306,20 @@ static void hostile_form(uint32_t n, uint8_t form)
         CHECK(h->len == lock + 4);
         for (uint32_t j = 0; j < k; j++) {
             /* a. underpays by 1 sat, the satoshi left to the fee; b. overpays (another's money or the fee's) */
-            add64(h->tx + out_at(j), -1); rehash(h); REFUSED(i);
+            add64(h->tx + out_at(j), -1); rehash(h); REFUSED(i);   /* Kills xc-no-amount. */
             add64(h->tx + out_at(j), 1); rehash(h); REFUSED(i);
             /* c. the right sum in the wrong output */
             if (k > 1) {
                 add64(h->tx + out_at(j), -1);
                 add64(h->tx + out_at((j + 1) % k), 1);
-                rehash(h); REFUSED(i);
+                rehash(h); REFUSED(i);   /* Kills xc-reader-all. */
                 /* d. two members' scripts swapped */
                 memcpy(h->tx + out_at(j) + 9, GOOD[i].tx + out_at((j + 1) % k) + 9, 34);
                 memcpy(h->tx + out_at((j + 1) % k) + 9, GOOD[i].tx + out_at(j) + 9, 34);
                 rehash(h); REFUSED(i);
             }
             /* e. another's script, and one byte of the script wrong at either end */
-            memcpy(h->tx + out_at(j) + 11, HOST + 1, 32); rehash(h); REFUSED(i);
+            memcpy(h->tx + out_at(j) + 11, HOST + 1, 32); rehash(h); REFUSED(i);   /* Kills xc-no-script. */
             h->tx[out_at(j) + 9] ^= 1; rehash(h); REFUSED(i);
             h->tx[out_at(j) + 42] ^= 1; rehash(h); REFUSED(i);
             /* f. an output dropped, its value to the fee */
@@ -331,9 +344,9 @@ static void hostile_form(uint32_t n, uint8_t form)
         memset(h->tx + lock, 0, 4); rehash(h); REFUSED(i);
         h->tx[lock + 3] ^= 0x20; rehash(h); REFUSED(i);
         /* i. the fee split: the anchor a satoshi more or less, at the fee's cost; another anchor script */
-        add64(h->tx + anchor, 1); rehash(h); REFUSED(i);
+        add64(h->tx + anchor, 1); rehash(h); REFUSED(i);   /* Kills xc-no-anchor. */
         add64(h->tx + anchor, -1); rehash(h); REFUSED(i);
-        h->tx[anchor + 12] ^= 1; rehash(h); REFUSED(i);
+        h->tx[anchor + 12] ^= 1; rehash(h); REFUSED(i);   /* Kills xc-no-anchor-script. */
         /* j. the version, the sequence, the output spent */
         h->tx[0] = 2; rehash(h); REFUSED(i);
         h->tx[42] ^= 3; rehash(h); REFUSED(i);
@@ -345,26 +358,29 @@ static void hostile_form(uint32_t n, uint8_t form)
         /* k. the bytes right, and what is signed for wrong */
         h->amount++; rehash(h); REFUSED(i);
         h->amount--; rehash(h); REFUSED(i);
-        h->amount++; REFUSED(i);
+        h->amount++; REFUSED(i);   /* Kills xc-no-spent-amount. */
         h->script[33] ^= 1; rehash(h); REFUSED(i);
-        h->script[33] ^= 1; REFUSED(i);
-        h->sighash[0] ^= 1; REFUSED(i);
+        h->script[33] ^= 1; REFUSED(i);   /* Kills xc-no-spent-script. */
+        h->sighash[0] ^= 1; REFUSED(i);   /* Kills xc-no-message. */
         h->sighash[31] ^= 1; REFUSED(i);
-        h->has_leaf = !h->has_leaf; REFUSED(i);
-        if (h->has_leaf) { h->leaf[31] ^= 1; REFUSED(i); }
-        h->first++; REFUSED(i);
-        h->count++; REFUSED(i);
+        h->has_leaf = !h->has_leaf; REFUSED(i);   /* Kills xc-no-leaf-present. */
+        if (h->has_leaf) { h->leaf[31] ^= 1; REFUSED(i); }   /* Kills xc-no-leaf-hash. */
+        h->first++; REFUSED(i);   /* Kills xc-no-first. */
+        h->count++; REFUSED(i);   /* Kills xc-no-signers. */
         h->count--; REFUSED(i);
         /* the message of the right payout beside other bytes, and one that fits bytes no transaction has */
+        /* Kills xc-no-version, xc-no-inputs, xc-no-outpoint, xc-no-vout, xc-no-scriptsig, xc-no-sequence,
+         * xc-no-count, xc-no-locktime. */
         for (size_t b = 0; b < h->len; b++) { h->tx[b] ^= 1; refused_as_member(0, i, __LINE__); *h = GOOD[i]; }
         rehash_raw(h);
         CHECK(memcmp(h->sighash, GOOD[i].sighash, 32) == 0);
+        /* Kills xc-no-script-length, xc-no-anchor-length. */
         for (uint32_t j = 0; j <= k; j++) { h->tx[out_at(j) + 8] ^= 1; rehash_raw(h); REFUSED(i); }
         /* l. bytes after the end, or missing */
-        h->len++; rehash_raw(h); REFUSED(i);
+        h->len++; rehash_raw(h); REFUSED(i);   /* Kills xc-no-left. */
         h->len++; REFUSED(i);
         h->len--; REFUSED(i);
-        h->len = 0; REFUSED(i);
+        h->len = 0; REFUSED(i);   /* Kills xc-no-same. */
         h->len = 46; REFUSED(i);
         /* m. a payout left out, repeated, or in another's place */
         memmove(h, h + 1, (N_HELD - i - 1) * sizeof *h);
@@ -378,7 +394,7 @@ static void hostile_form(uint32_t n, uint8_t form)
     }
     HELD[N_HELD] = HELD[N_HELD - 1];               /* one too many */
     N_HELD++;
-    REFUSED(N_GOOD);
+    REFUSED(N_GOOD);   /* Kills xc-no-end, xc-end-at. */
 }
 
 /* A host whose own builder is at fault: the tree and its payouts agree with
@@ -429,6 +445,7 @@ static void hostile_own_script(void)
         inputs(own, &FAST, &x);
         CHECK(gz_tree_payout_cross_check(&x, item, NULL, N_HELD, &at) == GZ_CHK_OK && at == -1);
         x.own_script = mine;
+        /* Kills xc-own-from-proposal. */
         CHECK(gz_tree_payout_cross_check(&x, item, NULL, N_HELD, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == 0);
     }
 }
@@ -486,6 +503,7 @@ static void cut_short(const gz_xc_in_t *x)
     if (two == MAP_FAILED || mprotect(two + page, page, PROT_NONE) != 0) abort();
     for (CUT_LEN = 0; CUT_LEN <= HELD[0].len; CUT_LEN++) {
         CUT = memcpy(two + page - CUT_LEN, HELD[0].tx, CUT_LEN);
+        /* Kills xc-reader-short. */
         CHECK(gz_tree_payout_cross_check(x, cut_item, NULL, N_HELD, NULL)
               == (CUT_LEN == HELD[0].len ? GZ_CHK_OK : GZ_CHK_C2_PAYOUT_CROSS_CHECK));
     }
@@ -504,56 +522,63 @@ static void arguments(void)
     CHECK(ask(&g) == GZ_CHK_OK);
 #define BAD(change) do { x = g; t = TERMS; x.terms = &t; change; CHECK(ask(&x) == GZ_CHK_ARGUMENT); } while (0)
     CHECK(ask(NULL) == GZ_CHK_ARGUMENT);
-    CHECK(gz_tree_payout_cross_check(&g, NULL, NULL, N_HELD, NULL) == GZ_CHK_ARGUMENT);
-    BAD(x.terms = NULL);
-    BAD(x.host_key = NULL);
-    BAD(x.member_keys = NULL);
-    BAD(x.scripts = NULL);
-    BAD(x.own_script = NULL);
-    BAD(x.funding_txid = NULL);
-    BAD(x.crypto = NULL);
+    CHECK(gz_tree_payout_cross_check(&g, NULL, NULL, N_HELD, NULL) == GZ_CHK_ARGUMENT);   /* Kills xc-arg-item. */
+    BAD(x.terms = NULL);   /* Kills xc-arg-terms. */
+    BAD(x.host_key = NULL);   /* Kills xc-arg-host. */
+    BAD(x.member_keys = NULL);   /* Kills xc-arg-members. */
+    BAD(x.scripts = NULL);   /* Kills xc-arg-scripts. */
+    BAD(x.own_script = NULL);   /* Kills xc-arg-own-script. */
+    BAD(x.funding_txid = NULL);   /* Kills xc-arg-txid. */
+    BAD(x.crypto = NULL);   /* Kills xc-arg-crypto. */
     none = FAST;
     none.agg_tweak = NULL;
-    BAD(x.crypto = &none);
-    BAD(x.n_members = 2);
-    BAD(x.n_members = GZ_PAYOUT_MAX_MEMBERS + 1; t.shapes[1].max_members = 1000);
-    BAD(x.own = 4);
-    BAD(x.end_height = 0);
-    BAD(x.end_height = 500000000);
-    BAD(x.spare_delay = 0);
-    BAD(x.spare_delay = 0x10000);
-    BAD(x.leaf_form = 2);
-    BAD(t.tree_feerate = 0);
-    BAD(t.channel_sat = 2100000000000001ull);
-    BAD(t.n_shapes = 0);
+    BAD(x.crypto = &none);   /* Kills xc-arg-agg. */
+    BAD(x.n_members = 2);   /* Kills xc-arg-few. */
+    BAD(x.n_members = GZ_PAYOUT_MAX_MEMBERS + 1; t.shapes[1].max_members = 1000);   /* Kills xc-arg-many. */
+    BAD(x.own = 4);   /* Kills xc-arg-own. */
+    BAD(x.end_height = 0);   /* Kills xc-arg-end-0. */
+    BAD(x.end_height = 500000000);   /* Kills xc-arg-end-time. */
+    BAD(x.spare_delay = 0);   /* Kills xc-arg-delay-0. */
+    BAD(x.spare_delay = 0x10000);   /* Kills xc-arg-delay-max. */
+    BAD(x.leaf_form = 2);   /* Kills xc-arg-form. */
+    BAD(t.tree_feerate = 0);   /* Kills xc-arg-rate-0. */
+    BAD(t.channel_sat = 2100000000000001ull);   /* Kills xc-arg-supply. */
+    BAD(t.n_shapes = 0);   /* Kills xc-no-shape. */
     BAD(t.shapes[0].max_members = t.shapes[1].max_members = 3);     /* no shape covers 4 */
-    BAD(t.shapes[0].n_interior = GZ_TERMS_MAX_INTERIOR + 1);
+    BAD(t.shapes[0].n_interior = GZ_TERMS_MAX_INTERIOR + 1);   /* Kills xc-interior-read. */
     /* a shape the lobby's check refuses: refused here too, never read past */
     x = g; t = TERMS; x.terms = &t;
+    /* Kills xc-worth-fail-root. */
     t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 16; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
-    t.shapes[0].interior[0] = 5; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+    t.shapes[0].interior[0] = 5; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);   /* Kills xc-narrow. */
     t.shapes[0].interior[0] = 0; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     /* ... nor a width no array holds */
     x = g; t = TERMS; x.terms = &t; x.n_members = 230;
     t.shapes[1].max_members = 230; t.shapes[1].n_interior = 1; t.shapes[1].interior[0] = 229;
-    CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+    CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);   /* Kills xc-wide-read. */
     /* as many members as the width, at the root or below it: terms.md 4.3 has no such tree */
     x = g; t = TERMS; x.terms = &t;
     t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 4;
+    /* Kills xc-narrow-equal. */
     CHECK(gz_tree_payout_cross_check(&x, item, NULL, N_HELD, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == -1);
     x.n_members = 5;
     t.shapes[1].n_interior = 2; t.shapes[1].interior[0] = t.shapes[1].interior[1] = 4;
+    /* Kills xc-worth-fail-child. */
     CHECK(gz_tree_payout_cross_check(&x, item, NULL, N_HELD, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == -1);
     /* fewer asked for than there are, and an item that says there is none */
+    /* Kills xc-short-list, xc-refuse-at. */
     CHECK(gz_tree_payout_cross_check(&g, item, NULL, N_HELD - 1, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == (int32_t)N_HELD - 1);
+    /* Kills xc-no-item. */
     CHECK(gz_tree_payout_cross_check(&g, none_item, NULL, N_HELD, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == 0);
     cut_short(&g);
     /* the bounds themselves are not refused as arguments */
-    x = g; x.end_height = 499999999; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
-    x = g; x.spare_delay = 0xffff; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
-    x = g; x.own = 3; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+    x = g; x.end_height = 499999999; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);   /* Kills xc-arg-end-max. */
+    x = g; x.spare_delay = 0xffff; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);   /* Kills xc-arg-delay-65535. */
+    x = g; x.own = 3; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);   /* Kills xc-arg-own-max. */
+    /* Kills xc-arg-supply-max. */
     x = g; t = TERMS; x.terms = &t; t.channel_sat = 2100000000000000ull; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     for (int k = 0; k < 3; k++)
+        /* Kills xc-null-tx, xc-null-script, xc-null-hash. */
         CHECK(gz_tree_payout_cross_check(&g, null_item, &k, N_HELD, NULL) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     /* a key that cannot be aggregated is a refusal, at every call */
     for (;; calls++) {
@@ -562,7 +587,7 @@ static void arguments(void)
         c = gz_tree_payout_cross_check(&g, item, NULL, N_HELD, NULL);
         fail_after = -1;
         if (c == GZ_CHK_OK) break;
-        CHECK(c == GZ_CHK_CRYPTO);
+        CHECK(c == GZ_CHK_CRYPTO);   /* Kills xc-key-failed, xc-key-reason. */
         if (c != GZ_CHK_CRYPTO || calls > 100) break;
     }
     CHECK(calls == 15);                 /* the root, 2 halves, 4 members, and 2 scripts of each leaf pair */

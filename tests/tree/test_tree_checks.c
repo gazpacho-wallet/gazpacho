@@ -786,6 +786,7 @@ static void payout_cross_check(void)
             CHECK(v.reason == GZ_REASON_UNSAFE && v.at >= 0);
             agg_calls = 0; dead_agg_at = k; EXPECT(GZ_CHK_CRYPTO, 1); dead_agg_at = -1;
         }
+        /* Kills xc-hook-gone, xc-hook-ignored, xc-hook-verdict. */
         CHECK(refused == 15);
         S.in.crypto = &CR; OK();
     }
@@ -2085,6 +2086,42 @@ static void signer_mode(void)
     CHECK(w.check == GZ_CHK_OK && v.check == GZ_CHK_OK && v.own_member == w.own_member && v.leave_by == w.leave_by);
 }
 
+/* G43, rule 180 in the signer's mode: the signer process runs the same check with no import to compare with,
+ * so a payout that is not the member's own computation is refused there too, by that rule and reason. As in
+ * payout_cross_check: one aggregation at a time given back wrong, 15 in a row that only this check uses. */
+static void payout_cross_check_signer_mode(void)
+{
+    static uint8_t rec[GZ_PAYOUT_TX_MAX];
+    gz_tree_crypto_t lies = CR;
+    gz_tree_verdict_t v;
+    uint8_t txid[32], sh[32];
+    size_t len;
+    int total, k, first, refused;
+    lies.agg_tweak = w_agg;
+    scenario_d2(4, 2);
+    CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])PSCR, TX, sizeof TX, &len, txid, sh) == GZ_PAYOUT_OK);
+    S.p.has_distribution = 1; S.p.distribution = rec; S.p.distribution_len = gz_tree_record44(TX, len, rec, sizeof rec);
+    S.in.crypto = &lies;
+    agg_calls = 0;
+    v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+    /* Kills xc-hook-not-counted. */
+    CHECK(v.check == GZ_CHK_OK && ran_has(&v, GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK));
+    total = agg_calls;
+    for (k = 0, first = -1, refused = 0; k < total; k++) {
+        agg_calls = 0; wrong_agg_at = k;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+        wrong_agg_at = -1;
+        if (v.check != GZ_CHK_C2_PAYOUT_CROSS_CHECK) continue;
+        if (first < 0) first = k;
+        CHECK(k == first + refused);
+        refused++;
+        CHECK(v.reason == GZ_REASON_UNSAFE && v.at >= 0);
+    }
+    /* Kills xc-hook-not-in-signer. */
+    CHECK(refused == 15);
+    S.in.crypto = &CR;
+}
+
 /* solo-1 (docs/design-2026-12/SOLO-TREE.md 6; messages.md 7.2 records 54 and 56): until the switch (solo-6)
  * no member accepts record 54, and record 56 is refused in every proposal (MT-79), each reason 9 before any
  * nonce; a new design-2 proposal still needs record 52 = 1 (today's rule). */
@@ -2573,6 +2610,7 @@ int main(void)
     d2_spare_rule();
     RUN_COUNTED(payout_cross_check);
     RUN_COUNTED(signer_mode);
+    RUN_COUNTED(payout_cross_check_signer_mode);
     solo_records_refused();
     solo_saved_form();
     RUN_COUNTED(zero_balance_at_signing);
