@@ -132,7 +132,7 @@ RULES = {
     "DEAD_LEAVES_C7_ALONE": ("state == GZ_SIGN_ROUND_DEAD", "(state == GZ_SIGN_ROUND_DEAD || state == GZ_SIGN_ROUND_NOT_LIVE)"),
     "REPLAY_NOT_LIVE_KEPT": ("x->state = GZ_SIGN_ROUND_NOT_LIVE;", "drop_exposure(e, g[0].v);"),
     "REPLAY_NOT_LIVE_HELD": ("r->state = GZ_SIGN_ROUND_NOT_LIVE;", "r->state = GZ_SIGN_ROUND_NOT_LIVE; drop_exposure(e, r->id);"),
-    "C7_NOT_LIVE_CLOSED": ("entry_state(e, i) == GZ_SIGN_ROUND_NOT_LIVE) return 1;", "0) return 1;"),
+    "C7_NOT_LIVE_CLOSED": ("entry_state(e, i) == GZ_SIGN_ROUND_NOT_LIVE) return 1;", "(entry_state(e, i), 0)) return 1;"),
     "C7_AT_PROPOSAL": ("if (closed_outpoint(e, r)) return GZ_SIGN_WHY_OTHER_TREE;", ""),
     "H11_NOT_LIVE_PASSED": ("st == GZ_SIGN_ROUND_ACTIVE;", "st == GZ_SIGN_ROUND_ACTIVE || st == GZ_SIGN_ROUND_NOT_LIVE;"),
     "FAILED_START_WIPES": ("return fail_engine(e, em.st); }", "return em.st; }"),
