@@ -13,7 +13,8 @@ the backend through the real libcurl transport with ownnode_probe:
   4. a reorganisation: the block holding the spend invalidated, two empty
      blocks mined in its place: a new tip, the reorganisation counted, the
      spend back in the mempool; then mined again at the new height;
-  5. a wrong cookie: refused (rejected), never "not found";
+  5. a cookie file other users may read: not used; a wrong cookie: refused
+     (rejected), never "not found";
   6. a pruned node (-prune=1 -fastprune, pruneblockchain): the tip, headers,
      current coins and recent blocks answered; an old block, an old
      transaction and a script's history: needs-other-source;
@@ -300,8 +301,16 @@ def main():
         bad = os.path.join(work, "bad.cookie")
         with open(bad, "w") as f:
             f.write("__cookie__:" + "0" * 64)
+        # open to other users: refused by the backend's own read, so it never reaches the node (why 5, the
+        # credential could not be read)
+        os.chmod(bad, 0o644)
+        oc = probe(exe, n, 0, "tip", cookie=bad)
+        check(oc["result"] == "unreachable" and oc["why"] == "5" and "height" not in oc,
+              "a cookie file other users may read: not used")
+        # closed, as Bitcoin Core writes it: sent, and the node itself refuses it (why 4)
+        os.chmod(bad, 0o600)
         wc = probe(exe, n, 0, "tip", cookie=bad)
-        check(wc["result"] == "rejected" and wc["why"] == "4", "a wrong cookie: refused")
+        check(wc["result"] == "rejected" and wc["why"] == "4" and "height" not in wc, "a wrong cookie: refused")
     finally:
         n.stop()
 
