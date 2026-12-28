@@ -10,9 +10,9 @@
 | H-2, a list of four held versions, of several numbers, saved | versions of **one** number only: their payments keep their marks (`held_var`), and the first version's transaction id and state are saved as before | With H-3 and H-4 as built, an honest member can refuse nothing in a second number; at most 4 versions of one number, since each refusal removes one of at most 4 payments and none is added |
 | H-3, sign again at once, then a flush | the same: while a version is held the host has something to sign, at most twice | |
 | H-4, no new offer until n is completed | no new offer until n is **revoked** | An offer in n + 1 could be refused while n is live: a second number |
-| R-1, a saved floor | the rewind that exists, with refused payments counted: the lowest host id in no completed commitment. The member keeps one refused entry, the lowest | No saved field, so a channel saved before the rule loads as it is |
+| R-1, a saved floor in a new field | the floor, kept in the member's `their_next_id` | No saved field, so a channel saved before the rule loads as it is; its next id is taken back to the lowest one in no completed commitment at the next connection. A rewind from the log alone was tried first and is not enough: after a gap and a restart of the host it lies above the host's id (random histories, seed 1979) |
 | R-2, a gap taken | the same | |
-| R-3, no record of a refused payment | one at most | It is what the rewind needs |
+| R-3, no record of a refused payment | the same | |
 | not seen here | an update that a version of n may lack or still hold is **not irrevocable for the host** until n is revoked | Found while building: a member that pays while its refusal crosses is paid twice if the host forwards on n + 1 (it publishes the first version of n, which lacks its payment); the mirror, a payment the member failed, is failed upstream while the first version still pays it. Both exist without rule 38 |
 
 The tests: `tests/channel/test_channel_refusals.c` (the four paths, each also broken at every message and every action; the off build shows each loss), `signer/tests/test_refusal_histories.c` (random histories), `tests/node/mutants.d/channel-refusals.txt`. The sections below are the design as reviewed on 2026-12-17.
@@ -22,7 +22,7 @@ The tests: `tests/channel/test_channel_refusals.c` (the four paths, each also br
 | Path | At the fault | Before | With the rule |
 |---|---|---|---|
 | (a) a second refused version before the first is revoked | H holds n v1 with R(k), took it back, signed n v2 or n + 1 with R(k + 1); M holds n − 1, unrevoked, and has refused both | `recv_refused` finds a held version live and fails | In n: v2 is taken back like v1. In n + 1: not reachable, H offered nothing before n was revoked |
-| (b) a refusal lost, the id offered again | H forgets R(k) and offers id k again; M kept k as used and expects k + 1 | `recv_add` fails on the id | M forgets k too and expects k |
+| (b) a refusal lost, the id offered again | H forgets R(k) and offers id k again; M kept k as used and expects k + 1 | `recv_add` fails on the id | M's floor is still k or below |
 | (c) H takes a version back, then the connection drops | H had offered A(k), R(k + 1) and got the refusal; its next id is k + 2; M rewinds to k or k + 1 | `recv_add` fails on the gap | A gap is taken |
 | (d) the commitment sent again no longer verifies | M refuses again, or for the first time, a payment in the version sent again; its one allowance is spent or cleared | `crossed_or_fail` fails | One allowance for each refusal since the last completed commitment |
 | (d), overtaken | H signed n v1, then took M's own commitment and revoked; M refused v1 but took the revocation, and the refusal is lost. M's n now holds M's own updates, v1 does not | H sends v1 again; it can never verify, and M fails, also when M would now take the payment | `channel_reestablish` shows it: M holds H's later revocation and lacks the earlier commitment. H takes v1 back as at a refusal, sends its updates again and signs n as the log stands (found by the random histories, seed 458) |

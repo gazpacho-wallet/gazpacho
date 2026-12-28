@@ -344,11 +344,12 @@ static void refusal_waits(void)
     uint8_t why = 0;
     start_with_invoice(&inv);
     e = S.host.e[SP_B];
-    held = e->p.held_n = e->p.other_n;
+    /* a number a few rounds ahead: the payment comes to be forwarded while the host still waits */
+    held = e->p.held_n = e->p.other_n + 6;
     CHECK(gz_che_offer_waits(e) && gz_che_pending(e));
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     CHECK(sp_sync(&S) == 0);
-    CHECK(!gz_che_offer_waits(e) && e->p.other_revoked >= held);
+    CHECK(!gz_che_offer_waits(e) && e->p.other_revoked >= held && e->p.held_n == held);
     CHECK(sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 1);   /* Kills chr-pay-waits */
     done(1);
     balances(SP_FUND - AMT - FEE, AMT, FEE);

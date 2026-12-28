@@ -273,9 +273,8 @@ target_link_libraries(test_refusal_histories PRIVATE gazpacho_signing gazpacho_w
                       gazpacho_channel gazpacho_lobby secp256k1)
 target_compile_options(test_refusal_histories PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME refusal_histories COMMAND test_refusal_histories honest 0 60)
-add_test(NAME hostile_refusal_host COMMAND test_refusal_histories host 0 60)
-add_test(NAME hostile_refusal_member COMMAND test_refusal_histories member 0 60)
-set_tests_properties(hostile_refusal_host hostile_refusal_member PROPERTIES LABELS hostile)
+add_test(NAME refusal_hacked_host COMMAND test_refusal_histories host 0 60)
+add_test(NAME refusal_hacked_member COMMAND test_refusal_histories member 0 60)
 add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
 set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
 

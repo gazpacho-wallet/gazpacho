@@ -199,6 +199,7 @@ static const struct {
     {"(b) the host restarts after a refusal", "RmhrA"},
     {"(c) a version taken back, the connection lost before the next", "ARcmmmhx.A"},
     {"(c) a gap in the payments sent again", "ARmmhAcx"},
+    {"(c) a gap read, then the host back at its last save", "RmhAmrA"},
     {"(d) two refusals lost, the commitment sent again", "RRAcmmmmxhmmmmmhchc"},
     {"(d) a refusal lost, the commitment overtaken by the member's payment", "MCeAcmmhhmEx"},
     {"(d) the same, and refused again", "MCeAcmmhhmx.E"},
@@ -214,7 +215,7 @@ static void test_paths(void)
         begin();
         ok = play(PATHS[i].play, -1) && settles();
         if (ok != ON) printf("path %s: %s\n", PATHS[i].name, ok ? "open" : "closed");
-        /* Kills chr-id-exact, chr-id-plus-one, chr-count-flag, chr-count-any-refused, chr-one-version, chr-rewind-past,
+        /* Kills chr-id-exact, chr-count-flag, chr-count-any-refused, chr-one-version, chr-floor-raised,
          * chr-not-overtaken, chr-overtaken-fulfil */
         CHECK(ok == ON);
         if (!ON && alive()) printf("path %s: open, but unsettled\n", PATHS[i].name);
@@ -223,7 +224,7 @@ static void test_paths(void)
     }
 }
 
-/* 70 refusals on one connection, nothing signed: the member keeps one of them, not a log full. */
+/* 70 refusals on one connection, nothing signed: the member keeps none of them. */
 static void test_many_refused(void)
 {
     uint32_t i;
@@ -231,7 +232,7 @@ static void test_many_refused(void)
     begin();
     for (i = 0; i < 70 && ok; i++) {
         ok = play("Rmh", -1);
-        if (ON) CHECK(S.member.e->p.n_upd == 1 && S.host.e->p.n_upd == 0);   /* Kills chr-keeps-all */
+        if (ON) CHECK(S.member.e->p.n_upd == 0 && S.host.e->p.n_upd == 0);   /* Kills chr-refused-kept */
     }
     ok = ok && play("x", -1) && settles();
     CHECK(ok == ON);
@@ -362,7 +363,8 @@ static void test_host_ids(void)
         int ok;
     } T[] = {
         {0, 0, 1}, {1, 0, 1}, {1000, 0, 1},              /* a gap is no breach */
-        {-1, 0, 0},                                      /* the id of a payment already committed */
+        {-1, 0, 0},                                      /* the id of a payment already committed and gone from the
+                                                          * log; Kills chr-id-below, chr-floor-kept, chr-floor-low */
         {INT64_MAX, GZ_CHE_MAX_ID, 1},                   /* Kills chr-id-bound-low */
         {INT64_MAX, GZ_CHE_MAX_ID + 1, 0},               /* Kills chr-id-unbounded */
         {INT64_MAX, UINT64_MAX, 0},
@@ -378,8 +380,8 @@ static void test_host_ids(void)
         CHECK(inject(&S.member, &m) == (T[i].ok ? GZ_CHE_OK : GZ_CHE_E_FAILED));
         CHECK(S.member.e->p.failed == !T[i].ok);
         if (T[i].ok) {
-            CHECK(S.member.e->p.their_next_id == m.id + 1);
-            CHECK(inject(&S.member, &m) == GZ_CHE_E_FAILED);   /* the same id twice on a connection; Kills chr-id-step, chr-id-below */
+            CHECK(S.member.e->p.their_next_id == next);   /* a floor: raised by a completed commitment only */
+            CHECK(inject(&S.member, &m) == GZ_CHE_E_FAILED);   /* the same id twice on a connection; Kills chr-id-repeat */
         }
         sim_free(&S);
     }
@@ -390,6 +392,28 @@ static void test_host_ids(void)
     {
         gz_che_msg_t m = add_msg(1, SMALL);
         CHECK(S.member.e->p.their_next_id > 1 && inject(&S.member, &m) == GZ_CHE_E_FAILED);
+    }
+    sim_free(&S);
+    /* the member's own payments do not raise the floor */
+    begin();
+    CHECK(play("M.M.M.A.", -1) && S.member.e->p.their_next_id == 2);   /* Kills chr-floor-own */
+    sim_free(&S);
+    /* a log saved before rule 38: it holds the refused payment, and the id expected next is above it */
+    begin();
+    {
+        gz_che_upd_t *u = &S.member.e->p.upd[0];
+        gz_che_msg_t m = add_msg(1, LARGE);
+        CHECK(S.member.e->p.n_upd == 0 && S.member.e->p.their_next_id == 1);
+        u->kind = GZ_CHE_ADD;
+        u->from = GZ_CH_SIDE_HOST;
+        u->id = m.id;
+        u->amount = m.amount;
+        u->cltv = m.cltv;
+        memcpy(u->hash, m.hash, 32);
+        u->refused = 1;
+        S.member.e->p.n_upd = 1;
+        S.member.e->p.their_next_id = 2;
+        CHECK(play("x.A", -1) && settles());   /* Kills chr-rewind-past */
     }
     sim_free(&S);
     /* the member's own ids have no gap */

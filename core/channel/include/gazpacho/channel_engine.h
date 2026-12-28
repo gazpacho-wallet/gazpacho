@@ -262,7 +262,8 @@ typedef struct {
     uint64_t own_n, other_n;         /* latest completed own commitment; latest other one signed */
     uint64_t other_revoked;          /* highest other commitment revoked to us */
     uint64_t next_id;                /* our next payment id */
-    uint64_t their_next_id;          /* the other side's next payment id */
+    uint64_t their_next_id;          /* the other side's next payment id; the member's: a floor for it, one above the
+                                      * highest host id in a commitment it completed (12.1) */
     uint32_t n_upd;
     gz_che_upd_t upd[GZ_CHE_MAX_UPD];
     gz_che_pt_t their_pt[4];         /* the other side's points by number */

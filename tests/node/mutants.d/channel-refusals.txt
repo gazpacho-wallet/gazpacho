@@ -2,15 +2,12 @@
 # honest channel, and nothing the host does rests on a commitment that a version it took back contradicts.
 # core/channel/chan_engine.c, killed by core/channel/test_channel_refusals; chr-pay-*, core/payment,
 # by core/payment/test_payment_forward and test_payment_extpay.
-chr-keeps-all	core/channel/chan_engine.c	        drop_upd(e, i);   /* RULE-CH:REFUSE_KEEPS_ONE */\n        return 1;	        return 0;
 chr-marks-cleared	core/channel/chan_engine.c	        if (!again) e->p.upd[i].held_var = 0;	        e->p.upd[i].held_var = 0;
 chr-id-bound-low	core/channel/chan_engine.c	id <= GZ_CHE_MAX_ID;	id < GZ_CHE_MAX_ID;
 chr-id-unbounded	core/channel/chan_engine.c	    return id >= e->p.their_next_id && id <= GZ_CHE_MAX_ID;	    return id >= e->p.their_next_id;
 chr-id-below	core/channel/chan_engine.c	    return id >= e->p.their_next_id && id <= GZ_CHE_MAX_ID;	    return id <= GZ_CHE_MAX_ID;
 chr-id-exact	core/channel/chan_engine.c	    return id >= e->p.their_next_id && id <= GZ_CHE_MAX_ID;	    return id == e->p.their_next_id;
-chr-id-step	core/channel/chan_engine.c	    e->p.their_next_id = m->id + 1;	    e->p.their_next_id = m->id;
-chr-id-plus-one	core/channel/chan_engine.c	    e->p.their_next_id = m->id + 1;	    e->p.their_next_id++;
-chr-gap-both-ways	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_HOST || !GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN)) return id	    if (!GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN)) return id
+chr-gap-both-ways	core/channel/chan_engine.c	    if (!id_floor(e)) return id == e->p.their_next_id;	    if (!GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN)) return id == e->p.their_next_id;
 chr-count-flag	core/channel/chan_engine.c	    if (e->p.crossed < UINT8_MAX) e->p.crossed++;	    e->p.crossed = 1;
 chr-count-not-spent	core/channel/chan_engine.c	        e->p.crossed--;   /* RULE-CH:REFUSE_COUNT_SPENT */	        (void)0;
 chr-count-own-commit	core/channel/chan_engine.c	    e->p.crossed--;   /* this commitment is one of those the refusals cross */	    (void)0;
@@ -34,3 +31,9 @@ chr-not-overtaken	core/channel/chan_engine.c	    anew = need_commit && !need_rev
 chr-overtaken-early	core/channel/chan_engine.c	    anew = need_commit && !need_rev && version_overtaken(e);	    anew = need_commit && version_overtaken(e);
 chr-overtaken-fulfil	core/channel/chan_engine.c	            if (anew && u->kind == GZ_CHE_FULFILL) continue;	            (void)0;
 chr-overtaken-unsaved	core/channel/chan_engine.c	            if (!take_back(e)) return fail(e, out);\n            out->act[0].records |= GZ_CHE_REC_S1;	            if (!take_back(e)) return fail(e, out);
+chr-refused-kept	core/channel/chan_engine.c	    drop_upd(e, i);   /* RULE-CH:REFUSE_NOT_KEPT */\n    return 1;	    return 0;
+chr-id-repeat	core/channel/chan_engine.c	u->from == GZ_CH_SIDE_HOST && id <= u->id) return 0;	u->from == GZ_CH_SIDE_HOST && id < u->id) return 0;
+chr-floor-kept	core/channel/chan_engine.c	            e->p.their_next_id = u->id + 1;	            (void)0;
+chr-floor-low	core/channel/chan_engine.c	            e->p.their_next_id = u->id + 1;	            e->p.their_next_id = u->id;
+chr-floor-own	core/channel/chan_engine.c	u->kind == GZ_CHE_ADD && u->from == GZ_CH_SIDE_HOST && u->id >= e->p.their_next_id)	u->kind == GZ_CHE_ADD && u->id >= e->p.their_next_id)
+chr-floor-raised	core/channel/chan_engine.c	    if (theirs < e->p.their_next_id) e->p.their_next_id = theirs;	    if (theirs != GZ_CHE_NONE) e->p.their_next_id = theirs;

@@ -998,12 +998,25 @@ static int complete_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, uint8_t 
     return r == 0 ? 1 : r == GZ_CHE_SIGNER_LIMIT ? OWN_LIMIT : 0;
 }
 
+/* The member keeps in their_next_id a floor for the host's payment ids: one above the highest in a commitment it
+ * completed. The host's side keeps the member's next id. */
+static int id_floor(const gz_che_t *e)
+{
+    return GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) && me(e) == GZ_CH_SIDE_MEMBER;
+}
+
 /* Commitment n, completed: it replaces n - 1 (e->st holds it). */
 static void take_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, const uint8_t sig[64], const uint8_t txid[32])
 {
     uint32_t i;
-    for (i = 0; i < e->p.n_upd; i++)
-        if (incl(e, &e->p.upd[i], me(e))) e->p.upd[i].m_sig = 1;
+    for (i = 0; i < e->p.n_upd; i++) {
+        gz_che_upd_t *u = &e->p.upd[i];
+        if (!incl(e, u, me(e))) continue;
+        u->m_sig = 1;
+        /* 12.1: the member's floor for the host's ids, saved with S2 */
+        if (id_floor(e) && u->kind == GZ_CHE_ADD && u->from == GZ_CH_SIDE_HOST && u->id >= e->p.their_next_id)
+            e->p.their_next_id = u->id + 1;   /* RULE-CH:REFUSE_FLOOR */
+    }
     if (e->p.own_n != GZ_CHE_NONE) memcpy(e->p.own_revoked_txid, e->p.own_txid, 32);
     e->p.own_state = e->st;
     memcpy(e->p.own_sig, sig, 64);
@@ -1100,12 +1113,18 @@ static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
     return 0;
 }
 
-/* Whether the other side may offer a payment under `id` now. A host's id may be above the one the member expects: the
- * ids between are offers it took back at a refusal (7.4, 12.1). Never below it, so no id of a payment in a
- * completed commitment comes again. The member's own ids have no gap: nothing of the member's is ever refused. */
+/* Whether the other side may offer a payment under `id` now. The host's ids rise, and none is below the floor, so no id
+ * of a payment in a completed commitment comes again. They may leave gaps, the offers the host took back at a refusal
+ * (7.4), and may go back to the floor at a new connection, also when either side restarted (12.1). The member's own ids
+ * have no gap: nothing of the member's is ever refused. */
 static int id_ok(const gz_che_t *e, uint64_t id)
 {
-    if (me(e) == GZ_CH_SIDE_HOST || !GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN)) return id == e->p.their_next_id;
+    uint32_t i;
+    if (!id_floor(e)) return id == e->p.their_next_id;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_ADD && u->from == GZ_CH_SIDE_HOST && id <= u->id) return 0;   /* RULE-CH:REFUSE_ID_RISES */
+    }
     return id >= e->p.their_next_id && id <= GZ_CHE_MAX_ID;   /* RULE-CH:REFUSE_ID_GAP */
 }
 
@@ -1117,13 +1136,10 @@ static void drop_upd(gz_che_t *e, uint32_t i)
 }
 
 /* 7.4: the member refuses the host's payment at log index i. Counted: the host may have signed, and may still sign,
- * versions that hold it. Its entry stays only while it is the lowest of the host's payments in no completed
- * commitment, the id a reconnection goes back to (12.1): so however many are refused, the log keeps one. 1 when the
- * entry left the log. */
+ * versions that hold it. No record of it stays. 1 when the entry left the log. */
 static int refuse_add(gz_che_t *e, uint32_t i, uint64_t why, gz_che_out_t *out)
 {
     gz_che_msg_t *r = out_send(out, GZ_CHE_MSG_REFUSED);
-    uint32_t k;
     r->id = e->p.upd[i].id;
     r->amount = why;
     e->p.upd[i].refused = 1;
@@ -1133,13 +1149,8 @@ static int refuse_add(gz_che_t *e, uint32_t i, uint64_t why, gz_che_out_t *out)
     }
     if (e->p.crossed < UINT8_MAX) e->p.crossed++;   /* RULE-CH:REFUSE_COUNT */
     if (!refused(&e->p.upd[i])) return 0;           /* rule 14 off: it counts as any other */
-    for (k = 0; k < i; k++) {
-        const gz_che_upd_t *u = &e->p.upd[k];
-        if (u->kind != GZ_CHE_ADD || u->from != GZ_CH_SIDE_HOST || u->m_sig) continue;
-        drop_upd(e, i);   /* RULE-CH:REFUSE_KEEPS_ONE */
-        return 1;
-    }
-    return 0;
+    drop_upd(e, i);   /* RULE-CH:REFUSE_NOT_KEPT */
+    return 1;
 }
 
 static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
@@ -1166,7 +1177,7 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
     u->amount = m->amount;
     u->cltv = m->cltv;
     memcpy(u->hash, m->hash, 32);
-    e->p.their_next_id = m->id + 1;
+    if (!id_floor(e)) e->p.their_next_id++;
     if (me(e) == GZ_CH_SIDE_MEMBER) {
         uint64_t why = member_check(e, u);
         if (why) (void)refuse_add(e, e->p.n_upd - 1, why, out);   /* 7.4: never in a commitment the member signs */
@@ -1792,7 +1803,8 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
         }
         /* a payment the member refused is an update like any other (BOLT 2): the
          * refusal may be lost with the connection, and the host then offers or
-         * sends the id again. When it did arrive, the host's next id is above */
+         * sends the id again. Only a log saved before rule 38 still holds one;
+         * after it the member's floor is never above an id in no commitment */
         if (u->kind == GZ_CHE_ADD &&
             (GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) || !(u->from == (uint8_t)them(e) && u->refused))) {   /* RULE-CH:REFUSE_REWIND */
             uint64_t *lo = u->from == (uint8_t)me(e) ? &mine : &theirs;
@@ -1801,7 +1813,7 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
         drop_upd(e, i);
     }
     if (mine != GZ_CHE_NONE) e->p.next_id = mine;
-    if (theirs != GZ_CHE_NONE) e->p.their_next_id = theirs;
+    if (theirs < e->p.their_next_id) e->p.their_next_id = theirs;   /* never raised here: after a gap the floor is lower */
     e->p.crossed = 0;
     e->p.have_vnonce = 0;
     m = out_send(out, GZ_CHE_MSG_REESTABLISH);
