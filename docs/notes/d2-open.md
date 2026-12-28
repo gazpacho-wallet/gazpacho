@@ -348,23 +348,23 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 | `channel_id` | The held tree: the leaf txid (CN-1) | Equal to O1's record 2 | Member |
 | W (`to_self_delay` from the member) | Member condition (CH-15) | ≥ 144 on signet, ≥ 2,016 on the network the programs refuse (CN-OP-6, row 309) | Member does not send less; host refuses above its own maximum |
 | `W_host` | Host's choice, in O1 | ≤ the member's maximum, 144 on signet (CN-OP-6, row 309) | Member |
-| `commit_feerate` | Host's choice, in O1 | ≥ R (CN-15); ≤ the member's `max_channel_feerate`, default its `max_tree_feerate` (C463, row 264) | Member |
-| `max_accepted_htlcs` | Protocol | ≤ 12 each way (7.5) | Both |
+| `commit_feerate` | Host's choice, in O1. As built: exactly R (D-b9c-3) | ≥ R (CN-15); ≤ the member's `max_channel_feerate`, default its `max_tree_feerate` (C463, row 264) | Member |
+| `max_accepted_htlcs` | Protocol | ≤ 12 each way (7.5). As built: exactly this build's own number, 4 (D-b9c-7) | Both |
 | `max_htlc_value_in_flight` toward the member | Lobby term 78 `max_in_flight_sat` when present, else `chan_amt` (`terms.md` 4.6; L4) | ≤ `chan_amt` | Member |
 | Payment sizes | Lobby terms 74 and 76 (`terms.md` 4.6) | As 4.6 | Both |
 | The host's reserve on the member | Protocol: 0 (`channel.md` 7.1) | Exactly 0 | Member |
 | `channel_reserve_satoshis` from the member (`host_reserve`) | Member condition (7.2, CH-2; row 307/308) | 0 while owner question 6 is open | Host |
 | P(r), R | Lobby `tree_feerate` (R) and the exit-fee function (`terms.md` 4.4) | As `terms.md` | Both |
 | `penalty_terms` | Member (its own); host (its own) | `R_rungs` = 1, rate ≥ `htlc_protect_rate` (10.3a; rows 209/267, OD-35) | Both |
-| `fwd_delta` | Host's choice, in O1 | ≥ H18's largest value for the factory's deepest leaf: (D + 4)·A + (B − 1) + M_host | Member |
+| `fwd_delta` | Host's choice, in O1. As built: exactly the bound (D-b9c-2) | ≥ H18's largest value for the factory's deepest leaf: (D + 5)·A + (B − 1) + M_host + the claim delay (`payment.md` PM-7) | Member |
 | A, B, M | The member's own constants (`exit.md` 4.3: signet 6, 3, 14) | — | — |
 | `M_host` | The host's own constant (`exit.md` 4.3: signet 8) | — | — |
 | d (the member's leaf depth) | Computed from the proposal checked at R1, and saved in the `round_signed` batch (`channel_index` field 20) before the first partial signature. At the ack, `may_ack`'s `*depth` MUST equal it, else no ack (fix round 1, revbsb M-2) | Not `GZ_SIGN_DEPTH_UNKNOWN`: an unknown depth sends no partial signature | Member |
 | n | d + 3 (`payment.md`) | — | — |
 | `min_expiry_delta` | (n + 1)·A + (B − 1) + M = **(d + 4)·A + (B − 1) + M**, from d above. Never `GZ_NODE_EXIT_MAX_DEPTH` once B9c lands | — | Member (L8) |
 | `path_seq1` | The held tree's bytes: 1 when every input on the member's path has nSequence 1 (C8, design 2) | Never a constant | Member |
-| `host_force_by`, `host_stop_credit` | Host: from its `force_plan` (#205; `exit.md` 4.4), sent in O1 records 36 and 38. Member: the clamp of SD-1 | None refused (SD-1) | — |
-| The tip | The counted tip T_dl (`exit.md` 4.6), never one server's claim | Unknown tip: refuse every credit and every incoming commit | Member |
+| `host_force_by`, `host_stop_credit` | Host: from its `force_plan` (#205; `exit.md` 4.4), sent in O1 records 36 and 38. Member: the clamp of SD-1 | None refused (SD-1). As built: any other value than the factory's is refused, and the clamp stays (D-b9c-1) | As built: both |
+| The tip | The counted tip T_dl (`exit.md` 4.6), never one server's claim | Unknown tip: refuse every credit and every incoming commit. As built: no opening, and the channel engine is given no tip at all, so no payment is committed or released | Member |
 
 **SD-1. The member's stop dates: a clamp, not a refusal** (fix round 1, revbsa L-1, revbsb N-2).
 - `exit.md` 4.4 holds: under design 2 the member needs no stop date of its own. A `host_force_by` that is too late is the host's loss (H20), not the member's. The host's constants are not published (`exit.md` open point 2), so the member cannot judge them.
@@ -375,19 +375,19 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 
 **Until B9d**, `host_stop_credit` feeds the host's forcing and the screens only. For payments, the L8 stand-in stop stays (section 10, S-C).
 
-**As built (B9c, 2026-12-28;** `core/node/chanterms.h`, `core/node/chanpart.c`**).** Each side works the table out from the round it holds: the proposal it checked, the terms both signed, and the tree's own bytes. No term is taken from the other side's message, a default or the clock.
+**As built (B9c, 2026-12-28;** `core/node/chanterms.h`, `core/node/chanpart.c`**).** Each side works the table out from the round it holds: the proposal it checked, the terms both signed, and the tree's own bytes. No term is taken from the other side's message or the clock. W, `W_host`, the claim delay, A, B, M and `M_host` are this build's constants, not signed terms (D-b9c-4).
 
 - **At the opening**, the channel is opened only at its reservation and over a held design-2 round: the leaf, the kickoff, d, D, E, R, the capacity and `path_seq1` are that tree's. The funding outpoint, the leaf's txid and the member's saved d must agree. Otherwise nothing is bound, sent, signed or saved (`chan-terms-refused`, with why).
-- **In the opening messages**, every value that is not this side's own is refused by whichever side reads it, before it signs: W and `W_host`, `commit_feerate` (here exactly R), the in-flight cap, `fwd_delta`, both dates, the reserve and the ladder. An opening at or past the stop date, or with no tip known, is refused (`late`).
+- **In the opening messages**, every value that is not this side's own is refused by whichever side reads it, before it signs: W and `W_host`, `commit_feerate` (here exactly R), the in-flight cap, `max_accepted_htlcs`, `fwd_delta`, both dates, the reserve and the ladder. An opening at or past the stop date, or with no tip known, is refused (`late`).
 - **At the ack**, the depth must equal the reservation's d (`channel_index` field 20), else no ack.
-- **Saved** in `channel_open` field 32 (`spec/journal.md` 9.2). At every start, before the signer is bound, the saved terms are compared with the round while the node holds it, and with the saved commitments. A difference, or a factory's channel saved without terms (an older journal), is refused: the channel is not set up, nothing is signed, it stays watched and its penalties stay armed. No terms are ever made up, or mixed.
+- **Saved** in a record of their own, `channel_terms` (`0x00050022`, `spec/journal.md` 9.2), in the `channel_open`'s batch. A program from before B9c does not know the type and does not start on such a journal. At every start, before the signer is bound, the saved terms are compared with the round while the node holds it, and with the saved commitments. A difference, or a factory's channel saved without terms (an older journal), is refused: the channel is not set up, nothing is signed, it stays watched and its penalties stay armed. No terms are ever made up, or mixed.
 
 **What the member does at each date** (n = d + 3; signet at d = 1, 2, 3):
 
 | Date | d = 1 / 2 / 3 | The member |
 |---|---|---|
 | before `stop_bound` | — | May open the channel. From B9d it keeps a payment whose expiry is at least tip + (d + 4)·A + (B − 1) + M_host + A (46 / 52 / 58 blocks); one block less is failed back. Until B9d it fails every payment back (S-C) |
-| `stop_bound` = E − (B − 1) − n·A − M − PAY_STOP | E − 46 / 52 / 58 | Opens no channel and keeps no new payment, whatever its expiry; it fails it back. What is already in flight goes on: fulfilled, failed, or claimed on chain |
+| `stop_bound` = E − (B − 1) − n·A − M − PAY_STOP | E − 46 / 52 / 58 | Opens no channel and keeps no new payment, whatever its expiry; it fails it back. A payment already in flight whose secret it has not released is failed back too, however far its expiry: the date is asked again at the release. One whose secret it released goes on: fulfilled, or claimed on chain |
 | `host_stop_credit` | E − 40 / 46 / 52 | Nothing changes. An honest host offers nothing from here |
 | `host_force_by` | E − 34 / 40 / 46 | Nothing to do. An honest host has started to publish the member's path, and the member's balance is paid by the commitment |
 | `go_on_chain_by(h)` = h − (B − 1) − (n + 1)·A − M | each payment's own | For a payment whose secret it has released and the host has not removed: goes on chain (`exit.md` 4.4; unchanged by B9c) |
@@ -452,6 +452,8 @@ T-S asserts at B9b and again at B9c that a host offer is failed back while the g
 | Every balance | **SL2-D3b**, the claim broadcast (row 590 precondition) | Released payments claimed on chain | No balance |
 | Every balance above `UNPROTECTED_MAX` | **D-upcmp-7** [CRITICAL] (`docs/design-2026-12/UPSTREAM-COMPARE.md` X-9, X-10, section 3a; added by #387's fix round 1, tentative) | The member's own `to_local` sweep and its second-stage HTLC output sweeps (signer purpose 0x0612), tested on regtest with exact amounts; SL2-D3a lands with or after them | No balance above the cap |
 | Every balance | **#235, OD-30/OD-37** (idle lock, B0-4/B0-13) | The lock waits for claims | No balance |
+| Every balance (B9d) | None: owed by B9b's second part (#439), else by B9d | An opening at a reservation between two real programs with the real signer, asserting commitment 0 and the journal on both sides. `program_chan_index` case 9 did it until B9c, which refuses a channel with no round held; since then only whole nodes with a stand-in signer do | No balance |
+| Every balance (B9d) | **D-b9c-5** | The on-chain claims of a channel refused at the start | No balance |
 | Section 2 (a new outer term) | **Row 227** (D2B-19, the exception to the frozen proto specs) | Editing `spec/` | As every spec pass since 2026-12-08 |
 | Section 4.2 | **Row 214** (decided) | The payout is never the factory key | — |
 
@@ -507,6 +509,7 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 - **`round_abort` reason 131.**
 - **`open_channel` records 36 and 38.**
 - **MT-56 to MT-58.**
+- **Journal type `0x00050022`, `channel_terms`** (B9c; checked the same way on 2026-12-28).
 
 ## 15. Decisions
 
@@ -528,9 +531,9 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 - `[DEVIATION] D-b9c-2 fwd_delta is exactly the factory's — payment.md PM-7 and section 8: at least H18's value for the deepest payer the host forwards from, which may be in another factory — options: (a) at least; (b) equal to (D + 5)·A + (B − 1) + M_host + the claim delay, D this factory's deepest leaf — (b): one source for every term; a payer in a deeper factory uses its own larger delta (PM-6), so it still pays — revisit with forwarding across factories`
 - `[OPTIONS] D-b9c-3 commit_feerate at the opening is R — section 8: the host's choice, at least R and at most the member's ceiling — options: (a) any value in that range; (b) R exactly — (b): R is signed, the host's choice is not; the member's ceiling still refuses an R above it, and update_fee moves it later — revisit in B9d`
 - `[OPTIONS] D-b9c-4 The delays and the in-flight cap — section 8: W and W_host by each side's condition, the cap from term 78 — options: (a) new signed terms now; (b) W = W_host = 144, the claim delay 144 and A, B, M, M_host as this build's constants, saved with the channel; the cap and the payment sizes the channel's own (1 sat to its capacity), since this build refuses a lobby carrying terms 74, 76 or 78 — (b): the claim delay as a signed term is its own item after B9c (D-354-9) — revisit there`
-- `[CRITICAL] D-b9c-5 A factory's channel saved without terms — nothing written — options: (a) stand-ins; (b) terms made up from the round, if held; (c) refused: not set up, still watched — (c): a mix of old and new terms could sign a commitment the factory does not back; no release build has opened such a channel. A build before B9c ignores field 32, so going back to one is not supported — revisit never, or with a migration if one is ever needed`
-- `[OPTIONS] D-b9c-6 The round is no longer held at a start — nothing written — options: (a) refuse the channel; (b) the saved terms stand, compared with the saved commitments and the signer's own leaf amount — (b): a round may end while its channel lives, and refusing would cost the member its channel; field 32 is written in the channel's first record and never changed — revisit in B9d`
-- `[UNCLEAR] D-b9c-7 Two table rows differ from the code — section 8: R_rungs 1 and at most 12 payments each way; the code: the 4-rung ladder of channel.md 10.3a and GZ_CH_MAX_PENDING — options: (a) change the code; (b) keep the code, which follows the later channel.md — (b): both are protocol constants, equal on both sides, and not a factory's terms — revisit in the next spec pass`
+- `[CRITICAL] D-b9c-5 A factory's channel saved without terms — nothing written — options: (a) stand-ins; (b) terms made up from the round, if held; (c) refused: not set up, still watched — (c): a mix of old and new terms could sign a commitment the factory does not back; no release build has opened such a channel. The cost: a refused channel is not bound to the signer, so a payment whose secret was already released gets no claim if the host's commitment confirms; nothing is at stake while every balance is 0. The other way round, a build before B9c refuses to start on a journal with channel_terms (fix round 1; as field 32 of channel_open, the terms were passed over and the channel resumed on the stand-ins) — revisit in B9d, before a balance: a refused channel must keep its on-chain claims`
+- `[OPTIONS] D-b9c-6 The round is no longer held at a start — nothing written — options: (a) refuse the channel; (b) the saved terms stand, compared with the saved commitments and the signer's own leaf amount — (b): a round may end while its channel lives, and refusing would cost the member its channel; the terms are written once, with the channel's first record. What then goes unchecked: the saved commitments confirm only the capacity, P(R), W, W_host and the claim delay; E, D, A, B, M and M_host, so every date, rest on the saved record alone (d is still held to the member's reservation) — revisit in B9d`
+- `[UNCLEAR] D-b9c-7 Two table rows differ from the code — section 8: R_rungs 1 and at most 12 payments each way; the code: the 4-rung ladder of channel.md 10.3a and GZ_CH_MAX_PENDING — options: (a) change the code; (b) keep the code, which follows the later channel.md — (b): both are protocol constants and not a factory's terms; an opening that names another payment count is refused, so they are equal on both sides — revisit in the next spec pass`
 
 **B9b's rest, part one (2026-12-28).**
 

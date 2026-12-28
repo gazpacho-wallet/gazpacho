@@ -439,8 +439,8 @@ typedef struct {
         uint32_t count;             /* its rungs */
         uint8_t top[32];            /* the top rung's txid */
     } lad[GZ_CHE_MAX_EACH_WAY];
-    /* B9c (chanterms.h; d2-open.md 8): the channel's terms and dates from its factory, saved in channel_open's
-     * field 32; n == 0: none (a factory's channel saved before the field), and the channel is not set up */
+    /* B9c (chanterms.h; d2-open.md 8): the channel's terms and dates from its factory, saved beside channel_open in
+     * channel_terms; n == 0: none (a factory's channel saved before the record), and the channel is not set up */
     gz_ct_t ct;
     /* B9b (d2-open.md 3.2 R5, 6): opened by its creation round. in_round is saved (channel_open field 34); the rest
      * is this run's, since no opening outlives a restart (OF-5) */

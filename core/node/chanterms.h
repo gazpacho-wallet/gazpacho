@@ -15,7 +15,7 @@
 
 typedef struct {
     uint8_t factory;                /* 1: a factory's; 0: a test build's stand-in, or none (n == 0) */
-    /* what is saved (channel_open field 32) */
+    /* what is saved (channel_terms field 4, journal.md 9.2) */
     uint8_t d, D;                   /* the member's leaf depth, and the factory's deepest leaf's */
     uint8_t path_seq1;              /* every transaction of the member's path has nSequence 1 (C8, PM-2) */
     uint32_t end_height;            /* E */
@@ -35,7 +35,7 @@ typedef struct {
 #define GZ_CT_PAY_STOP 6u           /* exit.md 4.3's PAY_STOP, signet */
 #define GZ_CT_DELAY 144u            /* W and W_host, signet (CH-15, CN-OP-6) */
 #define GZ_CT_HEIGHTS 500000000u   /* a lock time from here on is a time, not a height */
-#define GZ_CT_RECORD 32u            /* field 32's length */
+#define GZ_CT_RECORD 32u            /* its length */
 
 /* The protocol's constants, into a cleared *t. */
 void gz_ct_constants(gz_ct_t *t);

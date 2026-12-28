@@ -59,6 +59,7 @@ on:
       - core/node/exitslot.c
       - core/node/fundslot.c
       - core/node/chanpart.c
+      - core/node/chanterms.c
       - core/node/composite.c
       - core/node/watches.c
       - program/executor.c

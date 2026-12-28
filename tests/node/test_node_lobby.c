@@ -9552,7 +9552,7 @@ static void test_chan_index_journal(void)
             m0 = h_mark(&h);
             CHECK(ix_start(&h) == ord[k].want);
             if (ord[k].want == GZ_OK) {
-                /* B9c: it has the funding outpoint and no terms (field 32), as a build before B9c saved it: loaded,
+                /* B9c: it has the funding outpoint and no terms (channel_terms), as a build before B9c saved it: loaded,
                  * and never set up on the stand-ins; kills b9c-older-standin */
                 CHECK(ix_said_chan(&h, m0, "chan-terms-refused", idV) && h_said(&h, m0, "why=older"));
                 CHECK(!ix_said_chan(&h, m0, "chan-resumed", idV) && !h.n->chp->ch[0].active);
