@@ -113,6 +113,12 @@ static int derived(const gz_signer_t *sg, const gz_ch_state_t *base, const gz_ch
     return plus >= minus && st->member_balance == plus - minus;
 }
 
+/* Commitment 0 (C3): nothing the member holds, no payment. */
+static int opens(const gz_signer_t *sg, const gz_ch_state_t *st)
+{
+    return sg->test_opening || (st->member_balance == 0 && st->n_htlcs == 0);
+}
+
 /* UNPROTECTED_MAX (exit.md 4.6): 1% of the capacity, at most 10,000 sat. */
 static uint64_t unprotected_max(uint64_t capacity)
 {
@@ -145,7 +151,7 @@ gz_sg_err_t sg_bal_next(const gz_signer_t *sg, const sg_ch_t *ch, int own, const
     if (have_other && !fixed_same(&ch->other_st, st)) return GZ_SG_E_KIND;
     if (!have) {
         /* RULE-SG:BALANCE_OPEN: commitment 0 credits the member nothing and holds no payment (C3) */
-        if (st->n_htlcs != 0 || (st->member_balance != 0 && !sg->test_opening)) return GZ_SG_E_KIND;
+        if (!opens(sg, st)) return GZ_SG_E_KIND;
     } else if (!derived(sg, last, st, paid, n_paid, 0)) {
         return GZ_SG_E_KIND;   /* RULE-SG:BALANCE_DERIVED (P-5) */
     }
@@ -227,8 +233,7 @@ gz_sg_err_t sg_bal_bind(gz_signer_t *sg, sg_ch_t *ch, const gz_sg_ch_bind_t *b)
     if (own) {
         if (!fixed_same(&ch->own_st, b->other_state) || !derived(sg, &ch->own_st, b->other_state, b->paid, b->n_paid, 1))
             return GZ_SG_E_KIND;
-    } else if (!host || ch->other_n != 0 || b->other_state->n_htlcs != 0 ||
-               (b->other_state->member_balance != 0 && !sg->test_opening)) {
+    } else if (!host || ch->other_n != 0 || !opens(sg, b->other_state)) {
         return GZ_SG_E_KIND;
     }
     ch->other_st = *b->other_state;

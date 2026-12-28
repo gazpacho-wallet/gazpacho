@@ -41,6 +41,7 @@ gz_sg_err_t gz_sg_test_hold_standin(gz_signer_t *sg, const gz_sg_slot_t *slot, c
             memset(h, 0, sizeof *h);
             h->used = 1;
             h->slot = s->slot;
+            h->reserve = gz_tree_payout_reserve(100);   /* the test channels' tree rate R, 0.1 sat/vB (A5, CH-14) */
         }
     if (!h) return GZ_SG_E_SLOT;
     for (i = 0; i < h->n_members && !pos; i++)

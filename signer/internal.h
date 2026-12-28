@@ -208,7 +208,7 @@ struct gz_signer {
     /* A5 (signer-process.md 5.11 C3): the balance cap, sat; 0: UNPROTECTED_MAX of the channel's capacity. No
      * function of the shipped library sets either; the signer's page will set the cap (S1-11). */
     uint64_t balance_cap;
-    int test_opening;                    /* signer/tests/standin_hold.c only: commitment 0 may credit the member */
+    int test_opening;                    /* signer/tests/standin_hold.c only: commitment 0 of any balance and payments */
     uint64_t ch_counter;                 /* session_id32's in-memory counter (signing-round.md 8) */
     gz_ch_penalty_t ch_pen[GZ_CH_MAX_PENALTY];   /* gz_sg_ch_penalties' builds, zero between calls */
     gz_ch_penalty_scratch_t ch_pen_sc;   /* gz_ch_penalties' work space, zero between calls */

@@ -116,11 +116,16 @@ static void failed_check(void)
 /* ---- CN-13: one commitment per number of the other side ---- */
 static void one_per_number(void)
 {
-    gz_ch_state_t st, var;
+    gz_ch_state_t st, var, own;
     gz_sg_ch_signed_t a, b;
-    uint8_t vn[66];
+    uint8_t vn[66], own_sig[64];
     fresh_world();
     chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    own = st;
+    CHECK(member_commit(&own, 0, own_sig, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &a) == GZ_SG_OK);
     points(&st, 0, 1);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 1, vn) == GZ_SG_OK);
     CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 1, NULL, 0, vn, &a) == GZ_SG_OK);
@@ -141,7 +146,17 @@ static void one_per_number(void)
     CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, NULL, 0, vn, &b) == GZ_SG_OK);
     /* after a restart, S1's record holds the line (bound with it) */
     gz_sg_ch_unbind(W.member.sg, W.member.h);
-    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, 2, b.txid) == GZ_SG_OK);
+    {
+        gz_sg_ch_bind_t last;
+        memset(&last, 0, sizeof last);
+        last.own_completed = 0;
+        last.own_state = &own;
+        last.own_sig = own_sig;
+        last.other_signed = 2;
+        last.other_state = &var;
+        memcpy(last.other_txid, b.txid, 32);
+        CHECK(chw_bind_from(&W, &W.member, &last) == GZ_SG_OK);
+    }
     CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 2, NULL, 0, vn, &a) == GZ_SG_E_NUMBER);
     CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, NULL, 0, vn, &a) == GZ_SG_OK);
 }
@@ -534,19 +549,27 @@ static int fresh(const uint8_t n[66])
 static void v_ch_10(void)
 {
     gz_ch_state_t st;
-    uint64_t n;
+    uint64_t n, bal = 330;
     int distinct = 1;
+    gz_ch_paid_t paid;
+    memset(&paid, 0, sizeof paid);
+    memset(paid.preimage, 5, 32);
+    paid.cltv_expiry = 500;
     fresh_world();
     n_seen = 0;
     for (n = 0; n < 24; n++) {
         uint8_t vn[66], sig[64], txid[32];
         gz_sg_ch_signed_t s, hs;
-        chw_state(&W, &st, 330 * n);
+        uint32_t np = n % 3 == 2;
+        if (n % 3 == 1) bal -= 100;                       /* its own payment, out while pending */
+        if (n % 3 == 2) bal += 100 + paid.amount;         /* its own failed, the host's fulfilled */
+        chw_state(&W, &st, bal);
         if (n % 3 == 1) {   /* payments both ways, some trimmed */
             st.n_htlcs = 2;
-            st.htlcs[0].amount = 5000 + n;
-            st.htlcs[0].cltv_expiry = 500 + (uint32_t)n;
+            st.htlcs[0].amount = paid.amount = 5000 + n;
+            st.htlcs[0].cltv_expiry = paid.cltv_expiry = 500 + (uint32_t)n;
             st.htlcs[0].offered_by_host = 1;
+            gz_ch_sha256(paid.preimage, 32, st.htlcs[0].payment_hash);
             st.htlcs[1].amount = 100;
             st.htlcs[1].cltv_expiry = 600;
         }
@@ -554,17 +577,17 @@ static void v_ch_10(void)
         /* member: verification nonce for its n, completion */
         CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, n, vn) == GZ_SG_OK);
         distinct &= fresh(vn);
-        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, n, NULL, 0, vn, &hs) == GZ_SG_OK);
-        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, n, NULL, 0, hs.psig, sig, txid) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, n, &paid, np, vn, &hs) == GZ_SG_OK);
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, n, &paid, np, hs.psig, sig, txid) == GZ_SG_OK);
         CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
         /* member: signing nonce on the host's n */
         CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, n, vn) == GZ_SG_OK);
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, NULL, 0, vn, &s) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, &paid, np, vn, &s) == GZ_SG_OK);
         distinct &= fresh(s.psig + 32);
         /* a resend of the host's n: another fresh nonce */
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, NULL, 0, vn, &s) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, &paid, np, vn, &s) == GZ_SG_OK);
         distinct &= fresh(s.psig + 32);
-        CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, n, NULL, 0, s.psig, sig, txid) == GZ_SG_OK);
+        CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, n, &paid, np, s.psig, sig, txid) == GZ_SG_OK);
         CHECK(chw_spends(&W, &st, GZ_CH_SIDE_HOST, sig, CHW_FUNDING));
     }
     CHECK(distinct && n_seen == 72);
@@ -575,18 +598,19 @@ static void v_ch_10(void)
 /* ---- SIM-CH-7 ---- */
 static void sim_ch_7(void)
 {
-    gz_ch_state_t st;
+    gz_ch_state_t st, st0;
+    gz_sg_ch_bind_t last;
     gz_sg_ch_signed_t s1, s2;
-    uint8_t vn[66], vn2[66], sig[64], txid[32], zero[64];
+    uint8_t vn[66], vn2[66], sig[64], sig0[64], txid[32], zero[64];
     chw_rnd_t before;
     memset(zero, 0, 64);
     fresh_world();
     n_seen = 0;
     chw_state(&W, &st, 0);
     points(&st, 0, 0);
-    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    CHECK(member_commit(&st, 0, sig0, vn) == GZ_SG_OK);
     fresh(vn);
-    chw_state(&W, &st, 5000);
+    st0 = st;
     points(&st, 1, 1);
     /* (a) n = 1 completed; the host re-sends it under a new signing nonce:
      * ignored, no partial signature produced */
@@ -622,7 +646,12 @@ static void sim_ch_7(void)
         CHECK(gz_sg_ch_index(W.member.sg, &W.member.slot, CHW_C) == GZ_SG_OK);   /* B9-4: recorded again at the start */
     }
     W.incarnation = 2;
-    CHECK(chw_bind(&W, &W.member, 0, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);
+    memset(&last, 0, sizeof last);
+    last.own_completed = 0;
+    last.own_state = &st0;
+    last.own_sig = sig0;
+    last.other_signed = GZ_SG_CH_NONE;
+    CHECK(chw_bind_from(&W, &W.member, &last) == GZ_SG_OK);
     CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s2.psig, sig, txid) == GZ_SG_E_NONCE);
     W.member.rnd = before;   /* the generator replays */
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn2) == GZ_SG_OK);
@@ -636,6 +665,10 @@ static void sim_ch_7(void)
      * the old one no longer completes, the one under the new one does */
     fresh_world();
     chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    points(&st, 1, 1);
+    CHECK(member_commit(&st, 1, sig, vn) == GZ_SG_OK);
     points(&st, 2, 2);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 2, vn) == GZ_SG_OK);
     CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 2, NULL, 0, vn, &s1) == GZ_SG_OK);

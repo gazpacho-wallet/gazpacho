@@ -236,6 +236,33 @@ foreach(rule 0 8 9 10 35)
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
 
+# The member's balance in the signer (S1-A piece A5; signer-process.md P-5: SP-14, the cap, the bind after a
+# restart), white box, with the two channel engines over it; its hostile half alone is the hostile suite's HH-27
+# (docs/design-2026-12/THREAT-MODEL-2.md 5.2). Rule 37 SG_BALANCE built off shows the loss it prevents.
+foreach(rule 0 37)
+  if(rule EQUAL 0)
+    set(t test_signer_balance)
+  else()
+    set(t test_signer_balance_off${rule})
+  endif()
+  add_executable(${t} tests/test_signer_balance.c ${GZ_SG_CH_SRC})
+  set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(${t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+  target_link_libraries(${t} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                        gazpacho_channel gazpacho_lobby secp256k1)
+  target_compile_options(${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  if(NOT rule EQUAL 0)
+    target_compile_definitions(${t} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  endif()
+  add_test(NAME ${t} COMMAND ${t})
+endforeach()
+foreach(side host member)
+  add_test(NAME signer_balance_kill_${side} COMMAND test_signer_balance kill ${side})
+endforeach()
+add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
+set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
+
 # spec/safety-rule.md 3b (AX-R4; owner ruling 9): the register of automatic families compiled without AX-1, then
 # without AX-2, then without AX-17 (GZ_AX_TEST_DROP, test builds only): the signer refuses that family first, nothing
 # signed, and the watch engine refuses the penalties without AX-1. The register's object comes before the libraries, so
