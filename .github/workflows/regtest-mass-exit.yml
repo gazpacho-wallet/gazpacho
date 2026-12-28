@@ -41,6 +41,7 @@ on:
       - tools/core-floor.py
       - tests/regtest/tree_massexit.c
       - .github/workflows/regtest-mass-exit.yml
+      - .github/actions/ci-sources/**
       - core/tree/**
       - core/exit/**
       - core/superscalar/**

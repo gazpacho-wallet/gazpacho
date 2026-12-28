@@ -7,8 +7,9 @@
 #
 # usage: sources.sh pack TREE DIR    fetch what TREE pins into DIR (one job)
 #        sources.sh use TREE DIR     take them from DIR, or fetch them if DIR is
-#                                    missing or empty, and point git and CMake
-#                                    at them for the rest of the job
+#                                    missing or empty (with a ::warning::), and
+#                                    point git and CMake at them for the rest
+#                                    of the job
 #        sources.sh check TREE BUILD the secp256k1-zkp a configure put in BUILD
 #                                    is the pinned commit, unchanged
 #
@@ -145,6 +146,7 @@ use)
     [ ! -e "$dir" ] || [ -d "$dir" ] || die "$dir is not a folder"
     from="their own hosts (no shared copy in this run)"
     dir=$work/new; mkdir "$dir"
+    echo "::warning::shared sources: no copy to use (this run has none, or its download failed or did not match its digest: see the step before); fetching them from their own hosts"
     fetch "$dir"
   fi
   verify "$dir"

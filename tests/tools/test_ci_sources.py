@@ -16,7 +16,9 @@ docs/notes/ci.md, "Shared sources").
 4. The workflows: every job that configures the project takes its sources
    through the action, one job of ci.yml and of deep-checks.yml packs them
    and cannot fail for it, no cache holds them, and every apt, npm,
-   Playwright, pip and curl download is one that is tried again.
+   Playwright, pip, curl and git download is one that is tried again. A copy
+   whose download failed is dropped with a warning, and a change to the
+   action runs the workflows that use it.
 Standard library only; nothing is built and no network is used.
 """
 import glob
@@ -137,6 +139,7 @@ def cmake_clone(run):
 
 r = sources("use", shared)
 check(r.returncode == 0 and r.git == 0 and r.curl == 0, "use: a good shared copy, nothing downloaded " + r.stderr)
+check("::warning::" not in r.stdout + r.stderr, "use: a good shared copy gives no warning")
 os.rename(up, up + ".away")
 d = cmake_clone(r)
 check(d is not None and git(d, "rev-parse", "HEAD") == PIN and open(os.path.join(d, "src", "a.c")).read() == "int a = 2;\n",
@@ -197,9 +200,10 @@ refused(d, "a link in place of the pack", "not a regular file")
 nowhere = os.path.join(T, "nowhere")
 r = sources("use", nowhere)
 check(r.returncode == 0 and r.git == 1 and r.curl == 2 and cmake_clone(r) is not None, "a missing copy is fetched " + r.stderr)
+check(r.stdout.count("::warning::") == 1, "a missing copy is fetched with a visible warning")
 os.makedirs(nowhere)
 r = sources("use", nowhere)
-check(r.returncode == 0 and r.git == 1, "an empty folder counts as missing")
+check(r.returncode == 0 and r.git == 1 and r.stdout.count("::warning::") == 1, "an empty folder counts as missing, with the warning")
 r = sources("use", os.path.join(T, "none"), git_fails=2)
 check(r.returncode == 0 and r.git == 3 and cmake_clone(r) is not None, "the git fetch fails twice, then works")
 r = sources("use", os.path.join(T, "none"), git_fails=99)
@@ -272,6 +276,19 @@ for path in sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")
 check(found >= 12, "the jobs that configure were found (%d)" % found)
 gz = code(read(".github", "actions", "gz-build", "action.yml"))
 check(0 < gz.find("sources.sh\" use .") < gz.find("cmake -B") < gz.find("sources.sh\" check ."), "gz-build: use, configure, check")
+for name in ("ci-sources", "gz-build"):
+    text = code(read(".github", "actions", name, "action.yml"))
+    get = re.search(r"id: shared\n((?:      .*\n)+)", text)
+    check(get and "continue-on-error: true" in get.group(1) and "digest-mismatch: error" in get.group(1),
+          name + ": a download with a wrong digest fails its step, not the job")
+    drop, use = text.find('[ "$SHARED" = success ] || rm -rf "$RUNNER_TEMP/ci-sources"'), text.find('sources.sh" use ')
+    check("SHARED: ${{ steps.shared.outcome }}" in text and 0 < drop < use, name + ": what a failed download left is deleted before sources.sh, which warns")
+for name in ("deep-checks.yml", "regtest-helpers.yml", "regtest-mass-exit.yml"):
+    paths = re.search(r"\n    paths:\n((?:      - .*\n)+)", code(read(".github", "workflows", name)))
+    check(paths and "      - .github/actions/ci-sources/**\n" in paths.group(1), name + ": a change to the shared sources runs it")
+scope = re.search(r"grep -Eq '([^']+)' <<< \"\$changed\"", read(".github", "workflows", "wallet-break-checks.yml"))
+check(scope and re.search(scope.group(1), ".github/actions/ci-sources/sources.sh") and not re.search(scope.group(1), "docs/notes/ci.md"),
+      "wallet-break-checks.yml: a change to the shared sources runs it")
 for name in ("ci.yml", "deep-checks.yml"):
     text = code(read(".github", "workflows", name))
     step = re.search(r"id: sources\n((?:        .*\n)+)", text)
@@ -286,6 +303,8 @@ for path in sorted(glob.glob(os.path.join(ROOT, ".github", "**", "*.yml"), recur
     for line in text.split("\n"):
         if re.search(r"\bcurl -", line):
             check("--retry 4 --retry-delay 45 --retry-all-errors" in line, name + ": curl tries again: " + line.strip()[:60])
+        if re.search(r"\bgit (?:-C \S+ )?(?:fetch|clone)\b", line):
+            check("retry.sh" in line, name + ": tried again: " + line.strip()[-60:])
         if re.search(r"\bnpm ci\b|playwright install|pip install", line):
             check("retry.sh" in line, name + ": tried again: " + line.strip()[-50:])
         if "apt-get" in line and not name.endswith("gz-build/action.yml"):

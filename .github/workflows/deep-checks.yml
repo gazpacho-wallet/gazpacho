@@ -106,6 +106,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/deep-checks.yml
+      - .github/actions/ci-sources/**
       - tools/deep-checks.py
       - tools/mutant_lists.py
 

@@ -63,6 +63,7 @@ on:
       - core/node/watches.c
       - program/executor.c
       - .github/workflows/regtest-helpers.yml
+      - .github/actions/ci-sources/**
 
 permissions:
   contents: read

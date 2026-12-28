@@ -96,6 +96,9 @@ runs:
       with:
         name: ci-sources
         path: ${{ runner.temp }}/ci-sources
+        # A copy that does not match the digest it was uploaded with fails this
+        # step: it is deleted below and fetched again, with a warning.
+        digest-mismatch: error
     - name: Check them against the pins, or fetch them
       # ../ci-sources/sources.sh: refused if they are not exactly what this
       # tree pins; fetched with spaced retries if there are none.
@@ -104,7 +107,9 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
         SHARED: ${{ steps.shared.outcome }}
       run: |
-        # A download cut short is no copy at all; a whole one that is wrong is refused.
+        # A download that failed, was cut short or did not match its digest is no
+        # copy at all: sources.sh warns and fetches. One that arrived as it was
+        # uploaded and is not what the tree pins is refused.
         [ "$SHARED" = success ] || rm -rf "$RUNNER_TEMP/ci-sources"
         bash "$ACTION_PATH/../ci-sources/sources.sh" use . "$RUNNER_TEMP/ci-sources"
     - name: Restore OpenSSL built with MemorySanitizer

@@ -20,6 +20,9 @@ runs:
       with:
         name: ci-sources
         path: ${{ runner.temp }}/ci-sources
+        # A copy that does not match the digest it was uploaded with fails this
+        # step: it is deleted below and fetched again, with a warning.
+        digest-mismatch: error
     - name: Check them against the pins, or fetch them
       shell: bash
       env:
@@ -27,6 +30,8 @@ runs:
         SHARED: ${{ steps.shared.outcome }}
         TREE: ${{ inputs.tree }}
       run: |
-        # A download cut short is no copy at all; a whole one that is wrong is refused.
+        # A download that failed, was cut short or did not match its digest is no
+        # copy at all: sources.sh warns and fetches. One that arrived as it was
+        # uploaded and is not what the tree pins is refused.
         [ "$SHARED" = success ] || rm -rf "$RUNNER_TEMP/ci-sources"
         bash "$ACTION_PATH/sources.sh" use "$TREE" "$RUNNER_TEMP/ci-sources"
