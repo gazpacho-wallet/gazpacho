@@ -6,6 +6,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-10** (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of `spec/exit.md` 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (`docs/THREAT-MODEL.md` 2.9).
 
+**Changes, 2026-12-28** (job cwguard): new cases HH-30, slow, failing and hostile chain servers beside an honest one, and HH-31, a chain server that agrees a channel's output is spent and holds back what the report needs; both green with one guard for each server (`docs/notes/chain-port.md` 18.1); their rows in 5.5. What the guards do not cure is said in HH-30.
+
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
 **Changes, 2026-12-26** (job fact256): new case HH-23, a host that fills a member's list of factories with past ones to push a live one out of view, green with the list of `program/factories.c` no longer bounded over the wallet's life; its row in 5.5. No rule changes. Fix round, same day (both reviews of #426): HH-23 extended to the bound on the watched listing (HH-23b), the end of a watch (HH-23e) and the slow start (HH-23d). Fix round 2, 2026-12-27 (the two re-checks of #426): HH-23e reworked (`exit_ended` alone ends no watch; the node's duties decide), HH-23g added (every walk of the index ends). Same day, #399 merged: HH-23e's six channel-output values end by the watch duty's own function (`gz_xd_duty`), asked by the node for every channel of the factory.
@@ -599,6 +601,18 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-27d, the signer** (`test_signer_round`, `one_tree_per_outpoint`): its own record outlives the program's slot; within one signer life it refuses whatever the program tells it. A restarted signer has no record until piece A4 seals them (MT-69).
 - Both directions: on `main` at `a4a9d7a4` HH-27a fails 50 of its checks: the second tree is signed and acked by all three members and called Live. Defence off: the rules `DEAD_LEAVES_C7_ALONE`, `REPLAY_NOT_LIVE_KEPT`, `REPLAY_NOT_LIVE_HELD`, `C7_NOT_LIVE_CLOSED`, `C7_AT_PROPOSAL`, `C7_AT_ACK`, `C7_LOST_AT_ACK`, `C7_LOST_UNKNOWN` (`tools/signing-mutants.py`), `closed-*` (`tests/funding/funding_mutants.d/closed-output.txt`), `node-output-open`, `node-live-twice-*`, `node-lost-silent` (`tests/node/mutants.d/reuse-outpoint.txt`), `sg-record-goes-with-slot` (`signer/tests/mutants.d/fixc7.txt`).
 
+**HH-30. Slow, failing and hostile chain servers beside an honest one.** Slice 1.5 (`docs/notes/chain-port.md` 18.1; added 2026-12-28, job cwguard). The wallet compares two to four chain servers. The host runs all but one of them, or holds them up, and publishes a revoked commitment that the honest server shows at once. The worker asks its servers in turn, so a server that hangs, takes 14.9 s for each request (the limit is 15 s) or names 200 decoy spenders for each output holds up the finding of the breach, and then its penalty: on `main`, over an hour, or never in the time simulated.
+
+- Ctest `chain_guard` (`test_scenes`, `test_seeds`; the real worker's engine, comparing, Esplora and Electrum backends and guards on a simulated clock): 24 scenes, among them decoys at one server and at three, 503 on outputs, a tip and nothing else, a hang, hang and answer in turn, headers that never come or do not link, a spend named before it is out, three hostile of four, truthful servers at 1.5, 2.9 and 14.9 s; 10 and 72 outputs, both orders, 1 and 44 penalties, with and without 64 other broadcasts; and 200 random seeds. Assert, whatever the other servers do: the first penalty is at the honest server within **173 s** of the breach if it is quick, **366 s** if it takes 14.9 s for each request; 44 penalties within 8.8 and 33.2 min.
+- Ctests `program_chain_real_hang`, `_decoy`, `_early` and `_two-slow`: the program's own worker and guards, with their threads, HTTP and a real signature, on the real clock, ten outputs. Assert: answered within 130 s.
+- The other direction: the guards tell nothing but a spend whose signature verified, never a tip, a depth, an "unspent" or `TIP_SYNCED` (`test_look_and_tell`, `test_not_verified`, `test_wrong_network`); the comparing backend and its quorum are not changed.
+- **Not covered:** the tip, `TIP_SYNCED`, every output but a channel's funding output (a breach's second-stage outputs among them) and packages. They still wait for the sum over all servers, as on `main`, and get somewhat slower (`docs/notes/chain-port.md` 18.1). BEFORE BALANCES (Part 2). Nor is a wallet with one server, or one with no server that is truthful and works.
+
+**HH-31. A chain server that agrees, and holds back.** Slice 1.5 (`docs/notes/chain-port.md` 18.1; added 2026-12-28, job cwguard). The bad server answers truthfully that the channel's output is spent, so the servers agree and the worker tells no one-source evidence; then it fails every question for the spender's bytes, or about the tip, so the agreed report is never made.
+
+- Ctest `chain_guard`, scenes "bytes withheld" and "no tip": the bounds of HH-30. `test_told_again`: the tip ends after the breach. Assert: the spend is told again, at most 13 min apart, so that its penalties are sent again.
+- Ctests `program_chain_real_bytes` and `program_chain_real_tip`: both ways against the program's own worker and guards on the real clock. Assert: answered within 130 s.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -790,6 +804,8 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-26 | green | `hostile_hh26_payout_cross_check` | before balances | — (green from its first commit: rule 180 lands with it) |
 | HH-23 | green | `program_factories` | Slice 1.5 | — (green from its first commit: the list of `program/factories.c` holds every factory) |
 | HH-27 | green | `hostile_reuse_outpoint` | before balances | — (green from its first commit: C7's record of a creation funded, not live is kept) |
+| HH-30 | green | `chain_guard`, `program_chain_real_hang`, `program_chain_real_decoy`, `program_chain_real_early`, `program_chain_real_two-slow` | Slice 1.5 | — (the breach answer only; the tip, `TIP_SYNCED` and other outputs before balances) |
+| HH-31 | green | `chain_guard`, `program_chain_real_bytes`, `program_chain_real_tip` | Slice 1.5 | — (green from its first commit: a guard needs no agreement) |
 
 ## 6. The unknowns, as experiments
 

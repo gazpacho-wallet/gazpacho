@@ -1,0 +1,554 @@
+/* SPDX-License-Identifier: MIT */
+/* The program's own chain worker and its guards (gzp_chain_open: their threads, their HTTP, the verifier of a spend one
+ * source reports), on the real clock, over an honest server and one or two others in this process: a made-up regtest
+ * chain, ten watched outputs, the first four of them channels'. The first is spent, right after the honest server's guard
+ * was told that it is not, by a transaction with a real signature, and only the honest server is sure to show it.
+ *
+ *   test_program_chain_real SCENE    one scene: the answer must reach the honest server within BOUND_MS. SCENE: tip,
+ *                                    bytes, hang, decoy (takes 14 s for each lie), early (names the spend before it is
+ *                                    out), two-slow. About two minutes each, nearly all of it waiting.
+ *   test_program_chain_real edges    a restart, a change of servers and an end while every request hangs, and the
+ *                                    minimum fee asked while a server hangs: the loop never waits
+ *
+ * What the simulated clock of chain_guard leaves out (threads, sockets, the adapter) is in here. */
+#define _POSIX_C_SOURCE 200809L
+#include <arpa/inet.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "gazpacho/chain.h"
+#include "pchain.h"
+#include "wport.h"
+
+#define WATCHES 10
+#define CHANNELS 4
+#define AMOUNT 250000u
+#define TIPS_MAX 512
+#define SLOW_MS 14000u
+/* A look every 120 s, and then at most thirteen requests (docs/notes/chain-port.md), each a few ms here: a second of
+ * these, and nine for a machine that is busy. */
+#define BOUND_MS (GZ_CHAINW_LOOK_MS + 10000u)
+
+enum { TIP = 0, BYTES, HANG, DECOY, EARLY, TWO_SLOW, CASES };
+static const char *const NAMES[CASES] = {"tip", "bytes", "hang", "decoy", "early", "two-slow"};
+
+static int failures, checks;
+#define CHECK(c)                                                                         \
+    do {                                                                                 \
+        checks++;                                                                        \
+        if (!(c)) {                                                                      \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);       \
+            failures++;                                                                  \
+        }                                                                                \
+    } while (0)
+
+typedef struct {
+    uint8_t b[256], id[32];
+    size_t n;
+} tx_t;
+
+static pthread_mutex_t MU = PTHREAD_MUTEX_INITIALIZER; /* all of the following */
+static struct {
+    int scene, spent, answered, refused;
+    int armed;      /* the chain is open: from now on they are slow or hang */
+    int over;       /* the servers let go of what they hold */
+    unsigned hung;  /* requests that hang now */
+    uint8_t hdr[TIPS_MAX][GZ_HEADER_LEN], id[TIPS_MAX][32];
+    uint32_t top;
+    tx_t prev[WATCHES], spender, answer;
+    uint64_t spent_at, answered_at, last[WATCHES];
+} S;
+
+static unsigned TALKS; /* connections being answered, under MU */
+
+static uint64_t now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+static void wait_ms(uint32_t ms)
+{
+    struct timespec t = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000};
+    nanosleep(&t, NULL);
+}
+
+/* ---- the chain ---- */
+
+/* The key and the signature of tests/program/test_spendver.c: input 0 of S.spender, which spends S.prev[0]:0. */
+static const uint8_t KEY[32] = {
+    0xb9, 0xd4, 0x3a, 0x9c, 0xb2, 0x4f, 0x4a, 0x4b, 0x51, 0x59, 0x9a, 0x80, 0x5f, 0x24, 0x3c, 0x22,
+    0x98, 0xd7, 0xfc, 0xb6, 0x8f, 0x41, 0xf7, 0x4f, 0x88, 0x58, 0x8c, 0xc0, 0x48, 0x7e, 0x5d, 0xa7,
+};
+static const uint8_t SIG[64] = {
+    0x9c, 0xef, 0x7f, 0x27, 0x3a, 0x51, 0x34, 0xa1, 0x45, 0x3a, 0x7a, 0xa6, 0x0e, 0x85, 0x2a, 0x30,
+    0x49, 0x3b, 0x24, 0xc7, 0xe1, 0x43, 0xc4, 0xb8, 0xa7, 0x19, 0x83, 0xc8, 0x05, 0x6c, 0x2c, 0x3f,
+    0x65, 0x3b, 0x46, 0x84, 0x5e, 0x27, 0x6f, 0xff, 0xf4, 0x95, 0xdb, 0x03, 0x05, 0x17, 0x2a, 0x8c,
+    0x97, 0x09, 0x84, 0xcd, 0x49, 0x2d, 0xc4, 0x43, 0x49, 0x91, 0x86, 0x6d, 0xb7, 0x21, 0xb8, 0x53,
+};
+
+static void put(tx_t *t, const void *p, size_t n)
+{
+    memcpy(t->b + t->n, p, n);
+    t->n += n;
+}
+static void put_le(tx_t *t, uint64_t v, int n)
+{
+    for (int i = 0; i < n; i++) t->b[t->n++] = (uint8_t)(v >> (8 * i));
+}
+static void make(tx_t *t, const uint8_t from[32], uint64_t value, const uint8_t *spk, size_t len, const uint8_t *sig)
+{
+    t->n = 0;
+    put_le(t, 2, 4);
+    if (sig) put_le(t, 0x0100, 2);
+    put_le(t, 1, 1);
+    put(t, from, 32);
+    put_le(t, 0, 5);
+    put_le(t, 0xfffffffdu, 4);
+    put_le(t, 1, 1);
+    put_le(t, value, 8);
+    put_le(t, len, 1);
+    put(t, spk, len);
+    if (sig) {
+        put_le(t, 1, 1);
+        put_le(t, 64, 1);
+        put(t, sig, 64);
+    }
+    put_le(t, 0, 4);
+    if (!gz_txid_from_raw(t->b, t->n, t->id)) abort();
+}
+
+static void mine(void) /* under MU, or before the threads */
+{
+    uint32_t h = S.top + 1;
+    uint8_t *p = S.hdr[h];
+    if (h >= TIPS_MAX) return;
+    p[3] = 0x20;
+    memcpy(p + 4, S.id[h - 1], 32);
+    memcpy(p + 36, &h, 4);
+    memcpy(p + 72, "\xff\xff\x7f\x20", 4);
+    for (uint32_t n = 0;; n++) {
+        memcpy(p + 76, &n, 4);
+        if (gz_header_check_pow(p, GZ_NET_REGTEST) == GZ_POW_OK) break;
+    }
+    gz_header_hash(p, S.id[h]);
+    S.top = h;
+}
+
+static void world(int scene)
+{
+    static const uint8_t end[] = {0xda, 0xe5, 0x49, 0x4d, 0xff, 0xff, 0x7f, 0x20, 2};
+    static const uint8_t pay[22] = {0x00, 0x14, 0xab}, coin[32] = {0x42};
+    uint8_t script[34] = {0x51, 0x20};
+    memset(&S, 0, sizeof S);
+    S.scene = scene;
+    memcpy(script + 2, KEY, 32);
+    S.hdr[0][0] = 1;
+    if (!gz_hash_from_hex("4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b", 64, S.hdr[0] + 36)) abort();
+    memcpy(S.hdr[0] + 68, end, sizeof end);
+    gz_header_hash(S.hdr[0], S.id[0]);
+    for (int i = 0; i < 5; i++) mine();
+    for (int i = 0; i < WATCHES; i++) {
+        uint8_t from[32] = {0x42};
+        from[1] = (uint8_t)i;
+        make(&S.prev[i], i ? from : coin, AMOUNT, script, sizeof script, NULL);
+    }
+    make(&S.spender, S.prev[0].id, AMOUNT - 500, pay, sizeof pay, SIG);
+    make(&S.answer, S.spender.id, AMOUNT - 1000, pay, sizeof pay, NULL);
+}
+
+/* ---- the servers ---- */
+
+typedef struct {
+    int ls, k; /* 0: the honest one */
+} server_t;
+typedef struct {
+    int s, k;
+} client_t;
+
+static void hex(const uint8_t *b, size_t n, char *out)
+{
+    for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", b[i]);
+}
+
+/* The status, and the body in out. */
+static int answer(int k, const char *path, const char *body, char *out)
+{
+    char h[65];
+    uint8_t id[32], raw[256];
+    size_t n = 0;
+    int tip = !strncmp(path, "/blocks/tip/", 12), bytes = strstr(path, "/hex") != NULL;
+    int early = k && S.scene == EARLY;
+    out[0] = 0;
+    if (k && ((S.scene == TIP && tip) || (S.scene == BYTES && bytes))) return 503;
+    if (body) {
+        if (!gz_hex_decode(body, strlen(body), raw, sizeof raw, &n) || !gz_txid_from_raw(raw, n, id)) return 400;
+        if (!memcmp(id, S.answer.id, 32) && !S.spent) { /* what it spends is not there yet */
+            S.refused += !k;
+            return strcpy(out, "bad-txns-inputs-missingorspent"), 400;
+        }
+        if (!k && !memcmp(id, S.answer.id, 32) && !S.answered) {
+            S.answered = 1;
+            S.answered_at = now_ms();
+        }
+        gz_hash_to_hex(id, out);
+        return 200;
+    }
+    if (!strcmp(path, "/blocks/tip/height")) return sprintf(out, "%u", S.top), 200;
+    if (!strcmp(path, "/blocks/tip/hash")) return gz_hash_to_hex(S.id[S.top], out), 200;
+    if (!strncmp(path, "/block-height/", 14)) {
+        uint32_t at = (uint32_t)strtoul(path + 14, NULL, 10);
+        if (at > S.top) return 404;
+        return gz_hash_to_hex(S.id[at], out), 200;
+    }
+    if (!strncmp(path, "/block/", 7)) {
+        for (uint32_t i = 0; i <= S.top; i++) {
+            gz_hash_to_hex(S.id[i], h);
+            if (!strncmp(path + 7, h, 64)) return hex(S.hdr[i], GZ_HEADER_LEN, out), 200;
+        }
+        return 404;
+    }
+    if (strncmp(path, "/tx/", 4) || strlen(path) < 68 || !gz_hash_from_hex(path + 4, 64, id)) return 404;
+    for (int i = 0; i <= WATCHES; i++) {
+        const tx_t *t = i < WATCHES ? &S.prev[i] : &S.spender;
+        if (memcmp(t->id, id, 32) || (i == WATCHES && !S.spent && !early)) continue;
+        if (bytes) return hex(t->b, t->n, out), 200;
+        if (i == WATCHES || !strstr(path, "/outspend/")) return 404;
+        if (!k) S.last[i] = now_ms();
+        if (k && S.scene == DECOY) { /* each output spent by a transaction that does not */
+            gz_hash_to_hex(S.prev[(i + 1) % WATCHES].id, h);
+            return sprintf(out, "{\"spent\":true,\"txid\":\"%s\",\"vin\":0,\"status\":{\"confirmed\":false}}", h), 200;
+        }
+        if (i || !(S.spent || early)) return sprintf(out, "{\"spent\":false}"), 200;
+        gz_hash_to_hex(S.spender.id, h);
+        return sprintf(out, "{\"spent\":true,\"txid\":\"%s\",\"vin\":0,\"status\":{\"confirmed\":false}}", h), 200;
+    }
+    return 404;
+}
+
+/* It takes `ms`, or until the servers are told to let go. */
+static void hold(uint32_t ms)
+{
+    uint64_t end = now_ms() + ms;
+    pthread_mutex_lock(&MU);
+    S.hung++;
+    while (S.armed && !S.over && now_ms() < end) {
+        pthread_mutex_unlock(&MU);
+        wait_ms(5);
+        pthread_mutex_lock(&MU);
+    }
+    S.hung--;
+    pthread_mutex_unlock(&MU);
+}
+
+static void *talk(void *arg)
+{
+    client_t c = *(client_t *)arg;
+    pthread_mutex_lock(&MU);
+    TALKS++;
+    pthread_mutex_unlock(&MU);
+    char q[4096], out[1024], a[1400], *body = NULL, *path, *sp;
+    size_t n = 0, want = 0;
+    ssize_t r;
+    free(arg);
+    while (n < sizeof q - 1 && (r = read(c.s, q + n, sizeof q - 1 - n)) > 0) {
+        n += (size_t)r;
+        q[n] = 0;
+        if (!body && (body = strstr(q, "\r\n\r\n")) != NULL) {
+            const char *l = strstr(q, "Content-Length: ");
+            body += 4;
+            want = l && l < body ? (size_t)strtoul(l + 16, NULL, 10) : 0;
+        }
+        if (body && (size_t)(q + n - body) >= want) break;
+    }
+    path = body ? strchr(q, ' ') : NULL;
+    if (path && (sp = strchr(path + 1, ' ')) != NULL) {
+        *sp = 0;
+        int post = !strncmp(q, "POST", 4), zero = !strcmp(path + 1, "/block-height/0");
+        if (c.k && !zero && (S.scene == DECOY || S.scene == TWO_SLOW)) hold(SLOW_MS);
+        if (c.k && !zero && S.scene == HANG) hold(UINT32_MAX);
+        pthread_mutex_lock(&MU);
+        int st = answer(c.k, path + 1, post ? body : NULL, out);
+        pthread_mutex_unlock(&MU);
+        int len = snprintf(a, sizeof a, "HTTP/1.1 %d x\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s", st, strlen(out), out);
+        r = send(c.s, a, (size_t)len, MSG_NOSIGNAL); /* the client may have left */
+        (void)r;
+    }
+    close(c.s);
+    pthread_mutex_lock(&MU);
+    TALKS--;
+    pthread_mutex_unlock(&MU);
+    return NULL;
+}
+
+static void *serve(void *arg)
+{
+    server_t *me = arg;
+    for (;;) {
+        pthread_t t;
+        client_t *c;
+        int s = accept(me->ls, NULL, NULL);
+        if (s < 0) return NULL; /* shut down */
+        if ((c = malloc(sizeof *c)) == NULL) abort();
+        c->s = s;
+        c->k = me->k;
+        if (pthread_create(&t, NULL, talk, c) != 0) abort();
+        pthread_detach(t);
+    }
+}
+
+/* ---- a run ---- */
+
+static server_t SV[3];
+static pthread_t SV_T[3];
+static char URL[3][64];
+
+static void serve_all(int scene, int n)
+{
+    world(scene);
+    for (int i = 0; i < n; i++) {
+        /* three names of this machine: the program wants its sources on different hosts */
+        static const char *const host[3] = {"127.0.0.1", "localhost", "[::1]"};
+        int six = i == 2;
+        struct sockaddr_in a4;
+        struct sockaddr_in6 a6;
+        struct sockaddr *sa = six ? (struct sockaddr *)&a6 : (struct sockaddr *)&a4;
+        socklen_t len = six ? sizeof a6 : sizeof a4;
+        memset(&a4, 0, sizeof a4);
+        memset(&a6, 0, sizeof a6);
+        a4.sin_family = AF_INET;
+        a4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a6.sin6_family = AF_INET6;
+        a6.sin6_addr = in6addr_loopback;
+        SV[i].k = i;
+        if ((SV[i].ls = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM, 0)) < 0 || bind(SV[i].ls, sa, len) != 0 ||
+            listen(SV[i].ls, 32) != 0 || getsockname(SV[i].ls, sa, &len) != 0 ||
+            pthread_create(&SV_T[i], NULL, serve, &SV[i]) != 0) {
+            fprintf(stderr, "no local server\n");
+            exit(1);
+        }
+        snprintf(URL[i], sizeof URL[i], "http://%s:%u", host[i], (unsigned)ntohs(six ? a6.sin6_port : a4.sin_port));
+    }
+}
+
+static void serve_none(int n)
+{
+    unsigned left = 1;
+    pthread_mutex_lock(&MU);
+    S.over = 1;
+    pthread_mutex_unlock(&MU);
+    for (int i = 0; i < n; i++) {
+        shutdown(SV[i].ls, SHUT_RDWR);
+        pthread_join(SV_T[i], NULL);
+        close(SV[i].ls);
+    }
+    while (left) { /* nobody still reads the world */
+        wait_ms(5);
+        pthread_mutex_lock(&MU);
+        left = TALKS;
+        pthread_mutex_unlock(&MU);
+    }
+}
+
+static void open_chain(gzp_chain_t *c, int n)
+{
+    static const char *const ops[3] = {"a", "b", "c"};
+    const char *urls[3] = {URL[0], URL[1], URL[2]};
+    if (gzp_chain_open(c, urls, ops, (size_t)n, GZ_NET_REGTEST, 5000, NULL) != 0) {
+        fprintf(stderr, "the chain did not open\n");
+        exit(1);
+    }
+    pthread_mutex_lock(&MU);
+    S.armed = 1;
+    pthread_mutex_unlock(&MU);
+}
+
+static int is_breach(const gz_event_t *ev)
+{
+    return ev->kind == GZ_EVENT_CHAIN &&
+           (ev->u.chain.kind == GZ_CHAIN_SPEND_ONE_SOURCE || ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) &&
+           !memcmp(ev->u.chain.txid, S.spender.id, 32) && !memcmp(ev->u.chain.outpoint.txid, S.prev[0].id, 32);
+}
+
+static void scene(int which)
+{
+    static gzp_chain_t c;
+    int n = which == TWO_SLOW ? 3 : 2;
+    unsigned told = 0;
+    uint64_t start;
+    serve_all(which, n);
+    open_chain(&c, n);
+    CHECK(c.n_guards == (size_t)n);
+    for (int i = 0; i < WATCHES; i++)
+        CHECK((i < CHANNELS ? gzp_chain_watch_channel : gzp_chain_watch_outpoint)(&c, S.prev[i].id, 0, 1, (uint32_t)i + 1) == 0);
+    start = now_ms();
+    for (;;) {
+        gz_event_t ev;
+        gz_chainw_guard_stats st;
+        struct pollfd p = {gzp_chain_fd(&c), POLLIN, 0};
+        uint64_t now = now_ms();
+        CHECK(gz_chainw_guard_stats_get(c.w, 0, &st));
+        pthread_mutex_lock(&MU);
+        /* the worst moment: right after the honest server's guard was told that all four are unspent */
+        if (!S.spent && st.looks >= CHANNELS && S.last[0]) {
+            S.spent = 1;
+            S.spent_at = now;
+        }
+        int done = S.answered || now >= start + 2 * BOUND_MS;
+        pthread_mutex_unlock(&MU);
+        if (done) break;
+        (void)poll(&p, 1, 20);
+        while (gzp_chain_take(&c, &ev) == 1)
+            if (is_breach(&ev)) {
+                told++;
+                CHECK(gzp_chain_broadcast(&c, S.answer.b, S.answer.n, NULL) == 0);
+            }
+        CHECK(gzp_chain_retry(&c) == 0);
+    }
+    /* The worker and its guards end at once, whatever still hangs. The rest of the program's end can wait for the
+     * request its sources' monitor is making (csrc.c), which nothing interrupts: printed, no bound here. */
+    uint64_t from = now_ms();
+    gz_chainw_free(c.w);
+    c.w = NULL;
+    uint64_t closed = now_ms() - from;
+    gzp_chain_close(&c);
+    uint64_t whole = now_ms() - from;
+    pthread_mutex_lock(&MU);
+    CHECK(S.spent && told && S.answered);
+    CHECK(S.answered && S.answered_at - S.spent_at <= BOUND_MS);
+    CHECK(closed < 3000);
+    printf("%s: the breach answered after %.1f s (bound %.0f), told %u times, refused before it was out %d times; the worker and guards ended in %.2f s, the program's chain in %.2f\n",
+           NAMES[which], S.answered ? (double)(S.answered_at - S.spent_at) / 1000 : -1.0, (double)BOUND_MS / 1000, told, S.refused,
+           (double)closed / 1000, (double)whole / 1000);
+    pthread_mutex_unlock(&MU);
+    serve_none(n);
+}
+
+/* ---- the edges ---- */
+
+static int mm_calls, mm_answered;
+static void on_mempool(void *ctx, int answered, uint64_t value)
+{
+    (void)ctx;
+    (void)value;
+    mm_calls++;
+    mm_answered = answered;
+}
+
+static void until_hung(unsigned n)
+{
+    for (int i = 0; i < 2000; i++) {
+        pthread_mutex_lock(&MU);
+        unsigned h = S.hung;
+        pthread_mutex_unlock(&MU);
+        if (h >= n) return;
+        wait_ms(5);
+    }
+    CHECK(!"the requests hang");
+}
+
+/* The breach told within `ms`. */
+static int breach_told(gzp_chain_t *c, uint32_t ms)
+{
+    uint64_t end = now_ms() + ms;
+    int told = 0;
+    while (!told && now_ms() < end) {
+        gz_event_t ev;
+        struct pollfd p = {gzp_chain_fd(c), POLLIN, 0};
+        (void)poll(&p, 1, 20);
+        while (gzp_chain_take(c, &ev) == 1) told = told || is_breach(&ev);
+        CHECK(gzp_chain_retry(c) == 0);
+    }
+    return told;
+}
+
+static void edges(void)
+{
+    static gzp_chain_t c;
+    static gzp_chain_client_t worker, lookup;
+    gz_source_spec src[2];
+    uint64_t from, v;
+    serve_all(HANG, 2);
+    pthread_mutex_lock(&MU);
+    S.spent = 1;
+    S.spent_at = now_ms();
+    pthread_mutex_unlock(&MU);
+    open_chain(&c, 2);
+    c.mempool_answer = on_mempool;
+    CHECK(c.n_guards == 2);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
+    CHECK(breach_told(&c, 5000)); /* the worker hangs at the other server; the honest one's guard tells it */
+    until_hung(2); /* the worker's request and a guard's */
+
+    /* the servers' minimum fee: the loop does not wait for the one that hangs */
+    from = now_ms();
+    CHECK(gzp_chain_mempool_min(&c, &v) == GZP_WPORT_LATER && v == 0);
+    CHECK(now_ms() - from < 500);
+
+    /* a restart: at once, and the new incarnation has its guards */
+    from = now_ms();
+    gzp_chain_restart(&c);
+    CHECK(now_ms() - from < 500);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 2) == 0);
+    CHECK(breach_told(&c, 5000));
+    until_hung(2);
+
+    /* a change of servers (the other order), with the watch as it was: its guards still look at it */
+    src[0] = c.src[1];
+    src[1] = c.src[0];
+    CHECK(gzp_chain_client_open(&worker, src, 2, GZ_NET_REGTEST, 0, &c.opts, NULL, 0) == 0);
+    CHECK(gzp_chain_client_open(&lookup, src, 2, GZ_NET_REGTEST, 0, &c.opts, NULL, 0) == 0);
+    from = now_ms();
+    CHECK(gzp_chain_swap(&c, &worker, &lookup, src, 2) == 1);
+    CHECK(now_ms() - from < 3000);
+    CHECK(c.n_guards == 2 && breach_told(&c, 5000));
+
+    /* the minimum fee comes, from the one that answers, once the other's time is up (the test's servers let go) */
+    pthread_mutex_lock(&MU);
+    S.over = 1;
+    pthread_mutex_unlock(&MU);
+    from = now_ms();
+    while (!mm_calls && now_ms() - from < 60000) {
+        gz_event_t ev;
+        wait_ms(20);
+        while (gzp_chain_take(&c, &ev) == 1) {
+        }
+        CHECK(gzp_chain_retry(&c) == 0);
+    }
+    CHECK(mm_calls == 1);
+    from = now_ms();
+    gzp_chain_close(&c);
+    CHECK(now_ms() - from < 3000);
+    serve_none(2);
+
+    /* one server: no guard, and a breach told as it always was */
+    serve_all(TIP, 1);
+    pthread_mutex_lock(&MU);
+    S.spent = 1;
+    pthread_mutex_unlock(&MU);
+    open_chain(&c, 1);
+    CHECK(c.n_guards == 0);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
+    CHECK(breach_told(&c, 10000));
+    gzp_chain_close(&c);
+    serve_none(1);
+    printf("edges: done, minimum fee answers=%d\n", mm_answered);
+}
+
+int main(int argc, char **argv)
+{
+    int found = 0;
+    gz_network_allow_regtest(true);
+    if (argc == 2 && !strcmp(argv[1], "edges")) edges(), found = 1;
+    for (int i = 0; argc == 2 && i < CASES; i++)
+        if (!strcmp(argv[1], NAMES[i])) scene(i), found = 1;
+    if (!found) return 2;
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

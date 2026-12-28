@@ -9,6 +9,9 @@
  * mutex held while they do I/O. The loop-side calls take the mutex for a few
  * instructions and never wait on a condition variable, so they cannot block
  * on the network or on the worker.
+ *
+ * With guards (guard.c) more threads take the same mutex, on the same terms.
+ * The event queue then has several producers: `room` is a broadcast.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -22,6 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "guard.h"
 #include "watch.h"
 
 typedef enum req_kind {
@@ -49,6 +53,7 @@ typedef struct request {
  * too many without asking the worker. */
 typedef struct mirror {
   bool tx; /* else an outpoint */
+  bool first; /* set with GZ_CHAINW_FIRST, once: kept */
   uint8_t txid[GZ_HASH_LEN];
   uint32_t vout;
 } mirror;
@@ -57,7 +62,7 @@ struct gz_chainw {
   gz_chainw_config cfg;
   pthread_mutex_t mu;
   pthread_cond_t work; /* the worker sleeps here between passes */
-  pthread_cond_t room; /* the worker waits here for room in the event queue */
+  pthread_cond_t room; /* the worker and the guards wait here for room in the event queue */
   pthread_t thread;
   int wake_r, wake_w;
   /* all below under mu */
@@ -72,7 +77,9 @@ struct gz_chainw {
   uint64_t generation;
   bool reset_pending; /* the engine still holds the previous generation */
   bool stop;
-  uint64_t passes, n_events, waits, diverged;
+  uint64_t passes, n_events, waits, diverged, unguarded;
+  gz_guards *guards; /* NULL: none. Set before the threads, freed after them */
+  size_t n_guards;
   /* worker thread only */
   gz_watch *engine;
   request coin_q[GZ_CHAINW_MAX_COINS]; /* lookups handed over, oldest first */
@@ -186,8 +193,29 @@ static void engine_emit(void *ctx, const gz_chainw_event *ev) {
       w->ev_count++;
     }
     w->n_events++;
+    if (w->guards != NULL) gz_guards_note(w->guards, ev);
   }
   pthread_mutex_unlock(&w->mu);
+}
+
+/* The guards' way in, with mu held (guard.h, `put`): one event, or a wait
+ * for room. Whether the event still counts is the guard's to say: what it
+ * found belongs to the generation it began in. A reset purges the queue, so
+ * an event queued before it is gone. */
+static int guard_put(void *ctx, const gz_chainw_event *ev) {
+  gz_chainw *w = ctx;
+  if (w->ev_count == w->cfg.max_results) {
+    w->waits++;
+    pthread_cond_wait(&w->room, &w->mu);
+    return 0;
+  }
+  gz_chainw_event *slot = &w->events[(w->ev_head + w->ev_count) % w->cfg.max_results];
+  *slot = *ev;
+  slot->generation = w->generation;
+  if (w->ev_count == 0) wake_set(w);
+  w->ev_count++;
+  w->n_events++;
+  return 1;
 }
 
 /* ---- the worker thread --------------------------------------------------- */
@@ -204,7 +232,7 @@ static void apply_requests(gz_chainw *w) {
         if (rc == GZ_CHAINW_OK && r->tag) gz_watch_tag(w->engine, true, r->txid, 0, r->tag);
         break;
       case REQ_WATCH_OUTPOINT:
-        rc = gz_watch_outpoint(w->engine, r->txid, r->vout, r->depth, r->flags);
+        rc = gz_watch_outpoint(w->engine, r->txid, r->vout, r->depth, r->flags & ~GZ_CHAINW_FIRST);
         if (rc == GZ_CHAINW_OK && r->tag) gz_watch_tag(w->engine, false, r->txid, r->vout, r->tag);
         break;
       case REQ_DROP_TX: gz_watch_drop_tx(w->engine, r->txid); break;
@@ -234,7 +262,10 @@ static void apply_requests(gz_chainw *w) {
 static void engine_between(void *ctx) {
   gz_chainw *w = ctx;
   pthread_mutex_lock(&w->mu);
-  if (!w->stop && !w->reset_pending) apply_requests(w);
+  if (!w->stop && !w->reset_pending) {
+    apply_requests(w);
+    if (w->guards != NULL) gz_guards_tip_read(w->guards, gz_watch_tip_read(w->engine));
+  }
   pthread_mutex_unlock(&w->mu);
 }
 
@@ -360,7 +391,8 @@ static bool set_nonblocking_cloexec(int fd) {
 gz_chainw *gz_chainw_new(const gz_chainw_config *cfg) {
   if (cfg == NULL || cfg->max_requests == 0 || cfg->max_requests > 1000000 ||
       cfg->max_results < 2 || cfg->max_results > 1000000 ||
-      cfg->max_requests < cfg->max_watches + GZ_CHAINW_MAX_BROADCASTS)
+      cfg->max_requests < cfg->max_watches + GZ_CHAINW_MAX_BROADCASTS ||
+      (cfg->n_guards != 0 && (cfg->guards == NULL || cfg->verify_spend == NULL || cfg->n_guards > GZ_MULTI_MAX_SERVERS)))
     return NULL;
   gz_chainw *w = calloc(1, sizeof *w);
   if (w == NULL) return NULL;
@@ -422,8 +454,37 @@ gz_chainw *gz_chainw_new(const gz_chainw_config *cfg) {
     }
   }
   w->generation = 1;
-  if (ok) ok = pthread_create(&w->thread, NULL, worker_main, w) == 0;
+  if (ok && cfg->n_guards != 0) {
+    gz_guards_config gc;
+    memset(&gc, 0, sizeof gc);
+    gc.sources = cfg->guards;
+    gc.n = cfg->n_guards;
+    gc.network = cfg->network;
+    gc.verify = cfg->verify_spend;
+    gc.verify_ctx = cfg->verify_ctx;
+    gc.attempts = cfg->broadcast_attempts;
+    gc.backoff_ms = cfg->broadcast_backoff_ms;
+    gc.backoff_max_ms = cfg->broadcast_backoff_max_ms;
+    gc.now_ms = w->cfg.now_ms;
+    gc.clock_ctx = w->cfg.clock_ctx;
+    gc.mu = &w->mu;
+    gc.put = guard_put;
+    gc.put_ctx = w;
+    w->guards = gz_guards_new(&gc);
+    w->n_guards = cfg->n_guards;
+    ok = w->guards != NULL && gz_guards_start(w->guards);
+  }
+  if (ok) {
+    ok = pthread_create(&w->thread, NULL, worker_main, w) == 0;
+    if (!ok && w->guards != NULL) {
+      pthread_mutex_lock(&w->mu);
+      gz_guards_stop(w->guards);
+      pthread_mutex_unlock(&w->mu);
+      gz_guards_join(w->guards);
+    }
+  }
   if (!ok) {
+    gz_guards_free(w->guards);
     if (have_room) pthread_cond_destroy(&w->room);
     if (have_work) pthread_cond_destroy(&w->work);
     if (have_mu) pthread_mutex_destroy(&w->mu);
@@ -462,7 +523,7 @@ static mirror *set_find(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], 
 static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                      uint32_t depth, unsigned flags, uint32_t tag) {
   if (w == NULL || txid == NULL || depth > GZ_CHAINW_MAX_DEPTH ||
-      (flags & ~GZ_CHAINW_NOT_BEFORE) != 0)
+      (flags & ~(tx ? GZ_CHAINW_NOT_BEFORE : GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0)
     return GZ_CHAINW_INVALID;
   request r;
   memset(&r, 0, sizeof r);
@@ -474,16 +535,23 @@ static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uin
   r.tag = tag;
   pthread_mutex_lock(&w->mu);
   int rc;
-  bool known = set_find(w, tx, txid, vout) != NULL;
-  if (!known && w->set_count == w->cfg.max_watches) {
+  mirror *m = set_find(w, tx, txid, vout);
+  if (m == NULL && w->set_count == w->cfg.max_watches) {
     rc = GZ_CHAINW_FULL;
   } else {
     rc = enqueue(w, &r);
-    if (rc == GZ_CHAINW_OK && !known) {
-      mirror *m = &w->set[w->set_count++];
+    if (rc == GZ_CHAINW_OK && m == NULL) {
+      m = &w->set[w->set_count++];
+      memset(m, 0, sizeof *m);
       m->tx = tx;
       m->vout = vout;
       memcpy(m->txid, txid, GZ_HASH_LEN);
+    }
+    if (rc == GZ_CHAINW_OK) {
+      m->first = m->first || (flags & GZ_CHAINW_FIRST) != 0;
+      if (m->first && w->guards != NULL &&
+          !gz_guards_watch(w->guards, txid, vout, (flags & GZ_CHAINW_NOT_BEFORE) != 0))
+        w->unguarded++;
     }
   }
   pthread_mutex_unlock(&w->mu);
@@ -523,7 +591,10 @@ static int unwatch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], u
   mirror *m = set_find(w, tx, txid, vout);
   if (m != NULL) {
     rc = enqueue(w, &r);
-    if (rc == GZ_CHAINW_OK) *m = w->set[--w->set_count];
+    if (rc == GZ_CHAINW_OK) {
+      if (m->first && w->guards != NULL) gz_guards_unwatch(w->guards, txid, vout);
+      *m = w->set[--w->set_count];
+    }
   }
   pthread_mutex_unlock(&w->mu);
   return rc;
@@ -546,6 +617,7 @@ int gz_chainw_release(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t de
   r.delay_ms = delay_ms;
   pthread_mutex_lock(&w->mu);
   int rc = enqueue(w, &r);
+  if (rc == GZ_CHAINW_OK && w->guards != NULL) gz_guards_release(w->guards, txid, delay_ms);
   pthread_mutex_unlock(&w->mu);
   return rc;
 }
@@ -589,6 +661,18 @@ int gz_chainw_broadcast_package(gz_chainw *w, uint64_t id, const uint8_t *parent
 
 int gz_chainw_broadcast(gz_chainw *w, uint64_t id, const uint8_t *raw, size_t len) {
   return gz_chainw_broadcast_package(w, id, NULL, 0, raw, len);
+}
+
+int gz_chainw_copy(gz_chainw *w, const uint8_t *raw, size_t len, gz_chainw_copy_info *out) {
+  gz_guard_tx *tx;
+  if (w == NULL || raw == NULL || out == NULL) return GZ_CHAINW_INVALID;
+  memset(out, 0, sizeof *out);
+  if (w->guards == NULL) return GZ_CHAINW_OK;
+  if ((tx = gz_guard_tx_new(raw, len)) == NULL) return GZ_CHAINW_INVALID;
+  pthread_mutex_lock(&w->mu);
+  gz_guards_copy(w->guards, tx, out);
+  pthread_mutex_unlock(&w->mu);
+  return GZ_CHAINW_OK;
 }
 
 int gz_chainw_coin(gz_chainw *w, uint64_t id, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
@@ -641,6 +725,7 @@ uint64_t gz_chainw_reset(gz_chainw *w) {
   /* end the request in progress; the worker allows them again once its
    * engine has forgotten the old generation */
   if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, true);
+  if (w->guards != NULL) gz_guards_reset(w->guards); /* the same for each guard, by itself */
   pthread_cond_broadcast(&w->work);
   pthread_cond_broadcast(&w->room);
   pthread_mutex_unlock(&w->mu);
@@ -660,7 +745,17 @@ void gz_chainw_stats_get(gz_chainw *w, gz_chainw_stats *out) {
   out->coins = w->coins;
   out->queued_events = w->ev_count;
   out->queued_requests = w->req_count;
+  out->guards = w->n_guards;
+  out->unguarded = w->unguarded;
   pthread_mutex_unlock(&w->mu);
+}
+
+bool gz_chainw_guard_stats_get(gz_chainw *w, size_t i, gz_chainw_guard_stats *out) {
+  if (w == NULL || out == NULL || i >= w->n_guards) return false;
+  pthread_mutex_lock(&w->mu);
+  gz_guard_stats_get(w->guards, i, out);
+  pthread_mutex_unlock(&w->mu);
+  return true;
 }
 
 void gz_chainw_free(gz_chainw *w) {
@@ -668,10 +763,12 @@ void gz_chainw_free(gz_chainw *w) {
   pthread_mutex_lock(&w->mu);
   w->stop = true;
   if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, true);
+  if (w->guards != NULL) gz_guards_stop(w->guards);
   pthread_cond_broadcast(&w->work);
   pthread_cond_broadcast(&w->room);
   pthread_mutex_unlock(&w->mu);
   pthread_join(w->thread, NULL);
+  if (w->guards != NULL) gz_guards_join(w->guards);
   /* the chain can be used again by whoever owns it */
   if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, false);
   while (w->req_count > 0) {
@@ -679,6 +776,7 @@ void gz_chainw_free(gz_chainw *w) {
     w->req_head = (w->req_head + 1) % w->cfg.max_requests;
     w->req_count--;
   }
+  gz_guards_free(w->guards);
   gz_watch_free(w->engine);
   pthread_cond_destroy(&w->room);
   pthread_cond_destroy(&w->work);

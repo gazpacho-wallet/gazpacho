@@ -18,7 +18,7 @@ endif()
 # watch.c is the watch engine; chainw.c runs it on the chain worker thread
 # (POSIX threads and a pipe).
 find_package(Threads REQUIRED)
-add_library(gazpacho_chain STATIC chain.c headers.c verify.c json.c esplora.c multi.c watch.c chainw.c source.c source_cred.c)
+add_library(gazpacho_chain STATIC chain.c headers.c verify.c json.c esplora.c multi.c watch.c guard.c chainw.c source.c source_cred.c)
 target_include_directories(gazpacho_chain PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gazpacho_chain PUBLIC OpenSSL::Crypto Threads::Threads)
 target_compile_options(gazpacho_chain PRIVATE ${GZ_CHAIN_WARNINGS})
@@ -174,6 +174,16 @@ endif() # GZ_CHAIN_TESTS
 add_subdirectory(electrum)
 # The own-node backend: Bitcoin Core over JSON-RPC (its own directory, its own tests).
 add_subdirectory(ownnode)
+
+if(GZ_CHAIN_TESTS)
+  # The guards, one per server (guard.h): their rules, their threads, and the engine with them beside hostile servers on
+  # a simulated clock (tests/guardsim.h): the hostile suite's HH-30 and HH-31 (THREAT-MODEL-2.md 5.2).
+  add_executable(chain_test_guard tests/test_guard.c tests/guardsim.c)
+  target_link_libraries(chain_test_guard PRIVATE gazpacho_chain_test_support gazpacho_chain_electrum gazpacho_chain)
+  target_compile_options(chain_test_guard PRIVATE ${GZ_CHAIN_WARNINGS})
+  add_test(NAME chain_guard COMMAND chain_test_guard)
+  set_tests_properties(chain_guard PROPERTIES TIMEOUT 1200)
+endif()
 
 # A chain source opened from its settings (chain_source.h): the program's one way to open an Electrum or own-node
 # source. The parsing (source.c) is in gazpacho_chain and needs no libcurl.

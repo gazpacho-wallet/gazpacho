@@ -436,7 +436,7 @@ Events come out in the order they were made, each at most once per change of sta
 | `GZ_CHAINW_TX_UNCONFIRMED` | A confirmation told earlier was undone | `txid`, `in_mempool` |
 | `GZ_CHAINW_OUTPOINT_SPENT` | A spender first seen (0 confirmations while unconfirmed), then as for TX_CONFIRMED | `outpoint_txid`, `outpoint_vout`, `txid` (the spender), `vin`, `confirmations`, `height`, `block_hash`, `buried`, `replaced` (a different spender from the one told before), `reorg` (the spender told before was confirmed and is no longer, or its count went down) |
 | `GZ_CHAINW_OUTPOINT_UNSPENT` | A spend told earlier is gone and nothing else spends the outpoint | outpoint, `txid` (the spender that left), `reorg` (it had been confirmed) |
-| `GZ_CHAINW_SPEND_ONE_SOURCE` | One server alone reports a spend the sources do not settle, and the comparing backend verified it (the spender and the spent transaction from that server, the signature checked by `gz_multi_config.verify_spend`; spec/local-api.md 20.3.1, fix round 3). Once per distinct spender; forgotten when no longer reported. Changes nothing the watch told; the program gives it to the core as `GZ_CHAIN_SPEND_ONE_SOURCE`, which only the channel part's breach answer takes | outpoint, `txid` (the spender), `vin`; `confirmations` always 0 |
+| `GZ_CHAINW_SPEND_ONE_SOURCE` | One server alone reports a spend the sources do not settle, and the comparing backend verified it (the spender and the spent transaction from that server, the signature checked by `gz_multi_config.verify_spend`; spec/local-api.md 20.3.1, fix round 3). Once per distinct spender; forgotten when no longer reported. The guards tell it too, on their own server's word and agreed or not (section 18.1). Changes nothing the watch told; the program gives it to the core as `GZ_CHAIN_SPEND_ONE_SOURCE`, which only the channel part's breach answer takes | outpoint, `txid` (the spender), `vin`; `confirmations` always 0 |
 | `GZ_CHAINW_BROADCAST` | The outcome of a broadcast (section 19) | `txid`, `broadcast` |
 | `GZ_CHAINW_SOURCES` | What the servers are worth changed. Sent at the end of the pass that found it | `sources`: `GZ_CHAIN_OK`, or lag, disagreement, no quorum, unreachable, wrong network, bad proof, malformed |
 
@@ -475,6 +475,37 @@ The worker uses the comparing backend over two operators, so sections 4 to 6 app
 - **A server on another chain is refused** by its block 0 (section 5). One consequence is kept and now tested: a server that once answers with another network block 0 stays left out until the program starts again.
 - **Timeouts** are the backend ones (15 s per request by default), and every wait of the worker is interruptible.
 - **Retries** after a failed pass back off from 5 s to 5 min. The servers are never asked faster than `tip_poll_ms` when nothing fails.
+
+### 18.1 The guards: one server never holds up a breach answer
+
+The worker is one thread that asks its servers in turn. A server that hangs, answers just inside its time limit, or names decoys holds up everything behind it. For a breach of a channel that is not acceptable, and there agreement is not needed: the program already answers a spend that one server shows and whose signature verifies (`GZ_CHAINW_SPEND_ONE_SOURCE`, spec/local-api.md 20.3.1). So with two or more servers each has a **guard** (`guard.c`): one thread, with a client of its own for that server alone.
+
+**What a guard does**, and nothing else:
+
+1. **Looks.** Every 120 s it asks its server about each channel's funding output (`GZ_CHAINW_FIRST`, at most four). A held watch (`NOT_BEFORE`) is not asked about.
+2. **Tells.** It fetches the spender the server names and the transaction spent from the same server, verifies the signature, and tells `SPEND_ONE_SOURCE`: when its server first names the spender, and again every ten minutes while the servers do not agree on it, or while no tip was read for ten minutes. The last also covers a penalty that left the mempool while no tip comes.
+3. **Sends.** `gz_chainw_copy` gives each guard a copy of every single-transaction broadcast when the program decides on it, not when the worker has room. A guard tries up to six times, with the worker's waits. The worker still sends too, and only its result is reported.
+4. **Takes turns.** When a look and a copy are both due they alternate.
+5. **Checks the network.** Block 0 first; before it is ours nothing is believed or sent, and a server on another network is never asked again by its guard.
+
+It never tells a tip, a depth, "unspent", agreement or `TIP_SYNCED`, and it does not change a quorum. With one server there is no guard and nothing changes.
+
+**The bound.** The honest server's guard waits for that server, its turn at the server's pacer, and memory copies; never for another server. With `r` the longest request, its turn included, the first penalty of a breach is at that server within `120 s + 13 r`, and each further one `2 r` later. `chain_guard` asserts it in every scene and seed, whatever the other servers do (hostile cases HH-30 and HH-31):
+
+| The honest server | First penalty within | 44 penalties within |
+|---|---|---|
+| quick | 173 s | 8.8 min |
+| 14.9 s for each request | 366 s | 33.2 min |
+
+`program_chain_real_*` asserts 130 s for the program's own threads and HTTP, on the real clock against local servers. In the simulator two clients share a server's pace, the worker's and the guard's. The program has up to three more (the loop's lookups, the sources' monitor, and briefly those of a change of servers); each that is asking at that moment adds 2 s to `r`. No test measures that.
+
+**A full queue.** A guard holds 256 copies; four channels' penalties are 176 at most. What answers a breach wins: first a transaction that spends the spender its own server names, then one that spends a spender any server showed, then the rest. At the 257th the newest of the least important leaves, or the newcomer is refused if it is no more important than any; both are counted and logged. A copy that leaves is not a lost broadcast: the worker still has it. A guard sends in the same order.
+
+**The program's backlog.** The guards tell a breach every ten minutes, and with it every penalty comes again, while the worker may be held up. A broadcast that still waits in the program's backlog is not queued twice, and when broadcasts fill three quarters of the backlog a further one goes to the guards alone, without a result event (D-guard-4).
+
+**Threads.** The guards take the worker's mutex for memory copies only, never over a request. `gz_chainw_free` interrupts and joins them all; `gz_chainw_reset` interrupts them and does not wait: what a guard found in the old generation is dropped when it comes back. When the event queue is full a guard waits for room, as the worker does, and looks again at what still counts before it tells. `gz_chainw_guard_stats_get` gives each guard's figures; the program logs them when they change (`chain-guard`).
+
+**What is not cured.** The tip, `TIP_SYNCED`, every output but a channel's funding output, a breach's second-stage outputs among them, and packages. They wait for the sum over all servers as before, without a useful bound, and are somewhat slower: a guard's requests take turns at the same pacer. [BEFORE BALANCES] Part 2.
 
 ## 19. Broadcast, and packages
 

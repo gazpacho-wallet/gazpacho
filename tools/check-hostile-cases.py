@@ -90,7 +90,10 @@ SILENCERS = ("WILL_FAIL", "DISABLED", "SKIP_REGULAR_EXPRESSION", "SKIP_RETURN_CO
 RED_LABELS = "hostile;expected-red"
 GREEN_NEVER = ("WILL_FAIL", "DISABLED", "SKIP_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION", "PASS_REGULAR_EXPRESSION")
 # Ctests outside the suite that a green or partial row may name, per case (unit tests of a case's engine half).
-OUTSIDE = {"HH-16": ("test_payment_extpay", "test_payment_forward"), "HH-23": ("program_factories",)}
+OUTSIDE = {"HH-16": ("test_payment_extpay", "test_payment_forward"), "HH-23": ("program_factories",),
+           "HH-30": ("chain_guard", "program_chain_real_hang", "program_chain_real_decoy", "program_chain_real_early",
+                     "program_chain_real_two-slow"),
+           "HH-31": ("chain_guard", "program_chain_real_bytes", "program_chain_real_tip")}
 NEVER = ("ci_changes", "hostile_cases_listed")
 OWN = "hostile_cases_listed"
 # The one command each red ctest may run (re-check 2, R2-M1 and M-R4), keyed by ctest: its script, which must

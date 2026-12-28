@@ -308,12 +308,22 @@ int gzp_csrc_acc_over(gzp_chain_t *c, const gz_source_spec *act, const gzp_src_s
     return why ? gzp_chain_accept_end(c, why) : 0;
 }
 
-/* The minimum fee of each source of the active set, for the loop: how many answered, and the higher answer. */
-static int mempool_read(probe_t *p, size_t n, uint64_t *high)
+static int stopping(struct gzp_csrc *cs)
+{
+    int r;
+    pthread_mutex_lock(&cs->mu);
+    r = cs->stop;
+    pthread_mutex_unlock(&cs->mu);
+    return r;
+}
+
+/* The minimum fee of each source of the active set, for the loop: how many answered, and the higher answer. Nothing
+ * more is asked once the program ends. */
+static int mempool_read(struct gzp_csrc *cs, probe_t *p, size_t n, uint64_t *high)
 {
     int answered = 0;
     *high = 0;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < n && !stopping(cs); i++) {
         uint64_t m = 0;
         gz_chain_result r = p[i].open ? gz_chain_mempool_min(p[i].k.view, &m) : GZ_CHAIN_UNREACHABLE;
         gzp_log("chain-mempool-min server=%zu result=%s sat_per_kvb=%llu", i, gz_chain_result_name(r),
@@ -380,11 +390,12 @@ static void *monitor(void *arg)
         }
         if (mm_due) {
             uint64_t high = 0;
-            int answered = mempool_read(pa, n, &high);
+            int answered = mempool_read(cs, pa, n, &high);
             pthread_mutex_lock(&cs->mu);
             cs->mm_answered = answered;
             cs->mm_value = high;
             cs->mm_done = mm;
+            if (cs->stop) break;   /* the status is not read once more for an end that waits */
             pthread_mutex_unlock(&cs->mu);
         }
         dis = set_read(cs, pa, act, n, st);

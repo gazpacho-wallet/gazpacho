@@ -404,6 +404,20 @@ add_test(NAME diag_default_report COMMAND diag_default_report)
 gz_add_test(program_store ${CMAKE_SOURCE_DIR}/tests/program/test_store.c gazpacho_program_test)
 gz_add_test(program_options ${CMAKE_SOURCE_DIR}/tests/program/test_options.c gazpacho_program_test)
 gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_program_test)
+# The chain worker and its guards on the real clock, beside servers that hold back, hang and lie (HH-30, HH-31): two
+# minutes a scene, nearly all of it waiting for a guard's next look.
+add_executable(test_program_chain_real ${CMAKE_SOURCE_DIR}/tests/program/test_chain_real.c)
+target_link_libraries(test_program_chain_real PRIVATE gazpacho_program_test)
+target_compile_options(test_program_chain_real PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME program_chain_real_tip COMMAND test_program_chain_real tip)
+add_test(NAME program_chain_real_bytes COMMAND test_program_chain_real bytes)
+add_test(NAME program_chain_real_hang COMMAND test_program_chain_real hang)
+add_test(NAME program_chain_real_decoy COMMAND test_program_chain_real decoy)
+add_test(NAME program_chain_real_early COMMAND test_program_chain_real early)
+add_test(NAME program_chain_real_two-slow COMMAND test_program_chain_real two-slow)
+add_test(NAME program_chain_real_edges COMMAND test_program_chain_real edges)
+set_tests_properties(program_chain_real_tip program_chain_real_bytes program_chain_real_hang program_chain_real_decoy
+                     program_chain_real_early program_chain_real_two-slow program_chain_real_edges PROPERTIES TIMEOUT 400)
 # One pace per chain server for all the program's clients (signet run 2's preparation).
 gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace.c gazpacho_program_test)
 # The funding engine's wallet port (wport.c): holds across a publish, change
