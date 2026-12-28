@@ -16,6 +16,7 @@
 #include "gazpacho/tree_import.h"
 #include "gazpacho/layout_tags.h"   /* test_breach_kept: an S3 record's sparse snapshot */
 #include "../../signer/tests/d2_sign.h"   /* real MuSig2 finals of a held design-2 round: test signing lives under signer/ */
+#include "../../signer/tests/node_keys.h"   /* test_reuse_outpoint's host: a whole node's keys, the long-term one too */
 #include "../../program/view.h"   /* the program's view: GET /status's attention list from the node's notices */
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
@@ -196,7 +197,16 @@ static void wkey(int ident, uint32_t epoch, uint32_t index, lt_key_t *k)
     lt_key(k, l);
 }
 
-static void whost(lt_key_t *k) { lt_key(k, "node 0 host key"); }
+/* The host's long-term key. With W_HOST_NK the host node's ports are signer/tests/node_keys.h's (test_reuse_outpoint)
+ * and this is that key's public half alone: the node signs by itself, no test function signs in its name. */
+static int W_HOST_NK;
+static void whost(lt_key_t *k)
+{
+    lt_key(k, "node 0 host key");
+    if (!W_HOST_NK) return;
+    memset(k, 0, sizeof *k);
+    CHECK(nk_pub_of(NK.host_index, k->pub));
+}
 
 /* Every public key the key port gave, per node (K1 stage 3: when a factory key is derived). */
 static struct { uint32_t epoch, index; } PUB_LOG[NN][256];
@@ -8858,17 +8868,8 @@ static int ru_import(void *ctx, const void *in, void *out)
            GZ_TREE_I_OK;
 }
 
-/* The secret of whost's key. */
-static int ru_host_secret(void *ctx, uint8_t sec[32])
-{
-    static const char l[] = "gazpacho test key: node 0 host key";
-    tr_sha256_t h;
-    (void)ctx;
-    tr_sha256_init(&h);
-    tr_sha256_write(&h, (const uint8_t *)l, sizeof l - 1);
-    tr_sha256_done(&h, sec);
-    return 1;
-}
+/* The host node of this test: the key port and the signing of the whole-node tests' shared harness. */
+static int ru_is_host(void *ctx) { return node_of(ctx) == 0; }
 
 /* Node n's rounds on the host's one funding output, held in memory: how many, and in *trees of how many trees. */
 static int ru_rounds(int n, int *trees)
@@ -8984,6 +8985,8 @@ static void test_reuse_outpoint(void)
     if (!xm) return;
     if (!TCTX) TCTX = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tree_secp_crypto(TCTX, &cr);
+    NK.secp = TCTX; NK.host_index = 900; NK.is_host = ru_is_host;
+    W_HOST_NK = 1;
     for (int pass = 0; pass < 3; pass++) {
         const int restarted = pass == 1;
         terms_t t;
@@ -8998,7 +9001,7 @@ static void test_reuse_outpoint(void)
             N[n].cfg.tree_import = ru_import;
             N[n].cfg.tree_import_ctx = TCTX;
             if (n == 0) {
-                N[0].cfg.keys.host_secret = ru_host_secret;
+                nk_install(&N[0].cfg, &N[0]);   /* a real host: it signs its own proposals and messages */
                 WWALLET[0].plan = ru_plan; WWALLET[0].sign_plan = ru_sign_plan; WWALLET[0].adopt = x_adopt;
                 WWALLET[0].release = x_release; WWALLET[0].spend_back = x_sb;
                 N[0].cfg.exit_mem = xm; N[0].cfg.exit_mem_size = gz_node_exit_size();
@@ -9019,7 +9022,7 @@ static void test_reuse_outpoint(void)
         LOSE_ACKS_OF = 0;
         slot_t *hs = slot(0, &t);
         CHECK(hs != NULL && said(0, 0, "sign-begin scope=") == 1 && said(0, 0, "outcome=2") == 1);
-        if (!hs) { w_free(3); free(xm); return; }
+        if (!hs) { w_free(3); free(xm); W_HOST_NK = 0; return; }
         for (int n = 1; n <= 3; n++) {
             CHECK(member_round(n, &t) == 0 && slot(n, &t) && !slot(n, &t)->lobby.m.ended);      /* open again, seated */
             CHECK(N[n].n->sign->n_exposures == 1 && h_records_of(&N[n], GZ_SIGN_REC_EXPOSURE) == 1);
@@ -9084,6 +9087,7 @@ static void test_reuse_outpoint(void)
         w_free(3);
     }
     memset(&WWALLET[0], 0, sizeof WWALLET[0]);
+    W_HOST_NK = 0;
     free(xm);
 }
 
