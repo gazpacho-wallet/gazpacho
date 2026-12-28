@@ -12,7 +12,7 @@
  *               a message that matches its change, is refused at that payout
  *   arguments   every input out of its bounds
  *
- * Usage: test_tree_crosscheck [hostile | agree N SEED]. The merged oracle's
+ * Usage: test_tree_crosscheck [hostile | short | agree N SEED]. The merged oracle's
  * payouts against the same computation: tests/oracle/test_oracle_payout.c.
  *
  * THE KEYS ARE TEST KEYS (terms.md section 11). */
@@ -230,14 +230,14 @@ static void rehash(held_t *h)
 }
 
 /* The same over bytes that are no transaction: the fixed places of one input,
- * the outputs whatever lies between them and the last 4 bytes. */
+ * the outputs whatever lies between them and the last 4 bytes, the lock time E. */
 static void rehash_raw(held_t *h)
 {
     static uint8_t b[TX_CAP];
     uint8_t m[1 + 1 + 4 + 4 + 5 * 32 + 5];
     memset(m, 0, sizeof m);
     memcpy(m + 2, h->tx, 4);
-    memcpy(m + 6, h->tx + h->len - 4, 4);
+    for (int k = 0; k < 4; k++) m[6 + k] = (uint8_t)(END >> (8 * k));
     tr_sha256(h->tx + 5, 36, m + 10);
     for (int k = 0; k < 8; k++) b[k] = (uint8_t)(h->amount >> (8 * k));
     tr_sha256(b, 8, m + 42);
@@ -582,7 +582,12 @@ int main(int argc, char **argv)
         hostile();
         return check_done();
     }
-    if (argc != 1) { printf("usage: %s [hostile | agree N SEED]\n", argv[0]); return 2; }
+    if (argc == 2 && strcmp(argv[1], "short") == 0) {       /* under memcheck: the hostile cases run by themselves */
+        agree(100, 43);
+        arguments();
+        return check_done();
+    }
+    if (argc != 1) { printf("usage: %s [hostile | short | agree N SEED]\n", argv[0]); return 2; }
     agree(3000, 43);
     hostile();
     arguments();
