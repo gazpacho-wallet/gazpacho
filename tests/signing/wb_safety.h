@@ -888,6 +888,48 @@ static void test_sf_b_unknown_end_refused(void)
     h_free(&h);
 }
 
+/* A round of one tier names no tier in its abort: the member sends its nonces, its round is cancelled (the saved
+ * nonces erased), and the host's same proposal again is answered with a new abort, reason 3, of the reason alone.
+ * The messages of a one-tier round have no tier field (messages.md 7.9), so a host that gets one is told of items
+ * it did not ask about. */
+static void test_sf_b_one_tier_abort(void)
+{
+    static harness_t h;
+    uint8_t *prop;
+    gz_action_list_t list;
+    gz_sign_msg_t m;
+    uint8_t scope[32], id[32];
+    size_t len, aborts;
+    long k;
+    h_init(&h, 1);
+    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
+    k = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
+    CHECK(k >= 0);
+    if (k < 0) { h_free(&h); return; }
+    len = h.q[k].len;
+    prop = malloc(len);
+    CHECK(prop != NULL);
+    if (!prop) { h_free(&h); return; }
+    memcpy(prop, h.q[k].b, len);
+    CHECK(h_deliver(&h, (size_t)k, 0) == GZ_OK);
+    const gz_sign_round_t *r = round_of(&h, 1);
+    CHECK(r && r->def.n_tiers == 1 && h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES) == 1);
+    if (!r) { free(prop); h_free(&h); return; }
+    memcpy(scope, r->def.outer_digest, 32); memcpy(id, r->id, 32);
+    gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    CHECK(gz_sign_cancel(h.p[1].e, scope, &list) == GZ_OK);
+    h_apply(&h, 1, &list);
+    while (h.nq) h_drop_msg(&h, 0);
+    aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT);
+    h_inject(&h, 0, 1, prop, len);
+    free(prop);
+    while (h.nq && h.q[0].to == 1) h_deliver(&h, 0, 0);
+    const h_sent_t *a = h_sent_kind(&h, 1, GZ_SIGN_MSG_ABORT, aborts);
+    CHECK(a && gz_sign_decode(a->b, a->len, &m) && m.reason == 3 && same(m.round_id, id, 32));
+    CHECK(a && !m.has_tier);                     /* Kills core/signing/signing.c:1421 (?<![<>=!-])>(?![>=])->>= */
+    h_free(&h);
+}
+
 static void test_wb_safety(void)
 {
     test_sf_a_dead_leaves_live_tree();
@@ -908,4 +950,5 @@ static void test_wb_safety(void)
     test_sf_b_arguments();
     test_sf_b_walks_past_count();
     test_sf_b_unknown_end_refused();
+    test_sf_b_one_tier_abort();
 }
