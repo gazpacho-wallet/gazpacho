@@ -195,6 +195,9 @@ target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/i
 # The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
 # list, through the program's real path (re-reviews of #137, round 5).
 target_sources(test_node_lobby PRIVATE program/view.c)
+# HH-27: a member is asked for a second tree on a funding output that ended funded, not live (safety-rule.md C7).
+add_test(NAME hostile_reuse_outpoint COMMAND test_node_lobby reuse_outpoint)
+set_tests_properties(hostile_reuse_outpoint PROPERTIES LABELS hostile)
 target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
 target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)

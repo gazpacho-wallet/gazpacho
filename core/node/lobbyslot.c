@@ -160,7 +160,7 @@ static size_t ls_payout_guard(void *ctx, uint32_t index, uint32_t *type, uint8_t
 
 /* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
  * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
- * Abandoned, until every such attempt is Dead (the signing engine's fact). */
+ * Abandoned, until every such attempt is Dead or funded, not live (the signing engine's fact). */
 static int ls_budget_blocked(void *ctx, const uint8_t scope[32])
 {
     const slot_t *s = ctx;
@@ -1909,7 +1909,8 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
  * `scope` is still followed for this member: an attempt of it with its partial signatures out is unresolved
  * (gz_ls_partials_out: Active, Unfinished or Complete, or an entry of no known lobby, fail closed), or one is
  * Abandoned and not yet Dead (gz_sign_lobby_abandoned), whatever the cause: a deadline passed, or the seat
- * was stale after a restore from the words (round_ended reason 12). Once every such attempt is Dead, or archived
+ * was stale after a restore from the words (round_ended reason 12). Once every such attempt is Dead, or funded, not
+ * live (its output stays closed to a later seat's rounds, C7), or archived
  * when the lobby was dropped under the watch budget (gz_sign_archive_scope; #141, round 3), it lapses. Asked only
  * where no seat of the scope is open. */
 static int closed_seat_followed(const gz_node_t *c, const uint8_t scope[32])

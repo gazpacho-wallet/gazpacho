@@ -1842,6 +1842,164 @@ static void test_member_late_too_late(void)
     }
 }
 
+/* safety-rule.md C7, "one tree per funding output, ever", at the funding engine: an output on which a creation ended
+ * funded, not live never makes another Live. Tree 1 is acked, its funding buried late with the tree not held (why 1);
+ * then the seat is open and everything of tree 2 would pass. The output_closed hook answers as the signing engine's
+ * exposure records do (test_not_live and the node's hostile case hold it to them). */
+static gz_status_t cl_ack(ft_t *t, const gz_fund_acked_in_t *a)
+{
+    gz_status_t st;
+    ft_reset(t);
+    st = gz_fund_member_acked(&t->f, a, &t->out);
+    ft_after(t);
+    return st;
+}
+
+static void cl_bury(ft_t *t, const gz_fund_acked_in_t *a, uint32_t at)
+{
+    gz_event_t e = ev_tip(at + 2);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    e = ev_conf(a->funding.txid, 3, at);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+}
+
+static ft_t *cl_restart(ft_t *t)
+{
+    ft_t *u = ft_restart(t);
+    u->h.n_closed = t->h.n_closed;            /* the exposure records come back at a start */
+    memcpy(u->h.closed, t->h.closed, sizeof u->h.closed);
+    free(t);
+    return u;
+}
+
+static void test_member_closed_output(void)
+{
+    uint8_t tx[400];
+    size_t len;
+    for (int restart = 0; restart < 2; restart++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len), b;
+        size_t jn;
+        a.whole_tree = 0;
+        CHECK(cl_ack(t, &a) == GZ_OK);
+        cl_bury(t, &a, 1098);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_NOT_LIVE && t->h.r[0].why == GZ_FUND_NL_NOT_HELD);
+        if (restart) t = cl_restart(t);
+        jn = t->jn;
+        for (int k = 0; k < 3; k++) {         /* another tree in another lobby, in the same one, and tree 1 again */
+            b = a;
+            b.whole_tree = 1;
+            b.ack_tip = 1100;                 /* its deadline is ahead: buried on time, by this ack */
+            b.end_height = 1100 + 180;
+            if (k == 0) memcpy(b.scope, SCOPE_B, 32);
+            if (k < 2) memset(b.tree_digest, 0x99, 32);
+            CHECK(gz_fund_member_would_take(&t->f, &b) == 0);                                  /* Kills closed-would-take */
+            CHECK(cl_ack(t, &b) == GZ_ERR_ARGUMENT && t->f.closed_ack == (uint64_t)k + 1);     /* Kills closed-ack-taken */
+            CHECK(t->jn == jn && !t->f.fac[0].used && t->f.n_watches == 0);   /* nothing saved, nothing followed */
+        }
+        b.funding.vout = 1;                   /* another output of that transaction: not this rule's (H11's) */
+        b.amount = 5000;
+        ft_script(b.script, 0xcc);
+        CHECK(gz_fund_member_would_take(&t->f, &b) == 1);
+        free(t);
+    }
+    /* Tree 2 signed and acked too, as an earlier version did: never Live, on time (0) or late with the seat open and
+     * the tree held (1), also when it is judged after a start. */
+    for (int late = 0; late < 2; late++)
+        for (int restart = 0; restart < 2; restart++) {
+            ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+            gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len), b = a;
+            int why = 0;
+            a.whole_tree = 0;
+            memcpy(b.scope, SCOPE_B, 32);
+            b.ack_tip = late ? 1001 : 1090;
+            b.end_height = b.ack_tip + 180;
+            memset(b.tree_digest, 0x99, 32);
+            CHECK(cl_ack(t, &a) == GZ_OK);
+            cl_bury(t, &a, 1098);
+            CHECK(t->h.n_closed == 1);
+            t->h.n_closed = 0;                /* that version forgot it */
+            CHECK(cl_ack(t, &b) == GZ_OK && t->f.fac[0].used);
+            t->h.n_closed = 1;
+            if (restart) t = cl_restart(t);
+            t->h.n = 0;
+            cl_bury(t, &b, 1098);
+            CHECK(t->h.n >= 1 && t->h.r[t->h.n - 1].kind == GZ_FUND_R_NOT_LIVE && t->h.r[t->h.n - 1].why == GZ_FUND_NL_LATE);
+            for (size_t i = 0; i < t->h.n; i++)
+                CHECK(t->h.r[i].kind != GZ_FUND_R_LIVE && t->h.r[i].kind != GZ_FUND_R_FUNDED_LATE);    /* Kills closed-live */
+            CHECK(gz_fund_scope_state(&t->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_DEAD);
+            CHECK(last_status(t, b.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == GZ_FUND_NL_LATE);
+            free(t);
+        }
+    {   /* The engine's depth above the member's B (6, 3): at 3 confirmations C11 says Live and the engine does not call
+         * it buried yet; the closed output is asked about all the same. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        int why = 0;
+        t->f.cfg.burial = 6;
+        CHECK(a.exit.B == 3 && cl_ack(t, &a) == GZ_OK);
+        t->h.closed[t->h.n_closed++] = a.funding;
+        cl_bury(t, &a, 1005);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_NOT_LIVE && t->h.r[0].why == GZ_FUND_NL_LATE);   /* Kills closed-at-b-live */
+        CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == GZ_FUND_NL_LATE);
+        free(t);
+    }
+    {   /* Buried late with the tree not held: the closed output is the reason told, before C11's own. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        a.whole_tree = 0;
+        CHECK(cl_ack(t, &a) == GZ_OK);
+        t->h.closed[t->h.n_closed++] = a.funding;
+        cl_bury(t, &a, 1040);
+        CHECK(t->h.n >= 1 && t->h.r[t->h.n - 1].kind == GZ_FUND_R_NOT_LIVE);
+        CHECK(t->h.n >= 1 && t->h.r[t->h.n - 1].why == GZ_FUND_NL_LATE);                     /* Kills closed-at-depth-only-b */
+        free(t);
+    }
+    /* The records that would say were lost: an ack is refused, and an honest creation buried, on time (0) or late with
+     * the seat open (1), is neither Live nor ended. It stays followed, nothing saved, over a start as well; with the
+     * records whole again it is judged as ever, from the same burial, and goes Live. */
+    for (int late = 0; late < 2; late++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len), b = a;
+        const uint32_t at = late ? 1040 : 1005;
+        size_t jn;
+        CHECK(cl_ack(t, &a) == GZ_OK);
+        jn = t->jn;
+        for (int again = 0; again < 2; again++) {
+            t->h.records_lost = 1;
+            cl_bury(t, &a, at);
+            CHECK(t->h.n == 0 && t->jn == jn);                                                /* Kills closed-lost-ends, closed-lost-live */
+            CHECK(t->f.fac[0].used && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_OPEN);
+            if (!again) t = cl_restart(t);
+        }
+        memcpy(b.scope, SCOPE_B, 32);
+        CHECK(gz_fund_member_would_take(&t->f, &b) == 0 && cl_ack(t, &b) == GZ_ERR_ARGUMENT && t->jn == jn);
+        t = cl_restart(t);
+        cl_bury(t, &a, at);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == (late ? GZ_FUND_R_FUNDED_LATE : GZ_FUND_R_LIVE));
+        CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        free(t);
+    }
+    {   /* Nobody to ask: closed (fail closed), at the ack and at the burial; asked nothing before the burial. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_event_t e = ev_tip(1001);
+        CHECK(cl_ack(t, &a) == GZ_OK);
+        t->f.cfg.hooks.output_closed = NULL;
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 0);
+        cl_bury(t, &a, 1005);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_NOT_LIVE);                            /* Kills closed-unknown-open */
+        free(t);
+        t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        t->f.cfg.hooks.output_closed = NULL;
+        CHECK(cl_ack(t, &a) == GZ_ERR_ARGUMENT && t->jn == 0);
+        free(t);
+    }
+}
+
 /* A burial after the deadline, with the engine's depth above the member's B (RULE:MEMBER_DEPTH: burial 6, B 3).
  * C11 counts the funding buried at B confirmations and judges a late one by its late branch; the engine counts it
  * buried only at its own depth, and judges a late one by its own late branch, the seat first (safety-rule.md C11,
@@ -3943,6 +4101,7 @@ int main(void)
     test_member();
     test_tree_profile_c4();
     test_member_late_too_late();
+    test_member_closed_output();
     test_member_late_depth_above_b();
     test_member_shared_input();
     test_member_table_full();
