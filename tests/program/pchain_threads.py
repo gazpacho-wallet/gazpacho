@@ -8,7 +8,9 @@ Serves a local Esplora stub (plain HTTP on 127.0.0.1, which ports/chain
 allows) with the recorded signet blocks 329437 to 329439, runs the program
 against it, and requires: exit 0, no ThreadSanitizer report, every lookup
 answered, and the worker's requests and the lookups interleaved (else the
-run proved nothing). Standard library only."""
+run proved nothing). Then the same with a second server, whose guards run
+too: each server must have been asked about an output and sent a transaction.
+Standard library only."""
 import http.server
 import os
 import subprocess
@@ -30,6 +32,7 @@ HASH = {h: data("block_hash_%d.txt" % h) for h in (329437, 329438, 329439)}
 HEADER = {HASH[h]: data("header_%d.txt" % h) for h in HASH}
 TIP = 329438
 lock = threading.Lock()
+asked = set()  # (port, "look" or "post"): what only a guard or the worker sends
 order = []  # "w" for any request of the worker's, "u" for a lookup, in the order they came
 
 
@@ -37,8 +40,19 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        with lock:
+            asked.add((self.server.server_address[1], "post"))
+        self.send_response(503)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         p = self.path
+        if "/outspend/" in p:
+            with lock:
+                asked.add((self.server.server_address[1], "look"))
         body = None
         # Every request but a lookup is the worker's once the lookups begin
         # (those before them are gzp_chain_open's own checks).
@@ -70,28 +84,39 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
 
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-threading.Thread(target=srv.serve_forever, daemon=True).start()
-url = "http://127.0.0.1:%d" % srv.server_address[1]
+srvs = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), H) for _ in range(2)]
+for s in srvs:
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+ports = [s.server_address[1] for s in srvs]
 env = dict(os.environ, TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 exitcode=66")
-p = subprocess.run([EXE, url, str(ROUNDS)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                   timeout=300, text=True, errors="replace")
-srv.shutdown()
-out = p.stdout
-fails = []
-if p.returncode != 0:
-    fails.append("exit %d" % p.returncode)
-if "ThreadSanitizer" in out:
-    fails.append("a ThreadSanitizer report")
-if "lookups=%d" % ROUNDS not in out:
-    fails.append("not every lookup was answered")
-seq = "".join(order)
-# a request of the worker's between two lookups, at least a few times: the threads overlapped
-overlaps = sum(1 for i in range(1, len(seq) - 1) if seq[i] == "w" and "u" in seq[:i] and "u" in seq[i + 1:])
-if overlaps < 3:
-    fails.append("the worker asked the server only %d times during the lookups" % overlaps)
-if fails:
-    sys.stdout.write(out[-20000:])
-    print("FAIL: " + "; ".join(fails))
-    sys.exit(1)
-print("PASS: %d lookups, %d requests of the worker's during them, no data race" % (ROUNDS, overlaps))
+bad = 0
+for args in ([], ["http://localhost:%d" % ports[1]]):
+    del order[:]
+    asked.clear()
+    p = subprocess.run([EXE, "http://127.0.0.1:%d" % ports[0], str(ROUNDS)] + args, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, env=env, timeout=300, text=True, errors="replace")
+    out = p.stdout
+    fails = []
+    if p.returncode != 0:
+        fails.append("exit %d" % p.returncode)
+    if "ThreadSanitizer" in out:
+        fails.append("a ThreadSanitizer report")
+    if "lookups=%d" % ROUNDS not in out:
+        fails.append("not every lookup was answered")
+    seq = "".join(order)
+    # a request of the worker's between two lookups, at least a few times: the threads overlapped
+    overlaps = sum(1 for i in range(1, len(seq) - 1) if seq[i] == "w" and "u" in seq[:i] and "u" in seq[i + 1:])
+    if overlaps < 3:
+        fails.append("the worker asked the server only %d times during the lookups" % overlaps)
+    if args and asked != {(x, w) for x in ports for w in ("look", "post")}:
+        fails.append("not every server was looked at and sent to: %s" % sorted(asked))
+    if fails:
+        bad = 1
+        sys.stdout.write(out[-20000:])
+        print("FAIL: " + "; ".join(fails))
+    else:
+        print("PASS: %d lookups, %d requests of the workers' during them, %d server(s), no data race"
+              % (ROUNDS, overlaps, 1 + len(args)))
+for s in srvs:
+    s.shutdown()
+sys.exit(bad)

@@ -184,8 +184,6 @@ typedef struct {
     uint64_t warn_rate;
 } gzp_wport_t;
 
-/* `mempool_min` has asked, and its answer follows. */
-#define GZP_WPORT_LATER (-1)
 /* The answer: how many servers gave their minimum fee, and the higher of them. The warning of the last plan, if it
  * waits. `ctx` is the gzp_wport_t. Loop thread only, as every plan. */
 void gzp_wport_mempool_answer(void *ctx, int answered, uint64_t sat_per_kvb);

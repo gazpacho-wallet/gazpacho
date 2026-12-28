@@ -21,7 +21,6 @@
 #include "gzp.h"
 #include "pchain.h"
 #include "spendver.h"
-#include "wport.h"
 
 #ifdef GZP_HAVE_CURL
 struct gzp_chain_net {

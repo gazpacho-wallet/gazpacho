@@ -340,6 +340,8 @@ int gzp_chain_coin(gzp_chain_t *c, uint64_t id, const uint8_t txid[32], uint32_t
  * (--check-chain). Through the lookup client, so it may run while the worker
  * runs; call it from the loop's thread only. */
 int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len);
+/* A minimum fee asked for (gzp_chain_mempool_min, the wallet port's `mempool_min`): its answer follows. */
+#define GZP_WPORT_LATER (-1)
 /* Asks for the servers' current minimum fee (gz_chain_mempool_min; Slice 1.5
  * P9). Never waits: the sources' monitor asks each server (csrc.h), and the
  * answer comes at a later turn of the loop (gzp_chain_retry) through
