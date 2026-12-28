@@ -301,6 +301,10 @@ typedef struct gz_multi_report {
    * it. */
   size_t n_seen;
   size_t seen_server[GZ_OUTSPEND_SEEN_MAX];
+  /* The servers not asked in this call because they rest (gz_multi_set_fair),
+   * one bit each; each one's result is GZ_CHAIN_UNREACHABLE. */
+  uint32_t skipped;
+  uint32_t slow; /* of those, the ones that rest because they were slow */
 } gz_multi_report;
 
 /*
@@ -331,6 +335,59 @@ const gz_multi_report *gz_multi_last_report(const gz_chain *multi);
 /* Number of distinct operators among the servers; 0 if `multi` is not a
  * comparing backend. Below the quorum, nothing can ever be answered. */
 size_t gz_multi_operator_count(const gz_chain *multi);
+
+/*
+ * Fairness: one slow or refusing server never holds up the others.
+ *
+ * Off (the default) every call asks every server and waits out each one's
+ * retries. On (the chain worker's client; only between calls):
+ *
+ *  - a server is asked once a question; its retries and its throttle are
+ *    never waited out inside a question;
+ *  - each server has its own back-off, set when a TURN ends (gz_multi_turn).
+ *    One that could not be reached in the turn rests GZ_MULTI_REST_FIRST_MS,
+ *    twice as long after each further failure, and half as long as it took
+ *    if that is more, to GZ_MULTI_REST_FAILED_MAX_MS.
+ *    One that answered but took more than GZ_MULTI_SLOW_MS a question (its
+ *    own pace not counted) rests half as long as it took in all, to
+ *    GZ_MULTI_REST_SLOW_MAX_MS: so it uses at most two thirds of the time;
+ *  - a resting server is not asked. The call goes on with the others, and
+ *    the QUORUM IS NOT LOWERED: with two operators, one of them resting, the
+ *    answer is GZ_CHAIN_NO_QUORUM. A server resting after a failure counts as
+ *    absent, as it was when it was last asked (at most 30 s before); one
+ *    resting because it was slow is there and is never absent: neither
+ *    `accepted` nor `alone` lets another stand for it, and with three
+ *    servers the other two settle nothing until it was asked.
+ */
+#define GZ_MULTI_REST_FIRST_MS 2000u
+#define GZ_MULTI_REST_FAILED_MAX_MS 30000u
+#define GZ_MULTI_SLOW_MS 3000u
+#define GZ_MULTI_REST_SLOW_MAX_MS 300000u
+void gz_multi_set_fair(const gz_chain *multi, bool on);
+bool gz_multi_is_fair(const gz_chain *multi);
+/* Ends a turn and starts the next. The servers that rest through it, one bit
+ * each: one whose rest ends in the middle of a turn waits for the next, so
+ * that a question begun without it stays without it. 0 if fairness
+ * is off or `multi` is not a comparing backend. */
+uint32_t gz_multi_turn(const gz_chain *multi);
+/* While on, a resting server is asked all the same: for a lookup made once. */
+void gz_multi_ask_all(const gz_chain *multi, bool on);
+/* The same for a server that rests because it was slow, not one that failed:
+ * for a transaction sent for the first time. */
+void gz_multi_ask_slow(const gz_chain *multi, bool on);
+/* When, by the backend's clock, the first of `servers` (all: the last of
+ * them) may be asked again. In the past, or 0: now. */
+uint64_t gz_multi_free_at(const gz_chain *multi, uint32_t servers, bool all);
+/* Gives a transaction (or a pair; `parent` NULL: a single one) to those of
+ * `servers` that do not rest. Returns those that still have not had it. */
+uint32_t gz_multi_send_left(const gz_chain *multi, uint32_t servers, const uint8_t *parent, size_t parent_len,
+                            const uint8_t *tx, size_t len);
+/* gz_chain_outspend, with every named spender that passes the checks below
+ * in `out->seen`, also when the servers agree on the spend: for a caller that
+ * cannot tell an agreed spend as such (no tip stands, its block is not
+ * checked yet). On another backend: gz_chain_outspend. */
+gz_chain_result gz_multi_outspend_evidence(const gz_chain *multi, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                                           gz_outspend *out);
 
 typedef bool (*gz_multi_verify_spend_fn)(void *verify_ctx, const uint8_t *raw, size_t len, uint32_t vin,
                                          uint64_t amount, const uint8_t *script, size_t script_len);

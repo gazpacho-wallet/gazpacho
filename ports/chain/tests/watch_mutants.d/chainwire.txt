@@ -40,7 +40,7 @@ cw-gone-mask ## multi.c ## if (absent(m, i)) gone |= 1u << i; ## ;
 cw-answered-cb ## multi.c ## if (m->cfg.answered != NULL) m->cfg.answered(m->cfg.accept_ctx, answered); ## ;
 cw-seen-hash ## multi.c ## if (!gz_txid_from_raw(raw, len, check) || !hash_eq(check, spender_txid)) return false; ## if (!gz_txid_from_raw(raw, len, check)) return false;
 cw-seen-input ## multi.c ## if (!hash_eq(sp.prev, txid) || sp.prev_vout != vout) return false; ## if (0) return false;
-cw-seen-spender ## multi.c ## seen_spender(m, txid, vout, out);\n  return v; ## return v;
+cw-seen-spender ## multi.c ## seen_spender(m, txid, vout, out);\n  return v; ## return v; ## 1
 cw-seen-disagree ## multi.c ## if (v == GZ_CHAIN_OK && out->spent) return v; ## if (v != GZ_CHAIN_NO_QUORUM && v != GZ_CHAIN_NEEDS_OTHER_SOURCE) return v;
 cw-watch-seen ## watch.c ## tell_seen(e, w, r, &sp);\n  if (r != GZ_CHAIN_OK) return r; ## if (r != GZ_CHAIN_OK) return r;
 cw-watch-evidence ## watch.c ## evidence_pass(e);\n      if (stopped(e)) return GZ_CHAIN_OK; ## if (stopped(e)) return GZ_CHAIN_OK;

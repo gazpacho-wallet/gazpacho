@@ -476,6 +476,34 @@ The worker uses the comparing backend over two operators, so sections 4 to 6 app
 - **Timeouts** are the backend ones (15 s per request by default), and every wait of the worker is interruptible.
 - **Retries** after a failed pass back off from 5 s to 5 min. The servers are never asked faster than `tip_poll_ms` when nothing fails.
 
+### 18.1 One slow or refusing server never holds up the others
+
+The program's worker compares two or more servers and switches this on (`gz_multi_set_fair`, `program/pchain.c`); it is off by default, and it changes nothing over a single server. There is one worker thread, as before.
+
+**The rule.**
+
+1. **Nobody waits for a server inside another's question.** A server is asked once a question. Its retries, and the waits a 429 asks for, are not served out while another server could be asked; the pace of each server (one request every 2 s for a public one) is kept as before and is the most any server is ever asked.
+2. **Each server has its own back-off.** One that could not be reached rests 2, 4, 8, 16, then 30 s (and at least half as long as it took to fail, to 30 s); one answer starts it at 2 s again. One that answers, but takes more than 3 s a question of its own time, rests half as long as it took, to 300 s: it gets at most two thirds of the worker's time. Which servers rest is settled when a question begins and stands until its end.
+3. **What two servers must agree on is unchanged.** The quorum is never lowered. A server that rests after a failure counts as unreachable, as it was at most 30 s before. One that rests because it is slow is never counted as unreachable, so nobody is believed alone because of it (`accepted`, `alone`), and with three servers the other two settle nothing until it was asked. A spend that one server shows and that verifies by itself is told as before (`GZ_CHAINW_SPEND_ONE_SOURCE`).
+4. **An agreed spend that cannot be told is not silence.** When the servers agree that an output is spent but the ordinary report cannot be made (no tip stands, the block is above the checked tip or still being linked, a server holds back the bytes or the proof), the spend is told as a verified one-source spend. This holds with the back-offs off as well.
+5. **The channels' own outputs come first.** A watch set with `GZ_CHAINW_FIRST` (the node sets it for a channel's funding output) is looked at before every other when a new tip is told, and again whenever 5 minutes have passed, in the middle of a pass, between two headers and during a wait. If a server rested because it was slow, they are looked at once more when it is back.
+6. **A pass is not ended by one server.** While every server can be asked, the watch asked longest ago that still lacks its answer is asked. While one rests, the others are asked about every watch in turn. Only when all rest does the worker wait, until the first is back.
+7. **The tip is read when every server can be asked,** and `TIP_SYNCED` means what it did: every watch had its answer, agreed, for the tip last told. No new tip is told in the middle of a pass: the engines accept `TIP_SYNCED` for the last tip only, and a pass longer than a block would never give them one. Headers read before a failure are kept, checked again for their link, and not accepted before the servers' tip is reached.
+8. **Broadcasts.** A transaction sent for the first time goes to a slow server at once, resting or not: it may be the honest one. A server that could not be reached is owed it and is given it when it is back, up to six times, new transactions first; at most 256 are owed, and past that they are given at once. A refusal is not final while a resting server has not been asked. The debts and the pass take turns.
+
+**The bounds,** with one server that answers within 3 s, the pace of 2 s and a time limit of 20 s, whatever the other server does (slow up to its time limit, 429, 503, hanging, garbage, refusing, hanging and answering in turn, on every question or on some), 64 broadcasts sent again at each tip:
+
+| | bound | measured, worst of all cases |
+|---|---|---|
+| a channel's output unasked (a wallet has at most 4) | 7 min | 6.8 min |
+| from a breach to its answer at the server that answers | 8 min | 7.7 min |
+| any of 72 watches unasked | 24 min | 23.8 min |
+| any of 1,024 watches unasked | 195 min | 194.9 min; 124.5 min if the other takes 14 s; 58 min if it only fails |
+
+`chain_test_fair` holds each of them on a simulated clock (hostile cases HH-27 and HH-28); `tests/fairsim.h` is the simulator.
+
+**What it does not do.** A server on its own is not covered: with one, a server that fails is all there is. If the only honest server is itself slow (14 s a question), a full agreed pass takes about one and a half times as long as before (the slow one rests a third of the time); the channel outputs keep their bound. While headers are caught up from a slow server, only the channel outputs are looked at: that is in the bounds above for a pass, but not for a start after a long time offline.
+
 ## 19. Broadcast, and packages
 
 `gz_chainw_broadcast(w, id, raw, len)` copies the transaction and queues it. **Exactly one final event** follows each accepted call (unless a reset or shutdown comes first), carrying the caller `id`:

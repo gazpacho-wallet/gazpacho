@@ -809,7 +809,7 @@ static void test_watch_set(test_state *T) {
   CHECK(gz_watch_count(f.e) == 7);
   CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
   CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), GZ_CHAINW_MAX_DEPTH + 1, 0) == GZ_CHAINW_INVALID);
-  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 2) == GZ_CHAINW_INVALID);
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 4) == GZ_CHAINW_INVALID); /* no such flag */
   CHECK(gz_watch_tx(f.e, NULL, 3, 0) == GZ_CHAINW_INVALID);
   CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), GZ_CHAINW_MAX_DEPTH, 0) == GZ_CHAINW_OK);
   fx_close(&f);

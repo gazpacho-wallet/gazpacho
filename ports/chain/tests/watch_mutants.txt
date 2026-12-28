@@ -47,11 +47,11 @@ w-no-package-relay ## watch.c ## case GZ_CHAIN_UNSUPPORTED: return GZ_CHAINW_NO_
 w-already-known ## watch.c ## case GZ_CHAIN_OK: return already_known ? GZ_CHAINW_ALREADY_KNOWN : GZ_CHAINW_ACCEPTED; ## case GZ_CHAIN_OK: return GZ_CHAINW_ACCEPTED;
 w-package-reason ## watch.c ## if (r == GZ_CHAIN_UNSUPPORTED) why = "no chain server accepts transaction packages"; ## ;
 w-hold ## watch.c ## if (now < e->hold_until) return e->sources; ## if (0) return e->sources;
-w-retry-grows ## watch.c ## if (worst != GZ_CHAIN_LAG) e->failures++; ## ;
-w-retry-reset ## watch.c ## e->failures = 0;\n    if (later || retry_soon) { ## if (later || retry_soon) {
+w-retry-grows ## watch.c ## if (p.worst != GZ_CHAIN_LAG) e->failures++; ## ;
+w-retry-reset ## watch.c ## e->failures = 0;\n    if (p.later || p.retry_soon) { ## if (p.later || p.retry_soon) {
 w-retry-cap ## watch.c ## return wait > e->cfg.retry_max_ms ? e->cfg.retry_max_ms : wait; ## return wait;
-w-ask-confirmed ## watch.c ## bool ask = w->fresh || w->recheck || (synced && w->state != ST_CONFIRMED); ## bool ask = w->fresh || w->recheck || synced;
-w-no-recheck ## watch.c ## bool ask = w->fresh || w->recheck || (synced && w->state != ST_CONFIRMED); ## bool ask = w->fresh || (synced && w->state != ST_CONFIRMED);
+w-ask-confirmed ## watch.c ## bool ask = w->fresh || w->recheck || (p.synced && w->state != ST_CONFIRMED); ## bool ask = w->fresh || w->recheck || p.synced;
+w-no-recheck ## watch.c ## bool ask = w->fresh || w->recheck || (p.synced && w->state != ST_CONFIRMED); ## bool ask = w->fresh || (p.synced && w->state != ST_CONFIRMED);
 w-sources-repeat ## watch.c ## if (r == e->sources) return; ## if (0) return;
 w-input-bounds ## watch.c ## if (len - off < 36) return false; ## if (0) return false;
 w-script-bounds ## watch.c ## if (!rd_varint(raw, len, &off, &script_len) || script_len > len - off) return false; ## if (!rd_varint(raw, len, &off, &script_len)) return false;
@@ -90,8 +90,8 @@ r-conf-block ## watch.c ## !hash_eq(e->conf.status.block_hash, block)) ## 0)
 r-network-check ## watch.c ## if (!e->network_ok) { ## if (0) {
 r-vin-mempool ## watch.c ## w->vin = sp.spender_vin; ## ; ## 1
 r-vin-confirmed ## watch.c ## w->vin = sp.spender_vin; ## ; ## 2
-r-recheck-clear ## watch.c ## w->fresh = false;\n        w->recheck = false; ## w->fresh = false; ## 2
-r-later ## watch.c ## } else if (r == R_LATER) {\n        later = true; ## } else if (r == R_LATER) {\n        later = false;
+r-recheck-clear ## watch.c ## w->fresh = false;\n    w->recheck = false; ## w->fresh = false; ## 2
+r-later ## watch.c ## } else if (r == R_LATER) {\n    p->later = true; ## } else if (r == R_LATER) {\n    p->later = false;
 r-clear-sources ## watch.c ## e->sources = GZ_CHAIN_OK;\n  e->tell_tip = true;\n  e->next_sync = 0; ## e->tell_tip = true;\n  e->next_sync = 0;
 r-clear-sync ## watch.c ## e->sources = GZ_CHAIN_OK;\n  e->tell_tip = true;\n  e->next_sync = 0; ## e->sources = GZ_CHAIN_OK;\n  e->tell_tip = true;
 r-reason-cut ## watch.c ## if (n > GZ_CHAINW_REASON_MAX - 1) n = GZ_CHAINW_REASON_MAX - 1; ## ;
@@ -101,7 +101,7 @@ h1-whole-jump ## watch.c ## uint32_t take = count < e->cfg.max_catchup ? count :
 h1-no-descent ## watch.c ## if (height < e->hbase) {\n    uint32_t n = e->hbase - height; ## if (0) {\n    uint32_t n = e->hbase - height;
 h1-restart-on-jump ## watch.c ## /* the highest block we and the servers have in common */ ## if (tip.height > top && tip.height - top > e->cfg.max_catchup) return chain_start(e, &tip, 0, 0);
 h1-descent-trimmed ## watch.c ## if (!needs_low(e)) trim(e, e->cfg.header_window); ## trim(e, e->cfg.header_window);
-h1-recheck-keeps-link ## watch.c ## w->recheck = true;\n      w->linked = false; ## w->recheck = true;
+h1-recheck-keeps-link ## watch.c ## w->recheck = true;\n      w->due = true;\n      w->linked = false; ## w->recheck = true;
 h2-no-end ## watch.c ## return r == GZ_CHAIN_UNREACHABLE || r == GZ_CHAIN_NO_QUORUM; ## return false;
 h2-hold-from-start ## watch.c ## e->hold_until = end + wait; ## e->hold_until = now + wait;
 h2-no-rotation ## watch.c ## e->next_watch = (i + 1) % e->cfg.max_watches; ## e->next_watch = 0;

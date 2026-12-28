@@ -175,6 +175,16 @@ add_subdirectory(electrum)
 # The own-node backend: Bitcoin Core over JSON-RPC (its own directory, its own tests).
 add_subdirectory(ownnode)
 
+if(GZ_CHAIN_TESTS)
+  # One slow, refusing or hostile server beside an honest one, on a simulated clock (tests/fairsim.h): the hostile
+  # suite's HH-27 and HH-28 (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+  add_executable(chain_test_fair tests/test_fair.c tests/fairsim.c)
+  target_link_libraries(chain_test_fair PRIVATE gazpacho_chain_electrum gazpacho_chain_ownnode gazpacho_chain)
+  target_compile_options(chain_test_fair PRIVATE ${GZ_CHAIN_WARNINGS})
+  add_test(NAME chain_fair COMMAND chain_test_fair)
+  set_tests_properties(chain_fair PROPERTIES TIMEOUT 600)
+endif()
+
 # A chain source opened from its settings (chain_source.h): the program's one way to open an Electrum or own-node
 # source. The parsing (source.c) is in gazpacho_chain and needs no libcurl.
 if(CURL_FOUND)

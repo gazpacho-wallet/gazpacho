@@ -1555,6 +1555,31 @@ static void test_throttle_waited_out(test_state *T) {
   fx_close(&x);
 }
 
+/* One try (gz_chain_ops.one_try): a 429, a 503 and a lost connection are one request each and nothing is waited out;
+ * the pace that follows a 429 is the slower one, as ever. */
+static void test_one_try(test_state *T) {
+  static const char *const url = BASE "/block-height/329438";
+  uint8_t h[GZ_HASH_LEN];
+  static const struct { gz_http_result r; long status; } t[] = {
+      {GZ_HTTP_OK, 503}, {GZ_HTTP_E_CONNECT, 0}, {GZ_HTTP_OK, 429}};
+  fixture x;
+  fx_open_throttled(&x, 6);
+  CHECK(x.chain.ops->one_try != NULL && x.chain.ops->paced_ms != NULL);
+  x.chain.ops->one_try(x.chain.ctx, true);
+  for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+    unsigned before = x.fake.requests;
+    fake_once(&x.fake, false, url, t[i].r, t[i].status, "no", 1);
+    CHECK_RESULT(gz_chain_block_hash(&x.chain, 329438, h), GZ_CHAIN_UNREACHABLE);
+    CHECK(x.fake.requests == before + 1);
+  }
+  uint64_t paced = x.chain.ops->paced_ms(x.chain.ctx);
+  unsigned n = x.fake.requests;
+  CHECK_RESULT(gz_chain_block_hash(&x.chain, 329438, h), GZ_CHAIN_OK);
+  CHECK(x.fake.starts[n] - x.fake.starts[n - 1] >= 1000);
+  CHECK(x.chain.ops->paced_ms(x.chain.ctx) - paced > 0 && x.chain.ops->paced_ms(x.chain.ctx) - paced <= 1000);
+  fx_close(&x);
+}
+
 /* Two clients of one server share a pacer (one program's worker and wallet scan): their
  * requests, taken in turns, start at least the pacer's interval apart, though each client's
  * own min_interval_ms (250) would allow four a second. */
@@ -2581,6 +2606,7 @@ int main(void) {
   RUN(test_retries_and_backoff);
   RUN(test_rate_limit);
   RUN(test_throttle_waited_out);
+  RUN(test_one_try);
   RUN(test_shared_pacer);
   RUN(test_time_limit_on_every_request);
   RUN(test_size_caps);

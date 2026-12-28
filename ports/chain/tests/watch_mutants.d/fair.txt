@@ -1,0 +1,51 @@
+# One slow or refusing server never holds up the others (gz_multi_set_fair, GZ_CHAINW_FIRST; HH-27, HH-28).
+f-slow-left-out ## multi.c ## if (m->report.slow != 0) return false; ## ;
+f-wait-inside ## multi.c ## m->report.skipped |= 1u << i;\n    m->held[i] = !m->rest[i].failed && m->rest[i].slow;\n    if (m->held[i]) m->report.slow |= 1u << i;\n    return false; ## m->report.skipped |= 1u << i;\n    return true;
+f-slow-absent ## multi.c ## if (m->held[i]) return false; ## ;
+f-failed-never-absent ## multi.c ## m->held[i] = !m->rest[i].failed && m->rest[i].slow; ## m->held[i] = true;
+f-rest-from-clock ## multi.c ## (m->resting & 1u << i) != 0 ## clock_ms(m) < m->rest[i].until
+f-ask-slow-any ## multi.c ## !(m->ask_slow && m->rest[i].slow) ## !m->ask_slow
+f-ask-slow-none ## multi.c ## !(m->ask_slow && m->rest[i].slow) ## true
+f-ask-all-none ## multi.c ## if (m->fair && !m->ask_all &&  ## if (m->fair && 
+f-rest-flat ## multi.c ## if (q->fails < 8) q->fails++; ## ;
+f-rest-no-cap ## multi.c ## if (wait > GZ_MULTI_REST_FAILED_MAX_MS) wait = GZ_MULTI_REST_FAILED_MAX_MS; ## ;
+f-rest-no-floor ## multi.c ## if (wait < q->busy / 2) wait = q->busy / 2; ## ;
+f-fails-kept ## multi.c ## q->fails = 0;\n ## ;\n
+f-slow-by-turn ## multi.c ## (uint64_t)GZ_MULTI_SLOW_MS * q->asked ## GZ_MULTI_SLOW_MS
+f-slow-never ## multi.c ## if (q->busy > (uint64_t)GZ_MULTI_SLOW_MS * q->asked) { ## if (0) {
+f-slow-no-cap ## multi.c ## if (wait > GZ_MULTI_REST_SLOW_MAX_MS) wait = GZ_MULTI_REST_SLOW_MAX_MS; ## ;
+f-slow-whole ## multi.c ## wait = q->busy / 2;\n        if ## wait = q->busy;\n        if
+f-pace-counted ## multi.c ## static uint64_t paced_ms(const gz_chain *c) { return c->ops->paced_ms != NULL ? c->ops->paced_ms(c->ctx) : 0; } ## static uint64_t paced_ms(const gz_chain *c) { (void)c; return 0; }
+f-failed-asked-on ## multi.c ## bool rests = m->rest[i].failed ||  ## bool rests = 
+f-retries-kept ## multi.c ## if (m->servers[i].ops->one_try != NULL) m->servers[i].ops->one_try(m->servers[i].ctx, on); ## ;
+f-throttle-waited ## esplora.c ## if (es->one_try) {\n          es->paced_ms ## if (0) {\n          es->paced_ms
+f-throttle-pace ## esplora.c ## es->paced_ms = ES_THROTTLED_INTERVAL_MS;\n          break; ## break;
+f-evidence-agreed ## multi.c ## gz_chain_result v = outspend_compare(m, txid, vout, out);\n  seen_spender(m, txid, vout, out);\n  return v; ## return multi_outspend(m, txid, vout, out);
+f-first-late ## watch.c ##   e->next_look = 0; /* a new block: the first watches first */\n  e->look_all = true;\n ## ;
+f-first-not-in-headers ## watch.c ## if (!fair(e) || stopped(e)) return;\n  e->nested = true;\n  look(e); ## if (!fair(e) || stopped(e)) return;\n  e->nested = true;
+f-look-not-again ## watch.c ## if (back < next) next = back; ## ;
+f-look-no-wake ## watch.c ## if (looks(&e->w[i])) due = e->next_look; ## ;
+f-evidence-cut ## watch.c ## if (all_rest(e)) return false;\n    asked(e, w); ## if (turn(e) != 0) return false;\n    asked(e, w);
+f-order-not-shared ## watch.c ##     asked(e, w);\n    ask_evidence(e, w); ##     w->asked = e->round;\n    ask_evidence(e, w);
+f-order-by-place ## watch.c ## if (best == NULL || w->order < best->order) best = w; ## if (best == NULL) best = w;
+f-pass-ends ## watch.c ## if (ends_pass(r)) missed = true; ## if (ends_pass(r)) return;
+f-one-round ## watch.c ## if (!missed || !settled) return; ## return;
+f-sync-not-waited ## watch.c ## if (back > now_ms(e)) { ## if (0) {
+f-synced-early ## watch.c ## (evens ? all_answered(e) : p.synced && !p.later) && p.worst == GZ_CHAIN_OK &&\n        !p.ended_early ## (evens || (p.synced && !p.later))
+f-look-period ## include/gazpacho/chain_watch.h ## #define GZ_CHAINW_LOOK_MS 300000u ## #define GZ_CHAINW_LOOK_MS 3000000u
+f-headers-progress ## watch.c ## if (e->kept > kept) e->failures = 0; ## ;
+f-headers-again ## watch.c ## if (fair(e)) e->kept = i; ## ;
+f-agreed-untold ## watch.c ## if (r != GZ_CHAIN_OK) {\n    ask_evidence(e, w); ## if (r != GZ_CHAIN_OK) {
+f-debt-none ## watch.c ## if (unreached != 0 && b->outcome != GZ_CHAINW_UNREACHABLE) owe(e, j, unreached); ## ;
+f-debt-dropped ## watch.c ## (void)gz_multi_send_left(e->cfg.chain, servers, j->parent, j->parent_len, j->tx, j->len); ## ;
+f-debt-forever ## watch.c ## d->servers == 0 || ++d->tries >= e->cfg.broadcast_attempts ## d->servers == 0
+f-debt-every-turn ## watch.c ## && !e->owed_last && !stopped(e) ## && !stopped(e)
+f-debt-first-last ## watch.c ## (k < e->n_owed && !d->first) ## false
+f-refused-early ## watch.c ## rep->skipped != 0 && j->attempts < e->cfg.broadcast_attempts ## false
+f-not-asked-counted ## watch.c ## ? !asked || (throttled ## ? (throttled
+f-throttle-whole ## watch.c ## (throttled && ++j->throttles % THROTTLES_PER_ATTEMPT != 0) ## false
+f-new-waits ## watch.c ## gz_multi_ask_slow(e->cfg.chain, !j->again); ## ;
+f-again-asks-slow ## watch.c ## gz_multi_ask_slow(e->cfg.chain, !j->again); ## gz_multi_ask_slow(e->cfg.chain, true);
+f-flag-refused ## watch.c ## (flags & ~(GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0 ## (flags & ~GZ_CHAINW_NOT_BEFORE) != 0
+f-worker-flag-refused ## chainw.c ## (flags & ~(GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0 ## (flags & ~GZ_CHAINW_NOT_BEFORE) != 0
+f-coin-waits ## chainw.c ## gz_multi_ask_all(w->cfg.chain, true); ## ;

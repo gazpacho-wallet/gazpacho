@@ -116,6 +116,8 @@ typedef struct electrum {
   gz_el_utxo *utxos;
   uint8_t *tx;
   size_t tx_cap;
+  bool one_try;         /* gz_chain_ops.one_try */
+  uint64_t paced_total; /* gz_chain_ops.paced_ms */
 } electrum;
 
 static const gz_chain_ops el_ops;
@@ -235,7 +237,9 @@ static gz_chain_result el_roundtrip(electrum *el, const char *method, const char
   /* keep the request rate polite */
   uint64_t now = el->net.now_ms(el->net.ctx);
   if (el->has_last && now >= el->last_ms && now - el->last_ms < el->cfg.min_interval_ms) {
-    el->net.sleep_ms(el->net.ctx, (uint32_t)(el->cfg.min_interval_ms - (now - el->last_ms)));
+    uint32_t left = (uint32_t)(el->cfg.min_interval_ms - (now - el->last_ms));
+    el->paced_total += left;
+    el->net.sleep_ms(el->net.ctx, left);
     now = el->net.now_ms(el->net.ctx);
   }
   el->last_ms = now;
@@ -373,7 +377,7 @@ static gz_chain_result el_call(electrum *el, const char *method, const char *par
                                const char **line) {
   gz_chain_result r = GZ_CHAIN_UNREACHABLE;
   if (el->in_connect) return el_roundtrip(el, method, params, params_len, cap, m, line);
-  for (uint32_t attempt = 0; attempt < el->cfg.max_attempts; attempt++) {
+  for (uint32_t attempt = 0; attempt < (el->one_try ? 1 : el->cfg.max_attempts); attempt++) {
     if (attempt > 0) {
       uint64_t wait = (uint64_t)el->cfg.backoff_ms << (attempt - 1 > 16 ? 16 : attempt - 1);
       if (wait > EL_MAX_BACKOFF_MS) wait = EL_MAX_BACKOFF_MS;
@@ -1558,7 +1562,7 @@ static gz_chain_result el_broadcast_package(void *ctx, const uint8_t *parent, si
   /* the version decides; it is known once connected */
   if (el->conn == NULL) {
     gz_chain_result r = GZ_CHAIN_UNREACHABLE;
-    for (uint32_t attempt = 0; attempt < el->cfg.max_attempts && el->conn == NULL; attempt++) {
+    for (uint32_t attempt = 0; attempt < (el->one_try ? 1 : el->cfg.max_attempts) && el->conn == NULL; attempt++) {
       if (attempt > 0) el->net.sleep_ms(el->net.ctx, el->cfg.backoff_ms);
       r = el_connect(el);
       if (r != GZ_CHAIN_OK) el_drop(el);
@@ -1664,6 +1668,9 @@ static bool el_describe(void *ctx, gz_chain_info *out) {
   return true;
 }
 
+static void el_one_try(void *ctx, bool on) { ((electrum *)ctx)->one_try = on; }
+static uint64_t el_paced_ms(void *ctx) { return ((electrum *)ctx)->paced_total; }
+
 static void el_destroy(void *ctx) {
   electrum *el = ctx;
   if (el == NULL) return;
@@ -1696,6 +1703,8 @@ static const gz_chain_ops el_ops = {
     .broadcast_package = el_broadcast_package,
     .mempool_min = NULL, /* the protocol's relay fee is not the mempool minimum */
     .describe = el_describe,
+    .one_try = el_one_try,
+    .paced_ms = el_paced_ms,
     .destroy = el_destroy,
 };
 

@@ -12,6 +12,7 @@
 #define TIPS_MAX 4096
 #define LATENCY 100u
 #define SLOW_MS 14000u
+#define SLOWEST_MS 19500u /* the time limit is 20 s */
 #define PACE_MS 2000u /* the program's pace of a public server */
 #define BLOCK_MS 600000u
 #define WARM_MS (2u * FS_HOUR)
@@ -29,13 +30,13 @@ static struct {
   uint8_t hdr[TIPS_MAX][GZ_HEADER_LEN], id[TIPS_MAX][GZ_HASH_LEN];
   uint32_t top;
   tx prev[FS_MAX_WATCHES], spender, answer;
-  bool armed, due, spent, told;
-  uint64_t spent_at, last_ask[FS_MAX_WATCHES], last_req[2], next_id;
-  uint32_t spent_height;
+  bool armed, due, spent, told, flip;
+  uint64_t spent_at, last_ask[FS_MAX_WATCHES], bad_ask[FS_MAX_WATCHES], tip_at, last_req[2], next_id;
+  uint32_t spent_height, burst_top;
 } S;
 
 const char *fs_mode_name(int mode) {
-  static const char *const n[] = {"ok", "429", "503", "14 s", "hang", "garbage", "refuse"};
+  static const char *const n[] = {"ok", "429", "503", "14 s", "hang", "garbage", "refuse", "hang and answer", "19.5 s", "glitch"};
   return n[mode];
 }
 
@@ -191,6 +192,8 @@ static long honest(bool good, const gz_http_request *q, const char *path, char *
     }
     S.last_ask[i] = S.now;
     if (i == 0 && S.armed) S.due = true;
+  } else {
+    S.bad_ask[i] = S.now;
   }
   return 200;
 }
@@ -201,10 +204,11 @@ static gz_http_result fs_request(void *ctx, const gz_http_request *q, uint8_t *b
   bool good = strncmp(q->url, "https://good.test", 17) == 0;
   const char *path = strstr(q->url, ".test") + 5;
   int mode = good ? FS_OK : S.o.mode;
-  bool tip = strncmp(path, "/block", 6) == 0;
+  bool tip = strncmp(path, "/block", 6) == 0, bytes = strstr(path, "/hex") != NULL;
   (void)ctx;
   /* its block 0 is read right: it takes part */
-  if (strcmp(path, "/block-height/0") == 0 || (S.o.scope == FS_NOT_TIP && tip) || (S.o.scope == FS_TIP && !tip))
+  if (strcmp(path, "/block-height/0") == 0 || (S.o.scope == FS_NOT_TIP && tip) || (S.o.scope == FS_TIP && !tip) ||
+      (S.o.scope == FS_BYTES && !bytes))
     mode = FS_OK;
   /* the worst moment: right after both servers were asked about output 0 and it was unspent */
   if (S.due && !S.spent && !watch_0(path)) {
@@ -218,12 +222,14 @@ static gz_http_result fs_request(void *ctx, const gz_http_request *q, uint8_t *b
   S.last_req[good] = S.now;
   if (good) S.r->good_requests++;
   else S.r->bad_requests++;
+  if (mode == FS_FLIP) mode = (S.flip = !S.flip) ? FS_HANG : FS_OK;
+  if (mode == FS_GLITCH) mode = S.r->bad_requests % 16 == 0 ? FS_503 : FS_OK;
   if (mode == FS_REFUSE) return GZ_HTTP_E_CONNECT;
   if (mode == FS_HANG) {
     advance(q->timeout_ms);
     return GZ_HTTP_E_TIMEOUT;
   }
-  advance(mode == FS_SLOW ? SLOW_MS : LATENCY);
+  advance(mode == FS_SLOW ? SLOW_MS : mode == FS_SLOWEST ? SLOWEST_MS : LATENCY);
   if (mode == FS_429) strcpy(out, "slow down");
   else if (mode == FS_503) strcpy(out, "busy");
   else if (mode == FS_GARBAGE) strcpy(out, "<html>");
@@ -301,8 +307,18 @@ static void on_between(void *ctx) {
 
 static void on_event(void *ctx, const gz_chainw_event *ev) {
   (void)ctx;
-  if (ev->kind == GZ_CHAINW_TIP) owed = S.o.resends;
-  if (ev->kind == GZ_CHAINW_TIP_SYNCED) S.r->synced++;
+  if (ev->kind == GZ_CHAINW_TIP) {
+    owed = S.o.resends;
+    S.tip_at = S.now;
+    if (S.burst_top != 0 && ev->height >= S.burst_top) S.r->caught_up++;
+  }
+  if (ev->kind == GZ_CHAINW_TIP_SYNCED) {
+    bool early = false;
+    S.r->synced++;
+    /* but the output spent, whose confirmed report is only counted along the headers */
+    for (size_t i = 1; i < S.o.watches; i++) early = early || S.last_ask[i] < S.tip_at || S.bad_ask[i] < S.tip_at;
+    if (early) S.r->synced_early++;
+  }
   if ((ev->kind == GZ_CHAINW_OUTPOINT_SPENT || ev->kind == GZ_CHAINW_SPEND_ONE_SOURCE) && S.spent &&
       memcmp(ev->txid, S.spender.id, GZ_HASH_LEN) == 0 && !S.told) {
     S.told = true;
@@ -380,7 +396,7 @@ void fs_run(const fs_opts *o, fs_result *r) {
   if (o->kind == FS_OWN_NODE) mc.alone[bad] = GZ_MULTI_ALONE_INCLUSION;
   if (gz_multi_create(&mc, server, 2, &multi) != GZ_CHAIN_OK) die("multi");
 #ifndef FS_MAIN
-  gz_multi_set_fair(&multi, true);
+  gz_multi_set_fair(&multi, !o->plain);
 #endif
 
   gz_watch_config wc;
@@ -417,6 +433,10 @@ void fs_run(const fs_opts *o, fs_result *r) {
     on_between(NULL);
     if (wait > 0) advance(gz_watch_broadcasts(S.e) > 0 && wait > 1000 ? 1000 : wait);
     if (S.now >= WARM_MS) S.armed = true;
+    if (S.now >= WARM_MS / 2 && S.burst_top == 0 && o->burst != 0) {
+      for (uint32_t i = 0; i < o->burst; i++) mine();
+      S.burst_top = S.top;
+    }
     (void)gz_watch_step(S.e);
   }
   /* a watch not asked again by the end waited at least this long */

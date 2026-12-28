@@ -9,8 +9,8 @@ OLD must occur exactly once in FILE (a path under ports/chain), or N says
 which occurrence (1-based). "\n" in OLD or NEW is a newline. Each mutant is
 applied to a scratch copy of ports/chain (never to the source tree), the
 library and two test programs are compiled there with the C compiler alone,
-and the tests are run: chain_test_watch (the engine, exact event sequences)
-and then chain_test_chainw (the worker thread); a mutant of esplora.c or
+and the tests are run: chain_test_watch (the engine, exact event sequences),
+chain_test_fair (one bad server beside an honest one) and then chain_test_chainw (the worker thread); a mutant of esplora.c or
 chain.c is run against chain_test_esplora too, one of chain.c against
 chain_test_results, one of multi.c (the comparing backend) against
 chain_test_multi first, and one of source.c (a chain source's settings)
@@ -35,7 +35,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = os.path.join(ROOT, "ports", "chain")
 LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c",
        "chainw.c", "source.c", "source_cred.c", "tests/test_support.c", "tests/sim.c"]
-TESTS = [("watch", "tests/test_watch.c", 120), ("chainw", "tests/test_chainw.c", 300)]
+# One slow or refusing server beside an honest one, on a simulated clock (chain_multi.h, "Fairness"); it takes the
+# Electrum and own-node backends too.
+FAIR = ("fair", "tests/test_fair.c tests/fairsim.c electrum/electrum.c electrum/electrum_parse.c "
+                "ownnode/ownnode.c ownnode/ownnode_parse.c", 120)
+TESTS = [("watch", "tests/test_watch.c", 120), FAIR, ("chainw", "tests/test_chainw.c", 300)]
 # A mutant of the Esplora backend or the interface's wrappers is run against
 # chain_test_esplora as well (the current minimum fee read, Slice 1.5 P9).
 ESPLORA_TESTS = [("esplora", "tests/test_esplora.c", 300)]
@@ -88,8 +92,9 @@ def run_one(mutant):
         for test, source, limit in tests:
             exe = os.path.join(work, test)
             cmd = [CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-I" + os.path.join(src, "include"),
+                   "-I" + os.path.join(src, "electrum", "include"), "-I" + os.path.join(src, "ownnode", "include"),
                    '-DGZ_TEST_DATA_DIR="%s"' % os.path.join(src, "tests", "data")]
-            cmd += [os.path.join(src, s) for s in LIB] + [os.path.join(src, source)]
+            cmd += [os.path.join(src, s) for s in LIB] + [os.path.join(src, x) for x in source.split()]
             cmd += ["-o", exe, "-lcrypto", "-lpthread"]
             built = subprocess.run(cmd, capture_output=True, text=True)
             if built.returncode != 0:

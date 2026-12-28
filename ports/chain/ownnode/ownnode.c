@@ -105,6 +105,7 @@ typedef struct on_backend {
   mp_entry *mp;
   size_t mp_n;
   bool tip_moved; /* this call saw the tip change (settle()) */
+  bool one_try; /* gz_chain_ops.one_try */
 } on_backend;
 
 static const gz_chain_ops ownnode_ops;
@@ -233,7 +234,8 @@ static gz_chain_result rpc(on_backend *b, const char *method, const char *params
   gz_chain_result r = GZ_CHAIN_UNREACHABLE;
   bool reread = false;
   uint32_t backoff = b->cfg.backoff_ms;
-  for (uint32_t attempt = 0; attempt < b->cfg.max_attempts;) {
+  uint32_t attempts = b->one_try ? 1 : b->cfg.max_attempts;
+  for (uint32_t attempt = 0; attempt < attempts;) {
     if (!b->have_auth && !load_auth(b)) {
       set_why(b, GZ_OWNNODE_WHY_CREDENTIAL, "the node's credential could not be read");
       r = GZ_CHAIN_UNREACHABLE;
@@ -254,7 +256,7 @@ static gz_chain_result rpc(on_backend *b, const char *method, const char *params
       attempt++;
       /* After a time-out or a broken answer the node may have acted. */
       if (io != GZ_RPC_IO_CONNECT && kind == CALL_WRITE) break;
-      if (attempt < b->cfg.max_attempts) {
+      if (attempt < attempts) {
         b->rpc.sleep_ms(b->rpc.ctx, backoff);
         backoff = backoff > 15000 ? 30000 : backoff * 2;
       }
@@ -1714,6 +1716,8 @@ static bool op_describe(void *ctx, gz_chain_info *out) {
   return true;
 }
 
+static void op_one_try(void *ctx, bool on) { ((on_backend *)ctx)->one_try = on; }
+
 static void op_destroy(void *ctx) {
   on_backend *b = ctx;
   if (b == NULL) return;
@@ -1743,6 +1747,7 @@ static const gz_chain_ops ownnode_ops = {
     .script_history = op_script_history,
     .mempool_min = op_mempool_min,
     .describe = op_describe,
+    .one_try = op_one_try,
     .destroy = op_destroy,
 };
 

@@ -363,6 +363,13 @@ typedef struct gz_chain_ops {
                                     gz_script_history *out);
   /* Optional (may be NULL): gz_chain_mempool_min. */
   gz_chain_result (*mempool_min)(void *ctx, uint64_t *sat_per_kvb);
+  /* Optional (may be NULL). `on`: each request is tried once and nothing is
+   * waited for but the polite pace, for a caller that keeps a back-off of its
+   * own for this server (gz_multi_set_fair). */
+  void (*one_try)(void *ctx, bool on);
+  /* Optional (may be NULL): milliseconds this backend has waited so far to
+   * keep its own pace, never counted as the server's slowness. */
+  uint64_t (*paced_ms)(void *ctx);
   /* Optional (may be NULL): who this backend talks to. */
   bool (*describe)(void *ctx, gz_chain_info *out);
   void (*destroy)(void *ctx);
