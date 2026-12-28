@@ -301,8 +301,14 @@ static void decide(gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m)
                 s->noticed_at = v->tip;
                 x->dirty = 1;
             }
+            /* noticed at a tip the chain has not reached (a source that lied, a reorganisation): the lead starts again
+             * from here, later than the truth, never earlier */
+            if (s->noticed_at > v->tip) {
+                s->noticed_at = v->tip;
+                x->dirty = 1;
+            }
             if (v->tip <= by && s->noticed_at &&
-                (c->now || (v->tip >= p->wind_down && v->tip >= s->noticed_at && v->tip - s->noticed_at >= p->k.notice_lead)) &&
+                (c->now || (v->tip >= p->wind_down && v->tip - s->noticed_at >= p->k.notice_lead)) &&
                 judged(x, v, m) == GZ_XHR_WHY_NONE) {
                 s->started_at = v->tip;
                 x->dirty = 1;
@@ -332,7 +338,7 @@ static void send_act(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, int3
                      gz_xhr_act_t *a)
 {
     uint64_t want;
-    if (since < x->m[m].started_at) since = x->m[m].started_at;
+    if (since < x->m[m].started_at && x->m[m].started_at <= v->tip) since = x->m[m].started_at;
     a->kind = GZ_XHR_SEND;
     a->member = m;
     a->node = node;

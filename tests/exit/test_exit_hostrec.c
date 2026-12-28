@@ -248,6 +248,21 @@ static void test_dates(void)
     fair_blocks(1);
     CHECK_EQ(H.started[0], FORCE_BY - 56u);
 
+    /* a source that said a far tip when the notice was due: once it tells the truth the lead runs from there, and the
+     * recovery still starts in time */
+    chain_new(FORCE_BY - 400u);
+    host_new(FORCE_BY - 100u);
+    read_view(0, 1);
+    H.view.tip += 5000u;
+    host_run(FAIR);
+    CHECK_EQ(H.started[0], 0);
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK_EQ(H.x.m[0].noticed_at, FORCE_BY - 400u);        /* Kills hr-notice-ahead. */
+    fair_blocks(300);
+    CHECK_EQ(H.started[0], FORCE_BY - 100u);
+    CHECK_EQ(H.sends, 1);
+
     /* a failed channel or a close request does not wait: neither the wind-down nor the lead; the others do */
     chain_new(FORCE_BY - 5000u);
     host_new(FORCE_BY);
@@ -569,6 +584,7 @@ static void world(int kept)
                 if (what == 0) { off = kept ? 0 : rnd(30); continue; }
                 read_view(what == 1 ? 1u + rnd(6) : 0, what != 2);
                 if (what == 3) lie();
+                if (what == 3 && !kept && pct(30)) H.view.tip += rnd(3000);
                 host_run(l);
                 continue;
             }

@@ -30,9 +30,10 @@ hr-unfunded ## exit_hostrec.c ## if (v->synced && v->funding_height != 0) { ## i
 hr-notice-late ## exit_hostrec.c ## lead = p->k.notice_lead + GZ_XHR_NOTICE_EARLY ## lead = p->k.notice_lead
 hr-start-late ## exit_hostrec.c ## if (v->tip <= by && s->noticed_at && ## if (s->noticed_at &&
 hr-last-block ## exit_hostrec.c ## if (v->tip <= by && s->noticed_at && ## if (v->tip < by && s->noticed_at &&
-hr-start-early ## exit_hostrec.c ## (v->tip >= p->wind_down && v->tip >= s->noticed_at && ## (v->tip >= s->noticed_at &&
+hr-start-early ## exit_hostrec.c ## (v->tip >= p->wind_down && ## (
+hr-notice-ahead ## exit_hostrec.c ## if (s->noticed_at > v->tip) { ## if (0) {
 hr-no-lead ## exit_hostrec.c ## && v->tip - s->noticed_at >= p->k.notice_lead)) ## ))
-hr-now ## exit_hostrec.c ## (c->now || (v->tip >= p->wind_down && ## ((v->tip >= p->wind_down &&
+hr-now ## exit_hostrec.c ## (c->now || (v->tip >= p->wind_down && ## (0 || (v->tip >= p->wind_down &&
 hr-no-loss ## exit_hostrec.c ## (!s->started_at && v->tip > by && w.place == GZ_XHR_AT_TREE) ## (0)
 hr-loss-early ## exit_hostrec.c ## (!s->started_at && v->tip > by && w.place == GZ_XHR_AT_TREE) ## (!s->started_at && v->tip >= by && w.place == GZ_XHR_AT_TREE)
 hr-loss-payout ## exit_hostrec.c ## (w.place == GZ_XHR_AT_PAYOUT && w.final))) { ## (0))) {

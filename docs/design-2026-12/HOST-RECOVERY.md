@@ -64,7 +64,7 @@ For member m, with n_host missing transactions (its tree steps and the commitmen
 | A restart at any point | State saved before each send; the bytes come from the tree and the journal; a start re-reads both and sends again |
 | A reorganisation | Heights are read again at every tip; an unconfirmed step is sent again; nothing is settled below 144 blocks |
 | A dropped or replaced broadcast | The same bytes at every block |
-| A source that is late or lies | It can cost blocks, never cause a wrong spend: a "confirmed" step is still sent again. A lie that holds past the last start costs the penalty. A host should ask its own node |
+| A source that is late or lies | It can cost blocks, or start the recovery early by naming too high a tip; it never causes a wrong spend, and a "confirmed" step is still sent again. A lie that holds past the last start costs the penalty. A host should ask its own node |
 | Fees above the prepaid rate | The anchor-only child (no signature): 257 sat for a 167 vB step and its 65 vB child. Above it, a child from the host's wallet: part 5. The engine reports the shortfall. A pre-signed fee is never refused by the fee cap (FC-0) |
 | The host's own revoked commitment | Never sent. The journal is read again before every send: the commitment must be the latest completed, above every number whose secret left, the channel stopped and not behind, and H22's answer yes |
 | A member publishes its latest state | R7: the recovery of that channel ends there, the host's part in `to_remote` |
