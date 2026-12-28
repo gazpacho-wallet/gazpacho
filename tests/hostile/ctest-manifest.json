@@ -373,6 +373,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_reuse_outpoint": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "reuse_outpoint"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_withhold_complete": {
    "command": [
     "${PYTHON}",

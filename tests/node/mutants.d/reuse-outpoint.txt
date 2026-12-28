@@ -1,0 +1,7 @@
+# HH-27 (safety-rule.md C7): the funding engine asks the signing engine's exposure records whether a creation on the
+# output ended funded, not live. Format: tests/node/mutants.txt.
+node-output-open	core/node/fundslot.c	    return c->sign_on ? gz_sign_output_closed(c->sign, funding->txid, funding->vout) : 1;	    return c->sign_on ? (gz_sign_output_closed(c->sign, funding->txid, funding->vout), 0) : 1;
+# A second tree already Live in an old journal, and exposure records lost: one line each at a start.
+node-live-twice-silent	core/node/fundslot.c	            gz_sign_output_closed(c->sign, o->txid, o->vout) != GZ_SIGN_OUTPUT_CLOSED) continue;	            gz_sign_output_closed(c->sign, o->txid, o->vout) != GZ_SIGN_OUTPUT_OPEN) continue;
+node-live-twice-any-state	core/node/fundslot.c	        if ((r ? r->state : x->state) != GZ_SIGN_ROUND_LIVE ||\n	        if (
+node-lost-silent	core/node/fundslot.c	    if (c->sign->exposures_lost && !c->fd_lost_said) {	    if (0) {
