@@ -59,7 +59,10 @@ jobs:
           fi
       - name: Install dependencies
         if: steps.scope.outputs.run == 'true'
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+        run: bash .github/actions/ci-sources/apt.sh cmake build-essential libssl-dev libcurl4-openssl-dev
+      - name: The shared third-party sources, checked against the pins
+        if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/ci-sources
       - name: Configure
         if: steps.scope.outputs.run == 'true'
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DGZ_WERROR=ON

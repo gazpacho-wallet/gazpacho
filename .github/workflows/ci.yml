@@ -98,7 +98,8 @@ jobs:
     # full pull_request run. docs/notes/ci.md, "Tiers".
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # 5 minutes for the classifier; the rest only if a download is refused
+    timeout-minutes: 12
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
       tests: ${{ steps.scope.outputs.tests }}
@@ -121,7 +122,7 @@ jobs:
         if: github.event_name == 'merge_group'
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE"
+        run: bash .github/actions/ci-sources/retry.sh git fetch --no-tags --depth=1 origin "$BASE"
       - name: Classify the changed files
         id: scope
         env:
@@ -132,6 +133,30 @@ jobs:
         # The classifier, its area table and its tests: tools/ci-changes.py,
         # tests/tools/test_ci_changes.py (ctest ci_changes).
         run: python3 -I tools/ci-changes.py
+      # The third-party sources every build of this run needs, fetched once
+      # here and handed to the other jobs as an artifact of this run: at one
+      # clone a job, one refused clone lost a queue run (2026-12-28). It is
+      # here because every build job already waits for this one. It never fails
+      # this job: without the artifact each job fetches for itself, with
+      # spaced retries, and each job checks what it gets against the pins
+      # (.github/actions/ci-sources; docs/notes/ci.md, "Shared sources").
+      - name: Fetch the pinned third-party sources once for the run
+        id: sources
+        if: steps.scope.outputs.mode != 'docs'
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash .github/actions/ci-sources/sources.sh pack . "$RUNNER_TEMP/ci-sources"
+      - name: Hand them to the other jobs
+        if: steps.sources.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-sources
+          path: ${{ runner.temp }}/ci-sources
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
 
   build-off-shard:
     name: build (OFF, shard ${{ matrix.shard }})
@@ -648,7 +673,7 @@ jobs:
         if: github.event_name == 'merge_group'
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-        run: git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+        run: bash .github/actions/ci-sources/retry.sh git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
       - name: The CI-change review check itself
         run: python3 -I tests/tools/test_check_ci_change_label.py
       - name: A change to CI or the hostile suite's guards has its head commit reviewed (status ci-change-reviewed)
@@ -690,7 +715,7 @@ jobs:
             merge_group)
               [ -n "$QUEUE_BASE" ] || { echo "::error::no merge_group.base_sha"; exit 1; }
               git cat-file -e "$QUEUE_BASE^{commit}" 2>/dev/null ||
-                git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+                bash .github/actions/ci-sources/retry.sh git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
               base=$QUEUE_BASE ;;
           esac
           echo "base: ${base:-none (only the lists and the notes are checked)}"
@@ -762,7 +787,7 @@ jobs:
       - name: Install the pinned Markdown renderer
         run: |
           python3 -m venv "$RUNNER_TEMP/hb"
-          "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
+          bash .github/actions/ci-sources/retry.sh "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
       - name: The generator, the check and the refresh, tested (the merge-queue case included)
         run: |
           "$RUNNER_TEMP/hb/bin/python" -I tests/tools/test_build_handbook.py
@@ -866,7 +891,7 @@ jobs:
           BASE: ${{ github.base_ref }}
           GZ_LAYOUT_BREAK: ${{ contains(github.event.pull_request.labels.*.name, 'layout-break') && '1' || '0' }}
         run: |
-          git fetch --no-tags --depth=1 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+          bash .github/actions/ci-sources/retry.sh git fetch --no-tags --depth=1 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
           python3 -I tools/check-layout-tags.py --base-ref "origin/$BASE" --cc clang-18 \
             -I build/_deps/secp256k1-zkp-src/include
       - name: The exit mutation list ran here
@@ -1424,8 +1449,8 @@ jobs:
       - name: Install Playwright (pinned by tests/web/package-lock.json) and Chromium
         working-directory: tests/web
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-sources/retry.sh" npm ci
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-sources/retry.sh" npx playwright install --with-deps chromium
       - name: The interface, every Slice 1 flow, against the fake backend
         working-directory: tests/web
         # GZ_PROGRAM: tests/web/multiprocess.spec.mjs drives real gazpacho-test processes
@@ -1492,7 +1517,7 @@ jobs:
             fi
             ;;
           merge_group)
-            git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+            bash .github/actions/ci-sources/retry.sh git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
             base=$QUEUE_BASE
             # refs/heads/gh-readonly-queue/<branch>/pr-<number>-<sha>
             pr=$(printf '%s\n' "$QUEUE_REF" | sed -n 's|^refs/heads/gh-readonly-queue/.*/pr-\([0-9][0-9]*\)-[0-9a-f]*$|\1|p')
@@ -1606,7 +1631,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+        run: bash .github/actions/ci-sources/apt.sh cmake build-essential libssl-dev libcurl4-openssl-dev
+      - name: The shared third-party sources, checked against the pins
+        uses: ./.github/actions/ci-sources
       - name: Every node mutant of this shard is killed or triaged
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "node mutants", which checks that the shards
@@ -1663,7 +1690,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+        run: bash .github/actions/ci-sources/apt.sh cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+      - name: The shared third-party sources, checked against the pins
+        uses: ./.github/actions/ci-sources
       - name: Every check of signer/ and of the two S1 tools in this shard is killed by a test
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "signer mutants", which checks that the shards

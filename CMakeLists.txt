@@ -46,6 +46,13 @@ FetchContent_Declare(secp256k1-zkp
 )
 FetchContent_MakeAvailable(secp256k1-zkp)
 
+# The folder of pinned tarballs ports/storage/crypto reads (GZ_DEPS_DIR), from the
+# environment when the option is not given: CI sets it once per job, so the trees a
+# mutation tool configures use it too. Every tarball is checked against its SHA-256.
+if(NOT GZ_DEPS_DIR AND NOT "$ENV{GZ_DEPS_DIR}" STREQUAL "")
+  set(GZ_DEPS_DIR "$ENV{GZ_DEPS_DIR}" CACHE PATH "Optional folder holding the pinned dependency tarballs" FORCE)
+endif()
+
 find_package(OpenSSL REQUIRED)   # libcrypto only is used
 
 # --- imported SuperScalar files (unchanged) + shims ---------------------------
@@ -777,6 +784,10 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # CI's shared third-party sources (.github/actions/ci-sources): a wrong commit, a missing object, a changed
+  # file or tarball are refused, a missing copy is fetched, a download that fails twice works on the third try,
+  # and every job that configures the project takes its sources that way; stand-in repositories, nothing built
+  add_test(NAME ci_sources COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_sources.py)
   # CI's review check for changes to CI and the hostile suite's guards (tools/check-ci-change-label.py; review B of
   # #358, M-R6, M-R8): a fake changed-files list with and without an approved head, the commit status
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),

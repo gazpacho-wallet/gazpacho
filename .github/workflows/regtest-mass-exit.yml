@@ -123,12 +123,12 @@ jobs:
       - name: Download Bitcoin Core and verify it
         run: |
           set -eu
-          sudo apt-get install -y gnupg
+          bash .github/actions/ci-sources/apt.sh gnupg
           d="$RUNNER_TEMP/core"; mkdir -p "$d"; cd "$d"
           base="https://bitcoincore.org/bin/bitcoin-core-$CORE_VERSION"
-          curl -fsSL --proto '=https' -o SHA256SUMS "$base/SHA256SUMS"
-          curl -fsSL --proto '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
-          curl -fsSL --proto '=https' -o "$CORE_TARBALL" "$base/$CORE_TARBALL"
+          curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' -o SHA256SUMS "$base/SHA256SUMS"
+          curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
+          curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' -o "$CORE_TARBALL" "$base/$CORE_TARBALL"
           # 1. The signatures: a fresh keyring holding only the builders' keys.
           export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
           for k in "$GITHUB_WORKSPACE"/guix.sigs/builder-keys/*.gpg; do gpg --batch --quiet --import "$k" 2>/dev/null || echo "could not import $(basename "$k")"; done
