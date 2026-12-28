@@ -20,7 +20,7 @@ b9c-ack-depth-any	core/node/chanterms.c	        return x->d == depth;	        re
 b9c-ack-depth	core/node/signslot.c	if (r->def.design2 && !gz_ct_ack_depth(c, r, prm.depth[r->me - 1])) return 0;	if (0) return 0;
 b9c-late-off-by-one	core/node/chanpart.c	c->tip == 0 || c->tip >= gz_ct_stop(	c->tip == 0 || c->tip > gz_ct_stop(
 b9c-late-no-tip	core/node/chanpart.c	c->tip == 0 || c->tip >= gz_ct_stop(	c->tip >= gz_ct_stop(
-b9c-older-standin	core/node/chanpart.c	if (!k->ct.factory) return "older";	if (!k->ct.factory) { standin_terms(c, &k->ct); return NULL; }
+b9c-older-standin	core/node/chanpart.c	if (!k->ct.factory) return "older";	if (!k->ct.factory) { gz_ct_constants(&k->ct); k->ct.n = 4; return NULL; }
 b9c-start-wrong	core/node/chanpart.c	if (r == GZ_CT_WRONG) return why;	if (0) return why;
 b9c-start-not-compared	core/node/chanpart.c	if (!gz_ct_same_factory(&now, &k->ct)) return "terms";	if (0) return "terms";
 b9c-start-leaf	core/node/chanpart.c	if (lf.leaf_len != k->leaf_len || memcmp(lf.leaf, k->leaf, k->leaf_len) != 0 ||	if (

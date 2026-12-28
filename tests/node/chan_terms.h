@@ -369,6 +369,12 @@ static void ct_hostile_place(int n, const ct_world_t *w, const gz_outpoint_t *f)
         ct_refused_open(n, w, f, "why=late");          /* kills b9c-late-off-by-one, b9c-open-cmd-late */
     }
     c->tip = tip;
+    {                                                  /* the signer's leaf holds another amount than the factory's */
+        size_t b0 = N[n].n_batches, s0 = NSENT;
+        CT_BIND_MORE = 1;
+        CHECK(ct_open(n, w, f) != 200 && !ct_chan(n) && N[n].n_batches == b0 && NSENT == s0);   /* kills b9c-leaf-amount */
+        CT_BIND_MORE = 0;
+    }
     if (n == 1) {                                      /* the rate the factory sets, above the member's own ceiling */
         gz_lobby_conditions_t *cd = &c->slots[gz_route_slot_by_scope(c, w->scope)].cond, was = *cd;
         cd->max_channel_feerate = 99;
@@ -685,7 +691,7 @@ static void ct_open_both(const ct_world_t *w)
         CHECK(k->ct.d == d && k->ct.n == e.n && k->ct.end_height == w->r->def.end_height && k->ct.path_seq1 == 1);   /* kills b9c-end-height */
         CHECK(k->ct.force_by == e.force_by && k->ct.stop_credit == e.stop_credit && k->ct.stop_bound == e.stop_bound);
         CHECK(k->ct.fwd_delta == e.fwd_delta && k->ct.min_expiry_delta == e.min_expiry_delta);
-        CHECK(k->funding_amount == e.capacity && k->e.cfg.base.payout_reserve == 253 && k->e.cfg.base.commit_feerate == 100);   /* kills b9c-leaf-amount, b9c-reserve-standin */
+        CHECK(k->funding_amount == e.capacity && k->e.cfg.base.payout_reserve == 253 && k->e.cfg.base.commit_feerate == 100);   /* kills b9c-reserve-standin */
         CHECK(k->leaf_len == ZD_T.node[w->leaf].tx_len && !memcmp(k->leaf, ZD_T.node[w->leaf].tx, k->leaf_len));
         /* the payment engine's view: the factory's dates and path, and still no balance (S-B, S-C, MT-58) */
         {
