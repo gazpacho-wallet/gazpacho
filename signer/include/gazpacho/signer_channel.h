@@ -159,7 +159,7 @@ typedef struct {
      * with its completed signature (64 bytes), the state of the other
      * side's other_signed, the host's own record of other_signed - 1 (for a
      * rollback, 7.4), and the payments fulfilled between them, with their secrets. None is
-     * taken at its word: see gz_sg_ch_bind. [MILESTONE-ONLY] MT-SG-A5:
+     * taken at its word: see gz_sg_ch_bind. [MILESTONE-ONLY] MT-85:
      * until piece A4 keeps them in the signer's own sealed file. */
     const gz_ch_state_t *own_state;
     const uint8_t *own_sig;

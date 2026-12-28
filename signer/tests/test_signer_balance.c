@@ -505,7 +505,7 @@ static void replay(void)
         }
     }
     /* The limit of A5 before A4 (signer-process.md 11.1): the whole journal of an earlier moment, every part true and
-     * agreeing, still binds, because the signer keeps nothing of its own across a restart. [MILESTONE-ONLY] MT-SG-A5 */
+     * agreeing, still binds, because the signer keeps nothing of its own across a restart. [MILESTONE-ONLY] MT-85 */
     signed_run(st, sig);
     memset(&j, 0, sizeof j);
     j.b.own_completed = j.b.other_signed = 3;

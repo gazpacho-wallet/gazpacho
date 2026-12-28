@@ -35,7 +35,7 @@ gz_sg_err_t gz_sg_test_hold_standin(gz_signer_t *sg, const gz_sg_slot_t *slot, c
  * signer-process.md 5.10 P-5, 5.11 C3): `cap` sat in place of
  * UNPROTECTED_MAX (0: the shipped one again), and with `opening` a
  * commitment 0 of any balance and payments. The derivation of every later
- * balance and CH-14 stay as they are. [MILESTONE-ONLY] MT-SG-A5b: until the
+ * balance and CH-14 stay as they are. [MILESTONE-ONLY] MT-54, with this library: until the
  * signer's page raises the cap (S1-11) and a splice funds a channel. */
 void gz_sg_test_balance(gz_signer_t *sg, uint64_t cap, int opening);
 
