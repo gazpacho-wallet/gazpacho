@@ -177,7 +177,9 @@ static void op_honest(const ct_world_t *w)
     CHECK(op_batch_of(0, OP_REC_INDEX, 18, 1, hb) >= 0 && op_batch_of(0, OP_REC_OPEN, 0, 0, hb) < 0);
     n1 = op_o1(s0, o1);
     CHECK(n1 > 0);
+    op_round(0)->ticks = 5;
     for (int i = 0; i < 8; i++) w_turn();
+    CHECK(op_round(0)->ticks == 0);                                /* an answer starts the step again; kills b9b3-tick-not-told */
     for (int n = 0; n <= 1; n++) {
         k = ct_chan(n);
         CHECK(k && k->active && k->in_round && !k->opening && !k->unsaved && !k->e.p.failed);
@@ -199,6 +201,7 @@ static void op_honest(const ct_world_t *w)
         CHECK(!memcmp(k->payout, N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_script, 34));
         CHECK(!memcmp(ct_chan(0)->payout, k->payout, 34));
         CHECK(ct_chan(0)->k_index == 0);
+        CHECK(!memcmp(&ct_chan(0)->e.cfg.base.member, &ct_chan(0)->other_bp, sizeof ct_chan(0)->other_bp));   /* kills b9b3-host-bp-unset */
     }
     /* the saves: the member's reservation used, channel_open and the guard with K's index in one batch, commitment 0
      * in a later one; the host's reservation before O1, channel_open at O2, commitment 0 last */
@@ -256,10 +259,38 @@ static void op_restarts(int n)
             /* partway: the opening is over, its reservation retired, and that is saved */
             CHECK(!k && x && x->state == 3 && h_said(&N[SCRATCH], 0, "why=restart"));   /* kills b9b3-restart-resumes */
         } else if (b > c0) {
-            CHECK(k && k->active && k->in_round && !k->opening && x && x->state == 2);
+            CHECK(k && k->active && k->in_round && !k->opening && x && x->state == 2);   /* kills b9b3-in-round-unsaved */
             CHECK(k && k->k_index == ct_chan(n)->k_index && !memcmp(k->member_K, ct_chan(n)->member_K, 33));   /* kills b9b3-k-index-unsaved */
         }
         CHECK(op_channel_sends(SCRATCH, NSENT) == 0);
+        ct_replay_end();
+    }
+}
+
+/* The member's opening ended partway by the connection, then killed after every save of it: never again a channel. */
+static void op_failed_restarts(const ct_world_t *w)
+{
+    uint8_t o1[1024];
+    size_t s0, n1;
+    int open;
+    op_world(w);
+    s0 = NSENT;
+    op_start();
+    n1 = op_o1(s0, o1);
+    op_flush();
+    CHECK(n1 > 0);
+    w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
+    CHECK(ct_chan(1) && ct_chan(1)->opening);
+    w_peer(1, &CT_LINK[1], 0, 1, 0, 0);
+    CHECK(!ct_chan(1) && op_idx(1)->state == 3);
+    open = op_batch_of(1, OP_REC_OPEN, 0, 0, 0);
+    CHECK(open > 0 && op_batch_of(1, OP_REC_INDEX, 18, 3, 0) > open);
+    for (int b = open + 1; b <= (int)N[1].n_batches; b++) {
+        int retired = b > op_batch_of(1, OP_REC_INDEX, 18, 3, 0);
+        chp_chan_t *k;
+        CHECK(ct_replay(1, (size_t)b, &k) == GZ_OK);
+        CHECK(!k && op_idx(SCRATCH) && op_idx(SCRATCH)->state == 3);
+        CHECK(h_said(&N[SCRATCH], 0, "why=restart") == !retired);  /* kills b9b3-load-freed */
         ct_replay_end();
     }
 }
@@ -351,18 +382,22 @@ static void op_member_hostile(const ct_world_t *w)
         gz_node_t *c = N[1].n;
         gz_lobby_conditions_t *cd = &c->slots[gz_route_slot_by_scope(c, w->scope)].cond;
         uint32_t tip = c->tip;
-        for (int i = 0; i < 3; i++) {
+        uint8_t *own = c->slots[gz_route_slot_by_scope(c, w->scope)].lobby.m.payout_script;
+        for (int i = 0; i < 4; i++) {
             s0 = NSENT;
             m0 = h_mark(&N[1]);
             if (i == 0) cd->max_channel_feerate = 99;
             if (i == 1) c->tip = 0;
+            if (i == 3) own[9] ^= 1;                               /* the round pays another script than its own */
             for (int q = 0; i == 2 && q < GZ_NODE_MAX_CHANNELS; q++) c->chp->ch[q].used = 1;
             w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
             for (int q = 0; i == 2 && q < GZ_NODE_MAX_CHANNELS; q++) c->chp->ch[q].used = 0;
             cd->max_channel_feerate = 5000;
             c->tip = tip;
-            op_refused_at_member(m0, s0, 0, i == 0 ? "why=rate" : i == 1 ? "why=late" : "why=too_many_channels", __LINE__);
-            op_member_again(&x0);                                  /* kills b9b3-open-rate, b9b3-open-late */
+            if (i == 3) own[9] ^= 1;
+            op_refused_at_member(m0, s0, 0, i == 0 ? "why=rate" : i == 1 ? "why=late" : i == 2 ? "why=too_many_channels" : "why=payout",
+                                 __LINE__);
+            op_member_again(&x0);                                  /* kills b9b3-open-rate, b9b3-open-late, b9b3-own-payout */
         }
     }
     CHECK(PAY_CALLS[1] == took);                                   /* kills b9b3-k-before-terms */
@@ -556,6 +591,16 @@ static void op_host_hostile(const ct_world_t *w)
     w_msg(0, &CT_LINK[0], 1030, w->scope, o4, n4);                 /* a signature that does not complete commitment 0 */
     CT_BAD_PSIG = 0;
     op_failed_at_host(m0, s0, 1, "why=engine", __LINE__);
+    FORGET();
+    CT_HOLD_REFUSE = 1;                                            /* its own signer does not hold the tree: no O1 at all */
+    memset(N[0].n->op_held, 0, 32);
+    *op_round(0) = OP_HR;
+    s0 = NSENT;
+    m0 = h_mark(&N[0]);
+    op_start();
+    CT_HOLD_REFUSE = 0;
+    CHECK(h_said(&N[0], m0, "why=hold") && op_channel_sends(0, s0) == 0 && op_places(0) == 0);   /* kills b9b3-host-no-hold */
+    CHECK(op_round(0)->state == GZ_SIGN_ROUND_FAILED && gz_pset_empty(&op_round(0)->blamed));
     CHECK(gz_node_error_status(N[0].n) == GZ_OK);
 #undef BEGIN
 #undef FORGET
@@ -577,9 +622,53 @@ static void op_body_honest(const ct_world_t *w)
     if (!ct_chan(0) || !ct_chan(1)) return;
     op_restarts(0);
     op_restarts(1);
+    /* an attempt that failed after its results were combined keeps its channels (a member may hold its exit); one
+     * that never was has none that can exist */
+    op_round(0)->state = GZ_SIGN_ROUND_FAILED;
+    op_round(0)->tier_state[0] = GZ_SIGN_TIER_DONE;
+    op_start();
+    CHECK(op_places(0) == 3 && op_idx(0)->state == 2);             /* kills b9b3-combined-retired */
+    op_round(0)->tier_state[0] = GZ_SIGN_TIER_SIGNED;
+    CHECK(gz_op_room(N[0].n) == GZ_NODE_MAX_CHANNELS);
+    op_start();
+    CHECK(op_places(0) == 0 && op_idx(0)->state == 3);
 }
+static void op_body_failed(const ct_world_t *w) { op_failed_restarts(w); }
 static void op_body_member(const ct_world_t *w) { op_member_hostile(w); }
 static void op_body_host(const ct_world_t *w) { op_host_hostile(w); op_room(); }
+
+/* The same at the round's begin: three members, two places free, so no round (and no partial signature asked for). */
+static void op_begin_room(void)
+{
+    static gz_tree_crypto_t cr;
+    gz_tree_secp_crypto(w_ctx(), &cr);
+    for (int full = 0; full <= 1; full++) {
+        terms_t t;
+        w_reset();
+        memset(PAYN, 0, sizeof PAYN);
+        FC_ON[0] = 3;
+        W_PAYOUT = 1;
+        w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+        FC_ON[0] = 0;
+        for (int n = 1; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        W_PAYOUT = 0;
+        for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+        w_tip(0, 1001);
+        N[0].n->cfg.tree_crypto = &cr;
+        W_TREE_DESIGN = 2;
+        make_terms(&t, 3, 3, 4900 + (uint32_t)full);
+        W_TREE_DESIGN = 0;
+        CHECK(host_open(&t, 0) == 200);
+        for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+        w_run(4000, 100);
+        CHECK(host_ready(&t) == 3 && N[0].n->chp_on);
+        for (int i = 0; full && i < 2; i++) N[0].n->chp->ch[i].used = 1;
+        w_run(60000, 500);
+        CHECK((said(0, 0, "sign-begin-refused-channels") >= 1) == full);   /* kills b9b3-begin-no-room */
+        CHECK((said(0, 0, "sign-begin scope=") >= 1) == !full);
+        w_free(3);
+    }
+}
 
 static void test_chan_opening(void)
 {
@@ -587,9 +676,12 @@ static void test_chan_opening(void)
         CT_BODY = op_body_honest;
         zd_gate_at(seat);
     }
+    CT_BODY = op_body_failed;
+    zd_gate_at(1);
     CT_BODY = op_body_member;
     zd_gate_at(2);
     CT_BODY = op_body_host;
     zd_gate_at(3);
     CT_BODY = NULL;
+    op_begin_room();
 }

@@ -91,10 +91,12 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     sg->penalties = ct_penalties;
     return 0;
 }
+static int CT_HOLD_REFUSE;   /* the signer refuses the round's tree (chan_opening.h) */
+static int ct_hold(void *ctx, const gz_chan_hold_t *h) { return CT_HOLD_REFUSE ? 1 : fc_hold(ctx, h); }
 static const gz_chan_port_t CT_PORTS[2] = {
-    {.ctx = &CT_SIDE[0], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = fc_hold,
+    {.ctx = &CT_SIDE[0], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = ct_hold,
      .node_id = fc_node_id, .onion_ecdh = fc_ecdh, .invoice = fc_invoice},
-    {.ctx = &CT_SIDE[1], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = fc_hold,
+    {.ctx = &CT_SIDE[1], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = ct_hold,
      .node_id = fc_node_id, .onion_ecdh = fc_ecdh, .invoice = fc_invoice}};
 static const gz_chan_port_t *ct_port(int n) { return &CT_PORTS[n == 0 ? 0 : 1]; }
 

@@ -1,0 +1,41 @@
+# SL2-B9 B9b, the openings O1 to O4 inside the creation round (docs/notes/d2-open.md 6; HH-33). Format:
+# tests/node/mutants.txt. Killed by test_node_lobby (test_chan_opening, tests/node/chan_opening.h) and, the two cancel
+# ones, by test_node_exit_host (test_refusal_ends_lobby).
+b9b3-o1-twice	core/node/chanpart.c	            memcmp(p->idx[n].scope, r->def.outer_digest, 32) == 0)\n            return GZ_OK; 	            memcmp(p->idx[n].scope, r->def.outer_digest, 32) == 0)\n            { } 
+b9b3-ready-sent	core/node/chanpart.c	if (m->type == GZ_CHE_MSG_READY && op_waits(c, k)) return	if (0) return
+b9b3-host-k-unset	core/node/chanpart.c	            memcpy(k->e.cfg.base.member_K, k->member_K, 33);\n            if ((st = op_save_open	            if ((st = op_save_open
+b9b3-host-bp-unset	core/node/chanpart.c	            k->e.cfg.base.member = k->other_bp;\n            memcpy(k->e.cfg.base.member_K	            memcpy(k->e.cfg.base.member_K
+b9b3-no-guard	core/node/chanpart.c	        if ((st = save_rec(out, GZ_RECORD_GUARD, guard, n)) != GZ_OK) return st;\n    }\n    return idx_line(out, "chan-index-used"	        (void)n;\n    }\n    return idx_line(out, "chan-index-used"
+b9b3-late-taken	core/node/chanpart.c	    if (k->in_round && (k->opening || op_waits(c, k))) return op_message	    if (k->in_round && k->opening) return op_message
+b9b3-reestablish-early	core/node/chanpart.c	        if (op_waits(c, k) || !k->active || k->e.p.own_n	        if (!k->active || k->e.p.own_n
+b9b3-restart-resumes	core/node/chanpart.c	        if (!x || k->role != GZ_CH_SIDE_MEMBER || (k->have_snap && k->snap.own_n != GZ_CHE_NONE)) continue;	        if (1) continue;
+b9b3-k-index-unsaved	core/node/chanpart.c	gz_put_u32(u32, k->k_index);	gz_put_u32(u32, 0);
+b9b3-in-round-unsaved	core/node/chanpart.c	        if (k->in_round) {      /* B9b: opened by its creation round	        if (0) {      /* B9b: opened by its creation round
+b9b3-refusal-silent	core/node/chanpart.c	    if (st != GZ_OK) return st;\n    op_tell(c, OP_FAILED, x->pos, x->round_id);\n    if (k && k->e.cfg	    if (st != GZ_OK) return st;\n    if (k && k->e.cfg
+b9b3-refused-kept	core/node/chanpart.c	    return op_retire(c, x, out);                                                             /* RULE-NODE:OP_REFUSED_ENDS	    return GZ_OK;                                                             /* RULE-NODE:OP_REFUSED_ENDS
+b9b3-early-o1	core/node/chanpart.c	x->refused || !r->ever_partial || r->ack_refused ||	x->refused || r->ack_refused ||
+b9b3-refused-o1	core/node/chanpart.c	x->refused || !r->ever_partial || r->ack_refused ||	x->refused || !r->ever_partial ||
+b9b3-other-round	core/node/chanpart.c	        if (r->state != GZ_SIGN_ROUND_FREE && memcmp(r->id, x->round_id, 32) == 0 &&\n            memcmp	        if (r->state != GZ_SIGN_ROUND_FREE &&\n            memcmp
+b9b3-retired-o1	core/node/chanpart.c	    if (x->state != 1u || x->refused ||	    if (x->refused ||
+b9b3-any-link	core/node/chanpart.c	        memcmp(l->remote.key, r->def.participants[0].contribution_key, 33) != 0 ||\n	
+b9b3-any-scope	core/node/chanpart.c	    if (memcmp(x->scope, ev->u.message.scope, 32) != 0 || !r ||	    if (!r ||
+b9b3-key-not-point	core/node/chanpart.c	    if (!fix(r, type, 33, &v) || !secp256k1_ec_pubkey_parse(c->cfg.secp, &pk, v.data, 33)) return 0;	    (void)pk; (void)c;\n    if (!fix(r, type, 33, &v)) return 0;
+b9b3-k-before-terms	core/node/chanpart.c	    if (!decode(k, 1024, rec, m)) why = "malformed";\n    else why = open_refused(k, 1024, rec, &bad, dates);	    if (!op_take_K(c, k)) why = "receive_key";\n    else if (!decode(k, 1024, rec, m)) why = "malformed";\n    else why = open_refused(k, 1024, rec, &bad, dates);
+b9b3-k-unchecked	core/node/chanpart.c	 || memcmp(pays, script, 34) != 0)   /* RULE-NODE:OP_K_PAYS_WALLET */	)   /* RULE-NODE:OP_K_PAYS_WALLET */
+b9b3-order	core/node/chanpart.c	    if (kind > 1030) return op_fail(c, k, "order", out);	    if (0) return op_fail(c, k, "order", out);
+b9b3-failed-kept	core/node/chanpart.c	    if (k->e.p.failed) return op_fail(c, k, "engine", out);	    if (0) return op_fail(c, k, "engine", out);
+b9b3-link-kept	core/node/chanpart.c	        if (k->opening) {   /* OF-5: partway, and	        if (0) {   /* OF-5: partway, and
+b9b3-one-fails-all	core/node/chanpart.c	    op_tell(c, OP_FAILED, x->pos, x->round_id);\n    /* The host's is retired	    /* The host's is retired
+b9b3-places-kept	core/node/chanpart.c	    if (st == GZ_OK && op_sweep_due(c)) st =	    if (0) st =
+b9b3-superseded	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].opening && memcmp(p->ch[i].scope, x->scope, 32) == 0 &&	        if (0 &&
+b9b3-open-rate	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) return "rate";\n    gz_chw_init	    gz_chw_init
+b9b3-open-late	core/node/chanpart.c	    if (ct_late(c, k)) return "late";\n    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate	    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate
+b9b3-own-payout	core/node/chanpart.c	    if (!c->cfg.host && memcmp(s->lobby.m.payout_script, lf.payout, 34) != 0) return "payout";	    if (0) return "payout";
+b9b3-combined-retired	core/node/chanpart.c	r->state == GZ_SIGN_ROUND_FAILED && r->tier_state[0] != GZ_SIGN_TIER_DONE && !r->have_final[0];	r->state == GZ_SIGN_ROUND_FAILED;
+b9b3-room	core/node/chanpart.c	        n += !p->ch[i].used || (x && op_never(c, x));	        n += 1u + 0u * (x != NULL);
+b9b3-load-freed	core/node/chanpart.c	            if (k && k->in_round) memset(k, 0, sizeof *k);	            (void)k;
+b9b3-host-no-hold	core/node/chanpart.c	        else why = "hold";	        else { }
+b9b3-tick-not-told	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_HOST) op_tell(c, OP_STEP, x->pos, x->round_id);\n    return GZ_OK;\n}	    return GZ_OK;\n}
+b9b3-cancel-nested	core/node/signslot.c	    if (c->busy[ENG_SIGN] && !c->sg_defer) {	    if (0) {
+b9b3-cancel-lost	core/node/signslot.c	        if (c->sg_cancel_due >> i & 1u) st = sg_enter(c, 1, NULL, c->slots[i].scope, NULL, out);\n	
+b9b3-begin-no-room	core/node/signslot.c	    if (d2 && c->chp_on && gz_op_room(c) < n) return	    if (0) return
