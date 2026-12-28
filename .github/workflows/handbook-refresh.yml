@@ -41,7 +41,7 @@ jobs:
       - name: Install the pinned Markdown renderer
         run: |
           python3 -m venv "$RUNNER_TEMP/hb"
-          "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
+          bash .github/actions/ci-sources/retry.sh "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
       - name: Build the page and move the branch if the committed page is behind
         id: refresh
         env:
