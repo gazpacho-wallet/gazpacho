@@ -31,6 +31,7 @@
 #include "gazpacho/action.h"
 #include "gazpacho/event.h"
 #include "gazpacho/exit_cycle.h"
+#include "gazpacho/exit_solo.h"
 #include "gazpacho/tree.h"
 
 /* ---- limits ------------------------------------------------------------ */
@@ -86,6 +87,8 @@
 #define GZ_XE_SPEND_PAYOUT 2   /* a design-2 payout with its anchor-only child (exit.md 6.4) */
 #define GZ_XE_SPEND_BUMP   3   /* W2: a child on the member's own output of a payout */
 #define GZ_XE_SPEND_SWEEP  4   /* host: a sweep of outputs past their timeouts (6.8) */
+#define GZ_XE_SPEND_CHOSEN 5   /* solo tree: the child of a payout the person chose (exit.md 6.4a step 3); field 10 the
+                                * confirmed amount, field 18 the payout */
 #define GZ_XE_SPEND_CHILD  6   /* a step's wallet child (exit.md 5.4; B0-15): field 18 the step */
 /* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
 #define GZ_XS_REC_LIVE    0x00070020u
@@ -198,6 +201,9 @@ typedef struct {
     gz_xe_step_t step[GZ_XE_MAX_STEPS];
     uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];     /* host: members owed something (H15) */
     uint8_t profile;                           /* host: GZ_XE_PROFILE_INTERIM; member 0 */
+    /* Member, a solo tree (exit.md 3.1a): 1, and the channel output's index in the last path transaction (its
+     * amount is that node's chan_amount). exit_plan field 22: a build without it refuses the plan. */
+    uint8_t solo, chan_vout;
 } gz_xe_plan_t;
 
 /* The held, signed tree (exit.md 6.8, "The plan"). `sigs[i]` is node i's
@@ -222,6 +228,9 @@ typedef struct {
      * node, checked here) and its payouts are held, so a member with a
      * channel or a balance is planned; its payouts go to gz_xe_set_payouts. */
     int d2;
+    /* Member, with d2: the tree is a solo tree (record 54; exit.md 3.1a), its channel an output of the member's last
+     * path transaction. The plan it gives is taken only by an engine with gz_xe_solo_on. */
+    int solo;
 } gz_xe_tree_in_t;
 
 typedef enum {
@@ -443,9 +452,46 @@ typedef struct {
     uint32_t rate;             /* the rate of its latest exit_release; 0 none (the start's rate) */
 } gz_xe_hold_t;
 
+/* ---- the solo tree's end-date walk (exit.md 6.4a; solo-4 part 2a) --------- */
+
+/* What the wallet's own fee servers say of one payout at this block: up to GZ_XSO_MAX_SERVERS entries in `srv` (the
+ * same server at the same place every time), their number returned; 0 none. NULL port: none, so the payout goes with
+ * its anchor-only child alone. Every server is of the wallet's own list, never one the host suggests. */
+typedef struct {
+    int (*observe)(void *ctx, const uint8_t scope[32], const gz_outpoint_t *spent, const uint8_t payout_txid[32],
+                   uint32_t tip, gz_xso_server_t srv[GZ_XSO_MAX_SERVERS]);
+    void *ctx;
+} gz_xe_solo_port_t;
+
+typedef struct { uint8_t known; uint32_t tip; uint8_t hash[32]; } gz_xe_block_t;   /* a block something was done at */
+
+#define GZ_XE_SOLO_REC (GZ_XSO_MAX_OWN * 32u + 256u)   /* the largest payout_hold */
+
+/* The walk's state, the caller's memory (about 300 kB; allocate it), beside the engine so that an engine without a
+ * solo tree carries none of it. */
+typedef struct {
+    gz_xso_params_t params;
+    gz_xso_limits_t lim;                       /* the fee help setting's limits */
+    gz_xe_solo_port_t port;
+    uint8_t ready;                             /* st[] initialised from the held payouts */
+    uint8_t has_due;
+    uint16_t due;                              /* the payout the last block's decision was about */
+    gz_xe_block_t run[GZ_XE_MAX_HELD];         /* the block payout j was decided at: once a block */
+    gz_xe_block_t pushed[GZ_XE_MAX_HELD];      /* and pushed at */
+    gz_xe_block_t asked;                       /* the block the last watches were set at: their answers are due in it */
+    uint8_t told[GZ_XE_MAX_HELD];              /* unexplained_spend noted for its output this incarnation */
+    gz_xe_fact_t ptx[GZ_XE_MAX_HELD];          /* payout j's own txid, watched once its output's watch failed */
+    gz_xso_state_t st[GZ_XE_MAX_HELD], was;    /* was: the state before a child that could not be signed */
+    gz_xso_obs_t obs;
+    gz_xso_limits_t lim_now;
+    gz_xso_decision_t dec;
+    uint8_t rec[GZ_XE_SOLO_REC];
+} gz_xe_solo_t;
+
 typedef struct {
     uint8_t scope[32];
     gz_xe_port_t port;
+    gz_xe_solo_t *solo;                        /* gz_xe_solo_on; NULL: a solo plan or record is refused */
     int have_plan, started, ended;
     uint8_t reason, ended_how;
     uint32_t started_tip;                      /* exit_started's tip; 0 before */
@@ -725,6 +771,8 @@ typedef enum {
                                       * distribution (AX-9); nothing is made */
 } gz_xe_held_err_t;
 
+/* A solo tree has no leaf transaction (journal.md 9.4): there leaf_sig is NULL, the set holds none, and the record
+ * has no field 10. gz_xe_held_decode refuses such a record; an engine with gz_xe_solo_on reads it. */
 /* Build the record's contents for member `own` of the design-2 tree `t`,
  * whose payouts are `ps` (gz_tree_payouts) with the proposal's `scripts`:
  * the payouts it is among the members of (the distribution, its tree
@@ -842,6 +890,45 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
  * output is measured from it; never told since gz_xe_init, the gain is 0 and
  * the channel payout is not bumped (fail closed; qr193 M1). */
 void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
+
+/* ---- the solo tree's end-date walk (member; exit.md 6.4a; solo-4 part 2a) -------
+ * Built on tentative owner decisions; every number is gz_xso_params_default's [TENTATIVE, owner to confirm].
+ * Between gz_xe_init and the first plan or record, the caller hands the engine the walk's memory, the parameters
+ * (NULL: the defaults), the person's fee help setting (NULL: the default preset) and the servers' port (NULL: none).
+ * NOTHING IN THE NODE OR THE PROGRAM CALLS IT YET (tests/exit/check_solo_unreachable.py): without it a solo plan is
+ * refused (GZ_XE_REFUSED_SOLO) and a saved one is another build's (GZ_ERR_VERSION). A leaf-pair plan in an engine
+ * with it keeps the walk of exit.md 6.4, unchanged.
+ *
+ * From the first synced tip at or above E, once per block:
+ *   1. one payout is due: the distribution while the funding output is unspent, else the payout of the first output
+ *      down the path that no confirmed path transaction spends. Never a transaction of the path, and nothing below E,
+ *      after a reorganisation too;
+ *   2. gz_xso_tip decides the child; its bytes, H, its txid and its exit_spend (what 3, the person's 5) are in ONE
+ *      save before its first broadcast;
+ *   3. the payout is pushed, whatever was answered before: with the child the wallet holds (the same bytes), or its
+ *      anchor-only one. No back-off, and no second child in a block.
+ * While a watch is unanswered nothing is decided, and what was sent is pushed again. A confirmed spend of a path
+ * output by a transaction the plan does not know is said once and never ends the walk. */
+#define GZ_XE_REFUSED_SOLO 9   /* a solo plan without gz_xe_solo_on, or a start by the person on one (part 2c) */
+gz_status_t gz_xe_solo_on(gz_xe_t *x, gz_xe_solo_t *solo, const gz_xso_params_t *params, const gz_xso_setting_t *setting,
+                          const gz_xe_solo_port_t *port);
+/* The race after the end date, at the channel output: the most the wallet may bid against the host's commitment, the
+ * channel payout's output less b, which the commitment pays the member anyway: the host's penalty and never the
+ * member's own balance. 0 while b is not known (fails closed). THE ONE PLACE this choice is made. */
+uint64_t gz_xe_solo_race_cap(uint64_t own_amount, int owed_known, uint64_t owed_sat);
+/* The sat limit of an automatic child under the absolute fee cap (0: none). The cap judges the whole package, the
+ * payout's own fee included, so a preset whose limit is the cap itself (Normal: 10,000 and 10,000) would be asked about
+ * at its limit and never sent: such a limit, at or under the cap, leaves room for the payout's fee. A limit above the
+ * cap stays, and is asked about. THE ONE PLACE this choice is made. */
+uint64_t gz_xe_solo_fit_cap(uint64_t max_sat, uint64_t payout_fee, uint64_t fee_cap);
+/* The person's choice on the payout due at this block (local-api.md 16.3a): GZ_XSO_* codes, gz_xso_preview's and
+ * gz_xso_confirm's, NOT_HELD when no payout was decided at this block, and NOT_POSSIBLE above the race cap. A confirm
+ * that is OK saves the child, the choice and the exit_spend (what 5) in one batch, then sends. */
+int gz_xe_solo_preview(const gz_xe_t *x, gz_xso_preview_t *pv);
+gz_status_t gz_xe_solo_confirm(gz_xe_t *x, const gz_xso_preview_t *pv, uint64_t amount, const uint8_t request_id[16],
+                               gz_action_list_t *out, int *code);
+/* Payout j's procedure state, or NULL. */
+const gz_xso_state_t *gz_xe_solo_state(const gz_xe_t *x, size_t j);
 
 /* Payout j's state (GZ_XE_ST_SENT, _CONFIRMED, _BURIED; 0 not sent or out of range). */
 int gz_xe_payout_state(const gz_xe_t *x, size_t j);
