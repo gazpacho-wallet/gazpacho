@@ -1351,6 +1351,8 @@ int main(int argc, char **argv)
         if (chain.active) {
             wport.mempool_min = gzp_chain_mempool_min;
             wport.mempool_ctx = &chain;
+            wport.tip_known = gzp_chain_tip_known;
+            wport.tip_ctx = &chain;
         }
         gzp_wport_set_source_opts(&wport, &chain.opts);
         if (chain.active) gzp_wport_scan_start_source(&wport, scan_source(), network, 20);

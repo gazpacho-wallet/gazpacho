@@ -43,13 +43,17 @@ result.json, which the summary job merges.
       start, 1 after M minutes (270) of waiting. Uses gh (GH_TOKEN).
   deep-checks.py run NAME OUT [--budget MIN] -- COMMAND...
       Run any command with a log and a result.json.
-  deep-checks.py summary DIR OUT [--needs JSON]
+  deep-checks.py summary DIR OUT [--needs JSON] [--jobs JSONL] [--event EVENT]
       Merge every result.json and survivors.txt under DIR into OUT/summary.md
       and OUT/survivors.txt. --needs: the workflow's needs context as a file;
-      a job that did not succeed counts in the headline, even if it wrote no
-      result.json. A broken runner (a shard whose tool ran no mutant: its
+      --jobs: the run's jobs from GitHub, one {name, conclusion, failed} a
+      line (failed: the names of its failed steps); --event: the run's event.
+      Every job the plan asked for that failed, was cancelled, timed out or
+      did not start is named, and makes the summary exit 1, even if it wrote
+      no result.json; a job the plan did not ask for is listed as not due. A
+      broken runner (a shard whose tool ran no mutant: its
       preparation or its unmutated baseline failed) is named first, as an
-      error annotation too, and makes the summary exit 1.
+      error annotation too, and makes the summary exit 1 as well.
 
 A tool's list is its main file, then the *.txt files of the folder named
 after it (tests/exit/exit_mutants.txt, then tests/exit/exit_mutants.d/*.txt in
@@ -1165,14 +1169,98 @@ def cmd_regtest_tests(args):
 
 # --- summary ----------------------------------------------------------------------------
 
+# Every job the summary waits for: its id in the workflow, how GitHub names it
+# (a matrix job's name goes on after the prefix), and the plan's output that
+# asks for it. tests/tools/test_deep_checks_summary.py holds this table to the
+# workflow, so a job added there cannot be left out here.
+SUMMARY_JOBS = (
+    ("plan", "plan", None),
+    ("fuzz-build", "fuzz (build)", "run_fuzz"),
+    ("fuzz", "fuzz (", "run_fuzz"),
+    ("onion-diff", "onion differential", "run_fuzz"),
+    ("mutation", "mutation (", "mutation_count"),
+    ("valgrind-ctime", "valgrind (constant time)", "run_valgrind"),
+    ("valgrind", "valgrind (", "run_valgrind"),
+    ("openssl-msan", "msan (OpenSSL)", "run_msan"),
+    ("msan", "msan (", "run_msan"),
+    ("tsan", "sanitizers (chain workers under TSan)", "run_sanitizers"),
+    ("sanitizers", "sanitizers (", "run_sanitizers"),
+    ("regtest", "regtest (", "run_regtest"),
+    ("diag-overhead", "diag overhead (", "report"),
+    ("diag-off-wallclock", "diag OFF wall clock (", "report"),
+)
+DEADLINE_STEP = "The nightly run's deadline"   # the first step of every timed job: it refuses to start late
+
+
+def job_id(name):
+    """The workflow's id of the job GitHub calls NAME (the more exact names come first), or None."""
+    for jid, prefix, _ in SUMMARY_JOBS:
+        if name == prefix or (prefix.endswith("(") and name.startswith(prefix)):
+            return jid
+    return None
+
+
+def job_due(jid, plan, event):
+    """Did the plan ask for this job? Only its plain "no" counts: anything unknown is due."""
+    key = {j: k for j, _, k in SUMMARY_JOBS}.get(jid)
+    if key == "report":   # the two diagnostic reports: every nightly run, and a dispatch of everything
+        return event != "pull_request" and (event != "workflow_dispatch" or plan.get("suite") == "all")
+    return plan.get(key) not in ("false", "0") if key else True
+
+
+def job_verdicts(needs, jobs, results, event):
+    """(red, not_due): the due jobs that did not succeed as (name, why), and the names of those not due.
+    NEEDS decides (GitHub's own result of each job id); JOBS names a matrix's shards and says why. A red
+    job id that JOBS does not explain is named by its id, so a failed lookup hides nothing."""
+    plan = needs.get("plan", {}).get("outputs") or {}
+    planned = needs.get("plan", {}).get("result") == "success"
+    shards = {"mutation (%s %s)" % (r.get("tool"), r.get("shard")): r for r in results if r.get("kind") == "mutation"}
+    red, not_due, explained = [], [], set()
+    for j in jobs:
+        name, end, failed = j.get("name", ""), j.get("conclusion"), j.get("failed") or []
+        jid = job_id(name)
+        if name == "summary" or end in ("success", "skipped"):   # a skipped job: by its id, below
+            continue
+        r = shards.get(name, {})
+        if any(f.startswith(DEADLINE_STEP) for f in failed):
+            why = "did not start: the nightly deadline was near"
+        elif r.get("status") == "survivors":
+            why = "failed: %s of %s mutants survived" % (r.get("survivors"), r.get("mutants"))
+        elif r.get("status") == "timeout":
+            why = "failed: its time budget ran out before its %s mutants were done" % r.get("mutants")
+        elif end == "failure":
+            why = "failed" + (": " + "; ".join(failed) if failed else "")
+        else:
+            why = {"cancelled": "cancelled", "timed_out": "timed out", None: "did not finish"}.get(end, str(end))
+        red.append((name, why))
+        explained.add(jid)
+    for jid, v in needs.items():
+        end = v.get("result")
+        if end == "success" or jid in explained:
+            continue
+        if end != "skipped":
+            red.append((jid, {"failure": "failed", "cancelled": "cancelled"}.get(end, str(end))))
+        elif not planned:
+            red.append((jid, "did not start: the plan did not succeed"))
+        elif job_due(jid, plan, event):
+            red.append((jid, "did not start: skipped, though the plan asked for it"))
+        else:
+            not_due.append(jid)
+    return red, not_due
+
+
 def cmd_summary(args):
-    pos, o = parse_opts(args, {"needs": ""})
+    pos, o = parse_opts(args, {"needs": "", "jobs": "", "event": ""})
     src, out = pos[0], pos[1]
     os.makedirs(out, exist_ok=True)
     needs = {}
     if o["needs"]:
         with open(o["needs"]) as f:
             needs = json.load(f)
+    jobs = []
+    if o["jobs"] and os.path.exists(o["jobs"]):
+        with open(o["jobs"]) as f:
+            jobs = [json.loads(l) for l in f if l.strip()]
     results, survivors, covered, node_killed = [], [], [], set()
     for root, _, files in os.walk(src):
         if "covered.txt" in files:
@@ -1194,7 +1282,7 @@ def cmd_summary(args):
         survivors.append("signing-rules\t%s (its node mutant %s was not killed in this run)" % (r, m))
     results.sort(key=lambda r: (r.get("kind", ""), r.get("tool", ""), r.get("name", "")))
     bad = [r for r in results if r.get("status") != "ok"]
-    jobs_bad = sorted(k for k, v in needs.items() if v.get("result") not in ("success", "skipped"))
+    red, not_due = job_verdicts(needs, jobs, results, o["event"])
     lines = ["# Deep checks", ""]
     only = [r for r in bad if r.get("status") == "survivors"]
     broken = [r for r in results if r.get("status") == "broken"]
@@ -1209,11 +1297,12 @@ def cmd_summary(args):
     lines.append("%d shards: %d ok, %d with surviving mutants only, %d failed or stopped (%d of them broken "
                  "runners); %d surviving mutants." % (len(results), len(results) - len(bad), len(only),
                                                       len(bad) - len(only), len(broken), len(survivors)))
-    if jobs_bad:
-        lines.append("")
-        lines.append("**Not successful: %s.** A job that fails before it writes a result (in Configure or Build, "
-                     "say) is counted here, not in the table." % ", ".join(
-                         "%s (%s)" % (k, needs[k].get("result")) for k in jobs_bad))
+    if red:
+        lines += ["", "**RED: %d jobs that were due did not succeed** (the summary fails):" % len(red), ""]
+        lines += ["- %s: %s" % x for x in red]
+        print("::error title=%d due jobs did not succeed::%s" % (len(red), ", ".join(n for n, _ in red)[:900]))
+    if not_due:
+        lines += ["", "Not due %s: %s." % ("tonight" if o["event"] == "schedule" else "in this run", ", ".join(not_due))]
     lines += ["", "| Shard | Status | Exit | Mutants | Survivors | Minutes |", "|---|---|---|---|---|---|"]
     for r in results:
         lines.append("| %s | %s | %s | %s | %s | %.0f |" % (
@@ -1242,7 +1331,7 @@ def cmd_summary(args):
         with open(step, "a") as f:
             f.write(text)
     print(text)
-    return 1 if unproven or broken else 0
+    return 1 if unproven or broken or red else 0
 
 
 def main():

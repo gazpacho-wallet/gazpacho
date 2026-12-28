@@ -386,13 +386,14 @@ def stop_started(rec):
     return len(left)
 
 
-# A program's start refused because a chain server did not answer its first question (program/pchain.c,
-# client_open), or because its servers' first tip read gave a passing verdict (gzp_chain_open: the
-# servers' tips a block apart as one arrives, "servers-disagree"; too few answered, "no-quorum"; one
-# behind, "server-lagging"; none reached, "unreachable"): nothing of the program ran, so it is started
-# again (bounded by the backend's patience). Any other refusal (another network, a malformed answer) is
-# not retried.
-REFUSED_START = (r"gazpacho: (?:cannot check the chain server |cannot read the chain tip: "
+# A program's start refused because no chain server answered its first question (program/pchain.c,
+# gzp_chain_client_open; one gone of several does not refuse it: it starts waiting, local-api.md
+# 20.3.1), or because its servers' first tip read gave a passing verdict (gzp_chain_open_sources: the
+# servers contradict each other for a moment, "servers-disagree", as when their tips are blocks apart;
+# "no-quorum" and "unreachable" for servers that count as one operator): nothing of the program ran, so
+# it is started again (bounded by the backend's patience). Any other refusal (another network, a
+# malformed answer) is not retried.
+REFUSED_START = (r"gazpacho: (?:no chain source could be checked: |cannot read the chain tip: "
                  r"(?:servers-disagree|no-quorum|server-lagging|unreachable)\b)")
 COINS_UNKNOWN = r"command-result id=\S+ status=409 error=coins_unknown"
 OPEN_REFUSED = r"command-result id=\S+ status=4\d\d error=\S+"
@@ -1429,8 +1430,8 @@ class World(lobby.World):
         return p
 
     def _refused_again(self, who, line, start, n):
-        """A program's start refused for a server that did not answer (the program's own rule, kept: it
-        checks every server it is given before it does anything): logged, and the pause before the next
+        """A program's start refused for its servers (none answered, or they contradict each other; the
+        program's own rule, checked before it does anything): logged, and the pause before the next
         try (capped backoff); NetworkDown past the patience."""
         chain = self.chain
         chain.rec.state["values"].setdefault("start_refusals", []).append(
@@ -1445,10 +1446,12 @@ class World(lobby.World):
         time.sleep(pause)
 
     def _start(self, who, role, extra):
-        # A program refuses to start while one of its servers does not answer ("cannot check the chain
-        # server"): it is started once the servers answer (the driver waits, up to its patience). A server
-        # can still go between that check and the program's own: the refused start is then tried again,
-        # with a growing pause, up to the patience (D-signetrun-19; nothing of the program ran).
+        # A program refuses to start while none of its servers answers ("no chain source could be checked") or
+        # while they contradict each other ("cannot read the chain tip: servers-disagree"): it is started once
+        # the servers answer (the driver waits, up to its patience). A server can still change between that
+        # check and the program's own: the refused start is then tried again, with a growing pause, up to the
+        # patience (D-signetrun-19; nothing of the program ran). With one server of several gone the program
+        # starts waiting, and opens no lobby until a tip stands (open_lobby sends the open again).
         if self.chain is None:
             return self._spawn(who, role, extra)
         start, n = time.time(), 0
@@ -1616,10 +1619,29 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
             # coin is committed, the run is recovered as runbook 6 says.
             raise RuntimeError("a member did not start (%s): nothing was joined, signed or sent" % ", ".join(
                 k for k in names if ms[k].p.poll() is not None or ms[k].find(r"ready incarnation=")[0] is None))
+        # The host reads its coins again at each new tip of the one server it lists them from. A server that showed
+        # an older tip for a while (--test-behind, or a lagging public server) makes that list short for a while; a
+        # lobby that fills then waits, Open, for the next tip (local-api.md 11.4), which no one mines here.
+        if not coin_listed(h, fund_sat, ctx.slow(60, 900)):
+            rec.log("driver", "the host's newest coin listing does not hold its coin: the lobby starts at the first "
+                    "tip after it does")
         for k in names:
             w.join(ms[k], t)
         rec.finish("joined", tag=t.tag, scope=t.scope.hex(), E_life=life[0] + life[1])
     return w, h, ms, t
+
+
+def coin_listed(h, fund_sat, timeout):
+    """True once the host's newest coin listing is its one coin of fund_sat."""
+    end = time.time() + timeout
+    while True:
+        with h.cv:
+            newest = next((ln for ln in reversed(h.lines) if re.search(r"wallet-coins count=\d", ln)), "")
+        if re.search(r"wallet-coins count=1 total_sat=%d\b" % fund_sat, newest):
+            return True
+        if time.time() > end or h.p.poll() is not None:
+            return False
+        time.sleep(0.5)
 
 
 def open_lobby(ctx, w, h, t, coins):
