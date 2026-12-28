@@ -1335,6 +1335,7 @@ static void limit_refuses(void)
     /* a cap above the channel is CH-14's. Kills ch-l5-cap-sat */
     S.host.e->cfg.balance_cap = UINT64_MAX;
     CHECK(gz_che_balance_cap(S.host.e) == S.host.cfg.base.funding_amount - S.host.cfg.base.payout_reserve);
+    sim_free(&S);
     /* the host's: its signer refuses the member's next commitment at CH-14 when it answers the member's own */
     cap_world(0);
     paid_in(1, 5000);
