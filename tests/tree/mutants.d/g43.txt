@@ -1,0 +1,127 @@
+# G43: the member's own cross-check of the end-date payouts (core/tree/crosscheck.c) and its place in the member
+# check (core/tree/checks.c). Killed by test_tree_crosscheck and, for the hook, test_tree_checks.
+# Same format as tests/tree/mutants.txt. Built on tentative owner decisions (2026-12-07).
+xc-fee-floor	core/tree/crosscheck.c	milli / 1000 + (milli % 1000 != 0)	milli / 1000
+xc-fee-base	core/tree/crosscheck.c	(81u + 43u *	(80u + 43u *
+xc-fee-output	core/tree/crosscheck.c	(81u + 43u *	(81u + 42u *
+xc-toll-no-anchor	core/tree/crosscheck.c	(milli % 1000 != 0) + XC_ANCHOR	(milli % 1000 != 0)
+xc-anchor-239	core/tree/crosscheck.c	#define XC_ANCHOR 240u	#define XC_ANCHOR 239u
+xc-spare-545	core/tree/crosscheck.c	#define XC_SPARE_PAYS 546u	#define XC_SPARE_PAYS 545u
+xc-reserve-floor	core/tree/crosscheck.c	(x.rate + 7) / 8	x.rate / 8
+xc-reserve-over	core/tree/crosscheck.c	(x.rate + 7) / 8	(x.rate + 8) / 8
+xc-reserve-no-anchor	core/tree/crosscheck.c	(x.rate + 7) / 8 + XC_ANCHOR	(x.rate + 7) / 8
+xc-channel-no-reserve	core/tree/crosscheck.c	x.chan = in->terms->channel_sat + reserve	x.chan = in->terms->channel_sat
+xc-spare-no-reserve	core/tree/crosscheck.c	x.spare = reserve + XC_SPARE_PAYS	x.spare = XC_SPARE_PAYS
+xc-leaf-no-spare	core/tree/crosscheck.c	(x->spare ? x->spare + toll(x, 1) + toll(x, 2) : 0)	(x->spare ? toll(x, 1) + toll(x, 2) : 0)
+xc-leaf-no-kickoff	core/tree/crosscheck.c	x->spare + toll(x, 1) + toll(x, 2) : 0	x->spare + toll(x, 2) : 0
+xc-leaf-no-leaf-fee	core/tree/crosscheck.c	x->spare + toll(x, 1) + toll(x, 2) : 0	x->spare + toll(x, 1) : 0
+xc-solo-pays-leaf	core/tree/crosscheck.c	(x->spare ? x->spare + toll(x, 1) + toll(x, 2) : 0)	x->spare + toll(x, 1) + toll(x, 2)
+xc-node-no-fee	core/tree/crosscheck.c	    *sat = toll(x, k);	    *sat = 0;
+xc-node-child-dropped	core/tree/crosscheck.c	*sat += one;	*sat = one;
+xc-pot-no-fee	core/tree/crosscheck.c	uint64_t pot = value - toll(x, m);	uint64_t pot = value;
+xc-odd-gone	core/tree/crosscheck.c	odd = (uint32_t)(pot % m);	odd = 0;
+xc-odd-everywhere	core/tree/crosscheck.c	(j == 0 ? odd : 0)	odd
+xc-odd-last	core/tree/crosscheck.c	(j == 0 ? odd : 0)	(j == m - 1 ? odd : 0)
+xc-odd-below	core/tree/crosscheck.c	        odd = (uint32_t)(pot % m);\n    }	    }\n    odd = (uint32_t)(pot % m);
+xc-shape-last	core/tree/crosscheck.c	&& !x.shape; i++)	; i++)
+xc-shape-above	core/tree/crosscheck.c	max_members >= in->n_members	max_members > in->n_members
+xc-width-depth	core/tree/crosscheck.c	if (d >= x->shape->n_interior) {	if (d + 1 >= x->shape->n_interior) {
+xc-split-first	core/tree/crosscheck.c	(j < m % w)	(j >= w - m % w)
+xc-split-one-more	core/tree/crosscheck.c	(j < m % w)	(j <= m % w)
+xc-half-order	core/tree/crosscheck.c	        part[0] = m / 2;\n        part[1] = m - m / 2;	        part[1] = m / 2;\n        part[0] = m - m / 2;
+xc-wide-read	core/tree/crosscheck.c	w > XC_WIDEST || m <= w	m <= w
+xc-widest-14	core/tree/crosscheck.c	w > XC_WIDEST || m <= w	w >= XC_WIDEST || m <= w
+xc-narrow	core/tree/crosscheck.c	w > XC_WIDEST || m <= w	w > XC_WIDEST
+xc-narrow-equal	core/tree/crosscheck.c	w > XC_WIDEST || m <= w	w > XC_WIDEST || m < w
+xc-worth-fail-root	core/tree/crosscheck.c	if (!worth(&x, in->n_members, 0, &funding)) return GZ_CHK_C2_PAYOUT_CROSS_CHECK;	if (!worth(&x, in->n_members, 0, &funding)) return GZ_CHK_OK;
+xc-worth-fail-child	core/tree/crosscheck.c	        if (!worth(x, part[j], d + 1, &one)) return 0;	        if (!worth(x, part[j], d + 1, &one)) one = 0;
+xc-key-first	core/tree/crosscheck.c	x->in->member_keys + first, m, leaf	x->in->member_keys, m, leaf
+xc-key-count	core/tree/crosscheck.c	x->in->member_keys + first, m, leaf	x->in->member_keys + first, 1, leaf
+xc-key-no-leaf	core/tree/crosscheck.c	x->in->member_keys + first, m, leaf	x->in->member_keys + first, m, NULL
+xc-key-failed	core/tree/crosscheck.c	    return refuse(x, GZ_CHK_CRYPTO);	    return 1;
+xc-key-reason	core/tree/crosscheck.c	    return refuse(x, GZ_CHK_CRYPTO);	    return refuse(x, GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+xc-delay-op16	core/tree/crosscheck.c	if (delay <= 16)	if (delay < 16)
+xc-delay-op17	core/tree/crosscheck.c	if (delay <= 16)	if (delay <= 17)
+xc-delay-len1	core/tree/crosscheck.c	delay < 0x80 ? 1	delay <= 0x80 ? 1
+xc-delay-len1-127	core/tree/crosscheck.c	delay < 0x80 ? 1	delay < 0x7f ? 1
+xc-delay-len2	core/tree/crosscheck.c	delay < 0x8000 ? 2	delay <= 0x8000 ? 2
+xc-delay-len2-max	core/tree/crosscheck.c	delay < 0x8000 ? 2	delay < 0x7fff ? 2
+xc-leaf-host-parity	core/tree/crosscheck.c	memcpy(s + n, host + 1, 32);	memcpy(s + n, host, 32);
+xc-tree-lock	core/tree/crosscheck.c	    tr_le32(b + 13, 0);	    tr_le32(b + 13, 1);
+xc-tree-seq	core/tree/crosscheck.c	    tr_le32(b + 37, 1);	    tr_le32(b + 37, 0);
+xc-tree-version	core/tree/crosscheck.c	    tr_le32(b, 3);\n    b[4] = 1;	    tr_le32(b, 2);\n    b[4] = 1;
+xc-tree-vout	core/tree/crosscheck.c	    tr_le32(b + 32, vout);\n    b[36] = 0;	    tr_le32(b + 32, 0);\n    b[36] = 0;
+xc-reader-short	core/tree/crosscheck.c	r->left < n || !tr_eq	!tr_eq
+xc-reader-all	core/tree/crosscheck.c	if (r->left < n || !tr_eq(r->at, want, n)) { r->same = 0; return; }	if (r->left < n) { r->same = 0; return; }
+xc-no-version	core/tree/crosscheck.c	    expect32(&r, 3);	    r.at += 4, r.left -= 4;
+xc-no-inputs	core/tree/crosscheck.c	    expect8(&r, 1);\n    expect(&r, from	    r.at += 1, r.left -= 1;\n    expect(&r, from
+xc-no-outpoint	core/tree/crosscheck.c	    expect(&r, from, 32);	    r.at += 32, r.left -= 32;
+xc-no-vout	core/tree/crosscheck.c	    expect32(&r, vout);	    r.at += 4, r.left -= 4;
+xc-no-scriptsig	core/tree/crosscheck.c	    expect8(&r, 0);	    r.at += 1, r.left -= 1;
+xc-no-sequence	core/tree/crosscheck.c	    expect32(&r, seq);	    r.at += 4, r.left -= 4;
+xc-no-count	core/tree/crosscheck.c	    expect8(&r, m + 1);	    r.at += 1, r.left -= 1;
+xc-no-amount	core/tree/crosscheck.c	        expect64(&r, pot / m + (j == 0 ? odd : 0));	        r.at += 8, r.left -= 8;
+xc-no-script-length	core/tree/crosscheck.c	        expect8(&r, 34);	        r.at += 1, r.left -= 1;
+xc-no-script	core/tree/crosscheck.c	        expect(&r, who == x->in->own ? x->in->own_script : x->in->scripts[who], 34);	        r.at += 34, r.left -= 34;
+xc-own-from-proposal	core/tree/crosscheck.c	who == x->in->own ? x->in->own_script : x->in->scripts[who]	x->in->scripts[who]
+xc-own-always	core/tree/crosscheck.c	who == x->in->own ? x->in->own_script : x->in->scripts[who]	x->in->own_script
+xc-no-anchor	core/tree/crosscheck.c	    expect64(&r, XC_ANCHOR);	    r.at += 8, r.left -= 8;
+xc-no-anchor-length	core/tree/crosscheck.c	    expect8(&r, 4);	    r.at += 1, r.left -= 1;
+xc-no-anchor-script	core/tree/crosscheck.c	    expect(&r, KEYLESS, 4);	    r.at += 4, r.left -= 4;
+xc-no-locktime	core/tree/crosscheck.c	    expect32(&r, x->in->end_height);	    r.at += 4, r.left -= 4;
+xc-no-same	core/tree/crosscheck.c	if (!r.same || r.left != 0)	if (r.left != 0)
+xc-no-left	core/tree/crosscheck.c	if (!r.same || r.left != 0)	if (!r.same)
+xc-seq-dist	core/tree/crosscheck.c	        seq = 0xfffffffeu;	        seq = 1;
+xc-seq-tree	core/tree/crosscheck.c	uint32_t seq = 1, odd	uint32_t seq = 0xfffffffeu, odd
+xc-no-spent-amount	core/tree/crosscheck.c	it.spent_amount != value || 	
+xc-no-spent-script	core/tree/crosscheck.c	!tr_eq(it.spent_script, script, 34) || 	
+xc-no-message	core/tree/crosscheck.c	 || !tr_eq(it.sighash, msg, 32)	
+xc-no-leaf-present	core/tree/crosscheck.c	(it.leaf != NULL) != (leaf != NULL) || 	(it.leaf == NULL && leaf != NULL) || 
+xc-no-leaf-hash	core/tree/crosscheck.c	 || (leaf && !tr_eq(it.leaf, leaf, 32))	
+xc-no-first	core/tree/crosscheck.c	 || it.first != first	
+xc-no-signers	core/tree/crosscheck.c	\n        || it.count != m)	)
+xc-no-item	core/tree/crosscheck.c	|| !x->item(x->ctx, x->next, &it) ||	|| (x->item(x->ctx, x->next, &it), 0) ||
+xc-null-tx	core/tree/crosscheck.c	|| !it.tx || 	|| 
+xc-null-script	core/tree/crosscheck.c	!it.spent_script || 	
+xc-null-hash	core/tree/crosscheck.c	 || !it.sighash)	)
+xc-no-next	core/tree/crosscheck.c	    x->next++;\n    return 1;	    return 1;
+xc-short-list	core/tree/crosscheck.c	x->next >= x->n || 	
+xc-no-end	core/tree/crosscheck.c	if (x.next != n) {	if (0) {
+xc-end-at	core/tree/crosscheck.c	        *at = (int32_t)x.next;\n        return GZ_CHK_C2_PAYOUT_CROSS_CHECK;	        return GZ_CHK_C2_PAYOUT_CROSS_CHECK;
+xc-refuse-at	core/tree/crosscheck.c	        *at = (int32_t)x.next;\n        return x.why;	        return x.why;
+xc-walk-no-payout	core/tree/crosscheck.c	        if (!payout(x, txid, j, sat[j], script[j], NULL, who, part[j])) return 0;	        if (j && !payout(x, txid, j, sat[j], script[j], NULL, who, part[j])) return 0;
+xc-walk-no-child	core/tree/crosscheck.c	            if (!walk(x, who, part[j], d + 1, txid, j)) return 0;	            if (!walk(x, who, part[j], d + 1, txid, 0)) return 0;
+xc-walk-no-leaf	core/tree/crosscheck.c	} else if (x->spare && !leaf_pair(x, who, txid, j)) {	} else if (0) {
+xc-solo-leaf-pair	core/tree/crosscheck.c	} else if (x->spare && !leaf_pair	} else if (!leaf_pair
+xc-kickoff-no-payout	core/tree/crosscheck.c	    if (!payout(x, txid, 0, sat[0], script[0], NULL, who, 1)) return 0;\n    sat[0] = x->chan;	    sat[0] = x->chan;
+xc-spare-no-payout	core/tree/crosscheck.c	\n        && payout(x, txid, 1, sat[1], script[1], x->spare_leaf, who, 1);	;
+xc-no-distribution	core/tree/crosscheck.c	        || !payout(&x, in->funding_txid, in->funding_vout, funding, script, NULL, 0, in->n_members)\n	
+xc-arg-terms	core/tree/crosscheck.c	|| !in->terms 	
+xc-arg-host	core/tree/crosscheck.c	|| !in->host_key 	
+xc-arg-members	core/tree/crosscheck.c	|| !in->member_keys 	
+xc-arg-scripts	core/tree/crosscheck.c	|| !in->scripts 	
+xc-arg-own-script	core/tree/crosscheck.c	|| !in->own_script\n        	
+xc-arg-item	core/tree/crosscheck.c	|| !item 	
+xc-arg-txid	core/tree/crosscheck.c	|| !in->funding_txid 	
+xc-arg-agg	core/tree/crosscheck.c	|| !in->crypto->agg_tweak 	
+xc-arg-few	core/tree/crosscheck.c	|| in->n_members < 3\n        	
+xc-arg-many	core/tree/crosscheck.c	|| in->n_members > GZ_PAYOUT_MAX_MEMBERS 	
+xc-arg-own	core/tree/crosscheck.c	|| in->own >= in->n_members 	
+xc-arg-end-0	core/tree/crosscheck.c	|| in->end_height == 0\n        	
+xc-arg-end-time	core/tree/crosscheck.c	|| in->end_height >= 500000000 	
+xc-arg-delay-0	core/tree/crosscheck.c	|| in->spare_delay == 0 	
+xc-arg-delay-max	core/tree/crosscheck.c	|| in->spare_delay > 0xffff\n        	
+xc-arg-rate-0	core/tree/crosscheck.c	|| in->terms->tree_feerate == 0 	
+xc-arg-supply	core/tree/crosscheck.c	 || in->terms->channel_sat > XC_MOST_SAT	
+xc-arg-crypto	core/tree/crosscheck.c	|| !in->crypto ||	||
+xc-arg-form	core/tree/crosscheck.c	\n        || (in->leaf_form != GZ_TREE_LEAF_FORM_PAIR && in->leaf_form != GZ_TREE_LEAF_FORM_SOLO)	
+xc-arg-own-max	core/tree/crosscheck.c	in->own >= in->n_members	in->own >= in->n_members - 1
+xc-arg-end-max	core/tree/crosscheck.c	in->end_height >= 500000000	in->end_height >= 499999999
+xc-arg-delay-65535	core/tree/crosscheck.c	in->spare_delay > 0xffff	in->spare_delay >= 0xffff
+xc-arg-supply-max	core/tree/crosscheck.c	channel_sat > XC_MOST_SAT	channel_sat >= XC_MOST_SAT
+xc-no-shape	core/tree/crosscheck.c	!x.shape || x.shape->n_interior	x.shape->n_interior
+xc-interior-read	core/tree/crosscheck.c	if (!x.shape || x.shape->n_interior > GZ_TERMS_MAX_INTERIOR)	if (!x.shape)
+xc-hook-gone	core/tree/checks.c	        if (!check_cross(in, p, &ro, keys, own, v)) return;\n	
+xc-hook-ignored	core/tree/checks.c	        if (!check_cross(in, p, &ro, keys, own, v)) return;\n	        (void)check_cross(in, p, &ro, keys, own, v);\n
+xc-hook-verdict	core/tree/checks.c	in->payouts_out->n, &at)) != GZ_CHK_OK) return fail(v, c, at);	in->payouts_out->n, &at)) != GZ_CHK_OK) return 0;
+xc-hook-not-counted	core/tree/checks.c	    RAN(v, GZ_CHK_C2_PAYOUT_CROSS_CHECK);\n	
