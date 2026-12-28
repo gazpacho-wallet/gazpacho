@@ -91,7 +91,8 @@ def run(tst, work, logs, procs):
         return
     hkey, port = hk.group(1), lp.group(1)
     folder = os.path.join(work, "member")
-    pw = ["--test-passphrase-file", passphrase_file()]
+    # the storage library's test floor: at full strength a slow build does not open the wallet (see hh_spender.py)
+    pw = ["--test-passphrase-file", passphrase_file(), "--test-kdf-floor"]
 
     def member(name, path=folder):
         p = Proc(name, [tst, "--data-dir", path, "--role", "member", "--name", "memberhh18", "--no-chain",
