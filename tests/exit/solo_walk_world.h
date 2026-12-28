@@ -427,6 +427,8 @@ static size_t NW;
 
 static int DROP;                                        /* broadcasts lost on the way */
 static int LATE;                                        /* watches not answered */
+static gz_outpoint_t MUM_OP;                            /* the source never answers the watch on it */
+static int MUM_ON;
 static int CUT;                                         /* > 0: the program dies right after its CUT-th save */
 static int DEAD;
 static gz_outpoint_t FAKE_OP;                           /* the source says a made-up transaction spends it, B deep */
@@ -627,6 +629,7 @@ static void answer(void)
         for (size_t i = 0; i < NW && !DEAD; i++) {
             gz_chain_event_t c;
             if (!W[i].used || !W[i].fresh) continue;
+            if (MUM_ON && !W[i].is_tx && W[i].op.vout == MUM_OP.vout && memcmp(W[i].op.txid, MUM_OP.txid, 32) == 0) continue;
             W[i].fresh = 0;
             again = 1;
             for (int k = 0; k < N_DEEP; k++)
@@ -740,7 +743,7 @@ static void world(uint32_t m, uint32_t tip)
     memset(T, 0, sizeof T);
     NT = JU = NJ = NPU = NLOG = 0;
     BATCH = 0;
-    DROP = LATE = CUT = FAKE_ON = N_DEEP = LOCKED = LIAR = MUTE = BAD_ORDER = BAD_PATH = BAD_EARLY = 0;
+    DROP = LATE = MUM_ON = CUT = FAKE_ON = N_DEEP = LOCKED = LIAR = MUTE = BAD_ORDER = BAD_PATH = BAD_EARLY = 0;
     N_BUMP = 0;
     SETTING.preset = GZ_XSO_NORMAL;
     TIP = tip; FORK = 1; MARKET = 0; RATE = 10000;
@@ -788,6 +791,31 @@ static size_t pushes_now(size_t j)
     size_t n = 0;
     for (size_t i = 0; i < NPU; i++) n += PU[i].fork == FORK && memcmp(PU[i].par, HELD.p[j].txid, 32) == 0;
     return n;
+}
+
+/* 1: the chain view shows another transaction than the channel payout on the channel output, in a mempool. */
+static int race_seen(void)
+{
+    const gz_xe_fact_t *f = &X.chan[PLAN.n_nodes - 1];
+    return f->known && f->conf == 0 && memcmp(f->spender, HELD.p[pay_on(PLAN.n_nodes)].txid, 32) != 0;
+}
+
+/* The most a child of the channel payout pushed at this block takes. */
+static uint64_t chan_most(void)
+{
+    uint64_t m = 0;
+    for (size_t i = 0; i < NPU; i++)
+        if (PU[i].fork == FORK && memcmp(PU[i].par, HELD.p[pay_on(PLAN.n_nodes)].txid, 32) == 0 && PU[i].child_fee > m)
+            m = PU[i].child_fee;
+    return m;
+}
+
+static void journal_add(uint32_t type, const uint8_t *b, size_t n)
+{
+    if (NJ == sizeof J / sizeof J[0] || JU + n > sizeof JB) abort();
+    memcpy(JB + JU, b, n);
+    J[NJ].type = type; J[NJ].off = JU; J[NJ].len = n; J[NJ].batch = ++BATCH;
+    JU += n; NJ++;
 }
 
 static void sound(void)

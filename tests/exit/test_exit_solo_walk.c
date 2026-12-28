@@ -181,6 +181,17 @@ static void hh_dropped(void)
     next(); next(); next();
     CHECK(ended(GZ_XE_END_DISTRIBUTION)); CHECK_EQ(got(), DIST_OWN - PU[NPU - 1].child_fee);
     CHECK_EQ(logs("exit_payout_held"), 0);              /* its own children are no conflict */
+    /* refused at every block: pushed at every block, so nothing says it is held back */
+    world(0, E0);
+    MARKET = 400000;
+    {
+        uint8_t op[36];
+        op36(PLAN.funding.txid, PLAN.funding.vout, op);
+        other_tx(op, 1000, 900000, 200);
+    }
+    step();
+    for (int k = 0; k < 20; k++) { next(); CHECK_EQ(pushes_now(d), 1); }
+    CHECK_EQ(logs("exit_step_held_back"), 0);
     sound();
 }
 
@@ -303,7 +314,20 @@ static void hh_source(void)
     world(0, E0);
     LATE = 1;
     step(); next(); next(); CHECK_EQ(NPU, 0);
+    CHECK_EQ(logs("exit_payout_source_late"), 0);
+    for (int k = 0; k < 9; k++) next();
+    CHECK_EQ(NPU, 0); CHECK_EQ(logs("exit_payout_source_late"), 1);                 /* not in silence, and said once */
     LATE = 0; answer(); CHECK_EQ(pushes_now(d), 1);
+    /* one watch lower on the path unanswered: the distribution needs the funding output's alone */
+    world(0, E0);
+    MUM_ON = 1; memcpy(MUM_OP.txid, PLAN.node[0].txid, 32); MUM_OP.vout = PLAN.node[1].parent_vout;
+    MARKET = 90000;
+    step(); CHECK_EQ(pushes_now(d), 1); CHECK_EQ(PU[NPU - 1].child_fee, O_DIST_10);
+    next(); CHECK_EQ(pushes_now(d), 1);
+    host_node(0, 900000); next(); next();               /* the root confirms: now that watch decides, and nothing goes */
+    CHECK_EQ(pushes_now(t), 0); CHECK_EQ(pushes_now(c), 0);
+    MUM_ON = 0; answer(); results(); CHECK_EQ(pushes_now(t), 1);
+    sound();
     /* the host published the path long ago: its spends are deeper than the view follows */
     for (int who = 0; who < 3; who++) {
         world(0, E0 - 2000);
@@ -437,8 +461,24 @@ static void hh_fees(void)
     world(0, E0);
     gz_xe_set_fee_cap(&X, 500);
     step(); next();
-    CHECK(ended(GZ_XE_END_DISTRIBUTION) || NPU >= 1); CHECK_EQ(PU[0].own, 0); CHECK_EQ(N_BUMP, 0);
-    CHECK_EQ(logs("exit_payout_ask"), 1);
+    CHECK_EQ(PU[0].child_fee, 474); CHECK_EQ(logs("exit_payout_ask"), 1);          /* what the cap leaves, and one ask */
+    /* no room under it at all: the anchor's child */
+    world(0, E0);
+    gz_xe_set_fee_cap(&X, 26);
+    step(); CHECK_EQ(PU[0].own, 0); CHECK_EQ(N_BUMP, 0); CHECK_EQ(logs("exit_payout_ask"), 1);
+    /* every preset sends a child at 40 sat/vB; the person is asked once for what the cap keeps back */
+    for (uint8_t p = 0; p < 4; p++) {
+        static const uint64_t fee[4] = { 9974, 5000, 9974, 9974 };
+        world(0, E0 - 1);
+        SETTING.preset = p;
+        restart();
+        RATE = 40000; MARKET = 400000;
+        next(); CHECK_EQ(PU[NPU - 1].child_fee, fee[p]); CHECK_EQ(pushes_now(d), 1);
+        CHECK_EQ(logs("exit_payout_ask"), p == GZ_XSO_OFF || p == GZ_XSO_HIGH ? 1 : 0);
+        for (int k = 0; k < 10; k++) { RATE += 700; next(); CHECK_EQ(PU[NPU - 1].child_fee, fee[p]); }
+        CHECK_EQ(logs("exit_payout_ask"), p == GZ_XSO_OFF || p == GZ_XSO_HIGH ? 1 : 0);   /* once, whatever the estimate does */
+    }
+    SETTING.preset = GZ_XSO_NORMAL;
     /* locked: the anchor alone, H never raised by a child that was not signed; unlocked, a child after the wait */
     world(0, E0);
     LOCKED = 1; MARKET = 8000;
@@ -555,6 +595,124 @@ static void hh_race(uint64_t b, int told, uint64_t most)
     CHECK(ended(GZ_XE_END_FORCED_BY_HOST)); CHECK_EQ(NPU, 0);
 }
 
+/* HH-34j: a child signed and held before the race began. It is not pushed into the race above the cap: the member would
+ * end with less than the commitment pays. The first push is lost (or reached other mempools), then the commitment comes. */
+static void dear_world(uint32_t rate, uint64_t b)
+{
+    world(0, E0 - 2);
+    host_node(0, 5000); mine(); host_node(1, 5000); mine();
+    if (b) gz_xe_set_owed(&X, b);
+    RATE = rate; MARKET = 400000; DROP = 1;
+    step(); CHECK_EQ(pushes_now(pay_on(2)), 1); CHECK_EQ(PU[NPU - 1].own, 1);
+    DROP = 0; RATE = 3000;
+}
+
+/* A commitment deeper than the view follows: no height is known, and it is not said to be from before E. */
+static void hh_unknown_height(void)
+{
+    uint8_t op[36];
+    world(0, E0 - 2);
+    host_node(0, 5000); mine(); host_node(1, 5000); mine();
+    op36(PLAN.node[1].txid, PLAN.chan_vout, op);
+    TIP++;
+    other_tx(op, 50000, 500, 200)->height = E0 + 1;
+    TIP = E0 + 500; FORK++;
+    N_DEEP = 1; memcpy(DEEP_OP[0].txid, PLAN.node[1].txid, 32); DEEP_OP[0].vout = PLAN.chan_vout;
+    step();
+    CHECK(ended(GZ_XE_END_HOST_AFTER_END)); CHECK_EQ(NPU, 0);
+}
+
+static void hh_dear(uint32_t rate, uint64_t held, uint64_t b, int mute)
+{
+    size_t c;
+    uint8_t op[36];
+    tx_t *hc;
+    dear_world(rate, b);
+    c = pay_on(2);
+    CHECK_EQ(PU[NPU - 1].child_fee, held);
+    op36(PLAN.node[1].txid, PLAN.chan_vout, op);
+    hc = other_tx(op, b, 1500, 200);
+    MUTE = mute;
+    for (int k = 0; k < 5; k++) { next(); CHECK(pushes_now(c) >= 1); CHECK_EQ(chan_most(), 0); }
+    restart(); hear(); CHECK_EQ(chan_most(), 0);        /* before the watches answer, and after */
+    next(); LATE = 1; restart(); hear(); next(); CHECK_EQ(chan_most(), 0); CHECK(pushes_now(c) >= 1);
+    LATE = 0; answer(); results(); next(); CHECK_EQ(chan_most(), 0);
+    CHECK(tx_by(hc->txid) == hc);                       /* the commitment was never replaced */
+    /* it confirms, leaves the chain into the mempools again: still not */
+    hc->height = ++TIP; FORK++;
+    step(); reorg_to(TIP - 1, 1); step(); CHECK_EQ(chan_most(), 0);
+    next(); CHECK_EQ(chan_most(), 0);
+    /* and gone altogether: no race, and the child it holds goes again, the same bytes */
+    evict(hc);
+    for (int k = 0; k < 3; k++) next();
+    CHECK_EQ(chan_most(), held); CHECK_EQ(pushes_now(c), 1);
+    sound();
+}
+
+static void hh_dear_more(void)
+{
+    static const uint8_t rid[16] = { 7 };
+    gz_xso_preview_t pv;
+    gz_outpoint_t o;
+    uint8_t op[36];
+    int code;
+    /* no race: pushed again after every start and with a late source, the channel's own watch answered */
+    dear_world(60000, 99000);
+    next(); CHECK_EQ(chan_most(), 9987);
+    restart(); hear(); CHECK_EQ(PU[NPU - 1].child_fee, 9987);
+    /* the balance told changes: within the penalty the held child goes into the race, above it never */
+    dear_world(60000, 90000);
+    op36(PLAN.node[1].txid, PLAN.chan_vout, op);
+    MUTE = 2;
+    other_tx(op, 90000, 50000, 200);
+    next(); CHECK_EQ(chan_most(), 9987);
+    gz_xe_set_owed(&X, 90014);
+    next(); CHECK_EQ(chan_most(), 0);
+    gz_xe_set_owed(&X, 90013);
+    next(); CHECK_EQ(chan_most(), 9987);
+    /* two servers see the commitment, the chain view does not yet */
+    dear_world(60000, 99000);
+    LIAR = 2;
+    next(); CHECK_EQ(chan_most(), 0); CHECK(!race_seen());
+    /* b not told: nothing automatic goes into the race; the person's own choice does, until b says it is too much */
+    world(0, E0 - 2);
+    host_node(0, 5000); mine(); host_node(1, 5000); mine();
+    other_tx(op, 97000, 4000, 200);
+    RATE = 5000; MARKET = 400000;
+    step(); CHECK_EQ(chan_most(), 0);
+    CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_OK);
+    DROP = 1; run_list(); results(); DROP = 0;
+    next(); CHECK_EQ(chan_most(), pv.y);
+    gz_xe_set_owed(&X, 97000);
+    other_tx(op, 97000, 9000, 200);
+    next(); CHECK_EQ(chan_most(), 0);
+    /* the view alone sees the commitment and the servers an occupant: a choice above the penalty is refused too */
+    world(0, E0 - 3);
+    host_node(0, 5000); mine(); host_node(1, 5000); mine();
+    gz_xe_set_owed(&X, 99900);
+    RATE = 0; MARKET = 400000;
+    next(); next();                                     /* pushed with its anchor's child, whose place a stranger's takes */
+    {
+        const tx_t *p = tx_by(HELD.p[pay_on(2)].txid);
+        CHECK(p && child_of(p));
+        if (p && child_of(p)) {
+            tx_t k = *child_of(p);
+            evict(child_of(p));
+            k.txid[5] ^= 0x77; k.fee = 500; k.vs = 300;
+            add_tx(&k);
+        }
+    }
+    RATE = 9000; DROP = 1;
+    memcpy(o.txid, PLAN.node[1].txid, 32); o.vout = PLAN.chan_vout;
+    named_only(o); next();
+    CHECK(race_seen()); CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK);
+    CHECK_EQ(pv.contest, GZ_XSO_CONTEST_OCCUPANT); CHECK(pv.y > 100); CHECK(!pv.possible);
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_NOT_POSSIBLE);
+}
+
 static void test_race_cap(void)
 {
     CHECK_EQ(gz_xe_solo_race_cap(100000, 1, 0), 100000);
@@ -570,8 +728,8 @@ static void test_race_cap(void)
     CHECK_EQ(gz_xe_solo_fit_cap(9975, 26, 10000), 9974);
     CHECK_EQ(gz_xe_solo_fit_cap(5000, 26, 10000), 5000);
     /* mutant xsw-fit-above */
-    CHECK_EQ(gz_xe_solo_fit_cap(10001, 26, 10000), 10001);   /* above the cap: asked about, never cut down in silence */
-    CHECK_EQ(gz_xe_solo_fit_cap(0, 26, 10000), 0);
+    CHECK_EQ(gz_xe_solo_fit_cap(50000, 26, 10000), 9974);    /* above the cap, and none: what the cap leaves (the rest asked) */
+    CHECK_EQ(gz_xe_solo_fit_cap(0, 26, 10000), 9974);
     CHECK_EQ(gz_xe_solo_fit_cap(20, 26, 26), 20);
 }
 
@@ -740,6 +898,52 @@ static void test_load(void)
     JB[(size_t)(v.data - JB) + 5] = 0xff;
     /* mutant xsw-load-hold-corrupt */
     CHECK(engine_on(1) == GZ_OK); CHECK(load_all() == GZ_ERR_CORRUPT);
+    /* a full list of own children: each record carries the whole list, and the newest child is known after a start */
+    {
+        static gz_xso_state_t full;
+        static uint8_t rec[9000];
+        uint8_t id[32];
+        size_t n;
+        world(0, E0);
+        MARKET = 100000;
+        step();
+        full = *gz_xe_solo_state(&X, d);
+        memset(id, 0x33, 32);
+        for (int k = 0; k < 258; k++) {
+            id[0] = (uint8_t)k; id[1] = (uint8_t)(k >> 8);
+            CHECK(gz_xso_child_signed(&SOLO.params, &full, id, full.child_fee + 1000));
+            CHECK((n = gz_xso_hold_encode(SCOPE, &full, rec, sizeof rec)) > 0);
+            journal_add(GZ_XSO_REC_HOLD, rec, n);
+        }
+        restart();
+        CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, GZ_XSO_MAX_OWN);
+        CHECK(memcmp(gz_xe_solo_state(&X, d)->own, full.own, sizeof full.own) == 0);
+    }
+    /* an exit_spend with an unknown even field: refused, an odd one passed over */
+    world(0, E0);
+    step();
+    CHECK(jlast(GZ_XE_REC_SPEND, 2, GZ_XE_SPEND_BUMP, &s) != 0);
+    for (uint8_t f = 40; f < 42; f++) {
+        static uint8_t rec[2000];
+        size_t n = s.len, nj = NJ;
+        gz_record_t r;
+        gz_batch_id_t at;
+        memcpy(rec, s.data, n);
+        rec[n++] = f; rec[n++] = 1; rec[n++] = 0;
+        CHECK(engine_on(1) == GZ_OK); CHECK(load_all() == GZ_OK); CHECK_EQ(NJ, nj);
+        memset(&at, 0, sizeof at); at.incarnation = 1; at.sequence = 9999;
+        r.type = GZ_XE_REC_SPEND; r.bytes.data = rec; r.bytes.len = n;
+        CHECK(gz_xe_load(&X, &r, at) == (f == 40 ? GZ_ERR_CORRUPT : GZ_OK));
+    }
+    /* the person's own limits with two tries: a start in every block counts them on */
+    world(0, E0 - 1);
+    SETTING.preset = GZ_XSO_ADVANCED;
+    SETTING.advanced = (gz_xso_limits_t){ 2500, 0, 0, 1, 2 };
+    restart();
+    MARKET = 400000;
+    for (int k = 0; k < 8; k++) { RATE = 4000 + 3000 * (uint32_t)k; next(); restart(); hear(); }
+    CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 2);
+    SETTING.preset = GZ_XSO_NORMAL;
     /* the wait before a raise is counted from the last child, over a start too */
     world(0, E0);
     MARKET = 100000;
@@ -801,6 +1005,7 @@ static void model(uint64_t seed)
             /* mutant xsw-block-by-height */
             if (X.n_unsynced == 0 && !paid && !X.chan[PLAN.n_nodes - 1].conf) CHECK(n >= 1);
         }
+        if (race_seen()) CHECK(chan_most() <= gz_xe_solo_race_cap(CHAN_OWN, X.owed_known, X.owed_sat));
         for (size_t j = 0; j < HELD.n; j++) {
             const gz_xso_state_t *s = gz_xe_solo_state(&X, j);
             CHECK(s->h >= hmax[j]);
@@ -847,6 +1052,12 @@ int main(int argc, char **argv)
         hh_race(99000, 1, 0);
         hh_race(50000, 1, 0);
         hh_race(50000, 0, 0);
+        hh_unknown_height();
+        hh_dear(10000, 2337, 99000, 0);
+        hh_dear(60000, 9987, 99000, 0);
+        hh_dear(60000, 9987, 99000, 2);
+        hh_dear(60000, 9987, 100000, 2);
+        hh_dear_more();
     }
     if (!hostile)
         for (unsigned k = 0; k < worlds; k++) model(k + 1);

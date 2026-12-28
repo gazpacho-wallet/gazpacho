@@ -467,6 +467,8 @@ typedef struct { uint8_t known; uint32_t tip; uint8_t hash[32]; } gz_xe_block_t;
 
 #define GZ_XE_SOLO_REC (GZ_XSO_MAX_OWN * 32u + 256u)   /* the largest payout_hold */
 
+#define GZ_XE_SOLO_LATE_SAY 3u   /* blocks a source may be late before the log says so */
+
 /* The walk's state, the caller's memory (about 300 kB; allocate it), beside the engine so that an engine without a
  * solo tree carries none of it. */
 typedef struct {
@@ -479,6 +481,8 @@ typedef struct {
     gz_xe_block_t run[GZ_XE_MAX_HELD];         /* the block payout j was decided at: once a block */
     gz_xe_block_t pushed[GZ_XE_MAX_HELD];      /* and pushed at */
     gz_xe_block_t asked;                       /* the block the last watches were set at: their answers are due in it */
+    uint8_t late;                              /* the watches the due payout rests on: 0 answered, 1 not, 2 not and said */
+    uint32_t late_since;                       /* since which tip */
     uint8_t told[GZ_XE_MAX_HELD];              /* unexplained_spend noted for its output this incarnation */
     gz_xe_fact_t ptx[GZ_XE_MAX_HELD];          /* payout j's own txid, watched once its output's watch failed */
     gz_xso_state_t st[GZ_XE_MAX_HELD], was;    /* was: the state before a child that could not be signed */
@@ -907,19 +911,23 @@ void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
  *      save before its first broadcast;
  *   3. the payout is pushed, whatever was answered before: with the child the wallet holds (the same bytes), or its
  *      anchor-only one. No back-off, and no second child in a block.
- * While a watch is unanswered nothing is decided, and what was sent is pushed again. A confirmed spend of a path
+ * While a watch the due payout rests on (from the funding output down to the first unspent one) is unanswered nothing
+ * is decided, what was sent is pushed again, and after GZ_XE_SOLO_LATE_SAY blocks the log says so. In the race at the
+ * channel output no child goes above gz_xe_solo_race_cap, one signed before the race neither: then the anchor-only
+ * one, which takes nothing from the member. A confirmed spend of a path
  * output by a transaction the plan does not know is said once and never ends the walk. */
 #define GZ_XE_REFUSED_SOLO 9   /* a solo plan without gz_xe_solo_on, or a start by the person on one (part 2c) */
 gz_status_t gz_xe_solo_on(gz_xe_t *x, gz_xe_solo_t *solo, const gz_xso_params_t *params, const gz_xso_setting_t *setting,
                           const gz_xe_solo_port_t *port);
 /* The race after the end date, at the channel output: the most the wallet may bid against the host's commitment, the
  * channel payout's output less b, which the commitment pays the member anyway: the host's penalty and never the
- * member's own balance. 0 while b is not known (fails closed). THE ONE PLACE this choice is made. */
+ * member's own balance. It holds for a new child, one already held, and the person's choice once b is told. 0 while b
+ * is not known (fails closed; the person may choose then). THE ONE PLACE this choice is made. */
 uint64_t gz_xe_solo_race_cap(uint64_t own_amount, int owed_known, uint64_t owed_sat);
 /* The sat limit of an automatic child under the absolute fee cap (0: none). The cap judges the whole package, the
- * payout's own fee included, so a preset whose limit is the cap itself (Normal: 10,000 and 10,000) would be asked about
- * at its limit and never sent: such a limit, at or under the cap, leaves room for the payout's fee. A limit above the
- * cap stays, and is asked about. THE ONE PLACE this choice is made. */
+ * payout's own fee included, so a child at a preset's limit near or above the cap would be asked about and never sent.
+ * The limit is what the cap leaves beside the payout's fee, whatever the preset: that child is sent, and what a limit
+ * above the cap would add is asked about once. `max_sat` as it is when the cap leaves nothing. THE ONE PLACE. */
 uint64_t gz_xe_solo_fit_cap(uint64_t max_sat, uint64_t payout_fee, uint64_t fee_cap);
 /* The person's choice on the payout due at this block (local-api.md 16.3a): GZ_XSO_* codes, gz_xso_preview's and
  * gz_xso_confirm's, NOT_HELD when no payout was decided at this block, and NOT_POSSIBLE above the race cap. A confirm

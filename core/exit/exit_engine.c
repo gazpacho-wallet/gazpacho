@@ -2687,6 +2687,7 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
          * was never heard) */
         gz_tx_txid(x->held.p[j].child, GZ_XE_CHILD_LEN, atx);
         if (!is_pay && !is_own && memcmp(atx, c->txid, 32) != 0) continue;
+        if (x->plan.solo) return GZ_OK;            /* no back-off, no bid at once, never held back: pushed at every block (6.4a step 4) */
         /* B0-1 fix round 2 (revkp2b M1; D-b012-15): only a fee refusal of a package carrying the member's own
          * child says that bid paid too little, so the next one climbs past it whatever the estimate. Any other
          * class, or none given, says nothing about the fee: never climbed. Fix round 3: an earlier child's
@@ -2708,7 +2709,6 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
                 if ((st = log_note(x, out, "exit_step_held_back")) != GZ_OK) return st;
             }
         }
-        if (x->plan.solo) return GZ_OK;            /* no back-off and no bid at once: pushed at every block (6.4a step 4) */
         if (!fee) {
             /* Refused for anything but the fee (its lock time, a missing input, a node or server fault, no
              * class given): sent again at the same bid after 1, 2, 4 tips, then every GZ_XE_RETRY_MAX. Once a
@@ -4137,7 +4137,7 @@ uint64_t gz_xe_solo_race_cap(uint64_t own_amount, int owed_known, uint64_t owed_
 
 uint64_t gz_xe_solo_fit_cap(uint64_t max_sat, uint64_t payout_fee, uint64_t fee_cap)
 {
-    if (max_sat == 0 || max_sat > fee_cap || payout_fee >= fee_cap || max_sat <= fee_cap - payout_fee) return max_sat;
+    if (payout_fee >= fee_cap || (max_sat != 0 && max_sat <= fee_cap - payout_fee)) return max_sat;
     return fee_cap - payout_fee;
 }
 
@@ -4328,13 +4328,63 @@ static int solo_race(const gz_xe_t *x, size_t j, uint64_t *cap)
     return 1;
 }
 
+/* Another transaction than payout j is known on the channel output, in a mempool: the chain view shows it, or at least
+ * two of the wallet's servers agree on it (a live hold by a competitor). */
+static int solo_in_race(const gz_xe_t *x, size_t j)
+{
+    const gz_xe_fact_t *f = &x->chan[x->plan.n_nodes - 1u];
+    const gz_xso_state_t *st = &x->solo->st[j];
+    if (x->held.p[j].kind != GZ_PAYOUT_CHANNEL) return 0;
+    if (f->known && f->conf == 0 && memcmp(f->spender, x->held.p[j].txid, 32) != 0) return 1;
+    return st->live && st->live_contest == GZ_XSO_CONTEST_COMPETITOR;
+}
+
+/* The child held for payout j takes more than the race allows, so pushed into it the member would end with less than
+ * the host's commitment pays: signed before the race, or before b was told or changed. The person's own choice stands
+ * while b is not told. */
+static int solo_too_dear(const gz_xe_t *x, size_t j)
+{
+    const gz_xso_state_t *st = &x->solo->st[j];
+    uint64_t cap;
+    if (st->child_fee == 0 || !solo_race(x, j, &cap) || (!x->owed_known && st->child_fee == st->chosen)) return 0;
+    return st->child_fee > cap;
+}
+
+/* 1 when the chain view has answered for the channel output and shows no race on it. */
+static int solo_race_clear(const gz_xe_t *x, size_t j)
+{
+    const gz_xe_fact_t *f = &x->chan[x->plan.n_nodes - 1u];
+    return f->watched && f->synced && !f->failed && !solo_in_race(x, j);
+}
+
+/* What the fee cap keeps back from the preset's own limit is asked about once (High, Off: a limit above the cap). */
+static void solo_ask_rest(const gz_xe_t *x, size_t j)
+{
+    gz_xe_solo_t *s = x->solo;
+    gz_xso_state_t *st = &s->st[j];
+    gz_xso_event_t *e;
+    uint64_t full = gz_xso_auto_limit(&s->params, &s->lim, &st->po, s->dec.estimate);
+    if (st->asked_fee || st->live || solo_in_race(x, j) || !s->obs.can_sign || s->dec.n_ev >= GZ_XSO_MAX_EVENTS
+        || (s->lim.max_sat != 0 && s->lim.max_sat <= x->fee_cap) || gz_fc_package(st->po.fee, full) <= x->fee_cap)
+        return;
+    st->asked_fee = full;
+    st->asked = 1;                                         /* Off's own question after its try is the same one */
+    e = &s->dec.ev[s->dec.n_ev++];
+    memset(e, 0, sizeof *e);
+    e->kind = GZ_XSO_EV_ASK;
+    e->log = e->alert = 1;
+    e->tip = x->tip;
+    memcpy(e->payout_txid, st->po.txid, 32);
+    e->action = s->dec.action;
+    e->fee = full;
+}
+
 /* Payout j is due at this block: one decision, then the push. */
 static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
 {
     gz_xe_solo_t *s = x->solo;
     gz_xso_state_t *st = &s->st[j];
     const gz_xe_held_payout_t *h = &x->held.p[j];
-    const gz_xe_fact_t *f = &x->chan[x->plan.n_nodes - 1u];
     uint64_t cap;
     uint8_t txid[32];
     size_t len;
@@ -4362,8 +4412,8 @@ static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
     s->obs.fee_cap = x->fee_cap;
     s->lim_now = s->lim;
     s->lim_now.max_sat = gz_xe_solo_fit_cap(s->lim.max_sat, st->po.fee, x->fee_cap);
-    /* The race after the end date: another spend of the channel output in a mempool, as the chain view sees it. */
-    if (f->known && f->conf == 0 && memcmp(f->spender, h->txid, 32) != 0 && solo_race(x, j, &cap)) {
+    /* The race after the end date: another spend of the channel output in a mempool. */
+    if (solo_in_race(x, j) && solo_race(x, j, &cap)) {
         if (cap == 0) s->obs.can_sign = 0;
         else if (s->lim_now.max_sat == 0 || cap < s->lim_now.max_sat) s->lim_now.max_sat = cap;
     }
@@ -4372,6 +4422,7 @@ static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
     if (s->dec.action == GZ_XSO_ACT_CHILD) {
         uint64_t fee = s->dec.fee;
         if (solo_sign(x, j, fee, &len, txid) && gz_xso_child_signed(&s->params, st, txid, fee)) {
+            solo_ask_rest(x, j);
             if ((r = solo_child(x, j, GZ_XE_SPEND_BUMP, fee, s->dec.verdict, len, txid, out)) != GZ_OK) return r;
             return solo_events(x, &s->dec, out);
         }
@@ -4380,14 +4431,17 @@ static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
         s->obs.can_sign = 0;
         if (gz_xso_tip(&s->params, &s->lim_now, st, &s->obs, &s->dec) != GZ_XSO_OK) return GZ_ERR_BUG;
     }
+    solo_ask_rest(x, j);
     /* The race cap, or a locked wallet, shut the automatic child only: the person's choice at this block is judged by
      * itself, and signs if the wallet can (gz_xe_solo_confirm). */
     s->obs.can_sign = x->port.bump != NULL;                                     /* RULE-EXIT:SOLO_PERSON_MAY */
     if (s->dec.save && (r = solo_save_hold(x, j, out->count, out)) != GZ_OK) return r;
     if ((r = solo_events(x, &s->dec, out)) != GZ_OK) return r;
     /* Pushed whatever was decided. The host's commitment that pays b is not bid against: the anchor-only child, which
-     * takes nothing from the member, so servers that lie about such a commitment never keep the payout back. */
-    return solo_push(x, j, s->dec.action == GZ_XSO_ACT_NONE && st->yielded, out);
+     * takes nothing from the member, so servers that lie about such a commitment never keep the payout back. Nor does a
+     * child already held go into the race above the cap. */
+    return solo_push(x, j, (s->dec.action == GZ_XSO_ACT_NONE && st->yielded)
+                               || (solo_in_race(x, j) && solo_too_dear(x, j)), out);   /* RULE-EXIT:SOLO_RACE_HELD */
 }
 
 /* Output i as the walk reads it. *wait: its watch failed (spent deeper than the view follows) and the txids that say by
@@ -4408,7 +4462,7 @@ static gz_status_t solo_output(gz_xe_t *x, size_t i, size_t j, uint8_t *state, i
         if ((r = note_failed(x, f, out)) != GZ_OK) return r;
         if (!chan && (r = watch(x, K_TX, node, out)) != GZ_OK) return r;
         if ((r = watch(x, K_PTX, j, out)) != GZ_OK) return r;
-        if (x->n_unsynced) { mark_block(x, &x->solo->asked); *wait = 1; return GZ_OK; }
+        if (!t->synced || (!chan && !x->txw[node].synced)) { mark_block(x, &x->solo->asked); *wait = 1; return GZ_OK; }
         *deep = 1;
         if (t->failed) { *state = GZ_XSO_OUT_PAID; return GZ_OK; }
         *state = GZ_XSO_OUT_ELSEWHERE;
@@ -4424,7 +4478,25 @@ static gz_status_t solo_output(gz_xe_t *x, size_t i, size_t j, uint8_t *state, i
     return GZ_OK;
 }
 
-/* exit.md 6.4a at a synced tip at or above E, every watch answered. */
+/* Every watch from the funding output down to the first output no path transaction spends has answered: what the payout
+ * due rests on. A watch lower down decides nothing yet. */
+static int solo_answered(const gz_xe_t *x)
+{
+    for (size_t i = 0; i < solo_n_out(x); i++) {
+        int chan = i == x->plan.n_nodes, j;
+        const gz_xe_fact_t *f = chan ? &x->chan[i - 1u] : &x->in[i], *t;
+        if (!f->synced) return 0;
+        if (f->failed) {                            /* its txids answer, once solo_output has asked them */
+            if ((j = solo_pay(x, i)) < 0) return 0;
+            t = &x->solo->ptx[j];
+            if ((t->watched && !t->synced) || (!chan && x->txw[i].watched && !x->txw[i].synced)) return 0;
+        }
+        if (chan || node_conf(x, i) == 0) return 1;
+    }
+    return 1;
+}
+
+/* exit.md 6.4a at a synced tip at or above E, every watch it rests on answered. */
 static gz_status_t solo_walk(gz_xe_t *x, gz_action_list_t *out)
 {
     uint8_t state[GZ_XE_MAX_STEPS + 1u];
@@ -4469,7 +4541,11 @@ static gz_status_t solo_walk(gz_xe_t *x, gz_action_list_t *out)
     }
     /* The channel output went to another transaction: the host's commitment, which pays b (exit.md 8, S4). */
     if (!deep) return GZ_OK;
-    return end_paid(x, x->chan[at - 1u].height > x->plan.end_height ? GZ_XE_END_HOST_AFTER_END : GZ_XE_END_FORCED_BY_HOST,
+    {   /* no height is known when the output's watch failed: not said to be from before E */
+        uint32_t at_h = x->chan[at - 1u].height;
+        what = at_h != 0 && at_h <= x->plan.end_height ? GZ_XE_END_FORCED_BY_HOST : GZ_XE_END_HOST_AFTER_END;
+    }
+    return end_paid(x, (uint8_t)what,
                     NULL, 0, out);
 }
 
@@ -4485,19 +4561,27 @@ static gz_status_t decide_solo(gz_xe_t *x, gz_action_list_t *out)
         mark_block(x, &x->solo->asked);
         return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out);
     }
-    if (x->n_unsynced) {
+    if (x->n_unsynced && !solo_answered(x)) {
         /* Asked in this very block: the answers come. In a later one the source is late: nothing new is decided, and
-         * what was sent is pushed again, once a block. */
+         * what was sent is pushed again, once a block; a child too dear for a race goes only when none is there. */
         if (at_block(x, &x->solo->asked)) return GZ_OK;
+        if (!x->solo->late) {
+            x->solo->late = 1;
+            x->solo->late_since = x->tip;
+        } else if (x->solo->late == 1 && x->tip >= x->solo->late_since + GZ_XE_SOLO_LATE_SAY) {
+            x->solo->late = 2;
+            if ((r = log_note(x, out, "exit_payout_source_late")) != GZ_OK) return r;
+        }
         for (size_t j = 0; j < x->held.n; j++)
             if (x->pst[j].state == GZ_XE_ST_SENT && !at_block(x, &x->solo->pushed[j])
-                && (r = solo_push(x, j, x->solo->st[j].yielded, out)) != GZ_OK)
+                && (r = solo_push(x, j, x->solo->st[j].yielded || (!solo_race_clear(x, j) && solo_too_dear(x, j)), out)) != GZ_OK)
                 return r;
         return GZ_OK;
     }
+    x->solo->late = 0;
     if ((r = refresh_stale(x, &again, out)) != GZ_OK) return r;
     if (again) { mark_block(x, &x->solo->asked); return GZ_OK; }
-    if ((r = classify_all(x, out)) != GZ_OK) return r;
+    if (x->n_unsynced == 0 && (r = classify_all(x, out)) != GZ_OK) return r;
     return solo_walk(x, out);
 }
 
@@ -4514,6 +4598,9 @@ static gz_status_t solo_load_spend(gz_xe_t *x, gz_bytes_t s, uint8_t verdict, co
     uint64_t amount, own;
     size_t j;
     int r;
+    static const uint8_t allowed[] = { F_SCOPE, XS_WHAT, XS_TXID, XS_AMOUNT, XS_FEE, XS_CAP, XS_VERDICT, XS_AT_RISK, XS_TIP,
+                                       XS_CARRIES };
+    if (!fields_ok(s, allowed, sizeof allowed)) return GZ_ERR_CORRUPT;          /* unknown and even: refused (journal.md) */
     if (!x->have_held || !field(s, XS_WHAT, 1, &w) || verdict == GZ_FC_ASK) return GZ_OK;
     if (w.data[0] == GZ_XE_SPEND_BUMP || w.data[0] == GZ_XE_SPEND_CHOSEN) {
         if (!field(s, XS_CARRIES, 32, &ca)) return GZ_ERR_CORRUPT;
@@ -4560,6 +4647,7 @@ static gz_status_t solo_load_hold(gz_xe_t *x, gz_bytes_t s)
         ;
     if (j == x->held.n) return GZ_ERR_CORRUPT;
     x->solo->st[j].live = 0;                                                    /* field 18 is there only while live */
+    x->solo->st[j].n_own = 0;                                                   /* each record carries the whole list */
     return gz_xso_hold_decode(s.data, s.len, scope, &x->solo->st[j]) ? GZ_OK : GZ_ERR_CORRUPT;
 }
 
@@ -4574,7 +4662,7 @@ static int solo_choice(const gz_xe_t *x)
 static int solo_over_race(const gz_xe_t *x, const gz_xso_preview_t *pv, uint64_t amount)
 {
     uint64_t cap;
-    return pv->contest == GZ_XSO_CONTEST_COMPETITOR && x->owed_known && solo_race(x, x->solo->due, &cap) && amount > cap;
+    return (pv->contest == GZ_XSO_CONTEST_COMPETITOR || solo_in_race(x, x->solo->due)) && x->owed_known && solo_race(x, x->solo->due, &cap) && amount > cap;
 }
 
 int gz_xe_solo_preview(const gz_xe_t *x, gz_xso_preview_t *pv)
