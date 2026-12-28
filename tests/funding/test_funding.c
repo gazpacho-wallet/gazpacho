@@ -1945,6 +1945,17 @@ static void test_member_closed_output(void)
         CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == GZ_FUND_NL_LATE);
         free(t);
     }
+    {   /* Buried late with the tree not held: the closed output is the reason told, before C11's own. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        a.whole_tree = 0;
+        CHECK(cl_ack(t, &a) == GZ_OK);
+        t->h.closed[t->h.n_closed++] = a.funding;
+        cl_bury(t, &a, 1040);
+        CHECK(t->h.n >= 1 && t->h.r[t->h.n - 1].kind == GZ_FUND_R_NOT_LIVE);
+        CHECK(t->h.n >= 1 && t->h.r[t->h.n - 1].why == GZ_FUND_NL_LATE);                     /* Kills closed-at-depth-only-b */
+        free(t);
+    }
     /* The records that would say were lost: an ack is refused, and an honest creation buried, on time (0) or late with
      * the seat open (1), is neither Live nor ended. It stays followed, nothing saved, over a start as well; with the
      * records whole again it is judged as ever, from the same burial, and goes Live. */
