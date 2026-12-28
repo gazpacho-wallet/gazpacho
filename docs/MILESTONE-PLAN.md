@@ -451,7 +451,7 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 **2. DONE-WHEN**
 - [ ] B9b's rest merged: openings O1 to O4 at R5 (retiring MT-54), the host's R4 and K-H3 resume, OF-1, OF-2, OF-5 (`round_abort` 131), retirement at Dead, D-b92-10; regtests T1 to T5 and T-S. **Switch S-A stays off** (it turns at M6).
 - [ ] B9c merged (section 8's terms and dates; the stop-date stand-in and `path_seq1 = 0` removed; this is B0-8). B9d merged (switches S-B and S-C, with MT-58 removed in the same change).
-- [ ] G43, the payout cross-check, in the wallet, against the merged oracle (#221). "No member balance above the cap before #215 (the leaf-kickoff payout) and G43 are merged" is then met for the solo tree as `docs/SLICE-2-PLAN.md` 0.1 reads B0-3.
+- [ ] G43, the payout cross-check, in the wallet, against the merged oracle (#221). Built for today's terms (rule 180, `core/tree/crosscheck.c`; the oracle's payouts against it in ctest `oracle_member_check`); left: the solo tree's round (solo-6) and B9c's terms. "No member balance above the cap before #215 (the leaf-kickoff payout) and G43 are merged" is then met for the solo tree as `docs/SLICE-2-PLAN.md` 0.1 reads B0-3.
 - [ ] solo-4 part 2 merged: the end-date walk in `exit_engine.c` (events, `exit_spend` what 5, fresh txid per push, `payout_hold` batches), the load-refusal flip, `exit_force.c` placement, the `zbgate.c` gate, `exit_bundle.c`, the program's handlers, setting storage, events and screens; RS-3c, RS-4's forcing branch, RS-3i on a real saved factory.
 - [ ] R wired into T1 (D-solo4-6) at the recommended option (ruling 28, assumed); `gz_xso_r_term`'s range per network (D-rrec-4).
 - [ ] **The claim delay D as a signed channel term with a per-network floor** (D-354-9, D-fixaf-2): a `claim_delay` term in `spec/terms.md` (CLAIM-SAFETY 6.6, 9.2), signed by the host in the terms record and carried into the channel by B9c; CE-1's HTLC-timeout and the member's check (CN-14, and the signer's refusal of an HTLC-timeout whose nSequence is not D, CLAIM-SAFETY 6.6) take D from the term, not from a program setting (D-claim1-2 retired); a per-network floor (on signet 36, CLAIM-SAFETY 9.5, or ruling 1's 144, settled in the item's spec pass, D-fixaf-3; at least 144 on real factories, the main network's value set by ruling 2 at M14) and a cap (such as 1,008); each with a member refusal test (a term below the floor or above the cap refused at join and at signing, the reason shown) and new vectors.
@@ -471,7 +471,7 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | B9b's rest | #349 merged TH-3, TH-4; rest not started | SAFE | 6 to 12 (E) |
 | B9c (B0-8) | not started | SAFE | 4 to 8 (E) |
 | B9d | not started | SAFE | 3 to 6 (E) |
-| G43 in the wallet | not started (oracle #221 merged) | SAFE | 2 to 4 (E) |
+| G43 in the wallet | built for today's terms (rule 180); the solo tree's round waits for solo-6, the end date's own term for B9c | SAFE | 2 to 4 (E) |
 | solo-4 part 2 | not started (#350 merged part 1) | SAFE | 8.5 to 17.5 (T: assumed 5,000 to 7,000 lines, part 1's size (#350 added 5,024) to 1.4 times it) |
 | R: #363 adopted, term 32 wired | #363 (draft) | SAFE | 1 to 2 (E) |
 | The claim delay D as a signed channel term with a per-network floor (after B9c and M2's claim-gates; D-fixaf-2 [OPTIONS]) | not started | SAFE | 2 to 4 (E; judged against R's term 32 and the join rule's minimum-R check, plus the signer's refusal and CE-1's input) |

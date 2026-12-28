@@ -34,7 +34,6 @@
 #define XC_SPARE_PAYS 546u              /* spare rule 1: what the spare's payout pays (terms.md 4.2a) */
 #define XC_MOST_SAT 2100000000000000ull /* no channel above the money supply */
 #define XC_WIDEST 15u                   /* the widest level (terms.md 4.1) */
-#define XC_DEEPEST 32u
 #define XC_OUTPUTS_AT 47u               /* 4 version, 1 count, 36 outpoint, 1 no script, 4 sequence, 1 count */
 
 static const uint8_t KEYLESS[4] = {0x51, 0x02, 0x4e, 0x73};
@@ -66,35 +65,35 @@ static uint64_t toll(const xc_t *x, uint32_t k)
     return milli / 1000 + (milli % 1000 != 0) + XC_ANCHOR;
 }
 
-/* The members under each child of a position of m members at depth d. */
+/* The members under each child of a position of m members at depth d; 0 if
+ * they do not split. No child is empty, and below the listed widths each has
+ * fewer members than its parent, so worth() and walk() end. */
 static uint32_t share_out(const xc_t *x, uint32_t m, uint32_t d, uint32_t part[XC_WIDEST])
 {
-    uint32_t w = d < x->shape->n_interior ? x->shape->interior[d] : 2, j;
-    if (w > XC_WIDEST || m < w) return 0;
-    if (w == 2) {                       /* below the listed widths: halves, the smaller first */
+    uint32_t w, j;
+    if (d >= x->shape->n_interior) {    /* below the listed widths: halves, the smaller first; m is 2 or more */
         part[0] = m / 2;
         part[1] = m - m / 2;
-    } else {
-        for (j = 0; j < w; j++) part[j] = m / w + (j < m % w);
+        return 2;
     }
+    w = x->shape->interior[d];
+    if (w > XC_WIDEST || m <= w) return 0;          /* terms.md 4.3: more members than the width */
+    for (j = 0; j < w; j++) part[j] = m / w + (j < m % w);
     return w;
 }
 
-static int is_leaf(const xc_t *x, uint32_t m, uint32_t d)
-{
-    return m == 1 && d >= x->shape->n_interior;
-}
-
-/* The satoshis of the output that a position of m members at depth d takes. */
+/* The satoshis of the output that a position of m members at depth d takes.
+ * One member is a leaf: under a listed width that is not the last, a sibling
+ * of two or more members would not split, so there is no such tree. */
 static int worth(const xc_t *x, uint32_t m, uint32_t d, uint64_t *sat)
 {
     uint32_t part[XC_WIDEST], k, j;
     uint64_t one;
-    if (is_leaf(x, m, d)) {
+    if (m == 1) {
         *sat = x->chan + (x->spare ? x->spare + toll(x, 1) + toll(x, 2) : 0);
         return 1;
     }
-    if (d >= XC_DEEPEST || (k = share_out(x, m, d, part)) == 0) return 0;
+    if ((k = share_out(x, m, d, part)) == 0) return 0;
     *sat = toll(x, k);
     for (j = 0; j < k; j++) {
         if (!worth(x, part[j], d + 1, &one)) return 0;
@@ -181,9 +180,10 @@ static void tree_txid(const uint8_t from[32], uint32_t vout, uint32_t k, const u
 
 typedef struct { const uint8_t *at; size_t left; int same; } reader_t;
 
+/* After a difference `same` stays 0 and the reader where it was. */
 static void expect(reader_t *r, const uint8_t *want, size_t n)
 {
-    if (!r->same || r->left < n || !tr_eq(r->at, want, n)) { r->same = 0; return; }
+    if (r->left < n || !tr_eq(r->at, want, n)) { r->same = 0; return; }
     r->at += n;
     r->left -= n;
 }
@@ -301,7 +301,7 @@ static int walk(xc_t *x, uint32_t first, uint32_t m, uint32_t d, const uint8_t f
     uint8_t txid[32], script[XC_WIDEST][34];
     uint64_t sat[XC_WIDEST];
     uint32_t part[XC_WIDEST], k, j, who;
-    if (d >= XC_DEEPEST || (k = share_out(x, m, d, part)) == 0) return refuse(x, GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+    if ((k = share_out(x, m, d, part)) == 0) return refuse(x, GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     for (j = 0, who = first; j < k; who += part[j++]) {
         if (!worth(x, part[j], d + 1, &sat[j])) return refuse(x, GZ_CHK_C2_PAYOUT_CROSS_CHECK);
         if (!script_of(x, who, part[j], NULL, script[j])) return 0;
@@ -310,7 +310,7 @@ static int walk(xc_t *x, uint32_t first, uint32_t m, uint32_t d, const uint8_t f
     for (j = 0, who = first; j < k; who += part[j++])
         if (!payout(x, txid, j, sat[j], script[j], NULL, who, part[j])) return 0;
     for (j = 0, who = first; j < k; who += part[j++]) {
-        if (!is_leaf(x, part[j], d + 1)) {
+        if (part[j] > 1) {
             if (!walk(x, who, part[j], d + 1, txid, j)) return 0;
         } else if (x->spare && !leaf_pair(x, who, txid, j)) {
             return 0;

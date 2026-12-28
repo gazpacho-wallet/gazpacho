@@ -20,6 +20,9 @@
 #include "tree_test.h"
 #include "gazpacho/tree_import.h"
 
+#include <sys/mman.h>
+#include <unistd.h>
+
 #define END 290400u
 #define MOST 64u                        /* members in a random case */
 #define ITEMS (GZ_TREE_MAX_NODES)       /* payouts of the largest case, with room */
@@ -226,6 +229,26 @@ static void rehash(held_t *h)
     if (!gz_tx_sighash1(h->tx, h->len, h->amount, h->script, 34, h->sighash)) abort();
 }
 
+/* The same over bytes that are no transaction: the fixed places of one input,
+ * the outputs whatever lies between them and the last 4 bytes. */
+static void rehash_raw(held_t *h)
+{
+    static uint8_t b[TX_CAP];
+    uint8_t m[1 + 1 + 4 + 4 + 5 * 32 + 5];
+    memset(m, 0, sizeof m);
+    memcpy(m + 2, h->tx, 4);
+    memcpy(m + 6, h->tx + h->len - 4, 4);
+    tr_sha256(h->tx + 5, 36, m + 10);
+    for (int k = 0; k < 8; k++) b[k] = (uint8_t)(h->amount >> (8 * k));
+    tr_sha256(b, 8, m + 42);
+    b[0] = 34;
+    memcpy(b + 1, h->script, 34);
+    tr_sha256(b, 35, m + 74);
+    tr_sha256(h->tx + 42, 4, m + 106);
+    tr_sha256(h->tx + 47, h->len - 51, m + 138);
+    if (!secp256k1_tagged_sha256(test_ctx(), h->sighash, (const uint8_t *)"TapSighash", 10, m, sizeof m)) abort();
+}
+
 static void refused_as_member(uint32_t own, uint32_t i, int line)
 {
     gz_xc_in_t x;
@@ -332,7 +355,13 @@ static void hostile_form(uint32_t n, uint8_t form)
         h->first++; REFUSED(i);
         h->count++; REFUSED(i);
         h->count--; REFUSED(i);
+        /* the message of the right payout beside other bytes, and one that fits bytes no transaction has */
+        for (size_t b = 0; b < h->len; b++) { h->tx[b] ^= 1; refused_as_member(0, i, __LINE__); *h = GOOD[i]; }
+        rehash_raw(h);
+        CHECK(memcmp(h->sighash, GOOD[i].sighash, 32) == 0);
+        for (uint32_t j = 0; j <= k; j++) { h->tx[out_at(j) + 8] ^= 1; rehash_raw(h); REFUSED(i); }
         /* l. bytes after the end, or missing */
+        h->len++; rehash_raw(h); REFUSED(i);
         h->len++; REFUSED(i);
         h->len--; REFUSED(i);
         h->len = 0; REFUSED(i);
@@ -433,12 +462,43 @@ static int null_item(void *ctx, uint32_t i, gz_xc_item_t *it)
     return r;
 }
 
+/* An item that says there is none, with its fields filled in all the same. */
+static int none_item(void *ctx, uint32_t i, gz_xc_item_t *it)
+{
+    (void)item(ctx, i, it);
+    return 0;
+}
+
+/* A payout cut short is never read past its end: its bytes end where the
+ * next page may not be read. */
+static const uint8_t *CUT;
+static size_t CUT_LEN;
+static int cut_item(void *ctx, uint32_t i, gz_xc_item_t *it)
+{
+    int r = item(ctx, i, it);
+    if (i == 0) { it->tx = CUT; it->tx_len = CUT_LEN; }
+    return r;
+}
+static void cut_short(const gz_xc_in_t *x)
+{
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *two = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (two == MAP_FAILED || mprotect(two + page, page, PROT_NONE) != 0) abort();
+    for (CUT_LEN = 0; CUT_LEN <= HELD[0].len; CUT_LEN++) {
+        CUT = memcpy(two + page - CUT_LEN, HELD[0].tx, CUT_LEN);
+        CHECK(gz_tree_payout_cross_check(x, cut_item, NULL, N_HELD, NULL)
+              == (CUT_LEN == HELD[0].len ? GZ_CHK_OK : GZ_CHK_C2_PAYOUT_CROSS_CHECK));
+    }
+    munmap(two, 2 * page);
+}
+
 static void arguments(void)
 {
     gz_xc_in_t x, g;
     gz_terms_outer_t t;
     gz_tree_crypto_t none;
     int calls = 0;
+    int32_t at = 99;
     good(4, GZ_TREE_LEAF_FORM_PAIR);
     inputs(1, &FAST, &g);
     CHECK(ask(&g) == GZ_CHK_OK);
@@ -473,6 +533,21 @@ static void arguments(void)
     t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 16; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     t.shapes[0].interior[0] = 5; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     t.shapes[0].interior[0] = 0; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+    /* ... nor a width no array holds */
+    x = g; t = TERMS; x.terms = &t; x.n_members = 230;
+    t.shapes[1].max_members = 230; t.shapes[1].n_interior = 1; t.shapes[1].interior[0] = 229;
+    CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+    /* as many members as the width, at the root or below it: terms.md 4.3 has no such tree */
+    x = g; t = TERMS; x.terms = &t;
+    t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 4;
+    CHECK(gz_tree_payout_cross_check(&x, item, NULL, N_HELD, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == -1);
+    x.n_members = 5;
+    t.shapes[1].n_interior = 2; t.shapes[1].interior[0] = t.shapes[1].interior[1] = 4;
+    CHECK(gz_tree_payout_cross_check(&x, item, NULL, N_HELD, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == -1);
+    /* fewer asked for than there are, and an item that says there is none */
+    CHECK(gz_tree_payout_cross_check(&g, item, NULL, N_HELD - 1, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == (int32_t)N_HELD - 1);
+    CHECK(gz_tree_payout_cross_check(&g, none_item, NULL, N_HELD, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == 0);
+    cut_short(&g);
     /* the bounds themselves are not refused as arguments */
     x = g; x.end_height = 499999999; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     x = g; x.spare_delay = 0xffff; CHECK(ask(&x) == GZ_CHK_C2_PAYOUT_CROSS_CHECK);

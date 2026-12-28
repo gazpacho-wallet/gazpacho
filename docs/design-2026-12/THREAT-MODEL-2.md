@@ -6,6 +6,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-10** (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of `spec/exit.md` 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (`docs/THREAT-MODEL.md` 2.9).
 
+**Changes, 2026-12-28** (G43): new case HH-26, a host that asks for the wrong end-date payouts, green with rule 180 (`tree.c2_payout_cross_check`); its row in 5.5. HH-23 to HH-25 are taken by open pull requests (#426, #427), so this one is 26.
+
 **Changes, 2026-12-26** (job fixspent): new case HH-22, a second spender named to cancel a penalty, green with the rule of `spec/channel.md` 10.3b; its row in 5.5. HH-19 to HH-21 are taken by open pull requests (#398, #421, #410), so this one is 22.
 
 **Changes, 2026-12-23** (piece invite1): new case HH-17, a stranger takes a seat in an invitation-only lobby (the lobby engine's half, green in `hostile_hh17_invite_seat`). No rule changes.
@@ -560,6 +562,19 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **Limit, one chain server (not closed by this change; D-fixspent-7).** A wallet that uses a single chain server can still be made to drop a recorded breach: that server presents a different spender of the channel output as six blocks deep (`CHP_BURY`). That takes six fabricated headers, which is cheap on the test networks (`docs/THREAT-MODEL.md` 2.4, "Fake depth"). With two or more compared servers this is refused: a depth counts only when the servers compared agree on it. What this change closes for a single server is the drop on a claim that is unconfirmed or fewer than six deep.
 - Both directions: with the rule off (the mutants `fixspent-final-any` and `fixspent-final-depth` of `tests/node/mutants.d/fixspent.txt`, which give main's behaviour of before this change) the breach is dropped by the first report and the node test fails; on `main` at `50371e32` HH-22a fails 23 of its checks.
 
+**HH-26. A host that asks for the wrong end-date payouts.** Before balances (`docs/MILESTONE-PLAN.md` section 8, G43; `spec/exit.md` 3.1, 3.3; rule 180, `tree.c2_payout_cross_check`; added 2026-12-28). The round a member is asked to sign holds, for every shared output, the transaction that pays its members at the end date. The host (or a fault in the program's own payout builder, which would mislead both sides alike) asks for payouts other than those the signed terms owe. The message to sign always fits the changed bytes, so nothing is refused only for a forgotten hash. The member works out every payout by itself (`core/tree/crosscheck.c`) and refuses at the first one that differs, whichever member is robbed. Ctest `hostile_hh26_payout_cross_check` (`tests/tree/test_tree_crosscheck.c`, mode `hostile`), on every payout and every output of trees of 4 and 7 members (leaf pair) and 7 (solo tree). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
+- **HH-26a, one satoshi less** (left to the fee), and one satoshi more. Defence off: `xc-no-amount`.
+- **HH-26b, two members' scripts swapped**, another's script, one byte of a script. Defence off: `xc-no-script`; the member's own output against its own record of its script: `xc-own-from-proposal`.
+- **HH-26c, a moved lock time**: a block sooner or later, none, a time. Defence off: `xc-no-locktime`.
+- **HH-26d, an output dropped or added.** Defence off: `xc-no-count`.
+- **HH-26e, the right sum in the wrong output.** Defence off: `xc-no-amount`.
+- **HH-26f, the fee split changed**: the anchor a satoshi more or less, another anchor script. Defence off: `xc-no-anchor`, `xc-no-anchor-script`.
+- **HH-26g, the right bytes signed for the wrong thing**: another spent amount, spent script, leaf, signer set or message; another version, sequence or outpoint; bytes missing or left over.
+- **HH-26h, a payout left out, repeated, moved or one too many.** Defence off: `xc-no-end`.
+- **HH-26i, a consistent wrong tree**: one satoshi moved in any tree transaction, and payouts built to match it; and payouts of other terms (a satoshi of channel, a higher rate, another shape).
+- **Limit.** The check covers what a member signs today (the leaf pair, spare rule 1) and computes the solo tree of record 54, which every member still refuses. The end date and the spare's delay come from the proposal, within C8's bounds, until the terms carry them (B9c).
+- Both directions: the honest round of the same trees is accepted (`tree_crosscheck`, on 3,000 random terms; `oracle_member_check`, on the merged oracle's payouts).
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -748,6 +763,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-19 | partial | `hostile_close_request`, `hostile_leave` | before balances | HH-19c's penalty run (S3-T5, S3-7); through the member program (S3-4, with the program test of the close request and its hostile answers) the wiring is covered (a restored wallet's request is saved as a restored one and is never offered "leave now": `node_leave`) but for the automatic request of a restored wallet and a failed channel (MT-82) and the host's side (MT-72) |
 | HH-20 | partial | `hostile_drain`, `hostile_leave` | before balances | HH-20c's penalty run (S3-T10, S3-7); HH-20e to HH-20l on chain (S3-7); through the member program (S3-4, with the program test of the close request) the watch duty, the credit hold, the spend classification and the breach kept across a restart (HH-20m, HH-20n) are wired, the chain's words given by test lines; the towers come from a test command until the node keeps a tower ledger (SL2-B7) |
 | HH-22 | green | `hostile_hh22_spender_lie`, `hostile_leave` | before balances | — (green from its first commit: the rule of `spec/channel.md` 10.3b lands with it) |
+| HH-26 | green | `hostile_hh26_payout_cross_check` | before balances | — (green from its first commit: rule 180 lands with it) |
 
 ## 6. The unknowns, as experiments
 
