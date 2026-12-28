@@ -1,0 +1,9 @@
+# C7 at the funding engine: no creation on an output that ended funded, not live is ever Live (safety-rule.md C7).
+closed-ack-taken ## funding.c ## if (output_closed(f, &in->funding)) { ## if (0) {
+closed-live ## funding.c ## if (closed) { ## if (0) {
+closed-at-b-live ## funding.c ## closed = buried(f, x) || v == GZ_C11_LIVE ? ## closed = buried(f, x) ?
+closed-at-depth-only-b ## funding.c ## closed = buried(f, x) || v == GZ_C11_LIVE ? ## closed = v == GZ_C11_LIVE ?
+closed-lost-ends ## funding.c ## if (closed == GZ_FUND_OUTPUT_UNKNOWN) { ## if (0) {
+closed-lost-live ## funding.c ## output_closed(f, &x->funding) : 0; ## output_closed(f, &x->funding) == 1 : 0;
+closed-would-take ## funding.c ## if (output_closed(f, &in->funding)) return 0; ## (void)0;
+closed-unknown-open ## funding.c ## return f->cfg.hooks.output_closed ? f->cfg.hooks.output_closed(f->cfg.hooks.ctx, o) : 1; ## return f->cfg.hooks.output_closed ? f->cfg.hooks.output_closed(f->cfg.hooks.ctx, o) : 0;
