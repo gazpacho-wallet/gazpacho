@@ -24,6 +24,14 @@ static chp_idx_t *op_idx(int n)
     return NULL;
 }
 
+static uint32_t op_places(int n)   /* channel places in use */
+{
+    uint32_t c = 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) c += N[n].n->chp->ch[i].used != 0;
+    return c;
+}
+
+
 static void op_flush(void)   /* the channel messages under way are lost: the test hands them over itself */
 {
     for (size_t k = 0; k < NQ; k++)
@@ -338,6 +346,25 @@ static void op_member_hostile(const ct_world_t *w)
         op_refused_at_member(m0, s0, 0, "why=keys", __LINE__);     /* kills b9b3-key-not-point */
         op_member_again(&x0);
     }
+    /* the member's own limits, and its place: a rate above its ceiling, the stop date reached, no channel free */
+    {
+        gz_node_t *c = N[1].n;
+        gz_lobby_conditions_t *cd = &c->slots[gz_route_slot_by_scope(c, w->scope)].cond;
+        uint32_t tip = c->tip;
+        for (int i = 0; i < 3; i++) {
+            s0 = NSENT;
+            m0 = h_mark(&N[1]);
+            if (i == 0) cd->max_channel_feerate = 99;
+            if (i == 1) c->tip = 0;
+            for (int q = 0; i == 2 && q < GZ_NODE_MAX_CHANNELS; q++) c->chp->ch[q].used = 1;
+            w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
+            for (int q = 0; i == 2 && q < GZ_NODE_MAX_CHANNELS; q++) c->chp->ch[q].used = 0;
+            cd->max_channel_feerate = 5000;
+            c->tip = tip;
+            op_refused_at_member(m0, s0, 0, i == 0 ? "why=rate" : i == 1 ? "why=late" : "why=too_many_channels", __LINE__);
+            op_member_again(&x0);                                  /* kills b9b3-open-rate, b9b3-open-late */
+        }
+    }
     CHECK(PAY_CALLS[1] == took);                                   /* kills b9b3-k-before-terms */
     /* its own wallet: no key, or a key that does not pay the script at that index */
     for (int i = 1; i <= 2; i++) {
@@ -376,6 +403,30 @@ static void op_member_hostile(const ct_world_t *w)
     PARTWAY(w_msg(1, &CT_LINK[1], 1028, w->scope, o3, n3), "why=engine");              /* kills b9b3-failed-kept */
     CT_BAD_PSIG = 0;
     PARTWAY(w_peer(1, &CT_LINK[1], 0, 1, 0, 0); w_peer(1, &CT_LINK[1], 1, 1, 0, 0), "why=link");   /* kills b9b3-link-kept */
+    /* the host has moved on to another attempt of this lobby: the opening partway ends when the new O1 comes */
+    w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
+    {
+        chp_idx_t *old = op_idx(1), *x = NULL;
+        chp_chan_t *k = ct_chan(1);
+        CHECK(old && k && k->opening);
+        if (!old || !k) return;
+        for (uint32_t i = 0; i < CHP_IDX_MAX && !x; i++) if (!N[1].n->chp->idx[i].used) x = &N[1].n->chp->idx[i];
+        *x = x0;
+        x->c = 77;
+        old->channel_id[31] ^= 1;
+        old->round_id[31] ^= 1;
+        k->channel_id[31] ^= 1;
+        m0 = h_mark(&N[1]);
+        s0 = NSENT;
+        w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
+        CHECK(h_said(&N[1], m0, "why=superseded") && old->state == 3 && op_places(1) == 1);   /* kills b9b3-superseded */
+        CHECK(ct_chan(1) && ct_chan(1)->opening && ct_chan(1)->c == 77 && sent_count(1, s0, 1026) == 1);
+        w_peer(1, &CT_LINK[1], 0, 1, 0, 0);
+        w_peer(1, &CT_LINK[1], 1, 1, 0, 0);
+        CHECK(!ct_chan(1) && x->state == 3 && op_places(1) == 0);
+        op_flush();
+        op_member_again(&x0);
+    }
     /* a second channel's message on a link not the host's leaves the opening as it is */
     w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
     s0 = NSENT;
@@ -390,13 +441,6 @@ static void op_member_hostile(const ct_world_t *w)
 }
 
 /* ---- the hostile member ---------------------------------------------------------------------------------------- */
-
-static uint32_t op_places(int n)   /* channel places in use */
-{
-    uint32_t c = 0;
-    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) c += N[n].n->chp->ch[i].used != 0;
-    return c;
-}
 
 /* One bad answer ends the attempt for all (OF-1): the member named with reason 131 (this world's host has no key
  * port to sign the abort with: its bytes are test_signing's, G2), every reservation of it retired and
