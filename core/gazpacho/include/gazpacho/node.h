@@ -407,7 +407,11 @@ typedef struct {
      * also above the guard's payout_high, which the node saves in the batch of every payout_index record
      * (B9b; journal.md 8.3), so a restore from an older backup never gives an index twice. */
     int (*payout_take)(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34]);
-    void *payout_ctx;
+    /* Member, B9b (d2-open.md P-2): the BIP 86 internal key at `index` of the same receive chain, even y, no secret:
+     * K, the key the member's output on the host's commitments pays to (channel.md 4.3). 1, or 0. NULL: no first
+     * channel is opened. */
+    int (*payout_key)(void *ctx, uint32_t index, uint8_t key[33]);
+    void *payout_ctx;                  /* payout_take's and payout_key's */
     /* B9b, rev286a M-1 (exit.md 3.4; storage-encryption.md 10.5): told once per start, at the node part's
      * resume (after the load and any restore batch, before any engine resumes), the payout floor: one past
      * every payout index the journal records and the guard's payout_high. The program gives its receive

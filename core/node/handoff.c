@@ -319,6 +319,25 @@ gz_status_t gz_c_slot_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t
     return bracket_end(c, out);
 }
 
+gz_status_t gz_c_own_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
+                             gz_action_list_t *out)
+{
+    if (c->bracket_on) return gz_c_bug(c, ENG_NODE);
+    c->bracket_on = 1;
+    c->bracket_handoff = 0;
+    c->bracket_top = eng;
+    c->bracket_from = out->count;
+    c->n_deferred = 0;
+    c->sg_touched = 0;
+    gz_status_t st = gz_c_slot_inline(c, eng, fn, out);
+    if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);
+    if (st != GZ_OK) {
+        c->bracket_on = 0;
+        return st;
+    }
+    return bracket_end(c, out);
+}
+
 /* The hooks given to an engine for a hand-off (9.1: engines never call each
  * other). Inside a bracket only. */
 static gz_status_t handoff(gz_node_t *c, uint16_t from, uint16_t to, uint64_t tag, gz_action_list_t *out,

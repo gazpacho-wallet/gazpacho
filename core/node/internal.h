@@ -442,6 +442,12 @@ typedef struct {
     /* B9c (chanterms.h; d2-open.md 8): the channel's terms and dates from its factory, saved in channel_open's
      * field 32; n == 0: none (a factory's channel saved before the field), and the channel is not set up */
     gz_ct_t ct;
+    /* B9b (d2-open.md 3.2 R5, 6): opened by its creation round. in_round is saved (channel_open field 34); the rest
+     * is this run's, since no opening outlives a restart (OF-5) */
+    uint8_t in_round;
+    uint8_t opening;                /* O1 sent or taken, and not both commitments 0 stored */
+    uint8_t unsaved;                /* host: O1 sent and channel_open not saved: its member's keys are not known */
+    uint32_t k_index;               /* member: K's index in the receive chain (field 34) */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -609,6 +615,22 @@ gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_o
  * key_index), from the round's saved proposal and its lobby's terms (chanpart.c). `at` names the moment in
  * the line ("r3", "start"). *held 1 on a hold; otherwise chan-hold-missing is said and nothing binds through
  * the scope. The status is the line's. */
+/* ---- the first channel opened inside its creation round (B9b; d2-open.md 3.2 R5, 6) ----
+ * No engine is entered from another's call (U1): the signing engine's commit0 hook notes the round that waits for
+ * its members' commitments 0 (gz_op_due), and the channel part notes what an opening came to (op_tell). After the
+ * event, gz_op_drain does each in its own bracket. */
+#define OP_STEP 1                   /* host: an opening message was sent or taken */
+#define OP_STORED 2                 /* host: a member's channel holds both commitments 0 */
+#define OP_FAILED 3                 /* the opening failed: the host's attempt, or the member's part in it */
+#define OP_MAX_TELL (2u * GZ_NODE_MAX_CHANNELS + 2u)
+typedef struct {
+    uint8_t what, j;                /* OP_*; the participant to name (host; 0 nobody) */
+    uint8_t round_id[32];
+} op_tell_t;
+void gz_op_due(gz_node_t *c, const gz_sign_round_t *r);
+gz_status_t gz_op_drain(gz_node_t *c, gz_action_list_t *out);
+/* Host: how many members' channels a new round can open: the free slots, and those of attempts that failed. */
+uint32_t gz_op_room(const gz_node_t *c);
 gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, uint32_t key_index, const char *at,
                         int *held, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
@@ -1268,6 +1290,11 @@ struct gz_node {
     sg_d2_t *sg_d2;                 /* B9-2: the design-2 round's work space, in the engine's memory */
     uint8_t sg_rh_round[32];        /* B9-2: the last round whose held-back release was said (release-held) */
     uint8_t sg_pscripts[GZ_SIGN_MAX_PARTICIPANTS][34];   /* B9-2: the host's record 64, member order */
+    uint32_t op_due;                /* B9b: the signing engine's rounds (by place) whose openings are to be started */
+    op_tell_t op_tell[OP_MAX_TELL]; /* B9b: what the openings came to, for the signing engine */
+    size_t n_op, op_cur;
+    uint8_t op_round, op_pos;       /* B9b: the opening being started: the round's place, the participant */
+    uint8_t op_held[32];            /* B9b: the round the host's signer holds the tree of (R4) */
     gz_tree_import_t *sg_imp;
 
     /* one call */
@@ -1442,6 +1469,9 @@ const gz_engine_ops_t *gz_xs_ops(void);
 gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out);
 gz_status_t gz_c_call(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
+/* A call into the signing engine or the channel part that no event brings, in a bracket of its own (B9b). */
+gz_status_t gz_c_own_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
+                             gz_action_list_t *out);
 gz_status_t gz_c_node_bracket_begin(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_c_node_bracket_end(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_c_handoff(void *ctx, uint16_t from, uint16_t to, uint64_t tag, gz_action_list_t *out);
@@ -1700,6 +1730,9 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
 int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
+/* A member's next receive index and its script (P-2: one allocator), above every one the journal records; the caller
+ * saves np_guard_for_payout's record with the use it makes of it. 1, or 0: none now. */
+int gz_ls_payout_take(gz_node_t *c, uint32_t *index, uint8_t script[34]);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);
 void gz_sg_signing(slot_t *s, gz_lobby_signing_t *sg);
 /* The funding engine (fundslot.c). */
@@ -1731,10 +1764,13 @@ int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth
 /* chanterms.c (SL2-B9 B9c), from the round the node holds. The round of reservation x, in any state not ended (as
  * the tree hold at a start takes it), or NULL. */
 const gz_sign_round_t *gz_ct_round(const gz_node_t *c, const chp_idx_t *x);
+/* The txid of member m's leaf (participant m, from 1) in round r's tree, rebuilt as gz_ct_from_round does: 1, or 0. */
+int gz_ct_leaf_id(gz_node_t *c, const gz_sign_round_t *r, uint32_t m, uint8_t id[32]);
 typedef struct {
     const uint8_t *leaf, *kick;     /* the member's leaf transaction and the one it spends, in the node's scratch */
     size_t leaf_len, kick_len;
     gz_outpoint_t funding;
+    uint8_t payout[34];             /* the member's payout script, record 64 of the signed proposal (P-3) */
 } gz_ct_leaf_t;
 /* The terms of x's channel into *out, whose constants the caller set: GZ_CT_OK; GZ_CT_NOT_HELD when the node does
  * not hold the round or its lobby (nothing to compare with); GZ_CT_WRONG when it does and they give this channel no

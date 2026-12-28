@@ -1368,6 +1368,8 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     n = (size_t)h->n_participants - 1;
     if (d2 && (!c->sg_d2 || h->n_participants < 4))
         return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);
+    /* B9b: a round whose channels could not all be opened would only cost its members their partial signatures */
+    if (d2 && c->chp_on && gz_op_room(c) < n) return sg_refuse_begin(c, h, "sign-begin-refused-channels", out);   /* RULE-NODE:OP_ROOM */
     /* B0-3: a new design-2 factory is spare rule 1, so its funding is R1(root) (terms.md 4.2a) */
     if (gz_tree_params_rule(o, (uint32_t)n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
                             d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)   /* RULE-NODE:R1_HOST_FUNDING */
@@ -1655,6 +1657,7 @@ static int sg_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
         c->sg_line_st = sg_line(c, c->sg_out, "release-held commit0", r->def.outer_digest, r->check_id, " missing=", bits,
                                 " attempt=", r->attempt);
     }
+    if (c->cfg.host && ok != 1) gz_op_due(c, r);                                          /* RULE-NODE:OP_AFTER_PARTIALS */
     return ok;
 }
 

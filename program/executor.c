@@ -123,6 +123,14 @@ static int port_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t 
     return gzp_wport_receive_script(w, *index, script);
 }
 
+/* K of a member's first channel (B9b; node.h payout_key): the internal key at an index port_payout_take gave. */
+static int port_payout_key(void *ctx, uint32_t index, uint8_t key[33])
+{
+    gzp_exec_t *ex = ctx;
+    gzp_wport_t *w = ex->payout_wport_get(ex->payout_wport_ctx);
+    return w ? gzp_wport_receive_key(w, index, key) : 0;
+}
+
 /* The payout floor told at the node's resume (rev286a M-1; node.h payout_floor): one past every payout index the
  * journal records and the guard's payout_high. The host's wallet port gives no receive index until it is told, and
  * reads the receive chain to it plus the gap, so an index promised as a payout script before a lost receive mark
@@ -2718,6 +2726,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     /* A member's payout indexes (B9-1; exit.md 3.4): from the wallet's one receive allocator. */
     if (!cfg.host && ex->payout_wport_get) {
         cfg.payout_take = port_payout_take;
+        cfg.payout_key = port_payout_key;
         cfg.payout_ctx = ex;
     }
     /* The payout floor at every start (rev286a M-1): the host's receive allocator waits for it. */

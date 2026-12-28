@@ -1630,6 +1630,21 @@ int gzp_wport_receive_script(gzp_wport_t *w, uint32_t index, uint8_t script[34])
     return ok;
 }
 
+int gzp_wport_receive_key(gzp_wport_t *w, uint32_t index, uint8_t key[33])
+{
+    gzw_bip86_output o;
+    int ok;
+    memset(&o, 0, sizeof o);
+    if (!w->have_master) return 0;
+    ok = out_of(w, 0, index, &o);
+    if (ok) {
+        key[0] = 0x02;
+        memcpy(key + 1, o.internal_key, 32);
+    }
+    OPENSSL_cleanse(&o, sizeof o);
+    return ok;
+}
+
 static int plan_live_locked(const gzp_wport_t *w)
 {
     for (int k = 0; k < GZP_WPORT_PLANS; k++)
