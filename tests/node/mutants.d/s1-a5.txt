@@ -1,0 +1,3 @@
+# The member's balance in the signer (signer-process.md A5): L5 at an invoice's issue counts the member's own pending
+# payments, which come back if they fail, core/payment/pay_payee.c, killed by core/payment/test_payment_payee.
+sg-a5-l5-payee	core/payment/pay_payee.c	    umax = umax > pout ? umax - pout : 0;	    (void)pout;

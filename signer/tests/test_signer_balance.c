@@ -8,7 +8,7 @@
  *
  * With "race FROM TO": two honest programs at and around the cap, those
  * seeds, random timing: no refusal at the cap may fail the channel (H-1 of
- * the first review). With "kill host" or "kill member": that side alone, killed at each action
+ * the first review). With "kill host" or "kill member" (and N: every Nth): that side alone, killed at each action
  * of the run in turn (slow). With "hostile": HH-28 alone (THREAT-MODEL-2
  * 5.2), a wallet program that reports a wrong balance, replays an old state
  * or asks out of order. Built again as test_signer_balance_off37 with the rule off
@@ -1067,13 +1067,13 @@ static int run(int side, long k, long every, uint32_t *kills)
     return *kills == before;
 }
 
-static void kill_everywhere(int side)
+static void kill_everywhere(int side, long every)
 {
     uint32_t kills = 0;
     long k;
-    for (k = 0; !run(side, k, 0, &kills) && k < 400; k++) {}
+    for (k = 0; !run(side, k, 0, &kills) && k < 400; k += every) {}
     printf("%s killed at each of %u actions\n", side ? "member" : "host", kills);
-    CHECK(kills >= 30);
+    CHECK(kills >= 30 / (uint32_t)every);
 }
 
 /* Again and again in one run. */
@@ -1462,7 +1462,8 @@ int main(int argc, char **argv)
     int hostile = argc > 1 && strcmp(argv[1], "hostile") == 0;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     if (argc > 2 && strcmp(argv[1], "kill") == 0) {
-        kill_everywhere(strcmp(argv[2], "member") == 0);
+        long every = argc > 3 ? strtol(argv[3], NULL, 10) : 1;   /* memcheck's short run: at every so many actions */
+        kill_everywhere(strcmp(argv[2], "member") == 0, every > 0 ? every : 1);
     } else if (argc > 3 && strcmp(argv[1], "race") == 0) {
         /* for a study: a host that does not ask, smaller payments, no lost connection */
         race(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10), argc > 4 ? atoi(argv[4]) : 1,

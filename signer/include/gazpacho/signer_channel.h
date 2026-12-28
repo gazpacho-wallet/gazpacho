@@ -200,7 +200,16 @@ typedef struct {
  *     own state and the payments between them (`paid`); with no own
  *     commitment yet, only the other side's 0 as it opens         GZ_SG_E_KIND
  *     (a host's prev_state that fails the same is not kept, and
- *     gz_sg_ch_rollback is then refused)
+ *     gz_sg_ch_rollback is then refused); an own commitment completed
+ *     with nothing signed for the other side                      GZ_SG_E_KIND
+ *   - A5, a channel already bound in this life of the signer, also when it
+ *     was unbound or its slot dropped since: the numbers this signer
+ *     left it at, none included                                 GZ_SG_E_NUMBER
+ *     and the very same last states                               GZ_SG_E_KIND
+ *     It remembers GZ_SG_CH_INDEX_MAX outpoints and drops none; one
+ *     more needs a restart of the signer                          GZ_SG_E_SLOT
+ *   - a member's: the hold has its payout script, whose key is the only
+ *     member_K signed for (CH-16)                                 GZ_SG_E_HOLD
  * `funding_txid` and `amount`, when not NULL, receive what was derived.
  * CN-1b (solo-3): the channel's member commitments carry nSequence 1 in a
  * solo factory and 0xFFFFFFFE otherwise, derived here from the hold's
@@ -208,7 +217,8 @@ typedef struct {
  * gives another (GZ_SG_E_OUTPOINT), with nothing signed. */
 gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_ch_bind_t *b, gz_sg_ch_t *handle,
                           uint8_t funding_txid[32], uint64_t *amount);
-/* Forget a channel, erasing every secret nonce held for it. */
+/* Forget a channel, erasing every secret nonce held for it. Its numbers and
+ * digests of its last states stay until the signer ends (gz_sg_ch_bind, A5). */
 void gz_sg_ch_unbind(gz_signer_t *sg, gz_sg_ch_t handle);
 
 /* ---- SL2-B9 piece B9-3: the signer's tree hold for both roles ----
@@ -313,9 +323,12 @@ typedef struct {
  *     here; at most GZ_CH_MAX_HTLC, else GZ_SG_E_ARG); a changed
  *     basepoint, member_K or delay; commitment 0 with any balance
  *     or payment                                                GZ_SG_E_KIND
+ *   - A5: a penalty_rate other than GZ_CH_PROTECT_RATE; a member's, a
+ *     member_K other than its own payout script's key           GZ_SG_E_KIND
  *   - A5, CH-14 and C3: the balance and every pending payment together above
- *     the capacity (the output less P(R)) or UNPROTECTED_MAX, 1% of it and at
- *     most 10,000 sat                                           GZ_SG_E_LIMIT
+ *     the capacity (the output less P(R)), or, a member's, above
+ *     UNPROTECTED_MAX (1% of it, at most 10,000 sat) and above the last
+ *     state's on this side                                      GZ_SG_E_LIMIT
  * The caller journals `out` (S1) before sending it. */
 gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
                                 const gz_ch_paid_t *paid, uint32_t n_paid, const uint8_t their_vnonce[66],
