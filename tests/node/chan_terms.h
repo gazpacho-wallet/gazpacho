@@ -9,6 +9,7 @@
 
 static struct { uint32_t signed_other, completed, bound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
 static int CT_SIDE[2] = {0, 1};
+static int CT_BAD_PSIG;   /* the other side's partial signature does not complete commitment 0 (chan_opening.h) */
 static uint64_t CT_BIND_MORE;   /* the signer's leaf holds this much more than the leaf does */
 
 static int ct_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
@@ -34,6 +35,7 @@ static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const uin
 {
     int s = *(int *)ctx;
     (void)st; (void)psig;
+    if (CT_BAD_PSIG) return 1;
     CT_SG[s].completed++;
     memset(sig, 0x5b, 64);
     memset(txid, (int)(0x60 + (1 - s) + 2 * (int)n), 32);

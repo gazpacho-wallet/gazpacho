@@ -219,6 +219,9 @@ set_tests_properties(hostile_leave PROPERTIES LABELS hostile)
 # HH-29 (SL2-B9 B9c): a channel's terms against its factory's, alone (node_lobby runs it with everything else)
 add_test(NAME hostile_channel_terms COMMAND test_node_lobby terms)
 set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
+# HH-33 (SL2-B9 B9b): the first channel's opening inside its creation round, both roles attacked, alone
+add_test(NAME hostile_channel_opening COMMAND test_node_lobby opening)
+set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)

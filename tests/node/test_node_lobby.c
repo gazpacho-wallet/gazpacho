@@ -814,16 +814,32 @@ static uint32_t W_TEST_ENGINES; /* test engines in the next w_node (test_index_u
  * is the last floor passed; PAY_CALLS[n] counts the takes. W_PAYOUT: the next w_node has the allocator. */
 static uint32_t PAYN[NN], PAY_FLOOR[NN];
 static int PAY_BELOW[NN], PAY_CALLS[NN], W_PAYOUT;
-static void w_payout_script(int n, uint32_t index, uint8_t s[34])
+static int PAY_BAD_KEY;          /* payout_key: 1 gives none; 2 gives another index's */
+static secp256k1_context *w_ctx(void);
+static int w_payout_point(int n, uint32_t index, uint8_t key[33])
 {
     tr_sha256_t h;
+    secp256k1_pubkey pk;
+    uint8_t sk[32];
+    size_t len = 33;
     char l[48];
     snprintf(l, sizeof l, "payout node %d index %u", IDENT[n], (unsigned)index);
     tr_sha256_init(&h);
     tr_sha256_write(&h, (const uint8_t *)l, strlen(l));
-    tr_sha256_done(&h, s + 2);
-    s[0] = 0x51;
-    s[1] = 0x20;
+    tr_sha256_done(&h, sk);
+    if (!secp256k1_ec_pubkey_create(w_ctx(), &pk, sk)) return 0;
+    secp256k1_ec_pubkey_serialize(w_ctx(), key, &len, &pk, SECP256K1_EC_COMPRESSED);
+    key[0] = 0x02;                       /* the BIP 86 internal key, its even point */
+    return 1;
+}
+static void w_payout_script(int n, uint32_t index, uint8_t s[34])
+{
+    uint8_t key[33];
+    CHECK(w_payout_point(n, index, key) && gz_ch_bip86_script(w_ctx(), key, s) == GZ_CH_OK);
+}
+static int w_payout_key(void *ctx, uint32_t index, uint8_t key[33])
+{
+    return PAY_BAD_KEY == 1 ? 0 : w_payout_point(node_of(ctx), index + (PAY_BAD_KEY == 2), key);
 }
 static int w_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34])
 {
@@ -862,6 +878,7 @@ static void w_node(int n, int ident, gz_member_signing_t signing, uint32_t outco
     h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
     if (W_PAYOUT && ident != 0) {
         h->cfg.payout_take = w_payout_take;
+        h->cfg.payout_key = w_payout_key;
         h->cfg.payout_ctx = h;
     }
     h_new_node(h);
@@ -871,6 +888,11 @@ static void w_node(int n, int ident, gz_member_signing_t signing, uint32_t outco
  * secrets; its hand-offs still go to the stand-in (`outcome`), so only the key hook and the gate are the
  * engine's here. */
 static secp256k1_context *TCTX;
+static secp256k1_context *w_ctx(void)
+{
+    if (!TCTX) TCTX = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    return TCTX;
+}
 static void *TMEM[NN];          /* one engine memory per node, the scratch node included */
 /* The secret behind w_pub's key at (epoch, index), so that a key the engine derives is the one the lobby
  * saved (BD5); SECRET_SKEW[n]: another seed or passphrase than at the first ready (a different key). */
@@ -1158,6 +1180,7 @@ static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_
     h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
     if (W_PAYOUT && ident != 0) {   /* B9-2: a member with the engine readies in a design-2 lobby too */
         h->cfg.payout_take = w_payout_take;
+        h->cfg.payout_key = w_payout_key;
         h->cfg.payout_ctx = h;
     }
     if (RS_ON[n]) {
@@ -9992,6 +10015,7 @@ static void test_chan_commit0_hook(void)
 }
 
 #include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
+#include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -12851,6 +12875,11 @@ static void test_breach_duty_held(void)
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "opening")) {   /* the ctest hostile_channel_opening (HH-33) */
+        RUN_COUNTED(test_chan_opening);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     if (argc > 1 && !strcmp(argv[1], "terms")) {   /* the ctest hostile_channel_terms (HH-29) */
         RUN_COUNTED(test_chan_terms);
         CHECK(LG_ERRORS == 0);
@@ -12957,6 +12986,7 @@ int main(int argc, char **argv)
     test_chan_open_terms();
     test_chan_commit0_hook();
     RUN_COUNTED(test_chan_terms);
+    RUN_COUNTED(test_chan_opening);
     test_chan_open_reserved();
     test_unguarded_node();
     test_hostile(events, seed);
