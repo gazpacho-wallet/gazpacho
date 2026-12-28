@@ -1064,6 +1064,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_ready_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
   set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # B9b (docs/notes/d2-open.md 6): the first channels opened inside the creation round, O1 to O4, by separate programs
+  # with their real signers; a member killed in the middle; no funding until the host's design-2 recovery (M4).
+  add_test(NAME program_d2_open_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_open_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_open)
+  set_tests_properties(program_d2_open_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).

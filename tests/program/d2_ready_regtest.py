@@ -22,15 +22,20 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      and the lobby's terms (B9b, TH-3 of d2-open.md 7: chan-hold at=r3), and
      saving its channel_index reservation in the batch of its partial
      signatures; the
-     host holds every result back (release-held commit0, all three missing:
-     no opening yet, B9b) and the attempt fails at the step timeout. No
+     host holds every result back (release-held commit0, all three missing)
+     and opens each member's channel (B9b). These members set no fee ceiling,
+     and with none set no channel is opened for them (spec/local-api.md 13.1,
+     fail closed): each refuses its opening, spends no receive index on it and
+     retires its reservation (state 3), and the first refusal the host hears
+     (round_abort 131) fails the attempt for all, one member named. No
      member acks, the host saves no tier result, nothing is broadcast, and
-     the host's funded coin is still unspent on the chain (gettxout).
+     the host's funded coin is still unspent on the chain (gettxout). The
+     openings that succeed are program_d2_open_regtest's.
   2. A member stopped and started again on its folder takes no new index:
      it keeps its one payout_index record and readies with the same script,
-     and opens no payout wallet port nor its chain scan. Its signer holds
-     its reserved round's tree again at the start (TH-3: chan-hold
-     at=start), with no hold said missing.
+     and opens no payout wallet port nor its chain scan. Its reservation was
+     retired, so its signer holds no tree for it at the start (the hold of a
+     reservation in use at a start: program_d2_open_regtest).
   3. An INTERIM lobby (no term 40) of the same host and members: no member
      takes a payout index or opens a payout wallet port or its chain scan
      (revb9a M-1), no ready carries record 64 (parsed).
@@ -138,15 +143,21 @@ def run(exe, work, rt):
                 idx[n] = int(a.group(1))
         # B9-2 (T0 of docs/notes/d2-open.md 13): the design-2 round runs; every member checks and signs the
         # tree and its payouts and reserves its channel's index; the host holds every result back (no
-        # commitment 0: the openings are B9b's), and the attempt fails at the step timeout, nothing funded.
+        # commitment 0) and opens the channels; every member refuses its own (no fee ceiling), and the attempt fails.
         check(h.wait_for(r"sign-begin scope=%s .*members=3" % t.tag, timeout=120) is not None,
               "%s: the full lobby's design-2 round begins at the host" % name)
         held_line = h.wait_for(r"release-held commit0 scope=%s .* missing=(\d+)" % t.tag, timeout=180)
         check(held_line is not None and int(held_line.group(1)) == 0b1110,
               "%s: with every partial signature in, the host holds the results back: commit0 missing for "
               "participants 1, 2 and 3" % name)
-        failed = h.wait_for(r"sign-outcome scope=%s .* blamed=3" % t.tag, timeout=300)
-        check(failed is not None, "%s: the attempt fails at the step timeout, the three members blamed" % name)
+        failed = h.wait_for(r"sign-outcome scope=%s .* outcome=2 blamed=1\b" % t.tag, timeout=60)
+        check(failed is not None, "%s: a refused opening fails the attempt at once, one member named" % name)
+        for n, m in ms.items():
+            check(m.wait_for(r"chan-open-refused .*scope=%s\w* why=rate" % t.tag, timeout=30) is not None and
+                  m.wait_for(r"chan-index-retired .*scope=%s" % t.tag, timeout=30) is not None,
+                  "%s: %s, with no fee ceiling set, refuses its opening and retires its reservation" % (name, n))
+        check(h.wait_for(r"chan-index-retired c=3 ", timeout=30) is not None and not has(h, r"chan-open-stored"),
+              "%s: the host retires all three: none of that attempt's channels can exist" % name)
         for m in ms.values():
             m.wait_for(r"$^", timeout=3)   # a moment for any late line
         check(not has(h, r"sign-begin-refused") and not has(h, r"broadcast-queued"),
@@ -204,8 +215,10 @@ def run(exe, work, rt):
             bs = batches(w, n)
             exp = [i for i, b in enumerate(bs) for r in b if r[0] == REC_EXPOSURE]
             idx_b = [(i, fields(r[1])) for i, b in enumerate(bs) for r in b if r[0] == REC_CHAN_INDEX]
-            check(len(exp) >= 1 and len(idx_b) == 1 and idx_b[0][0] == exp[0],
+            check(len(exp) >= 1 and len(idx_b) >= 1 and idx_b[0][0] == exp[0],
                   "%s: %s saved its channel_index in the batch of its first partial signatures" % (name, n))
+            check(len(idx_b) == 2 and idx_b[1][1].get(18) == b"\x03" and idx_b[1][1].get(2) == idx_b[0][1].get(2),
+                  "%s: %s: then retired it (state 3)" % (name, n))
             if idx_b:
                 f = idx_b[0][1]
                 check(f.get(10) == t.scope and f.get(8) == b"\x02" and f.get(18) == b"\x01" and
@@ -233,12 +246,8 @@ def run(exe, work, rt):
         check(started(m1), "%s: m1 starts again on its folder" % name)
         check("m1" in idx and m1.wait_for(r"payout-floor-told next=%d\b" % (idx.get("m1", -2) + 1), timeout=30)
               is not None, "%s: m1's node tells the floor one past its payout index, its receive mark lost" % name)
-        # B9b, TH-3: at the start, the round holding m1's reservation (not ended by Dead) is held again by its
-        # signer, before any bind
-        check(m1.wait_for(r"chan-hold scope=%s\w* round=\w+ at=start\b" % t.tag, timeout=30) is not None,
-              "%s: m1's signer holds its reserved round's tree again at the start" % name)
         m1.wait_for(r"$^", timeout=8)
-        check(not has(m1, r"chan-hold-missing"), "%s: m1 says no hold missing" % name)
+        check(not has(m1, r"chan-hold"), "%s: m1's retired reservation needs no hold, and none is said missing" % name)
         check(not has(m1, r"payout-index-take") and not has(m1, r"payout-index scope="),
               "%s: m1 takes and saves no new index" % name)
         check(not has(m1, PAYOUT_PORT), "%s: m1 opens no payout wallet port and no chain scan for it" % name)
