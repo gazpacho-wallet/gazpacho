@@ -28,6 +28,7 @@ typedef struct srv {
   uint8_t last[GZ_HASH_LEN];
   uint64_t paced_total;
   bool spent; /* what it says of every output */
+  unsigned tips; /* questions about the tip */
 } srv;
 
 static uint64_t clock_at;
@@ -50,7 +51,7 @@ static gz_chain_result s_block_hash(void *ctx, uint32_t height, uint8_t out[GZ_H
 }
 static gz_chain_result s_tip(void *ctx, gz_chain_tip *out) {
   memset(out, 0, sizeof *out);
-  (void)ctx;
+  ((srv *)ctx)->tips++;
   return GZ_CHAIN_MALFORMED; /* no tip ever stands here */
 }
 static gz_chain_result s_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, gz_outspend *out) {
@@ -568,6 +569,22 @@ static void test_new_generation(test_state *T) {
   gz_chain_destroy(&p.multi);
 }
 
+/* The tip needs every server: it is read when a slow one is back, and not asked for in vain before. */
+static void test_tip_waits_for_slow(test_state *T) {
+  pair p;
+  pair_open(&p, false);
+  gz_watch *e = engine(&p);
+  p.b.ms = 14000;
+  (void)gz_multi_turn(&p.multi);
+  (void)ask(&p); /* it rests 7 s */
+  run_for(e, 6999);
+  CHECK(p.a.tips == 0 && p.b.tips == 0);
+  run_for(e, 2);
+  CHECK(p.a.tips == 1 && p.b.tips == 1);
+  gz_watch_free(e);
+  gz_chain_destroy(&p.multi);
+}
+
 static void test_worker(test_state *T) {
   static const uint8_t id[GZ_HASH_LEN] = {3};
   static gz_chainw_event ev;
@@ -703,6 +720,7 @@ int main(void) {
   RUN(test_broadcast_many);
   RUN(test_cut_passes_go_round);
   RUN(test_new_generation);
+  RUN(test_tip_waits_for_slow);
   RUN(test_worker);
   RUN(test_catches_up);
   RUN(test_hh27_one_bad_server);

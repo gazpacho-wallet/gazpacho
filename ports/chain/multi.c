@@ -41,7 +41,6 @@ typedef struct multi {
   bool ask_all;  /* gz_multi_ask_all: rests are passed over */
   bool ask_slow; /* gz_multi_ask_slow: those of a slow server are */
   rest rest[GZ_MULTI_MAX_SERVERS];
-  bool held[GZ_MULTI_MAX_SERVERS]; /* in this call: not asked, resting because it was slow */
 } multi;
 
 static uint64_t clock_ms(const multi *m) { return m->cfg.now_ms(m->cfg.clock_ctx); }
@@ -69,7 +68,6 @@ static bool hash_eq(const uint8_t *a, const uint8_t *b) { return memcmp(a, b, GZ
 
 static void begin(multi *m, gz_chain_call call) {
   memset(&m->report, 0, sizeof m->report);
-  memset(m->held, 0, sizeof m->held);
   m->report.call = call;
   m->report.server_count = m->n;
   m->report.operator_count = m->n_ops;
@@ -94,8 +92,7 @@ static bool ready(multi *m, size_t i) {
     /* it rests, or failed in this turn: not asked, and never waited for */
     m->report.answers[i].result = GZ_CHAIN_UNREACHABLE;
     m->report.skipped |= 1u << i;
-    m->held[i] = !m->rest[i].failed && m->rest[i].slow;
-    if (m->held[i]) m->report.slow |= 1u << i;
+    if (!m->rest[i].failed && m->rest[i].slow) m->report.slow |= 1u << i;
     return false;
   }
   if (m->net[i] == NET_RIGHT) return true;
@@ -129,11 +126,8 @@ static size_t operators_among(const multi *m, const bool *in) {
   return count;
 }
 
-/* Server i answered "unreachable" or "needs another source" (chain_multi.h).
- * One that rests because it was slow is there: it is never absent, so nobody
- * is believed alone because of it. */
+/* Server i answered "unreachable" or "needs another source" (chain_multi.h). */
 static bool absent(const multi *m, size_t i) {
-  if (m->held[i]) return false;
   gz_chain_result r = m->report.answers[i].result;
   return r == GZ_CHAIN_UNREACHABLE || r == GZ_CHAIN_NEEDS_OTHER_SOURCE;
 }
@@ -154,7 +148,8 @@ static bool quorum_met(multi *m, const bool *in, int claim) {
   uint32_t answered = 0, gone = 0;
   for (size_t i = 0; i < m->n; i++)
     if (in[i]) answered |= 1u << i;
-  /* one that rests because it is slow is there, and might contradict the others: they settle nothing without it */
+  /* one that rests because it is slow is there, never absent, and might contradict the others: they settle nothing
+   * without it, however many they are and whatever was accepted */
   if (m->report.slow != 0) return false;
   if (have >= m->cfg.quorum) {
     if (m->cfg.answered != NULL) m->cfg.answered(m->cfg.accept_ctx, answered);
