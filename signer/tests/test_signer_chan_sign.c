@@ -454,7 +454,7 @@ static void bind_c_once(gz_sg_role_t role)
             b.payout_len = 34;
         }
         CHECK(gz_sg_test_hold_standin(p->sg, &p->slot, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len,
-                                      &b.member) == GZ_SG_OK);
+                                      role == GZ_SG_ROLE_MEMBER ? W.member_K : NULL, &b.member) == GZ_SG_OK);
         if (role == GZ_SG_ROLE_MEMBER) b.member = 0;
         before = bound_channels(p->sg);
         b.c = CHW_C;
@@ -491,8 +491,8 @@ static void bind_c_once(gz_sg_role_t role)
         b.payout_script = payout2;
         b.payout_len = 34;
     }
-    CHECK(gz_sg_test_hold_standin(p->sg, &s2, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len, &b.member) ==
-          GZ_SG_OK);
+    CHECK(gz_sg_test_hold_standin(p->sg, &s2, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len,
+                                  role == GZ_SG_ROLE_MEMBER ? W.member_K : NULL, &b.member) == GZ_SG_OK);
     if (role == GZ_SG_ROLE_MEMBER) b.member = 0;
     before = bound_channels(p->sg);
     /* the first lobby's c: refused, nothing bound, nothing to sign with. Since B9-4 the channel-index
@@ -601,7 +601,7 @@ static void sim_ch_7(void)
     gz_ch_state_t st, st0;
     gz_sg_ch_bind_t last;
     gz_sg_ch_signed_t s1, s2;
-    uint8_t vn[66], vn2[66], sig[64], sig0[64], txid[32], zero[64];
+    uint8_t vn[66], vn2[66], sig[64], sig0[64], txid[32], zero[64], other0[32];
     chw_rnd_t before;
     memset(zero, 0, 64);
     fresh_world();
@@ -611,6 +611,10 @@ static void sim_ch_7(void)
     CHECK(member_commit(&st, 0, sig0, vn) == GZ_SG_OK);
     fresh(vn);
     st0 = st;
+    /* ... and the host's 0, as every member that completed its own has (its batch S5 holds both) */
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st0, 0, NULL, 0, vn, &s1) == GZ_SG_OK);
+    memcpy(other0, s1.txid, 32);
     points(&st, 1, 1);
     /* (a) n = 1 completed; the host re-sends it under a new signing nonce:
      * ignored, no partial signature produced */
@@ -650,7 +654,9 @@ static void sim_ch_7(void)
     last.own_completed = 0;
     last.own_state = &st0;
     last.own_sig = sig0;
-    last.other_signed = GZ_SG_CH_NONE;
+    last.other_signed = 0;
+    last.other_state = &st0;
+    memcpy(last.other_txid, other0, 32);
     CHECK(chw_bind_from(&W, &W.member, &last) == GZ_SG_OK);
     CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s2.psig, sig, txid) == GZ_SG_E_NONCE);
     W.member.rnd = before;   /* the generator replays */

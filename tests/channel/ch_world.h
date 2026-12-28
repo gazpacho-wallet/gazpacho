@@ -156,6 +156,27 @@ static inline int chw_path(chw_t *w, const uint8_t spk_kick[34], const uint8_t s
            gz_ch_tx_txid(&l, w->funding_txid) == GZ_CH_OK;
 }
 
+/* A new signer process for `p`: its memory lost, the random generator going on, the slot and the channel indexes
+ * recorded again; nothing bound yet. */
+static inline int chw_new_life(chw_t *w, chw_party_t *p)
+{
+    gz_sg_config_t c;
+    memset(&c, 0, sizeof c);
+    gz_signer_wipe(p->sg);
+    c.secp = w->ctx;
+    c.role = p->role;
+    c.network = GZW_NET_REGTEST;
+    c.max_feerate = 1000;
+    c.seed.seed = chw_seed_fn;
+    c.seed.ctx = &p->seed;
+    c.random.fill = chw_fill;
+    c.random.ctx = &p->rnd;
+    p->h = 0;
+    return gz_signer_init(p->sg, gz_signer_size(), &c) == GZ_SG_OK &&
+           gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) == GZ_SG_OK &&
+           gz_sg_ch_index(p->sg, &p->slot, CHW_C) == GZ_SG_OK && gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) == GZ_SG_OK;
+}
+
 /* `from`: the journal's part of the bind (the numbers, and A5's states, secrets and signature); the rest is set here */
 static inline gz_sg_err_t chw_bind_from(chw_t *w, chw_party_t *p, const gz_sg_ch_bind_t *from)
 {
@@ -176,7 +197,8 @@ static inline gz_sg_err_t chw_bind_from(chw_t *w, chw_party_t *p, const gz_sg_ch
     }
     /* the stand-in leaf's pair, held for TH-4 (no proposal names it; [MILESTONE-ONLY] MT-54) */
     gz_sg_test_balance(p->sg, w->cap, !w->shipped_opening);
-    if (gz_sg_test_hold_standin(p->sg, &p->slot, b.other_factory, w->kickoff, w->klen, w->leaf, w->llen, &b.member) !=
+    if (gz_sg_test_hold_standin(p->sg, &p->slot, b.other_factory, w->kickoff, w->klen, w->leaf, w->llen,
+                                p == &w->member ? w->member_K : NULL, &b.member) !=
         GZ_SG_OK)
         return GZ_SG_E_INTERNAL;
     if (p == &w->member) b.member = 0;
@@ -208,12 +230,6 @@ static inline int chw_init(chw_t *w, const secp256k1_context *ctx)
     if (gz_ch_funding_script(ctx, w->host.factory, w->member.factory, w->spk) != GZ_CH_OK) return 0;
     if (gz_ch_bip86_script(ctx, w->member.factory, w->payout) != GZ_CH_OK) return 0;
     if (!chw_path(w, w->spk, w->spk)) return 0;
-    if (chw_bind(w, &w->host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK ||
-        chw_bind(w, &w->member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK)
-        return 0;
-    if (gz_sg_ch_basepoints(w->host.sg, w->host.slot.scope, CHW_C, &w->host.bp) != GZ_SG_OK ||
-        gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C, &w->member.bp) != GZ_SG_OK)
-        return 0;
     /* the member's CH-16 receive key: only its public key matters here, so
      * another channel index's key of the member's seed stands in */
     {
@@ -221,6 +237,12 @@ static inline int chw_init(chw_t *w, const secp256k1_context *ctx)
         if (gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
         memcpy(w->member_K, other.delayed, 33);
     }
+    if (chw_bind(w, &w->host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK ||
+        chw_bind(w, &w->member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK)
+        return 0;
+    if (gz_sg_ch_basepoints(w->host.sg, w->host.slot.scope, CHW_C, &w->host.bp) != GZ_SG_OK ||
+        gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C, &w->member.bp) != GZ_SG_OK)
+        return 0;
     return 1;
 }
 

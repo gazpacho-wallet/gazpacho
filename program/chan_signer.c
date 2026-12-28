@@ -41,8 +41,10 @@ static int standin_keys(const secp256k1_context *secp, gz_signer_t *sg, const gz
  * the node hands the signer the round's proposal (SL2-B9 B9-5). */
 static int standin_bind(int host, gz_signer_t *sg, const gz_sg_slot_t *slot, gz_sg_ch_bind_t *b)
 {
+    gz_ch_basepoints_t k;
+    if (!host && gz_sg_ch_basepoints(sg, slot->scope, b->c + 100u, &k) != GZ_SG_OK) return -1;   /* standin_keys' K */
     if (gz_sg_test_hold_standin(sg, slot, b->other_factory, b->kickoff, b->kickoff_len, b->leaf, b->leaf_len,
-                                &b->member) != GZ_SG_OK)
+                                host ? NULL : k.delayed, &b->member) != GZ_SG_OK)
         return -1;
     if (!host) b->member = 0;
     gz_sg_test_balance(sg, UINT64_MAX, 1);   /* the test program's channels open funded (A5; test_pay_live) */

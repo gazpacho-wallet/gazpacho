@@ -30,11 +30,12 @@ static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin, uint64_t
     *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;
 }
 
-/* L5's part of a room: until a counting copy, UNPROTECTED_MAX less the member's own pending payments. */
+/* L5's part of a room: until a counting copy UNPROTECTED_MAX, and always the signer's cap, less the member's own
+ * pending payments. */
 static uint64_t l5_room(const gz_che_t *e, uint64_t room, uint64_t pout)
 {
-    uint64_t umax = gz_che_unprotected_max(e);
-    if (e->env.copy_any) return room;
+    uint64_t umax = gz_che_unprotected_max(e), cap = gz_che_balance_cap(e);
+    if (e->env.copy_any || cap < umax) umax = cap;
     umax = umax > pout ? umax - pout : 0;
     return room > umax ? umax : room;
 }

@@ -245,17 +245,17 @@ static inline int sp_world(chw_t *w, const secp256k1_context *ctx, const char *t
     if (gz_ch_funding_script(ctx, w->host.factory, w->member.factory, w->spk) != GZ_CH_OK) return 0;
     if (gz_ch_bip86_script(ctx, w->member.factory, w->payout) != GZ_CH_OK) return 0;
     if (!chw_path(w, w->spk, w->spk)) return 0;
+    {
+        gz_ch_basepoints_t other;
+        if (gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
+        memcpy(w->member_K, other.delayed, 33);
+    }
     if (chw_bind(w, &w->host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK ||
         chw_bind(w, &w->member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK)
         return 0;
     if (gz_sg_ch_basepoints(w->host.sg, w->host.slot.scope, CHW_C, &w->host.bp) != GZ_SG_OK ||
         gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C, &w->member.bp) != GZ_SG_OK)
         return 0;
-    {
-        gz_ch_basepoints_t other;
-        if (gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
-        memcpy(w->member_K, other.delayed, 33);
-    }
     return 1;
 }
 
@@ -298,6 +298,7 @@ static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_
     c->signer.drop_nonces = simp_drop;
     c->signer.penalties = simp_penalties;
     c->signer.claims = simp_claims;
+    c->balance_cap = w->cap;   /* the signers' (A5) */
     c->tree_rate = 100;
     c->host_stop_credit = SP_HSC;
     c->min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M);   /* L8b, the own route */

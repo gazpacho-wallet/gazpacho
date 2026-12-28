@@ -77,7 +77,8 @@ typedef enum {
     GZ_CHE_E_SIGNER,    /* the signer refused */
     GZ_CHE_E_FULL,      /* the update log is full */
     GZ_CHE_E_WAIT,      /* not yet: a condition that may still come (L9) */
-    GZ_CHE_E_FROZEN     /* the member's channel is frozen (CN-18, 13.2): the gate failed with a balance held */
+    GZ_CHE_E_FROZEN,    /* the member's channel is frozen (CN-18, 13.2): the gate failed with a balance held */
+    GZ_CHE_E_LIMIT      /* the signer refused at a limit (GZ_CHE_SIGNER_LIMIT): nothing signed, the channel goes on (7.4) */
 } gz_che_err_t;
 
 /* ---- the signer port (signer/: gazpacho/signer_channel.h) ---- */
@@ -101,6 +102,10 @@ typedef struct {
     uint8_t htlc_txid[GZ_CH_MAX_HTLC][32];
     uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];
 } gz_che_signed_t;
+
+/* sign_other's and complete's answer for a state above a limit the signer keeps (gz_sg_err_t's GZ_SG_E_LIMIT: CH-14
+ * or the member's balance cap): a refusal by 7.4, never a failure of the channel. */
+#define GZ_CHE_SIGNER_LIMIT 103
 
 typedef struct {
     void *ctx;
@@ -163,7 +168,7 @@ enum {
     GZ_CHE_WHY_IN_FLIGHT,     /* L4: max_htlc_value_in_flight */
     GZ_CHE_WHY_CAP,           /* L2: balance + pending incoming above channel_sat (CH-14) */
     GZ_CHE_WHY_RESERVE,       /* L2a: above channel_sat - host_reserve (CH-2, proposed) */
-    GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged */
+    GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged, or above balance_cap */
     GZ_CHE_WHY_BUDGET,        /* L6, L7: CH-25's one budget for unprotected value */
     GZ_CHE_WHY_EXPIRY,        /* L8 (failed back, never refused) */
     GZ_CHE_WHY_ENV            /* L8, L7 (b): the wallet has not set the chain environment yet (qr197 M1) */
@@ -350,6 +355,10 @@ typedef struct {
     uint64_t fee_ceiling;            /* the member's ceiling for update_fee (exit.md open point 18) */
     uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
     uint64_t host_reserve;           /* L2a: the member-imposed host reserve (7.2, CH-2; proposed), 0 none */
+    /* The most the member's own signer lets it hold on this channel, sat (signer-process.md 5.11 C3), its pending
+     * payments with it; 0: UNPROTECTED_MAX, the shipped signer's. The member refuses a payment above it (L5, 7.4)
+     * whatever copy there is, and the host's gz_che_add offers none (gz_che_offer_fits). */
+    uint64_t balance_cap;
     uint32_t min_expiry_delta;       /* L8: (n + 1)·A + (B - 1) + M (exit.md 4.4) */
     /* L8a (I-2, fix round 1; payment.md section 0): the acceptance floor,
      * (n + 1)·A + (B - 1) + M_host + A, so the member's last commit or
@@ -576,6 +585,14 @@ int gz_che_record_complete(const uint64_t *entries, size_t count, uint64_t guard
 void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env);
 /* UNPROTECTED_MAX: 1% of channel_sat, at most 10,000 sat (exit.md 4.6). */
 uint64_t gz_che_unprotected_max(const gz_che_t *e);
+/* The configuration's balance_cap (UNPROTECTED_MAX where it is 0), at most channel_sat (CH-14). */
+uint64_t gz_che_balance_cap(const gz_che_t *e);
+/* L5 at the host, which gz_che_add asks before it offers a payment of
+ * `amount` sat (GZ_CHE_E_REFUSED; payment.md PM-10 step 8): 1 when no commitment still to be signed would hold more
+ * than the cap for the member. A payment the member failed back counts until
+ * its removal is committed on both sides, so a payment that fits here is
+ * within the member's own L5 whatever is on its way (channel.md 7.3, 7.4). */
+int gz_che_offer_fits(const gz_che_t *e, uint64_t amount);
 /* Whether the member must fail payment `id` back (7.4: L8, L1, L7). */
 int gz_che_must_fail_back(const gz_che_t *e, uint64_t id);
 /* The host's: payment `id` was refused after the host signed a member

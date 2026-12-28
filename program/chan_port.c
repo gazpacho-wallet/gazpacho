@@ -191,6 +191,8 @@ static int slot_held(const gzp_chan_t *ch, const uint8_t scope[32])
 
 /* ---- the engine's signer port, per binding ---- */
 
+_Static_assert(GZ_CHE_SIGNER_LIMIT == GZ_SG_E_LIMIT, "the engine knows the signer's limit by its number");
+
 static int s_vnonce(void *c, uint64_t n, uint8_t pub[66])
 {
     gzp_chan_bnd_t *b = c;

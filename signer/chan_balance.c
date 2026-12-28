@@ -66,11 +66,13 @@ static void only_in(const gz_ch_state_t *a, const gz_ch_state_t *b, uint8_t only
 
 /* What the member's money and its keys rest on, the same in every state of a
  * channel (channel.md 3.1, CH-16: "the same script in every state"): both
- * sides' basepoints, the member's receive key K, the delays. */
+ * sides' basepoints, the member's receive key K, the delays, and the rate
+ * that says which payments are trimmed (4.6, 10.3a). */
 static int fixed_same(const gz_ch_state_t *a, const gz_ch_state_t *b)
 {
     return memcmp(&a->host, &b->host, sizeof a->host) == 0 && memcmp(&a->member, &b->member, sizeof a->member) == 0 &&
-           memcmp(a->member_K, b->member_K, 33) == 0 && a->W == b->W && a->W_host == b->W_host;
+           memcmp(a->member_K, b->member_K, 33) == 0 && a->W == b->W && a->W_host == b->W_host &&
+           a->penalty_rate == b->penalty_rate;
 }
 
 /* The balance `st` must show, from `base`. A payment the member offered is
@@ -126,15 +128,29 @@ static uint64_t unprotected_max(uint64_t capacity)
     return one < 10000 ? one : 10000;
 }
 
-/* CH-14 and the balance cap (C3): what the member holds or may come to hold
- * in `st`, its balance and every pending payment of either side (a payment
- * it offered comes back if it fails), within the capacity and the cap. */
-static int within_cap(const gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_state_t *st)
+/* What the member holds or may come to hold in `st` (state_sane's: no overflow). */
+static uint64_t member_sum(const gz_ch_state_t *st)
 {
-    uint64_t sum = st->member_balance, cap = sg->balance_cap ? sg->balance_cap : unprotected_max(ch->capacity);
+    uint64_t sum = st->member_balance;
     uint32_t i;
     for (i = 0; i < st->n_htlcs; i++) sum += st->htlcs[i].amount;
-    return sum <= ch->capacity && sum <= cap;
+    return sum;
+}
+
+/* CH-14 and the balance cap (C3): what the member holds or may come to hold
+ * in `st`, its balance and every pending payment of either side (a payment
+ * it offered comes back if it fails), within the capacity and the cap. The
+ * cap bounds what the member can lose, so it is its own signer's alone, on
+ * both commitments; the host's signer holds CH-14. A host's refusal of a
+ * commitment the member may rightly sign would strand the channel (7.4). A
+ * sum above the cap that is not above `last`'s (NULL: none) is signed: a
+ * channel that stands above its cap must still be able to go down. */
+static int within_cap(const gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_state_t *st, const gz_ch_state_t *last)
+{
+    uint64_t sum = member_sum(st), cap = sg->balance_cap ? sg->balance_cap : unprotected_max(ch->capacity);
+    if (sum > ch->capacity) return 0;
+    if (sg->cfg.role == GZ_SG_ROLE_HOST || sum <= cap) return 1;
+    return last && sum <= member_sum(last);   /* RULE-SG:BALANCE_CAP_DOWN */
 }
 
 gz_sg_err_t sg_bal_next(const gz_signer_t *sg, const sg_ch_t *ch, int own, const gz_ch_state_t *st,
@@ -155,7 +171,7 @@ gz_sg_err_t sg_bal_next(const gz_signer_t *sg, const sg_ch_t *ch, int own, const
     } else if (!derived(sg, last, st, paid, n_paid, 0)) {
         return GZ_SG_E_KIND;   /* RULE-SG:BALANCE_DERIVED (P-5) */
     }
-    if (!within_cap(sg, ch, st)) return GZ_SG_E_LIMIT;   /* RULE-SG:BALANCE_CAP (CH-14, C3) */
+    if (!within_cap(sg, ch, st, have ? last : NULL)) return GZ_SG_E_LIMIT;   /* RULE-SG:BALANCE_CAP (CH-14, C3) */
     return GZ_SG_OK;
 }
 
@@ -200,6 +216,98 @@ static int commitment_is(gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_state_t
     return ok;
 }
 
+static void put_be(gz_sign_sha256_t *h, uint64_t v)
+{
+    uint8_t b[8];
+    int i;
+    for (i = 7; i >= 0; i--) {
+        b[i] = (uint8_t)v;
+        v >>= 8;
+    }
+    gz_sign_sha256_write(h, b, sizeof b);
+}
+
+/* A digest of all of `st` that the member's money rests on: the balance, every payment (a trimmed one too, which the
+ * txid does not show), the keys, the points, the delays and the rates. The leaf form and D are the signer's own and
+ * are checked at every signature. */
+static void state_id(const gz_ch_state_t *st, uint8_t id[32])
+{
+    gz_sign_sha256_t h;
+    uint32_t i;
+    gz_sign_tagged_init(&h, "gazpacho/signer-channel-state");
+    gz_sign_sha256_write(&h, st->funding_txid, 32);
+    put_be(&h, st->funding_vout);
+    put_be(&h, st->funding_amount);
+    put_be(&h, st->payout_reserve);
+    put_be(&h, st->W);
+    put_be(&h, st->W_host);
+    gz_sign_sha256_write(&h, (const uint8_t *)&st->host, sizeof st->host);   /* arrays of bytes: no padding */
+    gz_sign_sha256_write(&h, (const uint8_t *)&st->member, sizeof st->member);
+    gz_sign_sha256_write(&h, st->member_K, 33);
+    gz_sign_sha256_write(&h, st->pcp_host, 33);
+    gz_sign_sha256_write(&h, st->pcp_member, 33);
+    put_be(&h, st->member_balance);
+    put_be(&h, st->commit_feerate);
+    put_be(&h, st->penalty_rate);
+    put_be(&h, st->n_htlcs);
+    for (i = 0; i < st->n_htlcs && i < GZ_CH_MAX_HTLC; i++) {
+        put_be(&h, st->htlcs[i].amount);
+        put_be(&h, st->htlcs[i].cltv_expiry);
+        put_be(&h, st->htlcs[i].offered_by_host != 0);
+        gz_sign_sha256_write(&h, st->htlcs[i].payment_hash, 32);
+    }
+    gz_sign_sha256_done(&h, id);
+}
+
+/* Within one life the signer's own memory says where a channel stands, not the program's journal: an unbind or a
+ * slot drop forgets the channel, never its numbers and the digests of its last states. */
+gz_sg_err_t sg_life_find(const gz_signer_t *sg, sg_ch_t *t)
+{
+    uint32_t i, room = SG_LIFE_MAX;
+    uint8_t id[32];
+    for (i = 0; i < SG_LIFE_MAX; i++) {
+        const sg_ch_life_t *l = &sg->ch_life[i];
+        if (!l->used) {
+            if (room == SG_LIFE_MAX) room = i;
+            continue;
+        }
+        if (memcmp(l->funding_txid, t->funding_txid, 32) != 0 || l->funding_vout != t->funding_vout) continue;
+        if (l->own_done != t->own_done || l->other_n != t->other_n) return GZ_SG_E_NUMBER;
+        if (l->own_done != GZ_SG_CH_NONE) {
+            state_id(&t->own_st, id);
+            if (memcmp(id, l->own_id, 32) != 0) return GZ_SG_E_KIND;
+        }
+        if (l->other_n != GZ_SG_CH_NONE) {
+            state_id(&t->other_st, id);
+            if (memcmp(id, l->other_id, 32) != 0) return GZ_SG_E_KIND;
+        }
+        if (t->have_prev) {   /* another n - 1 than the one kept: not kept, as in sg_bal_bind */
+            state_id(&t->prev_st, id);
+            t->have_prev = l->have_prev && memcmp(id, l->prev_id, 32) == 0;
+        }
+        t->life = i;
+        return GZ_SG_OK;
+    }
+    t->life = room;
+    return room < SG_LIFE_MAX ? GZ_SG_OK : GZ_SG_E_SLOT;   /* RULE-SG:BALANCE_LIFE_FULL */
+}
+
+void sg_life_keep(gz_signer_t *sg, const sg_ch_t *ch)
+{
+    sg_ch_life_t *l = &sg->ch_life[ch->life];
+    if (!GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE)) return;
+    memset(l, 0, sizeof *l);
+    l->used = 1;
+    memcpy(l->funding_txid, ch->funding_txid, 32);
+    l->funding_vout = ch->funding_vout;
+    l->own_done = ch->own_done;
+    l->other_n = ch->other_n;
+    l->have_prev = ch->have_prev;
+    if (l->own_done != GZ_SG_CH_NONE) state_id(&ch->own_st, l->own_id);
+    if (l->other_n != GZ_SG_CH_NONE) state_id(&ch->other_st, l->other_id);
+    if (l->have_prev) state_id(&ch->prev_st, l->prev_id);
+}
+
 gz_sg_err_t sg_bal_bind(gz_signer_t *sg, sg_ch_t *ch, const gz_sg_ch_bind_t *b)
 {
     int host = sg->cfg.role == GZ_SG_ROLE_HOST;
@@ -226,7 +334,9 @@ gz_sg_err_t sg_bal_bind(gz_signer_t *sg, sg_ch_t *ch, const gz_sg_ch_bind_t *b)
         }
         ch->own_st = *b->own_state;
     }
-    if (!other) return GZ_SG_OK;
+    /* RULE-SG:BALANCE_BOTH: a member saves its commitment 0 and its signature of the host's in one batch, and a host
+     * signs before it completes: a completed commitment with nothing signed is a journal with a part left out */
+    if (!other) return own ? GZ_SG_E_KIND : GZ_SG_OK;
     /* RULE-SG:BALANCE_ACROSS: the other side's, which nothing the program holds proves, only as it follows from
      * the proved one; with none proved, only commitment 0 as it opens */
     if (!commitment_is(sg, ch, b->other_state, theirs, ch->other_txid, NULL)) return GZ_SG_E_KIND;

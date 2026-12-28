@@ -186,6 +186,9 @@ bound:
         if (reserve >= t.amount) return GZ_SG_E_HOLD;
         t.capacity = t.amount - reserve;
     }
+    /* CH-16: the member's receive key K is its payout script's, which this signer derived for the hold: no other
+     * state is signed (ch_state_ok), from commitment 0 on. RULE-SG:CH_K */
+    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !sg_hold_payout(sg, slot->scope, t.k_spk)) return GZ_SG_E_HOLD;
     e = sg_bal_bind(sg, &t, b);
     if (e != GZ_SG_OK) return e;
     /* one channel per funding outpoint: in a solo tree two members' channels share a transaction */
@@ -196,8 +199,13 @@ bound:
         if (!sg->chans[i].used && !free_ch) free_ch = &sg->chans[i];
     }
     if (!free_ch) return GZ_SG_E_SLOT;
+    if (GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE)) {   /* RULE-SG:BALANCE_LIFE */
+        e = sg_life_find(sg, &t);
+        if (e != GZ_SG_OK) return e;
+    }
     t.used = 1;
     *free_ch = t;
+    sg_life_keep(sg, free_ch);
     *handle = (gz_sg_ch_t)(free_ch - sg->chans) + 1u;
     if (funding_txid) memcpy(funding_txid, t.funding_txid, 32);
     if (amount) *amount = t.amount;
@@ -207,15 +215,19 @@ bound:
 void gz_sg_ch_unbind(gz_signer_t *sg, gz_sg_ch_t handle)
 {
     sg_ch_t *ch = ch_get(sg, handle);
-    if (ch) gzw_wipe(ch, sizeof *ch);
+    if (!ch) return;
+    sg_life_keep(sg, ch);
+    gzw_wipe(ch, sizeof *ch);
 }
 
 void sg_ch_forget(gz_signer_t *sg, const uint8_t scope[32])
 {
     size_t i;
     for (i = 0; i < GZ_SG_CH_MAX; i++)
-        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0)
+        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0) {
+            sg_life_keep(sg, &sg->chans[i]);
             gzw_wipe(&sg->chans[i], sizeof sg->chans[i]);
+        }
 }
 
 gz_sg_err_t gz_sg_ch_drop_nonces(gz_signer_t *sg, gz_sg_ch_t handle)
@@ -302,7 +314,8 @@ gz_sg_err_t gz_sg_ch_vnonce(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint
 }
 
 /* The checks both signing operations share: CH-1's outpoint, CN-1b's leaf
- * form, and this signer's own basepoints in the state (B2). */
+ * form, this signer's own basepoints in the state (B2), and, whoever built
+ * it, the profile's penalty rate and the member's own receive key (A5). */
 static gz_sg_err_t ch_state_ok(gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_state_t *st)
 {
     gz_ch_basepoints_t bp;
@@ -324,6 +337,16 @@ static gz_sg_err_t ch_state_ok(gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_s
         memcmp(mine->htlc, bp.htlc, 33) != 0 || memcmp(mine->anchor, bp.anchor, 33) != 0 ||
         (sg->cfg.role == GZ_SG_ROLE_HOST && memcmp(mine->payment, bp.payment, 33) != 0))
         return GZ_SG_E_KIND;
+    if (!GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE)) return GZ_SG_OK;
+    /* 10.3a: the rate decides which payments are trimmed to the miner's fee, and no penalty is built at another.
+     * RULE-SG:PENALTY_RATE */
+    if (st->penalty_rate != GZ_CH_PROTECT_RATE) return GZ_SG_E_KIND;
+    /* CH-16: the member's output on the host's commitment pays its own wallet. RULE-SG:CH_K */
+    if (sg->cfg.role == GZ_SG_ROLE_MEMBER) {
+        uint8_t spk[34];
+        if (gz_ch_bip86_script(sg->cfg.secp, st->member_K, spk) != GZ_CH_OK || memcmp(spk, ch->k_spk, 34) != 0)
+            return GZ_SG_E_KIND;
+    }
     return GZ_SG_OK;
 }
 

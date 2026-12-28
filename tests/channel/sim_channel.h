@@ -223,6 +223,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     nd->cfg.signer.drop_nonces = simp_drop;
     nd->cfg.signer.penalties = simp_penalties;
     nd->cfg.signer.claims = simp_claims;
+    nd->cfg.balance_cap = s->w.cap;   /* the signers' (A5) */
     nd->cfg.tree_rate = 100;   /* R: 0.1 sat/vB */
     nd->cfg.host_stop_credit = 1000000;   /* L8: far off; the tip stays 0 */
     nd->cfg.min_expiry_delta = 40;
@@ -428,21 +429,7 @@ static inline int sim_restart(sim_t *s, sim_node_t *nd)
 {
     chw_party_t *p = nd->party;
     const gz_che_persist_t *last = sim_last(nd);
-    gz_sg_config_t c;
-    memset(&c, 0, sizeof c);
-    gz_signer_wipe(p->sg);
-    c.secp = s->w.ctx;
-    c.role = p->role;
-    c.network = GZW_NET_REGTEST;
-    c.max_feerate = 1000;
-    c.seed.seed = chw_seed_fn;
-    c.seed.ctx = &p->seed;
-    c.random.fill = chw_fill;
-    c.random.ctx = &p->rnd;
-    if (gz_signer_init(p->sg, gz_signer_size(), &c) != GZ_SG_OK ||
-        gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) != GZ_SG_OK ||
-        gz_sg_ch_index(p->sg, &p->slot, CHW_C) != GZ_SG_OK || gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) != GZ_SG_OK)
-        return 0;   /* B9-4: c recorded again at the start */
+    if (!chw_new_life(&s->w, p)) return 0;   /* B9-4: c recorded again at the start */
     s->w.incarnation++;
     if (sim_bind(&s->w, p, last) != GZ_SG_OK)
         return 0;
