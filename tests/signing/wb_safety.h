@@ -335,18 +335,20 @@ static void test_sf_a_deadline_gives_up_only_unfunded(void)
         h.p[1].e->cfg.funding_deadline_blocks = blocks;
         sf_tip(&h, 900001);
         CHECK(h_find(&h, 1, id) && h_find(&h, 1, id)->state == want);
-        /* a later epoch: the round is no longer held, only its exposure entry is */
-        h.builder.epoch[1]++;
-        CHECK(h_restart(&h, 1) == GZ_OK && !h_find(&h, 1, id));
-        gz_sign_exposed_t *x = exposed_of(h.p[1].e, id);
-        CHECK(x && x->state == want);
-        if (x) x->ack_tip = 1000;                                   /* as keep_exposed_state leaves a round pushed out */
-        h.p[1].e->cfg.funding_deadline_blocks = blocks;
+        /* its scope dropped: the round is no longer held, only its exposure entry is, with the tip it acked at */
+        uint8_t scope[32] = {0};
+        const gz_sign_exposed_t *x;
+        if (h_find(&h, 1, id)) memcpy(scope, h_find(&h, 1, id)->def.outer_digest, 32);
+        gz_sign_drop_scope(h.p[1].e, scope);
+        x = exposed_of(h.p[1].e, id);
+        CHECK(!h_find(&h, 1, id) && x && x->state == want && x->ack_tip == 1000);
         sf_tip(&h, 900002);
         x = exposed_of(h.p[1].e, id);
         CHECK(x && x->state == want);                              /* Kills core/signing/signing.c:3503 \|\|->&& */
         CHECK(sf_ended(&h, id, GZ_SIGN_END_ABANDONED) == 0);
-        CHECK(h_restart(&h, 1) == GZ_OK && exposed_of(h.p[1].e, id) && exposed_of(h.p[1].e, id)->state == want);
+        /* started again under a later epoch: still not held, and still what it was */
+        h.builder.epoch[1]++;
+        CHECK(h_restart(&h, 1) == GZ_OK && !h_find(&h, 1, id) && exposed_of(h.p[1].e, id) && exposed_of(h.p[1].e, id)->state == want);
         h.builder.epoch[1]--;
         h_free(&h);
     }
