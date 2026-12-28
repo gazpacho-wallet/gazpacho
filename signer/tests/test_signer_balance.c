@@ -245,10 +245,26 @@ static void payments(void)
     CHECK(all(&bad, n, two, 1, GZ_SG_E_KIND));   /* one entry proves one payment */
     bad.member_balance = 5700;
     CHECK(all(&bad, n++, two, 1, GZ_SG_OK));
+    /* two alike again, one paid while the other stays. Kills sg-a5-same-once */
+    base = bad;
+    st = base;
+    pay(&st, 700, 1, 0x35, &two[0]);
+    pay(&st, 700, 1, 0x35, &two[1]);
+    points(&st, n);
+    CHECK(all(&st, n++, NULL, 0, GZ_SG_OK));
+    st.n_htlcs = 1;
+    points(&st, n);
+    CHECK(all(&st, n, two, 1, GZ_SG_E_KIND));   /* gone with its secret, not credited */
+    st.member_balance += 700;
+    CHECK(all(&st, n++, two, 1, GZ_SG_OK));
+    st.n_htlcs = 0;
+    points(&st, n);
+    CHECK(all(&st, n++, NULL, 0, GZ_SG_OK));    /* the other failed: no credit */
+    bad = st;
     /* a payment changed in place is one gone and one new: the member's own, its amount cut */
     st = bad;
     pay(&st, 900, 0, 0x34, &mine);
-    st.member_balance = 4800;
+    st.member_balance = 5500;
     points(&st, n);
     CHECK(all(&st, n++, NULL, 0, GZ_SG_OK));
     points(&st, n);
@@ -262,6 +278,16 @@ static void payments(void)
     memset(many, 0, sizeof many);
     CHECK(all(&st, n, many, GZ_CH_MAX_HTLC + 1, GZ_SG_E_ARG));
     CHECK(all(&st, n, NULL, 1, GZ_SG_E_ARG));
+    /* a state no builder takes, refused before it is read. Kills sg-a5-sane */
+    bad = st;
+    bad.n_htlcs = GZ_CH_MAX_HTLC + 1;
+    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_ARG));
+    bad = st;
+    bad.member_balance = UINT64_MAX;
+    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_ARG));
+    bad = st;
+    bad.htlcs[0].amount = 0;
+    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_ARG));
     CHECK(all(&st, n, many, GZ_CH_MAX_HTLC, GZ_SG_OK));
 }
 
@@ -441,7 +467,13 @@ static void replay(void)
         x = j;
         x.own.member_balance = 4000;
         x.b.own_state = &x.own;
-        CHECK(rebind(p, &x) == GZ_SG_E_KIND && p->h == 0);   /* Kills sg-a5-bind-sig */
+        CHECK(rebind(p, &x) == GZ_SG_E_KIND && p->h == 0);
+        /* ... and in both states, which then agree: only the signature tells. Kills sg-a5-bind-sig */
+        x.other.member_balance = 4000;
+        x.b.other_state = &x.other;
+        CHECK(gz_ch_build_commitment(ctx, &x.other, theirs, &cm) == GZ_CH_OK);
+        memcpy(x.b.other_txid, cm.txid, 32);
+        CHECK(rebind(p, &x) == GZ_SG_E_KIND && p->h == 0);
         /* an older own state under the latest number, with its own true signature */
         x = j;
         x.b.own_state = &st[1];
@@ -455,7 +487,12 @@ static void replay(void)
         x = j;
         x.other.member_balance = 0;
         x.b.other_state = &x.other;
-        CHECK(rebind(p, &x) == GZ_SG_E_KIND);   /* not the commitment the number names; Kills sg-a5-bind-txid */
+        CHECK(rebind(p, &x) == GZ_SG_E_KIND);   /* not the commitment the number names */
+        x.other.member_balance = 5000;
+        x.other.commit_feerate += 900;   /* the same balance, another commitment. Kills sg-a5-bind-txid */
+        CHECK(rebind(p, &x) == GZ_SG_E_KIND);
+        x.other.commit_feerate -= 900;
+        x.other.member_balance = 0;
         CHECK(gz_ch_build_commitment(ctx, &x.other, theirs, &cm) == GZ_CH_OK);
         memcpy(x.b.other_txid, cm.txid, 32);
         CHECK(rebind(p, &x) == GZ_SG_E_KIND);   /* Kills sg-a5-bind-across */
@@ -638,9 +675,12 @@ static void rollback(void)
         if (restarted) {
             jrn_t x = j;
             /* another n - 1 than the one signed: not kept, and nothing is rolled back */
-            x.prev.member_balance = 0;
+            x.prev.commit_feerate += 900;
             x.b.prev_state = &x.prev;
             CHECK(rebind(&W.host, &x) == GZ_SG_OK && !chan(&W.host)->have_prev);   /* Kills sg-a5-prev-txid */
+            x.prev.commit_feerate -= 900;
+            x.prev.member_balance = 0;
+            CHECK(rebind(&W.host, &x) == GZ_SG_OK && !chan(&W.host)->have_prev);
             CHECK(gz_sg_ch_rollback(W.host.sg, W.host.h, n, was) == GZ_SG_E_NUMBER);
             /* ... with its txid too: it does not follow */
             {
@@ -811,6 +851,34 @@ static void kill_often(void)
     }
 }
 
+/* Two payments of one hash and amount, one fulfilled and the other failed a
+ * commitment later, while the first is still in the log: the engine names
+ * only what goes with each commitment, and both signers follow. */
+static void twins(void)
+{
+    uint8_t pre[32], h[32];
+    CHECK(sim_init(&S, ctx, 1, 1));
+    shipped(&S.w);
+    S.member.e->env.copy_any = 0;
+    CHECK(sim_open(&S));
+    memset(pre, 9, 32);
+    gz_ch_sha256(pre, 32, h);
+    CHECK(sim_call_add(&S, &S.host, 4000, h, 700) == 0 && sim_call_add(&S, &S.host, 4000, h, 700) == 0);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == 0 && sim_call_commit(&S, &S.member) == 0);
+    while (S.host.in.head != S.host.in.tail) CHECK(sim_deliver(&S, &S.host) == 0);
+    while (S.member.in.head != S.member.in.tail && S.member.e->p.waiting_revoke) CHECK(sim_deliver(&S, &S.member) == 0);
+    CHECK(S.member.e->p.n_upd >= 3);   /* the fulfil is still there */
+    CHECK(sim_call_fail(&S, &S.member, 1) == 0);
+    CHECK(sim_call_commit(&S, &S.member) == 0);   /* Kills sg-a5-paid-all */
+    CHECK(sim_sync(&S) == 0);
+    held(&S.host);
+    held(&S.member);
+    CHECK(chan(&S.w.member)->own_st.member_balance == 4000 && chan(&S.w.host)->own_st.member_balance == 4000 &&
+          chan(&S.w.member)->own_st.n_htlcs == 0);
+    sim_free(&S);
+}
+
 /* An engine whose own balance is wrong (a hacked program): nothing is signed
  * on it, and the channel stops at the last true one. HH-27a on the engine. */
 static void hacked_engine(void)
@@ -897,6 +965,7 @@ int main(int argc, char **argv)
             between();
             opening_bind();
             rollback();
+            twins();
             kill_often();
         }
     } else {

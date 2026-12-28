@@ -272,8 +272,6 @@ def main(argv):
     signer_tests += [[os.path.join(build, "signer", "test_signer_chan_sign")],
                      # rule 35 (CE-1) off with the channel's sources compiled in: RULE-SG:CLAIM_DELAY_TX alone
                      [os.path.join(build, "signer", "test_signer_chan_sign_off35")],
-                     # the member's balance (signer-process.md P-5, S1-A A5): SP-14, the cap, the bind, the two engines
-                     [os.path.join(build, "signer", "test_signer_balance")],
                      [os.path.join(build, "signer", "test_signer_hold")],
                      # solo-3: the solo tree's hold (GZ_SG_SOLO_HOLD), RS-6
                      [os.path.join(build, "signer", "test_signer_hold_solo")],
@@ -289,7 +287,10 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_ax_drop2")],
                      # fix round 1 of #382: without AX-17 (the host's HTLC second stages) and AX-9 (the distribution)
                      [os.path.join(build, "signer", "test_signer_ax_drop17")],
-                     [os.path.join(build, "signer", "test_signer_round_ax_drop9")]]
+                     [os.path.join(build, "signer", "test_signer_round_ax_drop9")],
+                     # the member's balance (signer-process.md P-5, S1-A A5): SP-14, the cap, the bind, the two engines;
+                     # last, so that only a mutant no other test kills waits for it
+                     [os.path.join(build, "signer", "test_signer_balance")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
                "test_signer_chan_sign_off35", "--target",
