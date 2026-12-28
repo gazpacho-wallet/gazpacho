@@ -1,0 +1,58 @@
+/* A channel's terms and dates, from its factory (SL2-B9 B9c, B0-8; docs/notes/d2-open.md 8). Built on tentative
+ * owner decisions (2026-12-07). SAFE lane.
+ *
+ * Every term that decides who can spend what and when has one source: the round the wallet signed (the saved,
+ * host-signed proposal and the lobby's host-signed terms), the tree rebuilt from them, and the channel's place in
+ * it. None is taken from an opening message, a software default or the clock. What the factory does not sign (the
+ * delays W, W_host and D, and exit.md 4.3's A, B, M and M_host) is the protocol's constant when the channel opens,
+ * and is saved with the rest, so that a later build with other constants never re-times an open channel. */
+#ifndef GZ_NODE_CHANTERMS_H
+#define GZ_NODE_CHANTERMS_H
+
+#include "gazpacho/tree.h"
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    uint8_t factory;                /* 1: a factory's; 0: a test build's stand-in, or none (n == 0) */
+    /* what is saved (channel_open field 32) */
+    uint8_t d, D;                   /* the member's leaf depth, and the factory's deepest leaf's */
+    uint8_t path_seq1;              /* every transaction of the member's path has nSequence 1 (C8, PM-2) */
+    uint32_t end_height;            /* E */
+    uint32_t rate;                  /* R (term 32), sat/kvB: the tree's rate and commitment 0's */
+    uint64_t capacity;              /* chan_amt: channel_sat + P(R), the held leaf's output 0 */
+    uint16_t W, W_host, claim_delay;
+    uint8_t A, B, M, M_host;
+    /* worked out from the above alone (gz_ct_finish) */
+    uint32_t n;                     /* d + 3 */
+    uint64_t payout_reserve;        /* P(R) */
+    uint32_t min_expiry_delta, accept_delta;   /* L8b and L8a at the member's own depth */
+    uint32_t fwd_delta;             /* H18's largest: the deepest leaf's */
+    uint32_t force_by, stop_credit; /* exit.md 4.4, the host's dates for this member */
+    uint32_t stop_bound;            /* SD-1: E - (B - 1) - n A - M - PAY_STOP */
+} gz_ct_t;
+
+#define GZ_CT_PAY_STOP 6u           /* exit.md 4.3's PAY_STOP, signet */
+#define GZ_CT_DELAY 144u            /* W and W_host, signet (CH-15, CN-OP-6) */
+#define GZ_CT_HEIGHTS 500000000u   /* a lock time from here on is a time, not a height */
+#define GZ_CT_RECORD 32u            /* field 32's length */
+
+/* The protocol's constants, into a cleared *t. */
+void gz_ct_constants(gz_ct_t *t);
+/* Check the saved part and work out the rest: 1, or 0 (nothing to rely on) if a value is out of its bounds or a
+ * date would wrap. */
+int gz_ct_finish(gz_ct_t *t);
+/* The terms of member `m` (from 0) of the tree `t`, rebuilt from proposal `p` whose parameters are `prm`; t's
+ * constants are out's own (gz_ct_constants, or a saved channel's). NULL, or why the tree gives none. *leaf: the
+ * member's leaf transaction, *kick the transaction it spends (node indexes). */
+const char *gz_ct_of_tree(const gz_tree_t *t, const gz_tree_proposal_t *p, const gz_tree_params_t *prm, uint32_t m,
+                          gz_ct_t *out, int *leaf, int *kick);
+/* The first height at which this side takes nothing new: the host's host_stop_credit; the member's the earlier of
+ * it and its own bound (SD-1's clamp). */
+uint32_t gz_ct_stop(const gz_ct_t *t, int member);
+void gz_ct_encode(const gz_ct_t *t, uint8_t b[GZ_CT_RECORD]);
+int gz_ct_decode(const uint8_t *b, size_t len, gz_ct_t *t);   /* 1, finished; 0 */
+/* 1 if both say the same of the factory (every saved term but the constants, which are the channel's own). */
+int gz_ct_same_factory(const gz_ct_t *a, const gz_ct_t *b);
+
+#endif

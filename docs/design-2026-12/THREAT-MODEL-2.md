@@ -8,6 +8,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2026-12-28** (SL2-B9 B9c): new case HH-29, a host that shifts a date, shortens a delay, changes a channel's term after the round or answers with another factory's terms, green with the channel's terms taken from the factory (`docs/notes/d2-open.md` 8); its row in 5.5. HH-24, HH-25, HH-27 and HH-28 are taken by open pull requests.
+
 **Changes, 2026-12-26** (job fact256): new case HH-23, a host that fills a member's list of factories with past ones to push a live one out of view, green with the list of `program/factories.c` no longer bounded over the wallet's life; its row in 5.5. No rule changes. Fix round, same day (both reviews of #426): HH-23 extended to the bound on the watched listing (HH-23b), the end of a watch (HH-23e) and the slow start (HH-23d). Fix round 2, 2026-12-27 (the two re-checks of #426): HH-23e reworked (`exit_ended` alone ends no watch; the node's duties decide), HH-23g added (every walk of the index ends). Same day, #399 merged: HH-23e's six channel-output values end by the watch duty's own function (`gz_xd_duty`), asked by the node for every channel of the factory.
 
 **Changes, 2026-12-28** (G43): new case HH-26, a host that asks for the wrong end-date payouts, green with rule 180 (`tree.c2_payout_cross_check`); its row in 5.5. HH-24 and HH-25 are taken by an open pull request (#427), so this one is 26.
@@ -599,6 +601,17 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-27d, the signer** (`test_signer_round`, `one_tree_per_outpoint`): its own record outlives the program's slot; within one signer life it refuses whatever the program tells it. A restarted signer has no record until piece A4 seals them (MT-69).
 - Both directions: on `main` at `a4a9d7a4` HH-27a fails 50 of its checks: the second tree is signed and acked by all three members and called Live. Defence off: the rules `DEAD_LEAVES_C7_ALONE`, `REPLAY_NOT_LIVE_KEPT`, `REPLAY_NOT_LIVE_HELD`, `C7_NOT_LIVE_CLOSED`, `C7_AT_PROPOSAL`, `C7_AT_ACK`, `C7_LOST_AT_ACK`, `C7_LOST_UNKNOWN` (`tools/signing-mutants.py`), `closed-*` (`tests/funding/funding_mutants.d/closed-output.txt`), `node-output-open`, `node-live-twice-*`, `node-lost-silent` (`tests/node/mutants.d/reuse-outpoint.txt`), `sg-record-goes-with-slot` (`signer/tests/mutants.d/fixc7.txt`).
 
+**HH-29. A channel whose terms are not its factory's.** Before balances (`docs/notes/d2-open.md` 8, B0-8; added 2026-12-28, SL2-B9 B9c). The factory's proposal and terms are signed; the host then speaks the channel's opening messages, restarts, or offers payments, and says something else. ctest `hostile_channel_terms` (`tests/node/chan_terms.h`, also part of `node_lobby`): a host and a member, whole nodes on one design-2 round of real bytes, for members at each place of the tree; the channel signer is a stand-in that counts what it signs. In every case the member's coins are where they were: the opening fails before its first signature, so the creation gets no ack and is never funded (OF-1), or the payment goes back to its payer.
+- **HH-29a, a date moved by one block** (`ct_hostile_open`): `host_force_by` or `host_stop_credit` one block earlier or later. The member refuses the opening, answers nothing, signs nothing. Defence off: `b9c-open-force-by`, `b9c-open-stop`.
+- **HH-29b, a delay shortened or lengthened** (`ct_hostile_open`): `W_host`, or `fwd_delta` with the claim delay in it, one block off; and the member's W, which the host refuses. Outcome as HH-29a. Defence off: `b9c-open-fwd`, `b95-open-delay`.
+- **HH-29c, a changed amount** (`ct_hostile_open`): the fee rate, the in-flight cap or the reserve. Outcome as HH-29a. Defence off: `b9c-open-in-flight`.
+- **HH-29d, the right terms too late** (`ct_hostile_open`, `ct_hostile_place`): at the stop date, or while the member knows no tip. The member opens nothing. Defence off: `b9c-open-late`, `b9c-late-off-by-one`, `b9c-late-no-tip`.
+- **HH-29e, another factory** (`ct_hostile_place`): another funding output, or a round given up. No channel is made: nothing bound, sent, signed or saved. Defence off: `b9c-open-funding`, `b9c-dead-round`, `b9c-open-no-terms`.
+- **HH-29f, another place in the tree** (`ct_hostile_place`): another member's leaf, or another depth than the one saved with the reservation. Outcome as HH-29e. Defence off: `b9c-own-leaf`, `b9c-saved-depth`.
+- **HH-29g, a depth changed before the ack** (`ct_ack_depth`): the member does not ack, so the creation is not funded. Defence off: `b9c-ack-depth`.
+- **HH-29h, a term changed after the round, across a restart** (`ct_restarts`): killed after every save, the channel comes back with the same terms or not at all. With the saved end date, capacity, rate, leaf, funding output or a delay changed against the round or the saved commitments, or with no saved terms (an older journal), the member sets nothing up, signs nothing and keeps its watch. Defence off: `b9c-start-not-compared`, `b9c-state-not-compared`, `b9c-older-standin`, `b9c-not-saved`.
+- **HH-29i, payments against the dates** (`ct_dates`, `ct_offer`): a payment one block short of the floor, one at or after the member's own stop date while the host claims its later one, and one offered while balances are locked. Each is failed back and no signed commitment owes the member anything. Defence off: `b9c-clamp-removed`, `b9c-delta-max-depth`.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -790,6 +803,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-26 | green | `hostile_hh26_payout_cross_check` | before balances | — (green from its first commit: rule 180 lands with it) |
 | HH-23 | green | `program_factories` | Slice 1.5 | — (green from its first commit: the list of `program/factories.c` holds every factory) |
 | HH-27 | green | `hostile_reuse_outpoint` | before balances | — (green from its first commit: C7's record of a creation funded, not live is kept) |
+| HH-29 | green | `hostile_channel_terms` | before balances | — (green from its first commit; between separate programs with the production opening: B9b's rest) |
 
 ## 6. The unknowns, as experiments
 

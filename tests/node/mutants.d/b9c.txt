@@ -1,0 +1,48 @@
+# --- SL2-B9 B9c: a channel's terms and dates from its factory (core/node/chanterms.h; docs/notes/d2-open.md 8; T6, T7
+# and T-S of its section 13; HH-29). test_node_lobby kills them (tests/node/chan_terms.h; test_chan_index_journal kills
+# b9c-older-standin, test_chan_open_reserved b9c-open-no-terms).
+b9c-delta-max-depth	core/node/chanterms.c	gz_ch_final_delta(t->d,	gz_ch_final_delta(t->D,
+b9c-fwd-own-depth	core/node/chanterms.c	gz_pay_fwd_delta_min(t->D,	gz_pay_fwd_delta_min(t->d,
+b9c-stop-bound-m-host	core/node/chanterms.c	(uint64_t)t->n * t->A + t->M + GZ_CT_PAY_STOP	(uint64_t)t->n * t->A + t->M_host + GZ_CT_PAY_STOP
+b9c-clamp-removed	core/node/chanterms.c	if (member && t->stop_bound < t->stop_credit) return	if (0) return
+b9c-force-steps	core/node/chanterms.c	(uint8_t)(t->n - 1u), &k	(uint8_t)(t->n - 2u), &k
+b9c-depth-unchecked	core/node/chanterms.c	if (t->d == 0 || t->D < t->d || t->D > GZ_NODE_EXIT_MAX_DEPTH) return 0;	if (t->d == 0) return 0;
+b9c-seq1-unchecked	core/node/chanterms.c	if (t->path_seq1 != 1) return 0;	if (0) return 0;
+b9c-delays-unchecked	core/node/chanterms.c	if (t->W < GZ_CT_DELAY || t->W_host < GZ_CT_DELAY) return 0;	if (0) return 0;
+b9c-interim-terms	core/node/chanterms.c	if (!p->has_distribution) return "not_design2";	if (0) return "not_design2";
+b9c-path-constant	core/node/chanterms.c	if (info.n_in != 1 || seq != GZ_TREE_D2_NSEQUENCE) out->path_seq1 = 0;	if (0) out->path_seq1 = 0;
+b9c-end-height	core/node/chanterms.c	out->end_height = p->end_height;	out->end_height = p->end_height + 1u;
+b9c-capacity-unchecked	core/node/chanterms.c	if (out->capacity != prm->capacity) return "capacity";	if (0) return "capacity";
+b9c-own-leaf	core/node/chanterms.c	if (memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
+b9c-saved-depth	core/node/chanterms.c	if (!s->host && x->d != out->d) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
+b9c-dead-round	core/node/chanterms.c	q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||	q->state == GZ_SIGN_ROUND_ABORTED ||
+b9c-ack-depth-any	core/node/chanterms.c	        return x->d == depth;	        return 1;
+b9c-ack-depth	core/node/signslot.c	if (r->def.design2 && !gz_ct_ack_depth(c, r, prm.depth[r->me - 1])) return 0;	if (0) return 0;
+b9c-late-off-by-one	core/node/chanpart.c	c->tip == 0 || c->tip >= gz_ct_stop(	c->tip == 0 || c->tip > gz_ct_stop(
+b9c-late-no-tip	core/node/chanpart.c	c->tip == 0 || c->tip >= gz_ct_stop(	c->tip >= gz_ct_stop(
+b9c-older-standin	core/node/chanpart.c	if (!k->ct.factory) return "older";	if (!k->ct.factory) { gz_ct_constants(&k->ct); k->ct.n = 4; return NULL; }
+b9c-start-wrong	core/node/chanpart.c	if (r == GZ_CT_WRONG) return why;	if (0) return why;
+b9c-start-not-compared	core/node/chanpart.c	if (!gz_ct_same_factory(&now, &k->ct)) return "terms";	if (0) return "terms";
+b9c-start-leaf	core/node/chanpart.c	if (lf.leaf_len != k->leaf_len || memcmp(lf.leaf, k->leaf, k->leaf_len) != 0 ||	if (
+b9c-state-not-compared	core/node/chanpart.c	    return s->funding_amount == t->capacity && s->payout_reserve == t->payout_reserve && s->W == t->W &&	    return 1 || s->funding_amount == t->capacity && s->payout_reserve == t->payout_reserve && s->W == t->W &&
+b9c-state-claim-delay	core/node/chanpart.c	(pre_ce1 || s->claim_delay == t->claim_delay)	(pre_ce1 || 1)
+b9c-start-refused-kept	core/node/chanpart.c	                memset(&k->ct, 0, sizeof k->ct);	                (void)0;
+b9c-leaf-amount	core/node/chanpart.c	if (k->ct.factory) k->funding_amount = k->ct.capacity;	if (0) k->funding_amount = k->ct.capacity;
+# equivalent b9c-no-terms-bound: both callers of activate give the channel its terms or refuse it first; defence in depth.
+b9c-no-terms-bound	core/node/chanpart.c	if (k->ct.n == 0) return 0;	if (0) return 0;
+b9c-not-saved	core/node/chanpart.c	        if (k->ct.factory) {   /* B9c: its terms,	        if (0) {   /* B9c: its terms,
+b9c-load-depth	core/node/chanpart.c	            (x->role == 2u && x->d != k->ct.d))	            0)
+b9c-open-in-flight	core/node/chanpart.c	if (k->ct.factory && gz_get_u64(v.data) != tm.in_flight_msat) {	if (0) {
+b9c-open-fwd	core/node/chanpart.c	if (k->ct.factory && gz_get_u16(v.data) != tm.fwd_delta) {	if (0) {
+b9c-open-force-by	core/node/chanpart.c	if (k->ct.factory && dates[0] != tm.force_by) {	if (0) {
+b9c-open-stop	core/node/chanpart.c	if (k->ct.factory && dates[1] != tm.stop_credit) {	if (0) {
+b9c-open-late	core/node/chanpart.c	if (k->node && ct_late(k->node, k)) return "late";	if (0) return "late";
+b9c-open-no-terms	core/node/chanpart.c	            if (ct_why) {                                                                   /* RULE-NODE:CT_OPEN_NEEDS_TERMS */	            if (0) {
+b9c-open-funding	core/node/chanpart.c	if (!ct_why && (memcmp(lf.funding.txid, k->fund_op.txid, 32) != 0 || lf.funding.vout != k->fund_op.vout))	if (0)
+b9c-open-cmd-late	core/node/chanpart.c	if (!ct_why && ct_late(c, k)) ct_why	if (0) ct_why
+b9c-open-rate	core/node/chanpart.c	if (!ct_why && k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) ct_why	if (0) ct_why
+b9c-reserve-standin	core/node/chanpart.c	st->payout_reserve = k->ct.payout_reserve;	st->payout_reserve = CHP_RESERVE;
+b9c-expiry-standin	core/node/chanpart.c	cfg->min_expiry_delta = k->ct.min_expiry_delta;	cfg->min_expiry_delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH);
+b9c-pay-n	core/node/chanpart.c	cc->n = k->ct.n ? k->ct.n : PAY_N;	cc->n = PAY_N;
+b9c-pay-path-zero	core/node/chanpart.c	cc->path_seq1 = k->ct.path_seq1;	cc->path_seq1 = 0;
+b9c-pay-stop-zero	core/node/chanpart.c	        cc->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);         /*	        cc->host_stop_credit = 0;         /*
