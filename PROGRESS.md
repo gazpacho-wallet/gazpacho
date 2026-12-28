@@ -91,9 +91,9 @@ A cheating peer:
 
 ## 4. Steps
 
-- [ ] engine, payment layer
-- [ ] fixed tests per path, failing with the rule off
-- [ ] random histories: honest, hacked host, hacked member
+- [x] engine, payment layer
+- [x] fixed tests per path, failing with the rule off
+- [ ] random histories: honest, hacked host, hacked member (written; the full runs next)
 - [ ] mutants
-- [ ] spec, note
+- [x] spec, note
 - [ ] gates

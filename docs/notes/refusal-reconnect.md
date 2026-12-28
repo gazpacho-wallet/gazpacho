@@ -1,6 +1,32 @@
 # Refusals that cross a signature or a reconnection: payment ids and held versions
 
-**Design note, draft 2, 2026-12-17. SAFE lane (channel engine: signing and the member's checks). Documents only; no product code.** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Under the project rule for designs that touch signatures or money, it is reviewed before code is built on it.
+**Design note, draft 2, 2026-12-17; built 2026-12-28, see "As built". SAFE lane (channel engine: signing and the member's checks). Documents only; no product code.** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Under the project rule for designs that touch signatures or money, it is reviewed before code is built on it.
+
+**As built, 2026-12-28 (rule 38, `REFUSE_OPEN`; `channel.md` 7.4, 12.1, D27, D28, CN-D19, CN-D20).** The rule built is smaller than this draft and saves nothing new. What differs:
+
+| This draft | Built | Why |
+|---|---|---|
+| H-1, the member's count | the same, in the byte `crossed` that is saved already | |
+| H-2, a list of four held versions, of several numbers, saved | versions of **one** number only: their payments keep their marks (`held_var`), and the first version's transaction id and state are saved as before | With H-3 and H-4 as built, an honest member can refuse nothing in a second number; at most 4 versions of one number, since each refusal removes one of at most 4 payments and none is added |
+| H-3, sign again at once, then a flush | the same: while a version is held the host has something to sign, at most twice | |
+| H-4, no new offer until n is completed | no new offer until n is **revoked** | An offer in n + 1 could be refused while n is live: a second number |
+| R-1, a saved floor | the rewind that exists, with refused payments counted: the lowest host id in no completed commitment. The member keeps one refused entry, the lowest | No saved field, so a channel saved before the rule loads as it is |
+| R-2, a gap taken | the same | |
+| R-3, no record of a refused payment | one at most | It is what the rewind needs |
+| not seen here | an update that a version of n may lack or still hold is **not irrevocable for the host** until n is revoked | Found while building: a member that pays while its refusal crosses is paid twice if the host forwards on n + 1 (it publishes the first version of n, which lacks its payment); the mirror, a payment the member failed, is failed upstream while the first version still pays it. Both exist without rule 38 |
+
+The tests: `tests/channel/test_channel_refusals.c` (the four paths, each also broken at every message and every action; the off build shows each loss), `signer/tests/test_refusal_histories.c` (random histories), `tests/node/mutants.d/channel-refusals.txt`. The sections below are the design as reviewed on 2026-12-17.
+
+**What each side holds, path by path.** H is the host, M the member, n the member's next commitment, R(k) a payment M refuses, A(k) one it takes. "Before" is the code without rule 38.
+
+| Path | At the fault | Before | With the rule |
+|---|---|---|---|
+| (a) a second refused version before the first is revoked | H holds n v1 with R(k), took it back, signed n v2 or n + 1 with R(k + 1); M holds n − 1, unrevoked, and has refused both | `recv_refused` finds a held version live and fails | In n: v2 is taken back like v1. In n + 1: not reachable, H offered nothing before n was revoked |
+| (b) a refusal lost, the id offered again | H forgets R(k) and offers id k again; M kept k as used and expects k + 1 | `recv_add` fails on the id | M forgets k too and expects k |
+| (c) H takes a version back, then the connection drops | H had offered A(k), R(k + 1) and got the refusal; its next id is k + 2; M rewinds to k or k + 1 | `recv_add` fails on the gap | A gap is taken |
+| (d) the commitment sent again no longer verifies | M refuses again, or for the first time, a payment in the version sent again; its one allowance is spent or cleared | `crossed_or_fail` fails | One allowance for each refusal since the last completed commitment |
+
+BOLT 2 has no refusal: a receiver that will not carry an update fails it back after committing it, or fails the channel. Its rules used here: updates no `commitment_signed` covered are reversed at a reconnection; `commitment_signed` and `revoke_and_ack` are sent again in their first order; a commitment may be published until it is revoked.
 
 **Source of the problem.** Review rev287a M-1 (pre-existing on main), review rev287b N-1 and N-2 (introduced by #287's fix round 1, which was then reverted), and D-287-2 in #287's body: the reconnection fault, answered by option F. Reviews rev291a M-1 and rev291b M-1, M-2 of draft 1: a second refusal of a signed version fails an honest channel, and draft 1 claimed more than F gives. Draft 2 adds the fix for that fault (part B) and scopes every claim.
 

@@ -333,6 +333,28 @@ static void kill_host_each(void)
     if (k < n_acts) sp_free(&S);
 }
 
+/* channel.md 7.4 (rule 38): the host keeps a version of the payee's commitment it took back at a refusal. A payment for
+ * the payee waits until that number is revoked, with no update needed for it, and is then forwarded and paid; it is
+ * not failed back to the payer. */
+static void refusal_waits(void)
+{
+    gz_pay_invoice_t inv;
+    gz_che_t *e;
+    uint64_t held;
+    uint8_t why = 0;
+    start_with_invoice(&inv);
+    e = S.host.e[SP_B];
+    held = e->p.held_n = e->p.other_n;
+    CHECK(gz_che_offer_waits(e) && gz_che_pending(e));
+    CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(!gz_che_offer_waits(e) && e->p.other_revoked >= held);
+    CHECK(sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 1);   /* Kills chr-pay-waits */
+    done(1);
+    balances(SP_FUND - AMT - FEE, AMT, FEE);
+    sp_free(&S);
+}
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -342,9 +364,11 @@ int main(void)
 #if GZ_PAY_RULE_OFF == 0
     other_checks();
     kill_host_each();
+    refusal_waits();
 #else
     (void)other_checks;
     (void)kill_host_each;
+    (void)refusal_waits;
 #endif
     secp256k1_context_destroy(ctx);
     return check_done();

@@ -263,6 +263,19 @@ endforeach()
 # Two honest programs at and around the cap, 40 random histories (test_signer_balance.c race): none fails the channel.
 # The study of a change runs thousands: test_signer_balance race FROM TO.
 add_test(NAME signer_balance_race COMMAND test_signer_balance race 0 40)
+# Refused payments (channel.md 7.4, 12.1; rule 38): random histories of two honest programs, of a hacked host and of a
+# hacked member, a few of each here. The study of a change runs thousands: test_refusal_histories WHO FROM TO.
+add_executable(test_refusal_histories tests/test_refusal_histories.c ${GZ_SG_CH_SRC})
+set_target_properties(test_refusal_histories PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_refusal_histories PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+target_link_libraries(test_refusal_histories PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      gazpacho_channel gazpacho_lobby secp256k1)
+target_compile_options(test_refusal_histories PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME refusal_histories COMMAND test_refusal_histories honest 0 60)
+add_test(NAME hostile_refusal_host COMMAND test_refusal_histories host 0 60)
+add_test(NAME hostile_refusal_member COMMAND test_refusal_histories member 0 60)
+set_tests_properties(hostile_refusal_host hostile_refusal_member PROPERTIES LABELS hostile)
 add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
 set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
 
