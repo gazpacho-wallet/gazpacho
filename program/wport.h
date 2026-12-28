@@ -171,6 +171,11 @@ typedef struct {
     int speedup;
     int (*mempool_min)(void *ctx, uint64_t *sat_per_kvb);
     void *mempool_ctx;
+    /* Whether a chain tip stands (pchain.h, gzp_chain_tip_known); NULL: not asked. The coins are read from one
+     * source, so their list can be whole while no tip stands (a start waiting for a source); a round begun then is
+     * refused and its lobby cancelled, so can_plan answers "cannot tell" until one does. */
+    int (*tip_known)(void *ctx);
+    void *tip_ctx;
     uint32_t deadline_blocks;
     int last_handle;              /* the last plan's: 1 with a handle, 0 without */
     int last_warning;             /* and whether its warning was given */
