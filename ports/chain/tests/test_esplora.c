@@ -1577,6 +1577,12 @@ static void test_one_try(test_state *T) {
   CHECK_RESULT(gz_chain_block_hash(&x.chain, 329438, h), GZ_CHAIN_OK);
   CHECK(x.fake.starts[n] - x.fake.starts[n - 1] >= 1000);
   CHECK(x.chain.ops->paced_ms(x.chain.ctx) - paced > 0 && x.chain.ops->paced_ms(x.chain.ctx) - paced <= 1000);
+  /* a wait for the pace that was cut short counts for as long as it was, or the server would seem slow without end */
+  paced = x.chain.ops->paced_ms(x.chain.ctx);
+  size_t sleeps = x.fake.n_sleeps;
+  x.fake.cut = true;
+  (void)gz_chain_block_hash(&x.chain, 329438, h);
+  CHECK(x.fake.n_sleeps > sleeps && x.chain.ops->paced_ms(x.chain.ctx) == paced);
   fx_close(&x);
 }
 

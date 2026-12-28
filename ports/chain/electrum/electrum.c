@@ -237,10 +237,10 @@ static gz_chain_result el_roundtrip(electrum *el, const char *method, const char
   /* keep the request rate polite */
   uint64_t now = el->net.now_ms(el->net.ctx);
   if (el->has_last && now >= el->last_ms && now - el->last_ms < el->cfg.min_interval_ms) {
-    uint32_t left = (uint32_t)(el->cfg.min_interval_ms - (now - el->last_ms));
-    el->paced_total += left;
-    el->net.sleep_ms(el->net.ctx, left);
+    uint64_t from = now;
+    el->net.sleep_ms(el->net.ctx, (uint32_t)(el->cfg.min_interval_ms - (now - el->last_ms)));
     now = el->net.now_ms(el->net.ctx);
+    el->paced_total += now - from; /* as long as it was: an interrupt cuts it short */
   }
   el->last_ms = now;
   el->has_last = true;

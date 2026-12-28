@@ -1834,6 +1834,27 @@ static void test_parse_headers(test_state *T) {
 
 /* With the argument "hostile": only the lying, stalling and refused-server
  * cases (ctest hostile_electrum_servers); with none: every test. */
+/* The wait for the pace is counted (gz_chain_ops.paced_ms), as long as it really was. */
+static void test_pace_counted(test_state *T) {
+  gz_electrum_config cfg;
+  gz_chain c;
+  gz_chain_tip tip;
+  setup();
+  base_cfg(&cfg, "a.example", "op-a");
+  cfg.min_interval_ms = 700;
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  uint64_t paced = c.ops->paced_ms(c.ctx), t = F.net.now;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(c.ops->paced_ms(c.ctx) - paced >= 600 && c.ops->paced_ms(c.ctx) - paced <= F.net.now - t);
+  paced = c.ops->paced_ms(c.ctx);
+  F.net.cut = true;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  F.net.cut = false;
+  CHECK(c.ops->paced_ms(c.ctx) == paced);
+  gz_chain_destroy(&c);
+}
+
 int main(int argc, char **argv) {
   test_state st = {0, 0, 0}, *T = &st;
   bool all = argc < 2;
@@ -1863,6 +1884,7 @@ int main(int argc, char **argv) {
   RUN(test_many_scripts);
   RUN(test_chain_lies);
   RUN(test_certs);
+  RUN(test_pace_counted);
   if (all) RUN(test_error_forms);
   if (all) RUN(test_parse_headers);
   fe_server_free(&F.a);

@@ -104,6 +104,7 @@ typedef struct fake_http {
   size_t last_cap;
   uint32_t sleeps[FAKE_MAX_SLEEPS];
   size_t n_sleeps;
+  bool cut; /* a wait ends at once, as when it is interrupted */
   uint64_t starts[FAKE_MAX_SLEEPS]; /* clock value when each request began */
   bool down;                        /* every request fails to connect */
   bool overrun;                     /* break the transport contract: claim more bytes than the cap */

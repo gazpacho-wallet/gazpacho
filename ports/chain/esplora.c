@@ -655,10 +655,11 @@ typedef struct esplora {
   uint64_t paced_total; /* gz_chain_ops.paced_ms */
 } esplora;
 
-/* A wait for the pace, counted. */
+/* A wait for the pace, counted as long as it was: an interrupt cuts it short. */
 static void es_pace(esplora *es, uint32_t ms) {
-  es->paced_total += ms;
+  uint64_t from = es->http.now_ms(es->http.ctx);
   es->http.sleep_ms(es->http.ctx, ms);
+  es->paced_total += es->http.now_ms(es->http.ctx) - from;
 }
 
 static bool is_blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }

@@ -370,6 +370,10 @@ bool gz_multi_is_fair(const gz_chain *multi);
  * that a question begun without it stays without it. 0 if fairness
  * is off or `multi` is not a comparing backend. */
 uint32_t gz_multi_turn(const gz_chain *multi);
+/* Forgets what the turn so far says of each server: its caller cut a question
+ * short (an interrupt), which is no server's failure. Rests already set
+ * stand. */
+void gz_multi_forget_turn(const gz_chain *multi);
 /* While on, a resting server is asked all the same: for a lookup made once. */
 void gz_multi_ask_all(const gz_chain *multi, bool on);
 /* The same for a server that rests because it was slow, not one that failed:

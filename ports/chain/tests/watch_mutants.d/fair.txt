@@ -48,4 +48,7 @@ f-new-waits ## watch.c ## gz_multi_ask_slow(e->cfg.chain, !j->again); ## ;
 f-again-asks-slow ## watch.c ## gz_multi_ask_slow(e->cfg.chain, !j->again); ## gz_multi_ask_slow(e->cfg.chain, true);
 f-flag-refused ## watch.c ## (flags & ~(GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0 ## (flags & ~GZ_CHAINW_NOT_BEFORE) != 0
 f-worker-flag-refused ## chainw.c ## (flags & ~(GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0 ## (flags & ~GZ_CHAINW_NOT_BEFORE) != 0
+f-cut-pace ## esplora.c ## es->paced_total += es->http.now_ms(es->http.ctx) - from; ## (void)from;\n  es->paced_total += ms;
+f-cut-is-failure ## watch.c ## gz_multi_forget_turn(e->cfg.chain); ## ;
+f-cut-forgets-nothing ## multi.c ## m->rest[i].failed = false;\n    m->rest[i].asked = 0; ## ;
 f-coin-waits ## chainw.c ## gz_multi_ask_all(w->cfg.chain, true); ## ;

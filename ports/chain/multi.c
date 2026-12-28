@@ -1348,6 +1348,16 @@ static void settle(multi *m) {
   }
 }
 
+void gz_multi_forget_turn(const gz_chain *c) {
+  multi *m = multi_of(c);
+  if (m == NULL) return;
+  for (size_t i = 0; i < m->n; i++) {
+    m->rest[i].failed = false;
+    m->rest[i].asked = 0;
+    m->rest[i].busy = 0;
+  }
+}
+
 void gz_multi_ask_all(const gz_chain *c, bool on) {
   multi *m = multi_of(c);
   if (m != NULL) m->ask_all = on;

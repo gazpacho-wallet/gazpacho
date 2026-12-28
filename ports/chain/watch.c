@@ -398,6 +398,7 @@ void gz_watch_clear(gz_watch *e) {
   e->kept = 0;
   e->in_pass = false;
   e->next_look = 0;
+  gz_multi_forget_turn(e->cfg.chain); /* its last question was cut short here, not by a server */
   e->sources = GZ_CHAIN_OK;
   e->tell_tip = true;
   e->next_sync = 0;

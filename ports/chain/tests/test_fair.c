@@ -309,6 +309,25 @@ static void test_turns(test_state *T) {
   gz_chain_destroy(&p.multi);
 }
 
+/* A question cut short by the caller (a new generation of the worker) is no server's failure: nobody rests for it, and
+ * a rest already set stands. */
+static void test_interrupted(test_state *T) {
+  pair p;
+  pair_open(&p, false);
+  p.a.result = p.b.result = GZ_CHAIN_UNREACHABLE;
+  (void)gz_multi_turn(&p.multi);
+  (void)ask(&p);
+  gz_multi_forget_turn(&p.multi);
+  CHECK(gz_multi_turn(&p.multi) == 0);
+  p.a.result = GZ_CHAIN_OK;
+  (void)ask(&p);
+  CHECK(gz_multi_turn(&p.multi) == 2u);
+  gz_multi_forget_turn(&p.multi);
+  CHECK(gz_multi_turn(&p.multi) == 2u);
+  CHECK(gz_multi_free_at(&p.multi, 2u, false) == clock_at + 2000);
+  gz_chain_destroy(&p.multi);
+}
+
 /* ---- 2. broadcasts ------------------------------------------------------- */
 
 static gz_chainw_broadcast_info told[64];
@@ -535,6 +554,20 @@ static void test_cut_passes_go_round(test_state *T) {
 
 /* The worker: the flag is taken, and a lookup, made once, asks a server that rests too. (The worker's own thread; it
  * is waited for no longer than it takes to answer.) */
+/* The same through the engine: cleared for a new generation, it asks every server at once. */
+static void test_new_generation(test_state *T) {
+  pair p;
+  pair_open(&p, false);
+  gz_watch *e = engine(&p);
+  p.a.result = p.b.result = GZ_CHAIN_UNREACHABLE;
+  (void)gz_multi_turn(&p.multi);
+  (void)ask(&p);
+  gz_watch_clear(e);
+  CHECK(gz_multi_turn(&p.multi) == 0);
+  gz_watch_free(e);
+  gz_chain_destroy(&p.multi);
+}
+
 static void test_worker(test_state *T) {
   static const uint8_t id[GZ_HASH_LEN] = {3};
   static gz_chainw_event ev;
@@ -663,11 +696,13 @@ int main(void) {
   RUN(test_quorum_kept);
   RUN(test_three_servers);
   RUN(test_turns);
+  RUN(test_interrupted);
   RUN(test_broadcast_owed);
   RUN(test_broadcast_refused);
   RUN(test_broadcast_slow);
   RUN(test_broadcast_many);
   RUN(test_cut_passes_go_round);
+  RUN(test_new_generation);
   RUN(test_worker);
   RUN(test_catches_up);
   RUN(test_hh27_one_bad_server);

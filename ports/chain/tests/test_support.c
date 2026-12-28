@@ -167,7 +167,7 @@ static void fake_sleep(void *ctx, uint32_t ms) {
   fake_http *f = ctx;
   if (f->n_sleeps < FAKE_MAX_SLEEPS) f->sleeps[f->n_sleeps] = ms;
   f->n_sleeps++;
-  f->now_ms += ms;
+  if (!f->cut) f->now_ms += ms;
 }
 
 gz_http fake_transport(fake_http *f) {

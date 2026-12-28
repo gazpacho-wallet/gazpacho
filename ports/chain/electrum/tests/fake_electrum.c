@@ -885,7 +885,10 @@ static void fe_close(void *ctx, void *conn) {
 
 static uint64_t fe_now(void *ctx) { return ((fe_net *)ctx)->now; }
 
-static void fe_sleep(void *ctx, uint32_t ms) { ((fe_net *)ctx)->now += ms; }
+static void fe_sleep(void *ctx, uint32_t ms) {
+  fe_net *n = ctx;
+  if (!n->cut) n->now += ms;
+}
 
 gz_stream fe_stream(fe_net *n) {
   gz_stream s;

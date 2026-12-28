@@ -170,6 +170,7 @@ typedef struct fe_net {
   fe_server *srv[FE_MAX_SERVERS];
   int n;
   uint64_t now;
+  bool cut; /* a wait ends at once, as when it is interrupted */
 } fe_net;
 
 void fe_server_init(fe_server *s, fw_world *w, const char *host, int branch, uint32_t tip);
