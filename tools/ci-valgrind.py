@@ -70,7 +70,7 @@ ALWAYS_EXCLUDED = r"^storage_vector_e2r$"
 
 ARGS = [
     "sim_seeds=200 400 1 0", "journal_fuzz=3000 7",
-    "journal_fuzz_model=200 1", "journal_fuzz_open=3000 1",
+    "tree_crosscheck=short", "journal_fuzz_model=200 1", "journal_fuzz_open=3000 1",
     "lobby_sim_profile_0=3 0", "lobby_sim_profile_1=3 1",
     "lobby_sim_profile_2=3 2", "lobby_sim_profile_3=3 3",
     "lobby_fuzz=3000 2", "lobby_fuzz_seq=300 2",

@@ -223,14 +223,14 @@ static void test_invariants(void)
     {
         static const uint16_t tree_area[1] = {0x0002u};
         static const struct { uint64_t ran, profile; int want; } G[] = {
-            {59, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 0}, {73, GZ_RULE_PROFILE_TREE_CHECKS_D2, 0},
-            {58, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 4}, {72, GZ_RULE_PROFILE_TREE_CHECKS_D2, 4},
-            {73, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 4}, {59, GZ_RULE_PROFILE_TREE_CHECKS_D2, 4},
+            {59, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 0}, {74, GZ_RULE_PROFILE_TREE_CHECKS_D2, 0},
+            {58, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 4}, {73, GZ_RULE_PROFILE_TREE_CHECKS_D2, 4},
+            {74, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 4}, {59, GZ_RULE_PROFILE_TREE_CHECKS_D2, 4},
             {0, 0, 4}, {59, 0, 4}, {59, 3, 4}, {59, 0x101, 4},
         };
         CHECK(gz_rule_gate_n_profiles(GZ_RULE_TREE_CHECKS) == 2 && gz_rule_n_args(GZ_RULE_TREE_CHECKS) == 2);
         CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM) == 59);
-        CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_D2) == 73);
+        CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_D2) == 74);
         for (size_t g = 0; g < sizeof G / sizeof G[0]; g++) {
             setup(1, 1);
             gz_x_tree_checks(&list, scope_a, 0, G[g].ran, G[g].profile);
