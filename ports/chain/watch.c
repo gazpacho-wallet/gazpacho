@@ -151,7 +151,6 @@ struct gz_watch {
   uint64_t read_at;    /* when the servers' tip was last read; 0: never */
   uint64_t tip_by;     /* the tip is due and waits for a server that rests, until then at most; 0: it does not */
   bool in_pass;        /* a pass that made progress waits for a server: go on without a new tip */
-  bool evidence_left;  /* a round of evidence_pass is not over */
   uint32_t round, rounds; /* the number of the round; those of this pass */
   uint32_t questions;  /* of the main work, counted */
   uint64_t asks;       /* the questions of all rounds, counted */
@@ -411,7 +410,7 @@ void gz_watch_clear(gz_watch *e) {
   while (e->n_owed > 0) debt_free(e, 0);
   e->n_sent = e->sent_next = 0;
   e->kept = 0;
-  e->in_pass = e->evidence_left = e->owed_last = false;
+  e->in_pass = e->owed_last = false;
   e->read_at = e->tip_by = 0;
   e->rounds = 0;
   e->sources = GZ_CHAIN_OK;
@@ -1135,8 +1134,7 @@ static void dues(gz_watch *e, bool idle) {
  * False: every server rests. */
 static bool evidence_pass(gz_watch *e, uint64_t until) {
   bool even = fair(e);
-  if (!even || !e->evidence_left) e->round++;
-  e->evidence_left = true;
+  e->round++; /* one broken off goes on: the one asked longest ago is first */
   for (bool any = false;; any = true) {
     watch *w = NULL;
     dues(e, false);
@@ -1147,10 +1145,7 @@ static bool evidence_pass(gz_watch *e, uint64_t until) {
       if (!open_output(x) || x->asked == e->round) continue;
       if (w == NULL || (even && x->order < w->order)) w = x;
     }
-    if (w == NULL) {
-      e->evidence_left = false;
-      return true;
-    }
+    if (w == NULL) return true;
     if (even && any && now_ms(e) >= until) return true;
     if (even && all_rest(e)) return false;
     asked(e, w);
@@ -1662,7 +1657,7 @@ static watch *next_of(gz_watch *e, bool settle) {
 static void fair_pass(gz_watch *e, pass *p) {
   bool missed = false, settled = false;
   if (!e->in_pass) e->rounds = 0;
-  e->in_pass = e->evidence_left = false;
+  e->in_pass = false;
   e->round++;
   e->rounds++;
   for (;;) {

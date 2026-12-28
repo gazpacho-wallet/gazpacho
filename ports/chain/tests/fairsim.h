@@ -25,13 +25,14 @@ enum { FS_OK = 0, FS_429, FS_503, FS_SLOW, FS_HANG, FS_GARBAGE, FS_REFUSE, FS_FL
 enum { FS_ALL = 0, FS_NOT_TIP, FS_TIP, FS_BYTES };
 /* What a server that is not the honest one speaks. */
 enum { FS_ESPLORA = 0, FS_ELECTRUM, FS_OWN_NODE /* cannot be reached, whatever its mode, or hangs */ };
-/* What it says when it does answer. The last four: Electrum only. */
+/* What it says when it does answer. The four after the second: Electrum only. */
 enum { FS_TRUE = 0,
        FS_UNSPENT,         /* the right tip, and every output unspent */
        FS_DECOYS,          /* every output spent, by one of 200 transactions; none of them does */
        FS_DECOYS_SPENT,    /* the same, but the last listed is the true spender, once there is one */
        FS_HEADERS_SILENT,  /* a longer chain than the honest one; the last headers never come */
-       FS_HEADERS_WRONG }; /* the same; the last header does not link */
+       FS_HEADERS_WRONG,   /* the same; the last header does not link */
+       FS_ONE_A_ROUND };   /* Esplora: output i has an answer only from the i-th time it is asked about since the tip told */
 
 typedef struct fs_server {
   int mode, scope, kind, lie;
@@ -48,6 +49,7 @@ typedef struct fs_opts {
   bool whole;        /* run for run_ms, not only until two hours after the answer */
   bool late;      /* the spend is in a block above the tip the engine holds */
   bool tip_ends;  /* half an hour after the spend is told, the others stop answering about the tip */
+  bool unseen;    /* the honest server does not know of the spend */
   uint32_t height; /* blocks at the start; 0: five */
   uint32_t burst; /* blocks found all at once, an hour after the start */
   bool plain;     /* fairness off (gz_multi_set_fair) */
@@ -70,6 +72,8 @@ typedef struct fs_result {
   uint64_t bad_requests, good_requests;
   uint32_t told_again;     /* with tip_ends: how often the spend was told again after that */
   uint64_t again_gap_ms;   /* and the longest time between two of these */
+  uint32_t alone;          /* how often the spend was told as one source's */
+  uint64_t alone_apart_ms; /* the least time between two of these */
   uint32_t bad_posts;      /* times the other servers were given the answer */
 } fs_result;
 

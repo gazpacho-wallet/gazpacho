@@ -1339,6 +1339,18 @@ static void test_watch_deferred(test_state *T) {
   const char *s;
   /* (b) deep but linkable: one header a pass, T three headers below the
    * hashes held (window 4 at 1011, T in a5) */
+  /* with fairness on, no tip-synced either before the watch was told pending */
+  fx_open(&f);
+  gz_multi_set_fair(&f.stack.multi, true);
+  f.cfg.report_synced = true;
+  f.cfg.header_window = 4;
+  f.cfg.max_catchup = 1;
+  fx_start(&f);
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+  both(&f, SIM_A, SIM_H0 + 11);
+  SEQ(go(&f), "tip 1011");
+  SEQ(go(&f), "pending T | tip-synced 1011");
+  fx_close(&f);
   fx_open(&f);
   f.cfg.report_synced = true;
   f.cfg.header_window = 4;
@@ -2255,6 +2267,80 @@ static void test_restart_links_again(test_state *T) {
   fx_close(&f);
 }
 
+/* Fairness on (chain_multi.h). A channel output's confirmed spend is told again, as a verified one, every ten minutes
+ * while the servers' tip cannot be read, so that a penalty that left the mempool is sent again; not while the tip is
+ * read, not a spend that is not confirmed, and not an ordinary output's. */
+static void test_confirmed_spend_told_again(test_state *T) {
+  for (int v = 0; v < 3; v++) { /* a channel's, confirmed; a channel's, in the mempool; an ordinary one, confirmed */
+    fx f;
+    fx_open(&f);
+    gz_multi_set_fair(&f.stack.multi, true);
+    fx_start(&f);
+    both(&f, SIM_A, SIM_H0 + 5);
+    CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 3, v == 2 ? 0 : GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+    for (int k = 0; k < 3; k++) (void)go(&f);
+    if (v == 1) pool(&f, SIM_S1, true);
+    else both(&f, SIM_A, SIM_H0 + 8);
+    bool spent = false;
+    for (int k = 0; k < 6; k++) spent = strstr(go(&f), "spent P:0") != NULL || spent;
+    CHECK(spent);
+    unsigned told = 0;
+    for (int k = 0; k < 35; k++) {
+      f.net.now += 60000;
+      told += strstr(go(&f), "spend-one P:0 by S1") != NULL;
+    }
+    CHECK(told == 0); /* the tip is read */
+    f.net.view[1].fault = SIM_FAULT_500;
+    f.net.view[1].fault_path = "/blocks/tip";
+    for (int k = 0; k < 35; k++) {
+      f.net.now += 60000;
+      told += strstr(go(&f), "spend-one P:0 by S1") != NULL;
+    }
+    CHECK(told == (v == 0 ? 3u : 0u));
+    f.net.view[1].fault = SIM_FAULT_NONE;
+    for (int k = 0; k < 35; k++) {
+      f.net.now += 60000;
+      told += strstr(go(&f), "spend-one P:0 by S1") != NULL;
+    }
+    CHECK(told == (v == 0 ? 3u : 0u));
+    fx_close(&f);
+  }
+}
+
+/* Fairness on. In a pass the channel outputs go first, wherever they stand, and then the one asked longest ago: one the
+ * servers cannot answer does not keep those after it from their turn. */
+static void test_pass_order(test_state *T) {
+  fx f;
+  char at[3][80], hex[2 * GZ_HASH_LEN + 1];
+  fx_open(&f);
+  gz_multi_set_fair(&f.stack.multi, true);
+  fx_start(&f);
+  const uint8_t *out[3] = {f.net.world.q, TXID(&f, SIM_T), f.net.world.p};
+  for (int i = 0; i < 3; i++) {
+    sim_hex(out[i], hex);
+    snprintf(at[i], sizeof at[i], "/tx/%s/outspend/0", hex);
+    CHECK(gz_watch_outpoint(f.e, out[i], 0, 3, i == 2 ? GZ_CHAINW_FIRST : 0) == GZ_CHAINW_OK);
+  }
+  both(&f, SIM_A, SIM_H0 + 5);
+  (void)go(&f);
+  /* both spent: the channel's is told first, though it was set last (T spends Q:0, S1 spends P:0) */
+  both(&f, SIM_A, SIM_H0 + 8);
+  const char *line = go(&f), *q = strstr(line, "spent Q:0"), *p = strstr(line, "spent P:0");
+  CHECK(p != NULL && q != NULL && p < q);
+  gz_watch_free(f.e);
+  /* neither server answers about the first of them */
+  fx_start(&f);
+  for (int i = 0; i < 2; i++) {
+    f.net.view[i].fault = SIM_FAULT_500;
+    f.net.view[i].fault_path = at[0];
+  }
+  for (int i = 0; i < 2; i++) CHECK(gz_watch_outpoint(f.e, out[i], 0, 3, 0) == GZ_CHAINW_OK);
+  size_t from = strlen(f.net.log);
+  for (int k = 0; k < 8; k++) (void)go(&f);
+  CHECK(strstr(f.net.log + from, at[0]) != NULL && strstr(f.net.log + from, at[1]) != NULL);
+  fx_close(&f);
+}
+
 int main(void) {
   test_state state = {0, 0, 0}, *T = &state;
   if (getenv("GZ_SIM_GRIND") != NULL) {
@@ -2307,5 +2393,7 @@ int main(void) {
   RUN(test_descent_keeps_its_progress);
   RUN(test_restart_links_again);
   RUN(test_hostile_servers);
+  RUN(test_confirmed_spend_told_again);
+  RUN(test_pass_order);
   TEST_MAIN_END("chain_watch");
 }

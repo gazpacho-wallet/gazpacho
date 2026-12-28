@@ -46,6 +46,8 @@ static struct {
   uint64_t spent_at, last_ask[SERVERS][FS_MAX_WATCHES], tip_at, last_req[SERVERS], next_id;
   uint64_t asked_tip, requests[SERVERS];
   uint32_t spent_height, burst_top;
+  uint64_t alone_at;
+  uint32_t times[FS_MAX_WATCHES]; /* the bad server was asked about each since the tip told */
   uint64_t told_at, again_at; /* the spend told; its last telling, or the end of the tip */
   wire *w[SERVERS]; /* 0 is the honest server */
 } S;
@@ -273,7 +275,9 @@ static long honest(size_t k, const gz_http_request *q, const char *path, char *o
   }
   if (strstr(path, "/outspend/") == NULL) return 404;
   size_t i = (size_t)(t - S.prev);
-  if (i == 0 && S.spent && !(k != 0 && S.o.bad[k - 1].lie == FS_UNSPENT)) {
+  if (k != 0 && S.o.bad[k - 1].lie == FS_ONE_A_ROUND && S.times[i]++ < i) {
+    strcpy(out, "{}");
+  } else if (i == 0 && S.spent && !(k == 0 ? S.o.unseen : S.o.bad[k - 1].lie == FS_UNSPENT)) {
     gz_hash_to_hex(S.spender.id, hex);
     int w = sprintf(out, "{\"spent\":true,\"txid\":\"%s\",\"vin\":0,\"status\":{\"confirmed\":", hex);
     if (S.spent_height != 0 && S.top >= S.spent_height) {
@@ -590,6 +594,10 @@ static void on_between(void *ctx) {
 
 static void on_event(void *ctx, const gz_chainw_event *ev) {
   (void)ctx;
+  if (ev->kind == GZ_CHAINW_SPEND_ONE_SOURCE && memcmp(ev->txid, S.spender.id, GZ_HASH_LEN) == 0) {
+    if (S.r->alone++ != 0 && S.now - S.alone_at < S.r->alone_apart_ms) S.r->alone_apart_ms = S.now - S.alone_at;
+    S.alone_at = S.now;
+  }
   if (S.o.tip_ends && S.told && S.now >= S.told_at + FS_HOUR / 2 && ev->kind == GZ_CHAINW_SPEND_ONE_SOURCE &&
       memcmp(ev->txid, S.spender.id, GZ_HASH_LEN) == 0 && memcmp(ev->outpoint_txid, S.prev[0].id, GZ_HASH_LEN) == 0) {
     S.r->told_again++;
@@ -598,6 +606,7 @@ static void on_event(void *ctx, const gz_chainw_event *ev) {
   }
   if (ev->kind == GZ_CHAINW_TIP) {
     owed = S.o.resends;
+    memset(S.times, 0, sizeof S.times);
     if (S.tip_at >= WARM_MS / 2 && S.now - S.tip_at > S.r->tip_gap_ms) S.r->tip_gap_ms = S.now - S.tip_at;
     S.r->tips++;
     S.tip_at = S.now;
@@ -648,6 +657,7 @@ void fs_run(const fs_opts *o, fs_result *r) {
   memset(&S, 0, sizeof S);
   memset(r, 0, sizeof *r);
   r->least_apart_ms = UINT64_MAX;
+  r->alone_apart_ms = UINT64_MAX;
   owed = 0;
   S.o = *o;
   S.r = r;
@@ -679,7 +689,7 @@ void fs_run(const fs_opts *o, fs_result *r) {
     int kind = k == 0 ? FS_ESPLORA : o->bad[k - 1].kind;
     sprintf(name, "s%u.test", (unsigned)k);
     sprintf(url, "https://%s", name);
-    if (k != 0 && o->bad[k - 1].lie >= FS_HEADERS_SILENT) make_long();
+    if (k != 0 && o->bad[k - 1].lie >= FS_HEADERS_SILENT && o->bad[k - 1].lie <= FS_HEADERS_WRONG) make_long();
     if (kind == FS_ESPLORA) {
       server[at] = esplora(url, name, &h, &p[k]);
     } else if (kind == FS_ELECTRUM) {

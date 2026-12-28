@@ -36,6 +36,8 @@ typedef struct srv {
   gz_chain_turns turns;
   bool open;       /* in the middle of a question */
   unsigned inside; /* questions put to it then */
+  void (*during)(void); /* before its second request */
+  uint64_t post_at, one_at, one_gap; /* the last broadcast; the last question about output 1 and the longest between two */
 } srv;
 
 static uint64_t clock_at;
@@ -56,6 +58,7 @@ static gz_chain_result take(srv *s) {
 static gz_chain_result take_all(srv *s) {
   s->asked++;
   for (unsigned i = 0; i < (s->requests != 0 ? s->requests : 1); i++) {
+    if (i == 1 && s->during != NULL) s->during();
     if (s->turns.go_on != NULL && !s->turns.go_on(s->turns.ctx)) return GZ_CHAIN_UNREACHABLE;
     s->made++;
     s->paced_total += s->paced;
@@ -86,6 +89,10 @@ static gz_chain_result s_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], ui
   srv *s = ctx;
   (void)vout;
   s->of[txid[0] % 8]++;
+  if (txid[0] == 1) {
+    if (s->one_at != 0 && clock_at - s->one_at > s->one_gap) s->one_gap = clock_at - s->one_at;
+    s->one_at = clock_at;
+  }
   if (s->spent) {
     out->spent = true;
     memset(out->spender_txid, 5, GZ_HASH_LEN);
@@ -95,6 +102,7 @@ static gz_chain_result s_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], ui
 static gz_chain_result s_broadcast(void *ctx, const uint8_t *raw, size_t len, gz_broadcast_result *out) {
   srv *s = ctx;
   s->posts++;
+  s->post_at = clock_at;
   if (!gz_txid_from_raw(raw, len, s->last)) return GZ_CHAIN_MALFORMED;
   gz_chain_result r = take(s);
   out->result = r;
@@ -362,8 +370,9 @@ static void test_stops(test_state *T) {
   CHECK(at_stop.aside_b == 0 && !at_stop.got.spent && at_stop.got.n_seen == 0);
   gz_outspend none;
   memset(&none, 0xff, sizeof none);
+  a = p.a.asked;
   gz_multi_outspend_aside(&p.multi, id, 0, &none); /* outside a stop: nobody is asked */
-  CHECK(!none.spent && none.n_seen == 0);
+  CHECK(!none.spent && none.n_seen == 0 && p.a.asked == a);
   /* in the first 3 s of a question the server may be a quick one */
   p.b.ms = 1000;
   at_stop.look = false;
@@ -481,7 +490,7 @@ static void on_event(void *ctx, const gz_chainw_event *ev) {
   if (ev->kind == GZ_CHAINW_SPEND_ONE_SOURCE) n_lone++;
 }
 
-static gz_watch *engine(pair *p) {
+static gz_watch *engine_of(pair *p, size_t watches) {
   gz_watch_config c;
   memset(&c, 0, sizeof c);
   c.chain = &p->multi;
@@ -490,7 +499,7 @@ static gz_watch *engine(pair *p) {
   c.retry_ms = 5000;
   c.retry_max_ms = 300000;
   c.burial_depth = 3;
-  c.max_watches = 8;
+  c.max_watches = watches;
   c.broadcast_attempts = 6;
   c.broadcast_backoff_ms = 2000;
   c.broadcast_backoff_max_ms = 60000;
@@ -508,6 +517,8 @@ static gz_watch *engine(pair *p) {
   n_told = n_lone = 0;
   return e;
 }
+
+static gz_watch *engine(pair *p) { return engine_of(p, 8); }
 
 static void send(test_state *T, gz_watch *e, uint32_t n) {
   /* one input, one output of n */
@@ -601,6 +612,24 @@ static void test_broadcast_refused(test_state *T) {
   run_for(e, 7200000);
   CHECK(told[n_told - 1].id == 5 && told[n_told - 1].final && told[n_told - 1].attempts == 6);
   CHECK(p.a.posts == before + 42);
+  /* b is away for long and a refuses, at any moment of b's rests: nothing is told before b was asked again */
+  p.a.status = p.b.status = 0;
+  p.a.result = GZ_CHAIN_OK;
+  for (uint8_t i = 1; i < 4; i++) {
+    uint8_t id[GZ_HASH_LEN] = {0};
+    id[0] = i;
+    CHECK(gz_watch_outpoint(e, id, 0, 3, 0) == GZ_CHAINW_OK);
+  }
+  run_for(e, 600000);
+  p.a.result = GZ_CHAIN_REJECTED;
+  for (uint32_t n = 6; n < 26; n++) {
+    unsigned b = p.b.posts;
+    size_t t = n_told;
+    run_for(e, 7000);
+    send(T, e, n);
+    for (int i = 0; i < 1000 && n_told == t; i++) run_for(e, 100);
+    CHECK(n_told == t + 1 && told[t].outcome == GZ_CHAINW_REJECTED && p.b.posts > b);
+  }
   gz_watch_free(e);
   gz_chain_destroy(&p.multi);
 }
@@ -642,6 +671,49 @@ static void test_broadcast_slow(test_state *T) {
   gz_chain_destroy(&p.multi);
 }
 
+static gz_watch *mid_engine;
+static uint64_t mid_at;
+static void send_mid(void) {
+  test_state none = {0, 0, 0};
+  if (mid_at != 0) return;
+  mid_at = clock_at;
+  send(&none, mid_engine, 77);
+}
+
+/* While one server is in the middle of a long question: a new transaction goes at once to the one that is not, though
+ * nobody is quick; and a channel's output is asked of the quick one five minutes after it was asked, not after the
+ * question. */
+static void test_long_question(test_state *T) {
+  static const uint8_t id[GZ_HASH_LEN] = {1};
+  pair p;
+  pair_open(&p, false);
+  gz_watch *e = engine_of(&p, 600);
+  CHECK(gz_watch_outpoint(e, id, 0, 3, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  for (uint32_t i = 1; i < 600; i++) { /* so many that a round of the share takes 20 minutes */
+    uint8_t other[GZ_HASH_LEN] = {2};
+    memcpy(other + 1, &i, 4);
+    CHECK(gz_watch_outpoint(e, other, 0, 3, 0) == GZ_CHAINW_OK);
+  }
+  p.a.ms = 2100;
+  p.a.paced = 2000;
+  p.b.ms = 14000;
+  p.b.requests = 15;
+  run_for(e, 3600000);
+  CHECK(p.a.one_gap >= GZ_CHAINW_LOOK_MS && p.a.one_gap <= GZ_CHAINW_LOOK_MS + 2 * 14000);
+  p.a.ms = 14000;
+  p.a.paced = 0;
+  run_for(e, 1200000);
+  CHECK(gz_multi_quick(&p.multi) == 0);
+  mid_engine = e;
+  mid_at = 0;
+  p.b.during = send_mid;
+  unsigned a = p.a.posts;
+  run_for(e, 1200000);
+  CHECK(mid_at != 0 && p.a.posts == a + 1 && p.a.post_at - mid_at <= 14000 && p.b.posts == 1);
+  gz_watch_free(e);
+  gz_chain_destroy(&p.multi);
+}
+
 /* What is owed has a bound, and past it nothing is dropped; and what was never sent goes before what is sent again. */
 static void test_broadcast_many(test_state *T) {
   pair p;
@@ -657,8 +729,13 @@ static void test_broadcast_many(test_state *T) {
   CHECK(p.a.posts == GZ_CHAINW_MAX_OWED);
   unsigned b = p.b.posts;
   CHECK(b == 1);
+  for (int i = 0; i < 6; i++) { /* it fails on, and rests for 30 s */
+    clock_at = gz_multi_free_at(&p.multi, 2u, false);
+    (void)ask(&p);
+  }
+  CHECK(gz_multi_free_at(&p.multi, 2u, false) == clock_at + GZ_MULTI_REST_FAILED_MAX_MS);
   send(T, e, GZ_CHAINW_MAX_OWED + 1);
-  for (int i = 0; i < 40 && memcmp(p.b.last, p.a.last, GZ_HASH_LEN) != 0; i++) {
+  for (int i = 0; i < 20 && memcmp(p.b.last, p.a.last, GZ_HASH_LEN) != 0; i++) {
     clock_at += 1000;
     (void)gz_watch_step(e);
   }
@@ -793,7 +870,14 @@ static void keep_worst(const fs_opts *o, const fs_result *r) {
   }
 }
 
+/* "chain_test_fair PART OF [short]": every OF-th case, from the PART-th; the tests of single rules are in part 1. Nothing
+ * said: all of them. Short (or GZ_FAIR_SHORT set): fewer cases, for the mutation runs and valgrind. */
+static unsigned part = 1, parts = 1, n_seen_cases;
+static bool shorter;
+
+/* Runs a case if it is in this part, and says whether it was. */
 static bool run_one(test_state *T, const char *name, const fs_opts *o, const bound *b, fs_result *r) {
+  if (n_seen_cases++ % parts != part - 1) return false;
   int before = T->failed;
   fs_run(o, r);
   keep_worst(o, r);
@@ -808,7 +892,7 @@ static bool run_one(test_state *T, const char *name, const fs_opts *o, const bou
     fprintf(stderr, "    %s: %zu watches, %s, scope %d, bad first %d, late %d: sent %.1f first %.1f any %.1f tip %.1f min, %llu tips\n",
             name, o->watches, fs_mode_name(o->bad[0].mode), o->bad[0].scope, o->bad_first, o->late, (double)r->answered_ms / FS_MIN,
             (double)r->first_gap_ms / FS_MIN, (double)r->gap_ms / FS_MIN, (double)r->tip_gap_ms / FS_MIN, (unsigned long long)r->tips);
-  return T->failed == before;
+  return true;
 }
 
 #define S15 .mode = FS_SLOW, .ms = 14900
@@ -841,6 +925,7 @@ static const scene SCENES[] = {
     {"decoys, in a block", {.bad = {{S15, EL, .lie = FS_DECOYS}}, .late = true}, 8, 8, 6000, 150000, false},
     {"decoys, then the spender", {.bad = {{S15, EL, .lie = FS_DECOYS_SPENT}}}, 8, 8, 6000, 230000, false},
     {"decoys, two honest", {.bad = {{S15, EL, .lie = FS_DECOYS}, {0}}, .n_bad = 2}, 8, 8, 7000, 80000, false},
+    {"one output a round", {.bad = {{.lie = FS_ONE_A_ROUND}}}, 8, 8, 6000, 34000, false},
     {"headers silent", {.bad = {{S15, EL, .lie = FS_HEADERS_SILENT}}}, 8, 8, 6000, 0, true},
     {"headers wrong", {.bad = {{S15, EL, .lie = FS_HEADERS_WRONG}}}, 8, 8, 6000, 0, true},
     {"headers wrong, two honest", {.bad = {{S15, EL, .lie = FS_HEADERS_WRONG}, {0}}, .n_bad = 2}, 8, 8, 7000, 150000, true},
@@ -853,7 +938,7 @@ static const scene SCENES[] = {
  * unasked, and a tip untold. */
 static void test_hh30_scenes(test_state *T) {
   static const size_t sizes[] = {72, 1, 512, 1024};
-  bool some = getenv("GZ_FAIR_SHORT") != NULL; /* the mutation runs: one size, and one long header chain */
+  bool some = shorter; /* one size, and one long header chain */
   fs_result r;
   for (size_t i = 0; i < sizeof SCENES / sizeof SCENES[0]; i++) {
     const scene *s = &SCENES[i];
@@ -880,7 +965,7 @@ static void test_hh30_scenes(test_state *T) {
 /* HH-30, the simpler faults: a server that is slow, throttles, refuses, hangs, answers garbage, or hangs and answers in
  * turn, to all questions or to some, in both orders, with a spend in a block and with 64 broadcasts a tip. */
 static void test_hh30_one_bad_server(test_state *T) {
-  bool some = getenv("GZ_FAIR_SHORT") != NULL;
+  bool some = shorter;
   fs_result r;
   for (int mode = FS_OK; mode <= FS_SLOWEST; mode++) {
     for (int scope = FS_ALL; scope <= FS_TIP; scope++) {
@@ -891,9 +976,9 @@ static void test_hh30_one_bad_server(test_state *T) {
         bound b = {8 * FS_MIN, 8 * FS_MIN, 8ull * FS_MIN + 7000 * (uint64_t)o.watches, 0};
         bool tips = mode == FS_OK || mode == FS_SLOW || mode == FS_SLOWEST || scope == FS_NOT_TIP;
         if (tips) b.tip_ms = 48ull * FS_HOUR;
-        (void)run_one(T, "one bad server", &o, &b, &r);
         /* the slow one still completes what two servers must agree on, and is given the answer too */
-        if (mode == FS_OK || mode == FS_SLOW || mode == FS_SLOWEST) CHECK(r.synced > 0 && r.bad_posts > 0);
+        if (run_one(T, "one bad server", &o, &b, &r) && (mode == FS_OK || mode == FS_SLOW || mode == FS_SLOWEST))
+          CHECK(r.synced > 0 && r.bad_posts > 0);
       }
     }
   }
@@ -914,15 +999,14 @@ static void test_catches_up(test_state *T) {
   fs_result r;
   for (int first = 0; first < 2; first++) {
     fs_opts o = {.watches = 72, .bad = {{.mode = FS_GLITCH}}, .bad_first = first != 0, .burst = 100, .run_ms = 48ull * FS_HOUR};
-    (void)run_one(T, "catching up", &o, &b, &r);
-    CHECK(r.caught_up > 0);
+    if (run_one(T, "catching up", &o, &b, &r)) CHECK(r.caught_up > 0);
   }
 }
 
 /* HH-31: a server that agrees the output is spent, and then holds back what the report needs (the tip, or the
  * transaction's bytes): the agreement silences nobody. With fairness on and off. */
 static void test_hh31_agrees_and_holds_back(test_state *T) {
-  bool some = getenv("GZ_FAIR_SHORT") != NULL;
+  bool some = shorter;
   fs_result r;
   for (int scope = FS_TIP; scope <= FS_BYTES; scope++) {
     for (int mode = FS_429; mode <= FS_SLOWEST; mode++) {
@@ -946,35 +1030,53 @@ static void test_told_again(test_state *T) {
   fs_run(&o, &r);
   CHECK(r.answered && r.told_again >= 40 && r.told_again <= 60);
   CHECK(r.again_gap_ms >= GZ_CHAINW_ONE_SOURCE_AGAIN_MS - 5 * FS_MIN && r.again_gap_ms <= GZ_CHAINW_ONE_SOURCE_AGAIN_MS + 5 * FS_MIN);
+  /* only the slow server shows it: the quick one asked alone in between does not make it news again */
+  fs_opts s = {.watches = 1, .bad = {{.mode = FS_SLOW}}, .unseen = true, .whole = true, .run_ms = 6ull * FS_HOUR};
+  for (int order = 0; order < 2; order++) {
+    s.bad_first = order != 0;
+    fs_run(&s, &r);
+    CHECK(r.alone >= 5 && r.alone_apart_ms >= GZ_CHAINW_ONE_SOURCE_AGAIN_MS);
+  }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   test_state state = {0, 0, 0}, *T = &state;
   gz_network_allow_regtest(true);
-  bool some = getenv("GZ_FAIR_SHORT") != NULL;
-  RUN(test_failed_rests);
-  RUN(test_slow_is_asked);
-  RUN(test_question_ends);
-  RUN(test_quorum_kept);
-  RUN(test_stops);
-  RUN(test_interrupted);
-  RUN(test_ask_whom);
-  RUN(test_broadcast_owed);
-  RUN(test_broadcast_refused);
-  RUN(test_broadcast_slow);
-  RUN(test_broadcast_many);
-  RUN(test_evidence_goes_round);
-  RUN(test_tip_waits_for_rest);
-  RUN(test_worker);
+  shorter = getenv("GZ_FAIR_SHORT") != NULL || (argc == 4 && strcmp(argv[3], "short") == 0);
+  if (argc >= 3) {
+    part = (unsigned)strtoul(argv[1], NULL, 10);
+    parts = (unsigned)strtoul(argv[2], NULL, 10);
+  }
+  if (argc == 2 || argc > 4 || (argc == 4 && !shorter) || part < 1 || part > parts) {
+    fprintf(stderr, "usage: chain_test_fair [PART OF [short]]\n");
+    return 2;
+  }
+  if (part == 1) {
+    RUN(test_failed_rests);
+    RUN(test_slow_is_asked);
+    RUN(test_question_ends);
+    RUN(test_quorum_kept);
+    RUN(test_stops);
+    RUN(test_interrupted);
+    RUN(test_ask_whom);
+    RUN(test_broadcast_owed);
+    RUN(test_broadcast_refused);
+    RUN(test_broadcast_slow);
+    RUN(test_broadcast_many);
+    RUN(test_long_question);
+    RUN(test_evidence_goes_round);
+    RUN(test_tip_waits_for_rest);
+    RUN(test_worker);
+    RUN(test_told_again);
+  }
   RUN(test_catches_up);
-  if (some && T->failed != 0) return 1; /* a mutant is caught: the long part is not needed */
-  RUN(test_told_again);
+  if (shorter && T->failed != 0) return 1; /* a mutant is caught: the long part is not needed */
   RUN(test_hh30_scenes);
   RUN(test_hh30_one_bad_server);
   RUN(test_hh31_agrees_and_holds_back);
   for (size_t i = 0; i < 4; i++)
     printf("worst with %zu watches: breach %.1f, channel output %.1f, any output %.1f min\n", worst[i].watches,
            (double)worst[i].sent / FS_MIN, (double)worst[i].first / FS_MIN, (double)worst[i].any / FS_MIN);
-  printf("%u cases\n", n_cases);
+  printf("part %u of %u: %u of %u cases\n", part, parts, n_cases, n_seen_cases);
   TEST_MAIN_END("chain_fair");
 }

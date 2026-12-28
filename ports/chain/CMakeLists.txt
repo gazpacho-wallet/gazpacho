@@ -181,8 +181,12 @@ if(GZ_CHAIN_TESTS)
   add_executable(chain_test_fair tests/test_fair.c tests/fairsim.c)
   target_link_libraries(chain_test_fair PRIVATE gazpacho_chain_electrum gazpacho_chain_ownnode gazpacho_chain)
   target_compile_options(chain_test_fair PRIVATE ${GZ_CHAIN_WARNINGS})
-  add_test(NAME chain_fair COMMAND chain_test_fair)
-  set_tests_properties(chain_fair PROPERTIES TIMEOUT 600)
+  # In six parts, each a sixth of the cases, the first with the tests of single rules: in one piece it took 655 s of its
+  # 600 in the gcc ASan+UBSan build.
+  add_test(NAME chain_fair COMMAND chain_test_fair 1 6)
+  foreach(part 2 3 4 5 6)
+    add_test(NAME chain_fair_${part} COMMAND chain_test_fair ${part} 6)
+  endforeach()
 endif()
 
 # A chain source opened from its settings (chain_source.h): the program's one way to open an Electrum or own-node

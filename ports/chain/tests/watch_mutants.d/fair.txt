@@ -47,8 +47,8 @@ f-again-none ## watch.c ##     tell_again(e);\n ## ;\n
 f-again-always ## watch.c ## w->state != ST_CONFIRMED || e->read_at == 0) return UINT64_MAX; ## e->read_at == 0) return UINT64_MAX;
 f-again-while-read ## watch.c ## (w->again_at > e->read_at ? w->again_at : e->read_at) ## w->again_at
 f-evidence-endless ## watch.c ## if (even && any && now_ms(e) >= until) return true; ## ;
-f-evidence-anew ## watch.c ## if (!even || !e->evidence_left) e->round++; ## e->round++;
 f-order-by-place ## watch.c ## (w->first != best->first ? w->first : w->order < best->order) ## false
+f-order-no-oldest ## watch.c ## (w->first != best->first ? w->first : w->order < best->order) ## (!best->first && w->first)
 f-first-late ## watch.c ## (w->first != best->first ? w->first : w->order < best->order) ## w->order < best->order
 f-pass-ends ## watch.c ## if (ends_pass(r)) missed = true; ## if (ends_pass(r)) return;
 f-pass-endless ## watch.c ## if (!missed || !settled || e->rounds >= ROUNDS_MAX) return; ## if (!missed || !settled) return;
