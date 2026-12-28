@@ -343,6 +343,9 @@ int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vo
 
 int gzp_chain_watch_channel(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
 {
+    char hex[65];
+    gzp_hex(txid, 32, hex);   /* internal order, as watch-outpoint */
+    gzp_log("chain-watch-channel txid=%s vout=%u guards=%zu", hex, (unsigned)vout, c->n_guards);
     return watch_outpoint(c, txid, vout, depth, gen, 1);
 }
 

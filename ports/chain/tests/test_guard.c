@@ -760,7 +760,17 @@ static void test_stale(test_state *T) {
   (void)set(0, false); /* set again in between: told again at the next look, which is not hurried */
   CHECK(gz_guard_wait_ms(B.g, 0) == GZ_CHAINW_LOOK_MS); /* Kills g-set-again-hurries. */
   pass(0, GZ_CHAINW_LOOK_MS);
-  CHECK(B.n_ev == 3); /* Kills g-set-again-silent. */
+  CHECK(B.n_ev == 3);
+  /* the same in the first minutes of the machine's clock, when nothing is ten minutes old */
+  bench();
+  at_ms = 1000;
+  names(&B.s[0], &x);
+  (void)set(0, false);
+  settle(0);
+  CHECK(B.n_ev == 1);
+  (void)set(0, false);
+  pass(0, GZ_CHAINW_LOOK_MS);
+  CHECK(B.n_ev == 2); /* Kills g-set-again-silent. */
 }
 
 static void unwatch_0(void) { gz_guards_unwatch(B.g, B.f[0].id, 0); }
@@ -963,6 +973,40 @@ static void test_reset_hangs(test_state *T) {
   gz_chainw_free(w);
 }
 
+static bool until_waits(gz_chainw *w, size_t queued, uint64_t waits) {
+  gz_chainw_stats st;
+  for (int i = 0; i < 5000; i++) {
+    gz_chainw_stats_get(w, &st);
+    if (st.queued_events == queued && st.waits >= waits) return true;
+    nap(1);
+  }
+  return false;
+}
+
+/* Both guards wait for room, then the worker behind them; the guards' output is dropped, so they need none after all.
+ * Two events are taken, no more come: the worker must have been woken too. */
+static void test_room_for_all(test_state *T) {
+  gz_chainw *w = worker(2);
+  gz_chainw_stats st;
+  gz_chainw_event ev;
+  bool third = false;
+  for (int i = 1; i < 3; i++) script(&R.s[i], false, &R.x[0]);
+  for (int quiet = 0; quiet < 100; quiet++, nap(1)) /* the first pass is over */
+    while (gz_chainw_take(w, &ev) == 1) quiet = 0;
+  CHECK(gz_chainw_coin(w, 1, R.f[0].id, 0) == GZ_CHAINW_OK && gz_chainw_coin(w, 2, R.f[0].id, 0) == GZ_CHAINW_OK);
+  CHECK(until_waits(w, 2, 0));
+  gz_chainw_stats_get(w, &st);
+  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  CHECK(until_waits(w, 2, st.waits + 2));
+  CHECK(gz_chainw_coin(w, 3, R.f[0].id, 0) == GZ_CHAINW_OK);
+  CHECK(until_waits(w, 2, st.waits + 3));
+  CHECK(gz_chainw_unwatch_outpoint(w, R.f[0].id, 0) == GZ_CHAINW_OK);
+  for (int i = 0; i < 3000 && !third; i++, nap(1))
+    while (gz_chainw_take(w, &ev) == 1) third = third || (ev.kind == GZ_CHAINW_COIN && ev.coin.id == 3);
+  CHECK(third); /* Kills g-room-lost. */
+  gz_chainw_free(w);
+}
+
 /* The event queue is full: the guards wait for room, nothing is lost, one whose output is dropped meanwhile tells
  * nothing and leaves the room to the others, and a stop ends the wait. */
 static void test_events_full(test_state *T) {
@@ -982,7 +1026,7 @@ static void test_events_full(test_state *T) {
   while (next_told(w, &ev)) {
     if (++told == 2) break;
   }
-  CHECK(told == 2); /* Kills g-room-lost. */
+  CHECK(told == 2);
   gz_chainw_free(w);
   for (int drop = 0; drop < 2; drop++) {
     w = worker(2);
@@ -1268,6 +1312,7 @@ int main(int argc, char **argv) {
   RUN(test_worker_config);
   RUN(test_other_hangs);
   RUN(test_reset_hangs);
+  RUN(test_room_for_all);
   RUN(test_events_full);
   RUN(test_stress);
   if (shorter && T->failed != 0) return 1; /* a mutant is caught: the long part is not needed */

@@ -10,6 +10,9 @@
  *   test_program_chain_real edges    a restart, a change of servers and an end while every request hangs, and the
  *                                    minimum fee asked while a server hangs: the loop never waits
  *
+ *   test_program_chain_real backlog  more broadcasts than the worker and the backlog take while a server hangs: the honest
+ *                                    server has every one, and the backlog keeps room for watches
+ *
  * What the simulated clock of chain_guard leaves out (threads, sockets, the adapter) is in here. */
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
@@ -25,6 +28,7 @@
 #include "gazpacho/chain.h"
 #include "pchain.h"
 #include "wport.h"
+#include "../../program/executor.c" /* execute_one: what the node's flag becomes at the worker */
 
 #define WATCHES 10
 #define CHANNELS 4
@@ -59,6 +63,7 @@ static struct {
     int armed;      /* the chain is open: from now on they are slow or hang */
     int over;       /* the servers let go of what they hold */
     unsigned hung;  /* requests that hang now */
+    unsigned posts; /* transactions sent to the honest one */
     uint8_t hdr[TIPS_MAX][GZ_HEADER_LEN], id[TIPS_MAX][32];
     uint32_t top;
     tx_t prev[WATCHES], spender, answer;
@@ -193,6 +198,7 @@ static int answer(int k, const char *path, const char *body, char *out)
             S.refused += !k;
             return strcpy(out, "bad-txns-inputs-missingorspent"), 400;
         }
+        S.posts += !k;
         if (!k && !memcmp(id, S.answer.id, 32) && !S.answered) {
             S.answered = 1;
             S.answered_at = now_ms();
@@ -356,11 +362,11 @@ static void serve_none(int n)
     }
 }
 
-static void open_chain(gzp_chain_t *c, int n)
+static void open_chain(gzp_chain_t *c, int n, const gzp_chain_limits_t *lim)
 {
     static const char *const ops[3] = {"a", "b", "c"};
     const char *urls[3] = {URL[0], URL[1], URL[2]};
-    if (gzp_chain_open(c, urls, ops, (size_t)n, GZ_NET_REGTEST, 5000, NULL) != 0) {
+    if (gzp_chain_open(c, urls, ops, (size_t)n, GZ_NET_REGTEST, 5000, lim) != 0) {
         fprintf(stderr, "the chain did not open\n");
         exit(1);
     }
@@ -383,7 +389,7 @@ static void scene(int which)
     unsigned told = 0;
     uint64_t start;
     serve_all(which, n);
-    open_chain(&c, n);
+    open_chain(&c, n, NULL);
     CHECK(c.n_guards == (size_t)n);
     for (int i = 0; i < WATCHES; i++)
         CHECK((i < CHANNELS ? gzp_chain_watch_channel : gzp_chain_watch_outpoint)(&c, S.prev[i].id, 0, 1, (uint32_t)i + 1) == 0);
@@ -481,12 +487,29 @@ static void edges(void)
     S.spent = 1;
     S.spent_at = now_ms();
     pthread_mutex_unlock(&MU);
-    open_chain(&c, 2);
+    open_chain(&c, 2, NULL);
     c.mempool_answer = on_mempool;
     CHECK(c.n_guards == 2);
-    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
-    CHECK(breach_told(&c, 5000)); /* the worker hangs at the other server; the honest one's guard tells it */
+    /* the node's own action, through the executor: the flag reaches the guards, and only with it */
+    static gzp_exec_t ex;
+    gz_action_t a;
+    ex.chain = &c;
+    memset(&a, 0, sizeof a);
+    a.kind = GZ_ACTION_WATCH_OUTPOINT;
+    a.u.watch_outpoint.depth = 1;
+    a.u.watch_outpoint.gen = 1;
+    memcpy(a.u.watch_outpoint.outpoint.txid, S.prev[1].id, 32);
+    execute_one(&ex, &a);
+    memcpy(a.u.watch_outpoint.outpoint.txid, S.prev[0].id, 32);
+    a.u.watch_outpoint.first = 1;
+    execute_one(&ex, &a);
+    CHECK(!ex.fatal);
+    /* the worker hangs at the other server; the honest one's guard tells it. Kills cg-executor-flag, cg-flag-lost. */
+    CHECK(breach_told(&c, 5000));
     until_hung(2); /* the worker's request and a guard's */
+    pthread_mutex_lock(&MU);
+    CHECK(S.last[0] && !S.last[1]);
+    pthread_mutex_unlock(&MU);
 
     /* the servers' minimum fee: the loop does not wait for the one that hangs */
     from = now_ms();
@@ -508,8 +531,8 @@ static void edges(void)
     CHECK(gzp_chain_client_open(&lookup, src, 2, GZ_NET_REGTEST, 0, &c.opts, NULL, 0) == 0);
     from = now_ms();
     CHECK(gzp_chain_swap(&c, &worker, &lookup, src, 2) == 1);
-    CHECK(now_ms() - from < 3000);
-    CHECK(c.n_guards == 2 && breach_told(&c, 5000));
+    CHECK(now_ms() - from < 3000); /* Kills cg-interrupt. */
+    CHECK(c.n_guards == 2 && breach_told(&c, 5000)); /* Kills cg-swap-flag. */
 
     /* the minimum fee comes, from the one that answers, once the other's time is up (the test's servers let go) */
     pthread_mutex_lock(&MU);
@@ -534,8 +557,8 @@ static void edges(void)
     pthread_mutex_lock(&MU);
     S.spent = 1;
     pthread_mutex_unlock(&MU);
-    open_chain(&c, 1);
-    CHECK(c.n_guards == 0);
+    open_chain(&c, 1, NULL);
+    CHECK(c.n_guards == 0); /* Kills cg-one-server. */
     CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
     CHECK(breach_told(&c, 10000));
     gzp_chain_close(&c);
@@ -543,11 +566,54 @@ static void edges(void)
     printf("edges: done, minimum fee answers=%d\n", mm_answered);
 }
 
+/* The worker hangs with its sixteen broadcasts; the backlog has room for eight requests. */
+static void backlog(void)
+{
+    enum { SENT = 40, ROOM = 8 };
+    static gzp_chain_t c;
+    static const uint8_t pay[22] = {0x00, 0x14, 0xab};
+    gzp_chain_limits_t lim;
+    uint64_t id = 0, from;
+    unsigned posts = 0;
+    tx_t t[SENT];
+    memset(&lim, 0, sizeof lim);
+    lim.backlog = ROOM;
+    serve_all(HANG, 2);
+    open_chain(&c, 2, &lim);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
+    until_hung(2);
+    for (int i = 0; i < SENT; i++) {
+        uint8_t in[32] = {0x77};
+        in[1] = (uint8_t)i;
+        make(&t[i], in, AMOUNT, pay, sizeof pay, NULL);
+        CHECK(gzp_chain_broadcast(&c, t[i].b, t[i].n, NULL) == 0);
+        CHECK(i != GZ_CHAINW_MAX_BROADCASTS + 1 || c.n_backlog == 2);
+        if (i == GZ_CHAINW_MAX_BROADCASTS + 1) { /* one that waits there is not queued twice */
+            CHECK(gzp_chain_broadcast(&c, t[i].b, t[i].n, NULL) == 0);
+            CHECK(c.n_backlog == 2); /* Kills cg-waits-twice. */
+        }
+    }
+    CHECK(c.n_backlog == ROOM - ROOM / 4); /* Kills cg-backlog-fills. */
+    /* the rest is for watches, and for a transaction whose result is waited for */
+    CHECK(gzp_chain_watch_tx(&c, t[0].id, 1, 2) == 0 && c.n_backlog == ROOM - 1);
+    CHECK(gzp_chain_broadcast(&c, t[SENT - 1].b, t[SENT - 1].n, &id) == 0 && id != 0 && c.n_backlog == ROOM); /* Kills cg-result-waited. */
+    for (from = now_ms(); posts < SENT && now_ms() - from < 20000; wait_ms(20)) {
+        pthread_mutex_lock(&MU);
+        posts = S.posts;
+        pthread_mutex_unlock(&MU);
+    }
+    CHECK(posts >= SENT); /* Kills cg-copy-gone. */
+    gzp_chain_close(&c);
+    serve_none(2);
+    printf("backlog: %u sent to the honest server\n", posts);
+}
+
 int main(int argc, char **argv)
 {
     int found = 0;
     gz_network_allow_regtest(true);
     if (argc == 2 && !strcmp(argv[1], "edges")) edges(), found = 1;
+    if (argc == 2 && !strcmp(argv[1], "backlog")) backlog(), found = 1;
     for (int i = 0; argc == 2 && i < CASES; i++)
         if (!strcmp(argv[1], NAMES[i])) scene(i), found = 1;
     if (!found) return 2;
