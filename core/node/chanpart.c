@@ -5258,6 +5258,11 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         ct_why = "round";
         if (x && x->state == 1u && !x->refused && x->key_index == k->key_index && memcmp(x->scope, k->scope, 32) == 0 &&
             memcmp(x->round_id, z.data, 32) == 0) {
+            gz_bytes_t fo;
+            if (!fix(cmd, 34, 36, &fo)) {
+                memset(k, 0, sizeof *k);
+                return result(out, cmd, 400, "bad_request");
+            }
             if (gz_ct_from_round(c, x, &k->ct, &lf, &ct_why) == GZ_CT_OK &&
                 (lf.leaf_len > sizeof k->leaf || lf.kick_len > sizeof k->kickoff))
                 ct_why = "leaf";

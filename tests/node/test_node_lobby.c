@@ -9604,7 +9604,7 @@ static void test_chan_open_reserved(void)
 
 /* ---- B9-5: the commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, G2) ---------------------------------------
  * gz_chp_commit0 over channels restored from crafted journals, their engines' commitment numbers set by the test (the
- * engine's own opening is test_channel_engine's and program_chan_index's): the member says yes only for its own
+ * engine's own opening is test_channel_engine's and chan_terms.h's): the member says yes only for its own
  * channel of the round, opened at its reservation (state 2), commitment 0 complete and not failed; the host only when
  * every member's channel has both commitments 0, naming the others in `missing`. */
 static void test_chan_commit0_hook(void)

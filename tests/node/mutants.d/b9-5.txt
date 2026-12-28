@@ -2,11 +2,9 @@
 # order and S5 (chan_engine.c) are killed by test_channel_engine (open_order, open_both); chanpart.c's opening terms,
 # the order rule of channel_open's funding outpoint and the commit0 hook by test_node_lobby (test_chan_open_terms,
 # test_chan_index_journal, test_chan_commit0_hook). Each was applied by hand on the build server and the test failed
-# (PR body). The four marked untested are killed by program_chan_index, which this tool does not run.
-# untested b95-s5-record-type: killed by program_chan_index (the member's S5 batch typed signed_other: no commit0 record, case 9)
+# (PR body). The one marked untested is killed by program_chan_index, which this tool does not run;
+# b95-s5-record-type and b95-used-state by test_node_lobby since B9c (ct_journal), b95-open-reservation-round too.
 # untested b95-open-owner: killed by program_chan_index (a channel at lobby A's c = 1 opens on both sides, case 8)
-# untested b95-open-reservation-round: killed by program_chan_index (the opening naming another round is taken, case 9)
-# untested b95-used-state: killed by program_chan_index (no state-2 record beside the channel_open, cases 9 and 7)
 b95-open-second-o1	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_MEMBER || (e->p.open_flags & 2)) return fail(e, out);	if (me(e) != GZ_CH_SIDE_MEMBER) return fail(e, out);
 b95-open-at-host	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_MEMBER || (e->p.open_flags & 2))	if ((e->p.open_flags & 2))
 b95-accept-second	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 1) || (e->p.open_flags & 2))	if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 1))

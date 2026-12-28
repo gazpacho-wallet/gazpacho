@@ -534,6 +534,36 @@ static size_t ct_open_batch(int n, gz_record_t **rec, gz_bytes_t *v)
     return 0;
 }
 
+/* B9-5 (journal.md 9.2), at the reservation's own opening: the reservation at state 2 and the channel_open with the
+ * funding outpoint in one batch, once; then one commit0 record, in a later one. */
+static void ct_journal(int n, const gz_outpoint_t *fo)
+{
+    int used = -1, open = -1, c0 = -1, n_used = 0, n_open = 0, n_c0 = 0;
+    uint8_t op[36];
+    memcpy(op, fo->txid, 32);
+    gz_put_u32(op + 32, fo->vout);
+    for (size_t b = 0; b < N[n].n_batches; b++)
+        for (size_t k = 0; k < N[n].batches[b].n; k++) {
+            const gz_record_t *r = &N[n].batches[b].recs[k];
+            gz_bytes_t id = {NULL, 0}, v = {NULL, 0};
+            if (r->type != 0x0005001cu && r->type != 0x00050002u && r->type != 0x00050006u) continue;
+            if (gz_rec_find(r->bytes, 2, &id) != 1 || id.len != 32 || memcmp(id.data, CT_ID, 32) != 0) continue;
+            if (r->type == 0x0005001cu && gz_rec_find(r->bytes, 18, &v) == 1 && v.len == 1 && v.data[0] == 2) {
+                used = (int)b;
+                n_used++;
+            } else if (r->type == 0x00050002u) {
+                CHECK(gz_rec_find(r->bytes, 30, &v) == 1 && v.len == 36 && !memcmp(v.data, op, 36));
+                open = (int)b;
+                n_open++;
+            } else if (r->type == 0x00050006u) {
+                c0 = (int)b;
+                n_c0++;
+            }
+        }
+    CHECK(n_used == 1 && n_open == 1 && used == open);   /* kills b95-used-state */
+    CHECK(n_c0 == 1 && c0 > open);                       /* kills b95-s5-record-type */
+}
+
 static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
 {
     chp_chan_t *k;
@@ -741,6 +771,10 @@ static void ct_open_both(const ct_world_t *w)
         CHECK(gz_che_member_balance(&k->e) == 0);
     }
     if (ct_chan(1)->e.p.own_n != 0 || ct_chan(0)->e.p.own_n != 0) return;
+    CHECK(!memcmp(ct_chan(0)->snap.own_txid, ct_chan(1)->snap.other_txid, 32) &&
+          !memcmp(ct_chan(1)->snap.own_txid, ct_chan(0)->snap.other_txid, 32));   /* the same two transactions */
+    ct_journal(0, &fo);
+    ct_journal(1, &fo);
     ct_dates(&e);
     ct_restarts(0, w, &e);
     ct_restarts(1, w, &e);
