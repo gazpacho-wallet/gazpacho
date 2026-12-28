@@ -89,6 +89,7 @@
 #define CHP_REC_LWCLAIM 0x00050018u   /* locked_claim (rev2nd203 M-6) */
 #define CHP_REC_INDEX   0x0005001cu   /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4) */
 #define CHP_REC_J1      0x00050020u   /* release_ladder (journal.md 9.2a; CLAIM-SAFETY 9.7 J-1) */
+#define CHP_REC_TERMS   0x00050022u   /* channel_terms (journal.md 9.2; B9c): a factory's channel's, with its channel_open */
 enum {   /* release_ladder's fields */
     J1F_ID = 2,          /* channel_id */
     J1F_KIND = 4,        /* the entry kind: 1 the ladder (2 and 3 reserved: a tower's stored and sealed) */
@@ -1037,22 +1038,41 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
         memcpy(op, k->fund_op.txid, 32);
         gz_put_u32(op + 32, k->fund_op.vout);
         PUT(30, op, 36);
-        if (k->ct.factory) {   /* B9c: its terms, in the record the channel begins with */
-            uint8_t ct[GZ_CT_RECORD];
-            gz_ct_encode(&k->ct, ct);
-            PUT(32, ct, sizeof ct);                                                         /* RULE-NODE:CT_SAVED */
-        }
     }
 #undef PUT
-    return st == GZ_OK ? save_rec(out, CHP_REC_OPEN, b, at) : st;
+    if (st == GZ_OK) st = save_rec(out, CHP_REC_OPEN, b, at);
+    if (st == GZ_OK && k->ct.factory) {
+        /* B9c: its terms, in the same batch. A record of their own: a program that does not know its type, an even
+         * one, does not start (journal.md 6), where an unknown field of channel_open was passed over */
+        uint8_t ct[GZ_CT_RECORD];
+        at = 0;
+        gz_ct_encode(&k->ct, ct);
+        st = gz_rec_put(b, CHP_OPEN_MAX, &at, 2, k->channel_id, 32);
+        if (st == GZ_OK) st = gz_rec_put(b, CHP_OPEN_MAX, &at, 4, ct, sizeof ct);
+        if (st == GZ_OK) st = save_rec(out, CHP_REC_TERMS, b, at);                          /* RULE-NODE:CT_SAVED */
+    }
+    return st;
 }
 #endif
+
+/* channel_open's and channel_terms' even fields: another is a later version's (journal.md 9.2) */
+static const uint8_t OPEN_KNOWN[] = {2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30};
+static const uint8_t TERMS_KNOWN[] = {2, 4};
+static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *unknown);
+static int open_known(const gz_record_t *rec, uint64_t *unknown)
+{
+    int terms = rec->type == CHP_REC_TERMS;
+    return even_known(rec->bytes, terms ? TERMS_KNOWN : OPEN_KNOWN, terms ? sizeof TERMS_KNOWN : sizeof OPEN_KNOWN, unknown);
+}
 
 static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
 {
     chp_chan_t *k;
     gz_bytes_t v;
     gz_ch_basepoints_t own;
+    uint64_t unknown;
+    if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
+    if (!open_known(rec, &unknown)) return GZ_ERR_VERSION;                                  /* RULE-NODE:OPEN_EVEN_UNKNOWN */
     if (!fix(rec->bytes, 2, 32, &v) || find_id(P(c), v.data)) return GZ_ERR_CORRUPT;
     if (!(k = take_slot(c))) return GZ_ERR_CORRUPT;
     memcpy(k->channel_id, v.data, 32);
@@ -1094,23 +1114,28 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
         k->fund_op.vout = gz_get_u32(v.data + 32);
         k->have_fund_op = 1;
     }
-    /* B9c: the factory's terms. Absent from a factory's channel: an older build's, refused at the start
-     * (ct_at_start); present but unreadable, of another depth than the reservation's, or without a factory:
-     * corrupt */
-    switch (gz_rec_find(rec->bytes, 32, &v)) {
-    case 0: break;
-    case 1: {
-        const chp_idx_t *x = idx_by_id(P(c), k->channel_id);
-        if (!k->have_fund_op || !x || !gz_ct_decode(v.data, v.len, &k->ct) ||
-            (x->role == 2u && x->d != k->ct.d))                                             /* RULE-NODE:CT_LOAD */
-            return GZ_ERR_CORRUPT;
-        break;
-    }
-    default: return GZ_ERR_CORRUPT;
-    }
     k->used = 1;
     k->revoked_high = GZ_CHE_NONE;
     gz_chw_init(k->file, k->channel_id, 0);
+    return GZ_OK;
+}
+
+/* B9c: the factory's terms of a channel opened over one. No record: an older build's channel, refused at the start
+ * (ct_at_start). For no channel, one without a factory, one that has them or has a commitment saved, unreadable, or
+ * of another depth than the reservation's: corrupt. */
+static gz_status_t load_terms(gz_node_t *c, const gz_record_t *rec)
+{
+    chp_chan_t *k;
+    const chp_idx_t *x;
+    gz_bytes_t v;
+    uint64_t unknown;
+    if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
+    if (!open_known(rec, &unknown)) return GZ_ERR_VERSION;                                  /* RULE-NODE:TERMS_EVEN_UNKNOWN */
+    if (!fix(rec->bytes, 2, 32, &v) || !(k = find_id(P(c), v.data))) return GZ_ERR_CORRUPT;
+    if (!k->have_fund_op || k->ct.factory || k->have_snap) return GZ_ERR_CORRUPT;           /* RULE-NODE:CT_LOAD_ONCE */
+    x = idx_by_id(P(c), k->channel_id);
+    if (!x || !fix(rec->bytes, 4, GZ_CT_RECORD, &v) || !gz_ct_decode(v.data, v.len, &k->ct)) return GZ_ERR_CORRUPT;
+    if (x->role == 2u && x->d != k->ct.d) return GZ_ERR_CORRUPT;                            /* RULE-NODE:CT_LOAD */
     return GZ_OK;
 }
 
@@ -1461,6 +1486,18 @@ gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec)
             if (!admitted) p->ver_field = 0;
             else if (!cover) p->ver_field = J1F_HOST;
             else p->ver_field = even_known(rec->bytes, J1F_KNOWN, sizeof J1F_KNOWN, &field) ? J1F_KIND : field;
+            p->ver_found = p->ver_found_size = p->ver_want = p->ver_want_size = 0;
+        }
+        return GZ_ERR_VERSION;
+    }
+    if (rec->type == CHP_REC_OPEN || rec->type == CHP_REC_TERMS) {   /* B9c: before anything is written */
+        chp_t *p = P(c);
+        uint64_t field = 0;
+        if (!gz_rec_valid(rec->bytes) || open_known(rec, &field)) return GZ_OK;             /* RULE-NODE:OPEN_IN_PASS */
+        if (!p->ver_have) {
+            p->ver_have = 1;
+            p->ver_type = rec->type;
+            p->ver_field = field;
             p->ver_found = p->ver_found_size = p->ver_want = p->ver_want_size = 0;
         }
         return GZ_ERR_VERSION;
@@ -2368,10 +2405,10 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
  * other side's open_channel (member) or accept_channel (host) may be taken, else what fails. Every check
  * compares with this side's own terms (own_terms): the commitments 0 are built from them. A missing or
  * mis-sized record is malformed (decode).
- * B9c: in a factory's channel every term is the factory's, so any other value is refused, by either side and before
- * it signs anything: the in-flight cap, fwd_delta longer as well as shorter, and the host's two dates (D-b9c-1, a
- * departure from SD-1, which refuses none; SD-1's clamp stays, gz_ct_stop). An opening at or past the stop date, or
- * with no tip known, is refused too. */
+ * B9c: in a factory's channel every term is the factory's or this build's own, so any other value is refused, by
+ * either side and before it signs anything: the payment count, the in-flight cap, fwd_delta longer as well as
+ * shorter, and the host's two dates (D-b9c-1, a departure from SD-1, which refuses none; SD-1's clamp stays,
+ * gz_ct_stop). An opening at or past the stop date, or with no tip known, is refused too. */
 static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int *malformed, uint32_t dates[2])
 {
     chp_terms_t tm;
@@ -2395,6 +2432,11 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
     }
     NEED(24, 2);
     if (gz_get_u16(v.data) == 0 || gz_get_u16(v.data) > GZ_CHE_MAX_EACH_WAY) {          /* RULE-NODE:OPEN_MAX_HTLCS */
+        *malformed = 0;
+        return "max_accepted_htlcs";
+    }
+    /* a factory's channel: this build's own number, no fewer (each side keeps to its own count, L3) */
+    if (k->ct.factory && gz_get_u16(v.data) != GZ_CHE_MAX_EACH_WAY) {                    /* RULE-NODE:CT_OPEN_MAX_HTLCS */
         *malformed = 0;
         return "max_accepted_htlcs";
     }
@@ -2894,9 +2936,11 @@ static int pay_setup(gz_node_t *c, const chp_chan_t *first)
 }
 
 /* The tip and the clock, to the payment engine and to each channel engine
- * (7.3). What the node does not know yet is set the closed way: no package
- * check passed and the fee taken as high (L7), no counting copy (L5, L9;
- * the tower comes with SL2-B7). */
+ * (7.3). While the tip is not known the channel engines are given none, as in
+ * chp_env: no payment is committed or released (d2-open.md 8, "The tip";
+ * height 0 would be before every date). What the node does not know yet is
+ * set the closed way: no package check passed and the fee taken as high (L7),
+ * no counting copy (L5, L9; the tower comes with SL2-B7). */
 static void pay_env(gz_node_t *c)
 {
     chp_t *p = P(c);
@@ -2917,7 +2961,7 @@ static void pay_env(gz_node_t *c)
     }
 #endif
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
-        if (paid_slot(p, &p->ch[i])) {
+        if (paid_slot(p, &p->ch[i]) && c->tip != 0) {                                       /* RULE-NODE:PAY_ENV_TIP */
             env.hold = lv_hold(c, &p->ch[i]);   /* S3-4: the pre-freeze and the watch duty's return, per channel */
             gz_che_set_env(&p->ch[i].e, &env);
         }
@@ -5733,6 +5777,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     if (P(c)->j1_pend && !chan_snap_type(rec->type)) return GZ_ERR_CORRUPT;   /* RULE-J1:NOTHING_BETWEEN */
     if (rec->type == CHP_REC_J1) return load_j1(c, rec);
     if (rec->type == CHP_REC_OPEN) return load_open(c, rec);
+    if (rec->type == CHP_REC_TERMS) return load_terms(c, rec);
     if (rec->type == CHP_REC_INDEX) return load_index(c, rec);
     if (chan_snap_type(rec->type)) return load_batch(c, rec);
     if (pay_snap_type(rec->type)) return load_pay(c, rec);

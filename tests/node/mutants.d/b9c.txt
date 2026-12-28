@@ -30,8 +30,8 @@ b9c-start-refused-kept	core/node/chanpart.c	                memset(&k->ct, 0, si
 b9c-leaf-amount	core/node/chanpart.c	if (k->ct.factory) k->funding_amount = k->ct.capacity;	if (0) k->funding_amount = k->ct.capacity;
 # equivalent b9c-no-terms-bound: both callers of activate give the channel its terms or refuse it first; defence in depth.
 b9c-no-terms-bound	core/node/chanpart.c	if (k->ct.n == 0) return 0;	if (0) return 0;
-b9c-not-saved	core/node/chanpart.c	        if (k->ct.factory) {   /* B9c: its terms,	        if (0) {   /* B9c: its terms,
-b9c-load-depth	core/node/chanpart.c	            (x->role == 2u && x->d != k->ct.d))	            0)
+b9c-not-saved	core/node/chanpart.c	if (st == GZ_OK && k->ct.factory) {	if (0) {
+b9c-load-depth	core/node/chanpart.c	if (x->role == 2u && x->d != k->ct.d) return GZ_ERR_CORRUPT;	if (0) return GZ_ERR_CORRUPT;
 b9c-open-in-flight	core/node/chanpart.c	if (k->ct.factory && gz_get_u64(v.data) != tm.in_flight_msat) {	if (0) {
 b9c-open-fwd	core/node/chanpart.c	if (k->ct.factory && gz_get_u16(v.data) != tm.fwd_delta) {	if (0) {
 b9c-open-force-by	core/node/chanpart.c	if (k->ct.factory && dates[0] != tm.force_by) {	if (0) {
@@ -46,3 +46,21 @@ b9c-expiry-standin	core/node/chanpart.c	cfg->min_expiry_delta = k->ct.min_expiry
 b9c-pay-n	core/node/chanpart.c	cc->n = k->ct.n ? k->ct.n : PAY_N;	cc->n = PAY_N;
 b9c-pay-path-zero	core/node/chanpart.c	cc->path_seq1 = k->ct.path_seq1;	cc->path_seq1 = 0;
 b9c-pay-stop-zero	core/node/chanpart.c	        cc->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);         /*	        cc->host_stop_credit = 0;         /*
+b9c-aborted-round	core/node/chanterms.c	q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||	q->state == GZ_SIGN_ROUND_DEAD ||
+b9c-round-id	core/node/chanterms.c	memcmp(q->id, x->round_id, 32) == 0 && memcmp(q->def	memcmp(q->def
+b9c-round-scope	core/node/chanterms.c	memcmp(q->id, x->round_id, 32) == 0 && memcmp(q->def.outer_digest, x->scope, 32) == 0	memcmp(q->id, x->round_id, 32) == 0
+b9c-ack-round	core/node/chanterms.c	x->role != 2u || memcmp(x->round_id, r->id, 32) != 0 ||	x->role != 2u ||
+b9c-ack-scope	core/node/chanterms.c	            memcmp(x->scope, r->def.outer_digest, 32) != 0)	            0)
+b9c-same-d	core/node/chanterms.c	a->d == b->d && a->D	a->D
+b9c-same-deepest	core/node/chanterms.c	a->D == b->D && 	
+b9c-state-w-host	core/node/chanpart.c	s->W_host == t->W_host && 	
+b9c-open-max-htlcs	core/node/chanpart.c	if (k->ct.factory && gz_get_u16(v.data) != GZ_CHE_MAX_EACH_WAY) {	if (0) {
+b9c-open-in-pass	core/node/chanpart.c	if (!gz_rec_valid(rec->bytes) || open_known(rec, &field)) return GZ_OK;	if (1) return GZ_OK;
+b9c-open-even-unknown	core/node/chanpart.c	if (!open_known(rec, &unknown)) return GZ_ERR_VERSION;                                  /* RULE-NODE:OPEN_EVEN	(void)unknown;                                  /* RULE-NODE:OPEN_EVEN
+b9c-terms-even-unknown	core/node/chanpart.c	if (!open_known(rec, &unknown)) return GZ_ERR_VERSION;                                  /* RULE-NODE:TERMS_EVEN	(void)unknown;                                  /* RULE-NODE:TERMS_EVEN
+b9c-terms-no-outpoint	core/node/chanpart.c	if (!k->have_fund_op || k->ct.factory || k->have_snap)	if (k->ct.factory || k->have_snap)
+b9c-terms-twice	core/node/chanpart.c	if (!k->have_fund_op || k->ct.factory || k->have_snap)	if (!k->have_fund_op)
+b9c-offer-stop	core/node/chanpart.c	cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;	cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);
+b9c-pay-env-tip	core/node/chanpart.c	if (paid_slot(p, &p->ch[i]) && c->tip != 0) {	if (paid_slot(p, &p->ch[i])) {
+b9c-state-other	core/node/chanpart.c	(k->snap.other_n != GZ_CHE_NONE && !ct_state_same(&k->ct, &k->snap.other_state, k->snap_pre_ce1))	0
+b9c-path-inputs	core/node/chanterms.c	if (info.n_in != 1 || seq != GZ_TREE_D2_NSEQUENCE)	if (seq != GZ_TREE_D2_NSEQUENCE)

@@ -9,6 +9,8 @@
 
 static struct { uint32_t signed_other, completed, bound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
 static int CT_SIDE[2] = {0, 1};
+static const gz_che_t *CT_WATCH;      /* the member's engine: how it marked the payment its commitment first holds */
+static int CT_MARK = -1;
 static uint64_t CT_BIND_MORE;   /* the signer's leaf holds this much more than the leaf does */
 
 static int ct_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
@@ -17,10 +19,19 @@ static int ct_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t 
     return fc_keys(NULL, scope, epoch, index, c + 40u * (uint32_t)*(int *)ctx, factory, bp, member_K, payout);
 }
 static int ct_vnonce(void *ctx, uint64_t n, uint8_t v[66]) { (void)ctx; memset(v, (int)(n + 2), 66); return 0; }
-static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t v[66], gz_che_signed_t *o)
+/* The signer port's two calls as they are on both sides of pull request #433, which gives them the fulfilled payments
+ * and this macro: the second form can go once it is on main. */
+#ifdef GZ_CHE_SIGNER_LIMIT
+#define CT_PAID const gz_ch_paid_t *paid, uint32_t n_paid,
+#define CT_PAID_UNUSED (void)paid; (void)n_paid;
+#else
+#define CT_PAID
+#define CT_PAID_UNUSED
+#endif
+static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID const uint8_t v[66], gz_che_signed_t *o)
 {
     int s = *(int *)ctx;
-    (void)v;
+    (void)v; CT_PAID_UNUSED
     CT_SG[s].signed_other++;
     CT_SG[s].last = *st;
     CT_SG[s].owed += st->member_balance;
@@ -29,12 +40,15 @@ static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const u
     memset(o->txid, (int)(0x60 + s + 2 * (int)n), 32);
     return 0;
 }
-static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64],
+static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64],
                        uint8_t txid[32])
 {
     int s = *(int *)ctx;
-    (void)st; (void)psig;
+    (void)st; (void)psig; CT_PAID_UNUSED
     CT_SG[s].completed++;
+    if (s == 1 && CT_WATCH && CT_MARK < 0)
+        for (uint32_t i = 0; i < CT_WATCH->p.n_upd; i++)
+            if (CT_WATCH->p.upd[i].kind == GZ_CHE_ADD) CT_MARK = CT_WATCH->p.upd[i].fail_back;
     memset(sig, 0x5b, 64);
     memset(txid, (int)(0x60 + (1 - s) + 2 * (int)n), 32);
     return 0;
@@ -59,6 +73,16 @@ static int ct_penalties(void *ctx, const gz_ch_state_t *st, const uint8_t s[32],
     o->raw[6] = 1;
     memset(o->raw + 44, 0xff, 4);
     *n = 1;
+    return 0;
+}
+/* One rung, enough for the engine to release a payment (J-1): what it signs is not this file's subject. */
+static int ct_claims(void *ctx, const gz_ch_state_t *st, uint64_t n, uint32_t htlc, const uint8_t preimage[32],
+                     gz_che_rung_t *rung, uint32_t *count)
+{
+    (void)ctx; (void)st; (void)n; (void)htlc; (void)preimage;
+    memset(rung, 0, sizeof *rung);
+    rung->len = 1;
+    *count = 1;
     return 0;
 }
 static int ct_pcs(void *ctx, uint8_t s[32], uint8_t p[33])
@@ -87,6 +111,7 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     sg->member_secret = ct_secret;
     sg->host_pcs = ct_pcs;
     sg->penalties = ct_penalties;
+    sg->claims = ct_claims;
     return 0;
 }
 static const gz_chan_port_t CT_PORTS[2] = {
@@ -134,6 +159,12 @@ static void ct_pure(void)
     CHECK(!memcmp(b, c, sizeof b) && u.force_by == t.force_by && u.stop_bound == t.stop_bound &&
           u.min_expiry_delta == t.min_expiry_delta && u.fwd_delta == t.fwd_delta && u.payout_reserve == t.payout_reserve);
     CHECK(!gz_ct_decode(b, sizeof b - 1, &u));
+    u = t;
+    u.d = 1;
+    CHECK(!gz_ct_same_factory(&t, &u));                        /* kills b9c-same-d */
+    u = t;
+    u.D = 4;
+    CHECK(!gz_ct_same_factory(&t, &u));                        /* kills b9c-same-deepest */
     /* any byte changed: not read, or read as other terms, never as these */
     for (size_t i = 0; i < sizeof b; i++) {
         memcpy(c, b, sizeof b);
@@ -279,6 +310,8 @@ static void ct_hostile_open(int n, uint16_t kind, const uint8_t *msg, size_t len
         {38, -1, "why=host_stop_credit", 0}, {38, 1, "why=host_stop_credit", 0},   /* kills b9c-open-stop */
         {20, -1, NULL, 1}, {20, 1, NULL, 1},                                       /* W_host, or the member's W */
         {22, -1, "why=commit_feerate", 0}, {22, 1, "why=commit_feerate", 0},
+        {24, -3, "why=max_accepted_htlcs", 1}, {24, -1, "why=max_accepted_htlcs", 1},   /* kills b9c-open-max-htlcs */
+        {24, 1, "why=max_accepted_htlcs", 1},
         {26, -1000, "why=in_flight", 1}, {26, 1000, "why=in_flight", 1},           /* the balance bound; kills b9c-open-in-flight */
         {32, -1, "why=fwd_delta", 0}, {32, 1, "why=fwd_delta", 0},                 /* a claim delay shorter or longer; kills b9c-open-fwd */
         {34, 1, "why=reserve", 1},
@@ -336,10 +369,15 @@ static void ct_hostile_place(int n, const ct_world_t *w, const gz_outpoint_t *f)
     chp_idx_t *x = NULL;
     uint32_t tip = c->tip;
     uint8_t state = r->state;
+    static gz_sign_round_t named;
+    ct_world_t cw = *w;
     for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
         if (c->chp->idx[i].used && !memcmp(c->chp->idx[i].channel_id, CT_ID, 32)) x = &c->chp->idx[i];
     CHECK(x != NULL);
     if (!x) return;
+    named = *w->r;   /* the round the command names, whatever becomes of the one held */
+    cw.r = &named;
+    w = &cw;
     g.txid[0] ^= 1;
     ct_refused_open(n, w, &g, "why=funding");          /* another factory's funding output; kills b9c-open-funding */
     g = *f;
@@ -356,6 +394,16 @@ static void ct_hostile_place(int n, const ct_world_t *w, const gz_outpoint_t *f)
         ct_refused_open(n, w, f, "why=depth");          /* kills b9c-saved-depth */
         x->d ^= 1;
     }
+    r->state = GZ_SIGN_ROUND_ABORTED;
+    ct_refused_open(n, w, f, "why=round");             /* kills b9c-aborted-round */
+    r->state = state;
+    /* the round held is another attempt of the lobby, or another lobby's */
+    r->id[0] ^= 1;
+    ct_refused_open(n, w, f, "why=round");             /* kills b9c-round-id */
+    r->id[0] ^= 1;
+    r->def.outer_digest[0] ^= 1;
+    ct_refused_open(n, w, f, "why=round");             /* kills b9c-round-scope */
+    r->def.outer_digest[0] ^= 1;
     r->state = GZ_SIGN_ROUND_DEAD;                     /* the round given up: no factory */
     ct_refused_open(n, w, f, "why=round");             /* kills b9c-dead-round */
     r->state = state;
@@ -402,6 +450,12 @@ static void ct_ack_depth(const ct_world_t *w, uint32_t reserved)
     CHECK(c->sign->cfg.may_ack(c->sign->cfg.hook_ctx, w->r, &tip, &depth) == 0);   /* kills b9c-ack-depth, b9c-ack-depth-any */
     CHECK(depth == GZ_SIGN_DEPTH_UNKNOWN);
     x->d--;
+    x->round_id[0] ^= 1;   /* the right depth, reserved for another attempt of the same lobby */
+    CHECK(c->sign->cfg.may_ack(c->sign->cfg.hook_ctx, w->r, &tip, &depth) == 0);   /* kills b9c-ack-round */
+    x->round_id[0] ^= 1;
+    x->scope[0] ^= 1;
+    CHECK(c->sign->cfg.may_ack(c->sign->cfg.hook_ctx, w->r, &tip, &depth) == 0);   /* kills b9c-ack-scope */
+    x->scope[0] ^= 1;
     CHECK(c->sign->cfg.may_ack(c->sign->cfg.hook_ctx, w->r, &tip, &depth) == 1);
 }
 
@@ -445,30 +499,143 @@ static void ct_dates(const gz_ct_t *e)
     }
 }
 
-/* T-S (d2-open.md 13), over the messages: the gate answers DESIGN2 and a host that skips its own gate offers a
- * payment with a long expiry, well before every date. It is failed back, and no commitment either side signs ever
- * owes the member anything. */
-static void ct_offer(const ct_world_t *w)
+/* A payment in flight when the stop date comes (d2-open.md 8; L8 asked again at the release), engines alone: committed
+ * on both sides a block before the member's stop date. Its secret not released by then: failed back, however far its
+ * expiry. Released before it: the release stands and is only sent again. */
+static void ct_pass(gz_che_t *from, gz_che_t *to, const gz_che_out_t *o, int depth)
 {
+    static gz_che_out_t outs[6];
+    CHECK(depth < 6);
+    for (uint32_t i = 0; i < o->n && depth < 6; i++) {
+        if (o->act[i].kind != GZ_CHE_ACT_SEND) continue;
+        CHECK(gz_che_recv(to, &o->act[i].msg, &outs[depth]) == GZ_CHE_OK);
+        ct_pass(to, from, &outs[depth], depth + 1);
+    }
+}
+
+static int ct_gate(void *ctx, uint64_t held, uint64_t to) { (void)ctx; (void)held; (void)to; return 1; }
+
+static void ct_in_flight(const gz_ct_t *e)
+{
+    static gz_che_t h, m;
+    static gz_che_out_t out;
+    static gz_che_ladder_t lad;
+    static gz_ch_commit_t held;
+    uint8_t pre[32], hash[32];
+    memset(pre, 0x44, 32);
+    gz_ch_sha256(pre, 32, hash);
+    for (int late = 0; late <= 1; late++) {
+        gz_che_env_t env = ct_chan(1)->e.env;
+        h = ct_chan(0)->e;
+        m = ct_chan(1)->e;
+        m.cfg.host_stop_credit = gz_ct_stop(&ct_chan(1)->ct, 1);
+        h.cfg.gate_passed = m.cfg.gate_passed = 1;
+        h.cfg.gate = m.cfg.gate = ct_gate;
+        env.hold = 0;
+        env.fee_high = 0;
+        env.pkg_ok = 1;
+        env.tip = e->stop_bound - 1;
+        gz_che_set_env(&h, &env);
+        gz_che_set_env(&m, &env);
+        CHECK(gz_che_add(&h, 500, hash, env.tip + 1000, &out) == GZ_CHE_OK);
+        ct_pass(&h, &m, &out, 0);
+        CHECK(gz_che_commit(&h, &out) == GZ_CHE_OK);
+        ct_pass(&h, &m, &out, 0);
+        if (gz_che_commit(&m, &out) == GZ_CHE_OK) ct_pass(&m, &h, &out, 0);
+        CHECK(m.p.n_upd == 1 && !m.p.upd[0].fail_back && !gz_che_must_fail_back(&m, m.p.upd[0].id));
+        /* the stand-in signer's ids are not the transactions'; the release looks for the payment on the real one */
+        CHECK(gz_ch_build_commitment(m.cfg.ctx, &m.p.other_state, GZ_CH_SIDE_HOST, &held) == GZ_CH_OK);
+        memcpy(m.p.other_txid, held.txid, 32);
+        out.j1 = &lad;
+        if (!late) CHECK(gz_che_fulfill(&m, m.p.upd[0].id, pre, &out) == GZ_CHE_OK && m.p.upd[0].released);
+        env.tip = e->stop_bound;
+        gz_che_set_env(&m, &env);
+        if (late) {
+            CHECK(gz_che_fulfill(&m, m.p.upd[0].id, pre, &out) == GZ_CHE_E_REFUSED && m.p.upd[0].fail_back &&
+                  !m.p.upd[0].released && gz_che_must_fail_back(&m, m.p.upd[0].id));
+            CHECK(gz_che_fail(&m, m.p.upd[0].id, &out) == GZ_CHE_OK);
+        } else {
+            CHECK(!m.p.upd[0].fail_back && !gz_che_must_fail_back(&m, m.p.upd[0].id));
+            CHECK(gz_che_fail(&m, m.p.upd[0].id, &out) != GZ_CHE_OK);
+        }
+    }
+}
+
+/* T-S (d2-open.md 13), over the messages: the gate answers DESIGN2 and a host that skips its own gate offers payments.
+ * The channel's watch has answered, so no hold fails them back: what the member's engine marks at the arrival is the
+ * dates' doing alone. As this build runs it (S-C) none is kept, long before every date. With S-C lifted here by hand,
+ * the factory's own dates decide: one in time is not marked, one a block short or at the stop date is. All of them end
+ * failed back (S-B), and no commitment either side signs ever owes the member anything. */
+static void ct_offer(const ct_world_t *w, const gz_ct_t *e)
+{
+    const uint32_t floor = 1000 + e->accept_delta;
+    const struct { int lifted; uint32_t tip, cltv; int marked; } at[] = {
+        {0, 1000, 1200, 1},                       /* S-C; kills b9c-offer-stop */
+        {1, 1000, floor, 0},
+        {1, 1000, floor - 1, 1},                  /* a block short */
+        {1, e->stop_bound, e->stop_bound + 200, 1},   /* the member's own stop date; the host's is later */
+    };
     uint8_t amt[8], hash[32], cltv[4], yes = 1;
-    uint32_t s0 = CT_SG[0].signed_other;
     gz_outpoint_t fo;
     gz_tree_profile_t p;
-    size_t sent = NSENT;
-    int back = 0;
     memcpy(fo.txid, w->r->def.funding_txid, 32);
     fo.vout = w->r->def.funding_vout;
     CHECK(gz_c_zb_credit(N[1].n, w->scope, &fo, 0, 1, &p) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2);
+    for (size_t c = 0; c < sizeof at / sizeof at[0]; c++) {
+        chp_chan_t *k = ct_chan(1);
+        uint32_t s0 = CT_SG[0].signed_other, stop = k->e.cfg.host_stop_credit;
+        uint8_t passed = k->e.cfg.gate_passed;
+        int (*gate)(void *, uint64_t, uint64_t) = k->e.cfg.gate;
+        size_t sent = NSENT;
+        int back = 0;
+        CHECK(stop == 1);   /* the stand-in stop, unknown (channel_standin.h) */
+        k->lv_sync = 1;
+        k->e.cfg.gate_passed = 1;
+        k->e.cfg.gate = ct_gate;
+        if (at[c].lifted) k->e.cfg.host_stop_credit = gz_ct_stop(&k->ct, 1);
+        N[1].n->tip = at[c].tip;
+        gz_put_u64(amt, 200);
+        memset(hash, 0x78 + (int)c, 32);
+        gz_put_u32(cltv, at[c].cltv);
+        h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
+        CT_WATCH = &k->e;
+        CT_MARK = -1;
+        CHECK(w_cmd(0, 0x7e94, a, 5) == 200);
+        for (int i = 0; i < 24; i++) w_turn();
+        CT_WATCH = NULL;
+        CHECK(CT_MARK == at[c].marked);
+        if (CT_MARK != at[c].marked) printf("  ct_offer: case %zu, %d\n", c, CT_MARK);
+        for (size_t i = sent; i < NSENT; i++) back += SENT[i].node == 1 && SENT[i].kind == 1038;
+        CHECK(back == 1);
+        CHECK(CT_SG[0].signed_other > s0 && CT_SG[0].owed == 0 && CT_SG[1].owed == 0);
+        CHECK(gz_che_member_balance(&ct_chan(0)->e) == 0 && gz_che_member_balance(&k->e) == 0);
+        k->e.cfg.host_stop_credit = stop;
+        k->e.cfg.gate_passed = passed;
+        k->e.cfg.gate = gate;
+        N[1].n->tip = 1000;
+    }
+}
+
+/* A tip the member does not know (d2-open.md 8, "The tip"): its engine has no environment, so a payment is not even
+ * committed. With height 0 in its place every date would lie ahead. */
+static void ct_no_tip(void)
+{
+    uint8_t amt[8], hash[32], cltv[4], yes = 1;
+    chp_chan_t *k = ct_chan(1);
+    gz_node_t *c = N[1].n;
+    uint32_t signs = CT_SG[1].signed_other;
+    k->lv_sync = 1;
+    c->tip = 0;
+    k->e.env_set = 0;                       /* as a start leaves it */
     gz_put_u64(amt, 200);
-    memset(hash, 0x78, 32);
-    gz_put_u32(cltv, 1000 + 200);
+    memset(hash, 0x7d, 32);
+    gz_put_u32(cltv, 990);                  /* past at the real tip, 1,000 */
     h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
     CHECK(w_cmd(0, 0x7e94, a, 5) == 200);
     for (int i = 0; i < 12; i++) w_turn();
-    for (size_t i = sent; i < NSENT; i++) back += SENT[i].node == 1 && SENT[i].kind == 1038;
-    CHECK(back == 1);
-    CHECK(CT_SG[0].signed_other > s0 && CT_SG[0].owed == 0 && CT_SG[1].owed == 0);
-    CHECK(gz_che_member_balance(&ct_chan(0)->e) == 0 && gz_che_member_balance(&ct_chan(1)->e) == 0);
+    CHECK(!k->e.env_set && gz_che_member_balance(&k->e) == 0);                /* kills b9c-pay-env-tip */
+    CHECK(CT_SG[1].signed_other == signs);
+    c->tip = 1000;
 }
 
 /* ---- saved and restored ---------------------------------------------------------------------------------------- */
@@ -519,19 +686,80 @@ static void ct_replay_end(void)
     memset(&N[SCRATCH], 0, sizeof N[SCRATCH]);
 }
 
-/* The channel_open record of node n's journal: its batch, and field 32 in it. */
+/* The channel_terms record of node n's journal, beside its channel_open: its batch, and the terms in it. */
 static size_t ct_open_batch(int n, gz_record_t **rec, gz_bytes_t *v)
 {
     for (size_t b = 0; b < N[n].n_batches; b++)
         for (size_t k = 0; k < N[n].batches[b].n; k++) {
             gz_record_t *r = &N[n].batches[b].recs[k];
+            gz_bytes_t id = {NULL, 0};
             if (r->type != 0x00050002u) continue;
-            *rec = r;
-            CHECK(gz_rec_find(r->bytes, 32, v) == 1 && v->len == GZ_CT_RECORD);   /* kills b9c-not-saved */
+            CHECK(k + 1 < N[n].batches[b].n && r[1].type == 0x00050022u);   /* kills b9c-not-saved */
+            if (k + 1 >= N[n].batches[b].n || r[1].type != 0x00050022u) return b;
+            *rec = r + 1;
+            CHECK(gz_rec_find(r[1].bytes, 2, &id) == 1 && id.len == 32 && !memcmp(id.data, CT_ID, 32));
+            CHECK(gz_rec_find(r[1].bytes, 4, v) == 1 && v->len == GZ_CT_RECORD);
             return b;
         }
     CHECK(0);
     return 0;
+}
+
+/* The start on node n's journal with record *r holding `bytes` in place of its own. */
+static gz_status_t ct_start_with(int n, gz_record_t *r, const uint8_t *bytes, size_t len)
+{
+    gz_bytes_t was = r->bytes;
+    chp_chan_t *k;
+    gz_status_t st;
+    r->bytes.data = bytes;
+    r->bytes.len = len;
+    st = ct_replay(n, N[n].n_batches, &k);
+    ct_replay_end();
+    r->bytes = was;
+    return st;
+}
+
+/* A later version's journal, and terms where they cannot be: no start. */
+static void ct_other_records(int n, gz_record_t *terms, size_t ob)
+{
+    static uint8_t b[4096];
+    gz_record_t *open = terms - 1;
+    h_batch_t *bt = &N[n].batches[ob];
+    chp_chan_t *k;
+    for (int i = 0; i < 2; i++) {   /* an even field neither record has, in each */
+        gz_record_t *r = i ? terms : open, x;
+        size_t at = r->bytes.len;
+        uint8_t one = 1;
+        CHECK(at + 8 < sizeof b);
+        memcpy(b, r->bytes.data, at);
+        CHECK(gz_rec_put(b, sizeof b, &at, 32, &one, 1) == GZ_OK);
+        x.type = r->type;
+        x.bytes.data = b;
+        x.bytes.len = at;
+        /* the start's read-only pass, then the load; kills b9c-open-in-pass, b9c-open-even-unknown, b9c-terms-even-unknown */
+        CHECK(gz_chp_version_scan(N[n].n, r) == GZ_OK && gz_chp_version_scan(N[n].n, &x) == GZ_ERR_VERSION);
+        CHECK(N[n].n->chp->ver_type == r->type && N[n].n->chp->ver_field == 32);
+        N[n].n->chp->ver_have = 0;
+        CHECK(ct_start_with(n, r, b, at) == GZ_ERR_VERSION);
+    }
+    {   /* a channel_open with no funding outpoint (its last field, 36 bytes), and the terms */
+        size_t len = open->bytes.len;
+        CHECK(open->bytes.data[len - 38] == 30 && open->bytes.data[len - 37] == 36);
+        CHECK(ct_start_with(n, open, open->bytes.data, len - 38) == GZ_ERR_CORRUPT);   /* kills b9c-terms-no-outpoint */
+    }
+    {   /* the terms a second time, in the channel_open's batch or after a commitment is saved */
+        size_t nr = bt->n;
+        gz_record_t *was = bt->recs, *two = calloc(nr + 1, sizeof *two);
+        memcpy(two, was, nr * sizeof *two);
+        two[nr] = *terms;
+        bt->recs = two;
+        bt->n = nr + 1;
+        CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);   /* kills b9c-terms-twice */
+        ct_replay_end();
+        bt->recs = was;
+        bt->n = nr;
+        free(two);
+    }
 }
 
 /* B9-5 (journal.md 9.2), at the reservation's own opening: the reservation at state 2 and the channel_open with the
@@ -572,6 +800,7 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
     size_t ob = ct_open_batch(n, &rec, &v);
     const chp_chan_t *live = ct_chan(n);
     int full = 0;
+    if (!rec) return;
     /* killed after every save from the reservation's on: no channel yet, or the channel with the same terms */
     for (size_t b = ob > 0 ? ob : 1; b <= N[n].n_batches; b++) {
         CHECK(ct_replay(n, b, &k) == GZ_OK);
@@ -621,6 +850,12 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
         r->state = GZ_SIGN_ROUND_DEAD;
         DIFFERS(k->ct.capacity++, "why=state");        /* kills b9c-state-not-compared */
         DIFFERS(k->ct.W++, "why=state");
+        DIFFERS(k->ct.W_host++, "why=state");          /* kills b9c-state-w-host */
+        {   /* the terms against the other side's saved commitment alone */
+            uint64_t other = k->snap.other_state.funding_amount;
+            DIFFERS(k->snap.other_state.funding_amount++, "why=state");   /* kills b9c-state-other */
+            k->snap.other_state.funding_amount = other;
+        }
         DIFFERS(k->ct.claim_delay++, "why=state");     /* kills b9c-state-claim-delay */
         DIFFERS(memset(&k->ct, 0, sizeof k->ct), "why=older");
         k->ct = was;
@@ -635,12 +870,14 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
     }
     ct_replay_end();
 
-    /* the journal itself changed: field 32 unreadable, or of another depth than the reservation's (the member):
+    /* the journal itself changed: the terms unreadable, or of another depth than the reservation's (the member):
      * no start; gone (an older build's record): loaded, watched, never set up */
     {
         uint8_t *f = (uint8_t *)(uintptr_t)v.data;
         uint8_t keep[GZ_CT_RECORD];
-        size_t len = rec->bytes.len;
+        h_batch_t *bt = &N[n].batches[ob];
+        gz_record_t gone = *rec;
+        size_t after = (size_t)(bt->recs + bt->n - rec) - 1;
         memcpy(keep, f, sizeof keep);
         f[0] = 2;
         CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);
@@ -653,8 +890,8 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
             ct_replay_end();
             memcpy(f, keep, sizeof keep);
         }
-        CHECK(f + GZ_CT_RECORD == rec->bytes.data + rec->bytes.len);   /* the record's last field */
-        rec->bytes.len -= GZ_CT_RECORD + 2u;
+        memmove(rec, rec + 1, after * sizeof *rec);
+        bt->n--;
         CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_OK && k && !k->active);
         CHECK(h_said(&N[SCRATCH], 0, "why=older") && !h_said(&N[SCRATCH], 0, "chan-resumed"));
         if (n == 1 && k) {   /* still watched */
@@ -663,7 +900,10 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
             CHECK(watched == 1);
         }
         ct_replay_end();
-        rec->bytes.len = len;
+        memmove(rec + 1, rec, after * sizeof *rec);
+        *rec = gone;
+        bt->n++;
+        ct_other_records(n, rec, ob);
     }
     (void)w;
 }
@@ -778,7 +1018,9 @@ static void ct_open_both(const ct_world_t *w)
     ct_dates(&e);
     ct_restarts(0, w, &e);
     ct_restarts(1, w, &e);
-    ct_offer(w);
+    ct_in_flight(&e);
+    ct_offer(w, &e);
+    ct_no_tip();
     memcpy(hr, &dead, sizeof *hr);
 }
 
@@ -801,6 +1043,21 @@ static void ct_tree(const ct_world_t *w)
         gz_ct_constants(&t);
         CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) != NULL && t.path_seq1 == 0);   /* kills b9c-path-constant */
         ZD_T.node[i].tx[42] ^= 2;
+    }
+    {   /* a second input on the leaf's transaction, both at nSequence 1: not the tree's shape */
+        static uint8_t keep[sizeof ZD_T.node[0].tx];
+        uint8_t *tx = ZD_T.node[w->leaf].tx;
+        const size_t len = ZD_T.node[w->leaf].tx_len;
+        CHECK(tx[4] == 1 && len + 41 <= sizeof keep);
+        memcpy(keep, tx, sizeof keep);
+        memmove(tx + 46 + 41, tx + 46, len - 46);
+        memcpy(tx + 46, keep + 5, 41);
+        tx[4] = 2;
+        ZD_T.node[w->leaf].tx_len += 41;
+        gz_ct_constants(&t);
+        CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) != NULL && t.path_seq1 == 0);   /* kills b9c-path-inputs */
+        memcpy(tx, keep, sizeof keep);
+        ZD_T.node[w->leaf].tx_len -= 41;
     }
     prm.capacity++;
     CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) != NULL);   /* kills b9c-capacity-unchecked */
