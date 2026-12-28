@@ -821,6 +821,35 @@ static void test_incomplete_short_is_unknown(void)
     gzp_wport_close(&w);
 }
 
+/* No chain tip stands (the program started waiting for a source): the coins, read from one source, are listed and
+ * cover the amount, yet can_plan cannot tell (coins_unknown), so no lobby is opened that could only be cancelled.
+ * Once a tip stands the same coins answer. */
+static int fake_tip(void *ctx) { return *(int *)ctx; }
+static void test_no_tip_is_unknown(void)
+{
+    static gzp_wport_t w;
+    fake_chain f;
+    gz_chain view;
+    gzt_coin k;
+    uint64_t have = 7;
+    size_t n = 7;
+    int tip = 0;
+    open_w(&w);
+    w.gap = 1;
+    dust_view(&w, &f, &view, 0, 0, 1);
+    k = coin(&w, 1, 0, 500000, 0xea);
+    fk_add(&f, &k, 100);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    w.tip_known = fake_tip;
+    w.tip_ctx = &tip;
+    CHECK(w.port.can_plan(w.port.ctx, 100000, 100, &have, &n) == -1 && have == 0 && n == 0);
+    CHECK(w.port.can_plan(w.port.ctx, 900000, 100, &have, &n) == -1);
+    tip = 1;
+    CHECK(w.port.can_plan(w.port.ctx, 100000, 100, &have, &n) == 1);
+    CHECK(w.port.can_plan(w.port.ctx, 900000, 100, &have, &n) == 0);
+    gzp_wport_close(&w);
+}
+
 /* L-2 (second round): Blockstream's electrs answers an address past its
  * utxos limit (--utxos-limit, 500 by default) with HTTP 400, which the chain
  * port gives as REJECTED. That is refused again at every scan: after 3 the
@@ -2966,6 +2995,7 @@ int main(void)
     test_log_rate();
     test_dust_does_not_push_out_real_coins();
     test_incomplete_short_is_unknown();
+    test_no_tip_is_unknown();
     test_electrs_utxo_limit();
     test_too_many_short_is_exact();
     test_unburied_change_not_ranked();

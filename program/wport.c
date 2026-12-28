@@ -642,6 +642,7 @@ static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *ha
     int r;
     *have_sat = 0;
     *n_coins = 0;
+    if (w->tip_known && !w->tip_known(w->tip_ctx)) return -1;   /* no tip stands: no round can begin */
     pthread_mutex_lock(&w->mu);
     if (!w->have_master || !w->published || w->wide) {
         /* no coin list yet, or the change chain not read (a wide read
