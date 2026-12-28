@@ -104,8 +104,11 @@ static void sf_other_tree_refused(harness_t *h, uint32_t attempt, const uint8_t 
  * its entry leaves; B's moves into its place, with its outpoint and its tree. The host then proposes another tree
  * on B's live output: C10 no longer speaks for B, and H11 passes over the same output, so the moved entry is the
  * only thing between the member and a second factory on its live coins. Refused live, after a restart (the
- * entries rebuilt from the journal, A's end dropping its entry again). */
-static void test_sf_a_dead_leaves_live_tree(void)
+ * entries rebuilt from the journal, A's end dropping its entry again).
+ * The same with B buried too late (funded, not live): its output is on the chain and the member's partial
+ * signatures for its tree are out, so its entry stays as a Live one's does, moved or not, and no second tree is
+ * ever signed there (safety-rule.md C7). */
+static void sf_dead_leaves_tree(uint8_t end, uint8_t state)
 {
     static harness_t h;
     uint8_t a[32], b[32];
@@ -124,20 +127,26 @@ static void test_sf_a_dead_leaves_live_tree(void)
     if (!r || same(r->id, a, 32)) { h_free(&h); return; }
     memcpy(b, r->id, 32);
     CHECK(sf_sent_for(&h, 1, GZ_SIGN_MSG_PARTIALS, a) == 1 && sf_sent_for(&h, 1, GZ_SIGN_MSG_PARTIALS, b) == 1);
-    sf_resolve(&h, b, GZ_SIGN_END_LIVE);
+    sf_resolve(&h, b, end);
     sf_other_tree_refused(&h, 3, b);                                /* the control: both entries in their first places */
     sf_resolve(&h, a, GZ_SIGN_END_DEAD);
     for (int pass = 0; pass < 2; pass++) {
         const gz_tree_exposure_t *x = NULL;
         CHECK(gz_sign_exposures(h.p[1].e, &x) == 1 && exposed_of(h.p[1].e, a) == NULL && exposed_of(h.p[1].e, b) != NULL);
         r = h_find(&h, 1, b);
-        CHECK(r && r->state == GZ_SIGN_ROUND_LIVE);
+        CHECK(r && r->state == state);
         if (r) CHECK(same(x[0].funding.txid, r->def.funding_txid, 32) && same(x[0].tree_digest, r->def.tree_digest, 32));
         sf_other_tree_refused(&h, (uint32_t)(4 + pass), b);          /* Kills core/signing/signing.c:769 delete */
         if (pass == 0) CHECK(h_restart(&h, 1) == GZ_OK);              /* killed and started again from its journal */
     }
     CHECK(sf_sent_for(&h, 1, GZ_SIGN_MSG_PARTIALS, b) == 1);         /* B's own, once, is all it ever signed there */
     h_free(&h);
+}
+
+static void test_sf_a_dead_leaves_live_tree(void)
+{
+    sf_dead_leaves_tree(GZ_SIGN_END_LIVE, GZ_SIGN_ROUND_LIVE);
+    sf_dead_leaves_tree(GZ_SIGN_END_NOT_LIVE, GZ_SIGN_ROUND_NOT_LIVE);
 }
 
 /* A nonce set for a round that has ended is not answered: whatever ended the round, and even were its saved
@@ -310,13 +319,14 @@ static void test_sf_a_journal_not_the_round(void)
 
 /* The funding deadline gives up only what it is set for. With no deadline set (0), an acked round is never given
  * up, however far the tip: held, out of memory, and after a restart. With one set, a round already Live and out
- * of memory stays Live past it: the member keeps following its live factory. */
+ * of memory stays Live past it: the member keeps following its live factory. And one funded, not live stays that,
+ * its entry kept: Abandoned instead, its output would no longer read as closed (safety-rule.md C7). */
 static void test_sf_a_deadline_gives_up_only_unfunded(void)
 {
-    for (int live = 0; live < 2; live++) {
+    for (int live = 0; live < 3; live++) {                          /* 0 acked, 1 Live, 2 funded, not live */
         static harness_t h;
         uint8_t id[32];
-        const uint8_t want = live ? GZ_SIGN_ROUND_LIVE : GZ_SIGN_ROUND_COMPLETE;
+        const uint8_t want = live == 2 ? GZ_SIGN_ROUND_NOT_LIVE : live ? GZ_SIGN_ROUND_LIVE : GZ_SIGN_ROUND_COMPLETE;
         h_init(&h, 1);
         h.builder.tip = 1000;
         CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
@@ -325,7 +335,7 @@ static void test_sf_a_deadline_gives_up_only_unfunded(void)
         CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && r->ack_tip == 1000);
         if (!r) { h_free(&h); return; }
         memcpy(id, r->id, 32);
-        if (live) sf_resolve(&h, id, GZ_SIGN_END_LIVE);
+        if (live) sf_resolve(&h, id, live == 2 ? GZ_SIGN_END_NOT_LIVE : GZ_SIGN_END_LIVE);
         const uint32_t blocks = live ? 36 : 0;
         h.p[1].e->cfg.funding_deadline_blocks = blocks;
         sf_tip(&h, 900000);
@@ -439,10 +449,11 @@ static void test_sf_b_proposal_answers(void)
     CHECK(sf_abort_reason(&h, 1, id) == 6 && sf_sent_for(&h, 1, GZ_SIGN_MSG_NONCES, id) == 0);   /* Kills core/signing/signing.c:1801 delete */
     memset(e->rounds, 0, sizeof e->rounds);
     e->exposed[0].purpose = GZ_SIGN_PURPOSE_CREATION;               /* past the count (0): not an exposure */
+    e->exposed[0].state = GZ_SIGN_ROUND_NOT_LIVE;                   /* nor a closed output */
     memcpy(e->exposures[0].funding.txid, hr->def.funding_txid, 32); e->exposures[0].funding.vout = hr->def.funding_vout;
     memset(e->exposures[0].tree_digest, 0x77, 32);
     CHECK(h_deliver(&h, (size_t)k, 1) == GZ_OK);
-    CHECK(sf_sent_for(&h, 1, GZ_SIGN_MSG_NONCES, id) == 1);          /* Kills core/signing/signing.c:1229 (?<![<>=!-])<(?![<=])-><= */
+    CHECK(sf_sent_for(&h, 1, GZ_SIGN_MSG_NONCES, id) == 1);          /* Kills (?<![<>=!-])<(?![<=])-><= in the walks of closed_outpoint and gz_sign_output_closed */
     memset(&e->exposed[0], 0, sizeof e->exposed[0]); memset(&e->exposures[0], 0, sizeof e->exposures[0]);
     CHECK(h_restart(&h, 1) == GZ_OK && sf_abort_reason(&h, 1, id) == 3);   /* restarted in its nonce step */
     h_free(&h);
@@ -707,7 +718,7 @@ static void test_sf_b_begin_bounds(void)
     h_init(&h, 1);
     h.p[0].e->cfg.build = sf_build; h.p[0].e->cfg.retry = sf_retry;
     sf_in_calls = sf_in_ok = sf_retry_calls = sf_retry_clean = 0;
-    for (int i = 1; i <= 3; i++) { 
+    for (int i = 1; i <= 3; i++) {
         sf_attempt = (uint16_t)i;
         CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
         const gz_sign_round_t *r = h_newest(&h, 0);
