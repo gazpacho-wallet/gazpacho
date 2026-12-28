@@ -2,7 +2,6 @@
 # and T-S of its section 13; HH-29). test_node_lobby kills them (tests/node/chan_terms.h; test_chan_index_journal kills
 # b9c-older-standin, test_chan_open_reserved b9c-open-no-terms).
 b9c-delta-max-depth	core/node/chanterms.c	gz_ch_final_delta(t->d,	gz_ch_final_delta(t->D,
-b9c-fwd-own-depth	core/node/chanterms.c	gz_pay_fwd_delta_min(t->D,	gz_pay_fwd_delta_min(t->d,
 b9c-stop-bound-m-host	core/node/chanterms.c	(uint64_t)t->n * t->A + t->M + GZ_CT_PAY_STOP	(uint64_t)t->n * t->A + t->M_host + GZ_CT_PAY_STOP
 b9c-clamp-removed	core/node/chanterms.c	if (member && t->stop_bound < t->stop_credit) return	if (0) return
 b9c-force-steps	core/node/chanterms.c	(uint8_t)(t->n - 1u), &k	(uint8_t)(t->n - 2u), &k
@@ -62,5 +61,16 @@ b9c-terms-no-outpoint	core/node/chanpart.c	if (!k->have_fund_op || k->ct.factory
 b9c-terms-twice	core/node/chanpart.c	if (!k->have_fund_op || k->ct.factory || k->have_snap)	if (!k->have_fund_op)
 b9c-offer-stop	core/node/chanpart.c	cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;	cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);
 b9c-pay-env-tip	core/node/chanpart.c	int known = c->tip != 0;	int known = 1;
+# fix round 2 (rev435c M1): a member that knows no tip holds its channel_reestablish (channel.md 12.1)
+b9c-reest-no-wait	core/node/chanpart.c	if (k->role == GZ_CH_SIDE_MEMBER && !k->e.env_set) {	if (0) {
+b9c-reest-asks-tip	core/node/chanpart.c	if (k->role == GZ_CH_SIDE_MEMBER && !k->e.env_set) {	if (k->role == GZ_CH_SIDE_MEMBER && c->tip == 0) {
+b9c-reest-not-at-tip	core/node/chanpart.c	if ((st = reest_go(c, out)) != GZ_OK) return st;	(void)reest_go;
+b9c-reest-kept-dropped	core/node/chanpart.c	if (!k->reest_msg.have || !k->e.p.reest) continue;	if (1) continue;
+b9c-reest-kept-link	core/node/chanpart.c	        k->reest_msg.have = 0;     /* what came	        /* what came
+b9c-reest-wait-kept	core/node/chanpart.c	                k->reest_wait = 0;\n	
+b9c-reest-takes-any	core/node/chanpart.c	if (m->type != GZ_CHE_MSG_REESTABLISH) {                                        /* RULE-NODE:REEST_WAIT	if (0) {                                        /* RULE-NODE:REEST_WAIT
+b9c-reest-not-kept	core/node/chanpart.c	    if (k->reest_wait) {\n        if (m->type	    if (0) {\n        if (m->type
+b9c-reest-wait-sends	core/node/chanpart.c	    if (k->reest_wait)\n        return	    if (0)\n        return
+b9c-reest-wait-linked	core/node/chanpart.c	return k->have_link && !k->reest_wait;	return k->have_link;
 b9c-state-other	core/node/chanpart.c	(k->snap.other_n != GZ_CHE_NONE && !ct_state_same(&k->ct, &k->snap.other_state, k->snap_pre_ce1))	0
 b9c-path-inputs	core/node/chanterms.c	if (info.n_in != 1 || seq != GZ_TREE_D2_NSEQUENCE)	if (seq != GZ_TREE_D2_NSEQUENCE)

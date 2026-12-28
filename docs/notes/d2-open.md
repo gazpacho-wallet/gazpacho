@@ -360,7 +360,7 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 | `min_expiry_delta` | (n + 1)·A + (B − 1) + M = **(d + 4)·A + (B − 1) + M**, from d above. Never `GZ_NODE_EXIT_MAX_DEPTH` once B9c lands | — | Member (L8) |
 | `path_seq1` | The held tree's bytes: 1 when every input on the member's path has nSequence 1 (C8, design 2) | Never a constant | Member |
 | `host_force_by`, `host_stop_credit` | Host: from its `force_plan` (#205; `exit.md` 4.4), sent in O1 records 36 and 38. Member: the clamp of SD-1 | None refused (SD-1). As built: any other value than the factory's is refused, and the clamp stays (D-b9c-1) | As built: both |
-| The tip | The counted tip T_dl (`exit.md` 4.6), never one server's claim | Unknown tip: refuse every credit and every incoming commit. As built: no opening, and the channel engine is given no tip at all, so no payment is committed or released | Member |
+| The tip | The counted tip T_dl (`exit.md` 4.6), never one server's claim | Unknown tip: refuse every credit and every incoming commit. As built: no opening, and the channel engine is given no tip at all, so no payment is committed or released; a member sends no `channel_reestablish` before its first tip since the start, so the host offers it none (`channel.md` 12.1) | Member |
 
 **SD-1. The member's stop dates: a clamp, not a refusal** (fix round 1, revbsa L-1, revbsb N-2).
 - `exit.md` 4.4 holds: under design 2 the member needs no stop date of its own. A `host_force_by` that is too late is the host's loss (H20), not the member's. The host's constants are not published (`exit.md` open point 2), so the member cannot judge them.

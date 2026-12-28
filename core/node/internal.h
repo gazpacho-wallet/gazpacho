@@ -338,6 +338,14 @@ typedef struct {
     int started;                    /* the member: its opening sent (on the host's open) */
     int full;                       /* the penalty file has no room for another revocation: fail closed */
     int have_link;
+    /* A member whose engine knows no tip sends no channel_reestablish (channel.md 12.1): the connection is up, and
+     * the host's own channel_reestablish, the only message it may send first, is kept here until the tip comes. */
+    int reest_wait;
+    struct {
+        int have;
+        uint64_t id, amount;
+        uint8_t secret[32], vnonce[66];
+    } reest_msg;
     uint8_t role;                   /* gz_ch_side_t */
     uint8_t channel_id[32];         /* the leaf transaction's txid (CN-1) */
     uint8_t scope[32];
@@ -480,8 +488,16 @@ typedef struct {
 #define CHP_LV_SAVES 1u
 #define CHP_LV_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
 #define CHP_LV_STEP_BYTES (CHP_LV_SAVES * CHP_REC_MAX + GZ_NODE_MAX_CHANNELS * 2048u)
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + CHP_LV_STEP_ACTIONS)
-#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + CHP_LV_STEP_BYTES)
+/* The first tip after a start (reest_go): each waiting channel's channel_reestablish, then the host's, kept, taken:
+ * one save of the channel and of the payment record, what is sent again (its onions with its own payments only),
+ * four lines. */
+#define CHP_REEST_STEP_ACTIONS (GZ_NODE_MAX_CHANNELS * (GZ_CHE_MAX_ACT + 8u))
+#define CHP_REEST_STEP_BYTES (GZ_NODE_MAX_CHANNELS * (CHP_REC_MAX + CHP_PAY_REC_MAX + \
+                                                      GZ_CHE_MAX_ACT * 1024u + GZ_CHE_MAX_EACH_WAY * GZ_PAY_ONION_LEN + 4096u))
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
+                               CHP_LV_STEP_ACTIONS + CHP_REEST_STEP_ACTIONS)
+#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + \
+                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES)
 
 /* B9-4 (docs/notes/d2-open.md 4.1; journal.md 9.2): a channel_index
  * reservation, loaded from the journal or put into a batch this run. The
