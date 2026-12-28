@@ -3,7 +3,7 @@
 # core/channel/chan_engine.c, killed by core/channel/test_channel_refusals; chr-pay-*, core/payment,
 # by core/payment/test_payment_forward and test_payment_extpay.
 chr-keeps-all	core/channel/chan_engine.c	        drop_upd(e, i);   /* RULE-CH:REFUSE_KEEPS_ONE */\n        return 1;	        return 0;
-chr-marks-cleared	core/channel/chan_engine.c	            if (!again) e->p.upd[i].held_var = 0;	            e->p.upd[i].held_var = 0;
+chr-marks-cleared	core/channel/chan_engine.c	        if (!again) e->p.upd[i].held_var = 0;	        e->p.upd[i].held_var = 0;
 chr-id-bound-low	core/channel/chan_engine.c	id <= GZ_CHE_MAX_ID;	id < GZ_CHE_MAX_ID;
 chr-id-unbounded	core/channel/chan_engine.c	    return id >= e->p.their_next_id && id <= GZ_CHE_MAX_ID;	    return id >= e->p.their_next_id;
 chr-id-below	core/channel/chan_engine.c	    return id >= e->p.their_next_id && id <= GZ_CHE_MAX_ID;	    return id <= GZ_CHE_MAX_ID;
