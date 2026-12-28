@@ -656,6 +656,14 @@ static inline uint16_t gz_x_tree_c8_solo_amount(gz_action_list_t *out, const uin
     return 9;
 }
 
+/* tree.c2_payout_cross_check (refused): safety-rule.md C2; exit.md 3.3 (G43: the end-date payouts to sign are not the ones the member's wallet works out by itself from the signed terms); wire round_abort 1 */
+static inline uint16_t gz_x_tree_c2_payout_cross_check(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
 /* tree.checks (passed): safety-rule.md 3 (every check before signing); signing-round.md 4.1 */
 static inline uint16_t gz_x_tree_checks(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t ran, uint64_t profile)
 {

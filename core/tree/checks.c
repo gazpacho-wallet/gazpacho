@@ -110,13 +110,14 @@ static const char CHK_NAMES[] =
     "argument\0"
     "c8_tree_form\0"
     "c8_solo_amount\0"
+    "c2_payout_cross_check\0"
     ;
 
 const char *gz_chk_name(gz_chk_t c)
 {
     const char *p = CHK_NAMES;
     int i;
-    if ((int)c < (int)GZ_CHK_OK || (int)c > (int)GZ_CHK_C8_SOLO_AMOUNT) return "unknown";
+    if ((int)c < (int)GZ_CHK_OK || (int)c > (int)GZ_CHK_C2_PAYOUT_CROSS_CHECK) return "unknown";
     for (i = 0; i < (int)c; i++) {
         while (*p) p++;
         p++;
@@ -964,6 +965,63 @@ static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_propo
     return 1;
 }
 
+/* C2, G43: payout i as the round will ask the member to sign it, for the
+ * cross-check. The bytes go to `im`'s rules_tx (work space). */
+typedef struct {
+    const gz_payouts_t *ps;
+    const uint8_t (*scripts)[34];
+    gz_tree_import_t *im;
+} xc_items_t;
+
+static int xc_item(void *ctx, uint32_t i, gz_xc_item_t *it)
+{
+    const xc_items_t *c = ctx;
+    const gz_payout_t *q = &c->ps->p[i];             /* i is below the count passed with it */
+    if (gz_payout_tx(c->ps, q, c->scripts, c->im->rules_tx, sizeof c->im->rules_tx, &c->im->rules_len,
+                     c->im->rules_txid, c->im->rules_sighash) != GZ_PAYOUT_OK)
+        return 0;
+    it->tx = c->im->rules_tx;
+    it->tx_len = c->im->rules_len;
+    it->spent_amount = q->spent_amount;
+    it->spent_script = q->spent_script;
+    it->leaf = q->has_merkle ? q->merkle : NULL;
+    it->sighash = c->im->rules_sighash;
+    it->first = q->first;
+    it->count = q->count;
+    return 1;
+}
+
+/* C2, G43: every payout against the member's own computation from the terms
+ * it decoded from the signed record (`signed_terms`), not from the rebuild. */
+static int check_cross(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, const gz_terms_outer_t *signed_terms,
+                       uint8_t (*keys)[33], uint32_t own, gz_tree_verdict_t *v)
+{
+    gz_xc_in_t x;
+    xc_items_t items;
+    gz_chk_t c;
+    int32_t at;
+    RAN(v, GZ_CHK_C2_PAYOUT_CROSS_CHECK);
+    memset(&x, 0, sizeof x);
+    x.terms = signed_terms;
+    x.leaf_form = GZ_TREE_LEAF_FORM_PAIR;             /* solo-6: the form of record 54, refused above until then */
+    x.n_members = (uint32_t)p->n_participants - 1;
+    x.own = own;
+    x.host_key = p->participants[0].factory_key;
+    x.member_keys = (const uint8_t(*)[33])keys;
+    x.scripts = p->payout_scripts;
+    x.own_script = in->own_payout_script;
+    x.funding_txid = p->funding_txid;
+    x.funding_vout = p->funding_vout;
+    x.end_height = p->end_height;
+    x.spare_delay = p->lstock_delay;
+    x.crypto = in->crypto;
+    items.ps = in->payouts_out;
+    items.scripts = p->payout_scripts;
+    items.im = in->import_out;
+    if ((c = gz_tree_payout_cross_check(&x, xc_item, &items, in->payouts_out->n, &at)) != GZ_CHK_OK) return fail(v, c, at);
+    return 1;
+}
+
 /* The zero-balance gate's payout verifier at signing (C4): passes only for
  * the tree C2 checked, and only once C2 has passed for it (every payout
  * rebuilt and compared, the distribution against the import's), whatever
@@ -1300,6 +1358,8 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
             fail(v, c, at);
             return;
         }
+        /* G43: the whole set again, from the signed terms, sharing no code with either step above. */
+        if (!check_cross(in, p, &ro, keys, own, v)) return;
         c2ok.ps = in->payouts_out;
         c2ok.t = t;
         c2ok.c2_passed = 1;                                                  /* C2 passed for t */

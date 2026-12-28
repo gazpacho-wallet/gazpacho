@@ -745,6 +745,52 @@ static void crypto_and_arguments(void)
     }
 }
 
+static void scenario_d2(uint32_t n, uint32_t me);
+
+/* G43: the member check asks for its own computation of the payouts and obeys
+ * it. The honest round again, one aggregation at a time given back wrong, or
+ * not at all: in the cross-check's own the builder's payouts stay what they
+ * were, so only that check can refuse, with its own rule and reason, and a
+ * key it cannot aggregate is refused as such. Those are 15 calls in a row (4
+ * members: the root, 2 halves, 4 members, 2 scripts of each leaf pair).
+ * Every difference it can find: tests/tree/test_tree_crosscheck.c. */
+static int agg_calls, wrong_agg_at = -1, dead_agg_at = -1;
+static int w_agg(void *ctx, const uint8_t first[33], const uint8_t (*rest)[33], size_t n, const uint8_t *merkle, uint8_t in[32], uint8_t out[32])
+{
+    int me = agg_calls++;
+    if (me == dead_agg_at || !CR.agg_tweak(ctx, first, rest, n, merkle, in, out)) return 0;
+    if (me == wrong_agg_at) out[31] ^= 1;
+    return 1;
+}
+
+static void payout_cross_check(void)
+{
+    gz_tree_crypto_t lies = CR;
+    gz_tree_verdict_t v;
+    int total, k, first, refused;
+    CHECK(gz_rule_of_chk(GZ_CHK_C2_PAYOUT_CROSS_CHECK) == GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK);
+    lies.agg_tweak = w_agg;
+    for (uint32_t me = 1; me <= 4; me++) {
+        scenario_d2(4, me);
+        S.in.crypto = &lies;
+        agg_calls = 0; OK();
+        total = agg_calls;
+        for (k = 0, first = -1, refused = 0; k < total; k++) {
+            agg_calls = 0; wrong_agg_at = k;
+            v = run();
+            wrong_agg_at = -1;
+            if (v.check != GZ_CHK_C2_PAYOUT_CROSS_CHECK) continue;
+            if (first < 0) first = k;
+            CHECK(k == first + refused);
+            refused++;
+            CHECK(v.reason == GZ_REASON_UNSAFE && v.at >= 0);
+            agg_calls = 0; dead_agg_at = k; EXPECT(GZ_CHK_CRYPTO, 1); dead_agg_at = -1;
+        }
+        CHECK(refused == 15);
+        S.in.crypto = &CR; OK();
+    }
+}
+
 /* The identity of a tree (messages.md 7.12) and of a round (7.1). */
 static void identities(void)
 {
@@ -1226,11 +1272,11 @@ static void d2_c1(void)
             scenario_d2(n, me);
             v = run();
             CHECK(v.check == GZ_CHK_OK && v.own_member == me - 1);
-            /* the gate tree.checks: every one of its 73 D2 rows ran, and no other (DG-2, 5.1; row 474).
+            /* the gate tree.checks: every one of its 74 D2 rows ran, and no other (DG-2, 5.1; row 474).
              * Kills dg2r-distribution-always, dg2r-no-payouts-missing, dg2r-no-own-script, dg2r-no-end-low,
              * dg2r-no-close-answer, dg2r-no-reserve, dg2r-no-d2-c5, dg2r-no-script-path, dg2r-no-host-output,
              * dg2r-no-rule1 and dg2r-no-spare-payout. */
-            CHECK(v.ran == 73u && ran_exactly(&v, GZ_TREE_PROFILE_D2));
+            CHECK(v.ran == 74u && ran_exactly(&v, GZ_TREE_PROFILE_D2));
             for (i = 0; i < TREE.n_nodes; i++)
                 CHECK(TREE.node[i].cltv == 0 && !TREE.node[i].has_merkle && tr_rd_le32(TREE.node[i].tx + 42) == 1);
         }
@@ -1715,7 +1761,7 @@ static void d2_c3(void)
  * later checks take 158 onward. A check is a member of the gate tree.checks
  * under the profiles that run it (the two failures, and the solo tree's amount
  * check before solo-6, of none); the per-profile registered counts are 59
- * (INTERIM) and 73 (D2). The registry's wire reasons are exactly the
+ * (INTERIM) and 74 (D2). The registry's wire reasons are exactly the
  * messages.md 7.9 reasons the hand-written table gave before (kept here,
  * independently of the registry). */
 static void rules(void)
@@ -1757,17 +1803,18 @@ static void rules(void)
         {GZ_CHK_C8_SPARE_RULE, 174, 9, 1, 1}, {GZ_CHK_C8_RULE1_AMOUNT, 175, 9, 0, 1},
         {GZ_CHK_C2_SPARE_PAYOUT, 176, 1, 0, 1}, {GZ_CHK_ZB_BALANCE, 177, 1, 1, 1},
         {GZ_CHK_C8_TREE_FORM, 178, 9, 1, 1}, {GZ_CHK_C8_SOLO_AMOUNT, 179, 9, 0, 0},
+        {GZ_CHK_C2_PAYOUT_CROSS_CHECK, 180, 1, 0, 1},
     };
-    unsigned i, c, seen[GZ_CHK_C8_SOLO_AMOUNT + 1] = {0}, interim = 0, d2 = 0;
-    CHECK(sizeof T / sizeof T[0] == (size_t)GZ_CHK_C8_SOLO_AMOUNT);
+    unsigned i, c, seen[GZ_CHK_C2_PAYOUT_CROSS_CHECK + 1] = {0}, interim = 0, d2 = 0;
+    CHECK(sizeof T / sizeof T[0] == (size_t)GZ_CHK_C2_PAYOUT_CROSS_CHECK);
     /* Kills dg2r-rule-of-ok. */
     CHECK(gz_rule_of_chk(GZ_CHK_OK) == GZ_RULE_TREE_CHECKS && gz_rule_wire_reason(GZ_RULE_TREE_CHECKS) == 0);
     CHECK(gz_rule_n_args(GZ_RULE_TREE_CHECKS) == 2 && gz_rule_gate_n_profiles(GZ_RULE_TREE_CHECKS) == 2);
     for (i = 0; i < sizeof T / sizeof T[0]; i++) {
         uint16_t r = gz_rule_of_chk(T[i].c);
         c = (unsigned)T[i].c;
-        CHECK(c >= 1 && c <= (unsigned)GZ_CHK_C8_SOLO_AMOUNT && !seen[c]);
-        if (c <= (unsigned)GZ_CHK_C8_SOLO_AMOUNT) seen[c] = 1;
+        CHECK(c >= 1 && c <= (unsigned)GZ_CHK_C2_PAYOUT_CROSS_CHECK && !seen[c]);
+        if (c <= (unsigned)GZ_CHK_C2_PAYOUT_CROSS_CHECK) seen[c] = 1;
         CHECK(r == T[i].rule && gz_rule_known(r));
         CHECK(gz_tree_reason(T[i].c) == T[i].reason && gz_rule_wire_reason(r) == T[i].reason);
         CHECK(gz_rule_area(r) == 0x0002u && gz_rule_n_args(r) == 0);
@@ -1778,7 +1825,7 @@ static void rules(void)
         d2 += T[i].d2;
     }
     CHECK(interim == 59u && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_INTERIM) == interim);
-    CHECK(d2 == 73u && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_D2) == d2);
+    CHECK(d2 == 74u && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_D2) == d2);
     /* A profile the gate does not have registers nothing. */
     CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, 0) == 0 && gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, 3) == 0);
     /* An out-of-range value is never a pass. Kills dg2r-rule-default. */
@@ -1899,6 +1946,7 @@ static void names(void)
         {GZ_CHK_ARGUMENT, "argument"},
         {GZ_CHK_C8_TREE_FORM, "c8_tree_form"},
         {GZ_CHK_C8_SOLO_AMOUNT, "c8_solo_amount"},
+        {GZ_CHK_C2_PAYOUT_CROSS_CHECK, "c2_payout_cross_check"},
     };
     size_t i;
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_chk_name(NAMES[i].c), NAMES[i].n) == 0);
@@ -2523,6 +2571,7 @@ int main(void)
     d2_h1();
     d2_c4_signing();
     d2_spare_rule();
+    RUN_COUNTED(payout_cross_check);
     RUN_COUNTED(signer_mode);
     solo_records_refused();
     solo_saved_form();
