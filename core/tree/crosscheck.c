@@ -5,11 +5,18 @@
  * owner's final answers.
  *
  * Before a member signs a creation round, every payout it is asked to sign is
- * compared with one worked out here from the signed terms (shape, channel_sat,
- * tree_feerate), the round's keys and payout scripts, the funding outpoint and
- * E. This file calls nothing of the builder (model.c, payout.c, shape.c,
- * solo.c): a fault there cannot hide here. What it shares is primitives only:
- * SHA-256 (sha256.c) and the caller's BIP 327 key aggregation.
+ * compared with one worked out here. This file calls nothing of the builder
+ * (model.c, payout.c, shape.c, solo.c): a fault there cannot hide here. It
+ * shares SHA-256 and the byte helpers (sha256.c, internal.h), the caller's
+ * BIP 327 key aggregation and, A LIMIT, the decoder of the signed terms
+ * (gz_terms_receive, gz_terms_parse_outer; terms.c): a wrong decode of
+ * channel_sat, tree_feerate or a shape would mislead both computations alike.
+ *
+ * Its inputs. From the signed terms: the shapes, channel_sat, tree_feerate.
+ * From the host's proposal: E and the spare's delay (within C8's bounds), the
+ * factory keys, their order and number (C1), the funding outpoint (C1, C10)
+ * and the other members' payout scripts (record 64). From the member's own
+ * record: its own payout script. The leaf form is the caller's.
  *
  * It is also written the other way round, so the same slip is not made twice:
  *   the shape    m members over a widths: m / a each, one more for the first

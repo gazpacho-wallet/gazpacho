@@ -1644,8 +1644,9 @@ int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t);
  *
  * docs/MILESTONE-PLAN.md section 8 (M4); design-2026-12/DESIGN-2-BUILD.md 2.4a;
  * exit.md 3.1, 3.1a and 3.3. Before it signs, the member works out every payout
- * the end date owes from the signed terms alone, without the builder's code
- * (payout.c, model.c, shape.c), and compares each payout it is asked to sign:
+ * the end date owes from the signed terms and the inputs below, without the
+ * builder's code (payout.c, model.c, shape.c; what the two share and what comes
+ * from the proposal: crosscheck.c), and compares each payout it is asked to sign:
  * every byte (outpoint, amounts, scripts, their order, the fee left, the lock
  * time), what it spends, who signs it, and the message signed. */
 typedef struct {
