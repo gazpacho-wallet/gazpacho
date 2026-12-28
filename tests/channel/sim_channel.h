@@ -410,6 +410,24 @@ static inline int sim_sync(sim_t *s)
     return -2;
 }
 
+/* As sim_sync, until the member's commitment n is complete and the host holds its revocation of n - 1. A host that took
+ * back a version of n still holds it then (7.4); sim_sync goes on until n is revoked too. */
+static inline int sim_sync_to(sim_t *s, uint64_t n)
+{
+    int guard, r;
+    for (guard = 0; guard < 256; guard++) {
+        const gz_che_persist_t *h = &s->host.e->p, *m = &s->member.e->p;
+        if (m->own_n == n && h->other_revoked != GZ_CHE_NONE && h->other_revoked == n - 1) return 0;
+        if (s->host.in.head != s->host.in.tail) r = sim_deliver(s, &s->host);
+        else if (s->member.in.head != s->member.in.tail) r = sim_deliver(s, &s->member);
+        else if (gz_che_pending(s->host.e) && !h->waiting_revoke && h->have_vnonce) r = sim_call_commit(s, &s->host);
+        else if (gz_che_pending(s->member.e) && !m->waiting_revoke && m->have_vnonce) r = sim_call_commit(s, &s->member);
+        else return -2;
+        if (r) return r;
+    }
+    return -2;
+}
+
 /* Open: both sides' commitment 0, then the nonces for 1. */
 static inline int sim_open(sim_t *s)
 {

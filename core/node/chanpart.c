@@ -5269,7 +5269,7 @@ static gz_status_t cmd_add(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     } else {
         r = gz_che_add(&k->e, get64(a.data), h.data, gz_get_u32(l.data), &P(c)->out);
     }
-    if (r == GZ_CHE_E_STATE) return result(out, cmd, 409, "not_ready");
+    if (r == GZ_CHE_E_STATE || r == GZ_CHE_E_WAIT) return result(out, cmd, 409, "not_ready");
     if (r != GZ_CHE_OK) return result(out, cmd, 409, "refused");
     if ((st = apply(c, k, out)) != GZ_OK) return st;
     if ((st = commit_if_due(c, k, out)) != GZ_OK) return st;

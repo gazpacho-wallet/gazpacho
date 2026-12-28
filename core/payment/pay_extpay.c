@@ -534,7 +534,8 @@ static int xh_offer_ok(const gz_pay_t *p, const gz_pay_xhold_t *h)
     const gz_pay_chan_t *c = &p->cfg.ch[h->ch];
     uint32_t dx = delta_ext(p, c);
     return dx != 0 && h->h_ext > dx && (uint64_t)h->h_ext - dx >= (uint64_t)p->tip + h->c_m && chan_ok(c) && c->connected &&
-           pay_ch_live(p, h->ch) && p->tip < c->host_stop_credit;
+           pay_ch_live(p, h->ch) && !gz_che_offer_waits(c->e) /* RULE-PAY:HOLD_WAITS (channel.md 7.4) */ &&
+           p->tip < c->host_stop_credit;
 }
 
 static void xh_end(gz_pay_t *p, gz_pay_xhold_t *h, uint8_t why, int cancel, gz_pay_out_t *out)
