@@ -727,6 +727,9 @@ static void sg_join_saves(gz_node_t *c, gz_action_list_t *out, size_t from)
     }
 }
 
+static gz_status_t sg_enter(gz_node_t *c, int what, const void *arg, const uint8_t *scope, const uint8_t *key,
+                            gz_action_list_t *out);
+
 /* After a call of the signing engine: each lobby an outcome reached takes its after-step (its gates, its
  * line, its end), as after any step of its own. */
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out)
@@ -741,9 +744,11 @@ gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out)
     /* a drop under the watch budget in this call: its attempts archived, in the drop's batch, before the slots'
      * ends (fundslot.c) */
     if ((st = gz_fd_archive_dropped(c, out)) != GZ_OK) return st;
-    for (int i = 0; i < GZ_NODE_MAX_SLOTS && st == GZ_OK; i++)
-        if (c->sg_touched >> i & 1u) st = gz_ls_after(c, i, out);
-    c->sg_touched = 0;
+    for (int i = 0; i < GZ_NODE_MAX_SLOTS && st == GZ_OK; i++) {
+        if (c->sg_cancel_due >> i & 1u) st = sg_enter(c, 1, NULL, c->slots[i].scope, NULL, out);
+        if (st == GZ_OK && c->sg_touched >> i & 1u) st = gz_ls_after(c, i, out);
+    }
+    c->sg_touched = c->sg_cancel_due = 0;
     return st;
 }
 
@@ -1492,8 +1497,15 @@ built:
 static gz_status_t sg_cancel(void *ctx, const uint8_t scope[32], uint16_t reason, gz_action_list_t *out)
 {
     slot_t *s = ctx;
+    gz_node_t *c = s->node;
     (void)reason;
-    return sg_enter(s->node, 1, NULL, scope, NULL, out);
+    /* The engine's own outcome ended the lobby (the host's plan or H1 refused, D33): its round is cancelled when the
+     * engine has returned, in the same bracket (gz_sg_after) */
+    if (c->busy[ENG_SIGN] && !c->sg_defer) {
+        c->sg_cancel_due |= 1u << (s - c->slots);                                       /* RULE-NODE:CANCEL_AFTER_OUTCOME */
+        return GZ_OK;
+    }
+    return sg_enter(c, 1, NULL, scope, NULL, out);
 }
 
 static gz_status_t sg_left(void *ctx, const uint8_t scope[32], const uint8_t ckey[33], gz_action_list_t *out)

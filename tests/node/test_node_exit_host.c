@@ -1712,6 +1712,58 @@ static void test_refusal_drops_whatever_signed(void)
     CHECK(gz_xs_find(node(), SCOPE) == NULL);
 }
 
+/* The same refusal as the running engine reports it: from inside its own call, to a lobby in Signing. The lobby ends,
+ * Failed, and its cancel of the round waits for the signing engine to return (U1): it is no node error, and the round
+ * has failed when the call's after-step is done. */
+static int no_lobby_key(void *ctx, uint32_t which, const uint8_t msg[32], uint8_t sig[64])
+{
+    (void)ctx; (void)which; (void)msg; (void)sig;
+    return 0;
+}
+static void test_refusal_ends_lobby(void)
+{
+    gz_sign_round_t *r;
+    gz_sign_outcome_t o;
+    gz_lobby_host_t *h;
+    uint8_t check[32];
+    size_t mark;
+    new_host(1);
+    make_factory(13);
+    put_lobby(0);
+    put_lobby(1);
+    node()->slots[1].scope[0] ^= 0xff;                            /* another lobby holds the only exit slot */
+    h = &node()->slots[0].lobby.h;
+    h->state = GZ_LOBBY_SIGNING;
+    h->crypto.sign = no_lobby_key;
+    h->ports = node()->ports;
+    memcpy(h->scope, SCOPE, 32);
+    gz_sg_signing(&node()->slots[0], &h->signing);
+    r = put_round(0);
+    memset(r->id, 0xb1, 32);
+    r->acked = gz_pset_first(32);
+    put_funding(0, 0);
+    memset(check, 0xb2, 32);
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = SCOPE;
+    o.check_id = check;
+    o.attempt = 1;
+    o.round_id = r->id;
+    gz_action_list_reset(&H.list);
+    node()->base = 0;
+    mark = h_mark(&H);
+    node()->busy[ENG_SIGN] = 1;                                   /* as the bracket's call holds it (handoff.c) */
+    CHECK(node()->sign->cfg.outcome(node()->sign->cfg.hook_ctx, &o, &H.list) == GZ_OK);   /* kills b9b3-cancel-nested */
+    node()->busy[ENG_SIGN] = 0;
+    CHECK(h->state == GZ_LOBBY_FAILED && r->state == GZ_SIGN_ROUND_COMPLETE);
+    CHECK(gz_sg_after(node(), &H.list) == GZ_OK);
+    CHECK(r->state == GZ_SIGN_ROUND_FAILED);                      /* kills b9b3-cancel-lost */
+    h_execute(&H, &H.list);
+    CHECK(h_said(&H, mark, "exit-plan-refused-slots"));
+    CHECK(h_records_of(&H, GZ_FUND_REC_SIGNED) == 0);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
 /* rev162 M1: D33 keeps a slot for a lobby cancelled or out of budget after its funding was broadcast, because
  * that funding can still go live. When it does, the plan must be saved (exit.md 6.8). */
 static void test_live_after_lobby_closed(void)
@@ -1988,6 +2040,7 @@ int main(void)
     test_h1_acked_by_participant();
     test_live_after_lobby_closed();
     test_refusal_drops_whatever_signed();
+    test_refusal_ends_lobby();
     test_live_broadcast_lobby_closed();
     test_restart_before_live_lobby_closed();
     test_nine_in_one_run();

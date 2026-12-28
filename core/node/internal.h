@@ -1271,6 +1271,7 @@ struct gz_node {
     gz_action_list_t *xs_out;       /* the list of the exit engine call under way (the sweep port's saves) */
     gz_status_t xs_out_st;          /* the first failure appending to it there */
     uint32_t sg_touched;            /* slots an outcome reached in the signing call under way */
+    uint32_t sg_cancel_due;         /* of those, whose lobby ended on it: its round is cancelled after the call (U1) */
     int sg_defer;                   /* a lobby called the engine: its outcomes wait (U1) */
     uint64_t sg_lost, sg_refused;   /* outcomes for a lobby that has ended; proposals the checks refused */
     uint32_t sg_refused_check;

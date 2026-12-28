@@ -100,7 +100,7 @@ static mark_t begin(gz_node_t *c, gz_action_list_t *out)
     c->nested_bytes = 0;
     memset(c->busy, 0, sizeof c->busy);
     c->n_sq = 0;
-    c->sg_touched = 0;
+    c->sg_touched = c->sg_cancel_due = 0;
     c->sg_defer = 0;
     c->op_due = 0;
     c->n_op = 0;
