@@ -614,6 +614,12 @@ static void replay(void)
         CHECK(gz_ch_build_commitment(ctx, &x.other, theirs, &cm) == GZ_CH_OK);
         memcpy(x.b.other_txid, cm.txid, 32);
         CHECK(rebind(p, &x) == GZ_SG_E_KIND);   /* Kills sg-a5-bind-k */
+        /* its penalty rate changed: with no payment pending the commitment is the same one, txid and signature */
+        x = j;
+        x.other.penalty_rate += 1000;
+        x.b.other_state = &x.other;
+        CHECK(gz_ch_build_commitment(ctx, &x.other, theirs, &cm) == GZ_CH_OK && memcmp(x.b.other_txid, cm.txid, 32) == 0);
+        CHECK(rebind(p, &x) == GZ_SG_E_KIND);   /* Kills sg-a5-fixed-rate */
         /* the other side's state from before the payment: 5,000 less, with no payment between them that says so */
         x = j;
         x.b.other_state = &st[0];
