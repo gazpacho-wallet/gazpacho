@@ -430,7 +430,7 @@ static void op_member_hostile(const ct_world_t *w)
         memset(p + 36, 0x5a, GZ_CHE_PSIG_LEN);
         n3 = 36u + GZ_CHE_PSIG_LEN;
     }
-    PARTWAY(w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1), "chan-open-failed");        /* twice; kills b9b3-o1-again */
+    PARTWAY(w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1), "chan-open-failed");        /* twice: the engine's strict order */
     PARTWAY(w_msg(1, &CT_LINK[1], 1030, w->scope, o3, n3), "why=malformed");           /* its own message back */
     PARTWAY(w_msg(1, &CT_LINK[1], 1032, w->scope, o1, n1), "why=order");               /* channel_ready first; kills b9b3-order */
     PARTWAY(w_msg(1, &CT_LINK[1], 1028, w->scope, o3, 34), "why=malformed");           /* no signature in it */
@@ -556,7 +556,7 @@ static void op_host_hostile(const ct_world_t *w)
 #define FORGET() op_forget()
     FORGET();
     BEGIN();
-    CHECK(op_idx(0)->c > c_was);                                   /* kills b9b3-c-again */
+    CHECK(op_idx(0)->c > c_was);   /* the allocator never goes back (4.1) */
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         memcpy(b, o2, n2);
         ct_add(b, n2, bad[i].field, bad[i].by);
@@ -575,7 +575,7 @@ static void op_host_hostile(const ct_world_t *w)
         FORGET();
         BEGIN();
     }
-    w_msg(0, &CT_LINK[0], 1030, w->scope, o4, n4);                 /* funding_signed before accept_channel; kills b9b3-o4-early */
+    w_msg(0, &CT_LINK[0], 1030, w->scope, o4, n4);                 /* funding_signed before accept_channel (the engine's strict order) */
     op_failed_at_host(m0, s0, 0, "chan-open-failed", __LINE__);
     FORGET();
     BEGIN();

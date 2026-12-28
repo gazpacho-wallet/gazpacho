@@ -17,6 +17,7 @@
  * signature), the recover command's records and answers, what a restart
  * loads and sends again, and the slot count of D33. */
 #include "../tree/tree_test.h"
+#include "../lobby/lobby_test.h"
 #include "node_test.h"
 #include "gazpacho/feecap.h"
 #include "internal.h"
@@ -1715,16 +1716,12 @@ static void test_refusal_drops_whatever_signed(void)
 /* The same refusal as the running engine reports it: from inside its own call, to a lobby in Signing. The lobby ends,
  * Failed, and its cancel of the round waits for the signing engine to return (U1): it is no node error, and the round
  * has failed when the call's after-step is done. */
-static int no_lobby_key(void *ctx, uint32_t which, const uint8_t msg[32], uint8_t sig[64])
-{
-    (void)ctx; (void)which; (void)msg; (void)sig;
-    return 0;
-}
 static void test_refusal_ends_lobby(void)
 {
     gz_sign_round_t *r;
     gz_sign_outcome_t o;
     gz_lobby_host_t *h;
+    static lt_signer_t locked;                                    /* a lobby whose keys give no signature */
     uint8_t check[32];
     size_t mark;
     new_host(1);
@@ -1734,7 +1731,8 @@ static void test_refusal_ends_lobby(void)
     node()->slots[1].scope[0] ^= 0xff;                            /* another lobby holds the only exit slot */
     h = &node()->slots[0].lobby.h;
     h->state = GZ_LOBBY_SIGNING;
-    h->crypto.sign = no_lobby_key;
+    locked.fail_sign = 1;
+    h->crypto = lt_crypto(&locked);
     h->ports = node()->ports;
     memcpy(h->scope, SCOPE, 32);
     gz_sg_signing(&node()->slots[0], &h->signing);

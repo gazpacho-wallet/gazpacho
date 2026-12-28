@@ -38,6 +38,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_channel_opening": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "opening"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_channel_terms": {
    "command": [
     "${BUILD}/test_node_lobby",

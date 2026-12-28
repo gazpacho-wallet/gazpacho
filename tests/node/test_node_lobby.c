@@ -818,17 +818,12 @@ static int PAY_BAD_KEY;          /* payout_key: 1 gives none; 2 gives another in
 static secp256k1_context *w_ctx(void);
 static int w_payout_point(int n, uint32_t index, uint8_t key[33])
 {
-    tr_sha256_t h;
-    secp256k1_pubkey pk;
-    uint8_t sk[32];
-    size_t len = 33;
+    lt_key_t k;
     char l[48];
     snprintf(l, sizeof l, "payout node %d index %u", IDENT[n], (unsigned)index);
-    tr_sha256_init(&h);
-    tr_sha256_write(&h, (const uint8_t *)l, strlen(l));
-    tr_sha256_done(&h, sk);
-    if (!secp256k1_ec_pubkey_create(w_ctx(), &pk, sk)) return 0;
-    secp256k1_ec_pubkey_serialize(w_ctx(), key, &len, &pk, SECP256K1_EC_COMPRESSED);
+    memset(&k, 0, sizeof k);
+    lt_key(&k, l);
+    memcpy(key, k.pub, 33);
     key[0] = 0x02;                       /* the BIP 86 internal key, its even point */
     return 1;
 }
