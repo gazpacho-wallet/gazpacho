@@ -1323,39 +1323,42 @@ static uint32_t rnd(uint32_t m)
 }
 
 typedef struct {
-    uint32_t steps, restarts, reconnects, offers, over, at_cap, signer;
+    uint32_t steps, restarts, reconnects, offers, over, at_cap, signer, cap_refused, refused;
 } race_t;
 
 /* One history of two honest programs at and around the cap: every message delivered, every commitment signed, every
  * payment offered, paid or failed at a random moment, offers up to 1,000 above what is free; odd seeds crash and
- * restart either side at random actions. 0 when it ended well. */
-static int history(uint64_t seed, race_t *t)
+ * restart either side at random actions, and `cut` of 100 steps lose the connection. Payments are at least `min`.
+ * `asks`: as cap_world. 0 when it ended well. */
+static int history(uint64_t seed, int asks, uint32_t min, uint32_t cut, race_t *t)
 {
     sim_node_t *nd[2] = {&S.host, &S.member};
     uint32_t step, tag = 1;
     int i, r = 0, bad = 0;
     RND = seed * 0x9E3779B97F4A7C15ull + 7;
-    cap_world(1);
+    cap_world(asks);
     for (step = 0; step < 240 && !bad; step++) {
         sim_node_t *x = nd[rnd(2)];
         gz_che_persist_t *p = &x->e->p;
         uint32_t w = rnd(100);
         if (S.host.n_saves > SIM_MAX_SAVES - 24 || S.member.n_saves > SIM_MAX_SAVES - 24 || S.member.n_pf > SIM_MAX_PF - 6) break;
         t->steps++;
-        if ((seed & 1) && x->crash_at < 0 && rnd(20) == 0) x->crash_at = x->acts + rnd(5);
+        if (cut && (seed & 1) && x->crash_at < 0 && rnd(20) == 0) x->crash_at = x->acts + rnd(5);
         r = 0;
-        if (w < 48) {
+        if (w < 45) {
             if (x->in.head != x->in.tail) r = sim_deliver(&S, x);
-        } else if (w < 68) {
+        } else if (w < 65) {
             if (gz_che_pending(x->e) && !p->waiting_revoke && p->have_vnonce && !p->reest) r = sim_call_commit(&S, x);
-        } else if (w < 84) {
+        } else if (w < 81) {
             /* the host about what is free, the member anything it has; exactly the cap now and then */
             uint64_t held = x->e->p.member_base, amt;
             uint32_t k;
             for (k = 0; k < p->n_upd; k++)
                 if (p->upd[k].kind == GZ_CHE_ADD && p->upd[k].from == GZ_CH_SIDE_HOST) held += p->upd[k].amount;
-            amt = x == &S.member ? 1 + rnd(4000) : held < MAX10 ? MAX10 - held : 1;
-            if (x == &S.host && rnd(3)) amt = rnd(2) ? 1 + rnd((uint32_t)amt) : amt + rnd(1000);
+            if (x == &S.member) amt = 1 + rnd((uint32_t)p->own_state.member_balance + 1u);
+            else amt = held < MAX10 ? MAX10 - held : 1;
+            if (x == &S.host && rnd(4)) amt = rnd(3) ? 1 + rnd((uint32_t)amt) : amt + 1 + rnd(1000);
+            if (amt < min) amt = min;
             r = add(x, tag, amt);
             if (r == 0) {
                 t->offers++;
@@ -1364,9 +1367,10 @@ static int history(uint64_t seed, race_t *t)
                 t->over += r == GZ_CHE_E_REFUSED && x == &S.host;
                 r = 0;
             }
-        } else if (w < 99) {
+        } else if (w < 100 - cut) {
             uint32_t k = p->n_upd ? rnd(p->n_upd) : 0, g;
             uint8_t pre[32], h[32];
+            for (g = 0; g < p->n_upd && (p->upd[k].kind != GZ_CHE_ADD || p->upd[k].from == p->role); g++) k = (k + 1) % p->n_upd;
             if (p->n_upd && p->upd[k].kind == GZ_CHE_ADD && p->upd[k].from != p->role) {
                 uint64_t id = p->upd[k].id;
                 for (g = 1; g < tag; g++) {
@@ -1400,25 +1404,30 @@ static int history(uint64_t seed, race_t *t)
                chan(&S.w.member)->own_st.member_balance != S.member.e->p.own_state.member_balance ||
                chan(&S.w.host)->own_st.member_balance != S.host.e->p.own_state.member_balance;
     }
+    for (step = 0; step < S.member.n_sent; step++) {
+        if (S.member.sent[step].type != GZ_CHE_MSG_REFUSED) continue;
+        if (S.member.sent[step].amount == GZ_CHE_WHY_COPY) t->cap_refused++;
+        else t->refused++;
+    }
     if (bad)
-        printf("race: seed %llu step %u: %d, host failed %d, member failed %d\n", (unsigned long long)seed, step, r,
+        printf("race: seed %llu: %d, host failed %d, member failed %d\n", (unsigned long long)seed, r,
                S.host.e->p.failed, S.member.e->p.failed);
     sim_free(&S);
     return bad;
 }
 
-static void race(uint64_t from, uint64_t to)
+static void race(uint64_t from, uint64_t to, int asks, uint32_t min, uint32_t cut)
 {
     race_t t;
-    uint64_t seed, bad = 0;
+    uint64_t seed, bad = 0, n = to - from;
     memset(&t, 0, sizeof t);
-    for (seed = from; seed < to; seed++) bad += (uint64_t)history(seed, &t);
-    printf("race: %llu histories, %u steps, %u restarts, %u reconnections, %u offers, %u refused by the host before it "
-           "offered, %u steps at exactly the cap, %u signer refusals, %llu bad\n",
-           (unsigned long long)(to - from), t.steps, t.restarts, t.reconnects, t.offers, t.over, t.at_cap, t.signer,
-           (unsigned long long)bad);
-    CHECK(bad == 0 && t.signer == 0);
-    CHECK(t.over > (to - from) / 4 && t.at_cap > (to - from) / 4 && t.restarts > (to - from) / 8);   /* it was at the cap */
+    for (seed = from; seed < to; seed++) bad += (uint64_t)history(seed, asks, min, cut, &t);
+    printf("race: %llu histories, %u steps, %u restarts, %u reconnections, %u offers, %u kept back by the host, %u steps "
+           "at exactly the cap, refused by the member: %u at the cap and %u at other limits, %u signer refusals, %llu bad\n",
+           (unsigned long long)n, t.steps, t.restarts, t.reconnects, t.offers, t.over, t.at_cap, t.cap_refused, t.refused,
+           t.signer, (unsigned long long)bad);
+    CHECK(bad == 0 && t.signer == 0 && t.cap_refused == 0);
+    CHECK(t.over > n && t.at_cap > n && (cut == 0 || t.restarts > n / 2));   /* it was at the cap */
 }
 
 /* Rule 37 off (SG_BALANCE): the member's signer signs 10,000 sat away on the
@@ -1455,7 +1464,9 @@ int main(int argc, char **argv)
     if (argc > 2 && strcmp(argv[1], "kill") == 0) {
         kill_everywhere(strcmp(argv[2], "member") == 0);
     } else if (argc > 3 && strcmp(argv[1], "race") == 0) {
-        race(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10));
+        /* for a study: a host that does not ask, smaller payments, no lost connection */
+        race(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10), argc > 4 ? atoi(argv[4]) : 1,
+             argc > 5 ? (uint32_t)atoi(argv[5]) : (uint32_t)gz_ch_htlc_min(GZ_CH_PROTECT_RATE), argc > 6 ? (uint32_t)atoi(argv[6]) : 1);
     } else if (GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE)) {
         wrong_balance();
         replay();

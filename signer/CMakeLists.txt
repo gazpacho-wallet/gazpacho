@@ -260,6 +260,9 @@ endforeach()
 foreach(side host member)
   add_test(NAME signer_balance_kill_${side} COMMAND test_signer_balance kill ${side})
 endforeach()
+# Two honest programs at and around the cap, 40 random histories (test_signer_balance.c race): none fails the channel.
+# The study of a change runs thousands: test_signer_balance race FROM TO.
+add_test(NAME signer_balance_race COMMAND test_signer_balance race 0 40)
 add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
 set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
 
@@ -353,6 +356,7 @@ if(GZ_VALGRIND AND GZ_VALGRIND_TESTS AND NOT GZ_SANITIZE)
   add_test(NAME valgrind_signer COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signer> ${GZ_SIGNER_DIR}/tests/vectors.txt)
   add_test(NAME valgrind_signer_vectors COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signer_vectors> ${GZ_SIGNER_DIR}/tests/vectors.txt)
   add_test(NAME valgrind_signer_sweep COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signer_sweep> ${GZ_SIGNER_DIR}/tests/vectors.txt)
+  add_test(NAME valgrind_signer_balance COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_signer_balance> hostile)
 endif()
 include(CheckIncludeFile)
 check_include_file(valgrind/memcheck.h GZ_SIGNER_HAVE_MEMCHECK_H)
