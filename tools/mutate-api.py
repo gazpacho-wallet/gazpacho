@@ -9,8 +9,9 @@ In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 
 The source tree is copied once to a scratch folder (never edited in place)
 and configured there; each mutant is applied to the copy, the API targets
-are rebuilt, and every test labelled `api` runs (unit tests, the fuzz
-targets' plain drivers, the end-to-end run against gz-api-fake). A mutant
+(the programs the tests labelled `api` run, read from that build) are
+rebuilt, and every test labelled `api` runs (unit tests, the fuzz targets'
+plain drivers, the end-to-end run against gz-api-fake). A mutant
 that no test notices is a survivor. A mutant that does not build counts as
 "no build", not as killed.
 
@@ -18,6 +19,7 @@ usage: tools/mutate-api.py SOURCE-DIR [-j N] [NAME...]
 Standard library only; needs cmake, a C compiler, OpenSSL and python3.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,8 +28,28 @@ import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
 import mutant_lists  # noqa: E402
 
-TARGETS = ["test_api_json", "test_api_status", "test_api_server", "test_api_peer", "gz-api-fake",
-           "fuzz_api_http", "fuzz_api_json"]
+
+def targets(build):
+    """The CMake targets that make the programs of every test labelled `api`, as the configured build registers
+    them (its CTestTestfile.cmake files): a target is a word of the test's command with a CMakeFiles/NAME.dir
+    beside it. Read, not listed here: a list kept by hand lacked test_api_positions, so the unmutated run
+    failed and no api mutant ever ran."""
+    commands, labelled = {}, set()
+    for root, _, files in os.walk(build):
+        if "CTestTestfile.cmake" not in files:
+            continue
+        with open(os.path.join(root, "CTestTestfile.cmake"), encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r'(add_test|set_tests_properties)\((?:\[=*\[)?([\w.+-]+)(?:\]=*\])? (.*)\)$', line.strip())
+                if m and m.group(1) == "add_test":
+                    commands[m.group(2)] = re.findall(r'"([^"]*)"', m.group(3))
+                elif m and re.search(r'\bLABELS "[^"]*api', m.group(3)):   # as `ctest -L api` matches
+                    labelled.add(m.group(2))
+    out = {os.path.basename(w) for t in labelled for w in commands.get(t, [])
+           if os.path.isdir(os.path.join(os.path.dirname(w), "CMakeFiles", os.path.basename(w) + ".dir"))}
+    if not out:
+        sys.exit("no program of a test labelled api in " + build)
+    return sorted(out)
 
 
 def unescape(text):
@@ -110,7 +132,8 @@ def main(argv):
     if code:
         print(out)
         return 1
-    code, out = run(["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS, work, 1800)
+    make = ["cmake", "--build", build, "-j", jobs, "--target"] + targets(build)
+    code, out = run(make, work, 1800)
     if code:
         print(out)
         return 1
@@ -131,7 +154,7 @@ def main(argv):
         with open(path, "w", encoding="utf-8") as f:
             f.write(mutated)
         try:
-            code, out = run(["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS, work, 1800)
+            code, out = run(make, work, 1800)
             if code:
                 verdict = "no build"
                 nobuild.append(name)
