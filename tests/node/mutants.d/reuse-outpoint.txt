@@ -1,0 +1,3 @@
+# HH-27 (safety-rule.md C7): the funding engine asks the signing engine's exposure records whether a creation on the
+# output ended funded, not live. Format: tests/node/mutants.txt.
+node-output-open	core/node/fundslot.c	    return !c->sign_on || gz_sign_output_closed(c->sign, funding->txid, funding->vout);	    return !c->sign_on || (gz_sign_output_closed(c->sign, funding->txid, funding->vout), (void)funding, 0);
