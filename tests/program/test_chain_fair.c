@@ -119,6 +119,11 @@ int main(void)
     CHECK(ASKED[0][0] == 'c');
     pthread_mutex_unlock(&MU);
     gzp_chain_close(&c);
+    for (int i = 0; i < 2; i++) { /* accept ends, and with it the thread */
+        shutdown(fd[i], SHUT_RDWR);
+        pthread_join(t[i], NULL);
+        close(fd[i]);
+    }
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

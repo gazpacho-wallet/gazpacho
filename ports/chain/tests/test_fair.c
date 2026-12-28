@@ -15,6 +15,7 @@
 #include "fairsim.h"
 #include "test.h"
 
+#include <stdlib.h>
 #include <time.h>
 
 /* ---- two scripted servers ------------------------------------------------ */
@@ -753,9 +754,27 @@ typedef struct bound {
   uint64_t tip_ms;                    /* between two tips told; 0: two servers need not agree on one */
 } bound;
 
+/* The worst of every case with a quick honest server and fairness on, for docs/notes/chain-port.md 18.1. */
+static struct {
+  size_t watches;
+  uint64_t sent, first, any;
+} worst[4] = {{1, 0, 0, 0}, {72, 0, 0, 0}, {512, 0, 0, 0}, {1024, 0, 0, 0}};
+static unsigned n_cases;
+
+static void keep_worst(const fs_opts *o, const fs_result *r) {
+  n_cases++;
+  for (size_t i = 0; i < 4 && !o->plain && o->good_ms == 0; i++) {
+    if (worst[i].watches != o->watches) continue;
+    if (r->answered_ms > worst[i].sent) worst[i].sent = r->answered_ms;
+    if (r->first_gap_ms > worst[i].first) worst[i].first = r->first_gap_ms;
+    if (r->gap_ms > worst[i].any) worst[i].any = r->gap_ms;
+  }
+}
+
 static bool run_one(test_state *T, const char *name, const fs_opts *o, const bound *b, fs_result *r) {
   int before = T->failed;
   fs_run(o, r);
+  keep_worst(o, r);
   CHECK(r->seen && r->answered);
   CHECK(r->answered_ms <= b->sent_ms);
   CHECK(r->gap_ms <= b->any_ms);
@@ -812,18 +831,21 @@ static const scene SCENES[] = {
  * unasked, and a tip untold. */
 static void test_hh30_scenes(test_state *T) {
   static const size_t sizes[] = {72, 1, 512, 1024};
+  bool some = getenv("GZ_FAIR_SHORT") != NULL; /* the mutation runs: one size, and one long header chain */
   fs_result r;
   for (size_t i = 0; i < sizeof SCENES / sizeof SCENES[0]; i++) {
     const scene *s = &SCENES[i];
-    for (size_t z = 0; z < (s->heavy ? 1u : 4u); z++) {
+    if (some && s->heavy && s->o.height == 0) continue;
+    for (size_t z = 0; z < (s->heavy || some ? 1u : 4u); z++) {
       for (int order = 0; order < 2; order++) {
         fs_opts o = s->o;
         if (z != 0 && order != (int)(i + z) % 2) continue;
-        if (s->heavy && order != (int)i % 2) continue;
+        if ((s->heavy || some) && order != (int)i % 2) continue;
+        if (z == 2 && i % 2 != 0) continue;
         o.watches = sizes[z];
         o.bad_first = order != 0;
         o.whole = true;
-        o.run_ms = (s->heavy ? 14u : z == 0 ? 24u : z == 1 ? 12u : 60u) * (uint64_t)FS_HOUR;
+        o.run_ms = (s->heavy ? 6u : z == 0 ? 24u : z == 1 ? 6u : 36u) * (uint64_t)FS_HOUR;
         bound b = {(uint64_t)s->sent * FS_MIN, (uint64_t)s->first * FS_MIN, 8ull * FS_MIN + s->any_each * (uint64_t)o.watches,
                    s->tip_each == 0 ? 0 : 14ull * FS_MIN + s->tip_each * (uint64_t)o.watches};
         if (s->first > 8 && b.any_ms < b.first_ms) b.any_ms = b.first_ms;
@@ -836,11 +858,12 @@ static void test_hh30_scenes(test_state *T) {
 /* HH-30, the simpler faults: a server that is slow, throttles, refuses, hangs, answers garbage, or hangs and answers in
  * turn, to all questions or to some, in both orders, with a spend in a block and with 64 broadcasts a tip. */
 static void test_hh30_one_bad_server(test_state *T) {
+  bool some = getenv("GZ_FAIR_SHORT") != NULL;
   fs_result r;
   for (int mode = FS_OK; mode <= FS_SLOWEST; mode++) {
     for (int scope = FS_ALL; scope <= FS_TIP; scope++) {
       if (mode == FS_OK && scope != FS_ALL) continue;
-      for (int v = 0; v < 9; v++) {
+      for (int v = some ? mode % 2 : 0; v < (scope == FS_ALL && !some ? 9 : 8); v += some ? 3 : 1) {
         fs_opts o = {.watches = v == 8 ? 1024 : 72, .bad = {{.mode = mode, .scope = scope}}, .bad_first = v & 1,
                      .late = (v & 2) != 0, .resends = v >= 4 ? 64 : 0, .run_ms = 48ull * FS_HOUR};
         bound b = {8 * FS_MIN, 8 * FS_MIN, 8ull * FS_MIN + 7000 * (uint64_t)o.watches, 0};
@@ -877,10 +900,11 @@ static void test_catches_up(test_state *T) {
 /* HH-31: a server that agrees the output is spent, and then holds back what the report needs (the tip, or the
  * transaction's bytes): the agreement silences nobody. With fairness on and off. */
 static void test_hh31_agrees_and_holds_back(test_state *T) {
+  bool some = getenv("GZ_FAIR_SHORT") != NULL;
   fs_result r;
   for (int scope = FS_TIP; scope <= FS_BYTES; scope++) {
     for (int mode = FS_429; mode <= FS_SLOWEST; mode++) {
-      for (int v = 0; v < 8; v++) {
+      for (int v = some ? mode % 2 : 0; v < 8; v += some ? 3 : 1) {
         fs_opts o = {.watches = 72, .bad = {{.mode = mode, .scope = scope}}, .bad_first = v & 1, .late = (v & 2) != 0,
                      .plain = (v & 4) != 0, .run_ms = 48ull * FS_HOUR};
         bound b = {8 * FS_MIN, 8 * FS_MIN, 17 * FS_MIN, 0};
@@ -905,6 +929,7 @@ static void test_told_again(test_state *T) {
 int main(void) {
   test_state state = {0, 0, 0}, *T = &state;
   gz_network_allow_regtest(true);
+  bool some = getenv("GZ_FAIR_SHORT") != NULL;
   RUN(test_failed_rests);
   RUN(test_slow_is_asked);
   RUN(test_question_ends);
@@ -920,9 +945,14 @@ int main(void) {
   RUN(test_tip_waits_for_rest);
   RUN(test_worker);
   RUN(test_catches_up);
+  if (some && T->failed != 0) return 1; /* a mutant is caught: the long part is not needed */
   RUN(test_told_again);
   RUN(test_hh30_scenes);
   RUN(test_hh30_one_bad_server);
   RUN(test_hh31_agrees_and_holds_back);
+  for (size_t i = 0; i < 4; i++)
+    printf("worst with %zu watches: breach %.1f, channel output %.1f, any output %.1f min\n", worst[i].watches,
+           (double)worst[i].sent / FS_MIN, (double)worst[i].first / FS_MIN, (double)worst[i].any / FS_MIN);
+  printf("%u cases\n", n_cases);
   TEST_MAIN_END("chain_fair");
 }

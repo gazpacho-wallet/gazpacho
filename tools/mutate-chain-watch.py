@@ -10,7 +10,7 @@ which occurrence (1-based). "\n" in OLD or NEW is a newline. Each mutant is
 applied to a scratch copy of ports/chain (never to the source tree), the
 library and two test programs are compiled there with the C compiler alone,
 and the tests are run: chain_test_watch (the engine, exact event sequences),
-chain_test_fair (one bad server beside an honest one) and then chain_test_chainw (the worker thread); a mutant of esplora.c or
+chain_test_fair (slow and hostile servers beside an honest one) and then chain_test_chainw (the worker thread); a mutant of esplora.c or
 chain.c is run against chain_test_esplora too, one of chain.c against
 chain_test_results, one of multi.c (the comparing backend) against
 chain_test_multi first, and one of source.c (a chain source's settings)
@@ -100,7 +100,7 @@ def run_one(mutant):
             if built.returncode != 0:
                 return name, "NO-COMPILE", built.stderr.strip().splitlines()[0][:160]
             try:
-                env = dict(os.environ, GZ_CHAINW_ROUNDS="12")
+                env = dict(os.environ, GZ_CHAINW_ROUNDS="12", GZ_FAIR_SHORT="1")
                 ran = subprocess.run([exe], capture_output=True, timeout=limit, env=env)
                 if ran.returncode != 0:
                     return name, "caught", test
