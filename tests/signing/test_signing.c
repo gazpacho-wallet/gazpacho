@@ -3565,18 +3565,19 @@ static void test_ack_depth_field(void)
 /* DG-2 (X5): every why is its own registry row (700 + the value, 701 to 729
  * when the range was made; main's D2_ORDER and D2_NOT_HELD took the next free
  * numbers, 730 and 731: register row 474; main's SIGNER, the signer port's
- * refusal, 732), in the Round area; the reasons the registry gives are exactly
+ * refusal, 732; B9b's OPENING, 733, reason 131), in the Round area; the reasons the registry gives are exactly
  * the messages.md 7.9 table gz_sign_reason held by hand before (kept here,
  * independently; SIGNER's 1 from main's table). */
 static void test_reason_registry(void)
 {
     static const uint16_t BEFORE[] = {0, 1, 1, 2, 5, 3, 6, 5, 5, 3, 4, 4, 5, 5, 5, 4, 4, 5, 6, 12, 9, 11, 0, 0, 4, 4, 4, 6, 129, 12,
-                                      5, 5, 1};
-    CHECK(sizeof BEFORE / sizeof BEFORE[0] == (size_t)GZ_SIGN_WHY_SIGNER + 1);
+                                      5, 5, 1, 131};
+    CHECK(sizeof BEFORE / sizeof BEFORE[0] == (size_t)GZ_SIGN_WHY_OPENING + 1);
     CHECK(gz_rule_of_why(GZ_SIGN_WHY_D2_ORDER) == GZ_RULE_SIGNING_D2_ORDER && GZ_RULE_SIGNING_D2_ORDER == 730);
     CHECK(gz_rule_of_why(GZ_SIGN_WHY_D2_NOT_HELD) == GZ_RULE_SIGNING_D2_NOT_HELD && GZ_RULE_SIGNING_D2_NOT_HELD == 731);
     CHECK(gz_rule_of_why(GZ_SIGN_WHY_SIGNER) == GZ_RULE_SIGNING_SIGNER && GZ_RULE_SIGNING_SIGNER == 732);
-    for (unsigned w = 1; w <= (unsigned)GZ_SIGN_WHY_SIGNER; w++) {
+    CHECK(gz_rule_of_why(GZ_SIGN_WHY_OPENING) == GZ_RULE_SIGNING_OPENING && GZ_RULE_SIGNING_OPENING == 733);
+    for (unsigned w = 1; w <= (unsigned)GZ_SIGN_WHY_OPENING; w++) {
         uint16_t r = gz_rule_of_why((uint8_t)w);
         CHECK(r == 700u + w && gz_rule_known(r) && gz_rule_area(r) == 0x0002u); /* GZ_AREA_ROUND, node.h */
         if (w != GZ_SIGN_WHY_BUILD) CHECK(gz_sign_reason((uint8_t)w, 0) == BEFORE[w] && gz_rule_wire_reason(r) == BEFORE[w]);
@@ -4194,6 +4195,121 @@ static void test_g2_host_release_order(void)
     }
 }
 
+/* round_abort's reason in party g's last abort to party `to`, or 0. */
+static uint16_t g2_abort[GZ_SIGN_MAX_PARTICIPANTS][GZ_SIGN_MAX_PARTICIPANTS];
+static void g2_watch_aborts(harness_t *h, uint32_t g, const gz_action_t *a)
+{
+    g2_watch(h, g, a);
+    if (a->kind != GZ_ACTION_SEND || a->u.send.kind != GZ_SIGN_MSG_ABORT || g >= GZ_SIGN_MAX_PARTICIPANTS) return;
+    gz_bytes_t v = {NULL, 0}, rid = {NULL, 0};
+    const gz_sign_round_t *r;
+    if (gz_rec_find(a->u.send.records, 2, &rid) != 1 || rid.len != 32 || !(r = h_find(h, g, rid.data)) ||
+        gz_rec_find(a->u.send.records, 4, &v) != 1 || v.len != 2) return;
+    for (uint8_t j = 0; j < r->def.n_participants; j++)
+        if (!memcmp(a->u.send.link.remote.key, r->def.participants[j].contribution_key, 33))
+            g2_abort[g][j] = (uint16_t)(v.data[0] << 8 | v.data[1]);
+}
+
+static void g2_fail(harness_t *h, uint32_t g, const uint8_t id[32], uint8_t j)
+{
+    gz_action_list_t list;
+    gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+    CHECK(gz_sign_opening_failed(h->p[g].e, id, j, &list) == GZ_OK);
+    h_apply(h, g, &list);
+}
+
+/* B9b, OF-1, OF-2 and the step clock (d2-open.md 3.2 R5, 6). The host waits with every partial signature in, no
+ * commitment 0 stored.
+ *   0  member 2's opening failed at the host: the attempt ends for all, 131 to member 2 and 4 to the others, nothing
+ *      combined, sent or acked; after it, neither a failure nor a stored commitment 0 changes anything.
+ *   1  the host's own fault (no member named): the attempt ends the same, nobody blamed.
+ *   2  member 2 refuses its opening: it says 131, never acks, even when the host, ignoring it, releases every result
+ *      to it, and gives the round up at its unfinished deadline.
+ *   3  opening messages every step short of the deadline keep the attempt, and silence of one step ends it. */
+static void test_g2_opening(void)
+{
+    for (int mode = 0; mode < 4; mode++) {
+        harness_t h;
+        uint8_t id[32], other[32];
+        const gz_sign_round_t *hr, *r;
+        uint32_t dl;
+        d2w_init(&h, 4);
+        g2_reset();
+        memset(g2_abort, 0, sizeof g2_abort);
+        h.watch = g2_watch_aborts;
+        D2W->host_missing = 0x1e;
+        CHECK(h_begin(&h, 1, 4, 0) == GZ_OK);
+        if (!(hr = h_newest(&h, 0))) { CHECK(0); h_free(&h); continue; }
+        memcpy(id, hr->id, 32);
+        memcpy(other, id, 32);
+        other[5] ^= 1;
+        CHECK(!gz_sign_waits_opening(h.p[0].e, hr));                                  /* nonces and partials to come */
+        g2_fail(&h, 0, id, 2);                                                        /* before R5: nothing to fail */
+        CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_ACTIVE);
+        h_flush(&h, 100000);
+        hr = h_find(&h, 0, id);
+        CHECK(hr && gz_sign_waits_opening(h.p[0].e, hr));
+        CHECK(!gz_sign_waits_opening(h.p[1].e, h_find(&h, 1, id)));                   /* a host's question only */
+        g2_fail(&h, 0, other, 2);                                                     /* another round's id: nothing */
+        CHECK(hr->state == GZ_SIGN_ROUND_ACTIVE);
+        if (mode <= 1) {
+            g2_fail(&h, 0, id, mode == 0 ? 2 : 0);
+            hr = h_find(&h, 0, id);
+            CHECK(hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_OPENING);
+            for (uint8_t j = 1; j <= 4; j++) {
+                CHECK(gz_pset_has(&hr->blamed, j) == (mode == 0 && j == 2));
+                CHECK(g2_abort[0][j] == (mode == 0 && j == 2 ? 131 : 4));
+            if (g2_abort[0][j] != (mode == 0 && j == 2 ? 131 : 4)) printf("  mode %d member %u reason %u\n", mode, j, g2_abort[0][j]);
+            }
+            CHECK(!gz_sign_waits_opening(h.p[0].e, hr));
+            D2W->host_missing = 0;
+            {
+                gz_action_list_t list;
+                gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+                CHECK(gz_sign_commit0_stored(h.p[0].e, hr->def.outer_digest, &list) == GZ_OK);
+                h_apply(&h, 0, &list);
+            }
+            g2_fail(&h, 0, id, 3);
+            hr = h_find(&h, 0, id);
+            CHECK(hr->state == GZ_SIGN_ROUND_FAILED && !gz_pset_has(&hr->blamed, 3) && g2_result_send == 0);
+            for (uint32_t g = 1; g <= 4; g++) CHECK(h_count_kind(&h, g, GZ_SIGN_MSG_ACK) == 0);
+        } else if (mode == 2) {
+            r = h_find(&h, 2, id);
+            CHECK(r && r->ever_partial);
+            g2_fail(&h, 2, id, 0);
+            r = h_find(&h, 2, id);
+            CHECK(r && r->state == GZ_SIGN_ROUND_UNFINISHED && r->ack_refused && r->why == GZ_SIGN_WHY_OPENING);
+            CHECK(g2_abort[2][0] == 131);
+            g2_abort[2][0] = 0;
+            g2_fail(&h, 2, id, 0);                                                    /* told once */
+            CHECK(g2_abort[2][0] == 0);
+            while (h.nq) free(h.q[--h.nq].b);                                                                 /* the host never hears it */
+            D2W->host_missing = 0;
+            h_tick(&h, 0);
+            h_flush(&h, 100000);
+            CHECK(g2_result_send > 0 && h_count_kind(&h, 2, GZ_SIGN_MSG_ACK) == 0);
+            CHECK(g2_count(&h, 2, GZ_SIGN_REC_ROUND_COMPLETED, NULL) == 0);
+            g2_check_host_unfunded(&h, id, 1u << 2);
+        } else {
+            dl = h.p[0].e->cfg.deadline_ticks;
+            CHECK(dl > 2);
+            for (int step = 0; step < 4; step++) {
+                for (uint32_t t = 0; t + 1 < dl; t++) h_tick(&h, 0);
+                hr = h_find(&h, 0, id);
+                CHECK(hr && hr->state == GZ_SIGN_ROUND_ACTIVE);
+                gz_sign_opening_step(h.p[0].e, other);                                /* another round's: no more time */
+                gz_sign_opening_step(h.p[0].e, id);
+                CHECK(hr && hr->ticks == 0);
+            }
+            for (uint32_t t = 0; t < dl + 1; t++) h_tick(&h, 0);
+            hr = h_find(&h, 0, id);
+            CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && g2_result_send == 0);
+        }
+        CHECK(h.errors == 0);
+        h_free(&h);
+    }
+}
+
 /* A host releasing before commitment 0: the host's view says stored, member 1's own commitment 0 is not when
  * the tier result reaches it (stored only afterwards): member 1 refuses, never acks, Abandoned at the
  * deadline. Member 2, whose commitment 0 is stored at the result but not at its ack (a restored journal
@@ -4546,7 +4662,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused(), test_g1_reserve_refused()));
     SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_held_full(), test_g2_host_release_order(),
-                   test_g2_member_release_order()));
+                   test_g2_opening(), test_g2_member_release_order()));
 #ifdef W_SIGNER_PORT
     hook0 = W_KEY_HOOK_CALLS;
     SECTION("port", (test_port_init(), test_port_honest(), test_port_refused(), test_port_faults(), test_port_own_key(),
