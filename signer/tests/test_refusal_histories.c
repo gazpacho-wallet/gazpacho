@@ -243,6 +243,9 @@ static int member_loses(void)
     }
     if (!c || c->own_done == GZ_SG_CH_NONE) return 0;
     if (member_worth(&c->own_st) + out < in) return 1;
+    /* the host's commitment before the last it holds a signature on: good until the host revokes it */
+    if (S.member.e->p.waiting_revoke && S.member.e->p.other_n > 0 && member_worth(&S.member.e->p.prev_state) + out < in)
+        return 1;
     return c->other_n != GZ_SG_CH_NONE && member_worth(&c->other_st) + out < in;
 }
 
