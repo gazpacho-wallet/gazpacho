@@ -72,7 +72,8 @@
         h("div", { class: "t" }, (f.next_date ? W.when(f.next_date) + " · " + W.known(W.dateKinds, f.next_date.kind) + ". " : "") + "Factory with " + u.count(f.members, "member", "members") + ".")));
     });
     return h("section", { class: "card" }, h("h2", {}, "My lobbies and factories"),
-      n ? ul : h("p", { class: "mute" }, "You are in no lobby and no factory."),
+      factories.incomplete ? ui.factoriesIncomplete(factories) : null,
+      n ? ul : h("p", { class: "mute" }, factories.incomplete ? "None listed." : "You are in no lobby and no factory."),
       ui.actions(h("a", { class: "btn primary", href: "#/lobbies" }, "Find a lobby"), h("a", { class: "btn", href: "#/host" }, "Host a lobby"),
         h("a", { class: "btn", href: "#/factories" }, "All factories")));
   }
@@ -151,7 +152,7 @@
       return gz.app.refreshStatus(true).then(function (s) {
         if (!s) throw new api.ApiError(0, null);
         return Promise.all([
-          api.get("/lobbies?show=all"), api.get("/factories"), api.get("/host/lobbies"), api.get("/activity?limit=3"),
+          api.get("/lobbies?show=all"), api.factories(), api.get("/host/lobbies"), api.get("/activity?limit=3"),
           s.wallet === "restoring" ? api.get("/wallet/restore") : null,
           api.get("/schedule").catch(function (e) { if (e.code === "not_in_this_release") return null; throw e; })
         ]).then(function (r) {

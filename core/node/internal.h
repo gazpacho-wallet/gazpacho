@@ -18,6 +18,7 @@
 #include "gazpacho/sparse.h"
 #include "gazpacho/node.h"
 #include "gazpacho/node_lock.h"
+#include "gazpacho/node_read.h"
 #include "gazpacho/view.h"
 #include "engine.h"
 #include "gazpacho/lobby.h"
@@ -385,6 +386,13 @@ typedef struct {
     uint32_t spends;                /* recorded */
     uint32_t spends_unrecorded;     /* carried out with no record (rule 28 off only) */
     int on_chain;                   /* its funding output spent */
+    /* The newest agreed report of what spent the funding output (on_spent), for the channel's watch duty
+     * (gz_chp_slot_xd): what it is by the member's own penalty file and live commitments, and how deep. Memory
+     * only: the funding output is watched again at every start and the chain answers anew, so every depth
+     * is read afresh (exit_drain.h). */
+    uint8_t fund_seen;              /* a report came, this run */
+    uint8_t fund_kind;              /* gz_xd_spend_kind_t: revoked, current (the host's or the member's own), unexplained */
+    uint32_t fund_conf;             /* its confirmations */
     char view_id[24];               /* "ch_" and 16 hex digits of the channel id */
     uint64_t view_last;
     /* the member's locked watcher's claims, recorded at an unlocked start
@@ -1649,6 +1657,23 @@ int gz_ls_partials_out(const gz_node_t *c, const uint8_t scope[32]);
  * H3 (a) (chanpart.c), into `h` (gazpacho/idle_lock.h). */
 void gz_ls_il_holds(const gz_node_t *c, gz_il_holds_t *h);
 void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h);
+/* node_read.h's duties: channel slot `ch`'s factory (1 with `scope` filled, 0 when the slot holds no channel),
+ * and how many breaches its table names (a member's; 0 otherwise). */
+int gz_chp_slot_scope(const gz_node_t *c, uint32_t ch, uint8_t scope[32]);
+uint32_t gz_chp_slot_breaches(const gz_node_t *c, uint32_t ch);
+/* The watch duty of channel slot `ch` by the exit core's own rule (gz_xd_duty, exit_drain.h), from the member's
+ * records and the newest agreed report of what spent the channel output:
+ *   GZ_CHP_XD_NONE   no member's channel in the slot;
+ *   GZ_CHP_XD_OPEN   its output is not reported spent: gz_xd_duty is not asked (the output may never reach the
+ *                    chain; the factory's own records say what is watched);
+ *   GZ_CHP_XD_DUTY   spent, and gz_xd_duty holds a duty (or refused its input): a spend not buried, a revoked
+ *                    commitment, a spend not explained, a spend recorded and not yet reported this run;
+ *   GZ_CHP_XD_ENDED  spent, and gz_xd_duty says every duty has ended. */
+#define GZ_CHP_XD_NONE 0
+#define GZ_CHP_XD_OPEN 1
+#define GZ_CHP_XD_DUTY 2
+#define GZ_CHP_XD_ENDED 3
+int gz_chp_slot_xd(const gz_node_t *c, uint32_t ch);
 /* An item of `kind` appended (zeroed), NULL when full (the lock still
  * holds: n_items > 0). */
 gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind);

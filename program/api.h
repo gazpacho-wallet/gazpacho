@@ -50,7 +50,6 @@ typedef struct gzp_api {
     gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
     gzp_facs_t facs;                  /* the factories (factories.h): rebuilt from the journal at each start */
     uint64_t words_checked_at;        /* 12.5: the newest words_checked record's seconds, 0 none (journal) */
-    uint64_t facs_sig[GZP_FAC_MAX];   /* what the last factory event showed of each (gzp_api_factories_tip) */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     const char *stopped_reason;       /* why the node is stopped, when not rebuilding (version_mismatch), or NULL */
@@ -170,6 +169,10 @@ void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live);
 void gzp_api_factories_tip(gzp_api_t *a);
 /* What a factory call reads beside the ledger (factories.h), read only. */
 void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x);
+/* The two places the factories reach the API: 11.2's watching facts of the status call (an unlocked wallet's
+ * only), and GET /api/v1/factories with its query (16.1). Apart, so a test reaches them without a node. */
+void gzp_api_watching_facts(gzp_api_t *a, int wallet, gz_api_status_facts *f);
+int gzp_api_factories_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns
