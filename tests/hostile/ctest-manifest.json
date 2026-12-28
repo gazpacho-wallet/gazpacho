@@ -373,6 +373,18 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
+  "hostile_solo_walk": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_solo_walk",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_withhold_complete": {
    "command": [
     "${PYTHON}",

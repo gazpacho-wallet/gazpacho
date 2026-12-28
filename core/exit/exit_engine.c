@@ -2235,8 +2235,8 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
     if (!x || !plan || !out || !refused) return GZ_ERR_ARGUMENT;
     if ((*refused = plan_refusal(x, plan)) != 0) return GZ_OK;
     if (!plan_check(plan)) return GZ_ERR_ARGUMENT;              /* not a plan from gz_xe_plan_* */
-    if (plan->host && plan->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; }
     if (plan->solo && !x->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; }            /* RULE-EXIT:SOLO_ON */
+    if (plan->host && plan->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; }
     if ((*refused = plan_held_refusal(x, plan)) != 0) return GZ_OK;
     if ((st = hold_plan(x, plan, &r, &n)) != GZ_OK) return st;
     if (x->have_held && !solo_ready(x)) return GZ_ERR_BUG;

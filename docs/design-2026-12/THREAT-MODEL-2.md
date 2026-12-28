@@ -8,6 +8,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2026-12-28** (solo-4 part 2a): new case HH-34, the dangers of the solo tree's end-date walk in the exit engine, one by one, green in `hostile_solo_walk` (engine level: no program reaches the walk yet); its row in 5.5. No rule changes. HH-33 is taken by an open branch, so this one is 34.
+
 **Changes, 2026-12-26** (job fact256): new case HH-23, a host that fills a member's list of factories with past ones to push a live one out of view, green with the list of `program/factories.c` no longer bounded over the wallet's life; its row in 5.5. No rule changes. Fix round, same day (both reviews of #426): HH-23 extended to the bound on the watched listing (HH-23b), the end of a watch (HH-23e) and the slow start (HH-23d). Fix round 2, 2026-12-27 (the two re-checks of #426): HH-23e reworked (`exit_ended` alone ends no watch; the node's duties decide), HH-23g added (every walk of the index ends). Same day, #399 merged: HH-23e's six channel-output values end by the watch duty's own function (`gz_xd_duty`), asked by the node for every channel of the factory.
 
 **Changes, 2026-12-28** (G43): new case HH-26, a host that asks for the wrong end-date payouts, green with rule 180 (`tree.c2_payout_cross_check`); its row in 5.5. HH-24 and HH-25 are taken by an open pull request (#427), so this one is 26.
@@ -599,6 +601,18 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-27d, the signer** (`test_signer_round`, `one_tree_per_outpoint`): its own record outlives the program's slot; within one signer life it refuses whatever the program tells it. A restarted signer has no record until piece A4 seals them (MT-69).
 - Both directions: on `main` at `a4a9d7a4` HH-27a fails 50 of its checks: the second tree is signed and acked by all three members and called Live. Defence off: the rules `DEAD_LEAVES_C7_ALONE`, `REPLAY_NOT_LIVE_KEPT`, `REPLAY_NOT_LIVE_HELD`, `C7_NOT_LIVE_CLOSED`, `C7_AT_PROPOSAL`, `C7_AT_ACK`, `C7_LOST_AT_ACK`, `C7_LOST_UNKNOWN` (`tools/signing-mutants.py`), `closed-*` (`tests/funding/funding_mutants.d/closed-output.txt`), `node-output-open`, `node-live-twice-*`, `node-lost-silent` (`tests/node/mutants.d/reuse-outpoint.txt`), `sg-record-goes-with-slot` (`signer/tests/mutants.d/fixc7.txt`).
 
+**HH-34. The end-date walk of a solo tree under attack.** Before balances (`spec/exit.md` 6.4a; added 2026-12-28, solo-4 part 2a). The exit engine, a pretend chain and mempool, three fee servers and a journal that can be cut after any save; four members, the member's output about 100,000 sat (`tests/exit/solo_walk_world.h`). In every case: nothing is sent below E, never a transaction of the path, and never a child before the save that holds it. The node and program halves come with parts 2d to 2f (`PROGRESS.md`).
+- **HH-34a, pushes lost or refused** for 20 blocks: one push at each block, the same bytes; a raise only after the preset's wait; paid in the first block that takes it. Defence off: `xsw-twice-a-block`.
+- **HH-34b, a reorganisation across E**, with the payout pending and confirmed: silent below E, a start there too; the same child again at E. Defence off: `xsw-below-e`, `xsw-resume-steps`, `xsw-state-kept`.
+- **HH-34c, the program stopped after every save**, and after the first save of every block: the same payout, children and H as without a stop; one alert at most. Defence off: `xsw-no-hold-save`, `xsw-child-own-save`, `xsw-load-hold-live`, `xsw-load-sign-tip`.
+- **HH-34d, a block source that is late or lies**: late, what was sent is pushed on and nothing new is decided; a made-up spend of the funding output is said once and never ends the walk; a source that says "synced" and keeps quiet about a reorganisation never ends it, since the depth is the one it told. Defence off: `xsw-late-silent`, `xsw-stranger-ends`, `xsw-depth-counted`, `xsw-depth-counted-deep`.
+- **HH-34e, lying fee servers**: one alone changes nothing; two that make up a host commitment never keep the payout back; with fewer than two answers the anchor alone. Defence off: `xsw-plain-ignored`.
+- **HH-34f, fees far above the plan**: the child within the limit and the fee cap, pushed on for 30 blocks, never cheaper; a locked wallet raises no H. Defence off: `xsw-fit-off`, `xsw-unsigned-h`.
+- **HH-34g, the host brings an old kickoff at E**, pinned high: a hold and one alert, one level down in the block it confirms, and back up when it leaves the chain. Defence off: `xsw-passed-open`, `xsw-done-kept`, `xsw-decided-hold-unsaved`.
+- **HH-34h, two members in one tree payout, a sibling's child on it**: an adequate one costs this member nothing; one too small is a hold the member can end; the sibling's output is whole either way.
+- **HH-34i, the race at the channel output**: b is safe in both outcomes, so the wallet bids at most the host's penalty, and nothing while b is not told; the person may still choose then. Defence off: `xsw-race-cap`, `xsw-race-unknown`, `xsw-race-off`, `xsw-confirm-race`, `xsw-confirm-shut`.
+- **The model** (`exit_solo_walk`): random blocks, fees, reorganisations, restarts, stops, locks, late and lying sources and servers, 400 worlds in every run. It found the missing half of HH-34d (a depth counted from the source's tip over an old height).
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -790,6 +804,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-26 | green | `hostile_hh26_payout_cross_check` | before balances | — (green from its first commit: rule 180 lands with it) |
 | HH-23 | green | `program_factories` | Slice 1.5 | — (green from its first commit: the list of `program/factories.c` holds every factory) |
 | HH-27 | green | `hostile_reuse_outpoint` | before balances | — (green from its first commit: C7's record of a creation funded, not live is kept) |
+| HH-34 | green | `hostile_solo_walk` | before balances | — (green from its first commit: the walk lands with it) |
 
 ## 6. The unknowns, as experiments
 
