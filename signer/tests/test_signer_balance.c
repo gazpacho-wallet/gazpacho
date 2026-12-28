@@ -869,9 +869,16 @@ static void twins(void)
     while (S.host.in.head != S.host.in.tail) CHECK(sim_deliver(&S, &S.host) == 0);
     while (S.member.in.head != S.member.in.tail && S.member.e->p.waiting_revoke) CHECK(sim_deliver(&S, &S.member) == 0);
     CHECK(S.member.e->p.n_upd >= 3);   /* the fulfil is still there */
+    CHECK(S.host.e->p.waiting_revoke);   /* the host has answered with its own: the fulfil on both sides there */
     CHECK(sim_call_fail(&S, &S.member, 1) == 0);
     CHECK(sim_call_commit(&S, &S.member) == 0);   /* Kills sg-a5-paid-all */
-    CHECK(sim_sync(&S) == 0);
+    while (S.host.in.head != S.host.in.tail) CHECK(sim_deliver(&S, &S.host) == 0);
+    /* the host restarts with the second gone, failed, from its own commitment only: the first's secret, on both
+     * sides already, does not count for it. Kills sg-a5-between-all */
+    CHECK(S.host.e->p.own_state.n_htlcs == 0 && S.host.e->p.other_state.n_htlcs == 1);
+    CHECK(sim_restart(&S, &S.host));
+    held(&S.host);
+    CHECK(sim_reconnect(&S) == 0 && sim_sync(&S) == 0);
     held(&S.host);
     held(&S.member);
     CHECK(chan(&S.w.member)->own_st.member_balance == 4000 && chan(&S.w.host)->own_st.member_balance == 4000 &&
