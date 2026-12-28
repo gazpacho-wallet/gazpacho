@@ -10,7 +10,8 @@ The folder is made as hh_spender.py makes it (a host and a member with no key st
 the test speaks for the chain with "tip H", "chain-spend OUTPOINT VOUT SPENDER CONFIRMATIONS" and
 "chain-unspend OUTPOINT VOUT WAS"), with five update_fee rounds: the host's commitments 0 to 4 are revoked (R0 to
 R4), its commitment 5 is the latest. Each case runs on its own copy of the member's folder, the host stopped.
-What is asserted is which transactions the member sends at which tip.
+What is asserted is how many penalties the member sends at which tip (which ones, and in which order, the node's
+test asserts: test_node_lobby, test_breach_resend and test_breach_order).
 
   reorg (HH-24a)
     strip     the member's penalty confirms and rests; a reorganisation takes it out of the chain and the

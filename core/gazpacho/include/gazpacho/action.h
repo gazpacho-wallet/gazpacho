@@ -49,6 +49,20 @@ typedef enum {
     GZ_ACTION_BROADCAST_PACKAGE /* broadcast a parent and one child as a package (PACKAGES below) */
 } gz_action_kind_t;
 
+/* THE ORDER OF BROADCASTS (spec/channel.md 10.3b rule 9). A chain server is
+ * asked at a slow pace, so broadcasts can wait in the program. Those with a
+ * lower `order` leave first; those with the same order leave as they were
+ * asked. 0, what an engine that says nothing gives, waits behind none of the
+ * others. Only the channel part's penalties carry another: each of those is
+ * a transaction its engine offers again, so a program with no room left may
+ * leave one out, said in its output, and never one of order 0. */
+typedef enum {
+    GZ_BROADCAST_FIRST = 0,     /* the penalties of the confirmed breach; every other engine's broadcast */
+    GZ_BROADCAST_REPORTED,      /* a penalty at the report of a commitment not confirmed (or told by one source) */
+    GZ_BROADCAST_AGAIN,         /* a recorded breach's penalty, sent again at a tip */
+    GZ_BROADCAST_LAST           /* any other penalty sent again at a tip */
+} gz_broadcast_order_t;
+
 /* WATCHES. A watch asks the chain view to report, through GZ_EVENT_CHAIN
  * events (event.h), until the node's program stops. Watches are not kept
  * across a restart: at start a node sets again every watch it still needs.
@@ -237,7 +251,7 @@ typedef struct {
         /* BROADCAST: outward. Its outcome comes back as a
          * GZ_CHAIN_BROADCAST_RESULT event, which is advice (event.h).
          * Broadcasting a transaction does not watch it. */
-        struct { gz_bytes_t tx; } broadcast;
+        struct { gz_bytes_t tx; uint8_t order; } broadcast;   /* order: gz_broadcast_order_t (THE ORDER OF BROADCASTS) */
         /* BROADCAST_PACKAGE: outward. The parent, then its child (PACKAGES). */
         struct { gz_bytes_t txs; uint32_t parent_len; } broadcast_package;
         /* WATCH_TX, WATCH_OUTPOINT. `gen`: set by the composite on every request it

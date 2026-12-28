@@ -15,9 +15,9 @@
  *
  * A refusal by the worker is never ignored (chain_watch.h, M4 of the review
  * of PR 43): BUSY on a watch, and BUSY or FULL on a broadcast, is kept in a
- * backlog and asked again at every turn, in order; a full backlog, a watch
- * set that is full, or a watch the worker calls invalid is fatal for the
- * incarnation (contract v2). A broadcast of bytes that are not a transaction
+ * backlog and asked again at every turn, in order (THE BACKLOG RULE below); a
+ * watch the full backlog has no room for, a watch set that is full, or a watch
+ * the worker calls invalid is fatal for the incarnation (contract v2). A broadcast of bytes that are not a transaction
  * is answered with a BROADCAST_RESULT REFUSED.
  *
  * A restart from storage calls gzp_chain_restart: the worker forgets every
@@ -41,12 +41,27 @@
 #include "diag_chain.h"
 #endif
 
-#define GZP_MAX_WATCHES 1024   /* GZ_NODE_MAX_WATCHES (892: the host's exit engines included, P5) at most; the chain
+#define GZP_MAX_WATCHES 1024   /* GZ_NODE_MAX_WATCHES (1,020: the host's exit engines included, P5) at most; the chain
                                 * port's GZ_CHAINW_WATCHES_LIMIT */
 #define GZP_CHAIN_SERVERS 4
 /* Requests the worker refused as BUSY (or FULL, for a broadcast), kept and
- * asked again. One more is fatal for the incarnation. */
-#define GZP_CHAIN_BACKLOG 1024
+ * asked again: room for every watch and every penalty a tip sends again, at
+ * once (pchain.c asserts it). THE BACKLOG RULE:
+ *  - the lowest order first (action.h, THE ORDER OF BROADCASTS), as asked
+ *    within one order; watches and packages have order 0;
+ *  - a broadcast whose bytes already wait here is not kept a second time: the
+ *    one held keeps its place, or moves up if it is now asked with a lower
+ *    order;
+ *  - of the penalties sent again (GZ_BROADCAST_AGAIN and later), one at a time
+ *    is with the worker. The worker runs every broadcast it holds after each
+ *    watch it asks about, so sixteen of them would put 32 seconds between two
+ *    watches, and a breach's confirmation would be seen that much later;
+ *  - full, a request takes the place of the last one of a higher order. A
+ *    penalty (order over 0) that finds none is left out. Either is said
+ *    (chain-backlog-left-out, with its txid) and is no error: the node offers
+ *    it again. Only a request of order 0 that finds none (a watch, an exit's
+ *    step: nothing may be dropped) is still fatal for the incarnation. */
+#define GZP_CHAIN_BACKLOG 2048
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
@@ -168,6 +183,7 @@ typedef struct {
     size_t n_watches;
     /* Broadcasts handed to the worker whose final result has not come: a swap waits for none. */
     uint32_t inflight;
+    uint64_t resend_id; /* the penalty sent again that the worker holds, by its broadcast id; 0: none */
     /* Guards `tip` and `have_tip` for the monitor thread (the loop writes them). */
     pthread_mutex_t tip_mu;
     int have_tip_mu;
@@ -287,6 +303,10 @@ int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_
 /* *id (may be NULL): the broadcast's id, 0 if it was not handed on (no chain,
  * mainnet, not a transaction). */
 int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id);
+/* The same with its order (action.h, THE ORDER OF BROADCASTS; the one above:
+ * GZ_BROADCAST_FIRST). 0 also when it already waits in the backlog, or was
+ * left out of a full one (said). */
+int gzp_chain_broadcast_order(gzp_chain_t *c, const uint8_t *tx, size_t len, uint8_t order);
 /* BROADCAST_PACKAGE (action.h, PACKAGES): txs[0..parent_len) the parent,
  * the rest its child. Sent as one package; where no server has a package
  * endpoint, as two broadcasts, the parent first, the child only after the

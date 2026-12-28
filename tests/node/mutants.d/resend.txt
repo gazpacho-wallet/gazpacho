@@ -62,3 +62,37 @@ resend-wvictim-held	core/node/chanpart.c	        if (is_funding(k, w, wv) || cla
 resend-wroom-count	core/node/chanpart.c	        k->ev_watch++;   /* the caller	        ;   /* the caller
 resend-wroom-at	core/node/chanpart.c	        *at = i;\n        return gz_action_list_add(out, &a);	        return gz_action_list_add(out, &a);
 resend-wroom-unwatch	core/node/chanpart.c	        *at = i;\n        return gz_action_list_add(out, &a);	        *at = i;\n        return GZ_OK;
+# --- the order penalties leave in (channel.md 10.3b rule 9; the third review round of #427; test_breach_order)
+order-tip-lead	core/node/chanpart.c	            if (lead && entry_has_pen(lead, pen)) order[i][j] = GZ_BROADCAST_FIRST;	            ;
+order-tip-lead-guard	core/node/chanpart.c	            if (lead && entry_has_pen(lead, pen)) order[i][j] = GZ_BROADCAST_FIRST;	            if (entry_has_pen(lead, pen)) order[i][j] = GZ_BROADCAST_FIRST;
+order-tip-kept	core/node/chanpart.c	                if (kept[b] && entry_has_pen(kept[b], pen)) order[i][j] = GZ_BROADCAST_AGAIN;	                ;
+order-tip-kept-guard	core/node/chanpart.c	                if (kept[b] && entry_has_pen(kept[b], pen)) order[i][j] = GZ_BROADCAST_AGAIN;	                if (entry_has_pen(kept[b], pen)) order[i][j] = GZ_BROADCAST_AGAIN;
+order-tip-kept-first	core/node/chanpart.c	            for (uint32_t b = 0; b < k->n_breach; b++)\n                if (kept[b] &&	            for (uint32_t b = 1; b < k->n_breach; b++)\n                if (kept[b] &&
+order-tip-no-passes	core/node/chanpart.c	                if (order[i][j] != o || k->retry[j].conf > 0) continue;	                if (o != GZ_BROADCAST_FIRST || k->retry[j].conf > 0) continue;
+order-tip-rested	core/node/chanpart.c	                if (order[i][j] != o || k->retry[j].conf > 0) continue;	                if (order[i][j] != o) continue;
+order-tip-last-pass	core/node/chanpart.c	    for (uint8_t o = GZ_BROADCAST_FIRST; o <= GZ_BROADCAST_LAST; o++) {	    for (uint8_t o = GZ_BROADCAST_FIRST; o < GZ_BROADCAST_LAST; o++) {
+order-tip-carried	core/node/chanpart.c	                b.u.broadcast.order = o;	                ;
+order-tip-counted	core/node/chanpart.c	                sent[i]++;	                sent[0]++;
+order-report-lead	core/node/chanpart.c	    return e && entry_has_pen(e, pen) ? GZ_BROADCAST_FIRST : GZ_BROADCAST_REPORTED;	    return e && entry_has_pen(e, pen) ? GZ_BROADCAST_REPORTED : GZ_BROADCAST_REPORTED;
+order-report-other	core/node/chanpart.c	    return e && entry_has_pen(e, pen) ? GZ_BROADCAST_FIRST : GZ_BROADCAST_REPORTED;	    return e && entry_has_pen(e, pen) ? GZ_BROADCAST_FIRST : GZ_BROADCAST_FIRST;
+order-report-guard	core/node/chanpart.c	    return e && entry_has_pen(e, pen) ? GZ_BROADCAST_FIRST : GZ_BROADCAST_REPORTED;	    return entry_has_pen(e, pen) ? GZ_BROADCAST_FIRST : GZ_BROADCAST_REPORTED;
+order-report-carried	core/node/chanpart.c	    b.u.broadcast.order = report_order(k, pen);	    ;
+order-one-source-carried	core/node/chanpart.c	            b.u.broadcast.order = report_order(k, w->act[j].pen);	            ;
+# --- the program's backlog (pchain.h, THE BACKLOG RULE): run against tests/program/chain_backlog.py (mutate-node.py, PROGRAM)
+backlog-fifo	program/pchain.c	    while (at > 0 && c->backlog[at - 1].order > r->order) at--;	    ;
+backlog-lifo	program/pchain.c	    while (at > 0 && c->backlog[at - 1].order > r->order) at--;	    while (at > 0 && c->backlog[at - 1].order >= r->order) at--;
+backlog-twice	program/pchain.c	    if (r->followed) return 0;	    return 0;
+backlog-followed-new	program/pchain.c	    if (r->followed) return 0;	    ;
+backlog-followed-held	program/pchain.c	        if (q->kind == REQ_BROADCAST && !q->followed && q->len == r->len	        if (q->kind == REQ_BROADCAST && q->len == r->len
+backlog-no-move-up	program/pchain.c	    if (r->order < h.order) {	    if (0) {
+backlog-move-back	program/pchain.c	    if (r->order < h.order) {	    if (r->order != h.order) {
+backlog-full-none-gives	program/pchain.c	        if (c->backlog[c->n_backlog - 1].order > r->order) {	        if (0) {
+backlog-full-same-gives	program/pchain.c	        if (c->backlog[c->n_backlog - 1].order > r->order) {	        if (c->backlog[c->n_backlog - 1].order >= r->order) {
+backlog-full-fatal	program/pchain.c	        } else if (r->order > GZ_BROADCAST_FIRST) {	        } else if (0) {
+backlog-full-never-fatal	program/pchain.c	        } else if (r->order > GZ_BROADCAST_FIRST) {	        } else if (1) {
+backlog-left-unsaid	program/pchain.c	    gzp_log("chain-backlog-left-out id=%llu	    if (0) gzp_log("chain-backlog-left-out id=%llu
+backlog-many-again	program/pchain.c	    if (r->order >= GZ_BROADCAST_AGAIN && c->resend_id) return GZ_CHAINW_BUSY;	    ;
+backlog-again-stuck	program/pchain.c	            if (w.broadcast.id == c->resend_id) c->resend_id = 0;	            ;
+backlog-restart-stuck	program/pchain.c	    c->resend_id = 0;\n    if (c->active	    if (c->active
+backlog-order-lost	program/pchain.c	    r.order = order;	    ;
+backlog-action-order	program/executor.c	                                                   a->u.broadcast.order),	                                                   0),

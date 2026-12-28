@@ -1579,7 +1579,9 @@ jobs:
   # limit). 40 shards later that day: 48 mutants more (the penalties sent
   # again after a reorganisation, spec/channel.md 10.3b rules 7 and 8) put
   # the worst of 36 at 43.6 minutes (73 %); 24.8 minutes in each of 40,
-  # 39.7 at worst (66 %).
+  # 39.7 at worst (66 %). 42 shards since 2026-12-28: 32 mutants more (the
+  # order penalties leave in and the program's backlog, rule 9) put the
+  # worst of 40 at 41.1 minutes (69 %); 39.4 at worst in 42 (66 %).
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1597,7 +1599,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

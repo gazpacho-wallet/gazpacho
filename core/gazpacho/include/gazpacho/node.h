@@ -685,6 +685,11 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
  * and the outpoints of up to 16 locked-watcher claims (C486, qrstack M-1):
  * 4 x (1 + 5 x 17 + 16); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
 #define GZ_NODE_CHAN_WATCHES 408
+/* The most penalties the channel part sends again at one tip, over all its
+ * channels: 4 x 5 x 44 (channel.md 10.3b rule 8); core/node/internal.h checks
+ * it. The program's chain backlog holds these and every watch at once
+ * (program/pchain.c). */
+#define GZ_NODE_MAX_RESENDS 880
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

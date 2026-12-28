@@ -293,6 +293,7 @@ _Static_assert(GZ_NODE_MAX_TREE >= 1 && GZ_NODE_MAX_TREE <= GZ_SIGN_MAX_TREE, "t
 #define CHP_ROOM (CHP_BREACHES + 1u)
 #define CHP_BREACH_WATCHES (1u + 2u * GZ_CH_MAX_PENDING)   /* one revoked commitment's penalty inputs, at most */
 #define CHP_RESENDS (CHP_ROOM * GZ_CH_MAX_PENALTY)         /* the resend set of one channel */
+_Static_assert(GZ_NODE_MAX_CHANNELS * CHP_RESENDS == GZ_NODE_MAX_RESENDS, "a tip's resends are the number node.h counts");
 /* Each channel's watches (7.2; rev2nd200 M-1): its funding output, and the
  * input of every penalty it is sending: the to_local, each payment output
  * of the revoked commitment and each HTLC transaction's output 0, from the

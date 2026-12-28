@@ -713,6 +713,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME program_pchain_package
       COMMAND ${GZP_PY} ${GZP_T}/pchain_package.py $<TARGET_FILE:test_pchain_package>)
     set_tests_properties(program_pchain_package PROPERTIES TIMEOUT 300)
+    # The backlog under a flood of penalties: the order they leave in, none kept twice, a full backlog says what
+    # it leaves out (pchain.h, THE BACKLOG RULE; channel.md 10.3b rule 9; reviews e and f of #427).
+    add_test(NAME program_chain_backlog
+      COMMAND ${GZP_PY} ${GZP_T}/chain_backlog.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_backlog)
+    set_tests_properties(program_chain_backlog PROPERTIES TIMEOUT 300)
   endif()
   # The restart window and a stop during a restart (M6); the start queue's
   # messages under the right connection, after its connected, and the queue's

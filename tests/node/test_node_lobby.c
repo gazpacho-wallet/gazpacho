@@ -12303,6 +12303,7 @@ static void test_breach_kept_one_source(void)
 typedef struct {
     uint8_t prev[32];
     uint32_t vout;
+    uint8_t order;   /* gz_broadcast_order_t (10.3b rule 9) */
 } rs_tx_t;
 static rs_tx_t RS_TX[16384];
 static size_t RS_N;
@@ -12313,6 +12314,7 @@ static void rs_on_action(void *hv, const gz_action_t *a)
     (void)hv;
     if (a->kind != GZ_ACTION_BROADCAST || a->u.broadcast.tx.len < 40 || RS_N == sizeof RS_TX / sizeof RS_TX[0]) return;
     memcpy(RS_TX[RS_N].prev, a->u.broadcast.tx.data + 7, 32);
+    RS_TX[RS_N].order = a->u.broadcast.order;
     RS_TX[RS_N++].vout = a->u.broadcast.tx.data[39];
 }
 
@@ -12383,7 +12385,7 @@ static void test_breach_resend(void)
     bk_spent(&h, id, 0, R[0], 1);
     bk_pen_txid(R[0], 0, 0, 0, own);
     bk_spent(&h, R[0], 0, own, 1);
-    CHECK(bk_tip(&h, 1001) == 0);                 /* it rests on its own confirmation */
+    CHECK(bk_tip(&h, 1001) == 0);                 /* it rests on its own confirmation. Kills order-tip-rested */
     m = rs_unspent(&h, R[0], 0, own);
     CHECK(h_said(&h, m, "chan-penalty-unspent") && h_count(&h, m, GZ_ACTION_UNWATCH) == 0);   /* Kills resend-unspent-quiet */
     CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0);   /* nothing is sent by the report itself: at the next tip */
@@ -12760,7 +12762,8 @@ static void test_breach_resend(void)
         CHECK(bk_tip(&h, 1003) == 3 * first + GZ_CH_MAX_PENALTY && rs_of(s, 3, P) == GZ_CH_MAX_PENALTY);
         for (uint32_t n = 0; n < 3; n++) CHECK(rs_of(s, n, P) == first);
         CHECK(h_count(&h, m0, GZ_ACTION_UNWATCH) == 0 && !h_said(&h, m0, "chan-unconfirmed-evicted"));
-        CHECK(k->n_breach == CHP_BREACHES);   /* the recorded stay recorded, the lost one too */
+        CHECK(k->n_breach == CHP_BREACHES);   /* the recorded stay recorded, the lost one too. Its missing entry
+                                               * at a tip kills order-tip-kept-guard */
         /* ... and with the set and the slots full while the table holds the lost one: every second stage of
          * the three recorded, R4 one deep with all of its own (R3 is neither recorded nor confirmed now), then
          * R5 one deep with all of its own. R3 and R4 are both neither recorded nor confirmed: the places taken
@@ -13139,6 +13142,125 @@ static void test_breach_resend(void)
     }
 }
 
+/* ---- the order penalties leave in (chanpart.c on_tip, report_order; spec/channel.md 10.3b rule 9; review f of
+ * #427, finding 1; THREAT-MODEL-2 HH-25b) ------------------------------------------------------------------
+ * Four channels flooded, each with four unconfirmed revoked commitments and every second stage; one more
+ * commitment CONFIRMS on one of them. Asserted: the exact order and count of a tip's broadcasts, and the order
+ * each carries, with the confirmed breach on each of the four channels in turn.
+ * The program's half, its queue (program/pchain.h, THE BACKLOG RULE), is asserted by
+ * tests/program/chain_backlog.py, which mutate-node.py runs for the backlog-* mutants. Its assertions, by step:
+ * 1. Kills backlog-twice and backlog-full-fatal; 2. Kills backlog-fifo, backlog-lifo, backlog-no-move-up,
+ * backlog-move-back, backlog-many-again, backlog-order-lost and backlog-again-stuck; 3. Kills
+ * backlog-full-none-gives, backlog-left-unsaid and backlog-full-same-gives; 4. Kills backlog-followed-new and
+ * backlog-followed-held; 5. Kills backlog-full-never-fatal and backlog-restart-stuck; 6. Kills
+ * backlog-action-order. */
+
+/* Whether every broadcast in [from, to) has this order and is of a commitment between n0 and n1. */
+static int ro_all(size_t from, size_t to, uint8_t order, uint8_t n0, uint8_t n1)
+{
+    if (from >= to || to > RS_N) return 0;
+    for (size_t i = from; i < to; i++)
+        if (RS_TX[i].order != order || RS_TX[i].prev[0] < n0 || RS_TX[i].prev[0] > n1) return 0;
+    return 1;
+}
+
+/* Commitment r of channel c of the four (bk_commit's number). */
+#define RO_N(c, r) (8u * (c) + (r))
+
+static void test_breach_order(void)
+{
+    static h_t h;
+    const uint32_t P = GZ_CH_MAX_PENDING, first = BK_RUNGS + GZ_CH_MAX_PENDING, full = GZ_CH_MAX_PENALTY;
+    const uint32_t kept = GZ_NODE_MAX_CHANNELS * CHP_BREACHES * GZ_CH_MAX_PENALTY;   /* 704 */
+    for (uint32_t x = 0; x < GZ_NODE_MAX_CHANNELS; x++) {
+        uint8_t id[GZ_NODE_MAX_CHANNELS][32], A[32], C[32], t[32], L4[32], L5[32];
+        const uint8_t n4 = (uint8_t)RO_N(x, 4), n5 = (uint8_t)RO_N(x, 5);
+        size_t s, m;
+        ix_node(&h, 0, 16);
+        for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++) {
+            memset(A, (int)(0x41 + c), 32);
+            ix_open(&h, 1 + c, (uint8_t)(0x31 + 2 * c), 6 + c, A, NULL, id[c]);
+        }
+        for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++)
+            for (uint32_t r = 0; r < 6; r++) bk_s3(&h, 10 + 6 * c + r, id[c], RO_N(c, r), P);
+        CHECK(ix_start(&h) == GZ_OK);
+        RS_N = 0;
+        h.on_action = rs_on_action;
+        for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++)
+            for (uint32_t r = 0; r < CHP_BREACHES; r++) {
+                bk_commit(RO_N(c, r), C, NULL);
+                s = RS_N;
+                bk_spent(&h, id[c], 0, C, 0);
+                /* Kills order-report-other, order-report-guard and order-report-carried */
+                CHECK(RS_N == s + first && ro_all(s, RS_N, GZ_BROADCAST_REPORTED, C[0], C[0]));
+                for (uint32_t hh = 0; hh < P; hh++) {
+                    rs_htx(RO_N(c, r), hh, t);
+                    s = RS_N;
+                    bk_spent(&h, C, 2 + hh, t, 0);
+                    CHECK(RS_N == s + BK_RUNGS && ro_all(s, RS_N, GZ_BROADCAST_REPORTED, C[0], C[0]));
+                }
+            }
+        /* nothing confirmed: every recorded breach's, none before the others.
+         * Kills order-tip-lead-guard, order-tip-kept, order-tip-kept-first and order-tip-carried */
+        s = RS_N;
+        CHECK(bk_tip(&h, 1001) == kept && RS_N == s + kept && ro_all(s, RS_N, GZ_BROADCAST_AGAIN, 0, RO_N(3, 3)));
+        /* the fifth of channel x confirms: its penalties carry the first order at every report of it.
+         * Kills order-report-lead */
+        bk_commit(RO_N(x, 4), L4, NULL);
+        s = RS_N;
+        bk_spent(&h, id[x], 0, L4, 1);
+        CHECK(RS_N == s + first && ro_all(s, RS_N, GZ_BROADCAST_FIRST, n4, n4));
+        for (uint32_t hh = 0; hh < P; hh++) {
+            rs_htx(RO_N(x, 4), hh, t);
+            s = RS_N;
+            bk_spent(&h, L4, 2 + hh, t, 1);
+            CHECK(RS_N == s + BK_RUNGS && ro_all(s, RS_N, GZ_BROADCAST_FIRST, n4, n4));
+        }
+        /* one source's word: the confirmed breach named again keeps its order, any other comes after it.
+         * Kills order-one-source-carried */
+        s = RS_N;
+        bk_one_source(&h, id[x], 0, L4, 0);
+        CHECK(RS_N == s + first && ro_all(s, RS_N, GZ_BROADCAST_FIRST, n4, n4));
+        bk_commit(RO_N(x, 1), C, NULL);
+        s = RS_N;
+        bk_one_source(&h, id[x], 0, C, 0);
+        CHECK(RS_N == s + first && ro_all(s, RS_N, GZ_BROADCAST_REPORTED, C[0], C[0]));
+        /* THE TIP: the confirmed breach's 44 first, on whichever channel; then the 704 of the recorded.
+         * Kills order-tip-lead, order-tip-no-passes and order-tip-counted */
+        for (uint32_t tip = 1002; tip < 1004; tip++) {
+            s = RS_N;
+            m = h_mark(&h);
+            CHECK(bk_tip(&h, tip) == full + kept && RS_N == s + full + kept);
+            CHECK(ro_all(s, s + full, GZ_BROADCAST_FIRST, n4, n4));
+            CHECK(ro_all(s + full, RS_N, GZ_BROADCAST_AGAIN, 0, RO_N(3, 3)));
+            CHECK(rs_of(s, RO_N(x, 4), P) == full);
+            for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++) {
+                char t2[40];
+                for (uint32_t r = 0; r < CHP_BREACHES; r++) CHECK(rs_of(s, RO_N(c, r), P) == full);
+                snprintf(t2, sizeof t2, "sent=%u tip=%u", (unsigned)(c == x ? 5 * full : 4 * full), (unsigned)tip);
+                CHECK(h_said(&h, m, t2) && ix_said_chan(&h, m, "chan-penalty-again", id[c]));
+            }
+        }
+        /* the sixth of channel x confirms: twelve of the former fifth's places are its own now, the 32 left of
+         * the former fifth (neither recorded nor confirmed) go last of all. Kills order-tip-last-pass */
+        bk_commit(RO_N(x, 5), L5, NULL);
+        bk_spent(&h, id[x], 0, L5, 1);
+        s = RS_N;
+        CHECK(bk_tip(&h, 1004) == full + kept && RS_N == s + full + kept);
+        CHECK(ro_all(s, s + first, GZ_BROADCAST_FIRST, n5, n5));
+        CHECK(ro_all(s + first, s + first + kept, GZ_BROADCAST_AGAIN, 0, RO_N(3, 3)));
+        CHECK(ro_all(s + first + kept, RS_N, GZ_BROADCAST_LAST, n4, n4));
+        /* a recorded one confirmed: it is the first, and no longer among the recorded that follow */
+        bk_commit(RO_N(x, 2), C, NULL);
+        bk_spent(&h, id[x], 0, C, 1);
+        s = RS_N;
+        CHECK(bk_tip(&h, 1005) == full + kept && ro_all(s, s + full, GZ_BROADCAST_FIRST, C[0], C[0]));
+        CHECK(ro_all(s + full, s + kept, GZ_BROADCAST_AGAIN, 0, RO_N(3, 3)));
+        CHECK(ro_all(s + kept, RS_N, GZ_BROADCAST_LAST, n4, n5));
+        ix_free(&h);
+    }
+}
+
 /* ---- the watch duty of a recorded breach, with the drained-state core's end of the duty (exit.md 6.4) and the
  * one-source report (GZ_CHAIN_SPEND_ONE_SOURCE) both in the tree. The duty, the breach and its date stand until
  * ANOTHER spender of the channel output is CHP_BURY deep by an agreed report (channel.md 10.3b); a one-source
@@ -13299,6 +13421,7 @@ int main(int argc, char **argv)
     test_breach_view();
     test_breach_kept_one_source();
     test_breach_resend();
+    test_breach_order();
     test_breach_duty_held();
     test_chan_open_terms();
     test_chan_commit0_hook();
