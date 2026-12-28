@@ -238,6 +238,7 @@ static inline int sp_world(chw_t *w, const secp256k1_context *ctx, const char *t
     memset(w, 0, sizeof *w);
     w->ctx = ctx;
     w->incarnation = 1;
+    w->cap = UINT64_MAX;
     snprintf(hl, sizeof hl, "host-signer-%s", tag);
     snprintf(ml, sizeof ml, "member-signer-%s", tag);
     if (!chw_signer(w, &w->host, GZ_SG_ROLE_HOST, hl) || !chw_signer(w, &w->member, GZ_SG_ROLE_MEMBER, ml)) return 0;
@@ -815,7 +816,7 @@ static inline int sp_signer_restart(chw_t *w, chw_party_t *p, const gz_che_persi
         gz_sg_ch_index(p->sg, &p->slot, CHW_C) != GZ_SG_OK || gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) != GZ_SG_OK)
         return 0;
     w->incarnation++;
-    return chw_bind(w, p, last->own_n, last->other_n, last->other_txid) == GZ_SG_OK;
+    return sim_bind(w, p, last) == GZ_SG_OK;
 }
 
 /* A new connection on the link of `nd`'s channel k: what was in flight is

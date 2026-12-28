@@ -935,14 +935,16 @@ static int fc_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t 
 }
 
 static int fc_vnonce(void *ctx, uint64_t n, uint8_t pubnonce[66]) { (void)ctx; (void)n; (void)pubnonce; return 1; }
-static int fc_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t v[66], gz_che_signed_t *o)
+static int fc_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                         const uint8_t v[66], gz_che_signed_t *o)
 {
-    (void)ctx; (void)st; (void)n; (void)v; (void)o;
+    (void)paid; (void)n_paid; (void)ctx; (void)st; (void)n; (void)v; (void)o;
     return 1;
 }
-static int fc_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[GZ_CHE_PSIG_LEN],
-                       uint8_t sig[64], uint8_t txid[32])
+static int fc_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                       const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64], uint8_t txid[32])
 {
+    (void)paid; (void)n_paid;
     (void)ctx; (void)st; (void)n; (void)psig; (void)sig; (void)txid;
     return 1;
 }

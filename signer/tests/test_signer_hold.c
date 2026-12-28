@@ -1215,15 +1215,15 @@ static void member_commit_by_form(party_t *hp, gz_sg_ch_t hh, party_t *mp, gz_sg
     memset(zero, 0, sizeof zero);
     CHECK(gz_sg_ch_vnonce(mp->sg, mh, 0, vn) == GZ_SG_OK);
     st->leaf_form = wrong;
-    CHECK(gz_sg_ch_sign_other(hp->sg, hh, st, 0, vn, &s) == GZ_SG_E_OUTPOINT && memcmp(s.psig, zero, 64) == 0);
+    CHECK(gz_sg_ch_sign_other(hp->sg, hh, st, 0, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT && memcmp(s.psig, zero, 64) == 0);
     CHECK(hk->other_n == GZ_SG_CH_NONE);
     st->leaf_form = right;
-    CHECK(gz_sg_ch_sign_other(hp->sg, hh, st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(hp->sg, hh, st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     st->leaf_form = wrong;
-    CHECK(gz_sg_ch_complete(mp->sg, mh, st, 0, s.psig, sig, txid) == GZ_SG_E_OUTPOINT && memcmp(sig, zero, 64) == 0);
+    CHECK(gz_sg_ch_complete(mp->sg, mh, st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_E_OUTPOINT && memcmp(sig, zero, 64) == 0);
     CHECK(mk->own_done == GZ_SG_CH_NONE && mk->vn[0].used);   /* the nonce kept */
     st->leaf_form = right;
-    CHECK(gz_sg_ch_complete(mp->sg, mh, st, 0, s.psig, sig, txid) == GZ_SG_OK && mk->own_done == 0);
+    CHECK(gz_sg_ch_complete(mp->sg, mh, st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_OK && mk->own_done == 0);
     /* the bytes: the member's commitment spends the bound outpoint with `seq`, signed by the channel key */
     CHECK(gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_MEMBER, &cm) == GZ_CH_OK);
     CHECK(memcmp(cm.txid, txid, 32) == 0 && memcmp(cm.txid, s.txid, 32) == 0);
@@ -1421,10 +1421,10 @@ static void rs6(void)
         uint8_t vn[66];
         CHECK(gz_sg_ch_vnonce(m0.sg, mcs, 1, vn) == GZ_SG_OK);
         st.leaf_form = 2;
-        CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, vn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT);
         st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
         st.funding_vout = 0;   /* m1's channel output on the same transaction */
-        CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, vn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT);
         st.funding_vout = 1;
         CHECK(chan_of(&h0, hcs)->other_n == 0);
         /* commitment 1 at the right form and outpoint; then the member's secret for 0 revokes commitment 0 and is
@@ -1434,8 +1434,8 @@ static void rs6(void)
             uint8_t sec[32], ser[33], sig[64];
             size_t sl = 33;
             CHECK(gz_sg_ch_point(m0.sg, mcs, 1, st.pcp_member) == GZ_SG_OK);
-            CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, vn, &s) == GZ_SG_OK);
-            CHECK(gz_sg_ch_complete(m0.sg, mcs, &st, 1, s.psig, sig, txid) == GZ_SG_OK);
+            CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, NULL, 0, vn, &s) == GZ_SG_OK);
+            CHECK(gz_sg_ch_complete(m0.sg, mcs, &st, 1, NULL, 0, s.psig, sig, txid) == GZ_SG_OK);
             CHECK(gz_sg_ch_member_secret(m0.sg, mcs, 0, sec) == GZ_SG_OK);
             CHECK(secp256k1_ec_pubkey_create(ctx, &pk, sec) &&
                   secp256k1_ec_pubkey_serialize(ctx, ser, &sl, &pk, SECP256K1_EC_COMPRESSED) && memcmp(ser, pt, 33) == 0);
@@ -1449,10 +1449,10 @@ static void rs6(void)
         uint8_t vn[66], sig[64];
         CHECK(gz_sg_ch_vnonce(h0.sg, hcs, 0, vn) == GZ_SG_OK);
         st.leaf_form = GZ_CH_LEAF_FORM_PAIR;
-        CHECK(gz_sg_ch_sign_other(m0.sg, mcs, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(gz_sg_ch_sign_other(m0.sg, mcs, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT);
         st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
-        CHECK(gz_sg_ch_sign_other(m0.sg, mcs, &st, 0, vn, &s) == GZ_SG_OK);
-        CHECK(gz_sg_ch_complete(h0.sg, hcs, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(m0.sg, mcs, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
+        CHECK(gz_sg_ch_complete(h0.sg, hcs, &st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_OK);
         CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &hc) == GZ_CH_OK && hc.tx.in[0].sequence == 1u &&
               memcmp(hc.txid, txid, 32) == 0);
     }

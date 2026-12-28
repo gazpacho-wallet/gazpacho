@@ -274,6 +274,44 @@ void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env)
     }
 }
 
+/* The payment fulfilled by update `u`, for the signer (signer-process.md P-5). */
+static uint32_t put_paid(const gz_che_persist_t *p, const gz_che_upd_t *u, gz_ch_paid_t *out)
+{
+    uint32_t i;
+    for (i = 0; i < p->n_upd; i++) {
+        const gz_che_upd_t *a = &p->upd[i];
+        if (a->kind != GZ_CHE_ADD || a->from == u->from || a->id != u->id) continue;
+        memcpy(out->preimage, u->preimage, 32);
+        out->amount = a->amount;
+        out->cltv_expiry = a->cltv;
+        return 1;
+    }
+    return 0;
+}
+
+/* The payments that go, fulfilled, with the next commitment of `side`. */
+static uint32_t paid_next(const gz_che_t *e, gz_ch_side_t side, gz_ch_paid_t out[GZ_CHE_MAX_UPD])
+{
+    uint32_t i, k = 0;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_FULFILL && incl(e, u, side) && !(side == me(e) ? u->m_sig : u->o_sig))
+            k += put_paid(&e->p, u, &out[k]);
+    }
+    return k;
+}
+
+uint32_t gz_che_paid_between(const gz_che_persist_t *p, int prev, gz_ch_paid_t out[GZ_CHE_MAX_UPD])
+{
+    uint32_t i, k = 0;
+    for (i = 0; i < p->n_upd && i < GZ_CHE_MAX_UPD; i++) {
+        const gz_che_upd_t *u = &p->upd[i];
+        int theirs = u->o_sig && !(prev && u->o_sig_n == p->other_n);
+        if (u->kind == GZ_CHE_FULFILL && !u->m_sig != !theirs) k += put_paid(p, u, &out[k]);
+    }
+    return k;
+}
+
 /* The member's balance with every update in the log applied, and its
  * pending incoming payments (L2, L5). */
 static void tally(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
@@ -722,7 +760,8 @@ static gz_che_err_t sign_theirs(gz_che_t *e, gz_che_out_t *out, uint32_t *record
     gz_che_signed_t s;
     gz_che_msg_t *m;
     uint64_t n = e->p.other_n == GZ_CHE_NONE ? 0 : e->p.other_n + 1;
-    uint32_t i;
+    uint32_t i, n_paid;
+    gz_ch_paid_t paid[GZ_CHE_MAX_UPD];
     if (!e->p.have_vnonce) return GZ_CHE_E_STATE;
     if (!build_state(e, them(e), n, &e->st)) return GZ_CHE_E_REFUSED;
     if (gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK) return GZ_CHE_E_REFUSED;
@@ -730,7 +769,9 @@ static gz_che_err_t sign_theirs(gz_che_t *e, gz_che_out_t *out, uint32_t *record
     if (gz_ch_build_commitment(e->cfg.ctx, &e->st, them(e), &e->commit) != GZ_CH_OK ||
         gz_ch_check_rate(&e->commit, e->cfg.tree_rate) != GZ_CH_OK)
         return GZ_CHE_E_REFUSED;
-    if (e->cfg.signer.sign_other(e->cfg.signer.ctx, &e->st, n, e->p.their_vnonce, &s) != 0) return GZ_CHE_E_SIGNER;
+    n_paid = paid_next(e, them(e), paid);
+    if (e->cfg.signer.sign_other(e->cfg.signer.ctx, &e->st, n, paid, n_paid, e->p.their_vnonce, &s) != 0)
+        return GZ_CHE_E_SIGNER;
     for (i = 0; i < e->p.n_upd; i++) {
         gz_che_upd_t *u = &e->p.upd[i];
         if (!incl(e, u, them(e)) || u->o_sig) continue;
@@ -878,7 +919,8 @@ static gz_che_err_t recv_accept(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
  * or the signer refuses. */
 static int complete_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, uint8_t sig[64], uint8_t txid[32])
 {
-    uint32_t nh = 0;
+    uint32_t nh = 0, n_paid;
+    gz_ch_paid_t paid[GZ_CHE_MAX_UPD];
     if (!build_state(e, me(e), n, &e->st) || gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK ||
         gz_ch_build_commitment(e->cfg.ctx, &e->st, me(e), &e->commit) != GZ_CH_OK ||
         gz_ch_build_htlc_txs(e->cfg.ctx, &e->st, &e->commit, e->htlc, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
@@ -888,7 +930,8 @@ static int complete_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, uint8_t 
         gz_ch_check_htlc_sigs(e->cfg.ctx, &e->commit, e->htlc, nh, (const uint8_t(*)[64])m->htlc_sig, m->n_htlc) !=
             GZ_CH_OK)
         return 0;
-    return e->cfg.signer.complete(e->cfg.signer.ctx, &e->st, n, m->psig, sig, txid) == 0;
+    n_paid = paid_next(e, me(e), paid);
+    return e->cfg.signer.complete(e->cfg.signer.ctx, &e->st, n, paid, n_paid, m->psig, sig, txid) == 0;
 }
 
 /* Commitment n, completed: it replaces n - 1 (e->st holds it). */
@@ -962,7 +1005,7 @@ static gz_che_err_t recv_signed(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
 static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
 {
     uint64_t cap = e->cfg.max_in_flight ? e->cfg.max_in_flight : channel_sat(e), n, bal, pin;
-    uint64_t umax = gz_che_unprotected_max(e);
+    uint64_t umax = gz_che_unprotected_max(e), out = pending_from(e, GZ_CH_SIDE_MEMBER);
     int ok;
     /* L8 and L7 (b) need the chain: nothing taken in before the wallet
      * says where it is (qr197 M1) */
@@ -976,7 +1019,8 @@ static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
     if (count_way(e, them(e)) > GZ_CHE_MAX_EACH_WAY) return GZ_CHE_WHY_COUNT;           /* L3 */
     if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {
         if (pin > cap) return GZ_CHE_WHY_IN_FLIGHT;                                     /* L4 */
-        if (!e->env.copy_any && bal + pin > umax) return GZ_CHE_WHY_COPY;               /* L5 */
+        /* L5, with the member's own pending payments, which come back if they fail: the signer's cap (C3) */
+        if (!e->env.copy_any && bal + pin + out > umax) return GZ_CHE_WHY_COPY;
     }
     if (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > umax) return GZ_CHE_WHY_BUDGET;   /* L6, L7 */
     if (!expiry_ok(e, u)) u->fail_back = 1;                           /* L8: fail back */
@@ -1689,7 +1733,7 @@ static gz_che_err_t resend_commit(gz_che_t *e, const uint8_t vnonce[66], gz_che_
 {
     gz_che_signed_t sg;
     gz_che_msg_t *m;
-    if (e->cfg.signer.sign_other(e->cfg.signer.ctx, &e->p.other_state, e->p.other_n, vnonce, &sg) != 0)
+    if (e->cfg.signer.sign_other(e->cfg.signer.ctx, &e->p.other_state, e->p.other_n, NULL, 0, vnonce, &sg) != 0)
         return GZ_CHE_E_SIGNER;
     if (memcmp(sg.txid, e->p.other_txid, 32) != 0) return GZ_CHE_E_SIGNER;   /* CN-13: the same commitment */
     m = out_send(out, GZ_CHE_MSG_COMMIT);

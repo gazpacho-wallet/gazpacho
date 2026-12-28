@@ -845,6 +845,7 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     gz_che_signer_t sg;
     gz_che_config_t cfg;
     uint8_t txid[32], factory[33], K[33], payout[34];
+    gz_ch_paid_t paid[GZ_CHE_MAX_UPD], prev_paid[GZ_CHE_MAX_UPD];
     uint64_t amount = 0;
     gz_ch_basepoints_t bp;
     if (!own_bp) {
@@ -863,7 +864,23 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     b.leaf_len = k->leaf_len;
     b.own_completed = k->have_snap ? k->snap.own_n : GZ_CHE_NONE;
     b.other_signed = k->have_snap ? k->snap.other_n : GZ_CHE_NONE;
-    if (k->have_snap) memcpy(b.other_txid, k->snap.other_txid, 32);
+    if (k->have_snap) {
+        memcpy(b.other_txid, k->snap.other_txid, 32);
+        /* A5: the states the signer proves, and derives the member's next balance from (P-5) */
+        if (k->snap.own_n != GZ_CHE_NONE) {
+            b.own_state = &k->snap.own_state;
+            b.own_sig = k->snap.own_sig;
+        }
+        if (k->snap.other_n != GZ_CHE_NONE) {
+            b.other_state = &k->snap.other_state;
+            b.prev_state = &k->snap.prev_state;
+            b.prev_txid = k->snap.prev_txid;
+        }
+        b.n_paid = gz_che_paid_between(&k->snap, 0, paid);
+        b.paid = paid;
+        b.n_prev_paid = gz_che_paid_between(&k->snap, 1, prev_paid);
+        b.prev_paid = prev_paid;
+    }
     if (k->role == GZ_CH_SIDE_MEMBER) {
         b.payout = k->payout;
         b.payout_len = 34;

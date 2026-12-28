@@ -180,6 +180,14 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
     if (e != GZ_SG_OK) return e;
 
 bound:
+    /* A5 (CH-14): the capacity from the hold; then the last states, as far as the journal proves them */
+    {
+        uint64_t reserve = sg_hold_reserve(sg, slot->scope);
+        if (reserve >= t.amount) return GZ_SG_E_HOLD;
+        t.capacity = t.amount - reserve;
+    }
+    e = sg_bal_bind(sg, &t, b);
+    if (e != GZ_SG_OK) return e;
     /* one channel per funding outpoint: in a solo tree two members' channels share a transaction */
     for (i = 0; i < GZ_SG_CH_MAX; i++) {
         if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0 &&
@@ -332,7 +340,8 @@ static gz_sg_err_t ch_msg(const sg_ch_t *ch, const gz_ch_state_t *st, const gz_c
 }
 
 gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
-                                const uint8_t their_vnonce[66], gz_sg_ch_signed_t *out)
+                                const gz_ch_paid_t *paid, uint32_t n_paid, const uint8_t their_vnonce[66],
+                                gz_sg_ch_signed_t *out)
 {
     GZ_AX_LABEL(HOST_COMMIT);   /* spec/safety-rule.md 3b: AX family HOST_COMMIT, signed here (the member's signature on the host's commitment) */
     GZ_AX_LABEL(HOST_HTLC);     /* 3b.1 (reviews a M1, b M-1): AX-17, the member's signature on the host's HTLC second stages */
@@ -396,6 +405,14 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
     if (ch->other_n != GZ_SG_CH_NONE &&
         (n < ch->other_n || (n == ch->other_n && memcmp(c->txid, ch->other_txid, 32) != 0)))
         goto done;
+    if (GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE) && n != ch->other_n &&
+        n != (ch->other_n == GZ_SG_CH_NONE ? 0 : ch->other_n + 1))
+        goto done;   /* RULE-SG:BALANCE_ORDER: no number is passed over */
+    /* A5 (P-5, CH-14, the cap); the same commitment again was judged when it was first signed */
+    if (n != ch->other_n) {
+        e = sg_bal_next(sg, ch, 0, st, paid, n_paid);
+        if (e != GZ_SG_OK) goto done;
+    }
     e = ch_msg(ch, st, c, msg);
     if (e != GZ_SG_OK) goto done;
     /* CN-10: a fresh signing nonce, one partial signature, erased */
@@ -434,6 +451,7 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
     }
     out->n_htlc = nh;
     memcpy(out->txid, c->txid, 32);
+    if (n != ch->other_n) sg_bal_took(ch, 0, st);
     ch->other_n = n;
     memcpy(ch->other_txid, c->txid, 32);
     e = GZ_SG_OK;
@@ -451,7 +469,8 @@ done:
 }
 
 gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
-                              const uint8_t their_psig[GZ_SG_CH_PSIG_LEN], uint8_t sig[64], uint8_t txid[32])
+                              const gz_ch_paid_t *paid, uint32_t n_paid, const uint8_t their_psig[GZ_SG_CH_PSIG_LEN],
+                              uint8_t sig[64], uint8_t txid[32])
 {
     const secp256k1_context *ctx;
     sg_ch_t *ch = ch_get(sg, handle);
@@ -494,6 +513,10 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
         if (e != GZ_SG_OK) return e;
         if (memcmp(pt, st->pcp_member, 33) != 0) return GZ_SG_E_SECRET;
     }
+    if (GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE) && n != (ch->own_done == GZ_SG_CH_NONE ? 0 : ch->own_done + 1))
+        return GZ_SG_E_NUMBER;   /* RULE-SG:BALANCE_ORDER */
+    e = sg_bal_next(sg, ch, 1, st, paid, n_paid);   /* A5: P-5, CH-14, the cap; no nonce is used */
+    if (e != GZ_SG_OK) return e;
     memset(&kp, 0, sizeof kp);
     memset(&keep, 0, sizeof keep);
     e = GZ_SG_E_ARG;
@@ -534,6 +557,7 @@ done:
     memset(c, 0, sizeof *c);
     if (e == GZ_SG_OK) {
         if (GZ_CH_RULE(GZ_CH_RULE_NONCE_ONCE)) {
+            sg_bal_took(ch, 1, st);
             ch->own_done = n;
             for (i = 0; i < SG_CH_VN; i++)   /* every nonce at or below n is spent */
                 if (ch->vn[i].used && ch->vn[i].n <= n) gzw_wipe(&ch->vn[i], sizeof ch->vn[i]);
@@ -587,6 +611,12 @@ gz_sg_err_t gz_sg_ch_rollback(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, co
     if (sg->cfg.role != GZ_SG_ROLE_HOST) return GZ_SG_E_KIND;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     if (ch->other_n != n) return GZ_SG_E_NUMBER;
+    /* A5: back to the n - 1 this signer kept, never one the caller describes */
+    if (GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE)) {
+        if (!ch->have_prev || memcmp(ch->prev_txid, prev_txid, 32) != 0) return GZ_SG_E_NUMBER;
+        ch->other_st = ch->prev_st;
+        ch->have_prev = 0;
+    }
     ch->other_n = n - 1;
     memcpy(ch->other_txid, prev_txid, 32);
     return GZ_SG_OK;

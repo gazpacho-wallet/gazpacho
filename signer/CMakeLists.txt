@@ -7,7 +7,7 @@
 set(GZ_SIGNER_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c tower_session.c
+add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c chan_pay.c tower_session.c
             round.c rebuild.c decode.c)
 set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
@@ -63,7 +63,7 @@ add_test(NAME signer_tower_session COMMAND test_signer_tower_session)
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
 # names) plus vectors_aux.c, the only source with a fixed-aux path, so that
 # test vectors compare byte for byte. Linked by tests only (review B of #71, M2).
-add_library(gazpacho_signer_vectors STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c vectors_aux.c
+add_library(gazpacho_signer_vectors STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c vectors_aux.c
             round.c rebuild.c decode.c)
 set_target_properties(gazpacho_signer_vectors PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_vectors PUBLIC ${GZ_SIGNER_DIR}/include
@@ -158,7 +158,7 @@ add_test(NAME signer_sweep COMMAND test_signer_sweep ${GZ_SIGNER_DIR}/tests/vect
 # The checks behind the hold's rebuild (the profile, the 5% share and the
 # dust limit on a changed tree, the tree's shape, the key's self-check),
 # white box: the signer's sources compiled in, as test_signer_ctime does.
-add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c hold.c channel.c chan_sign.c round.c rebuild.c
+add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c hold.c channel.c chan_sign.c chan_balance.c round.c rebuild.c
                decode.c)
 set_target_properties(test_signer_sweep_raw PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(test_signer_sweep_raw PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include
@@ -181,7 +181,7 @@ target_compile_options(signer_sweep_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # white box, channel.c compiled in with the production library's other
 # sources, against core/channel's vectors (tools/channel-vectors.py). The
 # rule-off builds (channel_rules.h: 6 SECRET, 7 PCS_SEED) show each loss.
-set(GZ_SG_CH_SRC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c round.c rebuild.c decode.c
+set(GZ_SG_CH_SRC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c chan_pay.c round.c rebuild.c decode.c
     tests/standin_hold.c)
 add_executable(test_signer_channel tests/test_signer_channel.c ${GZ_SG_CH_SRC})
 set_target_properties(test_signer_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
@@ -330,7 +330,7 @@ endif()
 include(CheckIncludeFile)
 check_include_file(valgrind/memcheck.h GZ_SIGNER_HAVE_MEMCHECK_H)
 if(GZ_SIGNER_HAVE_MEMCHECK_H)
-  add_executable(test_signer_ctime tests/test_signer_ctime.c tests/ctime_bip32.c policy.c hold.c channel.c chan_sign.c
+  add_executable(test_signer_ctime tests/test_signer_ctime.c tests/ctime_bip32.c policy.c hold.c channel.c chan_sign.c chan_balance.c
                  round.c rebuild.c decode.c)
   set_target_properties(test_signer_ctime PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
   target_include_directories(test_signer_ctime PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include

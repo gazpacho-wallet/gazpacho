@@ -79,6 +79,9 @@ typedef struct {
     uint8_t member_K[33];
     uint8_t payout[34];               /* the member's payout_script: BIP 86 of its factory key, a stand-in */
     uint64_t incarnation;
+    /* A5: the balance cap of both signers (0: the shipped UNPROTECTED_MAX), and whether commitment 0 must open at 0 */
+    uint64_t cap;
+    int shipped_opening;
 } chw_t;
 
 static inline void chw_label(const char *label, uint8_t out[32])
@@ -153,14 +156,13 @@ static inline int chw_path(chw_t *w, const uint8_t spk_kick[34], const uint8_t s
            gz_ch_tx_txid(&l, w->funding_txid) == GZ_CH_OK;
 }
 
-static inline gz_sg_err_t chw_bind(chw_t *w, chw_party_t *p, uint64_t own_done, uint64_t other_n,
-                                   const uint8_t *other_txid)
+/* `from`: the journal's part of the bind (the numbers, and A5's states, secrets and signature); the rest is set here */
+static inline gz_sg_err_t chw_bind_from(chw_t *w, chw_party_t *p, const gz_sg_ch_bind_t *from)
 {
-    gz_sg_ch_bind_t b;
+    gz_sg_ch_bind_t b = *from;
     uint8_t txid[32];
     uint64_t amount = 0;
     gz_sg_err_t e;
-    memset(&b, 0, sizeof b);
     b.c = CHW_C;
     memcpy(b.other_factory, p == &w->host ? w->member.factory : w->host.factory, 33);
     b.kickoff = w->kickoff;
@@ -168,14 +170,12 @@ static inline gz_sg_err_t chw_bind(chw_t *w, chw_party_t *p, uint64_t own_done, 
     b.leaf = w->leaf;
     b.leaf_len = w->llen;
     b.incarnation = w->incarnation;
-    b.own_completed = own_done;
-    b.other_signed = other_n;
-    if (other_txid) memcpy(b.other_txid, other_txid, 32);
     if (p == &w->member) {
         b.payout_script = w->payout;
         b.payout_len = 34;
     }
     /* the stand-in leaf's pair, held for TH-4 (no proposal names it; [MILESTONE-ONLY] MT-54) */
+    gz_sg_test_balance(p->sg, w->cap, !w->shipped_opening);
     if (gz_sg_test_hold_standin(p->sg, &p->slot, b.other_factory, w->kickoff, w->klen, w->leaf, w->llen, &b.member) !=
         GZ_SG_OK)
         return GZ_SG_E_INTERNAL;
@@ -185,11 +185,23 @@ static inline gz_sg_err_t chw_bind(chw_t *w, chw_party_t *p, uint64_t own_done, 
     return e;
 }
 
+static inline gz_sg_err_t chw_bind(chw_t *w, chw_party_t *p, uint64_t own_done, uint64_t other_n,
+                                   const uint8_t *other_txid)
+{
+    gz_sg_ch_bind_t b;
+    memset(&b, 0, sizeof b);
+    b.own_completed = own_done;
+    b.other_signed = other_n;
+    if (other_txid) memcpy(b.other_txid, other_txid, 32);
+    return chw_bind_from(w, p, &b);
+}
+
 static inline int chw_init(chw_t *w, const secp256k1_context *ctx)
 {
     memset(w, 0, sizeof *w);
     w->ctx = ctx;
     w->incarnation = 1;
+    w->cap = UINT64_MAX;   /* these channels open funded; the cap's own tests set 0 (A5) */
     if (!chw_signer(w, &w->host, GZ_SG_ROLE_HOST, "host-signer") ||
         !chw_signer(w, &w->member, GZ_SG_ROLE_MEMBER, "member-signer"))
         return 0;

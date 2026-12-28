@@ -197,11 +197,12 @@ static int s_vnonce(void *c, uint64_t n, uint8_t pub[66])
     return (int)gz_sg_ch_vnonce(b->owner->sg, b->h, n, pub);
 }
 
-static int s_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_t vn[66], gz_che_signed_t *out)
+static int s_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                        const uint8_t vn[66], gz_che_signed_t *out)
 {
     gzp_chan_bnd_t *b = c;
     gz_sg_ch_signed_t *s = &b->owner->s;
-    int r = (int)gz_sg_ch_sign_other(b->owner->sg, b->h, st, n, vn, s);
+    int r = (int)gz_sg_ch_sign_other(b->owner->sg, b->h, st, n, paid, n_paid, vn, s);
     memset(out, 0, sizeof *out);
     if (r == 0) {
         memcpy(out->psig, s->psig, sizeof out->psig);
@@ -214,11 +215,11 @@ static int s_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const uint
     return r;
 }
 
-static int s_complete(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[98], uint8_t sig[64],
-                      uint8_t txid[32])
+static int s_complete(void *c, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                      const uint8_t psig[98], uint8_t sig[64], uint8_t txid[32])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_complete(b->owner->sg, b->h, st, n, psig, sig, txid);
+    return (int)gz_sg_ch_complete(b->owner->sg, b->h, st, n, paid, n_paid, psig, sig, txid);
 }
 
 static int s_check(void *c, const uint8_t pt[33], const uint8_t sec[32])
@@ -323,6 +324,15 @@ static int p_bind(void *ctx, const gz_chan_bind_t *in, gz_che_signer_t *signer, 
     /* TH-4: the host's bind names its member's position, from the channel_index record (the node's word);
      * a member binds only its own leaf of the hold, whatever this says */
     b.member = ch->cfg.host ? in->member : 0;
+    b.own_state = in->own_state;   /* A5: proved by the signer, not taken from the node */
+    b.own_sig = in->own_sig;
+    b.other_state = in->other_state;
+    b.prev_state = in->prev_state;
+    b.prev_txid = in->prev_txid;
+    b.paid = in->paid;
+    b.n_paid = in->n_paid;
+    b.prev_paid = in->prev_paid;
+    b.n_prev_paid = in->n_prev_paid;
     memset(bnd, 0, sizeof *bnd);
 #ifdef GZP_TEST_BUILD
     /* the stand-in pair only on a scope whose tree the signer does not hold: a real hold is never widened */

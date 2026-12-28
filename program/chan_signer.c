@@ -45,6 +45,7 @@ static int standin_bind(int host, gz_signer_t *sg, const gz_sg_slot_t *slot, gz_
                                 &b->member) != GZ_SG_OK)
         return -1;
     if (!host) b->member = 0;
+    gz_sg_test_balance(sg, UINT64_MAX, 1);   /* the test program's channels open funded (A5; test_pay_live) */
     return 0;
 }
 

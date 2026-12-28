@@ -62,3 +62,10 @@ gz_sg_err_t gz_sg_test_hold_standin(gz_signer_t *sg, const gz_sg_slot_t *slot, c
     *member = pos;
     return GZ_SG_OK;
 }
+
+void gz_sg_test_balance(gz_signer_t *sg, uint64_t cap, int opening)
+{
+    if (!sg_live(sg)) return;
+    sg->balance_cap = cap;
+    sg->test_opening = opening != 0;
+}

@@ -106,10 +106,12 @@ typedef struct {
     void *ctx;
     /* each returns 0 on success, the signer's refusal otherwise */
     int (*vnonce)(void *ctx, uint64_t n, uint8_t pubnonce[66]);
-    int (*sign_other)(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t their_vnonce[66],
-                      gz_che_signed_t *out);
-    int (*complete)(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[GZ_CHE_PSIG_LEN],
-                    uint8_t sig[64], uint8_t txid[32]);
+    /* `paid`: the payments this commitment takes out as fulfilled, with their
+     * secrets: the signer derives the member's balance itself (signer-process.md P-5) */
+    int (*sign_other)(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                      const uint8_t their_vnonce[66], gz_che_signed_t *out);
+    int (*complete)(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                    const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
     int (*check_secret)(void *ctx, const uint8_t point[33], const uint8_t secret[32]);
     /* the member's */
     int (*point)(void *ctx, uint64_t n, uint8_t point[33]);
@@ -489,6 +491,11 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
  * the payment not released (it waits; the release deadline fails it back,
  * 7.4). No ladder for a state before CE-1, a payment trimmed there, CN-18's
  * keep, or a fulfil sent again. */
+/* The payments out as fulfilled in only one of a saved state's two
+ * commitments, own_state and other_state (with `prev`, own_state and
+ * prev_state), for the signer's bind after a restart (signer-process.md
+ * P-5): the count. */
+uint32_t gz_che_paid_between(const gz_che_persist_t *p, int prev, gz_ch_paid_t out[GZ_CHE_MAX_UPD]);
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out);
 /* CE-2 (#376 messages.md 14.12, channel.md RG-11 step 2): the member's
  * reading of the host's claim_rung_sigs `m`, with nothing in the engine

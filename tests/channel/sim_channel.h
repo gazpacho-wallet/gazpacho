@@ -78,17 +78,46 @@ typedef struct {
 
 /* ---- the signer port over signer_channel.h ---- */
 
+/* Bind from a saved state, as the node does (chanpart.c activate; A5: the
+ * last states and secrets the signer proves). */
+static inline gz_sg_err_t sim_bind(chw_t *w, chw_party_t *p, const gz_che_persist_t *last)
+{
+    gz_ch_paid_t paid[GZ_CHE_MAX_UPD], prev_paid[GZ_CHE_MAX_UPD];
+    gz_sg_ch_bind_t b;
+    memset(&b, 0, sizeof b);
+    b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+    if (last) {
+        b.own_completed = last->own_n;
+        b.other_signed = last->other_n;
+        memcpy(b.other_txid, last->other_txid, 32);
+        if (last->own_n != GZ_CHE_NONE) {
+            b.own_state = &last->own_state;
+            b.own_sig = last->own_sig;
+        }
+        if (last->other_n != GZ_CHE_NONE) {
+            b.other_state = &last->other_state;
+            b.prev_state = &last->prev_state;
+            b.prev_txid = last->prev_txid;
+        }
+        b.n_paid = gz_che_paid_between(last, 0, paid);
+        b.paid = paid;
+        b.n_prev_paid = gz_che_paid_between(last, 1, prev_paid);
+        b.prev_paid = prev_paid;
+    }
+    return chw_bind_from(w, p, &b);
+}
+
 static inline int simp_vnonce(void *c, uint64_t n, uint8_t pub[66])
 {
     chw_party_t *p = c;
     return (int)gz_sg_ch_vnonce(p->sg, p->h, n, pub);
 }
-static inline int simp_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_t vn[66],
-                                  gz_che_signed_t *out)
+static inline int simp_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid,
+                                  uint32_t n_paid, const uint8_t vn[66], gz_che_signed_t *out)
 {
     chw_party_t *p = c;
     static gz_sg_ch_signed_t s;
-    int r = (int)gz_sg_ch_sign_other(p->sg, p->h, st, n, vn, &s);
+    int r = (int)gz_sg_ch_sign_other(p->sg, p->h, st, n, paid, n_paid, vn, &s);
     memset(out, 0, sizeof *out);
     if (r == 0) {
         memcpy(out->psig, s.psig, sizeof out->psig);
@@ -99,11 +128,11 @@ static inline int simp_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, 
     }
     return r;
 }
-static inline int simp_complete(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[98], uint8_t sig[64],
-                                uint8_t txid[32])
+static inline int simp_complete(void *c, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid,
+                                uint32_t n_paid, const uint8_t psig[98], uint8_t sig[64], uint8_t txid[32])
 {
     chw_party_t *p = c;
-    return (int)gz_sg_ch_complete(p->sg, p->h, st, n, psig, sig, txid);
+    return (int)gz_sg_ch_complete(p->sg, p->h, st, n, paid, n_paid, psig, sig, txid);
 }
 static inline int simp_check(void *c, const uint8_t pt[33], const uint8_t sec[32])
 {
@@ -415,8 +444,7 @@ static inline int sim_restart(sim_t *s, sim_node_t *nd)
         gz_sg_ch_index(p->sg, &p->slot, CHW_C) != GZ_SG_OK || gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) != GZ_SG_OK)
         return 0;   /* B9-4: c recorded again at the start */
     s->w.incarnation++;
-    if (chw_bind(&s->w, p, last ? last->own_n : GZ_SG_CH_NONE, last ? last->other_n : GZ_SG_CH_NONE,
-                 last ? last->other_txid : NULL) != GZ_SG_OK)
+    if (sim_bind(&s->w, p, last) != GZ_SG_OK)
         return 0;
     nd->crashed = 0;
     nd->restarts++;
