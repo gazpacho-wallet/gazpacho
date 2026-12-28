@@ -1,7 +1,7 @@
 # One slow or refusing server never holds up the others (gz_multi_set_fair, GZ_CHAINW_FIRST; HH-27, HH-28).
 f-slow-left-out ## multi.c ## if (m->report.slow != 0) return false; ## ;
-f-wait-inside ## multi.c ## m->report.skipped |= 1u << i;\n    m->held[i] = !m->rest[i].failed && m->rest[i].slow;\n    if (m->held[i]) m->report.slow |= 1u << i;\n    return false; ## m->report.skipped |= 1u << i;\n    return true;
-f-failed-never-absent ## multi.c ## m->held[i] = !m->rest[i].failed && m->rest[i].slow; ## m->held[i] = true;
+f-wait-inside ## multi.c ## m->report.skipped |= 1u << i;\n    if (!m->rest[i].failed && m->rest[i].slow) m->report.slow |= 1u << i;\n    return false; ## m->report.skipped |= 1u << i;\n    return true;
+f-failed-never-absent ## multi.c ## if (!m->rest[i].failed && m->rest[i].slow) m->report.slow |= 1u << i; ## m->report.slow |= 1u << i;
 f-rest-from-clock ## multi.c ## (m->resting & 1u << i) != 0 ## clock_ms(m) < m->rest[i].until
 f-ask-slow-any ## multi.c ## !(m->ask_slow && m->rest[i].slow) ## !m->ask_slow
 f-ask-slow-none ## multi.c ## !(m->ask_slow && m->rest[i].slow) ## true
