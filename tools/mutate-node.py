@@ -76,8 +76,7 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          # First: it is pure logic (well under a second), and the tests run in order to the first that fails,
          # so its own mutants (about 60) end here instead of after every other test.
          "node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
-         "node_lobby", "lobby",   # the lobby engine alone (HH-32: the join rule and a creation already handed over)
-         "node_close", "core/channel/channel_interim",
+         "node_lobby", "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
          "core/payment/payment_slots",   # job invslots: the invoice slots (pay_payee.c inv_slot, payment.md PM-3a)
          "core/channel/channel_engine",   # SL2-B9 B9-5: the opening's order and S5 (chan_engine.c)

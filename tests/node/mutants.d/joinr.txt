@@ -1,5 +1,5 @@
 # HH-32, the join rule's minimum R where it is asked (terms.md 9; THREAT-MODEL-2 5.2). Killed by test_node_lobby
-# (test_join_rate) and, for the engine's own line, test_lobby (test_join_rate).
+# (test_join_rate). The engine's own line (member.c, jr-late-*) is in tools/lobby-mutate.py, killed by test_lobby.
 jr-join-off	core/lobby/fit.c	    if (!gz_join_rate_ok(o->chain, o->tree_feerate)) { *term = GZ_TT_FIT_JOIN_RATE; return GZ_FIT_NO; }   /* RULE-LOBBY:JOIN_MIN_RATE */\n	
 jr-join-only-now	core/lobby/fit.c	*term = GZ_TT_FIT_JOIN_RATE; return GZ_FIT_NO;	*term = GZ_TT_FIT_JOIN_RATE; return GZ_FIT_NOW;
 jr-join-as-condition	core/lobby/fit.c	*term = GZ_TT_FIT_JOIN_RATE; return GZ_FIT_NO;	*term = GZ_TT_FEERATE; return GZ_FIT_NO;
@@ -8,6 +8,3 @@ jr-sign-terms-rate	core/node/signslot.c	if (!gz_join_rate_ok(h.terms->chain, p->
 jr-sign-cut-32	core/node/signslot.c	if (!gz_join_rate_ok(h.terms->chain, p->tree_feerate)) {	if (!gz_join_rate_ok(h.terms->chain, (uint32_t)p->tree_feerate)) {
 jr-view-yours	core/node/view.c	*yours = gz_join_min_rate(o->chain); *offered = o->tree_feerate; return;	*yours = l->min_tree_feerate; *offered = o->tree_feerate; return;
 jr-view-offered	core/node/view.c	*yours = gz_join_min_rate(o->chain); *offered = o->tree_feerate; return;	*yours = gz_join_min_rate(o->chain); return;
-jr-late-funding	core/lobby/member.c	term == GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))	term == GZ_TT_FIT_JOIN_RATE && (gz_lobby_member_in_round(m))
-jr-late-round	core/lobby/member.c	term == GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))	term == GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING)
-jr-late-always	core/lobby/member.c	term == GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))	term == GZ_TT_FIT_JOIN_RATE

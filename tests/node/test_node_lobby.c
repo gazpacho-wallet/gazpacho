@@ -12657,13 +12657,13 @@ static void test_breach_duty_held(void)
 
 int main(int argc, char **argv)
 {
-    unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
-    uint64_t seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
-    setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 1 && !strcmp(argv[1], "join-rate")) {   /* the hostile suite's HH-32, alone */
         test_join_rate();
         return check_done();
     }
+    unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
+    uint64_t seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
+    setvbuf(stdout, NULL, _IONBF, 0);
     test_discovery();
     test_refusal_until_next_attempt();
     test_join_unlocked();
