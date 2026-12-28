@@ -60,11 +60,18 @@ jobs:
   plan:
     name: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10   # the fetch below: up to 3 minutes of pauses if it is refused
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
+      - name: Check out this workflow's retry script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .agent-run
+          sparse-checkout: .github/actions/ci-sources
       - name: The ref is a branch of this repository, or a commit on one
         # Only this repository's branches are fetched (no pull request refs,
         # no tags), with no lazy fetching: a fork's commit, which GitHub
@@ -77,7 +84,7 @@ jobs:
           set -eu
           git init -q "$RUNNER_TEMP/src" && cd "$RUNNER_TEMP/src"
           git remote add origin "https://github.com/$GITHUB_REPOSITORY"
-          git fetch -q --filter=blob:none --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          bash "$GITHUB_WORKSPACE/.agent-run/.github/actions/ci-sources/retry.sh" git fetch -q --filter=blob:none --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
           sha=
           if printf '%s\n' "$REF" | grep -Eqx '[0-9a-f]{40}'; then
             if git cat-file -e "$REF^{commit}" 2>/dev/null &&
@@ -237,13 +244,16 @@ jobs:
         env:
           # signer mutants: valgrind runs the constant-time test
           EXTRA: ${{ matrix.kind == 'signer-mutants' && 'valgrind' || '' }}
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev $EXTRA
+        run: bash .agent-run/.github/actions/ci-sources/apt.sh cmake build-essential libssl-dev libcurl4-openssl-dev $EXTRA
+      - name: The shared third-party sources, checked against the pins
+        if: matrix.kind == 'node-mutants' || matrix.kind == 'signer-mutants'
+        uses: ./.agent-run/.github/actions/ci-sources
       - name: Install Playwright (pinned by tests/web/package-lock.json) and Chromium
         if: matrix.kind == 'playwright'
         working-directory: tests/web
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/.agent-run/.github/actions/ci-sources/retry.sh" npm ci
+          bash "$GITHUB_WORKSPACE/.agent-run/.github/actions/ci-sources/retry.sh" npx playwright install --with-deps chromium
       - name: Run
         id: run
         shell: bash
@@ -330,7 +340,7 @@ jobs:
                 # is a notice (branches do not commit it; the "Handbook refresh" workflow does, in a
                 # pull request of its own; docs/notes/ci.md, "The handbook").
                 python3 -m venv "$RUNNER_TEMP/hb" &&
-                  "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt &&
+                  bash .agent-run/.github/actions/ci-sources/retry.sh "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt &&
                   "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py || return 1
                 git diff --quiet -I '^<p class="lead">Every project document in one file\.' -I '^ "built": "[0-9-]*",$' -- docs/handbook.html ||
                   echo "::notice::docs/handbook.html is behind the documents (not committed on branches; the Handbook refresh workflow commits it)"

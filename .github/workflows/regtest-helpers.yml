@@ -63,6 +63,7 @@ on:
       - core/node/watches.c
       - program/executor.c
       - .github/workflows/regtest-helpers.yml
+      - .github/actions/ci-sources/**
 
 permissions:
   contents: read
@@ -98,7 +99,7 @@ jobs:
       - name: Download Bitcoin Core 29.0 and 29.2 and verify them
         run: |
           set -eu
-          sudo apt-get install -y gnupg
+          bash .github/actions/ci-sources/apt.sh gnupg
           export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
           for k in "$GITHUB_WORKSPACE"/guix.sigs/builder-keys/*.gpg; do gpg --batch --quiet --import "$k" 2>/dev/null || echo "could not import $(basename "$k")"; done
           for v in 29.0 29.2; do
@@ -106,9 +107,9 @@ jobs:
             tarball="bitcoin-$v-x86_64-linux-gnu.tar.gz"
             case "$v" in 29.0) pinned="$CORE_29_0_SHA256" ;; 29.2) pinned="$CORE_29_2_SHA256" ;; esac
             base="https://bitcoincore.org/bin/bitcoin-core-$v"
-            curl -fsSL --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
-            curl -fsSL --proto '=https' --proto-redir '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
-            curl -fsSL --proto '=https' --proto-redir '=https' -o "$tarball" "$base/$tarball"
+            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
+            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' --proto-redir '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
+            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' --proto-redir '=https' -o "$tarball" "$base/$tarball"
             # 1. The signatures: the keyring holds only the builders' keys.
             gpg --batch --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS > gpg-status.txt 2> gpg-log.txt || true
             if grep -q '^\[GNUPG:\] BADSIG' gpg-status.txt; then echo "::error::$v: a bad signature on SHA256SUMS"; exit 1; fi
