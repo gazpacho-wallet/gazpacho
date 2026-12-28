@@ -405,7 +405,7 @@ gz_add_test(program_store ${CMAKE_SOURCE_DIR}/tests/program/test_store.c gazpach
 gz_add_test(program_options ${CMAKE_SOURCE_DIR}/tests/program/test_options.c gazpacho_program_test)
 gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_program_test)
 # One pace per chain server for all the program's clients (signet run 2's preparation).
-# The chain worker over two servers: fair, and a channel's output asked first (HH-27).
+# The chain worker over two servers: fair, and a channel's output asked first (HH-30).
 gz_add_test(program_chain_fair ${CMAKE_SOURCE_DIR}/tests/program/test_chain_fair.c gazpacho_program_test)
 gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace.c gazpacho_program_test)
 # The funding engine's wallet port (wport.c): holds across a publish, change

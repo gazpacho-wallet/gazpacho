@@ -1,4 +1,4 @@
-# One slow or refusing server never holds up the others (gz_multi_set_fair, GZ_CHAINW_FIRST; HH-27, HH-28).
+# One slow or refusing server never holds up the others (gz_multi_set_fair, GZ_CHAINW_FIRST; HH-30, HH-31).
 f-slow-left-out ## multi.c ## if (m->report.slow != 0) return false; ## ;
 f-wait-inside ## multi.c ## m->report.skipped |= 1u << i;\n    if (!m->rest[i].failed && m->rest[i].slow) m->report.slow |= 1u << i;\n    return false; ## m->report.skipped |= 1u << i;\n    return true;
 f-failed-never-absent ## multi.c ## if (!m->rest[i].failed && m->rest[i].slow) m->report.slow |= 1u << i; ## m->report.slow |= 1u << i;

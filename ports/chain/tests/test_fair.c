@@ -8,7 +8,7 @@
  *     quorum is the one it was.
  *  2. Broadcasts through the watch engine, over the same two servers.
  *  3. The whole engine over the real backends (fairsim.h): how long a breach
- *     can go unseen and its answer unsent (hostile cases HH-27 and HH-28).
+ *     can go unseen and its answer unsent (hostile cases HH-30 and HH-31).
  */
 #define _POSIX_C_SOURCE 200809L
 #include "fairsim.h"
@@ -638,9 +638,9 @@ static bool run_one(test_state *T, const fs_opts *o, const bound *b, fs_result *
   return T->failed == before;
 }
 
-/* HH-27: a server that is slow, throttles, refuses, hangs, answers garbage, or hangs and answers in turn, to all
+/* HH-30: a server that is slow, throttles, refuses, hangs, answers garbage, or hangs and answers in turn, to all
  * questions or to some, never holds up the breach answer for longer than this. */
-static void test_hh27_one_bad_server(test_state *T) {
+static void test_hh30_one_bad_server(test_state *T) {
   static const bound small = {72, 24 * FS_MIN, 7 * FS_MIN, 8 * FS_MIN};
   static const bound large = {1024, 195 * FS_MIN, 7 * FS_MIN, 8 * FS_MIN};
   fs_result r;
@@ -688,9 +688,9 @@ static void test_catches_up(test_state *T) {
   }
 }
 
-/* HH-28: a server that agrees the output is spent, and then holds back what the report needs (the tip, or the
+/* HH-31: a server that agrees the output is spent, and then holds back what the report needs (the tip, or the
  * transaction's bytes): the agreement silences nobody. With and without a back-off for each server. */
-static void test_hh28_agrees_and_holds_back(test_state *T) {
+static void test_hh31_agrees_and_holds_back(test_state *T) {
   static const bound fair = {72, 24 * FS_MIN, 7 * FS_MIN, 8 * FS_MIN};
   static const bound plain = {72, 125 * FS_MIN, 125 * FS_MIN, 125 * FS_MIN};
   fs_result r;
@@ -723,7 +723,7 @@ int main(void) {
   RUN(test_tip_waits_for_slow);
   RUN(test_worker);
   RUN(test_catches_up);
-  RUN(test_hh27_one_bad_server);
-  RUN(test_hh28_agrees_and_holds_back);
+  RUN(test_hh30_one_bad_server);
+  RUN(test_hh31_agrees_and_holds_back);
   TEST_MAIN_END("chain_fair");
 }

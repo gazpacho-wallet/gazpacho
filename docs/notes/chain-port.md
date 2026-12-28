@@ -500,7 +500,7 @@ The program's worker compares two or more servers and switches this on (`gz_mult
 | any of 72 watches unasked | 24 min | 23.8 min |
 | any of 1,024 watches unasked | 195 min | 194.9 min; 124.5 min if the other takes 14 s; 58 min if it only fails |
 
-`chain_test_fair` holds each of them on a simulated clock (hostile cases HH-27 and HH-28); `tests/fairsim.h` is the simulator.
+`chain_test_fair` holds each of them on a simulated clock (hostile cases HH-30 and HH-31); `tests/fairsim.h` is the simulator.
 
 **What it does not do.** A server on its own is not covered: with one, a server that fails is all there is. If the only honest server is itself slow (14 s a question), a full agreed pass takes about one and a half times as long as before (the slow one rests a third of the time); the channel outputs keep their bound. While headers are caught up from a slow server, only the channel outputs are looked at: that is in the bounds above for a pass, but not for a start after a long time offline.
 
