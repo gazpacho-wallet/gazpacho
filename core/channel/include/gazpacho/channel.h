@@ -199,6 +199,14 @@ typedef struct {
     uint8_t offered_by_host;         /* 1: the host offered it (a payment to the member) */
 } gz_ch_htlc_t;
 
+/* A payment that was fulfilled: its secret, and which payment of that hash
+ * (two may carry one hash, one paid and one failed back). */
+typedef struct {
+    uint8_t preimage[32];
+    uint64_t amount;
+    uint32_t cltv_expiry;
+} gz_ch_paid_t;
+
 typedef struct {
     uint8_t revocation[33], delayed[33], htlc[33], anchor[33];
     uint8_t payment[33];             /* the host's static to_remote key (4.3); unused for the member */

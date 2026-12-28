@@ -385,6 +385,18 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
+  "hostile_signer_balance": {
+   "command": [
+    "${BUILD}/signer/test_signer_balance",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
   "hostile_withhold_complete": {
    "command": [
     "${PYTHON}",

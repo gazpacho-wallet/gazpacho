@@ -114,7 +114,6 @@ _Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_M
 /* The stand-in terms of a test-build channel opened over no factory (channel.md 4, 6; ch_world.h's). A factory's
  * channel takes none of them (chanterms.h, B9c). */
 #define CHP_FUNDING 1000500u
-#define CHP_RESERVE 500u
 #define CHP_KICK (CHP_FUNDING + 240u)
 #define CHP_DELAY 144u
 #define CHP_RATE 100u          /* 0.1 sat/vB: R and commit_feerate */
@@ -473,7 +472,8 @@ static void standin_terms(const gz_node_t *c, gz_ct_t *t)
     t->rate = CHP_RATE;
     t->W = t->W_host = CHP_DELAY;
     t->n = PAY_N;
-    t->payout_reserve = CHP_RESERVE;
+    /* P(R) as the signer's hold computes it (sg_hold_reserve), at the same rate */
+    t->payout_reserve = gz_tree_payout_reserve(CHP_RATE);
     /* C463: L8's delta for the deepest tree the program accepts, never shorter than a real one */
     t->min_expiry_delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH);
     t->accept_delta = gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH);
@@ -592,6 +592,7 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
 #ifdef GZ_TEST_KINDS
     if (c->cfg.test_pay_live) cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);   /* rev206b M-2 */
+    if (c->cfg.test_pay_live) cfg->balance_cap = UINT64_MAX;           /* the stand-in's signer has no cap (MT-54) */
 #endif
     if (k->role == GZ_CH_SIDE_MEMBER) {
         cfg->min_expiry_delta = k->ct.min_expiry_delta;   /* the member's own depth (B9c) */
@@ -947,6 +948,7 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     gz_che_signer_t sg;
     gz_che_config_t cfg;
     uint8_t txid[32], factory[33], K[33], payout[34];
+    gz_ch_paid_t paid[GZ_CHE_MAX_UPD], prev_paid[GZ_CHE_MAX_UPD];
     uint64_t amount = 0;
     gz_ch_basepoints_t bp;
     if (k->ct.n == 0) return 0;   /* RULE-NODE:CT_BEFORE_BIND: no terms, no signer */
@@ -967,7 +969,23 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     b.leaf_len = k->leaf_len;
     b.own_completed = k->have_snap ? k->snap.own_n : GZ_CHE_NONE;
     b.other_signed = k->have_snap ? k->snap.other_n : GZ_CHE_NONE;
-    if (k->have_snap) memcpy(b.other_txid, k->snap.other_txid, 32);
+    if (k->have_snap) {
+        memcpy(b.other_txid, k->snap.other_txid, 32);
+        /* A5: the states the signer proves, and derives the member's next balance from (P-5) */
+        if (k->snap.own_n != GZ_CHE_NONE) {
+            b.own_state = &k->snap.own_state;
+            b.own_sig = k->snap.own_sig;
+        }
+        if (k->snap.other_n != GZ_CHE_NONE) {
+            b.other_state = &k->snap.other_state;
+            b.prev_state = &k->snap.prev_state;
+            b.prev_txid = k->snap.prev_txid;
+        }
+        b.n_paid = gz_che_paid_between(&k->snap, 0, paid);
+        b.paid = paid;
+        b.n_prev_paid = gz_che_paid_between(&k->snap, 1, prev_paid);
+        b.prev_paid = prev_paid;
+    }
     if (k->role == GZ_CH_SIDE_MEMBER) {
         b.payout = k->payout;
         b.payout_len = 34;

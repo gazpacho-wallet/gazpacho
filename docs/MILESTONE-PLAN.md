@@ -422,7 +422,7 @@ Added because step P-6 is in the ten-step plan and in no milestone of the brief 
 | Item | PR | Lane | Size |
 |---|---|---|---|
 | A1a | #316, #329 merged | SAFE | done (11 to 15.5) |
-| A5 the member's balance in the signer | not started | SAFE | 2 to 3 (Q) |
+| A5 the member's balance in the signer | built, in review (2026-12-28); binds across restarts only from A4 (MT-85) | SAFE | 2 to 3 (Q) |
 | A2 every key out of the program's code paths | not started | SAFE | 5.5 to 8 (Q) |
 | A3a the codec and the process | not started | SAFE | 8.5 to 10.5 (Q) |
 | A3b the keys of storage in the signer (MT-67 removed) | not started | SAFE | 4.5 to 6.5 (Q) |
