@@ -1555,8 +1555,16 @@ static void test_throttle_waited_out(test_state *T) {
   fx_close(&x);
 }
 
-/* One try (gz_chain_ops.one_try): a 429, a 503 and a lost connection are one request each and nothing is waited out;
- * the pace that follows a 429 is the slower one, as ever. */
+static bool may_go_on(void *ctx) {
+  unsigned *left = ctx;
+  if (*left == 0) return false;
+  --*left;
+  return true;
+}
+
+/* By turns (gz_chain_ops.by_turns): a 429, a 503 and a lost connection are one request each and nothing is waited out;
+ * the pace that follows a 429 is the slower one, as ever; no request is made that is not allowed; none is given longer
+ * than it may take. */
 static void test_one_try(test_state *T) {
   static const char *const url = BASE "/block-height/329438";
   uint8_t h[GZ_HASH_LEN];
@@ -1564,8 +1572,10 @@ static void test_one_try(test_state *T) {
       {GZ_HTTP_OK, 503}, {GZ_HTTP_E_CONNECT, 0}, {GZ_HTTP_OK, 429}};
   fixture x;
   fx_open_throttled(&x, 6);
-  CHECK(x.chain.ops->one_try != NULL && x.chain.ops->paced_ms != NULL);
-  x.chain.ops->one_try(x.chain.ctx, true);
+  unsigned left = 100;
+  gz_chain_turns turns = {may_go_on, &left, 0};
+  CHECK(x.chain.ops->by_turns != NULL && x.chain.ops->paced_ms != NULL);
+  x.chain.ops->by_turns(x.chain.ctx, &turns);
   for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
     unsigned before = x.fake.requests;
     fake_once(&x.fake, false, url, t[i].r, t[i].status, "no", 1);
@@ -1583,6 +1593,20 @@ static void test_one_try(test_state *T) {
   x.fake.cut = true;
   (void)gz_chain_block_hash(&x.chain, 329438, h);
   CHECK(x.fake.n_sleeps > sleeps && x.chain.ops->paced_ms(x.chain.ctx) == paced);
+  x.fake.cut = false;
+  left = 0;
+  n = x.fake.requests;
+  CHECK_RESULT(gz_chain_block_hash(&x.chain, 329438, h), GZ_CHAIN_UNREACHABLE);
+  CHECK(x.fake.requests == n);
+  left = 100;
+  turns.most_ms = 700;
+  x.chain.ops->by_turns(x.chain.ctx, &turns);
+  CHECK_RESULT(gz_chain_block_hash(&x.chain, 329438, h), GZ_CHAIN_OK);
+  CHECK(x.fake.last_timeout_ms == 700 && left == 99);
+  x.chain.ops->by_turns(x.chain.ctx, NULL);
+  left = 0;
+  CHECK_RESULT(gz_chain_block_hash(&x.chain, 329438, h), GZ_CHAIN_OK);
+  CHECK(x.fake.last_timeout_ms > 700);
   fx_close(&x);
 }
 

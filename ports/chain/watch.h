@@ -54,6 +54,9 @@ void gz_watch_free(gz_watch *e);
 int gz_watch_tx(gz_watch *e, const uint8_t txid[GZ_HASH_LEN], uint32_t depth, unsigned flags);
 int gz_watch_outpoint(gz_watch *e, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t depth,
                       unsigned flags);
+/* The engine is in the middle of a question about this watch (fairness on: other work is done meanwhile, `between`
+ * among it): it must not be set again or dropped until the answer has come. */
+bool gz_watch_asking(const gz_watch *e, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout);
 /* The tag of a watch's latest setting (gz_chainw_watch_tag). */
 void gz_watch_tag(gz_watch *e, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag);
 void gz_watch_drop_tx(gz_watch *e, const uint8_t txid[GZ_HASH_LEN]);

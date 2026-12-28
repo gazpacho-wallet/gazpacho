@@ -40,6 +40,11 @@
 /* A 429 to a broadcast is one seventh of an attempt: one attempt of a backend
  * that waits the throttle out itself is seven requests (esplora.c). */
 #define THROTTLES_PER_ATTEMPT 7u
+/* fair: the rounds of one pass, at most: then the next tip is due. */
+#define ROUNDS_MAX 16u
+/* fair: every how many questions of its main work a channel's output may be
+ * asked of every server, the slow ones too (GZ_CHAINW_LOOK_ALL_MS). */
+#define LOOK_ALL_EVERY 4u
 /* The longest wait gz_watch_wait_ms reports. */
 #define WAIT_MAX_MS 3600000u
 
@@ -77,8 +82,11 @@ typedef struct watch {
   bool due;          /* fair: not answered yet since the last look at the tip */
   bool put_off;      /* fair: its answer waits for a header; not before the next look at the tip */
   uint32_t asked, tried; /* fair: the round it was last asked in; the same, with no server resting */
-  uint64_t order;    /* fair: the number of its last question in a pass; 0: none yet */
-  uint64_t asked_at; /* fair: when every server was last asked, or it was last looked at; 0: never */
+  uint64_t order;    /* fair: the number of its last question in a round; 0: none yet */
+  uint64_t asked_at; /* fair: when servers were last asked about it; 0: never */
+  uint64_t look_at, all_at; /* fair: when the quick servers, and every server, are to be asked about it next (a channel's) */
+  bool look_soon, all_soon; /* fair: that is soon, since one rested and was left out (next_looks) */
+  uint64_t again_at; /* fair: when its confirmed spend was last told again (tell_again) */
   uint32_t tag;      /* the tag of its latest setting (gz_chainw_watch_*_tagged); 0 none */
   /* The verified one-source spenders told (GZ_CHAINW_SPEND_ONE_SOURCE) and still reported; never stored */
   uint8_t n_lone;
@@ -100,6 +108,7 @@ typedef struct bjob {
   int last; /* outcome of the last event sent; 0: none */
   uint32_t throttles;
   bool known, again; /* fair: whether it was sent before is known; it was */
+  bool every;        /* fair: every server is to be asked, the slow ones too: not in a stop */
 } bjob;
 
 /* A broadcast told final that some servers have not had yet. */
@@ -137,19 +146,21 @@ struct gz_watch {
   uint64_t hold_until; /* nothing is asked before this, after a failed pass */
   uint32_t failures;   /* failed passes in a row */
   gz_chain_result sources;
-  /* over servers with a back-off each (gz_multi_set_fair) */
-  bool nested;         /* inside a run of header questions: the turn goes on */
-  bool looking;
-  bool look_all;       /* the next look asks every first watch, however lately asked */
-  uint64_t next_look;
+  /* over several servers, none of which holds up another (gz_multi_set_fair) */
+  const watch *asking; /* the watch a question is being asked about: it is not changed meanwhile */
+  uint64_t read_at;    /* when the servers' tip was last read; 0: never */
+  uint64_t tip_by;     /* the tip is due and waits for a server that rests, until then at most; 0: it does not */
   bool in_pass;        /* a pass that made progress waits for a server: go on without a new tip */
-  uint32_t round;
-  uint64_t asks;       /* the questions of all fair passes, counted */
+  bool evidence_left;  /* a round of evidence_pass is not over */
+  uint32_t round, rounds; /* the number of the round; those of this pass */
+  uint32_t questions;  /* of the main work, counted */
+  uint64_t asks;       /* the questions of all rounds, counted */
   debt owed[GZ_CHAINW_MAX_OWED];
   size_t n_owed, at_owed;
+  bool paying;         /* one of them is being given: its place is kept */
   uint8_t sent[GZ_CHAINW_MAX_OWED][GZ_HASH_LEN]; /* the transactions last sent for the first time */
   size_t n_sent, sent_next;
-  bool owed_last;      /* the last turn with no server resting went to a debt: the next goes to the tip or a watch */
+  bool owed_last;      /* the last of the debts' places was taken: the next question is the main work's */
   uint8_t *txbuf; /* GZ_TX_CONSENSUS_MAX_BYTES, made on first use */
   gz_confirmation conf;
   struct {
@@ -204,21 +215,19 @@ static bool stopped(const gz_watch *e) {
 static void emit(gz_watch *e, const gz_chainw_event *ev) { e->cfg.emit(e->cfg.emit_ctx, ev); }
 static void between(gz_watch *e);
 static void run_due(gz_watch *e);
-static void look(gz_watch *e);
-/* The header chain is read over many questions: the first watches, and what
- * the loop queued meanwhile, do not wait for its end. */
-static void breathe(gz_watch *e);
+/* fair: before a question of the main work, what takes turns with it. */
+static void dues(gz_watch *e, bool idle);
+static void serve(void *ctx);
 
-/* ---- servers with a back-off each (chain_multi.h, gz_multi_set_fair) ------ */
+/* ---- several servers, none of which holds up another (chain_multi.h) ----- */
 
 static bool fair(const gz_watch *e) { return gz_multi_is_fair(e->cfg.chain); }
-/* A question of a pass goes to the watch asked longest ago: one order for every kind of pass. */
+static bool cut_short(void *ctx) { return stopped(ctx); }
+/* A question of a round goes to the watch asked longest ago: one order for every kind of round. */
 static void asked(gz_watch *e, watch *w) {
   w->asked = e->round;
   w->order = ++e->asks;
 }
-/* A new question: which servers rest through it. */
-static uint32_t turn(gz_watch *e) { return e->nested ? 0 : gz_multi_turn(e->cfg.chain); }
 /* No server can be asked now. */
 static bool all_rest(const gz_watch *e) { return gz_multi_free_at(e->cfg.chain, UINT32_MAX, false) > now_ms(e); }
 /* fair: the watch still needs its answer for the tip last looked at. */
@@ -266,6 +275,7 @@ gz_watch *gz_watch_new(const gz_watch_config *cfg) {
   }
   e->sources = GZ_CHAIN_OK;
   e->tell_tip = true;
+  gz_multi_set_stop(cfg->chain, serve, cut_short, e);
   return e;
 }
 
@@ -284,6 +294,7 @@ static void job_free(gz_watch *e, bjob *j) {
 
 void gz_watch_free(gz_watch *e) {
   if (e == NULL) return;
+  gz_multi_set_stop(e->cfg.chain, NULL, NULL, NULL);
   for (size_t i = 0; i < GZ_CHAINW_MAX_BROADCASTS; i++) {
     if (e->jobs[i].used) job_free(e, &e->jobs[i]);
   }
@@ -343,7 +354,6 @@ static int set_watch(gz_watch *e, uint8_t kind, const uint8_t txid[GZ_HASH_LEN],
   w->fresh = true;
   w->due = true;
   w->first = first && kind == KIND_OUTPOINT;
-  if (w->first) e->next_look = 0;
   return GZ_CHAINW_OK;
 }
 
@@ -361,6 +371,11 @@ static void drop(gz_watch *e, uint8_t kind, const uint8_t txid[GZ_HASH_LEN], uin
   if (w == NULL) return;
   memset(w, 0, sizeof *w);
   e->n_watches--;
+}
+
+bool gz_watch_asking(const gz_watch *e, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
+  const watch *w = e->asking;
+  return w != NULL && (w->kind == KIND_TX) == tx && (tx || w->vout == vout) && hash_eq(w->txid, txid);
 }
 
 void gz_watch_tag(gz_watch *e, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, uint32_t tag) {
@@ -396,9 +411,9 @@ void gz_watch_clear(gz_watch *e) {
   while (e->n_owed > 0) debt_free(e, 0);
   e->n_sent = e->sent_next = 0;
   e->kept = 0;
-  e->in_pass = false;
-  e->next_look = 0;
-  gz_multi_forget_turn(e->cfg.chain); /* its last question was cut short here, not by a server */
+  e->in_pass = e->evidence_left = e->owed_last = false;
+  e->read_at = e->tip_by = 0;
+  e->rounds = 0;
   e->sources = GZ_CHAIN_OK;
   e->tell_tip = true;
   e->next_sync = 0;
@@ -463,8 +478,6 @@ static void emit_tip(gz_watch *e) {
   memcpy(ev.block_hash, hash_at(e, ev.height), GZ_HASH_LEN);
   e->tell_tip = false;
   e->tip_synced_told = false;
-  e->next_look = 0; /* a new block: the first watches first */
-  e->look_all = true;
   emit(e, &ev);
 }
 
@@ -596,7 +609,8 @@ static gz_chain_result sync_headers(gz_watch *e) {
   if (common == tip.height) {
     memcpy(id, tip.hash, GZ_HASH_LEN);
   } else {
-    breathe(e);
+    dues(e, false);
+    if (stopped(e)) return GZ_CHAIN_OK;
     r = gz_chain_block_hash(e->cfg.chain, common, id);
     if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r; /* no answer, never "moved" (D-chainwire-2) */
     if (r != GZ_CHAIN_OK) return r == GZ_CHAIN_NOT_FOUND ? GZ_CHAIN_LAG : r;
@@ -606,7 +620,8 @@ static gz_chain_result sync_headers(gz_watch *e) {
     /* replaced further back than the hashes held: begin again */
     if (common == e->hbase) return chain_start(e, &tip, e->hbase, e->hn);
     common--;
-    breathe(e);
+    dues(e, false);
+    if (stopped(e)) return GZ_CHAIN_OK;
     r = gz_chain_block_hash(e->cfg.chain, common, id);
     if (r == GZ_CHAIN_NEEDS_OTHER_SOURCE) return r;
     if (r != GZ_CHAIN_OK) return r == GZ_CHAIN_NOT_FOUND ? GZ_CHAIN_LAG : r;
@@ -624,7 +639,8 @@ static gz_chain_result sync_headers(gz_watch *e) {
     uint8_t *hdr = e->incoming + (size_t)i * GZ_HEADER_LEN;
     if (i < have && !hash_eq(hdr + 4, prev)) have = i; /* kept, but of another chain: read again */
     if (i >= have) {
-      breathe(e);
+      dues(e, false);
+      if (stopped(e)) return GZ_CHAIN_OK;
       r = get_header(e, common + 1 + i, hdr);
     }
     if (stopped(e)) return GZ_CHAIN_OK;
@@ -876,6 +892,12 @@ static gz_chain_result check_spender(gz_watch *e, const watch *w, const gz_outsp
   return GZ_CHAIN_OK;
 }
 
+static bool reported(const gz_outspend *sp, const uint8_t txid[GZ_HASH_LEN]) {
+  for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++)
+    if (hash_eq(sp->seen[k].txid, txid)) return true;
+  return false;
+}
+
 /* Verified spends from one source (chain_multi.h, fix round 3, D-chainwire-17): the answer did not settle the
  * spend, but servers named spenders whose signatures were verified against the watched output. Each distinct one
  * not told yet is told once as GZ_CHAINW_SPEND_ONE_SOURCE, whatever the watch holds (a liar's spender, or one told
@@ -886,17 +908,15 @@ static gz_chain_result check_spender(gz_watch *e, const watch *w, const gz_outsp
  * GZ_CHAINW_ONE_SOURCE_AGAIN_MS, so that its answer (a penalty) is sent again as it is at every tip once the
  * sources agree: a first send that failed, or a rung whose lock had not passed, gets its turn while the other
  * source stays away. It ends when the sources agree (the watch's own report takes over) or the spender is no
- * longer reported. Bounded: one event per kept spender per interval, whatever the sources do. */
-static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspend *sp) {
+ * longer reported. Bounded: one event per kept spender per interval, whatever the sources do. `whole`: every source
+ * was asked and answered. When not, a spender not reported may be the missing one's, and is not forgotten. */
+static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspend *sp, bool whole) {
   uint8_t keep[GZ_OUTSPEND_SEEN_MAX][GZ_HASH_LEN];
   uint64_t keep_at[GZ_OUTSPEND_SEEN_MAX] = {0};
   uint8_t n_keep = 0;
   uint64_t now = now_ms(e);
-  for (uint8_t i = 0; i < w->n_lone; i++) {
-    bool still = false;
-    for (uint8_t k = 0; k < sp->n_seen && k < GZ_OUTSPEND_SEEN_MAX; k++)
-      if (hash_eq(w->lone[i], sp->seen[k].txid)) still = true;
-    if (still) {
+  for (uint8_t i = 0; i < w->n_lone && i < GZ_OUTSPEND_SEEN_MAX; i++) {
+    if (!whole || reported(sp, w->lone[i])) {
       keep_at[n_keep] = w->lone_at[i];
       memcpy(keep[n_keep++], w->lone[i], GZ_HASH_LEN);
     }
@@ -914,8 +934,15 @@ static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspen
     if (at < w->n_lone) {
       if (now - w->lone_at[at] < GZ_CHAINW_ONE_SOURCE_AGAIN_MS) continue; /* told, and not yet due again */
     } else {
-      if (w->n_lone >= GZ_OUTSPEND_SEEN_MAX) continue;
-      memcpy(w->lone[w->n_lone++], sp->seen[k].txid, GZ_HASH_LEN);
+      /* full: the place of one not reported now, kept only because a server is missing. There is one: no more
+       * are reported than there are places, and this one has none. */
+      if (at >= GZ_OUTSPEND_SEEN_MAX) {
+        for (at = 0; at < GZ_OUTSPEND_SEEN_MAX && reported(sp, w->lone[at]);) at++;
+        if (at >= GZ_OUTSPEND_SEEN_MAX) continue;
+      } else {
+        w->n_lone++;
+      }
+      memcpy(w->lone[at], sp->seen[k].txid, GZ_HASH_LEN);
     }
     w->lone_at[at] = now;
     event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE);
@@ -927,86 +954,213 @@ static void tell_seen(gz_watch *e, watch *w, gz_chain_result r, const gz_outspen
   }
 }
 
-/* Asks who spends the outpoint, and tells every spender that verifies, one
- * the servers agree on too (tell_seen leaves out the watch's own report). */
+static void run_job(gz_watch *e, bjob *j, uint64_t now);
+static bool settle_debt(gz_watch *e);
+
+/* Every server answered the last question. With fairness off always true: each was asked, as ever. */
+static bool all_answered_it(const gz_watch *e) {
+  const gz_multi_report *rep = fair(e) ? gz_multi_last_report(e->cfg.chain) : NULL;
+  for (size_t i = 0; rep != NULL && i < rep->server_count; i++)
+    if (rep->answers[i].result == GZ_CHAIN_UNREACHABLE) return false;
+  return true;
+}
+
+/* The outpoint was asked about: of every server (`all`), or of the quick ones. One that rested was left out, and rests no
+ * longer than GZ_MULTI_REST_FAILED_MAX_MS: asked again after that, once, so that no server is passed over twice by
+ * chance, and one that rests all the time does not double the work for ever. */
+static void next_looks(gz_watch *e, watch *w, bool all) {
+  uint64_t now = now_ms(e);
+  const gz_multi_report *rep = gz_multi_last_report(e->cfg.chain);
+  if (!fair(e)) return;
+  w->look_soon = !w->look_soon && gz_multi_missed(e->cfg.chain);
+  /* counted from when it was asked: the question may have taken long after the quick ones had answered */
+  w->look_at = w->look_soon ? now + GZ_MULTI_REST_FAILED_MAX_MS : w->asked_at + GZ_CHAINW_LOOK_MS;
+  if (!all) return;
+  w->all_soon = !w->all_soon && rep != NULL && rep->skipped != 0;
+  w->all_at = w->all_soon ? now + GZ_MULTI_REST_FAILED_MAX_MS : w->asked_at + GZ_CHAINW_LOOK_ALL_MS;
+}
+
+/* Asks every server who spends the outpoint, and tells every spender that
+ * verifies, one the servers agree on too (tell_seen leaves out the watch's
+ * own report). */
 static void ask_evidence(gz_watch *e, watch *w) {
   gz_outspend sp;
+  const watch *outer = e->asking;
   memset(&sp, 0, sizeof sp);
   w->asked_at = now_ms(e);
+  e->asking = w;
   (void)gz_multi_outspend_evidence(e->cfg.chain, w->txid, w->vout, &sp);
-  if (!stopped(e)) tell_seen(e, w, GZ_CHAIN_NO_QUORUM, &sp);
+  e->asking = outer;
+  next_looks(e, w, true);
+  if (!stopped(e)) tell_seen(e, w, GZ_CHAIN_NO_QUORUM, &sp, all_answered_it(e));
 }
 
-/* The first watches (GZ_CHAINW_FIRST), each asked at least every
- * GZ_CHAINW_LOOK_MS whatever the worker is in the middle of. It touches
- * neither the header chain nor what a watch has told. */
-static bool looks(const watch *w) {
-  return w->used && w->first && !w->held && !w->failed && w->state != ST_CONFIRMED;
+/* ---- a stop: what is done before every request of a question (fair) ------- */
+
+/* The same, of the quick servers alone. */
+static void ask_aside(gz_watch *e, watch *w) {
+  gz_outspend sp;
+  w->asked_at = now_ms(e);
+  gz_multi_outspend_aside(e->cfg.chain, w->txid, w->vout, &sp);
+  if (stopped(e)) return;
+  bool whole = all_answered_it(e);
+  next_looks(e, w, whole);
+  tell_seen(e, w, GZ_CHAIN_NO_QUORUM, &sp, whole);
 }
 
-static void look(gz_watch *e) {
-  uint64_t now = now_ms(e), next = now + GZ_CHAINW_LOOK_MS;
-  uint32_t slow = 0;
-  bool all = e->look_all;
-  if (!fair(e) || e->looking || now < e->next_look) return;
-  if (all_rest(e)) return; /* the next question that can be asked is preceded by this look again */
-  e->looking = true;
-  e->look_all = false;
+/* An output whose spend can still be news from one server. */
+static bool open_output(const watch *w) {
+  return w->used && w->kind == KIND_OUTPOINT && !w->held && !w->failed && w->state != ST_CONFIRMED;
+}
+
+static bool past(uint64_t now, uint64_t since, uint64_t ms) { return since == 0 || now >= since + ms; }
+
+/* The first watches (GZ_CHAINW_FIRST), each asked of the quick servers at
+ * least every GZ_CHAINW_LOOK_MS whatever the worker is in the middle of. It touches neither the header
+ * chain nor what a watch has told. */
+static bool look_one(gz_watch *e) {
+  watch *best = NULL;
+  uint64_t now = now_ms(e);
+  if (gz_multi_quick(e->cfg.chain) == 0) return false;
   for (size_t i = 0; i < e->cfg.max_watches; i++) {
     watch *w = &e->w[i];
-    if (!looks(w)) continue;
-    if (all || w->asked_at == 0 || now_ms(e) - w->asked_at >= GZ_CHAINW_LOOK_MS) {
-      ask_evidence(e, w);
-      if (stopped(e)) break;
-      const gz_multi_report *rep = gz_multi_last_report(e->cfg.chain);
-      if (rep != NULL) slow |= rep->slow;
-    }
-    if (w->asked_at + GZ_CHAINW_LOOK_MS < next) next = w->asked_at + GZ_CHAINW_LOOK_MS;
+    if (w->first && open_output(w) && now >= w->look_at && (best == NULL || w->look_at < best->look_at))
+      best = w;
   }
-  /* a server that was slow, and rested, may be the honest one: once more when it is back */
-  if (slow != 0) {
-    uint64_t back = gz_multi_free_at(e->cfg.chain, slow, true);
-    e->look_all = true;
-    if (back < next) next = back;
-  }
-  e->next_look = next;
-  e->looking = false;
+  if (best == NULL) return false;
+  ask_aside(e, best);
+  return true;
 }
 
-static void breathe(gz_watch *e) {
-  if (!fair(e) || stopped(e)) return;
-  e->nested = true;
-  look(e);
-  between(e);
-  run_due(e);
-  e->nested = false;
+/* One broadcast that is due. */
+static bool send_one(gz_watch *e) {
+  uint64_t now = now_ms(e);
+  for (size_t i = 0; i < GZ_CHAINW_MAX_BROADCASTS; i++) {
+    bjob *j = &e->jobs[i];
+    if (!j->used || j->every || now < j->next_at) continue;
+    run_job(e, j, now);
+    return true;
+  }
+  return false;
+}
+
+/* What slow servers wasted is made good to the quick ones: the output asked
+ * longest ago, none twice in the time between two looks at the tip. */
+static bool share_one(gz_watch *e) {
+  watch *best = NULL;
+  uint64_t now = now_ms(e);
+  if (gz_multi_waste_ms(e->cfg.chain) == 0) return false;
+  if (gz_multi_quick(e->cfg.chain) == 0 && gz_multi_quick_at(e->cfg.chain) != UINT64_MAX) return false; /* it rests */
+  for (size_t i = 0; gz_multi_quick(e->cfg.chain) != 0 && i < e->cfg.max_watches; i++) {
+    watch *w = &e->w[i];
+    if (open_output(w) && past(now, w->asked_at, e->cfg.tip_poll_ms) && (best == NULL || w->asked_at < best->asked_at))
+      best = w;
+  }
+  if (best == NULL) {
+    gz_multi_forgive_waste(e->cfg.chain); /* nobody quick, or nothing to ask them */
+    return false;
+  }
+  ask_aside(e, best);
+  return true;
+}
+
+/* A channel output's confirmed spend is told again as a verified one while the servers' tip cannot be read: its answer
+ * is sent again at each new tip, and a server that blocks the tip would keep back a penalty that left the mempool. */
+static uint64_t again_at(const gz_watch *e, const watch *w) {
+  if (!w->used || !w->first || w->failed || w->state != ST_CONFIRMED || e->read_at == 0) return UINT64_MAX;
+  return (w->again_at > e->read_at ? w->again_at : e->read_at) + GZ_CHAINW_ONE_SOURCE_AGAIN_MS;
+}
+
+static void tell_again(gz_watch *e) {
+  uint64_t now = now_ms(e);
+  for (size_t i = 0; i < e->cfg.max_watches; i++) {
+    watch *w = &e->w[i];
+    gz_chainw_event ev;
+    if (now < again_at(e, w)) continue;
+    w->again_at = now;
+    watch_event(w, &ev, GZ_CHAINW_SPEND_ONE_SOURCE);
+    emit(e, &ev);
+  }
+}
+
+/* A stop (gz_multi_set_stop): before every request of a question, and between
+ * two questions. A stop ends: the broadcasts are those that are due, the
+ * share only shrinks but for a quick server that turns slow, which each does
+ * at most once in a stop, and the looks, which go before both, take a small
+ * part of GZ_CHAINW_LOOK_MS. */
+static void serve(void *ctx) {
+  gz_watch *e = ctx;
+  for (;;) {
+    if (stopped(e)) return;
+    between(e);
+    tell_again(e);
+    if (gz_multi_soon(e->cfg.chain)) return;
+    if (!look_one(e) && !send_one(e) && !share_one(e)) return;
+  }
+}
+
+/* A channel output not asked of every server for GZ_CHAINW_LOOK_ALL_MS: a slow
+ * one, never asked aside, may be the honest one. */
+static bool look_all_one(gz_watch *e) {
+  watch *best = NULL;
+  uint64_t now = now_ms(e);
+  for (size_t i = 0; i < e->cfg.max_watches; i++) {
+    watch *w = &e->w[i];
+    if (w->first && open_output(w) && now >= w->all_at && (best == NULL || w->all_at < best->all_at))
+      best = w;
+  }
+  if (best == NULL) return false;
+  ask_evidence(e, best);
+  return true;
+}
+
+/* Before a question of the main work (the tip's headers, a watch): a stop,
+ * then at most one debt, never twice running, and before every
+ * LOOK_ALL_EVERY-th one output of a channel asked of every server. `idle`: no
+ * such question waits, and both go on. */
+static void dues(gz_watch *e, bool idle) {
+  if (!fair(e)) return;
+  gz_multi_stop(e->cfg.chain);
+  if (stopped(e)) return;
+  e->owed_last = (idle || !e->owed_last) && settle_debt(e);
+  if (stopped(e)) return;
+  if (idle || ++e->questions % LOOK_ALL_EVERY == 0) (void)look_all_one(e);
 }
 
 /* The headers could not be read (no quorum, waiting, a disagreement): no depth and no tip can be told, but a spend
  * of a watched output is still asked about, so that a verified spend from one server is never held back by
  * the waiting state (fix round 2, High B); one they agree on is told the same way, since no tip means no report of
- * the watch's own. Watches held back (not before a broadcast) are never asked. False: every server rests, and the
- * next pass goes on from here. */
-static bool evidence_pass(gz_watch *e) {
-  for (e->round++;;) {
+ * the watch's own. Watches held back (not before a broadcast) are never asked. With fairness on it breaks off at
+ * `until`, when the tip is tried again, after one question at least, and goes on from there after the next failure.
+ * False: every server rests. */
+static bool evidence_pass(gz_watch *e, uint64_t until) {
+  bool even = fair(e);
+  if (!even || !e->evidence_left) e->round++;
+  e->evidence_left = true;
+  for (bool any = false;; any = true) {
     watch *w = NULL;
+    dues(e, false);
+    if (stopped(e)) return true;
     for (size_t i = 0; i < e->cfg.max_watches; i++) {
       watch *x = &e->w[i];
       /* a spend the sources agreed confirmed is settled: nothing to ask one source about */
-      if (!x->used || x->held || x->failed || x->kind == KIND_TX || x->state == ST_CONFIRMED || x->asked == e->round)
-        continue;
-      if (w == NULL || x->order < w->order) w = x;
+      if (!open_output(x) || x->asked == e->round) continue;
+      if (w == NULL || (even && x->order < w->order)) w = x;
     }
-    if (w == NULL) return true;
-    (void)turn(e);
-    if (all_rest(e)) return false;
+    if (w == NULL) {
+      e->evidence_left = false;
+      return true;
+    }
+    if (even && any && now_ms(e) >= until) return true;
+    if (even && all_rest(e)) return false;
     asked(e, w);
     ask_evidence(e, w);
     if (stopped(e)) return true;
-    look(e);
-    between(e);
-    run_due(e);
-    if (stopped(e)) return true;
+    if (!even) {
+      between(e);
+      run_due(e);
+      if (stopped(e)) return true;
+    }
   }
 }
 
@@ -1020,7 +1174,7 @@ static gz_chain_result poll_outpoint_1(gz_watch *e, watch *w, bool ask, bool *un
   memset(&sp, 0, sizeof sp);
   gz_chain_result r = gz_chain_outspend(e->cfg.chain, w->txid, w->vout, &sp);
   /* one the servers agree on is the watch's own report, below, once it is settled */
-  if (r != GZ_CHAIN_OK || !sp.spent) tell_seen(e, w, r, &sp);
+  if (r != GZ_CHAIN_OK || !sp.spent) tell_seen(e, w, r, &sp, all_answered_it(e));
   if (r != GZ_CHAIN_OK) return r;
   if (!sp.spent) {
     /* servers that differ about an unconfirmed spend settle nothing, unless
@@ -1040,7 +1194,7 @@ static gz_chain_result poll_outpoint_1(gz_watch *e, watch *w, bool ask, bool *un
     r = check_spender(e, w, &sp);
     if (r != GZ_CHAIN_OK) return r;
   } else {
-    tell_seen(e, w, r, &sp); /* its own report stands: nothing one server said is kept */
+    tell_seen(e, w, r, &sp, true); /* its own report stands: nothing one server said is kept */
   }
   bool had_spender = w->state != ST_NONE;
   bool was_confirmed = w->state == ST_CONFIRMED;
@@ -1085,7 +1239,7 @@ static gz_chain_result poll_outpoint(gz_watch *e, watch *w, bool ask) {
   } else {
     gz_outspend none;
     memset(&none, 0, sizeof none);
-    tell_seen(e, w, r, &none); /* told: nothing one server said is kept */
+    tell_seen(e, w, r, &none, true); /* told: nothing one server said is kept */
   }
   return r;
 }
@@ -1157,15 +1311,19 @@ static void copy_reason(char out[GZ_CHAINW_REASON_MAX], const char *in) {
   out[n] = '\0';
 }
 
+/* A broadcast can be owed. */
+static bool debts_room(const gz_watch *e) { return e->n_owed + (e->paying ? 1u : 0u) < GZ_CHAINW_MAX_OWED; }
+
 /* Every server asked did what it would: what is left is given to the others
- * when they are back (settle_debt), so that a server resting now, which may
- * be the honest one, still gets it. The bytes are taken from the job. */
+ * when they can be asked (settle_debt), so that a server that rests or is slow
+ * now, which may be the honest one, still gets it. The bytes are taken from
+ * the job. */
 static void owe(gz_watch *e, bjob *j, uint32_t servers) {
   size_t i = 0;
   bool first = !j->again;
   while (i < e->n_owed && !hash_eq(e->owed[i].txid, j->txid)) i++;
-  if (i == GZ_CHAINW_MAX_OWED) {
-    /* no room: given now, whoever rests, as without back-offs */
+  if (i == e->n_owed && !debts_room(e)) {
+    /* no room: given now, whoever rests, as with fairness off (not in a stop: run_job) */
     gz_multi_ask_all(e->cfg.chain, true);
     (void)gz_multi_send_left(e->cfg.chain, servers, j->parent, j->parent_len, j->tx, j->len);
     gz_multi_ask_all(e->cfg.chain, false);
@@ -1190,17 +1348,34 @@ static void owe(gz_watch *e, bjob *j, uint32_t servers) {
   j->parent = j->tx = NULL;
 }
 
-/* One debt, to a server that does not rest. False: none can be paid now. */
+/* A broadcast every server is to be asked about, or one debt, to a server that
+ * does not rest. False: none can be given now. */
 static bool settle_debt(gz_watch *e) {
-  uint32_t resting = turn(e);
+  uint64_t now = now_ms(e);
+  for (size_t i = 0; i < GZ_CHAINW_MAX_BROADCASTS; i++) {
+    bjob *j = &e->jobs[i];
+    if (!j->used || !j->every || now < j->next_at) continue;
+    run_job(e, j, now);
+    return true;
+  }
   for (size_t k = 0; k < 2 * e->n_owed; k++) {
     size_t i = (e->at_owed + k) % e->n_owed;
-    debt *d = &e->owed[i];
-    if ((d->servers & ~resting) == 0 || (k < e->n_owed && !d->first)) continue;
-    d->servers = gz_multi_send_left(e->cfg.chain, d->servers, d->parent, d->parent_len, d->tx, d->len);
-    if (stopped(e)) return true;
-    e->at_owed = i + 1;
-    if (d->servers == 0 || ++d->tries >= e->cfg.broadcast_attempts) debt_free(e, i);
+    debt d = e->owed[i];
+    if (gz_multi_free_at(e->cfg.chain, d.servers, false) > now || (k < e->n_owed && !d.first)) continue;
+    /* taken out while it is given: a stop meanwhile may owe the same transaction, or another */
+    e->owed[i] = e->owed[--e->n_owed];
+    e->paying = true;
+    d.servers = gz_multi_send_left(e->cfg.chain, d.servers, d.parent, d.parent_len, d.tx, d.len);
+    e->paying = false;
+    bool twice = false;
+    for (size_t x = 0; x < e->n_owed; x++) twice = twice || hash_eq(e->owed[x].txid, d.txid);
+    if (d.servers == 0 || twice || (!stopped(e) && ++d.tries >= e->cfg.broadcast_attempts)) {
+      free(d.parent);
+      free(d.tx);
+    } else {
+      e->owed[e->n_owed++] = d; /* the last: the others first */
+    }
+    e->at_owed = i;
     return true;
   }
   return false;
@@ -1216,17 +1391,23 @@ static bool sent_before(gz_watch *e, const uint8_t txid[GZ_HASH_LEN]) {
   return false;
 }
 
+/* In a stop only the quick servers are asked, so that a new transaction, a breach answer among them, is not kept waiting
+ * by a slow one; that one is given it right after, before the next question of the main work (`every`, owe). If nobody
+ * is quick a new one goes at once to every server that is not in the middle of a question. */
 static void run_job(gz_watch *e, bjob *j, uint64_t now) {
   gz_chainw_event ev;
   gz_chainw_broadcast_info *b = &ev.broadcast;
   gz_chain_result r;
   event_init(&ev, GZ_CHAINW_BROADCAST);
   memcpy(ev.txid, j->txid, GZ_HASH_LEN);
-  /* A new transaction, a breach answer among them, goes to a slow server at once too: it may be the honest one. The
-   * same sent again (at every tip, until it is buried) leaves that server its rest. */
   if (fair(e) && !j->known) j->again = sent_before(e, j->txid);
   j->known = true;
-  gz_multi_ask_slow(e->cfg.chain, !j->again);
+  bool in_stop = fair(e) && !j->every, quick = in_stop && gz_multi_quick(e->cfg.chain) != 0;
+  if (in_stop && !quick && j->again) {
+    j->every = true;
+    return;
+  }
+  gz_multi_ask_quick(e->cfg.chain, quick);
   b->id = j->id;
   if (j->parent == NULL) {
     gz_broadcast_result br;
@@ -1252,8 +1433,18 @@ static void run_job(gz_watch *e, bjob *j, uint64_t now) {
     copy_reason(b->parent_reason, pr.parent.reason);
     copy_reason(b->child_reason, pr.child.reason);
   }
-  gz_multi_ask_slow(e->cfg.chain, false);
+  gz_multi_ask_quick(e->cfg.chain, false);
   if (stopped(e)) return; /* cut short: it is tried again, and told then */
+  if (in_stop) {
+    bool taken = b->outcome == GZ_CHAINW_ACCEPTED || b->outcome == GZ_CHAINW_ALREADY_KNOWN, room = debts_room(e);
+    const gz_multi_report *said = gz_multi_last_report(e->cfg.chain);
+    if (said != NULL && said->skipped != 0 && (!taken || !room)) {
+      /* not taken by those asked, and a slow server was not: nothing is told before it was. Or no room to owe it. */
+      j->every = true;
+      j->next_at = now_ms(e);
+      return;
+    }
+  }
   b->detail = r;
   j->attempts++;
   b->attempts = j->attempts;
@@ -1274,7 +1465,6 @@ static void run_job(gz_watch *e, bjob *j, uint64_t now) {
       /* Nobody was asked, or only a throttle met; or it was refused and a resting server has not been asked:
        * nothing is told yet, and it is tried again when a server is back. The refusal counts as an attempt. */
       if (b->outcome == GZ_CHAINW_UNREACHABLE) j->attempts--;
-      (void)turn(e);
       j->next_at = gz_multi_free_at(e->cfg.chain, unreached, false);
       if (j->next_at <= now_ms(e)) j->next_at = now_ms(e) + 1;
       return;
@@ -1339,19 +1529,13 @@ static void between(gz_watch *e) {
   if (e->cfg.between != NULL) e->cfg.between(e->cfg.between_ctx);
 }
 
-/* Broadcasts that are due, at any point of a pass: they wait for nothing. */
+/* Broadcasts that are due, at any point of a pass: they wait for nothing. (With fairness on: send_one.) */
 static void run_due(gz_watch *e) {
   for (size_t i = 0; i < GZ_CHAINW_MAX_BROADCASTS; i++) {
     if (stopped(e)) return;
     uint64_t now = now_ms(e);
-    if (e->jobs[i].used && now >= e->jobs[i].next_at) {
-      (void)turn(e);
-      run_job(e, &e->jobs[i], now);
-      look(e);
-    }
+    if (e->jobs[i].used && now >= e->jobs[i].next_at) run_job(e, &e->jobs[i], now);
   }
-  /* a debt and the pass's own questions take turns at a server that rests a lot */
-  if (e->n_owed > 0 && !e->nested && !e->owed_last && !stopped(e)) e->owed_last = settle_debt(e);
 }
 
 /* What a pass has come to. */
@@ -1364,8 +1548,12 @@ typedef struct pass {
 static gz_chain_result visit(gz_watch *e, watch *w, bool ask, pass *p) {
   bool was_fresh = w->fresh;
   e->link_waits = false;
+  e->asking = w;
+  if (ask) w->asked_at = now_ms(e);
   gz_chain_result r = w->kind == KIND_TX ? poll_tx(e, w, ask) : poll_outpoint(e, w, ask);
+  e->asking = NULL;
   if (stopped(e)) return GZ_CHAIN_OK;
+  if (ask) next_looks(e, w, true);
   if (ask) p->asked = true;
   if (r == R_TOO_DEEP && !e->cfg.report_synced) r = GZ_CHAIN_TOO_LARGE;   /* as ever */
   if (r == R_TOO_DEEP) {
@@ -1444,10 +1632,11 @@ static gz_chain_result visit(gz_watch *e, watch *w, bool ask, pass *p) {
   return r;
 }
 
-/* ---- a pass over servers with a back-off each ----------------------------- */
+/* ---- a pass with fairness on --------------------------------------------- */
 
-/* The watch asked longest ago that this round has not asked yet. `settle`:
- * only one that wants its answer and was not tried yet with every server. */
+/* The next watch of this round: a channel's output before any other, then the
+ * one asked longest ago. `settle`: only one that wants its answer and was not
+ * tried yet with every server. */
 static watch *next_of(gz_watch *e, bool settle) {
   watch *best = NULL;
   for (size_t i = 0; i < e->cfg.max_watches; i++) {
@@ -1455,63 +1644,60 @@ static watch *next_of(gz_watch *e, bool settle) {
     if (settle ? !wants(w) || w->tried == e->round
                : !w->used || w->held || w->failed || w->asked == e->round || (w->state == ST_CONFIRMED && !wants(w)))
       continue;
-    if (best == NULL || w->order < best->order) best = w;
+    if (best == NULL || (w->first != best->first ? w->first : w->order < best->order)) best = w;
   }
   return best;
 }
 
 /*
- * Two kinds of question share the time. While no server rests, a watch that
- * still wants its answer is asked, and settled if the servers agree. While
- * one rests, the others are asked about every watch in turn, for what they
- * can show alone (tell_seen): so one server never holds up what another has
- * to say. A round has asked about every watch once. Rounds go on at the same
- * tip while a server that rested leaves answers missing and answers do come;
- * a new tip is looked for when the pass is over, as ever, so that TIP_SYNCED
- * means what it did: every watch has had its answer for the tip last told.
+ * Every watch that still wants its answer for this tip is asked, once a round,
+ * of every server that does not rest after a failure. While one rests, the
+ * watches not asked yet in this round go to the others, for what they can show
+ * alone (tell_seen); those left without their answer are asked again in the
+ * next round. Rounds go on at the same tip while answers do come, ROUNDS_MAX
+ * at most; a new tip is looked for when the pass is over, as ever, so that
+ * TIP_SYNCED means what it did: every watch has had its answer for the tip
+ * last told.
  */
 static void fair_pass(gz_watch *e, pass *p) {
   bool missed = false, settled = false;
-  e->in_pass = false;
+  if (!e->in_pass) e->rounds = 0;
+  e->in_pass = e->evidence_left = false;
   e->round++;
+  e->rounds++;
   for (;;) {
-    uint32_t resting = turn(e);
     bool left = false;
-    if (all_rest(e)) {
-      p->ended_early = true;
-      e->in_pass = settled;
-      return;
-    }
+    dues(e, false);
+    if (stopped(e)) return;
     for (size_t i = 0; i < e->cfg.max_watches && !left; i++) left = wants(&e->w[i]);
     if (!left) {
       p->worst = GZ_CHAIN_OK;
       return;
     }
-    watch *w = resting == 0 ? next_of(e, true) : NULL;
+    if (all_rest(e)) {
+      p->ended_early = true;
+      e->in_pass = settled && e->rounds < ROUNDS_MAX;
+      return;
+    }
+    bool one_rests = gz_multi_free_at(e->cfg.chain, UINT32_MAX, true) > now_ms(e);
+    watch *w = one_rests ? NULL : next_of(e, true);
     if (w == NULL) w = next_of(e, false);
     if (w == NULL) {
-      if (!missed || !settled) return;
+      if (!missed || !settled || e->rounds >= ROUNDS_MAX) return;
       missed = settled = false;
       p->worst = GZ_CHAIN_OK;
       e->round++;
+      e->rounds++;
       continue;
     }
-    if (resting == 0) e->owed_last = false;
     asked(e, w);
-    if (resting == 0) w->tried = e->round;
+    if (!one_rests) w->tried = e->round;
     bool ask = w->fresh || w->recheck || w->state != ST_CONFIRMED;
-    if (ask && resting == 0) w->asked_at = now_ms(e);
     bool wanted = wants(w);
     gz_chain_result r = visit(e, w, ask, p);
     if (stopped(e)) return;
     if (wanted && !wants(w)) settled = true;
     if (ends_pass(r)) missed = true;
-    look(e);
-    if (ask) {
-      between(e);
-      run_due(e);
-      if (stopped(e)) return;
-    }
   }
 }
 
@@ -1530,10 +1716,114 @@ static bool idle(const gz_watch *e) {
   return true;
 }
 
+static void emit_tip_synced(gz_watch *e) {
+  gz_chainw_event ev;
+  event_init(&ev, GZ_CHAINW_TIP_SYNCED);
+  ev.height = top_height(e);
+  memcpy(ev.block_hash, hash_at(e, ev.height), GZ_HASH_LEN);
+  e->tip_synced_told = true;
+  emit(e, &ev);
+}
+
+/* The end of a pass, or of a look at the tip that failed: when the next is due, and what the servers are worth. */
+static gz_chain_result end_step(gz_watch *e, const pass *p) {
+  /* waits are counted from the end of the pass, which can be long */
+  uint64_t end = now_ms(e);
+  if (p->worst != GZ_CHAIN_OK) {
+    /* lag clears by itself: ask again at the first wait, without growing it */
+    uint64_t wait = p->worst == GZ_CHAIN_LAG ? e->cfg.retry_ms : retry_wait(e);
+    if (p->worst != GZ_CHAIN_LAG) e->failures++;
+    e->hold_until = end + wait;
+    if (e->next_sync > e->hold_until || !p->synced) e->next_sync = e->hold_until;
+  } else {
+    e->failures = 0;
+    if (p->later || p->retry_soon) {
+      e->hold_until = end + SETTLE_MS;
+      if (e->next_sync > e->hold_until) e->next_sync = e->hold_until;
+    }
+  }
+  tell_sources(e, p->worst);
+  return p->worst;
+}
+
+/* The tip was read: the headers no longer needed are dropped. */
+static void tip_read(gz_watch *e, uint64_t now) {
+  e->next_sync = e->catching_up ? now : now + e->cfg.tip_poll_ms;
+  if (!needs_low(e)) trim(e, e->cfg.header_window);
+}
+
+/* A step with fairness on. Its questions, but for what is done in a stop, are
+ * asked in one line: the tip when it is due, then a pass, or evidence if there
+ * is no tip to be had. Nothing here waits for a slow server; the tip alone
+ * waits for one that rests after a failure, once, and no longer than such a
+ * rest can be. */
+static gz_chain_result fair_step(gz_watch *e) {
+  pass p;
+  memset(&p, 0, sizeof p);
+  p.worst = GZ_CHAIN_OK;
+  bool held = now_ms(e) < e->hold_until;
+  if (!e->tip_by && (held || idle(e))) dues(e, true);
+  else gz_multi_stop(e->cfg.chain);
+  if (stopped(e)) return GZ_CHAIN_OK;
+  uint64_t now = now_ms(e);
+  if (now < e->hold_until) return e->sources;
+
+  if (e->hn == 0 || (now >= e->next_sync && !e->in_pass)) {
+    uint64_t back = gz_multi_free_at(e->cfg.chain, UINT32_MAX, true);
+    if (e->tip_by == 0) e->tip_by = now + GZ_MULTI_REST_FAILED_MAX_MS;
+    if (back > now && now < e->tip_by) {
+      e->hold_until = back < e->tip_by ? back : e->tip_by;
+      return e->sources;
+    }
+    e->tip_by = 0;
+    uint32_t kept = e->kept;
+    gz_chain_result r = sync_headers(e);
+    if (e->kept > kept) e->failures = 0; /* cut short, but it read on: the next is not put off longer */
+    if (stopped(e)) return GZ_CHAIN_OK;
+    p.asked = true;
+    if (r != GZ_CHAIN_OK) {
+      p.worst = r;
+      if (r == GZ_CHAIN_WRONG_NETWORK) return end_step(e, &p);
+      uint64_t retry = now_ms(e) + (r == GZ_CHAIN_LAG ? e->cfg.retry_ms : retry_wait(e));
+      (void)end_step(e, &p); /* the wait for the next look at the tip begins now, not after what follows */
+      if (!evidence_pass(e, retry) && !stopped(e)) {
+        uint64_t first = gz_multi_free_at(e->cfg.chain, UINT32_MAX, false);
+        if (e->hold_until < first) e->hold_until = e->next_sync = first;
+      }
+      return stopped(e) ? GZ_CHAIN_OK : r;
+    }
+    p.synced = true;
+    e->read_at = now_ms(e);
+    tip_read(e, now);
+    for (size_t i = 0; i < e->cfg.max_watches; i++) {
+      e->w[i].due = true;
+      e->w[i].put_off = false;
+    }
+  }
+  if (e->tell_tip) emit_tip(e);
+  bool was_descending = e->descending;
+  e->descending = false;
+  e->link_left = e->cfg.link_step;
+  fair_pass(e, &p);
+  if (stopped(e)) return GZ_CHAIN_OK;
+  if (p.ended_early && was_descending) e->descending = true;
+  if (e->cfg.report_synced && all_answered(e) && p.worst == GZ_CHAIN_OK && !p.ended_early && !e->tip_synced_told &&
+      !e->tell_tip)
+    emit_tip_synced(e);
+  if (p.ended_early) {
+    /* every server rests: the pass goes on where it was as soon as one is back */
+    e->hold_until = gz_multi_free_at(e->cfg.chain, UINT32_MAX, false);
+    if (!e->in_pass && e->next_sync > e->hold_until) e->next_sync = e->hold_until;
+    if (p.worst == GZ_CHAIN_OK || e->in_pass) return e->sources;
+    tell_sources(e, p.worst);
+    return p.worst;
+  }
+  return p.asked ? end_step(e, &p) : e->sources;
+}
+
 gz_chain_result gz_watch_step(gz_watch *e) {
   uint64_t now = now_ms(e);
   pass p;
-  bool cut = false, evens = fair(e);
   memset(&p, 0, sizeof p);
   p.worst = GZ_CHAIN_OK;
 
@@ -1546,40 +1836,21 @@ gz_chain_result gz_watch_step(gz_watch *e) {
       w->due = true;
     }
   }
+  if (fair(e)) return fair_step(e);
 
   /* broadcasts first, and again after every chain call below */
-  if (idle(e)) e->owed_last = false;
   run_due(e);
-  if (stopped(e)) return GZ_CHAIN_OK;
-  (void)turn(e);
-  look(e);
   if (stopped(e)) return GZ_CHAIN_OK;
 
   if (now < e->hold_until) return e->sources;
 
-  if (e->hn == 0 || (now >= e->next_sync && !e->in_pass)) {
-    /* the tip needs every server: a resting one is waited for here, where nothing else waits (at most
-     * GZ_MULTI_REST_SLOW_MAX_MS) */
-    (void)turn(e);
-    uint64_t back = evens ? gz_multi_free_at(e->cfg.chain, UINT32_MAX, true) : 0;
-    if (back > now_ms(e)) {
-      e->hold_until = back;
-      return e->sources;
-    }
-    e->owed_last = false;
-    uint32_t kept = e->kept;
+  if (e->hn == 0 || now >= e->next_sync) {
     gz_chain_result r = sync_headers(e);
-    if (e->kept > kept) e->failures = 0; /* cut short, but it read on: the next is not put off longer */
     if (stopped(e)) return GZ_CHAIN_OK;
     p.asked = true;
     if (r == GZ_CHAIN_OK) {
       p.synced = true;
-      e->next_sync = e->catching_up ? now : now + e->cfg.tip_poll_ms;
-      if (!needs_low(e)) trim(e, e->cfg.header_window);
-      for (size_t i = 0; i < e->cfg.max_watches; i++) {
-        e->w[i].due = true;
-        e->w[i].put_off = false;
-      }
+      tip_read(e, now);
     } else {
       p.worst = r;
     }
@@ -1587,7 +1858,7 @@ gz_chain_result gz_watch_step(gz_watch *e) {
     run_due(e);
     if (stopped(e)) return GZ_CHAIN_OK;
     if (p.worst != GZ_CHAIN_OK && p.worst != GZ_CHAIN_WRONG_NETWORK) {
-      cut = !evidence_pass(e);
+      (void)evidence_pass(e, 0);
       if (stopped(e)) return GZ_CHAIN_OK;
     }
   }
@@ -1598,12 +1869,7 @@ gz_chain_result gz_watch_step(gz_watch *e) {
     e->descending = false;
     e->next_watch = 0;
     e->link_left = e->cfg.link_step;
-    if (evens) {
-      fair_pass(e, &p);
-      if (stopped(e)) return GZ_CHAIN_OK;
-      cut = p.ended_early;
-    }
-    for (size_t k = 0; !evens && k < e->cfg.max_watches && !p.ended_early; k++) {
+    for (size_t k = 0; k < e->cfg.max_watches && !p.ended_early; k++) {
       size_t i = (start + k) % e->cfg.max_watches;
       watch *w = &e->w[i];
       if (!w->used || w->held || w->failed) continue;
@@ -1628,45 +1894,37 @@ gz_chain_result gz_watch_step(gz_watch *e) {
       }
     }
     if (p.ended_early && was_descending) e->descending = true;
-    if (e->cfg.report_synced && (evens ? all_answered(e) : p.synced && !p.later) && p.worst == GZ_CHAIN_OK &&
-        !p.ended_early && !e->tip_synced_told && !e->tell_tip) {
-      /* every watch held has had its answer for this tip, told above, but
-       * those told failed or pending */
-      gz_chainw_event ev;
-      event_init(&ev, GZ_CHAINW_TIP_SYNCED);
-      ev.height = top_height(e);
-      memcpy(ev.block_hash, hash_at(e, ev.height), GZ_HASH_LEN);
-      e->tip_synced_told = true;
-      emit(e, &ev);
+    /* every watch held has had its answer for this tip, told above, but
+     * those told failed or pending */
+    if (e->cfg.report_synced && p.synced && !p.later && p.worst == GZ_CHAIN_OK && !p.ended_early &&
+        !e->tip_synced_told && !e->tell_tip)
+      emit_tip_synced(e);
+  }
+  return p.asked ? end_step(e, &p) : e->sources;
+}
+
+static uint64_t least(uint64_t a, uint64_t b) { return a < b ? a : b; }
+
+/* fair: when the first of what a step does besides its main work is due (serve, dues); UINT64_MAX: nothing is. */
+static uint64_t dues_at(const gz_watch *e) {
+  uint64_t at = UINT64_MAX, quick = gz_multi_quick_at(e->cfg.chain);
+  uint64_t some = gz_multi_free_at(e->cfg.chain, UINT32_MAX, false);
+  for (size_t i = 0; i < e->cfg.max_watches; i++) {
+    const watch *w = &e->w[i];
+    at = least(at, again_at(e, w));
+    if (!w->first || !open_output(w)) continue;
+    if (quick != UINT64_MAX) {
+      at = least(at, w->look_at > quick ? w->look_at : quick);
+    }
+    if (e->tip_by == 0) {
+      at = least(at, w->all_at > some ? w->all_at : some);
     }
   }
-  if (cut) {
-    /* every server rests: the pass goes on where it was as soon as one is back */
-    e->hold_until = gz_multi_free_at(e->cfg.chain, UINT32_MAX, false);
-    if (e->hold_until <= now_ms(e)) e->hold_until = now_ms(e) + 1;
-    if (!e->in_pass && e->next_sync > e->hold_until) e->next_sync = e->hold_until;
-    if (p.worst == GZ_CHAIN_OK || e->in_pass) return e->sources;
-    tell_sources(e, p.worst);
-    return p.worst;
-  }
-  if (!p.asked) return e->sources;
-  /* waits are counted from the end of the pass, which can be long */
-  uint64_t end = now_ms(e);
-  if (p.worst != GZ_CHAIN_OK) {
-    /* lag clears by itself: ask again at the first wait, without growing it */
-    uint64_t wait = p.worst == GZ_CHAIN_LAG ? e->cfg.retry_ms : retry_wait(e);
-    if (p.worst != GZ_CHAIN_LAG) e->failures++;
-    e->hold_until = end + wait;
-    if (e->next_sync > e->hold_until || !p.synced) e->next_sync = e->hold_until;
-  } else {
-    e->failures = 0;
-    if (p.later || p.retry_soon) {
-      e->hold_until = end + SETTLE_MS;
-      if (e->next_sync > e->hold_until) e->next_sync = e->hold_until;
-    }
-  }
-  tell_sources(e, p.worst);
-  return p.worst;
+  for (size_t i = 0; i < GZ_CHAINW_MAX_BROADCASTS; i++)
+    if (e->jobs[i].used && (!e->jobs[i].every || e->tip_by == 0)) at = least(at, e->jobs[i].next_at);
+  for (size_t i = 0; e->tip_by == 0 && i < e->n_owed; i++)
+    at = least(at, gz_multi_free_at(e->cfg.chain, e->owed[i].servers, false));
+  return at;
 }
 
 uint32_t gz_watch_wait_ms(gz_watch *e) {
@@ -1685,21 +1943,11 @@ uint32_t gz_watch_wait_ms(gz_watch *e) {
   if (e->in_pass) work = true;
   if (work) at = 0;
   if (at < e->hold_until) at = e->hold_until;
-  for (size_t i = 0; i < GZ_CHAINW_MAX_BROADCASTS; i++) {
-    if (e->jobs[i].used && e->jobs[i].next_at < at) at = e->jobs[i].next_at;
-  }
   if (fair(e)) {
-    /* a look, or a debt, that is due; not before a server can be asked */
-    uint64_t due = UINT64_MAX;
-    for (size_t i = 0; i < e->cfg.max_watches; i++)
-      if (looks(&e->w[i])) due = e->next_look;
-    for (size_t i = 0; i < e->n_owed && (!e->owed_last || idle(e)); i++) {
-      uint64_t free_at = gz_multi_free_at(e->cfg.chain, e->owed[i].servers, false);
-      if (free_at < due) due = free_at;
-    }
-    (void)turn(e);
-    if (due < gz_multi_free_at(e->cfg.chain, UINT32_MAX, false)) due = gz_multi_free_at(e->cfg.chain, UINT32_MAX, false);
-    if (due < at) at = due;
+    at = least(at, dues_at(e));
+  } else {
+    for (size_t i = 0; i < GZ_CHAINW_MAX_BROADCASTS; i++)
+      if (e->jobs[i].used) at = least(at, e->jobs[i].next_at);
   }
   if (at <= now) return 0;
   return at - now > WAIT_MAX_MS ? WAIT_MAX_MS : (uint32_t)(at - now);

@@ -262,12 +262,18 @@ typedef struct gz_chainw gz_chainw;
  * broadcast it (docs/notes/chain-port.md section 9). */
 #define GZ_CHAINW_NOT_BEFORE 1u
 /* A watch that must never wait for a whole pass (a channel's own output, whose
- * spend may be a breach): over servers with a back-off each (gz_multi_set_fair)
- * it is asked first after every new tip, and again whenever
- * GZ_CHAINW_LOOK_MS have passed, in the middle of a pass and between passes.
+ * spend may be a breach). Over several servers, none of which holds up another
+ * (gz_multi_set_fair), it is asked first after every new tip; the quick
+ * servers are asked about it whenever GZ_CHAINW_LOOK_MS have passed, in the
+ * middle of a question to a slow one, of a pass and between passes; and every
+ * server, the slow ones too, whenever GZ_CHAINW_LOOK_ALL_MS have, between two
+ * questions. While the servers' tip cannot be read for
+ * GZ_CHAINW_ONE_SOURCE_AGAIN_MS, its confirmed spend is told again that often
+ * as GZ_CHAINW_SPEND_ONE_SOURCE, so that its answer is sent again.
  * Setting the watch again without the flag does not take it away. */
 #define GZ_CHAINW_FIRST 2u
 #define GZ_CHAINW_LOOK_MS 300000u
+#define GZ_CHAINW_LOOK_ALL_MS 600000u
 /* Broadcasts told final that a server not asked, or not reached, has still to
  * be given: at most this many; past it one is given to every server at once. */
 #define GZ_CHAINW_MAX_OWED 256

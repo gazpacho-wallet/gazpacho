@@ -301,10 +301,9 @@ typedef struct gz_multi_report {
    * it. */
   size_t n_seen;
   size_t seen_server[GZ_OUTSPEND_SEEN_MAX];
-  /* The servers not asked in this call because they rest (gz_multi_set_fair),
+  /* The servers not asked in this call (gz_multi_set_fair),
    * one bit each; each one's result is GZ_CHAIN_UNREACHABLE. */
   uint32_t skipped;
-  uint32_t slow; /* of those, the ones that rest because they were slow */
 } gz_multi_report;
 
 /*
@@ -344,41 +343,67 @@ size_t gz_multi_operator_count(const gz_chain *multi);
  *
  *  - a server is asked once a question; its retries and its throttle are
  *    never waited out inside a question;
- *  - each server has its own back-off, set when a TURN ends (gz_multi_turn).
- *    One that could not be reached in the turn rests GZ_MULTI_REST_FIRST_MS,
- *    twice as long after each further failure, and half as long as it took
- *    if that is more, to GZ_MULTI_REST_FAILED_MAX_MS.
- *    One that answered but took more than GZ_MULTI_SLOW_MS a question (its
- *    own pace not counted) rests half as long as it took in all, to
- *    GZ_MULTI_REST_SLOW_MAX_MS: so it uses at most two thirds of the time;
- *  - a resting server is not asked. The call goes on with the others, and
- *    the QUORUM IS NOT LOWERED: with two operators, one of them resting, the
- *    answer is GZ_CHAIN_NO_QUORUM. A server resting after a failure counts as
- *    absent, as it was when it was last asked (at most 30 s before); one
- *    resting because it was slow is there and is never absent: neither
- *    `accepted` nor `alone` lets another stand for it, and with three
- *    servers the other two settle nothing until it was asked.
+ *  - one that could not be reached rests GZ_MULTI_REST_FIRST_MS, twice as
+ *    long after each further failure, and half as long as it took if that is
+ *    more, to GZ_MULTI_REST_FAILED_MAX_MS. It is not asked meanwhile. The
+ *    call goes on with the others, and the QUORUM IS NOT LOWERED: it counts
+ *    as absent, as it was when it was last asked. This is the only rest: a
+ *    SLOW server is asked every question, as with fairness off, so nothing
+ *    is ever settled without it and nobody waits for it to come back;
+ *  - before EVERY request of a question the caller's `stop` is called
+ *    (gz_multi_set_stop): it does there what else is due, over the other
+ *    servers (gz_multi_outspend_aside, broadcasts). So nothing waits longer
+ *    than one request of a slow server;
+ *  - one question may take one server GZ_MULTI_QUESTION_MS over all its
+ *    requests (its pace and the stops not counted). Then it counts as not
+ *    reached, as after a time-out. That is long enough for the longest
+ *    question a server can need at 15 s a reply; what it had checked and
+ *    cannot change is kept for the next question (gz_chain_turns);
+ *  - a question that takes a server longer than GZ_MULTI_SLOW_MS is WASTE,
+ *    all of it. The caller gives the quick servers half as long.
  */
 #define GZ_MULTI_REST_FIRST_MS 2000u
 #define GZ_MULTI_REST_FAILED_MAX_MS 30000u
 #define GZ_MULTI_SLOW_MS 3000u
-#define GZ_MULTI_REST_SLOW_MAX_MS 300000u
+#define GZ_MULTI_QUESTION_MS 300000u
+#define GZ_MULTI_ASIDE_MS 10000u
 void gz_multi_set_fair(const gz_chain *multi, bool on);
 bool gz_multi_is_fair(const gz_chain *multi);
-/* Ends a turn and starts the next. The servers that rest through it, one bit
- * each: one whose rest ends in the middle of a turn waits for the next, so
- * that a question begun without it stays without it. 0 if fairness
- * is off or `multi` is not a comparing backend. */
-uint32_t gz_multi_turn(const gz_chain *multi);
-/* Forgets what the turn so far says of each server: its caller cut a question
- * short (an interrupt), which is no server's failure. Rests already set
- * stand. */
-void gz_multi_forget_turn(const gz_chain *multi);
+/* `stop` is called before every request while fairness is on, never from
+ * within itself; it may ask questions aside and broadcast, nothing else.
+ * `cut` (or NULL) says that the caller is cutting its questions short (an
+ * interrupt): what they then meet is no server's failure. */
+void gz_multi_set_stop(const gz_chain *multi, void (*stop)(void *ctx), bool (*cut)(void *ctx), void *ctx);
+/* Makes such a stop now, between two questions. */
+void gz_multi_stop(const gz_chain *multi);
+/* The quick servers, one bit each: each took at most GZ_MULTI_SLOW_MS for
+ * every request of its last question, does not rest, and is not in the middle
+ * of a question. */
+uint32_t gz_multi_quick(const gz_chain *multi);
+/* In a stop: the server in the middle of a question has taken no longer than
+ * GZ_MULTI_SLOW_MS so far. It may be a quick one and cannot be asked aside
+ * now, and its question ends soon or is slow from then on: what is due waits
+ * for the next stop, so that no server is passed over again and again. */
+bool gz_multi_soon(const gz_chain *multi);
+/* A quick server rested, and was left out of the last question. */
+bool gz_multi_missed(const gz_chain *multi);
+/* When the first server that only rests will be quick; UINT64_MAX: every one
+ * is slow, and is asked before that can change. */
+uint64_t gz_multi_quick_at(const gz_chain *multi);
+/* The waste not made good yet: twice the time still due to the quick servers. */
+uint64_t gz_multi_waste_ms(const gz_chain *multi);
+void gz_multi_forgive_waste(const gz_chain *multi);
+/* In a stop: who spends the output, asked of the quick servers alone, at most
+ * GZ_MULTI_ASIDE_MS a request. It settles nothing: only `out->seen` is ever
+ * set. A server that takes longer is left, and is not quick before its next
+ * question outside a stop has ended in time. The time it takes makes good
+ * waste. */
+void gz_multi_outspend_aside(const gz_chain *multi, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                             gz_outspend *out);
 /* While on, a resting server is asked all the same: for a lookup made once. */
 void gz_multi_ask_all(const gz_chain *multi, bool on);
-/* The same for a server that rests because it was slow, not one that failed:
- * for a transaction sent for the first time. */
-void gz_multi_ask_slow(const gz_chain *multi, bool on);
+/* While on, only the quick servers are asked: for a broadcast. */
+void gz_multi_ask_quick(const gz_chain *multi, bool on);
 /* When, by the backend's clock, the first of `servers` (all: the last of
  * them) may be asked again. In the past, or 0: now. */
 uint64_t gz_multi_free_at(const gz_chain *multi, uint32_t servers, bool all);

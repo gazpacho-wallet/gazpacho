@@ -336,6 +336,17 @@ typedef struct gz_script_history {
   uint64_t mempool_txs;
 } gz_script_history;
 
+/* How a caller that has other work asks a backend its questions (gz_chain_ops.by_turns). */
+typedef struct gz_chain_turns {
+  /* Called before EVERY request of a question, its first too; one question can be many requests. The caller does what
+   * else is due there; it never asks the same backend anything. False: the question's time is up, nothing more is
+   * sent, and the question ends as one whose server was not reached (GZ_CHAIN_UNREACHABLE). What was checked so far
+   * and cannot change is kept, so that the next question goes on from there. NULL: never called. */
+  bool (*go_on)(void *ctx);
+  void *ctx;
+  uint32_t most_ms; /* the longest one request may take, if less than the backend's own limit; 0: that limit */
+} gz_chain_turns;
+
 typedef struct gz_chain_ops {
   gz_chain_result (*tip)(void *ctx, gz_chain_tip *out);
   gz_chain_result (*block_hash)(void *ctx, uint32_t height, uint8_t out[GZ_HASH_LEN]);
@@ -363,10 +374,10 @@ typedef struct gz_chain_ops {
                                     gz_script_history *out);
   /* Optional (may be NULL): gz_chain_mempool_min. */
   gz_chain_result (*mempool_min)(void *ctx, uint64_t *sat_per_kvb);
-  /* Optional (may be NULL). `on`: each request is tried once and nothing is
-   * waited for but the polite pace, for a caller that keeps a back-off of its
-   * own for this server (gz_multi_set_fair). */
-  void (*one_try)(void *ctx, bool on);
+  /* Optional (may be NULL). `t` not NULL: how the next questions are asked
+   * (gz_chain_turns, copied): each request is tried once and nothing is waited
+   * for but the polite pace. NULL: as ever, with the retries. */
+  void (*by_turns)(void *ctx, const gz_chain_turns *t);
   /* Optional (may be NULL): milliseconds this backend has really waited so
    * far to keep its own pace, never counted as the server's slowness. */
   uint64_t (*paced_ms)(void *ctx);

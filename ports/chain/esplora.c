@@ -651,7 +651,8 @@ typedef struct esplora {
   /* The last POST ended unanswered after it may have reached the server (a
    * time-out or a 5xx): it must not be sent again anywhere. */
   bool last_maybe_acted;
-  bool one_try;         /* gz_chain_ops.one_try */
+  bool one_try;         /* gz_chain_ops.by_turns */
+  gz_chain_turns turns; /* while one_try */
   uint64_t paced_total; /* gz_chain_ops.paced_ms */
 } esplora;
 
@@ -696,6 +697,7 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
   for (uint32_t attempt = 0; attempt < attempts; attempt++) {
     bool waited = throttled;
     throttled = false;
+    if (es->one_try && es->turns.go_on != NULL && !es->turns.go_on(es->turns.ctx)) return GZ_CHAIN_UNREACHABLE;
     if (attempt > 0 && !waited) {
       uint64_t wait = (uint64_t)es->cfg.backoff_ms << (attempt - 1 > 16 ? 16 : attempt - 1);
       if (wait > ES_MAX_BACKOFF_MS) wait = ES_MAX_BACKOFF_MS;
@@ -737,6 +739,7 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
     req.body_len = body_len;
     req.content_type = content_type;
     req.timeout_ms = es->cfg.timeout_ms;
+    if (es->one_try && es->turns.most_ms != 0 && es->turns.most_ms < req.timeout_ms) req.timeout_ms = es->turns.most_ms;
     gz_http_result hr = es->http.request(es->http.ctx, &req, es->buf, cap, &resp);
     if (hr == GZ_HTTP_OK) {
       if (resp.len > cap) return GZ_CHAIN_TOO_LARGE; /* a transport that broke its promise */
@@ -1284,7 +1287,11 @@ static bool es_describe(void *ctx, gz_chain_info *out) {
   return true;
 }
 
-static void es_one_try(void *ctx, bool on) { ((esplora *)ctx)->one_try = on; }
+static void es_by_turns(void *ctx, const gz_chain_turns *t) {
+  esplora *es = ctx;
+  es->one_try = t != NULL;
+  if (t != NULL) es->turns = *t;
+}
 static uint64_t es_paced_ms(void *ctx) { return ((esplora *)ctx)->paced_total; }
 
 static void es_destroy(void *ctx) {
@@ -1309,7 +1316,7 @@ static const gz_chain_ops es_ops = {
     .fee_estimates = es_fee_estimates,
     .mempool_min = es_mempool_min,
     .broadcast_package = es_broadcast_package,
-    .one_try = es_one_try,
+    .by_turns = es_by_turns,
     .paced_ms = es_paced_ms,
     .describe = es_describe,
     .destroy = es_destroy,

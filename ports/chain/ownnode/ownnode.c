@@ -68,6 +68,14 @@ typedef struct memo {
   /* not found: the blocks lo..hi under hi_hash were read */
   uint32_t lo, hi;
   uint8_t hi_hash[GZ_HASH_LEN];
+  bool miss; /* there are such blocks */
+  /* a later search that was cut short: the blocks cut.lo..cut.hi under cut.hi_hash were read, and the next is
+   * cut.lo - 1, whose hash is cut.next (what the block at cut.lo names as its parent); lo 0: none. Never an answer
+   * by itself. */
+  struct walk {
+    uint32_t lo, hi;
+    uint8_t hi_hash[GZ_HASH_LEN], next[GZ_HASH_LEN];
+  } cut;
 } memo;
 enum { MEMO_TX = 1, MEMO_SPEND = 2 };
 
@@ -105,7 +113,8 @@ typedef struct on_backend {
   mp_entry *mp;
   size_t mp_n;
   bool tip_moved; /* this call saw the tip change (settle()) */
-  bool one_try; /* gz_chain_ops.one_try */
+  bool one_try; /* gz_chain_ops.by_turns */
+  gz_chain_turns turns; /* while one_try */
 } on_backend;
 
 static const gz_chain_ops ownnode_ops;
@@ -235,7 +244,9 @@ static gz_chain_result rpc(on_backend *b, const char *method, const char *params
   bool reread = false;
   uint32_t backoff = b->cfg.backoff_ms;
   uint32_t attempts = b->one_try ? 1 : b->cfg.max_attempts;
+  if (b->one_try && b->turns.most_ms != 0 && b->turns.most_ms < timeout_ms) timeout_ms = b->turns.most_ms;
   for (uint32_t attempt = 0; attempt < attempts;) {
+    if (b->one_try && b->turns.go_on != NULL && !b->turns.go_on(b->turns.ctx)) break;
     if (!b->have_auth && !load_auth(b)) {
       set_why(b, GZ_OWNNODE_WHY_CREDENTIAL, "the node's credential could not be read");
       r = GZ_CHAIN_UNREACHABLE;
@@ -674,21 +685,38 @@ static void search_range(on_backend *b, uint32_t from, uint32_t *lo, uint32_t *h
  * child's checked header names as parent, so every block read is on that one
  * chain whatever the node does meanwhile; nothing is asked by height. Stops
  * without reading further on reaching height `stop_h` with hash `stop_hash`
- * (non-NULL): the top of a range already read on this same chain.
+ * (non-NULL): the top of a range already read on this same chain. `cut`
+ * (NULL: none) is a search that was cut short: on reaching its top this one
+ * goes on below what it had read. If the node stops answering, or the call's
+ * time is up, *reached is the lowest block read in one run from the tip
+ * (0: none) and `next` the hash of the one below it.
  */
 static gz_chain_result scan_chain(on_backend *b, int kind, const uint8_t txid[GZ_HASH_LEN],
                                   uint32_t vout, uint32_t lo, const uint8_t *stop_hash,
-                                  uint32_t stop_h, found *f) {
+                                  uint32_t stop_h, const struct walk *cut, found *f, uint32_t *reached,
+                                  uint8_t next[GZ_HASH_LEN]) {
   f->found = false;
+  *reached = 0;
   uint32_t hi = b->info.blocks;
   if (lo > hi) return GZ_CHAIN_OK;
   uint8_t cur[GZ_HASH_LEN];
   memcpy(cur, b->info.best, GZ_HASH_LEN);
   for (uint32_t h = hi;; h--) {
     if (stop_hash != NULL && h == stop_h && memcmp(cur, stop_hash, GZ_HASH_LEN) == 0) break;
+    if (cut != NULL && h == cut->hi && memcmp(cur, cut->hi_hash, GZ_HASH_LEN) == 0) {
+      if (cut->lo <= lo) break; /* it had read all that is asked now */
+      h = cut->lo - 1u;
+      memcpy(cur, cut->next, GZ_HASH_LEN);
+      *reached = cut->lo;
+      cut = NULL;
+    }
     const gz_on_block *blk;
     gz_chain_result r = load_block(b, h, cur, &blk);
-    if (r != GZ_CHAIN_OK) return r;
+    if (r != GZ_CHAIN_OK) {
+      memcpy(next, cur, GZ_HASH_LEN);
+      return r;
+    }
+    *reached = h;
     if (kind == MEMO_TX) {
       long pos = gz_on_block_find(blk, txid);
       if (pos >= 0) {
@@ -791,8 +819,19 @@ static gz_chain_result locate(on_backend *b, int kind, const uint8_t txid[GZ_HAS
     gz_ownnode_why why;
     search_range(b, from, &lo, &hi, &complete, &why);
     /* A miss remembered from lo or lower: the walk stops where it meets it. */
-    bool reuse = m != NULL && !m->found && m->lo <= lo;
-    r = scan_chain(b, kind, txid, vout, lo, reuse ? m->hi_hash : NULL, reuse ? m->hi : 0, f);
+    bool reuse = m != NULL && !m->found && m->miss && m->lo <= lo;
+    uint32_t reached;
+    uint8_t next[GZ_HASH_LEN];
+    r = scan_chain(b, kind, txid, vout, lo, reuse ? m->hi_hash : NULL, reuse ? m->hi : 0,
+                   m != NULL && m->cut.lo != 0 ? &m->cut : NULL, f, &reached, next);
+    if (r == GZ_CHAIN_UNREACHABLE && b->one_try && reached != 0) {
+      /* a long search asked in turns: the next call goes on below the last block read */
+      if (m == NULL) m = memo_new(b, kind, txid, vout);
+      m->cut.lo = reached;
+      m->cut.hi = b->info.blocks;
+      memcpy(m->cut.hi_hash, b->info.best, GZ_HASH_LEN);
+      memcpy(m->cut.next, next, GZ_HASH_LEN);
+    }
     if (r != GZ_CHAIN_OK) return r;
     if (!f->found) {
       if (lo <= hi) {
@@ -800,6 +839,8 @@ static gz_chain_result locate(on_backend *b, int kind, const uint8_t txid[GZ_HAS
          * before under the same hashes */
         if (m == NULL) m = memo_new(b, kind, txid, vout);
         m->found = false;
+        m->miss = true;
+        m->cut.lo = 0;
         m->lo = lo;
         m->hi = hi;
         memcpy(m->hi_hash, b->info.best, GZ_HASH_LEN);
@@ -812,6 +853,8 @@ static gz_chain_result locate(on_backend *b, int kind, const uint8_t txid[GZ_HAS
   }
   if (m == NULL) m = memo_new(b, kind, txid, vout);
   m->found = true;
+  m->miss = false;
+  m->cut.lo = 0;
   m->height = f->height;
   memcpy(m->block, f->block, GZ_HASH_LEN);
   m->pos = f->pos;
@@ -1716,7 +1759,11 @@ static bool op_describe(void *ctx, gz_chain_info *out) {
   return true;
 }
 
-static void op_one_try(void *ctx, bool on) { ((on_backend *)ctx)->one_try = on; }
+static void op_by_turns(void *ctx, const gz_chain_turns *t) {
+  on_backend *b = ctx;
+  b->one_try = t != NULL;
+  if (t != NULL) b->turns = *t;
+}
 
 static void op_destroy(void *ctx) {
   on_backend *b = ctx;
@@ -1747,7 +1794,7 @@ static const gz_chain_ops ownnode_ops = {
     .script_history = op_script_history,
     .mempool_min = op_mempool_min,
     .describe = op_describe,
-    .one_try = op_one_try,
+    .by_turns = op_by_turns,
     .destroy = op_destroy,
 };
 

@@ -199,6 +199,11 @@ static void apply_requests(gz_chainw *w) {
   while (w->req_count > 0) {
     request *r = &w->reqs[w->req_head];
     int rc = GZ_CHAINW_OK;
+    /* the watch the engine is asking about right now stays as it is until its answer has come: it and what was queued
+     * after it wait for that */
+    if ((r->kind == REQ_WATCH_TX || r->kind == REQ_DROP_TX) && gz_watch_asking(w->engine, true, r->txid, 0)) return;
+    if ((r->kind == REQ_WATCH_OUTPOINT || r->kind == REQ_DROP_OUTPOINT) && gz_watch_asking(w->engine, false, r->txid, r->vout))
+      return;
     switch (r->kind) {
       case REQ_WATCH_TX:
         rc = gz_watch_tx(w->engine, r->txid, r->depth, r->flags);
