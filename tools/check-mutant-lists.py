@@ -57,7 +57,8 @@ from the build has that target built by its deep-checks.py preparation, and
 every mutant's file is one the tool compiles; with --build DIR (a configured
 build; the ctest mutant_inputs passes its own), also for the tools that
 rebuild CMake targets (node, tree, api, onion, keys, signer), from the build's
-own record of each target's sources and link line.
+own record of each target's sources and link line, and every program of the
+build such a tool runs is one it builds.
 
 What this cannot see: whether a mutant is really killed. Neither a new
 mutant's named test, nor an existing mutant's test after a code change, is
@@ -502,8 +503,11 @@ def guarded_problems(ml, src, tool, reasons, ids, places):
 #      lock-program), into some target of it. (net and storage compile source lists of their own: not checked.)
 #      A target the tool builds only on some hosts (HOST_TARGETS: test_signer_ctime, where valgrind's headers
 #      are) is required where the build's CMakeCache.txt says this is such a host, and not checked elsewhere.
+#      A tool with a TARGETS list or a targets(BUILD) function is such a tool without being named here.
 #   d. every object library and archive the exit configuration (exit_mutants.cfg) links is a target of the
 #      build.
+#   e. every program of the build such a tool runs (tool_runs) is one of the targets it builds: the api tool ran
+#      test_api_positions and did not build it, so its unmutated tests failed and none of its mutants ran.
 LINK_READ = re.compile(r'"CMakeFiles",\s*"([\w.+-]+)\.dir",\s*"link\.txt"')
 FLAGS_READ = re.compile(r'"CMakeFiles",\s*"([\w.+-]+)\.dir",\s*"flags\.make"')
 TARGET_TOOLS = ("node", "tree", "api", "onion", "keys", "signer")
@@ -603,8 +607,64 @@ def target_compiles(src, idx, target):
     return out
 
 
-def tool_targets(tool, mod):
+def rebuilds_targets(tool, mod):
+    return tool in TARGET_TOOLS or bool(getattr(mod, "TARGETS", None)) or callable(getattr(mod, "targets", None))
+
+
+def labelled_commands(build, label):
+    """The command of every test of a configured build that `ctest -L label` runs (its CTestTestfile.cmake files)."""
+    text = ""
+    for root, _, files in os.walk(build):
+        if "CTestTestfile.cmake" in files:
+            text += open(os.path.join(root, "CTestTestfile.cmake"), encoding="utf-8").read() + "\n"
+    name = r"\((?:\[=*\[)?([\w.+-]+)(?:\]=*\])? "
+    labels = {n: v for n, v in re.findall(r"^set_tests_properties" + name + r'.*?\bLABELS "([^"]*)"', text, re.M)}
+    return [re.findall(r'"([^"]*)"', rest) for n, rest in re.findall(r"^add_test" + name + r"(.*)\)$", text, re.M)
+            if any(re.search(label, one) for one in labels.get(n, "").split(";") if one)]
+
+
+def tool_runs(tool, mod, src, build):
+    """The commands a target-rebuilding tool runs for a mutant, each a list of words, or None when the tool keeps
+    them in no form known here: a ctest label, a tests/checks(SRC, BUILD) or test_runs(BUILD) function, a TESTS
+    list of (name, command), or (signer) the paths it joins to its build."""
+    text = open(mod.__file__, encoding="utf-8").read()
+    label = re.search(r'"ctest",[^\]]*"-L",\s*"([^"]+)"', text)
+    if label:
+        return labelled_commands(build, label.group(1))
+    if tool == "signer":
+        return [[os.path.join(build, *re.findall(r'"([^"]+)"', j))]
+                for j in re.findall(r'os\.path\.join\(build((?:,\s*"[\w.+-]+")+)\)', text)] + \
+            [[os.path.join(build, "signer", t)] for names in re.findall(r"for t in \(([^)]*)\)", text)
+             for t in re.findall(r'"(test_signer\w*)"', names)]
+    for name, args in (("test_runs", (build,)), ("tests", (src, build)), ("checks", (src, build))):
+        if callable(getattr(mod, name, None)):
+            return [cmd for _, cmd in getattr(mod, name)(*args)]
+    if all(isinstance(t, tuple) and len(t) == 2 and isinstance(t[1], list) for t in getattr(mod, "TESTS", [0])):
+        return [cmd for _, cmd in mod.TESTS]
+    return None
+
+
+def run_targets(idx, build, commands):
+    """The targets of the build whose program or archive a word of `commands` names (a path, absolute or from the
+    build), and the programs run from the build that no target of it makes."""
+    out, unknown = set(), set()
+    for cmd in commands:
+        for i, w in enumerate(cmd):
+            path = os.path.normpath(os.path.join(build, w))
+            base = os.path.basename(path)
+            name = base[3:-2] if base.startswith("lib") and base.endswith(".a") else base
+            if name in idx and os.path.realpath(os.path.dirname(os.path.dirname(idx[name]))) == \
+                    os.path.realpath(os.path.dirname(path)):
+                out.add(name)
+            elif i == 0 and "/" in w and path.startswith(os.path.normpath(build) + os.sep):
+                unknown.add(name)
+    return out, unknown
+
+
+def tool_targets(tool, mod, build):
     """The CMake targets a target-rebuilding tool builds and runs."""
+    if callable(getattr(mod, "targets", None)):
+        return list(mod.targets(build))
     if tool == "signer":
         text = open(mod.__file__, encoding="utf-8").read()
         return sorted(set(re.findall(r'"--target",\s*"([\w.+-]+)"', text)))
@@ -712,8 +772,13 @@ def tool_inputs(src, dc, cases, lines, build=None):
             continue
         where_of = entry_lines(src, lst, t["sep"])
         how, elsewhere = "static", []
-        if compiled is None and idx is not None and tool in TARGET_TOOLS:
-            targets = tool_targets(tool, mod)
+        if compiled is None and idx is not None and rebuilds_targets(tool, mod):
+            try:
+                targets, runs = tool_targets(tool, mod, build), tool_runs(tool, mod, src, build)
+            except (SystemExit, Exception) as e:
+                out.append((tool, "-", t["script"], "cannot read the targets it builds or the programs it runs: %s"
+                            % (e.code if isinstance(e, SystemExit) else "%s: %s" % (type(e).__name__, e))))
+                continue
             compiled, missing, elsewhere = set(), [], []
             for tg in targets:
                 host = HOST_TARGETS.get((tool, tg))
@@ -733,6 +798,17 @@ def tool_inputs(src, dc, cases, lines, build=None):
             for tg in missing:
                 out.append((tool, tg, t["script"], "the tool builds and runs %s, which is no target of this "
                             "build" % tg))
+            if runs is None:
+                lines.append("%-14s runs: not checked: no list of the programs it runs is known here" % tool)
+            else:
+                ran, unknown = run_targets(idx, build, runs)
+                for tg in sorted((ran | unknown) - set(targets)):
+                    if (tool, tg) in HOST_TARGETS:
+                        continue   # judged above
+                    out.append((tool, tg, t["script"], "the tool runs %s and does not build it: its unmutated tests "
+                                "fail (or run a stale program) and no mutant is judged" % tg))
+                lines.append("%-14s runs: %d programs of the build, %d of them built by the tool" % (
+                    tool, len(ran | unknown), len((ran | unknown) & set(targets))))
             for tg in elsewhere:
                 lines.append("%-14s %s: not checked here: the tool builds it only where %s (%s is false in this "
                              "build)" % (tool, tg, HOST_TARGETS[(tool, tg)][2], HOST_TARGETS[(tool, tg)][0]))
@@ -744,7 +820,7 @@ def tool_inputs(src, dc, cases, lines, build=None):
             how = "the whole build"
         if compiled is None:
             lines.append("%-14s inputs: %d problems (its mutants' files: %s)" % (
-                tool, len(out) - n0, "need --build" if tool in TARGET_TOOLS + WHOLE_BUILD_TOOLS else
+                tool, len(out) - n0, "need --build" if tool in WHOLE_BUILD_TOOLS or rebuilds_targets(tool, mod) else
                 "not checked: it compiles its own source lists"))
             continue
         unjudged = 0

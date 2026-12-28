@@ -759,7 +759,8 @@ if(Python3_FOUND)
   add_test(NAME signing_sections COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signing_sections.py)
   # Every mutation tool's build inputs on this configured build (tools/check-mutant-lists.py --build): each
   # mutant's C file is compiled into a target its tool builds and runs, or into its scratch build; what a tool
-  # links from a build is built by its deep-checks.py preparation; the exit configuration's targets exist
+  # links from a build is built by its deep-checks.py preparation, and every program it runs is one it builds; the
+  # exit configuration's targets exist
   add_test(NAME mutant_inputs COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-mutant-lists.py
            ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
   # That check's own tests, on throwaway trees and builds; nothing built
