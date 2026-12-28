@@ -1044,7 +1044,7 @@ static void test_stress(test_state *T) {
 
 /* ---- 3. the engine and the guards beside hostile servers --------------------- */
 
-static bool shorter;
+static bool every; /* setting of a scene */
 
 /* What a run with the guards must do, whatever the others are. */
 static void judge(test_state *T, const char *name, const gs_opts *o, const gs_result *r) {
@@ -1106,7 +1106,7 @@ static void test_scenes(test_state *T) {
     for (int v = 0; v < 6; v++) {
       gs_opts o = SCENES[i].o;
       int slow = v % 2;
-      if (shorter && v != (int)(i % 6)) continue;
+      if (!every && v != (int)(i % 6)) continue;
       o.guards = true;
       o.good_ms = slow != 0 ? 14900 : 0;
       o.answers = v / 2 == 1 ? 44 : 1;
@@ -1229,8 +1229,9 @@ static void compare(uint64_t from, uint64_t n, uint64_t hours) {
   free(ans[1]);
 }
 
-/* chain_test_guard                        all of it, with 200 seeds
- * chain_test_guard short                  the rules, the threads and a few scenes, for mutants and valgrind
+/* chain_test_guard                        the rules, the threads, each scene in one of its six settings, 100 seeds
+ * chain_test_guard short                  the same without the seeds, for mutants and valgrind
+ * chain_test_guard all                    the same with each scene in all six and 200 seeds: many minutes
  * chain_test_guard threads                the rules and the threads only, for ThreadSanitizer: in the scenes one
  *                                         thread runs at a time
  * chain_test_guard seeds FROM N           those seeds against the bound
@@ -1247,8 +1248,9 @@ int main(int argc, char **argv) {
     return T->failed != 0;
   }
   bool threads = argc == 2 && strcmp(argv[1], "threads") == 0;
-  shorter = threads || (argc == 2 && strcmp(argv[1], "short") == 0);
-  if (argc != 1 && !shorter) return 2;
+  bool shorter = threads || (argc == 2 && strcmp(argv[1], "short") == 0);
+  every = argc == 2 && strcmp(argv[1], "all") == 0;
+  if (argc != 1 && !shorter && !every) return 2;
   RUN(test_config);
   RUN(test_look_and_tell);
   RUN(test_agreed);
@@ -1273,6 +1275,6 @@ int main(int argc, char **argv) {
     RUN(test_scenes);
     RUN(test_told_again);
   }
-  if (!shorter) test_seeds(T, 1, 200);
+  if (!shorter) test_seeds(T, 1, every ? 200 : 100);
   TEST_MAIN_END("chain_guard");
 }

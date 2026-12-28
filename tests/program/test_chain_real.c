@@ -395,8 +395,9 @@ static void scene(int which)
         uint64_t now = now_ms();
         CHECK(gz_chainw_guard_stats_get(c.w, 0, &st));
         pthread_mutex_lock(&MU);
-        /* the worst moment: right after the honest server's guard was told that all four are unspent */
-        if (!S.spent && st.looks >= CHANNELS && S.last[0]) {
+        /* the worst moment: right after the honest server's guard was told that all four are unspent; early: and after
+         * the penalty of the spend named too soon was refused there twice, the guard's copy and the worker's */
+        if (!S.spent && st.looks >= CHANNELS && S.last[0] && (which != EARLY || S.refused >= 2)) {
             S.spent = 1;
             S.spent_at = now;
         }
@@ -422,6 +423,7 @@ static void scene(int which)
     pthread_mutex_lock(&MU);
     CHECK(S.spent && told && S.answered);
     CHECK(S.answered && S.answered_at - S.spent_at <= BOUND_MS);
+    CHECK(which != EARLY || (S.refused >= 2 && told >= 2));
     CHECK(closed < 3000);
     printf("%s: the breach answered after %.1f s (bound %.0f), told %u times, refused before it was out %d times; the worker and guards ended in %.2f s, the program's chain in %.2f\n",
            NAMES[which], S.answered ? (double)(S.answered_at - S.spent_at) / 1000 : -1.0, (double)BOUND_MS / 1000, told, S.refused,
