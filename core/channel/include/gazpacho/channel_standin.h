@@ -1,18 +1,18 @@
-/* The member's L8 settings for a channel whose factory the channel part does
- * not know yet (channel.md 7.3 L8; exit.md 4.4). Built on tentative owner
- * decisions (2026-12-07); decision C463 (row 264 revised, tentative).
+/* The member's L8 settings for a channel opened over no factory: a test
+ * build's channel (channel.md 7.3 L8; exit.md 4.4). Built on tentative owner
+ * decisions (2026-12-07); decision C463 (row 264 revised, tentative). A
+ * factory's channel takes its own depth and end height (core/node/chanterms.h,
+ * SL2-B9 B9c).
  *
- * Until the opening (SL2-B9) gives the channel its factory, the node knows
- * neither the member's own tree depth nor the factory's end height. Both are
- * then set the safe way:
+ * With no factory the node knows neither the member's own tree depth nor an
+ * end height. Both are then set the safe way:
  *   - the expiry delta for the DEEPEST tree the program accepts
  *     (GZ_NODE_EXIT_MAX_DEPTH, the depth signslot.c's size check refuses
  *     beyond), so it is never shorter than any real tree's;
  *   - no end height: host_stop_credit is GZ_CH_STANDIN_STOP_UNKNOWN, a height
  *     every known tip has reached, so L8 fails back every incoming payment.
- *     Slice 2 balances wait on SL2-B9 for this.
- * TODO(SL2-B9): the real depth (n = the member's leaf depth + 3) and the
- * factory's end height, from the factory, replace both. */
+ *     The channel engine keeps this stop for a factory's channel too until
+ *     B9d (MT-58; docs/notes/d2-open.md 10, S-C). */
 #ifndef GAZPACHO_CHANNEL_STANDIN_H
 #define GAZPACHO_CHANNEL_STANDIN_H
 
