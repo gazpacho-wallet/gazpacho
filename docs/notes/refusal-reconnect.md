@@ -2,7 +2,7 @@
 
 **Design note, draft 2, 2026-12-17; built 2026-12-28, see "As built". SAFE lane (channel engine: signing and the member's checks). Documents only; no product code.** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Under the project rule for designs that touch signatures or money, it is reviewed before code is built on it.
 
-**As built, 2026-12-28 (rule 38, `REFUSE_OPEN`; `channel.md` 7.4, 12.1, D27, D28, CN-D19, CN-D20).** The rule built is smaller than this draft and saves nothing new. What differs:
+**As built, 2026-12-28 (rule 38, `REFUSE_OPEN`; `channel.md` 7.4, 12.1, D28, D29, CN-D19, CN-D20).** The rule built is smaller than this draft and saves nothing new. What differs:
 
 | This draft | Built | Why |
 |---|---|---|

@@ -20,7 +20,7 @@ chr-one-version	core/channel/chan_engine.c	            (n != e->p.held_n || !GZ_
 chr-no-closing-round	core/channel/chan_engine.c	    return closing_round(e);   /* RULE-CH:REFUSE_CLOSING_ROUND */	    return 0;
 chr-offers-on	core/channel/chan_engine.c	    if (closing_round(e)) return GZ_CHE_E_WAIT;	    (void)0;
 chr-rewind-past	core/channel/chan_engine.c	            (GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) || !(u->from == (uint8_t)them(e) && u->refused))) {	            !(u->from == (uint8_t)them(e) && u->refused)) {
-chr-final	core/channel/chan_engine.c	    return committed(u) && !(closing_round(e) && u->o_sig_n >= e->p.held_n);	    return committed(u);
+chr-final	core/channel/chan_engine.c	    return committed(u) && !(closing_round(e) && u->o_sig_n >= e->p.held_n);	    return e && committed(u);
 chr-final-edge	core/channel/chan_engine.c	u->o_sig_n >= e->p.held_n);	u->o_sig_n > e->p.held_n);
 chr-final-forward	core/channel/chan_engine.c	    info->irrevocable = (uint8_t)final(e, a);	    info->irrevocable = (uint8_t)committed(a);
 chr-final-irrevocable	core/channel/chan_engine.c	u->id == id) return final(e, u);	u->id == id) return committed(u);

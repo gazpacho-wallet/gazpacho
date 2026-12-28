@@ -502,6 +502,32 @@ static void test_overtaken(void)
     CHECK(memcmp(S.host.e->p.other_txid, txid, 32) == 0 && settles());
     sim_free(&S);
 }
+
+/* The member's four payments, failed back by the host in the versions after the first: the member sees them gone from both
+ * commitments and pays again, while the host still keeps them (n is not revoked). They hold no slot of the four then. */
+static void test_slot_free(void)
+{
+    uint32_t i;
+    int again = 0;
+    begin();
+    CHECK(play("M.M.M.M.", -1) && gz_che_pending_way(S.host.e, GZ_CH_SIDE_MEMBER) == 4);
+    CHECK(play("Rc", -1));
+    for (i = 0; i < 4; i++) CHECK(sim_call_fail(&S, &S.host, i) == GZ_CHE_OK);
+    for (i = 0; i < 80 && alive(); i++) {
+        if (!again && gz_che_pending_way(S.member.e, GZ_CH_SIDE_MEMBER) == 0) {
+            again = 1;
+            CHECK(gz_che_offer_waits(S.host.e) && add_in(&S.host, GZ_CH_SIDE_MEMBER, 0));
+            CHECK(offer(&S.member, SMALL) == GZ_CHE_OK);
+        }
+        if (S.host.in.head != S.host.in.tail) CHECK(sim_deliver(&S, &S.host) == 0);   /* Kills chr-slot-kept */
+        else if (S.member.in.head != S.member.in.tail) CHECK(sim_deliver(&S, &S.member) == 0);
+        else if (gz_che_pending(S.host.e) && !S.host.e->p.waiting_revoke) CHECK(sim_call_commit(&S, &S.host) == 0);
+        else if (gz_che_pending(S.member.e) && !S.member.e->p.waiting_revoke) CHECK(sim_call_commit(&S, &S.member) == 0);
+        else break;
+    }
+    CHECK(again && settles());
+    sim_free(&S);
+}
 #endif
 
 /* The member's own payment, in the second version of n and not in the first. The first is still good for the member
@@ -534,13 +560,15 @@ static void test_payment_a_version_lacks(void)
         int irr = gz_che_irrevocable(S.host.e, GZ_CH_SIDE_MEMBER, 0);
         int live = S.host.e->p.other_revoked < n;
         gz_che_htlc_t info;
-        if (irr) CHECK(live != ON);   /* the loss with the rule off: forwarded while v1 can be published; Kills chr-final */
-        CHECK(gz_che_htlc(S.host.e, GZ_CH_SIDE_MEMBER, 0, &info) && info.irrevocable == irr);
+        if (irr) CHECK(live != ON);   /* the loss with the rule off: forwarded while v1 can be published;
+                                         * Kills chr-final, chr-final-edge, chr-final-irrevocable */
+        CHECK(gz_che_htlc(S.host.e, GZ_CH_SIDE_MEMBER, 0, &info) && info.irrevocable == irr);   /* Kills chr-final-forward */
         if (irr) break;
         if (live) {
             uint8_t pre[32], h[32];
             secret_of(3, pre, h);
-            CHECK(sim_call_fulfill(&S, &S.host, 0, pre) == GZ_CHE_E_REFUSED && sim_call_fail(&S, &S.host, 0) == GZ_CHE_E_REFUSED);
+            CHECK(sim_call_fulfill(&S, &S.host, 0, pre) == GZ_CHE_E_REFUSED);   /* Kills chr-final-secret */
+            CHECK(sim_call_fail(&S, &S.host, 0) == GZ_CHE_E_REFUSED);           /* Kills chr-final-fail */
         }
         if (S.host.in.head != S.host.in.tail) CHECK(sim_deliver(&S, &S.host) == 0);
         else if (S.member.in.head != S.member.in.tail) CHECK(sim_deliver(&S, &S.member) == 0);
@@ -575,7 +603,8 @@ static void test_payment_a_version_holds(void)
         else break;
     }
     CHECK(!add_in(&S.host, GZ_CH_SIDE_HOST, id));
-    CHECK((S.host.e->p.other_revoked >= n) == ON);   /* the loss with the rule off: failed upstream while v1 pays it */
+    CHECK((S.host.e->p.other_revoked >= n) == ON);   /* the loss with the rule off: failed upstream while v1 pays it;
+                                                         * Kills chr-final-prune */
     if (ON) CHECK(settles());
     sim_free(&S);
 }
@@ -606,6 +635,7 @@ int main(int argc, char **argv)
     test_count();
     test_count_signer_limit();
     test_overtaken();
+    test_slot_free();
     test_member_refusals();
 #endif
     secp256k1_context_destroy(ctx);
