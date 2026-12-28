@@ -835,10 +835,11 @@ static int fd_seat_open(void *ctx, const uint8_t scope[32])
 
 /* The funding engine's question of a funding output (gz_fund_hooks_t.output_closed; safety-rule.md C7): the signing
  * engine's exposure records, which keep every creation that ended funded, not live, over any start. */
+typedef char fd_unknown_match[(int)GZ_SIGN_OUTPUT_UNKNOWN == (int)GZ_FUND_OUTPUT_UNKNOWN ? 1 : -1];
 static int fd_output_closed(void *ctx, const gz_outpoint_t *funding)
 {
     const gz_node_t *c = ctx;
-    return !c->sign_on || gz_sign_output_closed(c->sign, funding->txid, funding->vout);   /* RULE-NODE:OUTPUT_CLOSED */
+    return c->sign_on ? gz_sign_output_closed(c->sign, funding->txid, funding->vout) : 1;   /* RULE-NODE:OUTPUT_CLOSED */
 }
 
 /* funded_not_live (local-api.md 11.4; safety-rule.md section 2, C11): a creation whose own funding is buried but is not
@@ -1023,8 +1024,37 @@ static gz_status_t fd_ops_load(void *e, const gz_record_t *rec, gz_batch_id_t at
     return gz_fund_load(((gz_node_t *)e)->fund, rec, at);
 }
 
+/* At a start, one line a call, *said 1 while there may be more: each creation of this member's that is Live on an
+ * output which funded another of its trees (safety-rule.md C7): that one ended funded, not live, and a version that
+ * then forgot it signed this one. Whoever holds the first tree complete can publish it, and the live factory's
+ * transactions are void. Only said: nothing is ended or stopped here. And one line if exposure records were lost:
+ * a creation buried now stays as it is until they are whole (RULE:CLOSED_LOST_WAITS). */
+static gz_status_t fd_live_twice(gz_node_t *c, gz_action_list_t *out, int *said)
+{
+    *said = 0;
+    if (c->cfg.host || !c->sign_on) return GZ_OK;
+    if (c->sign->exposures_lost && !c->fd_lost_said) {
+        c->fd_lost_said = 1;
+        *said = 1;
+        return fd_line(c, out, "exposure-records-lost burials=not-judged", NULL, NULL, 0);   /* RULE-NODE:LOST_SAID */
+    }
+    while (c->fd_twice_next < c->sign->n_exposures) {
+        size_t i = c->fd_twice_next++;
+        const gz_sign_exposed_t *x = &c->sign->exposed[i];
+        const gz_tree_outpoint_t *o = &c->sign->exposures[i].funding;
+        const gz_sign_round_t *r = x->state == GZ_SIGN_ROUND_FREE ? gz_fd_round(c, x->round_id, NULL) : NULL;
+        if ((r ? r->state : x->state) != GZ_SIGN_ROUND_LIVE ||
+            gz_sign_output_closed(c->sign, o->txid, o->vout) != GZ_SIGN_OUTPUT_CLOSED) continue;
+        *said = 1;
+        return fd_line(c, out, "live-output-signed-for-another-tree", x->has_scope ? x->scope : NULL, NULL, 0);   /* RULE-NODE:LIVE_TWICE_SAID */
+    }
+    return GZ_OK;
+}
+
 static gz_status_t fd_ops_resume(void *e, gz_action_list_t *out, int *more)
 {
+    gz_status_t st = fd_live_twice(e, out, more);
+    if (st != GZ_OK || *more) return st;
     return gz_fund_resume(((gz_node_t *)e)->fund, out, more);
 }
 
@@ -1221,6 +1251,8 @@ gz_status_t gz_fd_init(gz_node_t *c)
     c->fund_on = 1;
     gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
     c->fd_void_scan = 1;  /* each start: fd_void_rescan */
+    c->fd_twice_next = 0; /* each start: fd_live_twice */
+    c->fd_lost_said = 0;
     return GZ_OK;
 }
 

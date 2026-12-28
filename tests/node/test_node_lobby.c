@@ -8902,6 +8902,67 @@ static void ru_buried(int n, uint32_t height)
     w_tip(n, height + gz_exit_signet().B);
 }
 
+/* A journal of the version before HH-27's fix (safety-rule.md C7; D-c7-4), from step 3 of test_reuse_outpoint: every
+ * member had forgotten tree 1's record in memory when it ended funded, not live, and nothing asked at the burial, so
+ * tree 2 is signed, acked and Live on the same output. Started again with this version: tree 2 stays Live, and each
+ * member's log names the lobby and says that its output was signed for another tree, once a start; never before, and
+ * never of a creation that is not Live. With exposure records lost it says that instead. */
+static int ru_open(void *ctx, const gz_outpoint_t *o) { (void)ctx; (void)o; return 0; }
+static void ru_old_journal(const terms_t *t, slot_t *hs, uint32_t at)
+{
+    static const char TWICE[] = "live-output-signed-for-another-tree scope=";
+    char line[80];
+    size_t mk[4];
+    int trees, n = 0;
+    memcpy(line, TWICE, sizeof TWICE);
+    for (int i = 0; i < 4; i++) n += snprintf(line + sizeof TWICE - 1 + n, 9 - (size_t)n, "%02x", t->scope[i]);
+    N[0].n->sign->n_exposures = 0;
+    for (n = 0; n <= 3; n++) mk[n] = N[n].n_log;
+    for (n = 1; n <= 3; n++) {
+        N[n].n->sign->n_exposures = 0;
+        N[n].n->fund->cfg.hooks.output_closed = ru_open;
+    }
+    for (int k = 0; k < 40 && said(0, mk[0], "outcome=") == 0; k++) {
+        memset(hs->lobby.h.skip, 0, sizeof hs->lobby.h.skip);
+        hs->lobby.h.check_failed = 0;
+        hs->lobby.h.budget_ms = NOW;
+        w_run(5000, 250);
+    }
+    CHECK(said(0, mk[0], "outcome=1") == 1);
+    for (n = 1; n <= 3; n++) {
+        CHECK(said(n, mk[n], "outcome=1") == 1 && ru_rounds(n, &trees) == 2 && trees == 2);
+        ru_buried(n, at);
+    }
+    w_run(3000, 250);
+    for (n = 1; n <= 3; n++) {
+        CHECK(gz_fund_scope_state(N[n].n->fund, t->scope, NULL) == GZ_FUND_SCOPE_LIVE);
+        CHECK(said(n, 0, TWICE) == 0);
+    }
+    for (int again = 0; again < 2; again++)
+        for (n = 1; n <= 3; n++) {
+            mk[n] = N[n].n_log;
+            CHECK(w_restart(n) == GZ_OK);
+            w_tip(n, at + gz_exit_signet().B + 1);
+            CHECK(N[n].n->sign->n_exposures == 2);
+            CHECK(said(n, mk[n], line) == 1 && said(n, mk[n], TWICE) == 1);   /* Kills node-live-twice-silent, node-live-twice-any-state */
+            CHECK(said(n, mk[n], "exposure-records-lost") == 0);
+            CHECK(gz_fund_scope_state(N[n].n->fund, t->scope, NULL) == GZ_FUND_SCOPE_LIVE);
+        }
+    {   /* records lost: the first line of the funding engine's start, once */
+        gz_action_t slots[8];
+        uint8_t bytes[4096];
+        gz_action_list_t out;
+        int more = 0;
+        N[1].n->sign->exposures_lost = 1;
+        N[1].n->fd_lost_said = 0;
+        gz_action_list_init(&out, slots, 8, bytes, sizeof bytes);
+        CHECK(gz_fd_ops()->resume(N[1].n, &out, &more) == GZ_OK && more == 1 && out.count == 1);
+        CHECK(out.count == 1 && slots[0].kind == GZ_ACTION_NOTIFY && slots[0].u.notify.code == GZ_NOTIFY_LOG);   /* Kills node-lost-silent */
+        CHECK(N[1].n->fd_lost_said == 1);
+        N[1].n->sign->exposures_lost = 0;
+    }
+}
+
 /* 1. The members sign and ack attempt 1; the host says one ack never came and gives the attempt up, so each member's
  *    lobby is open again with its seat.
  * 2. The host has the funding buried only when no block is left before leave_by: C11's late branch fails, and the
@@ -8911,7 +8972,7 @@ static void ru_buried(int n, uint32_t height)
  *    proposes tree 2, with a later end height, on the same funding output.
  * Each member refuses it with reason 11: no nonce, no partial signature, no second exposure record, and nothing on
  * that output is ever Live, however often its burial is told. In the second pass every member is killed and started
- * from its journal between 2 and 3. A member that signed tree 2 would hold a factory it reads as Live while the host
+ * from its journal between 2 and 3; the third pass is ru_old_journal's. A member that signed tree 2 would hold a factory it reads as Live while the host
  * holds tree 1 complete, on the same coins, with an end height already reached. */
 static void test_reuse_outpoint(void)
 {
@@ -8923,7 +8984,8 @@ static void test_reuse_outpoint(void)
     if (!xm) return;
     if (!TCTX) TCTX = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tree_secp_crypto(TCTX, &cr);
-    for (int restarted = 0; restarted < 2; restarted++) {
+    for (int pass = 0; pass < 3; pass++) {
+        const int restarted = pass == 1;
         terms_t t;
         size_t mk[4];
         int trees;
@@ -8986,6 +9048,12 @@ static void test_reuse_outpoint(void)
             CHECK(N[n].n->fund->cfg.hooks.output_closed && N[n].n->fund->cfg.hooks.output_closed(N[n].n, &o) == 1);   /* Kills node-output-open */
             o.vout++;
             CHECK(N[n].n->fund->cfg.hooks.output_closed && N[n].n->fund->cfg.hooks.output_closed(N[n].n, &o) == 0);
+        }
+        if (pass == 2) {   /* an earlier version from here on: tree 2 Live, then this version's start */
+            ru_old_journal(&t, hs, late + B + 1);
+            no_errors(3);
+            w_free(3);
+            continue;
         }
         /* 3. the hostile host: no C7 record of its own, no member left out, its signing budget never spent */
         N[0].n->sign->n_exposures = 0;
