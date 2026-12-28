@@ -30,3 +30,7 @@ chr-final-prune	core/channel/chan_engine.c	(r = find_removal(e, u)) == NULL || !
 chr-slot-kept	core/channel/chan_engine.c	        if (r && committed(r)) continue;	        (void)r;
 chr-pay-waits	core/payment/pay_forward.c	        if (gz_che_offer_waits(p->cfg.ch[f->ch_out].e)) continue;	        (void)0;
 chr-pay-hold-waits	core/payment/pay_extpay.c	           !gz_che_offer_waits(c->e) &&	           1 &&
+chr-not-overtaken	core/channel/chan_engine.c	    anew = need_commit && !need_rev && version_overtaken(e);	    anew = 0;
+chr-overtaken-early	core/channel/chan_engine.c	    anew = need_commit && !need_rev && version_overtaken(e);	    anew = need_commit && version_overtaken(e);
+chr-overtaken-fulfil	core/channel/chan_engine.c	            if (anew && u->kind == GZ_CHE_FULFILL) continue;	            (void)0;
+chr-overtaken-unsaved	core/channel/chan_engine.c	            if (!take_back(e)) return fail(e, out);\n            out->act[0].records |= GZ_CHE_REC_S1;	            if (!take_back(e)) return fail(e, out);

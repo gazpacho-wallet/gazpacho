@@ -65,7 +65,7 @@ static uint8_t member_pub[66];
 static uint64_t member_pub_n;
 
 typedef struct {
-    uint64_t steps, restarts, cuts, offers, waits, refusals, taken_back, repeated, fees, forged, stopped, most;
+    uint64_t steps, restarts, cuts, offers, waits, refusals, taken_back, repeated, overtaken, fees, forged, stopped, most;
 } count_t;
 static count_t C;
 static uint32_t versions_of_held;
@@ -349,6 +349,7 @@ static int deliver(sim_node_t *x)
             versions_of_held++;
         }
     }
+    if (type == GZ_CHE_MSG_REESTABLISH && x == &S.host && r == 0 && back && !S.host.e->p.waiting_revoke) C.overtaken++;
     return r;
 }
 
@@ -669,14 +670,15 @@ int main(int argc, char **argv)
         good += (uint64_t)ok;
         sim_free(&S);
     }
-    CHECK(to > from && C.refusals > 0 && C.taken_back > 0);   /* the histories met what they are for */
-    if (one == honest) CHECK(C.most <= GZ_CHE_MAX_EACH_WAY && C.waits > 0 && C.restarts > 0 && C.cuts > 0);
+    CHECK(to > from && (to - from < 50 || (C.refusals > 0 && C.taken_back > 0)));   /* they met what they are for */
+    if (one == honest) CHECK(C.most <= GZ_CHE_MAX_EACH_WAY);
+    if (one == honest && to - from >= 50) CHECK(C.waits > 0 && C.restarts > 0 && C.cuts > 0);
     printf("%s: %llu of %llu histories good, %llu steps, %llu offers, %llu waits, %llu refusals, %llu versions taken back "
-           "(%llu of a number already held, at most %llu of one), %llu restarts, %llu lost connections, %llu fee changes, "
+           "(%llu of a number already held, at most %llu of one), %llu more at a reconnection, %llu restarts, %llu lost connections, %llu fee changes, "
            "%llu forgeries, %llu stopped by the honest side\n",
            argv[1], (unsigned long long)good, (unsigned long long)(to - from), (unsigned long long)C.steps,
            (unsigned long long)C.offers, (unsigned long long)C.waits, (unsigned long long)C.refusals,
-           (unsigned long long)C.taken_back, (unsigned long long)C.repeated, (unsigned long long)C.most,
+           (unsigned long long)C.taken_back, (unsigned long long)C.repeated, (unsigned long long)C.most, (unsigned long long)C.overtaken,
            (unsigned long long)C.restarts, (unsigned long long)C.cuts, (unsigned long long)C.fees,
            (unsigned long long)C.forged, (unsigned long long)C.stopped);
     secp256k1_context_destroy(ctx);

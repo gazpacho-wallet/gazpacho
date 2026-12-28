@@ -90,8 +90,23 @@ static int recover(void)
     return 0;
 }
 
+static int fulfil_first(void)
+{
+    uint8_t pre[32];
+    uint32_t i;
+    for (i = 0; i < S.host.e->p.n_upd; i++) {
+        gz_che_upd_t u = S.host.e->p.upd[i];
+        if (u.kind != GZ_CHE_ADD || u.from != GZ_CH_SIDE_MEMBER || !secret_for(u.hash, pre)) continue;
+        paid_out += u.amount;
+        return sim_call_fulfill(&S, &S.host, u.id, pre);
+    }
+    return -1;
+}
+
 /* One letter each: R, A the host offers a payment the member refuses, takes; M the member pays; c, C the host, the
- * member signs; h, m the host, the member reads one message; x a new connection; r the host restarts; . both run
+ * member signs; h, m the host, the member reads one message; x a new connection; r the host restarts; e, E the
+ * member's view of the chain is gone, is back (without it, it refuses every payment); F the host gives the secret of
+ * the member's first payment; . both run
  * until nothing moves. With cut_at >= 0 the connection is lost before that letter and the history ends there; a crash
  * set on a side ends it too. 0 when a side failed the channel. */
 static int play(const char *s, int cut_at)
@@ -110,6 +125,9 @@ static int play(const char *s, int cut_at)
         case 'm': r = sim_deliver(&S, &S.member); break;
         case 'x': r = sim_reconnect_send(&S); break;
         case 'r': S.host.crashed = 1; break;
+        case 'e': S.member.e->env_set = 0; break;
+        case 'F': r = fulfil_first(); break;
+        case 'E': S.member.e->env_set = 1; break;
         case '.': r = sim_sync(&S); break;
         default: r = -99; break;
         }
@@ -129,6 +147,7 @@ static int settles(void)
 {
     uint32_t i, turns;
     uint64_t want;
+    S.member.e->env_set = 1;
     S.host.crash_at = S.member.crash_at = -1;
     if (sim_sync(&S) != 0 || !alive()) return 0;
     for (turns = 0; turns < 2; turns++) {
@@ -169,6 +188,9 @@ static const struct {
     {"(c) a version taken back, the connection lost before the next", "ARcmmmhx.A"},
     {"(c) a gap in the payments sent again", "ARmmhAcx"},
     {"(d) two refusals lost, the commitment sent again", "RRAcmmmmxhmmmmmhchc"},
+    {"(d) a refusal lost, the commitment overtaken by the member's payment", "MCeAcmmhhmEx"},
+    {"(d) the same, and refused again", "MCeAcmmhhmx.E"},
+    {"(d) the same with a fulfil of the host's in the version", "M.MCFeAcmmmhhmEx"},
 };
 #define N_PATHS (sizeof PATHS / sizeof PATHS[0])
 
@@ -180,6 +202,8 @@ static void test_paths(void)
         begin();
         ok = play(PATHS[i].play, -1) && settles();
         if (ok != ON) printf("path %s: %s\n", PATHS[i].name, ok ? "open" : "closed");
+        /* Kills chr-id-exact, chr-id-plus-one, chr-count-flag, chr-count-any-refused, chr-one-version, chr-rewind-past,
+         * chr-not-overtaken, chr-overtaken-fulfil */
         CHECK(ok == ON);
         if (!ON && alive()) printf("path %s: open, but unsettled\n", PATHS[i].name);
         CHECK(ON || !alive());   /* the loss is the closed channel itself */
@@ -267,9 +291,9 @@ static void test_closing_round(void)
     id = S.host.e->p.next_id;
     CHECK(!gz_che_offer_waits(S.host.e) && !gz_che_pending(S.host.e));
     CHECK(play("Rcmmh", -1));
-    CHECK(S.host.e->p.held_n == n && gz_che_offer_waits(S.host.e) && gz_che_pending(S.host.e));
+    CHECK(S.host.e->p.held_n == n && gz_che_offer_waits(S.host.e) && gz_che_pending(S.host.e));   /* Kills chr-no-closing-round */
     secret_of(99, pre, h);
-    CHECK(sim_call_add(&S, &S.host, SMALL, h, 700) == GZ_CHE_E_WAIT && S.out.n == 0 && S.host.e->p.next_id == id + 1);
+    CHECK(sim_call_add(&S, &S.host, SMALL, h, 700) == GZ_CHE_E_WAIT && S.out.n == 0 && S.host.e->p.next_id == id + 1);   /* Kills chr-offers-on */
     CHECK(!gz_che_offer_waits(S.member.e) && !gz_che_offer_waits(NULL));
     CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK && sim_settle(&S) == 0);
     /* n complete, n - 1 revoked: still held, still waiting */
@@ -343,7 +367,7 @@ static void test_host_ids(void)
         CHECK(S.member.e->p.failed == !T[i].ok);
         if (T[i].ok) {
             CHECK(S.member.e->p.their_next_id == m.id + 1);
-            CHECK(inject(&S.member, &m) == GZ_CHE_E_FAILED);   /* the same id twice on a connection; Kills chr-id-step */
+            CHECK(inject(&S.member, &m) == GZ_CHE_E_FAILED);   /* the same id twice on a connection; Kills chr-id-step, chr-id-below */
         }
         sim_free(&S);
     }
@@ -391,6 +415,32 @@ static void test_count(void)
     sim_free(&S);
 }
 
+static int limit_complete(void *c, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                          const uint8_t psig[98], uint8_t sig[64], uint8_t txid[32])
+{
+    (void)c, (void)st, (void)n, (void)paid, (void)n_paid, (void)psig, (void)sig, (void)txid;
+    return GZ_CHE_SIGNER_LIMIT;
+}
+
+/* The member's signer refuses a commitment for a limit: every payment new in it is refused, and that commitment uses one
+ * of the counts. The host may have taken a version back for each of the others only. */
+static void test_count_signer_limit(void)
+{
+    uint32_t k;
+    for (k = 1; k <= 2; k++) {
+        gz_che_msg_t bad;
+        memset(&bad, 0, sizeof bad);
+        bad.type = GZ_CHE_MSG_COMMIT;
+        begin();
+        S.member.e->cfg.signer.complete = limit_complete;
+        CHECK(play(k == 1 ? "Acmm" : "AAcmmm", -1) && S.member.e->p.own_state.n_htlcs == 0);
+        CHECK(S.host.in.tail - S.host.in.head == k);   /* the refusals */
+        if (k == 2) CHECK(inject(&S.member, &bad) == GZ_CHE_OK);
+        CHECK(inject(&S.member, &bad) == GZ_CHE_E_FAILED);   /* Kills chr-count-own-commit */
+        sim_free(&S);
+    }
+}
+
 /* ---- a cheating member against the host ---- */
 
 /* A refusal of anything but a payment in the latest unanswered version fails the channel. */
@@ -426,6 +476,30 @@ static void test_member_refusals(void)
         CHECK(S.host.e->p.other_n == held + 1 && inject(&S.host, &m) == GZ_CHE_E_FAILED);   /* Kills chr-any-number */
         CHECK(gz_che_held(S.host.e, m.id - 1) && add_in(&S.host, GZ_CH_SIDE_HOST, m.id));
     }
+    sim_free(&S);
+}
+
+/* A version overtaken (12.1): taken back at the reconnection and saved so before anything is sent; every other time the
+ * same commitment is sent again. */
+static void test_overtaken(void)
+{
+    uint8_t txid[32];
+    uint64_t n;
+    begin();
+    n = S.member.e->p.own_n + 1;
+    CHECK(play("MCeAcmmhhmEx", -1));
+    memcpy(txid, S.host.e->p.other_txid, 32);
+    CHECK(play("h", -1));
+    CHECK(S.host.e->p.held_n == n && memcmp(S.host.e->p.held_txid, txid, 32) == 0 && S.host.e->p.other_n == n - 1);
+    CHECK(S.host.saves[S.host.n_saves - 1].records & GZ_CHE_REC_S1);   /* Kills chr-overtaken-unsaved */
+    CHECK(gz_che_pending(S.host.e) && settles());
+    sim_free(&S);
+    /* the version and the revocation after it both lost: the same two again, in their order */
+    begin();
+    CHECK(play("MCAchhx", -1));
+    memcpy(txid, S.host.e->p.other_txid, 32);
+    CHECK(play("h", -1) && S.host.e->p.held_n == GZ_CHE_NONE);   /* Kills chr-overtaken-early */
+    CHECK(memcmp(S.host.e->p.other_txid, txid, 32) == 0 && settles());
     sim_free(&S);
 }
 #endif
@@ -530,6 +604,8 @@ int main(int argc, char **argv)
     test_versions_of_one_number();
     test_host_ids();
     test_count();
+    test_count_signer_limit();
+    test_overtaken();
     test_member_refusals();
 #endif
     secp256k1_context_destroy(ctx);

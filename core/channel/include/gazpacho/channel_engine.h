@@ -287,8 +287,9 @@ typedef struct {
     uint8_t prev_htlc_txid[GZ_CH_MAX_HTLC][32];
     /* the host's (7.4, qr197 H1): the member's commitment it signed and took
      * back after a refusal, still valid for the member until it revokes
-     * held_n. It may take back more versions of that one number (at most
-     * GZ_CHE_MAX_EACH_WAY): the state and txid are the first one's; the
+     * held_n. It may take back more versions of that one number (one for
+     * each payment refused, one for each update of the member's at a
+     * reconnection): the state and txid are the first one's; the
      * refused payments of every version stay in the log (held_var) until
      * held_n is revoked. GZ_CHE_NONE none */
     uint64_t held_n;
