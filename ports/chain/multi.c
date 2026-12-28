@@ -10,6 +10,23 @@
 
 enum { NET_UNCHECKED = 0, NET_RIGHT = 1, NET_WRONG = 2 };
 
+struct multi;
+
+/* One server while fairness is on (gz_multi_set_fair). */
+typedef struct server {
+  struct multi *m; /* for go_on, which is given the server alone */
+  size_t i;
+  uint32_t fails;  /* questions in a row that failed */
+  uint64_t until;  /* it failed, and is not asked before this */
+  bool not_quick;  /* it was slow in its last question: not asked aside before a joint one ended in time */
+  /* the question it is being asked, its own pace and the stops not counted */
+  uint64_t mark;    /* its own time began here */
+  uint64_t spent;   /* so far */
+  uint64_t charged; /* of that, counted as waste */
+  bool over;        /* one request of it took longer than GZ_MULTI_SLOW_MS */
+  bool sent;        /* it has made a request: one answered from what the backend keeps says nothing of the server */
+} server;
+
 typedef struct multi {
   gz_multi_config cfg;
   size_t n;
@@ -24,7 +41,117 @@ typedef struct multi {
   /* the period of lag now running, if any: since when it has been seen */
   bool lag_running;
   uint64_t lag_since_ms;
+  bool fair;
+  void (*stop)(void *ctx); /* gz_multi_set_stop */
+  bool (*cut)(void *ctx);
+  void *stop_ctx;
+  bool in_stop;
+  uint32_t busy;    /* the servers in the middle of a question */
+  uint32_t out;     /* the servers left out of this question: they rest, or failed in it */
+  bool ask_all;     /* gz_multi_ask_all: rests are passed over */
+  bool ask_quick;   /* gz_multi_ask_quick: only those are asked */
+  uint64_t waste;   /* gz_multi_waste_ms */
+  server at[GZ_MULTI_MAX_SERVERS];
+  uint8_t *stop_txbuf;     /* as txbuf, for a question asked in a stop */
+  gz_multi_report kept;    /* the report of the question a stop interrupts */
 } multi;
+
+static uint64_t clock_ms(const multi *m) { return m->cfg.now_ms(m->cfg.clock_ctx); }
+
+static uint64_t paced_ms(const gz_chain *c) { return c->ops->paced_ms != NULL ? c->ops->paced_ms(c->ctx) : 0; }
+
+/* The server's own time: the clock, less what its pace took. */
+static uint64_t own_ms(const multi *m, size_t i) { return clock_ms(m) - paced_ms(&m->servers[i]); }
+
+/* Counts the time since the last request of server i's question began. All of
+ * a question that takes longer than GZ_MULTI_SLOW_MS is waste. */
+static void account(multi *m, size_t i) {
+  server *q = &m->at[i];
+  uint64_t now = own_ms(m, i), took = now - q->mark;
+  q->mark = now;
+  q->spent += took;
+  if (took > GZ_MULTI_SLOW_MS) q->over = true;
+  if (q->spent > GZ_MULTI_SLOW_MS) {
+    m->waste += q->spent - q->charged;
+    if (m->waste > (uint64_t)m->n * GZ_MULTI_QUESTION_MS) m->waste = (uint64_t)m->n * GZ_MULTI_QUESTION_MS;
+    q->charged = q->spent;
+  }
+}
+
+static void make_stop(multi *m) {
+  if (!m->fair || m->stop == NULL || m->in_stop) return;
+  uint32_t out = m->out;
+  bool all = m->ask_all;
+  m->kept = m->report;
+  m->in_stop = true;
+  m->ask_all = false;
+  m->stop(m->stop_ctx);
+  m->ask_all = all;
+  m->in_stop = false;
+  m->report = m->kept;
+  m->out = out;
+}
+
+/* gz_chain_turns.go_on: before each request of server i's question. */
+static bool go_on(void *ctx) {
+  server *q = ctx;
+  multi *m = q->m;
+  account(m, q->i);
+  if (q->spent >= (m->in_stop ? GZ_MULTI_ASIDE_MS : GZ_MULTI_QUESTION_MS)) return false;
+  make_stop(m);
+  q->mark = own_ms(m, q->i);
+  q->sent = true;
+  return true;
+}
+
+/* How the servers are asked from now on: `most_ms` for one request, 0 for each backend's own limit. */
+static void by_turns(multi *m, uint32_t most_ms) {
+  for (size_t i = 0; i < m->n; i++) {
+    gz_chain_turns t = {go_on, &m->at[i], most_ms};
+    if (m->servers[i].ops->by_turns != NULL) m->servers[i].ops->by_turns(m->servers[i].ctx, m->fair ? &t : NULL);
+  }
+}
+
+/* Around every question to one server: how long it took and whether it failed. */
+static void ask_begin(multi *m, size_t i) {
+  server *q = &m->at[i];
+  m->busy |= 1u << i;
+  q->mark = own_ms(m, i);
+  q->spent = q->charged = 0;
+  q->over = q->sent = false;
+}
+
+static gz_chain_result ask_end(multi *m, size_t i, gz_chain_result r) {
+  server *q = &m->at[i];
+  if (!m->fair) {
+    m->busy = 0;
+    return r;
+  }
+  account(m, i);
+  m->busy &= ~(1u << i);
+  if (m->cut != NULL && m->cut(m->stop_ctx)) return r; /* cut short by the caller: no server's doing */
+  if (r != GZ_CHAIN_UNREACHABLE) {
+    q->fails = 0;
+    if (q->sent) q->not_quick = q->over || (m->in_stop && q->not_quick);
+    return r;
+  }
+  m->out |= 1u << i;
+  if (q->spent > GZ_MULTI_SLOW_MS) q->not_quick = true;
+  if (m->in_stop && q->spent > GZ_MULTI_SLOW_MS) return r; /* left for its slowness: it did not fail */
+  uint64_t wait = (uint64_t)GZ_MULTI_REST_FIRST_MS << (q->fails < 8 ? q->fails : 8);
+  /* half as long as it took, at least: one that hangs and answers in turn starts its count again each time */
+  if (wait < q->spent / 2) wait = q->spent / 2;
+  if (wait > GZ_MULTI_REST_FAILED_MAX_MS) wait = GZ_MULTI_REST_FAILED_MAX_MS;
+  if (q->fails < 8) q->fails++;
+  q->until = clock_ms(m) + wait;
+  return r;
+}
+#define ASK(m, i, call) (ask_begin((m), (i)), ask_end((m), (i), (call)))
+
+/* It may be asked aside: it is there, and was quick when it was last asked. */
+static bool quick(const multi *m, size_t i) {
+  return (m->busy & 1u << i) == 0 && !m->at[i].not_quick && m->at[i].until <= clock_ms(m) && m->net[i] != NET_WRONG;
+}
 
 static bool usable(gz_chain_result r) { return r == GZ_CHAIN_OK || r == GZ_CHAIN_NOT_FOUND; }
 static bool hash_eq(const uint8_t *a, const uint8_t *b) { return memcmp(a, b, GZ_HASH_LEN) == 0; }
@@ -36,6 +163,11 @@ static void begin(multi *m, gz_chain_call call) {
   m->report.operator_count = m->n_ops;
   m->report.verdict = GZ_CHAIN_NO_QUORUM;
   memcpy(m->report.operators, m->op_name, sizeof m->report.operators);
+  /* which servers rest is settled here: one whose rest ends in the middle of
+   * a question waits for the next, so that this one stays without it */
+  m->out = 0;
+  for (size_t i = 0; m->fair && i < m->n; i++)
+    if (m->at[i].until > clock_ms(m)) m->out |= 1u << i;
 }
 
 static gz_chain_result finish(multi *m, gz_chain_result verdict) {
@@ -50,9 +182,17 @@ static gz_chain_result finish(multi *m, gz_chain_result verdict) {
  * why not in its answer.
  */
 static bool ready(multi *m, size_t i) {
+  uint32_t bit = 1u << i;
+  if (m->fair && m->net[i] != NET_WRONG &&
+      ((m->busy & bit) != 0 || (!m->ask_all && (m->out & bit) != 0) || (m->ask_quick && !quick(m, i)))) {
+    /* it rests, or failed in this question; or it is in the middle of another, or not quick, and this is a stop */
+    m->report.answers[i].result = GZ_CHAIN_UNREACHABLE;
+    m->report.skipped |= bit;
+    return false;
+  }
   if (m->net[i] == NET_RIGHT) return true;
   if (m->net[i] == NET_UNCHECKED) {
-    gz_chain_result r = gz_chain_check_network(&m->servers[i], m->cfg.network);
+    gz_chain_result r = ASK(m, i, gz_chain_check_network(&m->servers[i], m->cfg.network));
     if (r == GZ_CHAIN_OK) {
       m->net[i] = NET_RIGHT;
       return true;
@@ -185,7 +325,7 @@ static bool tips_show_lag(multi *m, const bool *in, gz_chain_tip *tips) {
   uint32_t high = 0;
   for (size_t i = 0; i < m->n; i++) {
     if (!in[i]) continue;
-    if (gz_chain_tip_get(&m->servers[i], &tips[i]) != GZ_CHAIN_OK) return false;
+    if (ASK(m, i, gz_chain_tip_get(&m->servers[i], &tips[i])) != GZ_CHAIN_OK) return false;
     if (low == m->n || tips[i].height < tips[low].height) low = i;
     if (tips[i].height > high) high = tips[i].height;
   }
@@ -200,7 +340,7 @@ static bool tips_show_lag(multi *m, const bool *in, gz_chain_tip *tips) {
     if (!in[i] || i == low) continue;
     if (tips[i].height == tips[low].height) {
       if (!hash_eq(tips[i].hash, tips[low].hash)) return false;
-    } else if (gz_chain_block_hash(&m->servers[i], tips[low].height, at_low) != GZ_CHAIN_OK ||
+    } else if (ASK(m, i, gz_chain_block_hash(&m->servers[i], tips[low].height, at_low)) != GZ_CHAIN_OK ||
                !hash_eq(at_low, tips[low].hash)) {
       return false;
     }
@@ -277,7 +417,7 @@ static gz_chain_result multi_tip(void *ctx, gz_chain_tip *out) {
   begin(m, GZ_CALL_TIP);
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
-    a[i].result = gz_chain_tip_get(&m->servers[i], &a[i].u.tip);
+    a[i].result = ASK(m, i, gz_chain_tip_get(&m->servers[i], &a[i].u.tip));
     if (a[i].result != GZ_CHAIN_OK) continue;
     in[i] = true;
     if (lowest == m->n || a[i].u.tip.height < a[lowest].u.tip.height) lowest = i;
@@ -298,7 +438,7 @@ static gz_chain_result multi_tip(void *ctx, gz_chain_tip *out) {
     /* This server is ahead by an allowed amount. It must have the lower
      * server's tip in its own chain. */
     uint8_t at_low[GZ_HASH_LEN];
-    gz_chain_result r = gz_chain_block_hash(&m->servers[i], low->height, at_low);
+    gz_chain_result r = ASK(m, i, gz_chain_block_hash(&m->servers[i], low->height, at_low));
     if (r == GZ_CHAIN_OK) {
       if (!hash_eq(at_low, low->hash)) return finish(m, GZ_CHAIN_DISAGREE);
     } else if (r == GZ_CHAIN_NOT_FOUND) {
@@ -327,7 +467,7 @@ static gz_chain_result multi_block_hash(void *ctx, uint32_t height, uint8_t out[
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
     m->report.answers[i].result =
-        gz_chain_block_hash(&m->servers[i], height, m->report.answers[i].u.block_hash);
+        ASK(m, i, gz_chain_block_hash(&m->servers[i], height, m->report.answers[i].u.block_hash));
   }
   gz_chain_result v = compare_all(m, same_block_hash, height, NULL, &which);
   if (v == GZ_CHAIN_OK) memcpy(out, m->report.answers[which].u.block_hash, GZ_HASH_LEN);
@@ -345,7 +485,7 @@ static gz_chain_result multi_block_header(void *ctx, uint32_t height, uint8_t ou
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
     m->report.answers[i].result =
-        gz_chain_block_header(&m->servers[i], height, m->report.answers[i].u.header);
+        ASK(m, i, gz_chain_block_header(&m->servers[i], height, m->report.answers[i].u.header));
   }
   gz_chain_result v = compare_all(m, same_header, height, NULL, &which);
   if (v == GZ_CHAIN_OK) memcpy(out, m->report.answers[which].u.header, GZ_HEADER_LEN);
@@ -365,7 +505,7 @@ static gz_chain_result multi_block_summary(void *ctx, uint32_t height, gz_block_
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
     m->report.answers[i].result =
-        gz_chain_block_summary(&m->servers[i], height, &m->report.answers[i].u.summary);
+        ASK(m, i, gz_chain_block_summary(&m->servers[i], height, &m->report.answers[i].u.summary));
   }
   gz_chain_result v = compare_all(m, same_summary, height, NULL, &which);
   if (v == GZ_CHAIN_OK) *out = m->report.answers[which].u.summary;
@@ -388,7 +528,7 @@ static gz_chain_result multi_tx_status(void *ctx, const uint8_t txid[GZ_HASH_LEN
   begin(m, GZ_CALL_TX_STATUS);
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
-    a[i].result = gz_chain_tx_status(&m->servers[i], txid, &a[i].u.tx_status);
+    a[i].result = ASK(m, i, gz_chain_tx_status(&m->servers[i], txid, &a[i].u.tx_status));
     if (a[i].result != GZ_CHAIN_OK) continue;
     in[i] = true;
     n_ok++;
@@ -515,7 +655,7 @@ static bool outputs_lagging(multi *m, const bool *in) {
         }
         if (o->height > tips[j].height && o->height <= tips[i].height) continue; /* new */
         gz_outspend sp;
-        if (gz_chain_outspend(&m->servers[j], o->txid, o->vout, &sp) != GZ_CHAIN_OK) return false;
+        if (ASK(m, j, gz_chain_outspend(&m->servers[j], o->txid, o->vout, &sp)) != GZ_CHAIN_OK) return false;
         if (sp.spent && sp.confirmed && sp.height > tips[i].height && sp.height <= tips[j].height)
           continue; /* spent in a block the lister has not seen yet */
         return false;
@@ -539,7 +679,7 @@ static gz_chain_result multi_script_outputs(void *ctx, const uint8_t *script, si
     size_t got = 0;
     a[i].u.outputs.items = mine;
     if (!ready(m, i)) continue;
-    a[i].result = gz_chain_script_outputs(&m->servers[i], script, script_len, mine, cap, &got, NULL);
+    a[i].result = ASK(m, i, gz_chain_script_outputs(&m->servers[i], script, script_len, mine, cap, &got, NULL));
     if (a[i].result == GZ_CHAIN_OK && got > cap) a[i].result = GZ_CHAIN_MALFORMED;
     if (a[i].result != GZ_CHAIN_OK) continue;
     qsort(mine, got, sizeof *mine, output_cmp); /* do not rely on the backend's order */
@@ -602,7 +742,7 @@ static gz_chain_result multi_script_history(void *ctx, const uint8_t *script, si
   begin(m, GZ_CALL_SCRIPT_HISTORY);
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
-    a[i].result = gz_chain_script_history(&m->servers[i], script, script_len, &a[i].u.history);
+    a[i].result = ASK(m, i, gz_chain_script_history(&m->servers[i], script, script_len, &a[i].u.history));
     if (a[i].result != GZ_CHAIN_OK) continue;
     in[i] = true;
     if (first == m->n) first = i;
@@ -634,6 +774,7 @@ static bool same_confirmed_spend(const gz_outspend *x, const gz_outspend *y) {
 static gz_chain_result outspend_compare(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                                         gz_outspend *out);
 static void seen_spender(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, gz_outspend *out);
+static multi *multi_of(const gz_chain *c);
 
 /* A settled "spent" answer: agreed by a quorum (or the person's acceptance, or an own node's proof). Anything
  * else, whatever its verdict, may still carry a lone server's checked spender (D-chainwire-17). */
@@ -643,6 +784,16 @@ static gz_chain_result multi_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN]
   gz_chain_result v = outspend_compare(m, txid, vout, out);
   if (v == GZ_CHAIN_OK && out->spent) return v;
   /* the checks ask single servers directly: the comparing report stays this call's */
+  seen_spender(m, txid, vout, out);
+  return v;
+}
+
+gz_chain_result gz_multi_outspend_evidence(const gz_chain *c, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
+                                           gz_outspend *out) {
+  multi *m = multi_of(c);
+  if (m == NULL) return gz_chain_outspend(c, txid, vout, out);
+  memset(out, 0, sizeof *out);
+  gz_chain_result v = outspend_compare(m, txid, vout, out);
   seen_spender(m, txid, vout, out);
   return v;
 }
@@ -657,7 +808,7 @@ static gz_chain_result outspend_compare(multi *m, const uint8_t txid[GZ_HASH_LEN
   begin(m, GZ_CALL_OUTSPEND);
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
-    a[i].result = gz_chain_outspend(&m->servers[i], txid, vout, &a[i].u.outspend);
+    a[i].result = ASK(m, i, gz_chain_outspend(&m->servers[i], txid, vout, &a[i].u.outspend));
     if (a[i].result != GZ_CHAIN_OK) continue;
     const gz_outspend *o = &a[i].u.outspend;
     in[i] = true;
@@ -828,6 +979,7 @@ bool gz_multi_spender_checks(const uint8_t *raw, size_t len, const uint8_t spend
 static void seen_spender(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, gz_outspend *out) {
   out->n_seen = 0;
   m->report.n_seen = 0;
+  uint8_t **buf = m->in_stop ? &m->stop_txbuf : &m->txbuf;
   if (m->cfg.verify_spend == NULL) return;
   for (size_t i = 0; i < m->n && out->n_seen < GZ_OUTSPEND_SEEN_MAX; i++) {
     const gz_multi_answer *a = &m->report.answers[i];
@@ -836,16 +988,16 @@ static void seen_spender(multi *m, const uint8_t txid[GZ_HASH_LEN], uint32_t vou
     for (k = 0; k < out->n_seen && !hash_eq(out->seen[k].txid, a->u.outspend.spender_txid); k++)
       ;
     if (k < out->n_seen) continue; /* kept already, from another server */
-    if (m->txbuf == NULL && (m->txbuf = malloc(2u * GZ_TX_CONSENSUS_MAX_BYTES)) == NULL) return;
-    uint8_t *prev = m->txbuf + GZ_TX_CONSENSUS_MAX_BYTES;
-    if (gz_chain_raw_tx(&m->servers[i], a->u.outspend.spender_txid, m->txbuf, GZ_TX_CONSENSUS_MAX_BYTES, &len) !=
+    if (*buf == NULL && (*buf = malloc(2u * GZ_TX_CONSENSUS_MAX_BYTES)) == NULL) return;
+    uint8_t *raw = *buf, *prev = raw + GZ_TX_CONSENSUS_MAX_BYTES;
+    if (ASK(m, i, gz_chain_raw_tx(&m->servers[i], a->u.outspend.spender_txid, raw, GZ_TX_CONSENSUS_MAX_BYTES, &len)) !=
             GZ_CHAIN_OK ||
         len > GZ_TX_CONSENSUS_MAX_BYTES)
       continue;
-    if (gz_chain_raw_tx(&m->servers[i], txid, prev, GZ_TX_CONSENSUS_MAX_BYTES, &prev_len) != GZ_CHAIN_OK ||
+    if (ASK(m, i, gz_chain_raw_tx(&m->servers[i], txid, prev, GZ_TX_CONSENSUS_MAX_BYTES, &prev_len)) != GZ_CHAIN_OK ||
         prev_len > GZ_TX_CONSENSUS_MAX_BYTES)
       continue; /* the spent transaction withheld: nothing can be verified */
-    if (!gz_multi_spender_checks(m->txbuf, len, a->u.outspend.spender_txid, a->u.outspend.spender_vin, txid, vout,
+    if (!gz_multi_spender_checks(raw, len, a->u.outspend.spender_txid, a->u.outspend.spender_vin, txid, vout,
                                  prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))
       continue;
     memcpy(out->seen[out->n_seen].txid, a->u.outspend.spender_txid, GZ_HASH_LEN);
@@ -878,7 +1030,7 @@ static gz_chain_result multi_raw_tx(void *ctx, const uint8_t txid[GZ_HASH_LEN], 
     uint8_t check[GZ_HASH_LEN];
     size_t got = 0;
     if (!ready(m, i)) continue;
-    a->result = gz_chain_raw_tx(&m->servers[i], txid, buf, cap, &got);
+    a->result = ASK(m, i, gz_chain_raw_tx(&m->servers[i], txid, buf, cap, &got));
     if (a->result != GZ_CHAIN_OK) continue;
     /* do not take the backend's word that the bytes are this transaction */
     if (got > cap || !gz_txid_from_raw(buf, got, check) || !hash_eq(check, txid)) {
@@ -899,7 +1051,7 @@ static gz_chain_result multi_raw_tx(void *ctx, const uint8_t txid[GZ_HASH_LEN], 
     uint8_t check[GZ_HASH_LEN];
     if (last_len > cap || !gz_txid_from_raw(buf, last_len, check) || !hash_eq(check, a->u.raw_tx.digest)) {
       size_t got = 0;
-      gz_chain_result r = gz_chain_raw_tx(&m->servers[which], txid, buf, cap, &got);
+      gz_chain_result r = ASK(m, which, gz_chain_raw_tx(&m->servers[which], txid, buf, cap, &got));
       if (r != GZ_CHAIN_OK || got > cap || !gz_txid_from_raw(buf, got, check) ||
           !hash_eq(check, a->u.raw_tx.digest))
         v = GZ_CHAIN_NO_QUORUM;
@@ -934,7 +1086,7 @@ static gz_chain_result multi_merkle_proof(void *ctx, const uint8_t txid[GZ_HASH_
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
     m->report.answers[i].result =
-        gz_chain_merkle_proof(&m->servers[i], txid, &m->report.answers[i].u.proof);
+        ASK(m, i, gz_chain_merkle_proof(&m->servers[i], txid, &m->report.answers[i].u.proof));
   }
   gz_chain_result v = compare_all(m, same_proof, 0, proof_height, &which);
   if (v == GZ_CHAIN_OK) *out = m->report.answers[which].u.proof;
@@ -958,7 +1110,7 @@ static gz_chain_result multi_broadcast(void *ctx, const uint8_t *raw, size_t len
       a->u.broadcast.result = a->result;
       continue;
     }
-    a->result = gz_chain_broadcast(&m->servers[i], raw, len, &a->u.broadcast);
+    a->result = ASK(m, i, gz_chain_broadcast(&m->servers[i], raw, len, &a->u.broadcast));
     if (a->result == GZ_CHAIN_OK && !hash_eq(a->u.broadcast.txid, txid)) {
       a->result = GZ_CHAIN_MALFORMED; /* accepted something else */
       a->u.broadcast.result = GZ_CHAIN_MALFORMED;
@@ -1013,7 +1165,7 @@ static gz_chain_result multi_broadcast_package(void *ctx, const uint8_t *parent,
       continue;
     }
     asked++;
-    a->result = gz_chain_broadcast_package(&m->servers[i], parent, parent_len, child, child_len, &one);
+    a->result = ASK(m, i, gz_chain_broadcast_package(&m->servers[i], parent, parent_len, child, child_len, &one));
     /* "took it" under other txids is not taking it, as for one transaction */
     if (a->result == GZ_CHAIN_OK &&
         (!hash_eq(one.parent.txid, ptxid) || !hash_eq(one.child.txid, ctxid))) {
@@ -1078,7 +1230,7 @@ static gz_chain_result multi_fee_estimates(void *ctx, gz_fee_estimates *out) {
   begin(m, GZ_CALL_FEE_ESTIMATES);
   for (size_t i = 0; i < m->n; i++) {
     if (!ready(m, i)) continue;
-    a[i].result = gz_chain_fee_estimates(&m->servers[i], &a[i].u.fees);
+    a[i].result = ASK(m, i, gz_chain_fee_estimates(&m->servers[i], &a[i].u.fees));
     if (a[i].result != GZ_CHAIN_OK) continue;
     if (a[i].u.fees.count > GZ_FEE_MAX_TARGETS) a[i].result = GZ_CHAIN_MALFORMED;
     for (size_t k = 0; a[i].result == GZ_CHAIN_OK && k < a[i].u.fees.count; k++) {
@@ -1130,6 +1282,7 @@ static void multi_destroy(void *ctx) {
   if (m == NULL) return;
   free(m->scratch);
   free(m->txbuf);
+  free(m->stop_txbuf);
   free(m);
 }
 
@@ -1233,6 +1386,156 @@ gz_chain_result gz_multi_create(const gz_multi_config *cfg, const gz_chain *serv
   out->ctx = m;
   out->ops = &multi_ops;
   return GZ_CHAIN_OK;
+}
+
+/* ---- fairness (gz_multi_set_fair) ----------------------------------------- */
+
+static multi *multi_of(const gz_chain *c) {
+  return c != NULL && c->ops == &multi_ops ? (multi *)c->ctx : NULL;
+}
+
+void gz_multi_set_fair(const gz_chain *c, bool on) {
+  multi *m = multi_of(c);
+  if (m == NULL) return;
+  m->fair = on;
+  m->busy = m->out = 0;
+  m->waste = 0;
+  memset(m->at, 0, sizeof m->at);
+  for (size_t i = 0; i < m->n; i++) {
+    m->at[i].m = m;
+    m->at[i].i = i;
+  }
+  by_turns(m, 0);
+}
+
+bool gz_multi_is_fair(const gz_chain *c) {
+  const multi *m = multi_of(c);
+  return m != NULL && m->fair;
+}
+
+void gz_multi_set_stop(const gz_chain *c, void (*stop)(void *ctx), bool (*cut)(void *ctx), void *ctx) {
+  multi *m = multi_of(c);
+  if (m == NULL) return;
+  m->stop = stop;
+  m->cut = cut;
+  m->stop_ctx = ctx;
+}
+
+void gz_multi_stop(const gz_chain *c) {
+  multi *m = multi_of(c);
+  if (m != NULL) make_stop(m);
+}
+
+void gz_multi_ask_all(const gz_chain *c, bool on) {
+  multi *m = multi_of(c);
+  if (m != NULL) m->ask_all = on;
+}
+
+void gz_multi_ask_quick(const gz_chain *c, bool on) {
+  multi *m = multi_of(c);
+  if (m != NULL) m->ask_quick = on;
+}
+
+uint32_t gz_multi_quick(const gz_chain *c) {
+  const multi *m = multi_of(c);
+  uint32_t set = 0;
+  for (size_t i = 0; m != NULL && m->fair && i < m->n; i++)
+    if (quick(m, i)) set |= 1u << i;
+  return set;
+}
+
+bool gz_multi_soon(const gz_chain *c) {
+  const multi *m = multi_of(c);
+  for (size_t i = 0; m != NULL && m->fair && i < m->n; i++) {
+    const server *q = &m->at[i];
+    if ((m->busy & 1u << i) != 0 && !q->over && q->spent <= GZ_MULTI_SLOW_MS) return true;
+  }
+  return false;
+}
+
+bool gz_multi_missed(const gz_chain *c) {
+  const multi *m = multi_of(c);
+  for (size_t i = 0; m != NULL && m->fair && i < m->n; i++)
+    if ((m->report.skipped & 1u << i) != 0 && !m->at[i].not_quick) return true;
+  return false;
+}
+
+uint64_t gz_multi_quick_at(const gz_chain *c) {
+  const multi *m = multi_of(c);
+  uint64_t at = UINT64_MAX;
+  for (size_t i = 0; m != NULL && m->fair && i < m->n; i++)
+    if (!m->at[i].not_quick && m->net[i] != NET_WRONG && m->at[i].until < at) at = m->at[i].until;
+  return at;
+}
+
+uint64_t gz_multi_waste_ms(const gz_chain *c) {
+  const multi *m = multi_of(c);
+  return m != NULL && m->fair ? m->waste : 0;
+}
+
+void gz_multi_forgive_waste(const gz_chain *c) {
+  multi *m = multi_of(c);
+  if (m != NULL) m->waste = 0;
+}
+
+void gz_multi_outspend_aside(const gz_chain *c, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, gz_outspend *out) {
+  multi *m = multi_of(c);
+  memset(out, 0, sizeof *out);
+  if (m == NULL || !m->fair || !m->in_stop) return;
+  uint64_t from = clock_ms(m), waste = m->waste;
+  m->ask_quick = true;
+  by_turns(m, GZ_MULTI_ASIDE_MS);
+  begin(m, GZ_CALL_OUTSPEND);
+  for (size_t i = 0; i < m->n; i++) {
+    gz_multi_answer *a = &m->report.answers[i];
+    if (ready(m, i)) a->result = ASK(m, i, gz_chain_outspend(&m->servers[i], txid, vout, &a->u.outspend));
+  }
+  seen_spender(m, txid, vout, out);
+  by_turns(m, 0);
+  m->ask_quick = false;
+  /* the time the quick servers were given: all of it but what one of them wasted itself */
+  uint64_t took = clock_ms(m) - from, wasted = m->waste - waste;
+  uint64_t given = took > wasted ? 2 * (took - wasted) : 0;
+  m->waste -= given < m->waste ? given : m->waste;
+}
+
+uint64_t gz_multi_free_at(const gz_chain *c, uint32_t servers, bool all) {
+  const multi *m = multi_of(c);
+  uint64_t at = 0;
+  bool any = false;
+  if (m == NULL || !m->fair) return 0;
+  for (size_t i = 0; i < m->n; i++) {
+    uint64_t u = m->at[i].until;
+    if (!(servers & 1u << i)) continue;
+    if (!any || (all ? u > at : u < at)) at = u;
+    any = true;
+  }
+  return at;
+}
+
+uint32_t gz_multi_send_left(const gz_chain *c, uint32_t servers, const uint8_t *parent, size_t parent_len,
+                            const uint8_t *tx, size_t len) {
+  multi *m = multi_of(c);
+  if (m == NULL) return 0;
+  uint32_t left = 0;
+  begin(m, GZ_CALL_BROADCAST);
+  for (size_t i = 0; i < m->n; i++) {
+    gz_chain_result r;
+    if (!(servers & 1u << i)) continue;
+    if (!ready(m, i)) {
+      if (m->report.answers[i].result == GZ_CHAIN_UNREACHABLE) left |= 1u << i;
+      continue;
+    }
+    if (parent == NULL) {
+      gz_broadcast_result one;
+      r = ASK(m, i, gz_chain_broadcast(&m->servers[i], tx, len, &one));
+    } else {
+      gz_package_result one;
+      r = ASK(m, i, gz_chain_broadcast_package(&m->servers[i], parent, parent_len, tx, len, &one));
+    }
+    if (r == GZ_CHAIN_UNREACHABLE) left |= 1u << i;
+  }
+  return left;
 }
 
 const gz_multi_report *gz_multi_last_report(const gz_chain *c) {

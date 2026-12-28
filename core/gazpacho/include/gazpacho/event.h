@@ -54,7 +54,9 @@ typedef enum {
                                    not final; action.h, WATCHES). Review rev2nd191 F1 */
     GZ_CHAIN_SPEND_ONE_SOURCE   /* a watched outpoint reported spent by `txid` by ONE chain source
                                    only, the other sources not agreeing (none answering, or one
-                                   saying unspent or naming another spender). The spender's bytes
+                                   saying unspent or naming another spender; or all agreeing on a
+                                   spend whose block or bytes one of them holds back, so that it
+                                   cannot be told as OUTPOINT_SPENT yet). The spender's bytes
                                    were fetched and its key-path signature verified against the
                                    watched output (spec/local-api.md 20.3.1, D-chainwire-17,
                                    -18), but whether it is in any mempool rests on that one

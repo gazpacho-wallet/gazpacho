@@ -476,6 +476,66 @@ The worker uses the comparing backend over two operators, so sections 4 to 6 app
 - **Timeouts** are the backend ones (15 s per request by default), and every wait of the worker is interruptible.
 - **Retries** after a failed pass back off from 5 s to 5 min. The servers are never asked faster than `tip_poll_ms` when nothing fails.
 
+### 18.1 Slow, refusing and hostile servers never hold up the others
+
+The program's worker compares two or more servers and switches this on (`gz_multi_set_fair`, `program/pchain.c`); it is off by default, and it changes nothing over a single server. There is one worker thread, as before. (Rewritten 2026-12-28 after review rev431a: the first shape rested slow servers and waited until all were back at once, which two slow truthful servers can prevent for ever.)
+
+**Two kinds of question.**
+
+- **Joint:** every server that does not rest after a failure is asked. Only these settle anything (tip, headers, watches, proofs). The quorum is the one it was. A slow server is asked like any other and is never counted as absent.
+- **Aside:** one output, asked only of the *quick* servers: no request of their last question took over 3 s of their own time (the wait for their pace does not count), they do not rest, and are not being asked. It settles nothing: it can only show a spend that verifies by itself (`GZ_CHAINW_SPEND_ONE_SOURCE`).
+
+**The schedule.** The worker asks one joint question at a time. Before *every request* of one, and between two, it makes a *stop*, and does there what is due, in this order:
+
+1. *Looks:* each channel output (`GZ_CHAINW_FIRST`; the node sets it for a channel's funding output) not asked of the quick servers for 5 minutes, aside.
+2. *Broadcasts* that are due, to the quick servers (to all that can be asked if none is quick). The others are owed them.
+3. *The share:* a question that takes a server more than 3 s is waste, all of it. The quick servers get half as long: outputs asked aside, the one asked longest ago first, none twice in a minute.
+
+In the first 3 s of a server's question a stop does nothing: that server may be a quick one, and must not be passed over because it is busy just then. A quick server that rested and was left out of a look is made up for 30 s later, once.
+
+The joint questions take turns:
+
+- the tip when it is due, its headers, then a pass: each watch that lacks its answer for this tip, channel outputs first, then the one asked longest ago, at most 16 rounds, then the next tip is due. If no tip can be had, each output is asked for evidence, broken off when the tip is due again (300 s at most) and gone on with after it;
+- before each of them at most one debt (a broadcast a server is owed), never twice running;
+- before every fourth, one channel output that not every server was asked about for 10 minutes: the slow one may be the honest one.
+
+**One question to one server ends** after 300 s of the server's time over all its requests, whichever protocol; an aside one after 10 s. The server then counts as not reached, as after a time-out. What was read stays, so the next question goes on from there: headers linked so far, the transactions of a history that do not spend the output (Electrum), the blocks already searched (own node). A server that could not be reached rests 2, 4, 8, 16, then 30 s, and at least half as long as it took to fail, to 30 s. That is the only rest, and nothing waits for a rest but the tip, once, for 30 s at most. A question the worker cuts short itself counts against nobody.
+
+**Why every kind of work has a bound,** whatever the servers do while one is honest and quick. A stop ends: the broadcasts are finite, the share only shrinks but for a server that turns slow in it, which each does once. A stop comes at most one request (15 s) after the last. So a channel's output waits for 5 minutes, one request and one piece of a stop. The share is at least a third of all time, so any output waits for about three rounds of quick questions. No state waits for a slow server, so every joint question ends and the tip is asked for after each pass, or every 300 s and one question. How *long* a pass takes is in the hands of the slowest server: at most 300 s and the share for each watch and server.
+
+**What holds,** with one server that answers within 3 s and its pace of 2 s, whatever one to three others do: slow to their time limit, truthful or lying with the right tip, 429, 503, hanging, garbage, refusing, alternating; an Electrum server with 200 decoy spenders for every output, or with 46,000 headers whose last are missing or wrong; three hostile of four; both orders; the breach in the mempool or in a block (`chain_test_fair`, hostile cases HH-30 and HH-31; `tests/fairsim.h`):
+
+| | bound | worst measured with 1 / 72 / 512 / 1,024 outputs |
+|---|---|---|
+| a breach of a channel's output, to its answer at the honest server | 8 min | 1.8 / 6.3 / 5.4 / 5.4 min |
+| a channel's output not asked about | 8 min | 5.0 / 6.7 / 6.5 / 6.3 min |
+| any output not asked about | 8 min and 7 s for each output: 8 / 16 / 68 / 128 min | 5.0 / 14.4 / 59 / 111 min |
+| a new tip told, if as many servers as the quorum are honest | 7.5 min for each output and server that is not quick, and the headers | 0.2 / 2 / 11 / 22 h |
+
+If *every* server takes 14.9 s a request, no server is quick and these do not hold. Measured with two and three such servers: a breach is answered within 17 min, a channel's output is asked about every 27 min, any other once a pass (below).
+
+**What it costs.** The longest time between two tips told, which is one agreed pass, before (main) and now, with truthful servers. "Slow" is 14.9 s for each request, just inside the time limit; the longer of both orders:
+
+| | 72 outputs | 512 | 1,024 |
+|---|---|---|---|
+| all quick (a pass) | 2.6 → 2.6 min | 17 → 18 min | 35 → 36 min |
+| one slow of two (Esplora) | 21 → 42 min | 2.3 → 4.7 h | 4.6 → 9.3 h |
+| one slow of two (Electrum) | 48 → 108 min | 4.7 → 11.1 h | 9.1 → 22.1 h |
+| two slow of three | 43 → 90 min | 4.8 → 10.5 h | 9.5 → 20.9 h |
+| both slow | 43 → 53 min | 4.8 → 6.3 h | 9.4 → 12.6 h |
+| all three slow | 68 → 87 min | 7.5 → 9.9 h | 15.0 → 19.8 h |
+
+So an honest but slow server beside a quick one makes the agreed work take up to 2.5 times as long (2.42 measured): half as much again for the share, a third for asking the slow one about the channel outputs, and small change. That delays `TIP_SYNCED`, which the exit engine waits for. If every server is slow nobody is quick, there is no share, and it is 1.3 times.
+
+**What two servers must agree on is unchanged.** If fewer honest servers than the quorum are left (one of two, or one of four with a quorum of two), a tip is told only when a hostile one agrees to it, so the hostile ones decide how often; the outputs are still asked about as above. Then a tip can be days apart, longer than on main: with decoys for each of 1,024 outputs, 28 to 42 h with one hostile server, 15.4 days with three of four (1 to 2.2 days at 72 outputs). Main told one every 1 to 4.5 h there, and never asked about most outputs. [BEFORE BALANCES] D-cworker-13.
+
+- **An agreed spend that cannot be told is not silence.** When the servers agree that an output is spent but the ordinary report cannot be made (no tip stands, the block is above the checked tip or still being linked, a server holds back the bytes or the proof), the spend is told as a verified one-source spend. This holds with fairness off as well.
+- **A confirmed breach is told again while no tip can be read.** Its penalties are sent again at each new tip. When the servers' tip was not read for ten minutes, a channel output's confirmed spend is told again as a one-source spend, every ten minutes, and the channel part sends the penalties again. It covers the funding output's spend, not the second stage's outputs: D-cworker-12.
+- **The tip** is not told in the middle of a pass: the engines accept `TIP_SYNCED` for the last tip only, and a pass longer than a block would never give them one. `TIP_SYNCED` means what it did. Headers read before a failure are kept, checked again for their link, and not accepted before the servers' tip is reached.
+- **Broadcasts.** A quick server has a new one at the next stop; a slow one, which may be the honest one, right after, one between two joint questions. A server that could not be reached is given it when it is back, up to six times, new transactions first; at most 256 are owed, and past that every server is asked before the next one is told. A refusal by the quick ones is not final before a slow or resting server was asked.
+
+**What it does not do.** A server on its own is not covered: with one, a server that fails is all there is. If the only honest server is itself slow, the channel outputs are asked of it every 10 minutes and four questions, and the rest once a pass.
+
 ## 19. Broadcast, and packages
 
 `gz_chainw_broadcast(w, id, raw, len)` copies the transaction and queues it. **Exactly one final event** follows each accepted call (unless a reset or shutdown comes first), carrying the caller `id`:

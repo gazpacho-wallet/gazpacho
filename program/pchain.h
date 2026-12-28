@@ -282,6 +282,9 @@ int gzp_chain_timeout(const gzp_chain_t *c, uint64_t now_ms);
  * worker as the watch's tag and named on its SYNCED, FAILED and PENDING. */
 int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen);
 int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
+/* The same for a channel's funding output: looked at first at a new tip, and again in the middle of a pass
+ * (GZ_CHAINW_FIRST, chain_watch.h). */
+int gzp_chain_watch_channel(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
 /* Drop a watch (UNWATCH, action.h): its place in the worker is freed. BUSY is
  * held and asked again like a watch; 0, or -1: fatal. */
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout);

@@ -1832,6 +1832,108 @@ static void test_parse_headers(test_state *T) {
   CHECK(headers_of("[]", 4, &n, out) == GZ_EL_LIST_MALFORMED);
 }
 
+/* The wait for the pace is counted (gz_chain_ops.paced_ms), as long as it really was. */
+static void test_pace_counted(test_state *T) {
+  gz_electrum_config cfg;
+  gz_chain c;
+  gz_chain_tip tip;
+  setup();
+  base_cfg(&cfg, "a.example", "op-a");
+  cfg.min_interval_ms = 700;
+  CHECK_RESULT(gz_electrum_create(&cfg, &F.stream, &c), GZ_CHAIN_OK);
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  uint64_t paced = c.ops->paced_ms(c.ctx), t = F.net.now;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  CHECK(c.ops->paced_ms(c.ctx) - paced >= 600 && c.ops->paced_ms(c.ctx) - paced <= F.net.now - t);
+  paced = c.ops->paced_ms(c.ctx);
+  F.net.cut = true;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  F.net.cut = false;
+  CHECK(c.ops->paced_ms(c.ctx) == paced);
+  gz_chain_destroy(&c);
+}
+
+/* ---- asked by turns (gz_chain_ops.by_turns): one question has an end ------------------ */
+
+static bool may_go_on(void *ctx) {
+  unsigned *left = ctx;
+  if (*left == 0) return false;
+  --*left;
+  return true;
+}
+
+/* A history of many transactions, none of which spends the output until the last: a question that ends early goes on
+ * where it was, and with the time up nothing is sent. */
+static void test_spend_scan_kept(test_state *T) {
+  gz_chain c;
+  gz_outspend sp;
+  unsigned left = 100;
+  gz_chain_turns turns = {may_go_on, &left, 0};
+  setup();
+  int many[12], last;
+  for (int i = 0; i < 12; i++) many[i] = tx1(-1, 0x22, (uint32_t)i, F.w1, sizeof F.w1, 100u + (uint32_t)i);
+  last = F.s;
+  for (int i = 0; i < 12; i++) F.a.mempool[many[i]] = true;
+  (void)last;
+  c = open_el("a.example", "op-a");
+  c.ops->by_turns(c.ctx, &turns);
+  /* F.f1's second output pays w2, and nothing spends it; hide it from the list of unspent ones */
+  CHECK_RESULT(gz_chain_outspend(&c, id_of(F.f1), 0, &sp), GZ_CHAIN_OK);
+  CHECK(sp.spent && memcmp(sp.spender_txid, id_of(F.s), GZ_HASH_LEN) == 0);
+  /* now it says the output is spent and hides the spender: all of the history is read, a part at a time */
+  F.a.hide_from_history = true;
+  F.a.hide[F.s] = true;
+  F.a.lie.on = false;
+  gz_chain_destroy(&c);
+  c = open_el("a.example", "op-a");
+  c.ops->by_turns(c.ctx, &turns);
+  left = 100;
+  gz_chain_tip tip;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  F.a.utxo_vout_delta = 7; /* the output is not listed as unspent */
+  unsigned rounds = 0;
+  fe_log_clear(&F.a);
+  gz_chain_result r = GZ_CHAIN_UNREACHABLE;
+  while (r == GZ_CHAIN_UNREACHABLE && rounds < 50) {
+    left = 5; /* the transaction, the list, the history, and two more */
+    rounds++;
+    r = gz_chain_outspend(&c, id_of(F.f1), 0, &sp);
+  }
+  CHECK_RESULT(r, GZ_CHAIN_MALFORMED); /* neither unspent nor spent by anything it lists */
+  CHECK(rounds >= 6 && rounds <= 8);
+  CHECK(fe_count(&F.a, "blockchain.transaction.get") <= rounds + 13);
+  left = 0;
+  unsigned requests = F.a.requests, connections = F.a.connections;
+  CHECK_RESULT(gz_chain_outspend(&c, id_of(F.f1), 0, &sp), GZ_CHAIN_UNREACHABLE);
+  CHECK(F.a.requests == requests);
+  left = 100;
+  CHECK_RESULT(gz_chain_outspend(&c, id_of(F.f1), 0, &sp), GZ_CHAIN_MALFORMED);
+  CHECK(F.a.connections == connections); /* the connection stayed good */
+  gz_chain_destroy(&c);
+}
+
+/* By turns each request is made once, and given no longer than it may take: what is written, and a reply that drips. */
+static void test_turns_limit(test_state *T) {
+  gz_chain c;
+  gz_chain_tip tip;
+  unsigned left = 100;
+  gz_chain_turns turns = {may_go_on, &left, 500};
+  setup();
+  c = open_el("a.example", "op-a");
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_OK);
+  c.ops->by_turns(c.ctx, &turns);
+  F.a.fault = FE_STALL;
+  uint64_t from = F.net.now;
+  unsigned requests = F.a.requests;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(F.net.now - from == 500 && F.a.requests == requests + 1);
+  c.ops->by_turns(c.ctx, NULL);
+  from = F.net.now;
+  CHECK_RESULT(gz_chain_tip_get(&c, &tip), GZ_CHAIN_UNREACHABLE);
+  CHECK(F.net.now - from >= 2000);
+  gz_chain_destroy(&c);
+}
+
 /* With the argument "hostile": only the lying, stalling and refused-server
  * cases (ctest hostile_electrum_servers); with none: every test. */
 int main(int argc, char **argv) {
@@ -1863,6 +1965,9 @@ int main(int argc, char **argv) {
   RUN(test_many_scripts);
   RUN(test_chain_lies);
   RUN(test_certs);
+  RUN(test_pace_counted);
+  RUN(test_spend_scan_kept);
+  RUN(test_turns_limit);
   if (all) RUN(test_error_forms);
   if (all) RUN(test_parse_headers);
   fe_server_free(&F.a);

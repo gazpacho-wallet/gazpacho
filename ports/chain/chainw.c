@@ -12,6 +12,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "gazpacho/chain_multi.h"
 #include "gazpacho/chain_watch.h"
 
 #include <errno.h>
@@ -198,6 +199,11 @@ static void apply_requests(gz_chainw *w) {
   while (w->req_count > 0) {
     request *r = &w->reqs[w->req_head];
     int rc = GZ_CHAINW_OK;
+    /* the watch the engine is asking about right now stays as it is until its answer has come: it and what was queued
+     * after it wait for that */
+    if ((r->kind == REQ_WATCH_TX || r->kind == REQ_DROP_TX) && gz_watch_asking(w->engine, true, r->txid, 0)) return;
+    if ((r->kind == REQ_WATCH_OUTPOINT || r->kind == REQ_DROP_OUTPOINT) && gz_watch_asking(w->engine, false, r->txid, r->vout))
+      return;
     switch (r->kind) {
       case REQ_WATCH_TX:
         rc = gz_watch_tx(w->engine, r->txid, r->depth, r->flags);
@@ -242,7 +248,7 @@ static void engine_between(void *ctx) {
  * lookup (gz_chainw_coin), `q`, kept in w->coin_*. One call per step, so the
  * engine waits for at most one lookup call. Returns true when the answer is
  * complete in w->coin_ev (known, or not known with the reason). */
-static bool coin_step(gz_chainw *w, const request *q) {
+static bool coin_ask(gz_chainw *w, const request *q) {
   gz_chain *c = w->cfg.chain;
   gz_chainw_event *ev = &w->coin_ev;
   gz_chainw_coin_info *a = &ev->coin;
@@ -286,6 +292,15 @@ static bool coin_step(gz_chainw *w, const request *q) {
       a->confirmations = w->coin_tip.height - w->coin_st.height + 1;
       return true;
   }
+}
+
+/* A lookup is made once, for a person who waits: every server is asked, one that rests too. What it met counts for the
+ * server's next rest. */
+static bool coin_step(gz_chainw *w, const request *q) {
+  gz_multi_ask_all(w->cfg.chain, true);
+  bool done = coin_ask(w, q);
+  gz_multi_ask_all(w->cfg.chain, false);
+  return done;
 }
 
 static void *worker_main(void *arg) {
@@ -462,7 +477,7 @@ static mirror *set_find(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], 
 static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                      uint32_t depth, unsigned flags, uint32_t tag) {
   if (w == NULL || txid == NULL || depth > GZ_CHAINW_MAX_DEPTH ||
-      (flags & ~GZ_CHAINW_NOT_BEFORE) != 0)
+      (flags & ~(GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0)
     return GZ_CHAINW_INVALID;
   request r;
   memset(&r, 0, sizeof r);

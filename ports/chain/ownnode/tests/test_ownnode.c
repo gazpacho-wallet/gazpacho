@@ -1429,6 +1429,80 @@ static void test_search(tstate *T) {
   fn_free(f);
 }
 
+static bool may_go_on(void *ctx) {
+  unsigned *left = ctx;
+  if (*left == 0) return false;
+  --*left;
+  return true;
+}
+
+/* Asked by turns (gz_chain_ops.by_turns): a search whose time is up is not lost; the next question goes on below the
+ * last block read, whatever was mined or undone meanwhile, and what it finds is what a whole search finds. */
+static void test_search_by_turns(tstate *T) {
+  uint8_t nothing[32];
+  memset(nothing, 0x5a, 32);
+  for (int change = 0; change < 3; change++) { /* nothing; a new block; two blocks replaced */
+    world w;
+    build(&w);
+    fake_node *f = w.f;
+    gz_ownnode_config c;
+    cfg_default(&c);
+    c.max_scan_blocks = 4320;
+    c.block_cache = 1;
+    gz_rpc_transport t;
+    for (int i = 0; i < 40; i++) fn_mine(f, 0x01, false, NULL, 0);
+    gz_chain ch = make(f, &c, &t);
+    gz_tx_status s;
+    unsigned left = 1000, rounds = 0;
+    gz_chain_turns turns = {may_go_on, &left, 0};
+    CHECK(ch.ops->by_turns != NULL);
+    ch.ops->by_turns(ch.ctx, &turns);
+    gz_chain_tip tip;
+    CHECK_R(gz_chain_tip_get(&ch, &tip), GZ_CHAIN_OK);
+    unsigned gb = fn_calls(f, "getblock");
+    gz_chain_result r = GZ_CHAIN_UNREACHABLE;
+    while (r == GZ_CHAIN_UNREACHABLE && rounds < 60) {
+      left = 20;
+      rounds++;
+      r = gz_chain_tx_status(&ch, f->tx[w.A].txid, &s); /* in block 4 */
+      if (rounds == 2 && change == 1) fn_mine(f, 0x01, false, NULL, 0);
+      if (rounds == 2 && change == 2) {
+        fn_rewind(f, f->tip - 2);
+        for (int i = 0; i < 3; i++) fn_mine(f, 0x02, false, NULL, 0);
+      }
+    }
+    CHECK_R(r, GZ_CHAIN_OK);
+    CHECK(s.state == GZ_TX_CONFIRMED && s.height == 4 && rounds > 2);
+    /* 45 blocks once each, the new ones, and at most the one it stopped at again; after a reorganisation, anew */
+    CHECK(fn_calls(f, "getblock") - gb <= (change == 2 ? 100u : 60u));
+    /* a miss: the whole chain was read, a part at a time, and is not read again */
+    rounds = 0;
+    r = GZ_CHAIN_UNREACHABLE;
+    while (r == GZ_CHAIN_UNREACHABLE && rounds < 60) {
+      left = 20;
+      rounds++;
+      r = gz_chain_tx_status(&ch, nothing, &s);
+    }
+    CHECK_R(r, GZ_CHAIN_OK);
+    CHECK(s.state == GZ_TX_UNKNOWN && rounds > 2);
+    gb = fn_calls(f, "getblock");
+    left = 100;
+    CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_OK);
+    CHECK(fn_calls(f, "getblock") == gb);
+    left = 0;
+    unsigned requests = f->requests;
+    CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_UNREACHABLE);
+    CHECK(f->requests == requests);
+    left = 100;
+    turns.most_ms = 300;
+    ch.ops->by_turns(ch.ctx, &turns);
+    CHECK_R(gz_chain_tx_status(&ch, nothing, &s), GZ_CHAIN_OK);
+    CHECK(f->last_timeout_ms == 300);
+    gz_chain_destroy(&ch);
+    fn_free(f);
+  }
+}
+
 /* ---- the parser's own cases ------------------------------------------------------------------------ */
 
 static void test_parse(tstate *T) {
@@ -1736,6 +1810,7 @@ int main(void) {
   RUN(test_reorg);
   RUN(test_index_lost);
   RUN(test_search);
+  RUN(test_search_by_turns);
   RUN(test_parse);
   RUN(test_mutant_kills);
   printf("chain_ownnode: %d tests, %d checks, %d failed\n", T->tests, T->checks, T->failed);

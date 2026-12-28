@@ -461,7 +461,7 @@ static int lw_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int te
         char hex[65];
         gzp_hex(FILES[i].funding_txid, 32, hex);
         gzp_log("lwatch-watch-outpoint txid=%s vout=%u", hex, (unsigned)FILES[i].funding_vout); /* internal order, as watch-outpoint */
-        if (gzp_chain_watch_outpoint(chain, FILES[i].funding_txid, FILES[i].funding_vout, 1, 0) != 0) {
+        if (gzp_chain_watch_channel(chain, FILES[i].funding_txid, FILES[i].funding_vout, 1, 0) != 0) {
             w->running = 0;
             w->reason = NULL;
             gzp_log("lwatch state=nobody_locked reason=chain_refused");

@@ -76,6 +76,31 @@ typedef struct el_vc {
   bool used;
 } el_vc;
 
+/* The part of a branch of headers a question cut short had read, from the
+ * height after `from` (whose hash is `prev`): each linked to the one before
+ * and met its proof of work. Not held, and nothing is judged by it, until the
+ * branch reaches the server's tip (el_fetch_branch). */
+typedef struct el_part {
+  uint32_t from;
+  uint8_t prev[GZ_HASH_LEN];
+  size_t n, cap;
+  uint8_t (*hash)[GZ_HASH_LEN];
+  uint32_t *bits;
+} el_part;
+
+/* Transactions of an output's script history that were fetched and do not
+ * spend it, which cannot change: a long history, which anybody can make by
+ * paying the script, is read once (el_outspend). */
+#define EL_SCANS 16
+#define EL_SCAN_FROM 4 /* a history shorter than this is not worth a place */
+typedef struct el_scan {
+  uint8_t txid[GZ_HASH_LEN];
+  uint32_t vout;
+  uint64_t used; /* 0: free */
+  size_t n;
+  uint8_t (*not_it)[GZ_HASH_LEN]; /* GZ_ELECTRUM_MAX_SPEND_SCAN of them */
+} el_scan;
+
 typedef struct electrum {
   gz_stream net;
   gz_electrum_config cfg;
@@ -116,6 +141,12 @@ typedef struct electrum {
   gz_el_utxo *utxos;
   uint8_t *tx;
   size_t tx_cap;
+  bool one_try;         /* gz_chain_ops.by_turns */
+  gz_chain_turns turns; /* while one_try */
+  el_part part;
+  el_scan scan[EL_SCANS];
+  uint64_t scan_uses;
+  uint64_t paced_total; /* gz_chain_ops.paced_ms */
 } electrum;
 
 static const gz_chain_ops el_ops;
@@ -209,9 +240,16 @@ static gz_chain_result el_read_line(electrum *el, size_t cap, uint64_t deadline,
   }
 }
 
-static gz_chain_result el_write(electrum *el, const char *s, size_t n) {
-  return el->net.write(el->net.ctx, el->conn, (const uint8_t *)s, n, el->cfg.timeout_ms) ==
-                 GZ_STREAM_OK
+/* The longest one request may take: writing it and reading its reply together. */
+static uint32_t el_limit(const electrum *el) {
+  return el->one_try && el->turns.most_ms != 0 && el->turns.most_ms < el->cfg.timeout_ms ? el->turns.most_ms
+                                                                                         : el->cfg.timeout_ms;
+}
+
+static gz_chain_result el_write(electrum *el, const char *s, size_t n, uint64_t deadline) {
+  uint64_t now = el->net.now_ms(el->net.ctx);
+  if (now >= deadline) return GZ_CHAIN_UNREACHABLE;
+  return el->net.write(el->net.ctx, el->conn, (const uint8_t *)s, n, (uint32_t)(deadline - now)) == GZ_STREAM_OK
              ? GZ_CHAIN_OK
              : GZ_CHAIN_UNREACHABLE;
 }
@@ -225,6 +263,8 @@ static gz_chain_result el_write(electrum *el, const char *s, size_t n) {
 static gz_chain_result el_roundtrip(electrum *el, const char *method, const char *params,
                                     size_t params_len, size_t cap, gz_el_msg *m, const char **line) {
   char head[EL_PARAMS_MAX];
+  /* the question's time is up: nothing was sent, and the connection stays good for the next question */
+  if (el->one_try && el->turns.go_on != NULL && !el->turns.go_on(el->turns.ctx)) return GZ_CHAIN_UNREACHABLE;
   uint64_t id = ++el->next_id;
   if (cap < EL_CAP_SMALL) cap = EL_CAP_SMALL; /* room for any notification on the way */
   if (cap > el->rx_cap) cap = el->rx_cap;
@@ -235,17 +275,19 @@ static gz_chain_result el_roundtrip(electrum *el, const char *method, const char
   /* keep the request rate polite */
   uint64_t now = el->net.now_ms(el->net.ctx);
   if (el->has_last && now >= el->last_ms && now - el->last_ms < el->cfg.min_interval_ms) {
+    uint64_t from = now;
     el->net.sleep_ms(el->net.ctx, (uint32_t)(el->cfg.min_interval_ms - (now - el->last_ms)));
     now = el->net.now_ms(el->net.ctx);
+    el->paced_total += now - from; /* as long as it was: an interrupt cuts it short */
   }
   el->last_ms = now;
   el->has_last = true;
-  uint64_t deadline = now + el->cfg.timeout_ms;
+  uint64_t deadline = now + el_limit(el);
 
   el->maybe_acted = true; /* from the first byte written, the server may act on it */
-  gz_chain_result r = el_write(el, head, (size_t)w);
-  if (r == GZ_CHAIN_OK) r = el_write(el, params, params_len);
-  if (r == GZ_CHAIN_OK) r = el_write(el, "}\n", 2);
+  gz_chain_result r = el_write(el, head, (size_t)w, deadline);
+  if (r == GZ_CHAIN_OK) r = el_write(el, params, params_len, deadline);
+  if (r == GZ_CHAIN_OK) r = el_write(el, "}\n", 2, deadline);
   if (r != GZ_CHAIN_OK) {
     el_drop(el);
     return r;
@@ -302,7 +344,7 @@ static gz_chain_result el_connect_steps(electrum *el) {
   uint8_t seen[GZ_HASH_LEN];
   bool seen_ok = false;
   memset(seen, 0, sizeof seen);
-  gz_stream_result sr = el->net.open(el->net.ctx, &to, el->cfg.timeout_ms, &conn, seen, &seen_ok);
+  gz_stream_result sr = el->net.open(el->net.ctx, &to, el_limit(el), &conn, seen, &seen_ok);
   if (sr == GZ_STREAM_E_CERT) {
     /* refused before anything was sent; retrying cannot change it */
     el->cert_refused = true;
@@ -373,7 +415,7 @@ static gz_chain_result el_call(electrum *el, const char *method, const char *par
                                const char **line) {
   gz_chain_result r = GZ_CHAIN_UNREACHABLE;
   if (el->in_connect) return el_roundtrip(el, method, params, params_len, cap, m, line);
-  for (uint32_t attempt = 0; attempt < el->cfg.max_attempts; attempt++) {
+  for (uint32_t attempt = 0; attempt < (el->one_try ? 1 : el->cfg.max_attempts); attempt++) {
     if (attempt > 0) {
       uint64_t wait = (uint64_t)el->cfg.backoff_ms << (attempt - 1 > 16 ? 16 : attempt - 1);
       if (wait > EL_MAX_BACKOFF_MS) wait = EL_MAX_BACKOFF_MS;
@@ -554,23 +596,41 @@ static gz_chain_result el_genesis_check(electrum *el) {
   return GZ_CHAIN_OK;
 }
 
+static bool part_reserve(el_part *p, size_t n) {
+  if (n <= p->cap) return true;
+  uint8_t(*h)[GZ_HASH_LEN] = realloc(p->hash, n * sizeof *p->hash);
+  if (h == NULL) return false;
+  p->hash = h;
+  uint32_t *b = realloc(p->bits, n * sizeof *p->bits);
+  if (b == NULL) return false;
+  p->bits = b;
+  p->cap = n;
+  return true;
+}
+
 /*
  * The server's headers from+1 .. to, fetched in chunks into fresh arrays;
  * the first must link to `prev` (the hash held at `from`), each to the one
  * before, each meeting its proof of work, and the last must be `tip_hash`.
+ * If the server stops answering, or the question's time is up, what was read
+ * is kept in el->part and the next question goes on from there.
  */
 static gz_chain_result el_fetch_branch(electrum *el, uint32_t from, uint32_t to,
                                        const uint8_t prev[GZ_HASH_LEN],
                                        const uint8_t tip_hash[GZ_HASH_LEN],
                                        uint8_t (**hash_out)[GZ_HASH_LEN], uint32_t **bits_out) {
   size_t n = to - from;
-  uint8_t(*hash)[GZ_HASH_LEN] = malloc(n * sizeof *hash);
-  uint32_t *bits = malloc(n * sizeof *bits);
-  gz_chain_result r = GZ_CHAIN_OK;
-  if (hash == NULL || bits == NULL) r = GZ_CHAIN_NO_MEMORY;
+  el_part *p = &el->part;
+  /* what a question cut short left, if it began at the same block and is not longer than what is asked now */
+  if (p->n > n || p->from != from || memcmp(p->prev, prev, GZ_HASH_LEN) != 0) p->n = 0;
+  gz_chain_result r = part_reserve(p, n) ? GZ_CHAIN_OK : GZ_CHAIN_NO_MEMORY;
+  uint8_t(*hash)[GZ_HASH_LEN] = p->hash;
+  uint32_t *bits = p->bits;
+  p->from = from;
+  memcpy(p->prev, prev, GZ_HASH_LEN);
   uint8_t last[GZ_HASH_LEN];
-  memcpy(last, prev, GZ_HASH_LEN);
-  for (size_t done = 0; r == GZ_CHAIN_OK && done < n;) {
+  memcpy(last, p->n > 0 ? hash[p->n - 1] : prev, GZ_HASH_LEN);
+  for (size_t done = p->n; r == GZ_CHAIN_OK && done < n;) {
     size_t want = n - done < el->hchunk ? n - done : el->hchunk, got = 0;
     r = el_fetch_headers(el, from + 1u + (uint32_t)done, (uint32_t)want, &got);
     if (r == GZ_CHAIN_NOT_FOUND || (r == GZ_CHAIN_OK && got != want)) r = GZ_CHAIN_MALFORMED;
@@ -584,13 +644,15 @@ static gz_chain_result el_fetch_branch(electrum *el, uint32_t from, uint32_t to,
       bits[done + i] = header_bits(el->hbuf[i]);
     }
     done += got;
+    if (r == GZ_CHAIN_OK) p->n = done;
   }
   if (r == GZ_CHAIN_OK && memcmp(last, tip_hash, GZ_HASH_LEN) != 0) r = GZ_CHAIN_BAD_PROOF;
   if (r != GZ_CHAIN_OK) {
-    free(hash);
-    free(bits);
+    /* kept only when the server was not reached or its time was up; one that contradicts itself begins again */
+    if (r != GZ_CHAIN_UNREACHABLE) p->n = 0;
     return r;
   }
+  memset(p, 0, sizeof *p); /* the caller's now */
   *hash_out = hash;
   *bits_out = bits;
   return GZ_CHAIN_OK;
@@ -1328,6 +1390,31 @@ static gz_chain_result el_script_history(void *ctx, const uint8_t *script, size_
   return GZ_CHAIN_OK;
 }
 
+/* The place of an output's scan: its own, or the one used longest ago, emptied. NULL: no memory, and nothing is kept. */
+static el_scan *scan_of(electrum *el, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
+  el_scan *s = &el->scan[0];
+  for (size_t i = 0; i < EL_SCANS; i++) {
+    el_scan *x = &el->scan[i];
+    if (x->used != 0 && x->vout == vout && memcmp(x->txid, txid, GZ_HASH_LEN) == 0) {
+      x->used = ++el->scan_uses;
+      return x;
+    }
+    if (x->used < s->used) s = x;
+  }
+  if (s->not_it == NULL && (s->not_it = malloc(GZ_ELECTRUM_MAX_SPEND_SCAN * sizeof *s->not_it)) == NULL) return NULL;
+  s->used = ++el->scan_uses;
+  s->n = 0;
+  s->vout = vout;
+  memcpy(s->txid, txid, GZ_HASH_LEN);
+  return s;
+}
+
+static bool scan_has(const el_scan *s, const uint8_t txid[GZ_HASH_LEN]) {
+  for (size_t i = 0; s != NULL && i < s->n; i++)
+    if (memcmp(s->not_it[i], txid, GZ_HASH_LEN) == 0) return true;
+  return false;
+}
+
 static gz_chain_result el_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                                    gz_outspend *out) {
   electrum *el = ctx;
@@ -1354,10 +1441,12 @@ static gz_chain_result el_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], u
   r = el_history(el, sh, &nh);
   if (r != GZ_CHAIN_OK) return r;
   size_t scanned = 0;
+  el_scan *seen = nh >= EL_SCAN_FROM ? scan_of(el, txid, vout) : NULL;
   for (size_t i = 0; i < nh; i++) {
     gz_el_hist h = el->hist[i]; /* copied: the list is reused by the calls below */
     if (memcmp(h.txid, txid, GZ_HASH_LEN) == 0) continue;
     if (++scanned > GZ_ELECTRUM_MAX_SPEND_SCAN) return GZ_CHAIN_TOO_LARGE;
+    if (scan_has(seen, h.txid)) continue;
     size_t slen = 0;
     r = el_fetch_tx(el, h.txid, el->tx, el->tx_cap, &slen);
     if (r == GZ_CHAIN_NOT_FOUND) return GZ_CHAIN_MALFORMED; /* in its history, yet unknown */
@@ -1382,6 +1471,7 @@ static gz_chain_result el_outspend(void *ctx, const uint8_t txid[GZ_HASH_LEN], u
       *out = o;
       return GZ_CHAIN_OK;
     }
+    if (seen != NULL && seen->n < GZ_ELECTRUM_MAX_SPEND_SCAN) memcpy(seen->not_it[seen->n++], h.txid, GZ_HASH_LEN);
   }
   /* neither unspent nor spent by anything it lists */
   return GZ_CHAIN_MALFORMED;
@@ -1558,7 +1648,7 @@ static gz_chain_result el_broadcast_package(void *ctx, const uint8_t *parent, si
   /* the version decides; it is known once connected */
   if (el->conn == NULL) {
     gz_chain_result r = GZ_CHAIN_UNREACHABLE;
-    for (uint32_t attempt = 0; attempt < el->cfg.max_attempts && el->conn == NULL; attempt++) {
+    for (uint32_t attempt = 0; attempt < (el->one_try ? 1 : el->cfg.max_attempts) && el->conn == NULL; attempt++) {
       if (attempt > 0) el->net.sleep_ms(el->net.ctx, el->cfg.backoff_ms);
       r = el_connect(el);
       if (r != GZ_CHAIN_OK) el_drop(el);
@@ -1664,6 +1754,13 @@ static bool el_describe(void *ctx, gz_chain_info *out) {
   return true;
 }
 
+static void el_by_turns(void *ctx, const gz_chain_turns *t) {
+  electrum *el = ctx;
+  el->one_try = t != NULL;
+  if (t != NULL) el->turns = *t;
+}
+static uint64_t el_paced_ms(void *ctx) { return ((electrum *)ctx)->paced_total; }
+
 static void el_destroy(void *ctx) {
   electrum *el = ctx;
   if (el == NULL) return;
@@ -1677,6 +1774,9 @@ static void el_destroy(void *ctx) {
   free(el->hbuf);
   free(el->chain.hash);
   free(el->chain.bits);
+  free(el->part.hash);
+  free(el->part.bits);
+  for (size_t i = 0; i < EL_SCANS; i++) free(el->scan[i].not_it);
   free(el);
 }
 
@@ -1696,6 +1796,8 @@ static const gz_chain_ops el_ops = {
     .broadcast_package = el_broadcast_package,
     .mempool_min = NULL, /* the protocol's relay fee is not the mempool minimum */
     .describe = el_describe,
+    .by_turns = el_by_turns,
+    .paced_ms = el_paced_ms,
     .destroy = el_destroy,
 };
 

@@ -40,10 +40,10 @@ cw-gone-mask ## multi.c ## if (absent(m, i)) gone |= 1u << i; ## ;
 cw-answered-cb ## multi.c ## if (m->cfg.answered != NULL) m->cfg.answered(m->cfg.accept_ctx, answered); ## ;
 cw-seen-hash ## multi.c ## if (!gz_txid_from_raw(raw, len, check) || !hash_eq(check, spender_txid)) return false; ## if (!gz_txid_from_raw(raw, len, check)) return false;
 cw-seen-input ## multi.c ## if (!hash_eq(sp.prev, txid) || sp.prev_vout != vout) return false; ## if (0) return false;
-cw-seen-spender ## multi.c ## seen_spender(m, txid, vout, out);\n  return v; ## return v;
+cw-seen-spender ## multi.c ## seen_spender(m, txid, vout, out);\n  return v; ## return v; ## 1
 cw-seen-disagree ## multi.c ## if (v == GZ_CHAIN_OK && out->spent) return v; ## if (v != GZ_CHAIN_NO_QUORUM && v != GZ_CHAIN_NEEDS_OTHER_SOURCE) return v;
-cw-watch-seen ## watch.c ## tell_seen(e, w, r, &sp);\n  if (r != GZ_CHAIN_OK) return r; ## if (r != GZ_CHAIN_OK) return r;
-cw-watch-evidence ## watch.c ## evidence_pass(e);\n      if (stopped(e)) return GZ_CHAIN_OK; ## if (stopped(e)) return GZ_CHAIN_OK;
+cw-watch-seen ## watch.c ## if (r != GZ_CHAIN_OK || !sp.spent) tell_seen(e, w, r, &sp, all_answered_it(e)); ## ;
+cw-watch-evidence ## watch.c ## (void)evidence_pass(e, 0); ## ;
 # Fix round 3 (reviews e/f at 9bc20bcf): a one-source spend needs its signature verified (the verifier hook, the
 # spent transaction required, its output's real amount and script); every distinct verified spender kept, a refused
 # one never in the way (the Medium); the watch tells each once as GZ_CHAINW_SPEND_ONE_SOURCE and forgets it when
@@ -56,7 +56,7 @@ cw-seen-dup ## multi.c ## if (k < out->n_seen) continue; /* kept already, from a
 cw-seen-first ## multi.c ## for (size_t i = 0; i < m->n && out->n_seen < GZ_OUTSPEND_SEEN_MAX; i++) { ## for (size_t i = 0; i < m->n && out->n_seen < 1; i++) {
 cw-seen-liar-first ## multi.c ## prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))\n      continue; ## prev, prev_len, m->cfg.verify_spend, m->cfg.verify_ctx))\n      return;
 cw-watch-seen-once ## watch.c ## if (now - w->lone_at[at] < GZ_CHAINW_ONE_SOURCE_AGAIN_MS) continue; /* told, and not yet due again */ ## ;
-cw-watch-forget ## watch.c ## if (still) {\n      keep_at[n_keep] = w->lone_at[i]; ## {\n      keep_at[n_keep] = w->lone_at[i];
+cw-watch-forget ## watch.c ## if (!whole || reported(sp, w->lone[i])) {\n      keep_at[n_keep] = w->lone_at[i]; ## {\n      keep_at[n_keep] = w->lone_at[i];
 cw-watch-kind ## watch.c ## event_init(&ev, GZ_CHAINW_SPEND_ONE_SOURCE); ## event_init(&ev, GZ_CHAINW_OUTPOINT_SPENT);
 # not listed cw-seen-withheld: seen_spender's skip when the spent transaction is not returned, dropped, is the same: its
 #   length stays 0, so the checks' hash of the spent transaction fails (cw-seen-prev-hash); the skip saves the work

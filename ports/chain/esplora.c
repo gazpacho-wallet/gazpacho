@@ -651,7 +651,17 @@ typedef struct esplora {
   /* The last POST ended unanswered after it may have reached the server (a
    * time-out or a 5xx): it must not be sent again anywhere. */
   bool last_maybe_acted;
+  bool one_try;         /* gz_chain_ops.by_turns */
+  gz_chain_turns turns; /* while one_try */
+  uint64_t paced_total; /* gz_chain_ops.paced_ms */
 } esplora;
+
+/* A wait for the pace, counted as long as it was: an interrupt cuts it short. */
+static void es_pace(esplora *es, uint32_t ms) {
+  uint64_t from = es->http.now_ms(es->http.ctx);
+  es->http.sleep_ms(es->http.ctx, ms);
+  es->paced_total += es->http.now_ms(es->http.ctx) - from;
+}
 
 static bool is_blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
@@ -683,9 +693,11 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
 
   uint32_t throttles = 0;
   bool throttled = false; /* the last try met the throttle, already waited out below */
-  for (uint32_t attempt = 0; attempt < es->cfg.max_attempts; attempt++) {
+  uint32_t attempts = es->one_try ? 1 : es->cfg.max_attempts;
+  for (uint32_t attempt = 0; attempt < attempts; attempt++) {
     bool waited = throttled;
     throttled = false;
+    if (es->one_try && es->turns.go_on != NULL && !es->turns.go_on(es->turns.ctx)) return GZ_CHAIN_UNREACHABLE;
     if (attempt > 0 && !waited) {
       uint64_t wait = (uint64_t)es->cfg.backoff_ms << (attempt - 1 > 16 ? 16 : attempt - 1);
       if (wait > ES_MAX_BACKOFF_MS) wait = ES_MAX_BACKOFF_MS;
@@ -695,7 +707,7 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
     uint32_t gap = es->paced_ms > es->cfg.min_interval_ms ? es->paced_ms : es->cfg.min_interval_ms;
     uint64_t now = es->http.now_ms(es->http.ctx);
     if (es->has_last && now >= es->last_ms && now - es->last_ms < gap) {
-      es->http.sleep_ms(es->http.ctx, (uint32_t)(gap - (now - es->last_ms)));
+      es_pace(es, (uint32_t)(gap - (now - es->last_ms)));
       now = es->http.now_ms(es->http.ctx);
     }
     if (es->cfg.pacer != NULL) {
@@ -707,7 +719,7 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
         if (!p->has_last || now < p->last_ms || now - p->last_ms >= p->interval_ms) break;
         uint32_t left = (uint32_t)(p->interval_ms - (now - p->last_ms));
         pthread_mutex_unlock(&p->mu);
-        es->http.sleep_ms(es->http.ctx, left);
+        es_pace(es, left);
         pthread_mutex_lock(&p->mu);
       }
       p->last_ms = now;
@@ -727,6 +739,7 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
     req.body_len = body_len;
     req.content_type = content_type;
     req.timeout_ms = es->cfg.timeout_ms;
+    if (es->one_try && es->turns.most_ms != 0 && es->turns.most_ms < req.timeout_ms) req.timeout_ms = es->turns.most_ms;
     gz_http_result hr = es->http.request(es->http.ctx, &req, es->buf, cap, &resp);
     if (hr == GZ_HTTP_OK) {
       if (resp.len > cap) return GZ_CHAIN_TOO_LARGE; /* a transport that broke its promise */
@@ -735,6 +748,10 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
       if (resp.status == 429) {
         /* refused before doing anything: safe to repeat, once the throttle has passed */
         if (es->cfg.throttle_waits == 0) continue; /* one of max_attempts (the default) */
+        if (es->one_try) {
+          es->paced_ms = ES_THROTTLED_INTERVAL_MS;
+          break; /* the caller waits, and asks others meanwhile */
+        }
         if (throttles >= es->cfg.throttle_waits) break;
         uint64_t wait = (uint64_t)ES_THROTTLE_WAIT_MS << throttles;
         if (wait > ES_MAX_BACKOFF_MS) wait = ES_MAX_BACKOFF_MS;
@@ -1270,6 +1287,13 @@ static bool es_describe(void *ctx, gz_chain_info *out) {
   return true;
 }
 
+static void es_by_turns(void *ctx, const gz_chain_turns *t) {
+  esplora *es = ctx;
+  es->one_try = t != NULL;
+  if (t != NULL) es->turns = *t;
+}
+static uint64_t es_paced_ms(void *ctx) { return ((esplora *)ctx)->paced_total; }
+
 static void es_destroy(void *ctx) {
   esplora *es = ctx;
   if (es == NULL) return;
@@ -1292,6 +1316,8 @@ static const gz_chain_ops es_ops = {
     .fee_estimates = es_fee_estimates,
     .mempool_min = es_mempool_min,
     .broadcast_package = es_broadcast_package,
+    .by_turns = es_by_turns,
+    .paced_ms = es_paced_ms,
     .describe = es_describe,
     .destroy = es_destroy,
 };

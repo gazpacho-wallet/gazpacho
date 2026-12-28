@@ -40,6 +40,7 @@ struct gzp_chain_net {
 /* A watch the node holds (D-chainwire-6). */
 struct gzp_chain_watch {
     int is_tx;
+    int first; /* GZ_CHAINW_FIRST */
     uint8_t txid[32];
     uint32_t vout, depth, gen;
 };
@@ -84,6 +85,7 @@ struct gzp_chain_req {
     uint8_t txid[32];
     uint32_t vout, depth;
     uint32_t gen; /* REQ_WATCH_*: the action's generation, the watch's tag */
+    int first;    /* REQ_WATCH_OUTPOINT: GZ_CHAINW_FIRST */
     uint64_t id;
     uint8_t *tx; /* REQ_BROADCAST: a copy; REQ_PACKAGE: the parent then the child */
     size_t len;
@@ -134,7 +136,8 @@ static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
 {
     switch (r->kind) {
     case REQ_WATCH_TX: return gz_chainw_watch_tx_tagged(c->w, r->txid, r->depth, 0, r->gen);
-    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint_tagged(c->w, r->txid, r->vout, r->depth, 0, r->gen);
+    case REQ_WATCH_OUTPOINT:
+        return gz_chainw_watch_outpoint_tagged(c->w, r->txid, r->vout, r->depth, r->first ? GZ_CHAINW_FIRST : 0, r->gen);
     case REQ_UNWATCH_TX: return gz_chainw_unwatch_tx(c->w, r->txid);
     case REQ_UNWATCH_OUTPOINT: return gz_chainw_unwatch_outpoint(c->w, r->txid, r->vout);
     case REQ_PACKAGE:
@@ -241,7 +244,7 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
 
 /* The watch table: set (or set again, its depth and tag the newest), or dropped. */
 static void watch_note(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen,
-                       int drop)
+                       int first, int drop)
 {
     size_t i;
     if (!c->watches) return;
@@ -255,7 +258,9 @@ static void watch_note(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32
     if (i == c->n_watches) {
         if (c->n_watches == GZP_MAX_WATCHES) return;   /* the worker refuses more anyway (FULL) */
         c->n_watches++;
+        c->watches[i].first = 0;
     }
+    if (first) c->watches[i].first = 1;   /* kept when set again without it, as the worker keeps it */
     c->watches[i].is_tx = is_tx;
     memcpy(c->watches[i].txid, txid, 32);
     c->watches[i].vout = vout;
@@ -277,12 +282,12 @@ int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, u
     r.depth = depth;
     r.gen = gen;                 /* the watch's tag, in the same request (review A of #132, L1) */
     rc = submit(c, &r);
-    if (rc == 0) watch_note(c, 1, txid, 0, depth, gen, 0);
+    if (rc == 0) watch_note(c, 1, txid, 0, depth, gen, 0, 0);
     gzpc_watch(GZPC_WATCH_TX, txid, 0, 0, 1, depth, gen, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
     return rc;
 }
 
-int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
+static int watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen, int first)
 {
     gzp_chain_req_t r;
     int rc;
@@ -296,10 +301,21 @@ int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vo
     r.vout = vout;
     r.depth = depth;
     r.gen = gen;
+    r.first = first;
     rc = submit(c, &r);
-    if (rc == 0) watch_note(c, 0, txid, vout, depth, gen, 0);
+    if (rc == 0) watch_note(c, 0, txid, vout, depth, gen, first, 0);
     gzpc_watch(GZPC_WATCH_OUTPOINT, txid, 1, vout, 1, depth, gen, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
     return rc;
+}
+
+int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
+{
+    return watch_outpoint(c, txid, vout, depth, gen, 0);
+}
+
+int gzp_chain_watch_channel(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
+{
+    return watch_outpoint(c, txid, vout, depth, gen, 1);
 }
 
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout)
@@ -315,7 +331,7 @@ int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_
     memcpy(r.txid, txid, 32);
     r.vout = vout;
     rc = submit(c, &r);
-    if (rc == 0) watch_note(c, is_tx, txid, vout, 0, 0, 1);
+    if (rc == 0) watch_note(c, is_tx, txid, vout, 0, 0, 0, 1);
     gzpc_watch(GZPC_UNWATCH, txid, !is_tx, vout, 0, 0, 0, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
     return rc;
 }
@@ -1206,6 +1222,9 @@ static gz_chainw *worker_start(gzp_chain_t *c, gzp_chain_client_t *k)
      * engine's among them (the recovery preview, local-api.md 15.6). At the servers' pace (esplora.c,
      * min_interval_ms) a pass of GZP_CHAIN_LINK_STEP headers takes a few seconds. */
     wc.link_step = GZP_CHAIN_LINK_STEP;
+    /* one slow or refusing server never holds up a breach answer (chain_multi.h): each has its own back-off, and
+     * the worker never waits one out inside a question to another. Nothing over a single server. */
+    gz_multi_set_fair(k->view, true);
     wc.interrupt = client_interrupt;
     wc.interrupt_ctx = k;
     return gz_chainw_new(&wc);
@@ -1401,7 +1420,8 @@ int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_
     for (i = 0; i < c->n_watches; i++) {
         const struct gzp_chain_watch *wt = &c->watches[i];
         int rc = wt->is_tx ? gz_chainw_watch_tx_tagged(c->w, wt->txid, wt->depth, 0, wt->gen)
-                           : gz_chainw_watch_outpoint_tagged(c->w, wt->txid, wt->vout, wt->depth, 0, wt->gen);
+                           : gz_chainw_watch_outpoint_tagged(c->w, wt->txid, wt->vout, wt->depth,
+                                                             wt->first ? GZ_CHAINW_FIRST : 0, wt->gen);
         if (rc == GZ_CHAINW_OK) {
             set++;
         } else {
@@ -1412,6 +1432,7 @@ int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_
             r.vout = wt->vout;
             r.depth = wt->depth;
             r.gen = wt->gen;
+            r.first = wt->first;
             if (c->n_backlog < c->backlog_cap) c->backlog[c->n_backlog++] = r;   /* asked again, in order */
         }
     }

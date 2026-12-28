@@ -818,6 +818,36 @@ static void test_broadcast_not_held_by_a_stall(test_state *T) {
   wx_close(&x);
 }
 
+/* Fairness on: requests are taken between two requests of one question, but not one that touches the watch being asked
+ * about. P:0 is dropped and Q:0 watched, in its place, while a server is asked about P:0. P:0 is not
+ * spent and Q:0 is: P:0's answer is never taken for Q:0's. */
+static void test_dropped_while_asked(test_state *T) {
+  wx x;
+  wx_open(&x);
+  x.cfg.report_synced = true;
+  gz_multi_set_fair(&x.stack.multi, true);
+  views(&x, SIM_A, SIM_H0 + 5);
+  sim_lock(&x.net);
+  x.net.stall_view = 0; /* the first asked: a stop comes before the other's request */
+  x.net.stall_path = "/outspend/0";
+  x.net.stall = true;
+  sim_unlock(&x.net);
+  wx_start(&x);
+  CHECK(gz_chainw_watch_outpoint(x.w, x.net.world.p, 0, 3, 0) == GZ_CHAINW_OK);
+  wait_stalled(&x);
+  CHECK(gz_chainw_unwatch_outpoint(x.w, x.net.world.p, 0) == GZ_CHAINW_OK);
+  CHECK(gz_chainw_watch_outpoint(x.w, x.net.world.q, 0, 3, 0) == GZ_CHAINW_OK);
+  stall(&x, false);
+  uint64_t end = ms_now() + LONG_MS;
+  while (strstr(x.log, "spent Q:0 by T") == NULL && ms_now() < end) {
+    nap(10);
+    drain(&x);
+  }
+  const char *spent = strstr(x.log, "spent Q:0 by T"), *synced = strstr(x.log, "synced Q:0");
+  CHECK(spent != NULL && (synced == NULL || synced > spent));
+  wx_close(&x);
+}
+
 /* M3. A tip never takes the place of a report waiting in a full queue. */
 static void test_tip_never_replaces_a_report(test_state *T) {
   wx x;
@@ -1264,6 +1294,7 @@ int main(void) {
   RUN(test_broadcast_and_release);
   RUN(test_broadcast_not_held_by_a_stall);
   RUN(test_broadcast_handed_over_mid_pass);
+  RUN(test_dropped_while_asked);
   RUN(test_tip_never_replaces_a_report);
   RUN(test_reset_drops_a_pass_in_flight);
   RUN(test_reset_stops_a_long_pass);
