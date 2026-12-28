@@ -1320,6 +1320,10 @@ static void test_not_live(void)
                 CHECK(gz_sign_output_closed(h.p[1].e, x->funding.txid, x->funding.vout) == 1);
                 CHECK(gz_sign_output_closed(h.p[1].e, x->funding.txid, x->funding.vout + 1) == 0);
                 CHECK(gz_sign_output_closed(NULL, x->funding.txid, 0) == 1 && gz_sign_output_closed(h.p[1].e, NULL, 0) == 1);
+                h.p[1].e->exposures_lost = 1;   /* records lost: closed where one says so, never open anywhere else */
+                CHECK(gz_sign_output_closed(h.p[1].e, x->funding.txid, x->funding.vout) == GZ_SIGN_OUTPUT_CLOSED);
+                CHECK(gz_sign_output_closed(h.p[1].e, x->funding.txid, x->funding.vout + 1) == GZ_SIGN_OUTPUT_UNKNOWN);   /* Kills C7_LOST_UNKNOWN */
+                h.p[1].e->exposures_lost = 0;
             }
             CHECK(!gz_sign_lobby_abandoned(h.p[1].e, exposed_of(h.p[1].e, a)->scope));       /* and by the watch budget */
             /* Kills REPLAY_NOT_LIVE_KEPT (left memory), REPLAY_NOT_LIVE_HELD */
@@ -1369,6 +1373,89 @@ static void test_not_live(void)
         h_init(&h, 1);
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
         CHECK(gz_sign_resolve(h.p[1].e, id, GZ_SIGN_END_NOT_LIVE + 1, &list) == GZ_ERR_ARGUMENT && list.count == 0);
+        h_free(&h);
+    }
+}
+
+/* Every message delivered but a round_complete to member 1, which stays queued. */
+static void flush_but_complete(harness_t *h)
+{
+    size_t i = 0;
+    for (size_t guard = 0; i < h->nq && guard < 200000; guard++) {
+        if (h->q[i].to == 1 && h_kind_of(h->q[i].b, h->q[i].len) == GZ_SIGN_MSG_COMPLETE) i++;
+        else h_deliver(h, i, 0);
+    }
+}
+
+/* As nl_other_tree for every definition but the first one built since NL_BUILT was cleared: a start rebuilds round 1's
+ * tree, then round 2's. */
+static int NL_BUILT;
+static void nl_second_tree(gz_sign_def_t *dd, int which)
+{
+    if (NL_BUILT++) nl_other_tree(dd, which);
+}
+
+/* C7 at the ack (safety-rule.md C7; review of #434): the partial signatures of a second tree left under a version that
+ * had forgotten the first one's record when it ended funded, not live. Started again with this version, the member
+ * holds both records and never acks the second tree, however often the round_complete comes. And with records lost at
+ * the start (lost = 1) it acks nothing at all: no record held says the output is closed, and none can say it is open. */
+static void test_c7_at_ack(void)
+{
+    for (int lost = 0; lost < 2; lost++) {
+        harness_t h;
+        gz_action_list_t list;
+        uint8_t a[32], b[32];
+        h_init(&h, 3);
+        h.p[0].e->cfg.retry = NULL;
+        if (!lost) {
+            CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+            h_flush(&h, 100000);
+            const gz_sign_round_t *ra = h_newest(&h, 1);
+            CHECK(ra && ra->state == GZ_SIGN_ROUND_COMPLETE);
+            if (!ra) { h_free(&h); return; }
+            memcpy(a, ra->id, 32);
+            for (uint32_t g = 1; g <= 3; g++) {
+                gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+                CHECK(gz_sign_resolve(h.p[g].e, a, GZ_SIGN_END_NOT_LIVE, &list) == GZ_OK);
+                h_apply(&h, g, &list);
+                drop_exposure(h.p[g].e, a);                /* as that version did, in memory only */
+            }
+            h.builder.mutate = nl_other_tree;
+        }
+        CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+        flush_but_complete(&h);
+        const gz_sign_round_t *r = h_newest(&h, 1);
+        CHECK(r && r->state == GZ_SIGN_ROUND_ACTIVE && r->ever_partial && r->tier_state[r->def.n_tiers - 1] == GZ_SIGN_TIER_DONE);
+        CHECK(q_find(&h, 0, 1, GZ_SIGN_MSG_COMPLETE) >= 0);
+        if (!r) { h_free(&h); return; }
+        memcpy(b, r->id, 32);
+        const size_t acks = h_count_kind(&h, 1, GZ_SIGN_MSG_ACK), done = count_recs(&h, 1, GZ_SIGN_REC_ROUND_COMPLETED);
+        CHECK(acks == (lost ? 0u : 1u));                   /* the first tree's */
+        if (!lost) h.builder.mutate = nl_second_tree;
+        for (int again = 0; again < 2; again++) {
+            NL_BUILT = 0;
+            CHECK(h_restart(&h, 1) == GZ_OK && h.p[1].e->n_exposures == (lost ? 1u : 2u));
+            if (lost) h.p[1].e->exposures_lost = 1;
+            long k = q_find(&h, 0, 1, GZ_SIGN_MSG_COMPLETE);
+            CHECK(k >= 0);
+            if (k < 0) break;
+            h_inject(&h, 0, 1, h.q[k].b, h.q[k].len);      /* a copy: the queued one comes again after the next start */
+            r = h_find(&h, 1, b);
+            CHECK(r && r->state == GZ_SIGN_ROUND_UNFINISHED && r->ack_refused);              /* Kills C7_AT_ACK, C7_LOST_AT_ACK */
+            CHECK(r && r->why == (lost ? GZ_SIGN_WHY_CAPACITY : GZ_SIGN_WHY_OTHER_TREE));
+            CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks && count_recs(&h, 1, GZ_SIGN_REC_ROUND_COMPLETED) == done);
+        }
+        CHECK(h.errors == 0);
+        h_free(&h);
+    }
+    {   /* the control: the same start with its one record whole acks */
+        harness_t h;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+        flush_but_complete(&h);
+        CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == 0 && h_restart(&h, 1) == GZ_OK);
+        h_flush(&h, 100000);
+        CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) >= 1 && h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
         h_free(&h);
     }
 }
@@ -2469,6 +2556,7 @@ static void test_wb_main(void)
     test_short_lists();
     test_evicted_unresolved();
     test_not_live();
+    test_c7_at_ack();
     test_exposure_room();
     test_padded_ack();
     test_padded_proposal();

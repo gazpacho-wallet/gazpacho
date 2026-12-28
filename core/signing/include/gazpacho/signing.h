@@ -933,9 +933,14 @@ int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32]);
  * its ready checks answered `unready` reason 4) until every such attempt is Dead, funded, not live, or archived.
  * The node also refuses a join of the lobby while it holds (closed_seat_followed). */
 int gz_sign_lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32]);
-/* Member, safety-rule.md C7 "One tree per funding output, ever": 1 if a creation on funding output txid:vout ended
- * funded, not live, held or with its exposure entry only: no round on it is signed again (reason 11), and no factory
- * on it is ever Live (the funding engine asks it: gz_fund_hooks_t.output_closed). Reads only. */
+/* Member, safety-rule.md C7 "One tree per funding output, ever": CLOSED if a creation on funding output txid:vout
+ * ended funded, not live, held or with its exposure entry only: no round on it is signed again (reason 11), and no
+ * factory on it is ever Live (the funding engine asks it: gz_fund_hooks_t.output_closed). UNKNOWN if no record held
+ * says so but records were lost at the start (exposures_lost): never read as open, and no verdict on the output
+ * either. Any answer but OPEN refuses. Reads only. */
+#define GZ_SIGN_OUTPUT_OPEN    0
+#define GZ_SIGN_OUTPUT_CLOSED  1
+#define GZ_SIGN_OUTPUT_UNKNOWN 2
 int gz_sign_output_closed(const gz_sign_t *e, const uint8_t txid[32], uint32_t vout);
 /* Member, safety-rule.md C7 "Watch budget": lobby `scope` was dropped under the watch budget (the node, in the
  * drop's bracket). Every attempt of it that is Abandoned now, held or with an exposure entry only, is archived:

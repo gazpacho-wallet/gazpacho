@@ -1012,20 +1012,23 @@ static uint8_t entry_state(const gz_sign_t *e, size_t i)
     return GZ_SIGN_ROUND_FREE;
 }
 
-/* C7, "one tree per funding output, ever" (safety-rule.md): 1 if a creation on output txid:vout ended funded, not
- * live. The output is on the chain and is no factory of this member's: nothing on it is signed again, or ever Live. */
+/* C7, "one tree per funding output, ever" (safety-rule.md): CLOSED if a creation on output txid:vout ended funded, not
+ * live. The output is on the chain and is no factory of this member's: nothing on it is signed again, or ever Live.
+ * With records lost at the start none may say so of any output: UNKNOWN, never open. */
 int gz_sign_output_closed(const gz_sign_t *e, const uint8_t txid[32], uint32_t vout)
 {
-    if (!e || !txid) return 1;
+    if (!e || !txid) return GZ_SIGN_OUTPUT_CLOSED;
     for (size_t i = 0; i < e->n_exposures; i++)
         if (e->exposed[i].purpose != GZ_SIGN_PURPOSE_CLOSE && same(e->exposures[i].funding.txid, txid, 32) &&
-            e->exposures[i].funding.vout == vout && entry_state(e, i) == GZ_SIGN_ROUND_NOT_LIVE) return 1;   /* RULE:C7_NOT_LIVE_CLOSED */
-    return 0;
+            e->exposures[i].funding.vout == vout && entry_state(e, i) == GZ_SIGN_ROUND_NOT_LIVE) return GZ_SIGN_OUTPUT_CLOSED;   /* RULE:C7_NOT_LIVE_CLOSED */
+    if (e->exposures_lost) return GZ_SIGN_OUTPUT_UNKNOWN;                                   /* RULE:C7_LOST_UNKNOWN */
+    return GZ_SIGN_OUTPUT_OPEN;
 }
 
 /* C7 for creation round r: 1 if it may not be signed for its funding outpoint, an exposure record being there for
- * another tree, or for any tree once that creation ended funded, not live. Asked at the proposal and again before
- * the partial signatures. */
+ * another tree, or for any tree once that creation ended funded, not live. Asked at the proposal, again before the
+ * partial signatures, and again before the ack. Records lost are not its question: exposure_room refuses a round
+ * then (reason 9), and the ack asks for them itself. */
 static int closed_outpoint(const gz_sign_t *e, const gz_sign_round_t *r)
 {
     for (size_t i = 0; i < e->n_exposures; i++) {
@@ -1033,7 +1036,7 @@ static int closed_outpoint(const gz_sign_t *e, const gz_sign_round_t *r)
             e->exposures[i].funding.vout != r->def.funding_vout) continue;
         if (!same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) return 1;                   /* RULE:C7_OTHER_TREE */
     }
-    return gz_sign_output_closed(e, r->def.funding_txid, r->def.funding_vout);
+    return gz_sign_output_closed(e, r->def.funding_txid, r->def.funding_vout) == GZ_SIGN_OUTPUT_CLOSED;
 }
 
 /* H11 (safety-rule.md), checked by the member, not taken on trust, at the proposal and again before its
@@ -2172,6 +2175,11 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
         if (r->tier_state[t] != GZ_SIGN_TIER_DONE) return;
     if (r->state != GZ_SIGN_ROUND_ACTIVE || r->ack_refused || len > sizeof r->complete_msg ||
         !signed_by(e, m, r->def.participants[0].contribution_key)) return;
+    /* C7 again before the ack (safety-rule.md C7): the partial signatures of a second tree may have left under a
+     * version that did not refuse it. Never acked, so an honest host never funds it (H1). With records lost at the
+     * start the answer is not known: no ack either. */
+    if (closed_outpoint(e, r)) { member_refuse_ack(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return; }     /* RULE:C7_AT_ACK */
+    if (e->exposures_lost) { member_refuse_ack(e, r, GZ_SIGN_WHY_CAPACITY, em); return; }          /* RULE:C7_LOST_AT_ACK */
     /* The signing-time check again, at the tip the ack will be judged from (gz_tree_may_ack). Not yet (the
      * hook has nothing to judge from, such as no tip after a start): nothing changes, and the host's
      * round_complete comes again (review B of PR 52, L4). */
