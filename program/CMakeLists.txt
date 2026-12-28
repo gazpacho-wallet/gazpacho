@@ -463,6 +463,15 @@ gz_add_test(program_view ${CMAKE_SOURCE_DIR}/tests/program/test_view.c gazpacho_
 gz_add_test(program_activity ${CMAKE_SOURCE_DIR}/tests/program/test_activity.c gazpacho_program_test)
 # The factories (local-api.md 16.1): from the journal's records, the same after a rebuild, nothing secret
 gz_add_test(program_factories ${CMAKE_SOURCE_DIR}/tests/program/test_factories.c gazpacho_program_test)
+# The same where they reach the API: the status call's watching facts and GET /factories with its query, in
+# the real program code, with no node (both reviews of #426)
+gz_add_test(program_factories_api ${CMAKE_SOURCE_DIR}/tests/program/test_factories_api.c gazpacho_program_test)
+# its allocator can be made to fail (the list with no memory, both reviews of #426)
+# and its draw of randomness is counted (the index's salt comes through the program's own draw: diagnostics.md 6.3)
+target_link_options(test_program_factories PRIVATE -Wl,--wrap=realloc -Wl,--wrap=calloc -Wl,--wrap=gzp_os_random)
+# the node's answers are the test's (the watch duties by factory: the program's own code asks, the test answers)
+target_link_options(test_program_factories_api PRIVATE -Wl,--wrap=gz_node_duties -Wl,--wrap=gz_node_funding_read
+                    -Wl,--wrap=gz_node_lobby_id)
 gz_add_test(program_leave_kind_a ${CMAKE_SOURCE_DIR}/tests/program/test_leave_kind_a.c gazpacho_program_test)
 # OD-16 (b): the exit-cost display in the lobby's exit_cost object (local-api.md 14.1)
 gz_add_test(program_exit_cost_json ${CMAKE_SOURCE_DIR}/tests/program/test_exit_cost_json.c gazpacho_program_test)

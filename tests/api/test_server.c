@@ -1355,6 +1355,37 @@ static void test_bodies(void)
     CHECK(expect(&x, "GET", "/api/v1/lobbies?limit=0", NULL, 400, "bad_value"));
     CHECK(expect(&x, "GET", "/api/v1/lobbies?limit=50&show=fits&sort=fit", NULL, 200, NULL));
     CHECK(expect(&x, "GET", "/api/v1/lobbies?sort=sideways", NULL, 400, "bad_value"));
+    /* Every query the screens send is taken by the router (web/js; tests/web/check_static.py holds the two
+     * lists together), and each list's `show` has its own values: the factories' are not the lobbies' (the
+     * second review of #426, High: `?show=watched` answered 400 and no factory was listed in any wallet). */
+    {
+        static const char *const sent[] = {
+            "/api/v1/factories", "/api/v1/factories?show=watched&limit=200", "/api/v1/factories?show=all",
+            "/api/v1/factories?show=watched", "/api/v1/factories?show=all&limit=50",
+            "/api/v1/lobbies?show=all", "/api/v1/lobbies?show=all&sort=fit", "/api/v1/lobbies?show=fits",
+            "/api/v1/activity?limit=3", "/api/v1/activity?show=all", "/api/v1/activity?show=payments",
+            "/api/v1/activity?show=by_app", "/api/v1/activity?show=refusals", "/api/v1/host/lobbies"};
+        static const char *const refused[] = {
+            "/api/v1/factories?show=fits", "/api/v1/factories?show=live", "/api/v1/factories?show=",
+            "/api/v1/factories?show=watched,all", "/api/v1/factories?show=WATCHED", "/api/v1/factories?show=payments",
+            "/api/v1/lobbies?show=watched", "/api/v1/activity?show=watched", "/api/v1/activity?show=fits"};
+        /* Kills fact256-route-show-lobbies (`?show=watched` refused) */
+        for (size_t k = 0; k < sizeof sent / sizeof sent[0]; k++) CHECK(expect(&x, "GET", sent[k], NULL, 200, NULL));
+        /* Kills fact256-route-show-any (`fits`, `live`, `payments` let through) */
+        for (size_t k = 0; k < sizeof refused / sizeof refused[0]; k++) {
+            resp r;
+            api(&x, &r, "GET", refused[k], NULL, NULL);
+            CHECK(is_code(&r, 400, "bad_value") && jfield(&r, "field") && strcmp(jfield(&r, "field"), "?show") == 0);
+            resp_free(&r);
+        }
+        /* a cursor with the watched listing passes the router: whatever the backend says, not `?show` */
+        {
+            resp r;
+            api(&x, &r, "GET", "/api/v1/factories?show=watched&limit=200&cursor=fac_m7k2", NULL, NULL);
+            CHECK(r.status == 200 || (jfield(&r, "field") && strcmp(jfield(&r, "field"), "?show") != 0));
+            resp_free(&r);
+        }
+    }
     /* a known parameter of another call is still unknown here */
     CHECK(expect(&x, "GET", "/api/v1/lobbies?state=open", NULL, 400, "unknown_field"));
     CHECK(expect(&x, "GET", "/api/v1/lobbies?cursor=a&cursor=b", NULL, 400, "bad_value"));

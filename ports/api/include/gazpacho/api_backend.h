@@ -168,6 +168,7 @@ typedef struct gz_api_status_facts {
     int64_t behind_minutes;
     int64_t last_check_height, last_check_at, safe_absence_blocks;
     int factories_watched;
+    int factories_incomplete;         /* a factory's record found no room: the list may lack one (11.2, 16.1) */
     const char *open_by_json, *unlock_by_json, *next_date_json, *hosting_json, *take_out_alone_json;
     const char *coins_json;           /* status.coins (11.2), or NULL for null */
     int64_t can_send_sat, can_receive_sat, on_chain_free_sat, set_aside_sat, inside_factories_sat,

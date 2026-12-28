@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 /* The factories as the program serves them (factories.h; local-api.md 16.1). */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <openssl/sha.h>
+
+#include "gazpacho/api_exit.h"
+#include "gazpacho/exit_engine.h"
 
 #include "gazpacho/funding.h"
 #include "gazpacho/lobby.h"
@@ -27,35 +31,200 @@ static void fac_free(gzp_fac_t *f)
 
 void gzp_facs_clear(gzp_facs_t *l)
 {
-    for (size_t i = 0; i < GZP_FAC_MAX; i++) fac_free(&l->f[i]);
-    l->seq = l->touch = l->dropped = 0;
+    for (size_t i = 0; i < l->n; i++) fac_free(&l->f[i]);
+    free(l->f);
+    free(l->order);
+    free(l->wl);
+    free(l->bucket);
+    memset(l, 0, sizeof *l);
+}
+
+/* ---- the index by scope ------------------------------------------------------------------------------------
+ * A start reads every record of the wallet's life, so finding a record's scope must not walk the past: with
+ * a walk, 100,000 past scopes took two minutes to rebuild (the second review of #426). A host chooses its
+ * lobbies' scopes (a digest of terms it writes), so the bucket is taken from the scope under a salt of this
+ * run's own: it cannot aim many scopes at one bucket. */
+
+static uint64_t mix(uint64_t x)
+{
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdull;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ull;
+    return x ^ (x >> 33);
+}
+
+static uint64_t scope_hash(const gzp_facs_t *l, const uint8_t scope[32])
+{
+    uint64_t h = l->salt[0];
+    for (int k = 0; k < 4; k++) h = mix(h ^ gz_get_u64(scope + 8 * k)) + l->salt[1];
+    return mix(h);
+}
+
+/* The salt is the program's own draw, made where the program makes every draw (gzp_os_random, B20 of
+ * spec/diagnostics.md): this file reads no system randomness and no clock itself (6.3). */
+static void salt(gzp_facs_t *l)
+{
+    if (l->salt[0] || l->salt[1]) return;
+    gzp_os_random((uint8_t *)l->salt, sizeof l->salt);
+    l->salt[0] |= 1;
+}
+
+static void index_add(gzp_facs_t *l, gzp_fac_t *f)
+{
+    uint32_t *b = &l->bucket[scope_hash(l, f->scope) & (l->n_bucket - 1)];
+    f->hnext = *b;
+    *b = (uint32_t)(f - l->f) + 1;
+}
+
+/* The index made again from the places themselves. Never needed while the index is whole (the test reads
+ * `reindexed` as 0); it is what ends a walk that would not end by itself. */
+static void reindex(gzp_facs_t *l)
+{
+    memset(l->bucket, 0, l->n_bucket * sizeof *l->bucket);
+    for (size_t i = 0; i < l->n; i++)
+        if (l->f[i].used) index_add(l, &l->f[i]);   /* it sets the place's link anew */
+    l->reindexed++;
+}
+
+/* EVERY WALK OF A CHAIN ENDS (the fourth review of #426): a chain holds each place at most once, so a walk
+ * that has taken as many steps as there are places and still has a link is in a chain that does not end (a
+ * place left in a chain it no longer belongs to and then linked again). It stops there, whatever led to it. */
+static void index_del(gzp_facs_t *l, gzp_fac_t *f)
+{
+    uint32_t *b = &l->bucket[scope_hash(l, f->scope) & (l->n_bucket - 1)], me = (uint32_t)(f - l->f) + 1;
+    size_t steps = 0;
+    while (*b && *b != me && steps < l->n) {
+        b = &l->f[*b - 1].hnext;
+        steps++;
+    }
+    if (*b == me) {
+        *b = f->hnext;
+        f->hnext = 0;
+        return;
+    }
+    f->hnext = 0;
+    if (*b) {                      /* the chain did not end: the index again, without this place */
+        f->used = 0;
+        reindex(l);
+    }
+}
+
+/* The place of a scope in its chain, or NULL; *open 1 when the chain did not end within the places there are. */
+static const gzp_fac_t *chain_find(const gzp_facs_t *l, const uint8_t scope[32], uint64_t *probes, int *open)
+{
+    uint32_t i = l->bucket[scope_hash(l, scope) & (l->n_bucket - 1)];
+    *open = 0;
+    for (size_t steps = 0; i && steps < l->n; i = l->f[i - 1].hnext, steps++) {
+        (*probes)++;
+        if (memcmp(l->f[i - 1].scope, scope, 32) == 0) return &l->f[i - 1];
+    }
+    *open = i != 0;
+    return NULL;
 }
 
 static gzp_fac_t *find(gzp_facs_t *l, const uint8_t scope[32])
 {
-    for (size_t i = 0; i < GZP_FAC_MAX; i++)
-        if (l->f[i].used && memcmp(l->f[i].scope, scope, 32) == 0) return &l->f[i];
-    return NULL;
+    const gzp_fac_t *f;
+    int open;
+    if (!l->n_bucket) return NULL;
+    f = chain_find(l, scope, &l->probes, &open);
+    if (open) {                    /* a chain that does not end: made again, and then every chain ends */
+        reindex(l);
+        f = chain_find(l, scope, &l->probes, &open);
+    }
+    return f ? &l->f[f - l->f] : NULL;
 }
 
-/* The scope's entry, made when there is none: a free place, else the least recently touched lobby that never
- * became a factory (its terms alone). A factory is never let go. NULL when every place holds a factory. */
+int gzp_facs_index_ok(const gzp_facs_t *l)
+{
+    size_t used = 0, linked = 0;
+    for (size_t i = 0; i < l->n; i++) used += l->f[i].used != 0;
+    for (size_t b = 0; b < l->n_bucket; b++) {
+        size_t steps = 0;
+        for (uint32_t i = l->bucket[b]; i; i = l->f[i - 1].hnext, linked++) {
+            if (++steps > l->n || i > l->n || !l->f[i - 1].used) return 0;
+            if ((scope_hash(l, l->f[i - 1].scope) & (l->n_bucket - 1)) != b) return 0;
+        }
+    }
+    return linked == used;
+}
+
+/* Room for one more place, with its line in the order, among the watched and in the index. 0 when memory
+ * gives none (what is held stays whole). */
+static int grow(gzp_facs_t *l)
+{
+    size_t cap = l->cap ? l->cap * 2 : 16;
+    gzp_fac_t *f;
+    uint32_t *o;
+    if (l->n < l->cap) return 1;
+    if (cap > UINT32_MAX / 2 || cap > SIZE_MAX / sizeof *f) return 0;
+    if (!(o = realloc(l->order, cap * sizeof *o))) return 0;
+    l->order = o;
+    if (!(o = realloc(l->wl, cap * sizeof *o))) return 0;
+    l->wl = o;
+    if (!(o = calloc(2 * cap, sizeof *o))) return 0;
+    if (!(f = realloc(l->f, cap * sizeof *f))) {
+        free(o);
+        return 0;
+    }
+    l->f = f;
+    memset(l->f + l->cap, 0, (cap - l->cap) * sizeof *f);
+    l->cap = cap;
+    /* the index again, twice as wide as the places */
+    free(l->bucket);
+    l->bucket = o;
+    l->n_bucket = 2 * cap;
+    salt(l);
+    for (size_t i = 0; i < l->n; i++)
+        if (l->f[i].used) index_add(l, &l->f[i]);
+    return 1;
+}
+
+/* ---- the lobbies that are no factory yet, least recently touched first --------------------------------------- */
+
+static void lru_del(gzp_facs_t *l, gzp_fac_t *f)
+{
+    if (f->lprev) l->f[f->lprev - 1].lnext = f->lnext;
+    else l->lru_first = f->lnext;
+    if (f->lnext) l->f[f->lnext - 1].lprev = f->lprev;
+    else l->lru_last = f->lprev;
+    f->lprev = f->lnext = 0;
+    l->lobbies--;
+}
+
+static void lru_add(gzp_facs_t *l, gzp_fac_t *f)
+{
+    uint32_t me = (uint32_t)(f - l->f) + 1;
+    f->lprev = l->lru_last;
+    f->lnext = 0;
+    if (l->lru_last) l->f[l->lru_last - 1].lnext = me;
+    else l->lru_first = me;
+    l->lru_last = me;
+    l->lobbies++;
+}
+
+/* The scope's entry, made when there is none. While the lobbies that are no factory yet are under their bound,
+ * a new place; at the bound, the least recently touched of them gives its place (its terms alone). A factory
+ * is never let go. NULL when memory gives no place. */
 static gzp_fac_t *take(gzp_facs_t *l, const uint8_t scope[32])
 {
-    gzp_fac_t *f = find(l, scope), *old = NULL;
+    gzp_fac_t *f = find(l, scope);
     if (f) return f;
-    for (size_t i = 0; i < GZP_FAC_MAX && !f; i++)
-        if (!l->f[i].used) f = &l->f[i];
-    for (size_t i = 0; i < GZP_FAC_MAX && !f; i++)
-        if (!l->f[i].seq && (!old || l->f[i].touched < old->touched)) old = &l->f[i];
-    if (!f && old) {
-        fac_free(old);
-        f = old;
+    if (l->lobbies >= GZP_FAC_LOBBIES_MAX && l->lru_first) {
+        f = &l->f[l->lru_first - 1];
+        lru_del(l, f);
+        index_del(l, f);
+        fac_free(f);
+    } else {
+        if (!grow(l)) return NULL;
+        f = &l->f[l->n++];
     }
-    if (!f) return NULL;
     f->used = 1;
     f->role = -1;
     memcpy(f->scope, scope, 32);
+    index_add(l, f);
+    lru_add(l, f);
     return f;
 }
 
@@ -78,37 +247,237 @@ static int keep(uint8_t **p, size_t *n, gz_bytes_t v)
 /* The scope is a factory from now (it was signed): its place in the list. */
 static void listed(gzp_facs_t *l, gzp_fac_t *f)
 {
-    if (!f->seq) f->seq = ++l->seq;
+    if (f->seq) return;
+    f->seq = ++l->seq;
+    l->order[l->n_order++] = (uint32_t)(f - l->f);   /* grow() gave the room with the place */
+    lru_del(l, f);
 }
 
-int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r)
+/* What an exit_ended says of the watch, by its ended_how (factories.h):
+ *   ENDS_BY_RECORD: written when nothing of the factory is left that a channel's duty could be about;
+ *   ENDS_BY_CHANNEL: the channel output was taken (9 forced_by_host, 12 host_commitment_after_end, 15 mixed:
+ *     the exit engine writes them for ANY transaction that spent it and is B deep, a revoked commitment too;
+ *     13 penalty_taken, 7 moved, 8 left_alone: no engine writes them yet). The watch then ends only by the
+ *     channel's own duty: when the node says gz_xd_duty (core/exit/exit_drain.c) has ended it for every channel
+ *     of the factory (gzp_facs_chan_ended);
+ *   0: the spend that is not explained, and a value this build does not know: the factory stays watched. */
+#define ENDS_BY_RECORD 1
+#define ENDS_BY_CHANNEL 2
+static int ends_watch(unsigned how)
 {
-    gz_bytes_t b = r->bytes, s, v;
-    gzp_fac_t *f;
-    uint32_t t = r->type;
-    int is_terms = t == GZ_REC_LOBBY_OPENED || t == GZ_REC_TERMS_VERSION || t == GZ_REC_TERMS_RECEIVED;
-    int is_fund = t == GZ_FUND_REC_PLAN || t == GZ_FUND_REC_SIGNED || t == GZ_FUND_REC_STATUS;
-    if (!is_terms && !is_fund && t != GZP_FAC_REC_CLOSE_BASIS) return -1;
-    /* close_basis names its scope in field 0, every other record here in field 2 */
-    if (!gz_rec_valid(b) || !fld(b, t == GZP_FAC_REC_CLOSE_BASIS ? 0 : 2, 32, &s)) {
-        l->dropped++;
-        return -1;
+    switch (how) {
+    case GZ_XE_END_TREE_PATH_DONE:
+    case GZ_XE_END_HOST_TIMEOUT:
+    case GZ_XE_END_HOST_RECOVERED:
+    case GZ_XE_END_FUNDING_SPENT:
+    case GZ_XE_END_ALL_SIGNED_CLOSE:
+    case GZ_XE_END_PAID_AT_END_DATE:
+    case GZ_XE_END_DISTRIBUTION:
+    case GZ_XE_END_VOID_FUNDING:
+        return ENDS_BY_RECORD;
+    case GZ_XE_END_MOVED:
+    case GZ_XE_END_LEFT_ALONE:
+    case GZ_XE_END_FORCED_BY_HOST:
+    case GZ_XE_END_HOST_AFTER_END:
+    case GZ_XE_END_PENALTY_TAKEN:
+    case GZ_XE_END_MIXED:
+        return ENDS_BY_CHANNEL;
+    default:
+        return 0;
     }
-    if (is_terms && !(f = find(l, s.data)) && !(f = take(l, s.data))) {
-        l->dropped++;
-        return -1;
+}
+
+/* The factory's watch has ended: the node holds no duty for it, its exit_ended is saved, and where that
+ * record says the channel output was taken, gz_xd_duty has ended the duty of every channel (the node's word). */
+static int over(const gzp_fac_t *f)
+{
+    if (f->duty || !f->ended) return 0;
+    return ends_watch(f->ended) == ENDS_BY_RECORD || f->chan_ended;
+}
+
+static void recount(gzp_facs_t *l, gzp_fac_t *f);
+
+int gzp_fac_watched(const gzp_fac_t *f)
+{
+    if (f->duty) return 1;         /* the node holds a duty for it (gzp_facs_duties): whatever its records say */
+    if (over(f)) return 0;         /* ended by its record, or by the channels' own duty (gz_xd_duty) */
+    switch (f->fs_state) {
+    case GZ_FUND_ST_DEAD:
+    case GZ_FUND_ST_FAILED:
+    case GZ_FUND_ST_DROPPED:
+    case GZ_FUND_ST_NOT_LIVE:
+        return 0;
+    case GZ_FUND_ST_ABANDONED:
+        return f->role == 0;       /* a member's, still followed (gzp_fac_still_watched) */
+    default:
+        return 1;                  /* awaiting its funding, or live */
     }
-    if (!is_terms && !(f = take(l, s.data))) {
-        l->dropped++;
-        return -1;
+}
+
+size_t gzp_facs_watched(const gzp_facs_t *l) { return l->watched; }
+
+size_t gzp_facs_left_out(const gzp_facs_t *l)
+{
+    return l->watched > GZP_FAC_WATCHED_MAX ? l->watched - GZP_FAC_WATCHED_MAX : 0;
+}
+
+int gzp_facs_incomplete(const gzp_facs_t *l)
+{
+    if (l->missed) return GZP_FAC_NO_MEMORY;
+    if (l->unread) return GZP_FAC_UNREAD_RECORD;
+    if (gzp_facs_left_out(l)) return GZP_FAC_WATCHED_BOUND;
+    return GZP_FAC_COMPLETE;
+}
+
+const char *gzp_fac_why_name(int why)
+{
+    return why == GZP_FAC_NO_MEMORY ? "no_memory" : why == GZP_FAC_UNREAD_RECORD ? "unread_record" : "watched_bound";
+}
+
+/* Counted as the records came, so thousands of past factories cost the status call nothing. A ledger that
+ * may lack a factory says so and is never "nothing_to_watch": the one it lacks may be live (HH-23). */
+void gzp_facs_status(const gzp_facs_t *l, gz_api_status_facts *f)
+{
+    size_t n = gzp_facs_watched(l);
+    f->factories_watched = n > INT32_MAX ? INT32_MAX : (int)n;
+    f->factories_incomplete = gzp_facs_incomplete(l) != GZP_FAC_COMPLETE;
+    /* a duty the node holds for a scope this list has no factory of, or one it could not name, is still a
+     * duty: never "nothing_to_watch" */
+    if (n || f->factories_incomplete || l->duty_unlisted || l->duty_unknown) f->has_something_to_watch = 1;
+}
+
+/* ---- the node's duties (factories.h) ---------------------------------------------------------------------------- */
+
+/* One factory's duty (which 0) or its channels' "ended" word (which 1) set or lifted; counted (and its place
+ * given) when that changed whether it is watched. */
+static void duty_set(gzp_facs_t *l, uint32_t place, int which, uint8_t on, int *changed, size_t *n_changed, size_t cap)
+{
+    gzp_fac_t *f = &l->f[place];
+    int was = gzp_fac_watched(f);
+    if (which) f->chan_ended = on;
+    else f->duty = on;
+    recount(l, f);
+    if (gzp_fac_watched(f) == was) return;
+    if (changed && *n_changed < cap) changed[*n_changed] = (int)place;
+    (*n_changed)++;
+}
+
+/* The factories named now take the mark, those named at the call before and no longer lose it. First the new
+ * ones, then the old ones: a factory named both times never changes in between. Returns the ones not listed. */
+static size_t named(gzp_facs_t *l, int which, const uint8_t (*scopes)[32], size_t n, uint32_t *at, size_t *n_at,
+                    int *changed, size_t *n_changed, size_t cap)
+{
+    uint32_t now[GZP_FAC_DUTIES_MAX];
+    size_t n_now = 0, unlisted = 0;
+    for (size_t i = 0; i < n; i++) {
+        const gzp_fac_t *f = find(l, scopes[i]);
+        if (f && f->seq) now[n_now++] = (uint32_t)(f - l->f);
+        else unlisted++;
     }
-    f->touched = ++l->touch;
-    if (is_terms) {
+    for (size_t i = 0; i < n_now; i++) duty_set(l, now[i], which, 1, changed, n_changed, cap);
+    for (size_t i = 0; i < *n_at; i++) {
+        size_t k = 0;
+        while (k < n_now && now[k] != at[i]) k++;
+        if (k == n_now) duty_set(l, at[i], which, 0, changed, n_changed, cap);
+    }
+    memcpy(at, now, n_now * sizeof now[0]);
+    *n_at = n_now;
+    return unlisted;
+}
+
+size_t gzp_facs_duties(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int unknown, int *changed, size_t cap)
+{
+    size_t n_changed = 0;
+    if (n > GZP_FAC_DUTIES_MAX) {  /* more than this list follows: none is dropped, the rest is "not named" */
+        n = GZP_FAC_DUTIES_MAX;
+        unknown = 1;
+    }
+    l->duty_unlisted = named(l, 0, scopes, n, l->duty_at, &l->n_duty, changed, &n_changed, cap);
+    l->duty_unknown = unknown != 0;
+    return n_changed;
+}
+
+size_t gzp_facs_chan_ended(gzp_facs_t *l, const uint8_t (*scopes)[32], size_t n, int *changed, size_t cap)
+{
+    size_t n_changed = 0;
+    if (n > GZP_FAC_DUTIES_MAX) n = GZP_FAC_DUTIES_MAX;   /* the rest go without the word: watched, the safe side */
+    (void)named(l, 1, scopes, n, l->ended_at, &l->n_ended, changed, &n_changed, cap);
+    return n_changed;
+}
+
+/* ---- the urgency rule at the bound (factories.h) --------------------------------------------------------------- */
+
+static int awaiting(const gzp_fac_t *f)
+{
+    return !over(f) && f->fs_state != GZ_FUND_ST_LIVE && f->fs_state != GZ_FUND_ST_LIVE_LATE &&
+           f->fs_state != GZ_FUND_ST_ABANDONED && gzp_fac_watched(f);
+}
+
+uint32_t gzp_fac_due(const gzp_fac_t *f)
+{
+    return awaiting(f) && f->fs_deadline ? f->fs_deadline : f->end_height;
+}
+
+typedef struct { uint32_t due; uint64_t seq; } ukey_t;
+
+/* The more urgent first: the earlier date; of two with one date, the newer factory. */
+static int ukey_cmp(const void *pa, const void *pb)
+{
+    const ukey_t *a = pa, *b = pb;
+    if (a->due != b->due) return a->due < b->due ? -1 : 1;
+    return a->seq > b->seq ? -1 : a->seq < b->seq ? 1 : 0;
+}
+
+void gzp_facs_cut(const gzp_facs_t *l, gzp_fac_cut_t *c)
+{
+    ukey_t *k;
+    memset(c, 0, sizeof *c);
+    if (!gzp_facs_left_out(l) || !(k = calloc(l->watched, sizeof *k))) return;
+    for (size_t i = 0; i < l->watched; i++) {
+        const gzp_fac_t *f = &l->f[l->wl[i]];
+        k[i].due = gzp_fac_due(f);
+        k[i].seq = f->seq;
+    }
+    qsort(k, l->watched, sizeof *k, ukey_cmp);
+    c->on = 1;
+    c->due = k[GZP_FAC_WATCHED_MAX - 1].due;      /* the last one listed */
+    c->seq = k[GZP_FAC_WATCHED_MAX - 1].seq;
+    free(k);
+}
+
+int gzp_fac_listed(const gzp_fac_t *f, const gzp_fac_cut_t *c)
+{
+    ukey_t a, b;
+    if (!f->seq || !gzp_fac_watched(f)) return 0;
+    if (!c || !c->on) return 1;
+    a.due = gzp_fac_due(f);
+    a.seq = f->seq;
+    b.due = c->due;
+    b.seq = c->seq;
+    return ukey_cmp(&a, &b) <= 0;
+}
+
+/* ---- the records ------------------------------------------------------------------------------------------------ */
+
+/* A funding record names a funding txid: another one than the ended factory's is a new attempt of the scope,
+ * watched again. */
+static void set_txid(gzp_fac_t *f, const uint8_t *txid)
+{
+    if (f->ended && (!f->have_txid || memcmp(f->txid, txid, 32) != 0)) f->ended = 0;
+    memcpy(f->txid, txid, 32);
+    f->have_txid = 1;
+}
+
+/* What one record changes of its scope's entry. 1 when the entry is a factory after it and the record read. */
+static int apply(gzp_facs_t *l, gzp_fac_t *f, uint32_t t, gz_bytes_t b)
+{
+    gz_bytes_t v;
+    if (t == GZ_REC_LOBBY_OPENED || t == GZ_REC_TERMS_VERSION || t == GZ_REC_TERMS_RECEIVED) {
         /* the outer record and the newest current values the journal holds (terms.md 7: one outer record) */
         if (t != GZ_REC_TERMS_VERSION && fld(b, 4, 0, &v)) keep(&f->outer, &f->outer_len, v);
         if (fld(b, t == GZ_REC_TERMS_VERSION ? 4 : 8, 0, &v)) keep(&f->current, &f->current_len, v);
         if (f->role < 0) f->role = t == GZ_REC_TERMS_RECEIVED ? 0 : 1;
-        return f->seq ? (int)(f - l->f) : -1;
+        return f->seq != 0;
     }
     if (t == GZ_FUND_REC_PLAN) {
         /* the host's plan: the factory output's index; the plan alone is not signed yet */
@@ -117,21 +486,17 @@ int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r)
             f->vout = gz_get_u32(v.data);
             f->have_vout = 1;
         }
-        return f->seq ? (int)(f - l->f) : -1;
+        return f->seq != 0;
     }
     if (t == GZ_FUND_REC_SIGNED) {
         f->role = 1;
-        if (fld(b, 4, 32, &v)) {
-            memcpy(f->txid, v.data, 32);
-            f->have_txid = 1;
-        }
+        if (fld(b, 4, 32, &v)) set_txid(f, v.data);
     } else if (t == GZ_FUND_REC_STATUS) {
         if (!fld(b, 4, 32, &v)) {
-            l->dropped++;
-            return -1;
+            l->unread++;           /* a factory's status that does not read: said, never dropped in silence */
+            return 0;
         }
-        memcpy(f->txid, v.data, 32);
-        f->have_txid = 1;
+        set_txid(f, v.data);
         if (fld(b, 6, 1, &v)) f->fs_state = v.data[0];
         if (fld(b, 8, 4, &v)) f->fs_tip = gz_get_u32(v.data);
         if (fld(b, 10, 4, &v)) f->fs_deadline = gz_get_u32(v.data);
@@ -152,13 +517,12 @@ int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r)
     } else {
         /* close_basis: 2 role, 4 outpoint, 6 amount, 10 participants (130 each), 12 index, 14 E */
         if (!fld(b, 2, 1, &v) || v.data[0] > 1) {
-            l->dropped++;
-            return -1;
+            l->unread++;
+            return 0;
         }
         f->role = v.data[0];
         if (fld(b, 4, 36, &v)) {
-            memcpy(f->txid, v.data, 32);
-            f->have_txid = 1;
+            set_txid(f, v.data);
             f->vout = gz_get_u32(v.data + 32);
             f->have_vout = 1;
         }
@@ -169,22 +533,89 @@ int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r)
         f->have_basis = f->n_parts > 0 && f->me < f->n_parts && (f->role == 1) == (f->me == 0);
     }
     listed(l, f);
+    return 1;
+}
+
+/* The count and the watched lines follow the factory's state before and after a record. */
+static void recount(gzp_facs_t *l, gzp_fac_t *f)
+{
+    int is = f->seq && gzp_fac_watched(f);
+    if (is && !f->wpos) {
+        l->wl[l->watched++] = (uint32_t)(f - l->f);   /* grow() gave the room with the place */
+        f->wpos = (uint32_t)l->watched;
+    } else if (!is && f->wpos) {
+        uint32_t last = l->wl[--l->watched];
+        l->wl[f->wpos - 1] = last;
+        l->f[last].wpos = f->wpos;
+        f->wpos = 0;
+    }
+}
+
+/* exit_ended (0 scope, 2 ended_how): kept when the value is one a watch can end by (ends_watch; factories.h):
+ * by the record itself, or, where it says the channel output was taken, once the channels' own duty has ended
+ * (gzp_facs_chan_ended). With a duty the node holds the factory stays watched all the same (gzp_fac_watched). */
+static int note_ended(gzp_facs_t *l, gz_bytes_t b)
+{
+    gz_bytes_t s, h;
+    gzp_fac_t *f;
+    if (!gz_rec_valid(b) || !fld(b, 0, 32, &s) || !fld(b, 2, 1, &h) || !ends_watch(h.data[0])) {
+        l->dropped++;              /* it ends nothing: the factory stays watched */
+        return -1;
+    }
+    if (!(f = find(l, s.data)) || !f->seq) return -1;   /* no factory of this list */
+    f->ended = h.data[0];
+    recount(l, f);
     return (int)(f - l->f);
+}
+
+int gzp_facs_note(gzp_facs_t *l, const gz_record_t *r)
+{
+    gz_bytes_t b = r->bytes, s;
+    gzp_fac_t *f;
+    uint32_t t = r->type;
+    int is_terms = t == GZ_REC_LOBBY_OPENED || t == GZ_REC_TERMS_VERSION || t == GZ_REC_TERMS_RECEIVED;
+    int is_fund = t == GZ_FUND_REC_PLAN || t == GZ_FUND_REC_SIGNED || t == GZ_FUND_REC_STATUS;
+    int makes = !is_terms && t != GZ_FUND_REC_PLAN;   /* a record that makes its scope a factory */
+    int changed;
+    if (t == GZ_XE_REC_ENDED) return note_ended(l, b);
+    if (!is_terms && !is_fund && t != GZP_FAC_REC_CLOSE_BASIS) return -1;
+    /* close_basis names its scope in field 0, every other record here in field 2 */
+    if (!gz_rec_valid(b) || !fld(b, t == GZP_FAC_REC_CLOSE_BASIS ? 0 : 2, 32, &s)) {
+        if (makes) l->unread++;
+        else l->dropped++;
+        return -1;
+    }
+    if (!(f = take(l, s.data))) {
+        /* no memory: a lobby's terms alone are no factory, anything else may be one */
+        if (makes) l->missed++;
+        else l->dropped++;
+        return -1;
+    }
+    if (!f->seq && l->lru_last != (uint32_t)(f - l->f) + 1) {   /* a lobby touched: the last to give its place */
+        lru_del(l, f);
+        lru_add(l, f);
+    }
+    changed = apply(l, f, t, b);
+    recount(l, f);
+    return changed ? (int)(f - l->f) : -1;
 }
 
 const gzp_fac_t *gzp_facs_find(const gzp_facs_t *l, const uint8_t scope[32])
 {
-    for (size_t i = 0; i < GZP_FAC_MAX; i++)
-        if (l->f[i].used && l->f[i].seq && memcmp(l->f[i].scope, scope, 32) == 0) return &l->f[i];
-    return NULL;
+    const gzp_fac_t *f;
+    uint64_t probes = 0;
+    int open;
+    if (!l->n_bucket) return NULL;
+    f = chain_find(l, scope, &probes, &open);
+    if (open) {                    /* a chain that does not end, in a list this call may not change: every place */
+        f = NULL;
+        for (size_t i = 0; i < l->n && !f; i++)
+            if (l->f[i].used && memcmp(l->f[i].scope, scope, 32) == 0) f = &l->f[i];
+    }
+    return f && f->seq ? f : NULL;
 }
 
-size_t gzp_facs_count(const gzp_facs_t *l)
-{
-    size_t n = 0;
-    for (size_t i = 0; i < GZP_FAC_MAX; i++) n += l->f[i].used && l->f[i].seq;
-    return n;
-}
+size_t gzp_facs_count(const gzp_facs_t *l) { return l->n_order; }
 
 /* ---- ids ----------------------------------------------------------------------------------------------------- */
 
@@ -230,9 +661,8 @@ const gzp_fac_t *gzp_facs_by_id(const gzp_facs_t *l, const gzp_fac_ctx_t *x, con
 {
     char mine[GZ_LOCAL_ID_MAX + 8];
     if (!id) return NULL;
-    for (size_t i = 0; i < GZP_FAC_MAX; i++) {
-        const gzp_fac_t *f = &l->f[i];
-        if (!f->used || !f->seq) continue;
+    for (size_t i = 0; i < l->n_order; i++) {
+        const gzp_fac_t *f = &l->f[l->order[i]];
         gzp_fac_id(x, f, mine, sizeof mine);
         if (!strcmp(mine, id)) return f;
         if (!strncmp(id, "lob_", 4) && x && x->lobby_id) {
@@ -270,6 +700,9 @@ static int is_live(int s) { return s == GZ_FUND_ST_LIVE || s == GZ_FUND_ST_LIVE_
 
 static const char *state_of(const gzp_fac_t *f, const facts_t *a)
 {
+    /* its exit_ended is saved, the node holds no duty for it, and the channels' duty has ended where the record
+     * needs that (16.1) */
+    if (over(f) && f->fs_state != GZ_FUND_ST_DEAD) return "ended";
     if (is_live(f->fs_state)) return a->fund_known && a->fund.guard == GZ_FUND_G_REORGED ? "funding_reorganised" : "live";
     if (f->fs_state == GZ_FUND_ST_DEAD) return "dead";
     if (f->fs_state == GZ_FUND_ST_ABANDONED || f->fs_state == GZ_FUND_ST_FAILED || f->fs_state == GZ_FUND_ST_DROPPED ||
@@ -278,7 +711,10 @@ static const char *state_of(const gzp_fac_t *f, const facts_t *a)
     return "awaiting_funding";   /* signed; acked, awaiting the person, broadcast, or the host's plan signed */
 }
 
-int gzp_fac_still_watched(const gzp_fac_t *f) { return f->role == 0 && f->fs_state == GZ_FUND_ST_ABANDONED; }
+int gzp_fac_still_watched(const gzp_fac_t *f)
+{
+    return !over(f) && f->role == 0 && f->fs_state == GZ_FUND_ST_ABANDONED;
+}
 
 const char *gzp_fac_state(const gzp_fac_ctx_t *x, const gzp_fac_t *f)
 {
@@ -567,6 +1003,7 @@ static void fac_json(const gzp_fac_t *f, const gzp_fac_ctx_t *x, gz_jw *w, int r
     gz_jw_kstr(w, "role", f->role == 1 ? "host" : "member");
     gz_jw_kstr(w, "state", st);
     if (!strcmp(st, "abandoned")) gz_jw_kbool(w, "still_watched", gzp_fac_still_watched(f));
+    if (!strcmp(st, "ended")) gz_jw_kstr(w, "ended_how", gz_api_exit_name(gz_api_exit_ended, GZ_API_XE_N, f->ended, "unknown"));
     host_json(w, &a);
     if (a.members) gz_jw_kint(w, "members", a.members);
     else gz_jw_knull(w, "members");
@@ -604,48 +1041,67 @@ static void fac_json(const gzp_fac_t *f, const gzp_fac_ctx_t *x, gz_jw *w, int r
     gz_jw_end_obj(w);
 }
 
-int gzp_facs_page(const gzp_facs_t *l, const gzp_fac_ctx_t *x, gz_jw *w, const char *cursor, int64_t limit,
-                  const char **bad)
+/* The next factory of the page's kind before place `i` of the order (older), or -1: the walk is newest first. */
+static long older(const gzp_facs_t *l, long i, int watched_only, const gzp_fac_cut_t *cut)
 {
-    const gzp_fac_t *order[GZP_FAC_MAX];
-    size_t n = 0, from = 0, shown = 0;
+    for (i--; i >= 0; i--)
+        if (!watched_only || gzp_fac_listed(&l->f[l->order[i]], cut)) return i;
+    return -1;
+}
+
+int gzp_facs_page(const gzp_facs_t *l, const gzp_fac_ctx_t *x, gz_jw *w, const char *cursor, int64_t limit,
+                  const char *show, const char **bad)
+{
+    long i = (long)l->n_order;
+    size_t shown = 0;
+    int watched_only = show && !strcmp(show, "watched"), why = gzp_facs_incomplete(l);
+    gzp_fac_cut_t cut = {0};
     char id[GZ_LOCAL_ID_MAX + 8];
     if (limit < 0 || limit > GZP_FAC_PAGE_MAX) {
         *bad = "limit";
         return 400;
     }
+    if (show && !watched_only && strcmp(show, "all")) {
+        *bad = "show";
+        return 400;
+    }
     if (!limit) limit = GZP_FAC_PAGE;
-    for (size_t i = 0; i < GZP_FAC_MAX; i++)
-        if (l->f[i].used && l->f[i].seq) order[n++] = &l->f[i];
-    /* newest first (9): the order each became a factory, which the journal's walk gives again at a start */
-    for (size_t i = 1; i < n; i++)
-        for (size_t j = i; j > 0 && order[j]->seq > order[j - 1]->seq; j--) {
-            const gzp_fac_t *t = order[j];
-            order[j] = order[j - 1];
-            order[j - 1] = t;
-        }
+    /* newest first (9): the order each became a factory, which the journal's walk gives again at a start. The
+     * order is kept as they come (listed()), so a page costs its own rows, not the whole past. */
     if (cursor && *cursor) {
-        size_t i;
-        for (i = 0; i < n; i++) {
-            gzp_fac_id(x, order[i], id, sizeof id);
+        for (i--; i >= 0; i--) {
+            gzp_fac_id(x, &l->f[l->order[i]], id, sizeof id);
             if (!strcmp(id, cursor)) break;
         }
-        if (i == n) {
+        if (i < 0) {
             *bad = "cursor";
             return 400;
         }
-        from = i + 1;
     }
+    /* above the bound the watched listing holds the most urgent (factories.h); the line is worked out once */
+    if (watched_only) gzp_facs_cut(l, &cut);
     gz_jw_obj(w);
     gz_jw_key(w, "items");
     gz_jw_arr(w);
-    for (size_t i = from; i < n && shown < (size_t)limit; i++, shown++) fac_json(order[i], x, w, 1);
+    while (shown < (size_t)limit && (i = older(l, i, watched_only, &cut)) >= 0) {
+        fac_json(&l->f[l->order[i]], x, w, 1);
+        shown++;
+    }
     gz_jw_end_arr(w);
-    if (from + shown < n) {
-        gzp_fac_id(x, order[from + shown - 1], id, sizeof id);
+    if (i >= 0 && older(l, i, watched_only, &cut) >= 0) {
+        gzp_fac_id(x, &l->f[l->order[i]], id, sizeof id);
         gz_jw_kstr(w, "next_cursor", id);
     } else {
         gz_jw_knull(w, "next_cursor");
+    }
+    /* said only when it is so (16.1), with the cause; the watched ones a full listing leaves out are counted */
+    if (why) {
+        gz_jw_kbool(w, "incomplete", 1);
+        gz_jw_kstr(w, "incomplete_cause", gzp_fac_why_name(why));
+    }
+    if (gzp_facs_left_out(l)) {
+        gz_jw_kint(w, "left_out", (int64_t)gzp_facs_left_out(l));
+        gz_jw_kint(w, "watched", (int64_t)gzp_facs_watched(l));
     }
     gz_jw_key(w, "as_of");
     gz_jw_obj(w);

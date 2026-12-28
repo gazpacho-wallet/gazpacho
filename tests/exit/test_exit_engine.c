@@ -24,6 +24,7 @@
 #include "gazpacho/feecap.h"
 #include "gazpacho/runner.h"
 #include "gazpacho/tree_import.h"
+#include "xe_ended_foreign.h"
 
 #define TIP0 290000u
 #define END  (TIP0 + 180u)
@@ -6678,6 +6679,21 @@ static void test_w2_channel(void)
     HOLD_ON = 0;
     run_until_end(400);
     CHECK(ended(&how) && how == GZ_XE_END_MIXED);
+    /* The record of this end is the one the program's list of factories is tested with (xe_ended_foreign.h;
+     * the re-checks of #426). The engine was told a txid, no more: a REVOKED commitment gets this very
+     * record, B deep, so it is no end of the channel's watch duty. */
+    {
+        int ke = rec_at(GZ_XE_REC_ENDED, 0), kf = tx_find(forced);
+        int same = ke >= 0 && J[ke].len == sizeof XE_ENDED_FOREIGN && memcmp(JPOOL + J[ke].off, XE_ENDED_FOREIGN, J[ke].len) == 0;
+        CHECK(same && memcmp(SCOPE, XE_ENDED_FOREIGN_SCOPE, 32) == 0);
+        CHECK(same && XE_ENDED_FOREIGN[XE_ENDED_FOREIGN_HOW_AT] == GZ_XE_END_MIXED);
+        CHECK(kf >= 0 && T[kf].height != 0 && TIP - T[kf].height + 1u == BUR);   /* ended with the spender B deep */
+        if (ke >= 0 && !same) {
+            printf("xe_ended_foreign.h is not the record the engine saved; the engine's (%zu bytes):\n", (size_t)J[ke].len);
+            for (size_t b = 0; b < J[ke].len; b++) printf("0x%02x,%s", JPOOL[J[ke].off + b], b % 16 == 15 ? "\n" : " ");
+            printf("\n");
+        }
+    }
     paid[0] = (size_t)js;
     CHECK(ended_outputs(paid, 1, GZ_XE_END_PAID_AT_END_DATE, NULL));
     CHECK(tx_find(J1H.p[jc].txid) < 0 || T[tx_find(J1H.p[jc].txid)].height == 0);
