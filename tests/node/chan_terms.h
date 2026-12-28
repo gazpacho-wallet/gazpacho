@@ -121,7 +121,7 @@ static void ct_pure(void)
     CHECK(t.n == 5 && t.payout_reserve == 253);
     CHECK(t.min_expiry_delta == 52 && t.accept_delta == 52);   /* kills b9c-delta-max-depth */
     CHECK(t.fwd_delta == 202);                                 /* kills b9c-fwd-own-depth */
-    CHECK(t.force_by == 9960 && t.stop_credit == 9954);
+    CHECK(t.force_by == 9960 && t.stop_credit == 9954);        /* kills b9c-force-steps */
     CHECK(t.stop_bound == 9948);                               /* kills b9c-stop-bound-m-host */
     CHECK(gz_ct_stop(&t, 1) == 9948 && gz_ct_stop(&t, 0) == 9954);   /* kills b9c-clamp-removed */
     u = t;
@@ -145,7 +145,7 @@ static void ct_pure(void)
     /* what gives no terms at all */
 #define BAD(stmt) do { ct_ok(&t); stmt; CHECK(!gz_ct_finish(&t) && !t.factory); } while (0)
     BAD(t.d = 0);
-    BAD(t.D = 1);                                   /* a member deeper than the deepest leaf */
+    BAD(t.D = 1);                                   /* a member deeper than the deepest leaf; kills b9c-depth-unchecked */
     BAD(t.D = GZ_NODE_EXIT_MAX_DEPTH + 1u);
     BAD(t.path_seq1 = 0);                           /* kills b9c-seq1-unchecked */
     BAD(t.end_height = 0);
@@ -275,12 +275,12 @@ static void ct_expect(const ct_world_t *w, gz_ct_t *e, uint8_t *d_out)
 static void ct_hostile_open(int n, uint16_t kind, const uint8_t *msg, size_t len, const uint8_t *scope)
 {
     static const struct { uint64_t field; int64_t by; const char *why; int host_too; } bad[] = {
-        {36, -1, "why=host_force_by", 0}, {36, 1, "why=host_force_by", 0},         /* a date one block off, either way */
-        {38, -1, "why=host_stop_credit", 0}, {38, 1, "why=host_stop_credit", 0},
+        {36, -1, "why=host_force_by", 0}, {36, 1, "why=host_force_by", 0},         /* a date one block off, either way; kills b9c-open-force-by */
+        {38, -1, "why=host_stop_credit", 0}, {38, 1, "why=host_stop_credit", 0},   /* kills b9c-open-stop */
         {20, -1, NULL, 1}, {20, 1, NULL, 1},                                       /* W_host, or the member's W */
         {22, -1, "why=commit_feerate", 0}, {22, 1, "why=commit_feerate", 0},
-        {26, -1000, "why=in_flight", 1}, {26, 1000, "why=in_flight", 1},           /* the balance bound */
-        {32, -1, "why=fwd_delta", 0}, {32, 1, "why=fwd_delta", 0},                 /* a claim delay shorter or longer */
+        {26, -1000, "why=in_flight", 1}, {26, 1000, "why=in_flight", 1},           /* the balance bound; kills b9c-open-in-flight */
+        {32, -1, "why=fwd_delta", 0}, {32, 1, "why=fwd_delta", 0},                 /* a claim delay shorter or longer; kills b9c-open-fwd */
         {34, 1, "why=reserve", 1},
     };
     static chp_t was;
@@ -301,7 +301,7 @@ static void ct_hostile_open(int n, uint16_t kind, const uint8_t *msg, size_t len
             ct_add(b, len, bad[i].field, bad[i].by);
             why = bad[i].why ? bad[i].why : n == 0 ? "why=W" : "why=W_host";
         } else {
-            /* the right terms, too late: at the stop date, or with no tip known */
+            /* the right terms, too late: at the stop date, or with no tip known; kills b9c-open-late */
             memcpy(b, msg, len);
             c->tip = i == sizeof bad / sizeof bad[0] ? gz_ct_stop(&k->ct, n) : 0;
         }
@@ -341,7 +341,7 @@ static void ct_hostile_place(int n, const ct_world_t *w, const gz_outpoint_t *f)
     CHECK(x != NULL);
     if (!x) return;
     g.txid[0] ^= 1;
-    ct_refused_open(n, w, &g, "why=funding");          /* another factory's funding output */
+    ct_refused_open(n, w, &g, "why=funding");          /* another factory's funding output; kills b9c-open-funding */
     g = *f;
     g.vout ^= 1;
     ct_refused_open(n, w, &g, "why=funding");
@@ -349,30 +349,30 @@ static void ct_hostile_place(int n, const ct_world_t *w, const gz_outpoint_t *f)
     if (n == 0) {
         uint16_t was = x->pos;
         x->pos = (uint16_t)(was % 3u + 1u);
-        ct_refused_open(n, w, f, "why=leaf");           /* the leaf is not that member's */
+        ct_refused_open(n, w, f, "why=leaf");           /* the leaf is not that member's; kills b9c-own-leaf */
         x->pos = was;
     } else {
         x->d ^= 1;
-        ct_refused_open(n, w, f, "why=depth");
+        ct_refused_open(n, w, f, "why=depth");          /* kills b9c-saved-depth */
         x->d ^= 1;
     }
     r->state = GZ_SIGN_ROUND_DEAD;                     /* the round given up: no factory */
-    ct_refused_open(n, w, f, "why=round");
+    ct_refused_open(n, w, f, "why=round");             /* kills b9c-dead-round */
     r->state = state;
-    c->tip = 0;                                        /* no tip known, and the stop date itself */
+    c->tip = 0;                                        /* no tip known, and the stop date itself; kills b9c-late-no-tip */
     ct_refused_open(n, w, f, "why=late");
     {
         gz_ct_t e;
         uint8_t d;
         ct_expect(w, &e, &d);
         c->tip = n == 0 ? e.stop_credit : e.stop_bound;
-        ct_refused_open(n, w, f, "why=late");          /* kills b9c-late-off-by-one */
+        ct_refused_open(n, w, f, "why=late");          /* kills b9c-late-off-by-one, b9c-open-cmd-late */
     }
     c->tip = tip;
     if (n == 1) {                                      /* the rate the factory sets, above the member's own ceiling */
         gz_lobby_conditions_t *cd = &c->slots[gz_route_slot_by_scope(c, w->scope)].cond, was = *cd;
         cd->max_channel_feerate = 99;
-        ct_refused_open(n, w, f, "why=rate");
+        ct_refused_open(n, w, f, "why=rate");          /* kills b9c-open-rate */
         *cd = was;
     }
 }
@@ -393,7 +393,7 @@ static void ct_ack_depth(const ct_world_t *w, uint32_t reserved)
     CHECK(x != NULL);
     if (!x) return;
     x->d++;
-    CHECK(c->sign->cfg.may_ack(c->sign->cfg.hook_ctx, w->r, &tip, &depth) == 0);   /* kills b9c-ack-depth */
+    CHECK(c->sign->cfg.may_ack(c->sign->cfg.hook_ctx, w->r, &tip, &depth) == 0);   /* kills b9c-ack-depth, b9c-ack-depth-any */
     CHECK(depth == GZ_SIGN_DEPTH_UNKNOWN);
     x->d--;
     CHECK(c->sign->cfg.may_ack(c->sign->cfg.hook_ctx, w->r, &tip, &depth) == 1);
@@ -564,18 +564,28 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
 #define DIFFERS(stmt, why) do { k->ct = was; k->fund_op = fo; k->active = 0; stmt; \
         uint32_t bound = CT_SG[n].bound; \
         CHECK(zd_start(c) == GZ_OK && zd_line("chan-terms-refused", why) && !zd_line("chan-resumed", "")); \
+        /* kills b9c-start-refused-kept */ \
         CHECK(!k->active && k->ct.n == 0 && CT_SG[n].bound == bound); } while (0)
         DIFFERS(k->ct.end_height++, "why=terms");      /* another end date than the round's; kills b9c-start-not-compared */
         DIFFERS(k->ct.capacity--, "why=terms");
         DIFFERS(k->ct.rate++, "why=terms");
         DIFFERS(k->fund_op.vout ^= 1, "why=funding");
-        DIFFERS(k->leaf[k->leaf_len - 1] ^= 1, "why=leaf");
+        DIFFERS(k->leaf[k->leaf_len - 1] ^= 1, "why=leaf");   /* kills b9c-start-leaf */
         k->leaf[k->leaf_len - 1] ^= 1;
+        /* the reservation of another member's place (the host), or of another depth (the member): wrong for the round */
+        for (uint32_t i = 0; i < CHP_IDX_MAX; i++) {
+            chp_idx_t *x = &c->chp->idx[i], keep = *x;
+            if (!x->used || memcmp(x->channel_id, CT_ID, 32)) continue;
+            if (n == 0) x->pos = (uint16_t)(x->pos % 3u + 1u);
+            else x->d ^= 1;
+            DIFFERS((void)0, n == 0 ? "why=leaf" : "why=depth");   /* kills b9c-start-wrong */
+            *x = keep;
+        }
         /* the round no longer there to compare with: the saved commitments must still hold the saved terms */
         r->state = GZ_SIGN_ROUND_DEAD;
         DIFFERS(k->ct.capacity++, "why=state");        /* kills b9c-state-not-compared */
         DIFFERS(k->ct.W++, "why=state");
-        DIFFERS(k->ct.claim_delay++, "why=state");
+        DIFFERS(k->ct.claim_delay++, "why=state");     /* kills b9c-state-claim-delay */
         DIFFERS(memset(&k->ct, 0, sizeof k->ct), "why=older");
         k->ct = was;
         CHECK(zd_start(c) == GZ_OK && zd_line("chan-resumed", "") && k->active);
@@ -672,21 +682,22 @@ static void ct_open_both(const ct_world_t *w)
         const chp_chan_t *k = ct_chan(n);
         CHECK(k && k->active && k->ct.factory);
         if (!k || !k->active) return;
-        CHECK(k->ct.d == d && k->ct.n == e.n && k->ct.end_height == w->r->def.end_height && k->ct.path_seq1 == 1);
+        CHECK(k->ct.d == d && k->ct.n == e.n && k->ct.end_height == w->r->def.end_height && k->ct.path_seq1 == 1);   /* kills b9c-end-height */
         CHECK(k->ct.force_by == e.force_by && k->ct.stop_credit == e.stop_credit && k->ct.stop_bound == e.stop_bound);
         CHECK(k->ct.fwd_delta == e.fwd_delta && k->ct.min_expiry_delta == e.min_expiry_delta);
-        CHECK(k->funding_amount == e.capacity && k->e.cfg.base.payout_reserve == 253 && k->e.cfg.base.commit_feerate == 100);
+        CHECK(k->funding_amount == e.capacity && k->e.cfg.base.payout_reserve == 253 && k->e.cfg.base.commit_feerate == 100);   /* kills b9c-leaf-amount, b9c-reserve-standin */
         CHECK(k->leaf_len == ZD_T.node[w->leaf].tx_len && !memcmp(k->leaf, ZD_T.node[w->leaf].tx, k->leaf_len));
         /* the payment engine's view: the factory's dates and path, and still no balance (S-B, S-C, MT-58) */
         {
             const gz_pay_chan_t *pc = &N[n].n->chp->pay.cfg.ch[k - N[n].n->chp->ch];
-            CHECK(pc->n == e.n && pc->path_seq1 == 1 && pc->fwd_delta == e.fwd_delta);   /* kills b9c-pay-path-zero */
+            CHECK(pc->n == e.n && pc->path_seq1 == 1 && pc->fwd_delta == e.fwd_delta);   /* kills b9c-pay-n, b9c-pay-path-zero */
             CHECK(pc->host_stop_credit == (n == 1 ? e.stop_bound : e.stop_credit));      /* kills b9c-pay-stop-zero */
             CHECK(pc->host_force_by == e.force_by);
             CHECK(pc->payment_min_sat == 1 && pc->payment_max_sat == e.capacity && pc->max_in_flight_sat == e.capacity);
             CHECK(pc->design2 == 0 && k->e.cfg.host_stop_credit == 1);
         }
     }
+    /* kills b9c-expiry-standin, node-i2-standin */
     CHECK(ct_chan(1)->e.cfg.min_expiry_delta == e.min_expiry_delta && ct_chan(1)->e.cfg.accept_delta == e.accept_delta);
 
     /* T7: the host's open_channel says exit.md 4.4's dates, from E */
