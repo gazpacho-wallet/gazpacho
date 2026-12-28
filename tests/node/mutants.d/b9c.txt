@@ -41,7 +41,7 @@ b9c-open-no-terms	core/node/chanpart.c	            if (ct_why) {                
 b9c-open-funding	core/node/chanpart.c	if (!ct_why && (memcmp(lf.funding.txid, k->fund_op.txid, 32) != 0 || lf.funding.vout != k->fund_op.vout))	if (0)
 b9c-open-cmd-late	core/node/chanpart.c	if (!ct_why && ct_late(c, k)) ct_why	if (0) ct_why
 b9c-open-rate	core/node/chanpart.c	if (!ct_why && k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) ct_why	if (0) ct_why
-b9c-reserve-standin	core/node/chanpart.c	st->payout_reserve = k->ct.payout_reserve;	st->payout_reserve = CHP_RESERVE;
+b9c-reserve-standin	core/node/chanpart.c	st->payout_reserve = k->ct.payout_reserve;	st->payout_reserve = 500u;
 b9c-expiry-standin	core/node/chanpart.c	cfg->min_expiry_delta = k->ct.min_expiry_delta;	cfg->min_expiry_delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH);
 b9c-pay-n	core/node/chanpart.c	cc->n = k->ct.n ? k->ct.n : PAY_N;	cc->n = PAY_N;
 b9c-pay-path-zero	core/node/chanpart.c	cc->path_seq1 = k->ct.path_seq1;	cc->path_seq1 = 0;
