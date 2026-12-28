@@ -34,6 +34,8 @@ typedef struct srv {
   unsigned requests; /* of one question; 0: one */
   unsigned made;     /* all of them */
   gz_chain_turns turns;
+  bool open;       /* in the middle of a question */
+  unsigned inside; /* questions put to it then */
 } srv;
 
 static uint64_t clock_at;
@@ -42,7 +44,16 @@ static uint64_t now_of(void *ctx) {
   return clock_at;
 }
 
+static gz_chain_result take_all(srv *s);
 static gz_chain_result take(srv *s) {
+  bool open = s->open;
+  s->inside += open;
+  s->open = true;
+  gz_chain_result r = take_all(s);
+  s->open = open;
+  return r;
+}
+static gz_chain_result take_all(srv *s) {
   s->asked++;
   for (unsigned i = 0; i < (s->requests != 0 ? s->requests : 1); i++) {
     if (s->turns.go_on != NULL && !s->turns.go_on(s->turns.ctx)) return GZ_CHAIN_UNREACHABLE;
@@ -284,7 +295,7 @@ static struct {
   pair *p;
   unsigned stops, aside_b;
   uint32_t quick; /* at the last stop */
-  bool soon, look, cut;
+  bool soon, look, cut, all;
   gz_chain_result nested;
   gz_outspend got;
 } at_stop;
@@ -296,6 +307,7 @@ static void on_stop(void *ctx) {
   at_stop.quick = gz_multi_quick(&p->multi);
   at_stop.soon = gz_multi_soon(&p->multi);
   gz_multi_stop(&p->multi); /* none inside another */
+  if (at_stop.all) at_stop.nested = gz_chain_outspend(&p->multi, id, 0, &at_stop.got);
   if (!at_stop.look) return;
   unsigned b = p->b.asked;
   gz_multi_outspend_aside(&p->multi, id, 0, &at_stop.got);
@@ -332,6 +344,16 @@ static void test_stops(test_state *T) {
   CHECK(gz_multi_last_report(&p.multi)->answers[1].result == GZ_CHAIN_OK);
   CHECK(at_stop.quick == 1u && !at_stop.soon); /* before the second request of b, which was slow by then */
   CHECK(p.a.asked == a + 1 + 2);
+  /* a question to all, as a new broadcast is when nobody is quick: never to the one in the middle of a question */
+  at_stop.look = false;
+  at_stop.all = true;
+  a = p.a.asked;
+  unsigned b = p.b.asked;
+  CHECK_RESULT(gz_chain_outspend(&p.multi, id, 0, &sp), GZ_CHAIN_OK);
+  CHECK(p.a.asked == a + 1 + 2 && p.b.asked == b + 1 + 1); /* b in the stop of a, a in the two of b */
+  CHECK(p.a.inside == 0 && p.b.inside == 0);
+  at_stop.all = false;
+  at_stop.look = true;
   /* aside: only the quick servers, and nothing is settled */
   p.a.spent = p.b.spent = true;
   at_stop.aside_b = 0;
@@ -806,7 +828,7 @@ static const scene SCENES[] = {
     {"one slow, true", {.bad = {{S15}}}, 8, 8, 6000, 34000, false},
     {"one slow, true, in a block", {.bad = {{S15}}, .late = true}, 8, 8, 6000, 34000, false},
     {"one slow Electrum, true", {.bad = {{S15, EL}}}, 8, 8, 6000, 80000, false},
-    {"one slow Electrum, true, in a block", {.bad = {{S15, EL}}, .late = true}, 8, 9, 6000, 90000, false},
+    {"one slow Electrum, true, in a block", {.bad = {{S15, EL}}, .late = true}, 8, 8, 6000, 90000, false},
     {"one slow Electrum, true, a long chain", {.bad = {{S15, EL}}, .height = 46000}, 8, 8, 6000, 80000, true},
     {"one slow of three, true", {.bad = {{0}, {S15}}, .n_bad = 2}, 8, 8, 7000, 34000, false},
     {"two slow of three, true", {.bad = {{S15}, {S15}}, .n_bad = 2}, 8, 8, 7000, 80000, false},

@@ -46,9 +46,9 @@ w-backoff-cap ## watch.c ## if (wait > e->cfg.broadcast_backoff_max_ms) wait = e
 w-no-package-relay ## watch.c ## case GZ_CHAIN_UNSUPPORTED: return GZ_CHAINW_NO_PACKAGE_RELAY; ## case GZ_CHAIN_UNSUPPORTED: return GZ_CHAINW_UNREACHABLE;
 w-already-known ## watch.c ## case GZ_CHAIN_OK: return already_known ? GZ_CHAINW_ALREADY_KNOWN : GZ_CHAINW_ACCEPTED; ## case GZ_CHAIN_OK: return GZ_CHAINW_ACCEPTED;
 w-package-reason ## watch.c ## if (r == GZ_CHAIN_UNSUPPORTED) why = "no chain server accepts transaction packages"; ## ;
-w-hold ## watch.c ## if (now < e->hold_until) return e->sources; ## if (0) return e->sources;
-w-retry-grows ## watch.c ## if (p.worst != GZ_CHAIN_LAG) e->failures++; ## ;
-w-retry-reset ## watch.c ## e->failures = 0;\n    if (p.later || p.retry_soon) { ## if (p.later || p.retry_soon) {
+w-hold ## watch.c ## if (now < e->hold_until) return e->sources; ## if (0) return e->sources; ## 2
+w-retry-grows ## watch.c ## if (p->worst != GZ_CHAIN_LAG) e->failures++; ## ;
+w-retry-reset ## watch.c ## e->failures = 0;\n    if (p->later || p->retry_soon) { ## if (p->later || p->retry_soon) {
 w-retry-cap ## watch.c ## return wait > e->cfg.retry_max_ms ? e->cfg.retry_max_ms : wait; ## return wait;
 w-ask-confirmed ## watch.c ## bool ask = w->fresh || w->recheck || (p.synced && w->state != ST_CONFIRMED); ## bool ask = w->fresh || w->recheck || p.synced;
 w-no-recheck ## watch.c ## bool ask = w->fresh || w->recheck || (p.synced && w->state != ST_CONFIRMED); ## bool ask = w->fresh || (p.synced && w->state != ST_CONFIRMED);

@@ -75,3 +75,4 @@ f-flag-refused ## watch.c ## (flags & ~(GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST))
 f-worker-flag-refused ## chainw.c ## (flags & ~(GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0 ## (flags & ~GZ_CHAINW_NOT_BEFORE) != 0
 f-coin-waits ## chainw.c ## gz_multi_ask_all(w->cfg.chain, true); ## ;
 f-asking-changed ## chainw.c ## if ((r->kind == REQ_WATCH_OUTPOINT || r->kind == REQ_DROP_OUTPOINT) && gz_watch_asking(w->engine, false, r->txid, r->vout))\n      return; ## ;
+f-hold ## watch.c ## if (now < e->hold_until) return e->sources; ## if (0) return e->sources; ## 1

@@ -505,15 +505,29 @@ The joint questions take turns:
 
 **What holds,** with one server that answers within 3 s and its pace of 2 s, whatever one to three others do: slow to their time limit, truthful or lying with the right tip, 429, 503, hanging, garbage, refusing, alternating; an Electrum server with 200 decoy spenders for every output, or with 46,000 headers whose last are missing or wrong; three hostile of four; both orders; the breach in the mempool or in a block (`chain_test_fair`, hostile cases HH-30 and HH-31; `tests/fairsim.h`):
 
-@@BOUNDS@@
+| | bound | worst measured with 1 / 72 / 512 / 1,024 outputs |
+|---|---|---|
+| a breach of a channel's output, to its answer at the honest server | 8 min | 1.8 / 6.3 / 5.4 / 5.4 min |
+| a channel's output not asked about | 8 min | 5.0 / 6.7 / 6.5 / 6.3 min |
+| any output not asked about | 8 min and 7 s for each output: 8 / 16 / 68 / 128 min | 5.0 / 14.4 / 59 / 111 min |
+| a new tip told, if as many servers as the quorum are honest | 7.5 min for each output and server that is not quick, and the headers | 0.2 / 2 / 11 / 22 h |
 
-**What it costs.** Hours for one agreed pass, which is also the time between two tips told, before (main) and now:
+If *every* server takes 14.9 s a request, no server is quick and these do not hold. Measured with two and three such servers: a breach is answered within 17 min, a channel's output is asked about every 27 min, any other once a pass (below).
 
-@@COST@@
+**What it costs.** The longest time between two tips told, which is one agreed pass, before (main) and now, with truthful servers. "Slow" is 14.9 s for each request, just inside the time limit; the longer of both orders:
 
-So an honest but slow server beside a quick one makes the agreed work take up to 2.3 times as long: half as much again for the share, a third for asking the slow one about the channel outputs, and small change. That delays `TIP_SYNCED`, which the exit engine waits for. If every server is slow nobody is quick, there is no share, and it is 1.3 times.
+| | 72 outputs | 512 | 1,024 |
+|---|---|---|---|
+| all quick (a pass) | 2.6 → 2.6 min | 17 → 18 min | 35 → 36 min |
+| one slow of two (Esplora) | 21 → 42 min | 2.3 → 4.7 h | 4.6 → 9.3 h |
+| one slow of two (Electrum) | 48 → 108 min | 4.7 → 11.1 h | 9.1 → 22.1 h |
+| two slow of three | 43 → 90 min | 4.8 → 10.5 h | 9.5 → 20.9 h |
+| both slow | 43 → 53 min | 4.8 → 6.3 h | 9.4 → 12.6 h |
+| all three slow | 68 → 87 min | 7.5 → 9.9 h | 15.0 → 19.8 h |
 
-**What two servers must agree on is unchanged.** With two servers of which one is hostile no tip can be told if it does not want one; the outputs are still asked about. A hostile server can also make a pass long: with decoys for each of 1,024 outputs the tip was told every 24 to 43 hours. [BEFORE BALANCES] D-cworker-13.
+So an honest but slow server beside a quick one makes the agreed work take up to 2.5 times as long (2.42 measured): half as much again for the share, a third for asking the slow one about the channel outputs, and small change. That delays `TIP_SYNCED`, which the exit engine waits for. If every server is slow nobody is quick, there is no share, and it is 1.3 times.
+
+**What two servers must agree on is unchanged.** If fewer honest servers than the quorum are left (one of two, or one of four with a quorum of two), a tip is told only when a hostile one agrees to it, so the hostile ones decide how often; the outputs are still asked about as above. Then a tip can be days apart, longer than on main: with decoys for each of 1,024 outputs, 28 to 42 h with one hostile server, 14.5 days with three of four (1 to 2.2 days at 72 outputs). Main told one every 1 to 4.5 h there, and never asked about most outputs. [BEFORE BALANCES] D-cworker-13.
 
 - **An agreed spend that cannot be told is not silence.** When the servers agree that an output is spent but the ordinary report cannot be made (no tip stands, the block is above the checked tip or still being linked, a server holds back the bytes or the proof), the spend is told as a verified one-source spend. This holds with fairness off as well.
 - **A confirmed breach is told again while no tip can be read.** Its penalties are sent again at each new tip. When the servers' tip was not read for ten minutes, a channel output's confirmed spend is told again as a one-source spend, every ten minutes, and the channel part sends the penalties again. It covers the funding output's spend, not the second stage's outputs: D-cworker-12.

@@ -1,5 +1,5 @@
 # link_step (gz_chainw_config): links a few headers a pass, the watch told pending at once (#274).
-w-link-step-per-watch ## watch.c ## e->link_left = e->cfg.link_step;\n    if (evens) { ## if (evens) {
+w-link-step-per-watch ## watch.c ## e->link_left = e->cfg.link_step;\n    for (size_t k = 0; ## for (size_t k = 0;
 w-link-step-unspent ## watch.c ## if (e->cfg.link_step != 0) e->link_left -= n; ## ;
 w-link-pending-late ## watch.c ## if (r == R_LATER && e->link_waits && w->deferred < GZ_CHAINW_DEFER_PASSES - 1) ## if (0)
 w-link-waits-cut ## watch.c ## e->link_waits = e->cfg.link_step != 0; ## e->link_waits = false;
