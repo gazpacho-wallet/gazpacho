@@ -170,11 +170,11 @@ async function makeWallet(page, p) {
   const fields = page.locator('input[data-word]');
   await expect(fields).toHaveCount(3);
   // The one-a-second rule counts from the wallet's making: on a busy machine the check can land inside
-  // that second; the screen then says "Too many attempts. Wait and try again." and empties the fields. A
+  // that second; the screen then says "Too many tries. Wait a second and try again." and empties the fields. A
   // person waits, types them again and presses Check; so does the walkthrough, at most three times (G6,
   // docs/notes/integration.md 11). The words stay in memory only until the check passes.
   const done = page.getByText('Your words are written down correctly.');
-  const tooMany = page.getByText('Too many attempts. Wait and try again.');
+  const tooMany = page.getByText(/^Too many tries\. Wait /);
   for (let attempt = 1; ; attempt++) {
     for (let i = 0; i < 3; i++) {
       const pos = Number(await fields.nth(i).getAttribute('data-word'));
@@ -186,7 +186,7 @@ async function makeWallet(page, p) {
     await expect(done.or(tooMany).first()).toBeVisible();
     if (await done.isVisible()) break;
     if (attempt >= 3) { words.length = 0; throw new Error(p.name + ': the backup check was refused as too many attempts three times'); }
-    log(p.name + ': the backup check said "Too many attempts. Wait and try again."; typing the words again');
+    log(p.name + ': the backup check said "Too many tries"; typing the words again');
     await expect(page.getByRole('button', { name: 'Check', exact: true })).toBeEnabled({ timeout: 15000 });
   }
   words.length = 0;
