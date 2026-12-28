@@ -766,6 +766,11 @@ static int join_fit(gz_bytes_t all, gz_api_error *err)
     code = v.data[0] == GZ_VFIT_DOES_NOT_FIT ? "conditions_not_met" : "fits_only_now";
     yours = gz_get_u64(v.data + 2);
     offered = gz_get_u64(v.data + 10);
+    if (v.data[1] == GZ_TT_FIT_JOIN_RATE) {   /* the join rule, not one of the person's conditions: its own reason */
+        gz_api_err_set(err, "host_rate_too_low", NULL, "{\"minimum_sat_per_kvb\":%llu,\"offered_sat_per_kvb\":%llu}",
+                       (unsigned long long)yours, (unsigned long long)offered);
+        return 409;
+    }
     cond = fit_condition(v.data[1], yours, offered);
     if (cond)
         gz_api_err_set(err, code, NULL, "{\"failures\":[{\"condition\":\"%s\",\"yours\":%llu,\"offered\":%llu}]}",

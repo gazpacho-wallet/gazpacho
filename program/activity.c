@@ -64,6 +64,7 @@ static const char *condition_name(uint8_t term, uint64_t yours, uint64_t offered
     case GZ_TT_LIFETIME: return offered < yours ? "min_life_blocks" : "max_life_blocks";
     case GZ_TT_CHANNEL: return "min_channel_sat";
     case GZ_TT_FEERATE: return "max_tree_feerate_sat_per_kvb";
+    case GZ_TT_FIT_JOIN_RATE: return "min_host_rate_sat_per_kvb";
     case GZ_TT_JOINING_FEE: return "max_joining_fee_sat";
     case GZ_TT_FEE_BASE: return "max_fee_base_msat";
     case GZ_TT_FEE_PROP: return "max_fee_ppm";

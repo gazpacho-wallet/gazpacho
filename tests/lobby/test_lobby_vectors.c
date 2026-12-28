@@ -197,6 +197,20 @@ static void test_terms(lt_signer_t *host)
     CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_NO && term == 32 && !gz_lobby_ready_ok(GZ_FIT_NO, &cond));
     cond.limits.min_tree_feerate = 100;
     CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_YES && term == 0);
+    {   /* the join rule's minimum R decides before every condition, also with none set (terms.md 9) */
+        gz_terms_outer_t q = o;
+        gz_lobby_conditions_t none;
+        memset(&none, 0, sizeof none);
+        q.tree_feerate = 99;
+        CHECK(gz_lobby_classify(&q, &c, &none, &term) == GZ_FIT_NO && term == GZ_TT_FIT_JOIN_RATE);
+        none.limits.min_channel_sat = 100001;            /* and a failing condition does not hide it */
+        CHECK(gz_lobby_classify(&q, &c, &none, &term) == GZ_FIT_NO && term == GZ_TT_FIT_JOIN_RATE);
+        none.limits.min_channel_sat = 0;
+        q.tree_feerate = 100;
+        CHECK(gz_lobby_classify(&q, &c, &none, &term) == GZ_FIT_YES && term == 0);
+        q.chain[0] ^= 1;                                 /* a network with no minimum decided */
+        CHECK(gz_lobby_classify(&q, &c, &none, &term) == GZ_FIT_NO && term == GZ_TT_FIT_JOIN_RATE);
+    }
     /* The worst-case exit cost (exit.md 5.10): T1 (3 to 8 members) at r =
      * 10 sat/vB, 11,477 sat on the 8-member path. At the limit it fits; one
      * below it does not, named GZ_TT_FIT_EXIT_COST, before an adjustable term. */

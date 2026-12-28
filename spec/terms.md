@@ -641,6 +641,17 @@ Each lobby is shown in one of three classes:
 
 At the freeze, a "fits only now" lobby whose frozen values fit becomes, in effect, "fits": the values can no longer move.
 
+**The join rule** (`docs/MILESTONE-PLAN.md` ruling 37, the owner's; 2026-12-28; SAFE lane, not itself reviewed). A member joins only a factory whose host pre-pays exits at R (term 32) or more of the **minimum R of the network** (term 2). It is a condition of joining and of signing the creation; it never refuses a payment. It is not one of the member's own conditions: no setting loosens it, and a member's own `min_tree_feerate` may only ask for more.
+
+| Network | Minimum R | |
+|---|---|---|
+| signet | 100 sat/kvB (0.1 sat/vB) | **[CRITICAL] D-joinr-1**: the owner's low point for test networks, not yet confirmed as this minimum |
+| the main network, and every other | none decided | Nothing is joined there: a network without a minimum refuses every R. Register row 268: the main network's is set at mainnet planning |
+
+- **Compared**: R in sat/kvB, as signed, with the minimum; equal passes. No arithmetic is done on either. An absent R, 0, or one above term 32's range is refused earlier, as terms that do not decode or are out of bounds; no value stands in for it.
+- **When**: (1) wherever terms are compared with the member's conditions, before them, so from the first reading of the terms, before a `join` is made or saved, before every `ready` and before the answer to the ready check: the lobby **does not fit**; (2) again on the rate the proposal asks the member to sign (`round_propose` record 30), before any nonce: reason 9. The host cannot change R after the join (it is in the outer record, whose digest names the lobby, and `safety-rule.md` C8 holds record 30 to it), and (2) does not rely on that.
+- **Not judged**: a round being replayed from the member's own journal, and a seat whose round has started or whose creation is handed over. Only a seat taken by a version without the rule can be there.
+
 **The exit-fee rate and the exit cost** (S3, 2026-12-08; register row 193; `docs/design-2026-12/DESIGN-2-BUILD.md` TM-2, TM-4). Three conditions, each the member's own:
 
 | Condition | Unit | Default | Rule |

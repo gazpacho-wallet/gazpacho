@@ -59,6 +59,7 @@
     below_floor: "Gazpacho does not accept fewer confirmations than its own floor.",
     not_open: "This lobby is not open any more.",
     conditions_not_met: "This lobby does not fit your conditions. Nothing was joined.",
+    host_rate_too_low: "This host pre-pays too little for getting your money out. Nothing was joined.",
     fits_only_now: "This lobby fits only at the host's current values, and the host may move them. Nothing was joined.",
     terms_changed: "The host changed a value since you looked. Read the terms again, then join.",
     already_in_lobby: "This build of Gazpacho allows one joined lobby at a time, and you are in one.",
@@ -118,6 +119,9 @@
     if (code === "conditions_not_met" && Array.isArray(p.failures) && p.failures.length) {
       return "This lobby does not fit your conditions. " + failuresText(p.failures) + " Nothing was joined.";
     }
+    if (code === "host_rate_too_low" && typeof p.offered_sat_per_kvb === "number") {
+      return hostRateText(p.offered_sat_per_kvb, p.minimum_sat_per_kvb) + " Nothing was joined.";
+    }
     if (code === "below_minimum" && typeof p.ready === "number") {
       return u.number(p.ready) + " ready; the lobby needs " + u.number(p.minimum) + " to start.";
     }
@@ -162,6 +166,12 @@
     max_exit_cost_sat: "sats"
   };
 
+  /* The join rule: the host's pre-paid rate under the network's minimum (local-api.md 13.4). Not a setting. */
+  function hostRateText(offered, least) {
+    return "This host pre-pays " + String(offered / 1000) + " sat/vB for getting your money out without its help. " +
+      "Gazpacho joins only if the host pre-pays at least " + String(least / 1000) + " sat/vB. This is not one of your settings.";
+  }
+
   /* A refusal always carries both numbers (8). */
   function failuresText(failures) {
     return failures.map(function (f) {
@@ -176,7 +186,8 @@
     fee: "Payment fee", life_blocks: "Factory life", exit_blocks: "Leaving alone takes", confirmations: "Confirmations",
     payment_sizes: "Payment sizes", host_record: "Host's record", host_avoided: "Host avoided",
     people_blocked: "People blocked", move_fee: "Move fee", seat_cost: "Seat cost", receiving_room_fee: "Receiving room fee",
-    tree_feerate_sat_per_kvb: "Pre-paid fee rate (sat per 1,000 vB)", max_exit_cost_sat: "Worst-case exit cost (sats)"
+    tree_feerate_sat_per_kvb: "Pre-paid fee rate (sat per 1,000 vB)",
+    min_host_rate_sat_per_kvb: "Pre-paid fee rate, least this app joins at (sat per 1,000 vB)", max_exit_cost_sat: "Worst-case exit cost (sats)"
   };
   var fitResults = { fits: "Fits", fits_now_only: "Fits only now", fails: "Does not fit", not_compared: "Not compared" };
   var fitClass = { fits: "Fits your conditions", fits_only_now: "Fits only now", does_not_fit: "Does not fit your conditions" };
@@ -575,7 +586,7 @@
   }
 
   gz.words = {
-    errorText: errorText, waitText: waitText, failuresText: failuresText, known: known, lookup: lookup,
+    errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, known: known, lookup: lookup,
     conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,
     funding: funding, factoryStates: factoryStates, exitKinds: exitKinds, exitSteps: exitSteps, exitEnded: exitEnded,
