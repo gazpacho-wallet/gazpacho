@@ -1,0 +1,3 @@
+# The signer keeps its own one-tree-per-output record when the program drops the slot (safety-rule.md C7). Killed by
+# test_signer_round.
+sg-record-goes-with-slot	signer/round.c	        if (sg->rounds[i].used && memcmp(sg->rounds[i].slot.scope, scope, 32) == 0) round_wipe(sg, &sg->rounds[i]);	        if (sg->rounds[i].used && memcmp(sg->rounds[i].slot.scope, scope, 32) == 0) round_wipe(sg, &sg->rounds[i]);\n    memset(sg->recs, 0, sizeof sg->recs);
