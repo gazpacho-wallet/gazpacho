@@ -149,6 +149,7 @@
     "test_signer_ax_drop1",
     "test_signer_ax_drop17",
     "test_signer_ax_drop2",
+    "test_signer_balance",
     "test_signer_chan_sign",
     "test_signer_chan_sign_off35",
     "test_signer_channel",
