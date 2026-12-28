@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* The chain adapter's worker over two servers (program/pchain.c; chain_multi.h, "Fairness"): it keeps a back-off for
  * each of them, the loop's own lookups do not; and a channel's output is asked before a watch set earlier, also while
- * the worker waits after a pass that failed (GZ_CHAINW_FIRST). Two servers in this process that know their block 0 and
- * nothing else. */
+ * the worker waits after a pass that failed (GZ_CHAINW_FIRST). Two servers in this process that give their block 0 and
+ * then only 503. */
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
 #include <poll.h>
@@ -51,7 +51,7 @@ static void *serve(void *arg)
         if (strncmp(q, "GET /tx/", 8) == 0 && strstr(q, "/outspend/") && N_ASKED < 64) ASKED[N_ASKED++][0] = q[8];
         pthread_mutex_unlock(&MU);
         int len = snprintf(a, sizeof a, "HTTP/1.1 %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
-                           zero ? "200 OK" : "404 Not Found", zero ? strlen(genesis) : (size_t)0, zero ? genesis : "");
+                           zero ? "200 OK" : "503 Service Unavailable", zero ? strlen(genesis) : (size_t)0, zero ? genesis : "");
         if (write(s, a, (size_t)len) != len) fprintf(stderr, "short answer\n");
         close(s);
     }
