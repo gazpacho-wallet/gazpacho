@@ -179,7 +179,7 @@ static void op_honest(const ct_world_t *w)
     CHECK(n1 > 0);
     op_round(0)->ticks = 5;
     for (int i = 0; i < 8; i++) w_turn();
-    CHECK(op_round(0)->ticks == 0);                                /* an answer starts the step again; kills b9b3-tick-not-told */
+    CHECK(op_round(0)->ticks == 0);                                /* an answer starts the step again */
     for (int n = 0; n <= 1; n++) {
         k = ct_chan(n);
         CHECK(k && k->active && k->in_round && !k->opening && !k->unsaved && !k->e.p.failed);
@@ -397,7 +397,7 @@ static void op_member_hostile(const ct_world_t *w)
             if (i == 3) own[9] ^= 1;
             op_refused_at_member(m0, s0, 0, i == 0 ? "why=rate" : i == 1 ? "why=late" : i == 2 ? "why=too_many_channels" : "why=payout",
                                  __LINE__);
-            op_member_again(&x0);                                  /* kills b9b3-open-rate, b9b3-open-late, b9b3-own-payout */
+            op_member_again(&x0);                                  /* kills b9b3-open-rate, b9b3-own-payout */
         }
     }
     CHECK(PAY_CALLS[1] == took);                                   /* kills b9b3-k-before-terms */
@@ -579,7 +579,9 @@ static void op_host_hostile(const ct_world_t *w)
     op_failed_at_host(m0, s0, 0, "chan-open-failed", __LINE__);
     FORGET();
     BEGIN();
+    op_round(0)->ticks = 5;
     w_msg(0, &CT_LINK[0], 1026, w->scope, o2, n2);                 /* answered, then answered again */
+    CHECK(op_round(0)->ticks == 0 && !op_round(0)->have_final[0]);  /* the step starts again; kills b9b3-tick-not-told */
     CHECK(ct_chan(0) && !ct_chan(0)->unsaved && CT_SG[0].signed_other == 1 && op_idx(0)->state == 2);
     m0 = h_mark(&N[0]);
     w_msg(0, &CT_LINK[0], 1026, w->scope, o2, n2);
@@ -601,6 +603,19 @@ static void op_host_hostile(const ct_world_t *w)
     CT_HOLD_REFUSE = 0;
     CHECK(h_said(&N[0], m0, "why=hold") && op_channel_sends(0, s0) == 0 && op_places(0) == 0);   /* kills b9b3-host-no-hold */
     CHECK(op_round(0)->state == GZ_SIGN_ROUND_FAILED && gz_pset_empty(&op_round(0)->blamed));
+    FORGET();
+    {   /* it knows no tip, so not whether the stop date has passed: no O1 either */
+        uint32_t tip = N[0].n->tip;
+        memset(N[0].n->op_held, 0, 32);
+        *op_round(0) = OP_HR;
+        N[0].n->tip = 0;
+        s0 = NSENT;
+        m0 = h_mark(&N[0]);
+        op_start();
+        N[0].n->tip = tip;
+        CHECK(h_said(&N[0], m0, "why=late") && op_channel_sends(0, s0) == 0 && op_places(0) == 0);   /* kills b9b3-open-late */
+        CHECK(op_round(0)->state == GZ_SIGN_ROUND_FAILED);
+    }
     CHECK(gz_node_error_status(N[0].n) == GZ_OK);
 #undef BEGIN
 #undef FORGET
