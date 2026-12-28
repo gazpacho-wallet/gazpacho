@@ -1,0 +1,71 @@
+# The solo tree's end-date walk in the engine (solo-4 part 2a; exit.md 6.4a; PROGRESS.md). Killed by test_exit_solo_walk.
+xsw-on ## exit_engine.c ## if (plan->solo && !x->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; }            /* RULE-EXIT:SOLO_ON */ ## (void)0;
+xsw-load-off ## exit_engine.c ## if (x->plan.solo && !x->solo) { x->plan.solo = 0; return GZ_ERR_VERSION; } ## (void)0;
+xsw-begin ## exit_engine.c ## if (use->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; } ## (void)0;
+xsw-plan-vout-anchor ## exit_engine.c ## p->chan_vout + 1u >= L->n_out ## p->chan_vout >= L->n_out
+xsw-plan-kind ## exit_engine.c ## if (p->node[i].kind != GZ_NODE_FIXED || p->node[i].cltv != 0) return 0; ## (void)0;
+xsw-plan-amount ## exit_engine.c ## && v != 0 && v == L->chan_amount ## && v != 0
+xsw-field-lost ## exit_engine.c ## if (p->solo) put_u8(&e, PL_SOLO, p->chan_vout); ## (void)0;
+xsw-chan-vout-0 ## exit_engine.c ## kind == K_CHAN ? p->chan_vout : 0; ## 0;
+xsw-held-strict ## exit_engine.c ## if (solo_ok && gz_rec_find(s, PH_LEAF, &v) == 0) ## if (gz_rec_find(s, PH_LEAF, &v) == 0)
+xsw-held-spare ## exit_engine.c ## if (solo_ok && gz_rec_find(s, PH_LEAF, &v) == 0) return n_kind[GZ_PAYOUT_SPARE] == 0; ## if (solo_ok && gz_rec_find(s, PH_LEAF, &v) == 0) return 1;
+xsw-make-leaf-sig ## exit_engine.c ## (solo ? leaf_sig != NULL : !leaf_sig) ## (solo ? 0 : !leaf_sig)
+xsw-place-vout ## exit_engine.c ## (h->kind == GZ_PAYOUT_CHANNEL ? p->chan_vout : 1u) ## (h->kind == GZ_PAYOUT_CHANNEL ? h->spent.vout : 1u)
+xsw-below-e ## exit_engine.c ## if (x->tip < x->plan.end_height) return GZ_OK;                              /* RULE-EXIT:SOLO_BELOW_E */ ## (void)0;
+xsw-e-plus-1 ## exit_engine.c ## if (x->tip < x->plan.end_height) return GZ_OK;                              /* RULE-EXIT:SOLO_BELOW_E */ ## if (x->tip <= x->plan.end_height) return GZ_OK;
+xsw-resume-steps ## exit_engine.c ## if (x->plan.solo) return set_watches(x, out); ## (void)0;
+xsw-twice-a-block ## exit_engine.c ## if (at_block(x, &s->run[j])) return GZ_OK;                                  /* RULE-EXIT:SOLO_ONCE_A_BLOCK */ ## (void)0;
+xsw-block-by-height ## exit_engine.c ## return b->known && b->tip == x->tip && memcmp(b->hash, x->tip_hash, 32) == 0; ## return b->known && b->tip == x->tip;
+xsw-late-silent ## exit_engine.c ## if (x->pst[j].state == GZ_XE_ST_SENT && !at_block(x, &x->solo->pushed[j]) ## if (0 && x->pst[j].state == GZ_XE_ST_SENT && !at_block(x, &x->solo->pushed[j])
+xsw-late-twice ## exit_engine.c ## if (x->pst[j].state == GZ_XE_ST_SENT && !at_block(x, &x->solo->pushed[j]) ## if (x->pst[j].state == GZ_XE_ST_SENT
+xsw-late-same-block ## exit_engine.c ## if (at_block(x, &x->solo->asked)) return GZ_OK; ## (void)0;
+xsw-asked-unmarked ## exit_engine.c ## if (again) { mark_block(x, &x->solo->asked); return GZ_OK; } ## if (again) return GZ_OK;
+xsw-backoff ## exit_engine.c ## if (x->plan.solo) return GZ_OK;            /* no back-off ## (void)0;            /* no back-off
+xsw-no-hold-save ## exit_engine.c ## if ((r = solo_save_hold(x, j, save_at, out)) != GZ_OK) return r;\n    solo_keep_child ## solo_keep_child
+xsw-hold-own-save ## exit_engine.c ## if ((r = solo_save_hold(x, j, save_at, out)) != GZ_OK) return r;\n    solo_keep_child ## if ((r = solo_save_hold(x, j, out->count, out)) != GZ_OK) return r;\n    solo_keep_child
+xsw-child-own-save ## exit_engine.c ##         save_at = out->count - 1u;\n    }\n    if ((r = spend_note_cap ##         save_at = out->count;\n    }\n    if ((r = spend_note_cap
+xsw-decided-hold-unsaved ## exit_engine.c ## if (s->dec.save && (r = solo_save_hold(x, j, out->count, out)) != GZ_OK) return r;\n    if ((r = solo_events ## if ((r = solo_events
+xsw-fee-not-whole ## exit_engine.c ## gz_fc_package(x->solo->st[j].po.fee, fee), ## fee,
+xsw-unsigned-h ## exit_engine.c ## *st = s->was;\n        s->obs.can_sign = 0; ## s->obs.can_sign = 0;
+xsw-confirm-shut ## exit_engine.c ## s->obs.can_sign = 1;                                                    /* a confirm may find it unlocked */ ## (void)0;
+xsw-dust ## exit_engine.c ## h->own_amount - fee < 330u) return 0; ## 0) return 0;
+xsw-other-child ## exit_engine.c ## && solo_sign(x, j, held, &len, txid) && solo_own(st, txid)) { ## && solo_sign(x, j, held, &len, txid)) {
+xsw-no-resign ## exit_engine.c ## if (!plain && held != 0 && !have && solo_sign ## if (0 && solo_sign
+xsw-plain-ignored ## exit_engine.c ## if (plain || !have) return send_pay(x, j, NULL, 0, out); ## if (!have) return send_pay(x, j, NULL, 0, out);
+xsw-anchor-occupant ## exit_engine.c ## s->obs.srv[k].conflict = GZ_XSO_CONTEST_NONE; ## (void)0;
+xsw-race-cap ## exit_engine.c ## return own_amount - owed_sat; ## return own_amount;
+xsw-race-unknown ## exit_engine.c ## if (!owed_known || owed_sat >= own_amount) return 0; ## if (owed_sat >= own_amount) return 0;
+xsw-race-equal ## exit_engine.c ## if (!owed_known || owed_sat >= own_amount) return 0; ## if (!owed_known) return 0;
+xsw-race-zero-bids ## exit_engine.c ## if (cap == 0) s->obs.can_sign = 0; ## if (0) s->obs.can_sign = 0;
+xsw-race-off ## exit_engine.c ## if (f->known && f->conf == 0 && memcmp(f->spender, h->txid, 32) != 0 && solo_race(x, j, &cap)) { ## if (0 && solo_race(x, j, &cap)) {
+xsw-race-own ## exit_engine.c ## if (f->known && f->conf == 0 && memcmp(f->spender, h->txid, 32) != 0 && solo_race(x, j, &cap)) { ## if (f->known && f->conf == 0 && solo_race(x, j, &cap)) {
+xsw-race-every-payout ## exit_engine.c ## if (x->held.p[j].kind != GZ_PAYOUT_CHANNEL) return 0;\n    *cap ## *cap
+xsw-fit-off ## exit_engine.c ## s->lim_now.max_sat = gz_xe_solo_fit_cap(s->lim.max_sat, st->po.fee, x->fee_cap); ## (void)0;
+xsw-fit-above ## exit_engine.c ## if (max_sat == 0 || max_sat > fee_cap || payout_fee >= fee_cap ## if (max_sat == 0 || payout_fee >= fee_cap
+xsw-confirm-race ## exit_engine.c ## if (solo_over_race(x, &now, amount)) *code = GZ_XSO_NOT_POSSIBLE;\n    else if ## if
+xsw-preview-race ## exit_engine.c ## if (code == GZ_XSO_OK && solo_over_race(x, pv, pv->has_y ? pv->y : pv->least)) pv->possible = 0; ## (void)0;
+xsw-confirm-old-tip ## exit_engine.c ## if (pv->tip != x->tip) { *code = GZ_XSO_EXPIRED; return GZ_OK; } ## (void)0;
+xsw-confirm-kept ## exit_engine.c ## *st = s->was;                                                           /* nothing changes on a refusal */ ## (void)0;
+xsw-depth-counted ## exit_engine.c ## *deep = f->conf >= x->plan.c.B;  ## *deep = confs(x, f) >= x->plan.c.B; 
+xsw-depth-counted-deep ## exit_engine.c ## *deep = t->conf >= x->plan.c.B; ## *deep = confs(x, t) >= x->plan.c.B;
+xsw-mempool-paid ## exit_engine.c ## if (!f->known || f->conf == 0) return GZ_OK;                                /* in a mempool only: a contest */ ## if (!f->known) return GZ_OK;
+xsw-path-ignored ## exit_engine.c ## if (!chan && node_conf(x, node) >= 1) { *state = GZ_XSO_OUT_PATH; return GZ_OK; } ## (void)0;
+xsw-stranger-ends ## exit_engine.c ## if (what == GZ_XSO_WALK_ENDED && at < x->plan.n_nodes) { ## if (0) {
+xsw-stranger-repeats ## exit_engine.c ## if (deep && !x->solo->told[j]) { ## if (deep) {
+xsw-stranger-shallow ## exit_engine.c ## if (deep && !x->solo->told[j]) { ## if (!x->solo->told[j]) {
+xsw-state-kept ## exit_engine.c ## if (x->pst[k].state > GZ_XE_ST_SENT && !(what == GZ_XSO_WALK_PAID && k == (size_t)j) ## if (0
+xsw-end-shallow-paid ## exit_engine.c ## if (!deep) return GZ_OK;\n        return end_paid ## return end_paid
+xsw-end-shallow-host ## exit_engine.c ## if (!deep) return GZ_OK;\n    return end_paid ## return end_paid
+xsw-end-how-dist ## exit_engine.c ## h->kind == GZ_PAYOUT_DISTRIBUTION ? GZ_XE_END_DISTRIBUTION : GZ_XE_END_PAID_AT_END_DATE, &js ## GZ_XE_END_PAID_AT_END_DATE, &js
+xsw-end-how-host ## exit_engine.c ## x->chan[at - 1u].height > x->plan.end_height ? ## x->chan[at - 1u].height >= x->plan.end_height ?
+xsw-passed-open ## exit_engine.c ## if ((r = solo_over(x, (size_t)solo_pay(x, i), out)) != GZ_OK) return r; ## (void)0;
+xsw-done-kept ## exit_engine.c ## st->done = 0;   ## (void)0;  
+xsw-load-other-child ## exit_engine.c ## || memcmp(ctxid, txid, 32) != 0\n        || !child_signed(x, j, ch.data, ch.len))\n        return GZ_OK;\n    memcpy(x->bump ## || !child_signed(x, j, ch.data, ch.len))\n        return GZ_OK;\n    memcpy(x->bump
+xsw-load-unsigned ## exit_engine.c ## \n        || !child_signed(x, j, ch.data, ch.len))\n        return GZ_OK;\n    memcpy(x->bump ## )\n        return GZ_OK;\n    memcpy(x->bump
+xsw-load-sign-tip ## exit_engine.c ##         st->sign_tip = tip;\n        st->tries++; ##         st->tries++;
+xsw-load-tries ## exit_engine.c ##         st->sign_tip = tip;\n        st->tries++; ##         st->sign_tip = tip;
+xsw-load-hold-ignored ## exit_engine.c ## if (rec->type == GZ_XSO_REC_HOLD) return x->solo ? solo_load_hold(x, s) : GZ_OK; ## if (rec->type == GZ_XSO_REC_HOLD) return GZ_OK;
+xsw-load-hold-live ## exit_engine.c ## x->solo->st[j].live = 0;  ## (void)0; 
+xsw-load-hold-corrupt ## exit_engine.c ## scope, &x->solo->st[j]) ? GZ_OK : GZ_ERR_CORRUPT; ## scope, &x->solo->st[j]) ? GZ_OK : GZ_OK;
+xsw-unwatch ## exit_engine.c ## if ((st = unwatch(x, K_PTX, j, out)) != GZ_OK) return st; ## (void)0;
+xsw-watch-anchors ## exit_engine.c ## if (x->plan.solo) {                            /* every output ## if (0) {                            /* every output
