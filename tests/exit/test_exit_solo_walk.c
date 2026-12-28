@@ -37,13 +37,17 @@ static void test_switch(void)
     engine_on(0);
     gz_action_list_reset(&L);
     CHECK(gz_xe_set_plan(&X, &PLAN, &L, &ref) == GZ_OK);
+    /* mutant xsw-on */
     CHECK_EQ(ref, GZ_XE_REFUSED_SOLO); CHECK_EQ(L.count, 0);
+    /* mutant xsw-held-strict */
     CHECK(gz_xe_set_payouts(&X, &HELD, &L, &ref) == GZ_ERR_ARGUMENT);
+    /* mutant xsw-load-off, xsw-field-lost */
     CHECK(load_all() == GZ_ERR_VERSION); CHECK(!X.have_plan);
     CHECK((n = gz_xe_held_encode(&HELD, buf, sizeof buf)) > 0);
     CHECK(!gz_xe_held_decode(buf, n, &h2));             /* a set with no leaf transaction: only the switched engine reads it */
     /* no start by the person: it starts by itself at E */
     restart(); hear();
+    /* mutant xsw-begin, xsw-below-e */
     CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &L, &ref) == GZ_OK); CHECK_EQ(ref, GZ_XE_REFUSED_SOLO); CHECK(!X.started);
     /* the plan function: only for a caller that says solo, with d2, and its own member */
     in = tree_in(); in.solo = 0;
@@ -53,6 +57,7 @@ static void test_switch(void)
     in = tree_in();
     CHECK(gz_xe_plan_member(&in, 0, MEM[1], &p2) == GZ_XE_PLAN_NOT_OURS);
     /* a leaf signature for a tree that has no leaf transaction */
+    /* mutant xsw-make-leaf-sig */
     CHECK(gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, 0, (const uint8_t(*)[64])PSIGS, PSIGS[0], verify_any,
                           NULL, &h2) == GZ_XE_HELD_ARGUMENT);
     /* a set with a spare payout and no leaf transaction */
@@ -64,6 +69,7 @@ static void test_switch(void)
         gz_batch_id_t at;
         memset(&at, 0, sizeof at); at.incarnation = 1; at.sequence = 1;
         r.type = GZ_XE_REC_PAYOUTS_HELD; r.bytes.data = buf; r.bytes.len = n;
+        /* mutant xsw-held-spare */
         CHECK(engine_on(1) == GZ_OK); CHECK(gz_xe_load(&X, &r, at) == GZ_ERR_CORRUPT);
     }
     /* a plan naming another output, another amount, or the anchor as the channel; a node of another kind, or with a lock */
@@ -79,8 +85,10 @@ static void test_switch(void)
         gz_action_list_reset(&L);
         if (k == 0) {                                   /* its sibling's channel: a plan, but not these payouts' */
             CHECK(gz_xe_set_plan(&X, &p2, &L, &ref) == GZ_OK && ref == 0);
+            /* mutant xsw-place-vout */
             CHECK(gz_xe_set_payouts(&X, &HELD, &L, &ref) == GZ_OK); CHECK_EQ(ref, GZ_XE_REFUSED_PAYOUTS);
         } else {
+            /* mutant xsw-plan-kind, xsw-plan-amount */
             CHECK(gz_xe_set_plan(&X, &p2, &L, &ref) == GZ_ERR_ARGUMENT);
         }
     }
@@ -99,15 +107,19 @@ static void test_quiet_at_e(uint32_t rate, uint64_t fee)
     CHECK_EQ(NPU, 0); CHECK(!X.started);
     nj = NJ;
     next();
+    /* mutant xsw-e-plus-1 */
     CHECK_EQ(TIP, E0); CHECK_EQ(NPU, 1); CHECK_EQ(pushes_now(d), 1); CHECK_EQ(PU[0].child_fee, fee);
     CHECK(X.started && X.reason == GZ_XE_WHY_PAYOUT);
     if (fee) {
         /* started; then ONE save: the step, the payout's spend, the child's, payout_hold */
+        /* mutant xsw-no-hold-save */
         CHECK_EQ(NJ - nj, 5); CHECK_EQ(J[NJ - 1].type, GZ_XSO_REC_HOLD);
+        /* mutant xsw-hold-own-save, xsw-child-own-save */
         for (size_t k = nj + 1; k < NJ; k++) CHECK_EQ(J[k].batch, J[NJ - 1].batch);
         CHECK(J[nj].batch != J[NJ - 1].batch);
         CHECK(jlast(GZ_XE_REC_SPEND, 2, GZ_XE_SPEND_BUMP, &s) != 0);
         CHECK_EQ(ju64(s, 6), DIST_OWN - fee); CHECK_EQ(ju64(s, 10), GZ_FC_DEFAULT_SAT);
+        /* mutant xsw-fee-not-whole */
         CHECK_EQ(ju64(s, 8), HELD.n ? gz_xe_solo_state(&X, d)->po.fee + fee : 0);
         CHECK_EQ(gz_xe_solo_state(&X, d)->h, fee);
     } else {
@@ -116,7 +128,9 @@ static void test_quiet_at_e(uint32_t rate, uint64_t fee)
     CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_SENT);
     next(); CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_CONFIRMED);
     next(); next();
+    /* mutant xsw-end-shallow-paid */
     CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_BURIED);
+    /* mutant xsw-end-how-dist */
     CHECK(ended(GZ_XE_END_DISTRIBUTION)); CHECK_EQ(got(), DIST_OWN - fee); CHECK_EQ(NPU, 1);
     CHECK_EQ(logs("exit_payout_held"), 0);
     sound();
@@ -135,6 +149,7 @@ static void hh_dropped(void)
     for (int k = 0; k < 20; k++) {
         next();
         synced_again();
+        /* mutant xsw-twice-a-block */
         CHECK_EQ(pushes_now(d), 1);
         CHECK(memcmp(PU[NPU - 1].child, PU[0].child, 32) == 0);
     }
@@ -168,10 +183,12 @@ static void hh_reorg(int confirmed)
     n = NPU;
     step(); next(); next();
     CHECK_EQ(TIP, E0 - 1); CHECK_EQ(NPU, n);            /* nothing below E, of any kind */
+    /* mutant xsw-resume-steps */
     restart(); hear(); CHECK_EQ(NPU, n);                /* nor from a start there */
     next();
     CHECK_EQ(NPU, n + 1); CHECK_EQ(pushes_now(d), 1);   /* and at E again, the same child */
     CHECK_EQ(PU[NPU - 1].child_fee, O_DIST_10); CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, h);
+    /* mutant xsw-state-kept */
     CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_SENT);
     next();
     reorg_to(TIP - 1, 0); mine(); step();               /* another block at the same height, without it */
@@ -213,10 +230,12 @@ static void hh_restart(void)
     size_t h0, r0, h, r;
     uint64_t s0, s, g0 = run_c(0, 0, &own0, &h0, &r0, &s0);
     CHECK_EQ(own0, 102);                                /* two children of the distribution, one of the tree payout */
+    /* mutant xsw-passed-open */
     CHECK_EQ(h0, 1); CHECK_EQ(r0, 1); CHECK(s0 > 8);
     for (int k = 1; k <= (int)s0; k++) {
         uint64_t g = run_c(k, 0, &own, &h, &r, &s);
         CHECK_EQ(g, g0); CHECK_EQ(own, own0);
+        /* mutant xsw-load-hold-live */
         CHECK(h <= 1); CHECK(r <= 1);                   /* never alerted twice (the line itself can die with the program) */
     }
     CHECK_EQ(run_c(1, 1, &own, &h, &r, &s), g0);        /* and stopped after the first save of every block */
@@ -235,6 +254,7 @@ static void hh_source(void)
     MARKET = 90000;
     for (int k = 0; k < 5; k++) next();
     LATE = 1;
+    /* mutant xsw-late-silent, xsw-late-twice */
     for (int k = 0; k < 6; k++) { next(); synced_again(); CHECK(pushes_now(d) <= 1); if (k > 1) CHECK_EQ(pushes_now(d), 1); }
     CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 1);        /* nothing decided meanwhile */
     LATE = 0; MARKET = 0;
@@ -245,7 +265,9 @@ static void hh_source(void)
     /* a lie: the funding output spent by a transaction nobody knows, six deep: said once, pushed on, paid */
     world(0, E0);
     FAKE_OP = PLAN.funding; FAKE_ON = 1;
+    /* mutant xsw-stranger-ends */
     for (int k = 0; k < 8; k++) { if (k) next(); else step(); CHECK_EQ(pushes_now(d), 1); CHECK(!X.ended); }
+    /* mutant xsw-stranger-repeats */
     CHECK_EQ(logs("unexplained_spend"), 1);
     FAKE_ON = 0;
     next(); next(); next();
@@ -258,6 +280,7 @@ static void hh_source(void)
         op36(PLAN.funding.txid, PLAN.funding.vout, op);
         other_tx(op, 1000, 90000, 200);
     }
+    /* mutant xsw-stranger-shallow */
     next(); CHECK_EQ(logs("unexplained_spend"), 0);
     next(); CHECK_EQ(logs("unexplained_spend"), 0);
     next(); CHECK_EQ(logs("unexplained_spend"), 1);
@@ -307,6 +330,7 @@ static void hh_stale_depth(void)
     CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_CONFIRMED);
     reorg_to(TIP - 1, 0);
     LATE = 1;
+    /* mutant xsw-depth-counted */
     for (int i = 0; i < 6; i++) { next(); CHECK(!X.ended); }
     CHECK_EQ(got(), 0);                                 /* the chain does not have it */
     LATE = 0;
@@ -326,6 +350,7 @@ static void hh_stale_txid(void)
     CHECK_EQ(gz_xe_payout_state(&X, pay_on(0)), GZ_XE_ST_CONFIRMED); CHECK(!X.ended);
     reorg_to(TIP - 1, 0);
     LATE = 1;
+    /* mutant xsw-depth-counted-deep */
     for (int i = 0; i < 6; i++) { next(); CHECK(!X.ended); }
     LATE = 0;
     world(0, E0);
@@ -333,6 +358,7 @@ static void hh_stale_txid(void)
     N_DEEP = 1; DEEP_OP[0] = PLAN.funding;
     restart(); hear(); next(); CHECK(!X.ended); CHECK(watches() > 0);
     next();
+    /* mutant xsw-unwatch */
     CHECK(ended(GZ_XE_END_DISTRIBUTION)); CHECK_EQ(watches(), 0);
     sound();
 }
@@ -355,6 +381,7 @@ static void hh_servers(void)
     gz_xe_set_owed(&X, 99000);
     LIAR = 2; MARKET = 90000;
     step();
+    /* mutant xsw-late-same-block, xsw-asked-unmarked */
     for (int k = 0; k < 9; k++) { next(); CHECK_EQ(pushes_now(pay_on(2)), 1); CHECK_EQ(PU[NPU - 1].own, 0); }
     MARKET = 0;
     next(); next(); next();
@@ -367,6 +394,7 @@ static void hh_servers(void)
     MARKET = 90000;
     step(); CHECK_EQ(PU[NPU - 1].own, 1);
     LIAR = 2;
+    /* mutant xsw-plain-ignored */
     next(); CHECK_EQ(pushes_now(pay_on(2)), 1); CHECK_EQ(PU[NPU - 1].own, 0);
     /* fewer than two answers: the anchor alone */
     world(0, E0);
@@ -400,9 +428,11 @@ static void hh_fees(void)
     /* locked: the anchor alone, H never raised by a child that was not signed; unlocked, a child after the wait */
     world(0, E0);
     LOCKED = 1; MARKET = 8000;
+    /* mutant xsw-unsigned-h */
     step(); CHECK_EQ(PU[0].own, 0); CHECK_EQ(gz_xe_solo_state(&X, d)->h, 0); CHECK_EQ(jcount(GZ_XSO_REC_HOLD), 0);
     next(); LOCKED = 0;
     next(); CHECK_EQ(PU[NPU - 1].own, 0);
+    /* mutant xsw-anchor-occupant */
     next(); CHECK_EQ(PU[NPU - 1].child_fee, O_DIST_10);
     sound();
 }
@@ -418,6 +448,7 @@ static void hh_kickoff(void)
     step();
     CHECK_EQ(pushes_now(d), 1); CHECK_EQ(PU[0].own, 0); /* a hold: no automatic bid against it */
     CHECK_EQ(logs("exit_payout_held "), 1);
+    /* mutant xsw-decided-hold-unsaved */
     restart(); hear(); CHECK_EQ(logs("exit_payout_held "), 1);                      /* saved: not said again by a start */
     next();                                             /* it confirms: one level down, in that very block */
     CHECK_EQ(pushes_now(t), 1); CHECK_EQ(pushes_now(d), 0);
@@ -431,6 +462,7 @@ static void hh_kickoff(void)
     next();
     CHECK_EQ(pushes_now(d), 1);
     for (int k = 0; k < 4; k++) next();
+    /* mutant xsw-done-kept */
     CHECK_EQ(pushes_now(d), 1); CHECK_EQ(PU[NPU - 1].own, 1);
     MARKET = 0;
     next(); next(); next();
@@ -494,6 +526,7 @@ static void hh_race(uint64_t b, int told, uint64_t most)
     CHECK(PU[NPU - 1].child_fee <= most);
     for (int k = 0; k < 6; k++) { next(); CHECK_EQ(pushes_now(c), 1); CHECK(PU[NPU - 1].child_fee <= most); }
     hc->height = ++TIP; FORK++;
+    /* mutant xsw-end-shallow-host */
     step(); CHECK(!X.ended); next(); CHECK(!X.ended); next();
     CHECK(ended(GZ_XE_END_HOST_AFTER_END));             /* it won: the member has b by the commitment */
     sound();
@@ -504,20 +537,25 @@ static void hh_race(uint64_t b, int told, uint64_t most)
     TIP = E0;
     other_tx(op, b, 30000, 200)->height = E0;
     step(); next(); next();
+    /* mutant xsw-end-how-host */
     CHECK(ended(GZ_XE_END_FORCED_BY_HOST)); CHECK_EQ(NPU, 0);
 }
 
 static void test_race_cap(void)
 {
     CHECK_EQ(gz_xe_solo_race_cap(100000, 1, 0), 100000);
+    /* mutant xsw-race-cap */
     CHECK_EQ(gz_xe_solo_race_cap(100000, 1, 99000), 1000);
     CHECK_EQ(gz_xe_solo_race_cap(100000, 1, 100000), 0);
+    /* mutant xsw-race-equal */
     CHECK_EQ(gz_xe_solo_race_cap(100000, 1, 100001), 0);
+    /* mutant xsw-race-unknown */
     CHECK_EQ(gz_xe_solo_race_cap(100000, 0, 0), 0);     /* b not known: no bid in the race */
     CHECK_EQ(gz_xe_solo_fit_cap(10000, 26, 10000), 9974);
     CHECK_EQ(gz_xe_solo_fit_cap(9974, 26, 10000), 9974);
     CHECK_EQ(gz_xe_solo_fit_cap(9975, 26, 10000), 9974);
     CHECK_EQ(gz_xe_solo_fit_cap(5000, 26, 10000), 5000);
+    /* mutant xsw-fit-above */
     CHECK_EQ(gz_xe_solo_fit_cap(10001, 26, 10000), 10001);   /* above the cap: asked about, never cut down in silence */
     CHECK_EQ(gz_xe_solo_fit_cap(0, 26, 10000), 0);
     CHECK_EQ(gz_xe_solo_fit_cap(20, 26, 26), 20);
@@ -539,7 +577,9 @@ static void test_race_view(void)
         CHECK_EQ(NPU, 0);
         named_only(o);
         LATE = 0; answer(); results();
+        /* mutant xsw-mempool-paid, xsw-path-ignored */
         CHECK_EQ(pushes_now(c), 1);
+        /* mutant xsw-race-zero-bids, xsw-race-off, xsw-watch-anchors */
         CHECK_EQ(PU[NPU - 1].child_fee, k == 0 ? 100 : k == 1 ? 1000 : 0);
         CHECK_EQ(N_BUMP, k < 2 ? 1 : 0);
         sound();
@@ -555,6 +595,7 @@ static void test_race_only(void)
     memcpy(o.txid, PLAN.node[1].txid, 32); o.vout = PLAN.chan_vout;
     LATE = 1; step(); next(); named_only(o);
     LATE = 0; answer(); results();
+    /* mutant xsw-race-every-payout */
     CHECK_EQ(pushes_now(pay_on(0)), 1); CHECK_EQ(PU[NPU - 1].child_fee, O_DIST_10);
     world(0, E0 - 2);
     c = pay_on(2);
@@ -564,6 +605,7 @@ static void test_race_only(void)
     step(); CHECK_EQ(PU[NPU - 1].child_fee, 2337);
     RATE = 20000;
     next(); next(); next();
+    /* mutant xsw-race-own */
     CHECK_EQ(gz_xe_solo_state(&X, c)->n_own, 2); CHECK(PU[NPU - 1].child_fee > 2337);
     sound();
 }
@@ -591,6 +633,7 @@ static void test_choice(void)
     CHECK(gz_xe_solo_confirm(&X, &bad, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_EXPIRED);
     LOCKED = 1;
     CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_NO_SIGN);
+    /* mutant xsw-confirm-kept */
     CHECK_EQ(gz_xe_solo_state(&X, d)->chosen, 0); CHECK_EQ(L.count, 0);     /* nothing changed */
     LOCKED = 0;
     CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_OK);
@@ -599,6 +642,7 @@ static void test_choice(void)
     CHECK(jlast(GZ_XE_REC_SPEND, 2, GZ_XE_SPEND_CHOSEN, &s) != 0);
     CHECK_EQ(ju64(s, 10), pv.y); CHECK_EQ(ju64(s, 6), DIST_OWN - pv.y);
     restart(); hear();
+    /* mutant xsw-load-hold-ignored */
     CHECK_EQ(PU[NPU - 1].child_fee, pv.y); CHECK_EQ(gz_xe_solo_state(&X, d)->chosen, pv.y);   /* kept over a start */
     next();
     CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_SENT);
@@ -616,8 +660,10 @@ static void test_choice(void)
         RATE = 5000;
         MARKET = 90000;
         step();
+        /* mutant xsw-preview-race */
         CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK); CHECK(pv.y > 3000 && pv.y <= pv.limit); CHECK(!pv.possible);
         gz_action_list_reset(&L);
+        /* mutant xsw-confirm-race */
         CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_NOT_POSSIBLE);
         CHECK_EQ(gz_xe_solo_state(&X, pay_on(2))->chosen, 0); CHECK_EQ(L.count, 0);
         /* b not told: no automatic bid in the race, and the person may still choose */
@@ -629,6 +675,7 @@ static void test_choice(void)
         step(); CHECK_EQ(PU[NPU - 1].own, 0);
         CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK); CHECK(pv.possible);
         gz_action_list_reset(&L);
+        /* mutant xsw-confirm-shut */
         CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_OK);
         run_list(); results();
         CHECK_EQ(PU[NPU - 1].child_fee, pv.y);
@@ -651,6 +698,7 @@ static void test_load(void)
     JB[(size_t)(v.data - JB) + v.len - 10] ^= 1;
     N_BUMP = 0;
     restart(); hear();
+    /* mutant xsw-no-resign, xsw-load-unsigned */
     CHECK_EQ(N_BUMP, 1); CHECK(memcmp(PU[NPU - 1].child, PU[0].child, 32) == 0); CHECK_EQ(PU[NPU - 1].child_fee, O_DIST_10);
     LOCKED = 1;                                         /* and locked: the anchor alone, never another child */
     restart(); hear();
@@ -661,6 +709,7 @@ static void test_load(void)
     JB[(size_t)(v.data - JB) + v.len - 10] ^= 1;
     CHILD_SEQ = 0xfc;
     restart(); hear();
+    /* mutant xsw-other-child */
     CHECK_EQ(PU[NPU - 1].own, 0); CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 1);
     CHILD_SEQ = 0xfd;
     JB[(size_t)(v.data - JB) + v.len - 10] ^= 1;
@@ -669,11 +718,13 @@ static void test_load(void)
     JB[(size_t)(v.data - JB)] ^= 1;
     N_BUMP = 0;
     restart(); hear();
+    /* mutant xsw-load-other-child */
     CHECK_EQ(N_BUMP, 1); CHECK(memcmp(PU[NPU - 1].child, PU[0].child, 32) == 0);
     JB[(size_t)(v.data - JB)] ^= 1;
     /* a payout_hold with an H above 25%: refused as corrupt */
     CHECK((k = (size_t)jlast(GZ_XSO_REC_HOLD, 0, 0, &s)) != 0 && gz_rec_find(s, 10, &v) == 1);
     JB[(size_t)(v.data - JB) + 5] = 0xff;
+    /* mutant xsw-load-hold-corrupt */
     CHECK(engine_on(1) == GZ_OK); CHECK(load_all() == GZ_ERR_CORRUPT);
     /* the wait before a raise is counted from the last child, over a start too */
     world(0, E0);
@@ -682,7 +733,9 @@ static void test_load(void)
     CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 2);
     RATE = 40000;
     restart(); hear(); next(); next();
+    /* mutant xsw-load-sign-tip */
     CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 2);
+    /* mutant xsw-fit-off */
     next(); CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 3);
 }
 
@@ -731,6 +784,7 @@ static void model(uint64_t seed)
         if (!LATE && TIP >= E0 && !X.ended) {
             size_t n = 0, paid = 0;
             for (size_t j = 0; j < HELD.n; j++) { n += pushes_now(j); paid |= X.pst[j].state == GZ_XE_ST_CONFIRMED; }
+            /* mutant xsw-block-by-height */
             if (X.n_unsynced == 0 && !paid && !X.chan[PLAN.n_nodes - 1].conf) CHECK(n >= 1);
         }
         for (size_t j = 0; j < HELD.n; j++) {
@@ -742,6 +796,7 @@ static void model(uint64_t seed)
         }
     }
     sound();
+    /* mutant xsw-chan-vout-0 */
     CHECK(X.ended);
     if (ended(GZ_XE_END_HOST_AFTER_END) || ended(GZ_XE_END_FORCED_BY_HOST)) CHECK(commit);   /* the commitment: b */
     else CHECK(got() >= CHAN_OWN - CHAN_OWN / 4);
