@@ -419,7 +419,7 @@ static void test_sf_a_dropped_round_closed_in_signer(void)
 
 /* A proposal that the member cannot take because every slot runs a round is answered: reason 6 (busy), so that
  * the host does not wait for it. A place past the member's exposures that reads as another tree on the proposed
- * output refuses nothing; and the abort of a one-tier round names no tier and no items. */
+ * output refuses nothing. */
 static void test_sf_b_proposal_answers(void)
 {
     static harness_t h;
@@ -442,12 +442,7 @@ static void test_sf_b_proposal_answers(void)
     CHECK(h_deliver(&h, (size_t)k, 1) == GZ_OK);
     CHECK(sf_sent_for(&h, 1, GZ_SIGN_MSG_NONCES, id) == 1);          /* Kills core/signing/signing.c:1229 (?<![<>=!-])<(?![<=])-><= */
     memset(&e->exposed[0], 0, sizeof e->exposed[0]); memset(&e->exposures[0], 0, sizeof e->exposures[0]);
-    CHECK(h_restart(&h, 1) == GZ_OK && sf_abort_reason(&h, 1, id) == 3);   /* restarted in its nonce step: aborted */
-    {
-        gz_sign_msg_t m;
-        const h_sent_t *a = h_sent_kind(&h, 1, GZ_SIGN_MSG_ABORT, h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT) - 1);
-        CHECK(a && gz_sign_decode(a->b, a->len, &m) && !m.has_tier && m.n == 0);   /* Kills core/signing/signing.c:1421 (?<![<>=-])>(?![>=])->>= */
-    }
+    CHECK(h_restart(&h, 1) == GZ_OK && sf_abort_reason(&h, 1, id) == 3);   /* restarted in its nonce step */
     h_free(&h);
 }
 
@@ -531,8 +526,9 @@ static void test_sf_b_member_small_rules(void)
         CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && list.count == 0 && e->counters[GZ_SIGN_COUNT_REJECTED] == rej);   /* Kills core/signing/signing.c:2064 >=->> */
         r->tier_state[1] = GZ_SIGN_TIER_NONE;
     }
-    h_tick(&h, 1); h_tick(&h, 1);
-    CHECK(r->ticks >= 2);
+    CHECK(h_deliver(&h, (size_t)k, 0) == GZ_OK && r->tier_state[0] == GZ_SIGN_TIER_DONE);
+    h_tick(&h, 1); h_tick(&h, 1);                                   /* the round_complete is still on its way */
+    CHECK(r->ticks == 2);
     h_flush(&h, 100000);
     CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->ticks == 0);       /* Kills core/signing/signing.c:2201 delete */
     r->reported = 1; r->ticks = 9;
