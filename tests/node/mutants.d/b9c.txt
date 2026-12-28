@@ -61,6 +61,6 @@ b9c-terms-even-unknown	core/node/chanpart.c	if (!open_known(rec, &unknown)) retu
 b9c-terms-no-outpoint	core/node/chanpart.c	if (!k->have_fund_op || k->ct.factory || k->have_snap)	if (k->ct.factory || k->have_snap)
 b9c-terms-twice	core/node/chanpart.c	if (!k->have_fund_op || k->ct.factory || k->have_snap)	if (!k->have_fund_op)
 b9c-offer-stop	core/node/chanpart.c	cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;	cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);
-b9c-pay-env-tip	core/node/chanpart.c	if (paid_slot(p, &p->ch[i]) && c->tip != 0) {	if (paid_slot(p, &p->ch[i])) {
+b9c-pay-env-tip	core/node/chanpart.c	int known = c->tip != 0;	int known = 1;
 b9c-state-other	core/node/chanpart.c	(k->snap.other_n != GZ_CHE_NONE && !ct_state_same(&k->ct, &k->snap.other_state, k->snap_pre_ce1))	0
 b9c-path-inputs	core/node/chanterms.c	if (info.n_in != 1 || seq != GZ_TREE_D2_NSEQUENCE)	if (seq != GZ_TREE_D2_NSEQUENCE)
