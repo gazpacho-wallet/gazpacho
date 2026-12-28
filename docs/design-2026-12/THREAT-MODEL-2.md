@@ -599,6 +599,12 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-27d, the signer** (`test_signer_round`, `one_tree_per_outpoint`): its own record outlives the program's slot; within one signer life it refuses whatever the program tells it. A restarted signer has no record until piece A4 seals them (MT-69).
 - Both directions: on `main` at `a4a9d7a4` HH-27a fails 50 of its checks: the second tree is signed and acked by all three members and called Live. Defence off: the rules `DEAD_LEAVES_C7_ALONE`, `REPLAY_NOT_LIVE_KEPT`, `REPLAY_NOT_LIVE_HELD`, `C7_NOT_LIVE_CLOSED`, `C7_AT_PROPOSAL`, `C7_AT_ACK`, `C7_LOST_AT_ACK`, `C7_LOST_UNKNOWN` (`tools/signing-mutants.py`), `closed-*` (`tests/funding/funding_mutants.d/closed-output.txt`), `node-output-open`, `node-live-twice-*`, `node-lost-silent` (`tests/node/mutants.d/reuse-outpoint.txt`), `sg-record-goes-with-slot` (`signer/tests/mutants.d/fixc7.txt`).
 
+**HH-35. Members who vanish or cheat while the host takes its own coins back.** Before balances (`docs/design-2026-12/HOST-RECOVERY.md`; `spec/exit.md` 4.4a, H6, H19, H20; `spec/safety-rule.md` H22; added 2026-12-28, job hostrec). The one case of this suite in which the host is the person protected. Run alone as `hostile_host_recovery` (`test_exit_hostrec hostile`): random worlds over T1-4's solo tree, with reorganisations, restarts around every save and send, sends that never arrive, sources that are late or lie, an older journal restored, and members who publish any transaction of theirs at any time.
+- **HH-35a, within the dates' allowances**: everybody gone or publishing, trouble inside what `exit.md` 4.3's constants allow. Assert: every satoshi of the host's leaves the reach of E; nothing is recorded lost.
+- **HH-35b, anything at all**: Assert: the host never sends a revoked commitment, nor anything it has not saved; every member has at least its balance; what the host lost at E is the capacity less b, and is on record; every satoshi of the funding has one owner, computed from the chain and by hand, not by the engine.
+- **HH-35c, an old state published by a member**: an alert; the host's part of it is still the host's (the penalty is part 6). A member with no balance has the same commitment at every number: its old one is its latest.
+- Defence off: every `hr-*` (`tests/exit/exit_mutants.d/host-recovery.txt`) and `chhp-*` (`tests/node/mutants.d/host-recovery.txt`).
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -790,6 +796,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-26 | green | `hostile_hh26_payout_cross_check` | before balances | — (green from its first commit: rule 180 lands with it) |
 | HH-23 | green | `program_factories` | Slice 1.5 | — (green from its first commit: the list of `program/factories.c` holds every factory) |
 | HH-27 | green | `hostile_reuse_outpoint` | before balances | — (green from its first commit: C7's record of a creation funded, not live is kept) |
+| HH-35 | partial | `hostile_host_recovery` | before balances | through the host's program (HOST-RECOVERY.md part 2); the sweeps (part 3, signer purpose 0x0615); payments in flight (part 4); the penalty on an old state (part 6) |
 
 ## 6. The unknowns, as experiments
 

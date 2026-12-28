@@ -69,6 +69,7 @@ For member m, with n_host missing transactions (its tree steps and the commitmen
 | The host's own revoked commitment | Never sent. The journal is read again before every send: the commitment must be the latest completed, above every number whose secret left, the channel stopped and not behind, and H22's answer yes |
 | A member publishes its latest state | R7: the recovery of that channel ends there, the host's part in `to_remote` |
 | A member publishes an old state | R7 of that state is still the host's; the penalty on the rest is part 6. An alert at the first sight. Not possible while the zero-balance gate holds: only commitment 0 exists |
+| The host's journal cannot show its commitment is the latest (H22) | Nothing starts for that member, with an alert at every tip; the loss is recorded after the last start |
 | The funding is replaced | R0 |
 | Someone else's spend of a tree output | Only a payout from E is possible; the loss is recorded once it is 144 deep |
 
@@ -76,7 +77,8 @@ For member m, with n_host missing transactions (its tree steps and the commitmen
 
 Each is about 1,500 to 2,000 lines with its tests, and safe alone. No part turns on funding; the zero-balance gate stays until its own conditions are met.
 
-1. **This part: the coins move out of reach of E.** Core only: the plan from the held solo tree, the dates, the notice, the start, the path, the signed host commitment rebuilt from the journal and its check, the saved state, alerts, the list of the host's outputs with the height each can be spent from. The chain model and a regtest. **No program calls it.**
+1. **This part: the coins move out of reach of E.** **Built, #443.** `core/exit/exit_hostrec.c`: the plan from the held solo tree, the dates, the notice, the start, the path, the check of the commitment at every send, the saved state, alerts, the list of the host's outputs with the height each can be spent from. `core/channel/chan_hostpub.c`: the signed commitment rebuilt from the channel's saved state, its signature verified. The chain model and a regtest (section 5.1). **No program calls it** (ctest `hostrec_unreachable`).
+   [MILESTONE-ONLY] MT-86, part 1 of the host's design-2 recovery, built as pure cores. Here: this item. Real 1.0: the host's node runs the engine for every design-2 factory it funds, then the sweeps. Designed: `docs/design-2026-12/HOST-RECOVERY.md` section 5, parts 2 to 6.
 2. **The program.** The host's engine in the node; the channel's stop on the host's side; the record in the journal; the notice on the wire; the exit plan `exit.md` 6.8 asks for before funding. The zero-balance gate and switch S-A are not touched.
 3. **The sweep of R4 and R7** into the host's wallet: needs section 6's purpose. It reuses the sweep engine of #410.
 4. **R5 and R6**, payments in flight: needs the same purpose's payment half.
@@ -84,6 +86,12 @@ Each is about 1,500 to 2,000 lines with its tests, and safe alone. No part turns
 6. **R8's penalty:** 0x0611, planned as S1-16.
 
 **With #440** (`solo4-end-date-walk`, the member's side at E): no shared code. Both touch `core/exit/CMakeLists.txt`, `tools/mutate-exit.py` (its table of tests per file) and `tests/hostile/ctest-manifest.json`, as one added block each. #440 changes `exit_engine.c`; this part does not. The two meet on chain only: a late host commitment against the member's channel payout. #440 lets the commitment through when it pays b and still pushes the payout. **With #410** (the member's sweeps): no shared code until part 3.
+
+### 5.1 What the tests show
+
+- **The model** (`tests/exit/test_exit_hostrec.c`, HH-35): random worlds of T1-4, half with trouble inside the dates' allowances, half with anything at all: reorganisations, a restart around any save or send, lost broadcasts, sources that are late or lie, an older journal restored, members publishing any transaction of theirs. After each, every satoshi has one owner, read from the chain and computed by hand. Inside the allowances the host lost nothing in any world; outside them it lost capacity less b at most, recorded, and no member had less than its b.
+- **On regtest** (`tests/regtest/hostrec_regtest.py`), every round a fresh process: 400,000 in the host's four delayed outputs, 103 in fees, 1,680 in anchors, 401,783 in all; a two-block reorganisation repaired; the seven signed payouts refused at E; the delayed outputs spendable in the 144th block after they confirmed, not before.
+- **Two facts found on the way.** A member with b = 0 has the same commitment, byte for byte, at every number, so a "revoked" one can be its latest: the host must not call that cheating. And a payout must be known by its txid, not by its height: a member's commitment can confirm after E too.
 
 ## 6. The signing purpose that is missing
 

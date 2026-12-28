@@ -140,6 +140,10 @@ target_link_libraries(test_exit_hostrec PRIVATE gazpacho_exit gazpacho_channel g
 add_test(NAME exit_hostrec COMMAND test_exit_hostrec)
 add_test(NAME hostile_host_recovery COMMAND test_exit_hostrec hostile)
 set_tests_properties(hostile_host_recovery PROPERTIES LABELS hostile)
+# MT-86: no program calls it (part 2 removes this check with the marker)
+if(GZ_PYTHON3)
+  add_test(NAME hostrec_unreachable COMMAND ${GZ_PYTHON3} -I ${GZ_EXIT_TESTS}/check_hostrec_unreachable.py ${PROJECT_SOURCE_DIR})
+endif()
 # The same on a real regtest node (GZ_BITCOIN_BIN: the folder holding bitcoind; skipped without it): every member gone,
 # every round of the host a fresh process, a reorganisation, the payouts refused at E, every satoshi from the blocks.
 add_executable(hostrec_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/hostrec_regtest.c)

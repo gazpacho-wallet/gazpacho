@@ -277,6 +277,18 @@
     "WORKING_DIRECTORY": "${BUILD}/core/tree"
    }
   },
+  "hostile_host_recovery": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_hostrec",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_leave": {
    "command": [
     "${BUILD}/test_node_leave",

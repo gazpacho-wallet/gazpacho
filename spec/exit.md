@@ -1483,7 +1483,7 @@ A spend seen with 0 confirmations is not classified (section 8), except that a s
 
 #### The host's recovery in the program (P5, INTERIM)
 
-[MILESTONE-ONLY] MT-09, The host's INTERIM recovery (P5) by host-only timeout. Here: this subsection. Real 1.0: the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40). Designed: `spec/exit.md` 7.4.
+[MILESTONE-ONLY] MT-09, The host's INTERIM recovery (P5) by host-only timeout. Here: this subsection. Real 1.0: the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40). Designed: `spec/exit.md` 7.4; for the solo tree, `docs/design-2026-12/HOST-RECOVERY.md` (part 1 built as a core, MT-86).
 
 The rules below wire the host's half of the engine into the program: one engine per hosted factory, planned from the batch that makes it live, started by the host's call (`local-api.md` 15.6) or by itself. Every one is INTERIM: it exists only while the tree carries 3.2's host-only leaves, and is deleted or re-decided at the re-import of #508 (open point 40).
 
