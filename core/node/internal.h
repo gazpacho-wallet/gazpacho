@@ -36,6 +36,7 @@
 #include "gazpacho/close.h"
 #include "gazpacho/close_member.h"
 #include "leave.h"
+#include "chanterms.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -438,6 +439,9 @@ typedef struct {
         uint32_t count;             /* its rungs */
         uint8_t top[32];            /* the top rung's txid */
     } lad[GZ_CHE_MAX_EACH_WAY];
+    /* B9c (chanterms.h; d2-open.md 8): the channel's terms and dates from its factory, saved in channel_open's
+     * field 32; n == 0: none (a factory's channel saved before the field), and the channel is not set up */
+    gz_ct_t ct;
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -1722,6 +1726,21 @@ void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_re
 /* At the end of every start: the watch_dropped notice of every lobby dropped, raised again (view.c). */
 gz_status_t gz_fd_dropped_view(gz_node_t *c, gz_action_list_t *out);
 int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth);
+/* chanterms.c (SL2-B9 B9c), from the round the node holds. The round of reservation x, in any state not ended (as
+ * the tree hold at a start takes it), or NULL. */
+const gz_sign_round_t *gz_ct_round(const gz_node_t *c, const chp_idx_t *x);
+typedef struct {
+    const uint8_t *leaf, *kick;     /* the member's leaf transaction and the one it spends, in the node's scratch */
+    size_t leaf_len, kick_len;
+    gz_outpoint_t funding;
+} gz_ct_leaf_t;
+/* The terms of x's channel into *out, whose constants the caller set: GZ_CT_OK; GZ_CT_NOT_HELD when the node does
+ * not hold the round or its lobby (nothing to compare with); GZ_CT_WRONG when it does and they give this channel no
+ * terms. *why names the reason of the last two. */
+enum { GZ_CT_OK = 0, GZ_CT_NOT_HELD, GZ_CT_WRONG };
+int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_t *lf, const char **why);
+/* d2-open.md 8: at a design-2 round's ack, 1 only if the member's reservation of the round holds this depth. */
+int gz_ct_ack_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t depth);
 const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
 /* The member's round whose funding is this outpoint, in this scope (a funding report's round). */
 const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);

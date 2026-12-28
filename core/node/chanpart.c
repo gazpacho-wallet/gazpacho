@@ -110,8 +110,8 @@ static const uint8_t J1F_KNOWN[] = {J1F_ID, J1F_KIND, J1F_PAY, J1F_HASH, J1F_N, 
 #define CHP_SPEND_BREACHES 11u        /* chan_spend field 11: the breaches answered (save_spend; channel.md 10.3b) */
 _Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_MAX_ACT, "chan_spend field 9");
 
-/* The stand-in terms of a test-build channel (channel.md 4, 6; ch_world.h's):
- * until the opening (SL2-B9) brings the factory's own. */
+/* The stand-in terms of a test-build channel opened over no factory (channel.md 4, 6; ch_world.h's). A factory's
+ * channel takes none of them (chanterms.h, B9c). */
 #define CHP_FUNDING 1000500u
 #define CHP_RESERVE 500u
 #define CHP_KICK (CHP_FUNDING + 240u)
@@ -120,10 +120,9 @@ _Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_M
 #define CHP_PENALTY_RATE GZ_CH_PROTECT_RATE
 #define CHP_LADDER_LEN (1u + 4u * GZ_CH_LADDER_RUNGS)   /* record 30: R_rungs, then one u32 rate per rung */
 
-/* Signet's exit plan until the factory's reaches the channel (exit.md 4.3; SL2-B9). n and the
- * deepest d are the deepest tree the program accepts (decision C463, never a fixed d = 2), so
- * the payment engine's final delta is the channel's L8 stand-in (channel_standin.h);
- * TODO(SL2-B9): the factory's own depth. */
+/* Signet's exit plan of a stand-in channel (exit.md 4.3). n and the deepest d are the deepest tree the program
+ * accepts (decision C463, never a fixed d = 2), so the payment engine's final delta is the channel's L8 stand-in
+ * (channel_standin.h). A factory's channel has its own (chanterms.h, B9c). */
 #define PAY_A 6u
 #define PAY_B 3u
 #define PAY_M 14u
@@ -462,6 +461,109 @@ static uint64_t chp_owed_saved(const chp_chan_t *k)
     return owed;
 }
 
+/* ---- the channel's terms and dates (B9c; chanterms.h; docs/notes/d2-open.md 8) ------------------------- */
+
+#ifdef GZ_TEST_KINDS
+/* A channel of the test command over no factory: the stand-in terms, no end height, no payment kept. */
+static void standin_terms(const gz_node_t *c, gz_ct_t *t)
+{
+    gz_ct_constants(t);
+    t->d = t->D = GZ_NODE_EXIT_MAX_DEPTH;
+    t->rate = CHP_RATE;
+    t->W = t->W_host = CHP_DELAY;
+    t->n = PAY_N;
+    t->payout_reserve = CHP_RESERVE;
+    /* C463: L8's delta for the deepest tree the program accepts, never shorter than a real one */
+    t->min_expiry_delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH);
+    t->accept_delta = gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH);
+    t->fwd_delta = gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, t->claim_delay);
+    t->stop_credit = c->cfg.test_pay_live ? PAY_TEST_STOP : GZ_CH_STANDIN_STOP_UNKNOWN;
+    t->force_by = t->stop_credit + 6u;
+    t->stop_bound = t->stop_credit;
+}
+#endif
+
+static gz_status_t ct_line(gz_action_list_t *out, const char *what, const chp_chan_t *k, const char *why)
+{
+    text_t t;
+    const gz_ct_t *a = &k->ct;
+    t_head(&t, what, k);
+    if (why) {
+        t_str(&t, " why=");
+        t_str(&t, why);
+        return log_text(out, &t);
+    }
+    t_str(&t, " d=");
+    t_u64(&t, a->d);
+    t_str(&t, " end=");
+    t_u64(&t, a->end_height);
+    t_str(&t, " amount=");
+    t_u64(&t, a->capacity);
+    t_str(&t, " rate=");
+    t_u64(&t, a->rate);
+    t_str(&t, " min_expiry_delta=");
+    t_u64(&t, a->min_expiry_delta);
+    t_str(&t, " stop=");
+    t_u64(&t, gz_ct_stop(a, k->role == GZ_CH_SIDE_MEMBER));
+    t_str(&t, " force_by=");
+    t_u64(&t, a->force_by);
+    return log_text(out, &t);
+}
+
+/* Nothing new past the factory's dates (exit.md 4.4; d2-open.md 8, "unknown tip: refuse"): 1 when a factory's
+ * channel may not be opened at the counted tip. */
+static int ct_late(const gz_node_t *c, const chp_chan_t *k)
+{
+    if (!k->ct.factory) return 0;
+    return c->tip == 0 || c->tip >= gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);      /* RULE-NODE:CT_NOT_LATE */
+}
+
+/* A saved commitment holds the terms its channel was opened with. */
+static int ct_state_same(const gz_ct_t *t, const gz_ch_state_t *s, int pre_ce1)
+{
+    return s->funding_amount == t->capacity && s->payout_reserve == t->payout_reserve && s->W == t->W &&
+           s->W_host == t->W_host && (pre_ce1 || s->claim_delay == t->claim_delay);
+}
+
+/* At a start, before the bind: NULL when channel k has its terms, else why it may not be set up. The saved terms
+ * stand; the round, while the node holds it, must say the same of the factory, and so must the saved commitments.
+ * A factory's channel saved before the terms were (an older journal) has none: never the stand-ins, never terms
+ * made up now. The channel is then not set up (nothing is signed) and stays watched, its penalties armed. */
+static const char *ct_at_start(gz_node_t *c, chp_chan_t *k)
+{
+    const chp_idx_t *x = NULL;
+    gz_ct_t now;
+    gz_ct_leaf_t lf;
+    const char *why = NULL;
+    int r;
+    if (!k->have_fund_op) {
+#ifdef GZ_TEST_KINDS
+        standin_terms(c, &k->ct);
+        return NULL;
+#else
+        return "no_factory";                                                                /* RULE-NODE:CT_NO_STANDIN */
+#endif
+    }
+    if (!k->ct.factory) return "older";                                                     /* RULE-NODE:CT_OLDER_REFUSED */
+    for (uint32_t i = 0; i < CHP_IDX_MAX && !x; i++)
+        if (P(c)->idx[i].used && memcmp(P(c)->idx[i].channel_id, k->channel_id, 32) == 0) x = &P(c)->idx[i];
+    if (!x) return "reservation";
+    now = k->ct;   /* the constants are the channel's own, as saved */
+    r = gz_ct_from_round(c, x, &now, &lf, &why);
+    if (r == GZ_CT_WRONG) return why;                                                       /* RULE-NODE:CT_START_WRONG */
+    if (r == GZ_CT_OK) {
+        if (!gz_ct_same_factory(&now, &k->ct)) return "terms";                              /* RULE-NODE:CT_START_SAME */
+        if (memcmp(lf.funding.txid, k->fund_op.txid, 32) != 0 || lf.funding.vout != k->fund_op.vout) return "funding";
+        if (lf.leaf_len != k->leaf_len || memcmp(lf.leaf, k->leaf, k->leaf_len) != 0 || lf.kick_len != k->kickoff_len ||
+            memcmp(lf.kick, k->kickoff, k->kickoff_len) != 0)
+            return "leaf";
+    }
+    if (k->have_snap && ((k->snap.own_n != GZ_CHE_NONE && !ct_state_same(&k->ct, &k->snap.own_state, k->snap_pre_ce1)) ||
+                         (k->snap.other_n != GZ_CHE_NONE && !ct_state_same(&k->ct, &k->snap.other_state, k->snap_pre_ce1))))
+        return "state";                                                                     /* RULE-NODE:CT_STATE_SAME */
+    return NULL;
+}
+
 /* The engine's configuration from the channel's fixed part. */
 static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, const gz_che_signer_t *sg,
                    gz_che_config_t *cfg)
@@ -474,26 +576,25 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     memcpy(st->funding_txid, k->channel_id, 32);
     st->funding_vout = 0;
     st->funding_amount = k->funding_amount;
-    st->payout_reserve = CHP_RESERVE;
-    st->W = CHP_DELAY;
-    st->W_host = CHP_DELAY;
+    st->payout_reserve = k->ct.payout_reserve;
+    st->W = k->ct.W;
+    st->W_host = k->ct.W_host;
+    st->claim_delay = k->ct.claim_delay;
     st->host = k->role == GZ_CH_SIDE_HOST ? *own : k->other_bp;
     st->member = k->role == GZ_CH_SIDE_HOST ? k->other_bp : *own;
     memcpy(st->member_K, k->member_K, 33);
-    st->commit_feerate = CHP_RATE;
+    st->commit_feerate = k->ct.rate;
     st->penalty_rate = CHP_PENALTY_RATE;
-    cfg->tree_rate = CHP_RATE;
-    /* C463: no factory end height known to the channel yet, so L8 stays on and
-     * keeps no payment (channel_standin.h); TODO(SL2-B9): the factory's own */
+    cfg->tree_rate = k->ct.rate;
+    /* MT-58, the second lock (d2-open.md 10, S-C): until B9d no payment is kept, although the factory's own stop
+     * date is known (k->ct) */
     cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
 #ifdef GZ_TEST_KINDS
-    if (c->cfg.test_pay_live) cfg->host_stop_credit = PAY_TEST_STOP;   /* rev206b M-2 */
+    if (c->cfg.test_pay_live) cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);   /* rev206b M-2 */
 #endif
     if (k->role == GZ_CH_SIDE_MEMBER) {
-        /* C463: L8's delta for the deepest tree the program accepts, never shorter than
-         * the member's real one; TODO(SL2-B9): the member's own depth */
-        cfg->min_expiry_delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH);
-        cfg->accept_delta = gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH);   /* L8a (I-2) */
+        cfg->min_expiry_delta = k->ct.min_expiry_delta;   /* the member's own depth (B9c) */
+        cfg->accept_delta = k->ct.accept_delta;           /* L8a (I-2) */
         cfg->fee_ceiling = chp_fee_ceiling(c, k->scope);
     }
     cfg->chan_index = k->c;
@@ -847,6 +948,8 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     uint8_t txid[32], factory[33], K[33], payout[34];
     uint64_t amount = 0;
     gz_ch_basepoints_t bp;
+    if (k->ct.n == 0) return 0;   /* RULE-NODE:CT_BEFORE_BIND: no terms, no signer */
+    if (k->ct.factory) k->funding_amount = k->ct.capacity;   /* the leaf the signer binds must hold exactly this */
     if (!own_bp) {
         if (port->keys(port->ctx, k->scope, k->key_epoch, k->key_index, k->c, factory, &bp, K, payout) != 0) return 0;
         own_bp = &bp;
@@ -934,6 +1037,11 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
         memcpy(op, k->fund_op.txid, 32);
         gz_put_u32(op + 32, k->fund_op.vout);
         PUT(30, op, 36);
+        if (k->ct.factory) {   /* B9c: its terms, in the record the channel begins with */
+            uint8_t ct[GZ_CT_RECORD];
+            gz_ct_encode(&k->ct, ct);
+            PUT(32, ct, sizeof ct);                                                         /* RULE-NODE:CT_SAVED */
+        }
     }
 #undef PUT
     return st == GZ_OK ? save_rec(out, CHP_REC_OPEN, b, at) : st;
@@ -985,6 +1093,20 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
         memcpy(k->fund_op.txid, v.data, 32);
         k->fund_op.vout = gz_get_u32(v.data + 32);
         k->have_fund_op = 1;
+    }
+    /* B9c: the factory's terms. Absent from a factory's channel: an older build's, refused at the start
+     * (ct_at_start); present but unreadable, of another depth than the reservation's, or without a factory:
+     * corrupt */
+    switch (gz_rec_find(rec->bytes, 32, &v)) {
+    case 0: break;
+    case 1: {
+        const chp_idx_t *x = idx_by_id(P(c), k->channel_id);
+        if (!k->have_fund_op || !x || !gz_ct_decode(v.data, v.len, &k->ct) ||
+            (x->role == 2u && x->d != k->ct.d))                                             /* RULE-NODE:CT_LOAD */
+            return GZ_ERR_CORRUPT;
+        break;
+    }
+    default: return GZ_ERR_CORRUPT;
     }
     k->used = 1;
     k->revoked_high = GZ_CHE_NONE;
@@ -1948,10 +2070,9 @@ int gz_chp_kind(uint16_t kind)
     return 0;
 }
 
-/* The opening's terms (messages.md 14.2, records 20 to 38), this side's own (SL2-B9 B9-5). Until the
- * factory's own reach the channel (B9-6; docs/notes/d2-open.md 8) they are the values the engine is set up
- * with (config()), so both sides of one build send and expect the same: the commitments 0 they sign are built
- * from them. The member's limits (L4's in-flight cap, the reserve) are its configuration's. */
+/* The opening's terms (messages.md 14.2, records 20 to 38), this side's own (SL2-B9 B9-5): the values the
+ * engine is set up with (config()), worked out by each side from the factory both signed (B9c, chanterms.h), so
+ * the commitments 0 they sign are built from the same. The member's limits (L4's in-flight cap, the reserve) are its configuration's. */
 typedef struct {
     uint16_t delay;                 /* 20: the host's W_host, the member's W */
     uint32_t feerate;               /* 22 (host): commit_feerate, sat/kvB */
@@ -1986,11 +2107,11 @@ static void own_terms(const chp_chan_t *k, chp_terms_t *t)
     ladder_terms(t->ladder);
     /* the channel's own D (CE-1), as PM-10 step 7 checks it (fix round 1 of #354, L-3) */
     /* no cast (critic round, LT-04): 0 (a refused D) or above u16 fails closed where it is sent or compared */
-    t->fwd_delta = gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, g->base.claim_delay);
+    t->fwd_delta = k->ct.fwd_delta;
     t->reserve = k->role == GZ_CH_SIDE_HOST ? 0u : g->host_reserve;
-    /* exit.md 4.4: host_stop_credit = host_force_by - 6 (B9-6 brings the host's force_plan) */
-    t->stop_credit = g->host_stop_credit;
-    t->force_by = g->host_stop_credit + 6u;
+    /* exit.md 4.4, from the factory's end height and this member's depth */
+    t->stop_credit = k->ct.stop_credit;
+    t->force_by = k->ct.force_by;
 }
 
 /* Encode `m` of channel k into p->send; 0 if it does not fit or has no kind. */
@@ -2246,7 +2367,11 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
 /* The reader's checks of the opening's terms (channel.md 8.3; messages.md 14.2; SL2-B9 B9-5): NULL when the
  * other side's open_channel (member) or accept_channel (host) may be taken, else what fails. Every check
  * compares with this side's own terms (own_terms): the commitments 0 are built from them. A missing or
- * mis-sized record is malformed (decode). The member refuses no stop date (SD-1): it keeps them. */
+ * mis-sized record is malformed (decode).
+ * B9c: in a factory's channel every term is the factory's, so any other value is refused, by either side and before
+ * it signs anything: the in-flight cap, fwd_delta longer as well as shorter, and the host's two dates (D-b9c-1, a
+ * departure from SD-1, which refuses none; SD-1's clamp stays, gz_ct_stop). An opening at or past the stop date, or
+ * with no tip known, is refused too. */
 static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int *malformed, uint32_t dates[2])
 {
     chp_terms_t tm;
@@ -2278,6 +2403,10 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
         *malformed = 0;
         return "in_flight";
     }
+    if (k->ct.factory && gz_get_u64(v.data) != tm.in_flight_msat) {                      /* RULE-NODE:CT_OPEN_IN_FLIGHT */
+        *malformed = 0;
+        return "in_flight";
+    }
     /* 10.3a: exactly the ladder profile, from either side (8.3) */
     if (gz_rec_find(r, 30, &v) != 1 || v.len != CHP_LADDER_LEN ||
         memcmp(v.data, tm.ladder, CHP_LADDER_LEN) != 0) {                                /* RULE-NODE:OPEN_LADDER */
@@ -2287,6 +2416,10 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
     if (kind == 1024) {
         NEED(32, 2);
         if (tm.fwd_delta == 0 || tm.fwd_delta > UINT16_MAX || gz_get_u16(v.data) < tm.fwd_delta) {   /* RULE-NODE:OPEN_FWD_DELTA */
+            *malformed = 0;
+            return "fwd_delta";
+        }
+        if (k->ct.factory && gz_get_u16(v.data) != tm.fwd_delta) {                       /* RULE-NODE:CT_OPEN_FWD */
             *malformed = 0;
             return "fwd_delta";
         }
@@ -2302,6 +2435,14 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
         dates[0] = gz_get_u32(v.data);
         NEED(38, 4);
         dates[1] = gz_get_u32(v.data);
+        if (k->ct.factory && dates[0] != tm.force_by) {                                  /* RULE-NODE:CT_OPEN_FORCE_BY */
+            *malformed = 0;
+            return "host_force_by";
+        }
+        if (k->ct.factory && dates[1] != tm.stop_credit) {                               /* RULE-NODE:CT_OPEN_STOP */
+            *malformed = 0;
+            return "host_stop_credit";
+        }
     } else {
         NEED(36, 33);
         if (memcmp(v.data, k->member_K, 33) != 0) {                                     /* RULE-NODE:OPEN_K */
@@ -2311,6 +2452,7 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
     }
 #undef NEED
     *malformed = 0;
+    if (k->node && ct_late(k->node, k)) return "late";                                   /* RULE-NODE:CT_OPEN_LATE */
     return NULL;
 }
 
@@ -2630,27 +2772,36 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     memset(cc, 0, sizeof *cc);
     cc->e = &k->e;
     cc->alias = gz_get_u64(k->channel_id);
-    cc->n = PAY_N;
-    cc->A = PAY_A;
-    cc->B = PAY_B;
-    cc->M = PAY_M;
-    cc->M_host = PAY_M_HOST;
-    /* the stop dates come with the factory's exit plan (SL2-B9): 0 until
-     * then, so a payer is too_close_to_end and the host stops crediting */
-    cc->fwd_delta = gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, k->e.cfg.base.claim_delay);
+    /* B9c: the factory's (chanterms.h). A channel with no terms is not set up; its slot says only no */
+    cc->n = k->ct.n ? k->ct.n : PAY_N;
+    cc->A = k->ct.n ? k->ct.A : PAY_A;
+    cc->B = k->ct.n ? k->ct.B : PAY_B;
+    cc->M = k->ct.n ? k->ct.M : PAY_M;
+    cc->M_host = k->ct.n ? k->ct.M_host : PAY_M_HOST;
+    cc->fwd_delta = k->ct.fwd_delta;
     cc->payment_min_sat = PAY_MIN_SAT;
     cc->payment_max_sat = PAY_MAX_SAT;
+    if (k->ct.factory) {
+        cc->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);         /* RULE-NODE:CT_PAY_STOP */
+        cc->host_force_by = k->ct.force_by;
+        /* terms.md 4.6: a lobby with no term 74 or 76 sets no limit beyond the channel's own (this build refuses
+         * a lobby that carries one) */
+        cc->payment_min_sat = 1;
+        cc->payment_max_sat = k->ct.capacity;
+    }
     cc->max_in_flight_sat = k->funding_amount;
     cc->design2 = 0;     /* L1: no design-2 factory past the gate (safety-rule.md 12) */
-    cc->path_seq1 = 0;   /* the stand-in leaf's sequences are not 1 (PM-2) */
+    cc->path_seq1 = k->ct.path_seq1;   /* the held path's own bytes (PM-2); a stand-in leaf's are not 1 */
     cc->connected = (uint8_t)(k->have_link ? 1 : 0);
 #ifdef GZ_TEST_KINDS
     if (c->cfg.test_pay_live) {
         /* rev206b M-2, tests only: a design-2 factory past the gate, its stop dates known */
         cc->design2 = 1;
         cc->path_seq1 = 1;
-        cc->host_stop_credit = PAY_TEST_STOP;
-        cc->host_force_by = PAY_TEST_FORCE_BY;
+        if (!k->ct.factory) {
+            cc->host_stop_credit = PAY_TEST_STOP;
+            cc->host_force_by = PAY_TEST_FORCE_BY;
+        }
     }
 #endif
     if (port->node_id(port->ctx, k->scope, k->c, own) != 0) memset(own, 0, 33);
@@ -5053,6 +5204,8 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     const gz_chan_port_t *port = c->cfg.chan;
     gz_bytes_t pk, s, x, y, f, b, kk, po, z;
     uint8_t factory[33], K[33], payout[34];
+    const char *ct_why = NULL;
+    gz_ct_leaf_t lf;
     gz_ch_basepoints_t own;
     chp_chan_t *k;
     gz_status_t st;
@@ -5096,6 +5249,32 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         memset(k, 0, sizeof *k);
         return result(out, cmd, 400, "bad_keys");
     }
+    /* B9c: opened at its reservation, the channel is the held factory's own leaf, with the terms that factory gives
+     * it; with none, it is not opened. A command that is not its reservation's is refused below, as before */
+    if (fix(cmd, 32, 32, &z)) {
+        const chp_idx_t *x = idx_by_c(p, k->key_epoch, k->c);
+        memset(&lf, 0, sizeof lf);
+        gz_ct_constants(&k->ct);
+        ct_why = "round";
+        if (x && x->state == 1u && !x->refused && x->key_index == k->key_index && memcmp(x->scope, k->scope, 32) == 0 &&
+            memcmp(x->round_id, z.data, 32) == 0) {
+            if (gz_ct_from_round(c, x, &k->ct, &lf, &ct_why) == GZ_CT_OK &&
+                (lf.leaf_len > sizeof k->leaf || lf.kick_len > sizeof k->kickoff))
+                ct_why = "leaf";
+            if (ct_why) {                                                                   /* RULE-NODE:CT_OPEN_NEEDS_TERMS */
+                memcpy(k->channel_id, x->channel_id, 32);
+                if ((st = ct_line(out, "chan-terms-refused", k, ct_why)) != GZ_OK) return st;
+                memset(k, 0, sizeof *k);
+                return result(out, cmd, 409, "chan_terms_refused");
+            }
+            memcpy(k->leaf, lf.leaf, lf.leaf_len);
+            k->leaf_len = lf.leaf_len;
+            memcpy(k->kickoff, lf.kick, lf.kick_len);
+            k->kickoff_len = lf.kick_len;
+        }
+    } else {
+        standin_terms(c, &k->ct);
+    }
     k->used = 1;
     k->revoked_high = GZ_CHE_NONE;
     k->funding_amount = 0;
@@ -5132,6 +5311,16 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
             memcpy(k->fund_op.txid, fop.data, 32);
             k->fund_op.vout = gz_get_u32(fop.data + 32);
             k->have_fund_op = 1;
+            if (!ct_why && (memcmp(lf.funding.txid, k->fund_op.txid, 32) != 0 || lf.funding.vout != k->fund_op.vout))
+                ct_why = "funding";                                                         /* RULE-NODE:CT_OPEN_FUNDING */
+            if (!ct_why && ct_late(c, k)) ct_why = "late";
+            /* CN-15: the member's own ceiling holds for the rate the factory sets too */
+            if (!ct_why && k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) ct_why = "rate";
+            if (ct_why) {
+                if ((st = ct_line(out, "chan-terms-refused", k, ct_why)) != GZ_OK) return st;
+                memset(k, 0, sizeof *k);
+                return result(out, cmd, 409, "chan_terms_refused");
+            }
         }
     }
     if (k->role == GZ_CH_SIDE_HOST) {
@@ -5168,6 +5357,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     }
     if ((st = save_open(c, k, &own, out)) != GZ_OK) return st;
     if (k->have_fund_op && (st = idx_line(out, "chan-index-used", k->scope, k->key_epoch, k->c, NULL)) != GZ_OK) return st;
+    if (k->ct.factory && (st = ct_line(out, "chan-terms", k, NULL)) != GZ_OK) return st;
     if (p->pay_on && !pay_setup(c, k) && (st = log_line(out, "pay-not-set-up", k, NULL)) != GZ_OK) return st;
     if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;
     t_head(&t, "chan-opened", k);
@@ -5648,10 +5838,19 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
             st = log_line(out, "chan-index-refused", k, "at=start");
             continue;
         }
+        {   /* B9c: its terms, before any signer is bound to it */
+            const char *why = ct_at_start(c, k);
+            if (why) {
+                memset(&k->ct, 0, sizeof k->ct);                                            /* RULE-NODE:CT_START_REFUSED */
+                st = ct_line(out, "chan-terms-refused", k, why);
+                continue;
+            }
+        }
         if (!activate(c, k, NULL)) {
             st = log_line(out, "chan-bind-refused", k, NULL);
             continue;
         }
+        if (k->ct.factory && (st = ct_line(out, "chan-terms", k, NULL)) != GZ_OK) break;
         if (k->role == GZ_CH_SIDE_HOST && c->cfg.keys.host_pub && c->cfg.keys.host_pub(c->cfg.keys.ctx, k->link.local.key)) {
             k->link.remote = k->peer;
             k->have_link = 1;
