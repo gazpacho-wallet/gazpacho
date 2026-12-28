@@ -384,6 +384,7 @@ int main(void)
     kill_host_each();
 #else
     (void)other_checks;
+    (void)payee_waits;
     (void)kill_host_each;
 #endif
     secp256k1_context_destroy(ctx);
