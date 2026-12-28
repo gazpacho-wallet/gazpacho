@@ -62,6 +62,9 @@ resend-wvictim-held	core/node/chanpart.c	        if (is_funding(k, w, wv) || cla
 resend-wroom-count	core/node/chanpart.c	        k->ev_watch++;   /* the caller	        ;   /* the caller
 resend-wroom-at	core/node/chanpart.c	        *at = i;\n        return gz_action_list_add(out, &a);	        return gz_action_list_add(out, &a);
 resend-wroom-unwatch	core/node/chanpart.c	        *at = i;\n        return gz_action_list_add(out, &a);	        *at = i;\n        return GZ_OK;
+# --- the locked watcher's claim asks a watch again (test_breach_resend part 12)
+resend-claim-rest	core/node/chanpart.c	            if (q->prev_vout == pen->prev_vout && memcmp(q->prev_txid, pen->prev_txid, 32) == 0) k->retry[j].conf = 0;	            (void)q;
+resend-claim-rest-any	core/node/chanpart.c	            if (q->prev_vout == pen->prev_vout && memcmp(q->prev_txid, pen->prev_txid, 32) == 0) k->retry[j].conf = 0;	            if (q) k->retry[j].conf = 0;
 # --- the order penalties leave in (channel.md 10.3b rule 9; the third review round of #427; test_breach_order)
 order-tip-lead	core/node/chanpart.c	            if (lead && entry_has_pen(lead, pen)) order[i][j] = GZ_BROADCAST_FIRST;	            ;
 order-tip-lead-guard	core/node/chanpart.c	            if (lead && entry_has_pen(lead, pen)) order[i][j] = GZ_BROADCAST_FIRST;	            if (entry_has_pen(lead, pen)) order[i][j] = GZ_BROADCAST_FIRST;

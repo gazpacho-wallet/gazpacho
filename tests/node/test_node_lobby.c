@@ -13308,6 +13308,42 @@ static void test_breach_resend(void)
         CHECK(k->n_retry == first && bk_tip(&h, 1008) == first);
         ix_free(&h);
     }
+
+    /* 12. (review e of #427, nit) the locked watcher's claim asks the watch of its penalty's input again, and the
+     * chain view then starts that outpoint from nothing, as at a depth report (asked_again): every rung on that
+     * input is sent at the tips until the view tells its confirmation again; the payment's penalty, on another
+     * input, rests on. R1 one deep, both its penalties confirmed */
+    {
+        gz_chpf_claim_t cl;
+        uint8_t enc[GZ_CHPF_CLAIM_LEN], pay[32];
+        h_arg_t a[1] = {{12, enc, sizeof enc}};
+        bk_node(&h, 2, 0, id);
+        h.on_action = rs_on_action;
+        k = &h.n->chp->ch[0];
+        bk_spent(&h, id, 0, R[1], 1);
+        bk_pen_txid(R[1], 0, 0, 1, t);
+        bk_pen_txid(R[1], 2, 1, 0, pay);
+        bk_spent(&h, R[1], 0, t, 1);
+        bk_spent(&h, R[1], 2, pay, 1);
+        CHECK(bk_tip(&h, 1001) == 0);
+        memset(&cl, 0, sizeof cl);
+        cl.kind = GZ_CHPF_CLAIM_BREACH;
+        memcpy(cl.funding_txid, id, 32);
+        cl.n = 1;
+        memcpy(cl.spender, R[1], 32);
+        memcpy(cl.penalty_txid, t, 32);
+        cl.written_while_locked = 1;
+        gz_chpf_claim_encode(&cl, enc);
+        m = h_mark(&h);
+        CHECK(h_cmd(&h, GZ_CMD_CHAN_LOCKED_CLAIMS, a, 1) == GZ_OK);
+        CHECK(h_said(&h, m, "chan-lwclaim-recorded") && bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R[1], 0) == 1);
+        s = RS_N;
+        /* Kills resend-claim-rest and resend-claim-rest-any */
+        CHECK(bk_tip(&h, 1002) == BK_RUNGS && rs_sent(s, R[1], 0) == BK_RUNGS);
+        bk_spent(&h, R[1], 0, t, 2);
+        CHECK(bk_tip(&h, 1003) == 0);   /* the view's answer: at rest again */
+        ix_free(&h);
+    }
 }
 
 /* ---- the order penalties leave in (chanpart.c on_tip, report_order; spec/channel.md 10.3b rule 9; review f of

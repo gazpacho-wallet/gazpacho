@@ -4719,6 +4719,11 @@ static gz_status_t cmd_locked_claims(gz_node_t *c, gz_bytes_t cmd, gz_action_lis
         /* CHP_BURY (6), the channel part's, which releases this watch: the larger of the two
          * burial depths (the locked watcher's LW_BURIAL is 3; C486 (3)) */
         if ((st = watch_outpoint(k, out, pen->prev_txid, pen->prev_vout, CHP_BURY)) != GZ_OK) break;
+        /* the chain view starts that outpoint from nothing (asked_again): no rung on it rests on what was told before */
+        for (uint32_t j = 0; j < k->n_retry; j++) {
+            const gz_chw_pen_t *q = &k->file->pen[k->retry[j].pen];
+            if (q->prev_vout == pen->prev_vout && memcmp(q->prev_txid, pen->prev_txid, 32) == 0) k->retry[j].conf = 0;
+        }
         st = lwc_line(out, "chan-lwclaim-recorded", k, (uint32_t)i, NULL);
     }
     return st == GZ_OK ? result(out, cmd, 200, NULL) : st;
