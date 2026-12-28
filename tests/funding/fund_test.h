@@ -350,6 +350,7 @@ typedef struct {
     int seat_asked;           /* how many times it was asked */
     int n_closed;             /* the outputs a creation of which ended funded, not live (output_closed hook) */
     gz_outpoint_t closed[8];
+    int records_lost;         /* 1: the hook cannot say of any other output (GZ_FUND_OUTPUT_UNKNOWN) */
 } ft_hooks_t;
 
 static inline gz_status_t fth_report(void *ctx, const gz_fund_report_t *r, gz_action_list_t *out)
@@ -375,7 +376,7 @@ static inline int fth_output_closed(void *ctx, const gz_outpoint_t *o)
     const ft_hooks_t *h = (const ft_hooks_t *)ctx;
     for (int i = 0; i < h->n_closed; i++)
         if (!memcmp(h->closed[i].txid, o->txid, 32) && h->closed[i].vout == o->vout) return 1;
-    return 0;
+    return h->records_lost ? GZ_FUND_OUTPUT_UNKNOWN : 0;
 }
 
 static inline void ft_rand(void *ctx, gz_random_purpose_t p, uint8_t *out, size_t len) { (void)ctx; (void)p; memset(out, 7, len); }

@@ -1932,6 +1932,44 @@ static void test_member_closed_output(void)
             CHECK(last_status(t, b.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == GZ_FUND_NL_LATE);
             free(t);
         }
+    {   /* The engine's depth above the member's B (6, 3): at 3 confirmations C11 says Live and the engine does not call
+         * it buried yet; the closed output is asked about all the same. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        int why = 0;
+        t->f.cfg.burial = 6;
+        CHECK(a.exit.B == 3 && cl_ack(t, &a) == GZ_OK);
+        t->h.closed[t->h.n_closed++] = a.funding;
+        cl_bury(t, &a, 1005);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_NOT_LIVE && t->h.r[0].why == GZ_FUND_NL_LATE);   /* Kills closed-at-b-live */
+        CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == GZ_FUND_NL_LATE);
+        free(t);
+    }
+    /* The records that would say were lost: an ack is refused, and an honest creation buried, on time (0) or late with
+     * the seat open (1), is neither Live nor ended. It stays followed, nothing saved, over a start as well; with the
+     * records whole again it is judged as ever, from the same burial, and goes Live. */
+    for (int late = 0; late < 2; late++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len), b = a;
+        const uint32_t at = late ? 1040 : 1005;
+        size_t jn;
+        CHECK(cl_ack(t, &a) == GZ_OK);
+        jn = t->jn;
+        for (int again = 0; again < 2; again++) {
+            t->h.records_lost = 1;
+            cl_bury(t, &a, at);
+            CHECK(t->h.n == 0 && t->jn == jn);                                                /* Kills closed-lost-ends, closed-lost-live */
+            CHECK(t->f.fac[0].used && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_OPEN);
+            if (!again) t = cl_restart(t);
+        }
+        memcpy(b.scope, SCOPE_B, 32);
+        CHECK(gz_fund_member_would_take(&t->f, &b) == 0 && cl_ack(t, &b) == GZ_ERR_ARGUMENT && t->jn == jn);
+        t = cl_restart(t);
+        cl_bury(t, &a, at);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == (late ? GZ_FUND_R_FUNDED_LATE : GZ_FUND_R_LIVE));
+        CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        free(t);
+    }
     {   /* Nobody to ask: closed (fail closed), at the ack and at the burial; asked nothing before the burial. */
         ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
         gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);

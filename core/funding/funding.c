@@ -1091,10 +1091,11 @@ static gz_fund_factory_t *member_room(gz_fund_t *f)
     return alloc(f);                                                    /* RULE:ABANDONED_KEPT */
 }
 
-/* Member: 1 if a creation on this funding output ended funded, not live (hooks.output_closed; fail closed). */
+/* Member: 0 only if no creation on this funding output ended funded, not live (hooks.output_closed; fail closed);
+ * GZ_FUND_OUTPUT_UNKNOWN if the records that would say were lost. */
 static int output_closed(const gz_fund_t *f, const gz_outpoint_t *o)
 {
-    return !f->cfg.hooks.output_closed || f->cfg.hooks.output_closed(f->cfg.hooks.ctx, o) != 0;   /* RULE:CLOSED_UNKNOWN */
+    return f->cfg.hooks.output_closed ? f->cfg.hooks.output_closed(f->cfg.hooks.ctx, o) : 1;   /* RULE:CLOSED_UNKNOWN */
 }
 
 static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out)
@@ -2355,6 +2356,7 @@ static gz_status_t step_member(gz_fund_t *f, gz_fund_factory_t *x, gz_action_lis
     gz_tree_c11_in_t c;
     gz_tree_conditions_t cond;
     gz_c11_t v;
+    int closed;
     *did = 1;
     if (input_dead(f, x, NULL)) return end_with(f, x, GZ_FUND_ST_DEAD, GZ_FUND_R_DEAD, out);
     if (!f->tip_known) {
@@ -2382,8 +2384,17 @@ static gz_status_t step_member(gz_fund_t *f, gz_fund_factory_t *x, gz_action_lis
     v = gz_tree_c11(&c);
     /* One funding output, one tree, ever (safety-rule.md C7): an output on which a creation ended funded, not live
      * makes no factory Live, whichever tree this one has and whenever it is buried (one an earlier version signed and
-     * acked included). Told as `late`: the output's burial already ended a creation. */
-    if ((buried(f, x) || v == GZ_C11_LIVE) && output_closed(f, &x->funding)) {
+     * acked included). Told as `late`: the output's burial already ended a creation. Asked also at C11's LIVE, which
+     * counts to the member's B, below the engine's depth when that is higher (RULE:MEMBER_DEPTH). */
+    closed = buried(f, x) || v == GZ_C11_LIVE ? output_closed(f, &x->funding) : 0;
+    /* The records were lost: not Live, and not ended either, since funded, not live is final and this creation may be
+     * the output's only one. It stays as it is, followed and never credited, and is judged after a start that has
+     * the records whole. */
+    if (closed == GZ_FUND_OUTPUT_UNKNOWN) {                                            /* RULE:CLOSED_LOST_WAITS */
+        *did = 0;
+        return GZ_OK;
+    }
+    if (closed) {
         x->nl_why = GZ_FUND_NL_LATE;
         return end_with(f, x, GZ_FUND_ST_NOT_LIVE, GZ_FUND_R_NOT_LIVE, out);           /* RULE:CLOSED_NEVER_LIVE */
     }

@@ -337,7 +337,11 @@ typedef struct {
     /* Member: 0 while no creation on this funding output ended funded, not live (safety-rule.md C7, "One tree per
      * funding output, ever": the signing engine's exposure records, gz_sign_output_closed). Asked at an ack, which is
      * refused, and once the funding is buried: no factory on such an output is ever Live, whichever tree it has.
-     * NULL, or any answer but 0: closed (fail closed: funded, not live). */
+     * GZ_FUND_OUTPUT_UNKNOWN: the records were lost, so nobody can say. An ack is refused, and a buried creation is
+     * neither Live nor ended: it stays as it is, followed and never credited, until an answer comes (an honest one
+     * is not ended for a record it did not lose). NULL, or any other answer but 0: closed (fail closed: funded, not
+     * live). */
+#define GZ_FUND_OUTPUT_UNKNOWN 2
     int (*output_closed)(void *ctx, const gz_outpoint_t *funding);
     /* Optional (NULL: 0): what this side stands to lose in factory `scope` if its tree is void, sat (a member: its
      * channel balances there). Asked once, when the guard finds the funding void, and saved with it. */
