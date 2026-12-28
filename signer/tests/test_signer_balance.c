@@ -905,7 +905,7 @@ static void rollback(void)
     static gz_ch_state_t st[5];
     static uint8_t sig[2][5][64];
     uint64_t n = signed_run(st, sig);
-    gz_ch_state_t with = st[4], again = st[4], bad;
+    gz_ch_state_t with = st[4], without = st[4], bad;
     gz_ch_paid_t p;
     uint8_t was[32], s[64], wrong[32];
     jrn_t j;
@@ -915,7 +915,7 @@ static void rollback(void)
     wrong[0] ^= 1;
     pay(&with, 300, 1, 0x81, &p);
     points(&with, n);
-    points(&again, n);
+    points(&without, n);
     for (restarted = 0; restarted < 2; restarted++) {
         CHECK(ask(&W.host, 0, &with, n, NULL, 0, s) == GZ_SG_OK);
         journal(&j, &W.host, sig[0][4]);
@@ -943,16 +943,35 @@ static void rollback(void)
             x.b.prev_txid = j.b.other_txid;
             CHECK(rebind(&W.host, &x) == GZ_SG_OK && !chan(&W.host)->have_prev);
             CHECK(rebind(&W.host, &j) == GZ_SG_OK && chan(&W.host)->have_prev);
+            /* in the same life: the true journal keeps its n - 1. Another payment of the same amount, too small for an
+             * output, so the txid is the same: no bind */
+            CHECK(again(&W.host, &j) == GZ_SG_OK && chan(&W.host)->have_prev);
+            x = j;
+            x.other.htlcs[0].payment_hash[0] ^= 1;
+            x.b.other_state = &x.other;
+            CHECK(again(&W.host, &x) == GZ_SG_E_KIND);   /* Kills sg-a5-id-payments */
+            /* another n - 1 that follows, with its own txid: bound, that state not kept, nothing rolled back */
+            {
+                static gz_ch_commit_t cm;
+                x = j;
+                x.prev.commit_feerate += 900;
+                CHECK(gz_ch_build_commitment(ctx, &x.prev, GZ_CH_SIDE_MEMBER, &cm) == GZ_CH_OK);
+                memcpy(x.prev_txid, cm.txid, 32);
+                x.b.prev_state = &x.prev;
+                x.b.prev_txid = x.prev_txid;
+                CHECK(again(&W.host, &x) == GZ_SG_OK && !chan(&W.host)->have_prev);   /* Kills sg-a5-life-prev */
+            }
+            CHECK(rebind(&W.host, &j) == GZ_SG_OK && chan(&W.host)->have_prev);
         }
         CHECK(gz_sg_ch_rollback(W.host.sg, W.host.h, n, wrong) == GZ_SG_E_NUMBER);   /* Kills sg-a5-rollback-txid */
         CHECK(gz_sg_ch_rollback(W.host.sg, W.host.h, n, was) == GZ_SG_OK);
         CHECK(chan(&W.host)->other_n == n - 1 && memcmp(&chan(&W.host)->other_st, &st[4], sizeof st[4]) == 0);
         CHECK(gz_sg_ch_rollback(W.host.sg, W.host.h, n - 1, was) == GZ_SG_E_NUMBER);   /* once; Kills sg-a5-rollback-twice */
-        bad = again;
+        bad = without;
         bad.member_balance = 4700;
         CHECK(ask(&W.host, 0, &bad, n, NULL, 0, s) == GZ_SG_E_KIND);
     }
-    CHECK(ask(&W.host, 0, &again, n, NULL, 0, s) == GZ_SG_OK);
+    CHECK(ask(&W.host, 0, &without, n, NULL, 0, s) == GZ_SG_OK);
 }
 
 /* ---- two engines over the two signers, a kill and a restart at every action ---- */
@@ -1305,6 +1324,17 @@ static void limit_refuses(void)
     CHECK(refusals == 2);
     CHECK(add(&S.host, 4, 5000) == 0 && sim_sync(&S) == 0);   /* within it: taken */
     ends(5000, 1);
+    /* a member engine that knows its signer's cap refuses the payment itself, whatever copy there is, before any
+     * commitment. Kills ch-l5-signer-cap */
+    cap_world(0);
+    S.member.e->env.copy_any = 1;
+    sent = S.member.n_sent;
+    CHECK(add(&S.host, 1, 10001) == 0 && sim_deliver(&S, &S.member) == 0 && S.member.n_sent == sent + 1);
+    CHECK(S.member.sent[sent].type == GZ_CHE_MSG_REFUSED && S.member.sent[sent].amount == GZ_CHE_WHY_COPY);
+    CHECK(sim_sync(&S) == 0 && alive());
+    /* a cap above the channel is CH-14's. Kills ch-l5-cap-sat */
+    S.host.e->cfg.balance_cap = UINT64_MAX;
+    CHECK(gz_che_balance_cap(S.host.e) == S.host.cfg.base.funding_amount - S.host.cfg.base.payout_reserve);
     /* the host's: its signer refuses the member's next commitment at CH-14 when it answers the member's own */
     cap_world(0);
     paid_in(1, 5000);
