@@ -7,7 +7,7 @@
  * HH-29 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): ct_hostile_open, ct_hostile_place, ct_ack_depth and
  * ct_restarts; each case states the member's outcome. */
 
-static struct { uint32_t signed_other, completed, bound; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
+static struct { uint32_t signed_other, completed, bound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
 static int CT_SIDE[2] = {0, 1};
 static uint64_t CT_BIND_MORE;   /* the signer's leaf holds this much more than the leaf does */
 
@@ -23,6 +23,7 @@ static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const u
     (void)v;
     CT_SG[s].signed_other++;
     CT_SG[s].last = *st;
+    CT_SG[s].owed += st->member_balance;
     memset(o, 0, sizeof *o);
     memset(o->psig, 0x5a, sizeof o->psig);
     memset(o->txid, (int)(0x60 + s + 2 * (int)n), 32);
@@ -40,12 +41,33 @@ static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const uin
 }
 static int ct_yes(void *ctx, const uint8_t p[33], const uint8_t s[32]) { (void)ctx; (void)p; (void)s; return 0; }
 static int ct_secret(void *ctx, uint64_t n, uint8_t s[32]) { (void)ctx; memset(s, (int)(n + 1), 32); return 0; }
+static int ct_penalties(void *ctx, const gz_ch_state_t *st, const uint8_t s[32], gz_ch_penalty_signed_t *o, uint32_t *n)
+{
+    /* one rung on the revoked to_local, well formed for the penalty file (gz_ch_ladders_ok) */
+    (void)ctx; (void)st;
+    memset(o, 0, sizeof *o);
+    memcpy(o->prev_txid, s, 32);   /* another transaction for each secret (ct_pcs) */
+    memset(o->txid, 0x80, 32);
+    memcpy(o->txid, s, 4);
+    o->in_value = 100000;
+    o->fee = 400;
+    o->out_value = o->in_value - o->fee;
+    o->vsize = 120;
+    o->len = 48;
+    o->raw[0] = 2;
+    o->raw[5] = 1;
+    o->raw[6] = 1;
+    memset(o->raw + 44, 0xff, 4);
+    *n = 1;
+    return 0;
+}
 static int ct_pcs(void *ctx, uint8_t s[32], uint8_t p[33])
 {
     static uint32_t i;
     (void)ctx;
     memset(s, 0x33, 32);
-    return fc_point(30, ++i % 200u, p) ? 0 : 1;
+    gz_put_u32(s, ++i);
+    return fc_point(30, i % 200u, p) ? 0 : 1;
 }
 /* The real leaf's: its txid, and what its output 0 holds (CN-3a). */
 static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint8_t funding_txid[32], uint64_t *amount)
@@ -64,6 +86,7 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     sg->check_secret = ct_yes;
     sg->member_secret = ct_secret;
     sg->host_pcs = ct_pcs;
+    sg->penalties = ct_penalties;
     return 0;
 }
 static const gz_chan_port_t CT_PORTS[2] = {
@@ -416,6 +439,32 @@ static void ct_dates(const gz_ct_t *e)
     }
 }
 
+/* T-S (d2-open.md 13), over the messages: the gate answers DESIGN2 and a host that skips its own gate offers a
+ * payment with a long expiry, well before every date. It is failed back, and no commitment either side signs ever
+ * owes the member anything. */
+static void ct_offer(const ct_world_t *w)
+{
+    uint8_t amt[8], hash[32], cltv[4], yes = 1;
+    uint32_t s0 = CT_SG[0].signed_other;
+    gz_outpoint_t fo;
+    gz_tree_profile_t p;
+    size_t sent = NSENT;
+    int back = 0;
+    memcpy(fo.txid, w->r->def.funding_txid, 32);
+    fo.vout = w->r->def.funding_vout;
+    CHECK(gz_c_zb_credit(N[1].n, w->scope, &fo, 0, 1, &p) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2);
+    gz_put_u64(amt, 200);
+    memset(hash, 0x78, 32);
+    gz_put_u32(cltv, 1000 + 200);
+    h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
+    CHECK(w_cmd(0, 0x7e94, a, 5) == 200);
+    for (int i = 0; i < 12; i++) w_turn();
+    for (size_t i = sent; i < NSENT; i++) back += SENT[i].node == 1 && SENT[i].kind == 1038;
+    CHECK(back == 1);
+    CHECK(CT_SG[0].signed_other > s0 && CT_SG[0].owed == 0 && CT_SG[1].owed == 0);
+    CHECK(gz_che_member_balance(&ct_chan(0)->e) == 0 && gz_che_member_balance(&ct_chan(1)->e) == 0);
+}
+
 /* ---- saved and restored ---------------------------------------------------------------------------------------- */
 
 /* Node 6 as node n on the first `upto` batches of its journal; *chan its channel, or NULL when none was saved. */
@@ -678,6 +727,7 @@ static void ct_open_both(const ct_world_t *w)
     ct_dates(&e);
     ct_restarts(0, w, &e);
     ct_restarts(1, w, &e);
+    ct_offer(w);
     memcpy(hr, &dead, sizeof *hr);
 }
 
