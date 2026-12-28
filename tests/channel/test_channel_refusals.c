@@ -17,6 +17,8 @@ static secp256k1_context *ctx;
 static sim_t S;
 static uint32_t tag;                    /* every payment's own secret */
 static uint64_t paid_in, paid_out;      /* what the histories settled, sat */
+static uint8_t first_hash[32];   /* the member's payment F fulfilled */
+static int first_paid;
 
 static void secret_of(uint32_t t, uint8_t pre[32], uint8_t h[32])
 {
@@ -62,6 +64,7 @@ static void begin(void)
     CHECK(sim_call_add(&S, &S.host, BASE, h, 700) == GZ_CHE_OK && sim_sync(&S) == 0);
     CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK && sim_sync(&S) == 0);
     paid_in = BASE;
+    first_paid = 0;
     CHECK(alive() && S.host.e->p.n_upd == 0 && S.member.e->p.n_upd == 0);
 }
 
@@ -90,6 +93,13 @@ static int recover(void)
     return 0;
 }
 
+/* The member's payment is paid: once, also when a crash undid the first fulfil. */
+static void count_out(const gz_che_upd_t *u)
+{
+    if (first_paid && memcmp(first_hash, u->hash, 32) == 0) return;
+    paid_out += u->amount;
+}
+
 static int fulfil_first(void)
 {
     uint8_t pre[32];
@@ -97,7 +107,9 @@ static int fulfil_first(void)
     for (i = 0; i < S.host.e->p.n_upd; i++) {
         gz_che_upd_t u = S.host.e->p.upd[i];
         if (u.kind != GZ_CHE_ADD || u.from != GZ_CH_SIDE_MEMBER || !secret_for(u.hash, pre)) continue;
-        paid_out += u.amount;
+        count_out(&u);
+        memcpy(first_hash, u.hash, 32);
+        first_paid = 1;
         return sim_call_fulfill(&S, &S.host, u.id, pre);
     }
     return -1;
@@ -161,7 +173,7 @@ static int settles(void)
                 if (u.refused || !secret_for(u.hash, pre)) return 0;
                 if (sim_call_fulfill(&S, side[k], u.id, pre) != GZ_CHE_OK) return 0;
                 if (k == 0) paid_in += u.amount;
-                else paid_out += u.amount;
+                else count_out(&u);
             }
         if (sim_sync(&S) != 0 || !alive() || S.host.e->p.n_upd || S.member.e->p.n_upd) return 0;
         if (turns == 0 && (offer(&S.host, SMALL) != GZ_CHE_OK || sim_sync(&S) != 0)) return 0;
