@@ -2991,6 +2991,7 @@ static void pay_env(gz_node_t *c)
 {
     chp_t *p = P(c);
     gz_che_env_t env;
+    int known = c->tip != 0;
     memset(&env, 0, sizeof env);
     env.tip = c->tip;
     env.fee_high = 1;
@@ -3004,10 +3005,11 @@ static void pay_env(gz_node_t *c)
         env.pkg_ok = 1;
         env.copy_any = 1;
         env.copy_through = GZ_CHE_NONE - 1u;
+        known = 1;   /* these programs run without a chain: the tip stays 0, far before PAY_TEST_STOP */
     }
 #endif
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
-        if (paid_slot(p, &p->ch[i]) && c->tip != 0) {                                       /* RULE-NODE:PAY_ENV_TIP */
+        if (paid_slot(p, &p->ch[i]) && known) {                                             /* RULE-NODE:PAY_ENV_TIP */
             env.hold = lv_hold(c, &p->ch[i]);   /* S3-4: the pre-freeze and the watch duty's return, per channel */
             gz_che_set_env(&p->ch[i].e, &env);
         }
