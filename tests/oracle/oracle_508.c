@@ -23,6 +23,9 @@
  *   funding <txid hex, internal order> <vout> <amount> <script hex>
  *   host <33-byte key hex>
  *   member <33-byte key hex>          (one per member, in order)
+ *   capacity <sat> <stock sat>        (optional: every member's channel and every
+ *                                      leaf's host stock, #508's capacity mode;
+ *                                      absent: the funding split by tree shape)
  *
  * Output (stdout), every transaction unsigned and without witness:
  *   node <i> <parent> <parent_vout> <tx hex>
@@ -76,6 +79,7 @@ int main(int argc, char **argv)
     size_t n_levels = 0, n = 0, i;
     unsigned D = 0, csv = 0, fvout = 0, E = 0;
     unsigned long long rate = 0, famount = 0;
+    unsigned long long capacity = 0, stock = 0;
     int have_host = 0, have_funding = 0;
     char line[1024], a[8][300];
     FILE *in;
@@ -105,6 +109,9 @@ int main(int argc, char **argv)
         } else if (!strcmp(a[0], "host") && k == 2) {
             if (!unhex(a[1], host, 33)) return 1;
             have_host = 1;
+        } else if (!strcmp(a[0], "capacity") && k == 3) {
+            capacity = strtoull(a[1], NULL, 10);
+            stock = strtoull(a[2], NULL, 10);
         } else if (!strcmp(a[0], "member") && k == 2) {
             if (n >= MAXM || !unhex(a[1], member[n], 33)) return 1;
             n++;
@@ -137,6 +144,12 @@ int main(int argc, char **argv)
     f->tree_fee_rate = rate;
     f->build_quiet = 1;
     f->cltv_timeout = E;
+    if (capacity) {
+        static uint64_t cap[MAXM];
+        for (i = 0; i < n; i++) cap[i] = capacity;
+        if (!factory_set_member_capacities(f, cap, n)) return refuse("factory_set_member_capacities");
+        if (!factory_set_leaf_stock(f, stock)) return refuse("factory_set_leaf_stock");
+    }
     if (!factory_set_funding(f, ftxid, fvout, famount, fscript, 34)) return refuse("factory_set_funding");
     /* Builds the tree and, at E > 0, every payout (factory_build_payouts). */
     if (!factory_build_tree(f)) return refuse("factory_build_tree");

@@ -287,5 +287,5 @@ Six pieces, delivered as **one PR with one commit per piece** (the stacks rule),
 - **No code for rule (iv)**: its state, call and tests are specified (section 5, solo-4), not built. (Since 2026-12-20 the procedure is built as library code, solo-4 part 1; the wiring is part 2.)
 - **No structural answer to the free hold** (#295 4.3d): it is stated, not removed.
 - **Shared slots** are reserved, not specified: record 56 is refused in this stage (MT-79).
-- **Payouts and commitments** still have no second build (#508's oracle, piece B5), as in the leaf-pair tree.
+- **Payouts and commitments** still have no second build by the import (#508's oracle, piece B5), as in the leaf-pair tree. The member's own computation of the payouts (G43, `core/tree/crosscheck.c`) covers both trees, and runs on the solo tree from solo-6.
 - **The SOLO-X vectors are unsigned.** BIP 341 digests and signatures are owed with the product builder's test.

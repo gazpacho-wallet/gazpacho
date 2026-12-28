@@ -64,9 +64,18 @@
  * a tree payout #508 does model, dropped from its answer, is a difference and
  * not excluded.
  *
- * usage: test_oracle_payout <oracle_508> <work directory>
+ * THE MEMBER'S OWN COMPUTATION (G43; core/tree/crosscheck.c). `random N SEED`
+ * asks #508 for the payouts of N random valid terms (3 to 64 members, spare
+ * rule 1: its capacity mode), compares them with the builder as above, and
+ * gives #508's normalised bytes, not the builder's, to the check a member
+ * runs before it signs, which must accept them exactly. The kickoff payouts
+ * #508 does not model are filled in from the builder. Then one satoshi moved
+ * in one of #508's payouts is refused, at that payout.
+ *
+ * usage: test_oracle_payout <oracle_508> <work directory> [random N SEED]
  *
  * THE KEYS ARE TEST KEYS (terms.md section 11). */
+#include "random_terms.h"
 #include "tree_test.h"
 #include "gazpacho/tree_import.h"
 
@@ -124,6 +133,36 @@ static unsigned long LAST_EXCLUDED;                 /* kickoff payouts excluded 
 /* The kickoff payouts of the 176 cases: one per member (K = 1), so
  * 3 x (3 + ... + 16) + 2 x ((1 + ... + 27) + (17 + ... + 32) + (9 + ... + 32)). */
 #define KICKOFF_EXCLUDED_TOTAL 2923ul
+
+/* #508's payouts after normalisation, at the builder's places, for the
+ * member's own check; filled by compare() when CAPTURE is set. */
+typedef struct {
+    uint8_t tx[PAYOUT_TX_CAP];
+    size_t len;
+    uint64_t amount;
+    uint8_t script[34], leaf[32], sighash[32];
+    int has_leaf, theirs;
+    uint32_t first, count;
+} held_t;
+static held_t HELD[GZ_PAYOUT_MAX];
+static int CAPTURE;
+
+static void capture(size_t k, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t *script, uint32_t first,
+                    uint32_t count, int theirs)
+{
+    held_t *h = &HELD[k];
+    if (!CAPTURE) return;
+    memcpy(h->tx, tx, len);
+    h->len = len;
+    h->amount = amount;
+    memcpy(h->script, script, 34);
+    h->has_leaf = PAY.p[k].has_merkle;              /* #508's payouts do not name the leaf */
+    memcpy(h->leaf, PAY.p[k].merkle, 32);
+    h->first = first;
+    h->count = count;
+    h->theirs = theirs;
+    CHECK(gz_tx_sighash1(tx, len, amount, script, 34, h->sighash));
+}
 
 /* A payout #508 does not model: the kickoff payout, a TREE payout on a leaf
  * kickoff's output (B0-1). Decided from the rules' tree, never from #508's
@@ -219,6 +258,8 @@ static int run_oracle(const gz_tree_build_in_t *in, uint32_t E)
     fhex(f, in->funding_txid, 32);
     fprintf(f, " %u %llu ", in->funding_vout, (unsigned long long)in->funding_amount);
     fhex(f, in->funding_script, 34);
+    if (in->spare_rule == GZ_TREE_SPARE_RULE_1)
+        fprintf(f, "\ncapacity %llu %llu", (unsigned long long)in->capacity, (unsigned long long)gz_tree_spare_min(in->tree_feerate));
     fprintf(f, "\nhost ");
     fhex(f, in->host_key, 33);
     for (i = 0; i < in->n_members; i++) {
@@ -424,6 +465,7 @@ static long compare(const char *label, const gz_tree_build_in_t *in, unsigned fl
         if (!(flags & SKIP_NSEQ)) le32(buf + seq_at, GZ_TREE_D2_NSEQUENCE);
         if (!(flags & SKIP_OUTPOINT)) memcpy(buf + op_at, new_txid[o->node], 32);
         if (!(flags & SKIP_SCRIPT) && !norm_scripts(buf, o->len, o->mem, o->n_m)) { CHECK(0); return -1; }
+        capture(k, buf, o->len, o->amount, o->spk, o->mem[0] - 1, o->n_m, 1);
         /* ours */
         if (gz_payout_tx(&PAY, p, (const uint8_t(*)[34])SCRIPTS, ours, sizeof ours, &len, txid, sh) != GZ_PAYOUT_OK) {
             CHECK(0);
@@ -442,6 +484,10 @@ static long compare(const char *label, const gz_tree_build_in_t *in, unsigned fl
     for (i = 1; i < PAY.n; i++)
         if (!used[i] && kickoff_payout(&PAY.p[i])) {
             LAST_EXCLUDED++;                        /* out of scope: no second build (file comment) */
+            if (CAPTURE) {
+                CHECK(gz_payout_tx(&PAY, &PAY.p[i], (const uint8_t(*)[34])SCRIPTS, ours, sizeof ours, &len, txid, sh) == GZ_PAYOUT_OK);
+                capture(i, ours, len, PAY.p[i].spent_amount, PAY.p[i].spent_script, PAY.p[i].first, PAY.p[i].count, 0);
+            }
         } else if (!used[i]) {
             printf("DIFF %s payout of %d:%u: the rules build one, #508 none\n", label, PAY.p[i].node, PAY.p[i].vout);
             CHECK(flags & DROP_THEIR_TREE_PAYOUT);
@@ -461,6 +507,7 @@ static long compare(const char *label, const gz_tree_build_in_t *in, unsigned fl
         memcpy(buf, OR.dist, OR.dlen);
         for (m = 0; m < in->n_members; m++) all[m] = m + 1;
         if (!(flags & SKIP_SCRIPT) && !norm_scripts(buf, OR.dlen, all, in->n_members)) { CHECK(0); return -1; }
+        capture(0, buf, OR.dlen, in->funding_amount, in->funding_script, 0, in->n_members, 1);
         if (gz_payout_tx(&PAY, p, (const uint8_t(*)[34])SCRIPTS, ours, sizeof ours, &len, txid, sh) != GZ_PAYOUT_OK) {
             CHECK(0);
             return -1;
@@ -587,10 +634,99 @@ static void rules_off(void)
     }
 }
 
+static int held_item(void *ctx, uint32_t i, gz_xc_item_t *it)
+{
+    const held_t *h = &HELD[i];
+    (void)ctx;
+    it->tx = h->tx;
+    it->tx_len = h->len;
+    it->spent_amount = h->amount;
+    it->spent_script = h->script;
+    it->leaf = h->has_leaf ? h->leaf : NULL;
+    it->sighash = h->sighash;
+    it->first = h->first;
+    it->count = h->count;
+    return 1;
+}
+
+/* Random valid terms: #508, the builder and the member's own computation. */
+static void member_check(uint32_t cases, uint64_t seed)
+{
+    static const uint32_t DELAYS[] = {1, 16, 17, 127, 128, 144, 255, 256, 2016};
+    uint32_t done = 0, tried = 0, largest = 0;
+    unsigned long theirs = 0;
+    rng_state = seed;
+    CAPTURE = 1;
+    while (done < cases && tried < 20 * cases) {
+        static gz_tree_params_t prm;
+        gz_terms_outer_t t;
+        gz_tree_build_in_t in;
+        gz_xc_in_t x;
+        char label[96];
+        uint8_t q[32], internal[32];
+        uint32_t n, k;
+        int32_t at = 99;
+        gz_chk_t c;
+        tried++;
+        random_terms(&t, 64);
+        n = below(6) == 0 ? t.target : 3 + (uint32_t)below(t.target - 2u);
+        if (gz_tree_params_rule(&t, n, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) != GZ_TREE_P_OK) continue;
+        keys(n);
+        memset(&in, 0, sizeof in);
+        in.profile = GZ_TREE_PROFILE_D2;
+        in.spare_rule = GZ_TREE_SPARE_RULE_1; in.capacity = prm.capacity;
+        in.levels = prm.levels; in.n_levels = prm.n_levels; in.fixed_levels = prm.D; in.n_members = n;
+        in.host_key = HOST; in.member_keys = (const uint8_t(*)[33])MEMBERS;
+        in.end_height = END; in.tree_feerate = t.tree_feerate;
+        in.lstock_csv = (uint16_t)DELAYS[below(sizeof DELAYS / sizeof *DELAYS)];
+        tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), in.funding_txid);
+        in.funding_vout = (uint32_t)below(3) * 200u;
+        in.funding_amount = prm.funding_amount;
+        if (!CR.agg_tweak(CR.ctx, HOST, (const uint8_t(*)[33])MEMBERS, n, NULL, internal, q)) abort();
+        in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
+        memcpy(in.funding_script + 2, q, 32);
+        if (gz_tree_build(&in, &CR, &TREE) != GZ_TREE_B_OK) continue;      /* no such tree: nothing to compare */
+        snprintf(label, sizeof label, "random %u: %u members R=%u c=%llu", tried, n, t.tree_feerate, (unsigned long long)in.capacity);
+        memset(HELD, 0, sizeof HELD);
+        if (compare(label, &in, 0, 1) != 0) { CHECK(!"#508 and the builder agree"); continue; }
+        memset(&x, 0, sizeof x);
+        x.terms = &t;
+        x.leaf_form = GZ_TREE_LEAF_FORM_PAIR;
+        x.n_members = n;
+        x.own = (uint32_t)below(n);
+        x.host_key = HOST; x.member_keys = (const uint8_t(*)[33])MEMBERS;
+        x.scripts = (const uint8_t(*)[34])SCRIPTS; x.own_script = SCRIPTS[x.own];
+        x.funding_txid = in.funding_txid; x.funding_vout = in.funding_vout;
+        x.end_height = END; x.spare_delay = in.lstock_csv; x.crypto = &CR;
+        c = gz_tree_payout_cross_check(&x, held_item, NULL, PAY.n, &at);
+        CHECK(c == GZ_CHK_OK && at == -1);
+        if (c != GZ_CHK_OK) printf("DIFF %s: the member's own computation: %s at %d\n", label, gz_chk_name(c), at);
+        for (k = 0; k < PAY.n; k++) theirs += (unsigned long)HELD[k].theirs;
+        /* and one satoshi more to one of #508's payouts, its message to match */
+        do k = (uint32_t)below(PAY.n); while (!HELD[k].theirs);
+        HELD[k].tx[47] ^= 1;
+        CHECK(gz_tx_sighash1(HELD[k].tx, HELD[k].len, HELD[k].amount, HELD[k].script, 34, HELD[k].sighash));
+        CHECK(gz_tree_payout_cross_check(&x, held_item, NULL, PAY.n, &at) == GZ_CHK_C2_PAYOUT_CROSS_CHECK && at == (int32_t)k);
+        done++;
+        if (n > largest) largest = n;
+    }
+    CAPTURE = 0;
+    printf("MEMBER CHECK %u random terms (seed %llu), up to %u members: %lu of #508's payouts equal the member's own "
+           "computation\n", done, (unsigned long long)seed, largest, theirs);
+    CHECK(done == cases && largest <= 64 && (cases < 100 || largest == 64));
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 6 && strcmp(argv[3], "random") == 0) {
+        ORACLE = argv[1];
+        WORK = argv[2];
+        gz_tree_secp_crypto(test_ctx(), &CR);
+        member_check((uint32_t)strtoul(argv[4], NULL, 10), strtoull(argv[5], NULL, 10));
+        return check_done();
+    }
     if (argc != 3) {
-        fprintf(stderr, "usage: test_oracle_payout <oracle_508> <work directory>\n");
+        fprintf(stderr, "usage: test_oracle_payout <oracle_508> <work directory> [random N SEED]\n");
         return 2;
     }
     ORACLE = argv[1];
