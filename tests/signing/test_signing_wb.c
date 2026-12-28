@@ -1238,8 +1238,34 @@ static void test_unfinished_across_restart(void)
 
 /* safety-rule.md section 2 and C11 (the hostile suite's fund_late): an acked round, Abandoned, then funded, not live
  * (its own funding buried, not live for this member): round_ended outcome 6 saved once, the round funded-not-live, its
- * exposure out of the C7 set (counted as Dead), final (a later Live is a counted no-op, nothing saved), and all of it
- * kept across a restart; held in memory, and left memory (reached through its exposure entry). */
+ * exposure record KEPT (C7: the output is on the chain, one tree on it, ever), final (a later Live is a counted no-op,
+ * nothing saved), and all of it kept across a restart; held in memory, and left memory (reached through its exposure
+ * entry). Then the host proposes on that outpoint again, another tree and the same one: refused with reason 11, no
+ * partial signature, before and after a restart. The journal read back holds the records every version wrote for such
+ * an end (exposure, round_ended 5, round_ended 6), so the entry a former version dropped is there again. */
+static void nl_other_tree(gz_sign_def_t *dd, int which)
+{
+    (void)which;
+    gz_sign_item_txw(dd, (uint16_t)(dd->n_items - 1))[0] ^= 1;
+}
+
+/* A round begun on the closed outpoint is refused by member 1 with reason 11; nothing is signed or recorded. */
+static void nl_refused(harness_t *h, int other)
+{
+    gz_sign_msg_t m;
+    size_t nx = h->p[1].e->n_exposures, aborts = h_count_kind(h, 1, GZ_SIGN_MSG_ABORT);
+    size_t partials = h_count_kind(h, 1, GZ_SIGN_MSG_PARTIALS), nonces = h_count_kind(h, 1, GZ_SIGN_MSG_NONCES);
+    size_t saved = count_recs(h, 1, GZ_SIGN_REC_EXPOSURE);
+    h->builder.mutate = other ? nl_other_tree : NULL;
+    CHECK(h_begin(h, 1, 3, WF_SAME_TREE) == GZ_OK);
+    h_flush(h, 100000);
+    h->builder.mutate = NULL;
+    const h_sent_t *a = h_sent_kind(h, 1, GZ_SIGN_MSG_ABORT, aborts);
+    CHECK(a && gz_sign_decode(a->b, a->len, &m) && m.reason == 11);          /* Kills C7_NOT_LIVE_CLOSED, C7_AT_PROPOSAL */
+    CHECK(h_count_kind(h, 1, GZ_SIGN_MSG_NONCES) == nonces && h_count_kind(h, 1, GZ_SIGN_MSG_PARTIALS) == partials);
+    CHECK(h->p[1].e->n_exposures == nx && count_recs(h, 1, GZ_SIGN_REC_EXPOSURE) == saved);
+}
+
 static void test_not_live(void)
 {
     for (int evict = 0; evict < 2; evict++) {
@@ -1259,6 +1285,10 @@ static void test_not_live(void)
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
         CHECK(gz_sign_resolve(h.p[1].e, a, GZ_SIGN_END_ABANDONED, &list) == GZ_OK && list.count == 1);
         h_apply(&h, 1, &list);
+        {   /* Abandoned is not closed: a late burial can still make it Live (C11) */
+            const gz_tree_exposure_t *x = &h.p[1].e->exposures[exposed_of(h.p[1].e, a) - h.p[1].e->exposed];
+            CHECK(gz_sign_output_closed(h.p[1].e, x->funding.txid, x->funding.vout) == 0);
+        }
         nx = h.p[1].e->n_exposures;
         ended = count_recs(&h, 1, GZ_SIGN_REC_ROUND_ENDED);
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
@@ -1272,12 +1302,64 @@ static void test_not_live(void)
                   gz_rmsg_fields(r->b, r->len, T_ENDED, NFIELDS(T_ENDED), g, NULL) == GZ_RMSG_OK &&
                   same(g[0].v, a, 32) && g[1].v[0] == GZ_SIGN_END_NOT_LIVE);
         }
-        CHECK(h.p[1].e->n_exposures == nx - 1 && !exposed_of(h.p[1].e, a));   /* out of C7, as Dead */
+        /* kept in C7: the output exists (Kills DEAD_LEAVES_C7_ALONE) */
+        CHECK(h.p[1].e->n_exposures == nx && exposed_of(h.p[1].e, a) &&
+              exposed_of(h.p[1].e, a)->state == (evict ? GZ_SIGN_ROUND_NOT_LIVE : GZ_SIGN_ROUND_FREE));
         CHECK(evict || h_find(&h, 1, a)->state == GZ_SIGN_ROUND_NOT_LIVE);
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
         CHECK(gz_sign_resolve(h.p[1].e, a, GZ_SIGN_END_LIVE, &list) == GZ_OK && list.count == 0);   /* terminal */
-        CHECK(h_restart(&h, 1) == GZ_OK && h.p[1].e->n_exposures == nx - 1 && !exposed_of(h.p[1].e, a) && h.errors == 0);
-        CHECK(evict || (h_find(&h, 1, a) && h_find(&h, 1, a)->state == GZ_SIGN_ROUND_NOT_LIVE));
+        h.p[0].e->cfg.retry = NULL;
+        for (int again = 0; again < 2; again++) {
+            if (!evict || again) {   /* evict: a new round refused at the proposal takes no slot of the others */
+                nl_refused(&h, 1);
+                nl_refused(&h, 0);
+            }
+            CHECK(unresolved(h.p[1].e) == (evict ? GZ_SIGN_MAX_ROUNDS : 0));                 /* C10: counted as Dead */
+            {   /* what the funding engine asks: this output, no other of its transaction; without an answer, closed */
+                const gz_tree_exposure_t *x = &h.p[1].e->exposures[exposed_of(h.p[1].e, a) - h.p[1].e->exposed];
+                CHECK(gz_sign_output_closed(h.p[1].e, x->funding.txid, x->funding.vout) == 1);
+                CHECK(gz_sign_output_closed(h.p[1].e, x->funding.txid, x->funding.vout + 1) == 0);
+                CHECK(gz_sign_output_closed(NULL, x->funding.txid, 0) == 1 && gz_sign_output_closed(h.p[1].e, NULL, 0) == 1);
+            }
+            CHECK(!gz_sign_lobby_abandoned(h.p[1].e, exposed_of(h.p[1].e, a)->scope));       /* and by the watch budget */
+            /* Kills REPLAY_NOT_LIVE_KEPT (left memory), REPLAY_NOT_LIVE_HELD */
+            CHECK(h_restart(&h, 1) == GZ_OK && h.p[1].e->n_exposures == nx && exposed_of(h.p[1].e, a) && h.errors == 0);
+            CHECK(exposed_of(h.p[1].e, a)->state == (evict ? GZ_SIGN_ROUND_NOT_LIVE : GZ_SIGN_ROUND_FREE));
+            CHECK(evict || (h_find(&h, 1, a) && h_find(&h, 1, a)->state == GZ_SIGN_ROUND_NOT_LIVE));
+        }
+        h_free(&h);
+    }
+    {   /* The lobby is not refused for ever: once the round has left memory, a next attempt on another transaction that
+         * spends none of its inputs (they are spent) is signed; its own outpoint and transaction stay refused. */
+        harness_t h;
+        gz_action_list_t list;
+        gz_sign_round_t *ra;
+        uint8_t a[32];
+        h_init(&h, 3);
+        h.p[0].e->cfg.retry = NULL;
+        CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+        h_flush(&h, 100000);
+        ra = (gz_sign_round_t *)h_newest(&h, 1);
+        CHECK(ra && ra->state == GZ_SIGN_ROUND_COMPLETE);
+        if (!ra) { h_free(&h); return; }
+        memcpy(a, ra->id, 32);
+        for (uint32_t g = 1; g <= 3; g++) {     /* every member's attempt 1 ends so, and leaves its memory */
+            ra = (gz_sign_round_t *)h_find(&h, g, a);
+            CHECK(ra != NULL);
+            if (!ra) { h_free(&h); return; }
+            gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+            CHECK(gz_sign_resolve(h.p[g].e, a, GZ_SIGN_END_NOT_LIVE, &list) == GZ_OK);
+            h_apply(&h, g, &list);
+            add_known(h.p[g].e, a);             /* as take_slot does when it needs the slot */
+            keep_exposed_state(h.p[g].e, ra);
+            memset(ra, 0, sizeof *ra);
+            CHECK(evicted(h.p[g].e, a) && evicted(h.p[g].e, a)->state == GZ_SIGN_ROUND_NOT_LIVE);
+        }
+        nl_refused(&h, 1);
+        CHECK(h_begin(&h, 1, 3, WF_FRESH_INPUTS) == GZ_OK);
+        h_flush(&h, 100000);
+        CHECK(h_newest(&h, 1) && h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);          /* Kills H11_NOT_LIVE_PASSED */
+        CHECK(h.p[1].e->n_exposures == 2 && h.errors == 0);
         h_free(&h);
     }
     {   /* an outcome past the four is refused, nothing saved */
@@ -1619,7 +1701,7 @@ static void test_revived_round_across_restart(void)
  * straight into the engine's exposure list, as a start reads one back from the journal), refuses the
  * round with reason 11, and no partial signature leaves. With the proposal-time check in place no honest
  * journal reaches this state; the recheck is what the spec asks for, and this test holds it. */
-static void test_c7_at_signing(void)
+static void c7_at_signing(int not_live)
 {
     harness_t h;
     uint8_t other[32], fid[32];
@@ -1632,9 +1714,10 @@ static void test_c7_at_signing(void)
     CHECK(k >= 0 && r && r->state == GZ_SIGN_ROUND_ACTIVE && !r->ever_partial);
     if (k < 0 || !r) { h_free(&h); return; }
     memcpy(other, r->def.tree_digest, 32);
-    other[0] ^= 1;
+    other[0] ^= !not_live;
     memset(fid, 0x5a, 32);
     CHECK(add_exposure(h.p[1].e, r->def.funding_txid, r->def.funding_vout, other, fid, NULL, 0, GZ_SIGN_PURPOSE_CREATION));
+    if (not_live) h.p[1].e->exposed[h.p[1].e->n_exposures - 1].state = GZ_SIGN_ROUND_NOT_LIVE;
     size_t partials = h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS), aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT);
     h_deliver(&h, (size_t)k, 0);
     CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials);
@@ -1642,6 +1725,12 @@ static void test_c7_at_signing(void)
     CHECK(a && gz_sign_decode(a->b, a->len, &m) && m.reason == gz_sign_reason(GZ_SIGN_WHY_OTHER_TREE, 0));
     CHECK(r->state != GZ_SIGN_ROUND_ACTIVE && !r->ever_partial);
     h_free(&h);
+}
+
+static void test_c7_at_signing(void)
+{
+    c7_at_signing(0);
+    c7_at_signing(1);   /* the same tree, its creation ended funded, not live meanwhile: refused the same way */
 }
 
 /* MEMBER_REPORTS_FUNDING, MEMBER_REPORTS, REPORT_ONCE: a member's lobby hears of each round once:
