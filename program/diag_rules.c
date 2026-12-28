@@ -96,6 +96,7 @@ const gzd_rule_t gzd_rules[] = {
     {177, "tree.zb_balance", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {178, "tree.c8_tree_form", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {179, "tree.c8_solo_amount", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
+    {180, "tree.c2_payout_cross_check", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {199, "tree.checks", 0x0002u, 0x40u, 2, 0, 0, {"ran", "profile", NULL, NULL}, {0, 7, 0, 0}},
     {300, "safety.gate_nonce", 0x0002u, 0x40u, 1, 0, 0, {"ran", NULL, NULL, NULL}, {0, 0, 0, 0}},
     {301, "safety.gn_round_accepted", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},

@@ -277,6 +277,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_hh26_payout_cross_check": {
+   "command": [
+    "${BUILD}/core/tree/test_tree_crosscheck",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/tree"
+   }
+  },
   "hostile_leave": {
    "command": [
     "${BUILD}/test_node_leave",
