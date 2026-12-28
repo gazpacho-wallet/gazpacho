@@ -1,0 +1,57 @@
+# The host's recovery in a solo tree (exit_hostrec.c; docs/design-2026-12/HOST-RECOVERY.md). Each is killed by the
+# assertion of tests/exit/test_exit_hostrec.c or hostrec_world.h that names it.
+hr-plan-form ## exit_hostrec.c ## if (t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return GZ_XHR_E_FORM; ## 
+hr-plan-verify ## exit_hostrec.c ## t->node[i].spent_script) != 1) ## t->node[i].spent_script) == 7)
+hr-plan-txid ## exit_hostrec.c ## if (sum == 0 || sum > s->spent_amount || memcmp(id, s->txid, 32) != 0) return GZ_XHR_E_TREE; ## if (sum == 0 || sum > s->spent_amount) return GZ_XHR_E_TREE;
+hr-plan-parent ## exit_hostrec.c ## || s->spent_vout != s->parent_vout) ## )
+hr-plan-seat-kind ## exit_hostrec.c ## t->node[at].out_kind[t->chan_vout[m]] != GZ_OUT_CHANNEL) ## 0)
+hr-plan-seat-twice ## exit_hostrec.c ## if (out->seat[j].node == s->node && out->seat[j].vout == s->vout) return GZ_XHR_E_TREE; ## if (0) return GZ_XHR_E_TREE;
+hr-plan-dates ## exit_hostrec.c ## wind_down > fb) ## 0)
+hr-plan-payout-count ## exit_hostrec.c ## if (ps->n_members != out->n || ps->n != out->n_nodes + out->n) return 0; ## if (ps->n_members != out->n) return 0;
+hr-plan-payout-twice ## exit_hostrec.c ## if (!slot || memcmp(slot, none, 32) != 0 || ## if (!slot || none[0] != 0 ||
+hr-plan-payout-input ## exit_hostrec.c ## memcmp(spent, p->spent_txid, 32) != 0 || ## spent == NULL ||
+hr-steps-missing ## exit_hostrec.c ## (uint8_t)(x->p->seat[m].depth - steps_done(x, v, m)) ## x->p->seat[m].depth
+hr-final-early ## exit_hostrec.c ## v->tip - height + 1u >= GZ_XHR_FINAL_DEPTH ## v->tip - height + 2u >= GZ_XHR_FINAL_DEPTH
+hr-deep-wrap ## exit_hostrec.c ## height != 0 && height <= v->tip && ## height != 0 &&
+hr-local-delay ## exit_hostrec.c ## out->spend_from = s->height + c->local_delay; ## out->spend_from = s->height + 1u;
+hr-same-bytes ## exit_hostrec.c ## && out->place != GZ_XHR_AT_REMOTE) { ## && out->place == GZ_XHR_AT_TREE) {
+hr-old-state ## exit_hostrec.c ## out->place = c->theirs[k].revoked ? GZ_XHR_AT_OLD : GZ_XHR_AT_REMOTE; ## out->place = GZ_XHR_AT_REMOTE;
+hr-payout-known ## exit_hostrec.c ## : x->p->seat[m].payout, 32) == 0 ? GZ_XHR_AT_PAYOUT ## : x->p->seat[m].payout, 32) == 0 || s->height > x->p->end_height ? GZ_XHR_AT_PAYOUT
+hr-behind ## exit_hostrec.c ## if (c->behind || !c->may_publish) ## if (!c->may_publish)
+hr-h22 ## exit_hostrec.c ## if (c->behind || !c->may_publish) ## if (c->behind)
+hr-revoked ## exit_hostrec.c ## if (c->own_n < c->secrets_below) return GZ_XHR_WHY_REVOKED; ## 
+hr-rollback-n ## exit_hostrec.c ## (c->own_n < st->chosen_n || ## (0 ||
+hr-rollback-txid ## exit_hostrec.c ## memcmp(c->own_txid, st->chosen_txid, 32) != 0))) ## 0)))
+hr-commit-input ## exit_hostrec.c ## sum = shape(bare, bl, x->p->node[s->node].txid, s->vout, &info); ## sum = shape(bare, bl, x->p->node[s->node].txid, bare[37], &info);
+hr-commit-txid ## exit_hostrec.c ## if (sum == 0 || sum > s->capacity || memcmp(id, c->own_txid, 32) != 0) ## if (sum == 0 || sum > s->capacity)
+hr-local-value ## exit_hostrec.c ## value != c->local_value) ## 0)
+hr-unsynced ## exit_hostrec.c ## if (v->synced && v->funding_height != 0) { ## if (v->funding_height != 0) {
+hr-unfunded ## exit_hostrec.c ## if (v->synced && v->funding_height != 0) { ## if (v->synced) {
+hr-notice-late ## exit_hostrec.c ## lead = p->k.notice_lead + GZ_XHR_NOTICE_EARLY ## lead = p->k.notice_lead
+hr-start-late ## exit_hostrec.c ## if (v->tip <= by && s->noticed_at && ## if (s->noticed_at &&
+hr-last-block ## exit_hostrec.c ## if (v->tip <= by && s->noticed_at && ## if (v->tip < by && s->noticed_at &&
+hr-start-early ## exit_hostrec.c ## (v->tip >= p->wind_down && v->tip >= s->noticed_at && ## (v->tip >= s->noticed_at &&
+hr-no-lead ## exit_hostrec.c ## && v->tip - s->noticed_at >= p->k.notice_lead)) ## ))
+hr-now ## exit_hostrec.c ## (c->now || (v->tip >= p->wind_down && ## ((v->tip >= p->wind_down &&
+hr-no-loss ## exit_hostrec.c ## (!s->started_at && v->tip > by && w.place == GZ_XHR_AT_TREE) ## (0)
+hr-loss-early ## exit_hostrec.c ## (!s->started_at && v->tip > by && w.place == GZ_XHR_AT_TREE) ## (!s->started_at && v->tip >= by && w.place == GZ_XHR_AT_TREE)
+hr-loss-payout ## exit_hostrec.c ## (w.place == GZ_XHR_AT_PAYOUT && w.final))) { ## (0))) {
+hr-choose-unstopped ## exit_hostrec.c ## if (s->started_at && !w.final && c->stopped && ## if (s->started_at && !w.final &&
+hr-rechoose ## exit_hostrec.c ## (!s->chosen || c->own_n > s->chosen_n) && ## !s->chosen &&
+hr-judge-once ## exit_hostrec.c ## judge(x, v, m, &fee, &vsize, &anchor) != GZ_XHR_WHY_NONE || c->own_n != x->m[m].chosen_n) ## (judge(x, v, m, &fee, &vsize, &anchor), c->own_n != x->m[m].chosen_n))
+hr-two-levels ## exit_hostrec.c ## i < n && i <= done; ## i < n && i <= done + 1u;
+hr-no-resend ## exit_hostrec.c ## if (x->node_sent[path[i]]) continue; ## if (x->node_sent[path[i]] || i < done) continue;
+hr-send-forever ## exit_hostrec.c ## if (s->started_at && !w.final) { ## if (s->started_at) {
+hr-send-before-save ## exit_hostrec.c ## if (x->dirty) return act->kind = GZ_XHR_SAVE; ## if (x->dirty) x->dirty = 0;
+hr-no-stop ## exit_hostrec.c ## if (!c->stopped && !x->stop_asked[m]) { ## if (0) {
+hr-child-always ## exit_hostrec.c ## if (v->estimate > fee * 1000u / vsize || ## if (v->estimate >= 0u ||
+hr-child-never ## exit_hostrec.c ## if (v->estimate > fee * 1000u / vsize || ## if (
+hr-child-late ## exit_hostrec.c ## || (!done && v->tip > since)) { ## ) {
+hr-short ## exit_hostrec.c ## a->short_sat = want > a->fee ? want - a->fee : 0; ## a->short_sat = 0;
+hr-over-cap ## exit_hostrec.c ## gz_fc_cap(v->fee_cap)) != GZ_FC_WITHIN; ## gz_fc_cap(0)) != GZ_FC_WITHIN;
+hr-loss-balance ## exit_hostrec.c ## a->balance = c->present && c->balance <= a->capacity ? c->balance : 0; ## a->balance = 0;
+hr-no-alert ## exit_hostrec.c ## if (why == GZ_XHR_WHY_NONE) return 0; ## return 0;
+hr-record-scope ## exit_hostrec.c ## memcmp(bytes, head, at) != 0 || ## 
+hr-record-chosen ## exit_hostrec.c ## (s->chosen ? !s->started_at : ## (s->chosen ? 0 :
+hr-record-noticed ## exit_hostrec.c ## (s->started_at && (!s->noticed_at || s->noticed_at > s->started_at)) || ## 
+hr-record-unchosen ## exit_hostrec.c ## s->chosen_n != 0 || memcmp(s->chosen_txid, zero, 32) != 0)) ## 0 * zero[0]))

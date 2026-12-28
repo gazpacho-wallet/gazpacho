@@ -11,7 +11,8 @@ set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
                      ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
-                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_rules.c)
+                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_rules.c
+                     ${GZ_EXIT_DIR}/exit_hostrec.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -127,6 +128,19 @@ add_executable(test_exit_solo $<TARGET_OBJECTS:test_exit_solo_obj>)
 target_link_libraries(test_exit_solo PRIVATE gazpacho_exit)
 add_test(NAME exit_solo COMMAND test_exit_solo)
 
+# The host's recovery in a design-2 solo tree, first part (docs/design-2026-12/HOST-RECOVERY.md): the plan, the dates,
+# the notice, the path and the host's latest commitment, saved before sent, and where the host's coins are. Its random
+# worlds alone, every satoshi accounted for, are the hostile suite's HH-35 (THREAT-MODEL-2.md 5.2). The commitments
+# come from the channel library (the test's only; core/exit does not link it).
+add_library(test_exit_hostrec_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_hostrec.c)
+target_link_libraries(test_exit_hostrec_obj PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import)
+target_compile_options(test_exit_hostrec_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_hostrec $<TARGET_OBJECTS:test_exit_hostrec_obj>)
+target_link_libraries(test_exit_hostrec PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import)
+add_test(NAME exit_hostrec COMMAND test_exit_hostrec)
+add_test(NAME hostile_host_recovery COMMAND test_exit_hostrec hostile)
+set_tests_properties(hostile_host_recovery PROPERTIES LABELS hostile)
+
 # RD2-4 on regtest (piece H2; the driver is in tests/regtest/force_regtest.c).
 # The T1-4 D2 tree, member 1's host commitment and the host's spare sweep,
 # signed with the test keys; the host forces member 1 out when the
@@ -213,7 +227,8 @@ hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
-lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
+hostrec_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostrec_obj>,;>
+lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing>;$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the
   # mutants whose name falls in its part (tools/mutate-exit.py --part K/N: the

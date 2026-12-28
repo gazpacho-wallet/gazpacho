@@ -97,7 +97,8 @@ def config(path):
             if "=" in line:
                 k, v = line.split("=", 1)
                 cfg[k] = [x for x in v.split(";") if x]
-    for k in ("cc", "obj", "lib", "force_obj", "cycle_obj", "hostpath_obj", "solo_obj", "request_obj", "drain_obj"):
+    for k in ("cc", "obj", "lib", "force_obj", "cycle_obj", "hostpath_obj", "solo_obj", "request_obj", "drain_obj",
+              "hostrec_obj"):
         if not cfg.get(k):
             sys.exit("%s: no %s" % (path, k))
     return cfg
@@ -125,10 +126,11 @@ def run_one(m, cfg):
                  ["exit_hostpath"] if path == "exit_hostpath.c" else
                  ["exit_solo"] if path == "exit_solo.c" else
                  ["exit_request"] if path == "exit_request.c" else
-                 ["exit_drain"] if path == "exit_drain.c" else ["exit_engine"])
+                 ["exit_drain"] if path == "exit_drain.c" else
+                 ["exit_hostrec"] if path == "exit_hostrec.c" else ["exit_engine"])
         test_objs = {"exit_force": cfg["force_obj"], "exit_cycle": cfg["cycle_obj"],
                      "exit_hostpath": cfg["hostpath_obj"], "exit_solo": cfg["solo_obj"], "exit_request": cfg["request_obj"],
-                     "exit_drain": cfg["drain_obj"],
+                     "exit_drain": cfg["drain_obj"], "exit_hostrec": cfg["hostrec_obj"],
                      "exit_engine": cfg["obj"]}
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
