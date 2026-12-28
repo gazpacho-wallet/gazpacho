@@ -4378,8 +4378,10 @@ static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
         *st = s->was;
         s->obs.can_sign = 0;
         if (gz_xso_tip(&s->params, &s->lim_now, st, &s->obs, &s->dec) != GZ_XSO_OK) return GZ_ERR_BUG;
-        s->obs.can_sign = 1;                                                    /* a confirm may find it unlocked */
     }
+    /* The race cap, or a locked wallet, shut the automatic child only: the person's choice at this block is judged by
+     * itself, and signs if the wallet can (gz_xe_solo_confirm). */
+    s->obs.can_sign = x->port.bump != NULL;                                     /* RULE-EXIT:SOLO_PERSON_MAY */
     if (s->dec.save && (r = solo_save_hold(x, j, out->count, out)) != GZ_OK) return r;
     if ((r = solo_events(x, &s->dec, out)) != GZ_OK) return r;
     /* Pushed whatever was decided. The host's commitment that pays b is not bid against: the anchor-only child, which
@@ -4598,7 +4600,6 @@ gz_status_t gz_xe_solo_confirm(gz_xe_t *x, const gz_xso_preview_t *pv, uint64_t 
     if (!solo_choice(x)) return GZ_OK;
     s = x->solo;
     st = &s->st[s->due];
-    if (pv->tip != x->tip) { *code = GZ_XSO_EXPIRED; return GZ_OK; }
     if ((*code = gz_xso_preview(&s->params, st, &s->obs, &now)) != GZ_XSO_OK) return GZ_OK;
     s->was = *st;
     if ((*code = gz_xso_confirm(&s->params, st, &s->obs, pv, amount, request_id, &s->dec)) != GZ_XSO_OK) return GZ_OK;

@@ -55,12 +55,26 @@ static void test_switch(void)
     /* a leaf signature for a tree that has no leaf transaction */
     CHECK(gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, 0, (const uint8_t(*)[64])PSIGS, PSIGS[0], verify_any,
                           NULL, &h2) == GZ_XE_HELD_ARGUMENT);
-    /* a plan naming another output, another amount, or the anchor as the channel */
-    for (int k = 0; k < 3; k++) {
+    /* a set with a spare payout and no leaf transaction */
+    h2 = HELD;
+    h2.p[pay_on(1)].kind = GZ_PAYOUT_SPARE;
+    CHECK((n = gz_xe_held_encode(&h2, buf, sizeof buf)) > 0);
+    {
+        gz_record_t r;
+        gz_batch_id_t at;
+        memset(&at, 0, sizeof at); at.incarnation = 1; at.sequence = 1;
+        r.type = GZ_XE_REC_PAYOUTS_HELD; r.bytes.data = buf; r.bytes.len = n;
+        CHECK(engine_on(1) == GZ_OK); CHECK(gz_xe_load(&X, &r, at) == GZ_ERR_CORRUPT);
+    }
+    /* a plan naming another output, another amount, or the anchor as the channel; a node of another kind, or with a lock */
+    for (int k = 0; k < 6; k++) {
         CHECK(engine_on(1) == GZ_OK);
         p2 = PLAN;
         if (k == 0) p2.chan_vout ^= 1u;
         if (k == 1) p2.node[1].chan_amount++;
+        if (k == 3) p2.node[0].kind = GZ_NODE_LEAF_KICKOFF;
+        if (k == 4) p2.node[1].kind = GZ_NODE_LEAF_STATE;
+        if (k == 5) p2.node[1].cltv = E0;
         if (k == 2) p2.chan_vout = (uint8_t)(p2.node[1].n_out - 1u);
         gz_action_list_reset(&L);
         if (k == 0) {                                   /* its sibling's channel: a plan, but not these payouts' */
@@ -120,6 +134,7 @@ static void hh_dropped(void)
     step();
     for (int k = 0; k < 20; k++) {
         next();
+        synced_again();
         CHECK_EQ(pushes_now(d), 1);
         CHECK(memcmp(PU[NPU - 1].child, PU[0].child, 32) == 0);
     }
@@ -220,7 +235,7 @@ static void hh_source(void)
     MARKET = 90000;
     for (int k = 0; k < 5; k++) next();
     LATE = 1;
-    for (int k = 0; k < 6; k++) { next(); CHECK(pushes_now(d) <= 1); if (k > 1) CHECK_EQ(pushes_now(d), 1); }
+    for (int k = 0; k < 6; k++) { next(); synced_again(); CHECK(pushes_now(d) <= 1); if (k > 1) CHECK_EQ(pushes_now(d), 1); }
     CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 1);        /* nothing decided meanwhile */
     LATE = 0; MARKET = 0;
     answer();
@@ -236,6 +251,17 @@ static void hh_source(void)
     next(); next(); next();
     CHECK(ended(GZ_XE_END_DISTRIBUTION));
     sound();
+    /* a stranger's transaction really in the chain: said once, when it is B deep and not before */
+    world(0, E0);
+    {
+        uint8_t op[36];
+        op36(PLAN.funding.txid, PLAN.funding.vout, op);
+        other_tx(op, 1000, 90000, 200);
+    }
+    next(); CHECK_EQ(logs("unexplained_spend"), 0);
+    next(); CHECK_EQ(logs("unexplained_spend"), 0);
+    next(); CHECK_EQ(logs("unexplained_spend"), 1);
+    next(); CHECK_EQ(logs("unexplained_spend"), 1); CHECK(!X.ended); CHECK_EQ(pushes_now(d), 1);
     /* late at the very start: the first answer, whenever it comes, starts it */
     world(0, E0);
     LATE = 1;
@@ -290,6 +316,27 @@ static void hh_stale_depth(void)
     sound();
 }
 
+/* The same where the output's watch failed and the payout's own txid answers; and an ended walk watches nothing. */
+static void hh_stale_txid(void)
+{
+    world(0, E0);
+    step(); next();
+    N_DEEP = 1; DEEP_OP[0] = PLAN.funding;
+    restart(); hear();
+    CHECK_EQ(gz_xe_payout_state(&X, pay_on(0)), GZ_XE_ST_CONFIRMED); CHECK(!X.ended);
+    reorg_to(TIP - 1, 0);
+    LATE = 1;
+    for (int i = 0; i < 6; i++) { next(); CHECK(!X.ended); }
+    LATE = 0;
+    world(0, E0);
+    step(); next();
+    N_DEEP = 1; DEEP_OP[0] = PLAN.funding;
+    restart(); hear(); next(); CHECK(!X.ended); CHECK(watches() > 0);
+    next();
+    CHECK(ended(GZ_XE_END_DISTRIBUTION)); CHECK_EQ(watches(), 0);
+    sound();
+}
+
 /* HH-34e: servers that lie: one alone changes nothing; two that make up a host commitment never keep the payout back. */
 static void hh_servers(void)
 {
@@ -313,6 +360,14 @@ static void hh_servers(void)
     next(); next(); next();
     CHECK(ended(GZ_XE_END_PAID_AT_END_DATE)); CHECK_EQ(got(), CHAN_OWN);
     CHECK_EQ(logs("exit_payout_yield"), 1);
+    /* the same with a child of the member's already out: from then on the anchor's */
+    world(0, E0 - 2);
+    host_node(0, 5000); mine(); host_node(1, 5000); mine();
+    gz_xe_set_owed(&X, 99000);
+    MARKET = 90000;
+    step(); CHECK_EQ(PU[NPU - 1].own, 1);
+    LIAR = 2;
+    next(); CHECK_EQ(pushes_now(pay_on(2)), 1); CHECK_EQ(PU[NPU - 1].own, 0);
     /* fewer than two answers: the anchor alone */
     world(0, E0);
     MUTE = 2;
@@ -363,17 +418,21 @@ static void hh_kickoff(void)
     step();
     CHECK_EQ(pushes_now(d), 1); CHECK_EQ(PU[0].own, 0); /* a hold: no automatic bid against it */
     CHECK_EQ(logs("exit_payout_held "), 1);
+    restart(); hear(); CHECK_EQ(logs("exit_payout_held "), 1);                      /* saved: not said again by a start */
     next();                                             /* it confirms: one level down, in that very block */
     CHECK_EQ(pushes_now(t), 1); CHECK_EQ(pushes_now(d), 0);
     CHECK_EQ(logs("exit_payout_hold_resolved"), 1);
     host_node(1, 90000);
     next();
     CHECK_EQ(pushes_now(c), 1);
-    MARKET = 0;
-    /* the first kickoff leaves the chain again: the distribution is due once more */
+    /* the first kickoff leaves the chain again: the distribution is due once more, its own child too */
     reorg_to(E0, 0);
+    MARKET = 90000;
     next();
     CHECK_EQ(pushes_now(d), 1);
+    for (int k = 0; k < 4; k++) next();
+    CHECK_EQ(pushes_now(d), 1); CHECK_EQ(PU[NPU - 1].own, 1);
+    MARKET = 0;
     next(); next(); next();
     CHECK(ended(GZ_XE_END_DISTRIBUTION)); CHECK(got() >= DIST_OWN - DIST_OWN / 10);
     sound();
@@ -435,9 +494,17 @@ static void hh_race(uint64_t b, int told, uint64_t most)
     CHECK(PU[NPU - 1].child_fee <= most);
     for (int k = 0; k < 6; k++) { next(); CHECK_EQ(pushes_now(c), 1); CHECK(PU[NPU - 1].child_fee <= most); }
     hc->height = ++TIP; FORK++;
-    step(); next(); next();
+    step(); CHECK(!X.ended); next(); CHECK(!X.ended); next();
     CHECK(ended(GZ_XE_END_HOST_AFTER_END));             /* it won: the member has b by the commitment */
     sound();
+    /* the same in the block of the end date itself: the host forced the channel out */
+    world(0, E0 - 2);
+    host_node(0, 5000); mine(); host_node(1, 5000); TIP++; FORK++;
+    tx_by(PLAN.node[1].txid)->height = E0 - 1;
+    TIP = E0;
+    other_tx(op, b, 30000, 200)->height = E0;
+    step(); next(); next();
+    CHECK(ended(GZ_XE_END_FORCED_BY_HOST)); CHECK_EQ(NPU, 0);
 }
 
 static void test_race_cap(void)
@@ -470,19 +537,35 @@ static void test_race_view(void)
         memcpy(o.txid, PLAN.node[1].txid, 32); o.vout = PLAN.chan_vout;
         LATE = 1; step();                               /* the watches set, the answers held */
         CHECK_EQ(NPU, 0);
-        {   /* the source names a spender in its mempool that no fee server reports */
-            gz_chain_event_t e;
-            memset(&e, 0, sizeof e);
-            e.kind = GZ_CHAIN_OUTPOINT_SPENT; e.outpoint = o;
-            memset(e.txid, 0xcc, 32);
-            feed(&e);
-        }
+        named_only(o);
         LATE = 0; answer(); results();
         CHECK_EQ(pushes_now(c), 1);
         CHECK_EQ(PU[NPU - 1].child_fee, k == 0 ? 100 : k == 1 ? 1000 : 0);
         CHECK_EQ(N_BUMP, k < 2 ? 1 : 0);
         sound();
     }
+}
+
+/* The cap is for the race alone: not for the payout above the channel, nor once the wallet's own payout is the one there. */
+static void test_race_only(void)
+{
+    gz_outpoint_t o;
+    size_t c;
+    world(0, E0 - 1);
+    memcpy(o.txid, PLAN.node[1].txid, 32); o.vout = PLAN.chan_vout;
+    LATE = 1; step(); next(); named_only(o);
+    LATE = 0; answer(); results();
+    CHECK_EQ(pushes_now(pay_on(0)), 1); CHECK_EQ(PU[NPU - 1].child_fee, O_DIST_10);
+    world(0, E0 - 2);
+    c = pay_on(2);
+    host_node(0, 5000); mine(); host_node(1, 5000); mine();
+    gz_xe_set_owed(&X, 99900);                          /* a penalty of 100 */
+    MARKET = 90000;
+    step(); CHECK_EQ(PU[NPU - 1].child_fee, 2337);
+    RATE = 20000;
+    next(); next(); next();
+    CHECK_EQ(gz_xe_solo_state(&X, c)->n_own, 2); CHECK(PU[NPU - 1].child_fee > 2337);
+    sound();
 }
 
 /* ---- the person's choice (exit_spend what 5) ---------------------------------------------- */
@@ -537,6 +620,19 @@ static void test_choice(void)
         gz_action_list_reset(&L);
         CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_NOT_POSSIBLE);
         CHECK_EQ(gz_xe_solo_state(&X, pay_on(2))->chosen, 0); CHECK_EQ(L.count, 0);
+        /* b not told: no automatic bid in the race, and the person may still choose */
+        world(0, E0 - 2);
+        host_node(0, 5000); mine(); host_node(1, 5000); mine();
+        other_tx(op, 97000, 4000, 200);
+        RATE = 5000;
+        MARKET = 90000;
+        step(); CHECK_EQ(PU[NPU - 1].own, 0);
+        CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK); CHECK(pv.possible);
+        gz_action_list_reset(&L);
+        CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, rid, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_OK);
+        run_list(); results();
+        CHECK_EQ(PU[NPU - 1].child_fee, pv.y);
+        sound();
     }
 }
 
@@ -561,11 +657,33 @@ static void test_load(void)
     CHECK_EQ(PU[NPU - 1].own, 0);
     LOCKED = 0;
     JB[(size_t)(v.data - JB) + v.len - 10] ^= 1;
+    /* the wallet would now make another child at that fee: never sent, the anchor's goes */
+    JB[(size_t)(v.data - JB) + v.len - 10] ^= 1;
+    CHILD_SEQ = 0xfc;
+    restart(); hear();
+    CHECK_EQ(PU[NPU - 1].own, 0); CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 1);
+    CHILD_SEQ = 0xfd;
+    JB[(size_t)(v.data - JB) + v.len - 10] ^= 1;
+    /* the record names another txid than its child's: that child is not taken from it */
+    CHECK(gz_rec_find(s, 4, &v) == 1);
+    JB[(size_t)(v.data - JB)] ^= 1;
+    N_BUMP = 0;
+    restart(); hear();
+    CHECK_EQ(N_BUMP, 1); CHECK(memcmp(PU[NPU - 1].child, PU[0].child, 32) == 0);
+    JB[(size_t)(v.data - JB)] ^= 1;
     /* a payout_hold with an H above 25%: refused as corrupt */
     CHECK((k = (size_t)jlast(GZ_XSO_REC_HOLD, 0, 0, &s)) != 0 && gz_rec_find(s, 10, &v) == 1);
     JB[(size_t)(v.data - JB) + 5] = 0xff;
     CHECK(engine_on(1) == GZ_OK); CHECK(load_all() == GZ_ERR_CORRUPT);
-    CHECK(d < HELD.n);
+    /* the wait before a raise is counted from the last child, over a start too */
+    world(0, E0);
+    MARKET = 100000;
+    step(); RATE = 20000; next(); next(); next();
+    CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 2);
+    RATE = 40000;
+    restart(); hear(); next(); next();
+    CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 2);
+    next(); CHECK_EQ(gz_xe_solo_state(&X, d)->n_own, 3);
 }
 
 /* ---- the model: random blocks, reorganisations, restarts, lies ------------------------------------ */
@@ -640,6 +758,7 @@ int main(int argc, char **argv)
         test_quiet_at_e(100, 0);
         test_race_cap();
         test_race_view();
+        test_race_only();
         test_choice();
         test_load();
     }
@@ -650,6 +769,7 @@ int main(int argc, char **argv)
         hh_restart();
         hh_source();
         hh_stale_depth();
+        hh_stale_txid();
         hh_servers();
         hh_fees();
         hh_kickoff();

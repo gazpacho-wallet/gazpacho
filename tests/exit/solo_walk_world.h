@@ -320,6 +320,7 @@ static int LIAR;                                        /* 1: server 2 makes a c
                                                          * name a host commitment that does not exist; 0 none */
 static int MUTE;                                        /* so many of the servers do not answer, the last first */
 static unsigned N_BUMP;
+static uint8_t CHILD_SEQ = 0xfd;                        /* another value: another child at the same fee */
 
 static size_t make_child(uint32_t m, const uint8_t txid[32], uint32_t vout, uint64_t amount, uint64_t fee, uint8_t *tx)
 {
@@ -329,7 +330,7 @@ static size_t make_child(uint32_t m, const uint8_t txid[32], uint32_t vout, uint
     memcpy(bare, head, 5); n = 5;
     op36(txid, vout, bare + n); n += 36;
     bare[n++] = 0;
-    bare[n++] = 0xfd; bare[n++] = 0xff; bare[n++] = 0xff; bare[n++] = 0xff;
+    bare[n++] = CHILD_SEQ; bare[n++] = 0xff; bare[n++] = 0xff; bare[n++] = 0xff;
     bare[n++] = 1;
     for (int i = 0; i < 8; i++) bare[n++] = (uint8_t)((amount - fee) >> (8 * i));
     bare[n++] = 34;
@@ -656,6 +657,29 @@ static void hear(void)
     answer();
     results();
 }
+
+/* "Synced" said once more for the same block: nothing new. */
+static void synced_again(void)
+{
+    gz_chain_event_t c;
+    memset(&c, 0, sizeof c);
+    c.kind = GZ_CHAIN_TIP_SYNCED; c.height = TIP;
+    block_id(&c);
+    feed(&c);
+    results();
+}
+
+/* The source names a transaction in its mempool on `o`, which no fee server reports. */
+static void named_only(gz_outpoint_t o)
+{
+    gz_chain_event_t e;
+    memset(&e, 0, sizeof e);
+    e.kind = GZ_CHAIN_OUTPOINT_SPENT; e.outpoint = o;
+    memset(e.txid, 0xcc, 32);
+    feed(&e);
+}
+
+static size_t watches(void) { size_t n = 0; for (size_t i = 0; i < NW; i++) n += W[i].used != 0; return n; }
 
 static gz_status_t engine_on(int solo)
 {

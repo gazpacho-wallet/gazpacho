@@ -1,4 +1,5 @@
 # The solo tree's end-date walk in the engine (solo-4 part 2a; exit.md 6.4a; PROGRESS.md). Killed by test_exit_solo_walk.
+xsw-confirm-shut ## exit_engine.c ## s->obs.can_sign = x->port.bump != NULL;                                     /* RULE-EXIT:SOLO_PERSON_MAY */ ## (void)0;
 xsw-on ## exit_engine.c ## if (plan->solo && !x->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; }            /* RULE-EXIT:SOLO_ON */ ## (void)0;
 xsw-load-off ## exit_engine.c ## if (x->plan.solo && !x->solo) { x->plan.solo = 0; return GZ_ERR_VERSION; } ## (void)0;
 xsw-begin ## exit_engine.c ## if (use->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; } ## (void)0;
@@ -27,7 +28,6 @@ xsw-child-own-save ## exit_engine.c ##         save_at = out->count - 1u;\n    }
 xsw-decided-hold-unsaved ## exit_engine.c ## if (s->dec.save && (r = solo_save_hold(x, j, out->count, out)) != GZ_OK) return r;\n    if ((r = solo_events ## if ((r = solo_events
 xsw-fee-not-whole ## exit_engine.c ## gz_fc_package(x->solo->st[j].po.fee, fee), ## fee,
 xsw-unsigned-h ## exit_engine.c ## *st = s->was;\n        s->obs.can_sign = 0; ## s->obs.can_sign = 0;
-xsw-confirm-shut ## exit_engine.c ## s->obs.can_sign = 1;                                                    /* a confirm may find it unlocked */ ## (void)0;
 xsw-dust ## exit_engine.c ## h->own_amount - fee < 330u) return 0; ## 0) return 0;
 xsw-other-child ## exit_engine.c ## && solo_sign(x, j, held, &len, txid) && solo_own(st, txid)) { ## && solo_sign(x, j, held, &len, txid)) {
 xsw-no-resign ## exit_engine.c ## if (!plain && held != 0 && !have && solo_sign ## if (0 && solo_sign
@@ -44,7 +44,6 @@ xsw-fit-off ## exit_engine.c ## s->lim_now.max_sat = gz_xe_solo_fit_cap(s->lim.m
 xsw-fit-above ## exit_engine.c ## if (max_sat == 0 || max_sat > fee_cap || payout_fee >= fee_cap ## if (max_sat == 0 || payout_fee >= fee_cap
 xsw-confirm-race ## exit_engine.c ## if (solo_over_race(x, &now, amount)) *code = GZ_XSO_NOT_POSSIBLE;\n    else if ## if
 xsw-preview-race ## exit_engine.c ## if (code == GZ_XSO_OK && solo_over_race(x, pv, pv->has_y ? pv->y : pv->least)) pv->possible = 0; ## (void)0;
-xsw-confirm-old-tip ## exit_engine.c ## if (pv->tip != x->tip) { *code = GZ_XSO_EXPIRED; return GZ_OK; } ## (void)0;
 xsw-confirm-kept ## exit_engine.c ## *st = s->was;                                                           /* nothing changes on a refusal */ ## (void)0;
 xsw-depth-counted ## exit_engine.c ## *deep = f->conf >= x->plan.c.B;  ## *deep = confs(x, f) >= x->plan.c.B; 
 xsw-depth-counted-deep ## exit_engine.c ## *deep = t->conf >= x->plan.c.B; ## *deep = confs(x, t) >= x->plan.c.B;
