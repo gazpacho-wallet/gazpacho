@@ -188,7 +188,9 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
                                      (safety-rule.md C7, the watch budget; gz_fund_member_drop) */
 #define GZ_FUND_ST_NOT_LIVE  10   /* member: funded, not live (safety-rule.md section 2, C11): its own funding
                                      buried, but not live for this member. Terminal; nothing is ever credited
-                                     in it; counted as Dead. Saved with field 42, why (GZ_FUND_NL_*) */
+                                     in it; C10 and the watch budget count it as Dead, C7 never does: its output
+                                     exists, and nothing on it is ever Live (hooks.output_closed). Saved with
+                                     field 42, why (GZ_FUND_NL_*) */
 
 /* Why a creation is funded, not live (local-api.md 11.4 `funded_not_live`, `why`). Checked in this order. */
 #define GZ_FUND_NL_NOT_HELD   1   /* `not_held`: the whole signed tree (and payouts) not held */
@@ -332,6 +334,15 @@ typedef struct {
      * funding is buried: a closed seat's creation is never live (C11). NULL, or any answer but 1: closed (fail
      * closed: funded, not live). */
     int (*seat_open)(void *ctx, const uint8_t scope[32]);
+    /* Member: 0 while no creation on this funding output ended funded, not live (safety-rule.md C7, "One tree per
+     * funding output, ever": the signing engine's exposure records, gz_sign_output_closed). Asked at an ack, which is
+     * refused, and once the funding is buried: no factory on such an output is ever Live, whichever tree it has.
+     * GZ_FUND_OUTPUT_UNKNOWN: the records were lost, so nobody can say. An ack is refused, and a buried creation is
+     * neither Live nor ended: it stays as it is, followed and never credited, until an answer comes (an honest one
+     * is not ended for a record it did not lose). NULL, or any other answer but 0: closed (fail closed: funded, not
+     * live). */
+#define GZ_FUND_OUTPUT_UNKNOWN 2
+    int (*output_closed)(void *ctx, const gz_outpoint_t *funding);
     /* Optional (NULL: 0): what this side stands to lose in factory `scope` if its tree is void, sat (a member: its
      * channel balances there). Asked once, when the guard finds the funding void, and saved with it. */
     uint64_t (*lost)(void *ctx, const uint8_t scope[32]);
@@ -542,6 +553,7 @@ typedef struct {
     uint8_t scratch[2u * GZ_FUND_MAX_SIGNED + 32u * 1024u]; /* the records of one save */
     uint8_t work[GZ_FUND_MAX_SIGNED];   /* a signed transaction being checked */
     gz_fund_factory_t tmp;              /* a factory being decoded: off the stack (review B, L-8) */
+    uint64_t closed_ack;                /* counted: acks refused for an output funded, not live */
 } gz_fund_t;
 
 gz_status_t gz_fund_init(gz_fund_t *f, const gz_fund_config_t *cfg, const gz_ports_t *ports);

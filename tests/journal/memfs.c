@@ -178,6 +178,11 @@ static int m_open(void *ctx, const char *path, int how)
             add_name(m->vol, path, ino);
         }
     }
+    if (m->fd0_path && strcmp(path, m->fd0_path) == 0 && m->fd_inode[0] < 0) {
+        m->fd_inode[0] = ino;
+        m->fd0_given++;
+        return 0;
+    }
     for (int fd = 3; fd < MEMFS_FDS; fd++)
         if (m->fd_inode[fd] < 0) {
             m->fd_inode[fd] = ino;
@@ -441,6 +446,11 @@ void memfs_settle(memfs_t *m, int mode, uint64_t seed)
     for (int i = 0; i < MEMFS_FDS; i++) m->fd_inode[i] = -1;
     m->crashed = 0;
     m->crash_at = m->fail_at = 0;
+}
+
+int memfs_exists(const memfs_t *m, const char *path)
+{
+    return find(m->vol, path) >= 0;
 }
 
 const uint8_t *memfs_get(const memfs_t *m, const char *path, size_t *len)

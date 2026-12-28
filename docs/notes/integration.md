@@ -404,6 +404,6 @@ screenshot of each stage is kept in the test's folder (`run/ui-run-1/`, never co
   the rule); the fit check says "compared with the host's whole range" but compares the joining fee's current
   1,000, not the range's top 1,500, which the same page shows as "It costs you at most 1,500 sats"; the seat
   line reads "? ready of 3" and "Leaving alone takes at most ? blocks" after the start (G7, low).
-- **G6 (low):** right after "Make the wallet" the backup check can be refused "Too many attempts. Wait and try
+- **G6 (low):** right after "Make the wallet" the backup check can be refused "Too many tries. Wait 1 second and try
   again." (one passphrase check a second counts from the wallet's making), and the fields are emptied; the
   person types them again. The walkthrough does so, at most three times.

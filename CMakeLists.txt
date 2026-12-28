@@ -195,6 +195,9 @@ target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/i
 # The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
 # list, through the program's real path (re-reviews of #137, round 5).
 target_sources(test_node_lobby PRIVATE program/view.c)
+# HH-27: a member is asked for a second tree on a funding output that ended funded, not live (safety-rule.md C7).
+add_test(NAME hostile_reuse_outpoint COMMAND test_node_lobby reuse_outpoint)
+set_tests_properties(hostile_reuse_outpoint PROPERTIES LABELS hostile)
 target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
 target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
@@ -604,7 +607,8 @@ set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/sha256.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/terms.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/crosscheck.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)
@@ -726,6 +730,9 @@ if(Python3_FOUND)
   # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
   # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
   add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
+  # The deep checks' summary fails when any job that was due failed, was cancelled, timed out or did not start, and names
+  # it; a suite not due that night is listed as such: on recorded runs (2026-12-27: 16 red signing shards), nothing built
+  add_test(NAME deep_checks_summary COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_summary.py)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
@@ -759,7 +766,8 @@ if(Python3_FOUND)
   add_test(NAME signing_sections COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signing_sections.py)
   # Every mutation tool's build inputs on this configured build (tools/check-mutant-lists.py --build): each
   # mutant's C file is compiled into a target its tool builds and runs, or into its scratch build; what a tool
-  # links from a build is built by its deep-checks.py preparation; the exit configuration's targets exist
+  # links from a build is built by its deep-checks.py preparation, and every program it runs is one it builds; the
+  # exit configuration's targets exist
   add_test(NAME mutant_inputs COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-mutant-lists.py
            ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
   # That check's own tests, on throwaway trees and builds; nothing built

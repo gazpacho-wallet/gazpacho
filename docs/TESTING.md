@@ -76,6 +76,7 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 |---|---|---|
 | `hostile_never_fund`, `hostile_replace_funding`, `hostile_fund_late` | HH-0: the host never funds, replaces its funding, funds late | yes |
 | `hostile_withhold_tier`, `hostile_withhold_complete` | HH-3: the host withholds the round's results | yes |
+| `hostile_reuse_outpoint` | HH-27: a second tree on a funding output that was buried too late to be live; whole nodes, no program | no |
 | `hostile_crash` (label `slow`) | the host killed at each step of the round | yes |
 | `hostile_reorg_unburied`, `hostile_reorg_buried` | C-8, C-9: the funding reorganised out | yes |
 | `hostile_feemarket` | the regtest fee-market driver (`tests/hostile/feemarket.py`): a schedule of `BLOCKS@RATE` steps in compressed blocks, made with the driver's own regtest wallet; in every step probes under the rate (a 65-vB anchor spend among them) are held out of every block, one above it taken at once, every block full to within 65 vB; a node without compressed blocks is refused | yes |

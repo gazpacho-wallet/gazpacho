@@ -109,7 +109,7 @@ Marks, as in the specifications: **[S]** a primary source checked first-hand; **
 | The signet cap: (i), (ii) or (iii) | **Pending the owner;** until then every signet member stays at or below the cap | this file 0, "Signet cap condition"; `docs/ROADMAP-1.0.md` P-10 |
 | The stand-in tree hold removed (MT-54, at B9-5) and the stand-in payment stop removed (MT-58, at B9d) | Open (P-7) | `docs/MILESTONE-TEMPORARY.md` |
 | The host program routes `close_request` into H-4 (MT-72, S3-4's wiring) | Not started | `docs/SLICE-3-PLAN.md` 7.1 |
-| The payout cross-check G43 (`docs/design-2026-12/DESIGN-2-BUILD.md` 2.4a) | The test oracle is merged (#221, 2026-12-20). The wallet's own cross-check has no code | `docs/ROADMAP-1.0.md` B3 |
+| The payout cross-check G43 (`docs/design-2026-12/DESIGN-2-BUILD.md` 2.4a) | The test oracle is merged (#221, 2026-12-20). The wallet's own cross-check is built for today's terms (rule 180, `core/tree/crosscheck.c`); the solo tree's round waits for solo-6 | `docs/ROADMAP-1.0.md` B3 |
 | SL2-A6: BUG-10; the independent review of the restore rules (row 165, "before Slice 2") | Not tracked by any pull request found | SL2-A6 below |
 | [OPTIONS] The restore gap scan (`spec/exit.md` 3.4; G5) | Proposed here as a gate item (D-planfix-6), for the owner to confirm | `docs/ROADMAP-1.0.md` 3, G5 |
 

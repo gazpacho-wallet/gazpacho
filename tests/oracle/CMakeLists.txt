@@ -73,6 +73,10 @@ target_include_directories(test_oracle_payout PRIVATE ${PROJECT_SOURCE_DIR}/test
 target_compile_options(test_oracle_payout PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME oracle_payout
   COMMAND test_oracle_payout $<TARGET_FILE:oracle_508> ${CMAKE_CURRENT_BINARY_DIR}/oracle_payout_work)
+# G43: #508's payouts for random valid terms against the member's own computation (core/tree/crosscheck.c).
+# Its own work directory: the two may run at once.
+add_test(NAME oracle_member_check
+  COMMAND test_oracle_payout $<TARGET_FILE:oracle_508> ${CMAKE_CURRENT_BINARY_DIR}/oracle_member_check_work random 120 43)
 
 # The vendored files and the units taken from core/superscalar/ against
 # IMPORT.md's SHA-256 sums.

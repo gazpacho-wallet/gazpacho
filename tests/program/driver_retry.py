@@ -9,7 +9,7 @@ unit (no chain, no program):
   - --server URL=OPERATOR: accepted and refused lists; which servers a program and
     the ledger are given when some do not answer (two configured: both, as
     before; more: those that answer, two operators with a public one);
-  - a program whose start is refused ("cannot check the chain server", the
+  - a program whose start is refused ("no chain source could be checked", the
     program's own rule, unchanged) is started again with a growing pause; any
     other exit is not retried;
   - the lobby open answered 409 coins_unknown is sent again once the wallet
@@ -19,7 +19,8 @@ unit (no chain, no program):
 regtest (exits 77 without bitcoind): S1 at host + 3 through three faults:
   - both servers' look-alikes: alpha drops every connection just after the
     driver saw both answer and before the host's own check (a server that
-    disappears mid-begin): the host's start is refused, started again;
+    disappears mid-begin): the host starts waiting, with no tip on beta's word
+    alone (local-api.md 20.3.1), and opens no lobby until both gave a tip;
   - every server drops connections for 100 s just after the host started: its
     wallet cannot list its coin, the lobby open answers coins_unknown, and is
     sent again until it opens;
@@ -230,8 +231,8 @@ count = os.path.join(os.path.dirname(os.path.abspath(__file__)), "starts")
 n = len(open(count).read().splitlines()) + 1 if os.path.exists(count) else 1
 open(count, "a").write("start\n")
 if n <= int(os.environ.get("REFUSE", "0")):
-    sys.stderr.write(os.environ.get("REFUSE_LINE", "gazpacho: cannot check the chain server http://127.0.0.1:1: "
-                                    "unreachable") + "\n")
+    sys.stderr.write(os.environ.get("REFUSE_LINE", "gazpacho: no chain source could be checked: none "
+                                    "answered with its block 0 (and a key confirmed)") + "\n")
     sys.exit(5)
 if os.environ.get("OTHER"):
     sys.stderr.write("gazpacho: the chain server http://127.0.0.1:1 is on mainnet, not signet: refused\n")
@@ -269,7 +270,7 @@ def start_checks(d, work):
         with open(os.path.join(work, "starts")) as f:
             starts = len(f.read().splitlines())
         check(ready and starts == 3 and len(refusals) == 2 and [r["try"] for r in refusals] == [1, 2]
-              and all("cannot check the chain server" in r["why"] for r in refusals)
+              and all("no chain source could be checked" in r["why"] for r in refusals)
               and rec.points == ["program-start-host"] * 3 and chain.ups == 3 and w.procs == [p],
               "a refused program start: started again twice, each after the servers were asked again; the third "
               "start runs, and only it is kept (%d starts, refusals %s)" % (starts, [r["try"] for r in refusals]))
@@ -598,11 +599,21 @@ def regtest(exe, work, gzc, bindir):
     refusals = x.get("start_refusals", [])
     host = [e for e in refusals if e["who"] == "host"]
     m2 = [e for e in refusals if e["who"] == "m2"]
-    check(len(host) >= 1 and all("cannot check the chain server" in e["why"] for e in host),
-          "alpha gone between the driver's check and the host's own: the host's start refused %d time(s), started "
-          "again (%s)" % (len(host), [e["why"][:60] for e in host]))
+    try:
+        with open(os.path.join(out, "PRIVATE", "logs", "host-1.log")) as f:
+            hl = f.read().splitlines()
+    except OSError:
+        hl = []
+
+    def first(what):
+        return next((i for i, ln in enumerate(hl) if what in ln), None)
+    waiting, tip, opened = first("chain-waiting why=no-quorum"), first("chain-tip height="), first("slot-opened ")
+    check(not host and None not in (waiting, tip, opened) and waiting < tip < opened,
+          "alpha gone between the driver's check and the host's own: the host starts waiting, believes no tip on "
+          "beta's word alone, and opens its lobby only after both gave the tip (lines %s; refusals %s)"
+          % ((waiting, tip, opened), [e["why"][:60] for e in host]))
     check(len(m2) >= 1 and all("cannot read the chain tip: servers-disagree" in e["why"] for e in m2)
-          and len(host) + len(m2) == len(refusals),
+          and len(m2) == len(refusals),
           "alpha's tip 4 blocks behind as m2 starts (F8, signet run 3): m2's start refused %d time(s) for "
           "servers-disagree, started again, and the run goes on (%s)" % (len(m2), [e["why"][:60] for e in m2]))
     check(x.get("open_refusals", 0) >= 1,

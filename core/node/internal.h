@@ -1221,6 +1221,8 @@ struct gz_node {
     uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
     int fd_void_scan;               /* after a start: VOID factories' exit engines still to be checked (fd_void_rescan) */
     int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
+    size_t fd_twice_next;           /* a start: the next exposure entry fd_live_twice looks at; the last, all looked at */
+    int fd_lost_said;               /* a start: the line of records lost is said */
     size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
     uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
     size_t fd_att_n;

@@ -758,7 +758,9 @@ static gz_sign_exposed_t *exposed_of(gz_sign_t *e, const uint8_t id[32])
 
 /* A creation that is Dead (C4(d): an input of its funding transaction was spent elsewhere and buried, so
  * its funding output can never exist) is no longer consulted: its record leaves the C7 set, which makes
- * room for the next (review B, B8). The journal keeps the record. */
+ * room for the next (review B, B8). The journal keeps the record. Dead is the only end that drops one: a
+ * creation funded, not live has its output on the chain, with this member's partial signatures out for its
+ * tree, so its record stays for ever (safety-rule.md C7). */
 static void drop_exposure(gz_sign_t *e, const uint8_t id[32])
 {
     gz_sign_exposed_t *x = exposed_of(e, id);
@@ -867,7 +869,7 @@ static void def_from_proposal(gz_sign_def_t *d, const gz_tree_proposal_t *p)
 /* C7: remember an exposure record (outpoint, tree digest) and the round that
  * made it, one entry per round (P4.3 item 6: two attempts of one tree on one
  * outpoint each keep their state); removed only when its round is resolved
- * Dead. 0 if there is no room: never dropped silently, the engine then
+ * Dead, never when it is funded, not live. 0 if there is no room: never dropped silently, the engine then
  * refuses every new round (review A, F2). */
 static int add_exposure(gz_sign_t *e, const uint8_t txid[32], uint32_t vout, const uint8_t digest[32], const uint8_t round_id[32],
                         const uint8_t (*fin)[36], uint8_t n_fin, uint8_t purpose)
@@ -991,12 +993,50 @@ static int settled_for_good(uint8_t st)
     return st == GZ_SIGN_ROUND_FREE || st == GZ_SIGN_ROUND_DEAD;   /* RULE:H11_SETTLED_ABANDONED */
 }
 
-/* A state whose funding can be, or is, buried: acked and not yet live (Complete, also given up by the host),
- * Abandoned (C11 revives a late burial), Live; or, with partial signatures out, Unfinished or running. */
-static int may_be_funded(uint8_t st)
+/* A state whose factory can be, or is, live: acked and not yet live (Complete, also given up by the host),
+ * Abandoned (C11 revives a late burial), Live; or, with partial signatures out, Unfinished or running. Funded,
+ * not live is none of them: it never becomes live, and its input is spent, so asking a next attempt to spend it
+ * would refuse the lobby for ever (its output and its transaction stay refused: closed_outpoint, H11_SAME_TX_EXPOSED). */
+static int may_go_live(uint8_t st)
 {
     return st == GZ_SIGN_ROUND_COMPLETE || st == GZ_SIGN_ROUND_ABANDONED || st == GZ_SIGN_ROUND_LIVE ||   /* RULE:H11_SHARED_STATES */
-           st == GZ_SIGN_ROUND_NOT_LIVE || st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ACTIVE;
+           st == GZ_SIGN_ROUND_UNFINISHED || st == GZ_SIGN_ROUND_ACTIVE;                                /* RULE:H11_NOT_LIVE_PASSED */
+}
+
+/* The state of exposure entry i's round: the held round's, else the entry's own. */
+static uint8_t entry_state(const gz_sign_t *e, size_t i)
+{
+    if (e->exposed[i].state != GZ_SIGN_ROUND_FREE) return e->exposed[i].state;
+    for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++)
+        if (e->rounds[k].state != GZ_SIGN_ROUND_FREE && same(e->rounds[k].id, e->exposed[i].round_id, 32)) return e->rounds[k].state;
+    return GZ_SIGN_ROUND_FREE;
+}
+
+/* C7, "one tree per funding output, ever" (safety-rule.md): CLOSED if a creation on output txid:vout ended funded, not
+ * live. The output is on the chain and is no factory of this member's: nothing on it is signed again, or ever Live.
+ * With records lost at the start none may say so of any output: UNKNOWN, never open. */
+int gz_sign_output_closed(const gz_sign_t *e, const uint8_t txid[32], uint32_t vout)
+{
+    if (!e || !txid) return GZ_SIGN_OUTPUT_CLOSED;
+    for (size_t i = 0; i < e->n_exposures; i++)
+        if (e->exposed[i].purpose != GZ_SIGN_PURPOSE_CLOSE && same(e->exposures[i].funding.txid, txid, 32) &&
+            e->exposures[i].funding.vout == vout && entry_state(e, i) == GZ_SIGN_ROUND_NOT_LIVE) return GZ_SIGN_OUTPUT_CLOSED;   /* RULE:C7_NOT_LIVE_CLOSED */
+    if (e->exposures_lost) return GZ_SIGN_OUTPUT_UNKNOWN;                                   /* RULE:C7_LOST_UNKNOWN */
+    return GZ_SIGN_OUTPUT_OPEN;
+}
+
+/* C7 for creation round r: 1 if it may not be signed for its funding outpoint, an exposure record being there for
+ * another tree, or for any tree once that creation ended funded, not live. Asked at the proposal, again before the
+ * partial signatures, and again before the ack. Records lost are not its question: exposure_room refuses a round
+ * then (reason 9), and the ack asks for them itself. */
+static int closed_outpoint(const gz_sign_t *e, const gz_sign_round_t *r)
+{
+    for (size_t i = 0; i < e->n_exposures; i++) {
+        if (e->exposed[i].purpose == GZ_SIGN_PURPOSE_CLOSE || !same(e->exposures[i].funding.txid, r->def.funding_txid, 32) ||
+            e->exposures[i].funding.vout != r->def.funding_vout) continue;
+        if (!same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) return 1;                   /* RULE:C7_OTHER_TREE */
+    }
+    return gz_sign_output_closed(e, r->def.funding_txid, r->def.funding_vout) == GZ_SIGN_OUTPUT_CLOSED;
 }
 
 /* H11 (safety-rule.md), checked by the member, not taken on trust, at the proposal and again before its
@@ -1008,7 +1048,7 @@ static int may_be_funded(uint8_t st)
  *    while the funding engine follows a factory's later records by txid alone. A held Aborted round (no
  *    partial signature out) counts too, which fails closed: its outpoint may be reused (C7), its transaction
  *    for another output may not.
- *  - Beside an attempt on another outpoint whose funding can still be, or is, buried (may_be_funded: acked,
+ *  - Beside an attempt on another outpoint whose funding can still be, or is, buried (may_go_live: acked,
  *    Abandoned, Live, or with partial signatures out), held in memory or not (review B of #122, M2), r's
  *    funding spends an input of that one's funding, so that at most one of the two can ever be funded (C10).
  *    Abandoned and Live count (re-reviews of #137, round 3, review D's H-1): every attempt of a lobby has the
@@ -1044,7 +1084,7 @@ static int h11_refuses(gz_sign_t *e, const gz_sign_round_t *r)
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout) continue;
         if (same(e->exposures[i].funding.txid, r->def.funding_txid, 32)) return 1;                  /* RULE:H11_SAME_TX_EXPOSED */
         if (x->archived) continue;                                                                  /* RULE:H11_ARCHIVED_EXPOSED */
-        if (!may_be_funded(st)) continue;
+        if (!may_go_live(st)) continue;
         if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;                    /* RULE:H11_EXPOSED */
     }
     return 0;
@@ -1064,8 +1104,8 @@ static int archived_id(const gz_sign_t *e, const uint8_t id[32])
  * 12), held or with an exposure entry. Abandoned implies partial signatures out: an
  * attempt Aborted before them is never Abandoned. A Dead attempt has no entry (C4(d) drops it) and does not count;
  * an entry of no known lobby counts for every lobby (fail closed). One archived when its lobby was dropped under
- * the watch budget (gz_sign_archive_scope; #141, round 3) is kept, not consulted. Funded-but-not-live is not kept
- * yet. */
+ * the watch budget (gz_sign_archive_scope; #141, round 3) is kept, not consulted. One funded, not live has its
+ * entry (C7) and does not count: it is ended for good, and nothing can revive it. */
 static int lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32], const gz_sign_round_t *skip)
 {
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
@@ -1225,11 +1265,8 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
         for (size_t i = 0; i < nu; i++)
             if (same(e->unresolved[i].txid, r->def.funding_txid, 32) && e->unresolved[i].vout == r->def.funding_vout)
                 return GZ_SIGN_WHY_BUSY;                                                    /* RULE:C10_UNRESOLVED */
-        /* C7: on an outpoint with an exposure record, only the same tree. */
-        for (size_t i = 0; i < e->n_exposures; i++)
-            if (e->exposed[i].purpose != GZ_SIGN_PURPOSE_CLOSE &&
-                same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout &&
-                !same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) return GZ_SIGN_WHY_OTHER_TREE;   /* RULE:C7_OTHER_TREE */
+        /* C7: on an outpoint with an exposure record, only the same tree, and none once it is funded, not live. */
+        if (closed_outpoint(e, r)) return GZ_SIGN_WHY_OTHER_TREE;                            /* RULE:C7_AT_PROPOSAL */
         /* C7 for the rounds still in their nonce step (audit e2e, H1): a round of ours on this outpoint
          * with another tree, which this proposal does not supersede, refuses it. Otherwise a host could
          * hold two proposals of one attempt, with end heights a block apart, in flight at once, and
@@ -1933,16 +1970,14 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     GP(GZ_RULE_SAFETY_GP_EXPOSURE_ROOM);
     if (!exposure_room(e, r)) { member_fail(e, r, GZ_SIGN_WHY_CAPACITY, em); return; }
     /* signing-round.md 6 step 5: the safe-to-sign checks again before the partial signatures. C7: no
-     * exposure recorded on this outpoint, since the proposal came, for another tree (audit e2e, H1). The
+     * exposure recorded on this outpoint, since the proposal came, for another tree (audit e2e, H1), and
+     * none there that ended funded, not live since. The
      * exposures are the journal's (read back at every start), and this round's own record is saved in
      * the batch that releases its partial signatures. */
     GP(GZ_RULE_SAFETY_GP_C7_OTHER_TREE);
-    for (size_t i = 0; r->def.purpose == GZ_SIGN_PURPOSE_CREATION && i < e->n_exposures; i++)
-        if (e->exposed[i].purpose != GZ_SIGN_PURPOSE_CLOSE &&
-            same(e->exposures[i].funding.txid, r->def.funding_txid, 32) && e->exposures[i].funding.vout == r->def.funding_vout &&
-            !same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) {
-            member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;                                 /* RULE:C7_AT_SIGNING */
-        }
+    if (r->def.purpose == GZ_SIGN_PURPOSE_CREATION && closed_outpoint(e, r)) {
+        member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;                                     /* RULE:C7_AT_SIGNING */
+    }
     /* A close: the member's checks C40 again, before its exposure record and partial signature
      * (close.md 5, 6.4 step 4). A refusal aborts with the checks' reason; nothing is released. */
     GP(GZ_RULE_SAFETY_GP_CLOSE_CHECKS);
@@ -2140,6 +2175,11 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
         if (r->tier_state[t] != GZ_SIGN_TIER_DONE) return;
     if (r->state != GZ_SIGN_ROUND_ACTIVE || r->ack_refused || len > sizeof r->complete_msg ||
         !signed_by(e, m, r->def.participants[0].contribution_key)) return;
+    /* C7 again before the ack (safety-rule.md C7): the partial signatures of a second tree may have left under a
+     * version that did not refuse it. Never acked, so an honest host never funds it (H1). With records lost at the
+     * start the answer is not known: no ack either. */
+    if (closed_outpoint(e, r)) { member_refuse_ack(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return; }     /* RULE:C7_AT_ACK */
+    if (e->exposures_lost) { member_refuse_ack(e, r, GZ_SIGN_WHY_CAPACITY, em); return; }          /* RULE:C7_LOST_AT_ACK */
     /* The signing-time check again, at the tip the ack will be judged from (gz_tree_may_ack). Not yet (the
      * hook has nothing to judge from, such as no tip after a start): nothing changes, and the host's
      * round_complete comes again (review B of PR 52, L4). */
@@ -3296,7 +3336,8 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         if (!r && !e->cfg.host && (x = evicted(e, g[0].v)) != NULL) {     /* resolved after it left memory (F3) */
             outcome = g[1].v[0];
             if (outcome == GZ_SIGN_END_LIVE) x->state = GZ_SIGN_ROUND_LIVE;
-            else if (outcome == GZ_SIGN_END_DEAD || outcome == GZ_SIGN_END_NOT_LIVE) drop_exposure(e, g[0].v);   /* C4(d), section 2 */
+            else if (outcome == GZ_SIGN_END_DEAD) drop_exposure(e, g[0].v);   /* C4(d): the only end that drops one */
+            else if (outcome == GZ_SIGN_END_NOT_LIVE) x->state = GZ_SIGN_ROUND_NOT_LIVE;           /* RULE:REPLAY_NOT_LIVE_KEPT */
             else if (outcome == GZ_SIGN_END_ABANDONED) x->state = GZ_SIGN_ROUND_ABANDONED;
             else return 0;
             return 1;
@@ -3321,7 +3362,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         case GZ_SIGN_END_ABANDONED: r->state = GZ_SIGN_ROUND_ABANDONED; return 1;
         case GZ_SIGN_END_DEAD: r->state = GZ_SIGN_ROUND_DEAD; drop_exposure(e, r->id); return 1;
         case GZ_SIGN_END_LIVE: r->state = GZ_SIGN_ROUND_LIVE; return 1;
-        case GZ_SIGN_END_NOT_LIVE: r->state = GZ_SIGN_ROUND_NOT_LIVE; drop_exposure(e, r->id); return 1;
+        case GZ_SIGN_END_NOT_LIVE: r->state = GZ_SIGN_ROUND_NOT_LIVE; return 1;   /* RULE:REPLAY_NOT_LIVE_HELD: its record stays (C7) */
         default: return 0;
         }
     }
@@ -3874,8 +3915,8 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     state = outcome == GZ_SIGN_END_LIVE ? GZ_SIGN_ROUND_LIVE : outcome == GZ_SIGN_END_DEAD ? GZ_SIGN_ROUND_DEAD
           : outcome == GZ_SIGN_END_NOT_LIVE ? GZ_SIGN_ROUND_NOT_LIVE : GZ_SIGN_ROUND_ABANDONED;
     if (r) r->state = state; else x->state = state;
-    if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);            /* RULE:DEAD_LEAVES_C7 */
-    if (state == GZ_SIGN_ROUND_NOT_LIVE) drop_exposure(e, round_id);        /* RULE:NOT_LIVE_LEAVES_C7 (counted as Dead) */
+    /* Dead alone: the output of a creation funded, not live exists, and its record stays for ever (C7). */
+    if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);            /* RULE:DEAD_LEAVES_C7 RULE:DEAD_LEAVES_C7_ALONE */
     return GZ_OK;
 }
 
