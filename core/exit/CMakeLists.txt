@@ -140,6 +140,19 @@ target_link_libraries(test_exit_hostrec PRIVATE gazpacho_exit gazpacho_channel g
 add_test(NAME exit_hostrec COMMAND test_exit_hostrec)
 add_test(NAME hostile_host_recovery COMMAND test_exit_hostrec hostile)
 set_tests_properties(hostile_host_recovery PROPERTIES LABELS hostile)
+# The same on a real regtest node (GZ_BITCOIN_BIN: the folder holding bitcoind; skipped without it): every member gone,
+# every round of the host a fresh process, a reorganisation, the payouts refused at E, every satoshi from the blocks.
+add_executable(hostrec_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/hostrec_regtest.c)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(hostrec_regtest PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import
+                      gazpacho_signer_exit_test_keys)
+target_compile_options(hostrec_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_hostrec_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/hostrec_regtest.py $<TARGET_FILE:hostrec_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostrec_regtest_work)
+  set_tests_properties(exit_hostrec_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+endif()
 
 # RD2-4 on regtest (piece H2; the driver is in tests/regtest/force_regtest.c).
 # The T1-4 D2 tree, member 1's host commitment and the host's spare sweep,
