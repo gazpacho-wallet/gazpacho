@@ -245,7 +245,8 @@ int gzp_chain_open(gzp_chain_t *c, const char *const *urls, const char *const *o
  * `network` and mainnet is refused for every kind. An Electrum server over TLS is used only with a confirmed key
  * (pin=, D-chainwire-7): without one it is refused, its key named for the person to check. A source that cannot
  * be reached or shows a key not confirmed does not stop the start while another one answers: the program starts
- * "waiting" (rev415a M3); a source on another network does. Starts the sources' monitor (csrc.h). */
+ * "waiting" (rev415a M3); a source on another network does, and so do sources that answer and contradict each other
+ * at the first tip read ("cannot read the chain tip: servers-disagree"). Starts the sources' monitor (csrc.h). */
 int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, gz_network network, uint32_t poll_ms,
                            const gzp_chain_limits_t *lim, const gzp_chain_opts_t *opts);
 
@@ -335,6 +336,9 @@ int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len);
  * none), and how many servers answered. `ctx` is the gzp_chain_t, as the wallet
  * port's hook (wport.h, mempool_min) takes it. Loop thread only. */
 int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb);
+/* 1 once a tip has been told to the node, 0 before (a start "waiting" for a source, above). `ctx` is the gzp_chain_t,
+ * as the wallet port's hook (wport.h, tip_known) takes it. Loop thread only. */
+int gzp_chain_tip_known(void *ctx);
 
 /* A restart from storage: the worker forgets the old incarnation (its
  * watches, requests and events), and so does the backlog. */
