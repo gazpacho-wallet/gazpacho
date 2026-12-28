@@ -21,6 +21,7 @@
 #include "gzp.h"
 #include "pchain.h"
 #include "spendver.h"
+#include "wport.h"
 
 #ifdef GZP_HAVE_CURL
 struct gzp_chain_net {
@@ -105,7 +106,7 @@ int gzp_chain_timeout(const gzp_chain_t *c, uint64_t now)
 {
     (void)now;
     if (c->active && c->n_backlog) return GZP_CHAIN_RETRY_MS;
-    return c->active && gzp_csrc_swap_waiting(c) ? GZP_CHAIN_SWAP_TURN_MS : -1;
+    return c->active && (gzp_csrc_swap_waiting(c) || gzp_csrc_mempool_waiting(c)) ? GZP_CHAIN_SWAP_TURN_MS : -1;
 }
 
 static void req_free(gzp_chain_req_t *r)
@@ -188,7 +189,10 @@ static void taken(gzp_chain_t *c, gzp_chain_req_t *r)
 int gzp_chain_retry(gzp_chain_t *c)
 {
     size_t done = 0;
+    uint64_t mm = 0;
+    int answered = 0;
     if (!c->active) return 0;
+    if (gzp_csrc_mempool_take(c, &answered, &mm) && c->mempool_answer) c->mempool_answer(c->mempool_ctx, answered, mm);
     /* a swap of sources whose new sources have synced to the tip told: made now if nothing waits on the old
      * worker (csrc.h; D-chainwire-6) */
     gzp_csrc_turn(c);
@@ -1455,20 +1459,9 @@ int gzp_chain_tip_known(void *ctx)
 int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb)
 {
     gzp_chain_t *c = ctx;
-    int answered = 0;
     *sat_per_kvb = 0;
     if (!c || !c->active) return 0;
-    /* the loop's own client, each server on its own: the higher answer counts */
-    for (size_t i = 0; i < c->lookup.n_servers; i++) {
-        uint64_t m = 0;
-        gz_chain_result r = gz_chain_mempool_min(&c->lookup.servers[i], &m);
-        gzp_log("chain-mempool-min server=%zu result=%s sat_per_kvb=%llu", i, gz_chain_result_name(r),
-                (unsigned long long)m);
-        if (r != GZ_CHAIN_OK) continue;
-        answered++;
-        if (m > *sat_per_kvb) *sat_per_kvb = m;
-    }
-    return answered;
+    return gzp_csrc_mempool_ask(c) == 0 ? GZP_WPORT_LATER : 0;
 }
 
 void gzp_chain_restart(gzp_chain_t *c)

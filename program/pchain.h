@@ -50,7 +50,8 @@
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
-/* How soon the loop turns again while a swap of sources is ready and waits for the old worker to be idle. */
+/* How soon the loop turns again while a swap of sources is ready and waits for the old worker to be idle, or while the
+ * servers' minimum fee is awaited. */
 #define GZP_CHAIN_SWAP_TURN_MS 200
 
 /* Headers fetched down in one watcher pass to link older confirmations (gz_chainw_config.link_step). */
@@ -200,6 +201,9 @@ typedef struct {
      * on the loop's thread; NULL: dropped. */
     void (*coin_answer)(void *ctx, const gz_chainw_event *ev);
     void *coin_ctx;
+    /* The answer to gzp_chain_mempool_min: called from gzp_chain_retry on the loop's thread; NULL: dropped. */
+    void (*mempool_answer)(void *ctx, int answered, uint64_t sat_per_kvb);
+    void *mempool_ctx;
 } gzp_chain_t;
 
 /* What a source of this kind may be believed for alone, the other operators absent (gz_multi_config.alone): the
@@ -328,10 +332,13 @@ int gzp_chain_coin(gzp_chain_t *c, uint64_t id, const uint8_t txid[32], uint32_t
  * (--check-chain). Through the lookup client, so it may run while the worker
  * runs; call it from the loop's thread only. */
 int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len);
-/* The servers' current minimum fee (gz_chain_mempool_min; Slice 1.5 P9), each
- * asked on the loop's own client: *sat_per_kvb the higher of the answers (0:
- * none), and how many servers answered. `ctx` is the gzp_chain_t, as the wallet
- * port's hook (wport.h, mempool_min) takes it. Loop thread only. */
+/* Asks for the servers' current minimum fee (gz_chain_mempool_min; Slice 1.5
+ * P9). Never waits: the sources' monitor asks each server (csrc.h), and the
+ * answer comes at a later turn of the loop (gzp_chain_retry) through
+ * c->mempool_answer, with how many servers answered and the higher answer.
+ * GZP_WPORT_LATER, or 0 when nobody will answer (no chain, no monitor):
+ * *sat_per_kvb is 0. `ctx` is the gzp_chain_t, as the wallet port's hook
+ * (wport.h, mempool_min) takes it. Loop thread only. */
 int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb);
 /* 1 once a tip has been told to the node, 0 before (a start "waiting" for a source, above). `ctx` is the gzp_chain_t,
  * as the wallet port's hook (wport.h, tip_known) takes it. Loop thread only. */

@@ -615,7 +615,7 @@ int gz_chainw_take(gz_chainw *w, gz_chainw_event *out) {
     w->ev_head = (w->ev_head + 1) % w->cfg.max_results;
     w->ev_count--;
     if (w->ev_count == 0) wake_clear(w);
-    pthread_cond_signal(&w->room);
+    pthread_cond_broadcast(&w->room); /* every producer that waits looks again: the one woken may have nothing left to add */
     got = 1;
   }
   pthread_mutex_unlock(&w->mu);

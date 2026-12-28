@@ -59,8 +59,8 @@ w-witness-form ## watch.c ## if (raw[4] == 0x00 && raw[5] == 0x01) off = 6; ## ;
 c-generation-stamp ## chainw.c ## slot->generation = w->generation; ## slot->generation = 0;
 c-coalesce ## chainw.c ## *last = *ev;\n      last->generation = w->generation;\n    } else { ## last->generation = w->generation;\n    } else {
 c-wake-set ## chainw.c ## if (w->ev_count == 0) wake_set(w); ## ;
-c-wake-clear ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_signal(&w->room); ## pthread_cond_signal(&w->room);
-c-room-signal ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_signal(&w->room); ## if (w->ev_count == 0) wake_clear(w);
+c-wake-clear ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_broadcast(&w->room); ## pthread_cond_broadcast(&w->room);
+c-room-signal ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_broadcast(&w->room); ## if (w->ev_count == 0) wake_clear(w);
 c-busy ## chainw.c ## if (w->req_count == w->cfg.max_requests) return GZ_CHAINW_BUSY; ## if (w->req_count == w->cfg.max_requests) return GZ_CHAINW_OK;
 c-watch-limit ## chainw.c ## if (!known && w->set_count == w->cfg.max_watches) { ## if (!known && w->set_count > w->cfg.max_watches) {
 c-unwatch-count ## chainw.c ## if (rc == GZ_CHAINW_OK) *m = w->set[--w->set_count]; ## ;
