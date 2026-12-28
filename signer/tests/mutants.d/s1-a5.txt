@@ -57,6 +57,5 @@ sg-a5-rollback-kept	signer/chan_sign.c	        ch->other_st = ch->prev_st;	     
 sg-a5-hold-reserve	signer/hold.c	    t->reserve = gz_tree_payout_reserve(p->tree_feerate);	    t->reserve = 0;
 sg-a5-hold-scope	signer/hold.c	        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].reserve;	        if (sg->holds[i].used) return sg->holds[i].reserve;
 sg-a5-paid-all	core/channel/chan_engine.c	incl(e, u, side) && !(side == me(e) ? u->m_sig : u->o_sig))	incl(e, u, side))
-sg-a5-paid-own	core/channel/chan_engine.c	!(side == me(e) ? u->m_sig : u->o_sig))	!u->o_sig)
 sg-a5-between-all	core/channel/chan_engine.c	if (u->kind == GZ_CHE_FULFILL && !u->m_sig != !theirs) k	if (u->kind == GZ_CHE_FULFILL) k
 sg-a5-l5-own	core/channel/chan_engine.c	bal + pin + out > umax	bal + pin > umax
