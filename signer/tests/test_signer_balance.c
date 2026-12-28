@@ -8,11 +8,14 @@
  *
  * With "race FROM TO": two honest programs at and around the cap, those
  * seeds, random timing: no refusal at the cap may fail the channel (H-1 of
- * the first review). With "kill host" or "kill member" (and N: every Nth): that side alone, killed at each action
- * of the run in turn (slow). With "hostile": HH-28 alone (THREAT-MODEL-2
- * 5.2), a wallet program that reports a wrong balance, replays an old state
- * or asks out of order. Built again as test_signer_balance_off37 with the rule off
- * (gazpacho/channel_rules.h), where it asserts the loss the rule prevents. */
+ * the first review). With "kill host" or "kill member", and N for every Nth
+ * action only: that side alone, killed at each action of the run in turn
+ * (slow). With "hostile": HH-28 alone (THREAT-MODEL-2 5.2), a wallet program
+ * that reports a wrong balance, replays an old state or asks out of order.
+ * With "rest": what neither of the last two runs (memcheck's,
+ * tools/ci-valgrind.py). Built again as test_signer_balance_off37 with the
+ * rule off (gazpacho/channel_rules.h), where it asserts the loss the rule
+ * prevents. */
 #include "internal.h"
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_rules.h"
@@ -1397,6 +1400,12 @@ static int history(uint64_t seed, int asks, uint32_t min, uint32_t cut, race_t *
         t->at_cap += most(chan(&S.w.member)) == MAX10;
     }
     S.host.crash_at = S.member.crash_at = -1;
+    /* the last step's reconnection can itself be cut by a crash: that side starts again before both settle */
+    for (i = 0; i < 2 && !bad; i++)
+        if (nd[i]->crashed) {
+            t->restarts++;
+            bad |= !sim_restart(&S, nd[i]);
+        }
     if (!bad) {
         r = sim_reconnect(&S);
         if (r == 0) r = sim_sync(&S);
@@ -1459,7 +1468,7 @@ static void rule_off(void)
 
 int main(int argc, char **argv)
 {
-    int hostile = argc > 1 && strcmp(argv[1], "hostile") == 0;
+    int hostile = argc > 1 && strcmp(argv[1], "hostile") == 0, rest = argc > 1 && strcmp(argv[1], "rest") == 0;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     if (argc > 2 && strcmp(argv[1], "kill") == 0) {
         long every = argc > 3 ? strtol(argv[3], NULL, 10) : 1;   /* memcheck's short run: at every so many actions */
@@ -1469,11 +1478,13 @@ int main(int argc, char **argv)
         race(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10), argc > 4 ? atoi(argv[4]) : 1,
              argc > 5 ? (uint32_t)atoi(argv[5]) : (uint32_t)gz_ch_htlc_min(GZ_CH_PROTECT_RATE), argc > 6 ? (uint32_t)atoi(argv[6]) : 1);
     } else if (GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE)) {
-        wrong_balance();
-        replay();
-        same_life();
-        order();
-        hacked_engine();
+        if (!rest) {
+            wrong_balance();
+            replay();
+            same_life();
+            order();
+            hacked_engine();
+        }
         if (!hostile) {
             payments();
             opening();
@@ -1486,8 +1497,8 @@ int main(int argc, char **argv)
             twins();
             cap_races();
             limit_refuses();
-            kill_often();
         }
+        if (!hostile && !rest) kill_often();
     } else {
         rule_off();
     }

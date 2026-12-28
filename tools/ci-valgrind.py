@@ -97,9 +97,10 @@ ARGS = [
 ] + [
     "fuzz_tree_agree=40",
     "test_payment_slots_1000=long 200",
-    # the member's balance in the signer (signer-process.md P-5): a kill at every tenth action, four histories at the cap
+    # the member's balance in the signer (signer-process.md P-5): a kill at every tenth action, four histories at the cap,
+    # and in the whole test what hostile_signer_balance and the kills do not run
     "signer_balance_kill_host=kill host 10", "signer_balance_kill_member=kill member 10",
-    "signer_balance_race=race 0 4",
+    "signer_balance_race=race 0 4", "test_signer_balance=rest",
 ]
 
 
