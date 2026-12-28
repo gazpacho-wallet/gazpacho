@@ -1637,6 +1637,19 @@ static void one_tree_per_outpoint(void)
         memset(&sn, 0, sizeof sn);
         memset(&kp, 0, sizeof kp);
     }
+    /* On its own, whatever the program tells it: the signer is never told how a round ended (dead, abandoned, or
+     * funded and not live), so no such word frees its record. The slot dropped and added again, as a program does
+     * once the lobby is over for it: attempt 2 on that output is still refused, attempt 1 is not another tree. */
+    gz_sg_slot_drop(M[0].sg, TA.od);
+    CHECK(sg_find(M[0].sg, TA.od) == NULL && st_of(&M[0]).recs == 1);
+    party_slot(&M[0], TA.od, M[0].slot.key_index);
+    CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);               /* Kills sg-record-goes-with-slot */
+    {
+        gz_sg_round_in_t ia = rin(&TA, &PA, DA, TIP);
+        CHECK(open_on(&M[0], &ia, &h) == GZ_SG_OK);   /* the refusal above is the outpoint's, nothing else's */
+        gz_sg_round_close(M[0].sg, h);
+    }
     prop_free(&PB);
 }
 
