@@ -296,11 +296,12 @@ gz_xe_plan_err_t gz_xe_plan_member(const gz_xe_tree_in_t *in, uint32_t member, c
     if (leaf >= t->n_nodes) return GZ_XE_PLAN_BAD_TREE;
     const gz_tree_node_t *L = &t->node[leaf];
     if (in->solo) {                                /* its channel an output of its last tree transaction (3.1a) */
-        uint8_t ctxid[32];
-        uint32_t cv;
+        uint32_t cv = t->chan_vout[member];        /* as gz_tree_solo_channel; read here, the exit core calls no more of the tree */
         if (!in->d2) return GZ_XE_PLAN_ARGUMENT;
-        if (!gz_tree_solo_channel(t, member, ctxid, &cv, &chan) || memcmp(ctxid, L->txid, 32) != 0 || cv > 254u)
+        if (t->leaf_form != GZ_TREE_LEAF_FORM_SOLO || cv >= L->n_out || cv > 254u || L->out_kind[cv] != GZ_OUT_CHANNEL
+            || member - L->first >= L->count)
             return GZ_XE_PLAN_NOT_OURS;
+        chan = L->out_amount[cv];
         out->solo = 1;
         out->chan_vout = (uint8_t)cv;
     } else if (L->kind != GZ_NODE_LEAF_STATE || L->count != 1 || L->first != member) return GZ_XE_PLAN_NOT_OURS;

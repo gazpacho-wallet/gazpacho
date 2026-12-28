@@ -72,3 +72,6 @@ xsw-watch-anchors ## exit_engine.c ## if (x->plan.solo) {                       
 # survivor: xsw-backoff equivalent today: the wait and the bid at once are read by the leaf-pair walk alone, and a decision in the same block pushes nothing (SOLO_ONCE_A_BLOCK, xsw-twice-a-block); the return keeps the two walks apart.
 # survivor: xsw-dust unreachable: every child is at most 25% of an output of at least 100,000 sat (exit_solo.c), so 330 is never met; kept as the last guard before a signature.
 # survivor: xsw-load-tries equivalent: only Off counts tries, to 1, and payout_hold's H sets the count to 1 in the same batch (gz_xso_hold_decode).
+xsw-make-form ## exit_engine.c ## if (t->leaf_form != GZ_TREE_LEAF_FORM_SOLO || cv >= L->n_out ## if (cv >= L->n_out
+xsw-make-kind ## exit_engine.c ## || cv > 254u || L->out_kind[cv] != GZ_OUT_CHANNEL ## || cv > 254u
+xsw-make-range ## exit_engine.c ##  || cv > 254u || L->out_kind[cv] != GZ_OUT_CHANNEL\n            || member - L->first >= L->count) ##  || cv > 254u || L->out_kind[cv] != GZ_OUT_CHANNEL)

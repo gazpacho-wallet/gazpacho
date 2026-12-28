@@ -56,6 +56,20 @@ static void test_switch(void)
     CHECK(gz_xe_plan_member(&in, 0, MEM[0], &p2) == GZ_XE_PLAN_ARGUMENT);
     in = tree_in();
     CHECK(gz_xe_plan_member(&in, 0, MEM[1], &p2) == GZ_XE_PLAN_NOT_OURS);
+    /* a tree of another form, one whose recorded slot is no channel, and one whose last node does not hold the member */
+    {
+        static gz_tree_t bent;
+        for (int k = 0; k < 4; k++) {
+            uint16_t at = TREE.leaf_state[0];
+            bent = TREE;
+            if (k == 1) bent.leaf_form = 0;
+            if (k == 2) bent.chan_vout[0] = bent.node[at].n_out - 1u;
+            if (k == 3) bent.node[at].first = 1;
+            in = tree_in(); in.tree = &bent;
+            /* mutant xsw-make-form, xsw-make-kind, xsw-make-range */
+            CHECK_EQ(gz_xe_plan_member(&in, 0, MEM[0], &p2), k == 0 ? GZ_XE_PLAN_OK : GZ_XE_PLAN_NOT_OURS);
+        }
+    }
     /* a leaf signature for a tree that has no leaf transaction */
     /* mutant xsw-make-leaf-sig */
     CHECK(gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, 0, (const uint8_t(*)[64])PSIGS, PSIGS[0], verify_any,
