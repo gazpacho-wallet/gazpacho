@@ -1274,9 +1274,9 @@ static void compare(uint64_t from, uint64_t n, uint64_t hours) {
 }
 
 /* chain_test_guard                        the rules, the threads, each scene in one of its six settings, 100 seeds
- * chain_test_guard short                  the same without the seeds, for mutants and valgrind
+ * chain_test_guard short                  the same without the seeds, for mutants
  * chain_test_guard all                    the same with each scene in all six and 200 seeds: many minutes
- * chain_test_guard threads                the rules and the threads only, for ThreadSanitizer: in the scenes one
+ * chain_test_guard threads                the rules and the threads only, for ThreadSanitizer and valgrind: in the scenes one
  *                                         thread runs at a time
  * chain_test_guard seeds FROM N           those seeds against the bound
  * chain_test_guard compare FROM N HOURS   those seeds, main beside the guards: figures, no test */
