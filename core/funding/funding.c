@@ -1091,6 +1091,12 @@ static gz_fund_factory_t *member_room(gz_fund_t *f)
     return alloc(f);                                                    /* RULE:ABANDONED_KEPT */
 }
 
+/* Member: 1 if a creation on this funding output ended funded, not live (hooks.output_closed; fail closed). */
+static int output_closed(const gz_fund_t *f, const gz_outpoint_t *o)
+{
+    return !f->cfg.hooks.output_closed || f->cfg.hooks.output_closed(f->cfg.hooks.ctx, o) != 0;   /* RULE:CLOSED_UNKNOWN */
+}
+
 static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_t *in, gz_action_list_t *out)
 {
     gz_fund_factory_t *x, *const tmpp = &f->tmp;
@@ -1132,6 +1138,12 @@ static gz_status_t gz_fund_member_acked_in(gz_fund_t *f, const gz_fund_acked_in_
         }
     /* The tree acked, which the first status saves (field 40, required there): one factory per outpoint and tree. */
     if (!in->has_tree) return GZ_ERR_ARGUMENT;                                       /* RULE:TREE_REQUIRED */
+    /* An output on which a creation ended funded, not live takes no other, ever (safety-rule.md C7): the node tells
+     * the person. */
+    if (output_closed(f, &in->funding)) {
+        f->closed_ack++;
+        return GZ_ERR_ARGUMENT;                                                      /* RULE:CLOSED_ACK_REFUSED */
+    }
     memset(tmpp, 0, sizeof *tmpp);
     x = tmpp;
     memcpy(x->scope, in->scope, 32);
@@ -1218,7 +1230,7 @@ gz_fund_scope_t gz_fund_scope_state(const gz_fund_t *f, const uint8_t scope[32],
         case GZ_FUND_ST_LIVE:
         case GZ_FUND_ST_LIVE_LATE: return GZ_FUND_SCOPE_LIVE;
         case GZ_FUND_ST_DEAD:
-        case GZ_FUND_ST_NOT_LIVE: return GZ_FUND_SCOPE_DEAD;   /* funded, not live counts as Dead (section 2) */
+        case GZ_FUND_ST_NOT_LIVE: return GZ_FUND_SCOPE_DEAD;   /* over for the slot, as Dead; its output stays closed (C7) */
         case GZ_FUND_ST_ABANDONED:
         case GZ_FUND_ST_DROPPED: return GZ_FUND_SCOPE_ABANDONED;
         default: return GZ_FUND_SCOPE_FAILED;
@@ -2368,6 +2380,13 @@ static gz_status_t step_member(gz_fund_t *f, gz_fund_factory_t *x, gz_action_lis
     c.end_height = x->end_height;
     c.own_depth = x->own_depth;
     v = gz_tree_c11(&c);
+    /* One funding output, one tree, ever (safety-rule.md C7): an output on which a creation ended funded, not live
+     * makes no factory Live, whichever tree this one has and whenever it is buried (one an earlier version signed and
+     * acked included). Told as `late`: the output's burial already ended a creation. */
+    if ((buried(f, x) || v == GZ_C11_LIVE) && output_closed(f, &x->funding)) {
+        x->nl_why = GZ_FUND_NL_LATE;
+        return end_with(f, x, GZ_FUND_ST_NOT_LIVE, GZ_FUND_R_NOT_LIVE, out);           /* RULE:CLOSED_NEVER_LIVE */
+    }
     if (x->state == GZ_FUND_ST_ABANDONED || (buried(f, x) && c.buried_at > x->deadline)) {
         /* C11's late branch (safety-rule.md C11, section 2; the hostile suite's fund_late): its own funding
          * buried after the deadline is live late only with its seat still open, the whole signed tree held and
@@ -2787,6 +2806,7 @@ int gz_fund_member_would_take(gz_fund_t *f, const gz_fund_acked_in_t *in)
 {
     gz_fund_factory_t *tmpp;
     if (!f || !in || f->cfg.host || !in->funding_tx || in->funding_tx_len > GZ_FUND_MAX_TX || !in->has_tree) return 0;
+    if (output_closed(f, &in->funding)) return 0;   /* its output ended funded, not live RULE:WOULD_TAKE_CLOSED */
     if (find_txid(f, in->scope, in->funding.txid)) return 0;   /* followed, or never (another output, another ack) RULE:WOULD_TAKE_HELD */
     tmpp = &f->tmp;
     memset(tmpp, 0, sizeof *tmpp);

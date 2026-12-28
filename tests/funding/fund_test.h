@@ -348,6 +348,8 @@ typedef struct {
     gz_status_t ret;
     int seat_closed;          /* the member's seat answer (seat_open hook): 0 open, 1 closed */
     int seat_asked;           /* how many times it was asked */
+    int n_closed;             /* the outputs a creation of which ended funded, not live (output_closed hook) */
+    gz_outpoint_t closed[8];
 } ft_hooks_t;
 
 static inline gz_status_t fth_report(void *ctx, const gz_fund_report_t *r, gz_action_list_t *out)
@@ -355,6 +357,7 @@ static inline gz_status_t fth_report(void *ctx, const gz_fund_report_t *r, gz_ac
     ft_hooks_t *h = (ft_hooks_t *)ctx;
     (void)out;
     if (h->n < 256) h->r[h->n++] = *r;
+    if (r->kind == GZ_FUND_R_NOT_LIVE && h->n_closed < 8) h->closed[h->n_closed++] = r->funding;
     return h->ret;
 }
 
@@ -364,6 +367,15 @@ static inline int fth_seat_open(void *ctx, const uint8_t scope[32])
     (void)scope;
     h->seat_asked++;
     return !h->seat_closed;
+}
+
+/* As the signing engine's exposure records answer: the test puts there each output reported funded, not live. */
+static inline int fth_output_closed(void *ctx, const gz_outpoint_t *o)
+{
+    const ft_hooks_t *h = (const ft_hooks_t *)ctx;
+    for (int i = 0; i < h->n_closed; i++)
+        if (!memcmp(h->closed[i].txid, o->txid, 32) && h->closed[i].vout == o->vout) return 1;
+    return 0;
 }
 
 static inline void ft_rand(void *ctx, gz_random_purpose_t p, uint8_t *out, size_t len) { (void)ctx; (void)p; memset(out, 7, len); }
@@ -393,6 +405,7 @@ static inline void ft_cfg(ft_t *t, int host, gz_host_funding_t mode)
     t->cfg.hooks.ctx = &t->h;
     t->cfg.hooks.report = fth_report;
     t->cfg.hooks.seat_open = fth_seat_open;
+    t->cfg.hooks.output_closed = fth_output_closed;
     if (host) {
         t->cfg.wallet.ctx = &t->w;
         t->cfg.wallet.plan = ftw_plan;

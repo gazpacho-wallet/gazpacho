@@ -150,7 +150,8 @@ const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t 
  * lobby's report of its outpoint, which is harmless: C7 lets this party hold one tree per funding
  * outpoint, so the report is about this entry's funding; Live and Dead are facts of the outpoint
  * itself, whichever lobby reports them; and Abandoned keeps the entry in C7 (only Dead removes
- * it), while a later burial still makes it Live. NULL if none. */
+ * it), while a later burial still makes it Live, or funded, not live, which keeps the entry too.
+ * NULL if none. */
 const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
 {
     if (!c->sign_on) return NULL;
@@ -389,8 +390,8 @@ static int fd_acked_state(uint8_t state, uint32_t ack_tip)
 }
 
 /* 1 while an acked round needs the person's attention: acked (Complete, or Abandoned after its ack) and not
- * followed as a watched factory. The alert ends once the round is Live or Dead (no longer acked, or its entry
- * gone), followed after all, or, Abandoned, once archived by its lobby's drop under the watch budget, when the
+ * followed as a watched factory. The alert ends once the round is Live, funded, not live or Dead (no longer acked, or its
+ * entry gone), followed after all, or, Abandoned, once archived by its lobby's drop under the watch budget, when the
  * person was told watch_dropped instead (re-reviews of #137, round 4, ruling 4). Per attempt (#141, round 3): one
  * made in the lobby after the drop, by a later seat, is alerted on as any other. */
 static int fd_needs_alert(const gz_node_t *c, const fd_acked_t *a)
@@ -716,7 +717,7 @@ void gz_fd_acked_arm(gz_node_t *c)
  * the drop saved and the round not yet given (re-reviews of #137, round 5, ruling 47).
  * An Abandoned round archived by its lobby's drop is passed over in silence: the person was told watch_dropped
  * (round 4, ruling 4). Then the acked rounds that left memory, from their exposure entries (round 3, M2).
- * Re-given after a stop between the funding engine's end of a factory (Live, Dead, Abandoned) and the round's
+ * Re-given after a stop between the funding engine's end of a factory (Live, Dead, Abandoned, funded, not live) and the round's
  * resolution, the factory comes to the same end again from the chain, and the round is resolved then (review A,
  * L1). 1 in *given if the funding engine acted this tip. */
 static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int *given)
@@ -830,6 +831,14 @@ static int fd_seat_open(void *ctx, const uint8_t scope[32])
     if (!s || s->host) return 0;                                                        /* RULE-NODE:SEAT_SLOT_OPEN */
     return s->lobby.m.joined && !s->lobby.m.left && !s->lobby.m.ended && !s->lobby.m.stale_seat &&
            !s->lobby.m.never_joined;                                                    /* RULE-NODE:SEAT_HELD */
+}
+
+/* The funding engine's question of a funding output (gz_fund_hooks_t.output_closed; safety-rule.md C7): the signing
+ * engine's exposure records, which keep every creation that ended funded, not live, over any start. */
+static int fd_output_closed(void *ctx, const gz_outpoint_t *funding)
+{
+    const gz_node_t *c = ctx;
+    return !c->sign_on || gz_sign_output_closed(c->sign, funding->txid, funding->vout);   /* RULE-NODE:OUTPUT_CLOSED */
 }
 
 /* funded_not_live (local-api.md 11.4; safety-rule.md section 2, C11): a creation whose own funding is buried but is not
@@ -1205,6 +1214,7 @@ gz_status_t gz_fd_init(gz_node_t *c)
     fc.hooks.ctx = c;
     fc.hooks.report = fd_report;
     fc.hooks.seat_open = fd_seat_open;
+    fc.hooks.output_closed = fd_output_closed;
     fc.hooks.lost = fd_lost;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
     gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);   /* before the load: the drops cache (round 6) */
