@@ -1213,6 +1213,8 @@ static void member_commit_by_form(party_t *hp, gz_sg_ch_t hh, party_t *mp, gz_sg
     uint8_t right = st->leaf_form;
     const sg_ch_t *hk = chan_of(hp, hh), *mk = chan_of(mp, mh);
     memset(zero, 0, sizeof zero);
+    /* CH-14's capacity (signer-process.md A5): the amount less P(R) at the proposal's tree fee rate. Kills sg-a5-hold-reserve */
+    CHECK(mk->capacity == mk->amount - 253 && hk->capacity == hk->amount - 253);
     CHECK(gz_sg_ch_vnonce(mp->sg, mh, 0, vn) == GZ_SG_OK);
     st->leaf_form = wrong;
     CHECK(gz_sg_ch_sign_other(hp->sg, hh, st, 0, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT && memcmp(s.psig, zero, 64) == 0);

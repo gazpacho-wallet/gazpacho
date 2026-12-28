@@ -30,6 +30,15 @@ static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin, uint64_t
     *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;
 }
 
+/* L5's part of a room: until a counting copy, UNPROTECTED_MAX less the member's own pending payments. */
+static uint64_t l5_room(const gz_che_t *e, uint64_t room, uint64_t pout)
+{
+    uint64_t umax = gz_che_unprotected_max(e);
+    if (e->env.copy_any) return room;
+    umax = umax > pout ? umax - pout : 0;
+    return room > umax ? umax : room;
+}
+
 /* PM-3's room: what the member can still receive on the channel (L2, L2a,
  * L5), as an invoice is checked against it. */
 uint64_t pay_can_receive(const gz_pay_chan_t *c)
@@ -38,11 +47,7 @@ uint64_t pay_can_receive(const gz_pay_chan_t *c)
     receivable(c->e, &bal, &pin, &pout);
     room = channel_sat(c->e);
     if (c->e->cfg.host_reserve) room = room > c->e->cfg.host_reserve ? room - c->e->cfg.host_reserve : 0;
-    if (!c->e->env.copy_any) {   /* L5 */
-        uint64_t umax = gz_che_unprotected_max(c->e);
-        umax = umax > pout ? umax - pout : 0;
-        if (room > umax) room = umax;
-    }
+    room = l5_room(c->e, room, pout);
     return room > bal + pin ? room - bal - pin : 0;
 }
 
@@ -129,11 +134,7 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
     receivable(c->e, &bal, &pin, &pout);
     room = channel_sat(c->e);
     if (c->e->cfg.host_reserve) room = room > c->e->cfg.host_reserve ? room - c->e->cfg.host_reserve : 0;
-    if (!c->e->env.copy_any) {   /* L5 */
-        uint64_t umax = gz_che_unprotected_max(c->e);
-        umax = umax > pout ? umax - pout : 0;
-        if (room > umax) room = umax;
-    }
+    room = l5_room(c->e, room, pout);
     if (bal + pin + amt > room) {
         if (why) *why = GZ_PAY_WHY_ABOVE_RECEIVABLE;
         return GZ_PAY_E_REFUSED;
