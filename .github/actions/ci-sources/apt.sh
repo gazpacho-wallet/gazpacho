@@ -15,7 +15,8 @@
 #     that runs out of its own time shows no last line.
 # An unpacking that was stopped is repaired in the next try: dpkg finishes what
 # is unpacked, then apt's --fix-broken what was stopped between two packages
-# that need each other's new version (apt refuses every install until then).
+# that need each other's new version (apt refuses every install until then). A
+# package dpkg was killed in is downloaded and unpacked again before that.
 # apt checks every list's signature and every package against the signed lists,
 # on every mirror; no option here changes that. Packages that are all installed
 # already are left as they are. On failure the last line says what failed.
@@ -81,9 +82,9 @@ next_mirror() {
   done
 }
 attempt() {   # sets $what, the part that failed
-  local rc start spent whole=$limit
+  local rc start spent whole=$limit dir cut=()
   # dpkg first: apt refuses to run after an interrupted dpkg. Its failure does
-  # not end the try: a package cut off halfway is for --fix-broken to repair.
+  # not end the try: the rest is for --fix-broken below to repair.
   [ -z "$unpacking" ] || limited dpkg --configure -a ||
     echo "apt.sh: dpkg --configure -a did not finish; going on to apt's own repair"
   what="reading the package lists"
@@ -92,7 +93,20 @@ attempt() {   # sets $what, the part that failed
   spent=$((SECONDS - start))
   # After the lists: they are the next mirror's, and the repair needs them.
   what="repairing an interrupted install"
-  if [ -n "$unpacking" ]; then limited apt-get install "${options[@]}" --fix-broken || return; fi
+  if [ -n "$unpacking" ]; then
+    # A package dpkg was killed in must be unpacked again before dpkg goes on,
+    # and apt cannot do it while others still need its old version. apt-get
+    # download checks it against the signed lists as an install does.
+    read -r -a cut <<< "$(dpkg-query -W -f='${db:Status-Eflag} ${binary:Package}\n' | sed -n 's/^reinstreq //p' | tr '\n' ' ')"
+    if [ "${#cut[@]}" -gt 0 ]; then
+      dir=$(mktemp -d)
+      # shellcheck disable=SC2016  # the inner shell expands these
+      limited sh -c 'cd "$1" && shift && apt-get download "$@" && dpkg --unpack ./*.deb' sh "$dir" "${cut[@]}" ||
+        echo "apt.sh: could not unpack again: ${cut[*]}"
+      sudo rm -rf "$dir"
+    fi
+    limited apt-get install "${options[@]}" --fix-broken || return
+  fi
   # The lists and the download share one limit.
   what="downloading the packages"
   [ "$spent" -lt "$limit" ] || return 124

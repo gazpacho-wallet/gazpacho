@@ -326,17 +326,18 @@ APT = os.path.join(ACTION, "apt.sh")
 abin = os.path.join(T, "aptbin")
 # sudo: runs the command, and never lets it near this machine's own /etc/apt.
 write(os.path.join(abin, "sudo"), '#!/bin/sh\ncase " $* " in *" /etc/apt"*) echo "own /etc/apt" >> "$D/log"; exit 99;; esac\nexec "$@"\n', 0o755)
-write(os.path.join(abin, "dpkg-query"), '#!/bin/sh\nfor p; do :; done\ncase " $HAVE " in *" $p "*) printf installed;; *) exit 1;; esac\n', 0o755)
-write(os.path.join(abin, "dpkg"), '#!/bin/sh\necho "dpkg $*" >> "$D/log"\nexit $DPKG\n', 0o755)
+write(os.path.join(abin, "dpkg-query"), '#!/bin/sh\ncase "$*" in *Eflag*) echo "ok bash"; [ ! -f "$D/broken" ] || [ -z "$CUT" ] || [ -f "$D/again" ] || echo "reinstreq $CUT"; exit 0;; esac\nfor p; do :; done\ncase " $HAVE " in *" $p "*) printf installed;; *) exit 1;; esac\n', 0o755)
+write(os.path.join(abin, "dpkg"), '#!/bin/sh\necho "dpkg $*" >> "$D/log"\ncase $1 in --unpack) touch "$D/again"; exit 0;; esac\nexit $DPKG\n', 0o755)
 write(os.path.join(abin, "npx"), '#!/bin/sh\necho "npx $*" >> "$D/log"\nprintf "%s\\n" "$NPX"\n', 0o755)
 # apt-get: call number N does what word N of PLAN says; "ok" after the last. As
 # the real one, it refuses every other install after an unpacking that did not
-# finish, until --fix-broken has run.
+# finish, until --fix-broken has run; with a package cut off halfway (CUT) that
+# must be unpacked again before.
 write(os.path.join(abin, "apt-get"), """#!/bin/sh
 n=$(cat "$D/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$D/n"
 echo "apt-get $* [$(sed -n 's,.*//\\([^/]*\\)/.*,\\1,p' "$GZ_APT_ETC/apt-mirrors.txt" | head -n 1)]" >> "$D/log"
 case "$*" in
-*--fix-broken*) rm -f "$D/broken";;
+*--fix-broken*) [ -z "$CUT" ] || [ -f "$D/again" ] || { echo "E: Sub-process dpkg returned an error code"; exit 100; }; rm -f "$D/broken";;
 "install "*) [ ! -f "$D/broken" ] || { echo "E: Unmet dependencies. Try 'apt --fix-broken install'"; exit 100; };;
 esac
 case "$*" in *--no-download*) touch "$D/broken"; unpack=1;; *) unpack=;; esac
@@ -348,13 +349,13 @@ case $1 in hang) exec sleep 60;; fail) exit 100;; kill) kill -9 $$;; esac
 MIRRORS = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\n"
 
 
-def apt(plan, *args, rest="", have="", npx="", mirrors=MIRRORS, dpkg=0, total="60", delays="0 0 0"):
+def apt(plan, *args, rest="", have="", npx="", mirrors=MIRRORS, dpkg=0, cut="", total="60", delays="0 0 0"):
     runs[0] += 1
     d = os.path.join(T, "apt%d" % runs[0])
     write(os.path.join(d, "etc", "apt-mirrors.txt"), mirrors)
     write(os.path.join(d, "etc", "sources.list.d", "ubuntu.sources"), "URIs: http://azure.archive.ubuntu.com/ubuntu/\n")
     write(os.path.join(d, "etc", "sources.list.d", "microsoft-prod.list"), "x\n")
-    env = dict(BASE_ENV, PATH=abin + ":" + BASE_ENV["PATH"], D=d, PLAN=plan, REST=rest, HAVE=have, NPX=npx, DPKG=str(dpkg), GZ_APT_TOTAL=total,
+    env = dict(BASE_ENV, PATH=abin + ":" + BASE_ENV["PATH"], D=d, PLAN=plan, REST=rest, HAVE=have, NPX=npx, DPKG=str(dpkg), CUT=cut, GZ_APT_TOTAL=total,
                GZ_APT_ETC=os.path.join(d, "etc"), GZ_APT_LIMIT="4", GZ_APT_DELAYS=delays)
     t0 = time.monotonic()
     r = subprocess.run(["bash", APT] + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -394,6 +395,9 @@ for rc in (0, 1):
     r = apt("ok ok hang ok ok ok", "cmake", dpkg=rc)
     check(r.returncode == 0 and [l.split(" [")[0].split()[-1] for l in r.log[3:]] == ["-a", "update", "--fix-broken", "cmake", "cmake"],
           "apt.sh: an unpacking stopped between two packages is repaired with --fix-broken (dpkg --configure -a: status %d) %s" % (rc, r.last))
+r = apt("ok ok hang ok ok ok", "cmake", dpkg=1, cut="gcc-14-base:amd64")
+check(r.returncode == 0 and [" ".join(l.split()[:3]) for l in r.log[3:7]] == ["dpkg --configure -a", "apt-get update " + UB, "apt-get download gcc-14-base:amd64", "dpkg --unpack ./*.deb"],
+      "apt.sh: a package dpkg was killed in is unpacked again: " + r.last)
 r = apt("ok ok fail ok fail ok fail ok fail", "cmake")
 check(r.returncode == 1 and "repairing an interrupted install" in r.last, "apt.sh: the last line names the repair: " + r.last)
 r = apt("", "cmake", rest="kill")
