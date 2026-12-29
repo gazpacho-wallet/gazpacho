@@ -43,7 +43,7 @@ static struct {
     gz_xe_held_t held;
     gz_xe_t x;
     gz_xe_solo_t solo;
-    watch_t w[64];
+    watch_t w[96];
     size_t nw;
 } CX[NCX];
 static int CI;
@@ -85,6 +85,8 @@ static gz_xe_tree_in_t tree_in(void)
     return r;
 }
 
+static uint8_t FUND_TAG;
+
 static void build_tree(void)
 {
     static gz_tree_params_t prm;
@@ -114,6 +116,7 @@ static void build_tree(void)
     in.end_height = E0; in.tree_feerate = 100; in.lstock_csv = 144;
     tr_sha256((const uint8_t *)"gazpacho test solo funding", 26, in.funding_txid);
     in.funding_txid[7] ^= (uint8_t)CI;                  /* another factory, another funding */
+    in.funding_txid[8] ^= FUND_TAG;                     /* and another attempt */
     in.funding_amount = prm.funding_amount;
     if (!cr.agg_tweak(cr.ctx, HOSTK, (const uint8_t(*)[33])MEM, NM, NULL, internal, key)) abort();
     in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
@@ -280,7 +283,7 @@ static int offer(const uint8_t *p, size_t pl, const uint8_t *c, size_t cl, uint8
 }
 
 /* Someone else's transaction spending `op`: `n` outputs worth `v0` first, fee and size as given. */
-static tx_t *other_tx(const uint8_t op[36], uint64_t v0, uint64_t fee, uint64_t vs)
+static inline tx_t *other_tx(const uint8_t op[36], uint64_t v0, uint64_t fee, uint64_t vs)
 {
     static uint32_t seq;
     tx_t t, *s = spender(op);
@@ -332,7 +335,7 @@ static void mine(void)
 }
 
 /* The chain goes back to height `h`: what later blocks held is in the mempool again (kept) or gone. */
-static void reorg_to(uint32_t h, int keep)
+static inline void reorg_to(uint32_t h, int keep)
 {
     for (size_t i = 0; i < NT; i++)
         if (T[i].live && T[i].height > h) T[i].height = 0;
@@ -471,7 +474,7 @@ static int BAD_ASK;                                     /* must stay 0: somethin
 static int BAD_ORDER, BAD_PATH, BAD_EARLY;              /* must stay 0: a child sent before its save; a path transaction sent;
                                                          * anything sent below E */
 
-static size_t jcount(uint32_t type) { size_t n = 0; for (size_t i = 0; i < NJ; i++) n += J[i].type == type; return n; }
+static inline size_t jcount(uint32_t type) { size_t n = 0; for (size_t i = 0; i < NJ; i++) n += J[i].type == type; return n; }
 static inline size_t logs(const char *what) { size_t n = 0; for (size_t i = 0; i < NLOG; i++) n += strstr(LOGS[i], what) != NULL; return n; }
 
 /* The n-th last record of `type` with field f1 (1 byte) == v1, or any when f1 is 0. */
@@ -507,73 +510,77 @@ static int child_saved(const uint8_t txid[32])
 static struct { uint8_t txid[32]; uint8_t cls; int ok; } RES[64];
 static size_t NRES;
 
-static void run_list(void)
+static void run_action(const gz_action_t *a)
 {
-    for (size_t i = 0; i < L.count && !DEAD; i++) {
-        const gz_action_t *a = &L.slots[i];
-        switch (a->kind) {
-        case GZ_ACTION_SAVE:
-            BATCH++;
-            for (size_t k = 0; k < a->u.save.n_records && !AWAY; k++) {
-                const gz_record_t *r = &a->u.save.records[k];
-                if (NJ == sizeof J / sizeof J[0] || JU + r->bytes.len > sizeof JB) abort();
-                memcpy(JB + JU, r->bytes.data, r->bytes.len);
-                J[NJ].type = r->type; J[NJ].off = JU; J[NJ].len = r->bytes.len; J[NJ].batch = BATCH;
-                JU += r->bytes.len;
-                NJ++;
-            }
-            if (CUT > 0 && --CUT == 0) DEAD = 1;
-            break;
-        case GZ_ACTION_BROADCAST: abort();
-        case GZ_ACTION_BROADCAST_PACKAGE: {
-            const uint8_t *p = a->u.broadcast_package.txs.data;
-            size_t pl = a->u.broadcast_package.parent_len, cl = a->u.broadcast_package.txs.len - pl;
-            tx_t t, c;
-            push_t *u = &PU[NPU++];
-            uint8_t cls = 0;
-            int ok;
-            if (NPU == sizeof PU / sizeof PU[0] || !parse(p, pl, NULL, &t) || !parse(p + pl, cl, &t, &c)) abort();
-            memcpy(u->par, t.txid, 32); memcpy(u->child, c.txid, 32);
-            u->tip = TIP; u->fork = FORK; u->own = cl != GZ_XE_CHILD_LEN; u->child_fee = u->own ? c.fee : 0;
-            for (uint32_t k = 0; k < TREE.n_nodes; k++) BAD_PATH |= memcmp(TREE.node[k].txid, t.txid, 32) == 0;
-            BAD_EARLY |= TIP < E0;
-            BAD_ASK |= ASK && !ASK(p, pl + cl, pl);
-            if (u->own) BAD_ORDER |= !child_saved(c.txid);
-            if (DROP || NRES + 2 > 64) break;
-            ok = offer(p, pl, p + pl, cl, &cls);
-            memcpy(RES[NRES].txid, t.txid, 32); RES[NRES].ok = ok; RES[NRES++].cls = cls;
-            memcpy(RES[NRES].txid, c.txid, 32); RES[NRES].ok = ok; RES[NRES++].cls = cls;
-            break;
+    switch (a->kind) {
+    case GZ_ACTION_SAVE:
+        BATCH++;
+        for (size_t k = 0; k < a->u.save.n_records && !AWAY; k++) {
+            const gz_record_t *r = &a->u.save.records[k];
+            if (NJ == sizeof J / sizeof J[0] || JU + r->bytes.len > sizeof JB) abort();
+            memcpy(JB + JU, r->bytes.data, r->bytes.len);
+            J[NJ].type = r->type; J[NJ].off = JU; J[NJ].len = r->bytes.len; J[NJ].batch = BATCH;
+            JU += r->bytes.len;
+            NJ++;
         }
-        case GZ_ACTION_WATCH_OUTPOINT: case GZ_ACTION_WATCH_TX: case GZ_ACTION_UNWATCH: {
-            int un = a->kind == GZ_ACTION_UNWATCH, is_tx = un ? a->u.unwatch.is_tx : a->kind == GZ_ACTION_WATCH_TX;
-            gz_outpoint_t o;
-            size_t k;
-            memset(&o, 0, sizeof o);
-            if (un) o = a->u.unwatch.what;
-            else if (is_tx) memcpy(o.txid, a->u.watch_tx.txid, 32);
-            else o = a->u.watch_outpoint.outpoint;
-            for (k = 0; k < NW; k++)
-                if (W[k].used && W[k].is_tx == is_tx && W[k].op.vout == o.vout && memcmp(W[k].op.txid, o.txid, 32) == 0) break;
-            if (un) { if (k < NW) W[k].used = 0; break; }
-            if (k == NW && ++NW > sizeof W / sizeof W[0]) abort();
-            memset(&W[k], 0, sizeof W[k]);
-            W[k].is_tx = is_tx; W[k].op = o; W[k].used = W[k].fresh = 1;
-            break;
+        if (CUT > 0 && --CUT == 0) DEAD = 1;
+        break;
+    case GZ_ACTION_BROADCAST: abort();
+    case GZ_ACTION_BROADCAST_PACKAGE: {
+        const uint8_t *p = a->u.broadcast_package.txs.data;
+        size_t pl = a->u.broadcast_package.parent_len, cl = a->u.broadcast_package.txs.len - pl;
+        tx_t t, c;
+        push_t *u = &PU[NPU++];
+        uint8_t cls = 0;
+        int ok;
+        if (NPU == sizeof PU / sizeof PU[0] || !parse(p, pl, NULL, &t) || !parse(p + pl, cl, &t, &c)) abort();
+        memcpy(u->par, t.txid, 32); memcpy(u->child, c.txid, 32);
+        u->tip = TIP; u->fork = FORK; u->own = cl != GZ_XE_CHILD_LEN; u->child_fee = u->own ? c.fee : 0;
+        for (uint32_t k = 0; k < TREE.n_nodes; k++) BAD_PATH |= memcmp(TREE.node[k].txid, t.txid, 32) == 0;
+        BAD_EARLY |= TIP < E0;
+        BAD_ASK |= ASK && !ASK(p, pl + cl, pl);
+        if (u->own) BAD_ORDER |= !child_saved(c.txid);
+        if (DROP || NRES + 2 > 64) break;
+        ok = offer(p, pl, p + pl, cl, &cls);
+        memcpy(RES[NRES].txid, t.txid, 32); RES[NRES].ok = ok; RES[NRES++].cls = cls;
+        memcpy(RES[NRES].txid, c.txid, 32); RES[NRES].ok = ok; RES[NRES++].cls = cls;
+        break;
+    }
+    case GZ_ACTION_WATCH_OUTPOINT: case GZ_ACTION_WATCH_TX: case GZ_ACTION_UNWATCH: {
+        int un = a->kind == GZ_ACTION_UNWATCH, is_tx = un ? a->u.unwatch.is_tx : a->kind == GZ_ACTION_WATCH_TX;
+        gz_outpoint_t o;
+        size_t k;
+        memset(&o, 0, sizeof o);
+        if (un) o = a->u.unwatch.what;
+        else if (is_tx) memcpy(o.txid, a->u.watch_tx.txid, 32);
+        else o = a->u.watch_outpoint.outpoint;
+        for (k = 0; k < NW; k++)
+            if (W[k].used && W[k].is_tx == is_tx && W[k].op.vout == o.vout && memcmp(W[k].op.txid, o.txid, 32) == 0) break;
+        if (un) { if (k < NW) W[k].used = 0; break; }
+        if (k == NW && ++NW > sizeof W / sizeof W[0]) abort();
+        memset(&W[k], 0, sizeof W[k]);
+        W[k].is_tx = is_tx; W[k].op = o; W[k].used = W[k].fresh = 1;
+        break;
+    }
+    case GZ_ACTION_NOTIFY: {
+        gz_bytes_t v;
+        if (a->u.notify.code == GZ_NOTIFY_LOG && gz_rec_find(a->u.notify.bytes, 0, &v) == 1 && NLOG < 600) {
+            size_t n = v.len < 319 ? v.len : 319;
+            memcpy(LOGS[NLOG], v.data, n);
+            LOGS[NLOG++][n] = 0;
         }
-        case GZ_ACTION_NOTIFY: {
-            gz_bytes_t v;
-            if (a->u.notify.code == GZ_NOTIFY_LOG && gz_rec_find(a->u.notify.bytes, 0, &v) == 1 && NLOG < 600) {
-                size_t n = v.len < 319 ? v.len : 319;
-                memcpy(LOGS[NLOG], v.data, n);
-                LOGS[NLOG++][n] = 0;
-            }
-            break;
-        }
-        default: break;
-        }
+        break;
+    }
+    default: break;
     }
 }
+
+static void run_list(void)
+{
+    for (size_t i = 0; i < L.count && !DEAD; i++) run_action(&L.slots[i]);
+}
+
+static void (*FEED)(const gz_event_t *ev);              /* who hears the chain in place of the engine X, or NULL */
 
 static void feed(const gz_chain_event_t *c)
 {
@@ -582,6 +589,7 @@ static void feed(const gz_chain_event_t *c)
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     ev.u.chain = *c;
+    if (FEED) { FEED(&ev); return; }
     gz_action_list_reset(&L);
     CHECK(gz_xe_handle(&X, &ev, &L) == GZ_OK);
     run_list();
@@ -740,7 +748,7 @@ static gz_status_t load_all(void)
 }
 
 /* The program starts again from the journal alone. */
-static void restart(void)
+static inline void restart(void)
 {
     int more = 0;
     int o = X.owed_known;
@@ -753,7 +761,7 @@ static void restart(void)
     run_list();
 }
 
-static void step(void)
+static inline void step(void)
 {
     hear();
     while (DEAD) { restart(); hear(); }
@@ -788,7 +796,7 @@ static void world(uint32_t m, uint32_t tip)
 }
 
 /* The held payout of output i of the walk. */
-static size_t pay_on(size_t i)
+static inline size_t pay_on(size_t i)
 {
     for (size_t j = 0; j < HELD.n; j++) {
         const gz_xe_held_payout_t *h = &HELD.p[j];
@@ -802,7 +810,7 @@ static size_t pay_on(size_t i)
 }
 
 /* What confirmed payouts left the member: its output less its own child. */
-static uint64_t got(void)
+static inline uint64_t got(void)
 {
     for (size_t j = 0; j < HELD.n; j++) {
         tx_t *t = tx_by(HELD.p[j].txid), *c;
@@ -816,7 +824,7 @@ static uint64_t got(void)
 }
 
 /* The pushes of payout j at the present block. */
-static size_t pushes_now(size_t j)
+static inline size_t pushes_now(size_t j)
 {
     size_t n = 0;
     for (size_t i = 0; i < NPU; i++) n += PU[i].fork == FORK && memcmp(PU[i].par, HELD.p[j].txid, 32) == 0;

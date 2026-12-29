@@ -80,9 +80,9 @@ typedef enum {
                              or payouts that are not this plan's path */
     GZ_XB_NOT_PAYOUT,     /* a host plan, or a member plan with no payouts: nothing a locked wallet may run */
     GZ_XB_NO_SPACE,
-    GZ_XB_VERSION,        /* a solo tree's factory and gz_xb_load: this caller does not run its walk (exit.md 6.6) */
-    GZ_XB_FAMILY          /* spec/safety-rule.md 3b: the register this build compiled does not admit a family of
+    GZ_XB_FAMILY,         /* spec/safety-rule.md 3b: the register this build compiled does not admit a family of
                            * the entry (AX-5 the payouts, AX-9 the distribution); nothing is written */
+    GZ_XB_VERSION         /* a solo tree's factory given to gz_xb_load: this caller does not run its walk (exit.md 6.6) */
 } gz_xb_err_t;
 
 /* The factory's local number in the bundle (storage-encryption.md 8.7.2 B3:

@@ -1,0 +1,13 @@
+# The bundle and the locked watcher of a solo tree's factory in the program (solo-4 part 2b; exit.md 6.6).
+# tests: ^program_solo_locked_(test|release)$
+slk-release-runs	program/bunset.c	#ifdef GZP_TEST_BUILD	#if 1
+slk-test-refuses	program/bunset.c	if (r == GZ_XB_VERSION) {	if (0) {
+slk-not-carried	program/bunset.c	if (r == GZ_XB_VERSION && gz_xb_entry_end(	if (0 && gz_xb_entry_end(
+slk-put-always	program/bunset.c	memcmp(*dst, b.data, b.len) == 0) return 0;	memcmp(*dst, b.data, b.len) == 0) return 1;
+slk-mark-unwritten	program/bunset.c	        return N > GZ_XB_MAX_FACTORIES;	        return 0;
+slk-drop-place	program/bunset.c	        BUN[at] = BUN[N];	        (void)0;
+slk-rank-lost	program/bunset.c	if (x->rank != y->rank) return x->rank - y->rank;	(void)0;
+slk-rank-reversed	program/bunset.c	return x->rank - y->rank;	return y->rank - x->rank;
+slk-hand-open	program/lwatch.c	if (XNOW && gz_xb_may_send(XNOW, txs.data, txs.len, parent_len)) return 1;	(void)txs; return 1;
+slk-hand-nobody	program/lwatch.c	if (XNOW && gz_xb_may_send(	if (!XNOW || gz_xb_may_send(
+slk-hand-lone	program/lwatch.c	if (!x_may_send(a->u.broadcast.tx, 0)) break;	(void)0;
