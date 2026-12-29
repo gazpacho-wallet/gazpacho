@@ -4,8 +4,8 @@ slk-release-runs	program/bunset.c	#ifdef GZP_TEST_BUILD	#if 1
 slk-test-refuses	program/bunset.c	if (r == GZ_XB_VERSION) {	if (0) {
 slk-not-carried	program/bunset.c	if (r == GZ_XB_VERSION && gz_xb_entry_end(	if (0 && gz_xb_entry_end(
 slk-put-always	program/bunset.c	memcmp(*dst, b.data, b.len) == 0) return 0;	memcmp(*dst, b.data, b.len) == 0) return 1;
-slk-mark-unwritten	program/bunset.c	        return N > GZ_XB_MAX_FACTORIES;	        return 0;
-slk-drop-place	program/bunset.c	        BUN[at] = BUN[N];	        (void)0;
+slk-mark-unwritten	program/bunset.c	        return crowded();	        return 0;
+slk-drop-place	program/bunset.c	    BUN[at] = BUN[N];	    (void)0;
 slk-rank-lost	program/bunset.c	if (x->rank != y->rank) return x->rank - y->rank;	(void)0;
 slk-rank-reversed	program/bunset.c	return x->rank - y->rank;	return y->rank - x->rank;
 slk-hand-open	program/lwatch.c	if (XNOW && gz_xb_may_send(XNOW, txs.data, txs.len, parent_len)) return 1;	(void)txs; return 1;
@@ -15,3 +15,16 @@ slk-keep-off	program/bunset.c	for (size_t i = 0; i < N_KEEP; i++) live +=	for (s
 slk-keep-half	program/bunset.c	 && SET[i].has_plan && SET[i].has_held) return 1;	) return 1;
 slk-keep-ended	program/bunset.c	if (memcmp(OVER[i], local, 32) == 0) return 1;	(void)local;
 slk-keep-twice	program/bunset.c	if (accounted(KEEP[i].local)) return 0;	(void)accounted(KEEP[i].local);
+slk-keep-uncounted	program/bunset.c	return N + N_KEEP > GZ_XB_MAX_FACTORIES;	return N > GZ_XB_MAX_FACTORIES;
+slk-left-untold	program/bunset.c	ndl = say_left_out(	(void)say_left_out(
+slk-left-latest	program/bunset.c	if (out[k].end_height < first->end_height)	if (out[k].end_height > first->end_height)
+slk-left-stale	program/bunset.c	if (deadlines[k].kind != GZ_XB_DL_EXIT_STEP) dl[ndl++]	dl[ndl++]
+slk-left-full	program/bunset.c	if (ndl == GZ_XB_MAX_DEADLINES || !first->end_height) return ndl;	if (ndl == GZ_XB_MAX_DEADLINES) return ndl + 1;
+slk-copy-none	program/bunset.c	if (file_only && gzp_bundle_keep_newer(pf) != 0)	if (0 && file_only)
+slk-copy-always	program/bunset.c	if (file_only && gzp_bundle_keep_newer(pf) != 0)	if (gzp_bundle_keep_newer(pf) != 0)
+slk-step-uncounted	program/lwatch.c	else w->n_step_deadlines++;	else (void)0;
+slk-retire-off	program/bunset.c	if (r->type == REC_CHANNEL_INDEX) return	if (0) return
+slk-retire-any-state	program/bunset.c	        st.data[0] != INDEX_RETIRED)	        st.data[0] > INDEX_RETIRED)
+slk-retire-any	program/bunset.c	if (!is) continue;	(void)is;
+slk-retire-vout	program/bunset.c	own[31] ^= CHECK_X->plan.chan_vout;	(void)0;
+slk-retire-kept	program/bunset.c	over_add(KEEP[i].local);	(void)0;

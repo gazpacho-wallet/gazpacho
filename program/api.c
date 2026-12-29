@@ -238,6 +238,8 @@ static int status(void *be, gz_api_status_facts *f)
     if (a->lw_runs && a->lw_watching) f->has_something_to_watch = 1;
     /* rev207b M-4: a bundle refused, damaged or gone: nothing pays at E while locked (at_risk headline) */
     if (a->lw_take_out) f->locked_flags |= GZ_API_LF_SOMETHING_TO_TAKE_OUT;
+    /* some factory has no place in the bundle: the others are watched, this one is paid only once unlocked */
+    if (a->lw_left_out) f->locked_flags |= GZ_API_LF_SOMETHING_TO_TAKE_OUT | GZ_API_LF_BEFORE_LEAVE_BY;
     /* the design-2 unlock_by from B10 (local-api.md 4.10 IL-8, exit.md 4.4) */
     if (a->lw_unlock_by) {
         f->unlock_by_height = a->lw_unlock_by;

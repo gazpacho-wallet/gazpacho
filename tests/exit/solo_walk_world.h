@@ -60,6 +60,9 @@ static int CI;
 static uint8_t HOSTK[33], MEM[NM][33], SCR[NM][34];
 static uint8_t SIGS[GZ_TREE_MAX_NODES][64], PSIGS[GZ_PAYOUT_MAX][64];
 
+static uint32_t E_MORE;                                 /* the next factory built ends this much after E0 */
+static int PAIR;                                        /* and is one of leaf pairs: its records only, no walk */
+
 static int verify_any(void *c, const uint8_t *tx, size_t n, uint64_t a, const uint8_t s[34])
 {
     (void)c; (void)tx; (void)n; (void)a;
@@ -76,12 +79,12 @@ static gz_xe_tree_in_t tree_in(void)
     r.member_keys = (const uint8_t(*)[33])MEM;
     r.host_key = HOSTK;
     r.n_members = NM;
-    r.end_height = E0;
+    r.end_height = E0 + E_MORE;
     r.c = gz_exit_signet();
     r.verify = verify_any;
     r.has_channel = 1;
     r.d2 = 1;
-    r.solo = 1;
+    r.solo = !PAIR;
     return r;
 }
 
@@ -105,15 +108,18 @@ static void build_tree(void)
         SCR[i][0] = 0x51; SCR[i][1] = 0x20;
         for (int k = 0; k < 32; k++) SCR[i][2 + k] = (uint8_t)(i * 13 + (uint32_t)k + 3);
     }
-    if (gz_tree_params_solo(&t, NM, &prm) != GZ_TREE_P_OK) abort();
+    if ((PAIR ? gz_tree_params_profile(&t, NM, GZ_TREE_PROFILE_D2, &prm) : gz_tree_params_solo(&t, NM, &prm)) != GZ_TREE_P_OK)
+        abort();
     memset(&in, 0, sizeof in);
     in.profile = GZ_TREE_PROFILE_D2;
-    in.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
-    in.spare_rule = GZ_TREE_SPARE_RULE_0;
+    if (!PAIR) {
+        in.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+        in.spare_rule = GZ_TREE_SPARE_RULE_0;
+    }
     in.capacity = prm.capacity;
     in.levels = prm.levels; in.n_levels = prm.n_levels; in.fixed_levels = prm.D; in.n_members = NM;
     in.host_key = HOSTK; in.member_keys = (const uint8_t(*)[33])MEM;
-    in.end_height = E0; in.tree_feerate = 100; in.lstock_csv = 144;
+    in.end_height = E0 + E_MORE; in.tree_feerate = 100; in.lstock_csv = 144;
     tr_sha256((const uint8_t *)"gazpacho test solo funding", 26, in.funding_txid);
     in.funding_txid[7] ^= (uint8_t)CI;                  /* another factory, another funding */
     in.funding_txid[8] ^= FUND_TAG;                     /* and another attempt */
@@ -122,7 +128,7 @@ static void build_tree(void)
     in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
     memcpy(in.funding_script + 2, key, 32);
     if (gz_tree_build(&in, &cr, &TREE) != GZ_TREE_B_OK) abort();
-    if (gz_tree_payouts(&TREE, E0, 100, &PS) != GZ_PAYOUT_OK) abort();
+    if (gz_tree_payouts(&TREE, E0 + E_MORE, 100, &PS) != GZ_PAYOUT_OK) abort();
     memset(SIGS, 7, sizeof SIGS);
     memset(PSIGS, 9, sizeof PSIGS);
 }
@@ -132,7 +138,7 @@ static void make_member(uint32_t m)
     gz_xe_tree_in_t in = tree_in();
     ME = m;
     if (gz_xe_plan_member(&in, m, MEM[m], &PLAN) != GZ_XE_PLAN_OK) abort();
-    if (gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, m, (const uint8_t(*)[64])PSIGS, NULL, verify_any,
+    if (gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, m, (const uint8_t(*)[64])PSIGS, PAIR ? SIGS[0] : NULL, verify_any,
                         NULL, &HELD) != GZ_XE_HELD_OK)
         abort();
 }

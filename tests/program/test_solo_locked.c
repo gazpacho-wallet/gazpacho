@@ -103,7 +103,7 @@ static void factory(int at, uint8_t tag, const uint8_t scope[32], uint32_t membe
     build_tree();
     CX[at].built = 1;
     make_member(member);
-    CHECK(engine_on(1) == GZ_OK);
+    CHECK(engine_on(!PAIR) == GZ_OK);
     gz_action_list_reset(&L);
     CHECK(gz_xe_set_plan(&X, &PLAN, &L, &ref) == GZ_OK && ref == 0);
     run_list();
@@ -118,6 +118,12 @@ static void factory(int at, uint8_t tag, const uint8_t scope[32], uint32_t membe
 
 static void fresh(uint32_t tip)
 {
+    char newer[500];
+    snprintf(newer, sizeof newer, "%s/watch.gzw.newer", DATA);
+    (void)remove(newer);
+    E_MORE = 0;
+    PAIR = 0;
+    CX[0].built = 0;                                    /* the last world's may be of another kind */
     world(0, tip);
     memset(UNFUNDED, 0, sizeof UNFUNDED);
     for (int k = 0; k < NCX; k++) CX[k].built = 0;
@@ -314,9 +320,182 @@ static void test_restore(void)
     sound();
 }
 
+/* A file of the data folder: its length, 0 when there is none. */
+static size_t slurp_to(const char *name, uint8_t *b, size_t cap)
+{
+    char path[500];
+    size_t n = 0;
+    FILE *f;
+    snprintf(path, sizeof path, "%s/%s", DATA, name);
+    if (!(f = fopen(path, "rb"))) return 0;
+    n = fread(b, 1, cap, f);
+    CHECK(n < cap);
+    fclose(f);
+    return n;
+}
+
+/* The block before which the file asks for an unlock, for a factory with no place in it; 0 none. *pay: the payments. */
+static uint32_t told(size_t *pay)
+{
+    gz_xb_deadline_t d[GZ_XB_MAX_DEADLINES];
+    size_t len = 0, n = 0;
+    uint32_t by = 0;
+    const char *why = NULL;
+    uint8_t *c = gzp_bundle_read(&PF, &len, &why);
+    CHECK(c && gz_xb_deadlines_get((gz_bytes_t){ c, len }, d, GZ_XB_MAX_DEADLINES, &n) == 1);
+    free(c);
+    *pay = 0;
+    for (size_t k = 0; k < n; k++) {
+        if (d[k].kind == GZ_XB_DL_PAYMENT) { ++*pay; continue; }
+        CHECK_EQ(by, 0);
+        by = d[k].deadline;
+    }
+    return by;
+}
+
+/* The records from `from` on, as the program's saves bring them; written when the notes ask for it, with nd deadlines. */
+static void saves(size_t from, const gz_xb_deadline_t *d, size_t nd)
+{
+    for (size_t i = from; i < NJ; i++) {
+        gz_record_t r;
+        r.type = J[i].type; r.bytes.data = JB + J[i].off; r.bytes.len = J[i].len;
+        if (gzp_bun_note(&r)) CHECK(gzp_bun_write(&PF, d, nd) == 0);
+    }
+}
+
+static void live(const uint8_t scope[32])
+{
+    uint8_t b[100], op[36];
+    size_t at = 0;
+    memcpy(op, PLAN.funding.txid, 32);
+    gz_put_u32(op + 32, PLAN.funding.vout);
+    CHECK(gz_rec_put(b, sizeof b, &at, 0, scope, 32) == GZ_OK && gz_rec_put(b, sizeof b, &at, 2, op, 36) == GZ_OK);
+    journal_add(GZ_XS_REC_LIVE, b, at);
+}
+
+/* Sixteen factories, each its own lobby, at place 1; the journal then cut back to nothing: only the file knows them. */
+static void sixteen_kept(int pair)
+{
+    uint8_t lobby[32] = { 0x70 };
+    int has;
+    fresh(E0 - 2);
+    PAIR = pair;
+    for (int k = 0; k < 16; k++) { lobby[1] = (uint8_t)(k + 1); factory(1, (uint8_t)(20 + k), lobby, 0); }
+    UNFUNDED[1] = 1;
+    write_all();
+    NJ = JU = 0;
+    write_all();
+    CHECK_EQ(entries(&has), 16);
+}
+
+/* A restored journal beside a full file (review B of #446, M3): the entries only the file knows count toward its places,
+ * so a factory joined since, with a later end date, finds none until its funding is recorded; then it has its place at
+ * once, not at the next start, and the member is paid while locked. Whichever has no place, the person is told. */
+static void test_crowded(int pair)
+{
+    static uint8_t was[1u << 20], now[1u << 20];
+    gz_xb_deadline_t d[GZ_XB_MAX_DEADLINES];
+    size_t pay, n;
+    int has;
+    sixteen_kept(pair);
+    CHECK_EQ(told(&pay), 0); CHECK_EQ(pay, 0);
+    memset(d, 0, sizeof d);
+    for (uint32_t k = 0; k < GZ_XB_MAX_DEADLINES; k++) {
+        d[k].kind = GZ_XB_DL_PAYMENT; d[k].a = k; d[k].h = E0; d[k].deadline = E0 - 88;
+    }
+    E_MORE = 2;
+    factory(0, 1, LOBBY_A, 0);
+    saves(0, d, 1);
+    CHECK_EQ(entries(&has), 16); CHECK(!has);
+    /* mutant slk-left-untold */
+    CHECK_EQ(told(&pay), E0 + 2); CHECK_EQ(pay, 1);
+    /* mutant slk-copy-always */
+    CHECK_EQ(slurp_to("watch.gzw.newer", now, sizeof now), 0);      /* an unlock pays it: nothing is lost */
+    n = slurp_to("watch.gzw", was, sizeof was);
+    live(LOBBY_A);
+    saves(NJ - 1, d, 1);
+    /* mutant slk-keep-uncounted */
+    CHECK_EQ(entries(&has), 16); CHECK(has);
+    CHECK_EQ(told(&pay), E0); CHECK_EQ(pay, 1);
+    /* the one that gave way is known to the file alone: the file as it was is kept */
+    /* mutant slk-copy-none */
+    CHECK(n > 0 && slurp_to("watch.gzw.newer", now, sizeof now) == n && memcmp(was, now, n) == 0);
+    /* two without a place: the earlier end date is the one said */
+    E_MORE = 5;
+    factory(2, 2, LOBBY_B, 0);
+    UNFUNDED[2] = 1;
+    saves(NJ - 2, d, 1);
+    /* mutant slk-left-latest */
+    CHECK_EQ(told(&pay), E0);
+    /* the list read back from the file at a start: its own old line is not kept beside the new one */
+    d[1].kind = GZ_XB_DL_EXIT_STEP; d[1].deadline = 7;
+    CHECK(gzp_bun_write(&PF, d, 2) == 0);
+    /* mutant slk-left-stale */
+    CHECK_EQ(told(&pay), E0); CHECK_EQ(pay, 1);
+    d[1] = d[0]; d[1].a = 1;
+    /* a list full of payments asks for the unlock already */
+    /* mutant slk-left-full */
+    CHECK(gzp_bun_write(&PF, d, GZ_XB_MAX_DEADLINES) == 0);
+    CHECK_EQ(told(&pay), 0); CHECK_EQ(pay, GZ_XB_MAX_DEADLINES);
+    CHECK(gzp_bun_write(&PF, NULL, 0) == 0);
+    lock();
+    /* mutant slk-step-uncounted */
+    CHECK_EQ(LW.n_step_deadlines, 1); CHECK_EQ(LW.n_payment_deadlines, 0); CHECK_EQ(LW.unlock_by, E0);
+    CHECK_EQ(LW.n_exits, RELEASE && !pair ? 0 : 16);
+    CHECK(LW.status_reason && strcmp(LW.status_reason, RELEASE && !pair ? "bundle_refused" : "bundle_kept_as_newer") == 0);
+    if (!pair) {                                        /* the world pays a solo tree's */
+        for (int k = 0; k < 7; k++) next_lw();
+        CHECK_EQ(got_of(0), RELEASE ? 0 : DIST_OWN);
+    }
+    unlock();
+    gzp_pfile_close(&PF);
+    sound();
+}
+
+/* channel_index of the channel of place `at`'s factory, noted: what gzp_bun_note says. */
+static int index_note(int at, uint8_t state, uint8_t bent)
+{
+    uint8_t b[80], id[32];
+    size_t n = 0;
+    gz_record_t r;
+    CI = at;
+    memcpy(id, PLAN.node[PLAN.n_nodes - 1].txid, 32);
+    id[31] ^= PLAN.chan_vout;
+    id[0] ^= bent;
+    CI = 0;
+    CHECK(gz_rec_put(b, sizeof b, &n, 2, id, 32) == GZ_OK && gz_rec_put(b, sizeof b, &n, 18, &state, 1) == GZ_OK);
+    r.type = 0x0005001cu; r.bytes.data = b; r.bytes.len = n;
+    return gzp_bun_note(&r);
+}
+
+/* An attempt whose channel index is retired can never be funded: its entry goes and no other, whether the journal
+ * knows it or the file alone. A program that does not run an entry cannot tell its channel and keeps it. */
+static void test_retired(int pair)
+{
+    const int knows = pair || !RELEASE;
+    int has;
+    sixteen_kept(pair);
+    factory(0, 1, LOBBY_A, 1);                          /* member 2: in a solo tree, the second output */
+    live(LOBBY_A);
+    saves(0, NULL, 0);
+    CHECK_EQ(entries(&has), 16); CHECK(has);
+    CHECK_EQ(PLAN.chan_vout, !pair);
+    /* mutant slk-retire-any-state, slk-retire-any */
+    CHECK_EQ(index_note(0, 1, 0), 0); CHECK_EQ(index_note(0, 2, 0), 0); CHECK_EQ(index_note(0, 3, 1), 0);
+    /* mutant slk-retire-off, slk-retire-vout */
+    CHECK_EQ(index_note(0, 3, 0), knows);
+    CHECK(gzp_bun_write(&PF, NULL, 0) == 0);
+    CHECK_EQ(entries(&has), 16); CHECK_EQ(has, !knows);  /* the one that gave way has its place again */
+    /* mutant slk-retire-kept */
+    CHECK_EQ(index_note(1, 3, 0), knows);
+    CHECK(gzp_bun_write(&PF, NULL, 0) == 0);
+    CI = 1; CHECK_EQ(entries(&has), knows ? 15 : 16); if (knows) CHECK(!has); CI = 0;
+    gzp_pfile_close(&PF);
+}
+
 int main(int argc, char **argv)
 {
-    static const char *const left[] = { "data/watch.gzw", "data/watch.gzw.bad", "data/watch.gzp", "data/watch.gzl", "data" };
+    static const char *const left[] = { "data/watch.gzw", "data/watch.gzw.bad", "data/watch.gzw.newer", "data/watch.gzp", "data/watch.gzl", "data" };
     char dir[300], path[400];
     if (argc != 2 || snprintf(dir, sizeof dir, "%s/slkXXXXXX", argv[1]) >= (int)sizeof dir || !mkdtemp(dir)) return 2;
     snprintf(DATA, sizeof DATA, "%s/data", dir);
@@ -327,6 +506,10 @@ int main(int argc, char **argv)
     test_attempts();
     test_file();
     test_restore();
+    test_crowded(0);
+    test_crowded(1);
+    test_retired(0);
+    test_retired(1);
     for (size_t i = 0; i < sizeof left / sizeof left[0]; i++) {
         snprintf(path, sizeof path, "%s/%s", dir, left[i]);
         (void)remove(path);

@@ -17,7 +17,9 @@ void gzp_bun_clear(void);
  * never loses an entry, storage-encryption.md 8.7.4 rule 4). The journal accounts for an attempt when it holds its plan
  * and its payouts, or its end. */
 void gzp_bun_keep(gz_bytes_t contents);
-/* The bundle from the records noted and the ndl deadlines of B10. When nothing is left and a bundle exists, it is
+/* The bundle from the records noted and the ndl deadlines of B10. An attempt that finds no place is told: the list gains
+ * the earliest E of those left out (GZ_XB_DL_EXIT_STEP, the one source of that kind), and a file that held one the
+ * journal does not know is kept as watch.gzw.newer. When nothing is left and a bundle exists, it is
  * written again empty (a new counter), so a locked watcher never runs an exit that has ended. 0, or -1 when the file
  * could not be written. */
 int gzp_bun_write(gzp_pfile_t *pf, const gz_xb_deadline_t *dl, size_t ndl);

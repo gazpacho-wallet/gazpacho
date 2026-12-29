@@ -359,11 +359,18 @@ static void test_note(void)
     CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, 0), GZ_XB_NOTE_NONE);
     CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, GZ_XE_END_MAX + 1), GZ_XB_NOTE_NONE);
     CHECK_EQ(n, 3);
-    /* the engine ended its own plan, the newest: the first attempt's payouts stay */
-    /* mutant xsb-end-wrong, xsb-end-kept, xsb-end-other-lobby */
+    /* the newest plan's funding can never exist: the payouts of the first attempt, which is live, stay */
+    /* mutant xsb-end-wrong, xsb-end-kept, xsb-end-other-lobby, xsb-end-void-current */
     CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, GZ_XE_END_VOID_FUNDING), GZ_XB_NOTE_DROP); CHECK_EQ(at, 1); CHECK_EQ(n, 2);
     CHECK(s[0].local[0] == 1 && memcmp(s[0].scope, LOBBY_A, 32) == 0); CHECK(memcmp(s[1].scope, LOBBY_B, 32) == 0);
-    CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, GZ_XE_END_DISTRIBUTION), GZ_XB_NOTE_NONE); CHECK_EQ(n, 2);
+    /* any other end is the end of the attempt the engine holds: the one that went live, not a plan made before or since */
+    CHECK_EQ(NOTE(GZ_XE_REC_PLAN, LOBBY_B, 2, 0), GZ_XB_NOTE_PUT); CHECK_EQ(at, 2);
+    CHECK_EQ(NOTE(GZ_XE_REC_PLAN, LOBBY_B, 1, 0), GZ_XB_NOTE_PUT); CHECK_EQ(at, 1);
+    CHECK_EQ(NOTE(GZ_XS_REC_LIVE, LOBBY_B, 2, 0), GZ_XB_NOTE_MARK); CHECK_EQ(at, 2);
+    /* mutant xsb-end-by-newest, xsb-live-both, xsb-live-not-current */
+    CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_B, 0, GZ_XE_END_DISTRIBUTION), GZ_XB_NOTE_DROP); CHECK_EQ(at, 2); CHECK_EQ(n, 2);
+    CHECK(s[1].local[0] == 1 && s[1].newest && !s[1].current);
+    CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_B, 0, GZ_XE_END_DISTRIBUTION), GZ_XB_NOTE_NONE); CHECK_EQ(n, 2);
     /* not a record of these, or one that does not read */
     CHECK_EQ(NOTE(GZ_XE_REC_STARTED, LOBBY_A, 1, 0), GZ_XB_NOTE_NONE);
     CHECK_EQ(NOTE(GZ_XE_REC_PLAN, LOBBY_A, 0, 0), GZ_XB_NOTE_NONE);
@@ -699,7 +706,7 @@ static void model(uint64_t seed)
 static void model_note(uint64_t seed)
 {
     static uint8_t b[60][200];
-    struct { uint32_t type; uint8_t lobby, fund; int how; } h[60];
+    struct { uint32_t type; uint8_t lobby, fund; int how, marks; } h[60];
     gz_xb_set_t s[60];
     size_t n = 0, at;
     RS = seed * 0x9e3779b97f4a7c15ull + 3;
@@ -714,17 +721,19 @@ static void model_note(uint64_t seed)
             scope[3] = (uint8_t)(h[k].lobby + 1);
             r = mk(b[k], h[k].type, scope, h[k].fund, h[k].how);
         }
-        (void)gz_xb_note(s, &n, 60, &r, &at);
+        h[k].marks = gz_xb_note(s, &n, 60, &r, &at) == GZ_XB_NOTE_MARK;   /* funded now, and not before */
         for (uint8_t lo = 0; lo < 3; lo++)
             for (uint8_t f = 1; f < 5; f++) {
-                int plan = 0, held = 0, live = 0, newest = 0, found = 0;
+                int plan = 0, held = 0, live = 0, newest = 0, current = 0, found = 0;
                 for (int q = 0; q <= k; q++) {
                     if (h[q].lobby != lo) continue;
                     if (h[q].type == GZ_XE_REC_ENDED) {
-                        if (h[q].how >= 1 && h[q].how <= 15 && newest) plan = held = live = newest = 0;
+                        if (h[q].how >= 1 && h[q].how <= 15 && (h[q].how == GZ_XE_END_VOID_FUNDING ? newest : current))
+                            plan = held = live = newest = current = 0;
                         continue;
                     }
-                    if (h[q].type == GZ_XE_REC_PLAN) newest = h[q].fund == f;
+                    if (h[q].type == GZ_XE_REC_PLAN) newest = current = h[q].fund == f;
+                    if (h[q].marks) current = h[q].fund == f;
                     if (h[q].fund != f) continue;
                     if (h[q].type == GZ_XE_REC_PLAN) plan = 1;
                     if (h[q].type == GZ_XE_REC_PAYOUTS_HELD) held = 1;
@@ -733,7 +742,8 @@ static void model_note(uint64_t seed)
                 for (size_t i = 0; i < n; i++)
                     if (s[i].scope[3] == lo + 1 && s[i].local[0] == f) {
                         found++;
-                        CHECK(s[i].has_plan == plan && s[i].has_held == held && s[i].live == live && s[i].newest == newest);
+                        CHECK(s[i].has_plan == plan && s[i].has_held == held && s[i].live == live && s[i].newest == newest &&
+                              s[i].current == current);
                     }
                 CHECK_EQ(found, plan || held);
                 want += plan || held;
