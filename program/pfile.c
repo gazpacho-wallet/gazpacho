@@ -390,6 +390,7 @@ int gzp_pfile_open(gzp_pfile_t *pf, const char *data_dir, const char *store_dir,
         char nb[4200];
         struct stat st;
         if (snprintf(nb, sizeof nb, "%s.newer", pf->path) < (int)sizeof nb && stat(nb, &st) == 0) pf->newer_kept = 1;
+        if (snprintf(nb, sizeof nb, "%s.newer", pf->bundle_path) < (int)sizeof nb && stat(nb, &st) == 0) pf->newer_kept = 1;
     }
     if (!create) return 0;
     /* The unlocked node: a file it cannot use is started again (the journal
@@ -473,22 +474,25 @@ int gzp_pfile_append(gzp_pfile_t *pf, const gz_chpf_entry_t *e)
     return 0;
 }
 
-int gzp_pfile_keep_newer(gzp_pfile_t *pf)
+static int keep_newer(gzp_pfile_t *pf, const char *path)
 {
     char nb[4200];
     struct stat st;
     uint8_t *b;
     size_t len;
     int err, r;
-    if (snprintf(nb, sizeof nb, "%s.newer", pf->path) >= (int)sizeof nb) return -1;
+    if (snprintf(nb, sizeof nb, "%s.newer", path) >= (int)sizeof nb) return -1;
     pf->newer_kept = 1;
     if (stat(nb, &st) == 0) return 0;   /* the first evidence kept is never replaced */
-    b = slurp(pf->path, &len, &err);
+    b = slurp(path, &len, &err);
     if (!b) return err ? -1 : 0;
     r = replace_file(nb, b, len);
     free(b);
     return r;
 }
+
+int gzp_pfile_keep_newer(gzp_pfile_t *pf) { return keep_newer(pf, pf->path); }
+int gzp_bundle_keep_newer(gzp_pfile_t *pf) { return keep_newer(pf, pf->bundle_path); }
 
 int gzp_pfile_settle(gzp_pfile_t *pf)
 {

@@ -240,6 +240,7 @@ static void x_start(gzp_lwatch_t *w)
             w->n_payment_deadlines = 0;
             for (size_t k = 0; k < ndl; k++)
                 if (dl[k].kind == GZ_XB_DL_PAYMENT) w->n_payment_deadlines++;
+                else w->n_step_deadlines++;
             w->unlock_by = gz_xb_unlock_by(dl, ndl);
             if (ndl) gzp_log("lwatch-deadlines n=%zu unlock_by=%u", ndl, (unsigned)w->unlock_by);
         } else {

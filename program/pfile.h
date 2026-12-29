@@ -61,7 +61,8 @@ typedef struct {
     struct gz_sc_framekey *kwp, *kwl;
     uint64_t log_end, log_count;
     uint8_t log_id[16];
-    int newer_kept;                /* watch.gzp.newer exists: a file found newer than the journal (8.7.4 rule 4) */
+    int newer_kept;                /* watch.gzp.newer or watch.gzw.newer exists: a file found newer than the journal
+                                    * (8.7.4 rule 4) */
     /* watch.gzw, the watch-and-exit bundle (8.7.2; SL2 design 2 W3) */
     char bundle_path[4096];
     uint8_t bundle_id[16];
@@ -96,6 +97,8 @@ int gzp_pfile_append(gzp_pfile_t *pf, const gz_chpf_entry_t *e);
  * never shrunk or rewritten from the journal: the journal's missing
  * entries are appended to it (the union). 0, or -1 on an I/O error. */
 int gzp_pfile_keep_newer(gzp_pfile_t *pf);
+/* The same for the bundle, as watch.gzw.newer, before a factory only the file knows loses its place in it (bunset.c). */
+int gzp_bundle_keep_newer(gzp_pfile_t *pf);
 /* After the unlocked start's merge: the store record names this file with
  * its count, never lower than a count it already had for the same file
  * (rule 7). The state is OK when the file holds at least that many

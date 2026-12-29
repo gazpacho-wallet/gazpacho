@@ -1607,8 +1607,8 @@ static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id);
  * confirmed (8.7.4 rule 1). At an unlocked start the list of the bundle on
  * disk is kept until the node has started and gives its own (a crash right
  * after a release restarts with the entry; IL-8's restart variant). Exit
- * steps that need the key (kind 2) have no source yet: blank to fill with
- * the exit engine's key-needing steps. */
+ * steps that need the key (kind 2) are bunset.c's, made afresh at each
+ * write: a factory with no place in the bundle. */
 static gz_xb_deadline_t BDL[GZ_XB_MAX_DEADLINES];
 static size_t BDL_N;
 
@@ -1680,7 +1680,8 @@ static void bdl_from_disk(gzp_exec_t *ex)
     uint8_t *c = gzp_bundle_read(ex->pf, &len, &why);
     BDL_N = 0;
     if (!c) return;
-    if (gz_xb_deadlines_get((gz_bytes_t){ c, len }, BDL, GZ_XB_MAX_DEADLINES, &n) == 1) BDL_N = n;
+    if (gz_xb_deadlines_get((gz_bytes_t){ c, len }, BDL, GZ_XB_MAX_DEADLINES, &n) == 1)
+        BDL_N = n;
     gzp_bun_keep((gz_bytes_t){ c, len });   /* its factories, until the journal accounts for each (D-solo4b-24) */
     memset(c, 0, len);
     free(c);
@@ -2223,6 +2224,7 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
             ex->api->lw_take_out = ex->lw->status_take_out;
             ex->api->lw_unlock_by = ex->lw->unlock_by;
             ex->api->lw_payment_secret = ex->lw->n_payment_deadlines > 0;
+            ex->api->lw_left_out = ex->lw->n_step_deadlines > 0;
         }
     }
     for (;;) {
@@ -2245,7 +2247,7 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
     if (ex->lw) {
         gzp_lwatch_stop(ex->lw);
         if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0, ex->api->lw_take_out = 0,
-                       ex->api->lw_unlock_by = 0, ex->api->lw_payment_secret = 0;
+                       ex->api->lw_unlock_by = 0, ex->api->lw_payment_secret = 0, ex->api->lw_left_out = 0;
     }
     free(fds);
     if (rc == GZP_RUN_RESTART) gzp_log("node-starting-unlocked");
@@ -2274,6 +2276,7 @@ int gzp_exec_wait_version(gzp_exec_t *ex)
             ex->api->lw_take_out = ex->lw->status_take_out;
             ex->api->lw_unlock_by = ex->lw->unlock_by;
             ex->api->lw_payment_secret = ex->lw->n_payment_deadlines > 0;
+            ex->api->lw_left_out = ex->lw->n_step_deadlines > 0;
         }
     }
     for (;;) {

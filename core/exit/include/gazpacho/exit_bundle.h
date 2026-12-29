@@ -164,7 +164,8 @@ int gz_xb_entry_end(gz_bytes_t entry, uint32_t *end_height);
 typedef struct {
     uint8_t scope[32], local[32];
     uint8_t has_plan, has_held;
-    uint8_t newest;          /* the scope's newest plan: the engine's own (a later plan replaces, until started) */
+    uint8_t newest;          /* the scope's newest plan */
+    uint8_t current;         /* the attempt the engine holds: the newest plan's, until one goes live, then that one */
     uint8_t live;            /* its funding confirmed (exit_live) */
 } gz_xb_set_t;
 
@@ -176,10 +177,11 @@ typedef enum {
     GZ_XB_NOTE_FULL          /* no room: call again with room for one more set */
 } gz_xb_note_t;
 
-/* One journal record, in the journal's order. An exit_ended drops the set of the scope's newest plan only (the plan the
- * engine ended); an attempt before it stays, ranked last: a payout of it that can never confirm costs a place, one
- * dropped too early could cost the money. An exit_ended that does not read, or names an end this program does not
- * know, drops nothing. */
+/* One journal record, in the journal's order. An exit_ended drops one set of its scope and no other: the attempt the
+ * engine holds (`current`), or, when it says that the funding can never exist (GZ_XE_END_VOID_FUNDING), the newest
+ * plan's: a funding recorded live since is another attempt's, and its payouts stay. Any other attempt stays until its
+ * own end: a payout that can never confirm costs a place, one dropped too early could cost the money. An exit_ended
+ * that does not read, or names an end this program does not know, drops nothing. */
 gz_xb_note_t gz_xb_note(gz_xb_set_t *set, size_t *n, size_t cap, const gz_record_t *r, size_t *at);
 /* Which sets go first when there are more than GZ_XB_MAX_FACTORIES, the lowest first (then the earliest E): 0 funded,
  * 1 the scope's newest plan, 2 an earlier attempt. */
