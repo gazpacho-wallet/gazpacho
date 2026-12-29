@@ -105,6 +105,13 @@ void gzp_csrc_stop(gzp_chain_t *c);
 void gzp_csrc_turn(gzp_chain_t *c);
 /* 1 while a swap is ready and waits for the old worker to be idle (the loop turns again soon). */
 int gzp_csrc_swap_waiting(const gzp_chain_t *c);
+/* The servers' current minimum fee, asked by the monitor's thread on its own clients, so that no server, however slow,
+ * holds up the loop (a breach answer waits for the loop). Loop thread. ask: 0, or -1 (no monitor: nobody will answer).
+ * take: 1 once the servers have been asked since the last ask, with how many answered and the higher answer, else 0. */
+int gzp_csrc_mempool_ask(gzp_chain_t *c);
+int gzp_csrc_mempool_take(gzp_chain_t *c, int *answered, uint64_t *sat_per_kvb);
+/* 1 while an answer is awaited (the loop turns again soon). */
+int gzp_csrc_mempool_waiting(const gzp_chain_t *c);
 /* Something the status shows changed (the worker's sources state). */
 void gzp_csrc_changed(gzp_chain_t *c);
 /* A snapshot, for the local API (loop thread). Zeroed without a monitor. */

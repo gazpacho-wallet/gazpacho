@@ -24,7 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EL = os.path.dirname(HERE)
 PORT = os.path.dirname(EL)
 CC = os.environ.get("CC", "cc")
-LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c", "chainw.c"]
+LIB = ["chain.c", "headers.c", "verify.c", "json.c", "esplora.c", "multi.c", "watch.c", "chainw.c",
+       "guard.c"]
 OURS = ["electrum/electrum.c", "electrum/electrum_parse.c", "electrum/tests/fake_electrum.c",
         "electrum/tests/test_electrum.c"]
 INC = ["-I", "include", "-I", "electrum/include"]

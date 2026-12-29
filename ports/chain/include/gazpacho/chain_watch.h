@@ -260,6 +260,22 @@ typedef struct gz_chainw gz_chainw;
  * how a member keeps a factory's funding txid to itself until the host has
  * broadcast it (docs/notes/chain-port.md section 9). */
 #define GZ_CHAINW_NOT_BEFORE 1u
+/* Outputs the guards look at, at most (gz_chainw_guard). */
+#define GZ_CHAINW_GUARDED_MAX 4u
+/* Between two looks of a guard at one output (D-cwdesign-2). */
+#define GZ_CHAINW_LOOK_MS 120000u
+/* Copies waiting at one guard. Four outputs' penalties, at most 44 each, are
+ * 176. */
+#define GZ_CHAINW_COPIES_MAX 256u
+
+/* One server of the guards': a backend of its own, over this server alone,
+ * that nobody else calls. `interrupt` as in gz_chainw_config, for this
+ * backend only. */
+typedef struct gz_chainw_guard_source {
+  const gz_chain *chain;
+  void (*interrupt)(void *interrupt_ctx, bool on);
+  void *interrupt_ctx;
+} gz_chainw_guard_source;
 
 typedef struct gz_chainw_config {
   /* Created by the loop thread before gz_chainw_new, used only by the
@@ -325,6 +341,20 @@ typedef struct gz_chainw_config {
    * shutdown waits for the request in progress, up to the backend's limits. */
   void (*interrupt)(void *interrupt_ctx, bool on);
   void *interrupt_ctx;
+  /* The guards: one more thread for each server of a set of two or more,
+   * which looks at the outputs of gz_chainw_guard every GZ_CHAINW_LOOK_MS and
+   * sends what gz_chainw_copy gives it, at its own server alone and whatever
+   * the others do. A spend it verified with `verify_spend` (required with
+   * guards) is told as GZ_CHAINW_SPEND_ONE_SOURCE: when its server first
+   * names it, and then as often as that event's comment says, or, with no
+   * tip read for as long, though the servers had agreed. It tells nothing
+   * else. n_guards 0..GZ_MULTI_MAX_SERVERS; 0: none, and nothing changes. The
+   * array is copied; the chains are used until gz_chainw_free returns.
+   * docs/notes/chain-port.md, "The guards". */
+  const gz_chainw_guard_source *guards;
+  size_t n_guards;
+  gz_multi_verify_spend_fn verify_spend;
+  void *verify_ctx;
 } gz_chainw_config;
 
 /* tip_poll 60 s, retry 5 s to 5 min, burial depth 3, 256 watches, 1,024
@@ -403,6 +433,20 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint_tagged(gz_chainw *w, const uin
  * Dropping a watch that is not set is not an error. */
 GZ_CHAINW_MUST_CHECK int gz_chainw_unwatch_tx(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN]);
 GZ_CHAINW_MUST_CHECK int gz_chainw_unwatch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout);
+/*
+ * A channel's funding output, whose revoked spend must be answered in time:
+ * from now on each guard (gz_chainw_config.guards) looks at it. Beside the
+ * watch, not instead of it, and it takes effect in this call: it is no
+ * request, so neither a full queue nor what the worker is waiting for holds
+ * it up. Call it when the program decides to watch, however late the watch
+ * itself is accepted. Again for the same output: a spend found is told
+ * again. `held`: as GZ_CHAINW_NOT_BEFORE, for the guards. GZ_CHAINW_OK, also
+ * without guards; GZ_CHAINW_FULL: GZ_CHAINW_GUARDED_MAX are looked at (also
+ * counted, gz_chainw_stats.unguarded): ask again after a gz_chainw_unguard.
+ */
+GZ_CHAINW_MUST_CHECK int gz_chainw_guard(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, bool held);
+/* No guard looks at it any more, from this call on. */
+GZ_CHAINW_MUST_CHECK int gz_chainw_unguard(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout);
 /* `txid` can have been broadcast: after `delay_ms` more, every watch held
  * back for it (the transaction watch and the watches on its outputs) is
  * looked at like any other. */
@@ -425,6 +469,36 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_broadcast(gz_chainw *w, uint64_t id, const ui
  * refused and the failure would look like something else. */
 GZ_CHAINW_MUST_CHECK int gz_chainw_broadcast_package(gz_chainw *w, uint64_t id, const uint8_t *parent,
                                 size_t parent_len, const uint8_t *child, size_t child_len);
+
+/* What became of one gz_chainw_copy, over the guards. */
+typedef struct gz_chainw_copy_info {
+  size_t held;    /* guards that will send it */
+  size_t evicted; /* guards whose full queue let another go for it */
+  size_t refused; /* guards whose full queue kept the others */
+  bool answers;   /* it spends a spender of a guarded output that a server showed: a penalty */
+} gz_chainw_copy_info;
+
+/*
+ * Gives each guard a copy of a transaction that goes, or is to go, to
+ * gz_chainw_broadcast: call it when the program decides to send, not when the
+ * worker has room. Advice to nobody: no event follows, and the broadcast's
+ * own result says what it always did. A guard sends it once, or up to
+ * broadcast_attempts times with the same growing waits while its server gives
+ * no usable answer; a refusal ends it. One already waiting there (the same
+ * txid) is not queued twice, but has all its tries again.
+ *
+ * At GZ_CHAINW_COPIES_MAX waiting, what answers a breach wins: first a
+ * transaction that spends the spender this guard's own server names for a
+ * guarded output, then one that spends a spender any server showed, then the
+ * rest. The newest of the least leaves, or the newcomer is refused. That
+ * server then has it only from the worker, if the program handed it over
+ * (gz_chainw_broadcast): keep it from the worker only when `held` counts
+ * every configured server. A guard sends in the same order.
+ *
+ * GZ_CHAINW_OK (*out says the rest; without guards all 0), or
+ * GZ_CHAINW_INVALID: no transaction, or no memory.
+ */
+GZ_CHAINW_MUST_CHECK int gz_chainw_copy(gz_chainw *w, const uint8_t *raw, size_t len, gz_chainw_copy_info *out);
 
 /*
  * Look up output `vout` of `txid` once (review of #404): the worker asks its
@@ -465,11 +539,30 @@ typedef struct gz_chainw_stats {
   size_t coins;         /* coin lookups without an answer yet */
   size_t queued_events; /* waiting for gz_chainw_take */
   size_t queued_requests;
+  size_t guards;        /* threads beside the worker, one per server */
+  uint64_t unguarded;   /* gz_chainw_guard calls that found no place */
 } gz_chainw_stats;
 void gz_chainw_stats_get(gz_chainw *w, gz_chainw_stats *out);
 
-/* Ends the request in progress (with `interrupt`), stops and joins the
- * worker, and frees everything. Does not destroy the chain. With `interrupt`
+/* One guard's work since the worker started. */
+typedef struct gz_chainw_guard_stats {
+  uint64_t looks;      /* questions about an output */
+  uint64_t failed;     /* of them without a usable answer */
+  uint64_t unverified; /* spenders named that could not be verified */
+  uint64_t told;       /* GZ_CHAINW_SPEND_ONE_SOURCE events */
+  uint64_t sent;       /* copies its server took, or had */
+  uint64_t rejected;   /* copies it refused */
+  uint64_t given_up;   /* copies dropped after broadcast_attempts tries */
+  uint64_t evicted;    /* copies that left a full queue for another */
+  uint64_t refused;    /* copies a full queue did not take */
+  size_t waiting;      /* copies waiting now */
+  bool wrong_network;  /* its server is on another network: never asked again */
+} gz_chainw_guard_stats;
+/* False: there is no guard `i`. */
+bool gz_chainw_guard_stats_get(gz_chainw *w, size_t i, gz_chainw_guard_stats *out);
+
+/* Ends the requests in progress (with `interrupt`), stops and joins the
+ * worker and the guards, and frees everything. Does not destroy the chain. With `interrupt`
  * this returns within about a second; without, within the backend's limits
  * for one request. `w` may be NULL. */
 void gz_chainw_free(gz_chainw *w);

@@ -665,6 +665,46 @@ static void hex_plain(const uint8_t *in, size_t len, char *out) {
 }
 
 /*
+ * Waits for this client's turn at the server: in the order of asking, and at
+ * least interval_ms after the last request of any client. True: the request
+ * may start, at *at. False: the wait was cut short (the transport was
+ * interrupted), and the place is given up, so that nobody waits behind it.
+ */
+static bool pacer_turn(gz_esplora_pacer *p, const gz_http *http, uint64_t *at) {
+  struct gz_esplora_waiter me = {NULL}, **link;
+  bool mine = false, cut = false;
+  pthread_mutex_lock(&p->mu);
+  for (link = &p->first; *link != NULL; link = &(*link)->next) {
+  }
+  *link = &me;
+  while (!mine && !cut) {
+    uint64_t now = http->now_ms(http->ctx), ahead = 0, left = 0;
+    for (const struct gz_esplora_waiter *q = p->first; q != &me; q = q->next) ahead++;
+    if (p->has_last && now >= p->last_ms && now - p->last_ms < p->interval_ms)
+      left = p->interval_ms - (now - p->last_ms);
+    left += ahead * p->interval_ms;
+    if (left == 0 && ahead != 0) left = 1;
+    if (left == 0) {
+      mine = true;
+      p->last_ms = now;
+      p->has_last = true;
+      *at = now;
+      break;
+    }
+    if (left > UINT32_MAX) left = UINT32_MAX;
+    pthread_mutex_unlock(&p->mu);
+    http->sleep_ms(http->ctx, (uint32_t)left);
+    cut = http->now_ms(http->ctx) - now < left;
+    pthread_mutex_lock(&p->mu);
+  }
+  for (link = &p->first; *link != &me; link = &(*link)->next) {
+  }
+  *link = me.next;
+  pthread_mutex_unlock(&p->mu);
+  return mine;
+}
+
+/*
  * One request with the rate limit, the retries and the size cap. Returns
  * GZ_CHAIN_OK when an HTTP response was received whose status is not 429 or
  * 5xx (the caller interprets the status), GZ_CHAIN_TOO_LARGE, or
@@ -698,22 +738,8 @@ static gz_chain_result es_request_as(esplora *es, bool post, const char *content
       es->http.sleep_ms(es->http.ctx, (uint32_t)(gap - (now - es->last_ms)));
       now = es->http.now_ms(es->http.ctx);
     }
-    if (es->cfg.pacer != NULL) {
-      /* the server's pace, shared with the program's other clients of it */
-      gz_esplora_pacer *p = es->cfg.pacer;
-      pthread_mutex_lock(&p->mu);
-      for (;;) {
-        now = es->http.now_ms(es->http.ctx);
-        if (!p->has_last || now < p->last_ms || now - p->last_ms >= p->interval_ms) break;
-        uint32_t left = (uint32_t)(p->interval_ms - (now - p->last_ms));
-        pthread_mutex_unlock(&p->mu);
-        es->http.sleep_ms(es->http.ctx, left);
-        pthread_mutex_lock(&p->mu);
-      }
-      p->last_ms = now;
-      p->has_last = true;
-      pthread_mutex_unlock(&p->mu);
-    }
+    /* the server's pace, shared with the program's other clients of it; interrupted: nothing is sent */
+    if (es->cfg.pacer != NULL && !pacer_turn(es->cfg.pacer, &es->http, &now)) return GZ_CHAIN_UNREACHABLE;
     es->last_ms = now;
     es->has_last = true;
 

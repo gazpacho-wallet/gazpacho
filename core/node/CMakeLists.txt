@@ -83,7 +83,8 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/signing/round_msg.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_engine.c ${CMAKE_SOURCE_DIR}/core/exit/exit_cycle.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_request.c ${CMAKE_SOURCE_DIR}/core/exit/exit_drain.c
-              ${CMAKE_SOURCE_DIR}/core/exit/exit_force.c ${CMAKE_SOURCE_DIR}/core/exit/exit_hostrec.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_force.c ${CMAKE_SOURCE_DIR}/core/exit/exit_solo.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_hostrec.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_tdl.c ${CMAKE_SOURCE_DIR}/core/channel/chan_hostpub.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_tx.c ${CMAKE_SOURCE_DIR}/core/channel/chan_script.c

@@ -40,6 +40,8 @@ struct gzp_chain_net {
 /* A watch the node holds (D-chainwire-6). */
 struct gzp_chain_watch {
     int is_tx;
+    int first;   /* a channel's funding output: the guards look at it */
+    int guarded; /* they do; else they had no room yet */
     uint8_t txid[32];
     uint32_t vout, depth, gen;
 };
@@ -84,6 +86,8 @@ struct gzp_chain_req {
     uint8_t txid[32];
     uint32_t vout, depth;
     uint32_t gen; /* REQ_WATCH_*: the action's generation, the watch's tag */
+    int lane;     /* GZP_LANE_*, where it waits */
+    int awaited;  /* REQ_BROADCAST: its id was asked for, a package's child waits for its result */
     uint64_t id;
     uint8_t *tx; /* REQ_BROADCAST: a copy; REQ_PACKAGE: the parent then the child */
     size_t len;
@@ -105,7 +109,7 @@ int gzp_chain_timeout(const gzp_chain_t *c, uint64_t now)
 {
     (void)now;
     if (c->active && c->n_backlog) return GZP_CHAIN_RETRY_MS;
-    return c->active && gzp_csrc_swap_waiting(c) ? GZP_CHAIN_SWAP_TURN_MS : -1;
+    return c->active && (gzp_csrc_swap_waiting(c) || gzp_csrc_mempool_waiting(c)) ? GZP_CHAIN_SWAP_TURN_MS : -1;
 }
 
 static void req_free(gzp_chain_req_t *r)
@@ -127,6 +131,7 @@ static void backlog_clear(gzp_chain_t *c)
     size_t i;
     for (i = 0; i < c->n_backlog; i++) req_free(&c->backlog[i]);
     c->n_backlog = 0;
+    memset(c->n_lane, 0, sizeof c->n_lane);
 }
 
 /* One request to the worker. GZ_CHAINW_* */
@@ -134,7 +139,8 @@ static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
 {
     switch (r->kind) {
     case REQ_WATCH_TX: return gz_chainw_watch_tx_tagged(c->w, r->txid, r->depth, 0, r->gen);
-    case REQ_WATCH_OUTPOINT: return gz_chainw_watch_outpoint_tagged(c->w, r->txid, r->vout, r->depth, 0, r->gen);
+    case REQ_WATCH_OUTPOINT:
+        return gz_chainw_watch_outpoint_tagged(c->w, r->txid, r->vout, r->depth, 0, r->gen);
     case REQ_UNWATCH_TX: return gz_chainw_unwatch_tx(c->w, r->txid);
     case REQ_UNWATCH_OUTPOINT: return gz_chainw_unwatch_outpoint(c->w, r->txid, r->vout);
     case REQ_PACKAGE:
@@ -183,16 +189,43 @@ static void taken(gzp_chain_t *c, gzp_chain_req_t *r)
     req_free(r);
 }
 
-/* Asks again for what was refused, oldest first; stops at the first that is
- * refused again, so the order of requests is kept. */
+/* What the guards did, for the log: when something changed that tells of a server or of a copy that did not go. */
+static void guards_say(gzp_chain_t *c)
+{
+    gz_chainw_guard_stats s;
+    gz_chainw_stats all;
+    if (!c->n_guards) return;
+    for (size_t i = 0; i < c->n_guards && gz_chainw_guard_stats_get(c->w, i, &s); i++) {
+        const gz_chainw_guard_stats *o = &c->guard_seen[i];
+        if (s.told == o->told && s.unverified == o->unverified && s.rejected == o->rejected && s.given_up == o->given_up &&
+            s.evicted == o->evicted && s.refused == o->refused && s.wrong_network == o->wrong_network)
+            continue;
+        gzp_log("chain-guard server=%zu looks=%llu failed=%llu unverified=%llu told=%llu sent=%llu rejected=%llu "
+                "given_up=%llu evicted=%llu refused=%llu waiting=%zu wrong_network=%d", i, (unsigned long long)s.looks,
+                (unsigned long long)s.failed, (unsigned long long)s.unverified, (unsigned long long)s.told,
+                (unsigned long long)s.sent, (unsigned long long)s.rejected, (unsigned long long)s.given_up,
+                (unsigned long long)s.evicted, (unsigned long long)s.refused, s.waiting, s.wrong_network ? 1 : 0);
+        c->guard_seen[i] = s;
+    }
+    gz_chainw_stats_get(c->w, &all);
+    if (all.unguarded != c->unguarded_seen) gzp_log("chain-unguarded outputs=%llu", (unsigned long long)all.unguarded);
+    c->unguarded_seen = all.unguarded;
+}
+
+/* Asks again for what was refused, lane by lane, oldest first; stops at the
+ * first that is refused again, so the order of requests is kept. */
 int gzp_chain_retry(gzp_chain_t *c)
 {
     size_t done = 0;
+    uint64_t mm = 0;
+    int answered = 0;
     if (!c->active) return 0;
+    if (gzp_csrc_mempool_take(c, &answered, &mm) && c->mempool_answer) c->mempool_answer(c->mempool_ctx, answered, mm);
     /* a swap of sources whose new sources have synced to the tip told: made now if nothing waits on the old
      * worker (csrc.h; D-chainwire-6) */
     gzp_csrc_turn(c);
     if (!c->active) return -1;
+    guards_say(c);
     while (done < c->n_backlog) {
         int rc = ask(c, &c->backlog[done]);
         if (rc != GZ_CHAINW_OK) {
@@ -201,6 +234,7 @@ int gzp_chain_retry(gzp_chain_t *c)
             break;
         }
         taken(c, &c->backlog[done]);
+        c->n_lane[c->backlog[done].lane]--;
         done++;
     }
     if (done) {
@@ -211,12 +245,35 @@ int gzp_chain_retry(gzp_chain_t *c)
     return 0;
 }
 
-/* A request: asked now unless older ones wait (the order is kept), else
- * kept. 0, or -1: fatal. Takes the copy in r->tx. */
+/* How many requests a lane holds: the answers' a quarter (four channels' penalties are 176 at most), the others' all. */
+static size_t lane_room(const gzp_chain_t *c, int lane)
+{
+    return lane == GZP_LANE_ANSWER ? (c->backlog_cap + 3) / 4 : c->backlog_cap;
+}
+
+/* Takes the request at `i` out, not asked. */
+static void backlog_drop(gzp_chain_t *c, size_t i, const char *why)
+{
+    gzp_log("chain-broadcast-dropped id=%llu why=%s", (unsigned long long)c->backlog[i].id, why);
+    req_free(&c->backlog[i]);
+    c->n_lane[c->backlog[i].lane]--;
+    c->n_backlog--;
+    memmove(&c->backlog[i], &c->backlog[i + 1], (c->n_backlog - i) * sizeof *c->backlog);
+}
+
+/* A request: asked now unless one of its lane or of a lane before it waits
+ * (the order is kept), else kept. 0, or -1: fatal. Takes the copy in r->tx.
+ * [DEVIATION] D-guard-4: with guards only a full lane of watches is fatal. A
+ * full lane of answers lets its oldest go (what is newest pays most), and of
+ * what else is sent the newcomer is not kept: written, and for a guard's
+ * server still sent by the guard. */
 static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
 {
     int rc = GZ_CHAINW_BUSY;
-    if (c->n_backlog == 0) {
+    size_t at = 0;
+    if (!c->n_guards) r->lane = GZP_LANE_WATCH;
+    for (int l = 0; l <= r->lane; l++) at += c->n_lane[l];
+    if (at == 0) {
         rc = ask(c, r);
         if (rc == GZ_CHAINW_OK) {
             taken(c, r);
@@ -228,39 +285,74 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
             return k;
         }
     }
-    if (c->n_backlog == c->backlog_cap) {
-        c->why = "chain-backlog-full";
-        gzp_log("chain-backlog-full held=%zu", c->n_backlog);
-        req_free(r);
-        return -1;
+    if (c->n_lane[r->lane] >= lane_room(c, r->lane)) {
+        if (r->lane == GZP_LANE_WATCH) {
+            c->why = "chain-backlog-full";
+            gzp_log("chain-backlog-full held=%zu", c->n_backlog);
+            req_free(r);
+            return -1;
+        }
+        if (r->lane == GZP_LANE_SEND) {
+            gzp_log("chain-broadcast-dropped id=%llu why=backlog-full", (unsigned long long)r->id);
+            req_free(r);
+            return 1;
+        }
+        backlog_drop(c, c->n_lane[GZP_LANE_WATCH], "newer-answers");
+        at--;
     }
-    c->backlog[c->n_backlog++] = *r;
+    memmove(&c->backlog[at + 1], &c->backlog[at], (c->n_backlog - at) * sizeof *c->backlog);
+    c->backlog[at] = *r;
+    c->n_backlog++;
+    c->n_lane[r->lane]++;
     gzp_log("chain-busy kind=%d held=%zu", r->kind, c->n_backlog);
     return 0;
 }
 
+static struct gzp_chain_watch *watch_find(const gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout)
+{
+    for (size_t i = 0; c->watches && i < c->n_watches; i++) {
+        struct gzp_chain_watch *w = &c->watches[i];
+        if (w->is_tx == is_tx && !memcmp(w->txid, txid, 32) && (is_tx || w->vout == vout)) return w;
+    }
+    return NULL;
+}
+
+/* A channel's output is the guards' in the call that watches it: no request, so nothing holds it up. 1: they have it. */
+static int guard_set(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout)
+{
+    return gz_chainw_guard(c->w, txid, vout, false) == GZ_CHAINW_OK;
+}
+
+/* A place is free: for a channel's output that found none (a new channel watched before the old one is dropped). */
+static void guard_rest(gzp_chain_t *c)
+{
+    for (size_t i = 0; i < c->n_watches; i++) {
+        struct gzp_chain_watch *w = &c->watches[i];
+        if (w->first && !w->guarded && !(w->guarded = guard_set(c, w->txid, w->vout))) return;
+    }
+}
+
 /* The watch table: set (or set again, its depth and tag the newest), or dropped. */
 static void watch_note(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen,
-                       int drop)
+                       int first, int guarded, int drop)
 {
-    size_t i;
+    struct gzp_chain_watch *w = watch_find(c, is_tx, txid, vout);
     if (!c->watches) return;
-    for (i = 0; i < c->n_watches; i++)
-        if (c->watches[i].is_tx == is_tx && !memcmp(c->watches[i].txid, txid, 32) && (is_tx || c->watches[i].vout == vout))
-            break;
     if (drop) {
-        if (i < c->n_watches) c->watches[i] = c->watches[--c->n_watches];
+        if (w) *w = c->watches[--c->n_watches];
         return;
     }
-    if (i == c->n_watches) {
+    if (!w) {
         if (c->n_watches == GZP_MAX_WATCHES) return;   /* the worker refuses more anyway (FULL) */
-        c->n_watches++;
+        w = &c->watches[c->n_watches++];
     }
-    c->watches[i].is_tx = is_tx;
-    memcpy(c->watches[i].txid, txid, 32);
-    c->watches[i].vout = vout;
-    c->watches[i].depth = depth;
-    c->watches[i].gen = gen;
+    w->first = first;
+    w->guarded = guarded;
+    w->is_tx = is_tx;
+    memcpy(w->txid, txid, 32);
+    w->vout = vout;
+    w->depth = depth;
+    w->gen = gen;
 }
 
 int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen)
@@ -277,19 +369,23 @@ int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, u
     r.depth = depth;
     r.gen = gen;                 /* the watch's tag, in the same request (review A of #132, L1) */
     rc = submit(c, &r);
-    if (rc == 0) watch_note(c, 1, txid, 0, depth, gen, 0);
+    if (rc == 0) watch_note(c, 1, txid, 0, depth, gen, 0, 0, 0);
     gzpc_watch(GZPC_WATCH_TX, txid, 0, 0, 1, depth, gen, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
     return rc;
 }
 
-int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
+static int watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen, int first)
 {
     gzp_chain_req_t r;
-    int rc;
+    const struct gzp_chain_watch *had;
+    int rc, guarded;
     if (!c->active) {
         gzpc_watch(GZPC_WATCH_OUTPOINT, txid, 1, vout, 1, depth, gen, GZPC_NO_CHAIN);
         return 0;
     }
+    had = watch_find(c, 0, txid, vout);
+    first = first || (had && had->first);   /* kept when set again without it */
+    guarded = first && guard_set(c, txid, vout);
     memset(&r, 0, sizeof r);
     r.kind = REQ_WATCH_OUTPOINT;
     memcpy(r.txid, txid, 32);
@@ -297,14 +393,28 @@ int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vo
     r.depth = depth;
     r.gen = gen;
     rc = submit(c, &r);
-    if (rc == 0) watch_note(c, 0, txid, vout, depth, gen, 0);
+    if (rc == 0) watch_note(c, 0, txid, vout, depth, gen, first, guarded, 0);
     gzpc_watch(GZPC_WATCH_OUTPOINT, txid, 1, vout, 1, depth, gen, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
     return rc;
+}
+
+int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
+{
+    return watch_outpoint(c, txid, vout, depth, gen, 0);
+}
+
+int gzp_chain_watch_channel(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen)
+{
+    char hex[65];
+    gzp_hex(txid, 32, hex);   /* internal order, as watch-outpoint */
+    gzp_log("chain-watch-channel txid=%s vout=%u guards=%zu", hex, (unsigned)vout, c->n_guards);
+    return watch_outpoint(c, txid, vout, depth, gen, 1);
 }
 
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout)
 {
     gzp_chain_req_t r;
+    const struct gzp_chain_watch *had;
     int rc;
     if (!c->active) {
         gzpc_watch(GZPC_UNWATCH, txid, !is_tx, vout, 0, 0, 0, GZPC_NO_CHAIN);
@@ -314,16 +424,59 @@ int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_
     r.kind = is_tx ? REQ_UNWATCH_TX : REQ_UNWATCH_OUTPOINT;
     memcpy(r.txid, txid, 32);
     r.vout = vout;
+    had = is_tx ? NULL : watch_find(c, 0, txid, vout);
+    if (had && had->guarded && gz_chainw_unguard(c->w, txid, vout) != GZ_CHAINW_OK) gzp_log("chain-unguard-failed");
     rc = submit(c, &r);
-    if (rc == 0) watch_note(c, is_tx, txid, vout, 0, 0, 1);
+    if (rc == 0) watch_note(c, is_tx, txid, vout, 0, 0, 0, 0, 1);
+    guard_rest(c);
     gzpc_watch(GZPC_UNWATCH, txid, !is_tx, vout, 0, 0, 0, rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
     return rc;
+}
+
+/* A copy for each server's guard, now: neither the backlog nor the engine's slots, which another server can hold up,
+ * are waited for. How many guards have it, and whether it answers a breach. */
+static gz_chainw_copy_info guards_copy(gzp_chain_t *c, const uint8_t *tx, size_t len, const char *hex)
+{
+    gz_chainw_copy_info in;
+    memset(&in, 0, sizeof in);
+    if (!c->n_guards) return in;
+    if (gz_chainw_copy(c->w, tx, len, &in) != GZ_CHAINW_OK) gzp_log("broadcast-copy-failed txid=%s", hex);
+    if (in.evicted || in.refused)
+        gzp_log("broadcast-copy-full txid=%s held=%zu evicted=%zu refused=%zu", hex, in.held, in.evicted, in.refused);
+    return in;
+}
+
+/* A guard's telling comes every ten minutes, and with it every penalty again, however slowly the engine sends beside a
+ * server that hangs. So with guards one that still waits in the backlog is not queued twice, and past three quarters of
+ * its lane one that is no answer to a breach is left to the guards when every configured server has the copy: a guard
+ * whose queue is full, or a source without one, leaves its server to the worker ([DEVIATION] D-guard-4). No result
+ * follows either: it is advice (event.h). 1: it is not queued. */
+static int backlog_spares(gzp_chain_t *c, const uint8_t *tx, size_t len, const gz_chainw_copy_info *in,
+                          const char *hex)
+{
+    for (size_t i = 0; i < c->n_backlog; i++) {
+        const gzp_chain_req_t *q = &c->backlog[i];
+        if (q->kind == REQ_BROADCAST && q->len == len && memcmp(q->tx, tx, len) == 0) {
+            if (in->answers && q->awaited) continue;   /* its id must have its result: the answer waits beside it */
+            if (in->answers && q->lane == GZP_LANE_SEND) {   /* sent before any server showed the breach: it moves up */
+                backlog_drop(c, i, "moves-up");
+                return 0;
+            }
+            gzp_log("broadcast-waits-already id=%llu txid=%s", (unsigned long long)q->id, hex);
+            return 1;
+        }
+    }
+    if (in->answers || in->held < c->n_src || c->n_lane[GZP_LANE_SEND] < c->backlog_cap - c->backlog_cap / 4) return 0;
+    gzp_log("broadcast-guards-only txid=%s held=%zu", hex, c->n_backlog);
+    return 1;
 }
 
 int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id)
 {
     gzp_chain_req_t r;
     uint8_t txid[32];
+    char hex[65];
+    gz_chainw_copy_info copies;
     if (id) *id = 0;
     if (!c->active) {
         gzp_log("broadcast-dropped len=%zu why=no-chain", len);
@@ -345,22 +498,28 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
         gzpc_broadcast(NULL, NULL, len, 0, GZPC_REFUSED);
         return 0;
     }
+    gz_hash_to_hex(txid, hex);
+    copies = guards_copy(c, tx, len, hex);
+    /* a package's parent (`id` asked for) is always queued: its child waits for its result */
+    if (c->n_guards && !id && backlog_spares(c, tx, len, &copies, hex)) {
+        gzpc_broadcast(txid, NULL, len, gzpc_vsize(tx, len), GZPC_QUEUED);
+        return 0;
+    }
     memset(&r, 0, sizeof r);
     r.kind = REQ_BROADCAST;
+    r.awaited = id != NULL;
+    r.lane = copies.answers && !id ? GZP_LANE_ANSWER : GZP_LANE_SEND;
     r.id = ++c->next_id;
     if (!(r.tx = malloc(len))) return -1;
     memcpy(r.tx, tx, len);
     r.len = len;
     if (id) *id = r.id;
-    {
-        char hex[65];
-        gz_hash_to_hex(txid, hex);
-        gzp_log("broadcast-queued id=%llu txid=%s", (unsigned long long)r.id, hex);
-    }
+    gzp_log("broadcast-queued id=%llu txid=%s", (unsigned long long)r.id, hex);
     {
         int rc = submit(c, &r);
-        gzpc_broadcast(txid, NULL, len, gzpc_vsize(tx, len), rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
-        return rc;
+        if (rc > 0 && id) *id = 0;   /* not kept: no result will come */
+        gzpc_broadcast(txid, NULL, len, gzpc_vsize(tx, len), rc == 0 || (rc > 0 && copies.held) ? GZPC_QUEUED : GZPC_FAILED);
+        return rc < 0 ? rc : 0;
     }
 }
 
@@ -393,6 +552,7 @@ int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, 
     }
     memset(&r, 0, sizeof r);
     r.kind = REQ_PACKAGE;
+    r.lane = GZP_LANE_SEND;
     r.id = ++c->next_id;
     if (!(r.tx = malloc(len))) return -1;
     memcpy(r.tx, txs, len);
@@ -405,7 +565,7 @@ int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, 
         int rc = submit(c, &r);
         gzpc_broadcast(ptxid, ctxid, len, gzpc_vsize(txs, parent_len) + gzpc_vsize(txs + parent_len, len - parent_len),
                        rc == 0 ? GZPC_QUEUED : GZPC_FAILED);
-        return rc;
+        return rc < 0 ? rc : 0;
     }
 }
 
@@ -1164,6 +1324,15 @@ void gzp_chain_client_close(gzp_chain_client_t *k)
 }
 #define client_close gzp_chain_client_close
 
+/* After the worker, whose guards use them, is gone. */
+static void guards_close(gzp_chain_t *c)
+{
+    for (size_t i = 0; i < c->n_guards; i++) client_close(&c->guard_k[i]);
+    free(c->guard_k);
+    c->guard_k = NULL;
+    c->n_guards = 0;
+}
+
 void gzp_chain_client_interrupt(gzp_chain_client_t *k, int on)
 {
 #ifdef GZP_HAVE_CURL
@@ -1182,10 +1351,37 @@ static void client_interrupt(void *ctx, bool on)
     gzp_chain_client_interrupt(ctx, on);
 }
 
+/* The guards' clients, over c->src: how many. Nothing is sent. A source whose client cannot be opened has no guard,
+ * and the worker watches as it always did ([OPTIONS] D-guard-6). */
+static size_t guards_open(gzp_chain_t *c)
+{
+    memset(c->guard_seen, 0, sizeof c->guard_seen);
+    c->unguarded_seen = 0;
+    if (c->guard_k || c->n_src < 2) return c->n_guards;
+    if (!(c->guard_k = calloc(c->n_src, sizeof *c->guard_k))) {
+        gzp_log("chain-guards none why=memory");
+        return 0;
+    }
+    for (size_t i = 0; i < c->n_src; i++) {
+        gzp_chain_client_t *k = &c->guard_k[c->n_guards];
+        char why[300] = "";
+        if (gzp_chain_client_open(k, &c->src[i], 1, c->network, 0, &c->opts, why, sizeof why) != 0) {
+            gzp_log("chain-guard-missing server=%zu why=%s", i, why[0] ? why : "failed");
+            gzp_chain_client_close(k);
+            continue;
+        }
+        client_fix_view(k);
+        c->n_guards++;
+    }
+    gzp_log("chain-guards n=%zu servers=%zu", c->n_guards, c->n_src);
+    return c->n_guards;
+}
+
 /* Starts a worker over `k` (the tip already told), with the program's sizes. */
 static gz_chainw *worker_start(gzp_chain_t *c, gzp_chain_client_t *k)
 {
     gz_chainw_config wc;
+    gz_chainw_guard_source g[GZP_CHAIN_SERVERS];
     const gzp_chain_limits_t *lim = &c->lim;
     gz_chainw_config_default(&wc, k->view, c->network);
     wc.tip_poll_ms = c->poll_ms;
@@ -1207,6 +1403,16 @@ static gz_chainw *worker_start(gzp_chain_t *c, gzp_chain_client_t *k)
      * engine's among them (the recovery preview, local-api.md 15.6). At the servers' pace (esplora.c,
      * min_interval_ms) a pass of GZP_CHAIN_LINK_STEP headers takes a few seconds. */
     wc.link_step = GZP_CHAIN_LINK_STEP;
+    /* one thread for each server, so that no other server holds up a breach answer (guard.h). None over a single
+     * server: there is no other. */
+    for (size_t i = 0, n = guards_open(c); i < n; i++) {
+        g[i].chain = c->guard_k[i].view;
+        g[i].interrupt = client_interrupt;
+        g[i].interrupt_ctx = &c->guard_k[i];
+    }
+    wc.guards = g;
+    wc.n_guards = c->n_guards;
+    wc.verify_spend = gzp_verify_spend;
     wc.interrupt = client_interrupt;
     wc.interrupt_ctx = k;
     return gz_chainw_new(&wc);
@@ -1308,7 +1514,7 @@ int gzp_chain_open_sources(gzp_chain_t *c, const gz_source_spec *src, size_t n, 
         c->have_tip = 1;
     }
     c->backlog_cap = c->lim.backlog ? c->lim.backlog : GZP_CHAIN_BACKLOG;
-    if (!(c->backlog = calloc(c->backlog_cap, sizeof *c->backlog)) ||
+    if (!(c->backlog = calloc(GZP_LANES * c->backlog_cap, sizeof *c->backlog)) ||
         !(c->watches = calloc(GZP_MAX_WATCHES, sizeof *c->watches))) {
         gzp_chain_close(c);
         return GZP_EXIT_FAILED;
@@ -1371,6 +1577,7 @@ int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_
     /* the old worker is stopped first (joined: no event of it after this); the new one starts over the new client */
     gz_chainw_free(c->w);
     c->w = NULL;
+    guards_close(c);
     client_close(&c->worker);
     client_close(&c->lookup);
     c->worker = *worker;
@@ -1400,7 +1607,8 @@ int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_
     }
     /* every watch the node holds, with its tag, on the new worker (node.h rule 4's watches, without a restart) */
     for (i = 0; i < c->n_watches; i++) {
-        const struct gzp_chain_watch *wt = &c->watches[i];
+        struct gzp_chain_watch *wt = &c->watches[i];
+        wt->guarded = wt->first && guard_set(c, wt->txid, wt->vout);
         int rc = wt->is_tx ? gz_chainw_watch_tx_tagged(c->w, wt->txid, wt->depth, 0, wt->gen)
                            : gz_chainw_watch_outpoint_tagged(c->w, wt->txid, wt->vout, wt->depth, 0, wt->gen);
         if (rc == GZ_CHAINW_OK) {
@@ -1413,7 +1621,10 @@ int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_
             r.vout = wt->vout;
             r.depth = wt->depth;
             r.gen = wt->gen;
-            if (c->n_backlog < c->backlog_cap) c->backlog[c->n_backlog++] = r;   /* asked again, in order */
+            if (c->n_backlog < c->backlog_cap) {   /* asked again, in order */
+                c->backlog[c->n_backlog++] = r;
+                c->n_lane[GZP_LANE_WATCH]++;
+            }
         }
     }
     gzp_log("chain-swap sources=%zu watches=%zu set=%zu held=%zu", n, c->n_watches, set, c->n_backlog);
@@ -1456,20 +1667,9 @@ int gzp_chain_tip_known(void *ctx)
 int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb)
 {
     gzp_chain_t *c = ctx;
-    int answered = 0;
     *sat_per_kvb = 0;
     if (!c || !c->active) return 0;
-    /* the loop's own client, each server on its own: the higher answer counts */
-    for (size_t i = 0; i < c->lookup.n_servers; i++) {
-        uint64_t m = 0;
-        gz_chain_result r = gz_chain_mempool_min(&c->lookup.servers[i], &m);
-        gzp_log("chain-mempool-min server=%zu result=%s sat_per_kvb=%llu", i, gz_chain_result_name(r),
-                (unsigned long long)m);
-        if (r != GZ_CHAIN_OK) continue;
-        answered++;
-        if (m > *sat_per_kvb) *sat_per_kvb = m;
-    }
-    return answered;
+    return gzp_csrc_mempool_ask(c) == 0 ? GZP_WPORT_LATER : 0;
 }
 
 void gzp_chain_restart(gzp_chain_t *c)
@@ -1498,8 +1698,12 @@ void gzp_chain_close(gzp_chain_t *c)
     /* the sources' monitor first: it reads the tip and may hold clients of its own */
     gzp_csrc_stop(c);
     /* the worker next: it is the only user of its client's backends and transport */
-    if (c->w) gz_chainw_free(c->w);
+    if (c->w) {
+        guards_say(c);
+        gz_chainw_free(c->w);
+    }
     c->w = NULL;
+    guards_close(c);
     if (c->backlog) backlog_clear(c);
     pkgs_clear(c);
     free(c->backlog);

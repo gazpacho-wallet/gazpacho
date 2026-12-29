@@ -262,26 +262,31 @@ static void sim_ch_20b(void)
 }
 
 #if GZ_CH_RULE_OFF == 0
-/* A second refusal of a signed commitment while the held version is
- * unrevoked: the channel fails, everything kept (fail closed). */
+/* With nothing else pending the host signs n without the refused payment,
+ * then n + 1, so that the member revokes n and the payment leaves; a second
+ * refused payment goes the same way, and the channel stays open (rule 38;
+ * several versions of one n: test_channel_refusals). */
 static void sim_ch_20c(void)
 {
     gz_ch_state_t variant;
     gz_che_msg_t first_cs;
     uint8_t refused_txid[32], pre2[32], pre3[32], hs3[32];
     uint64_t n = refuse_signed(&variant, &first_cs, refused_txid, pre2), id3;
-    CHECK(sim_sync(&S) == 0);   /* nothing else pending: n not signed again yet */
-    CHECK(S.member.e->p.own_n == n - 1 && S.host.e->p.other_n == n - 1 && gz_che_held(S.host.e, 1));
+    CHECK(sim_sync_to(&S, n) == 0 && gz_che_held(S.host.e, 1) && S.host.e->p.other_n == n);
+    CHECK(S.host.e->p.other_state.n_htlcs == 1 && S.member.e->p.own_state.n_htlcs == 1);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_n == n + 1 && S.host.e->p.other_n == n + 1 && host_add(1) == NULL);
     hash_of(pre3, hs3, 32);
     id3 = S.host.e->p.next_id;
     CHECK(sim_call_add(&S, &S.host, 25000, hs3, 700) == GZ_CHE_OK);   /* 75,000 in flight: refused */
     CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);
-    CHECK(sim_deliver(&S, &S.host) == GZ_CHE_E_FAILED);
-    CHECK(S.host.e->p.failed && host_add(1) != NULL && host_add(id3) != NULL);
-    CHECK(S.host.e->p.held_n == n && memcmp(S.host.e->p.held_txid, refused_txid, 32) == 0);
-    CHECK(S.host.e->p.other_n == n);   /* the new n with the payment: not rolled back */
+    CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);
+    CHECK(gz_che_held(S.host.e, id3) && S.host.e->p.held_n == n + 2 && S.host.e->p.other_n == n + 1);
+    CHECK(memcmp(S.host.e->p.held_txid, refused_txid, 32) != 0);
+    CHECK(sim_sync(&S) == 0 && !S.host.e->p.failed && !S.member.e->p.failed && host_add(id3) == NULL);
+    CHECK(S.member.e->p.own_n == n + 3 && can_close(&S.member) && can_close(&S.host));
     sim_free(&S);
 }
 
@@ -291,21 +296,17 @@ static void sim_ch_20d(void)
 {
     gz_ch_state_t variant;
     gz_che_msg_t first_cs;
-    uint8_t refused_txid[32], pre2[32], pre[32], hs[32], pre4[32], hs4[32];
+    uint8_t refused_txid[32], pre2[32], pre[32], hs[32];
     uint64_t n = refuse_signed(&variant, &first_cs, refused_txid, pre2);
     S.host.in.head = S.host.in.tail;
     S.member.in.head = S.member.in.tail;
     CHECK(sim_reconnect(&S) == 0);
-    CHECK(sim_sync(&S) == 0);
+    CHECK(sim_sync_to(&S, n) == 0);
     CHECK(!S.host.e->p.failed && !S.member.e->p.failed);
     CHECK(host_add(1) != NULL && gz_che_held(S.host.e, 1) && S.member.e->p.own_state.n_htlcs == 1);
     hash_of(pre, hs, 30);
     CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK);
-    CHECK(sim_sync(&S) == 0);
-    /* the fulfil went into the new n: the held version is not yet revoked */
     CHECK(S.host.e->p.other_n == n && gz_che_held(S.host.e, 1));
-    hash_of(pre4, hs4, 33);
-    CHECK(sim_call_add(&S, &S.host, 5000, hs4, 700) == GZ_CHE_OK);
     CHECK(sim_sync(&S) == 0);
     CHECK(S.host.e->p.other_revoked >= n && host_add(1) == NULL && !gz_che_held(S.host.e, 1));
     CHECK(S.member.e->p.own_state.member_balance == 50000 && S.host.e->p.own_state.member_balance == 50000);
@@ -356,7 +357,7 @@ static void sim_ch_20(void)
     /* the host rolls back (S1 again), then signs n without it, new nonce */
     CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);
     CHECK(S.out.n == 1 && (S.out.act[0].records & GZ_CHE_REC_S1) && S.host.e->p.other_n == n - 1);
-    CHECK(sim_sync(&S) == 0);
+    CHECK(sim_sync_to(&S, n) == 0);
     /* qr197 H1: the host holds the refused payment, in none of its
      * commitments, until the member revokes n */
     CHECK(gz_che_held(S.host.e, 1) && host_add(1) != NULL && S.host.e->p.other_state.n_htlcs == 2);
@@ -380,6 +381,7 @@ static void sim_ch_20(void)
     CHECK(s2_for_n == 1);
     CHECK(can_close(&S.member) && can_close(&S.host));
     /* the channel goes on: the payment is fulfilled, the member holds it */
+    CHECK(sim_sync(&S) == 0);
     CHECK(sim_call_fulfill(&S, &S.member, 0, pre) == GZ_CHE_OK);
     CHECK(sim_sync(&S) == 0);
     CHECK(S.member.e->p.own_state.member_balance == 50000 && S.host.e->p.own_state.member_balance == 50000);

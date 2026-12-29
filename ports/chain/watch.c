@@ -114,6 +114,7 @@ struct gz_watch {
   uint32_t top_time;    /* the time in the header of the highest hash held */
   bool tip_synced_told; /* GZ_CHAINW_TIP_SYNCED told for the tip last told */
   uint64_t next_sync;  /* when the tip is next due */
+  uint64_t tip_read;   /* when it was last read with success; 0: never */
   uint64_t hold_until; /* nothing is asked before this, after a failed pass */
   uint32_t failures;   /* failed passes in a row */
   gz_chain_result sources;
@@ -234,6 +235,8 @@ void gz_watch_free(gz_watch *e) {
 
 size_t gz_watch_count(const gz_watch *e) { return e->n_watches; }
 size_t gz_watch_broadcasts(const gz_watch *e) { return e->n_jobs; }
+
+uint64_t gz_watch_tip_read(const gz_watch *e) { return e != NULL ? e->tip_read : 0; }
 
 bool gz_watch_tip(const gz_watch *e, gz_chain_tip *out) {
   if (e->hn == 0) return false;
@@ -1121,6 +1124,7 @@ gz_chain_result gz_watch_step(gz_watch *e) {
     asked = true;
     if (r == GZ_CHAIN_OK) {
       synced = true;
+      e->tip_read = now;
       e->next_sync = e->catching_up ? now : now + e->cfg.tip_poll_ms;
       if (!needs_low(e)) trim(e, e->cfg.header_window);
     } else {

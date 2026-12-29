@@ -1412,7 +1412,7 @@ A restored wallet never sends it for a pre-restore channel (`channel.md` 12.3, C
 | 6 | `id` | `u64` | Yes for 1 (the HTLC id); absent for 2 |
 | 8 | `limit` | `u16` | Yes. Which check failed: 1 to 10 for L1 to L10 (`channel.md` 7.3; 21 for L2a), 11 CN-15a (the commitment's own rate or its anchor), 12 CN-15's `update_fee` bounds |
 
-The host removes the update from both commitments and re-sends `commitment_signed` for the same number (`channel.md` 7.4). It is informational for the host: the member's safety is that it never signs the refused update.
+The host removes the update from both commitments and re-sends `commitment_signed` for the same number (`channel.md` 7.4). It is not sent again after a reconnection: the refused payment is reversed with the connection, and is offered again (`channel.md` 12.1). It is informational for the host: the member's safety is that it never signs the refused update.
 
 ### 14.9 `close_request` (1052), member → host
 

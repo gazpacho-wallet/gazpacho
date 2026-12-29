@@ -114,13 +114,13 @@ TOOLS = {
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
                  survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
     # exit: the engine's mutants link test_exit_engine's object, the forcing scheduler's (h2-*,
-    # exit_force.c) test_exit_force's, the host's climb (exit_cycle.c) test_exit_cycle's, test_exit_hostpath's and test_exit_engine's, the host's path (exit_hostpath.c) test_exit_hostpath's, the solo tree's payout procedure (xso4-*, exit_solo.c) test_exit_solo's (cfg keys obj,
-    # force_obj, cycle_obj, hostpath_obj, solo_obj); all are built first. A cfg key whose target is missing here
+    # exit_force.c) test_exit_force's, the host's climb (exit_cycle.c) test_exit_cycle's, test_exit_hostpath's and test_exit_engine's, the host's path (exit_hostpath.c) test_exit_hostpath's, the solo tree's payout procedure (xso4-*, exit_solo.c) test_exit_solo's, and the engine's test_exit_solo_walk's too (cfg keys obj,
+    # force_obj, cycle_obj, hostpath_obj, solo_obj, solo_walk_obj); all are built first. A cfg key whose target is missing here
     # leaves its object unbuilt and every mutant of it "no-link" (tools/check-mutant-lists.py checks the match).
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
                  esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force", "test_exit_cycle", "test_exit_hostpath",
-                                           "test_exit_solo", "test_exit_request", "test_exit_drain", "test_exit_hostrec",
-                                           "test_exit_tdl"],
+                                           "test_exit_solo", "test_exit_request", "test_exit_drain",
+                                           "test_exit_solo_walk", "test_exit_hostrec", "test_exit_tdl"],
                  cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
@@ -174,7 +174,8 @@ TEST_FILES = {
     "exit": ["tests/exit/*"],
     "funding": ["tests/funding/*"],
     "lock": ["tests/lock/*"],
-    "lock-program": ["tests/lock/*", "tests/program/test_factories.c", "tests/program/test_factories_api.c", "tests/program/b10_restart.py", "tests/program/idle_lock.py", "tests/program/idle_memory.py",
+    "lock-program": ["tests/lock/*", "tests/program/test_factories.c", "tests/program/test_factories_api.c",
+                     "tests/program/test_chain_real.c", "tests/program/b10_restart.py", "tests/program/idle_lock.py", "tests/program/idle_memory.py",
                      "tests/program/journal_sparse.py", "tests/program/version_watch.py", "tests/hostile/hh_auto.py",
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],

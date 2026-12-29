@@ -38,6 +38,9 @@ target_compile_options(test_exit_engine_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_engine $<TARGET_OBJECTS:test_exit_engine_obj>)
 target_link_libraries(test_exit_engine PRIVATE gazpacho_exit gazpacho_tree_import)
 add_test(NAME exit_engine COMMAND test_exit_engine)
+# HH-36 alone: a tip that goes back below E, or was never true (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+add_test(NAME hostile_exit_reorg_end COMMAND test_exit_engine hostile)
+set_tests_properties(hostile_exit_reorg_end PROPERTIES LABELS hostile)
 # W3 with rule 1 (PAYOUTS) off: the locked watcher's engine without the
 # bundle's payouts; its case alone, showing the member unpaid past E.
 add_executable(test_exit_bundle_off1 ${GZ_EXIT_TESTS}/test_exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c)
@@ -127,6 +130,21 @@ target_compile_options(test_exit_solo_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_solo $<TARGET_OBJECTS:test_exit_solo_obj>)
 target_link_libraries(test_exit_solo PRIVATE gazpacho_exit)
 add_test(NAME exit_solo COMMAND test_exit_solo)
+# The solo tree's end-date walk in the engine (solo-4 part 2a): exit_solo.c driven by exit_engine.c over T1-4's solo
+# tree, a pretend chain, mempool and three fee servers, a journal cut after any save; a model of random worlds. Its
+# hostile half alone is the hostile suite's HH-34 (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+add_library(test_exit_solo_walk_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_solo_walk.c)
+target_link_libraries(test_exit_solo_walk_obj PRIVATE gazpacho_exit gazpacho_tree_import)
+target_compile_options(test_exit_solo_walk_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_solo_walk $<TARGET_OBJECTS:test_exit_solo_walk_obj>)
+target_link_libraries(test_exit_solo_walk PRIVATE gazpacho_exit gazpacho_tree_import)
+add_test(NAME exit_solo_walk COMMAND test_exit_solo_walk)
+add_test(NAME hostile_solo_walk COMMAND test_exit_solo_walk hostile)
+set_tests_properties(hostile_solo_walk PROPERTIES LABELS hostile)
+if(GZ_PYTHON3)
+  # nothing outside this library reaches the walk, and a solo-tree factory is still refused at load
+  add_test(NAME exit_solo_unreachable COMMAND ${GZ_PYTHON3} ${GZ_EXIT_TESTS}/check_solo_unreachable.py ${PROJECT_SOURCE_DIR})
+endif()
 
 # The host's recovery in a design-2 solo tree, first part (docs/design-2026-12/HOST-RECOVERY.md): the plan, the dates,
 # the notice, the path and the host's latest commitment, saved before sent, and where the host's coins are. Its random
@@ -251,6 +269,7 @@ hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
+solo_walk_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_walk_obj>,;>
 hostrec_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostrec_obj>,;>
 tdl_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_tdl_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing>;$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
