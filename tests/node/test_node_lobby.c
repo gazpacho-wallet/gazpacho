@@ -7525,12 +7525,13 @@ static void test_join_rate_refused(void)
         CHECK(s && s->lobby.h.n_seats == (CASE[k].joins ? 2 : 0));
         for (int n = 1; n <= 2; n++) {
             s = slot(n, &t);
+            /* Kills jr-join-off, jr-join-only-now. */
             CHECK(s && s->lobby.m.have_terms && s->lobby.m.joined == CASE[k].joins && s->lobby.m.ready == CASE[k].joins);
             wview_t *w = view_of(n, GZ_VIEW_LOBBY, lid(n, &t));
             CHECK(w && vf(w, GZ_VLB_FIT, &v) && v.len == 18);
             if (!w || !vf(w, GZ_VLB_FIT, &v) || v.len != 18) continue;
             if (CASE[k].joins) CHECK(v.data[0] == GZ_VFIT_FITS && v.data[1] == 0);
-            else
+            else   /* Kills jr-join-as-condition, jr-view-yours, jr-view-offered. */
                 CHECK(v.data[0] == GZ_VFIT_DOES_NOT_FIT && v.data[1] == GZ_TT_FIT_JOIN_RATE &&
                       gz_get_u64(v.data + 2) == GZ_JOIN_MIN_RATE_SIGNET && gz_get_u64(v.data + 10) == CASE[k].rate);
             no_errors(n);
@@ -7571,6 +7572,7 @@ static void test_join_rate_at_signing(void)
             int by_rule;
             uint32_t refused = (uint32_t)c1->sg_refused;
             uint16_t rv = jr_propose(c1, t.scope, s1->lobby.m.answered_check, CASE[k].rate, &by_rule);
+            /* Kills jr-sign-off, jr-sign-terms-rate (the rates under the minimum), jr-sign-cut-32 (2^32 + 99). */
             CHECK(rv != 0 && by_rule == CASE[k].by_rule && (uint32_t)c1->sg_refused == refused + 1);
             if (CASE[k].by_rule) CHECK(rv == 9);
         }
