@@ -40,8 +40,8 @@ xsw-fit-off ## exit_engine.c ## s->lim_now.max_sat = gz_xe_solo_fit_cap(s->lim.m
 xsw-confirm-race ## exit_engine.c ## if (solo_over_race(x, &now, amount)) *code = GZ_XSO_NOT_POSSIBLE;\n    else if ## if
 xsw-preview-race ## exit_engine.c ## if (code == GZ_XSO_OK && solo_over_race(x, pv, pv->has_y ? pv->y : pv->least)) pv->possible = 0; ## (void)0;
 xsw-confirm-kept ## exit_engine.c ## *st = s->was;                                                           /* nothing changes on a refusal */ ## (void)0;
-xsw-depth-counted ## exit_engine.c ## *deep = f->conf >= x->plan.c.B;  ## *deep = confs(x, f) >= x->plan.c.B; 
-xsw-depth-counted-deep ## exit_engine.c ## *deep = t->conf >= x->plan.c.B; ## *deep = confs(x, t) >= x->plan.c.B;
+xsw-depth-counted ## exit_engine.c ## *deep = f->conf >= x->plan.c.B;  ## *deep = x->tip >= f->height && x->tip - f->height + 1u >= x->plan.c.B; 
+xsw-depth-counted-deep ## exit_engine.c ## *deep = t->conf >= x->plan.c.B; ## *deep = x->tip >= t->height && x->tip - t->height + 1u >= x->plan.c.B;
 xsw-mempool-paid ## exit_engine.c ## if (!f->known || f->conf == 0) return GZ_OK;                                /* in a mempool only: a contest */ ## if (!f->known) return GZ_OK;
 xsw-path-ignored ## exit_engine.c ## if (!chan && node_conf(x, node) >= 1) { *state = GZ_XSO_OUT_PATH; return GZ_OK; } ## (void)0;
 xsw-stranger-ends ## exit_engine.c ## if (what == GZ_XSO_WALK_ENDED && at < x->plan.n_nodes) { ## if (0) {
