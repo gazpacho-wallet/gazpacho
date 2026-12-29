@@ -60,22 +60,6 @@
  * sender's own channel, the save checked before gz_xf_due, prev passed to
  * every rebuild, zero_stake from the host's own records), with S3-4.
  *
- * A solo tree (terms.md 4.2b; exit.md 4.4a; SOLO-TREE.md 6, solo-4 part 2c;
- * gz_xf_plan_solo): m's path is its d tree transactions, with no leaf kickoff
- * and no leaf transaction, so n_host = n_tree + 1 is at most d + 1, and there
- * is no spare, so no host_spare_by (0 here) and S_spare must be 0:
- *
- *   host_force_by(m)    = E - (B - 1) - n_host(m)*A - M_host
- *   host_stop_credit(m) = host_force_by(m) - PAY_STOP
- *   notice_at(m)        = min(E_wd, host_force_by(m)) - FORCE_NOTICE_LEAD
- *
- * and end-of-life forcing starts at any tip from E_wd to host_force_by(m),
- * the notice's full lead behind it. exit.md 4.4a names host_force_by both as
- * the first block and as the last, which leaves a host one block; from E_wd
- * on the member has had its whole wind-down, so an earlier start takes
- * nothing from it (D-solo4c-9). All else is as above. No program makes a
- * solo plan yet: no release program loads a solo factory.
- *
  * Pure core: strict C11, no allocation, no I/O, no writable data. The host
  * cannot be checked by a member; a member's safety never depends on this. */
 #ifndef GZ_EXIT_FORCE_H
@@ -115,14 +99,10 @@ typedef enum {
 gz_xf_err_t gz_xf_dates(uint32_t end_height, uint8_t n_tree, const gz_xf_consts_t *k, uint32_t *notice_at,
                         uint32_t *spare_by, uint32_t *force_by, uint32_t *stop_credit);
 
-/* 4.4a's three dates for one member of a solo tree. GZ_XF_ARGUMENT also for an S_spare other than 0. */
-gz_xf_err_t gz_xf_dates_solo(uint32_t end_height, uint32_t wind_down, uint8_t n_tree, const gz_xf_consts_t *k,
-                             uint32_t *notice_at, uint32_t *force_by, uint32_t *stop_credit);
-
 typedef struct {
     uint32_t member;       /* position, from 0 */
     uint8_t depth;         /* d */
-    uint8_t n_tree;        /* its missing tree steps, at most d + 2; d in a solo tree */
+    uint8_t n_tree;        /* its missing tree steps, at most d + 2 */
     uint32_t notice_at, spare_by, force_by, stop_credit;
     uint8_t notified;      /* the notice was saved (gz_xf_noticed), at notified_at */
     uint32_t notified_at;
@@ -136,7 +116,6 @@ typedef struct {
     uint32_t end_height;   /* E */
     uint32_t wind_down;    /* E_wd: the height the wind-down ends at (no forcing before, H6) */
     gz_xf_consts_t k;
-    uint8_t solo;          /* a solo tree's plan (gz_xf_plan_solo; field 14) */
     uint32_t n;
     gz_xf_member_t m[GZ_TREE_MAX_MEMBERS];
 } gz_xf_plan_t;
@@ -155,27 +134,20 @@ gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wi
                        uint32_t n, const uint8_t *depth, const uint8_t *n_tree, const gz_xf_plan_t *prev,
                        gz_xf_plan_t *out);
 
-/* The same for a solo tree: depth[i] tree steps at most (NULL: all of them), k->S_spare 0. A leaf-pair plan is
- * never carried into it, nor the other way (GZ_XF_CARRY). */
-gz_xf_err_t gz_xf_plan_solo(const uint8_t scope[32], uint32_t end_height, uint32_t wind_down, const gz_xf_consts_t *k,
-                            uint32_t n, const uint8_t *depth, const uint8_t *n_tree, const gz_xf_plan_t *prev,
-                            gz_xf_plan_t *out);
-
 /* Fields (TLV, big-endian): 0 scope (32); 2 E (u32); 4 E_wd (u32); 6 the
  * constants B, A, M_host, S_spare, PAY_STOP, notice lead (6 x u32); 8 the
  * members, each: member (u32), d (u8), n_tree (u8), notice_at, spare_by,
  * force_by, stop_credit (u32 each); 10, only once a notice went out: the
  * notices, each: member (u32), the height it was saved at (u32); 12
  * (appended, Slice 3), only once a close request was saved: the requests,
- * each: member (u32), T_recv (u32); 14 (appended), only in a solo tree's
- * plan: 1 (u8). A leaf pair's record is byte for byte what it was. The length, or 0 if cap is short. */
+ * each: member (u32), T_recv (u32). The length, or 0 if cap is short. */
 #define GZ_XF_NOTICE_LEN 8u
 #define GZ_XF_REQUEST_LEN 8u
 #define GZ_XF_MEMBER_LEN 22u
 size_t gz_xf_plan_encode(const gz_xf_plan_t *p, uint8_t *buf, size_t cap);
 /* 1, or 0 for a corrupt record: a field missing, short or unknown, no
- * member, members out of order or repeated, an n_tree above d + 2 (d in a
- * solo tree), a field 14 other than 1, a date other than gz_xf_dates (gz_xf_dates_solo) gives from the record's own constants, a notice
+ * member, members out of order or repeated, an n_tree above d + 2, a date
+ * other than gz_xf_dates gives from the record's own constants, a notice
  * for no member of the plan, out of order or repeated, or a request for no
  * member of the plan, out of order, repeated, or received after that
  * member's host_force_by (such a request is never saved). */

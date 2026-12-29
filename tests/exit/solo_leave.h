@@ -245,7 +245,7 @@ static void test_leave_too_late(void)
 
 /* HH-39a: fees rise above what a step carries, from its k-th step on. The path stops where it is; the last level still
  * goes at its own last start, and never one block later; from E the payouts bid, against the member's own step too. */
-static void hh_leave_fees(int done, uint32_t rate)
+static void hh_leave_fees(int done, uint32_t rate, int again)
 {
     members(last_start(2) - 4);
     RATE = 100;
@@ -260,6 +260,8 @@ static void hh_leave_fees(int done, uint32_t rate)
         CHECK_EQ(steps_sent(0, 1), TIP + (left + 1u) * L_A < E0 ? 1 : 0);
     }
     CHECK(standing(0).waits); CHECK_EQ(standing(0).confirmed, (unsigned)done);
+    /* mutant xsl-own-fee-step-load: a start just before E knows the bare step it sent for its own */
+    if (again) { CI = 0; restart(); }
     /* mutant xsl-step-late-silent: once for each step still missing within M of its last block */
     CHECK_EQ(logs("exit_step_late"), (unsigned)done + 1u);
     nxs(6);
@@ -292,6 +294,76 @@ static void hh_leave_pinned(void)
     CI = 0; CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 1); CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->n_own, 0);
     to_the_end();
     for (int m = 0; m < 4; m++) CHECK(has(m) >= CHAN_OWN);
+}
+
+/* HH-39b2 (review A of #448, M1): the wallet sent its root at 30 sat/vB. `pin`: when fees have fallen to 12 the host puts a
+ * child of 1,000 vB in place of the wallet's, a satoshi cheaper in all and at 8 sat/vB, so nobody mines it. Else nobody
+ * attacks, and the market has only risen to 40. Either way the payout's own child cannot replace the step: every wallet
+ * sees the hold and says it, the person has an amount to pay, also after a start, and paid it brings the distribution. */
+static void hh_leave_low_pin(int pin, int again)
+{
+    uint8_t op[36];
+    gz_xso_preview_t pv;
+    tx_t *r, *c;
+    int code = -1;
+    members(last_start(2) - 1);
+    COINS = 1;
+    for (CI = 0; CI < 4; CI++) restart();
+    RATE = 30000; MARKET = 60000;
+    hear_m();
+    leave_as(0, GZ_XE_WHY_USER);
+    r = tx_by(PLAN.node[0].txid);
+    c = r ? child_of(r) : NULL;
+    CHECK(c != NULL);
+    if (!c) return;
+    CHECK_EQ(pkg_fee(r), 9600);
+    RATE = pin ? 12000 : 40000;
+    if (pin) {
+        uint64_t whole = pkg_fee(r);
+        memcpy(op, c->in, 36);
+        while (TIP < E0 - 1) mine();                    /* the leaver's phone is off: its own push would outbid the pin */
+        evict(c);
+        other_tx(op, 0, whole - 1u - r->fee, 1000);
+        CHECK_EQ(pkg_fee(r), 9599);
+        nx();
+    } else
+        while (TIP < E0) nx();
+    if (again) { CI = 0; restart(); hear_m(); }
+    /* mutant xsl-own-step-hidden: seen, held and said */
+    for (int m = 0; m < 4; m++) CHECK_EQ(gz_xe_solo_state(&CX[m].x, pay_on(0))->live, 1);
+    CI = 0;
+    CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->n_own, 0);
+    nxs(2);
+    CI = 0;
+    CHECK(logs("exit_payout_held ") >= 4); CHECK_EQ(has(0), 0);
+    CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK);
+    CHECK(pv.has_y && pv.possible); CHECK_EQ(pv.y, pin ? 9937 : 14534);
+    CHECK_EQ(pv.over_cap, !pin);                        /* the person's own cap of 10,000 stands until they raise it */
+    if (!pin) { gz_xe_set_fee_cap(&X, 20000); CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK); CHECK(!pv.over_cap); }
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, SCOPE, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_OK);
+    run_list(); answer(); results();
+    MARKET = pin ? 12000 : 39000;
+    nxs(5);
+    CHECK_EQ(child_paid(0), pv.y);
+    for (int m = 0; m < 4; m++) { CHECK(has(m) + child_paid(m) + 1u >= DIST_OWN); CHECK_EQ(how_ended(m), GZ_XE_END_DISTRIBUTION); }
+    sound();
+}
+
+/* The step outbid by the figures while nothing the wallet sends arrives: no hold for two blocks, then one. */
+static void hh_leave_unheard(void)
+{
+    members(last_start(2) - 1);
+    RATE = 100; MARKET = 60000;
+    hear_m();
+    leave_as(0, GZ_XE_WHY_USER);
+    while (TIP < E0 - 1) nx();
+    RATE = 12000; DROP = 1;
+    for (int k = 0; k < 4; k++) { nx(); CHECK_EQ(gz_xe_solo_state(&CX[0].x, pay_on(0))->live, k >= 2); }
+    DROP = 0;
+    nx();                                               /* heard again: the held child takes the step's place */
+    to_the_end();
+    for (int m = 0; m < 4; m++) CHECK(has(m) + child_paid(m) + 1u >= DIST_OWN);
 }
 
 /* HH-39c: two members leave at the same time by paths that share the root (0 and 1: every step; 0 and 2: the root), the
@@ -662,8 +734,11 @@ static void hh_leave(void)
     hh_leave_own();
     test_leave_quiet(last_start(2), GZ_XE_WHY_USER);
     test_leave_too_late();
-    for (int done = 0; done < 2; done++) { hh_leave_fees(done, 3000); hh_leave_fees(done, 20000); }
+    for (int done = 0; done < 2; done++) 
+        for (int again = 0; again < 2; again++) { hh_leave_fees(done, 3000, again); hh_leave_fees(done, 20000, again); }
     hh_leave_pinned();
+    for (int k = 0; k < 4; k++) hh_leave_low_pin(k & 1, k >> 1);
+    hh_leave_unheard();
     hh_leave_two();
     for (int done = 0; done < 3; done++) { hh_leave_locked(done, 0); hh_leave_locked(done, 1); }
     for (uint32_t at = last_start(2); at <= last_start(2) + 4; at++)
@@ -694,6 +769,7 @@ static int N_MN;
 static struct { int depth, node[9]; uint32_t vout; uint64_t owed[10]; } MM[NCX];
 
 static uint8_t M_TAG;
+static unsigned N_HELD;                                 /* the holds of that kind the worlds met */
 
 /* A signed transaction spending `in`: the outputs' values and scripts, then the anchor. */
 static size_t m_tx(const uint8_t in[36], uint32_t seq, uint32_t lock, const uint64_t *v, const uint8_t (*sc)[34], size_t n,
@@ -870,6 +946,15 @@ static void m_trouble(uint32_t high)
     }
     if (rnd(9) == 0) restart();
     CI = 0;
+    if (rnd(8) == 0 && k < MM[m].depth) {               /* a pin: another child on the step under way, dearer or not */
+        tx_t *r = tx_by(MN[MM[m].node[k]].txid), *c = r && !r->height ? child_of(r) : NULL;
+        if (c) {
+            uint64_t was = c->fee;
+            memcpy(op, c->in, 36);
+            evict(c);
+            other_tx(op, 0, was ? was - 1u + rnd(3) * 1000u : 0, 65 + rnd(936));
+        }
+    }
     if (rnd(5) == 0) {
         uint32_t to = TIP - 1 - rnd(L_B - 1);
         if (to + L_B - 1 >= high) reorg_to(to, (int)rnd(2));
@@ -919,6 +1004,12 @@ static void leave_model(uint64_t seed)
             if (high < E0) CHECK(!CX[m].x.ended);
             if (begun[m] && !LATE && !FAKE_ON && k < MM[m].depth && TIP + (uint32_t)(MM[m].depth - k + 1) * L_A < E0)
                 CHECK(sent_now(m, (size_t)k) >= 1);
+            /* from E a tree transaction left on the output whose payout is due is a hold the person is told of: whoever
+             * sent it, and whatever child it carries; mutant xsl-own-step-hidden */
+            if (TIP >= E0 && k < MM[m].depth && RATE && !(LATE || DROP || FAKE_ON || LOCKED || LIAR || MUTE) && !CX[m].x.ended) {
+                const tx_t *s = tx_by(MN[MM[m].node[k]].txid);
+                if (s && s->live && !s->height) { CHECK_EQ(gz_xe_solo_state(&CX[m].x, k)->live, 1); N_HELD++; }
+            }
         }
     }
     sound();

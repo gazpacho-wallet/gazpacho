@@ -182,8 +182,8 @@ h2-spare-by-no-s-spare ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A +
 h2-spare-by-no-sweep-allowance ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + (uint64_t)n_tree * k->A + k->M_host
 h2-spare-by-no-margin ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + n_host * k->A
 h2-force-by-one-step-short ## exit_force.c ## uint32_t fb = sub(last_safe, n_host * k->A + k->M_host, &bad); ## uint32_t fb = sub(last_safe, (uint64_t)n_tree * k->A + k->M_host, &bad);
-h2-last-safe-at-e ## exit_force.c ## uint32_t last_safe = sub(end_height, (uint64_t)k->B - 1u, &bad); ## uint32_t last_safe = end_height; ## 1
-h2-stop-credit-at-force-by ## exit_force.c ## uint32_t sc = sub(fb, k->pay_stop, &bad); ## uint32_t sc = fb; ## 1
+h2-last-safe-at-e ## exit_force.c ## uint32_t last_safe = sub(end_height, (uint64_t)k->B - 1u, &bad); ## uint32_t last_safe = end_height;
+h2-stop-credit-at-force-by ## exit_force.c ## uint32_t sc = sub(fb, k->pay_stop, &bad); ## uint32_t sc = fb;
 h2-force-repeated ## exit_force.c ## if (!s->forcing && in_time && (early_ok ## if (in_time && (early_ok
 h2-end-loss-never ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (0) {
 h2-end-loss-early ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (!s->loss_recorded && tip >= m->spare_by) {
@@ -192,10 +192,10 @@ h2-forced-out-counted ## exit_force.c ## if (!in(s) || s->forced_out) continue; 
 h2-moved-forced ## exit_force.c ## if (!in(s) || s->forced_out) continue; ## if (s->forced_out) continue;
 h2-credit-at-stop ## exit_force.c ##     return tip < p->m[i].stop_credit; ##     return tip <= p->m[i].stop_credit;
 h2-credit-while-forcing ## exit_force.c ## if (!in(&st[i]) || st[i].forcing || st[i].forced_out) return 0; ## if (!in(&st[i]) || st[i].forced_out) return 0;
-h2-plan-steps-unchecked ## exit_force.c ## if (steps > whole_path(solo, depth[i])) return GZ_XF_STEPS; ## (void)0;
-h2-decode-dates-trusted ## exit_force.c ## t.notice_at != m->notice_at || t.spare_by != m->spare_by || t.force_by != m->force_by ||\n            t.stop_credit != m->stop_credit) return 0; ## 0) return 0;
+h2-plan-steps-unchecked ## exit_force.c ## if (steps > depth[i] + 2u) return GZ_XF_STEPS; ## (void)0;
+h2-decode-dates-trusted ## exit_force.c ## na != m->notice_at || sb != m->spare_by || fb != m->force_by || sc != m->stop_credit) return 0; ## 0) return 0;
 h2-decode-order ## exit_force.c ## if (i && m->member <= out->m[i - 1].member) return 0; ## (void)0;
-h2-decode-steps ## exit_force.c ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH || m->n_tree > whole_path(out->solo, m->depth)) return 0; ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH) return 0;
+h2-decode-steps ## exit_force.c ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH || m->n_tree > m->depth + 2u) return 0; ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH) return 0;
 h2-wrap-unchecked ## exit_force.c ##     if (b > a) { *bad = 1; return 0; } ##     (void)bad;
 h2-notice-never ## exit_force.c ## if (!m->notified && !s->forcing && !req && (tip >= m->notice_at || s->chan_failed)) { ## if (0) {
 h2-notice-at-spare-by ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->spare_by || s->chan_failed)) {
@@ -223,8 +223,8 @@ h2-decode-notice-member ## exit_force.c ## if (j == n || out->m[j].member != who
 h2-decode-notice-repeat ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].notified) return 0; ## if (j == n || out->m[j].member != who) return 0;
 h2-decode-notice-empty ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len % GZ_XF_NOTICE_LEN) return 0;
 h2-decode-notice-ragged ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len == 0) return 0;
-h2-decode-unknown-field ## exit_force.c ## if (!a || type > 14 || (type & 1u)) return 0; ## if (!a) return 0;
-h2-decode-field-16 ## exit_force.c ## if (!a || type > 14 || (type & 1u)) return 0; ## if (!a || type > 16 || (type & 1u)) return 0;
+h2-decode-unknown-field ## exit_force.c ## if (!a || type > 12 || (type & 1u)) return 0; ## if (!a) return 0;
+h2-decode-field-14 ## exit_force.c ## if (!a || type > 12 || (type & 1u)) return 0; ## if (!a || type > 14 || (type & 1u)) return 0;
 h2-end-loss-balance-enc ## exit_force.c ## if (!scope || !buf || balance > capacity) return 0; ## if (!scope || !buf) return 0;
 h2-end-loss-balance-dec ## exit_force.c ## if (*balance > *capacity) return 0; ## (void)0;
 h2-end-loss-no-balance ## exit_force.c ##     gz_put_u64(v, balance);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n ##     gz_put_u64(v, capacity);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n
@@ -584,7 +584,7 @@ xb-dl-merge-past-cap ## exit_bundle.c ## for (size_t k = 0; old && k < n_old && 
 # Slice 3, piece S3-2 (H-4, CH-21; docs/SLICE-3-PLAN.md S3-T15): the host's answer to a close request
 # (exit_force.c; killed by test_exit_force's test_request and test_request_record, and on regtest by
 # tests/regtest/answer_regtest.py).
-s3-request-not-saved ## exit_force.c ## if (!asked) return put_solo(p, buf, cap, at); ## if (1 || !asked) return put_solo(p, buf, cap, at);
+s3-request-not-saved ## exit_force.c ## if (!asked) return at; ## if (1 || !asked) return at;
 s3-request-ignored ## exit_force.c ## int req = asked(m, s, tip); ## int req = 0;
 s3-force-before-t-recv ## exit_force.c ## return m->requested && tip >= m->requested_at && !s->zero_stake; ## return m->requested && !s->zero_stake;
 s3-zero-stake-forced ## exit_force.c ## return m->requested && tip >= m->requested_at && !s->zero_stake; ## return m->requested && tip >= m->requested_at;
@@ -607,7 +607,7 @@ s3-rebuild-drops-requests ## exit_force.c ## carry[i].requested = prev->m[i].req
 s3-rebuild-drops-t-recv ## exit_force.c ## carry[i].requested_at = prev->m[i].requested_at; ## carry[i].requested_at = 0;
 s3-rebuild-drops-notices ## exit_force.c ## carry[i].notified = prev->m[i].notified; ## carry[i].notified = 0;
 s3-rebuild-other-factory ## exit_force.c ## if (prev->n != n || memcmp(prev->scope, sc, 32) != 0 || prev->end_height != end_height || ## if (prev->n != n || prev->end_height != end_height ||
-s3-rebuild-late-carried ## exit_force.c ## if (carry[i].requested && carry[i].requested_at > t.force_by) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
+s3-rebuild-late-carried ## exit_force.c ## if (carry[i].requested && carry[i].requested_at > fb) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
 s3-rebuild-member-id ## exit_force.c ## if (prev->m[i].member != i) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
 s3-rebuild-in-place-wipe ## exit_force.c ##     /* every refusal before out is touched ##     memset(out, 0, sizeof *out);\n    /* every refusal before out is touched
 s3-rebuild-scope-alias ## exit_force.c ## memcpy(out->scope, sc, 32); ## memcpy(out->scope, scope, 32);

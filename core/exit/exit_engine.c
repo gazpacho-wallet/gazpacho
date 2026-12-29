@@ -4513,7 +4513,8 @@ static void solo_ask_rest(const gz_xe_t *x, size_t j)
 }
 
 /* The conflict a server reports on payout j is the path's own transaction in a package no dearer than one this wallet
- * sent it in before E: its own step, nobody's pin. The same transaction in a dearer package is a competitor as ever. */
+ * sent it in before E. Its fee alone does not say whose child it carries, so it is no hold only while the payout goes out
+ * in a package that replaces it (gz_xso_tip); in a dearer package it is a competitor at once. */
 static int solo_own_step(const gz_xe_t *x, size_t j, const gz_xso_server_t *s)
 {
     for (size_t i = 0; i < x->plan.n_nodes; i++)
@@ -4548,8 +4549,8 @@ static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
         for (uint8_t k = 0; k < s->obs.n_servers; k++) {
             if (s->obs.srv[k].conflict == GZ_XSO_CONTEST_OCCUPANT && memcmp(s->obs.srv[k].txid, txid, 32) == 0)
                 s->obs.srv[k].conflict = GZ_XSO_CONTEST_NONE;
-            if (s->obs.srv[k].conflict == GZ_XSO_CONTEST_COMPETITOR && solo_own_step(x, j, &s->obs.srv[k]))
-                s->obs.srv[k].conflict = GZ_XSO_CONTEST_NONE;                   /* RULE-EXIT:SOLO_OWN_STEP */
+            s->obs.srv[k].own_step = s->obs.srv[k].conflict == GZ_XSO_CONTEST_COMPETITOR
+                                     && solo_own_step(x, j, &s->obs.srv[k]);     /* RULE-EXIT:SOLO_OWN_STEP */
         }
     }
     s->obs.can_sign = x->port.bump != NULL;
