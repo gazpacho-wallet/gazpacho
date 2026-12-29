@@ -421,6 +421,7 @@ static const char *term_name(uint8_t t)
 {
     switch (t) {
     case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
+    case GZ_TT_FIT_JOIN_RATE: return "min_host_rate_sat_per_kvb";
     case GZ_TT_PROFILE: return "profile";
     case GZ_TT_MINIMUM: return "members";
     case GZ_TT_LIFETIME: return "lifetime_blocks";

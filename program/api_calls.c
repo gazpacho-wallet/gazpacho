@@ -576,6 +576,7 @@ static int host_preview(gzp_api_t *a, const gz_json *d, gz_jw *w, gz_api_error *
             gz_jw_end_obj(w);
         }
         gz_jw_end_arr(w);
+        gz_jw_kraw(w, "warnings", "[]");
         gz_jw_kbool(w, "can_open", 0);
         gz_jw_key(w, "cannot_open_because");
         gz_jw_arr(w);
@@ -598,6 +599,17 @@ static int host_preview(gzp_api_t *a, const gz_json *d, gz_jw *w, gz_api_error *
     gz_jw_kraw(w, "dates", "[]");
     gz_jw_kraw(w, "host_deadlines", "[]");
     gz_jw_kraw(w, "problems", "[]");
+    gz_jw_key(w, "warnings");                        /* 15.1: nothing here stops the opening */
+    gz_jw_arr(w);
+    if (!gz_join_rate_ok(o.chain, o.tree_feerate)) { /* terms.md 9: no member's app would join it */
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "field", "/tree_feerate_sat_per_kvb");
+        gz_jw_kstr(w, "code", "host_rate_too_low");
+        gz_jw_kint(w, "minimum_sat_per_kvb", gz_join_min_rate(o.chain));
+        gz_jw_kint(w, "offered_sat_per_kvb", o.tree_feerate);
+        gz_jw_end_obj(w);
+    }
+    gz_jw_end_arr(w);
     gz_jw_kbool(w, "can_open", 1);
     gz_jw_kraw(w, "cannot_open_because", "[]");
     gz_jw_end_obj(w);
@@ -766,6 +778,11 @@ static int join_fit(gz_bytes_t all, gz_api_error *err)
     code = v.data[0] == GZ_VFIT_DOES_NOT_FIT ? "conditions_not_met" : "fits_only_now";
     yours = gz_get_u64(v.data + 2);
     offered = gz_get_u64(v.data + 10);
+    if (v.data[1] == GZ_TT_FIT_JOIN_RATE) {   /* the join rule, not one of the person's conditions: its own reason */
+        gz_api_err_set(err, "host_rate_too_low", NULL, "{\"minimum_sat_per_kvb\":%llu,\"offered_sat_per_kvb\":%llu}",
+                       (unsigned long long)yours, (unsigned long long)offered);
+        return 409;
+    }
     cond = fit_condition(v.data[1], yours, offered);
     if (cond)
         gz_api_err_set(err, code, NULL, "{\"failures\":[{\"condition\":\"%s\",\"yours\":%llu,\"offered\":%llu}]}",
