@@ -651,3 +651,29 @@ test('a host that pre-pays too little: Join is off, both rates in plain words, a
   await expect(page.locator('#join-msg')).toContainText('Nothing was joined.');
   expect(posts).toBe(1);
 });
+
+test('the join rule is never called a limit of the person\'s own, and a host under it is warned', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  const said = await page.evaluate(() => window.gz.words.failuresText([
+    { condition: 'min_host_rate_sat_per_kvb', yours: 100, offered: 99 }, { condition: 'min_members', yours: 5, offered: 3 }]));
+  expect(said).toContain('This host pre-pays 0.099 sat/vB');
+  expect(said).toContain('at least 0.1 sat/vB. This is not one of your settings.');
+  expect(said).not.toContain('your limit is 100');
+  expect(said).toContain('Fewest members: your limit is 5, the lobby offers 3.');
+  let warnings = [{ field: '/tree_feerate_sat_per_kvb', code: 'host_rate_too_low', minimum_sat_per_kvb: 100, offered_sat_per_kvb: 99 }];
+  await page.route(/\/api\/v1\/host\/preview$/, async (r) => {
+    const res = await r.fetch();
+    const j = await res.json();
+    j.warnings = warnings;
+    await r.fulfill({ response: res, json: j });
+  });
+  await page.goto(fake.url + '#/host/new');
+  await page.getByLabel('Lobby name').fill('Low');
+  await expect(page.locator('#host-warnings')).toContainText('Nobody could join this lobby.');
+  await expect(page.locator('#host-warnings')).toContainText('These terms pre-pay 0.099 sat/vB');
+  await expect(page.locator('#host-warnings')).toContainText('only at 0.1 sat/vB or more');
+  warnings = [];
+  await page.getByLabel('Lobby name').fill('Fair');
+  await expect(page.locator('#host-warnings')).toHaveCount(0);
+});

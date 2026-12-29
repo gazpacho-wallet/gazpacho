@@ -7,7 +7,8 @@ Three processes over the real transport, each driven through its own local API: 
   1. A hostile host signs terms that pre-pay 99 sat/kvB, one under signet's minimum. The member asks it for its
      lobbies: the row is `does_not_fit`, its one failing row is the join rule's with both rates. The member first
      sets its own floor aside (min_tree_feerate 0): the refusal stands. Its join is refused, 409
-     host_rate_too_low with both rates, before anything is sent: the host seats nobody.
+     host_rate_too_low with both rates, before anything is sent: the host seats nobody. The host's own preview
+     had warned it, with both rates.
   2. An honest host at exactly the minimum (100): the same member joins, and both sides show the seat ready.
 No chain. Test keys only."""
 import os
@@ -25,6 +26,11 @@ def open_lobby(h, name, rate):
     draft = {"name": name, "target": 4, "minimum": 3, "listed": True, "deadline_at": int(time.time()) + 3600,
              "tree_feerate_sat_per_kvb": rate}
     st, pv = h.call("POST", "/host/preview", draft)
+    # the host is told before it opens: under the minimum a warning with both rates, else none; it may open either way
+    want = [{"field": "/tree_feerate_sat_per_kvb", "code": "host_rate_too_low", "minimum_sat_per_kvb": 100,
+             "offered_sat_per_kvb": rate}] if rate < 100 else []
+    ap.check(st == 200 and pv and pv.get("warnings") == want and pv.get("can_open") is True,
+             "the host's preview at %d sat/kvB: %s" % (rate, "warned" if want else "no warning"), (st, pv))
     st, op = h.pcall("POST", "/host/lobbies", {"request_id": "HostRateOpen%07d" % rate, "draft": draft,
                                              "draft_digest": (pv or {}).get("draft_digest"),
                                              "confirm_funding_sat": (pv or {}).get("funding_at_target_sat"),

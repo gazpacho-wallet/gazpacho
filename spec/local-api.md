@@ -2770,6 +2770,7 @@ Answer:
   "dates": [ { "...": "dates (7.2): lobby_starts_by, move_window_opens, factory_ends" } ],
   "host_deadlines": [ { "...": "dates: host_fund_by, host_online_for_try" } ],
   "problems": [ { "field": "/target", "code": "target_below_minimum" } ],
+  "warnings": [ { "field": "/tree_feerate_sat_per_kvb", "code": "host_rate_too_low", "minimum_sat_per_kvb": 100, "offered_sat_per_kvb": 99 } ],
   "can_open": false,
   "cannot_open_because": ["funds_short"]
 }
@@ -2785,6 +2786,8 @@ Answer:
 | `profile_not_in_slice` | Slice 1 accepts Standard only |
 | `on_shortfall_not_in_slice` | Slice 1 accepts `cancel` only |
 | `reserved_term_set` | A `reserved` field is not `null` |
+
+`warnings`: what the host should know before opening; a warning never makes `can_open` false. One code: `host_rate_too_low`, the draft's exit fee rate is under the join rule's minimum (`terms.md` 9), so no member's app would join, with both rates. `[]` when there is none, and when no terms could be made.
 
 `cannot_open_because`: `problems`, `funds_short` (counting what other hosted lobbies have set aside, `set_aside_elsewhere_sat`), `no_wallet`, `coins_unknown` (the coin list cannot be read yet, 11.2 `coins`), `chain_in_doubt`, `lobby_limit_reached` (`max_hosted`, 14.4), `exit_slots_full` (S1.5, INTERIM: no exit slot is free, 14.4), `host_node_missing` (1.0.0, once payments need the host's Lightning node; not in Slice 1). Draft 4's `already_hosting` is withdrawn (owner decision 16b).
 

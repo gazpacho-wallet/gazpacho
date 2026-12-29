@@ -172,9 +172,17 @@
       "Gazpacho joins only if the host pre-pays at least " + String(least / 1000) + " sat/vB. This is not one of your settings.";
   }
 
+  /* The same rule, told to a host before it opens (15.1 `warnings`). */
+  function hostWarningText(w) {
+    if (w.code !== "host_rate_too_low") return "Gazpacho has a warning this page does not know (" + w.code + ").";
+    return "These terms pre-pay " + String(w.offered_sat_per_kvb / 1000) + " sat/vB for members to get out without you. " +
+      "Members' apps join only at " + String(w.minimum_sat_per_kvb / 1000) + " sat/vB or more.";
+  }
+
   /* A refusal always carries both numbers (8). */
   function failuresText(failures) {
     return failures.map(function (f) {
+      if (f.condition === "min_host_rate_sat_per_kvb") return hostRateText(f.offered, f.yours);   /* the join rule, not a limit of theirs */
       /* a condition may be a list (profiles) or a range (payment_sizes_sat): ui.value shows each kind */
       var name = conditionNames[f.condition] || f.condition, v = gz.ui.value;
       return name + ": your limit is " + v(f.yours) + ", the lobby offers " + v(f.offered) + ".";
@@ -586,7 +594,7 @@
   }
 
   gz.words = {
-    errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, known: known, lookup: lookup,
+    errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, hostWarningText: hostWarningText, known: known, lookup: lookup,
     conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,
     funding: funding, factoryStates: factoryStates, exitKinds: exitKinds, exitSteps: exitSteps, exitEnded: exitEnded,

@@ -650,7 +650,8 @@ At the freeze, a "fits only now" lobby whose frozen values fit becomes, in effec
 
 - **Compared**: R in sat/kvB, as signed, with the minimum; equal passes. No arithmetic is done on either. An absent R, 0, or one above term 32's range is refused earlier, as terms that do not decode or are out of bounds; no value stands in for it.
 - **When**: (1) wherever terms are compared with the member's conditions, before them, so from the first reading of the terms, before a `join` is made or saved, before every `ready` and before the answer to the ready check: the lobby **does not fit**; (2) again on the rate the proposal asks the member to sign (`round_propose` record 30), before any nonce: reason 9. The host cannot change R after the join (it is in the outer record, whose digest names the lobby, and `safety-rule.md` C8 holds record 30 to it), and (2) does not rely on that.
-- **Not judged**: a round being replayed from the member's own journal, and a seat whose round has started or whose creation is handed over. Only a seat taken by a version without the rule can be there.
+- **Not judged**: a proposal replayed from the member's own journal, and a creation already handed over. A seat whose round has started is not made unready by (1); a proposal of that round the member has not yet taken is still judged by (2). Only a seat taken by a version without the rule can be there.
+- **The host is told**: the preview of a draft under the minimum carries a warning with both rates (`local-api.md` 15.1). It may still open the lobby.
 
 **The exit-fee rate and the exit cost** (S3, 2026-12-08; register row 193; `docs/design-2026-12/DESIGN-2-BUILD.md` TM-2, TM-4). Three conditions, each the member's own:
 
