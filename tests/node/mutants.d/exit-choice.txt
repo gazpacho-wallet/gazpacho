@@ -18,6 +18,6 @@ ea-live-watched	core/node/exitslot.c	due && B && !live && !x->ended && n > 1, B,
 ea-load-changed	core/node/exitslot.c	            (void)gz_xe_set_aside(x, NULL, &st); 	            (void)st; 
 ea-load-unheld	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (!xs_same_op(&o, &x->plan.funding))\n
 ea-load-same	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (xs_att_find(c, x->scope, &o))\n
-ea-budget	core/node/watches.c	 + gz_xs_attempt_watches(c)) +	) +
+ea-budget	core/node/watches.c	               gz_xs_attempt_watches(c) + 	               0u + 
 ea-aside-watches	core/exit/exit_engine.c	    if (out && (*st = unwatch_all(x, out)) != GZ_OK) return 0;\n	    (void)out;\n
 ea-aside-no-tip	core/exit/exit_engine.c	    x->tip = tip;\n    x->tip_known = tip_known;	    x->tip = tip;
