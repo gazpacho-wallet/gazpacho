@@ -36,7 +36,7 @@ b9b3-tick-not-told	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_HOST) op_t
 b9b3-cancel-nested	core/node/signslot.c	    if (c->busy[ENG_SIGN] && !c->sg_defer) {	    if (0) {
 b9b3-cancel-lost	core/node/signslot.c	        if (c->sg_cancel_due >> i & 1u) st = sg_enter(c, 1, NULL, c->slots[i].scope, NULL, out);\n	
 b9b3-begin-no-room	core/node/signslot.c	    if (d2 && c->chp_on && gz_op_room(c, NULL) < n) return	    if (0) return
-b9b3-no-park	core/node/chanpart.c	    if (!why && strcmp(at, "start") != 0) {	    if (0) {
+b9b3-no-park	core/node/chanpart.c	    if (!why && at[0] == 'r') {	    if (0) {
 b9b3-park-unsnapped	core/node/chanpart.c	            k->snap = k->e.p;                                                               /* RULE-NODE:OP_PARK_SNAP */\n            k->have_snap = 1;\n	            /* RULE-NODE:OP_PARK_SNAP */\n
 b9b3-live-parked	core/node/chanpart.c	if (!k->in_round || k->opening || !op_waits(c, k) || k->role	if (!k->in_round || k->opening || k->role
 b9b3-start-oldest	core/node/chanpart.c	(!mine || y->c > x->c)	(!mine || y->c < x->c)

@@ -908,7 +908,7 @@ gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, 
         h.current_sig = s->lobby.m.current_sig;
         h.payout_index = s->lobby.m.payout_index;
     }
-    if (!why && strcmp(at, "start") != 0) {   /* the lobby's earlier attempts let go of the signer first (d2-open.md 7) */
+    if (!why && at[0] == 'r') {   /* the lobby's earlier attempts let go of the signer first (at a round's R3 or R4, not at a start: hold_at_start has chosen) */
         gz_status_t st = op_park(c, r, &why, out);
         if (st != GZ_OK) return st;
     }
