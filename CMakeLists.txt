@@ -644,6 +644,7 @@ gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
 gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
 gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
 gz_lobby_test(test_lobby_invite  tests/lobby/test_lobby_invite.c)
+gz_lobby_test(test_lobby_reserve tests/lobby/test_lobby_reserve.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
 # DG-2 (docs/notes/diag-explain.md 6.4): the same tests with explanations on.
@@ -667,6 +668,9 @@ add_test(NAME lobby_d2 COMMAND test_lobby_d2)
 # Invitation-only lobbies (messages.md 6.3, 6.11): each refusal with its reason, a valid invitation seats as an
 # open join does, spent once (two joins back to back, restarts), the limits, an open lobby unchanged, damaged records.
 add_test(NAME lobby_invite COMMAND test_lobby_invite)
+# The opt-in host reserve (terms.md 4.2a; messages.md 6.3 record 10): the amount and its cap beside a model of their
+# own, the member's join on and off, the value kept for the seat, the host's refusal (reason 20).
+add_test(NAME lobby_reserve COMMAND test_lobby_reserve)
 # HH-17 (THREAT-MODEL-2 5.2): strangers without an invitation, or with a stolen spent, altered, foreign or expired
 # one, among invited members and restarts; no stranger takes a seat. Pinned in tests/hostile/ctest-manifest.json.
 add_test(NAME hostile_hh17_invite_seat COMMAND test_lobby_invite hostile 20000 1)
@@ -859,6 +863,7 @@ if(GZ_VALGRIND AND NOT GZ_SANITIZE)
   add_test(NAME valgrind_lobby_v2 COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_v2>)
   add_test(NAME valgrind_lobby_hostile COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_hostile> 3000 2)
   add_test(NAME valgrind_lobby_invite COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_invite>)
+  add_test(NAME valgrind_lobby_reserve COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_reserve>)
   if(NOT GZ_LIBFUZZER)
     add_test(NAME valgrind_lobby_fuzz COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby> 3000 2)
     add_test(NAME valgrind_lobby_fuzz_seq COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby_seq> 300 2)

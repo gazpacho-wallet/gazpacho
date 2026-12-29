@@ -30,8 +30,18 @@ uint32_t gzp_api_planning_feerate(gzp_api_t *a);
  * 10 and 50 sat/vB, C_factory over the tree at `members` (0: the terms'
  * target), and plain sentences (terms.md 4.2a "The display"). Display only.
  * `form` is the factory's leaf form: GZ_TREE_LEAF_FORM_PAIR (exit.md 5.10)
- * or GZ_TREE_LEAF_FORM_SOLO (5.10a); any other, null. */
-void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full);
+ * or GZ_TREE_LEAF_FORM_SOLO (5.10a); any other, null.
+ * `reserve`: the member's opt-in host reserve in this lobby or factory
+ * (terms.md 4.2a), the seat's declared one or, before a join, the one it
+ * would declare: sat, GZP_RESERVE_NONE, or GZP_RESERVE_UNKNOWN (not said). */
+#define GZP_RESERVE_NONE    (-1)
+#define GZP_RESERVE_UNKNOWN (-2)
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full,
+                            int64_t reserve);
+/* A joined lobby's declared host reserve, by its scope: as `reserve` above. */
+int64_t gzp_api_lobby_reserve(gzp_api_t *a, const uint8_t scope[32]);
+/* The saved conditions' require_host_reserve (api_calls.c). */
+int gzp_api_require_host_reserve(gzp_api_t *a);
 /* you.outcome (14.1) from the view's 3 bytes: code, then the u16 reason. */
 void gzp_api_outcome_json(gz_jw *w, const uint8_t *o);
 

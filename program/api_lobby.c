@@ -312,7 +312,8 @@ static void cost_rate_json(gz_jw *w, const gz_exit_cost_rate_t *x)
     gz_jw_end_obj(w);
 }
 
-void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full)
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full,
+                            int64_t reserve)
 {
     gz_exit_cost_t e;
     gz_tree_t *tree = NULL;
@@ -351,6 +352,7 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
     gz_jw_kbool(w, "commitment_included", 0);
     if (have) {
         char a[32], b[32], c[32], rt[32], text[512];
+        uint64_t with;
         /* OD-16 (b): the member's own figures at its planning rate, and at 1, 10 and 50 sat/vB */
         gz_jw_kint(w, "end_date_own_leaf_sat", (int64_t)x[0].leaf_sat);
         gz_jw_kint(w, "end_date_own_leaf_pinned_sat", (int64_t)x[0].leaf_pinned_sat);
@@ -359,8 +361,14 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         gz_jw_kint(w, "leave_now_sat", (int64_t)x[0].leave_now_sat);
         gz_jw_kint(w, "leave_now_pinned_sat", (int64_t)x[0].leave_now_pinned_sat);
         gz_jw_kint(w, "receiving_room_sat", (int64_t)x[0].room_sat);
-        gz_jw_kint(w, "receiving_room_with_reserve_sat", (int64_t)x[0].room_with_reserve_sat);
-        gz_jw_kint(w, "host_reserve_sat", 0);          /* none by default (OD-16 (b)); the opt-in is not built */
+        /* with the declared reserve where there is one: fixed at the join, whatever the planning rate is now */
+        with = reserve > 0 ? ((uint64_t)reserve < x[0].room_sat ? x[0].room_sat - (uint64_t)reserve : 0)
+             : reserve == 0 ? x[0].room_sat : x[0].room_with_reserve_sat;
+        gz_jw_kint(w, "receiving_room_with_reserve_sat", (int64_t)with);
+        if (reserve == GZP_RESERVE_UNKNOWN) gz_jw_knull(w, "host_reserve_sat");
+        else gz_jw_kint(w, "host_reserve_sat", reserve > 0 ? reserve : 0);   /* none by default (OD-16 (b)) */
+        if (reserve == GZP_RESERVE_UNKNOWN) gz_jw_knull(w, "host_reserve_required");
+        else gz_jw_kbool(w, "host_reserve_required", reserve >= 0);
         gz_jw_kstr(w, "fee_paid_from", "member");   /* 16.1's key (exit.fee_paid_from), one name */
         gz_jw_kbool(w, "fees_can_change", 1);
         gz_jw_key(w, "by_rate");
@@ -404,11 +412,19 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
                  "someone deliberately delays it. Above about 1.1 sat/vB this needs coins of yours on chain; below "
                  "that only the final sweep is paid, from the swept amount itself.", a, rt, b);
         gz_jw_str(w, text);
-        sats_text(x[0].room_with_reserve_sat, a);
+        sats_text(with, a);
         sats_text(x[0].room_sat, c);
-        snprintf(text, sizeof text, "The host keeps no reserve for these fees: they come from your own funds, and they "
-                 "change with the fee market. You can receive up to %s sats; with a host reserve (a join option not in this "
-                 "app yet) it would be %s.", c, a);
+        if (reserve >= 0) {
+            sats_text((uint64_t)reserve, b);
+            snprintf(text, sizeof text, "You require a host reserve of %s sats, fixed when you join: you can receive up to "
+                     "%s sats instead of %s, so the host always has that much to lose. The host is told that you require "
+                     "it. Fees above it come from your own funds, and they change with the fee market.", b, a, c);
+        } else if (reserve == GZP_RESERVE_UNKNOWN)
+            snprintf(text, sizeof text, "These fees come from your own funds, and they change with the fee market.");
+        else
+            snprintf(text, sizeof text, "The host keeps no reserve for these fees: they come from your own funds, and they "
+                     "change with the fee market. You can receive up to %s sats; with a host reserve (Conditions, "
+                     "\"Require a host reserve\") it would be %s.", c, a);
         gz_jw_str(w, text);
         gz_jw_str(w, "If the host does its duty (moves you, or closes your channel itself before the end date), this "
                      "costs you nothing.");
@@ -421,6 +437,7 @@ static const char *term_name(uint8_t t)
 {
     switch (t) {
     case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
+    case GZ_TT_FIT_HOST_RESERVE: return "host_reserve_sat";
     case GZ_TT_PROFILE: return "profile";
     case GZ_TT_MINIMUM: return "members";
     case GZ_TT_LIFETIME: return "lifetime_blocks";
@@ -461,6 +478,11 @@ static void fit_rows(gz_jw *w, int cls, uint8_t term, uint64_t yours, uint64_t o
         gz_jw_kint(w, "offered", (int64_t)offered);
         gz_jw_kint(w, "yours", (int64_t)yours);
         gz_jw_kstr(w, "result", cls == GZ_VFIT_FITS_NOW_ONLY ? "fits_now_only" : "fails");
+        /* terms.md 4.2a's words; offered 0: factories the setting does not apply to */
+        if (term == GZ_TT_FIT_HOST_RESERVE)
+            gz_jw_kstr(w, "plain", offered ? "the host reserve you require would take more than half your receiving room at "
+                                             "your planning rate"
+                                           : "the host reserve you require cannot be kept in this lobby's factories");
         gz_jw_end_obj(w);
     }
     gz_jw_end_arr(w);
@@ -534,6 +556,29 @@ static void factory_id_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, uin
     gzp_api_fac_ctx(a, &x);
     gzp_fac_id(&x, f, id, sizeof id);
     gz_jw_kstr(w, "factory_id", id);
+}
+
+int64_t gzp_api_lobby_reserve(gzp_api_t *a, const uint8_t scope[32])
+{
+    gz_bytes_t v;
+    for (size_t i = 0; i < a->view.n; i++) {
+        const gzp_view_obj_t *o = &a->view.obj[i];
+        if (o->kind != GZ_VIEW_LOBBY || !field(o, GZ_VLB_FINGERPRINT, &v) || v.len != 32 || memcmp(v.data, scope, 32) != 0)
+            continue;
+        if (field(o, GZ_VLB_SEEN, &v)) return GZP_RESERVE_UNKNOWN;
+        return field(o, GZ_VLB_HOST_RESERVE, &v) && v.len == 8 ? (int64_t)gz_get_u64(v.data) : GZP_RESERVE_NONE;
+    }
+    return GZP_RESERVE_UNKNOWN;
+}
+
+/* The host reserve in a lobby's own object: its seat's, or the one a join of a lobby only seen would declare. */
+static int64_t lobby_reserve(gzp_api_t *a, const gzp_view_obj_t *o, const terms_t *t)
+{
+    gz_bytes_t v;
+    uint64_t sat, cap;
+    if (field(o, GZ_VLB_HOST_RESERVE, &v) && v.len == 8) return (int64_t)gz_get_u64(v.data);
+    if (!field(o, GZ_VLB_SEEN, &v) || !t->ok || !gzp_api_require_host_reserve(a)) return GZP_RESERVE_NONE;
+    return gz_lobby_host_reserve(&t->o, gzp_api_planning_feerate(a), &sat, &cap) ? (int64_t)sat : GZP_RESERVE_NONE;
 }
 
 /* A member's lobby (14.1), kind 2: a joined one, or one a query saw. `row`:
@@ -626,7 +671,7 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
      * switch: solo-6 passes GZ_TREE_LEAF_FORM_SOLO here when new proposals become solo trees
      * (exit.md 5.10a; the order rule, D-solospec-12). */
     gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
-                           gzp_api_planning_feerate(a), 0, GZ_TREE_LEAF_FORM_PAIR, !row);
+                           gzp_api_planning_feerate(a), 0, GZ_TREE_LEAF_FORM_PAIR, !row, lobby_reserve(a, o, &t));
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }

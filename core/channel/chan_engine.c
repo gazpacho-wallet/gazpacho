@@ -354,11 +354,20 @@ uint64_t gz_che_balance_cap(const gz_che_t *e)
     return cap < sat ? cap : sat;   /* CH-14, which both signers hold */
 }
 
+/* The most the member may hold under the reserve it imposes on the host (7.2; terms.md 4.2a), nothing under one of
+ * the whole channel or more. */
+static uint64_t reserve_room(const gz_che_t *e)
+{
+    uint64_t sat = channel_sat(e);
+    return e->cfg.host_reserve < sat ? sat - e->cfg.host_reserve : 0;
+}
+
 int gz_che_offer_fits(const gz_che_t *e, uint64_t amount)
 {
     uint64_t cap, held;
     if (!e || amount > GZ_CH_MAX_AMOUNT) return 0;
     cap = gz_che_balance_cap(e);
+    if (cap > reserve_room(e)) cap = reserve_room(e);   /* RULE-CH:L2A_HOST_OFFER */
     held = l5_total(e);
     return held <= cap && amount <= cap - held;
 }
@@ -1053,8 +1062,9 @@ static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
     tally(e, &bal, &pin);
     if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {
         if (bal + pin > channel_sat(e)) return GZ_CHE_WHY_CAP;                          /* L2 */
-        if (e->cfg.host_reserve && bal + pin + e->cfg.host_reserve > channel_sat(e))
-            return GZ_CHE_WHY_RESERVE;                                                  /* L2a */
+        /* L2a, over L5's sum: the member's own pending payments too. The host decides when they fail, and a room
+         * filled behind one would leave the balance above the reserve's line when it comes back (D-hostres-1) */
+        if (e->cfg.host_reserve && total > reserve_room(e)) return GZ_CHE_WHY_RESERVE;   /* RULE-CH:L2A */
     }
     if (count_way(e, them(e)) > GZ_CHE_MAX_EACH_WAY) return GZ_CHE_WHY_COUNT;           /* L3 */
     if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {

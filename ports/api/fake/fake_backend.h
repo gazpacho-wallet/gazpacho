@@ -64,6 +64,8 @@ typedef struct gz_fake {
     int64_t cond_version;
     int64_t cond_max_joining_fee_sat, cond_min_members, cond_min_confirmations, cond_max_fee_ppm;
     int64_t cond_max_exit_cost;   /* max_exit_cost_sat (terms.md 9, S3); 0: none */
+    int cond_reserve;             /* require_host_reserve (terms.md 4.2a) */
+    int seat_reserve;             /* lob_7k2q was joined with it: the seat's, whatever the setting is now */
     char cond_preset[16];
     int pause_on;
     int64_t pause_since;

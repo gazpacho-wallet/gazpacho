@@ -450,6 +450,10 @@ typedef struct {
     /* B9c (chanterms.h; d2-open.md 8): the channel's terms and dates from its factory, saved beside channel_open in
      * channel_terms; n == 0: none (a factory's channel saved before the record), and the channel is not set up */
     gz_ct_t ct;
+    /* The host: accept_channel's record 34 when it was not the seat's join record 10 (channel_reserve, terms.md
+     * 4.2a), and whether it is still to be saved */
+    uint64_t said_reserve;
+    uint8_t said_have, said_unsaved;
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -698,7 +702,9 @@ typedef struct {
 #define COND_HEAD 27u
 #define COND_TAIL 4u        /* the optional max_channel_feerate (u32) after the list (C463) */
 #define COND_TAIL_D2 16u    /* design 2, after it: min_tree_feerate u32, planning_feerate u32, max_exit_cost u64 */
-#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2)
+#define COND_TAIL_RES 1u   /* the last: require_host_reserve (u8 1), only when it is on (terms.md 4.2a) */
+#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2 + COND_TAIL_RES)
+#define COND_L_MAX (10u + GZ_TERMS_MAX_ADJ)   /* the codes a change can loosen (gz_api_loosens) */
 #define API_MAX_PRESET 16
 #define API_MAX_IDS (GZ_NODE_MAX_SLOTS + GZ_NODE_MAX_TOMBSTONES + 256)
 #define API_MAX_METHOD 16

@@ -23,6 +23,10 @@ typedef struct {
     uint64_t capacity;              /* chan_amt: channel_sat + P(R), the held leaf's output 0 */
     uint16_t W, W_host, claim_delay;
     uint8_t A, B, M, M_host;
+    /* saved beside it, only when it is not 0 (channel_terms field 6): the reserve the member imposes on the host
+     * (terms.md 4.2a), the seat's join record 10. It is the seat's, not the factory's: read once, when the channel
+     * opens (gz_ct_from_round), and fixed for its life whatever the seat, the setting or the rate says later */
+    uint64_t host_reserve;
     /* worked out from the above alone (gz_ct_finish) */
     uint32_t n;                     /* d + 3 */
     uint64_t payout_reserve;        /* P(R) */

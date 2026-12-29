@@ -31,8 +31,18 @@ static gz_terms_class_t alone(const gz_terms_outer_t *o, const gz_terms_current_
     return gz_terms_classify(o, c, &one);
 }
 
-int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
-                      const gz_lobby_conditions_t *cond, uint8_t *term)
+/* [MILESTONE-ONLY] MT-64: one channel a leaf, so one C_leaf; coverage replaces it for leaves of more. */
+int gz_lobby_host_reserve(const gz_terms_outer_t *o, uint32_t rate, uint64_t *sat, uint64_t *cap)
+{
+    *sat = *cap = 0;
+    if (gz_tree_member_profile(o) != GZ_TREE_PROFILE_D2) return 0;                    /* RULE-LOBBY:RESERVE_SCOPE */
+    *sat = gz_exit_cost_leaf(o->tree_feerate, rate ? rate : GZ_EXIT_PLANNING_DEFAULT);
+    *cap = o->channel_sat / 2;
+    return *sat <= *cap;                                                              /* RULE-LOBBY:RESERVE_FIT_CAP */
+}
+
+static int classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
+                    const gz_lobby_conditions_t *cond, uint8_t *term)
 {
     /* The fixed terms, then the worst-case exit cost they decide (exit.md 5.10). */
     static const uint8_t FIXED[6] = {GZ_TT_PROFILE, GZ_TT_MINIMUM, GZ_TT_LIFETIME, GZ_TT_CHANNEL, GZ_TT_FEERATE,
@@ -47,6 +57,20 @@ int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
     for (k = 0; k < o->n_adj && k < GZ_TERMS_MAX_ADJ; k++)   /* the outer record's types, increasing */
         if (alone(o, c, &cond->limits, o->adj[k].type) == all) { *term = o->adj[k].type; break; }
     return all == GZ_TERMS_DOES_NOT_FIT ? GZ_FIT_NO : GZ_FIT_NOW;
+}
+
+int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
+                      const gz_lobby_conditions_t *cond, uint8_t *term)
+{
+    uint64_t sat, cap;
+    int cls = classify(o, c, cond, term);
+    /* The opt-in host reserve last: any other term that fails is named first. */
+    if (cls != GZ_FIT_NO && cond->require_host_reserve &&
+        !gz_lobby_host_reserve(o, cond->limits.planning_feerate, &sat, &cap)) {
+        *term = GZ_TT_FIT_HOST_RESERVE;
+        return GZ_FIT_NO;
+    }
+    return cls;
 }
 
 int gz_lobby_ready_ok(int cls, const gz_lobby_conditions_t *cond)

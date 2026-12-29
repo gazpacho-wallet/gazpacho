@@ -1064,6 +1064,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_ready_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
   set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The opt-in host reserve through the interface's own calls (terms.md 4.2a; tests 35 to 38 up to the opening), a host
+  # and three members, setting on and off, in a design-2 lobby on regtest. Skipped without bitcoind.
+  add_test(NAME program_host_reserve_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/host_reserve_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/host_reserve)
+  set_tests_properties(program_host_reserve_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 RESOURCE_LOCK gzp_free_port)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).

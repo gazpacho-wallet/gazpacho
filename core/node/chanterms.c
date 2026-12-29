@@ -167,7 +167,7 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     gz_tree_params_t prm;
     uint8_t rule, id[32];
     uint32_t m;
-    int i, leaf, kick;
+    int i, leaf, kick, opening = !out->factory;   /* at a start the saved terms are the channel's (ct_at_start) */
     *why = "round";
     if (!r || r->proposal_len == 0) return GZ_CT_NOT_HELD;
     *why = "lobby";
@@ -202,6 +202,24 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     if (memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;                           /* RULE-NODE:CT_OWN_LEAF */
     *why = "depth";
     if (!s->host && x->d != out->d) return GZ_CT_WRONG;                                   /* RULE-NODE:CT_SAVED_DEPTH */
+    if (opening) {
+        /* terms.md 4.2a: the value declared in the join of the seat this round signed with, never the setting or the
+         * planning rate now. A seat that is not this round's has none to give: refused, never taken for 0 */
+        *why = "seat";
+        if (s->host) {
+            const gz_lobby_host_t *h = &s->lobby.h;
+            const gz_lobby_seat_t *q = NULL;
+            for (uint16_t j = 0; j < h->n_seats && !q; j++)
+                if (memcmp(h->seats[j].ckey, p->participants[m].contribution_key, 33) == 0) q = &h->seats[j];
+            if (!q) return GZ_CT_WRONG;                                                   /* RULE-NODE:CT_RESERVE_SEAT */
+            out->host_reserve = q->host_reserve;
+        } else {
+            if (memcmp(s->lobby.m.ckey, p->participants[m].contribution_key, 33) != 0) return GZ_CT_WRONG;
+            out->host_reserve = s->lobby.m.host_reserve;
+        }
+        *why = "reserve";
+        if (out->host_reserve > o->channel_sat / 2) return GZ_CT_WRONG;                   /* RULE-NODE:CT_RESERVE_CAP */
+    }
     lf->leaf = c->sg_tree->node[leaf].tx;
     lf->leaf_len = c->sg_tree->node[leaf].tx_len;
     lf->kick = c->sg_tree->node[kick].tx;

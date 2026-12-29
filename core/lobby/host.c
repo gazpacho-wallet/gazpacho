@@ -172,6 +172,7 @@ static gz_status_t save_seat(const gz_lobby_host_t *h, const gz_lobby_seat_t *s,
     if (s->ready_len) gz_lr_put(&w, 20, s->ready_msg, s->ready_len);
     if (has_pscript(s)) gz_lr_put(&w, 22, s->pscript, 34);          /* B9-1: fixed at the first accepted ready */
     if (s->has_invite) gz_lr_put(&w, 24, s->invite_id, GZ_LOBBY_INVITE_ID);   /* spent with the seat's save */
+    if (s->has_host_reserve) gz_lr_int(&w, 26, s->host_reserve, 8);  /* join record 10 (terms.md 4.2a) */
     return gz_lr_save(out, GZ_REC_SEAT, &w);
 }
 
@@ -712,7 +713,7 @@ static uint16_t invite_check(const gz_lobby_host_t *h, const gz_lobby_seat_t *s,
     return 0;
 }
 
-/* A join refused for its invitation: seat state 7 and the reason; counted as an invalid join, so the
+/* A join refused for its invitation or its declared host reserve: seat state 7 and the reason; counted as an invalid join, so the
  * connection's GZ_LOBBY_BAD_JOINS-th closes it (a stranger cannot make the host check without end). */
 static gz_status_t invite_refused(gz_lobby_host_t *h, gz_lobby_conn_t *c, uint16_t why, gz_action_list_t *out)
 {
@@ -786,6 +787,11 @@ static gz_status_t on_join(gz_lobby_host_t *h, gz_lobby_conn_t *c, const gz_lobb
     for (i = 0; i < h->n_seats && !bad; i++)
         if (memcmp(h->seats[i].fkey, c->key, 33) == 0) bad = 1;
     if (bad) return join_refused(h, c, 1, out);
+    /* The declared host reserve (messages.md 6.3 record 10; terms.md 4.2a): above half the channel no seat is made,
+     * nothing is saved or counted, and nothing is ever signed with this member. Within it, the join is taken like
+     * any other: the value is never a ground to refuse, remove or rank a seat. */
+    if (m->has_host_reserve && m->host_reserve > h->terms.channel_sat / 2)
+        return invite_refused(h, c, GZ_LOBBY_R_HOST_RESERVE, out);                   /* RULE-LOBBY:RESERVE_HOST_CAP */
     /* Invitation-only (messages.md 6.3): no seat is made for a join without a good invitation. An open lobby
      * never reads record 9. */
     if (h->invite_only && (why = invite_check(h, s, m)) != 0) return invite_refused(h, c, why, out);
@@ -806,6 +812,8 @@ static gz_status_t on_join(gz_lobby_host_t *h, gz_lobby_conn_t *c, const gz_lobb
     s->chosen = 0;
     s->locked = 0;
     s->refused = 0;
+    s->host_reserve = m->host_reserve;                /* this join's, 0 without one; saved with the seat below */
+    s->has_host_reserve = m->has_host_reserve;
     s->join_seq = ++h->next_seq;
     c->joins++;
     h->created++;
@@ -1193,6 +1201,10 @@ gz_status_t gz_lobby_host_restore(gz_lobby_host_t *h, const gz_record_t *rec)
         } else if (s->has_invite) {
             return GZ_ERR_CORRUPT;                    /* a spent invitation is never unspent */
         }
+        if (f.v[13] && (!gz_lf_fixed(&f, 26, 8) || gz_lw_get(f.v[13], 8) > h->terms.channel_sat / 2))
+            return GZ_ERR_CORRUPT;                    /* a value on_join never saves */
+        s->has_host_reserve = f.v[13] != NULL;
+        s->host_reserve = f.v[13] ? gz_lw_get(f.v[13], 8) : 0;
         return GZ_OK;
     case GZ_REC_FREEZE:
         if (!gz_la_freeze_ok(&f) || gz_lw_get(f.v[3], 4) != h->values.version ||

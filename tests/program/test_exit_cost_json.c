@@ -37,6 +37,9 @@ static void t1_4(gz_terms_outer_t *t)
     t->tree_feerate = 100;
 }
 
+/* What gzp_api_exit_cost_json is told of the opt-in host reserve; main's last part sets it. */
+static int64_t RESERVE = GZP_RESERVE_NONE;
+
 static int64_t num(const gz_json *o, const char *k)
 {
     const gz_json *v = gz_json_get(o, k);
@@ -50,7 +53,7 @@ static const gz_json *write_cost_form(gz_json_doc *doc, gz_jw *w, const gz_terms
     const gz_json *e;
     gz_jw_reset(w);
     gz_jw_obj(w);
-    gzp_api_exit_cost_json(w, t, r, members, form, full);
+    gzp_api_exit_cost_json(w, t, r, members, form, full, RESERVE);
     gz_jw_end_obj(w);
     CHECK(!w->err);
     gz_json_free(doc);
@@ -222,17 +225,51 @@ int main(void)
     /* An unknown form: null, nothing guessed. */
     gz_jw_reset(&w);
     gz_jw_obj(&w);
-    gzp_api_exit_cost_json(&w, &t, 10000, 0, 2, 1);
+    gzp_api_exit_cost_json(&w, &t, 10000, 0, 2, 1, GZP_RESERVE_NONE);
     gz_jw_end_obj(&w);
     CHECK(!w.err && strstr(w.buf, "\"exit_cost\":null") != NULL);
+
+    /* The opt-in host reserve (terms.md 4.2a, "The display"): what this seat's join declared, whatever the planning
+     * rate is now, and the room it leaves; the host is told, and the person is told that. */
+    t1_4(&t);
+    {
+        static const struct { int64_t reserve; uint32_t r; int64_t with; const char *says; } at[] = {
+            {2337, 10000, 97663, "You require a host reserve of 2,337 sats, fixed when you join: you can receive up to 97,663 "
+                                 "sats instead of 100,000"},
+            {2337, 50000, 97663, "You require a host reserve of 2,337 sats"},      /* joined at 10 sat/vB, 50 now */
+            {0, 1000, 100000, "You require a host reserve of 0 sats"},
+            {50000, 10000, 50000, "You require a host reserve of 50,000 sats"},
+        };
+        for (i = 0; i < sizeof at / sizeof at[0]; i++) {
+            RESERVE = at[i].reserve;
+            e = write_cost(&doc, &w, &t, at[i].r, 0, 1);
+            CHECK(e && num(e, "host_reserve_sat") == at[i].reserve && num(e, "receiving_room_sat") == 100000);
+            CHECK(e && num(e, "receiving_room_with_reserve_sat") == at[i].with);
+            s = e ? gz_json_get(e, "host_reserve_required") : NULL;
+            CHECK(s && s->type == GZ_JSON_BOOL && s->i == 1);
+            CHECK(strstr(w.buf, at[i].says) != NULL && strstr(w.buf, "The host is told that you require it") != NULL);
+            CHECK(strstr(w.buf, "The host keeps no reserve") == NULL);
+        }
+        RESERVE = GZP_RESERVE_NONE;
+        e = write_cost(&doc, &w, &t, 10000, 0, 1);
+        s = e ? gz_json_get(e, "host_reserve_required") : NULL;
+        CHECK(s && s->type == GZ_JSON_BOOL && s->i == 0 && num(e, "host_reserve_sat") == 0);
+        CHECK(strstr(w.buf, "The host keeps no reserve") != NULL && strstr(w.buf, "The host is told") == NULL);
+        RESERVE = GZP_RESERVE_UNKNOWN;                                            /* no guess either way */
+        e = write_cost(&doc, &w, &t, 10000, 0, 1);
+        s = e ? gz_json_get(e, "host_reserve_sat") : NULL;
+        CHECK(s && s->type == GZ_JSON_NULL);
+        CHECK(strstr(w.buf, "The host keeps no reserve") == NULL && strstr(w.buf, "You require") == NULL);
+        RESERVE = GZP_RESERVE_NONE;
+    }
 
     /* No figure at all: null, as before. */
     t.n_shapes = 0;
     gz_jw_reset(&w);
     gz_jw_obj(&w);
-    gzp_api_exit_cost_json(&w, &t, 10000, 0, GZ_TREE_LEAF_FORM_PAIR, 1);
-    gzp_api_exit_cost_json(&w, NULL, 10000, 0, GZ_TREE_LEAF_FORM_PAIR, 1);
-    gzp_api_exit_cost_json(&w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    gzp_api_exit_cost_json(&w, &t, 10000, 0, GZ_TREE_LEAF_FORM_PAIR, 1, GZP_RESERVE_NONE);
+    gzp_api_exit_cost_json(&w, NULL, 10000, 0, GZ_TREE_LEAF_FORM_PAIR, 1, GZP_RESERVE_NONE);
+    gzp_api_exit_cost_json(&w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 1, GZP_RESERVE_NONE);
     gz_jw_end_obj(&w);
     CHECK(!w.err && strstr(w.buf, "\"exit_cost\":null") != NULL);
 

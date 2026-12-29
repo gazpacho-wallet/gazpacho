@@ -163,6 +163,8 @@
 #define GZ_VDQ_ENDED               14  /* u64 ms: answered or failed */
 #define GZ_VDQ_FAILED              16  /* ASCII: no_answer, unreachable */
 #define GZ_VDQ_LOBBIES             18  /* the lobbies' local ids, ASCII, comma-separated */
+#define GZ_VLB_HOST_RESERVE        46  /* u64 sat: the host reserve the seat's join declared (messages.md 6.3 record
+                                          10), or, not joined yet, the one it would; absent: none */
 #define GZ_VLB_SEEN                44  /* u64 ms: a lobby seen in a query (no slot), the query's last answer */
 
 /* ---- kind 4, factory: a member's factory, id its local id (16.1, 16.3) ---
@@ -367,7 +369,10 @@
 #define GZ_COND_L_CHANNEL_FEE      3   /* the channel's update_fee ceiling (max_channel_feerate, else
                                           max_tree_feerate) raised or removed (C463) */
 /* and GZ_TT_PROFILE (8), GZ_TT_MINIMUM (12), GZ_TT_LIFETIME (26, either bound),
- * GZ_TT_CHANNEL (30), GZ_TT_FEERATE (32), an adjustable type (64 and up). */
+ * GZ_TT_CHANNEL (30), GZ_TT_FEERATE (32), an adjustable type (64 and up),
+ * GZ_TT_FIT_EXIT_COST (the limit, or the planning rate under it or under a
+ * required host reserve) and GZ_TT_FIT_HOST_RESERVE (the reserve no longer
+ * required). */
 
 /* Records (journal.md 9.1; local-api.md 7.5). */
 #define GZ_RECORD_PAUSE            0x000d000cu /* 2 state (u8), 4 since ms (u64), 6 held scopes (n x 32),

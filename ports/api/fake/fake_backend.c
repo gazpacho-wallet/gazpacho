@@ -510,7 +510,7 @@ static void terms_change(gz_jw *w, gz_fake *f, const char *id)
     "{\"feerate\":1000,\"end_date_own_leaf_sat\":0,\"end_date_own_leaf_pinned_sat\":1221,\"end_date_shared_sat\":0,\"leave_now_sat\":137,\"leave_now_pinned_sat\":5138}," \
     "{\"feerate\":10000,\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306}," \
     "{\"feerate\":50000,\"end_date_own_leaf_sat\":11737,\"end_date_own_leaf_pinned_sat\":58360,\"end_date_shared_sat\":11737,\"leave_now_sat\":78186,\"leave_now_pinned_sat\":256426}]"
-static void exit_cost_live(gz_jw *w, int live)
+static void exit_cost_live(gz_jw *w, int live, int reserve)
 {
     char buf[3072];
     snprintf(buf, sizeof buf,
@@ -520,17 +520,20 @@ static void exit_cost_live(gz_jw *w, int live)
              "\"leave_alone_pinned_sat\":46626,\"worst_sat\":10626,\"commitment_included\":false,"
              "\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,"
              "\"shared_members\":4,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306,\"receiving_room_sat\":500000,"
-             "\"receiving_room_with_reserve_sat\":497663,\"host_reserve_sat\":0,\"fee_paid_from\":\"member\","
+             "\"receiving_room_with_reserve_sat\":497663,\"host_reserve_sat\":%d,\"host_reserve_required\":%s,\"fee_paid_from\":\"member\","
              "\"fees_can_change\":true," FAKE_EXIT_COST_RATES ",%s,\"plain\":[]}",
+             reserve ? 2337 : 0, reserve ? "true" : "false",
              live ? "\"now\":{\"feerate\":2000,\"end_date_own_leaf_sat\":457,\"end_date_own_leaf_pinned_sat\":2345,"
                     "\"end_date_shared_sat\":457,\"leave_now_sat\":2730,\"leave_now_pinned_sat\":10282}"
                   : "\"now\":null,\"now_missing\":\"no_fee_estimate\"");
     gz_jw_kraw(w, "exit_cost", buf);
 }
 
-static void exit_cost(gz_jw *w)
+/* a joined seat's reserve is its join's; a lobby not joined shows the setting's (terms.md 4.2a) */
+static void exit_cost(gz_jw *w, const gz_fake *f, const char *id)
 {
-    exit_cost_live(w, 0);
+    int seated = strcmp(id, LOBBY_ID) == 0 && f->joined && !f->left;
+    exit_cost_live(w, 0, seated ? f->seat_reserve : f->cond_reserve);
 }
 
 /* 14.1 you.gate: the gate this seat uses (14.3) */
@@ -770,7 +773,7 @@ static void story_lobby(gz_jw *w, gz_fake *f, const char *id, int row)
         }
         gz_jw_knull(w, "members");
         terms_change(w, f, id);
-        exit_cost(w);
+        exit_cost(w, f, id);
         accountability(w, f, id);
     } else {
         gz_jw_kint(w, "channel_sat", 500000);
@@ -927,7 +930,7 @@ static void story_factory(gz_jw *w, gz_fake *f, int row, int host)
         date(w, "factory_ends", TIP + 4752, "factory_end_rule_applies", "signed_term", "term_start_plus_life");
         gz_jw_end_arr(w);
         gz_jw_knull(w, "exit");
-        if (!host && live) exit_cost_live(w, 1);        /* OD-16 (b): the member's own figures, with the current rate */
+        if (!host && live) exit_cost_live(w, 1, f->seat_reserve);        /* OD-16 (b): the member's own figures, with the current rate */
         else gz_jw_knull(w, "exit_cost");
         gz_jw_knull(w, "exit_progress");
         gz_jw_knull(w, "move");
@@ -1172,7 +1175,7 @@ static void lobby(gz_jw *w, gz_fake *f, const char *id, int row)
         gz_jw_knull(w, "factory_id");
         gz_jw_knull(w, "members");
         terms_change(w, f, id);
-        exit_cost(w);
+        exit_cost(w, f, id);
         accountability(w, f, id);
     } else {
         gz_jw_kint(w, "channel_sat", 500000);
@@ -1300,6 +1303,7 @@ static void conditions(gz_jw *w, gz_fake *f)
     gz_jw_kint(w, "planning_feerate", 10000);
     if (f->cond_max_exit_cost) gz_jw_kint(w, "max_exit_cost_sat", f->cond_max_exit_cost);
     else gz_jw_knull(w, "max_exit_cost_sat");
+    gz_jw_kbool(w, "require_host_reserve", f->cond_reserve);
     gz_jw_kraw(w, "payment_sizes_sat", "{\"min\":100,\"max\":200000}");
     gz_jw_knull(w, "max_move_fee_sat");
     gz_jw_kstr(w, "seat_cost", "none");
@@ -1349,7 +1353,7 @@ static const char *const KNOWN_COND[] = {
     "max_receiving_room_fee_ppm", "min_life_blocks", "max_life_blocks", "max_exit_blocks", "min_confirmations",
     "payment_sizes_sat", "max_move_fee_sat", "seat_cost", "compare_with", "host_min_factories_funded",
     "host_proof_required", "hosts_trusted", "hosts_avoided", "people_blocked", "appear_as", "move_to_next",
-    "min_tree_feerate", "planning_feerate", "max_exit_cost_sat"};
+    "min_tree_feerate", "planning_feerate", "max_exit_cost_sat", "require_host_reserve"};
 
 static int64_t current_cond(gz_fake *f, const char *k)
 {
@@ -1406,6 +1410,13 @@ static int examine(gz_fake *f, const gz_json *cond, const char *names[12], gz_ap
     /* the exit-cost limit raised or removed (the program's core: gz_api_loosens) */
     m = gz_json_get(cond, "max_exit_cost_sat");
     if (f->cond_max_exit_cost && (!m || m->type != GZ_JSON_INT || m->i > f->cond_max_exit_cost)) names[n++] = "max_exit_cost_sat";
+    /* the host reserve no longer required (the program's core: gz_api_loosens) */
+    m = gz_json_get(cond, "require_host_reserve");
+    if (m && m->type != GZ_JSON_BOOL && m->type != GZ_JSON_NULL) {
+        gz_api_err_set(err, "bad_value", "/conditions/require_host_reserve", NULL);
+        return -1;
+    }
+    if (f->cond_reserve && !(m && m->type == GZ_JSON_BOOL && m->i)) names[n++] = "require_host_reserve";
     return n;
 }
 
@@ -1417,6 +1428,8 @@ static void apply_cond(gz_fake *f, const gz_json *cond)
     if ((v = gz_json_get(cond, "min_confirmations")) && v->type == GZ_JSON_INT) f->cond_min_confirmations = v->i;
     if ((v = gz_json_get(cond, "max_fee_ppm")) && v->type == GZ_JSON_INT) f->cond_max_fee_ppm = v->i;
     if ((v = gz_json_get(cond, "max_exit_cost_sat"))) f->cond_max_exit_cost = v->type == GZ_JSON_INT && v->i > 0 ? v->i : 0;
+    v = gz_json_get(cond, "require_host_reserve");
+    f->cond_reserve = v && v->type == GZ_JSON_BOOL && v->i;
 }
 
 /* ---- the host's draft (15.1) ------------------------------------------------------------- */
@@ -1744,7 +1757,7 @@ static void s15_factory(gz_jw *w, gz_fake *f, const char *id, int row)
         gz_jw_end_arr(w);
         gz_jw_knull(w, "exit");
         /* OD-16 (b): the member's own exit cost in its factory (16.1, proposed), with the current rate while live */
-        if (!host && !ended && strcmp(state, "live") == 0) exit_cost_live(w, 1);
+        if (!host && !ended && strcmp(state, "live") == 0) exit_cost_live(w, 1, f->seat_reserve);
         else gz_jw_knull(w, "exit_cost");
         gz_jw_key(w, "exit_progress");
         if (mine && f->lv_state >= 1) s15_leave_progress(w, f);
@@ -2766,6 +2779,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
             } else {
                 f->m_removed = 0;
                 f->joined = 1;
+                f->seat_reserve = f->cond_reserve;
                 f->left = 0;
                 f->ready = rd && rd->i;
                 f->m_stage = MS_OPEN;

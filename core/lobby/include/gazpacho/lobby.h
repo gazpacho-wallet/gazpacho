@@ -98,7 +98,8 @@
 #define GZ_LOBBY_REC_MAX_SEAT         (GZ_LOBBY_REC_SCOPE + 2u * GZ_LOBBY_FIELD(33u) + GZ_LOBBY_FIELD(64u) + \
                                        GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(2u) + GZ_LOBBY_FIELD(4u) + \
                                        GZ_LOBBY_FIELD(8u) + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG) + \
-                                       GZ_LOBBY_FIELD(GZ_LOBBY_PAYOUT_SCRIPT) + GZ_LOBBY_FIELD(GZ_LOBBY_INVITE_ID))
+                                       GZ_LOBBY_FIELD(GZ_LOBBY_PAYOUT_SCRIPT) + GZ_LOBBY_FIELD(GZ_LOBBY_INVITE_ID) + \
+                                       GZ_LOBBY_FIELD(8u))
 #define GZ_LOBBY_REC_MAX_FREEZE       (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(32u) + GZ_LOBBY_FIELD(4u) + \
                                        GZ_LOBBY_FIELD(32u) + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG))
 #define GZ_LOBBY_REC_MAX_ENDED        (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(2u) + \
@@ -198,12 +199,16 @@ static inline const gz_terms_policy_t *gz_lobby_policy(void)
  *                 the channel's update_fee rate ceiling (channel.md 6.2 CN-15),
  *                 sat per 1,000 vB; 0: not set, and then limits.max_tree_feerate
  *                 is the ceiling; neither set: no channel is opened (fail
- *                 closed; decision C463, row 264 revised, tentative). Never sent. */
+ *                 closed; decision C463, row 264 revised, tentative). Never sent.
+ *   require_host_reserve
+ *                 1: the host reserve is required (terms.md 4.2a, 9; OD-16 (b)); 0, the default: none. Its result,
+ *                 C_leaf at the planning rate when the join is built, is sent in join record 10. */
 typedef struct {
     gz_terms_limits_t limits;
     uint8_t current_only;
     uint16_t min_members;
     uint32_t max_channel_feerate;
+    uint8_t require_host_reserve;
 } gz_lobby_conditions_t;
 
 #define GZ_FIT_YES  1          /* fits: every fixed term and every whole range */
@@ -215,6 +220,9 @@ typedef struct {
  * profile, 12 minimum, 26 lifetime, 30 channel, 32 fee rate (its ceiling
  * or the member's floor), GZ_TT_FIT_EXIT_COST the worst-case exit cost, then
  * the adjustable types). Every comparison is core/tree's. */
+/* terms.md 4.2a: C_leaf at planning rate `rate` (0: the default) in *sat, and floor(channel_sat / 2) in *cap. 1: a
+ * join may declare it; 0: above the cap, or the lobby's factories are no design-2 trees of spare rule 1 (both 0). */
+int gz_lobby_host_reserve(const gz_terms_outer_t *o, uint32_t rate, uint64_t *sat, uint64_t *cap);
 int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
                       const gz_lobby_conditions_t *cond, uint8_t *term);
 /* 1 if a member with these conditions may be ready at these values. */
@@ -253,6 +261,8 @@ typedef struct {
     const uint8_t *invitation;       /* join record 9 (messages.md 6.3); NULL: absent. Any length: the host of an
                                       * invitation-only lobby refuses one that is not 88 bytes (reason 23) */
     size_t invitation_len;
+    uint64_t host_reserve;           /* join record 10 (messages.md 6.3; terms.md 4.2a), when has_host_reserve */
+    uint8_t has_host_reserve;
     const uint8_t *payout_script;    /* ready's record 64 (messages.md 6.4), 34 bytes; NULL: absent */
     size_t display_name_len;
     /* ready, ready_check, start */
@@ -390,6 +400,7 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
 #define GZ_LOBBY_R_INVITE_NEEDED    16   /* the join carried no invitation */
 #define GZ_LOBBY_R_INVITE_EXPIRED   17   /* expires_at is not after the host's clock */
 #define GZ_LOBBY_R_INVITE_USED      18   /* another seat of this lobby was seated with it */
+#define GZ_LOBBY_R_HOST_RESERVE     20   /* not an invitation's: record 10 is above half the channel (terms.md 4.2a) */
 #define GZ_LOBBY_R_INVITE_FORGED    21   /* not an invitation this lobby issued: unknown, altered, or its signature fails */
 #define GZ_LOBBY_R_INVITE_ELSEWHERE 22   /* issued by this host for another of its lobbies */
 #define GZ_LOBBY_R_INVITE_MALFORMED 23   /* record 9 is not 88 bytes */
@@ -470,6 +481,10 @@ typedef struct {
      * lobby's life, so it is spent also after the seat leaves (messages.md 6.3). */
     uint8_t invite_id[GZ_LOBBY_INVITE_ID];
     int has_invite;
+    /* The host reserve the seat's join declared (record 10; seat record field 26): 0 and has_ 0 without one. The
+     * channel's record 34 is compared with it, and the member is routed by it (terms.md 4.2a). */
+    uint64_t host_reserve;
+    uint8_t has_host_reserve;
 } gz_lobby_seat_t;
 
 typedef struct {
@@ -705,6 +720,11 @@ typedef struct {
      * `has_invitation`. The member does not check it: the host is the judge, and its refusal names the reason. */
     uint8_t invitation[GZ_LOBBY_INVITE_LEN];
     int has_invitation;
+    /* Asked only while no join is sent: whether the person requires a host reserve now, and at which planning rate
+     * (sat/kvB, 0 the default), so that a join built after a change of the setting carries the setting in force
+     * (terms.md 4.2a, "when it sends join"). NULL: the lobby's own copy of the conditions. */
+    int (*reserve_now)(void *ctx, uint32_t *rate);
+    void *reserve_ctx;
 } gz_lobby_member_config_t;
 
 typedef struct {
@@ -770,6 +790,9 @@ typedef struct {
     int hello_tries;                 /* hellos asked again on this connection, unanswered */
     int retry_join;                  /* the retry timer is for a join refused for a limit */
     uint8_t invitation[GZ_LOBBY_INVITE_LEN]; int has_invitation;   /* the config's: join record 9 */
+    int (*reserve_now)(void *ctx, uint32_t *rate); void *reserve_ctx;   /* the config's */
+    /* The host reserve the saved join declared (its record 10): fixed for the seat, never worked out again. */
+    uint64_t host_reserve; uint8_t has_host_reserve;
 } gz_lobby_member_t;
 
 /* The crypto port signs with the contribution and factory keys `cfg` names.
@@ -820,6 +843,12 @@ gz_status_t gz_lobby_member_set_conditions(gz_lobby_member_t *m, const gz_lobby_
  * changed; so is an ended lobby. A lobby that fits as well gets nothing. */
 gz_status_t gz_lobby_member_tighten(gz_lobby_member_t *m, const gz_lobby_conditions_t *person,
                                     gz_action_list_t *out);
+/* The class of the lobby's latest values under `cond` (NULL: its own copy), as the member judges them: the opt-in
+ * host reserve decides only a lobby not joined yet (terms.md 4.2a: a later change of the setting or of the planning
+ * rate applies to later joins only). Under its own copy it is judged with the setting and rate in force now. */
+int gz_lobby_member_class(const gz_lobby_member_t *m, const gz_lobby_conditions_t *cond, uint8_t *term);
+/* Whether a join built now would declare a host reserve, and at which rate (0: the default). */
+int gz_lobby_member_reserve_on(const gz_lobby_member_t *m, uint32_t *rate);
 /* 1 if `person` fits this lobby worse than its copy does: it has terms, has
  * not ended, and its latest values move down under `person` from "a plain
  * ready may be given" to "joined, not ready by itself" (fits only now, the

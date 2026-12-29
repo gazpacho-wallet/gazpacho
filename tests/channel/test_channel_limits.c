@@ -105,6 +105,60 @@ static void pay(uint64_t amount)
     CHECK(sim_sync(&S) == 0);
 }
 
+/* The opt-in host reserve (terms.md 4.2a; tests 35 and 36), against a host that ignores it: 2,337 sat, C_leaf at
+ * 10 sat/vB. HH-40 by amounts: in every commitment the member signed, what the host stands to lose is at least that,
+ * whichever payments then succeed or fail. */
+static uint64_t host_keeps(void)   /* the host's own part of the newest commitment the member signed for it */
+{
+    const gz_ch_state_t *st = &S.member.e->p.other_state;
+    uint64_t left = 1000000 - st->member_balance;
+    for (uint32_t i = 0; i < st->n_htlcs; i++) left -= st->htlcs[i].amount;
+    return left;
+}
+
+static void host_reserve(void)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t id, mine;
+    const uint64_t most = 1000000 - 2337;
+    /* to the line, exactly; one sat above it is never on a commitment */
+    start(0, 2337);
+    CHECK(S.host.e->cfg.host_reserve == 0);
+    pay(900000);
+    CHECK(offer(most - 900000 + 1, 900, &id) == GZ_CHE_WHY_RESERVE && host_keeps() == 100000);   /* Kills hostres-l2a */
+    pay(most - 900000);
+    CHECK(S.member.e->p.own_state.member_balance == most && host_keeps() == 2337);
+    CHECK(offer(1, 900, &id) == GZ_CHE_WHY_RESERVE && host_keeps() == 2337);
+    sim_free(&S);
+    /* behind the member's own payment: 97,664 in would leave 947,664 held now, but 997,664 once the host fails the
+     * 50,000 on their way out, a sat past the line. Counted from the start */
+    start(0, 2337);
+    pay(900000);
+    hash_of(pre, hs, ++seq);
+    mine = S.member.e->p.next_id;
+    CHECK(sim_call_add(&S, &S.member, 50000, hs, 900) == GZ_CHE_OK && sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 850000);
+    CHECK(offer(97664, 900, &id) == GZ_CHE_WHY_RESERVE);                    /* Kills hostres-l2a-own-pending */
+    pay(97663);
+    CHECK(sim_call_fail(&S, &S.host, mine) == GZ_CHE_OK && sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == most && host_keeps() == 2337);
+    sim_free(&S);
+    /* the honest host, told the same value, offers to the line and no further */
+    start(0, 2337);
+    S.host.e->cfg.host_reserve = 2337;
+    pay(900000);
+    CHECK(gz_che_offer_fits(S.host.e, most - 900000) == 1);
+    CHECK(gz_che_offer_fits(S.host.e, most - 900000 + 1) == 0);              /* Kills hostres-host-offer */
+    hash_of(pre, hs, ++seq);
+    CHECK(sim_call_add(&S, &S.host, most - 900000 + 1, hs, 900) == GZ_CHE_E_REFUSED);
+    /* told more than the channel holds: nothing at all, and no wrap */
+    S.host.e->cfg.host_reserve = 1000000;
+    CHECK(gz_che_offer_fits(S.host.e, 1) == 0);
+    S.host.e->cfg.host_reserve = UINT64_MAX;
+    CHECK(gz_che_offer_fits(S.host.e, 1) == 0 && gz_che_offer_fits(S.host.e, GZ_CH_MAX_AMOUNT) == 0);   /* Kills hostres-room-wrap */
+    sim_free(&S);
+}
+
 /* ---- SIM-CH-9 and CH-2: L2, L2a, L4, L5 (rule 16, CAPS) ---- */
 static void caps(void)
 {
@@ -735,6 +789,7 @@ int main(void)
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
 #if GZ_CH_RULE_OFF == 0
     caps();
+    host_reserve();
     budget();
     expiry();
     no_env();
@@ -746,6 +801,7 @@ int main(void)
     hold();
 #else
     (void)i2_floor;
+    (void)host_reserve;
     (void)hold;
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_CAPS: caps(); break;

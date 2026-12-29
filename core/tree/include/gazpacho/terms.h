@@ -274,6 +274,8 @@ static inline uint32_t gz_terms_floor(const gz_terms_limits_t *l)
  * worst-case exit cost (max_exit_cost and planning_feerate), after every
  * type of the records. */
 #define GZ_TT_FIT_EXIT_COST 0xf0
+/* Not a terms record either: the member's opt-in host reserve (terms.md 4.2a, 9), when it does not fit. */
+#define GZ_TT_FIT_HOST_RESERVE 0xf3
 
 typedef enum {
     GZ_TERMS_FITS = 0,              /* every fixed term and every whole range fits */

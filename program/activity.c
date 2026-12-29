@@ -67,6 +67,7 @@ static const char *condition_name(uint8_t term, uint64_t yours, uint64_t offered
     case GZ_TT_JOINING_FEE: return "max_joining_fee_sat";
     case GZ_TT_FEE_BASE: return "max_fee_base_msat";
     case GZ_TT_FEE_PROP: return "max_fee_ppm";
+    case GZ_TT_FIT_HOST_RESERVE: return "require_host_reserve";
     default: return NULL;
     }
 }

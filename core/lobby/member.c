@@ -120,10 +120,36 @@ static gz_status_t locked_note(gz_lobby_member_t *m, gz_action_list_t *out)
     return gz_la_notify(out, GZ_NOTE_LOCKED, NULL, 0);
 }
 
+int gz_lobby_member_reserve_on(const gz_lobby_member_t *m, uint32_t *rate)
+{
+    *rate = m->cond.limits.planning_feerate;
+    return m->reserve_now ? m->reserve_now(m->reserve_ctx, rate) : m->cond.require_host_reserve;
+}
+
+int gz_lobby_member_class(const gz_lobby_member_t *m, const gz_lobby_conditions_t *cond, uint8_t *term)
+{
+    gz_lobby_conditions_t c = cond ? *cond : m->cond;
+    uint32_t rate;
+    uint64_t sat, cap;
+    int cls, on = 0;
+    if (cond || m->joined) {
+        if (m->joined) c.require_host_reserve = 0;      /* RULE-LOBBY:RESERVE_LATER_JOINS */
+        return gz_lobby_classify(&m->terms, &m->values, &c, term);
+    }
+    on = gz_lobby_member_reserve_on(m, &rate);
+    c.require_host_reserve = 0;
+    cls = gz_lobby_classify(&m->terms, &m->values, &c, term);
+    if (cls != GZ_FIT_NO && on && !gz_lobby_host_reserve(&m->terms, rate, &sat, &cap)) {
+        *term = GZ_TT_FIT_HOST_RESERVE;
+        return GZ_FIT_NO;
+    }
+    return cls;
+}
+
 /* The class of the latest values (terms.md 9). */
 static int class_of(const gz_lobby_member_t *m, uint8_t *term)
 {
-    return gz_lobby_classify(&m->terms, &m->values, &m->cond, term);
+    return gz_lobby_member_class(m, NULL, term);
 }
 
 /* May be ready by itself (a plain `ready`). After the freeze the values
@@ -447,6 +473,10 @@ static gz_status_t evaluate(gz_lobby_member_t *m, gz_action_list_t *out)
     gz_record_t recs[2];
     gz_lobby_enc_t e;
     size_t len;
+    uint8_t r10[8];
+    uint32_t rate;
+    uint64_t sat = 0, cap;
+    int on;
     if (!m->have_terms || m->ended) return GZ_OK;
     cls = class_of(m, &term);
     if (cls != GZ_FIT_NO && !m->joined && m->auto_join) {
@@ -454,6 +484,14 @@ static gz_status_t evaluate(gz_lobby_member_t *m, gz_action_list_t *out)
          * key); the factory key and its binding come with the first ready. */
         gz_lobby_enc_start(&e, msg, sizeof msg, GZ_KIND_JOIN, m->scope);
         if (m->has_invitation) gz_lobby_enc_record(&e, 9, m->invitation, GZ_LOBBY_INVITE_LEN);   /* messages.md 6.3 */
+        /* terms.md 4.2a: C_leaf at the planning rate now, saved below with the seat, in the join's own bytes, and
+         * never worked out again for it. A C_leaf of 0 is declared too: present exactly when the setting is on. */
+        on = gz_lobby_member_reserve_on(m, &rate);
+        if (on) {
+            if (!gz_lobby_host_reserve(&m->terms, rate, &sat, &cap)) return GZ_ERR_BUG;   /* class_of let it through */
+            gz_lw_put(r10, sat, 8);
+            gz_lobby_enc_record(&e, 10, r10, 8);
+        }
         len = gz_lobby_enc_done(&e);
         terms_record(m, &wt, tr, sizeof tr);
         gz_lr_start(&wj, jr, sizeof jr, m->scope);
@@ -461,6 +499,8 @@ static gz_status_t evaluate(gz_lobby_member_t *m, gz_action_list_t *out)
         if (!len || wt.bad || wj.bad) return GZ_ERR_BUG;
         memcpy(m->join_msg, msg, len);
         m->join_len = len;
+        m->has_host_reserve = on != 0;
+        m->host_reserve = sat;
         recs[0].type = GZ_REC_TERMS_RECEIVED; recs[0].bytes.data = tr; recs[0].bytes.len = gz_lr_done(&wt);
         recs[1].type = GZ_REC_JOINED; recs[1].bytes.data = jr; recs[1].bytes.len = gz_lr_done(&wj);
         m->saved_version = m->values.version;
@@ -926,6 +966,8 @@ gz_status_t gz_lobby_member_init(gz_lobby_member_t *m, const gz_ports_t *ports, 
     m->max_tree_nodes = cfg->max_tree_nodes;
     m->accept_tree_design = cfg->accept_tree_design;
     m->has_invitation = cfg->has_invitation != 0;
+    m->reserve_now = cfg->reserve_now;
+    m->reserve_ctx = cfg->reserve_ctx;
     if (m->has_invitation) memcpy(m->invitation, cfg->invitation, GZ_LOBBY_INVITE_LEN);
     memcpy(m->link.local.key, cfg->ckey, 33);
     memcpy(m->link.remote.key, cfg->host_key, 33);
@@ -961,9 +1003,12 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
         return GZ_OK;
     case GZ_REC_JOINED:
         if (!gz_lf_blob(&f, 4, sizeof m->join_msg, &a, &an) || gz_lobby_decode_env(a, an, &g) != GZ_DEC_OK ||
-            g.kind != GZ_KIND_JOIN)
+            g.kind != GZ_KIND_JOIN ||
+            (g.has_host_reserve && (!m->have_terms || g.host_reserve > m->terms.channel_sat / 2)))
             return GZ_ERR_CORRUPT;
         memcpy(m->join_msg, a, an); m->join_len = an;
+        m->has_host_reserve = g.has_host_reserve;
+        m->host_reserve = g.host_reserve;
         m->joined = 1;
         m->left = m->ended = 0;
         return GZ_OK;
@@ -979,7 +1024,11 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
         if (m->crypto.factory_pub) memcpy(m->factory_key, a, 33);
         m->stale_seat = memcmp(a, m->factory_key, 33) != 0 || (uint32_t)gz_lw_get(b, 4) != m->key_epoch ||
                         (uint32_t)gz_lw_get(x, 4) != m->key_index;
-        if (m->stale_seat) { m->joined = 0; m->join_len = 0; m->seat_key_saved = 0; return GZ_OK; }   /* an older epoch's seat: join again */
+        if (m->stale_seat) {
+            m->joined = 0; m->join_len = 0; m->seat_key_saved = 0;
+            m->has_host_reserve = 0; m->host_reserve = 0;
+            return GZ_OK;
+        }   /* an older epoch's seat: join again */
         {   /* field 10 is the first ready's binding signature, sent again by every later ready: one that does
              * not verify over (scope, F, C) is damaged storage, never resent (review H1) */
             uint8_t bh[32];
@@ -1242,7 +1291,7 @@ gz_status_t gz_lobby_member_set_conditions(gz_lobby_member_t *m, const gz_lobby_
  * does not fit. */
 static int grade(const gz_lobby_member_t *m, const gz_lobby_conditions_t *c, int *cls, uint8_t *term)
 {
-    *cls = gz_lobby_classify(&m->terms, &m->values, c, term);
+    *cls = gz_lobby_member_class(m, c, term);
     if (m->frozen ? *cls != GZ_FIT_NO : gz_lobby_ready_ok(*cls, c)) return 2;
     return *cls == GZ_FIT_NOW ? 1 : 0;
 }

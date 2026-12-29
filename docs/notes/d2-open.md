@@ -349,7 +349,7 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 | `max_htlc_value_in_flight` toward the member | Lobby term 78 `max_in_flight_sat` when present, else `chan_amt` (`terms.md` 4.6; L4) | ≤ `chan_amt` | Member |
 | Payment sizes | Lobby terms 74 and 76 (`terms.md` 4.6) | As 4.6 | Both |
 | The host's reserve on the member | Protocol: 0 (`channel.md` 7.1) | Exactly 0 | Member |
-| `channel_reserve_satoshis` from the member (`host_reserve`) | Member condition (7.2, CH-2; row 307/308) | 0 while owner question 6 is open | Host |
+| `channel_reserve_satoshis` from the member (`host_reserve`) | Member condition (7.2, CH-2; row 307/308; OD-16 (b)): the `host_reserve` of its `join`, record 10, 0 without one (`spec/terms.md` 4.2a) | None at the open: the host never refuses it there; another value than the `join`'s is saved as evidence (`channel_reserve`) and routed by the larger. The bound, ⌊`channel_sat` / 2⌋, is kept at the `join` | Nobody (the member's L2a binds) |
 | P(r), R | Lobby `tree_feerate` (R) and the exit-fee function (`terms.md` 4.4) | As `terms.md` | Both |
 | `penalty_terms` | Member (its own); host (its own) | `R_rungs` = 1, rate ≥ `htlc_protect_rate` (10.3a; rows 209/267, OD-35) | Both |
 | `fwd_delta` | Host's choice, in O1. As built: exactly the bound (D-b9c-2) | ≥ H18's largest value for the factory's deepest leaf: (D + 5)·A + (B − 1) + M_host + the claim delay (`payment.md` PM-7) | Member |
@@ -374,7 +374,7 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 **As built (B9c, 2026-12-28;** `core/node/chanterms.h`, `core/node/chanpart.c`**).** Each side works the table out from the round it holds: the proposal it checked, the terms both signed, and the tree's own bytes. No term is taken from the other side's message or the clock. W, `W_host`, the claim delay, A, B, M and `M_host` are this build's constants, not signed terms (D-b9c-4).
 
 - **At the opening**, the channel is opened only at its reservation and over a held design-2 round: the leaf, the kickoff, d, D, E, R, the capacity and `path_seq1` are that tree's. The funding outpoint, the leaf's txid and the member's saved d must agree. Otherwise nothing is bound, sent, signed or saved (`chan-terms-refused`, with why).
-- **In the opening messages**, every value that is not this side's own is refused by whichever side reads it, before it signs: W and `W_host`, `commit_feerate` (here exactly R), the in-flight cap, `max_accepted_htlcs`, `fwd_delta`, both dates, the reserve and the ladder. An opening at or past the stop date, or with no tip known, is refused (`late`).
+- **In the opening messages**, every value that is not this side's own is refused by whichever side reads it, before it signs: W and `W_host`, `commit_feerate` (here exactly R), the in-flight cap, `max_accepted_htlcs`, `fwd_delta`, both dates, the host's reserve on the member (0) and the ladder. The member's reserve on the host is no ground to refuse (2026-12-29, D-hostres-2). An opening at or past the stop date, or with no tip known, is refused (`late`).
 - **At the ack**, the depth must equal the reservation's d (`channel_index` field 20), else no ack.
 - **Saved** in a record of their own, `channel_terms` (`0x00050022`, `spec/journal.md` 9.2), in the `channel_open`'s batch. A program from before B9c does not know the type and does not start on such a journal. At every start, before the signer is bound, the saved terms are compared with the round while the node holds it, and with the saved commitments. A difference, or a factory's channel saved without terms (an older journal), is refused: the channel is not set up, nothing is signed, it stays watched and its penalties stay armed. No terms are ever made up, or mixed.
 
@@ -506,6 +506,7 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 - **`open_channel` records 36 and 38.**
 - **MT-56 to MT-58.**
 - **Journal type `0x00050022`, `channel_terms`** (B9c; checked the same way on 2026-12-28).
+- **Journal type `0x00050024`, `channel_reserve`, and `channel_terms` field 6** (the opt-in host reserve; checked the same way on 2026-12-29).
 
 ## 15. Decisions
 

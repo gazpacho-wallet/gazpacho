@@ -4385,7 +4385,7 @@ static void test_api_conditions_d2(void)
     uint8_t fr = GZ_TT_FEERATE, ec = GZ_TT_FIT_EXIT_COST, b[COND_MAX];
     char q[600], p[600], id1[GZ_LOCAL_ID_MAX + 1], id2[GZ_LOCAL_ID_MAX + 1];
     size_t bl, nl;
-    uint8_t l[8 + GZ_TERMS_MAX_ADJ];
+    uint8_t l[COND_L_MAX];
     gz_bytes_t v;
     wview_t *w;
     memset(&floor101, 0, sizeof floor101);
@@ -4464,7 +4464,7 @@ static void test_api_conditions_d2(void)
 static void test_cond_channel_feerate(void)
 {
     gz_lobby_conditions_t a, b;
-    uint8_t buf[COND_MAX], l[8 + GZ_TERMS_MAX_ADJ];
+    uint8_t buf[COND_MAX], l[COND_L_MAX];
     size_t n, k;
     int found;
     memset(&a, 0, sizeof a);
@@ -6281,6 +6281,7 @@ typedef struct {
     const gz_tree_params_t *prm;
 } ct_world_t;
 static void (*CT_BODY)(const ct_world_t *w);
+static void (*CT_BEFORE_JOIN)(void);   /* what member 1's person sets before the lobby is joined */
 
 static void zd_gate_at(uint32_t seat)
 {
@@ -6318,6 +6319,7 @@ static void zd_gate_at(uint32_t seat)
     make_terms(&t, 3, 3, 4300 + seat);
     W_TREE_DESIGN = 0;
     CHECK(host_open(&t, 0) == 200);
+    if (CT_BODY && CT_BEFORE_JOIN) CT_BEFORE_JOIN();
     for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
     w_run(4000, 100);
     CHECK(host_ready(&t) == 3);
@@ -6331,6 +6333,18 @@ static void zd_gate_at(uint32_t seat)
      * Every byte set (B9b: the proposal handed to the hold port is compared byte for byte, under valgrind too) */
     memset(parts, 0, sizeof parts);
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
+    {   /* each member's contribution key, by which a round's participant is its lobby seat (chanterms.c) */
+        lt_key_t hk;
+        int other = 2;
+        whost(&hk);
+        memcpy(parts[0].contribution_key, hk.pub, 33);
+        for (uint32_t i = 1; i <= 3; i++) {
+            const int n = i == seat ? 1 : other++;
+            const slot_t *o = slot(n, &t);
+            CHECK(o != NULL);
+            if (o) memcpy(parts[i].contribution_key, o->lobby.m.ckey, 33);
+        }
+    }
     for (uint32_t m = 0; m < 3; m++) {
         if (m == seat - 1) { memcpy(scripts[m], s->lobby.m.payout_script, 34); continue; }
         scripts[m][0] = 0x51; scripts[m][1] = 0x20;
@@ -9728,7 +9742,7 @@ static void test_chan_open_terms(void)
         BAD("why=penalty_terms", 0, 0, gz_put_u32(t->ladder + 13, 100000));      /* a lower top rung */
         BAD("why=penalty_terms", 0, 1, gz_put_u32(t->ladder + 1, 20000));   /* the host's: equal to its own */
         BAD("why=fwd_delta", 1, 0, t->fwd = (uint16_t)(fwd - 1));
-        BAD("why=reserve", 0, 0, t->reserve = 1);
+        BAD("why=reserve", 1, 0, t->reserve = 1);   /* the host keeps another value as evidence (chan_terms.h) */
         BAD("why=K", 0, 1, t->K_off = 1);
 #undef BAD
         ix_node(&h, host, 16);
