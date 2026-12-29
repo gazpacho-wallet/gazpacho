@@ -45,10 +45,10 @@ static void test_switch(void)
     CHECK(load_all() == GZ_ERR_VERSION); CHECK(!X.have_plan);
     CHECK((n = gz_xe_held_encode(&HELD, buf, sizeof buf)) > 0);
     CHECK(!gz_xe_held_decode(buf, n, &h2));             /* a set with no leaf transaction: only the switched engine reads it */
-    /* no start by the person: it starts by itself at E */
-    restart(); hear();
-    /* mutant xsw-begin, xsw-below-e */
-    CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &L, &ref) == GZ_OK); CHECK_EQ(ref, GZ_XE_REFUSED_SOLO); CHECK(!X.started);
+    /* it starts by itself at E, and not before */
+    restart(); hear(); next();
+    /* mutant xsw-below-e */
+    CHECK(!X.started); CHECK_EQ(NPU, 0);
     /* the plan function: only for a caller that says solo, with d2, and its own member */
     in = tree_in(); in.solo = 0;
     CHECK(gz_xe_plan_member(&in, 0, MEM[0], &p2) == GZ_XE_PLAN_NOT_OURS);
@@ -1048,11 +1048,27 @@ static void model(uint64_t seed)
     for (size_t j = 0; j < HELD.n; j++) CHECK(X.pst[j].state != GZ_XE_ST_CONFIRMED);
 }
 
+#include "solo_leave.h"
+
 int main(int argc, char **argv)
 {
     int hostile = argc > 1 && strcmp(argv[1], "hostile") == 0, only = argc > 1 && strcmp(argv[1], "model") == 0;
     unsigned worlds = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 400;
+    if (argc > 1 && strcmp(argv[1], "leave") == 0) {
+        hh_leave();
+        return check_done();
+    }
+    if (argc > 1 && strcmp(argv[1], "leavemodel") == 0) {
+        unsigned first = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 1;     /* one world again: leavemodel 1 SEED */
+        for (unsigned k = 0; k < worlds; k++) leave_model(first + k);
+        CHECK(worlds < 1000 || N_HELD > 0);
+        return check_done();
+    }
     if (!hostile && !only) {
+        test_leave_begin();
+        test_leave_quiet(E0 - 300, GZ_XE_WHY_GATE_FAILED);
+        test_leave_quiet(E0 - 40, GZ_XE_WHY_DEADLINE);
+        hh_leave();
         test_switch();
         test_quiet_at_e(10000, O_DIST_10);
         test_quiet_at_e(100, 0);
@@ -1086,6 +1102,6 @@ int main(int argc, char **argv)
         hh_dear_more();
     }
     if (!hostile)
-        for (unsigned k = 0; k < worlds; k++) model(k + 1);
+        for (unsigned k = 0; k < worlds; k++) { model(k + 1); if (!only && k < 60) leave_model(k + 1); }   /* the rest: `leavemodel` */
     return check_done();
 }

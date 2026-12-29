@@ -26,7 +26,7 @@ ${CC:-cc} -std=gnu11 -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wex
   -I"$root/core/tree/include" -I"$root/core/node/include" \
   "$root/program/pchain.c" "$root/program/csrc.c" "$root/program/diag_chain.c" "$root/program/diag_types.c" \
   "$root/tests/program/pchain_tsan_diag_off.c" "$root/tests/program/test_pchain_threads.c" \
-  "$p/chain.c" "$p/headers.c" "$p/verify.c" "$p/json.c" "$p/esplora.c" "$p/multi.c" "$p/watch.c" "$p/chainw.c" \
+  "$p/chain.c" "$p/headers.c" "$p/verify.c" "$p/json.c" "$p/esplora.c" "$p/multi.c" "$p/watch.c" "$p/chainw.c" "$p/guard.c" \
   "$p/http_curl.c" "$p/source.c" "$p/source_cred.c" "$p/source_open.c" \
   "$p/electrum/electrum.c" "$p/electrum/electrum_parse.c" "$p/electrum/stream_curl.c" \
   "$p/ownnode/ownnode.c" "$p/ownnode/ownnode_parse.c" "$p/ownnode/rpc_curl.c" \

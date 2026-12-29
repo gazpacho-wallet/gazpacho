@@ -77,9 +77,13 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 | `hostile_never_fund`, `hostile_replace_funding`, `hostile_fund_late` | HH-0: the host never funds, replaces its funding, funds late | yes |
 | `hostile_withhold_tier`, `hostile_withhold_complete` | HH-3: the host withholds the round's results | yes |
 | `hostile_reuse_outpoint` | HH-27: a second tree on a funding output that was buried too late to be live; whole nodes, no program | no |
+| `hostile_solo_leave` | HH-39: a member leaves a solo tree before its end date, judged for it and for every sibling; no program | no |
+| `hostile_solo_locked` | HH-37: a wallet locked over the end date of a solo tree, its bundle and its locked watcher; no program | no |
 | `hostile_solo_walk` | HH-34: the end-date walk of a solo tree in the exit engine under each of its dangers; no program | no |
+| `hostile_host_recovery` | HH-35: random worlds of the host's design-2 recovery, every satoshi accounted for; no program | no |
 | `hostile_crash` (label `slow`) | the host killed at each step of the round | yes |
 | `hostile_reorg_unburied`, `hostile_reorg_buried` | C-8, C-9: the funding reorganised out | yes |
+| `hostile_exit_reorg_end` | HH-36: a tip that goes back below the end date, or was never true, in the exit engine; no program | no |
 | `hostile_feemarket` | the regtest fee-market driver (`tests/hostile/feemarket.py`): a schedule of `BLOCKS@RATE` steps in compressed blocks, made with the driver's own regtest wallet; in every step probes under the rate (a 65-vB anchor spend among them) are held out of every block, one above it taken at once, every block full to within 65 vB; a node without compressed blocks is refused | yes |
 | `hostile_claim_oracle` | HH-12's independent oracle: the claim ladder and the case's outcomes per payment size against the floor (no refusals and the stall rule, #359 at `53a2114c`), checked against PR #354's numbers; the bound of 49,999 per channel and incident, with the rows that break it owner-pending (D-hostile2-3, D-norefuse-14); the other direction under #354's `ce1-seq` and `ce1-range`; HH-12o's message-order check, failing on its defence-off capture; the expected-red case's feature probes on throwaway trees | no |
 | `hostile_hh12_withheld_fulfil` (label `expected-red`) | HH-12, the withheld fulfil: red until window D, the ladder, the hold, the broadcaster, the floor and P6q are found (probed); fails once window D to the floor are all found, P6q or not; checks its binary and tree, runs its oracle and writes the ran-marker the coverage check reads | no (yes once green) |

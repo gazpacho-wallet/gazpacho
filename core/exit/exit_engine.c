@@ -617,6 +617,7 @@ static gz_status_t set_watch(gz_xe_t *x, int kind, size_t i, int again, gz_actio
     f->failed = 0;
     f->zero_known = 0;
     f->left = 0;
+    f->doubt = 0;
     f->conf = 0;
     f->height = 0;
     return GZ_OK;
@@ -644,11 +645,14 @@ static gz_status_t unwatch(gz_xe_t *x, int kind, size_t i, gz_action_list_t *out
     return GZ_OK;
 }
 
-/* Confirmations now: counted from the block when known, since a watch
- * reports counts only up to its depth. */
+/* Confirmations now. A member's: the count the source told (each one up to
+ * B), never one counted from the tip over the height told: a source late
+ * with a reorganisation would bury a payout that left the chain. The host's:
+ * counted from the block when known, past the watch's depth (its spare's delay). */
 static uint32_t confs(const gz_xe_t *x, const gz_xe_fact_t *f)
 {
     if (!f->known || f->conf == 0) return 0;
+    if (!x->plan.host) return f->conf;                                  /* RULE-EXIT:WALK_DEPTH_TOLD */
     if (f->height && x->tip_known && x->tip >= f->height) {
         uint32_t c = x->tip - f->height + 1;
         return c > f->conf ? c : f->conf;
@@ -1305,6 +1309,12 @@ static void step_cost(gz_xe_t *x, size_t i, uint64_t *in, uint64_t *paid, uint64
  * port has a `child`: at every tip a wallet child at the estimate, a fresh
  * txid, and at once on a seen eviction the incremental relay fee higher. */
 
+/* The dearest package this engine sent step i in. */
+static void pkg_sent(gz_xe_t *x, size_t i, uint64_t fee)
+{
+    if (fee != UINT64_MAX && fee > x->st[i].pkg_fee) x->st[i].pkg_fee = fee;
+}
+
 /* A started plan whose port can make a wallet child. */
 static int pushes(const gz_xe_t *x)
 {
@@ -1434,7 +1444,9 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
         fee = gz_xc_fee_at(gz_xc_start_rate(est), vs, fp);   /* the estimate, every block, never a climb */
     }
     if (evicted) memcpy(x->dc[i].evicted, af->spender, 32);
-    for (int round = 0; round < 3; round++) {
+    /* one more try than children remembered: a fresh one is always found, however many starts or reorganisations came
+     * back to this height (three tries left a block with nothing sent) */
+    for (uint32_t round = 0; round <= GZ_XE_CHILD_RING; round++) {                    /* RULE-EXIT:CHILD_ALWAYS_FRESH */
         if (!x->port.child(x->port.ctx, x->scope, nd->txid, nd->n_out - 1u, anchor, fee, lock, x->child_buf,
                            sizeof x->child_buf, &len, &coin))
             return child_fallback(x, i, out);      /* no coin, or locked: an outcome */
@@ -1443,7 +1455,7 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
             return child_fallback(x, i, out);
         }
         if (!child_ours(x, i, txid)) break;        /* a fresh txid (rule 1, rule 5) */
-        if (round == 2) return GZ_OK;              /* nothing fresh to send */
+        if (round == GZ_XE_CHILD_RING) return GZ_ERR_BUG;
         fee++;                                     /* the same child at the same tip (a restart): one sat more
                                                       (D-rework260-5; a block back would be the last tip's) */
     }
@@ -1478,6 +1490,7 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     a.u.broadcast_package.txs.len = (size_t)s->len + len;
     a.u.broadcast_package.parent_len = s->len;
     if ((st = add(out, &a)) != GZ_OK) return st;
+    pkg_sent(x, i, gz_fc_package(fp, fee));
     x->dc[i].fee = fee;
     x->dc[i].tip = x->tip;
     x->dc[i].pushed = 1;
@@ -1486,21 +1499,27 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     return GZ_OK;
 }
 
-/* Step i is due: send it, or send it again at a new tip. Its first send is
- * judged by the fee cap: a tree step's fee was fixed at signing, so it is
- * never refused (FC-0), only recorded over the cap, at risk its input. With
- * a child port the step goes with a wallet child instead (5.4). */
+/* Step i is due: send it, or send it again at a new tip. This engine's first
+ * send of it is judged by the fee cap: a tree step's fee was fixed at
+ * signing, so it is never refused (FC-0), only recorded over the cap, at risk
+ * its input. That exit_spend is also the mark that this engine sent the step
+ * (`ours`): the state alone does not say it, as a reorganisation journals
+ * `sent` for a step somebody else published. With a child port the step goes
+ * with a wallet child instead (5.4). */
 static gz_status_t step_due(gz_xe_t *x, size_t i, gz_action_list_t *out)
 {
     gz_status_t st;
-    if (x->st[i].state == 0) {
+    if (!x->st[i].ours) {
         const uint8_t *txid = x->plan.node[x->plan.step[i].node].txid;
         uint64_t in, paid, fee;
+        size_t at = out->count;                    /* a save of its own, or the step's record's */
         step_cost(x, i, &in, &paid, &fee);
-        if ((st = save_step(x, i, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;
+        if (x->st[i].state == 0 && (st = save_step(x, i, GZ_XE_ST_SENT, x->tip, out)) != GZ_OK) return st;
         if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,
-                             out->count - 1u, out)) != GZ_OK)
+                             at, out)) != GZ_OK)
             return st;
+        x->st[i].ours = 1;
+        pkg_sent(x, i, fee);
         return pushes(x) ? child_push(x, i, out) : send_step(x, i, out);
     }
     if (pushes(x)) return child_push(x, i, out);
@@ -1544,6 +1563,30 @@ static int leaf_wait_spare(const gz_xe_t *x, size_t i)
     return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 }
 
+/* An exit begun at or after E is the distribution (6.4), not the path. */
+static int end_started(const gz_xe_t *x)
+{
+    return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height);
+}
+
+/* The tip is back below E after such a start: wait for E again, as before it
+ * (6.1, 6.4: never the root kickoff to be paid), however far below: a source
+ * far behind must not void the distribution, and the person may ask again
+ * (gz_xe_begin). A deadline and the gate do not ask again, and their exit is
+ * due before E: it waits only within the path's length of E (6.3 step 0);
+ * farther back the tip that said E was wrong and the kickoff goes; while that
+ * kickoff is in a mempool or on chain it is too late to wait: the path goes
+ * on. One that nobody took, or that is gone, leaves the distribution valid. */
+static int waits_end(const gz_xe_t *x)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    const gz_xe_fact_t *f = &x->in[0];
+    if (!end_started(x) || x->tip >= p->end_height) return 0;
+    if (x->st[0].ours && (node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0;
+    if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1;
+    return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height;
+}
+
 static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
 {
     const gz_xe_plan_t *p = &x->plan;
@@ -1561,9 +1604,13 @@ static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
          * spare payouts go at E (exit.md 6.3 step 5, 6.4; decision 2b's claim
          * of the spare), else nobody claims the spare before the host's CSV
          * leaf (rev2nd193 M3). */
-        if (x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
+        if (x->st[i - 1].state == GZ_XE_ST_BURIED && node_conf(x, p->step[i - 1].node) >= p->c.B && !x->have_held)
+            return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
         return GZ_OK;
     }
+    /* Nothing new below E; a step this engine sent itself goes on (never one
+     * that only a reorganisation journaled `sent`: the host's). */
+    if (waits_end(x) && (i == 0 || !x->st[i].ours)) return GZ_OK;       /* RULE-EXIT:WAITS_END */
     {
         size_t node = p->step[i].node;
         const gz_xe_fact_t *f = &x->in[node];
@@ -2087,15 +2134,18 @@ static gz_status_t decide_host(gz_xe_t *x, gz_action_list_t *out)
  * again: a spender that vanishes is never reported (action.h). */
 static gz_status_t refresh_stale(gz_xe_t *x, int *again, gz_action_list_t *out)
 {
-    static const int kinds[] = { K_IN, K_CHAN, K_SPARE, K_ANCHOR };
+    static const int kinds[] = { K_IN, K_CHAN, K_SPARE, K_TX, K_ANCHOR };
     gz_status_t st;
     *again = 0;
-    for (size_t k = 0; k < 4; k++) {
+    for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
         size_t n = kinds[k] == K_ANCHOR ? x->plan.n_steps : x->plan.n_nodes;
         for (size_t i = 0; i < n; i++) {
             gz_xe_fact_t *f = fact_of(x, kinds[k], i);
-            if (!f->watched || !f->known || f->conf != 0 || !f->zero_known) continue;
-            if (x->tip < f->zero_tip + GZ_XE_STALE_TIPS) continue;
+            if (!f->watched || !f->known) continue;
+            if (!f->doubt) {
+                if (f->conf != 0 || !f->zero_known) continue;
+                if (x->tip < f->zero_tip + GZ_XE_STALE_TIPS) continue;
+            }
             if ((st = set_watch(x, kinds[k], i, 1, out)) != GZ_OK) return st;
             *again = 1;
         }
@@ -2184,9 +2234,11 @@ static gz_status_t set_watches(gz_xe_t *x, gz_action_list_t *out)
         }
         return GZ_OK;
     }
-    if (x->plan.solo) {                            /* every output on the payout path, no anchor: no step is ever sent */
+    if (x->plan.solo) {                            /* every output on the payout path; the anchors only when steps are sent */
         for (size_t i = 0; i < x->plan.n_nodes; i++)
             if ((st = watch(x, K_IN, i, out)) != GZ_OK) return st;
+        for (size_t i = 0; i < x->plan.n_steps && !end_started(x); i++)
+            if (x->st[i].state != GZ_XE_ST_BURIED && (st = watch(x, K_ANCHOR, i, out)) != GZ_OK) return st;
         return watch(x, K_CHAN, x->plan.n_nodes - 1u, out);
     }
     for (size_t i = 0; i < x->plan.n_steps; i++) {
@@ -2246,6 +2298,8 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
     return plan->host ? watch(x, K_IN, 0, out) : GZ_OK;
 }
 
+static void mark_block(const gz_xe_t *x, gz_xe_block_t *b);
+
 /* Save exit_started (with the plan, when given), then watch and decide. */
 static gz_status_t start(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out)
 {
@@ -2259,8 +2313,16 @@ static gz_status_t start(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, u
     x->started_tip = x->tip;
     x->reason = reason;
     x->rate = x->plan.host ? rate : 0;
+    if (x->plan.solo) mark_block(x, &x->solo->asked);          /* the watches set now: their answers are due in this block */
     if ((st = set_watches(x, out)) != GZ_OK) return st;
     return decide(x, out);
+}
+
+/* An exit begun at or after E, the tip `tip` now below it: the person, a
+ * deadline or the gate may still ask for the path (a second exit_started). */
+static int may_begin_again(const gz_xe_t *x, uint8_t reason, uint32_t tip)
+{
+    return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height;
 }
 
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
@@ -2268,13 +2330,17 @@ gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, ui
 {
     const gz_xe_plan_t *use;
     if (!x || !out || !refused) return GZ_ERR_ARGUMENT;
-    if ((*refused = plan_refusal(x, plan)) != 0) return GZ_OK;
+    *refused = 0;
+    if (plan || !x->tip_known || !may_begin_again(x, reason, x->tip)) *refused = plan_refusal(x, plan);
+    if (*refused) return GZ_OK;
     if (!x->tip_known) { *refused = GZ_XE_REFUSED_NO_TIP; return GZ_OK; }
     if (!plan && !x->have_plan) { *refused = GZ_XE_REFUSED_NO_PLAN; return GZ_OK; }
     if (plan && !plan_check(plan)) return GZ_ERR_ARGUMENT;
     if ((*refused = plan_held_refusal(x, plan)) != 0) return GZ_OK;
     use = plan ? plan : &x->plan;
-    if (use->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; }   /* it starts by itself at E; leaving before: part 2c */
+    /* a solo tree: the walk's memory, and the payouts that pay the member at E wherever the path stops (part 2c) */
+    if (use->solo && !x->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; }             /* RULE-EXIT:SOLO_BEGIN_ON */
+    if (use->solo && !x->have_held) { *refused = GZ_XE_REFUSED_PAYOUTS; return GZ_OK; }     /* RULE-EXIT:SOLO_BEGIN_HELD */
     if (use->host) {
         if (use->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; }
         if (rate == 0) return GZ_ERR_ARGUMENT;          /* any other rate: its bound (the fee share) is the program's */
@@ -2413,6 +2479,17 @@ static gz_status_t load_bid(gz_xe_t *x, gz_bytes_t s, uint8_t verdict, const uin
     return GZ_OK;
 }
 
+/* The exit_spend of a tree step this engine sent itself (what 1). */
+static void load_step_sent(gz_xe_t *x, const uint8_t txid[32], gz_bytes_t s)
+{
+    gz_bytes_t v;
+    for (size_t i = 0; i < x->plan.n_steps; i++)
+        if (memcmp(x->plan.node[x->plan.step[i].node].txid, txid, 32) == 0) {
+            x->st[i].ours = 1;
+            if (field(s, XS_FEE, 8, &v)) pkg_sent(x, i, gz_get_u64(v.data));
+        }
+}
+
 gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
 {
     static const uint8_t f_started[] = { F_SCOPE, SR_WHY, SR_TIP, SR_RATE };
@@ -2449,11 +2526,18 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
             /* B0-15: a step's wallet child, so a start never sends it again as fresh */
             if (!field(s, XS_CARRIES, 32, &tp) || !field(s, XS_FEE, 8, &v)) return GZ_ERR_CORRUPT;
             for (size_t i = 0; i < x->plan.n_steps; i++)
-                if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) child_remember(x, i, id.data);
+                if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) {
+                    child_remember(x, i, id.data);
+                    pkg_sent(x, i, gz_get_u64(v.data));
+                }
             return GZ_OK;
         }
         if (x->plan.solo) return solo_load_spend(x, s, v.data[0], id.data);
         if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data);
+        /* A tree step this engine sent itself. A journal with no such record (an older one) does not say who sent a
+         * step journaled `sent`: read as not this engine's, so nothing of the tree goes below E on a guess. */
+        else if (x->have_plan && field(s, XS_WHAT, 1, &sp) && sp.data[0] == GZ_XE_SPEND_STEP)
+            load_step_sent(x, id.data, s);
         return load_bid(x, s, v.data[0], id.data);
     }
     if (rec->type == GZ_XE_REC_PLAN) {                           /* a later plan replaces, until started */
@@ -2478,7 +2562,9 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     if (!x->have_plan) return GZ_ERR_CORRUPT;
     switch (rec->type) {
     case GZ_XE_REC_STARTED:
-        if (x->started || !fields_ok(s, f_started, sizeof f_started) || !field(s, SR_WHY, 1, &v)) return GZ_ERR_CORRUPT;
+        if (!fields_ok(s, f_started, sizeof f_started) || !field(s, SR_WHY, 1, &v)) return GZ_ERR_CORRUPT;
+        if (x->started && !(field(s, SR_TIP, 4, &tp) && may_begin_again(x, v.data[0], gz_get_u32(tp.data))))
+            return GZ_ERR_CORRUPT;
         x->reason = v.data[0];
         if (field(s, SR_TIP, 4, &v)) x->started_tip = gz_get_u32(v.data);
         /* The sweeps' rate: required for the host, absent for a member. */
@@ -2623,12 +2709,14 @@ gz_status_t gz_xe_resume(void *e, gz_action_list_t *out, int *more)
     *more = 0;
     if (!x->have_plan || x->ended) return GZ_OK;
     if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK;   /* planned: the funding (D1) */
-    /* A solo tree: no transaction of the path, ever, and no payout before a tip at or above E is known (the chain may
-     * have gone back below it); what was sent goes again at the first such tip, before any watch answers. */
+    /* A solo tree: nothing before a tip is known. At or above E no transaction of the path may go, below it no payout;
+     * what was sent goes again at the first tip that allows it, before any watch answers. */
     if (x->plan.solo) return set_watches(x, out);
     /* Every step journaled sent, and every live sweep, before anything else (6.3). */
     for (size_t i = 0; i < x->plan.n_steps; i++)
-        if (x->st[i].state == GZ_XE_ST_SENT) {
+        /* For an exit begun at or after E, never the root kickoff (the tip is not known yet; the first one sends
+         * it if it is due), and no step this engine did not send: `sent` only since a reorganisation (6.4). */
+        if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) {
             if ((st = send_step(x, i, out)) != GZ_OK) return st;
             x->st[i].bcast_known = 0;                            /* no tip yet */
         }
@@ -2742,6 +2830,40 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
     }
 }
 
+/* Another block at a height already seen, or below it (a reorganisation, or a
+ * source whose tip was wrong): what waits for a height counted from the tip
+ * that is gone waits from this one, else a payout is silent until then. */
+static void tip_replaced(gz_xe_t *x, uint32_t tip)
+{
+    static const int kinds[] = { K_IN, K_CHAN, K_SPARE, K_TX, K_ANCHOR };
+    /* A live sweep is sent again at this block, though it was sent at this height before (5.4, every block;
+     * program_slice15_s1 step 6), and so are a step and a payout. */
+    for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0;
+    for (size_t i = 0; x->have_plan && i < x->plan.n_steps; i++) {
+        x->st[i].bcast_known = 0;
+        x->dc[i].pushed = 0;
+    }
+    for (size_t j = 0; x->have_held && j < x->held.n; j++) {
+        x->pst[j].bcast_known = 0;
+        if (tip < x->tip) {                        /* at the same height a backoff still holds */
+            x->pst[j].retry_tip = 0;
+            x->pst[j].other_n = 0;
+        }
+        if (x->pst[j].sent_tip > tip) x->pst[j].sent_tip = tip;
+        if (x->pst[j].bump_tip > tip) x->pst[j].bump_tip = tip;
+    }
+    for (size_t k = 0; x->have_plan && k < sizeof kinds / sizeof kinds[0]; k++)
+        for (size_t i = 0; i < (kinds[k] == K_ANCHOR ? x->plan.n_steps : x->plan.n_nodes); i++) {
+            gz_xe_fact_t *f = fact_of(x, kinds[k], i);
+            if (f->zero_tip > tip) f->zero_tip = tip;
+            /* A member's count that this tip makes impossible (compared up to B: beyond it a source tells
+             * nothing new) is asked about again before anything is decided, unless the source tells it first. */
+            if (!x->plan.host && f->conf && (uint64_t)f->height + (f->conf < x->plan.c.B ? f->conf : x->plan.c.B)
+                                                > (uint64_t)tip + 1u)
+                f->doubt = 1;                                            /* RULE-EXIT:COUNT_DOUBT */
+        }
+}
+
 gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
     gz_xe_t *x = e;
@@ -2754,10 +2876,8 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
     c = &ev->u.chain;
     switch (c->kind) {
     case GZ_CHAIN_NEW_TIP:
-        /* Another block at a height already seen, or below it: a reorganisation. A live sweep is sent again at
-         * this block, though it was sent at this height before (5.4, every block; program_slice15_s1 step 6). */
-        if (x->tip_known && c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0)
-            for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0;
+        if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0)))
+            tip_replaced(x, c->height);
         x->tip = c->height;
         x->tip_known = 1;
         x->tip_synced = 0;
@@ -2778,6 +2898,7 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
         if (!f || !f->watched) { x->dropped++; return GZ_OK; }
         f->known = 1;
         f->left = 0;
+        f->doubt = 0;
         memcpy(f->spender, c->txid, 32);
         f->conf = c->confirmations;
         f->height = c->confirmations ? c->height : 0;
@@ -2804,6 +2925,7 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
         f = x->have_plan ? find_txw(x, c->txid) : NULL;
         if (!f || !f->watched) { x->dropped++; return GZ_OK; }
         f->known = 1;
+        f->doubt = 0;
         memcpy(f->spender, c->txid, 32);
         f->conf = c->kind == GZ_CHAIN_TX_CONFIRMED ? c->confirmations : 0;
         f->height = f->conf ? c->height : 0;
@@ -3933,6 +4055,17 @@ static gz_status_t pay_stuck(gz_xe_t *x, size_t j, gz_action_list_t *out)
     return pay_bump(x, j, bid, h->kind == GZ_PAYOUT_SPARE ? h->own_amount : 0u, pfee, out);
 }
 
+/* Payout j buried, by the count told now: the record alone may be of a block since gone (a stop between the two
+ * saves, or the channel's while the spare's is awaited). */
+static int pay_buried(gz_xe_t *x, size_t j)
+{
+    int kind;
+    size_t node;
+    const gz_xe_fact_t *f = pay_fact(x, j, &kind, &node);
+    if (x->pst[j].state != GZ_XE_ST_BURIED || !f) return 0;
+    return f->failed || (f->known && memcmp(f->spender, x->held.p[j].txid, 32) == 0 && confs(x, f) >= x->plan.c.B);
+}
+
 /* One output of the walk: payout j on the output of fact f. *done is 1 when
  * the walk ends here (this payout is the member's, or the output went
  * elsewhere), *went 1 when the output was taken by another transaction at
@@ -4030,7 +4163,7 @@ static gz_status_t decide_payouts(gz_xe_t *x, gz_action_list_t *out)
         }
         if ((st = pay_output(x, (size_t)j, K_IN, k, out, &went)) != GZ_OK) return st;
         if (went) return end_exit(x, GZ_XE_END_UNEXPLAINED, out);          /* taken elsewhere, B deep */
-        if (x->pst[j].state == GZ_XE_ST_BURIED) {
+        if (pay_buried(x, (size_t)j)) {
             paid[0] = (size_t)j;
             return end_paid(x, x->held.p[j].kind == GZ_PAYOUT_DISTRIBUTION ? GZ_XE_END_DISTRIBUTION
                                                                           : GZ_XE_END_PAID_AT_END_DATE, paid, 1, out);
@@ -4053,11 +4186,11 @@ static gz_status_t decide_payouts(gz_xe_t *x, gz_action_list_t *out)
             if (f->known && memcmp(f->spender, x->held.p[js].txid, 32) != 0) spare_went = confs(x, f) >= p->c.B;
             else if ((st = pay_output(x, (size_t)js, K_SPARE, L, out, &spare_went)) != GZ_OK) return st;
         }
-        chan_done = chan_went || x->pst[jc].state == GZ_XE_ST_BURIED;
-        spare_done = js < 0 || spare_went || x->pst[js].state == GZ_XE_ST_BURIED;
+        chan_done = chan_went || pay_buried(x, (size_t)jc);
+        spare_done = js < 0 || spare_went || pay_buried(x, (size_t)js);
         if (!chan_done || !spare_done) return GZ_OK;
-        if (x->pst[jc].state == GZ_XE_ST_BURIED) paid[n_paid++] = (size_t)jc;
-        if (js >= 0 && x->pst[js].state == GZ_XE_ST_BURIED) paid[n_paid++] = (size_t)js;
+        if (pay_buried(x, (size_t)jc)) paid[n_paid++] = (size_t)jc;
+        if (js >= 0 && pay_buried(x, (size_t)js)) paid[n_paid++] = (size_t)js;
         if (chan_went) {
             /* the channel output went to another transaction (the host's commitment, S4) */
             uint8_t how = x->chan[L].height > p->end_height ? GZ_XE_END_HOST_AFTER_END : GZ_XE_END_FORCED_BY_HOST;
@@ -4393,6 +4526,17 @@ static void solo_ask_rest(const gz_xe_t *x, size_t j)
     e->fee = full;
 }
 
+/* The conflict a server reports on payout j is the path's own transaction in a package no dearer than one this wallet
+ * sent it in before E. Its fee alone does not say whose child it carries, so it is no hold only while the payout goes out
+ * in a package that replaces it (gz_xso_tip); in a dearer package it is a competitor at once. */
+static int solo_own_step(const gz_xe_t *x, size_t j, const gz_xso_server_t *s)
+{
+    for (size_t i = 0; i < x->plan.n_nodes; i++)
+        if (solo_pay(x, i) == (int)j)
+            return memcmp(s->txid, x->plan.node[i].txid, 32) == 0 && s->pkg_fee <= x->st[i].pkg_fee;   /* 0: never sent */
+    return 0;
+}
+
 /* Payout j is due at this block: one decision, then the push. */
 static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
 {
@@ -4416,9 +4560,12 @@ static gz_status_t solo_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
         s->obs.n_servers = n < 0 || n > GZ_XSO_MAX_SERVERS ? 0 : (uint8_t)n;
         /* The anchor-only child is the wallet's own push (or anyone's, the same bytes): no occupant. */
         gz_tx_txid(h->child, GZ_XE_CHILD_LEN, txid);
-        for (uint8_t k = 0; k < s->obs.n_servers; k++)
+        for (uint8_t k = 0; k < s->obs.n_servers; k++) {
             if (s->obs.srv[k].conflict == GZ_XSO_CONTEST_OCCUPANT && memcmp(s->obs.srv[k].txid, txid, 32) == 0)
                 s->obs.srv[k].conflict = GZ_XSO_CONTEST_NONE;
+            s->obs.srv[k].own_step = s->obs.srv[k].conflict == GZ_XSO_CONTEST_COMPETITOR
+                                     && solo_own_step(x, j, &s->obs.srv[k]);     /* RULE-EXIT:SOLO_OWN_STEP */
+        }
     }
     s->obs.can_sign = x->port.bump != NULL;
     s->obs.owed_known = x->owed_known;
@@ -4510,12 +4657,57 @@ static int solo_answered(const gz_xe_t *x)
     return 1;
 }
 
-/* exit.md 6.4a at a synced tip at or above E, every watch it rests on answered. */
+/* ---- leaving before E (exit.md 6.3; part 2c): the path, root first, one level a block ---- */
+
+/* Too late for step i: the steps still missing and the commitment after them, A blocks each, would end at E or later
+ * (6.3 step 0). The payouts pay the member at least as much, for less, so nothing more of the path goes. */
+static int solo_too_late(const gz_xe_t *x, size_t i)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    return (uint64_t)x->tip + ((uint64_t)p->n_steps - i + 1u) * p->c.A >= p->end_height;   /* RULE-EXIT:SOLO_LAST_START */
+}
+
+/* Below E: output i is the first no path transaction has taken. Below the channel output, its step is due. At the
+ * channel output the path is done: the member's commitment is not this engine's (D-solo4c-1), and its payout waits
+ * for E. */
+static gz_status_t solo_step(gz_xe_t *x, size_t i, gz_action_list_t *out)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    gz_status_t r;
+    if (i >= p->n_steps) return GZ_OK;
+    if (solo_too_late(x, i)) {
+        if (x->solo->waits_said) return GZ_OK;
+        x->solo->waits_said = 1;
+        return log_note(x, out, "exit_waits_end_date");
+    }
+    if ((r = step_due(x, i, out)) != GZ_OK) return r;
+    /* depth 0: no output of a solo tree has a timeout before E, unlike the older trees' 10 blocks a level */
+    if ((int64_t)x->tip > gz_exit_step_due((int64_t)p->end_height, 0, (uint32_t)i, (uint32_t)p->n_steps + 1u, &p->c)
+        && !x->st[i].late) {
+        x->st[i].late = 1;
+        return log_note(x, out, "exit_step_late");
+    }
+    return GZ_OK;
+}
+
+/* Below E with a source that does not answer: the step under way again, if this engine sent it; nothing new. */
+static gz_status_t solo_step_again(gz_xe_t *x, gz_action_list_t *out)
+{
+    for (size_t i = 0; i < x->plan.n_steps; i++) {
+        if (x->st[i].state > GZ_XE_ST_SENT || node_conf(x, i) != 0) continue;
+        return x->st[i].ours && !solo_too_late(x, i) ? step_due(x, i, out) : GZ_OK;
+    }
+    return GZ_OK;
+}
+
+/* exit.md 6.4a at a synced tip at or above E, every watch it rests on answered; below E, for an exit begun there, the
+ * same way down with the path's next step at its end in the payout's place. Below E it never ends: the walk at E looks
+ * again, and costs nothing. */
 static gz_status_t solo_walk(gz_xe_t *x, gz_action_list_t *out)
 {
     uint8_t state[GZ_XE_MAX_STEPS + 1u];
     size_t n = 0, at = 0;
-    int j = -1, wait, deep = 0, what;
+    int j = -1, wait, deep = 0, what, below = x->tip < x->plan.end_height;
     gz_status_t r;
     for (;;) {                                                                  /* down to the first one not passed */
         if (n == solo_n_out(x) || (j = solo_pay(x, n)) < 0) return GZ_ERR_BUG;
@@ -4530,7 +4722,7 @@ static gz_status_t solo_walk(gz_xe_t *x, gz_action_list_t *out)
             return r;
     for (size_t i = 0; i < at; i++)                                             /* passed: the path took them */
         if ((r = solo_over(x, (size_t)solo_pay(x, i), out)) != GZ_OK) return r;
-    if (what == GZ_XSO_WALK_DUE) return solo_due(x, (size_t)j, out);
+    if (what == GZ_XSO_WALK_DUE) return below ? solo_step(x, at, out) : solo_due(x, (size_t)j, out);
     if (what == GZ_XSO_WALK_ENDED && at < x->plan.n_nodes) {
         /* A path output taken by a transaction the plan does not know. Buried it is said once; it never ends the walk
          * (a source may lie, and the push costs nothing): only the close's own record ends it (gz_xe_end_closed). */
@@ -4538,8 +4730,9 @@ static gz_status_t solo_walk(gz_xe_t *x, gz_action_list_t *out)
             x->solo->told[j] = 1;
             if ((r = log_note(x, out, "unexplained_spend at_risk")) != GZ_OK) return r;
         }
-        return solo_due(x, (size_t)j, out);
+        return below ? solo_step(x, at, out) : solo_due(x, (size_t)j, out);
     }
+    if (below) return GZ_OK;                                                    /* RULE-EXIT:SOLO_NO_END_BELOW_E */
     x->solo->has_due = 0;
     if ((r = solo_over(x, (size_t)j, out)) != GZ_OK) return r;
     if (what == GZ_XSO_WALK_PAID) {
@@ -4569,12 +4762,9 @@ static gz_status_t decide_solo(gz_xe_t *x, gz_action_list_t *out)
     gz_status_t r;
     int again;
     if (!x->solo) return GZ_ERR_BUG;
-    if (x->tip < x->plan.end_height) return GZ_OK;                              /* RULE-EXIT:SOLO_BELOW_E */
+    if (x->tip < x->plan.end_height && (!x->started || waits_end(x))) return GZ_OK;   /* RULE-EXIT:SOLO_BELOW_E */
     if (!x->have_held) return GZ_OK;
-    if (!x->started) {
-        mark_block(x, &x->solo->asked);
-        return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out);
-    }
+    if (!x->started) return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out);
     if (x->n_unsynced && !solo_answered(x)) {
         /* Asked in this very block: the answers come. In a later one the source is late: nothing new is decided, and
          * what was sent is pushed again, once a block; a child too dear for a race goes only when none is there. */
@@ -4586,6 +4776,7 @@ static gz_status_t decide_solo(gz_xe_t *x, gz_action_list_t *out)
             x->solo->late = 2;
             if ((r = log_note(x, out, "exit_payout_source_late")) != GZ_OK) return r;
         }
+        if (x->tip < x->plan.end_height) return solo_step_again(x, out);
         for (size_t j = 0; j < x->held.n; j++)
             if (x->pst[j].state == GZ_XE_ST_SENT && !at_block(x, &x->solo->pushed[j])
                 && (r = solo_push(x, j, x->solo->st[j].yielded || (!solo_race_clear(x, j) && solo_too_dear(x, j)), out)) != GZ_OK)
@@ -4596,7 +4787,28 @@ static gz_status_t decide_solo(gz_xe_t *x, gz_action_list_t *out)
     if ((r = refresh_stale(x, &again, out)) != GZ_OK) return r;
     if (again) { mark_block(x, &x->solo->asked); return GZ_OK; }
     if (x->n_unsynced == 0 && (r = classify_all(x, out)) != GZ_OK) return r;
+    for (size_t i = 0; i < x->plan.n_steps && !end_started(x); i++)             /* also from E on: a step that was on its way */
+        if ((r = step_records(x, i, out)) != GZ_OK) return r;
     return solo_walk(x, out);
+}
+
+int gz_xe_solo_leaving(const gz_xe_t *x, gz_xe_solo_leave_t *l)
+{
+    const gz_xe_plan_t *p;
+    size_t i = 0;
+    if (!l) return 0;
+    memset(l, 0, sizeof *l);
+    if (!x || !x->solo || !x->have_plan || !x->plan.solo || x->ended) return 0;
+    p = &x->plan;
+    while (i < p->n_steps && gz_xe_step_state(x, i) >= GZ_XE_ST_CONFIRMED) i++;
+    l->steps = (uint8_t)p->n_steps;
+    l->confirmed = (uint8_t)i;
+    if ((uint64_t)p->end_height > ((uint64_t)p->n_steps + 1u) * p->c.A)
+        l->last_start = p->end_height - (uint32_t)((p->n_steps + 1u) * p->c.A) - 1u;
+    if (!x->started || !x->tip_known || x->tip >= p->end_height) return 1;
+    l->waits = waits_end(x) || i == p->n_steps || solo_too_late(x, i);
+    l->leaving = !l->waits;
+    return 1;
 }
 
 /* What a start reads back of a payout's children (exit_spend): the last child's bytes (what 3 and 5), and the blocks
@@ -4619,6 +4831,9 @@ static gz_status_t solo_load_spend(gz_xe_t *x, gz_bytes_t s, uint8_t verdict, co
     if (w.data[0] == GZ_XE_SPEND_BUMP || w.data[0] == GZ_XE_SPEND_CHOSEN) {
         if (!field(s, XS_CARRIES, 32, &ca)) return GZ_ERR_CORRUPT;
         pay = ca.data;
+    } else if (w.data[0] == GZ_XE_SPEND_STEP) {                                 /* a step this engine sent itself */
+        load_step_sent(x, txid, s);
+        return GZ_OK;
     } else if (w.data[0] != GZ_XE_SPEND_PAYOUT) {
         return GZ_OK;
     }

@@ -43,6 +43,7 @@ ports/chain/electrum/stream_curl.c	curl_easy_send	pending-6.3
 ports/chain/electrum/stream_curl.c	curl_easy_setopt	pending-6.3
 ports/chain/electrum/stream_curl.c	curl_global_cleanup	pending-6.3
 ports/chain/electrum/stream_curl.c	curl_global_init	pending-6.3
+ports/chain/guard.c	clock_gettime	B20
 ports/chain/http_curl.c	clock_gettime	B16
 ports/chain/http_curl.c	curl_easy_cleanup	B16
 ports/chain/http_curl.c	curl_easy_getinfo	B16

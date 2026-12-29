@@ -436,6 +436,8 @@ static uint8_t BC_CHILD[8192];                     /* 1: a package's child */
 static uint32_t BC_TIP[8192];
 static size_t NBC;
 static int DROP_BCAST;
+static size_t STOP_AT;                    /* HH-36: the program stops once the journal holds this many records; 0 never */
+static int STOPPED;                       /* it did: nothing after that save is done */
 static size_t NPKG, NPLAIN;               /* packages and plain broadcasts carried out */
 static char LOGS[512][96];
 static size_t NLOG;
@@ -469,6 +471,8 @@ static size_t N_FAIL_TX;
 static gz_outpoint_t PEND_OP;
 static int PEND_ON;
 static int HASH_SKEW;                         /* TIP_SYNCED names another block */
+static gz_outpoint_t QUIET_OP;                /* HH-36: an output (or a txid, index 0) the source says nothing new about; */
+static int QUIET_ON;                          /* only a watch set again is answered */
 
 static void mix(const void *p, size_t n)
 {
@@ -615,6 +619,7 @@ static int rbf_package(const uint8_t *p, size_t pl, const uint8_t *c, size_t cl)
 static void exec(void *ctx, const gz_action_t *a)
 {
     (void)ctx;
+    if (STOPPED) return;
     mix(&a->kind, sizeof a->kind);
     switch (a->kind) {
     case GZ_ACTION_SAVE:
@@ -629,6 +634,7 @@ static void exec(void *ctx, const gz_action_t *a)
             mix(r->bytes.data, r->bytes.len);
         }
         PEND[NPEND++] = a->u.save.batch;
+        if (STOP_AT && NJ >= STOP_AT) STOPPED = 1;
         break;
     case GZ_ACTION_BROADCAST:
         NPLAIN++;
@@ -807,16 +813,21 @@ static int is_failed(const watch_t *w)
     return 0;
 }
 
+/* Counts are compared cut at the watch's depth (action.h; ports/chain/watch.c, tell_count): the first one at or past
+ * it is always told, however many blocks came at once. */
+static uint32_t cut_at(uint32_t n, uint32_t depth) { return n < depth ? n : depth; }
+
 /* What the chain view says about one watch now (action.h's rules). */
 static void report(watch_t *w, int first)
 {
     if (w->failed || w->pending) return;
+    if (QUIET_ON && !first && same_op(&QUIET_OP, &w->op)) return;
     if (w->is_tx) {
         int i = tx_find(w->op.txid);
         uint32_t conf = i >= 0 && T[i].height ? TIP - T[i].height + 1 : 0;
         uint8_t txid[32];
         memcpy(txid, w->op.txid, 32);
-        if (conf && (first || (conf != w->last_conf && conf <= w->depth) || !w->known)) {
+        if (conf && (first || cut_at(conf, w->depth) != cut_at(w->last_conf, w->depth) || !w->known)) {
             w->known = 1;
             w->last_conf = conf;
             chain_ev_full(GZ_CHAIN_TX_CONFIRMED, T[i].height, NULL, txid, conf, 1);
@@ -843,7 +854,7 @@ static void report(watch_t *w, int first)
     }
     uint32_t conf = T[s].height ? TIP - T[s].height + 1 : 0;
     int same = w->known && memcmp(w->last, T[s].txid, 32) == 0;
-    int tell = first || !same || (conf != w->last_conf && (conf == 0 || conf <= w->depth));
+    int tell = first || !same || cut_at(conf, w->depth) != cut_at(w->last_conf, w->depth);
     if (!tell) return;
     w->known = 1;
     memcpy(w->last, T[s].txid, 32);
@@ -1025,6 +1036,7 @@ static void reset_chain(void)
     N_FAIL_TX = 0;
     PEND_ON = 0;
     HASH_SKEW = 0;
+    QUIET_ON = 0;
     PPAR_LEN = 0;
     RBF_ON = 0;
     PIN_FEE = 0;
@@ -7286,6 +7298,12 @@ static void test_w3_deadlines(void)
     CHECK(gz_xb_unlock_by(got, 0) == 0);
     /* the factory entry beside it still reads and loads */
     CHECK(gz_xb_contents_get(c, 0, &e) == 1 && e.len == W3EL && gz_xb_contents_get(c, 1, &e) == 0);
+    {   /* a leaf-pair factory's entry is never run as a solo tree's */
+        static gz_xe_solo_t walk;
+        CHECK(gz_xb_contents_get(c, 0, &e) == 1);
+        /* mutant xsb-leaf-pair */
+        CHECK(gz_xb_load_solo(&X, &walk, &locked, e) == GZ_XB_ARGUMENT);
+    }
     CHECK(gz_xb_contents_get(c, 0, &e) == 1 && gz_xb_load(&X, &locked, e) == GZ_XB_OK);
     /* none: absent, and read as none */
     c.data = W3C; c.len = W3CL;
@@ -8389,7 +8407,9 @@ static void test_push_host(void)
     HOLD_ON = 0;
 }
 
-int main(void)
+#include "exit_reorg_end.h"
+
+int main(int argc, char **argv)
 {
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
 #if GZ_XB_RULE_OFF != 0
@@ -8397,6 +8417,10 @@ int main(void)
     test_w3_locked();
     return check_done();
 #endif
+    if (argc == 2 && strcmp(argv[1], "hostile") == 0) {       /* ctest hostile_exit_reorg_end: HH-36 alone */
+        test_reorg_end(400);
+        return check_done();
+    }
     test_plans();
     test_member_path(3, 1);
     test_member_path(4, 2);
@@ -8524,5 +8548,6 @@ int main(void)
     }
     test_end_closed();
     test_end_void();
+    test_reorg_end(40);                       /* every engine mutant runs this too */
     return check_done();
 }

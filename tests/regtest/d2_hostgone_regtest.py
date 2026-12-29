@@ -124,6 +124,8 @@ def wait(what, cond, secs=90):
 
 
 class Member:
+    engine = xr.Engine
+
     def __init__(self, f, own):
         self.f, self.own = f, own
         self.journal = os.path.join(f.work, f"m{own + 1}.journal")
@@ -131,7 +133,7 @@ class Member:
 
     def start(self):
         f = self.f
-        self.eng = xr.Engine(f.tool, [N, RATE, f.ftxid, f.vout, FUNDING, f.E, self.own, self.journal])
+        self.eng = self.engine(f.tool, [N, RATE, f.ftxid, f.vout, f.funding, f.E, self.own, self.journal])
         self.view = xr.View(f.B, self.eng, print)
 
     def kill(self):
@@ -141,6 +143,7 @@ class Member:
 
 class Factory:
     """One T1-4 design-2 factory, its members' engines, the two nodes."""
+    funding, member = FUNDING, Member            # solo_leave_regtest.py's factory has its own
 
     def __init__(self, A, B, addr, tool, work, lead):
         self.A, self.B, self.addr, self.tool = A, B, addr, tool
@@ -148,15 +151,15 @@ class Factory:
         os.makedirs(work, exist_ok=True)
         w = xr.run([tool, "params", str(N), str(RATE)]).split()
         script = w[w.index("script") + 1]
-        assert int(w[w.index("funding") + 1]) == FUNDING
+        assert int(w[w.index("funding") + 1]) == self.funding
         desc = A.rpc("getdescriptorinfo", f"rawtr({script[4:]})")["descriptor"]
-        self.ftxid = A.rpc("sendtoaddress", A.rpc("deriveaddresses", desc)[0], f"{FUNDING / 1e8:.8f}", wallet=xr.WALLET)
+        self.ftxid = A.rpc("sendtoaddress", A.rpc("deriveaddresses", desc)[0], f"{self.funding / 1e8:.8f}", wallet=xr.WALLET)
         ftx = A.rpc("getrawtransaction", self.ftxid, True)
         self.vout = next(o["n"] for o in ftx["vout"] if o["scriptPubKey"]["hex"] == script)
         self.fscript = script
         self.mine()
         self.E = A.rpc("getblockcount") + lead
-        self.m = [Member(self, i) for i in range(N)]
+        self.m = [self.member(self, i) for i in range(N)]
         e = self.m[0].eng
         self.nodes, self.Bdepth = e.nodes, e.B
         self.tick()
@@ -228,7 +231,7 @@ class Factory:
                     if "txid" in vin:
                         spends[(vin["txid"], vin["vout"])] = tx
         fees, terminal, seen = 0, [], set()
-        todo = [(self.ftxid, self.vout, FUNDING)]
+        todo = [(self.ftxid, self.vout, self.funding)]
         while todo:
             txid, vout, value = todo.pop()
             tx = spends.get((txid, vout))
@@ -268,7 +271,7 @@ class Factory:
                 other.append((txid, vout, value, s))
         assert not other, f"outputs the ledger cannot account: {other}"
         assert got == expected, (got, expected)
-        assert sum(got.values()) + fees + anchors == FUNDING, (got, fees, anchors)   # nothing left for the host
+        assert sum(got.values()) + fees + anchors == self.funding, (got, fees, anchors)   # nothing left for the host
         self.unspent_anchors = anchors
         return fees, len(seen)
 

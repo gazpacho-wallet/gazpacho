@@ -178,7 +178,10 @@ def main():
         m5.stop()
         failed = [l for l in m5.lines if "save-failed" in l]
         fatal = [l for l in m5.lines if " fatal why=" in l]
-        check(len(failed) == 1 and "save-failed seq=3 " in failed[0],
+        # One batch is refused, the third: one "records=" line. When that batch holds a ping (its timing is free) the
+        # program names the ping in a line of its own, of the same batch.
+        check(len([l for l in failed if " records=" in l]) == 1 and all("save-failed seq=3 " in l for l in failed) and
+              all(" records=" in l or " ping-payload=" in l for l in failed),
               "the journal store: the batch whose sync fails is the one refused at its save (%s)" % failed)
         check(len(fatal) == 1 and "fatal why=storage-failed incarnation=1 issued=3" in fatal[0] and
               m5.find(r"restart-from-storage after=storage-failed")[0] is not None and r5 is not None,
