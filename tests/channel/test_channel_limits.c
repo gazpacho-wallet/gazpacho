@@ -130,6 +130,20 @@ static void caps(void)
     CHECK(offer(10000, 900, &id) == 0);
     CHECK(offer(2220, 900, &id) == GZ_CHE_WHY_COPY && S.member.e->p.own_state.n_htlcs == 1);
     sim_free(&S);
+    /* ... the member's own pending payment counted, which comes back if it fails: the signer's cap, exactly
+     * (signer-process.md A5, C3). 9,000 held, 3,000 of it on the way out */
+    start(0, 0);
+    env()->copy_any = 0;
+    pay(9000);
+    {
+        uint8_t pre[32], hs[32];
+        hash_of(pre, hs, ++seq);
+        CHECK(sim_call_add(&S, &S.member, 3000, hs, 900) == GZ_CHE_OK && sim_sync(&S) == 0);
+        CHECK(S.member.e->p.own_state.member_balance == 6000);
+        CHECK(offer(1001, 900, &id) == GZ_CHE_WHY_COPY);   /* Kills sg-a5-l5-own */
+        CHECK(offer(1000, 900, &id) == 0);
+    }
+    sim_free(&S);
     /* L2a (CH-2, proposed): balance + pending at channel_sat - host_reserve
      * accepted, one sat more refused */
     start(0, 5100);

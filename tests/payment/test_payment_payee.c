@@ -85,6 +85,23 @@ static void invoice_issue(void)
     /* refused: above what the channel can receive (L2: channel_sat 1,000,000) */
     CHECK(sp_invoice(&S, 1000001000u, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
     CHECK(sp_invoice(&S, 1000000000u, &inv, &why) == GZ_PAY_OK);
+    /* L5 with no copy yet: 10,000 less the balance and every pending payment, the member's own too (it comes back
+     * if it fails; signer-process.md A5). A balance of 1,000 with 3,000 on the way out leaves 6,000 */
+    {
+        gz_che_t *e = S.payee.e[0];
+        gz_che_persist_t keep = e->p;
+        gz_che_upd_t *u = &e->p.upd[e->p.n_upd++];
+        e->env.copy_any = 0;
+        e->p.member_base = 4000;
+        memset(u, 0, sizeof *u);
+        u->kind = GZ_CHE_ADD;
+        u->from = GZ_CH_SIDE_MEMBER;
+        u->amount = 3000;
+        CHECK(sp_invoice(&S, 6001000u, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);   /* Kills sg-a5-l5-payee */
+        CHECK(sp_invoice(&S, 6000000u, &inv, &why) == GZ_PAY_OK);
+        e->p = keep;
+        e->env.copy_any = 1;
+    }
     /* refused: whole satoshis only; none without an amount */
     CHECK(sp_invoice(&S, 1500u, &inv, &why) == GZ_PAY_E_ARG);
     CHECK(sp_invoice(&S, 0, &inv, &why) == GZ_PAY_E_ARG);

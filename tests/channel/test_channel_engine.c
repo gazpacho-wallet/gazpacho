@@ -461,7 +461,7 @@ static void after_crash(sim_node_t *nd)
         uint8_t vn[66];
         memset(vn, 2, sizeof vn);   /* never parsed: the number check comes first */
         var.commit_feerate += 100;
-        CHECK(gz_sg_ch_sign_other(nd->party->sg, nd->party->h, &var, p->other_n, vn, &sg) == GZ_SG_E_NUMBER);
+        CHECK(gz_sg_ch_sign_other(nd->party->sg, nd->party->h, &var, p->other_n, NULL, 0, vn, &sg) == GZ_SG_E_NUMBER);
     }
 }
 
@@ -498,11 +498,14 @@ static void sim_ch_4(void)
             nd = side == 0 ? &S.member : &S.host;
             nd->crash_at = k;
             finished = scenario();
-            if (finished && !nd->crashed) {
+            if (!nd->crashed) {
+                /* The scenario ran past its last action, so no later k crashes either: the end of this side. Cut
+                 * short instead (a call refused, a balance wrong), it is a failure, and going on would never end. */
+                if (!finished) printf("sim_ch_4: side %d: the scenario neither finished nor crashed at action %ld\n", side, k);
+                CHECK(finished);
                 sim_free(&S);
                 break;
             }
-            CHECK(nd->crashed);
             CHECK(sim_restart(&S, nd));
             after_crash(nd);
             after_crash(nd->peer);
@@ -563,7 +566,7 @@ static void cn_1b_engine(void)
         st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
         CHECK(gz_sg_ch_point(S.w.member.sg, S.w.member.h, 1, st.pcp_member) == GZ_SG_OK);
         CHECK(gz_sg_ch_vnonce(S.w.member.sg, S.w.member.h, 1, vn) == GZ_SG_OK);
-        CHECK(gz_sg_ch_sign_other(S.w.host.sg, S.w.host.h, &st, 1, vn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(gz_sg_ch_sign_other(S.w.host.sg, S.w.host.h, &st, 1, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT);
     }
     sim_free(&S);
     free(e);
@@ -905,7 +908,7 @@ static void sim_ch_25(void)
         CHECK(S.member.e->p.other_state.n_htlcs == 1);
         lacking.n_htlcs = 0;
         memset(lacking.htlcs, 0, sizeof lacking.htlcs);
-        CHECK(gz_sg_ch_complete(S.w.host.sg, S.w.host.h, &lacking, 1, cs.psig, sig, txid) == GZ_SG_E_PSIG);
+        CHECK(gz_sg_ch_complete(S.w.host.sg, S.w.host.h, &lacking, 1, NULL, 0, cs.psig, sig, txid) == GZ_SG_E_PSIG);
     }
     CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);   /* the host completes its 1, with the payment */
     CHECK(S.host.e->p.own_n == 1 && S.host.e->p.own_state.n_htlcs == 1);

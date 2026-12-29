@@ -9,7 +9,7 @@ In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once. A mutant of a
 file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep),
-test_signer_chan_sign, test_signer_chan_sign_off35 and test_signer_channel (the channel signer), test_signer_hold and test_signer_round (the
+test_signer_chan_sign, test_signer_chan_sign_off35 and test_signer_channel (the channel signer), test_signer_balance (the member's balance), test_signer_hold and test_signer_round (the
 tree hold, the round operations and the creation checks), test_signer_hold_solo (the solo tree's hold; solo-3),
 test_signer_tower and test_signer_tower_session (the tower keys), test_signer_ax_drop1 and
 test_signer_ax_drop2, test_signer_ax_drop17 and test_signer_round_ax_drop9
@@ -32,8 +32,9 @@ usage: tools/mutate-signer.py SOURCE-DIR WORK-DIR [-j N] [--shard I/N] [--manife
 split by measured time exactly as tools/mutate-node.py does
 (tools/time_shards.py): tools/signer-mutant-weights.json gives each mutant's
 seconds in CI (a mutant it does not list counts as its default_s, "p95": the
-95th percentile of the measured weights, so a new mutant needs no edit of the
-file), and the
+95th percentile of the measured weights; a few new mutants need no edit of the
+file, but the test signer_mutant_shards fails once more than UNMEASURED of the
+list has no measured weight), and the
 mutants are dealt longest first, each to the shard with the least time so
 far; within a shard they run in list order. Every shard computes the same
 split and checks, before running, that the N shards hold each selected mutant
@@ -68,13 +69,19 @@ import time_shards  # noqa: E402
 WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signer-mutant-weights.json")
 CI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "workflows", "ci.yml")
 CI_JOB = "signer-mutants-shard"
-# A shard's worst case in minutes: its weights times SLOW, plus SETUP. Measured 2026-12-25 over the 18 shard jobs
-# of six green merge-queue runs (docs/notes/ci.md, "signer mutants"): a shard's mutants took up to 1.25 times
-# their weights (the medians of those runs) on the slowest runner, and a job's checkout, install and first build
-# took up to 1.9 minutes.
+# A shard's worst case in minutes: its weights times SLOW, plus SETUP. Measured 2026-12-29 over the 18 shard jobs
+# of three merge-queue runs (docs/notes/ci.md, "signer mutants"): the weights are each mutant's slowest time, but
+# most mutants never ran on the slowest runner; had the whole list run there, it would take 1.25 times its
+# weights. A job's checkout, install and first build took up to 2.2 minutes (one package install that stalled for
+# 25 minutes is not counted: no shard count helps against it).
 SLOW = 1.25
-SETUP = 1.9
-ALARM = 0.70    # of the job's timeout-minutes: the test signer_mutant_shards fails above it
+SETUP = 2.3
+# The share of the list that may have no measured weight, and the least default_s such a mutant may be given (the
+# 95th percentile of the times measured 2026-12-29 is 22.7 s). In December 87 of 567 were unmeasured at 14.4 s and
+# took up to 23 s, so the plan said 19.6 minutes a shard and the jobs took 24 to 45.
+UNMEASURED = 0.05
+DEFAULT_FLOOR = 22.0
+ALARM = 0.60    # of the job's timeout-minutes: the test signer_mutant_shards fails above it
 TARGET = 0.50   # of it: the shard count --plan proposes, so that added mutants do not reach ALARM at once
 
 # The files whose mutants rebuild and run the signer's tests: signer/ and the register of automatic families the
@@ -142,6 +149,21 @@ def pick(mutants, k, n, weights, default):
 def worst_minutes(load_s):
     """The fullest shard's worst case in minutes (on the slowest runner seen, with setup)."""
     return max(load_s) / 60 * SLOW + SETUP
+
+
+def stale_weights(names, weights, default):
+    """Why the weights cannot be trusted for this list (empty if they can): too many mutants with no measured
+    weight, or a default too low for them."""
+    out = []
+    missing = [x for x in names if x not in weights]
+    if len(missing) > UNMEASURED * len(names):
+        out.append("%d of %d mutants have no measured weight (at most %.0f %%): measure them from a run of the shards, "
+                   "python3 -I tools/node-mutant-weights.py --signer --run RUN_ID: %s" % (
+                       len(missing), len(names), 100 * UNMEASURED, " ".join(missing)))
+    if default < DEFAULT_FLOOR:
+        out.append("the default of an unmeasured mutant is %ss, under the %ss measured: refresh the weights" % (
+            default, DEFAULT_FLOOR))
+    return out
 
 
 def ci_shards(ci=CI):
@@ -287,11 +309,15 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_ax_drop2")],
                      # fix round 1 of #382: without AX-17 (the host's HTLC second stages) and AX-9 (the distribution)
                      [os.path.join(build, "signer", "test_signer_ax_drop17")],
-                     [os.path.join(build, "signer", "test_signer_round_ax_drop9")]]
+                     [os.path.join(build, "signer", "test_signer_round_ax_drop9")],
+                     # the member's balance (signer-process.md P-5, S1-A A5): SP-14, the cap, the bind, the two engines;
+                     # last, so that only a mutant no other test kills waits for it
+                     [os.path.join(build, "signer", "test_signer_balance")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
                "test_signer_chan_sign_off35", "--target",
-               "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_hold_solo",
+               "test_signer_channel", "--target", "test_signer_balance", "--target", "test_signer_hold", "--target",
+               "test_signer_hold_solo",
                "--target", "test_signer_round", "--target", "test_signer_tower_session", "--target", "test_signer_tower",
                "--target", "test_signer_ax_drop1", "--target", "test_signer_ax_drop2",
                "--target", "test_signer_ax_drop17", "--target", "test_signer_round_ax_drop9"]

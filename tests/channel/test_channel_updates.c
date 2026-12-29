@@ -237,7 +237,7 @@ static void sim_ch_20b(void)
     uint32_t i, found = 0;
     uint64_t n = refuse_signed(&variant, &first_cs, refused_txid, pre2);
     /* the version is valid: the member's signer completes it */
-    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, first_cs.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, NULL, 0, first_cs.psig, sig, txid) == GZ_SG_OK);
     CHECK(memcmp(txid, refused_txid, 32) == 0 && chw_spends(&S.w, &variant, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
     for (i = 0; i < variant.n_htlcs; i++) found += variant.htlcs[i].amount == 20000 && variant.htlcs[i].offered_by_host;
     CHECK(found == 1);
