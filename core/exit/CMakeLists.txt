@@ -140,6 +140,10 @@ target_link_libraries(test_exit_solo_walk PRIVATE gazpacho_exit gazpacho_tree_im
 add_test(NAME exit_solo_walk COMMAND test_exit_solo_walk)
 add_test(NAME hostile_solo_walk COMMAND test_exit_solo_walk hostile)
 set_tests_properties(hostile_solo_walk PROPERTIES LABELS hostile)
+# Leaving before the end date (part 2c; tests/exit/solo_leave.h): the same world with every member's wallet on one
+# chain; its hostile half is HH-39.
+add_test(NAME hostile_solo_leave COMMAND test_exit_solo_walk leave)
+set_tests_properties(hostile_solo_leave PROPERTIES LABELS hostile)
 # The bundle and the locked watcher of a solo tree's factory (solo-4 part 2b): exit_bundle.c's entries loaded into the
 # walk with no key, over the same world with several factories, locks and unlocks; a model of random worlds. Its hostile
 # half alone is the hostile suite's HH-37.

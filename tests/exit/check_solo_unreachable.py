@@ -14,7 +14,7 @@ import re
 import sys
 
 DIRS = ("core", "program", "ports", "wallet", "signer", "sim", "fuzz", "tools")
-CALLS = re.compile(r"\bgz_xe_solo_(?:on|race_cap|fit_cap|preview|confirm|state)\b")
+CALLS = re.compile(r"\bgz_xe_solo_(?:on|race_cap|fit_cap|preview|confirm|state|leaving)\b")
 LOADER = re.compile(r"\bgz_xb_load_solo\b")
 LOADER_FILE = "program/bunset.c"
 TEST_ONLY = re.compile(r"^[ \t]*#[ \t]*ifdef[ \t]+GZP_TEST_BUILD[ \t]*\n(?:(?![ \t]*#).*\n)*?[ \t]*#[ \t]*endif\b", re.M)

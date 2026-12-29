@@ -31,8 +31,9 @@
 typedef struct { int is_tx, used, fresh, failed; gz_outpoint_t op; int known; uint8_t last[32]; uint32_t conf; } watch_t;
 
 /* One factory of the wallet: its tree, the member's plan and payouts, its engine and that engine's watches. The names
- * below are those of factory CI; one chain, one mempool and one journal for them all. */
-#define NCX 3
+ * below are those of factory CI; one chain, one mempool and one journal for them all. With SPLIT they are the members of
+ * one factory instead, each with its own wallet: engine, keys and journal. */
+#define NCX 4
 static struct {
     uint8_t scope[32];
     gz_tree_t tree;
@@ -47,6 +48,7 @@ static struct {
     size_t nw;
 } CX[NCX];
 static int CI;
+static int SPLIT;
 #define SCOPE (CX[CI].scope)
 #define TREE (CX[CI].tree)
 #define PS (CX[CI].ps)
@@ -146,7 +148,7 @@ typedef struct {
     int live;
     uint32_t height;                                    /* 0: in the mempool */
 } tx_t;
-static tx_t T[600];
+static tx_t T[4000];
 static size_t NT;
 static uint32_t TIP, FORK;                              /* FORK: tells one block from another at a height */
 static uint64_t MARKET;                                 /* sat/kvB */
@@ -203,6 +205,8 @@ static int64_t out_at(const uint8_t op[36], uint64_t *value)
     return t->height;
 }
 
+#define COIN_SAT 60000u                                  /* a wallet coin beside an anchor, a child's second input */
+
 /* `raw` parsed: 1, or 0. `par`: the parent it may spend, not on chain yet. */
 static int parse(const uint8_t *raw, size_t len, const tx_t *par, tx_t *t)
 {
@@ -213,8 +217,8 @@ static int parse(const uint8_t *raw, size_t len, const tx_t *par, tx_t *t)
     const uint8_t *op, *sc;
     uint64_t in = 0, sum = 0;
     memset(t, 0, sizeof *t);
-    if (!gz_xe_strip_witness(raw, len, bare, sizeof bare, &bl, &wit) || !gz_tx_parse(bare, bl, &info) || info.n_in != 1
-        || info.n_out > 8 || !gz_tx_input(bare, bl, &info, 0, &op, &sl, &t->seq))
+    if (!gz_xe_strip_witness(raw, len, bare, sizeof bare, &bl, &wit) || !gz_tx_parse(bare, bl, &info) || info.n_in < 1
+        || info.n_in > 2 || info.n_out > 8 || !gz_tx_input(bare, bl, &info, 0, &op, &sl, &t->seq))
         return 0;
     memcpy(t->in, op, 36);
     t->lock = info.locktime;
@@ -226,6 +230,7 @@ static int parse(const uint8_t *raw, size_t len, const tx_t *par, tx_t *t)
     gz_tx_txid(bare, bl, t->txid);
     if (par && memcmp(op, par->txid, 32) == 0) in = par->outv[op[32]];
     else if (out_at(op, &in) < 0) in = sum;
+    if (info.n_in == 2) in += COIN_SAT;
     t->fee = in - sum;
     t->vs = (3 * bl + len + 3) / 4;
     return 1;
@@ -355,6 +360,37 @@ static int MUTE;                                        /* so many of the server
 static unsigned N_BUMP;
 static uint8_t CHILD_SEQ = 0xfd;                        /* another value: another child at the same fee */
 
+/* A step's wallet child: its anchor and a wallet coin in, the change to member `m`. */
+static inline size_t make_step_child(uint32_t m, const uint8_t txid[32], uint32_t vout, uint64_t out, uint32_t lock, uint8_t *tx)
+{
+    size_t n = 0;
+    tx[n++] = 3; memset(tx + n, 0, 3); n += 3;
+    tx[n++] = 0; tx[n++] = 1; tx[n++] = 2;
+    op36(txid, vout, tx + n); n += 36;
+    tx[n++] = 0; memset(tx + n, 0xfd, 1); memset(tx + n + 1, 0xff, 3); n += 4;
+    memset(tx + n, 0xc0, 32); tx[n] = (uint8_t)m; memset(tx + n + 32, 0, 4); n += 36;
+    tx[n++] = 0; memset(tx + n, 0xfd, 1); memset(tx + n + 1, 0xff, 3); n += 4;
+    tx[n++] = 1;
+    for (int i = 0; i < 8; i++) tx[n++] = (uint8_t)(out >> (8 * i));
+    tx[n++] = 34; memcpy(tx + n, SCR[m], 34); n += 34;
+    tx[n++] = 0;                                        /* the anchor's witness is empty */
+    tx[n++] = 1; tx[n++] = 64; memset(tx + n, 0x44, 64); n += 64;
+    for (int i = 0; i < 4; i++) tx[n++] = (uint8_t)(lock >> (8 * i));
+    return n;
+}
+
+static int COINS;                                       /* the wallet has coins for a step's child */
+static uint32_t p_step_estimate(void *c, uint32_t blocks) { (void)c; (void)blocks; return RATE; }
+static int p_step_child(void *c, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t anchor, uint64_t fee,
+                   uint32_t lock, uint8_t *tx, size_t cap, size_t *len, uint64_t *coin)
+{
+    (void)c; (void)scope;
+    if (LOCKED || cap < 512 || fee > anchor + COIN_SAT - 330u) return 0;
+    *coin = COIN_SAT;
+    *len = make_step_child(ME, txid, vout, anchor + COIN_SAT - fee, lock, tx);
+    return 1;
+}
+
 static size_t make_child(uint32_t m, const uint8_t txid[32], uint32_t vout, uint64_t amount, uint64_t fee, uint8_t *tx)
 {
     uint8_t bare[128], h[32];
@@ -446,10 +482,10 @@ static gz_action_t LSLOTS[GZ_XE_MAX_STEP_ACTIONS];
 static uint8_t LBYTES[1u << 20];
 static gz_action_list_t L;
 
-typedef struct { uint32_t type; size_t off, len; uint64_t batch; } rec_t;
+typedef struct { uint32_t type; size_t off, len; uint64_t batch; int who; } rec_t;
 static uint8_t JB[16u << 20];
 static size_t JU, NJ;
-static rec_t J[6000];
+static rec_t J[20000];
 static uint64_t BATCH;
 
 static int DROP;                                        /* broadcasts lost on the way */
@@ -464,15 +500,17 @@ static int FAKE_ON;
 static gz_outpoint_t DEEP_OP[2];                        /* spent deeper than the view follows */
 static int N_DEEP;
 
-typedef struct { uint8_t par[32], child[32]; uint32_t tip, fork; uint64_t child_fee; int own; } push_t;
-static push_t PU[3000];
+typedef struct { uint8_t par[32], child[32]; uint32_t tip, fork; uint64_t child_fee; int own, who, tree; } push_t;
+static push_t PU[6000];
 static size_t NPU;
 static char LOGS[600][320];
 static size_t NLOG;
 static int (*ASK)(const uint8_t *txs, size_t len, size_t parent_len);   /* the locked watcher's hand, asked before each send */
 static int BAD_ASK;                                     /* must stay 0: something was sent that it refuses */
-static int BAD_ORDER, BAD_PATH, BAD_EARLY;              /* must stay 0: a child sent before its save; a path transaction sent;
-                                                         * anything sent below E */
+static int BAD_ORDER, BAD_PATH, BAD_EARLY;              /* must stay 0: a child sent before its save; a path transaction sent
+                                                         * by a wallet that may not, or at or above E, or before its save;
+                                                         * a payout sent below E */
+static unsigned LEAVERS;                                /* bit CI: that wallet's exit was begun before E */
 
 static inline size_t jcount(uint32_t type) { size_t n = 0; for (size_t i = 0; i < NJ; i++) n += J[i].type == type; return n; }
 static inline size_t logs(const char *what) { size_t n = 0; for (size_t i = 0; i < NLOG; i++) n += strstr(LOGS[i], what) != NULL; return n; }
@@ -507,6 +545,20 @@ static int child_saved(const uint8_t txid[32])
     return a && b;
 }
 
+/* 1: `node` is on the path of this wallet's plan, its exit_step and exit_spend are saved, and it may leave. */
+static int step_allowed(const uint8_t txid[32])
+{
+    int on = 0, a = 0, b = 0;
+    for (size_t k = 0; k < PLAN.n_nodes; k++) on |= memcmp(PLAN.node[k].txid, txid, 32) == 0;
+    for (size_t i = 0; i < NJ; i++) {
+        gz_bytes_t s = { JB + J[i].off, J[i].len }, v;
+        if (SPLIT && J[i].who != CI) continue;
+        if (J[i].type == GZ_XE_REC_SPEND && gz_rec_find(s, 4, &v) == 1 && memcmp(v.data, txid, 32) == 0) a = 1;
+        if (J[i].type == GZ_XE_REC_STEP && gz_rec_find(s, 4, &v) == 1 && memcmp(v.data, txid, 32) == 0) b = 1;
+    }
+    return on && a && b && (LEAVERS >> CI & 1u) && TIP < E0;
+}
+
 static struct { uint8_t txid[32]; uint8_t cls; int ok; } RES[64];
 static size_t NRES;
 
@@ -519,7 +571,7 @@ static void run_action(const gz_action_t *a)
             const gz_record_t *r = &a->u.save.records[k];
             if (NJ == sizeof J / sizeof J[0] || JU + r->bytes.len > sizeof JB) abort();
             memcpy(JB + JU, r->bytes.data, r->bytes.len);
-            J[NJ].type = r->type; J[NJ].off = JU; J[NJ].len = r->bytes.len; J[NJ].batch = BATCH;
+            J[NJ].type = r->type; J[NJ].off = JU; J[NJ].len = r->bytes.len; J[NJ].batch = BATCH; J[NJ].who = CI;
             JU += r->bytes.len;
             NJ++;
         }
@@ -536,10 +588,12 @@ static void run_action(const gz_action_t *a)
         if (NPU == sizeof PU / sizeof PU[0] || !parse(p, pl, NULL, &t) || !parse(p + pl, cl, &t, &c)) abort();
         memcpy(u->par, t.txid, 32); memcpy(u->child, c.txid, 32);
         u->tip = TIP; u->fork = FORK; u->own = cl != GZ_XE_CHILD_LEN; u->child_fee = u->own ? c.fee : 0;
-        for (uint32_t k = 0; k < TREE.n_nodes; k++) BAD_PATH |= memcmp(TREE.node[k].txid, t.txid, 32) == 0;
-        BAD_EARLY |= TIP < E0;
+        u->who = CI; u->tree = 0;
+        for (uint32_t k = 0; k < TREE.n_nodes; k++) u->tree |= memcmp(TREE.node[k].txid, t.txid, 32) == 0;
+        if (u->tree) BAD_PATH |= !step_allowed(t.txid);
+        else BAD_EARLY |= TIP < E0;
         BAD_ASK |= ASK && !ASK(p, pl + cl, pl);
-        if (u->own) BAD_ORDER |= !child_saved(c.txid);
+        if (u->own && !u->tree) BAD_ORDER |= !child_saved(c.txid);
         if (DROP || NRES + 2 > 64) break;
         ok = offer(p, pl, p + pl, cl, &cls);
         memcpy(RES[NRES].txid, t.txid, 32); RES[NRES].ok = ok; RES[NRES++].cls = cls;
@@ -727,6 +781,7 @@ static gz_status_t engine_on(int solo)
     memset(&port, 0, sizeof port);
     port.bump = p_bump;
     port.verify = p_verify;
+    if (COINS) { port.child = p_step_child; port.estimate = p_step_estimate; }
     memset(W, 0, sizeof W);
     NW = 0; NRES = 0; DEAD = 0;
     CHECK(gz_xe_init(&X, SCOPE, &port) == GZ_OK);
@@ -739,6 +794,7 @@ static gz_status_t load_all(void)
         gz_record_t r;
         gz_batch_id_t b;
         gz_status_t st;
+        if (SPLIT && J[i].who != CI) continue;
         memset(&b, 0, sizeof b);
         b.incarnation = 1; b.sequence = J[i].batch;
         r.type = J[i].type; r.bytes.data = JB + J[i].off; r.bytes.len = J[i].len;
@@ -781,8 +837,9 @@ static void world(uint32_t m, uint32_t tip)
     memset(T, 0, sizeof T);
     NT = JU = NJ = NPU = NLOG = 0;
     BATCH = 0;
-    AWAY = DROP = LATE = MUM_ON = CUT = FAKE_ON = N_DEEP = LOCKED = LIAR = MUTE = BAD_ORDER = BAD_PATH = BAD_EARLY = BAD_ASK = 0;
+    AWAY = DROP = LATE = MUM_ON = CUT = FAKE_ON = N_DEEP = LOCKED = LIAR = MUTE = COINS = BAD_ORDER = BAD_PATH = BAD_EARLY = BAD_ASK = 0;
     N_BUMP = 0;
+    SPLIT = 0; LEAVERS = 0;
     SETTING.preset = GZ_XSO_NORMAL;
     TIP = tip; FORK = 1; MARKET = 0; RATE = 10000;
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -852,7 +909,7 @@ static inline void journal_add(uint32_t type, const uint8_t *b, size_t n)
 {
     if (NJ == sizeof J / sizeof J[0] || JU + n > sizeof JB) abort();
     memcpy(JB + JU, b, n);
-    J[NJ].type = type; J[NJ].off = JU; J[NJ].len = n; J[NJ].batch = ++BATCH;
+    J[NJ].type = type; J[NJ].off = JU; J[NJ].len = n; J[NJ].batch = ++BATCH; J[NJ].who = CI;
     JU += n; NJ++;
 }
 
