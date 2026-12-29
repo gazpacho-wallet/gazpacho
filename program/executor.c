@@ -1606,7 +1606,10 @@ static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id);
 
 /* ---- the bundle, watch.gzw (design 2 W3; exit_bundle.h) -------------------
  * Each factory's exit_plan and payouts_held records as the journal holds
- * them, by scope, while its exit has not ended; the bundle is written whole
+ * them, by scope and funding outpoint, while its exit has not ended: a lobby
+ * may have several acked attempts, any of which can still be the one funded
+ * (docs/notes/d2-open.md 6.4), so each has its own entry until its channel's
+ * index is retired (its funding is Dead). The bundle is written whole
  * from them, at every unlocked start (exit.md W4: rebuilt from the journal)
  * and in the save of a batch that changes them, before that save is
  * confirmed. The member's exit_plan is saved in its ack's batch (signslot.c,
@@ -1623,6 +1626,8 @@ static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id);
  * penalty or an exit. */
 static struct bun {
     uint8_t scope[32];
+    uint8_t funding[36];         /* txid, output index as the records have it */
+    uint8_t leaf[32];            /* with `held`: the channel's id */
     uint8_t *plan, *held;
     size_t plan_len, held_len;
 } *BUN;
@@ -1636,22 +1641,64 @@ static void bun_free_at(size_t i)
     BUN[i] = BUN[--BUN_N];
 }
 
+/* The channel of a payouts_held record, by the output its channel payout spends. 0: not a held set. */
+static int bun_leaf(gz_bytes_t held, uint8_t leaf[32])
+{
+    static gz_xe_held_t *h;      /* large: made once */
+    if (!h && !(h = malloc(sizeof *h))) abort();
+    if (!gz_xe_held_decode(held.data, held.len, h)) return 0;
+    for (size_t j = 0; j < h->n; j++)
+        if (h->p[j].kind == GZ_PAYOUT_CHANNEL) return memcpy(leaf, h->p[j].spent.txid, 32), 1;
+    return 0;
+}
+
+/* channel_index, state 3: that attempt's channel can never exist, so its entry goes. 1 when one did. */
+static int bun_retired(const gz_record_t *r)
+{
+    gz_bytes_t id, st;
+    int n = 0;
+    if (gz_rec_find(r->bytes, 2, &id) != 1 || id.len != 32 || gz_rec_find(r->bytes, 18, &st) != 1 || st.len != 1 ||
+        st.data[0] != 3)
+        return 0;
+    for (size_t i = BUN_N; i-- > 0;)
+        if (BUN[i].held && memcmp(BUN[i].leaf, id.data, 32) == 0) bun_free_at(i), n = 1;
+    return n;
+}
+
+/* The entry of this scope and funding; for a plan, else the scope's plan that has no payouts yet, which it replaces (a
+ * design-1 or a host's plan never has any). BUN_N: none. */
+static size_t bun_find(const uint8_t scope[32], const uint8_t funding[36], int plan)
+{
+    size_t bare = BUN_N;
+    for (size_t i = 0; i < BUN_N; i++) {
+        if (memcmp(BUN[i].scope, scope, 32) != 0) continue;
+        if (memcmp(BUN[i].funding, funding, 36) == 0) return i;
+        if (plan && !BUN[i].held) bare = i;
+    }
+    return bare;
+}
+
 /* 1 when the record changed what the bundle holds, else 0. */
 static int bun_note(const gz_record_t *r)
 {
-    gz_bytes_t v;
+    gz_bytes_t v, fo = {NULL, 0};
+    uint8_t leaf[32] = {0};
     size_t i;
     uint8_t **dst;
     size_t *dl;
+    if (r->type == 0x0005001cu /* channel_index */) return bun_retired(r);
     if (r->type != GZ_XE_REC_PLAN && r->type != GZ_XE_REC_PAYOUTS_HELD && r->type != GZ_XE_REC_ENDED) return 0;
     if (gz_rec_find(r->bytes, 0, &v) != 1 || v.len != 32) return 0;   /* the engine's to refuse */
-    for (i = 0; i < BUN_N; i++)
-        if (memcmp(BUN[i].scope, v.data, 32) == 0) break;
     if (r->type == GZ_XE_REC_ENDED) {                                  /* the exit is over: out of the bundle */
-        if (i == BUN_N) return 0;
-        bun_free_at(i);
-        return 1;
+        int n = 0;
+        for (i = BUN_N; i-- > 0;)
+            if (memcmp(BUN[i].scope, v.data, 32) == 0) bun_free_at(i), n = 1;
+        return n;
     }
+    /* the funding outpoint: exit_plan field 4, payouts_held field 2 */
+    if (gz_rec_find(r->bytes, r->type == GZ_XE_REC_PLAN ? 4 : 2, &fo) != 1 || fo.len != 36) return 0;
+    if (r->type == GZ_XE_REC_PAYOUTS_HELD && !bun_leaf(r->bytes, leaf)) return 0;
+    i = bun_find(v.data, fo.data, r->type == GZ_XE_REC_PLAN);
     if (i == BUN_N) {
         if (BUN_N == BUN_CAP) {
             BUN_CAP = BUN_CAP ? 2 * BUN_CAP : 16;
@@ -1662,6 +1709,8 @@ static int bun_note(const gz_record_t *r)
         memcpy(BUN[i].scope, v.data, 32);
         BUN_N++;
     }
+    memcpy(BUN[i].funding, fo.data, 36);
+    if (r->type == GZ_XE_REC_PAYOUTS_HELD) memcpy(BUN[i].leaf, leaf, 32);
     dst = r->type == GZ_XE_REC_PLAN ? &BUN[i].plan : &BUN[i].held;
     dl = r->type == GZ_XE_REC_PLAN ? &BUN[i].plan_len : &BUN[i].held_len;
     if (*dst && *dl == r->bytes.len && memcmp(*dst, r->bytes.data, *dl) == 0) return 0;

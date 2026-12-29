@@ -635,6 +635,12 @@ static chp_idx_t *idx_by_id(chp_t *p, const uint8_t id[32])
     return NULL;
 }
 
+int gz_chp_leaf_over(const gz_node_t *c, const uint8_t channel_id[32])
+{
+    const chp_idx_t *x = c->chp_on ? idx_by_id(c->chp, channel_id) : NULL;
+    return x && x->state == 3u;
+}
+
 static chp_idx_t *idx_by_c(chp_t *p, uint32_t epoch, uint32_t ci)
 {
     for (uint32_t i = 0; i < CHP_IDX_MAX; i++)

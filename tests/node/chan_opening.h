@@ -850,14 +850,14 @@ static void op_member_restart(void)
     CHECK(zd_start(N[1].n) == GZ_OK);
 }
 
-/* The funding engine tells the member that this attempt's funding can never exist (C4(d)). */
-static void op_dead(const ct_world_t *w, uint8_t tag)
+/* The funding engine's report on this attempt's funding. */
+static void op_report(const ct_world_t *w, uint8_t kind, uint8_t tag)
 {
     gz_fund_report_t rep;
     gz_action_list_t al;
     size_t mark = h_mark(&N[1]);
     memset(&rep, 0, sizeof rep);
-    rep.kind = GZ_FUND_R_DEAD;
+    rep.kind = kind;
     memcpy(rep.scope, w->scope, 32);
     memset(rep.funding.txid, tag, 32);
     gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
@@ -866,6 +866,9 @@ static void op_dead(const ct_world_t *w, uint8_t tag)
     post(1, mark);
     confirm(1);
 }
+
+/* This attempt's funding can never exist (C4(d)). */
+static void op_dead(const ct_world_t *w, uint8_t tag) { op_report(w, GZ_FUND_R_DEAD, tag); }
 
 /* One factory Live, and a channel of another lobby whose round is not known to be: at the start the payment engine has
  * the first, and never the second. An attempt after a Live one takes nothing from it. */
@@ -973,6 +976,308 @@ static void op_attempts(const ct_world_t *w)
     CHECK(gz_node_error_status(N[0].n) == GZ_OK && gz_node_error_status(N[1].n) == GZ_OK);
 }
 
+/* ---- several completed attempts on one journal (HH-33i; docs/notes/d2-open.md 6.4) -------------------------------- */
+
+/* The restarted node has a signer of its own: the running one's hold and binds are as they were after it. */
+static uint32_t OP_NOW;
+static uint8_t OP_HELD[32];
+static gz_status_t op_replay(int n, size_t upto, chp_chan_t **k)
+{
+    OP_NOW = CT_NOW[n];
+    memcpy(OP_HELD, CT_HELD[n], 32);
+    CT_NOW[n] = 0;
+    memset(CT_HELD[n], 0, 32);
+    return ct_replay(n, upto, k);
+}
+static void op_replay_end(void)
+{
+    ct_replay_end();
+    CT_NOW[1] = OP_NOW;
+    memcpy(CT_HELD[1], OP_HELD, 32);
+}
+
+static xs_att_t *op_att(int n, uint8_t tag)   /* node n's payouts of the attempt funded by `tag` */
+{
+    for (size_t i = 0; i < N[n].n->xs_att_cap; i++) {
+        xs_att_t *a = (xs_att_t *)(void *)((uint8_t *)N[n].n->xs_mem + GZ_NODE_EXIT_PLANS * N[n].n->xs_stride +
+                                           i * N[n].n->xs_att_stride);
+        if (a->used && a->held.funding.txid[0] == tag) return a;
+    }
+    return NULL;
+}
+
+/* The exit engine of node n shows the attempt `tag`: its plan and its payouts, and no other's. */
+static void op_shows(const ct_world_t *w, int n, uint8_t tag, int payouts)
+{
+    const gz_xe_t *x = gz_xs_find(N[n].n, w->scope);
+    CHECK(x && x->have_plan && x->plan.funding.txid[0] == tag && !x->started);
+    CHECK(x && x->have_held == payouts);
+    if (x && x->have_held)
+        CHECK(x->held.funding.txid[0] == tag && gz_xe_payouts_fit(x, &x->plan, &x->held));   /* kills b9b3-plan-any-payouts */
+}
+
+static void op_finals(const ct_world_t *w)   /* the member's own items' final signatures, held */
+{
+    gz_sign_round_t *r = op_round(1);
+    zd_sign(r, w->scripts);
+    for (uint16_t i = 0; i < r->def.n_items; i++)
+        for (uint8_t k = 1; k < r->def.items[i].n_signers; k++)
+            if (r->def.items[i].signers[k] == r->me) r->have_final[i] = 1;
+}
+
+/* The world's rounds are signed by keys of their own: the seat's, while a plan is made; called again, the wallet's. */
+static void op_own_key(const ct_world_t *w, int n)
+{
+    static uint8_t was[33];
+    uint8_t *k = N[n].n->slots[gz_route_slot_by_scope(N[n].n, w->scope)].lobby.m.factory_key;
+    if (memcmp(k, w->pr->participants[w->seat].factory_key, 33) != 0) {
+        memcpy(was, k, 33);
+        memcpy(k, w->pr->participants[w->seat].factory_key, 33);
+    } else {
+        memcpy(k, was, 33);
+    }
+}
+
+/* The ack's batch of this member's round, as its signing engine saves it: payouts_held with what the hook gives, then
+ * exit_plan (sg_join_saves), here a batch of its own, so that a cut between them is seen too. Without `plan`: the
+ * payouts alone, as a version saved them that kept the first attempt's plan. */
+static int op_complete(const ct_world_t *w, int plan)
+{
+    gz_sign_round_t *r = op_round(1);
+    gz_record_t recs[4];
+    gz_action_list_t al;
+    gz_action_t a;
+    size_t mark = h_mark(&N[1]);
+    op_finals(w);
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    r->why = 0;
+    memset(recs, 0, sizeof recs);
+    if (zd_held(N[1].n, r, recs) != 1) return 0;
+    CHECK(zd_held(N[1].n, r, recs) == 1);                          /* asked again: the same place */
+    memset(&a, 0, sizeof a);
+    a.kind = GZ_ACTION_SAVE;
+    a.u.save.records = recs;
+    a.u.save.n_records = 1;
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(gz_action_list_add(&al, &a) == GZ_OK);
+    if (plan) {
+        op_own_key(w, 1);
+        CHECK(gz_xs_plan_at_ack(N[1].n, w->scope, &al) == GZ_OK);
+        op_own_key(w, 1);
+    }
+    h_execute(&N[1], &al);
+    post(1, mark);
+    confirm(1);
+    return 1;
+}
+
+/* A start from the member's first `upto` batches: it starts, with the payouts of each attempt whose batch is whole. */
+static void op_cut(const ct_world_t *w, size_t upto)
+{
+    chp_chan_t *k;
+    uint32_t held = 0, got = 0;
+    uint8_t last = 0, plan = 0;
+    for (size_t b = 0; b < upto; b++)
+        for (size_t i = 0; i < N[1].batches[b].n; i++) {
+            const gz_record_t *r = &N[1].batches[b].recs[i];
+            gz_bytes_t f;
+            if (r->type == GZ_XE_REC_PAYOUTS_HELD && gz_rec_find(r->bytes, 2, &f) == 1) held++, last = f.data[0];
+            if (r->type == GZ_XE_REC_PLAN && gz_rec_find(r->bytes, 4, &f) == 1) plan = f.data[0];
+        }
+    CHECK(op_replay(1, upto, &k) == GZ_OK);                        /* kills b9b3-one-attempt */
+    if (N[SCRATCH].n && gz_node_error_status(N[SCRATCH].n) == GZ_OK) {
+        for (size_t i = 0; i < N[SCRATCH].n->xs_att_cap; i++) {
+            const xs_att_t *a = (const xs_att_t *)(const void *)((uint8_t *)N[SCRATCH].n->xs_mem + GZ_NODE_EXIT_PLANS * N[SCRATCH].n->xs_stride +
+                                                                 i * N[SCRATCH].n->xs_att_stride);
+            got += a->used != 0;
+            for (size_t j = 0; a->used && j < a->held.n; j++)
+                if (a->held.p[j].kind == GZ_PAYOUT_DISTRIBUTION) CHECK(!memcmp(a->held.p[j].spent.txid, a->held.funding.txid, 32));
+        }
+        CHECK(got == held);
+        if (plan) op_shows(w, SCRATCH, plan, 1);
+        (void)last;
+    }
+    op_replay_end();
+}
+
+/* A journal with one more record at its end: how the start ends. */
+static gz_status_t op_load_with(uint32_t type, const uint8_t *b, size_t n)
+{
+    chp_chan_t *k;
+    gz_status_t st;
+    h_batch_t *t = &N[1].batches[N[1].n_batches];
+    gz_record_t rec;
+    h_batch_t keep = *t;
+    *t = N[1].batches[N[1].n_batches - 1];
+    rec.type = type;
+    rec.bytes.data = b;
+    rec.bytes.len = n;
+    t->recs = &rec;
+    t->n = 1;
+    t->id.sequence++;
+    st = op_replay(1, N[1].n_batches + 1, &k);
+    *t = keep;
+    op_replay_end();
+    return st;
+}
+
+static const gz_record_t *op_rec(uint32_t type, uint8_t tag)   /* the first of its funding */
+{
+    for (size_t b = 0; b < N[1].n_batches; b++)
+        for (size_t i = 0; i < N[1].batches[b].n; i++) {
+            const gz_record_t *r = &N[1].batches[b].recs[i];
+            gz_bytes_t f;
+            if (r->type == type && gz_rec_find(r->bytes, type == GZ_XE_REC_PLAN ? 4 : 2, &f) == 1 && f.data[0] == tag) return r;
+        }
+    return NULL;
+}
+
+/* `old`: the wallet of a version that saved the first attempt's plan alone (review C of #439, H-1): the payouts of all,
+ * and it could not start again. */
+static void op_saves(const ct_world_t *w, int old)
+{
+    static const uint8_t tag[GZ_NODE_MAX_CHANNELS + 1] = {0x3d, 0x71, 0x72, 0x73, 0x74};
+    uint32_t left;
+    size_t from;
+    op_world(w);
+    N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = calloc(1, gz_node_exit_size());
+    N[1].cfg.exit_mem_size = N[1].n->cfg.exit_mem_size = gz_node_exit_size();
+    CT_XMEM = calloc(1, gz_node_exit_size());
+    CHECK(gz_xs_init(N[1].n) == GZ_OK && N[1].n->xs_att_cap == XS_ATTEMPTS);
+    from = N[1].n_batches;
+    for (int a = 0; a < 3; a++) {
+        if (a) {
+            op_next(w, tag[a]);
+            CHECK(op_reserve() == 1);
+        }
+        op_start();
+        for (int i = 0; i < 8; i++) w_turn();
+        CHECK(op_complete(w, !(old && a)) == 1);
+        for (int b = 0; b <= a; b++) CHECK(op_att(1, tag[b]) && op_att(1, tag[b])->have_plan == !(old && b));
+        op_shows(w, 1, old ? tag[0] : tag[a], 1);                  /* kills b9b3-first-plan-stays */
+        for (size_t b = from; b <= N[1].n_batches; b++) op_cut(w, b);   /* killed at every write, and started after each */
+        from = N[1].n_batches;
+        op_withheld();                                             /* another's ack never came: the host goes on */
+    }
+    if (old) {   /* started again: the newest attempt's plan is made at the next tip, and saved */
+        chp_chan_t *k;
+        gz_sign_round_t keep = *op_round(1);
+        CHECK(op_replay(1, N[1].n_batches, &k) == GZ_OK);
+        op_shows(w, SCRATCH, tag[0], 1);
+        CHECK(h_said(&N[SCRATCH], 0, "exit-attempt scope="));
+        keep.state = GZ_SIGN_ROUND_COMPLETE;
+        N[SCRATCH].n->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1] = keep;
+        op_own_key(w, SCRATCH);
+        w_tip(SCRATCH, 1001);
+        op_shows(w, SCRATCH, tag[2], 1);                           /* kills b9b3-no-plan-wanted */
+        op_replay_end();
+        goto done;
+    }
+    /* the newest is not the one funded: each attempt's own plan and payouts, whichever goes Live, and after a start */
+    for (int live = 0; live < 3; live++) {
+        chp_chan_t *k;
+        gz_fund_report_t rep;
+        CHECK(op_replay(1, N[1].n_batches, &k) == GZ_OK);
+        memset(&rep, 0, sizeof rep);
+        memset(rep.funding.txid, tag[live], 32);
+        {
+            gz_action_list_t al;
+            size_t mark = h_mark(&N[SCRATCH]);
+            gz_action_list_init(&al, N[SCRATCH].slots, GZ_NODE_LIST_ACTIONS, N[SCRATCH].bytes, GZ_NODE_LIST_BYTES);
+            CHECK(gz_c_exit_live_scope(N[SCRATCH].n, w->scope, &rep.funding, &al) == GZ_OK);
+            h_execute(&N[SCRATCH], &al);
+            post(SCRATCH, mark);
+            confirm(SCRATCH);
+        }
+        op_shows(w, SCRATCH, tag[live], 1);                        /* kills b9b3-attempt-any */
+        op_replay_end();
+    }
+    /* what is damage stays damage */
+    {
+        const gz_record_t *h0 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[0]), *h2 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[2]);
+        const gz_record_t *p2 = op_rec(GZ_XE_REC_PLAN, tag[2]);
+        uint8_t *bad;
+        CHECK(h0 && h2 && p2);
+        if (!h0 || !h2 || !p2) return;
+        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, h0->bytes.data, h0->bytes.len) == GZ_ERR_CORRUPT);   /* doubled: an older one's */
+        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, h2->bytes.data, h2->bytes.len) == GZ_ERR_CORRUPT);   /* the newest's; kills b9b3-attempt-twice */
+        bad = malloc(h2->bytes.len);
+        memcpy(bad, h2->bytes.data, h2->bytes.len);
+        bad[h2->bytes.len / 2] ^= 1;
+        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, bad, h2->bytes.len) == GZ_ERR_CORRUPT);
+        free(bad);
+        /* the plan of an attempt whose saved payouts are of another member's path, or the other way about */
+        {
+            gz_xe_held_t *h = calloc(1, sizeof *h);
+            xs_att_t *a = op_att(1, tag[2]);
+            uint8_t *enc = malloc(sizeof *h);
+            gz_record_t swap;
+            size_t n;
+            CHECK(gz_xe_held_decode(h2->bytes.data, h2->bytes.len, h) && a);
+            h->member ^= 1;
+            n = gz_xe_held_encode(h, enc, sizeof *h);
+            swap = *h2;
+            CHECK(n == h2->bytes.len);
+            memcpy((void *)(uintptr_t)h2->bytes.data, enc, n);     /* its own ack's batch, damaged */
+            {
+                chp_chan_t *k;
+                CHECK(op_replay(1, N[1].n_batches, &k) == GZ_ERR_CORRUPT);   /* kills b9b3-plan-unfit */
+                op_replay_end();
+            }
+            h->member ^= 1;
+            n = gz_xe_held_encode(h, (uint8_t *)(uintptr_t)swap.bytes.data, swap.bytes.len);
+            CHECK(n == swap.bytes.len);
+            free(enc);
+            free(h);
+        }
+    }
+    /* every place taken: the next one's payouts have none, so it is not acked, and nothing kept is forgotten; once the
+     * first attempt is Dead its place is the next's, here and after a start */
+    op_next(w, tag[3]);
+    CHECK(op_reserve() == 1);
+    op_start();
+    for (int i = 0; i < 8; i++) w_turn();
+    CHECK(op_complete(w, 1) == 1);
+    op_withheld();
+    op_next(w, tag[4]);
+    op_finals(w);
+    {
+        gz_record_t recs[4];
+        CHECK(zd_held(N[1].n, op_round(1), recs) == 0);            /* kills b9b3-attempt-forgotten */
+        for (int b = 0; b < 4; b++) CHECK(op_att(1, tag[b]) != NULL);
+        op_dead(w, tag[0]);
+        op_shows(w, 1, tag[3], 1);
+        CHECK(op_reserve() == 1);
+        op_start();
+        for (int i = 0; i < 8; i++) w_turn();
+        CHECK(op_complete(w, 1) == 1);
+    }
+    CHECK(!op_att(1, tag[0]) && op_att(1, tag[1]) && op_att(1, tag[4]));
+    {
+        chp_chan_t *k;
+        /* the engine's rounds are the test's own, so its journal cannot know the one it says is Dead */
+        for (size_t b = 0; b < N[1].n_batches; b++)
+            if (N[1].batches[b].n == 1 && N[1].batches[b].recs[0].type == GZ_SIGN_REC_ROUND_ENDED) {
+                free((void *)(uintptr_t)N[1].batches[b].recs[0].bytes.data);
+                N[1].batches[b].n = 0;
+            }
+        CHECK(op_replay(1, N[1].n_batches, &k) == GZ_OK);          /* kills b9b3-dead-attempt-kept */
+        CHECK(!op_att(SCRATCH, tag[0]) && op_att(SCRATCH, tag[1]) && op_att(SCRATCH, tag[4]));
+        op_replay_end();
+    }
+done:
+    left = op_places(1);
+    CHECK(left > 0 && gz_node_error_status(N[1].n) == GZ_OK);
+    free(CT_XMEM);
+    CT_XMEM = NULL;
+    free(N[1].cfg.exit_mem);
+    N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = N[1].n->xs_mem = NULL;
+    N[1].n->xs_cap = N[1].n->xs_att_cap = 0;
+    memset(N[1].n->xs_used, 0, sizeof N[1].n->xs_used);
+}
+
+static void op_body_saves(const ct_world_t *w) { op_saves(w, 0); }
+static void op_body_saves_old(const ct_world_t *w) { op_saves(w, 1); }
 static void op_body_attempts(const ct_world_t *w) { op_attempts(w); }
 static void op_body_failed(const ct_world_t *w) { op_failed_restarts(w); }
 static void op_body_member(const ct_world_t *w) { op_member_hostile(w); }
@@ -1021,6 +1326,10 @@ static void test_chan_opening(void)
     zd_gate_at(1);
     CT_BODY = op_body_attempts;
     zd_gate_at(2);
+    CT_BODY = op_body_saves;
+    zd_gate_at(2);
+    CT_BODY = op_body_saves_old;
+    zd_gate_at(1);
     CT_BODY = op_body_member;
     zd_gate_at(2);
     CT_BODY = op_body_host;

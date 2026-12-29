@@ -24,6 +24,7 @@ Each lobby has four members and a minimum of three.
 In both, no honest member's hold is refused and none says an opening failed in
 the attempt that ends, the host broadcasts nothing (its recovery plan for
 design 2 is not built: program_d2_open_regtest, 3) and the coin is unspent.
+Then every wallet is stopped and started again, twice, on what it saved.
 Every process is checked for no node-error, repair or fatal line.
 """
 import os
@@ -138,6 +139,22 @@ def attempt(exe, work, rt, which):
             c = {f.get(2): f.get(16) for _, f in idx}
             check(len(last) == 2 and set(last.values()) == {b"\x02"}, "%s: %s keeps both channels on record" % (name, n))
             check(len(c) == 2, "%s: %s: two leaves" % (name, n))
+        # every wallet starts again from what it saved, twice: a member that completed both attempts holds two
+        # payouts_held of one lobby, each its own funding's (d2-open.md 6.4)
+        done = {n: [f.get(2) for _, f in O.records(D.batches(w, n), D.REC_PAYOUTS_HELD)] for n in HONEST}
+        check(all(len(d) == len(set(d)) == (2 if which == "withheld" else 1) for d in done.values()),
+              "%s: each completed attempt's payouts are on record once, by its own funding" % name)
+        for again in ("first", "second"):
+            ps = {"host": w.host(*TICK)}
+            for n in ms:
+                ps[n] = member(w, n)
+            for n, p in ps.items():
+                check(started(p), "%s: %s starts again, the %s time" % (name, n, again))
+            for n in HONEST:
+                check(ps[n].wait_for(r"chan-resumed channel=", timeout=30) is not None and
+                      len(lines(ps[n], r"exit-attempt scope=%s " % t.tag)) == len(done[n]),
+                      "%s: %s has its channels and each attempt's payouts back" % (name, n))
+            w.stop()
         w.clean(name)
     finally:
         w.stop()

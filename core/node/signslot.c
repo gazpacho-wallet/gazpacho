@@ -530,6 +530,7 @@ static size_t sg_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, si
                         (void *)(uintptr_t)c->cfg.secp, &d->xh) != GZ_XE_HELD_OK)        /* RULE-NODE:D2_HELD_CHECKED */
         return 0;
     if ((len = gz_xe_held_encode(&d->xh, d->xh_rec, sizeof d->xh_rec)) == 0) return 0;
+    if (!gz_xs_hold_attempt(c, &d->xh)) return 0;                                       /* RULE-NODE:ATTEMPT_HELD */
     recs[0].type = GZ_XE_REC_PAYOUTS_HELD;
     recs[0].bytes.data = d->xh_rec;
     recs[0].bytes.len = len;

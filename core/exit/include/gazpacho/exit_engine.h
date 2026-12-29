@@ -707,7 +707,9 @@ int gz_xe_has_ended(const gz_xe_t *x, uint8_t *how);
  * spends, the member's own output (index, amount) and its anchor-only child;
  * and the member's leaf transaction, fully signed (the only spend of the leaf
  * kickoff's output into it). One per acked design-2 attempt, never replaced;
- * saved in the round-outcome batch before round_ack (piece G2). Fields (TLV,
+ * saved in the round-outcome batch before round_ack (piece G2). An
+ * engine holds the set of its plan's attempt; an embedding that follows a lobby with several acked attempts keeps
+ * each one's set, and gives the engine the one its plan needs (gz_xe_use_payouts). Fields (TLV,
  * big-endian): 0 scope (32); 2 funding outpoint (36: txid, index u32); 4 E
  * (u32); 6 member position (u32); 8 the payouts, one after another, each:
  * kind (u8, GZ_PAYOUT_*), spent outpoint (36), txid (32), own output index
@@ -837,6 +839,13 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * exit_started), or GZ_XE_REFUSED_PAYOUTS (a host plan, payouts already held,
  * or not exactly the payouts of the held member plan's path). */
 gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_t *out, int *refused);
+/* The set of the attempt whose plan is held or is about to be, read back from its own payouts_held or saved with its
+ * ack already: taken in place of the one held, which was another attempt's; NULL: none. Nothing is saved. 1, or 0 with
+ * nothing changed: of another scope, or the exit started or ended (its own set stays). gz_xe_set_plan and gz_xe_begin
+ * then judge a plan against it, as the load does. */
+int gz_xe_use_payouts(gz_xe_t *x, const gz_xe_held_t *h);
+/* 1 when the set is exactly the payouts of member plan `p`'s path: the same factory, funding, E, member and leaf. */
+int gz_xe_payouts_fit(const gz_xe_t *x, const gz_xe_plan_t *p, const gz_xe_held_t *h);
 /* What the channel owes the member now (b; memory, set by the channel side
  * at every change, and again after every start). W2's gain on the channel
  * output is measured from it; never told since gz_xe_init, the gain is 0 and

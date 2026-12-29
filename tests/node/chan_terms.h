@@ -653,6 +653,7 @@ static void ct_offer(const ct_world_t *w, const gz_ct_t *e)
 /* ---- saved and restored ---------------------------------------------------------------------------------------- */
 
 /* Node 6 as node n on the first `upto` batches of its journal; *chan its channel, or NULL when none was saved. */
+static void *CT_XMEM;   /* the restarted node's exit memory; NULL: none, as chan_opening.h's other cases */
 static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
 {
     gz_status_t st;
@@ -678,6 +679,11 @@ static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
         }
     }
     LG_AT[SCRATCH] = 0;
+    if (CT_XMEM) {
+        memset(CT_XMEM, 0, gz_node_exit_size());
+        N[SCRATCH].cfg.exit_mem = CT_XMEM;
+        N[SCRATCH].cfg.exit_mem_size = gz_node_exit_size();
+    }
     N[SCRATCH].incarnation = N[n].incarnation + 1;
     h_new_node(&N[SCRATCH]);
     N[SCRATCH].n->cfg.tree_crypto = N[n].n->cfg.tree_crypto;

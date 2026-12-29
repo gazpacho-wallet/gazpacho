@@ -1199,6 +1199,8 @@ struct gz_node {
     size_t xs_stride;
     uint8_t xs_used[GZ_NODE_EXIT_PLANS];
     size_t xs_cap;                     /* the plans the exit memory holds, at most GZ_NODE_EXIT_PLANS */
+    size_t xs_att_stride, xs_att_cap;  /* the member's acked attempts (xs_att_t), after the plans; their number */
+    uint32_t xs_att_seq;
     uint64_t xs_failed;                /* hand-offs at Live that gave no plan (each also a log line) */
     struct { int used; uint64_t why; uint8_t scope[32]; } xs_pend[GZ_NODE_EXIT_PLANS];   /* Live without a plan yet: retried */
     uint8_t xs_ended[GZ_NODE_EXIT_PLANS][32];   /* exits that ended, their places given back (a ring) */
@@ -1390,6 +1392,18 @@ typedef struct {
     int unheld_said;                /* host_recovery_unheld logged this incarnation */
 } xs_host_t;
 
+/* Member, design 2: one acked attempt of a lobby (docs/notes/d2-open.md 6.4): its payouts_held and its exit plan, by
+ * its own funding outpoint. Several attempts of one lobby may be acked before one is funded, and any of them can still
+ * be the one that is: each is kept until its own funding is Dead (its channel's index retired) or the lobby's exit has
+ * ended. At most one a channel place. In the exit memory where a host keeps its own part. */
+#define XS_ATTEMPTS GZ_NODE_MAX_CHANNELS
+typedef struct {
+    int used, have_plan;
+    uint32_t seq;                   /* the order they were acked in */
+    gz_xe_held_t held;              /* its scope and funding name the attempt */
+    gz_xe_plan_t plan;
+} xs_att_t;
+
 /* The host's part of the exit memory, after the table (exitslot.c): work space and each entry's host part. The
  * plan being made is the node's xs_plan, as a member's. */
 struct xs_hmem {
@@ -1461,6 +1475,11 @@ gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32],
  * journaled and in the bundle before round_ack; rev207b M-1); one it cannot
  * make now is wanted (gz_xs_want_plan) and tried at the next tips. */
 gz_status_t gz_xs_plan_at_ack(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out);
+/* Member, design 2: the payouts of the attempt being acked, kept beside those of the lobby's other acked attempts.
+ * 0: no place for them, so no ack. The caller journals them in the ack's batch. */
+int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h);
+/* 1 when the channel on this leaf transaction can never exist: its index is retired (chanpart.c). */
+int gz_chp_leaf_over(const gz_node_t *c, const uint8_t channel_id[32]);
 /* The exit commands (0x07xx: leave-alone, a member's; recover, a host's) in c->xs_cmd, as gz_c_slot_inline runs
  * them. */
 gz_status_t gz_xs_command_inline(gz_node_t *c, int eng, gz_action_list_t *out);

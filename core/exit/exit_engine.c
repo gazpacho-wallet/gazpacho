@@ -4010,6 +4010,20 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
     return save(out, &r, 1);
 }
 
+int gz_xe_use_payouts(gz_xe_t *x, const gz_xe_held_t *h)
+{
+    if (!x || x->started || x->ended || (h && memcmp(h->scope, x->scope, 32) != 0)) return 0;
+    memset(x->pst, 0, sizeof x->pst);                            /* another set: nothing of the last one's bids */
+    x->have_held = h != NULL;
+    if (h) memcpy(&x->held, h, sizeof x->held);
+    return 1;
+}
+
+int gz_xe_payouts_fit(const gz_xe_t *x, const gz_xe_plan_t *p, const gz_xe_held_t *h)
+{
+    return x && p && h && held_fits_plan(x, p, h);
+}
+
 void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat)
 {
     if (!x) return;

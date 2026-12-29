@@ -57,6 +57,7 @@ check = slice1.check
 REC_SEAT, REC_READY_SENT, REC_PAYOUT_INDEX = 0x00010006, 0x00010010, 0x0001001e
 REC_EXPOSURE, REC_ROUND_SIGNED, REC_ROUND_COMPLETED = 0x00020006, 0x00020008, 0x0002000a
 REC_CHAN_INDEX = 0x0005001c
+REC_PAYOUTS_HELD = 0x0007001a   # one per completed attempt, field 2 its funding outpoint
 TERM_TREE_DESIGN = 40
 # Members with known test words (keys_ref.ART: 32 zero bytes of entropy; keys_ref.VOTE: 32 bytes of 0xff)
 WORDS = {"m1": ("00" * 32, KR.ART), "m2": ("ff" * 32, KR.VOTE), "m3": (None, None)}

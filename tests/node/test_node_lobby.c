@@ -6236,6 +6236,24 @@ static const chp_idx_t *zd_reserved(const gz_node_t *c, const uint8_t scope[32])
     return f;
 }
 
+/* Every item's final signature: its signers' MuSig2 signature, under exactly the key it spends. */
+static void zd_sign(gz_sign_round_t *r, const uint8_t (*scripts)[34])
+{
+    uint8_t out[32], txid[32], sh[32];
+    size_t len;
+    for (uint16_t i = 0; i < r->def.n_items; i++) {
+        const gz_sign_item_t *it = &r->def.items[i];
+        uint32_t idx[GZ_SIGN_MAX_SIGNERS];
+        const uint8_t *msg = i < ZD_T.n_nodes ? ZD_T.node[i].sighash : sh;
+        for (uint8_t k = 0; k < it->n_signers; k++) idx[k] = it->signers[k];
+        if (i >= ZD_T.n_nodes)
+            CHECK(gz_payout_tx(&ZD_PS, &ZD_PS.p[i - ZD_T.n_nodes], scripts, ZD_BUF, sizeof ZD_BUF, &len, txid, sh) ==
+                  GZ_PAYOUT_OK);
+        CHECK(d2s_sign(TCTX, idx, it->n_signers, it->has_merkle_root ? it->merkle_root : NULL, msg, r->final_sig[i], out));
+        CHECK(memcmp(out, it->spent_script + 2, 32) == 0);
+    }
+}
+
 /* The node's hooks on the held round r: held (payouts_held), reserve (R3). */
 static size_t zd_held(gz_node_t *c, const gz_sign_round_t *r, gz_record_t *recs)
 {
@@ -6317,7 +6335,7 @@ static void zd_gate_at(uint32_t seat)
     gz_rmsg_propose_in_t in;
     gz_tree_participant_t parts[4];
     gz_record_t recs[4];
-    uint8_t scripts[3][34], id[32], check[32], rnd[32], sig[64], out[32], txid[32], sh[32];
+    uint8_t scripts[3][34], id[32], check[32], rnd[32], sig[64], txid[32], sh[32];
     gz_outpoint_t fo;
     size_t len = 0, na = 0;
     int kick = -1, leaf;
@@ -6420,18 +6438,7 @@ static void zd_gate_at(uint32_t seat)
         CHECK(gz_rmsg_wr_ok(&w));
         r->proposal_len = (uint32_t)(n + k + w.n);
     }
-    /* every item's final signature: its signers' MuSig2 signature, under exactly the key it spends */
-    for (uint16_t i = 0; i < r->def.n_items; i++) {
-        const gz_sign_item_t *it = &r->def.items[i];
-        uint32_t idx[GZ_SIGN_MAX_SIGNERS];
-        const uint8_t *msg = i < ZD_T.n_nodes ? ZD_T.node[i].sighash : sh;
-        for (uint8_t k = 0; k < it->n_signers; k++) idx[k] = it->signers[k];
-        if (i >= ZD_T.n_nodes)
-            CHECK(gz_payout_tx(&ZD_PS, &ZD_PS.p[i - ZD_T.n_nodes], (const uint8_t(*)[34])scripts, ZD_BUF, sizeof ZD_BUF, &len, txid, sh) ==
-                  GZ_PAYOUT_OK);
-        CHECK(d2s_sign(TCTX, idx, it->n_signers, it->has_merkle_root ? it->merkle_root : NULL, msg, r->final_sig[i], out));
-        CHECK(memcmp(out, it->spent_script + 2, 32) == 0);
-    }
+    zd_sign(r, (const uint8_t(*)[34])scripts);
     /* the member's own items' finals, held */
     for (uint16_t i = 0; i < r->def.n_items; i++)
         for (uint8_t k = 1; k < r->def.items[i].n_signers; k++)
