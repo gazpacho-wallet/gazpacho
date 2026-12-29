@@ -16,12 +16,8 @@ pay-i2-holds	core/payment/pay_state.c	            h->go_on_chain_by = gz_pay_cla
 ch-i2-floor	core/channel/chan_engine.c	(uint64_t)e->env.tip + accept_delta(e);	(uint64_t)e->env.tip + e->cfg.min_expiry_delta;
 ch-i2-init	core/channel/chan_engine.c	 || cfg->accept_delta > cfg->min_expiry_delta))	))
 ch-i2-fallback	core/channel/chan_engine.c	    return e->cfg.accept_delta ? e->cfg.accept_delta : e->cfg.min_expiry_delta;	    return e->cfg.accept_delta;
-node-i2-standin	core/node/chanpart.c	        cfg->accept_delta = gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH);   /* L8a (I-2) */	        cfg->accept_delta = 0;   /* L8a (I-2) */
-# equivalent node-i2-standin: since fix round 1 the stand-in floor L8a (window + M_host + A = 88 at depth 8) equals the
-# stand-in L8b (88), signet's M being M_host + A, so with no floor set (L8b in its place) the member asks the same.
-# Under round 0's floor (74) it was not equivalent: program_slice2's payment 12 (at the host's least expiry, 82 then)
-# killed it (reviews of #361, M-2 and L-1), and that step stays in the program test. It becomes killable once SL2-B9
-# gives the member its real M; the floor's own effect is killed in the engine by ch-i2-floor and ch-i2-fallback
+node-i2-standin	core/node/chanpart.c	        cfg->accept_delta = k->ct.accept_delta;           /* L8a (I-2) */	        cfg->accept_delta = 0;   /* L8a (I-2) */
+# node-i2-standin: killed since B9c, the member's channel holding its factory's own floor (test_node_lobby, ct_open_both)
 node-i2-il-held	core/node/chanpart.c	it->deadline = gz_pay_claim_date(r->cltv, c->tip, pc->n, pc->A, pc->B, pc->M, NULL);   /* I-2 */	it->deadline = gz_pay_go_on_chain_by(r->cltv, pc->n, pc->A, pc->B, pc->M);   /* I-2 */
 node-i2-il-rec	core/node/chanpart.c	it->deadline = gz_pay_claim_date(r.cltv, c->tip, pc->n, pc->A, pc->B, pc->M, NULL);   /* I-2 */	it->deadline = gz_pay_go_on_chain_by(r.cltv, pc->n, pc->A, pc->B, pc->M);   /* I-2 */
 # untested node-i2-il-held: the held engine's saved-record path (RULE-IL:HELD_ENGINE_HOLDS) at the stand-in constants
