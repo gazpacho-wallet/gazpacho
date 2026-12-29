@@ -12,7 +12,7 @@ set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
                      ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
                      ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_rules.c
-                     ${GZ_EXIT_DIR}/exit_hostrec.c)
+                     ${GZ_EXIT_DIR}/exit_hostrec.c ${GZ_EXIT_DIR}/exit_tdl.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -139,6 +139,13 @@ add_executable(test_exit_hostrec $<TARGET_OBJECTS:test_exit_hostrec_obj>)
 target_link_libraries(test_exit_hostrec PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import)
 add_test(NAME exit_hostrec COMMAND test_exit_hostrec)
 add_test(NAME hostile_host_recovery COMMAND test_exit_hostrec hostile)
+# T_dl from the counted tip and the clock (exit_tdl.c): lying, lagging and silent servers, wrong clocks, restarts.
+add_library(test_exit_tdl_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_tdl.c)
+target_link_libraries(test_exit_tdl_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_tdl_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_tdl $<TARGET_OBJECTS:test_exit_tdl_obj>)
+target_link_libraries(test_exit_tdl PRIVATE gazpacho_exit)
+add_test(NAME exit_tdl COMMAND test_exit_tdl)
 set_tests_properties(hostile_host_recovery PROPERTIES LABELS hostile)
 # MT-86: no program calls it (part 2 removes this check with the marker)
 if(GZ_PYTHON3)
@@ -245,6 +252,7 @@ solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
 hostrec_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostrec_obj>,;>
+tdl_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_tdl_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing>;$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the

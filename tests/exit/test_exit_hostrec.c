@@ -727,7 +727,7 @@ static void test_record(void)
 
 /* ---- random worlds ------------------------------------------------------------------------------ */
 
-static struct { uint64_t worlds, blocks, sends, restarts_seen, local, remote, old, payout, closed, unknown, late, wrong, voids; } SUM;
+static struct { uint64_t worlds, blocks, sends, restarts_seen, local, remote, old, payout, closed, unknown, late, wrong, voids, clean, beside; } SUM;
 
 /* What a source says when it lies: any mix of false spends, hidden spends and garbage. */
 static void lie(void)
@@ -785,6 +785,8 @@ static void world(int kept)
     luck_t l;
     ledger_t g;
     int closed_world = pct(5), dates = kept ? (int)rnd(3) : 1000000;   /* rounds in which T_dl is wrong */
+    int clean = kept;                                      /* inside the allowances, T_dl never wrong, no lie */
+    uint64_t wrong0 = SUM.wrong;
     chain_new(wd - 1200u + (kept ? rnd(900) : rnd(1250)));
     host_new(wd);
     H.estimate = pct(30) ? rnd(3000) : 100;
@@ -823,7 +825,7 @@ static void world(int kept)
                 trouble--;
                 if (what == 0) { off = kept ? 0 : rnd(30); continue; }
                 read_view(what == 1 ? 1u + rnd(6) : 0, what != 2);
-                if (what == 3) lie();
+                if (what == 3) { lie(); clean = 0; }
                 if (what == 3 && pct(30)) H.view.tip += rnd(3000);          /* a source's tip moves no date */
                 if (what == 3 && pct(30)) H.view.tip -= rnd(3000);
                 wrong_dates(&dates);
@@ -851,8 +853,11 @@ static void world(int kept)
         CHECK(gz_xhr_where(&H.x, &H.view, m, &w));
         CHECK(w.final);
         SUM.voids += H.voids[m];
-        /* the records agree with the chain in the end: a loss where the payout took the output, and nowhere else */
-        CHECK_EQ(H.lost[m], w.place == GZ_XHR_AT_PAYOUT || (w.place == GZ_XHR_AT_UNKNOWN && H.lost[m]));
+        /* the records agree with the chain in the end: a loss where the payout took the output, and nowhere else but
+         * beside a spend the host does not know, where one recorded by a wrong height may still stand (counted) */
+        if (w.place == GZ_XHR_AT_UNKNOWN) { SUM.unknown++; SUM.beside += H.lost[m] != 0; }
+        else CHECK_EQ(H.lost[m], w.place == GZ_XHR_AT_PAYOUT);
+        if (clean && SUM.wrong == wrong0) { SUM.clean++; CHECK_EQ(H.losses[m], 0); }   /* and none was ever recorded */
         CHECK(!e || e->kind != K_HOSTC || latest);         /* never a revoked one of the host's */
         if (latest) {
             /* the latest state: the member has its balance, the host the rest less fees, by hand and by the engine */
@@ -898,12 +903,14 @@ static void worlds(uint32_t n)
         if (check_failures != before) { printf("  in world %u\n", i); if (check_failures > 40) break; }
     }
     printf("worlds %llu blocks %llu sends %llu; channels: host commitment %llu, member's latest %llu, old state %llu, "
-           "payout %llu (never started %llu), closed %llu; wrong T_dl %llu, losses withdrawn %llu\n", (unsigned long long)SUM.worlds, (unsigned long long)SUM.blocks,
+           "payout %llu (never started %llu), closed %llu, unknown %llu (a loss beside it %llu); wrong T_dl %llu, losses withdrawn %llu, channels in clean "
+           "worlds %llu\n", (unsigned long long)SUM.worlds, (unsigned long long)SUM.blocks,
            (unsigned long long)SUM.sends, (unsigned long long)SUM.local, (unsigned long long)SUM.remote,
            (unsigned long long)SUM.old, (unsigned long long)SUM.payout, (unsigned long long)SUM.late,
-           (unsigned long long)SUM.closed, (unsigned long long)SUM.wrong, (unsigned long long)SUM.voids);
+           (unsigned long long)SUM.closed, (unsigned long long)SUM.unknown, (unsigned long long)SUM.beside,
+           (unsigned long long)SUM.wrong, (unsigned long long)SUM.voids, (unsigned long long)SUM.clean);
     if (n >= 100) CHECK(SUM.local && SUM.remote && SUM.old && SUM.payout && SUM.closed);   /* each end was reached */
-    if (n >= 100) CHECK(SUM.wrong && SUM.voids);
+    if (n >= 100) CHECK(SUM.wrong && SUM.voids && SUM.clean && SUM.unknown && SUM.beside);
 }
 
 int main(int argc, char **argv)

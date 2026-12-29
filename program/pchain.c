@@ -595,6 +595,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             ev->u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev->u.chain.height = w.height;
             memcpy(ev->u.chain.block_hash, w.block_hash, 32);
+            ev->u.chain.block_time = w.block_time;
             return 1;
         case GZ_CHAINW_TX_CONFIRMED:
             gzp_log("chain-tx-confirmed txid=%s conf=%u height=%u%s", hex, w.confirmations, w.height,

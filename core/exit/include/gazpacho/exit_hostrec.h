@@ -136,9 +136,13 @@ typedef struct {
     uint8_t synced;                  /* the source says it is at the tip: only then is a loss, or a depth, decided. A
                                       * date waits for no source (exit.md 4.6: silent servers never make it late) */
     uint32_t tip;                    /* the counted tip, T_view: for depth alone, never for a date */
-    /* T_dl (exit.md 4.6): the height every date is judged by. The caller's to give, from the counted tip and the
-     * clock, never one server's word; for GRACE_S after a start, T_view alone. 0: not known. Then no notice, no start
-     * and no loss is decided, and an alert says so for every member not yet started; what has started goes on. */
+    /* T_dl (exit.md 4.6): the height every date is judged by. 0: not known. Then no notice, no start and no loss is
+     * decided, and an alert says so for every member not yet started; what has started goes on.
+     * THE CALLER'S CONTRACT (exit_tdl.h; HOST-RECOVERY.md 4.1): gz_tdl_now's answer, held by gz_tdl_cap at the earliest
+     * last start of a member not started. The engine repairs one wrong height (D-hostrec-13), not these: one too low at
+     * the notice, or two too low running, make the true lead shorter than 144; one too high in every second round holds
+     * the start back. So the caller saves the highest counted tip and never goes back below it over a restart, gives 0
+     * until its view has reached it again (or the clock may speak), and follows no tip that comes and goes. */
     uint32_t t_dl;
     uint32_t funding_height;         /* 0: not confirmed */
     uint64_t estimate;               /* sat per 1,000 vbytes; 0: unknown */

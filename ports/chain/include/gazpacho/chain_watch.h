@@ -53,7 +53,7 @@ extern "C" {
 /* ---- events ------------------------------------------------------------- */
 
 typedef enum gz_chainw_kind {
-  /* The best block changed. `height`, `block_hash`. The first event about
+  /* The best block changed. `height`, `block_hash`, `block_time`. The first event about
    * the chain in a generation is the tip. A broadcast outcome or a SOURCES
    * event can come before it: a broadcast waits for nothing, and servers can
    * be down from the start. */
@@ -229,6 +229,7 @@ typedef struct gz_chainw_event {
   uint32_t confirmations;
   uint32_t height;
   uint8_t block_hash[GZ_HASH_LEN];
+  uint32_t block_time; /* TIP: the time in that block's header, whose hash and proof of work were checked */
   uint32_t disconnected;
   bool buried;
   bool reorg;

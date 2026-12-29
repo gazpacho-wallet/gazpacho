@@ -57,7 +57,7 @@ For member m, with n_host missing transactions (its tree steps and the commitmen
 4. The commitment, once its last tree transaction is confirmed, checked against the journal at every send (section 4).
 5. The same bytes again at every block until the commitment is 144 deep.
 
-**The last start holds only for a host whose notice is 144 blocks old by then.** One that is first awake after E − 172 (depth 2) cannot start at all, since the lead is never shortened, and loses the capacity less b of every member still in, though the last start itself has not passed (D-hostrec-3).
+**The last start holds only for a host whose notice is 144 blocks old by then.** One that is first awake after E − 172 (depth 2) cannot start at all, since the lead is never shortened in T_dl, and loses the capacity less b of every member still in, though the last start itself has not passed (D-hostrec-3).
 
 **If the host is late, it loses the penalty only:** at `host_force_by(m)` without a start it records `end_loss` (capacity less b) and starts nothing for m (H6). The record is withdrawn if it proves false (D-hostrec-12). A recovery started in time and still unconfirmed at E goes on: from E it races m's payout for the same penalty, and m gets at least b either way.
 
@@ -73,7 +73,7 @@ For member m, with n_host missing transactions (its tree steps and the commitmen
 | A reorganisation | Heights are read again at every tip; an unconfirmed step is sent again; nothing is settled below 144 blocks |
 | A dropped or replaced broadcast | The same bytes at every block |
 | A source that is late or lies about the tip | It moves no date: those follow T_dl. It never causes a wrong spend, and a "confirmed" step is still sent again. A lie about a spend can cost blocks, and one that holds past the last start costs the penalty. A host should ask its own node |
-| T_dl itself was wrong for a while | Too high before the last start: the notice, or the start, comes early. Too high past the last start: a loss is recorded, and withdrawn when T_dl comes back; the notice is then given with its whole lead. Below the notice's height: D-hostrec-13. No case leaves the notice out |
+| T_dl itself was wrong for a while | Too high before the last start: the notice, or the start, comes early. Too high past the last start: a loss is recorded, and withdrawn when T_dl comes back; the notice is then given with its whole lead. Below the notice's height: D-hostrec-13. No case leaves the notice out. **What the engine cannot repair by itself**, three cases: it is low at the notice; it is low twice running, at two heights; it is too high in every second block. The first two shorten the true lead, the third holds the start back. The caller's contract (section 4.1) lets none of them reach the engine |
 | Fees above the prepaid rate | The anchor-only child (no signature): 257 sat for a 167 vB step and its 65 vB child. Above it, a child from the host's wallet: part 5. The engine reports the shortfall. A pre-signed fee is never refused by the fee cap (FC-0) |
 | The host's own revoked commitment | Never sent. The journal is read again before every send: the commitment must be the latest completed, above every number whose secret left, the channel stopped and not behind, and H22's answer yes |
 | A member publishes its latest state | R7: the host's main part is in `to_remote`, out of reach of E, and part 1 ends there. **Its payments do not end there:** R7a and R7b, each with its own deadline (part 4) |
@@ -81,6 +81,27 @@ For member m, with n_host missing transactions (its tree steps and the commitmen
 | The host's journal cannot show its commitment is the latest (H22) | Nothing starts for that member, with an alert at every tip; the loss is recorded after the last start |
 | The funding is replaced | R0 |
 | Someone else's spend of a tree output | Only a payout from E is possible; the loss is recorded once it is 144 deep |
+
+### 4.1 What the program passes as T_dl
+
+`core/exit/exit_tdl.c`, held by `tests/exit/test_exit_tdl.c`. It is the program's only source of a date.
+
+**From what.** (1) The tip the program's chain view counts: two servers of different operators agree, or the host's own node answers; the header's hash and proof of work are checked. (2) The time in that header. (3) The host's clock. (4) The saved highest counted tip, when it was seen, and how far headers are known to be behind the clock. Never one server's word, never a height from a member.
+
+| Situation | What the engine gets |
+|---|---|
+| Running, the view at the tip | The formula of `exit.md` 4.6: the tip, and a block per 300 s since |
+| After a start or a wake | 0 until the view has reached the saved height again with a fresh header; then the view alone. After GRACE_S (1,800 s) without that, the clock from the saved height: early, never late |
+| **Silent servers** | The clock's blocks. By the clock alone the date is brought up to the last start and never past it (`gz_tdl_cap`): what can start, starts; no start is called missed |
+| **Lagging servers**, or an own node catching up | A height below the saved one, or one whose header is over two hours old, moves nothing |
+| **Lying servers**, too high | One ahead of the clock's own pace and 12 blocks is taken only when it is said again after 1,800 s with nothing else said between. Smaller steps gain no more than the clock would |
+| A high lie that was taken | Given up after a day in which every tip said was lower |
+| Clock set back | It adds nothing: the view |
+| Clock set forward | Too high, so early, for at most a day of blocks that all show the same age; then the view again. Saved, so a restart does not begin the day again |
+
+**The three cases the engine cannot repair** (section 4) are thereby excluded for any lie of one operator, and for lies of all of them that a true word contradicts. **What is left:** all counted sources lying together, undisputed, for 1,800 s (too high) or a day (too low).
+
+**A lead in T_dl is not a lead in blocks.** While servers are silent the clock counts a block in 300 s, twice the true pace, so a 144-block lead can be about 72 true blocks (12 hours). `exit.md` 4.6 chooses that; no money depends on the lead.
 
 ## 5. The parts, smallest useful first
 
@@ -98,7 +119,7 @@ Each is about 1,500 to 2,000 lines with its tests, and safe alone. No part turns
 
 ### 5.1 What the tests show
 
-- **The model** (`tests/exit/test_exit_hostrec.c`, HH-35): random worlds of T1-4, half with trouble inside the dates' allowances, half with anything at all: reorganisations, a restart around any save or send, lost broadcasts, sources that are late or lie about spends and the tip, a T_dl that is too high, low or missing for a round, an older journal restored, members publishing any transaction of theirs. After each, every satoshi has one owner, read from the chain and computed by hand. Inside the allowances the host lost nothing in any world; outside them it lost capacity less b at most, and no member had less than its b. In the end a loss is on record exactly where a payout took the output. Nobody was forced out at the end of life untold, and wherever T_dl was the truth at the notice the true lead was at least 144 blocks.
+- **The model** (`tests/exit/test_exit_hostrec.c`, HH-35): random worlds of T1-4, half with trouble inside the dates' allowances, half with anything at all: reorganisations, a restart around any save or send, lost broadcasts, sources that are late or lie about spends and the tip, a T_dl that is too high, low or missing for a round, an older journal restored, members publishing any transaction of theirs. After each, every satoshi has one owner, read from the chain and computed by hand. Inside the allowances the host lost nothing in any world; outside them it lost capacity less b at most, and no member had less than its b. In the end a loss is on record exactly where a payout took the output, or an unknown spend is on chain (a loss recorded by a wrong height may then still stand; the model counts those apart). With neither a wrong T_dl nor a lie, inside the allowances, no loss was ever recorded. Nobody was forced out at the end of life untold, and wherever T_dl was the truth at the notice the true lead was at least 144 blocks.
 - **On regtest** (`tests/regtest/hostrec_regtest.py`), every round a fresh process: 400,000 in the host's four delayed outputs, 103 in fees, 1,680 in anchors, 401,783 in all; a two-block reorganisation repaired; the seven signed payouts refused at E; the delayed outputs spendable in the 144th block after they confirmed, not before.
 - **Two facts found on the way.** A member with b = 0 has the same commitment, byte for byte, at every number, so a "revoked" one can be its latest: the host must not call that cheating. And a payout must be known by its txid, not by its height: a member's commitment can confirm after E too.
 
