@@ -335,7 +335,9 @@ static void serve_all(int scene, int n)
     for (int i = 0; i < n; i++) {
         /* four names of this machine: the program wants its sources on different hosts. The fourth is https, as every
          * other host must be; nothing here speaks it, so that server only ever hangs. */
-        static const char *const host[SERVERS] = {"http://127.0.0.1", "http://localhost", "http://[::1]", "https://127.0.0.2"};
+        static const char *const host[SERVERS] = {
+            "http://127.0.0.1", "http://localhost", "http://[::1]",
+            "https://127.0.0.2"}; /* address-check: allow (loopback range, the fourth server's own host) */
         int six = i == 2;
         struct sockaddr_in a4;
         struct sockaddr_in6 a6;
