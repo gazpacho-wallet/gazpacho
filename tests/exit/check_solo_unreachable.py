@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The solo tree's end-date walk is library code no release program reaches (solo-4 part 2a, PROGRESS.md).
+"""The solo tree's end-date walk is library code no release program reaches (solo-4 part 2a; SOLO-TREE.md 6).
 
 usage: check_solo_unreachable.py [REPO]
 
