@@ -424,6 +424,8 @@ int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_
         return 0;
     /* Never refused for room (re-reviews of #137, round 4, ruling 2): the place is checked at the proposal
      * (gz_sg_may_take), and at the ack an Abandoned factory is dropped for it if need be (fundslot.c). */
+    /* B9c (d2-open.md 8): the depth the channel's dates were worked out at, saved at R3 with its reservation */
+    if (r->def.design2 && !gz_ct_ack_depth(c, r, prm.depth[r->me - 1])) return 0;   /* RULE-NODE:ACK_SAVED_DEPTH */
     *depth = prm.depth[r->me - 1];          /* saved with the ack (round_completed), for after the lobby */
     return gz_tree_may_ack(r->def.end_height, prm.depth[r->me - 1], c->tip, &cond);   /* RULE-NODE:ACK_OWN_DEPTH */
 }

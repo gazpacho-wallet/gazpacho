@@ -59,25 +59,8 @@ runs:
         if [ "$EVENT" = push ] || [ "$EVENT" = schedule ]; then save=true; else save=false; fi
         { echo "caches=$caches"; echo "save=$save"; } >> "$GITHUB_OUTPUT"
         if [ "$caches" = true ]; then extra=ccache; else extra=; fi
-        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-        retry="bash $ACTION_PATH/../ci-sources/retry.sh"
-        $retry sudo apt-get update
-        # The packages are downloaded first, with a time bound, then installed. A
-        # slow mirror is not a failed one, so apt never leaves it: in pull-request
-        # run 51426254593 three build jobs spent 13.5 minutes fetching 61 MB at
-        # 75 kB/s (usually 10 to 90 seconds), and one was cancelled at its limit
-        # with every test passed. If the download takes more than 3 minutes, the
-        # runner's own mirror is dropped from apt's mirror list (the next one,
-        # archive.ubuntu.com, takes over), the lists are read again and the
-        # download resumes, unbounded. The same packages are installed either way.
-        if ! sudo timeout 180 apt-get install -y --download-only $PKGS $extra; then
-          echo "::warning::the package download took over 3 minutes; trying the next mirror"
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
-          fi
-          $retry sudo sh -c 'apt-get update && apt-get install -y --download-only "$@"' apt $PKGS $extra
-        fi
-        sudo apt-get install -y $PKGS $extra
+        # Each try has a hard limit, and the later ones another mirror.
+        bash "$ACTION_PATH/../ci-sources/apt.sh" $PKGS $extra
         # The compiler goes to every later step, as the job-level CC did.
         if [ "$COMPILER" != gcc ]; then echo "CC=$COMPILER" >> "$GITHUB_ENV"; fi
         if [ "$caches" = true ]; then
@@ -131,7 +114,7 @@ runs:
       run: |
         set -eu
         cd "$RUNNER_TEMP"
-        curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+        curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --max-time 180 -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
         echo "$OPENSSL_SHA256  openssl.tar.gz" | sha256sum --check --strict
         tar xzf openssl.tar.gz
         cd "openssl-$OPENSSL_VERSION"

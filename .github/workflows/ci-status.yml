@@ -37,18 +37,34 @@ jobs:
           set -eu
           case "$SHA" in *[!0-9a-f]*|'') echo "::error::not a commit: $SHA"; exit 1;; esac
           [ "${#SHA}" -eq 40 ] || { echo "::error::not a full commit id: $SHA"; exit 1; }
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA&per_page=100" \
-                   --jq '[.workflow_runs[] | select((.pull_requests | length) > 0)]
-                         | group_by(.pull_requests[0].number) | map(max_by(.created_at) | .id) | .[]')
-          [ -n "$runs" ] || { echo "no pull request run of $SHA to re-run"; exit 0; }
+          # A re-run joins its run's concurrency group and cancels the pull
+          # request's run in progress there (cancel-in-progress). So two kinds
+          # of run are never re-run: a draft's (every job skipped, and skipped
+          # again in a re-run; marking the pull request ready starts a run that
+          # reads the status itself), and a run of a commit that is no longer
+          # the pull request's head. On 2026-12-28 re-running a draft's run
+          # cancelled the run that "ready for review" had started 2 seconds
+          # before (docs/notes/ci.md, "Stale runs are cancelled").
+          newest() {   # "PULL-REQUEST RUN STATUS" of each pull request's newest run that counts
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA&per_page=100" \
+              --jq '[.workflow_runs[] | select(.conclusion != "skipped" and .pull_requests[0].head.sha == env.SHA)]
+                    | group_by(.pull_requests[0].number) | map(max_by(.created_at)) | .[]
+                    | "\(.pull_requests[0].number) \(.id) \(.status)"'
+          }
+          runs=$(newest)
+          [ -n "$runs" ] || { echo "no run of $SHA to re-run: a draft's run, or no longer a pull request's head"; exit 0; }
           bad=0
-          for run in $runs; do
-            # A job can be re-run only once its run is done.
+          for pr in $(cut -d' ' -f1 <<< "$runs"); do
+            # A job can be re-run only once its run is done. Looked up again
+            # each time: a newer run or a newer push may come meanwhile.
             for i in $(seq 1 170); do
-              st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)
-              [ "$st" = completed ] && break
+              runs=$(newest)
+              line=$(grep "^$pr " <<< "$runs") || line=
+              read -r _ run st <<< "$line"
+              if [ -z "$line" ] || [ "$st" = completed ]; then break; fi
               sleep 30
             done
+            [ -n "$line" ] || { echo "pull request $pr: no run of $SHA left to re-run"; continue; }
             [ "$st" = completed ] || { echo "::error::run $run did not finish; re-run $JOB by hand"; bad=1; continue; }
             job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
                     --jq '.jobs[] | select(.name == env.JOB) | .id' | head -n 1)
