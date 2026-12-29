@@ -59,6 +59,7 @@ on:
       - core/node/exitslot.c
       - core/node/fundslot.c
       - core/node/chanpart.c
+      - core/node/chanterms.c
       - core/node/composite.c
       - core/node/watches.c
       - program/executor.c
@@ -107,9 +108,9 @@ jobs:
             tarball="bitcoin-$v-x86_64-linux-gnu.tar.gz"
             case "$v" in 29.0) pinned="$CORE_29_0_SHA256" ;; 29.2) pinned="$CORE_29_2_SHA256" ;; esac
             base="https://bitcoincore.org/bin/bitcoin-core-$v"
-            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
-            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' --proto-redir '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
-            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --proto '=https' --proto-redir '=https' -o "$tarball" "$base/$tarball"
+            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --max-time 300 --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
+            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --max-time 300 --proto '=https' --proto-redir '=https' -o SHA256SUMS.asc "$base/SHA256SUMS.asc"
+            curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors --max-time 300 --proto '=https' --proto-redir '=https' -o "$tarball" "$base/$tarball"
             # 1. The signatures: the keyring holds only the builders' keys.
             gpg --batch --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS > gpg-status.txt 2> gpg-log.txt || true
             if grep -q '^\[GNUPG:\] BADSIG' gpg-status.txt; then echo "::error::$v: a bad signature on SHA256SUMS"; exit 1; fi

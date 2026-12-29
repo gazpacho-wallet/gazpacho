@@ -82,7 +82,8 @@ fi
 tarball() {   # SHA256 FILE URL...: the first URL that serves the pinned file
   local sum=$1 out=$2 u; shift 2
   for u in "$@"; do
-    curl -fsSL --proto '=https' -o "$out" "$u" &&
+    # Within one try's limit (retry.sh), so that a second host gets its turn.
+    curl -fsSL --max-time 80 --proto '=https' -o "$out" "$u" &&
       printf '%s  %s\n' "$sum" "$out" | sha256sum --check --strict --quiet && return 0
   done
   return 1

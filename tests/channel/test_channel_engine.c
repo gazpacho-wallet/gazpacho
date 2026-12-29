@@ -498,11 +498,14 @@ static void sim_ch_4(void)
             nd = side == 0 ? &S.member : &S.host;
             nd->crash_at = k;
             finished = scenario();
-            if (finished && !nd->crashed) {
+            if (!nd->crashed) {
+                /* The scenario ran past its last action, so no later k crashes either: the end of this side. Cut
+                 * short instead (a call refused, a balance wrong), it is a failure, and going on would never end. */
+                if (!finished) printf("sim_ch_4: side %d: the scenario neither finished nor crashed at action %ld\n", side, k);
+                CHECK(finished);
                 sim_free(&S);
                 break;
             }
-            CHECK(nd->crashed);
             CHECK(sim_restart(&S, nd));
             after_crash(nd);
             after_crash(nd->peer);
