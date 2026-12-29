@@ -153,6 +153,17 @@ static int released(const gz_che_upd_t *a)
     return GZ_CH_RULE(GZ_CH_RULE_RELEASED) && a->released;
 }
 
+/* 7.4 (rule 38, REFUSE_OPEN): the member commitment the host took back can still be published, so the host offers
+ * nothing new and signs on, with nothing new in it if need be, until the member has revoked that number. So every
+ * version taken back while one is live is of the one number held_n: whatever the member can refuse was offered
+ * before its first refusal arrived, at most GZ_CHE_MAX_EACH_WAY payments. */
+static int closing_round(const gz_che_t *e)
+{
+    return GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) && GZ_CH_RULE(GZ_CH_RULE_HOLD) && me(e) == GZ_CH_SIDE_HOST && held_live(e);
+}
+
+int gz_che_offer_waits(const gz_che_t *e) { return e && closing_round(e); }
+
 static int incl(const gz_che_t *e, const gz_che_upd_t *u, gz_ch_side_t side)
 {
     if (refused(u)) return 0;
@@ -231,14 +242,19 @@ static int build_state(gz_che_t *e, gz_ch_side_t side, uint64_t n, gz_ch_state_t
     return 1;
 }
 
+static int committed(const gz_che_upd_t *u) { return u->m_sig && u->m_ack && u->o_sig && u->o_ack; }
+
 static uint32_t count_way(const gz_che_t *e, gz_ch_side_t from)
 {
     uint32_t i, c = 0;
     for (i = 0; i < e->p.n_upd; i++) {
-        const gz_che_upd_t *u = &e->p.upd[i];
+        const gz_che_upd_t *u = &e->p.upd[i], *r;
         /* every add not yet pruned: one whose removal is not committed
          * still has its output on both commitments (rev2nd197 L-2) */
-        if (u->kind == GZ_CHE_ADD && u->from == from && !refused(u)) c++;
+        if (u->kind != GZ_CHE_ADD || u->from != from || refused(u)) continue;
+        r = find_removal(e, u);
+        if (r && committed(r)) continue;   /* RULE-CH:REFUSE_SLOT_FREE: on neither side's commitments; kept only by final() */
+        c++;
     }
     return c;
 }
@@ -513,14 +529,21 @@ static int any_refused(const gz_che_t *e)
     return 0;
 }
 
-static int committed(const gz_che_upd_t *u) { return u->m_sig && u->m_ack && u->o_sig && u->o_ack; }
+/* Irrevocable for what this side does on the strength of it: forwards a payment, gives its secret, forgets it. An
+ * update first signed in the member's commitment held_n may be missing from a version of held_n the host took back,
+ * which the member can publish until it revokes held_n (7.4): so not before then. The member's own check of it
+ * (BOLT 2's) does not wait, and neither do the commitments (incl) or its fulfil or fail (recv_fulfill, recv_fail). */
+static int final(const gz_che_t *e, const gz_che_upd_t *u)
+{
+    return committed(u) && !(closing_round(e) && u->o_sig_n >= e->p.held_n);   /* RULE-CH:REFUSE_FINAL */
+}
 
 int gz_che_irrevocable(const gz_che_t *e, gz_ch_side_t from, uint64_t id)
 {
     uint32_t i;
     for (i = 0; i < e->p.n_upd; i++) {
         const gz_che_upd_t *u = &e->p.upd[i];
-        if (u->kind == GZ_CHE_ADD && u->from == from && u->id == id) return committed(u);
+        if (u->kind == GZ_CHE_ADD && u->from == from && u->id == id) return final(e, u);
     }
     return 0;
 }
@@ -533,14 +556,14 @@ static void prune(gz_che_t *e)
     while (i < e->p.n_upd) {
         gz_che_upd_t *u = &e->p.upd[i];
         const gz_che_upd_t *r;
-        if (u->kind == GZ_CHE_FEE && committed(u)) {   /* the rate in force from now on */
+        if (u->kind == GZ_CHE_FEE && final(e, u)) {   /* the rate in force from now on */
             e->p.feerate = u->amount;
             memmove(&e->p.upd[i], &e->p.upd[i + 1], (e->p.n_upd - i - 1) * sizeof e->p.upd[0]);
             e->p.n_upd--;
             memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
             continue;
         }
-        if (u->kind != GZ_CHE_ADD || (r = find_removal(e, u)) == NULL || !committed(r)) {
+        if (u->kind != GZ_CHE_ADD || (r = find_removal(e, u)) == NULL || !final(e, r)) {
             i++;
             continue;
         }
@@ -604,7 +627,7 @@ int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t
     info->present = 1;
     info->other_signed = a->o_sig;
     info->own_signed = a->m_sig;
-    info->irrevocable = (uint8_t)committed(a);
+    info->irrevocable = (uint8_t)final(e, a);
     r = find_removal(e, a);
     info->removal = r ? r->kind : 0;
     info->refused = a->refused;
@@ -654,7 +677,7 @@ int gz_che_pending(const gz_che_t *e)
     uint32_t i;
     for (i = 0; i < e->p.n_upd; i++)
         if (incl(e, &e->p.upd[i], them(e)) && !e->p.upd[i].o_sig) return 1;
-    return 0;
+    return closing_round(e);   /* RULE-CH:REFUSE_CLOSING_ROUND */
 }
 
 uint64_t gz_che_member_balance(const gz_che_t *e) { return e->p.own_state.member_balance; }
@@ -864,6 +887,7 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (amount == 0 || amount > GZ_CH_MAX_AMOUNT || cltv == 0 || cltv >= 500000000u) return GZ_CHE_E_ARG;
+    if (closing_round(e)) return GZ_CHE_E_WAIT;   /* RULE-CH:REFUSE_NO_NEW_OFFER */
     /* the zero-balance gate: the host offers a member nothing before it */
     if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;
     /* L5 at the host: it never offers what the member would refuse, or its signer (7.3, 7.4) */
@@ -974,12 +998,25 @@ static int complete_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, uint8_t 
     return r == 0 ? 1 : r == GZ_CHE_SIGNER_LIMIT ? OWN_LIMIT : 0;
 }
 
+/* The member keeps in their_next_id a floor for the host's payment ids: one above the highest in a commitment it
+ * completed. The host's side keeps the member's next id. */
+static int id_floor(const gz_che_t *e)
+{
+    return GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) && me(e) == GZ_CH_SIDE_MEMBER;
+}
+
 /* Commitment n, completed: it replaces n - 1 (e->st holds it). */
 static void take_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, const uint8_t sig[64], const uint8_t txid[32])
 {
     uint32_t i;
-    for (i = 0; i < e->p.n_upd; i++)
-        if (incl(e, &e->p.upd[i], me(e))) e->p.upd[i].m_sig = 1;
+    for (i = 0; i < e->p.n_upd; i++) {
+        gz_che_upd_t *u = &e->p.upd[i];
+        if (!incl(e, u, me(e))) continue;
+        u->m_sig = 1;
+        /* 12.1: the member's floor for the host's ids, saved with S2 */
+        if (id_floor(e) && u->kind == GZ_CHE_ADD && u->from == GZ_CH_SIDE_HOST && u->id >= e->p.their_next_id)
+            e->p.their_next_id = u->id + 1;   /* RULE-CH:REFUSE_FLOOR */
+    }
     if (e->p.own_n != GZ_CHE_NONE) memcpy(e->p.own_revoked_txid, e->p.own_txid, 32);
     e->p.own_state = e->st;
     memcpy(e->p.own_sig, sig, 64);
@@ -1076,12 +1113,51 @@ static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
     return 0;
 }
 
+/* Whether the other side may offer a payment under `id` now. The host's ids rise, and none is below the floor, so no id
+ * of a payment in a completed commitment comes again. They may leave gaps, the offers the host took back at a refusal
+ * (7.4), and may go back to the floor at a new connection, also when either side restarted (12.1). The member's own ids
+ * have no gap: nothing of the member's is ever refused. */
+static int id_ok(const gz_che_t *e, uint64_t id)
+{
+    uint32_t i;
+    if (!id_floor(e)) return id == e->p.their_next_id;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_ADD && u->from == GZ_CH_SIDE_HOST && id <= u->id) return 0;   /* RULE-CH:REFUSE_ID_RISES */
+    }
+    return id >= e->p.their_next_id && id <= GZ_CHE_MAX_ID;   /* RULE-CH:REFUSE_ID_GAP */
+}
+
+static void drop_upd(gz_che_t *e, uint32_t i)
+{
+    memmove(&e->p.upd[i], &e->p.upd[i + 1], (e->p.n_upd - i - 1) * sizeof e->p.upd[0]);
+    e->p.n_upd--;
+    memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
+}
+
+/* 7.4: the member refuses the host's payment at log index i. Counted: the host may have signed, and may still sign,
+ * versions that hold it. No record of it stays. 1 when the entry left the log. */
+static int refuse_add(gz_che_t *e, uint32_t i, uint64_t why, gz_che_out_t *out)
+{
+    gz_che_msg_t *r = out_send(out, GZ_CHE_MSG_REFUSED);
+    r->id = e->p.upd[i].id;
+    r->amount = why;
+    e->p.upd[i].refused = 1;
+    if (!GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN)) {
+        e->p.crossed = 1;
+        return 0;
+    }
+    if (e->p.crossed < UINT8_MAX) e->p.crossed++;   /* RULE-CH:REFUSE_COUNT */
+    if (!refused(&e->p.upd[i])) return 0;           /* rule 14 off: it counts as any other */
+    drop_upd(e, i);   /* RULE-CH:REFUSE_NOT_KEPT */
+    return 1;
+}
+
 static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
     gz_che_upd_t *u;
-    (void)out;
     if (e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
-    if (m->id != e->p.their_next_id || m->amount == 0 || m->amount > GZ_CH_MAX_AMOUNT || m->cltv == 0 ||
+    if (!id_ok(e, m->id) || m->amount == 0 || m->amount > GZ_CH_MAX_AMOUNT || m->cltv == 0 ||
         m->cltv >= 500000000u)
         return fail(e, out);
     /* L1 and the zero-balance gate (14): before it the member accepts no
@@ -1101,29 +1177,24 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
     u->amount = m->amount;
     u->cltv = m->cltv;
     memcpy(u->hash, m->hash, 32);
-    e->p.their_next_id++;
+    if (!id_floor(e)) e->p.their_next_id++;
     if (me(e) == GZ_CH_SIDE_MEMBER) {
         uint64_t why = member_check(e, u);
-        if (why) {   /* 7.4: refused, never in a commitment the member signs */
-            gz_che_msg_t *r;
-            u->refused = 1;
-            e->p.crossed = 1;   /* the host's commitment_signed may already be on its way */
-            r = out_send(out, GZ_CHE_MSG_REFUSED);
-            r->id = u->id;
-            r->amount = why;
-        }
+        if (why) (void)refuse_add(e, e->p.n_upd - 1, why, out);   /* 7.4: never in a commitment the member signs */
     }
     out_done(e, out);
     return GZ_CHE_OK;
 }
 
-/* 7.4: a commitment_signed sent before the host saw the member's refusal
- * holds the refused update and does not verify; it is ignored, once, with
- * no nonce used (CN-8). Any other that does not verify fails the channel. */
+/* 7.4: a commitment_signed sent before the host saw a refusal of the member's
+ * holds the refused update and does not verify; it is ignored, with no nonce
+ * used (CN-8), once for each refusal since the last completed commitment: the
+ * host takes back at most one version at each. Any other that does not verify
+ * fails the channel. */
 static gz_che_err_t crossed_or_fail(gz_che_t *e, gz_che_out_t *out)
 {
-    if (e->p.crossed && any_refused(e)) {
-        e->p.crossed = 0;
+    if (e->p.crossed && (GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) || any_refused(e))) {
+        e->p.crossed--;   /* RULE-CH:REFUSE_COUNT_SPENT */
         scratch_clear(e);
         out_done(e, out);
         return GZ_CHE_OK;
@@ -1138,20 +1209,19 @@ static gz_che_err_t crossed_or_fail(gz_che_t *e, gz_che_out_t *out)
  * nothing can have passed a limit. */
 static int refuse_new(gz_che_t *e, gz_che_out_t *out)
 {
-    uint32_t i, k = 0;
+    uint32_t i = 0, k = 0;
     if (me(e) != GZ_CH_SIDE_MEMBER) return 0;
-    for (i = 0; i < e->p.n_upd; i++) {
-        gz_che_upd_t *u = &e->p.upd[i];
-        gz_che_msg_t *r;
-        if (u->kind != GZ_CHE_ADD || u->from != GZ_CH_SIDE_HOST || u->m_sig || u->refused) continue;
-        u->refused = 1;
-        r = out_send(out, GZ_CHE_MSG_REFUSED);
-        r->id = u->id;
-        r->amount = GZ_CHE_WHY_COPY;
+    while (i < e->p.n_upd) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind != GZ_CHE_ADD || u->from != GZ_CH_SIDE_HOST || u->m_sig || u->refused) {
+            i++;
+            continue;
+        }
         k++;
+        if (!refuse_add(e, i, GZ_CHE_WHY_COPY, out)) i++;
     }
     if (!k) return 0;
-    e->p.crossed = 0;   /* the commitment with them is this one */
+    e->p.crossed--;   /* this commitment is one of those the refusals cross */
     scratch_clear(e);
     out_done(e, out);
     return 1;
@@ -1378,7 +1448,7 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
     /* CH-12: irrevocably committed, and no earlier commitment of the other
      * side left unrevoked. Rule 12 off: as soon as it is in our own latest
      * commitment */
-    ok = committed(a) && !e->p.waiting_revoke;
+    ok = final(e, a) && !e->p.waiting_revoke;
     if (!GZ_CH_RULE(GZ_CH_RULE_RELEASE)) ok = a->m_sig;
     if (!ok) return GZ_CHE_E_REFUSED;
     if (me(e) == GZ_CH_SIDE_MEMBER && !released(a)) {   /* once released, only sent again */
@@ -1520,13 +1590,46 @@ static gz_che_err_t recv_fulfill(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_
     return GZ_CHE_OK;
 }
 
+/* The host takes back its latest signature, the member's commitment n not yet answered: in its signer, then in the log,
+ * and n is signed again. The member may complete the version it holds, so what was in it is marked until n is revoked
+ * (7.4). 0: the signer refuses. */
+static int take_back(gz_che_t *e)
+{
+    uint64_t n = e->p.other_n;
+    uint32_t i;
+    int again = GZ_CH_RULE(GZ_CH_RULE_HOLD) && held_live(e);
+    if (e->cfg.signer.rollback(e->cfg.signer.ctx, n, e->p.prev_txid) != 0) return 0;
+    /* the first version's state is kept; the payments of every version are, by their marks */
+    if (GZ_CH_RULE(GZ_CH_RULE_HOLD) && !again) {
+        e->p.held_n = n;
+        e->p.held_state = e->p.other_state;
+        memcpy(e->p.held_txid, e->p.other_txid, 32);
+    }
+    for (i = 0; i < e->p.n_upd; i++) {
+        if (!again) e->p.upd[i].held_var = 0;   /* RULE-CH:REFUSE_MARKS_KEPT */
+        if (e->p.upd[i].o_sig && e->p.upd[i].o_sig_n == n) {
+            e->p.upd[i].o_sig = 0;
+            e->p.upd[i].o_sig_n = 0;
+            e->p.upd[i].held_var = 1;
+        }
+    }
+    e->p.other_state = e->p.prev_state;
+    memcpy(e->p.other_txid, e->p.prev_txid, 32);
+    e->p.other_n_htlc = e->p.prev_n_htlc;
+    memcpy(e->p.other_htlc_txid, e->p.prev_htlc_txid, sizeof e->p.other_htlc_txid);
+    e->p.other_n = n - 1;
+    e->p.waiting_revoke = 0;
+    e->p.have_vnonce = 1;   /* the member's verification nonce for n, unused */
+    return 1;
+}
+
 /* update_refused (7.4), at the host: the member never signs a commitment
  * with the update. When the member's commitment n the host signed holds
  * it, the host takes that signature back in its signer and signs n again
  * without it. But the member holds the first version, valid until it
- * revokes n (qr197 H1): the host keeps that version (S1) and every refused
- * payment in it, in no new commitment, until n is revoked. Otherwise the
- * update leaves the log at once. */
+ * revokes n (qr197 H1): the host keeps every refused payment of it (S1), in
+ * no new commitment, until n is revoked, and offers nothing new until then
+ * (closing_round). Otherwise the update leaves the log at once. */
 static gz_che_err_t recv_refused(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
     gz_che_upd_t *a;
@@ -1539,30 +1642,14 @@ static gz_che_err_t recv_refused(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_
         uint64_t n = a->o_sig_n;
         /* only the latest signature, not yet answered, can be taken back */
         if (!e->p.waiting_revoke || n != e->p.other_n || n == 0) return fail(e, out);
-        /* one version held at a time: a second, before the first is
-         * revoked, fails the channel with everything kept (fail closed) */
-        if (GZ_CH_RULE(GZ_CH_RULE_HOLD) && held_live(e)) return fail(e, out);
-        if (e->cfg.signer.rollback(e->cfg.signer.ctx, n, e->p.prev_txid) != 0) return fail(e, out);
-        if (GZ_CH_RULE(GZ_CH_RULE_HOLD)) {
-            e->p.held_n = n;
-            e->p.held_state = e->p.other_state;
-            memcpy(e->p.held_txid, e->p.other_txid, 32);
-        }
-        for (i = 0; i < e->p.n_upd; i++) {
-            e->p.upd[i].held_var = 0;
-            if (e->p.upd[i].o_sig && e->p.upd[i].o_sig_n == n) {
-                e->p.upd[i].o_sig = 0;
-                e->p.upd[i].o_sig_n = 0;
-                e->p.upd[i].held_var = 1;
-            }
-        }
-        e->p.other_state = e->p.prev_state;
-        memcpy(e->p.other_txid, e->p.prev_txid, 32);
-        e->p.other_n_htlc = e->p.prev_n_htlc;
-        memcpy(e->p.other_htlc_txid, e->p.prev_htlc_txid, sizeof e->p.other_htlc_txid);
-        e->p.other_n = n - 1;
-        e->p.waiting_revoke = 0;
-        e->p.have_vnonce = 1;   /* the member's verification nonce for n, unused */
+        /* another version of the number held is taken back like the first. One
+         * of another number, before held_n is revoked, fails the channel with
+         * everything kept (fail closed): this host offers nothing meanwhile,
+         * so there is nothing the member may refuse in it */
+        if (GZ_CH_RULE(GZ_CH_RULE_HOLD) && held_live(e) &&
+            (n != e->p.held_n || !GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN)))
+            return fail(e, out);   /* RULE-CH:REFUSE_ONE_NUMBER */
+        if (!take_back(e)) return fail(e, out);
         rolled = 1;
     }
     if (GZ_CH_RULE(GZ_CH_RULE_HOLD) && a->held_var && held_live(e)) {
@@ -1591,7 +1678,7 @@ gz_che_err_t gz_che_fail(gz_che_t *e, uint64_t id, gz_che_out_t *out)
     a = find_add(e, them(e), id);
     if (!a || refused(a) || find_removal(e, a)) return GZ_CHE_E_ARG;
     if (released(a)) return GZ_CHE_E_REFUSED;     /* our secret is out: final (13.3) */
-    if (!committed(a)) return GZ_CHE_E_REFUSED;   /* BOLT 2: not before it is irrevocably committed */
+    if (!final(e, a)) return GZ_CHE_E_REFUSED;   /* BOLT 2: not before it is irrevocably committed */
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     u = &e->p.upd[e->p.n_upd++];
     memset(u, 0, sizeof *u);
@@ -1680,13 +1767,6 @@ static gz_che_err_t recv_fee(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
 
 /* ---- reconnection (12.1, 12.2; SL2-B4c) ---- */
 
-static void drop_upd(gz_che_t *e, uint32_t i)
-{
-    memmove(&e->p.upd[i], &e->p.upd[i + 1], (e->p.n_upd - i - 1) * sizeof e->p.upd[0]);
-    e->p.n_upd--;
-    memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
-}
-
 gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
 {
     gz_che_msg_t *m;
@@ -1721,16 +1801,19 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
             i++;
             continue;
         }
-        /* a refused payment's id stays used: the host took it out of its
-         * log at the refusal (or holds it) and never offers it again */
-        if (u->kind == GZ_CHE_ADD && !(u->from == (uint8_t)them(e) && u->refused)) {
+        /* a payment the member refused is an update like any other (BOLT 2): the
+         * refusal may be lost with the connection, and the host then offers or
+         * sends the id again. Only a log saved before rule 38 still holds one;
+         * after it the member's floor is never above an id in no commitment */
+        if (u->kind == GZ_CHE_ADD &&
+            (GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) || !(u->from == (uint8_t)them(e) && u->refused))) {   /* RULE-CH:REFUSE_REWIND */
             uint64_t *lo = u->from == (uint8_t)me(e) ? &mine : &theirs;
             if (u->id < *lo) *lo = u->id;
         }
         drop_upd(e, i);
     }
     if (mine != GZ_CHE_NONE) e->p.next_id = mine;
-    if (theirs != GZ_CHE_NONE) e->p.their_next_id = theirs;
+    if (theirs < e->p.their_next_id) e->p.their_next_id = theirs;   /* never raised here: after a gap the floor is lower */
     e->p.crossed = 0;
     e->p.have_vnonce = 0;
     m = out_send(out, GZ_CHE_MSG_REESTABLISH);
@@ -1816,10 +1899,28 @@ static gz_che_err_t resend_commit(gz_che_t *e, const uint8_t vnonce[66], gz_che_
     return GZ_CHE_OK;
 }
 
+/* 12.1: a refusal the host never got. The member holds this host's latest revoke_and_ack, sent after a commitment_signed
+ * it says it lacks: messages arrive in order, so it read that one and refused a payment in it. If the revocation
+ * acknowledged an update of the member's, the member's commitment n now holds that update, and the version signed before
+ * can never verify: the host takes it back, as at the refusal. At most once for each update of the member's: the next
+ * version holds it. */
+static int version_overtaken(const gz_che_t *e)
+{
+    uint32_t i;
+    if (!GZ_CH_RULE(GZ_CH_RULE_REFUSE_OPEN) || !GZ_CH_RULE(GZ_CH_RULE_HOLD) || me(e) != GZ_CH_SIDE_HOST ||
+        e->p.rev_seq < e->p.commit_seq || (held_live(e) && e->p.held_n != e->p.other_n))
+        return 0;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->from == GZ_CH_SIDE_MEMBER && incl(e, u, GZ_CH_SIDE_MEMBER) && !u->o_sig) return 1;
+    }
+    return 0;
+}
+
 static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
     uint64_t nc = m->id, nr = m->amount;
-    int need_rev = 0, need_commit = 0;
+    int need_rev = 0, need_commit = 0, anew;
     gz_che_err_t r;
     if (!e->p.reest) return GZ_CHE_E_STATE;
     /* their next revocation: of our own commitment */
@@ -1870,6 +1971,7 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
         out_done(e, out);
         return GZ_CHE_OK;
     }
+    anew = need_commit && !need_rev && version_overtaken(e);   /* RULE-CH:REFUSE_OVERTAKEN */
     if (need_rev && (!need_commit || e->p.rev_seq < e->p.commit_seq)) {
         r = resend_revoke(e, out);
         if (r != GZ_CHE_OK) return fail(e, out);
@@ -1881,6 +1983,7 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
             const gz_che_upd_t *u = &e->p.upd[i];
             gz_che_msg_t *x;
             if (u->from != (uint8_t)me(e) || !u->o_sig || u->o_sig_n != e->p.other_n) continue;
+            if (anew && u->kind == GZ_CHE_FULFILL) continue;   /* below, with those in no commitment */
             if (out->n + 2 >= GZ_CHE_MAX_ACT) return fail(e, out);
             x = out_send(out, u->kind == GZ_CHE_ADD       ? GZ_CHE_MSG_ADD
                               : u->kind == GZ_CHE_FULFILL ? GZ_CHE_MSG_FULFILL
@@ -1893,9 +1996,14 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
             memcpy(x->preimage, u->preimage, 32);
         }
         if (out->n + 2 >= GZ_CHE_MAX_ACT) return fail(e, out);
-        r = resend_commit(e, m->vnonce, out);
-        if (r != GZ_CHE_OK) return fail(e, out);
-        e->p.have_vnonce = 0;
+        if (anew) {   /* taken back: n is signed again as any pending update is (gz_che_pending) */
+            if (!take_back(e)) return fail(e, out);
+            out->act[0].records |= GZ_CHE_REC_S1;
+        } else {
+            r = resend_commit(e, m->vnonce, out);
+            if (r != GZ_CHE_OK) return fail(e, out);
+            e->p.have_vnonce = 0;
+        }
     }
     if (need_rev) {
         r = resend_revoke(e, out);
