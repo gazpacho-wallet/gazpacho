@@ -823,14 +823,17 @@ static void op_next(const ct_world_t *w, uint8_t tag)
 
 /* Another member withholds: the attempt fails at the host once its results were combined, and for this member, whose
  * channel is stored, the round is Unfinished. */
+static int OP_KEEP;                    /* 1: the member's own round stays Complete, as when it hears nothing more of it */
 static void op_withheld(void)
 {
     gz_sign_round_t *h = op_round(0), *m = op_round(1);
     h->state = GZ_SIGN_ROUND_FAILED;
     h->tier_state[0] = GZ_SIGN_TIER_DONE;
     memset(h->have_final, 1, h->def.n_items);
-    m->state = GZ_SIGN_ROUND_UNFINISHED;
-    m->why = GZ_SIGN_WHY_HOST_ABORT;
+    if (!OP_KEEP) {
+        m->state = GZ_SIGN_ROUND_UNFINISHED;
+        m->why = GZ_SIGN_WHY_HOST_ABORT;
+    }
     op_start();
 }
 
@@ -1134,11 +1137,82 @@ static const gz_record_t *op_rec(uint32_t type, uint8_t tag)   /* the first of i
 
 /* `old`: the wallet of a version that saved the first attempt's plan alone (review C of #439, H-1): the payouts of all,
  * and it could not start again. */
+/* The restarted member's chain view: the tip, answered whole. */
+static void op_tip_synced(uint32_t height)
+{
+    gz_event_t ev;
+    w_tip(SCRATCH, height);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+    ev.u.chain.height = height;
+    CHECK(w_event(SCRATCH, &ev) == GZ_OK);
+}
+
+/* Its answer on the funding of the attempt `tag`: `conf` confirmations, or 0: deeper than it follows. */
+static void op_funding(uint8_t tag, uint32_t conf)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = conf ? GZ_CHAIN_TX_CONFIRMED : GZ_CHAIN_WATCH_FAILED;
+    ev.u.chain.is_tx = 1;
+    memset(ev.u.chain.txid, tag, 32);
+    ev.u.chain.confirmations = conf;
+    ev.u.chain.height = conf ? 900 : 0;
+    CHECK(w_event(SCRATCH, &ev) == GZ_OK);
+}
+
+/* A member away from the funding until after E, three attempts acked and no Live on record: the exit that starts is that
+ * of the attempt funded, which only the chain can tell; until it has, none does (review E of #439, L-1). `at`: the
+ * journal after the first attempt alone, which needs no answer. */
+static void op_at_e(const ct_world_t *w, const uint8_t *tag, size_t at)
+{
+    chp_chan_t *k;
+    gz_xe_t *x;
+    uint32_t E, B;
+    for (int f = 0; f < 5; f++) {      /* 0 to 2: that one funded; 3: funded, its own plan not saved; 4: its E the first */
+        int which = f < 3 ? f : 0;
+        CHECK(op_replay(1, N[1].n_batches, &k) == GZ_OK && (x = gz_xs_find(N[SCRATCH].n, w->scope)) != NULL);
+        if (!(x = gz_xs_find(N[SCRATCH].n, w->scope))) return;
+        E = x->plan.end_height;
+        B = x->plan.c.B;
+        if (f == 3) op_att(SCRATCH, tag[0])->have_plan = 0;
+        if (f == 4) for (int a = 1; a < 3; a++) op_att(SCRATCH, tag[a])->plan.end_height += 50;
+        if (f == 4) x->plan.end_height += 50;
+        op_tip_synced(E - 1);
+        for (int a = 0; a < 3; a++) CHECK(!op_att(SCRATCH, tag[a])->watched);
+        op_tip_synced(E);
+        CHECK(!x->started);                                        /* kills b9b3-e-newest */
+        for (int a = 0; a < 3; a++) CHECK(op_att(SCRATCH, tag[a])->watched == B);   /* kills b9b3-e-own-date */
+        op_funding(tag[which], B - 1);
+        op_tip_synced(E + 1);
+        CHECK(!x->started && op_att(SCRATCH, tag[which])->watched == B);   /* kills b9b3-e-not-buried */
+        op_funding(tag[which], f == 1 ? 0 : B);
+        CHECK(op_att(SCRATCH, tag[which])->seen);                  /* kills b9b3-e-deeper */
+        for (int a = 0; a < 3; a++) CHECK(!op_att(SCRATCH, tag[a])->watched);   /* kills b9b3-e-watch-kept */
+        op_tip_synced(E + 2);
+        if (f == 3) {
+            CHECK(!x->started);                                    /* kills b9b3-e-other-plan */
+        } else {
+            CHECK(x->started && x->have_held && x->plan.funding.txid[0] == tag[which] &&
+                  x->held.funding.txid[0] == tag[which]);          /* kills b9b3-e-seen-last */
+        }
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
+    CHECK(op_replay(1, at, &k) == GZ_OK && (x = gz_xs_find(N[SCRATCH].n, w->scope)) != NULL);
+    if (!(x = gz_xs_find(N[SCRATCH].n, w->scope))) return;
+    op_tip_synced(x->plan.end_height);
+    CHECK(x->started && x->plan.funding.txid[0] == tag[0]);        /* one attempt: at once; kills b9b3-e-one-waits */
+    op_replay_end();
+}
+
 static void op_saves(const ct_world_t *w, int old)
 {
     static const uint8_t tag[GZ_NODE_MAX_CHANNELS + 1] = {0x3d, 0x71, 0x72, 0x73, 0x74};
     uint32_t left;
-    size_t from;
+    size_t from, first = 0;
     op_world(w);
     N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = calloc(1, gz_node_exit_size());
     N[1].cfg.exit_mem_size = N[1].n->cfg.exit_mem_size = gz_node_exit_size();
@@ -1155,11 +1229,13 @@ static void op_saves(const ct_world_t *w, int old)
         for (int i = 0; i < 8; i++) w_turn();
         CHECK(op_complete(w, !(old && a)) == 1);
         for (int b = 0; b <= a; b++) CHECK(op_att(1, tag[b]) && op_att(1, tag[b])->have_plan == !(old && b));
-        op_shows(w, 1, old ? tag[0] : tag[a], 1);                  /* kills b9b3-first-plan-stays */
+        op_shows(w, 1, old ? tag[0] : tag[a], 1);                  /* kills b9b3-first-plan-stays, b9b3-older-round-plan */
         for (size_t b = from; b <= N[1].n_batches; b++) op_cut(w, b);   /* killed at every write, and started after each */
         from = N[1].n_batches;
+        if (!a) first = from;
         op_withheld();                                             /* another's ack never came: the host goes on */
     }
+    if (OP_KEEP) goto done;
     if (old) {   /* started again: the newest attempt's plan is made at the next tip, and saved */
         chp_chan_t *k;
         gz_sign_round_t keep = *op_round(1);
@@ -1193,6 +1269,7 @@ static void op_saves(const ct_world_t *w, int old)
         op_shows(w, SCRATCH, tag[live], 1);                        /* kills b9b3-attempt-any */
         op_replay_end();
     }
+    op_at_e(w, tag, first);
     /* what is damage stays damage */
     {
         const gz_record_t *h0 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[0]), *h2 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[2]);
@@ -1322,6 +1399,23 @@ static void op_saves(const ct_world_t *w, int old)
         CHECK(!op_att(SCRATCH, tag[0]) && op_att(SCRATCH, tag[1]) && op_att(SCRATCH, tag[4]));
         op_replay_end();
     }
+    /* the lobby's exit over: every place of it can be another lobby's */
+    {
+        const gz_record_t *h1 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[1]);
+        gz_xe_held_t *h = calloc(1, sizeof *h);
+        gz_action_list_t al;
+        size_t mark = h_mark(&N[1]);
+        CHECK(h1 && gz_xe_held_decode(h1->bytes.data, h1->bytes.len, h));
+        h->scope[0] ^= 1;
+        CHECK(gz_xs_hold_attempt(N[1].n, h) == 0);
+        gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(gz_xs_end_void(N[1].n, w->scope, &al) == GZ_OK);
+        h_execute(&N[1], &al);
+        post(1, mark);
+        confirm(1);
+        CHECK(gz_xs_hold_attempt(N[1].n, h) == 1);                 /* kills b9b3-ended-attempt-kept */
+        free(h);
+    }
 done:
     left = op_places(1);
     CHECK(left > 0 && gz_node_error_status(N[1].n) == GZ_OK);
@@ -1335,6 +1429,7 @@ done:
 
 static void op_body_saves(const ct_world_t *w) { op_saves(w, 0); }
 static void op_body_saves_old(const ct_world_t *w) { op_saves(w, 1); }
+static void op_body_saves_kept(const ct_world_t *w) { OP_KEEP = 1; op_saves(w, 0); OP_KEEP = 0; }
 static void op_body_attempts(const ct_world_t *w) { op_attempts(w); }
 static void op_body_failed(const ct_world_t *w) { op_failed_restarts(w); }
 static void op_body_member(const ct_world_t *w) { op_member_hostile(w); }
@@ -1386,6 +1481,8 @@ static void test_chan_opening(void)
     CT_BODY = op_body_saves;
     zd_gate_at(2);
     CT_BODY = op_body_saves_old;
+    zd_gate_at(1);
+    CT_BODY = op_body_saves_kept;
     zd_gate_at(1);
     CT_BODY = op_body_member;
     zd_gate_at(2);

@@ -77,6 +77,8 @@ Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
      ok), the program writes the bundle itself with the live factory alone,
      and the revoked commitment still gets its penalty. Then locked, the
      program pays the live factory at E from the bundle it wrote, as in 16.
+     17c: of two attempts of one lobby, the one whose channel index is
+     retired leaves the bundle, and no other.
 Payments (SL2-E2b):
  18. The member shows its channel (view kind 13). Its invoice, its can_pay
      and its payment are refused, not_live: no channel the program makes
@@ -1308,14 +1310,14 @@ class FakeChainExit:
         self.p.wait(timeout=30)
 
 
-def append_batches(exe, work, logs, key_store, waves):
+def append_batches(exe, work, logs, key_store, waves, first=0):
     """The factories' saved records into the stopped member's journal through
     --test-append-batch, as the node would have saved them: wave after wave
     (a wave's exits end before the next wave's plans, so the node never holds
     more live plans than it can), in a wave one batch per save index (each
     factory's k-th save in batch k)."""
     ok = True
-    for w, factories in enumerate(waves):
+    for w, factories in enumerate(waves, first):
         ok = append_wave(exe, work, logs, key_store, factories, w) and ok
     return ok
 
@@ -1398,6 +1400,7 @@ def many_factories_cases(exe, work, logs, start_member, key_store, breach, first
     locked_pays_at_e(lk, "17", E, own, ftxid, held, nodes, dist, exits=2)
     lk.stop()
     bundle_rollback_cases(bundle, start_member, exe, key_store)
+    retired_attempt_cases(exe, work, logs, key_store, start_member, later, driver_facts(later.facts)[0], held, E, own)
 
 
 def locked_api_status(exe, data_dir, key_store):
@@ -1438,6 +1441,43 @@ def locked_api_status(exe, data_dir, key_store):
             p.wait()
         shutil.rmtree(run, ignore_errors=True)
     return body
+
+
+def retired_attempt_cases(exe, work, logs, key_store, start_member, later, later_held, held, E, own):
+    """Case 17c (rev439f M-1): an attempt leaves the bundle when its channel's index is retired (channel_index in
+    state 3: its funding is Dead), and only then, and only that attempt. The other one, the live factory's, stays: a
+    locked wallet is still paid by it at E."""
+    leaf = bytes.fromhex(internal(next(h for h in later_held if h[3] == "3")[7]))   # kind 3, the channel payout: what it spends
+    scope = bytes.fromhex(next(iter(later.saves.values()))[0][1])[2:34]
+
+    class Index:
+        """The attempt's channel_index in one state, as one save (journal.md 9.2; a member's)."""
+        def __init__(self, state):
+            rec = b"".join(struct.pack("BB", f, len(v)) + v for f, v in (
+                (2, leaf), (4, struct.pack(">I", 1)), (6, struct.pack(">I", 200)), (8, b"\x02"), (10, scope), (12, b"\x5e" * 32),
+                (14, struct.pack(">I", 0)), (18, bytes([state])), (20, b"\x02")))
+            self.saves = {0: [(0x0005001c, rec.hex())]}
+
+    def factories(name):
+        un = start_member(name)
+        bw = un.wait_for(r"bundle-written factories=(\d+) counter=(\d+)", timeout=20)
+        ok = un.wait_for(r"pfile state=ok", timeout=20) is not None and un.count(r"fatal") == 0
+        no_node_error(un, name)
+        un.stop()
+        return int(bw.group(1)) if bw and ok else None
+
+    check(append_batches(exe, work, logs, key_store, [[Index(2)]], first=10), "17c: the attempt's channel index, used, on record")
+    n = factories("member-ch-17c-used")
+    check(n == 2, "17c: a channel in use: both attempts stay in the bundle (%s)" % n)     # kills bun-retired-any-state
+    check(append_batches(exe, work, logs, key_store, [[Index(3)]], first=11), "17c: the same index, retired, on record")
+    n = factories("member-ch-17c-retired")
+    check(n == 1, "17c: retired: that attempt leaves the bundle, the other stays (%s)" % n)   # kills bun-retired-kept, bun-retired-any-channel
+    lk = start_member("member-ch-locked-17c", locked=True)
+    ent = lk.wait_for(r"lwatch-bundle-entry index=0 member=(\d+) end_height=(\d+) payouts=(\d+)", timeout=20)
+    check(ent is not None and ent.groups() == (str(own), str(E), str(len(held))) and
+          lk.count(r"lwatch-bundle-entry index=\d+ member=") == 1,
+          "17c: locked, the live factory's payouts are the ones kept (%s)" % (ent.groups() if ent else None,))
+    lk.stop()
 
 
 def bundle_rollback_cases(bundle, start_member, exe, key_store):
