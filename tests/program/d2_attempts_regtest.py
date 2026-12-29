@@ -18,8 +18,9 @@ Each lobby has four members and a minimum of three.
      channel at another index, stores commitment 0 and acks. The first
      attempt's channels stay on their records.
   2. stopped: m1 is stopped before it answers O1 and then killed, once the
-     other three have stored their channels. The attempt fails, and the next
-     one is opened and acked by those three.
+     other three have stored their channels. The attempt fails, m1 comes back
+     and sits out one ready check, and the next attempt is opened and acked by
+     those three.
 In both, no honest member's hold is refused and none says an opening failed in
 the attempt that ends, the host broadcasts nothing (its recovery plan for
 design 2 is not built: program_d2_open_regtest, 3) and the coin is unspent.
@@ -87,6 +88,10 @@ def attempt(exe, work, rt, which):
         check(h.wait_for(r"sign-outcome scope=%s .*blamed=1\b" % t.tag, timeout=300) is not None,
               "%s: the attempt ends at the host, one member named" % name)
         check(h.wait_for(r"chan-index-retired ", timeout=30) is not None, "%s: the host's places come back" % name)
+        if which == "stopped":   # back, so the lobby is at its target again (terms.md 9); it sits out one ready check
+            old["m1"] = ms["m1"]
+            ms["m1"] = member(w, "m1")
+            check(started(ms["m1"]), "%s: m1 starts again" % name)
         if which == "withheld":   # killed between the two attempts
             old["m2"] = ms["m2"]
             ms["m2"].p.kill()
@@ -112,9 +117,9 @@ def attempt(exe, work, rt, which):
             check(len(o) == len(s) == want and o == s and o[-1] != first[n], "%s: %s opened and stored a second channel" % (name, n))
             check(not has(m, r"chan-(hold-missing|bind-refused|open-failed|open-refused|places-full)"),
                   "%s: nothing of %s's is refused" % (name, n))
-        ends = [i for i, _ in lines(h, r"sign-outcome scope=%s .*blamed=0\b" % t.tag)]
+        end = h.wait_for(r"sign-outcome scope=%s .*blamed=0\b" % t.tag, timeout=60, start=at)
         stored = [i for i, _ in lines(h, r"chan-open-stored ") if i > at]
-        check(len(stored) == 3 and any(i > stored[-1] for i in ends), "%s: the host holds the three, and names nobody" % name)
+        check(len(stored) == 3 and end is not None, "%s: the host holds the three, and names nobody" % name)
         check(h.count(r"sign-begin scope=%s" % t.tag) == 2, "%s: two attempts, not more" % name)
         cs = [x.group(1) for _, x in lines(h, r"chan-index-reserved c=(\d+) ")]
         check(len(cs) == 7 and len(set(cs)) == 7, "%s: no index c is given twice (%s)" % (name, ",".join(cs)))
@@ -122,8 +127,9 @@ def attempt(exe, work, rt, which):
               "%s: the host signs no funding, so nothing is broadcast" % name)
         rt.mine(1)
         check(D.coin_unspent(rt, coin, addr), "%s: the host's coin is unspent" % name)
-        check(h.count(r"chan-index-retired ") >= 4 and h.wait_for(r"lobby scope=%s role=host state=7" % t.tag, timeout=30)
-              is not None, "%s: the lobby ends Failed" % name)
+        check(h.wait_for(r"lobby scope=%s role=host state=7" % t.tag, timeout=30) is not None and
+              h.count(r"chan-index-retired ") == 7, "%s: the lobby ends Failed, and the host's places are free: it never signed"
+              % name)
         w.stop()
         # the journals: the first attempt's channel used and kept; the second's too, at another index
         for n in HONEST:

@@ -508,7 +508,7 @@ static void op_member_hostile(const ct_world_t *w)
             s0 = NSENT;
             m0 = h_mark(&N[1]);
             if (v) w_msg(1, &CT_LINK[1], 1028, w->scope, o3, n3);      /* kills b9b3-late-o3 */
-            else w_tip(1, 1000);                                       /* kills b9b3-outlives-round */
+            else w_tip(1, 1000);      /* kills b9b3-outlives-round, b9b3-abort-ignored (case 5), b9b3-next-ignored (case 6) */
             CHECK(h_said(&N[1], m0, "why=round") && !ct_chan(1) && op_idx(1)->state == 3 && CT_SG[1].signed_other == 0);
             CHECK(CT_NOW[1] == 0 && op_channel_sends(1, s0) == 0);
             if (ct_chan(1)) printf("  round case %d (%d) keeps its opening\n", i, v);

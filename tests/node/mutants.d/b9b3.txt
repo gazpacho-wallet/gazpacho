@@ -29,11 +29,41 @@ b9b3-superseded	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].openi
 b9b3-open-rate	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) return "rate";\n    gz_chw_init	    gz_chw_init
 b9b3-open-late	core/node/chanpart.c	    if (ct_late(c, k)) return "late";\n    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate	    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate
 b9b3-own-payout	core/node/chanpart.c	    if (!c->cfg.host && memcmp(s->lobby.m.payout_script, lf.payout, 34) != 0) return "payout";	    if (0) return "payout";
-b9b3-combined-retired	core/node/chanpart.c	r->state == GZ_SIGN_ROUND_FAILED && r->tier_state[0] != GZ_SIGN_TIER_DONE && !r->have_final[0];	r->state == GZ_SIGN_ROUND_FAILED;
-b9b3-room	core/node/chanpart.c	        n += !p->ch[i].used || (x && op_never(c, x));	        n += 1u + 0u * (x != NULL);
+b9b3-room	core/node/chanpart.c	        n += !p->ch[i].used || (x && op_never(c, x)) ||	        n += 1u || (x && op_never(c, x)) ||
 b9b3-load-freed	core/node/chanpart.c	            if (k && k->in_round) memset(k, 0, sizeof *k);	            (void)k;
 b9b3-host-no-hold	core/node/chanpart.c	        else why = "hold";	        else { }
 b9b3-tick-not-told	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_HOST) op_tell(c, OP_STEP, x->pos, x->round_id);\n    return GZ_OK;\n}	    return GZ_OK;\n}
 b9b3-cancel-nested	core/node/signslot.c	    if (c->busy[ENG_SIGN] && !c->sg_defer) {	    if (0) {
 b9b3-cancel-lost	core/node/signslot.c	        if (c->sg_cancel_due >> i & 1u) st = sg_enter(c, 1, NULL, c->slots[i].scope, NULL, out);\n	
-b9b3-begin-no-room	core/node/signslot.c	    if (d2 && c->chp_on && gz_op_room(c) < n) return	    if (0) return
+b9b3-begin-no-room	core/node/signslot.c	    if (d2 && c->chp_on && gz_op_room(c, NULL) < n) return	    if (0) return
+b9b3-no-park	core/node/chanpart.c	    if (!why && strcmp(at, "start") != 0) {	    if (0) {
+b9b3-park-unsnapped	core/node/chanpart.c	            k->snap = k->e.p;                                                               /* RULE-NODE:OP_PARK_SNAP */\n            k->have_snap = 1;\n	            /* RULE-NODE:OP_PARK_SNAP */\n
+b9b3-live-parked	core/node/chanpart.c	if (!k->in_round || k->opening || !op_waits(c, k) || k->role	if (!k->in_round || k->opening || k->role
+b9b3-start-oldest	core/node/chanpart.c	(!mine || y->c > x->c)	(!mine || y->c < x->c)
+b9b3-start-live-last	core/node/chanpart.c	if (o_live > live || (o_live == live && (!mine || y->c > x->c))) return 1;	if (!mine || y->c > x->c) return 1;
+b9b3-host-kept	core/node/chanpart.c	r->state == GZ_SIGN_ROUND_FAILED);           /* RULE-NODE:OP_NEVER_FUNDED */	r->state == GZ_SIGN_ROUND_FAILED && !r->have_final[0]);           /* RULE-NODE:OP_NEVER_FUNDED */
+b9b3-planned-retired	core/node/chanpart.c	(funding == 0 && r && r->state == GZ_SIGN_ROUND_FAILED);	(funding == 0 && r && (r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DONE));
+b9b3-signed-retired	core/node/fundslot.c	(f->fac[i].state != 0 || f->fac[i].signed_len)) return -1;	f->fac[i].signed_len) return -1;
+b9b3-signed-unseen	core/node/fundslot.c	(f->fac[i].state != 0 || f->fac[i].signed_len)) return -1;	f->fac[i].state != 0) return -1;
+b9b3-live-retired	core/node/fundslot.c	return e->state == GZ_FUND_ST_FAILED || e->state == GZ_FUND_ST_DEAD;	return 1;
+b9b3-released-kept	core/node/fundslot.c	return e->state == GZ_FUND_ST_FAILED || e->state == GZ_FUND_ST_DEAD;	return e->state == GZ_FUND_ST_DEAD;
+b9b3-host-dead-kept	core/node/fundslot.c	return e->state == GZ_FUND_ST_FAILED || e->state == GZ_FUND_ST_DEAD;	return e->state == GZ_FUND_ST_FAILED;
+b9b3-start-no-sweep	core/node/chanpart.c	    gz_status_t st = c->cfg.host ? op_sweep(c, ENG_CHAN, out) : GZ_OK;	    gz_status_t st = GZ_OK;
+b9b3-dead-kept	core/node/fundslot.c	    if (rep->kind == GZ_FUND_R_DEAD && c->chp_on && !c->cfg.host) {	    if (0) {
+b9b3-room-due	core/node/chanpart.c	    return n > due ? n - due : 0;	    (void)due;\n    return n;
+b9b3-member-room	core/node/chanpart.c	    return gz_op_room(c, scope) == 0;	    return 0;
+b9b3-ready-when-full	core/node/lobbyslot.c	    if (!s->host && gz_op_member_full(c, scope)) return 1;	    if (0) return 1;
+b9b3-take-when-full	core/node/signslot.c	    if (!c->cfg.host && r->def.design2 && gz_op_member_full(c, r->def.outer_digest)) {	    if (0) {
+b9b3-late-o3	core/node/chanpart.c	    if (op_over(c, k)) return op_fail(c, k, "round", out);	    if (0) return op_fail(c, k, "round", out);
+b9b3-outlives-round	core/node/chanpart.c	c->chp->ch[i].opening && op_over(c, &c->chp->ch[i])) return 1;	0) return 1;
+b9b3-abort-ignored	core/node/chanpart.c	    return !r || r->ack_refused || r->why == GZ_SIGN_WHY_HOST_ABORT ||\n           (r->state	    return !r || r->ack_refused ||\n           (r->state
+b9b3-next-ignored	core/node/chanpart.c	            return 1;                                                                        /* RULE-NODE:OP_NEXT_ENDS */	            {}                                                                               /* RULE-NODE:OP_NEXT_ENDS */
+b9b3-freed-bound	core/node/chanpart.c	    if (k->e.cfg.signer.ctx) port->unbind(port->ctx, &k->e.cfg.signer);                     /* RULE-NODE:OP_UNBOUND */	    (void)port;                     /* RULE-NODE:OP_UNBOUND */
+b9b3-refused-bound	core/node/chanpart.c	    if (k && k->e.cfg.signer.ctx) port->unbind(port->ctx, &k->e.cfg.signer);\n	    (void)port;\n
+b9b3-pay-setup	core/node/chanpart.c	(uint8_t)p->pcfg.role && !op_waits(c, k)) {	(uint8_t)p->pcfg.role) {
+b9b3-pay-resumed	core/node/chanpart.c	p->ch[i].active && !op_waits(c, &p->ch[i])) first	p->ch[i].active) first
+b9b3-unheld-taken	core/node/chanpart.c	    return !r || r->state != GZ_SIGN_ROUND_LIVE; 	    return r && r->state != GZ_SIGN_ROUND_LIVE; 
+b9b3-f34-length	core/node/chanpart.c	        if (v.len != 4 || !k->have_fund_op) return GZ_ERR_CORRUPT;\n        k->k_index	        if (!k->have_fund_op) return GZ_ERR_CORRUPT;\n        k->k_index
+b9b3-f34-range	core/node/chanpart.c	        if (k->role == GZ_CH_SIDE_HOST ? k->k_index != 0 : k->k_index >= GZ_LOBBY_PAYOUT_INDEX_END) return GZ_ERR_CORRUPT;\n	
+b9b3-unsaved-status	core/node/chanpart.c	gz_status_t st = k->unsaved ? GZ_OK : save_batch(	gz_status_t st = save_batch(
+b9b3-goes-on	core/node/chanpart.c	            if (c->n_op > told && c->op_tell[c->n_op - 1].what == OP_FAILED) break;	            (void)told;
