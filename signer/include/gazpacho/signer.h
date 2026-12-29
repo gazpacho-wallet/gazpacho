@@ -97,7 +97,9 @@ typedef enum {
     GZ_SG_E_AX_FAMILY,      /* RULE-SG:AX_REGISTERED (spec/safety-rule.md 3b, AX-R1): an automatic pre-signed
                                spend whose family is not in the register compiled in (gazpacho/autospend.h)
                                with code behind it; nothing signed */
-    GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
+    GZ_SG_E_NOT_YET = 100,  /* stage 1 only: the operation lands in step S4 */
+    GZ_SG_E_LIMIT = 103     /* signer-process.md 5.1: a limit the signer keeps would be exceeded (A5: a channel
+                               state above the member's capacity or the balance cap); nothing signed */
 } gz_sg_err_t;
 
 /* ---- 2.1 shape ---- */

@@ -133,6 +133,8 @@ typedef struct {
      * channel output's index there, chan_amount[i] its amount (c), and
      * kickoff[i] is zero: there is none. */
     uint8_t leaf_form;
+    uint64_t reserve;                    /* P(R), terms.md 4.4, at the proposal's tree fee rate (A5: the capacity) */
+    uint8_t payout_spk[34];              /* a member's own record-64 script, which this signer derived itself (C2) */
     uint32_t chan_vout[SG_HOLD_MAX_MEMBERS];
     uint64_t chan_amount[SG_HOLD_MAX_MEMBERS];
     uint8_t tree_txid[GZ_SIGN_MAX_ITEMS][32];
@@ -163,10 +165,36 @@ typedef struct {
     uint64_t own_done;                   /* highest own commitment completed, or GZ_SG_CH_NONE */
     uint64_t other_n;                    /* highest other-side commitment signed, or GZ_SG_CH_NONE */
     uint8_t other_txid[32];
+    /* A5 (chan_balance.c; signer-process.md 5.10 P-5): the state of commitment own_done, of the other side's
+     * other_n and, on a host, of other_n - 1 (what a rollback returns to), each only when its number is one; the
+     * member's balance and payments are read from these, never from a request. In memory until piece A4. */
+    gz_ch_state_t own_st, other_st, prev_st;
+    int have_prev;
+    uint8_t prev_txid[32];
+    uint64_t capacity;                   /* CH-14: the channel output less the payout reserve P(R), from the hold */
+    uint8_t k_spk[34];                   /* a member's: BIP 86 of the only member_K it signs, from the hold (CH-16) */
+    uint32_t life;                       /* its entry in ch_life */
     uint8_t payout[34];                  /* the member's payout_script (CH-OP-1) */
     uint8_t payout_len;
     sg_ch_vn_t vn[SG_CH_VN];
 } sg_ch_t;
+
+/* A5: a channel that was bound in this signer's life, by its funding
+ * outpoint: its numbers and the digests of its last states when it was last
+ * bound or unbound. A bind of the outpoint at any other numbers or states,
+ * none included, is refused (chan_balance.c). Never dropped before the
+ * signer ends. At most SG_LIFE_MAX outpoints in one life: one more is
+ * refused (GZ_SG_E_SLOT) until a restart; the register of channel indexes
+ * holds no more channels either. Across a restart piece A4 keeps it. */
+#define SG_LIFE_MAX GZ_SG_CH_INDEX_MAX
+typedef struct {
+    int used;
+    uint8_t funding_txid[32];
+    uint32_t funding_vout;
+    uint64_t own_done, other_n;          /* as in sg_ch_t; GZ_SG_CH_NONE */
+    int have_prev;
+    uint8_t own_id[32], other_id[32], prev_id[32];
+} sg_ch_life_t;
 
 /* A channel index recorded for a scope (gz_sg_ch_index, d2-open.md 4.1):
  * this signer's epoch and role, so (scope, c) is the whole key. */
@@ -194,9 +222,14 @@ struct gz_signer {
     uint8_t hold_buf[GZ_PAYOUT_TX_MAX];  /* a payout's bytes, zero between calls */
     sg_ch_t chans[GZ_SG_CH_MAX];
     sg_ch_index_t ch_index[GZ_SG_CH_INDEX_MAX];   /* gz_sg_ch_index's register (B9-4) */
+    sg_ch_life_t ch_life[SG_LIFE_MAX];            /* the channels bound in this life (A5) */
     gzt_tx ch_tx[2];                     /* gz_sg_ch_bind's parses, zero between calls */
     gz_ch_commit_t ch_commit;            /* chan_sign.c's builds, zero between calls */
     gz_ch_htlc_tx_t ch_htlc[GZ_CH_MAX_HTLC];
+    /* A5 (signer-process.md 5.11 C3): the balance cap, sat; 0: UNPROTECTED_MAX of the channel's capacity. No
+     * function of the shipped library sets either; the signer's page will set the cap (S1-11). */
+    uint64_t balance_cap;
+    int test_opening;                    /* signer/tests/standin_hold.c only: commitment 0 of any balance and payments */
     uint64_t ch_counter;                 /* session_id32's in-memory counter (signing-round.md 8) */
     gz_ch_penalty_t ch_pen[GZ_CH_MAX_PENALTY];   /* gz_sg_ch_penalties' builds, zero between calls */
     gz_ch_penalty_scratch_t ch_pen_sc;   /* gz_ch_penalties' work space, zero between calls */
@@ -272,6 +305,26 @@ void sg_tree_crypto(const gz_signer_t *sg, sg_crypto_ctx_t *cc, gz_tree_crypto_t
 gz_sg_err_t sg_receive_script(const gz_signer_t *sg, uint32_t index, uint8_t script[34]);
 /* sweep.c's, for gz_sg_slot_drop: forget and wipe the scope's held tree */
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
+/* hold.c's (A5): P(R) of the scope's hold; 0 with no hold */
+uint64_t sg_hold_reserve(const gz_signer_t *sg, const uint8_t scope[32]);
+/* hold.c's (A5, CH-16): 1 and the member's own payout script of the scope's hold; 0 with none */
+int sg_hold_payout(const gz_signer_t *sg, const uint8_t scope[32], uint8_t spk[34]);
+/* chan_balance.c's (A5): GZ_SG_OK when `t` stands where this signer left its channel, or was never bound in this
+ * life, with t->life its entry (still unused when new) and a prev_st that is not the one kept forgotten. Otherwise
+ * GZ_SG_E_NUMBER (other numbers, none included), GZ_SG_E_KIND (another state) or GZ_SG_E_SLOT (no room) */
+gz_sg_err_t sg_life_find(const gz_signer_t *sg, sg_ch_t *t);
+/* ... and write the channel's numbers and digests there: at its bind, and before it is forgotten */
+void sg_life_keep(gz_signer_t *sg, const sg_ch_t *ch);
+/* chan_balance.c's (A5, P-5): may `st` be this channel's next commitment, this signer's own (`own` 1) or the other
+ * side's? Its balance is the one that follows from the last state on that side and the payments that came and went
+ * (`paid`: those fulfilled, each with its secret), its keys are unchanged, and it is within the cap. GZ_SG_E_ARG,
+ * GZ_SG_E_KIND or GZ_SG_E_LIMIT otherwise; nothing changes. */
+gz_sg_err_t sg_bal_next(const gz_signer_t *sg, const sg_ch_t *ch, int own, const gz_ch_state_t *st,
+                        const gz_ch_paid_t *paid, uint32_t n_paid);
+/* ... and record it, once completed or signed, before own_done, other_n and other_txid move on */
+void sg_bal_took(sg_ch_t *ch, int own, const gz_ch_state_t *st);
+/* ... and at a bind after a restart: the last states from the journal, taken only as far as they are proved */
+gz_sg_err_t sg_bal_bind(gz_signer_t *sg, sg_ch_t *ch, const gz_sg_ch_bind_t *b);
 /* chan_sign.c's: unbind every channel of the scope */
 void sg_ch_forget(gz_signer_t *sg, const uint8_t scope[32]);
 

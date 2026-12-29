@@ -63,8 +63,10 @@ enum {
                                      gate freezes: nothing it is owed is failed back or lowered */
     GZ_CH_RULE_CLAIM_DELAY = 35,  /* CLAIM-SAFETY 1.4, CE-1: the host's HTLC-timeout of a payment to the member
                                      carries nSequence D, so only the member's claim spends it for D blocks */
-    GZ_CH_RULE_CLAIM_LOCKS = 36   /* CLAIM-SAFETY 5.1, CE-4: each claim rung above the first is held back by its
+    GZ_CH_RULE_CLAIM_LOCKS = 36,  /* CLAIM-SAFETY 5.1, CE-4: each claim rung above the first is held back by its
                                      own BIP 68 lock, so a holder can broadcast only the rungs that have matured */
+    GZ_CH_RULE_SG_BALANCE = 37    /* signer-process.md 5.10 P-5, 5.11 C3 (A5): the signer signs only a state whose
+                                     member balance follows from the last one it signed, within its cap */
 };
 
 #endif
