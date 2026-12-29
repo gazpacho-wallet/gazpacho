@@ -901,11 +901,14 @@ typedef struct {
  * hand-off tried again (its plan's save and its log lines); each of them
  * changed to another attempt (docs/notes/d2-open.md 6.5: 4 n watches
  * dropped, a plan saved with its lines), and every attempt's watch set or
- * dropped. Bytes: each exit's step records and package, and the plans'
- * saves. */
+ * dropped; a wait said for each plan place (its line, its item, a line for
+ * a plan that cannot be made) and a line for each Dead attempt said
+ * buried. Bytes: each exit's step records and package, the plans' saves,
+ * and those lines and items. */
 #define XS_PATH (GZ_NODE_EXIT_MAX_DEPTH + 2u)
-#define XS_MAX_STEP_ACTIONS (GZ_NODE_MAX_EXITS * (13u * XS_PATH + 24u) + XS_PATH + 8u + 2u * (GZ_NODE_EXIT_PLANS + GZ_NODE_MAX_CHANNELS))
-#define XS_MAX_STEP_BYTES (GZ_NODE_MAX_EXITS * 192u * 1024u + 128u * 1024u)
+#define XS_MAX_STEP_ACTIONS (GZ_NODE_MAX_EXITS * (13u * XS_PATH + 24u) + XS_PATH + 8u + 2u * (GZ_NODE_EXIT_PLANS + GZ_NODE_MAX_CHANNELS) + \
+                             3u * GZ_NODE_EXIT_PLANS + (GZ_NODE_EXIT_PLANS + GZ_NODE_MAX_CHANNELS))
+#define XS_MAX_STEP_BYTES (GZ_NODE_MAX_EXITS * 192u * 1024u + 128u * 1024u + 16u * 1024u)
 
 #define SLOT_FREE    0
 #define SLOT_OPEN    1
