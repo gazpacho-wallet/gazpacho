@@ -244,7 +244,9 @@ typedef struct {
          * issues (an engine leaves it 0); the chain view names it on the answer
          * (WATCHES, GENERATIONS). */
         struct { uint8_t txid[32]; uint32_t depth; uint32_t gen; } watch_tx;      /* txid in hashing order */
-        struct { gz_outpoint_t outpoint; uint32_t depth; uint32_t gen; } watch_outpoint;
+        /* `first`: a channel's funding output, whose revoked spend must be answered in time: the chain view has a
+         * thread for each server that looks at it whatever the other servers do. */
+        struct { gz_outpoint_t outpoint; uint32_t depth; uint32_t gen; int first; } watch_outpoint;
         struct { int is_tx; gz_outpoint_t what; } unwatch;          /* UNWATCH; what.vout unused for a txid */
         /* SET_TIMER: setting an identifier that is already set replaces it. */
         struct { uint64_t timer_id; uint64_t delay_ms; } set_timer;
