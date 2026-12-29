@@ -150,7 +150,7 @@ static void sim_ch_7c(void)
      * signature completes nothing */
     CHECK(S.member.sent[S.member.n_sent - 1].type == GZ_CHE_MSG_REESTABLISH &&
           memcmp(S.member.sent[S.member.n_sent - 1].vnonce, old_vn, 66) != 0);
-    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &st, n, lost.psig, sig, txid) == GZ_SG_E_PSIG);
+    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &st, n, NULL, 0, lost.psig, sig, txid) == GZ_SG_E_PSIG);
     CHECK(sim_sync(&S) == 0);
     CHECK(S.member.e->p.own_n == n && S.member.e->p.own_state.n_htlcs == 1 && agree());
     CHECK(can_close(&S.member));
@@ -450,8 +450,8 @@ static void refused_after_resend(int who)
     for (i = 0; i < S.member.n_saves; i++)
         if ((S.member.saves[i].records & GZ_CHE_REC_S2) && S.member.saves[i].snap.own_n == n) s2_for_n++;
     CHECK(s2_for_n == 1);
-    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, resent->psig, sig, txid) != GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, lost.psig, sig, txid) != GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, NULL, 0, resent->psig, sig, txid) != GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, NULL, 0, lost.psig, sig, txid) != GZ_SG_OK);
     CHECK(can_close(&S.member) && can_close(&S.host));
     /* qr197 H1: the host holds the refused payment until n is revoked; the
      * channel goes on and the member is paid the 50,000 and the 5,000 */

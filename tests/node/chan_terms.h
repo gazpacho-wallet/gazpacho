@@ -38,6 +38,7 @@ static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID
     CT_SG[s].owed += st->member_balance;
     memset(o, 0, sizeof *o);
     memset(o->psig, 0x5a, sizeof o->psig);
+    o->psig[0] = (uint8_t)st->n_htlcs;     /* ct_complete: a signature is good for its own commitment only */
     memset(o->txid, (int)(0x60 + s + 2 * (int)n), 32);
     return 0;
 }
@@ -45,7 +46,8 @@ static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID c
                        uint8_t txid[32])
 {
     int s = *(int *)ctx;
-    (void)st; (void)psig; CT_PAID_UNUSED
+    CT_PAID_UNUSED
+    if (psig[0] != (uint8_t)st->n_htlcs) return 1;
     if (CT_BAD_PSIG) return 1;
     CT_SG[s].completed++;
     if (s == 1 && CT_WATCH && CT_MARK < 0)
@@ -56,6 +58,7 @@ static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID c
     return 0;
 }
 static int ct_yes(void *ctx, const uint8_t p[33], const uint8_t s[32]) { (void)ctx; (void)p; (void)s; return 0; }
+static int ct_rollback(void *ctx, uint64_t n, const uint8_t t[32]) { (void)ctx; (void)n; (void)t; return 0; }
 static int ct_secret(void *ctx, uint64_t n, uint8_t s[32]) { (void)ctx; memset(s, (int)(n + 1), 32); return 0; }
 static int ct_penalties(void *ctx, const gz_ch_state_t *st, const uint8_t s[32], gz_ch_penalty_signed_t *o, uint32_t *n)
 {
@@ -112,6 +115,7 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     sg->check_secret = ct_yes;
     sg->member_secret = ct_secret;
     sg->host_pcs = ct_pcs;
+    sg->rollback = ct_rollback;
     sg->penalties = ct_penalties;
     sg->claims = ct_claims;
     return 0;
@@ -620,28 +624,6 @@ static void ct_offer(const ct_world_t *w, const gz_ct_t *e)
     }
 }
 
-/* A tip the member does not know (d2-open.md 8, "The tip"): its engine has no environment, so a payment is not even
- * committed. With height 0 in its place every date would lie ahead. */
-static void ct_no_tip(void)
-{
-    uint8_t amt[8], hash[32], cltv[4], yes = 1;
-    chp_chan_t *k = ct_chan(1);
-    gz_node_t *c = N[1].n;
-    uint32_t signs = CT_SG[1].signed_other;
-    k->lv_sync = 1;
-    c->tip = 0;
-    k->e.env_set = 0;                       /* as a start leaves it */
-    gz_put_u64(amt, 200);
-    memset(hash, 0x7d, 32);
-    gz_put_u32(cltv, 990);                  /* past at the real tip, 1,000 */
-    h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
-    CHECK(w_cmd(0, 0x7e94, a, 5) == 200);
-    for (int i = 0; i < 12; i++) w_turn();
-    CHECK(!k->e.env_set && gz_che_member_balance(&k->e) == 0);                /* kills b9c-pay-env-tip */
-    CHECK(CT_SG[1].signed_other == signs);
-    c->tip = 1000;
-}
-
 /* ---- saved and restored ---------------------------------------------------------------------------------------- */
 
 /* Node 6 as node n on the first `upto` batches of its journal; *chan its channel, or NULL when none was saved. */
@@ -688,6 +670,276 @@ static void ct_replay_end(void)
     ALIVE[SCRATCH] = 0;
     h_free(&N[SCRATCH]);
     memset(&N[SCRATCH], 0, sizeof N[SCRATCH]);
+}
+
+/* ---- a member that knows no tip (channel.md 12.1; d2-open.md 8, "The tip") ------------------------------------- */
+
+static int CT_M = 1;                   /* the member's node: 1, or SCRATCH once restarted from its journal */
+static wconn_t *CT_CN;
+
+static chp_chan_t *ct_side(int side) { return ct_chan(side ? CT_M : 0); }
+
+/* A payment the host offers, its own gate skipped; the command's answer. */
+static int ct_pay(uint8_t tag)
+{
+    uint8_t amt[8], hash[32], cltv[4], yes = 1;
+    gz_put_u64(amt, 200);
+    memset(hash, tag, 32);
+    gz_put_u32(cltv, 1200);
+    h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
+    return w_cmd(0, 0x7e94, a, 5);
+}
+
+/* The next message on its way is delivered; 0 when there is none. */
+static int ct_deliver(void)
+{
+    for (size_t k = 0; k < NQ; k++) {
+        wmsg_t m = Q[k];
+        if (!m.rec) continue;
+        Q[k].rec = NULL;
+        w_msg(m.to, &m.link, m.kind, m.scope, m.rec, m.len);
+        free(m.rec);
+        return 1;
+    }
+    NQ = 0;
+    return 0;
+}
+
+static void ct_settle(void)
+{
+    int n = 0;
+    while (ct_deliver() && ++n < 400) {}
+    CHECK(n < 400);
+}
+
+/* The connection goes, with all that was on its way. */
+static void ct_down(void)
+{
+    lt_key_t hk;
+    whost(&hk);
+    const gz_link_t hl = h_link(hk.pub, CT_CN->mlink.local.key);
+    for (size_t k = 0; k < NQ; k++) free(Q[k].rec);
+    NQ = 0;
+    CT_CN->up = 0;
+    w_peer(0, &hl, 0, 0, 0, 0);
+    if (ALIVE[CT_CN->node]) w_peer(CT_CN->node, &CT_CN->mlink, 0, 1, CT_CN->epoch, CT_CN->index);
+}
+
+static void ct_up(void)
+{
+    lt_key_t hk;
+    whost(&hk);
+    const gz_link_t hl = h_link(hk.pub, CT_CN->mlink.local.key);
+    NOW += 60000;                      /* the host closes a link that comes back too often */
+    CT_CN->up = 1;
+    w_peer(0, &hl, 1, 0, 0, 0);
+    w_peer(CT_CN->node, &CT_CN->mlink, 1, 1, CT_CN->epoch, CT_CN->index);
+    CHECK(CT_CN->up == 1);
+}
+
+/* What a start leaves the member with while its chain says nothing. */
+static void ct_forget_tip(void)
+{
+    N[CT_M].n->tip = 0;
+    ct_side(1)->e.env_set = 0;
+}
+
+/* The member's gate open and its watch answered, as in ct_offer: a payment is refused for the tip alone. */
+static void ct_let(void)
+{
+    chp_chan_t *k = ct_side(1);
+    k->lv_sync = 1;
+    k->e.cfg.gate_passed = 1;
+    k->e.frozen = 0;            /* a start with no round held froze it (CN-18), which is not this test's subject */
+    k->e.cfg.gate = ct_gate;
+}
+
+static size_t ct_count(int n, size_t from, uint16_t kind)
+{
+    size_t c = 0;
+    for (size_t i = from; i < NSENT; i++) c += SENT[i].node == n && SENT[i].kind == kind;
+    return c;
+}
+
+/* Whether the member's payment engine takes the channel as connected. */
+static int ct_pay_linked(void)
+{
+    const chp_t *p = N[CT_M].n->chp;
+    return p->pay.cfg.ch[ct_side(1) - p->ch].connected;
+}
+
+/* Connected and waiting: nothing sent, nothing signed by either side, and the host can offer nothing. */
+static void ct_waits(const char *at)
+{
+    chp_chan_t *h = ct_side(0), *m = ct_side(1);
+    const size_t s0 = NSENT;
+    const uint32_t sg0 = CT_SG[0].signed_other, sg1 = CT_SG[1].signed_other;
+    const uint32_t mu = m->e.p.n_upd, hu = h->e.p.n_upd;
+    int ok = m->reest_wait && !m->e.p.reest && h->e.p.reest && !m->e.env_set;
+    ok &= !ct_pay_linked();                                                 /* kills b9c-reest-wait-linked */
+    ok &= ct_pay(0x51) == 409 && ct_pay(0x52) == 409;                       /* kills b9c-reest-no-wait */
+    ct_settle();
+    ok &= ct_count(0, s0, 1034) == 0 && ct_count(CT_M, s0, 1048) == 0 && ct_count(CT_M, s0, 1050) == 0;
+    ok &= CT_SG[0].signed_other == sg0 && CT_SG[1].signed_other == sg1;
+    ok &= m->e.p.n_upd == mu && h->e.p.n_upd == hu && !m->e.p.failed && !h->e.p.failed;
+    CHECK(ok);
+    if (!ok) printf("  ct_waits: %s: wait %d reest %d/%d n_upd %u/%u failed %d/%d\n", at, m->reest_wait, h->e.p.reest,
+                    m->e.p.reest, h->e.p.n_upd, m->e.p.n_upd, h->e.p.failed, m->e.p.failed);
+}
+
+/* Everything delivered: both logs empty, no version held, no side failed, and the channel takes `more` payments at
+ * once and ends the same way. */
+static void ct_clean(const char *at, int j, int more)
+{
+    for (int round = 0; round <= 1; round++) {
+        ct_settle();
+        const chp_chan_t *h = ct_side(0), *m = ct_side(1);
+        const int ok = !h->e.p.failed && !m->e.p.failed && !h->e.p.stopped && !m->e.p.stopped && !h->e.p.reest &&
+                       !m->e.p.reest && !m->reest_wait && ct_pay_linked() && h->e.p.n_upd == 0 && m->e.p.n_upd == 0 &&
+                       h->e.p.own_n == m->e.p.other_n && m->e.p.own_n == h->e.p.other_n &&
+                       !h->e.p.waiting_revoke && !m->e.p.waiting_revoke;
+        CHECK(ok);
+        if (!ok) {
+            printf("  ct_clean: %s, %d, round %d: n_upd %u/%u failed %d/%d reest %d/%d wait %d\n", at, j, round,
+                   h->e.p.n_upd, m->e.p.n_upd, h->e.p.failed, m->e.p.failed, h->e.p.reest, m->e.p.reest, m->reest_wait);
+            return;
+        }
+        if (round) return;
+        const size_t s0 = NSENT;
+        for (int i = 0; i < more; i++) CHECK(ct_pay((uint8_t)(0x60 + i)) == 200);
+        ct_settle();
+        CHECK(ct_count(CT_M, s0, 1038) == (size_t)more);                    /* each failed back (S-C), none refused */
+        CHECK(ct_count(CT_M, s0, 1050) == 0);
+    }
+}
+
+static void ct_no_tip(void)
+{
+    int most = 0;
+    NSENT = 0;
+    ct_let();
+    ct_clean("before", 0, 2);
+
+    /* no tip at the connection: the channel waits, whatever is asked, and runs from the first tip on */
+    for (int offered = 1; offered <= 2; offered++) {
+        ct_down();
+        ct_forget_tip();
+        ct_up();
+        ct_settle();
+        CHECK(ct_side(1)->reest_msg.have);
+        ct_waits("connected");
+        {   /* a host that offers all the same: not taken, nothing answered, and what is kept stays */
+            uint8_t b[2048];
+            const size_t s0 = NSENT, len = ct_sent(0, 0, 1034, b, sizeof b);
+            CHECK(len > 0);
+            w_msg(CT_M, &CT_CN->mlink, 1034, ct_side(1)->scope, b, len);
+            CHECK(NSENT == s0 && ct_side(1)->e.p.n_upd == 0 && !ct_side(1)->e.p.failed);
+            CHECK(ct_side(1)->reest_msg.have && ct_side(1)->reest_msg.id == ct_side(0)->e.p.own_n + 1);   /* kills b9c-reest-takes-any */
+        }
+        const size_t s0 = NSENT;
+        w_tip(CT_M, 1000);
+        CHECK(ct_count(CT_M, s0, 1048) == 1);                               /* kills b9c-reest-not-at-tip */
+        ct_clean("the tip", offered, offered);                              /* kills b9c-reest-kept-dropped */
+        w_tip(CT_M, 1000);
+        CHECK(ct_count(CT_M, s0, 1048) == 1);                               /* once a connection */
+    }
+
+    /* the tip first, then the host's channel_reestablish */
+    ct_down();
+    ct_forget_tip();
+    ct_up();
+    CHECK(!ct_side(1)->reest_msg.have);
+    w_tip(CT_M, 1000);
+    CHECK(ct_side(1)->e.p.reest);
+    ct_clean("the tip first", 0, 2);
+
+    /* a connection lost while it waits, and another: the first one's message is not taken on the second */
+    ct_down();
+    ct_forget_tip();
+    ct_up();
+    ct_settle();
+    ct_down();
+    CHECK(!ct_side(1)->reest_wait);
+    ct_up();                                                                /* the host's new message still on its way */
+    CHECK(!ct_side(1)->reest_msg.have);                                     /* kills b9c-reest-kept-link */
+    w_tip(CT_M, 1000);
+    CHECK(ct_side(1)->e.p.reest);
+    ct_clean("a second connection", 0, 2);
+
+    /* the tip while disconnected: nothing sent until the connection, and then at once */
+    ct_down();
+    ct_forget_tip();
+    ct_up();
+    ct_settle();
+    ct_down();
+    {
+        const size_t s0 = NSENT;
+        w_tip(CT_M, 1000);
+        CHECK(ct_count(CT_M, s0, 1048) == 0 && !ct_side(1)->e.p.reest);     /* kills b9c-reest-wait-kept */
+    }
+    ct_up();
+    ct_clean("the tip while disconnected", 0, 2);
+
+    /* a tip lost later: the engine keeps the last one, nothing waits */
+    N[CT_M].n->tip = 0;
+    CHECK(ct_side(1)->e.env_set && ct_side(1)->e.env.tip == 1000);
+    ct_clean("a tip lost, connected", 0, 2);                                /* kills b9c-pay-env-tip */
+    CHECK(ct_side(1)->e.env.tip == 1000);
+    ct_down();
+    ct_up();
+    ct_clean("a tip lost, connected again", 0, 2);                          /* kills b9c-reest-asks-tip */
+    N[CT_M].n->tip = 1000;
+
+    /* the connection and the tip lost after every message of one payment and of two, each side's last word lost too */
+    for (int offered = 1; offered <= 2; offered++)
+        for (int j = 0; j < 40; j++) {
+            int i = 0;
+            for (int x = 0; x < offered; x++) CHECK(ct_pay((uint8_t)(0x20 + x)) == 200);
+            while (i < j && ct_deliver()) i++;
+            ct_down();
+            ct_forget_tip();
+            ct_up();
+            ct_settle();
+            {   /* the engine's own steps meanwhile send nothing */
+                const size_t s0 = NSENT;
+                h_arg_t none[1];
+                memset(none, 0, sizeof none);
+                CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+                CHECK(ct_count(CT_M, s0, 1038) == 0 && ct_count(CT_M, s0, 1042) == 0);   /* kills b9c-reest-wait-sends */
+            }
+            ct_waits("after a message");
+            w_tip(CT_M, 1000);
+            ct_clean("after a message", 100 * offered + j, 2);
+            if (ct_side(0)->e.p.failed || ct_side(1)->e.p.failed) return;
+            if (i < j) break;
+            if (j > most) most = j;
+        }
+    CHECK(most >= 6);
+}
+
+/* The member's program killed with a payment on its way and started again from its journal, its chain silent. */
+static void ct_no_tip_restart(int j)
+{
+    chp_chan_t *k = NULL;
+    NSENT = 0;
+    for (int x = 0; x < 2; x++) CHECK(ct_pay((uint8_t)(0x30 + x)) == 200);
+    for (int i = 0; i < j; i++) CHECK(ct_deliver());
+    ALIVE[1] = 0;
+    ct_down();
+    CHECK(ct_replay(1, N[1].n_batches, &k) == GZ_OK && k && k->active);
+    if (!k || !k->active) return;
+    CT_M = SCRATCH;
+    CT_CN->node = SCRATCH;
+    CHECK(N[CT_M].n->tip == 0 && !k->e.env_set);
+    ct_let();
+    ct_up();
+    ct_settle();
+    ct_waits("restarted");
+    w_tip(CT_M, 1000);
+    ct_clean("restarted", j, 2);
+    ct_replay_end();
+    CT_M = 1;
+    CT_CN->node = 1;
 }
 
 /* The channel_terms record of node n's journal, beside its channel_open: its batch, and the terms in it. */
@@ -1024,7 +1276,9 @@ static void ct_open_both(const ct_world_t *w)
     ct_restarts(1, w, &e);
     ct_in_flight(&e);
     ct_offer(w, &e);
+    CT_CN = cn;
     ct_no_tip();
+    ct_no_tip_restart((int)(2u * w->seat));   /* last: the member's node is gone after it */
     memcpy(hr, &dead, sizeof *hr);
 }
 

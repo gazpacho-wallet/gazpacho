@@ -7,7 +7,7 @@ b9b3-host-k-unset	core/node/chanpart.c	            memcpy(k->e.cfg.base.member_K
 b9b3-host-bp-unset	core/node/chanpart.c	            k->e.cfg.base.member = k->other_bp;\n            memcpy(k->e.cfg.base.member_K	            memcpy(k->e.cfg.base.member_K
 b9b3-no-guard	core/node/chanpart.c	        if ((st = save_rec(out, GZ_RECORD_GUARD, guard, n)) != GZ_OK) return st;\n    }\n    return idx_line(out, "chan-index-used"	        (void)n;\n    }\n    return idx_line(out, "chan-index-used"
 b9b3-late-taken	core/node/chanpart.c	    if (k->in_round && (k->opening || op_waits(c, k))) return op_message	    if (k->in_round && k->opening) return op_message
-b9b3-reestablish-early	core/node/chanpart.c	        if (op_waits(c, k) || !k->active || k->e.p.own_n	        if (!k->active || k->e.p.own_n
+b9b3-reestablish-early	core/node/chanpart.c	    if (op_waits(c, k) || !k->active || k->e.p.own_n	    if (!k->active || k->e.p.own_n
 b9b3-restart-resumes	core/node/chanpart.c	        if (!x || k->role != GZ_CH_SIDE_MEMBER || (k->have_snap && k->snap.own_n != GZ_CHE_NONE)) continue;	        if (1) continue;
 b9b3-k-index-unsaved	core/node/chanpart.c	gz_put_u32(u32, k->k_index);	gz_put_u32(u32, 0);
 b9b3-in-round-unsaved	core/node/chanpart.c	        if (k->in_round) {      /* B9b: opened by its creation round	        if (0) {      /* B9b: opened by its creation round

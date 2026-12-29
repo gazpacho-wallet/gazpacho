@@ -428,6 +428,7 @@ static void op_member_hostile(const ct_world_t *w)
         memcpy(p, o1, 34);                                         /* record 2, the channel_id */
         p[34] = 4; p[35] = GZ_CHE_PSIG_LEN;
         memset(p + 36, 0x5a, GZ_CHE_PSIG_LEN);
+        p[36] = 0;                                                 /* no payment in it (ct_complete) */
         n3 = 36u + GZ_CHE_PSIG_LEN;
     }
     PARTWAY(w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1), "chan-open-failed");        /* twice: the engine's strict order */
@@ -538,6 +539,7 @@ static void op_host_hostile(const ct_world_t *w)
     memcpy(o4, b, 34);
     o4[34] = 4; o4[35] = GZ_CHE_PSIG_LEN;
     memset(o4 + 36, 0x5a, GZ_CHE_PSIG_LEN);
+    o4[36] = 0;
     n4 = 36u + GZ_CHE_PSIG_LEN;
     /* from another member's connection: no effect on this one's opening; kills b9b3-any-link */
     other = CT_LINK[0];

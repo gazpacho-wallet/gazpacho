@@ -1,0 +1,92 @@
+# The member's balance in the signer (signer-process.md 5.10 P-5, 5.11 C3, S1-A A5): the balance derived from the
+# last signed state, the sealed cap and CH-14, the keys it is paid to, the order, the bind after a restart, the
+# host's rollback, and what the engine hands over. Killed by test_signer_balance; the hold's by test_signer_hold;
+# the engine's by test_signer_balance and test_channel_limits. L5's part of an invoice's room is in tests/node/mutants.d/s1-a5.txt.
+# not listed sg-a5-paid-own: `!(side == me(e) ? u->m_sig : u->o_sig)` as `!u->o_sig`: the engine test then runs on without an
+# end instead of failing, so it is reported as a time-out only; sg-a5-paid-all is the same line and is killed
+sg-htlc-rule-skip	signer/chan_balance.c	    } else if (!derived(sg, last, st, paid, n_paid, 0)) {	    } else if (0) {
+sg-cap-skip	signer/chan_balance.c	|| sum <= cap) return 1;	|| sum <= cap || last || !last) return 1;
+sg-a5-ch14	signer/chan_balance.c	    if (sum > ch->capacity) return 0;	    (void)ch;
+sg-a5-cap-own	signer/chan_balance.c	    for (i = 0; i < st->n_htlcs; i++) sum += st->htlcs[i].amount;	    for (i = 0; i < st->n_htlcs; i++) sum += st->htlcs[i].offered_by_host ? st->htlcs[i].amount : 0;
+sg-a5-cap-percent	signer/chan_balance.c	    return one < 10000 ? one : 10000;	    return 10000;
+sg-a5-cap-code	signer/chan_balance.c	have ? last : NULL)) return GZ_SG_E_LIMIT;	have ? last : NULL)) return GZ_SG_E_KIND;
+sg-a5-sane	signer/chan_balance.c	    if (st->n_htlcs > GZ_CH_MAX_HTLC || st->member_balance > GZ_CH_MAX_AMOUNT) return 0;	    if (0) return 0;
+sg-a5-open-any	signer/chan_balance.c	    return sg->test_opening || (st->member_balance == 0 && st->n_htlcs == 0);	    return 1;
+sg-a5-open-htlc	signer/chan_balance.c	    return sg->test_opening || (st->member_balance == 0 && st->n_htlcs == 0);	    return sg->test_opening || st->member_balance == 0;
+sg-a5-fixed-own	signer/chan_balance.c	    if (have_own && !fixed_same(&ch->own_st, st)) return GZ_SG_E_KIND;\n    if (have_other && !fixed_same(&ch->other_st, st)) return GZ_SG_E_KIND;	    (void)have_other;
+sg-a5-fixed-k	signer/chan_balance.c	memcmp(a->member_K, b->member_K, 33) == 0 && a->W ==	a->W ==
+sg-a5-fixed-w	signer/chan_balance.c	 && a->W == b->W && a->W_host == b->W_host &&	 && a->W_host == b->W_host &&
+sg-a5-fixed-whost	signer/chan_balance.c	 && a->W == b->W && a->W_host == b->W_host &&	 && a->W == b->W &&
+sg-a5-fixed-host-keys	signer/chan_balance.c	    return memcmp(&a->host, &b->host, sizeof a->host) == 0 && memcmp(&a->member	    return memcmp(&a->member
+sg-a5-secret-any	signer/chan_balance.c	        if (memcmp(d, h->payment_hash, 32) != 0) continue;	        if (0) continue;
+sg-a5-secret-twice	signer/chan_balance.c	        used[i] = 1;	        (void)used;
+sg-a5-secret-amount	signer/chan_balance.c	        if (used[i] || paid[i].amount != h->amount || paid[i].cltv_expiry != h->cltv_expiry) continue;	        if (used[i] || paid[i].cltv_expiry != h->cltv_expiry) continue;
+sg-a5-secret-expiry	signer/chan_balance.c	        if (used[i] || paid[i].amount != h->amount || paid[i].cltv_expiry != h->cltv_expiry) continue;	        if (used[i] || paid[i].amount != h->amount) continue;
+sg-a5-refund-lost	signer/chan_balance.c	        if (by_host == fulfilled(h, paid, n_paid, used)) plus += h->amount;	        if (by_host && fulfilled(h, paid, n_paid, used)) plus += h->amount;
+sg-a5-credit-lost	signer/chan_balance.c	        if (by_host == fulfilled(h, paid, n_paid, used)) plus += h->amount;	        if (!by_host && !fulfilled(h, paid, n_paid, used)) plus += h->amount;
+sg-a5-offer-free	signer/chan_balance.c	            if (!across || !fulfilled(h, paid, n_paid, used)) minus += h->amount;	            if (across && !fulfilled(h, paid, n_paid, used)) minus += h->amount;
+sg-a5-same-dir	signer/chan_balance.c	!a->offered_by_host == !b->offered_by_host &&\n           	
+sg-a5-same-amount	signer/chan_balance.c	    return a->amount == b->amount && a->cltv_expiry	    return a->cltv_expiry
+sg-a5-same-once	signer/chan_balance.c	            taken[k] = 1;	            (void)taken;
+sg-a5-at-least	signer/chan_balance.c	    return plus >= minus && st->member_balance == plus - minus;	    return plus >= minus && st->member_balance >= plus - minus;
+sg-a5-at-most	signer/chan_balance.c	    return plus >= minus && st->member_balance == plus - minus;	    return plus >= minus && st->member_balance <= plus - minus;
+sg-a5-across-own	signer/chan_balance.c	        if (across && by_host == host) return 0;	        if (0) return 0;
+sg-a5-across-other	signer/chan_balance.c	        if (across && by_host != host) return 0;	        if (0) return 0;
+sg-a5-across-credit	signer/chan_balance.c	        } else if (across && fulfilled(h, paid, n_paid, used)) {	        } else if (0) {
+sg-a5-bind-sig	signer/chan_balance.c	        if (!commitment_is(sg, ch, b->own_state, mine, NULL, b->own_sig)) return GZ_SG_E_KIND;	        if (!commitment_is(sg, ch, b->own_state, mine, NULL, NULL)) return GZ_SG_E_KIND;
+sg-a5-bind-point	signer/chan_balance.c	            if (memcmp(pt, b->own_state->pcp_member, 33) != 0) return GZ_SG_E_KIND;	            if (0) return GZ_SG_E_KIND;
+sg-a5-bind-txid	signer/chan_balance.c	    if (!commitment_is(sg, ch, b->other_state, theirs, ch->other_txid, NULL)) return GZ_SG_E_KIND;	    if (!commitment_is(sg, ch, b->other_state, theirs, NULL, NULL)) return GZ_SG_E_KIND;
+sg-a5-bind-across	signer/chan_balance.c	!derived(sg, &ch->own_st, b->other_state, b->paid, b->n_paid, 1))	0)
+sg-a5-bind-k	signer/chan_balance.c	        if (!fixed_same(&ch->own_st, b->other_state) || 	        if (
+sg-a5-bind-open-n	signer/chan_balance.c	ch->other_n != 0 || !opens(sg, b->other_state)	!opens(sg, b->other_state)
+sg-a5-bind-open-any	signer/chan_balance.c	ch->other_n != 0 || !opens(sg, b->other_state)	ch->other_n != 0
+sg-a5-bind-open-member	signer/chan_balance.c	    } else if (!host || ch->other_n	    } else if (ch->other_n
+sg-a5-prev-txid	signer/chan_balance.c	commitment_is(sg, ch, b->prev_state, theirs, b->prev_txid, NULL)	commitment_is(sg, ch, b->prev_state, theirs, NULL, NULL)
+sg-a5-prev-across	signer/chan_balance.c	 &&\n        derived(sg, &ch->own_st, b->prev_state, b->prev_paid, b->n_prev_paid, 1)) {	) {
+sg-a5-prev-self	signer/chan_balance.c	        memcmp(b->prev_txid, ch->other_txid, 32) != 0 &&\n	
+sg-a5-took-prev	signer/chan_balance.c	        ch->prev_st = ch->other_st;	        ch->prev_st = *st;
+sg-a5-order-other	signer/chan_sign.c	        n != (ch->other_n == GZ_SG_CH_NONE ? 0 : ch->other_n + 1))	        0)
+sg-a5-order-own	signer/chan_sign.c	    if (GZ_CH_RULE(GZ_CH_RULE_SG_BALANCE) && n != (ch->own_done == GZ_SG_CH_NONE ? 0 : ch->own_done + 1))	    if (0)
+sg-a5-own-skip	signer/chan_sign.c	    e = sg_bal_next(sg, ch, 1, st, paid, n_paid);	    e = GZ_SG_OK;
+sg-a5-other-skip	signer/chan_sign.c	        e = sg_bal_next(sg, ch, 0, st, paid, n_paid);	        e = GZ_SG_OK;
+sg-a5-own-unkept	signer/chan_sign.c	            sg_bal_took(ch, 1, st);	            (void)st;
+sg-a5-other-unkept	signer/chan_sign.c	    if (n != ch->other_n) sg_bal_took(ch, 0, st);	    (void)st;
+sg-a5-bind-skip	signer/chan_sign.c	    e = sg_bal_bind(sg, &t, b);	    e = GZ_SG_OK;
+sg-a5-reserve	signer/chan_sign.c	        t.capacity = t.amount - reserve;	        t.capacity = t.amount;
+sg-a5-rollback-txid	signer/chan_sign.c	        if (!ch->have_prev || memcmp(ch->prev_txid, prev_txid, 32) != 0) return GZ_SG_E_NUMBER;	        if (!ch->have_prev) return GZ_SG_E_NUMBER;
+sg-a5-rollback-twice	signer/chan_sign.c	        ch->have_prev = 0;	        (void)ch;
+sg-a5-rollback-kept	signer/chan_sign.c	        ch->other_st = ch->prev_st;	        (void)ch;
+sg-a5-hold-reserve	signer/hold.c	    t->reserve = gz_tree_payout_reserve(p->tree_feerate);	    t->reserve = 0;
+sg-a5-hold-scope	signer/hold.c	        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].reserve;	        if (sg->holds[i].used) return sg->holds[i].reserve;
+sg-a5-paid-all	core/channel/chan_engine.c	incl(e, u, side) && !(side == me(e) ? u->m_sig : u->o_sig))	incl(e, u, side))
+sg-a5-between-all	core/channel/chan_engine.c	if (u->kind == GZ_CHE_FULFILL && !u->m_sig != !theirs) k	if (u->kind == GZ_CHE_FULFILL) k
+sg-a5-l5-own	core/channel/chan_engine.c	        else if ((r = find_removal(e, u)) != NULL && r->kind == GZ_CHE_FULFILL) paid += u->amount;	        else paid += u->amount;
+sg-a5-cap-host	signer/chan_balance.c	sg->cfg.role == GZ_SG_ROLE_HOST || sum <= cap	sum <= cap
+sg-a5-cap-stuck	signer/chan_balance.c	    return last && sum <= member_sum(last);	    return 0;
+sg-a5-cap-up	signer/chan_balance.c	    return last && sum <= member_sum(last);	    return last != NULL;
+sg-a5-fixed-rate	signer/chan_balance.c	a->W_host == b->W_host &&\n           a->penalty_rate == b->penalty_rate;	a->W_host == b->W_host;
+sg-a5-rate	signer/chan_sign.c	    if (st->penalty_rate != GZ_CH_PROTECT_RATE) return GZ_SG_E_KIND;	    (void)st;
+sg-a5-k-first	signer/chan_sign.c	 || memcmp(spk, ch->k_spk, 34) != 0)	)
+sg-a5-k-none	signer/chan_sign.c	!sg_hold_payout(sg, slot->scope, t.k_spk)) return GZ_SG_E_HOLD;	!sg_hold_payout(sg, slot->scope, t.k_spk)) e = GZ_SG_OK;
+sg-a5-hold-payout	signer/hold.c	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER) memcpy(t->payout_spk, pscript, 34);	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER) t->payout_spk[0] = 0x51;
+sg-a5-hold-payout-scope	signer/hold.c	        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) {\n            memcpy(spk	        if (sg->holds[i].used) {\n            memcpy(spk
+sg-a5-bind-both	signer/chan_balance.c	    if (!other) return own ? GZ_SG_E_KIND : GZ_SG_OK;	    if (!other) return GZ_SG_OK;
+sg-a5-life-skip	signer/chan_sign.c	        e = sg_life_find(sg, &t);	        e = GZ_SG_OK;
+sg-a5-life-unbind	signer/chan_sign.c	    if (!ch) return;\n    sg_life_keep(sg, ch);	    if (!ch) return;\n    memset(&sg->ch_life[ch->life], 0, sizeof sg->ch_life[0]);
+sg-a5-life-drop	signer/chan_sign.c	            sg_life_keep(sg, &sg->chans[i]);	            memset(&sg->ch_life[sg->chans[i].life], 0, sizeof sg->ch_life[0]);
+sg-a5-life-stale	signer/chan_sign.c	    if (!ch) return;\n    sg_life_keep(sg, ch);	    if (!ch) return;
+sg-a5-life-other-n	signer/chan_balance.c	l->own_done != t->own_done || l->other_n != t->other_n	l->own_done != t->own_done
+sg-a5-life-own-n	signer/chan_balance.c	l->own_done != t->own_done || l->other_n != t->other_n	l->other_n != t->other_n
+sg-a5-life-own-id	signer/chan_balance.c	            if (memcmp(id, l->own_id, 32) != 0) return GZ_SG_E_KIND;	            (void)id;
+sg-a5-life-other-id	signer/chan_balance.c	            if (memcmp(id, l->other_id, 32) != 0) return GZ_SG_E_KIND;	            (void)id;
+sg-a5-life-prev	signer/chan_balance.c	            t->have_prev = l->have_prev && memcmp(id, l->prev_id, 32) == 0;	            t->have_prev = 1;
+sg-a5-life-vout	signer/chan_balance.c	 || l->funding_vout != t->funding_vout) continue;	) continue;
+sg-a5-life-full	signer/chan_balance.c	    t->life = room;\n    return room < SG_LIFE_MAX ? GZ_SG_OK : GZ_SG_E_SLOT;	    t->life = room < SG_LIFE_MAX ? room : 0;\n    return GZ_SG_OK;
+sg-a5-id-payments	signer/chan_balance.c	    for (i = 0; i < st->n_htlcs && i < GZ_CH_MAX_HTLC; i++) {\n        put_be	    for (i = 0; i < 0; i++) {\n        put_be
+ch-l5-host-offer	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_HOST && !gz_che_offer_fits(e, amount)) return GZ_CHE_E_REFUSED;	    (void)amount;
+ch-l5-removed	core/channel/chan_engine.c	        if (u->from == GZ_CH_SIDE_HOST) in += u->amount;	        if (u->from == GZ_CH_SIDE_HOST) in += (r = find_removal(e, u)) != NULL && r->kind != GZ_CHE_FULFILL ? 0 : u->amount;
+ch-l5-signer-cap	core/channel/chan_engine.c	        if (total > gz_che_balance_cap(e)) return GZ_CHE_WHY_COPY;	        (void)total;
+ch-l5-cap-sat	core/channel/chan_engine.c	    return cap < sat ? cap : sat;	    return cap + 0 * sat;
+ch-limit-own	core/channel/chan_engine.c	    if (own == OWN_LIMIT && refuse_new(e, out)) return GZ_CHE_OK;	    (void)refuse_new;
+ch-limit-other	core/channel/chan_engine.c	        if (r != GZ_CHE_OK && r != GZ_CHE_E_LIMIT) return fail(e, out);	        if (r != GZ_CHE_OK) return fail(e, out);
+ch-limit-any	core/channel/chan_engine.c	    if (r != 0) return r == GZ_CHE_SIGNER_LIMIT ? GZ_CHE_E_LIMIT : GZ_CHE_E_SIGNER;	    if (r != 0) return GZ_CHE_E_LIMIT;

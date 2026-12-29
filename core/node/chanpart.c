@@ -114,7 +114,6 @@ _Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_M
 /* The stand-in terms of a test-build channel opened over no factory (channel.md 4, 6; ch_world.h's). A factory's
  * channel takes none of them (chanterms.h, B9c). */
 #define CHP_FUNDING 1000500u
-#define CHP_RESERVE 500u
 #define CHP_KICK (CHP_FUNDING + 240u)
 #define CHP_DELAY 144u
 #define CHP_RATE 100u          /* 0.1 sat/vB: R and commit_feerate */
@@ -474,7 +473,8 @@ static void standin_terms(const gz_node_t *c, gz_ct_t *t)
     t->rate = CHP_RATE;
     t->W = t->W_host = CHP_DELAY;
     t->n = PAY_N;
-    t->payout_reserve = CHP_RESERVE;
+    /* P(R) as the signer's hold computes it (sg_hold_reserve), at the same rate */
+    t->payout_reserve = gz_tree_payout_reserve(CHP_RATE);
     /* C463: L8's delta for the deepest tree the program accepts, never shorter than a real one */
     t->min_expiry_delta = gz_ch_standin_delta(GZ_NODE_EXIT_MAX_DEPTH);
     t->accept_delta = gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH);
@@ -593,6 +593,7 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
 #ifdef GZ_TEST_KINDS
     if (c->cfg.test_pay_live) cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);   /* rev206b M-2 */
+    if (c->cfg.test_pay_live) cfg->balance_cap = UINT64_MAX;           /* the stand-in's signer has no cap (MT-54) */
 #endif
     if (k->role == GZ_CH_SIDE_MEMBER) {
         cfg->min_expiry_delta = k->ct.min_expiry_delta;   /* the member's own depth (B9c) */
@@ -952,6 +953,7 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     gz_che_signer_t sg;
     gz_che_config_t cfg;
     uint8_t txid[32], factory[33], K[33], payout[34];
+    gz_ch_paid_t paid[GZ_CHE_MAX_UPD], prev_paid[GZ_CHE_MAX_UPD];
     uint64_t amount = 0;
     gz_ch_basepoints_t bp;
     if (k->ct.n == 0) return 0;   /* RULE-NODE:CT_BEFORE_BIND: no terms, no signer */
@@ -972,7 +974,23 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     b.leaf_len = k->leaf_len;
     b.own_completed = k->have_snap ? k->snap.own_n : GZ_CHE_NONE;
     b.other_signed = k->have_snap ? k->snap.other_n : GZ_CHE_NONE;
-    if (k->have_snap) memcpy(b.other_txid, k->snap.other_txid, 32);
+    if (k->have_snap) {
+        memcpy(b.other_txid, k->snap.other_txid, 32);
+        /* A5: the states the signer proves, and derives the member's next balance from (P-5) */
+        if (k->snap.own_n != GZ_CHE_NONE) {
+            b.own_state = &k->snap.own_state;
+            b.own_sig = k->snap.own_sig;
+        }
+        if (k->snap.other_n != GZ_CHE_NONE) {
+            b.other_state = &k->snap.other_state;
+            b.prev_state = &k->snap.prev_state;
+            b.prev_txid = k->snap.prev_txid;
+        }
+        b.n_paid = gz_che_paid_between(&k->snap, 0, paid);
+        b.paid = paid;
+        b.n_prev_paid = gz_che_paid_between(&k->snap, 1, prev_paid);
+        b.prev_paid = prev_paid;
+    }
     if (k->role == GZ_CH_SIDE_MEMBER) {
         b.payout = k->payout;
         b.payout_len = 34;
@@ -2536,6 +2554,9 @@ static gz_status_t send_msg(gz_node_t *c, chp_chan_t *k, const gz_che_msg_t *m, 
         return log_line(out, "chan-send-dropped", k, "why=keys");
     if (!(n = encode(p, k, m, &bp))) return log_line(out, "chan-send-dropped", k, "why=encode");
     if (!k->have_link) return log_line(out, "chan-send-dropped", k, "why=no-link");
+    /* not re-established yet: as with no link (a close_request needs a tip itself, leave.c) */
+    if (k->reest_wait)
+        return log_line(out, "chan-send-dropped", k, "why=no_tip");                     /* RULE-NODE:REEST_WAIT_SENDS_NONE */
     gz_action_t a = {.kind = GZ_ACTION_SEND};
     a.u.send.link = k->link;
     a.u.send.kind = kind_of(m->type, k->role);
@@ -2773,6 +2794,9 @@ static void wipe(void *b, size_t n)
 
 static int slot_of(const chp_t *p, const chp_chan_t *k) { return (int)(k - p->ch); }
 
+/* Connected, and not waiting for a tip before channel_reestablish (reestablish()): payments may use the channel. */
+static int linked(const chp_chan_t *k) { return k->have_link && !k->reest_wait; }
+
 /* Channel k is driven through the payment engine. */
 static int paid_slot(const chp_t *p, const chp_chan_t *k)
 {
@@ -2880,7 +2904,7 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     cc->max_in_flight_sat = k->funding_amount;
     cc->design2 = 0;     /* L1: no design-2 factory past the gate (safety-rule.md 12) */
     cc->path_seq1 = k->ct.path_seq1;   /* the held path's own bytes (PM-2); a stand-in leaf's are not 1 */
-    cc->connected = (uint8_t)(k->have_link ? 1 : 0);
+    cc->connected = (uint8_t)(linked(k) ? 1 : 0);
 #ifdef GZ_TEST_KINDS
     if (c->cfg.test_pay_live) {
         /* rev206b M-2, tests only: a design-2 factory past the gate, its stop dates known */
@@ -3833,7 +3857,7 @@ static gz_status_t load_spend(gz_node_t *c, const gz_record_t *rec)
 
 static void pay_link(chp_t *p, chp_chan_t *k)
 {
-    if (paid_slot(p, k)) p->pay.cfg.ch[slot_of(p, k)].connected = (uint8_t)(k->have_link ? 1 : 0);
+    if (paid_slot(p, k)) p->pay.cfg.ch[slot_of(p, k)].connected = (uint8_t)(linked(k) ? 1 : 0);
 }
 
 /* A message of channel k, decoded into p->wire. */
@@ -4059,7 +4083,7 @@ static const char *pay_gate(gz_node_t *c, chp_chan_t **kp)
 
     if (gz_fd_payments_stopped(c, k->scope)) return "not_live";   /* spec/exit.md C-9: RULE-NODE:GUARD_STOPS_PAY_CALL */
     if (gz_fd_payments_unsure(c, k->scope)) return "not_live";    /* after a start, the chain's first answer: RULE-NODE:GUARD_UNSURE_PAY */
-    if (!k->have_link) return "host_offline";
+    if (!linked(k)) return "host_offline";   /* RULE-NODE:REEST_WAIT_PAYS_NONE */
     return NULL;
 }
 
@@ -4732,6 +4756,19 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         k->dropped++;
         return log_line(out, "chan-watch-full", k, "what=message");
     }
+    /* Before our channel_reestablish only the host's own is taken, and kept (12.1; reest_go) */
+    if (k->reest_wait) {
+        if (m->type != GZ_CHE_MSG_REESTABLISH) {                                        /* RULE-NODE:REEST_WAIT_TAKES_ONE */
+            k->dropped++;
+            return log_line(out, "chan-drop", k, "why=no_tip");
+        }
+        k->reest_msg.have = 1;
+        k->reest_msg.id = m->id;
+        k->reest_msg.amount = m->amount;
+        memcpy(k->reest_msg.secret, m->secret, 32);
+        memcpy(k->reest_msg.vnonce, m->vnonce, 66);
+        return GZ_OK;
+    }
     /* The opening's terms (channel.md 8.3; B9-5): a refusal fails the opening (reason 131 in the round) */
     if (kind == 1024 || kind == 1026) {
         int bad = 0;
@@ -4789,6 +4826,64 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
     return commit_if_due(c, k, out);
 }
 
+/* 12.1: channel_reestablish on channel k's connection, for a channel past its opening that runs. A member's engine
+ * that was given no tip since the start refuses every payment (L8, WHY_ENV), and the host signs a payment together
+ * with offering it: the refused one would stay in both logs until another commitment, and a second one would fail
+ * the host's channel (7.4). So nothing is sent before the engine has its tip: until then the host, waiting for this
+ * message, can offer and sign nothing. The engine is asked, not c->tip: once it has a tip it keeps it, and a tip
+ * lost later holds nothing back. */
+static gz_status_t reestablish(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    k->reest_wait = 0;
+    /* B9b: a channel opened in its round, once its factory is Live */
+    if (op_waits(c, k) || !k->active || k->e.p.own_n == GZ_CHE_NONE || k->e.p.other_n == GZ_CHE_NONE || k->e.p.failed || k->e.p.stopped)
+        return GZ_OK;
+    if (!room(k)) return log_line(out, "chan-watch-full", k, "what=reconnect");
+    if (held_bare(p, k)) return log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
+    if (paid_slot(p, k)) pay_env(c);
+    else chp_env(c, k);
+    if (k->role == GZ_CH_SIDE_MEMBER && !k->e.env_set) {                                /* RULE-NODE:REEST_NEEDS_TIP */
+        k->reest_wait = 1;
+        pay_link(p, k);
+        return log_line(out, "chan-reest-wait", k, "why=no_tip");
+    }
+    pay_link(p, k);
+    if (paid_slot(p, k))
+        return pay_done(c, k, gz_pay_reconnect(&p->pay, (uint32_t)slot_of(p, k), &p->pout), GZ_CHE_OK, "reconnect", out);
+    return engine_result(c, k, gz_che_reconnect(&k->e, &p->out), "reconnect", out);
+}
+
+/* A tip: every channel that waited for it is re-established now, and the host's channel_reestablish, if it came
+ * meanwhile, is taken after ours, as if it had just arrived. The host sends it once a connection. */
+static gz_status_t reest_go(gz_node_t *c, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        gz_che_msg_t *m = &p->msg;
+        if (!k->used || !k->reest_wait) continue;
+        if ((st = reestablish(c, k, out)) != GZ_OK || k->reest_wait) continue;
+        if (!k->reest_msg.have || !k->e.p.reest) continue;                              /* RULE-NODE:REEST_KEPT_TAKEN */
+        k->reest_msg.have = 0;
+        memset(m, 0, sizeof *m);
+        m->type = GZ_CHE_MSG_REESTABLISH;
+        m->id = k->reest_msg.id;
+        m->amount = k->reest_msg.amount;
+        memcpy(m->secret, k->reest_msg.secret, 32);
+        memcpy(m->vnonce, k->reest_msg.vnonce, 66);
+        if (paid_slot(p, k)) {   /* its commitment, if one is due, by the tick that follows */
+            memset(&p->wire, 0, sizeof p->wire);
+            p->wire.m = *m;
+            st = pay_recv(c, k, out);
+        } else if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) == GZ_OK) {
+            st = commit_if_due(c, k, out);
+        }
+    }
+    return st;
+}
+
 static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -4803,6 +4898,7 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
         if (ev->kind == GZ_EVENT_PEER_DISCONNECTED) {
             if (k->have_link && np_same_link(&k->link, &ev->u.peer.link)) {
                 k->have_link = 0;
+                k->reest_wait = 0;
                 gz_lv_link_down(&k->lv);
             }
             pay_link(p, k);
@@ -4811,24 +4907,9 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
         k->link = ev->u.peer.link;
         k->have_link = 1;
         gz_lv_link_down(&k->lv);   /* a new connection: a saved close request is sent on it once (lv_after) */
+        k->reest_msg.have = 0;     /* what came on an earlier connection is not this one's: RULE-NODE:REEST_KEPT_LINK */
         pay_link(p, k);
-        /* 12.1: a channel past its opening re-establishes on every connection, once its factory is Live (B9b) */
-        if (op_waits(c, k) || !k->active || k->e.p.own_n == GZ_CHE_NONE || k->e.p.other_n == GZ_CHE_NONE || k->e.p.failed ||
-            k->e.p.stopped)
-            continue;
-        if (!room(k)) {
-            st = log_line(out, "chan-watch-full", k, "what=reconnect");
-            continue;
-        }
-        if (paid_slot(p, k)) {
-            pay_env(c);
-            st = pay_done(c, k, gz_pay_reconnect(&p->pay, (uint32_t)slot_of(p, k), &p->pout), GZ_CHE_OK, "reconnect",
-                          out);
-        } else if (held_bare(p, k)) {
-            st = log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
-        } else {
-            st = engine_result(c, k, gz_che_reconnect(&k->e, &p->out), "reconnect", out);
-        }
+        st = reestablish(c, k, out);   /* 12.1: a channel past its opening re-establishes on every connection */
     }
     if (st == GZ_OK) st = pay_views(c, 0, out);   /* the peer's presence */
     return st;
@@ -6471,7 +6552,10 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
             return lv_watch_word(c, &ev->u.chain, out);
         if (ev->u.chain.kind == GZ_CHAIN_SPEND_ONE_SOURCE) return on_spent_one_source(c, &ev->u.chain, out);
         if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP && (st = on_tip(c, &ev->u.chain, out)) != GZ_OK) return st;
-        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP || ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED) return pay_tick(c, out);
+        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP || ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED) {
+            if ((st = reest_go(c, out)) != GZ_OK) return st;                            /* RULE-NODE:REEST_AT_TIP */
+            return pay_tick(c, out);
+        }
         return GZ_OK;
     case GZ_EVENT_USER_COMMAND: return on_command(c, ev->u.user.bytes, out);
     default: return GZ_OK;

@@ -9,7 +9,7 @@ In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once. A mutant of a
 file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep),
-test_signer_chan_sign, test_signer_chan_sign_off35 and test_signer_channel (the channel signer), test_signer_hold and test_signer_round (the
+test_signer_chan_sign, test_signer_chan_sign_off35 and test_signer_channel (the channel signer), test_signer_balance (the member's balance), test_signer_hold and test_signer_round (the
 tree hold, the round operations and the creation checks), test_signer_hold_solo (the solo tree's hold; solo-3),
 test_signer_tower and test_signer_tower_session (the tower keys), test_signer_ax_drop1 and
 test_signer_ax_drop2, test_signer_ax_drop17 and test_signer_round_ax_drop9
@@ -287,11 +287,15 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_ax_drop2")],
                      # fix round 1 of #382: without AX-17 (the host's HTLC second stages) and AX-9 (the distribution)
                      [os.path.join(build, "signer", "test_signer_ax_drop17")],
-                     [os.path.join(build, "signer", "test_signer_round_ax_drop9")]]
+                     [os.path.join(build, "signer", "test_signer_round_ax_drop9")],
+                     # the member's balance (signer-process.md P-5, S1-A A5): SP-14, the cap, the bind, the two engines;
+                     # last, so that only a mutant no other test kills waits for it
+                     [os.path.join(build, "signer", "test_signer_balance")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
                "test_signer_chan_sign_off35", "--target",
-               "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_hold_solo",
+               "test_signer_channel", "--target", "test_signer_balance", "--target", "test_signer_hold", "--target",
+               "test_signer_hold_solo",
                "--target", "test_signer_round", "--target", "test_signer_tower_session", "--target", "test_signer_tower",
                "--target", "test_signer_ax_drop1", "--target", "test_signer_ax_drop2",
                "--target", "test_signer_ax_drop17", "--target", "test_signer_round_ax_drop9"]
