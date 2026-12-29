@@ -15,7 +15,9 @@ tree built ..." line (tools/mutate-signer.py prints the same line, and its
 results "killed", "SURVIVED", "triaged", "BAD") (in older logs the first mutant of a shard is not
 timed). Each mutant's weight is the median of its times in the logs given, to
 a tenth of a second: runners differ by about a fifth in speed from run to
-run, and the median of several runs follows the mutant, not the runner.
+run, and the median of several runs follows the mutant, not the runner. With
+--signer it is the slowest of them: medians of fast runners put signer shards
+over their limit (2026-12-29).
 Mutants seen in no log keep their old weight; --prune drops those (a mutant
 no longer listed). --signer reads the jobs "signer mutants (shard ...)" and
 writes tools/signer-mutant-weights.json. tools/mutate-node.py --shard (and
@@ -118,7 +120,7 @@ def main():
     old = data["tests"]
     new = {} if a.prune else dict(old)
     for name, secs in seen.items():
-        new[name] = round(statistics.median(secs), 1)
+        new[name] = round(max(secs) if a.signer else statistics.median(secs), 1)
     data["tests"] = dict(sorted(new.items()))
     with open(a.weights, "w") as f:
         json.dump(data, f, indent=1)

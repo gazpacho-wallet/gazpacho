@@ -40,6 +40,13 @@ typedef struct {
      * when no reservation names it (the signer then binds nothing through
      * a tree hold). A member's is 0: its own leaf is the hold's. */
     uint32_t member;
+    /* signer-process.md 5.10 P-5 (A5), after a restart: the last states of
+     * the journal, NULL when nothing yet, which the signer proves before it
+     * takes a balance from them (gz_sg_ch_bind_t) */
+    const gz_ch_state_t *own_state, *other_state, *prev_state;
+    const uint8_t *own_sig, *prev_txid;
+    const gz_ch_paid_t *paid, *prev_paid;
+    uint32_t n_paid, n_prev_paid;
 } gz_chan_bind_t;
 
 /* SL2-B9 B9b, TH-3 (docs/notes/d2-open.md 7): what the node hands the

@@ -7,7 +7,7 @@
 
 gz_sg_err_t gz_sg_test_hold_standin(gz_signer_t *sg, const gz_sg_slot_t *slot, const uint8_t other_factory[33],
                                     const uint8_t *kickoff, size_t kickoff_len, const uint8_t *leaf, size_t leaf_len,
-                                    uint32_t *member)
+                                    const uint8_t *member_K, uint32_t *member)
 {
     sg_slot_t *s;
     sg_hold_t *h = NULL;
@@ -41,6 +41,7 @@ gz_sg_err_t gz_sg_test_hold_standin(gz_signer_t *sg, const gz_sg_slot_t *slot, c
             memset(h, 0, sizeof *h);
             h->used = 1;
             h->slot = s->slot;
+            h->reserve = gz_tree_payout_reserve(100);   /* the test channels' tree rate R, 0.1 sat/vB (A5, CH-14) */
         }
     if (!h) return GZ_SG_E_SLOT;
     for (i = 0; i < h->n_members && !pos; i++)
@@ -58,7 +59,15 @@ gz_sg_err_t gz_sg_test_hold_standin(gz_signer_t *sg, const gz_sg_slot_t *slot, c
         memcpy(h->host_f, other_factory, 33);
         memcpy(h->member_f[pos - 1], own, 33);
         h->own = pos;
+        if (!member_K || gz_ch_bip86_script(sg->cfg.secp, member_K, h->payout_spk) != GZ_CH_OK) return GZ_SG_E_ARG;
     }
     *member = pos;
     return GZ_SG_OK;
+}
+
+void gz_sg_test_balance(gz_signer_t *sg, uint64_t cap, int opening)
+{
+    if (!sg_live(sg)) return;
+    sg->balance_cap = cap;
+    sg->test_opening = opening != 0;
 }
