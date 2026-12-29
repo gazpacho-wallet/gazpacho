@@ -594,7 +594,9 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * save of exit_plan (when given) and exit_started, and the watches; the
  * plan is fixed from then on. `rate`: the host's sweep rate in sat/kvB,
  * saved in exit_started (required, not 0, for a host plan; ignored for a
- * member's). *refused: 0 started, or a refusal. */
+ * member's). *refused: 0 started, or a refusal. An exit begun at or after E
+ * whose tip is back below it may be begun again, with the plan held (NULL)
+ * and any reason but GZ_XE_WHY_PAYOUT (exit.md 6.4, "A tip that goes back"). */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
 
@@ -772,7 +774,8 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
 /* ---- the payout procedure (member, design 2; exit.md 6.4; pieces W1, W2) --------
  * Built on tentative owner decisions (2026-12-07). With a member plan and
  * its held payouts, the engine starts by itself at the first synced tip at
- * or above E (`exit_started` reason GZ_XE_WHY_PAYOUT), and from that tip a
+ * or above E (`exit_started` reason GZ_XE_WHY_PAYOUT; back below E it sends
+ * nothing new of the tree and waits for E again), and from that tip a
  * started member engine runs 6.4 instead of its path: the distribution
  * transaction while the funding output is unspent (never the root kickoff);
  * else, down the path, the payout of the first shared output not spent by a

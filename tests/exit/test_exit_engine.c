@@ -436,6 +436,8 @@ static uint8_t BC_CHILD[8192];                     /* 1: a package's child */
 static uint32_t BC_TIP[8192];
 static size_t NBC;
 static int DROP_BCAST;
+static size_t STOP_AT;                    /* HH-36: the program stops once the journal holds this many records; 0 never */
+static int STOPPED;                       /* it did: nothing after that save is done */
 static size_t NPKG, NPLAIN;               /* packages and plain broadcasts carried out */
 static char LOGS[512][96];
 static size_t NLOG;
@@ -615,6 +617,7 @@ static int rbf_package(const uint8_t *p, size_t pl, const uint8_t *c, size_t cl)
 static void exec(void *ctx, const gz_action_t *a)
 {
     (void)ctx;
+    if (STOPPED) return;
     mix(&a->kind, sizeof a->kind);
     switch (a->kind) {
     case GZ_ACTION_SAVE:
@@ -629,6 +632,7 @@ static void exec(void *ctx, const gz_action_t *a)
             mix(r->bytes.data, r->bytes.len);
         }
         PEND[NPEND++] = a->u.save.batch;
+        if (STOP_AT && NJ >= STOP_AT) STOPPED = 1;
         break;
     case GZ_ACTION_BROADCAST:
         NPLAIN++;
@@ -8389,7 +8393,9 @@ static void test_push_host(void)
     HOLD_ON = 0;
 }
 
-int main(void)
+#include "exit_reorg_end.h"
+
+int main(int argc, char **argv)
 {
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
 #if GZ_XB_RULE_OFF != 0
@@ -8397,6 +8403,10 @@ int main(void)
     test_w3_locked();
     return check_done();
 #endif
+    if (argc == 2 && strcmp(argv[1], "hostile") == 0) {       /* ctest hostile_exit_reorg_end: HH-36 alone */
+        test_reorg_end();
+        return check_done();
+    }
     test_plans();
     test_member_path(3, 1);
     test_member_path(4, 2);
@@ -8524,5 +8534,6 @@ int main(void)
     }
     test_end_closed();
     test_end_void();
+    test_reorg_end();
     return check_done();
 }

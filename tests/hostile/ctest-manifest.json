@@ -133,6 +133,18 @@
     "WORKING_DIRECTORY": "${BUILD}/ports/chain/electrum"
    }
   },
+  "hostile_exit_reorg_end": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_engine",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_feemarket": {
    "command": [
     "${PYTHON}",

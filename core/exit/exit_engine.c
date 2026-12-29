@@ -602,11 +602,14 @@ static gz_status_t unwatch(gz_xe_t *x, int kind, size_t i, gz_action_list_t *out
     return GZ_OK;
 }
 
-/* Confirmations now: counted from the block when known, since a watch
- * reports counts only up to its depth. */
+/* Confirmations now. A member's: the count the source told (each one up to
+ * B), never one counted from the tip over the height told: a source late
+ * with a reorganisation would bury a payout that left the chain. The host's:
+ * counted from the block when known, past the watch's depth (its spare's delay). */
 static uint32_t confs(const gz_xe_t *x, const gz_xe_fact_t *f)
 {
     if (!f->known || f->conf == 0) return 0;
+    if (!x->plan.host) return f->conf;                                  /* RULE-EXIT:WALK_DEPTH_TOLD */
     if (f->height && x->tip_known && x->tip >= f->height) {
         uint32_t c = x->tip - f->height + 1;
         return c > f->conf ? c : f->conf;
@@ -1486,6 +1489,23 @@ static int leaf_wait_spare(const gz_xe_t *x, size_t i)
     return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 }
 
+/* An exit begun at or after E is the distribution (6.4), not the path. */
+static int end_started(const gz_xe_t *x)
+{
+    return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height);
+}
+
+/* The tip is back below E after such a start: wait for E again, as before it
+ * (6.1, 6.4: never the root kickoff to be paid). One the person or the gate
+ * asked for waits only within the path's length of E (6.3 step 0): farther
+ * back the tip that said E was wrong, and the kickoff asked for goes. */
+static int waits_end(const gz_xe_t *x)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    if (!end_started(x) || x->tip >= p->end_height) return 0;
+    return x->reason == GZ_XE_WHY_PAYOUT || (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height;
+}
+
 static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
 {
     const gz_xe_plan_t *p = &x->plan;
@@ -1503,9 +1523,12 @@ static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
          * spare payouts go at E (exit.md 6.3 step 5, 6.4; decision 2b's claim
          * of the spare), else nobody claims the spare before the host's CSV
          * leaf (rev2nd193 M3). */
-        if (x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
+        if (x->st[i - 1].state == GZ_XE_ST_BURIED && node_conf(x, p->step[i - 1].node) >= p->c.B && !x->have_held)
+            return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
         return GZ_OK;
     }
+    /* Nothing new below E; a step below the kickoff already sent goes on. */
+    if (waits_end(x) && (i == 0 || x->st[i].state == 0)) return GZ_OK;  /* RULE-EXIT:WAITS_END */
     {
         size_t node = p->step[i].node;
         const gz_xe_fact_t *f = &x->in[node];
@@ -2196,12 +2219,21 @@ static gz_status_t start(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, u
     return decide(x, out);
 }
 
+/* An exit begun at or after E, the tip `tip` now below it: the person, a
+ * deadline or the gate may still ask for the path (a second exit_started). */
+static int may_begin_again(const gz_xe_t *x, uint8_t reason, uint32_t tip)
+{
+    return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height;
+}
+
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused)
 {
     const gz_xe_plan_t *use;
     if (!x || !out || !refused) return GZ_ERR_ARGUMENT;
-    if ((*refused = plan_refusal(x, plan)) != 0) return GZ_OK;
+    *refused = 0;
+    if (plan || !x->tip_known || !may_begin_again(x, reason, x->tip)) *refused = plan_refusal(x, plan);
+    if (*refused) return GZ_OK;
     if (!x->tip_known) { *refused = GZ_XE_REFUSED_NO_TIP; return GZ_OK; }
     if (!plan && !x->have_plan) { *refused = GZ_XE_REFUSED_NO_PLAN; return GZ_OK; }
     if (plan && !plan_check(plan)) return GZ_ERR_ARGUMENT;
@@ -2407,7 +2439,9 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     if (!x->have_plan) return GZ_ERR_CORRUPT;
     switch (rec->type) {
     case GZ_XE_REC_STARTED:
-        if (x->started || !fields_ok(s, f_started, sizeof f_started) || !field(s, SR_WHY, 1, &v)) return GZ_ERR_CORRUPT;
+        if (!fields_ok(s, f_started, sizeof f_started) || !field(s, SR_WHY, 1, &v)) return GZ_ERR_CORRUPT;
+        if (x->started && !(field(s, SR_TIP, 4, &tp) && may_begin_again(x, v.data[0], gz_get_u32(tp.data))))
+            return GZ_ERR_CORRUPT;
         x->reason = v.data[0];
         if (field(s, SR_TIP, 4, &v)) x->started_tip = gz_get_u32(v.data);
         /* The sweeps' rate: required for the host, absent for a member. */
@@ -2554,7 +2588,8 @@ gz_status_t gz_xe_resume(void *e, gz_action_list_t *out, int *more)
     if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK;   /* planned: the funding (D1) */
     /* Every step journaled sent, and every live sweep, before anything else (6.3). */
     for (size_t i = 0; i < x->plan.n_steps; i++)
-        if (x->st[i].state == GZ_XE_ST_SENT) {
+        /* never the root kickoff of an exit begun at E: `sent` only since a reorganisation took it out (6.4) */
+        if (x->st[i].state == GZ_XE_ST_SENT && !(i == 0 && end_started(x))) {
             if ((st = send_step(x, i, out)) != GZ_OK) return st;
             x->st[i].bcast_known = 0;                            /* no tip yet */
         }
@@ -2667,6 +2702,33 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
     }
 }
 
+/* Another block at a height already seen, or below it (a reorganisation, or a
+ * source whose tip was wrong): what waits for a height counted from the tip
+ * that is gone waits from this one, else a payout is silent until then. */
+static void tip_replaced(gz_xe_t *x, uint32_t tip)
+{
+    static const int kinds[] = { K_IN, K_CHAN, K_SPARE, K_ANCHOR };
+    /* A live sweep is sent again at this block, though it was sent at this height before (5.4, every block;
+     * program_slice15_s1 step 6), and so are a step and a payout. */
+    for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0;
+    for (size_t i = 0; x->have_plan && i < x->plan.n_steps; i++) {
+        x->st[i].bcast_known = 0;
+        x->dc[i].pushed = 0;
+    }
+    for (size_t j = 0; x->have_held && j < x->held.n; j++) {
+        x->pst[j].bcast_known = 0;
+        x->pst[j].retry_tip = 0;
+        x->pst[j].other_n = 0;
+        if (x->pst[j].sent_tip > tip) x->pst[j].sent_tip = tip;
+        if (x->pst[j].bump_tip > tip) x->pst[j].bump_tip = tip;
+    }
+    for (size_t k = 0; x->have_plan && k < 4; k++)
+        for (size_t i = 0; i < (kinds[k] == K_ANCHOR ? x->plan.n_steps : x->plan.n_nodes); i++) {
+            gz_xe_fact_t *f = fact_of(x, kinds[k], i);
+            if (f->zero_tip > tip) f->zero_tip = tip;
+        }
+}
+
 gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
     gz_xe_t *x = e;
@@ -2679,10 +2741,8 @@ gz_status_t gz_xe_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
     c = &ev->u.chain;
     switch (c->kind) {
     case GZ_CHAIN_NEW_TIP:
-        /* Another block at a height already seen, or below it: a reorganisation. A live sweep is sent again at
-         * this block, though it was sent at this height before (5.4, every block; program_slice15_s1 step 6). */
-        if (x->tip_known && c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0)
-            for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0;
+        if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0)))
+            tip_replaced(x, c->height);
         x->tip = c->height;
         x->tip_known = 1;
         x->tip_synced = 0;
@@ -3848,6 +3908,17 @@ static gz_status_t pay_stuck(gz_xe_t *x, size_t j, gz_action_list_t *out)
     return pay_bump(x, j, bid, h->kind == GZ_PAYOUT_SPARE ? h->own_amount : 0u, pfee, out);
 }
 
+/* Payout j buried, by the count told now: the record alone may be of a block since gone (a stop between the two
+ * saves, or the channel's while the spare's is awaited). */
+static int pay_buried(gz_xe_t *x, size_t j)
+{
+    int kind;
+    size_t node;
+    const gz_xe_fact_t *f = pay_fact(x, j, &kind, &node);
+    if (x->pst[j].state != GZ_XE_ST_BURIED || !f) return 0;
+    return f->failed || (f->known && memcmp(f->spender, x->held.p[j].txid, 32) == 0 && confs(x, f) >= x->plan.c.B);
+}
+
 /* One output of the walk: payout j on the output of fact f. *done is 1 when
  * the walk ends here (this payout is the member's, or the output went
  * elsewhere), *went 1 when the output was taken by another transaction at
@@ -3945,7 +4016,7 @@ static gz_status_t decide_payouts(gz_xe_t *x, gz_action_list_t *out)
         }
         if ((st = pay_output(x, (size_t)j, K_IN, k, out, &went)) != GZ_OK) return st;
         if (went) return end_exit(x, GZ_XE_END_UNEXPLAINED, out);          /* taken elsewhere, B deep */
-        if (x->pst[j].state == GZ_XE_ST_BURIED) {
+        if (pay_buried(x, (size_t)j)) {
             paid[0] = (size_t)j;
             return end_paid(x, x->held.p[j].kind == GZ_PAYOUT_DISTRIBUTION ? GZ_XE_END_DISTRIBUTION
                                                                           : GZ_XE_END_PAID_AT_END_DATE, paid, 1, out);
@@ -3968,11 +4039,11 @@ static gz_status_t decide_payouts(gz_xe_t *x, gz_action_list_t *out)
             if (f->known && memcmp(f->spender, x->held.p[js].txid, 32) != 0) spare_went = confs(x, f) >= p->c.B;
             else if ((st = pay_output(x, (size_t)js, K_SPARE, L, out, &spare_went)) != GZ_OK) return st;
         }
-        chan_done = chan_went || x->pst[jc].state == GZ_XE_ST_BURIED;
-        spare_done = js < 0 || spare_went || x->pst[js].state == GZ_XE_ST_BURIED;
+        chan_done = chan_went || pay_buried(x, (size_t)jc);
+        spare_done = js < 0 || spare_went || pay_buried(x, (size_t)js);
         if (!chan_done || !spare_done) return GZ_OK;
-        if (x->pst[jc].state == GZ_XE_ST_BURIED) paid[n_paid++] = (size_t)jc;
-        if (js >= 0 && x->pst[js].state == GZ_XE_ST_BURIED) paid[n_paid++] = (size_t)js;
+        if (pay_buried(x, (size_t)jc)) paid[n_paid++] = (size_t)jc;
+        if (js >= 0 && pay_buried(x, (size_t)js)) paid[n_paid++] = (size_t)js;
         if (chan_went) {
             /* the channel output went to another transaction (the host's commitment, S4) */
             uint8_t how = x->chan[L].height > p->end_height ? GZ_XE_END_HOST_AFTER_END : GZ_XE_END_FORCED_BY_HOST;
