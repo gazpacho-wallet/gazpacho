@@ -11997,6 +11997,19 @@ static size_t bk_acts(const h_t *h, size_t from, gz_action_kind_t kind, const ui
     return n;
 }
 
+/* Whether the outpoint's last watch since `from` was asked for as `first` (action.h): 1, 0, or -1 with none. */
+static int bk_first(const h_t *h, size_t from, const uint8_t txid[32], uint32_t vout)
+{
+    int first = -1;
+    for (size_t i = from; i < h->n_log; i++) {
+        const gz_action_t *a = &h->log[i].a;
+        if (a->kind == GZ_ACTION_WATCH_OUTPOINT && a->u.watch_outpoint.outpoint.vout == vout &&
+            memcmp(a->u.watch_outpoint.outpoint.txid, txid, 32) == 0)
+            first = a->u.watch_outpoint.first;
+    }
+    return first;
+}
+
 /* The latest chan_spend's field 11 (the breaches answered): its length, -1 with no chan_spend; its bytes in v. */
 static int bk_recorded(const h_t *h, uint8_t v[4 * 32])
 {
@@ -12099,6 +12112,9 @@ static void test_breach_kept(void)
     CHECK(bk_duty(&h) == (GZ_NODE_DUTY_BREACH | GZ_NODE_DUTY_PENALTY | GZ_NODE_DUTY_CHANNEL));
     CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && h_said(&h, m, "chan-spent") && h_said(&h, m, "what=breach"));
     CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R0, 0) == BK_RUNGS);   /* asked with each rung, one slot */
+    /* the channel output is the chain guards' to look at; a penalty's input is not.
+     * Kills cg-node-flag, cg-node-every. */
+    CHECK(bk_first(&h, 0, id, 0) == 1 && bk_first(&h, m, R0, 0) == 0);
     CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
     CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);   /* Kills fixspent-save-none */
     CHECK(bk_tip(&h, 1001) == BK_RUNGS);

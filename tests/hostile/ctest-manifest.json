@@ -340,6 +340,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_host_recovery": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_hostrec",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_leave": {
    "command": [
     "${BUILD}/test_node_leave",
@@ -446,6 +458,18 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
+  "hostile_solo_walk": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_solo_walk",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
   "hostile_withhold_complete": {

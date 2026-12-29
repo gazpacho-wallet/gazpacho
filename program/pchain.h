@@ -17,7 +17,11 @@
  * of PR 43): BUSY on a watch, and BUSY or FULL on a broadcast, is kept in a
  * backlog and asked again at every turn, in order; a full backlog, a watch
  * set that is full, or a watch the worker calls invalid is fatal for the
- * incarnation (contract v2). A broadcast of bytes that are not a transaction
+ * incarnation (contract v2). With guards (two servers or more) the backlog
+ * has three lanes, each in its own order and with its own room: watches,
+ * then the answers to a breach, then everything else sent; only the first is
+ * fatal when full, and a channel's output is the guards' at once, whatever
+ * waits (docs/notes/chain-port.md 18.1, "The program's backlog"). A broadcast of bytes that are not a transaction
  * is answered with a BROADCAST_RESULT REFUSED.
  *
  * A restart from storage calls gzp_chain_restart: the worker forgets every
@@ -45,12 +49,17 @@
                                 * port's GZ_CHAINW_WATCHES_LIMIT */
 #define GZP_CHAIN_SERVERS 4
 /* Requests the worker refused as BUSY (or FULL, for a broadcast), kept and
- * asked again. One more is fatal for the incarnation. */
+ * asked again. One more is fatal for the incarnation; with guards, one more
+ * watch. */
 #define GZP_CHAIN_BACKLOG 1024
+/* The backlog's lanes, in the order they are asked. Without guards everything
+ * is in the first. */
+enum { GZP_LANE_WATCH = 0, GZP_LANE_ANSWER, GZP_LANE_SEND, GZP_LANES };
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
-/* How soon the loop turns again while a swap of sources is ready and waits for the old worker to be idle. */
+/* How soon the loop turns again while a swap of sources is ready and waits for the old worker to be idle, or while the
+ * servers' minimum fee is awaited. */
 #define GZP_CHAIN_SWAP_TURN_MS 200
 
 /* Headers fetched down in one watcher pass to link older confirmations (gz_chainw_config.link_step). */
@@ -115,12 +124,19 @@ typedef struct {
      * the same servers, its own backends and transport, made at open before
      * the worker starts. Never handed to the worker. */
     gzp_chain_client_t lookup;
+    /* One client for each guard of the worker's (gz_chainw_config.guards), over one server each, called by that
+     * guard's thread alone. None over a single source. `guard_seen`: their figures as last logged. */
+    gzp_chain_client_t *guard_k;
+    size_t n_guards;
+    gz_chainw_guard_stats guard_seen[GZP_CHAIN_SERVERS];
+    uint64_t unguarded_seen;
     gz_chainw *w;
     int have_tip;       /* the last tip told to the node */
     gz_chain_tip tip;
     uint64_t next_id;   /* broadcast ids */
     gzp_chain_req_t *backlog;
-    size_t n_backlog;
+    size_t n_backlog;         /* of all lanes: the first lane's requests first, each lane oldest first */
+    size_t n_lane[GZP_LANES];
     uint32_t max_watches;     /* the worker's watch set */
     const char *why;          /* the last fatal answer's reason, for the output */
     size_t backlog_cap;       /* GZP_CHAIN_BACKLOG, or a test's */
@@ -200,6 +216,9 @@ typedef struct {
      * on the loop's thread; NULL: dropped. */
     void (*coin_answer)(void *ctx, const gz_chainw_event *ev);
     void *coin_ctx;
+    /* The answer to gzp_chain_mempool_min: called from gzp_chain_retry on the loop's thread; NULL: dropped. */
+    void (*mempool_answer)(void *ctx, int answered, uint64_t sat_per_kvb);
+    void *mempool_ctx;
 } gzp_chain_t;
 
 /* What a source of this kind may be believed for alone, the other operators absent (gz_multi_config.alone): the
@@ -282,6 +301,9 @@ int gzp_chain_timeout(const gzp_chain_t *c, uint64_t now_ms);
  * worker as the watch's tag and named on its SYNCED, FAILED and PENDING. */
 int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen);
 int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
+/* The same for a channel's funding output: each server's guard looks at it too, from this call on (gz_chainw_guard,
+ * chain_watch.h), whatever the watch itself waits for. */
+int gzp_chain_watch_channel(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
 /* Drop a watch (UNWATCH, action.h): its place in the worker is freed. BUSY is
  * held and asked again like a watch; 0, or -1: fatal. */
 int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_t vout);
@@ -328,10 +350,15 @@ int gzp_chain_coin(gzp_chain_t *c, uint64_t id, const uint8_t txid[32], uint32_t
  * (--check-chain). Through the lookup client, so it may run while the worker
  * runs; call it from the loop's thread only. */
 int gzp_chain_show_outputs(gzp_chain_t *c, const uint8_t *script, size_t len);
-/* The servers' current minimum fee (gz_chain_mempool_min; Slice 1.5 P9), each
- * asked on the loop's own client: *sat_per_kvb the higher of the answers (0:
- * none), and how many servers answered. `ctx` is the gzp_chain_t, as the wallet
- * port's hook (wport.h, mempool_min) takes it. Loop thread only. */
+/* A minimum fee asked for (gzp_chain_mempool_min, the wallet port's `mempool_min`): its answer follows. */
+#define GZP_WPORT_LATER (-1)
+/* Asks for the servers' current minimum fee (gz_chain_mempool_min; Slice 1.5
+ * P9). Never waits: the sources' monitor asks each server (csrc.h), and the
+ * answer comes at a later turn of the loop (gzp_chain_retry) through
+ * c->mempool_answer, with how many servers answered and the higher answer.
+ * GZP_WPORT_LATER, or 0 when nobody will answer (no chain, no monitor):
+ * *sat_per_kvb is 0. `ctx` is the gzp_chain_t, as the wallet port's hook
+ * (wport.h, mempool_min) takes it. Loop thread only. */
 int gzp_chain_mempool_min(void *ctx, uint64_t *sat_per_kvb);
 /* 1 once a tip has been told to the node, 0 before (a start "waiting" for a source, above). `ctx` is the gzp_chain_t,
  * as the wallet port's hook (wport.h, tip_known) takes it. Loop thread only. */

@@ -1072,6 +1072,33 @@ static void test_speedup_setting(void)
     gzp_wport_close(&w);
 }
 
+/* The servers' answer comes later (GZP_WPORT_LATER): the plan stands at once, and its warning is given with the
+ * answer, once, by the same rule as before; an answer nobody waits for says nothing. */
+static void test_speedup_warning_later(void)
+{
+    static gzp_wport_t w;
+    uint8_t tx[GZ_FUND_MAX_TX];
+    size_t len;
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_AUTO);
+    mm_answered = GZP_WPORT_LATER;
+    gzp_wport_mempool_answer(&w, 1, 1500);              /* no plan yet */
+    CHECK(w.last_warning == 0);
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1 && w.last_handle == 0);
+    CHECK(w.last_warning == 0 && w.warn_waits == 1 && mm_calls == 1);
+    gzp_wport_mempool_answer(&w, 1, 1500);
+    CHECK(w.last_warning == 1 && w.warn_waits == 0);    /* 2,000 is within twice 1,500 */
+    w.last_warning = 0;
+    gzp_wport_mempool_answer(&w, 1, 1500);
+    CHECK(w.last_warning == 0);                         /* once */
+    gzp_wport_close(&w);
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_AUTO);
+    mm_answered = GZP_WPORT_LATER;
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1);
+    gzp_wport_mempool_answer(&w, 0, 1500);              /* no server answered: the floor alone */
+    CHECK(w.last_warning == 0 && w.warn_waits == 0);
+    gzp_wport_close(&w);
+}
+
 /* N-2 (review of PR 90): a plan's change, confirmed, is the wallet's own coin
  * after a restart, and the next plan takes another change index. */
 static void test_change_seen_after_restart(void)
@@ -3001,6 +3028,7 @@ int main(void)
     test_unburied_change_not_ranked();
     test_change_seen_after_restart();
     test_speedup_setting();
+    test_speedup_warning_later();
     test_change_gap_limit();
     test_unconfirmed_change_counts();
     test_change_after_released_plans();
