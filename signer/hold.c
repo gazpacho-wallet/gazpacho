@@ -192,6 +192,11 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     memcpy(scope, r->od, 32);
     /* a design-2 hold needs tree_design = 2 in the terms it was given */
     if (r->o.tree_design != 2) return GZ_SG_E_HOLD;
+    /* CE-1's D (channel.md 5.1, CN-14a): term 44, or what every build before the term signed. Not judged by the
+     * network's floor here: round_open did, before the factory was signed, and a floor raised since must not take a
+     * live channel's claims away. What no build can sign is refused: 1 is the marker of a state before CE-1. */
+    t->claim_delay = r->o.claim_delay ? r->o.claim_delay : GZ_CLAIM_DELAY_BEFORE_TERM;
+    if (gz_ch_claim_delay(t->claim_delay) != t->claim_delay) return GZ_SG_E_HOLD;     /* RULE-SG:CLAIM_DELAY_HOLD */
     /* a host holds only its own lobbies: the terms name its long-term key */
     if (sg->cfg.role == GZ_SG_ROLE_HOST && (!sg->have_host || memcmp(sg->host_pub, r->o.host_key, 33) != 0))
         return GZ_SG_E_HOLD;
@@ -337,6 +342,14 @@ uint64_t sg_hold_reserve(const gz_signer_t *sg, const uint8_t scope[32])
     size_t i;
     for (i = 0; i < SG_HOLD_MAX; i++)
         if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].reserve;
+    return 0;
+}
+
+uint32_t sg_hold_claim_delay(const gz_signer_t *sg, const uint8_t scope[32])
+{
+    size_t i;
+    for (i = 0; i < SG_HOLD_MAX; i++)
+        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].claim_delay;
     return 0;
 }
 

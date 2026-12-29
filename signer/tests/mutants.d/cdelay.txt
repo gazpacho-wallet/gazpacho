@@ -1,0 +1,7 @@
+# HH-38, SG-1's D from the host-signed terms the signer holds (terms.md 9; channel.md CN-14a; signer-process.md 5.1).
+# Killed by test_signer_hold (claim_delay_from_terms) and, cdelay-sg-round, by test_signer_round (claim_delay_round).
+cdelay-sg-bind	signer/chan_sign.c	    t.claim_delay = sg_hold_claim_delay(sg, slot->scope);	    t.claim_delay = GZ_CH_CLAIM_DELAY_DEFAULT;
+cdelay-sg-bind-none	signer/chan_sign.c	    if (t.claim_delay == 0) return GZ_SG_E_HOLD;	    (void)0;
+cdelay-sg-hold-old	signer/hold.c	r->o.claim_delay ? r->o.claim_delay : GZ_CLAIM_DELAY_BEFORE_TERM;	r->o.claim_delay;
+cdelay-sg-hold-range	signer/hold.c	    if (gz_ch_claim_delay(t->claim_delay) != t->claim_delay) return GZ_SG_E_HOLD;	    (void)0;
+cdelay-sg-round	signer/round.c	if (e == GZ_SG_OK && !gz_claim_delay_ok(&r->o)) e = GZ_SG_E_CLAIM;	(void)0;
