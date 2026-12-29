@@ -4357,7 +4357,7 @@ static int solo_race_clear(const gz_xe_t *x, size_t j)
     return f->watched && f->synced && !f->failed && !solo_in_race(x, j);
 }
 
-/* What the fee cap keeps back from the preset's own limit is asked about once (High, Off: a limit above the cap). */
+/* What the fee cap keeps back from the preset's own limit is asked about once in each run (High, Off: a limit above the cap). */
 static void solo_ask_rest(const gz_xe_t *x, size_t j)
 {
     gz_xe_solo_t *s = x->solo;
@@ -4662,7 +4662,8 @@ static int solo_choice(const gz_xe_t *x)
 static int solo_over_race(const gz_xe_t *x, const gz_xso_preview_t *pv, uint64_t amount)
 {
     uint64_t cap;
-    return (pv->contest == GZ_XSO_CONTEST_COMPETITOR || solo_in_race(x, x->solo->due)) && x->owed_known && solo_race(x, x->solo->due, &cap) && amount > cap;
+    return (pv->contest == GZ_XSO_CONTEST_COMPETITOR || solo_in_race(x, x->solo->due)) && x->owed_known
+           && solo_race(x, x->solo->due, &cap) && amount > cap;
 }
 
 int gz_xe_solo_preview(const gz_xe_t *x, gz_xso_preview_t *pv)

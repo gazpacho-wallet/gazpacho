@@ -63,7 +63,7 @@ xsw-load-hold-corrupt ## exit_engine.c ## scope, &x->solo->st[j]) ? GZ_OK : GZ_E
 xsw-unwatch ## exit_engine.c ## if ((st = unwatch(x, K_PTX, j, out)) != GZ_OK) return st; ## (void)0;
 xsw-watch-anchors ## exit_engine.c ## if (x->plan.solo) {                            /* every output ## if (0) {                            /* every output
 # survivor: xsw-plan-vout-anchor equivalent: the anchor as the channel output fails the next test too, its script is 4 bytes and not 34.
-# survivor: xsw-dust unreachable: every child is at most 25% of an output of at least 100,000 sat (exit_solo.c), so 330 is never met; kept as the last guard before a signature.
+# survivor: xsw-dust unreachable: every child is at most 25% of its output (exit_solo.c), so less than 330 is left only of an output below 440 sat, and the smallest channel_sat a solo tree of 4 members can have is 638 (spec/terms.md 4.2, 4.2b); kept as the last guard before a signature.
 xsw-make-form ## exit_engine.c ## if (t->leaf_form != GZ_TREE_LEAF_FORM_SOLO || cv >= L->n_out ## if (cv >= L->n_out
 xsw-make-kind ## exit_engine.c ## || cv > 254u || L->out_kind[cv] != GZ_OUT_CHANNEL ## || cv > 254u
 xsw-make-range ## exit_engine.c ##  || cv > 254u || L->out_kind[cv] != GZ_OUT_CHANNEL\n            || member - L->first >= L->count) ##  || cv > 254u || L->out_kind[cv] != GZ_OUT_CHANNEL)

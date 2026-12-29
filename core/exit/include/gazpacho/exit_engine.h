@@ -892,7 +892,9 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
 /* What the channel owes the member now (b; memory, set by the channel side
  * at every change, and again after every start). W2's gain on the channel
  * output is measured from it; never told since gz_xe_init, the gain is 0 and
- * the channel payout is not bumped (fail closed; qr193 M1). */
+ * the channel payout is not bumped (fail closed; qr193 M1). The solo walk:
+ * tell it after a start before the first tip is handed in, or the person's
+ * earlier choice may go into the race again (D-solo4b-17). */
 void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
 
 /* ---- the solo tree's end-date walk (member; exit.md 6.4a; solo-4 part 2a) -------
@@ -927,7 +929,7 @@ uint64_t gz_xe_solo_race_cap(uint64_t own_amount, int owed_known, uint64_t owed_
 /* The sat limit of an automatic child under the absolute fee cap (0: none). The cap judges the whole package, the
  * payout's own fee included, so a child at a preset's limit near or above the cap would be asked about and never sent.
  * The limit is what the cap leaves beside the payout's fee, whatever the preset: that child is sent, and what a limit
- * above the cap would add is asked about once. `max_sat` as it is when the cap leaves nothing. THE ONE PLACE. */
+ * above the cap would add is asked about once in each run. `max_sat` as it is when the cap leaves nothing. THE ONE PLACE. */
 uint64_t gz_xe_solo_fit_cap(uint64_t max_sat, uint64_t payout_fee, uint64_t fee_cap);
 /* The person's choice on the payout due at this block (local-api.md 16.3a): GZ_XSO_* codes, gz_xso_preview's and
  * gz_xso_confirm's, NOT_HELD when no payout was decided at this block, and NOT_POSSIBLE above the race cap. A confirm
