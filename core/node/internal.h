@@ -1395,8 +1395,9 @@ typedef struct {
 /* Member, design 2: one acked attempt of a lobby (docs/notes/d2-open.md 6.4): its payouts_held and its exit plan, by
  * its own funding outpoint. Several attempts of one lobby may be acked before one is funded, and any of them can still
  * be the one that is: each is kept until its own funding is Dead (its channel's index retired) or the lobby's exit has
- * ended. At most one a channel place. In the exit memory where a host keeps its own part. */
-#define XS_ATTEMPTS GZ_NODE_MAX_CHANNELS
+ * ended. A place for each factory the plans' table can hold, and for the further attempts the channel places allow. In
+ * the exit memory where a host keeps its own part. */
+#define XS_ATTEMPTS (GZ_NODE_EXIT_PLANS + GZ_NODE_MAX_CHANNELS)
 typedef struct {
     int used, have_plan;
     uint32_t seq;                   /* the order they were acked in */

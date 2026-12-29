@@ -1144,6 +1144,7 @@ static void op_saves(const ct_world_t *w, int old)
     N[1].cfg.exit_mem_size = N[1].n->cfg.exit_mem_size = gz_node_exit_size();
     CT_XMEM = calloc(1, gz_node_exit_size());
     CHECK(gz_xs_init(N[1].n) == GZ_OK && N[1].n->xs_att_cap == XS_ATTEMPTS);
+    N[1].n->xs_att_cap = GZ_NODE_MAX_CHANNELS;                     /* so that four attempts fill it */
     from = N[1].n_batches;
     for (int a = 0; a < 3; a++) {
         if (a) {

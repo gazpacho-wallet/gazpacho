@@ -687,6 +687,7 @@ static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
     N[SCRATCH].incarnation = N[n].incarnation + 1;
     h_new_node(&N[SCRATCH]);
     N[SCRATCH].n->cfg.tree_crypto = N[n].n->cfg.tree_crypto;
+    if (CT_XMEM) N[SCRATCH].n->xs_att_cap = GZ_NODE_MAX_CHANNELS;   /* full with four, as the running node's in op_saves */
     memset(VW[SCRATCH], 0, sizeof VW[SCRATCH]);   /* another node each time */
     N[SCRATCH].n->api.have_cond = 1;   /* the person's saved update_fee ceiling (C463), as ix_start */
     N[SCRATCH].n->api.cond.max_channel_feerate = 5000;

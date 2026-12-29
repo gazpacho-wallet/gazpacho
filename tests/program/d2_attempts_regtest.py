@@ -141,10 +141,12 @@ def attempt(exe, work, rt, which):
               % name)
         w.stop()
         # the journals: the first attempt's channel used and kept; the second's too, at another index
+        kept = {}
         for n in HONEST:
             idx = O.records(D.batches(w, n), D.REC_CHAN_INDEX)
             last = {f.get(2): f.get(18) for _, f in idx}
             c = {f.get(2): f.get(16) for _, f in idx}
+            kept[n] = sorted(k.hex()[:16] for k in last)
             check(len(last) == 2 and set(last.values()) == {b"\x02"}, "%s: %s keeps both channels on record" % (name, n))
             check(len(c) == 2, "%s: %s: two leaves" % (name, n))
         # every wallet starts again from what it saved, twice: a member that completed both attempts holds two
@@ -159,9 +161,18 @@ def attempt(exe, work, rt, which):
             for n, p in ps.items():
                 check(started(p), "%s: %s starts again, the %s time" % (name, n, again))
             for n in HONEST:
-                got = until(lambda p=ps[n]: p.count(r"exit-attempt scope=%s plan=1" % t.tag) == len(done[n]))
-                check(got and ps[n].wait_for(r"chan-resumed channel=", timeout=30) is not None,
-                      "%s: %s has its channels and each attempt's payouts back" % (name, n))
+                p = ps[n]
+                got = until(lambda: p.count(r"exit-attempt scope=%s plan=1" % t.tag) == len(done[n]))
+                check(got, "%s: %s has each completed attempt's payouts and plan back" % (name, n))
+                # the lobby was cancelled, so no hold is built and no channel bound (D-b9b3-10): the first attempt's is
+                # parked, the second's said; both kept and their leaves watched
+                ends = p.wait_for(r"chan-bind-refused channel=", timeout=30) is not None
+                parked = [x.group(1) for _, x in lines(p, r"chan-parked channel=(\w+) at=start")]
+                bare = [x.group(1) for _, x in lines(p, r"chan-bind-refused channel=(\w+)")]
+                check(ends and parked == [first[n]] and sorted(parked + bare) == kept[n] and
+                      p.count(r"chan-hold-missing scope=\w+ round=\w+ at=start why=lobby") == 1 and
+                      all(has(p, r"watch-outpoint txid=%s\w+ vout=0 " % k) for k in kept[n]),
+                      "%s: %s keeps both channels, each watched" % (name, n))
             w.stop()
         w.clean(name)
     finally:
