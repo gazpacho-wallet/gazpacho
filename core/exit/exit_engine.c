@@ -4667,7 +4667,8 @@ static gz_status_t solo_step(gz_xe_t *x, size_t i, gz_action_list_t *out)
         return log_note(x, out, "exit_waits_end_date");
     }
     if ((r = step_due(x, i, out)) != GZ_OK) return r;
-    if ((int64_t)x->tip > gz_exit_step_due((int64_t)p->end_height, (uint32_t)p->n_steps, (uint32_t)i, (uint32_t)p->n_steps + 1u, &p->c)
+    /* depth 0: no output of a solo tree has a timeout before E, unlike the older trees' 10 blocks a level */
+    if ((int64_t)x->tip > gz_exit_step_due((int64_t)p->end_height, 0, (uint32_t)i, (uint32_t)p->n_steps + 1u, &p->c)
         && !x->st[i].late) {
         x->st[i].late = 1;
         return log_note(x, out, "exit_step_late");

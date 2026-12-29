@@ -1,4 +1,5 @@
-# Leaving a solo tree before the end date (solo-4 part 2c; exit.md 6.3, 6.4a). Killed by test_exit_solo_walk (tests/exit/solo_leave.h).
+# Leaving a solo tree before the end date (solo-4 part 2c; exit.md 6.3, 6.4a). exit_engine.c's are killed by test_exit_solo_walk
+# (tests/exit/solo_leave.h), exit_solo.c's by test_exit_solo (test_own_step).
 xsl-begin-off ## exit_engine.c ## if (use->solo && !x->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; } ## (void)0;
 xsl-begin-refused ## exit_engine.c ## if (use->solo && !x->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; } ## if (use->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; }
 xsl-begin-unheld ## exit_engine.c ## if (use->solo && !x->have_held) { *refused = GZ_XE_REFUSED_PAYOUTS; return GZ_OK; } ## (void)0;
@@ -9,7 +10,8 @@ xsl-left-ignored ## exit_engine.c ## return (uint64_t)x->tip + ((uint64_t)p->n_s
 xsl-commitment-uncounted ## exit_engine.c ## return (uint64_t)x->tip + ((uint64_t)p->n_steps - i + 1u) * p->c.A >= p->end_height;   /* ## return (uint64_t)x->tip + ((uint64_t)p->n_steps - i) * p->c.A >= p->end_height;   /*
 xsl-waits-repeats ## exit_engine.c ## if (x->solo->waits_said) return GZ_OK; ## (void)0;
 xsl-waits-silent ## exit_engine.c ## return log_note(x, out, "exit_waits_end_date"); ## return GZ_OK;
-xsl-own-step-hold ## exit_engine.c ## s->obs.srv[k].conflict = GZ_XSO_CONTEST_NONE;                   /* RULE-EXIT:SOLO_OWN_STEP */ ## (void)0;
+xsl-own-step-hold ## exit_engine.c ## && solo_own_step(x, j, &s->obs.srv[k]);     /* RULE ## && 0;     /* RULE
+xsl-own-step-hidden ## exit_engine.c ##     s->obs.can_sign = x->port.bump != NULL;\n    s->obs.owed_known ##     for (uint8_t k = 0; k < s->obs.n_servers; k++) if (s->obs.srv[k].own_step) s->obs.srv[k].conflict = GZ_XSO_CONTEST_NONE;\n    s->obs.can_sign = x->port.bump != NULL;\n    s->obs.owed_known
 xsl-own-step-any ## exit_engine.c ##  && s->pkg_fee <= x->st[i].pkg_fee;   /* 0 ## ;   /* 0
 xsl-own-step-other ## exit_engine.c ## return memcmp(s->txid, x->plan.node[i].txid, 32) == 0 && s->pkg_fee ## return s->pkg_fee
 xsl-resume-sends ## exit_engine.c ## if (x->plan.solo) return set_watches(x, out);\n ## if (x->plan.solo && x->tip_known) return set_watches(x, out);\n
@@ -34,3 +36,20 @@ xsl-leaving-last ## exit_engine.c ## l->last_start = p->end_height - (uint32_t)(
 xsl-leaving-done ## exit_engine.c ## l->waits = waits_end(x) || i == p->n_steps || solo_too_late(x, i); ## l->waits = waits_end(x) || solo_too_late(x, i);
 xsl-leaving-late ## exit_engine.c ## l->waits = waits_end(x) || i == p->n_steps || solo_too_late(x, i); ## l->waits = waits_end(x) || i == p->n_steps;
 xsl-fresh-three ## exit_engine.c ##         if (round == GZ_XE_CHILD_RING) return GZ_ERR_BUG;\n ##         if (round == 2) return GZ_OK;\n
+xsl-own-fee-step-load ## exit_engine.c ##             if (field(s, XS_FEE, 8, &v)) pkg_sent(x, i, gz_get_u64(v.data));\n ##             (void)v;\n
+xsl-fresh-eight ## exit_engine.c ## round <= GZ_XE_CHILD_RING; round++ ## round < GZ_XE_CHILD_RING; round++
+xsl-step-late-date ## exit_engine.c ## (int64_t)p->end_height, 0, (uint32_t)i, (uint32_t)p->n_steps + 1u, &p->c) ## (int64_t)p->end_height, 0, (uint32_t)i, (uint32_t)p->n_steps, &p->c)
+xsl-step-late-depth ## exit_engine.c ## (int64_t)p->end_height, 0, (uint32_t)i, (uint32_t)p->n_steps + 1u, &p->c) ## (int64_t)p->end_height, (uint32_t)p->n_steps, (uint32_t)i, (uint32_t)p->n_steps + 1u, &p->c)
+xsl-late-confirmed ## exit_engine.c ## if (x->st[i].state > GZ_XE_ST_SENT || node_conf(x, i) != 0) continue;\n        return x->st[i].ours ## if (x->st[i].state > GZ_XE_ST_SENT) continue;\n        return x->st[i].ours
+xsl-leaving-ended ## exit_engine.c ## || !x->plan.solo || x->ended) return 0;\n    p = ## || !x->plan.solo) return 0;\n    p =
+xsl-leaving-from-e ## exit_engine.c ## if (!x->started || !x->tip_known || x->tip >= p->end_height) return 1; ## if (!x->started || !x->tip_known) return 1;
+xsl-leaving-waits-end ## exit_engine.c ## l->waits = waits_end(x) || i == p->n_steps || solo_too_late(x, i); ## l->waits = i == p->n_steps || solo_too_late(x, i);
+xso-own-never-judged ## exit_solo.c ## || !step.have || replaces_all(p, &st->po, obs, &step, d)) return r; ## || 1) return r;
+xso-own-half-undone ## exit_solo.c ##     *st = was;  ##     (void)was; 
+xso-own-no-increment ## exit_solo.c ## if (fee < s->pkg_fee + ceil_div1000((uint64_t)p->incr_relay_sat_kvb * v)) return 0; ## if (fee < s->pkg_fee) return 0;
+xso-own-rate-equal ## exit_solo.c ## if (mul_sat(fee, s->pkg_vsize) <= mul_sat(s->pkg_fee, v)) return 0; ## if (mul_sat(fee, s->pkg_vsize) < mul_sat(s->pkg_fee, v)) return 0;
+xso-own-rate-off ## exit_solo.c ## if (mul_sat(fee, s->pkg_vsize) <= mul_sat(s->pkg_fee, v)) return 0; ## (void)0;
+xso-own-anchor-as-child ## exit_solo.c ## int child = d->action != GZ_XSO_ACT_SEND;  ## int child = 1; 
+xso-own-one-server ## exit_solo.c ## own = (uint8_t)(own && t->own_step); ## own = (uint8_t)(own || t->own_step);
+xso-own-no-bid ## exit_solo.c ##         *step = c;\n        c.have = 0;\n ##         *step = c;\n
+xso-own-never-stuck ## exit_solo.c ## if (!hold && !st->live) { ## if (!hold && !st->live && !own) {

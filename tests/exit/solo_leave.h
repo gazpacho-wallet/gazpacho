@@ -209,7 +209,12 @@ static void test_leave_quiet(uint32_t tip, uint8_t why)
     CHECK_EQ(leave_as(0, why), 0);
     while (TIP < E0 - 1) nx();
     CHECK(on_chain(PLAN.node[0].txid)); CHECK(on_chain(PLAN.node[1].txid)); CHECK_EQ(NPU, 2);
-    nxs(6);
+    nx();
+    /* mutant xsl-leaving-from-e: from E on nothing waits for it */
+    CHECK(!CX[0].x.ended && !standing(0).waits && !standing(0).leaving);
+    nxs(5);
+    /* mutant xsl-leaving-ended */
+    CHECK(CX[0].x.ended); (void)standing(0);
     CHECK_EQ(has(0), CHAN_OWN); CHECK_EQ(has(1), CHAN_OWN);
     CHECK_EQ(has(2), TREE_OWN); CHECK_EQ(has(3), TREE_OWN);
     for (int m = 0; m < 4; m++) CHECK_EQ(how_ended(m), GZ_XE_END_PAID_AT_END_DATE);
@@ -276,6 +281,19 @@ static void hh_leave_fees(int done, uint32_t rate, int again)
     sound();
 }
 
+/* A step no block takes is said to be late once, at the first block past its share: M before the last safe confirmation of
+ * the steps from it on and the commitment. */
+static void test_step_late(void)
+{
+    uint32_t due = E0 - (L_B - 1u) - 3u * L_A - 14u;
+    members(E0 - 60);
+    RATE = 100; MARKET = 60000;
+    hear_m();
+    leave_as(0, GZ_XE_WHY_USER);
+    /* mutant xsl-step-late-date */
+    while (TIP < E0 - 1) { nx(); CHECK_EQ(logs("exit_step_late"), TIP > due); }
+}
+
 /* HH-39b: the host pins the leaver's own step, the very same transaction in a dearer package: that is a competitor. */
 static void hh_leave_pinned(void)
 {
@@ -290,10 +308,23 @@ static void hh_leave_pinned(void)
     if (r && child_of(r)) { child_of(r)->fee = 9000; child_of(r)->vs = 1000; }
     while (TIP < E0 - 1) nx();
     nx();
-    /* mutant xsl-own-step-any */
     CI = 0; CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 1); CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->n_own, 0);
     to_the_end();
     for (int m = 0; m < 4; m++) CHECK(has(m) >= CHAN_OWN);
+    /* dearer by one satoshi than the wallet ever sent it, and one the payout's own child could replace: a stranger's all the
+     * same, held and never bid against by itself */
+    members(last_start(2) - 1);
+    RATE = 100; MARKET = 60000;
+    hear_m();
+    leave_as(0, GZ_XE_WHY_USER);
+    while (TIP < E0 - 1) nx();
+    r = tx_by(PLAN.node[0].txid);
+    CHECK(r && child_of(r));
+    if (r && child_of(r)) { child_of(r)->fee += 1; child_of(r)->vs = 1000; }
+    RATE = 12000;
+    mine(); CI = 0; step();
+    /* mutant xsl-own-step-any */
+    CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 1); CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->n_own, 0);
 }
 
 /* HH-39b2 (review A of #448, M1): the wallet sent its root at 30 sat/vB. `pin`: when fees have fallen to 12 the host puts a
@@ -339,7 +370,7 @@ static void hh_leave_low_pin(int pin, int again)
     CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK);
     CHECK(pv.has_y && pv.possible); CHECK_EQ(pv.y, pin ? 9937 : 14534);
     CHECK_EQ(pv.over_cap, !pin);                        /* the person's own cap of 10,000 stands until they raise it */
-    if (!pin) { gz_xe_set_fee_cap(&X, 20000); CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK); CHECK(!pv.over_cap); }
+    if (!pin) { gz_xe_set_fee_cap(&X, 20000); nx(); CI = 0; CHECK_EQ(gz_xe_solo_preview(&X, &pv), GZ_XSO_OK); CHECK(!pv.over_cap); }
     gz_action_list_reset(&L);
     CHECK(gz_xe_solo_confirm(&X, &pv, pv.y, SCOPE, &L, &code) == GZ_OK); CHECK_EQ(code, GZ_XSO_OK);
     run_list(); answer(); results();
@@ -466,7 +497,6 @@ static void hh_leave_reorg(uint32_t at, uint32_t back, int keep, int again)
     reorg_to(TIP - back, keep);
     if (again) { CI = 0; restart(); }
     hear_m();
-    /* mutant xsl-resume-sends, xsl-ours-not-read */
     if (!on_chain(PLAN.node[0].txid) && TIP + 3u * L_A < E0) CHECK_EQ(sent_now(0, 0), 1);
     while (TIP < E0 - 1) nx();
     nxs(8);
@@ -487,7 +517,6 @@ static void hh_leave_sources(void)
     leave_as(0, GZ_XE_WHY_USER);
     MARKET = 50000;
     LATE = 1;
-    /* mutant xsl-late-silent */
     for (int k = 0; k < 4; k++) { nx(); CHECK(steps_sent(0, 1) == 1); }
     /* a start into the silence: the step it sent goes again, never the next one, though the chain has moved */
     MARKET = 0; mine();
@@ -517,9 +546,19 @@ static void hh_leave_sources(void)
     leave_as(0, GZ_XE_WHY_USER);
     nx(); MARKET = 50000; nx();
     LATE = 1; CI = 0; restart(); n = NPU; hear_m();
-    /* mutant xsl-late-pays */
+    /* mutant xsl-late-pays, xsl-late-silent, xsl-ours-not-read */
     CHECK_EQ(NPU, n + 1); CHECK(memcmp(PU[NPU - 1].par, PLAN.node[1].txid, 32) == 0);
     LATE = 0;
+    /* the output below the first step is never answered for: that step confirmed is not sent again, nor the next begun */
+    members(last_start(2) - 8);
+    RATE = 100;
+    memcpy(MUM_OP.txid, PLAN.node[0].txid, 32); MUM_OP.vout = PLAN.node[1].parent_vout; MUM_ON = 1;
+    hear_m();
+    leave_as(0, GZ_XE_WHY_USER);
+    CHECK_EQ(steps_sent(0, 1), 1);
+    /* mutant xsl-late-confirmed */
+    for (int k = 0; k < 4; k++) { nx(); CHECK(on_chain(PLAN.node[0].txid)); CHECK_EQ(steps_sent(0, 1), 0); }
+    MUM_ON = 0;
     /* a made-up spend of the funding output */
     members(last_start(2) - 8);
     RATE = 100;
@@ -624,6 +663,7 @@ static void hh_leave_false_tip(uint8_t why, uint32_t truth)
     DROP = 0;
     TIP = truth; FORK++;
     hear_m(); nxs(2);
+    CHECK(standing(0).waits && !standing(0).leaving);   /* mutant xsl-leaving-waits-end */
     /* mutant xsl-waits-end-off */
     CHECK_EQ(NPU ? steps_sent(0, 0) : 0, 0);            /* it began by itself at E: it waits */
     CHECK_EQ(leave_as(0, why), 0);
@@ -640,6 +680,7 @@ static void hh_leave_false_tip(uint8_t why, uint32_t truth)
 static void hh_leave_coins(int again)
 {
     size_t k;
+    uint64_t most = 0;
     members(last_start(2) - 2);
     COINS = 1;
     for (CI = 0; CI < 4; CI++) restart();
@@ -649,14 +690,19 @@ static void hh_leave_coins(int again)
     for (k = 0; k < NPU; k++) CHECK(!PU[k].tree || PU[k].child_fee >= 8u * 300u);
     /* started again and again in one block (or back at one height by reorganisations): each start sends the step, with a
      * child it never sent before (the model found the fourth one silent) */
-    for (int again2 = 0; again2 < 12; again2++) {
+    for (int again2 = 0; again2 < 24; again2++) {
         size_t n = NPU;
         CI = 0; restart(); hear();
-        /* mutant xsl-fresh-three */
+        /* mutant xsl-fresh-three, xsl-resume-sends */
         CHECK(NPU == n + 1 || (again2 >= 7 && NPU == n + 2));     /* past the 8 it remembers, its own oldest looks foreign */
         if (NPU > n) CHECK_EQ(PU[NPU - 1].own, 1);
-        for (size_t q = 0; again2 < 7 && q + 1 < NPU; q++) CHECK(memcmp(PU[q].child, PU[NPU - 1].child, 32) != 0);
+        /* mutant xsl-fresh-eight: with all 8 remembered the ninth is new too */
+        for (size_t q = 0; again2 < 8 && NPU > n && q < n; q++) CHECK(memcmp(PU[q].child, PU[n].child, 32) != 0);
+        for (size_t q = n; q < NPU; q++) if (PU[q].child_fee - PU[0].child_fee > most) most = PU[q].child_fee - PU[0].child_fee;
     }
+    /* what it can cost (D-solo4c-13): 8 sat, and once a block the relay increment on the child's 153 vB, when its own oldest
+     * child is taken for a stranger's; however often it is started */
+    CHECK_EQ(most, 8 + 153);
     RATE = 9000; nx();                                  /* one block behind the market */
     CHECK_EQ(standing(0).confirmed, 0);
     RATE = 9500; nx(); CHECK_EQ(standing(0).confirmed, 1);
@@ -724,6 +770,7 @@ static void hh_leave_own(void)
     memcpy(op, tx_by(PLAN.node[0].txid)->in, 36);
     n = tx_by(PLAN.node[0].txid)->fee + 240u;
     other_tx(op, 1000, n - 1u, 1000);
+    RATE = 12000;                                       /* where the payout's own child would replace it */
     mine(); CI = 0; step();
     /* mutant xsl-own-step-other: a contest the person is told of, not a step of its own */
     CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 1); CHECK(logs("exit_payout_held ") >= 1);
@@ -732,6 +779,7 @@ static void hh_leave_own(void)
 static void hh_leave(void)
 {
     hh_leave_own();
+    test_step_late();
     test_leave_quiet(last_start(2), GZ_XE_WHY_USER);
     test_leave_too_late();
     for (int done = 0; done < 2; done++) 
