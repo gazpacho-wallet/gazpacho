@@ -28,3 +28,6 @@ slk-retire-any-state	program/bunset.c	        st.data[0] != INDEX_RETIRED)	     
 slk-retire-any	program/bunset.c	if (!is) continue;	(void)is;
 slk-retire-vout	program/bunset.c	own[31] ^= CHECK_X->plan.chan_vout;	(void)0;
 slk-retire-kept	program/bunset.c	over_add(KEEP[i].local);	(void)0;
+# what the locked status says of a factory with no place in the bundle
+# tests: ^program_factories_api$
+slk-left-unsaid	program/api.c	if (a->lw_left_out) f->locked_flags |=	if (0) f->locked_flags |=
