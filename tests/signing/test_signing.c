@@ -4375,11 +4375,14 @@ static void test_port_refused(void)
     CHECK(h.p[2].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 0 && h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
     /* Refused at its proposal: asked once, and the round left its slot then (not later, at its nonces). */
     CHECK(c.refused == 1 && !gz_sign_latest(h.p[2].e));                 /* RULE:PORT_MEMBER_OPEN */
+    CHECK(h.p[2].e->counters[GZ_SIGN_COUNT_REJECTED] == 1);             /* counted; Kills core/signing/signing.c:1811 delete */
     h_free(&h);
 
     h_init(&h, 3);
     gz_sst_refuse_open(W_SST[0], 1);
+    const uint64_t rej0 = h.p[0].e->counters[GZ_SIGN_COUNT_REJECTED];
     CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);                                /* refused: the outcome Failed, nothing sent */
+    CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_REJECTED] == rej0 + 2);       /* by the signer, and as a begin; Kills core/signing/signing.c:2918 delete */
     CHECK(h.builder.n_outcomes >= 1 && h.builder.outcomes[h.builder.n_outcomes - 1] == (int)GZ_SIGN_OUTCOME_FAILED);
     CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_PROPOSE) == 0 && gz_sst_counts(W_SST[0]).open_now == 0);   /* RULE:PORT_HOST_OPEN */
     CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 0 && !gz_sign_latest(h.p[0].e));

@@ -208,6 +208,9 @@ set_tests_properties(hostile_reuse_outpoint PROPERTIES LABELS hostile)
 target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
 target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# HH-32 (terms.md 9 "The join rule") on whole nodes: refused at the join, and again on the rate asked to sign.
+add_test(NAME hostile_hh32_join_rate COMMAND test_node_lobby join-rate)
+set_tests_properties(hostile_hh32_join_rate PROPERTIES LABELS "hostile")
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
@@ -223,6 +226,9 @@ gz_add_test(node_leave tests/node/test_node_leave.c gazpacho_node_test)
 target_include_directories(test_node_leave PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 add_test(NAME hostile_leave COMMAND test_node_leave hostile)
 set_tests_properties(hostile_leave PROPERTIES LABELS hostile)
+# HH-29 (SL2-B9 B9c): a channel's terms against its factory's, alone (node_lobby runs it with everything else)
+add_test(NAME hostile_channel_terms COMMAND test_node_lobby terms)
+set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -635,6 +641,9 @@ function(gz_lobby_test name source)
 endfunction()
 gz_lobby_test(test_lobby_vectors tests/lobby/test_lobby_vectors.c)
 gz_lobby_test(test_lobby         tests/lobby/test_lobby.c)
+# HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): a host that pre-pays less than the minimum R.
+add_test(NAME hostile_hh32_join_offer COMMAND test_lobby join-rate)
+set_tests_properties(hostile_hh32_join_offer PROPERTIES LABELS "hostile")
 gz_lobby_test(test_lobby_sim     tests/lobby/test_lobby_sim.c)
 gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
@@ -803,7 +812,7 @@ if(Python3_FOUND)
   add_test(NAME ci_cancel_alarm COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_cancel_alarm.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
   # listed mutant in exactly one shard, the shard count written once (the matrix of signer-mutants-shard), the
-  # committed weights' worst shard within 70% of the job's 45 minutes, --plan, the manifests check, the tool run on
+  # committed weights' worst shard within 60% of the job's 45 minutes and measured for the list, --plan, the manifests check, the tool run on
   # the check-tags.py mutants (no build)
   add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
@@ -977,10 +986,12 @@ target_include_directories(test_signing_wb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/c
                            ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
 target_link_libraries(test_signing_wb PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_signing_wb PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
-# Two entries, so that neither nears its time limit (under valgrind the whole program was projected at about 1,470 s):
-# the checks of the surviving mutants (tests/signing/wb_survivors*.h), and the rest.
+# Three entries, so that none nears its time limit (under valgrind the whole program was projected at about 1,470 s):
+# the checks of the surviving mutants (tests/signing/wb_survivors*.h), those of the safety lines (wb_safety.h), and
+# the rest.
 add_test(NAME signing_wb COMMAND test_signing_wb main)
 add_test(NAME signing_wb_survivors COMMAND test_signing_wb survivors)
+add_test(NAME signing_wb_safety COMMAND test_signing_wb safety)
 
 # The cooperative close's round (purpose 4, spec/close.md 6.3 to 6.6) through the engine, white-box as
 # above, with the close library's member checks (core/close) as the builder and the at-signing hook.
