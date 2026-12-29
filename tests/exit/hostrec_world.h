@@ -500,4 +500,23 @@ static uint32_t check_send(const gz_xhr_act_t *a)
     return e;
 }
 
+/* The members' payouts, pushed by whoever watches for them: in every block from E that can hold one. */
+static void push_payouts(void)
+{
+    if (CH.tip < E0) return;
+    for (uint32_t e = 0; e < NENT; e++)
+        if (ENT[e].kind == K_PAYOUT) { CH.wait[e] = 1000; (void)offer(e); }
+}
+
+/* Members who act: any transaction of theirs that could confirm, at any time. */
+static void members_act(uint32_t chance)
+{
+    for (uint32_t e = 0; e < NENT; e++) {
+        const ent_t *t = &ENT[e];
+        if (!pct(chance)) continue;
+        if (t->kind == K_NODE) (void)offer(e);
+        else if (t->kind == K_MEMBC && t->v == H.v[t->m] && t->k <= H.k[t->m]) (void)offer(e);
+    }
+}
+
 #endif

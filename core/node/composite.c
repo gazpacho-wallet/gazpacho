@@ -57,6 +57,7 @@ gz_status_t gz_node_init(gz_node_t *c, const gz_ports_t *ports, const gz_node_co
     if ((sst = gz_fd_init(c)) != GZ_OK) return sst;   /* the funding engine, beside it (P4.6) */
     if ((sst = gz_xs_init(c)) != GZ_OK) return sst;   /* the exit table (P4), and its host role (P5) */
     if ((sst = gz_cl_init(c)) != GZ_OK) return sst;   /* the cooperative close, beside it (closeslot.c) */
+    if ((sst = gz_rec_init(c)) != GZ_OK) return sst;  /* the host's design-2 recovery (recslot.c): test builds */
     if ((sst = gz_chp_init(c)) != GZ_OK) return sst;  /* the channel part (SL2-E1a) */
 #ifdef GZ_TEST_KINDS
     te_hooks_t hooks = {c, gz_c_handoff, gz_c_handoff_now};
@@ -536,7 +537,7 @@ static gz_status_t on_command_in(gz_node_t *c, const gz_event_t *ev, gz_action_l
         return gz_c_node_bracket_end(c, out);
     }
 #ifdef GZ_TEST_KINDS
-    if (code == GZ_TE_CMD_EXIT_LIVE && gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
+    if ((code == GZ_TE_CMD_EXIT_LIVE || code == GZ_TE_CMD_REC_ARM) && gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
     if (code == GZ_TE_CMD_FUND_ACKED && c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);
 #endif
     /* The funding engine's (0x03xx: the person's confirm). */

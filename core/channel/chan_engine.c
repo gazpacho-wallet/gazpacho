@@ -1756,6 +1756,17 @@ int gz_che_may_close(const gz_che_t *e)
 /* CH-21, S3-R2 (docs/SLICE-3-PLAN.md 7.2 rule 3): the member's own close
  * request is saved. As 12.2's stop, without its save and its message: the
  * caller's request record carries this state and the caller sends. */
+/* The host's own stop (its recovery starts for this member): the mirror of gz_che_closing. */
+gz_che_err_t gz_che_host_stop(gz_che_t *e)
+{
+    if (!e || me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_STATE;                   /* RULE-CH:HOST_STOP_HOST_ONLY */
+    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */
+    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */
+    e->p.reest = 0;
+    scratch_clear(e);
+    return GZ_CHE_OK;
+}
+
 gz_che_err_t gz_che_closing(gz_che_t *e)
 {
     if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;                 /* RULE-CH:CLOSING_MEMBER_ONLY */

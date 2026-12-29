@@ -214,6 +214,14 @@ set_tests_properties(hostile_hh32_join_rate PROPERTIES LABELS "hostile")
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# The host's design-2 recovery run by the composite (recslot.c; docs/design-2026-12/HOST-RECOVERY.md part 2), over the
+# engine test's own model world; its random worlds are the hostile suite's HH-40.
+gz_add_test(node_hostrec tests/node/test_node_hostrec.c gazpacho_node_test)
+target_compile_definitions(test_node_hostrec PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_hostrec PRIVATE secp256k1 gazpacho_tree_import)
+target_include_directories(test_node_hostrec PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+add_test(NAME hostile_hh40_host_recovery_program COMMAND test_node_hostrec hostile)
+set_tests_properties(hostile_hh40_host_recovery_program PROPERTIES LABELS hostile)
 # The cooperative close in the composite (closeslot.c; spec/close.md, S14's node half): a host and two
 # members, whole nodes with their signing engines, real keys and real MuSig2, messages carried by the test.
 gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)

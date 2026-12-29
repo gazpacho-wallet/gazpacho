@@ -4016,6 +4016,80 @@ int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat)
     return why;
 }
 
+#ifdef GZ_TEST_KINDS
+/* ---- the host's recovery (recslot.c; HOST-RECOVERY.md part 2) ---- */
+
+static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33])
+{
+    if (!c->chp_on || !c->cfg.host) return NULL;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        chp_chan_t *k = &P(c)->ch[i];
+        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&
+            memcmp(k->peer.key, key, 33) == 0)
+            return k;
+    }
+    return NULL;
+}
+
+int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
+                    gz_xhr_chan_t *out, uint8_t *tx, size_t cap)
+{
+    chp_chan_t *k = rec_chan(c, scope, key);
+    gz_chhp_t *h = &P(c)->rec_h;
+    if (!k) return 0;
+    /* no copy of the guard is kept here (H22): after a restore the payment engine blocks every channel */
+    (void)gz_chhp_read(&k->e, script, GZ_CHE_NONE, h, &P(c)->rec_s);
+    memset(out, 0, sizeof *out);
+    out->n_theirs = h->n_theirs;
+    for (uint32_t i = 0; i < h->n_theirs && i < GZ_XHR_MAX_THEIRS; i++) {
+        gz_xhr_theirs_t *t = &out->theirs[i];
+        memcpy(t->txid, h->theirs[i].txid, 32);
+        t->revoked = h->theirs[i].revoked;
+        t->vout = h->theirs[i].vout;
+        t->value = h->theirs[i].value;
+        t->n_payments = h->theirs[i].n_payments;
+    }
+    out->stopped = k->e.p.stopped;
+    if (!h->present || h->len > cap) return 1;
+    out->present = 1;
+    out->behind = h->behind;
+    out->may_publish = (uint8_t)(P(c)->pay_ready && gz_pay_may_force(&P(c)->pay, (uint32_t)(k - P(c)->ch)));   /* RULE-NODE:REC_H22 */
+    out->own_n = h->own_n;
+    out->secrets_below = h->secrets_below;
+    memcpy(out->own_txid, h->own_txid, 32);
+    memcpy(tx, h->tx, h->len);
+    out->tx = tx;
+    out->len = h->len;
+    out->local_vout = h->local_vout;
+    out->local_delay = h->local_delay;
+    out->local_value = h->local_value;
+    out->balance = h->balance;
+    out->n_payments = h->n_payments;
+    return 1;
+}
+
+gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out)
+{
+    chp_chan_t *k = rec_chan(c, scope, key);
+    gz_status_t st;
+    if (!k || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) return GZ_OK;
+    if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) return st;                        /* RULE-NODE:REC_STOP_SAVED */
+    return log_line(out, "chan-stopped", k, "what=recovery");
+}
+
+int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link)
+{
+    if (!c->chp_on || c->cfg.host) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &c->chp->ch[i];
+        if (k->used && k->role == GZ_CH_SIDE_MEMBER && k->have_link && memcmp(k->scope, scope, 32) == 0 &&
+            np_same_link(&k->link, link))
+            return 1;                                                                             /* RULE-NODE:REC_NOTICE_OWN_HOST */
+    }
+    return 0;
+}
+#endif
+
 /* The member's channel payments go over: the first bound one. */
 static chp_chan_t *pay_channel(chp_t *p)
 {

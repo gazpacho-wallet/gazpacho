@@ -78,14 +78,6 @@ static void fair_blocks(uint32_t n)
     while (n--) { mine(100, 1); read_view(0, 1); host_run(FAIR); }
 }
 
-/* The members' payouts, pushed by whoever watches for them: in every block from E that can hold one. */
-static void push_payouts(void)
-{
-    if (CH.tip < E0) return;
-    for (uint32_t e = 0; e < NENT; e++)
-        if (ENT[e].kind == K_PAYOUT) { CH.wait[e] = 1000; (void)offer(e); }
-}
-
 static void put_conf(uint32_t op, uint8_t kind, uint32_t m, uint32_t v, uint32_t k, uint32_t at)
 {
     for (uint32_t e = 0; e < NENT; e++)
@@ -762,17 +754,6 @@ static void wrong_dates(int *left)
     }
     H.low = low;
     SUM.wrong++;
-}
-
-/* Members who act: any transaction of theirs that could confirm, at any time. */
-static void members_act(uint32_t chance)
-{
-    for (uint32_t e = 0; e < NENT; e++) {
-        const ent_t *t = &ENT[e];
-        if (!pct(chance)) continue;
-        if (t->kind == K_NODE) (void)offer(e);
-        else if (t->kind == K_MEMBC && t->v == H.v[t->m] && t->k <= H.k[t->m]) (void)offer(e);
-    }
 }
 
 /* One world. `kept`: everything that goes wrong stays within what the dates allow for (exit.md 4.3): then every satoshi

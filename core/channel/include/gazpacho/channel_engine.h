@@ -559,6 +559,11 @@ int gz_che_may_close(const gz_che_t *e);
  * (GZ_CHE_E_STATE otherwise, nothing changed); calling it again changes
  * nothing. */
 gz_che_err_t gz_che_closing(gz_che_t *e);
+/* The host's (HOST-RECOVERY.md section 5, part 2; exit.md H19): the same stop on the host's side, before it publishes
+ * its latest commitment, so that nothing is signed or revoked on the channel after that commitment is chosen. The
+ * caller MUST save the state in the same batch or an earlier one than the first broadcast. A host's channel past its
+ * opening only (GZ_CHE_E_STATE otherwise, nothing changed); calling it again changes nothing. */
+gz_che_err_t gz_che_host_stop(gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's
  * terms; its entries are the S3 batches' (n, secret), appended in order. */
