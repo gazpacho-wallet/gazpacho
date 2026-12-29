@@ -947,6 +947,35 @@ static void test_unanswered(void)
     for (uint32_t m = 0; m < NM; m++) { CHECK_EQ(S.losses[m], 0); CHECK_EQ(status(m).where.place, GZ_XHR_AT_REMOTE); }
 }
 
+/* A withdrawal of a loss as the node writes it: the first `fields` of scope, member, height. */
+static size_t void_rec(uint8_t *out, const uint8_t scope[32], uint32_t member, uint32_t height, int fields)
+{
+    uint8_t v[4];
+    size_t n = 0;
+    if (gz_rec_put(out, 512, &n, 0, scope, 32) != GZ_OK) abort();
+    gz_put_u32(v, member);
+    if (fields > 1 && gz_rec_put(out, 512, &n, 2, v, 4) != GZ_OK) abort();
+    gz_put_u32(v, height);
+    if (fields > 2 && gz_rec_put(out, 512, &n, 4, v, 4) != GZ_OK) abort();
+    return n;
+}
+
+/* What a start says over the journal with one more batch, of this one record, after its last; the batch is then
+ * taken out again. */
+static gz_status_t start_with(uint32_t type, const uint8_t *bytes, size_t len)
+{
+    gz_batch_id_t last = N.batches[N.n_batches - 1u].id;
+    gz_status_t st;
+    h_add_batch(&N, last.incarnation, last.sequence + 1u, type, bytes, len);
+    KILL_IN = 0;
+    st = boot();                         /* as every start here: the tree's test signatures verify, so the plan itself loads */
+    N.n_batches--;
+    free((void *)N.batches[N.n_batches].recs[0].bytes.data);
+    free(N.batches[N.n_batches].recs);
+    restart();
+    return st;
+}
+
 static void test_old_programs(void)
 {
     world_new(FORCE_BY - 1000u, FORCE_BY);
@@ -969,17 +998,59 @@ static void test_old_programs(void)
         CHECK_EQ(gz_node_init(N.n, &p, &cf, N.incarnation + 1), GZ_ERR_ARGUMENT);
     }
     restart();
-    /* a record that is not what the engine wrote stops the start */
-    for (int i = 0; i < 4; i++) {
-        static const uint32_t T[4] = { GZ_REC_INPUTS, GZ_REC_STATE, GZ_REC_TIP, GZ_REC_LOSS_VOID };
-        uint8_t junk[40] = { 0, 32 };
-        memcpy(junk + 2, SCOPE, 32);
-        h_add_batch(&N, N.incarnation, N.seq + 1, T[i], junk, 34);
-        h_new_node(&N);
-        CHECK_EQ(h_start(&N), GZ_ERR_CORRUPT);
-        N.n_batches--;
-        free((void *)N.batches[N.n_batches].recs[0].bytes.data);
-        free(N.batches[N.n_batches].recs);
+    /* rev449b M-2: a record that is not what the engine wrote stops the start. Each is put in as the journal's next
+     * batch, which the start takes: the control first, well-formed records of the same kinds, and the start goes. */
+    {
+        static const uint8_t none[32] = { 9 };
+        uint8_t tip[GZ_TDL_LEN], rec[512], v[4];
+        size_t n, inputs_len = 0;
+        const uint8_t *inputs = NULL;
+        for (size_t i = 0; i < N.n_batches; i++)
+            for (size_t k = 0; k < N.batches[i].n; k++)
+                if (N.batches[i].recs[k].type == GZ_REC_INPUTS) { inputs = N.batches[i].recs[k].bytes.data; inputs_len = N.batches[i].recs[k].bytes.len; }
+        CHECK(inputs != NULL);
+        memset(tip, 0, sizeof tip);
+        gz_put_u32(tip, FORCE_BY - 998u);
+        gz_put_u64(tip + 4, TRUE_S);
+        CHECK_EQ(start_with(GZ_REC_TIP, tip, sizeof tip), GZ_OK);
+        n = gz_xf_end_loss_encode(SCOPE, 1, CAP, 0, 0, FORCE_BY, rec, sizeof rec);
+        CHECK(n != 0);
+        CHECK_EQ(start_with(GZ_REC_LOSS, rec, n), GZ_OK);
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 3);
+        CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_OK);
+        CHECK_EQ(start_with(GZ_REC_STATE, H.rec, H.rec_len), GZ_OK);
+        /* the tip: a wrong length, no height */
+        CHECK_EQ(start_with(GZ_REC_TIP, tip, sizeof tip - 1u), GZ_ERR_CORRUPT);         /* Kills rec-load-tip. */
+        memset(tip, 0, 4);
+        CHECK_EQ(start_with(GZ_REC_TIP, tip, sizeof tip), GZ_ERR_CORRUPT);
+        /* the plan a second time */
+        CHECK_EQ(start_with(GZ_REC_INPUTS, inputs, inputs_len), GZ_ERR_CORRUPT);        /* Kills rec-load-plan-twice. */
+        /* a state the engine does not take: cut short */
+        CHECK_EQ(start_with(GZ_REC_STATE, H.rec, H.rec_len - 1u), GZ_ERR_CORRUPT);      /* Kills rec-load-state. */
+        /* a factory with no plan: its state, its loss, its withdrawal */
+        n = void_rec(rec, none, 1, FORCE_BY, 3);
+        CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-no-plan. */
+        n = gz_xf_end_loss_encode(none, 1, CAP, 0, 0, FORCE_BY, rec, sizeof rec);
+        CHECK_EQ(start_with(GZ_REC_LOSS, rec, n), GZ_ERR_CORRUPT);
+        /* a loss that does not decode, or of a member the factory has not */
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 1);
+        CHECK_EQ(start_with(GZ_REC_LOSS, rec, n), GZ_ERR_CORRUPT);                      /* Kills rec-load-loss. */
+        n = gz_xf_end_loss_encode(SCOPE, NM, CAP, 0, 0, FORCE_BY, rec, sizeof rec);
+        CHECK(n != 0);
+        CHECK_EQ(start_with(GZ_REC_LOSS, rec, n), GZ_ERR_CORRUPT);                      /* Kills rec-load-loss-member. */
+        /* a withdrawal with no member, a member the factory has not, no height */
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 1);
+        CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-void. */
+        n = void_rec(rec, SCOPE, NM, FORCE_BY, 3);
+        CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-void-member. */
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 2);
+        CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-void-height. */
+        /* and bytes that are no record at all, under every number */
+        for (int i = 0; i < 4; i++) {
+            static const uint32_t T[4] = { GZ_REC_INPUTS, GZ_REC_STATE, GZ_REC_LOSS, GZ_REC_LOSS_VOID };
+            memset(v, 0xff, sizeof v);
+            CHECK_EQ(start_with(T[i], v, sizeof v), GZ_ERR_CORRUPT);
+        }
     }
     restart();
     CHECK_EQ(status(0).force_by, FORCE_BY);
