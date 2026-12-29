@@ -482,7 +482,7 @@ The worker is one thread that asks its servers in turn. A server that hangs, ans
 
 **What a guard does**, and nothing else:
 
-1. **Looks.** Every 120 s it asks its server about each channel's funding output (`GZ_CHAINW_FIRST`, at most four). A held watch (`NOT_BEFORE`) is not asked about.
+1. **Looks.** Every 120 s it asks its server about each channel's funding output (`gz_chainw_guard`, at most four), from the moment the program decides to watch it. A held one is not asked about.
 2. **Tells.** It fetches the spender the server names and the transaction spent from the same server, verifies the signature, and tells `SPEND_ONE_SOURCE`: when its server first names the spender, and again every ten minutes while the servers do not agree on it, or while no tip was read for ten minutes. The last also covers a penalty that left the mempool while no tip comes.
 3. **Sends.** `gz_chainw_copy` gives each guard a copy of every single-transaction broadcast when the program decides on it, not when the worker has room. A guard tries up to six times, with the worker's waits. The worker still sends too, and only its result is reported.
 4. **Takes turns.** When a look and a copy are both due they alternate.
@@ -499,9 +499,28 @@ It never tells a tip, a depth, "unspent", agreement or `TIP_SYNCED`, and it does
 
 `program_chain_real_*` asserts 130 s for the program's own threads and HTTP, on the real clock against local servers. In the simulator two clients share a server's pace, the worker's and the guard's. The program has up to three more (the loop's lookups, the sources' monitor, and briefly those of a change of servers); each that is asking at that moment adds 2 s to `r`. No test measures that.
 
-**A full queue.** A guard holds 256 copies; four channels' penalties are 176 at most. What answers a breach wins: first a transaction that spends the spender its own server names, then one that spends a spender any server showed, then the rest. At the 257th the newest of the least important leaves, or the newcomer is refused if it is no more important than any; both are counted and logged. A copy that leaves is not a lost broadcast: the worker still has it. A guard sends in the same order.
+**A full queue.** A guard holds 256 copies; four channels' penalties are 176 at most. What answers a breach wins: first a transaction that spends the spender its own server names, then one that spends a spender any server showed, then the rest. At the 257th the newest of the least important leaves, or the newcomer is refused if it is no more important than any; both are counted and logged. A spender the servers agreed on counts as shown, and one seen keeps its place when the output is set again. A server whose guard refused the copy, or let it go, or that has no guard, gets the transaction from the worker alone, if the program's backlog kept it (next paragraph). A guard sends in the same order.
 
-**The program's backlog.** The guards tell a breach every ten minutes, and with it every penalty comes again, while the worker may be held up. A broadcast that still waits in the program's backlog is not queued twice, and when broadcasts fill three quarters of the backlog a further one goes to the guards alone, without a result event (D-guard-4).
+**No line to stand in.** From "a channel exists" to "the penalty is sent" nothing waits behind traffic that another server can hold:
+
+| Where | What waits there | Why a channel does not |
+|---|---|---|
+| The program's backlog (`pchain.c`) | What the worker refused: broadcasts beyond its 16, watches when its queue is full | The guards get the output in the call that watches it, and a copy in the call that sends. In the backlog itself watches pass everything, and penalties every other broadcast |
+| The worker's request queue | Everything, while the worker is inside one question | Neither the guards' output nor their copy is a request |
+| The guards' four places | A fifth channel's output, watched before an old one is dropped | It gets the first place that is free, without being asked for again |
+| A guard's 256 copies | Other broadcasts, at a server that is slow | What answers a breach goes first, and in |
+
+`program_chain_real_crowd1` to `_crowd3` run the program's own worker and guards beside one, two and three servers that hang: 0, 60 and 1,000 broadcasts wait, the honest server takes 0.3 s for each transaction, and then a channel that is already breached is watched, in a fresh program and after a restart. The penalty is at the honest server within 10 s of the watch. `program_chain_real_rows` does the same with the worker's queue full and with a fifth channel.
+
+**The program's backlog.** With one server it is one line, as before: in order, and fatal when full. With guards it has three lanes, each in its own order and with its own room (D-guard-4):
+
+| Lane | Room | Full |
+|---|---|---|
+| Watches and unwatches | 1,024 | Fatal (`chain-backlog-full`), as before: the node starts again and sets them again. Broadcasts never use this room |
+| Penalties | 256 | The oldest leaves for the newest |
+| Every other broadcast, and packages | 1,024 | The newcomer is not kept, written in the log, without a result event. Never fatal |
+
+The guards tell a breach every ten minutes, and with it every penalty comes again, so one that still waits is not queued twice. Past three quarters of the last lane a broadcast is left to the guards when every configured server's guard has the copy; when one has not, it is queued while there is room. So a broadcast that is no penalty can fail to reach a server in one case: that server's guard has 256 copies waiting (or there is none) and 1,024 requests wait for the worker.
 
 **Threads.** The guards take the worker's mutex for memory copies only, never over a request. `gz_chainw_free` interrupts and joins them all; `gz_chainw_reset` interrupts them and does not wait: what a guard found in the old generation is dropped when it comes back. When the event queue is full a guard waits for room, as the worker does, and looks again at what still counts before it tells. `gz_chainw_guard_stats_get` gives each guard's figures; the program logs them when they change (`chain-guard`).
 
@@ -660,7 +679,7 @@ The libcurl changes (`http_curl.c`) are not in the mutation list: their test, `c
 
 - The start-up check stays blocking: block 0 of every server is compared with the network before the loop starts, so a server on another network still stops the program at start (exit 5), and the node is told the tip at every start. The worker starts right after it, on the same view.
 - With one `--chain-url` the worker runs over that Esplora backend; with two to four, over the comparing backend.
-- `program/pchain.c` keeps a backlog of up to 1,024 requests answered BUSY (and broadcasts answered FULL), asks them again in order every turn (and every 50 ms while it is not empty), and keeps the order: a new request waits behind held ones. A full backlog, FULL on a watch or INVALID is a node error for the incarnation (`chain-backlog-full`, `chain-watch-refused`, `chain-request-refused`).
+- `program/pchain.c` keeps a backlog of up to 1,024 requests answered BUSY (and broadcasts answered FULL), asks them again in order every turn (and every 50 ms while it is not empty), and keeps the order: a new request waits behind held ones (with two servers or more, behind those of its lane: 18.1). A full backlog, FULL on a watch or INVALID is a node error for the incarnation (`chain-backlog-full`, `chain-watch-refused`, `chain-request-refused`).
 - A restart from storage resets the worker (a new generation) and clears the backlog; the test engine saves its watches (record `0x0008`) and sets them again at every start (rule 4), so a crash or a restart restores them.
 - The tip goes to the node once per new tip; a broadcast of bytes that are not a transaction is answered REFUSED without asking a server.
 - `--test-chain-small` builds a worker with 16 watches and 32 requests, so tests can make it answer BUSY.

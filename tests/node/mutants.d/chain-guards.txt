@@ -1,0 +1,4 @@
+# Which outputs the node marks as a channel's funding output, for the guards of the chain port (docs/notes/chain-port.md
+# 18.1). Killed by test_node_lobby. Format: tests/node/mutants.txt.
+cg-node-flag	core/node/chanpart.c	a.u.watch_outpoint.first = is_funding(k, txid, vout);	a.u.watch_outpoint.first = 0;
+cg-node-every	core/node/chanpart.c	a.u.watch_outpoint.first = is_funding(k, txid, vout);	a.u.watch_outpoint.first = 1;

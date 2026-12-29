@@ -11907,7 +11907,8 @@ static void test_breach_kept(void)
     CHECK(bk_duty(&h) == (GZ_NODE_DUTY_BREACH | GZ_NODE_DUTY_PENALTY | GZ_NODE_DUTY_CHANNEL));
     CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == BK_RUNGS && h_said(&h, m, "chan-spent") && h_said(&h, m, "what=breach"));
     CHECK(bk_acts(&h, m, GZ_ACTION_WATCH_OUTPOINT, R0, 0) == BK_RUNGS);   /* asked with each rung, one slot */
-    /* the channel output is the chain guards' to look at; a penalty's input is not */
+    /* the channel output is the chain guards' to look at; a penalty's input is not.
+     * Kills cg-node-flag, cg-node-every. */
     CHECK(bk_first(&h, 0, id, 0) == 1 && bk_first(&h, m, R0, 0) == 0);
     CHECK(k->n_breach == 1 && memcmp(k->breach[0], R0, 32) == 0 && k->n_retry == BK_RUNGS);
     CHECK(bk_recorded(&h, rec) == 32 && memcmp(rec, R0, 32) == 0);   /* Kills fixspent-save-none */

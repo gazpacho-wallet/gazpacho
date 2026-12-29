@@ -27,7 +27,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -276,7 +275,8 @@ static void *talk(void *arg)
     size_t n = 0, want = 0;
     ssize_t r;
     free(arg);
-    while (n < sizeof q - 1 && (r = read(c.s, q + n, sizeof q - 1 - n)) > 0) {
+    if (c.k == 3) hold(UINT32_MAX);
+    while (c.k != 3 && n < sizeof q - 1 && (r = read(c.s, q + n, sizeof q - 1 - n)) > 0) {
         n += (size_t)r;
         q[n] = 0;
         if (!body && (body = strstr(q, "\r\n\r\n")) != NULL) {
@@ -327,32 +327,16 @@ static void *serve(void *arg)
 
 static server_t SV[SERVERS];
 static pthread_t SV_T[SERVERS];
-static char URL[SERVERS][108];
+static char URL[SERVERS][64];
 
 static void serve_all(int scene, int n)
 {
     world(scene);
     for (int i = 0; i < n; i++) {
-        /* three names of this machine: the program wants its sources on different hosts. The fourth is an own node, on a
-         * socket in this folder; it only ever hangs. */
-        static const char *const host[3] = {"127.0.0.1", "localhost", "[::1]"};
+        /* four names of this machine: the program wants its sources on different hosts. The fourth is https, as every
+         * other host must be; nothing here speaks it, so that server only ever hangs. */
+        static const char *const host[SERVERS] = {"http://127.0.0.1", "http://localhost", "http://[::1]", "https://127.0.0.2"};
         int six = i == 2;
-        SV[i].k = i;
-        if (i == 3) {
-            struct sockaddr_un u;
-            char dir[80];
-            memset(&u, 0, sizeof u);
-            u.sun_family = AF_UNIX;
-            if (!getcwd(dir, sizeof dir)) exit(1);
-            snprintf(URL[i], sizeof URL[i], "%s/own%ld", dir, (long)getpid());
-            strcpy(u.sun_path, URL[i]);
-            if ((SV[i].ls = socket(AF_UNIX, SOCK_STREAM, 0)) < 0 || bind(SV[i].ls, (struct sockaddr *)&u, sizeof u) != 0 ||
-                listen(SV[i].ls, 32) != 0 || pthread_create(&SV_T[i], NULL, serve, &SV[i]) != 0) {
-                fprintf(stderr, "no local node\n");
-                exit(1);
-            }
-            continue;
-        }
         struct sockaddr_in a4;
         struct sockaddr_in6 a6;
         struct sockaddr *sa = six ? (struct sockaddr *)&a6 : (struct sockaddr *)&a4;
@@ -360,16 +344,17 @@ static void serve_all(int scene, int n)
         memset(&a4, 0, sizeof a4);
         memset(&a6, 0, sizeof a6);
         a4.sin_family = AF_INET;
-        a4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a4.sin_addr.s_addr = htonl(INADDR_LOOPBACK + (i == 3));
         a6.sin6_family = AF_INET6;
         a6.sin6_addr = in6addr_loopback;
+        SV[i].k = i;
         if ((SV[i].ls = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM, 0)) < 0 || bind(SV[i].ls, sa, len) != 0 ||
             listen(SV[i].ls, 32) != 0 || getsockname(SV[i].ls, sa, &len) != 0 ||
             pthread_create(&SV_T[i], NULL, serve, &SV[i]) != 0) {
             fprintf(stderr, "no local server\n");
             exit(1);
         }
-        snprintf(URL[i], sizeof URL[i], "http://%s:%u", host[i], (unsigned)ntohs(six ? a6.sin6_port : a4.sin_port));
+        snprintf(URL[i], sizeof URL[i], "%s:%u", host[i], (unsigned)ntohs(six ? a6.sin6_port : a4.sin_port));
     }
 }
 
@@ -383,7 +368,6 @@ static void serve_none(int n)
         shutdown(SV[i].ls, SHUT_RDWR);
         pthread_join(SV_T[i], NULL);
         close(SV[i].ls);
-        if (i == 3) unlink(URL[i]);
     }
     while (left) { /* nobody still reads the world */
         wait_ms(5);
@@ -395,14 +379,9 @@ static void serve_none(int n)
 
 static void open_chain(gzp_chain_t *c, int n, const gzp_chain_limits_t *lim)
 {
-    gz_source_spec src[SERVERS];
-    memset(src, 0, sizeof src);
-    for (int i = 0; i < n; i++) {
-        src[i].kind = i < 3 ? GZ_SOURCE_ESPLORA : GZ_SOURCE_OWN_NODE;
-        snprintf(src[i].operator_id, sizeof src[i].operator_id, "%c", 'a' + i);
-        strcpy(i < 3 ? src[i].url : src[i].unix_path, URL[i]);
-    }
-    if (gzp_chain_open_sources(c, src, (size_t)n, GZ_NET_REGTEST, 5000, lim, NULL) != 0) {
+    static const char *const ops[SERVERS] = {"a", "b", "c", "d"};
+    const char *urls[SERVERS] = {URL[0], URL[1], URL[2], URL[3]};
+    if (gzp_chain_open(c, urls, ops, (size_t)n, GZ_NET_REGTEST, 5000, lim) != 0) {
         fprintf(stderr, "the chain did not open\n");
         exit(1);
     }
@@ -683,7 +662,7 @@ static void backlog(void)
     CHECK(answered_within(5000));
     for (int i = 0; i < 2; i++) { /* the oldest of three goes, for the newest */
         make(&pen[i], S.spender.id, AMOUNT - 2000 - (uint64_t)i, pay, sizeof pay, NULL);
-        CHECK(send_tx(&c, &pen[i]) == 0 && c.n_lane[GZP_LANE_ANSWER] == 2); /* Kills cg-answers-grow, cg-answers-fatal. */
+        CHECK(send_tx(&c, &pen[i]) == 0 && c.n_lane[GZP_LANE_ANSWER] == 2); /* Kills cg-answers-grow. */
     }
     /* the servers let go: the answers leave the backlog before anything else does, the two newest have a result */
     pthread_mutex_lock(&MU);
@@ -700,7 +679,7 @@ static void backlog(void)
             for (int i = 0; i < 2; i++) results[i + 1] += !memcmp(ev.u.chain.txid, pen[i].id, 32);
         }
         CHECK(gzp_chain_retry(&c) == 0);
-        CHECK(c.n_lane[GZP_LANE_ANSWER] == 0 || c.n_lane[GZP_LANE_SEND] == ROOM - 1); /* Kills cg-answers-last. */
+        CHECK(c.n_lane[GZP_LANE_ANSWER] == 0 || c.n_lane[GZP_LANE_SEND] == ROOM - 1);
     }
     CHECK(results[0] == 0 && results[1] == 1 && results[2] == 1 && c.n_backlog == 0); /* Kills cg-newest-goes. */
     gzp_chain_close(&c);
@@ -729,7 +708,7 @@ static void rows(void)
     while (n++ < 100 && c.n_lane[GZP_LANE_WATCH] == 0) CHECK(gzp_chain_watch_outpoint(&c, S.prev[9].id, 0, 1, 1) == 0);
     CHECK(c.n_lane[GZP_LANE_WATCH] == 1);
     CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 2) == 0 && c.n_lane[GZP_LANE_WATCH] == 2);
-    CHECK(breach_told(&c, 5000)); /* Kills cg-guard-waits. */
+    CHECK(breach_told(&c, 5000));
     CHECK(gzp_chain_watch_outpoint(&c, S.prev[0].id, 0, 1, 3) == 0); /* set again without the flag: still a channel's */
     CHECK(gzp_chain_unwatch(&c, 0, S.prev[0].id, 0) == 0);
     for (int i = 1; i < 5; i++) CHECK(gzp_chain_watch_channel(&c, S.prev[i].id, 0, 1, 4) == 0);
@@ -783,7 +762,7 @@ static void crowd(int hostile)
                 CHECK(gzp_chain_retry(&c) == 0);
             }
             pthread_mutex_lock(&MU);
-            CHECK(S.answered && S.answered_at - from <= CROWD_MS); /* Kills cg-guard-queued, cg-answer-behind. */
+            CHECK(S.answered && S.answered_at - from <= CROWD_MS); /* Kills cg-guard-queued. */
             printf("crowd: %d of %d servers hang, %u broadcasts ahead%s: the penalty is out %.1f s after the watch (limit %.0f, bound %.0f)\n",
                    hostile, hostile + 1, ahead[a], again ? ", after a restart" : "",
                    S.answered ? (double)(S.answered_at - from) / 1000 : -1.0, (double)CROWD_MS / 1000, (double)BOUND_MS / 1000);
