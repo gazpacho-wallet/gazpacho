@@ -809,6 +809,7 @@ static void test_claim_delay(void)
         n = delay_offer(buf, sizeof buf, BAD[k], scope);
         rate_member(&m, scope);
         m.accept_tree_design = 1;
+        /* kills "claim delay: not asked" */
         CHECK(feed(&m, buf, n) == GZ_OK && note(GZ_NOTE_REFUSED, GZ_FIT_NO, GZ_TT_FIT_CLAIM_DELAY) && m.have_terms &&
               !m.joined && !m.ended && sends(GZ_KIND_JOIN) == 0 && sends(GZ_KIND_READY) == 0 && !any_save());
         CHECK(feed(&m, buf, n) == GZ_OK && A.l.count == 0);      /* the same terms again: told once */
@@ -816,6 +817,7 @@ static void test_claim_delay(void)
             gz_lobby_conditions_t c = lt_cond_fits();
             c.current_only = 1;
             acts_reset();
+            /* kills "claim delay: a no that current values could turn" */
             CHECK(gz_lobby_member_set_conditions(&m, &c, &A.l) == GZ_OK && sends(GZ_KIND_JOIN) == 0 && !m.joined);
         }
     }

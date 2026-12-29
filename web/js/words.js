@@ -60,7 +60,7 @@
     not_open: "This lobby is not open any more.",
     conditions_not_met: "This lobby does not fit your conditions. Nothing was joined.",
     host_rate_too_low: "This host pre-pays too little for getting your money out. Nothing was joined.",
-    claim_delay_out_of_bounds: "This lobby's claim delay is outside what Gazpacho accepts. Nothing was joined.",
+    claim_delay_out_of_bounds: "The time this host gives you to claim a payment on the chain is outside what Gazpacho accepts. Nothing was joined.",
     fits_only_now: "This lobby fits only at the host's current values, and the host may move them. Nothing was joined.",
     terms_changed: "The host changed a value since you looked. Read the terms again, then join.",
     already_in_lobby: "This build of Gazpacho allows one joined lobby at a time, and you are in one.",
@@ -177,10 +177,12 @@
   }
 
   /* The claim delay the host signed is outside the network's bounds (terms.md 9). Not a setting.
-     `bound` is the floor when the host offers less, the ceiling when it offers more, 0 when the network has none. */
+     `bound` is the floor when the host offers less, the ceiling when it offers more, 0 when the network has none.
+     `offered` is 0 when the terms have no such term at all: that is said, never "0 blocks". */
   function claimDelayText(offered, bound) {
     var least = offered < bound;
-    return "This host gives you " + u.plural(offered, "block") + " to claim a payment on the chain if it closes your channel. " +
+    return (!offered ? "This host's terms do not say how long you have to claim a payment on the chain if it closes your channel. " :
+      "This host gives you " + u.plural(offered, "block") + " to claim a payment on the chain if it closes your channel. ") +
       (!bound ? "Gazpacho has no safe number for this network yet, so it does not join." :
         "Gazpacho joins only if it is " + (least ? "at least " : "at most ") + u.plural(bound, "block") + ".") +
       " This is not one of your settings.";

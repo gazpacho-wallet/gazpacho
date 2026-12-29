@@ -919,7 +919,7 @@ static void test_claim_delay(void)
     uint8_t v[3] = {0, 144, 0}, out[GZ_TERMS_OUTER_MAX];
     size_t n;
     CHECK(GZ_TT_CLAIM_DELAY == 44);
-    /* the record: with design 2 it round-trips, last in type order after 40 and 42; two bytes, never 0 */
+    /* the record: with design 2 it round-trips, after record 40 and before record 64; two bytes, never 0 */
     t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, (const uint8_t *)"\x02", 1);
     CHECK(gz_terms_decode_outer(r.b, r.n, &SLICE1, &o) == GZ_TERMS_OK && o.claim_delay == 0);   /* a saved record without it reads */
     p = o;
@@ -946,6 +946,32 @@ static void test_claim_delay(void)
         CHECK(eqhex(dig, 32, T9_145_DIGEST));
         for (size_t i = 0; i + 4 <= k; i++) if (t9[i] == 0x2c && t9[i + 1] == 2 && t9[i + 2] == 0 && t9[i + 3] == 0x90) at = i;
         CHECK(at != 0);
+        if (at >= 3 && at + 4 + 18 <= k && k + 4 <= sizeof t9) {   /* rev447b L4: the record's own wire cases, on T9's bytes */
+            uint8_t w[GZ_TERMS_OUTER_MAX];
+            CHECK(t9[at - 3] == 0x28 && t9[at - 2] == 1 && t9[at - 1] == 2 && t9[at + 4] == 0x40 && t9[at + 5] == 0x10);
+            /* twice, with the same value and with another */
+            for (int other = 0; other < 2; other++) {
+                memcpy(w, t9, at + 4);
+                memcpy(w + at + 4, t9 + at, 4);
+                w[at + 7] = (uint8_t)(w[at + 7] + other);
+                memcpy(w + at + 8, t9 + at + 4, k - at - 4);
+                CHECK(gz_terms_decode_outer(w, k + 4, &SLICE1, &o) == GZ_TERMS_E_ORDER);
+            }
+            /* before record 40 */
+            memcpy(w, t9, k);
+            memcpy(w + at - 3, t9 + at, 4);
+            memcpy(w + at + 1, t9 + at - 3, 3);
+            CHECK(gz_terms_decode_outer(w, k, &SLICE1, &o) == GZ_TERMS_E_ORDER);
+            /* after record 64 */
+            memcpy(w, t9, at);
+            memcpy(w + at, t9 + at + 4, 18);
+            memcpy(w + at + 18, t9 + at, 4);
+            memcpy(w + at + 22, t9 + at + 22, k - at - 22);
+            CHECK(gz_terms_decode_outer(w, k, &SLICE1, &o) == GZ_TERMS_E_ORDER);
+            CHECK(gz_terms_decode_outer(t9, k, &SLICE1, &o) == GZ_TERMS_OK);   /* the bytes they were made from still read */
+        } else {
+            CHECK(0);
+        }
         t9[at + 3] = 0;
         CHECK(gz_terms_decode_outer(t9, k, &SLICE1, &o) == GZ_TERMS_E_CLAIM_DELAY);
         CHECK(gz_terms_decode_outer(out, n, &SLICE1, &o) == GZ_TERMS_OK);

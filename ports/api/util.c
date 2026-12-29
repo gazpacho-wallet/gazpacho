@@ -265,7 +265,7 @@ static const char *const ERRORS[][2] = {
         {"wallet_restoring", "The wallet is waiting for current data after a restore."},
         {"conditions_not_met", "This lobby does not fit your conditions."},
         {"host_rate_too_low", "This lobby's host pre-pays less for exits than this app requires."},
-        {"claim_delay_out_of_bounds", "This lobby's claim delay is outside what this app accepts."},
+        {"claim_delay_out_of_bounds", "The time this lobby's host gives to claim a payment on the chain is outside what this app accepts."},
         {"fits_only_now", "This lobby fits your conditions only at its current values."},
 };
 
