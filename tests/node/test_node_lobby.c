@@ -4414,6 +4414,38 @@ static void test_api_conditions_d2(void)
     nl = gz_api_loosens(&floor100, &back, l); CHECK(nl == 0);
     back.limits.min_tree_feerate = 0; back.limits.max_tree_feerate = 0;
     nl = gz_api_loosens(&floor101, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FEERATE);   /* floor 101 to none */
+    {   /* the opt-in host reserve (terms.md 4.2a): one byte at the end, 1, only when it is on */
+        gz_lobby_conditions_t on = cost, off = cost;
+        uint8_t b2[COND_MAX];
+        size_t n0, n1;
+        off.max_channel_feerate = on.max_channel_feerate = 5000;
+        on.require_host_reserve = 1;
+        n0 = gz_ls_cond_encode(&off, b, sizeof b);
+        n1 = gz_ls_cond_encode(&on, b2, sizeof b2);
+        CHECK(n0 == COND_HEAD + COND_TAIL + COND_TAIL_D2 && n1 == n0 + 1 && !memcmp(b, b2, n0) && b2[n0] == 1);
+        CHECK(gz_ls_cond_decode(b2, n1, &back) && back.require_host_reserve == 1 && back.max_channel_feerate == 5000 &&
+              back.limits.max_exit_cost == 10625);
+        CHECK(gz_ls_cond_decode(b, n0, &back) && back.require_host_reserve == 0);
+        b2[n0] = 0;
+        CHECK(!gz_ls_cond_decode(b2, n1, &back));                           /* Kills hostres-cond-two-forms */
+        b2[n0] = 2;
+        CHECK(!gz_ls_cond_decode(b2, n1, &back));
+        CHECK(gz_ls_cond_encode(&on, b2, n1 - 1) == 0);
+        memset(&on, 0, sizeof on);
+        on.require_host_reserve = 1;
+        CHECK(gz_ls_cond_encode(&on, b2, sizeof b2) == COND_HEAD + 1 && gz_ls_cond_decode(b2, COND_HEAD + 1, &back) &&
+              back.require_host_reserve == 1);
+        /* dropping it loosens, named by its own code; a lower planning rate under it does, asking for it does not */
+        off = on;
+        off.require_host_reserve = 0;
+        nl = gz_api_loosens(&on, &off, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_HOST_RESERVE);   /* Kills hostres-off-silent */
+        nl = gz_api_loosens(&off, &on, l); CHECK(nl == 0);
+        back = on; back.limits.planning_feerate = 9999;
+        nl = gz_api_loosens(&on, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_EXIT_COST);   /* Kills hostres-rate-silent */
+        nl = gz_api_loosens(&back, &on, l); CHECK(nl == 0);
+        back.require_host_reserve = 0;
+        nl = gz_api_loosens(&off, &back, l); CHECK(nl == 0);                 /* the rate alone, nothing required */
+    }
 
     w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
     make_terms(&t, 4, 3, 1950);

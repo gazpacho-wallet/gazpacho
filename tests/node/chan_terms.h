@@ -1578,6 +1578,33 @@ static void ct_reserve_body(const ct_world_t *w)
         CHECK(set_cond(1, "CondReserveOff0001", &c, 2, &off, 1) == 200);
         CHECK(!m->slots[sm].lobby.m.ended && m->slots[sm].lobby.m.host_reserve == 2337);
     }
+    {   /* D-hostres-4: a lobby whose join is not sent yet. The person's setting and rate saved since it was opened, one
+         * way only: turned on, or its rate, reaches the join; turned off, the lobby's own copy stands */
+        slot_t *x = &m->slots[sm], keep_x;
+        const gz_lobby_conditions_t ac = m->api.cond;
+        const uint32_t av = m->api.cond_version;
+        uint32_t rate = 0;
+        keep_x.cond = x->cond;
+        keep_x.cond_seen = x->cond_seen;
+        CHECK(m->api.have_cond && x->lobby.m.reserve_now && x->lobby.m.reserve_ctx == x);
+        memset(&x->cond, 0, sizeof x->cond);
+        x->cond.limits.planning_feerate = 10000;
+        x->cond_seen = 5;
+        m->api.cond.require_host_reserve = 1;
+        m->api.cond.limits.planning_feerate = 50000;
+        m->api.cond_version = 6;
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 50000);      /* Kills hostres-at-join-copy */
+        m->api.cond_version = 5;                                            /* nothing saved since: the copy */
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 0 && rate == 10000);      /* Kills hostres-at-join-same */
+        m->api.cond_version = 6;
+        x->cond.require_host_reserve = 1;
+        m->api.cond.require_host_reserve = 0;
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 10000);      /* Kills hostres-at-join-off */
+        x->cond = keep_x.cond;
+        x->cond_seen = keep_x.cond_seen;
+        m->api.cond = ac;
+        m->api.cond_version = av;
+    }
 
     m->api.have_cond = 1;
     m->api.cond.max_channel_feerate = 5000;

@@ -348,7 +348,7 @@ static void test_amount(void)
     CHECK(gz_terms_parse_outer(T1, T1N, &o) == GZ_TERMS_OK && o.channel_sat == 100000 && o.tree_feerate == 100);
     CHECK(model_leaf(100, 1000) == 0 && model_leaf(100, 10000) == 2337 && model_leaf(100, 50000) == 11737);
     CHECK(gz_lobby_host_reserve(&o, 1000, &sat, &cap) == 1 && sat == 0);       /* Kills hostres-zero-bump */
-    CHECK(gz_lobby_host_reserve(&o, 10000, &sat, &cap) == 1 && sat == 2337 && cap == 50000);
+    CHECK(gz_lobby_host_reserve(&o, 10000, &sat, &cap) == 1 && sat == 2337 && cap == 50000);   /* Kills hostres-c-factory */
     CHECK(gz_lobby_host_reserve(&o, 0, &sat, &cap) == 1 && sat == 2337);       /* no planning rate set: 10 sat/vB */
     CHECK(gz_lobby_host_reserve(&o, 50000, &sat, &cap) == 1 && sat == 11737);
     CHECK(gz_lobby_host_reserve(&o, 212821, &sat, &cap) == 1 && sat == 50000);   /* exactly half; Kills hostres-fit-cap */
@@ -589,7 +589,7 @@ static void test_host(void)
         const uint64_t t = CLOCK;
         CHECK(join(&h, who, 1, 1, good[k]) == GZ_OK);
         CHECK(seat(&h, who) && seat(&h, who)->state == GZ_SEAT_JOINED && seat(&h, who)->has_host_reserve &&
-              seat(&h, who)->host_reserve == good[k]);
+              seat(&h, who)->host_reserve == good[k]);                      /* Kills hostres-host-range-0 */
         s = saved(GZ_REC_SEAT, NULL);
         CHECK(s && lt_rec_field(s->bytes.data, s->bytes.len, 26, &v, &n) && n == 8 && gz_lw_get(v, 8) == good[k]);
         keep(&j);
