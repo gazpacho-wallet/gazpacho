@@ -1369,6 +1369,116 @@ static void claim_delay_from_terms(void)
     }
 }
 
+/* rev447a M-1: one member's signer, and one host's, holding two factories of two lobbies whose terms name different
+ * D (144 and 288), a channel bound in each. Each channel signs the host's HTLC-timeout, and claims, at its own
+ * factory's D and at no other, the other factory's among them; in both orders of holding, so that a signer which took
+ * D from whichever hold comes first would show either way. */
+static void two_factories_two_delays(void)
+{
+    static const uint16_t D[2] = {144, 288};
+    for (uint32_t order = 0; order < 2; order++) {
+        party_t h0, m0;
+        static terms_t T[2];
+        prop_t P[2];
+        gz_sg_slot_t hs[2], ms[2];
+        uint8_t hf[2][33], mfk[2][33], txid[32];
+        gz_sg_ch_t hh[2], mh[2];
+        static const gz_sg_ch_signed_t none;
+        static gz_ch_commit_t cm;
+        static gz_ch_htlc_tx_t ht[GZ_CH_MAX_HTLC];
+        static gz_sg_ch_claim_t cl[GZ_CH_CLAIM_MAX_RUNGS];
+        uint64_t a = 0;
+        memset(P, 0, sizeof P);
+        party_init(&h0, GZ_SG_ROLE_HOST, "host");
+        party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
+        m0.sg->balance_cap = UINT64_MAX;
+        m0.sg->test_opening = 1;   /* the payment in commitment 0 already, as in claim_delay_from_terms */
+        /* the factories are held in the order `order` gives: f is the factory, D[f] its terms' D */
+        for (uint32_t n = 0; n < 2; n++) {
+            const uint32_t f = order ? 1 - n : n;
+            uint8_t mf[NM][33], mc[NM][33];
+            char l[32];
+            snprintf(l, sizeof l, "two delays %u", (unsigned)D[f]);
+            member_keys(mf, mc);
+            TERM_D = D[f];
+            terms_make(&T[f], HPUB, 2, l, &HKP, 1);
+            TERM_D = 144;
+            party_slot(&h0, T[f].od, 80 + 2 * f);   /* two indexes each: no pair meets another */
+            party_slot(&m0, T[f].od, 90 + 2 * f);
+            hs[f] = h0.slot;
+            ms[f] = m0.slot;
+            memcpy(hf[f], h0.factory, 33);
+            memcpy(mfk[f], m0.factory, 33);
+            memcpy(mf[0], m0.factory, 33);
+            memcpy(mc[0], m0.contribution, 33);
+            prop_build(&P[f], &T[f], h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, l, l);
+            prop_sign_host(&P[f], &T[f], &h0);
+            CHECK(hold(&m0, &T[f], &P[f], NULL) == GZ_SG_OK && hold(&h0, &T[f], &P[f], NULL) == GZ_SG_OK);
+        }
+        CHECK(memcmp(T[0].od, T[1].od, 32) != 0);                       /* two lobbies: two scopes */
+        /* both held before either is bound: each hold keeps its own terms' D */
+        for (uint32_t f = 0; f < 2; f++) {
+            h0.slot = hs[f];
+            m0.slot = ms[f];
+            CHECK(held(&m0) != NULL && held(&m0)->claim_delay == D[f]);
+            CHECK(held(&h0) != NULL && held(&h0)->claim_delay == D[f]);
+            CHECK(sg_hold_claim_delay(m0.sg, T[f].od) == D[f] && sg_hold_claim_delay(h0.sg, T[f].od) == D[f]);
+        }
+        for (uint32_t f = 0; f < 2; f++) {
+            h0.slot = hs[f];
+            m0.slot = ms[f];
+            BIND_SPK = PSCR[0];   /* a channel index belongs to one scope: each factory its own */
+            CHECK(bind_on(&m0, 1 + f, hf[f], P[f].tree, 0, 0, NULL, 0, &mh[f], txid, &a) == GZ_SG_OK);
+            BIND_SPK = NULL;
+            CHECK(bind_on(&h0, 1 + f, mfk[f], P[f].tree, 0, 1, NULL, 0, &hh[f], txid, &a) == GZ_SG_OK);
+        }
+        CHECK(mh[0] != mh[1] && hh[0] != hh[1]);
+        for (uint32_t f = 0; f < 2; f++) {
+            const uint16_t own = D[f], other = D[1 - f];
+            uint8_t vn[66], pre[32];
+            gz_ch_state_t st, var;
+            gz_sg_ch_signed_t s;
+            uint32_t nh = 0, nr = 0;
+            h0.slot = hs[f];
+            m0.slot = ms[f];
+            /* Kills cdelay-sg-hold-scope: the channel's D is its own factory's, on the member's signer and the host's */
+            CHECK(chan_of(&m0, mh[f])->claim_delay == own && chan_of(&h0, hh[f])->claim_delay == own);
+            chan_state(&st, &h0, hh[f], 1 + f, &m0, mh[f], 1 + f, GZ_CH_LEAF_FORM_PAIR);
+            st.n_htlcs = 1;
+            st.htlcs[0].amount = 20000;   /* to the member: the host's HTLC-timeout */
+            st.htlcs[0].cltv_expiry = 900;
+            st.htlcs[0].offered_by_host = 1;
+            memset(pre, (int)(7 + f), 32);
+            gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+            CHECK(gz_sg_ch_vnonce(h0.sg, hh[f], 0, vn) == GZ_SG_OK);
+            /* the other factory's D: refused, nothing signed, the number not used up */
+            var = st;
+            var.claim_delay = other;
+            CHECK(gz_sg_ch_sign_other(m0.sg, mh[f], &var, 0, NULL, 0, vn, &s) == GZ_SG_E_CLAIM &&
+                  memcmp(&s, &none, sizeof s) == 0);
+            CHECK(chan_of(&m0, mh[f])->other_n == GZ_SG_CH_NONE);
+            st.claim_delay = own;
+            CHECK(gz_sg_ch_sign_other(m0.sg, mh[f], &st, 0, NULL, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 1);
+            CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &cm) == GZ_CH_OK);
+            CHECK(gz_ch_build_htlc_txs(ctx, &st, &cm, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 1);
+            CHECK(!ht[0].is_success && ht[0].tx.in[0].sequence == own);
+            CHECK(gz_ch_htlc_sig_check(ctx, &ht[0], cm.remote_htlc, s.htlc_sig[0], 64) == GZ_CH_OK);
+            /* the member's own claims: at its factory's D, never at the other's */
+            CHECK(gz_sg_ch_claims(m0.sg, mh[f], &var, 0, 0, pre, cl, &nr) == GZ_SG_E_CLAIM && nr == 0);
+            CHECK(gz_sg_ch_claims(m0.sg, mh[f], &st, 0, 0, pre, cl, &nr) == GZ_SG_OK);
+            who_can_spend(own, &ht[0], cl, nr, 20000);
+            /* the signature is not one for the other factory's timeout */
+            ht[0].tx.in[0].sequence = other;
+            CHECK(gz_ch_sighash(&ht[0].tx, &ht[0].spent, 0, 0x01, ht[0].leaf_hash, ht[0].sighash) == GZ_CH_OK);
+            CHECK(gz_ch_htlc_sig_check(ctx, &ht[0], cm.remote_htlc, s.htlc_sig[0], 64) == GZ_CH_E_SIG);
+        }
+        party_free(&h0);
+        party_free(&m0);
+        prop_free(&P[0]);
+        prop_free(&P[1]);
+    }
+}
+
 #if GZ_SG_SOLO_HOLD
 /* The member's commitment 0 of `st`: refused by both signers with the other
  * leaf form (nothing signed, no nonce used, no number taken), then signed
@@ -1850,6 +1960,7 @@ int main(int argc, char **argv)
     world();
     if (argc > 1 && !strcmp(argv[1], "claim-delay")) {   /* the hostile suite's HH-38, alone */
         claim_delay_from_terms();
+        two_factories_two_delays();
         for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);
         party_free(&H);
         prop_free(&PA);
@@ -1866,6 +1977,7 @@ int main(int argc, char **argv)
     round_id_is_the_trees();
     two_lobbies();
     claim_delay_from_terms();
+    two_factories_two_delays();
     two_processes_no_hold();
     two_processes();
 #if GZ_SG_SOLO_HOLD
