@@ -160,13 +160,13 @@ static uint64_t funded(gz_ch_state_t *st, uint64_t bal)
     fresh_world();
     chw_state(&W, st, 0);
     points(st, 0);
-    CHECK(all(st, 0, NULL, 0, GZ_SG_OK));
+    CHECK(all(st, 0, NULL, 0, GZ_SG_OK));   /* Kills sg-a5-own-unkept, sg-a5-other-unkept */
     points(st, 1);
     pay(st, bal, 1, 0x21, &p);
     CHECK(all(st, 1, NULL, 0, GZ_SG_OK));
     chw_state(&W, st, bal);
     points(st, 2);
-    CHECK(all(st, 2, &p, 1, GZ_SG_OK));
+    CHECK(all(st, 2, &p, 1, GZ_SG_OK));   /* Kills sg-a5-credit-lost */
     return 3;
 }
 
@@ -181,6 +181,7 @@ static void wrong_balance(void)
         bad = st;
         bad.member_balance = (uint64_t)((int64_t)st.member_balance + off[i]);
         points(&bad, n);
+        /* Kills sg-a5-at-least, sg-a5-at-most, sg-a5-own-skip, sg-a5-other-skip */
         CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-htlc-rule-skip */
         CHECK(chan(&W.member)->own_st.member_balance == MAX10 && chan(&W.member)->other_st.member_balance == MAX10 &&
               chan(&W.host)->own_st.member_balance == MAX10 && chan(&W.host)->other_st.member_balance == MAX10);
@@ -200,7 +201,7 @@ static void payments(void)
     /* the member offers 2,000: out of its balance at once, no less and no more */
     pay(&st, 2000, 0, 0x31, &mine);
     points(&st, n);
-    CHECK(all(&st, n, NULL, 0, GZ_SG_E_KIND));   /* still 6,000 */
+    CHECK(all(&st, n, NULL, 0, GZ_SG_E_KIND));   /* still 6,000. Kills sg-a5-offer-free */
     st.member_balance = 3999;
     CHECK(all(&st, n, NULL, 0, GZ_SG_E_KIND));
     st.member_balance = 4000;
@@ -209,16 +210,16 @@ static void payments(void)
     bad = base;
     bad.member_balance = 4000;
     points(&bad, n);
-    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));
+    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-a5-refund-lost */
     wrong = mine;
     wrong.preimage[9] ^= 1;
-    CHECK(all(&bad, n, &wrong, 1, GZ_SG_E_KIND));   /* a secret that is not the payment's */
+    CHECK(all(&bad, n, &wrong, 1, GZ_SG_E_KIND));   /* a secret that is not the payment's. Kills sg-a5-secret-any */
     wrong = mine;
     wrong.amount--;
-    CHECK(all(&bad, n, &wrong, 1, GZ_SG_E_KIND));   /* another payment of the hash */
+    CHECK(all(&bad, n, &wrong, 1, GZ_SG_E_KIND));   /* another payment of the hash. Kills sg-a5-secret-amount */
     wrong = mine;
     wrong.cltv_expiry++;
-    CHECK(all(&bad, n, &wrong, 1, GZ_SG_E_KIND));
+    CHECK(all(&bad, n, &wrong, 1, GZ_SG_E_KIND));   /* Kills sg-a5-secret-expiry */
     base.member_balance = 6000;
     points(&base, n);
     CHECK(all(&base, n, &mine, 1, GZ_SG_E_KIND));   /* paid, and yet back */
@@ -253,7 +254,7 @@ static void payments(void)
     points(&bad, n);
     CHECK(all(&bad, n, two, 2, GZ_SG_E_KIND));
     bad.member_balance = 6400;
-    CHECK(all(&bad, n, two, 1, GZ_SG_E_KIND));   /* one entry proves one payment */
+    CHECK(all(&bad, n, two, 1, GZ_SG_E_KIND));   /* one entry proves one payment. Kills sg-a5-secret-twice */
     bad.member_balance = 5700;
     CHECK(all(&bad, n++, two, 1, GZ_SG_OK));
     /* two alike again, one paid while the other stays. Kills sg-a5-same-once */
@@ -280,10 +281,10 @@ static void payments(void)
     CHECK(all(&st, n++, NULL, 0, GZ_SG_OK));
     points(&st, n);
     st.htlcs[0].amount = 800;
-    CHECK(all(&st, n, NULL, 0, GZ_SG_E_KIND));
+    CHECK(all(&st, n, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-a5-same-amount */
     st.htlcs[0].amount = 900;
     st.htlcs[0].offered_by_host = 1;   /* turned round: it would pay the host's side of it back */
-    CHECK(all(&st, n, NULL, 0, GZ_SG_E_KIND));
+    CHECK(all(&st, n, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-a5-same-dir */
     /* more entries than a commitment holds, or none where some are counted */
     st.htlcs[0].offered_by_host = 0;
     memset(many, 0, sizeof many);
@@ -313,7 +314,7 @@ static void opening(void)
     CHECK(all(&st, 0, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-a5-open-any */
     st.member_balance = 0;
     pay(&st, 500, 1, 0x41, &p);
-    CHECK(all(&st, 0, NULL, 0, GZ_SG_E_KIND));
+    CHECK(all(&st, 0, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-a5-open-htlc */
     st.n_htlcs = 0;
     memset(st.htlcs, 0, sizeof st.htlcs);
     CHECK(all(&st, 0, NULL, 0, GZ_SG_OK));
@@ -328,7 +329,7 @@ static void cap(void)
     up = st;
     pay(&up, 1001, 1, 0x51, &p);
     points(&up, n);
-    CHECK(side_all(1, &up, n, NULL, 0, GZ_SG_E_LIMIT));   /* Kills sg-cap-skip */
+    CHECK(side_all(1, &up, n, NULL, 0, GZ_SG_E_LIMIT));   /* Kills sg-cap-skip, sg-a5-cap-code, sg-a5-cap-up */
     CHECK(chan(&W.member)->own_st.member_balance == 9000);
     up.htlcs[0].amount = p.amount = 1000;
     CHECK(side_all(1, &up, n++, NULL, 0, GZ_SG_OK));   /* exactly 10,000 */
@@ -391,6 +392,7 @@ static void cap(void)
         uint8_t none[32], spk[34];
         memset(none, 0x5A, 32);   /* a scope with no hold. Kills sg-a5-hold-scope */
         CHECK(sg_hold_reserve(W.member.sg, none) == 0 && sg_hold_reserve(W.member.sg, W.member.slot.scope) == 253);
+        /* Kills sg-a5-hold-payout-scope */
         CHECK(!sg_hold_payout(W.member.sg, none, spk) && sg_hold_payout(W.member.sg, W.member.slot.scope, spk));
     }
 }
@@ -403,18 +405,18 @@ static void fixed_keys(void)
     points(&st, n);
     bad = st;
     memcpy(bad.member_K, W.host.bp.delayed, 33);   /* the member's output to a key of the host's */
-    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));    /* Kills sg-a5-fixed-k */
+    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));    /* Kills sg-a5-fixed-k, sg-a5-fixed-own */
     bad = st;
     bad.W = 145;
-    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));
+    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-a5-fixed-w */
     bad = st;
     bad.W_host = 145;
-    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));
+    CHECK(all(&bad, n, NULL, 0, GZ_SG_E_KIND));   /* Kills sg-a5-fixed-whost */
     bad = st;
     memcpy(bad.host.payment, W.member.bp.delayed, 33);
     {
         uint8_t sig[64];
-        CHECK(ask(&W.member, 0, &bad, n, NULL, 0, sig) == GZ_SG_E_KIND);
+        CHECK(ask(&W.member, 0, &bad, n, NULL, 0, sig) == GZ_SG_E_KIND);   /* Kills sg-a5-fixed-host-keys */
         CHECK(ask(&W.member, 1, &bad, n, NULL, 0, sig) == GZ_SG_E_KIND);
     }
     bad = st;
@@ -578,7 +580,7 @@ static void replay(void)
         x = j;
         x.own.member_balance = 4000;
         x.b.own_state = &x.own;
-        CHECK(rebind(p, &x) == GZ_SG_E_KIND && p->h == 0);
+        CHECK(rebind(p, &x) == GZ_SG_E_KIND && p->h == 0);   /* Kills sg-a5-bind-skip */
         /* ... and in both states, which then agree: only the signature tells. Kills sg-a5-bind-sig */
         x.other.member_balance = 4000;
         x.b.other_state = &x.other;
@@ -707,7 +709,8 @@ static void same_life(void)
                 CHECK(gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) == GZ_SG_OK);
                 (void)gz_sg_ch_index(p->sg, &p->slot, CHW_C);
             }
-            CHECK(again(p, &empty) == GZ_SG_E_NUMBER && p->h == 0);   /* Kills sg-a5-life-skip, -life-unbind, -life-drop */
+            /* Kills sg-a5-life-skip, sg-a5-life-unbind, sg-a5-life-drop, sg-a5-life-stale */
+            CHECK(again(p, &empty) == GZ_SG_E_NUMBER && p->h == 0);
             /* refused, so nothing to sign with: the balance stays */
             if (i) CHECK(sign_it_away() == GZ_SG_E_ARG);
             /* the other side's left out, or the own one */
@@ -792,7 +795,7 @@ static void same_life(void)
         CHECK(again(&W.member, &j) == GZ_SG_OK);
         l[0].funding_vout = SG_LIFE_MAX;   /* this channel's own entry is another's: a new outpoint, and no room */
         gzw_wipe(&W.member.sg->chans[W.member.h - 1], sizeof(sg_ch_t));
-        CHECK(chw_bind_from(&W, &W.member, &j.b) == GZ_SG_E_SLOT);   /* Kills sg-a5-life-full */
+        CHECK(chw_bind_from(&W, &W.member, &j.b) == GZ_SG_E_SLOT);   /* Kills sg-a5-life-full, sg-a5-life-vout */
         CHECK(chw_bind_from(&W, &W.member, &empty.b) == GZ_SG_E_SLOT);
         for (k = 1; k < SG_LIFE_MAX; k++) CHECK(l[k].funding_vout == k);
         memset(&l[SG_LIFE_MAX - 1], 0, sizeof l[0]);
@@ -842,7 +845,7 @@ static void between(void)
                 j.b.paid = &pd;
                 j.b.n_paid = (uint32_t)k[c].paid;
                 j.b.prev_state = NULL;
-                CHECK(rebind(p, &j) == want);   /* Kills sg-a5-across-own, sg-a5-across-other */
+                CHECK(rebind(p, &j) == want);   /* Kills sg-a5-across-own, sg-a5-across-other, sg-a5-across-credit */
             }
         }
 }
@@ -863,7 +866,7 @@ static void opening_bind(void)
     j.other.member_balance = 4000;
     CHECK(gz_ch_build_commitment(ctx, &j.other, GZ_CH_SIDE_MEMBER, &cm) == GZ_CH_OK);
     memcpy(j.b.other_txid, cm.txid, 32);
-    CHECK(rebind(&W.host, &j) == GZ_SG_E_KIND);
+    CHECK(rebind(&W.host, &j) == GZ_SG_E_KIND);   /* Kills sg-a5-bind-open-any */
     j.other.member_balance = 0;
     CHECK(gz_ch_build_commitment(ctx, &j.other, GZ_CH_SIDE_MEMBER, &cm) == GZ_CH_OK);
     memcpy(j.b.other_txid, cm.txid, 32);
@@ -873,7 +876,7 @@ static void opening_bind(void)
     CHECK(gz_ch_build_commitment(ctx, &j.other, GZ_CH_SIDE_HOST, &cm) == GZ_CH_OK);
     memcpy(j.b.other_txid, cm.txid, 32);
     j.b.other_signed = 0;
-    CHECK(rebind(&W.member, &j) == GZ_SG_E_KIND);
+    CHECK(rebind(&W.member, &j) == GZ_SG_E_KIND);   /* Kills sg-a5-bind-open-member */
 }
 
 /* ---- HH-28c: out of order ---- */
@@ -941,7 +944,7 @@ static void rollback(void)
             x = j;
             x.b.prev_state = &j.other;
             x.b.prev_txid = j.b.other_txid;
-            CHECK(rebind(&W.host, &x) == GZ_SG_OK && !chan(&W.host)->have_prev);
+            CHECK(rebind(&W.host, &x) == GZ_SG_OK && !chan(&W.host)->have_prev);   /* Kills sg-a5-prev-self */
             CHECK(rebind(&W.host, &j) == GZ_SG_OK && chan(&W.host)->have_prev);
             /* in the same life: the true journal keeps its n - 1. Another payment of the same amount, too small for an
              * output, so the txid is the same: no bind */
@@ -965,6 +968,7 @@ static void rollback(void)
         }
         CHECK(gz_sg_ch_rollback(W.host.sg, W.host.h, n, wrong) == GZ_SG_E_NUMBER);   /* Kills sg-a5-rollback-txid */
         CHECK(gz_sg_ch_rollback(W.host.sg, W.host.h, n, was) == GZ_SG_OK);
+        /* Kills sg-a5-took-prev, sg-a5-rollback-kept */
         CHECK(chan(&W.host)->other_n == n - 1 && memcmp(&chan(&W.host)->other_st, &st[4], sizeof st[4]) == 0);
         CHECK(gz_sg_ch_rollback(W.host.sg, W.host.h, n - 1, was) == GZ_SG_E_NUMBER);   /* once; Kills sg-a5-rollback-twice */
         bad = without;
@@ -1181,7 +1185,7 @@ static void hacked_engine(void)
         memset(pre, 2, 32);
         gz_ch_sha256(pre, 32, h);
         CHECK(sim_call_add(&S, nd, 500, h, 700) == 0);
-        CHECK(sim_call_commit(&S, nd) == GZ_CHE_E_SIGNER);
+        CHECK(sim_call_commit(&S, nd) == GZ_CHE_E_SIGNER);   /* Kills ch-limit-any */
         CHECK(c->own_done == own_n && c->other_n == other_n && c->own_st.member_balance == 6000 &&
               c->other_st.member_balance == 6000);
         /* a restart from its journal: still 6,000 */
