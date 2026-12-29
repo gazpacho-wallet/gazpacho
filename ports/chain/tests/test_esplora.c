@@ -1594,17 +1594,28 @@ static int line_who[16];
 static uint64_t line_at[16];
 static unsigned line_n;
 
-static uint64_t line_now(void *ctx) {
+static uint64_t line_real(void) {
   struct timespec t;
-  (void)ctx;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
+/* The clients' clock: it stands still while the line forms, however slow the machine (memcheck), and runs once the
+ * test lets it. */
+static uint64_t line_start, line_ran_at;
+static atomic_bool line_runs;
+static uint64_t line_now(void *ctx) {
+  (void)ctx;
+  return atomic_load(&line_runs) ? line_start + (line_real() - line_ran_at) : line_start;
+}
+static void line_tick(long ms) {
+  const struct timespec t = {0, ms * 1000000};
+  nanosleep(&t, NULL);
+}
 static void line_sleep(void *ctx, uint32_t ms) {
   line_client *c = ctx;
-  const struct timespec tick = {0, 1000000};
   uint64_t end = line_now(NULL) + ms;
-  while (!atomic_load(&c->cut) && line_now(NULL) < end) nanosleep(&tick, NULL);
+  while (!atomic_load(&c->cut) && line_now(NULL) < end) line_tick(1);
+  line_tick((6 - c->who) * 5L); /* the later it asked, the sooner it is back: only the line keeps the order */
 }
 static gz_http_result line_request(void *ctx, const gz_http_request *req, uint8_t *buf, size_t cap, gz_http_response *resp) {
   line_client *c = ctx;
@@ -1645,6 +1656,8 @@ static void test_pacer_line(test_state *T) {
   gz_esplora_pacer p;
   CHECK(gz_esplora_pacer_init(&p, PACE_MS));
   line_n = 0;
+  atomic_store(&line_runs, false);
+  line_start = line_real();
   for (int i = 0; i < 6; i++) {
     gz_esplora_config cfg;
     gz_http http = {&c[i], line_request, line_now, line_sleep};
@@ -1658,15 +1671,18 @@ static void test_pacer_line(test_state *T) {
   }
   line_ask(&c[0]);
   for (int i = 1; i < 6; i++) {
-    /* the next asks once the one before stands in line: the line is full well within the first interval */
+    /* the next asks once the one before stands in line: the clock stands, so nobody is served meanwhile */
     CHECK(pthread_create(&t[i], NULL, line_ask, &c[i]) == 0);
-    for (int k = 0; k < 2000 && line_length(&p) < (unsigned)i; k++) line_sleep(&c[0], 1);
+    for (int k = 0; k < 2000 && line_length(&p) < (unsigned)i; k++) line_tick(1);
     CHECK(line_length(&p) == (unsigned)i);
   }
   atomic_store(&c[2].cut, true);
+  for (int k = 0; k < 2000 && line_length(&p) != 4; k++) line_tick(1);
+  CHECK(line_length(&p) == 4); /* it left before anybody's turn */
+  line_ran_at = line_real();
+  atomic_store(&line_runs, true);
   CHECK(pthread_join(t[2], NULL) == 0);
   CHECK_RESULT(c[2].r, GZ_CHAIN_UNREACHABLE);
-  CHECK(line_length(&p) == 4);
   for (int i = 1; i < 6; i++)
     if (i != 2) CHECK(pthread_join(t[i], NULL) == 0 && c[i].r == GZ_CHAIN_OK);
   CHECK(p.first == NULL && line_n == 5);
