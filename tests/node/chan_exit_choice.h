@@ -472,6 +472,31 @@ static void ea_cases(const ct_world_t *w)
     CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3 && h_said(&N[SCRATCH], mark, "exit-dead-attempt-buried"));
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
     op_replay_end();
+    /* two attempts both said buried (D-b9b3-19, option (c)): the one whose burial is proved starts, and gives way under
+     * EA-2; two proved start none */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_word(2, UINT32_MAX);
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(1, EA_B);
+    CHECK(!h_said(&N[SCRATCH], mark, "exit-attempts-conflict"));
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 1);                                         /* kills ea-proved-first, ea-deep-as-proved */
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(0, EA_B);
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempts-conflict"));        /* two proved: nothing to choose by */
+    ea_tip(EA_E + 2);
+    ea_answered(EA_E + 2);
+    CHECK(ea_started(w) == 1);                                         /* it goes on; kills ea-conflict */
+    ea_word(1, 0);                                                     /* the first was the false one */
+    ea_tip(EA_E + 3);
+    ea_answered(EA_E + 3);
+    CHECK(ea_started(w) == 0);                                         /* EA-2; kills ea-started-stays */
+    ea_restart();
+    CHECK(ea_started(w) == 0);
+    op_replay_end();
     /* the one funded has no plan of its own: none starts, and never another's */
     ea_begin(3);
     op_att(SCRATCH, EA_TAG[0])->have_plan = 0;
