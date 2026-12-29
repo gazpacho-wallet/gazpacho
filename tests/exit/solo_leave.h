@@ -290,7 +290,7 @@ static void test_step_late(void)
     RATE = 100; MARKET = 60000;
     hear_m();
     leave_as(0, GZ_XE_WHY_USER);
-    /* mutant xsl-step-late-date */
+    /* mutant xsl-step-late-date, xsl-step-late-depth */
     while (TIP < E0 - 1) { nx(); CHECK_EQ(logs("exit_step_late"), TIP > due); }
 }
 

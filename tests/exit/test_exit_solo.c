@@ -2449,7 +2449,7 @@ static void test_own_step(void)
     gz_xso_payout_t rich = DP;
     static const struct { uint64_t fee; uint32_t vsize; int held; } at[] = {
         { 4004, 1000, 0 }, { 4005, 1000, 1 },              /* the whole fee and the relay increment; kills xso-own-no-increment */
-        { 3600, 301, 0 }, { 3600, 300, 1 },                /* a higher rate; kills xso-own-rate-equal */
+        { 3600, 301, 0 }, { 3600, 300, 1 },                /* a higher rate; kills xso-own-rate-equal, xso-own-rate-off */
         { 9599, 1167, 1 },                                 /* a low-rate pin (review A of #448, M1) */
     };
     gz_xso_state_t st;
