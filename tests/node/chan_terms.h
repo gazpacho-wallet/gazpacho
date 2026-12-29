@@ -30,10 +30,19 @@ static int ct_vnonce(void *ctx, uint64_t n, uint8_t v[66]) { (void)ctx; memset(v
 #define CT_PAID
 #define CT_PAID_UNUSED
 #endif
+/* The member's real signer signs no state that pays another key than its payout script's (signer/chan_sign.c, CH-16);
+ * the script, once a test sets it (chan_opening.h). */
+static uint8_t CT_K_SPK[34];
+static int ct_k_ok(int side, const gz_ch_state_t *st)
+{
+    uint8_t spk[34];
+    return side != 1 || !CT_K_SPK[0] || (gz_ch_bip86_script(w_ctx(), st->member_K, spk) == GZ_CH_OK && !memcmp(spk, CT_K_SPK, 34));
+}
 static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID const uint8_t v[66], gz_che_signed_t *o)
 {
     int s = *(int *)ctx;
     (void)v; CT_PAID_UNUSED
+    if (!ct_k_ok(s, st)) return 1;
     CT_SG[s].signed_other++;
     CT_SG[s].last = *st;
     CT_SG[s].owed += st->member_balance;
@@ -49,7 +58,7 @@ static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID c
     int s = *(int *)ctx;
     CT_PAID_UNUSED
     if (psig[0] != (uint8_t)st->n_htlcs) return 1;
-    if (CT_BAD_PSIG) return 1;
+    if (CT_BAD_PSIG || !ct_k_ok(s, st)) return 1;
     CT_SG[s].completed++;
     if (s == 1 && CT_WATCH && CT_MARK < 0)
         for (uint32_t i = 0; i < CT_WATCH->p.n_upd; i++)

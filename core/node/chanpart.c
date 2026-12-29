@@ -4529,14 +4529,18 @@ static gz_status_t op_refuse(gz_node_t *c, chp_chan_t *k, chp_idx_t *x, const ch
     return op_retire(c, x, out);                                                             /* RULE-NODE:OP_REFUSED_ENDS */
 }
 
-/* K (P-2): the next key of the wallet's one receive chain, with its index; the script it pays to is that index's
- * own, or it is not taken. */
+/* K (P-2): the key of the seat's own payout script, from the wallet at the seat's payout index: the only key the
+ * member's signer takes (channel.md CH-16; signer-process.md, A5). No other index is spent, and the guard's receive
+ * mark has this one since the seat's payout_index record. */
 static int op_take_K(gz_node_t *c, chp_chan_t *k)
 {
-    uint8_t script[34], pays[34], K[33];
-    uint32_t j = 0;
-    if (!c->cfg.payout_key || !gz_ls_payout_take(c, &j, script) || c->cfg.payout_key(c->cfg.payout_ctx, j, K) != 1 ||
-        gz_ch_bip86_script(c->cfg.secp, K, pays) != GZ_CH_OK || memcmp(pays, script, 34) != 0)   /* RULE-NODE:OP_K_PAYS_WALLET */
+    int i = gz_route_slot_by_scope(c, k->scope);
+    uint8_t pays[34], K[33];
+    uint32_t j;
+    if (i < 0 || !c->cfg.payout_key) return 0;
+    j = c->slots[i].lobby.m.payout_index;
+    if (c->cfg.payout_key(c->cfg.payout_ctx, j, K) != 1 || gz_ch_bip86_script(c->cfg.secp, K, pays) != GZ_CH_OK ||
+        memcmp(pays, k->payout, 34) != 0)                                                    /* RULE-NODE:OP_K_PAYS_PAYOUT */
         return 0;
     memcpy(k->member_K, K, 33);
     memcpy(k->e.cfg.base.member_K, K, 33);
@@ -4544,21 +4548,15 @@ static int op_take_K(gz_node_t *c, chp_chan_t *k)
     return 1;
 }
 
-/* The opening's first save, one batch: the reservation used (state 2), channel_open, and a member's guard record
- * with K's index in its receive mark (journal.md 8.3, 9.2). */
+/* The opening's first save, one batch: the reservation used (state 2), and channel_open (journal.md 9.2). */
 static gz_status_t op_save_open(gz_node_t *c, chp_chan_t *k, chp_idx_t *x, gz_action_list_t *out)
 {
     gz_ch_basepoints_t own;
-    uint8_t guard[NP_GUARD_MAX];
     gz_status_t st;
     if (!own_bp(c, k, &own)) return gz_c_bug(c, ENG_CHAN);
     x->state = 2u;
     if ((st = save_index(c, x, out)) != GZ_OK || (st = save_open(c, k, &own, out)) != GZ_OK) return st;
     k->unsaved = 0;
-    if (k->role == GZ_CH_SIDE_MEMBER) {
-        size_t n = np_guard_for_payout(c, k->k_index, guard);                                /* RULE-NODE:OP_GUARD_HAS_K */
-        if ((st = save_rec(out, GZ_RECORD_GUARD, guard, n)) != GZ_OK) return st;
-    }
     return idx_line(out, "chan-index-used", k->scope, k->key_epoch, k->c, NULL);
 }
 
@@ -4595,7 +4593,7 @@ static gz_status_t op_member_open(gz_node_t *c, const gz_event_t *ev, chp_idx_t 
     if (!activate(c, k, NULL)) return op_refuse(c, k, x, "bind", out);
     k->used = 1;
     if (!decode(k, 1024, rec, m)) why = "malformed";
-    else why = open_refused(k, 1024, rec, &bad, dates);                                      /* RULE-NODE:OP_TERMS_BEFORE_K */
+    else why = open_refused(k, 1024, rec, &bad, dates);
     if (!why && !op_take_K(c, k)) why = "receive_key";
     if (why) return op_refuse(c, k, x, why, out);
     k->open_force_by = dates[0];

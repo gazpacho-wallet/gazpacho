@@ -123,6 +123,7 @@ static void op_world(const ct_world_t *w)
     w_tip(1, 1000);
     OP_HR = *hr;
     OP_MR = *mr;
+    memcpy(CT_K_SPK, N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_script, 34);
     CHECK(op_reserve() == 1 && op_idx(1) && op_idx(1)->state == 1);
 }
 
@@ -199,24 +200,24 @@ static void op_honest(const ct_world_t *w)
         CHECK(op_idx(n)->state == 2);
         CHECK(sent_count(n, s0, 1032) == 0);                       /* channel_ready says the factory is buried; kills b9b3-ready-sent */
     }
-    /* K: the wallet's next receive index, its key and no basepoint, the same on both sides; one more index taken */
+    /* K: the key of the seat's payout script, at its index, the same on both sides; no other index is taken */
     k = ct_chan(1);
     {
         uint8_t K[33];
-        CHECK((uint32_t)PAY_CALLS[1] == took + 1 && w_payout_key(&N[1], k->k_index, K) == 1);
+        CHECK((uint32_t)PAY_CALLS[1] == took && w_payout_key(&N[1], k->k_index, K) == 1);
         CHECK(!memcmp(K, k->member_K, 33) && !memcmp(K, ct_chan(0)->member_K, 33));
         CHECK(!memcmp(K, k->e.cfg.base.member_K, 33) && !memcmp(K, ct_chan(0)->e.cfg.base.member_K, 33));   /* kills b9b3-host-k-unset */
-        CHECK(k->k_index != N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_index);
+        CHECK(k->k_index == N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_index);
         CHECK(!memcmp(k->payout, N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_script, 34));
         CHECK(!memcmp(ct_chan(0)->payout, k->payout, 34));
         CHECK(ct_chan(0)->k_index == 0);
         CHECK(!memcmp(&ct_chan(0)->e.cfg.base.member, &ct_chan(0)->other_bp, sizeof ct_chan(0)->other_bp));   /* kills b9b3-host-bp-unset */
     }
-    /* the saves: the member's reservation used, channel_open and the guard with K's index in one batch, commitment 0
+    /* the saves: the member's reservation used and its channel_open in one batch, commitment 0
      * in a later one; the host's reservation before O1, channel_open at O2, commitment 0 last */
     {
         int used = op_batch_of(1, OP_REC_INDEX, 18, 2, mb), open = op_batch_of(1, OP_REC_OPEN, 0, 0, mb);
-        CHECK(used >= 0 && used == open && op_batch_of(1, GZ_RECORD_GUARD, 0, 0, (size_t)open) == open);   /* kills b9b3-no-guard */
+        CHECK(used >= 0 && used == open);
         CHECK(op_batch_of(1, OP_REC_COMMIT0, 0, 0, mb) > open);
         used = op_batch_of(0, OP_REC_INDEX, 18, 2, hb);
         open = op_batch_of(0, OP_REC_OPEN, 0, 0, hb);
@@ -446,8 +447,8 @@ static void op_member_hostile(const ct_world_t *w)
             op_member_again(&x0);                                  /* kills b9b3-open-rate, b9b3-own-payout */
         }
     }
-    CHECK(PAY_CALLS[1] == took);                                   /* kills b9b3-k-before-terms */
-    /* its own wallet: no key, or a key that does not pay the script at that index */
+    CHECK(PAY_CALLS[1] == took);
+    /* its own wallet: no key, or a key that does not pay the seat's payout script */
     for (int i = 1; i <= 2; i++) {
         PAY_BAD_KEY = i;
         s0 = NSENT;
@@ -1025,5 +1026,6 @@ static void test_chan_opening(void)
     CT_BODY = op_body_host;
     zd_gate_at(3);
     CT_BODY = NULL;
+    memset(CT_K_SPK, 0, sizeof CT_K_SPK);
     op_begin_room();
 }

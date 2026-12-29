@@ -455,7 +455,7 @@ typedef struct {
     uint8_t in_round;
     uint8_t opening;                /* O1 sent or taken, and not both commitments 0 stored */
     uint8_t unsaved;                /* host: O1 sent and channel_open not saved: its member's keys are not known */
-    uint32_t k_index;               /* member: K's index in the receive chain (field 34) */
+    uint32_t k_index;               /* member: K's index in the receive chain, its seat's payout index (field 34) */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -1757,9 +1757,6 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
 int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
-/* A member's next receive index and its script (P-2: one allocator), above every one the journal records; the caller
- * saves np_guard_for_payout's record with the use it makes of it. 1, or 0: none now. */
-int gz_ls_payout_take(gz_node_t *c, uint32_t *index, uint8_t script[34]);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);
 void gz_sg_signing(slot_t *s, gz_lobby_signing_t *sg);
 /* The funding engine (fundslot.c). */

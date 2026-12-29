@@ -136,12 +136,8 @@ static int ls_factory_pub(void *ctx, uint8_t pub[33])
 static int ls_payout_take(void *ctx, uint32_t *index, uint8_t script[34])
 {
     const slot_t *s = ctx;
-    return !s->host && gz_ls_payout_take(s->node, index, script);
-}
-
-int gz_ls_payout_take(gz_node_t *c, uint32_t *index, uint8_t script[34])
-{
-    if (c->cfg.host || !c->cfg.payout_take) return 0;
+    gz_node_t *c = s->node;
+    if (s->host || !c->cfg.payout_take) return 0;
     if (c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script) != 1) return 0;
     if (*index < c->np.payout_next) return 0;                       /* RULE-NODE:PAYOUT_ABOVE_FLOOR */
     if (*index >= GZ_LOBBY_PAYOUT_INDEX_END) return 0;              /* non-hardened only, no wrap (revb9b L-2) */

@@ -5,7 +5,6 @@ b9b3-o1-twice	core/node/chanpart.c	            memcmp(p->idx[n].scope, r->def.ou
 b9b3-ready-sent	core/node/chanpart.c	if (m->type == GZ_CHE_MSG_READY && op_waits(c, k)) return	if (0) return
 b9b3-host-k-unset	core/node/chanpart.c	            memcpy(k->e.cfg.base.member_K, k->member_K, 33);\n            if ((st = op_save_open	            if ((st = op_save_open
 b9b3-host-bp-unset	core/node/chanpart.c	            k->e.cfg.base.member = k->other_bp;\n            memcpy(k->e.cfg.base.member_K	            memcpy(k->e.cfg.base.member_K
-b9b3-no-guard	core/node/chanpart.c	        if ((st = save_rec(out, GZ_RECORD_GUARD, guard, n)) != GZ_OK) return st;\n    }\n    return idx_line(out, "chan-index-used"	        (void)n;\n    }\n    return idx_line(out, "chan-index-used"
 b9b3-late-taken	core/node/chanpart.c	    if (k->in_round && (k->opening || op_waits(c, k))) return op_message	    if (k->in_round && k->opening) return op_message
 b9b3-reestablish-early	core/node/chanpart.c	    if (op_waits(c, k) || !k->active || k->e.p.own_n	    if (!k->active || k->e.p.own_n
 b9b3-restart-resumes	core/node/chanpart.c	        if (!x || k->role != GZ_CH_SIDE_MEMBER || (k->have_snap && k->snap.own_n != GZ_CHE_NONE)) continue;	        if (1) continue;
@@ -20,8 +19,7 @@ b9b3-retired-o1	core/node/chanpart.c	    if (x->state != 1u || x->refused ||	   
 b9b3-any-link	core/node/chanpart.c	        memcmp(l->remote.key, r->def.participants[0].contribution_key, 33) != 0 ||\n	
 b9b3-any-scope	core/node/chanpart.c	    if (memcmp(x->scope, ev->u.message.scope, 32) != 0 || !r ||	    if (!r ||
 b9b3-key-not-point	core/node/chanpart.c	    if (!fix(r, type, 33, &v) || !secp256k1_ec_pubkey_parse(c->cfg.secp, &pk, v.data, 33)) return 0;	    (void)pk; (void)c;\n    if (!fix(r, type, 33, &v)) return 0;
-b9b3-k-before-terms	core/node/chanpart.c	    if (!decode(k, 1024, rec, m)) why = "malformed";\n    else why = open_refused(k, 1024, rec, &bad, dates);	    if (!op_take_K(c, k)) why = "receive_key";\n    else if (!decode(k, 1024, rec, m)) why = "malformed";\n    else why = open_refused(k, 1024, rec, &bad, dates);
-b9b3-k-unchecked	core/node/chanpart.c	 || memcmp(pays, script, 34) != 0)   /* RULE-NODE:OP_K_PAYS_WALLET */	)   /* RULE-NODE:OP_K_PAYS_WALLET */
+b9b3-k-unchecked	core/node/chanpart.c	        memcmp(pays, k->payout, 34) != 0) 	        0) 
 b9b3-order	core/node/chanpart.c	    if (kind > 1030) return op_fail(c, k, "order", out);	    if (0) return op_fail(c, k, "order", out);
 b9b3-failed-kept	core/node/chanpart.c	    if (k->e.p.failed) return op_fail(c, k, "engine", out);	    if (0) return op_fail(c, k, "engine", out);
 b9b3-link-kept	core/node/chanpart.c	        if (k->opening) {   /* OF-5: partway, and	        if (0) {   /* OF-5: partway, and

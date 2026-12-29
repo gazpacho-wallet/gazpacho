@@ -1069,6 +1069,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_open_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_open_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_open)
   set_tests_properties(program_d2_open_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The same, over two attempts of a lobby: the first fails with commitments 0 stored (an ack withheld; a member stopped
+  # and killed), and the next is opened and acked by the others.
+  add_test(NAME program_d2_attempts_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_attempts_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_attempts)
+  set_tests_properties(program_d2_attempts_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).

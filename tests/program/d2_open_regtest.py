@@ -15,9 +15,9 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      commitment 0 is the same transaction on both sides, by txid, each side
      signing the other's; the host's own, parsed, spends the leaf and pays the
      host 100,000 sat of the leaf's 100,253 and the member nothing; every
-     channel has its own c; K is each member's next receive index (its BIP 86
-     internal key by tools/keys_ref.py for the members whose words are known),
-     not the payout's, with the same payout script as record 64; the results
+     channel has its own c; K is the key of each member's payout script, record
+     64's (its BIP 86 internal key by tools/keys_ref.py for the members whose
+     words are known), which is the only K its signer signs for; the results
      leave the host only after the third channel is stored, and every member
      acks. No channel_ready is sent, and no payment engine starts.
      Meanwhile m3 is stopped (SIGSTOP) before it answers, m1 is killed once its
@@ -211,8 +211,8 @@ def run(exe, work, rt):
             f = op[0][1]
             k = int.from_bytes(f.get(34, b""), "big")
             script = pi[0][2].get(6)
-            check(f.get(24) == script and len(f.get(34, b"")) == 4 and k > int.from_bytes(pi[0][2].get(4), "big"),
-                  "%s: %s: paid at its record 64 script; K at a later receive index" % (name, n))
+            check(f.get(24) == script and len(f.get(34, b"")) == 4 and k == int.from_bytes(pi[0][2].get(4), "big"),
+                  "%s: %s: paid at its record 64 script; K at the same receive index" % (name, n))
             check(f.get(22) not in [f.get(20, b"")[i:i + 33] for i in range(0, 165, 33)], "%s: %s: K is no basepoint" % (name, n))
             if D.WORDS[n][1] is not None:
                 xk = KR.bip86(KR.bip39_seed(D.WORDS[n][1]), "regtest", 0, k)[0]
