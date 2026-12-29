@@ -913,7 +913,7 @@ static int cd_model(uint32_t floor, uint32_t design, uint32_t d, uint64_t life, 
 static void test_claim_delay(void)
 {
     static const uint32_t LIFE[][2] = {{144, 36}, {100, 36}, {107, 36}, {108, 36}, {900, 108}, {900, 107}, {4320, 432},
-                                       {UINT32_MAX, UINT32_MAX}};
+                                       {UINT32_MAX, UINT32_MAX}, {UINT32_MAX, 5}};
     rec_t r;
     static gz_terms_outer_t o, p;
     uint8_t v[3] = {0, 144, 0}, out[GZ_TERMS_OUTER_MAX];
