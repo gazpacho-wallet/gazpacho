@@ -135,8 +135,8 @@ profile-out-bytes-skipped ## exit_engine.c ## if (n->out_kind[o] == GZ_OUT_CHILD
 plan-host-partial ## exit_engine.c ## if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out); ## (void)e;
 # Slice 1.5 S1 step 6 (program_slice15_s1): a live sweep sent again at a reorganisation's block (test_sweep_reorg).
 sweep-reorg-gone ## exit_engine.c ## for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0; ## (void)0;
-sweep-reorg-lower-only ## exit_engine.c ## if (x->tip_known && c->height <= x->tip && memcmp ## if (x->tip_known && c->height < x->tip && memcmp
-sweep-reorg-same-hash ## exit_engine.c ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) == 0)
+sweep-reorg-lower-only ## exit_engine.c ## if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0))) ## if (x->tip_known && c->height < x->tip)
+sweep-reorg-same-hash ## exit_engine.c ## if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0))) ## if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) == 0)))
 # Review rev2nd191 F1: a spender reported gone (GZ_CHAIN_OUTPOINT_UNSPENT) is no longer counted (test_sweep_reorg_not_back, test_reorg).
 unspent-ignored ## exit_engine.c ## if (!f || !f->watched || !f->known || memcmp(f->spender, c->txid, 32) != 0) { x->dropped++; return GZ_OK; } ## { x->dropped++; return GZ_OK; }
 unspent-left-ignored ## exit_engine.c ## if (!f->known && f->left) return 1; ## (void)0;
@@ -265,7 +265,7 @@ w1-leaf-early ## exit_engine.c ##     if (leaf_wait_spare(x, i)) { ##     if (0)
 w1-leaf-wait-late ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip <= (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 w1-leaf-wait-early ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip + 1 < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 l1-own-payout-s8 ## exit_engine.c ## if (kind != K_ANCHOR && own_payout(x, kind, i, f->spender)) return GZ_XE_S1; ## (void)0;
-w1-path-done-held ## exit_engine.c ## if (x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out); ## if (x->st[i - 1].state == GZ_XE_ST_BURIED) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
+w1-path-done-held ## exit_engine.c ## >= p->c.B && !x->have_held)\n            return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out); ## >= p->c.B)\n            return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
 # W3 (the locked watcher runs W1 from the bundle): each killed by test_w3_locked or test_w3_refusals.
 xb-payouts-not-loaded ## exit_bundle.c ## if (GZ_XB_RULE(GZ_XB_RULE_PAYOUTS)) { ## if (0) {
 xb-host-plan-runs ## exit_bundle.c ## if (x->plan.host) return GZ_XB_NOT_PAYOUT; ## (void)0;
@@ -287,7 +287,7 @@ b010-own-save ## exit_engine.c ## if (save_at < out->count && out->slots[save_at
 b010-asked-every-tip ## exit_engine.c ## if (asked_before(x, txid)) return GZ_OK; ## if (0) return GZ_OK;
 b010-bump-payout-anchor ## exit_engine.c ## if (!pkg_paid(x, h->tx, h->len, in, 0, &paid)) { paid = 0; fee = UINT64_MAX; } ## if (!pkg_paid(x, h->tx, h->len, in, 1, &paid)) { paid = 0; fee = UINT64_MAX; }
 b010-step-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL, ## if (0 && (st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,
-b010-step-risk-paid ## exit_engine.c ## gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return pushes(x) ? child_push(x, i, out) : send_step ## gz_fc_judge_fixed(fee, x->fee_cap), paid, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return pushes(x) ? child_push(x, i, out) : send_step
+b010-step-risk-paid ## exit_engine.c ## gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,\n                             at, out)) ## gz_fc_judge_fixed(fee, x->fee_cap), paid, NULL,\n                             at, out))
 b010-sweep-raced ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 1, UINT64_MAX)) == GZ_FC_ASK) {
 b010-sweep-never-refused ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == 99) {
 b010-sweep-resigned ## exit_engine.c ## if (x->sweep_asked && x->sweep_asked_key == key) return GZ_OK; ## if (0 && x->sweep_asked_key == key) return GZ_OK;

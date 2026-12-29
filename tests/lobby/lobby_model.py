@@ -55,7 +55,12 @@ KEYS = ("profile life minimum chan rate lo64 hi64 cur64 lo66 hi66 cur66 lo68 hi6
         "loose").split()
 
 
+JOIN_MIN_RATE, JOIN_RATE_TERM = 100, 241  # terms.md 9 "The join rule": signet's least R, sat/kvB, and its code
+
+
 def classify(c):
+    if c["rate"] < JOIN_MIN_RATE:             # before every condition of the person's own
+        return ("no", JOIN_RATE_TERM, 0)
     fixed_fail = []
     if c["profiles"] and not (c["profiles"] >> c["profile"]) & 1:
         fixed_fail.append(8)
@@ -145,7 +150,7 @@ def gen_classify(rng):
         return rng.randint(v, hi) if up and r < 0.95 else rng.randint(lo, hi)
     c = {"profile": rng.randint(1, 4), "life": rng.randint(1, 52560),
          "minimum": rng.randint(3, 1000), "chan": rng.randint(546, 10**7),
-         "rate": rng.randint(1, 10**6), "loose": rng.randint(0, 1)}
+         "rate": near(rng, 100, 1, 10**6) if rng.random() < 0.1 else rng.randint(1, 10**6), "loose": rng.randint(0, 1)}
     c["profiles"] = (rng.randint(0, 31) | (1 << c["profile"]) & 31) if rng.random() < p else rng.randint(0, 31)
     c["life_min"] = near(rng, c["life"], 1, 52560) if rng.random() < 0.3 else c["life"] if rng.random() < p else lim(c["life"], 1, 52560)
     c["life_max"] = lim(c["life"], 1, 52560) if rng.random() < p else lim(c["life"], 1, 52560)

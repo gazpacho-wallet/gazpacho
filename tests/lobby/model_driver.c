@@ -35,6 +35,7 @@ int main(void)
             memset(&o, 0, sizeof o);
             memset(&c, 0, sizeof c);
             memset(&cond, 0, sizeof cond);
+            memcpy(o.chain, gz_terms_signet(), 32);
             o.profile = (uint8_t)v[0]; o.lifetime_blocks = (uint32_t)v[1]; o.minimum = (uint16_t)v[2];
             o.channel_sat = v[3]; o.tree_feerate = (uint32_t)v[4];
             o.n_adj = c.n_values = 3;
