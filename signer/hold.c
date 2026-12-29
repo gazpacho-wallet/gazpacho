@@ -117,6 +117,7 @@ static gz_sg_err_t read_hold(gz_signer_t *sg, const gz_tree_proposal_t *p, uint3
             GZ_PAYOUT_OK)
             return GZ_SG_E_HOLD;
     t->leaf_form = w->leaf_form;
+    t->reserve = gz_tree_payout_reserve(p->tree_feerate);
     for (i = 0; i < n; i++) {
         uint16_t s = w->leaf_state[i];
         int16_t k;
@@ -238,6 +239,7 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     if (gz_tree_d2_scripts(p->payout_scripts, p->n_payout_scripts, n, sg->cfg.role == GZ_SG_ROLE_HOST ? 0 : t->own - 1,
                            pscript, &at) != GZ_CHK_OK)
         return GZ_SG_E_HOLD;
+    if (sg->cfg.role == GZ_SG_ROLE_MEMBER) memcpy(t->payout_spk, pscript, 34);   /* CH-16: what its member_K must pay */
 
     /* the tree and its payouts, built here by core/tree's rules (profile D2).
      * solo-3: which tree the saved records name (SOLO-TREE.md 2; a mix that is no tree refused, D-solospec-8);
@@ -328,6 +330,25 @@ int sg_hold_names(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t memb
     if (pos == 0 || pos > h->n_members) return 0;
     if (memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;
     return memcmp(sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->host_f : h->member_f[pos - 1], other, 33) == 0;
+}
+
+uint64_t sg_hold_reserve(const gz_signer_t *sg, const uint8_t scope[32])
+{
+    size_t i;
+    for (i = 0; i < SG_HOLD_MAX; i++)
+        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].reserve;
+    return 0;
+}
+
+int sg_hold_payout(const gz_signer_t *sg, const uint8_t scope[32], uint8_t spk[34])
+{
+    size_t i;
+    for (i = 0; i < SG_HOLD_MAX; i++)
+        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) {
+            memcpy(spk, sg->holds[i].payout_spk, 34);
+            return spk[0] == 0x51;   /* a member's hold always has one; a host's has none */
+        }
+    return 0;
 }
 
 /* 1 if the scope's hold is a solo factory's. */

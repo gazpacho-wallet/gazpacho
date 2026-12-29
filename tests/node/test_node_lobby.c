@@ -947,14 +947,16 @@ static int fc_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t 
 }
 
 static int fc_vnonce(void *ctx, uint64_t n, uint8_t pubnonce[66]) { (void)ctx; (void)n; (void)pubnonce; return 1; }
-static int fc_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t v[66], gz_che_signed_t *o)
+static int fc_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                         const uint8_t v[66], gz_che_signed_t *o)
 {
-    (void)ctx; (void)st; (void)n; (void)v; (void)o;
+    (void)paid; (void)n_paid; (void)ctx; (void)st; (void)n; (void)v; (void)o;
     return 1;
 }
-static int fc_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[GZ_CHE_PSIG_LEN],
-                       uint8_t sig[64], uint8_t txid[32])
+static int fc_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                       const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64], uint8_t txid[32])
 {
+    (void)paid; (void)n_paid;
     (void)ctx; (void)st; (void)n; (void)psig; (void)sig; (void)txid;
     return 1;
 }
@@ -1068,6 +1070,7 @@ static int zd_hold(void *ctx, const gz_chan_hold_t *h)
     memcpy(ZD.current_sig, h->current_sig, 64);
     return ZD.refuse ? 1 : 0;
 }
+static const gz_chan_port_t *ct_port(int n);   /* chan_terms.h */
 static const gz_chan_port_t ZD_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_bind, .unbind = fc_unbind,
                                        .index = zd_index, .hold = zd_hold, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
                                        .invoice = fc_invoice};
@@ -1151,7 +1154,7 @@ static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_
     h->cfg.secp = TCTX;
     h->cfg.sign_mem = TMEM[n];
     h->cfg.sign_mem_size = gz_node_sign_size();
-    if (FC_ON[n]) h->cfg.chan = FC_ON[n] == 2 ? &ZD_PORT : &FC_PORT;   /* test_unsure_pay_node's channel; 2: the design-2 gate's */
+    if (FC_ON[n]) h->cfg.chan = FC_ON[n] == 3 ? ct_port(n) : FC_ON[n] == 2 ? &ZD_PORT : &FC_PORT;   /* test_unsure_pay_node's channel; 2: the design-2 gate's */
     WWALLET[n].can_plan = w_can_plan;
     WWALLET[n].ctx = h;
     h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
@@ -6270,6 +6273,17 @@ static int zd_line(const char *head, const char *tail)
 /* Member 1's node, its round naming it at position `seat` (1 to 3): its payout script is record 64's
  * seat - 1, the other two another's. Every item's final signature is the real MuSig2 one of its signers
  * (signer/tests/d2_sign.h), so the held hook's checks (gz_xe_held_make) run on real bytes. */
+/* B9c (chan_terms.h): the same world and round, handed to a test of the channel's terms: the host too has the
+ * engine and a channel port, and both hold the round. Set: zd_gate_at makes the world, calls it and ends. */
+typedef struct {
+    uint32_t seat;
+    const uint8_t *scope;
+    gz_sign_round_t *r;             /* the member's, in its engine's last place */
+    int leaf;
+    const gz_tree_params_t *prm;
+} ct_world_t;
+static void (*CT_BODY)(const ct_world_t *w);
+
 static void zd_gate_at(uint32_t seat)
 {
     terms_t t;
@@ -6290,7 +6304,13 @@ static void zd_gate_at(uint32_t seat)
     W_PAYOUT = 1;
     FC_ON[1] = 2;
     ZD_IDX_REFUSE = 0;
-    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    if (CT_BODY) {
+        FC_ON[0] = FC_ON[1] = 3;
+        w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        FC_ON[0] = 0;
+    } else {
+        w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    }
     w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     W_PAYOUT = 0;
@@ -6401,6 +6421,14 @@ static void zd_gate_at(uint32_t seat)
             kick = (int)(ZD_T.n_nodes + j);
     CHECK(kick > 0 && ZD_PS.p[kick - ZD_T.n_nodes].first == seat - 1 && ZD_PS.p[kick - ZD_T.n_nodes].count == 1);
     if (kick <= 0) abort();
+    if (CT_BODY) {
+        const ct_world_t cw = {seat, t.scope, r, leaf, &prm};
+        N[0].n->cfg.tree_crypto = &cr;
+        CT_BODY(&cw);
+        memset(r, 0, sizeof *r);
+        w_free(3);
+        return;
+    }
 
     /* ---- R3 (review A of #282, M-2): the reservation is the member's own leaf's channel, at its own depth */
     {
@@ -9635,7 +9663,10 @@ static void test_chan_index_journal(void)
             m0 = h_mark(&h);
             CHECK(ix_start(&h) == ord[k].want);
             if (ord[k].want == GZ_OK) {
-                CHECK(ix_said_chan(&h, m0, "chan-resumed", idV));
+                /* B9c: it has the funding outpoint and no terms (channel_terms), as a build before B9c saved it: loaded,
+                 * and never set up on the stand-ins; kills b9c-older-standin */
+                CHECK(ix_said_chan(&h, m0, "chan-terms-refused", idV) && h_said(&h, m0, "why=older"));
+                CHECK(!ix_said_chan(&h, m0, "chan-resumed", idV) && !h.n->chp->ch[0].active);
                 CHECK(h.n->chp->ch[0].have_fund_op && memcmp(h.n->chp->ch[0].fund_op.txid, op, 32) == 0 &&
                       h.n->chp->ch[0].fund_op.vout == gz_get_u32(op + 32));
             }
@@ -9963,7 +9994,9 @@ static void test_chan_open_reserved(void)
             {1, 2, 0, 0, 409, "another key index (P)", "why=reservation"},
             {1, 1, 1, 0, 409, "another round", "why=reservation"},
             {1, 1, 0, 1, 409, "a reservation the signer refused at the start (rev280b L-4)", "why=open"},
-            {1, 1, 0, 0, 200, "the reservation itself", NULL},
+            /* the reservation itself passes, and then B9c's rule: the node holds no such round here, so the channel
+             * has no terms and is not opened (opened with them: chan_terms.h, ct_open_both); kills b9c-open-no-terms */
+            {1, 1, 0, 0, 409, "the reservation itself, its round not held", "why=round"},
         };
         for (size_t k = 0; k < sizeof cs / sizeof cs[0]; k++) {
             size_t m0;
@@ -9977,13 +10010,10 @@ static void test_chan_open_reserved(void)
             CHECK(st == cs[k].want);
             if (st != cs[k].want) printf("  chan_open_reserved: %s answered %d\n", cs[k].what, st);
             if (cs[k].want == 409) {
-                CHECK(h_said(&h, m0, cs[k].why) && h_said(&h, m0, "chan-index-refused") && !h_said(&h, m0, "chan-opened"));
+                CHECK(h_said(&h, m0, cs[k].why) && !h_said(&h, m0, "chan-opened"));
+                CHECK(h_said(&h, m0, k + 1 < sizeof cs / sizeof cs[0] ? "chan-index-refused" : "chan-terms-refused"));
                 CHECK(!h.n->chp->ch[0].used && h.n->chp->idx[0].state == cs[k].state && h.n->chp->idx[0].refused == cs[k].refused);
                 CHECK(!h_said(&h, m0, "chan-index-used"));
-            } else {
-                CHECK(h_said(&h, m0, "chan-index-used") && h_said(&h, m0, "chan-opened"));
-                CHECK(h.n->chp->ch[0].used && h.n->chp->ch[0].have_fund_op && h.n->chp->idx[0].state == 2);
-                CHECK(memcmp(h.n->chp->ch[0].channel_id, id, 32) == 0);
             }
             ix_free(&h);
         }
@@ -9992,7 +10022,7 @@ static void test_chan_open_reserved(void)
 
 /* ---- B9-5: the commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, G2) ---------------------------------------
  * gz_chp_commit0 over channels restored from crafted journals, their engines' commitment numbers set by the test (the
- * engine's own opening is test_channel_engine's and program_chan_index's): the member says yes only for its own
+ * engine's own opening is test_channel_engine's and chan_terms.h's): the member says yes only for its own
  * channel of the round, opened at its reservation (state 2), commitment 0 complete and not failed; the host only when
  * every member's channel has both commitments 0, naming the others in `missing`. */
 static void test_chan_commit0_hook(void)
@@ -10089,6 +10119,8 @@ static void test_chan_commit0_hook(void)
     }
     ix_free(&h);
 }
+
+#include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -12948,6 +12980,11 @@ static void test_breach_duty_held(void)
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "terms")) {   /* the ctest hostile_channel_terms (HH-29) */
+        RUN_COUNTED(test_chan_terms);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
     if (argc > 1 && !strcmp(argv[1], "join-rate")) {   /* the hostile suite's HH-32, alone */
         test_join_rate();
@@ -13053,6 +13090,7 @@ int main(int argc, char **argv)
     test_breach_duty_held();
     test_chan_open_terms();
     test_chan_commit0_hook();
+    RUN_COUNTED(test_chan_terms);
     test_chan_open_reserved();
     test_unguarded_node();
     test_hostile(events, seed);
