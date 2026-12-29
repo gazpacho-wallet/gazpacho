@@ -1099,6 +1099,15 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
             mi.import_distribution = sg_import_dist;
         }
     }
+    /* The join rule again, on the rate the host now asks to sign, before any nonce: what the member read when it
+     * joined is not relied on (terms.md 9). A round being replayed returned above and is not judged. */
+    if (!gz_join_rate_ok(h.terms->chain, p->tree_feerate)) {                    /* RULE-NODE:JOIN_MIN_RATE_SIGN */
+        c->sg_refused++;
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-join-rate", scope, in->msg->check_id, " offered=",
+                                    p->tree_feerate, " minimum=", gz_join_min_rate(h.terms->chain));
+        return 9;
+    }
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;
     mi.unresolved = in->unresolved; mi.n_unresolved = in->n_unresolved;

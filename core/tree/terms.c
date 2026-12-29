@@ -623,6 +623,17 @@ gz_terms_version_t gz_terms_version_rule(int have, uint32_t have_version, const 
 
 /* ------------------------------------------------------------ comparison */
 
+uint32_t gz_join_min_rate(const uint8_t chain[32])
+{
+    return chain && tr_eq(chain, SIGNET, 32) ? GZ_JOIN_MIN_RATE_SIGNET : 0;
+}
+
+int gz_join_rate_ok(const uint8_t *chain, uint64_t rate)
+{
+    uint32_t least = gz_join_min_rate(chain);
+    return least != 0 && rate >= least;
+}
+
 gz_terms_class_t gz_terms_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c, const gz_terms_limits_t *l)
 {
     gz_terms_class_t cls = GZ_TERMS_FITS;
