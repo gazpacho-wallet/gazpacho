@@ -826,8 +826,8 @@ static uint16_t ct_peel(void *ctx, uint32_t ch, const uint8_t onion[GZ_PAY_ONION
 
 /* A payment to the member's own invoice, committed for good while it knows no tip: held, since nothing is released
  * without one. The invoice runs out while the channel waits, and the payment engine's next step on its own fails the
- * payment back and signs the host's next commitment. That reaches send_msg, and nothing of it leaves: the host has
- * no channel_reestablish yet, and an update before it is a fault. At the tip it is all sent again, in order. */
+ * payment back and signs the host's next commitment. That reaches send_msg, and nothing of it leaves: before
+ * our channel_reestablish the host takes no other message (RULE-CH:CLOSE_WITHOUT_REEST). At the tip it is all sent again, in order. */
 static void ct_wait_sends(void)
 {
     chp_chan_t *k = ct_side(1);
