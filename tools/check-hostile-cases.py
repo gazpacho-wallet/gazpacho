@@ -92,7 +92,8 @@ GREEN_NEVER = ("WILL_FAIL", "DISABLED", "SKIP_REGULAR_EXPRESSION", "FAIL_REGULAR
 # Ctests outside the suite that a green or partial row may name, per case (unit tests of a case's engine half).
 OUTSIDE = {"HH-16": ("test_payment_extpay", "test_payment_forward"), "HH-23": ("program_factories",),
            "HH-30": ("chain_guard", "program_chain_real_hang", "program_chain_real_decoy", "program_chain_real_early",
-                     "program_chain_real_two-slow"),
+                     "program_chain_real_two-slow", "program_chain_real_crowd1", "program_chain_real_crowd2",
+                     "program_chain_real_crowd3", "program_chain_real_rows", "program_chain_real_backlog"),
            "HH-31": ("chain_guard", "program_chain_real_bytes", "program_chain_real_tip")}
 NEVER = ("ci_changes", "hostile_cases_listed")
 OWN = "hostile_cases_listed"
