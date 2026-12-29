@@ -17,8 +17,10 @@
 #include "gazpacho/tree_import.h"
 
 #define E0 300000u
+#ifndef NM                           /* a wider world: both given by the build (node_hostrec_wide) */
 #define NM 4u                       /* members */
 #define NN 3u                       /* tree transactions: the root, two below it */
+#endif
 #define NOP (NN + NM)               /* the shared outputs: the one each node spends, then each channel output */
 #define NV 3u                       /* histories a channel may have */
 #define NK 3u                       /* its commitments, by number */
@@ -53,10 +55,11 @@ typedef struct {
     uint32_t lock;
     uint8_t txid[32];
     uint32_t n_out;
-    uint64_t val[8], fee;
-    uint8_t cls[8], who[8];
+    uint64_t val[16], fee;
+    uint8_t cls[16], who[16];
 } ent_t;
-static ent_t ENT[128];
+#define MAXENT (32u * NM)
+static ent_t ENT[MAXENT];
 static uint32_t NENT;
 static gz_ch_commit_t HC[NM][NV][NK];                      /* the host's commitments */
 static uint8_t HTX[NM][NV][NK][512];
@@ -120,7 +123,7 @@ static void build_tree(void)
     in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
     memcpy(in.funding_script + 2, key, 32);
     if (gz_tree_build(&in, &cr, &TREE) != GZ_TREE_B_OK) abort();
-    if (gz_tree_payouts(&TREE, E0, 100, &PS) != GZ_PAYOUT_OK || TREE.n_nodes != NN) abort();
+    if (gz_tree_payouts(&TREE, E0, 100, &PS) != GZ_PAYOUT_OK || TREE.n_nodes != NN) { printf("tree of %u transactions, not %u\n", (unsigned)TREE.n_nodes, (unsigned)NN); abort(); }
     for (uint32_t i = 0; i < NN; i++)
         fake_sig(TREE.node[i].tx, TREE.node[i].tx_len, TREE.node[i].spent_amount, TREE.node[i].spent_script, SIGS[i]);
 }
@@ -135,7 +138,7 @@ static ent_t *new_ent(uint8_t kind, uint32_t op, uint32_t m)
 }
 static void ent_out(ent_t *e, uint64_t v, uint8_t cls, uint32_t who)
 {
-    if (e->n_out == 8) abort();
+    if (e->n_out == 16) abort();
     e->val[e->n_out] = v; e->cls[e->n_out] = cls; e->who[e->n_out++] = (uint8_t)who;
 }
 
@@ -262,8 +265,8 @@ static struct {
     uint32_t tip;
     int32_t conf[NOP];                                     /* the entry that spent each shared output, -1 none */
     uint32_t at[NOP];                                      /* and the height */
-    uint8_t pool[128];                                     /* entries in the mempool */
-    uint32_t wait[128];                                    /* blocks since each was first offered */
+    uint8_t pool[MAXENT];                                     /* entries in the mempool */
+    uint32_t wait[MAXENT];                                    /* blocks since each was first offered */
 } CH;
 
 static uint32_t parent_op(uint32_t op) { return op < NN ? (uint32_t)TREE.node[op].parent : TREE.leaf_state[op - NN]; }

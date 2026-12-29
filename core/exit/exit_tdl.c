@@ -106,7 +106,7 @@ uint32_t gz_tdl_now(gz_tdl_t *t, const gz_tdl_rules_t *r, uint64_t now)
     if (!t || !r || r->block_fast_s == 0) return 0;
     tick(t, r, now);
     if (t->tip == 0) return 0;
-    if (now - t->run < r->grace_s) return t->reached ? t->tip : 0;
+    if (now - t->run < r->grace_s && !t->reached) return 0;                /* a start or a wake: not known until the view is there */
     h = t->tip + (now > t->seen ? (now - t->seen) / r->block_fast_s : 0);
     return h > UINT32_MAX ? UINT32_MAX : (uint32_t)h;
 }

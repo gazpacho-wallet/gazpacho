@@ -55,6 +55,11 @@ gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec)
 /* What one act may add: a package with its child, or a record; a step that has less room goes on in the next. */
 #define REC_ACT_BYTES (GZ_XHR_MAX_COMMIT + 1024u)
 #define REC_ACT_ACTIONS 4u
+/* A stop is the channel part's save in this step's list, a whole record at most, and it counts in the step: while a
+ * channel of the factory is not stopped, a step keeps that much room (rev449a L-2). */
+#define REC_STOP_BYTES (CHP_REC_MAX + 512u)
+_Static_assert(REC_STOP_BYTES + 8192u <= XS_STEP_BYTES, "a step holds its watches and one stop");
+_Static_assert(GZ_REC_MAX <= GZ_NODE_EXIT_SLOTS, "each factory's step is one exit place's (XS_ENGINE_STEP_BYTES)");
 
 enum { W_NONE = 0, W_ASKED, W_ANSWERED, W_FAILED };
 
@@ -540,8 +545,8 @@ static gz_status_t stop_chan(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_
     m->stop_scope = f->plan.scope;
     m->stop_key = f->key[i];
     st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out);
-    c->nested_bytes += out->used - used;                      /* the channel part's own bytes, not this step's */
-    m->from_used += out->used - used;
+    c->nested_bytes += out->used - used;                      /* the channel part's own bytes: no engine's bound, but
+                                                               * this step's room all the same (act_room) */
     return st;
 }
 
@@ -798,6 +803,14 @@ static gz_status_t do_act(gz_node_t *c, rec_t *f, const gz_xhr_act_t *a, gz_acti
     }
 }
 
+/* What the next act may add: a stop while any channel of the factory may still be stopped. */
+static size_t act_room(const gz_node_t *c, const rec_t *f)
+{
+    for (uint32_t i = 0; i < f->plan.n; i++)
+        if (!c->rec->chan[i].stopped) return REC_STOP_BYTES > REC_ACT_BYTES ? REC_STOP_BYTES : REC_ACT_BYTES;   /* RULE-NODE:REC_STOP_ROOM */
+    return REC_ACT_BYTES;
+}
+
 /* One factory: its watches, then the engine's acts while the step has room for one more. *more: it had not. */
 static gz_status_t run_one(gz_node_t *c, rec_t *f, int fresh, int again, int *more, gz_action_list_t *out)
 {
@@ -809,7 +822,7 @@ static gz_status_t run_one(gz_node_t *c, rec_t *f, int fresh, int again, int *mo
     make_view(c, f);
     if (fresh) gz_xhr_round(&f->x);
     for (;;) {
-        if (out->used - m->from_used + REC_ACT_BYTES > XS_STEP_BYTES || out->count - from + REC_ACT_ACTIONS + 2u * GZ_REC_MAX_MEMBERS > XS_STEP_ACTIONS) {
+        if (out->used - m->from_used + act_room(c, f) > XS_STEP_BYTES || out->count - from + REC_ACT_ACTIONS + 2u * GZ_REC_MAX_MEMBERS > XS_STEP_ACTIONS) {
             *more = 1;
             break;
         }
@@ -904,8 +917,9 @@ gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         memset(f, 0, sizeof *f);
         return np_command_result(out, cmd, 409, why);
     }
+    st = save(out, GZ_REC_INPUTS, m->rec, n);
+    if (st != GZ_OK) { memset(f, 0, sizeof *f); return st; }                          /* no record: no plan in memory either */
     f->used = 1;
-    if ((st = save(out, GZ_REC_INPUTS, m->rec, n)) != GZ_OK) return st;
     if ((st = run(c, 1, 0, out)) != GZ_OK) return st;
     return np_command_result(out, cmd, 200, NULL);
 }

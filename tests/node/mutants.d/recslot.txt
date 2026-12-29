@@ -18,7 +18,7 @@ rec-answered	core/node/recslot.c	(uint8_t)(c->rec->synced && f->all);	(uint8_t)(
 rec-no-sweep-said	core/node/recslot.c	            l_str(&t, " sweep=not_built_yet");	            (void)0;
 rec-deep	core/node/recslot.c	return deep(c, f, a) ? GZ_OK : do_send(c, a, out);	return do_send(c, a, out);
 rec-state-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_STATE, m->rec, n)) != GZ_OK) return st;	
-rec-inputs-unsaved	core/node/recslot.c	    if ((st = save(out, GZ_REC_INPUTS, m->rec, n)) != GZ_OK) return st;\n	
+rec-inputs-unsaved	core/node/recslot.c	    st = save(out, GZ_REC_INPUTS, m->rec, n);	    st = GZ_OK;
 rec-loss-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS, m->rec, n)) != GZ_OK) return st;	
 rec-loss-void-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS_VOID, m->rec, n)) != GZ_OK) return st;	
 rec-clock-round	core/node/recslot.c	return run(c, mono(c) - c->rec->round_ms >= REC_RESEND_MS, 0, out);	return GZ_OK;
@@ -53,3 +53,13 @@ rec-watch-depth-output	core/node/recslot.c	    a.u.watch_outpoint.depth = GZ_XHR
 rec-depth-untold	core/node/recslot.c	        s->conf = ev->confirmations;	        s->conf = 1u;
 rec-depth-from-tip	core/node/recslot.c	        s->conf = ev->confirmations;	        s->conf = c->rec->tip >= s->height ? c->rec->tip - s->height + 1u : 0;
 rec-deep-by-tip	core/node/recslot.c	same(s->txid, a->txid) && s->conf >= GZ_XHR_FINAL_DEPTH;	same(s->txid, a->txid) && c->rec->tip >= s->height && c->rec->tip - s->height + 1u >= GZ_XHR_FINAL_DEPTH;
+# rev449a L-2, L-3: a stop's save counts in the step, which keeps room for one while a channel may still be stopped;
+# a plan whose record could not be added is not kept in memory (core/node/recslot.c act_room, stop_chan,
+# gz_rec_command). node_hostrec_wide runs the limits (two factories of eight members in one block) and stays far below
+# the step's room (7 KB of 64), so the three faults below show in no test:
+rec-stop-room	core/node/recslot.c	        if (!c->rec->chan[i].stopped) return REC_STOP_BYTES	        if (0) return REC_STOP_BYTES
+# untested rec-stop-room: needs a step within a channel record (41 KB) of its 64 KB; the test channels are a port that saves nothing, and the limits of node_hostrec_wide reach 7 KB. The bound itself is a static assertion
+rec-stop-uncounted	core/node/recslot.c	    st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out);	    st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out); m->from_used += out->used - used;
+# untested rec-stop-uncounted: the same: only a recovery over the node's own channels with saves near the worst size would show it; node_lobby terms stop one channel through gz_chp_rec_stop itself
+rec-plan-kept	core/node/recslot.c	    if (st != GZ_OK) { memset(f, 0, sizeof *f); return st; }	    if (st != GZ_OK) { f->used = 1; return st; }
+# untested rec-plan-kept: the save fails only on a full action list, and the node's list is sized for every engine's worst step (handoff.c), so no test can make it fail

@@ -76,7 +76,20 @@ static void test_restart(void)
     CHECK_EQ(gz_tdl_now(&u, &R, now), 0);                  /* a low word first: not taken. Kills tdl-below-taken. */
     gz_tdl_tip(&u, &R, H0 + 3u, (uint32_t)now, now);
     CHECK_EQ(gz_tdl_now(&u, &R, now), H0 + 3u);
-    CHECK_EQ(gz_tdl_now(&u, &R, now + 890u), H0 + 3u);     /* in the grace the clock moves nothing. Kills tdl-grace-clock. */
+    CHECK_EQ(gz_tdl_now(&u, &R, now + 890u), H0 + 5u);     /* once the view is there the clock goes on, in the grace too */
+    /* rev449a L-1: two days away, the view catching up a pass at a time. A pass that ends within two hours of the
+     * tip is believed, and its header is 4,800 s old: 16 blocks at the clock's pace are not left out. */
+    {
+        uint64_t back = now + 2u * DAY;
+        CHECK(gz_tdl_decode(&u, b, sizeof b, back));
+        gz_tdl_tip(&u, &R, H0 + 144u, (uint32_t)(back - 90000u), back);
+        CHECK_EQ(gz_tdl_now(&u, &R, back), 0);             /* a day behind: not the tip */
+        gz_tdl_tip(&u, &R, H0 + 280u, (uint32_t)(back - 4800u), back + 5u);
+        CHECK_EQ(gz_tdl_now(&u, &R, back + 5u), H0 + 280u + 16u);   /* Kills tdl-grace-view. */
+        CHECK_EQ(gz_tdl_now(&u, &R, back + 605u), H0 + 280u + 18u);
+        gz_tdl_tip(&u, &R, H0 + 290u, (uint32_t)(back + 600u), back + 610u);
+        CHECK_EQ(gz_tdl_now(&u, &R, back + 610u), H0 + 290u);       /* the tip itself: the view again */
+    }
     /* the saved height itself, five hours old: a source that lags */
     CHECK(gz_tdl_decode(&u, b, sizeof b, now));
     gz_tdl_tip(&u, &R, H0, (uint32_t)now - 18000u, now);
@@ -98,6 +111,13 @@ static void test_restart(void)
     /* asleep: the same as a start */
     now += 9u + 901u;
     CHECK_EQ(gz_tdl_now(&u, &R, now), 0);                  /* Kills tdl-wake. */
+    /* a record whose time is ahead of the clock (the clock was set back while the program was off): no time has
+     * passed since, not a negative one; the clock counts from the start */
+    {
+        uint64_t early = T0 - 1000u;
+        CHECK(gz_tdl_decode(&u, b, sizeof b, early));
+        CHECK_EQ(pass(&u, &early, T0 - 1000u + 1800u, 0, 0), H0 + 6u);   /* 1800 / 300, not (800 + 60) / 300. Kills tdl-record-future. */
+    }
     /* the record */
     CHECK(!gz_tdl_decode(&u, b, sizeof b - 1u, now));   /* Kills tdl-record-len. */
     CHECK(!gz_tdl_decode(&u, NULL, sizeof b, now));

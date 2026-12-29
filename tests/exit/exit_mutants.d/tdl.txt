@@ -3,9 +3,9 @@
 tdl-no-clock ## exit_tdl.c ## h = t->tip + (now > t->seen ? (now - t->seen) / r->block_fast_s : 0); ## h = t->tip;
 tdl-seen-late ## exit_tdl.c ## t->seen = now - since; ## t->seen = now;
 tdl-no-tip ## exit_tdl.c ## if (t->tip == 0) return 0; ## 
-tdl-start-knows ## exit_tdl.c ## return t->reached ? t->tip : 0; ## return t->tip;
-tdl-grace-clock ## exit_tdl.c ## if (now - t->run < r->grace_s) return ## if (now - t->run < r->grace_s && !t->reached) return
-tdl-grace-end ## exit_tdl.c ## if (now - t->run < r->grace_s) return ## if (now - t->run <= r->grace_s) return
+tdl-start-knows ## exit_tdl.c ## if (now - t->run < r->grace_s && !t->reached) return 0; ## 
+tdl-grace-view ## exit_tdl.c ## if (now - t->run < r->grace_s && !t->reached) return 0; ## if (now - t->run < r->grace_s) return t->reached ? t->tip : 0;
+tdl-grace-end ## exit_tdl.c ## if (now - t->run < r->grace_s && ## if (now - t->run <= r->grace_s &&
 tdl-below-taken ## exit_tdl.c ## if (t->tip && tip < t->tip) d = GZ_TDL_BELOW; ## if (0) d = GZ_TDL_BELOW;
 tdl-ahead-taken ## exit_tdl.c ## tip - t->tip > room) d = GZ_TDL_AHEAD; ## 0) d = GZ_TDL_AHEAD;
 tdl-old-taken ## exit_tdl.c ## age - t->skew > r->stale_s)) d = GZ_TDL_OLD; ## 0)) d = GZ_TDL_OLD;
@@ -26,3 +26,4 @@ tdl-cap ## exit_tdl.c ## t_dl > last && t->tip <= last ? last : t_dl; ## 0 ? las
 tdl-cap-view ## exit_tdl.c ## t_dl > last && t->tip <= last ? ## t_dl > last ?
 tdl-record-empty ## exit_tdl.c ## || gz_get_u32(b) == 0) return 0; ## ) return 0;
 tdl-record-len ## exit_tdl.c ## len != GZ_TDL_LEN || ## 
+tdl-record-future ## exit_tdl.c ## if (t->seen > now) t->seen = now; ## 

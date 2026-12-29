@@ -221,6 +221,12 @@ target_compile_definitions(test_node_hostrec PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_hostrec PRIVATE secp256k1 gazpacho_tree_import)
 target_include_directories(test_node_hostrec PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 add_test(NAME hostile_hh40_host_recovery_program COMMAND test_node_hostrec hostile)
+# rev449a L-2: the same source at the recovery's limits, two factories of eight members (the product's tree for eight:
+# five transactions) acting in one block; run once.
+gz_add_test(node_hostrec_wide tests/node/test_node_hostrec.c gazpacho_node_test)
+target_compile_definitions(test_node_hostrec_wide PRIVATE GZ_TEST_KINDS NM=8u NN=5u)
+target_link_libraries(test_node_hostrec_wide PRIVATE secp256k1 gazpacho_tree_import)
+target_include_directories(test_node_hostrec_wide PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 set_tests_properties(hostile_hh40_host_recovery_program PROPERTIES LABELS hostile)
 # The same on a real regtest node (GZ_BITCOIN_BIN; skipped without it): every round a start of the host's whole node from
 # its journal, the life of core/exit's exit_hostrec_regtest, every satoshi read from the blocks.

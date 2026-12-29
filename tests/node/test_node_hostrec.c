@@ -35,13 +35,15 @@ static jmp_buf DEAD;
 static int KILL_IN;                      /* the program is killed at its KILL_IN-th action from now; 0: not */
 static uint32_t KILLS;
 static uint32_t LOSE;                    /* percent of broadcasts that reach nobody */
+static const uint8_t *ALSO;              /* a second factory over the same tree (test_wide), or NULL */
+static size_t MOST_USED;                 /* the most bytes one call of the node left in its list */
 static int PORT_SAYS_YES;                /* the channel port vouches for a restored journal: the node must not */
 
 static uint32_t BK[NM];                  /* the backup's commitment numbers */
 
 static struct { int used, is_tx, fresh, told; uint8_t txid[32]; uint32_t vout, gen, depth; } W[64];
 static struct {
-    uint32_t notes[NM], from[NM], by[NM], why[NM], sends, saves, losses[NM], voids[NM], coins[NM], coins_sweep, unswept, alerts[NM];
+    uint32_t notes[NM], from[NM], by[NM], why[NM], sends, saves, saves_also, losses[NM], voids[NM], coins[NM], coins_sweep, unswept, alerts[NM];
     int lost[NM];
     char alert[NM][40], place[NM][24];
 } S;
@@ -60,7 +62,7 @@ static int port_read(void *ctx, const uint8_t scope[32], uint32_t m, const uint8
 {
     const gz_tree_node_t *d = &TREE.node[TREE.leaf_state[m]];
     (void)ctx;
-    if (memcmp(scope, SCOPE, 32) != 0) return 0;
+    if (memcmp(scope, SCOPE, 32) != 0 && !(ALSO && memcmp(scope, ALSO, 32) == 0)) return 0;
     CHECK(m < NM);
     CHECK(memcmp(script, d->out_script[TREE.chan_vout[m]], 34) == 0);
     read_chan(m);
@@ -133,6 +135,10 @@ static void on_act(void *h, const gz_action_t *a)
         for (size_t i = 0; i < a->u.save.n_records; i++) {
             const gz_record_t *r = &a->u.save.records[i];
             gz_bytes_t v;
+            if (r->type == GZ_REC_STATE && ALSO) {         /* the second factory's: not the one the world's host shadows */
+                static gz_xhr_t other;
+                if (gz_xhr_restore(&other, &PLAN, r->bytes.data, r->bytes.len) != GZ_XHR_OK) { S.saves_also++; continue; }
+            }
             if (r->type == GZ_REC_STATE) {
                 CHECK(r->bytes.len <= sizeof H.rec);
                 memcpy(H.rec, r->bytes.data, r->bytes.len);
@@ -184,7 +190,7 @@ static void on_act(void *h, const gz_action_t *a)
         uint32_t m = 0, f, b;
         uint8_t w;
         CHECK_EQ(a->u.send.kind, GZ_XF_NOTICE_KIND);
-        CHECK(memcmp(a->u.send.scope, SCOPE, 32) == 0);
+        CHECK(memcmp(a->u.send.scope, SCOPE, 32) == 0 || (ALSO && memcmp(a->u.send.scope, ALSO, 32) == 0));
         while (m < NM && memcmp(MEM[m], a->u.send.link.remote.key, 33) != 0) m++;
         CHECK(m < NM);
         CHECK(gz_xf_notice_msg_decode(a->u.send.records.data, a->u.send.records.len, &f, &b, &w));
@@ -233,6 +239,7 @@ static void give(const gz_event_t *ev)
     }
     N.n_log = 0;
     CHECK_EQ(h_event(&N, ev), GZ_OK);
+    if (N.list.used > MOST_USED) MOST_USED = N.list.used;
 }
 
 static void restart(void) { KILL_IN = 0; CHECK_EQ(boot(), GZ_OK); }
@@ -412,7 +419,7 @@ static void make_def(uint32_t wd)
 static void machine(void)
 {
     if (N.batches) h_free(&N);
-    KILL_IN = 0; LOSE = 0; PORT_SAYS_YES = 0;
+    KILL_IN = 0; LOSE = 0; PORT_SAYS_YES = 0; ALSO = NULL;
     h_init(&N, 1, 0);
     REC_LEN = gz_node_rec_size();
     if (!REC && !(REC = malloc(REC_LEN))) abort();
@@ -805,6 +812,59 @@ static void test_two_at_once(void)
     for (uint32_t m = 0; m < NM; m++) CHECK_EQ(S.losses[m], 0);
 }
 
+/* rev449a L-2: the limits of D-hostrec2-8 run once. Two factories of NM members at the node's own limit (the build
+ * gives NM 8: node_hostrec_wide), every channel live until the last start, so every stop and every send of both falls
+ * in one block; then the same with every channel failed in one block. A step that has no room ends and the next goes
+ * on: no call fails, nothing is left out, and the chain pays what one factory alone is paid. */
+static void wide(int failed)
+{
+    static const uint8_t two[32] = { 2 };
+    gz_rec_status_t st;
+    ledger_t l;
+    uint32_t sends;
+    world_new(failed ? FORCE_BY - 3000u : FORCE_BY - 144u - 1008u - 20u, FORCE_BY);
+    DEF.scope = two;
+    CHECK(strncmp(arm(), "200", 3) == 0);
+    DEF.scope = SCOPE;
+    ALSO = two;
+    look(HONEST, 0);
+    for (uint32_t m = 1; m < NM; m += 2) { H.v[m] = 1; H.k[m] = H.jk[m] = 1; }
+    if (failed) fair(4);
+    else fair(FORCE_BY - 1u - CH.tip);
+    for (uint32_t m = 0; m < NM; m++) CHECK_EQ(status(m).started_at, 0);
+    CHECK_EQ(H.stops, 0);
+    MOST_USED = 0;
+    sends = S.sends;
+    if (failed) {
+        for (uint32_t m = 0; m < NM; m++) H.stopped[m] = 1;
+        fair(1);
+    } else {
+        fair(3);
+        CHECK_EQ(H.stops, NM);                             /* each channel stopped, by the factory that came to it first */
+    }
+    CHECK(S.saves_also > 0);
+    for (uint32_t m = 0; m < NM; m++) {                    /* both factories, every member, in that one block */
+        CHECK(status(m).started_at != 0);
+        memset(&st, 0, sizeof st);
+        CHECK(gz_node_rec_status(N.n, two, m, &st) && st.started_at == status(m).started_at);
+    }
+    CHECK(S.sends > sends);
+    fair(8);
+    l = ledger();
+    for (uint32_t m = 0; m < NM; m++) {
+        CHECK(CH.conf[NN + m] >= 0);
+        CHECK_EQ(l.host[m], m % 2 ? due_host(1, 40000, 0) : 100000);
+        CHECK_EQ(l.member[m], m % 2 ? 40000 : 0);
+        CHECK_EQ(S.losses[m], 0);
+    }
+    restart();                                             /* and both are there after a start */
+    memset(&st, 0, sizeof st);
+    CHECK(gz_node_rec_status(N.n, two, NM - 1u, &st) && st.started_at != 0);
+    CHECK(status(NM - 1u).started_at != 0);
+    printf("wide (%s): %u members a factory, %u tree transactions, %u sends, most bytes in one call %zu\n",
+           failed ? "failed" : "the date", (unsigned)NM, (unsigned)NN, (unsigned)(S.sends - sends), MOST_USED);
+}
+
 static void test_restored(void)
 {
     size_t kept;
@@ -1072,6 +1132,14 @@ int main(int argc, char **argv)
     RNG = 0x9e3779b97f4a7c15ull;
     gz_tree_secp_crypto(test_ctx(), &CR);
     world_setup();
+    if (NM > 4u) {                       /* the wide build: the limits alone, run once */
+        wide(0);
+        wide(1);
+        if (N.batches) h_free(&N);
+        free(REC); free(EXITM);
+        (void)rules; (void)worlds; (void)host_restart; (void)read_view;
+        return check_done();
+    }
     if (!hostile) rules();
     worlds(argc > 2 ? (uint32_t)atoi(argv[2]) : hostile ? 60u : 40u);
     if (N.batches) h_free(&N);
