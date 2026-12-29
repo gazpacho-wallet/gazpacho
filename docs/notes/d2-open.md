@@ -327,10 +327,56 @@ An acknowledgement that is lost, or that another member withholds, changes nothi
 Rules, member:
 - **AT-1.** `payouts_held` is one record a funding outpoint. A second for the same outpoint is damage, as is one that does not fit that attempt's plan, or one that comes after the exit on that same attempt has started. Such a journal does not start.
 - **AT-2.** The exit engine of the lobby holds one attempt at a time, plan and payouts of the same funding: the newest completed one until a funding is Live, then the one that went Live. Never the plan of one with the payouts of another.
-- **AT-2a, open.** Which attempt's exit starts by itself at E when the funding was not seen to go Live: today the newest completed one's, which may not be the one funded. The rule moved to a pull request of its own (branch `exit-of-the-funded-attempt`, D-b9b3-19). No design-2 factory can be funded before it.
+- **AT-2a.** Which attempt's exit starts by itself at E is section 6.5.
 - **AT-3.** An attempt's records are forgotten in memory only when its channel's index is retired (its funding is Dead, 6.3), or when the lobby's exit has ended. There are 20 places: one for each factory the exit engine's table holds (16), and four for further attempts, as many as the channel places allow. If none is free, the member does not acknowledge.
 - **AT-4.** The bundle has an entry for each such attempt, so a wallet that is locked when one of them is funded can still send its payouts at E. The entry of an attempt whose channel's index is retired goes, and no other. A bundle holds 16 entries (`GZ_XB_MAX_FACTORIES`): past that the earliest E are kept and the rest are said, so many failed attempts could push out a funded factory with a later E until funded ones are ranked first (#446).
 - **AT-5.** A wallet saved by a program from before this has the plan of its first attempt only, and the payouts of all. It starts, and makes the newest attempt's plan at the next tip while the round and the lobby are held. If they are not, the plan of an attempt without one is made when it goes Live, as before.
+
+### 6.5 Whose exit starts at the end date
+
+*Written before its code, 2026-12-29.* A member that completed several attempts of one lobby holds the payouts of each (6.4), and at most one of them is ever funded: every attempt spends the lobby's one input 0 (H11). The exit of a factory starts by itself at E. This section says for which attempt. It is judged at each tip the chain view has answered whole, from the first E of any attempt on, and again after every start.
+
+What is known of an attempt:
+
+| Word | Meaning | Kept over a restart |
+|---|---|---|
+| Live | The lobby's Live record names its funding | Yes, saved |
+| Dead | Its channel's index is retired: a spend of its input by another transaction is buried | Yes, saved |
+| Buried | Asked by the exit slot itself: its funding has B confirmations now, or is deeper than the chain view follows | No, asked again |
+| Open | None of these. Unfinished, complete, abandoned, or "funded, not live": each can still be the one funded, or already is | |
+
+The rule. "Not Dead" counts the attempts held that are not Dead; the first line that fits decides:
+
+| Live | Not Dead | Buried | The exit that starts | Certain |
+|---|---|---|---|---|
+| One | any | any | That one's. If its payouts are not held here: only a plan of that funding, else none | Yes |
+| None | 0, some held | - | None: nothing can be funded any more | Yes |
+| None | 1 | any | That one's, at once, as with a single attempt | Yes |
+| None | 2 to 4 | 0 | None yet. The funding of each is watched | No |
+| None | 2 to 4 | 1 | That one's | Yes |
+| None | 2 to 4 | 2 or more | None: the chain view contradicts itself. Said once, watched on | No |
+| - | none ever held | - | As before this section: the plan held (design 1 has no payouts and starts nothing at E) | |
+
+- **EA-1. Its own plan, or none.** The engine takes the tip only with the plan and payouts of the certain attempt. If it holds another's (the newest's, or one that has since become Dead), they are changed first; if that plan was never saved and cannot be made, no exit starts.
+- **EA-2. A wrong start is not final.** If an exit has started and another attempt is certain, by Live, by burial or as the only one not Dead, the engine sets the started one aside and starts the certain one's. It drops the watches of the first; what it had sent spends an output that is not in the chain, so it cannot confirm. In the journal this is an `exit_plan` of another funding after `exit_started`, which only an attempt whose payouts are on record can have (`journal.md` 9.1). Nothing certain, or the same attempt: the exit goes on as it is.
+- **EA-3. Watches.** From the first E until one attempt alone is left, Live is known or the exit has ended, also while an exit runs, so that EA-2 can see a mistake. One transaction an attempt, counted beside the exits' own watch budget.
+- **EA-4. Buried is not a latch.** A funding reorganised out no longer counts.
+
+What a source can do:
+
+| The chain view | What happens |
+|---|---|
+| Is late, does not answer, or puts the answer off | No start while two or more are not Dead; the exit starts at the first answered tip after it knows. The locked wallet's bundle has every attempt and does not wait |
+| Hides the funding | The same; no other attempt's exit starts |
+| Says another attempt is buried, then the truth | That one's exit starts and can take nothing; at the truth EA-2 changes to the right one |
+| Says two are buried | None starts, `exit-attempts-conflict`, until one is withdrawn |
+| Reorganises a funding out below B, and another attempt is mined | Nothing had started; the one that is buried in the end does |
+| The same, deeper than B | EA-2 |
+| Gives a false burial of the input's spend, so that the funded attempt is Dead here | Not cured: Dead is final (C4(d), H11). The bundle drops it too (AT-4) |
+
+After a restart the engine has the plan and payouts saved last; Live and Dead are read back, Buried is asked again at the next tip, and the table is applied anew. A stop between the plan saved by EA-2 and its start leaves a plan not started, which starts at the next answered tip.
+
+**If two attempts were both funded.** They cannot both be in one chain: they spend the same input. A member whose chain view says so sees no exit start and the line `exit-attempts-conflict` with the number of attempts; its factory stays as it was, and no money moves until the view agrees with itself. If one replaced the other in a reorganisation, the member is paid by the one that is buried now, also when the first one's exit had already started: it sees that exit begin again (`exit-attempt-changed`).
 
 ## 7. The signer's tree hold for both roles (M-4, S-7; row 591 (b))
 
@@ -593,5 +639,5 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 - `[OPTIONS] D-b9b3-16 A member with no channel place — options: (a) take part and refuse at O1, blamed; (b) answer the ready check unready with reason 4, as for the watch budget, and refuse a proposal the same way (chan-places-full); (c) a reason of its own — (b): the host's lobby shows it, the person sees watch_budget_full (all) — (c) with the next change of the lobby's messages`
 - `[DEVIATION] D-b9b3-17 Several completed attempts of one lobby, each with its own payouts and plan — the exit engine keeps one plan and one payout set a lobby and took a second set for damage, so a wallet that had completed two attempts never started again — options: (a) the later set replaces the earlier: an earlier attempt that is funded after all is then without an exit; (b) no further attempt after a completed one until that is Dead: one withheld ack ends a lobby; (c) every attempt's set and plan are kept by funding outpoint until its funding is Dead, and the engine is given the one that counts — (c), 6.4; the cost is about 9 MB more memory in a member's program; the journal's format is unchanged (journal.md already says one an acked attempt) — revisit never`
 - `[UNCLEAR] D-b9b3-18 A factory voided after it was Live — a double spend deeper than the burial depth ends the lobby's exit for good (exit_ended), its other attempts with it, though one of them may be the transaction that replaced it — options: (a) as today; (b) end the exit of that one attempt and take up the other's — (a): not reached without a reorganisation deeper than B, and the person is told of it — revisit with funded design-2 factories`
-- `[UNCLEAR] D-b9b3-19 Which attempt's exit starts at E, with several completed attempts — moved to the pull request of branch exit-of-the-funded-attempt, which writes the rule down as a table before its code — with no Live on record the exit engine starts the newest completed attempt's exit, and an exit started stays on its attempt, so the one funded can be refused — options: (a) stay so here; (b) a rule here: tried, and review G of #439 found a case where it still started a Dead attempt's — (a): it needs a rule and a model of its own, and no design-2 factory can be funded yet — revisit before the first one can (with D-b9b3-9)`
+- `[DEVIATION] D-b9b3-19 Whose exit starts at E, with several completed attempts — the exit engine started the newest's and an exit started stayed on its attempt, so the one funded could be refused for good (reviews E and G of #439) — options: (a) as it was; (b) start only the one Live, buried, or alone not Dead, for good; (c) the same, and change to the certain one if a wrong one has started — (c), section 6.5: a wrong start costs nothing, a lost right one costs the member's payout; the cost is one watch an attempt from E on, up to B blocks of waiting for a funding mined just before E, and one more journal order (an exit_plan of another held attempt after exit_started) — revisit with funded design-2 factories`
 - `[UNCLEAR] D-b9b3-20 Several attempts and the solo tree's end-date walk — the walk's state of each payout is made once, for the first payouts the engine is given (`x->solo->ready`), and a solo payouts_held is not read by the node's load by attempt — options: (a) clear it in gz_xe_use_payouts and let xs_att_load read a solo set now; (b) with the part that gives the node's engines the walk (solo-4 part 2d), where it can be tested — (b): no program or node turns the walk on yet, so neither is reached — revisit in part 2d, before it lands`
