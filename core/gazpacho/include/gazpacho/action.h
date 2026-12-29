@@ -114,18 +114,25 @@ typedef enum {
  *                   the watch is set, if the transaction is already in the
  *                   best chain, with its current count (which may exceed
  *                   `depth`); then at each block that brings its count to a
- *                   value from 1 to `depth`. A GZ_CHAIN_TX_UNCONFIRMED event
- *                   when a transaction already reported confirmed leaves the
- *                   best chain in a reorganisation, however deep it was;
- *                   counting starts again when it is confirmed again.
+ *                   value from 1 to `depth`. Counts are compared cut at
+ *                   `depth`: the first one at or past it is always told, also
+ *                   when several blocks come at once and the count jumps over
+ *                   it (it may then exceed `depth`). An engine may count on
+ *                   that: the member's exit ends on it. A
+ *                   GZ_CHAIN_TX_UNCONFIRMED event when a transaction already
+ *                   reported confirmed leaves the best chain in a
+ *                   reorganisation, however deep it was; counting starts
+ *                   again when it is confirmed again.
  *   WATCH_OUTPOINT  GZ_CHAIN_OUTPOINT_SPENT events for `outpoint`, each naming
  *                   the spending transaction and its confirmations, 0 while
  *                   it is unconfirmed: when the watch is set, if the outpoint
  *                   is already spent; when a spender is first seen, in the
  *                   mempool or in a block; at each block that brings the
- *                   spender's count to a value from 1 to `depth`; and, with 0
- *                   confirmations, when a spender already reported confirmed
- *                   leaves the best chain. The output's script is not needed.
+ *                   spender's count to a value from 1 to `depth`, the first
+ *                   count at or past `depth` always told, as for WATCH_TX;
+ *                   and, with 0 confirmations, when a spender already
+ *                   reported confirmed leaves the best chain. The output's
+ *                   script is not needed.
  *                   If another transaction replaces the spender (a conflict
  *                   that wins in the mempool or in a reorganisation), the
  *                   next event names the new one: an engine compares txids.

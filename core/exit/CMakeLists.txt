@@ -37,6 +37,9 @@ target_compile_options(test_exit_engine_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_engine $<TARGET_OBJECTS:test_exit_engine_obj>)
 target_link_libraries(test_exit_engine PRIVATE gazpacho_exit gazpacho_tree_import)
 add_test(NAME exit_engine COMMAND test_exit_engine)
+# HH-36 alone: a tip that goes back below E, or was never true (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+add_test(NAME hostile_exit_reorg_end COMMAND test_exit_engine hostile)
+set_tests_properties(hostile_exit_reorg_end PROPERTIES LABELS hostile)
 # W3 with rule 1 (PAYOUTS) off: the locked watcher's engine without the
 # bundle's payouts; its case alone, showing the member unpaid past E.
 add_executable(test_exit_bundle_off1 ${GZ_EXIT_TESTS}/test_exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c)
