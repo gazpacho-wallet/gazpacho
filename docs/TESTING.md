@@ -80,6 +80,7 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 | `hostile_solo_leave` | HH-39: a member leaves a solo tree before its end date, judged for it and for every sibling; no program | no |
 | `hostile_solo_locked` | HH-37: a wallet locked over the end date of a solo tree, its bundle and its locked watcher; no program | no |
 | `hostile_solo_walk` | HH-34: the end-date walk of a solo tree in the exit engine under each of its dangers; no program | no |
+| `hostile_host_recovery` | HH-35: random worlds of the host's design-2 recovery, every satoshi accounted for; no program | no |
 | `hostile_crash` (label `slow`) | the host killed at each step of the round | yes |
 | `hostile_reorg_unburied`, `hostile_reorg_buried` | C-8, C-9: the funding reorganised out | yes |
 | `hostile_exit_reorg_end` | HH-36: a tip that goes back below the end date, or was never true, in the exit engine; no program | no |

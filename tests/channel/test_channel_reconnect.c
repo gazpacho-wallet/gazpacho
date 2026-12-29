@@ -418,7 +418,7 @@ static void refused_after_resend(int who)
     first_h = S.host.n_sent;
     first_m = S.member.n_sent;
     CHECK(sim_reconnect_send(&S) == 0);   /* the add and commitment_signed dropped with the queues */
-    CHECK(sim_sync(&S) == 0);
+    CHECK(sim_sync_to(&S, n) == 0);
     /* the channel stays open on both sides, n completed without the refused payment */
     CHECK(!S.host.e->p.failed && !S.member.e->p.failed && !S.host.e->p.stopped && !S.member.e->p.stopped);
     for (i = first_m; i < S.member.n_sent; i++)
@@ -428,7 +428,6 @@ static void refused_after_resend(int who)
     CHECK(S.member.e->p.own_n == n && S.member.e->p.own_state.n_htlcs == 2 &&
           S.member.e->p.own_state.htlcs[0].amount == 5000 && S.member.e->p.own_state.htlcs[1].amount == 50000 &&
           memcmp(S.member.e->p.own_txid, refused_txid, 32) != 0);
-    CHECK(agree());
     /* the host's two signatures for n after the reconnection: the resent one
      * (the refused version, CN-13's same txid) and the new one without it,
      * each under its own signing nonce */
@@ -456,6 +455,7 @@ static void refused_after_resend(int who)
     /* qr197 H1: the host holds the refused payment until n is revoked; the
      * channel goes on and the member is paid the 50,000 and the 5,000 */
     CHECK(gz_che_held(S.host.e, id2));
+    CHECK(sim_sync(&S) == 0 && agree());
     CHECK(sim_call_fulfill(&S, &S.member, id2 - 1, pre) == GZ_CHE_OK);
     CHECK(sim_sync(&S) == 0);   /* committed first: the 50,000 released, then L7's budget has room */
     CHECK(sim_call_fulfill(&S, &S.member, id2 + 1, pre3) == GZ_CHE_OK);

@@ -31,6 +31,7 @@ slk-copy-once	program/pfile.c	if (olen == len && memcmp(old, b, len) == 0) r = 0
 slk-copy-same	program/pfile.c	if (olen == len && memcmp(old, b, len) == 0) r = 0;	(void)olen;
 slk-copy-no-file	program/pfile.c	uint8_t *old, *b = slurp(pf->bundle_path, &len, &err);\n    if (!b) return -1;	uint8_t *old, *b = slurp(pf->bundle_path, &len, &err);\n    if (!b) return 0;
 slk-copy-said	program/pfile.c	    if (r == 0) pf->newer_kept = 1;	    pf->newer_kept = 1;
+slk-copy-short	program/pfile.c	if (got < (size_t)st.st_size) {	if (0) {
 slk-status-left-out	program/lwatch.c	api->lw_left_out = w->n_step_deadlines > 0;	api->lw_left_out = 0;
 slk-step-uncounted	program/lwatch.c	else w->n_step_deadlines++;	else (void)0;
 slk-retire-off	program/bunset.c	if (r->type == REC_CHANNEL_INDEX) return	if (0) return

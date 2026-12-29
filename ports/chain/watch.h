@@ -85,6 +85,9 @@ size_t gz_watch_broadcasts(const gz_watch *e);
 /* The checked tip: false before the first successful pass. */
 bool gz_watch_tip(const gz_watch *e, gz_chain_tip *out);
 
+/* When the tip was last read with success, on the engine's clock; 0: never. */
+uint64_t gz_watch_tip_read(const gz_watch *e);
+
 /* The outpoint that input `vin` of a serialized transaction spends. False if
  * the bytes do not hold such an input. `raw` should have passed
  * gz_txid_from_raw; every read is bounds-checked all the same. */
