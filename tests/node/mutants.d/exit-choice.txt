@@ -2,14 +2,14 @@
 # fault review G of #439 found: with one attempt left, no question of whose plan the engine holds.
 ea-one-left	core/node/exitslot.c	    a = xs_att_pick(c, x->scope, &sure);\n    if (x->started) {	    if (n < 2 && !live) return GZ_OK;\n    a = xs_att_pick(c, x->scope, &sure);\n    if (x->started) {
 ea-dead-plan	core/node/exitslot.c	    if (!xs_plan_current(c, (int)i) && (st = xs_plan_scope(c, x->scope, out)) != GZ_OK) return st;\n    *wait = !xs_plan_current(c, (int)i); 	    *wait = 0; 
-ea-all-dead	core/node/exitslot.c	    } else if (!sure || (!a && !live)) {	    } else if (!sure) {
+ea-all-dead	core/node/exitslot.c	    if (!sure || (!a && !live)) {\n        *wait = 1; 	    if (!sure) {\n        *wait = 1; 
 ea-newest	core/node/exitslot.c	    *sure = n < 2;\n	    *sure = 1;\n
 ea-conflict	core/node/exitslot.c	    if (n > 1 && proved == 1) return b; 	    if (n > 1 && proved) return b; 
 ea-live-late	core/node/exitslot.c	    if (lv >= 0 && c->xs_live[lv].has_funding) return xs_att_find(c, scope, &c->xs_live[lv].funding); 	    (void)lv; 
 ea-not-buried	core/node/exitslot.c	        if (!a->watched || a->conf < a->depth) continue; 	        if (!a->watched || !a->conf) continue; 
 ea-no-deeper	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_WATCH_FAILED && t->is_tx) a->conf = UINT32_MAX;\n	
 ea-latched	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_TX_UNCONFIRMED) a->conf = 0; 	        else if (t->kind == GZ_CHAIN_TX_UNCONFIRMED) return GZ_OK; 
-ea-started-stays	core/node/exitslot.c	        if (!a || !sure || !a->have_plan || xs_same_op(&a->held.funding, &x->plan.funding)) return GZ_OK;	        if (a || !a) return GZ_OK;
+ea-started-stays	core/node/exitslot.c	        if (!sure) return GZ_OK;                                   /* nothing certain	        if (1) return GZ_OK;                                   /* nothing certain
 ea-other-plan	core/node/exitslot.c	    *wait = !xs_plan_current(c, (int)i); 	    *wait = 0; 
 ea-own-date	core/node/exitslot.c	        due |= a->have_plan && height >= a->plan.end_height; 	        (void)height; 
 ea-watch-always	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !live && !x->ended, B, out)

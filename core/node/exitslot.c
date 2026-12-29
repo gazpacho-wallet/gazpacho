@@ -1844,7 +1844,7 @@ static int xs_att_plan(gz_node_t *c, const gz_xe_t *x, xs_att_t *a)
     gz_xe_tree_in_t in;
     if (gz_sg_exit_input(c, a->held.scope, &a->held.funding, &c->xs_tin, &c->xs_member, c->xs_key) != 0) return 0;
     in = c->xs_tin;
-    gz_c_channel_state(c, in.scope, &in.has_channel, &in.balance_sat);
+    gz_c_channel_state(c, a->held.scope, &in.has_channel, &in.balance_sat);   /* M5, as gz_c_exit_live */
     if (gz_xe_plan_member(&in, c->xs_member, c->xs_key, &c->xs_plan) != GZ_XE_PLAN_OK ||
         !xs_same_op(&c->xs_plan.funding, &a->held.funding) || !gz_xe_payouts_fit(x, &c->xs_plan, &a->held))
         return 0;
