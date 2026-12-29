@@ -362,6 +362,8 @@
     funded_not_live: "A lobby you were in was funded, but it is not live for you. Nothing in it is ever counted as yours; anything it pays you reaches this wallet's receive addresses.",
     /* local-api.md 11.4; safety-rule.md 12, channel.md CN-18 */
     gate_failed: "A factory where you hold a balance no longer passes Gazpacho's safety check. Payments in it are stopped, nothing you are owed is given up, and Gazpacho is leaving it on its own by the path it holds.",
+    /* local-api.md 11.4; docs/notes/d2-open.md 6.5 */
+    exit_not_started: "A factory is past its end date and Gazpacho has not started leaving it yet: it cannot tell which of the lobby's attempts was funded. Nothing is lost by waiting. Check that this wallet can reach its chain sources.",
     funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",
     /* spec/exit.md C-9 (register row 232): the live-funding guard */
     funding_reorganised: "A factory's funding left the chain after it was confirmed. Payments in it are stopped until it is confirmed again.",

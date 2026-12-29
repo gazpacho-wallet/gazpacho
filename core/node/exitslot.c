@@ -1818,6 +1818,51 @@ static gz_status_t xs_att_told(gz_node_t *c, const gz_chain_event_t *t, gz_actio
     return GZ_OK;
 }
 
+/* The person told that place i's exit is due and has not started (rev451a L-1): a line when the wait begins or its
+ * reason changes (1 the funded attempt is not known, 2 no plan of it), and the item exit_not_started while it lasts,
+ * named after `txid`. why 0: over, the item withdrawn. */
+static gz_status_t xs_waits(gz_node_t *c, size_t i, int why, const uint8_t *txid, uint64_t n, gz_action_list_t *out)
+{
+    gz_status_t st;
+    int was = c->xs_wait[i].why;
+    if (was == why) return GZ_OK;
+    c->xs_wait[i].why = (uint8_t)why;
+    if (why && (st = xs_line(c, out, why == 1 ? "exit-waits-attempt" : "exit-attempt-no-plan", xs_at(c, i)->scope,
+                             " not_dead=", n)) != GZ_OK)
+        return st;
+    if (!was == !why) return GZ_OK;
+    if (why) memcpy(c->xs_wait[i].id, txid, 8);
+    return gz_view_attention_exit_waits(c, xs_at(c, i)->scope, c->xs_wait[i].id, !why, out);   /* RULE-NODE:EA_WAIT_TOLD */
+}
+
+/* The plan of attempt `a`, which has none saved (an AT-5 wallet, a stop between its payouts and its plan), made from
+ * the signing engine's records without touching the engine. 1: made, a->plan, and it is its payouts' path. */
+static int xs_att_plan(gz_node_t *c, const gz_xe_t *x, xs_att_t *a)
+{
+    gz_xe_tree_in_t in;
+    if (gz_sg_exit_input(c, a->held.scope, &a->held.funding, &c->xs_tin, &c->xs_member, c->xs_key) != 0) return 0;
+    in = c->xs_tin;
+    gz_c_channel_state(c, in.scope, &in.has_channel, &in.balance_sat);
+    if (gz_xe_plan_member(&in, c->xs_member, c->xs_key, &c->xs_plan) != GZ_XE_PLAN_OK ||
+        !xs_same_op(&c->xs_plan.funding, &a->held.funding) || !gz_xe_payouts_fit(x, &c->xs_plan, &a->held))
+        return 0;
+    a->plan = c->xs_plan;
+    a->have_plan = 1;
+    return 1;
+}
+
+/* L-5: an attempt's watch whose lobby has no exit place any more (an ended exit gave it back before the tip that
+ * would have dropped it) is dropped, so its place can be used again. */
+static gz_status_t xs_att_orphans(gz_node_t *c, gz_action_list_t *out)
+{
+    gz_status_t st;
+    for (size_t k = 0; k < c->xs_att_cap; k++)
+        if (xs_att(c, k)->used && xs_att(c, k)->watched && xs_find(c, xs_att(c, k)->held.scope) < 0 &&
+            (st = xs_att_watch(c, xs_att(c, k)->held.scope, 0, 0, out)) != GZ_OK)       /* RULE-NODE:EA_ORPHAN_WATCH */
+            return st;
+    return GZ_OK;
+}
+
 /* A tip answered whole, engine i: *wait 1 when it must not take it, since its exit would start and is not, or not
  * surely, the lobby's. An exit started on another than the certain attempt is set aside here (EA-2). */
 static gz_status_t xs_att_at_end(gz_node_t *c, size_t i, uint32_t height, gz_action_list_t *out, int *wait)
@@ -1826,7 +1871,8 @@ static gz_status_t xs_att_at_end(gz_node_t *c, size_t i, uint32_t height, gz_act
     int lv = xs_live_find(c, x->scope), live = lv >= 0 && c->xs_live[lv].has_funding, sure, due;
     size_t held = 0, n = 0;
     uint32_t B = x->have_plan ? x->plan.c.B : 0;
-    const xs_att_t *a;
+    const uint8_t *name = NULL;
+    xs_att_t *a;
     gz_status_t st;
     *wait = 0;
     due = x->started || (x->have_plan && height >= x->plan.end_height);
@@ -1837,22 +1883,47 @@ static gz_status_t xs_att_at_end(gz_node_t *c, size_t i, uint32_t height, gz_act
         n += !xs_att_over(c, a);
         due |= a->have_plan && height >= a->plan.end_height;       /* each attempt has its own E */
         if (a->have_plan && !B) B = a->plan.c.B;
+        if (!name) name = a->held.funding.txid;
     }
     if (!held) return GZ_OK;
     if ((st = xs_att_watch(c, x->scope, due && B && !live && !x->ended && n > 1, B, out)) != GZ_OK) return st;   /* RULE-NODE:EA_WATCHES */
-    if (x->ended || !due) return GZ_OK;
+    if (x->ended || !due) return xs_waits(c, i, 0, name, n, out);
     a = xs_att_pick(c, x->scope, &sure);
     if (x->started) {
-        if (!a || !sure || !a->have_plan || xs_same_op(&a->held.funding, &x->plan.funding)) return GZ_OK;
+        uint8_t why = x->reason;
+        int refused = 0;
+        if ((st = xs_waits(c, i, 0, name, n, out)) != GZ_OK) return st;
+        if (!sure) return GZ_OK;                                   /* nothing certain: it goes on as it is */
+        if (!a) {
+            /* None not Dead: it goes on. Live, its payouts not held here (L-2): only an exit of that funding stays. */
+            if (!live || xs_same_op(&x->plan.funding, &c->xs_live[lv].funding)) return GZ_OK;   /* RULE-NODE:EA_LIVE_UNHELD */
+        } else {
+            if (xs_same_op(&a->held.funding, &x->plan.funding)) return GZ_OK;
+            if (!a->have_plan && !xs_att_plan(c, x, a)) {          /* L-3: tried first; none: the exit begun stays */
+                if (c->xs_wait[i].no_plan) return GZ_OK;
+                c->xs_wait[i].no_plan = 1;
+                return xs_line(c, out, "exit-attempt-no-plan", x->scope, " started=", 1);   /* RULE-NODE:EA_NO_PLAN_SAID */
+            }
+        }
+        c->xs_wait[i].no_plan = 0;
         if (!gz_xe_set_aside(x, out, &st)) return st;                                   /* RULE-NODE:EA_CHANGED */
         if ((st = xs_line(c, out, "exit-attempt-changed", x->scope, NULL, 0)) != GZ_OK) return st;
-    } else if (!sure || (!a && !live)) {
+        if (!xs_plan_current(c, (int)i) && (st = xs_plan_scope(c, x->scope, out)) != GZ_OK) return st;
+        *wait = !xs_plan_current(c, (int)i);
+        /* L-4: an exit begun before E for a reason of its own (the person's, a gate failure) begins again with it;
+         * at E the engine starts by itself. */
+        if (!*wait && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&
+            (st = gz_xe_begin(x, NULL, why, 0, out, &refused)) != GZ_OK)                /* RULE-NODE:EA_REASON_KEPT */
+            return st;
+        return refused ? xs_line(c, out, "exit-attempt-begin-refused", x->scope, " why=", (uint64_t)refused) : GZ_OK;
+    }
+    if (!sure || (!a && !live)) {
         *wait = 1;                                                                      /* RULE-NODE:EA_NONE_YET */
-        return GZ_OK;
+        return xs_waits(c, i, sure ? 0 : 1, name, n, out);          /* none not Dead: nothing to wait for */
     }
     if (!xs_plan_current(c, (int)i) && (st = xs_plan_scope(c, x->scope, out)) != GZ_OK) return st;
     *wait = !xs_plan_current(c, (int)i);                                                /* RULE-NODE:EA_ITS_OWN_PLAN */
-    return GZ_OK;
+    return xs_waits(c, i, *wait ? 2 : 0, name, n, out);
 }
 
 /* The preview's id (local-api.md 16.3; reviews of P4, M2): the first 16
@@ -1997,9 +2068,17 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
         if (gz_xs_host_on(c)) return xs_host_chain(c, ev, out);   /* the host's engines (P5) */
         if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP && (st = xs_retry(c, out)) != GZ_OK) return st;
         if ((st = xs_att_told(c, &ev->u.chain, out)) != GZ_OK) return st;
+        if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED && (st = xs_att_orphans(c, out)) != GZ_OK) return st;
         for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
             int wait = 0;
-            if (!c->xs_used[i]) continue;
+            if (!c->xs_used[i]) {
+                /* its place given back: nothing waits there any more */
+                if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED && i < c->xs_cap &&
+                    (st = xs_waits(c, i, 0, NULL, 0, out)) != GZ_OK)
+                    return st;
+                c->xs_wait[i].no_plan = 0;
+                continue;
+            }
             if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED &&
                 (st = xs_att_at_end(c, i, ev->u.chain.height, out, &wait)) != GZ_OK)
                 return st;

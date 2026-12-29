@@ -226,6 +226,32 @@ static size_t ea_watch_set(size_t from, int a)
     return n;
 }
 
+/* The attention items exit_not_started the member's view holds now. */
+static int ea_items(void)
+{
+    int n = 0;
+    for (int k = 0; k < NV; k++) {
+        const wview_t *v = &VW[SCRATCH][k];
+        if (!v->used || v->stale || v->gone || v->kind != GZ_VIEW_ATTENTION || strncmp(v->id, "att_xn_", 7) != 0) continue;
+        CHECK(vf8(v, GZ_VAT_CODE) == GZ_ATT_EXIT_NOT_STARTED);
+        n++;
+    }
+    return n;
+}
+
+/* The exit begun by hand, for a reason of its own (the person's leave, a gate failure). */
+static void ea_leave(const ct_world_t *w, uint8_t why)
+{
+    gz_action_list_t al;
+    size_t mark = h_mark(&N[SCRATCH]);
+    int refused = 1;
+    gz_action_list_init(&al, N[SCRATCH].slots, GZ_NODE_LIST_ACTIONS, N[SCRATCH].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(gz_xe_begin(ea_x(w), NULL, why, 0, &al, &refused) == GZ_OK && !refused);
+    h_execute(&N[SCRATCH], &al);
+    post(SCRATCH, mark);
+    confirm(SCRATCH);
+}
+
 /* ---- single lines of it --------------------------------------------------------------------------------------------- */
 
 static void ea_cases(const ct_world_t *w)
@@ -317,6 +343,106 @@ static void ea_cases(const ct_world_t *w)
     CHECK(ea_watch_set(mark, 0) == 1 && ea_watch_set(mark, 2) == 0);   /* only the failed one; kills ea-deep-kept-asking */
     ea_restart();
     CHECK(ea_started(w) == 2);
+    op_replay_end();
+    /* rev451a L-1: the wait is said, a line when it begins and the item exit_not_started while it lasts */
+    ea_begin(3);
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E - 1);
+    ea_answered(EA_E - 1);
+    CHECK(!h_said(&N[SCRATCH], mark, "exit-waits-attempt") && ea_items() == 0);   /* not before E */
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    CHECK(h_said(&N[SCRATCH], mark, "exit-waits-attempt"));            /* kills ea-wait-no-line */
+    CHECK(ea_items() == 1);                                            /* kills ea-wait-silent */
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(!h_said(&N[SCRATCH], mark, "exit-waits-attempt") && ea_items() == 1);   /* once */
+    ea_leave(w, GZ_XE_WHY_USER);                                       /* the person leaves meanwhile */
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 2 && ea_items() == 0);                      /* an exit runs: withdrawn; kills ea-wait-kept */
+    op_replay_end();
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    CHECK(ea_items() == 1);
+    ea_word(0, EA_B);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 0 && ea_items() == 0);                      /* and when the funded one's starts */
+    op_replay_end();
+    /* rev451a L-2: Live for a funding whose payouts are not held here, an exit already begun on another attempt: set
+     * aside, none starts (the table's first line) */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_word(1, EA_B);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 1);
+    op_att(SCRATCH, EA_TAG[0])->used = 0;
+    ea_report(w, GZ_FUND_R_LIVE, 0);
+    ea_tip(EA_E + 2);
+    ea_answered(EA_E + 2);
+    CHECK(ea_started(w) == -1);                                        /* kills ea-live-unheld */
+    CHECK((x = ea_x(w)) == NULL || !x->have_plan);
+    ea_tip(EA_E + 3);
+    ea_answered(EA_E + 3);
+    CHECK(ea_started(w) == -1 && ea_items() == 1);                     /* and the person is told */
+    op_replay_end();
+    /* rev451a L-3: the certain attempt has no plan and none can be made: said once, and the exit begun stays */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_word(1, EA_B);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 1);
+    op_att(SCRATCH, EA_TAG[0])->have_plan = 0;
+    ea_word(1, 0);
+    ea_word(0, EA_B);
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E + 2);
+    ea_answered(EA_E + 2);
+    CHECK(ea_started(w) == 1 && h_said(&N[SCRATCH], mark, "exit-attempt-no-plan"));   /* kills ea-no-plan-silent */
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E + 3);
+    ea_answered(EA_E + 3);
+    CHECK(ea_started(w) == 1 && !h_said(&N[SCRATCH], mark, "exit-attempt-no-plan"));  /* kills ea-no-plan-repeated */
+    op_replay_end();
+    /* rev451a L-4: an exit begun before E for a reason of its own and changed to another attempt begins again at
+     * once, with that reason */
+    ea_begin(3);
+    ea_tip(EA_E - 6);
+    ea_answered(EA_E - 6);
+    ea_leave(w, GZ_XE_WHY_GATE_FAILED);
+    CHECK(ea_started(w) == 2);
+    ea_answered(EA_E - 6);
+    CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3);                   /* an exit runs: watched, also before E */
+    ea_word(0, EA_B);
+    ea_tip(EA_E - 5);
+    ea_answered(EA_E - 5);
+    CHECK(ea_started(w) == 0);                                         /* kills ea-reason-lost */
+    CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_GATE_FAILED);
+    ea_restart();
+    CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_GATE_FAILED);
+    op_replay_end();
+    /* rev451a L-5: the exit's place given back before the tip that would have dropped its attempts' watches */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3 && ea_items() == 1);
+    {
+        gz_node_t *c = N[SCRATCH].n;
+        size_t i = (size_t)((const uint8_t *)ea_x(w) - (const uint8_t *)c->xs_mem) / c->xs_stride;
+        memcpy(c->xs_ended[c->xs_ended_next++ % GZ_NODE_EXIT_PLANS], w->scope, 32);   /* as xs_retire_ended does */
+        c->xs_used[i] = 0;
+        ea_tip(EA_E + 1);
+        ea_answered(EA_E + 1);
+        CHECK(gz_xs_attempt_watches(c) == 0 && ea_exit_watches() == 0);   /* kills ea-orphan-watch */
+        CHECK(ea_items() == 0);
+        CHECK(gz_node_error_status(c) == GZ_OK);
+    }
     op_replay_end();
     /* the one funded has no plan of its own: none starts, and never another's */
     ea_begin(3);

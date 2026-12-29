@@ -1222,6 +1222,7 @@ struct gz_node {
     size_t xs_pend_rr;                 /* the next hand-off to try again (one a tip) */
     struct { int used, done; uint64_t said; uint8_t scope[32]; } xs_gf[GZ_NODE_EXIT_PLANS];   /* CN-18: leave alone at the next tip */
     char xs_last_id[GZ_NODE_EXIT_PLANS][24];    /* the id its object was last emitted under */
+    struct { uint8_t why, no_plan, id[8]; } xs_wait[GZ_NODE_EXIT_PLANS];   /* a due exit that has not started, said (6.5): why 1 not certain, 2 no plan; its item's id */
     struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_EXIT_PLANS];  /* why a factory has no exit */
     unsigned xs_mark_next;
     gz_xe_plan_t xs_plan;              /* a plan being made at Live */
@@ -1481,6 +1482,11 @@ int gz_chp_closing(const gz_node_t *c, const uint8_t scope[32]);
 /* CN-18: the gate_failed attention item (at_risk, local-api.md 11.4), "att_gf_" and 16 hex digits of the channel id,
  * naming the factory by its view id (its lobby's local id) when one is kept; never the fingerprint. */
 gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
+                                         gz_action_list_t *out);
+/* A member's exit that is due and has not started (docs/notes/d2-open.md 6.5): the item exit_not_started (at_risk,
+ * local-api.md 11.4), "att_xn_" and 16 hex digits of `id` (a funding txid of the lobby's; never the fingerprint),
+ * naming the factory by its view id when one is kept. `gone`: withdrawn. */
+gz_status_t gz_view_attention_exit_waits(gz_node_t *c, const uint8_t scope[32], const uint8_t id8[8], int gone,
                                          gz_action_list_t *out);
 /* The member's plan made at its ack, in the ack's batch (exit.md 3.3, 6.6:
  * journaled and in the bundle before round_ack; rev207b M-1); one it cannot

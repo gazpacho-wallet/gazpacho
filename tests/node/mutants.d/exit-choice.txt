@@ -30,3 +30,12 @@ ea-deep-latched	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_WATCH_
 ea-deep-not-asked	core/node/exitslot.c	        again = want && a->watched && a->again == 1; 	        again = 0; 
 ea-deep-asked-always	core/node/exitslot.c	        again = want && a->watched && a->again == 1; 	        again = want && a->watched && a->again; 
 ea-deep-kept-asking	core/node/exitslot.c	        a->again = a->conf == UINT32_MAX;\n	        a->again = 1;\n
+# The Low findings of review A of #451 (L-1 to L-5).
+ea-wait-no-line	core/node/exitslot.c	    c->xs_wait[i].why = (uint8_t)why;\n    if (why && 	    c->xs_wait[i].why = (uint8_t)why;\n    if (0 && 
+ea-wait-silent	core/node/exitslot.c	    return gz_view_attention_exit_waits(c, xs_at(c, i)->scope, c->xs_wait[i].id, !why, out); 	    return GZ_OK; 
+ea-wait-kept	core/node/exitslot.c	        if ((st = xs_waits(c, i, 0, name, n, out)) != GZ_OK) return st;\n        if (!sure) return GZ_OK; 	        if (!sure) return GZ_OK; 
+ea-live-unheld	core/node/exitslot.c	            if (!live || xs_same_op(&x->plan.funding, &c->xs_live[lv].funding)) return GZ_OK; 	            return GZ_OK; 
+ea-no-plan-silent	core/node/exitslot.c	                return xs_line(c, out, "exit-attempt-no-plan", x->scope, " started=", 1); 	                return GZ_OK; 
+ea-no-plan-repeated	core/node/exitslot.c	                if (c->xs_wait[i].no_plan) return GZ_OK;	                if (0) return GZ_OK;
+ea-reason-lost	core/node/exitslot.c	        if (!*wait && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&	        if (0 && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&
+ea-orphan-watch	core/node/exitslot.c	        if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED && (st = xs_att_orphans(c, out)) != GZ_OK) return st;\n	
