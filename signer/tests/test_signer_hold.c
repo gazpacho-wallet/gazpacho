@@ -1274,12 +1274,14 @@ static void claim_delay_from_terms(void)
         uint16_t term;        /* term 44, 0 absent */
         uint32_t signs;       /* the D the member signs, 0: no hold */
     } C[] = {
-        {144, 144}, {288, 288}, {36, 36},   /* 36 is under signet's floor: a held factory is not judged by it again */
-        {65535, 65535},
+        {144, 144}, {288, 288}, {1008, 1008},   /* the lowest floor and the highest ceiling a release shipped on signet */
         {0, 144},                           /* saved before the term: 144 for ever. Kills cdelay-sg-hold-old */
         {1, 0}, {35, 0},                    /* 1 marks a state before CE-1; 35 no build signs. Kills cdelay-sg-hold-range */
+        /* rev447a L-1: the hold keeps D by itself, whatever a program says of the round it signed */
+        {36, 0}, {143, 0},                  /* under signet's lowest floor. Kills cdelay-sg-hold-floor */
+        {1009, 0}, {65535, 0},              /* over the highest ceiling. Kills cdelay-sg-hold-cap */
     };
-    static const uint32_t OTHER[] = {0, 1, 35, 36, 143, 144, 145, 287, 288, 65535};
+    static const uint32_t OTHER[] = {0, 1, 35, 36, 143, 144, 145, 287, 288, 1008, 65535};
     for (uint32_t i = 0; i < sizeof C / sizeof C[0]; i++) {
         party_t h0, m0;
         terms_t T;

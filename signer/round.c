@@ -156,6 +156,10 @@ static gz_sg_err_t purpose_check(uint8_t purpose)
     switch (purpose) {
     case GZ_SIGN_PURPOSE_CREATION: return GZ_SG_OK;   /* P-1a, below */
     case GZ_SIGN_PURPOSE_CLOSE: return GZ_SG_E_KIND;  /* P-1b is piece A1b's: refused on both roles until then (SP-10h) */
+    /* rev447a L-3, for A1b: round_open asks RULE-SG:CLAIM_DELAY_ROUND (the network's floor and the ceiling of D) of
+     * every purpose, which is right only while creation is the one admitted. A closing round must NOT be asked it: a
+     * factory saved before the term, or signed under a floor raised since, would be refused its own close, against
+     * D-cdelay-6. Whoever admits GZ_SIGN_PURPOSE_CLOSE here makes that check creation's alone, with its test. */
     default: return GZ_SG_E_ROUND;                    /* 2, 3, 5 and every other: no check yet (SP-19) */
     }
 }

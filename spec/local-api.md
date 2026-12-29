@@ -2787,7 +2787,7 @@ Answer:
 | `on_shortfall_not_in_slice` | Slice 1 accepts `cancel` only |
 | `reserved_term_set` | A `reserved` field is not `null` |
 
-`warnings`: what the host should know before opening; a warning never makes `can_open` false. Two codes. `host_rate_too_low`: the draft's exit fee rate is under the join rule's minimum (`terms.md` 9), so no member's app would join, with both rates. And `claim_delay_out_of_bounds` (2026-12-29), on `/claim_delay_blocks`: the claim delay is outside its bounds (`terms.md` 9), with `bound_blocks` and `offered_blocks`; the same consequence. `[]` when there is none, and when no terms could be made.
+`warnings`: what the host should know before opening; a warning never makes `can_open` false. Two codes. `host_rate_too_low`: the draft's exit fee rate is under the join rule's minimum (`terms.md` 9), so no member's app would join, with both rates. And `claim_delay_out_of_bounds` (2026-12-29), on `/claim_delay_blocks`: the claim delay is outside its bounds (`terms.md` 9), with `bound_blocks` and `offered_blocks`; the same consequence. So a milestone build can answer `can_open: true` beside it, and open a lobby no member's app joins: that is what the hostile tests need, and no release build reaches it, since it refuses the field. `[]` when there is none, and when no terms could be made.
 
 `claim_delay_blocks` in the draft and in the `outer` object is the claim delay D (`terms.md` term 44; D-cdelay-9). In the `outer` object it is `null` when the terms have none (every lobby of this release). In the draft it is optional and exists only in a milestone build; a release build refuses a draft that has it (`bad_terms`).
 
