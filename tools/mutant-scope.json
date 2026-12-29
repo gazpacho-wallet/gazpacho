@@ -80,6 +80,7 @@
     "test_channel_penalty",
     "test_channel_pfile",
     "test_channel_reconnect",
+    "test_channel_refusals",
     "test_feecap",
     "test_node",
     "test_node_close",
