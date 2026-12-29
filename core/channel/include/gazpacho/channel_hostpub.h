@@ -28,7 +28,8 @@ extern "C" {
 #endif
 
 #define GZ_CHHP_MAX_TX 4096u
-#define GZ_CHHP_MAX_THEIRS 3u
+/* the latest, the one before it, the first version taken back and every later one the engine keeps */
+#define GZ_CHHP_MAX_THEIRS (3u + GZ_CHE_MAX_HELD_MORE)
 
 typedef enum {
     GZ_CHHP_OK = 0,

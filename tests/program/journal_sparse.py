@@ -78,7 +78,11 @@ check = Checks()
 FUND = 300000
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
 
-CHE_SIZE, PAY_SIZE = 18200, 129272          # gazpacho/layout_tags.h GZ_LAYOUT_CHE_SIZE, GZ_LAYOUT_PAY_SIZE
+CHE_SIZE, PAY_SIZE = 18400, 129272          # gazpacho/layout_tags.h GZ_LAYOUT_CHE_SIZE, GZ_LAYOUT_PAY_SIZE
+# The channel struct of the base layout and of CE-1's: both end before the taken-back versions kept since (rev443g
+# M-1). A whole record is the base layout's, at this length; this build reads either as the head of its own struct.
+CHE_OLD_SIZE = 18200
+CHE_BEFORE_HELD = 0xa5f3e7d937c62588        # CE-1's layout (core/node/chanpart.c CHE_TAG_BEFORE_HELD)
 CHAN_TYPES = set(range(0x00050006, 0x00050016, 2))   # commit0 .. channel_status (chanpart.c rec_type)
 PAY_TYPES = {0x00060002, 0x00060004, 0x00060006, 0x00060008, 0x0006000a, 0x0006000c, 0x00060010,
              0x00060014, 0x00060016, 0x00060018, 0x0006001a, 0x0006001c}
@@ -194,7 +198,8 @@ def newest(journal, upto):
         for t, b in e[3]:
             if t in CHAN_TYPES:
                 f = tlv(b)
-                ch[f[2].hex()[:16]] = snapshot(t, f)[1]
+                # a record of an older layout is restored as the head of this build's struct, the rest zero
+                ch[f[2].hex()[:16]] = snapshot(t, f)[1].ljust(CHE_SIZE, b"\0")
             elif t in PAY_TYPES:
                 pay = snapshot(t, tlv(b))[1]
     return ch, pay
@@ -370,7 +375,7 @@ def run(exe, work, logs, procs):
     # 1. the forms written
     stop_all()
     j = {f: dump(f) for f in ("payer", "host", "payee")}
-    for f, (w, s, sz) in (("payer", (6, 16, CHE_SIZE)), ("host", (6, 16, CHE_SIZE))):
+    for f, (w, s, sz) in (("payer", (6, 16, CHE_OLD_SIZE)), ("host", (6, 16, CHE_OLD_SIZE))):
         recs = [(t, tlv(b)) for e in j[f] if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES | PAY_TYPES]
         check(len(recs) > 4 and all((6 in x if t in CHAN_TYPES else 4 in x) and 16 not in x and
                                     not (t in PAY_TYPES and 6 in x) for t, x in recs),
@@ -379,7 +384,7 @@ def run(exe, work, logs, procs):
         # Kills js-whole-writes-secret.
         check(len(s3) >= 2 and all(22 not in x for x in s3),
               "1: %s: every whole S3 (%d) is as before W2-0, without field 22 (review B of #315, M4)" % (f, len(s3)))
-        check(all(len(x[6]) == CHE_SIZE for t, x in recs if t in CHAN_TYPES) and
+        check(all(len(x[6]) == CHE_OLD_SIZE for t, x in recs if t in CHAN_TYPES) and
               all(len(x[4]) == PAY_SIZE for t, x in recs if t in PAY_TYPES), "1: %s: whole fields of the structs' sizes" % f)
     recs = [(t, tlv(b)) for e in j["payee"] if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES | PAY_TYPES]
     check(len(recs) > 2 and all(sparse(x[16 if t in CHAN_TYPES else 6])[1] ==
@@ -419,7 +424,7 @@ def run(exe, work, logs, procs):
     # Kills js-whole-wrong-length-corrupt (smaller and larger), js-whole-tag-ignored (tag) and
     # cd-old-layout-any-build (tag: the decoder of the layout before CE-1 is this build's alone).
     m = mismatch("payer", ["--test-layout-skew", "smaller"], "smaller")
-    check(m and int(m.group(3)) in (CHE_SIZE, PAY_SIZE) and int(m.group(5)) == int(m.group(3)) - 8,
+    check(m and int(m.group(3)) in (CHE_OLD_SIZE, PAY_SIZE) and int(m.group(5)) == int(m.group(3)) - 8,
           "T1.6 payer smaller: a whole record of the size 8 above this build's (%s)" % (m.groups() if m else None,))
     m = mismatch("payer", ["--test-layout-skew", "larger"], "larger")
     check(m and int(m.group(5)) == int(m.group(3)) + 8, "T1.6 payer larger: a whole record 8 below this build's")
@@ -456,7 +461,8 @@ def run(exe, work, logs, procs):
 
     # The restores kill js-old-s3-refused (the whole S3s of step 1) and js-pay-tag-of-channel (every later start
     # stops); the payments kill js-encode-last-run-dropped (the writer's self-check stops the node). The whole
-    # journals are of the base layout, CE-1's old one: kills cd-old-layout-none and cd-old-whole-refused.
+    # journals are of the base layout, CE-1's old one: kills cd-old-layout-none and cd-old-whole-refused; they
+    # are 200 bytes shorter than this build's struct: kills cd-whole-size.
     # A whole record is of the base layout, written before CE-1: each state restored legacy (1), never the
     # padding (the test writer's 0xa5a5 = 42405) nor a D (rev354d-a H1, M1).
     hj = dump("host")
@@ -585,7 +591,7 @@ def run(exe, work, logs, procs):
     oj = dump("old")
     recs = [tlv(b) for e in oj if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES]
     tags = {sparse(f[16])[:2] for f in recs if 16 in f}
-    check(len(recs) >= 1 and all(16 in f and 6 not in f for f in recs) and tags == {(CHE_BEFORE_CE1, CHE_SIZE)},
+    check(len(recs) >= 1 and all(16 in f and 6 not in f for f in recs) and tags == {(CHE_BEFORE_CE1, CHE_OLD_SIZE)},
           "9: every channel record of the old build is sparse, of the layout before CE-1 (%d, %s)"
           % (len(recs), sorted("%016x/%d" % x for x in tags)))
     # The decoder is this build's alone (rev354d-a M2): a build whose channel tag alone differs (payments as this
@@ -604,6 +610,42 @@ def run(exe, work, logs, procs):
           "9: this build opens it: no version mismatch, not corrupt")
     got = (status(pn, co).get("member_balance"), status(state["hc"], co).get("member_balance"))
     check(got == want, "9: the same balance on both ends after the reopen (%s, was %s)" % (got, want))
+
+    # 10. The decoder of CE-1's layout, before the later versions of a taken-back member commitment were kept
+    # (rev443g M-1; spec/journal.md 9.5): LAYOUT-DECODER-TEST 0xa5f3e7d937c62588. A new member journals as that
+    # build did (--test-layout-skew held: sparse channel snapshots of CE-1's tag, 18,200 bytes); this build then
+    # opens that journal, restores each channel as its newest record with no later version kept, each state with
+    # the D it was saved under (never legacy: that layout had D), and holds the same balance on both ends.
+    check(this_tag != CHE_BEFORE_HELD, "10: this build's channel layout is not CE-1's (%016x)" % this_tag)
+    pn.stop()
+    ph = member_proc("held", "held", ["--test-layout-skew", "held"])
+    ch = open_channel(ph, "held", bytes([0x41]) * 32, 10, FUND, h=state["hc"])
+    if not ch:
+        return
+    want = (status(ph, ch).get("member_balance"), status(state["hc"], ch).get("member_balance"))
+    check(want == (str(FUND), str(FUND)), "10: the channel of the build before the versions were kept, both ends (%s)" % (want,))
+    ph.stop()
+    hj = dump("held")
+    recs = [tlv(b) for e in hj if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES]
+    tags = {sparse(f[16])[:2] for f in recs if 16 in f}
+    check(len(recs) >= 1 and all(16 in f and 6 not in f for f in recs) and tags == {(CHE_BEFORE_HELD, CHE_OLD_SIZE)},
+          "10: every channel record of that build is sparse, of CE-1's layout and length (%d, %s)"
+          % (len(recs), sorted("%016x/%d" % x for x in tags)))
+    # the decoder is this build's alone
+    m = mismatch("held", ["--test-layout-skew", "chantag"], "chantag")
+    check(m is not None and int(m.group(1), 16) in CHAN_TYPES and int(m.group(2), 16) == CHE_BEFORE_HELD and
+          int(m.group(4), 16) == this_tag ^ 1,
+          "10: a build of another channel tag refuses the channel record of CE-1's layout (%s)"
+          % (m.groups() if m else None,))
+    pn = member_proc("held-this-build", "held")
+    restored(pn, hj, "this build over the journal of the build before the versions were kept")
+    check(pn.find(r"start-version-mismatch|start-storage-corrupt")[0] is None,
+          "10: this build opens it: no version mismatch, not corrupt")
+    m = pn.find(r"node-log chan-resumed channel=\S+ .*restored=[0-9a-f]{16} high=\S+ d=(\S+) form=")[1]
+    check(m is not None and LEGACY_D.split(",")[0] not in m.group(1).split(","),
+          "10: its states keep the D they were saved under, none legacy (%s)" % (m.group(1) if m else None,))
+    got = (status(pn, ch).get("member_balance"), status(state["hc"], ch).get("member_balance"))
+    check(got == want, "10: the same balance on both ends after the reopen (%s, was %s)" % (got, want))
 
 
 def forged(exe, work, logs, procs, member_args):

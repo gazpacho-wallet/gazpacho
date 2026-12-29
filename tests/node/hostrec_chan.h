@@ -39,15 +39,55 @@ static void ct_rec_sign(chp_chan_t *k, uint8_t script[34])
     CHECK(lt_sign(&signer, 1, msg, k->e.p.own_sig));
 }
 
+/* One more version of the member's commitment, the member's balance moved by `by`: its txid and the host's part. */
+static void ct_rec_version(const chp_chan_t *k, uint64_t by, gz_ch_state_t *st, gz_che_ver_t *v)
+{
+    static gz_ch_commit_t cm;
+    uint32_t i;
+    *st = k->e.p.other_state;
+    st->member_balance += by;
+    CHECK(gz_ch_build_commitment(k->e.cfg.ctx, st, GZ_CH_SIDE_MEMBER, &cm) == GZ_CH_OK);
+    for (i = 0; i < cm.tx.n_out && cm.kind[i] != GZ_CH_OUT_TO_REMOTE; i++) { }
+    CHECK(i < cm.tx.n_out);
+    memset(v, 0, sizeof *v);
+    memcpy(v->txid, cm.txid, 32);
+    v->vout = i;
+    v->value = i < cm.tx.n_out ? cm.tx.out[i].value : 0;
+    v->n_payments = cm.n_untrimmed;
+}
+
+/* Where the recovery is told of the commitment `txid`: its place among the member's, or -1. */
+static int ct_rec_told(const gz_xhr_chan_t *d, const uint8_t txid[32])
+{
+    for (uint32_t i = 0; i < d->n_theirs && i < GZ_XHR_MAX_THEIRS; i++)
+        if (!memcmp(d->theirs[i].txid, txid, 32)) return (int)i;
+    return -1;
+}
+
+/* The scratch node again from its own journal, as another build wrote its last record (`skew`) or as this one. */
+static gz_node_t *ct_rec_restart(void)
+{
+    N[SCRATCH].incarnation++;
+    h_new_node(&N[SCRATCH]);
+    N[SCRATCH].n->cfg.tree_crypto = N[0].n->cfg.tree_crypto;
+    LG_AT[SCRATCH] = 0;
+    CHECK(w_start(SCRATCH) == GZ_OK);                                                     /* kills rec-ver-layout-unread, rec-ver-layout-size */
+    return N[SCRATCH].n;
+}
+
 static void ct_rec_host(const ct_world_t *w)
 {
     static gz_xhr_chan_t d;
     static gz_chhp_t hp;
     static gz_chhp_scratch_t hw;
     static uint8_t tx[GZ_CHHP_MAX_TX];
+    static gz_ch_state_t vs;
+    static gz_che_persist_t was;
+    gz_che_ver_t first, mid;
     chp_chan_t *k = NULL;
     uint8_t key[33], scope[32], script[34];
     size_t b0;
+    int at;
     CHECK(ct_replay(0, N[0].n_batches, &k) == GZ_OK && k != NULL);
     if (!k) { ct_replay_end(); return; }
     gz_node_t *c = N[SCRATCH].n;
@@ -72,6 +112,25 @@ static void ct_rec_host(const ct_world_t *w)
     /* a buffer too short is no commitment */
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, 10) == 1 && !d.present && !d.may_publish);          /* kills rec-cap-tx */
 
+    /* rev443g M-1: a number of the member's commitment taken back twice (#442: two payments refused in one signed
+     * batch, the refusals apart). The member holds the host's signature for the first version, the middle one and
+     * the latest, and may publish any: the recovery is told of each with the host's own output on it, so the
+     * middle one on chain reads member_commitment with its value, never unknown_spend. The stand-in signer signs
+     * nothing, so the versions are put in the saved state by hand, as the engine keeps them (channel_hostpub). */
+    ct_rec_version(k, 1000, &vs, &first);
+    k->e.p.held_n = k->e.p.other_n;
+    k->e.p.held_state = vs;
+    memcpy(k->e.p.held_txid, first.txid, 32);
+    ct_rec_version(k, 2000, &vs, &mid);
+    k->e.p.held_more[0] = mid;
+    k->e.p.n_held_more = 1;
+    CHECK(mid.value > 0 && mid.value != first.value && memcmp(mid.txid, first.txid, 32) != 0);
+    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    CHECK(ct_rec_told(&d, k->e.p.other_txid) == 0 && ct_rec_told(&d, first.txid) > 0);
+    at = ct_rec_told(&d, mid.txid);
+    CHECK(at > 0 && !d.theirs[at].revoked && d.theirs[at].value == mid.value && d.theirs[at].vout == mid.vout);
+    CHECK(d.n_theirs <= GZ_XHR_MAX_THEIRS);
+
     /* another member's key, another factory: not this channel, neither read nor stopped */
     b0 = N[SCRATCH].n_batches;
     key[5] ^= 1;
@@ -91,13 +150,42 @@ static void ct_rec_host(const ct_world_t *w)
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.stopped);                      /* kills rec-stop-unsaid */
     CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
     CHECK(N[SCRATCH].n_batches == b0 + 1);                                                                   /* kills rec-stop-again */
-    N[SCRATCH].incarnation++;
-    h_new_node(&N[SCRATCH]);
-    N[SCRATCH].n->cfg.tree_crypto = N[0].n->cfg.tree_crypto;
-    LG_AT[SCRATCH] = 0;
-    CHECK(w_start(SCRATCH) == GZ_OK);
-    c = N[SCRATCH].n;
-    CHECK(c->chp->ch[ch].used && c->chp->ch[ch].e.p.stopped);
+    c = ct_rec_restart();
+    k = &c->chp->ch[ch];
+    CHECK(k->used && k->e.p.stopped);
+    /* and the middle version with it, across the restart: before the member revokes that number, and after, when
+     * it is an old state (old_commitment) */
+    CHECK(k->e.p.n_held_more == 1 && !memcmp(&k->e.p.held_more[0], &mid, sizeof mid));
+    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    at = ct_rec_told(&d, mid.txid);
+    CHECK(at > 0 && !d.theirs[at].revoked && d.theirs[at].value == mid.value);
+    k->e.p.other_revoked = k->e.p.held_n;
+    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1);
+    at = ct_rec_told(&d, mid.txid);
+    CHECK(at > 0 && d.theirs[at].revoked && d.theirs[at].value == mid.value);
+    k->e.p.other_revoked = GZ_CHE_NONE;
+
+    /* An older journal still loads (spec/journal.md 9.5): the channel's newest record as the build before the
+     * versions were kept wrote it (CE-1's layout, 200 bytes shorter). It is read as the head of this build's
+     * state, and no later version is kept: that build had nowhere to keep one, so the middle one is not told
+     * (as before this build), and the first and the latest are. */
+    was = k->e.p;
+    k->e.p.stopped = 0;
+    c->cfg.test_layout_skew = GZ_TEST_SKEW_HELD;
+    b0 = N[SCRATCH].n_batches;
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
+    CHECK(N[SCRATCH].n_batches == b0 + 1);
+    c = ct_rec_restart();
+    k = &c->chp->ch[ch];
+    CHECK(c->cfg.test_layout_skew == 0 && k->used && k->e.p.stopped);
+    CHECK(k->e.p.n_held_more == 0);                                                          /* kills rec-ver-tail-kept */
+    for (size_t i = 0; i < sizeof k->e.p.held_more; i++) CHECK(((const uint8_t *)k->e.p.held_more)[i] == 0);
+    CHECK(k->e.p.held_n == was.held_n && !memcmp(k->e.p.held_txid, was.held_txid, 32) &&
+          !memcmp(&k->e.p.own_state, &was.own_state, sizeof was.own_state) && k->e.p.own_n == was.own_n &&
+          !memcmp(&k->e.p.other_state, &was.other_state, sizeof was.other_state) &&
+          !memcmp(&k->e.p.held_state, &was.held_state, sizeof was.held_state));
+    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    CHECK(ct_rec_told(&d, mid.txid) < 0 && ct_rec_told(&d, first.txid) > 0 && ct_rec_told(&d, k->e.p.other_txid) == 0);
     ct_replay_end();
 }
 

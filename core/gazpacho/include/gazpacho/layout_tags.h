@@ -17,11 +17,11 @@
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/payment.h"
 
-/* gz_che_persist_t: 18200 bytes, 177 leaves */
-#define GZ_LAYOUT_CHE UINT64_C(0xa5f3e7d937c62588)
+/* gz_che_persist_t: 18400 bytes, 182 leaves */
+#define GZ_LAYOUT_CHE UINT64_C(0x543eaba52f7f9b7d)
 #define GZ_LAYOUT_CHE_BASE UINT64_C(0x54b92bdf05501937)
-#define GZ_LAYOUT_CHE_SIZE 18200u
-_Static_assert(sizeof(gz_che_persist_t) == 18200, "gz_che_persist_t: the layout the tag names");
+#define GZ_LAYOUT_CHE_SIZE 18400u
+_Static_assert(sizeof(gz_che_persist_t) == 18400, "gz_che_persist_t: the layout the tag names");
 _Static_assert(offsetof(gz_che_persist_t, magic) == 0 && sizeof(((gz_che_persist_t *)0)->magic) == 4, "magic");
 _Static_assert(offsetof(gz_che_persist_t, role) == 4 && sizeof(((gz_che_persist_t *)0)->role) == 1, "role");
 _Static_assert(offsetof(gz_che_persist_t, failed) == 5 && sizeof(((gz_che_persist_t *)0)->failed) == 1, "failed");
@@ -213,6 +213,13 @@ _Static_assert(offsetof(gz_che_persist_t, held_state.htlcs[0].offered_by_host) =
 _Static_assert(offsetof(gz_che_persist_t, held_state.commit_feerate) == 18152 && sizeof(((gz_che_persist_t *)0)->held_state.commit_feerate) == 8, "held_state.commit_feerate");
 _Static_assert(offsetof(gz_che_persist_t, held_state.penalty_rate) == 18160 && sizeof(((gz_che_persist_t *)0)->held_state.penalty_rate) == 8, "held_state.penalty_rate");
 _Static_assert(offsetof(gz_che_persist_t, held_txid) == 18168 && sizeof(((gz_che_persist_t *)0)->held_txid) == 32, "held_txid");
+_Static_assert(offsetof(gz_che_persist_t, n_held_more) == 18200 && sizeof(((gz_che_persist_t *)0)->n_held_more) == 4, "n_held_more");
+_Static_assert(offsetof(gz_che_persist_t, held_more) == 18208 && sizeof(((gz_che_persist_t *)0)->held_more) == 192, "held_more");
+_Static_assert(sizeof(((gz_che_persist_t *)0)->held_more[0]) == 48, "held_more's stride");
+_Static_assert(offsetof(gz_che_persist_t, held_more[0].value) == 18208 && sizeof(((gz_che_persist_t *)0)->held_more[0].value) == 8, "held_more[0].value");
+_Static_assert(offsetof(gz_che_persist_t, held_more[0].vout) == 18216 && sizeof(((gz_che_persist_t *)0)->held_more[0].vout) == 4, "held_more[0].vout");
+_Static_assert(offsetof(gz_che_persist_t, held_more[0].n_payments) == 18220 && sizeof(((gz_che_persist_t *)0)->held_more[0].n_payments) == 4, "held_more[0].n_payments");
+_Static_assert(offsetof(gz_che_persist_t, held_more[0].txid) == 18224 && sizeof(((gz_che_persist_t *)0)->held_more[0].txid) == 32, "held_more[0].txid");
 
 /* gz_pay_persist_t: 129272 bytes, 157 leaves */
 #define GZ_LAYOUT_PAY UINT64_C(0x10aaf9c2a3280118)

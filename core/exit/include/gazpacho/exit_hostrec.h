@@ -38,7 +38,9 @@
 #define GZ_XHR_FINAL_DEPTH 144u      /* D-hostrec-6: settled, and no longer sent, at this depth */
 #define GZ_XHR_NOTICE_EARLY 1008u    /* D-hostrec-3: the notice goes this many blocks before H6's date */
 #define GZ_XHR_MAX_COMMIT 4096u      /* a signed host commitment: at most 30 payments on it */
-#define GZ_XHR_MAX_THEIRS 3u         /* the member's commitments the host may see: latest, previous, held */
+/* the member's commitments the host may see: latest, previous, and every version of the one it took back
+ * (channel_hostpub.h's GZ_CHHP_MAX_THEIRS; the node asserts they are equal) */
+#define GZ_XHR_MAX_THEIRS 7u
 
 /* ---- the plan: the held solo tree, signed ------------------------------- */
 

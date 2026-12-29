@@ -41,3 +41,8 @@ ch-host-stop-member	core/channel/chan_engine.c	    if (!e || me(e) != GZ_CH_SIDE
 ch-host-stop-not-stopped	core/channel/chan_engine.c	    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */	    e->p.stopped = 0;                                                            /* RULE-CH:HOST_STOP_STOPS */
 ch-host-stop-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */\n    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */	    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */
 rec-unswept-untold	core/node/recslot.c	    return st == GZ_OK ? say_unswept(c, f, sat, out) : st;	    return st;
+# An older journal still loads once the saved channel state keeps the taken-back versions (rev443g M-1): the decoder
+# of CE-1's layout (core/node/chanpart.c old_layout, layout_size, get_snap). Killed by node_lobby terms (hostrec_chan.h).
+rec-ver-layout-unread	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && (found == CHE_TAG_BEFORE_CE1 || found == CHE_TAG_BEFORE_HELD);	    return want == GZ_LAYOUT_CHE && (found == CHE_TAG_BEFORE_CE1);
+rec-ver-layout-size	core/node/chanpart.c	    return found != want && old_layout(want, found) ? n - (sizeof(gz_che_persist_t) - CHE_SIZE_BEFORE_HELD) : n;	    return (void)found, (void)want, n;
+rec-ver-tail-kept	core/node/chanpart.c	    if (n < size) memset((uint8_t *)out + n, 0, size - n);   /* and no later version kept */	    (void)0;

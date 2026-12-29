@@ -67,6 +67,11 @@ extern "C" {
 #define GZ_CHE_MAX_UPD 64u                  /* updates in the log at once */
 #define GZ_CHE_MAX_ID 0xFFFFFFFFFFFFull      /* the highest payment id a host may offer (12.1): never wraps */
 #define GZ_CHE_MAX_EACH_WAY 4u              /* payments each way (7.5; the ladder profile, 10.3a) */
+/* The later versions of one member commitment the host took back that it keeps beside the first (7.4;
+ * HOST-RECOVERY.md R7, D-449-2): one for each payment refused in it, so the first and three more when every
+ * payment of a full batch is refused one at a time, and one in hand for a version overtaken at a reconnection.
+ * One more fails the channel: the bound is a rule. */
+#define GZ_CHE_MAX_HELD_MORE GZ_CHE_MAX_EACH_WAY
 #define GZ_CHE_PSIG_LEN 98u                 /* partial_signature_with_nonce */
 
 typedef enum {
@@ -242,6 +247,19 @@ typedef struct {
     uint8_t secret[32];              /* the host's own (journaled, CH-OP-3); zero otherwise */
 } gz_che_pt_t;
 
+/* A later version of the member commitment held_n that the host took back, as the host's recovery must know
+ * it (HOST-RECOVERY.md R7, R8): its txid, and the host's own output on it. Not its whole state (D-449-1): every
+ * node process holds 17 copies of the saved state, and node_sizing's bound for a 127-member factory leaves 221
+ * bytes for each. It is worked out from the state the host signed, when that state rebuilds to the txid it
+ * signed, before the version is taken back (take_back). */
+#define GZ_CHE_VER_NO_OUTPUT UINT32_MAX
+typedef struct {
+    uint64_t value;                  /* the host's to_remote on it, sat */
+    uint32_t vout;                   /* its place, or GZ_CHE_VER_NO_OUTPUT: the host has no output on it */
+    uint32_t n_payments;             /* payment outputs on it */
+    uint8_t txid[32];
+} gz_che_ver_t;
+
 typedef struct {
     uint32_t magic;
     uint8_t role;                    /* gz_ch_side_t */
@@ -290,12 +308,19 @@ typedef struct {
      * back after a refusal, still valid for the member until it revokes
      * held_n. It may take back more versions of that one number (one for
      * each payment refused, one for each update of the member's at a
-     * reconnection): the state and txid are the first one's; the
-     * refused payments of every version stay in the log (held_var) until
-     * held_n is revoked. GZ_CHE_NONE none */
+     * reconnection): held_state and held_txid are the first one's, and
+     * held_more the later ones' in the order they were taken back, each
+     * by its txid and the host's output on it, since the member holds the
+     * host's signature for every one and may publish it (HOST-RECOVERY.md
+     * R7, R8; rev443g M-1). They stay,
+     * known as old, after held_n is revoked, until another number is taken
+     * back. The refused payments of every version stay in the log (held_var)
+     * until held_n is revoked. GZ_CHE_NONE none */
     uint64_t held_n;
     gz_ch_state_t held_state;
     uint8_t held_txid[32];
+    uint32_t n_held_more;
+    gz_che_ver_t held_more[GZ_CHE_MAX_HELD_MORE];
 } gz_che_persist_t;
 
 /* J-1 (journal.md 9.2a): the claim ladder signed at a release, journaled in

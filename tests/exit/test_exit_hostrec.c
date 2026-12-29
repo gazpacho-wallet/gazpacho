@@ -647,6 +647,18 @@ static void test_where(void)
     /* a height above the source's own tip is not deep */
     H.view.out = H.out; H.out[0].height = CH.tip + 500u;
     CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);   /* Kills hr-deep-wrap. */
+    /* rev443g M-1: a version of the member's commitment that the host signed and took back, the last the list has
+     * room for. Not known, it is an unknown spend; known, it is the member's place with the host's value on it
+     * while that number is not revoked, and an old state after. */
+    put_conf(NN, K_MEMBC, 0, 2, 2, t);
+    WHERE(0); CHECK_EQ(w.place, GZ_XHR_AT_UNKNOWN);
+    H.ch[0].theirs[GZ_XHR_MAX_THEIRS - 1u] = THEIRS[0][2][2];
+    H.ch[0].n_theirs = GZ_XHR_MAX_THEIRS;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK_EQ(w.place, GZ_XHR_AT_REMOTE);   /* Kills hr-theirs-three. */
+    CHECK_EQ(w.value, due_host(0, 50000, 20000)); CHECK_EQ(w.payments, 1);
+    H.ch[0].theirs[GZ_XHR_MAX_THEIRS - 1u].revoked = 1;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK_EQ(w.place, GZ_XHR_AT_OLD);
+    CHECK_EQ(w.value, due_host(0, 50000, 20000));
 #undef WHERE
 }
 

@@ -83,3 +83,5 @@ hr-record-low ## exit_hostrec.c ## (s->noticed_low && s->noticed_low >= s->notic
 hr-record-void ## exit_hostrec.c ## (s->loss_void && s->loss_at) || ## 
 hr-record-told ## exit_hostrec.c ## (s->told && !s->noticed_at) || ## 
 hr-record-flags ## exit_hostrec.c ## s->told > 1 || s->loss_void > 1 ||  ## 
+# rev443g M-1: every version of a taken-back member commitment the channel lists is looked at, not the first three
+hr-theirs-three ## exit_hostrec.c ## for (uint32_t k = 0; k < c->n_theirs && k < GZ_XHR_MAX_THEIRS; k++) ## for (uint32_t k = 0; k < c->n_theirs && k < 3u; k++)

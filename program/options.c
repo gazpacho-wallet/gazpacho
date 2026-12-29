@@ -587,7 +587,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-layout-skew")) {
             o->test_layout_skew = !val ? 0 : !strcmp(val, "tag") ? 1 : !strcmp(val, "smaller") ? 2
                                 : !strcmp(val, "larger") ? 3 : !strcmp(val, "base") ? 4
-                                : !strcmp(val, "chantag") ? 5 : 0;
+                                : !strcmp(val, "chantag") ? 5 : !strcmp(val, "held") ? 6 : 0;
             ok = o->test_layout_skew != 0;
         }
         else if (!strcmp(a, "--test-gate-failed")) { o->test_gate_failed = 1; takes = 0; }
