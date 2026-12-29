@@ -46,6 +46,13 @@ FetchContent_Declare(secp256k1-zkp
 )
 FetchContent_MakeAvailable(secp256k1-zkp)
 
+# The folder of pinned tarballs ports/storage/crypto reads (GZ_DEPS_DIR), from the
+# environment when the option is not given: CI sets it once per job, so the trees a
+# mutation tool configures use it too. Every tarball is checked against its SHA-256.
+if(NOT GZ_DEPS_DIR AND NOT "$ENV{GZ_DEPS_DIR}" STREQUAL "")
+  set(GZ_DEPS_DIR "$ENV{GZ_DEPS_DIR}" CACHE PATH "Optional folder holding the pinned dependency tarballs" FORCE)
+endif()
+
 find_package(OpenSSL REQUIRED)   # libcrypto only is used
 
 # --- imported SuperScalar files (unchanged) + shims ---------------------------
@@ -201,6 +208,9 @@ set_tests_properties(hostile_reuse_outpoint PROPERTIES LABELS hostile)
 target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
 target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# HH-32 (terms.md 9 "The join rule") on whole nodes: refused at the join, and again on the rate asked to sign.
+add_test(NAME hostile_hh32_join_rate COMMAND test_node_lobby join-rate)
+set_tests_properties(hostile_hh32_join_rate PROPERTIES LABELS "hostile")
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
@@ -628,6 +638,9 @@ function(gz_lobby_test name source)
 endfunction()
 gz_lobby_test(test_lobby_vectors tests/lobby/test_lobby_vectors.c)
 gz_lobby_test(test_lobby         tests/lobby/test_lobby.c)
+# HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): a host that pre-pays less than the minimum R.
+add_test(NAME hostile_hh32_join_offer COMMAND test_lobby join-rate)
+set_tests_properties(hostile_hh32_join_offer PROPERTIES LABELS "hostile")
 gz_lobby_test(test_lobby_sim     tests/lobby/test_lobby_sim.c)
 gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
@@ -780,6 +793,10 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # CI's shared third-party sources (.github/actions/ci-sources): a wrong commit, a missing object, a changed
+  # file or tarball are refused, a missing copy is fetched, a download that fails twice works on the third try,
+  # and every job that configures the project takes its sources that way; stand-in repositories, nothing built
+  add_test(NAME ci_sources COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_sources.py)
   # CI's review check for changes to CI and the hostile suite's guards (tools/check-ci-change-label.py; review B of
   # #358, M-R6, M-R8): a fake changed-files list with and without an approved head, the commit status
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),

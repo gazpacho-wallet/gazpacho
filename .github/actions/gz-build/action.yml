@@ -4,7 +4,7 @@ description: >
   ci.yml and agent-run.yml both build through this action, so an agent's run
   builds what CI builds. Caches only save time (docs/notes/ci.md, "Caches"):
   in the merge queue none is restored or saved and the build is exactly the
-  uncached one; elsewhere ccache and two pinned tarballs are restored, and
+  uncached one; elsewhere ccache (and MSan's OpenSSL) is restored, and
   only pushes to main and the nightly run save.
 inputs:
   config:
@@ -59,7 +59,9 @@ runs:
         if [ "$EVENT" = push ] || [ "$EVENT" = schedule ]; then save=true; else save=false; fi
         { echo "caches=$caches"; echo "save=$save"; } >> "$GITHUB_OUTPUT"
         if [ "$caches" = true ]; then extra=ccache; else extra=; fi
-        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+        retry="bash $ACTION_PATH/../ci-sources/retry.sh"
+        $retry sudo apt-get update
         # The packages are downloaded first, with a time bound, then installed. A
         # slow mirror is not a failed one, so apt never leaves it: in pull-request
         # run 51426254593 three build jobs spent 13.5 minutes fetching 61 MB at
@@ -73,7 +75,7 @@ runs:
           if [ -f /etc/apt/apt-mirrors.txt ]; then
             sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
           fi
-          sudo apt-get update && sudo apt-get install -y --download-only $PKGS $extra
+          $retry sudo sh -c 'apt-get update && apt-get install -y --download-only "$@"' apt $PKGS $extra
         fi
         sudo apt-get install -y $PKGS $extra
         # The compiler goes to every later step, as the job-level CC did.
@@ -85,74 +87,31 @@ runs:
             echo "GZ_CCACHE_KEY=ccache-v2-${ImageOS:-ubuntu24}-$COMPILER-${BUILD_TYPE_OVERRIDE:-$BUILD_TYPE}-$SANITIZER-$CONFIG"
           } >> "$GITHUB_ENV"
         fi
-    - name: The pinned tarballs' hashes
-      id: pins
-      if: steps.setup.outputs.caches == 'true'
-      shell: bash
-      run: |
-        set -u
-        f=ports/storage/crypto/CMakeLists.txt
-        sv=$(sed -n 's/^set(GZ_SODIUM_VERSION \([0-9.]*\))$/\1/p' "$f" 2>/dev/null)
-        ss=$(sed -n 's/^set(GZ_SODIUM_SHA256 \([0-9a-f]\{64\}\))$/\1/p' "$f" 2>/dev/null)
-        uv=$(sed -n 's/^set(GZ_UTF8PROC_VERSION \([0-9.]*\))$/\1/p' "$f" 2>/dev/null)
-        us=$(sed -n 's/^set(GZ_UTF8PROC_SHA256 \([0-9a-f]\{64\}\))$/\1/p' "$f" 2>/dev/null)
-        if [ -n "$sv" ] && [ -n "$ss" ] && [ -n "$uv" ] && [ -n "$us" ]; then
-          { echo "ok=true"; echo "sv=$sv"; echo "ss=$ss"; echo "uv=$uv"; echo "us=$us"
-            echo "key=gz-tarballs-v2-sodium-$ss-utf8proc-$us"; } >> "$GITHUB_OUTPUT"
-        else
-          echo "::notice::the tarball pins were not found where expected; CMake fetches them itself"
-          echo "ok=false" >> "$GITHUB_OUTPUT"
-        fi
-    - name: Restore the pinned tarballs
-      id: deps-cache
-      if: steps.pins.outputs.ok == 'true'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: This run's shared sources (secp256k1-zkp, libsodium, utf8proc)
+      id: shared
+      # From ci.yml's "which checks?", same run only; never a cache. Missing in
+      # a workflow without the packing step, or if that step failed.
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        path: ~/.cache/gz-tarballs
-        key: ${{ steps.pins.outputs.key }}
-    - name: Fetch the pinned tarballs, or check the cached ones against their SHA-256
-      id: deps
-      if: steps.pins.outputs.ok == 'true'
+        name: ci-sources
+        path: ${{ runner.temp }}/ci-sources
+        # A copy that does not match the digest it was uploaded with fails this
+        # step: it is deleted below and fetched again, with a warning.
+        digest-mismatch: error
+    - name: Check them against the pins, or fetch them
+      # ../ci-sources/sources.sh: refused if they are not exactly what this
+      # tree pins; fetched with spaced retries if there are none.
       shell: bash
       env:
-        HIT: ${{ steps.deps-cache.outputs.cache-hit }}
-        SV: ${{ steps.pins.outputs.sv }}
-        SS: ${{ steps.pins.outputs.ss }}
-        UV: ${{ steps.pins.outputs.uv }}
-        US: ${{ steps.pins.outputs.us }}
-      # Two release tarballs only, never extracted here and with no git
-      # metadata: each is checked against the SHA-256 pinned in
-      # ports/storage/crypto/CMakeLists.txt, and CMake checks it again before
-      # extracting (URL_HASH). secp256k1-zkp is not cached: CMake fetches it
-      # at its pinned commit, as before (review of #96, M-3). Any failure here
-      # leaves the tarballs to CMake, which fetches and checks them as always.
+        ACTION_PATH: ${{ github.action_path }}
+        SHARED: ${{ steps.shared.outcome }}
       run: |
-        set -u
-        d="$HOME/.cache/gz-tarballs"
-        st="libsodium-$SV.tar.gz"; ut="utf8proc-$UV.tar.gz"
-        if [ "$HIT" != true ]; then
-          { rm -rf "$d" && mkdir -p "$d" &&
-            { curl -fsSL --retry 3 -o "$d/$st" "https://download.libsodium.org/libsodium/releases/$st" ||
-              curl -fsSL --retry 3 -o "$d/$st" "https://github.com/jedisct1/libsodium/releases/download/$SV-RELEASE/$st"; } &&
-            curl -fsSL --retry 3 -o "$d/$ut" "https://github.com/JuliaStrings/utf8proc/releases/download/v$UV/$ut"; } ||
-            echo "::warning::fetching the tarballs failed; CMake fetches them itself"
-        fi
-        # Exactly the two regular files, each with its pinned SHA-256.
-        if [ "$(find "$d" -mindepth 1 2>/dev/null | sort | tr '\n' ' ')" = "$d/$st $d/$ut " ] &&
-           [ -f "$d/$st" ] && [ ! -L "$d/$st" ] && [ -f "$d/$ut" ] && [ ! -L "$d/$ut" ] &&
-           printf '%s  %s\n%s  %s\n' "$SS" "$d/$st" "$US" "$d/$ut" | sha256sum --check --strict --quiet; then
-          echo "GZ_DEPS_ARGS=-DGZ_DEPS_DIR=$d" >> "$GITHUB_ENV"
-          [ "$HIT" = true ] || echo "fetched=true" >> "$GITHUB_OUTPUT"
-          echo "tarballs: libsodium $SV, utf8proc $UV (checked against their pinned SHA-256)"
-        else
-          echo "::warning::the cached tarballs do not match their pins; CMake fetches them itself"
-        fi
-    - name: Save the pinned tarballs
-      if: steps.deps.outputs.fetched == 'true' && steps.setup.outputs.save == 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.cache/gz-tarballs
-        key: ${{ steps.pins.outputs.key }}
+        # A download that failed, was cut short or did not match its digest is no
+        # copy at all: sources.sh warns and fetches. One that arrived as it was
+        # uploaded and is not what the tree pins is refused.
+        [ "$SHARED" = success ] || rm -rf "$RUNNER_TEMP/ci-sources"
+        bash "$ACTION_PATH/../ci-sources/sources.sh" use . "$RUNNER_TEMP/ci-sources"
     - name: Restore OpenSSL built with MemorySanitizer
       id: openssl-cache
       if: inputs.config == 'msan' && steps.setup.outputs.caches == 'true'
@@ -172,7 +131,7 @@ runs:
       run: |
         set -eu
         cd "$RUNNER_TEMP"
-        curl -fsSL -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+        curl -fsSL --retry 4 --retry-delay 45 --retry-all-errors -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
         echo "$OPENSSL_SHA256  openssl.tar.gz" | sha256sum --check --strict
         tar xzf openssl.tar.gz
         cd "openssl-$OPENSSL_VERSION"
@@ -213,7 +172,9 @@ runs:
         fi
         set -x
         cmake -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE="${BUILD_TYPE_OVERRIDE:-$BUILD_TYPE}" "${CMAKE_ARGS[@]}" \
-          "${launcher[@]}" ${GZ_DEPS_ARGS:-}
+          "${launcher[@]}" ${GZ_DEPS_DIR:+-DGZ_DEPS_DIR="$GZ_DEPS_DIR"}
+        # What was configured is the pinned commit, unchanged.
+        bash "$ACTION_PATH/../ci-sources/sources.sh" check . "$BUILD_DIR"
     - name: Build
       shell: bash
       env:
