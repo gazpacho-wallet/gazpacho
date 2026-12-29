@@ -6297,6 +6297,10 @@ typedef struct {
     gz_sign_round_t *r;             /* the member's, in its engine's last place */
     int leaf;
     const gz_tree_params_t *prm;
+    gz_tree_proposal_t *pr;         /* what the round was built from, for its lobby's next attempt (chan_opening.h) */
+    gz_tree_d2_host_in_t *di;
+    gz_rmsg_propose_in_t *in;
+    const uint8_t (*scripts)[34];
 } ct_world_t;
 static void (*CT_BODY)(const ct_world_t *w);
 
@@ -6438,7 +6442,7 @@ static void zd_gate_at(uint32_t seat)
     CHECK(kick > 0 && ZD_PS.p[kick - ZD_T.n_nodes].first == seat - 1 && ZD_PS.p[kick - ZD_T.n_nodes].count == 1);
     if (kick <= 0) abort();
     if (CT_BODY) {
-        const ct_world_t cw = {seat, t.scope, r, leaf, &prm};
+        const ct_world_t cw = {seat, t.scope, r, leaf, &prm, &pr, &di, &in, (const uint8_t(*)[34])scripts};
         N[0].n->cfg.tree_crypto = &cr;
         CT_BODY(&cw);
         memset(r, 0, sizeof *r);

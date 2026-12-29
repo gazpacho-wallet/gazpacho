@@ -71,6 +71,20 @@ static int op_channel_sends(int n, size_t from)
     return c;
 }
 
+/* R3: the member's reservation, with its partial signatures. The hook's answer. */
+static int op_reserve(void)
+{
+    gz_action_list_t al;
+    size_t mark = h_mark(&N[1]);
+    int rv;
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    rv = N[1].n->sign->cfg.reserve(N[1].n->sign->cfg.hook_ctx, op_round(1), &al);
+    h_execute(&N[1], &al);
+    post(1, mark);
+    confirm(1);
+    return rv;
+}
+
 /* Both rounds as at R5: every partial signature in at the host, the member's given, no final signature anywhere. */
 static void op_world(const ct_world_t *w)
 {
@@ -78,6 +92,7 @@ static void op_world(const ct_world_t *w)
     int next = 2;
     gz_sign_round_t *mr = op_round(1), *hr = op_round(0);
     memset(CT_SG, 0, sizeof CT_SG);
+    memset(CT_NOW, 0, sizeof CT_NOW);
     OP_SEAT = w->seat;
     whost(&hk);
     memcpy(OP_CKEY[0], hk.pub, 33);
@@ -108,16 +123,7 @@ static void op_world(const ct_world_t *w)
     w_tip(1, 1000);
     OP_HR = *hr;
     OP_MR = *mr;
-    {
-        gz_action_list_t al;                       /* R3: the member's reservation, with its partial signatures */
-        size_t mark = h_mark(&N[1]);
-        gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
-        CHECK(N[1].n->sign->cfg.reserve(N[1].n->sign->cfg.hook_ctx, mr, &al) == 1);
-        h_execute(&N[1], &al);
-        post(1, mark);
-        confirm(1);
-        CHECK(op_idx(1) && op_idx(1)->state == 1);
-    }
+    CHECK(op_reserve() == 1 && op_idx(1) && op_idx(1)->state == 1);
 }
 
 /* The host's signing engine ticks: commitment 0 is missing (sg_commit0), so the openings start. */
@@ -165,6 +171,9 @@ static void op_honest(const ct_world_t *w)
     int o1s = 0;
     op_world(w);
     ct_expect(w, &e, &d);
+    /* the round's own channels, not begun, are counted: no other round can take their places; kills b9b3-room-due */
+    CHECK(gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS - 3 && gz_op_room(N[1].n, NULL) == GZ_NODE_MAX_CHANNELS - 1);
+    CHECK(gz_op_room(N[1].n, w->scope) == GZ_NODE_MAX_CHANNELS);
     s0 = NSENT;
     m0 = h_mark(&N[0]);
     m1 = h_mark(&N[1]);
@@ -214,6 +223,7 @@ static void op_honest(const ct_world_t *w)
         CHECK(used > op_batch_of(0, OP_REC_INDEX, 18, 1, hb) && used == open);
         CHECK(op_batch_of(0, OP_REC_COMMIT0, 0, 0, hb) > open);
     }
+    CHECK(gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS - 3 && gz_op_room(N[1].n, NULL) == GZ_NODE_MAX_CHANNELS - 1);
     /* the member may ack this round now; the host still waits for the two members that answered nothing */
     CHECK(gz_chp_commit0(N[1].n, op_round(1), NULL) == 1);
     memset(&miss, 0, sizeof miss);
@@ -228,6 +238,14 @@ static void op_honest(const ct_world_t *w)
         CHECK(h_said(&N[1], m1, "why=not-live"));
         CHECK(op_channel_sends(1, s1) == 0 && N[1].n_batches == b1 && !ct_chan(1)->e.p.failed && op_idx(1)->state == 2);   /* kills b9b3-late-taken */
         CHECK(op_round(1)->ack_refused == 0);
+    }
+    /* a round the engine no longer holds is not known to be Live: nothing more is taken either */
+    {
+        size_t m2 = h_mark(&N[1]);
+        op_round(1)->state = GZ_SIGN_ROUND_FREE;
+        w_msg(1, &CT_LINK[1], 1032, w->scope, o1, n1);
+        op_round(1)->state = GZ_SIGN_ROUND_ACTIVE;
+        CHECK(h_said(&N[1], m2, "why=not-live") && ct_chan(1) && !ct_chan(1)->e.p.failed);   /* kills b9b3-unheld-taken */
     }
     /* the connection ends and comes back: the opening is over, nothing is re-established before Live */
     {
@@ -267,6 +285,33 @@ static void op_restarts(int n)
     }
 }
 
+/* channel_open's field 34 is its last: of another length, or no receive index (the host's is 0), the journal is
+ * corrupt. */
+static void op_bad_field34(int n)
+{
+    int open = op_batch_of(n, OP_REC_OPEN, 0, 0, 0);
+    gz_record_t *r = NULL;
+    uint8_t *v, was[4];
+    chp_chan_t *k;
+    for (size_t i = 0; open >= 0 && i < N[n].batches[open].n; i++)
+        if (N[n].batches[open].recs[i].type == OP_REC_OPEN) r = &N[n].batches[open].recs[i];
+    CHECK(r && r->bytes.len > 6);
+    if (!r) return;
+    v = (uint8_t *)(uintptr_t)r->bytes.data + r->bytes.len - 4;
+    CHECK(v[-2] == 34 && v[-1] == 4);
+    memcpy(was, v, 4);
+    gz_put_u32(v, n ? GZ_LOBBY_PAYOUT_INDEX_END : 1);
+    CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);     /* kills b9b3-f34-range */
+    ct_replay_end();
+    memcpy(v, was, 4);
+    v[-1] = 3;
+    r->bytes.len--;
+    CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);     /* kills b9b3-f34-length */
+    ct_replay_end();
+    v[-1] = 4;
+    r->bytes.len++;
+}
+
 /* The member's opening ended partway by the connection, then killed after every save of it: never again a channel. */
 static void op_failed_restarts(const ct_world_t *w)
 {
@@ -301,8 +346,9 @@ static void op_failed_restarts(const ct_world_t *w)
 static void op_refused_at_member(size_t m0, size_t s0, uint32_t signs, const char *why, int line)
 {
     int ok = h_said(&N[1], m0, why) && op_aborts(1, s0, 131) == 1 && !ct_chan(1) && op_idx(1)->state == 3 &&
-             op_round(1)->ack_refused && op_round(1)->state == GZ_SIGN_ROUND_UNFINISHED && CT_SG[1].signed_other == signs;
-    CHECK(ok);                                                     /* kills b9b3-refusal-silent, b9b3-refused-kept */
+             op_round(1)->ack_refused && op_round(1)->state == GZ_SIGN_ROUND_UNFINISHED && CT_SG[1].signed_other == signs &&
+             CT_NOW[1] == 0;
+    CHECK(ok);                                                     /* kills b9b3-refusal-silent, b9b3-refused-kept, b9b3-refused-bound */
     if (!ok) printf("  HH-33 at line %d: %s: said %d aborts %d channel %d state %u ack_refused %u\n", line, why,
                     h_said(&N[1], m0, why), op_aborts(1, s0, 131), ct_chan(1) != NULL, op_idx(1)->state, op_round(1)->ack_refused);
 }
@@ -439,6 +485,36 @@ static void op_member_hostile(const ct_world_t *w)
     PARTWAY(w_msg(1, &CT_LINK[1], 1028, w->scope, o3, n3), "why=engine");              /* kills b9b3-failed-kept */
     CT_BAD_PSIG = 0;
     PARTWAY(w_peer(1, &CT_LINK[1], 0, 1, 0, 0); w_peer(1, &CT_LINK[1], 1, 1, 0, 0), "why=link");   /* kills b9b3-link-kept */
+    /* the round is over, or refused, or given up by the host, or the lobby's next attempt is answered, while the
+     * opening is partway: it ends at the next event, and the host's late O3 is signed for nothing */
+    for (int v = 0; v <= 1; v++)
+        for (int i = 0; i < 7; i++) {
+            static const uint8_t st[] = {GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_DEAD, GZ_SIGN_ROUND_ABORTED, GZ_SIGN_ROUND_NOT_LIVE,
+                                         GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_UNFINISHED, GZ_SIGN_ROUND_ACTIVE};
+            gz_sign_round_t *r = op_round(1), *nx = &N[1].n->sign->rounds[0];
+            static gz_sign_round_t was;
+            w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
+            CHECK(ct_chan(1) && ct_chan(1)->opening);
+            was = *nx;
+            r->state = st[i];
+            r->ack_refused = i == 4;
+            r->why = i == 5 ? GZ_SIGN_WHY_HOST_ABORT : 0;
+            if (i == 6) {
+                *nx = OP_MR;
+                nx->id[0] ^= 0x70;
+                nx->ever_partial = 0;
+            }
+            s0 = NSENT;
+            m0 = h_mark(&N[1]);
+            if (v) w_msg(1, &CT_LINK[1], 1028, w->scope, o3, n3);      /* kills b9b3-late-o3 */
+            else w_tip(1, 1000);                                       /* kills b9b3-outlives-round */
+            CHECK(h_said(&N[1], m0, "why=round") && !ct_chan(1) && op_idx(1)->state == 3 && CT_SG[1].signed_other == 0);
+            CHECK(CT_NOW[1] == 0 && op_channel_sends(1, s0) == 0);
+            if (ct_chan(1)) printf("  round case %d (%d) keeps its opening\n", i, v);
+            *nx = was;
+            op_flush();
+            op_member_again(&x0);
+        }
     /* the host has moved on to another attempt of this lobby: the opening partway ends when the new O1 comes */
     w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
     {
@@ -487,8 +563,8 @@ static void op_failed_at_host(size_t m0, size_t s0, uint32_t signs, const char *
     for (uint32_t i = 0; i < CHP_IDX_MAX; i++) states += N[0].n->chp->idx[i].used && N[0].n->chp->idx[i].state != 3;
     ok = h_said(&N[0], m0, why) && op_round(0)->state == GZ_SIGN_ROUND_FAILED && op_round(0)->why == GZ_SIGN_WHY_OPENING &&
          op_places(0) == 0 && states == 0 && !op_round(0)->have_final[0] && CT_SG[0].signed_other == signs &&
-         gz_sign_reason(op_round(0)->why, 0) == 131 && gz_pset_has(&op_round(0)->blamed, OP_SEAT) && op_channel_sends(0, s0) == (int)signs;
-    CHECK(ok);                                                     /* kills b9b3-one-fails-all, b9b3-places-kept */
+         gz_sign_reason(op_round(0)->why, 0) == 131 && gz_pset_has(&op_round(0)->blamed, OP_SEAT) && op_channel_sends(0, s0) == (int)signs && CT_NOW[0] == 0;
+    CHECK(ok);                                                     /* kills b9b3-one-fails-all, b9b3-places-kept, b9b3-freed-bound */
     if (!ok) printf("  HH-33 at line %d: %s: said %d round %u why %u places %u live %d signs %u sent %d\n", line, why,
                     h_said(&N[0], m0, why), op_round(0)->state, op_round(0)->why, (unsigned)op_places(0), states,
                     (unsigned)CT_SG[0].signed_other, op_channel_sends(0, s0));
@@ -512,7 +588,7 @@ static void op_host_hostile(const ct_world_t *w)
         {20, 1, "why=W"}, {26, 1000, "why=in_flight"}, {34, 1, "why=reserve"}, {24, -1000, "why="},
     };
     static const uint64_t keys[] = {4, 8, 10, 16, 36};
-    size_t s0, m0, n1, n2, n4;
+    size_t s0, m0, n1, n2, n4, b0;
     uint32_t c_was;
     gz_link_t other;
     op_world(w);
@@ -526,6 +602,7 @@ static void op_host_hostile(const ct_world_t *w)
     CHECK(op_channel_sends(0, s0) == 0 && op_places(0) == 0 && op_round(0)->state == GZ_SIGN_ROUND_ACTIVE);
     /* O1, O2 and O4 as the honest member sends them */
 #define BEGIN() do { *op_round(0) = OP_HR; op_start(); CHECK(op_places(0) == 3 && op_idx(0)); s0 = NSENT; m0 = h_mark(&N[0]); } while (0)
+    b0 = N[0].n_batches;
     s0 = NSENT;
     op_start();
     n1 = op_o1(s0, o1);
@@ -579,6 +656,15 @@ static void op_host_hostile(const ct_world_t *w)
     }
     w_msg(0, &CT_LINK[0], 1030, w->scope, o4, n4);                 /* funding_signed before accept_channel (the engine's strict order) */
     op_failed_at_host(m0, s0, 0, "chan-open-failed", __LINE__);
+    /* nothing of a channel whose channel_open was never saved is on record: a start could not read it */
+    for (size_t q = b0; q < N[0].n_batches; q++)
+        for (size_t z = 0; z < N[0].batches[q].n; z++)
+            CHECK(N[0].batches[q].recs[z].type >> 16 != 5 || N[0].batches[q].recs[z].type == OP_REC_INDEX);   /* kills b9b3-unsaved-status */
+    FORGET();
+    BEGIN();
+    op_round(0)->state = GZ_SIGN_ROUND_FAILED;                     /* its round over: a late answer is signed for nothing */
+    w_msg(0, &CT_LINK[0], 1026, w->scope, o2, n2);
+    CHECK(op_places(0) == 0 && CT_SG[0].signed_other == 0 && op_channel_sends(0, s0) == 0 && CT_NOW[0] == 0);
     FORGET();
     BEGIN();
     op_round(0)->ticks = 5;
@@ -607,13 +693,16 @@ static void op_host_hostile(const ct_world_t *w)
     CHECK(op_round(0)->state == GZ_SIGN_ROUND_FAILED && gz_pset_empty(&op_round(0)->blamed));
     FORGET();
     {   /* it knows no tip, so not whether the stop date has passed: no O1 either */
-        uint32_t tip = N[0].n->tip;
+        uint32_t tip = N[0].n->tip, used = 0;
         memset(N[0].n->op_held, 0, 32);
         *op_round(0) = OP_HR;
         N[0].n->tip = 0;
         s0 = NSENT;
         m0 = h_mark(&N[0]);
+        for (uint32_t i = 0; i < CHP_IDX_MAX; i++) used -= N[0].n->chp->idx[i].used;
         op_start();
+        for (uint32_t i = 0; i < CHP_IDX_MAX; i++) used += N[0].n->chp->idx[i].used;
+        CHECK(used == 1);                                          /* one has failed: none is tried after it; kills b9b3-goes-on */
         N[0].n->tip = tip;
         CHECK(h_said(&N[0], m0, "why=late") && op_channel_sends(0, s0) == 0 && op_places(0) == 0);   /* kills b9b3-open-late */
         CHECK(op_round(0)->state == GZ_SIGN_ROUND_FAILED);
@@ -627,10 +716,64 @@ static void op_host_hostile(const ct_world_t *w)
 static void op_room(void)
 {
     chp_t *p = N[0].n->chp;
-    CHECK(gz_op_room(N[0].n) == GZ_NODE_MAX_CHANNELS);
+    CHECK(gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS);
     p->ch[1].used = 1;
-    CHECK(gz_op_room(N[0].n) == GZ_NODE_MAX_CHANNELS - 1);         /* kills b9b3-room */
+    CHECK(gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS - 1);         /* kills b9b3-room */
     p->ch[1].used = 0;
+}
+
+/* When the host's places come back: never while a funding it signed can still be buried, whatever its round says;
+ * then at once, also at a start. */
+static void op_host_ends(const ct_world_t *w)
+{
+    gz_fund_t *f = N[0].n->fund;
+    gz_fund_ended_t *e;
+    gz_fund_factory_t *x = NULL;
+    static gz_fund_factory_t was;
+    static gz_fund_t none;                               /* this world's host has no wallet, so no funding engine of its own */
+    int was_on = N[0].n->fund_on;
+    if (!f) f = &none;
+    N[0].n->fund = f;
+    N[0].n->fund_on = 1;
+    e = &f->ended[f->ended_next];
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++)   /* what the lobby has planned of its own: put aside */
+        if (f->fac[i].used && !memcmp(f->fac[i].scope, w->scope, 32)) f->fac[i].used = 0;
+    x = &f->fac[0];
+    was = *x;
+    memset(x, 0, sizeof *x);
+    x->used = 1;
+    memcpy(x->scope, w->scope, 32);
+    memcpy(x->funding.txid, op_round(0)->def.funding_txid, 32);
+#define STAYS(l) do { op_start(); CHECK(op_places(0) == 3 && op_idx(0)->state == 2 && gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS - 3); \
+        if (op_places(0) != 3) printf("  %s: not kept\n", l); } while (0)
+    op_round(0)->tier_state[0] = GZ_SIGN_TIER_DONE;
+    op_round(0)->state = GZ_SIGN_ROUND_FAILED;
+    x->state = GZ_FUND_ST_BROADCAST;
+    STAYS("signed and sent");                                      /* kills b9b3-signed-retired */
+    x->state = GZ_FUND_ST_ABANDONED;
+    STAYS("abandoned, and may be buried late");
+    x->state = 0;
+    x->signed_len = 1;
+    STAYS("signed");                                               /* kills b9b3-signed-unseen */
+    x->signed_len = 0;
+    op_round(0)->state = GZ_SIGN_ROUND_DONE;
+    STAYS("every ack in, its funding not signed yet");             /* kills b9b3-planned-retired */
+    x->used = 0;
+    memcpy(e->scope, w->scope, 32);
+    f->ended_next = (f->ended_next + 1) % GZ_FUND_MAX_ENDED;
+    f->n_ended++;
+    e->state = GZ_FUND_ST_LIVE;
+    STAYS("live");                                                 /* kills b9b3-live-retired */
+#undef STAYS
+    e->state = GZ_FUND_ST_FAILED;                                  /* its plan released, never signed (no exit plan, H1) */
+    CHECK(gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS);       /* kills b9b3-released-kept */
+    e->state = GZ_FUND_ST_DEAD;                                    /* or an input spent elsewhere and buried */
+    CHECK(gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS);       /* kills b9b3-host-dead-kept */
+    CHECK(zd_start(N[0].n) == GZ_OK);                              /* a start frees them before it binds anything */
+    CHECK(op_places(0) == 0 && op_idx(0)->state == 3 && !zd_line("chan-bind-refused", "") && !zd_line("chan-resumed", ""));   /* kills b9b3-start-no-sweep */
+    *x = was;
+    N[0].n->fund = f == &none ? NULL : f;
+    N[0].n->fund_on = was_on;
 }
 
 static void op_body_honest(const ct_world_t *w)
@@ -639,17 +782,197 @@ static void op_body_honest(const ct_world_t *w)
     if (!ct_chan(0) || !ct_chan(1)) return;
     op_restarts(0);
     op_restarts(1);
-    /* an attempt that failed after its results were combined keeps its channels (a member may hold its exit); one
-     * that never was has none that can exist */
-    op_round(0)->state = GZ_SIGN_ROUND_FAILED;
-    op_round(0)->tier_state[0] = GZ_SIGN_TIER_DONE;
-    op_start();
-    CHECK(op_places(0) == 3 && op_idx(0)->state == 2);             /* kills b9b3-combined-retired */
-    op_round(0)->tier_state[0] = GZ_SIGN_TIER_SIGNED;
-    CHECK(gz_op_room(N[0].n) == GZ_NODE_MAX_CHANNELS);
-    op_start();
-    CHECK(op_places(0) == 0 && op_idx(0)->state == 3);
+    op_bad_field34(0);
+    op_bad_field34(1);
+    op_host_ends(w);
 }
+/* ---- one attempt after another (HH-33e, HH-33f) ------------------------------------------------------------------ */
+
+/* The lobby's next attempt: a new tree on a new funding outpoint, its rounds as at R5 in the engines' last place, the
+ * attempts before it kept as they are in the places below. */
+static void op_next(const ct_world_t *w, uint8_t tag)
+{
+    uint8_t id[32];
+    memset(id, tag, 32);
+    memset(w->pr->funding_txid, tag, 32);
+    CHECK(gz_tree_d2_propose(w->di, w->pr) == GZ_D2H_OK);
+    w->in->distribution = w->pr->distribution;
+    w->in->distribution_len = w->pr->distribution_len;
+    w->in->round_id = id;
+    for (int n = 0; n <= 1; n++) {
+        gz_sign_round_t *r = op_round(n), *rs = N[n].n->sign->rounds;
+        gz_rmsg_wr_t wr;
+        uint8_t sig[64];
+        size_t h, k;
+        memmove(rs, rs + 1, (GZ_SIGN_MAX_ROUNDS - 1) * sizeof *rs);
+        *r = n ? OP_MR : OP_HR;
+        memcpy(r->id, id, 32);
+        memcpy(r->def.funding_txid, id, 32);
+        CHECK(zd_items(r, w->scripts) == r->def.n_items);
+        h = gz_rmsg_header(r->proposal, sizeof r->proposal, GZ_KIND_ROUND_PROPOSE, w->scope);
+        k = gz_rmsg_propose_encode(w->in, r->proposal + h, sizeof r->proposal - h);
+        CHECK(h > 0 && k > 0);
+        memset(sig, 0x14, 64);
+        gz_rmsg_wr_init(&wr, r->proposal + h + k, sizeof r->proposal - h - k);
+        gz_rmsg_put(&wr, GZ_RMSG_SIG_TYPE, sig, 64);
+        r->proposal_len = (uint32_t)(h + k + wr.n);
+    }
+    memcpy(CT_ID, ZD_T.node[ZD_T.leaf_state[w->seat - 1]].txid, 32);
+}
+
+/* Another member withholds: the attempt fails at the host once its results were combined, and for this member, whose
+ * channel is stored, the round is Unfinished. */
+static void op_withheld(void)
+{
+    gz_sign_round_t *h = op_round(0), *m = op_round(1);
+    h->state = GZ_SIGN_ROUND_FAILED;
+    h->tier_state[0] = GZ_SIGN_TIER_DONE;
+    memset(h->have_final, 1, h->def.n_items);
+    m->state = GZ_SIGN_ROUND_UNFINISHED;
+    m->why = GZ_SIGN_WHY_HOST_ABORT;
+    op_start();
+}
+
+/* The member's node started again, as far as its channels go: its signer new, every engine set up again. */
+static void op_member_restart(void)
+{
+    CT_NOW[1] = 0;
+    memset(CT_HELD[1], 0, 32);
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        chp_chan_t *k = &N[1].n->chp->ch[i];
+        if (!k->used) continue;
+        if (k->active) k->snap = k->e.p;   /* one that is parked keeps what it was parked with */
+        k->have_snap = 1;
+        k->active = 0;
+        memset(&k->e, 0, sizeof k->e);
+    }
+    CHECK(zd_start(N[1].n) == GZ_OK);
+}
+
+/* The funding engine tells the member that this attempt's funding can never exist (C4(d)). */
+static void op_dead(const ct_world_t *w, uint8_t tag)
+{
+    gz_fund_report_t rep;
+    gz_action_list_t al;
+    size_t mark = h_mark(&N[1]);
+    memset(&rep, 0, sizeof rep);
+    rep.kind = GZ_FUND_R_DEAD;
+    memcpy(rep.scope, w->scope, 32);
+    memset(rep.funding.txid, tag, 32);
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(N[1].n->fund->cfg.hooks.report(N[1].n, &rep, &al) == GZ_OK);
+    h_execute(&N[1], &al);
+    post(1, mark);
+    confirm(1);
+}
+
+/* One factory Live, and a channel of another lobby whose round is not known to be: at the start the payment engine has
+ * the first, and never the second. An attempt after a Live one takes nothing from it. */
+static void op_pay_one_live(void)
+{
+    chp_t *p = N[1].n->chp;
+    chp_chan_t *live = NULL, *k = NULL;
+    chp_idx_t *x = NULL, *y = NULL;
+    gz_chw_file_t *file;
+    gz_sign_round_t *r = NULL;
+    uint32_t live_c;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->ch[i].used) live = &p->ch[i];
+        else k = &p->ch[i];
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++) {
+        if (live && p->idx[i].used && !memcmp(p->idx[i].channel_id, live->channel_id, 32)) x = &p->idx[i];
+        if (!p->idx[i].used) y = &p->idx[i];
+    }
+    CHECK(live && k && x && y);
+    if (!live || !k || !x || !y) return;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++)
+        if (!memcmp(N[1].n->sign->rounds[i].id, x->round_id, 32)) r = &N[1].n->sign->rounds[i];
+    CHECK(r != NULL);
+    if (!r) return;
+    r->state = GZ_SIGN_ROUND_LIVE;
+    live_c = live->c;
+    file = live->file + (k - live);                                /* the slots' files, side by side (take_slot) */
+    *y = *x;
+    *k = *live;
+    k->file = file;
+    y->scope[0] ^= 1;
+    k->scope[0] ^= 1;
+    k->leaf[k->leaf_len - 4] ^= 1;                                 /* another leaf, by its lock time */
+    gz_tx_txid(k->leaf, k->leaf_len, k->channel_id);
+    memcpy(y->channel_id, k->channel_id, 32);
+    y->c = k->c = 200;
+    gz_chw_init(k->file, k->channel_id, 0);
+    op_member_restart();
+    CHECK(live->active && k->active && p->pay_ready);              /* the Live one bound before any newer attempt; kills b9b3-start-live-last */
+    CHECK(p->pcfg.ch[live - p->ch].e == &live->e && p->pcfg.ch[k - p->ch].e == &p->dead);   /* kills b9b3-pay-setup */
+    CHECK(op_reserve() == 0 && live->active && live->c == live_c); /* its signer stays its own; kills b9b3-live-parked */
+}
+
+/* HH-33e, f: a member that finishes its opening and withholds its ack, attempt after attempt. The host never signed a
+ * funding, so its places are free at once; this honest member keeps each channel whose commitment 0 it stored, and
+ * still takes part in the next attempt, until its places are used up: then it answers no ready check, so it is not
+ * named for an attempt it could not finish. */
+static void op_attempts(const ct_world_t *w)
+{
+    uint8_t ids[GZ_NODE_MAX_CHANNELS][32];
+    int slot_i;
+    op_world(w);
+    slot_i = gz_route_slot_by_scope(N[1].n, w->scope);
+    for (int a = 0; a < (int)GZ_NODE_MAX_CHANNELS; a++) {
+        size_t m0 = h_mark(&N[1]);
+        chp_chan_t *k;
+        if (a) {
+            op_next(w, (uint8_t)(0x40 + a));
+            CHECK(op_reserve() == 1);                              /* its signer holds the new attempt's tree; kills b9b3-no-park */
+            CHECK(h_said(&N[1], m0, "chan-parked") && !h_said(&N[1], m0, "chan-hold-missing"));
+        }
+        op_start();
+        for (int i = 0; i < 8; i++) w_turn();
+        k = ct_chan(1);
+        CHECK(k && k->active && !k->opening && k->e.p.own_n == 0 && CT_NOW[1] == 1 && gz_chp_commit0(N[1].n, op_round(1), NULL) == 1);
+        CHECK(op_idx(0) && op_idx(0)->state == 2 && op_places(0) == 3 && op_places(1) == (uint32_t)a + 1);
+        if (!k) return;
+        memcpy(ids[a], CT_ID, 32);
+        op_withheld();
+        CHECK(op_places(0) == 0 && op_idx(0)->state == 3 && gz_op_room(N[0].n, NULL) == GZ_NODE_MAX_CHANNELS && CT_NOW[0] == 0);   /* kills b9b3-host-kept */
+        CHECK(op_idx(1)->state == 2 && ct_chan(1));                /* its commitment 0 may still be needed */
+        for (int b = 0; b <= a; b++) {
+            chp_chan_t *o = NULL;
+            for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+                if (N[1].n->chp->ch[i].used && !memcmp(N[1].n->chp->ch[i].channel_id, ids[b], 32)) o = &N[1].n->chp->ch[i];
+            CHECK(o && o->active == (b == a) && (b == a || (o->have_snap && o->snap.own_n == 0)));   /* kills b9b3-park-unsnapped */
+        }
+        op_member_restart();                                       /* killed and started between two attempts */
+        CHECK(CT_NOW[1] == 1 && ct_chan(1) && ct_chan(1)->active && !memcmp(CT_HELD[1], op_round(1)->id, 32));   /* kills b9b3-start-oldest */
+        CHECK(!zd_line("chan-terms-refused", "") && !zd_line("chan-bind-refused", "") && !zd_line("chan-open-failed", ""));
+        CHECK(N[1].n->chp->pay_on && !N[1].n->chp->pay_ready);     /* no payment over an unfunded factory; kills b9b3-pay-resumed */
+        CHECK(op_places(1) == (uint32_t)a + 1);
+        CHECK(gz_op_member_full(N[1].n, w->scope) == (a + 1 == (int)GZ_NODE_MAX_CHANNELS));   /* kills b9b3-member-room */
+        CHECK(N[1].n->slots[slot_i].lobby.m.budget.blocked(N[1].n->slots[slot_i].lobby.m.budget.ctx, w->scope) ==
+              (a + 1 == (int)GZ_NODE_MAX_CHANNELS));               /* kills b9b3-ready-when-full */
+    }
+    op_next(w, 0x60);
+    CHECK(N[1].n->sign->cfg.may_take(N[1].n->sign->cfg.hook_ctx, op_round(1)) == 0);   /* nor a proposal; kills b9b3-take-when-full */
+    /* the first attempt's funding input spent elsewhere and buried: its place, and no other's, is free again */
+    {
+        uint32_t c0 = 0, un = CT_SG[1].unbound;
+        op_dead(w, 0x3d);
+        CHECK(op_places(1) == GZ_NODE_MAX_CHANNELS - 1 && !gz_op_member_full(N[1].n, w->scope));   /* kills b9b3-dead-kept */
+        for (uint32_t i = 0; i < CHP_IDX_MAX; i++) {
+            const chp_idx_t *x = &N[1].n->chp->idx[i];
+            if (x->used && !memcmp(x->channel_id, ids[0], 32)) c0 = x->state == 3 ? x->c : 0;
+        }
+        CHECK(c0 > 0 && op_batch_of(1, OP_REC_INDEX, 18, 3, 0) < 0);   /* retired on record; CT_ID is another's */
+        op_dead(w, 0x3d);                                          /* told twice: nothing more */
+        CHECK(op_places(1) == GZ_NODE_MAX_CHANNELS - 1 && CT_SG[1].unbound == un);
+        CHECK(N[1].n->sign->cfg.may_take(N[1].n->sign->cfg.hook_ctx, op_round(1)) == 1);
+        CHECK(op_reserve() == 1 && op_idx(1) && op_idx(1)->c > c0);   /* the index is never given again */
+    }
+    op_pay_one_live();
+    CHECK(gz_node_error_status(N[0].n) == GZ_OK && gz_node_error_status(N[1].n) == GZ_OK);
+}
+
+static void op_body_attempts(const ct_world_t *w) { op_attempts(w); }
 static void op_body_failed(const ct_world_t *w) { op_failed_restarts(w); }
 static void op_body_member(const ct_world_t *w) { op_member_hostile(w); }
 static void op_body_host(const ct_world_t *w) { op_host_hostile(w); op_room(); }
@@ -695,6 +1018,8 @@ static void test_chan_opening(void)
     }
     CT_BODY = op_body_failed;
     zd_gate_at(1);
+    CT_BODY = op_body_attempts;
+    zd_gate_at(2);
     CT_BODY = op_body_member;
     zd_gate_at(2);
     CT_BODY = op_body_host;

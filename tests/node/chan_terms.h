@@ -7,11 +7,12 @@
  * HH-29 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): ct_hostile_open, ct_hostile_place, ct_ack_depth and
  * ct_restarts; each case states the member's outcome. */
 
-static struct { uint32_t signed_other, completed, bound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
+static struct { uint32_t signed_other, completed, bound, unbound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
 static int CT_SIDE[2] = {0, 1};
 static int CT_BAD_PSIG;   /* the other side's partial signature does not complete commitment 0 (chan_opening.h) */
 static const gz_che_t *CT_WATCH;      /* the member's engine: how it marked the payment its commitment first holds */
 static int CT_MARK = -1;
+static int CT_NOW[2];           /* channels bound now, by side */
 static uint64_t CT_BIND_MORE;   /* the signer's leaf holds this much more than the leaf does */
 
 static int ct_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
@@ -108,6 +109,7 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     if (!gz_tx_parse(b->leaf, b->leaf_len, &in) || !gz_tx_output(b->leaf, b->leaf_len, &in, 0, amount, &spk, &sl)) return 1;
     *amount += CT_BIND_MORE;
     CT_SG[*(int *)ctx].bound++;
+    CT_NOW[*(int *)ctx]++;
     sg->ctx = ctx;
     sg->vnonce = ct_vnonce;
     sg->sign_other = ct_sign_other;
@@ -120,12 +122,27 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     sg->claims = ct_claims;
     return 0;
 }
+static void ct_unbind(void *ctx, gz_che_signer_t *sg)
+{
+    if (!sg || !sg->ctx) return;
+    CT_SG[*(int *)ctx].unbound++;
+    CT_NOW[*(int *)ctx]--;
+    memset(sg, 0, sizeof *sg);
+}
+/* The real signer's rule (signer/hold.c): one tree a lobby, another attempt's only while no channel of it is bound. */
 static int CT_HOLD_REFUSE;   /* the signer refuses the round's tree (chan_opening.h) */
-static int ct_hold(void *ctx, const gz_chan_hold_t *h) { return CT_HOLD_REFUSE ? 1 : fc_hold(ctx, h); }
+static uint8_t CT_HELD[2][32];
+static int ct_hold(void *ctx, const gz_chan_hold_t *h)
+{
+    int s = *(int *)ctx;
+    if (CT_HOLD_REFUSE || (CT_NOW[s] > 0 && memcmp(CT_HELD[s], h->signed_round_id, 32) != 0)) return 1;
+    memcpy(CT_HELD[s], h->signed_round_id, 32);
+    return fc_hold(ctx, h);
+}
 static const gz_chan_port_t CT_PORTS[2] = {
-    {.ctx = &CT_SIDE[0], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = ct_hold,
+    {.ctx = &CT_SIDE[0], .keys = ct_keys, .bind = ct_bind, .unbind = ct_unbind, .index = fc_index, .hold = ct_hold,
      .node_id = fc_node_id, .onion_ecdh = fc_ecdh, .invoice = fc_invoice},
-    {.ctx = &CT_SIDE[1], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = ct_hold,
+    {.ctx = &CT_SIDE[1], .keys = ct_keys, .bind = ct_bind, .unbind = ct_unbind, .index = fc_index, .hold = ct_hold,
      .node_id = fc_node_id, .onion_ecdh = fc_ecdh, .invoice = fc_invoice}};
 static const gz_chan_port_t *ct_port(int n) { return &CT_PORTS[n == 0 ? 0 : 1]; }
 

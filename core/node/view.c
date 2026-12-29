@@ -488,7 +488,7 @@ static gz_status_t attention(gz_node_t *c, slot_t *s, int force, gz_action_list_
          * further attempt of this lobby (an earlier one Abandoned), or a proposal of it was refused for want of
          * a place to follow its factory. The more pressing: unlocking would not help. */
         if (c->sign_on && gz_sign_lobby_abandoned(c->sign, s->scope)) which = GZ_WHICH_ABANDONED;   /* RULE-NODE:BUDGET_TOLD */
-        else if (s->budget_full) which = GZ_WHICH_ALL;
+        else if (s->budget_full || gz_op_member_full(c, s->scope)) which = GZ_WHICH_ALL;   /* no place for its factory, or its channel */
         if (which) code = GZ_ATT_WATCH_BUDGET_FULL;
     } else {
         for (int q = 0; q < s->lobby.h.n_seats; q++) count += s->lobby.h.seats[q].refused != 0;

@@ -868,6 +868,7 @@ static gz_status_t hold_line(gz_action_list_t *out, const char *what, const uint
     return log_text(out, &t);
 }
 
+static gz_status_t op_park(gz_node_t *c, const gz_sign_round_t *r, const char **why, gz_action_list_t *out);
 gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, uint32_t key_index, const char *at,
                         int *held, gz_action_list_t *out)
 {
@@ -907,6 +908,10 @@ gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, 
         h.current_sig = s->lobby.m.current_sig;
         h.payout_index = s->lobby.m.payout_index;
     }
+    if (!why && strcmp(at, "start") != 0) {   /* the lobby's earlier attempts let go of the signer first (d2-open.md 7) */
+        gz_status_t st = op_park(c, r, &why, out);
+        if (st != GZ_OK) return st;
+    }
     if (!why && (!port->hold || port->hold(port->ctx, &h) != 0)) why = "signer";   /* RULE-NODE:HOLD_SIGNER_SAYS */
     if (why) return hold_line(out, "chan-hold-missing", r->def.outer_digest, r->id, at, why);
     *held = 1;
@@ -916,6 +921,8 @@ gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, 
 /* TH-3 at the start: the round of every reservation not ended by Dead (nor refused by the signer at this
  * start) held again, each round once, before any bind. A round the signing engine no longer holds (or holds
  * as Dead, or as an attempt the host gave up) gives no hold. */
+static const gz_sign_round_t *op_hold_round(const gz_node_t *c, const uint8_t scope[32], const uint8_t round_id[32]);
+static int op_held_other(const gz_node_t *c, const chp_idx_t *x);
 static gz_status_t hold_at_start(gz_node_t *c, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -929,13 +936,8 @@ static gz_status_t hold_at_start(gz_node_t *c, gz_action_list_t *out)
             dup = p->idx[j].used && p->idx[j].state != 3u && !p->idx[j].refused &&
                   memcmp(p->idx[j].round_id, x->round_id, 32) == 0 && memcmp(p->idx[j].scope, x->scope, 32) == 0;
         if (dup) continue;
-        for (size_t k = 0; c->sign_on && c->sign && k < GZ_SIGN_MAX_ROUNDS && !r; k++) {
-            const gz_sign_round_t *q = &c->sign->rounds[k];
-            if (q->state == GZ_SIGN_ROUND_FREE || q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||
-                q->state == GZ_SIGN_ROUND_FAILED)
-                continue;
-            if (memcmp(q->id, x->round_id, 32) == 0 && memcmp(q->def.outer_digest, x->scope, 32) == 0) r = q;
-        }
+        r = op_hold_round(c, x->scope, x->round_id);
+        if (r && op_held_other(c, x)) continue;                                            /* RULE-NODE:HOLD_START_ONE */
         if (!r) {
             st = hold_line(out, "chan-hold-missing", x->scope, x->round_id, "start", "round");
             continue;
@@ -2670,6 +2672,68 @@ static int op_waits(const gz_node_t *c, const chp_chan_t *k)
     return !r || r->state != GZ_SIGN_ROUND_LIVE;                                             /* RULE-NODE:OP_WAITS_LIVE */
 }
 
+/* The round named, if a tree of it may still be held by the signer: not one that is over for good. */
+static const gz_sign_round_t *op_hold_round(const gz_node_t *c, const uint8_t scope[32], const uint8_t round_id[32])
+{
+    for (size_t k = 0; c->sign_on && c->sign && k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *q = &c->sign->rounds[k];
+        if (q->state == GZ_SIGN_ROUND_FREE || q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||
+            q->state == GZ_SIGN_ROUND_FAILED)
+            continue;
+        if (memcmp(q->id, round_id, 32) == 0 && memcmp(q->def.outer_digest, scope, 32) == 0) return q;
+    }
+    return NULL;
+}
+
+/* The start: the signer holds one tree a lobby. 1 if the lobby of reservation x has an attempt that comes before x's:
+ * one Live before any other, else the newest (the higher c, never given again). */
+static int op_held_other(const gz_node_t *c, const chp_idx_t *x)
+{
+    const gz_sign_round_t *mine = op_hold_round(c, x->scope, x->round_id);
+    int live = mine && mine->state == GZ_SIGN_ROUND_LIVE;
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++) {
+        const chp_idx_t *y = &c->chp->idx[i];
+        const gz_sign_round_t *o;
+        int o_live;
+        if (!y->used || y->state == 3u || y->refused || memcmp(y->scope, x->scope, 32) != 0 ||
+            memcmp(y->round_id, x->round_id, 32) == 0 || !(o = op_hold_round(c, y->scope, y->round_id)))
+            continue;
+        o_live = o->state == GZ_SIGN_ROUND_LIVE;
+        if (o_live > live || (o_live == live && (!mine || y->c > x->c))) return 1;           /* RULE-NODE:HOLD_START_NEWEST */
+    }
+    return 0;
+}
+
+/* The signer holds one tree a lobby, and takes another attempt's only while no channel of the lobby is bound
+ * (signer/hold.c). Before round r's is asked for, the channels of the lobby's earlier attempts let go of it: all they
+ * had to sign is signed (commitment 0), and nothing of them moves unless their own factory goes Live, which at most
+ * one attempt's can (H11: one funding input 0). Their records, their index and their place stay; a start binds the
+ * one that is Live. A channel of a Live factory, or one partway (op_over ended those), never lets go: *why, no hold. */
+static gz_status_t op_park(gz_node_t *c, const gz_sign_round_t *r, const char **why, gz_action_list_t *out)
+{
+    const gz_chan_port_t *port = c->cfg.chan;
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int pass = 0; pass <= 1; pass++)
+        for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+            chp_chan_t *k = &p->ch[i];
+            const chp_idx_t *x = k->used ? idx_by_id(p, k->channel_id) : NULL;
+            if (!k->used || !k->active || memcmp(k->scope, r->def.outer_digest, 32) != 0 ||
+                (x && memcmp(x->round_id, r->id, 32) == 0))
+                continue;
+            if (pass == 0) {
+                if (!k->in_round || k->opening || !op_waits(c, k) || k->role != GZ_CH_SIDE_MEMBER) { *why = "live"; return GZ_OK; }   /* RULE-NODE:OP_PARK_NOT_LIVE */
+                continue;
+            }
+            k->snap = k->e.p;                                                               /* RULE-NODE:OP_PARK_SNAP */
+            k->have_snap = 1;
+            port->unbind(port->ctx, &k->e.cfg.signer);
+            k->active = 0;
+            st = log_line(out, "chan-parked", k, NULL);
+        }
+    return st;
+}
+
 /* Carry out one engine call's actions, in order. */
 static gz_status_t apply(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
 {
@@ -4325,14 +4389,33 @@ static gz_status_t op_retire(gz_node_t *c, chp_idx_t *x, gz_action_list_t *out)
     return k ? op_clear(c, k, out) : GZ_OK;
 }
 
-/* Host: the round of reservation x failed before any final signature of it was made: nobody can ever complete its
- * tree, so the channel's place is free again. A round that was combined is left to its end (Dead). */
+/* Host: the tree of reservation x can never be funded, for sure, so the channel's place is free again, whatever its
+ * members hold of it: its round failed, which it only does before its Funding outcome, where alone this host signs the
+ * funding; or the lobby's funding ended with nothing that can still be buried (gz_fd_host_funding). */
 static int op_never(const gz_node_t *c, const chp_idx_t *x)
 {
     const gz_sign_round_t *r;
+    int funding;
     if (!x->used || x->role != 1u || x->state == 3u) return 0;
     r = op_round_of(c, x);
-    return r && r->state == GZ_SIGN_ROUND_FAILED && r->tier_state[0] != GZ_SIGN_TIER_DONE && !r->have_final[0];   /* RULE-NODE:OP_NEVER_COMBINED */
+    funding = gz_fd_host_funding(c, x->scope, r ? r->def.funding_txid : NULL);
+    return funding > 0 || (funding == 0 && r && r->state == GZ_SIGN_ROUND_FAILED);           /* RULE-NODE:OP_NEVER_FUNDED */
+}
+
+/* 1 if the round of opening k no longer waits for it: given up by either side, over, or (a member) followed by the
+ * lobby's next attempt, whose proposal this member has answered and not yet signed. */
+static int op_over(const gz_node_t *c, const chp_chan_t *k)
+{
+    const gz_sign_round_t *r = op_round_of(c, idx_by_id(c->chp, k->channel_id));
+    if (k->role == GZ_CH_SIDE_HOST) return !gz_sign_waits_opening(c->sign, r);
+    for (size_t i = 0; c->sign_on && c->sign && i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *q = &c->sign->rounds[i];
+        if (q != r && q->state == GZ_SIGN_ROUND_ACTIVE && !q->ever_partial && q->def.purpose == 1 &&
+            memcmp(q->def.outer_digest, k->scope, 32) == 0)
+            return 1;                                                                        /* RULE-NODE:OP_NEXT_ENDS */
+    }
+    return !r || r->ack_refused || r->why == GZ_SIGN_WHY_HOST_ABORT ||
+           (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED);
 }
 
 /* An opening partway ends for good (OF-1, OF-2, OF-5): said, retired where nothing of it was signed for this side,
@@ -4545,6 +4628,7 @@ static gz_status_t op_message(gz_node_t *c, chp_chan_t *k, const gz_event_t *ev,
         k->dropped++;
         return log_line(out, "chan-drop", k, "why=not-live");                                /* RULE-NODE:OP_NOT_LIVE */
     }
+    if (op_over(c, k)) return op_fail(c, k, "round", out);                                   /* RULE-NODE:OP_ROUND_WAITS */
     if (held_bare(p, k)) return op_fail(c, k, "pay_held", out);
     if (kind > 1030) return op_fail(c, k, "order", out);                                     /* RULE-NODE:OP_ORDER */
     if (kind == 1026 && k->unsaved && !op_learn(c, k, kind, rec)) return op_fail(c, k, "keys", out);
@@ -4567,15 +4651,65 @@ void gz_op_due(gz_node_t *c, const gz_sign_round_t *r)
         c->op_due |= 1u << (r - c->sign->rounds);
 }
 
-uint32_t gz_op_room(const gz_node_t *c)
+/* The channels round r will still open here: its members' (host) or this member's own, less those begun. */
+static uint32_t op_to_come(const gz_node_t *c, const gz_sign_round_t *r)
 {
     const chp_t *p = c->chp;
-    uint32_t n = 0;
-    for (int i = 0; p && i < GZ_NODE_MAX_CHANNELS; i++) {
+    uint32_t want, begun = 0;
+    if (r->state == GZ_SIGN_ROUND_FREE || !r->def.design2 || r->def.purpose != 1) return 0;
+    if (c->cfg.host ? r->state != GZ_SIGN_ROUND_ACTIVE
+                    : r->ack_refused || r->why == GZ_SIGN_WHY_HOST_ABORT ||
+                      (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED))
+        return 0;
+    want = c->cfg.host ? r->def.n_participants - 1u : 1u;
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
+        begun += p->idx[i].used && memcmp(p->idx[i].round_id, r->id, 32) == 0 && memcmp(p->idx[i].scope, r->def.outer_digest, 32) == 0 &&
+                 (p->idx[i].state != 1u || find_id(c->chp, p->idx[i].channel_id));
+    return begun < want ? want - begun : 0;
+}
+
+uint32_t gz_op_room(const gz_node_t *c, const uint8_t *but)
+{
+    const chp_t *p = c->chp;
+    uint32_t n = 0, due = 0;
+    if (!p) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         const chp_idx_t *x = p->ch[i].used && p->ch[i].in_round ? idx_by_id(c->chp, p->ch[i].channel_id) : NULL;
-        n += !p->ch[i].used || (x && op_never(c, x));
+        n += !p->ch[i].used || (x && op_never(c, x)) || (but && p->ch[i].opening && memcmp(p->ch[i].scope, but, 32) == 0);
     }
-    return n;
+    for (size_t i = 0; c->sign_on && c->sign && i < GZ_SIGN_MAX_ROUNDS; i++)
+        if (!but || memcmp(c->sign->rounds[i].def.outer_digest, but, 32) != 0) due += op_to_come(c, &c->sign->rounds[i]);   /* RULE-NODE:OP_ROOM_DUE */
+    return n > due ? n - due : 0;
+}
+
+int gz_op_member_full(const gz_node_t *c, const uint8_t scope[32])
+{
+    int i = gz_route_slot_by_scope(c, scope);
+    const slot_t *s = i >= 0 ? &c->slots[i] : NULL;
+    if (c->cfg.host || !c->chp_on || !s || s->kind != SLOT_KIND_LOBBY || s->host || !s->lobby.m.have_terms ||
+        gz_tree_member_profile(&s->lobby.m.terms) != GZ_TREE_PROFILE_D2)
+        return 0;
+    return gz_op_room(c, scope) == 0;
+}
+
+/* Every reservation of the attempt, and the channel at it, unless its factory is Live. */
+gz_status_t gz_op_gone(gz_node_t *c, void *arg, gz_action_list_t *out)
+{
+    const op_gone_t *g = arg;
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    int slot;
+    for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++) {
+        chp_idx_t *x = &p->idx[i];
+        chp_chan_t *k = x->used ? find_id(p, x->channel_id) : NULL;
+        if (!x->used || x->state == 3u || memcmp(x->scope, g->scope, 32) != 0 || (k && (!k->in_round || !op_waits(c, k)))) continue;
+        if ((k && k->have_fund_op && memcmp(k->fund_op.txid, g->funding->txid, 32) == 0 && k->fund_op.vout == g->funding->vout) ||
+            (g->round_id && memcmp(x->round_id, g->round_id, 32) == 0))
+            st = op_retire(c, x, out);
+    }
+    slot = gz_route_slot_by_scope(c, g->scope);
+    if (slot >= 0) c->sg_touched |= 1u << slot;   /* its view: a place again */
+    return st;
 }
 
 /* O1 to participant c->op_pos of the round at c->op_round (R5), once: its reservation is saved first. A member with
@@ -4650,6 +4784,9 @@ static gz_status_t op_sweep(gz_node_t *c, int eng, gz_action_list_t *out)
     (void)eng;
     for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++)
         if (op_never(c, &p->idx[i])) st = op_retire(c, &p->idx[i], out);
+    for (int i = 0; !c->cfg.host && i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++)
+        if (p->ch[i].used && p->ch[i].opening && op_over(c, &p->ch[i])) st = op_fail(c, &p->ch[i], "round", out);
+    c->n_op = 0;   /* a round that is over is told nothing */
     return st;
 }
 
@@ -4657,6 +4794,8 @@ static int op_sweep_due(const gz_node_t *c)
 {
     for (uint32_t i = 0; c->cfg.host && i < CHP_IDX_MAX; i++)
         if (op_never(c, &c->chp->idx[i])) return 1;
+    for (int i = 0; !c->cfg.host && i < GZ_NODE_MAX_CHANNELS; i++)
+        if (c->chp->ch[i].used && c->chp->ch[i].opening && op_over(c, &c->chp->ch[i])) return 1;   /* RULE-NODE:OP_ENDS_WITH_ROUND */
     return 0;
 }
 
@@ -6472,6 +6611,10 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
                 st = ct_line(out, "chan-terms-refused", k, why);
                 continue;
             }
+        }
+        if (k->in_round && op_held_other(c, idx_by_id(p, k->channel_id))) {   /* another attempt's tree is held */
+            st = log_line(out, "chan-parked", k, "at=start");
+            continue;
         }
         if (!activate(c, k, NULL)) {
             st = log_line(out, "chan-bind-refused", k, NULL);

@@ -647,8 +647,18 @@ typedef struct {
 } op_tell_t;
 void gz_op_due(gz_node_t *c, const gz_sign_round_t *r);
 gz_status_t gz_op_drain(gz_node_t *c, gz_action_list_t *out);
-/* Host: how many members' channels a new round can open: the free slots, and those of attempts that failed. */
-uint32_t gz_op_room(const gz_node_t *c);
+/* The channel places a new round can use: the free ones, and those of attempts that can never be funded, less those
+ * the rounds under way will take. `but` (NULL: none): a lobby whose own openings under way are not counted. */
+uint32_t gz_op_room(const gz_node_t *c, const uint8_t *but);
+/* Member: 1 while it has no place for the channel of a further attempt of design-2 lobby `scope`. */
+int gz_op_member_full(const gz_node_t *c, const uint8_t scope[32]);
+/* The member's attempt of this funding (op_gone_t) is Dead: its reservation retired, its channel's place free. */
+typedef struct {
+    const uint8_t *scope;
+    const gz_outpoint_t *funding;
+    const uint8_t *round_id;        /* NULL: not known */
+} op_gone_t;
+gz_status_t gz_op_gone(gz_node_t *c, void *arg, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
 /* B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a design-2 round's payouts and the held set's
@@ -1768,6 +1778,7 @@ int gz_fd_funding_void(const gz_node_t *c, const uint8_t scope[32]);      /* the
 int gz_xs_void_pending(const gz_node_t *c, const uint8_t scope[32]);      /* an exit engine of the scope not ended */
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
 int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
+int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32]);
 /* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
 int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
 /* After a signing or funding call: the signing engine archives the Abandoned attempts of each lobby the call dropped

@@ -444,6 +444,13 @@ int gz_sg_may_take(void *ctx, const gz_sign_round_t *r)
     gz_node_t *c = ctx;
     size_t places, busy = 0;
     int i;
+    if (!c->cfg.host && r->def.design2 && gz_op_member_full(c, r->def.outer_digest)) {   /* RULE-NODE:OP_FULL_NOT_TAKEN */
+        if ((i = sg_slot(c, r->def.outer_digest)) >= 0) c->sg_touched |= 1u << i;       /* its view: watch_budget_full */
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "chan-places-full", r->def.outer_digest, NULL, " places=",
+                                    (uint64_t)GZ_NODE_MAX_CHANNELS, NULL, 0);
+        return 0;
+    }
     if (!c->fund_on || c->cfg.host) return 1;
     places = gz_fund_member_places_if(c->fund, r->def.outer_digest, gz_fd_scope_busy, c);   /* RULE-NODE:BUDGET_PLACES_BUSY */
     for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
@@ -1374,7 +1381,7 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     if (d2 && (!c->sg_d2 || h->n_participants < 4))
         return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);
     /* B9b: a round whose channels could not all be opened would only cost its members their partial signatures */
-    if (d2 && c->chp_on && gz_op_room(c) < n) return sg_refuse_begin(c, h, "sign-begin-refused-channels", out);   /* RULE-NODE:OP_ROOM */
+    if (d2 && c->chp_on && gz_op_room(c, NULL) < n) return sg_refuse_begin(c, h, "sign-begin-refused-channels", out);   /* RULE-NODE:OP_ROOM */
     /* B0-3: a new design-2 factory is spare rule 1, so its funding is R1(root) (terms.md 4.2a) */
     if (gz_tree_params_rule(o, (uint32_t)n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
                             d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)   /* RULE-NODE:R1_HOST_FUNDING */
