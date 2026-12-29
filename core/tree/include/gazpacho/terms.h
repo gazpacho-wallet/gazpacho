@@ -270,6 +270,22 @@ static inline uint32_t gz_terms_floor(const gz_terms_limits_t *l)
     return l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u;
 }
 
+/* THE JOIN RULE'S MINIMUM R (terms.md 9 "The join rule"; MILESTONE-PLAN ruling 37): a member joins only a
+ * factory whose host pre-pays exits at R (term 32) or more of its network's minimum. No setting of the member
+ * changes it. A condition of joining and of signing the creation, never of a payment.
+ * [CRITICAL] D-joinr-1: signet's value is the owner's low point for test networks (register rows 193, 268),
+ * still to be confirmed as the minimum. The main network has none on purpose. */
+#define GZ_JOIN_MIN_RATE_SIGNET 100u   /* sat/kvB: 0.1 sat/vB */
+/* The minimum of the network whose genesis hash (term 2) is `chain`, sat/kvB; 0: none is decided for it, and
+ * then nothing is joined there. */
+uint32_t gz_join_min_rate(const uint8_t chain[32]);
+/* 1 if a host that pre-pays `rate` sat/kvB may be joined on `chain`; 0 also for no rate (0), no chain, and a
+ * network without a minimum. 64 bits, as record 30 carries it: never cut before it is compared. */
+int gz_join_rate_ok(const uint8_t *chain, uint64_t rate);
+
+/* Not a record type: the code under which the lobby's comparison names the join rule's minimum R. */
+#define GZ_TT_FIT_JOIN_RATE 0xf1
+
 /* Not a record type: the code under which the lobby's comparison names the
  * worst-case exit cost (max_exit_cost and planning_feerate), after every
  * type of the records. */

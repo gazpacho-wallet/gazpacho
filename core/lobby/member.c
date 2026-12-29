@@ -521,6 +521,10 @@ static gz_status_t evaluate(gz_lobby_member_t *m, gz_action_list_t *out)
         }
         return GZ_OK;
     }
+    /* A seat taken by a version without the join rule: once its round has started, or its creation is handed over,
+     * it is not made unready here. A proposal not yet taken is still judged before signing (core/node, sg_build). */
+    if (term == GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m)))
+        return GZ_OK;                                 /* RULE-LOBBY:JOIN_MIN_RATE_NOT_LATE */
     if (m->ready) {                                   /* whatever was told before: unready now */
         m->last_class = cls;
         m->last_term = term;

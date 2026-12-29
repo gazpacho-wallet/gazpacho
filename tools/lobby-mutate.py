@@ -416,6 +416,18 @@ NAMED = [
      "if ((uint32_t)gz_lw_get(a, 4) >= GZ_LOBBY_PAYOUT_INDEX_END ||", "if (0 ||"),
     ("member.c", "restore: a payout_index record in an INTERIM lobby",
      " || (m->have_terms && !design2(m)))\n            return GZ_ERR_CORRUPT;", ")\n            return GZ_ERR_CORRUPT;"),
+    # HH-32: the join rule's minimum R (test_lobby test_join_rate)
+    ("fit.c", "join rate: not asked",
+     "if (!gz_join_rate_ok(o->chain, o->tree_feerate))", "if (0)"),
+    ("member.c", "join rate: a creation handed over judged",
+     "GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
+     "GZ_TT_FIT_JOIN_RATE && gz_lobby_member_in_round(m)"),
+    ("member.c", "join rate: a started round judged",
+     "GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
+     "GZ_TT_FIT_JOIN_RATE && m->round_state >= GZ_LOBBY_FUNDING"),
+    ("member.c", "join rate: a seat not yet in a round kept ready",
+     "GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
+     "GZ_TT_FIT_JOIN_RATE"),
 ]
 
 

@@ -117,8 +117,14 @@
   function failing(fit) {
     return (fit && fit.rows ? fit.rows : []).filter(function (r) { return r.result === "fails" || r.result === "fits_now_only"; }).map(function (r) {
       if (r.term === "host_reserve_sat") return W.reserveText(r.yours, r.offered);
+      if (r.term === "min_host_rate_sat_per_kvb") return W.hostRateText(r.offered, r.yours);
       return W.known(W.fitTerms, r.term) + ": the lobby offers " + ui.value(r.offered) + "; your limit is " + ui.value(r.yours) + ".";
     });
+  }
+
+  /* The join rule's row (local-api.md 13.4): the host's rate is under the network's minimum; no setting changes it. */
+  function lowHostRate(fit) {
+    return (fit && fit.rows ? fit.rows : []).filter(function (r) { return r.term === "min_host_rate_sat_per_kvb" && r.result === "fails"; })[0] || null;
   }
 
   function fill(ready, target) {
@@ -177,7 +183,7 @@
         h("span", {}, h("b", {}, "Channel "), u.sats(l.channel_sat)),
         h("span", {}, h("b", {}, "Joining fee "), ui.value(l.joining_fee_sat) + " sats"),
         h("span", {}, h("b", {}, "Leaving alone "), u.plural(l.exit_blocks, "block"))),
-      h("div", { class: "small" }, h("b", {}, W.known(W.fitClass, l.fit ? l.fit.class : null) + ". "), why.join(" ")));
+      h("div", { class: "small" }, h("b", {}, (lowHostRate(l.fit) ? "Cannot be joined" : W.known(W.fitClass, l.fit ? l.fit.class : null)) + ". "), why.join(" ")));
   }
 
   gz.screens.lobbies = {
@@ -373,7 +379,7 @@
   function joinBox(l, sg) {
     var msg = h("div", { id: "join-msg" }), cls = l.fit.class, r = l.terms.ranges || {}, ask = atJoin(sg);
     var btn = h("button", { type: "button", class: "btn primary", id: "join" }, "Join and be ready");
-    var why = failing(l.fit);
+    var why = failing(l.fit), lowRate = lowHostRate(l.fit);
     btn.disabled = cls !== "fits" || l.stage !== "open";
     btn.addEventListener("click", function () {
       var key = "join:" + l.id + ":" + l.terms.current.digest;
@@ -405,11 +411,12 @@
       ask ? ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs for the terms you readied for, without asking again. If anything then differs from what you see here, it refuses before sending anything.")
         : ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs by itself, without asking again. If anything then differs from what you see here, it refuses before sending anything."),
       ask ? h("p", { class: "small", id: "join-gate-words" }, "Joining ready asks for your password. " + W.signing.at_join) : null,
-      cls === "does_not_fit" ? ui.notice("bad", "Join is off: this lobby does not fit your conditions.", why.join(" ")) : null,
+      lowRate ? h("div", { id: "refused-host-rate" }, ui.notice("bad", "Join is off: the host pre-pays too little for exits.", W.hostRateText(lowRate.offered, lowRate.yours))) : null,
+      cls === "does_not_fit" && !lowRate ? ui.notice("bad", "Join is off: this lobby does not fit your conditions.", why.join(" ")) : null,
       cls === "does_not_fit" ? exitRefusals(l) : null,
       cls === "fits_only_now" ? ui.notice("warn", "Join is off: this lobby fits only now.", "The host may move a value outside your limits before the start. " + why.join(" ")) : null,
       l.stage !== "open" ? ui.notice("warn", "This lobby is not open for joining any more.") : null,
-      msg, ui.actions(btn, cls !== "fits" ? h("a", { class: "btn", href: "#/conditions" }, "See my conditions") : null));
+      msg, ui.actions(btn, cls !== "fits" && !lowRate ? h("a", { class: "btn", href: "#/conditions" }, "See my conditions") : null));
   }
 
   function waiting(l, sg) {
