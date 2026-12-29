@@ -1070,6 +1070,7 @@ static int zd_hold(void *ctx, const gz_chan_hold_t *h)
     memcpy(ZD.current_sig, h->current_sig, 64);
     return ZD.refuse ? 1 : 0;
 }
+static const gz_chan_port_t *ct_port(int n);   /* chan_terms.h */
 static const gz_chan_port_t ZD_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_bind, .unbind = fc_unbind,
                                        .index = zd_index, .hold = zd_hold, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
                                        .invoice = fc_invoice};
@@ -1153,7 +1154,7 @@ static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_
     h->cfg.secp = TCTX;
     h->cfg.sign_mem = TMEM[n];
     h->cfg.sign_mem_size = gz_node_sign_size();
-    if (FC_ON[n]) h->cfg.chan = FC_ON[n] == 2 ? &ZD_PORT : &FC_PORT;   /* test_unsure_pay_node's channel; 2: the design-2 gate's */
+    if (FC_ON[n]) h->cfg.chan = FC_ON[n] == 3 ? ct_port(n) : FC_ON[n] == 2 ? &ZD_PORT : &FC_PORT;   /* test_unsure_pay_node's channel; 2: the design-2 gate's */
     WWALLET[n].can_plan = w_can_plan;
     WWALLET[n].ctx = h;
     h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
@@ -1259,6 +1260,7 @@ typedef struct {
 /* T1 with this world's host key, `target` seats and a deadline `plus` seconds
  * after T1's (a different lobby for each `plus`); T2 for it. */
 static uint8_t W_TREE_DESIGN;   /* B9-1: term 40 of the next make_terms (0: absent, INTERIM) */
+static uint32_t W_RATE;         /* term 32 of the next make_terms, sat/kvB (0: T1's 100) */
 static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t plus)
 {
     uint8_t t1[512], t2[128], d1[32];
@@ -1278,6 +1280,7 @@ static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t p
     if (o.n_shapes && target > o.shapes[o.n_shapes - 1].max_members) o.shapes[o.n_shapes - 1].max_members = target;
     o.deadline += plus;
     o.tree_design = W_TREE_DESIGN;
+    if (W_RATE) o.tree_feerate = W_RATE;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
     gz_terms_outer_digest(t->outer, t->on, t->scope);
@@ -6270,6 +6273,17 @@ static int zd_line(const char *head, const char *tail)
 /* Member 1's node, its round naming it at position `seat` (1 to 3): its payout script is record 64's
  * seat - 1, the other two another's. Every item's final signature is the real MuSig2 one of its signers
  * (signer/tests/d2_sign.h), so the held hook's checks (gz_xe_held_make) run on real bytes. */
+/* B9c (chan_terms.h): the same world and round, handed to a test of the channel's terms: the host too has the
+ * engine and a channel port, and both hold the round. Set: zd_gate_at makes the world, calls it and ends. */
+typedef struct {
+    uint32_t seat;
+    const uint8_t *scope;
+    gz_sign_round_t *r;             /* the member's, in its engine's last place */
+    int leaf;
+    const gz_tree_params_t *prm;
+} ct_world_t;
+static void (*CT_BODY)(const ct_world_t *w);
+
 static void zd_gate_at(uint32_t seat)
 {
     terms_t t;
@@ -6290,7 +6304,13 @@ static void zd_gate_at(uint32_t seat)
     W_PAYOUT = 1;
     FC_ON[1] = 2;
     ZD_IDX_REFUSE = 0;
-    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    if (CT_BODY) {
+        FC_ON[0] = FC_ON[1] = 3;
+        w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        FC_ON[0] = 0;
+    } else {
+        w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    }
     w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     W_PAYOUT = 0;
@@ -6401,6 +6421,14 @@ static void zd_gate_at(uint32_t seat)
             kick = (int)(ZD_T.n_nodes + j);
     CHECK(kick > 0 && ZD_PS.p[kick - ZD_T.n_nodes].first == seat - 1 && ZD_PS.p[kick - ZD_T.n_nodes].count == 1);
     if (kick <= 0) abort();
+    if (CT_BODY) {
+        const ct_world_t cw = {seat, t.scope, r, leaf, &prm};
+        N[0].n->cfg.tree_crypto = &cr;
+        CT_BODY(&cw);
+        memset(r, 0, sizeof *r);
+        w_free(3);
+        return;
+    }
 
     /* ---- R3 (review A of #282, M-2): the reservation is the member's own leaf's channel, at its own depth */
     {
@@ -7461,6 +7489,131 @@ static void d2_design_check_in(int design)
         c1->cfg.tree_import_dist = NULL;
     }
     w_free(3);
+}
+
+/* HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): node `c`'s answer to a proposal at `rate` for the
+ * check it accepted. *said: the join rule refused it (its line). */
+static uint16_t jr_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint64_t rate, int *said_it)
+{
+    static gz_rmsg_propose_t pm;
+    static gz_sign_def_t def;
+    gz_sign_build_in_t bin;
+    gz_action_list_t al;
+    uint16_t rv;
+    const char *w = "sign-refused-join-rate";
+    *said_it = 0;
+    memset(&pm, 0, sizeof pm);
+    memset(&bin, 0, sizeof bin);
+    pm.check_id = check;
+    pm.p.purpose = 1;
+    pm.p.n_participants = 4;
+    pm.p.tree_feerate = rate;
+    bin.msg = &pm;
+    bin.scope = scope;
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    c->sg_out = &al;
+    c->sg_line_st = GZ_OK;
+    rv = c->sign->cfg.build(c->sign->cfg.build_ctx, &bin, &def);
+    c->sg_out = NULL;
+    for (size_t k = 0; k < al.count; k++) {
+        const gz_action_t *a = &al.slots[k];
+        if (a->kind != GZ_ACTION_NOTIFY) continue;
+        for (size_t o = 0; o + strlen(w) <= a->u.notify.bytes.len; o++)
+            *said_it |= !memcmp(a->u.notify.bytes.data + o, w, strlen(w));
+    }
+    return rv;
+}
+
+/* HH-32a, b, c, f: a host whose terms pre-pay less than the minimum, whatever the member's own conditions say
+ * (none, a floor of 1): the member reads the terms, saves no join and sends none, takes no key into a ready, and
+ * its view names the rule with both rates. At exactly the minimum, and at the highest rate the terms allow, it
+ * joins and readies. */
+static void test_join_rate_refused(void)
+{
+    static const struct { uint32_t rate; int joins; } CASE[] = {
+        {1, 0}, {50, 0}, {99, 0}, {100, 1}, {101, 1}, {1000000, 1}
+    };
+    for (size_t k = 0; k < sizeof CASE / sizeof CASE[0]; k++) {
+        terms_t t;
+        gz_lobby_conditions_t low;
+        gz_bytes_t v;
+        slot_t *s;
+        memset(&low, 0, sizeof low);
+        low.limits.min_tree_feerate = 1;
+        w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+        CHECK(set_cond(2, NULL, &low, 0, NULL, 0) == 200);
+        W_RATE = CASE[k].rate;
+        make_terms(&t, 3, 3, 4400 + (uint32_t)k);
+        W_RATE = 0;
+        CHECK(host_open(&t, 0) == 200);
+        CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+        w_run(2000, 100);
+        CHECK(host_ready(&t) == (CASE[k].joins ? 2 : 0));
+        s = slot(0, &t);
+        CHECK(s && s->lobby.h.n_seats == (CASE[k].joins ? 2 : 0));
+        for (int n = 1; n <= 2; n++) {
+            s = slot(n, &t);
+            /* Kills jr-join-off, jr-join-only-now. */
+            CHECK(s && s->lobby.m.have_terms && s->lobby.m.joined == CASE[k].joins && s->lobby.m.ready == CASE[k].joins);
+            wview_t *w = view_of(n, GZ_VIEW_LOBBY, lid(n, &t));
+            CHECK(w && vf(w, GZ_VLB_FIT, &v) && v.len == 18);
+            if (!w || !vf(w, GZ_VLB_FIT, &v) || v.len != 18) continue;
+            if (CASE[k].joins) CHECK(v.data[0] == GZ_VFIT_FITS && v.data[1] == 0);
+            else   /* Kills jr-join-as-condition, jr-view-yours, jr-view-offered. */
+                CHECK(v.data[0] == GZ_VFIT_DOES_NOT_FIT && v.data[1] == GZ_TT_FIT_JOIN_RATE &&
+                      gz_get_u64(v.data + 2) == GZ_JOIN_MIN_RATE_SIGNET && gz_get_u64(v.data + 10) == CASE[k].rate);
+            no_errors(n);
+        }
+        w_free(2);
+    }
+}
+
+/* HH-32d, e: the host's terms were good at the join; the proposal then asks for another rate. The member judges
+ * the rate it is asked to sign: under the minimum, or none, reason 9 by the join rule itself, before the rules
+ * are asked; also a rate whose low 32 bits are good is not cut (it goes on to the rules, which hold it to the
+ * terms' own rate). */
+static void test_join_rate_at_signing(void)
+{
+    terms_t t;
+    gz_tree_crypto_t cr1;
+    w_reset();
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 4420);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    gz_node_t *c1 = N[1].n;
+    slot_t *s1 = slot(1, &t);
+    for (int k = 0; k < 400 && s1 && !s1->lobby.m.has_answered; k++) w_run(200, 50);
+    CHECK(s1 && c1->sign_on && s1->lobby.m.has_answered);
+    if (s1 && c1->sign_on && s1->lobby.m.has_answered) {
+        static const struct { uint64_t rate; int by_rule; } CASE[] = {
+            {0, 1}, {1, 1}, {99, 1}, {100, 0}, {101, 0}, {(1ull << 32) + 99, 0}, {UINT64_MAX, 0}
+        };
+        gz_tree_secp_crypto(TCTX, &cr1);
+        c1->cfg.tree_crypto = &cr1;
+        c1->cfg.tree_import = d2p_import;
+        for (size_t k = 0; k < sizeof CASE / sizeof CASE[0]; k++) {
+            int by_rule;
+            uint32_t refused = (uint32_t)c1->sg_refused;
+            uint16_t rv = jr_propose(c1, t.scope, s1->lobby.m.answered_check, CASE[k].rate, &by_rule);
+            /* Kills jr-sign-off, jr-sign-terms-rate (the rates under the minimum), jr-sign-cut-32 (2^32 + 99). */
+            CHECK(rv != 0 && by_rule == CASE[k].by_rule && (uint32_t)c1->sg_refused == refused + 1);
+            if (CASE[k].by_rule) CHECK(rv == 9);
+        }
+        c1->cfg.tree_crypto = NULL;
+        c1->cfg.tree_import = NULL;
+    }
+    w_free(3);
+}
+
+static void test_join_rate(void)
+{
+    test_join_rate_refused();
+    test_join_rate_at_signing();
 }
 
 static void test_d2_design_check(void)
@@ -9510,7 +9663,10 @@ static void test_chan_index_journal(void)
             m0 = h_mark(&h);
             CHECK(ix_start(&h) == ord[k].want);
             if (ord[k].want == GZ_OK) {
-                CHECK(ix_said_chan(&h, m0, "chan-resumed", idV));
+                /* B9c: it has the funding outpoint and no terms (channel_terms), as a build before B9c saved it: loaded,
+                 * and never set up on the stand-ins; kills b9c-older-standin */
+                CHECK(ix_said_chan(&h, m0, "chan-terms-refused", idV) && h_said(&h, m0, "why=older"));
+                CHECK(!ix_said_chan(&h, m0, "chan-resumed", idV) && !h.n->chp->ch[0].active);
                 CHECK(h.n->chp->ch[0].have_fund_op && memcmp(h.n->chp->ch[0].fund_op.txid, op, 32) == 0 &&
                       h.n->chp->ch[0].fund_op.vout == gz_get_u32(op + 32));
             }
@@ -9838,7 +9994,9 @@ static void test_chan_open_reserved(void)
             {1, 2, 0, 0, 409, "another key index (P)", "why=reservation"},
             {1, 1, 1, 0, 409, "another round", "why=reservation"},
             {1, 1, 0, 1, 409, "a reservation the signer refused at the start (rev280b L-4)", "why=open"},
-            {1, 1, 0, 0, 200, "the reservation itself", NULL},
+            /* the reservation itself passes, and then B9c's rule: the node holds no such round here, so the channel
+             * has no terms and is not opened (opened with them: chan_terms.h, ct_open_both); kills b9c-open-no-terms */
+            {1, 1, 0, 0, 409, "the reservation itself, its round not held", "why=round"},
         };
         for (size_t k = 0; k < sizeof cs / sizeof cs[0]; k++) {
             size_t m0;
@@ -9852,13 +10010,10 @@ static void test_chan_open_reserved(void)
             CHECK(st == cs[k].want);
             if (st != cs[k].want) printf("  chan_open_reserved: %s answered %d\n", cs[k].what, st);
             if (cs[k].want == 409) {
-                CHECK(h_said(&h, m0, cs[k].why) && h_said(&h, m0, "chan-index-refused") && !h_said(&h, m0, "chan-opened"));
+                CHECK(h_said(&h, m0, cs[k].why) && !h_said(&h, m0, "chan-opened"));
+                CHECK(h_said(&h, m0, k + 1 < sizeof cs / sizeof cs[0] ? "chan-index-refused" : "chan-terms-refused"));
                 CHECK(!h.n->chp->ch[0].used && h.n->chp->idx[0].state == cs[k].state && h.n->chp->idx[0].refused == cs[k].refused);
                 CHECK(!h_said(&h, m0, "chan-index-used"));
-            } else {
-                CHECK(h_said(&h, m0, "chan-index-used") && h_said(&h, m0, "chan-opened"));
-                CHECK(h.n->chp->ch[0].used && h.n->chp->ch[0].have_fund_op && h.n->chp->idx[0].state == 2);
-                CHECK(memcmp(h.n->chp->ch[0].channel_id, id, 32) == 0);
             }
             ix_free(&h);
         }
@@ -9867,7 +10022,7 @@ static void test_chan_open_reserved(void)
 
 /* ---- B9-5: the commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, G2) ---------------------------------------
  * gz_chp_commit0 over channels restored from crafted journals, their engines' commitment numbers set by the test (the
- * engine's own opening is test_channel_engine's and program_chan_index's): the member says yes only for its own
+ * engine's own opening is test_channel_engine's and chan_terms.h's): the member says yes only for its own
  * channel of the round, opened at its reservation (state 2), commitment 0 complete and not failed; the host only when
  * every member's channel has both commitments 0, naming the others in `missing`. */
 static void test_chan_commit0_hook(void)
@@ -9964,6 +10119,8 @@ static void test_chan_commit0_hook(void)
     }
     ix_free(&h);
 }
+
+#include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -12823,7 +12980,16 @@ static void test_breach_duty_held(void)
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "terms")) {   /* the ctest hostile_channel_terms (HH-29) */
+        RUN_COUNTED(test_chan_terms);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
+    if (argc > 1 && !strcmp(argv[1], "join-rate")) {   /* the hostile suite's HH-32, alone */
+        test_join_rate();
+        return check_done();
+    }
     uint64_t seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 1 && !strcmp(argv[1], "reuse_outpoint")) {
@@ -12901,6 +13067,7 @@ int main(int argc, char **argv)
     test_begin_close_answer_floor();
     test_d2_payout();
     test_d2_design_check();
+    test_join_rate();
     test_exit_slots_at_open();
     test_keys_own_role_only();
     test_report_round_by_outpoint();
@@ -12923,6 +13090,7 @@ int main(int argc, char **argv)
     test_breach_duty_held();
     test_chan_open_terms();
     test_chan_commit0_hook();
+    RUN_COUNTED(test_chan_terms);
     test_chan_open_reserved();
     test_unguarded_node();
     test_hostile(events, seed);

@@ -1,0 +1,10 @@
+# HH-32, the join rule's minimum R (terms.md 9): the pure rule. Killed by test_tree_terms.
+# Same format as tests/tree/mutants.txt.
+jr-min-99	core/tree/include/gazpacho/terms.h	#define GZ_JOIN_MIN_RATE_SIGNET 100u	#define GZ_JOIN_MIN_RATE_SIGNET 99u
+jr-min-101	core/tree/include/gazpacho/terms.h	#define GZ_JOIN_MIN_RATE_SIGNET 100u	#define GZ_JOIN_MIN_RATE_SIGNET 101u
+jr-any-network	core/tree/terms.c	return chain && tr_eq(chain, SIGNET, 32) ? GZ_JOIN_MIN_RATE_SIGNET : 0;	return chain ? GZ_JOIN_MIN_RATE_SIGNET : 0;
+jr-no-chain	core/tree/terms.c	return chain && tr_eq(chain, SIGNET, 32) ? GZ_JOIN_MIN_RATE_SIGNET : 0;	return !chain || tr_eq(chain, SIGNET, 32) ? GZ_JOIN_MIN_RATE_SIGNET : 0;
+jr-undecided-passes	core/tree/terms.c	return least != 0 && rate >= least;	return rate >= least;
+jr-strict	core/tree/terms.c	return least != 0 && rate >= least;	return least != 0 && rate > least;
+jr-off	core/tree/terms.c	return least != 0 && rate >= least;	return least != 0;
+jr-cut-32	core/tree/terms.c	return least != 0 && rate >= least;	return least != 0 && (uint32_t)rate >= least;

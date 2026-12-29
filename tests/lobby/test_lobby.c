@@ -677,6 +677,106 @@ static void test_member_classes(void)
     }
 }
 
+/* HH-32 at the lobby engine: what the host sends as term 32. `rate` 0 leaves the term out of the record. */
+static size_t rate_offer(uint8_t *buf, size_t cap, uint64_t rate, uint8_t scope[32])
+{
+    static uint8_t o[GZ_TERMS_OUTER_MAX], c[GZ_TERMS_CURRENT_MAX];
+    size_t on = 0, i = 0, cn;
+    gz_terms_current_t v;
+    while (i + 2 <= T1N) {                               /* T1's types and lengths are one byte each */
+        size_t n = 2u + T1[i + 1];
+        if (T1[i] != GZ_TT_FEERATE) { memcpy(o + on, T1 + i, n); on += n; }
+        else if (rate) { o[on] = T1[i]; o[on + 1] = 4; for (int b = 0; b < 4; b++) o[on + 2 + b] = (uint8_t)(rate >> (24 - 8 * b)); on += 6; }
+        i += n;
+    }
+    gz_terms_outer_digest(o, on, scope);
+    lt_current(T2, T2N, &T1O, SCOPE, &v);
+    memcpy(v.outer_digest, scope, 32);
+    cn = gz_terms_encode_current(&v, c, sizeof c);
+    return offer(buf, cap, scope, o, on, c, cn, &HOST);
+}
+
+static void rate_member(gz_lobby_member_t *m, const uint8_t scope[32])
+{
+    gz_ports_t p = ports();
+    gz_lobby_crypto_t cr = lt_crypto(&M1);
+    gz_lobby_conditions_t none;
+    memset(&none, 0, sizeof none);                       /* no condition of its own at all */
+    lt_member_init(m, &p, &cr, NULL, NULL, &none, scope, HOST.key[1].pub, M1.key[2].pub, M1.key[3].pub, 1);
+    m_in(m, GZ_LIN_CONNECTED);
+}
+
+/* HH-32 (terms.md 9 "The join rule"): the host's signed R under the minimum, at it, absent, huge; new terms under
+ * the same lobby; and a seat that already handed its creation over is not judged. */
+static void test_join_rate(void)
+{
+    static gz_lobby_member_t m;
+    static uint8_t buf[8000], low[8000];
+    uint8_t scope[32], lscope[32];
+    size_t n, ln;
+    static const uint32_t UNDER[] = {1, 50, 99}, OVER[] = {100, 101, 5000, 1000000}, BAD[] = {1000001, UINT32_MAX};
+    for (size_t k = 0; k < 3; k++) {
+        n = rate_offer(buf, sizeof buf, UNDER[k], scope);
+        rate_member(&m, scope);
+        CHECK(feed(&m, buf, n) == GZ_OK && note(GZ_NOTE_REFUSED, GZ_FIT_NO, GZ_TT_FIT_JOIN_RATE) && m.have_terms &&
+              !m.joined && !m.ended && sends(GZ_KIND_JOIN) == 0 && sends(GZ_KIND_READY) == 0 && !any_save());
+        CHECK(feed(&m, buf, n) == GZ_OK && A.l.count == 0);      /* the same terms again: told once */
+        {   /* no condition of the person's own loosens it */
+            gz_lobby_conditions_t c = lt_cond_fits();
+            c.current_only = 1;
+            c.limits.min_tree_feerate = 1;
+            acts_reset();
+            CHECK(gz_lobby_member_set_conditions(&m, &c, &A.l) == GZ_OK && sends(GZ_KIND_JOIN) == 0 && !m.joined);
+        }
+    }
+    for (size_t k = 0; k < 4; k++) {
+        n = rate_offer(buf, sizeof buf, OVER[k], scope);
+        rate_member(&m, scope);
+        CHECK(feed(&m, buf, n) == GZ_OK && sends(GZ_KIND_JOIN) == 1 && sends(GZ_KIND_READY) == 1 && m.joined);
+    }
+    /* absent, or past the terms' own bound: the terms are refused before any seat; nothing stands in for R */
+    for (size_t k = 0; k < 3; k++) {
+        n = rate_offer(buf, sizeof buf, k < 2 ? BAD[k] : 0, scope);
+        rate_member(&m, scope);
+        CHECK(feed(&m, buf, n) == GZ_OK && refusals() == 1 && !m.have_terms && !m.joined && m.ended &&
+              m.end_how == GZ_LOBBY_END_BAD_TERMS && sends(GZ_KIND_JOIN) == 0 && saves(GZ_REC_JOINED) == 0);
+    }
+    /* changed after the join: another R is another record, so another lobby, whose offer in this one is refused */
+    n = rate_offer(buf, sizeof buf, 100, scope);
+    ln = rate_offer(low, sizeof low, 99, lscope);
+    CHECK(memcmp(scope, lscope, 32) != 0);
+    rate_member(&m, scope);
+    CHECK(feed(&m, buf, n) == GZ_OK && m.joined && m.ready);
+    memcpy(low + GZ_LOBBY_ENV_HDR - 32, scope, 32);              /* the envelope names this lobby */
+    CHECK(feed(&m, low, ln) == GZ_OK && refusals() == 1 && m.terms.tree_feerate == 100 && sends(GZ_KIND_READY) == 0);
+    /* a seat taken before the rule existed: not ready any more; but once its creation is handed over, or its
+     * round has started, the rule changes nothing */
+    member_again(&m);
+    CHECK(m.joined && m.ready);
+    for (int late = 0; late < 3; late++) {
+        static gz_lobby_member_t o;
+        uint8_t x[300], chk[32];
+        size_t xn;
+        o = m;
+        o.terms.tree_feerate = 99;
+        if (late == 1) o.round_state = GZ_LOBBY_FUNDING;
+        if (late == 2) {
+            memset(chk, 0x44, 32);
+            memcpy(o.answered_check, chk, 32);
+            o.has_answered = 1;
+            xn = host_msg(x, sizeof x, GZ_KIND_START, chk, 0, NULL, 0, 1, &HOST);
+            memcpy(o.start_msg, x, xn);
+            o.start_len = xn;
+            o.role = 1;
+            CHECK(gz_lobby_member_in_round(&o));
+        }
+        acts_reset();
+        CHECK(gz_lobby_member_gate_opened(&o, &A.l) == GZ_OK);
+        if (late) CHECK(o.ready && A.l.count == 0);
+        else CHECK(!o.ready && sends(GZ_KIND_UNREADY) == 1 && note(GZ_NOTE_UNREADY, GZ_FIT_NO, GZ_TT_FIT_JOIN_RATE));
+    }
+}
+
 static size_t status_msg(uint8_t *buf, size_t cap, uint8_t lobby, uint8_t seat, uint32_t version, int reason)
 {
     gz_lobby_enc_t e;
@@ -5769,7 +5869,7 @@ static void test_sign_env(void)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     int i;
@@ -5792,6 +5892,11 @@ int main(void)
     T3N = lt_unhex(LT_T3, T3, sizeof T3);
     lt_outer(T1, T1N, &T1O);
     gz_terms_outer_digest(T1, T1N, SCOPE);
+    if (argc > 1 && !strcmp(argv[1], "join-rate")) {     /* the hostile suite's HH-32, alone */
+        test_join_rate();
+        return check_done();
+    }
+    test_join_rate();
     test_reason_rows();
     test_k1_member();
     test_member_production_ports();

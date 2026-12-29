@@ -1038,6 +1038,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_spender.py $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh22)
   set_tests_properties(hostile_hh22_spender_lie PROPERTIES TIMEOUT 900 LABELS "hostile")
+  # HH-32 (spec/terms.md 9 "The join rule"): two hosts and a member as processes, through their local APIs: the
+  # join under the minimum R refused with both rates, the one at the minimum seated (tests/hostile/hh_rate.py).
+  add_test(NAME hostile_hh32_join_refusal
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_rate.py $<TARGET_FILE:gazpacho-test>)
+  set_tests_properties(hostile_hh32_join_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
