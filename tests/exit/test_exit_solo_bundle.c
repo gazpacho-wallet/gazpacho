@@ -549,6 +549,49 @@ static void hh_unlock(int at_e)
     sound();
 }
 
+/* The person began to leave before E (part 2c) and `done` steps of the path confirmed; then the wallet locks. The file
+ * written from that journal still holds the factory, but no transaction of the tree: the path stops where it is, and
+ * from E the watcher sends the payout below it, whole. With `stuck` the next step was sent and never mined: a bare payout
+ * does not replace it, so the watcher only offers it, and the next unlock pays with the wallet's child. */
+static void hh_left_locked(size_t done, int stuck)
+{
+    static const uint64_t want[3] = { DIST_OWN, TREE_OWN, CHAN_OWN };
+    size_t n;
+    int ref = 0;
+    one(0, E0 - 40);
+    RATE = 100;
+    hear_all();
+    LEAVERS |= 1u;
+    gz_action_list_reset(&L);
+    CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &L, &ref) == GZ_OK && ref == 0);
+    run_list(); answer(); results();
+    for (size_t i = 0; i < done; i++) next_all();
+    CHECK(tx_by(PLAN.node[done < 2 ? done : 1].txid) != NULL);
+    if (stuck) MARKET = 5000;
+    else if (done < 2) evict(tx_by(PLAN.node[done].txid));     /* the step on its way was dropped by every mempool */
+    write_file(NJ);
+    CHECK_EQ(IN_FILE, 1); CHECK_EQ(jcount(GZ_XE_REC_STARTED), 1);
+    n = NPU;
+    lock_start();
+    hear_all();
+    while (TIP < E0 - 1) next_all();
+    CHECK_EQ(NPU, n);
+    next_all();
+    CHECK_EQ(pushes_now(pay_on(done)), 1); CHECK_EQ(PU[NPU - 1].own, 0);
+    if (stuck) {
+        for (int k = 0; k < 3; k++) next_all();
+        CHECK_EQ(got(), 0); CHECK(tx_by(PLAN.node[done].txid) != NULL);
+        RATE = 5000;
+        unlock_start();
+        hear_all();
+    }
+    for (int k = 0; k < 5; k++) next_all();
+    CHECK(X.ended);
+    CHECK(got() <= want[done] && got() + want[done] / 4u >= want[done]);
+    if (!stuck) CHECK_EQ(got(), want[done]);
+    sound();
+}
+
 /* Two factories in one bundle: the source lies about the one, the host puts the other's tree on chain. Each has the
  * payout that is due to it, whole; neither holds the other back, nor sends the other's. */
 static void hh_two_factories(void)
@@ -765,6 +808,8 @@ int main(int argc, char **argv)
         hh_unlock(1);
         hh_unlock(0);
         hh_two_factories();
+        for (size_t done = 0; done < 3; done++) hh_left_locked(done, 0);
+        for (size_t done = 0; done < 2; done++) hh_left_locked(done, 1);
     }
     if (!hostile)
         for (unsigned k = 0; k < worlds; k++) { model(k + 1); model_note(k + 1); }
