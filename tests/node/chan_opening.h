@@ -1231,9 +1231,65 @@ static void op_saves(const ct_world_t *w, int old)
             free(h);
         }
     }
+    /* an exit started on one attempt: its own plan and payouts stay, another's record is kept beside them */
+    {
+        chp_chan_t *k;
+        gz_xe_t *x;
+        const gz_record_t *h0 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[0]), *h1 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[1]);
+        size_t b = 0;
+        while (b < N[1].n_batches && N[1].batches[b].recs != h1) b++;
+        CHECK(h0 && h1 && op_replay(1, b, &k) == GZ_OK && (x = gz_xs_find(N[SCRATCH].n, w->scope)) != NULL);
+        x = gz_xs_find(N[SCRATCH].n, w->scope);
+        if (h0 && h1 && x) {
+            gz_batch_id_t at = {1, 999};
+            gz_xe_held_t *h = calloc(1, sizeof *h);
+            uint8_t *enc = malloc(sizeof *h);
+            gz_record_t bad = {GZ_XE_REC_PAYOUTS_HELD, {enc, 0}};
+            /* a plan first and then its payouts, the older order: taken when they are its own, else damage */
+            CHECK(gz_xe_held_decode(h0->bytes.data, h0->bytes.len, h));
+            h->member ^= 1;
+            bad.bytes.len = gz_xe_held_encode(h, enc, sizeof *h);
+            op_att(SCRATCH, tag[0])->used = 0;
+            CHECK(bad.bytes.len && gz_xs_load(N[SCRATCH].n, &bad, at) == GZ_ERR_CORRUPT);   /* kills b9b3-payouts-unfit */
+            free(enc);
+            free(h);
+            for (size_t i = 0; i < N[SCRATCH].n->xs_att_cap; i++) if (op_att(SCRATCH, tag[0])) op_att(SCRATCH, tag[0])->used = 0;
+            CHECK(gz_xe_use_payouts(x, NULL) && gz_xs_load(N[SCRATCH].n, h0, at) == GZ_OK && x->have_held);
+            x->started = 1;
+            CHECK(gz_xs_load(N[SCRATCH].n, h1, at) == GZ_OK && op_att(SCRATCH, tag[1]) != NULL);   /* kills b9b3-started-refuses */
+            CHECK(x->have_held && x->held.funding.txid[0] == tag[0] && x->plan.funding.txid[0] == tag[0]);
+            op_att(SCRATCH, tag[0])->used = 0;
+            CHECK(gz_xs_load(N[SCRATCH].n, h0, at) == GZ_ERR_CORRUPT);   /* its own, after its start; kills b9b3-payouts-after-start */
+        }
+        op_replay_end();
+    }
     /* every place taken: the next one's payouts have none, so it is not acked, and nothing kept is forgotten; once the
      * first attempt is Dead its place is the next's, here and after a start */
-    op_next(w, tag[3]);
+    {
+        /* one of the lobby's channels still opening, or Live: its signer is not let go (review C of #439, L-1) */
+        chp_chan_t *k = ct_chan(1);
+        gz_sign_round_t *r = op_round(1);
+        const gz_outpoint_t o0 = {{0}, 0};
+        gz_outpoint_t o = o0;
+        op_gone_t gone = {w->scope, &o, NULL};
+        gz_action_list_t al;
+        uint8_t was = r->state;
+        memset(o.txid, tag[2], 32);
+        gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(k && k->active);
+        o.vout = 1;                                                /* another output of the same transaction is another's */
+        CHECK(gz_op_gone(N[1].n, &gone, &al) == GZ_OK && ct_chan(1) == k && op_idx(1)->state == 2);   /* kills b9b3-gone-any-vout */
+        o.vout = 0;
+        r->state = GZ_SIGN_ROUND_LIVE;
+        CHECK(gz_op_gone(N[1].n, &gone, &al) == GZ_OK && ct_chan(1) == k && op_idx(1)->state == 2);   /* kills b9b3-gone-live */
+        r->state = was;
+        op_next(w, tag[3]);
+        if (k) {
+            k->opening = 1;
+            CHECK(op_reserve() == 0 && k->active);                 /* kills b9b3-opening-parked */
+            k->opening = 0;
+        }
+    }
     CHECK(op_reserve() == 1);
     op_start();
     for (int i = 0; i < 8; i++) w_turn();
@@ -1243,7 +1299,7 @@ static void op_saves(const ct_world_t *w, int old)
     op_finals(w);
     {
         gz_record_t recs[4];
-        CHECK(zd_held(N[1].n, op_round(1), recs) == 0);            /* kills b9b3-attempt-forgotten */
+        CHECK(zd_held(N[1].n, op_round(1), recs) == 0);            /* kills b9b3-attempt-forgotten, b9b3-attempt-not-kept */
         for (int b = 0; b < 4; b++) CHECK(op_att(1, tag[b]) != NULL);
         op_dead(w, tag[0]);
         op_shows(w, 1, tag[3], 1);

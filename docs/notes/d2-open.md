@@ -38,7 +38,7 @@
 
 ## Changes, 2026-12-28: the openings O1 to O4 in code (SL2-B9 B9b's rest, part one)
 
-SAFE lane; not itself reviewed. In code: the host's hold and reservations after the last partial signature, O1 to O4 as real messages (`core/node/chanpart.c`), K the key of the seat's payout script (`payout_key` of `node.h`; D-b9b3-13), OF-1, OF-2, OF-4, OF-5, OF-7 and OF-8, and the step timeout (`gz_sign_opening_step`). A failed opening is `signing.opening` (rule 733, reason 131). Left to part two: R4's save of the result and K-H3 (OF-6), D-b92-10, `channel_ready` at Live, T2 to T5 and T-S, and MT-54's removal. Table 6.2 holds with one difference: at K-H3 the attempt still fails. No design-2 factory is funded yet: `spec/exit.md` 6.8 refuses the host's exit plan until the host's design-2 recovery is built (D-b9b3-9), so T1 stops after the complete, acked opening. Rows D-b9b3-1 to D-b9b3-16 in section 15.
+SAFE lane; not itself reviewed. In code: the host's hold and reservations after the last partial signature, O1 to O4 as real messages (`core/node/chanpart.c`), K the key of the seat's payout script (`payout_key` of `node.h`; D-b9b3-13), OF-1, OF-2, OF-4, OF-5, OF-7 and OF-8, and the step timeout (`gz_sign_opening_step`). A failed opening is `signing.opening` (rule 733, reason 131). Left to part two: R4's save of the result and K-H3 (OF-6), D-b92-10, `channel_ready` at Live, T2 to T5 and T-S, and MT-54's removal. Table 6.2 holds with one difference: at K-H3 the attempt still fails. No design-2 factory is funded yet: `spec/exit.md` 6.8 refuses the host's exit plan until the host's design-2 recovery is built (D-b9b3-9), so T1 stops after the complete, acked opening. Rows D-b9b3-1 to D-b9b3-18 in section 15.
 
 ## Contents
 
@@ -312,6 +312,25 @@ The **hold** passes to the lobby's next attempt when the member is about to sign
 
 A member with no place free takes part in no design-2 round (D-b9b3-16). A host counts the channels its running rounds will still open, so two lobbies cannot begin on the same places.
 
+### 6.4 Several completed attempts of one lobby
+
+*In code, 2026-12-29 (review C of #439, H-1).* A member may complete, and acknowledge, one attempt after another before any is funded: another member's acknowledgement is missing, or the host fails the attempt after them. **Any of them can still be the one that is funded**, so "one lobby, one record" is false for a member's payouts and exit plan. What it holds, by attempt, each named by its own funding outpoint:
+
+| After | The member's own ack was sent, or lost on the way | The attempt ended before the member completed it |
+|---|---|---|
+| Attempt 1 | `payouts_held` 1 and `exit_plan` 1, one batch, before the ack leaves | Neither |
+| Attempt 2 | The same for 2, beside those of 1 | Those of 1 only |
+| Attempt 3 | The same for 3, beside those of 1 and 2 | Those of the completed ones only |
+
+An acknowledgement that is lost, or that another member withholds, changes nothing on this member's record: it saved both before it sent its own. A kill before that batch is whole leaves the row above; after it, the row itself.
+
+Rules, member:
+- **AT-1.** `payouts_held` is one record a funding outpoint. A second for the same outpoint is damage, as is one that does not fit that attempt's plan, or one that comes after the exit on that same attempt has started. Such a journal does not start.
+- **AT-2.** The exit engine of the lobby holds one attempt at a time, plan and payouts of the same funding: the newest completed one until a funding is Live, then the one that went Live. Never the plan of one with the payouts of another.
+- **AT-3.** An attempt's records are forgotten in memory only when its channel's index is retired (its funding is Dead, 6.3), or when the lobby's exit has ended. There is one place a channel place. If none is free, the member does not acknowledge.
+- **AT-4.** The bundle has an entry for each such attempt, so a wallet that is locked when one of them is funded can still send its payouts at E.
+- **AT-5.** A wallet saved by a program from before this has the plan of its first attempt only, and the payouts of all. It starts, and makes the newest attempt's plan at the next tip while the round and the lobby are held. If they are not, the plan of an attempt without one is made when it goes Live, as before.
+
 ## 7. The signer's tree hold for both roles (M-4, S-7; row 591 (b))
 
 This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet designed". It replaces (c): today the signer binds unchecked when it holds no tree [C: `signer/sweep.c:49-69`].
@@ -571,3 +590,5 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 - `[DEVIATION] D-b9b3-14 A later attempt takes the lobby's tree hold while an earlier one is not Dead — the signer keeps one tree a lobby and refuses another while a channel of the lobby is bound — options: (a) no further attempt until Dead: every lobby ends with its first failed attempt after S5; (b) one tree an attempt in the signer: a wider rule; (c) the node lets go of the earlier attempts' channels first, and the signer's rule stays as it is; (d) as (c), and the signer also wants to see that both proposals spend one input 0 — (c): nothing in the signer is changed or loosened. An earlier channel has nothing left to sign: its commitment 0 is complete, and it moves only if its factory goes Live, which at most one attempt's can (H11). What a program that is hacked can do is what it could before: unbind, and have another tree of the same lobby held, each of them checked whole by the signer; the round signer's one tree a funding output (C7) does not depend on this hold. (d) is a further check for the owner to choose; it would refuse a next attempt on another input 0 after a Dead one until the signer restarts — revisit in part two, with Live`
 - `[UNCLEAR] D-b9b3-15 An earlier attempt that is funded after all is bound at the next start only — the start holds a Live attempt's tree before any other, else the newest's — options: (a) at the next start; (b) at Live at once — (a) here, since nothing yet acts on Live; until then the channel is watched and signs nothing — (b) in part two, with channel_ready at Live`
 - `[OPTIONS] D-b9b3-16 A member with no channel place — options: (a) take part and refuse at O1, blamed; (b) answer the ready check unready with reason 4, as for the watch budget, and refuse a proposal the same way (chan-places-full); (c) a reason of its own — (b): the host's lobby shows it, the person sees watch_budget_full (all) — (c) with the next change of the lobby's messages`
+- `[DEVIATION] D-b9b3-17 Several completed attempts of one lobby, each with its own payouts and plan — the exit engine keeps one plan and one payout set a lobby and took a second set for damage, so a wallet that had completed two attempts never started again — options: (a) the later set replaces the earlier: an earlier attempt that is funded after all is then without an exit; (b) no further attempt after a completed one until that is Dead: one withheld ack ends a lobby; (c) every attempt's set and plan are kept by funding outpoint until its funding is Dead, and the engine is given the one that counts — (c), 6.4; the journal's format is unchanged (journal.md already says one an acked attempt) — revisit never`
+- `[UNCLEAR] D-b9b3-18 A factory voided after it was Live — a double spend deeper than the burial depth ends the lobby's exit for good (exit_ended), its other attempts with it, though one of them may be the transaction that replaced it — options: (a) as today; (b) end the exit of that one attempt and take up the other's — (a): not reached without a reorganisation deeper than B, and the person is told of it — revisit with funded design-2 factories`
