@@ -97,6 +97,7 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
+         "node_hostrec",   # HOST-RECOVERY.md part 2: the recovery run by the composite (recslot.c)
          "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave

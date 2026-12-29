@@ -15,6 +15,7 @@
 #include "gazpacho/node_rec.h"
 #include "gazpacho/test_engine.h"
 #include "internal.h"
+#include "gazpacho/view.h"
 
 #define FORCE_BY (E0 - 28u)              /* exit.md 4.4a at depth 2 */
 
@@ -39,7 +40,7 @@ static uint32_t BK[NM];                  /* the backup's commitment numbers */
 
 static struct { int used, is_tx, fresh, told; uint8_t txid[32]; uint32_t vout, gen; } W[64];
 static struct {
-    uint32_t notes[NM], from[NM], by[NM], why[NM], sends, saves, losses[NM], voids[NM], coins[NM], coins_sweep, alerts[NM];
+    uint32_t notes[NM], from[NM], by[NM], why[NM], sends, saves, losses[NM], voids[NM], coins[NM], coins_sweep, unswept, alerts[NM];
     int lost[NM];
     char alert[NM][40], place[NM][24];
 } S;
@@ -190,6 +191,15 @@ static void on_act(void *h, const gz_action_t *a)
     }
     case GZ_ACTION_NOTIFY:
         if (a->u.notify.code == GZ_NOTIFY_LOG) { h_text(a->u.notify.bytes, 0, text, sizeof text); on_line(text); }
+        if (a->u.notify.code == GZ_NOTIFY_VIEW(GZ_VIEW_ATTENTION)) {   /* the item on the host's screen */
+            gz_bytes_t v, sat;
+            CHECK(gz_rec_find(a->u.notify.bytes, GZ_VIEW_REC_ID, &v) == 1 && v.len == 23 && memcmp(v.data, "att_hr_", 7) == 0);
+            S.unswept = 0;
+            if (gz_rec_find(a->u.notify.bytes, GZ_VIEW_REC_GONE, &v) == 1) break;
+            CHECK(gz_rec_find(a->u.notify.bytes, GZ_VAT_CODE, &v) == 1 && v.len == 1 && v.data[0] == GZ_ATT_HOST_RECOVERY_UNSWEPT);
+            CHECK(gz_rec_find(a->u.notify.bytes, GZ_VAT_AMOUNT, &sat) == 1 && sat.len == 8);
+            S.unswept = (uint32_t)gz_get_u64(sat.data);
+        }
         break;
     default: break;
     }
@@ -559,12 +569,15 @@ static void test_life(void)
         CHECK_EQ(S.alerts[m], 0);
     }
     CHECK_EQ(S.coins_sweep, NM);                           /* and that nothing sweeps them yet is said. Kills rec-no-sweep-said. */
+    CHECK_EQ(S.unswept, 400000);                           /* on the host's screen too, with the sum. Kills rec-unswept-untold. */
     while (CH.tip < E0 + 130u) { push_payouts(); fair(1); }
     n = S.sends;
     fair(10);
     CHECK_EQ(S.sends, n);                                  /* 144 deep: done */
+    S.unswept = 0;
     restart();
     fair(1);
+    CHECK_EQ(S.unswept, 400000);                           /* and after a start */
     CHECK(S.sends <= n + NN + NM);                         /* a new start may send each once, before the chain has answered */
     n = S.sends;
     fair(3);

@@ -589,8 +589,6 @@ typedef struct {
     gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
 #ifdef GZ_TEST_KINDS
     gz_che_persist_t old_snap;      /* scratch (tests): a channel snapshot as the build before CE-1 wrote it */
-    gz_chhp_t rec_h;                /* scratch (tests): a channel read for the host's recovery */
-    gz_chhp_scratch_t rec_s;
 #endif
 } chp_t;
 
@@ -1610,6 +1608,9 @@ gz_status_t gz_view_attention_not_live(gz_node_t *c, const char *id, const slot_
  * when s is not NULL, the funding txid, and for the second the amount lost; `gone` withdraws it. */
 gz_status_t gz_view_attention_funding(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, const uint8_t txid[32],
                                       uint64_t lost, int gone, gz_action_list_t *out);
+/* host_recovery_unswept (local-api.md 11.4): `sat` in outputs of the factory funded by `txid` that only the host can
+ * spend and nothing sweeps yet (recslot.c); 0 withdraws the item. */
+gz_status_t gz_view_attention_unswept(gz_node_t *c, const char *id, const uint8_t txid[32], uint64_t sat, gz_action_list_t *out);
 /* The live-funding guard's word for factory `scope` (fundslot.c): 1 while its funding is reorganised out or void
  * (spec/exit.md C-9: payments stop), else 0. */
 int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
@@ -1627,10 +1628,10 @@ int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat);
 #ifdef GZ_TEST_KINDS
 #include "gazpacho/exit_hostrec.h"
 /* The host's recovery (recslot.c) reads its channel with the member of `key` in the factory `scope`, and stops it: 1 and
- * *out (its commitment's bytes in `tx`), or 0 for none. The stop saves the channel first; one already stopped, or one
+ * *out (its commitment's bytes in `tx`; `h` and `sc` are work space), or 0 for none. The stop saves the channel first; one already stopped, or one
  * there is none of, changes nothing. gz_chp_rec_peer: does this member hold a channel of `scope` with the link's host? */
 int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
-                    gz_xhr_chan_t *out, uint8_t *tx, size_t cap);
+                    gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap);
 gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out);
 int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link);
 #endif

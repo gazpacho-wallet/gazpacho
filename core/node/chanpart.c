@@ -4032,13 +4032,12 @@ static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t
 }
 
 int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
-                    gz_xhr_chan_t *out, uint8_t *tx, size_t cap)
+                    gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap)
 {
     chp_chan_t *k = rec_chan(c, scope, key);
-    gz_chhp_t *h = &P(c)->rec_h;
     if (!k) return 0;
     /* no copy of the guard is kept here (H22): after a restore the payment engine blocks every channel */
-    (void)gz_chhp_read(&k->e, script, GZ_CHE_NONE, h, &P(c)->rec_s);
+    (void)gz_chhp_read(&k->e, script, GZ_CHE_NONE, h, sc);
     memset(out, 0, sizeof *out);
     out->n_theirs = h->n_theirs;
     for (uint32_t i = 0; i < h->n_theirs && i < GZ_XHR_MAX_THEIRS; i++) {

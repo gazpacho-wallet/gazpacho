@@ -1,0 +1,43 @@
+# The host's recovery in the composite node (core/node/recslot.c, its channel port in chanpart.c, the host's stop in
+# chan_engine.c; docs/design-2026-12/HOST-RECOVERY.md part 2). Each is killed by node_hostrec, node_lobby
+# (hostrec_chan.h), node_release or core/channel/channel_limits, where the assertion that ends it names it. Format:
+# tests/node/mutants.txt.
+rec-not-released	core/node/recslot.c	return c->cfg.rec_mem ? GZ_ERR_ARGUMENT : GZ_OK;	return GZ_OK;
+rec-old-program	core/node/recslot.c	    return GZ_ERR_VERSION;                                                              /* RULE	    return GZ_OK;                                                              /* RULE
+rec-notice-released	core/node/route.c	if (kind == GZ_XF_NOTICE_KIND && test_build)	if (kind == GZ_XF_NOTICE_KIND)
+rec-tip-unsaved	core/node/recslot.c	if (!c->rec->tdl.dirty || !any(c)) return GZ_OK;	return GZ_OK;
+rec-count	core/node/recslot.c	if (m->tree.n_nodes != n_sigs) return "signatures";	
+rec-sig	core/node/recslot.c	           secp256k1_schnorrsig_verify(s, tx + len - 68u, msg, 32, &pk);	           (len != 0);
+rec-unconfirmed	core/node/recslot.c	if (ev->confirmations == 0) return 0; 	if (ev->confirmations == 0) return c->rec->tip + 1u; 
+rec-epoch	core/node/recslot.c	if (f->epoch != epoch_now(c) || c->restored) d->may_publish = 0;	
+rec-notice-once	core/node/recslot.c	            f->note[i].sent = 0;                                                      /* RULE	            (void)0;                                                      /* RULE
+rec-notice-unsent	core/node/recslot.c	        return send_note(c, f, i, out);\n    case	        return GZ_OK;\n    case
+rec-cap	core/node/recslot.c	t_dl ? gz_tdl_cap(&c->rec->tdl, t_dl, last_start(c, f)) : 0;	t_dl;
+rec-cap-passed	core/node/recslot.c	if (h >= seen && h != 0	if (h != 0
+rec-answered	core/node/recslot.c	(uint8_t)(c->rec->synced && f->all);	(uint8_t)(c->rec->synced);
+rec-no-sweep-said	core/node/recslot.c	            l_str(&t, " sweep=not_built_yet");	            (void)0;
+rec-deep	core/node/recslot.c	return deep(c, f, a) ? GZ_OK : do_send(c, a, out);	return do_send(c, a, out);
+rec-state-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_STATE, m->rec, n)) != GZ_OK) return st;	
+rec-inputs-unsaved	core/node/recslot.c	    if ((st = save(out, GZ_REC_INPUTS, m->rec, n)) != GZ_OK) return st;\n	
+rec-loss-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS, m->rec, n)) != GZ_OK) return st;	
+rec-loss-void-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS_VOID, m->rec, n)) != GZ_OK) return st;	
+rec-clock-round	core/node/recslot.c	return run(c, mono(c) - c->rec->round_ms >= REC_RESEND_MS, 0, out);	return GZ_OK;
+rec-no-resend	core/node/recslot.c	return run(c, mono(c) - c->rec->round_ms >= REC_RESEND_MS, 0, out);	return run(c, 0, 0, out);
+rec-now	core/node/recslot.c	d->now = (uint8_t)(d->stopped && f->x.m[i].started_at == 0);	d->now = 0;
+rec-watch-late	core/node/recslot.c	            st = watch(&c->rec->f[j], 0, out);                /* a step	            (void)0;                /* a step
+rec-watch-never-again	core/node/recslot.c	(again && (w) == W_FAILED)	(0 && (w) == W_FAILED)
+rec-planned-twice	core/node/recslot.c	    if (find(c, d->scope)) return np_command_result(out, cmd, 409, "already_planned");\n	
+rec-h22	core/node/chanpart.c	(uint8_t)(P(c)->pay_ready && gz_pay_may_force(&P(c)->pay, (uint32_t)(k - P(c)->ch)))	1
+rec-cap-tx	core/node/chanpart.c	if (!h->present || h->len > cap) return 1;	if (!h->present) return 1;
+rec-chan-key	core/node/chanpart.c	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            memcmp(k->peer.key, key, 33) == 0)	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0)
+rec-chan-scope	core/node/chanpart.c	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            memcmp(k->peer.key, key, 33) == 0)	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->peer.key, key, 33) == 0)
+rec-stop-unsaved	core/node/chanpart.c	    if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) return st;                        /* RULE-NODE:REC_STOP	    st = GZ_OK;                        /* RULE-NODE:REC_STOP
+rec-stop-unsaid	core/node/chanpart.c	    out->stopped = k->e.p.stopped;\n	
+rec-stop-again	core/node/chanpart.c	if (!k || k->e.p.stopped || gz_che_host_stop	if (!k || gz_che_host_stop
+rec-notice-any-host	core/node/chanpart.c	memcmp(k->scope, scope, 32) == 0 &&\n            np_same_link(&k->link, link))	memcmp(k->scope, scope, 32) == 0)
+rec-notice-any-scope	core/node/chanpart.c	k->have_link && memcmp(k->scope, scope, 32) == 0 &&\n            np_same_link	k->have_link &&\n            np_same_link
+rec-notice-undecoded	core/node/recslot.c	    if (!gz_xf_notice_msg_decode(ev->u.message.records.data, ev->u.message.records.len, &from, &by, &why))\n	    if (!gz_xf_notice_msg_decode(ev->u.message.records.data, ev->u.message.records.len, &from, &by, &why) && 0)\n
+ch-host-stop-member	core/channel/chan_engine.c	    if (!e || me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_STATE;                   /* RULE-CH:HOST_STOP	    if (!e) return GZ_CHE_E_STATE;                   /* RULE-CH:HOST_STOP
+ch-host-stop-not-stopped	core/channel/chan_engine.c	    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */	    e->p.stopped = 0;                                                            /* RULE-CH:HOST_STOP_STOPS */
+ch-host-stop-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */\n    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */	    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */
+rec-unswept-untold	core/node/recslot.c	    return st == GZ_OK ? say_unswept(c, f, sat, out) : st;	    return st;

@@ -73,6 +73,7 @@ typedef struct {
     struct { uint8_t have, why, sent; uint32_t from, by; } note[GZ_REC_MAX_MEMBERS];
     gz_xhr_why_t why[GZ_REC_MAX_MEMBERS];
     uint8_t place[GZ_REC_MAX_MEMBERS];   /* the gz_xhr_place_t last said on a line, plus 1 */
+    uint64_t unswept;                    /* the amount the person's item last named */
     gz_xhr_t x;
     gz_xhr_plan_t plan;
 } rec_t;
@@ -93,6 +94,8 @@ struct rec_mem {
     gz_xhr_view_t view;
     gz_xhr_chan_t chan[GZ_REC_MAX_MEMBERS];
     uint8_t chan_tx[GZ_REC_MAX_MEMBERS][GZ_XHR_MAX_COMMIT];
+    gz_chhp_t held;
+    gz_chhp_scratch_t held_work;
     gz_xhr_act_t act;
     uint8_t rec[REC_INPUTS_MAX > GZ_XHR_RECORD_MAX ? REC_INPUTS_MAX : GZ_XHR_RECORD_MAX];
     uint8_t txs[GZ_XHR_MAX_COMMIT + GZ_XE_CHILD_LEN];
@@ -502,7 +505,8 @@ static void read_chan(gz_node_t *c, rec_t *f, uint32_t i)
     int ok;
     memset(d, 0, sizeof *d);
     ok = m->port.read ? m->port.read(m->port.ctx, f->plan.scope, i, f->script[i], d, m->chan_tx[i], sizeof m->chan_tx[i])
-                      : gz_chp_rec_read(c, f->plan.scope, f->key[i], f->script[i], d, m->chan_tx[i], sizeof m->chan_tx[i]);
+                      : gz_chp_rec_read(c, f->plan.scope, f->key[i], f->script[i], &m->held, &m->held_work, d, m->chan_tx[i],
+                                        sizeof m->chan_tx[i]);
     if (!ok) memset(d, 0, sizeof *d);
     /* stopped by something other than this recovery: it failed, or its close request is saved (H6) */
     d->now = (uint8_t)(d->stopped && f->x.m[i].started_at == 0);
@@ -649,15 +653,33 @@ const char *gz_rec_why_word(gz_xhr_why_t w)
     }
 }
 
+/* The person's item on the host's screen (GET /status): the sum of those outputs, while there are any. */
+static gz_status_t say_unswept(gz_node_t *c, rec_t *f, uint64_t sat, gz_action_list_t *out)
+{
+    static const char H[] = "0123456789abcdef";
+    char id[24] = "att_hr_";
+    if (sat == f->unswept) return GZ_OK;
+    f->unswept = sat;
+    for (size_t i = 0; i < 8; i++) {
+        id[7 + 2 * i] = H[f->fund_txid[i] >> 4];
+        id[8 + 2 * i] = H[f->fund_txid[i] & 15];
+    }
+    id[23] = 0;
+    return gz_view_attention_unswept(c, id, f->fund_txid, sat, out);
+}
+
 /* Where each member's part of the host's coins came to, once each time it changes. In an output only the host can spend
  * the recovery stops: no signer purpose sweeps it yet (0x0615, D-hostrec-1), and the line says so. */
 static gz_status_t say_places(gz_node_t *c, rec_t *f, gz_action_list_t *out)
 {
     gz_status_t st = GZ_OK;
+    uint64_t sat = 0;
     for (uint32_t i = 0; i < f->plan.n && st == GZ_OK; i++) {
         gz_xhr_where_t w;
         line_t t;
-        if (!gz_xhr_where(&f->x, &c->rec->view, i, &w) || f->place[i] == (uint8_t)(w.place + 1)) continue;
+        if (!gz_xhr_where(&f->x, &c->rec->view, i, &w)) continue;
+        if (w.place == GZ_XHR_AT_LOCAL || w.place == GZ_XHR_AT_REMOTE || w.place == GZ_XHR_AT_OLD) sat += w.value;
+        if (f->place[i] == (uint8_t)(w.place + 1)) continue;
         if (f->place[i] == 0 && w.place == GZ_XHR_AT_TREE) continue;
         f->place[i] = (uint8_t)(w.place + 1);
         l_head(&t, "rec-coins", f->plan.scope, (int32_t)i);
@@ -672,7 +694,7 @@ static gz_status_t say_places(gz_node_t *c, rec_t *f, gz_action_list_t *out)
         }
         st = np_log(c, out, t.s);
     }
-    return st;
+    return st == GZ_OK ? say_unswept(c, f, sat, out) : st;                            /* RULE-NODE:REC_UNSWEPT_TOLD */
 }
 
 /* What is confirmed FINAL_DEPTH deep is not sent again, by a round of the clock either: the engine, which decides a depth

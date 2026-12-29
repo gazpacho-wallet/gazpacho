@@ -371,6 +371,7 @@
     host_recovery_held: "Some outputs of a factory you host are not taken back, because a member below them is owed.",
     host_recovery_unplanned: "A factory you host went live without a recovery plan. Gazpacho cannot take back its coins by itself. Ask for help before the end date.",
     host_recovery_unheld: "Gazpacho's signer refused to sign a factory's take-back. Nothing was sent. Ask for help.",
+    host_recovery_unswept: "A factory you host came to its end and Gazpacho brought your coins out of it. They are in outputs only this wallet's seed can spend, with no date to meet, but this version cannot move them to your balance yet. Keep your words.",
     unexplained_spend: "A transaction Gazpacho did not make spent part of a factory you are leaving. Keep the app running and ask for help.",
     exit_step_late: "Leaving a factory is behind: a step is not confirmed by its date. Keep the app running; Gazpacho sends it again each block.",
     exit_step_held_back: "Someone else attached a higher fee to a step of your leaving. Gazpacho cannot outbid it; the step confirms when they pay.",
