@@ -1649,7 +1649,7 @@ jobs:
           if-no-files-found: ignore
 
   # The signer's mutants (signer/tests/mutants.txt and its folder,
-  # tools/mutate-signer.py), in six shards split by measured time
+  # tools/mutate-signer.py), in twelve shards split by measured time
   # (tools/signer-mutant-weights.json, tools/time_shards.py), exactly as the
   # node mutants above. Not required for merging; "signer mutants" below is.
   # One job of 45 minutes held them until #316 added 77 mutants (333 in all):
@@ -1661,8 +1661,12 @@ jobs:
   # was cancelled at 45 in the queue. Measured in those runs (per mutant, from
   # the logs' time stamps): the slowest runner took 1.25 times the weights,
   # setup up to 1.9 minutes. Six shards put 16.1 minutes in each: about 22 at
-  # worst (49 %). A mutant with no weight counts as the 95th percentile of the
-  # weights (default_s "p95"). The count is written once, in the matrix below:
+  # worst (49 %). On 2026-12-29 two merge-queue runs were lost at 45 minutes:
+  # 87 of the 567 mutants had no weight, the others' were stale, and the plan
+  # said 19.6 minutes where the shards took 24 to 45. Re-measured, the slowest
+  # time of each mutant: 187 minutes in all. Twelve shards put 15.6 in each:
+  # 21.8 at worst (49 %). A mutant with no weight counts as the 95th percentile
+  # of the weights (default_s "p95"); at most 5 % of the list may. The count is written once, in the matrix below:
   # the job's name and its shard argument take it from strategy.job-total, the
   # job "signer mutants" and agent-run.yml read it from the matrix. To change it, edit the
   # matrix only; `python3 -I tools/mutate-signer.py --plan` names the count to
@@ -1684,7 +1688,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
