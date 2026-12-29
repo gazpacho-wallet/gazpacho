@@ -12,9 +12,9 @@ ea-latched	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_TX_UNCONFIR
 ea-started-stays	core/node/exitslot.c	        if (!a || !sure || !a->have_plan || xs_same_op(&a->held.funding, &x->plan.funding)) return GZ_OK;	        if (a || !a) return GZ_OK;
 ea-other-plan	core/node/exitslot.c	    *wait = !xs_plan_current(c, (int)i); 	    *wait = 0; 
 ea-own-date	core/node/exitslot.c	        due |= a->have_plan && height >= a->plan.end_height; 	        (void)height; 
-ea-watch-always	core/node/exitslot.c	due && B && !live && !x->ended && n > 1, B, out)	due && B && !live && !x->ended, B, out)
-ea-no-watch	core/node/exitslot.c	due && B && !live && !x->ended && n > 1, B, out)	0, B, out)
-ea-live-watched	core/node/exitslot.c	due && B && !live && !x->ended && n > 1, B, out)	due && B && !x->ended && n > 1, B, out)
+ea-watch-always	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !live && !x->ended, B, out)
+ea-no-watch	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	0, B, out)
+ea-live-watched	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !x->ended && n && held > 1, B, out)
 ea-load-changed	core/node/exitslot.c	            (void)gz_xe_set_aside(x, NULL, &st); 	            (void)st; 
 ea-load-unheld	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (!xs_same_op(&o, &x->plan.funding))\n
 ea-load-same	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (xs_att_find(c, x->scope, &o))\n
@@ -39,3 +39,9 @@ ea-no-plan-silent	core/node/exitslot.c	                return xs_line(c, out, "e
 ea-no-plan-repeated	core/node/exitslot.c	                if (c->xs_wait[i].no_plan) return GZ_OK;	                if (0) return GZ_OK;
 ea-reason-lost	core/node/exitslot.c	        if (!*wait && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&	        if (0 && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&
 ea-orphan-watch	core/node/exitslot.c	        if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED && (st = xs_att_orphans(c, out)) != GZ_OK) return st;\n	
+# A Dead attempt whose funding the view says is buried stays watched and is said once (review A of #451, the missing row).
+ea-dead-unwatched	core/node/exitslot.c	        want = on; 	        want = on && !xs_att_over(c, a); 
+ea-dead-window	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !live && !x->ended && n > 1, B, out)
+ea-dead-buried-silent	core/node/exitslot.c	        a->said = 1;\n        if ((st = xs_line(c, out, "exit-dead-attempt-buried", x->scope, " proved=", a->conf != UINT32_MAX)) != GZ_OK) 	        a->said = 1;\n        if (0) 
+ea-dead-buried-repeated	core/node/exitslot.c	        if (!a->used || !a->watched || a->said || a->conf < a->depth || memcmp(a->held.scope, x->scope, 32) != 0 ||	        if (!a->used || !a->watched || a->conf < a->depth || memcmp(a->held.scope, x->scope, 32) != 0 ||
+ea-dead-counted	core/node/exitslot.c	        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 	        if (was >= a->depth || a->conf < a->depth) return GZ_OK; 

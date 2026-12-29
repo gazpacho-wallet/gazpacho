@@ -192,8 +192,10 @@ static void ea_table_run(const ct_world_t *w, int n, int late)
                                     n > 2 ? st[2] : 9, n > 3 ? st[3] : 9, late, got, want);
             alive = 0;
             for (int a = 0; a < n; a++) alive += st[a] != EA_DEAD;
-            /* EA-3: none once Live is known (rev439h L-1) or one attempt is left; kills ea-live-watched, ea-watch-always */
-            CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == (live >= 0 || alive < 2 ? 0u : (size_t)alive));
+            /* EA-3: none once Live is known (rev439h L-1), with a single attempt, or with none left that could be
+             * funded; else each held, the Dead too; kills ea-live-watched, ea-watch-always, ea-dead-window,
+             * ea-dead-unwatched */
+            CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == (live >= 0 || n < 2 || !alive ? 0u : (size_t)n));
             if (n > 1 && !EA_ALL && m % 5) { op_replay_end(); continue; }
             ea_restart();                                              /* and once more, from what it saved */
             for (int i = 0; i < 2; i++) {
@@ -443,6 +445,32 @@ static void ea_cases(const ct_world_t *w)
         CHECK(ea_items() == 0);
         CHECK(gz_node_error_status(c) == GZ_OK);
     }
+    op_replay_end();
+    /* a Dead attempt whose funding the view says is buried: Dead is final, but it stays watched and is said, once */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_word(0, EA_B);
+    ea_report(w, GZ_FUND_R_DEAD, 0);                                   /* buried, then (falsely) Dead */
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3);                   /* kills ea-dead-unwatched */
+    CHECK(h_said(&N[SCRATCH], mark, "exit-dead-attempt-buried"));      /* kills ea-dead-buried-silent */
+    CHECK(ea_started(w) == -1);                                        /* two left, neither buried */
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E + 2);
+    ea_answered(EA_E + 2);
+    CHECK(!h_said(&N[SCRATCH], mark, "exit-dead-attempt-buried"));     /* kills ea-dead-buried-repeated */
+    ea_report(w, GZ_FUND_R_DEAD, 1);                                   /* Dead, then said buried */
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(1, EA_B);
+    CHECK(!h_said(&N[SCRATCH], mark, "exit-attempt-funded") && !h_said(&N[SCRATCH], mark, "exit-attempts-conflict"));   /* kills ea-dead-counted */
+    ea_tip(EA_E + 3);
+    ea_answered(EA_E + 3);
+    CHECK(ea_started(w) == 2);                                         /* the only one left */
+    CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3 && h_said(&N[SCRATCH], mark, "exit-dead-attempt-buried"));
+    CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
     op_replay_end();
     /* the one funded has no plan of its own: none starts, and never another's */
     ea_begin(3);

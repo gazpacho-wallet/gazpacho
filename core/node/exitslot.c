@@ -323,7 +323,7 @@ int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h)
     xs_att_t *a;
     if (!gz_xs_on(c) || !c->xs_att_cap) return 1;   /* no exit engine: the record alone, as the plan */
     if (!(a = xs_att_find(c, h->scope, &h->funding)) && !(a = xs_att_place(c))) return 0;
-    if (!a->used) a->watched = 0;
+    if (!a->used) a->watched = a->said = 0;
     a->used = 1;
     a->have_plan = 0;
     a->seq = ++c->xs_att_seq;
@@ -340,7 +340,7 @@ static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
     if (!(a = xs_att_place(c)) || !gz_xe_held_decode(rec->bytes.data, rec->bytes.len, &a->held)) return GZ_ERR_CORRUPT;
     if (xs_att_find(c, x->scope, &a->held.funding)) return GZ_ERR_CORRUPT;              /* RULE-NODE:ATTEMPT_ONCE */
     a->used = 1;
-    a->have_plan = a->watched = 0;
+    a->have_plan = a->watched = a->said = 0;
     a->seq = ++c->xs_att_seq;
     if (!x->have_plan || !xs_same_op(&x->plan.funding, &a->held.funding)) return GZ_OK;
     if (!gz_xe_payouts_fit(x, &x->plan, &a->held)) return GZ_ERR_CORRUPT;               /* RULE-NODE:ATTEMPT_FITS_PLAN */
@@ -1755,7 +1755,7 @@ size_t gz_xs_attempt_watches(const gz_node_t *c)
     return n;
 }
 
-/* EA-3: the funding of each attempt of the scope not Dead watched (`on`), and no other. A watch that failed is set
+/* EA-3: the funding of each attempt of the scope watched (`on`), the Dead ones too, and no other. A watch that failed is set
  * again, so that the chain view asks once more and a proved word, or none, can replace the unproved one. */
 static gz_status_t xs_att_watch(gz_node_t *c, const uint8_t scope[32], int on, uint32_t depth, gz_action_list_t *out)
 {
@@ -1765,7 +1765,7 @@ static gz_status_t xs_att_watch(gz_node_t *c, const uint8_t scope[32], int on, u
         gz_status_t st;
         int want, again;
         if (!a->used || memcmp(a->held.scope, scope, 32) != 0) continue;
-        want = on && !xs_att_over(c, a);
+        want = on;                                                  /* a Dead one too: a false Dead can then be said */
         again = want && a->watched && a->again == 1;                                    /* RULE-NODE:EA_ASKED_AGAIN */
         if (want == a->watched && !again) continue;
         memset(&w, 0, sizeof w);
@@ -1803,10 +1803,12 @@ static gz_status_t xs_att_told(gz_node_t *c, const gz_chain_event_t *t, gz_actio
         else if (t->kind == GZ_CHAIN_WATCH_SYNCED && t->is_tx && a->again == 2 && a->conf == UINT32_MAX) a->conf = 0;   /* RULE-NODE:EA_DEEP_WITHDRAWN */
         else return GZ_OK;
         a->again = a->conf == UINT32_MAX;
-        if (was >= a->depth || a->conf < a->depth) return GZ_OK;
+        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK;   /* a Dead one: said at the tip */
         for (size_t j = 0; j < c->xs_att_cap; j++) {
             const xs_att_t *b = xs_att(c, j);
-            if (!b->used || !b->watched || b->conf < b->depth || memcmp(b->held.scope, a->held.scope, 32) != 0) continue;
+            if (!b->used || !b->watched || b->conf < b->depth || memcmp(b->held.scope, a->held.scope, 32) != 0 ||
+                xs_att_over(c, b))
+                continue;
             if (b->conf == UINT32_MAX) deep++;
             else proved++;
         }
@@ -1886,7 +1888,18 @@ static gz_status_t xs_att_at_end(gz_node_t *c, size_t i, uint32_t height, gz_act
         if (!name) name = a->held.funding.txid;
     }
     if (!held) return GZ_OK;
-    if ((st = xs_att_watch(c, x->scope, due && B && !live && !x->ended && n > 1, B, out)) != GZ_OK) return st;   /* RULE-NODE:EA_WATCHES */
+    if ((st = xs_att_watch(c, x->scope, due && B && !live && !x->ended && n && held > 1, B, out)) != GZ_OK) return st;   /* RULE-NODE:EA_WATCHES */
+    /* A Dead attempt whose funding the chain view says is buried: Dead is final (C4(d)), so nothing changes, but it
+     * is the one sign of a false Dead the person can get. Once an attempt. */
+    for (size_t k = 0; k < c->xs_att_cap; k++) {
+        a = xs_att(c, k);
+        if (!a->used || !a->watched || a->said || a->conf < a->depth || memcmp(a->held.scope, x->scope, 32) != 0 ||
+            !xs_att_over(c, a))
+            continue;
+        a->said = 1;
+        if ((st = xs_line(c, out, "exit-dead-attempt-buried", x->scope, " proved=", a->conf != UINT32_MAX)) != GZ_OK)   /* RULE-NODE:EA_DEAD_BURIED_SAID */
+            return st;
+    }
     if (x->ended || !due) return xs_waits(c, i, 0, name, n, out);
     a = xs_att_pick(c, x->scope, &sure);
     if (x->started) {
