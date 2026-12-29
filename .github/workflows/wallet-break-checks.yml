@@ -51,7 +51,7 @@ jobs:
           changed=$(git diff --name-only "$BASE" HEAD) || { echo "::error::git diff against $BASE failed"; exit 1; }
           # No pipe: with pipefail, grep -q stopping early could fail the
           # writer and read as "no change".
-          if grep -Eq '^(wallet/|tools/gz-wallet-|CMakeLists\.txt$|\.github/workflows/wallet-break-checks\.yml$)' <<< "$changed"; then
+          if grep -Eq '^(wallet/|tools/gz-wallet-|CMakeLists\.txt$|\.github/workflows/wallet-break-checks\.yml$|\.github/actions/ci-sources/)' <<< "$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to the wallet, its tools or the build: nothing to check."
@@ -59,7 +59,10 @@ jobs:
           fi
       - name: Install dependencies
         if: steps.scope.outputs.run == 'true'
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+        run: bash .github/actions/ci-sources/apt.sh cmake build-essential libssl-dev libcurl4-openssl-dev
+      - name: The shared third-party sources, checked against the pins
+        if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/ci-sources
       - name: Configure
         if: steps.scope.outputs.run == 'true'
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DGZ_WERROR=ON
