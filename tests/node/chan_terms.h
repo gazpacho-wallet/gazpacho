@@ -809,6 +809,92 @@ static void ct_clean(const char *at, int j, int more)
     }
 }
 
+/* Any onion is this node's, final, and pays CT_INV. */
+static gz_pay_inv_t CT_INV;
+static uint16_t ct_peel(void *ctx, uint32_t ch, const uint8_t onion[GZ_PAY_ONION_LEN], const uint8_t hash[32],
+                        gz_pay_hop_t *hop, uint8_t next[GZ_PAY_ONION_LEN])
+{
+    (void)ctx; (void)ch; (void)onion; (void)hash; (void)next;
+    memset(hop, 0, sizeof *hop);
+    hop->final = 1;
+    hop->amt_msat = hop->total_msat = CT_INV.amount_msat;
+    hop->cltv = 1200;
+    hop->has_secret = 1;
+    memcpy(hop->secret, CT_INV.secret, 32);
+    return 0;
+}
+
+/* A payment to the member's own invoice, committed for good while it knows no tip: held, since nothing is released
+ * without one. The invoice runs out while the channel waits, and the payment engine's next step on its own fails the
+ * payment back and signs the host's next commitment. That reaches send_msg, and nothing of it leaves: the host has
+ * no channel_reestablish yet, and an update before it is a fault. At the tip it is all sent again, in order. */
+static void ct_wait_sends(void)
+{
+    chp_chan_t *k = ct_side(1);
+    gz_pay_t *pay = &N[CT_M].n->chp->pay;
+    gz_pay_chan_t *cc = &pay->cfg.ch[k - N[CT_M].n->chp->ch];
+    const gz_pay_onion_t onion = pay->cfg.onion;
+    const uint8_t design2 = cc->design2;
+    const uint32_t stop = k->e.cfg.host_stop_credit;
+    gz_pay_inv_t *inv = &pay->p.inv[0];
+    gz_pay_in_t *in = NULL;
+    uint8_t amt[8], cltv[4], yes = 1;
+    size_t s0;
+    uint32_t sg, upd;
+    h_arg_t none[1];
+    memset(none, 0, sizeof none);
+    CHECK(!inv->used);
+    /* a balance's factory and dates, as B9d will give them: an invoice is good, a payment not refused for its date */
+    cc->design2 = 1;
+    k->e.cfg.host_stop_credit = gz_ct_stop(&k->ct, 1);
+    pay->cfg.onion.peel = ct_peel;
+    memset(&CT_INV, 0, sizeof CT_INV);
+    CT_INV.used = 1;
+    CT_INV.state = GZ_PAY_INV_OPEN;
+    CT_INV.ch = (uint32_t)(k - N[CT_M].n->chp->ch);
+    memset(CT_INV.preimage, 0x71, 32);
+    memset(CT_INV.secret, 0x72, 32);
+    gz_ch_sha256(CT_INV.preimage, 32, CT_INV.hash);
+    CT_INV.amount_msat = 200000;
+    CT_INV.expires_at = NOW / 1000u + 600u;
+    *inv = CT_INV;
+    gz_put_u64(amt, 200);
+    gz_put_u32(cltv, 1200);
+    h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, CT_INV.hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
+    CHECK(w_cmd(0, 0x7e94, a, 5) == 200);
+    while (!k->e.p.waiting_revoke && ct_deliver()) {}     /* the member has signed; the host's revocation is next */
+    CHECK(k->e.p.waiting_revoke && k->e.p.n_upd == 1);
+    ct_forget_tip();
+    ct_settle();
+    for (uint32_t i = 0; i < GZ_PAY_MAX_IN; i++)
+        if (pay->p.in[i].used) in = &pay->p.in[i];
+    CHECK(in && in->state == GZ_PAY_IN_NEW && inv->state == GZ_PAY_INV_HELD && k->e.p.n_upd == 1);
+    ct_down();
+    ct_up();
+    ct_settle();
+    CHECK(k->reest_wait && k->reest_msg.have);
+    s0 = NSENT;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+    CHECK(NSENT == s0 && k->e.p.n_upd == 1);                                /* still held: no tip, no release */
+    NOW += 601000;
+    sg = CT_SG[1].signed_other;
+    upd = k->e.p.n_upd;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+    CHECK(in && in->state == GZ_PAY_IN_FAILING && k->e.p.n_upd == upd + 1 && CT_SG[1].signed_other == sg + 1);
+    CHECK(k->reest_wait && NSENT == s0);                                    /* kills b9c-reest-wait-sends */
+    ct_settle();
+    CHECK(!ct_side(0)->e.p.failed && !k->e.p.failed && NSENT == s0);
+    w_tip(CT_M, 1000);
+    ct_settle();
+    CHECK(ct_count(CT_M, s0, 1048) == 1 && ct_count(CT_M, s0, 1038) == 1 && ct_count(CT_M, s0, 1036) == 0);
+    CHECK(inv->state == GZ_PAY_INV_OPEN && inv->fails == 1);
+    memset(inv, 0, sizeof *inv);
+    pay->cfg.onion = onion;
+    cc->design2 = design2;
+    k->e.cfg.host_stop_credit = stop;
+    ct_clean("a step while it waited", 0, 2);
+}
+
 static void ct_no_tip(void)
 {
     int most = 0;
@@ -822,7 +908,7 @@ static void ct_no_tip(void)
         ct_forget_tip();
         ct_up();
         ct_settle();
-        CHECK(ct_side(1)->reest_msg.have);
+        CHECK(ct_side(1)->reest_msg.have);                                  /* kills b9c-reest-not-kept */
         ct_waits("connected");
         {   /* a host that offers all the same: not taken, nothing answered, and what is kept stays */
             uint8_t b[2048];
@@ -901,7 +987,7 @@ static void ct_no_tip(void)
                 h_arg_t none[1];
                 memset(none, 0, sizeof none);
                 CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
-                CHECK(ct_count(CT_M, s0, 1038) == 0 && ct_count(CT_M, s0, 1042) == 0);   /* kills b9c-reest-wait-sends */
+                CHECK(NSENT == s0);   /* there is nothing to send here; ct_wait_sends has a step that sends */
             }
             ct_waits("after a message");
             w_tip(CT_M, 1000);
@@ -911,6 +997,7 @@ static void ct_no_tip(void)
             if (j > most) most = j;
         }
     CHECK(most >= 6);
+    ct_wait_sends();
 }
 
 /* The member's program killed with a payment on its way and started again from its journal, its chain silent. */

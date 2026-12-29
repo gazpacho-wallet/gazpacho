@@ -2,6 +2,7 @@
 # and T-S of its section 13; HH-29). test_node_lobby kills them (tests/node/chan_terms.h; test_chan_index_journal kills
 # b9c-older-standin, test_chan_open_reserved b9c-open-no-terms).
 b9c-delta-max-depth	core/node/chanterms.c	gz_ch_final_delta(t->d,	gz_ch_final_delta(t->D,
+b9c-fwd-own-depth	core/node/chanterms.c	gz_pay_fwd_delta_min(t->D,	gz_pay_fwd_delta_min(t->d,
 b9c-stop-bound-m-host	core/node/chanterms.c	(uint64_t)t->n * t->A + t->M + GZ_CT_PAY_STOP	(uint64_t)t->n * t->A + t->M_host + GZ_CT_PAY_STOP
 b9c-clamp-removed	core/node/chanterms.c	if (member && t->stop_bound < t->stop_credit) return	if (0) return
 b9c-force-steps	core/node/chanterms.c	(uint8_t)(t->n - 1u), &k	(uint8_t)(t->n - 2u), &k
