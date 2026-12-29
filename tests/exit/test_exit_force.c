@@ -884,7 +884,7 @@ static void solo_one(uint32_t E, uint32_t wd, uint8_t d, uint8_t missing)
     gz_xf_consts_signet(&k, 0);
     uint8_t depth[3] = {d, d, d}, steps[3] = {missing, missing, missing};
     CHECK(gz_xf_plan_solo(SCOPE, E, wd, &k, 3, depth, missing == d ? NULL : steps, NULL, &PLAN) == GZ_XF_OK);
-    CHECK(PLAN.solo == 1 && PLAN.m[0].n_tree == missing && PLAN.m[0].spare_by == 0);
+    CHECK(PLAN.solo == 1 && PLAN.m[0].n_tree == missing && PLAN.m[0].spare_by == 0);   /* killed: xsf-spare-by-force */
 }
 
 /* 4.4a's table to the block, whole path missing (d tree transactions, no kickoff, no leaf transaction), and RS-4's
@@ -915,7 +915,7 @@ static void test_solo_dates(void)
     CHECK(gz_xf_dates_solo(E, wd, 2, NULL, &na, &fb, &sc) == GZ_XF_ARGUMENT);
     k.S_spare = 1;                                             /* there is no spare to wait for; killed: xsf-spare-allowed */
     CHECK(gz_xf_dates_solo(E, wd, 2, &k, &na, &fb, &sc) == GZ_XF_ARGUMENT);
-    k.S_spare = 0; k.notice_lead = 0;
+    k.S_spare = 0; k.notice_lead = 0;                          /* killed: xsf-lead-zero */
     CHECK(gz_xf_dates_solo(E, wd, 2, &k, &na, &fb, &sc) == GZ_XF_ARGUMENT);
     k.notice_lead = 144; k.B = 0;
     CHECK(gz_xf_dates_solo(E, wd, 2, &k, &na, &fb, &sc) == GZ_XF_ARGUMENT);
@@ -1012,7 +1012,7 @@ static void test_solo_record(void)
     CHECK(gz_xf_plan_solo(SCOPE, 4000, 3700, &k, 5, depth, steps, NULL, &PLAN) == GZ_XF_OK);
     size_t n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
     CHECK(n && BUF[n - 3] == 14 && BUF[n - 2] == 1 && BUF[n - 1] == 1);
-    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 1 && BACK.solo == 1 && memcmp(&BACK, &PLAN, sizeof PLAN) == 0);
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 1 && BACK.solo == 1 && memcmp(&BACK, &PLAN, sizeof PLAN) == 0);   /* killed: xsf-mark-unread */
     CHECK(gz_xf_plan_encode(&PLAN, BUF, n - 1) == 0);
     CHECK(gz_xf_plan_decode(BUF, n - 3, &BACK) == 0);           /* the mark lost: the dates are no pair's; killed: xsf-mark-lost */
     for (v = 0; v < 4; v++) {                                   /* killed: xsf-mark-any */
@@ -1021,7 +1021,7 @@ static void test_solo_record(void)
     }
     BUF[n - 1] = 1;
     v = 0;
-    size_t at = n;                                              /* an unknown field after it */
+    size_t at = n;                                              /* an unknown field after it; killed: h2-decode-field-16 */
     CHECK(gz_rec_put(BUF, sizeof BUF, &at, 16, &v, 1) == GZ_OK && gz_xf_plan_decode(BUF, at, &BACK) == 0);
     for (size_t i = 0; i < 5; i++)                              /* any date one block off; killed: xsf-decode-pair-dates */
         for (size_t f = 0; f < 4; f++) {

@@ -170,23 +170,28 @@ static void test_leave_begin(void)
     hear();
     gz_action_list_reset(&L);
     /* mutant xsl-begin-unheld */
+    /* mutant xsl-begin-refused */
     CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &L, &ref) == GZ_OK); CHECK_EQ(ref, GZ_XE_REFUSED_PAYOUTS);
     CHECK_EQ(L.count, 0); CHECK(!X.started);
     /* begun: one save before each send, one level a block, and once it is begun no second time */
     members(E0 - 100);
     hear_m();
     l = standing(0);
+    /* mutant xsl-leaving-last */
     CHECK_EQ(l.steps, 2); CHECK_EQ(l.confirmed, 0); CHECK(!l.leaving && !l.waits); CHECK_EQ(l.last_start, E0 - 19);
     nj = NJ;
     CHECK_EQ(leave_as(0, GZ_XE_WHY_USER), 0);
+    /* mutant xsl-pays-below-e */
     CHECK_EQ(NPU, 1); CHECK_EQ(steps_sent(0, 1), 1);
     CHECK_EQ(NJ - nj, 3); CHECK(J[nj].batch != J[nj + 1].batch); CHECK_EQ(J[nj + 1].batch, J[nj + 2].batch);
     CHECK_EQ(leave_as(0, GZ_XE_WHY_USER), GZ_XE_REFUSED_STARTED);
     CHECK(standing(0).leaving);
     nx();
+    /* mutant xsl-steps-unrecorded */
     CHECK_EQ(standing(0).confirmed, 1); CHECK_EQ(steps_sent(0, 1), 1); CHECK_EQ(CX[0].x.st[0].state, GZ_XE_ST_CONFIRMED);
     nx();
     l = standing(0);
+    /* mutant xsl-leaving-done */
     CHECK_EQ(l.confirmed, 2); CHECK(!l.leaving && l.waits); CHECK_EQ(steps_sent(0, 1), 0);
     nx(); nx();
     CHECK_EQ(CX[0].x.st[0].state, GZ_XE_ST_BURIED); CHECK_EQ(CX[0].x.st[1].state, GZ_XE_ST_BURIED);
@@ -209,6 +214,7 @@ static void test_leave_quiet(uint32_t tip, uint8_t why)
     CHECK_EQ(has(2), TREE_OWN); CHECK_EQ(has(3), TREE_OWN);
     for (int m = 0; m < 4; m++) CHECK_EQ(how_ended(m), GZ_XE_END_PAID_AT_END_DATE);
     CHECK_EQ(steps_sent(0, 0), 2); CHECK_EQ(steps_sent(1, 0) + steps_sent(2, 0) + steps_sent(3, 0), 0);
+    /* mutant xsl-steps-from-e */
     CHECK_EQ(logs("exit_waits_end_date"), 0);
     sound();
 }
@@ -221,10 +227,13 @@ static void test_leave_too_late(void)
         RATE = 100;
         hear_m();
         /* mutant xsl-last-start-off, xsl-last-start-late */
+        /* mutant xsl-commitment-uncounted */
         CHECK_EQ(leave_as(0, GZ_XE_WHY_USER), 0); CHECK_EQ(NPU, 0);
+        /* mutant xsl-leaving-late */
         CHECK(standing(0).waits && !standing(0).leaving);
         while (TIP < E0 - 1) { nx(); CHECK_EQ(NPU, 0); }
         /* mutant xsl-waits-repeats */
+        /* mutant xsl-waits-silent */
         CHECK_EQ(logs("exit_waits_end_date"), 1);
         nxs(5);
         for (int m = 0; m < 4; m++) { CHECK(has(m) >= DIST_OWN - 1 && has(m) <= DIST_OWN); CHECK_EQ(how_ended(m), GZ_XE_END_DISTRIBUTION); }
@@ -436,6 +445,7 @@ static void hh_leave_sources(void)
     leave_as(0, GZ_XE_WHY_USER);
     nx(); MARKET = 50000; nx();
     LATE = 1; CI = 0; restart(); n = NPU; hear_m();
+    /* mutant xsl-late-pays */
     CHECK_EQ(NPU, n + 1); CHECK(memcmp(PU[NPU - 1].par, PLAN.node[1].txid, 32) == 0);
     LATE = 0;
     /* a made-up spend of the funding output */
@@ -445,6 +455,7 @@ static void hh_leave_sources(void)
     hear_m();
     leave_as(0, GZ_XE_WHY_USER);
     nx(); nx();
+    /* mutant xsl-stranger-pays */
     CHECK(on_chain(PLAN.node[0].txid)); CHECK_EQ(logs("unexplained_spend"), 1);
     FAKE_ON = 0; nx(); nx(); CHECK_EQ(standing(0).confirmed, 2);
     /* of the channel output, below E and gone again before it: a walk that ended there would leave the payout to nobody */
@@ -890,6 +901,7 @@ static void leave_model(uint64_t seed)
             if (!PU[i].tree) continue;
             while (memcmp(MN[MM[m].node[k]].txid, PU[i].par, 32) != 0) k++;
             CHECK(begun[m]);
+            /* mutant xsl-late-too-late */
             CHECK(TIP + (uint32_t)(MM[m].depth - k + 1) * L_A < E0);
         }
         for (int m = 0; m < NCX; m++) {

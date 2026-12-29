@@ -21,7 +21,8 @@ exit_solo.c (the solo tree's payout procedure, solo-4) runs test_exit_solo
 S3-3) runs test_exit_request (cfg key request_obj); a mutant of exit_drain.c
 (the drained state and the watch duty, S3-5) runs test_exit_drain (cfg key
 drain_obj). A mutant of exit_engine.c runs test_exit_solo_walk (the solo tree's
-end-date walk, solo-4 part 2a; cfg key solo_walk_obj; under a second), then
+end-date walk and leaving before it, solo-4; cfg key solo_walk_obj; about two
+seconds), then
 test_exit_engine, and is killed if either fails; one of exit_bundle.c runs
 test_exit_solo_bundle (solo-4 part 2b; cfg key solo_bundle_obj), then
 test_exit_engine. A mutant the
