@@ -1172,13 +1172,9 @@ static gz_status_t end_planned(gz_xe_t *x, uint32_t rate, gz_action_list_t *out)
     return finish(x, GZ_XE_END_FUNDING_SPENT, out);
 }
 
-/* The end saved: drop every watch, one notice. */
-static gz_status_t finish(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
+static gz_status_t unwatch_all(gz_xe_t *x, gz_action_list_t *out)
 {
     gz_status_t st;
-    const char *note;
-    x->ended = 1;
-    x->ended_how = how;
     for (size_t i = 0; i < x->plan.n_nodes; i++) {
         if ((st = unwatch(x, K_IN, i, out)) != GZ_OK || (st = unwatch(x, K_CHAN, i, out)) != GZ_OK
             || (st = unwatch(x, K_SPARE, i, out)) != GZ_OK || (st = unwatch(x, K_TX, i, out)) != GZ_OK)
@@ -1188,6 +1184,17 @@ static gz_status_t finish(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
         if ((st = unwatch(x, K_ANCHOR, k, out)) != GZ_OK) return st;
     for (size_t j = 0; x->plan.solo && x->solo && x->have_held && j < x->held.n; j++)
         if ((st = unwatch(x, K_PTX, j, out)) != GZ_OK) return st;
+    return GZ_OK;
+}
+
+/* The end saved: drop every watch, one notice. */
+static gz_status_t finish(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
+{
+    gz_status_t st;
+    const char *note;
+    x->ended = 1;
+    x->ended_how = how;
+    if ((st = unwatch_all(x, out)) != GZ_OK) return st;
     note = how == GZ_XE_END_UNEXPLAINED ? "unexplained_spend at_risk exit_ended"
          : how == GZ_XE_END_FUNDING_SPENT ? "funding_spent_elsewhere exit_ended"
          : how == GZ_XE_END_ALL_SIGNED_CLOSE ? "all_signed_close exit_ended"
@@ -4102,6 +4109,39 @@ int gz_xe_use_payouts(gz_xe_t *x, const gz_xe_held_t *h)
     memset(x->pst, 0, sizeof x->pst);                            /* another set: nothing of the last one's bids */
     x->have_held = h != NULL;
     if (h) memcpy(&x->held, h, sizeof x->held);
+    return 1;
+}
+
+int gz_xe_set_aside(gz_xe_t *x, gz_action_list_t *out, gz_status_t *st)
+{
+    uint8_t scope[32], hash[32];
+    gz_xe_port_t port;
+    uint64_t cap, owed;
+    uint8_t owed_known;
+    uint32_t tip;
+    int tip_known, tip_synced;
+    *st = GZ_OK;
+    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;
+    if (out && (*st = unwatch_all(x, out)) != GZ_OK) return 0;
+    memcpy(scope, x->scope, 32);
+    memcpy(hash, x->tip_hash, 32);
+    port = x->port;
+    cap = x->fee_cap;
+    owed = x->owed_sat;
+    owed_known = x->owed_known;
+    tip = x->tip;
+    tip_known = x->tip_known;
+    tip_synced = x->tip_synced;
+    memset(x, 0, sizeof *x);
+    memcpy(x->scope, scope, 32);
+    memcpy(x->tip_hash, hash, 32);
+    x->port = port;
+    x->fee_cap = cap;
+    x->owed_sat = owed;
+    x->owed_known = owed_known;
+    x->tip = tip;
+    x->tip_known = tip_known;
+    x->tip_synced = tip_synced;
     return 1;
 }
 

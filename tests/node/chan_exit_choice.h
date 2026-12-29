@@ -1,0 +1,480 @@
+/* Whose exit starts at the end date, for a member with several completed attempts of one lobby (docs/notes/d2-open.md
+ * 6.5; HH-33j): the rule's table, line by line, each started again from the journal; then a model, random runs of the
+ * same node over a chain, a chain view and a funding engine that are late, silent, wrong for a time or in another order.
+ * Whatever they do: the exit of the attempt that was funded starts in the end, with its own plan and payouts, and no
+ * other's does but on a false word, which is not final. Part of chan_opening.h. */
+
+static const uint8_t EA_TAG[5] = {0x3d, 0x71, 0x72, 0x73, 0x74};   /* attempts 0 to 3 by their funding (0x3d: the world's own) */
+static size_t EA_UPTO[5];              /* the member's journal once it has completed that many */
+static uint32_t EA_E, EA_B;
+/* The ctest node_exit_choice (`test_node_lobby exit-choice`) has every line of the table and 400 runs of the model, or
+ * GZ_EA_RUNS of the environment. Beside the other opening tests, which every node mutant runs: the single lines, the
+ * table for up to three attempts, each line told one way, and 12 runs. */
+static int EA_RUNS, EA_ALL;
+
+static gz_xe_t *ea_x(const ct_world_t *w)
+{
+    return gz_xs_find(N[SCRATCH].n, w->scope);
+}
+
+static void ea_event(gz_chain_event_t *c)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain = *c;
+    CHECK(w_event(SCRATCH, &ev) == GZ_OK);
+}
+
+static void ea_tip(uint32_t height) { w_tip(SCRATCH, height); }
+static void ea_answered(uint32_t height)
+{
+    gz_chain_event_t c;
+    memset(&c, 0, sizeof c);
+    c.kind = GZ_CHAIN_TIP_SYNCED;
+    c.height = height;
+    ea_event(&c);
+}
+
+/* The chain view's word on attempt a's funding: its confirmations, 0 not in the chain, UINT32_MAX deeper than followed. */
+static void ea_word(int a, uint32_t conf)
+{
+    gz_chain_event_t c;
+    memset(&c, 0, sizeof c);
+    c.kind = conf == UINT32_MAX ? GZ_CHAIN_WATCH_FAILED : conf ? GZ_CHAIN_TX_CONFIRMED : GZ_CHAIN_TX_UNCONFIRMED;
+    c.is_tx = 1;
+    memset(c.txid, EA_TAG[a], 32);
+    c.confirmations = conf == UINT32_MAX ? 0 : conf;
+    c.height = 900;
+    ea_event(&c);
+}
+
+/* The funding engine's word: `kind` Dead or not live, or Live, which keeps its record and the plan. */
+static void ea_report(const ct_world_t *w, uint8_t kind, int a)
+{
+    gz_fund_report_t rep;
+    gz_action_list_t al;
+    size_t mark = h_mark(&N[SCRATCH]);
+    gz_node_t *c = N[SCRATCH].n;
+    memset(&rep, 0, sizeof rep);
+    rep.kind = kind;
+    memcpy(rep.scope, w->scope, 32);
+    memset(rep.funding.txid, EA_TAG[a], 32);
+    gz_action_list_init(&al, N[SCRATCH].slots, GZ_NODE_LIST_ACTIONS, N[SCRATCH].bytes, GZ_NODE_LIST_BYTES);
+    if (kind == GZ_FUND_R_LIVE) CHECK(gz_c_exit_live_scope(c, w->scope, &rep.funding, &al) == GZ_OK);
+    else CHECK(c->fund->cfg.hooks.report(c, &rep, &al) == GZ_OK);
+    h_execute(&N[SCRATCH], &al);
+    post(SCRATCH, mark);
+    confirm(SCRATCH);
+}
+
+/* The member's node started again from all it has saved itself. The rounds are the test's own, so its journal cannot
+ * know the ones it says are resolved: those records are left out. */
+static void ea_restart(void)
+{
+    h_t *h = &N[SCRATCH];
+    for (size_t b = 0; b < h->n_batches; b++) {
+        size_t to = 0;
+        for (size_t i = 0; i < h->batches[b].n; i++) {
+            if (h->batches[b].recs[i].type == GZ_SIGN_REC_ROUND_ENDED) {
+                free((void *)(uintptr_t)h->batches[b].recs[i].bytes.data);
+                continue;
+            }
+            h->batches[b].recs[to++] = h->batches[b].recs[i];
+        }
+        h->batches[b].n = to;
+    }
+    CT_NOW[1] = 0;
+    memset(CT_HELD[1], 0, 32);
+    LG_AT[SCRATCH] = 0;
+    memset(CT_XMEM, 0, gz_node_exit_size());
+    h_new_node(h);
+    h->n->cfg.tree_crypto = N[1].n->cfg.tree_crypto;
+    h->n->xs_att_cap = GZ_NODE_MAX_CHANNELS;
+    memset(VW[SCRATCH], 0, sizeof VW[SCRATCH]);
+    h->n->api.have_cond = 1;
+    h->n->api.cond.max_channel_feerate = 5000;
+    CHECK(w_start(SCRATCH) == GZ_OK);
+}
+
+static void ea_begin(int n)
+{
+    chp_chan_t *k;
+    CHECK(op_replay(1, EA_UPTO[n], &k) == GZ_OK);
+}
+
+/* The attempt whose exit has started, or -1; its plan and payouts are its own, of the same funding. */
+static int ea_started(const ct_world_t *w)
+{
+    const gz_xe_t *x = ea_x(w);
+    if (!x || !x->started) return -1;
+    CHECK(x->have_plan && x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held));
+    CHECK(memcmp(x->plan.funding.txid, x->held.funding.txid, 32) == 0);
+    for (int a = 0; a < 4; a++)
+        if (x->plan.funding.txid[0] == EA_TAG[a]) return a;
+    return -2;
+}
+
+/* ---- the table ---------------------------------------------------------------------------------------------------- */
+
+enum { EA_OPEN = 0, EA_DEAD, EA_BURIED };
+
+/* The table of 6.5, written again: the attempt, or -1 none. */
+static int ea_table(int n, const int *st, int live)
+{
+    int alive = 0, buried = 0, last = -1, b = -1;
+    if (live >= 0) return live;
+    for (int a = 0; a < n; a++) {
+        if (st[a] == EA_DEAD) continue;
+        alive++;
+        last = a;
+        if (st[a] == EA_BURIED) buried++, b = a;
+    }
+    return alive == 1 ? last : buried == 1 ? b : -1;
+}
+
+/* Every combination for n attempts. `late`: Dead and Live are told only at E, between a tip and its answers. */
+static void ea_table_run(const ct_world_t *w, int n, int late)
+{
+    int combos = 1;
+    for (int a = 0; a < n; a++) combos *= 3;
+    for (int live = -1; live < n; live++)
+        for (int m = 0; m < combos; m++) {
+            int st[4], v = m, want, got;
+            uint32_t h = EA_E;
+            for (int a = 0; a < n; a++) st[a] = v % 3, v /= 3;
+            if (n > 2 && !EA_ALL && (m + live + 1) % 2 != late) continue;
+            if (live >= 0 && st[live] != EA_OPEN) continue;            /* Live is one of its own */
+            if (n == 1 && late && (live >= 0 || st[0] == EA_DEAD)) continue;   /* its exit has started by then, rightly */
+            want = ea_table(n, st, live);
+            ea_begin(n);
+            ea_tip(h - 1);
+            ea_answered(h - 1);
+            CHECK(ea_started(w) == -1 && gz_xs_attempt_watches(N[SCRATCH].n) == 0);
+            for (int step = 0; step < 2; step++) {
+                if (step == late) {
+                    if (late) ea_tip(++h);
+                    for (int a = 0; a < n; a++) if (st[a] == EA_DEAD) ea_report(w, GZ_FUND_R_DEAD, a);
+                    if (live >= 0) ea_report(w, GZ_FUND_R_LIVE, live);
+                }
+                if (step == 0) {
+                    ea_tip(h);
+                    ea_answered(h);
+                    /* only with something to tell apart; kills ea-watch-always, ea-no-watch */
+                    if (late && n > 1) CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == (size_t)n && ea_started(w) == -1);
+                }
+            }
+            for (int a = 0; a < n; a++) if (st[a] == EA_BURIED) ea_word(a, a & 1 ? UINT32_MAX : EA_B);
+            if (late) ea_answered(h);
+            ea_tip(++h);
+            ea_answered(h);
+            got = ea_started(w);
+            /* kills ea-dead-plan, ea-one-left, ea-all-dead, ea-newest, ea-conflict, ea-live-late, ea-no-deeper */
+            CHECK(got == want);
+            if (got != want) printf("    n %d live %d states %d%d%d%d late %d: %d, not %d\n", n, live, st[0], n > 1 ? st[1] : 9,
+                                    n > 2 ? st[2] : 9, n > 3 ? st[3] : 9, late, got, want);
+            if (live >= 0) CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 0);   /* rev439h L-1; kills ea-live-watched */
+            if (n > 1 && !EA_ALL && m % 5) { op_replay_end(); continue; }
+            ea_restart();                                              /* and once more, from what it saved */
+            for (int i = 0; i < 2; i++) {
+                ea_tip(++h);
+                ea_answered(h);
+                for (int a = 0; a < n; a++) if (st[a] == EA_BURIED && want != a) ea_word(a, EA_B);
+                if (want >= 0 && st[want] == EA_BURIED) ea_word(want, EA_B);
+            }
+            CHECK(ea_started(w) == want);                              /* kills ea-dead-plan */
+            CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+            op_replay_end();
+        }
+}
+
+/* The watches the exit slot holds in the node's registry. */
+static size_t ea_exit_watches(void)
+{
+    size_t n = 0;
+    for (int i = 0; i < MAX_WATCHES; i++)
+        n += N[SCRATCH].n->watches[i].used && (N[SCRATCH].n->watches[i].mask & (1u << ENG_EXIT));
+    return n;
+}
+
+/* ---- single lines of it --------------------------------------------------------------------------------------------- */
+
+static void ea_cases(const ct_world_t *w)
+{
+    gz_xe_t *x;
+    size_t mark;
+    /* below B, B, and gone again before the next tip: it is what holds now that counts */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_word(0, EA_B - 1);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == -1);                                        /* kills ea-not-buried */
+    ea_tip(EA_E + 2);
+    ea_word(0, EA_B);
+    ea_word(0, 0);
+    ea_answered(EA_E + 2);
+    CHECK(ea_started(w) == -1);                                        /* kills ea-latched */
+    /* two of them buried: said, none starts; one withdrawn: the other's */
+    ea_tip(EA_E + 3);
+    ea_word(1, EA_B);
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(2, EA_B);
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempts-conflict"));
+    ea_answered(EA_E + 3);
+    CHECK(ea_started(w) == -1);
+    ea_tip(EA_E + 4);
+    ea_word(2, 0);
+    ea_answered(EA_E + 4);
+    CHECK(ea_started(w) == 1);
+    CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3);                   /* EA-3: a mistake would still be seen */
+    /* the view was wrong: the right one's, also after a start (EA-2), and it stays */
+    ea_tip(EA_E + 5);
+    ea_word(1, 0);
+    ea_answered(EA_E + 5);
+    CHECK(ea_started(w) == 1);                                         /* nothing certain: it goes on */
+    ea_tip(EA_E + 6);
+    ea_word(0, EA_B);
+    ea_answered(EA_E + 6);
+    CHECK(ea_started(w) == 0);                                         /* kills ea-started-stays, ea-aside-no-tip */
+    x = ea_x(w);
+    CHECK(x && ea_exit_watches() == x->n_watches + 3);                 /* the first one's dropped; kills ea-aside-watches */
+    ea_restart();
+    CHECK(ea_started(w) == 0);                                         /* kills ea-load-changed */
+    CHECK((x = ea_x(w)) != NULL && !x->ended);
+    op_replay_end();
+    /* the one funded has no plan of its own: none starts, and never another's */
+    ea_begin(3);
+    op_att(SCRATCH, EA_TAG[0])->have_plan = 0;
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_word(0, EA_B);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == -1);                                        /* kills ea-other-plan */
+    op_replay_end();
+    /* each attempt has its own E: from the first one on */
+    ea_begin(3);
+    x = ea_x(w);
+    for (int a = 1; a < 3; a++) op_att(SCRATCH, EA_TAG[a])->plan.end_height += 50;
+    x->plan.end_height += 50;
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3);                   /* kills ea-own-date */
+    ea_word(0, EA_B);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 0);
+    op_replay_end();
+    /* the attempts' watches beside a full budget of the exits' own (rev439h L-1) */
+    ea_begin(3);
+    {
+        gz_node_t *c = N[SCRATCH].n;
+        gz_action_t a;
+        for (uint32_t i = 0; i < GZ_NODE_EXIT_WATCHES; i++) {
+            memset(&a, 0, sizeof a);
+            a.kind = GZ_ACTION_WATCH_TX;
+            memset(a.u.watch_tx.txid, 0xe1, 32);
+            gz_put_u32(a.u.watch_tx.txid, i);
+            a.u.watch_tx.depth = 1;
+            if (gz_watch_note(c, &a, ENG_EXIT) != 1) break;
+        }
+        gz_put_u32(a.u.watch_tx.txid, 0xffffffffu);
+        CHECK(gz_watch_note(c, &a, ENG_EXIT) < 0);
+        ea_tip(EA_E);
+        ea_answered(EA_E);
+        CHECK(gz_node_error_status(c) == GZ_OK && gz_xs_attempt_watches(c) == 3);   /* kills ea-budget */
+    }
+    op_replay_end();
+    /* a journal where a plan after the start names an attempt with no payouts on record is damage, as is the same plan */
+    ea_begin(2);
+    {
+        gz_record_t p = *op_rec(GZ_XE_REC_PLAN, EA_TAG[0]);
+        gz_batch_id_t at = {1, 999};
+        x = ea_x(w);
+        x->started = 1;
+        CHECK(x->plan.funding.txid[0] == EA_TAG[1]);
+        op_att(SCRATCH, EA_TAG[0])->used = 0;
+        CHECK(gz_xs_load(N[SCRATCH].n, &p, at) == GZ_ERR_CORRUPT);     /* kills ea-load-unheld */
+        p = *op_rec(GZ_XE_REC_PLAN, EA_TAG[1]);
+        CHECK(gz_xs_load(N[SCRATCH].n, &p, at) == GZ_ERR_CORRUPT);     /* kills ea-load-same */
+    }
+    op_replay_end();
+}
+
+/* ---- the model ------------------------------------------------------------------------------------------------------ */
+
+static uint32_t EA_SEED;
+static uint32_t ea_rnd(uint32_t n)
+{
+    EA_SEED ^= EA_SEED << 13;
+    EA_SEED ^= EA_SEED >> 17;
+    EA_SEED ^= EA_SEED << 5;
+    return EA_SEED % n;
+}
+
+typedef struct { int right, none, sole, wrong, changed, restarts, lies, not_live, live; } ea_count_t;
+
+/* One lobby. The chain: attempt `f` funded, or none; before it perhaps another one mined and reorganised out, below B.
+ * The view answers when it likes, may put an attempt's word off, and may claim a false burial for some tips. The
+ * funding engine says Dead of the others in any order once f is buried, and Live of f, "not live", or nothing. */
+static void ea_run(const ct_world_t *w, ea_count_t *t)
+{
+    int n = 1 + (int)ea_rnd(4), f = (int)ea_rnd(5) ? (int)ea_rnd((uint32_t)n) : -1, g = -1, lie = -1, elsewhere;
+    int dead_at[4], told_dead[4] = {0}, told[4], live_at = -1, how, lied = 0, sole = -1, was = -1;
+    uint32_t start = EA_E - 12 + ea_rnd(24), mined = start - 8 + ea_rnd(24), gone = 0, lie_from = 0, lie_to = 0, stop, late, h;
+    for (int a = 0; a < 4; a++) told[a] = 0;
+    elsewhere = f < 0 && ea_rnd(2);
+    if (n > 1 && f >= 0 && !ea_rnd(3)) {                               /* another one first, for fewer than B blocks */
+        g = (f + 1 + (int)ea_rnd((uint32_t)n - 1u)) % n;
+        gone = mined + 1 + ea_rnd(EA_B - 1);
+    }
+    if (n > 1 && !ea_rnd(3)) {                                         /* a false burial */
+        lie = (int)ea_rnd((uint32_t)n);
+        if (lie == f) lie = -1;
+        lie_from = EA_E - 2 + ea_rnd(16);
+        lie_to = lie_from + 1 + ea_rnd(10);
+    }
+    late = ea_rnd(4);
+    for (int a = 0; a < 4; a++) dead_at[a] = ea_rnd(3) ? (int)((gone ? gone : mined) + EA_B + ea_rnd(16)) : -1;
+    how = (int)ea_rnd(3);                                              /* 0 nothing, 1 Live, 2 "not live" */
+    if (f >= 0 && how) live_at = (int)((gone ? gone : mined) + EA_B + ea_rnd(20));
+    stop = EA_E + 45;
+    ea_begin(n);
+    for (h = start; h <= stop; h++) {
+        int honest = h > EA_E + 36, answers = honest || ea_rnd(4) >= late, restart = !honest && !ea_rnd(12);
+        uint32_t at = gone && h >= gone ? gone : mined;
+        int now = f < 0 ? -1 : gone && h < gone ? g : f, alive = 0, st;
+        ea_tip(h);
+        if (restart && ea_rnd(2)) {                                    /* between a tip and its answers */
+            ea_restart();
+            memset(told, 0, sizeof told);
+            t->restarts++;
+            restart = 0;
+            ea_tip(h);
+        }
+        for (int i = 0; i < 2; i++) {                                  /* the funding engine, before or after the view */
+            if ((int)ea_rnd(2) == i || i == 1) {
+                for (int a = 0; a < n; a++)
+                    if (!told_dead[a] && a != f && dead_at[a] >= 0 && (int)h >= dead_at[a] && (f >= 0 || elsewhere)) {
+                        ea_report(w, GZ_FUND_R_DEAD, a);
+                        told_dead[a] = 1;
+                    }
+                if (live_at >= 0 && (int)h >= live_at) {
+                    ea_report(w, how == 1 ? GZ_FUND_R_LIVE : GZ_FUND_R_NOT_LIVE, f);
+                    if (how == 1) t->live++; else t->not_live++;
+                    live_at = -1;
+                }
+            }
+        }
+        for (int a = 0; a < n && answers; a++) {
+            const xs_att_t *q = op_att(SCRATCH, EA_TAG[a]);
+            uint32_t conf = a == now && h >= at ? h - at + 1 : 0;
+            if (a == lie && h >= lie_from && h < lie_to && !honest) conf = EA_B + (h - lie_from), lied = 1;
+            if (!q || !q->watched) { told[a] = 0; continue; }
+            if (!honest && !ea_rnd(6)) continue;                       /* this one put off */
+            if (conf > EA_B + 4 && ea_rnd(2)) conf = UINT32_MAX;
+            if (conf || told[a]) ea_word(a, conf);
+            told[a] = conf != 0;
+        }
+        for (int a = 0; a < n; a++) if (!told_dead[a]) alive++, sole = a;
+        if (answers) ea_answered(h);
+        st = ea_started(w);
+        CHECK(st >= -1);
+        if (st >= 0) CHECK(h >= EA_E);
+        /* no other's than the funded one's, but on a false word, or as the only one left */
+        if (st >= 0 && st != f) CHECK(lied || (alive == 1 && sole == st) || (n == 1 || f < 0));   /* kills ea-dead-plan, ea-one-left */
+        if (st >= 0 && f < 0 && !lied && st != was) CHECK(alive == 1);
+        if (was >= 0) CHECK(st >= 0);                                  /* an exit begun is only ever changed */
+        if (was >= 0 && st != was) t->changed++;
+        if (st >= 0 && f >= 0 && st != f && st != was) t->wrong++;
+        was = st;
+        if (restart) {
+            ea_restart();
+            memset(told, 0, sizeof told);
+            t->restarts++;
+            CHECK(ea_started(w) == was);                               /* kills ea-load-changed */
+        }
+    }
+    if (f >= 0) CHECK(was == f);                                       /* always, in the end; kills ea-started-stays */
+    if (f >= 0 && was != f) printf("    model: n %d funded %d, exit %d (lie %d)\n", n, f, was, lie);
+    CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+    t->lies += lied;
+    if (f >= 0) t->right += was == f;
+    else if (was < 0) t->none++;
+    else t->sole++;
+    op_replay_end();
+}
+
+static void op_e_model(const ct_world_t *w)
+{
+    ea_count_t t;
+    memset(&t, 0, sizeof t);
+    EA_SEED = 0x20261229u;
+    for (int i = 0; i < EA_RUNS; i++) ea_run(w, &t);
+    printf("  whose exit: %d runs, %d the funded one's, %d none funded and none started, %d the only one left; "
+           "%d wrong starts, %d changes, %d false burials, %d Live, %d not live, %d restarts\n",
+           EA_RUNS, t.right, t.none, t.sole, t.wrong, t.changed, t.lies, t.live, t.not_live, t.restarts);
+    /* the runs reached what they are for */
+    if (EA_ALL) CHECK(t.none && t.sole && t.wrong && t.changed >= t.wrong && t.lies && t.live && t.not_live && t.restarts);
+}
+
+static void op_at_e(const ct_world_t *w)
+{
+    for (int n = 1; n <= 3 + EA_ALL; n++)
+        for (int late = 0; late < 2; late++) ea_table_run(w, n, late);
+    ea_cases(w);
+}
+
+static void ea_body(const ct_world_t *w)
+{
+    op_world(w);
+    N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = calloc(1, gz_node_exit_size());
+    N[1].cfg.exit_mem_size = N[1].n->cfg.exit_mem_size = gz_node_exit_size();
+    CT_XMEM = calloc(1, gz_node_exit_size());
+    CHECK(gz_xs_init(N[1].n) == GZ_OK);
+    N[1].n->xs_att_cap = GZ_NODE_MAX_CHANNELS;
+    for (int a = 0; a < 4; a++) {
+        if (a) {
+            op_next(w, EA_TAG[a]);
+            CHECK(op_reserve() == 1);
+        }
+        op_start();
+        for (int i = 0; i < 8; i++) w_turn();
+        CHECK(op_complete(w, 1) == 1);
+        EA_UPTO[a + 1] = N[1].n_batches;
+        op_withheld();
+    }
+    {
+        const gz_xe_t *x = gz_xs_find(N[1].n, w->scope);
+        CHECK(x && x->have_plan);
+        EA_E = x ? x->plan.end_height : 0;
+        EA_B = x ? x->plan.c.B : 1;
+    }
+    if (EA_ALL) {
+        const char *e = getenv("GZ_EA_RUNS");
+        EA_RUNS = e ? atoi(e) : 400;
+    } else {
+        EA_RUNS = 12;
+    }
+    op_at_e(w);
+    op_e_model(w);
+    free(CT_XMEM);
+    CT_XMEM = NULL;
+    free(N[1].cfg.exit_mem);
+    N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = N[1].n->xs_mem = NULL;
+    N[1].n->xs_cap = N[1].n->xs_att_cap = 0;
+    memset(N[1].n->xs_used, 0, sizeof N[1].n->xs_used);
+}
+
+/* `test_node_lobby exit-choice` */
+static void test_exit_choice(void)
+{
+    EA_ALL = 1;
+    CT_BODY = ea_body;
+    zd_gate_at(2);
+    CT_BODY = NULL;
+    memset(CT_K_SPK, 0, sizeof CT_K_SPK);
+    EA_ALL = 0;
+}

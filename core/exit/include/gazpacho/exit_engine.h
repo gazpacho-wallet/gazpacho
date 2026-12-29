@@ -896,6 +896,11 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
  * nothing changed: of another scope, or the exit started or ended (its own set stays). gz_xe_set_plan and gz_xe_begin
  * then judge a plan against it, as the load does. */
 int gz_xe_use_payouts(gz_xe_t *x, const gz_xe_held_t *h);
+/* A member's exit as before its first plan, for another completed creation of the same lobby (docs/notes/d2-open.md 6.5,
+ * EA-2): the plan, the payouts, the start and all that was sent are forgotten; the scope, the port, the fee cap, what is
+ * owed and the tip stay. Nothing is saved: the plan taken next is. `out` NULL: at a load, with no watch set. 1, or 0
+ * with nothing changed: ended, a host's, or a solo tree's walk. */
+int gz_xe_set_aside(gz_xe_t *x, gz_action_list_t *out, gz_status_t *st);
 /* 1 when the set is exactly the payouts of member plan `p`'s path: the same factory, funding, E, member and leaf. */
 int gz_xe_payouts_fit(const gz_xe_t *x, const gz_xe_plan_t *p, const gz_xe_held_t *h);
 /* What the channel owes the member now (b; memory, set by the channel side

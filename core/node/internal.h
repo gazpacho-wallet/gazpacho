@@ -898,11 +898,14 @@ typedef struct {
 /* The exit engines' worst step (engineering review of #135, M2): each of the
  * GZ_NODE_MAX_EXITS started member exits at one event, at the exit engine's
  * own bound for a path of n = D + 2 steps (4 n + 4 n + 16 actions), and one
- * hand-off tried again (its plan's save and its log lines). Bytes: each
- * exit's step records and package, and one plan's save. */
+ * hand-off tried again (its plan's save and its log lines); each of them
+ * changed to another attempt (docs/notes/d2-open.md 6.5: 4 n watches
+ * dropped, a plan saved with its lines), and every attempt's watch set or
+ * dropped. Bytes: each exit's step records and package, and the plans'
+ * saves. */
 #define XS_PATH (GZ_NODE_EXIT_MAX_DEPTH + 2u)
-#define XS_MAX_STEP_ACTIONS (GZ_NODE_MAX_EXITS * (8u * XS_PATH + 16u) + XS_PATH + 8u)
-#define XS_MAX_STEP_BYTES (GZ_NODE_MAX_EXITS * 64u * 1024u + 128u * 1024u)
+#define XS_MAX_STEP_ACTIONS (GZ_NODE_MAX_EXITS * (13u * XS_PATH + 24u) + XS_PATH + 8u + 2u * (GZ_NODE_EXIT_PLANS + GZ_NODE_MAX_CHANNELS))
+#define XS_MAX_STEP_BYTES (GZ_NODE_MAX_EXITS * 192u * 1024u + 128u * 1024u)
 
 #define SLOT_FREE    0
 #define SLOT_OPEN    1
@@ -1149,6 +1152,9 @@ _Static_assert(2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE
  * channel part watches nothing), a member's exit engines and channel part. */
 _Static_assert(GZ_NODE_EXIT_ENGINE_WATCHES <= GZ_NODE_ROLE_WATCHES && GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES <= GZ_NODE_ROLE_WATCHES,
                "each role's engines fit the role's share of the registry (7.2)");
+_Static_assert(GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES + GZ_NODE_EXIT_PLANS + GZ_NODE_MAX_CHANNELS <= GZ_NODE_ROLE_WATCHES,
+               "and a member's completed attempts, one each (XS_ATTEMPTS)");
+size_t gz_xs_attempt_watches(const gz_node_t *c);
 
 /* ---- hand-offs ---------------------------------------------------------- */
 
@@ -1401,6 +1407,8 @@ typedef struct {
 typedef struct {
     int used, have_plan;
     uint32_t seq;                   /* the order they were acked in */
+    int watched;                    /* its funding watched, to depth `depth` (docs/notes/d2-open.md 6.5) */
+    uint32_t depth, conf;           /* its confirmations as told, UINT32_MAX deeper than the view follows */
     gz_xe_held_t held;              /* its scope and funding name the attempt */
     gz_xe_plan_t plan;
 } xs_att_t;

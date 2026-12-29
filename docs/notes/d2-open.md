@@ -374,7 +374,7 @@ What a source can do:
 | The same, deeper than B | EA-2 |
 | Gives a false burial of the input's spend, so that the funded attempt is Dead here | Not cured: Dead is final (C4(d), H11). The bundle drops it too (AT-4) |
 
-After a restart the engine has the plan and payouts saved last; Live and Dead are read back, Buried is asked again at the next tip, and the table is applied anew. A stop between the plan saved by EA-2 and its start leaves a plan not started, which starts at the next answered tip.
+After a restart the engine has the plan and payouts saved last; Live and Dead are read back, Buried is asked again at the next tip, and the table is applied anew. A stop between the plan saved by EA-2 and its start leaves a plan not started: its exit starts once the chain view has said again which attempt is certain.
 
 **If two attempts were both funded.** They cannot both be in one chain: they spend the same input. A member whose chain view says so sees no exit start and the line `exit-attempts-conflict` with the number of attempts; its factory stays as it was, and no money moves until the view agrees with itself. If one replaced the other in a reorganisation, the member is paid by the one that is buried now, also when the first one's exit had already started: it sees that exit begin again (`exit-attempt-changed`).
 

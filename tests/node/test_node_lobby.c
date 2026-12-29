@@ -13016,6 +13016,11 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+    if (argc > 1 && !strcmp(argv[1], "exit-choice")) {   /* the ctest node_exit_choice (HH-33j) */
+        RUN_COUNTED(test_exit_choice);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     if (argc > 1 && !strcmp(argv[1], "terms")) {   /* the ctest hostile_channel_terms (HH-29) */
         RUN_COUNTED(test_chan_terms);
         CHECK(LG_ERRORS == 0);

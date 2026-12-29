@@ -71,8 +71,8 @@ b9b3-goes-on	core/node/chanpart.c	            if (c->n_op > told && c->op_tell[c
 b9b3-one-attempt	core/node/exitslot.c	    if (xs_att_find(c, x->scope, &a->held.funding)) return GZ_ERR_CORRUPT;	    if (xs_att_find(c, x->scope, NULL)) return GZ_ERR_CORRUPT;
 b9b3-attempt-twice	core/node/exitslot.c	    if (xs_att_find(c, x->scope, &a->held.funding)) return GZ_ERR_CORRUPT;	    if (0) return GZ_ERR_CORRUPT;
 b9b3-attempt-any	core/node/exitslot.c	        if (funding ? !xs_same_op(&a->held.funding, funding) : xs_att_over(c, a)) continue;	        if (!funding && xs_att_over(c, a)) continue;
-b9b3-attempt-forgotten	core/node/exitslot.c	        if (xs_att_over(c, xs_att(c, k))) { 	        if (1) { 
-b9b3-dead-attempt-kept	core/node/exitslot.c	        if (xs_att_over(c, xs_att(c, k))) { 	        if (0) { 
+b9b3-attempt-forgotten	core/node/exitslot.c	        if (!xs_att(c, k)->watched && xs_att_over(c, xs_att(c, k))) { 	        if (1) { 
+b9b3-dead-attempt-kept	core/node/exitslot.c	        if (!xs_att(c, k)->watched && xs_att_over(c, xs_att(c, k))) { 	        if (0) { 
 b9b3-plan-unfit	core/node/exitslot.c	    if (!gz_xe_payouts_fit(x, &x->plan, &a->held) || !gz_xe_use_payouts(x, &a->held)) return GZ_ERR_CORRUPT;	    if (!gz_xe_use_payouts(x, &a->held)) return GZ_ERR_CORRUPT;
 b9b3-payouts-unfit	core/node/exitslot.c	    if (!gz_xe_payouts_fit(x, &x->plan, &a->held)) return GZ_ERR_CORRUPT; 	    if (0) return GZ_ERR_CORRUPT; 
 b9b3-payouts-after-start	core/node/exitslot.c	    if (!gz_xe_use_payouts(x, &a->held)) return GZ_ERR_CORRUPT;                         /* RULE-NODE:ATTEMPT_BEFORE_START */	    (void)gz_xe_use_payouts(x, &a->held);                         /* RULE-NODE:ATTEMPT_BEFORE_START */

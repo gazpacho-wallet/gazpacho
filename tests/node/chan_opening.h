@@ -1396,6 +1396,8 @@ static void op_begin_room(void)
     }
 }
 
+#include "chan_exit_choice.h" /* whose exit starts at the end date, of several completed attempts */
+
 static void test_chan_opening(void)
 {
     for (uint32_t seat = 1; seat <= 3; seat++) {
@@ -1412,6 +1414,8 @@ static void test_chan_opening(void)
     zd_gate_at(1);
     CT_BODY = op_body_saves_kept;
     zd_gate_at(1);
+    CT_BODY = ea_body;
+    zd_gate_at(2);
     CT_BODY = op_body_member;
     zd_gate_at(2);
     CT_BODY = op_body_host;
