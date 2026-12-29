@@ -439,6 +439,8 @@ static void read_view(uint32_t late, int synced)
         gz_xhr_spend_t *s = i < NN ? &H.in[i] : &H.out[i - NN];
         if (CH.conf[i] < 0 || CH.at[i] > H.view.tip) continue;
         s->height = CH.at[i];
+        s->conf = H.view.tip - CH.at[i] + 1u;                  /* the source's count, cut where its watch ends */
+        if (s->conf > GZ_XHR_FINAL_DEPTH) s->conf = GZ_XHR_FINAL_DEPTH;
         memcpy(s->txid, ENT[CH.conf[i]].txid, 32);
     }
     for (uint32_t m = 0; m < NM; m++) read_chan(m);

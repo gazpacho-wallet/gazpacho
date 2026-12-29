@@ -39,7 +39,7 @@ static int PORT_SAYS_YES;                /* the channel port vouches for a resto
 
 static uint32_t BK[NM];                  /* the backup's commitment numbers */
 
-static struct { int used, is_tx, fresh, told; uint8_t txid[32]; uint32_t vout, gen; } W[64];
+static struct { int used, is_tx, fresh, told; uint8_t txid[32]; uint32_t vout, gen, depth; } W[64];
 static struct {
     uint32_t notes[NM], from[NM], by[NM], why[NM], sends, saves, losses[NM], voids[NM], coins[NM], coins_sweep, unswept, alerts[NM];
     int lost[NM];
@@ -168,6 +168,7 @@ static void on_act(void *h, const gz_action_t *a)
         W[at].vout = vout;
         memcpy(W[at].txid, id, 32);
         W[at].gen = tx ? a->u.watch_tx.gen : a->u.watch_outpoint.gen;
+        W[at].depth = tx ? a->u.watch_tx.depth : a->u.watch_outpoint.depth;
         break;
     }
     case GZ_ACTION_SET_TIMER:
@@ -252,6 +253,13 @@ static int32_t op_of(const uint8_t txid[32], uint32_t vout)
     return -1;
 }
 
+/* The count a view tells for something confirmed at `height`: cut at the watch's depth (chain_watch.h). */
+static uint32_t count_of(int i, uint32_t tip, uint32_t height)
+{
+    uint32_t n = tip - height + 1u;
+    return n > W[i].depth ? W[i].depth : n;
+}
+
 /* What the view says of watch i at height `tip`. */
 static void answer(int i, uint32_t tip, src_t s)
 {
@@ -267,7 +275,7 @@ static void answer(int i, uint32_t tip, src_t s)
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         memcpy(ev.u.chain.txid, key, 32);
         ev.u.chain.height = E0 - 5000u;
-        ev.u.chain.confirmations = tip - (E0 - 5000u) + 1u;
+        ev.u.chain.confirmations = count_of(i, tip, E0 - 5000u);
         give(&ev);
     } else {
         int32_t op = op_of(key, vout), e;
@@ -281,7 +289,7 @@ static void answer(int i, uint32_t tip, src_t s)
             ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
             memcpy(ev.u.chain.txid, ENT[e].txid, 32);
             ev.u.chain.height = CH.at[op] && CH.at[op] <= tip ? CH.at[op] : tip;
-            ev.u.chain.confirmations = tip - ev.u.chain.height + 1u;
+            ev.u.chain.confirmations = count_of(i, tip, ev.u.chain.height);
             W[i].told = 1;
             give(&ev);
         } else if (W[i].told) {
@@ -589,6 +597,74 @@ static void test_life(void)
     CHECK_EQ(ledger().host[0], 100000);
 }
 
+/* rev443g L-1 (and rev449a L-4): the depth that settles a channel, and ends the resending, is the count the source
+ * tells for that spend, never the tip less a height told once. */
+static void test_depth(void)
+{
+    gz_event_t ev;
+    uint32_t n = 0, used = 0, h;
+    int at = -1;
+    world_new(FORCE_BY - 144u - 1008u - 20u, FORCE_BY);
+    fair(FORCE_BY + 4u - CH.tip);
+    for (uint32_t m = 0; m < NM; m++) CHECK(status(m).where.place == GZ_XHR_AT_LOCAL && !status(m).where.final);
+    /* every watch runs to the depth that settles, so the view can count that far */
+    for (int i = 0; i < 64; i++)
+        if (W[i].used) {
+            used++;
+            CHECK_EQ(W[i].depth, GZ_XHR_FINAL_DEPTH);      /* Kills rec-watch-depth-tx, rec-watch-depth-output. */
+            if (!W[i].is_tx && op_of(W[i].txid, W[i].vout) == (int32_t)NN) at = i;
+        }
+    CHECK(used == 1u + NN + NM && at >= 0);
+    h = CH.at[NN];
+    /* A source late with a reorganisation: 200 blocks go by, the tip is told and nothing else. The source's last
+     * word of each spend stands, a count of a few blocks: nothing is settled and everything is sent again. */
+    for (uint32_t b = 0; b < 200u; b++) {
+        if (b == 180u) n = S.sends;
+        block(100, 1, 1);
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_CHAIN;
+        ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+        ev.u.chain.height = CH.tip;
+        ev.u.chain.block_time = BTIME(CH.tip);
+        clock_now();
+        give(&ev);
+        ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+        give(&ev);
+        wait_s(5, 1);
+    }
+    CHECK(CH.tip - h + 1u > GZ_XHR_FINAL_DEPTH + 40u);
+    for (uint32_t m = 0; m < NM; m++) CHECK(!status(m).where.final);
+    CHECK(S.sends > n);                                    /* sent still, past 144 blocks of tips. Kills rec-deep-by-tip. */
+    /* its word again of member 0's commitment: the height it was first in, and one confirmation */
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, W[at].txid, 32);
+    ev.u.chain.outpoint.vout = W[at].vout;
+    memcpy(ev.u.chain.txid, ENT[CH.conf[NN]].txid, 32);
+    ev.u.chain.height = h;
+    ev.u.chain.confirmations = 1;
+    give(&ev);
+    CHECK(status(0).where.place == GZ_XHR_AT_LOCAL && status(0).where.height == h);
+    CHECK(!status(0).where.final);                         /* Kills rec-depth-from-tip. */
+    for (uint32_t m = 0; m < NM; m++) CHECK_EQ(S.losses[m], 0);
+    /* one short of the depth, then the depth: told by the source */
+    ev.u.chain.confirmations = GZ_XHR_FINAL_DEPTH - 1u;
+    give(&ev);
+    CHECK(!status(0).where.final);
+    ev.u.chain.confirmations = GZ_XHR_FINAL_DEPTH;
+    give(&ev);
+    CHECK(status(0).where.final && !status(1).where.final);   /* Kills rec-depth-untold. */
+    /* an honest view again: every count at the watch's depth, all settled, nothing sent again */
+    look(HONEST, 0);
+    for (uint32_t m = 0; m < NM; m++) CHECK(status(m).where.final);
+    wait_s(5, 1);
+    n = S.sends;
+    fair(3);
+    CHECK_EQ(S.sends, n);
+    for (uint32_t m = 0; m < NM; m++) CHECK_EQ(S.losses[m], 0);
+}
+
 static void test_away(void)
 {
     ledger_t l;
@@ -853,6 +929,7 @@ static void rules(void)
 {
     test_before_funding();
     test_life();
+    test_depth();
     test_away();
     test_unconfirmed();
     test_watch_failed();

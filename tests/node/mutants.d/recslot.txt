@@ -46,3 +46,10 @@ rec-unswept-untold	core/node/recslot.c	    return st == GZ_OK ? say_unswept(c, f
 rec-ver-layout-unread	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && (found == CHE_TAG_BEFORE_CE1 || found == CHE_TAG_BEFORE_HELD);	    return want == GZ_LAYOUT_CHE && (found == CHE_TAG_BEFORE_CE1);
 rec-ver-layout-size	core/node/chanpart.c	    return found != want && old_layout(want, found) ? n - (sizeof(gz_che_persist_t) - CHE_SIZE_BEFORE_HELD) : n;	    return (void)found, (void)want, n;
 rec-ver-tail-kept	core/node/chanpart.c	    if (n < size) memset((uint8_t *)out + n, 0, size - n);   /* and no later version kept */	    (void)0;
+# rev443g L-1, rev449a L-4: depth is the count the source tells, and the watches run to the depth that settles
+# (core/node/recslot.c ask_tx, ask_op, chain_fact, deep). Killed by node_hostrec (test_depth, and the worlds).
+rec-watch-depth-tx	core/node/recslot.c	    a.u.watch_tx.depth = GZ_XHR_FINAL_DEPTH;	    a.u.watch_tx.depth = 3u;
+rec-watch-depth-output	core/node/recslot.c	    a.u.watch_outpoint.depth = GZ_XHR_FINAL_DEPTH;	    a.u.watch_outpoint.depth = 3u;
+rec-depth-untold	core/node/recslot.c	        s->conf = ev->confirmations;	        s->conf = 1u;
+rec-depth-from-tip	core/node/recslot.c	        s->conf = ev->confirmations;	        s->conf = c->rec->tip >= s->height ? c->rec->tip - s->height + 1u : 0;
+rec-deep-by-tip	core/node/recslot.c	same(s->txid, a->txid) && s->conf >= GZ_XHR_FINAL_DEPTH;	same(s->txid, a->txid) && c->rec->tip >= s->height && c->rec->tip - s->height + 1u >= GZ_XHR_FINAL_DEPTH;

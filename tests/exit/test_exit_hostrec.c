@@ -644,9 +644,18 @@ static void test_where(void)
     memset(&H.ch[0], 0, sizeof H.ch[0]);
     CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK_EQ(w.place, GZ_XHR_AT_LOCAL); CHECK_EQ(w.value, 0);
     CHECK(!gz_xhr_where(&H.x, &H.view, NM, &w));
-    /* a height above the source's own tip is not deep */
-    H.view.out = H.out; H.out[0].height = CH.tip + 500u;
-    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);   /* Kills hr-deep-wrap. */
+    /* Depth is the count the source tells (rev443g L-1). A source late with a reorganisation: the step left the
+     * chain and came back in a new block, the source still names the old height and its own count is low, while
+     * the tip went on. Not deep by any tip; deep at the count, and only from a source that says it is at the tip. */
+    H.view.out = H.out; H.out[0].height = CH.tip - 500u; H.out[0].conf = 1;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);   /* Kills hr-deep-by-tip. */
+    H.out[0].conf = GZ_XHR_FINAL_DEPTH - 1u;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);
+    H.out[0].conf = GZ_XHR_FINAL_DEPTH;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(w.final);
+    H.view.synced = 0;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);   /* Kills hr-deep-unsynced. */
+    H.view.synced = 1;
     /* rev443g M-1: a version of the member's commitment that the host signed and took back, the last the list has
      * room for. Not known, it is an unknown spend; known, it is the member's place with the host's value on it
      * while that number is not revoked, and an old state after. */

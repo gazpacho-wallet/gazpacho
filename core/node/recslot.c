@@ -396,21 +396,23 @@ gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec)
 
 /* ---- the chain ------------------------------------------------------------------ */
 
-static gz_status_t ask_tx(rec_t *f, const uint8_t txid[32], uint8_t *w, gz_action_list_t *out)
+/* Every watch runs to the depth at which a channel's recovery is settled (D-hostrec-6), not to B: the view then
+ * carries the source's own count of each spend up to that depth (rev443g L-1), one word a block for each watch. */
+static gz_status_t ask_tx(const uint8_t txid[32], uint8_t *w, gz_action_list_t *out)
 {
     gz_action_t a = { .kind = GZ_ACTION_WATCH_TX };
     memcpy(a.u.watch_tx.txid, txid, 32);
-    a.u.watch_tx.depth = f->plan.k.B;
+    a.u.watch_tx.depth = GZ_XHR_FINAL_DEPTH;
     *w = W_ASKED;
     return gz_action_list_add(out, &a);
 }
 
-static gz_status_t ask_op(rec_t *f, const uint8_t txid[32], uint32_t vout, uint8_t *w, gz_action_list_t *out)
+static gz_status_t ask_op(const uint8_t txid[32], uint32_t vout, uint8_t *w, gz_action_list_t *out)
 {
     gz_action_t a = { .kind = GZ_ACTION_WATCH_OUTPOINT };
     memcpy(a.u.watch_outpoint.outpoint.txid, txid, 32);
     a.u.watch_outpoint.outpoint.vout = vout;
-    a.u.watch_outpoint.depth = f->plan.k.B;
+    a.u.watch_outpoint.depth = GZ_XHR_FINAL_DEPTH;
     *w = W_ASKED;
     return gz_action_list_add(out, &a);
 }
@@ -437,16 +439,16 @@ static gz_status_t watch(rec_t *f, int again, gz_action_list_t *out)
         if (st == GZ_OK && ((w) == W_NONE || (again && (w) == W_FAILED))) st = (call); \
         if ((w) != W_ANSWERED) f->all = 0;                                   \
     } while (0)
-    ASK(f->w_fund, ask_tx(f, f->fund_txid, &f->w_fund, out));
+    ASK(f->w_fund, ask_tx(f->fund_txid, &f->w_fund, out));
     for (uint32_t i = 0; i < f->plan.n_nodes; i++) {
         const uint8_t *id = input_of(f, i, &vout);
         if (f->plan.node[i].parent >= 0 && !is_tree(f, (uint32_t)f->plan.node[i].parent)) continue;
-        ASK(f->w_in[i], ask_op(f, id, vout, &f->w_in[i], out));
+        ASK(f->w_in[i], ask_op(id, vout, &f->w_in[i], out));
     }
     for (uint32_t i = 0; i < f->plan.n; i++) {
         const gz_xhr_seat_t *s = &f->plan.seat[i];
         if (!is_tree(f, s->node)) continue;
-        ASK(f->w_out[i], ask_op(f, f->plan.node[s->node].txid, s->vout, &f->w_out[i], out));
+        ASK(f->w_out[i], ask_op(f->plan.node[s->node].txid, s->vout, &f->w_out[i], out));
     }
 #undef ASK
     return st;
@@ -469,6 +471,8 @@ static gz_xhr_spend_t *spend_at(rec_t *f, const gz_outpoint_t *op, uint8_t **w)
     return NULL;
 }
 
+/* The height of a confirmed spend, for the dates that count from it. Without the source's word it is counted back
+ * from the tip: for the height alone, never for a depth, which is the count told (chain_fact). */
 static uint32_t height_of(const gz_node_t *c, const gz_chain_event_t *ev)
 {
     if (ev->confirmations == 0) return 0;                                             /* RULE-NODE:REC_CONFIRMED_ONLY */
@@ -493,7 +497,10 @@ static void chain_fact(gz_node_t *c, rec_t *f, const gz_chain_event_t *ev)
         return;
     }
     memset(s, 0, sizeof *s);
-    if (ev->kind == GZ_CHAIN_OUTPOINT_SPENT && (s->height = height_of(c, ev)) != 0) memcpy(s->txid, ev->txid, 32);
+    if (ev->kind == GZ_CHAIN_OUTPOINT_SPENT && (s->height = height_of(c, ev)) != 0) {
+        memcpy(s->txid, ev->txid, 32);
+        s->conf = ev->confirmations;                                                  /* RULE-NODE:REC_DEPTH_TOLD */
+    }
 }
 
 /* ---- the channels ------------------------------------------------------------------ */
@@ -697,12 +704,15 @@ static gz_status_t say_places(gz_node_t *c, rec_t *f, gz_action_list_t *out)
     return st == GZ_OK ? say_unswept(c, f, sat, out) : st;                            /* RULE-NODE:REC_UNSWEPT_TOLD */
 }
 
-/* What is confirmed FINAL_DEPTH deep is not sent again, by a round of the clock either: the engine, which decides a depth
- * at a synced tip only, asks for it in every other round. */
+/* What is confirmed FINAL_DEPTH deep is not sent again, by a round of the clock or at a new tip either: the engine, which
+ * decides a depth at a synced tip only, asks for it in every other round. Deep by the source's own last count of that
+ * spend, which the watch takes back when the spend leaves the chain: no tip of the view's is used, so one T_dl doubts
+ * (exit_tdl.c) ends no resending (rev449a L-4). */
 static int deep(const gz_node_t *c, const rec_t *f, const gz_xhr_act_t *a)
 {
     const gz_xhr_spend_t *s = a->node < 0 ? &f->out[a->member] : &f->in[a->node];
-    return s->height != 0 && same(s->txid, a->txid) && c->rec->tip >= s->height && c->rec->tip - s->height + 1u >= GZ_XHR_FINAL_DEPTH;
+    (void)c;
+    return s->height != 0 && same(s->txid, a->txid) && s->conf >= GZ_XHR_FINAL_DEPTH;
 }
 
 static gz_status_t do_send(gz_node_t *c, const gz_xhr_act_t *a, gz_action_list_t *out)

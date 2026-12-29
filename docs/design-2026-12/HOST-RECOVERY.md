@@ -49,13 +49,13 @@ For member m, with n_host missing transactions (its tree steps and the commitmen
 | **Last start**, `host_force_by(m)` | E − (B − 1) − n_host·A − M_host | **E − 28** |
 | The commitment confirmed, to be buried before any payout can be mined | E − (B − 1) | E − 2 |
 
-**Every date above is judged by T_dl** (`exit.md` 4.6), never by one server's tip. The engine does not compute it: the caller gives it (`gz_xhr_view_t.t_dl`), beside the counted tip, which is used for depth only. Without it nothing is decided and an alert is raised at every round for each member not yet started; a recovery that has started goes on.
+**Every date above is judged by T_dl** (`exit.md` 4.6), never by one server's tip. The engine does not compute it: the caller gives it (`gz_xhr_view_t.t_dl`), beside the counted tip, which orders the sends only. **Depth is the count the source tells for each spend** (`gz_xhr_spend_t.conf`, up to 144; rev443g L-1), as `exit.md` (Watches) has it on the member's side, never the tip less a height told once: a source late with a reorganisation still names the old height while the tip goes on. Without it nothing is decided and an alert is raised at every round for each member not yet started; a recovery that has started goes on.
 
 1. The notice, saved before it is sent. That it was sent is saved too: a host cut off between the two gives it again, and the lead counts from then. No end-of-life start comes before it.
 2. The start, saved before the first broadcast. The channel stops, saved, before its commitment goes.
 3. The root; then each node on m's path once its parent is confirmed (TRUC allows one level at a time). Members share steps.
 4. The commitment, once its last tree transaction is confirmed, checked against the journal at every send (section 4).
-5. The same bytes again at every block until the commitment is 144 deep.
+5. The same bytes again at every block until the commitment is 144 deep by the source's own count.
 
 **The last start holds only for a host whose notice is 144 blocks old by then.** One that is first awake after E − 172 (depth 2) cannot start at all, since the lead is never shortened in T_dl, and loses the capacity less b of every member still in, though the last start itself has not passed (D-hostrec-3).
 
@@ -130,7 +130,7 @@ Each is about 1,500 to 2,000 lines with its tests, and safe alone. No part turns
 
 **The records** (`spec/journal.md` 9.1): `recovery_inputs` once a factory, never changed; `host_recovery` the engine's state, whole, at each change; `recovery_tip` T_dl's saved part, one for the node; `end_loss` (H20) and `end_loss_void`, its withdrawal. An older program knows none of the even numbers and does not start over them.
 
-**After a start.** The plan is built again from its record, the watches are set again (the funding; then only what a confirmed step pays), and what was started is sent once more before the chain has answered: at most one send too many each. What is 144 deep is not sent.
+**After a start.** The plan is built again from its record, the watches are set again (the funding; then only what a confirmed step pays), and what was started is sent once more before the chain has answered: at most one send too many each. What is 144 deep is not sent. The watches run to that depth, not to B, so the view can count that far: one word a block for each of at most 25 watches of a factory.
 
 **Hard cases.**
 

@@ -101,6 +101,10 @@ gz_xhr_err_t gz_xhr_plan(const uint8_t scope[32], const gz_tree_t *t, const uint
 /* The confirmed spend of one output, as the source reports it. */
 typedef struct {
     uint32_t height;                 /* 0: none confirmed */
+    uint32_t conf;                   /* its confirmations as the source counts them now, its own block one, told again
+                                      * as the count changes up to GZ_XHR_FINAL_DEPTH. Depth is this count, never the tip
+                                      * less a height told earlier (exit.md, Watches; rev443g L-1): a source late with a
+                                      * reorganisation still names the old height while the tip goes on */
     uint8_t txid[32];
 } gz_xhr_spend_t;
 
@@ -137,7 +141,8 @@ typedef struct {
 typedef struct {
     uint8_t synced;                  /* the source says it is at the tip: only then is a loss, or a depth, decided. A
                                       * date waits for no source (exit.md 4.6: silent servers never make it late) */
-    uint32_t tip;                    /* the counted tip, T_view: for depth alone, never for a date */
+    uint32_t tip;                    /* the counted tip, T_view: for the order of sends alone; never for a date, and
+                                      * no depth is counted from it (gz_xhr_spend_t.conf) */
     /* T_dl (exit.md 4.6): the height every date is judged by. 0: not known. Then no notice, no start and no loss is
      * decided, and an alert says so for every member not yet started; what has started goes on.
      * THE CALLER'S CONTRACT (exit_tdl.h; HOST-RECOVERY.md 4.1): gz_tdl_now's answer, held by gz_tdl_cap at the earliest
