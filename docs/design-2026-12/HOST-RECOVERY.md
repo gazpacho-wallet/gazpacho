@@ -150,7 +150,7 @@ Each is about 1,500 to 2,000 lines with its tests, and safe alone. No part turns
 
 **Left for later parts.** The solo factory's creation in the program (it calls the plan before funding), and with it the node's table for two solo channels of one leaf (D-hostrec2-3); a fee estimate for the child (none is given: the child goes only when a step is late); the member's screen for the notice.
 
-**With other branches.** #441 (`chain-guards`) changes `THREAT-MODEL-2.md` in the same two places as part 1, the hostile cases and the table of their state: whichever comes second keeps both. #446 (`solo4-bundle`) shares no code with this part; its test lists and weights are added blocks beside these.
+**With other branches.** #441 (`chain-guards`) changes `THREAT-MODEL-2.md` in the same two places as part 1, the hostile cases and the table of their state: whichever comes second keeps both. #446 (`solo4-bundle`) shares no code with this part. Seven files conflict, each by blocks added in the same place (three CMake and tool lists of the exit tests, the isolation list, `MILESTONE-TEMPORARY.md`, `TESTING.md`, `THREAT-MODEL-2.md`): keep both, and this part's `lib=` line in `core/exit/CMakeLists.txt`.
 
 ## 6. The signing purpose that is missing
 
