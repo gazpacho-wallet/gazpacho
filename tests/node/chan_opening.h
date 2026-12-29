@@ -943,7 +943,7 @@ static void op_attempts(const ct_world_t *w)
                 if (N[1].n->chp->ch[i].used && !memcmp(N[1].n->chp->ch[i].channel_id, ids[b], 32)) o = &N[1].n->chp->ch[i];
             CHECK(o && o->active == (b == a) && (b == a || (o->have_snap && o->snap.own_n == 0)));   /* kills b9b3-park-unsnapped */
         }
-        op_member_restart();                                       /* killed and started between two attempts */
+        if (a != 1) op_member_restart();                           /* killed and started between two attempts; once it runs on, so the next parks what this run signed */
         CHECK(CT_NOW[1] == 1 && ct_chan(1) && ct_chan(1)->active && !memcmp(CT_HELD[1], op_round(1)->id, 32));   /* kills b9b3-start-oldest */
         CHECK(!zd_line("chan-terms-refused", "") && !zd_line("chan-bind-refused", "") && !zd_line("chan-open-failed", ""));
         CHECK(N[1].n->chp->pay_on && !N[1].n->chp->pay_ready);     /* no payment over an unfunded factory; kills b9b3-pay-resumed */
