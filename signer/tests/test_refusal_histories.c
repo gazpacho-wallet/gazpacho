@@ -553,14 +553,17 @@ static int hacked_host(uint64_t seed)
         uint32_t w = rnd(1000), k = p->n_upd ? rnd(p->n_upd) : 0;
         C.steps++;
         if ((seed & 3) == 3 && rnd(12) == 0) S.member.e->env_set = !S.member.e->env_set;
+        if (S.member.crash_at < 0 && rnd(40) == 0) S.member.crash_at = S.member.acts + (long)rnd(4);
         if (w < 460) {
             if (x == &S.member && rnd(40) == 0) forge_message(x);
             (void)deliver(x);
         } else if (w < 640) (void)sim_call_commit(&S, x);
         else if (w < 790) (void)do_add(x);
         else if (w < 930) (void)do_settle(x, 0);
-        else if (w < 950) (void)sim_reconnect_send(&S);
-        else {
+        else if (w < 950) {
+            C.cuts++;
+            (void)sim_reconnect_send(&S);
+        } else {
             C.forged++;
             switch (rnd(12)) {
             case 0: p->member_base -= p->member_base ? 1 + rnd((uint32_t)p->member_base) : 0; break;
@@ -577,6 +580,11 @@ static int hacked_host(uint64_t seed)
             default:                                                              /* a refused payment put in again */
                 if (p->n_upd) p->upd[k].refused = p->upd[k].o_sig = p->upd[k].held_var = 0;
             }
+        }
+        while (S.member.crashed) {   /* the member comes back from what it saved; the host answers as it likes */
+            C.restarts++;
+            if (!sim_restart(&S, &S.member)) return bad("host", seed, s, "the member does not restart", 0);
+            (void)sim_reconnect_send(&S);
         }
         S.host.e->p.failed = S.host.e->p.stopped = 0;
         if (nonce_reused) return bad("host", seed, s, "a member nonce signed twice", 0);
@@ -613,8 +621,10 @@ static int hacked_member(uint64_t seed)
         } else if (w < 640) (void)sim_call_commit(&S, x);
         else if (w < 790) (void)do_add(x);
         else if (w < 910) (void)do_settle(x, 0);
-        else if (w < 930) (void)sim_reconnect_send(&S);
-        else if (w < 975) {   /* a payment of the host's refused after all, taken or not, completed or not */
+        else if (w < 930) {
+            C.cuts++;
+            (void)sim_reconnect_send(&S);
+        } else if (w < 975) {   /* a payment of the host's refused after all, taken or not, completed or not */
             gz_che_msg_t m;
             sim_q_t *q = &S.host.in;
             if (!p->n_upd || p->upd[k].kind != GZ_CHE_ADD || p->upd[k].from != GZ_CH_SIDE_HOST) continue;
@@ -680,7 +690,7 @@ int main(int argc, char **argv)
     }
     CHECK(to > from && (to - from < 50 || (C.refusals > 0 && C.taken_back > 0)));   /* they met what they are for */
     if (one == honest) CHECK(C.most <= GZ_CHE_MAX_EACH_WAY);
-    if (one == honest && to - from >= 50) CHECK(C.waits > 0 && C.restarts > 0 && C.cuts > 0);
+    if (to - from >= 50) CHECK(C.waits > 0 && C.restarts > 0 && C.cuts > 0);
     printf("%s: %llu of %llu histories good, %llu steps, %llu offers, %llu waits, %llu refusals, %llu versions taken back "
            "(%llu of a number already held, at most %llu of one), %llu more at a reconnection, %llu restarts, %llu lost connections, %llu fee changes, "
            "%llu forgeries, %llu stopped by the honest side\n",
