@@ -14,6 +14,10 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-29: leaving a solo tree before the end date (solo-4 part 2c)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed. 6.3 gains how the engine leaves a solo-tree factory before E, as built: the path only, never the commitment yet (D-solo4c-1), each step judged by step 0 with the steps still missing, and the walk of 6.4a from E. 4.4a gains the forcing window as built in `core/exit/exit_force.c`: from E_wd to `host_force_by`, a full notice before (D-solo4c-9, for the owner). 6.6 says what a wallet that locks half way cannot do. Rows D-solo4c-1 to D-solo4c-12 (`docs/design-2026-12/SOLO-TREE.md` 8).
+
 ## Changes, 2026-12-29: the locked wallet and the solo tree (solo-4 part 2b)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed. 6.6 says how the bundle and the locked watcher treat a solo-tree factory, as built: no leaf transaction in its entry, one entry for each attempt of a lobby, only a held payout with its own anchor-only child ever sent, and, after a restore, no entry dropped that the journal does not account for (W4). Rows D-solo4b-19 to D-solo4b-27 (`docs/design-2026-12/SOLO-TREE.md` 8). No rule of 6.4a changes.
@@ -866,6 +870,8 @@ Signet constants (B 3, A 6, M 14, M_host 8), whole path missing [SOLO-D]:
 | 3 | 4 | E − 34 | E − 40 | 34 | 46 |
 | 4 | 5 | E − 40 | E − 46 | 40 | 52 |
 
+**As built (2026-12-29, solo-4 part 2c; `core/exit/exit_force.c`, `gz_xf_plan_solo`; tentative, D-solo4c-9, for the owner).** End-of-life forcing may start at any tip from E_wd to `host_force_by(m)`, not at that one block alone, and `host_notice_at(m)` = min(E_wd, `host_force_by(m)`) − FORCE_NOTICE_LEAD; the lead is never shortened, and nothing starts after `host_force_by(m)`, whatever the reason. A failed channel and a saved close request start at once, as in 4.4. With the whole path on chain (a sibling's exit), only the commitment is missing: `host_force_by` = E − 16. No program makes such a plan yet.
+
 **Rationale.** 4.4's placement waited S_spare blocks so that forced members would not be paid the spare for going silent. With no spare there is nothing to sweep, so forcing starts at `host_force_by` and E sits 28 blocks after the wind-down at depth 2 (against 184). The host's reorg margin M_host now carries all the slack; a late force is the host's risk only, since every competitor pays m at least b (`docs/notes/solo-leaf.md` 3.2, 10). **The host's slack is much smaller** (revssb L8): E − E_wd is 28 blocks at depth 2 (184 under rule 1) with M_host 8, so a pinned shared tree transaction eats into the host's forcing window far sooner; a host that cannot confirm a path step within its margin pays the members at E by their payouts. Members lose nothing by it.
 
 ### 4.5 INTERIM formulas (the current import)
@@ -1309,6 +1315,15 @@ For one channel, once a leave-alone trigger fires:
 7. **Sweep** the member's delayed output after its delay and the claimed payment outputs after theirs, to the payout destination, at the cheapest rate that confirms within a day, fee from the swept value. No deadline.
 8. Save `exit_ended`, with the `ended_how` of 6.8's enumeration that matches what confirmed (`left_alone`, or `mixed` when payouts paid part of it) and per output the amount received (S4, 2026-12-08).
 
+**As built for a solo-tree factory (2026-12-29, solo-4 part 2c; `core/exit/exit_engine.c`, tentative; rows D-solo4c-1 to D-solo4c-12 in `docs/design-2026-12/SOLO-TREE.md` 8).** Library code behind 6.4a's switch; no program calls it.
+- **Who.** The person, a failed gate and a deadline start it, with the same rule for each. It is refused when the walk is not switched on (9) and when the member's payouts are not held.
+- **What goes.** The member's d tree transactions, root first; the next one once its parent has one confirmation, so one level a block. Each goes at every block until it confirms, with the anchor-only child, or with a child from a wallet coin at the estimate and within the fee cap (5.4). Its own fee R is the prepaid one. A step another member's wallet or the host already put on chain is skipped.
+- **What does not.** The commitment (steps 5 to 7): with the path on chain the exit waits, and the channel payout pays the member at E.
+- **Step 0 before every step.** With k tree steps missing a step goes only while T_dl + (k + 1)·A < E. Later nothing new of the path goes and the log says so once (`exit_waits_end_date`); a step more than its share late is said as `exit_step_late`.
+- **From E** the walk of 6.4a goes on with the first output the path has not taken: the distribution, a tree payout or the channel payout, whichever is left. The wallet's own step still unconfirmed there is outbid like no contest at all, while its package is no dearer than the wallet sent it. A reorganisation back below E takes the path up again under the same step 0, except for an exit that began by itself at E, which waits (6.4).
+- **A start** sends nothing before a tip is known. **A source that does not answer:** the step under way goes again, no next one.
+- **Before E the exit never ends**, whatever is reported of the channel output.
+
 What a step's failure means: a step that does not confirm by its date (INTERIM `step_due`, or a payment date) raises `exit_step_late` and climbs fees within the budget; a step whose input is spent by an unexpected transaction is handed to section 8; a crash resumes from the records at the next start (3.5 of draft 2: the start step rebroadcasts every `sent` step and its child before anything else).
 
 ### 6.4 The payout procedure (design 2)
@@ -1418,6 +1433,8 @@ Pause stops payments, nothing else. The planner (later in 1.0) may move funds ou
 - **One entry for each attempt.** A lobby that starts again saves a second plan and a second set under the same scope. The bundle is keyed by the scope and the funding outpoint, so the second never replaces the first, whose funding may be the one that confirms, and one attempt's plan never meets the other's payouts. An `exit_ended` takes out the attempt the engine ended, its newest plan, and no other.
 - **More entries than places** (16): the attempts whose funding is recorded live first, then each lobby's newest, then earlier ones, the earliest E first in each; what is left out is said in the log.
 - **Unlock and lock.** The watcher stops before the node starts (W1) and writes nothing to the journal, so the unlocked engine decides from its own journal and the chain (W3): it finds the payout the watcher sent, sends the same payout again, and may give it a paying child. A bare payout never displaces one that has a better child.
+
+- **A path half done (part 2c, D-solo4c-7).** The bundle holds no tree transaction, so a wallet that locks while it leaves alone sends no further step, raises no fee and completes no commitment. The path stays where it is; from E the watcher sends the payout of that level. A step stuck in the mempools at E is not replaced by the bare payout, so the member is then paid when fees fall or after the next unlock. No headline below says this yet; it is owed before a solo factory can be loaded.
 
 **Bundle records, design 2 additions** (the rest is draft 2 5.6): in a factory block's B4 path list, step kinds 4 `payout` (a payout on a shared output; field 12, the shared output it spends, 36 bytes) and 5 `distribution` (the distribution transaction); field 14 of B5 gains `E` (`u32`). A payout entry with a lock time other than the factory's E is refused at write and at read. `constants_version` becomes 3.
 

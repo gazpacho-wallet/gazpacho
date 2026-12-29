@@ -8,6 +8,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2026-12-29** (solo-4 part 2c): new case HH-39, a member leaving a solo tree before its end date, for the leaver and for every sibling, green in `hostile_solo_leave`; its row in 5.5. Not built: leaving brings no money before E, since the commitment is not sent (`SOLO-TREE.md` D-solo4c-1), and a wallet that locks half way is not told so (D-solo4c-7). HH-38 is taken by an open branch, so this one is 39.
+
 **Changes, 2026-12-29** (solo-4 part 2b): new case HH-37, a wallet locked over the end date of a solo tree, green in `hostile_solo_locked`; its row in 5.5. No rule of the walk changes. HH-35 and HH-36 are taken by open branches, so this one is 37.
 
 **Changes, 2026-12-28** (solo-4 part 2a): new case HH-34, the dangers of the solo tree's end-date walk in the exit engine, one by one, green in `hostile_solo_walk` (engine level: no program reaches the walk yet); its row in 5.5. No rule changes. HH-33 is taken by an open branch, so this one is 34.
@@ -656,6 +658,19 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **The model** (`exit_solo_bundle`): 400 worlds in every run, one or two factories or two attempts of a lobby, locks and unlocks, stops at any save, reorganisations across E, a source that lies or is late, lost pushes, the host's transactions. What is due is worked out from the chain alone, not by the engine. A second model keeps the bundle's sets the plain way beside `gz_xb_note`.
 - **In the program** (`program_solo_locked_test`, `program_solo_locked_release`): the real file and the real watcher over the same chain. The release program sends nothing, says that nobody watches, and leaves the entry in the file; a file cut anywhere runs nothing; 18 attempts of one lobby leave the funded one its place; a restored older journal does not lose the factory only the file knows.
 
+**HH-39. A member leaves a solo tree early, among hostile and unlucky neighbours.** Before balances (`spec/exit.md` 6.3, 6.4a; added 2026-12-29, solo-4 part 2c). HH-34's pretend chain with all four members' wallets on it, each with its own journal, judged by the amount on chain and who can spend it, for the one who leaves **and** for every sibling. In every case: no transaction of the path at or above E, none before its save, none from a wallet that is not leaving; no payout below E; nobody under 100,000 less its own child.
+- **HH-39a, fees rise after k steps** (`tests/exit/solo_leave.h`): the path stops where it is, the last step goes until exactly its last block, and at E the payouts replace the wallet's own stuck step with no hold. Defence off: `xsl-last-start-off`, `xsl-last-start-late`, `xsl-last-start-early`, `xsl-left-ignored`, `xsl-own-step-hold`.
+- **HH-39b, the host pins the leaver's own step**, the same transaction in a dearer package: a pin, held and said as ever. Defence off: `xsl-own-step-any`.
+- **HH-39c, two members leave at once** by paths that share the root or more, with and without coins, each stopped after any save: one path, everyone paid.
+- **HH-39d, the wallet locks half way** and comes back, or does not: no step while locked; the payout of the level reached at E.
+- **HH-39e, reorganisations** of 1 to 4 blocks round the last start and round E, with and without a restart: the path goes on only while it still ends before E, and never on top of a payout. Defence off: `xsl-waits-end-off`.
+- **HH-39f, sources** that fall silent, that make up a spend of the funding or of the channel output, or that jump a year ahead: nothing new on silence, never an end below E. Defence off: `xsl-late-silent`, `xsl-late-next`, `xsl-ends-below-e`, `xsl-resume-sends`.
+- **HH-39g, the host's commitment in the middle**, on the leaver's channel or its neighbour's: exactly b there, the others whole.
+- **HH-39h, a tip that lied about E**, the start by each code: the distribution is not thrown away for it.
+- **HH-39i, wallet coins**: each step at the estimate, within the cap, from the leaver's coin alone. Defence off: `xsl-own-fee-child`, `xsl-own-fee-load`.
+- **HH-39j, whose is it**: a child of the step evicted and answered in the same block; a dear package sent earlier is still the wallet's own at E; a stranger's cheaper one is a contest. Defence off: `xsl-watch-no-anchor`, `xsl-own-fee-lower`, `xsl-own-step-other`.
+- **The model** (`exit_solo_leave_model`): random trees of depth 1 to 8, random leavers, a hostile host and siblings, 1,200 worlds. **On regtest** (`exit_solo_leave_regtest`): one leaves, two leave with a kill, a dear market, one block too late, the host's commitment in the middle; every satoshi of the funding is accounted.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -852,6 +867,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-28 | green | `hostile_signer_balance` | before balances | — (green from its first commit: the signer's rule, `docs/notes/signer-process.md` P-5, lands with it); after a restart of the signer, a whole earlier journal or an empty one is refused from A4 (MT-85) |
 | HH-34 | green | `hostile_solo_walk` | before balances | — (green from its first commit: the walk lands with it) |
 | HH-37 | green | `hostile_solo_locked` | before balances | — (green from its first commit: the bundle's entry lands with it) |
+| HH-39 | green | `hostile_solo_leave` | before balances | — (green from its first commit: the path before E lands with it) |
 
 ## 6. The unknowns, as experiments
 

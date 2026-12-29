@@ -77,6 +77,7 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 | `hostile_never_fund`, `hostile_replace_funding`, `hostile_fund_late` | HH-0: the host never funds, replaces its funding, funds late | yes |
 | `hostile_withhold_tier`, `hostile_withhold_complete` | HH-3: the host withholds the round's results | yes |
 | `hostile_reuse_outpoint` | HH-27: a second tree on a funding output that was buried too late to be live; whole nodes, no program | no |
+| `hostile_solo_leave` | HH-39: a member leaves a solo tree before its end date, judged for it and for every sibling; no program | no |
 | `hostile_solo_locked` | HH-37: a wallet locked over the end date of a solo tree, its bundle and its locked watcher; no program | no |
 | `hostile_solo_walk` | HH-34: the end-date walk of a solo tree in the exit engine under each of its dangers; no program | no |
 | `hostile_crash` (label `slow`) | the host killed at each step of the round | yes |
