@@ -36,6 +36,38 @@ async function join(page) {
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
 }
 
+// Two live redraws can end in the wrong order: the older one's requests come
+// back last, and its page is thrown away. The message must not go with it.
+test('the outcome of asking a host stays on screen when an older redraw ends after a newer one', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/lobbies');
+  await page.getByLabel('Add a host by its address').fill(HOST_KEY + '@tomato.example:9735');
+  await page.getByRole('button', { name: 'Ask this host' }).click();
+  const note = page.locator('#query-note');
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+
+  let hold = true, release;
+  const held = new Promise((ok) => { release = ok; });
+  let reached;
+  const waiting = new Promise((ok) => { reached = ok; });
+  await page.route(/\/api\/v1\/lobbies\?/, async (r) => {
+    if (hold) { hold = false; reached(); await held; }
+    await r.continue();
+  });
+  await page.evaluate(() => window.gz.app.redraw());           // the older redraw: its list is held back
+  await waiting;
+  await note.evaluate((n) => n.setAttribute('data-before', ''));
+  await page.evaluate(() => window.gz.app.redraw());           // the newer one ends first
+  await expect(page.locator('#query-note[data-before]')).toHaveCount(0);
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+  const late = page.waitForResponse(/\/api\/v1\/lobbies\?/);
+  release();
+  await (await late).finished();
+  await page.waitForTimeout(300);                              // the older page is built, then dropped
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+});
+
 test('find a host by its address, read the terms and the fit, join, wait, sign, funding, live', async ({ page }, info) => {
   await start(info);
   await signIn(page, fake);
