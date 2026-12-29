@@ -129,6 +129,21 @@ target_compile_options(test_exit_solo_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_solo $<TARGET_OBJECTS:test_exit_solo_obj>)
 target_link_libraries(test_exit_solo PRIVATE gazpacho_exit)
 add_test(NAME exit_solo COMMAND test_exit_solo)
+# The solo tree's end-date walk in the engine (solo-4 part 2a): exit_solo.c driven by exit_engine.c over T1-4's solo
+# tree, a pretend chain, mempool and three fee servers, a journal cut after any save; a model of random worlds. Its
+# hostile half alone is the hostile suite's HH-34 (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+add_library(test_exit_solo_walk_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_solo_walk.c)
+target_link_libraries(test_exit_solo_walk_obj PRIVATE gazpacho_exit gazpacho_tree_import)
+target_compile_options(test_exit_solo_walk_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_solo_walk $<TARGET_OBJECTS:test_exit_solo_walk_obj>)
+target_link_libraries(test_exit_solo_walk PRIVATE gazpacho_exit gazpacho_tree_import)
+add_test(NAME exit_solo_walk COMMAND test_exit_solo_walk)
+add_test(NAME hostile_solo_walk COMMAND test_exit_solo_walk hostile)
+set_tests_properties(hostile_solo_walk PROPERTIES LABELS hostile)
+if(GZ_PYTHON3)
+  # nothing outside this library reaches the walk, and a solo-tree factory is still refused at load
+  add_test(NAME exit_solo_unreachable COMMAND ${GZ_PYTHON3} ${GZ_EXIT_TESTS}/check_solo_unreachable.py ${PROJECT_SOURCE_DIR})
+endif()
 
 # RD2-4 on regtest (piece H2; the driver is in tests/regtest/force_regtest.c).
 # The T1-4 D2 tree, member 1's host commitment and the host's spare sweep,
@@ -216,6 +231,7 @@ hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
+solo_walk_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_walk_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the
