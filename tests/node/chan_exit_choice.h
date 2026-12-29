@@ -8,9 +8,9 @@ static const uint8_t EA_TAG[5] = {0x3d, 0x71, 0x72, 0x73, 0x74};   /* attempts 0
 static size_t EA_UPTO[5];              /* the member's journal once it has completed that many */
 static uint32_t EA_E, EA_B;
 /* The ctest node_exit_choice (`test_node_lobby exit-choice`) has every line of the table and 400 runs of the model, or
- * GZ_EA_RUNS of the environment. Beside the other opening tests, which every node mutant runs: the single lines, the
+ * as many as its second argument says (the valgrind job's, tools/ci-valgrind.py), or GZ_EA_RUNS of the environment. Beside the other opening tests, which every node mutant runs: the single lines, the
  * table for up to three attempts, each line told one way, and 12 runs. */
-static int EA_RUNS, EA_ALL;
+static int EA_RUNS, EA_ALL, EA_ARG_RUNS;
 
 static gz_xe_t *ea_x(const ct_world_t *w)
 {
@@ -497,6 +497,81 @@ static void ea_cases(const ct_world_t *w)
     ea_restart();
     CHECK(ea_started(w) == 0);
     op_replay_end();
+    /* rev451b L-4: Live for a funding whose attempt is not held here, the engine with another attempt's plan: none
+     * starts, whatever is said buried */
+    ea_begin(3);
+    op_att(SCRATCH, EA_TAG[0])->used = 0;
+    ea_report(w, GZ_FUND_R_LIVE, 0);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    CHECK(ea_started(w) == -1 && gz_xs_attempt_watches(N[SCRATCH].n) == 0);
+    ea_word(1, EA_B);
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == -1);                                        /* kills ea-live-late, ea-other-plan */
+    ea_restart();                                                      /* the journal has its payouts: held again */
+    ea_tip(EA_E + 2);
+    ea_answered(EA_E + 2);
+    CHECK(ea_started(w) == 0);
+    op_replay_end();
+    /* the same, the engine with the plan of that funding: its exit, and no other's */
+    ea_begin(3);
+    ea_report(w, GZ_FUND_R_LIVE, 0);
+    CHECK((x = ea_x(w)) != NULL && x->have_plan && x->plan.funding.txid[0] == EA_TAG[0]);
+    op_att(SCRATCH, EA_TAG[0])->used = 0;
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    CHECK(ea_started(w) == 0);
+    op_replay_end();
+    /* rev451b L-3: a second word of the same burial says nothing again */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(0, EA_B);
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-funded"));
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(0, EA_B + 1);
+    CHECK(!h_said(&N[SCRATCH], mark, "exit-attempt-funded"));          /* kills ea-said-again */
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 0);
+    /* an exit that has ended, a host's and a solo tree's walk are never set aside */
+    {
+        gz_status_t st = GZ_OK;
+        x = ea_x(w);
+        x->ended = 1;
+        CHECK(gz_xe_set_aside(x, NULL, &st) == 0 && x->started && x->have_plan);   /* kills ea-aside-ended */
+        x->ended = 0;
+        x->plan.host = 1;
+        CHECK(gz_xe_set_aside(x, NULL, &st) == 0 && x->started && x->have_plan);   /* kills ea-aside-host */
+        x->plan.host = 0;
+        x->solo = (void *)x;
+        CHECK(gz_xe_set_aside(x, NULL, &st) == 0 && x->started && x->have_plan);   /* kills ea-aside-solo */
+        x->solo = NULL;
+    }
+    op_replay_end();
+    /* rev451b L-3: a Dead attempt's place is not used again while it is watched; a place taken has no watch */
+    ea_begin(4);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_report(w, GZ_FUND_R_DEAD, 0);
+    {
+        gz_node_t *c = N[SCRATCH].n;
+        gz_xe_held_t h = op_att(SCRATCH, EA_TAG[1])->held;
+        memset(h.funding.txid, 0x5e, 32);
+        CHECK(gz_xs_attempt_watches(c) == 4);
+        CHECK(gz_xs_hold_attempt(c, &h) == 0);                         /* kills ea-place-watched */
+        ea_report(w, GZ_FUND_R_LIVE, 1);
+        ea_tip(EA_E + 1);
+        ea_answered(EA_E + 1);
+        CHECK(gz_xs_attempt_watches(c) == 0);
+        op_att(SCRATCH, EA_TAG[0])->watched = 1;                       /* as a place's memory may be before its first use */
+        op_att(SCRATCH, EA_TAG[0])->used = 0;
+        CHECK(gz_xs_hold_attempt(c, &h) == 1);
+        CHECK(gz_xs_attempt_watches(c) == 0);                          /* kills ea-place-fresh */
+    }
+    op_replay_end();
     /* the one funded has no plan of its own: none starts, and never another's */
     ea_begin(3);
     op_att(SCRATCH, EA_TAG[0])->have_plan = 0;
@@ -655,8 +730,9 @@ static void ea_run(const ct_world_t *w, ea_count_t *t)
         CHECK(st >= -1);
         if (st >= 0) CHECK(h >= EA_E);
         /* no other's than the funded one's, but on a false word, or as the only one left */
-        if (st >= 0 && st != f) CHECK(lied || (alive == 1 && sole == st) || (n == 1 || f < 0));   /* kills ea-dead-plan, ea-one-left */
-        if (st >= 0 && f < 0 && !lied && st != was) CHECK(alive == 1);
+        /* (the false word excuses the start on the attempt it named, and no other: rev451b N-2) */
+        if (st >= 0 && st != f) CHECK((lied && st == lie) || (alive == 1 && sole == st) || (n == 1 || f < 0));   /* kills ea-dead-plan, ea-one-left */
+        if (st >= 0 && f < 0 && !(lied && st == lie) && st != was) CHECK(alive == 1);
         if (was >= 0) CHECK(st >= 0);                                  /* an exit begun is only ever changed */
         if (was >= 0 && st != was) t->changed++;
         if (st >= 0 && f >= 0 && st != f && st != was) t->wrong++;
@@ -732,7 +808,7 @@ static void ea_body(const ct_world_t *w)
     }
     if (EA_ALL) {
         const char *e = getenv("GZ_EA_RUNS");
-        EA_RUNS = e ? atoi(e) : 400;
+        EA_RUNS = EA_ARG_RUNS > 0 ? EA_ARG_RUNS : e ? atoi(e) : 400;
     } else {
         EA_RUNS = 12;
     }

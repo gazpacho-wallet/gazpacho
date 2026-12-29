@@ -45,3 +45,12 @@ ea-dead-window	core/node/exitslot.c	due && B && !live && !x->ended && n && held 
 ea-dead-buried-silent	core/node/exitslot.c	        a->said = 1;\n        if ((st = xs_line(c, out, "exit-dead-attempt-buried", x->scope, " proved=", a->conf != UINT32_MAX)) != GZ_OK) 	        a->said = 1;\n        if (0) 
 ea-dead-buried-repeated	core/node/exitslot.c	        if (!a->used || !a->watched || a->said || a->conf < a->depth || memcmp(a->held.scope, x->scope, 32) != 0 ||	        if (!a->used || !a->watched || a->conf < a->depth || memcmp(a->held.scope, x->scope, 32) != 0 ||
 ea-dead-counted	core/node/exitslot.c	        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 	        if (was >= a->depth || a->conf < a->depth) return GZ_OK; 
+# Changed lines that had no mutant (review B of #451, L-3).
+ea-place-watched	core/node/exitslot.c	        if (!xs_att(c, k)->watched && xs_att_over(c, xs_att(c, k))) {	        if (xs_att_over(c, xs_att(c, k))) {
+ea-place-fresh	core/node/exitslot.c	    if (!a->used) a->watched = a->said = 0;\n	
+ea-said-again	core/node/exitslot.c	        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 	        if (a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 
+ea-aside-ended	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->solo || (x->have_plan && x->plan.host)) return 0;
+ea-aside-solo	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || (x->have_plan && x->plan.host)) return 0;
+ea-aside-host	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || x->solo) return 0;
+ea-load-not-started	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {
+ea-load-len	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len >= 32) {

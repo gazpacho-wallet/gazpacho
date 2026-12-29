@@ -13016,7 +13016,8 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
-    if (argc > 1 && !strcmp(argv[1], "exit-choice")) {   /* the ctest node_exit_choice (HH-33j) */
+    if (argc > 1 && !strcmp(argv[1], "exit-choice")) {   /* the ctest node_exit_choice (HH-33j); argv[2]: the model's runs */
+        if (argc > 2) EA_ARG_RUNS = atoi(argv[2]);
         RUN_COUNTED(test_exit_choice);
         CHECK(LG_ERRORS == 0);
         return check_done();
