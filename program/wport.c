@@ -514,20 +514,15 @@ static void w_forget(void *ctx, const uint8_t *tx, size_t len, const uint8_t *sp
 /* The funding preview's warning (owner decision 17c, second refinement): a
  * funding with no speed-up handle at a rate within the margin of the higher of
  * the relay floor and the servers' current minimum. It never blocks: the plan
- * stands. Outside the mutex: the servers are asked. */
-static void stuck_warning(gzp_wport_t *w, uint64_t feerate)
+ * stands. */
+static void warn_stuck(gzp_wport_t *w, uint64_t feerate, int answered, uint64_t mm)
 {
-    uint64_t mm = 0;
-    int answered = 0;
     uint32_t m = w->deadline_blocks;
     if (!m) {
         gz_fund_config_t fc;
         gz_fund_config_default(&fc, 1);
         m = fc.funding_deadline_blocks;
     }
-    w->last_warning = 0;
-    if (w->last_handle) return;
-    if (w->mempool_min) answered = w->mempool_min(w->mempool_ctx, &mm);
     if (answered <= 0) mm = 0;
     {
         int wanted = gz_fund_handle_wanted((gz_fund_speedup_t)w->speedup, feerate);
@@ -540,6 +535,32 @@ static void stuck_warning(gzp_wport_t *w, uint64_t feerate)
         gzp_log("funding-warning code=no_speed_up_handle blocks=%u text=\"This funding can't be sped up if it gets "
                 "stuck. If it doesn't confirm within %u blocks, the lobby ends and the members are released. The "
                 "coins stay yours.\"", (unsigned)m, (unsigned)m);
+}
+
+/* After a plan, outside the mutex. The servers are never waited for here: this is the loop, and a breach answer
+ * waits for it. */
+static void stuck_warning(gzp_wport_t *w, uint64_t feerate)
+{
+    uint64_t mm = 0;
+    int answered = 0;
+    w->last_warning = 0;
+    w->warn_waits = 0;
+    if (w->last_handle) return;
+    if (w->mempool_min) answered = w->mempool_min(w->mempool_ctx, &mm);
+    if (answered == GZP_WPORT_LATER) {
+        w->warn_waits = 1;
+        w->warn_rate = feerate;
+        return;
+    }
+    warn_stuck(w, feerate, answered, mm);
+}
+
+void gzp_wport_mempool_answer(void *ctx, int answered, uint64_t sat_per_kvb)
+{
+    gzp_wport_t *w = ctx;
+    if (!w->warn_waits) return;
+    w->warn_waits = 0;
+    warn_stuck(w, w->warn_rate, answered, sat_per_kvb);
 }
 
 /* The coins and their holds, under the mutex the scan publishes with. */
@@ -642,6 +663,7 @@ static int w_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *ha
     int r;
     *have_sat = 0;
     *n_coins = 0;
+    if (w->tip_known && !w->tip_known(w->tip_ctx)) return -1;   /* no tip stands: no round can begin */
     pthread_mutex_lock(&w->mu);
     if (!w->have_master || !w->published || w->wide) {
         /* no coin list yet, or the change chain not read (a wide read

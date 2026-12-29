@@ -404,6 +404,33 @@ add_test(NAME diag_default_report COMMAND diag_default_report)
 gz_add_test(program_store ${CMAKE_SOURCE_DIR}/tests/program/test_store.c gazpacho_program_test)
 gz_add_test(program_options ${CMAKE_SOURCE_DIR}/tests/program/test_options.c gazpacho_program_test)
 gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_program_test)
+# The chain worker and its guards on the real clock, beside servers that hold back, hang and lie (HH-30, HH-31): two
+# minutes a scene, nearly all of it waiting for a guard's next look. Every scene starts the program's own worker
+# against loopback servers over HTTP, so it needs the libcurl transport, as program_chain_stub does: a build without
+# it (the clang, MemorySanitizer and valgrind jobs) compiles the file and registers no scene, since there the program
+# refuses any chain server at its start and a scene could only fail, or pass by doing nothing. The gcc builds (OFF
+# and ON) and the nightly sanitizer builds run all twelve.
+add_executable(test_program_chain_real ${CMAKE_SOURCE_DIR}/tests/program/test_chain_real.c)
+target_link_libraries(test_program_chain_real PRIVATE gazpacho_program_test)
+target_compile_options(test_program_chain_real PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(TARGET gazpacho_chain_curl)
+  add_test(NAME program_chain_real_tip COMMAND test_program_chain_real tip)
+  add_test(NAME program_chain_real_bytes COMMAND test_program_chain_real bytes)
+  add_test(NAME program_chain_real_hang COMMAND test_program_chain_real hang)
+  add_test(NAME program_chain_real_decoy COMMAND test_program_chain_real decoy)
+  add_test(NAME program_chain_real_early COMMAND test_program_chain_real early)
+  add_test(NAME program_chain_real_two-slow COMMAND test_program_chain_real two-slow)
+  add_test(NAME program_chain_real_edges COMMAND test_program_chain_real edges)
+  add_test(NAME program_chain_real_backlog COMMAND test_program_chain_real backlog)
+  add_test(NAME program_chain_real_rows COMMAND test_program_chain_real rows)
+  add_test(NAME program_chain_real_crowd1 COMMAND test_program_chain_real crowd1)
+  add_test(NAME program_chain_real_crowd2 COMMAND test_program_chain_real crowd2)
+  add_test(NAME program_chain_real_crowd3 COMMAND test_program_chain_real crowd3)
+  set_tests_properties(program_chain_real_tip program_chain_real_bytes program_chain_real_hang program_chain_real_decoy
+                       program_chain_real_early program_chain_real_two-slow program_chain_real_edges
+                       program_chain_real_backlog program_chain_real_rows program_chain_real_crowd1
+                       program_chain_real_crowd2 program_chain_real_crowd3 PROPERTIES TIMEOUT 400)
+endif()
 # One pace per chain server for all the program's clients (signet run 2's preparation).
 gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace.c gazpacho_program_test)
 # The funding engine's wallet port (wport.c): holds across a publish, change
@@ -1041,6 +1068,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_resend.py $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh25 flood)
   set_tests_properties(hostile_hh25_breach_flood PROPERTIES TIMEOUT 900 LABELS "hostile")
+  # HH-32 (spec/terms.md 9 "The join rule"): two hosts and a member as processes, through their local APIs: the
+  # join under the minimum R refused with both rates, the one at the minimum seated (tests/hostile/hh_rate.py).
+  add_test(NAME hostile_hh32_join_refusal
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_rate.py $<TARGET_FILE:gazpacho-test>)
+  set_tests_properties(hostile_hh32_join_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is

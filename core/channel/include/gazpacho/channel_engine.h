@@ -65,6 +65,7 @@ extern "C" {
 
 #define GZ_CHE_NONE 0xFFFFFFFFFFFFFFFFull   /* no commitment number yet */
 #define GZ_CHE_MAX_UPD 64u                  /* updates in the log at once */
+#define GZ_CHE_MAX_ID 0xFFFFFFFFFFFFull      /* the highest payment id a host may offer (12.1): never wraps */
 #define GZ_CHE_MAX_EACH_WAY 4u              /* payments each way (7.5; the ladder profile, 10.3a) */
 #define GZ_CHE_PSIG_LEN 98u                 /* partial_signature_with_nonce */
 
@@ -77,7 +78,8 @@ typedef enum {
     GZ_CHE_E_SIGNER,    /* the signer refused */
     GZ_CHE_E_FULL,      /* the update log is full */
     GZ_CHE_E_WAIT,      /* not yet: a condition that may still come (L9) */
-    GZ_CHE_E_FROZEN     /* the member's channel is frozen (CN-18, 13.2): the gate failed with a balance held */
+    GZ_CHE_E_FROZEN,    /* the member's channel is frozen (CN-18, 13.2): the gate failed with a balance held */
+    GZ_CHE_E_LIMIT      /* the signer refused at a limit (GZ_CHE_SIGNER_LIMIT): nothing signed, the channel goes on (7.4) */
 } gz_che_err_t;
 
 /* ---- the signer port (signer/: gazpacho/signer_channel.h) ---- */
@@ -102,14 +104,20 @@ typedef struct {
     uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];
 } gz_che_signed_t;
 
+/* sign_other's and complete's answer for a state above a limit the signer keeps (gz_sg_err_t's GZ_SG_E_LIMIT: CH-14
+ * or the member's balance cap): a refusal by 7.4, never a failure of the channel. */
+#define GZ_CHE_SIGNER_LIMIT 103
+
 typedef struct {
     void *ctx;
     /* each returns 0 on success, the signer's refusal otherwise */
     int (*vnonce)(void *ctx, uint64_t n, uint8_t pubnonce[66]);
-    int (*sign_other)(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t their_vnonce[66],
-                      gz_che_signed_t *out);
-    int (*complete)(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[GZ_CHE_PSIG_LEN],
-                    uint8_t sig[64], uint8_t txid[32]);
+    /* `paid`: the payments this commitment takes out as fulfilled, with their
+     * secrets: the signer derives the member's balance itself (signer-process.md P-5) */
+    int (*sign_other)(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                      const uint8_t their_vnonce[66], gz_che_signed_t *out);
+    int (*complete)(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                    const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
     int (*check_secret)(void *ctx, const uint8_t point[33], const uint8_t secret[32]);
     /* the member's */
     int (*point)(void *ctx, uint64_t n, uint8_t point[33]);
@@ -161,7 +169,7 @@ enum {
     GZ_CHE_WHY_IN_FLIGHT,     /* L4: max_htlc_value_in_flight */
     GZ_CHE_WHY_CAP,           /* L2: balance + pending incoming above channel_sat (CH-14) */
     GZ_CHE_WHY_RESERVE,       /* L2a: above channel_sat - host_reserve (CH-2, proposed) */
-    GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged */
+    GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged, or above balance_cap */
     GZ_CHE_WHY_BUDGET,        /* L6, L7: CH-25's one budget for unprotected value */
     GZ_CHE_WHY_EXPIRY,        /* L8 (failed back, never refused) */
     GZ_CHE_WHY_ENV            /* L8, L7 (b): the wallet has not set the chain environment yet (qr197 M1) */
@@ -223,7 +231,7 @@ typedef struct {
     uint64_t o_sig_n;                /* the other side's commitment that first held it (o_sig) */
     uint8_t refused;                 /* the member refused it (7.4): in no commitment, removed at the next */
     uint8_t fail_back;               /* the member fails it back once committed (7.4: L8, L1, L7) */
-    uint8_t held_var;                /* the host's: in the member commitment held_n it signed and took back (7.4) */
+    uint8_t held_var;                /* the host's: in a version of the member commitment held_n it took back (7.4) */
     uint8_t released;                /* ADD from the other side: our secret for it left (S4; 13.3, final) */
 } gz_che_upd_t;
 
@@ -243,7 +251,8 @@ typedef struct {
     uint8_t open_flags;              /* 1 our open sent, 2 theirs received */
     uint64_t member_base;            /* the member's balance net of payments resolved and pruned */
     uint64_t feerate;                /* commit_feerate net of update_fee resolved and pruned */
-    uint8_t crossed;                 /* member: commitment_signed messages that may cross a refusal */
+    uint8_t crossed;                 /* member: its refusals since its last completed commitment, less the
+                                        commitment_signed ignored for them (7.4) */
     uint8_t stopped;                 /* close_request sent or received (12.2, 13.3): nothing more is signed */
     uint8_t behind;                  /* proven behind (12.2): no commitment completed or broadcast */
     uint8_t reest;                   /* our channel_reestablish sent, theirs not yet handled */
@@ -253,7 +262,8 @@ typedef struct {
     uint64_t own_n, other_n;         /* latest completed own commitment; latest other one signed */
     uint64_t other_revoked;          /* highest other commitment revoked to us */
     uint64_t next_id;                /* our next payment id */
-    uint64_t their_next_id;          /* the other side's next payment id */
+    uint64_t their_next_id;          /* the other side's next payment id; the member's: a floor for it, one above the
+                                      * highest host id in a commitment it completed (12.1) */
     uint32_t n_upd;
     gz_che_upd_t upd[GZ_CHE_MAX_UPD];
     gz_che_pt_t their_pt[4];         /* the other side's points by number */
@@ -278,8 +288,11 @@ typedef struct {
     uint8_t prev_htlc_txid[GZ_CH_MAX_HTLC][32];
     /* the host's (7.4, qr197 H1): the member's commitment it signed and took
      * back after a refusal, still valid for the member until it revokes
-     * held_n; the refused payments in it stay in the log until then.
-     * GZ_CHE_NONE none */
+     * held_n. It may take back more versions of that one number (one for
+     * each payment refused, one for each update of the member's at a
+     * reconnection): the state and txid are the first one's; the
+     * refused payments of every version stay in the log (held_var) until
+     * held_n is revoked. GZ_CHE_NONE none */
     uint64_t held_n;
     gz_ch_state_t held_state;
     uint8_t held_txid[32];
@@ -348,6 +361,10 @@ typedef struct {
     uint64_t fee_ceiling;            /* the member's ceiling for update_fee (exit.md open point 18) */
     uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
     uint64_t host_reserve;           /* L2a: the member-imposed host reserve (7.2, CH-2; proposed), 0 none */
+    /* The most the member's own signer lets it hold on this channel, sat (signer-process.md 5.11 C3), its pending
+     * payments with it; 0: UNPROTECTED_MAX, the shipped signer's. The member refuses a payment above it (L5, 7.4)
+     * whatever copy there is, and the host's gz_che_add offers none (gz_che_offer_fits). */
+    uint64_t balance_cap;
     uint32_t min_expiry_delta;       /* L8: (n + 1)·A + (B - 1) + M (exit.md 4.4) */
     /* L8a (I-2, fix round 1; payment.md section 0): the acceptance floor,
      * (n + 1)·A + (B - 1) + M_host + A, so the member's last commit or
@@ -470,7 +487,12 @@ gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out);
  * opening's terms; messages.md 7.9 reason 131): the channel fails (13.3),
  * nothing more is signed. GZ_CHE_E_STATE once its commitment 0 is complete. */
 gz_che_err_t gz_che_abort(gz_che_t *e, gz_che_out_t *out);
+/* update_add_htlc. GZ_CHE_E_WAIT at the host while gz_che_offer_waits: offer it again later, nothing is refused. */
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out);
+/* The host's (7.4): 1 while a member commitment it signed and took back after a refusal is not revoked. It offers
+ * no payment until then; gz_che_pending is 1 meanwhile, so the caller signs the member's next commitments (at most
+ * two, with nothing new in them if need be) and the wait ends within two rounds of an answering member. */
+int gz_che_offer_waits(const gz_che_t *e);
 gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
 /* update_fulfill_htlc for the other side's payment `id` (CH-12): only once
  * the payment is irrevocably committed (9.1: in both latest commitments,
@@ -489,6 +511,11 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
  * the payment not released (it waits; the release deadline fails it back,
  * 7.4). No ladder for a state before CE-1, a payment trimmed there, CN-18's
  * keep, or a fulfil sent again. */
+/* The payments out as fulfilled in only one of a saved state's two
+ * commitments, own_state and other_state (with `prev`, own_state and
+ * prev_state), for the signer's bind after a restart (signer-process.md
+ * P-5): the count. */
+uint32_t gz_che_paid_between(const gz_che_persist_t *p, int prev, gz_ch_paid_t out[GZ_CHE_MAX_UPD]);
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out);
 /* CE-2 (#376 messages.md 14.12, channel.md RG-11 step 2): the member's
  * reading of the host's claim_rung_sigs `m`, with nothing in the engine
@@ -569,6 +596,14 @@ int gz_che_record_complete(const uint64_t *entries, size_t count, uint64_t guard
 void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env);
 /* UNPROTECTED_MAX: 1% of channel_sat, at most 10,000 sat (exit.md 4.6). */
 uint64_t gz_che_unprotected_max(const gz_che_t *e);
+/* The configuration's balance_cap (UNPROTECTED_MAX where it is 0), at most channel_sat (CH-14). */
+uint64_t gz_che_balance_cap(const gz_che_t *e);
+/* L5 at the host, which gz_che_add asks before it offers a payment of
+ * `amount` sat (GZ_CHE_E_REFUSED; payment.md PM-10 step 8): 1 when no commitment still to be signed would hold more
+ * than the cap for the member. A payment the member failed back counts until
+ * its removal is committed on both sides, so a payment that fits here is
+ * within the member's own L5 whatever is on its way (channel.md 7.3, 7.4). */
+int gz_che_offer_fits(const gz_che_t *e, uint64_t amount);
 /* Whether the member must fail payment `id` back (7.4: L8, L1, L7). */
 int gz_che_must_fail_back(const gz_che_t *e, uint64_t id);
 /* The host's: payment `id` was refused after the host signed a member
@@ -603,7 +638,8 @@ typedef struct {
 } gz_che_htlc_t;
 
 int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t *info);
-/* Whether there are updates the other side's commitment lacks. */
+/* Whether to sign the other side's next commitment: it lacks updates, or a version the host took back must still be
+ * revoked (gz_che_offer_waits). */
 int gz_che_pending(const gz_che_t *e);
 /* The payments `from` offered that still hold a slot of the 4 each way
  * (7.5; every add not yet pruned, as the engine counts it for L3). */

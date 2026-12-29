@@ -38,6 +38,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_channel_terms": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "terms"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_claim_oracle": {
    "command": [
     "${PYTHON}",
@@ -131,6 +143,18 @@
     ],
     "TIMEOUT": 300.0,
     "WORKING_DIRECTORY": "${BUILD}/ports/chain/electrum"
+   }
+  },
+  "hostile_exit_reorg_end": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_engine",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
   "hostile_feemarket": {
@@ -299,6 +323,69 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_hh26_payout_cross_check": {
+   "command": [
+    "${BUILD}/core/tree/test_tree_crosscheck",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/tree"
+   }
+  },
+  "hostile_hh32_join_offer": {
+   "command": [
+    "${BUILD}/test_lobby",
+    "join-rate"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_hh32_join_rate": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "join-rate"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_hh32_join_refusal": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_rate.py",
+    "${BUILD}/program/gazpacho-test"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 300.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_host_recovery": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_hostrec",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_leave": {
    "command": [
     "${BUILD}/test_node_leave",
@@ -381,6 +468,42 @@
     "SKIP_RETURN_CODE": 77,
     "TIMEOUT": 1500.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_reuse_outpoint": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "reuse_outpoint"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_signer_balance": {
+   "command": [
+    "${BUILD}/signer/test_signer_balance",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
+  "hostile_solo_walk": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_solo_walk",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
   "hostile_withhold_complete": {

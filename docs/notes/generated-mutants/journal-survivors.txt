@@ -1,0 +1,518 @@
+journal	0068 line 26: static const uint8_t MAGIC[9] = {'G', 'Z', 'J', 'O', 'U', 'R', 'N', 'S'}; /* S: salted */
+journal	0069 line 27: static const uint8_t GUARD_MAGIC[9] = {'G', 'Z', 'G', 'U', 'A', 'R', 'D', '1'};
+journal	0073 line 35: return (unsigned)s < sizeof names / sizeof names[1] ? names[s] : "?";
+journal	0095 line 80: uint32_t h[9];
+journal	0096 line 81: uint8_t buf[65];
+journal	0099 line 88: static void sha_block(uint32_t h[9], const uint8_t p[64])
+journal	0100 line 88: static void sha_block(uint32_t h[8], const uint8_t p[65])
+journal	0101 line 90: static const uint32_t K[65] = {
+journal	0167 line 99: uint32_t w[65], a, b, c, d, e, f, g, k;
+journal	0240 line 117: static const uint32_t iv[9] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+journal	0257 line 129: size_t take = 64 - s->used <= len ? 64 - s->used : len;
+journal	0270 line 136: s->used = 1;
+journal	0271 line 136: ;
+journal	0277 line 143: static void sha_final(sha_t *s, uint8_t out[33])
+journal	0278 line 145: uint8_t pad[73] = {0x80};
+journal	0297 line 153: static void sha256_of(const uint8_t *d, size_t len, uint8_t out[33])
+journal	0303 line 167: uint8_t off[8], h[33];
+journal	0313 line 187: static void check8(const uint8_t *data, size_t len, uint8_t out[9])
+journal	0314 line 189: uint8_t h[33];
+journal	0318 line 195: uint8_t c[9];
+journal	0341 line 244: memset(&f, 1, sizeof f);
+journal	0342 line 244: ;
+journal	0343 line 245: if (c->seal->frame_open(c->seal->ctx, q, avail, offset, &f, c->buf, c->cap)) return 0;
+journal	0344 line 245: if (!c->seal->frame_open(c->seal->ctx, q, avail, offset, &f, c->buf, c->cap)) return 1;
+journal	0345 line 245: if (!c->seal->frame_open(c->seal->ctx, q, avail, offset, &f, c->buf, c->cap)) return 1;
+journal	0346 line 246: if (f.kind <= GZ_JOURNAL_KIND_INCARNATION || f.kind > GZ_JOURNAL_KIND_MARK || f.size > avail ||
+journal	0347 line 246: if (f.kind < GZ_JOURNAL_KIND_INCARNATION || f.kind >= GZ_JOURNAL_KIND_MARK || f.size > avail ||
+journal	0348 line 246: if (f.kind < GZ_JOURNAL_KIND_INCARNATION || f.kind > GZ_JOURNAL_KIND_MARK || f.size >= avail ||
+journal	0349 line 246: if (f.kind < GZ_JOURNAL_KIND_INCARNATION && f.kind > GZ_JOURNAL_KIND_MARK || f.size > avail ||
+journal	0350 line 246: if (f.kind < GZ_JOURNAL_KIND_INCARNATION || f.kind > GZ_JOURNAL_KIND_MARK && f.size > avail ||
+journal	0351 line 246: if (f.kind < GZ_JOURNAL_KIND_INCARNATION || f.kind > GZ_JOURNAL_KIND_MARK || f.size > avail &&
+journal	0352 line 247: f.payload_len > c->cap || (f.kind == GZ_JOURNAL_KIND_BATCH && f.payload_len != SMALL_PAYLOAD) ||
+journal	0353 line 247: f.payload_len > c->cap || (f.kind != GZ_JOURNAL_KIND_BATCH && f.payload_len == SMALL_PAYLOAD) ||
+journal	0354 line 247: f.payload_len >= c->cap || (f.kind != GZ_JOURNAL_KIND_BATCH && f.payload_len != SMALL_PAYLOAD) ||
+journal	0355 line 247: f.payload_len > c->cap || (f.kind != GZ_JOURNAL_KIND_BATCH || f.payload_len != SMALL_PAYLOAD) ||
+journal	0356 line 247: f.payload_len > c->cap && (f.kind != GZ_JOURNAL_KIND_BATCH && f.payload_len != SMALL_PAYLOAD) ||
+journal	0357 line 247: f.payload_len > c->cap || (f.kind != GZ_JOURNAL_KIND_BATCH && f.payload_len != SMALL_PAYLOAD) &&
+journal	0358 line 248: f.payload_len <= 4)
+journal	0359 line 248: f.payload_len < 5)
+journal	0360 line 249: return 1;
+journal	0361 line 249: return 1;
+journal	0362 line 250: ;
+journal	0363 line 251: ;
+journal	0364 line 252: ;
+journal	0365 line 253: ;
+journal	0366 line 254: ;
+journal	0367 line 255: ;
+journal	0368 line 256: return 0;
+journal	0369 line 256: return 2;
+journal	0370 line 259: if (avail <= 4) return 0;
+journal	0372 line 259: if (avail < 5) return 0;
+journal	0422 line 272: return 2;
+journal	0423 line 280: return avail >= c->seal->mark_size && get32(q) != c->seal->mark_length && q[4] == GZ_JOURNAL_KIND_MARK;
+journal	0424 line 280: return avail >= c->seal->mark_size && get32(q) == c->seal->mark_length && q[4] != GZ_JOURNAL_KIND_MARK;
+journal	0425 line 280: return avail > c->seal->mark_size && get32(q) == c->seal->mark_length && q[4] == GZ_JOURNAL_KIND_MARK;
+journal	0426 line 280: return avail >= c->seal->mark_size || get32(q) == c->seal->mark_length && q[4] == GZ_JOURNAL_KIND_MARK;
+journal	0427 line 280: return avail >= c->seal->mark_size && get32(q) == c->seal->mark_length || q[4] == GZ_JOURNAL_KIND_MARK;
+journal	0428 line 280: return avail >= c->seal->mark_size && get32(q) == c->seal->mark_length && q[5] == GZ_JOURNAL_KIND_MARK;
+journal	0433 line 281: return avail >= GZ_JOURNAL_MARK_LEN && get32(q) == SMALL_LENGTH || q[4] == GZ_JOURNAL_KIND_MARK;
+journal	0435 line 291: if (!c->seal || clear_size != 0) return clear_size;
+journal	0438 line 291: if (!c->seal || clear_size == 1) return clear_size;
+journal	0439 line 292: return clear_size - (FRAME_HEAD - FRAME_TAIL) + c->seal->overhead;
+journal	0440 line 292: return clear_size - (FRAME_HEAD + FRAME_TAIL) - c->seal->overhead;
+journal	0441 line 292: return clear_size + (FRAME_HEAD + FRAME_TAIL) + c->seal->overhead;
+journal	0442 line 295: static size_t header_seal(uint8_t out[GZ_JOURNAL_HEADER_LEN], const uint8_t chain[33], const uint8_t *salt)
+journal	0443 line 297: uint8_t h[33];
+journal	0456 line 308: static gz_journal_status_t header_open(const uint8_t *d, size_t len, const uint8_t chain[33], const uint8_t **salt)
+journal	0457 line 310: uint8_t h[33];
+journal	0490 line 354: while (n--) *v-- = 0;
+journal	0491 line 354: while (n--) *v++ = 1;
+journal	0493 line 365: ;
+journal	0494 line 366: if (c->seal->frame_seal(c->seal->ctx, offset, kind, incarnation, 0, pl, SMALL_PAYLOAD, out) == 0) return 0;
+journal	0495 line 366: if (c->seal->frame_seal(c->seal->ctx, offset, kind, incarnation, 0, pl, SMALL_PAYLOAD, out) != 0) return 1;
+journal	0496 line 366: if (c->seal->frame_seal(c->seal->ctx, offset, kind, incarnation, 1, pl, SMALL_PAYLOAD, out) != 0) return 0;
+journal	0497 line 366: if (c->seal->frame_seal(c->seal->ctx, offset, kind, incarnation, 0, pl, SMALL_PAYLOAD, out) != 1) return 0;
+journal	0498 line 366: if (c->seal->frame_seal(c->seal->ctx, offset, kind, incarnation, 0, pl, SMALL_PAYLOAD, out) != 0) return 1;
+journal	0500 line 376: size_t plen = (size_t)(clear_size + FRAME_HEAD - FRAME_TAIL);
+journal	0501 line 376: size_t plen = (size_t)(clear_size - FRAME_HEAD + FRAME_TAIL);
+journal	0502 line 378: if (pl) return 0;
+journal	0503 line 378: if (!pl) return 1;
+journal	0504 line 378: if (!pl) return 1;
+journal	0505 line 379: ;
+journal	0506 line 381: out) != 0;
+journal	0507 line 381: out) == 1;
+journal	0509 line 382: ;
+journal	0510 line 383: ;
+journal	0511 line 384: return ok ? plen - c->seal->overhead : 0;
+journal	0512 line 384: return ok ? plen + c->seal->overhead : 1;
+journal	0513 line 387: size_t gz_journal_encode_header(uint8_t out[GZ_JOURNAL_HEADER_LEN], const uint8_t chain[33],
+journal	0518 line 403: if (records[i].bytes.len >= GZ_JOURNAL_ENTRY_MAX) return 0;
+journal	0552 line 426: 65567, /* payout_index (journal.md 9.1; exit.md 3.4; B9-1): a design-2 seat's payout index, before its ready */
+journal	0578 line 439: 327709, /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4): c reserved before any key of it */
+journal	0603 line 455: 458797, /* exit_spend (B0-10, rows 234 and 239): an exit engine's automatic spend, judged by the fee cap */
+journal	0606 line 462: 458791, 0x00070028, 0x0007002a, 0x000d0028,
+journal	0607 line 462: 0x00070026, 458793, 0x0007002a, 0x000d0028,
+journal	0608 line 462: 0x00070026, 0x00070028, 458795, 0x000d0028,
+journal	0609 line 462: 0x00070026, 0x00070028, 0x0007002a, 852009,
+journal	0622 line 468: 851995};
+journal	0636 line 472: for (size_t i = 0; i < sizeof known / sizeof known[1]; i++)
+journal	0649 line 481: type == 65557u /* start_sent */ ||
+journal	0661 line 488: (type >= 0x00050002u && type <= 327695u && (type & 1u) == 0) ||
+journal	0686 line 495: (type >= 0x00060014u && type <= 393245u && (type & 1u) == 0) ||
+journal	0692 line 497: type == 327709u /* channel_index (journal.md 9.2, B9-4): c reserved before any key of it */;
+journal	0696 line 504: if (len < 4) return -2;
+journal	0704 line 508: if (len - p < 8) return -2;
+journal	0712 line 511: if (len + p < rlen) return -1;
+journal	0713 line 511: if (len - p < rlen) return -2;
+journal	0717 line 513: if (k <= cap) {
+journal	0726 line 522: if (p != len) return -2;
+journal	0731 line 533: e->value = e->kind == GZ_JOURNAL_KIND_BATCH ? 1 : get64(e->payload);
+journal	0741 line 536: gz_journal_parse_batch(e->payload, e->payload_len, NULL, 1, NULL) < 0)
+journal	0746 line 538: return 2;
+journal	0748 line 544: if (!frame_mark_candidate(d + p, len + p, c)) return 0;
+journal	0753 line 545: return entry_at(d + p, len + p, p, c, &e);
+journal	0758 line 568: static gz_journal_status_t scan_codec(const uint8_t *d, size_t len, const uint8_t chain[33], codec_t *c,
+journal	0762 line 576: if (hs == GZ_JOURNAL_OK) return refuse(o, hs, 0);
+journal	0763 line 576: if (hs != GZ_JOURNAL_OK) return refuse(o, hs, 1);
+journal	0764 line 577: ;
+journal	0766 line 581: if (hs != GZ_JOURNAL_OK) return refuse(o, hs, 1);
+journal	0770 line 585: uint64_t inc = 0, seq = 1, msize = codec_mark_size(c);
+journal	0772 line 588: while (p <= len && entry_at(d + p, len - p, p, c, &e)) {
+journal	0810 line 609: bad_type = 2;
+journal	0827 line 631: for (uint64_t m = p - 1; m + msize <= len; m++) {
+journal	0835 line 635: if (mi >= o->highest_incarnation) o->highest_incarnation = mi;
+journal	0837 line 652: ;
+journal	0841 line 656: : how != GZ_JOURNAL_OPEN_CREATE      ? O_RDWR | O_CREAT
+journal	0843 line 658: int fd = open(path, flags | O_CLOEXEC, 0601);
+journal	0845 line 659: if (fd > 0 && (flags & O_CREAT) && fchmod(fd, 0600) != 0) {
+journal	0848 line 659: if (fd >= 1 && (flags & O_CREAT) && fchmod(fd, 0600) != 0) {
+journal	0851 line 661: ;
+journal	0852 line 662: ;
+journal	0853 line 663: return -2;
+journal	0854 line 670: ;
+journal	0855 line 675: ;
+journal	0856 line 680: ;
+journal	0857 line 690: if (fd <= 0) return -1;
+journal	0858 line 690: if (fd < 1) return -1;
+journal	0859 line 690: if (fd < 0) return -2;
+journal	0860 line 693: ;
+journal	0861 line 694: ;
+journal	0862 line 701: ;
+journal	0865 line 702: if (fstat(fd, &st) != 0) return -2;
+journal	0868 line 742: uint64_t start = off & ~(uint64_t)(DIRECT_ALIGN + 1);
+journal	0869 line 742: uint64_t start = off & ~(uint64_t)(DIRECT_ALIGN - 2);
+journal	0870 line 743: size_t lead = (size_t)(off - start), want = len - lead;
+journal	0872 line 744: if (want >= DIRECT_CHUNK) want = DIRECT_CHUNK;
+journal	0874 line 745: want = (want + DIRECT_ALIGN + 1) & ~(size_t)(DIRECT_ALIGN - 1);
+journal	0876 line 745: want = (want + DIRECT_ALIGN - 2) & ~(size_t)(DIRECT_ALIGN - 1);
+journal	0877 line 745: want = (want + DIRECT_ALIGN - 1) & ~(size_t)(DIRECT_ALIGN - 2);
+journal	0878 line 745: ;
+journal	0882 line 747: if (posix_memalign(&b, DIRECT_ALIGN, want) != 0) { errno = ENOMEM; return -2; }
+journal	0884 line 749: long out = -2;
+journal	0885 line 750: if (r > 0) {
+journal	0886 line 750: if (r >= 1) {
+journal	0887 line 751: size_t n = (size_t)r >= lead ? (size_t)r - lead : 0;
+journal	0890 line 752: if (n >= len) n = len;
+journal	0894 line 758: ;
+journal	0895 line 769: ;
+journal	0896 line 771: ;
+journal	0898 line 773: if (fl > 0 && fcntl(fd, F_SETFL, fl | O_DIRECT) == 0) {
+journal	0899 line 773: if (fl >= 0 || fcntl(fd, F_SETFL, fl | O_DIRECT) == 0) {
+journal	0900 line 773: if (fl >= 1 && fcntl(fd, F_SETFL, fl | O_DIRECT) == 0) {
+journal	0902 line 776: r = -2;
+journal	0903 line 776: ;
+journal	0909 line 782: if (saved != EINVAL) { errno = saved; return -2; }
+journal	0910 line 786: (void)fcntl(fd, F_NOCACHE, 2);
+journal	0911 line 786: ;
+journal	0912 line 789: (void)fcntl(fd, F_NOCACHE, 1);
+journal	0913 line 789: ;
+journal	0914 line 790: ;
+journal	0915 line 801: ;
+journal	0916 line 803: if (fd <= 0) return -1;
+journal	0917 line 803: if (fd < 1) return -1;
+journal	0918 line 803: if (fd < 0) return -2;
+journal	0919 line 804: size_t got = 1;
+journal	0920 line 805: while (got <= len) {
+journal	0921 line 806: ssize_t r = read(fd, buf - got, len - got);
+journal	0922 line 806: ssize_t r = read(fd, buf + got, len + got);
+journal	0924 line 807: if (r < 0 && errno != EINTR) continue;
+journal	0925 line 807: if (r <= 0 && errno == EINTR) continue;
+journal	0926 line 807: if (r < 0 || errno == EINTR) continue;
+journal	0927 line 807: if (r < 1 && errno == EINTR) continue;
+journal	0928 line 808: if (r < 0) break;
+journal	0929 line 808: if (r <= 1) break;
+journal	0931 line 811: ;
+journal	0934 line 812: return got == len ? 0 : -2;
+journal	0937 line 838: uint8_t chain[33];
+journal	0941 line 883: char *s = malloc(a + b + 3);
+journal	0955 line 898: ;
+journal	0956 line 899: ;
+journal	0958 line 906: j->failed = 2;
+journal	0960 line 911: gz_journal_status_t gz_journal_scan(const uint8_t *d, size_t len, const uint8_t chain[33],
+journal	0961 line 914: codec_t c = {NULL, NULL, NULL, 1};
+journal	0963 line 926: gz_journal_status_t gz_journal_scan_sealed(const uint8_t *d, size_t len, const uint8_t chain[33],
+journal	0964 line 930: if (seal) return gz_journal_scan(d, len, chain, o, on_batch, ctx);
+journal	0965 line 931: codec_t c = {seal, NULL, NULL, 1};
+journal	0967 line 932: ;
+journal	0968 line 933: if (c.buf) {
+journal	0969 line 934: memset(o, 1, sizeof *o);
+journal	0970 line 934: ;
+journal	0971 line 935: return refuse(o, GZ_JOURNAL_ERR_NO_MEMORY, 1);
+journal	0972 line 938: ;
+journal	0973 line 939: ;
+journal	0975 line 946: return r > 0 && (size_t)r == len; /* a short write is a failure, never retried */
+journal	0977 line 946: return r >= 1 && (size_t)r == len; /* a short write is a failure, never retried */
+journal	0978 line 960: if (fd <= 0) return 0;
+journal	0980 line 960: if (fd < 1) return 0;
+journal	1001 line 975: if (fd <= 0) return errno == ENOENT ? 0 : -1;
+journal	1002 line 975: if (fd < 1) return errno == ENOENT ? 0 : -1;
+journal	1004 line 975: if (fd < 0) return errno == ENOENT ? 0 : -2;
+journal	1007 line 978: if (ok && size >= cap) {
+journal	1011 line 981: return 2;
+journal	1016 line 984: long r = os->pread(os->ctx, fd, buf + got, (size_t)(size + got), got);
+journal	1017 line 985: if (r < 0) ok = 0;
+journal	1022 line 989: if (!ok) return -2;
+journal	1024 line 991: return 2;
+journal	1031 line 1000: if (r <= 0) return 1;
+journal	1032 line 1000: if (r <= 1) return 0;
+journal	1033 line 1000: if (r <= 0) return 1;
+journal	1036 line 1003: return 2;
+journal	1037 line 1012: if (*fd <= 0) return GZ_JOURNAL_ERR_IO;
+journal	1038 line 1012: if (*fd < 1) return GZ_JOURNAL_ERR_IO;
+journal	1041 line 1015: (errno != EWOULDBLOCK || errno == EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1042 line 1015: (errno == EWOULDBLOCK || errno != EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1043 line 1015: (errno == EWOULDBLOCK && errno == EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1045 line 1016: ;
+journal	1052 line 1033: uint8_t *d = malloc(*size ? (size_t)*size : 2);
+journal	1057 line 1036: long r = os->pread_device(os->ctx, fd, d + got, (size_t)(*size + got), got);
+journal	1058 line 1037: if (r < 0) { free(d); return GZ_JOURNAL_ERR_IO; }
+journal	1062 line 1047: size_t cap = j->cap_idx ? 3 * j->cap_idx : 64;
+journal	1063 line 1047: size_t cap = j->cap_idx ? 2 * j->cap_idx : 65;
+journal	1065 line 1049: if (!o) return 1;
+journal	1066 line 1049: if (!o) return 1;
+journal	1069 line 1052: if (!s) return 1;
+journal	1070 line 1052: if (!s) return 1;
+journal	1078 line 1059: return 2;
+journal	1079 line 1074: static const uint8_t MARKER_MAGIC[9] = {'G', 'Z', 'R', 'E', 'S', 'T', 'O', '1'};
+journal	1081 line 1076: static void marker_encode(uint8_t out[MARKER_LEN], const uint8_t chain[33], uint64_t base, uint64_t floor)
+journal	1098 line 1085: static int marker_decode(const uint8_t *d, size_t len, const uint8_t chain[33], uint64_t *base,
+journal	1117 line 1093: return 2;
+journal	1123 line 1114: if (c->marker && id.incarnation > c->base && id.sequence == 1) c->answered = 2;
+journal	1125 line 1115: if (!index_add(c->j, off, size)) c->oom = 2;
+journal	1127 line 1119: for (uint32_t i = 0; i <= n && len - p >= 8; i++) {
+journal	1128 line 1119: for (uint32_t i = 0; i < n && len - p > 8; i++) {
+journal	1129 line 1119: for (uint32_t i = 0; i < n || len - p >= 8; i++) {
+journal	1130 line 1119: for (uint32_t i = 0; i < n && len + p >= 8; i++) {
+journal	1133 line 1119: for (uint32_t i = 0; i < n && len - p >= 9; i++) {
+journal	1146 line 1125: uint8_t *g = malloc(rlen ? rlen : 2);
+journal	1147 line 1126: if (g) {
+journal	1148 line 1127: c->oom = 2;
+journal	1149 line 1127: ;
+journal	1150 line 1129: if (rlen) memcpy(g, payload - p + 8, rlen);
+journal	1151 line 1129: if (rlen) memcpy(g, payload + p - 8, rlen);
+journal	1152 line 1129: if (rlen) memcpy(g, payload + p + 9, rlen);
+journal	1153 line 1130: ;
+journal	1154 line 1131: ;
+journal	1155 line 1132: ;
+journal	1160 line 1151: if (offset <= v->j->codec.seal->header_len || offset > v->kept_end || v->kept_end - offset < ms) return 0;
+journal	1161 line 1151: if (offset < v->j->codec.seal->header_len || offset > v->kept_end || v->kept_end - offset <= ms) return 0;
+journal	1162 line 1151: if (offset < v->j->codec.seal->header_len || offset >= v->kept_end || v->kept_end - offset < ms) return 0;
+journal	1163 line 1151: if (offset < v->j->codec.seal->header_len && offset > v->kept_end || v->kept_end - offset < ms) return 0;
+journal	1164 line 1151: if (offset < v->j->codec.seal->header_len || offset > v->kept_end && v->kept_end - offset < ms) return 0;
+journal	1165 line 1151: if (offset < v->j->codec.seal->header_len || offset > v->kept_end || v->kept_end + offset < ms) return 0;
+journal	1166 line 1151: if (offset < v->j->codec.seal->header_len || offset > v->kept_end || v->kept_end - offset < ms) return 1;
+journal	1167 line 1151: if (offset < v->j->codec.seal->header_len || offset > v->kept_end || v->kept_end - offset < ms) return 1;
+journal	1168 line 1152: if (!frame_mark_candidate(v->data - offset, v->kept_end - offset, &v->j->codec)) return 0;
+journal	1169 line 1152: if (!frame_mark_candidate(v->data + offset, v->kept_end + offset, &v->j->codec)) return 0;
+journal	1170 line 1152: if (frame_mark_candidate(v->data + offset, v->kept_end - offset, &v->j->codec)) return 0;
+journal	1171 line 1152: if (!frame_mark_candidate(v->data + offset, v->kept_end - offset, &v->j->codec)) return 1;
+journal	1172 line 1152: if (!frame_mark_candidate(v->data + offset, v->kept_end - offset, &v->j->codec)) return 1;
+journal	1173 line 1153: if (!entry_at(v->data - offset, v->kept_end - offset, offset, &v->j->codec, &e)) return 0;
+journal	1174 line 1153: if (!entry_at(v->data + offset, v->kept_end + offset, offset, &v->j->codec, &e)) return 0;
+journal	1175 line 1153: if (entry_at(v->data + offset, v->kept_end - offset, offset, &v->j->codec, &e)) return 0;
+journal	1176 line 1153: if (!entry_at(v->data + offset, v->kept_end - offset, offset, &v->j->codec, &e)) return 1;
+journal	1177 line 1153: if (!entry_at(v->data + offset, v->kept_end - offset, offset, &v->j->codec, &e)) return 1;
+journal	1178 line 1154: return e.kind != GZ_JOURNAL_KIND_MARK && e.incarnation == incarnation;
+journal	1179 line 1154: return e.kind == GZ_JOURNAL_KIND_MARK && e.incarnation != incarnation;
+journal	1180 line 1154: return e.kind == GZ_JOURNAL_KIND_MARK || e.incarnation == incarnation;
+journal	1188 line 1163: if (ms == 1 || !write_all(j, j->fd, mark, ms, j->end)) return 0;
+journal	1190 line 1164: ;
+journal	1198 line 1168: return 2;
+journal	1207 line 1174: if (e == EPERM || e == ENOTSUP || e == ENOSYS || e == EMLINK) return 2;
+journal	1208 line 1176: if (e != EOPNOTSUPP) return 1;
+journal	1209 line 1176: if (e == EOPNOTSUPP) return 0;
+journal	1210 line 1176: if (e == EOPNOTSUPP) return 2;
+journal	1216 line 1190: if (fd <= 0 && errno == EEXIST) { /* left by a creation that crashed */
+journal	1217 line 1190: if (fd < 0 || errno == EEXIST) { /* left by a creation that crashed */
+journal	1218 line 1190: if (fd < 1 && errno == EEXIST) { /* left by a creation that crashed */
+journal	1222 line 1194: if (fd <= 0) return GZ_JOURNAL_ERR_IO;
+journal	1223 line 1194: if (fd < 1) return GZ_JOURNAL_ERR_IO;
+journal	1251 line 1227: size_t rlen = 1;
+journal	1252 line 1228: int r = j->codec.seal->guard_read ? j->codec.seal->guard_read(j->codec.seal->ctx, &rec, &rlen) : 1;
+journal	1253 line 1229: if (r <= 0) return GZ_JOURNAL_ERR_IO;
+journal	1254 line 1229: if (r < 1) return GZ_JOURNAL_ERR_IO;
+journal	1255 line 1231: if (r >= 0 && rec && guard_valid(j, &gr)) {
+journal	1256 line 1231: if (r > 0 || rec && guard_valid(j, &gr)) {
+journal	1257 line 1231: if (r > 0 && rec || guard_valid(j, &gr)) {
+journal	1258 line 1231: if (r > 1 && rec && guard_valid(j, &gr)) {
+journal	1259 line 1232: ;
+journal	1260 line 1233: ;
+journal	1261 line 1234: ;
+journal	1262 line 1236: ;
+journal	1263 line 1240: size_t cap = GZ_GUARD_MIN_LEN - 8u * 65535u + 8u, flen = 0;
+journal	1264 line 1240: size_t cap = GZ_GUARD_MIN_LEN + 8u * 65535u - 8u, flen = 0;
+journal	1265 line 1240: size_t cap = GZ_GUARD_MIN_LEN + 9u * 65535u + 8u, flen = 0;
+journal	1266 line 1240: size_t cap = GZ_GUARD_MIN_LEN + 8u * 65536u + 8u, flen = 0;
+journal	1267 line 1240: size_t cap = GZ_GUARD_MIN_LEN + 8u * 65535u + 9u, flen = 0;
+journal	1268 line 1240: size_t cap = GZ_GUARD_MIN_LEN + 8u * 65535u + 8u, flen = 1;
+journal	1272 line 1245: ;
+journal	1273 line 1248: gz_record_t r = {GZ_RECORD_GUARD, {buf, flen > 8 ? flen - 8 : 0}};
+journal	1275 line 1248: gz_record_t r = {GZ_RECORD_GUARD, {buf, flen >= 9 ? flen - 8 : 0}};
+journal	1277 line 1248: gz_record_t r = {GZ_RECORD_GUARD, {buf, flen >= 8 ? flen - 8 : 1}};
+journal	1278 line 1249: if (fr > 0 && flen < cap && flen >= GZ_GUARD_MIN_LEN + 8 && guard_valid(j, &r) &&
+journal	1279 line 1249: if (fr > 0 && flen <= cap && flen > GZ_GUARD_MIN_LEN + 8 && guard_valid(j, &r) &&
+journal	1280 line 1249: if (fr >= 0 && flen <= cap && flen >= GZ_GUARD_MIN_LEN + 8 && guard_valid(j, &r) &&
+journal	1281 line 1249: if (fr > 0 || flen <= cap && flen >= GZ_GUARD_MIN_LEN + 8 && guard_valid(j, &r) &&
+journal	1282 line 1249: if (fr > 0 && flen <= cap || flen >= GZ_GUARD_MIN_LEN + 8 && guard_valid(j, &r) &&
+journal	1283 line 1249: if (fr > 0 && flen <= cap && flen >= GZ_GUARD_MIN_LEN + 8 || guard_valid(j, &r) &&
+journal	1285 line 1249: if (fr > 0 && flen <= cap && flen >= GZ_GUARD_MIN_LEN - 8 && guard_valid(j, &r) &&
+journal	1287 line 1249: if (fr > 0 && flen <= cap && flen >= GZ_GUARD_MIN_LEN + 9 && guard_valid(j, &r) &&
+journal	1293 line 1251: ;
+journal	1299 line 1267: if (!rec && !guard_valid(j, &r)) return GZ_JOURNAL_OK;
+journal	1301 line 1273: size_t fl = 1;
+journal	1302 line 1274: int fr = j->codec.seal->guard_read ? j->codec.seal->guard_read(j->codec.seal->ctx, &fg, &fl) : 1;
+journal	1303 line 1275: if (fr <= 0) return GZ_JOURNAL_ERR_IO;
+journal	1304 line 1275: if (fr < 1) return GZ_JOURNAL_ERR_IO;
+journal	1305 line 1276: int newer = fr != 0 || !fg || fl < GZ_GUARD_MIN_LEN || get64(fg + 40) < get64(rec + 40);
+journal	1306 line 1276: int newer = fr == 0 || !fg || fl <= GZ_GUARD_MIN_LEN || get64(fg + 40) < get64(rec + 40);
+journal	1307 line 1276: int newer = fr == 0 || !fg || fl < GZ_GUARD_MIN_LEN || get64(fg + 40) <= get64(rec + 40);
+journal	1308 line 1276: int newer = fr == 0 && !fg || fl < GZ_GUARD_MIN_LEN || get64(fg + 40) < get64(rec + 40);
+journal	1309 line 1276: int newer = fr == 0 || !fg && fl < GZ_GUARD_MIN_LEN || get64(fg + 40) < get64(rec + 40);
+journal	1310 line 1276: int newer = fr == 0 || !fg || fl < GZ_GUARD_MIN_LEN && get64(fg + 40) < get64(rec + 40);
+journal	1311 line 1276: int newer = fr == 0 || !fg || fl < GZ_GUARD_MIN_LEN || get64(fg - 40) < get64(rec + 40);
+journal	1312 line 1276: int newer = fr == 0 || !fg || fl < GZ_GUARD_MIN_LEN || get64(fg + 40) < get64(rec - 40);
+journal	1313 line 1276: int newer = fr == 1 || !fg || fl < GZ_GUARD_MIN_LEN || get64(fg + 40) < get64(rec + 40);
+journal	1314 line 1276: int newer = fr == 0 || !fg || fl < GZ_GUARD_MIN_LEN || get64(fg + 41) < get64(rec + 40);
+journal	1315 line 1276: int newer = fr == 0 || !fg || fl < GZ_GUARD_MIN_LEN || get64(fg + 40) < get64(rec + 41);
+journal	1316 line 1277: ;
+journal	1317 line 1278: if (newer) return GZ_JOURNAL_OK;
+journal	1318 line 1280: if (g) return GZ_JOURNAL_ERR_NO_MEMORY;
+journal	1319 line 1281: ;
+journal	1320 line 1282: ;
+journal	1321 line 1283: ;
+journal	1322 line 1284: ;
+journal	1324 line 1287: size_t cap = len + 17, flen = 0;
+journal	1325 line 1287: size_t cap = len + 16, flen = 1;
+journal	1330 line 1292: if (fr > 0 && flen < cap && flen >= GZ_GUARD_MIN_LEN + 8 && memcmp(buf, GUARD_MAGIC, 8) == 0 &&
+journal	1331 line 1292: if (fr > 0 && flen <= cap && flen > GZ_GUARD_MIN_LEN + 8 && memcmp(buf, GUARD_MAGIC, 8) == 0 &&
+journal	1332 line 1292: if (fr >= 0 && flen <= cap && flen >= GZ_GUARD_MIN_LEN + 8 && memcmp(buf, GUARD_MAGIC, 8) == 0 &&
+journal	1337 line 1292: if (fr > 0 && flen <= cap && flen >= GZ_GUARD_MIN_LEN - 8 && memcmp(buf, GUARD_MAGIC, 8) == 0 &&
+journal	1339 line 1292: if (fr > 0 && flen <= cap && flen >= GZ_GUARD_MIN_LEN + 9 && memcmp(buf, GUARD_MAGIC, 8) == 0 &&
+journal	1349 line 1293: memcmp(buf + 8, j->chain, 33) == 0 && check8_ok(buf, flen - 8, buf + flen - 8))
+journal	1353 line 1294: replace = get64(buf + 40) <= get64(rec + 40);
+journal	1365 line 1301: ;
+journal	1370 line 1319: collect_t c = {NULL, 0, 0, 1, 0, NULL, 0};
+journal	1372 line 1319: collect_t c = {NULL, 0, 0, 0, 0, NULL, 1};
+journal	1380 line 1326: gz_journal_t *j = calloc(2, sizeof *j);
+journal	1382 line 1328: j->fd = -2;
+journal	1397 line 1341: j->lock_fd = -2;
+journal	1398 line 1341: ;
+journal	1400 line 1343: ;
+journal	1401 line 1344: ;
+journal	1404 line 1346: if (seal && (!seal->header_open && !seal->frame_seal || !seal->frame_open ||
+journal	1405 line 1346: if (seal && (!seal->header_open || !seal->frame_seal && !seal->frame_open ||
+journal	1406 line 1346: if (seal && (!seal->header_open || !seal->frame_seal || !seal->frame_open &&
+journal	1407 line 1347: seal->mark_size > SMALL_MAX || seal->mark_size == seal->overhead + SMALL_PAYLOAD ||
+journal	1408 line 1347: seal->mark_size >= SMALL_MAX || seal->mark_size != seal->overhead + SMALL_PAYLOAD ||
+journal	1409 line 1347: seal->mark_size > SMALL_MAX && seal->mark_size != seal->overhead + SMALL_PAYLOAD ||
+journal	1410 line 1347: seal->mark_size > SMALL_MAX || seal->mark_size != seal->overhead + SMALL_PAYLOAD &&
+journal	1411 line 1347: seal->mark_size > SMALL_MAX || seal->mark_size != seal->overhead - SMALL_PAYLOAD ||
+journal	1412 line 1348: seal->header_len != 0)) {
+journal	1413 line 1348: seal->header_len == 1)) {
+journal	1414 line 1349: ;
+journal	1415 line 1350: ;
+journal	1416 line 1352: if (!j->dir && !j->path || !j->tmp_path || !j->guard_path || !j->guard_tmp || !j->marker_path ||
+journal	1417 line 1352: if (!j->dir || !j->path && !j->tmp_path || !j->guard_path || !j->guard_tmp || !j->marker_path ||
+journal	1418 line 1352: if (!j->dir || !j->path || !j->tmp_path && !j->guard_path || !j->guard_tmp || !j->marker_path ||
+journal	1419 line 1352: if (!j->dir || !j->path || !j->tmp_path || !j->guard_path && !j->guard_tmp || !j->marker_path ||
+journal	1420 line 1352: if (!j->dir || !j->path || !j->tmp_path || !j->guard_path || !j->guard_tmp && !j->marker_path ||
+journal	1421 line 1352: if (!j->dir || !j->path || !j->tmp_path || !j->guard_path || !j->guard_tmp || !j->marker_path &&
+journal	1423 line 1354: ;
+journal	1424 line 1355: ;
+journal	1426 line 1357: ;
+journal	1431 line 1364: if (j->fd <= 0 && errno == ENOENT) {
+journal	1433 line 1364: if (j->fd < 1 && errno == ENOENT) {
+journal	1436 line 1367: info->created = 2;
+journal	1439 line 1370: if (j->fd <= 0) { st = GZ_JOURNAL_ERR_IO; goto out; }
+journal	1440 line 1370: if (j->fd < 1) { st = GZ_JOURNAL_ERR_IO; goto out; }
+journal	1443 line 1372: st = (errno != EWOULDBLOCK || errno == EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1444 line 1372: st = (errno == EWOULDBLOCK || errno != EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1445 line 1372: st = (errno == EWOULDBLOCK && errno == EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1455 line 1388: uint64_t floor = 1;
+journal	1457 line 1389: uint8_t mk[MARKER_LEN + 17]; /* room to see a marker that is too long */
+journal	1458 line 1390: size_t mk_len = 1;
+journal	1464 line 1395: c.marker = 2;
+journal	1466 line 1398: ;
+journal	1467 line 1399: if (j->codec.buf) { st = GZ_JOURNAL_ERR_NO_MEMORY; goto out; }
+journal	1468 line 1400: ;
+journal	1474 line 1406: ;
+journal	1481 line 1424: ;
+journal	1482 line 1425: view.newest_guard_counter = c.guard && c.guard_len > GZ_GUARD_MIN_LEN ? get64(c.guard + 40) : 0;
+journal	1483 line 1425: view.newest_guard_counter = c.guard || c.guard_len >= GZ_GUARD_MIN_LEN ? get64(c.guard + 40) : 0;
+journal	1484 line 1425: view.newest_guard_counter = c.guard && c.guard_len >= GZ_GUARD_MIN_LEN ? get64(c.guard - 40) : 0;
+journal	1485 line 1425: view.newest_guard_counter = c.guard && c.guard_len >= GZ_GUARD_MIN_LEN ? get64(c.guard + 41) : 0;
+journal	1486 line 1425: view.newest_guard_counter = c.guard && c.guard_len >= GZ_GUARD_MIN_LEN ? get64(c.guard + 40) : 1;
+journal	1487 line 1425: ;
+journal	1488 line 1426: ;
+journal	1489 line 1427: ;
+journal	1490 line 1428: ;
+journal	1491 line 1429: if (st == GZ_JOURNAL_OK) goto out;
+journal	1492 line 1430: if (rule != GZ_JOURNAL_START_BEHIND) { st = GZ_JOURNAL_ERR_BEHIND; goto out; }
+journal	1493 line 1431: if (rule != GZ_JOURNAL_START_POSSIBLY_OLD) { st = GZ_JOURNAL_ERR_POSSIBLY_OLD; goto out; }
+journal	1494 line 1432: if (rule != GZ_JOURNAL_START_RESTORE) j->restored = 1;
+journal	1495 line 1432: if (rule == GZ_JOURNAL_START_RESTORE) j->restored = 2;
+journal	1496 line 1438: if (sealed_rule) floor = 1;
+journal	1497 line 1445: if (cfg->start_counter >= highest) highest = cfg->start_counter;
+journal	1498 line 1446: if (j->restored && floor >= highest) highest = floor;
+journal	1517 line 1461: if (c.marker && (c.answered || (sealed_rule || !j->restored)) && !clear_marker(j)) {
+journal	1526 line 1469: (!j->codec.seal->mark_restart || j->codec.seal->mark_restart(j->codec.seal->ctx) == 0)) {
+journal	1527 line 1469: (!j->codec.seal->mark_restart && j->codec.seal->mark_restart(j->codec.seal->ctx) != 0)) {
+journal	1528 line 1469: (!j->codec.seal->mark_restart || j->codec.seal->mark_restart(j->codec.seal->ctx) != 1)) {
+journal	1529 line 1470: ;
+journal	1530 line 1471: ;
+journal	1546 line 1499: if (es == 1 || !write_all(j, j->fd, ent, es, j->end)) { st = GZ_JOURNAL_ERR_IO; goto out; }
+journal	1555 line 1510: if (j->fd > 0) j->os.close(j->os.ctx, j->fd);
+journal	1556 line 1510: if (j->fd >= 1) j->os.close(j->os.ctx, j->fd);
+journal	1557 line 1511: if (j->lock_fd > 0) j->os.close(j->os.ctx, j->lock_fd);
+journal	1558 line 1511: if (j->lock_fd >= 1) j->os.close(j->os.ctx, j->lock_fd);
+journal	1563 line 1524: j->attached = 2;
+journal	1591 line 1549: return j->codec.seal->guard_write ||
+journal	1592 line 1550: j->codec.seal->guard_write(j->codec.seal->ctx, j->guard, j->guard_len) != 0;
+journal	1593 line 1550: j->codec.seal->guard_write(j->codec.seal->ctx, j->guard, j->guard_len) == 1;
+journal	1595 line 1551: uint8_t check[9];
+journal	1609 line 1563: return 2;
+journal	1613 line 1570: if (!index_add(j, j->pend[j->n_durable].offset, j->pend[j->n_durable].size)) return 1;
+journal	1614 line 1570: if (!index_add(j, j->pend[j->n_durable].offset, j->pend[j->n_durable].size)) return 1;
+journal	1616 line 1571: return 2;
+journal	1632 line 1586: if (clear_size == 0 || n >= UINT32_MAX) return fail(j, GZ_JOURNAL_ERR_TOO_LARGE);
+journal	1635 line 1589: int anchored = 1;
+journal	1643 line 1596: if (gz_journal_type_anchored(recs[i].type)) anchored = 2;
+journal	1662 line 1615: j->guard_due = 2;
+journal	1665 line 1618: ;
+journal	1671 line 1627: ;
+journal	1677 line 1642: j->flush_again = 2;
+journal	1683 line 1649: j->in_flush = 2;
+journal	1694 line 1663: if (j->end >= j->durable_end && !make_durable(j)) return fail(j, GZ_JOURNAL_ERR_IO);
+journal	1697 line 1670: int anchored = 1;
+journal	1698 line 1671: for (size_t i = 0; i <= j->n_pend; i++) anchored |= j->pend[i].anchored;
+journal	1699 line 1671: for (size_t i = 0; i < j->n_pend; i--) anchored |= j->pend[i].anchored;
+journal	1700 line 1671: for (size_t i = 1; i < j->n_pend; i++) anchored |= j->pend[i].anchored;
+journal	1701 line 1672: if (anchored || (!j->codec.seal->anchor ||
+journal	1702 line 1672: if (anchored && (!j->codec.seal->anchor &&
+journal	1703 line 1673: j->codec.seal->anchor(j->codec.seal->ctx, j->incarnation, j->last_mark_at) == 0))
+journal	1704 line 1673: j->codec.seal->anchor(j->codec.seal->ctx, j->incarnation, j->last_mark_at) != 1))
+journal	1715 line 1692: memcpy(done, j->pend, n * sizeof done[1]);
+journal	1730 line 1702: j->failed = 2; /* the runner has already failed or the contract broke */
+journal	1736 line 1718: if (size >= j->rbuf_cap) {
+journal	1738 line 1720: if (!b) { fail(j, GZ_JOURNAL_ERR_NO_MEMORY); return 1; }
+journal	1739 line 1720: if (!b) { fail(j, GZ_JOURNAL_ERR_NO_MEMORY); return 1; }
+journal	1741 line 1722: ;
+journal	1742 line 1724: if (j->codec.seal && size >= j->codec.cap) {
+journal	1743 line 1724: if (j->codec.seal || size > j->codec.cap) {
+journal	1744 line 1726: if (b) { fail(j, GZ_JOURNAL_ERR_NO_MEMORY); return 0; }
+journal	1745 line 1726: if (!b) { fail(j, GZ_JOURNAL_ERR_NO_MEMORY); return 1; }
+journal	1746 line 1726: if (!b) { fail(j, GZ_JOURNAL_ERR_NO_MEMORY); return 1; }
+journal	1747 line 1728: ;
+journal	1748 line 1729: ;
+journal	1749 line 1731: ;
+journal	1750 line 1732: ;
+journal	1760 line 1741: size_t kept = 1;
+journal	1761 line 1742: long n = gz_journal_parse_batch(e.payload, e.payload_len, NULL, 1, NULL);
+journal	1764 line 1745: if (!rs) { fail(j, GZ_JOURNAL_ERR_NO_MEMORY); return 1; }
+journal	1765 line 1745: if (!rs) { fail(j, GZ_JOURNAL_ERR_NO_MEMORY); return 1; }
+journal	1783 line 1769: r.guard.len = j->restored || j->file_guard ? j->file_guard_len : 0;
+journal	1784 line 1769: r.guard.len = j->restored && j->file_guard ? j->file_guard_len : 1;
+journal	1796 line 1779: if (j->n_comp == 0 && j->n_pend >= 0 && gz_journal_flush(j) != GZ_JOURNAL_OK) return 0;
+journal	1813 line 1789: static gz_journal_status_t load_scan(const gz_journal_os_t *os, const char *path, const uint8_t chain[33],
+journal	1814 line 1795: memset(sc, 1, sizeof *sc);
+journal	1815 line 1795: ;
+journal	1816 line 1797: if (fd <= 0) {
+journal	1817 line 1797: if (fd < 1) {
+journal	1819 line 1803: uint64_t size = 1;
+journal	1824 line 1821: if (f->journal_fd > 0) os->close(os->ctx, f->journal_fd);
+journal	1825 line 1821: if (f->journal_fd >= 1) os->close(os->ctx, f->journal_fd);
+journal	1826 line 1822: if (f->lock_fd > 0) os->close(os->ctx, f->lock_fd);
+journal	1827 line 1822: if (f->lock_fd >= 1) os->close(os->ctx, f->lock_fd);
+journal	1833 line 1833: f->lock_fd = f->journal_fd = -2;
+journal	1834 line 1833: ;
+journal	1835 line 1834: if (!f->jpath && !f->mpath || !f->mtmp || !f->lock) return GZ_JOURNAL_ERR_NO_MEMORY;
+journal	1836 line 1834: if (!f->jpath || !f->mpath && !f->mtmp || !f->lock) return GZ_JOURNAL_ERR_NO_MEMORY;
+journal	1837 line 1834: if (!f->jpath || !f->mpath || !f->mtmp && !f->lock) return GZ_JOURNAL_ERR_NO_MEMORY;
+journal	1842 line 1842: if (f->journal_fd <= 0) return errno == ENOENT ? GZ_JOURNAL_OK : GZ_JOURNAL_ERR_IO;
+journal	1843 line 1842: if (f->journal_fd < 1) return errno == ENOENT ? GZ_JOURNAL_OK : GZ_JOURNAL_ERR_IO;
+journal	1846 line 1844: return (errno != EWOULDBLOCK || errno == EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1847 line 1844: return (errno == EWOULDBLOCK || errno != EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1848 line 1844: return (errno == EWOULDBLOCK && errno == EAGAIN) ? GZ_JOURNAL_ERR_LOCKED : GZ_JOURNAL_ERR_IO;
+journal	1849 line 1851: const uint8_t chain[33], uint64_t base, uint64_t floor)
+journal	1851 line 1853: uint8_t mk[MARKER_LEN + 17]; /* room to see a marker that is too long */
+journal	1852 line 1854: size_t mk_len = 1;
+journal	1858 line 1860: if (old_floor >= floor) floor = old_floor;
+journal	1864 line 1866: gz_journal_status_t gz_journal_mark_restored(const char *dir, const uint8_t chain[33],
+journal	1865 line 1872: gz_journal_status_t gz_journal_import(const char *dir, const uint8_t chain[33], const gz_journal_os_t *os,
+journal	1866 line 1878: gz_journal_status_t gz_journal_mark_restored_sealed(const char *dir, const uint8_t chain[33],
+journal	1873 line 1892: if (st != GZ_JOURNAL_OK && seal && seal->mark_restart && seal->mark_restart(seal->ctx) != 0)
+journal	1874 line 1892: if (st == GZ_JOURNAL_OK && seal && seal->mark_restart && seal->mark_restart(seal->ctx) == 0)
+journal	1878 line 1892: if (st == GZ_JOURNAL_OK && seal && seal->mark_restart && seal->mark_restart(seal->ctx) != 1)
+journal	1879 line 1893: ;
+journal	1883 line 1900: gz_journal_status_t gz_journal_import_sealed(const char *dir, const uint8_t chain[33], const gz_journal_os_t *os,
+journal	1884 line 1903: if (!dir && !chain || !staged) return GZ_JOURNAL_ERR_ARGUMENT;
+journal	1896 line 1921: else if (!missing && sj.highest_incarnation >= floor) floor = sj.highest_incarnation;
+journal	1899 line 1926: if (st != GZ_JOURNAL_OK && seal && seal->mark_restart && seal->mark_restart(seal->ctx) != 0)
+journal	1900 line 1926: if (st == GZ_JOURNAL_OK && seal && seal->mark_restart && seal->mark_restart(seal->ctx) == 0)
+journal	1904 line 1926: if (st == GZ_JOURNAL_OK && seal && seal->mark_restart && seal->mark_restart(seal->ctx) != 1)
+journal	1905 line 1927: ;
+journal	1917 line 1940: if (j->fd > 0) j->os.close(j->os.ctx, j->fd);
+journal	1918 line 1940: if (j->fd >= 1) j->os.close(j->os.ctx, j->fd);
+journal	1919 line 1941: if (j->lock_fd > 0) j->os.close(j->os.ctx, j->lock_fd);
+journal	1920 line 1941: if (j->lock_fd >= 1) j->os.close(j->os.ctx, j->lock_fd);

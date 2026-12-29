@@ -424,6 +424,8 @@ int gz_sg_may_ack(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_
         return 0;
     /* Never refused for room (re-reviews of #137, round 4, ruling 2): the place is checked at the proposal
      * (gz_sg_may_take), and at the ack an Abandoned factory is dropped for it if need be (fundslot.c). */
+    /* B9c (d2-open.md 8): the depth the channel's dates were worked out at, saved at R3 with its reservation */
+    if (r->def.design2 && !gz_ct_ack_depth(c, r, prm.depth[r->me - 1])) return 0;   /* RULE-NODE:ACK_SAVED_DEPTH */
     *depth = prm.depth[r->me - 1];          /* saved with the ack (round_completed), for after the lobby */
     return gz_tree_may_ack(r->def.end_height, prm.depth[r->me - 1], c->tip, &cond);   /* RULE-NODE:ACK_OWN_DEPTH */
 }
@@ -1096,6 +1098,15 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
             mi.payouts_out = &c->sg_d2->ps;
             mi.import_distribution = sg_import_dist;
         }
+    }
+    /* The join rule again, on the rate the host now asks to sign, before any nonce: what the member read when it
+     * joined is not relied on (terms.md 9). A round being replayed returned above and is not judged. */
+    if (!gz_join_rate_ok(h.terms->chain, p->tree_feerate)) {                    /* RULE-NODE:JOIN_MIN_RATE_SIGN */
+        c->sg_refused++;
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-join-rate", scope, in->msg->check_id, " offered=",
+                                    p->tree_feerate, " minimum=", gz_join_min_rate(h.terms->chain));
+        return 9;
     }
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;

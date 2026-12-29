@@ -422,7 +422,7 @@ Added because step P-6 is in the ten-step plan and in no milestone of the brief 
 | Item | PR | Lane | Size |
 |---|---|---|---|
 | A1a | #316, #329 merged | SAFE | done (11 to 15.5) |
-| A5 the member's balance in the signer | not started | SAFE | 2 to 3 (Q) |
+| A5 the member's balance in the signer | built, in review (2026-12-28); binds across restarts only from A4 (MT-85) | SAFE | 2 to 3 (Q) |
 | A2 every key out of the program's code paths | not started | SAFE | 5.5 to 8 (Q) |
 | A3a the codec and the process | not started | SAFE | 8.5 to 10.5 (Q) |
 | A3b the keys of storage in the signer (MT-67 removed) | not started | SAFE | 4.5 to 6.5 (Q) |
@@ -451,12 +451,12 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 **2. DONE-WHEN**
 - [ ] B9b's rest merged: openings O1 to O4 at R5 (retiring MT-54), the host's R4 and K-H3 resume, OF-1, OF-2, OF-5 (`round_abort` 131), retirement at Dead, D-b92-10; regtests T1 to T5 and T-S. **Switch S-A stays off** (it turns at M6).
 - [ ] B9c merged (section 8's terms and dates; the stop-date stand-in and `path_seq1 = 0` removed; this is B0-8). B9d merged (switches S-B and S-C, with MT-58 removed in the same change).
-- [ ] G43, the payout cross-check, in the wallet, against the merged oracle (#221). "No member balance above the cap before #215 (the leaf-kickoff payout) and G43 are merged" is then met for the solo tree as `docs/SLICE-2-PLAN.md` 0.1 reads B0-3.
-- [ ] solo-4 part 2 merged: the end-date walk in `exit_engine.c` (events, `exit_spend` what 5, fresh txid per push, `payout_hold` batches), the load-refusal flip, `exit_force.c` placement, the `zbgate.c` gate, `exit_bundle.c`, the program's handlers, setting storage, events and screens; RS-3c, RS-4's forcing branch, RS-3i on a real saved factory.
+- [ ] G43, the payout cross-check, in the wallet, against the merged oracle (#221). Built for today's terms (rule 180, `core/tree/crosscheck.c`; the oracle's payouts against it in ctest `oracle_member_check`); left: the solo tree's round (solo-6) and B9c's terms. "No member balance above the cap before #215 (the leaf-kickoff payout) and G43 are merged" is then met for the solo tree as `docs/SLICE-2-PLAN.md` 0.1 reads B0-3.
+- [ ] solo-4 part 2 merged: the end-date walk in `exit_engine.c` (events, `exit_spend` what 5, the held child's bytes pushed again and a new txid only with a raise (D-350-9, D-solo4b-1), `payout_hold` batches), the load-refusal flip, `exit_force.c` placement, the `zbgate.c` gate, `exit_bundle.c`, the program's handlers, setting storage, events and screens; RS-3c, RS-4's forcing branch, RS-3i on a real saved factory. In six parts (`docs/design-2026-12/SOLO-TREE.md` 6, 2a to 2f); 2a, the walk in the engine, is library code behind a switch no program calls, and the load refusal stands until 2f.
 - [ ] R wired into T1 (D-solo4-6) at the recommended option (ruling 28, assumed); `gz_xso_r_term`'s range per network (D-rrec-4).
 - [ ] **The claim delay D as a signed channel term with a per-network floor** (D-354-9, D-fixaf-2): a `claim_delay` term in `spec/terms.md` (CLAIM-SAFETY 6.6, 9.2), signed by the host in the terms record and carried into the channel by B9c; CE-1's HTLC-timeout and the member's check (CN-14, and the signer's refusal of an HTLC-timeout whose nSequence is not D, CLAIM-SAFETY 6.6) take D from the term, not from a program setting (D-claim1-2 retired); a per-network floor (on signet 36, CLAIM-SAFETY 9.5, or ruling 1's 144, settled in the item's spec pass, D-fixaf-3; at least 144 on real factories, the main network's value set by ruling 2 at M14) and a cap (such as 1,008); each with a member refusal test (a term below the floor or above the cap refused at join and at signing, the reason shown) and new vectors.
 - [ ] **Payout posting by towers, ON by default** (ruling 36, decided): the member's pre-signed payouts go to its towers, which post them at E; a regtest with the member away at E paid to the satoshi through a tower; EXP-12's trigger set specified and tested.
-- [ ] **The join rule, first part** (ruling 37, decided): the wallet refuses to join a factory whose host does not cover exits up to the minimum R, with a refusal test that shows the reason on the join screen.
+- [ ] **The join rule, first part** (ruling 37, decided): the wallet refuses to join a factory whose host does not cover exits up to the minimum R, with a refusal test that shows the reason on the join screen. Built (`spec/terms.md` 9 "The join rule"; HH-32); left: the owner's yes to signet's value (D-joinr-1 [CRITICAL]).
 - [ ] The host's design-2 recovery with a regtest that accounts for every satoshi (roadmap G4). This is also where `spec/exit.md` open point 40's INTERIM host engine is deleted or re-decided, since its trigger, "the re-import of #508", is withdrawn (section 27, A2).
 - [ ] **The opt-in host reserve** (`docs/SLICES.md` "The spare"; `spec/terms.md` 4.2a, 9 and tests 33 to 39; `spec/messages.md` 6.3; `spec/exit.md` 5.10). It needs the member's `require_host_reserve` setting (off by default); `host_reserve` declared in `join` record 10 and refused by the host above ⌊`channel_sat` / 2⌋ before any seat exists (reason 20); and the join screen's C_leaf, C_factory, C_leave and receiving room, with and without the reserve. The channel engine's L2a check and `accept_channel` record 34 are merged. The program reports `host_reserve_sat` 0 because "the opt-in is not built" (`program/api_lobby.c`). Its size under the solo tree is ruling 122 (D-solospec-6) (D-slicehomes-3).
 - [ ] **MT-72 removed: the host program's wiring of H-4** (`docs/SLICE-3-PLAN.md` 7.1's four rules and its done-when: a request answered with S3-T1's amounts and txids; a request naming another member's channel refused with nothing saved; kills after the receipt and after the save resumed as K-H1 and K-H2). It must be done **before M5 lifts `UNPROTECTED_MAX` in test builds**, as MT-72's row says ("before any member balance above `UNPROTECTED_MAX`"). It is placed here tentatively, at the safer option, and taken out of M7b's S3-4 ([OPTIONS][CRITICAL] D-slicehomes-12, ruling 112). The member's request, save and resend are S3-3, which stays in M7b, so here the regtest driver plays the member: it sends `close_request`, and resends it at the reconnection for K-H1. M7b runs K-H1's resend assertion again with the member program (rev386 M-1, [OPTIONS] D-slicehomes-22).
@@ -469,15 +469,15 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | Item | PR | Lane | Size |
 |---|---|---|---|
 | B9b's rest | #349 merged TH-3, TH-4; rest not started | SAFE | 6 to 12 (E) |
-| B9c (B0-8) | not started | SAFE | 4 to 8 (E) |
+| B9c (B0-8) | built, in review (2026-12-28) | SAFE | 4 to 8 (E) |
 | B9d | not started | SAFE | 3 to 6 (E) |
-| G43 in the wallet | not started (oracle #221 merged) | SAFE | 2 to 4 (E) |
+| G43 in the wallet | built for today's terms (rule 180); the solo tree's round waits for solo-6, the end date's own term for B9c | SAFE | 2 to 4 (E) |
 | solo-4 part 2 | not started (#350 merged part 1) | SAFE | 8.5 to 17.5 (T: assumed 5,000 to 7,000 lines, part 1's size (#350 added 5,024) to 1.4 times it) |
 | R: #363 adopted, term 32 wired | #363 (draft) | SAFE | 1 to 2 (E) |
 | The claim delay D as a signed channel term with a per-network floor (after B9c and M2's claim-gates; D-fixaf-2 [OPTIONS]) | not started | SAFE | 2 to 4 (E; judged against R's term 32 and the join rule's minimum-R check, plus the signer's refusal and CE-1's input) |
 | Payout posting by towers, ON by default (EXP-12, the member-away regtest) | not started | SAFE | 3 to 6 (E) |
-| The join rule's minimum-R check | not started | SAFE | 1 to 2 (E) |
-| Host's design-2 recovery | not started | SAFE | 3 to 6 (E) |
+| The join rule's minimum-R check | built (HH-32), signet's value to confirm (D-joinr-1) | SAFE | 1 to 2 (E) |
+| Host's design-2 recovery (`docs/design-2026-12/HOST-RECOVERY.md`: six parts) | part 1, the engine, #443 (draft); part 3, the sweeps, waits for signer purpose 0x0615 (D-hostrec-1) | SAFE | 3 to 6 (E) |
 | Spec markers and labels | not started | SAFE | 1 to 2 (E) |
 | The opt-in host reserve: the setting, `join` record 10, the host's refusal, the join screen | not started (L2a and record 34 merged) | SAFE | 2 to 4 (E) |
 | H-4's wiring in the host program (MT-72; `SLICE-3-PLAN.md` 7.1), after solo-4 part 2 settles `exit_force.c`'s placement | not started (S3-2, #266, merged) | SAFE | 1 to 2 (E; `SLICE-3-PLAN.md` 7 gives "+ 1") |

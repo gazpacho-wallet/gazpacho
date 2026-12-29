@@ -264,6 +264,7 @@ static const char *const ERRORS[][2] = {
         {"chain_in_doubt", "The chain view is in doubt."},
         {"wallet_restoring", "The wallet is waiting for current data after a restore."},
         {"conditions_not_met", "This lobby does not fit your conditions."},
+        {"host_rate_too_low", "This lobby's host pre-pays less for exits than this app requires."},
         {"fits_only_now", "This lobby fits your conditions only at its current values."},
 };
 

@@ -46,6 +46,13 @@ FetchContent_Declare(secp256k1-zkp
 )
 FetchContent_MakeAvailable(secp256k1-zkp)
 
+# The folder of pinned tarballs ports/storage/crypto reads (GZ_DEPS_DIR), from the
+# environment when the option is not given: CI sets it once per job, so the trees a
+# mutation tool configures use it too. Every tarball is checked against its SHA-256.
+if(NOT GZ_DEPS_DIR AND NOT "$ENV{GZ_DEPS_DIR}" STREQUAL "")
+  set(GZ_DEPS_DIR "$ENV{GZ_DEPS_DIR}" CACHE PATH "Optional folder holding the pinned dependency tarballs" FORCE)
+endif()
+
 find_package(OpenSSL REQUIRED)   # libcrypto only is used
 
 # --- imported SuperScalar files (unchanged) + shims ---------------------------
@@ -195,9 +202,15 @@ target_include_directories(test_node_lobby PRIVATE ${secp256k1-zkp_SOURCE_DIR}/i
 # The program's view (program/view.c) beside the node: what node 1's own notices make of GET /status's attention
 # list, through the program's real path (re-reviews of #137, round 5).
 target_sources(test_node_lobby PRIVATE program/view.c)
+# HH-27: a member is asked for a second tree on a funding output that ended funded, not live (safety-rule.md C7).
+add_test(NAME hostile_reuse_outpoint COMMAND test_node_lobby reuse_outpoint)
+set_tests_properties(hostile_reuse_outpoint PROPERTIES LABELS hostile)
 target_link_libraries(test_node_lobby PRIVATE gazpacho_api)   # gz_attention_tier: the list's order by tier (round 6)
 target_include_directories(test_node_lobby PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+# HH-32 (terms.md 9 "The join rule") on whole nodes: refused at the join, and again on the rate asked to sign.
+add_test(NAME hostile_hh32_join_rate COMMAND test_node_lobby join-rate)
+set_tests_properties(hostile_hh32_join_rate PROPERTIES LABELS "hostile")
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
@@ -213,6 +226,9 @@ gz_add_test(node_leave tests/node/test_node_leave.c gazpacho_node_test)
 target_include_directories(test_node_leave PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 add_test(NAME hostile_leave COMMAND test_node_leave hostile)
 set_tests_properties(hostile_leave PROPERTIES LABELS hostile)
+# HH-29 (SL2-B9 B9c): a channel's terms against its factory's, alone (node_lobby runs it with everything else)
+add_test(NAME hostile_channel_terms COMMAND test_node_lobby terms)
+set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -604,7 +620,8 @@ set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/sha256.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/terms.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/crosscheck.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)
@@ -624,6 +641,9 @@ function(gz_lobby_test name source)
 endfunction()
 gz_lobby_test(test_lobby_vectors tests/lobby/test_lobby_vectors.c)
 gz_lobby_test(test_lobby         tests/lobby/test_lobby.c)
+# HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): a host that pre-pays less than the minimum R.
+add_test(NAME hostile_hh32_join_offer COMMAND test_lobby join-rate)
+set_tests_properties(hostile_hh32_join_offer PROPERTIES LABELS "hostile")
 gz_lobby_test(test_lobby_sim     tests/lobby/test_lobby_sim.c)
 gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
@@ -726,6 +746,9 @@ if(Python3_FOUND)
   # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
   # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
   add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
+  # The deep checks' summary fails when any job that was due failed, was cancelled, timed out or did not start, and names
+  # it; a suite not due that night is listed as such: on recorded runs (2026-12-27: 16 red signing shards), nothing built
+  add_test(NAME deep_checks_summary COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_summary.py)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
@@ -759,7 +782,8 @@ if(Python3_FOUND)
   add_test(NAME signing_sections COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signing_sections.py)
   # Every mutation tool's build inputs on this configured build (tools/check-mutant-lists.py --build): each
   # mutant's C file is compiled into a target its tool builds and runs, or into its scratch build; what a tool
-  # links from a build is built by its deep-checks.py preparation; the exit configuration's targets exist
+  # links from a build is built by its deep-checks.py preparation, and every program it runs is one it builds; the
+  # exit configuration's targets exist
   add_test(NAME mutant_inputs COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-mutant-lists.py
            ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
   # That check's own tests, on throwaway trees and builds; nothing built
@@ -772,6 +796,10 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # CI's shared third-party sources (.github/actions/ci-sources): a wrong commit, a missing object, a changed
+  # file or tarball are refused, a missing copy is fetched, a download that fails twice works on the third try,
+  # and every job that configures the project takes its sources that way; stand-in repositories, nothing built
+  add_test(NAME ci_sources COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_sources.py)
   # CI's review check for changes to CI and the hostile suite's guards (tools/check-ci-change-label.py; review B of
   # #358, M-R6, M-R8): a fake changed-files list with and without an approved head, the commit status
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),
@@ -784,7 +812,7 @@ if(Python3_FOUND)
   add_test(NAME ci_cancel_alarm COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_cancel_alarm.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
   # listed mutant in exactly one shard, the shard count written once (the matrix of signer-mutants-shard), the
-  # committed weights' worst shard within 70% of the job's 45 minutes, --plan, the manifests check, the tool run on
+  # committed weights' worst shard within 60% of the job's 45 minutes and measured for the list, --plan, the manifests check, the tool run on
   # the check-tags.py mutants (no build)
   add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
@@ -958,10 +986,12 @@ target_include_directories(test_signing_wb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/c
                            ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
 target_link_libraries(test_signing_wb PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_signing_wb PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
-# Two entries, so that neither nears its time limit (under valgrind the whole program was projected at about 1,470 s):
-# the checks of the surviving mutants (tests/signing/wb_survivors*.h), and the rest.
+# Three entries, so that none nears its time limit (under valgrind the whole program was projected at about 1,470 s):
+# the checks of the surviving mutants (tests/signing/wb_survivors*.h), those of the safety lines (wb_safety.h), and
+# the rest.
 add_test(NAME signing_wb COMMAND test_signing_wb main)
 add_test(NAME signing_wb_survivors COMMAND test_signing_wb survivors)
+add_test(NAME signing_wb_safety COMMAND test_signing_wb safety)
 
 # The cooperative close's round (purpose 4, spec/close.md 6.3 to 6.6) through the engine, white-box as
 # above, with the close library's member checks (core/close) as the builder and the at-signing hook.

@@ -57,7 +57,10 @@ class World:
     def __init__(self, tst, work, logs, procs):
         self.tst, self.work, self.logs, self.procs = tst, work, logs, procs
         self.folder = os.path.join(work, "member")
-        self.pw = ["--test-passphrase-file", passphrase_file()]
+        # The storage library's test floor, as gzp_harness adds when a test names no passphrase file: at the
+        # wallet's own 256 MiB x 3 a Debug build with sanitizers needs about 38 s for one unlock, and the program
+        # stops a derivation at 42 s (sc_kdf.c), so on a shared machine the wallet did not open and no case ran.
+        self.pw = ["--test-passphrase-file", passphrase_file(), "--test-kdf-floor"]
         self.n_sync = 0
 
     def member(self, name, path):

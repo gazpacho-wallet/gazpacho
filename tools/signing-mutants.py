@@ -52,7 +52,7 @@ RULES = {
     "VERIFY_PARTIAL": ("!secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &pk, &r->cache[i], &r->session[i])) {", "0) {"),
     "VERIFY_FINAL": ("if (!n || !gz_sign_tx_verify(e->cfg.ctx, e->work_tx, n, it->spent_amount, it->spent_script)) return 0;", "if (!n) return 0;"),
     "C10_UNRESOLVED": ("return GZ_SIGN_WHY_BUSY;", "{}"),
-    "C7_OTHER_TREE": ("!same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) return GZ_SIGN_WHY_OTHER_TREE;", "0) return GZ_SIGN_WHY_OTHER_TREE;"),
+    "C7_OTHER_TREE": ("if (!same(e->exposures[i].tree_digest, r->def.tree_digest, 32)) return 1;", ""),
     "EXPOSURE_FIRST": ("save_exposure(e, r, t, em);", "if (0) save_exposure(e, r, t, em);"),
     "MAY_ACK": ("if (!may) {", "if (0) {"),
     # review B of PR 52, L4: no tip is not yet, never a no
@@ -127,8 +127,18 @@ RULES = {
     "REPLAY_UNHELD_UNFINISHED": ("x->state = GZ_SIGN_ROUND_UNFINISHED;", "x->state = GZ_SIGN_ROUND_FREE;"),
     "EVICTED_ABANDONED": ("x->state = GZ_SIGN_ROUND_ABANDONED;", "x->state = GZ_SIGN_ROUND_COMPLETE;"),
     "DEAD_LEAVES_C7": ("if (state == GZ_SIGN_ROUND_DEAD) drop_exposure(e, round_id);", ""),
-    # the hostile suite's fund_late: funded, not live leaves C7 as Dead does (safety-rule.md section 2)
-    "NOT_LIVE_LEAVES_C7": ("if (state == GZ_SIGN_ROUND_NOT_LIVE) drop_exposure(e, round_id);", ""),
+    # HH-27 (safety-rule.md C7): Dead alone leaves C7; a creation funded, not live keeps its record, live and at a
+    # start (held, or left memory), and its outpoint is refused at the proposal, whatever the tree
+    "DEAD_LEAVES_C7_ALONE": ("state == GZ_SIGN_ROUND_DEAD", "(state == GZ_SIGN_ROUND_DEAD || state == GZ_SIGN_ROUND_NOT_LIVE)"),
+    "REPLAY_NOT_LIVE_KEPT": ("x->state = GZ_SIGN_ROUND_NOT_LIVE;", "drop_exposure(e, g[0].v);"),
+    "REPLAY_NOT_LIVE_HELD": ("r->state = GZ_SIGN_ROUND_NOT_LIVE;", "r->state = GZ_SIGN_ROUND_NOT_LIVE; drop_exposure(e, r->id);"),
+    "C7_NOT_LIVE_CLOSED": ("entry_state(e, i) == GZ_SIGN_ROUND_NOT_LIVE) return GZ_SIGN_OUTPUT_CLOSED;", "(entry_state(e, i), 0)) return GZ_SIGN_OUTPUT_CLOSED;"),
+    # review of #434: records lost never read as open, and C7 (and records lost) asked again before the ack
+    "C7_LOST_UNKNOWN": ("if (e->exposures_lost) return GZ_SIGN_OUTPUT_UNKNOWN;", ""),
+    "C7_AT_ACK": ("if (closed_outpoint(e, r)) { member_refuse_ack(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return; }", ""),
+    "C7_LOST_AT_ACK": ("if (e->exposures_lost) { member_refuse_ack(e, r, GZ_SIGN_WHY_CAPACITY, em); return; }", ""),
+    "C7_AT_PROPOSAL": ("if (closed_outpoint(e, r)) return GZ_SIGN_WHY_OTHER_TREE;", ""),
+    "H11_NOT_LIVE_PASSED": ("st == GZ_SIGN_ROUND_ACTIVE;", "st == GZ_SIGN_ROUND_ACTIVE || st == GZ_SIGN_ROUND_NOT_LIVE;"),
     "FAILED_START_WIPES": ("return fail_engine(e, em.st); }", "return em.st; }"),
     "REPLAY_REVIVES": ("if (!e->cfg.host && r->state == GZ_SIGN_ROUND_UNFINISHED) r->state = GZ_SIGN_ROUND_ACTIVE;", ""),
     # P4.3 (notes/p4-3-signing-changes.md): keys through the hook, outcomes, the check and its attempts,

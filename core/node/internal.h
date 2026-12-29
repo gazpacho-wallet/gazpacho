@@ -36,6 +36,7 @@
 #include "gazpacho/close.h"
 #include "gazpacho/close_member.h"
 #include "leave.h"
+#include "chanterms.h"
 
 #ifdef GZ_TEST_KINDS
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
@@ -349,6 +350,14 @@ typedef struct {
     int started;                    /* the member: its opening sent (on the host's open) */
     int full;                       /* the penalty file has no room for another revocation: fail closed */
     int have_link;
+    /* A member whose engine knows no tip sends no channel_reestablish (channel.md 12.1): the connection is up, and
+     * the host's own channel_reestablish, the only message it may send first, is kept here until the tip comes. */
+    int reest_wait;
+    struct {
+        int have;
+        uint64_t id, amount;
+        uint8_t secret[32], vnonce[66];
+    } reest_msg;
     uint8_t role;                   /* gz_ch_side_t */
     uint8_t channel_id[32];         /* the leaf transaction's txid (CN-1) */
     uint8_t scope[32];
@@ -459,6 +468,9 @@ typedef struct {
         uint32_t count;             /* its rungs */
         uint8_t top[32];            /* the top rung's txid */
     } lad[GZ_CHE_MAX_EACH_WAY];
+    /* B9c (chanterms.h; d2-open.md 8): the channel's terms and dates from its factory, saved beside channel_open in
+     * channel_terms; n == 0: none (a factory's channel saved before the record), and the channel is not set up */
+    gz_ct_t ct;
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -497,8 +509,16 @@ typedef struct {
 #define CHP_LV_SAVES 1u
 #define CHP_LV_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
 #define CHP_LV_STEP_BYTES (CHP_LV_SAVES * CHP_REC_MAX + GZ_NODE_MAX_CHANNELS * 2048u)
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + CHP_LV_STEP_ACTIONS)
-#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + CHP_LV_STEP_BYTES)
+/* The first tip after a start (reest_go): each waiting channel's channel_reestablish, then the host's, kept, taken:
+ * one save of the channel and of the payment record, what is sent again (its onions with its own payments only),
+ * four lines. */
+#define CHP_REEST_STEP_ACTIONS (GZ_NODE_MAX_CHANNELS * (GZ_CHE_MAX_ACT + 8u))
+#define CHP_REEST_STEP_BYTES (GZ_NODE_MAX_CHANNELS * (CHP_REC_MAX + CHP_PAY_REC_MAX + \
+                                                      GZ_CHE_MAX_ACT * 1024u + GZ_CHE_MAX_EACH_WAY * GZ_PAY_ONION_LEN + 4096u))
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
+                               CHP_LV_STEP_ACTIONS + CHP_REEST_STEP_ACTIONS)
+#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + \
+                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES)
 
 /* B9-4 (docs/notes/d2-open.md 4.1; journal.md 9.2): a channel_index
  * reservation, loaded from the journal or put into a batch this run. The
@@ -1243,6 +1263,8 @@ struct gz_node {
     uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
     int fd_void_scan;               /* after a start: VOID factories' exit engines still to be checked (fd_void_rescan) */
     int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
+    size_t fd_twice_next;           /* a start: the next exposure entry fd_live_twice looks at; the last, all looked at */
+    int fd_lost_said;               /* a start: the line of records lost is said */
     size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
     uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
     size_t fd_att_n;
@@ -1744,6 +1766,21 @@ void gz_fd_note_watch_dropped(gz_node_t *c, const uint8_t scope[32], const gz_re
 /* At the end of every start: the watch_dropped notice of every lobby dropped, raised again (view.c). */
 gz_status_t gz_fd_dropped_view(gz_node_t *c, gz_action_list_t *out);
 int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth);
+/* chanterms.c (SL2-B9 B9c), from the round the node holds. The round of reservation x, in any state not ended (as
+ * the tree hold at a start takes it), or NULL. */
+const gz_sign_round_t *gz_ct_round(const gz_node_t *c, const chp_idx_t *x);
+typedef struct {
+    const uint8_t *leaf, *kick;     /* the member's leaf transaction and the one it spends, in the node's scratch */
+    size_t leaf_len, kick_len;
+    gz_outpoint_t funding;
+} gz_ct_leaf_t;
+/* The terms of x's channel into *out, whose constants the caller set: GZ_CT_OK; GZ_CT_NOT_HELD when the node does
+ * not hold the round or its lobby (nothing to compare with); GZ_CT_WRONG when it does and they give this channel no
+ * terms. *why names the reason of the last two. */
+enum { GZ_CT_OK = 0, GZ_CT_NOT_HELD, GZ_CT_WRONG };
+int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_t *lf, const char **why);
+/* d2-open.md 8: at a design-2 round's ack, 1 only if the member's reservation of the round holds this depth. */
+int gz_ct_ack_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t depth);
 const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
 /* The member's round whose funding is this outpoint, in this scope (a funding report's round). */
 const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);

@@ -1114,6 +1114,125 @@ static void test_rmsg_edge_survivors(void)
     }
 }
 
+/* The edges of the codecs and of the transaction reader that no test noticed when they moved: what a member
+ * holds after a message is exactly what the message says, at its bounds, and nothing after a refused one. */
+static void test_safety_edges(void)
+{
+    static prop_t x;
+    static gz_rmsg_propose_t m;
+    static uint8_t in[1 << 17], out[1 << 17];
+    uint8_t id[32], sig[64], scope_buf[GZ_RMSG_HEADER];
+    const uint8_t *scope, *rec;
+    size_t rlen = 9, n, total = 0, hdr = 0;
+    uint16_t kind;
+    gz_rmsg_wr_t w;
+    gz_sign_msg_t v;
+    fill(id, 32, 1); fill(sig, 64, 2);
+
+    /* the inputs of a funding transaction with more of them than the caller has room for: the room is filled,
+     * nothing past it is written (the member keeps GZ_SIGN_FUND_INPUTS_KEPT of what a host chose) */
+    {
+        uint64_t amt = 1000;
+        size_t len = 34;
+        uint8_t ins[GZ_SIGN_FUND_INPUTS_KEPT + 1][36];
+        memset(ins, 0x5a, sizeof ins);
+        n = tx_legacy(in, GZ_SIGN_FUND_INPUTS_KEPT + 2, 0, 1, &amt, &len);
+        CHECK(gz_sign_tx_inputs(in, n, ins, GZ_SIGN_FUND_INPUTS_KEPT) == GZ_SIGN_FUND_INPUTS_KEPT);
+        CHECK(memcmp(ins[GZ_SIGN_FUND_INPUTS_KEPT - 1], in + 5 + 41 * (GZ_SIGN_FUND_INPUTS_KEPT - 1), 36) == 0);
+        int kept = 1;
+        for (size_t i = 0; i < 36; i++) kept &= ins[GZ_SIGN_FUND_INPUTS_KEPT][i] == 0x5a;
+        CHECK(kept);   /* Kills core/signing/sign_tx.c:231 (?<![<>=!-])<(?![<=])-><= */
+        /* a transaction with no output is none */
+        n = tx_legacy(in, 1, 0, 0, &amt, &len);
+        CHECK(gz_sign_tx_inputs(in, n, ins, 4) == -1);   /* Kills core/signing/sign_tx.c:238 \|\|->&& */
+    }
+
+    /* an envelope of its header alone has no records; it is not too short */
+    CHECK(gz_rmsg_header(scope_buf, sizeof scope_buf, GZ_SIGN_MSG_STATUS, id) == GZ_RMSG_HEADER);
+    CHECK(gz_rmsg_open(scope_buf, GZ_RMSG_HEADER, &kind, &scope, &rec, &rlen) == GZ_RMSG_OK && rlen == 0);   /* Kills core/signing/round_msg.c:20 (?<![<>=!-])<(?![<=])-><= */
+
+    /* a length cut off inside its own bytes is named so; a length of 65,535 takes three bytes */
+    {
+        const uint8_t cut[2] = {2, 0xfd};
+        gz_rmsg_small_t s;
+        CHECK(gz_rmsg_status_decode(cut, sizeof cut, &s) == GZ_RMSG_E_BIGSIZE);   /* Kills core/signing/round_msg.c:58 return 0;->return 1; */
+        gz_rmsg_wr_init(&w, out, sizeof out);
+        gz_rmsg_put(&w, 2, in, 0xffff);
+        CHECK(gz_rmsg_wr_ok(&w) && w.n == 1 + 3 + 0xffff && out[1] == 0xfd && out[2] == 0xff && out[3] == 0xff);   /* Kills core/signing/round_msg.c:71 <=->< */
+    }
+
+    /* a proposal of the smallest funding transaction the format has, and one of its 1,001 participants, are
+     * encoded; one byte less, and one participant more, are not */
+    prop_make(&x, 3);
+    x.p.funding_tx_len = 60;
+    CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) != 0);   /* Kills core/signing/round_msg.c:296 (?<![<>=!-])<(?![<=])-><= */
+    x.p.funding_tx_len = 59;
+    CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) == 0);
+    {
+        static gz_tree_participant_t many[1002];
+        prop_make(&x, 3);
+        for (size_t i = 0; i < 1002; i++) many[i] = x.parts[i % 3];
+        x.p.participants = many; x.p.n_participants = 1001;
+        CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) > 1001 * 130);   /* Kills core/signing/round_msg.c:302 (?<![<>=-])>(?![>=])->>= */
+        x.p.n_participants = 1002;
+        CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) == 0);
+    }
+
+    /* a close that carries any one of a creation's own records says so (the member refuses such a close):
+     * a distribution alone, put before the host's random value */
+    {
+        static uint8_t amounts[16], script[34], dist[2 + 13];
+        fill(amounts, sizeof amounts, 21); fill(script, 34, 22);
+        prop_make(&x, 3);
+        x.p.purpose = GZ_RMSG_PURPOSE_CLOSE; x.p.funding_tx = NULL; x.p.funding_tx_len = 0;
+        x.in.close_amounts = amounts; x.in.n_close_amounts = 2; x.in.close_host_script = script; x.in.close_feerate = 1000;
+        n = prop_encode(&x, out, sizeof out);
+        CHECK(n && gz_rmsg_propose_decode(out, n, &m) == GZ_RMSG_OK && !m.creation_records);   /* the control */
+        long at = n ? find_rec(out, n, 46, &total, &hdr) : -1;
+        CHECK(at > 0);
+        if (at > 0) {
+            memset(dist, 0, sizeof dist);
+            dist[0] = 44; dist[1] = 13; dist[2 + 4] = 1;                /* its lock time, one output of an empty script */
+            memmove(out + at + sizeof dist, out + at, n - (size_t)at);
+            memcpy(out + at, dist, sizeof dist);
+            CHECK(gz_rmsg_propose_decode(out, n + sizeof dist, &m) == GZ_RMSG_OK && m.creation_records == 1);   /* Kills core/signing/round_msg.c:212 \|\|->&& */
+        }
+    }
+
+    /* the view of a message lists its entries and nothing after them */
+    {
+        const uint8_t tier = 0, bad[3] = {2, 1, 0};
+        static const uint8_t zero[sizeof(gz_sign_msg_t)];
+        n = gz_rmsg_header(out, sizeof out, GZ_SIGN_MSG_NONCES, id);
+        gz_rmsg_wr_init(&w, out + n, sizeof out - n);
+        gz_rmsg_put(&w, 2, id, 32); gz_rmsg_put(&w, 4, &tier, 1); gz_rmsg_put(&w, 6, in, 2 * 134);
+        CHECK(gz_sign_decode(out, n + w.n, &v) && v.n == 2 && v.entry[1] == v.entry[0] + 134 && v.entry[2] == NULL);   /* Kills core/signing/sign_tx.c:301 (?<![<>=!-])<(?![<=])-><= */
+        n = gz_rmsg_header(out, sizeof out, GZ_SIGN_MSG_RESULT, id);
+        gz_rmsg_wr_init(&w, out + n, sizeof out - n);
+        gz_rmsg_put(&w, 2, id, 32); gz_rmsg_put(&w, 4, &tier, 1); gz_rmsg_put(&w, 6, in, 2 * 68); gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
+        CHECK(gz_sign_decode(out, n + w.n, &v) && v.n == 2 && v.entry[1] == v.entry[0] + 68 && v.entry[2] == NULL);   /* Kills core/signing/sign_tx.c:314 (?<![<>=!-])<(?![<=])-><= */
+        /* a refused message leaves an empty view, whatever was there, in every decoder */
+        CHECK(!gz_sign_decode(out, n + w.n - 1, &v) && memcmp(&v, zero, sizeof v) == 0);   /* Kills core/signing/sign_tx.c:334 delete */
+#define REFUSED_IS_EMPTY(type, decode)                                                                              \
+        do {                                                                                                        \
+            static type t;                                                                                          \
+            static const type none;                                                                                 \
+            memset(&t, 0xEE, sizeof t);                                                                             \
+            CHECK(decode(bad, sizeof bad, &t) != GZ_RMSG_OK && memcmp(&t, &none, sizeof t) == 0);                   \
+        } while (0)
+        /* Kills core/signing/round_msg.c:380 delete ; :404 delete ; :456 delete */
+        REFUSED_IS_EMPTY(gz_rmsg_nonces_t, gz_rmsg_nonces_decode);
+        REFUSED_IS_EMPTY(gz_rmsg_all_nonces_t, gz_rmsg_all_nonces_decode);
+        REFUSED_IS_EMPTY(gz_rmsg_list68_t, gz_rmsg_partial_sigs_decode);
+        REFUSED_IS_EMPTY(gz_rmsg_small_t, gz_rmsg_complete_decode);
+        REFUSED_IS_EMPTY(gz_rmsg_small_t, gz_rmsg_ack_decode);
+        REFUSED_IS_EMPTY(gz_rmsg_small_t, gz_rmsg_status_decode);
+        REFUSED_IS_EMPTY(gz_rmsg_small_t, gz_rmsg_funded_decode);
+        REFUSED_IS_EMPTY(gz_rmsg_abort_t, gz_rmsg_abort_decode);
+#undef REFUSED_IS_EMPTY
+    }
+}
+
 /* Write a valid round_propose (4 participants), selector byte first, as a
  * seed for the fuzz target: usage test_round_msg --seed FILE. */
 static int write_seed(const char *path)
@@ -1139,5 +1258,6 @@ int main(int argc, char **argv)
     test_codec_survivors();
     test_rmsg_edge_survivors();
     test_signed_tx_survivors();
+    test_safety_edges();
     return check_done();
 }

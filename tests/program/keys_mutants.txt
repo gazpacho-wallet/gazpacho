@@ -156,7 +156,7 @@ grant-frozen	program/keys.c	if (!k || k->join_armed != 1 || k->frozen) return 0;
 grant-not-once	program/keys.c	            k->slots[i].join_ready = 0; /* once */\n	
 grant-any-index	program/keys.c	k->slots[i].join_ready && k->slots[i].index + 1 == index	k->slots[i].join_ready
 grant-used-frozen	program/keys.c	epoch == k->epoch && !k->frozen) {	epoch == k->epoch) {
-grant-drop-kept	program/keys.c	        if (k->slots[i].join_ready && !memcmp(k->slots[i].scope, scope, 32)) k->slots[i].join_ready = 0;\n	
+grant-drop-kept	program/keys.c	        if (k->slots[i].join_ready && !memcmp(k->slots[i].scope, scope, 32)) k->slots[i].join_ready = 0;\n	        (void)0;\n
 grant-forget-all-kept	program/keys.c	    for (i = 0; i < GZP_KEYS_MAX_SLOTS; i++) k->slots[i].join_ready = 0;\n	
 grant-follows-pair	program/keys.c	    if (k->slots[i].epoch != epoch || k->slots[i].index != index) k->slots[i].join_ready = 0;\n	
 exec-grant-missing	program/executor.c	if (gate == 2 && ok && gzp_keys_grant_join(ex->keys))	if (0)

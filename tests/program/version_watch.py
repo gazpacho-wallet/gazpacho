@@ -473,6 +473,8 @@ def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, mi
           % (tag, reason, st.groups() if st else None))
     check(b.wait_for(r"lwatch-watch-outpoint txid=%s vout=0" % C.internal(funding), start=(at or 0) + 1,
                      timeout=10) is not None, "%s: it watches the channel output" % tag)
+    check(b.wait_for(r"chain-watch-channel txid=%s vout=0" % C.internal(funding), start=(at or 0) + 1,
+                     timeout=10) is not None, "%s: as a channel's, for the chain guards" % tag)  # Kills cg-locked-flag.
     end = time.time() + 30
     while time.time() < end and not any(funding in p for p in stub.paths):
         time.sleep(0.2)

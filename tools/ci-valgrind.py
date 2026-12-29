@@ -70,14 +70,14 @@ ALWAYS_EXCLUDED = r"^storage_vector_e2r$"
 
 ARGS = [
     "sim_seeds=200 400 1 0", "journal_fuzz=3000 7",
-    "journal_fuzz_model=200 1", "journal_fuzz_open=3000 1",
+    "tree_crosscheck=short", "journal_fuzz_model=200 1", "journal_fuzz_open=3000 1",
     "lobby_sim_profile_0=3 0", "lobby_sim_profile_1=3 1",
     "lobby_sim_profile_2=3 2", "lobby_sim_profile_3=3 3",
     "lobby_fuzz=3000 2", "lobby_fuzz_seq=300 2",
     "api_http_fuzz=3000", "api_json_fuzz=20000",
     "node_fuzz=300", "node_hostile=6 400", "sim_profile_6=25 300 1 6",
     "node_lobby=1500 1", "lobby_hostile=3000 2",
-    "chain_fuzz_parse=20000", "chain_fuzz_watch=1500",
+    "chain_fuzz_parse=20000", "chain_fuzz_watch=1500", "chain_guard=threads",
     "journal_fuzz_sealed=300", "storage_fuzz_sc_counter=2000",
     "signing_blocks=blocks tiny", "signing_decoders=decoders tiny",
     "signing_golden=golden tiny", "signing_model_1=model-1 tiny", "signing_model_2=model-2 tiny",
@@ -97,6 +97,10 @@ ARGS = [
 ] + [
     "fuzz_tree_agree=40",
     "test_payment_slots_1000=long 200",
+    # the member's balance in the signer (signer-process.md P-5): a kill at every tenth action, four histories at the cap,
+    # and in the whole test what hostile_signer_balance and the kills do not run
+    "signer_balance_kill_host=kill host 10", "signer_balance_kill_member=kill member 10",
+    "signer_balance_race=race 0 4", "test_signer_balance=rest",
 ]
 
 

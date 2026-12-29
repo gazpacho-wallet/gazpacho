@@ -93,6 +93,7 @@ typedef enum {
     GZ_RULE_TREE_ZB_BALANCE = 177,
     GZ_RULE_TREE_C8_TREE_FORM = 178,
     GZ_RULE_TREE_C8_SOLO_AMOUNT = 179,
+    GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK = 180,
     GZ_RULE_TREE_CHECKS = 199,
     GZ_RULE_SIGNING_BUILD = 701,
     GZ_RULE_SIGNING_INVALID_ROUND = 702,
@@ -170,7 +171,7 @@ typedef enum {
     GZ_RULE_TEST_STATE = 60007,
 } gz_rule_t;
 
-#define GZ_RULE_COUNT 155u
+#define GZ_RULE_COUNT 156u
 
 #define GZ_RULES_NODE_FIRST 1u
 #define GZ_RULES_NODE_LAST 99u
@@ -286,6 +287,7 @@ static inline int gz_rule_known(uint16_t rule)
     case 177:
     case 178:
     case 179:
+    case 180:
     case 199:
     case 701:
     case 702:
@@ -446,6 +448,7 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_TREE_C2_CAPACITY:
     case GZ_RULE_TREE_C2_SPARE_PAYOUT:
     case GZ_RULE_TREE_ZB_BALANCE:
+    case GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
     case GZ_RULE_SIGNING_SIGNER:
@@ -591,6 +594,7 @@ static inline uint16_t gz_rule_area(uint16_t rule)
     case GZ_RULE_TREE_ZB_BALANCE:
     case GZ_RULE_TREE_C8_TREE_FORM:
     case GZ_RULE_TREE_C8_SOLO_AMOUNT:
+    case GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK:
     case GZ_RULE_TREE_CHECKS:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
@@ -772,6 +776,7 @@ static inline uint8_t gz_rule_verdicts(uint16_t rule)
     case GZ_RULE_TREE_ZB_BALANCE:
     case GZ_RULE_TREE_C8_TREE_FORM:
     case GZ_RULE_TREE_C8_SOLO_AMOUNT:
+    case GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
     case GZ_RULE_SIGNING_ID_MISMATCH:
@@ -929,6 +934,7 @@ static inline uint8_t gz_rule_scope_kind(uint16_t rule)
     case GZ_RULE_TREE_ZB_BALANCE:
     case GZ_RULE_TREE_C8_TREE_FORM:
     case GZ_RULE_TREE_C8_SOLO_AMOUNT:
+    case GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK:
     case GZ_RULE_TREE_CHECKS:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
@@ -1109,6 +1115,7 @@ static inline uint16_t gz_rule_gate(uint16_t rule)
     case GZ_RULE_TREE_C2_SPARE_PAYOUT:
     case GZ_RULE_TREE_ZB_BALANCE:
     case GZ_RULE_TREE_C8_TREE_FORM:
+    case GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK:
         return GZ_RULE_TREE_CHECKS;
     case GZ_RULE_SIGNING_RELEASE_NONCES:
     case GZ_RULE_SAFETY_GN_ROUND_ACCEPTED:
@@ -1171,7 +1178,7 @@ static inline uint32_t gz_rule_gate_registered(uint16_t rule, uint8_t profile)
         case GZ_RULE_PROFILE_TREE_CHECKS_INTERIM:
             return 59u;
         case GZ_RULE_PROFILE_TREE_CHECKS_D2:
-            return 73u;
+            return 74u;
         default:
             return 0;
         }
@@ -1336,6 +1343,7 @@ static inline int gz_rule_gate_has(uint16_t gate, uint8_t profile, uint16_t rule
             case GZ_RULE_TREE_C2_SPARE_PAYOUT:
             case GZ_RULE_TREE_ZB_BALANCE:
             case GZ_RULE_TREE_C8_TREE_FORM:
+            case GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK:
                 return 1;
             default:
                 return 0;
@@ -1471,7 +1479,8 @@ static inline int gz_rule_gate_has(uint16_t gate, uint8_t profile, uint16_t rule
     X(GZ_CHK_C2_SPARE_PAYOUT, GZ_RULE_TREE_C2_SPARE_PAYOUT) \
     X(GZ_CHK_ZB_BALANCE, GZ_RULE_TREE_ZB_BALANCE) \
     X(GZ_CHK_C8_TREE_FORM, GZ_RULE_TREE_C8_TREE_FORM) \
-    X(GZ_CHK_C8_SOLO_AMOUNT, GZ_RULE_TREE_C8_SOLO_AMOUNT)
+    X(GZ_CHK_C8_SOLO_AMOUNT, GZ_RULE_TREE_C8_SOLO_AMOUNT) \
+    X(GZ_CHK_C2_PAYOUT_CROSS_CHECK, GZ_RULE_TREE_C2_PAYOUT_CROSS_CHECK)
 #define GZ_RULES_MAP_WHY(X) \
     X(GZ_SIGN_WHY_BUILD, GZ_RULE_SIGNING_BUILD) \
     X(GZ_SIGN_WHY_INVALID_ROUND, GZ_RULE_SIGNING_INVALID_ROUND) \

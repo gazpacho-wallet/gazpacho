@@ -16,7 +16,12 @@
   7. the real tree, with nothing built, has no input problem;
   8. a target a tool builds only where valgrind's headers are (test_signer_ctime): required where the
      build's CMakeCache.txt says they are, not checked where it says not, a problem where it lacks the entry;
-     the tool or the CMakeLists.txt dropping that condition fails (HOST_TARGETS stale).
+     the tool or the CMakeLists.txt dropping that condition fails (HOST_TARGETS stale);
+  9. every program a target-rebuilding tool runs is a target it builds: the api tool's targets are read from the
+     build's tests labelled api, and its old hand-kept list is refused for test_api_positions alone;
+ 10. two tools added at once (the merge queue combines pull requests), in different shapes and known to the check
+     by their loader alone (run_load, which a pull request adding a tool teaches), pass together; a target left
+     out of one is refused, for that tool alone.
 Standard library only; nothing is built.
 """
 import importlib.util
@@ -189,6 +194,67 @@ def main():
         write(os.path.join(src, "signer", "CMakeLists.txt"), "add_executable(test_signer_ctime tests/x.c)\n")
         out = cml.tool_inputs(src, sdc, [], [])
         check([p[2] for p in out] == ["signer/CMakeLists.txt"], "the target defined unconditionally fails (%s)" % out)
+
+        # 9. the programs a tool runs, against the targets it builds
+        src, build = os.path.join(tmp, "src9"), os.path.join(tmp, "build9")
+        api = ["test_api_json", "test_api_positions", "gz-api-fake"]
+        fake_build(build, src, dict([(t, ("ports/api", ["ports/api/%s.c" % t], [])) for t in api],
+                                    test_other=("ports/api", ["ports/api/o.c"], [])))
+        here = os.path.join(build, "ports", "api")
+        write(os.path.join(here, "CTestTestfile.cmake"), "".join(
+            'add_test(%s %s)\nset_tests_properties(%s PROPERTIES  LABELS "%s" TIMEOUT "300")\n' % (
+                n, " ".join('"%s"' % w for w in cmd), n, label) for n, cmd, label in (
+                    ("api_json", [os.path.join(here, api[0])], "api"),
+                    ("[=[api_positions]=]", [os.path.join(here, api[1])], "slow;api"),
+                    ("api_e2e_fake", ["/usr/bin/python3", "-I", "e2e.py", os.path.join(here, api[2])], "api"),
+                    ("other", [os.path.join(here, "test_other")], "net"))))
+        write(os.path.join(src, "tests", "api", "mutants.txt"), "a-one\tports/api/test_api_json.c\tx\ty\n")
+        with open(os.path.join(ROOT, "tools", "mutate-api.py"), encoding="utf-8") as f:
+            text = f.read()
+        write(os.path.join(src, "tools", "mutant_lists.py"),
+              open(os.path.join(ROOT, "tools", "mutant_lists.py"), encoding="utf-8").read())
+        dc = DC({"api": dict(script="tools/mutate-api.py", list="tests/api/mutants.txt", sep="\t", prep=None)})
+        write(os.path.join(src, "tools", "mutate-api.py"), text)
+        mod = cml.load_module(os.path.join(src, "tools", "mutate-api.py"), "t_api9")
+        check(mod.targets(build) == sorted(api), "the api tool builds the programs of every test labelled api and no "
+              "other (%s)" % mod.targets(build))
+        lines = []
+        out = cml.tool_inputs(src, dc, [], lines, build)
+        check(out == [] and any("runs: 3 programs of the build, 3 of them built" in l for l in lines),
+              "the api tool's targets pass (%s)" % (out or lines))
+        write(os.path.join(src, "tools", "mutate-api.py"), text.replace(
+            "def targets(build):", 'TARGETS = ["test_api_json", "gz-api-fake"]\n\n\ndef unused(build):'))
+        out = cml.tool_inputs(src, dc, [], [], build)
+        check([p[1] for p in out] == ["test_api_positions"] and "does not build it" in out[0][3],
+              "a hand-kept api list without test_api_positions is refused for it alone (%s)" % out)
+
+        # 10. two tools added at once, one with checks(SRC, BUILD), one with TESTS
+        src, build = os.path.join(tmp, "src10"), os.path.join(tmp, "build10")
+        fake_build(build, src, {t: ("core/" + t[5], ["core/%s/%s.c" % (t[5], t)], [])
+                                for t in ("test_p1", "test_p2", "test_q1", "test_q2")})
+        tools, body = {}, {}
+        for x, runs in (("p", 'def checks(src, build):\n    return [(t, [os.path.join(build, "core", "p", t), src]) '
+                              'for t in ("test_p1", "test_p2")]\n'),
+                        ("q", 'TESTS = [("q1", ["core/q/test_q1"]), ("q2", ["python3", "q.py", "core/q/test_q2"])]\n')):
+            write(os.path.join(src, "tests", x, "mutants.txt"), "x\n")
+            body[x] = ('import os\nTARGETS = ["test_%s1", "test_%s2"]\n' % (x, x) + runs +
+                       'def load(path):\n    return [("%s-one", "core/%s/test_%s1.c", "x", "y")], set()\n' % (x, x, x))
+            write(os.path.join(src, "tools", "mutate-%s.py" % x), body[x])
+            tools["new-" + x] = dict(script="tools/mutate-%s.py" % x, list="tests/%s/mutants.txt" % x, sep="\t",
+                                     prep=None)
+        run_load = cml.run_load
+        cml.run_load = lambda tool, mod, src, lst: mod.load(os.path.join(src, lst))
+        lines = []
+        out = cml.tool_inputs(src, DC(tools), [], lines, build)
+        check(out == [] and sum(1 for l in lines if "runs: 2 programs of the build, 2 of them built" in l) == 2,
+              "two tools added at once pass, both checked (%s)" % (out or lines))
+        for x in "pq":
+            write(os.path.join(src, "tools", "mutate-%s.py" % x), body[x].replace(', "test_%s2"]' % x, "]", 1))
+            out = cml.tool_inputs(src, DC(tools), [], [], build)
+            check([p[:2] for p in out] == [("new-" + x, "test_%s2" % x)], "a target left out of one added tool is "
+                  "refused for that tool alone (%s)" % out)
+            write(os.path.join(src, "tools", "mutate-%s.py" % x), body[x])
+        cml.run_load = run_load
 
     # 2. the scratch-build tools, read from the real runners
     def mod(script):
