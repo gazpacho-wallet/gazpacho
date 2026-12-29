@@ -777,6 +777,72 @@ static void test_join_rate(void)
     }
 }
 
+/* HH-38 at the lobby engine: the host's signed terms of a design-2 lobby with D = `d` (0: the term left out). */
+static size_t delay_offer(uint8_t *buf, size_t cap, uint32_t d, uint8_t scope[32])
+{
+    static uint8_t o[GZ_TERMS_OUTER_MAX], c[GZ_TERMS_CURRENT_MAX];
+    gz_terms_outer_t t = T1O;
+    gz_terms_current_t v;
+    size_t on, cn;
+    t.tree_design = 2;
+    t.claim_delay = (uint16_t)d;
+    on = gz_terms_encode_outer(&t, o, sizeof o);
+    CHECK(on > 0);
+    gz_terms_outer_digest(o, on, scope);
+    lt_current(T2, T2N, &T1O, SCOPE, &v);
+    memcpy(v.outer_digest, scope, 32);
+    cn = gz_terms_encode_current(&v, c, sizeof c);
+    return offer(buf, cap, scope, o, on, c, cn, &HOST);
+}
+
+/* HH-38 (terms.md 9 "The claim delay"): the host's signed D absent, under signet's floor, over the factory's life
+ * (T1: 144 + 36 = 180) or over the cap: never a seat, whatever the person's own conditions; inside: joined. A seat
+ * taken before the rule is not ready any more, but once its creation is handed over it is not judged. */
+static void test_claim_delay(void)
+{
+    static const uint32_t BAD[] = {0, 1, 36, 143, 181, 1008, 1009, 65535}, GOOD[] = {144, 145, 180};
+    static gz_lobby_member_t m;
+    static uint8_t buf[8000];
+    uint8_t scope[32];
+    size_t n;
+    for (size_t k = 0; k < sizeof BAD / sizeof BAD[0]; k++) {
+        n = delay_offer(buf, sizeof buf, BAD[k], scope);
+        rate_member(&m, scope);
+        m.accept_tree_design = 1;
+        CHECK(feed(&m, buf, n) == GZ_OK && note(GZ_NOTE_REFUSED, GZ_FIT_NO, GZ_TT_FIT_CLAIM_DELAY) && m.have_terms &&
+              !m.joined && !m.ended && sends(GZ_KIND_JOIN) == 0 && sends(GZ_KIND_READY) == 0 && !any_save());
+        CHECK(feed(&m, buf, n) == GZ_OK && A.l.count == 0);      /* the same terms again: told once */
+        {
+            gz_lobby_conditions_t c = lt_cond_fits();
+            c.current_only = 1;
+            acts_reset();
+            CHECK(gz_lobby_member_set_conditions(&m, &c, &A.l) == GZ_OK && sends(GZ_KIND_JOIN) == 0 && !m.joined);
+        }
+    }
+    for (size_t k = 0; k < sizeof GOOD / sizeof GOOD[0]; k++) {
+        n = delay_offer(buf, sizeof buf, GOOD[k], scope);
+        rate_member(&m, scope);
+        m.accept_tree_design = 1;
+        CHECK(feed(&m, buf, n) == GZ_OK && sends(GZ_KIND_JOIN) == 1 && m.joined && m.terms.claim_delay == GOOD[k]);
+    }
+    /* an INTERIM lobby has no such channel: joined without the term, as before */
+    n = rate_offer(buf, sizeof buf, 100, scope);
+    rate_member(&m, scope);
+    CHECK(feed(&m, buf, n) == GZ_OK && m.joined && m.ready && m.terms.claim_delay == 0);
+    /* the seat of a member whose earlier version did not know the rule */
+    for (int late = 0; late < 2; late++) {
+        static gz_lobby_member_t o;
+        o = m;
+        o.terms.tree_design = 2;
+        o.terms.claim_delay = 143;
+        if (late) o.round_state = GZ_LOBBY_FUNDING;
+        acts_reset();
+        CHECK(gz_lobby_member_gate_opened(&o, &A.l) == GZ_OK);
+        if (late) CHECK(o.ready && A.l.count == 0);   /* kills "claim delay: a started round judged" */
+        else CHECK(!o.ready && sends(GZ_KIND_UNREADY) == 1 && note(GZ_NOTE_UNREADY, GZ_FIT_NO, GZ_TT_FIT_CLAIM_DELAY));
+    }
+}
+
 static size_t status_msg(uint8_t *buf, size_t cap, uint8_t lobby, uint8_t seat, uint32_t version, int reason)
 {
     gz_lobby_enc_t e;
@@ -5892,11 +5958,16 @@ int main(int argc, char **argv)
     T3N = lt_unhex(LT_T3, T3, sizeof T3);
     lt_outer(T1, T1N, &T1O);
     gz_terms_outer_digest(T1, T1N, SCOPE);
+    if (argc > 1 && !strcmp(argv[1], "claim-delay")) {   /* the hostile suite's HH-38, alone */
+        test_claim_delay();
+        return check_done();
+    }
     if (argc > 1 && !strcmp(argv[1], "join-rate")) {     /* the hostile suite's HH-32, alone */
         test_join_rate();
         return check_done();
     }
     test_join_rate();
+    test_claim_delay();
     test_reason_rows();
     test_k1_member();
     test_member_production_ports();
