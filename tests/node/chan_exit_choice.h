@@ -140,7 +140,7 @@ static void ea_table_run(const ct_world_t *w, int n, int late)
     for (int a = 0; a < n; a++) combos *= 3;
     for (int live = -1; live < n; live++)
         for (int m = 0; m < combos; m++) {
-            int st[4], v = m, want, got;
+            int st[4], v = m, want, got, alive;
             uint32_t h = EA_E;
             for (int a = 0; a < n; a++) st[a] = v % 3, v /= 3;
             if (n > 2 && !EA_ALL && (m + live + 1) % 2 != late) continue;
@@ -160,7 +160,7 @@ static void ea_table_run(const ct_world_t *w, int n, int late)
                 if (step == 0) {
                     ea_tip(h);
                     ea_answered(h);
-                    /* only with something to tell apart; kills ea-watch-always, ea-no-watch */
+                    /* only with something to tell apart; kills ea-no-watch */
                     if (late && n > 1) CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == (size_t)n && ea_started(w) == -1);
                 }
             }
@@ -173,7 +173,10 @@ static void ea_table_run(const ct_world_t *w, int n, int late)
             CHECK(got == want);
             if (got != want) printf("    n %d live %d states %d%d%d%d late %d: %d, not %d\n", n, live, st[0], n > 1 ? st[1] : 9,
                                     n > 2 ? st[2] : 9, n > 3 ? st[3] : 9, late, got, want);
-            if (live >= 0) CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 0);   /* rev439h L-1; kills ea-live-watched */
+            alive = 0;
+            for (int a = 0; a < n; a++) alive += st[a] != EA_DEAD;
+            /* EA-3: none once Live is known (rev439h L-1) or one attempt is left; kills ea-live-watched, ea-watch-always */
+            CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == (live >= 0 || alive < 2 ? 0u : (size_t)alive));
             if (n > 1 && !EA_ALL && m % 5) { op_replay_end(); continue; }
             ea_restart();                                              /* and once more, from what it saved */
             for (int i = 0; i < 2; i++) {
