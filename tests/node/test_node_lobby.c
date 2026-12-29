@@ -1278,6 +1278,7 @@ typedef struct {
 /* T1 with this world's host key, `target` seats and a deadline `plus` seconds
  * after T1's (a different lobby for each `plus`); T2 for it. */
 static uint8_t W_TREE_DESIGN;   /* B9-1: term 40 of the next make_terms (0: absent, INTERIM) */
+static uint32_t W_RATE;         /* term 32 of the next make_terms, sat/kvB (0: T1's 100) */
 static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t plus)
 {
     uint8_t t1[512], t2[128], d1[32];
@@ -1297,6 +1298,7 @@ static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t p
     if (o.n_shapes && target > o.shapes[o.n_shapes - 1].max_members) o.shapes[o.n_shapes - 1].max_members = target;
     o.deadline += plus;
     o.tree_design = W_TREE_DESIGN;
+    if (W_RATE) o.tree_feerate = W_RATE;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
     gz_terms_outer_digest(t->outer, t->on, t->scope);
@@ -7512,6 +7514,131 @@ static void d2_design_check_in(int design)
     w_free(3);
 }
 
+/* HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): node `c`'s answer to a proposal at `rate` for the
+ * check it accepted. *said: the join rule refused it (its line). */
+static uint16_t jr_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint64_t rate, int *said_it)
+{
+    static gz_rmsg_propose_t pm;
+    static gz_sign_def_t def;
+    gz_sign_build_in_t bin;
+    gz_action_list_t al;
+    uint16_t rv;
+    const char *w = "sign-refused-join-rate";
+    *said_it = 0;
+    memset(&pm, 0, sizeof pm);
+    memset(&bin, 0, sizeof bin);
+    pm.check_id = check;
+    pm.p.purpose = 1;
+    pm.p.n_participants = 4;
+    pm.p.tree_feerate = rate;
+    bin.msg = &pm;
+    bin.scope = scope;
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    c->sg_out = &al;
+    c->sg_line_st = GZ_OK;
+    rv = c->sign->cfg.build(c->sign->cfg.build_ctx, &bin, &def);
+    c->sg_out = NULL;
+    for (size_t k = 0; k < al.count; k++) {
+        const gz_action_t *a = &al.slots[k];
+        if (a->kind != GZ_ACTION_NOTIFY) continue;
+        for (size_t o = 0; o + strlen(w) <= a->u.notify.bytes.len; o++)
+            *said_it |= !memcmp(a->u.notify.bytes.data + o, w, strlen(w));
+    }
+    return rv;
+}
+
+/* HH-32a, b, c, f: a host whose terms pre-pay less than the minimum, whatever the member's own conditions say
+ * (none, a floor of 1): the member reads the terms, saves no join and sends none, takes no key into a ready, and
+ * its view names the rule with both rates. At exactly the minimum, and at the highest rate the terms allow, it
+ * joins and readies. */
+static void test_join_rate_refused(void)
+{
+    static const struct { uint32_t rate; int joins; } CASE[] = {
+        {1, 0}, {50, 0}, {99, 0}, {100, 1}, {101, 1}, {1000000, 1}
+    };
+    for (size_t k = 0; k < sizeof CASE / sizeof CASE[0]; k++) {
+        terms_t t;
+        gz_lobby_conditions_t low;
+        gz_bytes_t v;
+        slot_t *s;
+        memset(&low, 0, sizeof low);
+        low.limits.min_tree_feerate = 1;
+        w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+        CHECK(set_cond(2, NULL, &low, 0, NULL, 0) == 200);
+        W_RATE = CASE[k].rate;
+        make_terms(&t, 3, 3, 4400 + (uint32_t)k);
+        W_RATE = 0;
+        CHECK(host_open(&t, 0) == 200);
+        CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+        w_run(2000, 100);
+        CHECK(host_ready(&t) == (CASE[k].joins ? 2 : 0));
+        s = slot(0, &t);
+        CHECK(s && s->lobby.h.n_seats == (CASE[k].joins ? 2 : 0));
+        for (int n = 1; n <= 2; n++) {
+            s = slot(n, &t);
+            /* Kills jr-join-off, jr-join-only-now. */
+            CHECK(s && s->lobby.m.have_terms && s->lobby.m.joined == CASE[k].joins && s->lobby.m.ready == CASE[k].joins);
+            wview_t *w = view_of(n, GZ_VIEW_LOBBY, lid(n, &t));
+            CHECK(w && vf(w, GZ_VLB_FIT, &v) && v.len == 18);
+            if (!w || !vf(w, GZ_VLB_FIT, &v) || v.len != 18) continue;
+            if (CASE[k].joins) CHECK(v.data[0] == GZ_VFIT_FITS && v.data[1] == 0);
+            else   /* Kills jr-join-as-condition, jr-view-yours, jr-view-offered. */
+                CHECK(v.data[0] == GZ_VFIT_DOES_NOT_FIT && v.data[1] == GZ_TT_FIT_JOIN_RATE &&
+                      gz_get_u64(v.data + 2) == GZ_JOIN_MIN_RATE_SIGNET && gz_get_u64(v.data + 10) == CASE[k].rate);
+            no_errors(n);
+        }
+        w_free(2);
+    }
+}
+
+/* HH-32d, e: the host's terms were good at the join; the proposal then asks for another rate. The member judges
+ * the rate it is asked to sign: under the minimum, or none, reason 9 by the join rule itself, before the rules
+ * are asked; also a rate whose low 32 bits are good is not cut (it goes on to the rules, which hold it to the
+ * terms' own rate). */
+static void test_join_rate_at_signing(void)
+{
+    terms_t t;
+    gz_tree_crypto_t cr1;
+    w_reset();
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 4420);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    gz_node_t *c1 = N[1].n;
+    slot_t *s1 = slot(1, &t);
+    for (int k = 0; k < 400 && s1 && !s1->lobby.m.has_answered; k++) w_run(200, 50);
+    CHECK(s1 && c1->sign_on && s1->lobby.m.has_answered);
+    if (s1 && c1->sign_on && s1->lobby.m.has_answered) {
+        static const struct { uint64_t rate; int by_rule; } CASE[] = {
+            {0, 1}, {1, 1}, {99, 1}, {100, 0}, {101, 0}, {(1ull << 32) + 99, 0}, {UINT64_MAX, 0}
+        };
+        gz_tree_secp_crypto(TCTX, &cr1);
+        c1->cfg.tree_crypto = &cr1;
+        c1->cfg.tree_import = d2p_import;
+        for (size_t k = 0; k < sizeof CASE / sizeof CASE[0]; k++) {
+            int by_rule;
+            uint32_t refused = (uint32_t)c1->sg_refused;
+            uint16_t rv = jr_propose(c1, t.scope, s1->lobby.m.answered_check, CASE[k].rate, &by_rule);
+            /* Kills jr-sign-off, jr-sign-terms-rate (the rates under the minimum), jr-sign-cut-32 (2^32 + 99). */
+            CHECK(rv != 0 && by_rule == CASE[k].by_rule && (uint32_t)c1->sg_refused == refused + 1);
+            if (CASE[k].by_rule) CHECK(rv == 9);
+        }
+        c1->cfg.tree_crypto = NULL;
+        c1->cfg.tree_import = NULL;
+    }
+    w_free(3);
+}
+
+static void test_join_rate(void)
+{
+    test_join_rate_refused();
+    test_join_rate_at_signing();
+}
+
 static void test_d2_design_check(void)
 {
     d2_design_check_in(2);
@@ -12888,6 +13015,10 @@ int main(int argc, char **argv)
         return check_done();
     }
     unsigned long events = argc > 1 ? strtoul(argv[1], NULL, 10) : 20000;
+    if (argc > 1 && !strcmp(argv[1], "join-rate")) {   /* the hostile suite's HH-32, alone */
+        test_join_rate();
+        return check_done();
+    }
     uint64_t seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 1 && !strcmp(argv[1], "reuse_outpoint")) {
@@ -12965,6 +13096,7 @@ int main(int argc, char **argv)
     test_begin_close_answer_floor();
     test_d2_payout();
     test_d2_design_check();
+    test_join_rate();
     test_exit_slots_at_open();
     test_keys_own_role_only();
     test_report_round_by_outpoint();

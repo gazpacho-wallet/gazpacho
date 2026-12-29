@@ -1084,6 +1084,25 @@ static void test_exit_cost_conditions(void)
     CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
     /* The floor on R: one above R refused, at R accepted; never below 100
      * once a floor is set (terms.md 9: max(100, min_tree_feerate)). */
+    {   /* the join rule's minimum R: per network, none for one without a decided value (terms.md 9) */
+        uint8_t other[32];
+        memcpy(other, gz_terms_signet(), 32);
+        /* Kills jr-min-99, jr-min-101. */
+        CHECK(gz_join_min_rate(other) == 100 && GZ_JOIN_MIN_RATE_SIGNET == 100);
+        /* Kills jr-off (and jr-min-99 again). */
+        CHECK(!gz_join_rate_ok(other, 0) && !gz_join_rate_ok(other, 1) && !gz_join_rate_ok(other, 99));
+        /* Kills jr-strict (and jr-min-101 again). */
+        CHECK(gz_join_rate_ok(other, 100) && gz_join_rate_ok(other, 101) && gz_join_rate_ok(other, UINT32_MAX));
+        /* Kills jr-cut-32. */
+        CHECK(gz_join_rate_ok(other, 1ull << 32) && gz_join_rate_ok(other, UINT64_MAX));   /* not cut to 32 bits */
+        /* Kills jr-no-chain, jr-undecided-passes. */
+        CHECK(gz_join_min_rate(NULL) == 0 && !gz_join_rate_ok(NULL, 100));
+        other[31] ^= 1;
+        /* Kills jr-any-network (and jr-undecided-passes again). */
+        CHECK(gz_join_min_rate(other) == 0 && !gz_join_rate_ok(other, 0) && !gz_join_rate_ok(other, 1000000));
+        memset(other, 0, sizeof other);
+        CHECK(gz_join_min_rate(other) == 0 && !gz_join_rate_ok(other, UINT64_MAX));
+    }
     l.min_tree_feerate = 101; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_DOES_NOT_FIT);
     l.min_tree_feerate = 100; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
     t.tree_feerate = 99;
