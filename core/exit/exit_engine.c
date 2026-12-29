@@ -2717,8 +2717,10 @@ static void tip_replaced(gz_xe_t *x, uint32_t tip)
     }
     for (size_t j = 0; x->have_held && j < x->held.n; j++) {
         x->pst[j].bcast_known = 0;
-        x->pst[j].retry_tip = 0;
-        x->pst[j].other_n = 0;
+        if (tip < x->tip) {                        /* at the same height a backoff still holds */
+            x->pst[j].retry_tip = 0;
+            x->pst[j].other_n = 0;
+        }
         if (x->pst[j].sent_tip > tip) x->pst[j].sent_tip = tip;
         if (x->pst[j].bump_tip > tip) x->pst[j].bump_tip = tip;
     }

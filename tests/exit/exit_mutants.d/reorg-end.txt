@@ -13,13 +13,13 @@ xr-buried-record ## exit_engine.c ## if (pay_buried(x, (size_t)j)) {\n          
 xr-buried-chan ## exit_engine.c ## chan_done = chan_went || pay_buried(x, (size_t)jc); ## chan_done = chan_went || x->pst[jc].state == GZ_XE_ST_BURIED;
 xr-buried-spare ## exit_engine.c ## spare_done = js < 0 || spare_went || pay_buried(x, (size_t)js); ## spare_done = js < 0 || spare_went || x->pst[js].state == GZ_XE_ST_BURIED;
 xr-buried-leaf ## exit_engine.c ## x->st[i - 1].state == GZ_XE_ST_BURIED && node_conf(x, p->step[i - 1].node) >= p->c.B && !x->have_held ## x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held
-xr-retry-kept ## exit_engine.c ##         x->pst[j].bcast_known = 0;\n        x->pst[j].retry_tip = 0;\n        x->pst[j].other_n = 0;\n        if ## x->pst[j].bcast_known = 0;\n        if
+xr-retry-kept ## exit_engine.c ## if (tip < x->tip) {                        /* at ## if (0) {                        /* at
 xr-sent-kept ## exit_engine.c ## if (x->pst[j].sent_tip > tip) x->pst[j].sent_tip = tip; ## (void)0;
 xr-bump-kept ## exit_engine.c ## if (x->pst[j].bump_tip > tip) x->pst[j].bump_tip = tip; ## (void)0;
 xr-stale-kept ## exit_engine.c ## if (f->zero_tip > tip) f->zero_tip = tip; ## (void)f;
 xr-step-same-height ## exit_engine.c ##         x->st[i].bcast_known = 0;\n        x->dc[i].pushed = 0; ##         x->dc[i].pushed = 0;
 xr-child-same-height ## exit_engine.c ##         x->st[i].bcast_known = 0;\n        x->dc[i].pushed = 0; ##         x->st[i].bcast_known = 0;
-xr-pay-same-height ## exit_engine.c ##         x->pst[j].bcast_known = 0;\n        x->pst[j].retry_tip = 0;\n        x->pst[j].other_n = 0;\n        if ##         x->pst[j].retry_tip = 0;\n        x->pst[j].other_n = 0;\n        if
+xr-pay-same-height ## exit_engine.c ##         x->pst[j].bcast_known = 0;\n        if (tip < x->tip) { ##         if (tip < x->tip) {
 xr-again-never ## exit_engine.c ## return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height; ## return 0;
 xr-again-at-end ## exit_engine.c ## return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height; ## return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT;
 xr-again-payout ## exit_engine.c ## return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height; ## return x->started && !x->ended && end_started(x) && tip < x->plan.end_height;
