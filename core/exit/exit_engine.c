@@ -1444,7 +1444,9 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
         fee = gz_xc_fee_at(gz_xc_start_rate(est), vs, fp);   /* the estimate, every block, never a climb */
     }
     if (evicted) memcpy(x->dc[i].evicted, af->spender, 32);
-    for (int round = 0; round < 3; round++) {
+    /* one more try than children remembered: a fresh one is always found, however many starts or reorganisations came
+     * back to this height (three tries left a block with nothing sent) */
+    for (uint32_t round = 0; round <= GZ_XE_CHILD_RING; round++) {                    /* RULE-EXIT:CHILD_ALWAYS_FRESH */
         if (!x->port.child(x->port.ctx, x->scope, nd->txid, nd->n_out - 1u, anchor, fee, lock, x->child_buf,
                            sizeof x->child_buf, &len, &coin))
             return child_fallback(x, i, out);      /* no coin, or locked: an outcome */
@@ -1453,7 +1455,7 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
             return child_fallback(x, i, out);
         }
         if (!child_ours(x, i, txid)) break;        /* a fresh txid (rule 1, rule 5) */
-        if (round == 2) return GZ_OK;              /* nothing fresh to send */
+        if (round == GZ_XE_CHILD_RING) return GZ_ERR_BUG;
         fee++;                                     /* the same child at the same tip (a restart): one sat more
                                                       (D-rework260-5; a block back would be the last tip's) */
     }

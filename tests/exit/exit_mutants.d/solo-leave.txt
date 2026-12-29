@@ -33,3 +33,4 @@ xsl-step-late-silent ## exit_engine.c ##         x->st[i].late = 1;\n        ret
 xsl-leaving-last ## exit_engine.c ## l->last_start = p->end_height - (uint32_t)((p->n_steps + 1u) * p->c.A) - 1u; ## l->last_start = p->end_height - (uint32_t)((p->n_steps + 1u) * p->c.A);
 xsl-leaving-done ## exit_engine.c ## l->waits = waits_end(x) || i == p->n_steps || solo_too_late(x, i); ## l->waits = waits_end(x) || solo_too_late(x, i);
 xsl-leaving-late ## exit_engine.c ## l->waits = waits_end(x) || i == p->n_steps || solo_too_late(x, i); ## l->waits = waits_end(x) || i == p->n_steps;
+xsl-fresh-three ## exit_engine.c ##         if (round == GZ_XE_CHILD_RING) return GZ_ERR_BUG;\n ##         if (round == 2) return GZ_OK;\n

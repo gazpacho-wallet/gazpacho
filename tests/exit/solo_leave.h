@@ -1,5 +1,5 @@
 /* Leaving a solo tree's factory before its end date (solo-4 part 2c; spec/exit.md 6.3, 6.4a; SOLO-TREE.md 6 and
- * D-solo4c-1 to 12). Included by test_exit_solo_walk.c, whose world this uses with SPLIT: every member of one factory runs
+ * D-solo4c-1 to 13). Included by test_exit_solo_walk.c, whose world this uses with SPLIT: every member of one factory runs
  * its own wallet on one chain. hh_leave is the hostile suite's HH-39 (THREAT-MODEL-2.md 5.2), judged for the one who
  * leaves and for every sibling by the amount on chain; leave_model the random trees. */
 #ifndef SOLO_LEAVE_H
@@ -575,6 +575,16 @@ static void hh_leave_coins(int again)
     hear_m();
     leave_as(0, GZ_XE_WHY_USER);
     for (k = 0; k < NPU; k++) CHECK(!PU[k].tree || PU[k].child_fee >= 8u * 300u);
+    /* started again and again in one block (or back at one height by reorganisations): each start sends the step, with a
+     * child it never sent before (the model found the fourth one silent) */
+    for (int again2 = 0; again2 < 12; again2++) {
+        size_t n = NPU;
+        CI = 0; restart(); hear();
+        /* mutant xsl-fresh-three */
+        CHECK(NPU == n + 1 || (again2 >= 7 && NPU == n + 2));     /* past the 8 it remembers, its own oldest looks foreign */
+        if (NPU > n) CHECK_EQ(PU[NPU - 1].own, 1);
+        for (size_t q = 0; again2 < 7 && q + 1 < NPU; q++) CHECK(memcmp(PU[q].child, PU[NPU - 1].child, 32) != 0);
+    }
     RATE = 9000; nx();                                  /* one block behind the market */
     CHECK_EQ(standing(0).confirmed, 0);
     RATE = 9500; nx(); CHECK_EQ(standing(0).confirmed, 1);

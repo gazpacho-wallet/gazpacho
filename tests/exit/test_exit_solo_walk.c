@@ -1059,7 +1059,8 @@ int main(int argc, char **argv)
         return check_done();
     }
     if (argc > 1 && strcmp(argv[1], "leavemodel") == 0) {
-        for (unsigned k = 0; k < worlds; k++) leave_model(k + 1);
+        unsigned first = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 1;     /* one world again: leavemodel 1 SEED */
+        for (unsigned k = 0; k < worlds; k++) leave_model(first + k);
         return check_done();
     }
     if (!hostile && !only) {

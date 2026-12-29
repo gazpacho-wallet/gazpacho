@@ -16,7 +16,7 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 ## Changes, 2026-12-29: leaving a solo tree before the end date (solo-4 part 2c)
 
-**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed. 6.3 gains how the engine leaves a solo-tree factory before E, as built: the path only, never the commitment yet (D-solo4c-1), each step judged by step 0 with the steps still missing, and the walk of 6.4a from E. 4.4a gains the forcing window as built in `core/exit/exit_force.c`: from E_wd to `host_force_by`, a full notice before (D-solo4c-9, for the owner). 6.6 says what a wallet that locks half way cannot do. Rows D-solo4c-1 to D-solo4c-12 (`docs/design-2026-12/SOLO-TREE.md` 8).
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed. 6.3 gains how the engine leaves a solo-tree factory before E, as built: the path only, never the commitment yet (D-solo4c-1), each step judged by step 0 with the steps still missing, and the walk of 6.4a from E. 4.4a gains the forcing window as built in `core/exit/exit_force.c`: from E_wd to `host_force_by`, a full notice before (D-solo4c-9, for the owner). 6.6 says what a wallet that locks half way cannot do. Rows D-solo4c-1 to D-solo4c-13 (`docs/design-2026-12/SOLO-TREE.md` 8).
 
 ## Changes, 2026-12-29: the locked wallet and the solo tree (solo-4 part 2b)
 
@@ -1315,7 +1315,7 @@ For one channel, once a leave-alone trigger fires:
 7. **Sweep** the member's delayed output after its delay and the claimed payment outputs after theirs, to the payout destination, at the cheapest rate that confirms within a day, fee from the swept value. No deadline.
 8. Save `exit_ended`, with the `ended_how` of 6.8's enumeration that matches what confirmed (`left_alone`, or `mixed` when payouts paid part of it) and per output the amount received (S4, 2026-12-08).
 
-**As built for a solo-tree factory (2026-12-29, solo-4 part 2c; `core/exit/exit_engine.c`, tentative; rows D-solo4c-1 to D-solo4c-12 in `docs/design-2026-12/SOLO-TREE.md` 8).** Library code behind 6.4a's switch; no program calls it.
+**As built for a solo-tree factory (2026-12-29, solo-4 part 2c; `core/exit/exit_engine.c`, tentative; rows D-solo4c-1 to D-solo4c-13 in `docs/design-2026-12/SOLO-TREE.md` 8).** Library code behind 6.4a's switch; no program calls it.
 - **Who.** The person, a failed gate and a deadline start it, with the same rule for each. It is refused when the walk is not switched on (9) and when the member's payouts are not held.
 - **What goes.** The member's d tree transactions, root first; the next one once its parent has one confirmation, so one level a block. Each goes at every block until it confirms, with the anchor-only child, or with a child from a wallet coin at the estimate and within the fee cap (5.4). Its own fee R is the prepaid one. A step another member's wallet or the host already put on chain is skipped.
 - **What does not.** The commitment (steps 5 to 7): with the path on chain the exit waits, and the channel payout pays the member at E.
