@@ -22,10 +22,9 @@ xsb-live-any ## exit_bundle.c ## (named ? memcmp(set[i].local, local, 32) != 0 :
 xsb-live-unnamed ## exit_bundle.c ## (named ? memcmp(set[i].local, local, 32) != 0 : !set[i].newest) ## (!named || memcmp(set[i].local, local, 32) != 0)
 xsb-end-any ## exit_bundle.c ##  || v.data[0] < GZ_XE_END_TREE_PATH_DONE ||\n        v.data[0] > GZ_XE_END_MAX) ## )
 xsb-end-newer ## exit_bundle.c ##  ||\n        v.data[0] > GZ_XE_END_MAX) ## )
-xsb-end-wrong ## exit_bundle.c ## if (!same_scope(&set[i], scope) || !(never ? set[i].newest : set[i].current)) continue; ## if (!same_scope(&set[i], scope)) continue;
-xsb-end-other-lobby ## exit_bundle.c ## if (!same_scope(&set[i], scope) || !(never ? ## if (!(never ?
-xsb-end-void-current ## exit_bundle.c ## (never ? set[i].newest : set[i].current) ## (set[i].current)
-xsb-end-by-newest ## exit_bundle.c ## (never ? set[i].newest : set[i].current) ## (set[i].newest)
+xsb-end-wrong ## exit_bundle.c ## if (!same_scope(&set[i], scope) || !set[i].current) continue; ## if (!same_scope(&set[i], scope)) continue;
+xsb-end-other-lobby ## exit_bundle.c ## if (!same_scope(&set[i], scope) || !set[i].current) ## if (!set[i].current)
+xsb-end-by-newest ## exit_bundle.c ## || !set[i].current) continue; ## || !set[i].newest) continue;
 xsb-live-both ## exit_bundle.c ## if (same_scope(&set[k], scope)) set[k].current = 0; ## (void)0;
 xsb-live-not-current ## exit_bundle.c ## set[i].live = set[i].current = 1; ## set[i].live = 1;
 xsb-end-kept ## exit_bundle.c ## set[i] = set[--*n]; ## (void)0;

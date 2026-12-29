@@ -178,10 +178,10 @@ typedef enum {
 } gz_xb_note_t;
 
 /* One journal record, in the journal's order. An exit_ended drops one set of its scope and no other: the attempt the
- * engine holds (`current`), or, when it says that the funding can never exist (GZ_XE_END_VOID_FUNDING), the newest
- * plan's: a funding recorded live since is another attempt's, and its payouts stay. Any other attempt stays until its
- * own end: a payout that can never confirm costs a place, one dropped too early could cost the money. An exit_ended
- * that does not read, or names an end this program does not know, drops nothing. */
+ * engine holds (`current`), for GZ_XE_END_VOID_FUNDING too, which only a factory that was live is given (the guard of
+ * its funding, fundslot.c). Any other attempt stays until its own end: a payout that can never confirm costs a place,
+ * one dropped too early could cost the money. An exit_ended that does not read, or names an end this program does not
+ * know, drops nothing. */
 gz_xb_note_t gz_xb_note(gz_xb_set_t *set, size_t *n, size_t cap, const gz_record_t *r, size_t *at);
 /* Which sets go first when there are more than GZ_XB_MAX_FACTORIES, the lowest first (then the earliest E): 0 funded,
  * 1 the scope's newest plan, 2 an earlier attempt. */

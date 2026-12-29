@@ -32,6 +32,7 @@ static struct {
     size_t len;
 } KEEP[GZ_XB_MAX_FACTORIES];   /* the file's entries at this start (gzp_bun_keep) */
 static size_t N_KEEP;
+static int COPIED;              /* since this start a copy (watch.gzw.newer...) holds every entry of KEEP */
 #define REC_CHANNEL_INDEX 0x0005001cu   /* channel_index (journal.md 9.2): 2 the channel's id, 18 the state */
 #define INDEX_RETIRED 3u                /* the attempt's funding can never exist */
 static gz_xe_t *CHECK_X;      /* the load check's engine (large), made once */
@@ -197,6 +198,7 @@ void gzp_bun_clear(void)
     for (size_t i = 0; i < N_KEEP; i++) free(KEEP[i].bytes);
     memset(KEEP, 0, sizeof KEEP);
     N_KEEP = 0;
+    COPIED = 0;
     free(OVER);
     OVER = NULL;
     N_OVER = 0;
@@ -257,25 +259,50 @@ static int pick_kept(size_t i, pick_t *p)
 
 /* The n entries that found no place, and who is told. The bundle's deadline list gets the earliest E among them, as a
  * step that needs the key: nobody pays them while the wallet is locked, so the locked status asks for an unlock before
- * that block, after a restart too. Of one that only the file knows an unlock knows nothing: the file as it stands is
- * kept beside the new one (storage-encryption.md 8.7.4 rule 4), and the status says so. Returns the list's length. */
-static size_t say_left_out(gzp_pfile_t *pf, const pick_t *out, size_t n, gz_xb_deadline_t *dl, size_t ndl)
+ * that block, after a restart too; in a full list it takes the place of the latest payment, when that is later still.
+ * Returns the list's length. */
+static size_t say_left_out(const pick_t *out, size_t n, gz_xb_deadline_t *dl, size_t ndl)
 {
     const pick_t *first = out;
-    size_t file_only = 0;
+    size_t file_only = 0, late = 0;
     for (size_t k = 0; k < n; k++) {
         if (out[k].end_height < first->end_height) first = &out[k];
         file_only += (size_t)out[k].file_only;
     }
     gzp_log("bundle-over-cap kept=%u dropped=%zu file_only=%zu unlock_by=%u", GZ_XB_MAX_FACTORIES, n, file_only,
             (unsigned)first->end_height);
-    if (file_only && gzp_bundle_keep_newer(pf) != 0) gzp_log("bundle-copy-failed");
-    if (ndl == GZ_XB_MAX_DEADLINES || !first->end_height) return ndl;   /* a full list asks for the unlock already */
+    if (!first->end_height) return ndl;
+    if (ndl == GZ_XB_MAX_DEADLINES) {
+        for (size_t k = 1; k < ndl; k++)
+            if (dl[k].deadline > dl[late].deadline) late = k;
+        if (dl[late].deadline <= first->end_height) return ndl;   /* the list asks for an earlier unlock already */
+        dl[late] = dl[--ndl];
+    }
     memset(&dl[ndl], 0, sizeof dl[ndl]);
     dl[ndl].kind = GZ_XB_DL_EXIT_STEP;
     dl[ndl].a = gz_get_u32(first->local);
     dl[ndl].deadline = first->end_height;
     return ndl + 1;
+}
+
+/* The picks in the order of need. Of an entry that only the file knows an unlock knows nothing: before one loses its
+ * place the file as it stands, which holds them all, is kept beside the new one (storage-encryption.md 8.7.4 rule 4),
+ * and the status says so. If no copy can be made, those entries go first: they always fit, and what is left out is then
+ * in the journal, where an unlock finds it. */
+static void in_order(gzp_pfile_t *pf, pick_t *pk, size_t live)
+{
+    size_t file_only = 0;
+    qsort(pk, live, sizeof *pk, by_need);
+    for (size_t k = GZ_XB_MAX_FACTORIES; k < live; k++) file_only += (size_t)pk[k].file_only;
+    if (!file_only || COPIED) return;
+    if (gzp_bundle_keep_newer(pf) == 0) {
+        COPIED = 1;
+        return;
+    }
+    gzp_log("bundle-copy-failed");
+    for (size_t k = 0; k < live; k++)
+        if (pk[k].file_only) pk[k].rank = -1;
+    qsort(pk, live, sizeof *pk, by_need);
 }
 
 int gzp_bun_write(gzp_pfile_t *pf, const gz_xb_deadline_t *deadlines, size_t n_deadlines)
@@ -293,8 +320,8 @@ int gzp_bun_write(gzp_pfile_t *pf, const gz_xb_deadline_t *deadlines, size_t n_d
     for (size_t i = 0; i < N; i++) live += (size_t)pick(i, &pk[live]);
     for (size_t i = 0; i < N_KEEP; i++) live += (size_t)pick_kept(i, &pk[live]);
     if (live > GZ_XB_MAX_FACTORIES) {
-        qsort(pk, live, sizeof *pk, by_need);
-        ndl = say_left_out(pf, pk + GZ_XB_MAX_FACTORIES, live - GZ_XB_MAX_FACTORIES, dl, ndl);
+        in_order(pf, pk, live);
+        ndl = say_left_out(pk + GZ_XB_MAX_FACTORIES, live - GZ_XB_MAX_FACTORIES, dl, ndl);
     }
     n = live < GZ_XB_MAX_FACTORIES ? live : GZ_XB_MAX_FACTORIES;
     for (size_t k = 0; k < n; k++) {

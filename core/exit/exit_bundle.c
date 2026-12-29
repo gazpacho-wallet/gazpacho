@@ -304,13 +304,11 @@ static int same_scope(const gz_xb_set_t *s, const uint8_t scope[32]) { return me
 static gz_xb_note_t note_ended(gz_xb_set_t *set, size_t *n, const uint8_t *scope, gz_bytes_t b, size_t *at)
 {
     gz_bytes_t v = {NULL, 0};
-    int never;               /* the end says that the funding can never exist: not a live attempt's */
     if (gz_rec_find(b, F_HOW, &v) != 1 || v.len != 1 || v.data[0] < GZ_XE_END_TREE_PATH_DONE ||
         v.data[0] > GZ_XE_END_MAX)
         return GZ_XB_NOTE_NONE;
-    never = v.data[0] == GZ_XE_END_VOID_FUNDING;
     for (size_t i = 0; i < *n; i++) {
-        if (!same_scope(&set[i], scope) || !(never ? set[i].newest : set[i].current)) continue;   /* RULE-EXIT:BUNDLE_END_ONE */
+        if (!same_scope(&set[i], scope) || !set[i].current) continue;   /* RULE-EXIT:BUNDLE_END_ONE */
         set[i] = set[--*n];
         *at = i;
         return GZ_XB_NOTE_DROP;

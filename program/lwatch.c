@@ -16,6 +16,7 @@
 #include "gazpacho/exit_bundle.h"
 #include "gazpacho/node.h"
 #include "gazpacho/runner.h"
+#include "api.h"
 #include "bunset.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -964,4 +965,15 @@ uint32_t gzp_lwatch_claims_n(void)
 const gz_chpf_claim_t *gzp_lwatch_claim(uint32_t i)
 {
     return i < N_CLAIMS ? &CLAIMS[i] : NULL;
+}
+
+void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api)
+{
+    api->lw_runs = w->status_runs;
+    api->lw_reason = w->status_reason;
+    api->lw_watching = w->n_ch > 0;
+    api->lw_take_out = w->status_take_out;
+    api->lw_unlock_by = w->unlock_by;
+    api->lw_payment_secret = w->n_payment_deadlines > 0;
+    api->lw_left_out = w->n_step_deadlines > 0;
 }

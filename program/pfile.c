@@ -492,7 +492,34 @@ static int keep_newer(gzp_pfile_t *pf, const char *path)
 }
 
 int gzp_pfile_keep_newer(gzp_pfile_t *pf) { return keep_newer(pf, pf->path); }
-int gzp_bundle_keep_newer(gzp_pfile_t *pf) { return keep_newer(pf, pf->bundle_path); }
+
+/* Every write of the bundle takes out what lost its place, so one copy is not enough: a second restore can leave the
+ * next file as the only one that holds another factory. */
+#define MAX_KEPT 99u
+int gzp_bundle_keep_newer(gzp_pfile_t *pf)
+{
+    char nb[4200];
+    size_t len, olen;
+    int err, r = -1;
+    uint8_t *old, *b = slurp(pf->bundle_path, &len, &err);
+    if (!b) return -1;
+    for (unsigned k = 1; r != 0 && k <= MAX_KEPT; k++) {
+        int w = k == 1 ? snprintf(nb, sizeof nb, "%s.newer", pf->bundle_path)
+                       : snprintf(nb, sizeof nb, "%s.newer.%u", pf->bundle_path, k);
+        if (w < 0 || w >= (int)sizeof nb) break;
+        old = slurp(nb, &olen, &err);
+        if (old) {                      /* never replaced; the same bytes are kept already */
+            if (olen == len && memcmp(old, b, len) == 0) r = 0;
+            free(old);
+        } else if (!err) {
+            r = replace_file(nb, b, len);
+            break;
+        }
+    }
+    free(b);
+    if (r == 0) pf->newer_kept = 1;
+    return r;
+}
 
 int gzp_pfile_settle(gzp_pfile_t *pf)
 {

@@ -281,13 +281,7 @@ static void locked_watch_begin(const gzp_options_t *o)
         gzp_pfile_close(&pfile);
     }
     (void)gzp_lwatch_start(&lwatch, &pfile, &chain, o->test_commands);
-    api.lw_runs = lwatch.status_runs;
-    api.lw_reason = lwatch.status_reason;
-    api.lw_watching = lwatch.n_ch > 0;
-    api.lw_take_out = lwatch.status_take_out;
-    api.lw_unlock_by = lwatch.unlock_by;
-    api.lw_payment_secret = lwatch.n_payment_deadlines > 0;
-    api.lw_left_out = lwatch.n_step_deadlines > 0;
+    gzp_lwatch_to_api(&lwatch, &api);
 }
 
 static void locked_watch_end(void)

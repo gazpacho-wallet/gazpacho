@@ -2217,15 +2217,7 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
     if (ex->lw) {
         gzp_chain_restart(ex->chain);
         (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
-        if (ex->api) {
-            ex->api->lw_runs = ex->lw->status_runs;
-            ex->api->lw_reason = ex->lw->status_reason;
-            ex->api->lw_watching = ex->lw->n_ch > 0;
-            ex->api->lw_take_out = ex->lw->status_take_out;
-            ex->api->lw_unlock_by = ex->lw->unlock_by;
-            ex->api->lw_payment_secret = ex->lw->n_payment_deadlines > 0;
-            ex->api->lw_left_out = ex->lw->n_step_deadlines > 0;
-        }
+        if (ex->api) gzp_lwatch_to_api(ex->lw, ex->api);
     }
     for (;;) {
         size_t m = 0;
@@ -2269,15 +2261,7 @@ int gzp_exec_wait_version(gzp_exec_t *ex)
     if (ex->lw) {
         gzp_chain_restart(ex->chain);
         (void)gzp_lwatch_start_journal(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
-        if (ex->api) {
-            ex->api->lw_runs = ex->lw->status_runs;
-            ex->api->lw_reason = ex->lw->status_reason;
-            ex->api->lw_watching = ex->lw->n_ch > 0;
-            ex->api->lw_take_out = ex->lw->status_take_out;
-            ex->api->lw_unlock_by = ex->lw->unlock_by;
-            ex->api->lw_payment_secret = ex->lw->n_payment_deadlines > 0;
-            ex->api->lw_left_out = ex->lw->n_step_deadlines > 0;
-        }
+        if (ex->api) gzp_lwatch_to_api(ex->lw, ex->api);
     }
     for (;;) {
         size_t m = 0;
