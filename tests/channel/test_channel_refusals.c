@@ -261,9 +261,10 @@ static void test_paths_broken(uint32_t part, uint32_t parts)
         }
         for (who = 0; who < 2; who++) {
             long at;
-            for (at = 0; at < 60; at++) {
+            int hit = 1;
+            for (at = 0; hit && at < 200; at++) {
                 sim_node_t *nd = who ? &S.member : &S.host;
-                int ok, hit;
+                int ok;
                 begin();
                 nd->crash_at = nd->acts + at;
                 ok = play(PATHS[i].play, -1) && (sim_sync(&S) == 0 || S.host.crashed || S.member.crashed);
@@ -276,8 +277,8 @@ static void test_paths_broken(uint32_t part, uint32_t parts)
                 }
                 sim_free(&S);
                 runs++;
-                if (!hit) break;   /* past the path's last action */
             }
+            CHECK(!hit);   /* the sweep went past the path's last action */
         }
     }
     CHECK(runs > 20 * (uint32_t)N_PATHS / parts);
@@ -364,7 +365,7 @@ static void test_host_ids(void)
     } T[] = {
         {0, 0, 1}, {1, 0, 1}, {1000, 0, 1},              /* a gap is no breach */
         {-1, 0, 0},                                      /* the id of a payment already committed and gone from the
-                                                          * log; Kills chr-id-below, chr-floor-kept, chr-floor-low */
+                                                          * log; Kills chr-id-below */
         {INT64_MAX, GZ_CHE_MAX_ID, 1},                   /* Kills chr-id-bound-low */
         {INT64_MAX, GZ_CHE_MAX_ID + 1, 0},               /* Kills chr-id-unbounded */
         {INT64_MAX, UINT64_MAX, 0},
@@ -375,7 +376,7 @@ static void test_host_ids(void)
         uint64_t next;
         begin();
         next = S.member.e->p.their_next_id;
-        CHECK(next == 1);
+        CHECK(next == 1);   /* Kills chr-floor-kept, chr-floor-low */
         m = add_msg(T[i].from_next == INT64_MAX ? T[i].id : next + (uint64_t)T[i].from_next, SMALL);
         CHECK(inject(&S.member, &m) == (T[i].ok ? GZ_CHE_OK : GZ_CHE_E_FAILED));
         CHECK(S.member.e->p.failed == !T[i].ok);

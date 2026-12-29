@@ -690,6 +690,7 @@ int main(int argc, char **argv)
     }
     CHECK(to > from && (to - from < 50 || (C.refusals > 0 && C.taken_back > 0)));   /* they met what they are for */
     if (one == honest) CHECK(C.most <= GZ_CHE_MAX_EACH_WAY);
+    if (one == honest && from <= 458 && to > 458) CHECK(C.overtaken > 0);   /* seed 458 meets an overtaken version */
     if (to - from >= 50) CHECK(C.waits > 0 && C.restarts > 0 && C.cuts > 0);
     printf("%s: %llu of %llu histories good, %llu steps, %llu offers, %llu waits, %llu refusals, %llu versions taken back "
            "(%llu of a number already held, at most %llu of one), %llu more at a reconnection, %llu restarts, %llu lost connections, %llu fee changes, "
