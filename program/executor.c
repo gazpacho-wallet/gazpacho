@@ -916,9 +916,9 @@ static void execute_one(void *ctx, const gz_action_t *a)
         gzp_hex(a->u.watch_outpoint.outpoint.txid, 32, hex);
         gzp_log("watch-outpoint txid=%s vout=%u depth=%u", hex,
                 (unsigned)a->u.watch_outpoint.outpoint.vout, (unsigned)a->u.watch_outpoint.depth);
-        chain_answer(ex, gzp_chain_watch_outpoint(ex->chain, a->u.watch_outpoint.outpoint.txid,
-                                                  a->u.watch_outpoint.outpoint.vout, a->u.watch_outpoint.depth,
-                                                  a->u.watch_outpoint.gen),
+        chain_answer(ex, (a->u.watch_outpoint.first ? gzp_chain_watch_channel : gzp_chain_watch_outpoint)(
+                             ex->chain, a->u.watch_outpoint.outpoint.txid, a->u.watch_outpoint.outpoint.vout,
+                             a->u.watch_outpoint.depth, a->u.watch_outpoint.gen),
                      "chain-watch-refused");
         break;
     }

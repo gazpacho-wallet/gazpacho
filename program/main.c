@@ -1347,6 +1347,8 @@ int main(int argc, char **argv)
         if (chain.active) {
             wport.mempool_min = gzp_chain_mempool_min;
             wport.mempool_ctx = &chain;
+            chain.mempool_answer = gzp_wport_mempool_answer;
+            chain.mempool_ctx = &wport;
             wport.tip_known = gzp_chain_tip_known;
             wport.tip_ctx = &chain;
         }

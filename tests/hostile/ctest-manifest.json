@@ -145,6 +145,18 @@
     "WORKING_DIRECTORY": "${BUILD}/ports/chain/electrum"
    }
   },
+  "hostile_exit_reorg_end": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_engine",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_feemarket": {
    "command": [
     "${PYTHON}",
@@ -326,6 +338,18 @@
     ],
     "TIMEOUT": 300.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_host_recovery": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_hostrec",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
   "hostile_leave": {

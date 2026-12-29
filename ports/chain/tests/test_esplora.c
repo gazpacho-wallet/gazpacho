@@ -1,7 +1,12 @@
 /* The Esplora backend against a fake transport loaded with recorded signet
  * answers: every call, malformed answers, retries, rate limit, time limits
  * and size caps. */
+#define _POSIX_C_SOURCE 200809L
 #include "test.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
 
 #include "../esplora_parse.h"
 #include "gazpacho/chain_esplora.h"
@@ -1576,6 +1581,101 @@ static void test_shared_pacer(test_state *T) {
   gz_esplora_pacer_destroy(&p);
 }
 
+/* Clients in threads of their own, on the real clock, waiting at one pacer. */
+#define PACE_MS 250u
+typedef struct line_client {
+  gz_chain chain;
+  atomic_bool cut; /* interrupted, as gz_http_curl_interrupt does it */
+  int who;
+  gz_chain_result r;
+} line_client;
+static pthread_mutex_t line_mu = PTHREAD_MUTEX_INITIALIZER;
+static int line_who[16];
+static uint64_t line_at[16];
+static unsigned line_n;
+
+static uint64_t line_now(void *ctx) {
+  struct timespec t;
+  (void)ctx;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+static void line_sleep(void *ctx, uint32_t ms) {
+  line_client *c = ctx;
+  const struct timespec tick = {0, 1000000};
+  uint64_t end = line_now(NULL) + ms;
+  while (!atomic_load(&c->cut) && line_now(NULL) < end) nanosleep(&tick, NULL);
+}
+static gz_http_result line_request(void *ctx, const gz_http_request *req, uint8_t *buf, size_t cap, gz_http_response *resp) {
+  line_client *c = ctx;
+  (void)req;
+  pthread_mutex_lock(&line_mu);
+  if (line_n < 16) {
+    line_who[line_n] = c->who;
+    line_at[line_n++] = line_now(NULL);
+  }
+  pthread_mutex_unlock(&line_mu);
+  if (cap < 64) return GZ_HTTP_E_TOO_LARGE;
+  memset(buf, 'a', 64);
+  resp->status = 200;
+  resp->len = 64;
+  return GZ_HTTP_OK;
+}
+static void *line_ask(void *arg) {
+  line_client *c = arg;
+  uint8_t h[GZ_HASH_LEN];
+  c->r = gz_chain_block_hash(&c->chain, 329438, h);
+  return NULL;
+}
+static unsigned line_length(gz_esplora_pacer *p) {
+  unsigned n = 0;
+  pthread_mutex_lock(&p->mu);
+  for (const struct gz_esplora_waiter *w = p->first; w != NULL; w = w->next) n++;
+  pthread_mutex_unlock(&p->mu);
+  return n;
+}
+
+/* Kills p-line-race, p-line-interval, p-line-interrupted, p-line-sent-when-cut. The line at a pacer: served in the order of asking, also against a client that asks again at once;
+ * never two requests within the interval; an interrupted client leaves, sends nothing and holds up
+ * nobody behind it. */
+static void test_pacer_line(test_state *T) {
+  static line_client c[6];
+  static const int order[] = {0, 1, 3, 4, 5};
+  pthread_t t[6];
+  gz_esplora_pacer p;
+  CHECK(gz_esplora_pacer_init(&p, PACE_MS));
+  line_n = 0;
+  for (int i = 0; i < 6; i++) {
+    gz_esplora_config cfg;
+    gz_http http = {&c[i], line_request, line_now, line_sleep};
+    gz_esplora_config_default(&cfg);
+    cfg.base_url = BASE;
+    cfg.pacer = &p;
+    cfg.min_interval_ms = 0;
+    c[i].who = i;
+    atomic_init(&c[i].cut, false);
+    CHECK_RESULT(gz_esplora_create(&cfg, &http, &c[i].chain), GZ_CHAIN_OK);
+  }
+  line_ask(&c[0]);
+  for (int i = 1; i < 6; i++) {
+    /* the next asks once the one before stands in line: the line is full well within the first interval */
+    CHECK(pthread_create(&t[i], NULL, line_ask, &c[i]) == 0);
+    for (int k = 0; k < 2000 && line_length(&p) < (unsigned)i; k++) line_sleep(&c[0], 1);
+    CHECK(line_length(&p) == (unsigned)i);
+  }
+  atomic_store(&c[2].cut, true);
+  CHECK(pthread_join(t[2], NULL) == 0);
+  CHECK_RESULT(c[2].r, GZ_CHAIN_UNREACHABLE);
+  CHECK(line_length(&p) == 4);
+  for (int i = 1; i < 6; i++)
+    if (i != 2) CHECK(pthread_join(t[i], NULL) == 0 && c[i].r == GZ_CHAIN_OK);
+  CHECK(p.first == NULL && line_n == 5);
+  for (unsigned i = 0; i < 5 && i < line_n; i++) CHECK(line_who[i] == order[i]);
+  for (unsigned i = 1; i < line_n; i++) CHECK(line_at[i] - line_at[i - 1] >= PACE_MS);
+  for (int i = 0; i < 6; i++) gz_chain_destroy(&c[i].chain);
+  gz_esplora_pacer_destroy(&p);
+}
+
 static void test_time_limit_on_every_request(test_state *T) {
   fixture x;
   gz_chain_tip tip;
@@ -2582,6 +2682,7 @@ int main(void) {
   RUN(test_rate_limit);
   RUN(test_throttle_waited_out);
   RUN(test_shared_pacer);
+  RUN(test_pacer_line);
   RUN(test_time_limit_on_every_request);
   RUN(test_size_caps);
   RUN(test_small_buffer);
