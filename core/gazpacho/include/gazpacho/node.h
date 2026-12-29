@@ -687,9 +687,13 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 #define GZ_NODE_CHAN_WATCHES 408
 /* The most penalties the channel part sends again at one tip, over all its
  * channels: 4 x 5 x 44 (channel.md 10.3b rule 8); core/node/internal.h checks
- * it. The program's chain backlog holds these and every watch at once
+ * it. The last lane of the program's chain backlog holds them all at once
  * (program/pchain.c). */
 #define GZ_NODE_MAX_RESENDS 880
+/* Of these, the most that are the confirmed breaches', one a channel: 4 x 44.
+ * They are sent as any other broadcast (action.h, A BROADCAST SENT AGAIN),
+ * and no more of them than a chain guard's queue holds (program/pchain.c). */
+#define GZ_NODE_MAX_CONFIRMED_RESENDS 176
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

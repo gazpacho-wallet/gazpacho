@@ -78,9 +78,12 @@ gz_esplora_pacer *gzp_chain_pacer(const char *url, int local)
 /* The worker holds every watch the node can ask for at once; else a FULL
  * answer would come back at every start (review of PR 50, M2). */
 _Static_assert(GZ_NODE_MAX_WATCHES <= GZP_MAX_WATCHES, "the chain worker holds fewer watches than the node asks for");
-/* The backlog holds every watch and a whole tip's penalties at once (review e of #427, Medium 1). */
-_Static_assert(GZ_NODE_MAX_WATCHES + GZ_NODE_MAX_RESENDS <= GZP_CHAIN_BACKLOG,
-               "the chain backlog holds less than the node may ask for at once");
+/* The last lane holds every penalty a tip sends again at once, so that none is left out of a backlog of the usual
+ * size (review e of #427, Medium 1). And what a tip sends for the confirmed breaches is no more than the guards'
+ * queues and the answers' lane were sized for (docs/notes/chain-port.md 18.1, "A full queue"). */
+_Static_assert(GZ_NODE_MAX_RESENDS <= GZP_CHAIN_BACKLOG, "the last lane holds fewer penalties than a tip sends again");
+_Static_assert(GZ_NODE_MAX_CONFIRMED_RESENDS <= GZ_CHAINW_COPIES_MAX && GZ_NODE_MAX_CONFIRMED_RESENDS <= (GZP_CHAIN_BACKLOG + 3) / 4,
+               "the confirmed breaches' penalties are more than a guard, or the answers' lane, holds");
 
 enum { REQ_WATCH_TX = 1, REQ_WATCH_OUTPOINT, REQ_BROADCAST, REQ_UNWATCH_TX, REQ_UNWATCH_OUTPOINT, REQ_PACKAGE };
 
@@ -95,7 +98,6 @@ struct gzp_chain_req {
     uint8_t *tx; /* REQ_BROADCAST: a copy; REQ_PACKAGE: the parent then the child */
     size_t len;
     size_t parent_len; /* REQ_PACKAGE */
-    uint8_t order;     /* gz_broadcast_order_t; 0 for all but a broadcast */
 };
 
 void gzp_chain_none(gzp_chain_t *c, gz_network network)
@@ -141,7 +143,7 @@ static void backlog_clear(gzp_chain_t *c)
 /* One request to the worker. GZ_CHAINW_* */
 static int ask(gzp_chain_t *c, const gzp_chain_req_t *r)
 {
-    if (r->order >= GZ_BROADCAST_AGAIN && c->resend_id) return GZ_CHAINW_BUSY;   /* one at a time (pchain.h) */
+    if (r->lane == GZP_LANE_AGAIN && c->again_id) return GZ_CHAINW_BUSY;   /* one at a time (pchain.h, THE LAST LANE) */
     switch (r->kind) {
     case REQ_WATCH_TX: return gz_chainw_watch_tx_tagged(c->w, r->txid, r->depth, 0, r->gen);
     case REQ_WATCH_OUTPOINT:
@@ -182,7 +184,7 @@ static int refused(gzp_chain_t *c, const gzp_chain_req_t *r, int rc)
 static void taken(gzp_chain_t *c, gzp_chain_req_t *r)
 {
     if (r->kind == REQ_BROADCAST) c->inflight++;   /* until its final result (a swap waits for none) */
-    if (r->order >= GZ_BROADCAST_AGAIN) c->resend_id = r->id;
+    if (r->lane == GZP_LANE_AGAIN) c->again_id = r->id;
     if (r->kind == REQ_PACKAGE && c->n_pkgs < sizeof c->pkgs / sizeof c->pkgs[0]) {
         c->pkgs[c->n_pkgs].id = r->id;
         c->pkgs[c->n_pkgs].txs = r->tx;
@@ -251,51 +253,6 @@ int gzp_chain_retry(gzp_chain_t *c)
     return 0;
 }
 
-/* The backlog's place for a request of `order`: behind every one of the same or a lower order. */
-static void hold(gzp_chain_t *c, const gzp_chain_req_t *r)
-{
-    size_t at = c->n_backlog;
-    while (at > 0 && c->backlog[at - 1].order > r->order) at--;
-    memmove(c->backlog + at + 1, c->backlog + at, (c->n_backlog - at) * sizeof *c->backlog);
-    c->backlog[at] = *r;
-    c->n_backlog++;
-    c->n_lane[r->lane]++;
-}
-
-/* A penalty the full backlog has no room for: said, never an error (the node offers it again). Frees its copy. */
-static void left_out(gzp_chain_req_t *r)
-{
-    char hex[65];
-    gz_hash_to_hex(r->txid, hex);
-    gzp_log("chain-backlog-left-out id=%llu txid=%s order=%u", (unsigned long long)r->id, hex, (unsigned)r->order);
-    req_free(r);
-}
-
-/* 1 if the broadcast r already waits in the backlog, byte for byte: it is not kept twice. The one held moves up
- * if r's order is lower. Never one whose id a caller follows (a package's fallback): each of those has its own
- * result. */
-static int held_already(gzp_chain_t *c, const gzp_chain_req_t *r)
-{
-    size_t i;
-    gzp_chain_req_t h;
-    if (r->awaited) return 0;
-    for (i = 0; i < c->n_backlog; i++) {
-        const gzp_chain_req_t *q = &c->backlog[i];
-        if (q->kind == REQ_BROADCAST && !q->awaited && q->len == r->len && !memcmp(q->tx, r->tx, r->len)) break;
-    }
-    if (i == c->n_backlog) return 0;
-    h = c->backlog[i];
-    if (r->order < h.order) {
-        h.order = r->order;
-        memmove(c->backlog + i, c->backlog + i + 1, (c->n_backlog - i - 1) * sizeof *c->backlog);
-        c->n_backlog--;
-        c->n_lane[h.lane]--;
-        hold(c, &h);
-    }
-    gzp_log("broadcast-held id=%llu order=%u", (unsigned long long)h.id, (unsigned)h.order);
-    return 1;
-}
-
 /* How many requests a lane holds: the answers' a quarter (four channels' penalties are 176 at most), the others' all. */
 static size_t lane_room(const gzp_chain_t *c, int lane)
 {
@@ -317,13 +274,13 @@ static void backlog_drop(gzp_chain_t *c, size_t i, const char *why)
  * [DEVIATION] D-guard-4: with guards only a full lane of watches is fatal. A
  * full lane of answers lets its oldest go (what is newest pays most), and of
  * what else is sent the newcomer is not kept: written, and for a guard's
- * server still sent by the guard. */
+ * server still sent by the guard. THE LAST LANE (pchain.h) is the same with
+ * and without guards: full, the newcomer is left out, said, never fatal. */
 static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
 {
     int rc = GZ_CHAINW_BUSY;
     size_t at = 0;
-    if (!c->n_guards) r->lane = GZP_LANE_WATCH;
-    else r->order = GZ_BROADCAST_FIRST;   /* with guards the lanes decide, not the node's order */
+    if (!c->n_guards && r->lane != GZP_LANE_AGAIN) r->lane = GZP_LANE_WATCH;
     for (int l = 0; l <= r->lane; l++) at += c->n_lane[l];
     if (at == 0) {
         rc = ask(c, r);
@@ -337,26 +294,14 @@ static int submit(gzp_chain_t *c, gzp_chain_req_t *r)
             return k;
         }
     }
-    if (!c->n_guards) {   /* one line, in the broadcasts' order (THE BACKLOG RULE, pchain.h) */
-        if (c->n_backlog == c->backlog_cap) {
-            if (c->backlog[c->n_backlog - 1].order > r->order) {   /* the last of the highest order gives way */
-                c->n_lane[c->backlog[c->n_backlog - 1].lane]--;
-                left_out(&c->backlog[--c->n_backlog]);
-            } else if (r->order > GZ_BROADCAST_FIRST) {
-                left_out(r);
-                return 1;
-            } else {
-                c->why = "chain-backlog-full";
-                gzp_log("chain-backlog-full held=%zu", c->n_backlog);
-                req_free(r);
-                return -1;
-            }
-        }
-        hold(c, r);
-        gzp_log("chain-busy kind=%d held=%zu", r->kind, c->n_backlog);
-        return 0;
-    }
     if (c->n_lane[r->lane] >= lane_room(c, r->lane)) {
+        if (r->lane == GZP_LANE_AGAIN) {   /* the node offers it again at the next tip */
+            char hex[65];
+            gz_hash_to_hex(r->txid, hex);
+            gzp_log("chain-resend-left-out id=%llu txid=%s held=%zu", (unsigned long long)r->id, hex, c->n_lane[r->lane]);
+            req_free(r);
+            return 1;
+        }
         if (r->lane == GZP_LANE_WATCH) {
             c->why = "chain-backlog-full";
             gzp_log("chain-backlog-full held=%zu", c->n_backlog);
@@ -542,7 +487,27 @@ static int backlog_spares(gzp_chain_t *c, const uint8_t *tx, size_t len, const g
     return 1;
 }
 
-static int broadcast_in(gzp_chain_t *c, const uint8_t *tx, size_t len, uint8_t order, uint64_t *id)
+/* THE LAST LANE (pchain.h): a penalty a tip sends again is not kept twice, wherever the one that waits is; and one
+ * that waits in the last lane leaves it when the same bytes are sent by a report (its breach is confirmed now, or a
+ * server shows it), to be queued where such a broadcast goes. 1: it is not queued. */
+static int again_spares(gzp_chain_t *c, const uint8_t *tx, size_t len, int again, const char *hex)
+{
+    for (size_t i = 0; i < c->n_backlog; i++) {
+        const gzp_chain_req_t *q = &c->backlog[i];
+        if (q->kind != REQ_BROADCAST || q->len != len || memcmp(q->tx, tx, len) != 0) continue;
+        if (again) {
+            gzp_log("resend-waits-already id=%llu txid=%s", (unsigned long long)q->id, hex);
+            return 1;
+        }
+        if (q->lane == GZP_LANE_AGAIN) {
+            backlog_drop(c, i, "resend-moves-up");
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static int broadcast_in(gzp_chain_t *c, const uint8_t *tx, size_t len, int again, uint64_t *id)
 {
     gzp_chain_req_t r;
     uint8_t txid[32];
@@ -570,7 +535,13 @@ static int broadcast_in(gzp_chain_t *c, const uint8_t *tx, size_t len, uint8_t o
         return 0;
     }
     gz_hash_to_hex(txid, hex);
-    copies = guards_copy(c, tx, len, hex);
+    if (!id && again_spares(c, tx, len, again, hex)) {
+        gzpc_broadcast(txid, NULL, len, gzpc_vsize(tx, len), GZPC_QUEUED);
+        return 0;
+    }
+    /* no copy of a penalty sent again: the guards hold what answers a breach a server shows, sent at its report */
+    memset(&copies, 0, sizeof copies);
+    if (!again) copies = guards_copy(c, tx, len, hex);
     /* a package's parent (`id` asked for) is always queued: its child waits for its result */
     if (c->n_guards && !id && backlog_spares(c, tx, len, &copies, hex)) {
         gzpc_broadcast(txid, NULL, len, gzpc_vsize(tx, len), GZPC_QUEUED);
@@ -580,17 +551,12 @@ static int broadcast_in(gzp_chain_t *c, const uint8_t *tx, size_t len, uint8_t o
     r.kind = REQ_BROADCAST;
     r.awaited = id != NULL;
     r.lane = copies.answers && !id ? GZP_LANE_ANSWER : GZP_LANE_SEND;
+    if (again) r.lane = GZP_LANE_AGAIN;
+    memcpy(r.txid, txid, 32);
     r.id = ++c->next_id;
     if (!(r.tx = malloc(len))) return -1;
     memcpy(r.tx, tx, len);
     r.len = len;
-    memcpy(r.txid, txid, 32);
-    r.order = order;
-    if (!c->n_guards && held_already(c, &r)) {   /* the one line keeps no broadcast twice (pchain.h) */
-        req_free(&r);
-        gzpc_broadcast(txid, NULL, len, gzpc_vsize(tx, len), GZPC_QUEUED);
-        return 0;
-    }
     if (id) *id = r.id;
     gzp_log("broadcast-queued id=%llu txid=%s", (unsigned long long)r.id, hex);
     {
@@ -603,12 +569,12 @@ static int broadcast_in(gzp_chain_t *c, const uint8_t *tx, size_t len, uint8_t o
 
 int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id)
 {
-    return broadcast_in(c, tx, len, GZ_BROADCAST_FIRST, id);
+    return broadcast_in(c, tx, len, 0, id);
 }
 
-int gzp_chain_broadcast_order(gzp_chain_t *c, const uint8_t *tx, size_t len, uint8_t order)
+int gzp_chain_broadcast_again(gzp_chain_t *c, const uint8_t *tx, size_t len)
 {
-    return broadcast_in(c, tx, len, order, NULL);
+    return broadcast_in(c, tx, len, 1, NULL);
 }
 
 int gzp_chain_broadcast_package(gzp_chain_t *c, const uint8_t *txs, size_t len, size_t parent_len)
@@ -885,7 +851,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
                     gz_chainw_outcome_name(w.broadcast.outcome), w.broadcast.final ? 1 : 0, w.broadcast.attempts);
             if (!w.broadcast.final) continue;
             if (!w.broadcast.package && c->inflight) c->inflight--;
-            if (w.broadcast.id == c->resend_id) c->resend_id = 0;
+            if (w.broadcast.id == c->again_id) c->again_id = 0;
             if (w.broadcast.package) {
                 size_t k;
                 gz_chainw_outcome po = w.broadcast.parent_outcome ? w.broadcast.parent_outcome : w.broadcast.outcome;
@@ -1775,7 +1741,7 @@ void gzp_chain_restart(gzp_chain_t *c)
     c->why = NULL;
     c->n_watches = 0;   /* the new incarnation sets its watches again (node.h rule 4) */
     c->inflight = 0;
-    c->resend_id = 0;
+    c->again_id = 0;
     if (c->active && c->w) {
         uint64_t g = gz_chainw_reset(c->w);
         gzp_log("chain-restart generation=%llu", (unsigned long long)g);

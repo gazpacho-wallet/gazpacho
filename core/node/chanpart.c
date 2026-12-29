@@ -4638,13 +4638,6 @@ static int spend_verdict(const chp_t *p, uint32_t pen)
     return GZ_FC_ASK;
 }
 
-/* The order of penalty `pen` at a report (channel.md 10.3b rule 9): the confirmed breach's before every other. */
-static uint8_t report_order(const chp_chan_t *k, uint32_t pen)
-{
-    const gz_chw_entry_t *e = lead_entry(k);
-    return e && entry_has_pen(e, pen) ? GZ_BROADCAST_FIRST : GZ_BROADCAST_REPORTED;
-}
-
 /* ROOM FOR A KEPT COMMITMENT'S PENALTY (channel.md 10.3b rule 8): the resend set is full and `pen` is one of a
  * recorded breach's or of the confirmed breach's. The set holds CHP_ROOM commitments' worst case and a kept
  * commitment's penalties are at most GZ_CH_MAX_PENALTY (gz_chw_add refuses a longer entry), so a full set
@@ -4717,7 +4710,6 @@ static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t p
     }
     b.u.broadcast.tx.data = gz_chw_raw(k->file, pen);
     b.u.broadcast.tx.len = q->len;
-    b.u.broadcast.order = report_order(k, pen);
     if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;
     t_head(&t, "chan-penalty", k);
     t_str(&t, " target=");
@@ -5305,7 +5297,6 @@ static gz_status_t on_spent_one_source(gz_node_t *c, const gz_chain_event_t *ce,
             }
             b.u.broadcast.tx.data = gz_chw_raw(k->file, w->act[j].pen);
             b.u.broadcast.tx.len = q->len;
-            b.u.broadcast.order = report_order(k, w->act[j].pen);   /* one source's word confirms nothing (rule 6) */
             if ((st = gz_action_list_add(out, &b)) != GZ_OK) break;
             t_head(&t, "chan-penalty-one-source", k);
             t_str(&t, " txid=");
@@ -5329,12 +5320,14 @@ static gz_status_t on_spent_one_source(gz_node_t *c, const gz_chain_event_t *ce,
  * confirmation is sent again (channel.md 10.3b); a one-rung penalty
  * (channel.md 10.3a) has no higher rung to move to.
  * THE ORDER (rule 9): over all channels, first the penalties of the confirmed breaches, then the recorded
- * breaches', then any other: the chain servers are asked slowly, and only a confirmed breach's can be taken. */
+ * breaches', then any other: the chain servers are asked slowly, and only a confirmed breach's can be taken.
+ * All but the confirmed breaches' are marked `again` (action.h): the program lets them wait behind everything
+ * else. A penalty at a report is never marked: it answers what a chain source has just shown. */
 static gz_status_t on_tip(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
     gz_status_t st = GZ_OK;
-    uint8_t order[GZ_NODE_MAX_CHANNELS][CHP_RESENDS];
+    uint8_t order[GZ_NODE_MAX_CHANNELS][CHP_RESENDS];   /* 0: the confirmed breach's, 1: a recorded breach's, 2: any other */
     uint32_t n[GZ_NODE_MAX_CHANNELS] = {0}, sent[GZ_NODE_MAX_CHANNELS] = {0};   /* n: 0 for a channel with nothing to send */
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         chp_chan_t *k = &p->ch[i];
@@ -5346,13 +5339,13 @@ static gz_status_t on_tip(gz_node_t *c, const gz_chain_event_t *ce, gz_action_li
         n[i] = k->n_retry;
         for (uint32_t j = 0; j < n[i]; j++) {
             uint32_t pen = k->retry[j].pen;
-            order[i][j] = GZ_BROADCAST_LAST;
+            order[i][j] = 2;
             for (uint32_t b = 0; b < k->n_breach; b++)
-                if (kept[b] && entry_has_pen(kept[b], pen)) order[i][j] = GZ_BROADCAST_AGAIN;
-            if (lead && entry_has_pen(lead, pen)) order[i][j] = GZ_BROADCAST_FIRST;
+                if (kept[b] && entry_has_pen(kept[b], pen)) order[i][j] = 1;
+            if (lead && entry_has_pen(lead, pen)) order[i][j] = 0;
         }
     }
-    for (uint8_t o = GZ_BROADCAST_FIRST; o <= GZ_BROADCAST_LAST; o++) {
+    for (uint8_t o = 0; o <= 2; o++) {
         for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
             const chp_chan_t *k = &p->ch[i];
             for (uint32_t j = 0; j < n[i]; j++) {
@@ -5360,7 +5353,7 @@ static gz_status_t on_tip(gz_node_t *c, const gz_chain_event_t *ce, gz_action_li
                 if (order[i][j] != o || k->retry[j].conf > 0) continue;
                 b.u.broadcast.tx.data = gz_chw_raw(k->file, k->retry[j].pen);
                 b.u.broadcast.tx.len = k->file->pen[k->retry[j].pen].len;
-                b.u.broadcast.order = o;
+                b.u.broadcast.again = o != 0;
                 if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;
                 sent[i]++;
             }

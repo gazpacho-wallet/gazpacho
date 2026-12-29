@@ -889,8 +889,9 @@ static void execute_one(void *ctx, const gz_action_t *a)
             break;
         }
 #endif
-        chain_answer(ex, gzp_chain_broadcast_order(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len,
-                                                   a->u.broadcast.order),
+        chain_answer(ex, a->u.broadcast.again
+                             ? gzp_chain_broadcast_again(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len)
+                             : gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
                      "chain-backlog-full");
 #ifdef GZP_TEST_BUILD
         if (!ex->fatal) gzp_fault_after_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
@@ -1307,8 +1308,8 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  *   chain-tx TXID-HEX CONF [H]    a GZ_CHAIN_TX_CONFIRMED report (in the block at height H when given)
  *   chain-unconf TXID-HEX         a GZ_CHAIN_TX_UNCONFIRMED report (reorganised out)
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
- *   chain-broadcast TX-HEX [ORDER]  bytes straight to the chain adapter's broadcast (pchain.c), as a
- *                                 BROADCAST action of that order (0) would; the result comes back as an event
+ *   chain-broadcast TX-HEX [again]  bytes straight to the chain adapter's broadcast (pchain.c), as a
+ *                                 BROADCAST action would (with "again": one marked so); the result comes back as an event
  *   chain-package TXS-HEX PLEN    the same for a package: TXS the parent's PLEN bytes, then the child's
  *   raw-kind KIND [zero]          a raw factory message of KIND on every connection
  *   sync-fail-ping                the next batch that holds a ping record is written and its sync fails
@@ -1449,7 +1450,8 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (!tx) abort();
         if (gzp_unhex(a1, strlen(a1), tx, n)) {
             gzp_log("test-chain-broadcast len=%zu", n);
-            chain_answer(ex, gzp_chain_broadcast_order(ex->chain, tx, n, (uint8_t)(a2 ? strtoul(a2, NULL, 10) : 0)),
+            chain_answer(ex, a2 && !strcmp(a2, "again") ? gzp_chain_broadcast_again(ex->chain, tx, n)
+                                                        : gzp_chain_broadcast(ex->chain, tx, n, NULL),
                          "chain-backlog-full");
         } else {
             gzp_log("test-command bad line");

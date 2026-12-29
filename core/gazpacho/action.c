@@ -127,7 +127,7 @@ static gz_status_t copy_payload(gz_action_list_t *list, gz_action_t *dst, const 
     case GZ_ACTION_SAVE:         return copy_save(list, dst, src);
     case GZ_ACTION_SEND:         return copy_send(list, dst, src);
     case GZ_ACTION_BROADCAST:
-        if (src->u.broadcast.order > GZ_BROADCAST_LAST) return GZ_ERR_ARGUMENT;
+        if (src->u.broadcast.again > 1) return GZ_ERR_ARGUMENT;
         return copy_bytes(list, &dst->u.broadcast.tx, src->u.broadcast.tx);
     case GZ_ACTION_WATCH_SCRIPT: return GZ_ERR_ARGUMENT; /* retired (contract v2, section 10) */
     case GZ_ACTION_WATCH_TX:     return src->u.watch_tx.depth ? GZ_OK : GZ_ERR_ARGUMENT;

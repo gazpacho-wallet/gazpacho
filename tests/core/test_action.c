@@ -38,9 +38,9 @@ static void test_deep_copy_of_every_kind(void)
     CHECK(gz_action_list_add(&list, &a) == GZ_OK);
     a = (gz_action_t){.kind = GZ_ACTION_BROADCAST};
     a.u.broadcast.tx = (gz_bytes_t){src, 3};
-    a.u.broadcast.order = GZ_BROADCAST_LAST + 1;           /* no such order */
+    a.u.broadcast.again = 2;                               /* 0 or 1 */
     CHECK(gz_action_list_add(&list, &a) == GZ_ERR_ARGUMENT && list.count == 1);
-    a.u.broadcast.order = GZ_BROADCAST_LAST;
+    a.u.broadcast.again = 1;
     CHECK(gz_action_list_add(&list, &a) == GZ_OK);
     a = (gz_action_t){.kind = GZ_ACTION_CONNECT};
     a.u.connect.address = (gz_bytes_t){addr, 7};           /* no port: not an address (the address rule) */
@@ -61,7 +61,7 @@ static void test_deep_copy_of_every_kind(void)
           list.slots[0].u.send.records.data[3] == 6);
     CHECK(list.slots[0].u.send.records.data != src);
     CHECK(list.slots[1].u.broadcast.tx.len == 3 && list.slots[1].u.broadcast.tx.data[2] == 7 &&
-          list.slots[1].u.broadcast.order == GZ_BROADCAST_LAST);
+          list.slots[1].u.broadcast.again == 1);
     CHECK(list.slots[2].u.connect.address.len == 11 && list.slots[2].u.connect.address.data[10] == '8' &&
           list.slots[2].u.connect.key_index == 77);
     CHECK(list.slots[2].u.connect.address.data >= bytes && list.slots[2].u.connect.address.data < bytes + sizeof bytes);

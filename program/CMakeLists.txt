@@ -409,7 +409,7 @@ gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_pr
 # against loopback servers over HTTP, so it needs the libcurl transport, as program_chain_stub does: a build without
 # it (the clang, MemorySanitizer and valgrind jobs) compiles the file and registers no scene, since there the program
 # refuses any chain server at its start and a scene could only fail, or pass by doing nothing. The gcc builds (OFF
-# and ON) and the nightly sanitizer builds run all twelve.
+# and ON) and the nightly sanitizer builds run all thirteen.
 add_executable(test_program_chain_real ${CMAKE_SOURCE_DIR}/tests/program/test_chain_real.c)
 target_link_libraries(test_program_chain_real PRIVATE gazpacho_program_test)
 target_compile_options(test_program_chain_real PRIVATE ${GZ_NEW_CODE_WARNINGS})
@@ -423,12 +423,15 @@ if(TARGET gazpacho_chain_curl)
   add_test(NAME program_chain_real_edges COMMAND test_program_chain_real edges)
   add_test(NAME program_chain_real_backlog COMMAND test_program_chain_real backlog)
   add_test(NAME program_chain_real_rows COMMAND test_program_chain_real rows)
+  # The last lane of the backlog at the real limits: 880 penalties sent again, a confirmed breach's 44 (pchain.h,
+  # THE LAST LANE; spec/channel.md 10.3b rule 9; reviews e and f of #427).
+  add_test(NAME program_chain_real_resends COMMAND test_program_chain_real resends)
   add_test(NAME program_chain_real_crowd1 COMMAND test_program_chain_real crowd1)
   add_test(NAME program_chain_real_crowd2 COMMAND test_program_chain_real crowd2)
   add_test(NAME program_chain_real_crowd3 COMMAND test_program_chain_real crowd3)
   set_tests_properties(program_chain_real_tip program_chain_real_bytes program_chain_real_hang program_chain_real_decoy
                        program_chain_real_early program_chain_real_two-slow program_chain_real_edges
-                       program_chain_real_backlog program_chain_real_rows program_chain_real_crowd1
+                       program_chain_real_backlog program_chain_real_rows program_chain_real_resends program_chain_real_crowd1
                        program_chain_real_crowd2 program_chain_real_crowd3 PROPERTIES TIMEOUT 400)
 endif()
 # One pace per chain server for all the program's clients (signet run 2's preparation).

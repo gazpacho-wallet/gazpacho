@@ -1,0 +1,21 @@
+# Mutants of the last lane of the program's chain backlog (program/pchain.h, THE LAST LANE; spec/channel.md 10.3b
+# rule 9; reviews e and f of #427): the penalties a tip sends again for breaches that are not confirmed. Run by
+# tools/mutate-lock-program.py, the runner that builds the program and runs a chosen ctest per file (as
+# chain-guards.txt does). The node's half (which penalties are marked, and their order) is tests/node/mutants.d/resend.txt.
+# tests: ^program_chain_real_(resends|backlog)$
+ll-lane	program/pchain.c	if (again) r.lane = GZP_LANE_AGAIN;	;
+ll-one-at-a-time	program/pchain.c	if (r->lane == GZP_LANE_AGAIN && c->again_id) return GZ_CHAINW_BUSY;	;
+ll-again-stuck	program/pchain.c	if (w.broadcast.id == c->again_id) c->again_id = 0;	;
+ll-restart-stuck	program/pchain.c	    c->inflight = 0;\n    c->again_id = 0;	    c->inflight = 0;
+ll-own-line	program/pchain.c	if (!c->n_guards && r->lane != GZP_LANE_AGAIN) r->lane = GZP_LANE_WATCH;	if (!c->n_guards) r->lane = GZP_LANE_WATCH;
+ll-twice	program/pchain.c	if (q->kind != REQ_BROADCAST || q->len != len || memcmp(q->tx, tx, len) != 0) continue;	continue;
+ll-again-rotates	program/pchain.c	        if (again) {\n            gzp_log("resend-waits-already	        if (0) {\n            gzp_log("resend-waits-already
+ll-no-move-up	program/pchain.c	            backlog_drop(c, i, "resend-moves-up");\n            return 0;	            return 1;
+ll-move-any	program/pchain.c	        if (q->lane == GZP_LANE_AGAIN) {\n            backlog_drop(c, i, "resend-moves-up");	        if (1) {\n            backlog_drop(c, i, "resend-moves-up");
+ll-copies	program/pchain.c	if (!again) copies = guards_copy(c, tx, len, hex);	copies = guards_copy(c, tx, len, hex);
+ll-full-fatal	program/pchain.c	            req_free(r);\n            return 1;\n        }\n        if (r->lane == GZP_LANE_WATCH) {	            req_free(r);\n            return -1;\n        }\n        if (r->lane == GZP_LANE_WATCH) {
+ll-full-grows	program/pchain.c	        if (r->lane == GZP_LANE_AGAIN) {   /* the node offers it again at the next tip */	        if (0) {
+ll-executor	program/executor.c	chain_answer(ex, a->u.broadcast.again\n	chain_answer(ex, 0\n
+# tests: ^program_chain_backlog$
+ll-left-unsaid	program/pchain.c	gzp_log("chain-resend-left-out id=%llu	if (0) gzp_log("chain-resend-left-out id=%llu
+ll-test-command	program/executor.c	a2 && !strcmp(a2, "again") ? gzp_chain_broadcast_again(ex->chain, tx, n)	0 ? gzp_chain_broadcast_again(ex->chain, tx, n)
