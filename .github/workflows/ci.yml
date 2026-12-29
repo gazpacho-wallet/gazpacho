@@ -1450,7 +1450,8 @@ jobs:
         working-directory: tests/web
         run: |
           bash "$GITHUB_WORKSPACE/.github/actions/ci-sources/retry.sh" npm ci
-          bash "$GITHUB_WORKSPACE/.github/actions/ci-sources/retry.sh" npx playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-sources/apt.sh" --playwright chromium
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-sources/retry.sh" npx playwright install chromium
       - name: The interface, every Slice 1 flow, against the fake backend
         working-directory: tests/web
         # GZ_PROGRAM: tests/web/multiprocess.spec.mjs drives real gazpacho-test processes

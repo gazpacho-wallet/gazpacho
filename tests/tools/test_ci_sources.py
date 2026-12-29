@@ -19,16 +19,25 @@ docs/notes/ci.md, "Shared sources").
    Playwright, pip, curl and git download is one that is tried again. A copy
    whose download failed is dropped with a warning, and a change to the
    action runs the workflows that use it.
+5. apt.sh against a stand-in apt that hangs, fails, then works: each try is
+   stopped at its limit, the later ones use the next mirror, the packages stay
+   the same; when every try fails the last line says what failed; packages the
+   machine has are not installed again. retry.sh stops a command that hangs.
+6. The re-runs of ci-status.yml and ci-label.yml against a stand-in gh: a
+   draft's skipped run and a run of an older commit are never re-run (a re-run
+   cancels the pull request's run in progress, 2026-12-28).
 Standard library only; nothing is built and no network is used.
 """
 import glob
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ACTION = os.path.join(ROOT, ".github", "actions", "ci-sources")
@@ -302,13 +311,150 @@ for path in sorted(glob.glob(os.path.join(ROOT, ".github", "**", "*.yml"), recur
         check("ci-sources" not in m.group(0) and "gz-sources" not in m.group(0) and "tarballs" not in m.group(0), name + ": no cache holds the sources")
     for line in text.split("\n"):
         if re.search(r"\bcurl -", line):
-            check("--retry 4 --retry-delay 45 --retry-all-errors" in line, name + ": curl tries again: " + line.strip()[:60])
+            check("--retry 4 --retry-delay 45 --retry-all-errors --max-time " in line, name + ": curl tries again, each try bounded: " + line.strip()[:60])
         if re.search(r"\bgit (?:-C \S+ )?(?:fetch|clone)\b", line):
             check("retry.sh" in line, name + ": tried again: " + line.strip()[-60:])
         if re.search(r"\bnpm ci\b|playwright install|pip install", line):
             check("retry.sh" in line, name + ": tried again: " + line.strip()[-50:])
-        if "apt-get" in line and not name.endswith("gz-build/action.yml"):
+        if re.search(r"\bapt(?:-get|itude)?\s|--with-deps|install-deps", line):
             check(False, name + ": packages go through apt.sh: " + line.strip()[:60])
+        if re.search(r"GZ_(?:APT|RETRY)_", line):
+            check(False, name + ": the limits and pauses are the scripts' own: " + line.strip()[:60])
+
+# --- 5. apt.sh -------------------------------------------------------------------------
+APT = os.path.join(ACTION, "apt.sh")
+abin = os.path.join(T, "aptbin")
+# sudo: runs the command, and never lets it near this machine's own /etc/apt.
+write(os.path.join(abin, "sudo"), '#!/bin/sh\ncase " $* " in *" /etc/apt"*) echo "own /etc/apt" >> "$D/log"; exit 99;; esac\nexec "$@"\n', 0o755)
+write(os.path.join(abin, "dpkg-query"), '#!/bin/sh\nfor p; do :; done\ncase " $HAVE " in *" $p "*) printf installed;; *) exit 1;; esac\n', 0o755)
+write(os.path.join(abin, "dpkg"), '#!/bin/sh\necho "dpkg $*" >> "$D/log"\n', 0o755)
+write(os.path.join(abin, "npx"), '#!/bin/sh\necho "npx $*" >> "$D/log"\nprintf "%s\\n" "$NPX"\n', 0o755)
+# apt-get: call number N does what word N of PLAN says; "ok" after the last.
+write(os.path.join(abin, "apt-get"), """#!/bin/sh
+n=$(cat "$D/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$D/n"
+echo "apt-get $* [$(sed -n 's,.*//\\([^/]*\\)/.*,\\1,p' "$GZ_APT_ETC/apt-mirrors.txt" | head -n 1)]" >> "$D/log"
+set -- $PLAN; [ "$n" -le $# ] || { [ -n "$REST" ] && set -- "$REST" || exit 0; n=1; }
+shift $((n - 1))
+case $1 in hang) exec sleep 60;; fail) exit 100;; esac
+""", 0o755)
+MIRRORS = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+
+
+def apt(plan, *args, rest="", have="", npx="", mirrors=MIRRORS):
+    runs[0] += 1
+    d = os.path.join(T, "apt%d" % runs[0])
+    write(os.path.join(d, "etc", "apt-mirrors.txt"), mirrors)
+    write(os.path.join(d, "etc", "sources.list.d", "ubuntu.sources"), "URIs: http://azure.archive.ubuntu.com/ubuntu/\n")
+    write(os.path.join(d, "etc", "sources.list.d", "microsoft-prod.list"), "x\n")
+    env = dict(BASE_ENV, PATH=abin + ":" + BASE_ENV["PATH"], D=d, PLAN=plan, REST=rest, HAVE=have, NPX=npx,
+               GZ_APT_ETC=os.path.join(d, "etc"), GZ_APT_LIMIT="4", GZ_APT_DELAYS="0 0 0")
+    t0 = time.monotonic()
+    r = subprocess.run(["bash", APT] + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r.took = time.monotonic() - t0
+    log = os.path.join(d, "log")
+    r.log = open(log).read().splitlines() if os.path.exists(log) else []
+    r.last = (r.stdout.strip().split("\n") or [""])[-1]
+    r.etc = os.path.join(d, "etc")
+    check("own /etc/apt" not in r.log, "apt.sh: the test stays out of this machine's /etc/apt")
+    return r
+
+
+def installs(r):
+    return [l for l in r.log if " install " in l]
+
+
+AZ, UB = "[azure.archive.ubuntu.com]", "[archive.ubuntu.com]"
+r = apt("ok hang fail ok ok ok", "cmake", "valgrind")
+check(r.returncode == 0 and 2 <= r.took < 30, "apt.sh: a try that hangs, one that fails, then one that works (%.0f s) %s" % (r.took, r.last))
+check([l.split()[1] for l in r.log] == ["update", "install", "update", "update", "install", "install"], "apt.sh: the lists are read again in every try")
+check(all(l.endswith("cmake valgrind " + (AZ if i == 0 else UB)) for i, l in enumerate(installs(r))),
+      "apt.sh: the same packages in every try, the next mirror from the second on")
+check(["--download-only" in l for l in installs(r)] == [True, True, False] and "--no-download" in installs(r)[-1],
+      "apt.sh: downloads first, then unpacks without fetching")
+check("azure" not in open(os.path.join(r.etc, "sources.list.d", "ubuntu.sources")).read() and
+      not os.path.exists(os.path.join(r.etc, "sources.list.d", "microsoft-prod.list")), "apt.sh: apt's lists name the next mirror")
+r = apt("", "cmake", "valgrind", rest="fail")
+check(r.returncode == 1 and len(r.log) == 4 and r.last.startswith("::error::") and "all 4 tries failed" in r.last and
+      "reading the package lists" in r.last and "status 100" in r.last and r.last.endswith("cmake valgrind"), "apt.sh: every try fails: " + r.last)
+r = apt("", "cmake", rest="hang")
+check(r.returncode == 1 and r.took < 60 and "stopped at its limit" in r.last, "apt.sh: every try hangs, and it still ends (%.0f s): %s" % (r.took, r.last))
+r = apt("ok fail ok fail ok fail ok fail", "cmake")
+check(r.returncode == 1 and "downloading the packages" in r.last, "apt.sh: the last line names the download: " + r.last)
+r = apt("ok ok hang ok ok ok", "cmake")
+check(r.returncode == 0 and r.log[3] == "dpkg --configure -a", "apt.sh: an unpacking that was stopped is finished in the next try")
+r = apt("fail", "cmake", mirrors="http://azure.archive.ubuntu.com/ubuntu/\n")
+check(r.returncode == 0 and r.log[-1].endswith(UB), "apt.sh: a list with the runner's own mirror only gets another")
+r = apt("", "cmake", "valgrind", have="cmake valgrind", rest="fail")
+check(r.returncode == 0 and r.log == [] and "already installed" in r.stdout, "apt.sh: nothing is done when all packages are there")
+r = apt("", "cmake", "valgrind", have="cmake")
+check(r.returncode == 0 and len(installs(r)) == 2, "apt.sh: one missing package is installed")
+r = apt("", "--allow-unauthenticated", "cmake")
+check(r.returncode == 1 and r.log == [], "apt.sh: an option is not a package")
+r = apt("", "--playwright", "chromium", npx='sudo -- sh -c "apt-get update&& apt-get install -y --no-install-recommends libnss3 libx11-6 xvfb"')
+check(r.returncode == 0 and r.log[0] == "npx playwright install-deps --dry-run chromium" and
+      all("--no-install-recommends" in l and l.endswith("libnss3 libx11-6 xvfb " + AZ) for l in installs(r)) and len(installs(r)) == 2,
+      "apt.sh: Playwright's own list of packages")
+r = apt("", "--playwright", "chromium", npx="something else")
+check(r.returncode == 1 and len(r.log) == 1, "apt.sh: a list from Playwright that cannot be read is an error: " + r.last)
+text = code(read(".github", "actions", "ci-sources", "apt.sh"))
+check(not re.search(r"(?i)unauthenticated|insecure|trusted|force-yes|--force|Verify|gpgv", text), "apt.sh: no signature check is weakened")
+check("GZ_APT_LIMIT-180}" in text and "GZ_APT_DELAYS-15 30 60}" in text and "GZ_RETRY_LIMIT-180}" in read(".github", "actions", "ci-sources", "retry.sh"),
+      "apt.sh, retry.sh: three minutes a try")
+check(re.search(r'ci-sources/apt\.sh" \$PKGS \$extra$', gz, re.M) is not None, "gz-build: its packages go through apt.sh")
+t0 = time.monotonic()
+r = subprocess.run(["bash", RETRY, "sleep", "60"], env=dict(BASE_ENV, GZ_RETRY_DELAYS="0", GZ_RETRY_LIMIT="1"), capture_output=True)
+check(r.returncode == 124 and time.monotonic() - t0 < 30, "retry.sh: a command that hangs is stopped in every try")
+
+# --- 6. re-runs never cancel the pull request's own run ----------------------------------
+gbin = os.path.join(T, "ghbin")
+# gh: list number N (the last one stays) of the runs through --jq; a re-run is logged.
+write(os.path.join(gbin, "gh"), """#!/bin/sh
+case "$*" in *"-X POST"*) echo "$*" >> "$D/posts"; exit 0;; esac
+while [ $# -gt 0 ]; do case $1 in --jq) q=$2; shift;; repos/*) u=$1;; esac; shift; done
+case $u in
+*/jobs?*) r=${u%/jobs*}; echo "{\\"jobs\\":[{\\"id\\":${r##*/}00,\\"name\\":\\"$JOB\\",\\"conclusion\\":\\"failure\\"}]}" | jq -r "$q";;
+*/runs/*) jq ".workflow_runs[] | select(.id == ${u##*/})" "$D/list1" | jq -r "$q";;
+*) n=$(cat "$D/n" 2>/dev/null || echo 0); n=$((n + 1)); [ -f "$D/list$n" ] || n=$((n - 1)); echo "$n" > "$D/n"; jq -r "$q" "$D/list$n";;
+esac
+""", 0o755)
+write(os.path.join(gbin, "sleep"), "#!/bin/sh\n", 0o755)
+A, B = "a" * 40, "b" * 40
+
+
+def listed(i, conclusion, head=A):
+    return {"id": i, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion, "created_at": "2026-12-28T21:%02d:00Z" % i,
+            "pull_requests": [{"number": 433, "head": {"sha": head}}]}
+
+
+def reruns(name, *lists):
+    runs[0] += 1
+    d = os.path.join(T, "gh%d" % runs[0])
+    for n, l in enumerate(lists, 1):
+        write(os.path.join(d, "list%d" % n), json.dumps({"workflow_runs": sorted(l, key=lambda x: -x["id"])}))
+    script = read(".github", "workflows", name).split("        run: |\n")[-1]
+    script = "\n".join(l[10:] for l in script.split("\n"))
+    env = dict(BASE_ENV, PATH=gbin + ":" + BASE_ENV["PATH"], D=d, SHA=A, PR="433", GITHUB_REPOSITORY="o/r", GITHUB_STEP_SUMMARY=os.path.join(d, "s"),
+               JOB="signer boundary" if name == "ci-label.yml" else "no addresses or local paths")
+    r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+    p = os.path.join(d, "posts")
+    r.jobs = re.findall(r"actions/jobs/(\d+)/rerun", open(p).read()) if os.path.exists(p) else []
+    return r
+
+
+if shutil.which("jq") is None:
+    check(not os.environ.get("GITHUB_ACTIONS"), "jq is here (the re-run tests need it; skipped)")
+else:
+    for name in ("ci-status.yml", "ci-label.yml"):
+        r = reruns(name, [listed(10, "skipped")])
+        check(r.jobs == [], name + ": a draft's skipped run is not re-run (2026-12-28) " + r.stderr[-200:])
+        r = reruns(name, [listed(10, "skipped"), listed(11, None)], [listed(10, "skipped"), listed(11, None)], [listed(10, "skipped"), listed(11, "failure")])
+        check(r.returncode == 0 and r.jobs == ["1100"], name + ": the run marking it ready started is waited for and re-run " + r.stderr[-200:])
+        r = reruns(name, [listed(11, None)], [listed(11, None)], [listed(11, "cancelled", head=B)])
+        check(r.jobs == [], name + ": a run that a newer push replaced is not re-run")
+    r = reruns("ci-status.yml", [listed(10, "skipped")])
+    check(r.returncode == 0, "ci-status.yml: nothing to re-run on a draft is no error")
+for name in ("ci-status.yml", "ci-label.yml"):
+    check(read(".github", "workflows", name).count("/rerun\"") == 1, name + ": one place re-runs a job")
 
 shutil.rmtree(T, ignore_errors=True)
 print("%d failure(s)" % len(failures))
