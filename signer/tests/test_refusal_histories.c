@@ -323,7 +323,10 @@ static int do_settle(sim_node_t *x, int all)
         secret_of((uint32_t)(y - pays), pre, h);
         if (y->released || (!y->refused_back && rnd(2))) {
             r = sim_call_fulfill(&S, x, log[k].id, pre);
-            if (r == 0) y->released = 1;
+            if (r == 0) {
+                y->released = 1;
+                y->amount = log[k].amount;   /* what it was offered for: a hacked host may offer it again for less */
+            }
         } else {
             r = sim_call_fail(&S, x, log[k].id);
             if (r == 0) y->refused_back = 1;
@@ -345,7 +348,7 @@ static int deliver(sim_node_t *x)
     r = sim_deliver(&S, x);
     if (type == GZ_CHE_MSG_REFUSED && x == &S.host && r == 0) {
         C.refusals++;
-        if (back && !S.host.e->p.waiting_revoke) {
+        if (back && !S.host.e->p.waiting_revoke && !S.host.crashed) {   /* a crash before the save undid it */
             C.taken_back++;
             if (S.host.e->p.held_n != held) versions_of_held = 0;
             else C.repeated++;
@@ -490,6 +493,7 @@ static int any_sign(void *c, const gz_ch_state_t *st, uint64_t n, const gz_ch_pa
     sg_ch_t *ch = chan_of((chw_party_t *)c);
     (void)paid;
     (void)n_paid;
+    if (!ch) return -1;   /* no channel bound after its own tampering */
     ch->capacity = GZ_CH_MAX_AMOUNT * 2;
     ch->have_prev = 1;
     ch->other_st = *st;
@@ -503,6 +507,7 @@ static int any_complete(void *c, const gz_ch_state_t *st, uint64_t n, const gz_c
     sg_ch_t *ch = chan_of((chw_party_t *)c);
     (void)paid;
     (void)n_paid;
+    if (!ch) return -1;   /* no channel bound after its own tampering */
     ch->capacity = GZ_CH_MAX_AMOUNT * 2;
     ch->own_st = *st;
     ch->other_st = *st;
