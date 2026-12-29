@@ -1025,8 +1025,14 @@ static void test_old_programs(void)
         CHECK_EQ(start_with(GZ_REC_TIP, tip, sizeof tip), GZ_ERR_CORRUPT);
         /* the plan a second time */
         CHECK_EQ(start_with(GZ_REC_INPUTS, inputs, inputs_len), GZ_ERR_CORRUPT);        /* Kills rec-load-plan-twice. */
-        /* a state the engine does not take: cut short */
-        CHECK_EQ(start_with(GZ_REC_STATE, H.rec, H.rec_len - 1u), GZ_ERR_CORRUPT);      /* Kills rec-load-state. */
+        /* a state the engine does not take: cut short; and a whole record of another end date */
+        CHECK_EQ(start_with(GZ_REC_STATE, H.rec, H.rec_len - 1u), GZ_ERR_CORRUPT);
+        CHECK(H.rec_len > 40u && H.rec_len <= sizeof rec);
+        if (H.rec_len > 40u && H.rec_len <= sizeof rec) {
+            memcpy(rec, H.rec, H.rec_len);
+            rec[36] ^= 1;                /* field 2, E: after the scope's 34 bytes and its own two */
+            CHECK_EQ(start_with(GZ_REC_STATE, rec, H.rec_len), GZ_ERR_CORRUPT);         /* Kills rec-load-state. */
+        }
         /* a factory with no plan: its state, its loss, its withdrawal */
         n = void_rec(rec, none, 1, FORCE_BY, 3);
         CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-no-plan. */
