@@ -996,7 +996,9 @@ static void m_trouble(uint32_t high)
     CI = 0;
     if (rnd(8) == 0 && k < MM[m].depth) {               /* a pin: another child on the step under way, dearer or not */
         tx_t *r = tx_by(MN[MM[m].node[k]].txid), *c = r && !r->height ? child_of(r) : NULL;
-        if (c) {
+        uint8_t anchor[36];
+        if (r) op36(r->txid, r->n_out - 1, anchor);
+        if (c && memcmp(c->in, anchor, 36) == 0) {      /* the anchor alone is anybody's to spend */
             uint64_t was = c->fee;
             memcpy(op, c->in, 36);
             evict(c);
