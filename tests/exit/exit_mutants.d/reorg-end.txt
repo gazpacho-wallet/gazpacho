@@ -1,15 +1,19 @@
 # HH-36: a tip that goes back below E, or was never true (exit.md 6.4, "A tip that goes back"); each named beside its
 # assertion in tests/exit/exit_reorg_end.h.
-xr-no-wait ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## (void)waits_end;
-xr-wait-kickoff-only ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## if (waits_end(x) && i == 0) return GZ_OK;
-xr-wait-all-steps ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## if (waits_end(x)) return GZ_OK;
-xr-wait-by-state ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## if (waits_end(x) && (i == 0 || x->st[i].state == 0)) return GZ_OK;
+xr-no-wait ## exit_engine.c ## if (waits_end(x) && (i == 0 || !x->st[i].ours)) return GZ_OK; ## (void)waits_end;
+xr-wait-kickoff-only ## exit_engine.c ## if (waits_end(x) && (i == 0 || !x->st[i].ours)) return GZ_OK; ## if (waits_end(x) && i == 0) return GZ_OK;
+xr-wait-all-steps ## exit_engine.c ## if (waits_end(x) && (i == 0 || !x->st[i].ours)) return GZ_OK; ## if (waits_end(x)) return GZ_OK;
+xr-wait-by-state ## exit_engine.c ## if (waits_end(x) && (i == 0 || !x->st[i].ours)) return GZ_OK; ## if (waits_end(x) && (i == 0 || x->st[i].state == 0)) return GZ_OK;
 xr-wait-person ## exit_engine.c ## return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height); ## return x->have_held;
 xr-wait-payout-only ## exit_engine.c ## return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height); ## return x->have_held && x->reason == GZ_XE_WHY_PAYOUT;
 xr-wait-person-near ## exit_engine.c ## if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1; ## if (x->reason == GZ_XE_WHY_PAYOUT) return 1;
 xr-wait-auto-far ## exit_engine.c ## if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1; ## return 1;
 xr-wait-gate-far ## exit_engine.c ## if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1; ## if (x->reason != GZ_XE_WHY_DEADLINE) return 1;
-xr-wait-after-kickoff ## exit_engine.c ## if (!end_started(x) || x->tip >= p->end_height || x->st[0].ours) return 0; ## if (!end_started(x) || x->tip >= p->end_height) return 0;
+xr-wait-after-kickoff ## exit_engine.c ## if (x->st[0].ours && (node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0; ## (void)f;
+xr-wait-kickoff-mined ## exit_engine.c ## if (x->st[0].ours && (node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0; ## if (x->st[0].ours && node_conf(x, 0)) return 0;
+xr-wait-kickoff-nowhere ## exit_engine.c ## if (x->st[0].ours && (node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0; ## if (x->st[0].ours) return 0;
+xr-wait-kickoff-theirs ## exit_engine.c ## if (x->st[0].ours && (node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0; ## if ((node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0;
+xr-wait-root-ours ## exit_engine.c ## if (waits_end(x) && (i == 0 || !x->st[i].ours)) return GZ_OK; ## if (waits_end(x) && !x->st[i].ours) return GZ_OK;
 xr-end-unheld ## exit_engine.c ## return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height); ## return x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height;
 xr-reach-short ## exit_engine.c ## (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height; ## (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A > p->end_height;
 xr-resume-root ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) { ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && i != 0 && !x->st[i].ours)) {

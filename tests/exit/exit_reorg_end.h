@@ -197,7 +197,7 @@ static void rg_restart_behind(uint32_t n)
 
 /* An exit the person began at or after E is the distribution: back below E it waits, however far, as does the
  * engine's own. Nobody asks again for one a deadline or the gate began: it waits only within the path's length of
- * E; farther back the kickoff goes, and once this engine has sent it, it goes on. */
+ * E; farther back the kickoff goes, and while it is in a mempool or on chain the path goes on. */
 static void rg_person_after(void)
 {
     uint32_t reach;
@@ -233,10 +233,11 @@ static void rg_person_after(void)
             if (w == 0 || !far) continue;
             for (int i = 0; i < 6; i++) {                                /* and on, once within the path's length */
                 size_t mark = NBC;
-                chain_vanish(step_txid(0));
+                CHECK(tx_find(step_txid(0)) >= 0);
                 if (i == 3) rg_restart();
                 else block();
-                CHECK(count_bcast_after(step_txid(0), mark) >= 1);       /* xr-reach-short */
+                CHECK(count_bcast_after(step_txid(0), mark) >= 1);       /* xr-wait-after-kickoff, xr-wait-kickoff-mined,
+                                                                          * xr-mark-not-read */
             }
             HOLD_ON = 0;
             while (TIP < END) block();
@@ -244,6 +245,28 @@ static void rg_person_after(void)
             run_until_end(80);
             CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && rg_paid() >= 200000u);
         }
+    /* begun by the gate at the true E, then told a tip far behind: the kickoff goes and is refused, the distribution
+     * being in the mempool. Then truly one block back below E: that kickoff is nowhere, so the distribution is waited
+     * for and pays in full. The same when a kickoff that was taken is lost. */
+    for (int taken = 0; taken < 2; taken++) {
+        size_t mark;
+        d2_member(1, 1, 0);
+        while (TIP < END) block();
+        rg_payouts_late(TIP);
+        CHECK(rg_begin(GZ_XE_WHY_GATE_FAILED) == 0);
+        tip_events();
+        if (taken) chain_vanish(J1H.p[0].txid);
+        rg_lie(END - 60);
+        CHECK(count_bcast_after(step_txid(0), 0) >= 1 && (tx_find(step_txid(0)) >= 0) == taken);
+        if (taken) chain_vanish(step_txid(0));
+        rg_back(1, 1);
+        mark = NBC;
+        tip_events();
+        rg_restart();
+        CHECK(rg_tree_sent(mark) == 0);                                  /* xr-wait-kickoff-nowhere, xr-wait-root-ours */
+        run_until_end(60);
+        CHECK(ended(&how) && how == GZ_XE_END_DISTRIBUTION && rg_paid() == J1H.p[0].own_amount);
+    }
     /* asked at the true E, then a start on a source far behind, the distribution in no mempool: never a kickoff */
     for (uint32_t behind = 1; behind <= 60; behind += behind < 26 ? 1 : 17) {
         d2_member(1, 1, 0);
@@ -298,7 +321,7 @@ static void rg_host_kickoff(void)
                     while (TIP < END + past) rg_block();
                     rg_back(n, 1);
                     rg_step();
-                    CHECK(rg_tree_sent(0) == 0);                         /* xr-wait-kickoff-only */
+                    CHECK(rg_tree_sent(0) == 0);                         /* xr-wait-kickoff-only, xr-wait-kickoff-theirs */
                     rg_run(80);
                     RG_STOPS = 0;
                     CHECK(ended(NULL) && rg_paid() == plain && rg_tree_sent(0) == 0);

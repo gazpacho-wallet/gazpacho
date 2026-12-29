@@ -1506,12 +1506,15 @@ static int end_started(const gz_xe_t *x)
  * far behind must not void the distribution, and the person may ask again
  * (gz_xe_begin). A deadline and the gate do not ask again, and their exit is
  * due before E: it waits only within the path's length of E (6.3 step 0);
- * farther back the tip that said E was wrong and the kickoff goes, and once
- * this engine has sent it the distribution is as good as void: it goes on. */
+ * farther back the tip that said E was wrong and the kickoff goes; while that
+ * kickoff is in a mempool or on chain it is too late to wait: the path goes
+ * on. One that nobody took, or that is gone, leaves the distribution valid. */
 static int waits_end(const gz_xe_t *x)
 {
     const gz_xe_plan_t *p = &x->plan;
-    if (!end_started(x) || x->tip >= p->end_height || x->st[0].ours) return 0;
+    const gz_xe_fact_t *f = &x->in[0];
+    if (!end_started(x) || x->tip >= p->end_height) return 0;
+    if (x->st[0].ours && (node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0;
     if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1;
     return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height;
 }
@@ -1539,7 +1542,7 @@ static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
     }
     /* Nothing new below E; a step this engine sent itself goes on (never one
      * that only a reorganisation journaled `sent`: the host's). */
-    if (waits_end(x) && !x->st[i].ours) return GZ_OK;                   /* RULE-EXIT:WAITS_END */
+    if (waits_end(x) && (i == 0 || !x->st[i].ours)) return GZ_OK;       /* RULE-EXIT:WAITS_END */
     {
         size_t node = p->step[i].node;
         const gz_xe_fact_t *f = &x->in[node];
