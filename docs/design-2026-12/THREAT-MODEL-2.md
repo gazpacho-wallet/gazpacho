@@ -10,9 +10,9 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
-**Changes, 2026-12-28** (solo-4 part 2a): new case HH-34, the dangers of the solo tree's end-date walk in the exit engine, one by one, green in `hostile_solo_walk` (engine level: no program reaches the walk yet); its row in 5.5. No rule changes. HH-33 is taken by an open branch, so this one is 34.
-
 **Changes, 2026-12-28** (SL2-B9 B9c): new case HH-29, a host that shifts a date, shortens a delay, changes a channel's term after the round or answers with another factory's terms, green with the channel's terms taken from the factory (`docs/notes/d2-open.md` 8); its row in 5.5. HH-24 and HH-25 are taken by open pull requests. Fix round 2, same day (rev435c M1): a member that knows no tip holds its `channel_reestablish`, so HH-29i's payment without a tip can no longer be offered; one sent all the same is dropped.
+
+**Changes, 2026-12-28** (solo-4 part 2a): new case HH-34, the dangers of the solo tree's end-date walk in the exit engine, one by one, green in `hostile_solo_walk` (engine level: no program reaches the walk yet); its row in 5.5. No rule changes. HH-33 is taken by an open branch, so this one is 34.
 
 **Changes, 2026-12-28** (job signerA5): new case HH-28, a hacked wallet program that reports a wrong balance, replays an old state or asks out of order, green with the signer's balance rule (`docs/notes/signer-process.md` P-5, A5); its row in 5.5. HH-24 to HH-27 are taken by open pull requests (#427, #430, #434), so this one is 28. Fix round, same day (both reviews): HH-28b also in one life of the signer (an unbind, a dropped slot), and with an empty journal.
 
