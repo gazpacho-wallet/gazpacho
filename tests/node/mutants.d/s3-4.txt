@@ -79,7 +79,7 @@ ch-hold-release-off	core/channel/chan_engine.c	        if (e->env.hold & GZ_CHE_
 ch-hold-new-blocks-release	core/channel/chan_engine.c	        if (e->env.hold & GZ_CHE_HOLD_RELEASE) a->fail_back = 1;	        if (e->env.hold) a->fail_back = 1;
 ch-closing-host	core/channel/chan_engine.c	    if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;	    if (!e) return GZ_CHE_E_STATE;
 ch-closing-not-stopped	core/channel/chan_engine.c	    e->p.stopped = 1;                                                            /* RULE-CH:CLOSING_STOPS */	    e->p.stopped = 0;
-ch-closing-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */	    (void)0;
+ch-closing-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */	    (void)0;	2
 ch-close-waits-reest	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;	        1) return GZ_CHE_E_STATE;
 ch-close-reest-member	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;	        !(m->type == GZ_CHE_MSG_CLOSE)) return GZ_CHE_E_STATE;
 

@@ -24,9 +24,9 @@
  * wrong spend possible: a step reported confirmed is still sent again, until
  * the recovery of that channel is GZ_XHR_FINAL_DEPTH deep.
  *
- * [MILESTONE-ONLY] MT-86: no program calls this file. Real 1.0:
- * HOST-RECOVERY.md section 5, parts 2 to 6 (the node's wiring, the record in
- * the journal, the notice on the wire, the sweeps).
+ * [MILESTONE-ONLY] MT-86: test builds alone call this file
+ * (core/node/recslot.c). Real 1.0: HOST-RECOVERY.md section 5, parts 3 to 6
+ * (the sweeps, the payments in flight), and the solo switch.
  *
  * Pure core: strict C11, no allocation, no I/O, no writable data. */
 #ifndef GAZPACHO_EXIT_HOSTREC_H
@@ -262,7 +262,8 @@ int gz_xhr_where(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_w
 /* Fields (TLV, big-endian): 0 scope (32); 2 E (u32); 4 E_wd (u32); 6 B, A,
  * M_host, the notice lead (4 x u32); 8 the members in order, each: noticed_at,
  * noticed_low, started_at, loss_at (u32 each), told, loss_void, chosen (u8
- * each), chosen_n (u64), chosen_txid (32). Not a journal type yet (part 2). */
+ * each), chosen_n (u64), chosen_txid (32). Journal type GZ_REC_STATE
+ * (gazpacho/node_rec.h). */
 #define GZ_XHR_MEMBER_LEN 59u
 #define GZ_XHR_RECORD_MAX (128u + GZ_XHR_MEMBER_LEN * GZ_TREE_MAX_MEMBERS)
 size_t gz_xhr_encode(const gz_xhr_t *x, uint8_t *buf, size_t cap);

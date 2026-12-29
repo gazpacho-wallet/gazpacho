@@ -18,20 +18,17 @@ static void ct_rec_name(chp_chan_t *k)
     memcpy(k->e.p.other_txid, cm.txid, 32);
 }
 
-/* The host's own, named, and signed by `sk` for the output of `sk`'s key. */
+/* The host's own, named, and signed by a test key for the output of that key. */
 static void ct_rec_sign(chp_chan_t *k, uint8_t script[34])
 {
     static gz_ch_commit_t cm;
-    secp256k1_context *s = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    secp256k1_keypair kp;
-    secp256k1_xonly_pubkey pk;
+    static lt_signer_t signer;
     gz_ch_out_t spent;
-    uint8_t sk[32], msg[32];
-    memset(sk, 0x2a, 32);
-    CHECK(secp256k1_keypair_create(s, &kp, sk) && secp256k1_keypair_xonly_pub(s, &pk, NULL, &kp));
+    uint8_t msg[32];
+    lt_key(&signer.key[1], "hostrec channel output");
     script[0] = 0x51;
     script[1] = 0x20;
-    secp256k1_xonly_pubkey_serialize(s, script + 2, &pk);
+    memcpy(script + 2, signer.key[1].pub + 1, 32);
     memset(&spent, 0, sizeof spent);
     spent.value = k->e.p.own_state.funding_amount;
     spent.len = 34;
@@ -39,8 +36,7 @@ static void ct_rec_sign(chp_chan_t *k, uint8_t script[34])
     CHECK(gz_ch_build_commitment(k->e.cfg.ctx, &k->e.p.own_state, GZ_CH_SIDE_HOST, &cm) == GZ_CH_OK);
     memcpy(k->e.p.own_txid, cm.txid, 32);
     CHECK(gz_ch_sighash(&cm.tx, &spent, 0, 0x00, NULL, msg) == GZ_CH_OK);
-    CHECK(secp256k1_schnorrsig_sign32(s, k->e.p.own_sig, msg, &kp, NULL));
-    secp256k1_context_destroy(s);
+    CHECK(lt_sign(&signer, 1, msg, k->e.p.own_sig));
 }
 
 static void ct_rec_host(const ct_world_t *w)

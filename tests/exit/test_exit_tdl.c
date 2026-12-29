@@ -99,7 +99,7 @@ static void test_restart(void)
     now += 9u + 901u;
     CHECK_EQ(gz_tdl_now(&u, &R, now), 0);                  /* Kills tdl-wake. */
     /* the record */
-    CHECK(!gz_tdl_decode(&u, b, sizeof b - 1u, now));
+    CHECK(!gz_tdl_decode(&u, b, sizeof b - 1u, now));   /* Kills tdl-record-len. */
     CHECK(!gz_tdl_decode(&u, NULL, sizeof b, now));
     memset(b, 0, 4);
     CHECK(!gz_tdl_decode(&u, b, sizeof b, now));           /* Kills tdl-record-empty. */
@@ -128,7 +128,7 @@ static void test_lies(void)
                                                                                    * passed. Kills tdl-leap-header. */
         gz_tdl_tip(&t, &R, h + 11u * i + 40u, (uint32_t)now, now);
         gz_tdl_tip(&t, &R, h, (uint32_t)now, now);
-        CHECK(gz_tdl_view(&t) <= h + 14u + i / 5u);        /* no faster than the clock. Kills tdl-ladder. */
+        CHECK(gz_tdl_view(&t) <= h + 14u + i / 5u);        /* no faster than the clock. Kills tdl-ladder, tdl-doubt-each. */
     }
     /* a high word that stands for GRACE_S is believed, and one that was wrong is given up after a day of the truth */
     now = steady(&t);
@@ -168,7 +168,7 @@ static void test_wrong_clock(void)
     gz_tdl_encode(&t, b);
     CHECK(gz_tdl_decode(&u, b, sizeof b, now));
     h++;
-    CHECK(at(pass(&u, &now, now + 600u, h, (uint32_t)on), h));
+    CHECK(at(pass(&u, &now, now + 600u, h, (uint32_t)on), h));   /* Kills tdl-skew-saved. */
     /* put right: at once */
     now -= on;
     gz_tdl_tip(&u, &R, ++h, (uint32_t)now, now);

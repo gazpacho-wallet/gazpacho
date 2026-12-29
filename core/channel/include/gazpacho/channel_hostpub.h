@@ -13,8 +13,9 @@
  * engine's (gazpacho/exit_hostrec.h, whose gz_xhr_chan_t has these fields
  * under the same names).
  *
- * [MILESTONE-ONLY] MT-86: no program calls this file. Real 1.0:
- * HOST-RECOVERY.md section 5, part 2 (the host's engine in the node).
+ * [MILESTONE-ONLY] MT-86: test builds alone call this file
+ * (core/node/chanpart.c). Real 1.0: HOST-RECOVERY.md section 5, the solo
+ * switch.
  *
  * Pure core: strict C11, no allocation, no I/O. */
 #ifndef GAZPACHO_CHANNEL_HOSTPUB_H

@@ -2,11 +2,12 @@
  * section 5, part 2), over the model world of the engine's own test (tests/exit/hostrec_world.h: T1-4's solo tree, every
  * commitment either side may publish, a pretend chain, a ledger that never asks the program).
  *   (no argument)        the rules one by one, then 40 random worlds of each kind
+ *   worlds N             the rules, then N of each kind (valgrind)
  *   hostile [N]          HH-40: the random worlds alone, N of each kind (default 60)
  * WHAT IS REAL HERE: the node, its journal (every batch it saved, read again by every new start), its timers, its
  * watches, its clock, its connections. WHAT STANDS IN: the chain view (this file, which may be late, silent or lying),
  * and the host's channels (four solo channels, two to a tree transaction, do not fit the node's channel table yet:
- * D-hostrec2-3); the node's own channel part is tested in test_node_hostrec_chan.c.
+ * D-hostrec2-3); the node's own channel part is tested in hostrec_chan.h (node_lobby).
  * A KILL is a jump out of the node in the middle of carrying out its list: what was not yet done never happens.
  * Each mutant of tests/node/mutants.d/recslot.txt is named beside the assertion that kills it. */
 #include <setjmp.h>
@@ -489,6 +490,9 @@ static void test_before_funding(void)
         CHECK(strcmp(arm(), "409 signature") == 0);
         SIGS[i][7] ^= 1;
     }
+    gz_c_test_exit_verify(N.n, NULL);                      /* the node's own check: these are no BIP 340 signatures */
+    CHECK(strcmp(arm(), "409 signature") == 0);            /* Kills rec-sig. */
+    gz_c_test_exit_verify(N.n, fake_verify);
     DEF.n_nodes = NN - 1u;
     CHECK(strcmp(arm(), "409 signatures") == 0);           /* Kills rec-count. */
     DEF.n_nodes = NN;
@@ -501,7 +505,7 @@ static void test_before_funding(void)
     CHECK_EQ(records(GZ_REC_INPUTS) + records(GZ_REC_STATE), 0);   /* a refusal leaves nothing */
     CHECK(strcmp(arm(), "200 ") == 0);
     CHECK_EQ(records(GZ_REC_INPUTS), 1);                   /* Kills rec-inputs-unsaved. */
-    CHECK(strcmp(arm(), "409 already_planned") == 0);
+    CHECK(strcmp(arm(), "409 already_planned") == 0);      /* Kills rec-planned-twice. */
     restart();
     CHECK_EQ(status(3).force_by, FORCE_BY);
     /* a second factory has a place, a third does not */
@@ -545,7 +549,7 @@ static void test_life(void)
     connect_member(2, 1);
     fair(1);
     CHECK_EQ(S.notes[2], 2);                               /* a new start knows no connection */
-    CHECK_EQ(status(0).noticed_at, due);
+    CHECK_EQ(status(0).noticed_at, due);   /* Kills rec-state-unsaved. */
     fair(FORCE_BY - 3u - CH.tip);
     CHECK_EQ(S.sends, 0);
     CHECK_EQ(H.stops, 0);
@@ -597,7 +601,7 @@ static void test_away(void)
     wait_s(3u * 3600u, 1);
     for (uint32_t m = 0; m < NM; m++) CHECK_EQ(S.losses[m], 0);
     fair(1);
-    for (uint32_t m = 0; m < NM; m++) { CHECK_EQ(S.losses[m], 1); CHECK_EQ(status(m).started_at, 0); }
+    for (uint32_t m = 0; m < NM; m++) { CHECK_EQ(S.losses[m], 1); CHECK_EQ(status(m).started_at, 0); }   /* Kills rec-loss-unsaved. */
     while (CH.tip < E0 + 150u) { push_payouts(); fair(1); }
     CHECK_EQ(S.sends, 0);
     l = ledger();
@@ -623,6 +627,79 @@ static void test_away(void)
     LOSE = 0;
     wait_s(1300, 1);
     CHECK(CH.pool[0]);                                     /* Kills rec-no-resend. */
+}
+
+static size_t watched(void)
+{
+    size_t n = 0;
+    for (int i = 0; i < 64; i++) n += W[i].used != 0;
+    return n;
+}
+
+/* A spend that is in no block is none: nothing below it is looked for. */
+static void test_unconfirmed(void)
+{
+    gz_event_t ev;
+    size_t n;
+    world_new(FORCE_BY - 1000u, FORCE_BY);
+    n = watched();
+    CHECK_EQ(n, 2);                                        /* the funding, and what the root spends */
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, TREE.node[0].spent_txid, 32);
+    ev.u.chain.outpoint.vout = TREE.node[0].spent_vout;
+    memcpy(ev.u.chain.txid, TREE.node[0].txid, 32);
+    give(&ev);
+    CHECK_EQ(watched(), n);                                /* Kills rec-unconfirmed. */
+    ev.u.chain.height = CH.tip;
+    ev.u.chain.confirmations = 1;
+    give(&ev);
+    CHECK_EQ(watched(), n + 2);                            /* the two steps below it, at once. Kills rec-watch-late. */
+}
+
+/* A watch the view gave up on is asked again at the next tip. */
+static void test_watch_failed(void)
+{
+    gz_event_t ev;
+    int at = -1;
+    world_new(FORCE_BY - 1000u, FORCE_BY);
+    for (int i = 0; i < 64; i++) if (W[i].used && !W[i].is_tx) at = i;
+    CHECK(at >= 0 && !W[at].fresh);
+    if (at < 0) return;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_WATCH_FAILED;
+    ev.u.chain.gen = W[at].gen;
+    memcpy(ev.u.chain.outpoint.txid, W[at].txid, 32);
+    ev.u.chain.outpoint.vout = W[at].vout;
+    give(&ev);
+    CHECK(!W[at].fresh);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = CH.tip;
+    ev.u.chain.block_time = BTIME(CH.tip);
+    give(&ev);
+    CHECK(W[at].fresh);                                    /* Kills rec-watch-never-again. */
+}
+
+/* Part of the tree is on the chain already, so the last starts differ. One has passed; the clock, with every source silent
+ * and 24 blocks fast, still takes the other two to their own last start and no further. The notice is only 144 old there. */
+static void test_a_later_last_start(void)
+{
+    const uint32_t up = TREE.leaf_state[0];
+    world_new(E0 - 160u, FORCE_BY);
+    CH.conf[0] = 0; CH.at[0] = CH.tip;
+    CH.conf[up] = (int32_t)up; CH.at[up] = CH.tip;
+    fair(140);
+    CHECK_EQ(status(0).force_by, E0 - 16u);
+    CHECK_EQ(status(NM - 1u).force_by, E0 - 22u);
+    CHECK_EQ(status(0).started_at, 0);
+    SKEW = 7200;
+    wait_s(2400, 1);
+    CHECK_EQ(status(0).started_at, E0 - 16u);              /* Kills rec-cap-passed. */
+    CHECK_EQ(status(NM - 1u).started_at, 0);
 }
 
 static void test_two_at_once(void)
@@ -698,7 +775,7 @@ static void test_wrong_clock(void)
             CHECK(late || status(0).started_at == 0);
             while (CH.tip < FORCE_BY + 6u) fair(1);
             for (uint32_t m = 0; m < NM; m++) {
-                CHECK_EQ(ledger().host[m], 100000);
+                CHECK_EQ(ledger().host[m], 100000);   /* Kills rec-tip-unsaved. */
                 CHECK(!S.lost[m]);
             }
         }
@@ -722,6 +799,12 @@ static void test_unanswered(void)
     give(&ev);
     ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
     give(&ev);
+    wait_s(1900, 1);                                       /* the tip has stood: T_dl is past every last start */
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    give(&ev);
+    ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+    give(&ev);
+    CHECK(gz_node_rec_t_dl(N.n) > FORCE_BY + 18u);
     for (uint32_t m = 0; m < NM; m++) CHECK_EQ(S.losses[m], 0);   /* Kills rec-answered. */
     fair(2);
     for (uint32_t m = 0; m < NM; m++) { CHECK_EQ(S.losses[m], 0); CHECK_EQ(status(m).where.place, GZ_XHR_AT_REMOTE); }
@@ -770,6 +853,9 @@ static void rules(void)
     test_before_funding();
     test_life();
     test_away();
+    test_unconfirmed();
+    test_watch_failed();
+    test_a_later_last_start();
     test_two_at_once();
     test_restored();
     test_wrong_clock();
@@ -869,7 +955,7 @@ static void world(int kept)
                 CHECK_EQ(s.where.place, e->kind == K_HOSTC ? GZ_XHR_AT_LOCAL : GZ_XHR_AT_REMOTE);
                 CHECK_EQ(s.where.value, g.host[m]);
                 CHECK(s.where.final);
-                CHECK(!S.lost[m]);
+                CHECK(!S.lost[m]);   /* Kills rec-loss-void-unsaved. */
             }
             if (e->kind == K_HOSTC) SUM.local++; else SUM.remote++;
         } else if (e && e->kind == K_MEMBC) {                   /* an old state of the member's: the penalty is part 6 */
@@ -909,7 +995,7 @@ int main(int argc, char **argv)
     gz_tree_secp_crypto(test_ctx(), &CR);
     world_setup();
     if (!hostile) rules();
-    worlds(hostile ? (argc > 2 ? (uint32_t)atoi(argv[2]) : 60u) : 40u);
+    worlds(argc > 2 ? (uint32_t)atoi(argv[2]) : hostile ? 60u : 40u);
     if (N.batches) h_free(&N);
     free(REC); free(EXITM);
     (void)host_restart;                  /* the engine test's own */

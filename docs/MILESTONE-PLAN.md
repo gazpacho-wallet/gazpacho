@@ -477,7 +477,7 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | The claim delay D as a signed channel term with a per-network floor (after B9c and M2's claim-gates; D-fixaf-2 [OPTIONS]) | not started | SAFE | 2 to 4 (E; judged against R's term 32 and the join rule's minimum-R check, plus the signer's refusal and CE-1's input) |
 | Payout posting by towers, ON by default (EXP-12, the member-away regtest) | not started | SAFE | 3 to 6 (E) |
 | The join rule's minimum-R check | built (HH-32), signet's value to confirm (D-joinr-1) | SAFE | 1 to 2 (E) |
-| Host's design-2 recovery (`docs/design-2026-12/HOST-RECOVERY.md`: six parts) | part 1, the engine, #443 (draft); part 3, the sweeps, waits for signer purpose 0x0615 (D-hostrec-1) | SAFE | 3 to 6 (E) |
+| Host's design-2 recovery (`docs/design-2026-12/HOST-RECOVERY.md`: six parts) | part 1, the engine, #443, and part 2, the node, #449 (drafts); part 3, the sweeps, waits for signer purpose 0x0615 (D-hostrec-1) | SAFE | 3 to 6 (E) |
 | Spec markers and labels | not started | SAFE | 1 to 2 (E) |
 | The opt-in host reserve: the setting, `join` record 10, the host's refusal, the join screen | not started (L2a and record 34 merged) | SAFE | 2 to 4 (E) |
 | H-4's wiring in the host program (MT-72; `SLICE-3-PLAN.md` 7.1), after solo-4 part 2 settles `exit_force.c`'s placement | not started (S3-2, #266, merged) | SAFE | 1 to 2 (E; `SLICE-3-PLAN.md` 7 gives "+ 1") |

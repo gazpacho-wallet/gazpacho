@@ -634,6 +634,11 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-35a, within the dates' allowances**: everybody gone or publishing, trouble inside what `exit.md` 4.3's constants allow. Assert: every satoshi of the host's leaves the reach of E; no loss is left on record.
 - **HH-35b, anything at all**: Assert: the host never sends a revoked commitment, nor anything it has not saved; every member has at least its balance; what the host lost at E is the capacity less b; a loss is on record in the end exactly where a payout took the output, or an unknown spend is on chain; nobody is forced out at the end of life untold or, unless T_dl itself was wrong, with less than the whole lead; every satoshi of the funding has one owner, computed from the chain and by hand, not by the engine.
 - **HH-35c, an old state published by a member**: an alert; the host's part of it is still the host's (the penalty is part 6). A member with no balance has the same commitment at every number: its old one is its latest.
+
+**HH-40. The same members against the host's whole node.** Before balances (`docs/design-2026-12/HOST-RECOVERY.md` 5.2; added 2026-12-29, job hostrec2). The host is the person protected, and its program is what can fail: killed at any action, started from its journal alone, restored from an older backup, its servers silent, behind or lying, its clock wrong, its last start slept through, two and more members forced at once. Run alone as `hostile_hh40_host_recovery_program` (`test_node_hostrec hostile`): the composite node under HH-35's world. Judged by amounts and by who can spend each output, from the chain, never by the node's word.
+- **HH-40a, within the dates' allowances**: Assert: every satoshi of the host's leaves the reach of E, whatever was killed; every member has at least its balance; no loss is left on record.
+- **HH-40b, anything at all, a restored backup among it**: Assert: nothing is broadcast that the journal does not already hold; no revoked commitment ever, and after a restore none of the host's at all; the host loses at most the capacity less b of a member; every satoshi of the funding has one owner.
+- **HH-40c, the notice** (`hostile_channel_terms`, between two nodes with a real channel): Assert: a member takes it from the host of its own channel in that factory only, as a hint that changes nothing; a host takes none.
 - Defence off: every `hr-*` (`tests/exit/exit_mutants.d/host-recovery.txt`) and `chhp-*` (`tests/node/mutants.d/host-recovery.txt`).
 
 ### 5.3 Harness
@@ -830,7 +835,8 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-27 | green | `hostile_reuse_outpoint` | before balances | — (green from its first commit: C7's record of a creation funded, not live is kept) |
 | HH-28 | green | `hostile_signer_balance` | before balances | — (green from its first commit: the signer's rule, `docs/notes/signer-process.md` P-5, lands with it); after a restart of the signer, a whole earlier journal or an empty one is refused from A4 (MT-85) |
 | HH-29 | green | `hostile_channel_terms` | before balances | — (green from its first commit; between separate programs with the production opening: B9b's rest) |
-| HH-35 | partial | `hostile_host_recovery` | before balances | through the host's program (HOST-RECOVERY.md part 2); the sweeps (part 3, signer purpose 0x0615); payments in flight, on either side's commitment (part 4); the penalty on an old state (part 6) |
+| HH-35 | partial | `hostile_host_recovery` | before balances | the sweeps (part 3, signer purpose 0x0615); payments in flight, on either side's commitment (part 4); the penalty on an old state (part 6) |
+| HH-40 | partial | `hostile_hh40_host_recovery_program`, `hostile_channel_terms` | before balances | an older journal put back by hand is not seen until the host's guard copy is wired (D-hostrec2-6); between separate programs, with the solo factory's creation; what HH-35 still lacks |
 
 ## 6. The unknowns, as experiments
 

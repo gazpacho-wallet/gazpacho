@@ -101,6 +101,8 @@ ARGS = [
     # and in the whole test what hostile_signer_balance and the kills do not run
     "signer_balance_kill_host=kill host 10", "signer_balance_kill_member=kill member 10",
     "signer_balance_race=race 0 4", "test_signer_balance=rest",
+    # the host's recovery in the node (HOST-RECOVERY.md part 2): the rules and two random worlds of each kind
+    "node_hostrec=worlds 2", "hostile_hh40_host_recovery_program=hostile 1",
 ]
 
 
