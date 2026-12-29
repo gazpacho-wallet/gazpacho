@@ -6,6 +6,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../../program/bunset.h"
 #include "lwatch_probe.h"
+#include "gz_storage_crypto.h"
 #include "../exit/solo_walk_world.h"   /* last: its short names */
 
 #include <sys/stat.h>
@@ -320,6 +321,7 @@ int main(int argc, char **argv)
     if (argc != 2 || snprintf(dir, sizeof dir, "%s/slkXXXXXX", argv[1]) >= (int)sizeof dir || !mkdtemp(dir)) return 2;
     snprintf(DATA, sizeof DATA, "%s/data", dir);
     snprintf(KEYS, sizeof KEYS, "%s/keys", dir);
+    if (gz_sc_init() != GZ_SC_OK) return 2;
     if (mkdir(DATA, 0700) != 0 || mkdir(KEYS, 0700) != 0) { perror(dir); return 2; }
     test_paid();
     test_attempts();
