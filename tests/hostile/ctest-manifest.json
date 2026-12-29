@@ -38,6 +38,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_channel_terms": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "terms"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_claim_oracle": {
    "command": [
     "${PYTHON}",

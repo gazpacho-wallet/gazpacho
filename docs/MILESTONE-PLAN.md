@@ -469,7 +469,7 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | Item | PR | Lane | Size |
 |---|---|---|---|
 | B9b's rest | #349 merged TH-3, TH-4; rest not started | SAFE | 6 to 12 (E) |
-| B9c (B0-8) | not started | SAFE | 4 to 8 (E) |
+| B9c (B0-8) | built, in review (2026-12-28) | SAFE | 4 to 8 (E) |
 | B9d | not started | SAFE | 3 to 6 (E) |
 | G43 in the wallet | built for today's terms (rule 180); the solo tree's round waits for solo-6, the end date's own term for B9c | SAFE | 2 to 4 (E) |
 | solo-4 part 2 | not started (#350 merged part 1) | SAFE | 8.5 to 17.5 (T: assumed 5,000 to 7,000 lines, part 1's size (#350 added 5,024) to 1.4 times it) |

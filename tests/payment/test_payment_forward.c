@@ -293,6 +293,45 @@ static void other_checks(void)
     sp_free(&S);
 }
 
+/* ---- a payee connected that has not re-established its channel (it knows no tip yet; channel.md 12.1, D-435-2):
+ * the payment waits at the host, never offered; paid once the payee answers, else failed back by the first tip at
+ * which the payee's L8a no longer fits ---- */
+static void payee_waits(void)
+{
+    gz_pay_invoice_t inv;
+    int late;
+    for (late = 0; late <= 1; late++) {
+        const gz_pay_outp_t *o;
+        uint8_t why = 0;
+        uint32_t slack, k;
+        start_with_invoice(&inv);
+        slack = inv.c + GZ_PAY_PAD - gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH);
+        CHECK(gz_pay_reconnect(S.host.pay, SP_B, S.out) == GZ_PAY_OK && S.host.e[SP_B]->p.reest == 1);
+        CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
+        CHECK(sp_sync(&S) == 0);
+        for (k = 1; late && k <= slack; k++) {   /* every tip that still fits: kept, nothing offered */
+            sp_set_tip(&S, SP_TIP + k);
+            CHECK(sp_sync(&S) == 0);
+        }
+        o = sp_payment(&S, 1);
+        CHECK(o && o->state != GZ_PAY_OUT_DONE && o->state != GZ_PAY_OUT_FAILED);
+        CHECK(sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
+        if (late) {
+            sp_set_tip(&S, SP_TIP + slack + 1u);
+            CHECK(sp_tick(&S, &S.host) && sp_sync(&S) == 0);
+            o = sp_payment(&S, 1);
+            CHECK(o && o->state == GZ_PAY_OUT_FAILED && o->fail_code == GZ_PAY_F_EXPIRY_TOO_SOON);
+            CHECK(sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
+            balances(SP_FUND, 0, 0);
+        } else {
+            CHECK(sp_reconnect(&S, &S.host, SP_B) && sp_sync(&S) == 0);
+            done(1);
+            balances(SP_FUND - AMT - FEE, AMT, FEE);
+        }
+        sp_free(&S);
+    }
+}
+
 /* ---- P3: the host killed at each of its actions from the payment's
  * arrival on: no outgoing add without its forward on record; on restart
  * the add is sent once or the payment failed back, never two payments
@@ -341,9 +380,11 @@ int main(void)
     stop_payee();
 #if GZ_PAY_RULE_OFF == 0
     other_checks();
+    payee_waits();
     kill_host_each();
 #else
     (void)other_checks;
+    (void)payee_waits;
     (void)kill_host_each;
 #endif
     secp256k1_context_destroy(ctx);
