@@ -6321,6 +6321,7 @@ static void zd_gate_at(uint32_t seat)
     int kick = -1, leaf;
     w_reset();
     memset(PAYN, 0, sizeof PAYN);
+    PAYN[1] = 3;   /* member 1's wallet gave receive addresses 0 to 2 before: a payout index lost is seen */
     W_PAYOUT = 1;
     FC_ON[1] = 2;
     ZD_IDX_REFUSE = 0;
