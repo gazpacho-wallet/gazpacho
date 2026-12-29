@@ -471,6 +471,8 @@ static size_t N_FAIL_TX;
 static gz_outpoint_t PEND_OP;
 static int PEND_ON;
 static int HASH_SKEW;                         /* TIP_SYNCED names another block */
+static gz_outpoint_t QUIET_OP;                /* HH-36: an output (or a txid, index 0) the source says nothing new about; */
+static int QUIET_ON;                          /* only a watch set again is answered */
 
 static void mix(const void *p, size_t n)
 {
@@ -811,16 +813,21 @@ static int is_failed(const watch_t *w)
     return 0;
 }
 
+/* Counts are compared cut at the watch's depth (action.h; ports/chain/watch.c, tell_count): the first one at or past
+ * it is always told, however many blocks came at once. */
+static uint32_t cut_at(uint32_t n, uint32_t depth) { return n < depth ? n : depth; }
+
 /* What the chain view says about one watch now (action.h's rules). */
 static void report(watch_t *w, int first)
 {
     if (w->failed || w->pending) return;
+    if (QUIET_ON && !first && same_op(&QUIET_OP, &w->op)) return;
     if (w->is_tx) {
         int i = tx_find(w->op.txid);
         uint32_t conf = i >= 0 && T[i].height ? TIP - T[i].height + 1 : 0;
         uint8_t txid[32];
         memcpy(txid, w->op.txid, 32);
-        if (conf && (first || (conf != w->last_conf && conf <= w->depth) || !w->known)) {
+        if (conf && (first || cut_at(conf, w->depth) != cut_at(w->last_conf, w->depth) || !w->known)) {
             w->known = 1;
             w->last_conf = conf;
             chain_ev_full(GZ_CHAIN_TX_CONFIRMED, T[i].height, NULL, txid, conf, 1);
@@ -847,7 +854,7 @@ static void report(watch_t *w, int first)
     }
     uint32_t conf = T[s].height ? TIP - T[s].height + 1 : 0;
     int same = w->known && memcmp(w->last, T[s].txid, 32) == 0;
-    int tell = first || !same || (conf != w->last_conf && (conf == 0 || conf <= w->depth));
+    int tell = first || !same || cut_at(conf, w->depth) != cut_at(w->last_conf, w->depth);
     if (!tell) return;
     w->known = 1;
     memcpy(w->last, T[s].txid, 32);
@@ -1029,6 +1036,7 @@ static void reset_chain(void)
     N_FAIL_TX = 0;
     PEND_ON = 0;
     HASH_SKEW = 0;
+    QUIET_ON = 0;
     PPAR_LEN = 0;
     RBF_ON = 0;
     PIN_FEE = 0;
@@ -8404,7 +8412,7 @@ int main(int argc, char **argv)
     return check_done();
 #endif
     if (argc == 2 && strcmp(argv[1], "hostile") == 0) {       /* ctest hostile_exit_reorg_end: HH-36 alone */
-        test_reorg_end();
+        test_reorg_end(400);
         return check_done();
     }
     test_plans();
@@ -8534,6 +8542,6 @@ int main(int argc, char **argv)
     }
     test_end_closed();
     test_end_void();
-    test_reorg_end();
+    test_reorg_end(40);                       /* every engine mutant runs this too */
     return check_done();
 }

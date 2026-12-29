@@ -1,22 +1,48 @@
 # HH-36: a tip that goes back below E, or was never true (exit.md 6.4, "A tip that goes back"); each named beside its
 # assertion in tests/exit/exit_reorg_end.h.
-xr-no-wait ## exit_engine.c ## if (waits_end(x) && (i == 0 || x->st[i].state == 0)) return GZ_OK; ## (void)waits_end;
-xr-wait-kickoff-only ## exit_engine.c ## if (waits_end(x) && (i == 0 || x->st[i].state == 0)) return GZ_OK; ## if (waits_end(x) && i == 0) return GZ_OK;
-xr-wait-all-steps ## exit_engine.c ## if (waits_end(x) && (i == 0 || x->st[i].state == 0)) return GZ_OK; ## if (waits_end(x)) return GZ_OK;
+xr-no-wait ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## (void)waits_end;
+xr-wait-kickoff-only ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## if (waits_end(x) && i == 0) return GZ_OK;
+xr-wait-all-steps ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## if (waits_end(x)) return GZ_OK;
+xr-wait-by-state ## exit_engine.c ## if (waits_end(x) && !x->st[i].ours) return GZ_OK; ## if (waits_end(x) && (i == 0 || x->st[i].state == 0)) return GZ_OK;
 xr-wait-person ## exit_engine.c ## return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height); ## return x->have_held;
 xr-wait-payout-only ## exit_engine.c ## return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height); ## return x->have_held && x->reason == GZ_XE_WHY_PAYOUT;
-xr-wait-person-far ## exit_engine.c ## return x->reason == GZ_XE_WHY_PAYOUT || (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height; ## return 1;
+xr-wait-person-near ## exit_engine.c ## if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1; ## if (x->reason == GZ_XE_WHY_PAYOUT) return 1;
+xr-wait-auto-far ## exit_engine.c ## if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1; ## return 1;
+xr-wait-gate-far ## exit_engine.c ## if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1; ## if (x->reason != GZ_XE_WHY_DEADLINE) return 1;
+xr-wait-after-kickoff ## exit_engine.c ## if (!end_started(x) || x->tip >= p->end_height || x->st[0].ours) return 0; ## if (!end_started(x) || x->tip >= p->end_height) return 0;
+xr-end-unheld ## exit_engine.c ## return x->have_held && (x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height); ## return x->reason == GZ_XE_WHY_PAYOUT || x->started_tip >= x->plan.end_height;
 xr-reach-short ## exit_engine.c ## (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height; ## (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A > p->end_height;
-xr-resume-root ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(i == 0 && end_started(x))) { ## if (x->st[i].state == GZ_XE_ST_SENT) {
+xr-resume-root ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) { ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && i != 0 && !x->st[i].ours)) {
+xr-resume-by-state ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) { ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && i == 0)) {
+xr-resume-none ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) { ## if (x->st[i].state == GZ_XE_ST_SENT && !end_started(x)) {
+xr-mark-not-set ## exit_engine.c ##         x->st[i].ours = 1;\n ##         (void)0;\n
+xr-mark-first-state ## exit_engine.c ## if (!x->st[i].ours) {\n        const uint8_t ## if (x->st[i].state == 0) {\n        const uint8_t
+xr-mark-not-read ## exit_engine.c ## id.data, 32) == 0) x->st[i].ours = 1; ## id.data, 32) == 0) (void)0;
+xr-mark-by-state ## exit_engine.c ## x->st[i].state = v.data[0];\n        return GZ_OK; ## x->st[i].state = v.data[0];\n        x->st[i].ours = 1;\n        return GZ_OK;
 xr-depth-tip ## exit_engine.c ## if (!x->plan.host) return f->conf; ## (void)0;
 xr-buried-record ## exit_engine.c ## if (pay_buried(x, (size_t)j)) {\n            paid[0] ## if (x->pst[j].state == GZ_XE_ST_BURIED) {\n            paid[0]
 xr-buried-chan ## exit_engine.c ## chan_done = chan_went || pay_buried(x, (size_t)jc); ## chan_done = chan_went || x->pst[jc].state == GZ_XE_ST_BURIED;
 xr-buried-spare ## exit_engine.c ## spare_done = js < 0 || spare_went || pay_buried(x, (size_t)js); ## spare_done = js < 0 || spare_went || x->pst[js].state == GZ_XE_ST_BURIED;
 xr-buried-leaf ## exit_engine.c ## x->st[i - 1].state == GZ_XE_ST_BURIED && node_conf(x, p->step[i - 1].node) >= p->c.B && !x->have_held ## x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held
+xr-buried-early ## exit_engine.c ## return f->failed || (f->known && memcmp(f->spender, x->held.p[j].txid, 32) == 0 && confs(x, f) >= x->plan.c.B); ## return f->failed || (f->known && memcmp(f->spender, x->held.p[j].txid, 32) == 0 && confs(x, f) + 1u >= x->plan.c.B);
+xr-buried-failed ## exit_engine.c ## return f->failed || (f->known && memcmp(f->spender, x->held.p[j].txid, 32) == 0 && confs(x, f) >= x->plan.c.B); ## return (f->known && memcmp(f->spender, x->held.p[j].txid, 32) == 0 && confs(x, f) >= x->plan.c.B);
+xr-buried-txid ## exit_engine.c ## return f->failed || (f->known && memcmp(f->spender, x->held.p[j].txid, 32) == 0 && confs(x, f) >= x->plan.c.B); ## return f->failed || (f->known && confs(x, f) >= x->plan.c.B);
+xr-paid-by-record ## exit_engine.c ## if (pay_buried(x, (size_t)jc)) paid[n_paid++] ## if (x->pst[jc].state == GZ_XE_ST_BURIED) paid[n_paid++]
 xr-retry-kept ## exit_engine.c ## if (tip < x->tip) {                        /* at ## if (0) {                        /* at
+xr-backoff-any-block ## exit_engine.c ## if (tip < x->tip) {                        /* at ## if (1) {                        /* at
+xr-refusals-kept ## exit_engine.c ##             x->pst[j].retry_tip = 0;\n            x->pst[j].other_n = 0;\n        }\n        if (x->pst[j].sent_tip > tip) ##             x->pst[j].retry_tip = 0;\n        }\n        if (x->pst[j].sent_tip > tip)
 xr-sent-kept ## exit_engine.c ## if (x->pst[j].sent_tip > tip) x->pst[j].sent_tip = tip; ## (void)0;
 xr-bump-kept ## exit_engine.c ## if (x->pst[j].bump_tip > tip) x->pst[j].bump_tip = tip; ## (void)0;
 xr-stale-kept ## exit_engine.c ## if (f->zero_tip > tip) f->zero_tip = tip; ## (void)f;
+xr-stale-chan ## exit_engine.c ## if (f->zero_tip > tip) f->zero_tip = tip; ## if (kinds[k] != K_CHAN && f->zero_tip > tip) f->zero_tip = tip;
+xr-stale-spare ## exit_engine.c ## if (f->zero_tip > tip) f->zero_tip = tip; ## if (kinds[k] != K_SPARE && f->zero_tip > tip) f->zero_tip = tip;
+xr-count-believed ## exit_engine.c ## f->doubt = 1; ## (void)0;
+xr-doubt-real-count ## exit_engine.c ## if (!x->plan.host && f->conf && (uint64_t)f->height + (f->conf < x->plan.c.B ? f->conf : x->plan.c.B) ## if (!x->plan.host && f->conf && (uint64_t)f->height + f->conf
+xr-doubt-kept ## exit_engine.c ##         f->left = 0;\n        f->doubt = 0;\n        memcpy(f->spender ##         f->left = 0;\n        memcpy(f->spender
+xr-doubt-late ## exit_engine.c ## > (uint64_t)tip + 1u) ## > (uint64_t)tip + 2u)
+xr-doubt-early ## exit_engine.c ## > (uint64_t)tip + 1u) ## > (uint64_t)tip)
+xr-doubt-host ## exit_engine.c ## if (!x->plan.host && f->conf && (uint64_t)f->height ## if (f->conf && (uint64_t)f->height
+xr-doubt-tx ## exit_engine.c ## static const int kinds[] = { K_IN, K_CHAN, K_SPARE, K_TX, K_ANCHOR };\n    /* A live ## static const int kinds[] = { K_IN, K_CHAN, K_SPARE, K_ANCHOR };\n    /* A live
 xr-step-same-height ## exit_engine.c ##         x->st[i].bcast_known = 0;\n        x->dc[i].pushed = 0; ##         x->dc[i].pushed = 0;
 xr-child-same-height ## exit_engine.c ##         x->st[i].bcast_known = 0;\n        x->dc[i].pushed = 0; ##         x->st[i].bcast_known = 0;
 xr-pay-same-height ## exit_engine.c ##         x->pst[j].bcast_known = 0;\n        if (tip < x->tip) { ##         if (tip < x->tip) {
@@ -26,3 +52,4 @@ xr-again-payout ## exit_engine.c ## return x->started && !x->ended && end_starte
 xr-again-ended ## exit_engine.c ## return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height; ## return x->started && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height;
 xr-again-plan ## exit_engine.c ## if (plan || !x->tip_known || !may_begin_again(x, reason, x->tip)) ## if (!x->tip_known || !may_begin_again(x, reason, x->tip))
 xr-load-any ## exit_engine.c ## if (x->started && !(field(s, SR_TIP, 4, &tp) && may_begin_again(x, v.data[0], gz_get_u32(tp.data)))) ## if (0)
+xr-load-tip ## exit_engine.c ## may_begin_again(x, v.data[0], gz_get_u32(tp.data)) ## may_begin_again(x, v.data[0], 0)

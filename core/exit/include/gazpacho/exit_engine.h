@@ -75,7 +75,8 @@
 /* exit_spend (B0-10, register rows 234 and 239): one automatic spend of the
  * engine judged by the absolute fee cap (gazpacho/feecap.h), saved in the
  * batch before its first broadcast, or instead of it when refused. Read by
- * the activity ledger only; the engine's load passes over it. Fields: 0
+ * the activity ledger, and by the engine's load: a step's is the mark that
+ * this engine sent that step itself. Fields: 0
  * scope (32); 2 what (u8 GZ_XE_SPEND_*); 4 txid (32); 6 amount (u64: what it
  * pays out); 8 fee (u64, sat: the whole package's); 10 cap (u64); 12 verdict
  * (u8 GZ_FC_*); 14 at risk (u64: what refusing would leave to another
@@ -415,6 +416,8 @@ typedef struct {
     uint8_t zero_known;        /* zero_tip holds */
     uint8_t left;              /* the node's own transaction, reported spending it, has left the chain and the
                                   mempools (GZ_CHAIN_OUTPOINT_UNSPENT; review rev2nd191 F1) */
+    uint8_t doubt;             /* member: a replaced tip made its count impossible, and the source has not told it
+                                  since: its watch is set again before anything is decided */
     uint8_t gate;              /* its answer holds decisions (every watch but an anchor's) */
     uint8_t spender[32];
     uint32_t conf, height;
@@ -466,6 +469,8 @@ typedef struct {
     gz_xe_hold_t hold_in[GZ_XE_MAX_NODES], hold_chan[GZ_XE_MAX_NODES], hold_spare[GZ_XE_MAX_NODES];
     struct {
         uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
+        uint8_t ours;                          /* this engine sent it itself, back from its exit_spend at a start;
+                                                  a reorganisation journals SENT for anybody's */
         uint8_t late;                          /* exit_step_late noted this incarnation */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
         uint8_t at_risk;                       /* unexplained_spend noted this incarnation (audit A, M1) */
@@ -596,7 +601,8 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * saved in exit_started (required, not 0, for a host plan; ignored for a
  * member's). *refused: 0 started, or a refusal. An exit begun at or after E
  * whose tip is back below it may be begun again, with the plan held (NULL)
- * and any reason but GZ_XE_WHY_PAYOUT (exit.md 6.4, "A tip that goes back"). */
+ * and any reason but GZ_XE_WHY_PAYOUT (exit.md 6.4, "A tip that goes back"):
+ * the person's way out, as its exit then waits for E however far below. */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
 
