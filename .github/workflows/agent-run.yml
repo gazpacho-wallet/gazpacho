@@ -253,7 +253,8 @@ jobs:
         working-directory: tests/web
         run: |
           bash "$GITHUB_WORKSPACE/.agent-run/.github/actions/ci-sources/retry.sh" npm ci
-          bash "$GITHUB_WORKSPACE/.agent-run/.github/actions/ci-sources/retry.sh" npx playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/.agent-run/.github/actions/ci-sources/apt.sh" --playwright chromium
+          bash "$GITHUB_WORKSPACE/.agent-run/.github/actions/ci-sources/retry.sh" npx playwright install chromium
       - name: Run
         id: run
         shell: bash
