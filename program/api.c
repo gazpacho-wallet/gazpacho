@@ -1284,11 +1284,10 @@ void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
  * judged from the bundle (4.7). */
 void gzp_api_watching_facts(gzp_api_t *a, int wallet, gz_api_status_facts *f)
 {
-    if (wallet != GZ_API_WALLET_UNLOCKED) {
-        /* one with no place in the bundle: the others are watched, it is paid only once unlocked (bunset.h) */
-        if (a->lw_left_out) f->locked_flags |= GZ_API_LF_SOMETHING_TO_TAKE_OUT | GZ_API_LF_BEFORE_LEAVE_BY;
-        return;
-    }
+    /* one with no place in the bundle: the others are watched, it is paid only once unlocked (bunset.h) */
+    if (wallet != GZ_API_WALLET_UNLOCKED && a->lw_left_out)
+        f->locked_flags |= GZ_API_LF_SOMETHING_TO_TAKE_OUT | GZ_API_LF_BEFORE_LEAVE_BY;
+    if (wallet != GZ_API_WALLET_UNLOCKED) return;
     fac_duties(a);
     gzp_facs_status(&a->facs, f);
 }
