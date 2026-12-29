@@ -1681,6 +1681,7 @@ static void bdl_from_disk(gzp_exec_t *ex)
     BDL_N = 0;
     if (!c) return;
     if (gz_xb_deadlines_get((gz_bytes_t){ c, len }, BDL, GZ_XB_MAX_DEADLINES, &n) == 1) BDL_N = n;
+    gzp_bun_keep((gz_bytes_t){ c, len });   /* its factories, until the journal accounts for each (D-solo4b-24) */
     memset(c, 0, len);
     free(c);
 }

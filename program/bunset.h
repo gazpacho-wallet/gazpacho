@@ -11,6 +11,12 @@
 int gzp_bun_note(const gz_record_t *r);
 /* Forgets every record: a start reads the journal afresh. */
 void gzp_bun_clear(void);
+/* At a start, after gzp_bun_clear: the contents of the file on disk, opened under this wallet's key. An entry the
+ * journal does not account for stays in every bundle written from then on: a journal restored from an older copy knows
+ * nothing of a factory joined since, and the file may be the last place that holds its payouts (as the penalty file
+ * never loses an entry, storage-encryption.md 8.7.4 rule 4). The journal accounts for an attempt when it holds its plan
+ * and its payouts, or its end. */
+void gzp_bun_keep(gz_bytes_t contents);
 /* The bundle from the records noted and the ndl deadlines of B10. When nothing is left and a bundle exists, it is
  * written again empty (a new counter), so a locked watcher never runs an exit that has ended. 0, or -1 when the file
  * could not be written. */

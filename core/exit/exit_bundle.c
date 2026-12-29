@@ -39,15 +39,17 @@ static int types_ok(gz_bytes_t s, int (*ok)(uint64_t type))
 
 static int entry_type(uint64_t t) { return t == E_PLAN || t == E_HELD; }
 
-int gz_xb_local_id(gz_bytes_t plan_rec, uint8_t local[32])
+/* The local number from the funding outpoint in field `f` of a record. */
+static int local_from(gz_bytes_t rec, uint64_t f, uint8_t local[32])
 {
     gz_bytes_t v;
-    if (!local || !plan_rec.data || !gz_rec_valid(plan_rec) || gz_rec_find(plan_rec, F_FUND, &v) != 1 || v.len != 36)
-        return 0;
+    if (!local || !rec.data || !gz_rec_valid(rec) || gz_rec_find(rec, f, &v) != 1 || v.len != 36) return 0;
     memcpy(local, v.data, 32);
     for (size_t k = 0; k < 4; k++) local[k] ^= v.data[32 + k];
     return 1;
 }
+
+int gz_xb_local_id(gz_bytes_t plan_rec, uint8_t local[32]) { return local_from(plan_rec, F_FUND, local); }
 
 /* rec put as field `type` of out, its scope field (field 0, `from`) replaced by `to`. */
 static int put_swapped(uint8_t *out, size_t cap, size_t *at, uint64_t type, gz_bytes_t rec, const uint8_t from[32],
@@ -291,15 +293,10 @@ int gz_xb_entry_end(gz_bytes_t entry, uint32_t *end_height)
 
 /* ---- which records make the bundle's entries ---------------------------------- */
 
-/* The attempt a plan (its outpoint in field 4) or a set of payouts (field 2) belongs to. */
+/* The attempt a plan or another record (payouts_held, exit_live) belongs to. */
 static int attempt_of(const gz_record_t *r, uint8_t local[32])
 {
-    gz_bytes_t v = {NULL, 0};
-    if (r->type == GZ_XE_REC_PLAN) return gz_xb_local_id(r->bytes, local);
-    if (gz_rec_find(r->bytes, F_OUTPOINT, &v) != 1 || v.len != 36) return 0;
-    memcpy(local, v.data, 32);
-    for (size_t k = 0; k < 4; k++) local[k] ^= v.data[32 + k];
-    return 1;
+    return local_from(r->bytes, r->type == GZ_XE_REC_PLAN ? F_FUND : F_OUTPOINT, local);
 }
 
 static int same_scope(const gz_xb_set_t *s, const uint8_t scope[32]) { return memcmp(s->scope, scope, 32) == 0; }

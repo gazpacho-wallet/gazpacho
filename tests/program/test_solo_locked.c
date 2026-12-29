@@ -30,10 +30,15 @@ static void on_feed(const gz_event_t *ev) { probe_event(&LW, ev); }
 
 static void open_file(int create) { CHECK(gzp_pfile_open(&PF, DATA, KEYS, CHAIN_ID, create) == 0); }
 
-/* The program unlocked: every record of the journal noted, the file written. */
+/* The program's start: the file read, every record of the journal noted, the file written. */
 static void write_all(void)
 {
+    size_t len = 0;
+    const char *why = NULL;
+    uint8_t *c = gzp_bundle_read(&PF, &len, &why);
     gzp_bun_clear();
+    if (c) gzp_bun_keep((gz_bytes_t){ c, len });
+    free(c);
     for (size_t i = 0; i < NJ; i++) {
         gz_record_t r;
         r.type = J[i].type; r.bytes.data = JB + J[i].off; r.bytes.len = J[i].len;
@@ -118,6 +123,7 @@ static void fresh(uint32_t tip)
     NJ = JU = 0;
     open_file(1);
     gzp_bun_clear();
+    CHECK(gzp_bun_write(&PF, NULL, 0) == 0);            /* and the last world's file emptied */
 }
 
 /* Two factories in one file: written, locked over the end date, both paid by the program's own watcher. In a release
@@ -254,7 +260,6 @@ static void test_file(void)
     CHECK(gzp_bun_write(&PF, NULL, 0) == 0);
     CHECK_EQ(entries(&has), 0);                         /* written again, empty */
     /* of two factories, the end of the first leaves the other's entry whole */
-    gzp_bun_clear();
     NJ = JU = 0;
     factory(0, 0, LOBBY_A, 0);
     factory(1, 0, LOBBY_B, 0);
@@ -265,6 +270,47 @@ static void test_file(void)
     CHECK_EQ(entries(&has), 1); CHECK(!has);
     CI = 1; CHECK_EQ(entries(&has), 1); CHECK(has); CI = 0;
     gzp_pfile_close(&PF);
+}
+
+/* A journal restored from an older copy, beside a file written since: the factory only the file knows keeps its entry
+ * and is paid while locked. Once the journal accounts for the factory, or holds its end, the journal decides. */
+static void test_restore(void)
+{
+    uint8_t rec[60], how = GZ_XE_END_DISTRIBUTION;
+    size_t at = 0, nj;
+    int has;
+    fresh(E0 - 2);
+    factory(0, 0, LOBBY_A, 0);
+    nj = NJ;
+    factory(1, 0, LOBBY_B, 0);
+    write_all();
+    CHECK_EQ(entries(&has), 2);
+    NJ = nj;                                            /* the older copy: LOBBY_B's records are not in it */
+    CI = 1;
+    /* mutant slk-keep-off */
+    write_all(); CHECK_EQ(entries(&has), 2); CHECK(has);
+    write_all(); CHECK_EQ(entries(&has), 2); CHECK(has);   /* and at every start after */
+    NJ = nj + 1;                                        /* a copy that ends between its plan and its payouts */
+    /* mutant slk-keep-half */
+    write_all(); CHECK_EQ(entries(&has), 2); CHECK(has);
+    NJ = nj;
+    write_all();
+    CI = 0;
+    lock();
+    for (int k = 0; k < 5; k++) next_lw();
+    CHECK_EQ(got_of(0), RELEASE ? 0 : DIST_OWN);
+    CHECK_EQ(got_of(1), RELEASE ? 0 : DIST_OWN);
+    unlock();
+    /* the journal holds the end of LOBBY_B's exit and the file was not written after it: out */
+    NJ = nj + 2;
+    CHECK(gz_rec_put(rec, sizeof rec, &at, 0, LOBBY_B, 32) == GZ_OK && gz_rec_put(rec, sizeof rec, &at, 2, &how, 1) == GZ_OK);
+    journal_add(GZ_XE_REC_ENDED, rec, at);
+    CI = 1;
+    /* mutant slk-keep-ended, slk-keep-twice */
+    write_all(); CHECK_EQ(entries(&has), 1); CHECK(!has);
+    CI = 0;
+    gzp_pfile_close(&PF);
+    sound();
 }
 
 int main(int argc, char **argv)
@@ -278,6 +324,7 @@ int main(int argc, char **argv)
     test_paid();
     test_attempts();
     test_file();
+    test_restore();
     for (size_t i = 0; i < sizeof left / sizeof left[0]; i++) {
         snprintf(path, sizeof path, "%s/%s", dir, left[i]);
         (void)remove(path);

@@ -11,3 +11,7 @@ slk-rank-reversed	program/bunset.c	return x->rank - y->rank;	return y->rank - x-
 slk-hand-open	program/lwatch.c	if (XNOW && gz_xb_may_send(XNOW, txs.data, txs.len, parent_len)) return 1;	(void)txs; return 1;
 slk-hand-nobody	program/lwatch.c	if (XNOW && gz_xb_may_send(	if (!XNOW || gz_xb_may_send(
 slk-hand-lone	program/lwatch.c	if (!x_may_send(a->u.broadcast.tx, 0)) break;	(void)0;
+slk-keep-off	program/bunset.c	for (size_t i = 0; i < N_KEEP; i++) live +=	for (size_t i = 0; 0 && i < N_KEEP; i++) live +=
+slk-keep-half	program/bunset.c	 && SET[i].has_plan && SET[i].has_held) return 1;	) return 1;
+slk-keep-ended	program/bunset.c	if (memcmp(OVER[i], local, 32) == 0) return 1;	(void)local;
+slk-keep-twice	program/bunset.c	if (accounted(KEEP[i].local)) return 0;	(void)accounted(KEEP[i].local);

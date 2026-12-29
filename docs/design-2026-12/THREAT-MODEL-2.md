@@ -8,6 +8,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2026-12-29** (solo-4 part 2b): new case HH-37, a wallet locked over the end date of a solo tree, green in `hostile_solo_locked`; its row in 5.5. No rule of the walk changes. HH-35 and HH-36 are taken by open branches, so this one is 37.
+
 **Changes, 2026-12-28** (solo-4 part 2a): new case HH-34, the dangers of the solo tree's end-date walk in the exit engine, one by one, green in `hostile_solo_walk` (engine level: no program reaches the walk yet); its row in 5.5. No rule changes. HH-33 is taken by an open branch, so this one is 34.
 
 **Changes, 2026-12-28** (job signerA5): new case HH-28, a hacked wallet program that reports a wrong balance, replays an old state or asks out of order, green with the signer's balance rule (`docs/notes/signer-process.md` P-5, A5); its row in 5.5. HH-24 to HH-27 are taken by open pull requests (#427, #430, #434), so this one is 28. Fix round, same day (both reviews): HH-28b also in one life of the signer (an unbind, a dropped slot), and with an empty journal.
@@ -621,6 +623,17 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-34j, a child signed before the race** (review A of #440, M1): the member's first push is lost, fees fall, the host's cheap commitment comes. The held child would replace it and leave the member up to 9,987 sat short of what the commitment pays; the anchor-only child goes instead, also with one server answering, after a start before any answer, after the commitment was reorganised into the mempools, and when the balance told changes; with no race, or within the penalty, the held child goes. Defence off: `xsw-race-held`, `xsw-race-held-late`, `xsw-race-servers`, `xsw-race-choice-always`.
 - **The model** (`exit_solo_walk`): random blocks, fees, reorganisations, restarts, stops, locks, late and lying sources and servers, 400 worlds in every run. It found the missing half of HH-34d (a depth counted from the source's tip over an old height). It also asks that no child above the penalty is pushed into a race the chain view shows (HH-34j).
 
+**HH-37. The wallet is locked over a solo tree's end date.** Before balances (`spec/exit.md` 6.4a, 6.6; added 2026-12-29, solo-4 part 2b). The bundle written from the journal, the locked watcher's engine loaded from it with no key, no coin and no fee server, and HH-34's pretend chain with up to three factories. In every case: nothing below E, never a transaction of the tree, only the bare payout; the outcome is the member's amount on chain.
+- **HH-37a, the lobby started twice**, the wallet having signed both times, and either funding is the one that confirms: the whole payout, 100,380, both ways. One attempt's plan with the other's payouts is no entry. Defence off: `xsb-by-scope` (the second attempt replaces the first, and the member gets nothing until an unlock).
+- **HH-37b, a silent host, or one that put part of the tree on chain** before E: one payout, the one that is due, whole. Defence off: `xsb-hand-below-e`, `xsb-hand-e-plus-1`.
+- **HH-37c, the chain goes back below E** after the walk went a level down, and the watcher is started again there: silence, then the payout that is due at E.
+- **HH-37d, a source that says E has come early**: no chain takes the payout (its lock time), nothing more goes once the truth is told, and the member is paid at E. **A source that makes up a spend of the funding**, or answers nothing: paid all the same, or as soon as it answers.
+- **HH-37e, the host's commitment takes the channel output** in the block of E: the commitment pays b; the watcher signs and spends nothing.
+- **HH-37f, unlocked while the watcher runs and locked again**, at E and three blocks later: one payout, whoever sends it, and the bare one never displaces the one with the wallet's child.
+- **HH-37g, two factories in one bundle**, the source lying about one and the host attacking the other: each paid what is due to it.
+- **The model** (`exit_solo_bundle`): 400 worlds in every run, one or two factories or two attempts of a lobby, locks and unlocks, stops at any save, reorganisations across E, a source that lies or is late, lost pushes, the host's transactions. What is due is worked out from the chain alone, not by the engine. A second model keeps the bundle's sets the plain way beside `gz_xb_note`.
+- **In the program** (`program_solo_locked_test`, `program_solo_locked_release`): the real file and the real watcher over the same chain. The release program sends nothing, says that nobody watches, and leaves the entry in the file; a file cut anywhere runs nothing; 18 attempts of one lobby leave the funded one its place; a restored older journal does not lose the factory only the file knows.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -814,6 +827,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-27 | green | `hostile_reuse_outpoint` | before balances | — (green from its first commit: C7's record of a creation funded, not live is kept) |
 | HH-28 | green | `hostile_signer_balance` | before balances | — (green from its first commit: the signer's rule, `docs/notes/signer-process.md` P-5, lands with it); after a restart of the signer, a whole earlier journal or an empty one is refused from A4 (MT-85) |
 | HH-34 | green | `hostile_solo_walk` | before balances | — (green from its first commit: the walk lands with it) |
+| HH-37 | green | `hostile_solo_locked` | before balances | — (green from its first commit: the bundle's entry lands with it) |
 
 ## 6. The unknowns, as experiments
 
