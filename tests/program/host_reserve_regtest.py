@@ -190,6 +190,10 @@ def main():
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
         print("SKIP: no bitcoind (GZ_BITCOIN_BIN)")
         return 77
+    # CTest gives every program_* test the tests' passphrase file; here each wallet is made through the interface, as
+    # a person makes it (slice1_life.py).
+    for k in ("GZP_TEST_PASSPHRASE_FILE", "GZP_TEST_KDF_FLOOR"):
+        os.environ.pop(k, None)
     if os.path.exists(work):
         shutil.rmtree(work)
     os.makedirs(work)
