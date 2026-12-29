@@ -12,3 +12,4 @@ chhp-theirs-txid	core/channel/chan_hostpub.c	 || memcmp(sc->c.txid, txid, 32) !=
 chhp-prev-unrevoked	core/channel/chan_hostpub.c	p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->other_n - 1u, out, sc);	0, out, sc);
 chhp-prev-revoked	core/channel/chan_hostpub.c	p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->other_n - 1u, out, sc);	1, out, sc);
 chhp-held	core/channel/chan_hostpub.c	if (p->held_n != GZ_CHE_NONE)	if (0)
+chhp-theirs-payments	core/channel/chan_hostpub.c	            t->n_payments = sc->c.n_untrimmed;	            t->n_payments = 0;

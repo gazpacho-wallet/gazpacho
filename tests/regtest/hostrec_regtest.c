@@ -184,7 +184,7 @@ static int do_round(const char *state, int kill)
         c->balance = ST[m].member_balance;
     }
     while (fgets(line, sizeof line, stdin)) {
-        if (sscanf(line, "tip %u", &h) == 1) v.tip = h;
+        if (sscanf(line, "tip %u", &h) == 1) v.tip = v.t_dl = h;   /* the test's own node: its tip is counted */
         else if (sscanf(line, "estimate %u", &h) == 1) v.estimate = h;
         else if (sscanf(line, "in %u %u %79s", &i, &h, t) == 3 && i < TREE.n_nodes) { in[i].height = h; read_txid(t, in[i].txid); }
         else if (sscanf(line, "out %u %u %79s", &i, &h, t) == 3 && i < N) { out[i].height = h; read_txid(t, out[i].txid); }
@@ -206,6 +206,7 @@ static int do_round(const char *state, int kill)
             break;
         case GZ_XHR_NOTICE: printf("notice %u from %u by %u\n", a.member, a.force_from, a.force_by); break;
         case GZ_XHR_STOP: printf("stop %u\n", a.member); break;
+        case GZ_XHR_LOSS_VOID: printf("void %u\n", a.member); break;
         case GZ_XHR_LOSS: printf("loss %u height %u\n", a.member, a.height); break;
         case GZ_XHR_ALERT: printf("alert %u why %d\n", a.member, (int)a.why); break;
         default:

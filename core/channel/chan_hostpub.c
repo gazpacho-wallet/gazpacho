@@ -21,6 +21,7 @@ static void theirs(const gz_che_t *e, const gz_ch_state_t *st, const uint8_t txi
             t->revoked = (uint8_t)revoked;
             t->vout = i;
             t->value = sc->c.tx.out[i].value;
+            t->n_payments = sc->c.n_untrimmed;
             out->n_theirs++;
             return;
         }

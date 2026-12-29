@@ -13,6 +13,7 @@
 #include "../tree/tree_test.h"
 #include "gazpacho/channel.h"
 #include "gazpacho/exit_hostrec.h"
+#include "gazpacho/envelope.h"
 #include "gazpacho/tree_import.h"
 
 #define E0 300000u
@@ -182,7 +183,7 @@ static void commit_ent(uint8_t kind, uint32_t m, uint32_t v, uint32_t k, const g
         if (!host && c->kind[i] == GZ_CH_OUT_TO_REMOTE) {
             gz_xhr_theirs_t *t = &THEIRS[m][v][k];
             memcpy(t->txid, c->txid, 32);
-            t->vout = i; t->value = c->tx.out[i].value;
+            t->vout = i; t->value = c->tx.out[i].value; t->n_payments = PEND[v][k] != 0;
         }
     }
 }
@@ -378,7 +379,13 @@ static struct {
     /* what came out */
     uint32_t started[NM], notices[NM], losses[NM], alerts[NM], sends, stops;
     gz_xhr_why_t why[NM];
-    uint32_t loss_at[NM];
+    uint32_t loss_at[NM], voids[NM];
+    uint8_t lost[NM];                                      /* what the records say in the end: a loss, not withdrawn */
+    uint32_t from[NM];                                     /* the last notice's first forcing height */
+    uint32_t told_at[NM];                                  /* the true height of the first notice */
+    int far;                                               /* T_dl was wrong in a way that no one can tell from the truth:
+                                                            * too high, or low at the notice, or low twice running */
+    int low;                                               /* it was low when last read */
 } H;
 
 static gz_xhr_err_t make_plan(uint32_t wind_down)
@@ -411,11 +418,13 @@ static void read_chan(uint32_t m)
     c->tx = HTX[m][v][k]; c->len = HLEN[m][v][k];
     c->local_vout = 0; c->local_delay = 144; c->local_value = HC[m][v][k].host_main;
     c->balance = BAL[v][k];
+    c->n_payments = PEND[v][k] != 0;
     c->theirs[c->n_theirs++] = THEIRS[m][v][k];
     if (k) { c->theirs[1] = THEIRS[m][v][k - 1]; c->theirs[1].revoked = 1; c->n_theirs = 2; }
 }
 
-/* The view of a source `late` blocks behind, saying it is synced or not. */
+/* The view of a source `late` blocks behind, saying it is synced or not. T_dl is the truth: the caller's, not the
+ * source's. */
 static void read_view(uint32_t late, int synced)
 {
     memset(&H.view, 0, sizeof H.view);
@@ -423,6 +432,7 @@ static void read_view(uint32_t late, int synced)
     memset(H.out, 0, sizeof H.out);
     H.view.synced = (uint8_t)synced;
     H.view.tip = CH.tip - late;
+    H.view.t_dl = CH.tip;
     H.view.funding_height = E0 - 5000u;
     H.view.estimate = H.estimate;
     for (uint32_t i = 0; i < NOP; i++) {
@@ -474,7 +484,7 @@ static uint32_t check_send(const gz_xhr_act_t *a)
         uint32_t m = ENT[e].m;
         CHECK(disk.m[m].chosen && memcmp(disk.m[m].chosen_txid, id, 32) == 0);
         CHECK(ENT[e].v == H.v[m] && ENT[e].k == H.k[m]);   /* never a revoked state: the true latest */
-        CHECK(H.stopped[m]);                               /* and nothing newer can be signed. Kills hr-no-stop. */
+        CHECK(H.stopped[m]);                               /* and nothing newer can be signed */
         CHECK(!H.lost_mem[m]);                             /* H22 */
     }
     CHECK(a->child_len == 0 || a->child_len == GZ_XE_CHILD_LEN);

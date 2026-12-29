@@ -79,6 +79,7 @@ static void test_latest(void)
         CHECK(gz_ch_build_commitment(ctx, &S.member.e->p.own_state, GZ_CH_SIDE_MEMBER, &m) == GZ_CH_OK);
         CHECK(m.kind[R.theirs[0].vout] == GZ_CH_OUT_TO_REMOTE);
         CHECK(R.theirs[0].value == m.host_main);           /* the host's part. Kills chhp-theirs-output. */
+        CHECK(m.n_untrimmed == 1 && R.theirs[0].n_payments == 1);   /* not in it: the payment. Kills chhp-theirs-payments. */
     }
     CHECK(!R.stopped && !R.behind);
     S.host.e->p.stopped = 1;

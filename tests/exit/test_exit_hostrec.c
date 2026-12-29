@@ -18,7 +18,7 @@ static void host_run(luck_t l)
     gz_xhr_round(&H.x);
     while (gz_xhr_next(&H.x, &H.view, &a) != GZ_XHR_NONE) {
         uint32_t m = a.member;
-        if (++guard > 5000) { CHECK(!"the round ends"); return; }
+        if (++guard > 5000) { CHECK(!"the round ends"); return; }   /* Kills hr-no-date. */
         if (a.kind == GZ_XHR_SAVE) {
             uint32_t how = pct(l.crash) ? 1u + rnd(3) : 0;
             if (how == 1) { host_restart(); continue; }    /* cut off before the write */
@@ -35,12 +35,19 @@ static void host_run(luck_t l)
             if (!pct(l.lose)) { H.stopped[m] = 1; read_chan(m); }
         } else if (a.kind == GZ_XHR_NOTICE) {
             H.notices[m]++;
+            if (!H.told_at[m]) H.told_at[m] = CH.tip;
+            H.from[m] = a.force_from;
             CHECK(a.force_from <= a.force_by && a.force_by <= FORCE_BY + 18u);
+            CHECK(H.x.m[m].started_at || H.view.t_dl <= a.force_by);   /* never too late to force. Kills hr-notice-past. */
         } else if (a.kind == GZ_XHR_LOSS) {
             H.losses[m]++;
+            H.lost[m] = 1;
             H.loss_at[m] = a.height;
             CHECK_EQ(a.capacity, CAP);
             CHECK_EQ(a.balance, H.ch[m].balance);          /* Kills hr-loss-balance. */
+        } else if (a.kind == GZ_XHR_LOSS_VOID) {
+            H.voids[m]++;
+            H.lost[m] = 0;
         } else if (a.kind == GZ_XHR_ALERT) {
             H.alerts[m]++;
             H.why[m] = a.why;
@@ -56,7 +63,9 @@ static void host_run(luck_t l)
         uint32_t s = H.x.m[m].started_at;
         if (s && !H.started[m]) {
             H.started[m] = s;
+            CHECK(H.notices[m] != 0 || H.now[m]);          /* nobody is forced out untold */
             CHECK(H.now[m] || (s >= PLAN.wind_down && s - H.x.m[m].noticed_at >= 144u));   /* Kills hr-no-lead. */
+            CHECK(H.now[m] || H.far || s - H.told_at[m] >= 144u);   /* the true lead, whole */
         }
     }
 }
@@ -75,6 +84,16 @@ static void push_payouts(void)
     if (CH.tip < E0) return;
     for (uint32_t e = 0; e < NENT; e++)
         if (ENT[e].kind == K_PAYOUT) { CH.wait[e] = 1000; (void)offer(e); }
+}
+
+static void put_conf(uint32_t op, uint8_t kind, uint32_t m, uint32_t v, uint32_t k, uint32_t at)
+{
+    for (uint32_t e = 0; e < NENT; e++)
+        if (ENT[e].op == op && ENT[e].kind == kind && ENT[e].m == m && ENT[e].v == v && ENT[e].k == k) {
+            CH.conf[op] = (int32_t)e; CH.at[op] = at;
+            return;
+        }
+    abort();
 }
 
 /* ---- the plan ---------------------------------------------------------------- */
@@ -160,7 +179,7 @@ static void test_vanished(void)
     CHECK_EQ(CH.tip, FORCE_BY);
     for (uint32_t m = 0; m < NM; m++) { CHECK_EQ(H.started[m], FORCE_BY); CHECK_EQ(H.notices[m], 1); }   /* Kills hr-last-block. */
     CHECK_EQ(H.sends, 1);                                  /* the root alone: one level at a time. Kills hr-two-levels. */
-    CHECK_EQ(H.stops, NM);
+    CHECK_EQ(H.stops, NM);                                 /* Kills hr-no-stop. */
     fair_blocks(1);
     CHECK_EQ(CH.at[0], FORCE_BY + 1u);
     CHECK_EQ(H.sends, 1u + 3u);                            /* the root again, both lower steps. Kills hr-no-resend. */
@@ -187,10 +206,10 @@ static void test_vanished(void)
     }
     /* E passes: the payouts find nothing left */
     while (CH.tip < h + 142u) { push_payouts(); fair_blocks(1); }
-    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w) && !w.final);
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w) && !w.final);   /* Kills hr-final-early. */
     h = H.sends;
     fair_blocks(1);
-    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w) && w.final);  /* 144 deep. Kills hr-final-early. */
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w) && w.final);  /* 144 deep */
     CHECK_EQ(H.sends, h);                                  /* and done. Kills hr-send-forever. */
     l = ledger();
     CHECK_EQ(l.host[0] + l.host[1] + l.host[2] + l.host[3], 400000);
@@ -198,6 +217,11 @@ static void test_vanished(void)
 }
 
 /* ---- dates --------------------------------------------------------------------- */
+
+static void noticed_long_ago(void)
+{
+    for (uint32_t m = 0; m < NM; m++) { H.x.m[m].noticed_at = H.told_at[m] = 1; H.x.m[m].told = 1; H.notices[m] = 1; }
+}
 
 static void test_dates(void)
 {
@@ -220,7 +244,7 @@ static void test_dates(void)
     /* the last block it may start in is not yet a loss */
     chain_new(FORCE_BY);
     host_new(FORCE_BY);
-    H.x.m[0].noticed_at = 1;
+    noticed_long_ago();
     H.lost_mem[1] = 1;
     read_view(0, 1);
     host_run(FAIR);
@@ -233,7 +257,7 @@ static void test_dates(void)
     host_new(FORCE_BY);
     read_view(0, 1);
     CHECK_EQ(gz_xhr_force_by(&H.x, &H.view, 0), FORCE_BY + 6u);   /* Kills hr-steps-missing. */
-    for (uint32_t m = 0; m < NM; m++) H.x.m[m].noticed_at = 1;
+    noticed_long_ago();
     host_run(FAIR);
     CHECK_EQ(H.started[2], FORCE_BY + 6u);
 
@@ -247,21 +271,6 @@ static void test_dates(void)
     CHECK_EQ(H.started[0], 0);
     fair_blocks(1);
     CHECK_EQ(H.started[0], FORCE_BY - 56u);
-
-    /* a source that said a far tip when the notice was due: once it tells the truth the lead runs from there, and the
-     * recovery still starts in time */
-    chain_new(FORCE_BY - 400u);
-    host_new(FORCE_BY - 100u);
-    read_view(0, 1);
-    H.view.tip += 5000u;
-    host_run(FAIR);
-    CHECK_EQ(H.started[0], 0);
-    read_view(0, 1);
-    host_run(FAIR);
-    CHECK_EQ(H.x.m[0].noticed_at, FORCE_BY - 400u);        /* Kills hr-notice-ahead. */
-    fair_blocks(300);
-    CHECK_EQ(H.started[0], FORCE_BY - 100u);
-    CHECK_EQ(H.sends, 1);
 
     /* a failed channel or a close request does not wait: neither the wind-down nor the lead; the others do */
     chain_new(FORCE_BY - 5000u);
@@ -278,16 +287,197 @@ static void test_dates(void)
     CHECK_EQ(ENT[CH.conf[NN + 2]].kind, K_HOSTC);
     CHECK_EQ(ledger().host[2], 100000);
 
-    /* nothing is decided on a source that is not at the tip, or before the funding confirms */
+    /* a silent source delays no start (exit.md 4.6); before the funding confirms nothing is decided */
     for (int i = 0; i < 2; i++) {
         chain_new(FORCE_BY);
         host_new(FORCE_BY);
-        for (uint32_t m = 0; m < NM; m++) H.x.m[m].noticed_at = 1;
+        noticed_long_ago();
         read_view(0, i);
         if (i) H.view.funding_height = 0;
         host_run(FAIR);
-        CHECK_EQ(H.started[0], 0);                         /* Kills hr-unsynced, hr-unfunded. */
+        CHECK_EQ(H.started[0], i ? 0 : FORCE_BY);          /* Kills hr-unfunded, hr-silent-start. */
     }
+    /* but not one for a factory it shows closed */
+    chain_new(FORCE_BY);
+    for (uint32_t e = 0; e < NENT; e++) if (ENT[e].kind == K_CLOSE) { CH.conf[0] = (int32_t)e; CH.at[0] = FORCE_BY - 500u; }
+    host_new(FORCE_BY);
+    noticed_long_ago();
+    read_view(0, 0);
+    host_run(FAIR);
+    CHECK_EQ(H.started[0], 0);                             /* Kills hr-silent-closed. */
+}
+
+/* ---- heights that are wrong ------------------------------------------------------------- */
+
+/* A new world noticed (or not) at the true tip `at`, wind-down `wd`. */
+static void fresh(uint32_t at, uint32_t wd)
+{
+    chain_new(at);
+    host_new(wd);
+    read_view(0, 1);
+}
+
+static void test_wrong_heights(void)
+{
+    /* rev443a M-3: the source's tip moves no date, neither a tip that is too far nor one that lags */
+    fresh(FORCE_BY - 1300u, FORCE_BY - 100u);
+    H.view.tip += 5000u;
+    host_run(FAIR);
+    for (uint32_t m = 0; m < NM; m++) { CHECK_EQ(H.notices[m], 0); CHECK_EQ(H.losses[m], 0); }   /* Kills hr-notice-tip, hr-loss-tip. */
+    mine(100, 1); CH.tip += 200u;
+    read_view(0, 1);
+    host_run(FAIR);
+    CH.tip = FORCE_BY - 100u;
+    read_view(90, 1);                                      /* 90 blocks behind, and it says it is synced */
+    host_run(FAIR);
+    CHECK_EQ(H.started[0], FORCE_BY - 100u);               /* Kills hr-start-tip. */
+    fresh(FORCE_BY - 1300u, FORCE_BY - 100u);
+
+    /* rev443a M-2, rev443b M-1: T_dl itself too far once, past the last start, before the notice was due. The loss it
+     * records is withdrawn, the notice is given, and the start comes after the whole lead */
+    fresh(E0 - 428u, E0 - 128u);
+    H.view.t_dl = E0 + 4572u;
+    host_run(FAIR);
+    CHECK_EQ(H.losses[0], 1);
+    CHECK_EQ(H.notices[0], 0);
+    fair_blocks(1);
+    for (uint32_t m = 0; m < NM; m++) {
+        CHECK_EQ(H.notices[m], 1);
+        CHECK_EQ(H.x.m[m].noticed_at, E0 - 427u);
+        CHECK_EQ(H.x.m[m].loss_at, 0);                     /* Kills hr-loss-final. */
+        CHECK_EQ(H.voids[m], 1);
+        CHECK(!H.lost[m]);
+    }
+    fair_blocks(1);
+    CHECK_EQ(H.voids[0], 1);
+    host_restart();
+    fair_blocks(1);
+    CHECK_EQ(H.voids[0], 1);                               /* said once, and saved. Kills hr-void-again. */
+    fair_blocks(E0 - 128u - CH.tip);
+    CHECK_EQ(H.started[0], E0 - 128u);
+    fair_blocks(4);
+    CHECK_EQ(ledger().host[0], 100000);
+    /* a true loss after a withdrawn one is told again */
+    fresh(E0 - 428u, E0 - 128u);
+    H.view.t_dl = E0 + 4572u;
+    host_run(FAIR);
+    fair_blocks(1);
+    CH.tip = FORCE_BY + 1u;
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK_EQ(H.losses[0], 2);                              /* Kills hr-loss-again. */
+    CHECK(H.lost[0]);
+    /* it stays while no view says better: T_dl missing, the source not synced, a payout on chain not yet deep, a spend
+     * nobody knows */
+    H.view.t_dl = 0;
+    host_run(FAIR);
+    CHECK(H.lost[0]);
+    CH.tip = FORCE_BY - 1u;
+    read_view(0, 0);
+    host_run(FAIR);
+    CHECK(H.lost[0]);                                      /* Kills hr-void-unsynced. */
+    CH.tip = E0 + 5u;
+    put_conf(0, K_PAYOUT, 0, 0, 0, E0 + 1u);
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK(H.lost[0]);                                      /* Kills hr-void-payout. */
+    for (uint32_t i = 0; i < NN; i++) { CH.conf[i] = (int32_t)i; CH.at[i] = E0 - 20u + i; }
+    put_conf(NN, K_MEMBC, 0, 2, 2, E0);                    /* not one the journal knows */
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK(H.lost[0]);                                      /* Kills hr-void-unknown. */
+    /* and no loss is recorded on the word of a source that is not at the tip */
+    fresh(FORCE_BY + 1u, FORCE_BY);
+    read_view(0, 0);
+    host_run(FAIR);
+    CHECK_EQ(H.losses[0], 0);                              /* Kills hr-unsynced. */
+
+    /* T_dl too far at the notice, but before the last start: told again with the right dates, the lead from the truth */
+    fresh(E0 - 428u, E0 - 128u);
+    H.view.t_dl += 260u;
+    host_run(FAIR);
+    CHECK_EQ(H.notices[0], 1);
+    CHECK_EQ(H.from[0], FORCE_BY);
+    H.far = 1;
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK_EQ(H.notices[0], 2);                             /* Kills hr-retell. */
+    CHECK_EQ(H.from[0], E0 - 128u);
+    CHECK_EQ(H.x.m[0].noticed_low, E0 - 428u);
+    fair_blocks(300);
+    CHECK_EQ(H.started[0], E0 - 128u);                     /* the high word costs no start. Kills hr-high-stays. */
+    /* lower again before the lead is out: from the lower one */
+    fresh(FORCE_BY - 200u, 1000);
+    H.view.t_dl += 190u;
+    host_run(FAIR);
+    H.far = 1;
+    read_view(0, 1);
+    host_run(FAIR);
+    CH.tip--;
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK_EQ(H.started[0], 0);
+    fair_blocks(143);
+    CHECK_EQ(H.started[0], 0);
+    fair_blocks(1);
+    CHECK_EQ(H.started[0], FORCE_BY - 57u);                /* Kills hr-low-first. */
+
+    /* rev443a M-2, the other way: a T_dl 250 blocks low after a true notice shortens nothing */
+    fresh(FORCE_BY - 400u, FORCE_BY - 340u);
+    host_run(FAIR);
+    CH.tip += 60u;
+    read_view(0, 1);
+    H.view.t_dl -= 250u;
+    host_run(FAIR);
+    CHECK_EQ(H.notices[0], 2);
+    fair_blocks(83);
+    CHECK_EQ(H.notices[0], 3);                             /* and the right dates again */
+    CHECK_EQ(H.started[0], 0);                             /* Kills hr-lead-low. */
+    fair_blocks(1);
+    CHECK_EQ(H.started[0], FORCE_BY - 256u);
+
+    /* the notice saved and never sent (cut off between): the lead waits for the telling */
+    fresh(FORCE_BY - 400u, FORCE_BY - 340u);
+    {
+        gz_xhr_act_t a;
+        gz_xhr_round(&H.x);
+        while (gz_xhr_next(&H.x, &H.view, &a) == GZ_XHR_SAVE) { H.rec_len = gz_xhr_encode(&H.x, H.rec, sizeof H.rec); gz_xhr_saved(&H.x); }
+        CHECK_EQ(a.kind, GZ_XHR_NOTICE);
+        CHECK_EQ(H.x.m[0].noticed_at, FORCE_BY - 400u);
+    }
+    host_restart();
+    CH.tip += 200u;
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK_EQ(H.started[0], 0);                             /* Kills hr-untold. */
+    CHECK_EQ(H.notices[0], 1);
+    host_restart();
+    fair_blocks(143);
+    CHECK_EQ(H.started[0], 0);
+    host_restart();
+    fair_blocks(1);
+    CHECK_EQ(H.started[0], FORCE_BY - 56u);                /* told is saved: restarts start nothing over. Kills hr-told-unsaved. */
+
+    /* no T_dl: nothing is decided, and the operator hears it at every round; what has started goes on */
+    fresh(FORCE_BY, FORCE_BY);
+    noticed_long_ago();
+    H.now[2] = 1;
+    read_view(0, 1);
+    H.view.t_dl = 0;
+    host_run(FAIR);
+    host_run(FAIR);
+    for (uint32_t m = 0; m < NM; m++) {
+        CHECK_EQ(H.started[m], 0);
+        CHECK_EQ(H.alerts[m], 2);                          /* Kills hr-no-date-alert. */
+        CHECK_EQ(H.why[m], GZ_XHR_WHY_NO_DATE);
+    }
+    CHECK_EQ(H.sends, 0);
+    read_view(0, 1);
+    host_run(FAIR);
+    CHECK_EQ(H.sends, 1);
+    H.view.t_dl = 0;
+    host_run(FAIR);
+    CHECK_EQ(H.sends, 2);
 }
 
 /* ---- the commitment --------------------------------------------------------------- */
@@ -356,7 +546,7 @@ static void test_commitment(void)
     c->tx = HTX[0][1][2]; c->len = HLEN[0][1][2]; memcpy(c->own_txid, HC[0][1][2].txid, 32);
     c->local_value = HC[0][1][2].host_main; c->balance = BAL[1][2];
     CHECK_EQ(only_member0(), GZ_XHR_WHY_ROLLED_BACK);      /* Kills hr-rollback-txid. */
-    CHECK_EQ(commit_sends, 0);
+    CHECK_EQ(commit_sends, 0);                             /* Kills hr-judge-once. */
     /* a later one, the channel still stopped, takes its place */
     c->own_n = c->secrets_below = 2;
     CHECK_EQ(only_member0(), GZ_XHR_WHY_NONE);
@@ -364,7 +554,7 @@ static void test_commitment(void)
     CHECK_EQ(H.x.m[0].chosen_n, 2);                        /* Kills hr-rechoose. */
     /* the secret of the chosen one leaves: never again */
     c->secrets_below = 3;
-    CHECK_EQ(only_member0(), GZ_XHR_WHY_REVOKED);          /* Kills hr-judge-once. */
+    CHECK_EQ(only_member0(), GZ_XHR_WHY_REVOKED);
     CHECK_EQ(commit_sends, 0);
 #undef REFUSED
 }
@@ -377,17 +567,18 @@ static void test_fees(void)
     chain_new(FORCE_BY);
     for (int round = 0; round < 5; round++) {
         host_new(FORCE_BY);
-        for (uint32_t m = 0; m < NM; m++) H.x.m[m].noticed_at = 1;
+        noticed_long_ago();
         read_view(0, 1);
         H.view.estimate = round == 0 ? 0 : round == 1 ? 101 : round == 2 ? 102 : 5000;
         if (round == 4) H.view.fee_cap = 100;
         for (int i = 0; i < 20 && gz_xhr_next(&H.x, &H.view, &a) != GZ_XHR_SEND; i++)
             if (a.kind == GZ_XHR_SAVE) gz_xhr_saved(&H.x);
         CHECK_EQ(a.kind, GZ_XHR_SEND);
-        if (round < 2) {                                   /* 17 sat for 167 vB is 101 sat/kvB: alone. Kills hr-child-always. */
-            CHECK_EQ(a.child_len, 0); CHECK_EQ(a.fee, 17); CHECK_EQ(a.vsize, 167); CHECK_EQ(a.short_sat, 0);
-        } else {                                           /* Kills hr-child-never. */
-            CHECK_EQ(a.child_len, 65); CHECK_EQ(a.fee, 257); CHECK_EQ(a.vsize, 232);
+        if (round < 2) {                                   /* 17 sat for 167 vB is 101 sat/kvB: alone */
+            CHECK_EQ(a.fee, 17); CHECK_EQ(a.vsize, 167); CHECK_EQ(a.short_sat, 0);
+            CHECK_EQ(a.child_len, 0);                      /* Kills hr-child-always. */
+        } else {
+            CHECK_EQ(a.child_len, 65); CHECK_EQ(a.fee, 257); CHECK_EQ(a.vsize, 232);   /* Kills hr-child-never. */
         }
         if (round == 2) CHECK_EQ(a.short_sat, 0);
         if (round == 3) { CHECK_EQ(a.short_sat, 903); CHECK_EQ(a.over_cap, 0); }   /* 1,160 asked. Kills hr-short. */
@@ -395,7 +586,7 @@ static void test_fees(void)
     }
     /* one block late: the child goes along, at any estimate */
     host_new(FORCE_BY);
-    for (uint32_t m = 0; m < NM; m++) H.x.m[m].noticed_at = 1;
+    noticed_long_ago();
     read_view(0, 1);
     host_run(FAIR);
     CH.tip++;                                              /* an empty block */
@@ -406,16 +597,6 @@ static void test_fees(void)
 }
 
 /* ---- where the coins are ---------------------------------------------------------------- */
-
-static void put_conf(uint32_t op, uint8_t kind, uint32_t m, uint32_t v, uint32_t k, uint32_t at)
-{
-    for (uint32_t e = 0; e < NENT; e++)
-        if (ENT[e].op == op && ENT[e].kind == kind && ENT[e].m == m && ENT[e].v == v && ENT[e].k == k) {
-            CH.conf[op] = (int32_t)e; CH.at[op] = at;
-            return;
-        }
-    abort();
-}
 
 static void test_where(void)
 {
@@ -437,6 +618,13 @@ static void test_where(void)
     CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK_EQ(w.place, GZ_XHR_AT_REMOTE);   /* the same bytes at b = 0. Kills hr-same-bytes. */
     read_view(0, 1);
     CHECK_EQ(only_member0(), GZ_XHR_WHY_OLD_STATE);
+    /* rev443a L-2: first seen when it is already deep: told once all the same, and once only */
+    put_conf(NN, K_MEMBC, 0, 1, 0, t - 200u);
+    host_restart();
+    WHERE(0); CHECK(w.final);
+    host_run(FAIR); host_run(FAIR);
+    CHECK_EQ(H.alerts[0], 1);                              /* Kills hr-deep-alert, hr-deep-again. */
+    CHECK_EQ(H.why[0], GZ_XHR_WHY_OLD_STATE);
     put_conf(NN, K_MEMBC, 0, 2, 2, t);                     /* not one the journal knows */
     WHERE(0); CHECK_EQ(w.place, GZ_XHR_AT_UNKNOWN);
     CHECK_EQ(only_member0(), GZ_XHR_WHY_UNKNOWN_SPEND);
@@ -447,6 +635,18 @@ static void test_where(void)
     WHERE(0); CHECK_EQ(w.place, GZ_XHR_AT_PAYOUT);
     put_conf(NN, K_HOSTC, 0, 1, 1, t);
     WHERE(0); CHECK_EQ(w.place, GZ_XHR_AT_LOCAL); CHECK_EQ(w.value, due_host(1, 40000, 0));
+    /* payments on the commitment are not the host's yet: said, never counted in the value */
+    CHECK_EQ(w.payments, 0);
+    H.v[0] = 2; H.k[0] = H.jk[0] = 2;
+    put_conf(NN, K_HOSTC, 0, 2, 2, t);
+    WHERE(0); CHECK_EQ(w.place, GZ_XHR_AT_LOCAL); CHECK_EQ(w.payments, 1);   /* Kills hr-pay-own. */
+    CHECK_EQ(w.value, due_host(1, 50000, 20000));
+    put_conf(NN, K_MEMBC, 0, 2, 2, t);
+    WHERE(0); CHECK_EQ(w.place, GZ_XHR_AT_REMOTE); CHECK_EQ(w.payments, 1);   /* R7a, R7b. Kills hr-pay-theirs. */
+    CHECK_EQ(w.value, due_host(0, 50000, 20000));
+    H.v[0] = 1; H.k[0] = H.jk[0] = 1;
+    put_conf(NN, K_HOSTC, 0, 1, 1, t);
+    WHERE(0);
     /* the engine's own choice is known without the journal */
     H.x.m[0].chosen = 1; memcpy(H.x.m[0].chosen_txid, HC[0][1][1].txid, 32);
     memset(&H.ch[0], 0, sizeof H.ch[0]);
@@ -468,7 +668,7 @@ static void test_record(void)
     at_commit(1, 2);
     host_run(FAIR);
     n = gz_xhr_encode(&H.x, a, sizeof a);
-    CHECK_EQ(n, 34 + 6 + 6 + 18 + 2 + 4 * 53);
+    CHECK_EQ(n, 34 + 6 + 6 + 18 + 2 + 4 * 59);
     CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_OK);
     CHECK(memcmp(y.m, H.x.m, sizeof y.m) == 0);
     CHECK_EQ(y.m[0].chosen_n, 2);
@@ -477,26 +677,46 @@ static void test_record(void)
     for (size_t i = 0; i < n; i++) CHECK_EQ(gz_xhr_encode(&H.x, b, i), 0);
     for (size_t i = 0; i < n; i++) CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, i), GZ_XHR_E_RECORD);
     CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n + 1), GZ_XHR_E_RECORD);
-    for (size_t i = 0; i < n - 4 * 53; i++) {              /* another factory's, another version's */
+    for (size_t i = 0; i < n - 4 * 59; i++) {              /* another factory's, another version's */
         a[i] ^= 1;
         CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);   /* Kills hr-record-scope. */
         CHECK(y.p == NULL);
         a[i] ^= 1;
     }
     {
-        uint8_t *m0 = a + n - 4 * 53;
-        memset(m0 + 4, 0, 4);                              /* chosen, not started */
+        uint8_t *m0 = a + n - 4 * 59;
+        memset(m0 + 8, 0, 4);                              /* chosen, not started */
         CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);   /* Kills hr-record-chosen. */
         (void)gz_xhr_encode(&H.x, a, sizeof a);
-        memset(m0, 0, 4);                                  /* started, not noticed */
+        gz_put_u32(m0, gz_get_u32(m0 + 8) + 1u);           /* noticed after the start */
         CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);   /* Kills hr-record-noticed. */
         (void)gz_xhr_encode(&H.x, a, sizeof a);
-        m0[12] = 2;
+        gz_put_u32(m0 + 4, gz_get_u32(m0));                /* the lower height not lower */
+        CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);   /* Kills hr-record-low. */
+        (void)gz_xhr_encode(&H.x, a, sizeof a);
+        gz_put_u32(m0 + 12, 7); m0[17] = 1;                /* a loss on record, and withdrawn */
+        CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);   /* Kills hr-record-void. */
+        (void)gz_xhr_encode(&H.x, a, sizeof a);
+        for (int i = 16; i < 18; i++) {
+            m0[i] = 2;
+            CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);   /* Kills hr-record-flags. */
+            (void)gz_xhr_encode(&H.x, a, sizeof a);
+        }
+        m0[18] = 2;
         CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);
-        m0[12] = 0;                                        /* not chosen, but named */
+        m0[18] = 0;                                        /* not chosen, but named */
         CHECK_EQ(gz_xhr_restore(&y, &PLAN, a, n), GZ_XHR_E_RECORD);   /* Kills hr-record-unchosen. */
     }
     CHECK_EQ(gz_xhr_init(&y, NULL), GZ_XHR_E_ARGUMENT);
+    {                                                      /* told, but no notice */
+        uint8_t *m0 = b + n - 4 * 59;
+        CHECK_EQ(gz_xhr_init(&y, &PLAN), GZ_XHR_OK);
+        CHECK_EQ(gz_xhr_encode(&y, b, sizeof b), n);
+        CHECK_EQ(gz_xhr_restore(&y, &PLAN, b, n), GZ_XHR_OK);
+        m0[16] = 1;
+        CHECK_EQ(gz_xhr_restore(&y, &PLAN, b, n), GZ_XHR_E_RECORD);   /* Kills hr-record-told. */
+        CHECK_EQ(gz_xhr_init(&y, NULL), GZ_XHR_E_ARGUMENT);
+    }
     /* before the first save nothing at all is said */
     {
         gz_xhr_act_t act;
@@ -507,7 +727,7 @@ static void test_record(void)
 
 /* ---- random worlds ------------------------------------------------------------------------------ */
 
-static struct { uint64_t worlds, blocks, sends, restarts_seen, local, remote, old, payout, closed, unknown, late; } SUM;
+static struct { uint64_t worlds, blocks, sends, restarts_seen, local, remote, old, payout, closed, unknown, late, wrong, voids; } SUM;
 
 /* What a source says when it lies: any mix of false spends, hidden spends and garbage. */
 static void lie(void)
@@ -522,6 +742,26 @@ static void lie(void)
         default: break;
         }
     }
+}
+
+/* T_dl wrong for one round: ahead by the clock, far too high, missing, or low. */
+static void wrong_dates(int *left)
+{
+    int low = 0;
+    if (*left <= 0) return;
+    (*left)--;
+    switch (rnd(4)) {
+    case 0: H.view.t_dl += 1u + rnd(3); H.far = 1; break;
+    case 1: H.view.t_dl += rnd(6000); H.far = 1; break;
+    case 2: H.view.t_dl = 0; break;
+    default:
+        for (uint32_t m = 0; m < NM; m++) H.far |= H.low || !H.told_at[m];
+        H.view.t_dl -= rnd(400);
+        low = 1;
+        break;
+    }
+    H.low = low;
+    SUM.wrong++;
 }
 
 /* Members who act: any transaction of theirs that could confirm, at any time. */
@@ -544,7 +784,7 @@ static void world(int kept)
     uint32_t trouble = kept ? 6 : 1000000, reorgs = kept ? 1 : 1000000, off = 0, h22 = !kept && pct(20);
     luck_t l;
     ledger_t g;
-    int closed_world = pct(5);
+    int closed_world = pct(5), dates = kept ? (int)rnd(3) : 1000000;   /* rounds in which T_dl is wrong */
     chain_new(wd - 1200u + (kept ? rnd(900) : rnd(1250)));
     host_new(wd);
     H.estimate = pct(30) ? rnd(3000) : 100;
@@ -584,12 +824,15 @@ static void world(int kept)
                 if (what == 0) { off = kept ? 0 : rnd(30); continue; }
                 read_view(what == 1 ? 1u + rnd(6) : 0, what != 2);
                 if (what == 3) lie();
-                if (what == 3 && !kept && pct(30)) H.view.tip += rnd(3000);
+                if (what == 3 && pct(30)) H.view.tip += rnd(3000);          /* a source's tip moves no date */
+                if (what == 3 && pct(30)) H.view.tip -= rnd(3000);
+                wrong_dates(&dates);
                 host_run(l);
                 continue;
             }
         }
         read_view(0, 1);
+        if (CH.tip < E0 + 150u && pct(3)) wrong_dates(&dates); else H.low = 0;
         host_run(l);
         if (pct(l.crash)) host_restart();
     }
@@ -607,6 +850,9 @@ static void world(int kept)
                            e->kind == K_MEMBC && memcmp(e->txid, THEIRS[m][H.v[m]][H.k[m]].txid, 32) == 0);
         CHECK(gz_xhr_where(&H.x, &H.view, m, &w));
         CHECK(w.final);
+        SUM.voids += H.voids[m];
+        /* the records agree with the chain in the end: a loss where the payout took the output, and nowhere else */
+        CHECK_EQ(H.lost[m], w.place == GZ_XHR_AT_PAYOUT || (w.place == GZ_XHR_AT_UNKNOWN && H.lost[m]));
         CHECK(!e || e->kind != K_HOSTC || latest);         /* never a revoked one of the host's */
         if (latest) {
             /* the latest state: the member has its balance, the host the rest less fees, by hand and by the engine */
@@ -619,7 +865,6 @@ static void world(int kept)
                 CHECK_EQ(w.value, g.host[m]);
             }
             if (e->kind == K_HOSTC) SUM.local++; else SUM.remote++;
-            if (kept) CHECK_EQ(H.losses[m], 0);
         } else if (e && e->kind == K_MEMBC) {
             /* an old state: the host's part of it stands; the penalty is part 6. Alerted at once */
             CHECK(e->k < H.k[m]);
@@ -629,7 +874,6 @@ static void world(int kept)
             SUM.old++;
         } else if (CH.conf[0] >= 0 && ENT[CH.conf[0]].kind == K_CLOSE) {
             CHECK_EQ(w.place, GZ_XHR_AT_CLOSED);
-            if (kept) CHECK_EQ(H.losses[m], 0);
             SUM.closed++;
         } else {
             /* a payout from E: the member has its whole capacity, so at least b; the host's loss is the penalty only */
@@ -637,7 +881,7 @@ static void world(int kept)
             CHECK_EQ(w.place, GZ_XHR_AT_PAYOUT);
             CHECK(g.member[m] >= 100000u && g.member[m] >= b);
             CHECK_EQ(g.host[m], 0);
-            CHECK(H.losses[m] != 0);                       /* on record. Kills hr-loss-payout. */
+            CHECK(H.lost[m]);                              /* on record. Kills hr-loss-payout. */
             SUM.payout++;
             if (!H.started[m]) SUM.late++;
         }
@@ -654,11 +898,12 @@ static void worlds(uint32_t n)
         if (check_failures != before) { printf("  in world %u\n", i); if (check_failures > 40) break; }
     }
     printf("worlds %llu blocks %llu sends %llu; channels: host commitment %llu, member's latest %llu, old state %llu, "
-           "payout %llu (never started %llu), closed %llu\n", (unsigned long long)SUM.worlds, (unsigned long long)SUM.blocks,
+           "payout %llu (never started %llu), closed %llu; wrong T_dl %llu, losses withdrawn %llu\n", (unsigned long long)SUM.worlds, (unsigned long long)SUM.blocks,
            (unsigned long long)SUM.sends, (unsigned long long)SUM.local, (unsigned long long)SUM.remote,
            (unsigned long long)SUM.old, (unsigned long long)SUM.payout, (unsigned long long)SUM.late,
-           (unsigned long long)SUM.closed);
+           (unsigned long long)SUM.closed, (unsigned long long)SUM.wrong, (unsigned long long)SUM.voids);
     if (n >= 100) CHECK(SUM.local && SUM.remote && SUM.old && SUM.payout && SUM.closed);   /* each end was reached */
+    if (n >= 100) CHECK(SUM.wrong && SUM.voids);
 }
 
 int main(int argc, char **argv)
@@ -670,6 +915,7 @@ int main(int argc, char **argv)
     test_plan();
     test_vanished();
     test_dates();
+    test_wrong_heights();
     test_commitment();
     test_fees();
     test_where();

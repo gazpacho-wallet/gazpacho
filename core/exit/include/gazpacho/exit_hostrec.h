@@ -108,6 +108,7 @@ typedef struct {
     uint8_t revoked;
     uint32_t vout;                   /* the host's to_remote on it */
     uint64_t value;
+    uint32_t n_payments;             /* payment outputs on it (R7a, R7b; R8) */
 } gz_xhr_theirs_t;
 
 /* Member m's channel, read from the journal again for every call: the
@@ -126,13 +127,19 @@ typedef struct {
     uint32_t local_vout, local_delay;   /* the host's delayed output on it */
     uint64_t local_value;
     uint64_t balance;                /* the member's balance b on it */
+    uint32_t n_payments;             /* payment outputs on it (R5, R6) */
     uint32_t n_theirs;
     gz_xhr_theirs_t theirs[GZ_XHR_MAX_THEIRS];
 } gz_xhr_chan_t;
 
 typedef struct {
-    uint8_t synced;                  /* the source says it is at the tip: only then is anything decided on absence */
-    uint32_t tip;
+    uint8_t synced;                  /* the source says it is at the tip: only then is a loss, or a depth, decided. A
+                                      * date waits for no source (exit.md 4.6: silent servers never make it late) */
+    uint32_t tip;                    /* the counted tip, T_view: for depth alone, never for a date */
+    /* T_dl (exit.md 4.6): the height every date is judged by. The caller's to give, from the counted tip and the
+     * clock, never one server's word; for GRACE_S after a start, T_view alone. 0: not known. Then no notice, no start
+     * and no loss is decided, and an alert says so for every member not yet started; what has started goes on. */
+    uint32_t t_dl;
     uint32_t funding_height;         /* 0: not confirmed */
     uint64_t estimate;               /* sat per 1,000 vbytes; 0: unknown */
     uint64_t fee_cap;                /* the setting; 0: the default (feecap.h) */
@@ -143,9 +150,14 @@ typedef struct {
 
 /* ---- the state ------------------------------------------------------------ */
 
-/* The saved half, per member. A height of 0 means not yet. */
+/* The saved half, per member. The heights are T_dl's; 0 means not yet. */
 typedef struct {
-    uint32_t noticed_at, started_at, loss_at;
+    uint32_t noticed_at;             /* the notice: saved before it is sent */
+    uint32_t noticed_low;            /* a T_dl below it, until the next one tells which was wrong; 0 none (D-hostrec-13) */
+    uint32_t started_at;
+    uint32_t loss_at;                /* the loss on record now; 0 again if it proves false (D-hostrec-12) */
+    uint8_t told;                    /* the notice was sent: no start at the end of life without it */
+    uint8_t loss_void;               /* a loss was recorded and is not true: LOSS_VOID is due */
     uint8_t chosen;                  /* the commitment to publish is chosen: */
     uint64_t chosen_n;
     uint8_t chosen_txid[32];
@@ -156,7 +168,8 @@ typedef struct {
     gz_xhr_member_t m[GZ_TREE_MAX_MEMBERS];
     uint8_t dirty;                   /* the saved half has changed and is not saved */
     /* not saved: what this run, or this round, has done */
-    uint8_t told[GZ_TREE_MAX_MEMBERS], loss_told[GZ_TREE_MAX_MEMBERS];
+    uint8_t told[GZ_TREE_MAX_MEMBERS], loss_told[GZ_TREE_MAX_MEMBERS], void_told[GZ_TREE_MAX_MEMBERS],
+        deep_told[GZ_TREE_MAX_MEMBERS];
     uint8_t node_sent[GZ_TREE_MAX_NODES], chan_sent[GZ_TREE_MAX_MEMBERS], stop_asked[GZ_TREE_MAX_MEMBERS],
         alerted[GZ_TREE_MAX_MEMBERS];
 } gz_xhr_t;
@@ -172,7 +185,8 @@ typedef enum {
     GZ_XHR_WHY_REVOKED,              /* its secret has left: never sent */
     GZ_XHR_WHY_ROLLED_BACK,          /* older than, or another than, the one already chosen */
     GZ_XHR_WHY_OLD_STATE,            /* the member published a revoked commitment: the penalty is due (part 6) */
-    GZ_XHR_WHY_UNKNOWN_SPEND         /* a shared output was spent by a transaction the host does not know */
+    GZ_XHR_WHY_UNKNOWN_SPEND,        /* a shared output was spent by a transaction the host does not know */
+    GZ_XHR_WHY_NO_DATE               /* the caller gave no T_dl: nothing starts */
 } gz_xhr_why_t;
 
 typedef enum {
@@ -182,7 +196,8 @@ typedef enum {
     GZ_XHR_STOP,                     /* stop the member's channel, durably; the view then says `stopped` */
     GZ_XHR_SEND,                     /* broadcast tx, with child if child_len */
     GZ_XHR_LOSS,                     /* write end_loss (gz_xf_end_loss_encode): capacity, balance, height */
-    GZ_XHR_ALERT                     /* tell the operator: why */
+    GZ_XHR_ALERT,                    /* tell the operator: why */
+    GZ_XHR_LOSS_VOID                 /* the member's end_loss was not true: record that it is withdrawn */
 } gz_xhr_kind_t;
 
 typedef struct {
@@ -207,7 +222,7 @@ typedef struct {
 gz_xhr_kind_t gz_xhr_next(gz_xhr_t *x, const gz_xhr_view_t *v, gz_xhr_act_t *act);
 void gz_xhr_saved(gz_xhr_t *x);
 
-/* The last tip at which member m's recovery may start (exit.md 4.4a's
+/* The last T_dl at which member m's recovery may start (exit.md 4.4a's
  * host_force_by, for the tree steps the view shows missing). 0: bad arguments. */
 uint32_t gz_xhr_force_by(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m);
 
@@ -231,6 +246,8 @@ typedef struct {
     uint32_t vout;
     uint64_t value;                  /* 0: not known (the journal no longer has that commitment) */
     uint32_t spend_from;             /* the first block that may hold its spend */
+    uint32_t payments;               /* payment outputs on it, each with its own deadline: the host's part of them is
+                                      * not in `value` and not safe yet (R5 to R7b, part 4). `value` 0: not known */
 } gz_xhr_where_t;
 
 /* 1, or 0 for bad arguments (`out` zeroed). */
@@ -240,14 +257,14 @@ int gz_xhr_where(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_w
 
 /* Fields (TLV, big-endian): 0 scope (32); 2 E (u32); 4 E_wd (u32); 6 B, A,
  * M_host, the notice lead (4 x u32); 8 the members in order, each: noticed_at,
- * started_at, loss_at (u32 each), chosen (u8), chosen_n (u64), chosen_txid
- * (32). Not a journal type yet (part 2). */
-#define GZ_XHR_MEMBER_LEN 53u
+ * noticed_low, started_at, loss_at (u32 each), told, loss_void, chosen (u8
+ * each), chosen_n (u64), chosen_txid (32). Not a journal type yet (part 2). */
+#define GZ_XHR_MEMBER_LEN 59u
 #define GZ_XHR_RECORD_MAX (128u + GZ_XHR_MEMBER_LEN * GZ_TREE_MAX_MEMBERS)
 size_t gz_xhr_encode(const gz_xhr_t *x, uint8_t *buf, size_t cap);
 /* The state after a start. GZ_XHR_E_RECORD, with `x` zeroed, for a record
  * that is corrupt, not this plan's, or impossible (a commitment chosen before
- * the start). */
+ * the start, a start before the notice). */
 gz_xhr_err_t gz_xhr_restore(gz_xhr_t *x, const gz_xhr_plan_t *p, const uint8_t *bytes, size_t len);
 
 #endif

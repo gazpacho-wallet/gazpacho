@@ -219,6 +219,7 @@ int gz_xhr_where(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_w
             out->place = GZ_XHR_AT_LOCAL;
             memcpy(out->txid, s->txid, 32);
             if (journal) {
+                out->payments = c->n_payments;
                 out->vout = c->local_vout;
                 out->value = c->local_value;
                 out->spend_from = s->height + c->local_delay;
@@ -233,6 +234,7 @@ int gz_xhr_where(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_w
                 memcpy(out->txid, s->txid, 32);
                 out->vout = c->theirs[k].vout;
                 out->value = c->theirs[k].value;
+                out->payments = c->theirs[k].n_payments;
                 out->spend_from = s->height + 1u;                  /* its script asks for one block */
             }
         if (out->place != GZ_XHR_AT_TREE) return 1;
@@ -286,7 +288,37 @@ static gz_xhr_why_t judged(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m
 
 /* ---- deciding ----------------------------------------------------------------- */
 
-/* The changes to the saved half that are due; each marks it dirty. */
+/* The height the notice's lead counts from. */
+static uint32_t lead_from(const gz_xhr_member_t *s) { return s->noticed_low ? s->noticed_low : s->noticed_at; }
+
+/* T_dl fell below the notice's height: one of the two is wrong, and the next T_dl that differs tells which. Back at the
+ * notice's height, the low one was: the lead counts from the notice still, and a low word shortens nothing. Between the
+ * two, the notice's was too high: the lead counts from the lower one, and a high word costs no start. The member is told
+ * the right dates again. Returns whether anything changed. */
+static int settle_notice(gz_xhr_member_t *s, uint32_t now, uint8_t *told)
+{
+    if (!s->noticed_low ? now >= s->noticed_at : now == s->noticed_low) return 0;
+    if (!s->noticed_low || now < s->noticed_low) {
+        s->noticed_low = now;
+        *told = 0;
+    } else if (now < s->noticed_at) {
+        s->noticed_at = s->noticed_low;
+        s->noticed_low = 0;
+    } else {
+        s->noticed_low = 0;
+        *told = 0;
+    }
+    return 1;
+}
+
+/* What the host stands to lose with member m, as the view shows it now (H20). */
+static int losing(const gz_xhr_view_t *v, const gz_xhr_member_t *s, const gz_xhr_where_t *w, uint32_t by)
+{
+    return (!s->started_at && v->t_dl > by && w->place == GZ_XHR_AT_TREE) || (w->place == GZ_XHR_AT_PAYOUT && w->final);
+}
+
+/* The changes to the saved half that are due; each marks it dirty. Every date is judged by T_dl (exit.md 4.6), and
+ * without it none is. A silent source delays no start; only a loss waits for one that is at the tip. */
 static void decide(gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m)
 {
     const gz_xhr_plan_t *p = x->p;
@@ -295,28 +327,38 @@ static void decide(gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m)
     gz_xhr_where_t w;
     uint32_t lead = p->k.notice_lead + GZ_XHR_NOTICE_EARLY, by = gz_xhr_force_by(x, v, m);
     (void)gz_xhr_where(x, v, m, &w);
-    if (v->synced && v->funding_height != 0) {
-        if (!w.final && !s->started_at) {
-            if (!s->noticed_at && (c->now || v->tip >= (p->wind_down > lead ? p->wind_down - lead : 0u))) {
-                s->noticed_at = v->tip;
+    if (v->t_dl != 0 && v->funding_height != 0) {
+        if (!w.final && !s->started_at && v->t_dl <= by && (v->synced || w.place == GZ_XHR_AT_TREE)) {
+            if (!s->noticed_at && (c->now || v->t_dl >= (p->wind_down > lead ? p->wind_down - lead : 0u))) {
+                s->noticed_at = v->t_dl;
                 x->dirty = 1;
             }
-            /* noticed at a tip the chain has not reached (a source that lied, a reorganisation): the lead starts again
-             * from here, later than the truth, never earlier */
-            if (s->noticed_at > v->tip) {
-                s->noticed_at = v->tip;
+            /* saved, but never told (cut off between the two): the lead starts when the member is told */
+            if (s->noticed_at && !s->told && !x->told[m] && v->t_dl != s->noticed_at) {
+                s->noticed_at = v->t_dl;
+                s->noticed_low = 0;
                 x->dirty = 1;
             }
-            if (v->tip <= by && s->noticed_at &&
-                (c->now || (v->tip >= p->wind_down && v->tip - s->noticed_at >= p->k.notice_lead)) &&
+            if (s->noticed_at && settle_notice(s, v->t_dl, &x->told[m])) x->dirty = 1;
+            if (s->noticed_at &&
+                (c->now || (v->t_dl >= p->wind_down && v->t_dl - lead_from(s) >= p->k.notice_lead)) &&
                 judged(x, v, m) == GZ_XHR_WHY_NONE) {
-                s->started_at = v->tip;
+                s->started_at = v->t_dl;
                 x->dirty = 1;
             }
         }
-        if (!s->loss_at && ((!s->started_at && v->tip > by && w.place == GZ_XHR_AT_TREE) ||
-                            (w.place == GZ_XHR_AT_PAYOUT && w.final))) {
-            s->loss_at = v->tip;
+        /* a loss is taken back when the start was not missed after all (a height that was too far), or the host has its
+         * part another way; while a payout is on chain it stands */
+        if (v->synced && !s->loss_at && losing(v, s, &w, by)) {
+            s->loss_at = v->t_dl;
+            s->loss_void = 0;
+            x->loss_told[m] = 0;
+            x->dirty = 1;
+        } else if (v->synced && s->loss_at && !losing(v, s, &w, by) && w.place != GZ_XHR_AT_PAYOUT &&
+                   w.place != GZ_XHR_AT_UNKNOWN) {
+            s->loss_at = 0;
+            s->loss_void = 1;
+            x->void_told[m] = 0;
             x->dirty = 1;
         }
     }
@@ -405,8 +447,9 @@ static int next_for(gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_act_
         }
         if (next_send(x, v, m, a)) return 1;
     }
-    if (s->noticed_at && (!s->started_at || c->now) && !s->loss_at && !x->told[m] && !w.final) {
-        uint32_t by = gz_xhr_force_by(x, v, m), from = s->noticed_at;
+    if (s->noticed_at && !x->told[m] && !w.final && v->t_dl != 0 &&
+        (s->started_at ? c->now : v->t_dl <= gz_xhr_force_by(x, v, m))) {
+        uint32_t by = gz_xhr_force_by(x, v, m), from = lead_from(s);
         x->told[m] = 1;
         if (!c->now) from = from + p->k.notice_lead > p->wind_down ? from + p->k.notice_lead : p->wind_down;
         a->kind = GZ_XHR_NOTICE;
@@ -423,12 +466,20 @@ static int next_for(gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_act_
         a->height = s->loss_at;
         return 1;
     }
-    if (x->alerted[m] || w.final) return 0;
+    if (s->loss_void && !x->void_told[m]) {
+        x->void_told[m] = 1;
+        a->kind = GZ_XHR_LOSS_VOID;
+        return 1;
+    }
+    /* what a member published, or an unknown spend, is told at least once in every run, however deep it is */
+    if (x->alerted[m] || (w.final && x->deep_told[m])) return 0;
     why = w.place == GZ_XHR_AT_OLD ? GZ_XHR_WHY_OLD_STATE :
           w.place == GZ_XHR_AT_UNKNOWN ? GZ_XHR_WHY_UNKNOWN_SPEND :
           w.place == GZ_XHR_AT_TREE && v->funding_height != 0 ? judged(x, v, m) : GZ_XHR_WHY_NONE;
+    if (why == GZ_XHR_WHY_NONE && w.place == GZ_XHR_AT_TREE && v->t_dl == 0 && !s->started_at) why = GZ_XHR_WHY_NO_DATE;
     if (why == GZ_XHR_WHY_NONE) return 0;
     x->alerted[m] = 1;
+    x->deep_told[m] = (uint8_t)(w.place != GZ_XHR_AT_TREE);
     a->kind = GZ_XHR_ALERT;
     a->why = why;
     return 1;
@@ -467,6 +518,13 @@ gz_xhr_kind_t gz_xhr_next(gz_xhr_t *x, const gz_xhr_view_t *v, gz_xhr_act_t *act
     if (x->dirty) return act->kind = GZ_XHR_SAVE;                  /* saved before sent */
     for (uint32_t m = 0; m < x->p->n; m++)
         if (next_for(x, v, m, act)) return act->kind;
+    /* what this round told is told: saved, so that a start may count on it */
+    for (uint32_t m = 0; m < x->p->n; m++) {
+        gz_xhr_member_t *s = &x->m[m];
+        if (s->noticed_at && x->told[m] && !s->told) { s->told = 1; x->dirty = 1; }
+        if (s->loss_void && x->void_told[m]) { s->loss_void = 0; x->dirty = 1; }
+    }
+    if (x->dirty) return act->kind = GZ_XHR_SAVE;
     return GZ_XHR_NONE;
 }
 
@@ -480,11 +538,14 @@ static int put(uint8_t *buf, size_t cap, size_t *at, uint64_t type, const uint8_
 static void put_member(const gz_xhr_member_t *s, uint8_t q[GZ_XHR_MEMBER_LEN])
 {
     gz_put_u32(q, s->noticed_at);
-    gz_put_u32(q + 4, s->started_at);
-    gz_put_u32(q + 8, s->loss_at);
-    q[12] = s->chosen;
-    gz_put_u64(q + 13, s->chosen_n);
-    memcpy(q + 21, s->chosen_txid, 32);
+    gz_put_u32(q + 4, s->noticed_low);
+    gz_put_u32(q + 8, s->started_at);
+    gz_put_u32(q + 12, s->loss_at);
+    q[16] = s->told;
+    q[17] = s->loss_void;
+    q[18] = s->chosen;
+    gz_put_u64(q + 19, s->chosen_n);
+    memcpy(q + 27, s->chosen_txid, 32);
 }
 
 size_t gz_xhr_encode(const gz_xhr_t *x, uint8_t *buf, size_t cap)
@@ -517,12 +578,17 @@ static int get_members(gz_xhr_t *x, const uint8_t *q)
     for (uint32_t m = 0; m < x->p->n; m++, q += GZ_XHR_MEMBER_LEN) {
         gz_xhr_member_t *s = &x->m[m];
         s->noticed_at = gz_get_u32(q);
-        s->started_at = gz_get_u32(q + 4);
-        s->loss_at = gz_get_u32(q + 8);
-        s->chosen = q[12];
-        s->chosen_n = gz_get_u64(q + 13);
-        memcpy(s->chosen_txid, q + 21, 32);
-        if (s->chosen > 1 || (s->started_at && (!s->noticed_at || s->noticed_at > s->started_at)) ||
+        s->noticed_low = gz_get_u32(q + 4);
+        s->started_at = gz_get_u32(q + 8);
+        s->loss_at = gz_get_u32(q + 12);
+        s->told = q[16];
+        s->loss_void = q[17];
+        s->chosen = q[18];
+        s->chosen_n = gz_get_u64(q + 19);
+        memcpy(s->chosen_txid, q + 27, 32);
+        if (s->chosen > 1 || s->told > 1 || s->loss_void > 1 || (s->loss_void && s->loss_at) ||
+            (s->noticed_low && s->noticed_low >= s->noticed_at) || (s->told && !s->noticed_at) ||
+            (s->started_at && (!s->noticed_at || lead_from(s) > s->started_at)) ||
             (s->chosen ? !s->started_at : s->chosen_n != 0 || memcmp(s->chosen_txid, zero, 32) != 0))
             return 0;
     }

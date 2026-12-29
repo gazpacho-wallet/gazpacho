@@ -42,6 +42,7 @@ typedef struct {
     uint8_t revoked;                 /* its secret came back: publishing it is the member's cheating */
     uint32_t vout;                   /* the host's to_remote on it */
     uint64_t value;
+    uint32_t n_payments;             /* payment outputs on it (HOST-RECOVERY.md R7a, R7b, R8) */
 } gz_chhp_theirs_t;
 
 typedef struct {
