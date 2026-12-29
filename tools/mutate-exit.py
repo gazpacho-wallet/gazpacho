@@ -20,7 +20,9 @@ exit_solo.c (the solo tree's payout procedure, solo-4) runs test_exit_solo
 (cfg key solo_obj); a mutant of exit_request.c (the member's close request,
 S3-3) runs test_exit_request (cfg key request_obj); a mutant of exit_drain.c
 (the drained state and the watch duty, S3-5) runs test_exit_drain (cfg key
-drain_obj). A mutant the
+drain_obj). A mutant of exit_engine.c runs test_exit_solo_walk (the solo tree's
+end-date walk, solo-4 part 2a; cfg key solo_walk_obj; under a second), then
+test_exit_engine, and is killed if either fails. A mutant the
 test does not notice is a survivor; one that does not compile tests nothing
 and is reported apart. Every survivor must be triaged in
 tests/exit/exit_mutants.txt (a "# survivor: NAME why" note) or killed by a test.
@@ -97,7 +99,8 @@ def config(path):
             if "=" in line:
                 k, v = line.split("=", 1)
                 cfg[k] = [x for x in v.split(";") if x]
-    for k in ("cc", "obj", "lib", "force_obj", "cycle_obj", "hostpath_obj", "solo_obj", "request_obj", "drain_obj"):
+    for k in ("cc", "obj", "lib", "force_obj", "cycle_obj", "hostpath_obj", "solo_obj", "request_obj", "drain_obj",
+              "solo_walk_obj"):
         if not cfg.get(k):
             sys.exit("%s: no %s" % (path, k))
     return cfg
@@ -125,10 +128,10 @@ def run_one(m, cfg):
                  ["exit_hostpath"] if path == "exit_hostpath.c" else
                  ["exit_solo"] if path == "exit_solo.c" else
                  ["exit_request"] if path == "exit_request.c" else
-                 ["exit_drain"] if path == "exit_drain.c" else ["exit_engine"])
+                 ["exit_drain"] if path == "exit_drain.c" else ["exit_solo_walk", "exit_engine"])
         test_objs = {"exit_force": cfg["force_obj"], "exit_cycle": cfg["cycle_obj"],
                      "exit_hostpath": cfg["hostpath_obj"], "exit_solo": cfg["solo_obj"], "exit_request": cfg["request_obj"],
-                     "exit_drain": cfg["drain_obj"],
+                     "exit_drain": cfg["drain_obj"], "exit_solo_walk": cfg["solo_walk_obj"],
                      "exit_engine": cfg["obj"]}
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
