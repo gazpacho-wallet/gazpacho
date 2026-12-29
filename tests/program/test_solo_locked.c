@@ -549,6 +549,22 @@ static void test_no_copy(int gone)
     CHECK(gzp_bun_write(&PF, NULL, 0) == 0);            /* and as soon as one can be made, the funded one is in */
     CHECK_EQ(entries(&has), 16); CHECK(has);
     CHECK_EQ(PF.newer_kept, 1); CHECK(slurp_to("watch.gzw.newer", now, sizeof now) > 0);
+    if (!gone) {
+        /* A read of the file that stops short is no copy, never a shorter one: a folder in the file's place opens
+         * and cannot be read. */
+        char file[500], aside[520], copy[520];
+        snprintf(file, sizeof file, "%s/watch.gzw", DATA);
+        snprintf(aside, sizeof aside, "%s.aside", file);
+        snprintf(copy, sizeof copy, "%s.newer.2", file);
+        CHECK(rename(file, aside) == 0 && mkdir(file, 0700) == 0);
+        PF.newer_kept = 0;
+        /* mutant slk-copy-short */
+        CHECK(gzp_bundle_keep_newer(&PF) == -1);
+        CHECK_EQ(PF.newer_kept, 0); CHECK(access(copy, F_OK) != 0);
+        CHECK(rmdir(file) == 0 && rename(aside, file) == 0);
+        CHECK(gzp_bundle_keep_newer(&PF) == 0);         /* the whole file, once it can be read */
+        CHECK_EQ(PF.newer_kept, 1); CHECK(slurp_to("watch.gzw.newer.2", now, sizeof now) > 0);
+    }
     gzp_pfile_close(&PF);
 }
 

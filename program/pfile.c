@@ -85,6 +85,11 @@ static uint8_t *slurp(const char *path, size_t *len, int *err)
         got += (size_t)r;
     }
     close(fd);
+    if (got < (size_t)st.st_size) {     /* a read that stopped short is an error, never a shorter file */
+        free(b);
+        *err = -1;
+        return NULL;
+    }
     *len = got;
     return b;
 }
