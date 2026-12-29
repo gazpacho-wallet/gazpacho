@@ -7,7 +7,7 @@
  * HH-29 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): ct_hostile_open, ct_hostile_place, ct_ack_depth and
  * ct_restarts; each case states the member's outcome.
  *
- * HH-40 (the opt-in host reserve, terms.md 4.2a): ct_reserve_body, from the person's setting to the amounts. */
+ * HH-41 (the opt-in host reserve, terms.md 4.2a): ct_reserve_body, from the person's setting to the amounts. */
 
 static struct { uint32_t signed_other, completed, bound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
 static int CT_SIDE[2] = {0, 1};
@@ -328,7 +328,7 @@ static void ct_hostile_open(int n, uint16_t kind, const uint8_t *msg, size_t len
         {24, 1, "why=max_accepted_htlcs", 1},
         {26, -1000, "why=in_flight", 1}, {26, 1000, "why=in_flight", 1},           /* the balance bound; kills b9c-open-in-flight */
         {32, -1, "why=fwd_delta", 0}, {32, 1, "why=fwd_delta", 0},                 /* a claim delay shorter or longer; kills b9c-open-fwd */
-        {34, 1, "why=reserve", 0},                                                 /* the host's own reserve: none (HH-40) */
+        {34, 1, "why=reserve", 0},                                                 /* the host's own reserve: none (HH-41) */
     };
     static chp_t was;
     static gz_chw_file_t file;
@@ -1433,7 +1433,7 @@ static void ct_body(const ct_world_t *w)
     ct_open_both(w);
 }
 
-/* ---- the opt-in host reserve (terms.md 4.2a; HH-40) -------------------------------------------------------------- */
+/* ---- the opt-in host reserve (terms.md 4.2a; HH-41) -------------------------------------------------------------- */
 
 /* Member 1 requires it, at a planning rate of 10 sat/vB; the others do not. */
 static void ct_require_reserve(void)
@@ -1693,7 +1693,7 @@ static void ct_reserve_body(const ct_world_t *w)
     CHECK(ct_chan(1)->e.p.own_n == 0 && ct_chan(0)->e.p.own_n == 0);
     if (ct_chan(1)->e.p.own_n != 0 || ct_chan(0)->e.p.own_n != 0) return;
 
-    /* HH-40: whatever the host pays in, the member never signs it a commitment with less than 2,337 of the host's own
+    /* HH-41: whatever the host pays in, the member never signs it a commitment with less than 2,337 of the host's own
      * left; with no reserve required, the same host gets one with less */
     if (w->seat == 1) {
         CHECK(e.capacity - 253u == 100000);

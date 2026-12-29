@@ -106,7 +106,7 @@ static void pay(uint64_t amount)
 }
 
 /* The opt-in host reserve (terms.md 4.2a; tests 35 and 36), against a host that ignores it: 2,337 sat, C_leaf at
- * 10 sat/vB. HH-40 by amounts: in every commitment the member signed, what the host stands to lose is at least that,
+ * 10 sat/vB. HH-41 by amounts: in every commitment the member signed, what the host stands to lose is at least that,
  * whichever payments then succeed or fail. */
 static uint64_t host_keeps(void)   /* the host's own part of the newest commitment the member signed for it */
 {

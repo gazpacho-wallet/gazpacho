@@ -1,4 +1,4 @@
-# --- The opt-in host reserve (terms.md 4.2a, tests 33 to 39; HH-40): from the seat to the channel, its limits and the
+# --- The opt-in host reserve (terms.md 4.2a, tests 33 to 39; HH-41): from the seat to the channel, its limits and the
 # invoice's room. Killed by test_node_lobby (tests/node/chan_terms.h ct_reserve_body), test_channel_limits and
 # test_payment_payee. The spec's required faults: L2a removed is hostres-l2a; recomputed at the open hostres-now-rate;
 # the host's check moved to record 34 is hostres-host-aborts, with hostres-host-cap of tools/lobby-mutate.py, which
