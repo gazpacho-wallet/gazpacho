@@ -173,6 +173,7 @@ void gzp_usage(void)
         "  --test-layout-skew tag|smaller|larger|base|chantag  write and expect snapshots as another build would\n"
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
+        "  --test-host-recovery          host: run the recovery of a design-2 factory (two of the four exit places are its)\n"
         "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
         "  --test-close-amount M=X       host: a close whose records say member M is owed X sat, paying it nothing\n"
         "  --test-close-force-propose    host: the close's check sent past its own refusals (recovering, too late)\n"
@@ -495,6 +496,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-key-store")) o->test_key_store = val;
         else if (!strcmp(a, "--test-append-batch")) o->test_append_batch = val;
         else if (!strcmp(a, "--test-sweep")) { ok = num(val, 1, 100000000, &v); o->test_sweep = v; }
+        else if (!strcmp(a, "--test-host-recovery")) { o->test_host_recovery = 1; takes = 0; }
         else if (!strcmp(a, "--test-owed")) { ok = num(val, 1, 256, &v); o->test_owed = (int)v; }
         else if (!strcmp(a, "--test-close-amount")) {
             char *end = NULL;

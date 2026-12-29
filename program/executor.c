@@ -54,6 +54,7 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #endif
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
+#include "gazpacho/node_rec.h"
 #include "gazpacho/test_engine.h"
 #include "chan_signer.h"
 #include "faults.h"
@@ -2787,6 +2788,13 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_close_answers = (uint32_t)ex->opt->test_close_answers;   /* S14e(2) */
     cfg.test_close_answer_member = (uint32_t)ex->opt->test_close_answer_member;
     cfg.test_close_answer_balance = (uint64_t)ex->opt->test_close_answer_balance;
+    if (ex->opt->test_host_recovery && cfg.host && cfg.exit_slots) {   /* --test-host-recovery (HOST-RECOVERY.md part 2) */
+        if (!ex->rec_mem) ex->rec_mem = zero_block(gz_node_rec_size());
+        else memset(ex->rec_mem, 0, gz_node_rec_size());
+        cfg.rec_mem = ex->rec_mem;
+        cfg.rec_mem_size = gz_node_rec_size();
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS - GZ_REC_MAX;     /* its watches and steps are the other places' */
+    }
     if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
         TEST_OWED = ex->opt->test_owed;
         cfg.exit_owed = port_test_owed;
