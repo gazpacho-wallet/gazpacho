@@ -1466,6 +1466,16 @@ static int ct_evidence(int n, uint64_t *said)
     return found;
 }
 
+/* Both sides sign until neither has anything left to sign. */
+static void ct_sign_both(gz_che_t *h, gz_che_t *m, gz_che_out_t *out)
+{
+    for (int k = 0, any = 1; k < 6 && any; k++) {
+        any = 0;
+        if (gz_che_commit(h, out) == GZ_CHE_OK) { ct_pass(h, m, out, 0); any = 1; }
+        if (gz_che_commit(m, out) == GZ_CHE_OK) { ct_pass(m, h, out, 0); any = 1; }
+    }
+}
+
 /* A host that takes no notice of the join's record 10 (its engine told of none) pays the member all it will keep: 500
  * sat at a time, then less, down to the last sat (small ones, which need no second-stage signature of the stand-in
  * signer; test_channel_limits.c has the large ones, with real signatures). Each is committed and released. What the
@@ -1495,18 +1505,23 @@ static uint64_t ct_grind(const gz_ct_t *e)
     env.copy_any = 1;
     env.tip = 1000;
     memset(pre, 0x17, 32);
-    for (i = 0; i < 600 && step; i++) {
-        const uint64_t id = m.p.their_next_id;
+    for (i = 0; i < 900 && step; i++) {
+        const uint64_t id = h.p.next_id;              /* the host's ids leave gaps at what it took back (7.4) */
         uint64_t left;
+        int rc;
         env.copy_through = m.p.other_revoked;
         gz_che_set_env(&h, &env);
         gz_che_set_env(&m, &env);
         gz_put_u32(pre, i);
         gz_ch_sha256(pre, 32, hash);
-        if (gz_che_add(&h, step, hash, env.tip + 1000, &out) != GZ_CHE_OK) { step /= 2; continue; }   /* its own floor */
+        rc = gz_che_add(&h, step, hash, env.tip + 1000, &out);
+        if (rc == GZ_CHE_E_WAIT) {                    /* a refusal's round still open: closed first, the same step again */
+            ct_sign_both(&h, &m, &out);
+            continue;
+        }
+        if (rc != GZ_CHE_OK) { step /= 2; continue; }   /* its own floor */
         ct_pass(&h, &m, &out, 0);
-        if (gz_che_commit(&h, &out) == GZ_CHE_OK) ct_pass(&h, &m, &out, 0);
-        if (gz_che_commit(&m, &out) == GZ_CHE_OK) ct_pass(&m, &h, &out, 0);
+        ct_sign_both(&h, &m, &out);
         if (m.p.other_state.n_htlcs == 0) {
             step /= 2;                                /* the member refused it */
         } else {
@@ -1517,8 +1532,7 @@ static uint64_t ct_grind(const gz_ct_t *e)
             out.j1 = &lad;
             CHECK(gz_che_fulfill(&m, id, pre, &out) == GZ_CHE_OK);
             ct_pass(&m, &h, &out, 0);
-            if (gz_che_commit(&m, &out) == GZ_CHE_OK) ct_pass(&m, &h, &out, 0);
-            if (gz_che_commit(&h, &out) == GZ_CHE_OK) ct_pass(&h, &m, &out, 0);
+            ct_sign_both(&h, &m, &out);
         }
         CHECK(!h.p.failed && !m.p.failed);
         if (h.p.failed || m.p.failed) break;
