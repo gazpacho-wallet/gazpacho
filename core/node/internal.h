@@ -1401,8 +1401,6 @@ typedef struct {
 typedef struct {
     int used, have_plan;
     uint32_t seq;                   /* the order they were acked in */
-    uint32_t watched;               /* at E with no Live on record: its funding watched, to this depth; 0 not */
-    int seen;                       /* that funding is buried: this attempt is the one funded */
     gz_xe_held_t held;              /* its scope and funding name the attempt */
     gz_xe_plan_t plan;
 } xs_att_t;

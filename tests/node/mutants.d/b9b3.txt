@@ -84,14 +84,6 @@ b9b3-attempt-not-kept	core/node/signslot.c	    if (!gz_xs_hold_attempt(c, &d->xh
 b9b3-opening-parked	core/node/chanpart.c	if (!k->in_round || k->opening || !op_waits(c, k) || k->role	if (!k->in_round || !op_waits(c, k) || k->role
 b9b3-gone-live	core/node/chanpart.c	(k && (!k->in_round || !op_waits(c, k)))) continue;	(k && !k->in_round)) continue;
 b9b3-gone-any-vout	core/node/chanpart.c	 && k->fund_op.vout == g->funding->vout) ||	) ||
-# The attempt funded, for a member away until after E, and two survivors (review E of #439, L-1 and L-2).
-b9b3-e-newest	core/node/exitslot.c	    *wait = 1; 	    *wait = 0; 
-b9b3-e-own-date	core/node/exitslot.c	        due |= a->have_plan && height >= a->plan.end_height;	        (void)due;
-b9b3-e-not-buried	core/node/exitslot.c	        if (t->kind == GZ_CHAIN_TX_CONFIRMED && t->confirmations < a->watched) continue;	        (void)0;
-b9b3-e-deeper	core/node/exitslot.c	    if (t->kind != GZ_CHAIN_TX_CONFIRMED && !(t->kind == GZ_CHAIN_WATCH_FAILED && t->is_tx)) return GZ_OK;	    if (t->kind != GZ_CHAIN_TX_CONFIRMED) return GZ_OK;
-b9b3-e-watch-kept	core/node/exitslot.c	        if ((st = xs_att_unwatch(c, a->held.scope, out)) != GZ_OK) return st;\n        return xs_line	        (void)st;\n        return xs_line
-b9b3-e-other-plan	core/node/exitslot.c	        *wait = !xs_plan_current(c, (int)i); 	        *wait = 0; 
-b9b3-e-seen-last	core/node/exitslot.c	        if (!best || a->seen > best->seen || (a->seen == best->seen && a->seq > best->seq)) best = a; 	        if (!best || a->seq > best->seq) best = a; 
-b9b3-e-one-waits	core/node/exitslot.c	    if (n < 2) return GZ_OK; 	    if (n < 1) return GZ_OK; 
+# Two survivors of review E of #439 (L-2).
 b9b3-older-round-plan	core/node/exitslot.c	    if (!funding && a) funding = &a->held.funding;\n	    (void)0;\n
 b9b3-ended-attempt-kept	core/node/exitslot.c	    if (xs_is_ended(c, a->held.scope) || (i >= 0 && gz_xe_has_ended(xs_at(c, (size_t)i), &how))) return 1;	    (void)i; (void)how;
