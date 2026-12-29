@@ -6,8 +6,8 @@ cg-one-server	program/pchain.c	if (c->guard_k || c->n_src < 2) return c->n_guard
 cg-swap-flag	program/pchain.c	wt->first ? GZ_CHAINW_FIRST : 0, wt->gen	0, wt->gen
 cg-flag-lost	program/pchain.c	return watch_outpoint(c, txid, vout, depth, gen, 1);	return watch_outpoint(c, txid, vout, depth, gen, 0);
 cg-interrupt	program/pchain.c	g[i].interrupt = client_interrupt;	g[i].interrupt = NULL;
-cg-copy-gone	program/pchain.c	copies = guards_copy(c, tx, len, hex);	copies = 0;
-cg-waits-twice	program/pchain.c	if (q->len == len && memcmp(q->tx, tx, len) == 0) {	if (0) {
+cg-copy-gone	program/pchain.c	copies = guards_copy(c, tx, len, hex);	copies = guards_copy(c, tx, 0, hex);
+cg-waits-twice	program/pchain.c	if (q->len == len && memcmp(q->tx, tx, len) == 0) {	if (0 && q->len == len && memcmp(q->tx, tx, len) == 0) {
 cg-backlog-fills	program/pchain.c	if (n < c->backlog_cap - c->backlog_cap / 4) return 0;	return 0;
 cg-result-waited	program/pchain.c	if (copies && !id && backlog_spares(c, tx, len, hex)) {	if (copies && backlog_spares(c, tx, len, hex)) {
 cg-executor-flag	program/executor.c	a->u.watch_outpoint.first ? gzp_chain_watch_channel : gzp_chain_watch_outpoint	0 ? gzp_chain_watch_channel : gzp_chain_watch_outpoint
