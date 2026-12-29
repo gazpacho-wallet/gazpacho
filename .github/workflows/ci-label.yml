@@ -61,10 +61,16 @@ jobs:
           # only once it is done). Not a draft's run, whose every job was
           # skipped, nor one of a commit that is no longer the head: a re-run
           # joins its run's concurrency group and would cancel the pull
-          # request's run in progress (ci-status.yml).
+          # request's run in progress (ci-status.yml). A listed pull request
+          # shows its head of now: once that is another commit, no run here
+          # can match any more, and the newer push's own run reads the label.
           for i in $(seq 1 170); do
             line=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA&per_page=50" \
-                     --jq "[.workflow_runs[] | select(.conclusion != \"skipped\" and any(.pull_requests[]; .number == $PR and .head.sha == \"$SHA\"))][0] | select(. != null) | \"\\(.id) \\(.status)\"")
+                     --jq "if any(.workflow_runs[].pull_requests[]; .number == $PR and .head.sha != \"$SHA\") then \"moved\" else [.workflow_runs[] | select(.conclusion != \"skipped\" and any(.pull_requests[]; .number == $PR and .head.sha == \"$SHA\"))][0] | select(. != null) | \"\\(.id) \\(.status)\" end")
+            if [ "$line" = moved ]; then
+              echo "$SHA is no longer the head of pull request $PR; the newer push's run reads the label itself"
+              exit 0
+            fi
             if [ -n "$line" ] && [ "${line#* }" = completed ]; then break; fi
             sleep 30
           done

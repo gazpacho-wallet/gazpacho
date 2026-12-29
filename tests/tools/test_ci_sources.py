@@ -327,27 +327,35 @@ abin = os.path.join(T, "aptbin")
 # sudo: runs the command, and never lets it near this machine's own /etc/apt.
 write(os.path.join(abin, "sudo"), '#!/bin/sh\ncase " $* " in *" /etc/apt"*) echo "own /etc/apt" >> "$D/log"; exit 99;; esac\nexec "$@"\n', 0o755)
 write(os.path.join(abin, "dpkg-query"), '#!/bin/sh\nfor p; do :; done\ncase " $HAVE " in *" $p "*) printf installed;; *) exit 1;; esac\n', 0o755)
-write(os.path.join(abin, "dpkg"), '#!/bin/sh\necho "dpkg $*" >> "$D/log"\n', 0o755)
+write(os.path.join(abin, "dpkg"), '#!/bin/sh\necho "dpkg $*" >> "$D/log"\nexit $DPKG\n', 0o755)
 write(os.path.join(abin, "npx"), '#!/bin/sh\necho "npx $*" >> "$D/log"\nprintf "%s\\n" "$NPX"\n', 0o755)
-# apt-get: call number N does what word N of PLAN says; "ok" after the last.
+# apt-get: call number N does what word N of PLAN says; "ok" after the last. As
+# the real one, it refuses every other install after an unpacking that did not
+# finish, until --fix-broken has run.
 write(os.path.join(abin, "apt-get"), """#!/bin/sh
 n=$(cat "$D/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$D/n"
 echo "apt-get $* [$(sed -n 's,.*//\\([^/]*\\)/.*,\\1,p' "$GZ_APT_ETC/apt-mirrors.txt" | head -n 1)]" >> "$D/log"
-set -- $PLAN; [ "$n" -le $# ] || { [ -n "$REST" ] && set -- "$REST" || exit 0; n=1; }
+case "$*" in
+*--fix-broken*) rm -f "$D/broken";;
+"install "*) [ ! -f "$D/broken" ] || { echo "E: Unmet dependencies. Try 'apt --fix-broken install'"; exit 100; };;
+esac
+case "$*" in *--no-download*) touch "$D/broken"; unpack=1;; *) unpack=;; esac
+set -- $PLAN; [ "$n" -le $# ] || { [ -n "$REST" ] && set -- "$REST" || set -- ok; n=1; }
 shift $((n - 1))
-case $1 in hang) exec sleep 60;; fail) exit 100;; esac
+case $1 in hang) exec sleep 60;; fail) exit 100;; kill) kill -9 $$;; esac
+[ -z "$unpack" ] || rm -f "$D/broken"
 """, 0o755)
 MIRRORS = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\n"
 
 
-def apt(plan, *args, rest="", have="", npx="", mirrors=MIRRORS):
+def apt(plan, *args, rest="", have="", npx="", mirrors=MIRRORS, dpkg=0, total="60", delays="0 0 0"):
     runs[0] += 1
     d = os.path.join(T, "apt%d" % runs[0])
     write(os.path.join(d, "etc", "apt-mirrors.txt"), mirrors)
     write(os.path.join(d, "etc", "sources.list.d", "ubuntu.sources"), "URIs: http://azure.archive.ubuntu.com/ubuntu/\n")
     write(os.path.join(d, "etc", "sources.list.d", "microsoft-prod.list"), "x\n")
-    env = dict(BASE_ENV, PATH=abin + ":" + BASE_ENV["PATH"], D=d, PLAN=plan, REST=rest, HAVE=have, NPX=npx,
-               GZ_APT_ETC=os.path.join(d, "etc"), GZ_APT_LIMIT="4", GZ_APT_DELAYS="0 0 0")
+    env = dict(BASE_ENV, PATH=abin + ":" + BASE_ENV["PATH"], D=d, PLAN=plan, REST=rest, HAVE=have, NPX=npx, DPKG=str(dpkg), GZ_APT_TOTAL=total,
+               GZ_APT_ETC=os.path.join(d, "etc"), GZ_APT_LIMIT="4", GZ_APT_DELAYS=delays)
     t0 = time.monotonic()
     r = subprocess.run(["bash", APT] + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     r.took = time.monotonic() - t0
@@ -382,6 +390,19 @@ r = apt("ok fail ok fail ok fail ok fail", "cmake")
 check(r.returncode == 1 and "downloading the packages" in r.last, "apt.sh: the last line names the download: " + r.last)
 r = apt("ok ok hang ok ok ok", "cmake")
 check(r.returncode == 0 and r.log[3] == "dpkg --configure -a", "apt.sh: an unpacking that was stopped is finished in the next try")
+for rc in (0, 1):
+    r = apt("ok ok hang ok ok ok", "cmake", dpkg=rc)
+    check(r.returncode == 0 and [l.split(" [")[0].split()[-1] for l in r.log[3:]] == ["-a", "update", "--fix-broken", "cmake", "cmake"],
+          "apt.sh: an unpacking stopped between two packages is repaired with --fix-broken (dpkg --configure -a: status %d) %s" % (rc, r.last))
+r = apt("ok ok fail ok fail ok fail ok fail", "cmake")
+check(r.returncode == 1 and "repairing an interrupted install" in r.last, "apt.sh: the last line names the repair: " + r.last)
+r = apt("", "cmake", rest="kill")
+check(r.returncode == 1 and "stopped at its limit or killed" in r.last, "apt.sh: a step that something else killed: " + r.last)
+r = apt("", "cmake", rest="hang", total="17")
+check(r.returncode == 1 and r.took < 17 and len(r.log) == 2 and r.last.startswith("::error::") and "no time left" in r.last and r.last.endswith("cmake"),
+      "apt.sh: the whole script's deadline caps the steps (%.0f s): %s" % (r.took, r.last))
+r = apt("", "cmake", rest="fail", total="30", delays="25 0 0")
+check(r.returncode == 1 and r.took < 10 and len(r.log) == 1 and "no time left" in r.last, "apt.sh: no pause past the deadline: " + r.last)
 r = apt("fail", "cmake", mirrors="http://azure.archive.ubuntu.com/ubuntu/\n")
 check(r.returncode == 0 and r.log[-1].endswith(UB), "apt.sh: a list with the runner's own mirror only gets another")
 r = apt("", "cmake", "valgrind", have="cmake valgrind", rest="fail")
@@ -400,6 +421,14 @@ text = code(read(".github", "actions", "ci-sources", "apt.sh"))
 check(not re.search(r"(?i)unauthenticated|insecure|trusted|force-yes|--force|Verify|gpgv", text), "apt.sh: no signature check is weakened")
 check("GZ_APT_LIMIT-180}" in text and "GZ_APT_DELAYS-15 30 60}" in text and "GZ_RETRY_LIMIT-180}" in read(".github", "actions", "ci-sources", "retry.sh"),
       "apt.sh, retry.sh: three minutes a try")
+shortest = []
+for name in sorted(os.listdir(os.path.join(ROOT, ".github", "workflows"))):
+    for job in re.split(r"(?m)^  (?=[\w-]+:\s*$)", read(".github", "workflows", name)):
+        if "ci-sources/apt.sh" in job or "actions/gz-build" in job:
+            shortest += re.findall(r"(?m)^    timeout-minutes: (\d+)", job)
+whole = re.search(r"GZ_APT_TOTAL-(\d+)\}", text)
+check(len(shortest) >= 20 and whole is not None and int(whole.group(1)) + 5 * 60 <= 60 * min(map(int, shortest)),
+      "apt.sh: the whole script ends 5 minutes before the shortest job limit (%s min)" % min(map(int, shortest), default=0))
 check(re.search(r'ci-sources/apt\.sh" \$PKGS \$extra$', gz, re.M) is not None, "gz-build: its packages go through apt.sh")
 t0 = time.monotonic()
 r = subprocess.run(["bash", RETRY, "sleep", "60"], env=dict(BASE_ENV, GZ_RETRY_DELAYS="0", GZ_RETRY_LIMIT="1"), capture_output=True)
@@ -414,7 +443,7 @@ while [ $# -gt 0 ]; do case $1 in --jq) q=$2; shift;; repos/*) u=$1;; esac; shif
 case $u in
 */jobs?*) r=${u%/jobs*}; echo "{\\"jobs\\":[{\\"id\\":${r##*/}00,\\"name\\":\\"$JOB\\",\\"conclusion\\":\\"failure\\"}]}" | jq -r "$q";;
 */runs/*) jq ".workflow_runs[] | select(.id == ${u##*/})" "$D/list1" | jq -r "$q";;
-*) n=$(cat "$D/n" 2>/dev/null || echo 0); n=$((n + 1)); [ -f "$D/list$n" ] || n=$((n - 1)); echo "$n" > "$D/n"; jq -r "$q" "$D/list$n";;
+*) echo x >> "$D/seen"; wc -l < "$D/seen" > "$D/looks"; n=$(cat "$D/n" 2>/dev/null || echo 0); n=$((n + 1)); [ -f "$D/list$n" ] || n=$((n - 1)); echo "$n" > "$D/n"; jq -r "$q" "$D/list$n";;
 esac
 """, 0o755)
 write(os.path.join(gbin, "sleep"), "#!/bin/sh\n", 0o755)
@@ -437,6 +466,7 @@ def reruns(name, *lists):
                JOB="signer boundary" if name == "ci-label.yml" else "no addresses or local paths")
     r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
     p = os.path.join(d, "posts")
+    r.looks = int(read(d, "looks"))
     r.jobs = re.findall(r"actions/jobs/(\d+)/rerun", open(p).read()) if os.path.exists(p) else []
     return r
 
@@ -451,6 +481,7 @@ else:
         check(r.returncode == 0 and r.jobs == ["1100"], name + ": the run marking it ready started is waited for and re-run " + r.stderr[-200:])
         r = reruns(name, [listed(11, None)], [listed(11, None)], [listed(11, "cancelled", head=B)])
         check(r.jobs == [], name + ": a run that a newer push replaced is not re-run")
+        check(r.returncode == 0 and r.looks <= 4, name + ": no waiting for a commit that is no longer the head (%d looks) %s" % (r.looks, r.stdout[-200:]))
     r = reruns("ci-status.yml", [listed(10, "skipped")])
     check(r.returncode == 0, "ci-status.yml: nothing to re-run on a draft is no error")
 for name in ("ci-status.yml", "ci-label.yml"):

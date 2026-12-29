@@ -9,7 +9,13 @@
 #     unpack what was downloaded (nothing is fetched then);
 #   - from the second try on, the runner's own mirror (azure.archive.ubuntu.com)
 #     is out of apt's lists and archive.ubuntu.com serves the same archive. A
-#     download cut short resumes.
+#     download cut short resumes;
+#   - 14 minutes for the whole script, which cap every step above and the
+#     repair below: the shortest job that installs packages has 20, and a job
+#     that runs out of its own time shows no last line.
+# An unpacking that was stopped is repaired in the next try: dpkg finishes what
+# is unpacked, then apt's --fix-broken what was stopped between two packages
+# that need each other's new version (apt refuses every install until then).
 # apt checks every list's signature and every package against the signed lists,
 # on every mirror; no option here changes that. Packages that are all installed
 # already are left as they are. On failure the last line says what failed.
@@ -18,17 +24,29 @@
 #        apt.sh --playwright BROWSER   the packages the Playwright of the
 #          current folder names for BROWSER, without recommended ones, as
 #          "playwright install --with-deps" installs them
-# For the test only: GZ_APT_LIMIT (seconds), GZ_APT_DELAYS, GZ_APT_ETC.
+# For the test only: GZ_APT_LIMIT and GZ_APT_TOTAL (seconds), GZ_APT_DELAYS,
+# GZ_APT_ETC.
 set -u
 limit=${GZ_APT_LIMIT-180}
+total=${GZ_APT_TOTAL-840}
 delays=${GZ_APT_DELAYS-15 30 60}
 etc=${GZ_APT_ETC-/etc/apt}
 fail() { echo "::error::apt.sh: $*" >&2; exit 1; }
 [ $# -gt 0 ] || { echo "usage: apt.sh PACKAGE... | --playwright BROWSER" >&2; exit 2; }
 options=(-y -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60)
+SECONDS=0
+# What is left of the whole time, less the 10 s that killing a step may take.
+left() { echo $((total - 10 - SECONDS)); }
+# Sets $cap, the next step's limit; false when no time is left.
+capped() {
+  cap=$(left)
+  [ "$cap" -le "$limit" ] || cap=$limit
+  [ "$cap" -gt 0 ]
+}
 if [ "$1" = --playwright ]; then
   [ $# -eq 2 ] || { echo "usage: apt.sh --playwright BROWSER" >&2; exit 2; }
-  names=$(npx playwright install-deps --dry-run "$2" |
+  capped
+  names=$(timeout -k 10 "$cap" npx playwright install-deps --dry-run "$2" |
     sed -n 's/.*apt-get install -y --no-install-recommends \([a-z0-9][a-z0-9.+ -]*\).*/\1/p')
   [ -n "$names" ] || fail "cannot read the packages Playwright needs for $2"
   read -r -a names <<< "$names"
@@ -48,7 +66,10 @@ installed() {
 if installed "$@"; then echo "apt.sh: already installed: $*"; exit 0; fi
 
 # As root, so that the limit can stop it, and with every child in its group.
-limited() { sudo timeout -k 10 "$limit" env DEBIAN_FRONTEND=noninteractive "$@" < /dev/null; }
+limited() {
+  capped || return 124
+  sudo timeout -k 10 "$cap" env DEBIAN_FRONTEND=noninteractive "$@" < /dev/null
+}
 next_mirror() {
   local f list=$etc/apt-mirrors.txt
   if [ -f "$list" ]; then
@@ -60,18 +81,22 @@ next_mirror() {
   done
 }
 attempt() {   # sets $what, the part that failed
-  local rc
-  # A try stopped while unpacking leaves dpkg to be finished first.
-  what="finishing an interrupted install"
-  if [ -n "$unpacking" ]; then limited dpkg --configure -a || return; fi
+  local rc start spent whole=$limit
+  # dpkg first: apt refuses to run after an interrupted dpkg. Its failure does
+  # not end the try: a package cut off halfway is for --fix-broken to repair.
+  [ -z "$unpacking" ] || limited dpkg --configure -a ||
+    echo "apt.sh: dpkg --configure -a did not finish; going on to apt's own repair"
   what="reading the package lists"
   start=$SECONDS
   limited apt-get update || return
+  spent=$((SECONDS - start))
+  # After the lists: they are the next mirror's, and the repair needs them.
+  what="repairing an interrupted install"
+  if [ -n "$unpacking" ]; then limited apt-get install "${options[@]}" --fix-broken || return; fi
   # The lists and the download share one limit.
   what="downloading the packages"
-  local whole=$limit left=$((limit - (SECONDS - start)))
-  [ "$left" -gt 0 ] || return 124
-  limit=$left
+  [ "$spent" -lt "$limit" ] || return 124
+  limit=$((limit - spent))
   limited apt-get install "${options[@]}" --download-only "$@"; rc=$?
   limit=$whole
   [ "$rc" -eq 0 ] || return "$rc"
@@ -87,11 +112,18 @@ n=1
 for pause in $delays last; do
   attempt "$@"; rc=$?
   [ "$rc" -ne 0 ] || exit 0
-  case "$rc" in 124|137) why="stopped at its limit of $limit s" ;; *) why="status $rc" ;; esac
+  case "$rc" in
+    124) why="stopped at its limit" ;;
+    137) why="stopped at its limit or killed" ;;
+    *) why="status $rc" ;;
+  esac
+  ended="all $n tries failed"
   [ "$pause" != last ] || break
+  ended="$n tries failed and no time left for another ($total s in all)"
+  [ "$(left)" -gt "$pause" ] || break
   echo "::warning::apt.sh: try $n failed $what ($why); again in $pause s from the next mirror"
   next_mirror
   sleep "$pause"
   n=$((n + 1))
 done
-fail "all $n tries failed, the last one $what ($why); not installed: $*"
+fail "$ended, the last one $what ($why); not installed: $*"
