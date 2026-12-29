@@ -19,7 +19,8 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      64's (its BIP 86 internal key by tools/keys_ref.py for the members whose
      words are known), which is the only K its signer signs for; the results
      leave the host only after the third channel is stored, and every member
-     acks. No channel_ready is sent, and no payment engine starts.
+     acks. No channel_ready is sent. (That no payment engine starts is checked
+     inside the node: op_attempts of tests/node/chan_opening.h.)
      Meanwhile m3 is stopped (SIGSTOP) before it answers, m1 is killed once its
      channel is stored and started again: its own signer holds the round's tree
      again, its channel is back with both commitments 0 and signs nothing more,

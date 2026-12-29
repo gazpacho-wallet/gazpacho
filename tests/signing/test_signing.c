@@ -4259,7 +4259,6 @@ static void test_g2_opening(void)
             for (uint8_t j = 1; j <= 4; j++) {
                 CHECK(gz_pset_has(&hr->blamed, j) == (mode == 0 && j == 2));
                 CHECK(g2_abort[0][j] == (mode == 0 && j == 2 ? 131 : 4));
-            if (g2_abort[0][j] != (mode == 0 && j == 2 ? 131 : 4)) printf("  mode %d member %u reason %u\n", mode, j, g2_abort[0][j]);
             }
             CHECK(!gz_sign_waits_opening(h.p[0].e, hr));
             D2W->host_missing = 0;
