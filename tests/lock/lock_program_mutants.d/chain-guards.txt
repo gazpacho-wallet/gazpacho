@@ -1,0 +1,28 @@
+# Mutants of the chain guards' hooks outside ports/chain (docs/notes/chain-port.md 18.1; the guards' own are
+# ports/chain/tests/watch_mutants.d/guard.txt, the node's flag tests/node/mutants.d/chain-guards.txt), run by
+# tools/mutate-lock-program.py, the runner that builds the program and runs a chosen ctest per file (as fact256.txt does).
+# tests: ^program_chain_real_(edges|backlog|rows|crowd1)$
+cg-one-server	program/pchain.c	if (c->guard_k || c->n_src < 2) return c->n_guards;	if (c->guard_k) return c->n_guards;
+cg-swap-flag	program/pchain.c	wt->guarded = wt->first && guard_set(c, wt->txid, wt->vout);	wt->guarded = 0;
+cg-flag-lost	program/pchain.c	return watch_outpoint(c, txid, vout, depth, gen, 1);	return watch_outpoint(c, txid, vout, depth, gen, 0);
+cg-interrupt	program/pchain.c	g[i].interrupt = client_interrupt;	g[i].interrupt = NULL;
+cg-copy-gone	program/pchain.c	copies = guards_copy(c, tx, len, hex);	copies = guards_copy(c, tx, 0, hex);
+cg-guard-queued	program/pchain.c	guarded = first && guard_set(c, txid, vout);	guarded = first && c->n_backlog == 0 && guard_set(c, txid, vout);
+cg-flag-dropped	program/pchain.c	first = first || (had && had->first);	first = first || (had && had->first && had->guarded);
+cg-place-lost	program/pchain.c	if (w->first && !w->guarded && !(w->guarded = guard_set(c, w->txid, w->vout))) return;	if (w->first && !w->guarded && !(w->guarded = guard_set(c, w->txid, w->vout + 1u))) return;
+cg-place-kept	program/pchain.c	if (had && had->guarded && gz_chainw_unguard(c->w, txid, vout) != GZ_CHAINW_OK)	if (0 && had)
+cg-watch-waits	program/pchain.c	for (int l = 0; l <= r->lane; l++) at += c->n_lane[l];	for (int l = 0; l < GZP_LANES; l++) at += c->n_lane[l];
+cg-answer-lane	program/pchain.c	r.lane = copies.answers && !id ? GZP_LANE_ANSWER : GZP_LANE_SEND;	r.lane = GZP_LANE_SEND;
+cg-answers-grow	program/pchain.c	return lane == GZP_LANE_ANSWER ? (c->backlog_cap + 3) / 4 : c->backlog_cap;	return c->backlog_cap + (size_t)(lane < 0);
+cg-newest-goes	program/pchain.c	backlog_drop(c, c->n_lane[GZP_LANE_WATCH], "newer-answers");	backlog_drop(c, at - 1, "newer-answers");
+cg-send-fatal	program/pchain.c	            return 1;\n        }\n        backlog_drop(	            return -1;\n        }\n        backlog_drop(
+cg-dropped-id	program/pchain.c	if (rc > 0 && id) *id = 0;	;
+cg-waits-twice	program/pchain.c	if (q->kind == REQ_BROADCAST && q->len == len && memcmp(q->tx, tx, len) == 0) {	if (0 && q->kind == REQ_BROADCAST && q->len == len && memcmp(q->tx, tx, len) == 0) {
+cg-moves-up	program/pchain.c	if (in->answers && q->lane == GZP_LANE_SEND) {	if (0 && in->answers) {
+cg-moves-awaited	program/pchain.c	if (in->answers && q->awaited) continue;	;
+cg-spare-one	program/pchain.c	in->held < c->n_src ||	in->held < 1 ||
+cg-backlog-fills	program/pchain.c	c->n_lane[GZP_LANE_SEND] < c->backlog_cap - c->backlog_cap / 4) return 0;	c->n_lane[GZP_LANE_SEND] <= c->backlog_cap) return 0;
+cg-result-waited	program/pchain.c	if (c->n_guards && !id && backlog_spares(	if (c->n_guards && backlog_spares(
+cg-executor-flag	program/executor.c	a->u.watch_outpoint.first ? gzp_chain_watch_channel : gzp_chain_watch_outpoint	0 ? gzp_chain_watch_channel : gzp_chain_watch_outpoint
+# tests: ^program_version_watch$
+cg-locked-flag	program/lwatch.c	if (gzp_chain_watch_channel(chain, FILES[i].funding_txid	if (gzp_chain_watch_outpoint(chain, FILES[i].funding_txid

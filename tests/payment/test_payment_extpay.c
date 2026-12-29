@@ -910,6 +910,25 @@ static void sim_w6(void)
 /* PW-14 step 1 and PW-16: a held payment the member could not take in time
  * is cancelled at the node, nothing offered; a member offline past
  * hold_max_s likewise. The public payer is refunded, every balance unchanged. */
+/* channel.md 7.4 (rule 38): the host keeps a version of the member's commitment it took back at a refusal. The held
+ * payment waits until that number is revoked and is then offered and settled once; it is not cancelled. */
+static void hold_waits_refusal(void)
+{
+    gz_pw_hold_req_t req;
+    gz_che_t *e;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    received(&req);
+    e = X->S.host.e[SP_B];
+    e->p.held_n = e->p.other_n;
+    CHECK(gz_che_offer_waits(e));
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(!gz_che_offer_waits(e));
+    settled_once(&req);   /* Kills chr-pay-hold-waits */
+    CHECK(sp_distinct(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
+    CHECK(no_violation());
+    xs_free();
+}
+
 static void sim_w14_cancel(void)
 {
     int k;
@@ -1912,6 +1931,7 @@ int main(int argc, char **argv)
         RUN_COUNTED(ext_notes);
         RUN_COUNTED(sim_w6);
         RUN_COUNTED(sim_w14_cancel);
+        RUN_COUNTED(hold_waits_refusal);
         RUN_COUNTED(quote_refusals);
         RUN_COUNTED(pw8_refusals);
         RUN_COUNTED(hash_busy);

@@ -14,6 +14,7 @@ set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}
     ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c ${GZ_CH_DIR}/chan_watch.c ${GZ_CH_DIR}/chan_pfile.c
     ${GZ_CH_DIR}/chan_copy.c
     ${GZ_CH_DIR}/chan_claim.c
+    ${GZ_CH_DIR}/chan_hostpub.c
     ${GZ_CH_DIR}/chan_rungs.c
     ${GZ_CH_DIR}/chan_cover.c
     ${GZ_CH_DIR}/chan_fee.c)
@@ -104,6 +105,24 @@ foreach(rule 13 14 23)
   target_compile_definitions(test_channel_updates_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
   target_compile_options(test_channel_updates_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME channel_updates_off${rule} COMMAND test_channel_updates_off${rule})
+endforeach()
+# A refused payment never closes an honest channel (7.4, 12.1; rule 38): the four ways it did, cut or crashed at every
+# step, and what a cheating peer tries; with the rule off, each closes the channel.
+add_executable(test_channel_refusals ${GZ_CH_TESTS}/test_channel_refusals.c)
+target_link_libraries(test_channel_refusals PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_refusals PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_refusals PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_refusals COMMAND test_channel_refusals)
+foreach(part 0 1 2)
+  add_test(NAME channel_refusals_broken${part} COMMAND test_channel_refusals broken ${part} 3)
+endforeach()
+foreach(rule 38)
+  add_executable(test_channel_refusals_off${rule} ${GZ_CH_TESTS}/test_channel_refusals.c ${GZ_CH_DIR}/chan_engine.c)
+  target_link_libraries(test_channel_refusals_off${rule} PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+  target_include_directories(test_channel_refusals_off${rule} PRIVATE ${GZ_CH_TESTS})
+  target_compile_definitions(test_channel_refusals_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  target_compile_options(test_channel_refusals_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME channel_refusals_off${rule} COMMAND test_channel_refusals_off${rule})
 endforeach()
 add_executable(test_channel_reconnect ${GZ_CH_TESTS}/test_channel_reconnect.c)
 target_link_libraries(test_channel_reconnect PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
@@ -244,6 +263,14 @@ foreach(rule 31)
   target_compile_options(test_channel_claim_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME channel_claim_off${rule} COMMAND test_channel_claim_off${rule})
 endforeach()
+
+# The host's own latest commitment, ready to publish, and the member's it may meet (docs/design-2026-12/
+# HOST-RECOVERY.md): rebuilt from the saved state, its signature verified, what is not the latest told apart.
+add_executable(test_channel_hostpub ${GZ_CH_TESTS}/test_channel_hostpub.c)
+target_link_libraries(test_channel_hostpub PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_hostpub PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_hostpub PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_hostpub COMMAND test_channel_hostpub)
 
 # SL2-D3c: the fee source, row 186's order, one coin per concurrent child.
 add_executable(test_channel_fee ${GZ_CH_TESTS}/test_channel_fee.c)

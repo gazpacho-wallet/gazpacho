@@ -549,7 +549,7 @@ def scratch_sources(src, tool, mod):
         return {os.path.join("core", "lock", f) for f in re.findall(r'os\.path\.join\(src, "(\w+\.c)"\)', text)} | \
             headers_under(src, ["core/lock"])
     if tool == "chain-watch":
-        files = list(mod.LIB) + [t[1] for t in mod.TESTS] + [t[1] for t in getattr(mod, "ESPLORA_TESTS", [])]
+        files = list(mod.LIB) + [f for t in mod.TESTS + getattr(mod, "ESPLORA_TESTS", []) for f in t[1].split()]
         return {os.path.join("ports", "chain", f) for f in files} | headers_under(src, ["ports/chain"])
     if tool == "tower":
         files = list(mod.LIB) + list(mod.MEMBER) + list(mod.LINK) + ["program/tower/twstore.c"] + \
