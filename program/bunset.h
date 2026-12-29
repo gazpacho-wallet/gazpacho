@@ -19,9 +19,9 @@ void gzp_bun_clear(void);
 void gzp_bun_keep(gz_bytes_t contents);
 /* The bundle from the records noted and the ndl deadlines of B10. An attempt that finds no place is told: the list gains
  * the earliest E of those left out (GZ_XB_DL_EXIT_STEP, the one source of that kind), and a file that held one the
- * journal does not know is kept as watch.gzw.newer. When nothing is left and a bundle exists, it is
- * written again empty (a new counter), so a locked watcher never runs an exit that has ended. 0, or -1 when the file
- * could not be written. */
+ * journal does not know is kept as watch.gzw.newer (or .newer.2, ...); if it cannot be, that one keeps its
+ * place. When nothing is left and a bundle exists, it is written again empty (a new counter), so a locked watcher never
+ * runs an exit that has ended. 0, or -1 when the file could not be written. */
 int gzp_bun_write(gzp_pfile_t *pf, const gz_xb_deadline_t *dl, size_t ndl);
 
 /* An entry as the locked watcher of this build loads it (exit_bundle.h's codes); the watcher and the check before a

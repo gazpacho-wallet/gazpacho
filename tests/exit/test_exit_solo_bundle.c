@@ -359,17 +359,17 @@ static void test_note(void)
     CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, 0), GZ_XB_NOTE_NONE);
     CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, GZ_XE_END_MAX + 1), GZ_XB_NOTE_NONE);
     CHECK_EQ(n, 3);
-    /* the newest plan's funding can never exist: the payouts of the first attempt, which is live, stay */
-    /* mutant xsb-end-wrong, xsb-end-kept, xsb-end-other-lobby, xsb-end-void-current */
-    CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, GZ_XE_END_VOID_FUNDING), GZ_XB_NOTE_DROP); CHECK_EQ(at, 1); CHECK_EQ(n, 2);
-    CHECK(s[0].local[0] == 1 && memcmp(s[0].scope, LOBBY_A, 32) == 0); CHECK(memcmp(s[1].scope, LOBBY_B, 32) == 0);
+    /* the funding of the attempt that was live is void: that one goes, and the lobby's newest plan stays */
+    /* mutant xsb-end-wrong, xsb-end-kept, xsb-end-other-lobby, xsb-end-by-newest */
+    CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_A, 0, GZ_XE_END_VOID_FUNDING), GZ_XB_NOTE_DROP); CHECK_EQ(at, 0); CHECK_EQ(n, 2);
+    CHECK(memcmp(s[0].scope, LOBBY_B, 32) == 0); CHECK(s[1].local[0] == 2 && memcmp(s[1].scope, LOBBY_A, 32) == 0);
     /* any other end is the end of the attempt the engine holds: the one that went live, not a plan made before or since */
     CHECK_EQ(NOTE(GZ_XE_REC_PLAN, LOBBY_B, 2, 0), GZ_XB_NOTE_PUT); CHECK_EQ(at, 2);
-    CHECK_EQ(NOTE(GZ_XE_REC_PLAN, LOBBY_B, 1, 0), GZ_XB_NOTE_PUT); CHECK_EQ(at, 1);
+    CHECK_EQ(NOTE(GZ_XE_REC_PLAN, LOBBY_B, 1, 0), GZ_XB_NOTE_PUT); CHECK_EQ(at, 0);
     CHECK_EQ(NOTE(GZ_XS_REC_LIVE, LOBBY_B, 2, 0), GZ_XB_NOTE_MARK); CHECK_EQ(at, 2);
     /* mutant xsb-end-by-newest, xsb-live-both, xsb-live-not-current */
     CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_B, 0, GZ_XE_END_DISTRIBUTION), GZ_XB_NOTE_DROP); CHECK_EQ(at, 2); CHECK_EQ(n, 2);
-    CHECK(s[1].local[0] == 1 && s[1].newest && !s[1].current);
+    CHECK(s[0].local[0] == 1 && s[0].newest && !s[0].current);
     CHECK_EQ(NOTE(GZ_XE_REC_ENDED, LOBBY_B, 0, GZ_XE_END_DISTRIBUTION), GZ_XB_NOTE_NONE); CHECK_EQ(n, 2);
     /* not a record of these, or one that does not read */
     CHECK_EQ(NOTE(GZ_XE_REC_STARTED, LOBBY_A, 1, 0), GZ_XB_NOTE_NONE);
@@ -771,7 +771,7 @@ static void model_note(uint64_t seed)
                 for (int q = 0; q <= k; q++) {
                     if (h[q].lobby != lo) continue;
                     if (h[q].type == GZ_XE_REC_ENDED) {
-                        if (h[q].how >= 1 && h[q].how <= 15 && (h[q].how == GZ_XE_END_VOID_FUNDING ? newest : current))
+                        if (h[q].how >= 1 && h[q].how <= 15 && current)
                             plan = held = live = newest = current = 0;
                         continue;
                     }

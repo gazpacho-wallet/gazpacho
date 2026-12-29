@@ -123,6 +123,9 @@ int gzp_lwatch_start_journal(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chai
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout);
 void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n);
 void gzp_lwatch_stop(gzp_lwatch_t *w);
+/* What the local API says of a watcher just started (api.h's lw_ fields): the one place they are taken from it. */
+struct gzp_api;
+void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api);
 
 /* ---- the unlocked node's side ---- */
 

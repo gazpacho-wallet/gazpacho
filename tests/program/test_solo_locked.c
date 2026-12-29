@@ -4,6 +4,7 @@
  * the watcher pays the member; with the release program's (no GZP_TEST_BUILD) it refuses the entry, says that nobody
  * watches, sends nothing, and the file still carries it. usage: test_solo_locked DIR (works in a new folder in it). */
 #define _POSIX_C_SOURCE 200809L
+#include "../../program/api.h"
 #include "../../program/bunset.h"
 #include "lwatch_probe.h"
 #include "gz_storage_crypto.h"
@@ -25,6 +26,8 @@ static const uint8_t LOBBY_A[32] = { 0x50, 0x10, 0x04 }, LOBBY_B[32] = { 0x51, 0
 static char DATA[400], KEYS[400];
 static gzp_pfile_t PF;
 static gzp_lwatch_t LW;
+static gzp_api_t API;
+static uint32_t LAST_PAY;              /* told(): the latest payment's deadline */
 
 static void on_act(const gz_action_t *a) { run_action(a); }
 static void on_feed(const gz_event_t *ev) { probe_event(&LW, ev); }
@@ -118,9 +121,12 @@ static void factory(int at, uint8_t tag, const uint8_t scope[32], uint32_t membe
 
 static void fresh(uint32_t tip)
 {
-    char newer[500];
-    snprintf(newer, sizeof newer, "%s/watch.gzw.newer", DATA);
-    (void)remove(newer);
+    static const char *const more[3] = { "", ".2", ".3" };
+    for (int k = 0; k < 3; k++) {
+        char newer[500];
+        snprintf(newer, sizeof newer, "%s/watch.gzw.newer%s", DATA, more[k]);
+        (void)remove(newer);
+    }
     E_MORE = 0;
     PAIR = 0;
     CX[0].built = 0;                                    /* the last world's may be of another kind */
@@ -345,8 +351,13 @@ static uint32_t told(size_t *pay)
     CHECK(c && gz_xb_deadlines_get((gz_bytes_t){ c, len }, d, GZ_XB_MAX_DEADLINES, &n) == 1);
     free(c);
     *pay = 0;
+    LAST_PAY = 0;
     for (size_t k = 0; k < n; k++) {
-        if (d[k].kind == GZ_XB_DL_PAYMENT) { ++*pay; continue; }
+        if (d[k].kind == GZ_XB_DL_PAYMENT) {
+            ++*pay;
+            if (d[k].deadline > LAST_PAY) LAST_PAY = d[k].deadline;
+            continue;
+        }
         CHECK_EQ(by, 0);
         by = d[k].deadline;
     }
@@ -433,16 +444,35 @@ static void test_crowded(int pair)
     /* mutant slk-left-stale */
     CHECK_EQ(told(&pay), E0); CHECK_EQ(pay, 1);
     d[1] = d[0]; d[1].a = 1;
-    /* a list full of payments asks for the unlock already */
+    /* a list full of earlier payments asks for the unlock already */
     /* mutant slk-left-full */
     CHECK(gzp_bun_write(&PF, d, GZ_XB_MAX_DEADLINES) == 0);
     CHECK_EQ(told(&pay), 0); CHECK_EQ(pay, GZ_XB_MAX_DEADLINES);
+    /* of later ones the latest makes room: every date before it stays */
+    d[3].deadline = E0 + 1; d[5].deadline = E0 + 9;
+    CHECK(gzp_bun_write(&PF, d, GZ_XB_MAX_DEADLINES) == 0);
+    /* mutant slk-left-full-lost, slk-left-full-first */
+    CHECK_EQ(told(&pay), E0); CHECK_EQ(pay, GZ_XB_MAX_DEADLINES - 1); CHECK_EQ(LAST_PAY, E0 + 1);
+    /* one copy holds all that only the file knew at this start: the writes since made no other */
+    /* mutant slk-copy-again */
+    CHECK_EQ(slurp_to("watch.gzw.newer.2", now, sizeof now), 0);
+    CHECK(gzp_bun_write(&PF, d, 1) == 0);
+    lock();
+    /* the status of a watcher with a payment and a factory without a place */
+    gzp_lwatch_to_api(&LW, &API);
+    CHECK_EQ(API.lw_payment_secret, 1); CHECK_EQ(API.lw_left_out, 1); CHECK_EQ(API.lw_unlock_by, E0 - 88);
+    unlock();
     CHECK(gzp_bun_write(&PF, NULL, 0) == 0);
     lock();
     /* mutant slk-step-uncounted */
     CHECK_EQ(LW.n_step_deadlines, 1); CHECK_EQ(LW.n_payment_deadlines, 0); CHECK_EQ(LW.unlock_by, E0);
     CHECK_EQ(LW.n_exits, RELEASE && !pair ? 0 : 16);
     CHECK(LW.status_reason && strcmp(LW.status_reason, RELEASE && !pair ? "bundle_refused" : "bundle_kept_as_newer") == 0);
+    gzp_lwatch_to_api(&LW, &API);
+    /* mutant slk-status-left-out */
+    CHECK_EQ(API.lw_left_out, 1); CHECK_EQ(API.lw_payment_secret, 0); CHECK_EQ(API.lw_unlock_by, E0);
+    CHECK_EQ(API.lw_runs, LW.status_runs); CHECK(API.lw_reason == LW.status_reason);
+    CHECK_EQ(API.lw_take_out, LW.status_take_out); CHECK_EQ(API.lw_watching, 0);
     if (!pair) {                                        /* the world pays a solo tree's */
         for (int k = 0; k < 7; k++) next_lw();
         CHECK_EQ(got_of(0), RELEASE ? 0 : DIST_OWN);
@@ -450,6 +480,76 @@ static void test_crowded(int pair)
     unlock();
     gzp_pfile_close(&PF);
     sound();
+}
+
+/* A second restore (review A of #446, M-1): the factory that joined after the first is now known to the file alone, and
+ * the copy made then does not hold it. When it gives way in its turn, the file is copied again, under the next name. */
+static void test_twice(int pair)
+{
+    static uint8_t first[1u << 20], was[1u << 20], now[1u << 20];
+    size_t n1, n;
+    int has;
+    sixteen_kept(pair);
+    E_MORE = 2;
+    factory(0, 1, LOBBY_A, 0);
+    live(LOBBY_A);
+    saves(0, NULL, 0);
+    CHECK_EQ(entries(&has), 16); CHECK(has);
+    n1 = slurp_to("watch.gzw.newer", first, sizeof first);
+    CHECK(n1 > 0);
+    NJ = JU = 0;                                        /* the same older copy again */
+    write_all();
+    CHECK_EQ(entries(&has), 16); CHECK(has);
+    E_MORE = 5;
+    factory(2, 2, LOBBY_B, 0);
+    UNFUNDED[2] = 1;
+    saves(0, NULL, 0);
+    CHECK_EQ(entries(&has), 16); CHECK(has);
+    n = slurp_to("watch.gzw", was, sizeof was);
+    CI = 2;
+    live(LOBBY_B);
+    saves(NJ - 1, NULL, 0);
+    CHECK_EQ(entries(&has), 16); CHECK(has);
+    CI = 0;
+    CHECK_EQ(entries(&has), 16); CHECK(!has);           /* LOBBY_A's gave way: in no journal, and not in the file */
+    /* mutant slk-copy-once, slk-copied-stays */
+    CHECK(n > 0 && slurp_to("watch.gzw.newer.2", now, sizeof now) == n && memcmp(was, now, n) == 0);
+    CHECK(slurp_to("watch.gzw.newer", now, sizeof now) == n1 && memcmp(first, now, n1) == 0);
+    /* a file that a copy holds already is not copied again */
+    CHECK(gzp_bundle_keep_newer(&PF) == 0);
+    n = slurp_to("watch.gzw.newer.3", was, sizeof was);
+    CHECK(n > 0 && gzp_bundle_keep_newer(&PF) == 0);
+    /* mutant slk-copy-same */
+    CHECK_EQ(slurp_to("watch.gzw.newer.4", now, sizeof now), 0);
+    gzp_pfile_close(&PF);
+}
+
+/* No copy can be made (the disk refuses it, or the file itself is gone): what only the file knew keeps its place, the
+ * factory left out is one the journal holds, and the person is told of it. */
+static void test_no_copy(int gone)
+{
+    static uint8_t now[1u << 20];
+    char path[500];
+    size_t pay;
+    int has;
+    sixteen_kept(0);
+    E_MORE = 2;
+    factory(0, 1, LOBBY_A, 0);
+    saves(0, NULL, 0);
+    snprintf(path, sizeof path, "%s/%s", DATA, gone ? "watch.gzw" : "watch.gzw.newer.tmp");
+    CHECK((gone ? remove(path) : mkdir(path, 0700)) == 0);
+    live(LOBBY_A);
+    saves(NJ - 1, NULL, 0);
+    /* mutant slk-copy-failed, slk-copy-no-file */
+    CHECK_EQ(entries(&has), 16); CHECK(!has);
+    CHECK_EQ(told(&pay), E0 + 2);
+    /* mutant slk-copy-said */
+    CHECK_EQ(PF.newer_kept, 0); CHECK_EQ(slurp_to("watch.gzw.newer", now, sizeof now), 0);
+    if (!gone) CHECK(rmdir(path) == 0);
+    CHECK(gzp_bun_write(&PF, NULL, 0) == 0);            /* and as soon as one can be made, the funded one is in */
+    CHECK_EQ(entries(&has), 16); CHECK(has);
+    CHECK_EQ(PF.newer_kept, 1); CHECK(slurp_to("watch.gzw.newer", now, sizeof now) > 0);
+    gzp_pfile_close(&PF);
 }
 
 /* channel_index of the channel of place `at`'s factory, noted: what gzp_bun_note says. */
@@ -495,7 +595,8 @@ static void test_retired(int pair)
 
 int main(int argc, char **argv)
 {
-    static const char *const left[] = { "data/watch.gzw", "data/watch.gzw.bad", "data/watch.gzw.newer", "data/watch.gzp", "data/watch.gzl", "data" };
+    static const char *const left[] = { "data/watch.gzw", "data/watch.gzw.bad", "data/watch.gzw.newer",
+                                        "data/watch.gzw.newer.2", "data/watch.gzw.newer.3", "data/watch.gzp", "data/watch.gzl", "data" };
     char dir[300], path[400];
     if (argc != 2 || snprintf(dir, sizeof dir, "%s/slkXXXXXX", argv[1]) >= (int)sizeof dir || !mkdtemp(dir)) return 2;
     snprintf(DATA, sizeof DATA, "%s/data", dir);
@@ -508,6 +609,10 @@ int main(int argc, char **argv)
     test_restore();
     test_crowded(0);
     test_crowded(1);
+    test_twice(0);
+    test_twice(1);
+    test_no_copy(0);
+    test_no_copy(1);
     test_retired(0);
     test_retired(1);
     for (size_t i = 0; i < sizeof left / sizeof left[0]; i++) {
