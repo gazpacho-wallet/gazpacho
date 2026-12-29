@@ -102,7 +102,7 @@
 
 /* The list one node call may fill, at most (see SIZING). */
 #define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
-#define GZ_NODE_LIST_BYTES   (6144u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1) and a member's leaving (S3-4): and the first tip after a start, which re-establishes every channel that waited for it: test builds need 5,642,402, other builds 5,206,018; ctest node_sizing prints the figure and holds 5 % of this free */
+#define GZ_NODE_LIST_BYTES   (6400u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1) and a member's leaving (S3-4): and the first tip after a start, which re-establishes every channel that waited for it, and every member exit changed to another attempt (docs/notes/d2-open.md 6.5): test builds need 6,166,690, other builds 5,730,306; ctest node_sizing prints the figure and holds 5 % of this free */
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
