@@ -275,6 +275,17 @@ target_compile_options(test_refusal_histories PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME refusal_histories COMMAND test_refusal_histories honest 0 60)
 add_test(NAME refusal_hacked_host COMMAND test_refusal_histories host 0 60)
 add_test(NAME refusal_hacked_member COMMAND test_refusal_histories member 0 60)
+# TEMPORARY, for one run on the runners: the new tests under memcheck.
+set(GZ_MC ${GZ_VALGRIND} --quiet --error-exitcode=9 --track-origins=yes --leak-check=full)
+add_test(NAME refusal_vg_channel COMMAND ${GZ_MC} $<TARGET_FILE:test_channel_refusals>)
+add_test(NAME refusal_vg_channel_off38 COMMAND ${GZ_MC} $<TARGET_FILE:test_channel_refusals_off38>)
+add_test(NAME refusal_vg_forward COMMAND ${GZ_MC} $<TARGET_FILE:test_payment_forward>)
+add_test(NAME refusal_vg_extpay COMMAND ${GZ_MC} $<TARGET_FILE:test_payment_extpay>)
+add_test(NAME refusal_vg_honest COMMAND ${GZ_MC} $<TARGET_FILE:test_refusal_histories> honest 0 4)
+add_test(NAME refusal_vg_host COMMAND ${GZ_MC} $<TARGET_FILE:test_refusal_histories> host 0 6)
+add_test(NAME refusal_vg_member COMMAND ${GZ_MC} $<TARGET_FILE:test_refusal_histories> member 0 6)
+set_tests_properties(refusal_vg_channel refusal_vg_channel_off38 refusal_vg_forward refusal_vg_extpay refusal_vg_honest
+                     refusal_vg_host refusal_vg_member PROPERTIES LABELS slow TIMEOUT 3000)
 add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
 set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
 
