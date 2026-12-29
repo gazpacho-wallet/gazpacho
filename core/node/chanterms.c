@@ -11,7 +11,6 @@ void gz_ct_constants(gz_ct_t *t)
     gz_exit_consts_t k = gz_exit_signet();
     memset(t, 0, sizeof *t);
     t->W = t->W_host = GZ_CT_DELAY;
-    t->claim_delay = GZ_CH_CLAIM_DELAY_DEFAULT;
     t->A = (uint8_t)k.A;
     t->B = (uint8_t)k.B;
     t->M = (uint8_t)k.M;
@@ -53,6 +52,12 @@ int gz_ct_finish(gz_ct_t *t)
     t->stop_bound = (uint32_t)(t->end_height - before);                                   /* RULE-NODE:CT_STOP_BOUND */
     t->factory = 1;
     return 1;
+}
+
+uint16_t gz_ct_claim_delay(const gz_terms_outer_t *o, uint16_t saved)
+{
+    if (saved == 0) return gz_claim_delay_ok(o) ? o->claim_delay : 0;                     /* RULE-NODE:CT_CLAIM_DELAY */
+    return o->claim_delay ? o->claim_delay : GZ_CLAIM_DELAY_BEFORE_TERM;                  /* RULE-NODE:CT_CLAIM_DELAY_OLD */
 }
 
 uint32_t gz_ct_stop(const gz_ct_t *t, int member)
@@ -141,7 +146,8 @@ int gz_ct_decode(const uint8_t *b, size_t len, gz_ct_t *t)
 int gz_ct_same_factory(const gz_ct_t *a, const gz_ct_t *b)
 {
     return a->factory && b->factory && a->d == b->d && a->D == b->D && a->path_seq1 == b->path_seq1 &&
-           a->end_height == b->end_height && a->rate == b->rate && a->capacity == b->capacity;
+           a->end_height == b->end_height && a->rate == b->rate && a->capacity == b->capacity &&
+           a->claim_delay == b->claim_delay;
 }
 
 /* ---- from the round the node holds ---------------------------------------- */
@@ -192,6 +198,9 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
         gz_tree_params_rule(o, (uint32_t)p->n_participants - 1u, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK ||
         !gz_sg_tree(c, o, p, c->sg_tree))
         return GZ_CT_WRONG;
+    /* CE-1's D from the signed terms, before anything that is worked out from it */
+    *why = "claim_delay";
+    if ((out->claim_delay = gz_ct_claim_delay(o, out->claim_delay)) == 0) return GZ_CT_WRONG;
     /* whose channel: this member's own place in the round, or the one the host's reservation records */
     m = s->host ? x->pos : r->me;
     *why = "member";

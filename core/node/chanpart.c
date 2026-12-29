@@ -468,6 +468,7 @@ static uint64_t chp_owed_saved(const chp_chan_t *k)
 static void standin_terms(const gz_node_t *c, gz_ct_t *t)
 {
     gz_ct_constants(t);
+    t->claim_delay = GZ_CLAIM_DELAY_BEFORE_TERM;   /* over no factory: no terms to take D from */
     t->d = t->D = GZ_NODE_EXIT_MAX_DEPTH;
     t->rate = CHP_RATE;
     t->W = t->W_host = CHP_DELAY;
@@ -549,7 +550,7 @@ static const char *ct_at_start(gz_node_t *c, chp_chan_t *k)
     for (uint32_t i = 0; i < CHP_IDX_MAX && !x; i++)
         if (P(c)->idx[i].used && memcmp(P(c)->idx[i].channel_id, k->channel_id, 32) == 0) x = &P(c)->idx[i];
     if (!x) return "reservation";
-    now = k->ct;   /* the constants are the channel's own, as saved */
+    now = k->ct;   /* the constants are the channel's own, as saved; D is read again from the terms */
     r = gz_ct_from_round(c, x, &now, &lf, &why);
     if (r == GZ_CT_WRONG) return why;                                                       /* RULE-NODE:CT_START_WRONG */
     if (r == GZ_CT_OK) {

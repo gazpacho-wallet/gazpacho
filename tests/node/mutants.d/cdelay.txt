@@ -1,0 +1,14 @@
+# HH-38, the claim delay D as a signed term, where it is asked and carried (terms.md 9; channel.md 5.1). Killed by
+# test_node_lobby: cd-join-*, cd-view-*, cd-sign-off by test_claim_delay; cdelay-* by test_chan_terms.
+cd-join-off	core/lobby/fit.c	    if (!gz_claim_delay_ok(o)) { *term = GZ_TT_FIT_CLAIM_DELAY; return GZ_FIT_NO; }   /* RULE-LOBBY:CLAIM_DELAY */\n	
+cd-join-only-now	core/lobby/fit.c	*term = GZ_TT_FIT_CLAIM_DELAY; return GZ_FIT_NO;	*term = GZ_TT_FIT_CLAIM_DELAY; return GZ_FIT_NOW;
+cd-join-as-rate	core/lobby/fit.c	*term = GZ_TT_FIT_CLAIM_DELAY; return GZ_FIT_NO;	*term = GZ_TT_FIT_JOIN_RATE; return GZ_FIT_NO;
+cd-view-yours	core/node/view.c	*yours = gz_claim_delay_bound(o); *offered = o->claim_delay; return;	*yours = gz_claim_delay_floor(o->chain); *offered = o->claim_delay; return;
+cd-view-offered	core/node/view.c	*yours = gz_claim_delay_bound(o); *offered = o->claim_delay; return;	*yours = gz_claim_delay_bound(o); return;
+cd-sign-off	core/node/signslot.c	if (!gz_claim_delay_ok(h.terms)) {	if (0) {
+cdelay-open-unjudged	core/node/chanterms.c	return gz_claim_delay_ok(o) ? o->claim_delay : 0;	return o->claim_delay;
+cdelay-open-old	core/node/chanterms.c	return gz_claim_delay_ok(o) ? o->claim_delay : 0;	return gz_claim_delay_ok(o) ? o->claim_delay : GZ_CLAIM_DELAY_BEFORE_TERM;
+cdelay-saved-judged	core/node/chanterms.c	    if (saved == 0) return gz_claim_delay_ok(o)	    if (saved == 0 || o->claim_delay) return gz_claim_delay_ok(o)
+cdelay-old-value	core/node/chanterms.c	return o->claim_delay ? o->claim_delay : GZ_CLAIM_DELAY_BEFORE_TERM;	return o->claim_delay;
+cdelay-same-factory	core/node/chanterms.c	 &&\n           a->claim_delay == b->claim_delay;	;
+cdelay-constant	core/node/chanterms.c	if ((out->claim_delay = gz_ct_claim_delay(o, out->claim_delay)) == 0) return GZ_CT_WRONG;	out->claim_delay = GZ_CH_CLAIM_DELAY_DEFAULT;
