@@ -799,6 +799,7 @@ static void test_unanswered(void)
     give(&ev);
     ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
     give(&ev);
+    for (int i = 0; i < 64; i++) if (W[i].used && W[i].is_tx) answer(i, CH.tip, HONEST);   /* only the funding's */
     wait_s(1900, 1);                                       /* the tip has stood: T_dl is past every last start */
     ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
     give(&ev);
