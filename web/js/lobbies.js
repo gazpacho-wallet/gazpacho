@@ -154,6 +154,7 @@
       var host = f.input.value.trim();
       ev.preventDefault();
       if (!host) { u.clear(msg); u.add(msg, ui.notice("warn", "Type the host's address first.")); return; }
+      queryNote = null;         /* an older answer never stands beside, or hides, this one's outcome */
       ui.run(go, msg, function () {
         u.add(msg, h("p", { role: "status" }, "Asking the host…"));
         return api.call("POST", "/discovery/query", { host: host }).then(function (q) { return settle(q, 0); }).then(function (r) {

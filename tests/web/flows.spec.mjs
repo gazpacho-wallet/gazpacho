@@ -68,6 +68,26 @@ test('the outcome of asking a host stays on screen when an older redraw ends aft
   await expect(note).toContainText('The host answered. 2 lobbies found.');
 });
 
+// A second question that fails: a redraw keeps its error, and the first
+// question's answer does not come back in its place.
+test('the error of a second question to a host is not replaced by the first one\'s answer', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/lobbies');
+  const note = page.locator('#query-note');
+  await page.getByLabel('Add a host by its address').fill(HOST_KEY + '@tomato.example:9735');
+  await page.getByRole('button', { name: 'Ask this host' }).click();
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+  await page.getByLabel('Add a host by its address').fill('not a host');
+  await page.getByRole('button', { name: 'Ask this host' }).click();
+  await expect(note.locator('[data-code="bad_host_address"]')).toBeVisible();
+  await note.evaluate((n) => n.setAttribute('data-before', ''));
+  await page.evaluate(() => window.gz.app.redraw());
+  await expect(page.locator('#query-note[data-before]')).toHaveCount(0);
+  await expect(note.locator('[data-code="bad_host_address"]')).toBeVisible();
+  await expect(note).not.toContainText('The host answered.');
+});
+
 test('find a host by its address, read the terms and the fit, join, wait, sign, funding, live', async ({ page }, info) => {
   await start(info);
   await signIn(page, fake);
