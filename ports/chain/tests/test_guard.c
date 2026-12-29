@@ -17,9 +17,11 @@
 #include "test.h"
 
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 /* ---- transactions -------------------------------------------------------- */
 
@@ -1344,6 +1346,23 @@ static void compare(uint64_t from, uint64_t n, uint64_t hours) {
  *                                         thread runs at a time
  * chain_test_guard seeds FROM N           those seeds against the bound
  * chain_test_guard compare FROM N HOURS   those seeds, main beside the guards: figures, no test */
+/* A test that hangs is a failure, and said at once, not after its runner's limit. */
+static void too_long(int sig) {
+  static const char said[] = "FAIL a test of the guards hangs\n";
+  ssize_t n = write(2, said, sizeof said - 1);
+  (void)sig;
+  (void)n;
+  _exit(1);
+}
+/* Each takes a second or less here; the stress and the scenes, which take long, have no such limit. */
+#define WATCH_S 120
+#define WATCHED(t)          \
+  do {                      \
+    (void)alarm(WATCH_S);   \
+    RUN(t);                 \
+    (void)alarm(0);         \
+  } while (0)
+
 int main(int argc, char **argv) {
   test_state state = {0, 0, 0}, *T = &state;
   gz_network_allow_regtest(true);
@@ -1359,26 +1378,27 @@ int main(int argc, char **argv) {
   bool shorter = threads || (argc == 2 && strcmp(argv[1], "short") == 0);
   every = argc == 2 && strcmp(argv[1], "all") == 0;
   if (argc != 1 && !shorter && !every) return 2;
-  RUN(test_config);
-  RUN(test_look_and_tell);
-  RUN(test_agreed);
-  RUN(test_first_sight_always_told);
-  RUN(test_not_verified);
-  RUN(test_many_spenders);
-  RUN(test_held);
-  RUN(test_wrong_network);
-  RUN(test_copy);
-  RUN(test_copy_asked_in_flight);
-  RUN(test_alternate);
-  RUN(test_full_queue);
-  RUN(test_penalty_keeps_rank);
-  RUN(test_stale);
-  RUN(test_no_room);
-  RUN(test_worker_config);
-  RUN(test_other_hangs);
-  RUN(test_reset_hangs);
-  RUN(test_room_for_all);
-  RUN(test_events_full);
+  (void)signal(SIGALRM, too_long);
+  WATCHED(test_config);
+  WATCHED(test_look_and_tell);
+  WATCHED(test_agreed);
+  WATCHED(test_first_sight_always_told);
+  WATCHED(test_not_verified);
+  WATCHED(test_many_spenders);
+  WATCHED(test_held);
+  WATCHED(test_wrong_network);
+  WATCHED(test_copy);
+  WATCHED(test_copy_asked_in_flight);
+  WATCHED(test_alternate);
+  WATCHED(test_full_queue);
+  WATCHED(test_penalty_keeps_rank);
+  WATCHED(test_stale);
+  WATCHED(test_no_room);
+  WATCHED(test_worker_config);
+  WATCHED(test_other_hangs);
+  WATCHED(test_reset_hangs);
+  WATCHED(test_room_for_all);
+  WATCHED(test_events_full);
   RUN(test_stress);
   if (shorter && T->failed != 0) return 1; /* a mutant is caught: the long part is not needed */
   if (!threads) {

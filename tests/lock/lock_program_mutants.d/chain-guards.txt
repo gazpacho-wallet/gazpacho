@@ -19,6 +19,7 @@ cg-send-fatal	program/pchain.c	            return 1;\n        }\n        backlog
 cg-dropped-id	program/pchain.c	if (rc > 0 && id) *id = 0;	;
 cg-waits-twice	program/pchain.c	if (q->kind == REQ_BROADCAST && q->len == len && memcmp(q->tx, tx, len) == 0) {	if (0 && q->kind == REQ_BROADCAST && q->len == len && memcmp(q->tx, tx, len) == 0) {
 cg-moves-up	program/pchain.c	if (in->answers && q->lane == GZP_LANE_SEND) {	if (0 && in->answers) {
+cg-moves-awaited	program/pchain.c	if (in->answers && q->awaited) continue;	;
 cg-spare-one	program/pchain.c	in->held < c->n_src ||	in->held < 1 ||
 cg-backlog-fills	program/pchain.c	c->n_lane[GZP_LANE_SEND] < c->backlog_cap - c->backlog_cap / 4) return 0;	c->n_lane[GZP_LANE_SEND] <= c->backlog_cap) return 0;
 cg-result-waited	program/pchain.c	if (c->n_guards && !id && backlog_spares(	if (c->n_guards && backlog_spares(

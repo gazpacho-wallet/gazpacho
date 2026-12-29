@@ -87,6 +87,7 @@ struct gzp_chain_req {
     uint32_t vout, depth;
     uint32_t gen; /* REQ_WATCH_*: the action's generation, the watch's tag */
     int lane;     /* GZP_LANE_*, where it waits */
+    int awaited;  /* REQ_BROADCAST: its id was asked for, a package's child waits for its result */
     uint64_t id;
     uint8_t *tx; /* REQ_BROADCAST: a copy; REQ_PACKAGE: the parent then the child */
     size_t len;
@@ -456,6 +457,7 @@ static int backlog_spares(gzp_chain_t *c, const uint8_t *tx, size_t len, const g
     for (size_t i = 0; i < c->n_backlog; i++) {
         const gzp_chain_req_t *q = &c->backlog[i];
         if (q->kind == REQ_BROADCAST && q->len == len && memcmp(q->tx, tx, len) == 0) {
+            if (in->answers && q->awaited) continue;   /* its id must have its result: the answer waits beside it */
             if (in->answers && q->lane == GZP_LANE_SEND) {   /* sent before any server showed the breach: it moves up */
                 backlog_drop(c, i, "moves-up");
                 return 0;
@@ -505,6 +507,7 @@ int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t 
     }
     memset(&r, 0, sizeof r);
     r.kind = REQ_BROADCAST;
+    r.awaited = id != NULL;
     r.lane = copies.answers && !id ? GZP_LANE_ANSWER : GZP_LANE_SEND;
     r.id = ++c->next_id;
     if (!(r.tx = malloc(len))) return -1;
