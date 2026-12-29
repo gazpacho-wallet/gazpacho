@@ -211,6 +211,9 @@ target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 # HH-32 (terms.md 9 "The join rule") on whole nodes: refused at the join, and again on the rate asked to sign.
 add_test(NAME hostile_hh32_join_rate COMMAND test_node_lobby join-rate)
 set_tests_properties(hostile_hh32_join_rate PROPERTIES LABELS "hostile")
+# HH-38 (terms.md 9 "The claim delay") on whole nodes: refused at the join, and again before anything is signed.
+add_test(NAME hostile_hh38_claim_delay COMMAND test_node_lobby claim-delay)
+set_tests_properties(hostile_hh38_claim_delay PROPERTIES LABELS "hostile")
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
@@ -644,6 +647,9 @@ gz_lobby_test(test_lobby         tests/lobby/test_lobby.c)
 # HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): a host that pre-pays less than the minimum R.
 add_test(NAME hostile_hh32_join_offer COMMAND test_lobby join-rate)
 set_tests_properties(hostile_hh32_join_offer PROPERTIES LABELS "hostile")
+# HH-38 (THREAT-MODEL-2 5.2; terms.md 9 "The claim delay"): a host whose signed D is under the floor or over the ceiling.
+add_test(NAME hostile_hh38_claim_offer COMMAND test_lobby claim-delay)
+set_tests_properties(hostile_hh38_claim_offer PROPERTIES LABELS "hostile")
 gz_lobby_test(test_lobby_sim     tests/lobby/test_lobby_sim.c)
 gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
