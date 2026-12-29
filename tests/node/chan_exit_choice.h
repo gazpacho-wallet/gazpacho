@@ -631,6 +631,103 @@ static void ea_cases(const ct_world_t *w)
     op_replay_end();
 }
 
+/* ---- a member with a funded and a Dead attempt leaves before E ------------------------------------------------------ */
+
+/* The person's leave as the program sends it (local-api.md 16.3): the preview, then the confirm that echoes its id.
+ * The status the confirm was answered with. */
+static int ea_leave_cmd(const ct_world_t *w)
+{
+    static const uint8_t zero[8];
+    uint8_t id[16] = {0};
+    h_arg_t a[3] = {{12, w->scope, 32}, {14, id, 16}, {16, zero, 8}};
+    const h_t *h = &N[SCRATCH];
+    size_t mark = h_mark(h);
+    int got = 0;
+    if (w_cmd(SCRATCH, GZ_CMD_LEAVE_ALONE_PREVIEW, a, 1) != 200) return -1;
+    for (size_t i = mark; i < h->n_log && !got; i++) {
+        const char *p = h->log[i].a.kind == GZ_ACTION_NOTIFY ? strstr(h->log[i].text, "\"preview_id\":\"") : NULL;
+        unsigned v;
+        if (!p) continue;
+        for (got = 1, p += 14; got && got <= 16; got++) {
+            if (sscanf(p + 2 * (got - 1), "%2x", &v) != 1) got = -1;
+            else id[got - 1] = (uint8_t)v;
+        }
+    }
+    return got == 17 ? w_cmd(SCRATCH, GZ_CMD_LEAVE_ALONE, a, 3) : -2;
+}
+
+/* The early leave (exit.md 6.3), the tip that goes back below E (6.4) and the choice of the attempt (d2-open.md 6.5)
+ * in one member: it completed two attempts of its lobby, the host funded the older one, and the newer, whose plan the
+ * engine took last, is Dead. Whichever comes first, the Dead or the person's leave, the exit that runs is the funded
+ * attempt's, begun for the person's reason: over a restart, when the tip reaches E, and when it goes back below E.
+ * A few blocks before E the host's own recovery may be under way; the member's node knows nothing of it, and the two
+ * engines on one chain are HH-39k's. */
+static void ea_leaves_early(const ct_world_t *w)
+{
+    gz_xe_t *x;
+    size_t mark;
+    /* the Dead first, with the factory Live: the node's own command starts the funded attempt's exit */
+    ea_begin(2);
+    ea_report(w, GZ_FUND_R_LIVE, 0);
+    ea_report(w, GZ_FUND_R_DEAD, 1);
+    ea_tip(EA_E - 6);
+    ea_answered(EA_E - 6);
+    CHECK(ea_started(w) == -1);                                        /* nothing by itself below E */
+    CHECK((x = ea_x(w)) != NULL && x->have_plan && x->plan.funding.txid[0] == EA_TAG[0]);   /* never the Dead one's plan */
+    mark = h_mark(&N[SCRATCH]);
+    CHECK(ea_leave_cmd(w) == 202);
+    CHECK(ea_started(w) == 0);                                         /* the funded attempt's, by the node's own command */
+    CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->started_tip == EA_E - 6);
+    ea_answered(EA_E - 6);
+    CHECK(gz_xe_step_state(x, 0) >= GZ_XE_ST_DUE);                     /* the path is begun, below E */
+    CHECK(ea_leave_cmd(w) == -1);                                      /* once: a second preview is refused */
+    ea_restart();
+    CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_tip(EA_E - 3);                                                  /* and back below E */
+    ea_answered(EA_E - 3);
+    CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER);
+    ea_restart();
+    ea_tip(EA_E + 1);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 0 && ea_items() == 0);
+    CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+    op_replay_end();
+    /* the leave first, on the newest attempt, with no Live on record (an exit begun for a reason of its own, as the
+     * failed gate's): that attempt is then Dead, and the exit is the funded one's from the next answered tip, still
+     * below E and still the person's */
+    ea_begin(2);
+    ea_tip(EA_E - 6);
+    ea_answered(EA_E - 6);
+    ea_leave(w, GZ_XE_WHY_USER);
+    CHECK(ea_started(w) == 1);
+    ea_report(w, GZ_FUND_R_DEAD, 1);
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E - 5);
+    ea_answered(EA_E - 5);
+    CHECK(ea_started(w) == 0);                                         /* the only one left: no question whose */
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-changed"));
+    CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->started_tip == EA_E - 5);
+    ea_restart();
+    CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    ea_tip(EA_E - 2);                                                  /* back below E: nothing changes hands */
+    ea_answered(EA_E - 2);
+    ea_restart();
+    CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER);
+    mark = h_mark(&N[SCRATCH]);
+    ea_tip(EA_E + 1);
+    ea_word(1, EA_B);                                                  /* the Dead one said buried: said, and no more */
+    ea_answered(EA_E + 1);
+    ea_tip(EA_E + 2);
+    ea_answered(EA_E + 2);
+    CHECK(ea_started(w) == 0 && ea_items() == 0);
+    CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+    op_replay_end();
+}
+
 /* ---- the model ------------------------------------------------------------------------------------------------------ */
 
 static uint32_t EA_SEED;
@@ -779,6 +876,7 @@ static void op_at_e(const ct_world_t *w)
     for (int n = 1; n <= 3 + EA_ALL; n++)
         for (int late = 0; late < 2; late++) ea_table_run(w, n, late);
     ea_cases(w);
+    ea_leaves_early(w);
 }
 
 static void ea_body(const ct_world_t *w)
