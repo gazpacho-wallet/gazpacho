@@ -834,7 +834,7 @@ if(Python3_FOUND)
   add_test(NAME ci_cancel_alarm COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_cancel_alarm.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
   # listed mutant in exactly one shard, the shard count written once (the matrix of signer-mutants-shard), the
-  # committed weights' worst shard within 70% of the job's 45 minutes, --plan, the manifests check, the tool run on
+  # committed weights' worst shard within 60% of the job's 45 minutes and measured for the list, --plan, the manifests check, the tool run on
   # the check-tags.py mutants (no build)
   add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at

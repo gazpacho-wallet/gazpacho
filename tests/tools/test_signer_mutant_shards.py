@@ -18,11 +18,15 @@
    process or the machine.
 2. The committed weights at CI's N shards: the fullest shard on the slowest
    runner seen (tools/mutate-signer.py SLOW times its weights) plus the setup
-   (SETUP minutes) stays within ALARM (70 %) of the job's timeout-minutes,
+   (SETUP minutes) stays within ALARM (60 %) of the job's timeout-minutes,
    which is still 45. When it does not, the failure names the command that
    proposes a shard count and says it is a CI gating change needing a
    CI-change review.
-3. New mutants need no edit of the weights file: default_s is "p95", the
+   The weights are not trusted when they no longer describe the list: at most
+   UNMEASURED (5 %) of the mutants may have no measured weight, and the
+   default those count as is at least DEFAULT_FLOOR seconds; the file as it
+   was on 2026-12-29 (87 of 567 unmeasured, at 14.4 s) fails both.
+3. A few new mutants need no edit of the weights file: default_s is "p95", the
    95th percentile of the measured weights; the list plus 60 mutants the
    file does not know still splits into N shards holding each mutant once,
    the new ones counted at that default. --plan prints the split, the worst
@@ -168,8 +172,25 @@ def test_committed_weights():
               "     weights from a green merge-queue run: python3 -I tools/node-mutant-weights.py --signer --run RUN_ID\n"
               "     --prune. Either is a CI gating change: say so in the pull request and ask for a CI-change review."
               % (need, need - 1))
-    check(0.5 < ms.ALARM <= 0.70 and 0 < ms.TARGET <= 0.50 and ms.SLOW >= 1.25 and ms.SETUP >= 1.9,
-          "the alarm is at most 70 %, the target at most 50 %, the slow factor and setup at least those measured")
+    stale = ms.stale_weights(NAMES, weights, default)
+    check(not stale, "the weights describe the list: %d of %d mutants unmeasured, the default %ss%s" % (
+        len(unweighed), len(NAMES), default, "".join("\n     " + x for x in stale)))
+    # what the check must refuse: unmeasured mutants past the share, a low default, and the two together as they were
+    room = int(ms.UNMEASURED * len(NAMES))
+    full = {x: 20.0 for x in NAMES}
+    few, many = ({x: 20.0 for x in NAMES[k:]} for k in (room, room + 1))
+    check(ms.stale_weights(NAMES, full, ms.DEFAULT_FLOOR) == [] and ms.stale_weights(NAMES, few, ms.DEFAULT_FLOOR) == [],
+          "stale_weights(): %d unmeasured of %d are let through" % (room, len(NAMES)))
+    got = ms.stale_weights(NAMES, many, ms.DEFAULT_FLOOR)
+    check(len(got) == 1 and "no measured weight" in got[0] and NAMES[0] in got[0],
+          "stale_weights(): %d unmeasured are refused, by name" % (room + 1))
+    got = ms.stale_weights(NAMES, few, ms.DEFAULT_FLOOR - 0.1)
+    check(len(got) == 1 and "default" in got[0], "stale_weights(): a default under %ss is refused" % ms.DEFAULT_FLOOR)
+    check(len(ms.stale_weights(NAMES, {x: 11.0 for x in NAMES[87:]}, 14.4)) == 2,
+          "stale_weights(): 87 unmeasured at 14.4 s, as on 2026-12-29, are refused twice")
+    check(0 < ms.UNMEASURED <= 0.05 and ms.DEFAULT_FLOOR >= 22.0, "at most 5 % unmeasured, the default at least 22 s")
+    check(0.5 < ms.ALARM <= 0.60 and 0 < ms.TARGET <= 0.50 and ms.SLOW >= 1.25 and ms.SETUP >= 2.3,
+          "the alarm is at most 60 %, the target at most 50 %, the slow factor and setup at least those measured")
 
 
 def test_new_mutants():
@@ -323,12 +344,15 @@ def test_weights_tool():
         w = os.path.join(tmp, "w.json")
         with open(w, "w") as f:
             json.dump({"about": "x", "default_s": 20, "tests": {"s-a": 99, "gone": 7}}, f)
-        r = subprocess.run([sys.executable, "-I", WTOOL, "--signer", "--weights", w, log],
+        slower = os.path.join(tmp, "slower.log")   # the same shard on a slower runner: s-a takes 6 s, the rest as above
+        with open(slower, "w") as f:
+            f.write(LOG.replace("07:43:40.0", "07:43:38.5"))
+        r = subprocess.run([sys.executable, "-I", WTOOL, "--signer", "--weights", w, slower, log, log],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with open(w) as f:
             got = json.load(f)["tests"]
-        want = {"gone": 7, "s-a": 4.5, "s-b": 10.0, "s-c": 10.0, "s-d": 3.0}
-        check(r.returncode == 0 and got == want, "--signer: weights from the log's time stamps: %s" % got)
+        want = {"gone": 7, "s-a": 6.0, "s-b": 10.0, "s-c": 10.0, "s-d": 3.0}
+        check(r.returncode == 0 and got == want, "--signer: the slowest time in the logs, from their time stamps: %s" % got)
 
 
 if __name__ == "__main__":
