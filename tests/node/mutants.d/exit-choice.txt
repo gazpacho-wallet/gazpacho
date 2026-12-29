@@ -4,7 +4,7 @@ ea-one-left	core/node/exitslot.c	    a = xs_att_pick(c, x->scope, &sure);\n    i
 ea-dead-plan	core/node/exitslot.c	    if (!xs_plan_current(c, (int)i) && (st = xs_plan_scope(c, x->scope, out)) != GZ_OK) return st;\n    *wait = !xs_plan_current(c, (int)i); 	    *wait = 0; 
 ea-all-dead	core/node/exitslot.c	    } else if (!sure || (!a && !live)) {	    } else if (!sure) {
 ea-newest	core/node/exitslot.c	    *sure = n < 2;\n	    *sure = 1;\n
-ea-conflict	core/node/exitslot.c	    if (n > 1 && buried == 1) return b;	    if (n > 1 && buried) return b;
+ea-conflict	core/node/exitslot.c	    if (n > 1 && proved == 1) return b; 	    if (n > 1 && proved) return b; 
 ea-live-late	core/node/exitslot.c	    if (lv >= 0 && c->xs_live[lv].has_funding) return xs_att_find(c, scope, &c->xs_live[lv].funding); 	    (void)lv; 
 ea-not-buried	core/node/exitslot.c	        if (!a->watched || a->conf < a->depth) continue; 	        if (!a->watched || !a->conf) continue; 
 ea-no-deeper	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_WATCH_FAILED && t->is_tx) a->conf = UINT32_MAX;\n	
@@ -21,3 +21,12 @@ ea-load-same	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) 
 ea-budget	core/node/watches.c	               gz_xs_attempt_watches(c) + 	               0u + 
 ea-aside-watches	core/exit/exit_engine.c	    if (out && (*st = unwatch_all(x, out)) != GZ_OK) return 0;\n	    (void)out;\n
 ea-aside-no-tip	core/exit/exit_engine.c	    x->tip = tip;\n    x->tip_known = tip_known;	    x->tip = tip;
+# A failed watch ("too deep") is a word nothing proved (rev451a M-1): ea-deep-as-proved is the fault found there.
+ea-deep-as-proved	core/node/exitslot.c	        if (a->conf == UINT32_MAX) deep++, d = a;\n        else proved++, b = a;	        if (0) deep++, d = a;\n        else proved++, b = a;
+ea-proved-first	core/node/exitslot.c	    if (n > 1 && proved == 1) return b; 	    if (n > 1 && proved == 1 && !deep) return b; 
+ea-deep-beside-proved	core/node/exitslot.c	    if (n > 1 && !proved && deep == 1) return d;	    if (n > 1 && deep == 1) return d;
+ea-deep-conflict	core/node/exitslot.c	    if (n > 1 && !proved && deep == 1) return d;	    if (n > 1 && !proved && deep) return d;
+ea-deep-latched	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_WATCH_SYNCED && t->is_tx && a->again == 2 && a->conf == UINT32_MAX) a->conf = 0; 	        else if (0) a->conf = 0; 
+ea-deep-not-asked	core/node/exitslot.c	        again = want && a->watched && a->again == 1; 	        again = 0; 
+ea-deep-asked-always	core/node/exitslot.c	        again = want && a->watched && a->again == 1; 	        again = want && a->watched && a->again; 
+ea-deep-kept-asking	core/node/exitslot.c	        a->again = a->conf == UINT32_MAX;\n	        a->again = 1;\n

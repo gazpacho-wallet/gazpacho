@@ -342,7 +342,8 @@ What is known of an attempt:
 |---|---|---|
 | Live | The lobby's Live record names its funding | Yes, saved |
 | Dead | Its channel's index is retired: a spend of its input by another transaction is buried | Yes, saved |
-| Buried | Asked by the exit slot itself: its funding has B confirmations now, or is deeper than the chain view follows | No, asked again |
+| Buried, proved | Asked by the exit slot itself: its funding has B confirmations now, in a block on the checked headers | No, asked again |
+| Buried, unproved | The chain view says the funding is deeper than it follows (a failed watch). It says so from the height its sources claim, before any proof is asked | No, asked again |
 | Open | None of these. Unfinished, complete, abandoned, or "funded, not live": each can still be the one funded, or already is | |
 
 The rule. "Not Dead" counts the attempts held that are not Dead; the first line that fits decides:
@@ -353,14 +354,16 @@ The rule. "Not Dead" counts the attempts held that are not Dead; the first line 
 | None | 0, some held | - | None: nothing can be funded any more | Yes |
 | None | 1 | any | That one's, at once, as with a single attempt | Yes |
 | None | 2 to 4 | 0 | None yet. The funding of each is watched | No |
-| None | 2 to 4 | 1 | That one's | Yes |
-| None | 2 to 4 | 2 or more | None: the chain view contradicts itself. Said once, watched on | No |
+| None | 2 to 4 | 1 proved, any number unproved | The proved one's | Yes |
+| None | 2 to 4 | 0 proved, 1 unproved | That one's, until a burial is proved | Yes |
+| None | 2 to 4 | 2 or more proved; or 0 proved and 2 or more unproved | None: the chain view contradicts itself. Said once, watched on | No |
 | - | none ever held | - | As before this section: the plan held (design 1 has no payouts and starts nothing at E) | |
 
 - **EA-1. Its own plan, or none.** The engine takes the tip only with the plan and payouts of the certain attempt. If it holds another's (the newest's, or one that has since become Dead), they are changed first; if that plan was never saved and cannot be made, no exit starts.
 - **EA-2. A wrong start is not final.** If an exit has started and another attempt is certain, by Live, by burial or as the only one not Dead, the engine sets the started one aside and starts the certain one's. It drops the watches of the first; what it had sent spends an output that is not in the chain, so it cannot confirm. In the journal this is an `exit_plan` of another funding after `exit_started`, which only an attempt whose payouts are on record can have (`journal.md` 9.1). Nothing certain, or the same attempt: the exit goes on as it is.
 - **EA-3. Watches.** From the first E until one attempt alone is left, Live is known or the exit has ended, also while an exit runs, so that EA-2 can see a mistake. One transaction an attempt, counted beside the exits' own watch budget.
-- **EA-4. Buried is not a latch.** A funding reorganised out no longer counts.
+- **EA-4. Buried is not a latch.** A funding reorganised out no longer counts. The chain view asks no more about a failed watch, so the exit slot sets that watch again at each answered tip: the answer is a proved burial, the same failure, or nothing, which withdraws the word.
+- **EA-5. Proved before unproved.** A failed watch counts as buried only while no other attempt of the lobby has a proved burial. No factory lives as long as the view follows (52,560 blocks), so an honest view never says it.
 
 What a source can do:
 
@@ -369,7 +372,8 @@ What a source can do:
 | Is late, does not answer, or puts the answer off | No start while two or more are not Dead; the exit starts at the first answered tip after it knows. The locked wallet's bundle has every attempt and does not wait |
 | Hides the funding | The same; no other attempt's exit starts |
 | Says another attempt is buried, then the truth | That one's exit starts and can take nothing; at the truth EA-2 changes to the right one |
-| Says two are buried | None starts, `exit-attempts-conflict`, until one is withdrawn |
+| Says an attempt is too deep to follow (a failed watch), then the truth, or never the truth | Alone, that one's exit starts and can take nothing. Once the funded one's burial is proved, that one is certain and EA-2 changes to it, whether or not the false word is withdrawn (`exit-attempt-unproved`) |
+| Says two are buried, both proved or both unproved | None starts, `exit-attempts-conflict`, until one is withdrawn |
 | Reorganises a funding out below B, and another attempt is mined | Nothing had started; the one that is buried in the end does |
 | The same, deeper than B | EA-2 |
 | Gives a false burial of the input's spend, so that the funded attempt is Dead here | Not cured: Dead is final (C4(d), H11). The bundle drops it too (AT-4) |

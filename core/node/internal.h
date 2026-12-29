@@ -1408,7 +1408,9 @@ typedef struct {
     int used, have_plan;
     uint32_t seq;                   /* the order they were acked in */
     int watched;                    /* its funding watched, to depth `depth` (docs/notes/d2-open.md 6.5) */
-    uint32_t depth, conf;           /* its confirmations as told, UINT32_MAX deeper than the view follows */
+    uint32_t depth, conf;           /* its confirmations as told, UINT32_MAX deeper than the view follows: a failed
+                                       watch, which nothing proved */
+    int again;                      /* 1 its watch failed and is to be set again, 2 set again and not answered yet */
     gz_xe_held_t held;              /* its scope and funding name the attempt */
     gz_xe_plan_t plan;
 } xs_att_t;

@@ -274,12 +274,13 @@ static xs_att_t *xs_att_find(const gz_node_t *c, const uint8_t scope[32], const 
 }
 
 /* The attempt whose exit is the lobby's (docs/notes/d2-open.md 6.5, its table), *sure 1 when that is certain: the one
- * Live, the one buried, or the only one not Dead. Not sure: the newest. NULL: none held that is not Dead, or, sure, the
- * Live one's payouts are not held. */
+ * Live, the one buried, or the only one not Dead. A burial the chain view proved counts before one it only said is
+ * deeper than it follows (a failed watch, conf UINT32_MAX): that word counts while no burial is proved. Not sure: the
+ * newest. NULL: none held that is not Dead, or, sure, the Live one's payouts are not held. */
 static xs_att_t *xs_att_pick(const gz_node_t *c, const uint8_t scope[32], int *sure)
 {
-    xs_att_t *b = NULL;
-    size_t n = 0, buried = 0;
+    xs_att_t *b = NULL, *d = NULL;
+    size_t n = 0, proved = 0, deep = 0;
     int lv = xs_live_find(c, scope);
     *sure = 1;
     if (lv >= 0 && c->xs_live[lv].has_funding) return xs_att_find(c, scope, &c->xs_live[lv].funding);   /* RULE-NODE:EA_LIVE_FIRST */
@@ -288,10 +289,11 @@ static xs_att_t *xs_att_pick(const gz_node_t *c, const uint8_t scope[32], int *s
         if (!a->used || memcmp(a->held.scope, scope, 32) != 0 || xs_att_over(c, a)) continue;
         n++;
         if (!a->watched || a->conf < a->depth) continue;                                /* RULE-NODE:EA_BURIED */
-        buried++;
-        b = a;
+        if (a->conf == UINT32_MAX) deep++, d = a;
+        else proved++, b = a;
     }
-    if (n > 1 && buried == 1) return b;
+    if (n > 1 && proved == 1) return b;                                                 /* RULE-NODE:EA_PROVED_FIRST */
+    if (n > 1 && !proved && deep == 1) return d;
     *sure = n < 2;
     return xs_att_find(c, scope, NULL);
 }
@@ -1753,17 +1755,19 @@ size_t gz_xs_attempt_watches(const gz_node_t *c)
     return n;
 }
 
-/* EA-3: the funding of each attempt of the scope not Dead watched (`on`), and no other. */
+/* EA-3: the funding of each attempt of the scope not Dead watched (`on`), and no other. A watch that failed is set
+ * again, so that the chain view asks once more and a proved word, or none, can replace the unproved one. */
 static gz_status_t xs_att_watch(gz_node_t *c, const uint8_t scope[32], int on, uint32_t depth, gz_action_list_t *out)
 {
     for (size_t k = 0; k < c->xs_att_cap; k++) {
         xs_att_t *a = xs_att(c, k);
         gz_action_t w;
         gz_status_t st;
-        int want;
+        int want, again;
         if (!a->used || memcmp(a->held.scope, scope, 32) != 0) continue;
         want = on && !xs_att_over(c, a);
-        if (want == a->watched) continue;
+        again = want && a->watched && a->again == 1;                                    /* RULE-NODE:EA_ASKED_AGAIN */
+        if (want == a->watched && !again) continue;
         memset(&w, 0, sizeof w);
         w.kind = want ? GZ_ACTION_WATCH_TX : GZ_ACTION_UNWATCH;
         if (want) {
@@ -1774,31 +1778,42 @@ static gz_status_t xs_att_watch(gz_node_t *c, const uint8_t scope[32], int on, u
             w.u.unwatch.what = a->held.funding;
             w.u.unwatch.what.vout = 0;
         }
-        a->conf = 0;
+        if (!again) a->conf = 0;                                    /* asked again: the failed word stands until its answer */
+        a->again = again ? 2 : 0;
         a->watched = want;
         if ((st = gz_action_list_add(out, &w)) != GZ_OK) return st;
     }
     return GZ_OK;
 }
 
-/* The chain view's word on an attempt's funding (only a depth fails a watch, action.h); EA-4: as it is now. */
+/* The chain view's word on an attempt's funding; EA-4: as it is now. A confirmation is proved (a block on the checked
+ * headers, the transaction in it). A failed watch is not: only a depth fails a watch (action.h), and the view says
+ * "deeper than I follow" from the height its sources claim. It is not asked again until set again (xs_att_watch, at
+ * the next answered tip); the first answer after that with no confirmation withdraws it. */
 static gz_status_t xs_att_told(gz_node_t *c, const gz_chain_event_t *t, gz_action_list_t *out)
 {
     for (size_t k = 0; k < c->xs_att_cap; k++) {
         xs_att_t *a = xs_att(c, k);
         uint32_t was = a->conf;
-        size_t buried = 0;
+        size_t proved = 0, deep = 0;
         if (!a->used || !a->watched || memcmp(a->held.funding.txid, t->txid, 32) != 0) continue;
-        if (t->kind == GZ_CHAIN_TX_CONFIRMED) a->conf = t->confirmations;
+        if (t->kind == GZ_CHAIN_TX_CONFIRMED) a->conf = t->confirmations == UINT32_MAX ? UINT32_MAX - 1u : t->confirmations;
         else if (t->kind == GZ_CHAIN_TX_UNCONFIRMED) a->conf = 0;                       /* RULE-NODE:EA_NOT_LATCHED */
         else if (t->kind == GZ_CHAIN_WATCH_FAILED && t->is_tx) a->conf = UINT32_MAX;
+        else if (t->kind == GZ_CHAIN_WATCH_SYNCED && t->is_tx && a->again == 2 && a->conf == UINT32_MAX) a->conf = 0;   /* RULE-NODE:EA_DEEP_WITHDRAWN */
+        else return GZ_OK;
+        a->again = a->conf == UINT32_MAX;
         if (was >= a->depth || a->conf < a->depth) return GZ_OK;
         for (size_t j = 0; j < c->xs_att_cap; j++) {
             const xs_att_t *b = xs_att(c, j);
-            buried += b->used && b->watched && b->conf >= b->depth && memcmp(b->held.scope, a->held.scope, 32) == 0;
+            if (!b->used || !b->watched || b->conf < b->depth || memcmp(b->held.scope, a->held.scope, 32) != 0) continue;
+            if (b->conf == UINT32_MAX) deep++;
+            else proved++;
         }
-        return buried > 1 ? xs_line(c, out, "exit-attempts-conflict", a->held.scope, " buried=", buried)
-                          : xs_line(c, out, "exit-attempt-funded", a->held.scope, " plan=", (uint64_t)a->have_plan);
+        if (a->conf == UINT32_MAX && proved)
+            return xs_line(c, out, "exit-attempt-unproved", a->held.scope, " proved=", proved);
+        return (proved ? proved : deep) > 1 ? xs_line(c, out, "exit-attempts-conflict", a->held.scope, " buried=", proved ? proved : deep)
+                                            : xs_line(c, out, "exit-attempt-funded", a->held.scope, " plan=", (uint64_t)a->have_plan);
     }
     return GZ_OK;
 }

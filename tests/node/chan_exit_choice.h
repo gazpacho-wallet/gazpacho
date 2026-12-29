@@ -49,6 +49,18 @@ static void ea_word(int a, uint32_t conf)
     ea_event(&c);
 }
 
+/* The first answer of attempt a's watch since it was set, or set again: what it found was told just before. */
+static void ea_synced(int a)
+{
+    gz_chain_event_t c;
+    memset(&c, 0, sizeof c);
+    c.kind = GZ_CHAIN_WATCH_SYNCED;
+    c.is_tx = 1;
+    memset(c.txid, EA_TAG[a], 32);
+    c.height = 900;
+    ea_event(&c);
+}
+
 /* The funding engine's word: `kind` Dead or not live, or Live, which keeps its record and the plan. */
 static void ea_report(const ct_world_t *w, uint8_t kind, int a)
 {
@@ -117,32 +129,35 @@ static int ea_started(const ct_world_t *w)
 
 /* ---- the table ---------------------------------------------------------------------------------------------------- */
 
-enum { EA_OPEN = 0, EA_DEAD, EA_BURIED };
+/* EA_BURIED: a burial the chain view proved. EA_DEEP: a failed watch, "deeper than I follow", which nothing proved. */
+enum { EA_OPEN = 0, EA_DEAD, EA_BURIED, EA_DEEP };
 
 /* The table of 6.5, written again: the attempt, or -1 none. */
 static int ea_table(int n, const int *st, int live)
 {
-    int alive = 0, buried = 0, last = -1, b = -1;
+    int alive = 0, buried = 0, deep = 0, last = -1, b = -1, d = -1;
     if (live >= 0) return live;
     for (int a = 0; a < n; a++) {
         if (st[a] == EA_DEAD) continue;
         alive++;
         last = a;
         if (st[a] == EA_BURIED) buried++, b = a;
+        if (st[a] == EA_DEEP) deep++, d = a;
     }
-    return alive == 1 ? last : buried == 1 ? b : -1;
+    return alive == 1 ? last : buried == 1 ? b : !buried && deep == 1 ? d : -1;
 }
 
-/* Every combination for n attempts. `late`: Dead and Live are told only at E, between a tip and its answers. */
+/* Every combination for n attempts. `late`: Dead and Live are told only at E, between a tip and its answers. Up to
+ * three attempts each is also told "too deep" (EA_DEEP); with four, each burial is a proved one. */
 static void ea_table_run(const ct_world_t *w, int n, int late)
 {
-    int combos = 1;
-    for (int a = 0; a < n; a++) combos *= 3;
+    int combos = 1, base = n < 4 ? 4 : 3;
+    for (int a = 0; a < n; a++) combos *= base;
     for (int live = -1; live < n; live++)
         for (int m = 0; m < combos; m++) {
             int st[4], v = m, want, got, alive;
             uint32_t h = EA_E;
-            for (int a = 0; a < n; a++) st[a] = v % 3, v /= 3;
+            for (int a = 0; a < n; a++) st[a] = v % base, v /= base;
             if (n > 2 && !EA_ALL && (m + live + 1) % 2 != late) continue;
             if (live >= 0 && st[live] != EA_OPEN) continue;            /* Live is one of its own */
             if (n == 1 && late && (live >= 0 || st[0] == EA_DEAD)) continue;   /* its exit has started by then, rightly */
@@ -164,12 +179,14 @@ static void ea_table_run(const ct_world_t *w, int n, int late)
                     if (late && n > 1) CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == (size_t)n && ea_started(w) == -1);
                 }
             }
-            for (int a = 0; a < n; a++) if (st[a] == EA_BURIED) ea_word(a, a & 1 ? UINT32_MAX : EA_B);
+            for (int a = 0; a < n; a++) if (st[a] >= EA_BURIED) ea_word(a, st[a] == EA_DEEP ? UINT32_MAX : EA_B);
             if (late) ea_answered(h);
             ea_tip(++h);
             ea_answered(h);
             got = ea_started(w);
-            /* kills ea-dead-plan, ea-one-left, ea-all-dead, ea-newest, ea-conflict, ea-live-late, ea-no-deeper */
+            /* kills ea-dead-plan, ea-one-left, ea-all-dead, ea-newest, ea-conflict, ea-live-late, ea-no-deeper; and a
+             * proved burial beside unproved ones is certain, an unproved one only alone: kills ea-proved-first,
+             * ea-deep-as-proved, ea-deep-beside-proved, ea-deep-conflict */
             CHECK(got == want);
             if (got != want) printf("    n %d live %d states %d%d%d%d late %d: %d, not %d\n", n, live, st[0], n > 1 ? st[1] : 9,
                                     n > 2 ? st[2] : 9, n > 3 ? st[3] : 9, late, got, want);
@@ -182,8 +199,8 @@ static void ea_table_run(const ct_world_t *w, int n, int late)
             for (int i = 0; i < 2; i++) {
                 ea_tip(++h);
                 ea_answered(h);
-                for (int a = 0; a < n; a++) if (st[a] == EA_BURIED && want != a) ea_word(a, EA_B);
-                if (want >= 0 && st[want] == EA_BURIED) ea_word(want, EA_B);
+                for (int a = 0; a < n; a++) if (st[a] >= EA_BURIED && want != a) ea_word(a, st[a] == EA_DEEP ? UINT32_MAX : EA_B);
+                if (want >= 0 && st[want] >= EA_BURIED) ea_word(want, st[want] == EA_DEEP ? UINT32_MAX : EA_B);
             }
             CHECK(ea_started(w) == want);                              /* kills ea-dead-plan */
             CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
@@ -197,6 +214,15 @@ static size_t ea_exit_watches(void)
     size_t n = 0;
     for (int i = 0; i < MAX_WATCHES; i++)
         n += N[SCRATCH].n->watches[i].used && (N[SCRATCH].n->watches[i].mask & (1u << ENG_EXIT));
+    return n;
+}
+
+/* The watches of attempt a's funding the node set since `from`. */
+static size_t ea_watch_set(size_t from, int a)
+{
+    size_t n = 0;
+    for (size_t i = from; i < N[SCRATCH].n_log; i++)
+        n += N[SCRATCH].log[i].a.kind == GZ_ACTION_WATCH_TX && N[SCRATCH].log[i].a.u.watch_tx.txid[0] == EA_TAG[a];
     return n;
 }
 
@@ -246,6 +272,51 @@ static void ea_cases(const ct_world_t *w)
     ea_restart();
     CHECK(ea_started(w) == 0);                                         /* kills ea-load-changed */
     CHECK((x = ea_x(w)) != NULL && !x->ended);
+    op_replay_end();
+    /* a failed watch ("too deep", rev451a M-1) is a word nothing proved: it counts alone, gives way to a proved burial,
+     * and is asked again, so that a later word replaces it */
+    ea_begin(3);
+    ea_tip(EA_E);
+    ea_answered(EA_E);
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(1, UINT32_MAX);
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-funded"));
+    ea_tip(EA_E + 1);
+    mark = h_mark(&N[SCRATCH]);
+    ea_answered(EA_E + 1);
+    CHECK(ea_started(w) == 1);                                         /* alone: its exit, as the table says */
+    CHECK(ea_watch_set(mark, 1) == 1 && ea_watch_set(mark, 0) == 0);   /* asked again, it alone; kills ea-deep-not-asked */
+    ea_tip(EA_E + 2);
+    mark = h_mark(&N[SCRATCH]);
+    ea_answered(EA_E + 2);
+    CHECK(ea_watch_set(mark, 1) == 0);                                 /* once a failure; kills ea-deep-asked-always */
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(0, EA_B);                                                  /* the funded one, proved, while the false word stands */
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-funded") && !h_said(&N[SCRATCH], mark, "exit-attempts-conflict"));
+    ea_answered(EA_E + 2);
+    CHECK(ea_started(w) == 0);                                         /* kills ea-deep-as-proved, ea-proved-first */
+    ea_word(0, 0);                                                     /* reorganised out */
+    ea_tip(EA_E + 3);
+    ea_answered(EA_E + 3);
+    CHECK(ea_started(w) == 1);                                         /* the unproved word alone again: its exit */
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(2, UINT32_MAX);
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempts-conflict") && h_said(&N[SCRATCH], mark, " buried=2"));   /* two unproved: neither is certain */
+    ea_synced(1);                                                      /* its watch, set again, found nothing: withdrawn */
+    ea_tip(EA_E + 4);
+    ea_answered(EA_E + 4);
+    CHECK(ea_started(w) == 2);                                         /* kills ea-deep-latched */
+    ea_word(2, EA_B);                                                  /* a proved word replaces the failed one */
+    ea_synced(2);
+    mark = h_mark(&N[SCRATCH]);
+    ea_word(0, UINT32_MAX);
+    CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-unproved"));         /* and is the certain one beside an unproved */
+    ea_tip(EA_E + 5);
+    ea_answered(EA_E + 5);
+    CHECK(ea_started(w) == 2);
+    CHECK(ea_watch_set(mark, 0) == 1 && ea_watch_set(mark, 2) == 0);   /* only the failed one; kills ea-deep-kept-asking */
+    ea_restart();
+    CHECK(ea_started(w) == 2);
     op_replay_end();
     /* the one funded has no plan of its own: none starts, and never another's */
     ea_begin(3);
@@ -317,15 +388,19 @@ static uint32_t ea_rnd(uint32_t n)
     return EA_SEED % n;
 }
 
-typedef struct { int right, none, sole, wrong, changed, restarts, lies, not_live, live; } ea_count_t;
+typedef struct { int right, none, sole, wrong, changed, restarts, lies, deep, kept, asked, not_live, live; } ea_count_t;
 
 /* One lobby. The chain: attempt `f` funded, or none; before it perhaps another one mined and reorganised out, below B.
- * The view answers when it likes, may put an attempt's word off, and may claim a false burial for some tips. The
- * funding engine says Dead of the others in any order once f is buried, and Live of f, "not live", or nothing. */
+ * The view answers when it likes, may put an attempt's word off, and may claim a false burial for some tips: a proved
+ * one, which it withdraws, or a failed watch ("too deep", rev451a M-1), which it withdraws or keeps to the end. A
+ * failed watch says no more until the node sets it again, as the chain view's does (action.h); a true burial is
+ * always proved: nothing honest is deeper than the view follows. The funding engine says Dead of the others in any
+ * order once f is buried, and Live of f, "not live", or nothing. */
 static void ea_run(const ct_world_t *w, ea_count_t *t)
 {
     int n = 1 + (int)ea_rnd(4), f = (int)ea_rnd(5) ? (int)ea_rnd((uint32_t)n) : -1, g = -1, lie = -1, elsewhere;
-    int dead_at[4], told_dead[4] = {0}, told[4], live_at = -1, how, lied = 0, sole = -1, was = -1;
+    int dead_at[4], told_dead[4] = {0}, told[4], failed[4] = {0}, live_at = -1, how, lied = 0, sole = -1, was = -1;
+    int lie_deep = 0, lie_kept = 0;
     uint32_t start = EA_E - 12 + ea_rnd(24), mined = start - 8 + ea_rnd(24), gone = 0, lie_from = 0, lie_to = 0, stop, late, h;
     for (int a = 0; a < 4; a++) told[a] = 0;
     elsewhere = f < 0 && ea_rnd(2);
@@ -338,6 +413,8 @@ static void ea_run(const ct_world_t *w, ea_count_t *t)
         if (lie == f) lie = -1;
         lie_from = EA_E - 2 + ea_rnd(16);
         lie_to = lie_from + 1 + ea_rnd(10);
+        lie_deep = lie >= 0 && ea_rnd(2);
+        lie_kept = lie_deep && !ea_rnd(2);
     }
     late = ea_rnd(4);
     for (int a = 0; a < 4; a++) dead_at[a] = ea_rnd(3) ? (int)((gone ? gone : mined) + EA_B + ea_rnd(16)) : -1;
@@ -353,6 +430,7 @@ static void ea_run(const ct_world_t *w, ea_count_t *t)
         if (restart && ea_rnd(2)) {                                    /* between a tip and its answers */
             ea_restart();
             memset(told, 0, sizeof told);
+            memset(failed, 0, sizeof failed);
             t->restarts++;
             restart = 0;
             ea_tip(h);
@@ -374,11 +452,22 @@ static void ea_run(const ct_world_t *w, ea_count_t *t)
         for (int a = 0; a < n && answers; a++) {
             const xs_att_t *q = op_att(SCRATCH, EA_TAG[a]);
             uint32_t conf = a == now && h >= at ? h - at + 1 : 0;
-            if (a == lie && h >= lie_from && h < lie_to && !honest) conf = EA_B + (h - lie_from), lied = 1;
-            if (!q || !q->watched) { told[a] = 0; continue; }
+            int again;
+            if (a == lie && h >= lie_from && (lie_kept || (h < lie_to && !honest)))
+                conf = lie_deep ? UINT32_MAX : EA_B + (h - lie_from), lied = 1;
+            if (!q || !q->watched) { told[a] = failed[a] = 0; continue; }
+            if (failed[a] && q->again != 2) continue;                  /* failed: not asked again until it is set again */
             if (!honest && !ea_rnd(6)) continue;                       /* this one put off */
-            if (conf > EA_B + 4 && ea_rnd(2)) conf = UINT32_MAX;
+            again = failed[a];
+            t->asked += again;
+            if (again) failed[a] = told[a] = 0;
+            if (conf == UINT32_MAX) {
+                ea_word(a, conf);
+                failed[a] = 1;
+                continue;
+            }
             if (conf || told[a]) ea_word(a, conf);
+            if (again) ea_synced(a);                                   /* set again: its first answer, the truth or nothing */
             told[a] = conf != 0;
         }
         for (int a = 0; a < n; a++) if (!told_dead[a]) alive++, sole = a;
@@ -396,14 +485,18 @@ static void ea_run(const ct_world_t *w, ea_count_t *t)
         if (restart) {
             ea_restart();
             memset(told, 0, sizeof told);
+            memset(failed, 0, sizeof failed);
             t->restarts++;
             CHECK(ea_started(w) == was);                               /* kills ea-load-changed */
         }
     }
-    if (f >= 0) CHECK(was == f);                                       /* always, in the end; kills ea-started-stays */
+    /* always, in the end, also beside a failed watch that is kept; kills ea-started-stays, ea-deep-as-proved */
+    if (f >= 0) CHECK(was == f);
     if (f >= 0 && was != f) printf("    model: n %d funded %d, exit %d (lie %d)\n", n, f, was, lie);
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
     t->lies += lied;
+    t->deep += lied && lie_deep;
+    t->kept += lied && lie_kept && f >= 0;
     if (f >= 0) t->right += was == f;
     else if (was < 0) t->none++;
     else t->sole++;
@@ -417,10 +510,13 @@ static void op_e_model(const ct_world_t *w)
     EA_SEED = 0x20261229u;
     for (int i = 0; i < EA_RUNS; i++) ea_run(w, &t);
     printf("  whose exit: %d runs, %d the funded one's, %d none funded and none started, %d the only one left; "
-           "%d wrong starts, %d changes, %d false burials, %d Live, %d not live, %d restarts\n",
-           EA_RUNS, t.right, t.none, t.sole, t.wrong, t.changed, t.lies, t.live, t.not_live, t.restarts);
+           "%d wrong starts, %d changes, %d false burials (%d of them a failed watch, %d kept beside a funded one, "
+           "%d asked again), %d Live, %d not live, %d restarts\n",
+           EA_RUNS, t.right, t.none, t.sole, t.wrong, t.changed, t.lies, t.deep, t.kept, t.asked, t.live, t.not_live,
+           t.restarts);
     /* the runs reached what they are for */
     if (EA_ALL) CHECK(t.none && t.sole && t.wrong && t.changed >= t.wrong && t.lies && t.live && t.not_live && t.restarts);
+    if (EA_ALL) CHECK(t.deep && t.deep < t.lies && t.kept && t.asked);
 }
 
 static void op_at_e(const ct_world_t *w)
