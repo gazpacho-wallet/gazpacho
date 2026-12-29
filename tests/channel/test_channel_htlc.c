@@ -253,6 +253,36 @@ static uint32_t bip68_blocks(uint32_t seq)
     return seq & 0xFFFFu;
 }
 
+/* V-CH-5 at other claim delays (terms.md 9): the C builder's HTLC-timeout is the reference's, byte for byte, at every
+ * D its vectors hold, and the member's signature for one D is none for another. */
+static void v_ch_5_delay(void)
+{
+    static vec_words_t o;
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st;
+    uint32_t n, seen = 0;
+    CHECK(build("h2", "host", &st, &c, h, &n) && n == 2);
+    for (size_t i = 0; i < vec_n; i++) {
+        uint8_t sh[32], ys[64];
+        uint32_t j;
+        if (!vec_is(i, &o, 7, "htlcdelay", "h2")) continue;
+        st.claim_delay = (uint16_t)strtoul(o.w[2], NULL, 10);
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == 2);
+        for (j = 0; j < n && h[j].is_success; j++) {}
+        CHECK(j < n);
+        if (j >= n) continue;
+        CHECK(h[j].tx.in[0].sequence == st.claim_delay && vec_tx_is(&h[j].tx, 0, o.w[3]) && vec_txid_is(h[j].txid, o.w[4]));
+        CHECK(vec_unhex(o.w[5], sh, 32) == 32 && memcmp(sh, h[j].sighash, 32) == 0 && vec_unhex(o.w[6], ys, 64) == 64);
+        CHECK(gz_ch_htlc_sig_check(ctx, &h[j], c.remote_htlc, ys, 64) == GZ_CH_OK);
+        st.claim_delay++;
+        CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK);
+        CHECK(gz_ch_htlc_sig_check(ctx, &h[j], c.remote_htlc, ys, 64) == GZ_CH_E_SIG);
+        seen++;
+    }
+    CHECK(seen == 3);
+}
+
 /* ---- CE-1 (CLAIM-SAFETY 1.4, 9.7): the host goes first ---- */
 static void ce1_claim_delay(void)
 {
@@ -426,6 +456,7 @@ int main(int argc, char **argv)
     vec_load(argv[1]);
 #if GZ_CH_RULE_OFF == 0
     v_ch_5();
+    v_ch_5_delay();
     one_per_output();
     sim_ch_19();
     ce1_claim_delay();
