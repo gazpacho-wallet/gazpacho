@@ -670,6 +670,62 @@ static void test_full_queue(test_state *T) {
   CHECK(B.s[0].posts == 1 && memcmp(B.s[0].posted[0], w.id, GZ_HASH_LEN) == 0); /* Kills g-own-class. */
 }
 
+/* The answer to a spender that the servers agreed on, before any guard saw it, and its place once the output is set
+ * again: still a penalty. */
+static void test_penalty_keeps_rank(test_state *T) {
+  bench();
+  txn x = spend(B.f[0].id, 0, 1), y = spend(B.f[1].id, 0, 1), px = spend(x.id, 0, 1), py = spend(y.id, 0, 1);
+  gz_chainw_copy_info in;
+  gz_chainw_event ev;
+  CHECK(set(0, false) && set(1, false));
+  in = give(&px);
+  CHECK(in.held == 2 && !in.answers); /* nobody has shown it yet */
+  bench();
+  CHECK(set(0, false) && set(1, false));
+  memset(&ev, 0, sizeof ev);
+  ev.kind = GZ_CHAINW_OUTPOINT_SPENT;
+  memcpy(ev.outpoint_txid, B.f[0].id, GZ_HASH_LEN);
+  memcpy(ev.txid, x.id, GZ_HASH_LEN);
+  gz_guards_note(B.g, &ev);
+  for (uint32_t i = 0; i < GZ_CHAINW_COPIES_MAX; i++) {
+    txn o = spend(B.f[5].id, 1, i);
+    in = give(&o);
+    CHECK(!in.answers);
+  }
+  in = give(&px);
+  CHECK(in.answers && in.held == 2 && in.evicted == 2); /* Kills g-agreed-rank. */
+  /* the other output's spender, shown to one guard; then both outputs are set again */
+  names(&B.s[1], &y);
+  settle(1);
+  int verified = (int)B.verified;
+  in = give(&py);
+  CHECK(in.answers && in.held == 2);
+  CHECK(set(0, false) && set(1, false));
+  txn px2 = spend(x.id, 1, 1), py2 = spend(y.id, 1, 1);
+  in = give(&py2);
+  CHECK(in.answers && in.held == 2); /* Kills g-set-again-forgets. */
+  in = give(&px2);
+  CHECK(in.answers && in.held == 2);
+  /* no longer agreed: told again if a server still names it, and still a penalty */
+  ev.kind = GZ_CHAINW_OUTPOINT_UNSPENT;
+  memset(ev.txid, 0, GZ_HASH_LEN);
+  gz_guards_note(B.g, &ev);
+  txn px3 = spend(x.id, 2, 1);
+  in = give(&px3);
+  CHECK(in.answers && in.held == 2); /* Kills g-unspent-rank. */
+  settle(0);
+  for (int i = 0; i < 5; i++) {
+    const uint8_t *id = B.s[0].posted[i];
+    CHECK(memcmp(id, px.id, 32) == 0 || memcmp(id, py.id, 32) == 0 || memcmp(id, px2.id, 32) == 0 ||
+          memcmp(id, py2.id, 32) == 0 || memcmp(id, px3.id, 32) == 0);
+  }
+  /* set again: told again, its signature not asked for twice */
+  int told = (int)B.n_ev;
+  at_ms += GZ_CHAINW_LOOK_MS;
+  settle(1);
+  CHECK((int)B.n_ev > told && verified > 0 && (int)B.verified == verified);
+}
+
 static void do_reset(srv *s) {
   pthread_mutex_lock(&B.mu);
   gz_guards_reset(B.g);
@@ -881,6 +937,16 @@ static unsigned posts_of(srv *s) {
   return n;
 }
 
+/* A channel's output, as the program sets it: the guards' look and the watch. */
+static int channel(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], bool held) {
+  int rc = gz_chainw_guard(w, txid, 0, held);
+  return rc != GZ_CHAINW_OK ? rc : gz_chainw_watch_outpoint(w, txid, 0, 0, held ? GZ_CHAINW_NOT_BEFORE : 0);
+}
+static int channel_over(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN]) {
+  int rc = gz_chainw_unguard(w, txid, 0);
+  return rc != GZ_CHAINW_OK ? rc : gz_chainw_unwatch_outpoint(w, txid, 0);
+}
+
 static void test_worker_config(test_state *T) {
   gz_chainw_guard_source src = {&R.chain[0], NULL, NULL};
   gz_chainw_config c;
@@ -892,8 +958,8 @@ static void test_worker_config(test_state *T) {
   CHECK(all.guards == 2);
   CHECK(gz_chainw_guard_stats_get(w, 1, &st) && !gz_chainw_guard_stats_get(w, 2, &st));
   CHECK(gz_chainw_copy(w, (const uint8_t *)"no", 2, &info) == GZ_CHAINW_INVALID);
-  CHECK(gz_chainw_watch_tx(w, R.f[0].id, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_INVALID);
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, 4) == GZ_CHAINW_INVALID);
+  CHECK(gz_chainw_guard(w, NULL, 0, false) == GZ_CHAINW_INVALID && gz_chainw_unguard(w, NULL, 0) == GZ_CHAINW_INVALID);
+  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, 2) == GZ_CHAINW_INVALID);
   gz_chainw_free(w);
   gz_chainw_config_default(&c, &R.chain[0], GZ_NET_REGTEST);
   c.interrupt = srv_interrupt;
@@ -910,7 +976,7 @@ static void test_worker_config(test_state *T) {
   w = gz_chainw_new(&c);
   CHECK(w != NULL);
   if (w == NULL) return;
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  CHECK(channel(w, R.f[0].id, false) == GZ_CHAINW_OK);
   CHECK(gz_chainw_copy(w, R.x[0].raw, R.x[0].len, &info) == GZ_CHAINW_OK && info.held == 0);
   CHECK(!gz_chainw_guard_stats_get(w, 0, &st));
   gz_chainw_free(w);
@@ -928,17 +994,15 @@ static void test_other_hangs(test_state *T) {
   CHECK(gz_chainw_watch_outpoint(w, R.f[1].id, 0, 0, 0) == GZ_CHAINW_OK);
   nap(50);
   CHECK(R.s[2].looks == 0); /* Kills g-every-output. */
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  CHECK(channel(w, R.f[0].id, false) == GZ_CHAINW_OK);
   until_hung(&R.s[1], 1);
   CHECK(next_told(w, &ev) && memcmp(ev.txid, R.x[0].id, GZ_HASH_LEN) == 0 && ev.generation == 1);
   txn p = spend(R.x[0].id, 0, 1);
   CHECK(gz_chainw_copy(w, p.raw, p.len, &info) == GZ_CHAINW_OK && info.held == 2);
   for (int i = 0; i < 5000 && posts_of(&R.s[2]) == 0; i++) nap(1);
   CHECK(posts_of(&R.s[2]) == 1 && posts_of(&R.s[1]) == 0);
-  /* set again without the flag: still a channel's */
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, 0) == GZ_CHAINW_OK);
-  CHECK(gz_chainw_unwatch_outpoint(w, R.f[0].id, 0) == GZ_CHAINW_OK);
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST | GZ_CHAINW_NOT_BEFORE) == GZ_CHAINW_OK);
+  CHECK(channel_over(w, R.f[0].id) == GZ_CHAINW_OK);
+  CHECK(channel(w, R.f[0].id, true) == GZ_CHAINW_OK);
   nap(50);
   while (gz_chainw_take(w, &ev) == 1) {
   }
@@ -955,7 +1019,7 @@ static void test_reset_hangs(test_state *T) {
   gz_chainw *w = worker(8);
   gz_chainw_event ev;
   for (int i = 0; i < 3; i++) script(&R.s[i], true, &R.x[0]);
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  CHECK(channel(w, R.f[0].id, false) == GZ_CHAINW_OK);
   for (int round = 0; round < 20; round++) {
     until_hung(&R.s[1], (unsigned)round + 1);
     uint64_t from = real_ms();
@@ -963,11 +1027,11 @@ static void test_reset_hangs(test_state *T) {
     if (round % 3 == 0) g = gz_chainw_reset(w); /* twice in a row */
     CHECK(real_ms() - from < 200);
     CHECK(g > 1 && gz_chainw_take(w, &ev) == 0);
-    CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+    CHECK(channel(w, R.f[0].id, false) == GZ_CHAINW_OK);
   }
   uint64_t g = gz_chainw_reset(w);
   for (int i = 0; i < 3; i++) script(&R.s[i], false, &R.x[1]);
-  CHECK(gz_chainw_watch_outpoint(w, R.f[1].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  CHECK(channel(w, R.f[1].id, false) == GZ_CHAINW_OK);
   for (int i = 0; i < 2; i++) /* one from each guard: Kills k-guard-reset. */
     CHECK(next_told(w, &ev) && ev.generation == g && memcmp(ev.outpoint_txid, R.f[1].id, GZ_HASH_LEN) == 0);
   gz_chainw_free(w);
@@ -996,11 +1060,11 @@ static void test_room_for_all(test_state *T) {
   CHECK(gz_chainw_coin(w, 1, R.f[0].id, 0) == GZ_CHAINW_OK && gz_chainw_coin(w, 2, R.f[0].id, 0) == GZ_CHAINW_OK);
   CHECK(until_waits(w, 2, 0));
   gz_chainw_stats_get(w, &st);
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  CHECK(channel(w, R.f[0].id, false) == GZ_CHAINW_OK);
   CHECK(until_waits(w, 2, st.waits + 2));
   CHECK(gz_chainw_coin(w, 3, R.f[0].id, 0) == GZ_CHAINW_OK);
   CHECK(until_waits(w, 2, st.waits + 3));
-  CHECK(gz_chainw_unwatch_outpoint(w, R.f[0].id, 0) == GZ_CHAINW_OK);
+  CHECK(channel_over(w, R.f[0].id) == GZ_CHAINW_OK);
   for (int i = 0; i < 3000 && !third; i++, nap(1))
     while (gz_chainw_take(w, &ev) == 1) third = third || (ev.kind == GZ_CHAINW_COIN && ev.coin.id == 3);
   CHECK(third); /* Kills g-room-lost. */
@@ -1016,7 +1080,7 @@ static void test_events_full(test_state *T) {
   unsigned told = 0;
   for (int i = 1; i < 3; i++) script(&R.s[i], false, &R.x[0]);
   /* both guards name x[0] for f[0]; two events fill the queue (the engine's news is one of them, or comes after) */
-  CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+  CHECK(channel(w, R.f[0].id, false) == GZ_CHAINW_OK);
   for (int i = 0; i < 5000; i++) {
     gz_chainw_stats_get(w, &st);
     if (st.queued_events == 2 && st.waits > 0) break;
@@ -1031,7 +1095,7 @@ static void test_events_full(test_state *T) {
   for (int drop = 0; drop < 2; drop++) {
     w = worker(2);
     for (int i = 1; i < 3; i++) script(&R.s[i], false, &R.x[0]);
-    CHECK(gz_chainw_watch_outpoint(w, R.f[0].id, 0, 0, GZ_CHAINW_FIRST) == GZ_CHAINW_OK);
+    CHECK(channel(w, R.f[0].id, false) == GZ_CHAINW_OK);
     for (int i = 0; i < 5000; i++) {
       gz_chainw_stats_get(w, &st);
       if (st.queued_events == 2 && st.waits > 0) break;
@@ -1039,7 +1103,7 @@ static void test_events_full(test_state *T) {
     }
     CHECK(st.queued_events == 2 && st.waits > 0);
     if (drop != 0) {
-      CHECK(gz_chainw_unwatch_outpoint(w, R.f[0].id, 0) == GZ_CHAINW_OK);
+      CHECK(channel_over(w, R.f[0].id) == GZ_CHAINW_OK);
       CHECK(gz_chainw_coin(w, 7, R.f[0].id, 0) == GZ_CHAINW_OK);
       bool coin = false;
       for (int i = 0; i < 10000 && !coin; i++) {
@@ -1070,8 +1134,8 @@ static void test_stress(test_state *T) {
       seed = seed * 1103515245u + 12345u;
       int what = (int)(seed >> 16) % 9, f = (int)(seed >> 24) % 2;
       int rc = GZ_CHAINW_OK;
-      if (what <= 1) rc = gz_chainw_watch_outpoint(w, R.f[f].id, 0, 0, GZ_CHAINW_FIRST | (unsigned)(what == 1));
-      else if (what == 2) rc = gz_chainw_unwatch_outpoint(w, R.f[f].id, 0);
+      if (what <= 1) rc = channel(w, R.f[f].id, what == 1);
+      else if (what == 2) rc = channel_over(w, R.f[f].id);
       else if (what == 3) rc = gz_chainw_release(w, R.f[f].id, (seed >> 8) % 3);
       else if (what == 4) script(&R.s[(seed >> 8) % 3], (seed >> 12) % 2 != 0, (seed >> 13) % 2 != 0 ? &R.x[f] : NULL);
       else if (what == 5 && (seed >> 9) % 3 == 0) gen = gz_chainw_reset(w);
@@ -1307,6 +1371,7 @@ int main(int argc, char **argv) {
   RUN(test_copy_asked_in_flight);
   RUN(test_alternate);
   RUN(test_full_queue);
+  RUN(test_penalty_keeps_rank);
   RUN(test_stale);
   RUN(test_no_room);
   RUN(test_worker_config);

@@ -10,8 +10,13 @@
  *   test_program_chain_real edges    a restart, a change of servers and an end while every request hangs, and the
  *                                    minimum fee asked while a server hangs: the loop never waits
  *
- *   test_program_chain_real backlog  more broadcasts than the worker and the backlog take while a server hangs: the honest
- *                                    server has every one, and the backlog keeps room for watches
+ *   test_program_chain_real backlog  more broadcasts than the worker and the backlog take while a server hangs: a watch
+ *                                    and a penalty pass them, and none of it ends the program
+ *   test_program_chain_real rows     the worker's queue is full of watches, and a fifth channel comes before the first is
+ *                                    dropped: the guards look all the same
+ *   test_program_chain_real crowdN   0, 60 and 1,000 broadcasts wait, N servers of N + 1 hang and the honest one takes
+ *                                    0.3 s for each transaction; then a channel that is already breached is watched, in a
+ *                                    fresh program and after a restart: the penalty is out within CROWD_MS
  *
  * What the simulated clock of chain_guard leaves out (threads, sockets, the adapter) is in here. */
 #define _POSIX_C_SOURCE 200809L
@@ -22,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,6 +44,12 @@
 /* A look every 120 s, and then at most thirteen requests (docs/notes/chain-port.md), each a few ms here: a second of
  * these, and nine for a machine that is busy. */
 #define BOUND_MS (GZ_CHAINW_LOOK_MS + 10000u)
+
+/* A look, a telling and a penalty with nothing due before them: six requests (block 0, the spend, two transactions, one
+ * broadcast in progress and the penalty), under a second here; the rest is for a machine that is busy. A queue in order
+ * of coming would take 18 s for 60 broadcasts and 77 s for the 256 a guard holds. */
+#define CROWD_MS 10000u
+#define SERVERS 4
 
 enum { TIP = 0, BYTES, HANG, DECOY, EARLY, TWO_SLOW, CASES };
 static const char *const NAMES[CASES] = {"tip", "bytes", "hang", "decoy", "early", "two-slow"};
@@ -64,6 +76,7 @@ static struct {
     int over;       /* the servers let go of what they hold */
     unsigned hung;  /* requests that hang now */
     unsigned posts; /* transactions sent to the honest one */
+    uint32_t post_ms; /* what each takes there */
     uint8_t hdr[TIPS_MAX][GZ_HEADER_LEN], id[TIPS_MAX][32];
     uint32_t top;
     tx_t prev[WATCHES], spender, answer;
@@ -279,6 +292,7 @@ static void *talk(void *arg)
         int post = !strncmp(q, "POST", 4), zero = !strcmp(path + 1, "/block-height/0");
         if (c.k && !zero && (S.scene == DECOY || S.scene == TWO_SLOW)) hold(SLOW_MS);
         if (c.k && !zero && S.scene == HANG) hold(UINT32_MAX);
+        if (!c.k && post && S.post_ms) wait_ms(S.post_ms);
         pthread_mutex_lock(&MU);
         int st = answer(c.k, path + 1, post ? body : NULL, out);
         pthread_mutex_unlock(&MU);
@@ -311,17 +325,34 @@ static void *serve(void *arg)
 
 /* ---- a run ---- */
 
-static server_t SV[3];
-static pthread_t SV_T[3];
-static char URL[3][64];
+static server_t SV[SERVERS];
+static pthread_t SV_T[SERVERS];
+static char URL[SERVERS][108];
 
 static void serve_all(int scene, int n)
 {
     world(scene);
     for (int i = 0; i < n; i++) {
-        /* three names of this machine: the program wants its sources on different hosts */
+        /* three names of this machine: the program wants its sources on different hosts. The fourth is an own node, on a
+         * socket in this folder; it only ever hangs. */
         static const char *const host[3] = {"127.0.0.1", "localhost", "[::1]"};
         int six = i == 2;
+        SV[i].k = i;
+        if (i == 3) {
+            struct sockaddr_un u;
+            char dir[80];
+            memset(&u, 0, sizeof u);
+            u.sun_family = AF_UNIX;
+            if (!getcwd(dir, sizeof dir)) exit(1);
+            snprintf(URL[i], sizeof URL[i], "%s/own%ld", dir, (long)getpid());
+            strcpy(u.sun_path, URL[i]);
+            if ((SV[i].ls = socket(AF_UNIX, SOCK_STREAM, 0)) < 0 || bind(SV[i].ls, (struct sockaddr *)&u, sizeof u) != 0 ||
+                listen(SV[i].ls, 32) != 0 || pthread_create(&SV_T[i], NULL, serve, &SV[i]) != 0) {
+                fprintf(stderr, "no local node\n");
+                exit(1);
+            }
+            continue;
+        }
         struct sockaddr_in a4;
         struct sockaddr_in6 a6;
         struct sockaddr *sa = six ? (struct sockaddr *)&a6 : (struct sockaddr *)&a4;
@@ -332,7 +363,6 @@ static void serve_all(int scene, int n)
         a4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         a6.sin6_family = AF_INET6;
         a6.sin6_addr = in6addr_loopback;
-        SV[i].k = i;
         if ((SV[i].ls = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM, 0)) < 0 || bind(SV[i].ls, sa, len) != 0 ||
             listen(SV[i].ls, 32) != 0 || getsockname(SV[i].ls, sa, &len) != 0 ||
             pthread_create(&SV_T[i], NULL, serve, &SV[i]) != 0) {
@@ -353,6 +383,7 @@ static void serve_none(int n)
         shutdown(SV[i].ls, SHUT_RDWR);
         pthread_join(SV_T[i], NULL);
         close(SV[i].ls);
+        if (i == 3) unlink(URL[i]);
     }
     while (left) { /* nobody still reads the world */
         wait_ms(5);
@@ -364,9 +395,14 @@ static void serve_none(int n)
 
 static void open_chain(gzp_chain_t *c, int n, const gzp_chain_limits_t *lim)
 {
-    static const char *const ops[3] = {"a", "b", "c"};
-    const char *urls[3] = {URL[0], URL[1], URL[2]};
-    if (gzp_chain_open(c, urls, ops, (size_t)n, GZ_NET_REGTEST, 5000, lim) != 0) {
+    gz_source_spec src[SERVERS];
+    memset(src, 0, sizeof src);
+    for (int i = 0; i < n; i++) {
+        src[i].kind = i < 3 ? GZ_SOURCE_ESPLORA : GZ_SOURCE_OWN_NODE;
+        snprintf(src[i].operator_id, sizeof src[i].operator_id, "%c", 'a' + i);
+        strcpy(i < 3 ? src[i].url : src[i].unix_path, URL[i]);
+    }
+    if (gzp_chain_open_sources(c, src, (size_t)n, GZ_NET_REGTEST, 5000, lim, NULL) != 0) {
         fprintf(stderr, "the chain did not open\n");
         exit(1);
     }
@@ -566,16 +602,41 @@ static void edges(void)
     printf("edges: done, minimum fee answers=%d\n", mm_answered);
 }
 
-/* The worker hangs with its sixteen broadcasts; the backlog has room for eight requests. */
+/* A transaction that has nothing to do with a channel. */
+static tx_t other(unsigned i)
+{
+    static const uint8_t pay[22] = {0x00, 0x14, 0xab};
+    uint8_t in[32] = {0x77};
+    tx_t t;
+    in[1] = (uint8_t)i;
+    in[2] = (uint8_t)(i >> 8);
+    make(&t, in, AMOUNT, pay, sizeof pay, NULL);
+    return t;
+}
+static int send_tx(gzp_chain_t *c, const tx_t *t) { return gzp_chain_broadcast(c, t->b, t->n, NULL); }
+
+static int answered_within(uint32_t ms)
+{
+    uint64_t end = now_ms() + ms;
+    for (int got = 0;; wait_ms(5)) {
+        pthread_mutex_lock(&MU);
+        got = S.answered;
+        pthread_mutex_unlock(&MU);
+        if (got || now_ms() > end) return got;
+    }
+}
+
+/* The worker hangs with its sixteen broadcasts; a lane of the backlog has room for eight requests, the answers' for two. */
 static void backlog(void)
 {
-    enum { SENT = 40, ROOM = 8 };
+    enum { SENT = 40, ROOM = 8, MORE = 400 };
     static gzp_chain_t c;
     static const uint8_t pay[22] = {0x00, 0x14, 0xab};
     gzp_chain_limits_t lim;
     uint64_t id = 0, from;
     unsigned posts = 0;
-    tx_t t[SENT];
+    int more = 0;
+    tx_t t[SENT], pen[2];
     memset(&lim, 0, sizeof lim);
     lim.backlog = ROOM;
     serve_all(HANG, 2);
@@ -583,29 +644,155 @@ static void backlog(void)
     CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
     until_hung(2);
     for (int i = 0; i < SENT; i++) {
-        uint8_t in[32] = {0x77};
-        in[1] = (uint8_t)i;
-        make(&t[i], in, AMOUNT, pay, sizeof pay, NULL);
-        CHECK(gzp_chain_broadcast(&c, t[i].b, t[i].n, NULL) == 0);
+        t[i] = other((unsigned)i);
+        CHECK(send_tx(&c, &t[i]) == 0);
         CHECK(i != GZ_CHAINW_MAX_BROADCASTS + 1 || c.n_backlog == 2);
-        if (i == GZ_CHAINW_MAX_BROADCASTS + 1) { /* one that waits there is not queued twice */
-            CHECK(gzp_chain_broadcast(&c, t[i].b, t[i].n, NULL) == 0);
-            CHECK(c.n_backlog == 2); /* Kills cg-waits-twice. */
+        if (i == GZ_CHAINW_MAX_BROADCASTS + 1) {
+            CHECK(send_tx(&c, &t[i]) == 0);
+            CHECK(c.n_backlog == 2); /* one that waits there is not queued twice: Kills cg-waits-twice. */
+            CHECK(send_tx(&c, &S.answer) == 0 && c.n_lane[GZP_LANE_SEND] == 3); /* no server has shown the breach yet */
         }
     }
-    CHECK(c.n_backlog == ROOM - ROOM / 4); /* Kills cg-backlog-fills. */
-    /* the rest is for watches, and for a transaction whose result is waited for */
-    CHECK(gzp_chain_watch_tx(&c, t[0].id, 1, 2) == 0 && c.n_backlog == ROOM - 1);
-    CHECK(gzp_chain_broadcast(&c, t[SENT - 1].b, t[SENT - 1].n, &id) == 0 && id != 0 && c.n_backlog == ROOM); /* Kills cg-result-waited. */
+    CHECK(c.n_backlog == ROOM - ROOM / 4); /* both guards have the rest: Kills cg-backlog-fills. */
+    CHECK(gzp_chain_watch_tx(&c, t[0].id, 1, 2) == 0 && c.n_lane[GZP_LANE_WATCH] == 0); /* it passes them: Kills cg-watch-waits. */
+    CHECK(gzp_chain_unwatch(&c, 1, t[0].id, 0) == 0 && c.n_lane[GZP_LANE_WATCH] == 0);
+    CHECK(gzp_chain_broadcast(&c, t[SENT - 1].b, t[SENT - 1].n, &id) == 0 && id != 0 && c.n_backlog == ROOM - 1); /* Kills cg-result-waited. */
     for (from = now_ms(); posts < SENT && now_ms() - from < 20000; wait_ms(20)) {
         pthread_mutex_lock(&MU);
         posts = S.posts;
         pthread_mutex_unlock(&MU);
     }
     CHECK(posts >= SENT); /* Kills cg-copy-gone. */
+    /* the queue of the guard that hangs is full too: its server has the next one from the worker or not at all */
+    for (; more < MORE && c.n_lane[GZP_LANE_SEND] < ROOM; more++, wait_ms(2)) {
+        tx_t o = other((unsigned)(SENT + more));
+        CHECK(send_tx(&c, &o) == 0);
+    }
+    CHECK(more < MORE && c.n_lane[GZP_LANE_SEND] == ROOM); /* Kills cg-spare-one. */
+    /* and then the lane is: one more is not kept, and that does not end the program */
+    CHECK(send_tx(&c, &t[0]) == 0 && c.n_lane[GZP_LANE_SEND] == ROOM); /* Kills cg-send-fatal. */
+    CHECK(gzp_chain_broadcast(&c, t[1].b, t[1].n, &id) == 0 && id == 0); /* Kills cg-dropped-id. */
+    /* a breach now: told, and every penalty goes, first at the worker too */
+    pthread_mutex_lock(&MU);
+    S.spent = 1;
+    pthread_mutex_unlock(&MU);
+    CHECK(gzp_chain_unwatch(&c, 0, S.prev[0].id, 0) == 0 && gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 3) == 0);
+    CHECK(breach_told(&c, 5000));
+    CHECK(send_tx(&c, &S.answer) == 0);
+    CHECK(c.n_lane[GZP_LANE_ANSWER] == 1 && c.n_lane[GZP_LANE_SEND] == ROOM - 1); /* Kills cg-answer-lane, cg-moves-up. */
+    CHECK(answered_within(5000));
+    for (int i = 0; i < 2; i++) { /* the oldest of three goes, for the newest */
+        make(&pen[i], S.spender.id, AMOUNT - 2000 - (uint64_t)i, pay, sizeof pay, NULL);
+        CHECK(send_tx(&c, &pen[i]) == 0 && c.n_lane[GZP_LANE_ANSWER] == 2); /* Kills cg-answers-grow, cg-answers-fatal. */
+    }
+    /* the servers let go: the answers leave the backlog before anything else does, the two newest have a result */
+    pthread_mutex_lock(&MU);
+    S.over = 1;
+    pthread_mutex_unlock(&MU);
+    int results[3] = {0, 0, 0};
+    for (from = now_ms(); now_ms() - from < 30000 && !(results[1] && results[2] && c.n_backlog == 0);) {
+        gz_event_t ev;
+        struct pollfd p = {gzp_chain_fd(&c), POLLIN, 0};
+        (void)poll(&p, 1, 20);
+        while (gzp_chain_take(&c, &ev) == 1) {
+            if (ev.kind != GZ_EVENT_CHAIN || ev.u.chain.kind != GZ_CHAIN_BROADCAST_RESULT) continue;
+            results[0] += !memcmp(ev.u.chain.txid, S.answer.id, 32);
+            for (int i = 0; i < 2; i++) results[i + 1] += !memcmp(ev.u.chain.txid, pen[i].id, 32);
+        }
+        CHECK(gzp_chain_retry(&c) == 0);
+        CHECK(c.n_lane[GZP_LANE_ANSWER] == 0 || c.n_lane[GZP_LANE_SEND] == ROOM - 1); /* Kills cg-answers-last. */
+    }
+    CHECK(results[0] == 0 && results[1] == 1 && results[2] == 1 && c.n_backlog == 0); /* Kills cg-newest-goes. */
     gzp_chain_close(&c);
     serve_none(2);
-    printf("backlog: %u sent to the honest server\n", posts);
+    printf("backlog: %u sent to the honest server, %d more before the lane was full\n", posts, more);
+}
+
+/* The worker hangs and its queue is full of watches set again and again: the guards do not wait for it. Four channels
+ * are watched when a fifth comes, breached: it has the first place that is free. */
+static void rows(void)
+{
+    enum { ROOM = 40 };
+    static gzp_chain_t c;
+    gzp_chain_limits_t lim;
+    int n = 0;
+    memset(&lim, 0, sizeof lim);
+    lim.small = 1;
+    lim.backlog = ROOM;
+    serve_all(HANG, 2);
+    pthread_mutex_lock(&MU);
+    S.spent = 1;
+    pthread_mutex_unlock(&MU);
+    open_chain(&c, 2, &lim);
+    CHECK(gzp_chain_watch_outpoint(&c, S.prev[9].id, 0, 1, 1) == 0);
+    until_hung(1);
+    while (n++ < 100 && c.n_lane[GZP_LANE_WATCH] == 0) CHECK(gzp_chain_watch_outpoint(&c, S.prev[9].id, 0, 1, 1) == 0);
+    CHECK(c.n_lane[GZP_LANE_WATCH] == 1);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 2) == 0 && c.n_lane[GZP_LANE_WATCH] == 2);
+    CHECK(breach_told(&c, 5000)); /* Kills cg-guard-waits. */
+    CHECK(gzp_chain_watch_outpoint(&c, S.prev[0].id, 0, 1, 3) == 0); /* set again without the flag: still a channel's */
+    CHECK(gzp_chain_unwatch(&c, 0, S.prev[0].id, 0) == 0);
+    for (int i = 1; i < 5; i++) CHECK(gzp_chain_watch_channel(&c, S.prev[i].id, 0, 1, 4) == 0);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 5) == 0);
+    CHECK(gzp_chain_watch_outpoint(&c, S.prev[0].id, 0, 1, 6) == 0);
+    CHECK(!breach_told(&c, 1000)); /* all four places are taken */
+    CHECK(gzp_chain_unwatch(&c, 0, S.prev[1].id, 0) == 0);
+    CHECK(breach_told(&c, 5000)); /* Kills cg-place-lost, cg-place-kept, cg-flag-dropped. */
+    CHECK(c.n_lane[GZP_LANE_WATCH] > 2);
+    /* a full lane of watches is fatal, as a full backlog always was: the node starts again and sets them again */
+    for (n = 0; n < ROOM && gzp_chain_watch_outpoint(&c, S.prev[9].id, 0, 1, 1) == 0; n++) {
+    }
+    CHECK(n < ROOM && c.n_lane[GZP_LANE_WATCH] == ROOM && c.why && !strcmp(c.why, "chain-backlog-full"));
+    gzp_chain_restart(&c);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
+    CHECK(breach_told(&c, 5000));
+    gzp_chain_close(&c);
+    serve_none(2);
+    printf("rows: done\n");
+}
+
+static void crowd(int hostile)
+{
+    static const unsigned ahead[3] = {0, 60, 1000};
+    unsigned next = 0;
+    for (int a = 0; a < 3; a++) {
+        static gzp_chain_t c;
+        serve_all(HANG, hostile + 1);
+        S.post_ms = 300;
+        S.spent = 1;
+        open_chain(&c, hostile + 1, NULL);
+        CHECK(c.n_guards == (size_t)hostile + 1);
+        for (int again = 0; again < 2; again++) {
+            uint64_t from;
+            if (again) gzp_chain_restart(&c);
+            pthread_mutex_lock(&MU);
+            S.answered = 0;
+            pthread_mutex_unlock(&MU);
+            for (unsigned i = 0; i < ahead[a]; i++) {
+                tx_t o = other(next++);
+                CHECK(send_tx(&c, &o) == 0);
+            }
+            CHECK((c.n_backlog > 0) == (ahead[a] > 0));
+            from = now_ms();
+            CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
+            CHECK(c.n_lane[GZP_LANE_WATCH] == 0);
+            while (!answered_within(5) && now_ms() - from < BOUND_MS) {
+                gz_event_t ev;
+                while (gzp_chain_take(&c, &ev) == 1)
+                    if (is_breach(&ev)) CHECK(send_tx(&c, &S.answer) == 0);
+                CHECK(gzp_chain_retry(&c) == 0);
+            }
+            pthread_mutex_lock(&MU);
+            CHECK(S.answered && S.answered_at - from <= CROWD_MS); /* Kills cg-guard-queued, cg-answer-behind. */
+            printf("crowd: %d of %d servers hang, %u broadcasts ahead%s: the penalty is out %.1f s after the watch (limit %.0f, bound %.0f)\n",
+                   hostile, hostile + 1, ahead[a], again ? ", after a restart" : "",
+                   S.answered ? (double)(S.answered_at - from) / 1000 : -1.0, (double)CROWD_MS / 1000, (double)BOUND_MS / 1000);
+            fflush(stdout);
+            pthread_mutex_unlock(&MU);
+        }
+        gzp_chain_close(&c);
+        serve_none(hostile + 1);
+    }
 }
 
 int main(int argc, char **argv)
@@ -614,6 +801,9 @@ int main(int argc, char **argv)
     gz_network_allow_regtest(true);
     if (argc == 2 && !strcmp(argv[1], "edges")) edges(), found = 1;
     if (argc == 2 && !strcmp(argv[1], "backlog")) backlog(), found = 1;
+    if (argc == 2 && !strcmp(argv[1], "rows")) rows(), found = 1;
+    if (argc == 2 && !strncmp(argv[1], "crowd", 5) && argv[1][5] >= '1' && argv[1][5] < '0' + SERVERS && !argv[1][6])
+        crowd(argv[1][5] - '0'), found = 1;
     for (int i = 0; argc == 2 && i < CASES; i++)
         if (!strcmp(argv[1], NAMES[i])) scene(i), found = 1;
     if (!found) return 2;

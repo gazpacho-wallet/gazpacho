@@ -17,7 +17,11 @@
  * of PR 43): BUSY on a watch, and BUSY or FULL on a broadcast, is kept in a
  * backlog and asked again at every turn, in order; a full backlog, a watch
  * set that is full, or a watch the worker calls invalid is fatal for the
- * incarnation (contract v2). A broadcast of bytes that are not a transaction
+ * incarnation (contract v2). With guards (two servers or more) the backlog
+ * has three lanes, each in its own order and with its own room: watches,
+ * then the answers to a breach, then everything else sent; only the first is
+ * fatal when full, and a channel's output is the guards' at once, whatever
+ * waits (docs/notes/chain-port.md 18.1, "The program's backlog"). A broadcast of bytes that are not a transaction
  * is answered with a BROADCAST_RESULT REFUSED.
  *
  * A restart from storage calls gzp_chain_restart: the worker forgets every
@@ -45,8 +49,12 @@
                                 * port's GZ_CHAINW_WATCHES_LIMIT */
 #define GZP_CHAIN_SERVERS 4
 /* Requests the worker refused as BUSY (or FULL, for a broadcast), kept and
- * asked again. One more is fatal for the incarnation. */
+ * asked again. One more is fatal for the incarnation; with guards, one more
+ * watch. */
 #define GZP_CHAIN_BACKLOG 1024
+/* The backlog's lanes, in the order they are asked. Without guards everything
+ * is in the first. */
+enum { GZP_LANE_WATCH = 0, GZP_LANE_ANSWER, GZP_LANE_SEND, GZP_LANES };
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
@@ -127,7 +135,8 @@ typedef struct {
     gz_chain_tip tip;
     uint64_t next_id;   /* broadcast ids */
     gzp_chain_req_t *backlog;
-    size_t n_backlog;
+    size_t n_backlog;         /* of all lanes: the first lane's requests first, each lane oldest first */
+    size_t n_lane[GZP_LANES];
     uint32_t max_watches;     /* the worker's watch set */
     const char *why;          /* the last fatal answer's reason, for the output */
     size_t backlog_cap;       /* GZP_CHAIN_BACKLOG, or a test's */
@@ -292,7 +301,8 @@ int gzp_chain_timeout(const gzp_chain_t *c, uint64_t now_ms);
  * worker as the watch's tag and named on its SYNCED, FAILED and PENDING. */
 int gzp_chain_watch_tx(gzp_chain_t *c, const uint8_t txid[32], uint32_t depth, uint32_t gen);
 int gzp_chain_watch_outpoint(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
-/* The same for a channel's funding output: each server's guard looks at it too (GZ_CHAINW_FIRST, chain_watch.h). */
+/* The same for a channel's funding output: each server's guard looks at it too, from this call on (gz_chainw_guard,
+ * chain_watch.h), whatever the watch itself waits for. */
 int gzp_chain_watch_channel(gzp_chain_t *c, const uint8_t txid[32], uint32_t vout, uint32_t depth, uint32_t gen);
 /* Drop a watch (UNWATCH, action.h): its place in the worker is freed. BUSY is
  * held and asked again like a watch; 0, or -1: fatal. */

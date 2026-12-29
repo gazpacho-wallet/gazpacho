@@ -259,13 +259,7 @@ typedef struct gz_chainw gz_chainw;
  * how a member keeps a factory's funding txid to itself until the host has
  * broadcast it (docs/notes/chain-port.md section 9). */
 #define GZ_CHAINW_NOT_BEFORE 1u
-/* Flag for an outpoint watch: a channel's funding output, whose revoked
- * spend must be answered in time. The worker does with it what it does with
- * any other; besides, each guard (gz_chainw_config.guards) looks at it. Kept
- * when the watch is set again without it. At most GZ_CHAINW_GUARDED_MAX have
- * a guard's look; one more is watched as any other, and counted
- * (gz_chainw_stats.unguarded). */
-#define GZ_CHAINW_FIRST 2u
+/* Outputs the guards look at, at most (gz_chainw_guard). */
 #define GZ_CHAINW_GUARDED_MAX 4u
 /* Between two looks of a guard at one output (D-cwdesign-2). */
 #define GZ_CHAINW_LOOK_MS 120000u
@@ -347,7 +341,7 @@ typedef struct gz_chainw_config {
   void (*interrupt)(void *interrupt_ctx, bool on);
   void *interrupt_ctx;
   /* The guards: one more thread for each server of a set of two or more,
-   * which looks at the GZ_CHAINW_FIRST outputs every GZ_CHAINW_LOOK_MS and
+   * which looks at the outputs of gz_chainw_guard every GZ_CHAINW_LOOK_MS and
    * sends what gz_chainw_copy gives it, at its own server alone and whatever
    * the others do. A spend it verified with `verify_spend` (required with
    * guards) is told as GZ_CHAINW_SPEND_ONE_SOURCE: when its server first
@@ -419,7 +413,7 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_watch_tx(gz_chainw *w, const uint8_t txid[GZ_
  * Watch output `vout` of `txid` for a spend, and the spender to `depth`
  * confirmations. Events: GZ_CHAINW_OUTPOINT_SPENT, OUTPOINT_UNSPENT. With
  * GZ_CHAINW_NOT_BEFORE no server is asked about the outpoint until `txid` is
- * released. GZ_CHAINW_FIRST: a channel's funding output, for the guards.
+ * released.
  */
 GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                              uint32_t depth, unsigned flags);
@@ -438,6 +432,20 @@ GZ_CHAINW_MUST_CHECK int gz_chainw_watch_outpoint_tagged(gz_chainw *w, const uin
  * Dropping a watch that is not set is not an error. */
 GZ_CHAINW_MUST_CHECK int gz_chainw_unwatch_tx(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN]);
 GZ_CHAINW_MUST_CHECK int gz_chainw_unwatch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout);
+/*
+ * A channel's funding output, whose revoked spend must be answered in time:
+ * from now on each guard (gz_chainw_config.guards) looks at it. Beside the
+ * watch, not instead of it, and it takes effect in this call: it is no
+ * request, so neither a full queue nor what the worker is waiting for holds
+ * it up. Call it when the program decides to watch, however late the watch
+ * itself is accepted. Again for the same output: a spend found is told
+ * again. `held`: as GZ_CHAINW_NOT_BEFORE, for the guards. GZ_CHAINW_OK, also
+ * without guards; GZ_CHAINW_FULL: GZ_CHAINW_GUARDED_MAX are looked at (also
+ * counted, gz_chainw_stats.unguarded): ask again after a gz_chainw_unguard.
+ */
+GZ_CHAINW_MUST_CHECK int gz_chainw_guard(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, bool held);
+/* No guard looks at it any more, from this call on. */
+GZ_CHAINW_MUST_CHECK int gz_chainw_unguard(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout);
 /* `txid` can have been broadcast: after `delay_ms` more, every watch held
  * back for it (the transaction watch and the watches on its outputs) is
  * looked at like any other. */
@@ -466,6 +474,7 @@ typedef struct gz_chainw_copy_info {
   size_t held;    /* guards that will send it */
   size_t evicted; /* guards whose full queue let another go for it */
   size_t refused; /* guards whose full queue kept the others */
+  bool answers;   /* it spends a spender of a guarded output that a server showed: a penalty */
 } gz_chainw_copy_info;
 
 /*
@@ -480,9 +489,10 @@ typedef struct gz_chainw_copy_info {
  * At GZ_CHAINW_COPIES_MAX waiting, what answers a breach wins: first a
  * transaction that spends the spender this guard's own server names for a
  * guarded output, then one that spends a spender any server showed, then the
- * rest. The newest of the least leaves, or the newcomer is refused. Nothing
- * is lost by either but the second way to the server: the worker still has
- * the broadcast. A guard sends in the same order.
+ * rest. The newest of the least leaves, or the newcomer is refused. That
+ * server then has it only from the worker, if the program handed it over
+ * (gz_chainw_broadcast): keep it from the worker only when `held` counts
+ * every configured server. A guard sends in the same order.
  *
  * GZ_CHAINW_OK (*out says the rest; without guards all 0), or
  * GZ_CHAINW_INVALID: no transaction, or no memory.
@@ -529,7 +539,7 @@ typedef struct gz_chainw_stats {
   size_t queued_events; /* waiting for gz_chainw_take */
   size_t queued_requests;
   size_t guards;        /* threads beside the worker, one per server */
-  uint64_t unguarded;   /* GZ_CHAINW_FIRST outputs that found no place at the guards */
+  uint64_t unguarded;   /* gz_chainw_guard calls that found no place */
 } gz_chainw_stats;
 void gz_chainw_stats_get(gz_chainw *w, gz_chainw_stats *out);
 

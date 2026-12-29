@@ -417,9 +417,14 @@ add_test(NAME program_chain_real_early COMMAND test_program_chain_real early)
 add_test(NAME program_chain_real_two-slow COMMAND test_program_chain_real two-slow)
 add_test(NAME program_chain_real_edges COMMAND test_program_chain_real edges)
 add_test(NAME program_chain_real_backlog COMMAND test_program_chain_real backlog)
+add_test(NAME program_chain_real_rows COMMAND test_program_chain_real rows)
+add_test(NAME program_chain_real_crowd1 COMMAND test_program_chain_real crowd1)
+add_test(NAME program_chain_real_crowd2 COMMAND test_program_chain_real crowd2)
+add_test(NAME program_chain_real_crowd3 COMMAND test_program_chain_real crowd3)
 set_tests_properties(program_chain_real_tip program_chain_real_bytes program_chain_real_hang program_chain_real_decoy
                      program_chain_real_early program_chain_real_two-slow program_chain_real_edges
-                     program_chain_real_backlog PROPERTIES TIMEOUT 400)
+                     program_chain_real_backlog program_chain_real_rows program_chain_real_crowd1
+                     program_chain_real_crowd2 program_chain_real_crowd3 PROPERTIES TIMEOUT 400)
 # One pace per chain server for all the program's clients (signet run 2's preparation).
 gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace.c gazpacho_program_test)
 # The funding engine's wallet port (wport.c): holds across a publish, change

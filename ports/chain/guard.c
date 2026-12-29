@@ -46,7 +46,7 @@ typedef struct row {
   bool held, release_set;
   uint64_t release_at;
   bool agreed; /* the servers agree on `agreed_txid` as its spender */
-  uint8_t agreed_txid[GZ_HASH_LEN];
+  uint8_t agreed_txid[GZ_HASH_LEN]; /* the last they agreed on; 0: none */
   known k[KNOWN];
 } row;
 
@@ -126,8 +126,12 @@ bool gz_guards_watch(gz_guards *gs, const uint8_t txid[GZ_HASH_LEN], uint32_t vo
   for (size_t i = 0; i < ROWS && r == NULL; i++)
     if (gs->r[i].serial == 0) r = &gs->r[i];
   if (r == NULL) return false;
-  /* set again: start from nothing, so that the spend found is told again */
-  memset(r, 0, sizeof *r);
+  /* set again: every look is void, so that the spend found is told again.
+   * The spenders seen are kept: their signatures still hold, and the
+   * penalties that wait keep their place (class_of). */
+  if (r->serial == 0) memset(r, 0, sizeof *r);
+  r->release_set = false;
+  r->agreed = false;
   r->serial = ++gs->serial;
   r->first = first;
   memcpy(r->txid, txid, GZ_HASH_LEN);
@@ -161,7 +165,7 @@ void gz_guards_note(gz_guards *gs, const gz_chainw_event *ev) {
     known_add(r, ev->txid, ev->vin)->told_at = now_of(gs);
   } else if (ev->kind == GZ_CHAINW_OUTPOINT_SPENT || ev->kind == GZ_CHAINW_OUTPOINT_UNSPENT) {
     r->agreed = ev->kind == GZ_CHAINW_OUTPOINT_SPENT;
-    memcpy(r->agreed_txid, ev->txid, GZ_HASH_LEN);
+    if (r->agreed) memcpy(r->agreed_txid, ev->txid, GZ_HASH_LEN);
   }
 }
 
@@ -194,7 +198,8 @@ static void tx_unref(gz_guard_tx *t) {
 
 /* How much a copy matters at this guard. 2: it spends a transaction that its
  * own server names as an output's spender, so that the server can take it
- * now. 1: one that any server has shown. 0: anything else. */
+ * now. 1: one that any server has shown, or that the servers agreed on (the
+ * penalty may be the answer to that alone). 0: anything else. */
 static int class_of(const guard *g, const gz_guard_tx *t) {
   const gz_guards *gs = g->all;
   int c = 0;
@@ -205,6 +210,7 @@ static int class_of(const guard *g, const gz_guard_tx *t) {
       if (g->s[i].serial == r->serial && g->s[i].named && same(g->s[i].txid, t->spends[n])) return 2;
       for (size_t k = 0; k < KNOWN; k++)
         if (r->k[k].used && same(r->k[k].txid, t->spends[n])) c = 1;
+      if (same(r->agreed_txid, t->spends[n])) c = 1;
     }
   }
   return c;
@@ -244,6 +250,7 @@ void gz_guards_copy(gz_guards *gs, gz_guard_tx *tx, gz_chainw_copy_info *out) {
   for (size_t i = 0; i < gs->n; i++) {
     guard *g = &gs->g[i];
     size_t k = 0;
+    if (class_of(g, tx) > 0) out->answers = true;
     if (g->wrong) continue;
     while (k < g->n_q && !same(g->q[k].tx->txid, tx->txid)) k++;
     if (k < g->n_q) {

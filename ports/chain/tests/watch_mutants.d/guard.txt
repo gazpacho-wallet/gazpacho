@@ -44,7 +44,10 @@ g-void-waits ## guard.c ## r->first == g->s[i].first) g->s[i].next = 0; ## r->fi
 g-set-again-hurries ## guard.c ## if (s->first != r->first) s->next = 0; ## s->next = 0;
 g-set-again-silent ## guard.c ## s->first = r->first;\n      s->named = false; ## s->first = r->first;
 g-room-stale ## guard.c ## if (gs->cfg.put(gs->cfg.put_ctx, &ev) != 1) continue; ## while (gs->cfg.put(gs->cfg.put_ctx, &ev) != 1) continue;
-g-every-output ## chainw.c ## if (m->first && w->guards != NULL &&\n ## if (!tx && w->guards != NULL &&\n
+g-every-output ## chainw.c ## if (rc == GZ_CHAINW_OK && m == NULL) {\n      m = ## if (rc == GZ_CHAINW_OK && w->guards != NULL && !tx) (void)gz_guards_watch(w->guards, txid, vout, false);\n    if (rc == GZ_CHAINW_OK && m == NULL) {\n      m =
+g-agreed-rank ## guard.c ## if (same(r->agreed_txid, t->spends[n])) c = 1; ## ;
+g-unspent-rank ## guard.c ## if (r->agreed) memcpy(r->agreed_txid, ev->txid, GZ_HASH_LEN); ## memcpy(r->agreed_txid, ev->txid, GZ_HASH_LEN);
+g-set-again-forgets ## guard.c ## if (r->serial == 0) memset(r, 0, sizeof *r); ## memset(r, 0, sizeof *r);
 g-room-lost ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_broadcast(&w->room); ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_signal(&w->room);
 k-guard-release ## chainw.c ## if (rc == GZ_CHAINW_OK && w->guards != NULL) gz_guards_release(w->guards, txid, delay_ms); ## ;
 k-guard-stop-interrupt ## guard.c ## gs->stop = true;\n  interrupt_all(gs); ## gs->stop = true;\n  pthread_cond_broadcast(&gs->cv);

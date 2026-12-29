@@ -53,7 +53,6 @@ typedef struct request {
  * too many without asking the worker. */
 typedef struct mirror {
   bool tx; /* else an outpoint */
-  bool first; /* set with GZ_CHAINW_FIRST, once: kept */
   uint8_t txid[GZ_HASH_LEN];
   uint32_t vout;
 } mirror;
@@ -232,7 +231,7 @@ static void apply_requests(gz_chainw *w) {
         if (rc == GZ_CHAINW_OK && r->tag) gz_watch_tag(w->engine, true, r->txid, 0, r->tag);
         break;
       case REQ_WATCH_OUTPOINT:
-        rc = gz_watch_outpoint(w->engine, r->txid, r->vout, r->depth, r->flags & ~GZ_CHAINW_FIRST);
+        rc = gz_watch_outpoint(w->engine, r->txid, r->vout, r->depth, r->flags);
         if (rc == GZ_CHAINW_OK && r->tag) gz_watch_tag(w->engine, false, r->txid, r->vout, r->tag);
         break;
       case REQ_DROP_TX: gz_watch_drop_tx(w->engine, r->txid); break;
@@ -523,7 +522,7 @@ static mirror *set_find(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], 
 static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uint32_t vout,
                      uint32_t depth, unsigned flags, uint32_t tag) {
   if (w == NULL || txid == NULL || depth > GZ_CHAINW_MAX_DEPTH ||
-      (flags & ~(tx ? GZ_CHAINW_NOT_BEFORE : GZ_CHAINW_NOT_BEFORE | GZ_CHAINW_FIRST)) != 0)
+      (flags & ~GZ_CHAINW_NOT_BEFORE) != 0)
     return GZ_CHAINW_INVALID;
   request r;
   memset(&r, 0, sizeof r);
@@ -546,12 +545,6 @@ static int watch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], uin
       m->tx = tx;
       m->vout = vout;
       memcpy(m->txid, txid, GZ_HASH_LEN);
-    }
-    if (rc == GZ_CHAINW_OK) {
-      m->first = m->first || (flags & GZ_CHAINW_FIRST) != 0;
-      if (m->first && w->guards != NULL &&
-          !gz_guards_watch(w->guards, txid, vout, (flags & GZ_CHAINW_NOT_BEFORE) != 0))
-        w->unguarded++;
     }
   }
   pthread_mutex_unlock(&w->mu);
@@ -591,10 +584,7 @@ static int unwatch_any(gz_chainw *w, bool tx, const uint8_t txid[GZ_HASH_LEN], u
   mirror *m = set_find(w, tx, txid, vout);
   if (m != NULL) {
     rc = enqueue(w, &r);
-    if (rc == GZ_CHAINW_OK) {
-      if (m->first && w->guards != NULL) gz_guards_unwatch(w->guards, txid, vout);
-      *m = w->set[--w->set_count];
-    }
+    if (rc == GZ_CHAINW_OK) *m = w->set[--w->set_count];
   }
   pthread_mutex_unlock(&w->mu);
   return rc;
@@ -606,6 +596,28 @@ int gz_chainw_unwatch_tx(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN]) {
 
 int gz_chainw_unwatch_outpoint(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
   return unwatch_any(w, false, txid, vout);
+}
+
+int gz_chainw_guard(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, bool held) {
+  int rc = GZ_CHAINW_OK;
+  if (w == NULL || txid == NULL) return GZ_CHAINW_INVALID;
+  if (w->guards == NULL) return GZ_CHAINW_OK;
+  pthread_mutex_lock(&w->mu);
+  if (!gz_guards_watch(w->guards, txid, vout, held)) {
+    w->unguarded++;
+    rc = GZ_CHAINW_FULL;
+  }
+  pthread_mutex_unlock(&w->mu);
+  return rc;
+}
+
+int gz_chainw_unguard(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t vout) {
+  if (w == NULL || txid == NULL) return GZ_CHAINW_INVALID;
+  if (w->guards == NULL) return GZ_CHAINW_OK;
+  pthread_mutex_lock(&w->mu);
+  gz_guards_unwatch(w->guards, txid, vout);
+  pthread_mutex_unlock(&w->mu);
+  return GZ_CHAINW_OK;
 }
 
 int gz_chainw_release(gz_chainw *w, const uint8_t txid[GZ_HASH_LEN], uint32_t delay_ms) {

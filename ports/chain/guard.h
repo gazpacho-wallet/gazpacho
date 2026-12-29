@@ -61,7 +61,7 @@ void gz_guards_join(gz_guards *gs);
 /* After gz_guards_join (or without a start). */
 void gz_guards_free(gz_guards *gs);
 
-/* mu held, from the loop. The watches with GZ_CHAINW_FIRST; the meaning of
+/* mu held, from the loop. The outputs of gz_chainw_guard; the meaning of
  * setting again, of `held` and of a release is the engine's (watch.h). False:
  * there is no room for one more (GZ_CHAINW_GUARDED_MAX). */
 bool gz_guards_watch(gz_guards *gs, const uint8_t txid[GZ_HASH_LEN], uint32_t vout, bool held);
