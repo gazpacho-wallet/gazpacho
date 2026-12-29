@@ -80,6 +80,7 @@ typedef enum {
                              or payouts that are not this plan's path */
     GZ_XB_NOT_PAYOUT,     /* a host plan, or a member plan with no payouts: nothing a locked wallet may run */
     GZ_XB_NO_SPACE,
+    GZ_XB_VERSION,        /* a solo tree's factory and gz_xb_load: this caller does not run its walk (exit.md 6.6) */
     GZ_XB_FAMILY          /* spec/safety-rule.md 3b: the register this build compiled does not admit a family of
                            * the entry (AX-5 the payouts, AX-9 the distribution); nothing is written */
 } gz_xb_err_t;
@@ -133,5 +134,55 @@ int gz_xb_contents_get(gz_bytes_t contents, size_t i, gz_bytes_t *entry);
  * its plan and payouts loaded as the journal's records would be. The
  * caller then calls gz_xe_resume and gives it the chain's events. */
 gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry);
+
+/* ---- a solo tree's factory (exit.md 6.4a, 6.6; solo-4 part 2b) -------------------
+ *
+ * The same entry, its two records as part 2a writes them: a plan with field 22 (the channel output's index) and a set
+ * of payouts with no field 10, since a solo tree has no leaf transaction. gz_xb_load answers GZ_XB_VERSION for one:
+ * NOTHING IN A RELEASE PROGRAM RUNS THE WALK (tests/exit/check_solo_unreachable.py). gz_xb_load_solo loads it with the
+ * walk's memory (`solo`, the caller's), the default parameters and no servers' port: no key, no coin and no answer of a
+ * fee server, so each payout goes with its anchor-only child and nothing else. GZ_XB_ARGUMENT for an entry that is not
+ * a solo tree's, and for a port that could sign or choose a fee (RULE-EXIT:SOLO_BUNDLE_KEYLESS). */
+gz_xb_err_t gz_xb_load_solo(gz_xe_t *x, gz_xe_solo_t *solo, const gz_xe_port_t *port, gz_bytes_t entry);
+
+/* Asked by the locked watcher's hand before every transaction of engine x it sends, a second lock beside the engine's
+ * own rules: 1 only for a package of a payout x holds, byte for byte, with that payout's own anchor-only child, while
+ * x's view stands synced at or above E. 0 for anything else of a solo tree: a transaction of the tree, a lone
+ * transaction, another child, anything below E. A leaf-pair engine's packages are not judged here (1). */
+int gz_xb_may_send(const gz_xe_t *x, const uint8_t *txs, size_t len, size_t parent_len);
+
+/* The end date of an entry: 1 and *end_height, or 0 when it does not read. For an entry this program cannot run and
+ * carries (GZ_XB_VERSION). */
+int gz_xb_entry_end(gz_bytes_t entry, uint32_t *end_height);
+
+/* ---- which records make the bundle's entries ---------------------------------------
+ *
+ * One set per ATTEMPT: the factory's scope and its funding outpoint (its local number). A lobby that starts again
+ * saves a second plan and a second set of payouts under the same scope; keyed by the scope alone they would replace
+ * the first attempt's, whose funding may still be the one that confirms, or pair one attempt's plan with the other's
+ * payouts. The caller keeps the records' bytes, one place per set, in the same order. */
+typedef struct {
+    uint8_t scope[32], local[32];
+    uint8_t has_plan, has_held;
+    uint8_t newest;          /* the scope's newest plan: the engine's own (a later plan replaces, until started) */
+    uint8_t live;            /* its funding confirmed (exit_live) */
+} gz_xb_set_t;
+
+typedef enum {
+    GZ_XB_NOTE_NONE = 0,     /* the record changes no set */
+    GZ_XB_NOTE_PUT,          /* its bytes are set *at's plan or payouts now, in place of any before */
+    GZ_XB_NOTE_DROP,         /* set *at is out: the last set took its place, *n is one less */
+    GZ_XB_NOTE_MARK,         /* the sets' ranks changed, no bytes */
+    GZ_XB_NOTE_FULL          /* no room: call again with room for one more set */
+} gz_xb_note_t;
+
+/* One journal record, in the journal's order. An exit_ended drops the set of the scope's newest plan only (the plan the
+ * engine ended); an attempt before it stays, ranked last: a payout of it that can never confirm costs a place, one
+ * dropped too early could cost the money. An exit_ended that does not read, or names an end this program does not
+ * know, drops nothing. */
+gz_xb_note_t gz_xb_note(gz_xb_set_t *set, size_t *n, size_t cap, const gz_record_t *r, size_t *at);
+/* Which sets go first when there are more than GZ_XB_MAX_FACTORIES, the lowest first (then the earliest E): 0 funded,
+ * 1 the scope's newest plan, 2 an earlier attempt. */
+int gz_xb_rank(const gz_xb_set_t *s);
 
 #endif

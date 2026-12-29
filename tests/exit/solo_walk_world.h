@@ -28,14 +28,37 @@
 #define NM 4u
 #define NSRV 3
 
-static const uint8_t SCOPE[32] = { 0x50, 0x10, 0x04 };
-static gz_tree_t TREE;
-static gz_payouts_t PS;
+typedef struct { int is_tx, used, fresh, failed; gz_outpoint_t op; int known; uint8_t last[32]; uint32_t conf; } watch_t;
+
+/* One factory of the wallet: its tree, the member's plan and payouts, its engine and that engine's watches. The names
+ * below are those of factory CI; one chain, one mempool and one journal for them all. */
+#define NCX 3
+static struct {
+    uint8_t scope[32];
+    gz_tree_t tree;
+    gz_payouts_t ps;
+    int built;
+    uint32_t me;                                        /* the member whose engine runs */
+    gz_xe_plan_t plan;
+    gz_xe_held_t held;
+    gz_xe_t x;
+    gz_xe_solo_t solo;
+    watch_t w[64];
+    size_t nw;
+} CX[NCX];
+static int CI;
+#define SCOPE (CX[CI].scope)
+#define TREE (CX[CI].tree)
+#define PS (CX[CI].ps)
+#define ME (CX[CI].me)
+#define PLAN (CX[CI].plan)
+#define HELD (CX[CI].held)
+#define X (CX[CI].x)
+#define SOLO (CX[CI].solo)
+#define W (CX[CI].w)
+#define NW (CX[CI].nw)
 static uint8_t HOSTK[33], MEM[NM][33], SCR[NM][34];
 static uint8_t SIGS[GZ_TREE_MAX_NODES][64], PSIGS[GZ_PAYOUT_MAX][64];
-static uint32_t ME;                                     /* the member whose engine runs */
-static gz_xe_plan_t PLAN;
-static gz_xe_held_t HELD;
 
 static int verify_any(void *c, const uint8_t *tx, size_t n, uint64_t a, const uint8_t s[34])
 {
@@ -90,6 +113,7 @@ static void build_tree(void)
     in.host_key = HOSTK; in.member_keys = (const uint8_t(*)[33])MEM;
     in.end_height = E0; in.tree_feerate = 100; in.lstock_csv = 144;
     tr_sha256((const uint8_t *)"gazpacho test solo funding", 26, in.funding_txid);
+    in.funding_txid[7] ^= (uint8_t)CI;                  /* another factory, another funding */
     in.funding_amount = prm.funding_amount;
     if (!cr.agg_tweak(cr.ctx, HOSTK, (const uint8_t(*)[33])MEM, NM, NULL, internal, key)) abort();
     in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
@@ -159,12 +183,18 @@ static void evict(tx_t *t)
     while ((c = child_of(t)) != NULL) evict(c);
 }
 
+static int UNFUNDED[NCX];                               /* that factory's funding never confirmed */
+
 /* An output's height: the funding's is old; 0 in the mempool, -1 none. */
 static int64_t out_at(const uint8_t op[36], uint64_t *value)
 {
     uint32_t v = (uint32_t)op[32] | (uint32_t)op[33] << 8;
     tx_t *t;
-    if (memcmp(op, PLAN.funding.txid, 32) == 0) { *value = PLAN.node[0].in_amount; return E0 - 5000; }
+    for (int k = 0; k < NCX; k++)
+        if (CX[k].built && memcmp(op, CX[k].plan.funding.txid, 32) == 0) {
+            *value = CX[k].plan.node[0].in_amount;
+            return UNFUNDED[k] ? -1 : (int64_t)E0 - 5000;
+        }
     if (!(t = tx_by(op)) || v >= t->n_out) return -1;
     *value = t->outv[v];
     return t->height;
@@ -408,8 +438,6 @@ static int p_observe(void *c, const uint8_t scope[32], const gz_outpoint_t *spen
 
 /* ---- the engine, its journal and its view of the chain ------------------------------ */
 
-static gz_xe_t X;
-static gz_xe_solo_t SOLO;
 static gz_xso_setting_t SETTING = { GZ_XSO_NORMAL, { 0, 0, 0, 0, 0 } };
 static gz_action_t LSLOTS[GZ_XE_MAX_STEP_ACTIONS];
 static uint8_t LBYTES[1u << 20];
@@ -421,16 +449,13 @@ static size_t JU, NJ;
 static rec_t J[6000];
 static uint64_t BATCH;
 
-typedef struct { int is_tx, used, fresh, failed; gz_outpoint_t op; int known; uint8_t last[32]; uint32_t conf; } watch_t;
-static watch_t W[64];
-static size_t NW;
-
 static int DROP;                                        /* broadcasts lost on the way */
 static int LATE;                                        /* watches not answered */
 static gz_outpoint_t MUM_OP;                            /* the source never answers the watch on it */
 static int MUM_ON;
 static int CUT;                                         /* > 0: the program dies right after its CUT-th save */
 static int DEAD;
+static int AWAY;                                        /* the wallet is locked: saves go to the watcher's log, not the journal */
 static gz_outpoint_t FAKE_OP;                           /* the source says a made-up transaction spends it, B deep */
 static int FAKE_ON;
 static gz_outpoint_t DEEP_OP[2];                        /* spent deeper than the view follows */
@@ -441,14 +466,16 @@ static push_t PU[3000];
 static size_t NPU;
 static char LOGS[600][320];
 static size_t NLOG;
+static int (*ASK)(const uint8_t *txs, size_t len, size_t parent_len);   /* the locked watcher's hand, asked before each send */
+static int BAD_ASK;                                     /* must stay 0: something was sent that it refuses */
 static int BAD_ORDER, BAD_PATH, BAD_EARLY;              /* must stay 0: a child sent before its save; a path transaction sent;
                                                          * anything sent below E */
 
 static size_t jcount(uint32_t type) { size_t n = 0; for (size_t i = 0; i < NJ; i++) n += J[i].type == type; return n; }
-static size_t logs(const char *what) { size_t n = 0; for (size_t i = 0; i < NLOG; i++) n += strstr(LOGS[i], what) != NULL; return n; }
+static inline size_t logs(const char *what) { size_t n = 0; for (size_t i = 0; i < NLOG; i++) n += strstr(LOGS[i], what) != NULL; return n; }
 
 /* The n-th last record of `type` with field f1 (1 byte) == v1, or any when f1 is 0. */
-static int jlast(uint32_t type, uint64_t f1, uint8_t v1, gz_bytes_t *s)
+static inline int jlast(uint32_t type, uint64_t f1, uint8_t v1, gz_bytes_t *s)
 {
     for (size_t i = NJ; i-- > 0;) {
         gz_bytes_t v;
@@ -458,7 +485,7 @@ static int jlast(uint32_t type, uint64_t f1, uint8_t v1, gz_bytes_t *s)
     return 0;
 }
 
-static uint64_t ju64(gz_bytes_t s, uint64_t f)
+static inline uint64_t ju64(gz_bytes_t s, uint64_t f)
 {
     gz_bytes_t v;
     return gz_rec_find(s, f, &v) == 1 && v.len == 8 ? gz_get_u64(v.data) : UINT64_MAX;
@@ -487,7 +514,7 @@ static void run_list(void)
         switch (a->kind) {
         case GZ_ACTION_SAVE:
             BATCH++;
-            for (size_t k = 0; k < a->u.save.n_records; k++) {
+            for (size_t k = 0; k < a->u.save.n_records && !AWAY; k++) {
                 const gz_record_t *r = &a->u.save.records[k];
                 if (NJ == sizeof J / sizeof J[0] || JU + r->bytes.len > sizeof JB) abort();
                 memcpy(JB + JU, r->bytes.data, r->bytes.len);
@@ -510,6 +537,7 @@ static void run_list(void)
             u->tip = TIP; u->fork = FORK; u->own = cl != GZ_XE_CHILD_LEN; u->child_fee = u->own ? c.fee : 0;
             for (uint32_t k = 0; k < TREE.n_nodes; k++) BAD_PATH |= memcmp(TREE.node[k].txid, t.txid, 32) == 0;
             BAD_EARLY |= TIP < E0;
+            BAD_ASK |= ASK && !ASK(p, pl + cl, pl);
             if (u->own) BAD_ORDER |= !child_saved(c.txid);
             if (DROP || NRES + 2 > 64) break;
             ok = offer(p, pl, p + pl, cl, &cls);
@@ -662,7 +690,7 @@ static void hear(void)
 }
 
 /* "Synced" said once more for the same block: nothing new. */
-static void synced_again(void)
+static inline void synced_again(void)
 {
     gz_chain_event_t c;
     memset(&c, 0, sizeof c);
@@ -673,7 +701,7 @@ static void synced_again(void)
 }
 
 /* The source names a transaction in its mempool on `o`, which no fee server reports. */
-static void named_only(gz_outpoint_t o)
+static inline void named_only(gz_outpoint_t o)
 {
     gz_chain_event_t e;
     memset(&e, 0, sizeof e);
@@ -682,7 +710,7 @@ static void named_only(gz_outpoint_t o)
     feed(&e);
 }
 
-static size_t watches(void) { size_t n = 0; for (size_t i = 0; i < NW; i++) n += W[i].used != 0; return n; }
+static inline size_t watches(void) { size_t n = 0; for (size_t i = 0; i < NW; i++) n += W[i].used != 0; return n; }
 
 static gz_status_t engine_on(int solo)
 {
@@ -731,19 +759,21 @@ static void step(void)
     while (DEAD) { restart(); hear(); }
 }
 
-static void next(void) { mine(); step(); }
+static inline void next(void) { mine(); step(); }
 
 /* A fresh world at tip `tip` with the member's plan and payouts held. */
 static void world(uint32_t m, uint32_t tip)
 {
     int ref = 0;
-    static int built;
-    if (!built) { build_tree(); built = 1; }
+    static const uint8_t scope[32] = { 0x50, 0x10, 0x04 };
+    CI = 0;
+    memcpy(SCOPE, scope, 32);
+    if (!CX[0].built) { build_tree(); CX[0].built = 1; }
     make_member(m);
     memset(T, 0, sizeof T);
     NT = JU = NJ = NPU = NLOG = 0;
     BATCH = 0;
-    DROP = LATE = MUM_ON = CUT = FAKE_ON = N_DEEP = LOCKED = LIAR = MUTE = BAD_ORDER = BAD_PATH = BAD_EARLY = 0;
+    AWAY = DROP = LATE = MUM_ON = CUT = FAKE_ON = N_DEEP = LOCKED = LIAR = MUTE = BAD_ORDER = BAD_PATH = BAD_EARLY = BAD_ASK = 0;
     N_BUMP = 0;
     SETTING.preset = GZ_XSO_NORMAL;
     TIP = tip; FORK = 1; MARKET = 0; RATE = 10000;
@@ -794,14 +824,14 @@ static size_t pushes_now(size_t j)
 }
 
 /* 1: the chain view shows another transaction than the channel payout on the channel output, in a mempool. */
-static int race_seen(void)
+static inline int race_seen(void)
 {
     const gz_xe_fact_t *f = &X.chan[PLAN.n_nodes - 1];
     return f->known && f->conf == 0 && memcmp(f->spender, HELD.p[pay_on(PLAN.n_nodes)].txid, 32) != 0;
 }
 
 /* The most a child of the channel payout pushed at this block takes. */
-static uint64_t chan_most(void)
+static inline uint64_t chan_most(void)
 {
     uint64_t m = 0;
     for (size_t i = 0; i < NPU; i++)
@@ -810,7 +840,7 @@ static uint64_t chan_most(void)
     return m;
 }
 
-static void journal_add(uint32_t type, const uint8_t *b, size_t n)
+static inline void journal_add(uint32_t type, const uint8_t *b, size_t n)
 {
     if (NJ == sizeof J / sizeof J[0] || JU + n > sizeof JB) abort();
     memcpy(JB + JU, b, n);
@@ -823,5 +853,6 @@ static void sound(void)
     CHECK(!BAD_ORDER);
     CHECK(!BAD_PATH);
     CHECK(!BAD_EARLY);
+    CHECK(!BAD_ASK);
 }
 #endif

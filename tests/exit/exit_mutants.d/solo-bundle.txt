@@ -1,0 +1,30 @@
+# The bundle and the locked watcher of a solo tree's factory (solo-4 part 2b; exit.md 6.4a, 6.6; SOLO-TREE.md 6). Killed by test_exit_solo_bundle; xsb-leaf-pair by test_exit_engine.
+xsb-version-corrupt ## exit_bundle.c ## if (st == GZ_ERR_VERSION) return GZ_XB_VERSION; ## (void)0;
+xsb-keyed-port ## exit_bundle.c ## if (!solo || (port && port_acts(port))) ## if (!solo)
+xsb-port-sweep ## exit_bundle.c ## return p->sweep || p->fee_rate ## return p->fee_rate
+xsb-port-rate ## exit_bundle.c ## return p->sweep || p->fee_rate || p->bump ## return p->sweep || p->bump
+xsb-port-bump ## exit_bundle.c ## p->fee_rate || p->bump || p->child ## p->fee_rate || p->child
+xsb-port-child ## exit_bundle.c ## p->bump || p->child || p->estimate ## p->bump || p->estimate
+xsb-port-estimate ## exit_bundle.c ## p->child || p->estimate; ## p->child;
+xsb-leaf-pair ## exit_bundle.c ## if (solo && !x->plan.solo) return GZ_XB_ARGUMENT; ## (void)0;
+xsb-hand-below-e ## exit_bundle.c ## || x->tip < x->plan.end_height) return 0; ## ) return 0;
+xsb-hand-e-plus-1 ## exit_bundle.c ## || x->tip < x->plan.end_height) return 0; ## || x->tip <= x->plan.end_height) return 0;
+xsb-hand-unsynced ## exit_bundle.c ## || !x->tip_synced || ## ||
+xsb-hand-any-parent ## exit_bundle.c ## && memcmp(txs, h->tx, h->len) == 0 && ## &&
+xsb-hand-any-child ## exit_bundle.c ##  &&\n            memcmp(txs + parent_len, h->child, GZ_XE_CHILD_LEN) == 0) ## )
+xsb-hand-open ## exit_bundle.c ##             return 1;\n    }\n    return 0;\n}\n\nint gz_xb_entry_end ##             return 1;\n    }\n    return 1;\n}\n\nint gz_xb_entry_end
+xsb-by-scope ## exit_bundle.c ## if (same_scope(&set[i], v.data) && memcmp(set[i].local, local, 32) == 0) break; ## if (same_scope(&set[i], v.data)) break;
+xsb-by-funding ## exit_bundle.c ## if (same_scope(&set[i], v.data) && memcmp(set[i].local, local, 32) == 0) break; ## if (memcmp(set[i].local, local, 32) == 0) break;
+xsb-newest-kept ## exit_bundle.c ## if (same_scope(&set[k], v.data)) set[k].newest = 0; ## (void)0;
+xsb-newest-all ## exit_bundle.c ## if (same_scope(&set[k], v.data)) set[k].newest = 0; ## set[k].newest = 0;
+xsb-live-unranked ## exit_bundle.c ## set[i].live = 1; ## (void)0;
+xsb-live-any ## exit_bundle.c ## (named ? memcmp(set[i].local, local, 32) != 0 : !set[i].newest) ## (!named && !set[i].newest)
+xsb-live-unnamed ## exit_bundle.c ## (named ? memcmp(set[i].local, local, 32) != 0 : !set[i].newest) ## (!named || memcmp(set[i].local, local, 32) != 0)
+xsb-end-any ## exit_bundle.c ##  || v.data[0] < GZ_XE_END_TREE_PATH_DONE ||\n        v.data[0] > GZ_XE_END_MAX) ## )
+xsb-end-newer ## exit_bundle.c ##  ||\n        v.data[0] > GZ_XE_END_MAX) ## )
+xsb-end-wrong ## exit_bundle.c ## if (!same_scope(&set[i], scope) || !set[i].newest) continue; ## if (!same_scope(&set[i], scope)) continue;
+xsb-end-other-lobby ## exit_bundle.c ## if (!same_scope(&set[i], scope) || !set[i].newest) continue; ## if (!set[i].newest) continue;
+xsb-end-kept ## exit_bundle.c ## set[i] = set[--*n]; ## (void)0;
+xsb-rank-live-last ## exit_bundle.c ## return s->live ? 0 : s->newest ? 1 : 2; ## return s->newest ? 1 : 2;
+xsb-rank-newest ## exit_bundle.c ## return s->live ? 0 : s->newest ? 1 : 2; ## return s->live ? 0 : 1;
+xsb-full-over ## exit_bundle.c ## if (*n >= cap) return GZ_XB_NOTE_FULL; ## if (*n > cap) return GZ_XB_NOTE_FULL;

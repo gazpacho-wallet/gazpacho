@@ -137,6 +137,17 @@ target_link_libraries(test_exit_solo_walk PRIVATE gazpacho_exit gazpacho_tree_im
 add_test(NAME exit_solo_walk COMMAND test_exit_solo_walk)
 add_test(NAME hostile_solo_walk COMMAND test_exit_solo_walk hostile)
 set_tests_properties(hostile_solo_walk PROPERTIES LABELS hostile)
+# The bundle and the locked watcher of a solo tree's factory (solo-4 part 2b): exit_bundle.c's entries loaded into the
+# walk with no key, over the same world with several factories, locks and unlocks; a model of random worlds. Its hostile
+# half alone is the hostile suite's HH-37.
+add_library(test_exit_solo_bundle_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_solo_bundle.c)
+target_link_libraries(test_exit_solo_bundle_obj PRIVATE gazpacho_exit gazpacho_tree_import)
+target_compile_options(test_exit_solo_bundle_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_solo_bundle $<TARGET_OBJECTS:test_exit_solo_bundle_obj>)
+target_link_libraries(test_exit_solo_bundle PRIVATE gazpacho_exit gazpacho_tree_import)
+add_test(NAME exit_solo_bundle COMMAND test_exit_solo_bundle)
+add_test(NAME hostile_solo_locked COMMAND test_exit_solo_bundle hostile)
+set_tests_properties(hostile_solo_locked PROPERTIES LABELS hostile)
 if(GZ_PYTHON3)
   # nothing outside this library reaches the walk, and a solo-tree factory is still refused at load
   add_test(NAME exit_solo_unreachable COMMAND ${GZ_PYTHON3} ${GZ_EXIT_TESTS}/check_solo_unreachable.py ${PROJECT_SOURCE_DIR})
@@ -229,6 +240,7 @@ solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
 solo_walk_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_walk_obj>,;>
+solo_bundle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_bundle_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the
