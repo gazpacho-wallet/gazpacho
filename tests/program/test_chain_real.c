@@ -744,14 +744,14 @@ static void crowd(int hostile)
 {
     static const unsigned ahead[3] = {0, 60, 1000};
     unsigned next = 0;
-    for (int a = 0; a < 3; a++) {
+    for (int a = 0; a < 3 && !failures; a++) { /* a failure is said at once, not after five more */
         static gzp_chain_t c;
         serve_all(HANG, hostile + 1);
         S.post_ms = 300;
         S.spent = 1;
         open_chain(&c, hostile + 1, NULL);
         CHECK(c.n_guards == (size_t)hostile + 1);
-        for (int again = 0; again < 2; again++) {
+        for (int again = 0; again < 2 && !failures; again++) {
             uint64_t from;
             if (again) gzp_chain_restart(&c);
             pthread_mutex_lock(&MU);
