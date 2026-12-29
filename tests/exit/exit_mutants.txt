@@ -364,7 +364,7 @@ push-child-unchecked ## exit_engine.c ## if (len > sizeof x->child_buf || !child
 push-check-lock ## exit_engine.c ## if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0; ## if (info.version != 3 || info.n_in < 2) return 0;
 push-check-sum ## exit_engine.c ## if (sum != anchor + coin - fee) return 0; ## (void)0;
 push-child-vsize ## exit_engine.c ## if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0; ## (void)0;
-push-load-ignored ## exit_engine.c ## if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) child_remember(x, i, id.data); ## (void)tp;
+push-load-ignored ## exit_engine.c ## if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) {\n                    child_remember(x, i, id.data); ## tp.data, 32) == 0) {\n                    (void)0;
 push-none-silent ## exit_engine.c ## if ((st = log_note(x, out, "exit_child_none")) != GZ_OK) return st; ## (void)0;
 push-none-every-tip ## exit_engine.c ##     if (!x->child_none_noted) {\n        x->child_none_noted = 1; ##     if (1) {\n        x->child_none_noted = 1;
 push-asked-every ## exit_engine.c ## if (x->dc[i].asked_fee != fee) { ## if (1) {

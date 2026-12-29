@@ -4516,7 +4516,7 @@ static int solo_own_step(const gz_xe_t *x, size_t j, const gz_xso_server_t *s)
 {
     for (size_t i = 0; i < x->plan.n_nodes; i++)
         if (solo_pay(x, i) == (int)j)
-            return x->st[i].ours && memcmp(s->txid, x->plan.node[i].txid, 32) == 0 && s->pkg_fee <= x->st[i].pkg_fee;
+            return memcmp(s->txid, x->plan.node[i].txid, 32) == 0 && s->pkg_fee <= x->st[i].pkg_fee;   /* 0: never sent */
     return 0;
 }
 

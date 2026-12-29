@@ -1100,6 +1100,6 @@ int main(int argc, char **argv)
         hh_dear_more();
     }
     if (!hostile)
-        for (unsigned k = 0; k < worlds; k++) { model(k + 1); if (!only) leave_model(k + 1); }
+        for (unsigned k = 0; k < worlds; k++) { model(k + 1); if (!only && k < 60) leave_model(k + 1); }   /* the rest: `leavemodel` */
     return check_done();
 }

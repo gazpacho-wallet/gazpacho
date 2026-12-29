@@ -251,6 +251,8 @@ static void hh_leave_fees(int done, uint32_t rate)
         CHECK_EQ(steps_sent(0, 1), TIP + (left + 1u) * L_A < E0 ? 1 : 0);
     }
     CHECK(standing(0).waits); CHECK_EQ(standing(0).confirmed, (unsigned)done);
+    /* mutant xsl-step-late-silent: once for each step still missing within M of its last block */
+    CHECK_EQ(logs("exit_step_late"), (unsigned)done + 1u);
     nxs(6);
     for (int m = 0; m < 4; m++) {
         uint64_t whole = done == 0 ? DIST_OWN : TREE_OWN;
@@ -410,11 +412,23 @@ static void hh_leave_sources(void)
     MARKET = 0; mine();
     CHECK(on_chain(PLAN.node[0].txid));
     CI = 0; restart(); hear_m();
-    /* mutant xsl-late-next */
     CHECK(tx_by(PLAN.node[1].txid) == NULL);
     LATE = 0; CI = 0; answer(); results();
     CHECK(tx_by(PLAN.node[1].txid) != NULL);
     nx(); CHECK_EQ(standing(0).confirmed, 2);
+    /* silent from the very start on: the block the exit began in is not a late one; said once, at the fourth after it */
+    members(last_start(2) - 8);
+    RATE = 100; MARKET = 50000;
+    hear_m();
+    LATE = 1;
+    leave_as(0, GZ_XE_WHY_USER);
+    for (unsigned k = 1; k <= 6; k++) {
+        nx();
+        /* mutant xsl-start-unmarked */
+        CHECK_EQ(logs("exit_payout_source_late"), k > GZ_XE_SOLO_LATE_SAY ? 1 : 0);
+        /* mutant xsl-late-next: never told whether the funding is spent, so nothing is sent */
+        CHECK_EQ(NPU, 0);
+    }
     /* the journal says the first step confirmed and the source is silent after a start: the second goes, not the first */
     members(last_start(2) - 8);
     RATE = 100;
@@ -564,8 +578,67 @@ static void hh_leave_coins(int again)
     for (int m = 0; m < 4; m++) CHECK(has(m) + child_paid(m) + 1u >= CHAN_OWN);
 }
 
+/* The report of every watch of member 0 at the block it already knows, and what it does. */
+static void look_again(void)
+{
+    CI = 0;
+    for (size_t i = 0; i < NW; i++) if (W[i].used && !W[i].fresh) report(&W[i]);
+    results();
+}
+
+/* HH-39j: what is and is not the wallet's own at E and before it. An attacker evicts the step's child: the wallet sees
+ * it on the anchor and answers in the same block, above it. The market falls and rises again: the dear package it sent
+ * first is still its own at E. A stranger's package cheaper than its own step is a stranger's all the same. */
+static void hh_leave_own(void)
+{
+    uint8_t op[36];
+    uint64_t was;
+    size_t n;
+    tx_t *r, *c;
+    members(last_start(2) - 2);
+    COINS = 1;
+    for (CI = 0; CI < 4; CI++) restart();
+    RATE = 8000; MARKET = 20000;
+    hear_m();
+    leave_as(0, GZ_XE_WHY_USER);
+    r = tx_by(PLAN.node[0].txid);
+    CHECK(r && (c = child_of(r)) != NULL);
+    if (!r || (c = child_of(r)) == NULL) return;
+    was = c->fee; n = NPU;
+    memcpy(op, c->in, 36);
+    evict(c);
+    other_tx(op, 0, was + 200, 153);
+    look_again();
+    /* mutant xsl-watch-no-anchor */
+    CHECK_EQ(NPU, n + 1); CHECK(PU[NPU - 1].child_fee >= was + 153);
+    evict(child_of(r));                                 /* and takes its own child back (replacement cycling) */
+    nx();
+    /* mutant xsl-own-fee-lower */
+    RATE = 3000; nxs(2);
+    r = tx_by(PLAN.node[0].txid); CHECK(r && !r->height && r->fee + 3u * 300u < pkg_fee(r));
+    while (TIP < E0 - 1) nx();
+    RATE = 45000;
+    nx();
+    CI = 0; CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 0); CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->n_own, 1);
+    to_the_end();
+    for (int m = 0; m < 4; m++) CHECK(has(m) + child_paid(m) + 1u >= DIST_OWN);
+
+    members(last_start(2) - 1);
+    RATE = 100; MARKET = 60000;
+    hear_m();
+    leave_as(0, GZ_XE_WHY_USER);
+    while (TIP < E0 - 1) nx();
+    memcpy(op, tx_by(PLAN.node[0].txid)->in, 36);
+    n = tx_by(PLAN.node[0].txid)->fee + 240u;
+    other_tx(op, 1000, n - 1u, 1000);
+    mine(); CI = 0; step();
+    /* mutant xsl-own-step-other: a contest the person is told of, not a step of its own */
+    CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 1); CHECK(logs("exit_payout_held ") >= 1);
+}
+
 static void hh_leave(void)
 {
+    hh_leave_own();
     test_leave_quiet(last_start(2), GZ_XE_WHY_USER);
     test_leave_too_late();
     for (int done = 0; done < 2; done++) { hh_leave_fees(done, 3000); hh_leave_fees(done, 20000); }

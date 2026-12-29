@@ -19,9 +19,9 @@ xr-reach-short ## exit_engine.c ## (uint64_t)x->tip + (uint64_t)p->n_steps * p->
 xr-resume-root ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) { ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && i != 0 && !x->st[i].ours)) {
 xr-resume-by-state ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) { ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && i == 0)) {
 xr-resume-none ## exit_engine.c ## if (x->st[i].state == GZ_XE_ST_SENT && !(end_started(x) && (i == 0 || !x->st[i].ours))) { ## if (x->st[i].state == GZ_XE_ST_SENT && !end_started(x)) {
-xr-mark-not-set ## exit_engine.c ##         x->st[i].ours = 1;\n ##         (void)0;\n
+xr-mark-not-set ## exit_engine.c ##         x->st[i].ours = 1;\n        pkg_sent ##         (void)0;\n        pkg_sent
 xr-mark-first-state ## exit_engine.c ## if (!x->st[i].ours) {\n        const uint8_t ## if (x->st[i].state == 0) {\n        const uint8_t
-xr-mark-not-read ## exit_engine.c ## id.data, 32) == 0) x->st[i].ours = 1; ## id.data, 32) == 0) (void)0;
+xr-mark-not-read ## exit_engine.c ##             x->st[i].ours = 1;\n            if (field(s, XS_FEE ##             (void)0;\n            if (field(s, XS_FEE
 xr-mark-by-state ## exit_engine.c ## x->st[i].state = v.data[0];\n        return GZ_OK; ## x->st[i].state = v.data[0];\n        x->st[i].ours = 1;\n        return GZ_OK;
 xr-depth-tip ## exit_engine.c ## if (!x->plan.host) return f->conf; ## (void)0;
 xr-buried-record ## exit_engine.c ## if (pay_buried(x, (size_t)j)) {\n            paid[0] ## if (x->pst[j].state == GZ_XE_ST_BURIED) {\n            paid[0]

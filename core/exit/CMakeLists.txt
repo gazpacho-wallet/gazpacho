@@ -141,7 +141,8 @@ add_test(NAME exit_solo_walk COMMAND test_exit_solo_walk)
 add_test(NAME hostile_solo_walk COMMAND test_exit_solo_walk hostile)
 set_tests_properties(hostile_solo_walk PROPERTIES LABELS hostile)
 # Leaving before the end date (part 2c; tests/exit/solo_leave.h): the same world with every member's wallet on one
-# chain; its hostile half is HH-39.
+# chain; its hostile half is HH-39. The leavers' model of random worlds runs on its own (a mutant's run has 60 of them).
+add_test(NAME exit_solo_leave_model COMMAND test_exit_solo_walk leavemodel 1200)
 add_test(NAME hostile_solo_leave COMMAND test_exit_solo_walk leave)
 set_tests_properties(hostile_solo_leave PROPERTIES LABELS hostile)
 # The bundle and the locked watcher of a solo tree's factory (solo-4 part 2b): exit_bundle.c's entries loaded into the
@@ -349,4 +350,10 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/solo_payout_regtest.py $<TARGET_FILE:solo_payout_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/solo_payout_regtest_work)
   set_tests_properties(exit_solo_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Leaving before the end date (part 2c): every member of a real solo tree runs its own engine (exit_regtest,
+  # GZ_TEST_SOLO=1), one or two leave early, and a chain ledger follows every satoshi of the funding.
+  add_test(NAME exit_solo_leave_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/solo_leave_regtest.py $<TARGET_FILE:exit_regtest>
+            $<TARGET_FILE:solo_payout_regtest> ${CMAKE_CURRENT_BINARY_DIR}/solo_leave_regtest_work)
+  set_tests_properties(exit_solo_leave_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
