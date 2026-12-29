@@ -471,6 +471,7 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     was = *st;
     r = tip_as(p, lim, st, obs, d, 1, &step);
     if (r != GZ_XSO_OK || !step.have || replaces_all(p, &st->po, obs, &step, d)) return r;
+    /* The first pass's state is put back and its events in `d` are dropped on purpose: tip_as writes `d` anew. */
     *st = was;                                                  /* RULE:SOLO_OWN_STEP_OUTBID: else a competitor as any */
     return tip_as(p, lim, st, obs, d, 0, &step);
 }

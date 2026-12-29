@@ -5,6 +5,8 @@
 #ifndef SOLO_LEAVE_H
 #define SOLO_LEAVE_H
 
+#include "gazpacho/exit_hostrec.h"
+
 #define L_A 6u                                          /* gz_exit_signet's A, B */
 #define L_B 3u
 
@@ -265,13 +267,13 @@ static void hh_leave_fees(int done, uint32_t rate, int again)
         CHECK_EQ(steps_sent(0, 1), TIP + (left + 1u) * L_A < E0 ? 1 : 0);
     }
     CHECK(standing(0).waits); CHECK_EQ(standing(0).confirmed, (unsigned)done);
-    /* mutant xsl-own-fee-step-load: a start just before E knows the bare step it sent for its own */
-    if (again) { CI = 0; restart(); }
+    if (again) { CI = 0; restart(); }                   /* a start just before E knows the bare step it sent for its own */
     /* mutant xsl-step-late-silent: once for each step still missing within M of its last block */
     CHECK_EQ(logs("exit_step_late"), (unsigned)done + 1u);
     nxs(6);
     for (int m = 0; m < 4; m++) {
         uint64_t whole = done == 0 ? DIST_OWN : TREE_OWN;
+        /* mutant xsl-own-fee-step-load */
         CHECK(has(m) + child_paid(m) + 1u >= whole && has(m) + child_paid(m) <= whole);
         CHECK(has(m) >= CHAN_OWN - CHAN_OWN / 10u);
         CHECK_EQ(how_ended(m), done == 0 ? GZ_XE_END_DISTRIBUTION : GZ_XE_END_PAID_AT_END_DATE);
@@ -752,12 +754,12 @@ static void hh_leave_own(void)
     CHECK_EQ(NPU, n + 1); CHECK(PU[NPU - 1].child_fee >= was + 153);
     evict(child_of(r));                                 /* and takes its own child back (replacement cycling) */
     nx();
-    /* mutant xsl-own-fee-lower */
     RATE = 3000; nxs(2);
     r = tx_by(PLAN.node[0].txid); CHECK(r && !r->height && r->fee + 3u * 300u < pkg_fee(r));
     while (TIP < E0 - 1) nx();
     RATE = 45000;
     nx();
+    /* mutant xsl-own-fee-lower */
     CI = 0; CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 0); CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->n_own, 1);
     to_the_end();
     for (int m = 0; m < 4; m++) CHECK(has(m) + child_paid(m) + 1u >= DIST_OWN);
@@ -774,6 +776,274 @@ static void hh_leave_own(void)
     mine(); CI = 0; step();
     /* mutant xsl-own-step-other: a contest the person is told of, not a step of its own */
     CHECK_EQ(gz_xe_solo_state(&X, pay_on(0))->live, 1); CHECK(logs("exit_payout_held ") >= 1);
+}
+
+/* ---- HH-39k: the host's recovery (exit_hostrec.h) and a member that leaves, on the one chain ------------------- */
+
+static size_t m_tx(const uint8_t in[36], uint32_t seq, uint32_t lock, const uint64_t *v, const uint8_t (*sc)[34], size_t n,
+                   uint8_t *tx, uint8_t txid[32]);
+
+static gz_xhr_plan_t HPLAN;
+static struct {
+    gz_xhr_t x;
+    uint8_t rec[GZ_XHR_RECORD_MAX];                     /* the host's disk: the record, and each channel's stop */
+    size_t rec_len;
+    uint8_t stopped[NM];
+    uint8_t tx[NM][320], txid[NM][32];                  /* its latest commitment of each channel: b to the member */
+    size_t len[NM];
+    uint64_t b[NM], local[NM];
+    gz_xhr_spend_t in[GZ_TREE_MAX_NODES], out[NM];
+    gz_xhr_chan_t ch[NM];
+    gz_xhr_view_t view;
+    uint32_t started[NM], told[NM], lost[NM], sends[NM], steps;   /* what came out; lost: a loss on record, not withdrawn */
+    int again;                                          /* every round from the disk alone */
+} HO;
+
+static void host_chan_op(uint32_t m, uint8_t op[36])
+{
+    op36(TREE.node[TREE.leaf_state[m]].txid, TREE.chan_vout[m], op);
+}
+
+/* The host with its plan of the same tree and a commitment of every channel that pays the member b; told long ago. */
+static void host_on(uint32_t wind_down, const uint64_t b[NM])
+{
+    static uint8_t buf[GZ_PAYOUT_TX_MAX];
+    static const uint8_t host_scr[34] = { 0x51, 0x20, 0x48, 0x4f };
+    gz_xf_consts_t k;
+    memset(&HO, 0, sizeof HO);
+    gz_xf_consts_signet(&k, 0);
+    CHECK_EQ(gz_xhr_plan(SCOPE, &TREE, (const uint8_t(*)[64])SIGS, &PS, (const uint8_t(*)[34])SCR, buf, sizeof buf, wind_down, &k,
+                         verify_any, NULL, &HPLAN), GZ_XHR_OK);
+    CHECK_EQ(gz_xhr_init(&HO.x, &HPLAN), GZ_XHR_OK);
+    for (uint32_t m = 0; m < NM; m++) {
+        uint64_t v[2];
+        uint8_t sc[2][34], op[36];
+        HO.b[m] = b[m];
+        HO.local[m] = HPLAN.seat[m].capacity - b[m] - GZ_TREE_ANCHOR_SAT - 13u;
+        v[0] = HO.local[m]; v[1] = b[m];
+        memcpy(sc[0], host_scr, 34); memcpy(sc[1], SCR[m], 34);
+        host_chan_op(m, op);
+        HO.len[m] = m_tx(op, 1, 0, v, (const uint8_t(*)[34])sc, 2, HO.tx[m], HO.txid[m]);
+        memcpy(COMMIT[m], HO.txid[m], 32);
+        COMMIT_B[m] = b[m];
+        CI = (int)m; gz_xe_set_owed(&X, b[m]); CI = 0;
+    }
+}
+
+static void host_view(void)
+{
+    uint8_t op[36];
+    const tx_t *s;
+    memset(&HO.view, 0, sizeof HO.view);
+    memset(HO.in, 0, sizeof HO.in);
+    memset(HO.out, 0, sizeof HO.out);
+    memset(HO.ch, 0, sizeof HO.ch);
+    HO.view.synced = 1;
+    HO.view.tip = HO.view.t_dl = TIP;
+    HO.view.funding_height = E0 - 5000u;
+    HO.view.estimate = RATE;
+    for (uint32_t i = 0; i < TREE.n_nodes; i++) {
+        op36(TREE.node[i].spent_txid, TREE.node[i].spent_vout, op);
+        if ((s = spender(op)) != NULL && s->height) { HO.in[i].height = s->height; memcpy(HO.in[i].txid, s->txid, 32); }
+    }
+    for (uint32_t m = 0; m < NM; m++) {
+        gz_xhr_chan_t *c = &HO.ch[m];
+        host_chan_op(m, op);
+        if ((s = spender(op)) != NULL && s->height) { HO.out[m].height = s->height; memcpy(HO.out[m].txid, s->txid, 32); }
+        c->present = c->may_publish = 1;
+        c->stopped = HO.stopped[m];
+        memcpy(c->own_txid, HO.txid[m], 32);
+        c->tx = HO.tx[m]; c->len = HO.len[m];
+        c->local_delay = 144; c->local_value = HO.local[m];
+        c->balance = HO.b[m];
+    }
+    HO.view.in = HO.in; HO.view.out = HO.out; HO.view.chan = HO.ch;
+}
+
+/* A transaction of the host's into the mempool, with the keyless child or alone: 1 it is there. */
+static int host_offer(const gz_xhr_act_t *a)
+{
+    tx_t t, *old;
+    uint64_t v;
+    uint8_t cls;
+    if (a->child_len) return offer(a->tx, a->len, a->child, a->child_len, &cls);
+    if (!parse(a->tx, a->len, NULL, &t)) abort();
+    if (tx_by(t.txid)) return 1;
+    if (out_at(t.in, &v) <= 0 || !final_at(&t, TIP + 1)) return 0;
+    if ((old = spender(t.in)) != NULL) {
+        if (old->height || t.fee < pkg_fee(old) + t.vs || t.fee * pkg_vs(old) <= pkg_fee(old) * t.vs) return 0;
+        evict(old);
+    }
+    add_tx(&t);
+    return 1;
+}
+
+/* One round of the host at this tip: everything it asks for is done, the record saved before anything is sent. */
+static void host_round(void)
+{
+    gz_xhr_act_t a;
+    static gz_xhr_t disk;
+    if (HO.again) CHECK_EQ(HO.rec_len ? gz_xhr_restore(&HO.x, &HPLAN, HO.rec, HO.rec_len) : gz_xhr_init(&HO.x, &HPLAN), GZ_XHR_OK);
+    host_view();
+    gz_xhr_round(&HO.x);
+    for (int n = 0; gz_xhr_next(&HO.x, &HO.view, &a) != GZ_XHR_NONE; n++) {
+        if (n > 200) abort();
+        switch (a.kind) {
+        case GZ_XHR_SAVE:
+            HO.rec_len = gz_xhr_encode(&HO.x, HO.rec, sizeof HO.rec);
+            CHECK(HO.rec_len != 0);
+            gz_xhr_saved(&HO.x);
+            break;
+        case GZ_XHR_NOTICE: HO.told[a.member] = TIP; break;
+        case GZ_XHR_STOP: HO.stopped[a.member] = HO.ch[a.member].stopped = 1; break;
+        case GZ_XHR_SEND:
+            CHECK_EQ(gz_xhr_restore(&disk, &HPLAN, HO.rec, HO.rec_len), GZ_XHR_OK);
+            if (a.node < 0) {
+                CHECK(disk.m[a.member].chosen && HO.stopped[a.member] && memcmp(a.txid, HO.txid[a.member], 32) == 0);
+                HO.sends[a.member]++;
+            } else {
+                CHECK(disk.m[a.member].started_at != 0);
+                HO.steps++;
+            }
+            (void)host_offer(&a);
+            break;
+        case GZ_XHR_LOSS: HO.lost[a.member] = 1; break;
+        case GZ_XHR_LOSS_VOID: HO.lost[a.member] = 0; break;
+        default: break;
+        }
+    }
+    for (uint32_t m = 0; m < NM; m++)
+        if (HO.x.m[m].started_at && !HO.started[m]) HO.started[m] = TIP;
+}
+
+static gz_xhr_where_t host_where(uint32_t m)
+{
+    gz_xhr_where_t w;
+    host_view();
+    CHECK(gz_xhr_where(&HO.x, &HO.view, m, &w));
+    return w;
+}
+
+/* A block; the wallets hear of it, then the host, or the host first. `again`: the leaver's program starts from its
+ * journal at every block as well. */
+static void nxh(int host_first, int again)
+{
+    mine();
+    if (host_first) host_round();
+    if (again) { CI = 0; restart(); }
+    hear_m();
+    if (!host_first) host_round();
+}
+
+/* What the two leave at E and after: who was forced has its balance from the host's commitment, which is buried, and the
+ * host's part of that channel is in the output only the host can spend; nobody else is touched. */
+static void forced_end(unsigned forced, const uint64_t b[NM], uint64_t rest01, uint64_t rest23)
+{
+    while (TIP < E0 + 7) { mine(); hear_m(); host_round(); }
+    for (uint32_t m = 0; m < NM; m++) {
+        gz_xhr_where_t w = host_where(m);
+        const tx_t *c = tx_by(HO.txid[m]);
+        if (forced >> m & 1) {
+            CHECK(c && c->height && c->height < E0); CHECK_EQ(c ? c->outv[1] : 0u, b[m]);
+            CHECK_EQ(has((int)m), b[m]); CHECK_EQ(how_ended((int)m), GZ_XE_END_FORCED_BY_HOST);
+            CHECK_EQ(w.place, GZ_XHR_AT_LOCAL); CHECK_EQ(w.value, HPLAN.seat[m].capacity - b[m] - 253u);
+            CHECK_EQ(HO.lost[m], 0);
+        } else {
+            CHECK(!c || !c->height); CHECK_EQ(HO.sends[m], 0);
+            uint64_t rest = m < 2 ? rest01 : rest23, h = has((int)m);
+            CHECK(h == rest || (rest == DIST_OWN && h + 1u == rest));   /* the distribution's odd satoshi */
+            CHECK(how_ended((int)m) != GZ_XE_END_FORCED_BY_HOST);
+            CHECK_EQ(w.place, GZ_XHR_AT_PAYOUT); CHECK_EQ(HO.lost[m], 1);
+        }
+    }
+    CHECK_EQ(logs("unexplained"), 0);
+    sound();
+}
+
+static const uint64_t FORCE_B[NM] = { 40000, 90000, 330, 15000 };
+
+/* The leaver first. The host is told in time and then off until `wake`, past its last start for a path that is all
+ * missing (E - 28 at depth 2). The leaver's own steps are on chain by then and count as done: the last start for the
+ * leaver and the member beside it is E - 16, with the root alone E - 22. Without the leaver the same host starts nothing. */
+static void hh_leave_forced_late(uint32_t wake, int leaver, int host_first, int again)
+{
+    unsigned want = wake <= (leaver ? E0 - 22 : E0 - 28) ? 15u : leaver && wake <= E0 - 16 ? 3u : 0u;
+    uint32_t keep;
+    members(E0 - 34);
+    RATE = 100;
+    hear_m();
+    host_on(E0 - 28, FORCE_B);
+    HO.again = again;
+    keep = TIP; TIP = E0 - 400; host_round(); TIP = keep;      /* the notice, with its lead, long before */
+    for (uint32_t m = 0; m < NM; m++) CHECK_EQ(HO.told[m], E0 - 400);
+    if (leaver) CHECK_EQ(leave_as(0, GZ_XE_WHY_USER), 0);
+    while (TIP < wake) { mine(); if (again) { CI = 0; restart(); } hear_m(); }
+    CHECK_EQ(on_chain(PLAN.node[1].txid), leaver); CHECK_EQ(HO.steps, 0);
+    if (leaver) CHECK(standing(0).waits && !standing(0).leaving);
+    host_view();
+    /* the leaver's steps move the host's last start: both of its own path, and the root of the others' */
+    CHECK_EQ(gz_xhr_force_by(&HO.x, &HO.view, 0), leaver ? E0 - 16 : E0 - 28);
+    CHECK_EQ(gz_xhr_force_by(&HO.x, &HO.view, 1), leaver ? E0 - 16 : E0 - 28);
+    CHECK_EQ(gz_xhr_force_by(&HO.x, &HO.view, 2), leaver ? E0 - 22 : E0 - 28);
+    host_round();
+    for (uint32_t m = 0; m < NM; m++) {
+        CHECK_EQ(HO.started[m], want >> m & 1 ? wake : 0u); CHECK_EQ(HO.lost[m], !(want >> m & 1)); CHECK_EQ(HO.stopped[m], want >> m & 1);
+    }
+    while (TIP < E0 - 1) {
+        nxh(host_first, again);
+        /* forced or not, the leaver's exit does not end below E, and it sends no step again */
+        CHECK_EQ(how_ended(0), 0); CHECK_EQ(steps_sent(0, 1), 0);
+    }
+    for (uint32_t m = 0; m < NM; m++) CHECK_EQ(HO.started[m], want >> m & 1 ? wake : 0u);
+    /* a wallet that starts again sends the step under way once more before it hears of its block */
+    CHECK_EQ(steps_sent(0, 0), leaver ? again ? 4 : 2 : 0); CHECK_EQ(steps_sent(1, 0) + steps_sent(2, 0) + steps_sent(3, 0), 0);
+    forced_end(want, FORCE_B, leaver ? CHAN_OWN : DIST_OWN, !leaver ? DIST_OWN : TREE_OWN);
+}
+
+/* The host first: its window opens at E_wd = E - 40 and it starts for everybody. The member leaves `after` blocks into it,
+ * by the person, a failed gate or a deadline: the steps on chain are the host's and its own, the same bytes, and when the
+ * host's commitment is buried its exit ends as forced by the host, with exactly b. `cut`: its program dies after that save
+ * of the exit and starts from the journal. */
+static void hh_leave_forced_first(uint32_t after, uint8_t why, int host_first, int again, int cut)
+{
+    members(E0 - 42);
+    RATE = 100;
+    hear_m();
+    host_on(E0 - 40, FORCE_B);
+    HO.again = again;
+    TIP = E0 - 400; host_round(); TIP = E0 - 42;
+    nxh(host_first, again);
+    CHECK_EQ(HO.started[0], 0);                         /* a block before the wind-down ends: nothing */
+    for (uint32_t k = 0; k <= after; k++) nxh(host_first, again);
+    for (uint32_t m = 0; m < NM; m++) CHECK_EQ(HO.started[m], E0 - 40);
+    CUT = cut;
+    CHECK_EQ(leave_as(0, why), 0);
+    while (TIP < E0 - 30) nxh(host_first, again);
+    CHECK_EQ(CUT, 0);                                   /* it did die there */
+    /* every commitment is in the block after its node, and the leaver's wallet sent the steps that were still missing
+     * when it began, and no other (each once more if it starts again at every block) */
+    for (uint32_t m = 0; m < NM; m++) CHECK_EQ(on_chain(HO.txid[m]) ? tx_by(HO.txid[m])->height : 0u, E0 - 37);
+    if (!cut) CHECK_EQ(steps_sent(0, 0), (again ? 2u : 1u) * (after == 0 ? 2u : after == 1 ? 1u : 0u));
+    CHECK_EQ(steps_sent(1, 0) + steps_sent(2, 0) + steps_sent(3, 0), 0);
+    CHECK_EQ(how_ended(0), 0);
+    forced_end(15u, FORCE_B, 0, 0);
+}
+
+static void hh_leave_forced(void)
+{
+    for (int k = 0; k < 4; k++) {
+        hh_leave_forced_late(E0 - 28, 0, k & 1, k >> 1);          /* in time without anybody's help */
+        for (uint32_t wake = E0 - 27; wake <= E0 - 15; wake++) {
+            hh_leave_forced_late(wake, 1, k & 1, k >> 1);
+            hh_leave_forced_late(wake, 0, k & 1, k >> 1);
+        }
+        for (uint32_t after = 0; after < 4; after++) {
+            hh_leave_forced_first(after, GZ_XE_WHY_USER, k & 1, k >> 1, 0);
+            hh_leave_forced_first(after, GZ_XE_WHY_GATE_FAILED, k & 1, k >> 1, 0);
+            hh_leave_forced_first(after, GZ_XE_WHY_DEADLINE, k & 1, k >> 1, 0);
+        }
+        for (int cut = 1; cut <= 4; cut++) hh_leave_forced_first((uint32_t)k >> 1, GZ_XE_WHY_USER, k & 1, 0, cut);
+    }
 }
 
 static void hh_leave(void)
@@ -806,6 +1076,7 @@ static void hh_leave(void)
     }
     hh_leave_coins(0);
     hh_leave_coins(1);
+    hh_leave_forced();
 }
 
 /* ---- the model: random trees of depth 1 to 8, built here and not by the product's builder --------------------- */
