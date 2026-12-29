@@ -1058,6 +1058,10 @@ int main(int argc, char **argv)
         hh_leave();
         return check_done();
     }
+    if (argc > 1 && strcmp(argv[1], "leavemodel") == 0) {
+        for (unsigned k = 0; k < worlds; k++) leave_model(k + 1);
+        return check_done();
+    }
     if (!hostile && !only) {
         test_leave_begin();
         test_leave_quiet(E0 - 300, GZ_XE_WHY_GATE_FAILED);
@@ -1096,6 +1100,6 @@ int main(int argc, char **argv)
         hh_dear_more();
     }
     if (!hostile)
-        for (unsigned k = 0; k < worlds; k++) model(k + 1);
+        for (unsigned k = 0; k < worlds; k++) { model(k + 1); if (!only) leave_model(k + 1); }
     return check_done();
 }

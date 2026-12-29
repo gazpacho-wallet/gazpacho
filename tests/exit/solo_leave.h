@@ -590,4 +590,253 @@ static void hh_leave(void)
     hh_leave_coins(0);
     hh_leave_coins(1);
 }
+
+/* ---- the model: random trees of depth 1 to 8, built here and not by the product's builder --------------------- */
+
+/* What the model knows of the tree by itself: each member's way down, and what it is owed at each level. */
+typedef struct { uint8_t tx[GZ_XE_MAX_SIGNED]; size_t len; uint8_t txid[32]; int parent; uint32_t vout, n_out; uint64_t in; } mnode_t;
+static mnode_t MN[4 * 9];
+static int N_MN;
+static struct { int depth, node[9]; uint32_t vout; uint64_t owed[10]; } MM[NCX];
+
+static uint8_t M_TAG;
+
+/* A signed transaction spending `in`: the outputs' values and scripts, then the anchor. */
+static size_t m_tx(const uint8_t in[36], uint32_t seq, uint32_t lock, const uint64_t *v, const uint8_t (*sc)[34], size_t n,
+                   uint8_t *tx, uint8_t txid[32])
+{
+    static uint8_t bare[8192];
+    size_t k = 0, bl;
+    int wit;
+    tx[k++] = 3; memset(tx + k, 0, 3); k += 3;
+    tx[k++] = 0; tx[k++] = 1; tx[k++] = 1;
+    memcpy(tx + k, in, 36); k += 36;
+    tx[k++] = 0;
+    for (int i = 0; i < 4; i++) tx[k++] = (uint8_t)(seq >> (8 * i));
+    tx[k++] = (uint8_t)(n + 1);
+    for (size_t o = 0; o < n; o++) {
+        for (int i = 0; i < 8; i++) tx[k++] = (uint8_t)(v[o] >> (8 * i));
+        tx[k++] = 34; memcpy(tx + k, sc[o], 34); k += 34;
+    }
+    tx[k++] = 240; memset(tx + k, 0, 7); k += 7;
+    tx[k++] = 4; tx[k++] = 0x51; tx[k++] = 2; tx[k++] = 0x4e; tx[k++] = 0x73;
+    tx[k++] = 1; tx[k++] = 64; memset(tx + k, 7, 64); k += 64;
+    for (int i = 0; i < 4; i++) tx[k++] = (uint8_t)(lock >> (8 * i));
+    if (!gz_xe_strip_witness(tx, k, bare, sizeof bare, &bl, &wit)) abort();
+    gz_tx_txid(bare, bl, txid);
+    return k;
+}
+
+/* The held payout of member m on output `op` worth `in`, shared by the group `g`. */
+static void m_payout(int m, uint8_t kind, const uint8_t txid[32], uint32_t vout, uint64_t in, const int *g, int ng)
+{
+    gz_xe_held_payout_t *h = &CX[m].held.p[CX[m].held.n++];
+    uint8_t op[36], sc[NCX][34];
+    uint64_t v[NCX], fee = kind == GZ_PAYOUT_CHANNEL ? 13 : 26, each = (in - 240 - fee) / (unsigned)ng;
+    memset(h, 0, sizeof *h);
+    for (int i = 0; i < ng; i++) {
+        v[i] = each + (i == 0 ? (in - 240 - fee) % (unsigned)ng : 0);
+        memcpy(sc[i], SCR[g[i]], 34);
+        if (g[i] == m) { h->own_index = (uint16_t)i; h->own_amount = v[i]; }
+    }
+    h->kind = kind;
+    memcpy(h->spent.txid, txid, 32); h->spent.vout = vout;
+    op36(txid, vout, op);
+    h->len = (uint16_t)m_tx(op, kind == GZ_PAYOUT_DISTRIBUTION ? GZ_PAYOUT_DIST_NSEQUENCE : 1, E0, v, (const uint8_t(*)[34])sc,
+                            (size_t)ng, h->tx, h->txid);
+    gz_xe_anchor_child(h->txid, (uint32_t)ng, h->child);
+}
+
+typedef struct { int g[NCX], ng, kid[NCX], n_kid, first[NCX]; uint64_t in; } mshape_t;
+static mshape_t MS[4 * 9];
+static int N_MS;
+
+/* The shape, from the bottom up: a node over the group, its value what its outputs, its fee and its anchor need. */
+static int m_shape(const int *g, int ng, int level, int depth)
+{
+    int me = N_MS++, at = 0;
+    mshape_t *s = &MS[me];
+    memset(s, 0, sizeof *s);
+    memcpy(s->g, g, (size_t)ng * sizeof *g);
+    s->ng = ng;
+    s->in = 240 + 17;
+    if (level == depth || rnd(9) == 0) {                /* the last on these paths: a channel for each */
+        s->in += 100253u * (unsigned)ng;
+        return me;
+    }
+    while (at < ng) {
+        int n = 1 + (int)rnd((uint32_t)(ng - at));
+        s->first[s->n_kid] = at;
+        s->kid[s->n_kid] = m_shape(g + at, n, level + 1, depth);
+        s->in += MS[s->kid[s->n_kid]].in;
+        s->n_kid++;
+        at += n;
+    }
+    return me;
+}
+
+static void m_node(int shape, int parent, uint32_t vout, const uint8_t op_txid[32], int level)
+{
+    const mshape_t *s = &MS[shape];
+    mnode_t *n = &MN[N_MN];
+    int me = N_MN++, outs = s->n_kid ? s->n_kid : s->ng;
+    uint8_t op[36], sc[NCX][34];
+    uint64_t v[NCX];
+    n->parent = parent; n->vout = vout; n->in = s->in; n->n_out = (uint32_t)outs + 1u;
+    for (int i = 0; i < outs; i++) {
+        v[i] = s->n_kid ? MS[s->kid[i]].in : 100253u;
+        sc[i][0] = 0x51; sc[i][1] = 0x20;
+        memset(sc[i] + 2, 0x60 + i, 32); sc[i][5] = (uint8_t)me; sc[i][6] = M_TAG;
+    }
+    op36(op_txid, vout, op);
+    n->len = m_tx(op, 1, 0, v, (const uint8_t(*)[34])sc, (size_t)outs, n->tx, n->txid);
+    for (int i = 0; i < s->ng; i++) {
+        int m = s->g[i];
+        MM[m].node[level] = me;
+        m_payout(m, level == 0 ? GZ_PAYOUT_DISTRIBUTION : GZ_PAYOUT_TREE, op_txid, vout, s->in, s->g, s->ng);
+        MM[m].owed[level] = CX[m].held.p[CX[m].held.n - 1].own_amount;
+        if (s->n_kid) continue;
+        MM[m].depth = level + 1;
+        MM[m].vout = (uint32_t)i;
+        m_payout(m, GZ_PAYOUT_CHANNEL, n->txid, (uint32_t)i, 100253u, &m, 1);
+        MM[m].owed[level + 1] = CX[m].held.p[CX[m].held.n - 1].own_amount;
+    }
+    for (int i = 0; i < s->n_kid; i++) m_node(s->kid[i], me, (uint32_t)i, n->txid, level + 1);
+}
+
+/* A random tree of `depth` levels at most, four members in it, each with its wallet. */
+static void m_world(uint32_t tip, int depth)
+{
+    static const int all[NCX] = { 0, 1, 2, 3 };
+    static gz_xe_plan_t base;
+    world(0, tip);
+    base = PLAN;
+    NJ = JU = 0; BATCH = 0;
+    SPLIT = 1; NM_ON = NCX; N_MN = N_MS = 0;
+    memset(COMMIT_B, 0, sizeof COMMIT_B);
+    memset(MM, 0, sizeof MM);
+    M_TAG++;
+    base.funding.txid[9] ^= M_TAG;
+    for (int m = 0; m < NCX; m++) { memset(&CX[m].held, 0, sizeof CX[m].held); CX[m].me = (uint32_t)m; }
+    m_node(m_shape(all, NCX, 0, depth - 1), -1, base.funding.vout, base.funding.txid, 0);
+    for (int m = 0; m < NCX; m++) {
+        gz_xe_plan_t *p = &CX[m].plan;
+        *p = base;
+        p->member = (uint32_t)m;
+        p->n_nodes = p->n_steps = (uint16_t)MM[m].depth;
+        p->chan_vout = (uint8_t)MM[m].vout;
+        for (int k = 0; k < MM[m].depth; k++) {
+            const mnode_t *n = &MN[MM[m].node[k]];
+            p->node[k] = base.node[0];
+            memcpy(p->node[k].txid, n->txid, 32);
+            p->node[k].parent = k ? (uint16_t)(k - 1) : base.node[0].parent;
+            p->node[k].parent_vout = (uint8_t)n->vout;
+            p->node[k].depth = (uint8_t)k;
+            p->node[k].n_out = (uint8_t)n->n_out;
+            p->node[k].in_amount = n->in;
+            p->node[k].chan_amount = k == MM[m].depth - 1 ? 100253u : 0;
+            p->step[k].node = (uint16_t)k;
+            p->step[k].len = (uint16_t)n->len;
+            memcpy(p->step[k].tx, n->tx, n->len);
+        }
+        memcpy(CX[m].held.scope, CX[0].scope, 32);
+        CX[m].held.funding = base.funding;
+        CX[m].held.end_height = E0;
+        CX[m].held.member = (uint32_t)m;
+        CX[m].tree.n_nodes = (uint32_t)N_MN;
+        for (int k = 0; k < N_MN; k++) memcpy(CX[m].tree.node[k].txid, MN[k].txid, 32);
+        add_wallet((uint32_t)m);
+    }
+}
+
+/* The model's own reading of the chain for member m: the first output on its way down that no tree transaction has taken
+ * in a block. */
+static int m_level(int m)
+{
+    int k = 0;
+    while (k < MM[m].depth && on_chain(MN[MM[m].node[k]].txid)) k++;
+    return k;
+}
+
+/* `high`: the highest tip so far. The chain never goes back over a payout B deep: an end is final there (D-solo4b-23). */
+static void m_trouble(uint32_t high)
+{
+    int m = (int)rnd(NCX), k = m_level(m);
+    uint8_t op[36];
+    RATE = rnd(5) ? 200 + rnd(rnd(3) ? 4000 : 40000) : 0;
+    MARKET = rnd(3) ? rnd(rnd(3) ? 1200 : 40000) : 0;
+    LOCKED = rnd(6) == 0; DROP = rnd(7) == 0; MUTE = rnd(6) == 0 ? (int)rnd(3) : 0; LIAR = rnd(8) == 0 ? 1 : 0;
+    LATE = rnd(8) == 0; FAKE_ON = rnd(12) == 0; FAKE_OP = PLAN.funding;
+    if (rnd(6) == 0) CUT = 1 + (int)rnd(4);
+    CI = m;
+    if (rnd(12) == 0 && k < MM[m].depth) host_node((size_t)k, 200 + rnd(20000));        /* the host, or any sibling */
+    if (rnd(10) == 0 && k == MM[m].depth) {
+        op36(PLAN.node[k - 1].txid, PLAN.chan_vout, op);
+        if (!spender(op) || !spender(op)->height) commit(m, 1000 + rnd(99000), rnd(6000));
+    }
+    if (rnd(9) == 0) restart();
+    CI = 0;
+    if (rnd(5) == 0) {
+        uint32_t to = TIP - 1 - rnd(L_B - 1);
+        if (to + L_B - 1 >= high) reorg_to(to, (int)rnd(2));
+    }
+}
+
+/* In every world, for whoever leaves and whoever stays: sound(); a step goes only while the model's own count of blocks
+ * says it can end before E, and then at every block; no wallet ends below E; at the end each member has exactly what the
+ * model says the first untaken output on its way owes it, less its own child alone, or its commitment's balance. */
+static void leave_model(uint64_t seed)
+{
+    int begun[NCX] = { 0 }, depth;
+    uint32_t high = 0;
+    RS = seed * 0x9e3779b97f4a7c15ull + 7;
+    depth = 1 + (int)rnd(8);
+    m_world(E0 - 1 - rnd(12u * (unsigned)depth + 24u), depth);
+    COINS = (int)rnd(2);
+    RATE = 1000;
+    for (int m = 0; m < NCX; m++) if (rnd(2)) { CI = m; gz_xe_set_owed(&X, rnd(100001)); }
+    for (CI = 0; CI < NCX; CI++) restart();
+    hear_m();
+    for (int quiet = 0; quiet < 45;) {
+        int calm = TIP > E0 + 6;
+        uint32_t t0;
+        if (calm) { LATE = DROP = FAKE_ON = LOCKED = LIAR = MUTE = 0; RATE = MARKET = 250; quiet++; }
+        else m_trouble(high);
+        nx();
+        if (TIP > high) high = TIP;
+        t0 = TIP;
+        for (int m = 0; m < NCX && t0 < E0 && !calm; m++)
+            if (!begun[m] && rnd(12) == 0 && !CX[m].x.ended) {
+                static const uint8_t why[3] = { GZ_XE_WHY_USER, GZ_XE_WHY_GATE_FAILED, GZ_XE_WHY_DEADLINE };
+                CHECK_EQ(leave_as(m, why[rnd(3)]), 0);
+                begun[m] = 1;
+            }
+        CUT = 0;
+        for (size_t i = NPU; i-- > 0 && PU[i].fork == FORK;) {
+            int k = 0, m = PU[i].who;
+            if (!PU[i].tree) continue;
+            while (memcmp(MN[MM[m].node[k]].txid, PU[i].par, 32) != 0) k++;
+            CHECK(begun[m]);
+            CHECK(TIP + (uint32_t)(MM[m].depth - k + 1) * L_A < E0);
+        }
+        for (int m = 0; m < NCX; m++) {
+            int k = m_level(m);
+            if (high < E0) CHECK(!CX[m].x.ended);
+            if (begun[m] && !LATE && !FAKE_ON && k < MM[m].depth && TIP + (uint32_t)(MM[m].depth - k + 1) * L_A < E0)
+                CHECK(sent_now(m, (size_t)k) >= 1);
+        }
+    }
+    sound();
+    for (int m = 0; m < NCX; m++) {
+        int k = m_level(m);
+        uint64_t v = has(m), c = child_paid(m);
+        const tx_t *h = COMMIT_B[m] ? tx_by(COMMIT[m]) : NULL;
+        CHECK(CX[m].x.ended);
+        if (h && h->height) { CHECK_EQ(k, MM[m].depth); CHECK_EQ(v, COMMIT_B[m]); continue; }
+        CHECK_EQ(v + c, MM[m].owed[k]);
+        CHECK(v + c >= CHAN_OWN); CHECK(c <= GZ_FC_DEFAULT_SAT);
+        CHECK_EQ(how_ended(m), k == 0 ? GZ_XE_END_DISTRIBUTION : GZ_XE_END_PAID_AT_END_DATE);
+    }
+    CX[0].built = 0;                                    /* the next world builds T1-4 again */
+}
 #endif
