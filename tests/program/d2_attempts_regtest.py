@@ -30,6 +30,7 @@ Every process is checked for no node-error, repair or fatal line.
 import os
 import signal
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
@@ -46,6 +47,13 @@ HONEST = ("m2", "m3", "m4")
 
 def member(w, who, *more):
     return w.member(who, "--member-signing", "auto", *(TICK + more))
+
+
+def until(ok, timeout=30):
+    end = time.monotonic() + timeout
+    while not ok() and time.monotonic() < end:
+        time.sleep(0.1)
+    return ok()
 
 
 def attempt(exe, work, rt, which):
@@ -151,8 +159,8 @@ def attempt(exe, work, rt, which):
             for n, p in ps.items():
                 check(started(p), "%s: %s starts again, the %s time" % (name, n, again))
             for n in HONEST:
-                check(ps[n].wait_for(r"chan-resumed channel=", timeout=30) is not None and
-                      len(lines(ps[n], r"exit-attempt scope=%s " % t.tag)) == len(done[n]),
+                got = until(lambda p=ps[n]: p.count(r"exit-attempt scope=%s plan=1" % t.tag) == len(done[n]))
+                check(got and ps[n].wait_for(r"chan-resumed channel=", timeout=30) is not None,
                       "%s: %s has its channels and each attempt's payouts back" % (name, n))
             w.stop()
         w.clean(name)
