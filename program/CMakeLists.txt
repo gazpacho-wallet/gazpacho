@@ -1029,6 +1029,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME hostile_hh32_join_refusal
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_rate.py $<TARGET_FILE:gazpacho-test>)
   set_tests_properties(hostile_hh32_join_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
+  # HH-38 (spec/terms.md 9 "The claim delay"): three hosts and a member as processes: the joins under the floor and
+  # over the cap refused with both values, the one at the floor seated (tests/hostile/hh_delay.py).
+  add_test(NAME hostile_hh38_claim_refusal
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_delay.py $<TARGET_FILE:gazpacho-test>)
+  set_tests_properties(hostile_hh38_claim_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
