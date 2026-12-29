@@ -652,6 +652,46 @@ test('a host that pre-pays too little: Join is off, both rates in plain words, a
   expect(posts).toBe(1);
 });
 
+test('a claim delay outside the bounds: Join is off, both numbers in plain words, and no way round it', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  let row = { term: 'claim_delay_blocks', offered: 36, yours: 144, result: 'fails' }, posts = 0;
+  await page.route(/\/api\/v1\/lobbies\/lob_7k2q$/, async (r) => {
+    const res = await r.fetch();
+    const j = await res.json();
+    if (row) j.fit = { class: 'does_not_fit', compared_with: 'whole_range', counted_from: 30, conditions_version: 1, rows: [row] };
+    await r.fulfill({ response: res, json: j });
+  });
+  await page.route(/\/api\/v1\/lobbies\/lob_7k2q\/join$/, async (r) => {
+    posts++;
+    await r.fulfill({ status: 409, json: { code: 'claim_delay_out_of_bounds', message: 'x', field: null,
+      params: { bound_blocks: 1008, offered_blocks: 1009 } } });
+  });
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  const box = page.locator('#refused-claim-delay');
+  await expect(box).toContainText('gives you 36 blocks to claim a payment');
+  await expect(box).toContainText('at least 144 blocks');
+  await expect(box).toContainText('This is not one of your settings.');
+  await expect(page.locator('#join')).toBeDisabled();
+  await expect(page.locator('#review')).not.toContainText('does not fit your conditions');
+  await expect(page.locator('#review').getByRole('link', { name: 'See my conditions' })).toHaveCount(0);
+  row = null;   // an answer that comes only at the join says the same
+  await page.goto(fake.url + '#/lobbies');
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await joinClick(page);
+  await expect(page.locator('#join-msg [data-code="claim_delay_out_of_bounds"]')).toContainText('at most 1,008 blocks');
+  await expect(page.locator('#join-msg')).toContainText('Nothing was joined.');
+  expect(posts).toBe(1);
+  const said = await page.evaluate(() => [
+    window.gz.words.claimDelayText(144, 0),
+    window.gz.words.failuresText([{ condition: 'claim_delay_blocks', yours: 144, offered: 1 }]),
+    window.gz.words.hostWarningText({ code: 'claim_delay_out_of_bounds', bound_blocks: 144, offered_blocks: 143 })]);
+  expect(said[0]).toContain('no safe number for this network yet');
+  expect(said[1]).toContain('gives you 1 block to claim');
+  expect(said[1]).not.toContain('your limit is');
+  expect(said[2]).toContain('at least 144 blocks');
+});
+
 test('the join rule is never called a limit of the person\'s own, and a host under it is warned', async ({ page }, info) => {
   await start(info);
   await signIn(page, fake);

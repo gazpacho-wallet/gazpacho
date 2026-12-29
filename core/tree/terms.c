@@ -660,6 +660,7 @@ int gz_claim_delay_ok(const gz_terms_outer_t *o)
 uint32_t gz_claim_delay_bound(const gz_terms_outer_t *o)
 {
     uint32_t least = gz_claim_delay_floor(o->chain);
+    if (least == 0) return 0;   /* the network has none: no value of D would do */
     return o->claim_delay < least ? least : gz_claim_delay_ceiling(o);
 }
 

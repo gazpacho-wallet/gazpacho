@@ -60,6 +60,7 @@
     not_open: "This lobby is not open any more.",
     conditions_not_met: "This lobby does not fit your conditions. Nothing was joined.",
     host_rate_too_low: "This host pre-pays too little for getting your money out. Nothing was joined.",
+    claim_delay_out_of_bounds: "This lobby's claim delay is outside what Gazpacho accepts. Nothing was joined.",
     fits_only_now: "This lobby fits only at the host's current values, and the host may move them. Nothing was joined.",
     terms_changed: "The host changed a value since you looked. Read the terms again, then join.",
     already_in_lobby: "This build of Gazpacho allows one joined lobby at a time, and you are in one.",
@@ -122,6 +123,9 @@
     if (code === "host_rate_too_low" && typeof p.offered_sat_per_kvb === "number") {
       return hostRateText(p.offered_sat_per_kvb, p.minimum_sat_per_kvb) + " Nothing was joined.";
     }
+    if (code === "claim_delay_out_of_bounds" && typeof p.offered_blocks === "number") {
+      return claimDelayText(p.offered_blocks, p.bound_blocks) + " Nothing was joined.";
+    }
     if (code === "below_minimum" && typeof p.ready === "number") {
       return u.number(p.ready) + " ready; the lobby needs " + u.number(p.minimum) + " to start.";
     }
@@ -172,8 +176,23 @@
       "Gazpacho joins only if the host pre-pays at least " + String(least / 1000) + " sat/vB. This is not one of your settings.";
   }
 
-  /* The same rule, told to a host before it opens (15.1 `warnings`). */
+  /* The claim delay the host signed is outside the network's bounds (terms.md 9). Not a setting.
+     `bound` is the floor when the host offers less, the ceiling when it offers more, 0 when the network has none. */
+  function claimDelayText(offered, bound) {
+    var least = offered < bound;
+    return "This host gives you " + u.plural(offered, "block") + " to claim a payment on the chain if it closes your channel. " +
+      (!bound ? "Gazpacho has no safe number for this network yet, so it does not join." :
+        "Gazpacho joins only if it is " + (least ? "at least " : "at most ") + u.plural(bound, "block") + ".") +
+      " This is not one of your settings.";
+  }
+
+  /* The same rules, told to a host before it opens (15.1 `warnings`). */
   function hostWarningText(w) {
+    if (w.code === "claim_delay_out_of_bounds") {
+      return "These terms give members " + u.plural(w.offered_blocks, "block") + " to claim a payment on the chain. " +
+        (!w.bound_blocks ? "Members' apps have no safe number for this network yet, so they do not join." :
+          "Members' apps join only if it is " + (w.offered_blocks < w.bound_blocks ? "at least " : "at most ") + u.plural(w.bound_blocks, "block") + ".");
+    }
     if (w.code !== "host_rate_too_low") return "Gazpacho has a warning this page does not know (" + w.code + ").";
     return "These terms pre-pay " + String(w.offered_sat_per_kvb / 1000) + " sat/vB for members to get out without you. " +
       "Members' apps join only at " + String(w.minimum_sat_per_kvb / 1000) + " sat/vB or more.";
@@ -183,6 +202,7 @@
   function failuresText(failures) {
     return failures.map(function (f) {
       if (f.condition === "min_host_rate_sat_per_kvb") return hostRateText(f.offered, f.yours);   /* the join rule, not a limit of theirs */
+      if (f.condition === "claim_delay_blocks") return claimDelayText(f.offered, f.yours);
       /* a condition may be a list (profiles) or a range (payment_sizes_sat): ui.value shows each kind */
       var name = conditionNames[f.condition] || f.condition, v = gz.ui.value;
       return name + ": your limit is " + v(f.yours) + ", the lobby offers " + v(f.offered) + ".";
@@ -194,6 +214,7 @@
     fee: "Payment fee", life_blocks: "Factory life", exit_blocks: "Leaving alone takes", confirmations: "Confirmations",
     payment_sizes: "Payment sizes", host_record: "Host's record", host_avoided: "Host avoided",
     people_blocked: "People blocked", move_fee: "Move fee", seat_cost: "Seat cost", receiving_room_fee: "Receiving room fee",
+    claim_delay_blocks: "Time to claim a payment on the chain (blocks)",
     tree_feerate_sat_per_kvb: "Pre-paid fee rate (sat per 1,000 vB)",
     min_host_rate_sat_per_kvb: "Pre-paid fee rate, least this app joins at (sat per 1,000 vB)", max_exit_cost_sat: "Worst-case exit cost (sats)"
   };
@@ -594,7 +615,7 @@
   }
 
   gz.words = {
-    errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, hostWarningText: hostWarningText, known: known, lookup: lookup,
+    errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, claimDelayText: claimDelayText, hostWarningText: hostWarningText, known: known, lookup: lookup,
     conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,
     funding: funding, factoryStates: factoryStates, exitKinds: exitKinds, exitSteps: exitSteps, exitEnded: exitEnded,

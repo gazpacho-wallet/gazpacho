@@ -17,3 +17,4 @@ cd-life-lifetime-only	core/tree/terms.c	(uint64_t)o->lifetime_blocks + o->winddo
 cd-life-wraps	core/tree/terms.c	uint64_t life = (uint64_t)o->lifetime_blocks + o->winddown_blocks;	uint32_t life = o->lifetime_blocks + o->winddown_blocks;
 cd-interim-judged	core/tree/terms.c	    if (o->tree_design != 2) return 1;\n    least = gz_claim_delay_floor(	    least = gz_claim_delay_floor(
 cd-bound-floor-always	core/tree/terms.c	return o->claim_delay < least ? least : gz_claim_delay_ceiling(o);	return least;
+cd-bound-none	core/tree/terms.c	    if (least == 0) return 0;   /* the network has none: no value of D would do */	    (void)0;

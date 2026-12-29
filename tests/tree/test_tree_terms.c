@@ -36,6 +36,21 @@ static const char *T5_CUR =
     "24f2040400000003400800000000000007d1420800000000000003e844080000"
     "0000000003e8";
 
+/* T9 (terms.md 11): T1 with tree_design 2 and claim_delay 144, by tools/spec-vectors.py. */
+static const char *T9_OUTER =
+    "0220f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e97398810800"
+    "0000042102b8dd739a5d2b0709fec5cea4e84eb7811b904ccf871c77a1a78b1e"
+    "34733491560610c31b4b333d598e176bb883203548a5e60801020a0200080c02"
+    "00030e08000000006af501801001001204000075301404000927c016040000ea"
+    "6018090004000300100104031a04000000901c04000000241e08000000000001"
+    "86a02004000000642201002801022c0200904010000000000000000000000000"
+    "000007d04210000000000000000000000000000003e844100000000000000064"
+    "00000000000009c4";
+static const char *T9_DIGEST = "0a9af9449cbc01316380649e8c2ad61fc1635939c8b28e3e43b82300285f65da";
+static const char *T9_SIG = "c546ea5766725af5e13249acb8adcb758e03b71a598c021126d0293df4fe46af"
+                            "83be954c4535ca616e2dc9de70159bb137c2ec665f0067bc447a7bbad048b135";
+static const char *T9_145_DIGEST = "97a12637f94f528d8667086327a2eeb3d422000a64710a9a6240b2bcceebf62e";
+
 static const gz_terms_policy_t SLICE1 = {1};
 static const gz_terms_policy_t ANY = {0};
 
@@ -914,6 +929,27 @@ static void test_claim_delay(void)
         CHECK(n == r.n + 4);   /* Kills cd-not-encoded */
         CHECK(gz_terms_decode_outer(out, n, &SLICE1, &o) == GZ_TERMS_OK && o.claim_delay == d && gz_terms_outer_equal(&o, &p));
     }
+    {   /* vector T9, read and written; the same terms at 145 are another lobby; D 0 in those bytes is malformed */
+        uint8_t t9[GZ_TERMS_OUTER_MAX], dig[32], sig[64];
+        size_t k = unhex(T9_OUTER, t9, sizeof t9), at = 0;
+        CHECK(gz_terms_decode_outer(t9, k, &SLICE1, &o) == GZ_TERMS_OK && o.tree_design == 2 && o.claim_delay == 144);
+        p.claim_delay = 144;
+        CHECK(gz_terms_outer_equal(&o, &p) && gz_claim_delay_ok(&o));
+        n = gz_terms_encode_outer(&p, out, sizeof out);
+        CHECK(eqhex(out, n, T9_OUTER));
+        gz_terms_outer_digest(out, n, dig);
+        test_sign("host", dig, sig);
+        CHECK(eqhex(dig, 32, T9_DIGEST) && eqhex(sig, 64, T9_SIG));
+        p.claim_delay = 145;
+        n = gz_terms_encode_outer(&p, out, sizeof out);
+        gz_terms_outer_digest(out, n, dig);
+        CHECK(eqhex(dig, 32, T9_145_DIGEST));
+        for (size_t i = 0; i + 4 <= k; i++) if (t9[i] == 0x2c && t9[i + 1] == 2 && t9[i + 2] == 0 && t9[i + 3] == 0x90) at = i;
+        CHECK(at != 0);
+        t9[at + 3] = 0;
+        CHECK(gz_terms_decode_outer(t9, k, &SLICE1, &o) == GZ_TERMS_E_CLAIM_DELAY);
+        CHECK(gz_terms_decode_outer(out, n, &SLICE1, &o) == GZ_TERMS_OK);
+    }
     p.claim_delay = 0x0190;
     n = gz_terms_encode_outer(&p, out, sizeof out);
     {   /* its place and bytes: 2c 02 01 90, between record 40 and record 64 */
@@ -959,6 +995,7 @@ static void test_claim_delay(void)
     p.claim_delay = 181; CHECK(gz_claim_delay_bound(&p) == 180);   /* Kills cd-bound-floor-always */
     p.lifetime_blocks = 5000;
     p.claim_delay = 65535; CHECK(gz_claim_delay_bound(&p) == 1008);
+    p.claim_delay = 144; p.chain[0] ^= 1; CHECK(gz_claim_delay_bound(&p) == 0); p.chain[0] ^= 1;   /* no floor there. Kills cd-bound-none */
     p.claim_delay = 144;
     CHECK(gz_claim_delay_ok(&p) && !gz_claim_delay_ok(NULL));
     /* another network, one bit away or all zero: no floor, so no design-2 factory whatever it offers; an INTERIM
