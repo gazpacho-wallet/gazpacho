@@ -670,7 +670,7 @@ At the freeze, a "fits only now" lobby whose frozen values fit becomes, in effec
 
 | Network | Floor | |
 |---|---|---|
-| signet | 144 blocks | **[CRITICAL] D-cdelay-1**. The register's row 1062 (D-claimsafe-11) reads "36 on signet (owner)": that was a question put to the owner, not the owner's answer (D-chat-58). Nothing has decided 36, so the floor stays 144 until the owner says otherwise |
+| signet | 144 blocks | **D-cdelay-1, decided by the owner on 2026-12-22 (D-chat-22, D-chat-60): 144 on signet**, the same as on real factories, so that signet tests what ships. The register's row 1062 (D-claimsafe-11), "36 on signet (owner)", was the question (D-chat-58); 36 was not chosen |
 | the main network, and every other | none decided | **[CRITICAL] D-cdelay-2**: no design-2 factory is joined, signed or opened there, whatever D it names. The main network's floor is the owner's (ruling 2, at M14) |
 
 **The ceiling** is the lower of 1,008 blocks and `lifetime_blocks` + `winddown_blocks` (D-cdelay-3).

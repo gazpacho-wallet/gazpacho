@@ -474,7 +474,7 @@ The first draft's separate rows for S1-9a and S1-9b were a double count: S1-9 is
 | G43 in the wallet | built for today's terms (rule 180); the solo tree's round waits for solo-6, the end date's own term for B9c | SAFE | 2 to 4 (E) |
 | solo-4 part 2 | not started (#350 merged part 1) | SAFE | 8.5 to 17.5 (T: assumed 5,000 to 7,000 lines, part 1's size (#350 added 5,024) to 1.4 times it) |
 | R: #363 adopted, term 32 wired | #363 (draft) | SAFE | 1 to 2 (E) |
-| The claim delay D as a signed channel term with a per-network floor (after B9c and M2's claim-gates; D-fixaf-2 [OPTIONS]) | built (HH-38), signet's floor to confirm (D-cdelay-1) | SAFE | 2 to 4 (E; judged against R's term 32 and the join rule's minimum-R check, plus the signer's refusal and CE-1's input) |
+| The claim delay D as a signed channel term with a per-network floor (after B9c and M2's claim-gates; D-fixaf-2 [OPTIONS]) | built (HH-38); signet's floor decided, 144 (D-cdelay-1; D-chat-22, D-chat-60) | SAFE | 2 to 4 (E; judged against R's term 32 and the join rule's minimum-R check, plus the signer's refusal and CE-1's input) |
 | Payout posting by towers, ON by default (EXP-12, the member-away regtest) | not started | SAFE | 3 to 6 (E) |
 | The join rule's minimum-R check | built (HH-32), signet's value to confirm (D-joinr-1) | SAFE | 1 to 2 (E) |
 | Host's design-2 recovery (`docs/design-2026-12/HOST-RECOVERY.md`: six parts) | part 1, the engine, #443 (draft); part 3, the sweeps, waits for signer purpose 0x0615 (D-hostrec-1) | SAFE | 3 to 6 (E) |
