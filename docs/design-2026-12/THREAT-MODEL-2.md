@@ -4,6 +4,8 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
+**Changes, 2026-12-30** (job solochan): new case HH-44, a solo tree's channel taken for its neighbour's on the same transaction, green in `hostile_solo_channel`; its row in 5.5. No rule changes, and no program loads a solo tree yet. HH-40 to HH-43 are taken by open pull requests, so this one is 44.
+
 **Changes, 2026-12-29** (the claim delay as a signed term): new case HH-38, a host that signs a short claim delay, or uses another one than it signed, green with the floor and ceiling of `spec/terms.md` 9; its row in 5.5. HH-33 to HH-37 are taken by open pull requests, so this one is 38.
 
 **Changes, 2026-12-10** (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of `spec/exit.md` 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (`docs/THREAT-MODEL.md` 2.9).
@@ -12,7 +14,7 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
-**Changes, 2026-12-30** (solo-4 part 2d, first half): new case HH-44, a solo-tree member's end date in a whole node, green in `hostile_solo_node`; its row in 5.5. HH-40 to HH-43 are taken by open branches, so this one is 44.
+**Changes, 2026-12-30** (solo-4 part 2d, first half): new case HH-45, a solo-tree member's end date in a whole node, green in `hostile_solo_node`; its row in 5.5. HH-40 to HH-43 are taken by open branches, and HH-44 by the branch below this one, so this one is 45.
 
 **Changes, 2026-12-29** (solo-4 part 2c): new case HH-39, a member leaving a solo tree before its end date, for the leaver and for every sibling, green in `hostile_solo_leave`; its row in 5.5. Not built: leaving brings no money before E, since the commitment is not sent (`SOLO-TREE.md` D-solo4c-1), and a wallet that locks half way is not told so (D-solo4c-7). HH-38 is taken by an open branch, so this one is 39. Merged with the host's recovery (HH-35) on 2026-12-29: HH-39k runs both engines on one chain.
 
@@ -737,15 +739,25 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-39k, the host's recovery at the same time** (`core/exit/exit_hostrec.c` on the same chain, its record on its own disk): the leaver first, the host awake only after its last start for a path all missing (E − 28): the leaver's steps count as done, so the host still starts until E − 16 for the leaver and the member beside it and until E − 22 for the others, and a block later it has lost them; without a leaver the same host starts nothing. The host first, the member leaving 0 to 3 blocks into its window by each code: the wallet sends only the steps still missing. In both orders, with both programs started again at every block and the leaver's stopped after each save: exactly b from the host's commitment, the exit ended as forced by the host and not below E, the host's part in its own output, no loss on record for a channel it forced.
 - **The model** (`exit_solo_leave_model`): random trees of depth 1 to 8, random leavers, a hostile host and siblings, 1,200 worlds. **On regtest** (`exit_solo_leave_regtest`): one leaves, two leave with a kill, a dear market, one block too late, the host's commitment in the middle; every satoshi of the funding is accounted.
 
-**HH-44. The end date of a solo tree in a whole node.** Before balances (`spec/exit.md` 6.4a; added 2026-12-30, solo-4 part 2d, first half). The member's node on a real signed solo tree, its channel opened, its payouts and plan saved at the ack, started from its journal over a pretend chain (`tests/node/solo_walk.h`), at each seat. In every case: nothing below E, no transaction of the path, one payout, and the member's coin and its fee equal the journal's `exit_spend` to the satoshi.
-- **HH-44a, killed after each save of the exit**: the same payout and child go again; paid once. Defence off: `node-hold-refused`.
-- **HH-44b, a source that says a height past E**, with and without a restart: nothing of it is mined; at the true E the payout goes, and a raise waits the preset's blocks. Defence off: `node-sign-tip-kept`.
-- **HH-44c, a source that makes up a spend of the funding, and a fee server that makes up a conflict**: paid at the ordinary fee.
-- **HH-44d, a reorganisation across E** after the payout confirmed, with and without a restart: silent below E, sent again, paid once.
-- **HH-44e, a journal that takes no save**: nothing goes that is not on record; what is on record goes on; paid once there is room.
-- **HH-44f, a wallet locked at E**: the payout with its anchor-only child; unlocked later, its own child.
-- **HH-44g, two creations of the lobby**, the chain holding either, and a source that first says the other: the funded one's payouts, and b of its own channel only. Defence off: `node-owed-vout-only`, `node-attempt-output-zero`.
-- **HH-44h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`.
+**HH-44. A solo tree's channel taken for its neighbour's.** Before balances (`spec/channel.md` CN-1a, CN-1d; `docs/design-2026-12/SOLO-TREE.md` D-solo4b-26; added 2026-12-30). In a solo tree two members' channels can be outputs 0 and 1 of one transaction, so a side that names a channel by the transaction alone watches, signs or answers for the wrong coin. Whole nodes, a host and a member at each of the three seats of one real solo tree, two of them on one transaction; the member at output 1 is the one a mistake would hurt. No program: every program refuses a solo tree until its switch (`node_solo_locked`). Ctest `hostile_solo_channel` (`tests/node/chan_solo.h`).
+- **HH-44a, a reservation or an opening that names another output**: the neighbour's, another index of the right transaction, an index no transaction has, or the bare txid. Assert, on both sides: refused, no channel, nothing bound, signed or saved. Defence off: `solo-id-txid-only`, `solo-own-output`.
+- **HH-44b, the host's own reservation moved to the neighbour's seat.** Assert: refused, nothing bound. Defence off: `solo-own-output`.
+- **HH-44c, the host's `open_channel` renamed to each of those outputs.** Assert: no answer, nothing signed or saved, the member's own opening untouched.
+- **HH-44d, a journal that names another output**: the terms' index, the penalties' own, either one missing, or an output named where none belongs. Assert: the start is refused or the channel is not set up; never watched or answered on output 0. Defence off: `solo-bind-other-tx`, `solo-load-kickoff-form`, `solo-load-no-terms`, `solo-s3-output-unchecked`, `solo-s3-output-needed`, `solo-output-alone`.
+- **HH-44e, the host's revoked commitment**, reported on the neighbour's output, on output 0 of the id, then on the channel's own. Assert: nothing for the first two; for the third the breach is saved, every penalty goes out at once and at every tip, and again after a restart. Defence off: `solo-is-output-zero`, `solo-is-any-output`, `solo-resume-output-zero`.
+- **HH-44f, the chain view's other words about the neighbour's output**: its watch answered, put off or failed, a spend taken back, a payout held of it. Assert: none changes this channel's watch, its credit or its spender. Defence off: `solo-word-any-output`, `solo-word-output-zero`, `solo-armed-output-zero`, `solo-unspent-any-output`, `solo-payout-any-output`.
+- **HH-44g, a locked watcher's claim that names the neighbour's output** for a penalty of this channel. Assert: refused, nothing recorded; the one that names its own is recorded, then checked against the chain. Defence off: `solo-claim-any-output`, `solo-claim-checked-zero`.
+- **HH-44h, a retired reservation at output 1.** Assert: this member's attempt is over and its place free; the neighbour's, on the same transaction, is kept. Defence off: `solo-over-output-zero`, `solo-over-txid-alone`.
+
+**HH-45. The end date of a solo tree in a whole node.** Before balances (`spec/exit.md` 6.4a; added 2026-12-30, solo-4 part 2d, first half). The member's node on a real signed solo tree, its channel opened, its payouts and plan saved at the ack, started from its journal over a pretend chain (`tests/node/solo_walk.h`), at each seat. In every case: nothing below E, no transaction of the path, one payout, and the member's coin and its fee equal the journal's `exit_spend` to the satoshi.
+- **HH-45a, killed after each save of the exit**: the same payout and child go again; paid once. Defence off: `node-hold-refused`.
+- **HH-45b, a source that says a height past E**, with and without a restart: nothing of it is mined; at the true E the payout goes, and a raise waits the preset's blocks. Defence off: `node-sign-tip-kept`.
+- **HH-45c, a source that makes up a spend of the funding, and a fee server that makes up a conflict**: paid at the ordinary fee.
+- **HH-45d, a reorganisation across E** after the payout confirmed, with and without a restart: silent below E, sent again, paid once.
+- **HH-45e, a journal that takes no save**: nothing goes that is not on record; what is on record goes on; paid once there is room.
+- **HH-45f, a wallet locked at E**: the payout with its anchor-only child; unlocked later, its own child.
+- **HH-45g, two creations of the lobby**, the chain holding either, and a source that first says the other: the funded one's payouts, and b of its own channel only. Defence off: `node-owed-vout-only`, `solo-over-output-zero`.
+- **HH-45h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`.
 
 ### 5.3 Harness
 
@@ -950,7 +962,8 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-35 | partial | `hostile_host_recovery` | before balances | through the host's program (HOST-RECOVERY.md part 2); the sweeps (part 3, signer purpose 0x0615); payments in flight, on either side's commitment (part 4); the penalty on an old state (part 6) |
 | HH-37 | green | `hostile_solo_locked` | before balances | — (green from its first commit: the bundle's entry lands with it) |
 | HH-39 | green | `hostile_solo_leave` | before balances | — (green from its first commit: the path before E lands with it) |
-| HH-44 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
+| HH-44 | green | `hostile_solo_channel` | before balances | — (green from its first commit: the channel's own output lands with it) |
+| HH-45 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
 
 ## 6. The unknowns, as experiments
 

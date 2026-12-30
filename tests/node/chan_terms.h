@@ -1346,6 +1346,32 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
     (void)w;
 }
 
+/* channel.md CN-1a, journal.md 9.5: field 28 names a solo channel's output, beside its penalties alone. In a leaf
+ * pair's journal it is damage wherever it stands, even at 0, the output that channel has. */
+static void ct_pair_output(void)
+{
+    static uint8_t b[CHP_REC_MAX + 8];
+    int pen = 0, bare = 0;
+    for (size_t i = 0; i < N[1].n_batches; i++)
+        for (size_t j = 0; j < N[1].batches[i].n; j++) {
+            gz_record_t *r = &N[1].batches[i].recs[j];
+            gz_bytes_t v = {NULL, 0};
+            const uint8_t zero[4] = {0, 0, 0, 0};
+            size_t at = r->bytes.len;
+            int has;
+            if (r->type < 0x00050006u || r->type > 0x00050014u) continue;   /* the engine's records (journal.md 9.5) */
+            has = gz_rec_find(r->bytes, 10, &v) == 1;
+            if (has ? pen : bare) continue;
+            if (has) pen = 1;
+            else bare = 1;
+            memcpy(b, r->bytes.data, at);
+            CHECK(gz_rec_put(b, sizeof b, &at, 28, zero, 4) == GZ_OK && gz_rec_valid((gz_bytes_t){b, at}));
+            CHECK(ct_start_with(1, r, r->bytes.data, r->bytes.len) == GZ_OK);
+            CHECK(ct_start_with(1, r, b, at) == GZ_ERR_CORRUPT);            /* kills solo-s3-pair-output, solo-output-alone */
+        }
+    CHECK(pen && bare);
+}
+
 /* ---- the whole opening ----------------------------------------------------------------------------------------- */
 
 static void ct_open_both(const ct_world_t *w)
@@ -1458,6 +1484,7 @@ static void ct_open_both(const ct_world_t *w)
     ct_restarts(1, w, &e);
     ct_in_flight(&e);
     ct_offer(w, &e);
+    ct_pair_output();
     CT_CN = cn;
     ct_no_tip();
     ct_no_tip_restart((int)(2u * w->seat));   /* last: the member's node is gone after it */

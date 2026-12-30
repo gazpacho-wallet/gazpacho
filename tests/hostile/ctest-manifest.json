@@ -523,6 +523,18 @@
     "WORKING_DIRECTORY": "${BUILD}/signer"
    }
   },
+  "hostile_solo_channel": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "solo"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_solo_leave": {
    "command": [
     "${BUILD}/core/exit/test_exit_solo_walk",

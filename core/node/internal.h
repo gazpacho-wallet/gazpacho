@@ -1506,8 +1506,9 @@ gz_status_t gz_xs_plan_at_ack(gz_node_t *c, const uint8_t scope[32], gz_action_l
 /* Member, design 2: the payouts of the attempt being acked, kept beside those of the lobby's other acked attempts.
  * 0: no place for them, so no ack. The caller journals them in the ack's batch. */
 int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h);
-/* 1 when the channel on this leaf transaction can never exist: its index is retired (chanpart.c). */
-int gz_chp_leaf_over(const gz_node_t *c, const uint8_t channel_id[32]);
+/* 1 when the channel on output `vout` of transaction `txid` can never exist: its index is retired (chanpart.c). By
+ * both: in a solo tree the neighbour's channel is another output of the same transaction (channel.md CN-1a). */
+int gz_chp_leaf_over(const gz_node_t *c, const uint8_t txid[32], uint32_t vout);
 /* The exit commands (0x07xx: leave-alone, a member's; recover, a host's) in c->xs_cmd, as gz_c_slot_inline runs
  * them. */
 gz_status_t gz_xs_command_inline(gz_node_t *c, int eng, gz_action_list_t *out);

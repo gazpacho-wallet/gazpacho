@@ -239,7 +239,7 @@ set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
 # the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
 add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
 # The solo tree's channel in the node (channel.md CN-1a; tests/node/chan_solo.h): the same whole nodes on one real
-# solo tree, each member's channel on its own output of its last tree transaction. node_solo_channel runs over the
+# solo tree, each member's channel on its own output of its last tree transaction. hostile_solo_channel (HH-44) runs over the
 # test library with the solo rebuild switched on (gazpacho_node_test_solo); node_solo_locked over the library every
 # program links, where a solo-tree factory gives a channel no terms (the order rule, SOLO-TREE.md 6).
 add_executable(test_node_solo tests/node/test_node_lobby.c program/view.c)
@@ -248,7 +248,8 @@ target_include_directories(test_node_solo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/co
                            ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_compile_options(test_node_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
-add_test(NAME node_solo_channel COMMAND test_node_solo solo)
+add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
+set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
 # Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
 # source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program

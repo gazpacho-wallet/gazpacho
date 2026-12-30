@@ -1,4 +1,4 @@
-/* A solo-tree member's end date in a whole node (spec/exit.md 6.4a; D-enddatewalk-1 to -7; THREAT-MODEL-2 HH-44): the
+/* A solo-tree member's end date in a whole node (spec/exit.md 6.4a; D-enddatewalk-1 to -7; THREAT-MODEL-2 HH-45): the
  * member's node on a real solo tree, its channel opened, its payouts and its plan saved as at the ack, then started
  * from its journal over a pretend chain. Included by test_node_lobby.c, over chan_solo.h's world, at each seat.
  *
@@ -820,7 +820,7 @@ static void sw_dead_attempt(void)
     for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
         if (N[SCRATCH].n->chp->idx[i].used && !memcmp(N[SCRATCH].n->chp->idx[i].channel_id, SW_ID, 32)) N[SCRATCH].n->chp->idx[i].state = 3;
     sw_until(SW_E);
-    CHECK(sw_x()->started && sw_x()->plan.funding.txid[0] == SW_TAG[1] && SW.n_push > 0);   /* kills node-attempt-output-zero */
+    CHECK(sw_x()->started && sw_x()->plan.funding.txid[0] == SW_TAG[1] && SW.n_push > 0);   /* kills solo-over-output-zero too */
     sw_until(SW_E + 1 + sw_x()->plan.c.B);
     (void)sw_paid(GZ_PAYOUT_DISTRIBUTION, GZ_XE_END_DISTRIBUTION);
     sw_end();

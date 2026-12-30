@@ -1418,7 +1418,7 @@ From T_dl ≥ E, for each solo-tree factory in which the member's payout path ha
 - **Leaving early.** Not offered for a solo tree: the person's command answers 409 `not_tree_half`, a failed gate is said once (`gate-failed-waits-end-date`), and the payouts go at E.
 - **The wallet and its servers.** The node takes them from the program when it gives them (`gz_node_config_t.exit_solo`). As built no program does, and then every payout goes with its anchor-only child.
 
-The host (reader) MUST NOT treat a member's payout as a fault. Tests: `docs/design-2026-12/SOLO-TREE.md` 6, solo-4 (RS-1, RS-3 to RS-3i, RS-4); `tests/node/solo_walk.h` (HH-44).
+The host (reader) MUST NOT treat a member's payout as a fault. Tests: `docs/design-2026-12/SOLO-TREE.md` 6, solo-4 (RS-1, RS-3 to RS-3i, RS-4); `tests/node/solo_walk.h` (HH-45).
 
 ### 6.5 Pause and the planner
 

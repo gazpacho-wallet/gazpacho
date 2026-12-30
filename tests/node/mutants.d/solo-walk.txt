@@ -26,7 +26,6 @@ node-owed-no-flight-other	core/node/chanpart.c	        other = sat_add(s->other_
 node-solo-no-walk	core/node/exitslot.c	    if (gz_xs_on(c) && !c->xs_att_cap && h->leaf_len == 0) return 0;                    /* RULE-NODE:SOLO_NEEDS_WALK */	    (void)0;
 node-hold-refused	core/node/exitslot.c	    case GZ_XSO_REC_HOLD:                         /* payout_hold: the solo walk's, a member's */   /* RULE-NODE:PAYOUT_HOLD_LOADED */\n        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;	    case GZ_XSO_REC_HOLD: return GZ_ERR_CORRUPT;
 node-hold-at-host	core/node/exitslot.c	        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;\n#endif	        break;\n#endif
-node-attempt-output-zero	core/node/exitslot.c	            return gz_ct_channel_id(a->held.p[j].spent.txid, a->held.p[j].spent.vout, id) &&	            return gz_ct_channel_id(a->held.p[j].spent.txid, 0, id) &&
 node-sign-tip-kept	core/exit/exit_solo.c	    if (st->sign_tip > obs->tip) st->sign_tip = obs->tip;                               /* RULE:SOLO_SIGN_TIP_GONE */	    (void)0;
 node-solo-state-kept	core/exit/exit_engine.c	    memset(s, 0, sizeof *s);\n    s->params = params;	    s->params = params;
 node-solo-owed-kept	core/exit/exit_engine.c	    x->owed_known = 0;                                                          /* RULE-EXIT:SOLO_OWED_ONE_CHANNEL */	    (void)0;

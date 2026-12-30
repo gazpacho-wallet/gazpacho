@@ -13237,12 +13237,12 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
-    if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests node_solo_channel and node_solo_locked */
+    if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
-    if (argc > 1 && !strcmp(argv[1], "solo-walk")) {   /* the ctests hostile_solo_node (HH-44) and node_solo_walk_locked */
+    if (argc > 1 && !strcmp(argv[1], "solo-walk")) {   /* the ctests hostile_solo_node (HH-45) and node_solo_walk_locked */
         RUN_COUNTED(test_solo_walk);
         CHECK(LG_ERRORS == 0);
         return check_done();
