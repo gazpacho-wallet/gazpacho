@@ -863,6 +863,9 @@ static void wide(int failed)
     CHECK(status(NM - 1u).started_at != 0);
     printf("wide (%s): %u members a factory, %u tree transactions, %u sends, most bytes in one call %zu\n",
            failed ? "failed" : "the date", (unsigned)NM, (unsigned)NN, (unsigned)(S.sends - sends), MOST_USED);
+    /* no call of the limits' world leaves more than one factory's step in the list (rev449d L-3). Not the proof of
+     * a stop's room: these channels are the test's port, which saves nothing (D-449-6) */
+    CHECK(MOST_USED != 0 && MOST_USED <= XS_STEP_BYTES);
 }
 
 static void test_restored(void)
@@ -947,16 +950,16 @@ static void test_unanswered(void)
     for (uint32_t m = 0; m < NM; m++) { CHECK_EQ(S.losses[m], 0); CHECK_EQ(status(m).where.place, GZ_XHR_AT_REMOTE); }
 }
 
-/* A withdrawal of a loss as the node writes it: the first `fields` of scope, member, height. */
+/* A withdrawal of a loss as the node writes it: its scope, and of member (1) and height (2) those in `fields`. */
 static size_t void_rec(uint8_t *out, const uint8_t scope[32], uint32_t member, uint32_t height, int fields)
 {
     uint8_t v[4];
     size_t n = 0;
     if (gz_rec_put(out, 512, &n, 0, scope, 32) != GZ_OK) abort();
     gz_put_u32(v, member);
-    if (fields > 1 && gz_rec_put(out, 512, &n, 2, v, 4) != GZ_OK) abort();
+    if ((fields & 1) && gz_rec_put(out, 512, &n, 2, v, 4) != GZ_OK) abort();
     gz_put_u32(v, height);
-    if (fields > 2 && gz_rec_put(out, 512, &n, 4, v, 4) != GZ_OK) abort();
+    if ((fields & 2) && gz_rec_put(out, 512, &n, 4, v, 4) != GZ_OK) abort();
     return n;
 }
 
@@ -1039,17 +1042,20 @@ static void test_old_programs(void)
         n = gz_xf_end_loss_encode(none, 1, CAP, 0, 0, FORCE_BY, rec, sizeof rec);
         CHECK_EQ(start_with(GZ_REC_LOSS, rec, n), GZ_ERR_CORRUPT);
         /* a loss that does not decode, or of a member the factory has not */
-        n = void_rec(rec, SCOPE, 1, FORCE_BY, 1);
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 0);
         CHECK_EQ(start_with(GZ_REC_LOSS, rec, n), GZ_ERR_CORRUPT);                      /* Kills rec-load-loss. */
         n = gz_xf_end_loss_encode(SCOPE, NM, CAP, 0, 0, FORCE_BY, rec, sizeof rec);
         CHECK(n != 0);
         CHECK_EQ(start_with(GZ_REC_LOSS, rec, n), GZ_ERR_CORRUPT);                      /* Kills rec-load-loss-member. */
-        /* a withdrawal with no member, a member the factory has not, no height */
-        n = void_rec(rec, SCOPE, 1, FORCE_BY, 1);
+        /* a withdrawal with neither member nor height, a height and no member (rev449d L-1), a member the factory
+         * has not, no height */
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 0);
         CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-void. */
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 2);
+        CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-void-no-member. */
         n = void_rec(rec, SCOPE, NM, FORCE_BY, 3);
         CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-void-member. */
-        n = void_rec(rec, SCOPE, 1, FORCE_BY, 2);
+        n = void_rec(rec, SCOPE, 1, FORCE_BY, 1);
         CHECK_EQ(start_with(GZ_REC_LOSS_VOID, rec, n), GZ_ERR_CORRUPT);                 /* Kills rec-load-void-height. */
         /* and bytes that are no record at all, under every number */
         for (int i = 0; i < 4; i++) {

@@ -74,3 +74,5 @@ rec-load-loss-member	core/node/recslot.c	&cap, &bal, &spare, &h) && member < f->
 rec-load-void	core/node/recslot.c	    return fix(r, 2, 4, &v) && gz_get_u32(v.data) < f->plan.n && fix(r, 4, 4, &v) ? GZ_OK : GZ_ERR_CORRUPT;	    return GZ_OK;
 rec-load-void-member	core/node/recslot.c	    return fix(r, 2, 4, &v) && gz_get_u32(v.data) < f->plan.n && fix(r, 4, 4, &v) ?	    return fix(r, 2, 4, &v) && fix(r, 4, 4, &v) ?
 rec-load-void-height	core/node/recslot.c	< f->plan.n && fix(r, 4, 4, &v) ? GZ_OK : GZ_ERR_CORRUPT;	< f->plan.n ? GZ_OK : GZ_ERR_CORRUPT;
+# rev449d L-1: a withdrawal with a height and no member (the form with neither dies through the missing height alone)
+rec-load-void-no-member	core/node/recslot.c	    return fix(r, 2, 4, &v) && gz_get_u32(v.data) < f->plan.n && fix(r, 4, 4, &v) ?	    return (!fix(r, 2, 4, &v) || gz_get_u32(v.data) < f->plan.n) && fix(r, 4, 4, &v) ?
