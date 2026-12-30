@@ -874,9 +874,9 @@ static void sw_told_first(void)
     CHECK(!sw_x()->owed_known);
     from = SW.n_push;
     sw_hear();
-    CHECK(sw_x()->owed_known && sw_x()->owed_sat == b);
+    CHECK(sw_x()->owed_known && sw_x()->owed_sat == b);     /* kills node-owed-not-told: with b untold nothing is bid either */
     for (int i = 0; i < 4; i++) sw_next();
-    for (size_t i = from; i < SW.n_push; i++) CHECK(SW_SAT - SW.push[i].fee >= b);   /* kills node-owed-not-told */
+    for (size_t i = from; i < SW.n_push; i++) CHECK(SW_SAT - SW.push[i].fee >= b);
     CHECK(sw_pushed(SW_E) > 0);
     sw_end();
 }
@@ -910,6 +910,15 @@ static void sw_owed_number(void)
     CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == 900);        /* kills node-owed-other-only */
     gz_c_channel_state(n, scope, &has, &sat);
     CHECK(has == 1 && sat == 900);                                     /* kills node-state-constant */
+    s->own_state.n_htlcs = 2;
+    s->own_state.htlcs[0].amount = 40;
+    s->own_state.htlcs[1].amount = 2;
+    CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == 942);        /* kills node-owed-no-flight-own */
+    s->own_state.n_htlcs = 0;
+    s->other_state.n_htlcs = 1;
+    s->other_state.htlcs[0].amount = 600;
+    CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == 1100);       /* kills node-owed-no-flight-other */
+    s->other_state.n_htlcs = 0;
     op.vout ^= 1;                                                      /* the neighbour's output */
     CHECK(gz_chp_owed(n, scope, &op, &sat) == 0 && sat == 0);          /* kills node-owed-any-output */
     op.vout ^= 1;
@@ -917,6 +926,20 @@ static void sw_owed_number(void)
     sw_hear();
     CHECK(sw_x()->owed_known && sw_x()->owed_sat == sw_x()->plan.node[sw_x()->plan.n_nodes - 1].chan_amount);   /* kills node-owed-uncapped */
     s->own_state.member_balance = 0;
+    {   /* exit memory too small for the walk: a solo set is not acked, a leaf pair's is the record alone, as before */
+        gz_xe_held_t *h = malloc(sizeof *h);
+        size_t was = N[SCRATCH].n->xs_att_cap;
+        CHECK(h != NULL);
+        if (h) {
+            *h = sw_x()->held;
+            N[SCRATCH].n->xs_att_cap = 0;
+            CHECK(h->leaf_len == 0 && gz_xs_hold_attempt(N[SCRATCH].n, h) == 0);   /* kills node-solo-no-walk */
+            h->leaf_len = 1;
+            CHECK(gz_xs_hold_attempt(N[SCRATCH].n, h) == 1);
+            N[SCRATCH].n->xs_att_cap = was;
+        }
+        free(h);
+    }
     {   /* payout_hold is a member's record: at a host it is no record of this node */
         gz_record_t r = {GZ_XSO_REC_HOLD, {NULL, 0}};
         gz_batch_id_t at = {1, 1};

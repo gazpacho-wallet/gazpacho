@@ -2335,7 +2335,12 @@ static int may_begin_again(const gz_xe_t *x, uint8_t reason, uint32_t tip)
 int gz_xe_may_begin(const gz_xe_t *x, uint8_t reason)
 {
     if (!x || x->ended) return 0;
-    return !x->started || (x->tip_known && may_begin_again(x, reason, x->tip));
+    if (!x->started) return 1;
+    if (!x->tip_known || !may_begin_again(x, reason, x->tip)) return 0;
+    /* A deadline and the gate wait for E within the path's length of it, as waits_end: a begin at such a tip, a small
+     * reorganisation across E, would send the root kickoff and void the distribution for every member. */
+    if (reason != GZ_XE_WHY_DEADLINE && reason != GZ_XE_WHY_GATE_FAILED) return 1;
+    return x->tip_synced && (uint64_t)x->tip + (uint64_t)x->plan.n_steps * x->plan.c.A < x->plan.end_height;   /* RULE-EXIT:AGAIN_NOT_NEAR_E */
 }
 
 int gz_xe_at_end(const gz_xe_t *x)

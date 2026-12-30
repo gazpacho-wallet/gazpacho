@@ -659,8 +659,9 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * GZ_XE_REFUSED_PAYOUTS while its payouts are not held. */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
-/* 1 when gz_xe_begin with `reason` would not answer GZ_XE_REFUSED_STARTED: never started, or started at or after E with
- * the tip below it now. */
+/* 1 when an exit may be begun with `reason`: never started, or started at or after E with the tip below it now. A
+ * deadline and the gate, which nobody confirms, ask this first: theirs begins again only at a synced tip farther below E
+ * than the path is long (exit.md 6.4, "A tip that goes back"); nearer, the payouts at E are the way. */
 int gz_xe_may_begin(const gz_xe_t *x, uint8_t reason);
 /* 1 while an exit started at or after E runs: its payouts, not the path (exit.md 6.4). */
 int gz_xe_at_end(const gz_xe_t *x);

@@ -17,7 +17,13 @@ node-solo-leaves	core/node/exitslot.c	    if (x->plan.solo) return np_command_re
 node-solo-gate-leaves	core/node/exitslot.c	        if (x->plan.solo) {\n            /* D-solo4c-1	        if (0) {\n            /* D-solo4c-1
 node-leave-after-false-tip	core/node/exitslot.c	    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER)) return np_command_result(	    if (x->started || x->ended) return np_command_result(
 node-gate-after-false-tip	core/node/exitslot.c	        if (!gz_xe_may_begin(x, GZ_XE_WHY_GATE_FAILED)) {	        if (x->started || x->ended) {
-node-gate-lost	core/node/exitslot.c	            if (x->reason != GZ_XE_WHY_PAYOUT || !gz_xe_at_end(x)) c->xs_gf[k].done = 1;   /* RULE-NODE:GATE_NOT_LOST */	            c->xs_gf[k].done = 1;
+node-gate-lost	core/node/exitslot.c	            if (!gz_xe_at_end(x) || (x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))   /* RULE-NODE:GATE_NOT_LOST */	
+node-gate-lost-person	core/node/exitslot.c	(x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))	(x->reason != GZ_XE_WHY_PAYOUT))
+node-gate-near-end	core/exit/exit_engine.c	    return x->tip_synced && (uint64_t)x->tip + (uint64_t)x->plan.n_steps * x->plan.c.A < x->plan.end_height;   /* RULE-EXIT:AGAIN_NOT_NEAR_E */	    return x->tip_synced;
+node-gate-unsynced	core/exit/exit_engine.c	    return x->tip_synced && (uint64_t)x->tip + 	    return (uint64_t)x->tip + 
+node-owed-no-flight-own	core/node/chanpart.c	        own = sat_add(s->own_state.member_balance, state_flight(&s->own_state));	        own = s->own_state.member_balance;
+node-owed-no-flight-other	core/node/chanpart.c	        other = sat_add(s->other_state.member_balance, state_flight(&s->other_state));	        other = s->other_state.member_balance;
+node-solo-no-walk	core/node/exitslot.c	    if (gz_xs_on(c) && !c->xs_att_cap && h->leaf_len == 0) return 0;                    /* RULE-NODE:SOLO_NEEDS_WALK */	    (void)0;
 node-hold-refused	core/node/exitslot.c	    case GZ_XSO_REC_HOLD:                         /* payout_hold: the solo walk's, a member's */   /* RULE-NODE:PAYOUT_HOLD_LOADED */\n        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;	    case GZ_XSO_REC_HOLD: return GZ_ERR_CORRUPT;
 node-hold-at-host	core/node/exitslot.c	        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;\n#endif	        break;\n#endif
 node-attempt-output-zero	core/node/exitslot.c	            return gz_ct_channel_id(a->held.p[j].spent.txid, a->held.p[j].spent.vout, id) &&	            return gz_ct_channel_id(a->held.p[j].spent.txid, 0, id) &&

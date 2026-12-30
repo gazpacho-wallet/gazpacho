@@ -680,6 +680,7 @@ static int ea_leave_cmd(const ct_world_t *w)
 static void ea_leaves_early(const ct_world_t *w)
 {
     gz_xe_t *x;
+    uint32_t far;
     size_t mark;
     /* the Dead first, with the factory Live: the node's own command starts the funded attempt's exit */
     ea_begin(2);
@@ -711,28 +712,39 @@ static void ea_leaves_early(const ct_world_t *w)
     op_replay_end();
     /* D-exitreorg-6: a source said a height past E, so the exit began by itself for its payouts; the chain is really
      * below E. The person may still leave, and the failed gate's own leave is still due: neither waits for E */
-    for (int gate = 0; gate < 2; gate++) {
+    for (int gate = 0; gate < 3; gate++) {                             /* 2: the gate, after the person's leave at the false tip */
         ea_begin(2);
         ea_report(w, GZ_FUND_R_LIVE, 0);
         ea_report(w, GZ_FUND_R_DEAD, 1);
-        ea_tip(EA_E - 9);
-        ea_answered(EA_E - 9);
+        ea_tip(EA_E - 60);
+        ea_answered(EA_E - 60);
         ea_tip(EA_E + 500);
+        if (gate == 2) CHECK(ea_leave_cmd(w) == 202);                  /* before that tip's answers are in */
         ea_answered(EA_E + 500);
-        CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_PAYOUT);
+        CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == (gate == 2 ? GZ_XE_WHY_USER : GZ_XE_WHY_PAYOUT));
         if (gate) {
             CHECK(gz_xs_gate_failed(N[SCRATCH].n, w->scope) == 1);
             ea_tip(EA_E + 501);                                        /* still false: not now, and not forgotten */
             ea_answered(EA_E + 501);
-            CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_PAYOUT);
+            /* one block below E, then as near as the path is long: the payouts wait for E and no kickoff voids them */
+            CHECK((x = ea_x(w)) != NULL && x->plan.n_steps * x->plan.c.A > 0);
+            for (int near_e = 0; near_e < 2 && x; near_e++) {
+                uint32_t t = EA_E - (near_e ? (uint32_t)(x->plan.n_steps * x->plan.c.A) : 1u);
+                ea_tip(t);
+                ea_answered(t);
+                CHECK((x = ea_x(w)) != NULL && x->reason == (gate == 2 ? GZ_XE_WHY_USER : GZ_XE_WHY_PAYOUT) && x->started_tip == EA_E + 500);   /* kills node-gate-near-end */
+                CHECK(x && x->st[0].state == 0 && gz_xe_step_state(x, 0) < GZ_XE_ST_SENT);   /* no kickoff sent */
+            }
         } else {
             CHECK(ea_leave_cmd(w) == -1);                              /* the exit runs, as far as this node knows */
         }
-        ea_tip(EA_E - 8);
-        ea_answered(EA_E - 8);
+        far = EA_E - 1u - (uint32_t)(x ? x->plan.n_steps * x->plan.c.A : 0);
+        ea_tip(far);
+        if (gate) CHECK((x = ea_x(w)) != NULL && x->started_tip == EA_E + 500);   /* its answers first; kills node-gate-unsynced */
+        ea_answered(far);
         if (!gate) CHECK(ea_leave_cmd(w) == 202);                      /* kills node-leave-after-false-tip */
-        CHECK((x = ea_x(w)) != NULL && x->started && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));   /* kills node-gate-after-false-tip, node-gate-lost */
-        CHECK(x && x->started_tip == EA_E - 8);
+        CHECK((x = ea_x(w)) != NULL && x->started && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));   /* kills node-gate-after-false-tip, node-gate-lost, node-gate-lost-person */
+        CHECK(x && x->started_tip == far);
         ea_restart();
         CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));
         CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);

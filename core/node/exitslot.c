@@ -367,6 +367,9 @@ static void xs_att_use(gz_node_t *c, gz_xe_t *x, const gz_outpoint_t *funding)
 int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h)
 {
     xs_att_t *a;
+    /* A solo tree's payouts (no leaf transaction beside them) are read back only by an engine whose walk is on, which
+     * takes the whole exit memory (xs_new): with less, no ack, never a record the next start calls corrupt. */
+    if (gz_xs_on(c) && !c->xs_att_cap && h->leaf_len == 0) return 0;                    /* RULE-NODE:SOLO_NEEDS_WALK */
     if (!gz_xs_on(c) || !c->xs_att_cap) return 1;   /* no exit engine: the record alone, as the plan */
     if (!(a = xs_att_find(c, h->scope, &h->funding)) && !(a = xs_att_place(c))) return 0;
     if (!a->used) a->watched = a->said = 0;
@@ -863,10 +866,12 @@ static gz_status_t xs_gate_failed_leave(gz_node_t *c, gz_action_list_t *out)
             c->xs_gf[k].done = 1;
             continue;
         }
-        /* An exit begun by itself at E is the payouts', not this leave: with the chain below E again (a false tip, a
-         * reorganisation) the gate's own is still due, by the engine's rule (D-exitreorg-6). */
+        /* An exit begun by itself at E, or by the person there, is the payouts', not this leave: with the chain far below
+         * E again (a tip that lied) the gate's own is still due, by the engine's rule (D-exitreorg-6). One the gate or a
+         * deadline began goes on by itself. */
         if (!gz_xe_may_begin(x, GZ_XE_WHY_GATE_FAILED)) {                               /* RULE-NODE:GATE_AFTER_FALSE_TIP */
-            if (x->reason != GZ_XE_WHY_PAYOUT || !gz_xe_at_end(x)) c->xs_gf[k].done = 1;   /* RULE-NODE:GATE_NOT_LOST */
+            if (!gz_xe_at_end(x) || (x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))   /* RULE-NODE:GATE_NOT_LOST */
+                c->xs_gf[k].done = 1;
             continue;
         }
         for (size_t j = 0; j < c->xs_cap; j++)
