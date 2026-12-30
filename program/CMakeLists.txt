@@ -1128,6 +1128,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_attempts_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_attempts_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_attempts)
   set_tests_properties(program_d2_attempts_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # The first real factory of a solo tree, at zero balance, its whole life (docs/design-2026-12/SOLO-SWITCHES.md). No build
+  # forms one yet: with --until-the-switch it passes only when it stops at today's refusal, by name, with nothing lost.
+  # The change that opens the switch takes the option out here.
+  add_test(NAME program_solo_factory_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory
+            --until-the-switch)
+  set_tests_properties(program_solo_factory_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).
