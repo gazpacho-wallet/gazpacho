@@ -63,6 +63,10 @@ struct gzp_csrc {
     uint32_t ended_count;  /* acceptances ended (c->acc.ended_count) when last shown */
     uint32_t force_gen;    /* the pending set whose swap the person confirmed (pend_gen + 1: none) */
     int forced;
+    /* the mempool minimum the loop asked for (csrc.h): asked, and answered, so many times */
+    uint32_t mm_asked, mm_done, mm_taken;
+    int mm_answered;
+    uint64_t mm_value;
 };
 
 const char *gzp_src_state_name(int s)
@@ -304,6 +308,33 @@ int gzp_csrc_acc_over(gzp_chain_t *c, const gz_source_spec *act, const gzp_src_s
     return why ? gzp_chain_accept_end(c, why) : 0;
 }
 
+static int stopping(struct gzp_csrc *cs)
+{
+    int r;
+    pthread_mutex_lock(&cs->mu);
+    r = cs->stop;
+    pthread_mutex_unlock(&cs->mu);
+    return r;
+}
+
+/* The minimum fee of each source of the active set, for the loop: how many answered, and the higher answer. Nothing
+ * more is asked once the program ends. */
+static int mempool_read(struct gzp_csrc *cs, probe_t *p, size_t n, uint64_t *high)
+{
+    int answered = 0;
+    *high = 0;
+    for (size_t i = 0; i < n && !stopping(cs); i++) {
+        uint64_t m = 0;
+        gz_chain_result r = p[i].open ? gz_chain_mempool_min(p[i].k.view, &m) : GZ_CHAIN_UNREACHABLE;
+        gzp_log("chain-mempool-min server=%zu result=%s sat_per_kvb=%llu", i, gz_chain_result_name(r),
+                (unsigned long long)m);
+        if (r != GZ_CHAIN_OK) continue;
+        answered++;
+        if (m > *high) *high = m;
+    }
+    return answered;
+}
+
 static void wait_turn(struct gzp_csrc *cs)
 {
     struct timespec ts;
@@ -332,6 +363,8 @@ static void *monitor(void *arg)
     pthread_mutex_lock(&cs->mu);
     while (!cs->stop) {
         int dis, ready = 0;
+        uint32_t mm = cs->mm_asked;
+        int mm_due = mm != cs->mm_done;
         char why[200] = "";
         gz_chain_tip told;
         memset(&told, 0, sizeof told);
@@ -354,6 +387,16 @@ static void *monitor(void *arg)
             probes_open(cs, pp, pend, n_pend);
             my_np = n_pend;
             my_pend = pend_gen;
+        }
+        if (mm_due) {
+            uint64_t high = 0;
+            int answered = mempool_read(cs, pa, n, &high);
+            pthread_mutex_lock(&cs->mu);
+            cs->mm_answered = answered;
+            cs->mm_value = high;
+            cs->mm_done = mm;
+            if (cs->stop) break;   /* the status is not read once more for an end that waits */
+            pthread_mutex_unlock(&cs->mu);
         }
         dis = set_read(cs, pa, act, n, st);
         if (n_pend) {
@@ -597,6 +640,45 @@ void gzp_csrc_turn(gzp_chain_t *c)
         gzp_chain_client_close(&l);
     }
     pthread_mutex_unlock(&cs->mu);
+}
+
+int gzp_csrc_mempool_ask(gzp_chain_t *c)
+{
+    struct gzp_csrc *cs = c->cs;
+    if (!cs || !cs->started) return -1;
+    pthread_mutex_lock(&cs->mu);
+    cs->mm_asked++;
+    cs->poke = 1;
+    pthread_cond_broadcast(&cs->cv);
+    pthread_mutex_unlock(&cs->mu);
+    return 0;
+}
+
+int gzp_csrc_mempool_take(gzp_chain_t *c, int *answered, uint64_t *sat_per_kvb)
+{
+    struct gzp_csrc *cs = c->cs;
+    int got;
+    if (!cs) return 0;
+    pthread_mutex_lock(&cs->mu);
+    got = cs->mm_done == cs->mm_asked && cs->mm_taken != cs->mm_done;   /* an ask made since is answered by itself */
+    if (got) {
+        cs->mm_taken = cs->mm_done;
+        *answered = cs->mm_answered;
+        *sat_per_kvb = cs->mm_value;
+    }
+    pthread_mutex_unlock(&cs->mu);
+    return got;
+}
+
+int gzp_csrc_mempool_waiting(const gzp_chain_t *c)
+{
+    struct gzp_csrc *cs = c->cs;
+    int r;
+    if (!cs) return 0;
+    pthread_mutex_lock(&cs->mu);
+    r = cs->mm_taken != cs->mm_asked;
+    pthread_mutex_unlock(&cs->mu);
+    return r;
 }
 
 int gzp_csrc_swap_waiting(const gzp_chain_t *c)

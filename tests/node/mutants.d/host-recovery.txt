@@ -1,0 +1,15 @@
+# The host's own latest commitment read back ready to publish (core/channel/chan_hostpub.c; docs/design-2026-12/
+# HOST-RECOVERY.md). Each is killed by core/channel/channel_hostpub, whose assertion names it. Format:
+# tests/node/mutants.txt.
+chhp-txid	core/channel/chan_hostpub.c	memcmp(sc->c.txid, p->own_txid, 32) != 0 ||	0 ||
+chhp-revoked-txid	core/channel/chan_hostpub.c	memcmp(p->own_txid, p->own_revoked_txid, 32) == 0)	0)
+chhp-sig	core/channel/chan_hostpub.c	!secp256k1_schnorrsig_verify(e->cfg.ctx, p->own_sig, msg, 32, &key))	0)
+chhp-delay	core/channel/chan_hostpub.c	out->local_delay = sc->c.delay;	out->local_delay = 1;
+chhp-guard	core/channel/chan_hostpub.c	guard_n != GZ_CHE_NONE && guard_n > p->own_n ? guard_n : p->own_n;	p->own_n;
+chhp-role	core/channel/chan_hostpub.c	|| e->cfg.role != GZ_CH_SIDE_HOST)	)
+chhp-theirs-output	core/channel/chan_hostpub.c	sc->c.kind[i] == GZ_CH_OUT_TO_REMOTE)	sc->c.kind[i] != GZ_CH_OUT_TO_REMOTE)
+chhp-theirs-txid	core/channel/chan_hostpub.c	 || memcmp(sc->c.txid, txid, 32) != 0)	)
+chhp-prev-unrevoked	core/channel/chan_hostpub.c	p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->other_n - 1u, out, sc);	0, out, sc);
+chhp-prev-revoked	core/channel/chan_hostpub.c	p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->other_n - 1u, out, sc);	1, out, sc);
+chhp-held	core/channel/chan_hostpub.c	if (p->held_n != GZ_CHE_NONE)	if (0)
+chhp-theirs-payments	core/channel/chan_hostpub.c	            t->n_payments = sc->c.n_untrimmed;	            t->n_payments = 0;

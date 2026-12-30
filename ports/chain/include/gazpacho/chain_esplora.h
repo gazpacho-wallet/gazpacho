@@ -23,13 +23,19 @@ extern "C" {
  * min_interval_ms; with a pacer, no two requests to the server from any of them start less
  * than interval_ms apart. A public Esplora server stops answering an address that asks too
  * fast: in signet run 2's preparation mempool.space answered nothing at all (timeouts, no
- * status) for minutes after about 33 requests at four a second. The pacer must outlive every
- * client that uses it. */
+ * status) for minutes after about 33 requests at four a second. Clients that wait are served in
+ * the order they asked, so one waits for at most one interval for each before it, and none is
+ * passed for ever by the others. A client whose wait is interrupted (gz_http_curl_interrupt)
+ * leaves the line and sends nothing. The pacer must outlive every client that uses it. */
+struct gz_esplora_waiter {
+  struct gz_esplora_waiter *next; /* on the waiting client's own stack */
+};
 typedef struct gz_esplora_pacer {
   pthread_mutex_t mu;
   uint32_t interval_ms;
   bool has_last;
   uint64_t last_ms; /* when the last request to the server started, on the clients' clock */
+  struct gz_esplora_waiter *first; /* the clients waiting for their turn, in order of asking */
 } gz_esplora_pacer;
 /* 1, or 0 if the mutex cannot be made. */
 int gz_esplora_pacer_init(gz_esplora_pacer *p, uint32_t interval_ms);

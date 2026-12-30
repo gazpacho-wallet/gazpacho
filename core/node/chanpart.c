@@ -4422,6 +4422,11 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
     return st;
 }
 
+static int is_funding(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
+{
+    return vout == 0 && memcmp(txid, k->channel_id, 32) == 0;
+}
+
 /* A watch of channel k's: each channel keeps to its share of the part's
  * budget (7.2), CHP_CH_WATCHES distinct outpoints, its slots freed again by
  * unwatch() (rev2nd200 M-1). One past it would break that budget: it is
@@ -4447,6 +4452,7 @@ static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const ui
     memcpy(a.u.watch_outpoint.outpoint.txid, txid, 32);
     a.u.watch_outpoint.outpoint.vout = vout;
     a.u.watch_outpoint.depth = depth;
+    a.u.watch_outpoint.first = is_funding(k, txid, vout);
     return gz_action_list_add(out, &a);
 }
 
@@ -4491,11 +4497,6 @@ static gz_status_t unwatch(chp_chan_t *k, gz_action_list_t *out, const uint8_t t
         return gz_action_list_add(out, &a);
     }
     return GZ_OK;
-}
-
-static int is_funding(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
-{
-    return vout == 0 && memcmp(txid, k->channel_id, 32) == 0;
 }
 
 /* The breach by revoked commitment `txid` among those answered: its place, -1 if not. */
