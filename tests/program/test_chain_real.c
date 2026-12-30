@@ -880,9 +880,11 @@ static void resends(void)
     CHECK(c.n_lane[GZP_LANE_AGAIN] == PART - 1 && c.again_id != 0);
     for (unsigned i = 1; i <= 20; i++) CHECK(send_tx(&c, &pen[i]) == 0); /* five more than the worker has room for */
     CHECK(c.n_lane[GZP_LANE_ANSWER] + c.n_lane[GZP_LANE_SEND] == 5 && c.n_lane[GZP_LANE_AGAIN] == PART - 1);
+    /* a tip names one of those that wait there: it is not queued again behind them */
+    CHECK(send_again(&c, &pen[20]) == 0);
+    CHECK(c.n_lane[GZP_LANE_ANSWER] + c.n_lane[GZP_LANE_SEND] == 5 && c.n_lane[GZP_LANE_AGAIN] == PART - 1);
     /* the servers let go: every lane before the last, then the resends in the order the node gave them, each once
-     * (a part of a tip's, PART: one at a time, the whole 880 take minutes even here). Kills ll-again-stuck,
-     * ll-again-rotates. */
+     * (a part of a tip's, PART: one at a time, the whole 880 take minutes even here). Kills ll-again-stuck. */
     mark = posted();
     pthread_mutex_lock(&MU);
     S.over = 1;
@@ -914,13 +916,24 @@ static void resends(void)
         CHECK(c.n_guards == 0);
         for (unsigned i = 0; i < FEW; i++) CHECK(send_again(&c, &t[i]) == 0);
         for (unsigned i = 0; i < FEW; i++) CHECK(send_again(&c, &t[i]) == 0);
-        /* full: the newcomer is left out, never fatal. Kills ll-full-fatal, ll-full-grows. */
+        /* full: the newcomer is left out, never fatal. Kills ll-full-fatal. */
         CHECK(c.n_lane[GZP_LANE_AGAIN] == (full ? ROOM : FEW) && c.n_lane[GZP_LANE_WATCH] == 0 && !c.why);
         /* a watch and another broadcast do not wait behind them. Kills ll-own-line. */
         CHECK(gzp_chain_watch_tx(&c, t[0].id, 1, 2) == 0 && c.n_lane[GZP_LANE_WATCH] == 0);
         CHECK(send_tx(&c, &pen[3]) == 0 && c.n_lane[GZP_LANE_WATCH] == 0);
+        /* more of them than the worker has room for: three wait in the one line. A tip that names one of those does
+         * not queue it again behind them. Kills ll-again-beside. */
+        for (unsigned i = 4; i <= 20; i++) CHECK(send_tx(&c, &pen[i]) == 0);
+        CHECK(c.n_lane[GZP_LANE_WATCH] == 3);
+        CHECK(send_again(&c, &pen[20]) == 0);
+        CHECK(c.n_lane[GZP_LANE_AGAIN] == (full ? ROOM : FEW) && c.n_lane[GZP_LANE_WATCH] == 3 && !c.why);
         run_dry(&c, 120000);
-        CHECK(posted_within((full ? ROOM : FEW) + 2, 30000) >= (full ? ROOM : FEW) + 2u);
+        /* the one the worker held, the lane's, and the eighteen that are no resends */
+        CHECK(posted_within((full ? ROOM : FEW) + 19, 60000) == (full ? ROOM : FEW) + 19u);
+        /* the ones kept are the first the node gave, the ones it put first; the newcomers were left out. Kills
+         * ll-full-grows (the oldest leaving for the newest). */
+        for (unsigned i = 0; i <= ROOM; i++) CHECK(posted_at(t[i].id, 0) >= 0);
+        CHECK((posted_at(t[FEW - 1].id, 0) < 0) == (full != 0));
         at = posted_at(pen[3].id, 0);
         CHECK(at >= 0 && at <= 1); /* behind the one the worker held at most */
         CHECK(!c.why);

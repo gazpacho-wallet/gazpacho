@@ -8,8 +8,8 @@ ll-one-at-a-time	program/pchain.c	if (r->lane == GZP_LANE_AGAIN && c->again_id) 
 ll-again-stuck	program/pchain.c	if (w.broadcast.id == c->again_id) c->again_id = 0;	;
 ll-restart-stuck	program/pchain.c	    c->inflight = 0;\n    c->again_id = 0;	    c->inflight = 0;
 ll-own-line	program/pchain.c	if (!c->n_guards && r->lane != GZP_LANE_AGAIN) r->lane = GZP_LANE_WATCH;	if (!c->n_guards) r->lane = GZP_LANE_WATCH;
-ll-twice	program/pchain.c	if (q->kind != REQ_BROADCAST || q->len != len || memcmp(q->tx, tx, len) != 0) continue;	continue;
-ll-again-rotates	program/pchain.c	        if (again) {\n            gzp_log("resend-waits-already	        if (0) {\n            gzp_log("resend-waits-already
+ll-twice	program/pchain.c	if (q->kind != REQ_BROADCAST || q->len != len || memcmp(q->tx, tx, len) != 0) continue;	if (again || q->kind != REQ_BROADCAST || q->len != len || memcmp(q->tx, tx, len) != 0) continue;
+ll-again-beside	program/pchain.c	        if (again) {\n            gzp_log("resend-waits-already	        if (again && q->lane == GZP_LANE_AGAIN) {\n            gzp_log("resend-waits-already
 ll-no-move-up	program/pchain.c	            backlog_drop(c, i, "resend-moves-up");\n            return 0;	            return 1;
 ll-move-any	program/pchain.c	        if (q->lane == GZP_LANE_AGAIN) {\n            backlog_drop(c, i, "resend-moves-up");	        if (1) {\n            backlog_drop(c, i, "resend-moves-up");
 ll-copies	program/pchain.c	if (!again) copies = guards_copy(c, tx, len, hex);	copies = guards_copy(c, tx, len, hex);
