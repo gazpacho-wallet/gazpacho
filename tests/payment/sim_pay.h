@@ -282,6 +282,7 @@ static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_
     memset(c, 0, sizeof *c);
     c->role = role;
     chw_state(w, &c->base, 0);
+    c->base.claim_delay = 144;   /* D, named as a factory's terms name it: the engine takes no 0 from a factory */
     c->gate_passed = 1;
     c->gate = sp_gate;
     c->gate_ctx = NULL;

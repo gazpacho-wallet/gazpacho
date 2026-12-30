@@ -216,7 +216,9 @@ typedef struct {
  * or the member's floor), GZ_TT_FIT_EXIT_COST the worst-case exit cost, then
  * the adjustable types). Every comparison is core/tree's. Before all of
  * them, whatever `cond` says: a host that pre-pays less than the network's
- * minimum R is GZ_FIT_NO, term GZ_TT_FIT_JOIN_RATE (gz_join_rate_ok). */
+ * minimum R is GZ_FIT_NO, term GZ_TT_FIT_JOIN_RATE (gz_join_rate_ok); then a
+ * design-2 factory whose claim delay is absent or outside its bounds is
+ * GZ_FIT_NO, term GZ_TT_FIT_CLAIM_DELAY (gz_claim_delay_ok). */
 int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
                       const gz_lobby_conditions_t *cond, uint8_t *term);
 /* 1 if a member with these conditions may be ready at these values. */

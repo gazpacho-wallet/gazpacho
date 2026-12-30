@@ -157,6 +157,9 @@ typedef struct {
     size_t on, cn;
 } terms_t;
 
+static uint16_t TERM_D = 144;   /* term 44 of the next terms_make (0: absent, as before the term) */
+static uint32_t TERM_LIFE;      /* and its lifetime_blocks (0: T1's 144) */
+
 /* T1 of terms.md 11 with `design` as type 40 and its own salt, for host
  * key `host`, signed by `kp`; current record `version`. */
 static void terms_make(terms_t *t, const uint8_t host[33], uint8_t design, const char *salt, const secp256k1_keypair *kp,
@@ -184,6 +187,8 @@ static void terms_make(terms_t *t, const uint8_t host[33], uint8_t design, const
     t->o.channel_sat = 100000;
     t->o.tree_feerate = 100;
     t->o.tree_design = design;
+    t->o.claim_delay = design ? TERM_D : 0;   /* term 44 (terms.md 9): in design 2's terms only */
+    if (TERM_LIFE) t->o.lifetime_blocks = TERM_LIFE;
     t->o.n_adj = 3;
     t->o.adj[0].type = 64; t->o.adj[0].min = 0; t->o.adj[0].max = 2000;
     t->o.adj[1].type = 66; t->o.adj[1].min = 0; t->o.adj[1].max = 1000;
@@ -809,6 +814,8 @@ static void px_honest(const char *fund)
     prop_honest(&PX, &TA, fund, "RX");
 }
 
+static uint32_t interim_tip(void);
+
 static void px_seal(void)
 {
     prop_bind(&PX, &TA);
@@ -1355,6 +1362,61 @@ static void tip_ceiling(void)
     CHECK(M[0].sg->tip_floor == TIP);
     M[0].sg->cfg.network = GZW_NET_REGTEST;
     M[0].sg->cfg.clock.now_ms = NULL;
+}
+
+/* ---- the claim delay of the signed terms (terms.md 9; RULE-SG:CLAIM_DELAY_ROUND) ---- */
+
+/* A whole honest round, host included, whose signed terms carry D: opened by both roles when D is inside the
+ * network's bounds, refused by both when it is not, whatever the program checked. The bounds are written out
+ * here: 144 on signet, 1,008, and the factory's life (T1: 144 + 36). */
+static void claim_delay_round(void)
+{
+    static const struct {
+        uint16_t d;
+        uint32_t life;
+        gz_sg_err_t want;
+    } C[] = {
+        {0, 0, GZ_SG_E_CLAIM},      /* no term 44: a factory of before the term is never signed anew. Kills cdelay-sg-round */
+        {1, 0, GZ_SG_E_CLAIM},      /* the marker of a state before CE-1: the host could spend at once */
+        {36, 0, GZ_SG_E_CLAIM},     {143, 0, GZ_SG_E_CLAIM}, {144, 0, GZ_SG_OK},
+        {180, 0, GZ_SG_OK},         {181, 0, GZ_SG_E_CLAIM},   /* T1's life: 144 + 36 */
+        {1008, 1000, GZ_SG_OK},     {1009, 1000, GZ_SG_E_CLAIM}, {65535, 1000, GZ_SG_E_CLAIM},
+    };
+    static terms_t T;
+    static prop_t P;
+    for (uint32_t i = 0; i < sizeof C / sizeof C[0]; i++) {
+        party_t *two[2] = {&M[0], &H};
+        gz_sg_round_in_t in;
+        char l[32];
+        snprintf(l, sizeof l, "lobby D%u", i);
+        TERM_D = C[i].d;
+        TERM_LIFE = C[i].life;
+        terms_make(&T, HPUB, 2, l, &HKP, 1);
+        TERM_D = 144;
+        TERM_LIFE = 0;
+        CHECK(T.o.claim_delay == C[i].d);
+        party_slot(&H, T.od, 200 + i);
+        for (uint32_t m = 0; m < NM; m++) party_slot(&M[m], T.od, 200 + i);
+        PTIP = interim_tip();
+        prop_honest(&P, &T, l, l);
+        prop_sign_host(&P, &T, &H);
+        def_make(DX, &T, &P);
+        in = rin(&T, &P, DX, PTIP);
+        PTIP = TIP;
+        CHECK(ready_sign(&M[0], &T, 1, T.cd, PSCR[0]) == GZ_SG_OK);
+        for (uint32_t k = 0; k < 2; k++) {
+            gz_sg_round_t h = 0;
+            if (C[i].want != GZ_SG_OK) {
+                REFUSED(two[k], &in, C[i].want);
+                continue;
+            }
+            CHECK(open_on(two[k], &in, &h) == GZ_SG_OK && h != 0);
+            gz_sg_round_close(two[k]->sg, h);
+        }
+        gz_sg_slot_drop(H.sg, T.od);
+        for (uint32_t m = 0; m < NM; m++) gz_sg_slot_drop(M[m].sg, T.od);
+    }
+    prop_free(&P);
 }
 
 /* ---- C8: a request only narrows the signer's own conditions (D-s1a1-5, fix round 1 H-1) ---- */
@@ -2079,6 +2141,7 @@ int main(void)
     RUN_COUNTED(row_170);
     RUN_COUNTED(one_tree_per_outpoint);
     RUN_COUNTED(floor_rises);
+    RUN_COUNTED(claim_delay_round);
     RUN_COUNTED(interim_round);   /* last: it moves every party's slot to lobby I */
     for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);
     party_free(&H);

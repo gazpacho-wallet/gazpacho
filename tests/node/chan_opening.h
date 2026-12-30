@@ -196,6 +196,10 @@ static void op_honest(const ct_world_t *w)
         if (!k) return;
         CHECK(k->e.p.own_n == 0 && k->e.p.other_n == 0 && k->e.p.open_flags != 0);
         CHECK(k->ct.factory && k->ct.d == d && k->ct.force_by == e.force_by && k->funding_amount == e.capacity);
+        /* term 44: the channel opened in the round has the D of the signed terms, and so has what its signer signed;
+         * at a D other than 144 this also kills cdelay-constant */
+        CHECK(k->ct.claim_delay == CT_D && k->ct.fwd_delta == e.fwd_delta && k->e.cfg.base.claim_delay == CT_D &&
+              CT_SG[n].last.claim_delay == CT_D);
         CHECK(CT_SG[n].signed_other == 1 && CT_SG[n].completed == 1 && CT_SG[n].last.member_balance == 0 && CT_SG[n].owed == 0);
         CHECK(op_idx(n)->state == 2);
         CHECK(sent_count(n, s0, 1032) == 0);                       /* channel_ready says the factory is buried; kills b9b3-ready-sent */
@@ -447,6 +451,21 @@ static void op_member_hostile(const ct_world_t *w)
             op_member_again(&x0);                                  /* kills b9b3-open-rate, b9b3-own-payout */
         }
     }
+    {   /* HH-38 at O1: signed terms without a D this member may open under: refused, the round told, no channel */
+        static const uint16_t no[] = {0, 1, 36, 143, 181, 1008, 65535};
+        gz_node_t *c = N[1].n;
+        gz_terms_outer_t *o = &c->slots[gz_route_slot_by_scope(c, w->scope)].lobby.m.terms;
+        CHECK(o->claim_delay == CT_D);
+        for (size_t i = 0; i < sizeof no / sizeof no[0]; i++) {
+            s0 = NSENT;
+            m0 = h_mark(&N[1]);
+            o->claim_delay = no[i];
+            w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
+            o->claim_delay = CT_D;
+            op_refused_at_member(m0, s0, 0, "why=claim_delay", __LINE__);   /* kills cdelay-constant */
+            op_member_again(&x0);
+        }
+    }
     CHECK(PAY_CALLS[1] == took);
     /* its own wallet: no key, or a key that does not pay the seat's payout script */
     for (int i = 1; i <= 2; i++) {
@@ -693,6 +712,24 @@ static void op_host_hostile(const ct_world_t *w)
     CHECK(h_said(&N[0], m0, "why=hold") && op_channel_sends(0, s0) == 0 && op_places(0) == 0);   /* kills b9b3-host-no-hold */
     CHECK(op_round(0)->state == GZ_SIGN_ROUND_FAILED && gz_pset_empty(&op_round(0)->blamed));
     FORGET();
+    {   /* HH-38 at the host: its own terms without a D a member may open under: no O1, the attempt fails */
+        static const uint16_t no[] = {0, 36, 143, 181, 65535};
+        gz_node_t *c = N[0].n;
+        gz_terms_outer_t *o = &c->slots[gz_route_slot_by_scope(c, w->scope)].lobby.h.terms;
+        CHECK(o->claim_delay == CT_D);
+        for (size_t i = 0; i < sizeof no / sizeof no[0]; i++) {
+            memset(N[0].n->op_held, 0, 32);
+            *op_round(0) = OP_HR;
+            s0 = NSENT;
+            m0 = h_mark(&N[0]);
+            o->claim_delay = no[i];
+            op_start();
+            o->claim_delay = CT_D;
+            CHECK(h_said(&N[0], m0, "why=claim_delay") && op_channel_sends(0, s0) == 0 && op_places(0) == 0);   /* kills cdelay-constant */
+            CHECK(op_round(0)->state == GZ_SIGN_ROUND_FAILED && CT_SG[0].signed_other == 0);
+            FORGET();
+        }
+    }
     {   /* it knows no tip, so not whether the stop date has passed: no O1 either */
         uint32_t tip = N[0].n->tip, used = 0;
         memset(N[0].n->op_held, 0, 32);
@@ -1405,6 +1442,10 @@ static void test_chan_opening(void)
         CT_BODY = op_body_honest;
         zd_gate_at(seat);
     }
+    CT_D = W_CLAIM_DELAY = 180;   /* the longest D T1's life allows: the round's opening again under it (term 44) */
+    CT_BODY = op_body_honest;
+    zd_gate_at(2);
+    CT_D = W_CLAIM_DELAY = 144;
     CT_BODY = op_body_failed;
     zd_gate_at(1);
     CT_BODY = op_body_attempts;

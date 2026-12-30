@@ -59,13 +59,14 @@ REC_EXPOSURE, REC_ROUND_SIGNED, REC_ROUND_COMPLETED = 0x00020006, 0x00020008, 0x
 REC_CHAN_INDEX = 0x0005001c
 REC_PAYOUTS_HELD = 0x0007001a   # one per completed attempt, field 2 its funding outpoint
 TERM_TREE_DESIGN = 40
+TERM_CLAIM_DELAY = 44   # terms.md 9 "The claim delay": signet's floor
 # Members with known test words (keys_ref.ART: 32 zero bytes of entropy; keys_ref.VOTE: 32 bytes of 0xff)
 WORDS = {"m1": ("00" * 32, KR.ART), "m2": ("ff" * 32, KR.VOTE), "m3": (None, None)}
 
 
 def design2(t):
-    """The same terms with term 40 = 2 in its place (canonical order), scope and current made again."""
-    recs = sorted(parse_tlv(t.outer) + [(TERM_TREE_DESIGN, bytes([2]))], key=lambda r: r[0])
+    """The same terms with terms 40 = 2 and 44 = 144 in their places (canonical order), scope and current made again."""
+    recs = sorted(parse_tlv(t.outer) + [(TERM_TREE_DESIGN, bytes([2])), (TERM_CLAIM_DELAY, (144).to_bytes(2, "big"))], key=lambda r: r[0])
     t.outer = tlv(*recs)
     t.scope = lobby.th("gazpacho/terms/outer", t.outer)
     t.current = tlv(*[(k, t.scope if k == 2 else v) for k, v in parse_tlv(t.current)])

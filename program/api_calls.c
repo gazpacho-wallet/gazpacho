@@ -520,6 +520,19 @@ static int draft_terms(gzp_api_t *a, const gz_json *d, gz_terms_outer_t *o, gz_t
     o->winddown_blocks = (uint32_t)jint(d, "winddown_blocks", o->winddown_blocks);
     o->channel_sat = (uint64_t)jint(d, "channel_sat", (int64_t)o->channel_sat);
     o->tree_feerate = (uint32_t)jint(d, "tree_feerate_sat_per_kvb", o->tree_feerate);
+    /* A draft with a claim delay is a design-2 lobby's (terms.md 9). Only the test build opens one until switch S-A
+     * is turned (docs/notes/d2-open.md 10, B9b); a release build refuses the draft, never opens another lobby than asked. */
+    if (d && gz_json_get(d, "claim_delay_blocks")) {
+#ifndef GZ_TEST_KINDS
+        *why = "bad_terms";
+        return 0;
+#else
+        int64_t cd = jint(d, "claim_delay_blocks", 0);
+        if (cd < 1 || cd > UINT16_MAX) { *why = "bad_terms"; return 0; }
+        o->tree_design = 2;
+        o->claim_delay = (uint16_t)cd;
+#endif
+    }
     /* The name, then the description, as the host's text (terms.md type 5). */
     snprintf(text, sizeof text, "%s%s%s", name ? name : "", desc && desc[0] ? "\n" : "", desc ? desc : "");
     o->description_len = (uint16_t)strlen(text) < sizeof o->description ? (uint16_t)strlen(text) : (uint16_t)sizeof o->description;
@@ -607,6 +620,14 @@ static int host_preview(gzp_api_t *a, const gz_json *d, gz_jw *w, gz_api_error *
         gz_jw_kstr(w, "code", "host_rate_too_low");
         gz_jw_kint(w, "minimum_sat_per_kvb", gz_join_min_rate(o.chain));
         gz_jw_kint(w, "offered_sat_per_kvb", o.tree_feerate);
+        gz_jw_end_obj(w);
+    }
+    if (!gz_claim_delay_ok(&o)) {                    /* terms.md 9: nor one with this claim delay */
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "field", "/claim_delay_blocks");
+        gz_jw_kstr(w, "code", "claim_delay_out_of_bounds");
+        gz_jw_kint(w, "bound_blocks", gz_claim_delay_bound(&o));
+        gz_jw_kint(w, "offered_blocks", o.claim_delay);
         gz_jw_end_obj(w);
     }
     gz_jw_end_arr(w);
@@ -780,6 +801,11 @@ static int join_fit(gz_bytes_t all, gz_api_error *err)
     offered = gz_get_u64(v.data + 10);
     if (v.data[1] == GZ_TT_FIT_JOIN_RATE) {   /* the join rule, not one of the person's conditions: its own reason */
         gz_api_err_set(err, "host_rate_too_low", NULL, "{\"minimum_sat_per_kvb\":%llu,\"offered_sat_per_kvb\":%llu}",
+                       (unsigned long long)yours, (unsigned long long)offered);
+        return 409;
+    }
+    if (v.data[1] == GZ_TT_FIT_CLAIM_DELAY) {   /* the same: no condition of theirs */
+        gz_api_err_set(err, "claim_delay_out_of_bounds", NULL, "{\"bound_blocks\":%llu,\"offered_blocks\":%llu}",
                        (unsigned long long)yours, (unsigned long long)offered);
         return 409;
     }

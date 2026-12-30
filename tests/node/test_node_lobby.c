@@ -1283,6 +1283,7 @@ typedef struct {
 /* T1 with this world's host key, `target` seats and a deadline `plus` seconds
  * after T1's (a different lobby for each `plus`); T2 for it. */
 static uint8_t W_TREE_DESIGN;   /* B9-1: term 40 of the next make_terms (0: absent, INTERIM) */
+static uint16_t W_CLAIM_DELAY = 144;   /* term 44 of the next make_terms of a design-2 lobby (0: absent) */
 static uint32_t W_RATE;         /* term 32 of the next make_terms, sat/kvB (0: T1's 100) */
 static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t plus)
 {
@@ -1303,6 +1304,7 @@ static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t p
     if (o.n_shapes && target > o.shapes[o.n_shapes - 1].max_members) o.shapes[o.n_shapes - 1].max_members = target;
     o.deadline += plus;
     o.tree_design = W_TREE_DESIGN;
+    o.claim_delay = W_TREE_DESIGN == 2 ? W_CLAIM_DELAY : 0;
     if (W_RATE) o.tree_feerate = W_RATE;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
@@ -7590,15 +7592,16 @@ static void d2_design_check_in(int design)
 }
 
 /* HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): node `c`'s answer to a proposal at `rate` for the
- * check it accepted. *said: the join rule refused it (its line). */
-static uint16_t jr_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint64_t rate, int *said_it)
+ * check it accepted. *said_it: refused by the rule whose line starts with `w`. */
+static uint16_t said_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint64_t rate, int design2,
+                             const char *w, int *said_it)
 {
     static gz_rmsg_propose_t pm;
     static gz_sign_def_t def;
     gz_sign_build_in_t bin;
     gz_action_list_t al;
+    static uint8_t pscripts[3][34], dist[64];
     uint16_t rv;
-    const char *w = "sign-refused-join-rate";
     *said_it = 0;
     memset(&pm, 0, sizeof pm);
     memset(&bin, 0, sizeof bin);
@@ -7606,6 +7609,13 @@ static uint16_t jr_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t 
     pm.p.purpose = 1;
     pm.p.n_participants = 4;
     pm.p.tree_feerate = rate;
+    if (design2) {   /* records 44 and 64, so that the design check lets it through */
+        pm.p.has_distribution = 1;
+        pm.distribution = dist;
+        pm.distribution_len = sizeof dist;
+        pm.p.payout_scripts = (const uint8_t(*)[34])pscripts;
+        pm.p.n_payout_scripts = 3;
+    }
     bin.msg = &pm;
     bin.scope = scope;
     gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
@@ -7620,6 +7630,11 @@ static uint16_t jr_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t 
             *said_it |= !memcmp(a->u.notify.bytes.data + o, w, strlen(w));
     }
     return rv;
+}
+
+static uint16_t jr_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint64_t rate, int *said_it)
+{
+    return said_propose(c, scope, check, rate, 0, "sign-refused-join-rate", said_it);
 }
 
 /* HH-32a, b, c, f: a host whose terms pre-pay less than the minimum, whatever the member's own conditions say
@@ -7712,6 +7727,109 @@ static void test_join_rate(void)
 {
     test_join_rate_refused();
     test_join_rate_at_signing();
+}
+
+/* HH-38 (THREAT-MODEL-2 5.2; terms.md 9 "The claim delay"): a design-2 lobby whose signed D is absent, under
+ * signet's 144 or over the factory's life: the member reads the terms, saves no join and sends none, and its view
+ * names the rule with the bound broken and the D offered. Inside the bounds it joins and readies. */
+static void test_claim_delay_refused(void)
+{
+    static const struct { uint16_t d; int joins; uint32_t bound; } CASE[] = {
+        {0, 0, 144}, {1, 0, 144}, {36, 0, 144}, {143, 0, 144}, {144, 1, 0}, {180, 1, 0}, {181, 0, 180}, {65535, 0, 180}
+    };
+    for (size_t k = 0; k < sizeof CASE / sizeof CASE[0]; k++) {
+        terms_t t;
+        gz_bytes_t v;
+        slot_t *s;
+        w_reset();
+        memset(PAYN, 0, sizeof PAYN);
+        memset(PAY_FLOOR, 0, sizeof PAY_FLOOR);
+        memset(PAY_BELOW, 0, sizeof PAY_BELOW);
+        memset(PAY_CALLS, 0, sizeof PAY_CALLS);
+        W_PAYOUT = 1;
+        w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+        for (int n = 1; n <= 2; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        W_PAYOUT = 0;
+        for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+        W_TREE_DESIGN = 2;
+        W_CLAIM_DELAY = CASE[k].d;
+        make_terms(&t, 3, 3, 4440 + (uint32_t)k);
+        W_TREE_DESIGN = 0;
+        W_CLAIM_DELAY = 144;
+        CHECK(host_open(&t, 0) == 200 && slot(0, &t) && slot(0, &t)->lobby.h.terms.claim_delay == CASE[k].d);
+        CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+        w_run(4000, 100);
+        CHECK(host_ready(&t) == (CASE[k].joins ? 2 : 0));
+        s = slot(0, &t);
+        CHECK(s && s->lobby.h.n_seats == (CASE[k].joins ? 2 : 0));
+        for (int n = 1; n <= 2; n++) {
+            s = slot(n, &t);
+            /* Kills cd-join-off, cd-join-only-now. */
+            CHECK(s && s->lobby.m.have_terms && s->lobby.m.joined == CASE[k].joins && s->lobby.m.ready == CASE[k].joins);
+            wview_t *w = view_of(n, GZ_VIEW_LOBBY, lid(n, &t));
+            CHECK(w && vf(w, GZ_VLB_FIT, &v) && v.len == 18);
+            if (!w || !vf(w, GZ_VLB_FIT, &v) || v.len != 18) continue;
+            if (CASE[k].joins) CHECK(v.data[0] == GZ_VFIT_FITS && v.data[1] == 0);
+            else   /* Kills cd-join-as-rate, cd-view-yours, cd-view-offered */
+                CHECK(v.data[0] == GZ_VFIT_DOES_NOT_FIT && v.data[1] == GZ_TT_FIT_CLAIM_DELAY &&
+                      gz_get_u64(v.data + 2) == CASE[k].bound && gz_get_u64(v.data + 10) == CASE[k].d);
+        }
+        w_free(2);
+    }
+}
+
+/* HH-38 at the signing: the terms the seat holds without a D it may sign under (an earlier version's join): the
+ * proposal is refused with reason 9 by this rule's own line, before the rules are asked; inside, it goes on to them. */
+static void test_claim_delay_at_signing(void)
+{
+    terms_t t;
+    gz_tree_crypto_t cr1;
+    w_reset();
+    memset(PAYN, 0, sizeof PAYN);
+    W_PAYOUT = 1;
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    W_PAYOUT = 0;
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    W_TREE_DESIGN = 2;
+    make_terms(&t, 3, 3, 4460);
+    W_TREE_DESIGN = 0;
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    gz_node_t *c1 = N[1].n;
+    slot_t *s1 = slot(1, &t);
+    for (int k = 0; k < 400 && s1 && !s1->lobby.m.has_answered; k++) w_run(200, 50);
+    CHECK(s1 && c1->sign_on && s1->lobby.m.has_answered);
+    if (s1 && c1->sign_on && s1->lobby.m.has_answered) {
+        static const struct { uint16_t d; int by_rule; } CASE[] = {
+            {0, 1}, {1, 1}, {36, 1}, {143, 1}, {144, 0}, {180, 0}, {181, 1}, {65535, 1}
+        };
+        gz_tree_secp_crypto(TCTX, &cr1);
+        c1->cfg.tree_crypto = &cr1;
+        c1->cfg.tree_import = d2p_import;
+        c1->cfg.tree_import_dist = d2p_import_dist;
+        for (size_t k = 0; k < sizeof CASE / sizeof CASE[0]; k++) {
+            int by_rule;
+            uint32_t refused = (uint32_t)c1->sg_refused;
+            s1->lobby.m.terms.claim_delay = CASE[k].d;
+            uint16_t rv = said_propose(c1, t.scope, s1->lobby.m.answered_check, 100, 1, "sign-refused-claim-delay", &by_rule);
+            CHECK(rv != 0 && by_rule == CASE[k].by_rule && (uint32_t)c1->sg_refused == refused + 1);   /* Kills cd-sign-off */
+            if (CASE[k].by_rule) CHECK(rv == 9);
+        }
+        s1->lobby.m.terms.claim_delay = 144;
+        c1->cfg.tree_import_dist = NULL;
+        c1->cfg.tree_crypto = NULL;
+        c1->cfg.tree_import = NULL;
+    }
+    w_free(3);
+}
+
+static void test_claim_delay(void)
+{
+    test_claim_delay_refused();
+    test_claim_delay_at_signing();
 }
 
 static void test_d2_design_check(void)
@@ -13122,6 +13240,10 @@ int main(int argc, char **argv)
         test_join_rate();
         return check_done();
     }
+    if (argc > 1 && !strcmp(argv[1], "claim-delay")) {   /* the hostile suite's HH-38, alone */
+        test_claim_delay();
+        return check_done();
+    }
     uint64_t seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 1 && !strcmp(argv[1], "reuse_outpoint")) {
@@ -13200,6 +13322,7 @@ int main(int argc, char **argv)
     test_d2_payout();
     test_d2_design_check();
     test_join_rate();
+    test_claim_delay();
     test_exit_slots_at_open();
     test_keys_own_role_only();
     test_report_round_by_outpoint();

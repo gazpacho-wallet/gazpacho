@@ -158,8 +158,8 @@ static uint8_t checks(const gz_pay_t *p, const gz_pay_chan_t *c, const gz_pay_in
     fee = gz_pay_fee_msat(inv->amount_msat, inv->fee_base_msat, inv->fee_ppm);
     amt_in_msat = inv->amount_msat + fee;
     amt_in = amt_in_msat / 1000u + (amt_in_msat % 1000u ? 1u : 0u);   /* rounded up to the satoshi */
-    /* as the host checks it (PM-OP-5), with D (CE-1) of its own channel's setting: a network-wide program
-     * setting, so the payee's channel has the same; a host with another D refuses, fail closed */
+    /* as the host checks it (PM-OP-5), with D (CE-1) of its own channel. The payee's channel is in the same
+     * factory, so its D is the same signed term (spec/terms.md 9); a host with another D refuses, fail closed */
     in_delta = gz_pay_in_delta_member(c->n, c->A, c->B, pay_m_in(c), c->e->cfg.base.claim_delay);
     if (in_delta == 0) return GZ_PAY_WHY_NO_CHANNEL;   /* a claim delay gz_ch_claim_delay refuses: fail closed */
     if (inv->cltv_expiry_delta > in_delta) in_delta = inv->cltv_expiry_delta;
