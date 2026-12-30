@@ -305,6 +305,7 @@
     return h("div", { id: "exit-cost", "data-planning-feerate": String(e.planning_feerate) },
       h("h3", {}, live ? "What getting out could cost you in fees" : "What getting out could cost you in fees, before you join"),
       h("p", { id: "cost-who-pays" }, h("b", {}, "These fees come from your own funds, not the host's, and they change with the fee market. "),
+        e.host_reserve_required && !e.host_reserve_sat ? "You require a host reserve, but at the rate you planned for it is nothing: the host keeps nothing extra. " :
         e.host_reserve_required ? "The host keeps " + u.sats(e.host_reserve_sat) + " in reserve in your channel, because you require it. " :
           e.host_reserve_required === false ? "The host keeps no reserve for them. " : "",
         "The figures below are estimates at the fee rates shown; when it matters the rate may be different."),
@@ -313,6 +314,9 @@
         ", or up to " + u.sats(e.end_date_own_leaf_pinned_sat) + " if someone deliberately delays it."),
       h("p", { id: "cost-leave", "data-sat": String(e.leave_now_sat) }, "Leaving alone at your planning rate costs about " + u.sats(e.leave_now_sat) +
         ", or up to " + u.sats(e.leave_now_pinned_sat) + " if someone deliberately delays it."),
+      e.host_reserve_required && !e.host_reserve_sat ?
+        h("p", { id: "cost-room", "data-reserve-sat": "0" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. The host reserve you require is nothing at the rate you planned for, " +
+          "so it lowers nothing. It is fixed when you join, and the host is told that you require it.") :
       e.host_reserve_required ?
         h("p", { id: "cost-room", "data-reserve-sat": String(e.host_reserve_sat) }, "You can receive up to " + u.sats(e.receiving_room_with_reserve_sat) + " in this channel, instead of " +
           u.sats(e.receiving_room_sat) + ", because of the host reserve you require. It is fixed when you join, and the host is told that you require it.") :

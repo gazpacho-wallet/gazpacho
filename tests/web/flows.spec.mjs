@@ -203,7 +203,7 @@ test('join screen: the worst-case exit cost at the planning rate, and a limit be
   await expect(page.locator('#cost-leave')).toHaveText('Leaving alone at your planning rate costs about 15,306 sats, or up to 51,306 sats if someone deliberately delays it.');
   await expect(page.locator('#cost-end')).toHaveText('At your planning rate, collecting your money at the end date costs about 2,337 sats, or up to 11,680 sats if someone deliberately delays it.');
   await expect(page.locator('#cost-room')).toContainText('You can receive up to 500,000 sats in this channel.');
-  await expect(page.locator('#cost-room')).toContainText('would lower that to 497,663 sats; requiring one when you join is not in this app yet.');
+  await expect(page.locator('#cost-room')).toContainText('would lower that to 497,663 sats. You can require one in Conditions; it applies to lobbies you join after that, and the host is told.');
   await expect(page.locator('#cost-now-missing')).toHaveCount(0);
   await expect(page.locator('#cost-duty')).toHaveText('If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing.');
   await expect(page.locator('#review')).toContainText('0.1 sat/vB on every pre-signed transaction');
@@ -286,6 +286,146 @@ test('conditions: the live fit line, tightening leaves a lobby, loosening asks f
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await joinClick(page);
   await expect(page.locator('#review [data-code="paused"]')).toBeVisible();
+});
+
+// The opt-in host reserve (spec/terms.md 4.2a, OD-16 (b); local-api.md 13.2, 14.1): off by default; turned on in
+// Conditions it is a tightening (no password), and the lobby then says the amount, the smaller receiving room and
+// that the host is told; the seat keeps its join's reserve when the setting is turned off afterwards, which is a
+// loosening the person confirms by name.
+test('the host reserve: required in Conditions, said with its cost before joining, kept by the seat when turned off', async ({ page }, info) => {
+  await start(info, ['--fresh-ms', '500']);      // the join's password is no longer fresh when the loosening is saved
+  await signIn(page, fake);
+  const puts = [];
+  page.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/api/v1/conditions')) puts.push(JSON.parse(r.postData())); });
+  await page.goto(fake.url + '#/conditions');
+  const box = page.getByLabel('Require a host reserve');
+  await expect(box).not.toBeChecked();                                     // off by default
+  await expect(page.locator('#cond-reserve-note')).toContainText('You can receive that much less.');
+  await expect(page.locator('#cond-reserve-note')).toContainText('The amount is fixed when you join a lobby; a change here applies to lobbies you join later.');
+  await expect(page.locator('#cond-reserve-note')).toContainText('The host is told that you require it, and could decline such members in other lobbies.');
+  await box.check();
+  await page.waitForTimeout(600);
+  await expect(page.locator('#cond-warn')).not.toContainText('This loosens');    // requiring it widens nothing
+  await page.locator('#save-conditions').click();
+  await expect(page.locator('#toasts')).toContainText('Saved.');
+  await expect(page.locator('dialog')).toHaveCount(0);                     // no confirmation, no password
+  expect(puts).toHaveLength(1);
+  expect(puts[0].conditions.require_host_reserve).toBe(true);
+  expect(puts[0].confirm_loosens).toEqual([]);
+  await expect(page.getByLabel('Require a host reserve')).toBeChecked();   // read back from the program
+
+  // before joining: the amount, the room with it beside the room without, and that the host is told
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#cost-who-pays')).toContainText("These fees come from your own funds, not the host's, and they change with the fee market.");
+  await expect(page.locator('#cost-who-pays')).toContainText('The host keeps 2,337 sats in reserve in your channel, because you require it.');
+  await expect(page.locator('#cost-who-pays')).not.toContainText('no reserve');
+  await expect(page.locator('#cost-room')).toHaveAttribute('data-reserve-sat', '2337');
+  await expect(page.locator('#cost-room')).toHaveText('You can receive up to 497,663 sats in this channel, instead of 500,000 sats, because of the host reserve you require. It is fixed when you join, and the host is told that you require it.');
+  await expect(page.locator('#join')).toBeEnabled();
+  await joinClick(page);
+  await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
+
+  // turning it off loosens: named on the screen, confirmed by name, then the password
+  await page.goto(fake.url + '#/conditions');
+  await page.getByLabel('Require a host reserve').uncheck();
+  await expect(page.locator('#cond-warn')).toContainText('This loosens: require a host reserve.');
+  await expect(page.locator('#cond-warn')).toContainText('It applies to lobbies you join from now on, not to ones you are in.');
+  await page.waitForTimeout(600);
+  await page.locator('#save-conditions').click();
+  const loosen = page.locator('dialog').filter({ has: page.locator('#loosen-confirm') });
+  await expect(loosen).toContainText('Loosen these conditions?');
+  await expect(loosen).toContainText('This loosens: require a host reserve.');
+  expect(puts).toHaveLength(1);                                            // nothing sent before the person says yes
+  await loosen.getByRole('button', { name: 'Loosen and save' }).click();
+  const dlg = page.locator('dialog');
+  await expect(dlg).toContainText('This loosens: require a host reserve.');      // next to the password box
+  await dlg.getByLabel('Password', { exact: true }).fill(PASS);
+  await dlg.getByRole('button', { name: 'Continue' }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(page.locator('#toasts')).toContainText('Saved.');
+  await expect(page.getByLabel('Require a host reserve')).not.toBeChecked();
+  expect(puts.length).toBeGreaterThanOrEqual(2);
+  expect(puts[puts.length - 1].conditions.require_host_reserve).toBe(false);
+  expect(puts[puts.length - 1].confirm_loosens).toEqual(['require_host_reserve']);
+
+  // a lobby not joined follows the setting: none
+  await page.goto(fake.url + '#/lobby/lob_b19d');
+  await expect(page.locator('#cost-who-pays')).toContainText('The host keeps no reserve for them.');
+  await expect(page.locator('#cost-room')).not.toHaveAttribute('data-reserve-sat');
+  await expect(page.locator('#cost-room')).toContainText('You can receive up to 500,000 sats in this channel.');
+
+  // the seat taken with it keeps it (the join's value, whatever the setting is now); the app did not leave, and the
+  // live factory's own figures still carry the reserve
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
+  for (let i = 0; i < 5; i++) await fake.cmd('step');
+  await expect(page.locator('#lobby')).toHaveAttribute('data-stage', 'funding');
+  await page.locator('#funding').getByRole('link', { name: 'Open the factory' }).click();
+  for (let i = 0; i < 3; i++) await fake.cmd('step');
+  await expect(page.locator('#factory')).toHaveAttribute('data-state', 'live');
+  const live = page.locator('#factory-exit-cost');
+  await expect(live.locator('#cost-who-pays')).toContainText('The host keeps 2,337 sats in reserve in your channel, because you require it.');
+  await expect(live.locator('#cost-room')).toHaveAttribute('data-reserve-sat', '2337');
+  await expect(live.locator('#cost-room')).toContainText('You can receive up to 497,663 sats in this channel, instead of 500,000 sats, because of the host reserve you require.');
+});
+
+// terms.md 4.2a, 9: a lobby where the required reserve cannot be kept does not fit. Join is off, and the reason is
+// in the person's words: with both numbers when it would pass half of the channel, without when the lobby's
+// factories carry none. The fake's line "reserve-refuse N" sets the most the lobbies hold.
+test('the host reserve: a lobby that cannot keep it is refused in plain words, with both numbers', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await fake.cmd('reserve-refuse 1000');
+  // with the setting off the lobby fits whatever it could hold
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#join')).toBeEnabled();
+  await expect(page.locator('#refused-host-reserve')).toHaveCount(0);
+  await page.goto(fake.url + '#/conditions');
+  await expect(page.locator('#fitline')).toContainText('1 of 2 lobbies');
+  await page.getByLabel('Require a host reserve').check();
+  await expect(page.locator('#fitline')).toContainText('0 of 2 lobbies');   // said before saving
+  await page.waitForTimeout(600);
+  await page.locator('#save-conditions').click();
+  await expect(page.locator('#toasts')).toContainText('Saved.');
+
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#join')).toBeDisabled();
+  await expect(page.locator('#review')).toContainText('Join is off: this lobby does not fit your conditions.');
+  await expect(page.locator('#refused-host-reserve')).toHaveText('The host reserve you require would take more than half your receiving room at your planning rate: it would be 2,337 sats, and this lobby allows at most 1,000. Gazpacho will not join.');
+
+  // factories that carry no reserve at all: no numbers, the same refusal
+  await fake.cmd('reserve-refuse 0');
+  await page.goto(fake.url + '#/lobbies');
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#refused-host-reserve')).toHaveText("The host reserve you require cannot be kept in this lobby's factories. Gazpacho will not join.");
+  await expect(page.locator('#join')).toBeDisabled();
+  await expect(page.locator('body')).not.toContainText('undefined');
+});
+
+// D-hostres-3: where collecting the payout costs nothing extra at the planning rate, the required reserve is 0.
+// The screens say so plainly: the host keeps nothing extra and the room is whole; never "keeps 0 sats" or
+// "instead of".
+test('the host reserve: at a reserve of 0 the screens say the host keeps nothing extra and the room is whole', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await fake.cmd('reserve-zero');
+  await page.goto(fake.url + '#/conditions');
+  await expect(page.locator('#cond-reserve-note')).toContainText('The host then always keeps an amount in your channel: what collecting your money at the end date would cost in fees at the rate you plan for (nothing at about 1 sat/vB, where it costs nothing extra).');
+  await expect(page.locator('#cond-reserve-note')).not.toContainText('a little');
+  await page.getByLabel('Require a host reserve').check();
+  await page.waitForTimeout(600);
+  await page.locator('#save-conditions').click();
+  await expect(page.locator('#toasts')).toContainText('Saved.');
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#cost-who-pays')).toContainText('You require a host reserve, but at the rate you planned for it is nothing: the host keeps nothing extra.');
+  await expect(page.locator('#cost-room')).toHaveAttribute('data-reserve-sat', '0');
+  await expect(page.locator('#cost-room')).toHaveText('You can receive up to 500,000 sats in this channel. The host reserve you require is nothing at the rate you planned for, so it lowers nothing. It is fixed when you join, and the host is told that you require it.');
+  for (const id of ['#cost-who-pays', '#cost-room']) {
+    await expect(page.locator(id)).not.toContainText(/(^|[^\d,])0 sats/);       // never "keeps 0 sats"
+    await expect(page.locator(id)).not.toContainText('instead of');
+    await expect(page.locator(id)).not.toContainText('no reserve');
+  }
+  await expect(page.locator('#join')).toBeEnabled();
 });
 
 test('conditions: a loosening whose list changed at saving is shown again, and only the shown list is sent', async ({ page }, info) => {

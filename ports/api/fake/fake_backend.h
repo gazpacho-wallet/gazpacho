@@ -66,6 +66,9 @@ typedef struct gz_fake {
     int64_t cond_max_exit_cost;   /* max_exit_cost_sat (terms.md 9, S3); 0: none */
     int cond_reserve;             /* require_host_reserve (terms.md 4.2a) */
     int seat_reserve;             /* lob_7k2q was joined with it: the seat's, whatever the setting is now */
+    int reserve_refuse;           /* "reserve-refuse N": the lobbies hold a reserve of at most reserve_most */
+    int reserve_most;
+    int reserve_zero;             /* "reserve-zero": a required reserve is 0 at the planning rate (D-hostres-3) */
     char cond_preset[16];
     int pause_on;
     int64_t pause_since;
@@ -145,7 +148,7 @@ void gz_fake_free(gz_fake *f);
 /* Confirm every held save: held calls (f->hold) are answered. Any thread. */
 void gz_fake_release(gz_fake *f);
 /* One line of the story's script: step, member-refuse, member-refuse-list,
- * member-refuse-safety, join-refuse-list, member-unfinished,
+ * member-refuse-safety, join-refuse-list, reserve-refuse N, reserve-zero, member-unfinished,
  * member-cancel, host-seats N, host-leave, chain STATE, hold on|off|forever,
  * release, restore-done, files-behind, pp-delay MS, fail-derivation,
  * restart, host-locked N, member-removed, host-moves-fee, join-second,
