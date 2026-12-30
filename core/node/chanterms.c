@@ -231,8 +231,8 @@ int gz_ct_same_factory(const gz_ct_t *a, const gz_ct_t *b)
 {
     return a->factory && b->factory && a->d == b->d && a->D == b->D && a->path_seq1 == b->path_seq1 &&
            a->end_height == b->end_height && a->rate == b->rate && a->capacity == b->capacity &&
-           a->claim_delay == b->claim_delay &&
-           a->leaf_form == b->leaf_form && a->vout == b->vout;                            /* RULE-NODE:CT_SAME_PLACE */
+           /* RULE-NODE:CT_SAME_PLACE */ a->leaf_form == b->leaf_form && a->vout == b->vout &&
+           a->claim_delay == b->claim_delay;
 }
 
 /* ---- from the round the node holds ---------------------------------------- */

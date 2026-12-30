@@ -8,8 +8,8 @@ solo-steps-leaf-pair	core/node/chanterms.c	fewer = t->leaf_form == GZ_TREE_LEAF_
 solo-version-always	core/node/chanterms.c	b[0] = t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? CT_VERSION_SOLO : CT_VERSION;	b[0] = CT_VERSION_SOLO;
 solo-vout-not-saved	core/node/chanterms.c	if (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO) b[30] = t->vout;	(void)0;
 solo-saved-as-pair	core/node/chanterms.c	        t->leaf_form = GZ_TREE_LEAF_FORM_SOLO;                                            /* RULE-NODE:CT_SOLO_SAVED */	        (void)0;
-solo-same-vout	core/node/chanterms.c	a->leaf_form == b->leaf_form && a->vout == b->vout;	a->leaf_form == b->leaf_form;
-solo-same-form	core/node/chanterms.c	a->leaf_form == b->leaf_form && a->vout == b->vout;	a->vout == b->vout;
+solo-same-vout	core/node/chanterms.c	a->leaf_form == b->leaf_form && a->vout == b->vout &&	a->leaf_form == b->leaf_form &&
+solo-same-form	core/node/chanterms.c	a->leaf_form == b->leaf_form && a->vout == b->vout &&	a->vout == b->vout &&
 solo-pair-index-read	core/node/chanterms.c	} else if (b[0] != CT_VERSION || b[30] != 0) {	} else if (b[0] != CT_VERSION) {
 solo-vout-unbounded	core/node/chanterms.c	t->vout != 0 : t->vout >= GZ_TREE_MAX_OUTPUTS - 1u) return 0;	t->vout != 0 : 0) return 0;
 solo-form-any	core/node/chanterms.c	    if (t->leaf_form != GZ_TREE_LEAF_FORM_PAIR && t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;	    (void)0;
