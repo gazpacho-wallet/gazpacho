@@ -11,7 +11,8 @@ set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
                      ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
-                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_rules.c)
+                     ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_rules.c
+                     ${GZ_EXIT_DIR}/exit_hostrec.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -129,6 +130,67 @@ target_compile_options(test_exit_solo_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_solo $<TARGET_OBJECTS:test_exit_solo_obj>)
 target_link_libraries(test_exit_solo PRIVATE gazpacho_exit)
 add_test(NAME exit_solo COMMAND test_exit_solo)
+# The solo tree's end-date walk in the engine (solo-4 part 2a): exit_solo.c driven by exit_engine.c over T1-4's solo
+# tree, a pretend chain, mempool and three fee servers, a journal cut after any save; a model of random worlds. Its
+# hostile half alone is the hostile suite's HH-34 (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+add_library(test_exit_solo_walk_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_solo_walk.c)
+target_link_libraries(test_exit_solo_walk_obj PRIVATE gazpacho_exit gazpacho_tree_import)
+target_compile_options(test_exit_solo_walk_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_solo_walk $<TARGET_OBJECTS:test_exit_solo_walk_obj>)
+target_link_libraries(test_exit_solo_walk PRIVATE gazpacho_exit gazpacho_tree_import)
+add_test(NAME exit_solo_walk COMMAND test_exit_solo_walk)
+add_test(NAME hostile_solo_walk COMMAND test_exit_solo_walk hostile)
+set_tests_properties(hostile_solo_walk PROPERTIES LABELS hostile)
+# Leaving before the end date (part 2c; tests/exit/solo_leave.h): the same world with every member's wallet on one
+# chain; its hostile half is HH-39. The leavers' model of random worlds runs on its own (a mutant's run has 60 of them).
+add_test(NAME exit_solo_leave_model COMMAND test_exit_solo_walk leavemodel 1200)
+add_test(NAME hostile_solo_leave COMMAND test_exit_solo_walk leave)
+set_tests_properties(hostile_solo_leave PROPERTIES LABELS hostile)
+# The bundle and the locked watcher of a solo tree's factory (solo-4 part 2b): exit_bundle.c's entries loaded into the
+# walk with no key, over the same world with several factories, locks and unlocks; a model of random worlds. Its hostile
+# half alone is the hostile suite's HH-37.
+add_library(test_exit_solo_bundle_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_solo_bundle.c)
+target_link_libraries(test_exit_solo_bundle_obj PRIVATE gazpacho_exit gazpacho_tree_import)
+target_compile_options(test_exit_solo_bundle_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_solo_bundle $<TARGET_OBJECTS:test_exit_solo_bundle_obj>)
+target_link_libraries(test_exit_solo_bundle PRIVATE gazpacho_exit gazpacho_tree_import)
+add_test(NAME exit_solo_bundle COMMAND test_exit_solo_bundle)
+add_test(NAME hostile_solo_locked COMMAND test_exit_solo_bundle hostile)
+set_tests_properties(hostile_solo_locked PROPERTIES LABELS hostile)
+if(GZ_PYTHON3)
+  # nothing outside this library reaches the walk, and a solo-tree factory is still refused at load
+  add_test(NAME exit_solo_unreachable COMMAND ${GZ_PYTHON3} ${GZ_EXIT_TESTS}/check_solo_unreachable.py ${PROJECT_SOURCE_DIR})
+endif()
+
+# The host's recovery in a design-2 solo tree, first part (docs/design-2026-12/HOST-RECOVERY.md): the plan, the dates,
+# the notice, the path and the host's latest commitment, saved before sent, and where the host's coins are. Its random
+# worlds alone, every satoshi accounted for, are the hostile suite's HH-35 (THREAT-MODEL-2.md 5.2). The commitments
+# come from the channel library (the test's only; core/exit does not link it).
+add_library(test_exit_hostrec_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_hostrec.c)
+target_link_libraries(test_exit_hostrec_obj PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import)
+target_compile_options(test_exit_hostrec_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_hostrec $<TARGET_OBJECTS:test_exit_hostrec_obj>)
+target_link_libraries(test_exit_hostrec PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import)
+add_test(NAME exit_hostrec COMMAND test_exit_hostrec)
+add_test(NAME hostile_host_recovery COMMAND test_exit_hostrec hostile)
+set_tests_properties(hostile_host_recovery PROPERTIES LABELS hostile)
+# MT-86: no program calls it (part 2 removes this check with the marker)
+if(GZ_PYTHON3)
+  add_test(NAME hostrec_unreachable COMMAND ${GZ_PYTHON3} -I ${GZ_EXIT_TESTS}/check_hostrec_unreachable.py ${PROJECT_SOURCE_DIR})
+endif()
+# The same on a real regtest node (GZ_BITCOIN_BIN: the folder holding bitcoind; skipped without it): every member gone,
+# every round of the host a fresh process, a reorganisation, the payouts refused at E, every satoshi from the blocks.
+add_executable(hostrec_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/hostrec_regtest.c)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(hostrec_regtest PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import
+                      gazpacho_signer_exit_test_keys)
+target_compile_options(hostrec_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_hostrec_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/hostrec_regtest.py $<TARGET_FILE:hostrec_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostrec_regtest_work)
+  set_tests_properties(exit_hostrec_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+endif()
 
 # RD2-4 on regtest (piece H2; the driver is in tests/regtest/force_regtest.c).
 # The T1-4 D2 tree, member 1's host commitment and the host's spare sweep,
@@ -216,7 +278,10 @@ hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 request_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_request_obj>,;>
 drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
-lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
+solo_walk_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_walk_obj>,;>
+solo_bundle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_bundle_obj>,;>
+hostrec_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostrec_obj>,;>
+lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing>;$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the
   # mutants whose name falls in its part (tools/mutate-exit.py --part K/N: the
@@ -317,4 +382,10 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/solo_payout_regtest.py $<TARGET_FILE:solo_payout_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/solo_payout_regtest_work)
   set_tests_properties(exit_solo_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # Leaving before the end date (part 2c): every member of a real solo tree runs its own engine (exit_regtest,
+  # GZ_TEST_SOLO=1), one or two leave early, and a chain ledger follows every satoshi of the funding.
+  add_test(NAME exit_solo_leave_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/solo_leave_regtest.py $<TARGET_FILE:exit_regtest>
+            $<TARGET_FILE:solo_payout_regtest> ${CMAKE_CURRENT_BINARY_DIR}/solo_leave_regtest_work)
+  set_tests_properties(exit_solo_leave_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()

@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
+                pfile.c bunset.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 disc.c        # discovery's glue (disc.h), both roles
                 disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
@@ -93,6 +93,20 @@ foreach(variant ${GZP_VARIANTS})
     target_link_libraries(${lib} PUBLIC gazpacho_chain_curl gazpacho_chain_source)
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
+endforeach()
+
+# The bundle and the locked watcher for a solo tree's factory (solo-4 part 2b): bunset.c and lwatch.c over the exit
+# tests' pretend chain. The test build's program pays the member; the release program's refuses the entry and carries it.
+foreach(b test release)
+  set(_lib gazpacho_program)
+  if(b STREQUAL "test")
+    set(_lib gazpacho_program_test)
+  endif()
+  add_executable(test_solo_locked_${b} ${CMAKE_SOURCE_DIR}/tests/program/test_solo_locked.c
+                 ${CMAKE_SOURCE_DIR}/tests/program/lwatch_probe.c)   # lwatch.c: included by the probe
+  target_link_libraries(test_solo_locked_${b} PRIVATE ${_lib})
+  target_compile_options(test_solo_locked_${b} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME program_solo_locked_${b} COMMAND test_solo_locked_${b} ${CMAKE_CURRENT_BINARY_DIR})
 endforeach()
 
 # Discovery in the program and its coin desk (program/disc.c, disc_coins.c; review of #404): disc.c over
@@ -404,6 +418,33 @@ add_test(NAME diag_default_report COMMAND diag_default_report)
 gz_add_test(program_store ${CMAKE_SOURCE_DIR}/tests/program/test_store.c gazpacho_program_test)
 gz_add_test(program_options ${CMAKE_SOURCE_DIR}/tests/program/test_options.c gazpacho_program_test)
 gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_program_test)
+# The chain worker and its guards on the real clock, beside servers that hold back, hang and lie (HH-30, HH-31): two
+# minutes a scene, nearly all of it waiting for a guard's next look. Every scene starts the program's own worker
+# against loopback servers over HTTP, so it needs the libcurl transport, as program_chain_stub does: a build without
+# it (the clang, MemorySanitizer and valgrind jobs) compiles the file and registers no scene, since there the program
+# refuses any chain server at its start and a scene could only fail, or pass by doing nothing. The gcc builds (OFF
+# and ON) and the nightly sanitizer builds run all twelve.
+add_executable(test_program_chain_real ${CMAKE_SOURCE_DIR}/tests/program/test_chain_real.c)
+target_link_libraries(test_program_chain_real PRIVATE gazpacho_program_test)
+target_compile_options(test_program_chain_real PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(TARGET gazpacho_chain_curl)
+  add_test(NAME program_chain_real_tip COMMAND test_program_chain_real tip)
+  add_test(NAME program_chain_real_bytes COMMAND test_program_chain_real bytes)
+  add_test(NAME program_chain_real_hang COMMAND test_program_chain_real hang)
+  add_test(NAME program_chain_real_decoy COMMAND test_program_chain_real decoy)
+  add_test(NAME program_chain_real_early COMMAND test_program_chain_real early)
+  add_test(NAME program_chain_real_two-slow COMMAND test_program_chain_real two-slow)
+  add_test(NAME program_chain_real_edges COMMAND test_program_chain_real edges)
+  add_test(NAME program_chain_real_backlog COMMAND test_program_chain_real backlog)
+  add_test(NAME program_chain_real_rows COMMAND test_program_chain_real rows)
+  add_test(NAME program_chain_real_crowd1 COMMAND test_program_chain_real crowd1)
+  add_test(NAME program_chain_real_crowd2 COMMAND test_program_chain_real crowd2)
+  add_test(NAME program_chain_real_crowd3 COMMAND test_program_chain_real crowd3)
+  set_tests_properties(program_chain_real_tip program_chain_real_bytes program_chain_real_hang program_chain_real_decoy
+                       program_chain_real_early program_chain_real_two-slow program_chain_real_edges
+                       program_chain_real_backlog program_chain_real_rows program_chain_real_crowd1
+                       program_chain_real_crowd2 program_chain_real_crowd3 PROPERTIES TIMEOUT 400)
+endif()
 # One pace per chain server for all the program's clients (signet run 2's preparation).
 gz_add_test(program_chain_pace ${CMAKE_SOURCE_DIR}/tests/program/test_chain_pace.c gazpacho_program_test)
 # The funding engine's wallet port (wport.c): holds across a publish, change

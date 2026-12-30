@@ -1,6 +1,6 @@
 # The host's floor on the commitments still to come (channel.md 7.1; rule 39, FLOOR_AHEAD): a fee change or a payment
 # of the host's never fails an honest channel. core/channel/chan_engine.c, killed by core/channel/test_channel_feechange
-# (ctest channel_feechange): shortest(), exact(), histories() against the rule by arithmetic, hostile() (HH-42).
+# (ctest channel_feechange): shortest(), exact(), histories() against the rule by arithmetic, hostile() (HH-43).
 # ffa-fee-unchecked and ffa-off also by tests/node/chan_terms.h ct_fee_crossing() (ctest node_lobby), two whole nodes.
 ffa-off	core/channel/chan_engine.c	    if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;	    return 1;
 ffa-fee-unchecked	core/channel/chan_engine.c	    if (!floor_holds(e) || !floor_ahead(e)) {	    if (!floor_holds(e)) {

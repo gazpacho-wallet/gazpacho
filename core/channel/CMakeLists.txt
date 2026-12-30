@@ -14,6 +14,7 @@ set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}
     ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c ${GZ_CH_DIR}/chan_watch.c ${GZ_CH_DIR}/chan_pfile.c
     ${GZ_CH_DIR}/chan_copy.c
     ${GZ_CH_DIR}/chan_claim.c
+    ${GZ_CH_DIR}/chan_hostpub.c
     ${GZ_CH_DIR}/chan_rungs.c
     ${GZ_CH_DIR}/chan_cover.c
     ${GZ_CH_DIR}/chan_fee.c)
@@ -131,7 +132,7 @@ target_link_libraries(test_channel_feechange PRIVATE gazpacho_channel gazpacho_s
 target_include_directories(test_channel_feechange PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_feechange PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_feechange COMMAND test_channel_feechange)
-# HH-42 alone: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+# HH-43 alone: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
 add_test(NAME hostile_fee_squeeze COMMAND test_channel_feechange hostile)
 set_tests_properties(hostile_fee_squeeze PROPERTIES LABELS hostile)
 foreach(rule 39)
@@ -281,6 +282,14 @@ foreach(rule 31)
   target_compile_options(test_channel_claim_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME channel_claim_off${rule} COMMAND test_channel_claim_off${rule})
 endforeach()
+
+# The host's own latest commitment, ready to publish, and the member's it may meet (docs/design-2026-12/
+# HOST-RECOVERY.md): rebuilt from the saved state, its signature verified, what is not the latest told apart.
+add_executable(test_channel_hostpub ${GZ_CH_TESTS}/test_channel_hostpub.c)
+target_link_libraries(test_channel_hostpub PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_hostpub PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_hostpub PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_hostpub COMMAND test_channel_hostpub)
 
 # SL2-D3c: the fee source, row 186's order, one coin per concurrent child.
 add_executable(test_channel_fee ${GZ_CH_TESTS}/test_channel_fee.c)

@@ -166,7 +166,8 @@ typedef struct {
      * (gz_fund_speedup_t): whether a plan must carry a speed-up handle, its change; every plan
      * prefers change. After a plan with no handle, `mempool_min`, when set, gives the higher of
      * the chain servers' current minimum fees (sat/kvB; the number of servers that answered, 0
-     * none), outside the mutex, for the warning (gz_fund_stuck_warning). `deadline_blocks`: the
+     * none), outside the mutex, for the warning (gz_fund_stuck_warning); or GZP_WPORT_LATER: the
+     * warning then waits for gzp_wport_mempool_answer, and the plan does not. `deadline_blocks`: the
      * funding deadline the warning names (0: the funding engine's default). */
     int speedup;
     int (*mempool_min)(void *ctx, uint64_t *sat_per_kvb);
@@ -179,7 +180,13 @@ typedef struct {
     uint32_t deadline_blocks;
     int last_handle;              /* the last plan's: 1 with a handle, 0 without */
     int last_warning;             /* and whether its warning was given */
+    int warn_waits;               /* the last plan's warning waits for the servers' answer, at this rate */
+    uint64_t warn_rate;
 } gzp_wport_t;
+
+/* The answer: how many servers gave their minimum fee, and the higher of them. The warning of the last plan, if it
+ * waits. `ctx` is the gzp_wport_t. Loop thread only, as every plan. */
+void gzp_wport_mempool_answer(void *ctx, int answered, uint64_t sat_per_kvb);
 
 /* The master key from the unlocked seed. `burial` is the funding engine's B, as the node
  * is given it (gz_node_config_t.funding_burial; 0: the engine's default): change

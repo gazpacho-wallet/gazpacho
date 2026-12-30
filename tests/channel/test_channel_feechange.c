@@ -13,7 +13,7 @@
  *   histories  random histories of two honest sides (balances at both ends, fee changes, payments in flight, crossing
  *              updates): none fails or stops, and each of the host's offers is taken or refused exactly as the rule,
  *              worked out here by arithmetic from the specification, says
- *   hostile    HH-42: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2)
+ *   hostile    HH-43: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2)
  *
  * Built again as test_channel_feechange_off39 with the rule off: the same histories then show the loss.
  * Built on tentative owner decisions (2026-12-07). */
@@ -651,7 +651,7 @@ static void histories(int runs, int base)
     }
 }
 
-/* ---- hostile: HH-42, a host that uses fee changes to push a member out ----
+/* ---- hostile: HH-43, a host that uses fee changes to push a member out ----
  *
  * The host's engine here sets a rate without asking the rule: the update goes into its log and to the member as
  * update_fee does it. */
@@ -693,7 +693,7 @@ static void hostile(void)
     uint64_t top, held = 850000;
     int order, r;
 
-    /* HH-42a: the squeeze. The host sets the highest rate its side can pay for as the commitments stand, in bounds
+    /* HH-43a: the squeeze. The host sets the highest rate its side can pay for as the commitments stand, in bounds
      * for the member (CN-15). The member has read the update_fee and no commitment holds it yet, and it wants to
      * pay: the commitment with both would be under the floor, and the member's own engine would fail the channel at
      * the host's next signature. The member does not offer the payment: nothing is sent, nothing fails, and its
@@ -722,7 +722,7 @@ static void hostile(void)
         sim_free(&S);
     }
 
-    /* HH-42b: the squeeze, crossing a payment the member already sent. No rule of the member's can see it coming.
+    /* HH-43b: the squeeze, crossing a payment the member already sent. No rule of the member's can see it coming.
      * The member signs no host commitment under the floor: it fails the channel (13.3), and what it holds is its
      * latest complete commitment, which pays its whole balance and spends the channel output. Nothing of the fee
      * ever comes out of its side. */
@@ -745,7 +745,7 @@ static void hostile(void)
         sim_free(&S);
     }
 
-    /* HH-42c: the ratchet. Rate after rate up to all the host's side can pay: each is the host's own money, and the
+    /* HH-43c: the ratchet. Rate after rate up to all the host's side can pay: each is the host's own money, and the
      * member's output is the same on both commitments at every rate. One step more is out of bounds: the member
      * fails the channel at the update_fee, before any signature, and its commitment stands. */
     start();
@@ -767,7 +767,7 @@ static void hostile(void)
     }
     sim_free(&S);
 
-    /* HH-42d: the squeeze taken back. The host lowers the rate again: the member pays as before. */
+    /* HH-43d: the squeeze taken back. The host lowers the rate again: the member pays as before. */
     start();
     fund(held);
     top = brink();

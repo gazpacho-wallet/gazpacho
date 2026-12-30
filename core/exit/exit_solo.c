@@ -177,6 +177,7 @@ typedef struct {
     uint8_t contest;
     uint8_t servers;           /* bitmap */
     uint8_t host_commitment;   /* every agreeing server says so */
+    uint8_t own_step;          /* it is the wallet's own tree step by every agreeing server's figures */
     uint64_t z;                /* the second highest package rate among them, sat/kvB */
     int single;                /* a conflict outside the agreement (the first such) */
     uint8_t single_txid[32];
@@ -255,7 +256,7 @@ static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, co
     memset(c, 0, sizeof *c);
     for (uint8_t i = 0; i < o->n_servers; i++) {
         const gz_xso_server_t *s = &o->srv[i];
-        uint8_t bits = 0, hc = 1;
+        uint8_t bits = 0, hc = 1, own = 1;
         int count = 0;
         uint64_t hi = 0, z = 0;
         if (!reports(s)) continue;
@@ -276,6 +277,7 @@ static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, co
             count++;
             bits |= (uint8_t)(1u << j);
             hc = (uint8_t)(hc && t->host_commitment);
+            own = (uint8_t)(own && t->own_step);
             rt = pkg_rate(t);
             if (rt > hi) { z = hi; hi = rt; }                   /* Z: the second highest, so one server */
             else if (rt > z) z = rt;                            /* can neither raise it nor hide a hold */
@@ -287,6 +289,7 @@ static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, co
             c->contest = s->conflict;
             c->servers = bits;
             c->host_commitment = hc;
+            c->own_step = own;
             c->z = z;
         }
     }
@@ -435,8 +438,46 @@ static void base(gz_xso_decision_t *d, const gz_xso_state_t *st)
     else { d->action = GZ_XSO_ACT_SEND; d->fee = 0; }
 }
 
+/* What `d` pushes replaces the competitor, as EVERY agreeing server reports it: a higher rate, and the whole fee plus the
+ * relay increment on its own size (as outbid_all judges an occupant). */
+static int replaces_all(const gz_xso_params_t *p, const gz_xso_payout_t *po, const gz_xso_obs_t *o, const conflict_t *c,
+                        const gz_xso_decision_t *d)
+{
+    int child = d->action != GZ_XSO_ACT_SEND;                   /* else the anchor-only child */
+    uint64_t v = (uint64_t)po->vsize + (child ? p->child_vsize : p->anchor_child_vsize);
+    uint64_t fee = add_sat(po->fee, child ? d->fee : p->anchor_sat);
+    for (uint8_t j = 0; j < o->n_servers; j++) {
+        const gz_xso_server_t *s = &o->srv[j];
+        if (!(c->servers & (1u << j))) continue;
+        if (fee < s->pkg_fee + ceil_div1000((uint64_t)p->incr_relay_sat_kvb * v)) return 0;
+        if (mul_sat(fee, s->pkg_vsize) <= mul_sat(s->pkg_fee, v)) return 0;
+    }
+    return 1;
+}
+
+/* One tip's decision. `own`: a competitor that is the wallet's own tree step is no hold yet: the payout goes against it as
+ * with no contest, and only the stuck rule makes it a hold. *step is then that conflict (`have` 0: none), for
+ * gz_xso_tip to judge the decision by. */
+static int tip_as(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_state_t *st, const gz_xso_obs_t *obs,
+                  gz_xso_decision_t *d, int own, conflict_t *step);
+
 int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_state_t *st, const gz_xso_obs_t *obs,
                gz_xso_decision_t *d)
+{
+    gz_xso_state_t was;
+    conflict_t step;
+    int r;
+    if (!p || !lim || !st || !obs || !d) return GZ_XSO_ARGUMENT;
+    was = *st;
+    r = tip_as(p, lim, st, obs, d, 1, &step);
+    if (r != GZ_XSO_OK || !step.have || replaces_all(p, &st->po, obs, &step, d)) return r;
+    /* The first pass's state is put back and its events in `d` are dropped on purpose: tip_as writes `d` anew. */
+    *st = was;                                                  /* RULE:SOLO_OWN_STEP_OUTBID: else a competitor as any */
+    return tip_as(p, lim, st, obs, d, 0, &step);
+}
+
+static int tip_as(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_state_t *st, const gz_xso_obs_t *obs,
+                  gz_xso_decision_t *d, int own, conflict_t *step)
 {
     conflict_t c;
     uint32_t r = 0;
@@ -444,13 +485,15 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     uint64_t o_r, l, cap, pkg;
     uint32_t since;
     uint8_t v;
-    if (!p || !lim || !st || !obs || !d || obs->n_servers > GZ_XSO_MAX_SERVERS) return GZ_XSO_ARGUMENT;
+    memset(step, 0, sizeof *step);
+    if (obs->n_servers > GZ_XSO_MAX_SERVERS) return GZ_XSO_ARGUMENT;
     memset(d, 0, sizeof *d);
     if (st->done) return GZ_XSO_OK;
     has_r = obs_estimate(obs, &r);
     d->estimate = has_r ? r : 0;
     o_r = has_r ? gz_xso_ordinary_fee(p, &st->po, r) : 0;
     read_conflict(p, st, obs, &c);
+    own = own && c.have && c.contest == GZ_XSO_CONTEST_COMPETITOR && c.own_step;
 
     if (obs->confirmed) {               /* the payout, or a spend that wins: the procedure ends */
         if (st->live) {
@@ -507,7 +550,8 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
          * evicts it), but it never lets the wallet raise by itself, and if the
          * output stays occupied it is a hold by the stuck rule. */
         if (c.contest == GZ_XSO_CONTEST_OCCUPANT && st->child_fee && outbid_all(p, st, obs, &c, 0)) outbid = 1;
-        if (c.contest == GZ_XSO_CONTEST_COMPETITOR) hold = 1;
+        if (own) outbid = 1;                                    /* the wallet's own tree step: by the stuck rule alone */
+        else if (c.contest == GZ_XSO_CONTEST_COMPETITOR) hold = 1;
         else if (has_r && c.z < r && !outbid) hold = 1;         /* an occupant whose package misses r */
         /* The stuck rule (RL-1), keyed on the output, not on a txid: an
          * occupant replaced by another, or gone and back, is one continuing
@@ -568,7 +612,12 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
 
     /* An agreed conflict that is no hold: never a raise by itself (fix round
      * 4). An adequate child of someone else's (a sibling's bid at or above r):
-     * spend nothing more; an outbid occupant: the held child pushed again. */
+     * spend nothing more; an outbid occupant: the held child pushed again.
+     * The wallet's own step is no one else's: bid as with no contest. */
+    if (own && !hold) {
+        *step = c;
+        c.have = 0;
+    }
     if (c.have && !hold) {
         if (outbid) base(d, st);
         else d->action = GZ_XSO_ACT_NONE;

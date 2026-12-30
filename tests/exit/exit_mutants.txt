@@ -243,7 +243,7 @@ w1-no-rebroadcast ## exit_engine.c ##     if (!x->pst[j].bcast_known || x->pst[j
 w1-buried-early ## exit_engine.c ## if (c >= x->plan.c.B && now < GZ_XE_ST_BURIED) ## if (c >= 1 && now < GZ_XE_ST_BURIED)
 w1-ended-no-outputs ## exit_engine.c ## if (n && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL) ## if (0 && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL)
 w1-leaf-skip ## exit_engine.c ##     if (node_conf(x, L) == 0) return step_due(x, L, out); ##     if (node_conf(x, L) == 0) return GZ_OK;
-w1-load-held-twice ## exit_engine.c ## if (x->have_held || x->started || !gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT; ## if (!gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT;
+w1-load-held-twice ## exit_engine.c ## if (x->have_held || x->started || !held_decode(s.data, s.len, x->solo != NULL, &x->held)) return GZ_ERR_CORRUPT; ## if (!held_decode(s.data, s.len, x->solo != NULL, &x->held)) return GZ_ERR_CORRUPT;
 w1-resume-pay ## exit_engine.c ##             if ((st = send_pay(x, j, x->pst[j].child_len ? x->pst[j].child : NULL, x->pst[j].child_len, out)) != GZ_OK)\n                return st;\n            x->pst[j].bcast_known = 0; ##             x->pst[j].bcast_known = 0;
 w2-budget-whole ## exit_engine.c ##     if (bid > gain) bid = gain;\n    return pay_bump ## \n    return pay_bump
 w2-gain-owed ## exit_engine.c ## theirs = x->owed_sat; ## theirs = 0;
@@ -364,7 +364,7 @@ push-child-unchecked ## exit_engine.c ## if (len > sizeof x->child_buf || !child
 push-check-lock ## exit_engine.c ## if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0; ## if (info.version != 3 || info.n_in < 2) return 0;
 push-check-sum ## exit_engine.c ## if (sum != anchor + coin - fee) return 0; ## (void)0;
 push-child-vsize ## exit_engine.c ## if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0; ## (void)0;
-push-load-ignored ## exit_engine.c ## if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) child_remember(x, i, id.data); ## (void)tp;
+push-load-ignored ## exit_engine.c ##                     child_remember(x, i, id.data);\n                    pkg_sent ##                     (void)0;\n                    pkg_sent
 push-none-silent ## exit_engine.c ## if ((st = log_note(x, out, "exit_child_none")) != GZ_OK) return st; ## (void)0;
 push-none-every-tip ## exit_engine.c ##     if (!x->child_none_noted) {\n        x->child_none_noted = 1; ##     if (1) {\n        x->child_none_noted = 1;
 push-asked-every ## exit_engine.c ## if (x->dc[i].asked_fee != fee) { ## if (1) {
@@ -507,7 +507,7 @@ b0-1-input-no-reset ## exit_engine.c ##     if (ih != x->pst[j].in_height) {\n  
 b0-1-reorg-no-retry-reset ## exit_engine.c ##         x->pst[j].retry_tip = 0;                                  /* out of a block ##         (void)0;                                  /* out of a block
 b0-1-unsynced-bids ## exit_engine.c ##         if (!x->tip_synced) return GZ_OK;\n        x->pst[j].again = 1; ##         x->pst[j].again = 1;
 b0-1-fee-no-reset-other ## exit_engine.c ##         x->pst[j].other_n = 0;\n        x->pst[j].retry_tip = 0;\n        if (!x->tip_synced) ##         if (!x->tip_synced)
-b0-1-load-no-txid-check ## exit_engine.c ##  || memcmp(ctxid, txid, 32) != 0\n ## \n
+b0-1-load-no-txid-check ## exit_engine.c ##  || memcmp(ctxid, txid, 32) != 0\n ## \n ## 1
 b0-1-child-script ## exit_engine.c ##     if (sl != own_len || memcmp(script, own, sl) != 0 || bid > h->own_amount ##     if (bid > h->own_amount
 b0-1-child-value ## exit_engine.c ## || bid > h->own_amount || v != h->own_amount - bid) return 0; ## || bid > h->own_amount) return 0;
 b0-1-anchor-child-unheard ## exit_engine.c ## if (!is_pay && !is_own && memcmp(atx, c->txid, 32) != 0) continue; ## if (!is_pay && !is_own && memcmp(x->held.p[j].child, c->txid, 32) != 0) continue;
