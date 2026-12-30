@@ -123,8 +123,12 @@ static int zb_solo_signed(gz_node_t *c, const gz_sign_round_t *r, gz_zb_reason_t
     g.have_final = r->have_final;
     g.verify = zb_verify;
     g.verify_ctx = (void *)(uintptr_t)c->cfg.secp;
-    g.work = d->signed_tx;
-    g.work_cap = sizeof d->signed_tx;
+    /* The work space is the host proposal's record-44 buffer: it is in use only inside sign-begin, between
+     * the proposal's build and its encoding, and no credit is decided there. A buffer of the gate's own would
+     * be paid once per node process (tests/node/test_node_sizing.c's bounds). */
+    _Static_assert(sizeof d->rec44 >= GZ_PAYOUT_TX_MAX + 68, "one held item with its signature fits");
+    g.work = d->rec44;
+    g.work_cap = sizeof d->rec44;
     return c->cfg.secp && gz_tree_solo_path_signed(&g, why);
 }
 

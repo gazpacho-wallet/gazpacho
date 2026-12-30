@@ -670,7 +670,8 @@ typedef struct {
     gz_payouts_t ps2;
     uint8_t scripts[GZ_TREE_MAX_MEMBERS][34];   /* the payout scripts the held set's check reads back */
     uint8_t buf[GZ_PAYOUT_TX_MAX];  /* one payout's bytes */
-    uint8_t rec44[4 + 255 * 43];    /* record 44 of the host's proposal */
+    uint8_t rec44[4 + 255 * 43];    /* record 44 of the host's proposal, until the proposal is encoded (sign-begin);
+                                     * outside it, the gate's one held item with its signature (zbgate.c, P4) */
     const uint8_t *held_tx[GZ_SIGN_MAX_ITEMS];
     size_t held_len[GZ_SIGN_MAX_ITEMS];
     gz_tree_held_d2_t held;         /* the held set's check (gz_sg_d2_held) */
@@ -681,7 +682,6 @@ typedef struct {
     gz_rmsg_propose_t prop;
     gz_xe_held_t xh;                /* the held hook's set (gz_xe_held_make) */
     uint8_t xh_rec[sizeof(gz_xe_held_t)];   /* payouts_held's bytes (gz_xe_held_encode), saved with the ack */
-    uint8_t signed_tx[GZ_PAYOUT_TX_MAX + 68];   /* P4: one held item with its final signature (zbgate.c) */
 } sg_d2_t;
 
 typedef struct {
