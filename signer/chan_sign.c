@@ -186,6 +186,10 @@ bound:
         if (reserve >= t.amount) return GZ_SG_E_HOLD;
         t.capacity = t.amount - reserve;
     }
+    /* SG-1 (D-354-9): D from the held terms. The scope is their digest, so one funding outpoint has one D for ever.
+     * RULE-SG:CLAIM_DELAY_TERM */
+    t.claim_delay = sg_hold_claim_delay(sg, slot->scope);
+    if (t.claim_delay == 0) return GZ_SG_E_HOLD;
     /* CH-16: the member's receive key K is its payout script's, which this signer derived for the hold: no other
      * state is signed (ch_state_ok), from commitment 0 on. RULE-SG:CH_K */
     if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !sg_hold_payout(sg, slot->scope, t.k_spk)) return GZ_SG_E_HOLD;
@@ -401,11 +405,11 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
     memset(base, 0, sizeof base);
     memset(hsk, 0, sizeof hsk);
     /* SG-1 (CLAIM-SAFETY 1.4, 9.7): a member signs the host's HTLC-timeout of
-     * a payment to it only with nSequence D, this signer's own (its
-     * configuration, never the caller's): a state naming another D is
+     * a payment to it only with nSequence D, that of the host-signed terms
+     * this signer holds (the bind's hold, never the caller's): a state naming another D is
      * refused before anything is built or signed ... RULE-SG:CLAIM_DELAY */
     e = GZ_SG_E_CLAIM;
-    if (other == GZ_CH_SIDE_HOST && gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;
+    if (other == GZ_CH_SIDE_HOST && gz_ch_claim_delay(st->claim_delay) != ch->claim_delay) goto done;
     e = GZ_SG_E_ARG;
     if (gz_ch_build_commitment(ctx, st, other, c) != GZ_CH_OK ||
         gz_ch_build_htlc_txs(ctx, st, c, ht, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
@@ -415,7 +419,7 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
     if (other == GZ_CH_SIDE_HOST) {
         e = GZ_SG_E_CLAIM;
         for (i = 0; i < nh; i++)
-            if (!ht[i].is_success && ht[i].tx.in[0].sequence != sg->cfg.claim_delay) goto done;
+            if (!ht[i].is_success && ht[i].tx.in[0].sequence != ch->claim_delay) goto done;
     }
     /* safety-rule.md 3b.1: the member signs the host's HTLC second stages, which the host broadcasts (AX-17), only
      * while the register admits that family; before any nonce is used or anything signed. RULE-SG:AX_REGISTERED */
@@ -792,8 +796,8 @@ gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_stat
     memset(hsk, 0, sizeof hsk);
     memset(aux, 0, sizeof aux);
     e = GZ_SG_E_CLAIM;
-    /* SG-1: this signer's D, never the caller's */
-    if (gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;
+    /* SG-1: the D of the terms this signer holds, never the caller's */
+    if (gz_ch_claim_delay(st->claim_delay) != ch->claim_delay) goto done;
     /* a payment the host offered, and its secret (D-claim1-7: the signer
      * cannot see "journaled as released"; holding the secret is what the
      * leaf asks for, and the member gives it to the host on release anyway) */
@@ -809,7 +813,7 @@ gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_stat
     /* built here, then judged whole as any holder judges it */
     if (gz_ch_claim_ladder(ctx, st, c, htlc, ch->payout, ch->payout_len, r, GZ_CH_CLAIM_MAX_RUNGS, &nr) != GZ_CH_OK ||
         nr == 0 ||
-        !gz_ch_claim_ladder_ok(r, nr, c->txid, r[0].vout, st->htlcs[htlc].amount, sg->cfg.claim_delay, ch->payout,
+        !gz_ch_claim_ladder_ok(r, nr, c->txid, r[0].vout, st->htlcs[htlc].amount, ch->claim_delay, ch->payout,
                                ch->payout_len))
         goto done;
     /* the member's HTLC key at the host's per-commitment point: Y's on the host's commitment */

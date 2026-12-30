@@ -156,6 +156,10 @@ static gz_sg_err_t purpose_check(uint8_t purpose)
     switch (purpose) {
     case GZ_SIGN_PURPOSE_CREATION: return GZ_SG_OK;   /* P-1a, below */
     case GZ_SIGN_PURPOSE_CLOSE: return GZ_SG_E_KIND;  /* P-1b is piece A1b's: refused on both roles until then (SP-10h) */
+    /* rev447a L-3, for A1b: round_open asks RULE-SG:CLAIM_DELAY_ROUND (the network's floor and the ceiling of D) of
+     * every purpose, which is right only while creation is the one admitted. A closing round must NOT be asked it: a
+     * factory saved before the term, or signed under a floor raised since, would be refused its own close, against
+     * D-cdelay-6. Whoever admits GZ_SIGN_PURPOSE_CLOSE here makes that check creation's alone, with its test. */
     default: return GZ_SG_E_ROUND;                    /* 2, 3, 5 and every other: no check yet (SP-19) */
     }
 }
@@ -469,6 +473,9 @@ gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
     /* 5.12: the profile from the outer terms (term 40), the shape from the proposal; nothing else is signed */
     profile = e == GZ_SG_OK ? gz_tree_member_profile(&r->o) : 0;
     if (e == GZ_SG_OK && shape_of(&r->m.p, profile) == SG_SHAPE_NONE) e = GZ_SG_E_ROUND;
+    /* terms.md 9 "The claim delay": no design-2 factory is signed whose terms have no D, or one under the network's
+     * floor or over the ceiling; both roles, before any check holds anything. RULE-SG:CLAIM_DELAY_ROUND */
+    if (e == GZ_SG_OK && !gz_claim_delay_ok(&r->o)) e = GZ_SG_E_CLAIM;
     /* safety-rule.md 3b.1 (review b H-1): a design-2 round signs the distribution (sg_def_build requires it), so
      * the round opens only while the register admits AX-9, before any check holds anything. RULE-SG:AX_REGISTERED */
     if (e == GZ_SG_OK && profile == GZ_TREE_PROFILE_D2) e = gz_sg_ax_admit(GZ_AX_DISTRIBUTION);

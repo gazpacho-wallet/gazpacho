@@ -1,0 +1,20 @@
+# HH-38, the claim delay D as a signed term (terms.md 3 type 44, 9 "The claim delay"): the record and the pure rule.
+# Killed by test_tree_terms (test_claim_delay). Same format as tests/tree/mutants.txt.
+cd-not-encoded	core/tree/terms.c	    if (t->claim_delay) put_u16(&w, GZ_TT_CLAIM_DELAY, t->claim_delay);	    (void)0;
+cd-not-compared	core/tree/terms.c	 || a->claim_delay != b->claim_delay	
+cd-without-design2	core/tree/terms.c	    if (t->claim_delay && t->tree_design != 2) return GZ_TERMS_E_CLAIM_DELAY;	    (void)0;
+cd-zero-taken	core/tree/terms.c	 if (!t->claim_delay) return GZ_TERMS_E_CLAIM_DELAY; break;	 break;
+cd-floor-36	core/tree/include/gazpacho/terms.h	#define GZ_CLAIM_DELAY_FLOOR_SIGNET 144u	#define GZ_CLAIM_DELAY_FLOOR_SIGNET 36u
+cd-floor-143	core/tree/include/gazpacho/terms.h	#define GZ_CLAIM_DELAY_FLOOR_SIGNET 144u	#define GZ_CLAIM_DELAY_FLOOR_SIGNET 143u
+cd-cap-1009	core/tree/include/gazpacho/terms.h	#define GZ_CLAIM_DELAY_CAP 1008u	#define GZ_CLAIM_DELAY_CAP 1009u
+cd-any-network	core/tree/terms.c	return chain && tr_eq(chain, SIGNET, 32) ? GZ_CLAIM_DELAY_FLOOR_SIGNET : 0;	return chain ? GZ_CLAIM_DELAY_FLOOR_SIGNET : 0;
+cd-undecided-passes	core/tree/terms.c	return least != 0 && o->claim_delay >= least &&	return o->claim_delay >= least &&
+cd-floor-off	core/tree/terms.c	return least != 0 && o->claim_delay >= least &&	return least != 0 &&
+cd-floor-strict	core/tree/terms.c	return least != 0 && o->claim_delay >= least &&	return least != 0 && o->claim_delay > least &&
+cd-ceiling-off	core/tree/terms.c	 && o->claim_delay <= gz_claim_delay_ceiling(o);	;
+cd-ceiling-strict	core/tree/terms.c	o->claim_delay <= gz_claim_delay_ceiling(o);	o->claim_delay < gz_claim_delay_ceiling(o);
+cd-life-lifetime-only	core/tree/terms.c	(uint64_t)o->lifetime_blocks + o->winddown_blocks;	(uint64_t)o->lifetime_blocks;
+cd-life-wraps	core/tree/terms.c	uint64_t life = (uint64_t)o->lifetime_blocks + o->winddown_blocks;	uint32_t life = o->lifetime_blocks + o->winddown_blocks;
+cd-interim-judged	core/tree/terms.c	    if (o->tree_design != 2) return 1;\n    least = gz_claim_delay_floor(	    least = gz_claim_delay_floor(
+cd-bound-floor-always	core/tree/terms.c	return o->claim_delay < least ? least : gz_claim_delay_ceiling(o);	return least;
+cd-bound-none	core/tree/terms.c	    if (least == 0) return 0;   /* the network has none: no value of D would do */	    (void)0;

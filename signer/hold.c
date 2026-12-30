@@ -163,6 +163,23 @@ static void hold_refused(gz_signer_t *sg, const uint8_t scope[32])
     gzw_wipe(rid, sizeof rid);
 }
 
+/* The bounds of D the hold itself keeps (rev447a L-1; terms.md 9). They are this file's own constants and never
+ * follow gz_claim_delay_ok: the floor is the LOWEST any release shipped for the network and the cap the HIGHEST, so a
+ * floor raised later, or a ceiling lowered, takes no factory already signed away from its signer (D-cdelay-6). A
+ * floor lowered, or a ceiling raised, must be carried here too: the assertion fails the build until it is. Signet:
+ * 144 to 1,008 since the term; a factory saved before the term has 144. Every other network: no floor was ever
+ * shipped, 0. */
+#define SG_HOLD_CLAIM_FLOOR_SIGNET 144u
+#define SG_HOLD_CLAIM_CAP 1008u
+_Static_assert(SG_HOLD_CLAIM_FLOOR_SIGNET <= GZ_CLAIM_DELAY_FLOOR_SIGNET && SG_HOLD_CLAIM_CAP >= GZ_CLAIM_DELAY_CAP &&
+               SG_HOLD_CLAIM_FLOOR_SIGNET <= GZ_CLAIM_DELAY_BEFORE_TERM && GZ_CLAIM_DELAY_BEFORE_TERM <= SG_HOLD_CLAIM_CAP,
+               "the hold's bounds of D take in everything a release signs");
+
+static uint32_t hold_claim_floor(const uint8_t chain[32])
+{
+    return memcmp(chain, gz_terms_signet(), 32) == 0 ? SG_HOLD_CLAIM_FLOOR_SIGNET : 0;
+}
+
 /* gz_sg_tree_hold's checks and build, for the held slot `s`: the hold in
  * `t` (all but used and slot) and the scope it computed in `scope`. The
  * inputs' check and the rebuild are rebuild.c's, shared with round_open
@@ -180,7 +197,7 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     secp256k1_keypair kp;
     uint8_t own[33], ox[32], rid[32], pscript[34];
     size_t i;
-    uint32_t n, found = 0;
+    uint32_t n, found = 0, least;
     int32_t at = -1;
     gz_sg_err_t e;
 
@@ -192,6 +209,16 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     memcpy(scope, r->od, 32);
     /* a design-2 hold needs tree_design = 2 in the terms it was given */
     if (r->o.tree_design != 2) return GZ_SG_E_HOLD;
+    /* CE-1's D (channel.md 5.1, CN-14a): term 44, or what every build before the term signed. Not judged by today's
+     * floor (gz_claim_delay_ok): round_open did, before the factory was signed, and a floor raised since must not
+     * take a live channel's claims away. */
+    t->claim_delay = r->o.claim_delay ? r->o.claim_delay : GZ_CLAIM_DELAY_BEFORE_TERM;
+    /* rev447a L-1: the hold is the signer's own word on D, whatever the program says of the round (MT-69), so it
+     * refuses what no release ever signed on the network the terms name: under the lowest floor shipped there, or
+     * over the highest ceiling (the marker 1 and all that no build can sign lie under the floor). A network with no
+     * shipped floor has no design-2 factory: none is held (D-fix447-1). RULE-SG:CLAIM_DELAY_HOLD */
+    least = hold_claim_floor(r->o.chain);
+    if (least == 0 || t->claim_delay < least || t->claim_delay > SG_HOLD_CLAIM_CAP) return GZ_SG_E_HOLD;
     /* a host holds only its own lobbies: the terms name its long-term key */
     if (sg->cfg.role == GZ_SG_ROLE_HOST && (!sg->have_host || memcmp(sg->host_pub, r->o.host_key, 33) != 0))
         return GZ_SG_E_HOLD;
@@ -337,6 +364,14 @@ uint64_t sg_hold_reserve(const gz_signer_t *sg, const uint8_t scope[32])
     size_t i;
     for (i = 0; i < SG_HOLD_MAX; i++)
         if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].reserve;
+    return 0;
+}
+
+uint32_t sg_hold_claim_delay(const gz_signer_t *sg, const uint8_t scope[32])
+{
+    size_t i;
+    for (i = 0; i < SG_HOLD_MAX; i++)
+        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].claim_delay;
     return 0;
 }
 

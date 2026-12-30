@@ -352,6 +352,57 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_hh38_claim_delay": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "claim-delay"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_hh38_claim_offer": {
+   "command": [
+    "${BUILD}/test_lobby",
+    "claim-delay"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_hh38_claim_refusal": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_delay.py",
+    "${BUILD}/program/gazpacho-test"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 300.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh38_claim_signer": {
+   "command": [
+    "${BUILD}/signer/test_signer_hold",
+    "claim-delay"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
   "hostile_host_recovery": {
    "command": [
     "${BUILD}/core/exit/test_exit_hostrec",

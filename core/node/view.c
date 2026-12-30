@@ -156,6 +156,7 @@ static void fit_of(const gz_terms_limits_t *l, const gz_terms_outer_t *o, const 
             *yours = l->max_tree_feerate;
         return;
     case GZ_TT_FIT_JOIN_RATE: *yours = gz_join_min_rate(o->chain); *offered = o->tree_feerate; return;
+    case GZ_TT_FIT_CLAIM_DELAY: *yours = gz_claim_delay_bound(o); *offered = o->claim_delay; return;
     case GZ_TT_FIT_EXIT_COST: {
         /* exit.md 5.10: the limit, and max(C_E, C_leave) at the member's planning rate (0: none computed) */
         gz_exit_cost_t ec;

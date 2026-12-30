@@ -1160,6 +1160,15 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
                                     p->tree_feerate, " minimum=", gz_join_min_rate(h.terms->chain));
         return 9;
     }
+    /* The claim delay the same way (terms.md 9): the proposal has no D of its own, so it is the one in the signed
+     * terms the round is for. Refused before any nonce, so no factory is made whose channel would sign another. */
+    if (!gz_claim_delay_ok(h.terms)) {                                          /* RULE-NODE:CLAIM_DELAY_SIGN */
+        c->sg_refused++;
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-claim-delay", scope, in->msg->check_id, " offered=",
+                                    h.terms->claim_delay, " bound=", gz_claim_delay_bound(h.terms));
+        return 9;
+    }
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;
     mi.unresolved = in->unresolved; mi.n_unresolved = in->n_unresolved;
