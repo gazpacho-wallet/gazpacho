@@ -1672,7 +1672,10 @@ typedef enum {
     GZ_ZBW_UNSIGNED = 11,     /* an item of the path has no final signature held (`what`, `item`) */
     GZ_ZBW_SIGNATURE = 12,    /* its final signature is not valid for these bytes under the output it spends */
     GZ_ZBW_KICKOFF = 13,      /* a leaf-pair factory: the kickoff payout of the member's own leaf is not held (B0-3) */
-    GZ_ZBW_NOT_DESIGN2 = 14   /* the held tree is INTERIM, or neither */
+    GZ_ZBW_NOT_DESIGN2 = 14,  /* the held tree is INTERIM, or neither */
+    GZ_ZBW_TERMS = 15,        /* solo: the saved proposal's fee rate, fixed levels or funding amount is not what the
+                               * lobby's frozen terms give (3a C8), however well the set agrees with itself */
+    GZ_ZBW_OWN_KEY = 16       /* solo: the key at the member's seat is not its own factory key for this lobby (C2) */
 } gz_zb_why_t;
 
 /* What kind of held item a reason names. */

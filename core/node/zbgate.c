@@ -35,7 +35,9 @@
  * when the byte profile is SOLO, as the records say (revssb M5), the member's whole path is held fully signed
  * and every signature verifies again on this call (gz_tree_solo_path_signed: its tree transactions, the
  * distribution, every tree payout of the path, its channel payout), and the round is Live (C11): the attempt
- * whose funding is buried, never one only acked. There is no kickoff-payout condition. Every refusal names its
+ * whose funding is buried, never one only acked. The fee rate, fixed levels and funding amount of the saved
+ * proposal must be the frozen terms' (GZ_ZBW_TERMS), its key at the member's seat the member's own for the lobby,
+ * and its end height the round's (gz_sg_d2_held). There is no kickoff-payout condition. Every refusal names its
  * reason (gz_c_zb_credit_why). No solo round can be held today: proposing, joining, loading and binding one
  * are all still refused (SOLO-TREE.md 6), so only tests reach these lines. */
 #include "internal.h"
@@ -151,7 +153,7 @@ gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpo
     int d2 = 0;
     if (c && scope && funding && !c->cfg.host && c->sign_on && c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&
         (r = zb_round(c, scope, funding)) != NULL &&
-        (!r->def.design2 || (d2 = gz_sg_d2_held(c, r, &n_nodes)) != 0) &&               /* RULE-NODE:ZB_D2_SPLIT */
+        (!r->def.design2 || (d2 = gz_sg_d2_held(c, r, &n_nodes, &w.why)) != 0) &&       /* RULE-NODE:ZB_D2_SPLIT */
         zb_held_tree(&r->def, d2 ? n_nodes : r->def.n_items, c->sg_tree)) {
         memset(&in, 0, sizeof in);
         in.t = c->sg_tree;
