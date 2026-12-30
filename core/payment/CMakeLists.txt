@@ -132,7 +132,17 @@ gz_pay_test(test_payment_extpay test_payment_extpay.c 30 31 32)
 # The host pays a member's invoice (payment.md 15a, HP-1 to HP-10): the first
 # balance of a member of a real factory. Each part is a test entry of its own.
 gz_pay_exe(test_payment_hostpay test_payment_hostpay.c)
-foreach(part zero kill-host kill-member cap twice expired other two beside hostile locks)
+# The parts are read from the test's own list (PARTS), as test_payment_slots
+# does; `random` runs in shards below.
+file(STRINGS ${GZ_PAY_TESTS}/test_payment_hostpay.c gz_hostpay_line REGEX "PARTS\\[\\] = ")
+string(REGEX MATCHALL "\"[a-z0-9-]+\"" gz_hostpay_parts "${gz_hostpay_line}")
+list(REMOVE_ITEM gz_hostpay_parts "\"random\"")
+list(LENGTH gz_hostpay_parts gz_hostpay_n)
+if(gz_hostpay_n LESS 2)
+  message(FATAL_ERROR "tests/payment/test_payment_hostpay.c: PARTS not found (${gz_hostpay_n} parts)")
+endif()
+foreach(p ${gz_hostpay_parts})
+  string(REPLACE "\"" "" part "${p}")
   add_test(NAME test_payment_hostpay_${part} COMMAND test_payment_hostpay ${part})
 endforeach()
 # the host as payer in the simulator's random runs: seeded histories, in shards

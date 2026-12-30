@@ -101,8 +101,10 @@ enum {
     GZ_PAY_WHY_ALREADY_PAID,       /* the payer's: one invoice is not paid twice (PM-4) */
     GZ_PAY_WHY_LOCKING,            /* the payer's: the wallet's lock is due (local-api.md 4.10 IL-5) */
     GZ_PAY_WHY_TOO_MANY_PENDING,   /* the payer's: 4 of its payments still pending on the channel (7.5) */
-    GZ_PAY_WHY_CHANNEL_REFUSED     /* the host's own payment (HP-4): the channel engine refused the offer, by the
+    GZ_PAY_WHY_CHANNEL_REFUSED,    /* the host's own payment (HP-4): the channel engine refused the offer, by the
                                     * zero-balance gate or the host's floor (channel.md 7.1, 14) */
+    GZ_PAY_WHY_RECORDS_FULL        /* the host's own payment (HP-7): every record is pending, or paid and not yet
+                                    * forgettable; nothing is paid until one is */
 };
 
 /* ---- ports ---- */
