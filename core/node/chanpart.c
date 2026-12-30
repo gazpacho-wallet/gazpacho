@@ -3886,6 +3886,7 @@ static const char *why_name(uint8_t why, const chp_chan_t *k)
     case GZ_PAY_WHY_LOCKING: return "wallet_locking";
     case GZ_PAY_WHY_TOO_MANY_PENDING: return "too_many_pending";
     case GZ_PAY_WHY_CHANNEL_REFUSED: return "channel_refused";
+    case GZ_PAY_WHY_RECORDS_FULL: return "records_full";
     default: return "not_live";
     }
 }
@@ -5613,7 +5614,7 @@ static gz_status_t cmd_hostpay(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     if (!linked(k)) return refused(out, cmd, "host_offline");                      /* 12.1: nothing before channel_reestablish */
     pay_env(c);
     r = gz_pay_host_send(&p->pay, (uint32_t)slot_of(p, k), rid, &inv, &why, &p->pout);
-    if (r == GZ_PAY_E_REFUSED) return refused(out, cmd, why_name(why, k));
+    if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return refused(out, cmd, why_name(why, k));   /* HP-7: records_full */
     if (r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) return refused(out, cmd, "already_paid");
     if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");
     if ((st = pay_apply(c, out)) != GZ_OK) return st;

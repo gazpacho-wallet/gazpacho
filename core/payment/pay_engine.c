@@ -111,7 +111,7 @@ static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
     w->has_onion = 1;
     if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_payer_onion(p, ch, w->m.id, w->onion);
-    if (pay_host_onion(p, ch, w->m.id, w->onion)) return 1;       /* the host's own payment (HP-5) */
+    if (pay_host_onion(p, ch, w->m.id, w->onion)) return 1;       /* the host's own payment (HP-1) */
     if (pay_ext_hold_onion(p, ch, w->m.id, w->onion)) return 1;   /* Part 2: an offer of a held payment (PW-14) */
     return pay_forward_onion(p, ch, w->m.id, w->onion);
 }

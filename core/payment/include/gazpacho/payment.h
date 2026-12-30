@@ -256,7 +256,7 @@ typedef struct {                     /* 0x00060002 invoice (P1) */
 enum { GZ_PAY_OUT_PENDING = 1, GZ_PAY_OUT_DONE, GZ_PAY_OUT_FAILED };
 
 typedef struct {                     /* 0x00060004 payment_out (P2): a member's payment, or the host's own to a
-                                      * member (HP-5; then no fee, h_in = h_out, the id is the host's counter) */
+                                      * member (HP-1; then no fee, h_in = h_out, the id is the host's counter) */
     uint8_t used, state;
     uint8_t committed;               /* the add is in a commitment this side signed (S1) */
     uint8_t has_preimage;
@@ -278,7 +278,10 @@ typedef struct {                     /* 0x00060004 payment_out (P2): a member's 
     /* Part 2 (P2 of payment.md 25): a payment out to the wider network, with
      * the signed quote it pays (PW-7) */
     uint8_t ext;
-    gz_pw_quote_t q;                 /* the host's own payment (HP-8) keeps the invoice's expiry in q.quote_expiry */
+    gz_pw_quote_t q;                 /* the host's own payment has no quote: it keeps the invoice's expiry in
+                                      * q.quote_expiry (HP-8), and in q.route_fee_limit_msat its place's mark
+                                      * (HP-7), Unix seconds: the latest expiry of the paid invoices this place
+                                      * held before; no invoice expiring at or before it is paid again */
 } gz_pay_outp_t;
 
 /* GZ_PAY_IN_EXT (the host's): a payment out to the wider network, its
@@ -581,7 +584,8 @@ typedef struct {
 
 /* The payer's payment of `request_id`: pending (back_by h_in) until its
  * removal is irrevocably committed, then done (P6, the preimage on record)
- * or failed; stuck from h_in − A. GZ_PAY_E_STATE: no such request. */
+ * or failed; stuck from h_in − A. The host's own payment (15a) is never stuck
+ * and shows no back_by (HP-10). GZ_PAY_E_STATE: no such request. */
 gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN], gz_pay_view_t *v);
 /* The payee's payment of the invoice with `hash`: pending once an incoming
  * payment is in the log (back_by gz_pay_claim_date once released), done
@@ -709,8 +713,17 @@ const gz_pay_outp_t *gz_pay_payment(const gz_pay_t *p, const uint8_t request_id[
  * (`why` GZ_PAY_WHY_ALREADY_PAID). The record is the payer's: gz_pay_payment
  * and gz_pay_view_sent show it.
  *
+ * A paid invoice is never paid again (HP-7). Its record is kept until the
+ * invoice has expired by the clock and the payment's expiry block has passed,
+ * and its expiry stays on record after that: an invoice expiring no later is
+ * refused as expired even if the clock is set back. With all GZ_PAY_MAX_OUTP
+ * records pending, or paid and still kept, the host pays nothing:
+ * GZ_PAY_E_FULL, `why` GZ_PAY_WHY_RECORDS_FULL. The proof rests on `inv`
+ * naming the expiry its member signed: the caller decodes the invoice and
+ * checks its signature (nothing here does).
+ *
  * Only this call starts such a payment, and no message of a peer leads to
- * it: the caller is the host's own local command (HP-1). */
+ * it: the caller is the host's own local command (HP-2). */
 gz_pay_err_t gz_pay_host_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_PAY_REQ_LEN],
                               const gz_pay_invoice_t *inv, uint8_t *why, gz_pay_out_t *out);
 

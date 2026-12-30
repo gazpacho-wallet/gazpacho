@@ -32,7 +32,10 @@ the same; each host payment's end is in the host's journal.
   8. A host payment beside a member's payment through the host, sent at
      once: both complete; then payments member to member with the balances
      the host's payments gave.
-  9. Every process stops cleanly; no node-error line anywhere.
+  9. The host's 16 payment records used (GZ_PAY_MAX_OUTP): one more is
+     refused (records_full) with nothing saved, and the first invoice paid
+     is still already_paid, then and after a restart of the host (HP-7).
+ 10. Every process stops cleanly; no node-error line anywhere.
 
 The regtest form (CI only; skipped without bitcoind, exit 77): the same,
 every process on a regtest chain of the test's own.
@@ -49,6 +52,7 @@ from gzp_harness import Checks, cmd  # noqa: E402
 
 check = Checks()
 HOSTPAY = 0x7e98          # CHP_CMD_HOSTPAY (core/node/chanpart.c), test builds only
+RECORDS = 16              # GZ_PAY_MAX_OUTP (gazpacho/payment.h)
 PAYMENT_OUT = 0x00060004  # the payer's payment record (P2; gazpacho/payment.h)
 u64 = H.u64
 
@@ -313,7 +317,23 @@ def run(f):
     wait_linked(f, ["m1", "m2", "m3"], first)
     host_pay(f, "m1", 150, "host payment after the host's crash (m1, 150 sat)")
 
-    # 9. clean stops
+    # 9. the host's records full: refused with the reason, and no paid invoice forgotten
+    _, pays = f.journal_money(f.host)
+    left = RECORDS - len(pays or {})
+    check(pays is not None and 0 < left < RECORDS and all(s == "done" for s in pays.values()),
+          "records full: the host's journal holds %d payments, all done" % len(pays or {}))
+    for i in range(left):
+        host_pay(f, "m1", 10 + i, "records full: filling, %d of %d" % (i + 1, left))
+    inv = f.invoice("m1", 40)
+    if inv and first:
+        for when in ("", " after the host's restart"):   # Kills hostpay-glue-full
+            refused(f, "m1", inv, "records_full", "records full: a 17th payment%s" % when)
+            refused(f, "m1", first, "already_paid", "records full: the first invoice again%s" % when)
+            if not when:
+                f.restart_host()
+                wait_linked(f, ["m1", "m2", "m3"], first)
+
+    # 10. clean stops
     f.no_errors("the end")
     for p in f.parties():
         code = f.stop(p)

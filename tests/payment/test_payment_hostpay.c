@@ -67,7 +67,7 @@ static void settle(void)
 /* Every action ran with its record saved first (sim_pay.h's checks). */
 static void clean(void)
 {
-    CHECK(S.v_hp5 == 0 && S.v_hp9 == 0);
+    CHECK(S.v_hp1 == 0 && S.v_hp8 == 0);
     CHECK(S.v_p2 == 0 && S.v_p3 == 0 && S.v_p4 == 0 && S.v_p5 == 0 && S.v_up == 0 && S.v_failup == 0 && S.v_early == 0);
 }
 
@@ -908,7 +908,7 @@ static void hostile(void)
             CHECK(state_of(1) == GZ_PAY_OUT_PENDING && hb == 0);
             CHECK(S.host.e[SP_B]->p.own_state.n_htlcs == 1 && S.host.jc[SP_B]->own_state.n_htlcs == 1);
             CHECK(sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
-            CHECK(S.v_hp5 == 0 && S.v_hp9 == 0);
+            CHECK(S.v_hp1 == 0 && S.v_hp8 == 0);
             no_force();
             if (check_failures != failed_before) printf("  (answers twice, kind %d, sync %d, state %u)\n", kind, r, state_of(1));
             sp_free(&S);

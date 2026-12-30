@@ -124,9 +124,9 @@ typedef struct {
      * and what was on record when each wider payment's action ran */
     int ext_ready;
     int v_p9, v_p11;
-    /* the host's own payments (payment.md 15a): an add sent with no payment_out on record (HP-5); a host
-     * batch that records a member's fulfil of one without its preimage (HP-9) */
-    int v_hp5, v_hp9;
+    /* the host's own payments (payment.md 15a): an add sent with no payment_out on record (HP-1); a host
+     * batch that records a member's fulfil of one without its preimage (HP-8) */
+    int v_hp1, v_hp8;
     /* a hostile member: the host's incoming update_fulfill_htlc on channel B stays queued (withheld, or
      * delayed until the test lets it through) */
     int hold_fulfill_b;
@@ -522,14 +522,14 @@ static inline void sp_check_act(sp_t *S, sp_node_t *nd, const gz_pay_act_t *a)
                 !(sp_host_add_hash(c, c->upd[i].id) &&
                   sp_hp(&nd->pay->p, SP_B, c->upd[i].id, sp_host_add_hash(c, c->upd[i].id))))
                 S->v_p4++;   /* P4, or P12 for a held payment's offer */
-        /* HP-9: on either channel, a member's fulfil of the host's own payment in the batch has its preimage there */
+        /* HP-8: on either channel, a member's fulfil of the host's own payment in the batch has its preimage there */
         for (k = 0; k < nd->n_ch; k++) {
             const gz_che_persist_t *l = &nd->e[k]->p;
             for (i = 0; i < l->n_upd; i++) {
                 const uint8_t *h = sp_host_add_hash(l, l->upd[i].id);
                 const gz_pay_outp_t *o = h ? sp_hp(&nd->pay->p, k, l->upd[i].id, h) : NULL;
                 if (l->upd[i].kind == GZ_CHE_FULFILL && l->upd[i].from == GZ_CH_SIDE_MEMBER && o && !o->has_preimage)
-                    S->v_hp9++;
+                    S->v_hp8++;
             }
         }
     }
@@ -543,9 +543,9 @@ static inline void sp_check_act(sp_t *S, sp_node_t *nd, const gz_pay_act_t *a)
         if (!nd->saved || !ok) S->v_p2++;
     }
     if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_HOST && sp_hp(&nd->pay->p, a->ch, a->w.m.id, a->w.m.hash)) {
-        /* HP-5: the host's own payment has its payment_out on record, pending, before its add */
+        /* HP-1: the host's own payment has its payment_out on record, pending, before its add */
         const gz_pay_outp_t *o = sp_hp(nd->jp, a->ch, a->w.m.id, a->w.m.hash);
-        if (!nd->saved || !o || o->state != GZ_PAY_OUT_PENDING) S->v_hp5++;
+        if (!nd->saved || !o || o->state != GZ_PAY_OUT_PENDING) S->v_hp1++;
         return;
     }
     if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_HOST && sp_has_xh_add(&nd->pay->p, a->ch, a->w.m.id)) {

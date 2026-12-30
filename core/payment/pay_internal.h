@@ -58,8 +58,9 @@ int pay_host_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
 int pay_host_on_fail(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
 int pay_host_on_refused(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
 int pay_host_onion(gz_pay_t *p, uint32_t ch, uint64_t id, uint8_t onion[GZ_PAY_ONION_LEN]);
-/* The pending value of the host's own payments toward `ch`, sat */
+/* Whether the host is paying `hash` itself toward `ch` (HP-9) */
 int pay_host_pays(const gz_pay_t *p, uint32_t ch, const uint8_t hash[32]);
+/* The pending value of the host's own payments toward `ch`, sat */
 uint64_t pay_host_offered(const gz_pay_t *p, uint32_t ch);
 /* The pending value the host offers on `ch`, forwards and its own payments, sat (PM-10 step 5) */
 uint64_t pay_offered(const gz_pay_t *p, uint32_t ch);
