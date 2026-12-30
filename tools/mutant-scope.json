@@ -96,6 +96,7 @@
     "test_node_release",
     "test_node_route",
     "test_node_sizing",
+    "test_node_solo",
     "test_node_timers",
     "test_payment_deadline",
     "test_payment_ext",

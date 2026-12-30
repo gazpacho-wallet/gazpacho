@@ -75,6 +75,8 @@ TARGET = 0.50   # of it: the shard count --plan proposes, so that added mutants 
 TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and watch duty wired (core/node/leave.c).
          # First: it is pure logic (well under a second), and the tests run in order to the first that fails,
          # so its own mutants (about 60) end here instead of after every other test.
+         "node_solo",   # the solo tree's channel (tests/node/chan_solo.h): test_node_lobby.c over the test library
+         # with the solo rebuild switched on, its mode "solo" alone (about ten seconds); its mutants end here
          "node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
          "node_lobby", "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
@@ -103,7 +105,7 @@ TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
-MODES = {"node_leave": [[], ["hostile"]]}
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"]]}
 
 
 def test_runs(build):
