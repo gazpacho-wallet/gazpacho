@@ -567,7 +567,12 @@ gz_xsw_err_t gz_xsw_refused(gz_xsw_t *s, const gz_xsw_action_t *a, uint8_t why)
         return GZ_XSW_STATE;
     }
     if (why < GZ_XSW_R_ADDRESS || why > GZ_XSW_R_OTHER) why = GZ_XSW_R_OTHER;
-    if (a->kind == GZ_XSW_A_SEND) s->refused_send |= 1u << a->sweep;           /* RULE:XSW_REFUSED_SEND_SHOWN */
+    if (a->kind == GZ_XSW_A_SEND) {
+        /* that sweep's own matter: the wait for a BUILD or a BUMP (refused, refused_tip) is not touched */
+        s->refused_send |= 1u << a->sweep;                                      /* RULE:XSW_REFUSED_SEND_SHOWN */
+        s->refused_send_why[a->sweep] = why;
+        return GZ_XSW_OK;                                                       /* RULE:XSW_REFUSED_SEND_ALONE */
+    }
     s->refused = why;
     s->refused_tip = a->height;
     return GZ_XSW_OK;
@@ -899,7 +904,7 @@ gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const
             /* saved, and the signer would not sign it again for this broadcast: never "returning" */
             o->state = GZ_XSW_V_REFUSED;
             o->alert = 1;
-            o->why = s->refused;
+            o->why = s->refused_send_why[k];                                    /* RULE:XSW_REFUSED_SEND_WHY */
             o->back_at = v->tip == UINT32_MAX ? UINT32_MAX : v->tip + 1u;
         }
         o->returned = w->amount;

@@ -498,6 +498,88 @@ static void test_refused(void)
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.fee == 690);
 }
 
+/* A REFUSED BROADCAST HOLDS BACK NOTHING ELSE (review rev410c of #410, M1): sweep 0 (to_local) is saved and the
+ * signer will not sign it again, at any tip, for a reason of its own (its fee: a signer restarted with a lower
+ * limit). The second stage that comes due ten blocks later is asked for at its first tip, signed, and sent at
+ * every tip, while the first is still refused at each. Before the fix each refused SEND moved the 144-block wait
+ * for building to its own tip, so the second was never asked for in 1,000 tips. */
+static void test_refused_send_alone(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W), ss = item(GZ_XSW_SECOND_SUCCESS, 2, 20000, SS_W);
+    uint32_t t, T = C + W - 1, built_at = 0, built = 0, refused = 0, sent = 0;
+    int b, se, d, ok = 1;
+    params(&p);
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK && gz_xsw_add_item(&s, &ss) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = C;
+    v.conf[1] = C + 10u;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && se == 1 && s.n_sweeps == 1 && s.sweep[0].mask == 1u);
+    for (t = T + 1u; ok && t <= T + 300u; t++) {
+        int guard = 0;
+        view_at(&v, t);
+        v.conf[0] = C;
+        v.conf[1] = C + 10u;
+        for (;;) {
+            uint8_t txid[32];
+            if (gz_xsw_next(&s, &p, &v, &a) != GZ_XSW_OK || ++guard > 16) { ok = 0; break; }
+            if (a.kind == GZ_XSW_A_NONE) break;
+            if (a.kind == GZ_XSW_A_SEND && a.sweep == 0) {
+                if (gz_xsw_refused(&s, &a, GZ_XSW_R_FEE) != GZ_XSW_OK) ok = 0;
+                refused++;
+            } else if (a.kind == GZ_XSW_A_SEND) {
+                sent++;
+            } else if (a.kind == GZ_XSW_A_BUILD) {
+                if (a.mask != 2u) ok = 0;
+                built++;
+                built_at = t;
+                fresh_txid(txid);
+                if (gz_xsw_built(&s, &a, txid, 7) != GZ_XSW_OK) ok = 0;
+            } else if (a.kind != GZ_XSW_A_SAVE || gz_xsw_saved(&s, &a) != GZ_XSW_OK) {
+                ok = 0;
+            }
+        }
+        /* at every tip the first shows its own reason and the next block, never a block that moves away */
+        if (gz_xsw_view_item(&s, &p, &v, 0, &vi) != GZ_XSW_OK || vi.state != GZ_XSW_V_REFUSED || vi.alert != 1 ||
+            vi.why != GZ_XSW_R_FEE || vi.back_at != t + 1u || vi.returned != 59986)
+            ok = 0;
+        /* and the second is never shown refused */
+        if (gz_xsw_view_item(&s, &p, &v, 1, &vi) != GZ_XSW_OK || vi.alert != 0 ||
+            vi.state != (t < T + 10u ? GZ_XSW_V_MATURING : GZ_XSW_V_SENT))
+            ok = 0;
+    }
+    CHECK(ok && refused == 300u);
+    CHECK(built == 1u && built_at == T + 10u && sent == 291u);   /* Kills xsw-refused-send-alone. */
+    CHECK(s.refused == 0 && s.refused_tip == 0);
+    /* THE TWO REASONS ARE KEPT APART: a refused BUILD (the address) beside a refused SEND (the fee) leaves the
+     * saved sweep its own reason and the next block, and the waiting output the build's reason and a day; and a
+     * refused SEND after it does not move that day. Kills xsw-refused-send-why. */
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK && gz_xsw_add_item(&s, &ss) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = C;
+    v.conf[1] = C + 10u;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && se == 1);
+    for (t = T + 10u; t <= T + 11u; t++) {
+        view_at(&v, t);
+        v.conf[0] = C;
+        v.conf[1] = C + 10u;
+        CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND && a.sweep == 0);
+        CHECK(gz_xsw_refused(&s, &a, t == T + 10u ? 99 : GZ_XSW_R_FEE) == GZ_XSW_OK);   /* out of range: OTHER */
+        CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == (t == T + 10u ? GZ_XSW_A_BUILD : GZ_XSW_A_NONE));
+        if (t == T + 10u) CHECK(gz_xsw_refused(&s, &a, GZ_XSW_R_ADDRESS) == GZ_XSW_OK);
+        CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_REFUSED &&
+              vi.why == (t == T + 10u ? GZ_XSW_R_OTHER : GZ_XSW_R_FEE) && vi.back_at == t + 1u);
+        CHECK(gz_xsw_view_item(&s, &p, &v, 1, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_REFUSED &&
+              vi.why == GZ_XSW_R_ADDRESS && vi.back_at == T + 10u + GZ_XSW_REFUSED_RETRY);
+    }
+}
+
 /* "RETURNED" IS LOOKED AT AGAIN (rev a M4, rev b L1): a sweep recorded returned whose block is reorganised away,
  * or whose burial was a false report, is noticed at the next agreed tip, saved again and sent again. After 144
  * confirmations it is final. */
@@ -666,7 +748,8 @@ static void test_compiled_limits(void)
           GZ_XSW_FEE_CHANNEL_MAX == 63000u);
     /* A QUARTER OF THE VALUE, the first version too (rev a L3): at the ceiling (50 sat/vB) a to_local alone
      * pays 6,900. An output of 27,599 would pay more than a quarter of itself: listed, not swept; 27,600 is
-     * swept. Kills xsw-fee-share-first. */
+     * swept. Kills xsw-fee-share-first and xsw-fee-share-round-up (27,599 / 4 is
+     * 6,899.75: 6,900 is above it). */
     params(&p);
     init_dest(&s);
     CHECK(gz_xsw_add_item(&s, &small) == GZ_XSW_OK);
@@ -1693,6 +1776,7 @@ int main(int argc, char **argv)
     RUN_COUNTED(test_never_gives_up);
     RUN_COUNTED(test_stall);
     RUN_COUNTED(test_refused);
+    RUN_COUNTED(test_refused_send_alone);
     RUN_COUNTED(test_returned_recheck);
     RUN_COUNTED(test_dead_confirms);
     RUN_COUNTED(test_corrupt);

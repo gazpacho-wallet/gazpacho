@@ -70,3 +70,4 @@ swp-fee-absolute	wallet/sweep/src/sweep.c	    if (fee > pol->max_fee) return ref
 swp-fee-per-input	wallet/sweep/src/sweep.c	    if (fee > (uint64_t)tx->n_in * GZ_XSW_FEE_INPUT_MAX) return refuse(why, GZS_WHY_FEE_INPUT);	    (void)0;
 swp-fee-input-count	wallet/sweep/src/sweep.c	    if (fee > (uint64_t)tx->n_in * GZ_XSW_FEE_INPUT_MAX)	    if (fee > (uint64_t)GZ_XSW_FEE_INPUT_MAX)
 swp-fee-share	wallet/sweep/src/sweep.c	    if (fee > sum / GZ_XSW_FEE_VALUE_PART) return refuse(why, GZS_WHY_FEE_SHARE);	    (void)0;
+swp-fee-share-round-up	wallet/sweep/src/sweep.c	    if (fee > sum / GZ_XSW_FEE_VALUE_PART) return	    if (fee > (sum + GZ_XSW_FEE_VALUE_PART - 1u) / GZ_XSW_FEE_VALUE_PART) return

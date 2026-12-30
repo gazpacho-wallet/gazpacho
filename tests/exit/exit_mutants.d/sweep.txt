@@ -66,6 +66,7 @@ xsw-old-version-foreign ## exit_sweep.c ## if (memcmp(w->old[j].txid, txid, 32) 
 # in test_exit_sweep.c beside the check that kills it.
 xsw-fee-per-output ## exit_sweep.c ## if (fee > GZ_XSW_FEE_INPUT_MAX) return 0; ## (void)0;
 xsw-fee-share-first ## exit_sweep.c ## if (fee > s->item[i].value / GZ_XSW_FEE_VALUE_PART) return 0; ## (void)0;
+xsw-fee-share-round-up ## exit_sweep.c ## if (fee > s->item[i].value / GZ_XSW_FEE_VALUE_PART) return 0; ## if (fee > (s->item[i].value + GZ_XSW_FEE_VALUE_PART - 1u) / GZ_XSW_FEE_VALUE_PART) return 0;
 xsw-split-at-compiled ## exit_sweep.c ## if (gz_xsw_fee(s, mask | (1u << best), rate) > GZ_XSW_FEE_SWEEP_MAX) continue; ## (void)0;
 xsw-refee-compiled ## exit_sweep.c ## if (f > GZ_XSW_FEE_SWEEP_MAX) return 0; ## (void)0;
 xsw-refee-per-output ## exit_sweep.c ## if (f > (uint64_t)popcount(w->mask) * GZ_XSW_FEE_INPUT_MAX) return 0; ## (void)0;
@@ -80,6 +81,8 @@ xsw-refused-waits ## exit_sweep.c ## if (refused_now(s, v)) return GZ_XSW_OK; ##
 xsw-refused-retry-late ## exit_sweep.c ## (uint64_t)v->tip < (uint64_t)s->refused_tip + GZ_XSW_REFUSED_RETRY; ## (uint64_t)v->tip <= (uint64_t)s->refused_tip + GZ_XSW_REFUSED_RETRY;
 xsw-refused-shown ## exit_sweep.c ## if (refused_now(s, v)) { ## if (0) {
 xsw-signed-clears ## exit_sweep.c ## s->refused = 0; ## (void)0;
-xsw-refused-send-shown ## exit_sweep.c ## if (a->kind == GZ_XSW_A_SEND) s->refused_send |= 1u << a->sweep; ## (void)0;
+xsw-refused-send-shown ## exit_sweep.c ## s->refused_send |= 1u << a->sweep; ## (void)0;
+xsw-refused-send-alone ## exit_sweep.c ## return GZ_XSW_OK;                                                       /* RULE:XSW_REFUSED_SEND_ALONE */ ## (void)0;
+xsw-refused-send-why ## exit_sweep.c ## o->why = s->refused_send_why[k]; ## o->why = s->refused;
 xsw-refused-send-anew ## exit_sweep.c ## s->refused_send &= ~(1u << k); ## (void)0;
 xsw-no-date-when-off ## exit_sweep.c ## o->state = GZ_XSW_V_NOT_ENABLED;                                        /* RULE:XSW_NO_DATE_WHEN_OFF */ ## o->state = due(s, p, v, i) ? GZ_XSW_V_NOT_ENABLED : GZ_XSW_V_MATURING;

@@ -93,8 +93,9 @@ static gz_sg_err_t complete_own(const gz_ch_state_t *st, uint64_t n, uint8_t sig
     return gz_sg_ch_complete(W.member.sg, W.member.h, st, n, NULL, 0, s.psig, sig, txid);
 }
 
-/* A fresh world whose member completed its own commitment 0: balance BAL and, with `pay`, the two payments. */
-static void exited(gz_ch_state_t *st, int pay, uint8_t sig[64])
+/* A fresh world whose member completed its own commitment 0: balance BAL and, with `pay`, the two payments, the
+ * one the member offered of `pay_out` sat. */
+static void exited_paying(gz_ch_state_t *st, int pay, uint64_t pay_out, uint8_t sig[64])
 {
     fresh_world();
     chw_state(&W, st, BAL);
@@ -107,7 +108,7 @@ static void exited(gz_ch_state_t *st, int pay, uint8_t sig[64])
         st->htlcs[0].offered_by_host = 1;
         memset(pre, 0x42, 32);
         gz_ch_sha256(pre, 32, st->htlcs[0].payment_hash);
-        st->htlcs[1].amount = PAY_OUT;
+        st->htlcs[1].amount = pay_out;
         st->htlcs[1].cltv_expiry = 700;
         st->htlcs[1].offered_by_host = 0;
         memset(pre, 0x43, 32);
@@ -116,6 +117,11 @@ static void exited(gz_ch_state_t *st, int pay, uint8_t sig[64])
     CHECK(sign_host(st, 0) == GZ_SG_OK);
     CHECK(complete_own(st, 0, sig) == GZ_SG_OK);
     CHECK(chan(&W.member)->own_done == 0 && memcmp(&chan(&W.member)->own_st, st, sizeof *st) == 0);
+}
+
+static void exited(gz_ch_state_t *st, int pay, uint8_t sig[64])
+{
+    exited_paying(st, pay, PAY_OUT, sig);
 }
 
 /* The outputs of the member's own commitment of `st` that a sweep may spend, as the wallet computes them. */
@@ -662,6 +668,21 @@ static void fee_compiled(void)
         CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_INPUT));
         sweep(&I, 7, 0, 21001, &tx);
         CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_INPUT));
+    }
+    /* THE QUARTER IS ROUNDED DOWN (review rev410c of #410, L2): every value above is a multiple of 4. A payment of
+     * 15,001 sat: 3,750 sat is signed, 3,751 (more than a quarter by three quarters of a sat) is not. */
+    exited_paying(&st, 1, PAY_OUT + 1u, sig);
+    items_of(&st, &I);
+    CHECK(I.n == 3);
+    W.member.sg->cfg.msweep_ceiling = GZ_SG_MSWEEP_CEILING_HARD_MAX;
+    W.member.sg->cfg.msweep_fee_max = GZ_SG_MSWEEP_FEE_HARD_MAX;
+    for (i = 0; i < I.n && I.it[i].core.value != 15001u; i++) { }
+    CHECK(i < I.n);
+    if (i < I.n) {
+        sweep(&I, 1u << i, 0, 3751, &tx);
+        CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_SHARE));   /* Kills swp-fee-share-round-up */
+        sweep(&I, 1u << i, 0, 3750, &tx);
+        CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 3750);
     }
     /* A CHANNEL HAS AT MOST 9 SUCH OUTPUTS: a recorded state with 9 payments (10 outputs to sweep) is no
      * channel's (channel.md 7.5: 4 + 4), and nothing of it is signed; with 8 it is (9 outputs) */

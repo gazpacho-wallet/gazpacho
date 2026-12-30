@@ -122,9 +122,13 @@
  *     deaths still recorded); every output waiting for a sweep shows
  *     REFUSED, an alert, with the reason and the block it is asked again;
  *     then the signer is asked once more. A saved sweep the signer will not
- *     sign again for a broadcast (GZ_XSW_A_SEND) is reported the same way
- *     and shows REFUSED until it is next offered, at the next tip. This run only: after a restart
- *     the signer is asked again at once. The coins stay the member's alone.
+ *     sign again for a broadcast (GZ_XSW_A_SEND) is reported with the same
+ *     call and shows REFUSED, with its own reason and the next block, until
+ *     it is next offered, at the next tip. That refusal is this sweep's
+ *     alone (review rev410c of #410, M1): it neither starts nor moves the
+ *     wait above, so the other outputs are still built and re-feed. This
+ *     run only: after a restart the signer is asked again at once. The
+ *     coins stay the member's alone.
  *   - RELEASE BUILDS (D-sweeps-1): with no signer purpose for sweeps
  *     (params.enabled 0) nothing is built; every output not yet in a sweep
  *     shows NOT_ENABLED, before its date as well as after (no "at block N"
@@ -246,6 +250,7 @@ typedef struct {
     uint8_t refused;       /* GZ_XSW_R_*: the signer refused the last BUILD or BUMP asked for; 0: it did not */
     uint32_t refused_tip;  /* the tip it refused at: asked again GZ_XSW_REFUSED_RETRY blocks later */
     uint32_t refused_send; /* bit k: the signer refused to sign saved sweep k again for its last broadcast */
+    uint8_t refused_send_why[GZ_XSW_MAX_SWEEPS];   /* GZ_XSW_R_*: why, while bit k is set */
     uint8_t cand_built;    /* a candidate built (gz_xsw_built) and not yet saved */
     uint8_t cand_bump;     /* 1: the candidate is a new version of sweep cand_slot */
     uint8_t cand_slot;
@@ -395,7 +400,8 @@ enum {
  * clears it. Also after a GZ_XSW_A_SEND whose sweep the signer would not
  * sign again (the record holds no signed bytes; after a signer restart its
  * mark is lower): the sweep stays saved and is offered at every tip, and
- * until it is next offered its outputs show REFUSED, not "returning".
+ * until it is next offered its outputs show REFUSED with this reason, not
+ * "returning"; nothing else waits for it.
  * GZ_XSW_STATE if `a` is none of the three, a candidate waits to be saved,
  * or the SEND's sweep is not a saved one. */
 gz_xsw_err_t gz_xsw_refused(gz_xsw_t *s, const gz_xsw_action_t *a, uint8_t why);

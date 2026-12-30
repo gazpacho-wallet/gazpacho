@@ -411,6 +411,31 @@ static void test_narrowed(void)
     refused("above a quarter of the value", &tx, GZS_WHY_FEE_SHARE);
     CHECK(build(1u << SUC, SWF_A / 4u, &tx, spent, sh));
     CHECK(sign_req(&tx, MARK, &why) == GZS_OK);
+    /* the quarter is rounded down (review rev410c, L2): the check itself on a payment of 15,001 sat, no multiple
+     * of 4: 3,750 passes, 3,751 does not. Kills swp-fee-share-round-up. */
+    {
+        gz_ch_state_t odd = ST;
+        gz_ch_commit_t oc;
+        gz_ch_htlc_tx_t oh[GZ_CH_MAX_HTLC];
+        gzs_item_t oit[GZ_XSW_MAX_ITEMS], matched[GZ_XSW_MAX_ITEMS];
+        gzs_policy_t pol;
+        uint32_t onh = 0, oni = 0, i;
+        pol.max_feerate = 1000000u;
+        pol.max_fee = 100000u;
+        odd.htlcs[1].amount = SWF_B + 1u;
+        CHECK(gz_ch_build_commitment(test_ctx(), &odd, GZ_CH_SIDE_MEMBER, &oc) == GZ_CH_OK);
+        CHECK(gz_ch_build_htlc_txs(test_ctx(), &odd, &oc, oh, GZ_CH_MAX_HTLC, &onh) == GZ_CH_OK);
+        CHECK(gzs_items(test_ctx(), &odd, &oc, oh, onh, oit, GZ_XSW_MAX_ITEMS, &oni) == GZS_OK && oni == 3);
+        for (i = 0; i < oni && oit[i].core.value != 15001u; i++) { }
+        CHECK(i < oni);
+        if (i < oni) {
+            CHECK(gzs_build(oit, oni, 1u << i, DEST[0], 3751, &tx, spent, sh) == GZS_OK);
+            CHECK(gzs_check(test_ctx(), &odd, &tx, DEST[0], &pol, matched, &why) == GZS_E_REFUSED &&
+                  why == GZS_WHY_FEE_SHARE);
+            CHECK(gzs_build(oit, oni, 1u << i, DEST[0], 3750, &tx, spent, sh) == GZS_OK);
+            CHECK(gzs_check(test_ctx(), &odd, &tx, DEST[0], &pol, matched, &why) == GZS_OK && why == GZS_WHY_NONE);
+        }
+    }
     /* AN INDEX FAR AWAY: the destination the signer derives at index MARK + 20 (and the script matches the
      * request's): past the gap window of the SIGNER'S OWN mark (it pinned payout index MARK - 1 itself; the
      * request reports none). MARK + 19 is the last allowed. Kills sg-msweep-index-own-mark. */
