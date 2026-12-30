@@ -13924,6 +13924,89 @@ static void test_breach_order(void)
     }
 }
 
+/* A member with every channel a node holds, each with `revoked` revoked host commitments (RO_N) of `payments`
+ * payments, started. */
+static void ro_node(h_t *h, uint32_t revoked, uint32_t payments, uint8_t id[GZ_NODE_MAX_CHANNELS][32])
+{
+    uint8_t A[32];
+    ix_node(h, 0, 16);
+    for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++) {
+        memset(A, (int)(0x41 + c), 32);
+        ix_open(h, 1 + c, (uint8_t)(0x31 + 2 * c), 6 + c, A, NULL, id[c]);
+    }
+    for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++)
+        for (uint32_t r = 0; r < revoked; r++) bk_s3(h, 10 + revoked * c + r, id[c], RO_N(c, r), payments);
+    CHECK(ix_start(h) == GZ_OK);
+    RS_N = 0;
+    h->on_action = rs_on_action;
+}
+
+/* A host that holds every channel publishes an old state on ALL of them at once (review h of #427, finding 1):
+ * each channel's confirmed breach is sent at every tip, all of them before any resend and none marked. */
+static void test_breach_all_channels(void)
+{
+    static h_t h;
+    const uint32_t P = GZ_CH_MAX_PENDING, first = BK_RUNGS + GZ_CH_MAX_PENDING, full = GZ_CH_MAX_PENALTY;
+    uint8_t id[GZ_NODE_MAX_CHANNELS][32], C[32], t[32];
+    ro_node(&h, 6, P, id);
+    /* the flood: four unconfirmed on each */
+    for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++)
+        for (uint32_t r = 0; r < CHP_BREACHES; r++) {
+            bk_commit(RO_N(c, r), C, NULL);
+            bk_spent(&h, id[c], 0, C, 0);
+        }
+    /* a fifth confirms on one channel after another, with its second stages: at each tip the confirmed ones of
+     * channels 0 to x, in the channels' order, then the recorded of all. Kills order-tip-one-lead */
+    for (uint32_t x = 0; x < GZ_NODE_MAX_CHANNELS; x++) {
+        size_t s;
+        bk_commit(RO_N(x, 4), C, NULL);
+        bk_spent(&h, id[x], 0, C, 1);
+        for (uint32_t hh = 0; hh < P; hh++) {
+            rs_htx(RO_N(x, 4), hh, t);
+            bk_spent(&h, C, 2 + hh, t, 1);
+        }
+        s = RS_N;
+        CHECK(bk_tip(&h, 1001 + x) == (x + 1) * full + GZ_NODE_MAX_CHANNELS * CHP_BREACHES * first);
+        for (uint32_t c = 0; c <= x; c++) {
+            const uint8_t lead = (uint8_t)RO_N(c, 4);
+            CHECK(ro_all(s + c * full, s + (c + 1) * full, 0, lead, lead) && rs_of(s, lead, P) == full);
+        }
+        CHECK(ro_all(s + (x + 1) * full, RS_N, 1, 0, RO_N(3, 3)));
+    }
+    ix_free(&h);
+}
+
+/* Rule 7 on EVERY channel (review h of #427, finding 1): a penalty reorganised out is sent again whichever channel's
+ * it is, for its own outpoint and for the channel output, and the other channels' stay at rest. */
+static void test_breach_resend_all_channels(void)
+{
+    static h_t h;
+    uint8_t id[GZ_NODE_MAX_CHANNELS][32], R[GZ_NODE_MAX_CHANNELS][32], own[GZ_NODE_MAX_CHANNELS][32];
+    uint32_t tip = 1001;
+    ro_node(&h, 1, 0, id);
+    for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++) {
+        CHECK(memcmp(h.n->chp->ch[c].channel_id, id[c], 32) == 0);   /* channel c is in slot c */
+        bk_commit(RO_N(c, 0), R[c], NULL);
+        bk_pen_txid(R[c], 0, 0, 0, own[c]);
+        bk_spent(&h, id[c], 0, R[c], 1);
+        bk_spent(&h, R[c], 0, own[c], 1);
+    }
+    CHECK(bk_tip(&h, tip++) == 0);   /* all rest */
+    for (uint32_t c = 0; c < GZ_NODE_MAX_CHANNELS; c++)
+        for (int funding = 0; funding < 2; funding++) {
+            size_t m = funding ? rs_unspent(&h, id[c], 0, R[c]) : rs_unspent(&h, R[c], 0, own[c]), s;
+            CHECK(ix_said_chan(&h, m, "chan-penalty-unspent", id[c]));
+            s = RS_N;
+            /* at the next tip and at the one after. Kills resend-unspent-slot0 */
+            CHECK(bk_tip(&h, tip++) == BK_RUNGS && rs_sent(s, R[c], 0) == BK_RUNGS);
+            CHECK(bk_tip(&h, tip++) == BK_RUNGS);
+            if (funding) bk_spent(&h, id[c], 0, R[c], 1);
+            bk_spent(&h, R[c], 0, own[c], 1);
+            CHECK(bk_tip(&h, tip++) == 0);
+        }
+    ix_free(&h);
+}
+
 /* ---- the watch duty of a recorded breach, with the drained-state core's end of the duty (exit.md 6.4) and the
  * one-source report (GZ_CHAIN_SPEND_ONE_SOURCE) both in the tree. The duty, the breach and its date stand until
  * ANOTHER spender of the channel output is CHP_BURY deep by an agreed report (channel.md 10.3b); a one-source
@@ -14100,6 +14183,8 @@ int main(int argc, char **argv)
     test_breach_kept_one_source();
     test_breach_resend();
     test_breach_order();
+    test_breach_all_channels();
+    test_breach_resend_all_channels();
     test_breach_duty_held();
     test_chan_open_terms();
     test_chan_commit0_hook();

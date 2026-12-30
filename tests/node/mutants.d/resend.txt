@@ -7,6 +7,8 @@ resend-unspent-view-off	core/node/chanpart.c	            return lv_unspent(c, &e
 resend-unspent-keep	core/node/chanpart.c	            k->retry[j].conf = 0;\n            back++;	            back++;
 resend-unspent-any-txid	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (q->prev_vout != ce->outpoint.vout) continue;
 resend-unspent-any-vout	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;
+# a member with more than one channel (review h of #427, finding 1; test_breach_resend_all_channels)
+resend-unspent-slot0	core/node/chanpart.c	        chp_chan_t *k = &p->ch[i];\n        uint32_t back = 0;	        chp_chan_t *k = &p->ch[0];\n        uint32_t back = 0;
 resend-unspent-quiet	core/node/chanpart.c	        if (!back) continue;	        continue;
 resend-unspent-always	core/node/chanpart.c	        if (!back) continue;	        if (0) continue;
 # equivalent resend-unspent-role: a slot not used and a host's channel hold no penalty in the resend set (n_retry is 0: only a member's on_spent and resume_breaches add one), so the loop does nothing and nothing is said; the guard is kept as every handler of the part has it
@@ -76,6 +78,8 @@ order-tip-rested	core/node/chanpart.c	                if (order[i][j] != o || k-
 order-tip-last-pass	core/node/chanpart.c	    for (uint8_t o = 0; o <= 2; o++) {	    for (uint8_t o = 0; o < 2; o++) {
 order-tip-carried	core/node/chanpart.c	                b.u.broadcast.again = o != 0;	                ;
 order-tip-all-marked	core/node/chanpart.c	                b.u.broadcast.again = o != 0;	                b.u.broadcast.again = 1;
+# breaches confirmed on several channels at once: only the first channel's is sent (review h of #427, finding 1; test_breach_all_channels)
+order-tip-one-lead	core/node/chanpart.c	            const chp_chan_t *k = &p->ch[i];\n            for (uint32_t j = 0; j < n[i]; j++) {	            const chp_chan_t *k = &p->ch[i];\n            int served = 0;\n            for (int l = 0; l < i; l++) served |= sent[l] > 0;\n            if (o == 0 && served) break;\n            for (uint32_t j = 0; j < n[i]; j++) {
 order-tip-counted	core/node/chanpart.c	                sent[i]++;	                sent[0]++;
 # a penalty at a report answers what a chain source shows: it is never marked, or it would wait behind the tips' resends
 order-report-marked	core/node/chanpart.c	    b.u.broadcast.tx.len = q->len;\n    if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;	    b.u.broadcast.tx.len = q->len;\n    b.u.broadcast.again = 1;\n    if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;
