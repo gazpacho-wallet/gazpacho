@@ -762,7 +762,7 @@ static void solo_gate_path_alone(void)
         seen |= 1u << what;
         if (q->kind == GZ_PAYOUT_DISTRIBUTION) {
             /* a distribution said to be on a node's output: it spends the funding output alone. Kills
-             * solo-path-dist-node (its signature is still good: without the test, a credit). */
+             * solo-path-dist, solo-path-dist-node (its signature is still good: without the test, a credit). */
             q->node = 0;
             CHECK(sgt_path_alone(w, own, sp, &why) == 0 &&
                   sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)(t->n_nodes + i)));
@@ -808,7 +808,7 @@ static void solo_gate_path_alone(void)
     CHECK(seen == (1u << GZ_ZB_ITEM_DISTRIBUTION | 1u << GZ_ZB_ITEM_TREE_PAYOUT | 1u << GZ_ZB_ITEM_CHANNEL_PAYOUT));
     CHECK(sgt_path_alone(w, own, sp, &why) == 1);
     /* the distribution not the first payout: moved to the last place, with its bytes and its signature, so that
-     * every signature is still good. Kills solo-path-dist-place (without the test, a credit). */
+     * every signature is still good. Kills solo-path-dist and solo-path-dist-place (without the test, a credit). */
     {
         static sgt_world_t moved;
         const uint32_t last = ps->n - 1u;

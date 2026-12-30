@@ -294,7 +294,7 @@ static void sgn_gate_at(uint32_t seat)
     r->def.n_items--;
     CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_COUNT, GZ_ZB_ITEM_NONE, -1));
     r->def.n_items = ZD_T.n_nodes;
-    CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_COUNT, GZ_ZB_ITEM_NONE, -1));
+    CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_COUNT, GZ_ZB_ITEM_NONE, -1));         /* Kills zb-why-count. */
     r->def.n_items = (uint16_t)(ZD_T.n_nodes + ZD_PS.n);
     /* the member's own payout script not the one the payouts pay it */
     s->lobby.m.payout_script[10] ^= 1;
@@ -329,11 +329,18 @@ static void sgn_gate_at(uint32_t seat)
         sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 1, 0, &pr);
         sgn_save(r, t.scope, &pr);
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_RECORDS, GZ_ZB_ITEM_NONE, -1));
-        /* no record 54: the records name a leaf-pair tree (rule 0), whose rules give no tree for this funding
-         * amount; the bytes are a solo tree's, and are not asked. Kills zb-why-rebuild. */
+        /* no record 54: the records name a leaf-pair tree (rule 0), which has more transactions than are held here;
+         * the bytes are a solo tree's, and are not asked */
         sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 1, &pr);
         sgn_save(r, t.scope, &pr);
-        CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_REBUILD, GZ_ZB_ITEM_NONE, -1));
+        CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_COUNT, GZ_ZB_ITEM_NONE, -1));
+        /* the same records, and terms that give no tree: the rules rebuild nothing. Kills zb-why-rebuild. */
+        {
+            uint8_t shapes = s->lobby.m.terms.n_shapes;
+            s->lobby.m.terms.n_shapes = 0;
+            CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_REBUILD, GZ_ZB_ITEM_NONE, -1));
+            s->lobby.m.terms.n_shapes = shapes;
+        }
         /* no record 54, and a record 52 that names no rule: no tree at all. Kills zb-why-records-pair. */
         pr.has_spare_rule = 1;
         pr.spare_rule = 2;
@@ -345,6 +352,29 @@ static void sgn_gate_at(uint32_t seat)
         pr.lstock_delay = GZ_TREE_LSTOCK_DEFAULT + 1u;
         sgn_save(r, t.scope, &pr);
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_RECORDS, GZ_ZB_ITEM_NONE, -1));
+        /* no record 44 at all: not a design-2 proposal, whatever record 54 says. Kills zb-solo-record-44. */
+        sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 0, &pr);
+        pr.has_distribution = 0;
+        pr.distribution = NULL;
+        pr.distribution_len = 0;
+        sgn_save(r, t.scope, &pr);
+        CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_RECORDS, GZ_ZB_ITEM_NONE, -1));
+        /* a funding output that is not locked to the participants' aggregate key: every signature of the path would
+         * be worthless on it. Kills zb-solo-funding-script (without it a credit). */
+        sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 0, &pr);
+        pr.funding_script[7] ^= 1;
+        sgn_save(r, t.scope, &pr);
+        CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_REBUILD, GZ_ZB_ITEM_NONE, -1));
+        /* another participant's key that is no point: the rules build no tree. Kills zb-why-build. */
+        {
+            gz_tree_participant_t bad[4];
+            memcpy(bad, parts, sizeof bad);
+            sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 0, &pr);
+            memset(bad[seat % 3 + 1].factory_key + 1, 0xff, 32);
+            pr.participants = bad;
+            sgn_save(r, t.scope, &pr);
+            CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_REBUILD, GZ_ZB_ITEM_NONE, -1));
+        }
         /* record 24's end height is not the round's: the held payouts are locked to another E than the saved
          * proposal says. Kills zb-solo-end-height (without it a credit). */
         sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 0, &pr);
@@ -371,7 +401,7 @@ static void sgn_gate_at(uint32_t seat)
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_RECORDS, GZ_ZB_ITEM_NONE, -1));      /* Kills zb-why-unreadable. */
         r->proposal_len = keep_len;
         CHECK(SGN_CREDIT(c, t.scope, &fo));
-        /* the lobby's terms give no tree for this member count: the rules rebuild nothing */
+        /* the lobby's terms give no tree for this member count: the rules rebuild nothing. Kills zb-why-params. */
         {
             uint8_t shapes = s->lobby.m.terms.n_shapes;
             s->lobby.m.terms.n_shapes = 0;
@@ -383,7 +413,8 @@ static void sgn_gate_at(uint32_t seat)
 
     /* ---- OUTCOME: a whole factory at another fee rate than the frozen terms': proposal, funding, tree, payouts
      * and every signature agree with each other, at 20 times the rate, and it is Live. The member's channel payout
-     * would pay it less than the terms say (rev453a M1): no credit, and the reason says the terms. */
+     * would pay it less than the terms say (rev453a M1): no credit, and the reason says the terms.
+     * Kills zb-solo-terms-none. */
     {
         static gz_terms_outer_t dear;
         gz_tree_params_t at_terms, at_dear;

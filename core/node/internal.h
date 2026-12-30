@@ -1794,15 +1794,19 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
  * design-2 round r read for the zero-balance gate: its proposal read again, the rules' inputs from its lobby's
  * terms, the held set c->sg_d2->held over every item (the tree's, then the payouts', G1) with the member's
  * own payout script, and the tree's size by the rules into *n_nodes. 1, or 0 when any of it cannot be had
- * (no lobby, no terms, no script, a proposal not design 2): the gate then answers UNKNOWN.
+ * (no lobby, no terms, no script, a proposal not design 2): the gate then answers UNKNOWN, with the reason in *why
+ * (GZ_ZBW_*: NOT_HELD no lobby, terms or script; RECORDS a saved proposal that cannot be read, or whose records name
+ * no tree or not this round's; REBUILD the rules give no tree for it; COUNT no payout held; TERMS and OWN_KEY, the
+ * solo tree's). On 1 *why is NOT_HELD still: the gate's own checks say the rest.
  * P4 (safety-rule.md 3a): which tree comes from the saved proposal's records alone (gz_tree_saved_form): a
  * leaf-pair tree answers GZ_SG_HELD_PAIR as before; a proposal with record 54 answers GZ_SG_HELD_SOLO only when
- * its records are the solo tree's (gz_tree_solo_records) and the lobby's terms give its parameters
- * (gz_tree_params_solo), and the held set's inputs then name the solo tree. No round of a solo tree can be
- * held yet (the member's check refuses record 54, RULE:SOLO_NOT_YET), so this is reached by tests only. */
+ * its records are the solo tree's (gz_tree_solo_records), the lobby's frozen terms give its parameters
+ * (gz_tree_params_solo) and the proposal's rate, fixed levels and funding amount are those, its end height and
+ * participants are the round's and the key at the member's seat is its own; the held set's inputs then name the
+ * solo tree. No round of a solo tree can be held yet (the member's check refuses record 54, RULE:SOLO_NOT_YET), so this is reached by tests only. */
 #define GZ_SG_HELD_PAIR 1
 #define GZ_SG_HELD_SOLO 2
-int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes);
+int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes, gz_zb_why_t *why);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);

@@ -31,5 +31,17 @@ solo-path-chain	core/tree/gate.c	        if (n->parent != last) return 0;\n
 solo-path-last	core/tree/gate.c	if (on_path < 1 || last < 0 || !tr_eq(t->node[last].txid, ctxid, 32))	if (on_path < 1 || last < 0)
 solo-path-counts	core/tree/gate.c	    if (dist != 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, -1);\n    if (tree_payouts != on_path - 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_PAYOUT, -1);\n    if (chan_payouts != 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, -1);\n	
 solo-path-channel-outpoint	core/tree/gate.c	if (q->count != 1 || !tr_eq(q->spent_txid, ctxid, 32) || q->spent_vout != cvout || q->spent_amount != camount)	if (0)
-# equivalent solo-held-tree-check: defence in depth: the tree checked is the rules' own rebuild from the same inputs (gz_tree_build just before), which gz_tree_solo_tree_check accepts by construction (test_tree_solo: the builder's trees pass it); the held bytes are then compared with that rebuild byte for byte, so no held tree reaches the check that the comparison would not refuse
+solo-path-payout-nowhere	core/tree/gate.c	            if (k == t->n_nodes) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_PAYOUT, (int32_t)item);\n	
+solo-path-payout-node	core/tree/gate.c	n->parent == q->node && n->parent_vout == q->vout	n->parent_vout == q->vout
+solo-path-payout-place	core/tree/gate.c	n->parent == q->node && n->parent_vout == q->vout	n->parent == q->node
+solo-path-payout-txid	core/tree/gate.c	&& tr_eq(n->spent_txid, q->spent_txid, 32) && n->spent_vout == q->spent_vout)	&& n->spent_vout == q->spent_vout)
+solo-path-payout-vout	core/tree/gate.c	&& tr_eq(n->spent_txid, q->spent_txid, 32) && n->spent_vout == q->spent_vout)	&& tr_eq(n->spent_txid, q->spent_txid, 32))
+solo-path-dist	core/tree/gate.c	            if (i != 0 || q->node != -1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)item);\n	
+solo-path-dist-place	core/tree/gate.c	if (i != 0 || q->node != -1) return zbw(	if (q->node != -1) return zbw(
+solo-path-dist-node	core/tree/gate.c	if (i != 0 || q->node != -1) return zbw(	if (i != 0) return zbw(
+solo-path-form	core/tree/gate.c	    if (t->leaf_form != GZ_TREE_LEAF_FORM_SOLO || own >= t->n_members || t->n_nodes < 1\n	    if (own >= t->n_members || t->n_nodes < 1\n
+solo-path-held-count	core/tree/gate.c	        || h->n_held != (size_t)t->n_nodes + ps->n || !gz_tree_solo_channel(	        || !gz_tree_solo_channel(
+solo-path-work-cap	core/tree/gate.c	if (!tx || ul < 10 || ul + 68 > g->work_cap) return 0;	if (!tx || ul < 10) return 0;
+# equivalent solo-path-form: gz_tree_solo_channel, in the same condition, refuses every tree whose leaf form is not SOLO with the same answer and reason (core/tree/solo.c); solo_gate_path_alone hands the path check a leaf-pair form
+# equivalent solo-held-tree-check: defence in depth: the tree checked is the rules' own rebuild from the same inputs (gz_tree_build just before), which gz_tree_solo_tree_check accepts (test_tree_solo: the builder's trees pass it) but for a fee rate of 0, which gz_tree_payouts, two lines on, refuses with the same reason (solo_gate_held_set asks it); the held bytes are then compared with that rebuild byte for byte, so no held tree reaches the check that the comparison would not refuse
 # equivalent solo-held-payout-rule: defence in depth: the payouts checked are the rules' own (gz_tree_payouts on the rebuild, the scripts already through gz_tree_d2_scripts), which gz_tree_solo_payout_check accepts by construction; every held payout is compared with them byte for byte first
