@@ -2,11 +2,9 @@
 # order and S5 (chan_engine.c) are killed by test_channel_engine (open_order, open_both); chanpart.c's opening terms,
 # the order rule of channel_open's funding outpoint and the commit0 hook by test_node_lobby (test_chan_open_terms,
 # test_chan_index_journal, test_chan_commit0_hook). Each was applied by hand on the build server and the test failed
-# (PR body). The four marked untested are killed by program_chan_index, which this tool does not run.
-# untested b95-s5-record-type: killed by program_chan_index (the member's S5 batch typed signed_other: no commit0 record, case 9)
+# (PR body). The one marked untested is killed by program_chan_index, which this tool does not run;
+# b95-s5-record-type and b95-used-state by test_node_lobby since B9c (ct_journal), b95-open-reservation-round too.
 # untested b95-open-owner: killed by program_chan_index (a channel at lobby A's c = 1 opens on both sides, case 8)
-# untested b95-open-reservation-round: killed by program_chan_index (the opening naming another round is taken, case 9)
-# untested b95-used-state: killed by program_chan_index (no state-2 record beside the channel_open, cases 9 and 7)
 b95-open-second-o1	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_MEMBER || (e->p.open_flags & 2)) return fail(e, out);	if (me(e) != GZ_CH_SIDE_MEMBER) return fail(e, out);
 b95-open-at-host	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_MEMBER || (e->p.open_flags & 2))	if ((e->p.open_flags & 2))
 b95-accept-second	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 1) || (e->p.open_flags & 2))	if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 1))
@@ -59,8 +57,8 @@ rv-crange	core/node/chanpart.c	if (x.c == 0 || x.c >= CHP_IDX_LIMIT) return GZ_E
 # first (RULE-NODE:IDX_RECORD_OWNER, why=open), so the scope term of OPEN_AT_RESERVATION cannot fire; kept for B9-2
 # equivalent b95-created-other-n: (rev280a J) recv_created's other_n check; open_flags bit 2 and own_n == NONE
 # already hold only before O3 at the member, when other_n is NONE
-b95-o3-psig-unchecked	core/channel/chan_engine.c	    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n
-b95-o4-psig-unchecked	core/channel/chan_engine.c	    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n
+b95-o3-psig-unchecked	core/channel/chan_engine.c	    if (complete_own(e, 0, m, sig, txid) != 1) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n
+b95-o4-psig-unchecked	core/channel/chan_engine.c	    if (complete_own(e, 0, m, sig, txid) != 1) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n
 b95-commit0-skips-member-1	core/node/chanpart.c	for (unsigned j = 1; j < r->def.n_participants; j++)	for (unsigned j = 2; j < r->def.n_participants; j++)
 b95-open-needs-index-epoch	core/node/chanpart.c	x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)	x->c != k->c || x->state < 2u)
 b95-open-reservation-used	core/node/chanpart.c	(!x || x->state != 1u || x->refused ||	(!x || x->refused ||

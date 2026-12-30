@@ -1,0 +1,277 @@
+# Mutants of the program's list of factories (program/factories.c; spec/local-api.md 11.2, 16.1; HH-23), run by
+# tools/mutate-lock-program.py: each is built into the whole program and killed by the test named. This list sits
+# with the lock's because that tool is the runner that builds the program and runs a chosen ctest per file (as
+# journal-step1.txt does). It replaces the hand-run faults of #426's first round (D-fact256-6): every new branch
+# of the fix round (the end of a watch, the index by scope, the bound's urgency rule, the causes of `incomplete`,
+# no memory) turned off or shifted by one.
+# tests: ^program_factories$
+#
+# --- the index by scope and the places
+# fact256-find-any-scope: a record lands on another scope's place
+fact256-find-any-scope	program/factories.c	        if (memcmp(l->f[i - 1].scope, scope, 32) == 0) return &l->f[i - 1];\n    }	        if (1) return &l->f[i - 1];\n    }
+# fact256-find-never: every record makes a new place: a factory twice
+fact256-find-never	program/factories.c	        if (memcmp(l->f[i - 1].scope, scope, 32) == 0) return &l->f[i - 1];\n    }	        if (0) return &l->f[i - 1];\n    }
+# fact256-index-one-bucket: every scope in one bucket: the start walks the past again (HH-23d)
+fact256-index-one-bucket	program/factories.c	    uint32_t *b = &l->bucket[scope_hash(l, f->scope) & (l->n_bucket - 1)];\n    f->hnext = *b;	    uint32_t *b = &l->bucket[0];\n    f->hnext = *b;
+# fact256-index-unsalted-constant: the hash a constant: one bucket
+fact256-index-unsalted-constant	program/factories.c	    return mix(h);\n}	    (void)h;\n    return 7;\n}
+# fact256-salt-not-drawn: the salt never drawn: every run's index the same, a host can aim its scopes at one bucket
+fact256-salt-not-drawn	program/factories.c	    gzp_os_random((uint8_t *)l->salt, sizeof l->salt);\n    l->salt[0] |= 1;	    l->salt[0] |= 1;
+# fact256-salt-drawn-short: half the salt drawn
+fact256-salt-drawn-short	program/factories.c	    gzp_os_random((uint8_t *)l->salt, sizeof l->salt);	    gzp_os_random((uint8_t *)l->salt, sizeof l->salt[0]);
+# fact256-salt-drawn-again: a new salt each time the index grows
+fact256-salt-drawn-again	program/factories.c	    if (l->salt[0] || l->salt[1]) return;\n    gzp_os_random	    gzp_os_random
+# fact256-index-del-skipped: an evicted lobby stays in its old chain: chains run into each other or into themselves
+#   (the fourth review of #426: it hung the list and was excused as equivalent; test_index kills it)
+fact256-index-del-skipped	program/factories.c	        lru_del(l, f);\n        index_del(l, f);\n        fac_free(f);	        lru_del(l, f);\n        if (0) index_del(l, f);\n        fac_free(f);
+# fact256-index-not-rebuilt: the index not filled again after it grows: held factories are no longer found
+fact256-index-not-rebuilt	program/factories.c	    for (size_t i = 0; i < l->n; i++)\n        if (l->f[i].used) index_add(l, &l->f[i]);\n    return 1;	    return 1;
+# fact256-grow-order-unchecked: no memory for the order goes unseen
+fact256-grow-order-unchecked	program/factories.c	    if (!(o = realloc(l->order, cap * sizeof *o))) return 0;\n    l->order = o;	    if ((o = realloc(l->order, cap * sizeof *o))) l->order = o;
+# fact256-grow-watched-unchecked: no memory for the watched lines goes unseen
+fact256-grow-watched-unchecked	program/factories.c	    if (!(o = realloc(l->wl, cap * sizeof *o))) return 0;\n    l->wl = o;	    if ((o = realloc(l->wl, cap * sizeof *o))) l->wl = o;
+# fact256-find-lobby-as-factory: a lobby that is held answers as a factory
+fact256-find-lobby-as-factory	program/factories.c	    return f && f->seq ? f : NULL;	    return f;
+# fact256-count-places: the count of factories counts lobbies too
+fact256-count-places	program/factories.c	size_t gzp_facs_count(const gzp_facs_t *l) { return l->n_order; }	size_t gzp_facs_count(const gzp_facs_t *l) { return l->n; }
+# fact256-listed-twice: a factory takes a second line in the list
+fact256-listed-twice	program/factories.c	    if (f->seq) return;\n    f->seq = ++l->seq;	    f->seq = ++l->seq;
+#
+# --- the lobbies that are no factory yet
+# fact256-lobbies-unbounded: no bound on the lobbies
+fact256-lobbies-unbounded	program/factories.c	    if (l->lobbies >= GZP_FAC_LOBBIES_MAX && l->lru_first) {	    if (0) {
+# fact256-lobbies-bound-plus-one: one lobby more than the bound
+fact256-lobbies-bound-plus-one	program/factories.c	    if (l->lobbies >= GZP_FAC_LOBBIES_MAX && l->lru_first) {	    if (l->lobbies > GZP_FAC_LOBBIES_MAX && l->lru_first) {
+# fact256-evict-newest: the newest lobby gives its place, not the oldest
+fact256-evict-newest	program/factories.c	        f = &l->f[l->lru_first - 1];\n        lru_del(l, f);	        f = &l->f[l->lru_last - 1];\n        lru_del(l, f);
+# fact256-touch-not-moved: a lobby touched again is still the first to go
+fact256-touch-not-moved	program/factories.c	    if (!f->seq && l->lru_last != (uint32_t)(f - l->f) + 1) {	    if (0) {
+# fact256-listed-stays-lobby: a factory stays among the lobbies: it can be let go
+fact256-listed-stays-lobby	program/factories.c	    l->order[l->n_order++] = (uint32_t)(f - l->f);   /* grow() gave the room with the place */\n    lru_del(l, f);	    l->order[l->n_order++] = (uint32_t)(f - l->f);
+# fact256-lru-count-kept: a lobby let go is still counted
+fact256-lru-count-kept	program/factories.c	    f->lprev = f->lnext = 0;\n    l->lobbies--;	    f->lprev = f->lnext = 0;
+# fact256-lru-count-not-raised: a new lobby is not counted
+fact256-lru-count-not-raised	program/factories.c	    l->lru_last = me;\n    l->lobbies++;	    l->lru_last = me;
+#
+# --- when a watch ends: exit_ended with a value that ends it (fix round 2 of #426: exit_ended alone is no end)
+# fact256-ended-still-watched: an ended factory is watched for good (the reviews' Medium)
+fact256-ended-still-watched	program/factories.c	    if (over(f)) return 0;         /* ended by its record, or by the channels' own duty (gz_xd_duty) */\n	
+# fact256-ended-tree-path-not: tree_path_done does not end the watch
+fact256-ended-tree-path-not	program/factories.c	    case GZ_XE_END_TREE_PATH_DONE:\n    case GZ_XE_END_HOST_TIMEOUT:	    case GZ_XE_END_HOST_TIMEOUT:
+# fact256-ended-timeout-not: host_timeout does not end the watch
+fact256-ended-timeout-not	program/factories.c	    case GZ_XE_END_HOST_TIMEOUT:\n    case GZ_XE_END_HOST_RECOVERED:	    case GZ_XE_END_HOST_RECOVERED:
+# fact256-ended-recovered-not: host_recovered does not end the watch
+fact256-ended-recovered-not	program/factories.c	    case GZ_XE_END_HOST_RECOVERED:\n    case GZ_XE_END_FUNDING_SPENT:	    case GZ_XE_END_FUNDING_SPENT:
+# fact256-ended-funding-spent-not: funding_spent does not end the watch
+fact256-ended-funding-spent-not	program/factories.c	    case GZ_XE_END_FUNDING_SPENT:\n    case GZ_XE_END_ALL_SIGNED_CLOSE:	    case GZ_XE_END_ALL_SIGNED_CLOSE:
+# fact256-ended-close-not: all_signed_close does not end the watch
+fact256-ended-close-not	program/factories.c	    case GZ_XE_END_ALL_SIGNED_CLOSE:\n    case GZ_XE_END_PAID_AT_END_DATE:	    case GZ_XE_END_PAID_AT_END_DATE:
+# fact256-ended-paid-not: paid_at_end_date does not end the watch
+fact256-ended-paid-not	program/factories.c	    case GZ_XE_END_PAID_AT_END_DATE:\n    case GZ_XE_END_DISTRIBUTION:	    case GZ_XE_END_DISTRIBUTION:
+# fact256-ended-distribution-not: distribution does not end the watch
+fact256-ended-distribution-not	program/factories.c	    case GZ_XE_END_DISTRIBUTION:\n    case GZ_XE_END_VOID_FUNDING:	    case GZ_XE_END_VOID_FUNDING:
+# fact256-ended-void-not: no value ends the watch
+fact256-ended-void-not	program/factories.c	    case GZ_XE_END_VOID_FUNDING:\n        return ENDS_BY_RECORD;	    case GZ_XE_END_VOID_FUNDING:\n        return 0;
+# fact256-ended-unexplained-ends: a spend that is not explained ends the watch
+fact256-ended-unexplained-ends	program/factories.c	    case GZ_XE_END_TREE_PATH_DONE:\n	    case GZ_XE_END_TREE_PATH_DONE:\n    case GZ_XE_END_UNEXPLAINED:\n
+# fact256-ended-moved-ends: `moved` (no engine writes it) ends the watch by the record alone, with no word of the channels' duty
+fact256-ended-moved-ends	program/factories.c	    case GZ_XE_END_MOVED:\n	    case GZ_XE_END_MOVED:\n        return ENDS_BY_RECORD;\n
+# fact256-ended-moved-never: `moved` (no engine writes it) is dropped: the watch never ends, the channels' duty ended or not
+fact256-ended-moved-never	program/factories.c	    case GZ_XE_END_MOVED:\n	    case GZ_XE_END_MOVED:\n        return 0;\n
+# fact256-ended-left-alone-ends: `left_alone` (no engine writes it) ends the watch by the record alone, with no word of the channels' duty
+fact256-ended-left-alone-ends	program/factories.c	    case GZ_XE_END_LEFT_ALONE:\n	    case GZ_XE_END_LEFT_ALONE:\n        return ENDS_BY_RECORD;\n
+# fact256-ended-left-alone-never: `left_alone` (no engine writes it) is dropped: the watch never ends, the channels' duty ended or not
+fact256-ended-left-alone-never	program/factories.c	    case GZ_XE_END_LEFT_ALONE:\n	    case GZ_XE_END_LEFT_ALONE:\n        return 0;\n
+# fact256-ended-forced-ends: `forced_by_host`, written for a revoked commitment too (the re-checks' High), ends the watch by the record alone, with no word of the channels' duty
+fact256-ended-forced-ends	program/factories.c	    case GZ_XE_END_FORCED_BY_HOST:\n	    case GZ_XE_END_FORCED_BY_HOST:\n        return ENDS_BY_RECORD;\n
+# fact256-ended-forced-never: `forced_by_host`, written for a revoked commitment too (the re-checks' High), is dropped: the watch never ends, the channels' duty ended or not
+fact256-ended-forced-never	program/factories.c	    case GZ_XE_END_FORCED_BY_HOST:\n	    case GZ_XE_END_FORCED_BY_HOST:\n        return 0;\n
+# fact256-ended-after-end-ends: `host_commitment_after_end`, the same, ends the watch by the record alone, with no word of the channels' duty
+fact256-ended-after-end-ends	program/factories.c	    case GZ_XE_END_HOST_AFTER_END:\n	    case GZ_XE_END_HOST_AFTER_END:\n        return ENDS_BY_RECORD;\n
+# fact256-ended-after-end-never: `host_commitment_after_end`, the same, is dropped: the watch never ends, the channels' duty ended or not
+fact256-ended-after-end-never	program/factories.c	    case GZ_XE_END_HOST_AFTER_END:\n	    case GZ_XE_END_HOST_AFTER_END:\n        return 0;\n
+# fact256-ended-penalty-ends: `penalty_taken` ends the watch by the record alone, with no word of the channels' duty
+fact256-ended-penalty-ends	program/factories.c	    case GZ_XE_END_PENALTY_TAKEN:\n	    case GZ_XE_END_PENALTY_TAKEN:\n        return ENDS_BY_RECORD;\n
+# fact256-ended-penalty-never: `penalty_taken` is dropped: the watch never ends, the channels' duty ended or not
+fact256-ended-penalty-never	program/factories.c	    case GZ_XE_END_PENALTY_TAKEN:\n	    case GZ_XE_END_PENALTY_TAKEN:\n        return 0;\n
+# fact256-ended-mixed-ends: `mixed`, the same as forced, ends the watch by the record alone, with no word of the channels' duty
+fact256-ended-mixed-ends	program/factories.c	    case GZ_XE_END_MIXED:\n	    case GZ_XE_END_MIXED:\n        return ENDS_BY_RECORD;\n
+# fact256-ended-mixed-never: `mixed`, the same as forced, is dropped: the watch never ends, the channels' duty ended or not
+fact256-ended-mixed-never	program/factories.c	    case GZ_XE_END_MIXED:\n	    case GZ_XE_END_MIXED:\n        return 0;\n
+# fact256-ended-unknown-ends: a value this build does not know, and 0, end the watch
+fact256-ended-unknown-ends	program/factories.c	    default:\n        return 0;\n    }\n}\n\n/* The factory's watch has ended	    default:\n        return ENDS_BY_RECORD;\n    }\n}\n\n/* The factory's watch has ended
+# fact256-ended-state-not-said: an ended factory is still called live
+fact256-ended-state-not-said	program/factories.c	    if (over(f) && f->fs_state != GZ_FUND_ST_DEAD) return "ended";\n	
+# fact256-ended-dead-called-ended: a dead creation with an end is called ended
+fact256-ended-dead-called-ended	program/factories.c	    if (over(f) && f->fs_state != GZ_FUND_ST_DEAD) return "ended";	    if (over(f)) return "ended";
+# fact256-ended-still-watched-said: an ended, abandoned factory is called still watched
+fact256-ended-still-watched-said	program/factories.c	    return !over(f) && f->role == 0	    return f->role == 0
+# fact256-ended-record-ignored: exit_ended is not read at all
+fact256-ended-record-ignored	program/factories.c	    if (t == GZ_XE_REC_ENDED) return note_ended(l, b);	    if (0 && t == GZ_XE_REC_ENDED) return note_ended(l, b);
+# fact256-ended-how-any-width: an ended_how of the wrong width is taken
+fact256-ended-how-any-width	program/factories.c	!fld(b, 0, 32, &s) || !fld(b, 2, 1, &h) || !ends_watch(h.data[0])) {	!fld(b, 0, 32, &s) || !fld(b, 2, 0, &h) || !ends_watch(h.data[0])) {
+# fact256-ended-lobby-ended: an exit_ended marks a lobby that is no factory
+fact256-ended-lobby-ended	program/factories.c	    if (!(f = find(l, s.data)) || !f->seq) return -1;   /* no factory of this list */	    if (!(f = find(l, s.data))) return -1;
+# fact256-ended-not-recounted: the count does not go down when a watch ends
+fact256-ended-not-recounted	program/factories.c	    f->ended = h.data[0];\n    recount(l, f);	    f->ended = h.data[0];
+# fact256-ended-unread-uncounted: an exit_ended that does not read is not counted
+fact256-ended-unread-uncounted	program/factories.c	        l->dropped++;              /* it ends nothing: the factory stays watched */\n	
+# fact256-ended-new-attempt-stays: a new attempt of an ended scope is not watched
+fact256-ended-new-attempt-stays	program/factories.c	    if (f->ended && (!f->have_txid || memcmp(f->txid, txid, 32) != 0)) f->ended = 0;\n	
+# fact256-ended-same-funding-reopens: a record of the SAME funding makes an ended factory watched again
+fact256-ended-same-funding-reopens	program/factories.c	    if (f->ended && (!f->have_txid || memcmp(f->txid, txid, 32) != 0)) f->ended = 0;	    if (f->ended) f->ended = 0;
+# fact256-ended-how-not-said: the row does not say how it ended
+fact256-ended-how-not-said	program/factories.c	    if (!strcmp(st, "ended")) gz_jw_kstr(w, "ended_how",	    if (0) gz_jw_kstr(w, "ended_how",
+#
+# --- the watch decision and the count
+fact256-watched-dead	program/factories.c	    case GZ_FUND_ST_DEAD:\n    case GZ_FUND_ST_FAILED:	    case GZ_FUND_ST_FAILED:
+fact256-watched-not-live	program/factories.c	    case GZ_FUND_ST_NOT_LIVE:\n        return 0;	    case GZ_FUND_ST_NOT_LIVE:\n        return 1;
+fact256-watched-abandoned-any	program/factories.c	        return f->role == 0;       /* a member's	        return 1;       /* a member's
+fact256-watched-abandoned-none	program/factories.c	        return f->role == 0;       /* a member's	        return 0;       /* a member's
+fact256-watched-default-none	program/factories.c	        return 1;                  /* awaiting its funding, or live */	        return 0;                  /* awaiting its funding, or live */
+# fact256-count-not-raised: a factory that becomes watched takes no line
+fact256-count-not-raised	program/factories.c	    if (is && !f->wpos) {	    if (0) {
+# fact256-count-not-lowered: a factory no longer watched keeps its line
+fact256-count-not-lowered	program/factories.c	    } else if (!is && f->wpos) {	    } else if (0) {
+# fact256-count-unlisted: a lobby counts as watched
+fact256-count-unlisted	program/factories.c	    int is = f->seq && gzp_fac_watched(f);	    int is = gzp_fac_watched(f);
+# fact256-count-line-not-moved: the line moved into a freed place keeps its old number
+fact256-count-line-not-moved	program/factories.c	        l->f[last].wpos = f->wpos;\n	
+fact256-status-count-zero	program/factories.c	    f->factories_watched = n > INT32_MAX ? INT32_MAX : (int)n;	    f->factories_watched = 0;
+fact256-status-incomplete-unsaid	program/factories.c	    f->factories_incomplete = gzp_facs_incomplete(l) != GZP_FAC_COMPLETE;	    f->factories_incomplete = 0;
+fact256-status-incomplete-not-watch	program/factories.c	    if (n || f->factories_incomplete || l->duty_unlisted || l->duty_unknown) f->has_something_to_watch = 1;	    if (n || l->duty_unlisted || l->duty_unknown) f->has_something_to_watch = 1;
+fact256-status-count-not-watch	program/factories.c	    if (n || f->factories_incomplete || l->duty_unlisted || l->duty_unknown) f->has_something_to_watch = 1;	    if (f->factories_incomplete || l->duty_unlisted || l->duty_unknown) f->has_something_to_watch = 1;
+fact256-status-lowers	program/factories.c	    if (n || f->factories_incomplete || l->duty_unlisted || l->duty_unknown) f->has_something_to_watch = 1;	    f->has_something_to_watch = n || f->factories_incomplete || l->duty_unlisted || l->duty_unknown;
+# fact256-makes-plan: a host's plan alone asks to be a factory
+fact256-makes-plan	program/factories.c	    int makes = !is_terms && t != GZ_FUND_REC_PLAN;	    int makes = !is_terms;
+#
+# --- incomplete, and why (both reviews, Low and Medium)
+fact256-why-memory-unsaid	program/factories.c	    if (l->missed) return GZP_FAC_NO_MEMORY;\n	
+fact256-why-unread-unsaid	program/factories.c	    if (l->unread) return GZP_FAC_UNREAD_RECORD;\n	
+fact256-why-bound-unsaid	program/factories.c	    if (gzp_facs_left_out(l)) return GZP_FAC_WATCHED_BOUND;\n	
+# fact256-why-order: the bound named before no memory
+fact256-why-order	program/factories.c	    if (l->missed) return GZP_FAC_NO_MEMORY;\n    if (l->unread) return GZP_FAC_UNREAD_RECORD;\n    if (gzp_facs_left_out(l)) return GZP_FAC_WATCHED_BOUND;	    if (gzp_facs_left_out(l)) return GZP_FAC_WATCHED_BOUND;\n    if (l->missed) return GZP_FAC_NO_MEMORY;\n    if (l->unread) return GZP_FAC_UNREAD_RECORD;
+fact256-why-name-memory	program/factories.c	    return why == GZP_FAC_NO_MEMORY ? "no_memory" :	    return why == GZP_FAC_NO_MEMORY ? "watched_bound" :
+fact256-why-name-unread	program/factories.c	why == GZP_FAC_UNREAD_RECORD ? "unread_record" : "watched_bound";	why == GZP_FAC_UNREAD_RECORD ? "watched_bound" : "unread_record";
+# fact256-missed-as-dropped: a factory's record with no memory counted as a lobby's (both reviews' survivor)
+fact256-missed-as-dropped	program/factories.c	        if (makes) l->missed++;\n        else l->dropped++;\n        return -1;\n    }\n    if (!f->seq	        l->dropped++;\n        return -1;\n    }\n    if (!f->seq
+# fact256-terms-missed: a lobby's terms with no memory make the list incomplete
+fact256-terms-missed	program/factories.c	        if (makes) l->missed++;\n        else l->dropped++;\n        return -1;\n    }\n    if (!f->seq	        l->missed++;\n        return -1;\n    }\n    if (!f->seq
+# fact256-unread-scope-as-dropped: a factory's record without its scope only counted
+fact256-unread-scope-as-dropped	program/factories.c	        if (makes) l->unread++;\n        else l->dropped++;	        l->dropped++;
+# fact256-unread-terms-said: a lobby's terms that do not read make the list incomplete
+fact256-unread-terms-said	program/factories.c	        if (makes) l->unread++;\n        else l->dropped++;	        l->unread++;
+# fact256-unread-status-as-dropped: a funding_status without its txid only counted
+fact256-unread-status-as-dropped	program/factories.c	            l->unread++;           /* a factory's status that does not read: said, never dropped in silence */	            l->dropped++;
+# fact256-unread-basis-as-dropped: a close basis with a bad role only counted
+fact256-unread-basis-as-dropped	program/factories.c	        if (!fld(b, 2, 1, &v) || v.data[0] > 1) {\n            l->unread++;	        if (!fld(b, 2, 1, &v) || v.data[0] > 1) {\n            l->dropped++;
+fact256-page-incomplete-unsaid	program/factories.c	    if (why) {\n        gz_jw_kbool(w, "incomplete", 1);	    if (0) {\n        gz_jw_kbool(w, "incomplete", 1);
+fact256-page-incomplete-always	program/factories.c	    if (why) {\n        gz_jw_kbool(w, "incomplete", 1);	    if (1) {\n        gz_jw_kbool(w, "incomplete", 1);
+fact256-page-left-out-unsaid	program/factories.c	    if (gzp_facs_left_out(l)) {\n        gz_jw_kint(w, "left_out"	    if (0) {\n        gz_jw_kint(w, "left_out"
+fact256-page-left-out-always	program/factories.c	    if (gzp_facs_left_out(l)) {\n        gz_jw_kint(w, "left_out"	    if (1) {\n        gz_jw_kint(w, "left_out"
+#
+# --- the bound on the watched listing and the urgency rule (both reviews, Medium)
+fact256-bound-plus-one	program/factories.c	    return l->watched > GZP_FAC_WATCHED_MAX ? l->watched - GZP_FAC_WATCHED_MAX : 0;	    return l->watched > GZP_FAC_WATCHED_MAX + 1 ? l->watched - GZP_FAC_WATCHED_MAX : 0;
+fact256-bound-count-off	program/factories.c	    return l->watched > GZP_FAC_WATCHED_MAX ? l->watched - GZP_FAC_WATCHED_MAX : 0;	    return l->watched > GZP_FAC_WATCHED_MAX ? l->watched - GZP_FAC_WATCHED_MAX + 1 : 0;
+# fact256-bound-none-left-out: every watched one is listed above the bound
+fact256-bound-none-left-out	program/factories.c	    if (!c || !c->on) return 1;	    return 1;
+# fact256-cut-one-early: one line fewer than the bound
+fact256-cut-one-early	program/factories.c	    c->due = k[GZP_FAC_WATCHED_MAX - 1].due;      /* the last one listed */\n    c->seq = k[GZP_FAC_WATCHED_MAX - 1].seq;	    c->due = k[GZP_FAC_WATCHED_MAX - 2].due;\n    c->seq = k[GZP_FAC_WATCHED_MAX - 2].seq;
+# fact256-cut-one-late: one line more than the bound
+fact256-cut-one-late	program/factories.c	    c->due = k[GZP_FAC_WATCHED_MAX - 1].due;      /* the last one listed */\n    c->seq = k[GZP_FAC_WATCHED_MAX - 1].seq;	    c->due = k[GZP_FAC_WATCHED_MAX].due;\n    c->seq = k[GZP_FAC_WATCHED_MAX].seq;
+# fact256-urgent-latest-first: the NEAREST dates are left out
+fact256-urgent-latest-first	program/factories.c	    if (a->due != b->due) return a->due < b->due ? -1 : 1;	    if (a->due != b->due) return a->due > b->due ? -1 : 1;
+# fact256-urgent-newest-out: the reviews' fault: of one date the NEWER factory is left out
+fact256-urgent-newest-out	program/factories.c	    return a->seq > b->seq ? -1 : a->seq < b->seq ? 1 : 0;	    return a->seq < b->seq ? -1 : a->seq > b->seq ? 1 : 0;
+# fact256-urgent-by-age-only: the date ignored: the oldest are left out whatever their dates
+fact256-urgent-by-age-only	program/factories.c	    if (a->due != b->due) return a->due < b->due ? -1 : 1;\n	
+# fact256-due-always-end: an awaiting factory's funding deadline is not its date
+fact256-due-always-end	program/factories.c	    return awaiting(f) && f->fs_deadline ? f->fs_deadline : f->end_height;	    return awaiting(f) && 0 ? f->fs_deadline : f->end_height;
+# fact256-due-live-deadline: a live factory's old funding deadline is its date
+fact256-due-live-deadline	program/factories.c	    return awaiting(f) && f->fs_deadline ? f->fs_deadline : f->end_height;	    return (awaiting(f) || 1) && f->fs_deadline ? f->fs_deadline : f->end_height;
+# fact256-listed-unwatched: the watched listing shows past factories
+fact256-listed-unwatched	program/factories.c	    if (!f->seq || !gzp_fac_watched(f)) return 0;\n    if (!c	    if (!f->seq) return 0;\n    if (!c
+# fact256-cut-all-listing: the whole list leaves factories out too
+fact256-cut-all-listing	program/factories.c	        if (!watched_only || gzp_fac_listed(&l->f[l->order[i]], cut)) return i;	        if ((!watched_only && 0) || gzp_fac_listed(&l->f[l->order[i]], cut)) return i;
+fact256-page-watched-all	program/factories.c	        if (!watched_only || gzp_fac_listed(&l->f[l->order[i]], cut)) return i;	        if (!watched_only || gzp_fac_listed(&l->f[l->order[i]], cut) || 1) return i;
+# fact256-cut-not-worked-out: the line is never worked out for the page
+fact256-cut-not-worked-out	program/factories.c	    if (watched_only) gzp_facs_cut(l, &cut);\n	
+# fact256-cut-no-memory-unchecked: no memory for the line goes unseen
+fact256-cut-no-memory-unchecked	program/factories.c	    if (!gzp_facs_left_out(l) || !(k = calloc(l->watched, sizeof *k))) return;	    k = calloc(l->watched ? l->watched : 1, sizeof *k);\n    if (!gzp_facs_left_out(l)) { free(k); return; }
+#
+# --- the page
+fact256-page-show-any	program/factories.c	    if (show && !watched_only && strcmp(show, "all")) {	    if (0) {
+fact256-page-show-all-refused	program/factories.c	    if (show && !watched_only && strcmp(show, "all")) {	    if (show && !watched_only) {
+fact256-page-cursor-always	program/factories.c	    if (i >= 0 && older(l, i, watched_only, &cut) >= 0) {	    if (i >= 0) {
+fact256-page-cursor-never	program/factories.c	    if (i >= 0 && older(l, i, watched_only, &cut) >= 0) {	    if (0) {
+#
+# --- the node's duties (fix round 2 of #426): a factory the node holds a watch duty for is watched, whatever exit_ended says
+# fact256-duty-not-watched: a duty of the node does not make the factory watched
+fact256-duty-not-watched	program/factories.c	    if (f->duty) return 1;         /* the node holds a duty for it (gzp_facs_duties): whatever its records say */\n	
+# fact256-duty-not-set: the factories the node names are not marked (as a duty, or as ended)
+fact256-duty-not-set	program/factories.c	    for (size_t i = 0; i < n_now; i++) duty_set(l, now[i], which, 1, changed, n_changed, cap);	    for (size_t i = 0; i < n_now; i++) duty_set(l, now[i], which, 0, changed, n_changed, cap);
+# fact256-duty-not-recounted: the count does not follow a duty, or the channels' end
+fact256-duty-not-recounted	program/factories.c	    else f->duty = on;\n    recount(l, f);	    else f->duty = on;
+# fact256-duty-state-ended: a factory under a duty is called ended
+fact256-duty-state-ended	program/factories.c	    if (f->duty || !f->ended) return 0;	    if (!f->ended) return 0;
+# fact256-duty-never-cleared: a duty the node no longer names stays for good
+fact256-duty-never-cleared	program/factories.c	        if (k == n_now) duty_set(l, at[i], which, 0, changed, n_changed, cap);	        if (k == n_now && which) duty_set(l, at[i], which, 0, changed, n_changed, cap);
+# fact256-duty-clears-none-while-named: while any duty is named none is lifted
+fact256-duty-clears-none-while-named	program/factories.c	        while (k < n_now && now[k] != at[i]) k++;	        while (0 && k < n_now && now[k] != at[i]) k++;
+# fact256-duty-unlisted-dropped: a duty for a scope that is no factory here is dropped in silence
+fact256-duty-unlisted-dropped	program/factories.c	        else unlisted++;\n	
+# fact256-status-unlisted-nothing: ... and the status says nothing_to_watch
+fact256-status-unlisted-nothing	program/factories.c	f->factories_incomplete || l->duty_unlisted || l->duty_unknown)	f->factories_incomplete || l->duty_unknown)
+# fact256-duty-unknown-dropped: a node that cannot name every duty is taken as naming none
+fact256-duty-unknown-dropped	program/factories.c	    l->duty_unknown = unknown != 0;	    l->duty_unknown = unknown != 0 && 0;
+# fact256-status-unknown-nothing: ... and the status says nothing_to_watch
+fact256-status-unknown-nothing	program/factories.c	f->factories_incomplete || l->duty_unlisted || l->duty_unknown)	f->factories_incomplete || l->duty_unlisted)
+# fact256-duty-over-max-unsaid: duties over the bound are dropped without a word
+fact256-duty-over-max-unsaid	program/factories.c	        n = GZP_FAC_DUTIES_MAX;\n        unknown = 1;	        n = GZP_FAC_DUTIES_MAX;
+# fact256-duty-abandoned-not-said: an abandoned factory under a duty is not called still watched
+fact256-duty-abandoned-not-said	program/factories.c	    return !over(f) && f->role == 0	    return !f->ended && f->role == 0
+# fact256-duty-change-uncounted: a duty that changes no watch is reported as a change
+fact256-duty-change-uncounted	program/factories.c	    if (gzp_fac_watched(f) == was) return;	    if (0 && gzp_fac_watched(f) == was) return;
+# fact256-chan-ended-not-set: the node's word that gz_xd_duty has ended the duty of every channel is not kept
+fact256-chan-ended-not-set	program/factories.c	    if (which) f->chan_ended = on;	    if (which) f->chan_ended = 0;
+# fact256-chan-ended-ignored: ... or kept and never read: a factory whose channel output was taken is watched for good
+fact256-chan-ended-ignored	program/factories.c	    return ends_watch(f->ended) == ENDS_BY_RECORD || f->chan_ended;	    return ends_watch(f->ended) == ENDS_BY_RECORD;
+# fact256-chan-ended-without-record: the word ends a watch with no exit_ended saved
+fact256-chan-ended-without-record	program/factories.c	    if (f->duty || !f->ended) return 0;	    if (f->duty) return 0;
+# fact256-chan-ended-never-lifted: the word stays when the node no longer gives it (a reorganisation below the burial depth)
+fact256-chan-ended-never-lifted	program/factories.c	        if (k == n_now) duty_set(l, at[i], which, 0, changed, n_changed, cap);	        if (k == n_now && !which) duty_set(l, at[i], which, 0, changed, n_changed, cap);
+# fact256-chan-ended-over-max: more words than the list follows are written past its places
+fact256-chan-ended-over-max	program/factories.c	    if (n > GZP_FAC_DUTIES_MAX) n = GZP_FAC_DUTIES_MAX;   /* the rest go without the word: watched, the safe side */\n	
+#
+# --- every walk of the index ends (the fourth review of #426, Medium): the time limit of test_index kills a hang
+# fact256-index-del-unlinks-nothing: the place is not taken out of its chain
+fact256-index-del-unlinks-nothing	program/factories.c	        *b = f->hnext;\n        f->hnext = 0;\n        return;	        f->hnext = 0;\n        return;
+# fact256-find-walk-unbounded: a walk of a chain that does not end never returns
+fact256-find-walk-unbounded	program/factories.c	    for (size_t steps = 0; i && steps < l->n; i = l->f[i - 1].hnext, steps++) {	    for (size_t steps = 0; i; i = l->f[i - 1].hnext, steps++) {
+# fact256-find-open-not-mended: a chain that does not end is left as it is: the factory behind it is lost
+fact256-find-open-not-mended	program/factories.c	    if (open) {                    /* a chain that does not end: made again, and then every chain ends */	    if (0) {                    /* a chain that does not end: made again, and then every chain ends */
+# fact256-find-open-not-searched: the reading call gives up at such a chain: a held factory is not found
+fact256-find-open-not-searched	program/factories.c	    if (open) {                    /* a chain that does not end, in a list this call may not change: every place */	    if (0) {                    /* a chain that does not end, in a list this call may not change: every place */
+# fact256-del-walk-unbounded: the delete's walk of a chain that does not end never returns
+fact256-del-walk-unbounded	program/factories.c	    while (*b && *b != me && steps < l->n) {	    while (*b && *b != me) {
+# fact256-del-open-not-mended: the delete leaves such a chain as it is
+fact256-del-open-not-mended	program/factories.c	    if (*b) {                      /* the chain did not end: the index again, without this place */	    if (0) {                      /* the chain did not end: the index again, without this place */
+# fact256-reindex-adds-none: the index made again holds nothing
+fact256-reindex-adds-none	program/factories.c	        if (l->f[i].used) index_add(l, &l->f[i]);   /* it sets the place's link anew */	        (void)i;
+#
+# --- the program asks the node before it reads the list (program/api.c), killed by the test through the program
+# tests: ^program_factories_api$
+# fact256-api-status-duty-unasked: the status call does not ask the node for its duties
+fact256-api-status-duty-unasked	program/api.c	    if (wallet != GZ_API_WALLET_UNLOCKED) return;\n    fac_duties(a);\n	    if (wallet != GZ_API_WALLET_UNLOCKED) return;\n
+# fact256-api-list-duty-unasked: the listing does not ask the node for its duties
+fact256-api-list-duty-unasked	program/api.c	    fac_duties(a);                 /* every reader of the list comes through here */\n	
+# fact256-api-duty-node-off: the node is asked for nothing
+fact256-api-duty-node-off	program/api.c	    n = gz_node_duties(*a->node, d, GZ_NODE_DUTIES_MAX, &unknown);	    n = 0;
+# fact256-api-duty-unknown-unsaid: the node's "I cannot name them all" is not handed on
+fact256-api-duty-unknown-unsaid	program/api.c	    nc = gzp_facs_duties(&a->facs, (const uint8_t (*)[32])sc, n_sc, unknown, changed, cap);	    nc = gzp_facs_duties(&a->facs, (const uint8_t (*)[32])sc, n_sc, 0, changed, cap);
+# fact256-api-ended-unhanded: the node's "the duty has ended" is not handed to the list: such a factory is watched for good
+fact256-api-ended-unhanded	program/api.c	    nc += gzp_facs_chan_ended(&a->facs, (const uint8_t (*)[32])en, n_en, changed + nc, cap - nc);	    nc += gzp_facs_chan_ended(&a->facs, (const uint8_t (*)[32])en, 0, changed + nc, cap - nc);
+# fact256-api-ended-any: an entry that names no duty is taken as an end, said or not
+fact256-api-ended-any	program/api.c	        else if (d[i].ended) memcpy(en[n_en++], d[i].scope, 32);	        else memcpy(en[n_en++], d[i].scope, 32);
+# fact256-api-ended-over-duty: an "ended" beside a duty (a breach in the table) ends the watch
+fact256-api-ended-over-duty	program/api.c	        if (d[i].why) memcpy(sc[n_sc++], d[i].scope, 32);	        if (d[i].why && !d[i].ended) memcpy(sc[n_sc++], d[i].scope, 32);

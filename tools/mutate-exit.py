@@ -21,24 +21,36 @@ exit_solo.c (the solo tree's payout procedure, solo-4) runs test_exit_solo
 S3-3) runs test_exit_request (cfg key request_obj); a mutant of exit_drain.c
 (the drained state and the watch duty, S3-5) runs test_exit_drain (cfg key
 drain_obj); a mutant of exit_sweep.c (the member's sweeps after leaving
-alone) runs test_exit_sweep (cfg key sweep_obj). A mutant the
+alone) runs test_exit_sweep (cfg key sweep_obj). A mutant of exit_engine.c runs test_exit_solo_walk (the solo tree's
+end-date walk and leaving before it, solo-4; cfg key solo_walk_obj; about two
+seconds), then
+test_exit_engine, and is killed if either fails; one of exit_bundle.c runs
+test_exit_solo_bundle (solo-4 part 2b; cfg key solo_bundle_obj), then
+test_exit_engine. A mutant the
 test does not notice is a survivor; one that does not compile tests nothing
 and is reported apart. Every survivor must be triaged in
 tests/exit/exit_mutants.txt (a "# survivor: NAME why" note) or killed by a test.
 
-usage: tools/mutate-exit.py --cfg FILE [-j N] [--only SRC | --except SRC] [NAME...]
-
---only SRC runs only the mutants of the source file SRC (for example
-exit_sweep.c), --except SRC every other one: the CTest tests exit_mutants
-(--except exit_sweep.c) and exit_sweep_mutants (--only exit_sweep.c) split the
-one list between them, so that together they run every mutant exactly once
-and neither nears its time limit (fix round 1 of #410: exit_mutants was at
-922 s of its 1,200 s on the clang plain runner).
+usage: tools/mutate-exit.py --cfg FILE [-j N] [--part K/N] [NAME...]
+       tools/mutate-exit.py --list [--part K/N]
 Exits 1 if any mutant survived without a triage note, or did not compile.
-Standard library only.
+
+--part K/N (K from 1 to N) runs only the mutants of part K: those whose name's
+SHA-256, its first 8 hex digits read as a number, is K - 1 modulo N. The rule
+reads only the name, so a mutant stays in its part when others are added,
+removed or reordered, and the N parts hold every mutant exactly once. CTest
+registers the list as N tests, exit_mutants_1 to exit_mutants_N
+(core/exit/CMakeLists.txt), which run side by side: in one piece,
+exit_mutants took up to 922 s of its 1,200 s limit and then timed out at it
+(clang plain, the merge-queue and pull-request runs to 2026-12-24). The nightly
+deep checks (tools/deep-checks.py, "exit") name their shard's mutants instead.
+--list prints the names of the selected mutants, one per line, and runs
+nothing (no --cfg needed). Standard library only.
 """
 import concurrent.futures
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -70,6 +82,19 @@ def load():
     return out, triaged
 
 
+def part_of(name, n):
+    """The part (1 to n) of mutant `name`: the first 8 hex digits of its name's SHA-256, modulo n, plus 1."""
+    return int(hashlib.sha256(name.encode("utf-8")).hexdigest()[:8], 16) % n + 1
+
+
+def parse_part(text):
+    """(K, N) of "K/N", 1 <= K <= N; exits with a message otherwise."""
+    m = re.fullmatch(r"([0-9]+)/([0-9]+)", text or "")
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        sys.exit("mutate-exit: --part wants K/N with 1 <= K <= N, not %r" % text)
+    return int(m.group(1)), int(m.group(2))
+
+
 def config(path):
     cfg = {}
     with open(path) as f:
@@ -79,7 +104,7 @@ def config(path):
                 k, v = line.split("=", 1)
                 cfg[k] = [x for x in v.split(";") if x]
     for k in ("cc", "obj", "lib", "force_obj", "cycle_obj", "hostpath_obj", "solo_obj", "request_obj", "drain_obj",
-              "sweep_obj"):
+              "solo_walk_obj", "solo_bundle_obj", "hostrec_obj", "sweep_obj"):
         if not cfg.get(k):
             sys.exit("%s: no %s" % (path, k))
     return cfg
@@ -108,10 +133,14 @@ def run_one(m, cfg):
                  ["exit_solo"] if path == "exit_solo.c" else
                  ["exit_request"] if path == "exit_request.c" else
                  ["exit_drain"] if path == "exit_drain.c" else
-                 ["exit_sweep"] if path == "exit_sweep.c" else ["exit_engine"])
+                 ["exit_solo_bundle", "exit_engine"] if path == "exit_bundle.c" else
+                 ["exit_hostrec"] if path == "exit_hostrec.c" else
+                 ["exit_sweep"] if path == "exit_sweep.c" else ["exit_solo_walk", "exit_engine"])
         test_objs = {"exit_force": cfg["force_obj"], "exit_cycle": cfg["cycle_obj"],
                      "exit_hostpath": cfg["hostpath_obj"], "exit_solo": cfg["solo_obj"], "exit_request": cfg["request_obj"],
-                     "exit_drain": cfg["drain_obj"], "exit_sweep": cfg["sweep_obj"],
+                     "exit_drain": cfg["drain_obj"], "exit_solo_walk": cfg["solo_walk_obj"],
+                     "exit_solo_bundle": cfg["solo_bundle_obj"],
+                     "exit_hostrec": cfg["hostrec_obj"], "exit_sweep": cfg["sweep_obj"],
                      "exit_engine": cfg["obj"]}
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
@@ -144,29 +173,38 @@ def run_one(m, cfg):
 
 def main():
     args = sys.argv[1:]
-    jobs, cfg_path, only, other = 4, None, None, None
-    while args[:1] in (["-j"], ["--cfg"], ["--only"], ["--except"]):
+    jobs, cfg_path, part, listing = 4, None, None, False
+    while args[:1] in (["-j"], ["--cfg"], ["--part"], ["--list"]):
+        if args[0] == "--list":
+            listing, args = True, args[1:]
+            continue
         if len(args) < 2:
             sys.exit(__doc__)
         if args[0] == "-j":
             jobs = int(args[1])
-        elif args[0] == "--only":
-            only = args[1]
-        elif args[0] == "--except":
-            other = args[1]
+        elif args[0] == "--part":
+            part = parse_part(args[1])
         else:
             cfg_path = args[1]
         args = args[2:]
-    if not cfg_path or (only and other):
+    if not cfg_path and not listing:
         sys.exit(__doc__)
-    cfg = config(cfg_path)
     mutants, triaged = load()
-    if only or other:
-        if (only or other) not in set(m[1] for m in mutants):
-            sys.exit("%s: no mutant of %s in the list" % (cfg_path, only or other))
-        mutants = [m for m in mutants if m[1] == only] if only else [m for m in mutants if m[1] != other]
+    names = [m[0] for m in mutants]
+    if len(set(names)) != len(names):
+        sys.exit("mutate-exit: a mutant name is listed twice: %s" % ", ".join(
+            sorted({x for x in names if names.count(x) > 1})))
     if args:
         mutants = [m for m in mutants if m[0] in args]
+    if part:
+        mutants = [m for m in mutants if part_of(m[0], part[1]) == part[0]]
+        if not listing:
+            print("part %d of %d: %d mutants" % (part[0], part[1], len(mutants)), flush=True)
+    if listing:
+        for m in mutants:
+            print(m[0])
+        return 0
+    cfg = config(cfg_path)
     bad = 0
     counts = {}
     with concurrent.futures.ThreadPoolExecutor(jobs) as ex:

@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FUND = os.path.join(ROOT, "core", "funding")
 LIST = os.path.join(ROOT, "tests", "funding", "funding_mutants.txt")
 CC = os.environ.get("CC", "cc")
-OTHER = [os.path.join(ROOT, "core", "gazpacho", f) for f in ("action.c", "envelope.c")] + \
+OTHER = [os.path.join(ROOT, "core", "gazpacho", f) for f in ("action.c", "envelope.c", "explain.c")] + \
         sorted(glob.glob(os.path.join(ROOT, "core", "tree", "*.c")))   # every tree source (payout.c, propose.c grew in)
 INC = ["-I" + os.path.join(ROOT, p) for p in ("core/gazpacho/include", "core/tree/include", "tests/funding")]
 NL = chr(92) + "n"

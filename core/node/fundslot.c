@@ -24,6 +24,7 @@
  * Every call into another engine from here is nested as in signslot.c: the
  * callee's actions are its own, and no engine is entered from its own hook. */
 #include "internal.h"
+#include "gazpacho/node_read.h"
 #ifdef GZ_TEST_KINDS
 #include "gazpacho/test_engine.h"
 #endif
@@ -149,7 +150,8 @@ const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t 
  * lobby's report of its outpoint, which is harmless: C7 lets this party hold one tree per funding
  * outpoint, so the report is about this entry's funding; Live and Dead are facts of the outpoint
  * itself, whichever lobby reports them; and Abandoned keeps the entry in C7 (only Dead removes
- * it), while a later burial still makes it Live. NULL if none. */
+ * it), while a later burial still makes it Live, or funded, not live, which keeps the entry too.
+ * NULL if none. */
 const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
 {
     if (!c->sign_on) return NULL;
@@ -388,8 +390,8 @@ static int fd_acked_state(uint8_t state, uint32_t ack_tip)
 }
 
 /* 1 while an acked round needs the person's attention: acked (Complete, or Abandoned after its ack) and not
- * followed as a watched factory. The alert ends once the round is Live or Dead (no longer acked, or its entry
- * gone), followed after all, or, Abandoned, once archived by its lobby's drop under the watch budget, when the
+ * followed as a watched factory. The alert ends once the round is Live, funded, not live or Dead (no longer acked, or its
+ * entry gone), followed after all, or, Abandoned, once archived by its lobby's drop under the watch budget, when the
  * person was told watch_dropped instead (re-reviews of #137, round 4, ruling 4). Per attempt (#141, round 3): one
  * made in the lobby after the drop, by a later seat, is alerted on as any other. */
 static int fd_needs_alert(const gz_node_t *c, const fd_acked_t *a)
@@ -715,7 +717,7 @@ void gz_fd_acked_arm(gz_node_t *c)
  * the drop saved and the round not yet given (re-reviews of #137, round 5, ruling 47).
  * An Abandoned round archived by its lobby's drop is passed over in silence: the person was told watch_dropped
  * (round 4, ruling 4). Then the acked rounds that left memory, from their exposure entries (round 3, M2).
- * Re-given after a stop between the funding engine's end of a factory (Live, Dead, Abandoned) and the round's
+ * Re-given after a stop between the funding engine's end of a factory (Live, Dead, Abandoned, funded, not live) and the round's
  * resolution, the factory comes to the same end again from the chain, and the round is resolved then (review A,
  * L1). 1 in *given if the funding engine acted this tip. */
 static gz_status_t fd_acked_after_start(gz_node_t *c, gz_action_list_t *out, int *given)
@@ -829,6 +831,15 @@ static int fd_seat_open(void *ctx, const uint8_t scope[32])
     if (!s || s->host) return 0;                                                        /* RULE-NODE:SEAT_SLOT_OPEN */
     return s->lobby.m.joined && !s->lobby.m.left && !s->lobby.m.ended && !s->lobby.m.stale_seat &&
            !s->lobby.m.never_joined;                                                    /* RULE-NODE:SEAT_HELD */
+}
+
+/* The funding engine's question of a funding output (gz_fund_hooks_t.output_closed; safety-rule.md C7): the signing
+ * engine's exposure records, which keep every creation that ended funded, not live, over any start. */
+typedef char fd_unknown_match[(int)GZ_SIGN_OUTPUT_UNKNOWN == (int)GZ_FUND_OUTPUT_UNKNOWN ? 1 : -1];
+static int fd_output_closed(void *ctx, const gz_outpoint_t *funding)
+{
+    const gz_node_t *c = ctx;
+    return c->sign_on ? gz_sign_output_closed(c->sign, funding->txid, funding->vout) : 1;   /* RULE-NODE:OUTPUT_CLOSED */
 }
 
 /* funded_not_live (local-api.md 11.4; safety-rule.md section 2, C11): a creation whose own funding is buried but is not
@@ -1013,8 +1024,37 @@ static gz_status_t fd_ops_load(void *e, const gz_record_t *rec, gz_batch_id_t at
     return gz_fund_load(((gz_node_t *)e)->fund, rec, at);
 }
 
+/* At a start, one line a call, *said 1 while there may be more: each creation of this member's that is Live on an
+ * output which funded another of its trees (safety-rule.md C7): that one ended funded, not live, and a version that
+ * then forgot it signed this one. Whoever holds the first tree complete can publish it, and the live factory's
+ * transactions are void. Only said: nothing is ended or stopped here. And one line if exposure records were lost:
+ * a creation buried now stays as it is until they are whole (RULE:CLOSED_LOST_WAITS). */
+static gz_status_t fd_live_twice(gz_node_t *c, gz_action_list_t *out, int *said)
+{
+    *said = 0;
+    if (c->cfg.host || !c->sign_on) return GZ_OK;
+    if (c->sign->exposures_lost && !c->fd_lost_said) {
+        c->fd_lost_said = 1;
+        *said = 1;
+        return fd_line(c, out, "exposure-records-lost burials=not-judged", NULL, NULL, 0);   /* RULE-NODE:LOST_SAID */
+    }
+    while (c->fd_twice_next < c->sign->n_exposures) {
+        size_t i = c->fd_twice_next++;
+        const gz_sign_exposed_t *x = &c->sign->exposed[i];
+        const gz_tree_outpoint_t *o = &c->sign->exposures[i].funding;
+        const gz_sign_round_t *r = x->state == GZ_SIGN_ROUND_FREE ? gz_fd_round(c, x->round_id, NULL) : NULL;
+        if ((r ? r->state : x->state) != GZ_SIGN_ROUND_LIVE ||
+            gz_sign_output_closed(c->sign, o->txid, o->vout) != GZ_SIGN_OUTPUT_CLOSED) continue;
+        *said = 1;
+        return fd_line(c, out, "live-output-signed-for-another-tree", x->has_scope ? x->scope : NULL, NULL, 0);   /* RULE-NODE:LIVE_TWICE_SAID */
+    }
+    return GZ_OK;
+}
+
 static gz_status_t fd_ops_resume(void *e, gz_action_list_t *out, int *more)
 {
+    gz_status_t st = fd_live_twice(e, out, more);
+    if (st != GZ_OK || *more) return st;
     return gz_fund_resume(((gz_node_t *)e)->fund, out, more);
 }
 
@@ -1204,11 +1244,52 @@ gz_status_t gz_fd_init(gz_node_t *c)
     fc.hooks.ctx = c;
     fc.hooks.report = fd_report;
     fc.hooks.seat_open = fd_seat_open;
+    fc.hooks.output_closed = fd_output_closed;
     fc.hooks.lost = fd_lost;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
     gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);   /* before the load: the drops cache (round 6) */
     c->fund_on = 1;
     gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
     c->fd_void_scan = 1;  /* each start: fd_void_rescan */
+    c->fd_twice_next = 0; /* each start: fd_live_twice */
+    c->fd_lost_said = 0;
     return GZ_OK;
+}
+
+/* ---- the local API's read of a funding (node_read.h; local-api.md 16.1) -------------------------------------- */
+
+int gz_node_funding_read(const gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32], gz_node_funding_t *out)
+{
+    const gz_fund_t *f;
+    int found = 0;
+    memset(out, 0, sizeof *out);
+    if (!c || !c->fund_on || !(f = c->fund) || !scope || !txid) return 0;
+    out->tip = f->tip_known ? f->tip : 0;
+    out->needed = f->cfg.burial;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &f->fac[i];
+        if (!x->used || memcmp(x->scope, scope, 32) != 0 || memcmp(x->funding.txid, txid, 32) != 0) continue;
+        found = 1;
+        if (!c->cfg.host && x->exit.B > out->needed) out->needed = x->exit.B;
+        if (x->conf) {                          /* a confirmation reported this run */
+            out->seen = 1;
+            out->conf_height = x->conf_height;
+        } else if (x->reported & 1u) {          /* answered: not confirmed */
+            out->seen = 1;
+        }
+        break;
+    }
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        const gz_fund_guard_t *g = &f->guard[i];
+        if (!g->used || memcmp(g->scope, scope, 32) != 0 || memcmp(g->funding.txid, txid, 32) != 0) continue;
+        found = 1;
+        out->guard = g->state;
+        if (g->depth) out->needed = g->depth;
+        if (g->conf_known) {
+            out->seen = 1;
+            out->conf_height = g->conf ? g->conf_height : 0;
+        }
+        break;
+    }
+    return found;
 }

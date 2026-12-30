@@ -400,6 +400,8 @@ static int write_unlocked(gz_api_server *srv, gz_api_status_facts *f, gz_jw *w)
     gz_jw_kraw(w, "open_by", f->open_by_json);
     gz_jw_kraw(w, "unlock_by", f->unlock_by_json);
     gz_jw_kint(w, "factories_watched", f->factories_watched);
+    /* said only when it is so (11.2): the program could not hold every factory, so the count may be short */
+    if (f->factories_incomplete) gz_jw_kbool(w, "factories_incomplete", 1);
     gz_jw_end_obj(w);
     gz_jw_kraw(w, "next_date", f->next_date_json);
     gz_jw_key(w, "auto_join");

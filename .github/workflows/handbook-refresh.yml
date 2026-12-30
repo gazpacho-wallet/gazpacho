@@ -1,0 +1,75 @@
+name: Handbook refresh
+# docs/handbook.html is generated from the documents and committed. Pull
+# requests do not commit it (ci.yml, "handbook up to date", only proves that
+# it still builds). This workflow is the one thing that refreshes it: every
+# night, and on a dispatch, it builds the page from main and, when the
+# committed page is behind, moves the branch handbook-regenerated (one commit
+# that changes only the page, never a forced push) and opens ONE draft pull
+# request, "Handbook: regenerated", which goes through the normal checks and
+# the merge queue like any other. It merges nothing.
+# docs/notes/ci.md, "The handbook".
+on:
+  schedule:
+    - cron: "53 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: handbook-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: refresh the handbook
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job that may write: it pushes the branch handbook-regenerated
+    # and opens or reads its pull request.
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the whole history, so the branch moves by a fast-forward; and the
+          # token stays for the one push below
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Install the pinned Markdown renderer
+        run: |
+          python3 -m venv "$RUNNER_TEMP/hb"
+          bash .github/actions/ci-sources/retry.sh "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
+      - name: Build the page and move the branch if the committed page is behind
+        id: refresh
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: tools/refresh-handbook.sh "$RUNNER_TEMP/hb/bin/python"
+      - name: Open the pull request if there is none
+        if: steps.refresh.outputs.state != 'current'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATE: ${{ steps.refresh.outputs.state }}
+        run: |
+          # A workflow's own pushes and pull requests start no other workflow:
+          # the required checks start when a person marks the draft ready
+          # (ci.yml runs on ready_for_review).
+          how='Its checks start when a person marks it ready; after a later push by this workflow, convert it to a draft and mark it ready again.'
+          n=$(gh pr list --head handbook-regenerated --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            echo "::notice::Handbook: regenerated is pull request #$n (branch $STATE). $how"
+            exit 0
+          fi
+          body="docs/handbook.html rebuilt from main's documents by the Handbook refresh workflow (tools/refresh-handbook.sh). It changes only that page. $how docs/notes/ci.md, \"The handbook\"."
+          if gh pr create --draft --base main --head handbook-regenerated --title "Handbook: regenerated" --body "$body"; then
+            echo "::notice::Handbook: regenerated is opened as a draft. $how"
+          else
+            echo "::error::The branch handbook-regenerated holds the regenerated page, but this workflow may not open its pull request (repository setting: Actions may not create pull requests). Open it by hand: gh pr create --draft --base main --head handbook-regenerated --title \"Handbook: regenerated\""
+            exit 1
+          fi

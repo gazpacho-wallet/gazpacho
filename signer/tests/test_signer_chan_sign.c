@@ -11,7 +11,9 @@
  * the last with the channel's sources compiled in too), where it runs
  * that rule's scenario only and asserts the loss the rule prevents. */
 #include "internal.h"
+#include "gazpacho/autospend.h"
 #include "gazpacho/channel_rules.h"
+#include "gazpacho/channel_watch.h"
 #include "check.h"
 #include "ch_world.h"
 
@@ -51,9 +53,9 @@ static gz_sg_err_t member_commit(const gz_ch_state_t *st, uint64_t n, uint8_t si
     uint8_t txid[32];
     gz_sg_err_t e = gz_sg_ch_vnonce(W.member.sg, W.member.h, n, vn);
     if (e != GZ_SG_OK) return e;
-    e = gz_sg_ch_sign_other(W.host.sg, W.host.h, st, n, vn, &s);
+    e = gz_sg_ch_sign_other(W.host.sg, W.host.h, st, n, NULL, 0, vn, &s);
     if (e != GZ_SG_OK) return e;
-    return gz_sg_ch_complete(W.member.sg, W.member.h, st, n, s.psig, sig, txid);
+    return gz_sg_ch_complete(W.member.sg, W.member.h, st, n, NULL, 0, s.psig, sig, txid);
 }
 
 #if GZ_CH_RULE_OFF == 0
@@ -74,16 +76,16 @@ static void commit_zero(void)
     CHECK(!chw_spends(&W, &st, GZ_CH_SIDE_HOST, sig, CHW_FUNDING));        /* of that commitment only */
     /* the host's commitment 0 */
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_OK);
     CHECK(chw_spends(&W, &st, GZ_CH_SIDE_HOST, sig, CHW_FUNDING));
     CHECK(memcmp(txid, s.txid, 32) == 0);
     /* CN-8: once. A second completion of 0, or a nonce for 0, is refused */
-    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 0, s.psig, sig, txid) == GZ_SG_E_NUMBER &&
+    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_E_NUMBER &&
           memcmp(sig, zero, 64) == 0);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_E_NUMBER);
     /* no nonce held for 1 */
-    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 1, s.psig, sig, txid) == GZ_SG_E_NONCE);
+    CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, 1, NULL, 0, s.psig, sig, txid) == GZ_SG_E_NONCE);
 }
 
 /* ---- CN-8: a failed check uses no nonce ---- */
@@ -96,52 +98,67 @@ static void failed_check(void)
     chw_state(&W, &st, 0);
     points(&st, 0, 0);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     memcpy(bad, s.psig, sizeof bad);
     bad[5] ^= 1;
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, bad, sig, txid) == GZ_SG_E_PSIG);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, NULL, 0, bad, sig, txid) == GZ_SG_E_PSIG);
     /* a commitment the member did not build: another balance */
     {
         gz_ch_state_t other = st;
         other.member_balance = 1000;
-        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &other, 0, s.psig, sig, txid) == GZ_SG_E_PSIG);
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &other, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_E_PSIG);
     }
     /* the nonce is still there: the right one completes */
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_OK);
     CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
 }
 
 /* ---- CN-13: one commitment per number of the other side ---- */
 static void one_per_number(void)
 {
-    gz_ch_state_t st, var;
+    gz_ch_state_t st, var, own;
     gz_sg_ch_signed_t a, b;
-    uint8_t vn[66];
+    uint8_t vn[66], own_sig[64];
     fresh_world();
     chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    own = st;
+    CHECK(member_commit(&own, 0, own_sig, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &a) == GZ_SG_OK);
     points(&st, 0, 1);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 1, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 1, vn, &a) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 1, NULL, 0, vn, &a) == GZ_SG_OK);
     /* a resend of the same commitment: a new signature, the same txid */
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 1, vn, &b) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 1, NULL, 0, vn, &b) == GZ_SG_OK);
     CHECK(memcmp(a.txid, b.txid, 32) == 0 && memcmp(a.psig, b.psig, GZ_SG_CH_PSIG_LEN) != 0);
     /* a variant for the same number, and a lower number: refused, nothing signed */
     var = st;
     var.commit_feerate = 200;
     memset(&b, 0xAA, sizeof b);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 1, vn, &b) == GZ_SG_E_NUMBER);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 1, NULL, 0, vn, &b) == GZ_SG_E_NUMBER);
     {
         static const gz_sg_ch_signed_t zero;
         CHECK(memcmp(&b, &zero, sizeof b) == 0);
     }
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &b) == GZ_SG_E_NUMBER);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &b) == GZ_SG_E_NUMBER);
     /* the next number is free */
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, vn, &b) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, NULL, 0, vn, &b) == GZ_SG_OK);
     /* after a restart, S1's record holds the line (bound with it) */
     gz_sg_ch_unbind(W.member.sg, W.member.h);
-    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, 2, b.txid) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 2, vn, &a) == GZ_SG_E_NUMBER);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, vn, &a) == GZ_SG_OK);
+    {
+        gz_sg_ch_bind_t last;
+        memset(&last, 0, sizeof last);
+        last.own_completed = 0;
+        last.own_state = &own;
+        last.own_sig = own_sig;
+        last.other_signed = 2;
+        last.other_state = &var;
+        memcpy(last.other_txid, b.txid, 32);
+        CHECK(chw_bind_from(&W, &W.member, &last) == GZ_SG_OK);
+    }
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 2, NULL, 0, vn, &a) == GZ_SG_E_NUMBER);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 2, NULL, 0, vn, &a) == GZ_SG_OK);
 }
 
 /* ---- binding: the outpoint comes from the held leaf ---- */
@@ -437,7 +454,7 @@ static void bind_c_once(gz_sg_role_t role)
             b.payout_len = 34;
         }
         CHECK(gz_sg_test_hold_standin(p->sg, &p->slot, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len,
-                                      &b.member) == GZ_SG_OK);
+                                      role == GZ_SG_ROLE_MEMBER ? W.member_K : NULL, &b.member) == GZ_SG_OK);
         if (role == GZ_SG_ROLE_MEMBER) b.member = 0;
         before = bound_channels(p->sg);
         b.c = CHW_C;
@@ -474,8 +491,8 @@ static void bind_c_once(gz_sg_role_t role)
         b.payout_script = payout2;
         b.payout_len = 34;
     }
-    CHECK(gz_sg_test_hold_standin(p->sg, &s2, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len, &b.member) ==
-          GZ_SG_OK);
+    CHECK(gz_sg_test_hold_standin(p->sg, &s2, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len,
+                                  role == GZ_SG_ROLE_MEMBER ? W.member_K : NULL, &b.member) == GZ_SG_OK);
     if (role == GZ_SG_ROLE_MEMBER) b.member = 0;
     before = bound_channels(p->sg);
     /* the first lobby's c: refused, nothing bound, nothing to sign with. Since B9-4 the channel-index
@@ -532,19 +549,27 @@ static int fresh(const uint8_t n[66])
 static void v_ch_10(void)
 {
     gz_ch_state_t st;
-    uint64_t n;
+    uint64_t n, bal = 330;
     int distinct = 1;
+    gz_ch_paid_t paid;
+    memset(&paid, 0, sizeof paid);
+    memset(paid.preimage, 5, 32);
+    paid.cltv_expiry = 500;
     fresh_world();
     n_seen = 0;
     for (n = 0; n < 24; n++) {
         uint8_t vn[66], sig[64], txid[32];
         gz_sg_ch_signed_t s, hs;
-        chw_state(&W, &st, 330 * n);
+        uint32_t np = n % 3 == 2;
+        if (n % 3 == 1) bal -= 100;                       /* its own payment, out while pending */
+        if (n % 3 == 2) bal += 100 + paid.amount;         /* its own failed, the host's fulfilled */
+        chw_state(&W, &st, bal);
         if (n % 3 == 1) {   /* payments both ways, some trimmed */
             st.n_htlcs = 2;
-            st.htlcs[0].amount = 5000 + n;
-            st.htlcs[0].cltv_expiry = 500 + (uint32_t)n;
+            st.htlcs[0].amount = paid.amount = 5000 + n;
+            st.htlcs[0].cltv_expiry = paid.cltv_expiry = 500 + (uint32_t)n;
             st.htlcs[0].offered_by_host = 1;
+            gz_ch_sha256(paid.preimage, 32, st.htlcs[0].payment_hash);
             st.htlcs[1].amount = 100;
             st.htlcs[1].cltv_expiry = 600;
         }
@@ -552,17 +577,17 @@ static void v_ch_10(void)
         /* member: verification nonce for its n, completion */
         CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, n, vn) == GZ_SG_OK);
         distinct &= fresh(vn);
-        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, n, vn, &hs) == GZ_SG_OK);
-        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, n, hs.psig, sig, txid) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, n, &paid, np, vn, &hs) == GZ_SG_OK);
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, n, &paid, np, hs.psig, sig, txid) == GZ_SG_OK);
         CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
         /* member: signing nonce on the host's n */
         CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, n, vn) == GZ_SG_OK);
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, vn, &s) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, &paid, np, vn, &s) == GZ_SG_OK);
         distinct &= fresh(s.psig + 32);
         /* a resend of the host's n: another fresh nonce */
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, vn, &s) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, n, &paid, np, vn, &s) == GZ_SG_OK);
         distinct &= fresh(s.psig + 32);
-        CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, n, s.psig, sig, txid) == GZ_SG_OK);
+        CHECK(gz_sg_ch_complete(W.host.sg, W.host.h, &st, n, &paid, np, s.psig, sig, txid) == GZ_SG_OK);
         CHECK(chw_spends(&W, &st, GZ_CH_SIDE_HOST, sig, CHW_FUNDING));
     }
     CHECK(distinct && n_seen == 72);
@@ -573,28 +598,33 @@ static void v_ch_10(void)
 /* ---- SIM-CH-7 ---- */
 static void sim_ch_7(void)
 {
-    gz_ch_state_t st;
+    gz_ch_state_t st, st0;
+    gz_sg_ch_bind_t last;
     gz_sg_ch_signed_t s1, s2;
-    uint8_t vn[66], vn2[66], sig[64], txid[32], zero[64];
+    uint8_t vn[66], vn2[66], sig[64], sig0[64], txid[32], zero[64], other0[32];
     chw_rnd_t before;
     memset(zero, 0, 64);
     fresh_world();
     n_seen = 0;
     chw_state(&W, &st, 0);
     points(&st, 0, 0);
-    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    CHECK(member_commit(&st, 0, sig0, vn) == GZ_SG_OK);
     fresh(vn);
-    chw_state(&W, &st, 5000);
+    st0 = st;
+    /* ... and the host's 0, as every member that completed its own has (its batch S5 holds both) */
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st0, 0, NULL, 0, vn, &s1) == GZ_SG_OK);
+    memcpy(other0, s1.txid, 32);
     points(&st, 1, 1);
     /* (a) n = 1 completed; the host re-sends it under a new signing nonce:
      * ignored, no partial signature produced */
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn) == GZ_SG_OK);
     fresh(vn);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn, &s1) == GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s1.psig, sig, txid) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn, &s2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, NULL, 0, vn, &s1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s1.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, NULL, 0, vn, &s2) == GZ_SG_OK);
     CHECK(memcmp(s1.psig + 32, s2.psig + 32, 66) != 0);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s2.psig, sig, txid) == GZ_SG_E_NUMBER &&
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s2.psig, sig, txid) == GZ_SG_E_NUMBER &&
           memcmp(sig, zero, 64) == 0);
 
     /* (b) the member's journal rolled back to before 1's completion, with no
@@ -620,13 +650,20 @@ static void sim_ch_7(void)
         CHECK(gz_sg_ch_index(W.member.sg, &W.member.slot, CHW_C) == GZ_SG_OK);   /* B9-4: recorded again at the start */
     }
     W.incarnation = 2;
-    CHECK(chw_bind(&W, &W.member, 0, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s2.psig, sig, txid) == GZ_SG_E_NONCE);
+    memset(&last, 0, sizeof last);
+    last.own_completed = 0;
+    last.own_state = &st0;
+    last.own_sig = sig0;
+    last.other_signed = 0;
+    last.other_state = &st0;
+    memcpy(last.other_txid, other0, 32);
+    CHECK(chw_bind_from(&W, &W.member, &last) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s2.psig, sig, txid) == GZ_SG_E_NONCE);
     W.member.rnd = before;   /* the generator replays */
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn2) == GZ_SG_OK);
     CHECK(fresh(vn2));       /* never the nonce drawn before the rollback */
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn2, &s2) == GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s2.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, NULL, 0, vn2, &s2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s2.psig, sig, txid) == GZ_SG_OK);
     CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
 
     /* (c) a reconnection without a restart while 2 is pending: every secret
@@ -634,15 +671,19 @@ static void sim_ch_7(void)
      * the old one no longer completes, the one under the new one does */
     fresh_world();
     chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(member_commit(&st, 0, sig, vn) == GZ_SG_OK);
+    points(&st, 1, 1);
+    CHECK(member_commit(&st, 1, sig, vn) == GZ_SG_OK);
     points(&st, 2, 2);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 2, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 2, vn, &s1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 2, NULL, 0, vn, &s1) == GZ_SG_OK);
     CHECK(gz_sg_ch_drop_nonces(W.member.sg, W.member.h) == GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, s1.psig, sig, txid) == GZ_SG_E_NONCE);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, NULL, 0, s1.psig, sig, txid) == GZ_SG_E_NONCE);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 2, vn2) == GZ_SG_OK && memcmp(vn, vn2, 66) != 0);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, s1.psig, sig, txid) == GZ_SG_E_PSIG);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 2, vn2, &s2) == GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, s2.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, NULL, 0, s1.psig, sig, txid) == GZ_SG_E_PSIG);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 2, NULL, 0, vn2, &s2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 2, NULL, 0, s2.psig, sig, txid) == GZ_SG_OK);
 }
 
 /* ---- the HTLC signatures, checked by the receiver (CN-12, CN-14) ---- */
@@ -668,7 +709,7 @@ static void htlc_sigs(void)
     st.htlcs[2].cltv_expiry = 900;
     points(&st, 0, 0);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK);
     CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK);
     CHECK(s.n_htlc == 2 && nh == 2);
@@ -708,11 +749,11 @@ static void sg1_claim_delay(void)
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         var = st;
         var.claim_delay = (uint16_t)bad[i];
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 0, vn, &s) == GZ_SG_E_CLAIM);   /* Kills sg1-state */
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 0, NULL, 0, vn, &s) == GZ_SG_E_CLAIM);   /* Kills sg1-state */
         CHECK(memcmp(&s, &zero, sizeof s) == 0);
     }
     /* the default: signed, and the signatures are over the transactions with nSequence D */
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
     CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2 && s.n_htlc == 2);
     CHECK(gz_ch_check_htlc_sigs(ctx, &c, ht, nh, (const uint8_t(*)[64])s.htlc_sig, s.n_htlc) == GZ_CH_OK);
@@ -740,16 +781,16 @@ static void sg1_claim_delay(void)
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
     var = st;
     var.claim_delay = 288;
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &var, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &var, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     /* a member signer configured with D = 288 signs only 288 */
     fresh_world();
     W.member.sg->cfg.claim_delay = 288;
     points(&st, 0, 0);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_CLAIM);   /* 0: the default, 144 */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_CLAIM);   /* 0: the default, 144 */
     var = st;
     var.claim_delay = 288;
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     /* the configuration: 0 the default, MIN to MAX, nothing else; never from a caller */
     {
         gz_signer_t *x = malloc(gz_signer_size());
@@ -830,7 +871,7 @@ static void sg2_claims(void)
     /* nothing signed of the host's yet: no ladder */
     CHECK(claim_refused(&st, 0, 0, pre, GZ_SG_E_CLAIM));
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     /* the ladder: as the channel builds it, each rung signed by the member's HTLC key at pcp_host */
     CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK);
     CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK && memcmp(c.txid, s.txid, 32) == 0);
@@ -881,7 +922,7 @@ static void sg2_claims(void)
     var.htlcs[0].cltv_expiry = 801;
     memcpy(var.pcp_host, host_point[1], 33);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 1, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 1, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 1, NULL, 0, vn, &s) == GZ_SG_OK);
     CHECK(claim_refused(&st, 0, 0, pre, GZ_SG_E_CLAIM));
     CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &var, 1, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
     /* the signer's scratch is left zero */
@@ -890,6 +931,385 @@ static void sg2_claims(void)
         CHECK(memcmp(&W.member.sg->ch_claim[0], &z, sizeof z) == 0);
     }
 }
+
+/* ---- spec/safety-rule.md 3b (AX-R1, AX-R4; owner ruling 9): the register of automatic families ---- */
+static gz_ch_penalty_signed_t ax_pen[GZ_CH_MAX_PENALTY];
+
+static int ax_pen_zero(void)
+{
+    static const gz_ch_penalty_signed_t z;
+    uint32_t i;
+    for (i = 0; i < GZ_CH_MAX_PENALTY; i++)
+        if (memcmp(&ax_pen[i], &z, sizeof z) != 0) return 0;
+    return 1;
+}
+
+/* A state with one payment to the member (the claim's) and the host's commitment 0 signed by the member, so both
+ * automatic ladders of the signer, AX-1's penalties (with the host's secret 0) and AX-2's claims, can be asked for. */
+static void ax_state(gz_ch_state_t *st, uint8_t pre[32])
+{
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66];
+    memset(pre, 7, 32);
+    fresh_world();
+    chw_state(&W, st, 200000);
+    st->n_htlcs = 1;
+    st->htlcs[0].amount = 50000;
+    st->htlcs[0].cltv_expiry = 800;
+    st->htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st->htlcs[0].payment_hash);
+    points(st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
+}
+
+#ifndef GZ_AX_TEST_DROP
+/* RULE-SG:AX_REGISTERED: every family signed today admitted; an unknown label, 0, and every planned family
+ * (backed, coin, cover, late, ...) refused, as a peer, a tower or a restored journal would name them. The signer's
+ * two ladders of registered families sign exactly as before (no behaviour change for a registered family). */
+static void ax_register(void)
+{
+    static const uint32_t in_code[] = {GZ_AX_PENALTY, GZ_AX_CLAIM, GZ_AX_PAYOUT, GZ_AX_TREE, GZ_AX_DISTRIBUTION,
+                                       GZ_AX_ANCHOR_CHILD, GZ_AX_HOST_COMMIT, GZ_AX_HOST_HTLC, GZ_AX_HELD_CLOSE};
+    static const uint32_t refused[] = {GZ_AX_NONE, GZ_AX_BACKED, GZ_AX_COIN, GZ_AX_COVER, GZ_AX_LATE,
+                                       GZ_AX_HOOKED_TWIN, GZ_AX_TOWER_CHILD, GZ_AX_SALE_STEP, GZ_AX_POISON,
+                                       GZ_AX_HOST_SWEEP, GZ_AX_TIMED_VERSION, GZ_AX_RENEWAL, GZ_AX_DESTROY_TIMEOUT,
+                                       GZ_AX_END_, 0x7e57u, 0xffffu, 0x10001u};
+    gz_ch_state_t st;
+    uint8_t pre[32];
+    uint32_t i, np = 99, k = 99;
+    size_t nf = 0;
+    static gz_chw_file_t wf;
+    /* Kills ax-gate-admit-any, ax-reg-planned, ax-reg-unknown and ax-reg-match. */
+    for (i = 0; i < sizeof in_code / sizeof in_code[0]; i++) CHECK(gz_sg_ax_admit(in_code[i]) == GZ_SG_OK);
+    for (i = 0; i < sizeof refused / sizeof refused[0]; i++) CHECK(gz_sg_ax_admit(refused[i]) == GZ_SG_E_AX_FAMILY);
+    /* every family of the table, labels 1 to 21, one row each. Kills ax-reg-count. */
+    CHECK(gz_ax_families(&nf) != NULL && nf == (size_t)(GZ_AX_END_ - 1));
+    ax_state(&st, pre);
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
+    /* the watch engine holds the penalties under AX-1 only: under AX-2's label (a family the register admits, but
+     * not the penalties'), a planned one or an unknown one, nothing is held. Kills ax-watch-label. */
+    gz_chw_init(&wf, W.funding_txid, 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_CLAIM, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_LATE, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, 0x7e57u, 0, ax_pen, np) == GZ_CHW_E_FAMILY && wf.n_entries == 0);
+    CHECK(gz_chw_add_family(&wf, GZ_AX_PENALTY, 0, ax_pen, np) == GZ_CHW_OK && wf.n_entries == 1);
+    /* the check comes first: a malformed request is still refused as before, by its own error */
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, NULL, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0 &&
+          ax_pen_zero());
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, NULL, 0, 0, pre, claims, &k) == GZ_SG_E_ARG && k == 0);
+    /* no signer at all: refused as malformed, the signer's memory never reached (under UBSan, a member access
+     * through the null signer before the check failed here) */
+    {
+        static const uint8_t vn0[66];
+        gz_sg_ch_signed_t so;
+        CHECK(gz_sg_ch_penalties(NULL, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_E_ARG && np == 0);
+        CHECK(gz_sg_ch_claims(NULL, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_E_ARG && k == 0);
+        CHECK(gz_sg_ch_sign_other(NULL, W.member.h, &st, 0, NULL, 0, vn0, &so) == GZ_SG_E_ARG);
+        /* the same for the member's own commitment (review b L-3): refused before the signer's memory is reached */
+        {
+            static const uint8_t psig0[GZ_SG_CH_PSIG_LEN];
+            static gz_sg_ch_own_t own;
+            uint8_t sig[64], txid[32];
+            CHECK(gz_sg_ch_complete(NULL, W.member.h, &st, 0, NULL, 0, psig0, sig, txid) == GZ_SG_E_ARG);
+            CHECK(gz_sg_ch_sign_own(NULL, W.member.h, &st, 0, NULL, 0, &own) == GZ_SG_E_ARG);
+        }
+    }
+}
+
+/* ---- spec/safety-rule.md 3b.2 (audit of #382, M-2): what stands before each automatic signature of the signer's
+ * channel operations. The register's run-time admit is a constant in a product build, so for each family this
+ * shows the content checks 3b.2 names: a request that fails one of them is refused with its own error, its output
+ * zeroed, no signing nonce made and no number taken; the same request without the fault is signed. No tool
+ * checks the order of those checks in the source: these tests are what holds it. ---- */
+static const sg_ch_t *axc_chan(void)
+{
+    for (size_t i = 0; i < GZ_SG_CH_MAX; i++)
+        if (W.member.sg->chans[i].used && W.member.sg->chans[i].c == CHW_C) return &W.member.sg->chans[i];
+    return NULL;
+}
+
+/* The member's signature on the host's commitment 0 of `bad`, refused: the error, the output zeroed, no signing
+ * nonce made (the signer's nonce counter) and no number taken. */
+static void axc_other_refused(const gz_ch_state_t *bad, const uint8_t vn[66], gz_sg_err_t want, int line)
+{
+    static const gz_sg_ch_signed_t zero;
+    gz_sg_ch_signed_t s;
+    const sg_ch_t *ch = axc_chan();
+    uint64_t counter = W.member.sg->ch_counter, other_n = ch ? ch->other_n : 0;
+    gz_sg_err_t e;
+    memset(&s, 0xAA, sizeof s);
+    e = gz_sg_ch_sign_other(W.member.sg, W.member.h, bad, 0, NULL, 0, vn, &s);
+    if (e != want) printf("  axc_other_refused at line %d: got %d want %d\n", line, (int)e, (int)want);
+    CHECK(e == want && memcmp(&s, &zero, sizeof s) == 0);
+    CHECK(ch && W.member.sg->ch_counter == counter && ch->other_n == other_n);
+}
+#define AXC_OTHER_REFUSED(bad, vn, want) axc_other_refused((bad), (vn), (want), __LINE__)
+
+/* The faults of the state's binding to the bound channel (ch_state_ok), common to the four operations. */
+static void axc_bind_fault(const gz_ch_state_t *st, int which, gz_ch_state_t *bad, gz_sg_err_t *want)
+{
+    *bad = *st;
+    *want = which < 3 ? GZ_SG_E_OUTPOINT : GZ_SG_E_KIND;
+    if (which == 0) bad->funding_txid[0] ^= 1;                              /* another outpoint */
+    if (which == 1) bad->funding_vout ^= 1;
+    if (which == 2) bad->funding_amount += 1;                               /* another amount */
+    if (which == 3) memcpy(bad->member.delayed, st->host.delayed, 33);      /* a key that is not this signer's */
+    if (which == 4) memcpy(bad->member.revocation, st->host.revocation, 33);
+    if (which == 5) memcpy(bad->member.htlc, st->host.htlc, 33);
+}
+#define AXC_BIND_FAULTS 6
+
+/* AX-11, the host's commitment: no run-time admit; the state's binding, the claim delay and the signer's own build
+ * of the commitment stand before the nonce and the partial signature. */
+static void axc_host_commit(void)
+{
+    gz_ch_state_t st, bad;
+    gz_sg_ch_signed_t s;
+    gz_sg_err_t want;
+    uint8_t vn[66];
+    uint64_t counter;
+    fresh_world();
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        AXC_OTHER_REFUSED(&bad, vn, want);
+    }
+    bad = st;
+    bad.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;         /* SG-1: not this signer's D */
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_CLAIM);
+    bad = st;
+    memset(bad.pcp_host, 0, 33);                        /* no commitment can be built of it */
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_ARG);
+    /* the same state without a fault: one nonce, one signature, the number taken */
+    counter = W.member.sg->ch_counter;
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 0);
+    CHECK(W.member.sg->ch_counter == counter + 1 && axc_chan() && axc_chan()->other_n == 0);
+}
+
+/* AX-17, the host's HTLC second stages: the run-time admit (a constant; ax_drop_signer_17 shows its refusal), and
+ * the same content checks as AX-11 before the first signature, with the built timeouts' nSequence D. */
+static void axc_host_htlc(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t ht[GZ_CH_MAX_HTLC];
+    gz_ch_state_t st, bad;
+    gz_sg_ch_signed_t s;
+    gz_sg_err_t want;
+    uint8_t vn[66];
+    uint32_t nh = 0;
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 2;
+    st.htlcs[0].amount = 50000;   /* to the member: the host's HTLC-timeout */
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    st.htlcs[0].payment_hash[0] = 1;
+    st.htlcs[1].amount = 30000;   /* from the member: the host's HTLC-success */
+    st.htlcs[1].cltv_expiry = 900;
+    st.htlcs[1].payment_hash[0] = 2;
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        AXC_OTHER_REFUSED(&bad, vn, want);
+    }
+    bad = st;
+    bad.claim_delay = (uint16_t)(GZ_CH_CLAIM_DELAY_MIN - 1);
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_CLAIM);
+    bad = st;
+    bad.n_htlcs = GZ_CH_MAX_HTLC + 1;                   /* more payments than a commitment holds: nothing built */
+    AXC_OTHER_REFUSED(&bad, vn, GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 2);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2);
+    CHECK(gz_ch_check_htlc_sigs(ctx, &c, ht, nh, (const uint8_t(*)[64])s.htlc_sig, s.n_htlc) == GZ_CH_OK);
+}
+
+/* AX-1, the penalty ladders: the run-time admit first (a constant; ax_drop_signer_1), then the state's binding,
+ * the revoked commitment's secret and the signer's own build of the penalties, before the first signature. */
+static void axc_penalty(void)
+{
+    gz_ch_state_t st, bad;
+    gz_sg_err_t want;
+    uint8_t pre[32];
+    uint32_t np = 99;
+    ax_state(&st, pre);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        np = 99;
+        CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &bad, host_secret[0], ax_pen, &np) == want && np == 0 &&
+              ax_pen_zero());
+    }
+    np = 99;                                            /* CH-23: another commitment's secret */
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[1], ax_pen, &np) == GZ_SG_E_SECRET && np == 0 &&
+          ax_pen_zero());
+    np = 99;                                            /* the host's signer signs no penalty of the member's */
+    CHECK(gz_sg_ch_penalties(W.host.sg, W.host.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_E_KIND && np == 0 &&
+          ax_pen_zero());
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
+}
+
+/* AX-2, the claim ladder: the run-time admit first (a constant; ax_drop_signer_2), then the state's binding, the
+ * signer's own D, the payment's secret, the host commitment this signer last signed, and the ladder judged whole,
+ * before the first signature. */
+static void axc_claim(void)
+{
+    gz_ch_state_t st, bad;
+    gz_sg_err_t want;
+    uint8_t pre[32], other[32];
+    uint32_t k = 99;
+    ax_state(&st, pre);
+    memset(other, 8, 32);
+    for (int f = 0; f < AXC_BIND_FAULTS; f++) {
+        axc_bind_fault(&st, f, &bad, &want);
+        CHECK(claim_refused(&bad, 0, 0, pre, want));
+    }
+    bad = st;
+    bad.claim_delay = (uint16_t)(GZ_CH_CLAIM_DELAY_MIN - 1);   /* SG-1: not this signer's D */
+    CHECK(claim_refused(&bad, 0, 0, pre, GZ_SG_E_CLAIM));
+    CHECK(claim_refused(&st, 0, 0, other, GZ_SG_E_CLAIM));    /* not the payment's secret */
+    CHECK(claim_refused(&st, 0, 1, pre, GZ_SG_E_CLAIM));      /* no such payment */
+    CHECK(claim_refused(&st, 1, 0, pre, GZ_SG_E_CLAIM));      /* a commitment this signer has not signed */
+    bad = st;
+    bad.commit_feerate = 200;                                  /* another commitment for the number it signed */
+    CHECK(claim_refused(&bad, 0, 0, pre, GZ_SG_E_CLAIM));
+    bad = st;
+    bad.htlcs[0].offered_by_host = 0;                          /* a payment from the member: nothing to claim */
+    CHECK(claim_refused(&bad, 0, 0, pre, GZ_SG_E_CLAIM));
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k == 21);
+}
+
+/* ---- spec/channel.md 10.3c, the proposal that the signer derive this script (audit of #382, M-4; decision
+ * D-axfix-5): TODAY'S BEHAVIOUR, written down so that the change the proposal asks for must change this test
+ * knowingly. The signer takes the script its penalties and claims pay to from the caller at bind
+ * (gz_sg_ch_bind_t.payout_script) and derives nothing: a channel bound with a script of a key that is not the
+ * wallet's (here the host's factory key) is accepted, and both ladders are signed paying that script. When the
+ * signer derives the script from the wallet's own keys, this bind is refused and this test turns into that
+ * refusal. ---- */
+static int axc_holds(const uint8_t *raw, size_t len, const uint8_t script[34])
+{
+    for (size_t at = 0; at + 34 <= len; at++)
+        if (memcmp(raw + at, script, 34) == 0) return 1;
+    return 0;
+}
+
+static void payout_script_as_bound_today(void)
+{
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], pre[32], own[34], foreign[34];
+    uint32_t np = 0, k = 0, i;
+    memset(pre, 7, 32);
+    fresh_world();
+    memcpy(own, W.payout, 34);
+    CHECK(gz_ch_bip86_script(ctx, W.host.factory, foreign) == GZ_CH_OK && memcmp(foreign, own, 34) != 0);
+    /* the member's channel bound again, the caller naming the host's key as the member's payout script */
+    gz_sg_ch_unbind(W.member.sg, W.member.h);
+    memcpy(W.payout, foreign, 34);
+    CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);   /* accepted today */
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 1;
+    st.htlcs[0].amount = 50000;
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np) == GZ_SG_OK && np > 0);
+    for (i = 0; i < np; i++)
+        CHECK(axc_holds(ax_pen[i].raw, ax_pen[i].len, foreign) && !axc_holds(ax_pen[i].raw, ax_pen[i].len, own));
+    CHECK(gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k) == GZ_SG_OK && k > 0);
+    for (i = 0; i < k; i++)
+        CHECK(axc_holds(claims[i].raw, claims[i].len, foreign) && !axc_holds(claims[i].raw, claims[i].len, own));
+    memcpy(W.payout, own, 34);
+}
+#else
+/* The register compiled without one family (GZ_AX_TEST_DROP, ctests ax_drop_signer_1 and _2): the signer refuses
+ * that family's ladder first, on a request it signs in the full build, with nothing signed and its outputs zeroed;
+ * the other family still signs. The watch engine refuses the penalties when AX-1 is the family dropped. Kills
+ * ax-gate-penalties, ax-gate-claims, ax-watch-family, ax-watch-label (drop 2: AX-2's label), ax-watch-add-label
+ * (drop 2: the penalties held under AX-1) and ax-watch-admit
+ * (drop 1) (signer/tests/mutants.d/lblexc.txt). */
+#ifdef GZ_AX_TEST_DROP
+/* The register compiled without AX-17, the host's HTLC second stages (ctest ax_drop_signer_17; reviews a M1, b M-1):
+ * the member's signature on the host's commitment with a payment on it is refused first, for the family, nothing
+ * signed and its output zeroed; the same commitment without a payment, which carries no HTLC transaction, is
+ * signed (AX-11 is registered); the host's signer signs the member's copies, the host's own. */
+static void ax_drop17(void)
+{
+    gz_ch_state_t st, none;
+    gz_sg_ch_signed_t s;
+    uint8_t vn[66], pre[32];
+    CHECK(gz_sg_ax_admit(GZ_AX_HOST_HTLC) == GZ_SG_E_AX_FAMILY);
+    CHECK(gz_sg_ax_admit(GZ_AX_HOST_COMMIT) == GZ_SG_OK);
+    memset(pre, 7, 32);
+    fresh_world();
+    chw_state(&W, &st, 200000);
+    st.n_htlcs = 1;
+    st.htlcs[0].amount = 50000;
+    st.htlcs[0].cltv_expiry = 800;
+    st.htlcs[0].offered_by_host = 1;
+    gz_ch_sha256(pre, 32, st.htlcs[0].payment_hash);
+    points(&st, 0, 0);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    memset(&s, 0xaa, sizeof s);
+    /* the host's commitment with one payment refused for AX-17. Kills ax-gate-host-htlc, ax-gate-host-htlc-side
+     * and ax-gate-host-htlc-none (signer/tests/mutants.d/lblexc.txt). */
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_AX_FAMILY);
+    {
+        static const gz_sg_ch_signed_t zero;
+        CHECK(memcmp(&s, &zero, sizeof s) == 0);
+    }
+    none = st;
+    none.n_htlcs = 0;
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &none, 0, NULL, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 0);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 1);
+}
+#endif
+
+static void ax_drop(void)
+{
+    static gz_chw_file_t f;
+    gz_ch_state_t st;
+    uint8_t pre[32];
+    uint32_t np = 99, k = 99;
+    gz_sg_err_t ep, ec;
+    if (GZ_AX_TEST_DROP == GZ_AX_HOST_HTLC) {
+        ax_drop17();
+        return;
+    }
+    CHECK(gz_sg_ax_admit(GZ_AX_TEST_DROP) == GZ_SG_E_AX_FAMILY);
+    /* the dropped row is left with label 0, which names no family. Kills ax-reg-none. */
+    CHECK(gz_sg_ax_admit(GZ_AX_NONE) == GZ_SG_E_AX_FAMILY);
+    ax_state(&st, pre);
+    memset(ax_pen, 0xaa, sizeof ax_pen);
+    memset(claims, 0xaa, sizeof claims);
+    ep = gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], ax_pen, &np);
+    ec = gz_sg_ch_claims(W.member.sg, W.member.h, &st, 0, 0, pre, claims, &k);
+    gz_chw_init(&f, W.funding_txid, 0);
+#if GZ_AX_TEST_DROP == 1
+    CHECK(ep == GZ_SG_E_AX_FAMILY && np == 0 && ax_pen_zero());
+    CHECK(ec == GZ_SG_OK && k == 21);
+    /* a malformed request: the family's refusal comes before every other check */
+    CHECK(gz_sg_ch_penalties(NULL, 0, NULL, NULL, ax_pen, &np) == GZ_SG_E_AX_FAMILY);
+    CHECK(gz_chw_add(&f, 0, ax_pen, 1) == GZ_CHW_E_FAMILY && f.n_entries == 0);
+#else
+    CHECK(ec == GZ_SG_E_AX_FAMILY && k == 0 && claims_zero());
+    CHECK(ep == GZ_SG_OK && np > 0 && !ax_pen_zero());
+    CHECK(gz_sg_ch_claims(NULL, 0, NULL, 0, 0, NULL, claims, &k) == GZ_SG_E_AX_FAMILY);
+    /* the watch engine holds the penalties AX-1 signed, and nothing under another family's label */
+    CHECK(gz_chw_add_family(&f, GZ_AX_CLAIM, 0, ax_pen, np) == GZ_CHW_E_FAMILY && f.n_entries == 0);
+    CHECK(gz_chw_add(&f, 0, ax_pen, np) == GZ_CHW_OK && f.n_entries == 1);
+#endif
+}
+#endif
 
 /* ---- refusals: frozen, wrong role, foreign basepoints ---- */
 static void refusals(void)
@@ -907,7 +1327,7 @@ static void refusals(void)
         bad.host.htlc[5] ^= 1;
         bad.host.htlc[0] = st.member.htlc[0];
         memcpy(bad.host.htlc, st.member.htlc, 33);
-        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &bad, 0, vn, &s) == GZ_SG_E_KIND);
+        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &bad, 0, NULL, 0, vn, &s) == GZ_SG_E_KIND);
     }
     CHECK(gz_sg_ch_member_secret(W.host.sg, W.host.h, 0, sec) == GZ_SG_E_KIND);
     CHECK(gz_sg_ch_point(W.host.sg, W.host.h, 0, vn) == GZ_SG_E_KIND);
@@ -968,15 +1388,15 @@ static void sg1_claim_delay_tx(void)
     CHECK(timeouts == 1);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
     if (GZ_CH_RULE(GZ_CH_RULE_CLAIM_DELAY)) {
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 2);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK && s.n_htlc == 2);
         return;
     }
     /* rule off: the timeout at nSequence 1 is refused, nothing signed; Kills sg1-tx */
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_CLAIM);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_CLAIM);
     CHECK(memcmp(&s, &zero, sizeof s) == 0);
     /* the refusal is that transaction's: the same number without the payment
      * to the member (no timeout) is still free and signed */
-    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &none, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &none, 0, NULL, 0, vn, &s) == GZ_SG_OK);
 }
 #endif
 
@@ -1001,20 +1421,20 @@ static void cn_1b_pair(void)
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, hvn) == GZ_SG_OK);
     for (uint8_t form = GZ_CH_LEAF_FORM_SOLO; form != 0; form = form == GZ_CH_LEAF_FORM_SOLO ? 2 : 0) {
         st.leaf_form = form;
-        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT &&
+        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT &&
               memcmp(&s, &zs, sizeof s) == 0);
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, hvn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, hvn, &s) == GZ_SG_E_OUTPOINT);
         CHECK(W.host.sg->chans[W.host.h - 1].other_n == GZ_SG_CH_NONE &&
               W.member.sg->chans[W.member.h - 1].other_n == GZ_SG_CH_NONE);
     }
     /* the leaf-pair form signs, and the member's completion is refused with the solo form, its nonce kept */
     st.leaf_form = GZ_CH_LEAF_FORM_PAIR;
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
     st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid) == GZ_SG_E_OUTPOINT &&
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_E_OUTPOINT &&
           memcmp(sig, zero, 64) == 0);
     st.leaf_form = GZ_CH_LEAF_FORM_PAIR;
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_OK);
     CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
     {
         static gz_ch_commit_t c;
@@ -1048,20 +1468,20 @@ static void rule_ch1(void)
     st.funding_amount = CHW_KICK;
     points(&st, 0, 0);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
-    e1 = gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s);
-    e2 = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid);
+    e1 = gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s);
+    e2 = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, NULL, 0, s.psig, sig, txid);
     if (GZ_CH_RULE(GZ_CH_RULE_CH1)) {
         static const gz_sg_ch_signed_t zero;
         CHECK(e1 == GZ_SG_E_OUTPOINT && memcmp(&s, &zero, sizeof s) == 0);
         CHECK(e2 == GZ_SG_E_OUTPOINT);
         /* the member signs no host commitment spending it either */
         CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT);
         /* nor another output of the leaf */
         chw_state(&W, &st, 0);
         st.funding_vout = 1;
         points(&st, 0, 0);
-        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_OUTPOINT);
     } else {
         CHECK(e1 == GZ_SG_OK && e2 == GZ_SG_OK);
         CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_KICK));   /* the loss: the leaf's input is spent */
@@ -1082,10 +1502,10 @@ static void rule_nonce_once(void)
     chw_state(&W, &st, 0);
     points(&st, 0, 0);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s1) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s2) == GZ_SG_OK);
-    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s1.psig, sig1, txid) == GZ_SG_OK);
-    e = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s2.psig, sig2, txid);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, NULL, 0, vn, &s2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, NULL, 0, s1.psig, sig1, txid) == GZ_SG_OK);
+    e = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, NULL, 0, s2.psig, sig2, txid);
     if (GZ_CH_RULE(GZ_CH_RULE_NONCE_ONCE)) {
         CHECK(e == GZ_SG_E_NUMBER);
     } else {
@@ -1153,8 +1573,8 @@ static void rule_reveal_point(void)
     /* commitment 1 on the member's point 0 (the host's point 1) */
     points(&st, 0, 1);
     CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 1, vn) == GZ_SG_OK);
-    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, vn, &s) == GZ_SG_OK);
-    e = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s.psig, sig, txid);
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 1, NULL, 0, vn, &s) == GZ_SG_OK);
+    e = gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s.psig, sig, txid);
     CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK);
     CHECK(sg_ch_secret(W.host.sg, CHW_C, SG_CH_KEY_REV, rb) == GZ_SG_OK);
     if (GZ_CH_RULE(GZ_CH_RULE_REVEAL)) {
@@ -1162,7 +1582,7 @@ static void rule_reveal_point(void)
         CHECK(!chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));   /* no signature came out */
         /* nothing completed and no nonce used: the same call is refused the
          * same way (not GZ_SG_E_NONCE), and secret 0 stays */
-        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, s.psig, sig, txid) == GZ_SG_E_SECRET);
+        CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 1, NULL, 0, s.psig, sig, txid) == GZ_SG_E_SECRET);
         CHECK(gz_sg_ch_member_secret(W.member.sg, W.member.h, 0, sec) == GZ_SG_E_NUMBER);
     } else {
         CHECK(e == GZ_SG_OK);
@@ -1176,7 +1596,21 @@ static void rule_reveal_point(void)
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+#ifdef GZ_AX_TEST_DROP
+    ax_drop();
+    chw_free(&W);
+    secp256k1_context_destroy(ctx);
+    return check_done();
+#endif
 #if GZ_CH_RULE_OFF == 0
+#ifndef GZ_AX_TEST_DROP
+    ax_register();
+    axc_host_commit();
+    axc_host_htlc();
+    axc_penalty();
+    axc_claim();
+    payout_script_as_bound_today();
+#endif
     commit_zero();
     failed_check();
     one_per_number();

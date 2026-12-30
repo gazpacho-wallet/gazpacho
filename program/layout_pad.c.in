@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: MIT */
+/* DG-T6a's code placement variants (program/CMakeLists.txt): linked right
+ * after main.c into a copy of a test executable, this never-called function
+ * moves all the code linked after it by @GZP_PAD@ bytes, so the same machine
+ * code sits at other offsets within its pages and cache lines. */
+void gzp_layout_pad(void);
+void gzp_layout_pad(void) { __asm__ volatile(".skip @GZP_PAD@, 0x90"); }

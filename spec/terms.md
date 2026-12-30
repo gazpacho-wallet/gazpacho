@@ -6,6 +6,12 @@ Conventions (integers, `point`, `sig`, `TH`) are those of `messages.md` section 
 
 **Re-import of SuperScalar `50f7fa13` (2026-11-16).** Tree transactions are version 3 (TRUC), and each pays the tree fee rate for its own exact signed size instead of one fee for every transaction. Section 4.2's fee and funding rules, its build table and T7 changed with it; T1 to T6 did not.
 
+## Changes, 2026-12-23: invitation-only before type 38 is decoded (piece invite1)
+
+SAFE lane; not itself reviewed. The host's checks of an invitation-only lobby are built (`messages.md` 6.3, 6.11), but core/tree's terms decoder does not yet take type 38, so a record carrying it is still refused as an unknown even type.
+
+- `[DEVIATION] D-invite1-2 Where "invitation-only" lives until type 38 is decoded — section 3 makes it type 38 of the outer record, signed and frozen with the terms — options: (a) decode type 38 in core/tree now; (b) the host's own setting, saved with the lobby when it opens (journal lobby_opened field 12) and never changed — (b) for this piece: core/tree's decoder is shared with the signer's hold and is outside the piece's files; members learn the setting only from a refusal (reason 16) until (a) — revisit in the next lobby piece: decode type 38, make the host take the setting from its terms, and refuse terms whose type 38 disagrees with field 12.`
+
 ## Changes, 2026-12-17: the solo tree (job solospec; owner question 1, "okay, yes on 1")
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6); until it is, new design-2 proposals follow 4.2 or 4.2a as the code builds them, and nothing in 4.2b binds the code. The owner approved on 2026-12-17 that in every new design-2 factory a solo member's channel sits directly on the last tree transaction (`docs/notes/solo-leaf.md`, #295). New section **4.2b**: the shape, the amounts (bottom-up, every channel output exactly c), the `round_propose` records that mark it (54 `leaf_form`, 56 `slot_kinds`, absent meaning every member solo), and **the receipt floor** that E1 measured (the import's minimum funding binds first under this tree, so 4.2a's "never binds" does not hold here). Section 7 step 5 reads 4.2b's floor for a member that signs solo trees. Spare rules 0 and 1 (4.2, 4.2a) stay for INTERIM and for design-2 factories saved under them (MT-55, MT-78). Vectors: `tools/spec-vectors.py` section SOLO. Decisions D-solospec-1, -2, -5 (`SOLO-TREE.md` 8). Numbers taken: `round_propose` records 54 and 56 (free on main and on every remote branch and local clone on 2026-12-17).
@@ -634,6 +640,18 @@ Each lobby is shown in one of three classes:
 | **Does not fit** | A fixed term, or a current value, is outside the member's limits | Never readies |
 
 At the freeze, a "fits only now" lobby whose frozen values fit becomes, in effect, "fits": the values can no longer move.
+
+**The join rule** (`docs/MILESTONE-PLAN.md` ruling 37, the owner's; 2026-12-28; SAFE lane, not itself reviewed). A member joins only a factory whose host pre-pays exits at R (term 32) or more of the **minimum R of the network** (term 2). It is a condition of joining and of signing the creation; it never refuses a payment. It is not one of the member's own conditions: no setting loosens it, and a member's own `min_tree_feerate` may only ask for more.
+
+| Network | Minimum R | |
+|---|---|---|
+| signet | 100 sat/kvB (0.1 sat/vB) | **[CRITICAL] D-joinr-1**: the owner's low point for test networks, not yet confirmed as this minimum |
+| the main network, and every other | none decided | Nothing is joined there: a network without a minimum refuses every R. Register row 268: the main network's is set at mainnet planning |
+
+- **Compared**: R in sat/kvB, as signed, with the minimum; equal passes. No arithmetic is done on either. An absent R, 0, or one above term 32's range is refused earlier, as terms that do not decode or are out of bounds; no value stands in for it.
+- **When**: (1) wherever terms are compared with the member's conditions, before them, so from the first reading of the terms, before a `join` is made or saved, before every `ready` and before the answer to the ready check: the lobby **does not fit**; (2) again on the rate the proposal asks the member to sign (`round_propose` record 30), before any nonce: reason 9. The host cannot change R after the join (it is in the outer record, whose digest names the lobby, and `safety-rule.md` C8 holds record 30 to it), and (2) does not rely on that.
+- **Not judged**: a proposal replayed from the member's own journal, and a creation already handed over. A seat whose round has started is not made unready by (1); a proposal of that round the member has not yet taken is still judged by (2). Only a seat taken by a version without the rule can be there.
+- **The host is told**: the preview of a draft under the minimum carries a warning with both rates (`local-api.md` 15.1). It may still open the lobby.
 
 **The exit-fee rate and the exit cost** (S3, 2026-12-08; register row 193; `docs/design-2026-12/DESIGN-2-BUILD.md` TM-2, TM-4). Three conditions, each the member's own:
 

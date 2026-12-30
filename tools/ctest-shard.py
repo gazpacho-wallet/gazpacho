@@ -159,7 +159,7 @@ def plan(tests, n, serial=None, weights=None, default=None):
             loads[i] = ls[i - 1]
         s = Load()
         for x in alone:
-            s.add(dict(by_name[x], serial=True), weights.get(x, default))
+            s.add(by_name[x], weights.get(x, default))   # its own RUN_SERIAL: the shard runs ctest -j 4 too
         loads["serial"] = s
     # the proof that the shards are a partition: every test once, in exactly one shard
     count = {}

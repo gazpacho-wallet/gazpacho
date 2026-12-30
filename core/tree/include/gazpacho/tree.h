@@ -208,6 +208,16 @@ int gz_tree_requirement(const uint8_t *levels, size_t n_levels, uint32_t n_membe
 size_t gz_tree_member_path(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint32_t member,
                            uint8_t *depth, uint8_t outs[GZ_TREE_MAX_DEPTH + 2]);
 
+/* local-api.md 16.1 `tree.path`, read only: the member's place at each level of
+ * the same split as gz_tree_member_path, root first. For level k (0-based)
+ * `index[k]` is which child the member's branch is (0-based), `of[k]` how many
+ * children that node has, and `below[k]` how many members that child holds.
+ * Returns the member's leaf depth d (the entries written), or 0 for an invalid
+ * split or a member out of range. */
+size_t gz_tree_member_place(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint32_t member,
+                            uint8_t index[GZ_TREE_MAX_DEPTH], uint8_t of[GZ_TREE_MAX_DEPTH],
+                            uint32_t below[GZ_TREE_MAX_DEPTH]);
+
 /* ---------------------------------------------------- exit arithmetic */
 
 /* exit.md 4.3: the member's constants. Heights are signed 64-bit, so an end
@@ -698,8 +708,10 @@ typedef enum {
     /* The solo tree (solo-1, solo-2; safety-rule.md 3a), appended so no earlier value moves */
     GZ_CHK_C8_TREE_FORM,          /* records 54 or 56 where this software accepts neither, or a mix that is
                                      no tree (messages.md 7.2; reason 9) */
-    GZ_CHK_C8_SOLO_AMOUNT         /* terms.md 4.2b step 4: an amount on a solo tree's bytes that is not
+    GZ_CHK_C8_SOLO_AMOUNT,        /* terms.md 4.2b step 4: an amount on a solo tree's bytes that is not
                                      exactly c, a node's R_S, or its outputs + fee + anchor (reason 9) */
+    GZ_CHK_C2_PAYOUT_CROSS_CHECK  /* G43: the end-date payouts to sign are not the ones the member's wallet
+                                     works out by itself from the signed terms (reason 1) */
 } gz_chk_t;
 
 uint16_t gz_tree_reason(gz_chk_t c);
@@ -1627,5 +1639,49 @@ int gz_tree_held_d2_check(const gz_tree_held_d2_t *h);
  * the held set's tree (same transactions, in order) and the set passes
  * gz_tree_held_d2_check. */
 int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t);
+
+/* ------------------------------------------- the payout cross-check (G43; crosscheck.c)
+ *
+ * docs/MILESTONE-PLAN.md section 8 (M4); design-2026-12/DESIGN-2-BUILD.md 2.4a;
+ * exit.md 3.1, 3.1a and 3.3. Before it signs, the member works out every payout
+ * the end date owes from the signed terms and the inputs below, without the
+ * builder's code (payout.c, model.c, shape.c; what the two share and what comes
+ * from the proposal: crosscheck.c), and compares each payout it is asked to sign:
+ * every byte (outpoint, amounts, scripts, their order, the fee left, the lock
+ * time), what it spends, who signs it, and the message signed. */
+typedef struct {
+    const gz_terms_outer_t *terms;      /* the signed terms: shapes, channel_sat, tree_feerate */
+    uint8_t leaf_form;                  /* GZ_TREE_LEAF_FORM_*: PAIR is spare rule 1's leaf pair. SOLO is the
+                                           seam for solo-6: no member's check passes it yet */
+    uint32_t n_members, own;            /* own: this member's place, from 0 */
+    const uint8_t *host_key;            /* 33 bytes: the round's factory keys */
+    const uint8_t (*member_keys)[33];
+    const uint8_t (*scripts)[34];       /* record 64, in member order */
+    const uint8_t *own_script;          /* this member's own copy, used for its own outputs */
+    const uint8_t *funding_txid;        /* internal order */
+    uint32_t funding_vout;
+    uint32_t end_height;                /* E, within C8's bounds */
+    uint32_t spare_delay;               /* record 32, within C8's bounds */
+    const gz_tree_crypto_t *crypto;     /* agg_tweak only */
+} gz_xc_in_t;
+/* One payout as the member is asked to sign it. */
+typedef struct {
+    const uint8_t *tx;                  /* unsigned, no witness */
+    size_t tx_len;
+    uint64_t spent_amount;
+    const uint8_t *spent_script;        /* 34 bytes */
+    const uint8_t *leaf;                /* the spent output's one leaf hash, or NULL */
+    const uint8_t *sighash;             /* the message to sign */
+    uint32_t first, count;              /* its signers: the host and members [first, first + count) */
+} gz_xc_item_t;
+/* Fills *it with payout i; 0 if there is none. What it points to need last
+ * only until the next call: each i is asked for once, in order. */
+typedef int (*gz_xc_item_fn)(void *ctx, uint32_t i, gz_xc_item_t *it);
+/* The n payouts asked for against the member's own, in exit.md 3.1's order
+ * (the distribution, then by tree transaction and output). GZ_CHK_OK, or
+ * GZ_CHK_C2_PAYOUT_CROSS_CHECK with *at (may be NULL) the first payout that
+ * differs, is missing or is one too many; GZ_CHK_CRYPTO if a key could not
+ * be aggregated; GZ_CHK_ARGUMENT. */
+gz_chk_t gz_tree_payout_cross_check(const gz_xc_in_t *in, gz_xc_item_fn item, void *ctx, uint32_t n, int32_t *at);
 
 #endif

@@ -1,0 +1,54 @@
+# The guards (ports/chain/guard.c and their hooks in chainw.c). Each names its
+# killing test in tests/test_guard.c with "Kills NAME". Format: watch_mutants.txt.
+g-mainnet ## guard.c ## cfg->attempts == 0 ||\n      !gz_network_is_test(cfg->network)) ## cfg->attempts == 0)
+g-look-late ## guard.c ## g->s[i].next = now + GZ_CHAINW_LOOK_MS;\n  g->looked = true; ## g->s[i].next = now + 2u * GZ_CHAINW_LOOK_MS;\n  g->looked = true;
+g-again-always ## guard.c ## if (!first && !again) return; ## ;
+g-again-never ## guard.c ## if (!first && !again) return; ## if (!first) return;
+g-fetched-again ## guard.c ## if (known_of(&gs->r[i], o.spender_txid) == NULL) { ## if (true) {
+g-agreed-ignored ## guard.c ## (!(r->agreed && same(r->agreed_txid, txid)) || now - gs->tip_at >= GZ_CHAINW_ONE_SOURCE_AGAIN_MS) ## true
+g-tip-ignored ## guard.c ## if (at_ms > gs->tip_at) gs->tip_at = at_ms; ## (void)gs;\n  (void)at_ms;
+g-no-tip ## guard.c ##  || now - gs->tip_at >= GZ_CHAINW_ONE_SOURCE_AGAIN_MS); ## );
+g-agreed-other ## guard.c ## (r->agreed && same(r->agreed_txid, txid)) ## r->agreed
+g-agreed-stays ## guard.c ## r->agreed = ev->kind == GZ_CHAINW_OUTPOINT_SPENT; ## r->agreed = true;
+g-engine-telling ## guard.c ## known_add(r, ev->txid, ev->vin)->told_at = now_of(gs); ## ;
+g-first-shared ## guard.c ## bool first = !g->s[i].named || !same(g->s[i].txid, txid); ## bool first = k->told_at == 0;
+g-failed-forgets ## guard.c ## g->st.failed++; /* no answer ## g->s[i].named = false;\n    g->st.failed++; /* no answer
+g-unspent-kept ## guard.c ## if (!o.spent || (g->s[i].named && !same(g->s[i].txid, o.spender_txid))) g->s[i].named = false; ## ;
+g-unverified ## guard.c ## g->st.unverified++;\n      return; ## g->st.unverified++;
+g-held-asked ## guard.c ## if (r->held && !r->release_set) continue; ## ;
+g-release-any ## guard.c ## !r->held || !same(r->txid, txid)) continue; ## !r->held) continue;
+g-release-later ## guard.c ## if (r->release_set && r->release_at <= at) continue; ## ;
+g-held-again ## guard.c ## if (r != NULL && !r->held) held = false; ## ;
+g-network-ignored ## guard.c ## if (!g->network_ok) {\n    /* ## if (false) {\n    /*
+g-network-forgotten ## guard.c ## g->wrong = true; ## ;
+g-copy-twice ## guard.c ## if (k < g->n_q) {\n      /* ## if (false) {\n      /*
+g-refusal-argued ## guard.c ## if (r == GZ_CHAIN_REJECTED || r == GZ_CHAIN_INVALID_ARG) { ## if (r == GZ_CHAIN_INVALID_ARG) {
+g-tries ## guard.c ## if (++c->tries >= cfg->attempts) { ## if (++c->tries > cfg->attempts) {
+g-backoff ## guard.c ## wait *= 2; ## wait *= 1;
+g-asked-hurries ## guard.c ## g->q[k].tries = 0; ## g->q[k].tries = 0;\n      g->q[k].due = 0;
+g-tries-not-again ## guard.c ## g->q[k].tries = 0; ## ;
+g-flight-refused ## guard.c ## if (c->again) { ## if (false) {
+g-flight-taken ## guard.c ## if (r == GZ_CHAIN_OK) {\n    g->st.sent++; ## if (r == GZ_CHAIN_OK && !c->again) {\n    g->st.sent++;
+g-fifth ## guard.c ## if (r == NULL) return false; ## if (r == NULL) r = &gs->r[0];
+g-looks-first ## guard.c ## if (g->looked) l = -1;\n    else c = -1; ## c = -1;
+g-copies-first ## guard.c ## if (g->looked) l = -1;\n    else c = -1; ## l = -1;
+g-full-grows ## guard.c ## if (at == COPIES) return false; ## if (at == COPIES) at = COPIES - 1u;
+g-penalty-refused ## guard.c ## if (!make_room(g, tx)) { ## if (true) {
+g-order-plain ## guard.c ## if (c > best) { ## if (best < 0) {
+g-evict-oldest ## guard.c ## if (c < low || (c == low && at != COPIES)) { ## if (c < low) {
+g-own-class ## guard.c ## same(g->s[i].txid, t->spends[n])) return 2; ## same(g->s[i].txid, t->spends[n])) c = 1;
+g-stays-cut ## guard.c ## /* the requests of the old generation have ended: this guard makes them all */\n  if (g->src.interrupt != NULL) g->src.interrupt(g->src.interrupt_ctx, false); ## ;
+g-stale-told ## guard.c ## return !g->all->stop && g->gen == g->all->gen && g->all->r[i].serial == serial; ## (void)i;\n  (void)serial;\n  return !g->all->stop;
+g-dropped-told ## guard.c ## g->gen == g->all->gen && g->all->r[i].serial == serial; ## g->gen == g->all->gen && (i == i || serial != 0);
+g-void-waits ## guard.c ## r->first == g->s[i].first) g->s[i].next = 0; ## r->first == g->s[i].first) return;
+g-set-again-hurries ## guard.c ## if (s->first != r->first) s->next = 0; ## s->next = 0;
+g-set-again-silent ## guard.c ## s->first = r->first;\n      s->named = false; ## s->first = r->first;
+g-room-stale ## guard.c ## if (gs->cfg.put(gs->cfg.put_ctx, &ev) != 1) continue; ## while (gs->cfg.put(gs->cfg.put_ctx, &ev) != 1) continue;
+g-every-output ## chainw.c ## if (rc == GZ_CHAINW_OK && m == NULL) {\n      m = ## if (rc == GZ_CHAINW_OK && w->guards != NULL && !tx) (void)gz_guards_watch(w->guards, txid, vout, false);\n    if (rc == GZ_CHAINW_OK && m == NULL) {\n      m =
+g-agreed-rank ## guard.c ## if (same(r->agreed_txid, t->spends[n])) c = 1; ## ;
+g-unspent-rank ## guard.c ## if (r->agreed) memcpy(r->agreed_txid, ev->txid, GZ_HASH_LEN); ## memcpy(r->agreed_txid, ev->txid, GZ_HASH_LEN);
+g-set-again-forgets ## guard.c ## if (r->serial == 0) memset(r, 0, sizeof *r); ## memset(r, 0, sizeof *r);
+g-room-lost ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_broadcast(&w->room); ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_signal(&w->room);
+k-guard-release ## chainw.c ## if (rc == GZ_CHAINW_OK && w->guards != NULL) gz_guards_release(w->guards, txid, delay_ms); ## ;
+k-guard-stop-interrupt ## guard.c ## gs->stop = true;\n  interrupt_all(gs); ## gs->stop = true;\n  pthread_cond_broadcast(&gs->cv);
+k-guard-reset ## chainw.c ## if (w->guards != NULL) gz_guards_reset(w->guards); ## ;

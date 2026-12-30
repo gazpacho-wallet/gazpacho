@@ -135,8 +135,8 @@ profile-out-bytes-skipped ## exit_engine.c ## if (n->out_kind[o] == GZ_OUT_CHILD
 plan-host-partial ## exit_engine.c ## if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out); ## (void)e;
 # Slice 1.5 S1 step 6 (program_slice15_s1): a live sweep sent again at a reorganisation's block (test_sweep_reorg).
 sweep-reorg-gone ## exit_engine.c ## for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0; ## (void)0;
-sweep-reorg-lower-only ## exit_engine.c ## if (x->tip_known && c->height <= x->tip && memcmp ## if (x->tip_known && c->height < x->tip && memcmp
-sweep-reorg-same-hash ## exit_engine.c ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) == 0)
+sweep-reorg-lower-only ## exit_engine.c ## if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0))) ## if (x->tip_known && c->height < x->tip)
+sweep-reorg-same-hash ## exit_engine.c ## if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0))) ## if (x->tip_known && (c->height < x->tip || (c->height == x->tip && memcmp(c->block_hash, x->tip_hash, 32) == 0)))
 # Review rev2nd191 F1: a spender reported gone (GZ_CHAIN_OUTPOINT_UNSPENT) is no longer counted (test_sweep_reorg_not_back, test_reorg).
 unspent-ignored ## exit_engine.c ## if (!f || !f->watched || !f->known || memcmp(f->spender, c->txid, 32) != 0) { x->dropped++; return GZ_OK; } ## { x->dropped++; return GZ_OK; }
 unspent-left-ignored ## exit_engine.c ## if (!f->known && f->left) return 1; ## (void)0;
@@ -243,7 +243,7 @@ w1-no-rebroadcast ## exit_engine.c ##     if (!x->pst[j].bcast_known || x->pst[j
 w1-buried-early ## exit_engine.c ## if (c >= x->plan.c.B && now < GZ_XE_ST_BURIED) ## if (c >= 1 && now < GZ_XE_ST_BURIED)
 w1-ended-no-outputs ## exit_engine.c ## if (n && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL) ## if (0 && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL)
 w1-leaf-skip ## exit_engine.c ##     if (node_conf(x, L) == 0) return step_due(x, L, out); ##     if (node_conf(x, L) == 0) return GZ_OK;
-w1-load-held-twice ## exit_engine.c ## if (x->have_held || x->started || !gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT; ## if (!gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT;
+w1-load-held-twice ## exit_engine.c ## if (x->have_held || x->started || !held_decode(s.data, s.len, x->solo != NULL, &x->held)) return GZ_ERR_CORRUPT; ## if (!held_decode(s.data, s.len, x->solo != NULL, &x->held)) return GZ_ERR_CORRUPT;
 w1-resume-pay ## exit_engine.c ##             if ((st = send_pay(x, j, x->pst[j].child_len ? x->pst[j].child : NULL, x->pst[j].child_len, out)) != GZ_OK)\n                return st;\n            x->pst[j].bcast_known = 0; ##             x->pst[j].bcast_known = 0;
 w2-budget-whole ## exit_engine.c ##     if (bid > gain) bid = gain;\n    return pay_bump ## \n    return pay_bump
 w2-gain-owed ## exit_engine.c ## theirs = x->owed_sat; ## theirs = 0;
@@ -265,7 +265,7 @@ w1-leaf-early ## exit_engine.c ##     if (leaf_wait_spare(x, i)) { ##     if (0)
 w1-leaf-wait-late ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip <= (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 w1-leaf-wait-early ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip + 1 < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 l1-own-payout-s8 ## exit_engine.c ## if (kind != K_ANCHOR && own_payout(x, kind, i, f->spender)) return GZ_XE_S1; ## (void)0;
-w1-path-done-held ## exit_engine.c ## if (x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out); ## if (x->st[i - 1].state == GZ_XE_ST_BURIED) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
+w1-path-done-held ## exit_engine.c ## >= p->c.B && !x->have_held)\n            return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out); ## >= p->c.B)\n            return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
 # W3 (the locked watcher runs W1 from the bundle): each killed by test_w3_locked or test_w3_refusals.
 xb-payouts-not-loaded ## exit_bundle.c ## if (GZ_XB_RULE(GZ_XB_RULE_PAYOUTS)) { ## if (0) {
 xb-host-plan-runs ## exit_bundle.c ## if (x->plan.host) return GZ_XB_NOT_PAYOUT; ## (void)0;
@@ -287,7 +287,7 @@ b010-own-save ## exit_engine.c ## if (save_at < out->count && out->slots[save_at
 b010-asked-every-tip ## exit_engine.c ## if (asked_before(x, txid)) return GZ_OK; ## if (0) return GZ_OK;
 b010-bump-payout-anchor ## exit_engine.c ## if (!pkg_paid(x, h->tx, h->len, in, 0, &paid)) { paid = 0; fee = UINT64_MAX; } ## if (!pkg_paid(x, h->tx, h->len, in, 1, &paid)) { paid = 0; fee = UINT64_MAX; }
 b010-step-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL, ## if (0 && (st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,
-b010-step-risk-paid ## exit_engine.c ## gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return pushes(x) ? child_push(x, i, out) : send_step ## gz_fc_judge_fixed(fee, x->fee_cap), paid, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return pushes(x) ? child_push(x, i, out) : send_step
+b010-step-risk-paid ## exit_engine.c ## gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,\n                             at, out)) ## gz_fc_judge_fixed(fee, x->fee_cap), paid, NULL,\n                             at, out))
 b010-sweep-raced ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 1, UINT64_MAX)) == GZ_FC_ASK) {
 b010-sweep-never-refused ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == 99) {
 b010-sweep-resigned ## exit_engine.c ## if (x->sweep_asked && x->sweep_asked_key == key) return GZ_OK; ## if (0 && x->sweep_asked_key == key) return GZ_OK;
@@ -364,7 +364,7 @@ push-child-unchecked ## exit_engine.c ## if (len > sizeof x->child_buf || !child
 push-check-lock ## exit_engine.c ## if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0; ## if (info.version != 3 || info.n_in < 2) return 0;
 push-check-sum ## exit_engine.c ## if (sum != anchor + coin - fee) return 0; ## (void)0;
 push-child-vsize ## exit_engine.c ## if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0; ## (void)0;
-push-load-ignored ## exit_engine.c ## if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) child_remember(x, i, id.data); ## (void)tp;
+push-load-ignored ## exit_engine.c ##                     child_remember(x, i, id.data);\n                    pkg_sent ##                     (void)0;\n                    pkg_sent
 push-none-silent ## exit_engine.c ## if ((st = log_note(x, out, "exit_child_none")) != GZ_OK) return st; ## (void)0;
 push-none-every-tip ## exit_engine.c ##     if (!x->child_none_noted) {\n        x->child_none_noted = 1; ##     if (1) {\n        x->child_none_noted = 1;
 push-asked-every ## exit_engine.c ## if (x->dc[i].asked_fee != fee) { ## if (1) {
@@ -507,7 +507,7 @@ b0-1-input-no-reset ## exit_engine.c ##     if (ih != x->pst[j].in_height) {\n  
 b0-1-reorg-no-retry-reset ## exit_engine.c ##         x->pst[j].retry_tip = 0;                                  /* out of a block ##         (void)0;                                  /* out of a block
 b0-1-unsynced-bids ## exit_engine.c ##         if (!x->tip_synced) return GZ_OK;\n        x->pst[j].again = 1; ##         x->pst[j].again = 1;
 b0-1-fee-no-reset-other ## exit_engine.c ##         x->pst[j].other_n = 0;\n        x->pst[j].retry_tip = 0;\n        if (!x->tip_synced) ##         if (!x->tip_synced)
-b0-1-load-no-txid-check ## exit_engine.c ##  || memcmp(ctxid, txid, 32) != 0\n ## \n
+b0-1-load-no-txid-check ## exit_engine.c ##  || memcmp(ctxid, txid, 32) != 0\n ## \n ## 1
 b0-1-child-script ## exit_engine.c ##     if (sl != own_len || memcmp(script, own, sl) != 0 || bid > h->own_amount ##     if (bid > h->own_amount
 b0-1-child-value ## exit_engine.c ## || bid > h->own_amount || v != h->own_amount - bid) return 0; ## || bid > h->own_amount) return 0;
 b0-1-anchor-child-unheard ## exit_engine.c ## if (!is_pay && !is_own && memcmp(atx, c->txid, 32) != 0) continue; ## if (!is_pay && !is_own && memcmp(x->held.p[j].child, c->txid, 32) != 0) continue;
@@ -842,6 +842,8 @@ s3q-t-req-moved ## exit_request.c ## if (q->saved) return GZ_XQ_ASK_HELD; ## (vo
 s3q-prefreeze-unbounded ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## if (in->in_flight) return GZ_XQ_ASK_WAIT;
 s3q-prefreeze-off ## exit_request.c ## if (in->in_flight && in->waited_s < k->prefreeze_s) return GZ_XQ_ASK_WAIT; ## (void)0;
 s3q-prefreeze-payments-go-on ## exit_request.c ## q->freezing = 1; ## q->freezing = 0;
+s3q-refusal-stays-frozen ## exit_request.c ## q->freezing = 0; ## (void)0;
+s3q-reopen-keeps-ended ## exit_request.c ## q->ended = 0; ## (void)0;
 s3q-accepted-before-save ## exit_request.c ## q->saved = 1;\n    q->t_req = in->tip; ## q->saved = 0;\n    q->t_req = in->tip;
 s3q-abandon-keeps ## exit_request.c ## memset(q, 0, sizeof *q); ## (void)q;
 s3q-signs-after-save ## exit_request.c ## return !q->saved && !q->freezing; ## return !q->freezing;
@@ -875,20 +877,87 @@ s3d-both-msat ## exit_drain.c ## if (ch->own_msat / 1000u != 0 || ch->host_msat 
 s3d-in-flight-own-only ## exit_drain.c ## if (ch->own_htlcs || ch->host_htlcs) return 0; ## if (ch->own_htlcs) return 0;
 s3d-in-flight-host-only ## exit_drain.c ## if (ch->own_htlcs || ch->host_htlcs) return 0; ## if (ch->host_htlcs) return 0;
 s3d-update-ignored ## exit_drain.c ## if (ch->pending) return 0; ## (void)0;
-s3d-spent-ignored ## exit_drain.c ## if (in->output_spent) return GZ_XD_OK; ## (void)0;
 s3d-payout-watch-dropped ## exit_drain.c ## d->payout_watch = 1; ## d->payout_watch = (uint8_t)!d->drained;
 s3d-copies-dropped ## exit_drain.c ## d->keep_copies = 1; ## d->keep_copies = (uint8_t)!d->drained;
 s3d-not-owed-never ## exit_drain.c ## d->not_owed = d->drained; ## d->not_owed = 0;
-s3d-duty-never-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = 1;
-s3d-duty-always-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = (uint8_t)(in->breach);
-s3d-breach-ignored ## exit_drain.c ## d->penalty_duty = (uint8_t)(!d->drained || in->breach); ## d->penalty_duty = (uint8_t)(!d->drained);
-s3d-cap-ignored ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by = in->tower_cap; ## (void)0;
-s3d-cap-always ## exit_drain.c ## if (in->tower_cap && in->tower_cap < by) by = in->tower_cap; ## if (in->tower_cap) by = in->tower_cap;
-s3d-return-unarmed ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!d.penalty_duty) return 0;
-s3d-return-no-duty ## exit_drain.c ## if (!d.penalty_duty || !armed) return 0; ## if (!armed) return 0;
-# survivor: s3d-return-no-duty equivalent: with no penalty duty gz_xd_duty leaves watch_by 0, so the next line's watch_by > tip refuses too (test_exit_drain's hostile case asserts the refusal); the duty check is kept as the belt to its braces
-s3d-return-uncovered ## exit_drain.c ## return d.watch_by > in->tip; ## return 1;
-s3d-return-at-tip ## exit_drain.c ## return d.watch_by > in->tip; ## return d.watch_by >= in->tip;
+s3d-spent-ignored ## exit_drain.c ## if ((kind == GZ_XD_SPEND_PAYOUT || kind == GZ_XD_SPEND_CURRENT) && buried) return GZ_XD_OK; ## (void)buried;
+s3d-duty-never-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)!d->drained; ## d->penalty_duty = 1;
+s3d-duty-always-ends ## exit_drain.c ## d->penalty_duty = (uint8_t)!d->drained; ## d->penalty_duty = 0;
+s3d-breach-ignored ## exit_drain.c ## if (kind == GZ_XD_SPEND_REVOKED) { ## if (0) {
+s3d-cap-ignored ## exit_drain.c ## if (cap < by) by = cap; ## (void)0;
+s3d-cap-always ## exit_drain.c ## if (cap < by) by = cap; ## by = cap;
+s3d-return-unarmed ## exit_drain.c ## if (!armed) return GZ_XD_CREDIT_UNARMED; ## (void)armed;
+s3d-return-no-duty ## exit_drain.c ## if (!d.penalty_duty) return GZ_XD_CREDIT_NO_DUTY; ## (void)0;
+s3d-return-uncovered ## exit_drain.c ## if (d.watch_by <= in->tip) return GZ_XD_CREDIT_UNCOVERED; ## (void)0;
+s3d-return-at-tip ## exit_drain.c ## if (d.watch_by <= in->tip) return GZ_XD_CREDIT_UNCOVERED; ## if (d.watch_by < in->tip) return GZ_XD_CREDIT_UNCOVERED;
+# Fix round 1 of #399 (reviews a and b: the spends of each watched output, a breach never credited, a lapsed tower not covering).
+s3d-spent-unburied ## exit_drain.c ## if ((kind == GZ_XD_SPEND_PAYOUT || kind == GZ_XD_SPEND_CURRENT) && buried) return GZ_XD_OK; ## if (kind == GZ_XD_SPEND_PAYOUT || kind == GZ_XD_SPEND_CURRENT) return GZ_XD_OK;
+s3d-spent-payout-only ## exit_drain.c ## if ((kind == GZ_XD_SPEND_PAYOUT || kind == GZ_XD_SPEND_CURRENT) && buried) return GZ_XD_OK; ## if (kind == GZ_XD_SPEND_PAYOUT && buried) return GZ_XD_OK;
+s3d-closed-never ## exit_drain.c ## d->closed = (uint8_t)(kind != GZ_XD_SPEND_NONE); ## d->closed = 0;
+s3d-unexplained-unwatched ## exit_drain.c ## } else if (kind == GZ_XD_SPEND_UNEXPLAINED) { ## } else if (0) {
+s3d-unexplained-quiet ## exit_drain.c ## d->escalate = 1; ## (void)0; ## 2
+s3d-breach-holds ## exit_drain.c ## d->breach = (uint8_t)!breach_resolved(in, d); ## d->breach = (uint8_t)(breach_resolved(in, d) * 0);
+s3d-breach-to-local ## exit_drain.c ## if (o->role == GZ_XD_ROLE_TO_LOCAL) to_local = 1; ## to_local = 1;
+s3d-breach-no-to-local ## exit_drain.c ## if (!to_local) { ## if (0) {
+s3d-breach-escalate-quiet ## exit_drain.c ## if (f == GZ_XD_FATE_LOST || f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING) ## if (f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING)
+s3d-breach-unknown-quiet ## exit_drain.c ## if (f == GZ_XD_FATE_LOST || f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING) ## if (f == GZ_XD_FATE_LOST || f == GZ_XD_FATE_LOSING)
+s3d-breach-owed-ignored ## exit_drain.c ## d->owed++;                                                                      /* RULE:S3D_BREACH_OWED */ ## (void)0;
+s3d-breach-unknown-not-owed ## exit_drain.c ## } else if (f == GZ_XD_FATE_WATCH || f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING) { ## } else if (f == GZ_XD_FATE_WATCH || f == GZ_XD_FATE_LOSING) {
+s3d-child-ends ## exit_drain.c ## if (!listed(in, GZ_XD_ROLE_SECOND_STAGE, o->pay_index)) { ## if (0) {
+s3d-child-any-index ## exit_drain.c ## if (in->outs[j].role == role && in->outs[j].pay_index == pay_index) return 1; ## if (in->outs[j].role == role) return 1;
+s3d-child-any-role ## exit_drain.c ## if (in->outs[j].role == role && in->outs[j].pay_index == pay_index) return 1; ## if (in->outs[j].pay_index == pay_index) return 1;
+s3d-fate-buried-at-one ## exit_drain.c ## int buried = o->depth >= bury; ## int buried = o->depth >= 1;
+s3d-fate-anchor ## exit_drain.c ## case GZ_XD_ROLE_ANCHOR:\n        return GZ_XD_FATE_DONE; ## case GZ_XD_ROLE_ANCHOR:\n        break;
+s3d-fate-ours ## exit_drain.c ## if (o->by == GZ_XD_BY_NONE || o->by == GZ_XD_BY_OUR_CLAIM) return GZ_XD_FATE_DONE; ## if (o->by == GZ_XD_BY_OUR_CLAIM) return GZ_XD_FATE_DONE;
+s3d-fate-ours-any ## exit_drain.c ## if (o->by == GZ_XD_BY_NONE || o->by == GZ_XD_BY_OUR_CLAIM) return GZ_XD_FATE_DONE; ## return GZ_XD_FATE_DONE;
+s3d-fate-second-stage ## exit_drain.c ## if (o->by == GZ_XD_BY_HOST_HTLC) return GZ_XD_FATE_CHILD; ## if (o->by == GZ_XD_BY_HOST_HTLC) return GZ_XD_FATE_DONE;
+s3d-fate-claim-unburied ## exit_drain.c ## if (o->by == GZ_XD_BY_OUR_CLAIM) return buried ? GZ_XD_FATE_DONE : GZ_XD_FATE_WATCH; ## if (o->by == GZ_XD_BY_OUR_CLAIM) return GZ_XD_FATE_DONE;
+s3d-fate-lost ## exit_drain.c ## return buried ? GZ_XD_FATE_LOST : GZ_XD_FATE_LOSING; ## return buried ? GZ_XD_FATE_DONE : GZ_XD_FATE_LOSING;
+s3d-fate-unspent ## exit_drain.c ## if (o->by == GZ_XD_BY_NONE) return GZ_XD_FATE_WATCH; ## if (o->by == GZ_XD_BY_NONE) return GZ_XD_FATE_DONE;
+s3d-fate-penalty-unburied ## exit_drain.c ## if (o->by == GZ_XD_BY_OUR_PENALTY) return buried ? GZ_XD_FATE_DONE : GZ_XD_FATE_WATCH; ## if (o->by == GZ_XD_BY_OUR_PENALTY) return GZ_XD_FATE_DONE;
+s3d-fate-unknown-done ## exit_drain.c ## return GZ_XD_FATE_UNKNOWN; ## return GZ_XD_FATE_DONE; ## 4
+s3d-tower-not-counting ## exit_drain.c ## if (!t->counts) continue; ## (void)0;
+s3d-tower-unacked-counts ## exit_drain.c ## if (t->acked == t->blobs && cap > in->tip) d->towers_covering++; ## if (cap > in->tip) d->towers_covering++;
+s3d-tower-lapsed-counts ## exit_drain.c ## if (t->acked == t->blobs && cap > in->tip) d->towers_covering++; ## if (t->acked == t->blobs) d->towers_covering++;
+s3d-tower-lapsed-at-tip ## exit_drain.c ## if (t->acked == t->blobs && cap > in->tip) d->towers_covering++; ## if (t->acked == t->blobs && cap >= in->tip) d->towers_covering++;
+s3d-tower-margin ## exit_drain.c ## uint32_t cap = t->retain_until > GZ_XD_TOWER_MARGIN ? t->retain_until - GZ_XD_TOWER_MARGIN : 1u; ## uint32_t cap = t->retain_until - GZ_XD_TOWER_MARGIN;
+s3d-return-breach ## exit_drain.c ## if (in->spend.kind == GZ_XD_SPEND_REVOKED) return GZ_XD_CREDIT_BREACH; ## (void)0;
+s3d-return-unexplained ## exit_drain.c ## if (in->spend.kind == GZ_XD_SPEND_UNEXPLAINED) return GZ_XD_CREDIT_UNEXPLAINED; ## (void)0;
+s3d-return-closed ## exit_drain.c ## if (d.closed) return GZ_XD_CREDIT_CLOSED; ## (void)0;
+s3d-return-no-tower ## exit_drain.c ## if (in->n_towers && !d.towers_covering) return GZ_XD_CREDIT_NO_TOWER; ## (void)0;
+s3d-input-bury ## exit_drain.c ## if (!ch || !in || !in->interval || !in->bury) return 0; ## if (!ch || !in || !in->interval) return 0;
+s3d-input-tower-bound ## exit_drain.c ## if (in->n_towers > GZ_XD_MAX_TOWERS || (in->n_towers && !in->towers)) return 0; ## if (in->n_towers && !in->towers) return 0;
+# Fix round 2 of #399 (reviews c and d: the host's sweep buried to B, the tower cap of watchtower.md 2.5, every blob
+# acknowledged, a missing payment output, the breach's date bound).
+s3d-fate-lost-unburied ## exit_drain.c ## return buried ? GZ_XD_FATE_LOST : GZ_XD_FATE_LOSING; ## return GZ_XD_FATE_LOST;
+s3d-fate-lost-never ## exit_drain.c ## return buried ? GZ_XD_FATE_LOST : GZ_XD_FATE_LOSING; ## return GZ_XD_FATE_LOSING;
+s3d-breach-losing-quiet ## exit_drain.c ## if (f == GZ_XD_FATE_LOST || f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING) ## if (f == GZ_XD_FATE_LOST || f == GZ_XD_FATE_UNKNOWN)
+s3d-breach-losing-not-owed ## exit_drain.c ## } else if (f == GZ_XD_FATE_WATCH || f == GZ_XD_FATE_UNKNOWN || f == GZ_XD_FATE_LOSING) { ## } else if (f == GZ_XD_FATE_WATCH || f == GZ_XD_FATE_UNKNOWN) {
+s3d-pay-missing-ignored ## exit_drain.c ## if (!listed(in, GZ_XD_ROLE_PAYMENT, p)) { ## if (0) {
+s3d-pay-listed-any-role ## exit_drain.c ## if (!listed(in, GZ_XD_ROLE_PAYMENT, p)) { ## if (!listed(in, GZ_XD_ROLE_SECOND_STAGE, p)) {
+s3d-missing-uncounted ## exit_drain.c ## d->missing++; ## (void)0; ## 3
+s3d-missing-child-uncounted ## exit_drain.c ## d->missing++; ## (void)0; ## 1
+s3d-missing-to-local-uncounted ## exit_drain.c ## d->missing++; ## (void)0; ## 2
+s3d-input-acked-above ## exit_drain.c ## if (in->towers[i].acked > in->towers[i].blobs) return 0; ## (void)0;
+s3d-input-pay-index ## exit_drain.c ## && o->pay_index >= in->n_pay) ## && o->pay_index > in->n_pay)
+s3d-input-pay-stage ## exit_drain.c ## if ((o->role == GZ_XD_ROLE_PAYMENT || o->role == GZ_XD_ROLE_SECOND_STAGE) && o->pay_index >= in->n_pay) ## if (o->role == GZ_XD_ROLE_PAYMENT && o->pay_index >= in->n_pay)
+s3d-input-pay-bound ## exit_drain.c ## if (in->spend.kind > GZ_XD_SPEND_CLOSED || in->n_pay > GZ_XD_MAX_PAY) return 0; ## if (in->spend.kind > GZ_XD_SPEND_CLOSED) return 0;
+s3d-closed-kind-unburied ## exit_drain.c ## if (kind == GZ_XD_SPEND_CLOSED && buried) return GZ_XD_OK; ## if (kind == GZ_XD_SPEND_CLOSED) return GZ_XD_OK;
+s3d-closed-kind-never ## exit_drain.c ## if (kind == GZ_XD_SPEND_CLOSED && buried) return GZ_XD_OK; ## (void)0;
+s3d-breach-payout-watch-off ## exit_drain.c ## d->payout_watch = (uint8_t)(in->spend.depth < in->bury); ## d->payout_watch = 0;
+s3d-breach-payout-watch-on ## exit_drain.c ## d->payout_watch = (uint8_t)(in->spend.depth < in->bury); ## d->payout_watch = 1;
+s3d-breach-payout-watch-edge ## exit_drain.c ## d->payout_watch = (uint8_t)(in->spend.depth < in->bury); ## d->payout_watch = (uint8_t)(in->spend.depth <= in->bury);
+s3d-return-restored ## exit_drain.c ## if (ch->restored) return GZ_XD_CREDIT_RESTORED; ## (void)0;
+s3d-return-closing ## exit_drain.c ## if (ch->closing) return GZ_XD_CREDIT_CLOSING; ## (void)0;
+s3d-tower-no-blob-works ## exit_drain.c ## if (!t->acked || t->retain_until < in->tip) continue; ## if (t->retain_until < in->tip) continue;
+s3d-tower-holds-past ## exit_drain.c ## if (!t->acked || t->retain_until < in->tip) continue; ## if (!t->acked) continue;
+s3d-tower-holds-at-tip ## exit_drain.c ## if (!t->acked || t->retain_until < in->tip) continue; ## if (!t->acked || t->retain_until <= in->tip) continue;
+s3d-tower-cap-working-only ## exit_drain.c ## if (cap < by) by = cap; ## if (cap < by && t->acked == t->blobs && cap > in->tip) by = cap;
+s3d-tower-one-short ## exit_drain.c ## if (t->acked == t->blobs && cap > in->tip) d->towers_covering++; ## if (t->acked + 1 >= t->blobs && cap > in->tip) d->towers_covering++;
+s3d-breach-date-ignored ## exit_drain.c ## if (lim < by) by = lim; ## (void)lim;
+s3d-breach-date-off-by-one ## exit_drain.c ## uint64_t end = (uint64_t)in->tip + 1u + in->interval; ## uint64_t end = (uint64_t)in->tip + in->interval;
+s3d-breach-date-floor ## exit_drain.c ## uint64_t lim = end > in->spend.depth ? end - in->spend.depth : 1u; ## uint64_t lim = end - in->spend.depth;
+s3d-breach-date-unexplained ## exit_drain.c ## if (kind == GZ_XD_SPEND_REVOKED || kind == GZ_XD_SPEND_UNEXPLAINED) { ## if (kind == GZ_XD_SPEND_REVOKED) {
 
 # The member's sweeps after leaving alone (exit_sweep.c; exit.md 6.3 step 7; UPSTREAM-COMPARE.md X-9, X-10), each
 # killed by test_exit_sweep (named there beside the assertion that kills it).

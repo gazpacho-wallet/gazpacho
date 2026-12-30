@@ -26,10 +26,20 @@ extern "C" {
  * pair gets the next member position of the scope's stand-in hold (or its
  * position if already held), returned in *member; on a member signer that
  * position becomes its own leaf. GZ_SG_E_ARG for bytes that do not parse,
- * GZ_SG_E_SLOT for an unknown slot or no room. */
+ * GZ_SG_E_SLOT for an unknown slot or no room. `member_K` (NULL on a host):
+ * the member's receive key of the test channel, a stand-in for the key of
+ * the payout script a real hold derives (A5, CH-16). */
 gz_sg_err_t gz_sg_test_hold_standin(gz_signer_t *sg, const gz_sg_slot_t *slot, const uint8_t other_factory[33],
                                     const uint8_t *kickoff, size_t kickoff_len, const uint8_t *leaf, size_t leaf_len,
-                                    uint32_t *member);
+                                    const uint8_t *member_K, uint32_t *member);
+
+/* The balance rule's two limits for the tests' funded channels (A5,
+ * signer-process.md 5.10 P-5, 5.11 C3): `cap` sat in place of
+ * UNPROTECTED_MAX (0: the shipped one again), and with `opening` a
+ * commitment 0 of any balance and payments. The derivation of every later
+ * balance and CH-14 stay as they are. [MILESTONE-ONLY] MT-54, with this library: until the
+ * signer's page raises the cap (S1-11) and a splice funds a channel. */
+void gz_sg_test_balance(gz_signer_t *sg, uint64_t cap, int opening);
 
 #ifdef __cplusplus
 }

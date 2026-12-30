@@ -269,3 +269,7 @@ race_answer_without_head	sc_kdf.c	int ok = head_sent && recv_until(	int ok = rec
 race_pw_without_head	sc_kdf.c	int pw_sent = head_sent && send_all(	int pw_sent = send_all(
 race_hold_off	sc_kdf.c	if (head_sent && test_hold_passphrase)	if (0)
 race_hold_not_counted	sc_kdf.c	            test_holds_closed++;\n	
+# --- the helper's deadline, pinned on the controlled clock (review (a) of PR 362, H1)
+helper_deadline_short	sc_kdf.c	    return 30000 + (int64_t)((uint64_t)p->t * p->m_kib / 64u);	    return 20;
+helper_deadline_long	sc_kdf.c	    return 30000 + (int64_t)((uint64_t)p->t * p->m_kib / 64u);	    return 3600000 + (int64_t)((uint64_t)p->t * p->m_kib / 64u);
+helper_deadline_not_used	sc_kdf.c	int64_t deadline = now_ms() + helper_timeout_ms(params);	int64_t deadline = now_ms() + 20;

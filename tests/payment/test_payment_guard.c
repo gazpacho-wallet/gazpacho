@@ -314,6 +314,23 @@ __attribute__((unused)) static void behind_stays(void)
     sp_run(&S, &S.host);
     CHECK(S.host.pay->p.h22_stale == (GZ_PAY_H22_RECORDS | 0x01u | 0x02u));
     CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_force(S.host.pay, SP_A));
+    /* rev421a M-5 (S3-4, fix round 1): the member's close_request reaches this host with no
+     * channel_reestablish (the member stopped its channel: CH-21, D12), so the two never compared their
+     * numbers. The host stops the channel and is still not allowed to publish or force on it: the answer to
+     * such a request must pass this gate, or a host restored from old records publishes a revoked commitment */
+    {
+        gz_che_out_t *o = malloc(sizeof *o);
+        gz_che_msg_t *m = calloc(1, sizeof *m);
+        CHECK(o && m);
+        if (o && m) {
+            CHECK(gz_che_reconnect(S.host.e[SP_A], o) == GZ_CHE_OK && S.host.e[SP_A]->p.reest == 1);
+            m->type = GZ_CHE_MSG_CLOSE;
+            CHECK(gz_che_recv(S.host.e[SP_A], m, o) == GZ_CHE_OK && S.host.e[SP_A]->p.stopped == 1);
+            CHECK(!gz_pay_may_publish(S.host.pay, SP_A) && !gz_pay_may_force(S.host.pay, SP_A));
+        }
+        free(o);
+        free(m);
+    }
     /* a restart from its own journal, its guard shown: still blocked */
     CHECK(S.host.jp->h22_behind == (GZ_PAY_H22_RECORDS | 0x01u | 0x02u));
     S.host.crashed = 1;

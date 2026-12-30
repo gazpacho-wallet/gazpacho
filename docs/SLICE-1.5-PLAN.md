@@ -8,6 +8,7 @@
 - **In progress:** P4 (#135 core half, #136 program half), P5's code, P6e (#123).
 - **In part:** P0. The sweep, spend-coin and P6 names are in `TEST_STRINGS`; about 40 other test option names are not, and the check generated from the usage block is not built (section 3, P0).
 - **Not started:** P9.
+- **Refreshed 2026-12-23 (slice audit, `docs/MILESTONE-PLAN.md` 27; the lines above are kept as written on 2026-12-07):** P4 merged (#135, #136); P5 merged (spec #144; code `program/api_recover.c`, test `tests/program/recover_api.py`, ctest `program_recover_api`); P6e merged (#123); P9 merged (#156: `core/funding/speedup.c`, `tests/program/stuck_funding.py`); P0's generated check merged (`tests/program/release_build.py`, "P0"). Still open from this plan: R1 to R5, R7 and R8 by name (R6 runs in `regtest-mass-exit.yml`), the walkthrough documents (section 4), and the regtest suite as a required check (6.4). Their homes: `docs/MILESTONE-PLAN.md` M5, M7a and M7e.
 
 **Draft 2** takes in the owner's answers of 2026-11-26 to section 7:
 - Q1 A: the milestone capital is moved only when the set is ready, at 0.1 sat/vB after checking mempool rates.

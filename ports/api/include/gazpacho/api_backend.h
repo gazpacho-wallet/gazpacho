@@ -168,6 +168,7 @@ typedef struct gz_api_status_facts {
     int64_t behind_minutes;
     int64_t last_check_height, last_check_at, safe_absence_blocks;
     int factories_watched;
+    int factories_incomplete;         /* a factory's record found no room: the list may lack one (11.2, 16.1) */
     const char *open_by_json, *unlock_by_json, *next_date_json, *hosting_json, *take_out_alone_json;
     const char *coins_json;           /* status.coins (11.2), or NULL for null */
     int64_t can_send_sat, can_receive_sat, on_chain_free_sat, set_aside_sat, inside_factories_sat,
@@ -247,6 +248,12 @@ enum gz_api_call_id {
     GZ_API_C_HOST_SETUP_PUT,       /* PUT /host/setup */
     GZ_API_C_SETTINGS_APP_GET,     /* GET /settings/application: wallet_lock_after_idle_s alone (4.10 IL-2) */
     GZ_API_C_SETTINGS_APP_PATCH,   /* PATCH /settings/application: the same field; longer is kind B */
+    GZ_API_C_CONNECTIONS_PATCH,    /* PATCH /settings/connections: the chain sources (20.3, D-chainwire-9); kind A */
+    GZ_API_C_CHAIN_KEY_CONFIRM,    /* POST /settings/connections/chain/key: an Electrum key confirmed (D-chainwire-7); kind A */
+    GZ_API_C_CHAIN_ACCEPT_ONE,     /* POST /settings/connections/chain/accept-one-source: the others alone while one
+                                    * source is unreachable (D-chainwire-3, fix round 1); kind A */
+    GZ_API_C_CHAIN_SWAP_NOW,       /* POST /settings/connections/chain/swap-now: the pending sources without the
+                                    * same-tip rule (D-chainwire-6, fix round 1); kind A */
     GZ_API_C_COUNT
 };
 

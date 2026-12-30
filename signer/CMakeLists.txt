@@ -7,7 +7,7 @@
 set(GZ_SIGNER_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c tower_session.c
+add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c chan_pay.c tower_session.c
             round.c rebuild.c decode.c)
 set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
@@ -44,6 +44,14 @@ set_target_properties(gazpacho_signer_tower_test_keys PROPERTIES C_STANDARD 11 C
 target_include_directories(gazpacho_signer_tower_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
 target_link_libraries(gazpacho_signer_tower_test_keys PUBLIC gazpacho_signer_tower)
 target_compile_options(gazpacho_signer_tower_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# Test-only: BIP 340 signatures by fixed test secrets for the tower's
+# benchmarks (tests/tower/bench), built only with -DGZ_TOWER_BENCH=ON. Never shipped.
+if(GZ_TOWER_BENCH)
+  add_library(gazpacho_signer_bench_keys STATIC tests/bench_keys.c)
+  target_include_directories(gazpacho_signer_bench_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+  target_link_libraries(gazpacho_signer_bench_keys PUBLIC secp256k1 gz_sodium)
+  target_compile_options(gazpacho_signer_bench_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+endif()
 # A member's session keys and the backup root on the wallet's signer
 # (signer-process.md 5.9, SP-8), against the key vectors of keys_ref.py.
 add_executable(test_signer_tower_session tests/test_signer_tower_session.c)
@@ -55,7 +63,7 @@ add_test(NAME signer_tower_session COMMAND test_signer_tower_session)
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
 # names) plus vectors_aux.c, the only source with a fixed-aux path, so that
 # test vectors compare byte for byte. Linked by tests only (review B of #71, M2).
-add_library(gazpacho_signer_vectors STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c vectors_aux.c
+add_library(gazpacho_signer_vectors STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c vectors_aux.c
             round.c rebuild.c decode.c)
 set_target_properties(gazpacho_signer_vectors PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_vectors PUBLIC ${GZ_SIGNER_DIR}/include
@@ -163,7 +171,7 @@ add_test(NAME signer_sweep COMMAND test_signer_sweep ${GZ_SIGNER_DIR}/tests/vect
 # The checks behind the hold's rebuild (the profile, the 5% share and the
 # dust limit on a changed tree, the tree's shape, the key's self-check),
 # white box: the signer's sources compiled in, as test_signer_ctime does.
-add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c hold.c channel.c chan_sign.c round.c rebuild.c
+add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c hold.c channel.c chan_sign.c chan_balance.c round.c rebuild.c
                decode.c)
 set_target_properties(test_signer_sweep_raw PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(test_signer_sweep_raw PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include
@@ -186,7 +194,7 @@ target_compile_options(signer_sweep_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # white box, channel.c compiled in with the production library's other
 # sources, against core/channel's vectors (tools/channel-vectors.py). The
 # rule-off builds (channel_rules.h: 6 SECRET, 7 PCS_SEED) show each loss.
-set(GZ_SG_CH_SRC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c round.c rebuild.c decode.c
+set(GZ_SG_CH_SRC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c chan_pay.c round.c rebuild.c decode.c
     tests/standin_hold.c)
 add_executable(test_signer_channel tests/test_signer_channel.c ${GZ_SG_CH_SRC})
 set_target_properties(test_signer_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
@@ -241,6 +249,66 @@ foreach(rule 0 8 9 10 35)
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
 
+# The member's balance in the signer (S1-A piece A5; signer-process.md P-5: SP-14, the cap, the bind after a
+# restart), white box, with the two channel engines over it; its hostile half alone is the hostile suite's HH-28
+# (docs/design-2026-12/THREAT-MODEL-2.md 5.2). Rule 37 SG_BALANCE built off shows the loss it prevents.
+foreach(rule 0 37)
+  if(rule EQUAL 0)
+    set(t test_signer_balance)
+  else()
+    set(t test_signer_balance_off${rule})
+  endif()
+  add_executable(${t} tests/test_signer_balance.c ${GZ_SG_CH_SRC})
+  set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(${t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+  target_link_libraries(${t} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                        gazpacho_channel gazpacho_lobby secp256k1)
+  target_compile_options(${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  if(NOT rule EQUAL 0)
+    target_compile_definitions(${t} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  endif()
+  add_test(NAME ${t} COMMAND ${t})
+endforeach()
+foreach(side host member)
+  add_test(NAME signer_balance_kill_${side} COMMAND test_signer_balance kill ${side})
+endforeach()
+# Two honest programs at and around the cap, 40 random histories (test_signer_balance.c race): none fails the channel.
+# The study of a change runs thousands: test_signer_balance race FROM TO.
+add_test(NAME signer_balance_race COMMAND test_signer_balance race 0 40)
+# Refused payments (channel.md 7.4, 12.1; rule 38): random histories of two honest programs, of a hacked host and of a
+# hacked member, a few of each here. The study of a change runs thousands: test_refusal_histories WHO FROM TO.
+add_executable(test_refusal_histories tests/test_refusal_histories.c ${GZ_SG_CH_SRC})
+set_target_properties(test_refusal_histories PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_refusal_histories PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+target_link_libraries(test_refusal_histories PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      gazpacho_channel gazpacho_lobby secp256k1)
+target_compile_options(test_refusal_histories PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# The honest range holds seed 458, whose version is overtaken by the member's own update.
+add_test(NAME refusal_histories COMMAND test_refusal_histories honest 440 500)
+add_test(NAME refusal_hacked_host COMMAND test_refusal_histories host 0 60)
+add_test(NAME refusal_hacked_member COMMAND test_refusal_histories member 0 60)
+add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
+set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
+
+# spec/safety-rule.md 3b (AX-R4; owner ruling 9): the register of automatic families compiled without AX-1, then
+# without AX-2, then without AX-17 (GZ_AX_TEST_DROP, test builds only): the signer refuses that family first, nothing
+# signed, and the watch engine refuses the penalties without AX-1. The register's object comes before the libraries, so
+# every call to gz_ax_admit in this program reaches the reduced register.
+foreach(drop 1 2 17)
+  set(t test_signer_ax_drop${drop})
+  add_executable(${t} tests/test_signer_chan_sign.c ${GZ_SG_CH_SRC} ${GZ_ROOT_DIR}/core/gazpacho/autospend.c)
+  set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(${t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+  target_link_libraries(${t} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                        gazpacho_channel gazpacho_lobby secp256k1)
+  target_compile_options(${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  target_compile_definitions(${t} PRIVATE GZ_AX_TEST_DROP=${drop})
+  add_test(NAME ax_drop_signer_${drop} COMMAND ${t})
+endforeach()
+
 # The tree hold for both roles (SL2-B9 B9-3; docs/notes/d2-open.md 7, TH-1
 # to TH-6, test T4 at the signer): a design-2 creation round's proposal and
 # terms, built and signed by a host signer, held by the host and four member
@@ -287,6 +355,17 @@ target_link_libraries(test_signer_round PRIVATE gazpacho_signing gazpacho_wallet
 target_compile_options(test_signer_round PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_round PRIVATE GZ_SG_TEST_HOOKS)
 add_test(NAME signer_round COMMAND test_signer_round)
+# spec/safety-rule.md 3b and 3b.1 (review b H-1): the same round test with the register compiled without AX-9, the
+# INTERIM round still signing: a design-2 round, which signs the distribution, is refused by every party.
+add_executable(test_signer_round_ax_drop9 tests/test_signer_round.c ${GZ_SG_CH_SRC} ${GZ_ROOT_DIR}/core/gazpacho/autospend.c)
+set_target_properties(test_signer_round_ax_drop9 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_round_ax_drop9 PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
+target_link_libraries(test_signer_round_ax_drop9 PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar gazpacho_lobby secp256k1)
+target_compile_options(test_signer_round_ax_drop9 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_signer_round_ax_drop9 PRIVATE GZ_SG_TEST_HOOKS GZ_AX_TEST_DROP=9)
+add_test(NAME ax_drop_signer_9 COMMAND test_signer_round_ax_drop9)
 
 # The vectors the test reads, recomputed by an independent pure-Python
 # implementation (tools/signer-vectors.py).
@@ -307,7 +386,7 @@ endif()
 include(CheckIncludeFile)
 check_include_file(valgrind/memcheck.h GZ_SIGNER_HAVE_MEMCHECK_H)
 if(GZ_SIGNER_HAVE_MEMCHECK_H)
-  add_executable(test_signer_ctime tests/test_signer_ctime.c tests/ctime_bip32.c policy.c hold.c channel.c chan_sign.c
+  add_executable(test_signer_ctime tests/test_signer_ctime.c tests/ctime_bip32.c policy.c hold.c channel.c chan_sign.c chan_balance.c
                  round.c rebuild.c decode.c)
   set_target_properties(test_signer_ctime PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
   target_include_directories(test_signer_ctime PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include

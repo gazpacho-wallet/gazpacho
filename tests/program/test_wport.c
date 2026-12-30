@@ -821,6 +821,35 @@ static void test_incomplete_short_is_unknown(void)
     gzp_wport_close(&w);
 }
 
+/* No chain tip stands (the program started waiting for a source): the coins, read from one source, are listed and
+ * cover the amount, yet can_plan cannot tell (coins_unknown), so no lobby is opened that could only be cancelled.
+ * Once a tip stands the same coins answer. */
+static int fake_tip(void *ctx) { return *(int *)ctx; }
+static void test_no_tip_is_unknown(void)
+{
+    static gzp_wport_t w;
+    fake_chain f;
+    gz_chain view;
+    gzt_coin k;
+    uint64_t have = 7;
+    size_t n = 7;
+    int tip = 0;
+    open_w(&w);
+    w.gap = 1;
+    dust_view(&w, &f, &view, 0, 0, 1);
+    k = coin(&w, 1, 0, 500000, 0xea);
+    fk_add(&f, &k, 100);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    w.tip_known = fake_tip;
+    w.tip_ctx = &tip;
+    CHECK(w.port.can_plan(w.port.ctx, 100000, 100, &have, &n) == -1 && have == 0 && n == 0);
+    CHECK(w.port.can_plan(w.port.ctx, 900000, 100, &have, &n) == -1);
+    tip = 1;
+    CHECK(w.port.can_plan(w.port.ctx, 100000, 100, &have, &n) == 1);
+    CHECK(w.port.can_plan(w.port.ctx, 900000, 100, &have, &n) == 0);
+    gzp_wport_close(&w);
+}
+
 /* L-2 (second round): Blockstream's electrs answers an address past its
  * utxos limit (--utxos-limit, 500 by default) with HTTP 400, which the chain
  * port gives as REJECTED. That is refused again at every scan: after 3 the
@@ -1040,6 +1069,33 @@ static void test_speedup_setting(void)
     CHECK(plan_at(&w, 300000 - 16 - (least - 1), 100, tx, &len) == 1);
     CHECK(w.plans[0].info.selection.n_selected == 1 && w.plans[0].info.change == least - 1 && w.last_handle == 0 &&
           w.last_warning == 1);
+    gzp_wport_close(&w);
+}
+
+/* The servers' answer comes later (GZP_WPORT_LATER): the plan stands at once, and its warning is given with the
+ * answer, once, by the same rule as before; an answer nobody waits for says nothing. */
+static void test_speedup_warning_later(void)
+{
+    static gzp_wport_t w;
+    uint8_t tx[GZ_FUND_MAX_TX];
+    size_t len;
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_AUTO);
+    mm_answered = GZP_WPORT_LATER;
+    gzp_wport_mempool_answer(&w, 1, 1500);              /* no plan yet */
+    CHECK(w.last_warning == 0);
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1 && w.last_handle == 0);
+    CHECK(w.last_warning == 0 && w.warn_waits == 1 && mm_calls == 1);
+    gzp_wport_mempool_answer(&w, 1, 1500);
+    CHECK(w.last_warning == 1 && w.warn_waits == 0);    /* 2,000 is within twice 1,500 */
+    w.last_warning = 0;
+    gzp_wport_mempool_answer(&w, 1, 1500);
+    CHECK(w.last_warning == 0);                         /* once */
+    gzp_wport_close(&w);
+    speedup_wallet(&w, GZ_FUND_SPEEDUP_AUTO);
+    mm_answered = GZP_WPORT_LATER;
+    CHECK(plan_at(&w, 300000 - 400, 2000, tx, &len) == 1);
+    gzp_wport_mempool_answer(&w, 0, 1500);              /* no server answered: the floor alone */
+    CHECK(w.last_warning == 0 && w.warn_waits == 0);
     gzp_wport_close(&w);
 }
 
@@ -1462,6 +1518,54 @@ static void test_wide_history_refused(void)
     CHECK(coins_json_has(&w, "\"change_mark\":\"history_refused\""));   /* the cause, not "reading" (P97-1) */
     CHECK(plan(&w, 100000, tx, &len) == 0);
     gzp_wport_close(&w);
+}
+
+/* D-chainwire-2: a source that no longer has the data (a pruned node's GZ_CHAIN_NEEDS_OTHER_SOURCE) is no answer,
+ * never "never used" or "no coins": for a receive address's history, a change address's history in a wide read,
+ * and an address's outputs, nothing is published, the error says needs_other_source (never not_found), and the
+ * list is published once a source answers. Asked a hundred times, it is never settled by the refusal count that
+ * a REJECTED reaches after three. */
+static void test_needs_other_source(void)
+{
+    for (int k = 0; k < 3; k++) {
+        static gzp_wport_t w;
+        mark_store ms;
+        fake_chain f;
+        gz_chain view;
+        gzt_coin c, b;
+        gzp_wport_coins_t cl;
+        memset(&ms, 0, sizeof ms);
+        ms.wide = k == 1;
+        open_marked(&w, &ms);
+        w.gap = 1;
+        memset(&f, 0, sizeof f);
+        f.tip_before = f.tip_later = 110;
+        c = coin(&w, 0, 0, 500000, 0xd1);
+        fk_add(&f, &c, 100);
+        b = k == 1 ? coin(&w, 1, 0, 1, 0) : c;
+        if (k == 2) {
+            f.outputs_fails = 100;
+            f.fail_as = GZ_CHAIN_NEEDS_OTHER_SOURCE;
+        } else {
+            memcpy(f.hist_script, b.script, 34);
+            f.hist_as = GZ_CHAIN_NEEDS_OTHER_SOURCE;
+            f.hist_left = 100;
+        }
+        view.ctx = &f;
+        view.ops = &fk_ops;
+        for (int i = 0; i < 100; i++) CHECK(gzp_wport_scan_view(&w, &view) == 0);
+        CHECK(w.published == 0 && w.n_coins == 0);
+        gzp_wport_coins(&w, &cl);
+        CHECK(cl.state == GZP_COINS_SCANNING && cl.error && !strcmp(cl.error, "needs_other_source"));
+        CHECK(coins_json_has(&w, "\"error\":\"needs_other_source\"") && !coins_json_has(&w, "not_found"));
+        CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.n_coins == 1);   /* a source that answers: published */
+        gzp_wport_close(&w);
+    }
+    /* the coin list's words for every code: 16 has its own, and none but NOT_FOUND says not_found */
+#define GZT_NAME(code) CHECK(strcmp(gzp_wport_result_name(code), "not_found") != 0 || (code) == GZ_CHAIN_NOT_FOUND);
+    GZ_CHAIN_RESULT_LIST(GZT_NAME)
+#undef GZT_NAME
+    CHECK(!strcmp(gzp_wport_result_name(GZ_CHAIN_NEEDS_OTHER_SOURCE), "needs_other_source"));
 }
 
 /* H-1: the servers disagree about an address's history: nothing is published,
@@ -2907,6 +3011,7 @@ int main(void)
     test_stop_is_atomic();
     test_unused_addresses_are_no_coins();
     test_lookup_failures_retried();
+    test_needs_other_source();
     test_dust_33();
     test_dust_too_many();
     test_refusal_repeated();
@@ -2917,11 +3022,13 @@ int main(void)
     test_log_rate();
     test_dust_does_not_push_out_real_coins();
     test_incomplete_short_is_unknown();
+    test_no_tip_is_unknown();
     test_electrs_utxo_limit();
     test_too_many_short_is_exact();
     test_unburied_change_not_ranked();
     test_change_seen_after_restart();
     test_speedup_setting();
+    test_speedup_warning_later();
     test_change_gap_limit();
     test_unconfirmed_change_counts();
     test_change_after_released_plans();

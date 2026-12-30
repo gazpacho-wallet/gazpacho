@@ -56,20 +56,20 @@ w-sources-repeat ## watch.c ## if (r == e->sources) return; ## if (0) return;
 w-input-bounds ## watch.c ## if (len - off < 36) return false; ## if (0) return false;
 w-script-bounds ## watch.c ## if (!rd_varint(raw, len, &off, &script_len) || script_len > len - off) return false; ## if (!rd_varint(raw, len, &off, &script_len)) return false;
 w-witness-form ## watch.c ## if (raw[4] == 0x00 && raw[5] == 0x01) off = 6; ## ;
-c-generation-stamp ## chainw.c ## slot->generation = w->generation; ## slot->generation = 0;
+c-generation-stamp ## chainw.c ## slot->generation = w->generation; ## slot->generation = 0; ## 1
 c-coalesce ## chainw.c ## *last = *ev;\n      last->generation = w->generation;\n    } else { ## last->generation = w->generation;\n    } else {
-c-wake-set ## chainw.c ## if (w->ev_count == 0) wake_set(w); ## ;
-c-wake-clear ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_signal(&w->room); ## pthread_cond_signal(&w->room);
-c-room-signal ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_signal(&w->room); ## if (w->ev_count == 0) wake_clear(w);
+c-wake-set ## chainw.c ## if (w->ev_count == 0) wake_set(w); ## ; ## 1
+c-wake-clear ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_broadcast(&w->room); ## pthread_cond_broadcast(&w->room);
+c-room-signal ## chainw.c ## if (w->ev_count == 0) wake_clear(w);\n    pthread_cond_broadcast(&w->room); ## if (w->ev_count == 0) wake_clear(w);
 c-busy ## chainw.c ## if (w->req_count == w->cfg.max_requests) return GZ_CHAINW_BUSY; ## if (w->req_count == w->cfg.max_requests) return GZ_CHAINW_OK;
-c-watch-limit ## chainw.c ## if (!known && w->set_count == w->cfg.max_watches) { ## if (!known && w->set_count > w->cfg.max_watches) {
-c-unwatch-count ## chainw.c ## if (rc == GZ_CHAINW_OK) *m = w->set[--w->set_count]; ## ;
+c-watch-limit ## chainw.c ## if (m == NULL && w->set_count == w->cfg.max_watches) { ## if (m == NULL && w->set_count > w->cfg.max_watches) {
+c-unwatch-count ## chainw.c ## *m = w->set[--w->set_count]; ## ;
 c-broadcast-limit ## chainw.c ## int rc = w->broadcasts == GZ_CHAINW_MAX_BROADCASTS ? GZ_CHAINW_FULL : enqueue(w, &r); ## int rc = enqueue(w, &r);
 c-broadcast-room ## chainw.c ## if (ev->kind == GZ_CHAINW_BROADCAST && ev->broadcast.final && w->broadcasts > 0) w->broadcasts--; ## ;
 c-reset-events ## chainw.c ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);\n  w->set_count = 0; ## wake_clear(w);\n  w->set_count = 0;
 c-reset-wake ## chainw.c ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);\n  w->set_count = 0; ## w->ev_head = w->ev_count = 0;\n  w->set_count = 0;
 c-reset-watches ## chainw.c ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);\n  w->set_count = 0; ## w->ev_head = w->ev_count = 0;\n  wake_clear(w);
-c-reset-engine ## chainw.c ## gz_watch_clear(w->engine);\n      w->reset_pending = false; ## w->reset_pending = false;
+c-reset-engine ## chainw.c ## gz_watch_clear(w->engine);\n      w->n_coin_q = 0; ## w->n_coin_q = 0;
 c-free-interrupt ## chainw.c ## w->stop = true;\n  if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, true); ## w->stop = true;
 c-interrupt-lifted ## chainw.c ## w->reset_pending = false;\n      if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, false); ## w->reset_pending = false;
 c-stop-on-reset ## chainw.c ## bool stop = w->stop || w->reset_pending; ## bool stop = w->stop;
@@ -107,7 +107,7 @@ h2-hold-from-start ## watch.c ## e->hold_until = end + wait; ## e->hold_until = 
 h2-no-rotation ## watch.c ## e->next_watch = (i + 1) % e->cfg.max_watches; ## e->next_watch = 0;
 h2-no-between ## watch.c ## if (e->cfg.between != NULL) e->cfg.between(e->cfg.between_ctx); ## ;
 h2-due-only-first ## watch.c ## if (ask) {\n        between(e);\n        run_due(e); ## if (ask) {\n        between(e);
-h2-between-ignored ## chainw.c ## if (!w->stop && !w->reset_pending) apply_requests(w);\n  pthread_mutex_unlock(&w->mu);\n}\n\nstatic void *worker_main ## pthread_mutex_unlock(&w->mu);\n}\n\nstatic void *worker_main
+h2-between-ignored ## chainw.c ## if (!w->stop && !w->reset_pending) {\n    apply_requests(w);\n    if (w->guards ## if (!w->stop && !w->reset_pending) {\n    if (w->guards
 k-emit-during-reset ## chainw.c ## if (!w->stop && !w->reset_pending) {\n    gz_chainw_event *last = ## if (!w->stop) {\n    gz_chainw_event *last =
 k-coalesce-any ## chainw.c ## (ev->kind == GZ_CHAINW_TIP || ev->kind == GZ_CHAINW_SOURCES) &&\n        last->kind == ev->kind) { ## (ev->kind == GZ_CHAINW_TIP || ev->kind == GZ_CHAINW_SOURCES)) {
 k-reset-room ## chainw.c ## pthread_cond_broadcast(&w->work);\n  pthread_cond_broadcast(&w->room);\n  pthread_mutex_unlock(&w->mu);\n  return g; ## pthread_cond_broadcast(&w->work);\n  pthread_mutex_unlock(&w->mu);\n  return g;
@@ -115,8 +115,8 @@ k-free-work ## chainw.c ## pthread_cond_broadcast(&w->work);\n  pthread_cond_bro
 k-enqueue-signal ## chainw.c ## w->req_count++;\n  pthread_cond_signal(&w->work); ## w->req_count++;
 k-child-len ## chainw.c ## if (w == NULL || child == NULL || child_len > GZ_TX_MAX_BYTES || ## if (w == NULL || child == NULL ||
 k-count-nonfinal ## chainw.c ## if (ev->kind == GZ_CHAINW_BROADCAST && ev->broadcast.final && w->broadcasts > 0) w->broadcasts--; ## if (ev->kind == GZ_CHAINW_BROADCAST && w->broadcasts > 0) w->broadcasts--;
-k-reset-interrupt ## chainw.c ## if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, true);\n  pthread_cond_broadcast(&w->work);\n  pthread_cond_broadcast(&w->room);\n  pthread_mutex_unlock(&w->mu);\n  return g; ## pthread_cond_broadcast(&w->work);\n  pthread_cond_broadcast(&w->room);\n  pthread_mutex_unlock(&w->mu);\n  return g;
-k-requests-sized ## chainw.c ## cfg->max_requests < cfg->max_watches + GZ_CHAINW_MAX_BROADCASTS) ## 0)
+k-reset-interrupt ## chainw.c ## if (w->cfg.interrupt != NULL) w->cfg.interrupt(w->cfg.interrupt_ctx, true);\n  if (w->guards != NULL) gz_guards_reset ## if (w->guards != NULL) gz_guards_reset
+k-requests-sized ## chainw.c ## cfg->max_requests < cfg->max_watches + GZ_CHAINW_MAX_BROADCASTS || ## 0 ||
 e-package-known ## esplora.c ## out->child.already_known = child_in && pk.child_known; ## ;
 e-package-busy-path ## esplora.c ## if (r != GZ_CHAIN_OK && r != GZ_CHAIN_UNREACHABLE) break; ## if (r != GZ_CHAIN_OK) break; ## 1
 # The current minimum fee read (Slice 1.5 P9): run against chain_test_esplora as well.

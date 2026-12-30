@@ -13,14 +13,15 @@ set(GZ_TREE_TESTS ${PROJECT_SOURCE_DIR}/tests/tree)
 
 set(GZ_TREE_SOURCES ${GZ_TREE_DIR}/sha256.c ${GZ_TREE_DIR}/terms.c ${GZ_TREE_DIR}/shape.c ${GZ_TREE_DIR}/model.c
     ${GZ_TREE_DIR}/payout.c ${GZ_TREE_DIR}/propose.c
-    ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c ${GZ_TREE_DIR}/gate.c ${GZ_TREE_DIR}/solo.c)
+    ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c ${GZ_TREE_DIR}/gate.c ${GZ_TREE_DIR}/solo.c ${GZ_TREE_DIR}/crosscheck.c)
 # The core's own flags (GZ_CORE_FLAGS, top-level CMakeLists.txt): strict C11,
 # freestanding, no VLAs, -fno-common, and no floating-point or vector
 # registers where the compiler can promise it.
 add_library(gazpacho_tree STATIC ${GZ_TREE_SOURCES})
 set_target_properties(gazpacho_tree PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_tree PUBLIC ${GZ_TREE_DIR}/include)
-# The rule registry's numbers (gazpacho/rules_ids.h: no dependency).
+# The rule registry's numbers (gazpacho/rules_ids.h: no dependency) and gazpacho/autospend.h, for its
+# compile-time family labels (spec/safety-rule.md 3b): headers only, no code of core/gazpacho is linked.
 target_include_directories(gazpacho_tree PUBLIC ${PROJECT_SOURCE_DIR}/core/gazpacho/include)
 target_compile_options(gazpacho_tree PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
@@ -56,6 +57,11 @@ gz_tree_test(solo)
 # tree against the import in capacity mode, cut at its leaf pairs, and against
 # the product builder and prefix check.
 gz_tree_test(solo_e1)
+# G43: the member's own cross-check of the end-date payouts: random terms against both builders, and the
+# hostile cases, which alone are the hostile suite's HH-26 (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+gz_tree_test(crosscheck)
+add_test(NAME hostile_hh26_payout_cross_check COMMAND test_tree_crosscheck hostile)
+set_tests_properties(hostile_hh26_payout_cross_check PROPERTIES LABELS hostile)
 # The zero-balance gate (safety-rule.md 12). The test's name is required
 # (tools/check-zero-balance-gate.py): channel work keeps it.
 add_executable(test_tree_gate ${GZ_TREE_TESTS}/test_tree_gate.c)

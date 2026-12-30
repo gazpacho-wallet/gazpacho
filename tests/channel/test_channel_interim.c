@@ -240,6 +240,8 @@ static void gate_failed_release(void)
     CHECK(S.member.n_sent == sent && S.host.in.head == S.host.in.tail);    /* no secret left */
     CHECK(S.member.n_saves == saves + 1 && (S.member.saves[saves].records & GZ_CHE_REC_S4) &&
           S.member.saves[saves].s4_id == 1 && memcmp(S.member.saves[saves].s4_preimage, pre, 32) == 0);
+    /* M-1 (journal.md 9.2a rule 5): a keep is told from a release by its own bit: no ladder covers it */
+    CHECK(S.member.saves[saves].records == (GZ_CHE_REC_S4 | GZ_CHE_REC_KEPT));   /* Kills j1-m1-kept-flag */
     CHECK(gz_che_must_fail_back(S.member.e, 1) == 0);                      /* never failed back */
     CHECK(sim_call_fail(&S, &S.member, 1) == GZ_CHE_E_FROZEN);
     CHECK(sim_call_fulfill(&S, &S.member, 1, pre) == GZ_CHE_E_FROZEN);      /* kept once */
@@ -500,12 +502,13 @@ static void gate_failed_payer(void)
 static void gate_failed_new_offer(void)
 {
     uint8_t pre[32], p2[32], h2[32], own_txid[32];
-    uint32_t sent;
+    uint32_t sent, n_upd;
     uint64_t their;
     held_80000(pre);
     memcpy(own_txid, S.member.e->p.own_txid, 32);
     sent = S.member.n_sent;
-    their = S.member.e->p.their_next_id;
+    their = S.host.e->p.next_id;
+    n_upd = S.member.e->p.n_upd;
     hash_of(p2, h2, 8);
     GM.profile = GZ_PROFILE_INTERIM;
     GM.calls = 0;
@@ -514,12 +517,13 @@ static void gate_failed_new_offer(void)
 #if GZ_CH_RULE_OFF == 34
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FAILED);   /* rule 34 off: the old answer, the channel fails */
     CHECK(S.member.e->p.failed && !gz_che_frozen(S.member.e));
-    (void)own_txid; (void)sent; (void)their;
+    (void)own_txid; (void)sent; (void)their; (void)n_upd;
 #else
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FROZEN);
     CHECK(GM.calls == 1 && GM.held == 80000 && GM.owed == 100000 && GM.answer == GZ_ZB_GATE_FAILED);
     CHECK(gz_che_frozen(S.member.e) && !S.member.e->p.failed && S.member.e->cfg.gate_passed == 0);
-    CHECK(S.member.e->p.their_next_id == their && S.host.e->p.next_id == their + 1);   /* not in the member's log */
+    CHECK(S.member.e->p.n_upd == n_upd && S.host.e->p.next_id == their + 1);   /* not in the member's log */
+    CHECK(S.member.e->p.their_next_id <= their);
     CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_FROZEN);   /* the host's signature: not taken */
     CHECK(S.member.n_sent == sent);                         /* no update_refused, no revocation */
     CHECK(memcmp(S.member.e->p.own_txid, own_txid, 32) == 0 && member_owed() == 80000);

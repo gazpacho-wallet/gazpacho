@@ -133,6 +133,10 @@ typedef struct {
     const char *url;
     uint32_t gap;
     void *http_live;              /* the scan's HTTP client while it runs, to interrupt it */
+    void *client_live;            /* or its chain client (an Electrum or own-node source) */
+    gz_source_spec src;           /* the scan's source (gzp_wport_scan_start_source) */
+    gz_network src_net;
+    gzp_chain_opts_t src_opts;    /* the chain's settings for an own node's credentials (gzp_wport_set_source_opts) */
     gzp_wport_coins_t coin_list;  /* the coin list's state, under mu */
     gzp_wport_marks_t marks;      /* where the change mark is kept, or none */
     uint32_t mark;                /* the change mark as last loaded or saved */
@@ -162,15 +166,27 @@ typedef struct {
      * (gz_fund_speedup_t): whether a plan must carry a speed-up handle, its change; every plan
      * prefers change. After a plan with no handle, `mempool_min`, when set, gives the higher of
      * the chain servers' current minimum fees (sat/kvB; the number of servers that answered, 0
-     * none), outside the mutex, for the warning (gz_fund_stuck_warning). `deadline_blocks`: the
+     * none), outside the mutex, for the warning (gz_fund_stuck_warning); or GZP_WPORT_LATER: the
+     * warning then waits for gzp_wport_mempool_answer, and the plan does not. `deadline_blocks`: the
      * funding deadline the warning names (0: the funding engine's default). */
     int speedup;
     int (*mempool_min)(void *ctx, uint64_t *sat_per_kvb);
     void *mempool_ctx;
+    /* Whether a chain tip stands (pchain.h, gzp_chain_tip_known); NULL: not asked. The coins are read from one
+     * source, so their list can be whole while no tip stands (a start waiting for a source); a round begun then is
+     * refused and its lobby cancelled, so can_plan answers "cannot tell" until one does. */
+    int (*tip_known)(void *ctx);
+    void *tip_ctx;
     uint32_t deadline_blocks;
     int last_handle;              /* the last plan's: 1 with a handle, 0 without */
     int last_warning;             /* and whether its warning was given */
+    int warn_waits;               /* the last plan's warning waits for the servers' answer, at this rate */
+    uint64_t warn_rate;
 } gzp_wport_t;
+
+/* The answer: how many servers gave their minimum fee, and the higher of them. The warning of the last plan, if it
+ * waits. `ctx` is the gzp_wport_t. Loop thread only, as every plan. */
+void gzp_wport_mempool_answer(void *ctx, int answered, uint64_t sat_per_kvb);
 
 /* The master key from the unlocked seed. `burial` is the funding engine's B, as the node
  * is given it (gz_node_config_t.funding_burial; 0: the engine's default): change
@@ -185,6 +201,15 @@ int gzp_wport_open(gzp_wport_t *w, const secp256k1_context *secp, const gzp_unlo
  * used from the loop's. Starts a thread for it and returns: 0, or -1. A plan made
  * before the scan has published finds no coin (outcome Failed, as with an empty wallet). */
 int gzp_wport_scan_start(gzp_wport_t *w, const char *url, uint32_t gap);
+/* The same through any chain source (chain_source.h): an Esplora one as above; an Electrum server or
+ * the person's own node through a chain client of the scan's own (D-chainwire-2). 0, or -1. */
+int gzp_wport_scan_start_source(gzp_wport_t *w, const gz_source_spec *src, gz_network net, uint32_t gap);
+/* The chain's settings an Electrum or own-node scan source is opened with (the credential folders); before the
+ * scan starts. */
+void gzp_wport_set_source_opts(gzp_wport_t *w, const gzp_chain_opts_t *o);
+/* After a swap of chain sources (rev415b M-1): the scan running on the old set's source stops (its lookup in
+ * progress interrupted) and starts again on `src`, the new set's. Nothing when no scan was started. 0 or -1. */
+int gzp_wport_scan_move(gzp_wport_t *w, const gz_source_spec *src, gz_network net);
 /* Publishes a coin list (the scan's, or a test's), under the mutex: each
  * coin with the height of its block (0: in the mempool) and the tip it was
  * read at. The coin list `plan` and `can_plan` offer. 0, or -1. */
@@ -217,6 +242,9 @@ int gzp_wport_coins_attention(const gzp_wport_coins_t *c);
 /* The error code a host open or start answers for the funds check's result
  * (local-api.md 8.1, 15.2): NULL for OK. */
 const char *gzp_wport_funds_error(gz_fund_funds_t r);
+/* The coin list's `error` word for a failed lookup's result: every code named, GZ_CHAIN_NEEDS_OTHER_SOURCE as
+ * "needs_other_source", never "not_found" (D-chainwire-2). */
+const char *gzp_wport_result_name(gz_chain_result r);
 /* 1 if the scan's attempt `n` is logged (the first, then every 10th). */
 int gzp_wport_log_attempt(unsigned n);
 /* Where the change mark is kept: loads it now (next_change goes past it, and

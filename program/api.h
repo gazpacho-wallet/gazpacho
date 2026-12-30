@@ -29,6 +29,7 @@
 #include "gazpacho/api_backend.h"
 #include "gazpacho/idle_lock.h"
 #include "activity.h"
+#include "factories.h"
 #include "datadir.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -47,6 +48,8 @@ typedef struct gzp_api {
     gzp_view_t view;
     gzp_attention_t attention;        /* GET /status's attention list, rebuilt from the view at each call */
     gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
+    gzp_facs_t facs;                  /* the factories (factories.h): rebuilt from the journal at each start */
+    uint64_t words_checked_at;        /* 12.5: the newest words_checked record's seconds, 0 none (journal) */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     const char *stopped_reason;       /* why the node is stopped, when not rebuilding (version_mismatch), or NULL */
@@ -56,6 +59,7 @@ typedef struct gzp_api {
     int lw_watching;                  /* it watches at least one channel */
     uint32_t lw_unlock_by;            /* B10's earliest deadline (IL-8), 0 when none */
     int lw_payment_secret;            /* B10 names a released payment (kind 1): payment_secret_released (4.7, IL-8) */
+    int lw_left_out;                  /* a factory found no place in the bundle: unlock by lw_unlock_by (bunset.h) */
     int lw_take_out;                  /* its bundle does not run as written: something to take out (rev207b M-4) */
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
@@ -87,6 +91,9 @@ typedef struct gzp_api {
     /* While a held call's answer is written: the core said it is a replay,
      * so the object carries "replayed": true (7.4; review of #79, L1). */
     int answer_replayed;
+    struct gzp_disc *disc;           /* discovery (disc.h): GET /lobbies's found lobbies, a host's listing state */
+    /* While PUT /conditions' answer is written: the core's left_lobbies array (13.2), or NULL. */
+    const char *cond_left_raw;
     /* The executor's way to give the node a USER_COMMAND (its TLV stream);
      * 0 delivered, -1 the node is not running. */
     int (*command)(void *ctx, const uint8_t *tlv, size_t len);
@@ -109,6 +116,9 @@ typedef struct gzp_api {
     int64_t locked_since_at;
     char il_json[8192], il_kinds_json[1024], il_params[8192];
     char il_not_done[8192];          /* lock_not_done's params, "" while none */
+    /* the chain sources (api_chain.c) */
+    const char *data_dir;            /* where the settings store is written */
+    uint32_t chain_gen_seen;         /* the sources' status generation last told */
 } gzp_api_t;
 
 #define GZP_IL_WAKE_LEAD 36u         /* blocks (proposed, local-api.md 4.10 IL-8, IL-D8) */
@@ -151,6 +161,19 @@ void gzp_api_node_started(gzp_api_t *a);
  * entry noted after the start is told on the event stream (topic "activity"). */
 void gzp_api_activity_reset(gzp_api_t *a);
 void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live);
+/* The factories (factories.h) and the words check (12.5, record words_checked) as the journal holds them: reset
+ * before the start's walk; each record of the walk (live 0) or of a batch just made durable (live 1), which
+ * sends the factory event (10.2) when a factory changed. */
+void gzp_api_journal_reset(gzp_api_t *a);
+void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live);
+/* After chain events reached the node: each factory whose state, confirmations or dates moved; its event (10.2). */
+void gzp_api_factories_tip(gzp_api_t *a);
+/* What a factory call reads beside the ledger (factories.h), read only. */
+void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x);
+/* The two places the factories reach the API: 11.2's watching facts of the status call (an unlocked wallet's
+ * only), and GET /api/v1/factories with its query (16.1). Apart, so a test reaches them without a node. */
+void gzp_api_watching_facts(gzp_api_t *a, int wallet, gz_api_status_facts *f);
+int gzp_api_factories_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns

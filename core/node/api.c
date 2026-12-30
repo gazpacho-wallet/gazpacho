@@ -581,6 +581,11 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
             c->api.have_lock_after = 1;
         }
         return GZ_OK;
+    case GZ_RECORD_WORDS_CHECKED:
+        /* the backup check that passed (local-api.md 12.3, 7.5): the newest in force */
+        if (!only_fields(b, 0x02u) || !arg(b, 2, 8, &v) || gz_get_u64(v.data) == 0) return GZ_ERR_CORRUPT;
+        c->api.words_checked_at = gz_get_u64(v.data);
+        return GZ_OK;
     case GZ_RECORD_ACTIVITY:
         return gz_act_load(c, rec);
     default:
@@ -1162,6 +1167,80 @@ void gz_node_il_holds(const gz_node_t *c, gz_il_holds_t *h)
     gz_ls_il_holds(c, h);
 }
 
+/* ---- the watch duties by factory (node_read.h) ---- */
+
+static void duty_add(gz_node_duty_t *out, uint32_t *n, uint32_t cap, const uint8_t scope[32], uint8_t why, int *unknown)
+{
+    for (uint32_t i = 0; i < *n; i++)
+        if (memcmp(out[i].scope, scope, 32) == 0) {
+            out[i].why |= why;
+            return;
+        }
+    if (*n >= cap) {
+        *unknown = 1;              /* it does not fit: said, never dropped */
+        return;
+    }
+    memcpy(out[*n].scope, scope, 32);
+    out[*n].ended = 0;
+    out[(*n)++].why = why;
+}
+
+/* Whether gz_xd_duty has ended the duty for every member's channel of the factory the node has, and there is
+ * one: a channel of it whose output is not reported spent, or that holds a duty, says no. */
+static int duty_ended(const gz_node_t *c, const uint8_t scope[32])
+{
+    uint8_t s[32];
+    int n = 0;
+    for (uint32_t ch = 0; ch < GZ_NODE_MAX_CHANNELS; ch++) {
+        int v = gz_chp_slot_xd(c, ch);
+        if (v == GZ_CHP_XD_NONE || !gz_chp_slot_scope(c, ch, s) || memcmp(s, scope, 32) != 0) continue;
+        if (v != GZ_CHP_XD_ENDED) return 0;
+        n++;
+    }
+    return n > 0;
+}
+
+uint32_t gz_node_duties(const gz_node_t *c, gz_node_duty_t *out, uint32_t cap, int *unknown)
+{
+    gz_il_holds_t h;
+    uint8_t scope[32];
+    uint32_t n = 0;
+    *unknown = 0;
+    if (!c) return 0;
+    /* the breaches recorded, channel by channel: the table itself, whether or not a penalty is still unburied */
+    for (uint32_t ch = 0; ch < GZ_NODE_MAX_CHANNELS; ch++)
+        if (gz_chp_slot_breaches(c, ch) && gz_chp_slot_scope(c, ch, scope)) duty_add(out, &n, cap, scope, GZ_NODE_DUTY_BREACH, unknown);
+    /* the holds, from the function the lock asks */
+    gz_node_il_holds(c, &h);
+    if (h.n_items >= GZ_IL_MAX_ITEMS) *unknown = 1;   /* full: one more may not have been listed */
+    for (uint32_t i = 0; i < h.n_items && i < GZ_IL_MAX_ITEMS; i++) {
+        const gz_il_item_t *it = &h.items[i];
+        if (it->kind == GZ_IL_K_EXIT_STEP) {
+            duty_add(out, &n, cap, it->hash, GZ_NODE_DUTY_EXIT, unknown);   /* its hash names the factory */
+        } else if (it->kind == GZ_IL_K_PAYMENT_CLAIM || it->kind == GZ_IL_K_FEE_SHORT) {
+            uint8_t why = it->kind == GZ_IL_K_PAYMENT_CLAIM ? GZ_NODE_DUTY_CLAIM : GZ_NODE_DUTY_PENALTY;
+            if (gz_chp_slot_scope(c, it->ch, scope)) duty_add(out, &n, cap, scope, why, unknown);
+            else *unknown = 1;     /* a hold on a channel that is not there: a duty with no name */
+        }
+    }
+    /* each member's channel whose output is spent, by the exit core's rule (gz_xd_duty): a duty it holds */
+    for (uint32_t ch = 0; ch < GZ_NODE_MAX_CHANNELS; ch++)
+        if (gz_chp_slot_xd(c, ch) == GZ_CHP_XD_DUTY && gz_chp_slot_scope(c, ch, scope))
+            duty_add(out, &n, cap, scope, GZ_NODE_DUTY_CHANNEL, unknown);
+    /* and the factories it has ended the duty of, for every channel: said only of one nothing above names */
+    for (uint32_t ch = 0; ch < GZ_NODE_MAX_CHANNELS; ch++) {
+        uint32_t i = 0;
+        if (gz_chp_slot_xd(c, ch) != GZ_CHP_XD_ENDED || !gz_chp_slot_scope(c, ch, scope)) continue;
+        while (i < n && memcmp(out[i].scope, scope, 32) != 0) i++;
+        if (i < n || !duty_ended(c, scope)) continue;   /* named already (a duty, or said once), or not every channel */
+        if (n >= cap) continue;    /* no room: the word is not given, and the factory stays watched */
+        memcpy(out[n].scope, scope, 32);
+        out[n].why = 0;
+        out[n++].ended = 1;
+    }
+    return n;
+}
+
 int gz_node_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h)
 {
     return gz_chp_il_claims_rec(c, rec, h);
@@ -1220,6 +1299,25 @@ static gz_status_t cmd_lock_note(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t 
     return result(c, cmd, 200, NULL, NULL, NULL, out);
 }
 
+/* 12.3, 7.5: a passed check of the words, saved before the program answers it (the program compared the words;
+ * this saves the time only). */
+static gz_status_t cmd_words_checked(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    uint8_t *rec = c->api.rec;
+    size_t at = 0;
+    if (!arg(cmd, 12, 8, &v) || gz_get_u64(v.data) == 0) return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    if (gz_rec_put(rec, sizeof c->api.rec, &at, 2, v.data, 8) != GZ_OK) return gz_c_bug(c, ENG_NODE);
+    gz_record_t rr = {GZ_RECORD_WORDS_CHECKED, {rec, at}};
+    gz_action_t a = {.kind = GZ_ACTION_SAVE};
+    a.u.save.records = &rr;
+    a.u.save.n_records = 1;
+    gz_status_t st = gz_action_list_add(out, &a);
+    if (st != GZ_OK) return st;
+    c->api.words_checked_at = gz_get_u64(v.data);
+    return result(c, cmd, 200, NULL, NULL, NULL, out);
+}
+
 gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_status_t st = gz_c_node_bracket_begin(c, out);
@@ -1232,6 +1330,7 @@ gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_actio
     case GZ_CMD_API_SET_CONDITIONS: st = cmd_conditions(c, cmd, out); break;
     case GZ_CMD_API_SET_LOCK_AFTER: st = cmd_set_lock_after(c, cmd, out); break;
     case GZ_CMD_API_LOCK_NOTE: st = cmd_lock_note(c, cmd, out); break;
+    case GZ_CMD_API_WORDS_CHECKED: st = cmd_words_checked(c, cmd, out); break;
     default: st = result(c, cmd, 404, "unknown_command", NULL, NULL, out); break;
     }
     if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);

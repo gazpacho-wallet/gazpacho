@@ -34,10 +34,10 @@ import socket  # noqa: E402
 from gzp_harness import Checks, Proc, dump_journal, kill_all, peer_id, ping_payloads, run  # noqa: E402
 
 check = Checks()
-FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw|gz_sg_test_hold")
+FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw|gz_sg_test_hold|gz_sg_test_balance")
 # Each name the release check looks for, and that the test build does have, so
 # that each half of the check can fail (review of PR 27, M5).
-IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks", "gz_sg_test_hold")
+IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks", "gz_sg_test_hold", "gz_sg_test_balance")
 TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--test-frame-log", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-start-hold-file", b"--test-node-error-at",
                 b"--test-drop-view", b"--test-hold-request", b"--test-funds", b"--test-idle-ms", b"--test-idle-lock-div", b"test-il-holds", b"--test-gate-failed",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
@@ -53,6 +53,10 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 # journal dump's money lines (test builds only)
                 b"--test-final-cltv-short", b"--test-kill-after-send", b"test-kill after-send kind=",
                 b"test-kill exit kind=", b"journal-chan type=", b"journal-pay-out hash=",
+                # S3-4 fix round 1: the funding watch answered by hand, the kill before a record, the chain view's
+                # word on a watch, the journal dump's spender line (test builds only)
+                b"--test-watch-by-hand", b"--test-crash-before-record", b"test-crash before-record type=",
+                b"test-chain-watch %s vout=", b"journal-chan-spend channel=", b"journal-chan-pen channel=",
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
@@ -84,16 +88,20 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"--test-entropy-hex", b"--test-passphrase-file", b"--test-kdf-floor",
                 b"--test-key-store", b"--test-stay-locked", b"lwatch-test-chain-spend",
                 b"--test-seed-check", b"--test-reveal-check", b"--test-check-forged",
-                b"--test-delay-boundary",
+                b"--test-delay-boundary", b"--test-manual-clock",
                 # journal step 1 (#315): another build's snapshots, and the whole-snapshot mode (test builds only)
                 b"--test-layout-skew", b"--test-whole-snapshots",
                 b"--test-sign-delay-ms", b"--test-sign-outcome", b"--test-sign-tick-ms",
-                b"--test-chain-small", b"--test-chain-watches", b"--test-chain-backlog", b"--test-no-block-poll",
+                b"--test-chain-small", b"--test-chain-watches", b"--test-chain-backlog",
+                b"--test-chain-monitor-ms", b"--test-no-block-poll",
                 b"--test-regtest",
                 # the hostile-host suite (tests/hostile, THREAT-MODEL-2 section 5): the host withholds the result
                 b"--test-withhold-result", b"test-withhold-result dropped",
                 # journal step 1 (spec/journal.md 9.5): whole snapshots as before the step, and another build's layout
-                b"--test-whole-snapshots", b"--test-layout-skew")
+                b"--test-whole-snapshots", b"--test-layout-skew",
+                # discovery piece 3 (spec/local-api.md 21.1): the built-in host list for tests and the listing signature hook
+                b"--test-disc-builtin", b"disc-sig-wanted what=", b"disc-sig-in result=", b"disc-lie-index",
+                b"disc-lie how=", b"disc-anchor result=")
 # Each fault switch (Slice 1.5 P6), by name, with its value if it takes one: the release build refuses it.
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),

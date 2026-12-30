@@ -1,0 +1,34 @@
+# The register of automatic pre-signed spends at the journal and the locked watcher (spec/safety-rule.md 3b, AX-R1;
+# spec/journal.md 9.5, S3 field 11; owner ruling 9; M2 item 2): the channel part writes field 11 = AX-1 beside every
+# field 10 and reads it at the start; the locked watcher refuses penalties under any other label. Built into the
+# whole program, killed by the program tests named (this list sits with the lock's because
+# tools/mutate-lock-program.py is the runner that builds the program and runs a chosen ctest per file, as
+# journal-step1.txt).
+# tests: ^(program_journal_sparse|hostile_hh18_auto_unregistered)$
+ax-j-no-label	core/node/chanpart.c	            PUT(CHF_AX, ax, 2);	            (void)ax;
+ax-j-wrong-label	core/node/chanpart.c	uint8_t ax[2] = {(uint8_t)(GZ_AX_PENALTY >> 8), (uint8_t)(GZ_AX_PENALTY & 0xff)};	uint8_t ax[2] = {(uint8_t)(GZ_AX_CLAIM >> 8), (uint8_t)(GZ_AX_CLAIM & 0xff)};
+ax-j-absent-refused	core/node/chanpart.c	    if (!has_ax) return 1;	    if (!has_ax) return -1;
+ax-j-orphan	core/node/chanpart.c	    if (!has_pen || v.len != 2) return -1;	    if (v.len != 2) return -1;
+ax-j-len	core/node/chanpart.c	    if (!has_pen || v.len != 2) return -1;	    if (!has_pen) return -1;
+ax-j-unknown-acted	core/node/chanpart.c	    if (gz_ax_admit(label) != GZ_AX_OK) return 0;\n	
+ax-j-corrupt-as-version	core/node/chanpart.c	    return label == GZ_AX_PENALTY ? 1 : -1;	    return label == GZ_AX_PENALTY ? 1 : 0;
+ax-j-version-field	core/node/chanpart.c	        field = CHF_AX;\n	
+ax-j-load-label	core/node/chanpart.c	gz_chw_add_family(k->file, s3_label(rec->bytes), n	gz_chw_add_family(k->file, ((void)s3_label(rec->bytes), GZ_AX_PENALTY), n
+ax-j-save-admit	core/node/chanpart.c	            if (st == GZ_OK && gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK) st = gz_c_bug(c, ENG_CHAN);\n	
+ax-lw-label-any	program/lwatch.c	        if (has_ax && (((uint32_t)ax.data[0] << 8) | ax.data[1]) != GZ_AX_PENALTY) return -2;\n	
+ax-lw-reason	program/lwatch.c	        why = "family";	        why = "unreadable";
+ax-lw-field	program/lwatch.c	        unknown = 11;\n	
+ax-lw-len	program/lwatch.c	        if (has_ax < 0 || (has_ax && ax.len != 2)) return -1;	        if (has_ax < 0) return -1;
+ax-lw-admit	program/lwatch.c	        if (gz_ax_admit(GZ_AX_PENALTY) != GZ_AX_OK) return -2;\n	
+# survivor: ax-j-save-admit defence in depth, unreachable in every build that links chanpart.c: the line before is
+#   GZ_AX_LABEL(PENALTY), a static assertion that AX-1's row is GZ_AX_ST_IN_CODE, and gz_ax_admit reads the same
+#   const table (core/gazpacho/autospend.c); the only build where AX-1 is absent is GZ_AX_TEST_DROP=1, defined for
+#   test_signer_ax_drop1 alone (signer/CMakeLists.txt), which does not link the node. So the admit always answers
+#   GZ_AX_OK here and the removed branch can never be taken.
+# survivor: ax-lw-admit defence in depth, unreachable for the same reason: GZ_AX_LABEL(PENALTY) three lines above
+#   asserts AX-1 in code at build time, no program build defines GZ_AX_TEST_DROP, so gz_ax_admit(GZ_AX_PENALTY) is
+#   always GZ_AX_OK in lwatch.c.
+# survivor: ax-j-load-label defence in depth, equal on every path that reaches it: load_batch first calls get_snap,
+#   which calls snap_version on the same record and returns unless it is GZ_OK; snap_version is GZ_OK for a
+#   channel record only when s3_family is 1, that is field 11 absent or AX-1 admitted (0 gives GZ_ERR_VERSION, -1
+#   GZ_ERR_CORRUPT). In both cases s3_label answers GZ_AX_PENALTY, the value the mutant passes.

@@ -1093,6 +1093,52 @@ static void creation_checks(void)
 
 /* ---- P-1: the purpose table ---- */
 
+/* spec/safety-rule.md 3b.2 (audit of #382, M-2): what stands before the round's automatic signatures. AX-8 (the
+ * tree transactions) and AX-5 (the end-date payouts) have no run-time admit, and AX-9's (the distribution) is a
+ * constant in a product build (ax_drop_signer_9 shows its refusal): what stands before each partial signature is
+ * the round's content checks at gz_sg_round_open, and gz_sg_partial signs only an item of a round they opened. So,
+ * for one item of each family: a definition whose item differs by one bit from the signer's own build of it opens
+ * no round (the signer's state unchanged), and without a round neither a nonce nor a partial signature is made;
+ * the honest definition opens, and its partial still asks for the item's own nonce first. creation_checks,
+ * member_inputs and cond_narrows_only hold the other content checks of the open, one by one. */
+static void ax_round_content(void)
+{
+    gz_sg_round_in_t in;
+    uint8_t nn[2][66], att[64], ps[32], zero[32] = {0};
+    uint16_t item[3] = {0, 0xffff, 0xffff};   /* a tree transaction (AX-8), a payout (AX-5), the distribution (AX-9) */
+    gz_sg_round_t h = 0;
+    px_honest("funding AXC");
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    CHECK(DX->design2 && DX->n_items == PX.tree->n_nodes + PX.pay->n);
+    for (size_t k = 0; k < PX.pay->n; k++) {
+        uint16_t j = (uint16_t)(PX.tree->n_nodes + k);
+        if (PX.pay->p[k].kind == GZ_PAYOUT_DISTRIBUTION) item[2] = j;
+        else if (item[1] == 0xffff) item[1] = j;
+    }
+    CHECK(item[1] != 0xffff && item[2] != 0xffff);
+    memset(nn, 0x55, sizeof nn);
+    for (int f = 0; f < 3 && item[f] != 0xffff; f++) {
+        uint16_t j = item[f];
+        gz_sign_item_txw(DX, j)[DX->items[j].tx_len - 1] ^= 1;   /* its lock time, one bit */
+        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+        memset(ps, 0, sizeof ps);
+        CHECK(gz_sg_nonce(M[0].sg, 0, j, nn[1], att) == GZ_SG_E_ROUND);
+        CHECK(gz_sg_partial(M[0].sg, 0, j, (const uint8_t(*)[66])nn, 2, ps) == GZ_SG_E_ROUND && memcmp(ps, zero, 32) == 0);
+        def_make(DX, &TA, &PX);
+        DX->items[j].spent_amount ^= 1;                         /* what it spends, one bit */
+        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+        def_make(DX, &TA, &PX);
+    }
+    /* the honest definition opens; a partial of it without the item's own nonce is refused, nothing signed */
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK && h != 0);
+    for (int f = 0; f < 3 && item[f] != 0xffff; f++) {
+        memset(ps, 0, sizeof ps);
+        CHECK(gz_sg_partial(M[0].sg, h, item[f], (const uint8_t(*)[66])nn, 2, ps) != GZ_SG_OK && memcmp(ps, zero, 32) == 0);
+    }
+    gz_sg_round_close(M[0].sg, h);
+}
+
 static void purposes(void)
 {
     gz_sg_round_in_t in;
@@ -1591,6 +1637,19 @@ static void one_tree_per_outpoint(void)
         memset(&sn, 0, sizeof sn);
         memset(&kp, 0, sizeof kp);
     }
+    /* On its own, whatever the program tells it: the signer is never told how a round ended (dead, abandoned, or
+     * funded and not live), so no such word frees its record. The slot dropped and added again, as a program does
+     * once the lobby is over for it: attempt 2 on that output is still refused, attempt 1 is not another tree. */
+    gz_sg_slot_drop(M[0].sg, TA.od);
+    CHECK(sg_find(M[0].sg, TA.od) == NULL && st_of(&M[0]).recs == 1);
+    party_slot(&M[0], TA.od, M[0].slot.key_index);
+    CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);               /* Kills sg-record-goes-with-slot */
+    {
+        gz_sg_round_in_t ia = rin(&TA, &PA, DA, TIP);
+        CHECK(open_on(&M[0], &ia, &h) == GZ_SG_OK);   /* the refusal above is the outpoint's, nothing else's */
+        gz_sg_round_close(M[0].sg, h);
+    }
     prop_free(&PB);
 }
 
@@ -1970,16 +2029,48 @@ static void interim_round(void)
     prop_free(&PI);
 }
 
+#ifdef GZ_AX_TEST_DROP
+/* spec/safety-rule.md 3b and 3b.1 (review b H-1): the register compiled without AX-9, the distribution (ctest
+ * ax_drop_signer_9, a test build only). The honest design-2 round every party opens in the full build
+ * (honest_outcome) holds the distribution as an item, so every party refuses to open it, for the family, and holds
+ * no round; an INTERIM round, which has no distribution, still opens and signs (interim_round). */
+static void ax_drop9(void)
+{
+    gz_sg_round_in_t in = rin(&TA, &PA, DA, TIP);
+    CHECK(DA->design2 && DA->n_items > PA.tree->n_nodes);
+    for (uint32_t i = 0; i < NM; i++) CHECK(ready_sign(&M[i], &TA, 1, TA.cd, PSCR[i]) == GZ_SG_OK);
+    for (uint8_t k = 0; k <= NM; k++) {
+        /* the design-2 round refused for AX-9. Kills ax-gate-distribution and ax-gate-distribution-profile
+         * (signer/tests/mutants.d/lblexc.txt). */
+        REFUSED(party_at(k), &in, GZ_SG_E_AX_FAMILY);
+        for (size_t r = 0; r < GZ_SG_ROUNDS; r++) CHECK(!party_at(k)->sg->rounds[r].used);
+    }
+}
+#endif
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tree_secp_crypto(ctx, &CR);
     world();
+#ifdef GZ_AX_TEST_DROP
+    RUN_COUNTED(ax_drop9);
+    RUN_COUNTED(interim_round);
+    for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);
+    party_free(&H);
+    prop_free(&PA);
+    prop_free(&PX);
+    free(DA);
+    free(DX);
+    secp256k1_context_destroy(ctx);
+    return check_done();
+#endif
     RUN_COUNTED(honest_outcome);
     RUN_COUNTED(round_ack);
     RUN_COUNTED(replay);
     RUN_COUNTED(creation_checks);
+    RUN_COUNTED(ax_round_content);
     RUN_COUNTED(purposes);
     RUN_COUNTED(member_inputs);
     RUN_COUNTED(tip_ceiling);

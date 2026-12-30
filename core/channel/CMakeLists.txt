@@ -14,7 +14,9 @@ set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}
     ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c ${GZ_CH_DIR}/chan_watch.c ${GZ_CH_DIR}/chan_pfile.c
     ${GZ_CH_DIR}/chan_copy.c
     ${GZ_CH_DIR}/chan_claim.c
+    ${GZ_CH_DIR}/chan_hostpub.c
     ${GZ_CH_DIR}/chan_rungs.c
+    ${GZ_CH_DIR}/chan_cover.c
     ${GZ_CH_DIR}/chan_fee.c)
 
 add_library(gazpacho_channel STATIC ${GZ_CH_SOURCES})
@@ -104,6 +106,24 @@ foreach(rule 13 14 23)
   target_compile_options(test_channel_updates_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME channel_updates_off${rule} COMMAND test_channel_updates_off${rule})
 endforeach()
+# A refused payment never closes an honest channel (7.4, 12.1; rule 38): the four ways it did, cut or crashed at every
+# step, and what a cheating peer tries; with the rule off, each closes the channel.
+add_executable(test_channel_refusals ${GZ_CH_TESTS}/test_channel_refusals.c)
+target_link_libraries(test_channel_refusals PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_refusals PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_refusals PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_refusals COMMAND test_channel_refusals)
+foreach(part 0 1 2)
+  add_test(NAME channel_refusals_broken${part} COMMAND test_channel_refusals broken ${part} 3)
+endforeach()
+foreach(rule 38)
+  add_executable(test_channel_refusals_off${rule} ${GZ_CH_TESTS}/test_channel_refusals.c ${GZ_CH_DIR}/chan_engine.c)
+  target_link_libraries(test_channel_refusals_off${rule} PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+  target_include_directories(test_channel_refusals_off${rule} PRIVATE ${GZ_CH_TESTS})
+  target_compile_definitions(test_channel_refusals_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  target_compile_options(test_channel_refusals_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME channel_refusals_off${rule} COMMAND test_channel_refusals_off${rule})
+endforeach()
 add_executable(test_channel_reconnect ${GZ_CH_TESTS}/test_channel_reconnect.c)
 target_link_libraries(test_channel_reconnect PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
 target_include_directories(test_channel_reconnect PRIVATE ${GZ_CH_TESTS})
@@ -163,6 +183,18 @@ target_link_libraries(test_channel_blob PRIVATE gazpacho_tower_chan gazpacho_cha
 target_include_directories(test_channel_blob PRIVATE ${GZ_CH_TESTS} ${PROJECT_SOURCE_DIR}/tests/tower)
 target_compile_options(test_channel_blob PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_blob COMMAND test_channel_blob)
+# spec/safety-rule.md 3b (AX-R1; review a M2): the penalties handed to a tower and to the locked watcher's penalty
+# file ask the register first; with the full register (channel_ax_handoff) and with it compiled without AX-1
+# (GZ_AX_TEST_DROP, a test build only: ax_drop_handoff_1). The register's object comes before the libraries.
+add_executable(test_channel_ax_handoff ${GZ_CH_TESTS}/test_ax_handoff.c)
+target_link_libraries(test_channel_ax_handoff PRIVATE gazpacho_tower_chan gazpacho_channel)
+target_compile_options(test_channel_ax_handoff PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_ax_handoff COMMAND test_channel_ax_handoff)
+add_executable(test_channel_ax_handoff_drop1 ${GZ_CH_TESTS}/test_ax_handoff.c ${PROJECT_SOURCE_DIR}/core/gazpacho/autospend.c)
+target_link_libraries(test_channel_ax_handoff_drop1 PRIVATE gazpacho_tower_chan gazpacho_channel)
+target_compile_options(test_channel_ax_handoff_drop1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_channel_ax_handoff_drop1 PRIVATE GZ_AX_TEST_DROP=1)
+add_test(NAME ax_drop_handoff_1 COMMAND test_channel_ax_handoff_drop1)
 foreach(rule 22)
   add_executable(test_channel_penalty_off${rule} ${GZ_CH_TESTS}/test_channel_penalty.c ${GZ_CH_DIR}/chan_penalty.c)
   target_link_libraries(test_channel_penalty_off${rule} PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
@@ -232,6 +264,14 @@ foreach(rule 31)
   add_test(NAME channel_claim_off${rule} COMMAND test_channel_claim_off${rule})
 endforeach()
 
+# The host's own latest commitment, ready to publish, and the member's it may meet (docs/design-2026-12/
+# HOST-RECOVERY.md): rebuilt from the saved state, its signature verified, what is not the latest told apart.
+add_executable(test_channel_hostpub ${GZ_CH_TESTS}/test_channel_hostpub.c)
+target_link_libraries(test_channel_hostpub PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_hostpub PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_hostpub PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_hostpub COMMAND test_channel_hostpub)
+
 # SL2-D3c: the fee source, row 186's order, one coin per concurrent child.
 add_executable(test_channel_fee ${GZ_CH_TESTS}/test_channel_fee.c)
 target_link_libraries(test_channel_fee PRIVATE gazpacho_channel)
@@ -288,3 +328,23 @@ if(GZ_PYTHON3)
             ${CMAKE_CURRENT_BINARY_DIR}/solo_regtest_work)
   set_tests_properties(channel_solo_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
+
+# J-1, the release journaled (CLAIM-SAFETY 9.7, spec/journal.md 9.2a): the
+# release saves the signed claim ladder before the fulfil leaves; a refusal
+# releases nothing; a crash at each action of the release.
+add_executable(test_channel_j1 ${GZ_CH_TESTS}/test_channel_j1.c)
+target_link_libraries(test_channel_j1 PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_j1 PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_j1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_j1 COMMAND test_channel_j1)
+
+# CE-2, the ladder signed at release and the rung message (MILESTONE-PLAN 4, G2; COVER-1.0 0W.6; #376's
+# messages.md 14.12): claim_rung_sigs (1062), the member's check of the host's rung signatures against its own
+# rungs, a covered release (waits without them, refused when they fail, journaled with them), a crash at each
+# action, CS-20 and CS-21. The host's signatures come from a test key under signer/.
+add_executable(test_channel_ce2 ${GZ_CH_TESTS}/test_channel_ce2.c)
+target_link_libraries(test_channel_ce2 PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold
+                      gazpacho_signer_exit_test_keys)
+target_include_directories(test_channel_ce2 PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_ce2 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_ce2 COMMAND test_channel_ce2)

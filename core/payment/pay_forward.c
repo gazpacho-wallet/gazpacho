@@ -124,7 +124,9 @@ int pay_forward_onion(gz_pay_t *p, uint32_t ch, uint64_t id, uint8_t onion[GZ_PA
 }
 
 /* The outgoing add of `f` on ch_out: the forward record (P3) saved before
- * it. 0 when the channel engine refuses it. */
+ * it. 0 when the channel engine refuses it: its own limits, and the payee's
+ * cap (channel.md 7.3 L5), which gz_che_add asks at each add, so of two
+ * payments that arrive together the second counts the first. */
 static int forward(gz_pay_t *p, gz_pay_fwd_t *f, gz_pay_out_t *out)
 {
     gz_che_t *e = p->cfg.ch[f->ch_out].e;
@@ -217,6 +219,8 @@ void pay_forward_step(gz_pay_t *p, gz_pay_out_t *out)
             pay_fwd_lost(f);
             continue;
         }
+        /* channel.md 7.4: a refusal is being closed on ch_out; the forward waits for it, PM-10's dates bounding the wait */
+        if (gz_che_offer_waits(p->cfg.ch[f->ch_out].e)) continue;   /* RULE-PAY:FORWARD_WAITS */
         if (!forward(p, f, out)) {   /* PM-10 step 8: the channel's own limits */
             f->down_failed = 1;
             f->state = GZ_PAY_FWD_OUT;

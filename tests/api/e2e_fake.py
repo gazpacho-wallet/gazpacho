@@ -250,6 +250,90 @@ def run(port, data, tmp, proc):
                  "/api/v1/settings/connections", "/api/v1/conditions", "/api/v1/host/lobbies"):
         s, b, _ = c.call("GET", path)
         check(s == 200 and isinstance(b, dict), "GET " + path)
+    # chain sources (20.3.1, D-chainwire-3 to -9, fix round 1): the fake's own node and Electrum server, the key
+    # shown and confirmed (kind A), a password refused without echoing it, every change kind A with the echo of
+    # every address, a set from the settings one operator (`you`) so refused until its limit is accepted, then
+    # pending; a set whose source is gone waits until accept-one-source; swap-now puts a pending set in use
+    def kinda(method, path, body, pw=PASS):
+        body = dict(body)
+        if pw is not None:
+            body["passphrase"] = pw
+        for _ in range(6):
+            s, b, h = c.call(method, path, body)
+            if s != 429:
+                return s, b, h
+            time.sleep(1.1)
+        return s, b, h
+
+    s, cn, _ = c.call("GET", "/api/v1/settings/connections")
+    srv = cn["chain"]["servers"]
+    check(len(srv) == 2 and cn["chain"]["compared"] is True and cn["chain"]["pending"] is None and
+          cn["chain"]["operators"] == 2 and cn["chain"]["waiting"]["on"] is False, "two sources, compared, not waiting")
+    el = [x for x in srv if x["kind"] == "electrum"][0]
+    check(el["state"] == "key_unconfirmed" and el["key_confirmed"] is False and len(el["key"]) == 64, "key shown")
+    kpath = "/api/v1/settings/connections/chain/key"
+    s, b, _ = kinda("POST", kpath, {"address": el["name"], "key": el["key"], "confirm_key": "0" * 64})
+    check(s == 409 and b["code"] == "confirm_mismatch", "key: the confirmation must repeat it")
+    s, b, _ = kinda("POST", kpath, {"address": el["name"], "key": el["key"], "confirm_key": el["key"]}, pw=None)
+    check(s == 400 and b["field"] == "/passphrase", "key: kind A, the passphrase asked")
+    s, b, _ = kinda("POST", kpath, {"address": el["name"], "key": el["key"], "confirm_key": el["key"]}, pw="wrong one!")
+    check(s == 401 and b["code"] == "wrong_passphrase", "key: a wrong passphrase refused")
+    s, b, _ = kinda("POST", kpath, {"address": el["name"], "key": el["key"], "confirm_key": el["key"]})
+    el2 = [x for x in b["chain"]["servers"] if x["kind"] == "electrum"][0]
+    check(s == 200 and el2["key_confirmed"] is True and el2["state"] == "ok", "key confirmed")
+    ver = b["version"]
+    one = [{"kind": "own-node", "settings": "localhost:38332,cookie=/n/signet/.cookie"}]
+    hosts = ["localhost:38332"]
+    s, b, _ = kinda("PATCH", "/api/v1/settings/connections",
+                    {"based_on_version": ver, "confirm_hosts": hosts, "chain": {"sources": [{"kind": "own-node",
+                     "settings": "localhost:38332,user=gz,password=hunter2"}]}})
+    check(s == 400 and b["code"] == "bad_value" and "hunter2" not in json.dumps(b), "password refused, not echoed")
+    s, b, _ = kinda("PATCH", "/api/v1/settings/connections",
+                    {"based_on_version": ver, "confirm_hosts": hosts, "chain": {"sources": one,
+                     "accept_one_source": True}}, pw=None)
+    check(s == 400 and b["field"] == "/passphrase", "PATCH: kind A, the passphrase asked")
+    s, b, _ = kinda("PATCH", "/api/v1/settings/connections",
+                    {"based_on_version": ver, "confirm_hosts": ["electrum.example:50002"],
+                     "chain": {"sources": one, "accept_one_source": True}})
+    check(s == 409 and b["code"] == "confirm_mismatch" and b["field"] == "/confirm_hosts",
+          "PATCH: the echo must name every host")
+    s, b, _ = kinda("PATCH", "/api/v1/settings/connections",
+                    {"based_on_version": ver, "confirm_hosts": hosts, "chain": {"sources": one}})
+    check(s == 409 and b["code"] == "one_source_not_accepted" and "hide a transaction" in b["params"]["limit"],
+          "one source refused until its limit is accepted")
+    s, b, _ = kinda("PATCH", "/api/v1/settings/connections",
+                    {"based_on_version": ver - 1, "confirm_hosts": hosts,
+                     "chain": {"sources": one, "accept_one_source": True}})
+    check(s == 409 and b["code"] == "changed_elsewhere", "an old version refused")
+    s, b, _ = kinda("PATCH", "/api/v1/settings/connections",
+                    {"based_on_version": ver, "confirm_hosts": hosts,
+                     "chain": {"sources": one, "accept_one_source": True}})
+    check(s == 200 and b["chain"]["pending"]["state"] == "syncing" and len(b["chain"]["servers"]) == 2,
+          "accepted: pending, the sources in use go on")
+    ver = b["version"]
+    spath = "/api/v1/settings/connections/chain/swap-now"
+    s, b, _ = kinda("POST", spath, {"confirm": "swap_now", "confirm_version": ver - 1})
+    check(s == 409 and b["code"] == "changed_elsewhere", "swap-now: the version seen")
+    s, b, _ = kinda("POST", spath, {"confirm": "swap_now", "confirm_version": ver})
+    check(s == 200 and b["chain"]["pending"] is None and len(b["chain"]["servers"]) == 1, "swap-now: in use at once")
+    ver = b["version"]
+    s, b, _ = kinda("POST", spath, {"confirm": "swap_now", "confirm_version": ver})
+    check(s == 409 and b["code"] == "nothing_pending", "swap-now: nothing pending")
+    apath = "/api/v1/settings/connections/chain/accept-one-source"
+    s, b, _ = kinda("POST", apath, {"confirm": "accept_one_source", "confirm_unreachable": "localhost:38332"})
+    check(s == 409 and b["code"] == "not_waiting", "accept-one-source: nothing waits")
+    gone = [one[0], {"kind": "electrum", "settings": "gone.example:50002"}]
+    s, b, _ = kinda("PATCH", "/api/v1/settings/connections",
+                    {"based_on_version": ver, "confirm_hosts": ["localhost:38332", "gone.example:50002"],
+                     "chain": {"sources": gone, "accept_one_source": True}})
+    w = b["chain"]["waiting"]
+    check(s == 200 and w["on"] is True and w["unreachable"] == "gone.example:50002" and w["accepted"] is False,
+          "a source gone: waiting, named")
+    s, b, _ = kinda("POST", apath, {"confirm": "accept_one_source", "confirm_unreachable": "localhost:38332"})
+    check(s == 409 and b["field"] == "/confirm_unreachable", "accept-one-source: the echo names the one gone")
+    s, b, _ = kinda("POST", apath, {"confirm": "accept_one_source", "confirm_unreachable": "gone.example:50002"})
+    check(s == 200 and b["chain"]["waiting"]["accepted"] is True and
+          isinstance(b["chain"]["waiting"]["accepted_at"], int), "accept-one-source: accepted, shown")
     s, b, _ = c.call("POST", "/api/v1/wallet/address", {})
     check(s == 200 and b["address"].startswith("tb1p"), "new address")
     s, b, _ = c.call("POST", "/api/v1/receiving-room/quote", {})

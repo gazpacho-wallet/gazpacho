@@ -138,9 +138,10 @@
  * outpoint this party released a partial signature for whose creation is not
  * Dead (safety-rule.md C4(d): a Dead record stays in the journal and is no
  * longer consulted, so it leaves this set when its round is resolved Dead:
- * review B, B8). While the set is full a new outpoint is refused (abort
- * reason 9), never dropped, and signing comes back as entries are resolved
- * Dead; a journal holding more live ones still starts, with every new round
+ * review B, B8). A creation funded, not live keeps its entry for ever: its
+ * output is on the chain, and nothing on it is signed again (C7). While the
+ * set is full a new outpoint is refused (abort reason 9), never dropped, and
+ * signing comes back as entries are resolved Dead; a journal holding more live ones still starts, with every new round
  * refused until a start finds room (review A, F2).
  *
  * One entry per (funding outpoint, tree, round): two attempts of one tree on
@@ -283,7 +284,7 @@ enum {
 
 /* Why a party refused or failed a round (internal; gz_sign_reason maps each
  * to its messages.md 7.9 code). */
-enum {
+typedef enum {
     GZ_SIGN_WHY_NONE = 0, GZ_SIGN_WHY_BUILD, GZ_SIGN_WHY_INVALID_ROUND, GZ_SIGN_WHY_ID_MISMATCH, GZ_SIGN_WHY_BAD_HOST_SIG,
     GZ_SIGN_WHY_KNOWN_ROUND, GZ_SIGN_WHY_BUSY, GZ_SIGN_WHY_BAD_NONCE, GZ_SIGN_WHY_OWN_NONCE_CHANGED, GZ_SIGN_WHY_RESTARTED,
     GZ_SIGN_WHY_DEADLINE, GZ_SIGN_WHY_HOST_ABORT, GZ_SIGN_WHY_BAD_PARTIAL, GZ_SIGN_WHY_EQUIVOCATION, GZ_SIGN_WHY_BAD_RESULT,
@@ -302,10 +303,13 @@ enum {
     GZ_SIGN_WHY_D2_NOT_HELD,        /* member, design 2 (G2): not every payout of its path, its distribution and its leaf
                                      * transaction held, journaled and in the bundle: no ack */
     GZ_SIGN_WHY_SIGNER              /* the signer port refused to open the round (its own checks): reason 1 */
-};
+} gz_sign_why_t;
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
 uint16_t gz_sign_reason(uint8_t why, uint16_t built);
+/* The rule registry's row for `why` (spec/rules.md; DG-2). gz_sign_reason is
+ * its Wire column, or the builder's reason for GZ_SIGN_WHY_BUILD. */
+uint16_t gz_rule_of_why(uint8_t why);
 
 /* A decoded round message other than round_propose: one view of the per-kind
  * decoders of round_msg.h, with pointers into the bytes. Entry layouts:
@@ -638,7 +642,7 @@ enum {
     GZ_SIGN_ROUND_FREE = 0, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_ABORTED, GZ_SIGN_ROUND_UNFINISHED,
     GZ_SIGN_ROUND_COMPLETE, GZ_SIGN_ROUND_FAILED /* host: attempt given up */, GZ_SIGN_ROUND_DONE /* host: every ack */,
     GZ_SIGN_ROUND_ABANDONED, GZ_SIGN_ROUND_DEAD, GZ_SIGN_ROUND_LIVE,  /* member: resolved (spec section 7) */
-    GZ_SIGN_ROUND_NOT_LIVE   /* member: funded, not live: terminal; its exposure leaves the C7 set (counted as Dead) */
+    GZ_SIGN_ROUND_NOT_LIVE   /* member: funded, not live: terminal; its exposure entry stays in the C7 set for ever */
 };
 
 struct gz_sign_round {
@@ -770,7 +774,8 @@ typedef struct {
     gz_sign_def_t scratch_def;
     gz_sign_round_t pending;        /* a round is checked here before it takes a slot */
     gz_rmsg_propose_t prop;         /* the proposal being read */
-    /* C7: every exposure record this party holds, of any epoch, but those of Dead creations (C4(d)). */
+    /* C7: every exposure record this party holds, of any epoch, but those of Dead creations (C4(d)),
+     * whose outputs can never exist. */
     gz_tree_exposure_t exposures[GZ_SIGN_MAX_EXPOSURES];
     gz_sign_exposed_t exposed[GZ_SIGN_MAX_EXPOSURES];
     size_t n_exposures;
@@ -898,9 +903,12 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32]);
  * keeps the tick running, for good). */
 void gz_sign_forget_kept_unless(gz_sign_t *e, int (*keep)(void *ctx, const uint8_t scope[32]), void *ctx);
 
-/* 1 if this engine holds any round under `scope` (in full or compactly, or
- * an exposure entry's round): round kinds under it route here
- * (composite-node.md section 4). */
+/* 1 if this engine holds a round under `scope` in a slot (any state but Free)
+ * or a host's kept round of it: round kinds under it route here
+ * (composite-node.md section 4). An exposure entry alone does not count:
+ * the engine answers only rounds it holds (member_message finds the round
+ * in a slot, host_message a slot or a kept round), so a message for a round
+ * that left memory would be dropped by the engine anyway. */
 int gz_sign_holds_scope(const gz_sign_t *e, const uint8_t scope[32]);
 
 /* Whether a partial signature of this party may be out for a round of lobby
@@ -922,9 +930,18 @@ int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32]);
  * member released partial signatures is Abandoned (a deadline passed, or its seat was stale after a restore from
  * the words, reason 12), held or with an exposure entry (an entry of no known lobby counts: fail closed), and
  * not archived (gz_sign_archive_scope). It then takes part in no further attempt of the lobby (reason 129, and
- * its ready checks answered `unready` reason 4) until every such attempt is Dead or archived. Funded-but-not-live
- * is not kept by this engine yet. The node also refuses a join of the lobby while it holds (closed_seat_followed). */
+ * its ready checks answered `unready` reason 4) until every such attempt is Dead, funded, not live, or archived.
+ * The node also refuses a join of the lobby while it holds (closed_seat_followed). */
 int gz_sign_lobby_abandoned(const gz_sign_t *e, const uint8_t scope[32]);
+/* Member, safety-rule.md C7 "One tree per funding output, ever": CLOSED if a creation on funding output txid:vout
+ * ended funded, not live, held or with its exposure entry only: no round on it is signed again (reason 11), and no
+ * factory on it is ever Live (the funding engine asks it: gz_fund_hooks_t.output_closed). UNKNOWN if no record held
+ * says so but records were lost at the start (exposures_lost): never read as open, and no verdict on the output
+ * either. Any answer but OPEN refuses. Reads only. */
+#define GZ_SIGN_OUTPUT_OPEN    0
+#define GZ_SIGN_OUTPUT_CLOSED  1
+#define GZ_SIGN_OUTPUT_UNKNOWN 2
+int gz_sign_output_closed(const gz_sign_t *e, const uint8_t txid[32], uint32_t vout);
 /* Member, safety-rule.md C7 "Watch budget": lobby `scope` was dropped under the watch budget (the node, in the
  * drop's bracket). Every attempt of it that is Abandoned now, held or with an exposure entry only, is archived:
  * saved (exposure_archived, its round ids; the node puts it in the drop's batch), kept, and no longer consulted
@@ -952,8 +969,9 @@ int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], gz_pse
  * state, a counted no-op (composite-node.md 8.1). GZ_ERR_ARGUMENT only for a
  * missing argument, a host engine or an outcome that is none of the four. A
  * round resolved Dead leaves the C7 set: its funding output can never exist
- * (C4(d)); one funded, not live leaves it too (C7 and C10 count it as Dead,
- * safety-rule.md section 2). */
+ * (C4(d)). One funded, not live stays in it: its output exists, and a later
+ * proposal on that outpoint is refused with reason 11, whatever its tree
+ * (safety-rule.md C7). C10 and the watch budget count it as Dead. */
 gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t outcome, gz_action_list_t *out);
 /* Host, design 2 (G2): the channel engine has stored commitment 0 for a member of the creation round in
  * `scope`. If that round holds every partial signature and the commit0 hook now says yes for every member,

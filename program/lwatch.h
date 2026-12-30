@@ -59,6 +59,7 @@ typedef struct {
      * deadlines, 0 when none; and the height of the last diagnostic line said for it */
     uint32_t n_deadlines;
     uint32_t n_payment_deadlines;  /* of them, released payments (kind 1): the headline payment_secret_released */
+    uint32_t n_step_deadlines;     /* of them, steps that need the key (kind 2): a factory with no place in the bundle */
     uint32_t unlock_by;
     uint32_t unlock_said_at;
     int status_runs;               /* what the local API says (local-api.md 4.7): watcher_runs */
@@ -122,12 +123,18 @@ int gzp_lwatch_start_journal(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chai
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout);
 void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n);
 void gzp_lwatch_stop(gzp_lwatch_t *w);
+/* What the local API says of a watcher just started (api.h's lw_ fields): the one place they are taken from it. */
+struct gzp_api;
+void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api);
 
 /* ---- the unlocked node's side ---- */
 
 /* The penalty-file entry an S3 record of the channel part carries (area
  * 0x0005, the member's), into *e: 1, 0 when the record holds none, -1 when
- * it does not read. */
+ * it does not read, -2 when its field 11 names an automatic family other
+ * than the penalties, AX-1, or the register compiled in does not admit AX-1
+ * (spec/safety-rule.md 3b: never acted on; the locked watcher counts it
+ * missed with reason "family"). */
 int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e);
 
 /* At unlock: every claim of the watcher's log is read and reported

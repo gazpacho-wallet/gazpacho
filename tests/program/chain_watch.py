@@ -33,6 +33,11 @@ After the review of PR 50:
      (--chain-operator): one hides a confirmation. Nothing is reported while
      they disagree; the truth once they agree. Without the names the two
      loopback servers are one operator and the start is refused.
+ 7b. two servers that contradict each other at the start (another block at
+     the same height; tips too far apart): the start is refused, exit 5,
+     "cannot read the chain tip: servers-disagree"; it starts once they agree.
+ 7c. one of the two gone at the start: the program starts waiting, and a
+     host's lobby open answers coins_unknown until a tip stands.
   8. (M2) a worker that holds fewer watches than the node asks for
      (--test-chain-watches 2): one explained stop (exit 7), no restart, and
      the same again at the next start (the saved watches come back).
@@ -58,6 +63,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gzp_harness import Checks, Proc, area, cmd  # noqa: E402
+import lobby  # noqa: E402
+import slice1  # noqa: E402
 
 EXE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ports", "chain", "tests", "data")
@@ -165,6 +172,16 @@ class H(http.server.BaseHTTPRequestHandler):
                     return self.reply(200, b'{"spent":false}')
                 if self.path.endswith("/merkle-proof"):
                     return self.reply(404, b"Transaction not found")
+            if getattr(self.server, "gone", False):   # after its block 0 it answers nothing
+                if self.path != "/block-height/0":
+                    self.close_connection = True
+                    return None
+            if getattr(self.server, "fork", False) and self.path == "/block-height/%d" % state["tip"]:
+                return self.reply(200, b"00000000" + b"5a" * 28)   # another block at the same height
+            if getattr(self.server, "behind", 0) and self.path == "/blocks/tip/height":
+                return self.reply(200, str(state["tip"] - self.server.behind).encode())
+            if getattr(self.server, "behind", 0) and self.path == "/block-height/%d" % (state["tip"] - self.server.behind):
+                return self.reply(200, b"00000000" + b"6b" * 28)   # the stub holds no block that low: a made-up one
             self.reply(*answer(self.path))
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -208,13 +225,13 @@ def mark_requests():
         return len(state["requests"])
 
 
-def start(name, role, *extra, urls=None):
+def start(name, role, *extra, urls=None, engines="1"):
     d = os.path.join(WORK, name)
     os.makedirs(d, mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
     args = [EXE, "--data-dir", d, "--role", role, "--name", name, "--no-interface"]
     args += urls if urls is not None else ["--chain-url", URL]
-    args += ["--chain-poll-ms", "200", "--test-engines", "1", "--test-commands"]
+    args += ["--chain-poll-ms", "200", "--test-engines", engines, "--test-commands"]
     if role == "host":
         args += ["--listen", "127.0.0.1:0"]
     p = Proc(name, args + list(extra), LOGS, stdin=True)
@@ -400,8 +417,17 @@ try:
     check(o.wait_for(r"chain-sources servers-disagree", timeout=30) is not None,
           "7: the worker reports that the servers disagree")
     time.sleep(3.0)
-    check(o.count(r"node-log test-chain area=0x7e57 kind=(2|5) ") == 0,
-          "7: nothing about the hidden transaction reported while they disagree")
+    check(o.count(r"node-log test-chain area=0x7e57 kind=2 ") == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=5 conf=[1-9]") == 0,
+          "7: no confirmation and no spend depth reported while they disagree")
+    # fix round 3 (D-chainwire-17, -18): the spender the honest server alone shows spends a P2WPKH output, whose
+    # signature the wallet does not verify (only a one-input key-path spend of a P2TR output is): not told, and no
+    # engine sees a spend while they disagree (a verified one would reach the channel part only)
+    check(o.count(r"chain-spend-one-source outpoint=%s:0" % TX_A) == 0 and
+          o.count(r"chain-spent outpoint=%s:0" % TX_A) == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=5 ") == 0 and
+          o.count(r"node-log test-chain area=0x7e57 kind=12 ") == 0,
+          "7: the spend one server alone shows, unverifiable, is told to nobody")
     check(requests_for(TX_A, before) > 0, "7: both were asked")
     mk = o.mark()
     liar.hide = False
@@ -409,6 +435,51 @@ try:
           "7: the truth reported once they agree")
     no_trouble(o, "7")
     o.stop()
+
+    # 7b. the same two servers contradicting each other at the START: nothing starts on it, whatever the shape of the
+    # contradiction; the sources agree again and the same command starts
+    for shape in ("fork", "behind"):
+        setattr(liar, shape, 4 if shape == "behind" else True)
+        s7 = start("contradict", "host", urls=two)
+        check(s7.exit_code(30) == 5 and
+              s7.wait_for(r"cannot read the chain tip: servers-disagree", timeout=5) is not None and
+              s7.count(r" ready incarnation=") == 0 and s7.count(r"chain-waiting why=") == 0,
+              "7b: two servers that disagree on the tip (%s): the start refused, exit 5" % shape)
+        setattr(liar, shape, 0)
+    s7 = start("contradict", "host", urls=two)
+    check(s7.wait_for(r" ready incarnation=") is not None and s7.wait_for(r"chain network=signet servers=2 ") is not None,
+          "7b: once they agree the same command starts")
+    s7.stop()
+
+    # 7c. one of the two gone (not contradicting) at the start: the program starts waiting (local-api.md 20.3.1).
+    # A host's wallet list is read from one server and is whole, but no tip stands: its lobby open answers
+    # coins_unknown, and funds_short (the wallet is empty) once the server is back and a tip stands.
+    liar.gone = True
+    g = start("waiting", "host", urls=two, engines="0")
+    ghkey = g.wait_for(r"host key=([0-9a-f]{66})").group(1)
+    check(g.wait_for(r"chain-waiting why=no-quorum") is not None and g.wait_for(r" ready incarnation=") is not None,
+          "7c: one server gone at the start: the program starts, waiting")
+    check(g.wait_for(r"wallet-coins count=0 total_sat=0", timeout=60) is not None,
+          "7c: the wallet's coins listed (none) from the other server")
+    gt = slice1.Terms(ghkey, 900)
+
+    def lobby_open():
+        mk = g.mark()
+        g.send(cmd(lobby.OPEN, (12, gt.outer), (14, gt.current), (16, b"\x01")))
+        m = g.wait_for(r"command-result id=\S+ status=(\d+) error=(\S*)", start=mk)
+        return m.groups() if m else None
+    check(g.count(r"chain-tip height=") == 0, "7c: no tip told")
+    r = lobby_open()
+    check(r == ("409", "coins_unknown"), "7c: no tip stands: the lobby open answers coins_unknown (%s)" % (r,))
+    mk = g.mark()
+    liar.gone = False
+    check(g.wait_for(r"chain-tip height=%d" % state["tip"], start=mk, timeout=90) is not None,
+          "7c: the server back: the agreed tip told")
+    r = lobby_open()
+    check(r == ("409", "funds_short"), "7c: a tip stands: the open is answered from the coins, funds_short (%s)" % (r,))
+    check(g.count(r"slot-opened") == 0, "7c: no lobby opened in between")
+    no_trouble(g, "7c")
+    g.stop()
 
     # 8. (M2) a worker that holds fewer watches than the node asks for -------
     f = start("fullset", "host", "--test-chain-watches", "2")

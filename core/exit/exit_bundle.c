@@ -1,6 +1,8 @@
 /* The bundle's design-2 contents and the locked watcher's engine (see
  * gazpacho/exit_bundle.h). */
 #include "gazpacho/exit_bundle.h"
+#include "gazpacho/autospend.h"
+#include "gazpacho/exit_engine.h"
 
 #include <string.h>
 
@@ -8,6 +10,9 @@
 
 #define F_SCOPE 0u   /* a record's field 0: its factory's scope (exit_engine.c) */
 #define F_FUND  4u   /* the exit_plan record's funding outpoint (txid, vout big-endian) */
+#define F_END   6u   /* the exit_plan record's E */
+#define F_OUTPOINT 2u   /* the funding outpoint of payouts_held and exit_live */
+#define F_HOW   2u   /* exit_ended's field */
 #define E_PLAN  2u
 #define E_HELD  4u
 #define C_FORMAT 0u
@@ -34,15 +39,17 @@ static int types_ok(gz_bytes_t s, int (*ok)(uint64_t type))
 
 static int entry_type(uint64_t t) { return t == E_PLAN || t == E_HELD; }
 
-int gz_xb_local_id(gz_bytes_t plan_rec, uint8_t local[32])
+/* The local number from the funding outpoint in field `f` of a record. */
+static int local_from(gz_bytes_t rec, uint64_t f, uint8_t local[32])
 {
     gz_bytes_t v;
-    if (!local || !plan_rec.data || !gz_rec_valid(plan_rec) || gz_rec_find(plan_rec, F_FUND, &v) != 1 || v.len != 36)
-        return 0;
+    if (!local || !rec.data || !gz_rec_valid(rec) || gz_rec_find(rec, f, &v) != 1 || v.len != 36) return 0;
     memcpy(local, v.data, 32);
     for (size_t k = 0; k < 4; k++) local[k] ^= v.data[32 + k];
     return 1;
 }
+
+int gz_xb_local_id(gz_bytes_t plan_rec, uint8_t local[32]) { return local_from(plan_rec, F_FUND, local); }
 
 /* rec put as field `type` of out, its scope field (field 0, `from`) replaced by `to`. */
 static int put_swapped(uint8_t *out, size_t cap, size_t *at, uint64_t type, gz_bytes_t rec, const uint8_t from[32],
@@ -68,6 +75,13 @@ gz_xb_err_t gz_xb_entry(const uint8_t scope[32], gz_bytes_t plan_rec, gz_bytes_t
     size_t at = 0;
     uint8_t local[32];
     int r;
+    GZ_AX_LABEL(PAYOUT);         /* spec/safety-rule.md 3b (review a M2): the held set handed to the locked */
+    GZ_AX_LABEL(DISTRIBUTION);   /* watcher's bundle, watch.gzw: its payouts, its distribution and the leaf */
+    GZ_AX_LABEL(TREE);           /* transaction; the watcher's load asks the register again (gz_xe_load) */
+    if (!gz_xe_held_admitted()) {   /* first: nothing is written */
+        if (len) *len = 0;
+        return GZ_XB_FAMILY;
+    }
     if (!scope || !plan_rec.data || !held_rec.data || !out || !len) return GZ_XB_ARGUMENT;
     /* storage-encryption.md 8.7.2: never a lobby id; the scope gives way to the local number (B3) */
     if (!gz_xb_local_id(plan_rec, local)) return GZ_XB_CORRUPT;
@@ -199,12 +213,14 @@ static int same_outpoint(const gz_outpoint_t *a, const gz_outpoint_t *b)
     return memcmp(a->txid, b->txid, 32) == 0 && a->vout == b->vout;
 }
 
-gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry)
+/* `solo`: the walk's memory, or NULL for a caller that does not run it. */
+static gz_xb_err_t load(gz_xe_t *x, gz_xe_solo_t *solo, const gz_xe_port_t *port, gz_bytes_t entry)
 {
     /* empty until found: a field the entry lacks is never read as stack bytes */
     gz_bytes_t plan = {NULL, 0}, held = {NULL, 0}, sc = {NULL, 0};
     gz_record_t r;
     gz_batch_id_t at;
+    gz_status_t st;
     uint8_t local[32];
     if (!x || !entry.data) return GZ_XB_ARGUMENT;
     if (!types_ok(entry, entry_type) || gz_rec_find(entry, E_PLAN, &plan) != 1 || gz_rec_find(entry, E_HELD, &held) != 1)
@@ -215,12 +231,16 @@ gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry)
         memcmp(sc.data, local, 32) != 0)
         return GZ_XB_CORRUPT;
     if (gz_xe_init(x, local, port) != GZ_OK) return GZ_XB_ARGUMENT;
+    if (solo && gz_xe_solo_on(x, solo, NULL, NULL, NULL) != GZ_OK) return GZ_XB_ARGUMENT;
     memset(&at, 0, sizeof at);
     r.type = GZ_XE_REC_PLAN;
     r.bytes = plan;
     /* another factory's plan is ignored by the engine: then there is none */
-    if (gz_xe_load(x, &r, at) != GZ_OK || !x->have_plan) return GZ_XB_CORRUPT;
+    st = gz_xe_load(x, &r, at);
+    if (st == GZ_ERR_VERSION) return GZ_XB_VERSION;   /* RULE-EXIT:SOLO_BUNDLE_VERSION */
+    if (st != GZ_OK || !x->have_plan) return GZ_XB_CORRUPT;
     if (x->plan.host) return GZ_XB_NOT_PAYOUT;
+    if (solo && !x->plan.solo) return GZ_XB_ARGUMENT;
     if (GZ_XB_RULE(GZ_XB_RULE_PAYOUTS)) {
         r.type = GZ_XE_REC_PAYOUTS_HELD;
         r.bytes = held;
@@ -231,4 +251,123 @@ gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry)
             return GZ_XB_CORRUPT;
     }
     return GZ_XB_OK;
+}
+
+gz_xb_err_t gz_xb_load(gz_xe_t *x, const gz_xe_port_t *port, gz_bytes_t entry)
+{
+    return load(x, NULL, port, entry);
+}
+
+/* A port with a key, a coin or a fee of its own: the locked watcher has none. */
+static int port_acts(const gz_xe_port_t *p) { return p->sweep || p->fee_rate || p->bump || p->child || p->estimate; }
+
+gz_xb_err_t gz_xb_load_solo(gz_xe_t *x, gz_xe_solo_t *solo, const gz_xe_port_t *port, gz_bytes_t entry)
+{
+    if (!solo || (port && port_acts(port))) return GZ_XB_ARGUMENT;   /* RULE-EXIT:SOLO_BUNDLE_KEYLESS */
+    return load(x, solo, port, entry);
+}
+
+int gz_xb_may_send(const gz_xe_t *x, const uint8_t *txs, size_t len, size_t parent_len)
+{
+    if (!x || !txs) return 0;
+    if (!x->plan.solo) return 1;
+    if (!x->have_held || !x->tip_known || !x->tip_synced || x->tip < x->plan.end_height) return 0;
+    for (size_t j = 0; j < x->held.n; j++) {
+        const gz_xe_held_payout_t *h = &x->held.p[j];
+        if (parent_len == h->len && len == parent_len + GZ_XE_CHILD_LEN && memcmp(txs, h->tx, h->len) == 0 &&
+            memcmp(txs + parent_len, h->child, GZ_XE_CHILD_LEN) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+int gz_xb_entry_end(gz_bytes_t entry, uint32_t *end_height)
+{
+    gz_bytes_t plan = {NULL, 0}, v = {NULL, 0};
+    if (!entry.data || !end_height || !types_ok(entry, entry_type) || gz_rec_find(entry, E_PLAN, &plan) != 1 ||
+        !gz_rec_valid(plan) || gz_rec_find(plan, F_END, &v) != 1 || v.len != 4)
+        return 0;
+    *end_height = gz_get_u32(v.data);
+    return 1;
+}
+
+/* ---- which records make the bundle's entries ---------------------------------- */
+
+/* The attempt a plan or another record (payouts_held, exit_live) belongs to. */
+static int attempt_of(const gz_record_t *r, uint8_t local[32])
+{
+    return local_from(r->bytes, r->type == GZ_XE_REC_PLAN ? F_FUND : F_OUTPOINT, local);
+}
+
+static int same_scope(const gz_xb_set_t *s, const uint8_t scope[32]) { return memcmp(s->scope, scope, 32) == 0; }
+
+static gz_xb_note_t note_ended(gz_xb_set_t *set, size_t *n, const uint8_t *scope, gz_bytes_t b, size_t *at)
+{
+    gz_bytes_t v = {NULL, 0};
+    if (gz_rec_find(b, F_HOW, &v) != 1 || v.len != 1 || v.data[0] < GZ_XE_END_TREE_PATH_DONE ||
+        v.data[0] > GZ_XE_END_MAX)
+        return GZ_XB_NOTE_NONE;
+    for (size_t i = 0; i < *n; i++) {
+        if (!same_scope(&set[i], scope) || !set[i].current) continue;   /* RULE-EXIT:BUNDLE_END_ONE */
+        set[i] = set[--*n];
+        *at = i;
+        return GZ_XB_NOTE_DROP;
+    }
+    return GZ_XB_NOTE_NONE;
+}
+
+static gz_xb_note_t note_live(gz_xb_set_t *set, size_t n, const uint8_t *scope, const gz_record_t *r, size_t *at)
+{
+    uint8_t local[32];
+    int named = attempt_of(r, local);
+    for (size_t i = 0; i < n; i++) {
+        if (!same_scope(&set[i], scope) || (named ? memcmp(set[i].local, local, 32) != 0 : !set[i].newest)) continue;
+        *at = i;
+        if (set[i].live) return GZ_XB_NOTE_NONE;
+        for (size_t k = 0; k < n; k++)
+            if (same_scope(&set[k], scope)) set[k].current = 0;
+        set[i].live = set[i].current = 1;
+        return GZ_XB_NOTE_MARK;
+    }
+    return GZ_XB_NOTE_NONE;
+}
+
+gz_xb_note_t gz_xb_note(gz_xb_set_t *set, size_t *n, size_t cap, const gz_record_t *r, size_t *at)
+{
+    gz_bytes_t v = {NULL, 0};
+    uint8_t local[32];
+    size_t i;
+    if (!set || !n || !r || !at) return GZ_XB_NOTE_NONE;
+    if (r->type != GZ_XE_REC_PLAN && r->type != GZ_XE_REC_PAYOUTS_HELD && r->type != GZ_XE_REC_ENDED &&
+        r->type != GZ_XS_REC_LIVE)
+        return GZ_XB_NOTE_NONE;
+    if (!gz_rec_valid(r->bytes) || gz_rec_find(r->bytes, F_SCOPE, &v) != 1 || v.len != 32)
+        return GZ_XB_NOTE_NONE;                                        /* the engine's to refuse */
+    if (r->type == GZ_XE_REC_ENDED) return note_ended(set, n, v.data, r->bytes, at);
+    if (r->type == GZ_XS_REC_LIVE) return note_live(set, *n, v.data, r, at);
+    if (!attempt_of(r, local)) return GZ_XB_NOTE_NONE;
+    for (i = 0; i < *n; i++)                                           /* RULE-EXIT:BUNDLE_BY_ATTEMPT */
+        if (same_scope(&set[i], v.data) && memcmp(set[i].local, local, 32) == 0) break;
+    if (i == *n) {
+        if (*n >= cap) return GZ_XB_NOTE_FULL;
+        memset(&set[i], 0, sizeof set[i]);
+        memcpy(set[i].scope, v.data, 32);
+        memcpy(set[i].local, local, 32);
+        ++*n;
+    }
+    *at = i;
+    if (r->type == GZ_XE_REC_PLAN) {
+        for (size_t k = 0; k < *n; k++)
+            if (same_scope(&set[k], v.data)) set[k].newest = set[k].current = 0;
+        set[i].newest = set[i].current = 1;
+        set[i].has_plan = 1;
+    } else {
+        set[i].has_held = 1;
+    }
+    return GZ_XB_NOTE_PUT;
+}
+
+int gz_xb_rank(const gz_xb_set_t *s)
+{
+    return s->live ? 0 : s->newest ? 1 : 2;
 }

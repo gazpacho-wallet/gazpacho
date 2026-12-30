@@ -124,6 +124,23 @@ static const field S_SETTINGS_APP[] = {
     {"units", 0, 0}, {"fiat", 0, 0}, {"theme", 0, 0}, {"language", 0, 0}, {"sign_out_after_idle_s", 0, 0},
     {"interface", 0, 0}, {"hosting_place_on_phones", 0, 0}, {NULL, 0, 0}};
 
+/* The chain sources (20.3; D-chainwire-9): `chain` alone is built; the scope's other fields are accepted so that
+ * the call answers them 501 not_in_this_release. Type 0: any. */
+/* The chain sources (20.3.1): kind A, the passphrase in the request, and the echo of every address shown
+ * (confirm_hosts), fix round 1 (rev415a H2, M1). */
+static const field S_CONNECTIONS[] = {{"based_on_version", T_INT, 1}, {"chain", T_OBJ, 0}, {"listings", 0, 0},
+                                      {"hosts", 0, 0}, {"privacy", 0, 0}, {"passphrase", T_STR, 1},
+                                      {"confirm_hosts", T_ARR, 1}, {NULL, 0, 0}};
+/* An Electrum server's key, confirmed by the person (D-chainwire-7): the key shown, repeated; kind A. */
+static const field S_CHAIN_KEY[] = {{"address", T_STR, 1}, {"key", T_STR, 1}, {"confirm_key", T_STR, 1},
+                                    {"accept_one_source", T_BOOL, 0}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* One source answering alone while the other is unreachable (D-chainwire-3): the unreachable source named. */
+static const field S_CHAIN_ACCEPT[] = {{"confirm", T_STR, 1}, {"confirm_unreachable", T_STR, 1},
+                                       {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* The pending sources put in use without the same-tip rule (D-chainwire-6): the settings' version seen. */
+static const field S_CHAIN_SWAP[] = {{"confirm", T_STR, 1}, {"confirm_version", T_INT, 1}, {"passphrase", T_STR, 1},
+                                     {NULL, 0, 0}};
+
 #define S1(m, p, h, call, fl, sc, q) {m, p, R_S1, h, call, fl, sc, q}
 #define RES(m, p, rel) {m, p, rel, H_RESERVED, 0, 0, NULL, NULL}
 
@@ -194,7 +211,7 @@ static const gz_route ROUTES[] = {
     S1(M_DELETE, "/api/v1/host/lobbies/{lob}/seats/{seat}", H_CALL, GZ_API_C_HOST_SEAT_REMOVE, F_RID | F_FRESH | F_ACT,
        S_SEAT, NULL),
     /* factories (16) */
-    S1(M_GET, "/api/v1/factories", H_CALL, GZ_API_C_FACTORIES, 0, NULL, "cursor,limit"),
+    S1(M_GET, "/api/v1/factories", H_CALL, GZ_API_C_FACTORIES, 0, NULL, "cursor,limit,show"),
     S1(M_GET, "/api/v1/factories/{fac}", H_CALL, GZ_API_C_FACTORY, 0, NULL, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/dates", H_CALL, GZ_API_C_FACTORY_DATES, 0, NULL, NULL),
     /* the host's recovery (15.6; S1.5, INTERIM): {fac} is the hosted lobby's id until factories have their own */
@@ -280,7 +297,14 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/settings/watching/towers/check", R_100),
     RES(M_PATCH, "/api/v1/settings/watching/towers/{x}", R_100),
     RES(M_DELETE, "/api/v1/settings/watching/towers/{x}", R_100),
-    RES(M_PATCH, "/api/v1/settings/connections", R_100),
+    /* kind A (4.8): every other check, then the passphrase, then the change (H_HOST_OPEN's path) */
+    S1(M_PATCH, "/api/v1/settings/connections", H_HOST_OPEN, GZ_API_C_CONNECTIONS_PATCH, F_KINDA, S_CONNECTIONS, NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/key", H_HOST_OPEN, GZ_API_C_CHAIN_KEY_CONFIRM, F_KINDA, S_CHAIN_KEY,
+       NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/accept-one-source", H_HOST_OPEN, GZ_API_C_CHAIN_ACCEPT_ONE, F_KINDA,
+       S_CHAIN_ACCEPT, NULL),
+    S1(M_POST, "/api/v1/settings/connections/chain/swap-now", H_HOST_OPEN, GZ_API_C_CHAIN_SWAP_NOW, F_KINDA,
+       S_CHAIN_SWAP, NULL),
     RES(M_POST, "/api/v1/settings/connections/servers", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/servers/{x}", R_100),
     RES(M_POST, "/api/v1/settings/connections/check", R_100),
@@ -589,6 +613,8 @@ static int check_query(gz_api_server *srv, gz_conn *c)
             size_t k, vl = strlen(v);
             int found = 0;
             if (r->route->call == GZ_API_C_ACTIVITY && strcmp(n, "show") == 0) list = "all,payments,by_app,refusals";
+            /* the factories' own values (16.1): the table's `show` below is the lobbies' */
+            if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";
             for (k = 0; !list && k < sizeof ENUMS / sizeof ENUMS[0]; k++)
                 if (strcmp(ENUMS[k][0], n) == 0) list = ENUMS[k][1];
             while (list && *list) {
@@ -1338,12 +1364,15 @@ void gz_job_finished(gz_api_server *srv, gz_job *j)
                 gz_jw_init(&w);
                 gz_jw_obj(&w);
                 gz_jw_kbool(&w, "ok", ok);
-                if (ok) gz_jw_kint(&w, "checked_at", now_s);
+                if (ok) gz_jw_kint(&w, "checked_at", pp->a > 0 ? pp->a : now_s);   /* the time the backend saved */
                 gz_jw_end_obj(&w);
                 gz_respond_json(srv, c, 200, &w, NULL);
                 gz_jw_free(&w);
             }
             if (!ok && s) gz_session_end(srv, s);        /* a failed check ends the session (4.9) */
+        } else if (c && pp->result == GZ_API_PPR_NODE_STOPPED) {
+            /* passed, but the backend could not save it (7.5): not said to have passed; the id stays usable */
+            gz_respond_error(srv, c, 503, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
         } else if (c) {
             gz_respond_error(srv, c, 500, "internal", NULL, "{\"ref\":\"check\"}");
         }

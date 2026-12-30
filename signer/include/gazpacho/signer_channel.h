@@ -154,6 +154,22 @@ typedef struct {
      * channel this is, as its channel_index record names it (TH-4). A
      * member signer binds only its own leaf of the hold and ignores it. */
     uint32_t member;
+    /* A5 (signer-process.md 5.10 P-5, 11.2 A5), from the journal after a
+     * restart, NULL when nothing yet: the state of commitment own_completed
+     * with its completed signature (64 bytes), the state of the other
+     * side's other_signed, the host's own record of other_signed - 1 (for a
+     * rollback, 7.4), and the payments fulfilled between them, with their secrets. None is
+     * taken at its word: see gz_sg_ch_bind. [MILESTONE-ONLY] MT-85:
+     * until piece A4 keeps them in the signer's own sealed file. */
+    const gz_ch_state_t *own_state;
+    const uint8_t *own_sig;
+    const gz_ch_state_t *other_state;
+    const gz_ch_state_t *prev_state;
+    const uint8_t *prev_txid;
+    const gz_ch_paid_t *paid;        /* fulfilled in one of own_state and other_state only */
+    uint32_t n_paid;
+    const gz_ch_paid_t *prev_paid;   /* ... in one of own_state and prev_state only */
+    uint32_t n_prev_paid;
 } gz_sg_ch_bind_t;
 
 /* Bind a channel of the held slot `slot`.
@@ -174,6 +190,26 @@ typedef struct {
  *     member `b->member` names, and `other_factory` the hold's key for
  *     that other side. With no hold there is no bind, whatever the role GZ_SG_E_HOLD
  *   - room; no channel bound on the same outpoint                 GZ_SG_E_SLOT
+ *   - A5, CH-14: the amount above the payout reserve P(R) at the hold's
+ *     tree fee rate                                               GZ_SG_E_HOLD
+ *   - A5, after a restart: the state each number needs is there    GZ_SG_E_ARG
+ *     the own state rebuilds to a commitment `own_sig` signs under the
+ *     channel's 2-of-2 key (a signature only this signer completes), a
+ *     member's with its own point for own_completed; the other side's
+ *     rebuilds to other_txid and shows the balance that follows from the
+ *     own state and the payments between them (`paid`); with no own
+ *     commitment yet, only the other side's 0 as it opens         GZ_SG_E_KIND
+ *     (a host's prev_state that fails the same is not kept, and
+ *     gz_sg_ch_rollback is then refused); an own commitment completed
+ *     with nothing signed for the other side                      GZ_SG_E_KIND
+ *   - A5, a channel already bound in this life of the signer, also when it
+ *     was unbound or its slot dropped since: the numbers this signer
+ *     left it at, none included                                 GZ_SG_E_NUMBER
+ *     and the very same last states                               GZ_SG_E_KIND
+ *     It remembers GZ_SG_CH_INDEX_MAX outpoints and drops none; one
+ *     more needs a restart of the signer                          GZ_SG_E_SLOT
+ *   - a member's: the hold has its payout script, whose key is the only
+ *     member_K signed for (CH-16)                                 GZ_SG_E_HOLD
  * `funding_txid` and `amount`, when not NULL, receive what was derived.
  * CN-1b (solo-3): the channel's member commitments carry nSequence 1 in a
  * solo factory and 0xFFFFFFFE otherwise, derived here from the hold's
@@ -181,7 +217,8 @@ typedef struct {
  * gives another (GZ_SG_E_OUTPOINT), with nothing signed. */
 gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_ch_bind_t *b, gz_sg_ch_t *handle,
                           uint8_t funding_txid[32], uint64_t *amount);
-/* Forget a channel, erasing every secret nonce held for it. */
+/* Forget a channel, erasing every secret nonce held for it. Its numbers and
+ * digests of its last states stay until the signer ends (gz_sg_ch_bind, A5). */
 void gz_sg_ch_unbind(gz_signer_t *sg, gz_sg_ch_t handle);
 
 /* ---- SL2-B9 piece B9-3: the signer's tree hold for both roles ----
@@ -275,11 +312,27 @@ typedef struct {
  *     CLAIM-SAFETY 1.4): st's claim_delay is not this signer's D
  *     (gz_sg_config_t.claim_delay), or a host HTLC-timeout of a
  *     payment to the member built with another nSequence         GZ_SG_E_CLAIM
- *   - n below the highest signed, or equal with another txid    GZ_SG_E_NUMBER
+ *   - n below the highest signed, equal with another txid, or
+ *     (A5) not the next one                                     GZ_SG_E_NUMBER
  *   - a state that does not build                               GZ_SG_E_ARG
+ *   - A5, P-5 (signer-process.md 5.10), of a new n: a balance other than the
+ *     one that follows from the last state signed on this side: less each
+ *     payment the member offered since, more each of its own gone without
+ *     its secret, more each of the host's gone with its secret (`paid`,
+ *     n_paid entries, each for one payment and checked against its hash
+ *     here; at most GZ_CH_MAX_HTLC, else GZ_SG_E_ARG); a changed
+ *     basepoint, member_K or delay; commitment 0 with any balance
+ *     or payment                                                GZ_SG_E_KIND
+ *   - A5: a penalty_rate other than GZ_CH_PROTECT_RATE; a member's, a
+ *     member_K other than its own payout script's key           GZ_SG_E_KIND
+ *   - A5, CH-14 and C3: the balance and every pending payment together above
+ *     the capacity (the output less P(R)), or, a member's, above
+ *     UNPROTECTED_MAX (1% of it, at most 10,000 sat) and above the last
+ *     state's on this side                                      GZ_SG_E_LIMIT
  * The caller journals `out` (S1) before sending it. */
 gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
-                                const uint8_t their_vnonce[66], gz_sg_ch_signed_t *out);
+                                const gz_ch_paid_t *paid, uint32_t n_paid, const uint8_t their_vnonce[66],
+                                gz_sg_ch_signed_t *out);
 
 /* CN-8: complete this signer's own commitment `n` of state `st` (built here)
  * at once: the other side's partial signature `their_psig` verified, this
@@ -287,13 +340,16 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
  * combined and the result verified under the funding key, the secret nonce
  * erased, n recorded as completed. Refused (no nonce used, nothing changed):
  *   - CH-1 as above                                             GZ_SG_E_OUTPOINT
- *   - n at or below the highest completed                       GZ_SG_E_NUMBER
+ *   - n at or below the highest completed, or (A5) not the next GZ_SG_E_NUMBER
+ *   - A5: P-5 and the cap, as sign_other above, against this
+ *     signer's own last completed state                         GZ_SG_E_KIND, GZ_SG_E_LIMIT
  *   - no verification nonce held for n                          GZ_SG_E_NONCE
  *   - the member's: st's pcp_member is not its point for n      GZ_SG_E_SECRET
  *   - their partial signature does not verify                   GZ_SG_E_PSIG
  * `sig` is the commitment's 64-byte key-path signature; `txid` its txid. */
 gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
-                              const uint8_t their_psig[GZ_SG_CH_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
+                              const gz_ch_paid_t *paid, uint32_t n_paid, const uint8_t their_psig[GZ_SG_CH_PSIG_LEN],
+                              uint8_t sig[64], uint8_t txid[32]);
 
 /* 10.1, 10.3a (SL2-B6b, SL2-B6c): sign every penalty of the host's revoked
  * commitment of state `st` (its pcp_host the revoked number's point), with
@@ -304,6 +360,8 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
  * their rates and locks fixed in code, no fee above half the swept value,
  * paying only the bound payout_script) and checks every signature before it
  * returns. Member only (GZ_SG_E_KIND). Refused:
+ *   - first, the family AX-1 (GZ_AX_PENALTY) not admitted by the register
+ *     compiled in (safety-rule.md 3b, RULE-SG:AX_REGISTERED)  GZ_SG_E_AX_FAMILY
  *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
  *   - `secret` not the secret of st->pcp_host (CH-23)       GZ_SG_E_SECRET
  *   - no payout_script bound, a state that does not build,
@@ -336,6 +394,8 @@ typedef struct {
  * it signs only spends of a payment output this member may already spend
  * alone with the secret, to its own payout script. Member only
  * (GZ_SG_E_KIND). Refused, nothing signed:
+ *   - first, the family AX-2 (GZ_AX_CLAIM) not admitted by the register
+ *     compiled in (safety-rule.md 3b, RULE-SG:AX_REGISTERED)  GZ_SG_E_AX_FAMILY
  *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
  *   - no payout_script bound                                GZ_SG_E_ARG
  *   - SG-2: st->claim_delay other than this signer's D (SG-1); `n` and the
@@ -346,6 +406,17 @@ typedef struct {
  * `out` holds GZ_CH_CLAIM_MAX_RUNGS entries; `count` receives the rungs. */
 gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n, uint32_t htlc,
                             const uint8_t secret[32], gz_sg_ch_claim_t *out, uint32_t *count);
+
+/* RULE-SG:AX_REGISTERED (spec/safety-rule.md 3b, AX-R1; owner ruling 9): the
+ * signer's admission of an automatic pre-signed spend family, by its label
+ * (gazpacho/autospend.h). GZ_SG_OK only for a family the register compiled
+ * into this signer holds with code behind it (GZ_AX_ST_IN_CODE);
+ * GZ_SG_E_AX_FAMILY for any other label: unknown, 0, or a planned family
+ * (backed, coin, cover, late, ...). gz_sg_ch_penalties and gz_sg_ch_claims
+ * make this check first, with their own family; a caller handing a family on
+ * (to a tower, the watcher, the journal) asks it first. It signs nothing and
+ * adds no purpose: the purpose table (P-1) and its refusals are unchanged. */
+gz_sg_err_t gz_sg_ax_admit(uint32_t label);
 
 /* SL2-D3a, SL2-D3b (exit.md 6.1, 6.3, P-1; channel.md 4.4, 5.1): what the
  * member needs to leave alone on its own latest commitment. */
@@ -386,7 +457,9 @@ gz_sg_err_t gz_sg_ch_sign_own(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
  * the member's verification nonce for n was never used (CN-8: a refused
  * commitment uses none). Host only (the member's CN-13 has no exception)
  *                                                              GZ_SG_E_KIND
- *   - n the latest signed, and above 0                          GZ_SG_E_NUMBER, GZ_SG_E_ARG */
+ *   - n the latest signed, and above 0                          GZ_SG_E_NUMBER, GZ_SG_E_ARG
+ *   - A5: `prev_txid` the n - 1 this signer kept, whose state is then the
+ *     last one again; once per signature                        GZ_SG_E_NUMBER */
 gz_sg_err_t gz_sg_ch_rollback(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, const uint8_t prev_txid[32]);
 
 /* The member's per-commitment secret n for `revoke_and_ack` (B4a2): only

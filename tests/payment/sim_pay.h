@@ -119,6 +119,9 @@ typedef struct {
     /* a crash of `crash_rec_nd` before its first SAVE carrying a record of `crash_rec` */
     uint32_t crash_rec;
     sp_node_t *crash_rec_nd;
+    /* J-1: calls whose actions held two claim ladders (GZ_CHE_REC_J1); the payment engine holds one a call
+     * (journal.md 9.2a, pay_payee.c) */
+    uint32_t j1_twice;
 } sp_t;
 
 /* ---- the onion stand-in ---- */
@@ -235,23 +238,24 @@ static inline int sp_world(chw_t *w, const secp256k1_context *ctx, const char *t
     memset(w, 0, sizeof *w);
     w->ctx = ctx;
     w->incarnation = 1;
+    w->cap = UINT64_MAX;
     snprintf(hl, sizeof hl, "host-signer-%s", tag);
     snprintf(ml, sizeof ml, "member-signer-%s", tag);
     if (!chw_signer(w, &w->host, GZ_SG_ROLE_HOST, hl) || !chw_signer(w, &w->member, GZ_SG_ROLE_MEMBER, ml)) return 0;
     if (gz_ch_funding_script(ctx, w->host.factory, w->member.factory, w->spk) != GZ_CH_OK) return 0;
     if (gz_ch_bip86_script(ctx, w->member.factory, w->payout) != GZ_CH_OK) return 0;
     if (!chw_path(w, w->spk, w->spk)) return 0;
+    {
+        gz_ch_basepoints_t other;
+        if (gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
+        memcpy(w->member_K, other.delayed, 33);
+    }
     if (chw_bind(w, &w->host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK ||
         chw_bind(w, &w->member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK)
         return 0;
     if (gz_sg_ch_basepoints(w->host.sg, w->host.slot.scope, CHW_C, &w->host.bp) != GZ_SG_OK ||
         gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C, &w->member.bp) != GZ_SG_OK)
         return 0;
-    {
-        gz_ch_basepoints_t other;
-        if (gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
-        memcpy(w->member_K, other.delayed, 33);
-    }
     return 1;
 }
 
@@ -293,6 +297,8 @@ static inline void sp_ccfg(chw_t *w, chw_party_t *party, gz_che_config_t *c, gz_
     c->signer.rollback = simp_rollback;
     c->signer.drop_nonces = simp_drop;
     c->signer.penalties = simp_penalties;
+    c->signer.claims = simp_claims;
+    c->balance_cap = w->cap;   /* the signers' (A5) */
     c->tree_rate = 100;
     c->host_stop_credit = SP_HSC;
     c->min_expiry_delta = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_M);   /* L8b, the own route */
@@ -553,7 +559,12 @@ static inline void sp_logit(sp_node_t *nd, const gz_pay_act_t *a)
 
 static inline void sp_run(sp_t *S, sp_node_t *nd)
 {
-    uint32_t i, k;
+    uint32_t i, k, j1 = 0;
+    for (i = 0; i < S->out->n; i++) {
+        const gz_pay_act_t *a = &S->out->act[i];
+        if (a->kind != GZ_PAY_ACT_SAVE || !(a->records & GZ_CHE_REC_J1)) continue;
+        if (j1++) S->j1_twice++;
+    }
     for (i = 0; i < S->out->n; i++) {
         const gz_pay_act_t *a = &S->out->act[i];
         if (nd->crash_at >= 0 && nd->acts == nd->crash_at) {
@@ -806,7 +817,7 @@ static inline int sp_signer_restart(chw_t *w, chw_party_t *p, const gz_che_persi
         gz_sg_ch_index(p->sg, &p->slot, CHW_C) != GZ_SG_OK || gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) != GZ_SG_OK)
         return 0;
     w->incarnation++;
-    return chw_bind(w, p, last->own_n, last->other_n, last->other_txid) == GZ_SG_OK;
+    return sim_bind(w, p, last) == GZ_SG_OK;
 }
 
 /* A new connection on the link of `nd`'s channel k: what was in flight is

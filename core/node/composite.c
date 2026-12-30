@@ -22,23 +22,7 @@
 gz_status_t gz_c_resume(gz_node_t *c, int eng, gz_action_list_t *out, int *more);
 gz_status_t gz_c_release_held(gz_node_t *c, int eng, gz_action_list_t *out);
 
-/* The worst list one event fills: the node part's worst step, both test
- * engines (a peer event reaches both), every slot's engine (a message reaches
- * one slot's lobby, R3, a listing at most NP_MAX_LISTED, but a chain report
- * reaches every engine in a watch's set, which can be all the slots), the
- * composite's cancels of a freed slot's timers, and the record array of a
- * bracket's merge. */
-#define LIST_ACTIONS_NEEDED (NP_MAX_STEP_ACTIONS + GZ_NODE_N_TEST * TE_MAX_STEP_ACTIONS + \
-                             GZ_NODE_MAX_SLOTS * TS_MAX_STEP_ACTIONS + SLOT_MAX_TIMERS + LS_MAX_STEP_ACTIONS + \
-                             GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + \
-                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + XS_ENGINE_STEP_ACTIONS + CHP_PART_STEP_ACTIONS)
-/* With the signing engine's worst step: an event reaches it and at most one
- * lobby (a message, a tick, an outcome; or a lobby's start and its begin). */
-#define LIST_BYTES_NEEDED (NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + \
-                           GZ_NODE_MAX_SLOTS * TS_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + \
-                           LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + \
-                           GZ_NODE_FD_STEP_BYTES + GZ_NODE_FD_ARCH * (GZ_SIGN_REC_ARCHIVED_MAX + 64u) + \
-                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + XS_ENGINE_STEP_BYTES + CHP_PART_STEP_BYTES)
+/* The worst list one event fills: LIST_ACTIONS_NEEDED and LIST_BYTES_NEEDED (internal.h). */
 _Static_assert(NP_MAX_LISTED <= GZ_NODE_MAX_SLOTS, "a listing reaches no more engines than there are slots");
 _Static_assert(LIST_ACTIONS_NEEDED <= GZ_NODE_LIST_ACTIONS, "GZ_NODE_LIST_ACTIONS below the engines' worst steps");
 _Static_assert(LIST_BYTES_NEEDED <= GZ_NODE_LIST_BYTES, "GZ_NODE_LIST_BYTES below the engines' worst steps");
@@ -211,6 +195,11 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
             gz_status_t st = load_record(c, &batch.records[i], batch.id);
             if (st != GZ_OK) return st;
         }
+        /* J-1 (journal.md 9.2a): a release_ladder and its channel record are one batch */
+        {
+            gz_status_t st = gz_chp_batch_end(c);
+            if (st != GZ_OK) return st;
+        }
     }
     {
         gz_status_t st = gz_api_loaded(c);
@@ -366,9 +355,11 @@ gz_status_t gz_node_version_scan(gz_node_t *c, const gz_storage_reader_t *storag
     if (!c || !storage || !storage->next || !storage->rewind) return GZ_ERR_ARGUMENT;
     if (!c->chp_on) return GZ_OK;
     storage->rewind(storage->ctx);
+    gz_chp_version_scan_begin(c);
     while (st == GZ_OK && storage->next(storage->ctx, &batch))
         for (size_t i = 0; i < batch.n_records && st == GZ_OK; i++)
             st = gz_chp_version_scan(c, &batch.records[i]);
+    gz_chp_version_scan_end(c);
     storage->rewind(storage->ctx);
     return st;
 }
@@ -463,6 +454,13 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
         if (c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
         if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
         return st;
+    case GZ_CHAIN_SPEND_ONE_SOURCE:
+        /* One chain source's verified spend (event.h; fix round 3): to the channel part only, and only when
+         * it watches that outpoint, for its breach answer. No other engine sees it: a close, an exit, the
+         * funding engine and the slots act on agreed reports only. */
+        mask = gz_watch_mask(c, &ev->u.chain);
+        if (!c->chp_on || !(mask & (1u << ENG_CHAN))) break;
+        return gz_c_bracket(c, ENG_CHAN, ev, out);
     case GZ_CHAIN_SCRIPT_SPENT:     /* retired */
         break;
     }

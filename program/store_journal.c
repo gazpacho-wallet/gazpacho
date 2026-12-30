@@ -24,6 +24,7 @@
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_request.h"
 #include "gazpacho/layout_tags.h"
 #include "gazpacho/payment.h"
 #include "gazpacho/sparse.h"
@@ -34,6 +35,7 @@
 #include "gzp.h"
 #include "store.h"
 #include "store_unlock.h"
+#include "test_work.h"
 
 /* ---- the calls every store answers ------------------------------------------- */
 
@@ -317,17 +319,11 @@ static long o_pwrite(void *c, int fd, const void *b, size_t n, uint64_t off)
 /* DG-T6a and DG-T6b: the journal table's syncs (file and folder) and their
  * time, the quantity journal.batch.sync_us reports; a clock of its own, as
  * the trace's (gzpf_us) is not read when compiled out. */
-static uint64_t ov_syncs, ov_sync_us;
-static uint64_t ov_us(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-}
+static uint64_t ov_syncs, ov_sync_ns;
 void gzp_store_test_sync_time(uint64_t *syncs, uint64_t *us)
 {
     *syncs = ov_syncs;
-    *us = ov_sync_us;
+    *us = ov_sync_ns / 1000;
 }
 #endif
 static int o_sync(void *c, int fd)
@@ -347,12 +343,16 @@ static int o_sync(void *c, int fd)
         return -1;
     }
 #ifdef GZP_TEST_BUILD
-    uint64_t ov0 = ov_us();
+    uint64_t ov0 = gzp_test_ns();
 #endif
     r = POSIX->sync(POSIX->ctx, fd);
 #ifdef GZP_TEST_BUILD
-    ov_sync_us += ov_us() - ov0;
-    ov_syncs++;
+    {
+        uint64_t dt = gzp_test_ns() - ov0;
+        ov_sync_ns += dt;
+        ov_syncs++;
+        gzp_test_dur_add(GZP_TD_SYNC, dt);
+    }
     if (r == 0) gzp_pc_synced(fd);
 #endif
     TRACE(GZPF_SYNC, gzpf_fd_class(fd), -1, r == 0);
@@ -367,12 +367,16 @@ static int o_sync_dir(void *c, const char *d)
 #endif
     uint64_t t0 = gzpf_us();
 #ifdef GZP_TEST_BUILD
-    uint64_t ov0 = ov_us();
+    uint64_t ov0 = gzp_test_ns();
 #endif
     r = POSIX->sync_dir(POSIX->ctx, d);
 #ifdef GZP_TEST_BUILD
-    ov_sync_us += ov_us() - ov0;
-    ov_syncs++;
+    {
+        uint64_t dt = gzp_test_ns() - ov0;
+        ov_sync_ns += dt;
+        ov_syncs++;
+        gzp_test_dur_add(GZP_TD_SYNC, dt);
+    }
     if (r == 0) gzp_pc_dir_synced(d);
 #endif
     TRACE(GZPF_SYNC_DIR, GZPF_FOLDER, -1, r == 0);
@@ -490,6 +494,15 @@ static void os_table(gz_journal_os_t *t, os_ctx_t *c)
     t->random = o_random;
     t->ctx = c;
 }
+
+#ifdef GZP_TEST_BUILD
+void gzp_store_test_traced_os(gz_journal_os_t *traced, const gz_journal_os_t *inner)
+{
+    static os_ctx_t c;
+    os_table(traced, &c);
+    POSIX = inner;
+}
+#endif
 
 /* ---- the store ---------------------------------------------------------------- */
 
@@ -885,9 +898,46 @@ static void dump_money(const gz_record_t *r)
         if (!dump_snap(r, 6, 16, GZ_LAYOUT_CHE, &e, sizeof e)) return;
         printf("journal-chan type=0x%08x channel=", (unsigned)r->type);
         for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
-        printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u\n", flags, (unsigned long long)e.own_n,
-               (unsigned long long)e.own_state.member_balance, (unsigned)e.failed);
+        printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u stopped=%u", flags, (unsigned long long)e.own_n,
+               (unsigned long long)e.own_state.member_balance, (unsigned)e.failed, (unsigned)e.stopped);
+        /* S3-4: the member's closing entries (field 26; exit_request.h), when the record holds them */
+        if (gz_rec_find(r->bytes, 26, &v) == 1) {
+            gz_xq_t q;
+            if (gz_xq_decode(v.data, v.len, &q))
+                printf(" closing=1 origin=%u t_req=%u delivered=%u t_sent=%u", (unsigned)q.origin, (unsigned)q.t_req,
+                       (unsigned)q.delivered, (unsigned)q.t_sent);
+            else printf(" closing=bad");
+        }
+        printf("\n");
+        /* the signed penalties an S3 record holds (field 10, as the penalty file keeps them): one line each,
+         * with what it spends (the revoked commitment, or for target 2 its HTLC transaction) */
+        if (gz_rec_find(r->bytes, 10, &v) == 1 && v.len && v.len % sizeof(gz_ch_penalty_signed_t) == 0) {
+            for (size_t at = 0; at < v.len; at += sizeof(gz_ch_penalty_signed_t)) {
+                gz_ch_penalty_signed_t q;
+                memcpy(&q, v.data + at, sizeof q);
+                printf("journal-chan-pen channel=");
+                for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
+                printf(" target=%u htlc=%u txid=", (unsigned)q.target, (unsigned)q.htlc);
+                for (size_t k = 0; k < 32; k++) printf("%02x", q.txid[k]);
+                printf(" spends=");
+                for (size_t k = 0; k < 32; k++) printf("%02x", q.prev_txid[k]);
+                printf(":%u\n", (unsigned)q.prev_vout);
+            }
+        }
         OPENSSL_cleanse(&e, sizeof e);
+    } else if (r->type == 0x00050016u && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 32) {
+        /* chan_spend: the on-chain mark and, since S3-4's fix round 1, field 10: what spent the channel output
+         * (the kind, as the member's records name it, its block's height, "a revoked commitment was seen") */
+        const uint8_t *id = v.data;
+        printf("journal-chan-spend channel=");
+        for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
+        if (gz_rec_find(r->bytes, 6, &v) == 1 && v.len == 1) printf(" on_chain=%u", (unsigned)v.data[0]);
+        if (gz_rec_find(r->bytes, 10, &v) == 1 && v.len == 38) {
+            printf(" sp=%u breach_seen=%u sp_height=%u spender=", (unsigned)v.data[0], (unsigned)v.data[1],
+                   (unsigned)v.data[2] << 24 | (unsigned)v.data[3] << 16 | (unsigned)v.data[4] << 8 | v.data[5]);
+            for (size_t k = 0; k < 32; k++) printf("%02x", v.data[6 + k]);
+        }
+        printf("\n");
     } else if ((r->type >> 16) == 0x0006u) {
         gz_pay_persist_t *pp = malloc(sizeof *pp);
         if (!pp) return;

@@ -1,0 +1,36 @@
+{
+ "run": 52176292154,
+ "event": "workflow_dispatch",
+ "created": "2026-12-27T21:46:34Z",
+ "needs": {
+  "plan": {"result": "success", "outputs": {"suite": "regtest", "run_fuzz": "false", "run_valgrind": "false", "fuzz_seconds": "600", "par": "2", "sha": "7f53946912cabc4cadbc8f365c867b0e90ef4b77", "run_msan": "false", "run_sanitizers": "false", "run_regtest": "true", "par1": "1", "parz": "2", "mutation_count": "0"}},
+  "fuzz-build": {"result": "skipped", "outputs": {}},
+  "fuzz": {"result": "skipped", "outputs": {}},
+  "onion-diff": {"result": "skipped", "outputs": {}},
+  "mutation": {"result": "skipped", "outputs": {}},
+  "valgrind": {"result": "skipped", "outputs": {}},
+  "valgrind-ctime": {"result": "skipped", "outputs": {}},
+  "openssl-msan": {"result": "skipped", "outputs": {}},
+  "msan": {"result": "skipped", "outputs": {}},
+  "sanitizers": {"result": "skipped", "outputs": {}},
+  "tsan": {"result": "skipped", "outputs": {}},
+  "regtest": {"result": "failure", "outputs": {}}
+ },
+ "jobs": [
+  {"conclusion": "skipped", "failed": [], "name": "diag OFF wall clock (DG-T6a, report)"},
+  {"conclusion": "skipped", "failed": [], "name": "diag overhead (DG-T6b, report)"},
+  {"conclusion": "skipped", "failed": [], "name": "fuzz (${{ matrix.target }})"},
+  {"conclusion": "skipped", "failed": [], "name": "fuzz (build)"},
+  {"conclusion": "skipped", "failed": [], "name": "msan (${{ matrix.shard }})"},
+  {"conclusion": "skipped", "failed": [], "name": "msan (OpenSSL)"},
+  {"conclusion": "skipped", "failed": [], "name": "mutation (${{ matrix.tool }} ${{ matrix.shard }})"},
+  {"conclusion": "skipped", "failed": [], "name": "onion differential"},
+  {"conclusion": "success", "failed": [], "name": "plan"},
+  {"conclusion": "failure", "failed": ["Every test that needs a node (those reading GZ_BITCOIN_BIN); none may skip"], "name": "regtest (Bitcoin Core 29.2)"},
+  {"conclusion": "skipped", "failed": [], "name": "sanitizers (${{ matrix.compiler }} ${{ matrix.shard }})"},
+  {"conclusion": "skipped", "failed": [], "name": "sanitizers (chain workers under TSan)"},
+  {"conclusion": "success", "failed": [], "name": "summary"},
+  {"conclusion": "skipped", "failed": [], "name": "valgrind (${{ matrix.shard }})"},
+  {"conclusion": "skipped", "failed": [], "name": "valgrind (constant time)"}
+ ]
+}

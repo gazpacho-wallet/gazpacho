@@ -17,6 +17,7 @@
 
 #include "gzp.h"
 #include "gazpacho/funding.h"
+#include "gazpacho/chain_source.h"
 
 static const char *log_name = "gazpacho";
 
@@ -121,10 +122,17 @@ void gzp_usage(void)
         "  --connect KEY@ADDR:PORT       member: the host's key (66 hex) and numeric address\n"
         "  --interface-port PORT         the local interface's port\n"
         "  --no-interface                no local interface\n"
-        "  --chain-url URL               an Esplora chain server (https); --no-chain for none. Up to 4,\n"
-        "                                compared with each other (servers of different operators)\n"
-        "  --chain-operator NAME         who runs the --chain-url just before (default: from its host name)\n"
+        "  --chain-url URL               an Esplora chain server (https); --no-chain for none. Up to 4 chain\n"
+        "                                sources of any kind, compared (sources of different operators)\n"
+        "  --chain-electrum HOST:PORT[,tls=on|off][,pin=HEX]   an Electrum server (TLS: its key confirmed)\n"
+        "  --chain-node HOST:PORT|unix:/PATH,cookie=/PATH|user=NAME,password-file=/PATH   your own node\n"
+        "  --bitcoind-datadir /PATH      your node's data folder: its cookie or password file may be there (also\n"
+        "                                ~/.bitcoin and DATA-DIR/chain-credentials)\n"
+        "                                (never a password on the command line); no source given: the\n"
+        "                                chain sources saved in the settings (DIR/chain-sources)\n"
+        "  --chain-operator NAME         who runs the chain source just before (default: from its host name)\n"
         "  --chain-poll-ms MS            how often to ask for the chain tip (default 60000)\n"
+        "  --disc-host KEY@ADDR:PORT     member: a host whose listed lobbies to find (discovery; up to 16)\n"
         "  --name LABEL                  label for output lines (default: the role)\n"
         "  --check-chain                 check the chain server (read-only) and stop\n"
         "  --handshake-ms, --recv-ms, --send-ms, --ping-ms, --pong-ms MS   transport timers\n"
@@ -157,6 +165,7 @@ void gzp_usage(void)
         "  --test-chain-small            small chain worker queues (16 watches, 32 requests)\n"
         "  --test-chain-watches N        a chain worker that holds N watches (fewer than the node may ask)\n"
         "  --test-chain-backlog N        a chain backlog of N requests\n"
+        "  --test-chain-monitor-ms MS    the chain sources' status read every MS (default 15000)\n"
         "  --test-stop-at-restart        a SIGTERM to itself as an incarnation ends\n"
         "  --test-engines N              test engines in the node, 0 to 2 (default 1)\n"
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
@@ -183,6 +192,7 @@ void gzp_usage(void)
         "  --test-seed-check             seed() locked, unlocked and with a storage fault (results only)\n"
         "  --test-check-forged           CHECK against a key file forged with this wallet's ids\n"
         "  --test-delay-boundary         two wrong CHECKs under 1 s apart across a second boundary\n"
+        "  --test-manual-clock           --test-delay-boundary on an injected clock it moves itself\n"
         "  --test-plan-once SAT          host: one plan of SAT to the first address, printed, then stop\n"
         "  --test-cut-after-mark         a power cut once a change mark is kept\n"
         "  --test-no-block-poll          the wallet's coins re-read only when asked\n"
@@ -197,6 +207,7 @@ void gzp_usage(void)
         "  --test-lock-after-drop        lock once after the first dropped message, then unlock again\n"
         "  --test-lock-after-command N   lock once after the N-th command answered 200, then unlock again\n"
         "  --test-commands               read test commands from standard input\n"
+        "  --test-disc-builtin KEY@ADDR  a member polls this host as if on the built-in list (discovery)\n"
         "  --test-big-reply BYTES        pad every test reply with BYTES\n"
         "  --test-crash-after-save K     exit once the K-th batch is durable\n"
         "  --test-crash-after-record T[:N] exit once the N-th batch (default 1) with a record of type T (hex) is durable\n"
@@ -220,6 +231,10 @@ void gzp_usage(void)
         "                                is dropped (tier), or round_complete only (complete)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-pay-live               every channel taken as a design-2 factory's past the gate (payments)\n"
+        "  --test-watch-by-hand          with --test-pay-live: a channel's funding watch is answered only by the\n"
+        "                                test's chain-watch lines (synced, pending, failed), never taken as answered\n"
+        "  --test-crash-before-record T  exit when a batch holding a record of type T (hex) is about to be saved:\n"
+        "                                nothing of it is durable\n"
         "  --test-gate-failed            every channel's factory fails the gate (CN-18: a held balance freezes)\n"
 
         "  --test-pay-refuse             the payment engine's start refuses its saved record (a held engine)\n"
@@ -351,6 +366,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-chain-small")) { o->test_chain_small = 1; takes = 0; }
         else if (!strcmp(a, "--test-chain-watches")) { ok = num(val, 1, 256, &v); o->test_chain_watches = (int)v; }
         else if (!strcmp(a, "--test-chain-backlog")) { ok = num(val, 1, 1024, &v); o->test_chain_backlog = (int)v; }
+        else if (!strcmp(a, "--test-chain-monitor-ms")) { ok = num(val, 50, 3600000, &v); o->test_chain_monitor_ms = (int)v; }
         else if (!strcmp(a, "--test-stop-at-restart")) { o->test_stop_at_restart = 1; takes = 0; }
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
         else if (!strcmp(a, "--test-diag-dump")) { o->test_diag_dump = 1; takes = 0; }
@@ -369,12 +385,17 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         }
         else if (!strcmp(a, "--test-kdf-floor")) { o->test_kdf_floor = 1; takes = 0; }
         else if (!strcmp(a, "--test-stay-locked")) { o->test_stay_locked = 1; takes = 0; }
+        else if (!strcmp(a, "--test-disc-builtin")) {
+            ok = o->n_disc_hosts < 16 && strchr(val, '@') != NULL;
+            if (ok) o->disc_hosts[o->n_disc_hosts++] = val;
+        }
         else if (!strcmp(a, "--test-regtest")) { o->test_regtest = 1; o->network = "regtest"; takes = 0; }
         else if (!strcmp(a, "--test-standin-store")) { o->test_standin_store = 1; takes = 0; }
         else if (!strcmp(a, "--test-reveal-check")) { o->test_reveal_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-seed-check")) { o->test_seed_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-check-forged")) { o->test_check_forged = 1; takes = 0; }
         else if (!strcmp(a, "--test-delay-boundary")) { o->test_delay_boundary = 1; takes = 0; }
+        else if (!strcmp(a, "--test-manual-clock")) { o->test_manual_clock = 1; takes = 0; }
         else if (!strcmp(a, "--test-cut-after-mark")) { o->test_cut_after_mark = 1; takes = 0; }
         else if (!strcmp(a, "--test-no-block-poll")) { o->test_no_block_poll = 1; takes = 0; }
         else if (!strcmp(a, "--test-start-as-restore")) { o->test_start_as_restore = 1; takes = 0; }
@@ -403,15 +424,29 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             o->have_connect = ok;
         }
         else if (!strcmp(a, "--interface-port")) { ok = num(val, 1, 65535, &v); o->interface_port = (uint16_t)v; }
-        else if (!strcmp(a, "--chain-url")) {
+        else if (!strcmp(a, "--chain-url") || !strcmp(a, "--chain-electrum") || !strcmp(a, "--chain-node")) {
+            /* checked when the program starts (main.c, chain_source.h's form) */
             ok = o->n_chain_urls < GZP_MAX_CHAIN_URLS;
-            if (ok) o->chain_urls[o->n_chain_urls++] = val;
+            if (ok) {
+                o->chain_kinds[o->n_chain_urls] = !strcmp(a, "--chain-url")        ? GZ_SOURCE_ESPLORA
+                                                  : !strcmp(a, "--chain-electrum") ? GZ_SOURCE_ELECTRUM
+                                                                                   : GZ_SOURCE_OWN_NODE;
+                o->chain_urls[o->n_chain_urls++] = val;
+            }
         }
         else if (!strcmp(a, "--chain-operator")) {
-            /* Names who runs the --chain-url just before it, for the
+            /* Names who runs the chain source just before it, for the
              * comparing backend: servers of one operator count once. */
             ok = o->n_chain_urls > 0 && !o->chain_operators[o->n_chain_urls - 1];
             if (ok) o->chain_operators[o->n_chain_urls - 1] = val;
+        }
+        else if (!strcmp(a, "--bitcoind-datadir")) { ok = val[0] == '/'; o->bitcoind_datadir = val; }
+        else if (!strcmp(a, "--disc-host")) {
+            ok = o->n_disc_hosts < 16 && strchr(val, '@') != NULL;
+            if (ok) {
+                o->disc_chosen[o->n_disc_hosts] = 1;
+                o->disc_hosts[o->n_disc_hosts++] = val;
+            }
         }
         else if (!strcmp(a, "--chain-poll-ms")) { ok = num(val, 100, 86400000, &v); o->chain_poll_ms = (uint32_t)v; }
         else if (!strcmp(a, "--handshake-ms")) { ok = num(val, 10, 600000, &v); o->handshake_ms = (int)v; }
@@ -540,6 +575,12 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-funding-rate")) { ok = num(val, 1, 100000000, &v); o->test_funding_rate = (int)v; }
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
         else if (!strcmp(a, "--test-pay-live")) { o->test_pay_live = 1; takes = 0; }
+        else if (!strcmp(a, "--test-watch-by-hand")) { o->test_watch_hand = 1; takes = 0; }
+        else if (!strcmp(a, "--test-crash-before-record")) {
+            char *end = NULL;
+            o->test_crash_before_record = (unsigned)strtoul(val, &end, 16);
+            ok = o->test_crash_before_record != 0 && end && !*end;
+        }
         else if (!strcmp(a, "--test-whole-snapshots")) { o->test_whole_snapshots = 1; takes = 0; }
         else if (!strcmp(a, "--test-layout-skew")) {
             o->test_layout_skew = !val ? 0 : !strcmp(val, "tag") ? 1 : !strcmp(val, "smaller") ? 2
@@ -635,16 +676,24 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
     }
 #endif
     if (o->no_chain && o->n_chain_urls) {
-        fprintf(stderr, "gazpacho: --no-chain and --chain-url together\n");
+        fprintf(stderr, "gazpacho: --no-chain and a chain source together\n");
         return GZP_EXIT_USAGE;
     }
     if (o->check_chain && o->no_chain) {
-        fprintf(stderr, "gazpacho: --check-chain needs --chain-url\n");
+        fprintf(stderr, "gazpacho: --check-chain needs a chain source\n");
         return GZP_EXIT_USAGE;
     }
     if (!o->no_chain && o->n_chain_urls == 0) {
-        fprintf(stderr, "gazpacho: give --chain-url (an Esplora server for %s) or --no-chain\n", o->network);
-        return GZP_EXIT_USAGE;
+        /* no source and no --no-chain: the settings store's (csrc.h), read and checked at the start (main.c);
+         * without one, refused here */
+        char path[4200];
+        struct stat sb;
+        int k = o->data_dir ? snprintf(path, sizeof path, "%s/chain-sources", o->data_dir) : -1;
+        if (k < 0 || (size_t)k >= sizeof path || lstat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) {
+            fprintf(stderr, "gazpacho: give a chain source (--chain-url, an Esplora server for %s; --chain-electrum; "
+                            "--chain-node) or --no-chain; none is saved in the settings\n", o->network);
+            return GZP_EXIT_USAGE;
+        }
     }
     if (o->no_interface && o->interface_port) {
         fprintf(stderr, "gazpacho: --no-interface and --interface-port together\n");

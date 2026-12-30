@@ -7,13 +7,13 @@
 
 static uint64_t channel_sat(const gz_che_t *e) { return e->cfg.base.funding_amount - e->cfg.base.payout_reserve; }
 
-/* The member's balance with every update applied, and its pending incoming
- * payments (as the channel engine's tally, from the public log). */
-static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
+/* The member's balance with every update applied, and its pending
+ * payments, incoming and (for L5) its own, which come back if they fail (as the channel engine's tally, from the public log). */
+static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin, uint64_t *pout)
 {
     uint64_t plus = 0, minus = 0;
     uint32_t i, j;
-    *pin = 0;
+    *pin = *pout = 0;
     for (i = 0; i < e->p.n_upd; i++) {
         const gz_che_upd_t *u = &e->p.upd[i];
         uint8_t rem = 0;
@@ -25,19 +25,30 @@ static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
         if (u->from == GZ_CH_SIDE_MEMBER && rem != GZ_CHE_FAIL) minus += u->amount;
         if (u->from == GZ_CH_SIDE_HOST && rem == GZ_CHE_FULFILL) plus += u->amount;
         if (u->from == GZ_CH_SIDE_HOST && !rem) *pin += u->amount;
+        if (u->from == GZ_CH_SIDE_MEMBER && !rem) *pout += u->amount;
     }
     *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;
+}
+
+/* L5's part of a room: until a counting copy UNPROTECTED_MAX, and always the signer's cap, less the member's own
+ * pending payments. */
+static uint64_t l5_room(const gz_che_t *e, uint64_t room, uint64_t pout)
+{
+    uint64_t umax = gz_che_unprotected_max(e), cap = gz_che_balance_cap(e);
+    if (e->env.copy_any || cap < umax) umax = cap;
+    umax = umax > pout ? umax - pout : 0;
+    return room > umax ? umax : room;
 }
 
 /* PM-3's room: what the member can still receive on the channel (L2, L2a,
  * L5), as an invoice is checked against it. */
 uint64_t pay_can_receive(const gz_pay_chan_t *c)
 {
-    uint64_t bal, pin, room;
-    receivable(c->e, &bal, &pin);
+    uint64_t bal, pin, pout, room;
+    receivable(c->e, &bal, &pin, &pout);
     room = channel_sat(c->e);
     if (c->e->cfg.host_reserve) room = room > c->e->cfg.host_reserve ? room - c->e->cfg.host_reserve : 0;
-    if (!c->e->env.copy_any && room > gz_che_unprotected_max(c->e)) room = gz_che_unprotected_max(c->e);
+    room = l5_room(c->e, room, pout);
     return room > bal + pin ? room - bal - pin : 0;
 }
 
@@ -101,7 +112,7 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
 {
     const gz_pay_chan_t *c;
     gz_pay_inv_t *r = NULL, n;
-    uint64_t bal, pin, amt, room;
+    uint64_t bal, pin, pout, amt, room;
     if (why) *why = GZ_PAY_WHY_NONE;
     if (!p || !inv || !out || p->cfg.role != GZ_CH_SIDE_MEMBER || ch >= p->cfg.n_ch || amount_msat == 0 ||
         amount_msat % 1000u != 0 || expires_in_s == 0)
@@ -121,10 +132,10 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
         return GZ_PAY_E_REFUSED;
     }
     /* PM-3: L2, L2a, L5 at the time of issue (above_receivable) */
-    receivable(c->e, &bal, &pin);
+    receivable(c->e, &bal, &pin, &pout);
     room = channel_sat(c->e);
     if (c->e->cfg.host_reserve) room = room > c->e->cfg.host_reserve ? room - c->e->cfg.host_reserve : 0;
-    if (!c->e->env.copy_any && room > gz_che_unprotected_max(c->e)) room = gz_che_unprotected_max(c->e);
+    room = l5_room(c->e, room, pout);
     if (bal + pin + amt > room) {
         if (why) *why = GZ_PAY_WHY_ABOVE_RECEIVABLE;
         return GZ_PAY_E_REFUSED;
@@ -239,6 +250,10 @@ static void in_free(gz_pay_in_t *r) { memset(r, 0, sizeof *r); }
 void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
 {
     uint32_t i;
+    /* J-1 (journal.md 9.2a): one release a claim ladder covers per call (one
+     * buffer, p->ladder, which the node reads before the call returns);
+     * another release waits for the next call */
+    int laddered = 0;
     for (i = 0; i < GZ_PAY_MAX_IN; i++) {
         gz_pay_in_t *r = &p->p.in[i];
         gz_pay_inv_t *inv;
@@ -309,6 +324,8 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
         }
         code = final_checks(p, r, &inv, 0);
         if (!code) {
+            if (laddered) continue;   /* RULE-J1:ONE_LADDER_A_CALL */
+            p->scratch.j1 = &p->ladder;
             ce = gz_che_fulfill(e, r->id, inv->preimage, &p->scratch);
             if (ce == GZ_CHE_OK) {
                 inv->state = GZ_PAY_INV_HELD;
@@ -318,6 +335,9 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
                  * action, before update_fulfill_htlc; it carries the invoice */
                 if (p->scratch.n && p->scratch.act[0].kind == GZ_CHE_ACT_SAVE)
                     p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;
+                if (p->scratch.n && p->scratch.act[0].kind == GZ_CHE_ACT_SAVE &&
+                    (p->scratch.act[0].records & GZ_CHE_REC_J1))
+                    laddered = 1;
                 pay_take(p, r->ch, 0, out);
                 continue;
             }

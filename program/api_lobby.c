@@ -23,6 +23,7 @@
 #include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "disc.h"
 #include "gazpacho/tree.h"
 
 /* ---- reading a view object -------------------------------------------------- */
@@ -420,6 +421,7 @@ static const char *term_name(uint8_t t)
 {
     switch (t) {
     case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
+    case GZ_TT_FIT_JOIN_RATE: return "min_host_rate_sat_per_kvb";
     case GZ_TT_PROFILE: return "profile";
     case GZ_TT_MINIMUM: return "members";
     case GZ_TT_LIFETIME: return "lifetime_blocks";
@@ -519,6 +521,22 @@ static void lobby_name(gz_jw *w, const terms_t *t)
     gz_jw_text(w, "name", n ? d : "A lobby", "host", 120);
 }
 
+/* factory_id (14.1, 15.3): the factory this lobby became, once it was signed (factories.h), else null. */
+static void factory_id_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, uint64_t f_fp)
+{
+    gz_bytes_t v;
+    const gzp_fac_t *f;
+    gzp_fac_ctx_t x;
+    char id[GZ_LOCAL_ID_MAX + 8];
+    if (!field(o, f_fp, &v) || v.len != 32 || !(f = gzp_facs_find(&a->facs, v.data))) {
+        gz_jw_knull(w, "factory_id");
+        return;
+    }
+    gzp_api_fac_ctx(a, &x);
+    gzp_fac_id(&x, f, id, sizeof id);
+    gz_jw_kstr(w, "factory_id", id);
+}
+
 /* A member's lobby (14.1), kind 2: a joined one, or one a query saw. `row`:
  * the shorter form of a list. */
 void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row)
@@ -600,7 +618,7 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
     } else {
         gz_jw_knull(w, "round");
         gz_jw_knull(w, "funding");
-        gz_jw_knull(w, "factory_id");
+        factory_id_json(a, w, o, GZ_VLB_FINGERPRINT);
         gz_jw_knull(w, "terms_change");
     }
     /* exit.md 5.10 (S3): shown before joining, at the member's own planning rate; null unless
@@ -646,6 +664,8 @@ void gzp_api_host_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, in
     }
     lobby_name(w, &t);
     gz_jw_kstr(w, "stage", stage_name(stage));
+    /* discovery (disc.h; local-api.md 21): its listing's state, or null */
+    if (field(o, GZ_VHL_FINGERPRINT, &v) && v.len == 32) gz_jw_kstr(w, "listing", gzp_disc_listed_state(a->disc, v.data));
     if (t.ok) {
         gz_jw_key(w, "terms");
         terms_json(w, &t);
@@ -696,7 +716,7 @@ void gzp_api_host_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, in
         gz_jw_knull(w, "standby");
         gz_jw_knull(w, "round");
         gz_jw_knull(w, "funding_tx");
-        gz_jw_knull(w, "factory_id");
+        factory_id_json(a, w, o, GZ_VHL_FINGERPRINT);
     }
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);

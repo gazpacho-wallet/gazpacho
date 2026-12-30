@@ -65,6 +65,7 @@ extern "C" {
 
 #define GZ_CHE_NONE 0xFFFFFFFFFFFFFFFFull   /* no commitment number yet */
 #define GZ_CHE_MAX_UPD 64u                  /* updates in the log at once */
+#define GZ_CHE_MAX_ID 0xFFFFFFFFFFFFull      /* the highest payment id a host may offer (12.1): never wraps */
 #define GZ_CHE_MAX_EACH_WAY 4u              /* payments each way (7.5; the ladder profile, 10.3a) */
 #define GZ_CHE_PSIG_LEN 98u                 /* partial_signature_with_nonce */
 
@@ -77,10 +78,23 @@ typedef enum {
     GZ_CHE_E_SIGNER,    /* the signer refused */
     GZ_CHE_E_FULL,      /* the update log is full */
     GZ_CHE_E_WAIT,      /* not yet: a condition that may still come (L9) */
-    GZ_CHE_E_FROZEN     /* the member's channel is frozen (CN-18, 13.2): the gate failed with a balance held */
+    GZ_CHE_E_FROZEN,    /* the member's channel is frozen (CN-18, 13.2): the gate failed with a balance held */
+    GZ_CHE_E_LIMIT      /* the signer refused at a limit (GZ_CHE_SIGNER_LIMIT): nothing signed, the channel goes on (7.4) */
 } gz_che_err_t;
 
 /* ---- the signer port (signer/: gazpacho/signer_channel.h) ---- */
+
+/* J-1 (CLAIM-SAFETY 9.7; spec/journal.md 9.2a): one rung of the member's
+ * claim ladder as the signer returns it, the signed transaction with its
+ * witness (<sig> <secret> <leaf> <control block>, CE-4). A rung is 326 bytes
+ * at most (a 34-byte payout script); GZ_CHE_RUNG_RAW is the bound the
+ * engine, the journal record and its reader hold every rung to. */
+#define GZ_CHE_RUNG_RAW 384u
+
+typedef struct {
+    uint16_t len;
+    uint8_t raw[GZ_CHE_RUNG_RAW];
+} gz_che_rung_t;
 
 typedef struct {
     uint8_t psig[GZ_CHE_PSIG_LEN];
@@ -90,14 +104,20 @@ typedef struct {
     uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];
 } gz_che_signed_t;
 
+/* sign_other's and complete's answer for a state above a limit the signer keeps (gz_sg_err_t's GZ_SG_E_LIMIT: CH-14
+ * or the member's balance cap): a refusal by 7.4, never a failure of the channel. */
+#define GZ_CHE_SIGNER_LIMIT 103
+
 typedef struct {
     void *ctx;
     /* each returns 0 on success, the signer's refusal otherwise */
     int (*vnonce)(void *ctx, uint64_t n, uint8_t pubnonce[66]);
-    int (*sign_other)(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t their_vnonce[66],
-                      gz_che_signed_t *out);
-    int (*complete)(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[GZ_CHE_PSIG_LEN],
-                    uint8_t sig[64], uint8_t txid[32]);
+    /* `paid`: the payments this commitment takes out as fulfilled, with their
+     * secrets: the signer derives the member's balance itself (signer-process.md P-5) */
+    int (*sign_other)(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                      const uint8_t their_vnonce[66], gz_che_signed_t *out);
+    int (*complete)(void *ctx, const gz_ch_state_t *st, uint64_t n, const gz_ch_paid_t *paid, uint32_t n_paid,
+                    const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
     int (*check_secret)(void *ctx, const uint8_t point[33], const uint8_t secret[32]);
     /* the member's */
     int (*point)(void *ctx, uint64_t n, uint8_t point[33]);
@@ -114,6 +134,13 @@ typedef struct {
                      uint32_t *n);
     /* CN-9: erase every secret nonce held for the channel (a reconnection) */
     int (*drop_nonces)(void *ctx);
+    /* J-1, the member's: sign the claim ladder (CE-4, SG-2: gz_sg_ch_claims)
+     * of payment `htlc` (its index in `st`) on the host's commitment `n` of
+     * state `st`, with the payment's secret; `out` holds
+     * GZ_CH_CLAIM_MAX_RUNGS entries, `count` receives the rungs. Without it
+     * the engine releases no payment a ladder must cover (fail closed). */
+    int (*claims)(void *ctx, const gz_ch_state_t *st, uint64_t n, uint32_t htlc, const uint8_t secret[32],
+                  gz_che_rung_t *out, uint32_t *count);
 } gz_che_signer_t;
 
 /* ---- messages (9.1) ---- */
@@ -142,7 +169,7 @@ enum {
     GZ_CHE_WHY_IN_FLIGHT,     /* L4: max_htlc_value_in_flight */
     GZ_CHE_WHY_CAP,           /* L2: balance + pending incoming above channel_sat (CH-14) */
     GZ_CHE_WHY_RESERVE,       /* L2a: above channel_sat - host_reserve (CH-2, proposed) */
-    GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged */
+    GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged, or above balance_cap */
     GZ_CHE_WHY_BUDGET,        /* L6, L7: CH-25's one budget for unprotected value */
     GZ_CHE_WHY_EXPIRY,        /* L8 (failed back, never refused) */
     GZ_CHE_WHY_ENV            /* L8, L7 (b): the wallet has not set the chain environment yet (qr197 M1) */
@@ -176,6 +203,15 @@ typedef struct {
 #define GZ_CHE_REC_S3       0x08u   /* 0x0005000c revocation_in */
 #define GZ_CHE_REC_S4       0x10u   /* 0x0005000e release */
 #define GZ_CHE_REC_LOCAL    0x20u   /* 0x00050010 local_secret (host) */
+/* J-1 (journal.md 9.2a): with S4, the member's release of a payment a claim
+ * ladder covers. The batch holds 0x00050020 release_ladder (out->j1) before
+ * its channel record, whose flags carry this bit */
+#define GZ_CHE_REC_J1       0x40u
+/* M-1 of J-1's read (journal.md 9.2a rule 5): with S4, a CN-18 keep (the
+ * fulfil kept in the member's own log, never sent): no ladder covers it, the
+ * claim is from the member's own commitment (gz_chcl_package). Every other
+ * release a ladder must cover loads only with that ladder */
+#define GZ_CHE_REC_KEPT     0x80u
 
 /* ---- the state that is saved ---- */
 
@@ -195,7 +231,7 @@ typedef struct {
     uint64_t o_sig_n;                /* the other side's commitment that first held it (o_sig) */
     uint8_t refused;                 /* the member refused it (7.4): in no commitment, removed at the next */
     uint8_t fail_back;               /* the member fails it back once committed (7.4: L8, L1, L7) */
-    uint8_t held_var;                /* the host's: in the member commitment held_n it signed and took back (7.4) */
+    uint8_t held_var;                /* the host's: in a version of the member commitment held_n it took back (7.4) */
     uint8_t released;                /* ADD from the other side: our secret for it left (S4; 13.3, final) */
 } gz_che_upd_t;
 
@@ -215,7 +251,8 @@ typedef struct {
     uint8_t open_flags;              /* 1 our open sent, 2 theirs received */
     uint64_t member_base;            /* the member's balance net of payments resolved and pruned */
     uint64_t feerate;                /* commit_feerate net of update_fee resolved and pruned */
-    uint8_t crossed;                 /* member: commitment_signed messages that may cross a refusal */
+    uint8_t crossed;                 /* member: its refusals since its last completed commitment, less the
+                                        commitment_signed ignored for them (7.4) */
     uint8_t stopped;                 /* close_request sent or received (12.2, 13.3): nothing more is signed */
     uint8_t behind;                  /* proven behind (12.2): no commitment completed or broadcast */
     uint8_t reest;                   /* our channel_reestablish sent, theirs not yet handled */
@@ -225,7 +262,8 @@ typedef struct {
     uint64_t own_n, other_n;         /* latest completed own commitment; latest other one signed */
     uint64_t other_revoked;          /* highest other commitment revoked to us */
     uint64_t next_id;                /* our next payment id */
-    uint64_t their_next_id;          /* the other side's next payment id */
+    uint64_t their_next_id;          /* the other side's next payment id; the member's: a floor for it, one above the
+                                      * highest host id in a commitment it completed (12.1) */
     uint32_t n_upd;
     gz_che_upd_t upd[GZ_CHE_MAX_UPD];
     gz_che_pt_t their_pt[4];         /* the other side's points by number */
@@ -250,12 +288,33 @@ typedef struct {
     uint8_t prev_htlc_txid[GZ_CH_MAX_HTLC][32];
     /* the host's (7.4, qr197 H1): the member's commitment it signed and took
      * back after a refusal, still valid for the member until it revokes
-     * held_n; the refused payments in it stay in the log until then.
-     * GZ_CHE_NONE none */
+     * held_n. It may take back more versions of that one number (one for
+     * each payment refused, one for each update of the member's at a
+     * reconnection): the state and txid are the first one's; the
+     * refused payments of every version stay in the log (held_var) until
+     * held_n is revoked. GZ_CHE_NONE none */
     uint64_t held_n;
     gz_ch_state_t held_state;
     uint8_t held_txid[32];
 } gz_che_persist_t;
+
+/* J-1 (journal.md 9.2a): the claim ladder signed at a release, journaled in
+ * the batch that releases the payment, before anything is sent. */
+typedef struct {
+    uint64_t id;                     /* the payment: the host's update_add_htlc id */
+    uint64_t n;                      /* the host commitment the ladder spends (other_n at the release) */
+    uint32_t htlc;                   /* the payment's index in n's state */
+    uint8_t hash[32];                /* its payment_hash */
+    uint8_t txid[32];                /* n's txid */
+    uint32_t count;                  /* rungs, 1 to GZ_CH_CLAIM_MAX_RUNGS */
+    gz_che_rung_t rung[GZ_CH_CLAIM_MAX_RUNGS];
+    /* CE-2: a covered payment's host rung signatures (claim_rung_sigs for
+     * this id and n, checked), one per rung, and the key they verify by;
+     * n_host 0 for an uncovered payment */
+    uint32_t n_host;
+    uint8_t host_key[32];
+    uint8_t host_sig[GZ_CH_RUNG_SIGS_MAX][64];
+} gz_che_ladder_t;
 
 /* ---- what to do, in order ---- */
 
@@ -281,6 +340,16 @@ typedef struct {
     gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];
     uint64_t s4_id;                  /* S4: the payment released ... */
     uint8_t s4_preimage[32];         /* ... and its preimage (CH-10) */
+    /* GZ_CHE_REC_J1: its claim ladder (J-1), in the caller's storage: the
+     * caller sets the pointer and every call keeps it (the ladder is 31 KB:
+     * one buffer serves a payment engine's calls, not one per output). NULL:
+     * no storage, so no release a ladder must cover (GZ_CHE_E_SIGNER) */
+    gz_che_ladder_t *j1;
+    /* CE-2: the host's claim_rung_sigs the caller kept for a covered
+     * payment (gz_che_rung_sigs accepted it), in the caller's storage; every
+     * call keeps the pointer. A covered release takes it only for its own
+     * id, n and txid; otherwise the release waits (GZ_CHE_E_WAIT) */
+    const gz_ch_rung_sigs_t *cover;
 } gz_che_out_t;
 
 /* ---- the engine ---- */
@@ -292,6 +361,10 @@ typedef struct {
     uint64_t fee_ceiling;            /* the member's ceiling for update_fee (exit.md open point 18) */
     uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
     uint64_t host_reserve;           /* L2a: the member-imposed host reserve (7.2, CH-2; proposed), 0 none */
+    /* The most the member's own signer lets it hold on this channel, sat (signer-process.md 5.11 C3), its pending
+     * payments with it; 0: UNPROTECTED_MAX, the shipped signer's. The member refuses a payment above it (L5, 7.4)
+     * whatever copy there is, and the host's gz_che_add offers none (gz_che_offer_fits). */
+    uint64_t balance_cap;
     uint32_t min_expiry_delta;       /* L8: (n + 1)·A + (B - 1) + M (exit.md 4.4) */
     /* L8a (I-2, fix round 1; payment.md section 0): the acceptance floor,
      * (n + 1)·A + (B - 1) + M_host + A, so the member's last commit or
@@ -328,6 +401,16 @@ typedef struct {
      * (core/node/chanpart.c) gives the live gate, a test its own. */
     int (*gate)(void *gate_ctx, uint64_t owed_held, uint64_t owed_new);
     void *gate_ctx;
+    /* CE-2 (COVER-1.0.md 0W.6, 0W.7; #376 channel.md RG-11 step 2), the
+     * member's: 1 when the seat's cover terms say the host's payment `id` of
+     * `amount` sat is covered, with the host's x-only key in its covered
+     * success leaf in `key`; 0 uncovered. A covered payment is released only
+     * with the host's rung signatures for the commitment that carries it
+     * (gz_che_rung_sigs, out->cover), checked before anything is signed and
+     * journaled with the ladder. NULL: nothing is covered (no build has
+     * cover terms or the covered leaf yet, D-ce2-1). */
+    int (*covered)(void *cover_ctx, uint64_t id, uint64_t amount, uint8_t key[32]);
+    void *cover_ctx;
     gz_che_signer_t signer;
     const secp256k1_context *ctx;
 } gz_che_config_t;
@@ -341,7 +424,17 @@ typedef struct {
     int pkg_ok;                      /* L7 (b): a counted server accepted a package within PKG_CHECK */
     int copy_any;                    /* L5: a counting copy has acknowledged a write for this channel */
     uint64_t copy_through;           /* L9: the highest revoked number whose record entries a copy holds; GZ_CHE_NONE none */
+    /* The member's (exit.md 6.1, 6.4; docs/SLICE-3-PLAN.md S3-R2 step 1, S3-R6; 7.2 rule 3, 7.3 rule 3), GZ_CHE_HOLD_*:
+     * what the wallet holds back now. 0: nothing. */
+    uint8_t hold;
 } gz_che_env_t;
+/* Take in no new incoming payment: one offered is committed and failed back, as L8's (the pre-freeze of the
+ * person's close request; payments already in flight still settle). */
+#define GZ_CHE_HOLD_NEW     1u
+/* Release no incoming payment's secret that is not released yet: the payment is failed back (the penalty watch is
+ * not back for the channel, or its output is spent). A secret already released is still sent again. Never the
+ * exit engine's on-chain claims. */
+#define GZ_CHE_HOLD_RELEASE 2u
 
 typedef struct {
     gz_che_config_t cfg;
@@ -394,7 +487,12 @@ gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out);
  * opening's terms; messages.md 7.9 reason 131): the channel fails (13.3),
  * nothing more is signed. GZ_CHE_E_STATE once its commitment 0 is complete. */
 gz_che_err_t gz_che_abort(gz_che_t *e, gz_che_out_t *out);
+/* update_add_htlc. GZ_CHE_E_WAIT at the host while gz_che_offer_waits: offer it again later, nothing is refused. */
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out);
+/* The host's (7.4): 1 while a member commitment it signed and took back after a refusal is not revoked. It offers
+ * no payment until then; gz_che_pending is 1 meanwhile, so the caller signs the member's next commitments (at most
+ * two, with nothing new in them if need be) and the wait ends within two rounds of an answering member. */
+int gz_che_offer_waits(const gz_che_t *e);
 gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
 /* update_fulfill_htlc for the other side's payment `id` (CH-12): only once
  * the payment is irrevocably committed (9.1: in both latest commitments,
@@ -402,8 +500,40 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
  * the other side below its latest is unrevoked; then S4 before the send.
  * GZ_CHE_E_REFUSED otherwise, with nothing saved or sent. Not yet: L9's
  * wait for a counting copy's acknowledgement above UNPROTECTED_MAX
- * (SL2-B5, SL2-B7). */
+ * (SL2-B5, SL2-B7).
+ * J-1 (journal.md 9.2a), the member's first release of a payment the host
+ * offered: on a claim-safe state (CE-1's D) where the payment has an output
+ * on the host's latest commitment, the signer signs its claim ladder first
+ * (cfg.signer.claims) and the S4 batch carries it (GZ_CHE_REC_J1, out->j1).
+ * The signer refusing, no claims port, no ladder storage (out->j1 NULL), or
+ * an answer with no rung, too many or a rung over GZ_CHE_RUNG_RAW:
+ * GZ_CHE_E_SIGNER, nothing saved or sent,
+ * the payment not released (it waits; the release deadline fails it back,
+ * 7.4). No ladder for a state before CE-1, a payment trimmed there, CN-18's
+ * keep, or a fulfil sent again. */
+/* The payments out as fulfilled in only one of a saved state's two
+ * commitments, own_state and other_state (with `prev`, own_state and
+ * prev_state), for the signer's bind after a restart (signer-process.md
+ * P-5): the count. */
+uint32_t gz_che_paid_between(const gz_che_persist_t *p, int prev, gz_ch_paid_t out[GZ_CHE_MAX_UPD]);
 gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32], gz_che_out_t *out);
+/* CE-2 (#376 messages.md 14.12, channel.md RG-11 step 2): the member's
+ * reading of the host's claim_rung_sigs `m`, with nothing in the engine
+ * changed; `kept` is the one the caller holds (count 0: none), replaced by
+ * `m` only on GZ_CHE_OK.
+ * - GZ_CHE_OK: accepted; the caller keeps it for the release (out->cover).
+ * - GZ_CHE_E_WAIT: ignored, no state change: for a commitment other than
+ *   the host's latest (stale), while an earlier host commitment is
+ *   unrevoked (not quiet), for a payment not yet irrevocably committed or
+ *   not the next to release (the lowest pending id), or the same bytes as
+ *   `kept` again.
+ * - GZ_CHE_E_REFUSED: refused, `kept` unchanged: on a host's engine, for an
+ *   id that is no pending payment of the host's, an uncovered or trimmed
+ *   payment, n's txid not the one the member co-signed, a count other than
+ *   the ladder's, a signature that does not verify by the cover key over its
+ *   own rung, or other bytes for the (id, n) of `kept`.
+ * GZ_CHE_E_ARG for NULL arguments. */
+gz_che_err_t gz_che_rung_sigs(const gz_che_t *e, const gz_ch_rung_sigs_t *m, gz_ch_rung_sigs_t *kept);
 gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out);
 /* update_fail_htlc for the other side's payment `id`: once it is
  * irrevocably committed (BOLT 2); it releases nothing, and nothing is saved
@@ -430,6 +560,16 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out);
  * nothing of a host's restore (safety-rule.md H22): a host MUST ask
  * gz_pay_may_publish / gz_pay_may_force (gazpacho/payment.h) instead. */
 int gz_che_may_close(const gz_che_t *e);
+/* The member's own close request (exit.md CH-21; docs/SLICE-3-PLAN.md S3-R2,
+ * 7.2 rule 3): from the moment its caller saves the request, the channel is
+ * stopped as after 12.2's close_request: nothing more is added, accepted,
+ * signed, released or re-established on it. The engine saves and sends
+ * nothing here: the caller MUST save the engine's state (gz_che_persist_t,
+ * now stopped) in the same batch as its request, before it answers or sends,
+ * and sends close_request itself. A member's channel past its opening only
+ * (GZ_CHE_E_STATE otherwise, nothing changed); calling it again changes
+ * nothing. */
+gz_che_err_t gz_che_closing(gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's
  * terms; its entries are the S3 batches' (n, secret), appended in order. */
@@ -456,6 +596,14 @@ int gz_che_record_complete(const uint64_t *entries, size_t count, uint64_t guard
 void gz_che_set_env(gz_che_t *e, const gz_che_env_t *env);
 /* UNPROTECTED_MAX: 1% of channel_sat, at most 10,000 sat (exit.md 4.6). */
 uint64_t gz_che_unprotected_max(const gz_che_t *e);
+/* The configuration's balance_cap (UNPROTECTED_MAX where it is 0), at most channel_sat (CH-14). */
+uint64_t gz_che_balance_cap(const gz_che_t *e);
+/* L5 at the host, which gz_che_add asks before it offers a payment of
+ * `amount` sat (GZ_CHE_E_REFUSED; payment.md PM-10 step 8): 1 when no commitment still to be signed would hold more
+ * than the cap for the member. A payment the member failed back counts until
+ * its removal is committed on both sides, so a payment that fits here is
+ * within the member's own L5 whatever is on its way (channel.md 7.3, 7.4). */
+int gz_che_offer_fits(const gz_che_t *e, uint64_t amount);
 /* Whether the member must fail payment `id` back (7.4: L8, L1, L7). */
 int gz_che_must_fail_back(const gz_che_t *e, uint64_t id);
 /* The host's: payment `id` was refused after the host signed a member
@@ -490,7 +638,8 @@ typedef struct {
 } gz_che_htlc_t;
 
 int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t *info);
-/* Whether there are updates the other side's commitment lacks. */
+/* Whether to sign the other side's next commitment: it lacks updates, or a version the host took back must still be
+ * revoked (gz_che_offer_waits). */
 int gz_che_pending(const gz_che_t *e);
 /* The payments `from` offered that still hold a slot of the 4 each way
  * (7.5; every add not yet pruned, as the engine counts it for L3). */
