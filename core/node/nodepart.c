@@ -702,6 +702,8 @@ gz_status_t np_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
     }
     /* Then the channel part: a channel with this peer re-establishes (channel.md 12.1). */
     if (st == GZ_OK && c->chp_on) st = gz_c_bracket(c, ENG_CHAN, ev, out);
+    /* And the host's design-2 recovery: a notice waiting for this member (recslot.c; test builds). */
+    if (st == GZ_OK && gz_rec_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);
     return st == GZ_OK ? to_tests(c, ev, out) : st;
 }
 
@@ -852,6 +854,9 @@ gz_status_t np_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out
     case RT_TEST:   return gz_c_bracket(c, r.eng, ev, out);
     case RT_CLOSE:
         if (!gz_cl_on(c)) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
+        return gz_c_bracket(c, ENG_EXIT, ev, out);
+    case RT_NOTICE:
+        if (!gz_xs_on(c)) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
         return gz_c_bracket(c, ENG_EXIT, ev, out);
     case RT_LISTING: return limited_hello(c, conn, ev, 0, out);
     case RT_UNKNOWN_HELLO: return limited_hello(c, conn, ev, 1, out);

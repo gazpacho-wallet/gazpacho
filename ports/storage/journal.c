@@ -461,6 +461,10 @@ int gz_journal_type_known(uint32_t type)
                        person's highest choice (core/exit/exit_solo.c) */
         /* design 2 (journal.md 9.1, S4): the member's payouts_held (W1), which the bundle is written from (W3) */
         0x0007001a,
+        /* the host's design-2 recovery (HOST-RECOVERY.md part 2; core/node/recslot.c, test builds; a release node
+         * reads them and refuses to start): end_loss, recovery_inputs, host_recovery, recovery_tip,
+         * end_loss_withdrawn */
+        0x0007001e, 0x00070032, 0x00070034, 0x00070036, 0x00070038,
         /* The cooperative close (spec/close.md; core/node/closeslot.c): close_plan (host), close_status (both),
          * close_basis (the composite's) and close_approval (member, local API area). */
         0x00070026, 0x00070028, 0x0007002a, 0x000d0028,

@@ -4,9 +4,9 @@
 # final answers.
 # tests: ^program_journal_sparse$
 # cd-old-layout-none: no decoder: step 4 (whole journals, read as the base tag) and step 9 stop with version_mismatch
-cd-old-layout-none	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;	    return (void)want, (void)found, 0;
+cd-old-layout-none	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && (found == CHE_TAG_BEFORE_CE1 || found == CHE_TAG_BEFORE_HELD);	    return (void)want, (void)found, 0;
 # cd-old-layout-any-build: a build of another channel tag decodes it too: step 9's chantag build opens it
-cd-old-layout-any-build	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;	    return (void)want, found == CHE_TAG_BEFORE_CE1;
+cd-old-layout-any-build	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && (found == CHE_TAG_BEFORE_CE1 || found == CHE_TAG_BEFORE_HELD);	    return (void)want, (found == CHE_TAG_BEFORE_CE1 || found == CHE_TAG_BEFORE_HELD);
 # cd-old-whole-refused: whole records of the base layout refused: step 4
 cd-old-whole-refused	core/node/chanpart.c	            st = ((base == tag || old_layout(tag, base)) && w.len == n) ? GZ_OK : GZ_ERR_VERSION;	            st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;
 # cd-old-sparse-refused: sparse records of the base layout refused: step 9
@@ -19,3 +19,6 @@ cd-pre-ce1-not-noted	core/node/chanpart.c	    *pre_ce1 = !pay && layout == CHE_T
 cd-restore-not-told	core/node/chanpart.c	    cfg->saved_pre_ce1 = k->have_snap && k->snap_pre_ce1;   /* the decoder's fix-up (CHE_TAG_BEFORE_CE1) */	    cfg->saved_pre_ce1 = 0;
 # cd-chantag-skew-none: the channel-only tag skew writes and expects this build's tag: step 9's chantag build opens the journal
 cd-chantag-skew-none	core/node/chanpart.c	    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_CHAN_TAG && *tag == GZ_LAYOUT_CHE) *tag ^= 1u;	    (void)0;
+# A whole record is the base layout's at that layout's length, shorter than this build's struct since the taken-back
+# versions are kept (rev443g M-1): journal_sparse.py steps 1 and 4.
+cd-whole-size	core/node/chanpart.c	    return !pay && n + 8u >= sizeof(gz_che_persist_t) ? n - (sizeof(gz_che_persist_t) - CHE_SIZE_BEFORE_HELD) : n;	    return (void)pay, n;

@@ -761,6 +761,9 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
     e->p.other_state.leaf_form = cfg->base.leaf_form;
     e->p.prev_state.leaf_form = cfg->base.leaf_form;
     e->p.held_state.leaf_form = cfg->base.leaf_form;
+    /* the later versions of held_n: of a number, and never in the layout before CE-1, which had nowhere to keep one */
+    if (e->p.n_held_more > GZ_CHE_MAX_HELD_MORE || (e->p.n_held_more && (cfg->saved_pre_ce1 || e->p.held_n == GZ_CHE_NONE)))
+        return GZ_CHE_E_ARG;
     /* CE-1 (#354, rev354d-a H1, M3): D is what each state was signed under, never the configuration's. A
      * state saved before CE-1 had no D: its host HTLC-timeouts carry nSequence 1, and its bytes here were
      * padding. A state saved since keeps its own D; a value no transaction has, or 0, stops the restore. */
@@ -1594,20 +1597,55 @@ static gz_che_err_t recv_fulfill(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_
     return GZ_CHE_OK;
 }
 
+/* The latest version of held_n, about to be taken back, written after the versions kept; the caller counts it
+ * once the signer has taken it back. 0, and nothing written: no room, or the state the host signed does not
+ * rebuild to the txid it signed. */
+static int ver_keep(gz_che_t *e)
+{
+    gz_che_ver_t *v;
+    uint32_t i;
+    int ok;
+    if (e->p.n_held_more >= GZ_CHE_MAX_HELD_MORE) return 0;
+    v = &e->p.held_more[e->p.n_held_more];
+    ok = gz_ch_build_commitment(e->cfg.ctx, &e->p.other_state, GZ_CH_SIDE_MEMBER, &e->commit) == GZ_CH_OK &&
+         memcmp(e->commit.txid, e->p.other_txid, 32) == 0;
+    if (ok) {
+        memset(v, 0, sizeof *v);
+        memcpy(v->txid, e->p.other_txid, 32);
+        v->n_payments = e->commit.n_untrimmed;
+        for (i = 0; i < e->commit.tx.n_out && e->commit.kind[i] != GZ_CH_OUT_TO_REMOTE; i++) { }
+        v->vout = i < e->commit.tx.n_out ? i : GZ_CHE_VER_NO_OUTPUT;
+        v->value = i < e->commit.tx.n_out ? e->commit.tx.out[i].value : 0;
+    }
+    scratch_clear(e);
+    return ok;
+}
+
 /* The host takes back its latest signature, the member's commitment n not yet answered: in its signer, then in the log,
  * and n is signed again. The member may complete the version it holds, so what was in it is marked until n is revoked
- * (7.4). 0: the signer refuses. */
+ * (7.4), and the version itself stays known. 0: the signer refuses, or the versions kept are full. */
 static int take_back(gz_che_t *e)
 {
     uint64_t n = e->p.other_n;
     uint32_t i;
     int again = GZ_CH_RULE(GZ_CH_RULE_HOLD) && held_live(e);
-    if (e->cfg.signer.rollback(e->cfg.signer.ctx, n, e->p.prev_txid) != 0) return 0;
-    /* the first version's state is kept; the payments of every version are, by their marks */
+    /* a later version is kept before anything is taken back. No room for one more, or one that is not what the
+     * host signed: nothing is taken back, and the caller fails the channel with every version it signed still
+     * known (fail closed) */
+    if (again && !ver_keep(e)) return 0;   /* RULE-CH:HELD_VERSIONS_KEPT */
+    if (e->cfg.signer.rollback(e->cfg.signer.ctx, n, e->p.prev_txid) != 0) {
+        if (again) memset(&e->p.held_more[e->p.n_held_more], 0, sizeof e->p.held_more[0]);
+        return 0;
+    }
+    /* every version stays known: the first by its state, each later one by its txid; their payments are, by their marks */
     if (GZ_CH_RULE(GZ_CH_RULE_HOLD) && !again) {
         e->p.held_n = n;
         e->p.held_state = e->p.other_state;
         memcpy(e->p.held_txid, e->p.other_txid, 32);
+        e->p.n_held_more = 0;   /* those of the number held before: revoked long since */
+        memset(e->p.held_more, 0, sizeof e->p.held_more);
+    } else if (again) {
+        e->p.n_held_more++;
     }
     for (i = 0; i < e->p.n_upd; i++) {
         if (!again) e->p.upd[i].held_var = 0;   /* RULE-CH:REFUSE_MARKS_KEPT */
@@ -1843,6 +1881,17 @@ int gz_che_may_close(const gz_che_t *e)
 /* CH-21, S3-R2 (docs/SLICE-3-PLAN.md 7.2 rule 3): the member's own close
  * request is saved. As 12.2's stop, without its save and its message: the
  * caller's request record carries this state and the caller sends. */
+/* The host's own stop (its recovery starts for this member): the mirror of gz_che_closing. */
+gz_che_err_t gz_che_host_stop(gz_che_t *e)
+{
+    if (!e || me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_STATE;                   /* RULE-CH:HOST_STOP_HOST_ONLY */
+    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */
+    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */
+    e->p.reest = 0;
+    scratch_clear(e);
+    return GZ_CHE_OK;
+}
+
 gz_che_err_t gz_che_closing(gz_che_t *e)
 {
     if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;                 /* RULE-CH:CLOSING_MEMBER_ONLY */
