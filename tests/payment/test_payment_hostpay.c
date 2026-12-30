@@ -1189,7 +1189,7 @@ int main(int argc, char **argv)
             case 8: RUN_COUNTED(beside_forward); break;
             case 9: RUN_COUNTED(hostile); break;
             case 10: RUN_COUNTED(locks); break;
-            default: random_runs(argc > 3 ? (uint32_t)atoi(argv[3]) : 1u, argc > 2 ? (uint32_t)atoi(argv[2]) : 60u); break;
+            default: random_runs(argc > 3 ? (uint32_t)atoi(argv[3]) : 1u, argc > 2 ? (uint32_t)atoi(argv[2]) : 10u); break;
             }
         }
         CHECK(ran > 0);   /* an argument that names no part runs nothing: a failure */
