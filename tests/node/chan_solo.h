@@ -380,6 +380,23 @@ static void sc_spent(const uint8_t txid[32], uint32_t vout, const uint8_t spende
     w_run(500, 100);
 }
 
+/* The node gives a report to an engine only for an outpoint it asked for (core/node/watches.c). The member's channel
+ * part hears of the neighbour's output too, as in a node that has another watch on that transaction: without this no
+ * word about it would reach the lines under test. */
+static void sc_hears(const uint8_t txid[32], uint32_t vout)
+{
+    gz_action_t a = {.kind = GZ_ACTION_WATCH_OUTPOINT};
+    gz_chain_event_t ce;
+    memcpy(a.u.watch_outpoint.outpoint.txid, txid, 32);
+    a.u.watch_outpoint.outpoint.vout = vout;
+    a.u.watch_outpoint.depth = 1;
+    CHECK(gz_watch_note(N[1].n, &a, ENG_CHAN) == 1);
+    memset(&ce, 0, sizeof ce);
+    ce.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    ce.outpoint = a.u.watch_outpoint.outpoint;
+    CHECK((gz_watch_mask(N[1].n, &ce) & (1u << ENG_CHAN)) != 0);
+}
+
 /* 1 when the member's engine holds every credit back, as it is told at a tip (channel_engine.h, hold). */
 static int sc_held(void)
 {
@@ -393,6 +410,8 @@ static void sc_watch_words(const uint8_t txid[32], const uint8_t id[32], uint32_
 {
     static const gz_chain_kind_t NO[2] = {GZ_CHAIN_WATCH_PENDING, GZ_CHAIN_WATCH_FAILED};
     chp_chan_t *k = ct_chan(1);
+    sc_hears(txid, vout ^ 1u);
+    if (vout) sc_hears(id, 0);
     CHECK(!k->lv_sync && sc_held());                                         /* not answered in this run: no credit */
     sc_word(GZ_CHAIN_WATCH_SYNCED, txid, vout ^ 1u, NULL);
     if (vout) sc_word(GZ_CHAIN_WATCH_SYNCED, id, 0, NULL);
@@ -532,7 +551,7 @@ static void sc_breach(const uint8_t txid[32], const uint8_t id[32], uint32_t vou
     CHECK(!memcmp(claimed.prev_txid, pen.prev_txid, 32));
     mark = h_mark(&N[1]);
     sc_spent(txid, vout ^ 1u, pen.prev_txid);
-    CHECK(k->n_breach == 0 && !k->on_chain && !h_said(&N[1], mark, "what=breach"));        /* the neighbour's output */
+    CHECK(k->n_breach == 0 && !k->on_chain && !h_said(&N[1], mark, "what=breach"));        /* the neighbour's output; kills solo-is-any-output */
     if (vout) {
         sc_spent(id, 0, pen.prev_txid);
         CHECK(k->n_breach == 0 && !k->on_chain && !h_said(&N[1], mark, "what=breach"));    /* the id as a txid, output 0 */

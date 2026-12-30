@@ -46,6 +46,7 @@ solo-watch-output-zero	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_MEMBER
 solo-start-watch-zero	core/node/chanpart.c	        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;	        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) break;
 solo-is-output-zero	core/node/chanpart.c	    return vout == k->chan_vout && memcmp(txid, k->chan_txid, 32) == 0;	    return vout == 0 && memcmp(txid, k->channel_id, 32) == 0;
 solo-bind-other-tx	core/node/chanpart.c	    if (memcmp(txid, k->chan_txid, 32) != 0 || (k->funding_amount && amount != k->funding_amount)) {	    if (k->funding_amount && amount != k->funding_amount) {
+solo-is-any-output	core/node/chanpart.c	    return vout == k->chan_vout && memcmp(txid, k->chan_txid, 32) == 0;	    return ((void)vout, 1) && memcmp(txid, k->chan_txid, 32) == 0;
 # At output index 1 or higher: the watch words, the armed watch, the reorganisation, the held payout, the locked
 # watcher's claims, the restart after a breach, an attempt's end, the journal's refusals, and the opening in the round.
 solo-word-output-zero	core/node/chanpart.c	ce->outpoint.vout != k->chan_vout ||	ce->outpoint.vout != 0 ||
