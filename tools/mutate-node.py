@@ -131,7 +131,9 @@ def test_runs(build, name=""):
 # result line before it).
 #   lv-glue-: Slice 3, piece S3-4: the channel part's glue for the member's close request and watch duty
 #   (core/node/chanpart.c, closeslot.c), whose rules are reached through the programs only.
-PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py")}
+#   rclk-: the run's clock (program/runclock.h), which no node unit test holds.
+PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py"),
+           "rclk-": ("program_run_clock", "gazpacho-test", "tests/program/run_clock.py")}
 PROGRAM_TIMEOUT = 900   # seconds, one run of a program test (about 2.5 minutes when it passes)
 
 

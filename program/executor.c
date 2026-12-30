@@ -58,6 +58,9 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "gazpacho/test_engine.h"
 #include "chan_signer.h"
 #include "faults.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 #endif
 #include "chanport.h"
 #include "disc.h"
@@ -1495,6 +1498,12 @@ static void test_line(gzp_exec_t *ex, char *line)
         int ok = port_secret(ex, (uint32_t)strtoul(a1, NULL, 10), (uint32_t)strtoul(a2, NULL, 10), sk);
         gzw_wipe(sk, sizeof sk);
         gzp_log("test-key-secret epoch=%s index=%s ok=%d", a1, a2, ok);
+    } else if (!strcmp(w, "clock-ahead") && a1) {
+        /* clock-ahead S: the run's clock (runclock.h), S seconds ahead from the next event on */
+        char *end;
+        unsigned long long s = strtoull(a1, &end, 10);
+        int ok = *a1 >= '0' && *a1 <= '9' && !*end && gzp_run_clock_set(s);
+        gzp_log("test-clock ahead=%s ok=%d", a1, ok);
     } else if (!strcmp(w, "il-holds")) {
         test_il_holds(ex);
     } else if (!strcmp(w, "sync-fail-ping")) {
