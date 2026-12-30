@@ -10,7 +10,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 
 ## 1. The measures
 
-35 measures, 83 markers. (2026-12-28: MT-85, the signer's last channel states from the journal until A4. 2026-12-21: the measure rows of MT-63, MT-64, MT-72 and MT-74/MT-75 added, and MT-72's row moved to section 2, C9 of the plan audit. 2026-12-24: MT-82, the member's close request not yet run by the member program, S3-3. 2026-12-24: MT-84, the member's sweeps not yet run by the member program, job sweeps.)
+36 measures, 86 markers (the count of `tools/check-milestone-marks.py`). (2026-12-28: MT-85, the signer's last channel states from the journal until A4. 2026-12-21: the measure rows of MT-63, MT-64, MT-72 and MT-74/MT-75 added, and MT-72's row moved to section 2, C9 of the plan audit. 2026-12-24: MT-82, the member's close request not yet run by the member program, S3-3. 2026-12-24: MT-84, the member's sweeps not yet run by the member program, job sweeps.)
 
 | Measure | Why it exists now | What replaces it in the real 1.0 | Designed in | Removed at | Register | Markers |
 |---|---|---|---|---|---|---|

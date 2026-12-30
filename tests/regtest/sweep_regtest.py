@@ -58,6 +58,24 @@ Scenarios (all run by default):
           builds the second version at exactly that rate, fee 690, which the
           node accepts as a replacement (BIP 125) and which confirms:
           member 1 receives exactly 60,000 - 690.
+  refused (job sweeps3; reviews of #410: rev a M3, rev b M2 and M4) b =
+          60,000, a wallet that gave out 25 receive addresses before the
+          exit, so the channel's destination is index 25. A restored
+          (frozen) signer signs no sweep; a channel signer that pinned
+          nothing allows only indexes 0 to 19. Each is REFUSED by the real
+          signer operation: nothing is built, nothing reaches a mempool, the
+          60,000 sat stay where only member 1's key spends them, and the
+          screen shows the alert "refused" with its reason (2: restored;
+          1: the address), not "coming back now". With a signer whose own
+          mark covers the address (what pieces A2 and A4 would give; here a
+          payout pin at index 10) the same sweep is signed; after that
+          signer restarts without its pin, the saved sweep cannot be signed
+          again and is shown refused, not "returning"; with the pin back it
+          is sent and member 1 receives exactly 60,000 - 14 at index 25.
+  unreturned (job sweeps3; rev a M4, rev b L1) As plain to "returned"; then
+          the block that confirmed the sweep is reorganised away: at the
+          next tip the engine records the sweep as saved again and sends it
+          again; it confirms again and is returned again, 60,000 - 14.
 
 usage: sweep_regtest.py SWEEP_REGTEST WORKDIR [SCENARIO...]
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
@@ -183,7 +201,7 @@ def tick(node, tool, f, state, est=RATE, enabled=1, kill="-", send=True):
     if r.returncode not in (0, 3) or (r.returncode == 3 and kill == "-"):
         sys.exit(f"{' '.join(args[:2])} at {tip} failed ({r.returncode}): {r.stderr.strip()}")
     out = {"tip": tip, "built": [], "saved": [], "send": [], "returned": [], "dead": [], "view": {}, "alert": [],
-           "dest": [], "refused": [], "killed": r.returncode == 3}
+           "dest": [], "refused": [], "signer_refused": [], "unreturned": [], "killed": r.returncode == 3}
     for line in r.stdout.splitlines():
         w = line.split()
         if not w:
@@ -212,6 +230,12 @@ def tick(node, tool, f, state, est=RATE, enabled=1, kill="-", send=True):
             out["returned"].append(d)
         elif w[0] == "dead":
             out["dead"].append(int(w[1]))
+        elif w[0] == "unreturned":
+            out["unreturned"].append(int(w[1]))
+        elif w[0] == "refused":
+            # the signer refused: "refused build|bump|send K why R index I"
+            d = kv(w[3:])
+            out["signer_refused"].append((w[1], int(w[2]), int(d["why"]), int(d["index"])))
         elif w[0] == "view":
             d = kv(w[2:])
             out["view"][int(w[1])] = d
@@ -220,6 +244,8 @@ def tick(node, tool, f, state, est=RATE, enabled=1, kill="-", send=True):
             try:
                 assert node.rpc("sendrawtransaction", s["tx"]) == s["txid"], s
             except RuntimeError as e:
+                if f.get("tolerate_in_mempool") and "already in mempool" in str(e).replace("-", " "):
+                    continue    # put back by a reorganisation: it is where the engine wants it
                 if not f.get("tolerate_refusal"):
                     raise
                 # refused (an input spent or in conflict): the next tick tells the engine (xK=1)
@@ -564,8 +590,112 @@ def scenario_refee(node, tool, work, tag):
           f"it in the node's mempool and confirmed at {h}: member 1's wallet holds exactly {BAL} - 690 = {amount}")
 
 
+def scenario_refused(node, tool, work, tag):
+    f = build(node, tool, tag, False)
+    state = os.path.join(work, tag + ".sweep")
+    c = leave(node, f)
+    tl = item_of(f, 1)
+    scripts = [w.split()[3] for w in run([tool, "restore", "30"]).splitlines()]
+
+    def unspent():
+        out = node.rpc("gettxout", f["own"]["txid"], int(f["own"]["to_local_vout"]))
+        return out is not None and sats(out["value"]) == BAL and node.rpc("getrawmempool") == []
+
+    def refused_view(o, why):
+        v = o["view"][tl["i"]]
+        return v["state"] == "refused" and v["alert"] == "1" and int(v["why"]) == why
+
+    with open(state + ".mark", "w") as m:
+        m.write("25\n")                                        # the wallet gave out indexes 0 to 24 before the exit
+    mine(node, f, W - 1)                                       # C + 143: due
+    # 1. a wallet restored from its words during the wait: its signer is frozen and signs no sweep
+    open(state + ".frozen", "w").close()
+    o = tick(node, tool, f, state)
+    assert o["dest"] == [("dest_taken", 25), ("dest_saved", 25)], o["dest"]
+    assert o["signer_refused"] == [("build", 0, 2, 25)] and o["built"] == [] and o["send"] == [], o
+    assert refused_view(o, 2) and unspent(), o["view"]
+    os.remove(state + ".frozen")
+    # 2. the channel signer pinned nothing: its own mark is 0, so index 25 is outside its window, at every try
+    for _ in range(3):
+        o = tick(node, tool, f, state)
+        assert o["signer_refused"] == [("build", 0, 1, 25)] and o["built"] == [] and o["send"] == [], o
+        assert refused_view(o, 1) and unspent(), o["view"]
+        mine(node, f)
+    print(f"[{tag}] a wallet at receive mark 25: the restored signer refuses (reason 2), then the channel signer whose "
+          f"own mark is 0 refuses the address at three tips in a row (reason 1); nothing built, nothing sent, the "
+          f"screen shows the alert 'refused', and to_local's {BAL} sat stay unspent")
+    # 3. a signer whose own mark covers the address (a payout pin at 10: indexes up to 30): signed and saved
+    with open(state + ".signer_mark", "w") as m:
+        m.write("10\n")
+    o = tick(node, tool, f, state, kill="after_save")
+    assert o["killed"] and len(o["built"]) == 1 and o["saved"] == [0] and o["signer_refused"] == [], o
+    txid = o["built"][0]["txid"]
+    # 4. that signer restarts and has lost its pin: the saved sweep cannot be signed again for the broadcast
+    os.remove(state + ".signer_mark")
+    o = tick(node, tool, f, state)
+    assert o["signer_refused"] == [("send", 0, 1, 25)] and o["send"] == [] and o["built"] == [], o
+    assert refused_view(o, 1) and unspent(), o["view"]
+    # 5. with the pin back it is sent, confirms and is returned, to the wallet's index 25, to the sat
+    with open(state + ".signer_mark", "w") as m:
+        m.write("10\n")
+    o = tick(node, tool, f, state)
+    assert [x["txid"] for x in o["send"]] == [txid] and o["signer_refused"] == [], o
+    assert o["view"][tl["i"]]["state"] == "sent", o["view"]
+    mine(node, f, 3)
+    o = tick(node, tool, f, state)
+    assert len(o["returned"]) == 1 and o["view"][tl["i"]]["state"] == "returned", o
+    amount, fee = check_sweep(node, f, txid, [tl], tag, dest=scripts[25])
+    assert amount == BAL - 14 and fee == 14, (amount, fee)
+    r = node.rpc("scantxoutset", "start", [f"raw({scripts[25]})"])
+    assert sats(r["total_amount"]) == BAL - 14
+    print(f"[{tag}] with a signer whose own mark covers index 25 the sweep is signed; after that signer lost its pin "
+          f"the saved sweep is refused for the broadcast and shown refused; with the pin back it is sent: returned "
+          f"{amount} sat (commitment at {c})")
+
+
+def scenario_unreturned(node, tool, work, tag):
+    f = build(node, tool, tag, False)
+    state = os.path.join(work, tag + ".sweep")
+    c = leave(node, f)
+    tl = item_of(f, 1)
+    mine(node, f, W - 1)
+    o = tick(node, tool, f, state)
+    assert len(o["built"]) == 1 and len(o["send"]) == 1, o
+    txid = o["built"][0]["txid"]
+    mine(node, f, 3)                                           # confirmed at C + 144, buried at C + 146
+    o = tick(node, tool, f, state)
+    assert len(o["returned"]) == 1 and int(o["returned"][0]["height"]) == c + W, o
+    o = tick(node, tool, f, state)                             # still confirmed: nothing
+    assert o["unreturned"] == [] and o["send"] == [] and o["view"][tl["i"]]["state"] == "returned", o
+    # the block that confirmed the sweep is reorganised away, with the two above it
+    node.rpc("invalidateblock", node.rpc("getblockhash", c + W))
+    assert conf_height(node, txid) is None and node.rpc("getblockcount") == c + W - 1
+    f["tolerate_in_mempool"] = True
+    o = tick(node, tool, f, state)
+    assert o["unreturned"] == [0] and [x["txid"] for x in o["send"]] == [txid] and o["built"] == [], o
+    assert o["view"][tl["i"]]["state"] == "sent", o["view"]
+    assert txid in node.rpc("getrawmempool")
+    for _ in range(4):                                         # four blocks without it: sent again at each
+        node.rpc("generateblock", f["addr"], [])
+        o = tick(node, tool, f, state)
+        assert o["unreturned"] == [] and [x["txid"] for x in o["send"]] == [txid], o
+    node.rpc("generateblock", f["addr"], [txid])
+    h = conf_height(node, txid)
+    assert h == c + W + 4, (h, c)
+    mine(node, f, 2)
+    o = tick(node, tool, f, state)
+    assert len(o["returned"]) == 1 and int(o["returned"][0]["height"]) == h, o
+    v = o["view"][tl["i"]]
+    assert v["state"] == "returned" and int(v["height"]) == h and v["txid"] == txid, v
+    amount, fee = check_sweep(node, f, txid, [tl], tag)
+    assert amount == BAL - 14 and wallet_holds(node, f) == BAL - 14
+    print(f"[{tag}] returned at {c + W}; that block reorganised away: recorded saved again and sent again at "
+          f"{c + W - 1} and the four tips after it; confirmed again at {h}, returned again: {amount} sat")
+
+
 SCENARIOS = {"plain": scenario_plain, "reorg": scenario_reorg, "htlcs": scenario_htlcs, "batch": scenario_batch,
-             "release": scenario_release, "spent": scenario_spent, "refee": scenario_refee}
+             "release": scenario_release, "spent": scenario_spent, "refee": scenario_refee, "refused": scenario_refused,
+             "unreturned": scenario_unreturned}
 
 
 def main():
