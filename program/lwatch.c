@@ -16,6 +16,8 @@
 #include "gazpacho/exit_bundle.h"
 #include "gazpacho/node.h"
 #include "gazpacho/runner.h"
+#include "api.h"
+#include "bunset.h"
 #include "gzp.h"
 #include "pchain.h"
 
@@ -77,7 +79,9 @@ static void hex_rev(const uint8_t txid[32], char out[65])
 
 /* One member exit engine per bundle entry (large: allocated at the start). */
 static gz_xe_t *XS[GZ_XB_MAX_FACTORIES];
+static gz_xe_solo_t *XWALK[GZ_XB_MAX_FACTORIES];   /* a solo tree's walk (test builds: gzp_bun_load), beside its engine */
 static uint32_t N_XS;
+static const gz_xe_t *XNOW;   /* the engine whose actions the runner is running */
 static gz_runner_t XRUN;
 static gz_runner_slot_t XSLOTS[2048];
 static uint8_t XRBYTES[1u << 20];
@@ -111,6 +115,15 @@ static void x_log_tx(const char *what, const uint8_t *tx, size_t len)
 #endif
 }
 
+/* A solo tree's factory: a payout it holds with that payout's own bare child, at or above E, and nothing else, whatever
+ * the engine asks (exit.md 6.6). Never expected to refuse; said when it does. */
+static int x_may_send(gz_bytes_t txs, size_t parent_len)
+{
+    if (XNOW && gz_xb_may_send(XNOW, txs.data, txs.len, parent_len)) return 1;
+    gzp_log("lwatch-exit-send-refused len=%zu parent=%zu", txs.len, parent_len);
+    return 0;
+}
+
 /* The runner's hand: what the watcher may do. Saves are its own (the log);
  * it cannot write the journal. */
 static void x_exec(void *ctx, const gz_action_t *a)
@@ -138,11 +151,13 @@ static void x_exec(void *ctx, const gz_action_t *a)
         else gzp_log("lwatch-exit-save-unconfirmed batch=%llu", (unsigned long long)a->u.save.batch.sequence);   /* never: sized */
         break;
     case GZ_ACTION_BROADCAST:
+        if (!x_may_send(a->u.broadcast.tx, 0)) break;
         x_log_tx("broadcast", a->u.broadcast.tx.data, a->u.broadcast.tx.len);
         if (gzp_chain_broadcast(w->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL) != 0)
             gzp_log("lwatch-exit-broadcast-refused");
         break;
     case GZ_ACTION_BROADCAST_PACKAGE:
+        if (!x_may_send(a->u.broadcast_package.txs, a->u.broadcast_package.parent_len)) break;
         x_log_tx("package-parent", a->u.broadcast_package.txs.data, a->u.broadcast_package.parent_len);
         x_log_tx("package-child", a->u.broadcast_package.txs.data + a->u.broadcast_package.parent_len,
                  a->u.broadcast_package.txs.len - a->u.broadcast_package.parent_len);
@@ -185,11 +200,13 @@ static void x_exec(void *ctx, const gz_action_t *a)
 
 /* Hand one call's actions to the runner; its saves are taken at once (the
  * log is written synchronously), so what waits on them goes out after. */
-static void x_submit(void)
+static void x_submit(const gz_xe_t *x)
 {
+    XNOW = x;
     if (gz_runner_submit(&XRUN, &XL) != GZ_OK) gzp_log("lwatch-exit-runner-refused");
     for (size_t i = 0; i < N_XPEND; i++) (void)gz_runner_confirm(&XRUN, XPEND[i]);
     N_XPEND = 0;
+    XNOW = NULL;
 }
 
 static void x_ended_note(uint32_t k)
@@ -225,6 +242,7 @@ static void x_start(gzp_lwatch_t *w)
             w->n_payment_deadlines = 0;
             for (size_t k = 0; k < ndl; k++)
                 if (dl[k].kind == GZ_XB_DL_PAYMENT) w->n_payment_deadlines++;
+                else w->n_step_deadlines++;
             w->unlock_by = gz_xb_unlock_by(dl, ndl);
             if (ndl) gzp_log("lwatch-deadlines n=%zu unlock_by=%u", ndl, (unsigned)w->unlock_by);
         } else {
@@ -250,7 +268,7 @@ static void x_start(gzp_lwatch_t *w)
             XS[N_XS] = malloc(sizeof(gz_xe_t));
             if (!XS[N_XS]) abort();
         }
-        r = gz_xb_load(XS[N_XS], &locked, e);
+        r = gzp_bun_load(XS[N_XS], &XWALK[N_XS], &locked, e);
         if (r != GZ_XB_OK) {
             /* a refused entry is said; the others still run */
             gzp_log("lwatch-bundle-entry refused=%u index=%zu", (unsigned)r, i);
@@ -258,14 +276,17 @@ static void x_start(gzp_lwatch_t *w)
             w->bundle_bad = 1;
             continue;
         }
-        if (XS[N_XS]->plan.n_steps > LW_EXIT_STEPS) {   /* deeper than the node plans: past the watch budget (L-2) */
+        /* deeper than the node plans: past the watch budget (L-2). A solo tree's walk over n steps has at most 3n + 2:
+         * each path output and the channel's, the payouts' txids, and the steps' */
+        if (XS[N_XS]->plan.n_steps + (XS[N_XS]->plan.solo ? 1u : 0u) > LW_EXIT_STEPS) {
             gzp_log("lwatch-bundle-entry refused=depth index=%zu steps=%u", i, (unsigned)XS[N_XS]->plan.n_steps);
             w->bundle_reason = "bundle_refused";
             w->bundle_bad = 1;
             continue;
         }
-        gzp_log("lwatch-bundle-entry index=%zu member=%u end_height=%u payouts=%u", i, (unsigned)XS[N_XS]->plan.member,
-                (unsigned)XS[N_XS]->plan.end_height, (unsigned)XS[N_XS]->held.n);
+        gzp_log("lwatch-bundle-entry index=%zu member=%u end_height=%u payouts=%u%s", i, (unsigned)XS[N_XS]->plan.member,
+                (unsigned)XS[N_XS]->plan.end_height, (unsigned)XS[N_XS]->held.n,
+                XS[N_XS]->plan.solo ? " solo=1" : "");
         gz_action_list_reset(&XL);
         if (gz_xe_resume(XS[N_XS], &XL, &more) != GZ_OK) {
             gzp_log("lwatch-bundle-entry refused=resume index=%zu", i);
@@ -273,7 +294,7 @@ static void x_start(gzp_lwatch_t *w)
             w->bundle_bad = 1;
             continue;
         }
-        x_submit();
+        x_submit(XS[N_XS]);
         N_XS++;
     }
     w->n_exits = N_XS;
@@ -293,7 +314,7 @@ static void x_event(const gz_event_t *ev)
             gzp_log("lwatch-exit-engine-failed factory=%u", (unsigned)k);
             continue;
         }
-        x_submit();
+        x_submit(XS[k]);
         if (!ended_before) x_ended_note(k);
     }
 }
@@ -491,7 +512,9 @@ void gzp_lwatch_stop(gzp_lwatch_t *w)
     memset(&J, 0, sizeof J);   /* the journal's entries were FILES': none is kept for a later start */
     for (uint32_t k = 0; k < GZ_XB_MAX_FACTORIES; k++) {
         free(XS[k]);
+        free(XWALK[k]);
         XS[k] = NULL;
+        XWALK[k] = NULL;
     }
     N_XS = 0;
     w->n_exits = 0;
@@ -943,4 +966,15 @@ uint32_t gzp_lwatch_claims_n(void)
 const gz_chpf_claim_t *gzp_lwatch_claim(uint32_t i)
 {
     return i < N_CLAIMS ? &CLAIMS[i] : NULL;
+}
+
+void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api)
+{
+    api->lw_runs = w->status_runs;
+    api->lw_reason = w->status_reason;
+    api->lw_watching = w->n_ch > 0;
+    api->lw_take_out = w->status_take_out;
+    api->lw_unlock_by = w->unlock_by;
+    api->lw_payment_secret = w->n_payment_deadlines > 0;
+    api->lw_left_out = w->n_step_deadlines > 0;
 }
