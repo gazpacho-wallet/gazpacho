@@ -108,7 +108,7 @@ MODES = {"node_leave": [[], ["hostile"]],
          # test_payment_hostpay part by part, the quick ones first (its random histories and the member's kill
          # matrix kill no listed mutant the other parts do not)
          "core/payment/payment_hostpay": [["zero"], ["cap"], ["twice"], ["expired"], ["other"], ["two"], ["beside"],
-                                          ["locks"], ["hostile"], ["kill-host"]]}
+                                          ["locks"], ["hostile"], ["readd"], ["full"], ["kill-host"]]}
 
 
 def test_runs(build):
