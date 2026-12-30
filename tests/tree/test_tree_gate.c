@@ -684,6 +684,7 @@ int main(void)
     RUN_COUNTED(solo_gate_foreign_signatures);
     RUN_COUNTED(solo_gate_held_set);
     RUN_COUNTED(solo_gate_restart);
+    RUN_COUNTED(solo_gate_path_alone);
     RUN_COUNTED(solo_gate_decision);
     return check_done();
 }

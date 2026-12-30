@@ -671,6 +671,133 @@ static void solo_gate_restart(void)
     }
 }
 
+/* The path check by itself (gz_tree_solo_path_signed), on a rebuilt tree and payouts that have been changed
+ * after the held set's check: the function is public, and it does not trust the tree it is handed. `sp` holds
+ * the rebuild of the last gate call for w. */
+static int sgt_path_alone(const sgt_world_t *w, uint32_t own, sgt_space_t *sp, gz_zb_reason_t *why)
+{
+    gz_tree_held_d2_t h;
+    gz_tree_solo_signed_t g;
+    memset(&h, 0, sizeof h);
+    h.own = own;
+    h.held_tx = sp->held_tx;
+    h.held_len = sp->held_len;
+    h.n_held = w->n_items;
+    h.t = &sp->t2;
+    h.ps = &sp->ps2;
+    memset(&g, 0, sizeof g);
+    g.held = &h;
+    g.final_sig = (const uint8_t(*)[64])w->sig;
+    g.have_final = w->have;
+    g.verify = sgt_verify;
+    g.work = sp->work;
+    g.work_cap = sizeof sp->work;
+    memset(why, 0xee, sizeof *why);
+    return gz_tree_solo_path_signed(&g, why);
+}
+
+static int sgt_why_is(const gz_zb_reason_t *r, gz_zb_why_t why, uint8_t what, int32_t item)
+{
+    int ok = r->why == why && r->what == what && r->item == item;
+    if (!ok)
+        printf("  solo path: why %d what %d item %d, wanted why %d what %d item %d\n", (int)r->why, (int)r->what,
+               (int)r->item, (int)why, (int)what, (int)item);
+    return ok;
+}
+
+static void solo_gate_path_alone(void)
+{
+    sgt_world_t *w = &SGT_A;
+    sgt_space_t *sp = &SGT_S1;
+    gz_tree_t *t = &sp->t2;
+    gz_payouts_t *ps = &sp->ps2;
+    gz_zb_reason_t why;
+    uint32_t own = 0, seen = 0;
+    int second = -1;
+    CHECK(sgt_make(w, 8, NULL, 0, 100, 0, 0, "gazpacho test solo gate A"));
+    sgt_hold(w, own);
+    CHECK(sgt_credit(sgt_ask(w, own)));                                     /* leaves the rebuild in sp */
+    CHECK(sgt_path_alone(w, own, sp, &why) == 1 && sgt_why_is(&why, GZ_ZBW_OK, GZ_ZB_ITEM_NONE, -1));
+    /* a node of the path that does not spend the one before it: no chain. Kills solo-path-chain (without the
+     * check the answer comes later, from the payout that finds no node, and names that instead). */
+    for (uint32_t i = 1; i < t->n_nodes && second < 0; i++)
+        if (own >= t->node[i].first && own - t->node[i].first < t->node[i].count) second = (int)i;
+    CHECK(second > 0);
+    if (second > 0) {
+        int16_t keep = t->node[second].parent;
+        t->node[second].parent = -1;
+        CHECK(sgt_path_alone(w, own, sp, &why) == 0 && sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_NONE, -1));
+        t->node[second].parent = keep;
+    }
+    CHECK(sgt_path_alone(w, own, sp, &why) == 1);
+    /* a payout of the path that no longer names the member: one of its kind is missing, whatever else is
+     * signed. Kills solo-path-counts (each of its three counts: without them these are credits). */
+    for (uint32_t i = 0; i < ps->n; i++) {
+        gz_payout_t *q = &ps->p[i], keep = *q;
+        uint8_t what = q->kind == GZ_PAYOUT_DISTRIBUTION ? GZ_ZB_ITEM_DISTRIBUTION
+                     : q->kind == GZ_PAYOUT_TREE ? GZ_ZB_ITEM_TREE_PAYOUT : GZ_ZB_ITEM_CHANNEL_PAYOUT;
+        if (own < q->first || own - q->first >= q->count) continue;
+        q->first = (uint16_t)(own + 1);
+        q->count = 0;
+        CHECK(sgt_path_alone(w, own, sp, &why) == 0 && sgt_why_is(&why, GZ_ZBW_PATH, what, -1));
+        *q = keep;
+        seen |= 1u << what;
+        if (q->kind != GZ_PAYOUT_CHANNEL) continue;
+        /* the channel payout that names the member spends another output than its channel: another output
+         * number, another transaction, another amount. Kills solo-path-channel-outpoint (the output number
+         * and the transaction id are in no signature check of this payout: without the comparison, credits). */
+        q->spent_vout ^= 1u;
+        CHECK(sgt_path_alone(w, own, sp, &why) == 0 &&
+              sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, (int32_t)(t->n_nodes + i)));
+        *q = keep;
+        q->spent_txid[31] ^= 1u;
+        CHECK(sgt_path_alone(w, own, sp, &why) == 0 &&
+              sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, (int32_t)(t->n_nodes + i)));
+        *q = keep;
+        q->spent_amount += 1;
+        CHECK(sgt_path_alone(w, own, sp, &why) == 0 &&
+              sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, (int32_t)(t->n_nodes + i)));
+        *q = keep;
+        q->count = 2;                                                       /* a channel payout is one member's */
+        CHECK(sgt_path_alone(w, own, sp, &why) == 0 &&
+              sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, (int32_t)(t->n_nodes + i)));
+        *q = keep;
+    }
+    CHECK(seen == (1u << GZ_ZB_ITEM_DISTRIBUTION | 1u << GZ_ZB_ITEM_TREE_PAYOUT | 1u << GZ_ZB_ITEM_CHANNEL_PAYOUT));
+    CHECK(sgt_path_alone(w, own, sp, &why) == 1);
+    /* a node below the one that pays the member's channel also claims the member: the chain goes on past the
+     * channel, so it does not end at it. Three members: one channel on the root, a node with the other two.
+     * Kills solo-path-last (without it the answer comes from the count of tree payouts, and names those). */
+    {
+        sgt_path_t m;
+        int below = -1;
+        CHECK(sgt_make(w, 3, NULL, 0, 100, 0, 0, "gazpacho test solo gate A"));
+        for (own = 0; own < w->n; own++) {
+            sgt_model(w, own, &m);
+            if (m.d == 1) break;
+        }
+        CHECK(own < w->n);
+        if (own < w->n) {
+            sgt_hold(w, own);
+            CHECK(sgt_credit(sgt_ask(w, own)));
+            for (uint32_t i = 1; i < t->n_nodes; i++)
+                if (t->node[i].parent == 0) below = (int)i;
+            CHECK(below > 0);
+        }
+        if (below > 0) {
+            uint16_t kf = t->node[below].first, kc = t->node[below].count;
+            for (uint16_t i = 0; i < w->n_items; i++) w->have[i] = 1;      /* every final held, the node's too */
+            CHECK(sgt_path_alone(w, own, sp, &why) == 1);
+            t->node[below].first = 0;
+            t->node[below].count = (uint16_t)w->n;
+            CHECK(sgt_path_alone(w, own, sp, &why) == 0 && sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_TX, below));
+            t->node[below].first = kf;
+            t->node[below].count = kc;
+            CHECK(sgt_path_alone(w, own, sp, &why) == 1);
+        }
+    }
+}
+
 /* The decision: only a SOLO profile whose path is signed and live is new; every other answer is the old one. */
 static void solo_gate_decision(void)
 {
