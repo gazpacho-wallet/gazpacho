@@ -629,7 +629,7 @@ Built on tentative owner decisions (2026-12-07); not itself reviewed; SAFE lane.
 | Type | Record | Kept by | Contents | Saved before | Anchored |
 |---|---|---|---|---|---|
 | `0x00060002` | `invoice` | Payee | **P1**: preimage, `payment_secret`, amount, `c`, expiry, the channel, the invoice string | The invoice is returned (`POST /invoices`) | Yes |
-| `0x00060004` | `payment_out` | Payer | **P2**: `request_id`, the invoice, `payment_hash`, `amt_in`, `h_in`, the channel and HTLC id | `update_add_htlc` | Yes |
+| `0x00060004` | `payment_out` | Payer; the host for its own payment of a member's invoice (`payment.md` 15a, HP-1) | **P2**: `request_id`, the invoice, `payment_hash`, `amt_in`, `h_in`, the channel and HTLC id | `update_add_htlc` | Yes |
 | `0x00060006` | `payment_in` | Payee | A committed incoming payment: the channel HTLC id, `payment_hash`, amount and expiry only. PM-14's checks 2 to 6 run only once the payment is irrevocably committed, after S3. Their result goes in `release` (S4) when they pass, or in `payment_result` when the payment is failed back (fix round 1) | In the S2 batch that commits it | (S2's) |
 | `0x00060008` | `forward` | Host | **P3**: `ch_in` and its HTLC id → `ch_out` and its HTLC id; `payment_hash`, `amt_in`, `amt_out`, `h_in`, `h_out` | The outgoing `update_add_htlc` | Yes |
 | `0x0006000a` | `forward_preimage` | Host | **P4**: the `forward` it belongs to, the preimage | The host's record of any commitment containing the fulfil's removal (its S2 mirror on `ch_out`), in an earlier batch or the same one. So also before its next `revoke_and_ack` or `commitment_signed` on `ch_out`, and any message on `ch_in` (decision S2-D4; `payment.md` PM-11 step 3, fix round 1) | Yes |
