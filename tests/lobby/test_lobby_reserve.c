@@ -590,6 +590,7 @@ static void test_host(void)
         CHECK(join(&h, who, 1, 1, good[k]) == GZ_OK);
         CHECK(seat(&h, who) && seat(&h, who)->state == GZ_SEAT_JOINED && seat(&h, who)->has_host_reserve &&
               seat(&h, who)->host_reserve == good[k]);                      /* Kills hostres-host-range-0 */
+        if (!seat(&h, who)) return;   /* the check above has failed: nothing below holds without the seat (rev450b) */
         s = saved(GZ_REC_SEAT, NULL);
         CHECK(s && lt_rec_field(s->bytes.data, s->bytes.len, 26, &v, &n) && n == 8 && gz_lw_get(v, 8) == good[k]);
         keep(&j);
@@ -601,7 +602,7 @@ static void test_host(void)
         CHECK(join(&plain, who, 1, 0, 0) == GZ_OK);
         s = saved(GZ_REC_SEAT, NULL);
         CHECK(s && !lt_rec_field(s->bytes.data, s->bytes.len, 26, &v, &n));   /* Kills hostres-field-always */
-        CHECK(!seat(&plain, who)->has_host_reserve);
+        CHECK(seat(&plain, who) && !seat(&plain, who)->has_host_reserve);
         z = snap(so, sizeof so, 0);
         CHECK(a > 0 && a == z && memcmp(so, sn, a) == 0);
     }

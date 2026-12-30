@@ -414,7 +414,14 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         gz_jw_str(w, text);
         sats_text(with, a);
         sats_text(x[0].room_sat, c);
-        if (reserve >= 0) {
+        if (reserve == 0)
+            /* D-hostres-3: required, and nothing at the rate it was fixed at. Said plainly: the host keeps nothing
+             * extra and the room is whole (rev450b) */
+            snprintf(text, sizeof text, "You require a host reserve, fixed when you join. At the rate you planned for, "
+                     "collecting your money costs nothing extra, so the reserve is 0 sats: the host keeps nothing "
+                     "extra, and you can receive up to %s sats, as without it. The host is told that you require "
+                     "it. Fees come from your own funds, and they change with the fee market.", c);
+        else if (reserve > 0) {
             sats_text((uint64_t)reserve, b);
             snprintf(text, sizeof text, "You require a host reserve of %s sats, fixed when you join: you can receive up to "
                      "%s sats instead of %s, so the host always has that much to lose. The host is told that you require "

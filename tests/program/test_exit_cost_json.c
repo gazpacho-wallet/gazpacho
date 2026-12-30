@@ -237,7 +237,10 @@ int main(void)
             {2337, 10000, 97663, "You require a host reserve of 2,337 sats, fixed when you join: you can receive up to 97,663 "
                                  "sats instead of 100,000"},
             {2337, 50000, 97663, "You require a host reserve of 2,337 sats"},      /* joined at 10 sat/vB, 50 now */
-            {0, 1000, 100000, "You require a host reserve of 0 sats"},
+            /* D-hostres-3, a reserve of 0: said plainly, the host keeps nothing extra and the room is whole (rev450b) */
+            {0, 1000, 100000, "You require a host reserve, fixed when you join. At the rate you planned for, collecting your "
+                              "money costs nothing extra, so the reserve is 0 sats: the host keeps nothing extra, and you can "
+                              "receive up to 100,000 sats, as without it. The host is told that you require it."},
             {50000, 10000, 50000, "You require a host reserve of 50,000 sats"},
         };
         for (i = 0; i < sizeof at / sizeof at[0]; i++) {
@@ -249,6 +252,9 @@ int main(void)
             CHECK(s && s->type == GZ_JSON_BOOL && s->i == 1);
             CHECK(strstr(w.buf, at[i].says) != NULL && strstr(w.buf, "The host is told that you require it") != NULL);
             CHECK(strstr(w.buf, "The host keeps no reserve") == NULL);
+            /* at 0 nothing is "kept" or "lost", and no smaller room is claimed */
+            if (!at[i].reserve) CHECK(strstr(w.buf, "sats instead of") == NULL && strstr(w.buf, "that much to lose") == NULL);
+            else CHECK(strstr(w.buf, "so the host always has that much to lose") != NULL);
         }
         RESERVE = GZP_RESERVE_NONE;
         e = write_cost(&doc, &w, &t, 10000, 0, 1);

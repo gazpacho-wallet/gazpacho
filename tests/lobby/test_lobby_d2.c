@@ -736,6 +736,83 @@ static void test_interim_restore(void)
     CHECK(restore_then_payout(0) == GZ_ERR_CORRUPT);
 }
 
+/* A payout_index record ahead of an INTERIM lobby's terms in the journal (rev450b; older than the host reserve).
+ * No writer makes that journal, but the restore takes it: the record is refused only when the terms were read
+ * before it (test_interim_restore). The seat is then ready in an INTERIM lobby with an index on record, and the
+ * host claims a duplicate script (reason 130). An INTERIM seat has no payout script to retire: nothing is retired,
+ * sent or saved, and the seat stays ready. ([OPTIONS] D-fix450-1: the restore is left as it is; this is the check
+ * that holds the line.) */
+static void test_interim_130(void)
+{
+    static world_t w;
+    static gz_action_t slots[64];
+    static uint8_t buf[1 << 16];
+    gz_action_list_t al;
+    uint8_t ps[34], b[GZ_LOBBY_REC_MAX_PAYOUT_INDEX], scope[32], env[200], st8, v4[4];
+    gz_record_t r;
+    size_t at = 0, n;
+    gz_lobby_input_t in;
+    gz_lobby_enc_t e;
+    gz_lobby_member_t *m = calloc(1, sizeof *m);
+    gz_ports_t p;
+    gz_lobby_crypto_t cr;
+    gz_link_t l;
+    int sends = 0, saves = 0;
+    world(&w, 3, 0, 1);
+    w_start(&w);
+    run_to_start(&w, 16000);
+    p = w_ports(&w.node[1]);
+    cr = lt_crypto(&w.node[1].keys);
+    l = lt_link(w.node[1].keys.key[2].pub, w.node[0].keys.key[1].pub);
+    gz_terms_outer_digest(w.outer, w.outer_len, scope);
+    CHECK(m && rec_of(&w.node[1], GZ_REC_READY_SENT, 0, &at) != NULL);
+    if (!m || !rec_of(&w.node[1], GZ_REC_READY_SENT, 0, &at)) {
+        free(m);
+        w_free(&w);
+        return;
+    }
+    CHECK(lt_member_init(m, &p, &cr, NULL, NULL, &w.node[1].cond, scope, w.node[0].keys.key[1].pub,
+                         w.node[1].keys.key[2].pub, w.node[1].keys.key[3].pub, 1) == GZ_OK);
+    m->accept_tree_design = 1;
+    /* the index first, then member 1's own records up to its first ready */
+    w_payout_script(1, 4, ps);
+    r.type = GZ_REC_PAYOUT_INDEX;
+    r.bytes.data = b;
+    r.bytes.len = pi_rec(b, sizeof b, scope, 4, ps, 0, 0);
+    CHECK(gz_lobby_member_restore(m, &r) == GZ_OK);
+    for (size_t j = 0; j <= at; j++) {
+        r.type = w.node[1].recs[j].type;
+        r.bytes.data = w.node[1].recs[j].b;
+        r.bytes.len = w.node[1].recs[j].n;
+        CHECK(gz_lobby_member_restore(m, &r) == GZ_OK);
+    }
+    CHECK(m->have_terms && m->terms.tree_design != 2 && m->joined && m->ready && m->ready_len && m->payout_records == 1);
+    gz_action_list_init(&al, slots, 64, buf, sizeof buf);
+    lt_in(&in, GZ_LIN_CONNECTED, &l);
+    CHECK(gz_lobby_member_handle(m, &in, &al) == GZ_OK);
+    /* the host: the seat is ready, and its script is another seat's */
+    st8 = GZ_LOBBY_OPEN;
+    gz_lobby_enc_start(&e, env, sizeof env, GZ_KIND_LOBBY_STATUS, scope);
+    gz_lobby_enc_record(&e, 2, &st8, 1);
+    st8 = GZ_SEAT_READY;
+    gz_lobby_enc_record(&e, 4, &st8, 1);
+    gz_lw_put(v4, m->values.version, 4);
+    gz_lobby_enc_record(&e, 6, v4, 4);
+    gz_lobby_enc_u16(&e, 8, 3);
+    gz_lobby_enc_u16(&e, 10, 3);
+    gz_lobby_enc_u16(&e, 13, 130);
+    n = gz_lobby_enc_done(&e);
+    gz_action_list_init(&al, slots, 64, buf, sizeof buf);
+    CHECK(lt_in_env(&in, &l, env, n) && gz_lobby_member_handle(m, &in, &al) == GZ_OK);
+    for (size_t i = 0; i < al.count; i++) {
+        if (slots[i].kind == GZ_ACTION_SEND) sends++;
+        if (slots[i].kind == GZ_ACTION_SAVE) saves++;
+    }
+    CHECK(sends == 0 && saves == 0 && !m->payout_retire && m->ready && m->payout_records == 1);   /* Kills "130: taken for an INTERIM lobby" */
+    free(m);
+    w_free(&w);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -752,5 +829,6 @@ int main(void)
     RUN_COUNTED(test_payout_guard);
     RUN_COUNTED(test_payout_range);
     RUN_COUNTED(test_interim_restore);
+    RUN_COUNTED(test_interim_130);
     return check_done();
 }
