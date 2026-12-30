@@ -600,6 +600,18 @@ static void solo_gate_held_set(void)
     bi.capacity++;
     a = sgt_ask_as(w, own, w->n_items, w->scripts[own], &bi, 1, &SGT_S1);
     CHECK(a.answer == GZ_ZB_REFUSED && a.profile == GZ_PROFILE_UNKNOWN && a.why.why != GZ_ZBW_OK);
+    /* a capacity the funding was not computed from, one satoshi less too (rev453a L3), and rate 0, the one
+     * input whose tree the builder gives and the tree check refuses (the payouts step refuses it as well) */
+    bi = w->bi;
+    bi.capacity--;
+    a = sgt_ask_as(w, own, w->n_items, w->scripts[own], &bi, 1, &SGT_S1);
+    CHECK(sgt_refused(a, GZ_ZBW_REBUILD, GZ_ZB_ITEM_NONE, -1));
+    bi = w->bi;
+    bi.tree_feerate = 0;
+    CHECK(gz_tree_requirement_solo(bi.levels, bi.n_levels, w->n, bi.capacity, 0, &bi.funding_amount));
+    CHECK(gz_tree_build(&bi, &CR, &SGT_TREE) == GZ_TREE_B_OK);
+    a = sgt_ask_as(w, own, w->n_items, w->scripts[own], &bi, 1, &SGT_S1);
+    CHECK(sgt_refused(a, GZ_ZBW_REBUILD, GZ_ZB_ITEM_NONE, -1));
     /* a member that is not in the tree */
     a = sgt_ask_as(w, w->n, w->n_items, w->scripts[own], &w->bi, 1, &SGT_S1);
     CHECK(a.answer == GZ_ZB_REFUSED && a.profile == GZ_PROFILE_UNKNOWN && a.why.why == GZ_ZBW_REBUILD);
@@ -674,7 +686,8 @@ static void solo_gate_restart(void)
 /* The path check by itself (gz_tree_solo_path_signed), on a rebuilt tree and payouts that have been changed
  * after the held set's check: the function is public, and it does not trust the tree it is handed. `sp` holds
  * the rebuild of the last gate call for w. */
-static int sgt_path_alone(const sgt_world_t *w, uint32_t own, sgt_space_t *sp, gz_zb_reason_t *why)
+static int sgt_path_with(const sgt_world_t *w, uint32_t own, sgt_space_t *sp, size_t n_held, size_t work_cap,
+                         gz_zb_reason_t *why)
 {
     gz_tree_held_d2_t h;
     gz_tree_solo_signed_t g;
@@ -682,7 +695,7 @@ static int sgt_path_alone(const sgt_world_t *w, uint32_t own, sgt_space_t *sp, g
     h.own = own;
     h.held_tx = sp->held_tx;
     h.held_len = sp->held_len;
-    h.n_held = w->n_items;
+    h.n_held = n_held;
     h.t = &sp->t2;
     h.ps = &sp->ps2;
     memset(&g, 0, sizeof g);
@@ -691,9 +704,14 @@ static int sgt_path_alone(const sgt_world_t *w, uint32_t own, sgt_space_t *sp, g
     g.have_final = w->have;
     g.verify = sgt_verify;
     g.work = sp->work;
-    g.work_cap = sizeof sp->work;
+    g.work_cap = work_cap;
     memset(why, 0xee, sizeof *why);
     return gz_tree_solo_path_signed(&g, why);
+}
+
+static int sgt_path_alone(const sgt_world_t *w, uint32_t own, sgt_space_t *sp, gz_zb_reason_t *why)
+{
+    return sgt_path_with(w, own, sp, w->n_items, sizeof sp->work, why);
 }
 
 static int sgt_why_is(const gz_zb_reason_t *r, gz_zb_why_t why, uint8_t what, int32_t item)
@@ -742,6 +760,30 @@ static void solo_gate_path_alone(void)
         CHECK(sgt_path_alone(w, own, sp, &why) == 0 && sgt_why_is(&why, GZ_ZBW_PATH, what, -1));
         *q = keep;
         seen |= 1u << what;
+        if (q->kind == GZ_PAYOUT_DISTRIBUTION) {
+            /* a distribution said to be on a node's output: it spends the funding output alone. Kills
+             * solo-path-dist-node (its signature is still good: without the test, a credit). */
+            q->node = 0;
+            CHECK(sgt_path_alone(w, own, sp, &why) == 0 &&
+                  sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)(t->n_nodes + i)));
+            *q = keep;
+        }
+        if (q->kind == GZ_PAYOUT_TREE) {
+            /* a tree payout that names the member but is on no output into a node of its chain: another node, another
+             * place among the node's outputs, another transaction, another output number. No signature check of
+             * the payout reads any of the four: without the comparison each is a credit. Kills
+             * solo-path-payout-nowhere (all four), solo-path-payout-node, solo-path-payout-place,
+             * solo-path-payout-txid, solo-path-payout-vout (one each). */
+            for (int f = 0; f < 4; f++) {
+                if (f == 0) q->node = (int16_t)(t->n_nodes + 1);
+                if (f == 1) q->vout ^= 1u;
+                if (f == 2) q->spent_txid[0] ^= 1u;
+                if (f == 3) q->spent_vout ^= 1u;
+                CHECK(sgt_path_alone(w, own, sp, &why) == 0 &&
+                      sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_PAYOUT, (int32_t)(t->n_nodes + i)));
+                *q = keep;
+            }
+        }
         if (q->kind != GZ_PAYOUT_CHANNEL) continue;
         /* the channel payout that names the member spends another output than its channel: another output
          * number, another transaction, another amount. Kills solo-path-channel-outpoint (the output number
@@ -764,6 +806,53 @@ static void solo_gate_path_alone(void)
         *q = keep;
     }
     CHECK(seen == (1u << GZ_ZB_ITEM_DISTRIBUTION | 1u << GZ_ZB_ITEM_TREE_PAYOUT | 1u << GZ_ZB_ITEM_CHANNEL_PAYOUT));
+    CHECK(sgt_path_alone(w, own, sp, &why) == 1);
+    /* the distribution not the first payout: moved to the last place, with its bytes and its signature, so that
+     * every signature is still good. Kills solo-path-dist-place (without the test, a credit). */
+    {
+        static sgt_world_t moved;
+        const uint32_t last = ps->n - 1u;
+        const uint16_t a = t->n_nodes, b = (uint16_t)(t->n_nodes + last);
+        gz_payout_t first_payout = ps->p[0];
+        const uint8_t *tx_a = sp->held_tx[a], *tx_b = sp->held_tx[b];
+        size_t len_a = sp->held_len[a], len_b = sp->held_len[b];
+        moved = *w;
+        memcpy(moved.sig[a], w->sig[b], 64); moved.have[a] = w->have[b];
+        memcpy(moved.sig[b], w->sig[a], 64); moved.have[b] = w->have[a];
+        ps->p[0] = ps->p[last]; ps->p[last] = first_payout;
+        sp->held_tx[a] = tx_b; sp->held_len[a] = len_b;
+        sp->held_tx[b] = tx_a; sp->held_len[b] = len_a;
+        CHECK(sgt_path_alone(&moved, own, sp, &why) == 0 &&
+              sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)b));
+        ps->p[last] = ps->p[0]; ps->p[0] = first_payout;
+        sp->held_tx[a] = tx_a; sp->held_len[a] = len_a;
+        sp->held_tx[b] = tx_b; sp->held_len[b] = len_b;
+        CHECK(sgt_path_alone(w, own, sp, &why) == 1);
+    }
+    /* the held items are not as many as the tree and its payouts: one more, one fewer (the last is another
+     * member's, which no line of the walk reads). Kills solo-path-held-count. */
+    CHECK(!w->have[w->n_items - 1]);
+    CHECK(sgt_path_with(w, own, sp, w->n_items + 1u, sizeof sp->work, &why) == 0 &&
+          sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_NONE, -1));
+    CHECK(sgt_path_with(w, own, sp, w->n_items - 1u, sizeof sp->work, &why) == 0 &&
+          sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_NONE, -1));
+    /* a leaf-pair tree has no such path (solo-path-form: the channel's own lookup refuses it too) */
+    t->leaf_form = GZ_TREE_LEAF_FORM_PAIR;
+    CHECK(sgt_path_alone(w, own, sp, &why) == 0 && sgt_why_is(&why, GZ_ZBW_PATH, GZ_ZB_ITEM_NONE, -1));
+    t->leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    /* a work space one byte too short for the longest item of the path: that item cannot be checked, so it is
+     * refused, and nothing is written past the space's end. Exactly enough: a credit. Kills solo-path-work-cap. */
+    {
+        size_t longest = 0, at = 0;
+        for (uint16_t i = 0; i < w->n_items; i++)
+            if (w->have[i] && w->item_len[i] > longest) { longest = w->item_len[i]; at = i; }
+        CHECK(longest + 68 < sizeof sp->work);
+        sp->work[longest + 67] = 0xc3;
+        CHECK(sgt_path_with(w, own, sp, w->n_items, longest + 67, &why) == 0 && why.why == GZ_ZBW_SIGNATURE &&
+              why.item == (int32_t)at);
+        CHECK(sp->work[longest + 67] == 0xc3);
+        CHECK(sgt_path_with(w, own, sp, w->n_items, longest + 68, &why) == 1);
+    }
     CHECK(sgt_path_alone(w, own, sp, &why) == 1);
     /* a node below the one that pays the member's channel also claims the member: the chain goes on past the
      * channel, so it does not end at it. Three members: one channel on the root, a node with the other two.
