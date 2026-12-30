@@ -325,6 +325,18 @@ static void sc_hostile_saved(int n, uint32_t vout)
             if (rec > N[n].batches[i].recs && rec < N[n].batches[i].recs + N[n].batches[i].n) bt = &N[n].batches[i];
         CHECK(bt && open->bytes.data[len - 38] == 30 && open->bytes.data[len - 37] == 36);
         if (!bt) return;
+        {   /* a kickoff field with no bytes in it: not the absence a solo channel's record has */
+            static uint8_t e[4096];
+            gz_bytes_t f = {NULL, 0};
+            size_t at = 0;
+            CHECK(len + 8 < sizeof e);
+            for (uint64_t t = 1; t <= 34; t++) {
+                if (t == 26) CHECK(gz_rec_find(open->bytes, 26, &f) == 0 && gz_rec_put(e, sizeof e, &at, 26, e, 0) == GZ_OK);
+                else if (gz_rec_find(open->bytes, t, &f) == 1) CHECK(gz_rec_put(e, sizeof e, &at, t, f.data, f.len) == GZ_OK);
+            }
+            CHECK(at == len + 2);
+            CHECK(ct_start_with(n, open, e, at) == GZ_ERR_CORRUPT);          /* kills solo-kickoff-empty */
+        }
         after = (size_t)(bt->recs + bt->n - rec) - 1;
         memmove(rec, rec + 1, after * sizeof *rec);
         bt->n--;
@@ -551,10 +563,12 @@ static void sc_breach(const uint8_t txid[32], const uint8_t id[32], uint32_t vou
     CHECK(!memcmp(claimed.prev_txid, pen.prev_txid, 32));
     mark = h_mark(&N[1]);
     sc_spent(txid, vout ^ 1u, pen.prev_txid);
-    CHECK(k->n_breach == 0 && !k->on_chain && !h_said(&N[1], mark, "what=breach"));        /* the neighbour's output; kills solo-is-any-output */
+    CHECK(k->n_breach == 0 && !k->on_chain && !h_said(&N[1], mark, "what=breach"));        /* the neighbour's output */
+    CHECK(k->lv.sp == GZ_LV_SP_NONE);                                                      /* kills solo-is-any-output */
     if (vout) {
         sc_spent(id, 0, pen.prev_txid);
         CHECK(k->n_breach == 0 && !k->on_chain && !h_said(&N[1], mark, "what=breach"));    /* the id as a txid, output 0 */
+        CHECK(k->lv.sp == GZ_LV_SP_NONE);
     }
     sc_spent(txid, vout, pen.prev_txid);
     CHECK(k->n_breach == 1 && !memcmp(k->breach[0], pen.prev_txid, 32));                   /* kills solo-is-output-zero */
