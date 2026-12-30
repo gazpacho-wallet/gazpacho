@@ -2513,7 +2513,7 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
         memcpy(m->psig, v.data, GZ_CHE_PSIG_LEN);
         return 1;
     case 1032:
-        /* messages.md 14.3: the address comes from the host, and only from it (ready_refused) */
+        /* messages.md 14.3: the address comes from the host, and only from it (ready_take) */
         m->type = GZ_CHE_MSG_READY;
         NEED(4, 33);
         memcpy(m->point, v.data, 33);
@@ -5389,7 +5389,7 @@ static gz_status_t reest_go(gz_node_t *c, int live, gz_action_list_t *out)
         k->live_now = 0;
         if (!(live && k->reest_sent))                                                   /* RULE-NODE:OP_REEST_ONCE */
             if ((st = reestablish(c, k, out)) != GZ_OK || k->reest_wait) continue;
-        if (!k->reest_msg.have || k->e.p.reest != GZ_CHE_REEST_SENT) goto ready;                              /* RULE-NODE:REEST_KEPT_TAKEN */
+        if (!k->reest_msg.have || k->e.p.reest != GZ_CHE_REEST_SENT) goto ready;            /* RULE-NODE:REEST_KEPT_TAKEN */
         k->reest_msg.have = 0;
         memset(m, 0, sizeof *m);
         m->type = GZ_CHE_MSG_REESTABLISH;
