@@ -165,6 +165,7 @@ static uint64_t chp_fee_ceiling(const gz_node_t *c, const uint8_t scope[32])
 #define CHP_CMD_ADD 0x7e94u
 #define CHP_CMD_GATE 0x7e95u
 #define CHP_CMD_LEAVE 0x7e97u     /* S3-4: the towers, the watch disarmed, the stand-in plan's E (cmd_leave) */
+#define CHP_CMD_HOSTPAY 0x7e98u   /* the host pays a member's invoice (payment.md 15a; cmd_hostpay) */
 #define CHP_CMD_RESERVE 0x7e96u   /* B9-4: chp_index_reserve, as the creation round will call it (B9-5) */
 
 static chp_t *P(gz_node_t *c) { return c->chp; }
@@ -3884,6 +3885,7 @@ static const char *why_name(uint8_t why, const chp_chan_t *k)
     case GZ_PAY_WHY_ALREADY_PAID: return "already_paid";
     case GZ_PAY_WHY_LOCKING: return "wallet_locking";
     case GZ_PAY_WHY_TOO_MANY_PENDING: return "too_many_pending";
+    case GZ_PAY_WHY_CHANNEL_REFUSED: return "channel_refused";
     default: return "not_live";
     }
 }
@@ -5579,6 +5581,48 @@ static gz_status_t cmd_add(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return result(out, cmd, 200, NULL);
 }
 
+/* CHP_CMD_HOSTPAY {12 channel id (or its first bytes), 14 the member's
+ * invoice decoded (GZ_PAY_CMD_INVOICE_LEN, as 0x0602's field 12), the
+ * request id}: the host pays the invoice of that channel's member from its
+ * own side of the channel (payment.md 15a, HP-1 to HP-10): the payment
+ * record saved, then update_add_htlc and its commitment.
+ *
+ * HP-2: this command is the only caller of gz_pay_host_send, and it is the
+ * host's own person's: no message of a peer reaches it. It is in test
+ * builds only (GZ_TEST_KINDS, behind --test-commands), and the engine pays
+ * nothing over a channel still locked by S-B (design2 0: every channel of a
+ * release build): not reachable in a release build until payments are. */
+static gz_status_t cmd_hostpay(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    chp_chan_t *k = find_cmd(p, cmd);
+    gz_pay_invoice_t inv;
+    uint8_t why = 0, rid[GZ_PAY_REQ_LEN];
+    const gz_pay_outp_t *o;
+    gz_pay_err_t r;
+    gz_status_t st;
+    if (!request_of(cmd, rid) || !inv_get(cmd, 14, &inv)) return result(out, cmd, 400, "bad_value");
+    if (!k || !k->active) return result(out, cmd, 404, "no_channel");
+    if (k->role != GZ_CH_SIDE_HOST) return result(out, cmd, 409, "not_host");
+    /* the refusals of every payment call (pay_gate), on the host's side */
+    if (!p->pay_on) return refused(out, cmd, "no_channel");
+    if (!paid_slot(p, k) || k->on_chain || k->e.p.failed || k->e.p.stopped) return refused(out, cmd, "not_live");
+    if (gz_lv_frozen(&k->lv)) return refused(out, cmd, "not_live");                /* 7.2 rule 3 */
+    if (gz_fd_payments_stopped(c, k->scope)) return refused(out, cmd, "not_live");   /* spec/exit.md C-9 */
+    if (gz_fd_payments_unsure(c, k->scope)) return refused(out, cmd, "not_live");
+    if (!linked(k)) return refused(out, cmd, "host_offline");                      /* 12.1: nothing before channel_reestablish */
+    pay_env(c);
+    r = gz_pay_host_send(&p->pay, (uint32_t)slot_of(p, k), rid, &inv, &why, &p->pout);
+    if (r == GZ_PAY_E_REFUSED) return refused(out, cmd, why_name(why, k));
+    if (r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) return refused(out, cmd, "already_paid");
+    if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");
+    if ((st = pay_apply(c, out)) != GZ_OK) return st;
+    if (!(o = gz_pay_payment(&p->pay, rid))) return gz_c_bug(c, ENG_CHAN);
+    hex8(c->api.object, "pay_", o->request_id);
+    if ((st = pay_commit_all(c, out)) != GZ_OK) return st;   /* the add signed now, not at the next block */
+    return np_command_result_o(out, cmd, 202, NULL, NULL, c->api.object);
+}
+
 /* CHP_CMD_GATE {12 one byte, 1 or 0}: from now on, every channel's factory
  * fails the zero-balance gate (1), as --test-gate-failed does at the start,
  * or passes it again (0): the mid-session answer of CN-18 (revcnb M-3). */
@@ -5837,6 +5881,7 @@ static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     case CHP_CMD_FEE: return cmd_fee(c, cmd, out);
     case CHP_CMD_STATUS: return cmd_status(c, cmd, out);
     case CHP_CMD_ADD: return cmd_add(c, cmd, out);
+    case CHP_CMD_HOSTPAY: return cmd_hostpay(c, cmd, out);
     case CHP_CMD_GATE: return cmd_gate(c, cmd, out);
     case CHP_CMD_LEAVE: return cmd_leave(c, cmd, out);
     }

@@ -819,6 +819,17 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2_regtest
             --regtest)
   set_tests_properties(program_slice2_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # The host pays a member's invoice (payment.md 15a): a host and three members opened at zero, the first balances
+  # given by the host's own payments (0 to 600 to the satoshi on both ends and in both journals), the refusals with
+  # nothing saved, the host killed after its add and the member after its fulfil, two at once, beside a forward.
+  # The regtest form follows a chain of its own (CI only: skipped without bitcoind).
+  add_test(NAME program_hostpay
+    COMMAND ${GZP_PY} ${GZP_T}/hostpay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostpay)
+  set_tests_properties(program_hostpay PROPERTIES TIMEOUT 600)
+  add_test(NAME program_hostpay_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/hostpay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostpay_regtest
+            --regtest)
+  set_tests_properties(program_hostpay_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty through the
   # programs: S3-T9 and S3-T10 in-host, S3-T6, S3-T4b, S3-T7's kill points K-M1 to K-M3, S3-T4's two branches, and
   # the host's hostile answers. The regtest form (CI only: skipped without bitcoind) runs the first three on a chain.
