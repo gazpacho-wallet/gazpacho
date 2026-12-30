@@ -878,6 +878,64 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out)
     return GZ_CHE_OK;
 }
 
+/* 7.1 (rule 39, FLOOR_AHEAD): the host's floor on every commitment still to come, before this side offers a payment
+ * or a fee change. The checks at the offer (gz_che_add, floor_holds) ask about the two next commitments as they stand; but an
+ * update not yet acknowledged is in one side's commitments and not in the other's, and updates cross, so a later
+ * commitment holds them together: a fee change with a payment of the member's it was never checked against. Neither
+ * side then signs it, and an honest channel fails. So the worst of every commitment that the log allows: the highest
+ * rate in force or pending, every payment in the log still on it and none removed, both main outputs with the member's
+ * raised (4.5), and, at the host, every payment the member may still offer without the host having seen it, one for
+ * each of its free slots that its side can pay for. The host's side is the least it can be: the channel less the
+ * member's balance and every payment of the host's in the log. */
+static int floor_ahead(gz_che_t *e)
+{
+    gz_ch_state_t *st = &e->st;
+    uint64_t most = e->p.member_base, sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate), k = 0;
+    uint32_t i, used;
+    int ok;
+    if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;
+    *st = e->cfg.base;
+    st->n_htlcs = 0;
+    memset(st->htlcs, 0, sizeof st->htlcs);
+    st->commit_feerate = e->p.feerate;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (refused(u)) continue;
+        if (u->kind == GZ_CHE_FEE && u->amount > st->commit_feerate) st->commit_feerate = u->amount;   /* RULE-CH:AHEAD_RATE */
+        if (u->kind != GZ_CHE_ADD) continue;
+        if (st->n_htlcs == GZ_CH_MAX_HTLC) return 0;
+        if (u->from == GZ_CH_SIDE_HOST) most += u->amount;   /* RULE-CH:AHEAD_HOST_SIDE */
+        st->htlcs[st->n_htlcs].amount = u->amount;
+        st->htlcs[st->n_htlcs].cltv_expiry = u->cltv;
+        memcpy(st->htlcs[st->n_htlcs].payment_hash, u->hash, 32);
+        st->htlcs[st->n_htlcs].offered_by_host = u->from == GZ_CH_SIDE_HOST;
+        st->n_htlcs++;
+        sum += u->amount;
+    }
+    if (most > e->cfg.base.funding_amount) return 0;
+    if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */
+        used = count_way(e, GZ_CH_SIDE_MEMBER);
+        k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;
+        if (k > most / hmin) k = most / hmin;
+    }
+    for (; k > 0; k--) {
+        if (st->n_htlcs == GZ_CH_MAX_HTLC) return 0;
+        st->htlcs[st->n_htlcs].amount = hmin;   /* the least with an output of its own (4.6) */
+        st->htlcs[st->n_htlcs].cltv_expiry = 1;
+        st->htlcs[st->n_htlcs].payment_hash[0] = (uint8_t)k;
+        st->n_htlcs++;
+        sum += hmin;
+    }
+    /* the member's output there and raised (the fee of an output and the top-up), whenever it can hold anything */
+    st->member_balance = most ? 1 : 0;   /* RULE-CH:AHEAD_TOPUP */
+    st->funding_amount = e->cfg.base.funding_amount - most + st->member_balance + sum;
+    ok = point_of(e, me(e), e->p.own_n, st->pcp_host);
+    memcpy(st->pcp_member, st->pcp_host, 33);
+    ok = ok && gz_ch_check_floor(e->cfg.ctx, st) == GZ_CH_OK;
+    scratch_clear(e);
+    return ok;
+}
+
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out)
 {
     gz_che_upd_t *u;
@@ -919,6 +977,11 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
         return GZ_CHE_E_REFUSED;
     }
     scratch_clear(e);
+    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */
+        e->p.n_upd--;
+        memset(u, 0, sizeof *u);
+        return GZ_CHE_E_REFUSED;
+    }
     e->p.next_id++;
     m = out_send(out, GZ_CHE_MSG_ADD);
     m->id = u->id;
@@ -1735,7 +1798,7 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out)
     if (rate < e->cfg.tree_rate || rate > GZ_CH_FEERATE_MAX) return GZ_CHE_E_REFUSED;   /* CN-15 */
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
     push_fee(e, me(e), rate);
-    if (!floor_holds(e)) {   /* 7.1: never an update_fee that breaks the floor */
+    if (!floor_holds(e) || !floor_ahead(e)) {   /* 7.1: never an update_fee that breaks the floor, now or later */
         e->p.n_upd--;
         memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
         return GZ_CHE_E_REFUSED;

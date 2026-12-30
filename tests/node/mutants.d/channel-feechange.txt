@@ -1,0 +1,18 @@
+# The host's floor on the commitments still to come (channel.md 7.1; rule 39, FLOOR_AHEAD): a fee change or a payment
+# of the host's never fails an honest channel. core/channel/chan_engine.c, killed by core/channel/test_channel_feechange
+# (ctest channel_feechange): shortest(), exact(), histories() against the rule by arithmetic, hostile() (HH-42).
+# ffa-fee-unchecked and ffa-off also by tests/node/chan_terms.h ct_fee_crossing() (ctest node_lobby), two whole nodes.
+ffa-off	core/channel/chan_engine.c	    if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;	    return 1;
+ffa-fee-unchecked	core/channel/chan_engine.c	    if (!floor_holds(e) || !floor_ahead(e)) {	    if (!floor_holds(e)) {
+ffa-add-unchecked	core/channel/chan_engine.c	    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */	    if (0) {
+ffa-host-only	core/channel/chan_engine.c	    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */	    if (me(e) == GZ_CH_SIDE_HOST && !floor_ahead(e)) {
+ffa-member-only	core/channel/chan_engine.c	    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */	    if (me(e) == GZ_CH_SIDE_MEMBER && !floor_ahead(e)) {
+ffa-rate-ignored	core/channel/chan_engine.c	        if (u->kind == GZ_CHE_FEE && u->amount > st->commit_feerate) st->commit_feerate = u->amount;   /* RULE-CH:AHEAD_RATE */	        (void)0;
+ffa-rate-latest	core/channel/chan_engine.c	        if (u->kind == GZ_CHE_FEE && u->amount > st->commit_feerate) st->commit_feerate = u->amount;   /* RULE-CH:AHEAD_RATE */	        if (u->kind == GZ_CHE_FEE) st->commit_feerate = u->amount;
+ffa-host-side-less	core/channel/chan_engine.c	        if (u->from == GZ_CH_SIDE_HOST) most += u->amount;   /* RULE-CH:AHEAD_HOST_SIDE */	        (void)0;
+ffa-no-slots	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */	    if (0) {
+ffa-one-slot-less	core/channel/chan_engine.c	        k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;	        k = used + 1 < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - 1 - used : 0;
+ffa-slot-more	core/channel/chan_engine.c	        k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;	        k = GZ_CHE_MAX_EACH_WAY + 1 - used;
+ffa-slots-all	core/channel/chan_engine.c	        if (k > most / hmin) k = most / hmin;	        (void)0;
+ffa-empty-member	core/channel/chan_engine.c	    st->member_balance = most ? 1 : 0;   /* RULE-CH:AHEAD_TOPUP */	    st->member_balance = 1;   /* RULE-CH:AHEAD_TOPUP */
+ffa-no-topup	core/channel/chan_engine.c	    st->member_balance = most ? 1 : 0;   /* RULE-CH:AHEAD_TOPUP */	    st->member_balance = most ? 330 : 0;   /* RULE-CH:AHEAD_TOPUP */

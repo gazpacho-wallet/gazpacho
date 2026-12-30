@@ -67,8 +67,10 @@ enum {
                                      own BIP 68 lock, so a holder can broadcast only the rungs that have matured */
     GZ_CH_RULE_SG_BALANCE = 37,   /* signer-process.md 5.10 P-5, 5.11 C3 (A5): the signer signs only a state whose
                                      member balance follows from the last one it signed, within its cap */
-    GZ_CH_RULE_REFUSE_OPEN = 38   /* 7.4, 12.1: a refusal repeated, or lost with the connection, never fails an
+    GZ_CH_RULE_REFUSE_OPEN = 38,  /* 7.4, 12.1: a refusal repeated, or lost with the connection, never fails an
                                      honest channel (ids, the count of crossing signatures, the closing round) */
+    GZ_CH_RULE_FLOOR_AHEAD = 39   /* 7.1: no payment or fee change is offered that could break the host's floor on a
+                                     commitment still to come, with the updates in flight and the member's free slots */
 };
 
 #endif
