@@ -1500,10 +1500,7 @@ static void test_line(gzp_exec_t *ex, char *line)
         gzp_log("test-key-secret epoch=%s index=%s ok=%d", a1, a2, ok);
     } else if (!strcmp(w, "clock-ahead") && a1) {
         /* clock-ahead S: the run's clock (runclock.h), S seconds ahead from the next event on */
-        char *end;
-        unsigned long long s = strtoull(a1, &end, 10);
-        int ok = *a1 >= '0' && *a1 <= '9' && !*end && gzp_run_clock_set(s);
-        gzp_log("test-clock ahead=%s ok=%d", a1, ok);
+        gzp_log("test-clock ahead=%s ok=%d", a1, gzp_run_clock_word(a1));
     } else if (!strcmp(w, "il-holds")) {
         test_il_holds(ex);
     } else if (!strcmp(w, "sync-fail-ping")) {
