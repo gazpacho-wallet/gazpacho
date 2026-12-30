@@ -1588,6 +1588,7 @@ typedef struct line_client {
   atomic_bool cut; /* interrupted, as gz_http_curl_interrupt does it */
   int who;
   gz_chain_result r;
+  uint64_t seen; /* the last time told to this client: its turn's, once it sends */
 } line_client;
 static pthread_mutex_t line_mu = PTHREAD_MUTEX_INITIALIZER;
 static int line_who[16];
@@ -1604,8 +1605,9 @@ static uint64_t line_real(void) {
 static uint64_t line_start, line_ran_at;
 static atomic_bool line_runs;
 static uint64_t line_now(void *ctx) {
-  (void)ctx;
-  return atomic_load(&line_runs) ? line_start + (line_real() - line_ran_at) : line_start;
+  uint64_t now = atomic_load(&line_runs) ? line_start + (line_real() - line_ran_at) : line_start;
+  if (ctx != NULL) ((line_client *)ctx)->seen = now;
+  return now;
 }
 static void line_tick(long ms) {
   const struct timespec t = {0, ms * 1000000};
@@ -1623,7 +1625,7 @@ static gz_http_result line_request(void *ctx, const gz_http_request *req, uint8_
   pthread_mutex_lock(&line_mu);
   if (line_n < 16) {
     line_who[line_n] = c->who;
-    line_at[line_n++] = line_now(NULL);
+    line_at[line_n++] = c->seen; /* the time its turn was given at, not when this thread got round to it */
   }
   pthread_mutex_unlock(&line_mu);
   if (cap < 64) return GZ_HTTP_E_TOO_LARGE;
