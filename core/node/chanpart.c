@@ -1168,6 +1168,7 @@ static gz_status_t load_terms(gz_node_t *c, const gz_record_t *rec)
     if (!x || !fix(rec->bytes, 4, GZ_CT_RECORD, &v) || !gz_ct_decode(v.data, v.len, &k->ct)) return GZ_ERR_CORRUPT;
     if (x->role == 2u && x->d != k->ct.d) return GZ_ERR_CORRUPT;                            /* RULE-NODE:CT_LOAD */
     if (gz_rec_find(rec->bytes, 6, &v) == 1) {   /* terms.md 4.2a: never 0, never above half of channel_sat */
+        /* channel_sat, the bound's base in terms.md 4.2a: the leaf output less the payout's fee (chanterms.c) */
         uint64_t sat = k->ct.capacity > k->ct.payout_reserve ? k->ct.capacity - k->ct.payout_reserve : 0;
         if (v.len != 8 || gz_get_u64(v.data) == 0 || gz_get_u64(v.data) > sat / 2) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_RESERVE_LOAD */
         k->ct.host_reserve = gz_get_u64(v.data);
@@ -1939,7 +1940,8 @@ static gz_status_t save_batch(gz_node_t *c, chp_chan_t *k, uint32_t flags, const
     uint8_t *b = P(c)->rec, u32[4], u64[8];
     size_t at = 0;
     gz_status_t st = GZ_OK;
-    if (k->said_unsaved && (st = save_said(c, k, out)) != GZ_OK) return st;
+    /* only with an accept_channel the engine took (said_settle takes the value back otherwise; rev450a N1) */
+    if (k->said_unsaved && !k->e.p.failed && (k->e.p.open_flags & 2) && (st = save_said(c, k, out)) != GZ_OK) return st;
     /* J-1: the ladder first, checked as its reader will check it; a ladder that fails is a bug, and the node
      * stops before anything of this batch is handed over (journal.md 9.2a) */
     if ((flags & GZ_CHE_REC_J1) && (!o || !o->j1 || !(flags & GZ_CHE_REC_S4))) return gz_c_bug(c, ENG_CHAN);
@@ -4285,12 +4287,36 @@ static gz_status_t cmd_pay_invoice(gz_node_t *c, gz_bytes_t cmd, gz_action_list_
 
 /* ---- events ------------------------------------------------------------- */
 
+/* terms.md 4.2a, after the engine was given the accept_channel whose record 34 differs from the join's: kept (and
+ * said, once) only if the engine took it, that is, the member's opening is now in and the channel has not failed.
+ * Otherwise it is as if that message never came: save_batch wrote no record for it. "Differs" is all the record
+ * and the line say: no blame rests on them (journal.md 0x00050024; rev450a L2). */
+static gz_status_t said_settle(chp_chan_t *k, uint64_t was, gz_action_list_t *out)
+{
+    text_t t;
+    if (k->e.p.failed || !(k->e.p.open_flags & 2)) {                                    /* RULE-NODE:RESERVE_EVIDENCE_TAKEN */
+        k->said_have = k->said_unsaved = 0;
+        k->said_reserve = 0;
+        k->e.cfg.host_reserve = was;
+        return GZ_OK;
+    }
+    if (!out) return GZ_OK;
+    t_head(&t, "chan-reserve-differs", k);
+    t_str(&t, " join=");
+    t_u64(&t, k->ct.host_reserve);
+    t_str(&t, " accept=");
+    t_u64(&t, k->said_reserve);
+    return log_text(out, &t);
+}
+
 static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
 {
     chp_t *p = P(c);
     gz_bytes_t v;
     chp_chan_t *k;
     gz_status_t st;
+    int said_tried = 0;
+    uint64_t said_was = 0;
     gz_che_msg_t *m = &p->msg;
     uint16_t kind = ev->u.message.kind;
     if (!fix(ev->u.message.records, 2, 32, &v) || !(k = find_id(p, v.data)) || !k->active) {
@@ -4356,19 +4382,16 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         if (k->role == GZ_CH_SIDE_MEMBER) k->started = 1;   /* its accept_channel answers this open */
         /* terms.md 4.2a: record 34 of the accept_channel the engine takes, the first (its order rule), against the
          * seat's join record 10. Another value aborts nothing: saved in the batch of the commitment this answers
-         * (save_batch), and the member is offered no payment above the room the larger one leaves */
+         * (save_batch), and the member is offered no payment above the room the larger one leaves. It is set
+         * here, so that the engine's own batch carries it, and taken back below (said_settle) if the engine did
+         * not take this accept_channel: a later one with another value is then still recorded (rev450a N1) */
         if (kind == 1026 && k->role == GZ_CH_SIDE_HOST && !k->e.p.failed && (k->e.p.open_flags & 3) == 1 &&
             !k->said_have && fix(ev->u.message.records, 34, 8, &v) && gz_get_u64(v.data) != k->ct.host_reserve) {
-            text_t t;
+            said_tried = 1;
+            said_was = k->e.cfg.host_reserve;
             k->said_reserve = gz_get_u64(v.data);
             k->said_have = k->said_unsaved = 1;                                             /* RULE-NODE:RESERVE_EVIDENCE */
             if (k->said_reserve > k->e.cfg.host_reserve) k->e.cfg.host_reserve = k->said_reserve;
-            t_head(&t, "chan-reserve-differs", k);
-            t_str(&t, " join=");
-            t_u64(&t, k->ct.host_reserve);
-            t_str(&t, " accept=");
-            t_u64(&t, k->said_reserve);
-            if ((st = log_text(out, &t)) != GZ_OK) return st;
         }
     }
     if (paid_slot(p, k)) {
@@ -4393,13 +4416,16 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         }
         pay_link(p, k);
         if ((st = pay_recv(c, k, out)) != GZ_OK) return st;
+        if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
         return pay_commit_all(c, out);
     }
     if (held_bare(p, k)) {
         k->dropped++;
+        if (said_tried) (void)said_settle(k, said_was, NULL);
         return log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
     }
     if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) != GZ_OK) return st;
+    if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
     return commit_if_due(c, k, out);
 }
 

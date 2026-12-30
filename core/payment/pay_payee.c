@@ -8,7 +8,10 @@
 static uint64_t channel_sat(const gz_che_t *e) { return e->cfg.base.funding_amount - e->cfg.base.payout_reserve; }
 
 /* The member's balance with every update applied, and its pending
- * payments, incoming and (for L5) its own, which come back if they fail (as the channel engine's tally, from the public log). */
+ * payments, incoming and (for L5) its own, which come back if they fail (as the channel engine's sums, from the
+ * public log). A payment of the host's that the member failed back counts as incoming until its removal leaves
+ * the log, as in the engine's L2a and L5 sum (l5_total): it is still on a commitment until then, and an invoice
+ * issued into that room would be refused by the member's own check (rev450a L4). */
 static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin, uint64_t *pout)
 {
     uint64_t plus = 0, minus = 0;
@@ -24,7 +27,7 @@ static void receivable(const gz_che_t *e, uint64_t *bal, uint64_t *pin, uint64_t
         }
         if (u->from == GZ_CH_SIDE_MEMBER && rem != GZ_CHE_FAIL) minus += u->amount;
         if (u->from == GZ_CH_SIDE_HOST && rem == GZ_CHE_FULFILL) plus += u->amount;
-        if (u->from == GZ_CH_SIDE_HOST && !rem) *pin += u->amount;
+        if (u->from == GZ_CH_SIDE_HOST && rem != GZ_CHE_FULFILL) *pin += u->amount;      /* RULE-PAY:ROOM_FAILED_BACK */
         if (u->from == GZ_CH_SIDE_MEMBER && !rem) *pout += u->amount;
     }
     *bal = e->p.member_base + plus >= minus ? e->p.member_base + plus - minus : 0;

@@ -197,16 +197,25 @@ static int ls_may_answer(void *ctx, const uint8_t scope[32])
 
 static int ls_funds_ok(void *ctx);   /* the host lobby's funds hooks, below */
 
+/* The rate a planning rate stands for: 0 is the default (terms.md section 9). */
+static uint32_t ls_plan_rate(uint32_t r)
+{
+    return r ? r : GZ_EXIT_PLANNING_DEFAULT;
+}
+
 /* The opt-in host reserve of a join not sent yet (terms.md 4.2a): the lobby's own copy of the conditions, or, when
- * the person saved others after it opened, those with the setting on. A setting turned off since does not loosen
- * the copy (13.2's copying rule). */
+ * the person saved others after it opened, those with the setting on. Nothing saved since loosens the copy (13.2's
+ * copying rule): a setting turned off does not reach it, and with the setting on in both, a lowered rate does not
+ * either: the higher of the two rates, so the larger amount, is declared (rev450a L1). */
 static int ls_reserve_now(void *ctx, uint32_t *rate)
 {
     const slot_t *s = ctx;
     const gz_node_t *c = s->node;
     *rate = s->cond.limits.planning_feerate;
     if (c->api.have_cond && c->api.cond_version > s->cond_seen && c->api.cond.require_host_reserve) {
-        *rate = c->api.cond.limits.planning_feerate;                    /* RULE-NODE:RESERVE_AT_JOIN */
+        const uint32_t now = c->api.cond.limits.planning_feerate;
+        if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))   /* RULE-NODE:RESERVE_NEVER_LOWER */
+            *rate = now;                                                /* RULE-NODE:RESERVE_AT_JOIN */
         return 1;
     }
     return s->cond.require_host_reserve;

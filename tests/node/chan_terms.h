@@ -14,6 +14,7 @@ static int CT_SIDE[2] = {0, 1};
 static const gz_che_t *CT_WATCH;      /* the member's engine: how it marked the payment its commitment first holds */
 static int CT_MARK = -1;
 static uint64_t CT_BIND_MORE;   /* the signer's leaf holds this much more than the leaf does */
+static int CT_SIGN_REFUSES;     /* the stand-in signer signs no commitment of the other side */
 
 static int ct_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
                    gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34])
@@ -34,6 +35,7 @@ static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID
 {
     int s = *(int *)ctx;
     (void)v; CT_PAID_UNUSED
+    if (CT_SIGN_REFUSES) return 1;
     CT_SG[s].signed_other++;
     CT_SG[s].last = *st;
     CT_SG[s].owed += st->member_balance;
@@ -1466,6 +1468,49 @@ static int ct_evidence(int n, uint64_t *said)
     return found;
 }
 
+/* The last channel_reserve record of node n's journal, or NULL. */
+static gz_record_t *ct_evidence_rec(int n)
+{
+    gz_record_t *last = NULL;
+    for (size_t b = 0; b < N[n].n_batches; b++)
+        for (size_t k = 0; k < N[n].batches[b].n; k++)
+            if (N[n].batches[b].recs[k].type == 0x00050024u) last = &N[n].batches[b].recs[k];
+    return last;
+}
+
+/* Node n's journal with one more record at the end of its last batch: what its start says. */
+static gz_status_t ct_start_plus(int n, const gz_record_t *extra)
+{
+    h_batch_t *bt = &N[n].batches[N[n].n_batches - 1];
+    const size_t nr = bt->n;
+    gz_record_t *was = bt->recs, *two = calloc(nr + 1, sizeof *two);
+    chp_chan_t *k;
+    gz_status_t st;
+    memcpy(two, was, nr * sizeof *two);
+    two[nr] = *extra;
+    bt->recs = two;
+    bt->n = nr + 1;
+    st = ct_replay(n, N[n].n_batches, &k);
+    ct_replay_end();
+    bt->recs = was;
+    bt->n = nr;
+    free(two);
+    return st;
+}
+
+/* The host as it was before a message (its channels, the penalty file) and its journal cut back to b0 batches. */
+static void ct_back(gz_node_t *h, const chp_t *was, const gz_chw_file_t *file, size_t b0)
+{
+    *h->chp = *was;
+    *ct_chan(0)->file = *file;
+    while (N[0].n_batches > b0) {
+        h_batch_t *x = &N[0].batches[--N[0].n_batches];
+        for (size_t r = 0; r < x->n; r++) free((void *)(uintptr_t)x->recs[r].bytes.data);
+        free(x->recs);
+        memset(x, 0, sizeof *x);
+    }
+}
+
 /* Both sides sign until neither has anything left to sign. */
 static void ct_sign_both(gz_che_t *h, gz_che_t *m, gz_che_out_t *out)
 {
@@ -1587,10 +1632,20 @@ static void ct_reserve_body(const ct_world_t *w)
         c.max_channel_feerate = 5000;
         c.limits.planning_feerate = 50000;
         CHECK(set_cond(1, NULL, &c, 1, NULL, 0) == 200);
+        {   /* the view's field 46 under the new rate: still the seat's 2,337, not 11,737 */
+            const wview_t *vw = view_of(1, GZ_VIEW_LOBBY, m->slots[sm].view.local_id);
+            gz_bytes_t f46 = {NULL, 0};
+            CHECK(vw && vf(vw, GZ_VLB_HOST_RESERVE, &f46) && f46.len == 8 && gz_get_u64(f46.data) == 2337);   /* Kills hostres-view-joined */
+        }
         c.require_host_reserve = 0;
         CHECK(set_cond(1, "CondReserveOffNo01", &c, 2, NULL, 0) == 409);
         CHECK(set_cond(1, "CondReserveOff0001", &c, 2, &off, 1) == 200);
         CHECK(!m->slots[sm].lobby.m.ended && m->slots[sm].lobby.m.host_reserve == 2337);
+        {   /* what the person is shown (the view's field 46): the seat's own value, whatever the setting is now */
+            const wview_t *vw = view_of(1, GZ_VIEW_LOBBY, m->slots[sm].view.local_id);
+            gz_bytes_t f46 = {NULL, 0};
+            CHECK(vw && vf(vw, GZ_VLB_HOST_RESERVE, &f46) && f46.len == 8 && gz_get_u64(f46.data) == 2337);   /* Kills hostres-view-seat */
+        }
     }
     {   /* D-hostres-4: a lobby whose join is not sent yet. The person's setting and rate saved since it was opened, one
          * way only: turned on, or its rate, reaches the join; turned off, the lobby's own copy stands */
@@ -1614,6 +1669,21 @@ static void ct_reserve_body(const ct_world_t *w)
         x->cond.require_host_reserve = 1;
         m->api.cond.require_host_reserve = 0;
         CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 10000);      /* Kills hostres-at-join-off */
+        /* rev450a L1: on in both. A rate lowered since is a loosening and does not reach the copy; a raised one
+         * does; 0 is the default, 10 sat/vB, on either side */
+        x->cond.limits.planning_feerate = 50000;
+        m->api.cond.require_host_reserve = 1;
+        m->api.cond.limits.planning_feerate = 10000;
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 50000);      /* Kills hostres-at-join-lower */
+        m->api.cond.limits.planning_feerate = 0;
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 50000);
+        m->api.cond.limits.planning_feerate = 50001;
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 50001);      /* Kills hostres-at-join-higher */
+        x->cond.limits.planning_feerate = 0;
+        m->api.cond.limits.planning_feerate = 9999;
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 0);          /* Kills hostres-at-join-default */
+        m->api.cond.limits.planning_feerate = 10001;
+        CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 10001);
         x->cond = keep_x.cond;
         x->cond_seen = keep_x.cond_seen;
         m->api.cond = ac;
@@ -1685,17 +1755,68 @@ static void ct_reserve_body(const ct_world_t *w)
             if (back) CHECK(back->ct.host_reserve == 2337 && back->said_have && back->said_reserve == other[i] &&
                             back->e.cfg.host_reserve == larger);            /* Kills hostres-larger-restart */
             ct_replay_end();
-            /* as before the message, and its journal */
-            *h->chp = was;
-            *ct_chan(0)->file = file;
-            while (N[0].n_batches > b0) {
-                h_batch_t *x = &N[0].batches[--N[0].n_batches];
-                for (size_t r = 0; r < x->n; r++) free((void *)(uintptr_t)x->recs[r].bytes.data);
-                free(x->recs);
-                memset(x, 0, sizeof *x);
+            {   /* the record at a start (journal.md 0x00050024): one a channel, only a value that differs from the
+                 * join's, only at the host */
+                static uint8_t sb[128];
+                gz_record_t *ev = ct_evidence_rec(0);
+                gz_bytes_t f4 = {NULL, 0};
+                CHECK(ev && ev->bytes.len <= sizeof sb && gz_rec_find(ev->bytes, 4, &f4) == 1 && f4.len == 8);
+                if (ev && ev->bytes.len <= sizeof sb && f4.len == 8) {
+                    chp_chan_t *mk = NULL;
+                    CHECK(ct_start_plus(0, ev) == GZ_ERR_CORRUPT);                  /* Kills hostres-said-twice */
+                    memcpy(sb, ev->bytes.data, ev->bytes.len);
+                    gz_put_u64(sb + (f4.data - ev->bytes.data), 2337);
+                    CHECK(ct_start_with(0, ev, sb, ev->bytes.len) == GZ_ERR_CORRUPT);   /* Kills hostres-said-equal */
+                    CHECK(ct_replay(1, N[1].n_batches, &mk) == GZ_OK && mk);
+                    ct_replay_end();
+                    CHECK(ct_start_plus(1, ev) == GZ_ERR_CORRUPT);                  /* Kills hostres-said-member */
+                }
             }
+            ct_back(h, &was, &file, b0);
             CHECK(ct_evidence(0, &said) == 0);
         }
+    }
+    {   /* rev450a N1: only an accept_channel the engine takes is recorded. One that is dropped (the channel held)
+         * or that fails the channel (the signer signs nothing) leaves no record and no larger value, and the next
+         * one, with another value, is the one kept */
+        const size_t b0 = N[0].n_batches;
+        chp_chan_t *k = ct_chan(0);
+        size_t m0 = h_mark(&N[0]);
+        memcpy(b, o2, n2);
+        ct_add(b, n2, 34, 5000 - 2337);
+        {   /* held (rev206b L-1): the payment engine has state and could not be set up, so no channel runs bare */
+            const int ready = h->chp->pay_ready;
+            h->chp->pay_ready = 0;
+            h->chp->pay_held = 1;
+            w_msg(0, &CT_LINK[0], 1026, w->scope, b, n2);
+            h->chp->pay_held = 0;
+            h->chp->pay_ready = ready;
+        }
+        CHECK(h_said(&N[0], m0, "why=pay_held") && !h_said(&N[0], m0, "chan-reserve-differs"));
+        CHECK(!k->said_have && !k->said_unsaved && k->said_reserve == 0 && k->e.cfg.host_reserve == 2337 &&
+              ct_evidence(0, &said) == 0);                                  /* Kills hostres-evidence-held, hostres-evidence-settle */
+        memcpy(b, o2, n2);
+        ct_add(b, n2, 34, 1);
+        s0 = NSENT;
+        w_msg(0, &CT_LINK[0], 1026, w->scope, b, n2);
+        CHECK(!k->e.p.failed && ct_sent(0, s0, 1028, b, sizeof b) > 0 && h_said(&N[0], m0, "accept=2338"));
+        CHECK(k->said_have && k->said_reserve == 2338 && k->e.cfg.host_reserve == 2338 && ct_evidence(0, &said) == 1 &&
+              said == 2338);
+        ct_quiet();
+        ct_back(h, &was, &file, b0);
+
+        m0 = h_mark(&N[0]);
+        memcpy(b, o2, n2);
+        ct_add(b, n2, 34, 1);
+        CT_SIGN_REFUSES = 1;
+        w_msg(0, &CT_LINK[0], 1026, w->scope, b, n2);
+        CT_SIGN_REFUSES = 0;
+        CHECK(k->e.p.failed && h_said(&N[0], m0, "chan-failed") && !h_said(&N[0], m0, "chan-reserve-differs"));
+        CHECK(!k->said_have && !k->said_unsaved && k->e.cfg.host_reserve == 2337);
+        CHECK(N[0].n_batches > b0 && ct_evidence(0, &said) == 0);          /* Kills hostres-evidence-failed-saved */
+        ct_quiet();
+        ct_back(h, &was, &file, b0);
+        CHECK(!ct_chan(0)->e.p.failed && ct_evidence(0, &said) == 0);
     }
     CT_SG[0].signed_other = 0;
     {

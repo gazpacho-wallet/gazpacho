@@ -15,7 +15,7 @@ hostres-larger-restart	core/node/chanpart.c	cfg->host_reserve = k->said_reserve 
 hostres-restart	core/node/chanpart.c	k->ct.host_reserve = gz_get_u64(v.data);	(void)0;
 hostres-load-cap	core/node/chanpart.c	gz_get_u64(v.data) > sat / 2)	gz_get_u64(v.data) > sat)
 hostres-terms-field	core/node/chanpart.c	if (st == GZ_OK && k->ct.host_reserve) {	if (st == GZ_OK) {
-hostres-at-join-copy	core/node/lobbyslot.c	        *rate = c->api.cond.limits.planning_feerate;                    /* RULE-NODE:RESERVE_AT_JOIN */\n        return 1;\n	
+hostres-at-join-copy	core/node/lobbyslot.c	            *rate = now;                                                /* RULE-NODE:RESERVE_AT_JOIN */\n        return 1;\n	            (void)0;\n
 hostres-at-join-same	core/node/lobbyslot.c	c->api.cond_version > s->cond_seen && c->api.cond.require_host_reserve	c->api.cond.require_host_reserve
 hostres-at-join-off	core/node/lobbyslot.c	    return s->cond.require_host_reserve;\n}	    return s->cond.require_host_reserve && c->api.cond.require_host_reserve;\n}
 hostres-cond-two-forms	core/node/lobbyslot.c	if (p[n - 1] != 1) return 0;	
@@ -27,3 +27,20 @@ hostres-host-offer	core/channel/chan_engine.c	if (cap > reserve_room(e)) cap = r
 hostres-room-wrap	core/channel/chan_engine.c	return e->cfg.host_reserve < sat ? sat - e->cfg.host_reserve : 0;	return sat - e->cfg.host_reserve;
 hostres-payee-room	core/payment/pay_payee.c	l5_room(c->e, l2a_room(c->e, room, pout), pout)	l5_room(c->e, room, pout)	1
 hostres-payee-invoice	core/payment/pay_payee.c	l5_room(c->e, l2a_room(c->e, room, pout), pout)	l5_room(c->e, room, pout)	2
+hostres-payee-failed-back	core/payment/pay_payee.c	if (u->from == GZ_CH_SIDE_HOST && rem != GZ_CHE_FULFILL) *pin += u->amount;	if (u->from == GZ_CH_SIDE_HOST && !rem) *pin += u->amount;
+# Fix round 1 (rev450a L1, N1; rev450b's missing mutants): a lowered rate and the lobby's copy; the record of a
+# differing record 34 at a start and only for an accept_channel the engine took; the view's field 46. The journal's
+# known type 0x00050024 (ports/storage/journal.c) has no named list: tests/journal/mutate.py makes its faults itself,
+# and test_journal's table of known types is what meets them. The view's line for a lobby not yet joined is reached
+# by program_host_reserve_regtest (the figures before the join), not by the node's unit tests.
+hostres-at-join-lower	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (1)
+hostres-at-join-higher	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (!s->cond.require_host_reserve)
+hostres-at-join-default	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (!s->cond.require_host_reserve || now > *rate)
+hostres-said-twice	core/node/chanpart.c	k->role != GZ_CH_SIDE_HOST || k->said_have ||	k->role != GZ_CH_SIDE_HOST ||
+hostres-said-equal	core/node/chanpart.c	!fix(rec->bytes, 4, 8, &v) || gz_get_u64(v.data) == k->ct.host_reserve)	!fix(rec->bytes, 4, 8, &v))
+hostres-said-member	core/node/chanpart.c	!(k = find_id(P(c), v.data)) || k->role != GZ_CH_SIDE_HOST || k->said_have ||	!(k = find_id(P(c), v.data)) || k->said_have ||
+hostres-view-seat	core/node/view.c	if (m->has_host_reserve) put64(&w, GZ_VLB_HOST_RESERVE, m->host_reserve);	
+hostres-view-joined	core/node/view.c	    if (m->joined) {\n        if (m->has_host_reserve)	    if (0) {\n        if (m->has_host_reserve)
+hostres-evidence-held	core/node/chanpart.c	        if (said_tried) (void)said_settle(k, said_was, NULL);\n	
+hostres-evidence-settle	core/node/chanpart.c	if (k->e.p.failed || !(k->e.p.open_flags & 2)) {                                    /* RULE-NODE:RESERVE_EVIDENCE_TAKEN */	if (0) {
+hostres-evidence-failed-saved	core/node/chanpart.c	if (k->said_unsaved && !k->e.p.failed && (k->e.p.open_flags & 2) && (st = save_said(c, k, out)) != GZ_OK) return st;	if (k->said_unsaved && (st = save_said(c, k, out)) != GZ_OK) return st;
