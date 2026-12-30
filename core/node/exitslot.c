@@ -256,7 +256,8 @@ static int xs_att_over(const gz_node_t *c, const xs_att_t *a)
     int i = xs_find(c, a->held.scope);
     if (xs_is_ended(c, a->held.scope) || (i >= 0 && gz_xe_has_ended(xs_at(c, (size_t)i), &how))) return 1;
     for (size_t j = 0; j < a->held.n && j < GZ_XE_MAX_HELD; j++)
-        if (a->held.p[j].kind == GZ_PAYOUT_CHANNEL) return gz_chp_leaf_over(c, a->held.p[j].spent.txid);
+        if (a->held.p[j].kind == GZ_PAYOUT_CHANNEL)
+            return gz_chp_leaf_over(c, a->held.p[j].spent.txid, a->held.p[j].spent.vout);   /* RULE-NODE:ATTEMPT_OVER_OUTPUT */
     return 0;
 }
 

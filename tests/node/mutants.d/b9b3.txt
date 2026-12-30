@@ -26,7 +26,7 @@ b9b3-link-kept	core/node/chanpart.c	        if (k->opening) {   /* OF-5: partway
 b9b3-one-fails-all	core/node/chanpart.c	    op_tell(c, OP_FAILED, x->pos, x->round_id);\n    /* The host's is retired	    /* The host's is retired
 b9b3-places-kept	core/node/chanpart.c	    if (st == GZ_OK && op_sweep_due(c)) st =	    if (0) st =
 b9b3-superseded	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].opening && memcmp(p->ch[i].scope, x->scope, 32) == 0 &&	        if (0 &&
-b9b3-open-rate	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) return "rate";\n    gz_chw_init	    gz_chw_init
+b9b3-open-rate	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) return "rate";\n    chp_place(k);	    chp_place(k);
 b9b3-open-late	core/node/chanpart.c	    if (ct_late(c, k)) return "late";\n    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate	    if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate
 b9b3-own-payout	core/node/chanpart.c	    if (!c->cfg.host && memcmp(s->lobby.m.payout_script, lf.payout, 34) != 0) return "payout";	    if (0) return "payout";
 b9b3-room	core/node/chanpart.c	        n += !p->ch[i].used || (x && op_never(c, x)) ||	        n += 1u || (x && op_never(c, x)) ||

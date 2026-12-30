@@ -243,6 +243,19 @@ set_tests_properties(hostile_solo_gate PROPERTIES LABELS hostile)
 # Whose exit starts at the end date, of several completed attempts of one lobby (docs/notes/d2-open.md 6.5): every line of
 # the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
 add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
+# The solo tree's channel in the node (channel.md CN-1a; tests/node/chan_solo.h): the same whole nodes on one real
+# solo tree, each member's channel on its own output of its last tree transaction. hostile_solo_channel (HH-44) runs over the
+# test library with the solo rebuild switched on (gazpacho_node_test_solo); node_solo_locked over the library every
+# program links, where a solo-tree factory gives a channel no terms (the order rule, SOLO-TREE.md 6).
+add_executable(test_node_solo tests/node/test_node_lobby.c program/view.c)
+target_link_libraries(test_node_solo PRIVATE gazpacho_node_test_solo secp256k1 gazpacho_tree_import gazpacho_api)
+target_include_directories(test_node_solo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
+target_compile_options(test_node_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
+add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
+set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
+add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)

@@ -16,6 +16,7 @@
 #include "gazpacho/exit_bundle.h"
 #include "gazpacho/node.h"
 #include "gazpacho/runner.h"
+#include "gazpacho/tree.h"
 #include "api.h"
 #include "bunset.h"
 #include "gzp.h"
@@ -927,10 +928,30 @@ int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e)
     if (gz_rec_find(r->bytes, 8, &v) != 1 || v.len != 8) return -1;
     e->n = gz_get_u64(v.data);
     if (gz_rec_find(r->bytes, 2, &v) != 1 || v.len != 32) return -1;
-    memcpy(e->funding_txid, v.data, 32);   /* the channel id is the leaf transaction's txid (chanpart.c) */
-    e->funding_vout = 0;
+    /* The channel's output (channel.md CN-1a). Field 28 absent: a leaf pair's channel, output 0 of the leaf
+     * transaction, whose txid is the channel id. Present: a solo tree's, that index of the member's last tree
+     * transaction; the id is BOLT 2's, the txid with its last two bytes XORed with the index, so the txid is the
+     * id with the index taken out again (core/node/chanterms.c gz_ct_channel_id). Its neighbour's channel is
+     * another output of the same transaction: watching output 0 would watch the wrong coin (D-solo4b-26). */
+    {
+        gz_bytes_t op = {NULL, 0};
+        uint32_t vout = 0;
+        int has = gz_rec_find(r->bytes, 28, &op);
+        if (has < 0 || (has && op.len != 4)) return -1;
+        if (has) vout = gz_get_u32(op.data);
+        if (vout >= GZ_TREE_MAX_OUTPUTS - 1u) return -1;   /* as the node's terms: an index a tree transaction has */
+        memcpy(e->funding_txid, v.data, 32);
+        e->funding_txid[30] ^= (uint8_t)(vout >> 8);
+        e->funding_txid[31] ^= (uint8_t)vout;
+        e->funding_vout = vout;
+    }
     memcpy(e->trigger, e->pen[0].prev_txid, 32);
     return 1;
+}
+
+int gzp_lwatch_entry_same(const uint8_t txid[32], uint32_t vout, uint64_t n, const gz_chpf_entry_t *e)
+{
+    return n == e->n && vout == e->funding_vout && memcmp(txid, e->funding_txid, 32) == 0;
 }
 
 /* The claims of the last locked run, read at unlock and given to the node
