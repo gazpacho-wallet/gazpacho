@@ -435,7 +435,7 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 | Term | Source | Bound | Who refuses |
 |---|---|---|---|
 | The capacity `chan_amt` (the channel amount) | The held tree: leaf output 0 = `channel_sat` + P(R) under rule 1 (`terms.md` 4.2a, which calls it c; here c is only the channel index). Never sent | Equal to the rebuild | Both: their own rebuild |
-| `channel_id` | The held tree: the leaf txid (CN-1) | Equal to O1's record 2 | Member |
+| `channel_id` | The held tree: the leaf txid (CN-1). In a solo tree (2026-12-30; `channel.md` CN-1a, CN-1d): the BOLT 2 id of the member's own output of its last tree transaction, the txid XOR the output index; the index is saved in the channel's terms, n is d + 1 and there is no kickoff. Not reachable before the switch | Equal to O1's record 2 | Member |
 | W (`to_self_delay` from the member) | Member condition (CH-15) | ≥ 144 on signet, ≥ 2,016 on the network the programs refuse (CN-OP-6, row 309) | Member does not send less; host refuses above its own maximum |
 | `W_host` | Host's choice, in O1 | ≤ the member's maximum, 144 on signet (CN-OP-6, row 309) | Member |
 | `commit_feerate` | Host's choice, in O1. As built: exactly R (D-b9c-3) | ≥ R (CN-15); ≤ the member's `max_channel_feerate`, default its `max_tree_feerate` (C463, row 264) | Member |

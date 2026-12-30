@@ -8,6 +8,8 @@ or when the load refusal of a solo-tree factory (RULE:SOLO_NOT_LOADED, core/tree
 The locked watcher's loader (gz_xb_load_solo, part 2b) is named once, in program/bunset.c, between `#ifdef
 GZP_TEST_BUILD` and its `#endif`: no release program compiles it.
 The part that wires the walk (2d) changes this file with the code, and the part that lifts the refusal (2f) does so last.
+D-solo4b-26 (channel.md CN-1d): the channel part and the locked watcher take a channel's output from its terms, never
+output 0 of the transaction its id names; a line that does so again fails here (OUTPUT_ZERO).
 """
 import os
 import re
@@ -19,6 +21,9 @@ LOADER = re.compile(r"\bgz_xb_load_solo\b")
 LOADER_FILE = "program/bunset.c"
 TEST_ONLY = re.compile(r"^[ \t]*#[ \t]*ifdef[ \t]+GZP_TEST_BUILD[ \t]*\n(?:(?![ \t]*#).*\n)*?[ \t]*#[ \t]*endif\b", re.M)
 FILLS = re.compile(r"(?:\.|->)solo\s*=(?!=)")
+# a channel's output named as (its id, 0), or a penalty entry's output set to 0
+OUTPUT_ZERO = re.compile(r"k->channel_id\s*,\s*0\s*[,)]|funding_vout\s*=\s*0\s*;|vout\s*==\s*0\s*&&\s*memcmp\([^;]*channel_id")
+OUTPUT_FILES = ("core/node/chanpart.c", "program/lwatch.c", "program/executor.c")
 REFUSAL = re.compile(r"if\s*\(\s*p->has_leaf_form\s*\|\|\s*p->has_slot_kinds\s*\)\s*return\s+0\s*;")
 
 
@@ -44,6 +49,10 @@ def findings(root):
                 if rel + "/" + n == LOADER_FILE:       # what only a test build compiles is taken out, its lines kept
                     loader = sum(len(LOADER.findall(m)) for m in TEST_ONLY.findall(body))
                     body = TEST_ONLY.sub(lambda m: "\n" * m.group(0).count("\n"), body)
+                if rel + "/" + n in OUTPUT_FILES:
+                    for i, line in enumerate(body.split("\n"), 1):
+                        if OUTPUT_ZERO.search(line):
+                            out.append("%s/%s:%d: takes output 0 of the channel id (D-solo4b-26): %s" % (rel, n, i, line.strip()))
                 engine = "gz_xe_" in body               # another struct's `solo` (the tree builder's) is not the plan's
                 for i, line in enumerate(body.split("\n"), 1):
                     if CALLS.search(line) or LOADER.search(line) or (engine and FILLS.search(line)):
