@@ -460,6 +460,30 @@
     "WORKING_DIRECTORY": "${BUILD}/signer"
    }
   },
+  "hostile_solo_leave": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_solo_walk",
+    "leave"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_solo_locked": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_solo_bundle",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_solo_walk": {
    "command": [
     "${BUILD}/core/exit/test_exit_solo_walk",
