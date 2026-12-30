@@ -4195,6 +4195,57 @@ static void test_g2_host_release_order(void)
     }
 }
 
+/* The host killed between the last partial signature and its release (d2-open.md 6.2; OF-6). Its result is saved (R4)
+ * before any opening starts, and nothing of it leaves.
+ *   0  K-H2: a member's commitment 0 is missing: the attempt fails, nothing released, nothing it could fund.
+ *   1  K-H3: every commitment 0 stored, killed before the release: the start takes the attempt up again, and it
+ *      releases once and collects every ack, as if it had never stopped.
+ *   2  as 1, killed twice, then after the release (K-H4): one result and one round_complete a member, in all.
+ *   3  as 1, but the commitments are not surely this journal's (a restored host): H13, the attempt fails. */
+static void test_g2_host_kills(void)
+{
+    for (int mode = 0; mode < 4; mode++) {
+        harness_t h;
+        uint8_t id[32];
+        const gz_sign_round_t *hr;
+        d2w_init(&h, 4);
+        g2_reset();
+        h.watch = g2_watch;
+        D2W->host_missing = 1u << 2;
+        CHECK(h_begin(&h, 1, 4, 0) == GZ_OK);
+        if (!(hr = h_newest(&h, 0))) { CHECK(0); h_free(&h); continue; }
+        memcpy(id, hr->id, 32);
+        h_flush(&h, 100000);
+        CHECK(g2_count(&h, 0, GZ_SIGN_REC_ROUND_SIGNED, NULL) == 1);                  /* R4: saved before O1 */
+        CHECK(g2_count(&h, 0, GZ_SIGN_REC_ROUND_COMPLETED, NULL) == 0 && g2_result_send == 0);
+        if (mode == 1 || mode == 2) D2W->host_missing = 0;
+        CHECK(h_restart(&h, 0) == GZ_OK);
+        if (mode == 2) CHECK(h_restart(&h, 0) == GZ_OK);
+        CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_RESULT) == 0);
+        hr = h_find(&h, 0, id);
+        if (mode == 0 || mode == 3) {
+            D2W->host_missing = 0;                                                   /* too late: it has failed */
+            CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_HOST_RESTART);
+            for (int k = 0; k < 4; k++) { h_tick(&h, 0); h_flush(&h, 100000); }
+            CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_RESULT) == 0 && h_count_kind(&h, 0, GZ_SIGN_MSG_COMPLETE) == 0);
+            for (uint32_t g = 1; g <= 4; g++) CHECK(h_count_kind(&h, g, GZ_SIGN_MSG_ACK) == 0);
+            h_free(&h);
+            continue;
+        }
+        CHECK(hr && hr->state == GZ_SIGN_ROUND_ACTIVE);
+        h_tick(&h, 0);
+        CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_RESULT) == 4 && h_count_kind(&h, 0, GZ_SIGN_MSG_COMPLETE) == 4);
+        CHECK(g2_count(&h, 0, GZ_SIGN_REC_ROUND_SIGNED, NULL) == 1 && g2_count(&h, 0, GZ_SIGN_REC_ROUND_COMPLETED, NULL) == 1);
+        if (mode == 2) CHECK(h_restart(&h, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        hr = h_find(&h, 0, id);
+        CHECK(hr && hr->state == GZ_SIGN_ROUND_DONE);
+        for (uint32_t g = 1; g <= 4; g++) g2_check_acked(&h, g, id);
+        CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_RESULT) == 4);
+        h_free(&h);
+    }
+}
+
 /* round_abort's reason in party g's last abort to party `to`, or 0. */
 static uint16_t g2_abort[GZ_SIGN_MAX_PARTICIPANTS][GZ_SIGN_MAX_PARTICIPANTS];
 static void g2_watch_aborts(harness_t *h, uint32_t g, const gz_action_t *a)
@@ -4664,7 +4715,7 @@ int main(int argc, char **argv)
     SECTION("restores", test_restores());
     SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused(), test_g1_reserve_refused()));
     SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_held_full(), test_g2_host_release_order(),
-                   test_g2_opening(), test_g2_member_release_order()));
+                   test_g2_opening(), test_g2_host_kills(), test_g2_member_release_order()));
 #ifdef W_SIGNER_PORT
     hook0 = W_KEY_HOOK_CALLS;
     SECTION("port", (test_port_init(), test_port_honest(), test_port_refused(), test_port_faults(), test_port_own_key(),
