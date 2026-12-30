@@ -1609,20 +1609,13 @@ jobs:
   # in 36 shards, 71 %, over the alarm. 54 is the count --plan names (the
   # smallest within half the limit): 17.7 to 17.8 minutes in each shard,
   # 29.8 at worst (50 %). No weight, factor, alarm or limit is changed.
-  # 41 shards since 2026-12-28 (54 was more than the alarm asks): with the 82
-  # mutants of the penalties sent again after a reorganisation, the order they
-  # leave in and the program's backlog (tests/node/mutants.d/resend.txt,
-  # spec/channel.md 10.3b rules 7 to 9) the list is 1,713 and 1,058 minutes by
-  # the weights. 41 is the smallest count whose fullest shard is under the
-  # alarm: 25.8 minutes in each, 41.2 at worst (69 %); 40 shards: 42.1 (70 %).
-  # 67 shards since 2026-12-30: merged with the chain guards' and the host
-  # recovery's mutants, and with the backlog's mutants moved to the program's
-  # runner (tests/lock/lock_program_mutants.d/resend.txt), the list is 1,828
-  # and 1,197 minutes by the weights. 67 is the count --plan names (the
-  # smallest within half the limit), as 54 was: 17.8 to 17.9 minutes in each
-  # shard, 29.9 at worst (50 %). The 41 above was the smallest count under
-  # the alarm, which left 69 % at worst; 46 would do the same for this list.
-  # No weight, factor, alarm or limit is changed.
+  # 67 shards since 2026-12-30: with the mutants of the penalties sent again
+  # after a reorganisation and of the order they leave in
+  # (tests/node/mutants.d/resend.txt, spec/channel.md 10.3b rules 7 to 9),
+  # merged with the chain guards' and the host recovery's, the list is 1,830
+  # and 1,199 minutes by the weights. 67 is the count --plan names, as 54
+  # was: 17.8 to 17.9 minutes in each shard, 30.0 at worst (50 %). No weight,
+  # factor, alarm or limit is changed.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
