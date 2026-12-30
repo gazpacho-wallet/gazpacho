@@ -394,6 +394,7 @@ static void sc_body(const ct_world_t *w)
         int leaf, kick;
         uint8_t was;
         gz_ct_constants(&t);
+        t.claim_delay = CT_D;   /* term 44 of the round's terms, as gz_ct_from_round hands it in */
         CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) == NULL && leaf == node && kick == -1);
         CHECK(t.leaf_form == GZ_TREE_LEAF_FORM_SOLO && t.vout == vout && t.n == d + 1u && t.capacity == amount &&
               t.path_seq1 == 1);
