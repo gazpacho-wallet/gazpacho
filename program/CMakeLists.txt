@@ -61,7 +61,7 @@ foreach(variant ${GZP_VARIANTS})
     # The stand-ins of the test build's channel command (CHP_CMD_OPEN) over the
     # production port: K, the payout script and the stand-in hold (MT-54),
     # until the opening runs inside the creation round (SL2-B9 B9-5).
-    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c)
+    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c runclock.c)
     target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -693,6 +693,9 @@ if(Python3_Interpreter_FOUND)
   # T15: one network per folder; signet and testnet4 never meet; mainnet refused.
   add_test(NAME program_networks
     COMMAND ${GZP_PY} ${GZP_T}/networks.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/networks)
+  # The run's clock (runclock.h): regtest only, never back, the lobby draft judged by it.
+  add_test(NAME program_run_clock
+    COMMAND ${GZP_PY} ${GZP_T}/run_clock.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/run_clock)
   # T12 (second half) and the release build: no seeded source, no test hooks,
   # kind 32767 never delivered.
   add_test(NAME program_release_build
@@ -1329,7 +1332,7 @@ if(Python3_Interpreter_FOUND)
   # T14: no core probes and no old names left.
   add_test(NAME program_no_probes
     COMMAND ${GZP_PY} ${GZP_T}/no_probes.py ${CMAKE_SOURCE_DIR})
-  set_tests_properties(program_api program_api_limits program_idle_lock program_two_process program_slow_peers program_restore_counter program_networks
+  set_tests_properties(program_api program_api_limits program_idle_lock program_two_process program_slow_peers program_restore_counter program_networks program_run_clock
                        program_release_build program_storage_failure program_loop_liveness PROPERTIES TIMEOUT 300)
   # CI runs ctest in parallel (docs/notes/ci.md). These tests pick a port with
   # free_port() (tests/program/gzp_harness.py and two copies of it): it binds
@@ -1342,7 +1345,7 @@ if(Python3_Interpreter_FOUND)
   # the kernel gave them, so they need no lock.
   set_tests_properties(program_envelope program_links program_loop_liveness program_lobby program_queue_peers
                        program_refusals program_resend_on_connect program_restart_slots program_start_queue
-                       program_two_process program_api program_api_limits program_idle_lock program_conditions_start
+                       program_two_process program_api program_api_limits program_idle_lock program_run_clock program_conditions_start
                        PROPERTIES RESOURCE_LOCK gzp_free_port)
   if(GZ_LIVE_TESTS AND TARGET gazpacho_chain_curl)
     # Read-only: the public signet servers' block 0 and tip, the wallet's

@@ -6,7 +6,9 @@
  *
  * More lines than the first's: "synced" (the view has answered everything; sends before it are a new start's, which may
  * send what it started once more), "told M" (the notice handed to member M's connection), "unswept V" (the item on the
- * host's screen). The view's one more: "time T", the tip's header time. */
+ * host's screen), "t_dl H" (the height the host judges its dates by; 0: it does not know one). The view's two more:
+ * "time T", the tip's header time; "clock S", the run's clock (program/runclock.h): the host's own rules for a tip, none
+ * put aside, on the computer's clock S seconds ahead. Without it the clock is the tip's and any pace is believed. */
 #define main hostrec_engine_main
 #include "hostrec_regtest.c"
 #undef main
@@ -15,12 +17,14 @@
 #include "gazpacho/test_engine.h"
 #include "gazpacho/view.h"
 #include "internal.h"
+#include "../../program/runclock.h"
+#include <time.h>
 
 static h_t NODE;
 static const char *JOURNAL;
 static int KILL;
 static uint8_t STOPPED[N];
-static unsigned TIP, TIP_TIME, TIMER_ON;
+static unsigned TIP, TIP_TIME, TIMER_ON, CLOCKED;
 static struct { unsigned h; uint8_t txid[32]; } VIN[GZ_TREE_MAX_NODES], VOUT[N];
 static struct { int used, is_tx, fresh; uint8_t txid[32]; uint32_t vout, gen; } WATCH[64];
 
@@ -276,6 +280,7 @@ static int node_round(char **a)                            /* STATE TXID VOUT E 
     while (fgets(line, sizeof line, stdin)) {
         if (sscanf(line, "tip %u", &h) == 1) TIP = h;
         else if (sscanf(line, "time %u", &h) == 1) TIP_TIME = h;
+        else if (sscanf(line, "clock %u", &h) == 1) { gzp_run_clock_open(h); CLOCKED = 1; }
         else if (sscanf(line, "in %u %u %79s", &i, &h, t) == 3 && i < TREE.n_nodes) { VIN[i].h = h; read_txid(t, VIN[i].txid); }
         else if (sscanf(line, "out %u %u %79s", &i, &h, t) == 3 && i < N) { VOUT[i].h = h; read_txid(t, VOUT[i].txid); }
         else if (sscanf(line, "stopped %u", &i) == 1 && i < N) STOPPED[i] = 1;
@@ -289,14 +294,14 @@ static int node_round(char **a)                            /* STATE TXID VOUT E 
     NODE.cfg.exit_mem = calloc(1, NODE.cfg.exit_mem_size);
     NODE.cfg.rec_mem_size = gz_node_rec_size();
     NODE.cfg.rec_mem = calloc(1, NODE.cfg.rec_mem_size);
-    NODE.clock = (uint64_t)TIP_TIME * 1000u + 1000u;
+    NODE.clock = CLOCKED ? gzp_run_clock_ms((uint64_t)time(NULL) * 1000u) : (uint64_t)TIP_TIME * 1000u + 1000u;
     planned = load();
     NODE.incarnation = 2;                                  /* the batches read back are an earlier one's */
     h_new_node(&NODE);
     NODE.on_action = act;
     gz_node_rec_channels(NODE.n, &port);
     gz_tdl_rules(&rules);
-    rules.leap_s = 0;                                      /* regtest's blocks keep no pace */
+    if (!CLOCKED) rules.leap_s = 0;                        /* regtest's blocks keep no pace */
     gz_node_rec_rules(NODE.n, &rules);
     if (h_start(&NODE) != GZ_OK) die("the start");
     for (unsigned m = 0; m < N; m++) {
@@ -331,6 +336,7 @@ static int node_round(char **a)                            /* STATE TXID VOUT E 
             if (strncmp(NODE.log[k].text, "result ", 7) == 0 && strncmp(NODE.log[k].text, "result 200", 10) != 0) die(NODE.log[k].text);
     }
     look();
+    printf("t_dl %u\n", gz_node_rec_t_dl(NODE.n));
     for (uint32_t m = 0; m < N; m++) {
         gz_rec_status_t s;
         if (!gz_node_rec_status(NODE.n, scope, m, &s)) die("a place");

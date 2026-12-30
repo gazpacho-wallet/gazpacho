@@ -494,6 +494,57 @@ class Net:
             n.stop()
 
 
+class RunClock:
+    """The run's clock, moved with the blocks (program/runclock.h).
+
+    The host's date check (core/exit/exit_tdl.c) believes a tip that goes up no
+    faster than its clock: a block per 300 s, and 12 more. A test that mines
+    faster moves the clock instead of the check: before each block, every
+    program of the run and every node (setmocktime, so that the block's header
+    carries the same time) goes BLOCK_S ahead. BLOCK_S is that same 300 s and no
+    more: the check counts a block per 300 s of silence too, and a clock moved
+    faster than the blocks would make it judge its dates early.
+
+    net: the run's Net (None: programs only). Every program is started with
+    args() (also when it is started again, or its clock would go back) and
+    stdin=True, then given to add(). Move the clock once the factory is Live: a
+    lobby's deadline, a signing budget and an invoice's expiry are times on it."""
+
+    BLOCK_S = 300
+
+    def __init__(self, net=None):
+        self.net, self.ahead, self.procs = net, 0, []
+
+    def args(self):
+        return ["--test-commands", "--test-clock-ahead", str(self.ahead)]
+
+    def add(self, proc):
+        self.procs.append(proc)
+        return proc
+
+    def forward(self, seconds):
+        """Programs first, each one's answer waited for: no block is ever ahead of a program's clock."""
+        if seconds < 0:
+            raise ValueError("the run's clock never goes back")
+        self.ahead += seconds
+        for p in [p for p in self.procs if p.p.poll() is None]:
+            at = p.mark()
+            p.send("clock-ahead %d" % self.ahead)
+            m = p.wait_for(r"test-clock ahead=%d ok=(\d)" % self.ahead, start=at)
+            if m is None or m.group(1) != "1":
+                raise RuntimeError("%s did not move its clock to %d" % (p.name, self.ahead))
+        for n in self.net.nodes if self.net else []:
+            n.rpc("setmocktime", int(time.time()) + self.ahead)
+
+    def mine(self, n=1, address=None):
+        """n blocks, one by one, the clock moved before each."""
+        hashes = []
+        for _ in range(n):
+            self.forward(self.BLOCK_S)
+            hashes += self.net.mine(1, address)
+        return hashes
+
+
 # -- transactions ------------------------------------------------------------
 def varint(n):
     if n < 0xfd:

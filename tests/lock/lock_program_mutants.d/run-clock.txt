@@ -1,0 +1,11 @@
+# The run's clock (program/runclock.h, test builds on regtest only): each guard of the option and of the command, and
+# the lobby draft read by the same clock. tests/program/run_clock.py names each beside the assertion that ends it.
+# tests: ^program_run_clock$
+rclk-any-network	program/options.c	if (strcmp(o->network, "regtest") != 0) {   /* which	if (0) {   /* which
+rclk-restart	program/options.c	gzp_run_clock_open((uint64_t)o->test_clock_ahead - 1u);	gzp_run_clock_open(0);
+rclk-unmoved	program/options.c	return gzp_run_clock_ms((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);	return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+rclk-unopened	program/runclock.c	if (!opened) return 0;	(void)opened;
+rclk-back	program/runclock.c	if (ahead_s < __atomic_load_n(&ahead, __ATOMIC_ACQUIRE)) return 0;	(void)0;
+rclk-no-bound	program/runclock.c	if (ahead_s > GZP_RUN_CLOCK_MAX_S) return 0;	(void)0;
+rclk-junk	program/executor.c	&& !*end && gzp_run_clock_set(s)	&& gzp_run_clock_set(s)
+rclk-draft-clock	program/api_calls.c	if (o->deadline <= gzp_wall_ms() / 1000u)	if (o->deadline <= (uint64_t)time(NULL))
