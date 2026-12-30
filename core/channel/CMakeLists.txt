@@ -138,8 +138,8 @@ foreach(first 0 10 20 30)
   add_test(NAME channel_feechange_histories_${first} COMMAND test_channel_feechange histories 10 ${first})
 endforeach()
 # A few long histories: 1,000 steps each.
-foreach(first 100 102)
-  add_test(NAME channel_feechange_long_${first} COMMAND test_channel_feechange histories 2 ${first} 1000)
+foreach(first 100 103)
+  add_test(NAME channel_feechange_long_${first} COMMAND test_channel_feechange histories 3 ${first} 1000)
   set_tests_properties(channel_feechange_long_${first} PROPERTIES LABELS slow)
 endforeach()
 # HH-43 alone: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2).

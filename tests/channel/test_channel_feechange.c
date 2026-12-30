@@ -292,7 +292,7 @@ static void exact(void)
             CHECK((fee ? sim_call_fee(&S, &S.host, top) : sim_call_add(&S, &S.host, top, hs, 700)) == GZ_CHE_OK);
             /* the host's side is spoken for: its own payment still on its way leaves no room for a higher rate */
             if (!fee) CHECK(!may_fee(200));
-            CHECK(run(order) == 0 && healthy());   /* Kills ffa-no-slots, ffa-one-slot-less, ffa-no-topup, ffa-host-side-less. */
+            CHECK(run(order) == 0 && healthy());   /* Kills ffa-no-slots, ffa-one-slot-less, ffa-no-topup, ffa-host-side-less, ffa-host-least-known. */
             st = S.host.e->p.own_state;
             CHECK(st.n_htlcs == SLOTS + (fee ? 0u : 1u) && st.member_balance == 1);
             CHECK(st.commit_feerate == (fee ? top : 100u));
@@ -399,19 +399,7 @@ static uint64_t model_need(uint64_t rate, uint64_t outputs, uint64_t payments, u
 typedef struct {
     uint64_t rate, most, offered;
     uint32_t host_outputs, member_outputs;
-    uint32_t member_held;   /* of the member's: still holding one of its slots, not gone for good from both sides */
 } log_t;
-
-static int gone_for_good(const gz_che_persist_t *p, const gz_che_upd_t *add)
-{
-    uint32_t i;
-    for (i = 0; i < p->n_upd; i++) {
-        const gz_che_upd_t *x = &p->upd[i];
-        if ((x->kind == GZ_CHE_FULFILL || x->kind == GZ_CHE_FAIL) && x->from != add->from && x->id == add->id)
-            return x->m_sig && x->m_ack && x->o_sig && x->o_ack;
-    }
-    return 0;
-}
 
 static log_t read_log(const gz_che_persist_t *p)
 {
@@ -432,7 +420,6 @@ static log_t read_log(const gz_che_persist_t *p)
         } else {
             l.offered += u->amount;
             l.member_outputs += output;
-            if (!gone_for_good(p, u)) l.member_held += output;
         }
     }
     return l;
@@ -453,7 +440,7 @@ static int model_ahead(const gz_che_t *e)
 {
     const log_t l = read_log(&e->p);
     if (e->p.role == GZ_CH_SIDE_HOST) {
-        uint64_t open = SLOTS - l.member_held, money = l.most / HMIN;
+        uint64_t open = l.member_outputs < SLOTS ? SLOTS - l.member_outputs : 0, money = l.most / HMIN;
         return model_pays(l.rate, l.most, l.host_outputs + l.member_outputs + (open < money ? open : money), l.most > 0);
     }
     /* the member knows what it has sent: raised only when that can take its own balance below 330 sat */
@@ -467,7 +454,7 @@ static int model_ahead(const gz_che_t *e)
 static int joint_holds(void)
 {
     const log_t h = read_log(&S.host.e->p), m = read_log(&S.member.e->p);
-    uint64_t mine = m.member_held, money = h.most / HMIN;
+    uint64_t mine = m.member_outputs, money = h.most / HMIN;
     return model_pays(h.rate, h.most, h.host_outputs + (mine < money ? mine : money),
                       h.most > 0 && S.member.e->p.member_base < m.offered + 330);
 }
@@ -691,7 +678,7 @@ static void lowered(void)
     start();
     fund(850000);
     top = brink();
-    CHECK(rogue_fee(top) && may_fee(top - 1) && !may_fee(top + 1));
+    CHECK(rogue_fee(top) && may_fee(top - 1) && !may_fee(top + 1));   /* Kills ffa-raised-over-force. */
     CHECK(sim_call_fee(&S, &S.host, 20000) == GZ_CHE_OK && run(0) == 0 && healthy());
     CHECK(S.member.e->p.own_state.commit_feerate == 20000);
     sim_free(&S);
@@ -742,6 +729,28 @@ static void window(void)
         }
         sim_free(&S);
     }
+    /* the member's answers are the rule's, about a pending rate at and just under the brink, for a payment without an
+     * output, with one, and with one that leaves the member 331, 330, 329, 1 and 0 sat */
+    if (MEMBER_ON) {
+        static const uint64_t amounts[] = {1, 1000, HMIN - 1, HMIN, 4669, 4670, 4671, 4999, 5000};
+        long yes = 0, no = 0;
+        for (over = 0; over <= 12; over++) {
+            uint64_t rate;
+            uint32_t i;
+            start_with(5000);
+            S.member.e->cfg.fee_ceiling = S.member.cfg.fee_ceiling = GZ_CH_FEERATE_MAX;
+            rate = brink() / 100 * (100 - 2 * over);
+            CHECK(rogue_fee(rate) && sim_deliver(&S, &S.member) == GZ_CHE_OK);
+            for (i = 0; i < sizeof amounts / sizeof amounts[0]; i++) {
+                const int may = member_may_add(amounts[i]);
+                CHECK(may == model_with_at(&S.member, GZ_CHE_ADD, amounts[i]));
+                yes += may;
+                no += !may;
+            }
+            sim_free(&S);
+        }
+        CHECK(yes > 20 && no > 20);
+    }
 }
 
 /* ---- histories: two honest sides ---- */
@@ -761,7 +770,7 @@ static int npm;
 static struct {
     long steps, fee_set, fee_refused, fee_crossing, add_set, add_refused, add_at_most, member_set, member_refused,
         lost_failed, lost_stuck, model_differs, joint_broken, member_refusals, reconnections, restarts, crashes, quiet,
-        frozen, small_filled;
+        frozen, small_filled, member_judged;
 } T;
 
 /* The secret and the id of one payment offered to `nd` that it holds for good and has neither taken nor failed, from a
@@ -814,16 +823,25 @@ static void compact(sim_node_t *nd)
     nd->n_saves = 1;
 }
 
+static int released_in(const gz_che_persist_t *p)
+{
+    uint32_t i;
+    for (i = 0; i < p->n_upd; i++)
+        if (p->upd[i].kind == GZ_CHE_FULFILL && p->upd[i].from == GZ_CH_SIDE_MEMBER) return 1;
+    return 0;
+}
+
 /* The member offers `amount`; its engine's answer against the rule's. */
 static void member_offers(uint64_t amount)
 {
     const gz_che_persist_t *p = &S.member.e->p;
     const log_t l = read_log(p);
-    /* no other reason of the member's engine to refuse: an output of its own (so outside L6's budget), the money at
-     * hand whatever becomes of its other payments, a slot */
-    const int open = amount >= HMIN && p->member_base >= l.offered + amount && pending_of(S.member.e, GZ_CH_SIDE_MEMBER) < SLOTS &&
-                     p->n_upd < GZ_CHE_MAX_UPD && !p->reest;
+    /* no other reason of the member's engine to refuse: L6's budget (an output of its own, and no released payment
+     * still exposed), the money at hand whatever becomes of its other payments, a slot */
+    const int open = amount >= HMIN && !released_in(p) && p->member_base >= l.offered + amount &&
+                     pending_of(S.member.e, GZ_CH_SIDE_MEMBER) < SLOTS && p->n_upd < GZ_CHE_MAX_UPD && !p->reest;
     const int model = model_with_at(&S.member, GZ_CHE_ADD, amount);
+    T.member_judged += open;
     if (sim_call_add(&S, &S.member, amount, new_pm(), 700) == GZ_CHE_OK) {
         T.member_set++;
         if (MEMBER_ON && !model) T.model_differs++;
@@ -1029,9 +1047,10 @@ static void histories(int runs, int base, int steps)
         CHECK(T.fee_set > runs && T.fee_refused > runs / 4 && T.fee_crossing > runs / 4);
         CHECK(T.add_set > runs && T.add_at_most > runs / 2 && T.member_set > runs);
         CHECK(T.reconnections > runs && T.restarts > runs && T.crashes > runs / 4 && T.quiet > runs);
+        CHECK(T.member_judged > runs);
         CHECK(T.member_refusals > 0 && T.small_filled > runs / 4);
         CHECK(lost == 0);   /* Kills ffa-off, ffa-fee-unchecked, ffa-add-unchecked, ffa-no-slots. */
-        CHECK(T.model_differs == 0);   /* Kills ffa-slot-more, ffa-one-slot-less, ffa-rate-in-force. */
+        CHECK(T.model_differs == 0);   /* also seen here: ffa-slot-more, ffa-one-slot-less, ffa-small-slot-used, ffa-rate-in-force */
         CHECK(T.joint_broken == 0);
         CHECK(T.frozen == 0);
     } else {

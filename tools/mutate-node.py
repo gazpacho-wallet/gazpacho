@@ -82,7 +82,6 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "core/channel/channel_engine",   # SL2-B9 B9-5: the opening's order and S5 (chan_engine.c)
          "core/channel/channel_reconnect",   # rev285b: the channel_reestablish nonce kept for a resent commitment
          "core/channel/channel_refusals",   # rule 38: a refusal lost or repeated (chan_engine.c, channel.md 7.4, 12.1)
-         "core/channel/channel_feechange",   # rule 39: the host's floor on the commitments still to come (channel.md 7.1)
          "feecap",   # B0-10: the fee cap's rules (gazpacho/feecap.h)
          "core/payment/payment_ext",   # Slice 5 piece 1: the wider network's signed quote (gazpacho/payment_ext.h)
          "core/payment/payment_hnode",   # Slice 5 piece 2: the host's node port and its rules (gazpacho/host_node.h)
@@ -99,12 +98,17 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
-         "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         "node_j1_ax_drop2",   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         # rules 39 and 40: the host's floor on the commitments still to come (channel.md 7.1). Last: with its random
+         # histories the slowest of the engine's tests, and no other test's mutant should wait for it
+         "core/channel/channel_feechange"]
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
-MODES = {"node_leave": [[], ["hostile"]]}
+# test_channel_feechange holds its random histories as a mode of its own (the ctests channel_feechange_histories_*).
+MODES = {"node_leave": [[], ["hostile"]],
+         "core/channel/channel_feechange": [[], ["histories", "40", "0"]]}
 
 
 def test_runs(build):
