@@ -107,7 +107,8 @@ static void zero_to_600(void)
     start(&inv, AMT);
     a_before = S.host.n_log;
     CHECK(sp_host_pay(&S, SP_B, 1, &inv, &why) == GZ_PAY_OK && why == GZ_PAY_WHY_NONE);
-    /* saved first, then sent, once: the payer's record (P2, anchored), then update_add_htlc of the amount */
+    /* saved first, then sent, once: the payer's record (P2, anchored), then update_add_htlc of the amount.
+     * Kills hostpay-saved-first */
     CHECK(S.out->n == 2);
     CHECK(S.out->act[0].kind == GZ_PAY_ACT_SAVE && (S.out->act[0].records & GZ_PAY_REC_PAYMENT));
     CHECK(gz_pay_record_type(S.out->act[0].records) == 0x00060004u);
@@ -133,7 +134,7 @@ static void zero_to_600(void)
     }
     CHECK(S.payer.n_log == 0 || S.payer.log[S.payer.n_log - 1].kind != GZ_PAY_ACT_SEND || sp_sent(&S.payer, 0, GZ_CHE_MSG_ADD) == 0);
     o = sp_host_payment(&S, 1);
-    CHECK(o && o->state == GZ_PAY_OUT_DONE && o->has_preimage);
+    CHECK(o && o->state == GZ_PAY_OUT_DONE && o->has_preimage);   /* Kills hostpay-fulfil-own */
     if (o) {
         gz_ch_sha256(o->preimage, 32, h);
         CHECK(memcmp(h, inv.hash, 32) == 0);   /* the host's proof of payment */
@@ -151,7 +152,7 @@ static void zero_to_600(void)
     CHECK(S.host.jp->outp[0].used && S.host.jp->outp[0].state == GZ_PAY_OUT_DONE && S.host.jc[SP_B]->own_state.member_balance == AMT);
     clean();
     no_force();
-    /* a member cannot start one, and the host cannot use the member's call */
+    /* a member cannot start one, and the host cannot use the member's call. Kills hostpay-role, hostpay-ch-range */
     CHECK(sp_invoice(&S, 100000u, &inv, &why) == GZ_PAY_OK);
     S.out->n = 7;
     CHECK(gz_pay_host_send(S.payee.pay, 0, rid, &inv, &why, S.out) == GZ_PAY_E_ARG && S.out->n == 7);
@@ -251,7 +252,7 @@ static void cap(void)
     untouched(saves, acts);
     CHECK(sp_sync(&S) == 0);
     CHECK(sp_bal(&S.payee, 0) == 0 && sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
-    /* exactly the cap: paid */
+    /* exactly the cap: paid. Kills hostpay-cap-edge */
     CHECK(sp_host_pay(&S, SP_B, 2, &inv, &why) == GZ_PAY_OK);
     CHECK(sp_sync(&S) == 0);
     CHECK(sp_bal(&S.payee, 0) == CAP && state_of(2) == GZ_PAY_OUT_DONE);
@@ -267,8 +268,47 @@ static void cap(void)
     CHECK(sp_bal(&S.payee, 0) == CAP);
     clean();
     sp_free(&S);
+    /* whatever cap the channel's signer is configured with (a stand-in's is lifted, MT-54): the host's own
+     * payment keeps the member's sum at UNPROTECTED_MAX, pending payments counted. Kills hostpay-cap,
+     * hostpay-cap-over, hostpay-cap-pending */
+    {
+        gz_pay_invoice_t half;
+        start(&inv, CAP);
+        S.host.e[SP_B]->cfg.balance_cap = UINT64_MAX;
+        big = inv;
+        big.amount_msat = (CAP + 1u) * 1000u;
+        saves = S.host.n_saves;
+        acts = S.host.acts;
+        CHECK(sp_host_pay(&S, SP_B, 1, &big, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+        untouched(saves, acts);
+        CHECK(sp_invoice(&S, 5000000u, &half, &why) == GZ_PAY_OK);
+        S.hold_fulfill_b = 1;   /* 5,000 pending, not yet the member's */
+        CHECK(sp_host_pay(&S, SP_B, 2, &half, &why) == GZ_PAY_OK);
+        CHECK(sp_sync(&S) == 0);
+        CHECK(state_of(2) == GZ_PAY_OUT_PENDING);
+        one = inv;
+        one.hash[3] ^= 1;
+        one.amount_msat = 5001000u;
+        saves = S.host.n_saves;
+        CHECK(sp_host_pay(&S, SP_B, 3, &one, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+        CHECK(S.out->n == 0 && S.host.n_saves == saves && state_of(3) == 0);
+        S.hold_fulfill_b = 0;
+        CHECK(sp_sync(&S) == 0);
+        CHECK(sp_bal(&S.payee, 0) == 5000u);
+        sp_free(&S);
+        /* and a signer's cap below it is kept too, by the same answer. Kills hostpay-cap-engine */
+        start(&inv, AMT);
+        S.host.e[SP_B]->cfg.balance_cap = AMT - 1u;
+        saves = S.host.n_saves;
+        acts = S.host.acts;
+        CHECK(sp_host_pay(&S, SP_B, 1, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+        untouched(saves, acts);
+        sp_free(&S);
+    }
     /* the terms' limits: below payment_min, above payment_max, above the in-flight limit, not whole satoshis,
-     * no amount, no payment_secret: each refused with nothing saved */
+     * no amount, no payment_secret: each refused with nothing saved. Kills (by case) hostpay-min, hostpay-max,
+     * hostpay-inflight, hostpay-whole-sat, hostpay-secret, hostpay-cltv-max, hostpay-l8a, hostpay-stop-date,
+     * hostpay-force-by, hostpay-l1, hostpay-offline, hostpay-gate-open */
     {
         static const struct { int f; uint8_t why; } C[] = {
             {0, GZ_PAY_WHY_BELOW_PAYMENT_MIN}, {1, GZ_PAY_WHY_ABOVE_PAYMENT_MAX}, {2, GZ_PAY_WHY_ABOVE_RECEIVABLE},
@@ -337,7 +377,7 @@ static void twice(void)
     CHECK(sp_host_pay(&S, SP_B, 2, &inv, &why) == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID && S.out->n == 0);
     CHECK(sp_sync(&S) == 0);
     CHECK(sp_bal(&S.payee, 0) == AMT && state_of(1) == GZ_PAY_OUT_DONE && state_of(2) == 0);
-    /* and after it is paid */
+    /* and after it is paid. Kills hostpay-invoice-once */
     CHECK(sp_host_pay(&S, SP_B, 1, &inv, &why) == GZ_PAY_OK && S.out->n == 0);
     CHECK(sp_host_pay(&S, SP_B, 3, &inv, &why) == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID && S.out->n == 0);
     CHECK(sp_sync(&S) == 0);
@@ -350,8 +390,13 @@ static void twice(void)
         bad.secret[5] ^= 1;
         CHECK(sp_host_pay(&S, SP_B, 4, &bad, &why) == GZ_PAY_OK);
         CHECK(sp_sync(&S) == 0);
-        CHECK(state_of(4) == GZ_PAY_OUT_FAILED && sp_bal(&S.payee, 0) == AMT);
+        CHECK(state_of(4) == GZ_PAY_OUT_FAILED && sp_bal(&S.payee, 0) == AMT);   /* Kills hostpay-done-preimage */
         CHECK(sp_host_payment(&S, 4)->fail_code == GZ_PAY_F_INCORRECT_OR_UNKNOWN);
+        /* its request again, even with the right invoice: the failed payment on record, nothing sent.
+         * Kills hostpay-request-once */
+        CHECK(sp_host_pay(&S, SP_B, 4, &b, &why) == GZ_PAY_OK && S.out->n == 0);
+        CHECK(sp_sync(&S) == 0);
+        CHECK(state_of(4) == GZ_PAY_OUT_FAILED && sp_bal(&S.payee, 0) == AMT);
         CHECK(sp_host_pay(&S, SP_B, 5, &b, &why) == GZ_PAY_OK && why == GZ_PAY_WHY_NONE);
         CHECK(sp_sync(&S) == 0);
         CHECK(state_of(5) == GZ_PAY_OUT_DONE && sp_bal(&S.payee, 0) == AMT + 400u);
@@ -370,7 +415,7 @@ static void expired(void)
     uint32_t saves;
     long acts;
     start(&inv, AMT);
-    S.now = inv.expires_at;   /* at its expiry: expired */
+    S.now = inv.expires_at;   /* at its expiry: expired. Kills hostpay-expired */
     sp_set_tip(&S, S.tip);
     saves = S.host.n_saves;
     acts = S.host.acts;
@@ -390,7 +435,7 @@ static void expired(void)
     S.now = inv.expires_at;
     sp_set_tip(&S, S.tip);
     settle();
-    CHECK(state_of(1) == GZ_PAY_OUT_FAILED && sp_host_payment(&S, 1)->why == GZ_PAY_WHY_EXPIRED);
+    CHECK(state_of(1) == GZ_PAY_OUT_FAILED && sp_host_payment(&S, 1)->why == GZ_PAY_WHY_EXPIRED);   /* Kills hostpay-readd-expiry */
     CHECK(sp_bal(&S.payee, 0) == 0 && sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
     sp_free(&S);
 
@@ -411,7 +456,7 @@ static void expired(void)
     CHECK(S.host.crashed);
     sp_set_tip(&S, S.tip + inv.c + GZ_PAY_PAD - gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) + 1u);   /* one block past L8a */
     settle();
-    CHECK(state_of(1) == GZ_PAY_OUT_FAILED && sp_host_payment(&S, 1)->why == GZ_PAY_WHY_TOO_CLOSE_TO_END);
+    CHECK(state_of(1) == GZ_PAY_OUT_FAILED && sp_host_payment(&S, 1)->why == GZ_PAY_WHY_TOO_CLOSE_TO_END);   /* Kills hostpay-readd-dates */
     CHECK(sp_bal(&S.payee, 0) == 0 && sp_sent(&S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
     sp_free(&S);
 }
@@ -434,7 +479,8 @@ static void other_member(void)
     untouched(saves, acts);
     CHECK(sp_host_pay(&S, SP_A, 1, &mine, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_NO_CHANNEL);
     untouched(saves, acts);
-    /* field by field: another payee key, another alias, another host */
+    /* field by field: another payee key, another alias, another host. Kills hostpay-own-payee, hostpay-own-alias,
+     * hostpay-own-host */
     for (f = 0; f < 3; f++) {
         x = mine;
         if (f == 0) memcpy(x.payee_id, theirs.payee_id, 33);
@@ -494,10 +540,28 @@ static void two_at_once(void)
     CHECK(sp_sync(&S) == 0);
     CHECK(sp_bal(&S.payee, 0) == AMT && sp_bal(&S.payer, 0) == 700u);
     CHECK(state_of(1) == GZ_PAY_OUT_DONE && state_of(2) == GZ_PAY_OUT_DONE);
-    /* the host's own payments count in the in-flight limit of a payment it forwards (PM-10 step 5) */
     clean();
     sp_free(&S);
-    /* five at once: the channel takes four each way (7.5); the fifth is refused with nothing saved */
+    /* the host's own pending payments count in the in-flight limit (PM-10 step 5). Kills hostpay-inflight-own */
+    start(&a, AMT);
+    S.host.pay->cfg.ch[SP_B].max_in_flight_sat = 1000u;
+    S.hold_fulfill_b = 1;
+    CHECK(sp_host_pay(&S, SP_B, 1, &a, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    b = a;
+    b.hash[2] ^= 1;
+    b.amount_msat = 401000u;
+    saves = S.host.n_saves;
+    CHECK(sp_host_pay(&S, SP_B, 2, &b, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+    CHECK(S.out->n == 0 && S.host.n_saves == saves && state_of(2) == 0);
+    CHECK(sp_invoice(&S, 400000u, &c, &why) == GZ_PAY_OK);
+    CHECK(sp_host_pay(&S, SP_B, 3, &c, &why) == GZ_PAY_OK);
+    S.hold_fulfill_b = 0;
+    CHECK(sp_sync(&S) == 0);
+    CHECK(sp_bal(&S.payee, 0) == 1000u);
+    sp_free(&S);
+    /* five at once: the channel takes four each way (7.5); the fifth is refused with nothing saved.
+     * Kills hostpay-count */
     {
         gz_pay_invoice_t v[5];
         uint8_t i;
@@ -607,7 +671,8 @@ static void beside_forward(void)
     {
         uint64_t payer0;
         uint32_t saves;
-        /* the host's own first: the payer's is failed back by the host, never offered to the member */
+        /* the host's own first: the payer's is failed back by the host, never offered to the member.
+         * Kills hostpay-one-forward */
         CHECK(sp_init(&S, ctx));
         CHECK(sp_invoice_of(&S, &S.payer, 5000000u, &first, &why) == GZ_PAY_OK);
         CHECK(sp_host_pay(&S, SP_A, 1, &first, &why) == GZ_PAY_OK);
@@ -634,7 +699,8 @@ static void beside_forward(void)
         clean();
         no_force();
         sp_free(&S);
-        /* the payer's first: the host's own is refused with nothing saved, and the payer's is paid */
+        /* the payer's first: the host's own is refused with nothing saved, and the payer's is paid.
+         * Kills hostpay-one-own */
         CHECK(sp_init(&S, ctx));
         CHECK(sp_invoice_of(&S, &S.payer, 5000000u, &first, &why) == GZ_PAY_OK);
         CHECK(sp_host_pay(&S, SP_A, 1, &first, &why) == GZ_PAY_OK);
@@ -828,7 +894,7 @@ static void locks(void)
     no_force();
     sp_free(&S);
     /* a member whose own cap is lower (L5) refuses the credit (update_refused), as it refuses any payment
-     * above it today: the payment fails, nothing is paid, and it is not offered again */
+     * above it today: the payment fails, nothing is paid, and it is not offered again. Kills hostpay-refused-once */
     start(&inv, AMT);
     S.payee.e[0]->cfg.balance_cap = AMT - 1u;
     CHECK(sp_host_pay(&S, SP_B, 1, &inv, &why) == GZ_PAY_OK);
@@ -840,7 +906,7 @@ static void locks(void)
     CHECK(S.host.e[SP_B]->p.n_upd == 0);
     no_force();
     sp_free(&S);
-    /* H22: a host restored from a backup and not proved current pays nothing */
+    /* H22: a host restored from a backup and not proved current pays nothing. Kills hostpay-h22 */
     {
         gz_pay_persist_t *bp = calloc(1, sizeof *bp);
         gz_che_persist_t *bc[2];
@@ -865,7 +931,7 @@ static void locks(void)
         sp_free(&S);
     }
     /* a reconnection forgets the offer before any commitment: offered again once under the same record,
-     * paid once; forgotten twice, failed and never a third add */
+     * paid once; forgotten twice, failed and never a third add. Kills hostpay-readd-once */
     start(&inv, AMT);
     CHECK(sp_host_pay(&S, SP_B, 1, &inv, &why) == GZ_PAY_OK);
     CHECK(sp_reconnect(&S, &S.host, SP_B));

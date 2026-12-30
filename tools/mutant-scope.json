@@ -102,6 +102,7 @@
     "test_payment_extpay",
     "test_payment_forward",
     "test_payment_hnode",
+    "test_payment_hostpay",
     "test_payment_onion",
     "test_payment_payee",
     "test_payment_payer",

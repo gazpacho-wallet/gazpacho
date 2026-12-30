@@ -182,11 +182,12 @@ def run(f):
                 "one satoshi above the cap (%d sat)" % (H.CAP + 1))
         refused(f, "m3", inv2, "not_live", "m2's invoice over m3's channel")
         refused(f, "m2", forged(inv2, expires_at=1), "expired", "an expired invoice")
+        # Kills hostpay-glue-not-host
         refused(f, "m2", inv2, None, "a member's own process given the host's command", proc=f.members["m2"].proc)
     no_invoice(f, "m1", H.CAP - 600 + 1, "m1, holding 600, issues no invoice for one satoshi more than it can receive")
 
     # 4. the same invoice twice pays once
-    if first:
+    if first:   # Kills hostpay-glue-already
         refused(f, "m1", first, "already_paid", "the paid invoice again")
     if inv2:
         r, why = host_send(f, "m2", inv2)
