@@ -51,6 +51,13 @@ Scenarios (all run by default):
           destination. A wallet restored from its words finds every swept
           coin on its receive chain within the gap of 20: exactly
           74,978 + 19,000.
+  refee   (job sweeps2, D-sweeps2-4) b = 60,000: the sweep is sent at fee 14
+          and no block takes it for a day and a half at a steady estimate:
+          it stays the one version, fee 14 (the clock alone raises no fee).
+          The estimate at 1,099 sat/kvB changes nothing; at 5,000 the engine
+          builds the second version at exactly that rate, fee 690, which the
+          node accepts as a replacement (BIP 125) and which confirms:
+          member 1 receives exactly 60,000 - 690.
 
 usage: sweep_regtest.py SWEEP_REGTEST WORKDIR [SCENARIO...]
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
@@ -221,9 +228,9 @@ def tick(node, tool, f, state, est=RATE, enabled=1, kill="-", send=True):
     return out
 
 
-def check_sweep(node, f, txid, items, tag, dest=None):
+def check_sweep(node, f, txid, items, tag, dest=None, rate=RATE):
     """From the chain: the sweep spends exactly `items`, pays the fresh address exactly their sum less a fee of
-    ceil(0.1 x vsize); returns (amount, fee)."""
+    ceil(rate x vsize / 1000) (0.1 sat/vB unless given); returns (amount, fee)."""
     tx = node.rpc("getrawtransaction", txid, True)
     spent = sorted((i["txid"], i["vout"]) for i in tx["vin"])
     want = sorted((it["txid"], int(it["vout"])) for it in items)
@@ -233,9 +240,9 @@ def check_sweep(node, f, txid, items, tag, dest=None):
     total = sum(int(it["value"]) for it in items)
     amount = sats(tx["vout"][0]["value"])
     fee = total - amount
-    assert fee == math.ceil(RATE * tx["vsize"] / 1000), (fee, tx["vsize"])
+    assert fee == math.ceil(rate * tx["vsize"] / 1000), (fee, tx["vsize"])
     print(f"[{tag}] sweep {txid[:16]}.. spends {len(items)} output(s) of {total} sat, vsize {tx['vsize']}, fee {fee} "
-          f"(ceil(0.1 x {tx['vsize']})), pays member 1's receive address exactly {amount}")
+          f"(ceil({rate / 1000:g} x {tx['vsize']})), pays member 1's receive address exactly {amount}")
     return amount, fee
 
 
@@ -512,8 +519,53 @@ def scenario_spent(node, tool, work, tag):
     restored_finds(node, tool, f, tag, amount + other_amount)
 
 
+def scenario_refee(node, tool, work, tag):
+    f = build(node, tool, tag, False)
+    state = os.path.join(work, tag + ".sweep")
+    c = leave(node, f)
+    tl = item_of(f, 1)
+    mine(node, f, W - 1)                                       # tip C + 143: due
+    o = tick(node, tool, f, state)
+    assert o["tip"] == c + W - 1 and len(o["built"]) == 1 and int(o["built"][0]["fee"]) == 14, o
+    first = o["built"][0]["txid"]
+    assert node.rpc("getrawmempool") == [first]
+    # a day and a half of blocks that leave it out, the estimate steady: the one version is offered at every tip
+    # (not sent again here: the node still holds it), no other is built, and the node holds it alone
+    for _ in range(W + W // 2):
+        node.rpc("generateblock", f["addr"], [])
+        o = tick(node, tool, f, state, send=False)
+        assert o["built"] == [] and [x["txid"] for x in o["send"]] == [first], o
+    assert node.rpc("getrawmempool") == [first] and conf_height(node, first) is None
+    days = node.rpc("getblockcount") - (c + W - 1)
+    # the estimate a little higher, short of the rate plus the incremental relay fee: nothing
+    o = tick(node, tool, f, state, est=1099, send=False)
+    assert o["built"] == [] and [x["txid"] for x in o["send"]] == [first], o
+    # the estimate at 5 sat/vB: the second version, at exactly that rate, saved, then sent; the node takes it as
+    # the replacement of the first
+    o = tick(node, tool, f, state, est=5000, send=False)
+    assert len(o["built"]) == 1 and o["saved"] == [0] and int(o["built"][0]["fee"]) == 690 and \
+        int(o["built"][0]["rate"]) == 5000 and int(o["built"][0]["amount"]) == BAL - 690, o
+    second = o["built"][0]["txid"]
+    assert second != first and o["send"][-1]["txid"] == second, o
+    assert node.rpc("sendrawtransaction", o["send"][-1]["tx"]) == second
+    assert node.rpc("getrawmempool") == [second]
+    mine(node, f)
+    h = conf_height(node, second)
+    assert h == node.rpc("getblockcount") and conf_height(node, first) is None
+    mine(node, f, B - 1)
+    o = tick(node, tool, f, state, est=5000)
+    assert len(o["returned"]) == 1 and int(o["returned"][0]["height"]) == h and o["built"] == [] and o["send"] == [], o
+    v = o["view"][tl["i"]]
+    assert v["state"] == "returned" and v["txid"] == second and int(v["returned"]) == BAL - 690, v
+    amount, fee = check_sweep(node, f, second, [tl], tag, rate=5000)
+    assert fee == 690 and amount == BAL - 690 and wallet_holds(node, f) == BAL - 690, (amount, fee)
+    print(f"[{tag}] sent at fee 14 and left out of {days} blocks at a steady estimate: still the one version, fee 14; "
+          f"at an estimate of 1,099 sat/kvB nothing; at 5,000 the second version {second[:16]}.. at fee 690 replaced "
+          f"it in the node's mempool and confirmed at {h}: member 1's wallet holds exactly {BAL} - 690 = {amount}")
+
+
 SCENARIOS = {"plain": scenario_plain, "reorg": scenario_reorg, "htlcs": scenario_htlcs, "batch": scenario_batch,
-             "release": scenario_release, "spent": scenario_spent}
+             "release": scenario_release, "spent": scenario_spent, "refee": scenario_refee}
 
 
 def main():

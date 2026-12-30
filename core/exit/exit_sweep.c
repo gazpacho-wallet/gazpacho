@@ -276,31 +276,56 @@ static uint32_t free_slot(const gz_xsw_t *s)
     return GZ_XSW_MAX_SWEEPS;
 }
 
-/* The next version of sweep k, if one is due now (RE-FEE in exit_sweep.h): 1 with its rate and fee. */
+/* The next version of sweep k, if one is due now (RE-FEE in exit_sweep.h): 1 with its rate and fee. The clock
+ * alone never raises a fee (D-sweeps2-4): a new version needs an estimate risen past the version's rate, pays
+ * that estimate and no more, and is bounded by what the coin is worth and by the cap. */
 static int bump_of(const gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_view_t *v, uint32_t k, uint64_t *rate,
                    uint64_t *fee)
 {
     const gz_xsw_sweep_t *w = &s->sweep[k];
-    uint64_t target, r, f, vs, incr_fee, sum;
+    uint64_t target, step, r, f, vs, incr_fee, sum;
     if (w->n_old >= GZ_XSW_MAX_VERSIONS - 1u) return 0;                         /* RULE:XSW_VERSIONS_BOUNDED */
     if ((uint64_t)v->tip < (uint64_t)w->built_tip + GZ_XSW_REFEE_GAP) return 0; /* RULE:XSW_REFEE_WAITS */
-    target = gz_xsw_rate(p, v->estimate);
-    if ((uint64_t)v->tip >= (uint64_t)w->built_tip + GZ_XSW_REFEE_DAY && target < 2u * w->rate)
-        target = 2u * w->rate;                                                  /* RULE:XSW_REFEE_DAY_DOUBLES */
-    if (target <= w->rate) return 0;                                            /* RULE:XSW_REFEE_ONLY_HIGHER */
-    r = target > w->rate + p->incr_rate ? target : w->rate + p->incr_rate;
-    if (r > p->ceiling_rate) r = p->ceiling_rate;                               /* RULE:XSW_REFEE_CEILING */
-    if (r <= w->rate) return 0;
+    target = gz_xsw_rate(p, v->estimate);                                       /* within [floor, ceiling]; 0: none */
+    step = w->rate / GZ_XSW_REFEE_STEP_PART;
+    if (step < p->incr_rate) step = p->incr_rate;
+    if (target < w->rate + step) return 0;                                      /* RULE:XSW_REFEE_ESTIMATE_ROSE */
+    r = target;                                                                 /* RULE:XSW_REFEE_AT_ESTIMATE */
+    if (r <= w->rate) return 0;                                                 /* RULE:XSW_REFEE_ONLY_HIGHER */
     f = gz_xsw_fee(s, w->mask, r);
     vs = vsize_of(s, w->mask);
     incr_fee = (p->incr_rate * vs + 999u) / 1000u;
     if (f < w->fee + incr_fee) return 0;                                        /* RULE:XSW_REFEE_BIP125 */
     sum = sum_values(s, w->mask);
     if (f + GZ_XSW_DUST > sum) return 0;
+    if (f > sum / GZ_XSW_REFEE_VALUE_PART) return 0;                            /* RULE:XSW_REFEE_VALUE */
     if (gz_fc_judge(f, p->cap, 0, 0) != GZ_FC_WITHIN) return 0;                /* RULE:XSW_REFEE_CAP */
     *rate = r;
     *fee = f;
     return 1;
+}
+
+/* The next saved sweep to offer for broadcast at this tip (1: `a` is the SEND). On the agreed view a confirmed
+ * sweep and one with a spent input are not sent; on one source's view they are (its "confirmed" and its "spent"
+ * stop nothing: sending is the fund-protecting direction, local-api.md 20.3). */
+static int send_next(gz_xsw_t *s, const gz_xsw_view_t *v, gz_xsw_action_t *a)
+{
+    uint32_t k;
+    for (k = 0; k < s->n_sweeps; k++) {
+        const gz_xsw_sweep_t *w = &s->sweep[k];
+        if (w->state != GZ_XSW_S_SAVED) continue;
+        if (v->agreed && v->sweep_conf[k]) continue;                            /* RULE:XSW_RESEND_UNTIL_CONFIRMED */
+        if (v->agreed && any_spent(s, v, w->mask)) continue;                    /* an input spent: nothing to send */
+        if (!gz_xsw_may_send(s, v, k)) continue;
+        if (s->sent_any[k] && s->sent_tip[k] == v->tip) continue;              /* RULE:XSW_ONCE_PER_TIP */
+        s->sent_any[k] = 1;
+        s->sent_tip[k] = v->tip;
+        a->kind = GZ_XSW_A_SEND;
+        a->sweep = (uint8_t)k;
+        a->amount = w->amount;
+        return 1;
+    }
+    return 0;
 }
 
 gz_xsw_err_t gz_xsw_next(gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_view_t *v, gz_xsw_action_t *a)
@@ -313,6 +338,10 @@ gz_xsw_err_t gz_xsw_next(gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_vie
     if (s->cand_built) {                                                        /* RULE:XSW_SAVE_BEFORE_SEND */
         a->kind = GZ_XSW_A_SAVE;
         a->sweep = s->cand_bump ? s->cand_slot : (uint8_t)free_slot(s);
+        return GZ_XSW_OK;
+    }
+    if (!v->agreed) {                                                           /* RULE:XSW_ONE_SOURCE_NOTHING_FINAL */
+        (void)send_next(s, v, a);                                               /* RULE:XSW_ONE_SOURCE_SENDS_ON */
         return GZ_XSW_OK;
     }
     for (k = 0; k < s->n_sweeps; k++) {
@@ -367,19 +396,7 @@ gz_xsw_err_t gz_xsw_next(gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_vie
         a->serious = a->cls != GZ_XSW_C_OURS_ELSEWHERE;                         /* RULE:XSW_TAKEN_IS_SERIOUS */
         return GZ_XSW_OK;
     }
-    for (k = 0; k < s->n_sweeps; k++) {
-        const gz_xsw_sweep_t *w = &s->sweep[k];
-        if (w->state != GZ_XSW_S_SAVED || v->sweep_conf[k]) continue;           /* RULE:XSW_RESEND_UNTIL_CONFIRMED */
-        if (any_spent(s, v, w->mask)) continue;                                 /* an input spent: nothing to send */
-        if (!gz_xsw_may_send(s, v, k)) continue;
-        if (s->sent_any[k] && s->sent_tip[k] == v->tip) continue;              /* RULE:XSW_ONCE_PER_TIP */
-        s->sent_any[k] = 1;
-        s->sent_tip[k] = v->tip;
-        a->kind = GZ_XSW_A_SEND;
-        a->sweep = (uint8_t)k;
-        a->amount = w->amount;
-        return GZ_XSW_OK;
-    }
+    if (send_next(s, v, a)) return GZ_XSW_OK;
     if (!p->enabled) return GZ_XSW_OK;                                         /* RULE:XSW_RELEASE_BUILDS_NOTHING */
     for (k = 0; k < s->n_sweeps; k++) {
         const gz_xsw_sweep_t *w = &s->sweep[k];
@@ -748,16 +765,19 @@ gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const
 {
     uint32_t k;
     uint64_t rate;
+    int final;
     if (o) memset(o, 0, sizeof *o);
     if (!s || !v || !o || !params_ok(p) || i >= s->n_items) return GZ_XSW_ARGUMENT;
     o->value = s->item[i].value;
     o->back_at = gz_xsw_back_at(s, p, v, i);
-    if (v->gone[i]) {
+    o->one_source = !v->agreed;
+    final = v->agreed || ((s->alerted >> i) & 1u);                              /* a loss already alerted stays shown */
+    if (final && v->gone[i]) {
         o->state = GZ_XSW_V_GONE;                                               /* never a quiet "lost" */
         o->alert = 1;
         return GZ_XSW_OK;
     }
-    if (spent_elsewhere(s, v, i)) {
+    if (final && spent_elsewhere(s, v, i)) {                                    /* RULE:XSW_ONE_SOURCE_NO_LOSS_SHOWN */
         o->state = v->spender_ours[i] ? GZ_XSW_V_ELSEWHERE : GZ_XSW_V_TAKEN;
         o->alert = !v->spender_ours[i];
         memcpy(o->txid, v->spender[i], 32);
@@ -807,6 +827,12 @@ gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const
     }
     o->state = GZ_XSW_V_DUE;
     return GZ_XSW_OK;
+}
+
+const char *gz_xsw_one_source_text(void)
+{
+    return "only one chain source is answering: nothing here is final until a second one agrees; sweeps already "
+           "made are still being sent";
 }
 
 const char *gz_xsw_vstate_text(uint8_t state)

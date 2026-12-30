@@ -72,6 +72,7 @@ static void view_at(gz_xsw_view_t *v, uint32_t tip)
     memset(v, 0, sizeof *v);
     v->tip = tip;
     v->estimate = 100;   /* 0.1 sat/vB */
+    v->agreed = 1;       /* the chain sources agree (test_one_source: when they do not) */
 }
 
 /* a txid never used before in this run */
@@ -933,24 +934,71 @@ static void test_refee(void)
     CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 1 && b == 0 && se == 0 && ALERTS == 0);
     CHECK(s.sweep[0].state == GZ_XSW_S_RETURNED && s.sweep[0].amount == 59986u && s.sweep[0].height == T + 7 &&
           memcmp(s.sweep[0].txid, first, 32) == 0 && memcmp(s.sweep[0].old[0].txid, second, 32) == 0);
-    /* a day unconfirmed at a steady estimate: 2 x 100 or 100 + 1,000, whichever is higher: 1,100, fee 152 =
-     * 14 + the increment on 138 vB (BIP 125 rule 4). Kills xsw-refee-day. */
+    /* THE CLOCK ALONE NEVER RAISES THE FEE (D-sweeps2-4; the audit's 14 to 6,900 sat in a week): a week
+     * unconfirmed at a steady estimate: the one version is sent at every tip, no other is built, the fee stays
+     * 14. Kills xsw-refee-clock. */
     params(&p);
     init_dest(&s);
     gz_xsw_add_item(&s, &tl);
     view_at(&v, T);
     v.conf[0] = C;
     CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1);
-    for (n = T + 1; n < T + GZ_XSW_REFEE_DAY; n++) {
+    for (n = T + 1; n <= T + 7u * 144u; n++) {
         view_at(&v, n);
         v.conf[0] = C;
-        CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0);
-        if (b) break;
+        if (!(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1)) break;
     }
-    view_at(&v, T + GZ_XSW_REFEE_DAY);
+    CHECK(n == T + 7u * 144u + 1u && s.sweep[0].n_old == 0 && s.sweep[0].fee == 14 && s.sweep[0].rate == 100);
+    /* ONLY A RISEN ESTIMATE: the estimate must have risen past the version's rate by the incremental relay fee
+     * (1,000) or a quarter of the rate, whichever is more: 1,099 is not enough at rate 100, 1,100 is; the new
+     * rate is the estimate itself, never more: fee 152 = 14 + the increment on 138 vB. Kills
+     * xsw-refee-estimate-rose. */
+    view_at(&v, n);
     v.conf[0] = C;
+    v.estimate = 1099;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1);
+    v.tip = n + 1u;
+    v.estimate = 1100;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.rate == 1100 && a.fee == 152);
+    /* the quarter: built at 8,000 sat/kvB (1,104); 9,999 is not a quarter more, 10,000 is (1,380). Kills
+     * xsw-refee-step-quarter. */
+    params(&p);
+    init_dest(&s);
+    gz_xsw_add_item(&s, &tl);
+    view_at(&v, T);
+    v.conf[0] = C;
+    v.estimate = 8000;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.sweep[0].fee == 1104);
+    view_at(&v, T + 6);
+    v.conf[0] = C;
+    v.estimate = 9999;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1);
+    v.tip = T + 7;
+    v.estimate = 10000;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.rate == 10000 && a.fee == 1380);
+    /* BY WHAT THE COIN IS WORTH: a re-fee never takes more than a quarter of the swept value. 2,000 sat swept
+     * at fee 14: an estimate of 3,700 would cost 511, over 500: no new version, the one in flight stays; 3,600
+     * costs 497: built. Kills xsw-refee-value. */
+    {
+        gz_xsw_item_t small = item(GZ_XSW_TO_LOCAL, 1, 2000, TL_W);
+        params(&p);
+        init_dest(&s);
+        gz_xsw_add_item(&s, &small);
+        view_at(&v, T);
+        v.conf[0] = C;
+        CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.sweep[0].fee == 14);
+        view_at(&v, T + 6);
+        v.conf[0] = C;
+        v.estimate = 3700;
+        CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1 && s.sweep[0].n_old == 0);
+        v.tip = T + 7;
+        v.estimate = 3600;
+        CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+        CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.rate == 3600 && a.fee == 497 &&
+              a.amount == 1503u);
+    }
     /* the versions are bounded, and the rate stops at the ceiling: a storm of estimates gives 7 replacements
      * at most, the last at 50,000 sat/kvB (6,900), never above */
     {
@@ -980,20 +1028,38 @@ static void test_refee(void)
         }
         CHECK(bumps == GZ_XSW_MAX_VERSIONS - 1u && s.sweep[0].n_old == GZ_XSW_MAX_VERSIONS - 1u);   /* Kills xsw-versions-unbounded. */
     }
-    /* near the ceiling: built at 49,500 sat/kvB (6,831); the estimate jumps to 60,000: the next version would be
-     * 49,500 + 1,000 = 50,500, past the ceiling; lowered to 50,000 its fee 6,900 is below 6,831 + 138 (BIP 125
-     * rule 4), so there is no replacement rather than one past the ceiling or one the nodes refuse. Kills
-     * xsw-refee-ceiling, xsw-refee-bip125. */
+    /* BIP 125 rule 4, where the rounding bites: an increment of 1,001 sat/kvB costs 139 on 138 vB; built at
+     * 100 (14), an estimate of 1,101 gives 152, one short of 14 + 139: no version the nodes would refuse; 1,109
+     * gives 154: built. Kills xsw-refee-bip125. */
     params(&p);
+    p.incr_rate = 1001;
     init_dest(&s);
     gz_xsw_add_item(&s, &tl);
     view_at(&v, T);
     v.conf[0] = C;
-    v.estimate = 49500;
-    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.sweep[0].fee == 6831);
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.sweep[0].fee == 14);
     view_at(&v, T + 6);
     v.conf[0] = C;
-    v.estimate = 60000;
+    v.estimate = 1101;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1 && s.sweep[0].n_old == 0);
+    v.tip = T + 7;
+    v.estimate = 1109;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.rate == 1109 && a.fee == 154);
+    /* never a version at the same rate: with no incremental relay fee and a rate too small to have a quarter
+     * (3 sat/kvB, fee 1), a steady estimate asks for nothing. Kills xsw-refee-only-higher. */
+    params(&p);
+    p.incr_rate = 0;
+    p.floor_rate = 1;
+    init_dest(&s);
+    gz_xsw_add_item(&s, &tl);
+    view_at(&v, T);
+    v.conf[0] = C;
+    v.estimate = 3;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.sweep[0].fee == 1);
+    view_at(&v, T + 6);
+    v.conf[0] = C;
+    v.estimate = 3;
     CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1 && s.sweep[0].n_old == 0);
     /* over the cap: no replacement (the version in flight stays) */
     params(&p);
@@ -1007,6 +1073,101 @@ static void test_refee(void)
     v.conf[0] = C;
     v.estimate = 5000;   /* fee 690 > 600 */
     CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1);   /* Kills xsw-refee-cap. */
+}
+
+/* ONE CHAIN SOURCE (D-sweeps2-5; local-api.md 20.3: "no source's word is ever believed alone"): a view the
+ * sources do not agree on (agreed 0) makes nothing final and spends no fee. The saved sweep is sent on (the
+ * fund-protecting direction); a "confirmed", a "spent" or a "gone" that one source says records nothing, alerts
+ * nothing and is not shown as a loss; no sweep is built and none re-feed. The agreed view then does each. */
+static void test_one_source(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W);
+    uint8_t foreign[32], txid[32];
+    uint32_t T = C + W - 1;
+    int b, se, d;
+    memset(foreign, 0xee, 32);
+    /* nothing is built on one source's word of the parent */
+    params(&p);
+    init_dest(&s);
+    gz_xsw_add_item(&s, &tl);
+    view_at(&v, T);
+    v.conf[0] = C;
+    v.agreed = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 0 && s.n_sweeps == 0);   /* Kills xsw-one-source-final. */
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.one_source == 1);
+    v.agreed = 1;
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.one_source == 0);
+    /* a candidate built on the agreed view is still saved when the next view is one source's (the state stays whole) */
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD);
+    memset(txid, 0x31, 32);
+    CHECK(gz_xsw_built(&s, &a, txid, 7) == GZ_XSW_OK);
+    v.agreed = 0;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE && gz_xsw_saved(&s, &a) == GZ_XSW_OK);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_NONE);
+    /* one source says the sweep is confirmed and buried: not RETURNED, and it is sent on. Kills
+     * xsw-one-source-sends-on. */
+    view_at(&v, T + 10);
+    v.conf[0] = C;
+    v.sweep_conf[0] = T + 1;
+    v.agreed = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 0 && se == 1 && s.sweep[0].state == GZ_XSW_S_SAVED);
+    /* one source says the estimate rose: no new version */
+    view_at(&v, T + 11);
+    v.conf[0] = C;
+    v.estimate = 5000;
+    v.agreed = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1 && s.sweep[0].n_old == 0);
+    /* one source says a stranger's transaction spent the output, buried: not dead, no alert, and the screen
+     * does not say TAKEN: it shows the sweep in flight, marked as one source's view. Kills xsw-one-source-view. */
+    view_at(&v, T + 12);
+    v.conf[0] = C;
+    v.spent_h[0] = T + 2;
+    memcpy(v.spender[0], foreign, 32);
+    v.agreed = 0;
+    ALERTS = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 0 && b == 0 && se == 1 && ALERTS == 0 &&
+          s.sweep[0].state == GZ_XSW_S_SAVED && s.alerted == 0);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_SENT && vi.alert == 0 &&
+          vi.one_source == 1 && memcmp(vi.txid, txid, 32) == 0);
+    /* one source says the parent is gone: no alert, not shown as gone */
+    view_at(&v, T + 13);
+    v.conf[0] = C;
+    v.gone[0] = 1;
+    v.agreed = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 0 && ALERTS == 0 && s.sweep[0].state == GZ_XSW_S_SAVED);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_SENT && vi.alert == 0);
+    /* the sources agree on the stranger's spend: dead, alerted, shown */
+    view_at(&v, T + 14);
+    v.conf[0] = C;
+    v.spent_h[0] = T + 2;
+    memcpy(v.spender[0], foreign, 32);
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 1 && ALERTS == 1 && LAST_ALERT.cls == GZ_XSW_C_TAKEN &&
+          s.sweep[0].state == GZ_XSW_S_DEAD);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_TAKEN && vi.alert == 1 &&
+          vi.one_source == 0);
+    /* a loss already alerted stays shown when the next view is one source's (it does not turn back into "due").
+     * Kills xsw-one-source-alerted-shown. */
+    v.agreed = 0;
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_TAKEN && vi.alert == 1 &&
+          vi.one_source == 1);
+    /* and on the sweep's own burial: RETURNED */
+    params(&p);
+    init_dest(&s);
+    gz_xsw_add_item(&s, &tl);
+    view_at(&v, T);
+    v.conf[0] = C;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1);
+    view_at(&v, T + 10);
+    v.conf[0] = C;
+    v.sweep_conf[0] = T + 1;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 1 && s.sweep[0].state == GZ_XSW_S_RETURNED);
+    CHECK(gz_xsw_one_source_text() != NULL && strlen(gz_xsw_one_source_text()) > 20);
 }
 
 /* A host that stalls: the member's commitment kept out of blocks for 2,000 tips (a host congesting the
@@ -1123,6 +1284,7 @@ int main(int argc, char **argv)
         RUN_COUNTED(test_split_at_cap);
         RUN_COUNTED(test_refee);
     }
+    RUN_COUNTED(test_one_source);
     RUN_COUNTED(test_reorg);
     RUN_COUNTED(test_dead);
     RUN_COUNTED(test_spent_by_our_other_sweep);

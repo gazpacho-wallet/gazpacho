@@ -41,13 +41,28 @@
  *     replaced by a new version of the SAME inputs and destination (the
  *     sweep spends only the member's outputs to itself: replacing it is
  *     safe; every input's nSequence is its delay, below 0xfffffffe, so it
- *     signals replaceability, BIP 125) when the estimate rose past its rate
- *     or it has waited GZ_XSW_REFEE_DAY blocks: rate = max(the estimate,
- *     after a day 2 x the rate, the rate + the incremental relay fee),
- *     lowered to the ceiling; fee at least the old fee plus the incremental
- *     relay fee on the vsize (BIP 125 rules 3 and 4); within the cap; at
- *     most GZ_XSW_MAX_VERSIONS versions. Each version is saved before its
- *     first broadcast; any of them may confirm and is recognised.
+ *     signals replaceability, BIP 125) ONLY when the estimate (clamped to
+ *     [floor, ceiling]) rose past its rate by at least the incremental
+ *     relay fee or a quarter of the rate, whichever is more. The clock
+ *     alone never raises a fee (D-sweeps2-4: the first rule doubled the
+ *     rate each day, 14 to 6,900 sat in a week at a steady estimate): a
+ *     sweep has no deadline, so a version that waits at a fair rate waits.
+ *     The new rate is the estimate itself, never more; its fee is at least
+ *     the old fee plus the incremental relay fee on the vsize (BIP 125
+ *     rules 3 and 4), at most a quarter of the swept value
+ *     (GZ_XSW_REFEE_VALUE_PART: bounded by what the coin is worth) and
+ *     within the absolute cap; at most GZ_XSW_MAX_VERSIONS versions. Each
+ *     version is saved before its first broadcast; any of them may confirm
+ *     and is recognised.
+ *   - ONE CHAIN SOURCE (D-sweeps2-5; local-api.md 20.3, "no source's word
+ *     is ever believed alone"): the view says whether its facts are the
+ *     agreed chain's (view.agreed: two operators' sources agree, or the
+ *     one the person accepted, or the own node for what it proves). On a
+ *     view that is not, NOTHING IS FINAL AND NO FEE IS SPENT: no sweep is
+ *     recorded returned or dead, no output is alerted or shown as lost, no
+ *     lookup, no sweep is built and none is re-feed; a built candidate is
+ *     still saved and every saved sweep is still sent at each tip (the
+ *     fund-protecting direction), whatever that source says of it.
  *   - A SPENT INPUT (fix round 1, H; reviews of #410): the view says, per
  *     output, whether a confirmed transaction spends it and which
  *     (spent_h, spender, spender_ours: the chain source asked per
@@ -101,11 +116,12 @@
 
 #define GZ_XSW_MAX_ITEMS 16u     /* to_local and up to 15 second stages (a channel holds 4 + 4 payments) */
 #define GZ_XSW_MAX_SWEEPS 16u    /* slots: a dead sweep's slot is reused, so a live sweep always finds one */
-#define GZ_XSW_MAX_VERSIONS 8u   /* versions of one sweep (re-fee by replacement): 0.1 to 25.6 sat/vB by doubling */
+#define GZ_XSW_MAX_VERSIONS 8u   /* versions of one sweep (re-fee by replacement): seven rises of the estimate */
 #define GZ_XSW_DUST 330u         /* P2TR dust (channel.md 4.6): no sweep output below it */
 #define GZ_XSW_RATE_MAX 100000000ull   /* 100,000 sat/vB in sat/kvB: no rate above it is believed */
 #define GZ_XSW_REFEE_GAP 6u      /* blocks a version waits unconfirmed before the next may replace it */
-#define GZ_XSW_REFEE_DAY 144u    /* unconfirmed this long: the next version at least doubles the rate */
+#define GZ_XSW_REFEE_STEP_PART 4u   /* a new version only when the estimate is a quarter (or the increment) above */
+#define GZ_XSW_REFEE_VALUE_PART 4u  /* a re-feed sweep's fee is at most a quarter of the value it sweeps */
 #define GZ_XSW_BACKOFF_MAX 144u  /* the longest wait after dead sweeps in a row, blocks; never a stop */
 /* The weight of a sweep without its inputs: version, input count (< 253),
  * output count, one 34-byte output (8 + 1 + 34), locktime, all times 4,
@@ -214,6 +230,9 @@ typedef struct {
     uint8_t spender[GZ_XSW_MAX_ITEMS][32];
     uint8_t spender_ours[GZ_XSW_MAX_ITEMS];
     uint64_t estimate;                      /* sat/kvB for a confirmation within 144 blocks; 0: no estimate */
+    /* 1: every fact above is the agreed chain's (local-api.md 20.3: two operators' sources agree, the one source
+     * the person accepted, or the own node for inclusions). 0: one source's word; ONE CHAIN SOURCE above. */
+    uint8_t agreed;
 } gz_xsw_view_t;
 
 /* ---- the items ---- */
@@ -293,7 +312,8 @@ typedef struct {
 } gz_xsw_action_t;
 
 /* The next thing to do at this tip, one at a time, in this order: save a
- * built candidate; record a sweep buried (B confirmations, by any of its
+ * built candidate; on a view the sources do not agree on, only send each
+ * saved sweep and stop (ONE CHAIN SOURCE above); else record a sweep buried (B confirmations, by any of its
  * versions) or dead; ask a lookup; give an alert; send each saved sweep that
  * may be sent and was not offered at this tip; re-fee one; take and save
  * the destination; build the next sweep. GZ_XSW_A_NONE when nothing is left
@@ -356,10 +376,15 @@ typedef struct {
     uint8_t txid[32];      /* SENT, RETURNED: the sweep; ELSEWHERE, TAKEN: the spender */
     uint32_t height;       /* RETURNED: the height that confirmed it; ELSEWHERE, TAKEN: the spender's */
     uint64_t rate;         /* UNECONOMIC: the rate it was judged at */
+    uint8_t one_source;    /* 1: the view is one chain source's word: nothing final is shown from it (no TAKEN,
+                            * GONE or ELSEWHERE unless that loss was already alerted on an agreed view), and
+                            * gz_xsw_one_source_text goes with the item */
 } gz_xsw_vitem_t;
 
 gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_view_t *v, uint32_t i,
                               gz_xsw_vitem_t *out);
+/* The sentence shown with every item while vitem.one_source is 1. Never NULL. */
+const char *gz_xsw_one_source_text(void);
 /* The sentence the screen shows for a state (English; the interface
  * translates). Never NULL. */
 const char *gz_xsw_vstate_text(uint8_t state);

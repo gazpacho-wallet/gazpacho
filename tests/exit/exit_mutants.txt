@@ -978,7 +978,7 @@ xsw-economic-no-dust ## exit_sweep.c ## return fee != 0 && s->item[i].value >= f
 xsw-batch-one ## exit_sweep.c ## cand |= 1u << i; ## { cand = 1u << i; break; }
 xsw-send-before-save ## exit_sweep.c ## if (s->cand_built) { ## if (0) {
 xsw-send-every-call ## exit_sweep.c ## if (s->sent_any[k] && s->sent_tip[k] == v->tip) continue; ## (void)0;
-xsw-resend-confirmed ## exit_sweep.c ## if (w->state != GZ_XSW_S_SAVED || v->sweep_conf[k]) continue; ## if (w->state != GZ_XSW_S_SAVED) continue;
+xsw-resend-confirmed ## exit_sweep.c ## if (v->agreed && v->sweep_conf[k]) continue; ## (void)0;
 xsw-returned-early ## exit_sweep.c ## return h != 0 && h <= v->tip && v->tip - h + 1u >= p->B; ## return h != 0 && h <= v->tip && v->tip - h + 2u >= p->B;
 xsw-conflict-ignored ## exit_sweep.c ## if ((w->mask & (1u << i)) && buried(p, v, v->spent_h[i]) && version_of(w, v->spender[i]) < 0) ## if (0)
 xsw-dead-at-one ## exit_sweep.c ## if ((w->mask & (1u << i)) && buried(p, v, v->spent_h[i]) && version_of(w, v->spender[i]) < 0) ## if ((w->mask & (1u << i)) && v->spent_h[i] != 0 && version_of(w, v->spender[i]) < 0)
@@ -1009,8 +1009,15 @@ xsw-dest-saved-first ## exit_sweep.c ## if (s->dest_state == GZ_XSW_DEST_TAKEN) 
 xsw-one-dest ## exit_sweep.c ## s->dest_state != GZ_XSW_DEST_SAVED || dest_index != s->dest_index) ## s->dest_state != GZ_XSW_DEST_SAVED)
 xsw-refee-no-wait ## exit_sweep.c ## if ((uint64_t)v->tip < (uint64_t)w->built_tip + GZ_XSW_REFEE_GAP) return 0; ## (void)0;
 xsw-refee-never ## exit_sweep.c ## if (!bump_of(s, p, v, k, &rate, &fee)) continue; ## continue;
-xsw-refee-day ## exit_sweep.c ## target = 2u * w->rate; ## (void)0;
-xsw-refee-ceiling ## exit_sweep.c ## if (r > p->ceiling_rate) r = p->ceiling_rate; ## (void)0;
+xsw-refee-clock ## exit_sweep.c ## if (target < w->rate + step) return 0; ## if (target < w->rate + step) { if ((uint64_t)v->tip < (uint64_t)w->built_tip + 144u) return 0; target = w->rate + step; }
+xsw-refee-estimate-rose ## exit_sweep.c ## if (target < w->rate + step) return 0; ## (void)0;
+xsw-refee-step-quarter ## exit_sweep.c ## step = w->rate / GZ_XSW_REFEE_STEP_PART; ## step = 0;
+xsw-refee-only-higher ## exit_sweep.c ## if (r <= w->rate) return 0; ## (void)0;
+xsw-refee-value ## exit_sweep.c ## if (f > sum / GZ_XSW_REFEE_VALUE_PART) return 0; ## (void)0;
+xsw-one-source-final ## exit_sweep.c ## if (!v->agreed) {                                                           /* RULE:XSW_ONE_SOURCE_NOTHING_FINAL */ ## if (0) {
+xsw-one-source-sends-on ## exit_sweep.c ## if (v->agreed && v->sweep_conf[k]) continue; ## if (v->sweep_conf[k]) continue;
+xsw-one-source-view ## exit_sweep.c ## if (final && spent_elsewhere(s, v, i)) { ## if (spent_elsewhere(s, v, i)) {
+xsw-one-source-alerted-shown ## exit_sweep.c ## final = v->agreed || ((s->alerted >> i) & 1u); ## final = v->agreed;
 xsw-refee-bip125 ## exit_sweep.c ## if (f < w->fee + incr_fee) return 0; ## (void)0;
 xsw-refee-cap ## exit_sweep.c ## if (gz_fc_judge(f, p->cap, 0, 0) != GZ_FC_WITHIN) return 0; ## (void)0;
 xsw-versions-unbounded ## exit_sweep.c ## if (w->n_old >= GZ_XSW_MAX_VERSIONS - 1u) return 0; ## (void)0;

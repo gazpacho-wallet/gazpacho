@@ -438,6 +438,7 @@ static void test_restore_finds(void)
     memset(&v, 0, sizeof v);
     v.tip = 2000;
     v.estimate = RATE;
+    v.agreed = 1;
     for (i = 0; i < NI; i++) v.conf[i] = 1000;
     /* the coins of the indexes given out before (0 to 4): what the chain holds besides the sweep */
     for (i = 0; i < MARK; i++) {

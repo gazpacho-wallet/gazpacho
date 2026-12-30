@@ -435,6 +435,10 @@ static int run(int argc, char **argv)
     memset(&v, 0, sizeof v);
     v.tip = (uint32_t)strtoul(argv[9], NULL, 10);
     v.estimate = strtoull(argv[10], NULL, 10);
+    /* regtest: the one source is the wallet's own node, and every fact given here is an inclusion it proves
+     * (local-api.md 20.3: believed alone for those). A view that is one source's word is test_exit_sweep's
+     * test_one_source; the member program's chain layer sets this when the sweeps are wired (MT-84). */
+    v.agreed = 1;
     for (int i = 13; i < argc; i++) {
         unsigned k = (unsigned)strtoul(argv[i] + 1, NULL, 10);
         const char *eq = strchr(argv[i], '=');
