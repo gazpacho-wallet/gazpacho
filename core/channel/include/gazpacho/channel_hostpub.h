@@ -29,6 +29,8 @@ extern "C" {
 
 #define GZ_CHHP_MAX_TX 4096u
 /* the latest, the one before it, the first version taken back and every later one the engine keeps */
+/* (right after a take-back the latest and the one before it are one transaction, told twice: once as the
+ * member's to publish and once as revoked; a reader takes the first, as gz_xhr_where does) */
 #define GZ_CHHP_MAX_THEIRS (3u + GZ_CHE_MAX_HELD_MORE)
 
 typedef enum {

@@ -1257,7 +1257,9 @@ static size_t layout_size(uint64_t want, uint64_t found, size_t n)
 
 /* The length of a whole snapshot for a build whose struct is n bytes: a whole record is the base layout's, at that
  * layout's length (M6), and the channel's ended before the versions kept. A test build pretending to be an older
- * one has that length already. */
+ * one has that length already. So a test build that writes whole snapshots (test_whole_snapshots) saves no later
+ * version of a taken-back commitment: after a restart it knows the first and the latest only (rev449c N-1). The
+ * program writes sparse records, which hold them. */
 static size_t whole_size(int pay, size_t n)
 {
     return !pay && n + 8u >= sizeof(gz_che_persist_t) ? n - (sizeof(gz_che_persist_t) - CHE_SIZE_BEFORE_HELD) : n;
