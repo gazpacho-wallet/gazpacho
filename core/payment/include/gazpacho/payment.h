@@ -100,7 +100,9 @@ enum {
     GZ_PAY_WHY_PATH_DELAY,         /* the payee's: a path transaction with nSequence above 1 (PM-2) */
     GZ_PAY_WHY_ALREADY_PAID,       /* the payer's: one invoice is not paid twice (PM-4) */
     GZ_PAY_WHY_LOCKING,            /* the payer's: the wallet's lock is due (local-api.md 4.10 IL-5) */
-    GZ_PAY_WHY_TOO_MANY_PENDING    /* the payer's: 4 of its payments still pending on the channel (7.5) */
+    GZ_PAY_WHY_TOO_MANY_PENDING,   /* the payer's: 4 of its payments still pending on the channel (7.5) */
+    GZ_PAY_WHY_CHANNEL_REFUSED     /* the host's own payment (HP-4): the channel engine refused the offer, by the
+                                    * zero-balance gate or the host's floor (channel.md 7.1, 14) */
 };
 
 /* ---- ports ---- */
@@ -251,7 +253,8 @@ typedef struct {                     /* 0x00060002 invoice (P1) */
 
 enum { GZ_PAY_OUT_PENDING = 1, GZ_PAY_OUT_DONE, GZ_PAY_OUT_FAILED };
 
-typedef struct {                     /* 0x00060004 payment_out (P2) */
+typedef struct {                     /* 0x00060004 payment_out (P2): a member's payment, or the host's own to a
+                                      * member (HP-5; then no fee, h_in = h_out, the id is the host's counter) */
     uint8_t used, state;
     uint8_t committed;               /* the add is in a commitment this side signed (S1) */
     uint8_t has_preimage;
@@ -273,7 +276,7 @@ typedef struct {                     /* 0x00060004 payment_out (P2) */
     /* Part 2 (P2 of payment.md 25): a payment out to the wider network, with
      * the signed quote it pays (PW-7) */
     uint8_t ext;
-    gz_pw_quote_t q;
+    gz_pw_quote_t q;                 /* the host's own payment (HP-8) keeps the invoice's expiry in q.quote_expiry */
 } gz_pay_outp_t;
 
 /* GZ_PAY_IN_EXT (the host's): a payment out to the wider network, its
@@ -684,6 +687,30 @@ gz_pay_err_t gz_pay_check(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t
                           uint8_t *why, uint64_t *amt_in_sat);
 /* The payment of `request_id`, or NULL. */
 const gz_pay_outp_t *gz_pay_payment(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN]);
+
+/* ---- the host pays a member's invoice (payment.md 15a, HP-1 to HP-10) ----
+ *
+ * A payment that starts at the host: from the host's own side of channel
+ * slot `ch` to the member of that channel, for an invoice that member made
+ * for that channel (its node key, this host, the channel's alias: HP-3).
+ * No route and no fee: the amount that leaves the host's side is the
+ * invoice's. The checks in order (HP-2 to HP-6), then `payment_out` (P2)
+ * saved, then update_add_htlc; the member checks the payment as any other
+ * (PM-14) and the channel engine keeps the zero-balance gate, L5, the count
+ * and the host's floor as for every offer of the host. On top, the member's
+ * sum with this payment stays at or below UNPROTECTED_MAX (HP-4).
+ *
+ * Refused (`why`), with nothing saved and nothing sent, or GZ_PAY_E_STATE
+ * (not now: a restored host not proved current, H22; a version taken back
+ * at a refusal, channel.md 7.4). A `request_id` on record returns its
+ * payment and sends nothing; so does an invoice already paid or pending
+ * (`why` GZ_PAY_WHY_ALREADY_PAID). The record is the payer's: gz_pay_payment
+ * and gz_pay_view_sent show it.
+ *
+ * Only this call starts such a payment, and no message of a peer leads to
+ * it: the caller is the host's own local command (HP-1). */
+gz_pay_err_t gz_pay_host_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_PAY_REQ_LEN],
+                              const gz_pay_invoice_t *inv, uint8_t *why, gz_pay_out_t *out);
 
 /* ---- every role ---- */
 

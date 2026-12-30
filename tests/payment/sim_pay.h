@@ -48,6 +48,14 @@
 #ifndef SP_PAY_MIN
 #define SP_PAY_MIN 1000u    /* payment_min_sat on every channel; a test may set its own before the include */
 #endif
+/* The balance cap of every signer and engine (ch_world.h: 0 is the shipped UNPROTECTED_MAX), and whether
+ * commitment 0 must open at zero as the shipped signer asks; a test may set its own before the include */
+#ifndef SP_CAP
+#define SP_CAP UINT64_MAX
+#endif
+#ifndef SP_SHIPPED
+#define SP_SHIPPED 0
+#endif
 
 typedef struct {
     gz_pay_wire_t *m;
@@ -116,6 +124,12 @@ typedef struct {
      * and what was on record when each wider payment's action ran */
     int ext_ready;
     int v_p9, v_p11;
+    /* the host's own payments (payment.md 15a): an add sent with no payment_out on record (HP-5); a host
+     * batch that records a member's fulfil of one without its preimage (HP-9) */
+    int v_hp5, v_hp9;
+    /* a hostile member: the host's incoming update_fulfill_htlc on channel B stays queued (withheld, or
+     * delayed until the test lets it through) */
+    int hold_fulfill_b;
     /* a crash of `crash_rec_nd` before its first SAVE carrying a record of `crash_rec` */
     uint32_t crash_rec;
     sp_node_t *crash_rec_nd;
@@ -238,7 +252,8 @@ static inline int sp_world(chw_t *w, const secp256k1_context *ctx, const char *t
     memset(w, 0, sizeof *w);
     w->ctx = ctx;
     w->incarnation = 1;
-    w->cap = UINT64_MAX;
+    w->cap = SP_CAP;
+    w->shipped_opening = SP_SHIPPED;
     snprintf(hl, sizeof hl, "host-signer-%s", tag);
     snprintf(ml, sizeof ml, "member-signer-%s", tag);
     if (!chw_signer(w, &w->host, GZ_SG_ROLE_HOST, hl) || !chw_signer(w, &w->member, GZ_SG_ROLE_MEMBER, ml)) return 0;
@@ -463,6 +478,27 @@ static inline int sp_has_ext_pre(const gz_pay_persist_t *p, uint32_t ch, uint64_
     return 0;
 }
 
+/* The host's own payment (payment.md 15a): its record for the add `id` on `ch` paying `hash` (ids come
+ * again after a reconnection, so the id alone does not name it) */
+static inline const gz_pay_outp_t *sp_hp(const gz_pay_persist_t *p, uint32_t ch, uint64_t id, const uint8_t hash[32])
+{
+    uint32_t i;
+    if (p->role != (uint8_t)GZ_CH_SIDE_HOST) return NULL;
+    for (i = 0; i < GZ_PAY_MAX_OUTP; i++)
+        if (p->outp[i].used && p->outp[i].ch == ch && p->outp[i].id == id && memcmp(p->outp[i].hash, hash, 32) == 0)
+            return &p->outp[i];
+    return NULL;
+}
+
+/* The hash of the host's add `id` in a channel's log, or NULL. */
+static inline const uint8_t *sp_host_add_hash(const gz_che_persist_t *l, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < l->n_upd; i++)
+        if (l->upd[i].kind == GZ_CHE_ADD && l->upd[i].from == GZ_CH_SIDE_HOST && l->upd[i].id == id) return l->upd[i].hash;
+    return NULL;
+}
+
 static inline int sp_has_ext_fail(const gz_pay_persist_t *p, uint32_t ch, uint64_t id)
 {
     uint32_t i;
@@ -479,10 +515,23 @@ static inline void sp_check_act(sp_t *S, sp_node_t *nd, const gz_pay_act_t *a)
         /* P4: the batch being written records ch_out's log; a payee's
          * fulfil in it needs its preimage in this batch */
         const gz_che_persist_t *c = &nd->e[SP_B]->p;
+        uint32_t k;
         for (i = 0; i < c->n_upd; i++)
             if (c->upd[i].kind == GZ_CHE_FULFILL && c->upd[i].from == GZ_CH_SIDE_MEMBER && c->upd[i].m_sig &&
-                !sp_has_pre_out(&nd->pay->p, SP_B, c->upd[i].id) && !sp_has_xh_pre(&nd->pay->p, SP_B, c->upd[i].id))
+                !sp_has_pre_out(&nd->pay->p, SP_B, c->upd[i].id) && !sp_has_xh_pre(&nd->pay->p, SP_B, c->upd[i].id) &&
+                !(sp_host_add_hash(c, c->upd[i].id) &&
+                  sp_hp(&nd->pay->p, SP_B, c->upd[i].id, sp_host_add_hash(c, c->upd[i].id))))
                 S->v_p4++;   /* P4, or P12 for a held payment's offer */
+        /* HP-9: on either channel, a member's fulfil of the host's own payment in the batch has its preimage there */
+        for (k = 0; k < nd->n_ch; k++) {
+            const gz_che_persist_t *l = &nd->e[k]->p;
+            for (i = 0; i < l->n_upd; i++) {
+                const uint8_t *h = sp_host_add_hash(l, l->upd[i].id);
+                const gz_pay_outp_t *o = h ? sp_hp(&nd->pay->p, k, l->upd[i].id, h) : NULL;
+                if (l->upd[i].kind == GZ_CHE_FULFILL && l->upd[i].from == GZ_CH_SIDE_MEMBER && o && !o->has_preimage)
+                    S->v_hp9++;
+            }
+        }
     }
     if (a->kind != GZ_PAY_ACT_SEND) return;
     if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_MEMBER) {
@@ -492,6 +541,12 @@ static inline void sp_check_act(sp_t *S, sp_node_t *nd, const gz_pay_act_t *a)
                 nd->jp->outp[i].id == a->w.m.id)
                 ok = 1;
         if (!nd->saved || !ok) S->v_p2++;
+    }
+    if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_HOST && sp_hp(&nd->pay->p, a->ch, a->w.m.id, a->w.m.hash)) {
+        /* HP-5: the host's own payment has its payment_out on record, pending, before its add */
+        const gz_pay_outp_t *o = sp_hp(nd->jp, a->ch, a->w.m.id, a->w.m.hash);
+        if (!nd->saved || !o || o->state != GZ_PAY_OUT_PENDING) S->v_hp5++;
+        return;
     }
     if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_HOST && sp_has_xh_add(&nd->pay->p, a->ch, a->w.m.id)) {
         /* P11: a hold's offer has its ext_hold_add on record */
@@ -622,6 +677,7 @@ static inline int sp_deliver(sp_t *S, sp_node_t *nd, uint32_t k)
     /* the test holds the payee's next revoke_and_ack back: the payment it
      * makes irrevocable is then committed at a moment of the test's choice */
     if (nd == &S->payee && S->hold_payee_revoke && q->m[q->head % SP_QUEUE].m.type == GZ_CHE_MSG_REVOKE) return -1;
+    if (nd == &S->host && k == SP_B && S->hold_fulfill_b && q->m[q->head % SP_QUEUE].m.type == GZ_CHE_MSG_FULFILL) return -1;
     r = gz_pay_recv(nd->pay, k, &q->m[q->head++ % SP_QUEUE], &ce, S->out);
     sp_run(S, nd);
     if (r == GZ_PAY_E_CHANNEL) return (int)ce;
@@ -901,6 +957,33 @@ static inline gz_pay_err_t sp_invoice(sp_t *S, uint64_t amount_msat, gz_pay_invo
     S->returned = 0;
     if (r == GZ_PAY_OK) sp_run(S, &S->payee);
     return r;
+}
+
+/* An invoice of member `nd` (the payer or the payee) for its one channel. */
+static inline gz_pay_err_t sp_invoice_of(sp_t *S, sp_node_t *nd, uint64_t amount_msat, gz_pay_invoice_t *inv, uint8_t *why)
+{
+    gz_pay_err_t r = gz_pay_invoice(nd->pay, 0, amount_msat, 3600, inv, why, S->out);
+    S->returned = 0;
+    if (r == GZ_PAY_OK) sp_run(S, nd);
+    return r;
+}
+
+/* The host's own local command: it pays `inv` over its channel slot `ch` (payment.md 15a). */
+static inline gz_pay_err_t sp_host_pay(sp_t *S, uint32_t ch, uint8_t req, const gz_pay_invoice_t *inv, uint8_t *why)
+{
+    uint8_t rid[GZ_PAY_REQ_LEN];
+    gz_pay_err_t r;
+    memset(rid, req, sizeof rid);
+    r = gz_pay_host_send(S->host.pay, ch, rid, inv, why, S->out);
+    if (r == GZ_PAY_OK) sp_run(S, &S->host);
+    return r;
+}
+
+static inline const gz_pay_outp_t *sp_host_payment(sp_t *S, uint8_t req)
+{
+    uint8_t rid[GZ_PAY_REQ_LEN];
+    memset(rid, req, sizeof rid);
+    return gz_pay_payment(S->host.pay, rid);
 }
 
 static inline gz_pay_err_t sp_pay(sp_t *S, uint8_t req, const gz_pay_invoice_t *inv, uint64_t limit, uint8_t *why)
